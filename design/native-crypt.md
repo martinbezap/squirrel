@@ -5,7 +5,9 @@ Peer sync dropped rclone in #210, #211 made the mirror's evidence honest, and
 [native-mirror.md](native-mirror.md) (#217) moved every `local` and plain
 `sftp` destination onto squirrel's transport. What still needs rclone is
 encryption, and the s3, b2 and gcs backends. This design removes rclone's crypt
-overlay. The S3 transport follows it on its own branch.
+overlay and encrypts natively on `local` and `sftp`. The S3 transport follows
+it on its own branch; until it lands, encrypted s3, b2 and gcs destinations are
+refused.
 
 ## Summary
 
@@ -19,17 +21,20 @@ overlay. The S3 transport follows it on its own branch.
 - **Squirrel encrypts every artifact itself, in the
   [age](https://c2sp.org/age) format** (`age-encryption.org/v1`), to hybrid
   post-quantum recipients (ML-KEM-768 with X25519). Recovery without squirrel
-  needs the stock `age` command, zstd and tar.
-- **Two recipients, both required.** The *agent identity* lives on the machine
-  that pushes. The *recovery recipient* is a public key whose private half, the
-  *recovery kit*, is printed once and kept offline. Every file opens with
-  either one.
-- **The naming key is random** and lives on the destination, in
-  `.squirrel-naming`, encrypted to both recipients. It no longer comes from a
-  password.
-- **rclone never sees plaintext again.** `local` and `sftp` encrypted
-  destinations become native. On s3, b2 and gcs, rclone moves ciphertext that
-  squirrel produced, until the S3 transport replaces it.
+  needs the stock `age` command, zstd, tar and a BLAKE3 tool.
+- **Two keys you hold, two keys the destination holds.** The *agent identity*
+  lives on the machine that pushes; the *recovery kit* is printed once and kept
+  offline. Either one opens `.squirrel-keys`, an encrypted file on the
+  destination holding its random *data identity* and *naming key*. Every other
+  file is encrypted to the data identity.
+- **Changing a key rewrites one small file.** `destination rekey` re-encrypts
+  `.squirrel-keys` to the new keys and starts a new data generation for new
+  files. No artifact is rewritten or uploaded again, and every file, old and
+  new, opens with the new keys.
+- **Encrypted destinations are `local` and `sftp`, written natively.** rclone
+  crypt is gone, and rclone never handles an encrypted destination. Encrypted
+  s3, b2 and gcs destinations are refused at config load until the S3 transport
+  lands.
 - **Packs become seekable.** A pack is written as a run of zstd frames of about
   1 MiB. The placement map records each member's frame, so restoring one file
   reads one frame instead of the whole pack. Stock `zstd -d | tar -x` still
@@ -65,6 +70,9 @@ age fixes each of these:
 - Since v1.3 it has post-quantum recipients. Backups are the data a
   "record now, decrypt later" attacker wants.
 
+The key layout in section 2 fixes the password: every key is random, and
+changing one rewrites a single small file.
+
 Considered and rejected: libsodium's secretstream in a format of squirrel's own
 (better context binding, but squirrel would own a format and its recovery tool),
 Tink streaming encryption (keyset machinery built for services, no general
@@ -79,30 +87,32 @@ tools, and BLAKE3 evidence that gates offload.
 **In scope:**
 
 - retiring the content-addressed layout;
-- the `crypt` block's new shape, and its refusal on mirrors and kopia;
-- the encryption layer under both artifact stores (the transport, and rclone as
-  a byte mover);
-- keys: generation, the recovery kit, recipient pinning, and changing
-  recipients;
-- `.squirrel-naming` and the names derived from it;
+- the `crypt` block's new shape, and its refusal on mirrors, kopia, s3, b2 and
+  gcs;
+- the encryption layer in the transport's artifact store;
+- keys: generation, the recovery kit, `.squirrel-keys` and its copies,
+  recipient pinning, and rekeying;
+- secrets in config: every secret field takes `{ file = … }` or
+  `{ env = … }`, never a literal;
+- the names derived from the naming key;
 - evidence, verify, restore and recover on encrypted destinations;
+- the recovery drill, and the first drill as a condition for offload credit;
 - Padmé padding of objects;
-- seekable packs, encrypted or not, with ranged reads on every transport;
+- seekable packs, encrypted or not, with ranged reads on `local` and `sftp`;
 - the recovery procedure without squirrel.
 
 **Out of scope:**
 
-- **The S3 transport.** It follows on its own branch and replaces
-  `rclone rcat`/`rclone cat` underneath the artifact store.
-- **Rewrapping existing artifacts** to a changed recipient set (open
-  question 1).
+- **The S3 transport.** It follows on its own branch. Until it lands, config
+  load refuses `crypt` on s3, b2 and gcs, and rclone-backed packed destinations
+  keep streaming packs end to end.
 - **Mirrors, kopia, and peer sync.** An encrypted mirror is refused; kopia
   encrypts its own repository; peer sync runs between machines that hold the
   plaintext anyway.
 
 In the [reference setup](reference-setup.md), `cloudbox` becomes an encrypted
-packed destination written natively over sftp, and `s3archive`
-stays packed and encrypted, with rclone moving its ciphertext.
+packed destination written natively over sftp and verified by its server's
+`sha256sum`. `s3archive` can't be encrypted until the S3 transport lands.
 
 ## What changes for the operator
 
@@ -110,27 +120,37 @@ stays packed and encrypted, with rclone moving its ciphertext.
 
   ```toml
   [destinations.offsite.crypt]
-  identity = { env = "SQUIRREL_OFFSITE_IDENTITY" }  # AGE-SECRET-KEY-PQ-1…, the agent's key
-  recovery = "age1pq1…"                             # public; its private half is the recovery kit
+  identity = { file = "~/.squirrel/keys/agent-20260929T101500Z" }  # written by keygen
+  recovery = "age1pq1…"   # public; its private half is the recovery kit
   ```
 
   `password`, `password2` and `obscured` are gone. Several destinations may
-  name the same keys.
-- **`squirrel destination keygen`** creates both keys. It shows the recovery
-  kit, asks for it back to prove it was stored, and prints the block above.
+  name the same keys; each still gets its own data identity and naming key.
+- **`squirrel destination keygen`** creates both keys. It writes the agent
+  identity to a key file, shows the recovery kit, asks for it back to prove it
+  was stored, and prints the block above. `--agent` creates a new agent
+  identity only, and `--recovery` a new kit only, for replacing one key and
+  keeping the other.
+- **No secret is written into the config file.** Every secret field (the
+  `crypt` identity, sftp and kopia passwords, bucket credentials, agent and
+  peer tokens) takes `{ file = … }` or `{ env = … }`, and a literal is refused
+  at config load (section 8).
+- **A new encrypted destination needs one drill before it gates offload.**
+  Its drill is due from the first push, and until the recovery kit has opened
+  it once, the destination earns no offload credit (section 5).
 - **Encrypted mirrors are refused** at config load, with a message naming the
   packed layout.
+- **Encrypted s3, b2 and gcs destinations are refused** at config load, with a
+  message naming the S3 transport they wait for.
 - **`layout = "content-addressed"` is refused** at config load, naming
   `layout = "packed"` with `pack_threshold = 0` as the way to keep an object
   per file.
 - **`local` accepts `crypt`,** so an encrypted USB disk works.
-- **Existing encrypted and packed destinations must start over.** Squirrel
-  isn't in production, so there is no reader for the rclone format or for
-  single-frame packs: point the destination at a fresh root, or wipe it and run
-  `destination reset`. A database that already records packs starts over; the
-  migration refuses it.
+- **Nothing old is read.** There is no reader for rclone's crypt format or for
+  single-frame packs; nothing uses them yet.
 - **Recovery without squirrel** needs age v1.3 or newer (older clients need the
-  `age-plugin-pq` compatibility plugin), zstd and tar. The procedure is in
+  `age-plugin-pq` compatibility plugin), zstd, tar, and BLAKE3 (`b3sum`, or
+  Python's `blake3` package). The procedure is in
   [formats](../docs/src/content/docs/reference/formats.md).
 - **An encrypted destination discloses less:** no source modification times,
   and no path on any layout. Object sizes show only to within a Padmé bucket.
@@ -143,34 +163,46 @@ fixed, keyed, or carry only a run id:
 
 ```
 <root>/
-  .squirrel-naming                             # age: scheme, naming key, recipient set
-  objects/<name("object", blake3)>             # age: the content, padded
-  packs/<name("pack", pack key)>               # age: zstd frames of a tar
-  packs/map-<run>                              # age: placement map (JSONL)
-  <name("volume", volume)>/.squirrel-volume    # age: volume marker
-  <name("volume", volume)>/index/run-<run>     # age: manifest segment (JSONL)
+  .squirrel-keys                               # to agent + kit: naming key, data identities, recipients
+  objects/<name("object", blake3)>             # to the data identity: the content, padded
+  packs/<name("pack", pack key)>               # to the data identity: zstd frames of a tar
+  packs/map-<run>                              # to the data identity: placement map (JSONL)
+  <name("volume", volume)>/.squirrel-keys      # a byte-identical copy of the root's
+  <name("volume", volume)>/.squirrel-volume    # to the data identity: volume marker
+  <name("volume", volume)>/index/run-<run>     # to the data identity: manifest segment (JSONL)
   <name("volume", volume)>/.squirrel-index/index-<time>-run-<run>.db
-                                               # age: ride-along index snapshot
+                                               # to agent + kit: ride-along index snapshot
   <name("volume", volume)>/.squirrel-staging/run-<run>/<hex>
-                                               # age: in-flight artifacts
+                                               # in-flight artifacts
 ```
 
-- **Every file is encrypted to exactly the pinned recipient set**: the agent
-  recipient and the recovery recipient, both `mlkem768x25519`. age refuses to
-  mix post-quantum and classic recipients in one file, so a classic key can't
-  be added by mistake.
+- **Two kinds of age file.** `.squirrel-keys` and index snapshots are
+  encrypted to the pinned pair of recipients: the agent's and the recovery
+  kit's. Every other file is encrypted to the destination's newest data
+  identity. All of them are `mlkem768x25519`, and age refuses to mix
+  post-quantum and classic recipients in one file, so a classic key can't be
+  added by mistake.
 - **No armor.** Files are binary.
 - **Context binding.** age authenticates a file, not its name. Objects and
   packs are bound by content: after decryption they must hash to the BLAKE3 or
-  pack key their name was derived from. Segments, maps, snapshots and markers
-  carry their volume and run id inside the plaintext, and a reader refuses one
-  whose inner id disagrees with its name. That stops a server from replaying
-  an old segment under a newer run's name.
+  pack key their name was derived from. Segments, maps, snapshots and volume
+  markers carry their volume and run id inside the plaintext, and a reader
+  refuses one whose inner id disagrees with its name. That stops a server from
+  replaying an old segment under a newer run's name. Every copy of
+  `.squirrel-keys` is byte-identical to the one in the local store (section 2).
 - **Modification times** are the landing time, never the source file's.
-- **Sizes.** Every file costs about 3.2 KB of header (two post-quantum
-  stanzas), a 16-byte nonce, and 16 bytes per 64 KiB. Files below
-  `pack_threshold` show only as part of a pack's size; objects are padded
-  (below). Counts, run ids and upload times stay visible.
+- **Sizes.** An artifact costs about 1.6 KB of header (one post-quantum
+  stanza), a 16-byte nonce, and 16 bytes per 64 KiB; `.squirrel-keys` and
+  snapshots carry two stanzas, about 3.2 KB. Files below `pack_threshold` show
+  only as part of a pack's size; objects are padded (below). A segment's or
+  placement map's size follows how many paths its run changed, and a
+  snapshot's follows the size of the index. Counts, run ids and upload times
+  stay visible.
+- **Paths through other destinations.** One leak predates this design and
+  stays for now, tracked in #219: the index snapshot that rides
+  along to a plaintext destination is the whole index, so it lists the paths
+  of every volume the machine indexes, including volumes that only go to
+  encrypted destinations.
 
 ### Padding objects
 
@@ -198,19 +230,37 @@ padded = L rounded up to a multiple of 2^(E - S)
   manifest's `size_bytes` says where the content ends, so recovery is
   `age -d … | head -c <size>`, and the BLAKE3 check catches a forgotten `head`.
 - **Only objects are padded.** A pack's size is already the compressed sum of
-  its members, and segments, maps, snapshots and markers disclose nothing a
-  size would add.
+  its members; the other files disclose counts, which stay visible anyway.
 - Padding is always on, like every privacy property, with no key to turn it
   off.
 
 ## 2. Keys
 
-| Key | Secret | Where it lives | Used for |
-|---|---|---|---|
-| agent identity | yes | the pushing machine's config: a literal or `{ env = … }` | the write-time decrypt check, adoption, reading `.squirrel-naming` and markers, restore, recover |
-| recovery recipient | no | config | encrypting every file |
-| recovery kit (its identity) | yes | offline: paper or a password manager | disaster recovery, the recovery drill, changing recipients without the agent identity |
-| naming key | yes | `.squirrel-naming` on the destination | deriving object, pack and volume names |
+```
+ KEPT BY YOU                               ON THE DESTINATION
+ ───────────                               ──────────────────
+
+ agent identity ───┐
+ config or env of  │   either one opens    ┌──────────────────────────────┐
+ the pushing       ├─────────────────────▶ │ .squirrel-keys               │ ◀── byte-identical copies:
+ machine           │                       │   naming key                 │     every volume directory,
+                   │                       │   data identity, one per     │     the local store, and so
+ recovery kit ─────┘                       │   generation                 │     every index snapshot
+ offline: paper or                         │   the recipient pair         │
+ a password manager                        └───────┬──────────────┬───────┘
+                                                   │              │
+                                     derives names │              │ opens
+                                                   ▼              ▼
+                                  objects/…   packs/…   <volume>/index/run-…   packs/map-…
+```
+
+| Key | Secret | How many | Where it lives | Opens |
+|---|---|---|---|---|
+| agent identity | yes | one per pushing machine | a key file on that machine, or its environment | `.squirrel-keys` and snapshots |
+| recovery recipient | no | one, which destinations may share | config | nothing: it is the kit's public half |
+| recovery kit | yes | one | offline: paper or a password manager | `.squirrel-keys` and snapshots |
+| data identity | yes | one per destination and generation | inside `.squirrel-keys` | every other file on the destination |
+| naming key | yes | one per destination | inside `.squirrel-keys` | nothing: it derives object, pack and volume names |
 
 - **Config load refuses** a `crypt` block missing either key, a recipient that
   isn't `mlkem768x25519`, or a recovery recipient equal to the agent's own.
@@ -218,89 +268,121 @@ padded = L rounded up to a multiple of 2^(E - S)
   nobody can open. The cost is that setup doesn't finish until the kit is
   stored. That is a safety property, so it has no flag.
 - **The agent recipient is derived** from the identity; config never lists it.
-- **The identity is 256 random bits,** so it can't be guessed offline.
+- **Every key is 256 random bits,** so none can be guessed offline. Squirrel
+  generates the data identity and the naming key; neither is derived from a
+  key you hold.
 - **A second hardware recipient isn't possible yet.** age's hybrid recipient
   for hardware keys (`age1tagpq1…`) exists, but `age-plugin-yubikey` doesn't
   produce it (checked 2026-09-26), and a classic `age1tag1…` can't share a file
-  with post-quantum recipients.
+  with post-quantum recipients. When it is possible, adding one rewrites
+  `.squirrel-keys` alone.
 
-### `.squirrel-naming`
+### `.squirrel-keys`
 
-- The first `--init` push to an empty root generates a random 32-byte naming
-  key and writes `.squirrel-naming`: an age file, encrypted to both recipients,
-  holding the scheme version, the naming key and the recipient set.
-- Every push reads and decrypts it (one small read). Names come from
+- **Created** by the first `--init` push to an empty root: squirrel generates a
+  naming key and a data identity (generation 1), and encrypts them to the
+  configured recipient pair.
+- **Its plaintext is an age identity file.** age skips lines starting with
+  `#`, so the decrypted file opens every other file on the destination
+  directly. Squirrel reads the `#` lines:
+
+  ```
+  # squirrel-keys v1
+  # naming-key 9a3e…                  (64 hex digits)
+  # recipient agent age1pq1…
+  # recipient recovery age1pq1…
+  # generation 1 2026-09-28T10:00:00Z
+  AGE-SECRET-KEY-PQ-1…
+  # generation 2 2027-03-02T08:15:00Z
+  AGE-SECRET-KEY-PQ-1…
+  ```
+
+  New artifacts are encrypted to the newest generation. A generation is never
+  removed: it is the only key to the files written under it.
+- **One ciphertext, many copies.** Squirrel writes the same bytes to the root,
+  to every volume directory when it is created, and to the local store, in a
+  new `STRICT` table keyed by destination. The store keeps the ciphertext, not
+  the keys: every push decrypts it in memory with the agent identity. So the
+  keys ride along inside every index snapshot on every destination, including
+  unencrypted ones, and disclose nothing there.
+- **Every push compares** the root's copy and its volume's copy with the
+  store's, byte for byte (a read of about 3.5 KB each).
+  - A missing copy is written back from the store's.
+  - A copy that differs is refused: either a rekey stopped partway, which
+    running `rekey` again finishes, or something else wrote it.
+  - A store without a copy refuses the push, unless the root is empty and
+    `--init` is given, and points at `recover --from`.
+- A root holding anything else without `.squirrel-keys` is refused, as today.
+  So is a `.squirrel-keys` that isn't an age file (rclone era), or whose first
+  line isn't `# squirrel-keys v1`.
+- Names come from
   `name(domain, x) = hex(BLAKE3_keyed(naming_key, domain || 0x00 || x))` as
   today; only the key's source changes.
-- The key is also kept in the local store, in a new `STRICT` table keyed by
-  destination, and so rides along inside every (encrypted) index snapshot.
-- A root holding anything else without the marker is refused, as today. So is
-  a marker that isn't an age file (rclone era), or one that decrypts to an
-  unknown scheme.
-- **A missing marker is repaired** as today: when the root still holds this
-  volume's keyed directory and the store knows the key, the push writes the
-  marker back. Without a stored key, the push refuses and points at
-  `recover --from`, which finds the key in a snapshot.
-- **If every copy of the key is gone,** the recovery kit still recovers
-  everything: decrypt every file, recognize segments and maps by their
-  content, and rebuild the name→hash mapping by hashing what the objects
-  decrypt to. That is slow but complete, and a full recovery downloads
-  everything anyway.
+- **The cost of the indirection:** if every copy is gone (the root's, every
+  volume directory's, the store's and every snapshot's), nothing opens,
+  because the data identities exist nowhere else. The copies make that a loss
+  of every piece of metadata squirrel wrote, not of one file.
 
 ### Recipient pinning and `destination rekey`
 
-- The recipient set in `.squirrel-naming` is authoritative. A push whose
-  configured set differs is refused, naming both sets, so a config edit can't
-  silently drop the recovery recipient from new files.
+- The recipient pair in `.squirrel-keys` is authoritative. A push whose
+  configured pair differs is refused, naming both, so a config edit can't
+  silently drop the recovery recipient.
 - **`squirrel destination rekey <destination>`** is the explicit change. It
-  decrypts the marker with the agent identity, or with the recovery kit
-  supplied on stdin, and rewrites it encrypted to the newly configured set. It
-  leaves an audit run.
-- Rekeying changes the recipients of *new* files only. Existing artifacts keep
-  the stanzas they were written with (open question 1).
+  decrypts `.squirrel-keys` with the agent identity, or with the recovery kit
+  supplied on stdin, adds a new data generation, and encrypts the result to
+  the newly configured pair. It writes every copy on the destination (staged,
+  then renamed over the old one), records the store's copy, and leaves an
+  audit run.
+- **No artifact is touched.** The old generations stay in the file, so every
+  file ever written opens with the new keys. A rekey is one small write per
+  volume directory, however large the destination.
+- **Every rekey starts a new generation,** with no flag. A rekey means a key
+  you hold changed. If that key leaked, its holder could have read the old
+  `.squirrel-keys`, so new files go to a data identity it never saw.
+- A rekey that stops partway leaves copies that differ, and pushes refuse
+  until `rekey` runs again, which is safe to repeat.
 
-| What is lost | What still works | What to do |
+| What happened | What still works | What to do |
 |---|---|---|
-| agent identity (the hub died, its config with it) | every file opens with the recovery kit | `recover --from` with the kit, run `keygen` for a new agent identity, then `rekey`. Restoring artifacts written before the rekey takes the kit (`--identity`). |
-| recovery kit | the agent pushes, verifies and restores as before | run `keygen` for a new kit, then `rekey`. Files written before the rekey open only with the agent identity until rewrapped. |
-| both | nothing | by design, there is no back door |
+| agent identity lost (the hub died, its config with it) | the kit opens `.squirrel-keys`, and so every file | `recover --from` with the kit, `keygen --agent`, then `rekey`. Every file, old and new, opens with the new agent identity. |
+| recovery kit lost | the agent pushes, verifies and restores as before | `keygen --recovery`, then `rekey`. Every file opens with the new kit. |
+| a key leaked | everything | a new key of that kind (`keygen --agent` or `keygen --recovery`), then `rekey`. Files written afterwards use a generation the leaked key never opened; files written before stay readable to whoever holds the leaked key and their ciphertext (section 9). |
+| both lost | nothing | by design, there is no back door |
 
 ## 3. Writing an artifact
 
 The encryption layer sits in the one place every artifact passes through: the
-landing in `artifactStore`. A layout never sees ciphertext.
+landing in `transportArtifacts`. A layout never sees ciphertext.
 
 **Staging** streams the source through a single pass:
 
 ```
-source ─▶ BLAKE3 (drift check) ─▶ pad (objects) ─▶ age encrypt ─┬─▶ BLAKE3 + server hash ─▶ sink
-                                                                └─▶ age decrypt (agent identity) ─▶ strip ─▶ BLAKE3
+source ─▶ BLAKE3 (drift check) ─▶ pad (objects) ─▶ age encrypt ─┬─▶ BLAKE3 + server hash ─▶ staged file
+                                                (data identity) └─▶ age decrypt ─▶ strip ─▶ BLAKE3
 ```
 
 - **The drift check** is today's: the plaintext must hash to the indexed sum.
 - **Padding** follows the content of an object; the in-line check strips it by
   the known size before hashing.
-- **The in-line decrypt check** proves the bytes sent open with the agent
-  identity and yield that same sum. It costs CPU only, no extra I/O.
+- **The in-line decrypt check** proves the bytes sent open with the data
+  identity and yield that same sum. An artifact has no other stanza, so this
+  covers every way into it; the kit's way in is `.squirrel-keys`, which the
+  drill checks (section 5). It costs CPU only, no extra I/O.
 - **The ciphertext BLAKE3** becomes the artifact's expected fingerprint. The
-  landing confirms it: a local disk reads it back, an sftp server with a hash
-  command hashes the staged ciphertext.
-- **The recovery stanza can't be checked by the agent,** which doesn't hold
-  the kit. What covers it: age's own test vectors, the pinned recipient set,
-  the kit's confirmation at `keygen`, and the recovery drill (section 5).
-
-**Sinks:**
-
-- **Transport:** `Put` of the staged name, then flush, confirm and rename, as
-  `transportArtifacts` does now.
-- **rclone** (s3, b2 and gcs, until the S3 transport): the ciphertext streams
-  to `rclone rcat`, then the landing is confirmed by size. No rclone crypt
-  remote is configured anywhere.
+  landing confirms it before the rename: a local disk reads it back, and an
+  sftp server with a hash command hashes the staged ciphertext, which must
+  equal the hash squirrel computed while sending.
+- **Landing** is `Put` of the staged name, then flush, confirm and rename, as
+  `transportArtifacts` does now. A staged artifact that fails the in-line
+  check or the confirmation is never renamed.
 
 **Adoption.** An artifact already at its name has someone else's ciphertext,
 since age draws a fresh file key each time. It is adopted only if it decrypts
-with the agent identity to the expected BLAKE3. Its ciphertext fingerprint is
-then recorded. Anything else is refused, and squirrel never replaces it.
+with one of the destination's data identities to the expected BLAKE3. Its
+ciphertext fingerprint is then recorded. Anything else is refused, and squirrel
+never replaces it. Because a rekey keeps every generation, an orphan written
+before a rekey is adopted like any other.
 
 **Packs** are hashed before encryption, so the pack key and a retry within a
 run stay reproducible even though the ciphertext differs each time.
@@ -314,58 +396,78 @@ download every file.
 | Destination | Evidence at landing | Verify pass |
 |---|---|---|
 | `local` + crypt | read-back of the ciphertext, plus the in-line decrypt check: `fingerprint-verified` | re-hashes a rotating slice of ciphertext |
-| `sftp` + crypt, with a hash command | the server's hash of the ciphertext: `fingerprint-verified` | the server re-hashes |
-| `sftp` + crypt, without one (cloudbox) | `presence+size` | presence and size |
-| s3, b2, gcs + crypt | the provider's fingerprint, captured as today and compared with the ciphertext hash squirrel computed while sending, when the algorithms match | provider fingerprints from the listing |
+| `sftp` + crypt, with a hash command (cloudbox, with `hash_algo = "sha256"`) | the server's hash of the staged ciphertext, equal to the hash squirrel computed while sending, plus the in-line decrypt check: `fingerprint-verified` | the server re-hashes, compared with the recorded fingerprint |
+| `sftp` + crypt, without one | `presence+size`, which never gates offload | presence and size |
 
-- **Squirrel knows the expected ciphertext hash** before any capture, because
-  it produced the ciphertext. That is stronger than today, where the
-  fingerprint is whatever the provider reports afterwards. Computing MD5,
-  SHA-1 or SHA-256 alongside BLAKE3 while sending is cheap. While rclone moves
-  the bytes to s3, b2 and gcs, provider fingerprints are captured after the
-  upload, as today; the S3 transport will send its own checksums with each
-  upload.
-- **This closes SAFETY-AUDIT D2** wherever the fingerprint is confirmed at
-  landing. The in-line check proves the ciphertext squirrel produced decrypts
-  to the right content; the confirmed fingerprint proves the destination holds
-  exactly that ciphertext. Together they give decrypt-correctness without
-  downloading anything.
-- **An archive tier is verified from listings,** never thawed.
-- **Decryption happens only** in the write-time check, adoption, reading markers
-  and `.squirrel-naming`, restore, recover and the drill.
+- **Squirrel knows the expected ciphertext hash** because it produced the
+  ciphertext. The server's algorithm (`md5`, `sha1`, `sha256` or `blake3`) is
+  computed alongside BLAKE3 while sending.
+- **The chain back to the source bytes:** the source hashes to its indexed
+  BLAKE3 (the drift check), the ciphertext opens to that BLAKE3 (the in-line
+  check), and the destination holds exactly that ciphertext (the confirmed
+  fingerprint), at landing and at every verify pass.
+- **This closes SAFETY-AUDIT D2** on `local` and on sftp with a hash command.
+  Together, the in-line check and the confirmed fingerprint give
+  decrypt-correctness without downloading anything.
+- **A server hash is the server's answer.** It catches corruption on the way
+  and at rest. A server that lies about it is caught only by a download, as
+  restore and the drill do.
+- **Decryption happens only** in the write-time check, adoption, reading
+  `.squirrel-keys`, restore, recover and the drill.
 - `cloudbox` moves from "can't gate offload" (an rclone crypt mirror) to
-  gating at `presence+size`, like any content destination on a server that
-  runs no programs.
+  `fingerprint-verified`: its server runs `sha256sum`.
 
 ## 5. The recovery kit and the drill
 
 - **`squirrel destination keygen`** generates an agent identity and a recovery
-  identity and prints the recovery kit: the identity string (about 80
-  characters) with a short note on what it opens and where the procedure lives.
-  It then asks for the kit back and compares it, so a transcription mistake
-  shows up while it is still harmless. Only then does it print the `crypt`
-  block. `--no-confirm` skips the check for scripted setups and says so.
+  identity. It writes the agent identity to a new key file under
+  `~/.squirrel/keys/` (or `--out <path>`), with the checks of section 8, so
+  that secret never passes through a terminal. It prints the recovery kit:
+  the identity string (about 80 characters) with a short note on what it
+  opens and where the procedure lives. It then asks for the kit back and
+  compares it, so a transcription mistake shows up while it is still
+  harmless. Only then does it print the `crypt` block. `--agent` and
+  `--recovery` generate one of the two keys only; `--recovery` asks for the
+  kit back the same way. `--no-confirm` skips the check for scripted setups
+  and says so.
 - **`squirrel verify --recovery-kit <file|-> [<destination>]`** is the drill.
-  It decrypts `.squirrel-naming`, the newest segment of each volume and a
-  sample of recent artifacts with the kit alone, and leaves an audit run.
-  Without a destination it drills every encrypted destination whose recovery
-  recipient the kit matches, so destinations sharing a kit take one drill. A
-  password manager can feed it: `<read the kit> | squirrel verify --recovery-kit -`.
+  It decrypts the root's `.squirrel-keys` with the kit alone, then opens the
+  newest segment of each volume and a sample of recent artifacts with the data
+  identities inside, and leaves an audit run. Without a destination it drills
+  every encrypted destination whose recovery recipient the kit matches, so
+  destinations sharing a kit take one drill. A password manager can feed it:
+  `<read the kit> | squirrel verify --recovery-kit -`.
 - **The drill is asked for monthly.** Only a human can prove the kit still
   exists and still opens the destination, since the agent never holds it. This
   is the one routine act squirrel asks of a person, an exception recorded in
   [ux-principles](ux-principles.md) §1.
   - `recovery_drill_every` in the `crypt` block sets the cadence: `720h` by
-    default, counted from the last drill, or from the destination's first push
-    when there was none.
+    default, counted from the last drill. A destination that has never been
+    drilled is due from its first push, and `status` says "recovery drill:
+    never run".
   - When it is due, `status` and the TUI show the destination as needing
     attention, naming the command, and every push run for it carries a warning.
-    It is a reminder, not a latch: it blocks nothing, turns nothing red, and
-    clears with the next drill.
+    The monthly drill is a reminder, not a latch: it blocks nothing, turns
+    nothing red, and clears with the next drill.
   - `recovery_drill_every = "off"` opts out. `status` and the TUI then say
     "recovery drill: off" for the destination, so the choice stays visible.
-- The kit's confirmation at `keygen` and the pinned recipient set cover the
-  recovery stanza's correctness; the drill covers the kit still being there.
+- **The first drill gates offload credit.** `keygen`'s confirmation proves
+  the kit was copied down, but not that the configured `recovery` recipient
+  is that kit's public half, nor that the kit opens this destination. Until a
+  drill proves both, the destination earns no offload credit: an unproven
+  kit may not stand behind deleting the other copy.
+  - The offload gate refuses with the reason, naming
+    `squirrel verify --recovery-kit`. Pushes, verify and restore run as usual.
+  - A durability pull carries whether the destination's current kit has been
+    drilled, as it carries the verify cadence, so a machine gating on relayed
+    evidence waits too.
+  - A drill counts for the recovery recipient it proved. A `rekey` to a new
+    recovery recipient starts over: the drill is due at once, and offload
+    credit waits for it.
+  - `recovery_drill_every = "off"` waives this too, visibly.
+- The in-line check proves every artifact opens with its data identity; the
+  drill proves the kit opens `.squirrel-keys`, which holds them all. Together
+  they cover every file.
 
 ## 6. Seekable packs
 
@@ -375,10 +477,10 @@ downloads the pack and decompresses it from the start.
 
 **Format:**
 
-- The pack writer closes a zstd frame after the member that brings the frame's
-  uncompressed bytes to 1 MiB or more, and starts the next member in a new
-  frame. A member above 1 MiB (up to `pack_threshold`) sits alone in its frame.
-  The tar's end-of-archive blocks close the last frame.
+- The pack writer starts a new zstd frame before a member that would take the
+  current frame past 1 MiB of uncompressed bytes, unless the frame is still
+  empty. A member above 1 MiB (up to `pack_threshold`) therefore sits alone in
+  its frame. The tar's end-of-archive blocks close the last frame.
 - Concatenated frames are a valid zstd stream, so `zstd -d | tar -x` reads a
   pack as before.
 - Frame boundaries depend only on member order and sizes, and encoder
@@ -396,18 +498,16 @@ downloads the pack and decompresses it from the start.
   the pack; `frame_start` is where the frame's bytes begin in the uncompressed
   tar. The member's data is at `offset - frame_start` in the decompressed frame.
 - **Schema:** a forward migration rebuilds `pack_members` with
-  `frame_offset`, `frame_length` and `frame_start` as `NOT NULL` columns. No
-  packed destination is in use, so there is no reader for single-frame packs:
-  the migration refuses a database that already records packs, instead of
-  deleting anything, and such a database starts over.
+  `frame_offset`, `frame_length` and `frame_start` as `NOT NULL` columns.
+  Nothing records packs yet, so no rows are carried forward.
 
 **Reading:**
 
 - The transport gains a ranged read: `GetRange(ctx, name, offset, length)`.
-  Local disks and sftp read at an offset; rclone uses `cat --offset --count`;
-  the S3 transport will send a range request.
-- On an encrypted pack, age's `DecryptReaderAt` maps the frame's plaintext range
-  onto the 64 KiB chunks that cover it and fetches only those.
+  Local disks and sftp read at an offset; the S3 transport will send a range
+  request.
+- On an encrypted pack, age's `DecryptReaderAt` reads the header and the final
+  chunk, then only the 64 KiB chunks that cover the frame.
 - **Restore chooses per pack:** ranged reads of the wanted frames (adjacent ones
   merged) when they add up to less than half the pack's compressed size, one
   end-to-end stream otherwise.
@@ -419,46 +519,65 @@ somewhat worse. The testbed benchmark measures the ratio on `pics` and `trip`
 against today's single frame. If the loss is material, the frame target grows;
 it is a constant, not a config key.
 
-On Glacier-style tiers a read first thaws the whole object, so the gain there
-is download volume, not retrieval cost. On sftp and on S3 tiers with immediate
-access, restoring one photo reads about a megabyte instead of up to 512 MiB.
+On sftp, restoring one photo reads about a megabyte instead of up to 512 MiB.
 
 ## 7. Restore and recover
 
-- **Restore** decrypts with the agent identity. `--identity <file|->` supplies
-  another, typically the recovery kit after a rekey. A key is never accepted as
-  a command-line argument.
-- **`recover --from`** needs an identity to read `.squirrel-naming`, the
-  markers and the snapshot. On a rebuilt machine that is usually the kit, given
-  through `--identity`.
+- **Restore** decrypts with the data identities in the store's
+  `.squirrel-keys`, which the agent identity opens. `--identity <file|->`
+  supplies another key to open it, typically the recovery kit on a rebuilt
+  machine before `keygen --agent`. A key is never accepted as a command-line
+  argument.
+- **`recover --from`** needs an identity to open `.squirrel-keys` and the
+  snapshot. On a rebuilt machine that is the kit, given through `--identity`.
+  It takes the root's copy of `.squirrel-keys`, or a volume directory's, or the
+  newest snapshot's, and records it in the rebuilt store.
 - **Recovery without squirrel** ([formats](../docs/src/content/docs/reference/formats.md)
   is rewritten):
-  1. `age -d -i kit.txt .squirrel-naming` gives the naming key.
-  2. Derive the volume directory's name, replay its segments (each decrypted
-     with `age -d`), and resolve a path to its BLAKE3.
+  1. `age -d -i kit.txt .squirrel-keys > keys.txt`. `keys.txt` opens every
+     other file, and its `# naming-key` line holds the naming key.
+  2. Derive the volume directory's name with keyed BLAKE3 (formats shows it in
+     Python; `b3sum --keyed` computes the same), replay its segments (each
+     decrypted with `age -d -i keys.txt`), and resolve a path to its BLAKE3.
   3. Derive the object's name and run
-     `age -d -i kit.txt objects/<name> | head -c <size_bytes> > file`.
-     For a packed file: `age -d -i kit.txt packs/<name> | zstd -d | tar -xO <blake3>`.
-  4. The recovered bytes hash back to the BLAKE3, so recovery checks itself.
+     `age -d -i keys.txt objects/<name> | head -c <size_bytes> > file`.
+     For a packed file: `age -d -i keys.txt packs/<name> | zstd -d | tar -xO <blake3>`.
+  4. The recovered bytes hash back to the BLAKE3 (`b3sum`), so recovery checks
+     itself.
 
 ## 8. Configuration and dispatch
 
-- **`crypt`** takes `identity` (a secret: a literal or `{ env = … }`),
-  `recovery` (an `age1pq1…` string) and `recovery_drill_every` (a duration or
-  `"off"`, default `720h`). Allowed on `local`, `sftp`, `s3`, `b2` and
-  `gcs` with `layout = "packed"`. Refused on a mirror and on kopia.
+- **`crypt`** takes `identity` (a secret), `recovery` (an `age1pq1…`
+  string, public, so a literal) and `recovery_drill_every` (a duration or
+  `"off"`, default `720h`). Allowed on `local` and `sftp` with
+  `layout = "packed"`. Refused on a mirror, on kopia, and on s3, b2 and gcs
+  until the S3 transport lands.
+- **Secrets never sit in the config file.** Every secret field (the `crypt`
+  identity, the sftp and kopia passwords, s3, b2 and gcs credentials, the
+  agent token and peer bearer tokens) takes one of two forms, and config load
+  refuses a literal, naming both:
+  - `{ file = "…" }`: the file's content, without a trailing newline, is the
+    secret. Config load refuses a file that isn't a regular file owned by the
+    user running squirrel, that others can read or write, or that lies inside
+    any volume's path. That last check is against squirrel's own
+    configuration: a volume indexes everything under its path, so a key file
+    inside one would be copied, in the clear, to every destination of that
+    volume.
+  - `{ env = "…" }`: the variable's value, as today.
+- **rclone.conf,** which squirrel renders with resolved secrets beside the
+  config file, gets the key file's checks until the S3 transport retires it.
 - **`layout`** accepts `mirror` and `packed`. `pack_threshold = 0` is valid
   and stores every file as an object. The content-addressed handler, its
   constant and its tests go; the planner, the artifact stores and
   `remote_objects` stay, because packed objects use them.
 - **`Destination.Native()` stops depending on crypt:** `local` and `sftp` are
-  native with or without it. Encrypted s3, b2 and gcs destinations use
-  `rcloneArtifacts`, with the encryption layer in front.
+  native with or without it. `rcloneArtifacts` never handles an encrypted
+  destination.
 - **rclone.conf** renders no crypt sections. The obscuring of crypt passwords
   and `CryptRemoteName` go away.
 - **`hash_algo`** values valid only behind crypt (`crc32`, `xxh3`, `xxh128`)
-  go away. On native sftp, the server hash runs over ciphertext, and its
-  allowed values stay `md5`, `sha1`, `sha256` and `blake3`.
+  go away. On sftp, the server hash runs over ciphertext, and its allowed
+  values stay `md5`, `sha1`, `sha256` and `blake3`.
 - **The encrypted mirror's size-and-mtime comparison** and its shallow run
   recording go away with the encrypted mirror.
 
@@ -471,57 +590,90 @@ access, restoring one photo reads about a megabyte instead of up to 512 MiB.
   destination without squirrel follows the procedure above.
 - **Password-only recovery.** The kit is a random key that must be stored; it
   can't be remembered. What we gain is that it can't be guessed.
-- **Existing encrypted and packed destinations.** They must be pushed again.
+- **Encrypted cloud destinations, until the S3 transport lands.** `s3archive`
+  can't be encrypted in between.
+- **Recovery without any copy of `.squirrel-keys`.** The data identities exist
+  only there (section 2).
+- **Revoking a leaked data generation.** A rekey keeps new files away from a
+  leaked key, but files written before stay readable to whoever holds it and
+  their ciphertext. Only re-encrypting them and deleting the old ciphertext
+  would change that.
 - **About 1% of storage** for padding objects.
 
 ## 10. What the tests must cover
 
-- **Format:** a file squirrel writes decrypts with the age library alone,
-  using either identity. Test vectors pin the naming derivation and the
-  `.squirrel-naming` layout.
+- **Format:** `.squirrel-keys` decrypts with the age library alone, using
+  either held identity, and its plaintext works as an age identity file that
+  opens every other file. Test vectors pin the naming derivation and the
+  `.squirrel-keys` layout.
 - **Recovery with the kit alone:** a full restore of a volume from each layout,
   using only the recovery identity and the destination.
 - **Tampering:** a truncated artifact, a swapped object, a segment replayed
-  under a newer run's name, and a marker from another root are each refused,
-  not restored.
-- **Recipient drift:** a configured set that differs from the marker's is
-  refused; `rekey` changes it and leaves an audit run.
-- **The in-line decrypt check:** an encryptor wired to a wrong recipient fails
-  the landing before anything is recorded.
+  under a newer run's name, and a `.squirrel-keys` copy that differs from the
+  store's are each refused, not restored.
+- **Recipient drift and rekey:** a configured pair that differs from the
+  file's is refused. `rekey` adds a generation, rewrites every copy and leaves
+  an audit run; afterwards every earlier file opens with the new agent
+  identity and with the new kit. An interrupted rekey refuses pushes until it
+  runs again.
+- **Copies:** a missing copy is written back from the store's; every index
+  snapshot, on encrypted and unencrypted destinations alike, carries the keys
+  only as ciphertext.
+- **The in-line decrypt check:** an encryptor wired to a wrong data identity
+  fails the landing before anything is renamed or recorded.
+- **Evidence:** on sftp with a hash command, a staged artifact whose server
+  hash disagrees with the one computed while sending is never renamed, and
+  verify compares the server's re-hash with the recorded fingerprint.
 - **Adoption:** foreign ciphertext at an artifact's name is adopted only when
-  it decrypts to the expected content, and never replaced.
-- **Config:** crypt on a mirror or kopia, a classic recipient, a missing
-  recovery recipient, and `layout = "content-addressed"` are each refused at
-  load. `pack_threshold = 0` stores every file as an object.
+  it decrypts with one of the data identities to the expected content,
+  including one written before a rekey, and is never replaced.
+- **Config:** crypt on a mirror, kopia, s3, b2 or gcs, a classic recipient, a
+  missing recovery recipient, and `layout = "content-addressed"` are each
+  refused at load. `pack_threshold = 0` stores every file as an object.
+- **Secrets:** a literal in any secret field is refused at load; so is a key
+  file that others can read, that another user owns, or that lies inside a
+  volume's path, and an rclone.conf in the same position. `keygen` writes a
+  key file that passes these checks.
 - **Padding:** every object's stored size is its Padmé bucket plus the
   fixed age overhead, restore and the recovery procedure strip it, and a
   missing strip fails the BLAKE3 check.
-- **The drill reminder:** it appears once the cadence passes, on `status`, the
-  TUI and push runs; a drill clears it; `"off"` replaces it with the visible
-  note; and one drill covers every destination sharing the kit.
+- **The drill reminder:** a new destination is due from its first push; the
+  reminder appears once the cadence passes, on `status`, the TUI and push
+  runs; a drill clears it; `"off"` replaces it with the visible note; and one
+  drill covers every destination sharing the kit.
+- **The first drill and offload:** the gate refuses content backed only by a
+  destination whose current kit was never drilled, on the pushing machine and
+  through relayed evidence alike; a drill lifts it; a `rekey` to a new
+  recovery recipient brings it back; `"off"` waives it.
 - **Seekable packs:** a ranged restore equals a streamed restore member for
-  member, frame boundaries are reproducible, and the migration refuses a
-  database that records packs. The crash and model suites from #217 run over encrypted
-  destinations on both transports.
+  member, and frame boundaries are reproducible. The crash and model suites
+  from #217 run over encrypted destinations on both transports.
 
 ## 11. Documents to amend
 
 In the pull request that implements this, each described as it then is:
 
 - **Docs:** `layouts/encrypted.md` (rewritten), `reference/formats.md` (the
-  naming key's source, the recovery procedure, the placement map's frame
-  fields), `reference/on-disk-layout.md`, `reference/configuration.md`,
-  `reference/cli.md` (`keygen`, `rekey`, `verify --recovery-kit`,
-  `--identity`), the content-addressed page and its sidebar entry removed,
-  every page and design document that names that layout, the packed, mirror
-  and kopia layout pages,
-  the verification, restore, syncing, recovery and offloading guides,
+  naming key's source, `.squirrel-keys`, the recovery procedure, the placement
+  map's frame fields), `reference/on-disk-layout.md`,
+  `reference/configuration.md` (the `file` and `env` secret forms, and the
+  refusal of literals), `configuration/config-file.md`,
+  `reference/cli.md` (`keygen` and its `--agent`, `--recovery` and `--out`,
+  `rekey`, `verify --recovery-kit`, `--identity`), `concepts/runs.md` (the
+  drill's and rekey's run kinds), the agent and peer-sync guides (token
+  forms),
+  the content-addressed page and its sidebar entry removed, every page and
+  design document that names that layout, the packed, mirror and kopia layout
+  pages, the verification, restore, syncing, recovery and offloading guides,
   `configuration/destinations.md`, `configuration/index-snapshots.md`,
   `index.mdx`, and `README.md`.
-- **Design:** `reference-setup.md` (cloudbox's row as encrypted packed, the topology arrows, the
-  disclosure paragraph, and cloudbox joining the gate-eligible targets),
-  `testbed.md`, and this document's status. `ux-principles.md` §1 already
-  records the drill's exception, in the pull request that proposes this design.
+- **Design:** `reference-setup.md` (cloudbox's row as encrypted packed on a
+  server that runs only hash commands, the topology arrows, the disclosure
+  paragraph, cloudbox joining the gate-eligible targets, and s3archive waiting
+  for the S3 transport to be encrypted), `testbed.md`, and this document's
+  status. `ux-principles.md` §1 already records the drill's exception and
+  the first drill's hold on offload credit, in the pull request that proposes
+  this design.
 - **Audit documents:** SAFETY-AUDIT D2 closed, and the crypt remarks in its
   summary and in D1; friction-log F12, F21 and F31 annotated.
 
@@ -529,23 +681,24 @@ In the pull request that implements this, each described as it then is:
 
 One branch, one draft pull request, sessions in order:
 
-1. **Keys, the marker and the native encryption layer.** It starts by retiring
-   the content-addressed layout, so the rest of the work targets one content
-   layout. Then the `crypt` block,
-   `keygen`, `.squirrel-naming` and the stored naming key, recipient pinning,
-   the encryption layer with object padding in `transportArtifacts`, and the
+1. **Keys, `.squirrel-keys` and the native encryption layer.** It starts by
+   retiring the content-addressed layout, so the rest of the work targets one
+   content layout. Then the `file` and `env` secret forms and the refusal of
+   literals, the `crypt` block, `keygen`, `.squirrel-keys` and its
+   copies in the store and every volume directory, recipient pinning, the
+   encryption layer with object padding in `transportArtifacts`, and the
    evidence rows for `local` and `sftp`. The shared content-addressed and
    packed test fixtures are encrypted sftp destinations behind the fake rclone
    shim today (about 80 uses); they become packed fixtures on the native
    transports first, so every later step tests the real path.
-2. **rclone as a byte mover, restore and recover.** The encryption layer in
-   front of `rcloneArtifacts` (`rcat`), removal of rclone crypt, restore and
-   recover with `--identity`, `rekey`, and the recovery procedure in
+2. **rclone crypt removed, restore, recover and rekey.** Removal of rclone
+   crypt and the refusal of encrypted s3, b2 and gcs, restore and recover with
+   `--identity`, `rekey` with its generations, and the recovery procedure in
    formats.md.
 3. **Seekable packs.** The frame writer, the placement map fields and the
-   migration, `GetRange` on every transport and on rclone, and the restore
-   strategy.
-4. **Drill, hardening and wrap-up.** `verify --recovery-kit`, the tampering
+   migration, `GetRange` on `local` and `sftp`, and the restore strategy.
+4. **Drill, hardening and wrap-up.** `verify --recovery-kit`, the first
+   drill's hold on offload credit (locally and in durability pulls), the tampering
    suite, the docs framing review, reference-setup.md, the testbed walk, and the
    benchmark (encryption throughput and the compression ratio of framed packs).
 
@@ -560,15 +713,17 @@ Decided on 2026-09-26:
 2. **The age format,** not byte-compatible with rclone crypt.
 3. **Post-quantum hybrid recipients only** (`mlkem768x25519`).
 4. **Two recipients from the start, both required:** the agent identity and
-   the recovery recipient.
+   the recovery recipient. Since decision 11, they encrypt `.squirrel-keys`
+   and snapshots.
 5. **The agent holds its identity.** Verification runs on ciphertext;
    decryption is for the write-time check, adoption, restore and recovery.
-6. **A random naming key,** stored in `.squirrel-naming` and encrypted to both
-   recipients.
+6. **A random naming key,** stored on the destination and encrypted to both
+   recipients. Since decision 11, it lives in `.squirrel-keys`.
 7. **Seekable packs** are part of this redesign.
 8. **The recovery drill is asked for monthly,** as a warning on routine
    surfaces, with a per-destination opt-out that stays visible. It is the one
    exception to "no routine act by hand", recorded in ux-principles.md.
+   Decision 15 adds the first drill's hold on offload credit.
 9. **Objects are padded with Padmé,** always, for about 1% of storage.
 10. **The content-addressed layout is retired.** It was packed with
     `pack_threshold = 0`; one content layout halves the work of every session,
@@ -576,9 +731,31 @@ Decided on 2026-09-26:
     recovery per file (now `head -c` on an object, or a pack extraction), and
     a future retention policy that deletes objects instead of rewriting packs.
 
+Decided on 2026-09-28:
+
+11. **A per-destination data identity.** Artifacts are encrypted to a random
+    data identity kept in `.squirrel-keys`, which the agent identity and the
+    recovery kit open. A rekey rewrites `.squirrel-keys` and starts a new
+    generation; no artifact is rewritten. The agent's write-time check covers
+    every artifact's only stanza, and the drill covers the kit's way in.
+12. **Crypt only on `local` and `sftp`** until the S3 transport lands.
+    Encrypted s3, b2 and gcs destinations are refused, and rclone moves no
+    ciphertext.
+13. **cloudbox is verified by its server's `sha256sum`,** at landing and on
+    every verify pass. A `presence+size` landing never gates offload.
+
+Decided on 2026-09-29:
+
+14. **No secret in the config file.** Every secret field takes
+    `{ file = … }` or `{ env = … }`; a literal is refused. A key file must be
+    private to the user running squirrel and lie outside every volume's path.
+    `keygen` writes the agent identity to such a file.
+15. **The first drill gates offload credit.** A destination is due for its
+    drill from the first push, and earns no offload credit until its current
+    kit has been drilled once. The monthly drill stays a reminder.
+
 Open:
 
-1. **Rewrapping existing artifacts** after a rekey. age's detached-header API
-   can rewrap a file key without re-encrypting the payload, but each artifact
-   is still rewritten whole. Needed only when a key is lost, so it can wait for
-   a real case.
+1. ~~**Rewrapping existing artifacts** after a rekey.~~ Decided on 2026-09-28:
+   decision 11 makes it unnecessary, since a rekey rewrites only
+   `.squirrel-keys`.
