@@ -96,7 +96,7 @@ tools, and BLAKE3 evidence that gates offload.
   `{ env = … }`, never a literal;
 - the names derived from the naming key;
 - evidence, verify, restore and recover on encrypted destinations;
-- the recovery drill, and the first drill as a condition for offload credit;
+- the recovery drill, and a current drill as a condition for offload credit;
 - Padmé padding of objects;
 - seekable packs, encrypted or not, with ranged reads on `local` and `sftp`;
 - the recovery procedure without squirrel.
@@ -135,9 +135,9 @@ packed destination written natively over sftp and verified by its server's
   `crypt` identity, sftp and kopia passwords, bucket credentials, agent and
   peer tokens) takes `{ file = … }` or `{ env = … }`, and a literal is refused
   at config load (section 8).
-- **A new encrypted destination needs one drill before it gates offload.**
-  Its drill is due from the first push, and until the recovery kit has opened
-  it once, the destination earns no offload credit (section 5).
+- **An encrypted destination gates offload only while its drill is
+  current.** From the first push until the first drill, and whenever the
+  monthly drill is overdue, it earns no offload credit (section 5).
 - **Encrypted mirrors are refused** at config load, with a message naming the
   packed layout.
 - **Encrypted s3, b2 and gcs destinations are refused** at config load, with a
@@ -443,26 +443,31 @@ download every file.
   [ux-principles](ux-principles.md) §1.
   - `recovery_drill_every` in the `crypt` block sets the cadence: `720h` by
     default, counted from the last drill. A destination that has never been
-    drilled is due from its first push, and `status` says "recovery drill:
-    never run".
-  - When it is due, `status` and the TUI show the destination as needing
-    attention, naming the command, and every push run for it carries a warning.
-    The monthly drill is a reminder, not a latch: it blocks nothing, turns
-    nothing red, and clears with the next drill.
+    drilled is overdue from its first push, and `status` says "recovery
+    drill: never run".
+  - The reminder starts when three quarters of the cadence have passed (day
+    23 of 30 by default): `status` and the TUI show the destination as
+    needing attention, naming the command, and every push run for it carries
+    a warning. It clears with the next drill.
   - `recovery_drill_every = "off"` opts out. `status` and the TUI then say
     "recovery drill: off" for the destination, so the choice stays visible.
-- **The first drill gates offload credit.** `keygen`'s confirmation proves
-  the kit was copied down, but not that the configured `recovery` recipient
-  is that kit's public half, nor that the kit opens this destination. Until a
-  drill proves both, the destination earns no offload credit: an unproven
-  kit may not stand behind deleting the other copy.
+- **A current drill is a condition of offload credit.** `keygen`'s
+  confirmation proves the kit was copied down, but not that the configured
+  `recovery` recipient is that kit's public half, nor that the kit opens this
+  destination; only a drill proves that, and only a recent drill proves the
+  kit still exists. So a destination earns offload credit only while its
+  current kit has been drilled within the cadence: an unproven kit may not
+  stand behind deleting the other copy.
+  - An overdue drill holds offload credit alone. Pushes, verify and restore
+    run as usual, and nothing turns red.
   - The offload gate refuses with the reason, naming
-    `squirrel verify --recovery-kit`. Pushes, verify and restore run as usual.
-  - A durability pull carries whether the destination's current kit has been
-    drilled, as it carries the verify cadence, so a machine gating on relayed
-    evidence waits too.
+    `squirrel verify --recovery-kit`. The reminder's quarter-cadence lead
+    means a drill in time never stalls an offload.
+  - A durability pull carries the destination's last drill time and cadence,
+    as it carries the verify cadence, so a machine gating on relayed evidence
+    stops crediting it at the same moment, without waiting for another pull.
   - A drill counts for the recovery recipient it proved. A `rekey` to a new
-    recovery recipient starts over: the drill is due at once, and offload
+    recovery recipient starts over: the drill is overdue at once, and offload
     credit waits for it.
   - `recovery_drill_every = "off"` waives this too, visibly.
 - The in-line check proves every artifact opens with its data identity; the
@@ -637,13 +642,14 @@ On sftp, restoring one photo reads about a megabyte instead of up to 512 MiB.
 - **Padding:** every object's stored size is its Padmé bucket plus the
   fixed age overhead, restore and the recovery procedure strip it, and a
   missing strip fails the BLAKE3 check.
-- **The drill reminder:** a new destination is due from its first push; the
-  reminder appears once the cadence passes, on `status`, the TUI and push
-  runs; a drill clears it; `"off"` replaces it with the visible note; and one
-  drill covers every destination sharing the kit.
-- **The first drill and offload:** the gate refuses content backed only by a
-  destination whose current kit was never drilled, on the pushing machine and
-  through relayed evidence alike; a drill lifts it; a `rekey` to a new
+- **The drill reminder:** a new destination shows it from its first push; it
+  appears once three quarters of the cadence pass, on `status`, the TUI and
+  push runs; a drill clears it; `"off"` replaces it with the visible note; and
+  one drill covers every destination sharing the kit.
+- **The drill and offload:** the gate refuses content backed only by a
+  destination whose current kit was never drilled or whose drill is overdue,
+  on the pushing machine and through relayed evidence alike, where the credit
+  lapses on time without another pull; a drill lifts it; a `rekey` to a new
   recovery recipient brings it back; `"off"` waives it.
 - **Seekable packs:** a ranged restore equals a streamed restore member for
   member, and frame boundaries are reproducible. The crash and model suites
@@ -672,8 +678,7 @@ In the pull request that implements this, each described as it then is:
   paragraph, cloudbox joining the gate-eligible targets, and s3archive waiting
   for the S3 transport to be encrypted), `testbed.md`, and this document's
   status. `ux-principles.md` §1 already records the drill's exception and
-  the first drill's hold on offload credit, in the pull request that proposes
-  this design.
+  its hold on offload credit, in the pull request that proposes this design.
 - **Audit documents:** SAFETY-AUDIT D2 closed, and the crypt remarks in its
   summary and in D1; friction-log F12, F21 and F31 annotated.
 
@@ -697,8 +702,8 @@ One branch, one draft pull request, sessions in order:
    formats.md.
 3. **Seekable packs.** The frame writer, the placement map fields and the
    migration, `GetRange` on `local` and `sftp`, and the restore strategy.
-4. **Drill, hardening and wrap-up.** `verify --recovery-kit`, the first
-   drill's hold on offload credit (locally and in durability pulls), the tampering
+4. **Drill, hardening and wrap-up.** `verify --recovery-kit`, the drill's
+   hold on offload credit (locally and in durability pulls), the tampering
    suite, the docs framing review, reference-setup.md, the testbed walk, and the
    benchmark (encryption throughput and the compression ratio of framed packs).
 
@@ -723,7 +728,7 @@ Decided on 2026-09-26:
 8. **The recovery drill is asked for monthly,** as a warning on routine
    surfaces, with a per-destination opt-out that stays visible. It is the one
    exception to "no routine act by hand", recorded in ux-principles.md.
-   Decision 15 adds the first drill's hold on offload credit.
+   Decision 15 makes a current drill a condition of offload credit.
 9. **Objects are padded with Padmé,** always, for about 1% of storage.
 10. **The content-addressed layout is retired.** It was packed with
     `pack_threshold = 0`; one content layout halves the work of every session,
@@ -750,9 +755,12 @@ Decided on 2026-09-29:
     `{ file = … }` or `{ env = … }`; a literal is refused. A key file must be
     private to the user running squirrel and lie outside every volume's path.
     `keygen` writes the agent identity to such a file.
-15. **The first drill gates offload credit.** A destination is due for its
-    drill from the first push, and earns no offload credit until its current
-    kit has been drilled once. The monthly drill stays a reminder.
+15. **A current drill is a condition of offload credit.** A destination
+    earns offload credit only while its current kit has been drilled within
+    `recovery_drill_every`: never from the first push until the first drill,
+    and again once a drill is overdue. The reminder starts at three quarters
+    of the cadence, so a timely drill never stalls an offload. Pushes, verify
+    and restore never wait for a drill.
 
 Open:
 
