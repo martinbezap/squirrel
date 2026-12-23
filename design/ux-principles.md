@@ -40,10 +40,8 @@ already reads, well before it falls due, and never a failure. One thing
 waits for it: a destination whose kit hasn't been drilled within the
 cadence earns no offload credit, because an unproven kit must not stand
 behind deleting the other copy. Pushes, verification and restore never
-wait. It can be turned off per destination, and a destination that has
-turned it off says so. A
-new routine human act needs the same bar: something the agent
-structurally cannot do, whose absence can lose data.
+wait. It has no off switch. A new routine human act needs the same bar:
+something the agent structurally cannot do, whose absence can lose data.
 
 ## 2. The CLI is for change and for questions — never for operations
 

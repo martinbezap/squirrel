@@ -121,7 +121,7 @@ packed destination written natively over sftp and verified by its server's
   ```toml
   [destinations.offsite.crypt]
   identity = { file = "~/.squirrel/keys/agent-20260929T101500Z" }  # written by keygen
-  recovery = "age1pq1…"   # public; its private half is the recovery kit
+  recovery = "age1pq1…"   # its private half is the recovery kit
   ```
 
   `password`, `password2` and `obscured` are gone. Several destinations may
@@ -137,7 +137,9 @@ packed destination written natively over sftp and verified by its server's
   at config load (section 8).
 - **An encrypted destination gates offload only while its drill is
   current.** From the first push until the first drill, and whenever the
-  monthly drill is overdue, it earns no offload credit (section 5).
+  drill is overdue, it earns no offload credit (section 5).
+- **One machine pushes to an encrypted destination.** A second machine's push
+  is refused (section 2).
 - **Encrypted mirrors are refused** at config load, with a message naming the
   packed layout.
 - **Encrypted s3, b2 and gcs destinations are refused** at config load, with a
@@ -171,15 +173,15 @@ fixed, keyed, or carry only a run id:
   <name("volume", volume)>/.squirrel-volume    # to the data identity: volume marker
   <name("volume", volume)>/index/run-<run>     # to the data identity: manifest segment (JSONL)
   <name("volume", volume)>/.squirrel-index/index-<time>-run-<run>.db
-                                               # to agent + kit: ride-along index snapshot
+                                               # to the data identity: ride-along index snapshot
   <name("volume", volume)>/.squirrel-staging/run-<run>/<hex>
                                                # in-flight artifacts
 ```
 
-- **Two kinds of age file.** `.squirrel-keys` and index snapshots are
-  encrypted to the pinned pair of recipients: the agent's and the recovery
-  kit's. Every other file is encrypted to the destination's newest data
-  identity. All of them are `mlkem768x25519`, and age refuses to mix
+- **Two kinds of age file.** `.squirrel-keys` is encrypted to the pinned pair
+  of recipients: the agent's and the recovery kit's. Every other file, index
+  snapshots included, is encrypted to the destination's newest data identity.
+  All of them are `mlkem768x25519`, and age refuses to mix
   post-quantum and classic recipients in one file, so a classic key can't be
   added by mistake.
 - **No armor.** Files are binary.
@@ -192,8 +194,8 @@ fixed, keyed, or carry only a run id:
   `.squirrel-keys` is byte-identical to the one in the local store (section 2).
 - **Modification times** are the landing time, never the source file's.
 - **Sizes.** An artifact costs about 1.6 KB of header (one post-quantum
-  stanza), a 16-byte nonce, and 16 bytes per 64 KiB; `.squirrel-keys` and
-  snapshots carry two stanzas, about 3.2 KB. Files below `pack_threshold` show
+  stanza), a 16-byte nonce, and 16 bytes per 64 KiB; `.squirrel-keys` carries
+  two stanzas, about 3.2 KB. Files below `pack_threshold` show
   only as part of a pack's size; objects are padded (below). A segment's or
   placement map's size follows how many paths its run changed, and a
   snapshot's follows the size of the index. Counts, run ids and upload times
@@ -256,9 +258,9 @@ padded = L rounded up to a multiple of 2^(E - S)
 
 | Key | Secret | How many | Where it lives | Opens |
 |---|---|---|---|---|
-| agent identity | yes | one per pushing machine | a key file on that machine, or its environment | `.squirrel-keys` and snapshots |
-| recovery recipient | no | one, which destinations may share | config | nothing: it is the kit's public half |
-| recovery kit | yes | one | offline: paper or a password manager | `.squirrel-keys` and snapshots |
+| agent identity | yes | one per pushing machine | a key file on that machine, or its environment | `.squirrel-keys` |
+| recovery recipient | no, but unpublished (below) | one, which destinations may share | config | nothing: it is the kit's public half |
+| recovery kit | yes | one | offline: paper or a password manager | `.squirrel-keys` |
 | data identity | yes | one per destination and generation | inside `.squirrel-keys` | every other file on the destination |
 | naming key | yes | one per destination | inside `.squirrel-keys` | nothing: it derives object, pack and volume names |
 
@@ -268,6 +270,15 @@ padded = L rounded up to a multiple of 2^(E - S)
   nobody can open. The cost is that setup doesn't finish until the kit is
   stored. That is a safety property, so it has no flag.
 - **The agent recipient is derived** from the identity; config never lists it.
+- **The recovery recipient opens nothing, but it stays unpublished.** age
+  proves who can read a file, never who wrote it: whoever knows a recipient
+  can write a file that opens for its identity. On the pushing machine the
+  store's copy catches a replaced `.squirrel-keys`; on a rebuilt machine
+  nothing does (section 9). So squirrel keeps the recipient where it already
+  is: in config and, encrypted, inside `.squirrel-keys`. An age header doesn't
+  show whom a file is for, and squirrel writes the recipient to no
+  destination in the clear, no log and no run; messages name a recipient by a
+  short fingerprint.
 - **Every key is 256 random bits,** so none can be guessed offline. Squirrel
   generates the data identity and the naming key; neither is derived from a
   key you hold.
@@ -301,17 +312,29 @@ padded = L rounded up to a multiple of 2^(E - S)
   removed: it is the only key to the files written under it.
 - **One ciphertext, many copies.** Squirrel writes the same bytes to the root,
   to every volume directory when it is created, and to the local store, in a
-  new `STRICT` table keyed by destination. The store keeps the ciphertext, not
-  the keys: every push decrypts it in memory with the agent identity. So the
-  keys ride along inside every index snapshot on every destination, including
-  unencrypted ones, and disclose nothing there.
+  new `STRICT` table keyed by destination and version. The store keeps the
+  ciphertext, not the keys: every push decrypts it in memory with the agent
+  identity. So the keys ride along inside every index snapshot on every
+  destination, including unencrypted ones, and disclose nothing there.
+- **The store keeps every version.** A rekey adds a row and never replaces
+  one, so the file as it was before any rekey stays in the store and in every
+  later snapshot. A version is about 7.5 KB.
 - **Every push compares** the root's copy and its volume's copy with the
-  store's, byte for byte (a read of about 3.5 KB each).
+  store's newest version, byte for byte (a read of about 7.5 KB each: two
+  stanzas, and two recipients of 1,959 characters).
   - A missing copy is written back from the store's.
-  - A copy that differs is refused: either a rekey stopped partway, which
-    running `rekey` again finishes, or something else wrote it.
+  - A copy equal to an earlier version is refused as a rekey that stopped
+    partway, which running `rekey` again finishes.
+  - A copy equal to no version is refused: something else wrote it.
   - A store without a copy refuses the push, unless the root is empty and
-    `--init` is given, and points at `recover --from`.
+    `--init` is given. Either this machine was rebuilt, and the message
+    points at `recover --from`, or another machine pushes to this
+    destination.
+- **One machine pushes to an encrypted destination.** Only its store holds
+  `.squirrel-keys`. A packed root has one writer with or without encryption,
+  because its names carry the pushing machine's run ids (`packs/map-<run>`,
+  `index/run-<run>`). Other machines reach the destination through that
+  machine, as the edges reach `cloudbox` through the hub.
 - A root holding anything else without `.squirrel-keys` is refused, as today.
   So is a `.squirrel-keys` that isn't an age file (rclone era), or whose first
   line isn't `# squirrel-keys v1`.
@@ -319,27 +342,39 @@ padded = L rounded up to a multiple of 2^(E - S)
   `name(domain, x) = hex(BLAKE3_keyed(naming_key, domain || 0x00 || x))` as
   today; only the key's source changes.
 - **The cost of the indirection:** if every copy is gone (the root's, every
-  volume directory's, the store's and every snapshot's), nothing opens,
-  because the data identities exist nowhere else. The copies make that a loss
-  of every piece of metadata squirrel wrote, not of one file.
+  volume directory's, the store's, and the store's inside every snapshot on
+  another destination), nothing opens, because the data identities exist
+  nowhere else. A snapshot on the destination itself is encrypted to a data
+  identity, so it is no way back to that destination's keys. The copies make
+  that a loss of every piece of metadata squirrel wrote, not of one file.
 
 ### Recipient pinning and `destination rekey`
 
 - The recipient pair in `.squirrel-keys` is authoritative. A push whose
-  configured pair differs is refused, naming both, so a config edit can't
-  silently drop the recovery recipient.
+  configured pair differs is refused, naming both by a short fingerprint, so a
+  config edit can't silently drop the recovery recipient.
 - **`squirrel destination rekey <destination>`** is the explicit change. It
   decrypts `.squirrel-keys` with the agent identity, or with the recovery kit
   supplied on stdin, adds a new data generation, and encrypts the result to
-  the newly configured pair. It writes every copy on the destination (staged,
-  then renamed over the old one), records the store's copy, and leaves an
-  audit run.
+  the newly configured pair. It records the new version in the store, writes
+  every copy on the destination (staged, then renamed over the old one), and
+  leaves an audit run.
+- **A rekey checks its own output before any rename.** It decrypts the new
+  file with the agent identity and refuses to go on unless the naming key and
+  every earlier generation are in it unchanged, and the header carries
+  exactly two stanzas. The agent can't open the kit's stanza, so the kit's
+  way in is proven by the next drill.
+- **Every rekey makes the drill due at once** (section 5), whichever key
+  changed, because it rewrites the file the kit must open.
 - **No artifact is touched.** The old generations stay in the file, so every
-  file ever written opens with the new keys. A rekey is one small write per
-  volume directory, however large the destination.
+  file ever written, snapshots included, opens with the new keys. A rekey is
+  one small write per volume directory, however large the destination.
 - **Every rekey starts a new generation,** with no flag. A rekey means a key
   you hold changed. If that key leaked, its holder could have read the old
   `.squirrel-keys`, so new files go to a data identity it never saw.
+- **The naming key stays.** Every name on the destination derives from it,
+  and a new one would mean renaming every file or looking under two names
+  (section 9).
 - A rekey that stops partway leaves copies that differ, and pushes refuse
   until `rekey` runs again, which is safe to repeat.
 
@@ -347,7 +382,7 @@ padded = L rounded up to a multiple of 2^(E - S)
 |---|---|---|
 | agent identity lost (the hub died, its config with it) | the kit opens `.squirrel-keys`, and so every file | `recover --from` with the kit, `keygen --agent`, then `rekey`. Every file, old and new, opens with the new agent identity. |
 | recovery kit lost | the agent pushes, verifies and restores as before | `keygen --recovery`, then `rekey`. Every file opens with the new kit. |
-| a key leaked | everything | a new key of that kind (`keygen --agent` or `keygen --recovery`), then `rekey`. Files written afterwards use a generation the leaked key never opened; files written before stay readable to whoever holds the leaked key and their ciphertext (section 9). |
+| a key leaked | everything | a new key of that kind (`keygen --agent` or `keygen --recovery`), then `rekey`. Files written afterwards use a generation the leaked key never opened; files written before stay readable to whoever holds the leaked key and their ciphertext (section 9). If the pushing machine was compromised, replace both keys: the kit passes through it at every drill (section 5). |
 | both lost | nothing | by design, there is no back door |
 
 ## 3. Writing an artifact
@@ -428,8 +463,8 @@ download every file.
   compares it, so a transcription mistake shows up while it is still
   harmless. Only then does it print the `crypt` block. `--agent` and
   `--recovery` generate one of the two keys only; `--recovery` asks for the
-  kit back the same way. `--no-confirm` skips the check for scripted setups
-  and says so.
+  kit back the same way. The check has no flag to skip it; a scripted setup
+  answers it on stdin.
 - **`squirrel verify --recovery-kit <file|-> [<destination>]`** is the drill.
   It decrypts the root's `.squirrel-keys` with the kit alone, then opens the
   newest segment of each volume and a sample of recent artifacts with the data
@@ -437,6 +472,10 @@ download every file.
   every encrypted destination whose recovery recipient the kit matches, so
   destinations sharing a kit take one drill. A password manager can feed it:
   `<read the kit> | squirrel verify --recovery-kit -`.
+- **The drill runs on a machine that reaches the destination.** In the
+  reference setup that is the hub, so the kit passes through the hub's memory
+  once a month. Squirrel writes it to no disk, log or run. A hub that was
+  compromised while a drill ran holds both keys.
 - **The drill is asked for monthly.** Only a human can prove the kit still
   exists and still opens the destination, since the agent never holds it. This
   is the one routine act squirrel asks of a person, an exception recorded in
@@ -449,8 +488,9 @@ download every file.
     23 of 30 by default): `status` and the TUI show the destination as
     needing attention, naming the command, and every push run for it carries
     a warning. It clears with the next drill.
-  - `recovery_drill_every = "off"` opts out. `status` and the TUI then say
-    "recovery drill: off" for the destination, so the choice stays visible.
+  - The drill has no opt-out. It is a safety property, so it is always on.
+    The longest cadence is 366 days (`8784h`), and config load refuses a
+    longer one: a cadence of ten years would be an opt-out.
 - **A current drill is a condition of offload credit.** `keygen`'s
   confirmation proves the kit was copied down, but not that the configured
   `recovery` recipient is that kit's public half, nor that the kit opens this
@@ -466,10 +506,9 @@ download every file.
   - A durability pull carries the destination's last drill time and cadence,
     as it carries the verify cadence, so a machine gating on relayed evidence
     stops crediting it at the same moment, without waiting for another pull.
-  - A drill counts for the recovery recipient it proved. A `rekey` to a new
-    recovery recipient starts over: the drill is overdue at once, and offload
-    credit waits for it.
-  - `recovery_drill_every = "off"` waives this too, visibly.
+  - A drill counts for the version of `.squirrel-keys` it opened. Every
+    `rekey` writes a new one, so after any rekey the drill is overdue at
+    once, and offload credit waits for it.
 - The in-line check proves every artifact opens with its data identity; the
   drill proves the kit opens `.squirrel-keys`, which holds them all. Together
   they cover every file.
@@ -533,10 +572,13 @@ On sftp, restoring one photo reads about a megabyte instead of up to 512 MiB.
   supplies another key to open it, typically the recovery kit on a rebuilt
   machine before `keygen --agent`. A key is never accepted as a command-line
   argument.
-- **`recover --from`** needs an identity to open `.squirrel-keys` and the
-  snapshot. On a rebuilt machine that is the kit, given through `--identity`.
-  It takes the root's copy of `.squirrel-keys`, or a volume directory's, or the
-  newest snapshot's, and records it in the rebuilt store.
+- **`recover --from`** needs an identity to open `.squirrel-keys`; the data
+  identities inside open the snapshot. On a rebuilt machine that identity is
+  the kit, given through `--identity`. It takes the root's copy of
+  `.squirrel-keys`, or a volume directory's, and records it in the rebuilt
+  store. When a destination has lost both, `recover --from` another
+  destination brings its copy back inside that snapshot, and the next push
+  writes it back.
 - **Recovery without squirrel** ([formats](../docs/src/content/docs/reference/formats.md)
   is rewritten):
   1. `age -d -i kit.txt .squirrel-keys > keys.txt`. `keys.txt` opens every
@@ -553,8 +595,8 @@ On sftp, restoring one photo reads about a megabyte instead of up to 512 MiB.
 ## 8. Configuration and dispatch
 
 - **`crypt`** takes `identity` (a secret), `recovery` (an `age1pq1…`
-  string, public, so a literal) and `recovery_drill_every` (a duration or
-  `"off"`, default `720h`). Allowed on `local` and `sftp` with
+  string, which is no secret, so a literal) and `recovery_drill_every` (a
+  duration, default `720h`, at most `8784h`). Allowed on `local` and `sftp` with
   `layout = "packed"`. Refused on a mirror, on kopia, and on s3, b2 and gcs
   until the S3 transport lands.
 - **Secrets never sit in the config file.** Every secret field (the `crypt`
@@ -603,6 +645,21 @@ On sftp, restoring one photo reads about a megabyte instead of up to 512 MiB.
   leaked key, but files written before stay readable to whoever holds it and
   their ciphertext. Only re-encrypting them and deleting the old ciphertext
   would change that.
+- **Proof of who wrote a destination, on a rebuilt machine.** age has no
+  sender authentication. Someone who can write to the destination and knows
+  the recovery recipient can replace `.squirrel-keys` and every file under it
+  with an archive of their own, and the kit opens it. They read nothing of
+  yours; the risk is restoring their files as yours. A machine with its store
+  refuses the replaced file. The defence on a rebuilt machine is that the
+  recipient stays unpublished (section 2).
+- **A new naming key after a leak.** A rekey keeps it. Whoever read an old
+  `.squirrel-keys` and can still list the destination can keep testing
+  whether a file they already hold is stored there. They learn nothing else
+  about files written after the rekey.
+- **A symmetric level above 128 bits.** age's file key is 128 bits, fixed by
+  the format. That is the lowest level still counted as safe against quantum
+  computers, and below what ML-KEM-768 aims for.
+- **Several machines pushing to one encrypted destination** (section 2).
 - **About 1% of storage** for padding objects.
 
 ## 10. What the tests must cover
@@ -617,13 +674,19 @@ On sftp, restoring one photo reads about a megabyte instead of up to 512 MiB.
   under a newer run's name, and a `.squirrel-keys` copy that differs from the
   store's are each refused, not restored.
 - **Recipient drift and rekey:** a configured pair that differs from the
-  file's is refused. `rekey` adds a generation, rewrites every copy and leaves
-  an audit run; afterwards every earlier file opens with the new agent
-  identity and with the new kit. An interrupted rekey refuses pushes until it
-  runs again.
+  file's is refused, and the message carries fingerprints, never a recipient.
+  `rekey` adds a generation, rewrites every copy and leaves an audit run;
+  afterwards every earlier file, snapshots included, opens with the new agent
+  identity and with the new kit. A rekey whose output lacks a generation or
+  the naming key, or carries a third stanza, renames nothing. The store keeps
+  every version. An interrupted rekey refuses pushes, naming the cause, until
+  it runs again.
 - **Copies:** a missing copy is written back from the store's; every index
   snapshot, on encrypted and unencrypted destinations alike, carries the keys
-  only as ciphertext.
+  only as ciphertext; a destination that lost every copy of its own gets them
+  back through `recover --from` another destination.
+- **One pushing machine:** a second machine's push to an encrypted
+  destination is refused with a message that names the rule.
 - **The in-line decrypt check:** an encryptor wired to a wrong data identity
   fails the landing before anything is renamed or recorded.
 - **Evidence:** on sftp with a hash command, a staged artifact whose server
@@ -644,13 +707,13 @@ On sftp, restoring one photo reads about a megabyte instead of up to 512 MiB.
   missing strip fails the BLAKE3 check.
 - **The drill reminder:** a new destination shows it from its first push; it
   appears once three quarters of the cadence pass, on `status`, the TUI and
-  push runs; a drill clears it; `"off"` replaces it with the visible note; and
-  one drill covers every destination sharing the kit.
+  push runs; a drill clears it; `recovery_drill_every` accepts `8784h` and
+  refuses `"off"` and anything longer at config load; and one drill covers every destination sharing the kit.
 - **The drill and offload:** the gate refuses content backed only by a
   destination whose current kit was never drilled or whose drill is overdue,
   on the pushing machine and through relayed evidence alike, where the credit
-  lapses on time without another pull; a drill lifts it; a `rekey` to a new
-  recovery recipient brings it back; `"off"` waives it.
+  lapses on time without another pull; a drill lifts it; any `rekey` brings
+  it back.
 - **Seekable packs:** a ranged restore equals a streamed restore member for
   member, and frame boundaries are reproducible. The crash and model suites
   from #217 run over encrypted destinations on both transports.
@@ -718,15 +781,15 @@ Decided on 2026-09-26:
 2. **The age format,** not byte-compatible with rclone crypt.
 3. **Post-quantum hybrid recipients only** (`mlkem768x25519`).
 4. **Two recipients from the start, both required:** the agent identity and
-   the recovery recipient. Since decision 11, they encrypt `.squirrel-keys`
-   and snapshots.
+   the recovery recipient. Since decision 11, they encrypt `.squirrel-keys`;
+   since decision 16, nothing else.
 5. **The agent holds its identity.** Verification runs on ciphertext;
    decryption is for the write-time check, adoption, restore and recovery.
 6. **A random naming key,** stored on the destination and encrypted to both
    recipients. Since decision 11, it lives in `.squirrel-keys`.
 7. **Seekable packs** are part of this redesign.
 8. **The recovery drill is asked for monthly,** as a warning on routine
-   surfaces, with a per-destination opt-out that stays visible. It is the one
+   surfaces. Its per-destination opt-out went with decision 19. It is the one
    exception to "no routine act by hand", recorded in ux-principles.md.
    Decision 15 makes a current drill a condition of offload credit.
 9. **Objects are padded with Padmé,** always, for about 1% of storage.
@@ -762,7 +825,29 @@ Decided on 2026-09-29:
     of the cadence, so a timely drill never stalls an offload. Pushes, verify
     and restore never wait for a drill.
 
-Open:
+Decided on 2026-12-11, after a review of this proposal:
+
+16. **Index snapshots are encrypted to the data identity,** like every other
+    file. A snapshot written before a rekey then opens with the new keys, and
+    `.squirrel-keys` is the only file encrypted to the keys you hold.
+17. **No sender authentication.** age has none, and squirrel adds none. The
+    recovery recipient stays unpublished, and section 9 records what a
+    rebuilt machine can't check.
+18. **A rekey checks its output, and the store keeps every version** of
+    `.squirrel-keys`. Every rekey makes the drill due at once.
+19. **The drill and the kit confirmation have no off switch.**
+    `recovery_drill_every = "off"` and `keygen --no-confirm` are gone: a
+    safety property is always on.
+
+Decided on 2026-12-24:
+
+20. **`recovery_drill_every` is at most 366 days** (`8784h`), so a yearly
+    drill is the rarest one squirrel accepts.
+21. **One naming key per destination,** kept through every rekey. A key per
+    generation would end what section 9 gives up after a leak, but recovery
+    without squirrel would have to try each generation's key for a name.
+
+Open: nothing. Settled along the way:
 
 1. ~~**Rewrapping existing artifacts** after a rekey.~~ Decided on 2026-09-28:
    decision 11 makes it unnecessary, since a rekey rewrites only
