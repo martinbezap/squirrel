@@ -722,6 +722,7 @@ func TestOffloadNeverCountsALostMirrorCopy(t *testing.T) {
 
 	res, err := offload.Offload(context.Background(), f.store, f.src, offload.Options{
 		Name: "pics", Paths: []string{"a.txt", "b.txt", "c.txt", "d.txt", "e.txt"}, Require: []string{"usb"}, DryRun: true,
+		RequireDests: declared(f.pair.Destination),
 	})
 	if err != nil {
 		t.Fatal(err)
