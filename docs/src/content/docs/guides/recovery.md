@@ -17,32 +17,14 @@ the next sync treats the destination as fresh and re-uploads.
 
 Use it when a destination's recorded state no longer matches reality and a sync
 refuses to proceed. The classic case: after wiping a destination, or pointing an
-existing destination name at a fresh `root`. On a `local` or `sftp` destination
-squirrel refuses a push when:
-
-- **`--init` would mark a root that lacks the uploads:** squirrel records uploads
-  to the destination, and the root holds the `.squirrel-volume` marker of none of
-  the volumes that made them. squirrel writes nothing, no root and no marker.
-- **A volume's first push to a [packed](/squirrel/layouts/packed/) destination
-  finds nothing but markers** while squirrel records uploads there. A
-  [mirror](/squirrel/layouts/mirror/) looks at each path it recorded instead, and
-  writes the lost files again.
-- **What the volume's last successful sync left is gone,** its packed placement
-  map or mirror receipt. A root that holds nothing beyond volume markers is a
-  fresh start when squirrel records no upload there. After a reset since that
-  sync, the push counts as a first one again.
-- **A mirror's first push finds files it has no record of writing** in the
-  volume's directory.
-
-Without these refusals a push could skip what the records claim is there, and
-[offload](/squirrel/guides/offloading/) would trust it. Put the right root back in
-the config, or reset the destination and then sync each volume with `--init`.
-Before this verb, the only escape was hand-editing SQLite or renaming the
-destination across every machine's config.
-
-The checks look for markers, not for every uploaded file. Until a volume's first
-sync to a destination has succeeded, a root that carries the volume's marker and
-holds other files passes them, such as the root of another destination.
+existing destination name at a fresh `root`, the layout guard refuses — its
+recorded history under that destination name expects a
+[packed](/squirrel/layouts/packed/) placement map or a
+[mirror](/squirrel/layouts/mirror/)'s receipt that is no longer there, or a
+packed push [looks for](/squirrel/layouts/packed/#what-a-push-sends) an object or
+pack it records and doesn't find it.
+Before this verb, the only escape was hand-editing SQLite or
+renaming the destination across every machine's config.
 
 ```sh
 squirrel destination reset offsite --dry-run   # preview what would clear
