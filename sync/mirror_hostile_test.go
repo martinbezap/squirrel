@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/volmark"
 )
@@ -483,7 +482,7 @@ func TestNativeContentNeverFollowsASymlinkAtAnArtifactName(t *testing.T) {
 	for _, b := range contentBackends {
 		for _, at := range []string{"object", "objects directory"} {
 			t.Run(b.name+"/"+at, func(t *testing.T) {
-				f := setupNativeContentFixture(t, b, config.LayoutContentAddressed)
+				f := setupNativeContentFixture(t, b, "1B")
 				f.write(t, "a.txt", "alpha")
 				f.index(t)
 				outside := outsideDir(t)
@@ -517,7 +516,7 @@ func TestNativeContentNeverFollowsASymlinkAtAnArtifactName(t *testing.T) {
 func TestNativeContentSourceDriftWhileStreaming(t *testing.T) {
 	for _, b := range contentBackends {
 		t.Run(b.name, func(t *testing.T) {
-			f := setupNativeContentFixture(t, b, config.LayoutContentAddressed)
+			f := setupNativeContentFixture(t, b, "1B")
 			body := strings.Repeat("0123456789abcdef", 256<<10)
 			f.write(t, "big.bin", body)
 			f.index(t)

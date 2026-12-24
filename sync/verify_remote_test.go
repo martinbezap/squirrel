@@ -14,26 +14,21 @@ import (
 // recorded object verified and records an audit run whose
 // 'verify-destination' note names the destination.
 func TestVerifyRemoteMatchStampsVerified(t *testing.T) {
-	f := setupContentAddressedFixture(t)
-	f.write(t, "a.txt", "alpha")
-	f.write(t, "b.txt", "beta")
-	f.index(t)
-	if _, err := f.sync(t); err != nil {
-		t.Fatalf("sync: %v", err)
-	}
+	f, _ := pushed(t, "1B", map[string]string{"a.txt": "alpha", "b.txt": "beta"})
+	landed, _ := f.remoteObject(t, "alpha")
 
 	ctx := context.Background()
-	rep, err := VerifyRemote(ctx, f.store, f.rcl, f.pair.Destination)
-	if err != nil {
-		t.Fatalf("VerifyRemote: %v", err)
-	}
+	rep := f.verify(t)
 	if rep.Objects != 2 || rep.Verified != 2 || !rep.Clean() {
 		t.Fatalf("rep = %+v, want 2/2 verified and clean", rep)
 	}
-	for _, path := range []string{"a.txt", "b.txt"} {
-		if obj := f.remoteObject(t, path); !obj.VerifiedAtNs.Valid {
-			t.Fatalf("object for %s not stamped verified: %+v", path, obj)
+	for _, content := range []string{"alpha", "beta"} {
+		if obj, _ := f.remoteObject(t, content); !obj.VerifiedAtNs.Valid {
+			t.Fatalf("object for %s not stamped verified: %+v", content, obj)
 		}
+	}
+	if obj, _ := f.remoteObject(t, "alpha"); obj.VerifiedAtNs.Int64 <= landed.VerifiedAtNs.Int64 {
+		t.Fatalf("verified_at_ns = %d, want it newer than the landing's %d", obj.VerifiedAtNs.Int64, landed.VerifiedAtNs.Int64)
 	}
 
 	run, err := f.store.GetRun(ctx, rep.RunID)
@@ -54,8 +49,15 @@ func TestVerifyRemoteMatchStampsVerified(t *testing.T) {
 			note = a.Note.String
 		}
 	}
-	if !strings.Contains(note, "destination=offsite") || !strings.Contains(note, "verified=2") {
+	if !strings.Contains(note, "destination=vault") || !strings.Contains(note, "verified=2") {
 		t.Fatalf("verify-destination note = %q, want destination and counters", note)
+	}
+}
+
+func (f *nativeContentFixture) overwriteObject(t *testing.T, content, with string) {
+	t.Helper()
+	if err := os.WriteFile(f.objectPath(content), []byte(with), 0o644); err != nil {
+		t.Fatalf("overwrite object: %v", err)
 	}
 }
 
@@ -63,25 +65,15 @@ func TestVerifyRemoteMatchStampsVerified(t *testing.T) {
 // standing per-destination alarm (#157, F30), and a subsequent clean pass
 // auto-clears it. Both transitions land in the runs_audit trail.
 func TestVerifyRemoteMismatchLatchesAlarmThenClears(t *testing.T) {
-	f := setupContentAddressedFixture(t)
-	f.write(t, "a.txt", "alpha")
-	f.index(t)
-	if _, err := f.sync(t); err != nil {
-		t.Fatalf("sync: %v", err)
-	}
+	f, _ := pushed(t, "1B", map[string]string{"a.txt": "alpha"})
 	ctx := context.Background()
 
-	if err := os.Setenv("RCLONE_FAKE_HASH_PREFIX", "tampered-"); err != nil {
-		t.Fatalf("set tamper: %v", err)
-	}
-	dirty, err := VerifyRemote(ctx, f.store, f.rcl, f.pair.Destination)
-	if err != nil {
-		t.Fatalf("VerifyRemote (tampered): %v", err)
-	}
+	f.overwriteObject(t, "alpha", "BRAVO")
+	dirty := f.verify(t)
 	if !dirty.AlarmRaised {
 		t.Fatalf("tampered pass did not raise an alarm: %+v", dirty)
 	}
-	alarm, err := f.store.GetDestinationAlarm(ctx, f.pair.Destination.Name)
+	alarm, err := f.store.GetDestinationAlarm(ctx, "vault")
 	if err != nil {
 		t.Fatalf("GetDestinationAlarm: %v", err)
 	}
@@ -92,17 +84,12 @@ func TestVerifyRemoteMismatchLatchesAlarmThenClears(t *testing.T) {
 		t.Fatalf("alarm-raise audit count = %d, want 1", n)
 	}
 
-	if err := os.Unsetenv("RCLONE_FAKE_HASH_PREFIX"); err != nil {
-		t.Fatalf("unset tamper: %v", err)
-	}
-	clean, err := VerifyRemote(ctx, f.store, f.rcl, f.pair.Destination)
-	if err != nil {
-		t.Fatalf("VerifyRemote (clean): %v", err)
-	}
+	f.overwriteObject(t, "alpha", "alpha")
+	clean := f.verify(t)
 	if !clean.Clean() || !clean.AlarmCleared {
 		t.Fatalf("clean pass did not auto-clear the alarm: %+v", clean)
 	}
-	if _, err := f.store.GetDestinationAlarm(ctx, f.pair.Destination.Name); !store.IsNotFound(err) {
+	if _, err := f.store.GetDestinationAlarm(ctx, "vault"); !store.IsNotFound(err) {
 		t.Fatalf("alarm still latched after clean pass: %v", err)
 	}
 	if n := countAuditTransition(t, f.store, clean.RunID, store.TransitionAlarmClear); n != 1 {
@@ -125,88 +112,71 @@ func countAuditTransition(t *testing.T, s *store.Store, runID int64, transition 
 	return n
 }
 
-// TestVerifyRemoteMismatchIsLoudAndPreservesEvidence: a changed provider
-// checksum is reported per object, marks the run partial, and leaves
-// both the recorded fingerprint and the verification stamp untouched.
+// TestVerifyRemoteMismatchIsLoudAndPreservesEvidence: a changed artifact is
+// reported per object, marks the run partial, and leaves both the recorded
+// fingerprint and the verification stamp untouched.
 func TestVerifyRemoteMismatchIsLoudAndPreservesEvidence(t *testing.T) {
-	f := setupContentAddressedFixture(t)
-	f.write(t, "a.txt", "alpha")
-	f.index(t)
-	if _, err := f.sync(t); err != nil {
-		t.Fatalf("sync: %v", err)
-	}
-	recorded := f.remoteObject(t, "a.txt")
+	for _, b := range contentBackends {
+		t.Run(b.name, func(t *testing.T) {
+			f := setupNativeContentFixture(t, b, "1B")
+			f.write(t, "a.txt", "alpha")
+			f.index(t)
+			f.mustPush(t)
+			recorded, _ := f.remoteObject(t, "alpha")
 
-	t.Setenv("RCLONE_FAKE_HASH_PREFIX", "tampered-")
-	ctx := context.Background()
-	rep, err := VerifyRemote(ctx, f.store, f.rcl, f.pair.Destination)
-	if err != nil {
-		t.Fatalf("VerifyRemote: %v", err)
-	}
-	if rep.Clean() || len(rep.Mismatched) != 1 || rep.Verified != 0 {
-		t.Fatalf("rep = %+v, want exactly one mismatch", rep)
-	}
-	m := rep.Mismatched[0]
-	if m.Hash != blake3Hex("alpha") || m.Algo != "sha256" ||
-		m.Recorded != recorded.Checksum.String || m.Actual != "tampered-"+recorded.Checksum.String {
-		t.Fatalf("mismatch = %+v, want recorded vs tampered values", m)
-	}
+			f.overwriteObject(t, "alpha", "BRAVO")
+			rep := f.verify(t)
+			if rep.Clean() || len(rep.Mismatched) != 1 || rep.Verified != 0 {
+				t.Fatalf("rep = %+v, want exactly one mismatch", rep)
+			}
+			algo, actual := wantFingerprint(b, "BRAVO")
+			m := rep.Mismatched[0]
+			if m.Hash != blake3Hex("alpha") || m.Algo != algo || m.Recorded != recorded.Checksum.String || m.Actual != actual {
+				t.Fatalf("mismatch = %+v, want recorded vs %s %s", m, algo, actual)
+			}
 
-	after := f.remoteObject(t, "a.txt")
-	if after.Checksum != recorded.Checksum || after.VerifiedAtNs != recorded.VerifiedAtNs {
-		t.Fatalf("object = %+v after mismatch, want the recorded fingerprint and capture-time stamp preserved unchanged", after)
-	}
-	run, err := f.store.GetRun(ctx, rep.RunID)
-	if err != nil {
-		t.Fatalf("GetRun: %v", err)
-	}
-	if run.Status != store.RunStatusPartial || !run.Error.Valid {
-		t.Fatalf("run = %+v, want partial with an error message", run)
+			after, _ := f.remoteObject(t, "alpha")
+			if after.Checksum != recorded.Checksum || after.VerifiedAtNs != recorded.VerifiedAtNs {
+				t.Fatalf("object = %+v after mismatch, want the fingerprint and capture-time stamp unchanged", after)
+			}
+			run, err := f.store.GetRun(context.Background(), rep.RunID)
+			if err != nil {
+				t.Fatalf("GetRun: %v", err)
+			}
+			if run.Status != store.RunStatusPartial || !run.Error.Valid {
+				t.Fatalf("run = %+v, want partial with an error message", run)
+			}
+		})
 	}
 }
 
-// TestVerifyRemotePendingStaysPendingWithoutChecksums: a backend that
-// exposes no checksums keeps the pair pending without failing the pass.
+// TestVerifyRemotePendingStaysPendingWithoutChecksums: a server that runs no
+// hash command keeps the object pending without failing the pass.
 func TestVerifyRemotePendingStaysPendingWithoutChecksums(t *testing.T) {
-	f := setupContentAddressedFixture(t)
-	t.Setenv("RCLONE_FAKE_NO_HASHES", "1")
+	f := setupNativeContentFixture(t, sftpContentNoPrograms, "1B")
 	f.write(t, "a.txt", "alpha")
 	f.index(t)
-	if _, err := f.sync(t); err != nil {
-		t.Fatalf("sync: %v", err)
-	}
+	f.mustPush(t)
 
-	rep, err := VerifyRemote(context.Background(), f.store, f.rcl, f.pair.Destination)
-	if err != nil {
-		t.Fatalf("VerifyRemote: %v", err)
-	}
-	if rep.Pending != 1 || !rep.Clean() {
+	rep := f.verify(t)
+	if rep.Pending != 1 || rep.Verified != 0 || !rep.Clean() {
 		t.Fatalf("rep = %+v, want one still-pending object on a clean pass", rep)
 	}
 }
 
 // TestVerifyRemoteMissingObject: a recorded object absent from the
-// remote is reported loudly and marks the run partial.
+// destination is reported loudly and marks the run partial.
 func TestVerifyRemoteMissingObject(t *testing.T) {
-	f := setupContentAddressedFixture(t)
-	f.write(t, "a.txt", "alpha")
-	f.index(t)
-	if _, err := f.sync(t); err != nil {
-		t.Fatalf("sync: %v", err)
-	}
-	if err := os.Remove(f.objectBlob(t, blake3Hex("alpha"))); err != nil {
-		t.Fatalf("remove remote object: %v", err)
+	f, _ := pushed(t, "1B", map[string]string{"a.txt": "alpha"})
+	if err := os.Remove(f.objectPath("alpha")); err != nil {
+		t.Fatalf("remove object: %v", err)
 	}
 
-	ctx := context.Background()
-	rep, err := VerifyRemote(ctx, f.store, f.rcl, f.pair.Destination)
-	if err != nil {
-		t.Fatalf("VerifyRemote: %v", err)
-	}
+	rep := f.verify(t)
 	if len(rep.Missing) != 1 || rep.Missing[0] != blake3Hex("alpha") || rep.Clean() {
 		t.Fatalf("rep = %+v, want the missing object reported", rep)
 	}
-	run, err := f.store.GetRun(ctx, rep.RunID)
+	run, err := f.store.GetRun(context.Background(), rep.RunID)
 	if err != nil {
 		t.Fatalf("GetRun: %v", err)
 	}
@@ -219,21 +189,13 @@ func TestVerifyRemoteMissingObject(t *testing.T) {
 // failed before recording are counted, not failed on — they are harmless
 // without a manifest mapping them.
 func TestVerifyRemoteCountsUnrecordedObjects(t *testing.T) {
-	f := setupContentAddressedFixture(t)
-	f.write(t, "a.txt", "alpha")
-	f.index(t)
-	if _, err := f.sync(t); err != nil {
-		t.Fatalf("sync: %v", err)
-	}
-	orphan := f.remoteBlob(ObjectsDirName, strings.Repeat("ab", 32))
+	f, _ := pushed(t, "1B", map[string]string{"a.txt": "alpha"})
+	orphan := f.atDestination(ObjectsDirName, strings.Repeat("ab", 32))
 	if err := os.WriteFile(orphan, []byte("orphan"), 0o644); err != nil {
 		t.Fatalf("write orphan: %v", err)
 	}
 
-	rep, err := VerifyRemote(context.Background(), f.store, f.rcl, f.pair.Destination)
-	if err != nil {
-		t.Fatalf("VerifyRemote: %v", err)
-	}
+	rep := f.verify(t)
 	if rep.Unrecorded != 1 || rep.Verified != 1 || !rep.Clean() {
 		t.Fatalf("rep = %+v, want one unrecorded orphan on a clean pass", rep)
 	}
@@ -242,11 +204,8 @@ func TestVerifyRemoteCountsUnrecordedObjects(t *testing.T) {
 // TestVerifyRemoteNoRecordedObjects: a destination with no upload
 // records reports zero objects and writes no run.
 func TestVerifyRemoteNoRecordedObjects(t *testing.T) {
-	f := setupContentAddressedFixture(t)
-	rep, err := VerifyRemote(context.Background(), f.store, f.rcl, f.pair.Destination)
-	if err != nil {
-		t.Fatalf("VerifyRemote: %v", err)
-	}
+	f := setupNativeContentFixture(t, localContent, "1B")
+	rep := f.verify(t)
 	if rep.Objects != 0 || rep.RunID != 0 {
 		t.Fatalf("rep = %+v, want no objects and no run", rep)
 	}

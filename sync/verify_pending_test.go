@@ -7,18 +7,8 @@ import (
 	"os"
 	"testing"
 
-	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/offload"
 )
-
-func (f *nativeContentFixture) volumeID(t *testing.T) int64 {
-	t.Helper()
-	v, err := f.store.GetVolumeByName(context.Background(), "pics")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return v.ID
-}
 
 // offersHashCommand points the fixture's destination at a server over the
 // same root that runs sha256sum.
@@ -73,7 +63,7 @@ func TestVerifyLeavesAPendingFingerprintPending(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := setupNativeContentFixture(t, sftpContentNoPrograms, config.LayoutPacked)
+			f := setupNativeContentFixture(t, sftpContentNoPrograms, "8B")
 			f.write(t, "a.txt", tc.body)
 			f.index(t)
 			f.mustPush(t)

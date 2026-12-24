@@ -205,9 +205,9 @@ func contentCrashScenario(t *testing.T, f *nativeContentFixture) {
 	f.index(t)
 }
 
-func recordContentCalls(t *testing.T, b contentBackend, layout string) []transportCall {
+func recordContentCalls(t *testing.T, b contentBackend, threshold string) []transportCall {
 	t.Helper()
-	f := setupNativeContentFixture(t, b, layout)
+	f := setupNativeContentFixture(t, b, threshold)
 	f.oneAtATime()
 	contentCrashScenario(t, f)
 	var calls []transportCall
@@ -228,13 +228,13 @@ func recordContentCalls(t *testing.T, b contentBackend, layout string) []transpo
 // artifact, and a restore returns the volume.
 func TestNativeContentCrashAtEveryTransportCall(t *testing.T) {
 	for _, b := range contentBackends {
-		for _, layout := range contentLayouts {
-			t.Run(b.name+"/"+layout, func(t *testing.T) {
-				for i, c := range recordContentCalls(t, b, layout) {
+		for _, threshold := range contentThresholds {
+			t.Run(b.name+"/"+threshold, func(t *testing.T) {
+				for i, c := range recordContentCalls(t, b, threshold) {
 					for _, mode := range crashModesFor(c) {
 						t.Run(fmt.Sprintf("%03d-%s-%s-%s", i, c.op, path.Base(c.name), crashModeNames[mode]), func(t *testing.T) {
 							t.Parallel()
-							runContentCrashAt(t, b, layout, func(f *nativeContentFixture) (Report, error) {
+							runContentCrashAt(t, b, threshold, func(f *nativeContentFixture) (Report, error) {
 								return f.pushCrashing(t, crashAtCall(i), mode)
 							})
 						})
@@ -252,13 +252,13 @@ func TestNativeContentCrashAtEveryTransportCall(t *testing.T) {
 // rest.
 func TestNativeContentPowerCutAtEveryTransportCall(t *testing.T) {
 	for _, b := range contentBackends {
-		for _, layout := range contentLayouts {
-			t.Run(b.name+"/"+layout, func(t *testing.T) {
-				for i, c := range recordContentCalls(t, b, layout) {
+		for _, threshold := range contentThresholds {
+			t.Run(b.name+"/"+threshold, func(t *testing.T) {
+				for i, c := range recordContentCalls(t, b, threshold) {
 					for _, cut := range powerCuts {
 						t.Run(fmt.Sprintf("%03d-%s-%s-%s", i, c.op, path.Base(c.name), cut.name), func(t *testing.T) {
 							t.Parallel()
-							runContentCrashAt(t, b, layout, func(f *nativeContentFixture) (Report, error) {
+							runContentCrashAt(t, b, threshold, func(f *nativeContentFixture) (Report, error) {
 								return f.pushCuttingPower(t, crashAtCall(i), cut.mode, cut.keep)
 							})
 						})
@@ -269,8 +269,8 @@ func TestNativeContentPowerCutAtEveryTransportCall(t *testing.T) {
 	}
 }
 
-func runContentCrashAt(t *testing.T, b contentBackend, layout string, crash func(*nativeContentFixture) (Report, error)) {
-	f := setupNativeContentFixture(t, b, layout)
+func runContentCrashAt(t *testing.T, b contentBackend, threshold string, crash func(*nativeContentFixture) (Report, error)) {
+	f := setupNativeContentFixture(t, b, threshold)
 	f.oneAtATime()
 	contentCrashScenario(t, f)
 	before := hashesOutsideStaging(t, f.dst)

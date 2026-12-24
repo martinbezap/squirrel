@@ -218,10 +218,10 @@ func TestPackedRecordedPackBeatsNewerPack(t *testing.T) {
 	p.requireRestore(t, "two", smallFiles)
 }
 
-// TestContentAddressedRestoreIgnoresPacks: a reset content-addressed
-// destination restores its objects while another destination holds the same
-// content in a pack.
-func TestContentAddressedRestoreIgnoresPacks(t *testing.T) {
+// TestRestoreAfterResetIgnoresAnotherDestinationsPacks: a reset destination
+// that stores every content as an object restores those objects while
+// another destination holds the same content in a pack.
+func TestRestoreAfterResetIgnoresAnotherDestinationsPacks(t *testing.T) {
 	p := setupPackedDestinations(t, map[string]string{"objects": "1B", "packs": "1MiB"})
 	p.writeAndIndex(t, smallFiles)
 	p.syncTo(t, "objects")

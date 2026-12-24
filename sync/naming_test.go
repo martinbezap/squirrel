@@ -51,7 +51,7 @@ func TestKeyedNamesDiscloseNothing(t *testing.T) {
 // no key to derive from, so the append-only layouts name artifacts by
 // content hash and write no naming marker.
 func TestPlainDestinationKeepsContentHashNames(t *testing.T) {
-	f := setupNativeContentFixture(t, localContent, config.LayoutContentAddressed)
+	f := setupNativeContentFixture(t, localContent, "1B")
 	f.write(t, "a.txt", "alpha")
 	f.index(t)
 	f.mustPush(t)
