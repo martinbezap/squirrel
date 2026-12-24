@@ -105,13 +105,6 @@ func TestNodeSyncSendsIndexedPrefixOfAppendedFile(t *testing.T) {
 	}
 }
 
-type zeroReader struct{}
-
-func (zeroReader) Read(b []byte) (int, error) {
-	clear(b)
-	return len(b), nil
-}
-
 // TestPutContentGivesUpOnStalledPeer pins the no-progress bound on an
 // upload, both while the peer has stopped reading the body and after it
 // has read every byte but never replies.

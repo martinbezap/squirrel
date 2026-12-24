@@ -151,11 +151,21 @@ func fetchSnapshot(ctx context.Context, dest *config.Destination, snap IndexSnap
 
 // copyOut streams the file at name on tr into w.
 func copyOut(ctx context.Context, tr transport, name string, w io.Writer) error {
+	return copyOutPrefix(ctx, tr, name, w, -1)
+}
+
+// copyOutPrefix is copyOut of the first limit bytes, all of them when limit
+// is negative.
+func copyOutPrefix(ctx context.Context, tr transport, name string, w io.Writer, limit int64) error {
 	rc, err := tr.Get(ctx, name)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = rc.Close() }()
-	_, err = io.CopyBuffer(w, ctxReader{ctx: ctx, r: rc}, make([]byte, copyBufferSize))
+	var src io.Reader = ctxReader{ctx: ctx, r: rc}
+	if limit >= 0 {
+		src = io.LimitReader(src, limit)
+	}
+	_, err = io.CopyBuffer(w, src, make([]byte, copyBufferSize))
 	return err
 }

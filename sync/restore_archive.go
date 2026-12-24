@@ -30,8 +30,9 @@ import (
 type archiveRestore struct {
 	store *store.Store
 	// fetchTo copies one destination-root artifact over the local file at
-	// localPath.
-	fetchTo func(ctx context.Context, name, localPath string) error
+	// localPath, at most limit bytes of it unless limit is negative. What
+	// arrived before a failure stays in the file.
+	fetchTo func(ctx context.Context, name, localPath string, limit int64) error
 	// tr is the destination's read-only transport, nil on a dry run.
 	tr     transport
 	names  namer
@@ -67,7 +68,7 @@ func restoreArchive(ctx context.Context, s *store.Store, vol *config.Volume, des
 // archiveFetcher is how a restore reads dest's artifacts: through one
 // read-only transport for the whole restore. A dry run only counts, so it
 // gets a nil fetcher. release closes what it opened.
-func archiveFetcher(ctx context.Context, dest *config.Destination, volume string, dryRun bool) (func(context.Context, string, string) error, transport, namer, func(), error) {
+func archiveFetcher(ctx context.Context, dest *config.Destination, volume string, dryRun bool) (func(context.Context, string, string, int64) error, transport, namer, func(), error) {
 	if dryRun {
 		return nil, nil, namer{}, func() {}, nil
 	}
@@ -75,12 +76,12 @@ func archiveFetcher(ctx context.Context, dest *config.Destination, volume string
 	if err != nil {
 		return nil, nil, namer{}, nil, err
 	}
-	fetch := func(ctx context.Context, name, localPath string) error {
+	fetch := func(ctx context.Context, name, localPath string, limit int64) error {
 		f, err := os.OpenFile(localPath, os.O_WRONLY|os.O_TRUNC, 0)
 		if err != nil {
 			return err
 		}
-		if err := copyOut(ctx, tr, name, f); err != nil {
+		if err := copyOutPrefix(ctx, tr, name, f, limit); err != nil {
 			_ = f.Close()
 			return err
 		}
@@ -318,12 +319,12 @@ func (ar *archiveRestore) restoreObject(ctx context.Context, rep *Report, c rest
 		ar.countContent(rep, c)
 		return
 	}
-	tmp, err := ar.fetch(ctx, objectName(ar.names, c.blake3))
+	tmp, err := ar.fetch(ctx, objectName(ar.names, c.blake3), ar.objectLimit(c))
+	defer func() { _ = os.Remove(tmp) }()
 	if err != nil {
 		recordRestoreFailure(rep, c.firstPath(), err)
 		return
 	}
-	defer func() { _ = os.Remove(tmp) }()
 	digest, err := hashLocalFile(tmp)
 	if err != nil {
 		recordRestoreFailure(rep, c.firstPath(), fmt.Errorf("re-hash object: %w", err))
@@ -336,8 +337,19 @@ func (ar *archiveRestore) restoreObject(ctx context.Context, rep *Report, c rest
 	ar.place(ctx, rep, tmp, c)
 }
 
+// objectLimit is how much of c's object holds its content. An encrypted
+// destination pads an object, and damage past the encrypted chunk the
+// content ends in leaves the content whole.
+func (ar *archiveRestore) objectLimit(c restoreContent) int64 {
+	if ar.dest.Encrypted {
+		return c.size
+	}
+	return -1
+}
+
 // restorePack fetches one pack once and extracts every requested member
-// from the single decompressed stream.
+// from the single decompressed stream. A download that broke off still
+// yields the members that arrived whole.
 func (ar *archiveRestore) restorePack(ctx context.Context, rep *Report, g *packGroup) {
 	if ar.dryRun {
 		for _, m := range g.members {
@@ -345,29 +357,26 @@ func (ar *archiveRestore) restorePack(ctx context.Context, rep *Report, g *packG
 		}
 		return
 	}
-	tmp, err := ar.fetch(ctx, packName(ar.names, g.key))
-	if err != nil {
-		ar.failMembers(rep, g.members, err)
-		return
-	}
+	tmp, cut := ar.fetch(ctx, packName(ar.names, g.key), -1)
 	defer func() { _ = os.Remove(tmp) }()
-	ar.extractMembers(ctx, rep, tmp, g.members)
+	ar.extractMembers(ctx, rep, tmp, g.members, cut)
 }
 
 // extractMembers streams the decompressed pack once, seeking to each
 // member's data offset and reading its length, re-hashing before writing.
-// A stream-level failure fails the remaining members; a per-member hash
-// mismatch fails only that content and continues.
-func (ar *archiveRestore) extractMembers(ctx context.Context, rep *Report, packTmp string, members []packMemberRestore) {
+// A stream-level failure fails the remaining members, with cut as the reason
+// when the download broke off; a per-member hash mismatch fails only that
+// content and continues.
+func (ar *archiveRestore) extractMembers(ctx context.Context, rep *Report, packTmp string, members []packMemberRestore, cut error) {
 	f, err := os.Open(packTmp)
 	if err != nil {
-		ar.failMembers(rep, members, err)
+		ar.failMembers(rep, members, cmp.Or(cut, err))
 		return
 	}
 	defer func() { _ = f.Close() }()
 	zr, err := zstd.NewReader(f)
 	if err != nil {
-		ar.failMembers(rep, members, fmt.Errorf("open pack stream: %w", err))
+		ar.failMembers(rep, members, cmp.Or(cut, fmt.Errorf("open pack stream: %w", err)))
 		return
 	}
 	defer zr.Close()
@@ -381,7 +390,7 @@ func (ar *archiveRestore) extractMembers(ctx context.Context, rep *Report, packT
 			return
 		}
 		if _, err := io.CopyN(io.Discard, zr, m.offset-pos); err != nil {
-			ar.failMembers(rep, members[i:], fmt.Errorf("seek to pack member: %w", err))
+			ar.failMembers(rep, members[i:], cmp.Or(cut, fmt.Errorf("seek to pack member: %w", err)))
 			return
 		}
 		memberTmp, digest, err := ar.readMember(zr, m.length)
@@ -390,7 +399,7 @@ func (ar *archiveRestore) extractMembers(ctx context.Context, rep *Report, packT
 			if memberTmp != "" {
 				_ = os.Remove(memberTmp)
 			}
-			ar.failMembers(rep, members[i:], err)
+			ar.failMembers(rep, members[i:], cmp.Or(cut, err))
 			return
 		}
 		if !bytes.Equal(digest, m.content.blake3) {
@@ -428,8 +437,9 @@ func (ar *archiveRestore) readMember(r io.Reader, length int64) (string, []byte,
 
 // fetch pulls one destination-root subpath (objects/<hash> or
 // packs/<key>) to a local temp file through the same read path the push
-// writes through, and returns the temp path. The caller removes it.
-func (ar *archiveRestore) fetch(ctx context.Context, subpath string) (string, error) {
+// writes through, and returns the temp path, also beside an error. The
+// caller removes it.
+func (ar *archiveRestore) fetch(ctx context.Context, subpath string, limit int64) (string, error) {
 	tmp, err := os.CreateTemp("", "squirrel-restore-*")
 	if err != nil {
 		return "", fmt.Errorf("stage download: %w", err)
@@ -438,9 +448,8 @@ func (ar *archiveRestore) fetch(ctx context.Context, subpath string) (string, er
 		_ = os.Remove(tmp.Name())
 		return "", fmt.Errorf("stage download: %w", err)
 	}
-	if err := ar.fetchTo(ctx, subpath, tmp.Name()); err != nil {
-		_ = os.Remove(tmp.Name())
-		return "", fmt.Errorf("fetch %s: %w", subpath, err)
+	if err := ar.fetchTo(ctx, subpath, tmp.Name(), limit); err != nil {
+		return tmp.Name(), fmt.Errorf("fetch %s: %w", subpath, err)
 	}
 	return tmp.Name(), nil
 }

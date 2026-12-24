@@ -202,7 +202,7 @@ func (h *packedHandler) uploadBatch(ctx context.Context, runID int64, batch []st
 	}
 	items := make([]artifactPut, len(batch))
 	for i, d := range batch {
-		items[i] = artifactPut{name: objectName(names, d.Blake3), src: filepath.Join(h.vol.Path, filepath.FromSlash(d.Path)), size: d.SizeBytes, sum: d.Blake3}
+		items[i] = artifactPut{name: objectName(names, d.Blake3), src: filepath.Join(h.vol.Path, filepath.FromSlash(d.Path)), size: d.SizeBytes, sum: d.Blake3, pad: true}
 	}
 	results := h.art.putAll(ctx, runID, items)
 	for i, d := range batch {

@@ -199,7 +199,7 @@ E = floor(log2 L)        S = floor(log2 E) + 1
 padded = L rounded up to a multiple of 2^(E - S);   padded = L when L < 2
 ```
 
-It costs at most 3.1% from 64 KiB to 4 GiB and 1.6% above, about 1% of a
+It costs at most 3.125% from 64 KiB to 4 GiB and 1.6% above, about 1% of a
 media-heavy archive (calculated). The index and the manifest segment hold the
 real size, where a reader stops. Only objects are padded, with no setting.
 
@@ -234,9 +234,10 @@ object, and the layer encrypts and sends.
 | `sftp`, encrypted, without one | `presence+size`, which never gates offload | presence and size |
 
 **A file already at its name** differs from what squirrel would send, because
-age encrypts each file under a fresh random key. It is adopted only if it
-decrypts to the expected BLAKE3, which costs a download, and it is never
-replaced. Its fingerprint is the hash of the downloaded bytes; on sftp the
+age encrypts each file under a fresh random key. Squirrel looks at the name
+first and sends nothing when a file is there. It is adopted only if it
+decrypts to the expected content, an object's padding included, which costs a
+download, and it is never replaced. Its fingerprint is the hash of the downloaded bytes; on sftp the
 server's hash must equal it.
 
 ## 4. Packs
@@ -266,7 +267,8 @@ server's hash must equal it.
 ## 5. Restore and recovery
 
 Restore reads through the layer and takes the first `size_bytes` bytes of an
-object. Every restored file must hash to its BLAKE3, as today. `recover
+object. Every restored file must hash to its BLAKE3, as today. A pack that
+breaks off or stops decrypting still yields the members ahead of the damage. `recover
 --from` needs what section 1 lists for a lost machine.
 
 **Without squirrel,** with the server login, age v1.3 or newer, sqlite3,
