@@ -120,7 +120,7 @@ func checkNodes(cfg *config.Config, out io.Writer) {
 
 func checkKeyFile(cfg *config.Config, out io.Writer, tally *checkTally) {
 	file := status.InspectKeyFile(keys.Path(cfg.Path))
-	if file.NoKey() && !status.HasEncryptedDestination(cfg) {
+	if file.NoKey() && len(status.EncryptedDestinations(cfg)) == 0 {
 		return
 	}
 	state, line, detail := statusWarn, "", ""

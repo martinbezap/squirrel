@@ -178,6 +178,54 @@ func TestKeyWarningsAreAmberAndTheReminderIsNot(t *testing.T) {
 	}
 }
 
+// The line offload refuses with is status's line for the state, and asks for a
+// kit check; "" lets offload rely on the key file.
+func TestKitRefusal(t *testing.T) {
+	f := newKeysFixture(t)
+	first := f.content[:strings.Index(string(f.content), "# key 2")]
+	both := store.KitCheck{AtNs: 1, Fingerprints: f.prints}
+	lost := store.KitCheck{AtNs: 1}
+	const thenCheck = "; then run `squirrel key check`"
+
+	for name, c := range map[string]struct {
+		content []byte
+		check   store.KitCheck
+		want    string
+	}{
+		"a match, however old":           {f.content, both, ""},
+		"no key file":                    {nil, both, noKeyFile},
+		"no key file, every key lost":    {nil, lost, noKeyYet + thenCheck},
+		"a blank one, every key lost":    {[]byte("# nothing\n"), lost, noKeyYet + thenCheck},
+		"no key file, never checked":     {nil, store.KitCheck{}, noKeyYet + thenCheck},
+		"a lacking key":                  {first, both, lackingOne},
+		"an unseen key":                  {f.content, store.KitCheck{AtNs: 1, Fingerprints: f.prints[:1]}, "kit check due (the key file holds a key no check has seen): run `squirrel key check`"},
+		"a key after every key was lost": {f.content, lost, "kit check due (the key file holds a key no check has seen): run `squirrel key check`"},
+		"never checked":                  {f.content, store.KitCheck{}, "kit check due (last: never): run `squirrel key check`"},
+		"a damaged file":                 {[]byte("not a key\n"), lost, "key file {path}: line 1: neither a key, a comment nor blank; look for invisible characters, such as a byte order mark" + howToRepair},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := os.RemoveAll(f.keyPath); err != nil {
+				t.Fatalf("remove: %v", err)
+			}
+			if c.content != nil {
+				f.writeKeyFile(c.content, 0o600)
+			}
+			if got, want := KitRefusal(f.keyPath, c.check), f.fill(c.want); got != want {
+				t.Errorf("KitRefusal = %q, want %q", got, want)
+			}
+		})
+	}
+
+	_ = os.Remove(f.keyPath)
+	f.writeKeyFile(f.content, 0o000)
+	if _, err := os.ReadFile(f.keyPath); err != nil {
+		want := f.fill("key file {path}: open {path}: permission denied" + makeReadable + thenCheck)
+		if got := KitRefusal(f.keyPath, both); got != want {
+			t.Errorf("KitRefusal = %q, want %q", got, want)
+		}
+	}
+}
+
 // However a file fails to parse, the same line answers it: a key in an odd
 // format is still a key.
 func TestKeyFileThatDoesNotParseGetsOneLine(t *testing.T) {

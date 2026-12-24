@@ -118,20 +118,42 @@ type Keys struct {
 	Reminder string
 }
 
-// HasEncryptedDestination reports whether cfg declares a destination squirrel
-// encrypts.
-func HasEncryptedDestination(cfg *config.Config) bool {
-	for _, d := range cfg.Destinations {
+// EncryptedDestinations names the destinations of cfg that squirrel encrypts.
+func EncryptedDestinations(cfg *config.Config) []string {
+	var names []string
+	for name, d := range cfg.Destinations {
 		if d.Encrypted {
-			return true
+			names = append(names, name)
 		}
 	}
-	return false
+	slices.Sort(names)
+	return names
+}
+
+// KitRefusal is the offload.KitRefusal of the key file at path: status's line
+// for its state, ending in `squirrel key check`. The age of the check plays no
+// role.
+func KitRefusal(path string, check store.KitCheck) string {
+	file := InspectKeyFile(path)
+	line := file.Trouble()
+	if line == "" {
+		line = file.LackingLine(check)
+	}
+	if line == "" && file.NoKey() {
+		line = file.NoKeyLine()
+	}
+	if line == "" {
+		return kitCheckReminder(check, file.Fingerprints, time.Unix(0, check.AtNs))
+	}
+	if !strings.Contains(line, runKeyCheck) {
+		line += "; then " + runKeyCheck
+	}
+	return line
 }
 
 func buildKeys(ctx context.Context, s *store.Store, cfg *config.Config, now time.Time) (Keys, error) {
 	file := InspectKeyFile(keys.Path(cfg.Path))
-	encrypted := HasEncryptedDestination(cfg)
+	encrypted := len(EncryptedDestinations(cfg)) > 0
 	if file.NoKey() && !encrypted {
 		return Keys{}, nil
 	}

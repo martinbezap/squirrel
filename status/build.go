@@ -157,6 +157,8 @@ func buildVolume(ctx context.Context, s *store.Store, cfg *config.Config, self s
 	readiness, err := offload.Readiness(ctx, s, offload.ReadinessOptions{
 		VolumeID:       dbVol.ID,
 		Require:        vol.OffloadRequires,
+		RequireDests:   cfg.Destinations,
+		KitRefusal:     KitRefusal,
 		MaxEvidenceAge: vol.OffloadMaxEvidenceAge,
 	})
 	if err != nil {
