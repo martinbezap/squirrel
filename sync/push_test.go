@@ -436,6 +436,20 @@ func (v twoVolumes) requireFreeable(t *testing.T, volume string, want int) {
 	}
 }
 
+// requireMethod asserts what the volume's durability vector for "one" says
+// to a peer.
+func (v twoVolumes) requireMethod(t *testing.T, volume, want string) {
+	t.Helper()
+	row, err := v.store.GetVolumeByName(context.Background(), volume)
+	if err != nil {
+		t.Fatal(err)
+	}
+	components, err := v.store.ListDestinationRunIDs(context.Background(), row.ID, "one")
+	if err != nil || len(components) != 1 || components[0].VerifyMethod != want {
+		t.Fatalf("vector of %s = %+v, err=%v; want one component at %q", volume, components, err, want)
+	}
+}
+
 // lostRoot damages the root of a destination both volumes are on. restore
 // puts it back as it was, and held files of each volume are lacking until
 // then.
@@ -525,6 +539,8 @@ func TestRefusedPushWithdrawsTheProofOfWhatTheRootLacks(t *testing.T) {
 				v.requireRefused(t, "pics", loss.held)
 				v.requireFreeable(t, "pics", files-loss.held)
 				v.requireFreeable(t, "docs", files-loss.held)
+				v.requireMethod(t, "pics", store.VerifyMethodPresenceSize)
+				v.requireMethod(t, "docs", store.VerifyMethodPresenceSize)
 
 				restore()
 				if _, err := VerifyRemote(context.Background(), v.store, v.dest); err != nil {
@@ -532,6 +548,8 @@ func TestRefusedPushWithdrawsTheProofOfWhatTheRootLacks(t *testing.T) {
 				}
 				v.requireFreeable(t, "pics", files)
 				v.requireFreeable(t, "docs", files)
+				v.requireMethod(t, "pics", store.VerifyMethodFingerprint)
+				v.requireMethod(t, "docs", store.VerifyMethodFingerprint)
 			})
 		}
 	}

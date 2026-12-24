@@ -250,9 +250,10 @@ server's hash must equal it.
   none once its map or receipt is gone. Without this, every volume but the
   first is refused, and so is the retry of a first push that died (tested).
 - **A push relies only on what the root holds.** Before a packed push leaves
-  a content out, it looks for every object and pack recorded for the volume's
-  present files, by name and size, and refuses the push when one isn't there.
-  Without this, the retry of a first push that died skips packs that are
+  a content out, it looks for every recorded object and pack, by name and
+  size. Each one the root lacks loses its verified mark, so offload stops
+  trusting it, and the push is refused when the volume's present files need
+  one. Without this, the retry of a first push that died skips packs that are
   gone, and offload deletes the only copy (tested).
 
 ## 5. Restore and recovery
