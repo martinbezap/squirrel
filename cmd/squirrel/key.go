@@ -45,22 +45,27 @@ func refuseKeyFileInVolume(cfg *config.Config) error {
 	return nil
 }
 
-// keyState reads the key file, nil when there is none, and names the recorded
-// keys it lacks.
-func keyState(ctx context.Context, s *store.Store, path string) (content []byte, lost []string, err error) {
-	content, err = os.ReadFile(path)
+// keyState is what the key file and the record hold at one moment. content is nil
+// when there is no key file.
+type keyState struct {
+	content []byte
+	held    []string
+	check   store.KitCheck
+}
+
+// lost names the recorded keys that the key file lacks.
+func (k keyState) lost() []string { return k.check.Lacking(k.held) }
+
+func readKeyState(ctx context.Context, s *store.Store, path string) (state keyState, err error) {
+	state.content, err = os.ReadFile(path)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, nil, fmt.Errorf("read key file: %w", err)
+		return keyState{}, fmt.Errorf("read key file: %w", err)
 	}
-	var held []string
-	if f, err := keys.Parse(content); err == nil {
-		held = f.Fingerprints()
+	if f, err := keys.Parse(state.content); err == nil {
+		state.held = f.Fingerprints()
 	}
-	check, err := latestKitCheck(ctx, s)
-	if err != nil {
-		return nil, nil, err
-	}
-	return content, check.Lacking(held), nil
+	state.check, err = latestKitCheck(ctx, s)
+	return state, err
 }
 
 // latestKitCheck is the newest recorded kit check, or an empty one.

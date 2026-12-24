@@ -157,9 +157,12 @@ func buildKeys(ctx context.Context, s *store.Store, cfg *config.Config, now time
 		k.Warnings = append(k.Warnings, w)
 	}
 	lost := check.Lacking(file.Fingerprints)
+	foreign := ForeignKeyWarning(file.Path, file.Fingerprints, check)
 	switch {
 	case file.Err != nil:
 		k.Warnings = append(k.Warnings, file.Trouble())
+	case foreign != "":
+		k.Warnings = append(k.Warnings, foreign)
 	case file.Missing && len(lost) > 0:
 		k.Warnings = append(k.Warnings, fmt.Sprintf("there is no key file at %s, and a kit check recorded %s: save your recovery kit there, then %s",
 			file.Path, KeyNames(lost), runKeyCheck))
@@ -188,6 +191,16 @@ func kitCheckReminder(check store.KitCheck, checked bool, held []string, now tim
 		return "kit check due (the key file holds a key no check has seen): " + runKeyCheck
 	}
 	return ""
+}
+
+// ForeignKeyWarning is the line about a key file whose keys, held, include none
+// of those the check recorded, or "".
+func ForeignKeyWarning(path string, held []string, check store.KitCheck) string {
+	if len(held) == 0 || len(check.Fingerprints) == 0 || len(check.Lacking(held)) < len(check.Fingerprints) {
+		return ""
+	}
+	return fmt.Sprintf("the key file %s holds none of the keys a kit check recorded (%s): it is another machine's or an outdated one. Move it aside, save your recovery kit there, then %s",
+		path, KeyNames(check.Fingerprints), runKeyCheck)
 }
 
 // KeyNames renders key fingerprints for a message: "key a" or "keys a, b".

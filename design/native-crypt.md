@@ -80,7 +80,10 @@ when no key in it can be read.
   without echo (up to Ctrl-D) or a pipe from a password manager's tool. It compares both
   ways: it names a key the kit lacks, a key the key file lacks, and a
   different first or last key, since the first names every file and the last
-  encrypts every new one.
+  encrypts every new one. When the two share no key, it says that one of them
+  belongs to another machine and to change neither. With no key file, it names
+  the recorded keys the paste lacks, and asks to save the paste as `key.txt`
+  only when it lacks none, or when it is an older copy and no copy holds more.
 
 Both commands may wait long at their prompt, so `key check` reads the key file
 and the record after the paste, and `key new` looks at both again right before
@@ -98,6 +101,9 @@ to find. It is part of the index, so a recovered machine still has it:
   can't replace the last copy of that key, and `status` warns. Copy the key's
   line back from the kit to its place, then run `key check`. If the kit lacks
   it too, `key check` says that files written to it are lost, and records.
+- **The key file holds none of the recorded keys:** it is another machine's or
+  an outdated one. `status`, `key new` and `key check` say to move it aside and
+  save the kit there, and nothing is recorded.
 - **The last match is more than 30 days old,** or there is none, or the key
   file holds a key it didn't list (a `key new` that died before its record),
   and the config has an encrypted destination: `status` and the TUI show the

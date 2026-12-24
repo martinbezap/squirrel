@@ -112,10 +112,7 @@ func (c keyCheck) readKit(missing bool) (kit []byte, typed bool, err error) {
 // takes that only from a terminal, since a tool that fails gives a pipe nothing.
 func (c keyCheck) withoutKeyFile(kit []byte, typed bool) error {
 	if len(bytes.TrimSpace(kit)) > 0 {
-		if _, err := keys.Parse(kit); err != nil {
-			return fmt.Errorf("the kit: %w; nothing is recorded", err)
-		}
-		return fmt.Errorf("there is no key file to compare with: save the kit as %s, readable only by you, then run `squirrel key check` again", c.path)
+		return c.kitWithoutKeyFile(kit)
 	}
 	if !typed {
 		return errors.New("the pipe gave nothing, so nothing is recorded: check that your password manager's tool works. If the key file and the kit are both lost, run `squirrel key check` in a terminal and press Ctrl-D without pasting")
@@ -131,6 +128,24 @@ func (c keyCheck) withoutKeyFile(kit []byte, typed bool) error {
 	return nil
 }
 
+// kitWithoutKeyFile says what to do with a kit that has no key file to compare
+// with. A kit that lacks a recorded key is saved only when no copy holds it.
+func (c keyCheck) kitWithoutKeyFile(content []byte) error {
+	kit, err := keys.Parse(content)
+	if err != nil {
+		return fmt.Errorf("the kit: %w; nothing is recorded", err)
+	}
+	lost := c.last.Lacking(kit.Fingerprints())
+	if len(lost) == 0 {
+		return fmt.Errorf("there is no key file to compare with: save the kit as %s, readable only by you, then run `squirrel key check` again", c.path)
+	}
+	fallback := ""
+	if len(lost) < len(c.last.Fingerprints) {
+		fallback = fmt.Sprintf(". If no copy holds it, save this one as %s and check again: that records what is lost", c.path)
+	}
+	return fmt.Errorf("there is no key file, and the kit lacks %s, which a kit check recorded: it is an older copy or another machine's. Paste a copy that holds it%s", status.KeyNames(lost), fallback)
+}
+
 // compare records the check when the kit matches the key file, and otherwise
 // says how they differ.
 func (c keyCheck) compare(keyFile *keys.File, content []byte) error {
@@ -142,8 +157,11 @@ func (c keyCheck) compare(keyFile *keys.File, content []byte) error {
 	lost := c.last.Lacking(held)
 	out := c.cmd.OutOrStdout()
 	if diff := keys.Compare(keyFile, kit); !diff.Match() {
-		printKitDifferences(out, c.path, diff, lost)
+		printKitDifferences(out, c.path, diff, lost, len(diff.KitLacks) == len(held))
 		return errors.New("the kit and the key file differ; nothing is recorded")
+	}
+	if foreign := status.ForeignKeyWarning(c.path, held, c.last); foreign != "" {
+		return fmt.Errorf("nothing is recorded: %s", foreign)
 	}
 	runID, err := c.s.RecordKitCheck(c.cmd.Context(), held)
 	if err != nil {
@@ -161,7 +179,7 @@ file and check again.
 
 // printKitDifferences names every difference and the one step that loses
 // nothing: a kit is only overwritten when the key file holds all it holds.
-func printKitDifferences(out io.Writer, path string, diff keys.Comparison, lost []string) {
+func printKitDifferences(out io.Writer, path string, diff keys.Comparison, lost []string, noneShared bool) {
 	fmt.Fprintf(out, "The kit and %s differ:\n", path)
 	for _, fingerprint := range diff.KitLacks {
 		fmt.Fprintf(out, "  the kit lacks key %s\n", fingerprint)
@@ -174,6 +192,10 @@ func printKitDifferences(out io.Writer, path string, diff keys.Comparison, lost 
 	}
 	if diff.KeyFileLast != diff.KitLast {
 		fmt.Fprintf(out, "  the last key differs: %s in the key file, %s in the kit\n", diff.KeyFileLast, diff.KitLast)
+	}
+	if noneShared {
+		fmt.Fprintln(out, "They share no key: one of them belongs to another machine. Change neither.")
+		return
 	}
 	switch {
 	case len(diff.KeyFileLacks) > 0:

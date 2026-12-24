@@ -697,6 +697,79 @@ func TestKeyCheckNamesEveryDifference(t *testing.T) {
 	}
 }
 
+func TestKeyCheckWithNoKeyFileNamesWhatTheKitLacks(t *testing.T) {
+	f := newKeyFixture(t)
+	f.newKeys(2)
+	full, prints := f.keyFile(), f.fingerprints()
+	other := newKeyFixture(t)
+	other.newKeys(1)
+	if err := os.Remove(f.keyPath); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+
+	for name, c := range map[string]struct {
+		kit   string
+		older bool
+	}{
+		"an older copy":         {full[:strings.Index(full, "# key 2")], true},
+		"another machine's kit": {other.keyFile(), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			out, err := f.keyCheck(c.kit + typedEnd)
+			if err == nil {
+				t.Fatalf("key check succeeded:\n%s", out)
+			}
+			wantContains(t, err.Error(), "the kit lacks", prints[1], "Paste a copy that holds it")
+			if save := strings.Contains(err.Error(), "save"); save != c.older {
+				t.Errorf("advises to save the kit = %v, want %v: %v", save, c.older, err)
+			}
+			wantNoKey(t, out, err.Error())
+			f.wantRecorded(prints...)
+		})
+	}
+}
+
+// Whoever saved another machine's kit as the key file must not be told that
+// their own keys are lost.
+func TestKeyCommandsWithAnotherMachinesKeys(t *testing.T) {
+	f := newKeyFixture(t)
+	f.newKeys(1)
+	own, prints := f.keyFile(), f.fingerprints()
+	other := newKeyFixture(t)
+	other.newKeys(1)
+	foreign := other.keyFile()
+
+	out, err := f.keyCheck(foreign + typedEnd)
+	if err == nil {
+		t.Fatalf("key check succeeded:\n%s", out)
+	}
+	wantContains(t, out, "one of them belongs to another machine. Change neither.")
+	if strings.Contains(out, "Copy") || strings.Contains(out, "in its place") {
+		t.Errorf("advises to change something:\n%s", out)
+	}
+
+	writeTestFile(t, f.keyPath, foreign)
+	out, err = f.keyCheck(own + typedEnd)
+	if err == nil || !strings.Contains(out, "Change neither") {
+		t.Fatalf("err = %v\n%s", err, out)
+	}
+	for command, run := range map[string]func() (string, error){
+		"check": func() (string, error) { return f.keyCheck(foreign + typedEnd) },
+		"new":   func() (string, error) { return f.keyNew(pastesShownKit) },
+	} {
+		out, err := run()
+		if err == nil {
+			t.Fatalf("key %s succeeded:\n%s", command, out)
+		}
+		wantContains(t, err.Error(), "holds none of the keys", "Move it aside")
+		wantNoKey(t, out, err.Error())
+	}
+	if f.keyFile() != foreign {
+		t.Fatalf("the key file changed")
+	}
+	f.wantRecorded(prints...)
+}
+
 // A kit may only be overwritten when the key file holds every recorded key.
 func TestKeyCheckKeepsTheKitWhileARecordedKeyIsMissing(t *testing.T) {
 	f := newKeyFixture(t)

@@ -605,7 +605,10 @@ records nothing and exits with an error.
 |---|---|
 | The key file lacks a recorded key, the kit holds it | Names it. Copy its line from the kit to its place, then check again. |
 | Neither holds a recorded key | Says the files written with it are lost, and records the keys that are left. |
-| No key file, a kit is pasted | Asks you to save the kit as `key.txt`, readable only by you. |
+| The kit and the key file share no key | Says one of them belongs to another machine and to change neither. |
+| The key file holds none of the recorded keys | Says to move it aside and save your kit there. Records nothing. |
+| No key file, the pasted kit holds every recorded key | Asks you to save the kit as `key.txt`, readable only by you. |
+| No key file, the pasted kit lacks a recorded key | Names the key. Paste a copy that holds it. With an older copy and no newer one, save the older one: the next check records what is lost. |
 | No key file, Ctrl-D with nothing pasted | Records that every key is lost. `squirrel key new` then works again; push to an empty root. |
 | A pipe gives nothing | Records nothing: the tool that feeds the pipe may have failed. |
 

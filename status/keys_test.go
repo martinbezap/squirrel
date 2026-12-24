@@ -223,6 +223,17 @@ func TestKeyFileThatCannotBeReadOnlyNeedsToBeReadable(t *testing.T) {
 	}
 }
 
+// Copying a recorded key into another machine's key file would mix the two.
+func TestKeyFileThatHoldsNoRecordedKey(t *testing.T) {
+	f := newKeysFixture(t)
+	f.record("0123456789abcdef")
+	f.writeKeyFile(f.content, 0o600)
+	f.wantWarning("holds none of the keys a kit check recorded (key 0123456789abcdef)", "Move it aside")
+	if w := f.keys(0).Warnings[0]; strings.Contains(w, "copy it back") {
+		t.Errorf("warning = %q", w)
+	}
+}
+
 // Every other line about the key file would have a key saved into the volume.
 func TestKeyFileInAVolumeGivesOnlyThatWarning(t *testing.T) {
 	f := newKeysFixture(t)

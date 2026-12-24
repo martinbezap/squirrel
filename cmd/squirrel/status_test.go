@@ -289,7 +289,11 @@ func TestCLIStatusKeyFileWarnings(t *testing.T) {
 	if err := os.Chmod(keyPath, 0o600); err != nil {
 		t.Fatalf("chmod: %v", err)
 	}
-	if _, err := s.RecordKitCheck(context.Background(), []string{"0123456789abcdef"}); err != nil {
+	k, err := keys.Parse(content)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if _, err := s.RecordKitCheck(context.Background(), append(k.Fingerprints(), "0123456789abcdef")); err != nil {
 		t.Fatalf("RecordKitCheck: %v", err)
 	}
 	out, _ := runCLIExpectErr(t, "--config", cfg, "status")
