@@ -139,7 +139,7 @@ func (h *mirrorHandler) firstPush(ctx context.Context, volumeID int64) error {
 }
 
 func (h *mirrorHandler) foreignHistory(runID int64) error {
-	return fmt.Errorf("destination %q: the last successful sync (run %d) left no receipt at %s, so the root holds a tree this mirror did not write or was emptied while squirrel still records uploads to it; a mirror does not adopt an existing tree. Put the right root back in the config, or run `squirrel destination reset %s` first, then point the destination at a fresh root or move the files at its root away, and sync each volume with `--init`: %w", h.dest.Name, runID, h.receiptName(runID), h.dest.Name, ErrRefused)
+	return fmt.Errorf("destination %q: the last successful sync (run %d) left no receipt at %s, so the root holds a tree this mirror did not write or was emptied while squirrel still records uploads to it; a mirror does not adopt an existing tree. Put the right root or the missing files back, then run `squirrel verify %s`. Otherwise restore the files that exist only there and run `squirrel index`, then run `squirrel destination reset %s`, point the destination at a fresh root or move the files at its root away, and sync each volume with `--init`: %w", h.dest.Name, runID, h.receiptName(runID), h.dest.Name, h.dest.Name, ErrRefused)
 }
 
 // seal writes the run's receipt, the manifest segment of its delta,
