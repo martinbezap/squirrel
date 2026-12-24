@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -329,5 +330,97 @@ func TestOwnPushTakesOverPeerEvidence(t *testing.T) {
 
 	if res := p.offload(t, "a.txt"); res.Outcome != offload.OutcomeOffloaded {
 		t.Fatalf("offload a.txt = %+v, want it offloaded", res)
+	}
+}
+
+func (p *peerWord) lapWrites(t *testing.T, rel, body string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(p.lapVol.Path, rel), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	indexPics(t, p.lap, p.lapVol)
+}
+
+func packsIn(t *testing.T, dest *config.Destination) map[string]bool {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Join(dest.Root, PacksDirName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	packs := map[string]bool{}
+	for _, e := range entries {
+		if !strings.HasPrefix(e.Name(), packMapPrefix) {
+			packs[e.Name()] = true
+		}
+	}
+	return packs
+}
+
+// TestOffloadKeepsOldContentTheHubNoLongerSends: nas's first push dies with
+// one pack recorded, the file then changes, offsite is wiped, and the next push
+// sends the new content alone.
+func TestOffloadKeepsOldContentTheHubNoLongerSends(t *testing.T) {
+	p := setupPeerWord(t)
+	p.offsite.PackThreshold = 1 << 20
+	p.lapAdds(t, "a.txt", "old photo")
+	indexPics(t, p.nas, p.nasVol)
+	hub := twoVolumes{store: p.nas, dest: p.offsite, vols: map[string]*config.Volume{"pics": p.nasVol}}
+	if rep, err := hub.push(t, "pics", dyingAtSecondArtifact); err == nil {
+		t.Fatalf("dying push: status=%q, want a failure", rep.Status)
+	}
+	lost := packsIn(t, p.offsite)
+	if len(lost) != 1 {
+		t.Fatalf("packs after the dying push: %v, want one", lost)
+	}
+
+	p.lapAdds(t, "a.txt", "edited photo")
+	if err := os.RemoveAll(p.offsite.Root); err != nil {
+		t.Fatal(err)
+	}
+	p.nasPushes(t)
+	for name := range packsIn(t, p.offsite) {
+		if lost[name] {
+			t.Fatalf("offsite holds pack %s of the old content again", name)
+		}
+	}
+	p.lapPulls(t)
+	p.lapWrites(t, "a.txt", "old photo")
+
+	p.requireKept(t, "a.txt")
+}
+
+// lapSendsAllBut has the laptop index rel and remove it again before its
+// first sync, and puts it back once nas has pushed and reported.
+func (p *peerWord) lapSendsAllBut(t *testing.T, rel, body string) {
+	t.Helper()
+	p.lapWrites(t, rel, body)
+	removeAndIndex(t, p.lap, p.lapVol, rel)
+	p.lapAdds(t, "other.txt", "another photo")
+	p.nasPushes(t)
+	p.lapPulls(t)
+	p.lapWrites(t, rel, body)
+}
+
+// TestOffloadKeepsFileThatWasNeverSent: the pushed run of a later file is
+// past the run of a file that no machine but the laptop ever held.
+func TestOffloadKeepsFileThatWasNeverSent(t *testing.T) {
+	p := setupPeerWord(t)
+	p.lapSendsAllBut(t, "a.txt", "unsent photo")
+	p.requireNotOffsite(t, "unsent photo")
+
+	p.requireKept(t, "a.txt")
+}
+
+// TestOffloadFreesAReturnedFileAfterTheNextPush: the same file, with nas as
+// the required target, stays until the laptop's next sync has sent it.
+func TestOffloadFreesAReturnedFileAfterTheNextPush(t *testing.T) {
+	p := setupPeerWord(t)
+	p.lapVol.OffloadRequires = []string{"nas"}
+	p.lapSendsAllBut(t, "a.txt", "unsent photo")
+	p.requireKept(t, "a.txt")
+
+	p.lapAdds(t, "third.txt", "third photo")
+	if res := p.offload(t, "a.txt"); res.Outcome != offload.OutcomeOffloaded {
+		t.Fatalf("offload a.txt after the next sync = %+v, want it offloaded", res)
 	}
 }
