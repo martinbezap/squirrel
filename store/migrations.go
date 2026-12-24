@@ -1835,27 +1835,16 @@ func migrateV18ToV19(ctx context.Context, db *sql.DB) error {
 
 // migrateV19ToV20 adds destination_push_freshness: the per-origin-node
 // maxima of the present set captured at a destination's most recent
-// successful whole-volume push, in origin-space coordinates. The offload
-// gate's freshness condition reads it for a target the local node does
-// not push to directly (a peer-relayed offsite, named in offload_requires
-// but absent from the local sync_to). The local-run-space watermark
-// LastSuccessfulWholeVolumePushRunID is always 0 for such a target, so the
-// freshness condition would refuse every file forever; this table lets a
-// pulled-evidence target satisfy freshness from the pushing node's own
-// determination, expressed in the origin coordinates the gate already
-// holds for the gated content.
+// successful whole-volume push, in origin-space coordinates. A durability
+// pull carries them to peers. The offload gate takes freshness from this
+// machine's own push runs (LastSuccessfulWholeVolumePushRunID).
 //
 // origin_run_id is the snapshot maxima of the *latest* push — overwritten
 // per push (non-monotonic), distinct from destination_run_ids.origin_run_id
-// which is the monotonic durability vector. A push removing content from
-// the pushing node's present set lowers the freshness maxima even though
-// the append-only target still holds the bytes (the monotonic vector keeps
-// covering them), so a relayed file above the freshness watermark is held
-// out — the safe direction.
+// which is the monotonic durability vector.
 //
 // The table is empty after migration: only a successful whole-volume push
-// writes a row. A target with no row yields no freshness evidence, which
-// the gate reads as "refuse" for a relayed target.
+// writes a row.
 func migrateV19ToV20(ctx context.Context, db *sql.DB) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
