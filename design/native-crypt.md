@@ -278,7 +278,8 @@ zstd, tar and a BLAKE3 tool (`b3sum`, or Python's `blake3` package):
 
 **If no snapshot opens,** decrypt every `index/run-<n>` of the volume and
 replay them in run order for each path's BLAKE3 and size. The decrypted
-`packs/map-<n>` files give a packed file's pack key.
+`packs/map-<n>` files give a packed file's pack key. If that pack is gone,
+the file is an object.
 
 ## 6. What we give up
 
