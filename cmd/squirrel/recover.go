@@ -17,6 +17,7 @@ import (
 	"github.com/mbertschler/squirrel/status"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/sync"
+	"github.com/mbertschler/squirrel/volmark"
 )
 
 // newRecoverCmd builds `squirrel recover` — the guided form of the disaster
@@ -199,26 +200,36 @@ func printRecoveryPlan(out io.Writer, cfg *config.Config, plan recoverPlan, opts
 	}
 }
 
-// printLeftOutVolumes names each configured volume the recovery leaves alone,
-// with the command that brings it back.
+// printLeftOutVolumes names each configured volume the recovery leaves alone
+// and whose folder is not on this machine yet, with the command that brings it
+// back.
 func printLeftOutVolumes(out io.Writer, cfg *config.Config, plan recoverPlan) {
-	if len(plan.volumes) == len(cfg.Volumes) {
-		return
-	}
-	fmt.Fprintf(out, "\nnot restored, because they don't sync to %s:\n", plan.dest.Name)
+	var lines []string
 	for _, name := range sortedKeys(cfg.Volumes) {
-		if !slices.Contains(plan.volumes, name) {
-			fmt.Fprintf(out, "  %s: %s\n", name, howToRestore(cfg, cfg.Volumes[name]))
+		vol := cfg.Volumes[name]
+		_, unclaimed := volmark.Read(vol.Path)
+		if unclaimed != nil && !slices.Contains(plan.volumes, name) {
+			lines = append(lines, fmt.Sprintf("  %s: %s\n", name, howToRestore(cfg, vol)))
 		}
 	}
-	fmt.Fprintf(out, "  `squirrel restore` brings back what the installed index, %s, records of a volume.\n",
-		snapshotAge(plan.chosen, time.Now()))
+	if len(lines) > 0 {
+		fmt.Fprintf(out, "\nnot restored, because they don't sync to %s:\n%s", plan.dest.Name, strings.Join(lines, ""))
+	}
 }
 
+// howToRestore names the command for a volume the installed index was not
+// taken from. A packed destination is read through the index its own pushes
+// wrote, which records where it holds each file.
 func howToRestore(cfg *config.Config, vol *config.Volume) string {
 	for _, target := range vol.SyncTo {
-		if dest, ok := cfg.Destinations[target]; ok && dest.Type != "kopia" {
-			return fmt.Sprintf("run `squirrel restore %s --from %s`", vol.Name, target)
+		dest, ok := cfg.Destinations[target]
+		switch {
+		case !ok || dest.Type == "kopia":
+			continue
+		case dest.Layout == config.LayoutPacked:
+			return fmt.Sprintf("run `squirrel recover --from %s --execute`", target)
+		default:
+			return fmt.Sprintf("run `squirrel restore %s --from %s`, which brings back what the installed index records", vol.Name, target)
 		}
 	}
 	if len(vol.SyncTo) == 0 {
