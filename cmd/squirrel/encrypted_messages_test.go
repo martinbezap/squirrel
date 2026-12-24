@@ -101,6 +101,9 @@ func TestVerifyNamesTheFileUnderAnEncryptedRoot(t *testing.T) {
 				return err
 			}
 			rel, err := filepath.Rel(m.dest, path)
+			if err != nil {
+				return err
+			}
 			stored = append(stored, filepath.ToSlash(rel))
 			return os.Remove(path)
 		})
