@@ -647,9 +647,9 @@ func TestVerifyMirrorKeepsTheAlarmUntilEveryLostCopyIsWritten(t *testing.T) {
 	}
 
 	pushWithout("a.txt", "b.txt")
-	wantKept(`2 copies it lost, the first "pics/`)
+	wantKept(`lacks 2 copies, the first "pics/`)
 	pushWithout("b.txt")
-	wantKept(`the copy "pics/b.txt" it lost`)
+	wantKept(`lacks "pics/b.txt": `)
 	f.mustPush(t)
 	if rep := f.verify(t); !rep.AlarmCleared || rep.AlarmKept != "" {
 		t.Errorf("rep = %+v, want the alarm cleared", rep)

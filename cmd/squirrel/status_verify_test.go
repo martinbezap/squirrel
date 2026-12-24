@@ -5,7 +5,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -190,8 +189,8 @@ func TestCLIStatusGreenWhenTheMirrorHoldsALostCopyElsewhere(t *testing.T) {
 	m.wantGreen(t)
 }
 
-// The commands the kept alarm names bring an offloaded file back from another
-// destination and end in green.
+// The guide's steps for an offloaded file, `restore` from another destination
+// and `index`, and then the sync the kept alarm names end in green.
 func TestCLIVerifyLeadsAnOffloadedLossBackToGreen(t *testing.T) {
 	m := setupMirrorCLI(t, map[string]string{"a.txt": "hello", "b.txt": "other"}, "spare")
 	m.offload(t, "a.txt")
@@ -199,19 +198,13 @@ func TestCLIVerifyLeadsAnOffloadedLossBackToGreen(t *testing.T) {
 	kept := m.run(t, "verify", "usb")
 	m.wantRed(t)
 
-	quoted := regexp.MustCompile("`squirrel ([^`]+)`")
-	commands := map[string]string{}
-	for _, match := range quoted.FindAllStringSubmatch(kept, -1) {
-		command := strings.ReplaceAll(match[1], "<other destination>", "spare")
-		verb, _, _ := strings.Cut(command, " ")
-		commands[verb] = command
+	const push = "sync pics --to usb"
+	if !strings.Contains(kept, "`squirrel "+push+"`") {
+		t.Fatalf("verify does not name `squirrel %s`:\n%s", push, kept)
 	}
-	for _, verb := range []string{"restore", "index", "sync"} {
-		if commands[verb] == "" {
-			t.Fatalf("verify names no `squirrel %s`:\n%s", verb, kept)
-		}
-		m.run(t, strings.Fields(commands[verb])...)
-	}
+	m.run(t, "restore", "pics", "--from", "spare", "--in-place")
+	m.run(t, "index", "pics")
+	m.run(t, strings.Fields(push)...)
 	if out := m.run(t, "verify", "usb"); !strings.Contains(out, "standing alarm cleared") {
 		t.Fatalf("verify after the repair:\n%s", out)
 	}
@@ -245,14 +238,14 @@ func TestCLIStatusRedWhileADestinationNoVolumeNamesIsInAlarm(t *testing.T) {
 	m.wantGreen(t)
 }
 
-// With no copy left, the kept alarm names what was lost and `verify ack` ends
-// it.
+// With no copy left, the kept alarm names what was lost and the guide, and
+// `verify ack` ends it.
 func TestCLIStatusGreenAfterAnAcknowledgedLoss(t *testing.T) {
 	m := setupMirrorCLI(t, map[string]string{"a.txt": "hello", "b.txt": "other"})
 	m.offload(t, "a.txt")
 	m.loseCopy(t)
 	kept := m.run(t, "verify", "usb")
-	for _, want := range []string{`the copy "pics/a.txt" it lost`, "squirrel verify ack usb"} {
+	for _, want := range []string{`it still lacks "pics/a.txt": `, `"A mirror copy is gone or changed"`, "squirrel verify ack usb"} {
 		if !strings.Contains(kept, want) {
 			t.Errorf("verify does not say %q:\n%s", want, kept)
 		}
