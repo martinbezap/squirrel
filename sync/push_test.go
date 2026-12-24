@@ -555,6 +555,29 @@ func TestRefusedPushWithdrawsTheProofOfWhatTheRootLacks(t *testing.T) {
 	}
 }
 
+// brokenList is a destination where a file vanishes while dir is listed.
+type brokenList struct {
+	transport
+	dir string
+}
+
+func (b brokenList) List(ctx context.Context, dir string) ([]entry, error) {
+	if dir == b.dir {
+		return nil, &fs.PathError{Op: "lstat", Path: dir + "/gone", Err: fs.ErrNotExist}
+	}
+	return b.transport.List(ctx, dir)
+}
+
+func TestPushKeepsTheProofWhenAListingFails(t *testing.T) {
+	v := setupTwoVolumes(t, config.LayoutPacked)
+	v.mustPush(t, "pics")
+	_, err := v.push(t, "pics", func(tr transport) transport { return brokenList{tr, PacksDirName} })
+	if err == nil || errors.Is(err, ErrRefused) || !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("push = %v, want the listing's error and no refusal", err)
+	}
+	v.requireFreeable(t, "pics", len(v.files["pics"]))
+}
+
 func TestRefusedPushReportsAFailedWithdrawal(t *testing.T) {
 	v := setupTwoVolumes(t, config.LayoutPacked)
 	v.mustPush(t, "pics")

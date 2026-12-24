@@ -302,7 +302,7 @@ func (h *packedHandler) refuseLacking(lacking []store.RecordedUpload) error {
 	for _, n := range files {
 		total += n
 	}
-	return fmt.Errorf("destination %q: the root at %s lacks %d file(s) squirrel records uploading there, the first in %s, so it is another root, or was wiped or damaged. Put the right root or the missing files back, then run `squirrel verify %s`. Otherwise restore the files that exist only there, run `squirrel destination reset %s` and sync each volume with `--init`: %w",
+	return fmt.Errorf("destination %q: the root at %s lacks %d file(s) squirrel records uploading there, the first in %s, so it is another root, or was wiped or damaged. Put the right root or the missing files back, then run `squirrel verify %s`. Otherwise restore the files that exist only there and run `squirrel index`, then run `squirrel destination reset %s` and sync each volume with `--init`: %w",
 		h.dest.Name, h.art.where("."), total, first, h.dest.Name, h.dest.Name, ErrRefused)
 }
 
@@ -312,9 +312,15 @@ func (h *packedHandler) fileSizes(ctx context.Context, dir string) (map[string]i
 	var entries []entry
 	tr, err := h.art.root(ctx, 0)
 	if err == nil {
+		_, err = tr.Stat(ctx, dir)
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err == nil {
 		entries, err = tr.List(ctx, dir)
 	}
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err != nil {
 		return nil, fmt.Errorf("destination %q: list %s/: %w", h.dest.Name, dir, err)
 	}
 	sizes := make(map[string]int64, len(entries))
