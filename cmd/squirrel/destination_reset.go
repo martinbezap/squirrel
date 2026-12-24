@@ -53,7 +53,7 @@ rest stays without a record.
 A sync sends only files that are on this machine. The reset therefore refuses,
 with --yes too, while the destination has offloaded files that nothing else is
 proven to hold, and prints the commands that restore them. Those need the config
-to name the root and layout that hold them. --forget-offloaded gives the files
+to name the type, root and layout that hold them. --forget-offloaded gives the files
 up; keep the old root then, because it may hold their only copy.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -269,7 +269,7 @@ func writeFolderAway(b *strings.Builder, v store.Volume, destination string) {
 // and what to do when they can't be restored.
 func offloadedWayOut(cfg *config.Config, name string, forgotten []offloadedOnly) string {
 	var b strings.Builder
-	b.WriteString("Restore them first, with the config naming the root and layout that hold them:\n")
+	b.WriteString("Restore them first, with the config naming the type, root and layout that hold them:\n")
 	for _, l := range forgotten {
 		declared, ok := cfg.Volumes[l.volume.Name]
 		switch {
