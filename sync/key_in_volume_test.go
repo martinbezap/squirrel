@@ -136,6 +136,37 @@ func TestPushRefusesAKeyFileLinkedIntoAVolume(t *testing.T) {
 	k.wantRefused(t, cfg, "photos")
 }
 
+// An exact copy of the key file in a volume stops its push under any name,
+// until the copy is gone and the volume indexed again. A copy that differs is
+// an ordinary file.
+func TestPushRefusesACopyOfTheKeyFile(t *testing.T) {
+	k := setupKeyVolumes(t)
+	_, content := testKeyFile(t, 1)
+	writeSpoiled(t, filepath.Join(k.conf, "key.txt"), content)
+	held := filepath.Join(k.root, "photos", "kit.txt")
+	writeSpoiled(t, held, content)
+	cfg := k.load(t, map[string]string{"photos": "photos"})
+
+	rep, err := k.push(cfg, "photos")
+	if !errors.Is(err, ErrRefused) || rep.Status != store.RunStatusRefused {
+		t.Fatalf("push: status=%q err=%v, want a recorded refusal", rep.Status, err)
+	}
+	for _, want := range []string{"kit.txt in volume \"photos\" is a copy of the key file", "squirrel index photos", "start a new root"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("err = %v, want it to say %q", err, want)
+		}
+	}
+	if entries, err := os.ReadDir(filepath.Join(k.root, "usb")); err != nil || len(entries) != 0 {
+		t.Fatalf("the destination holds %v, %v", entries, err)
+	}
+
+	writeSpoiled(t, held, append(content, ' '))
+	cfg = k.load(t, map[string]string{"photos": "photos"})
+	if rep, err := k.push(cfg, "photos"); err != nil || rep.Status != store.RunStatusSuccess {
+		t.Fatalf("push beside a changed copy: status=%q err=%v", rep.Status, err)
+	}
+}
+
 // A key.txt that holds no key, and a key file outside the volume, leave the
 // push alone.
 func TestPushTakesAVolumeWithoutTheKeyFile(t *testing.T) {

@@ -164,8 +164,8 @@ func TestOffloadRefusesAKeyNoCheckHasRecorded(t *testing.T) {
 	f.wantFreed()
 }
 
-// A lost key takes the proof of the encrypted destinations with it, until a
-// verify pass gives it back.
+// A lost key takes the proof of the encrypted destinations with it, and a
+// verify pass gives it back to the files a key still opens.
 func TestARecordedLossHoldsOffloadUntilVerify(t *testing.T) {
 	f := newOffloadFixture(t, `"vault"`)
 	f.newKeys(1)
@@ -182,8 +182,18 @@ func TestARecordedLossHoldsOffloadUntilVerify(t *testing.T) {
 	wantContains(t, out, "Neither holds key ")
 	f.wantNothingFreed("2 files blocked by the durability gate")
 
-	f.squirrel("verify", "vault")
-	f.wantFreed()
+	var verify bytes.Buffer
+	err = f.run(strings.NewReader(""), &verify, "verify", "vault")
+	if err == nil || !strings.Contains(verify.String(), "no key in ") {
+		t.Fatalf("verify: %v\n%s", err, verify.String())
+	}
+	out = f.squirrel("offload", "docs", ".")
+	if _, err := os.Stat(f.files[0]); !os.IsNotExist(err) {
+		t.Fatalf("offload kept the file of the key that stays: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(f.files[1]); err != nil {
+		t.Fatalf("offload freed the file of the lost key:\n%s", out)
+	}
 }
 
 func TestOffloadJudgesAClearDestinationAsBefore(t *testing.T) {

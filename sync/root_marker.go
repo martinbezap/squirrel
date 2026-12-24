@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"os"
 	"path"
+	"strings"
 	"time"
 
 	"github.com/mbertschler/squirrel/config"
@@ -112,23 +114,24 @@ func (o openedRoot) readMarker(ctx context.Context, dest *config.Destination, tr
 		return o, nil
 	}
 	if m.Check != o.names.marker() {
-		return openedRoot{}, fmt.Errorf("destination %q: the first key in %s is not the one that named the files on this root, so none of them would be found; %s: %w", dest.Name, dest.KeyFile, firstKeyAdvice(o.keys, m.Check), ErrRefused)
+		return openedRoot{}, fmt.Errorf("destination %q: the first key in %s is not the one that named the files on this root, so none of them would be found; %s: %w", dest.Name, dest.KeyFile, firstKeyAdvice(dest.KeyFile, m.Check), ErrRefused)
 	}
 	return o, nil
 }
 
-// firstKeyAdvice is what to put right when the first key of k is not the one
-// a root's marker holds check of: move the key that is to the top, or put
-// this root's key file back.
-func firstKeyAdvice(k *keys.File, check string) string {
-	for i, identity := range k.Identities() {
-		alone, err := keys.Parse([]byte(identity.(fmt.Stringer).String()))
+// firstKeyAdvice is what to put right when the first key of the key file at
+// path is not the one a root's marker holds check of: move the line that is
+// to the top, or put this root's key file back.
+func firstKeyAdvice(path, check string) string {
+	content, _ := os.ReadFile(path)
+	for i, line := range strings.Split(string(content), "\n") {
+		alone, err := keys.Parse([]byte(line))
 		if err != nil {
 			continue
 		}
 		naming := alone.NamingKey()
 		if (namer{key: &naming}).marker() == check {
-			return fmt.Sprintf("key %d in it did (fingerprint %s), so put that key's line first", i+1, alone.Fingerprints()[0])
+			return fmt.Sprintf("the key on line %d of it did (fingerprint %s), so move that line above the other keys", i+1, alone.Fingerprints()[0])
 		}
 	}
 	return "no other key in it did, so put the key file of this root back, from your kit"
@@ -168,6 +171,13 @@ func (o openedRoot) proveByVolumeMarker(ctx context.Context, dest *config.Destin
 	return fmt.Errorf("destination %q: %w. No volume marker opens either, so if the key file is the right one, move %s away, keeping it, and run this again", dest.Name, o.unopened, rootMarkerName)
 }
 
+// newDestinationAdvice is how what a destination holds moves to another root.
+const newDestinationAdvice = "declare a new destination under a new name with a new root, and restore offloaded files before you remove the old one"
+
+// encryptedIsNewAdvice joins a refusal that an unencrypted destination turned
+// encrypted in place can end in.
+const encryptedIsNewAdvice = "If `encrypted = true` is new for this destination, do not reset it: put its old settings back and " + newDestinationAdvice
+
 // ensureRootMarker writes an encrypted root's missing marker under --init:
 // onto a root that holds nothing, or back onto one whose volume marker this
 // key file opens. Without one, a root that holds files is refused, so plain
@@ -184,10 +194,10 @@ func (h *destinationRoot) ensureRootMarker(ctx context.Context, tr transport, in
 		return h.writeRootMarker(ctx, tr)
 	}
 	if !init {
-		return fmt.Errorf("destination %q: the root holds files, %s among them, and no %s. If this root was pushed to before, sync a volume that is there with --init, which writes the marker back. Otherwise use a new folder as the root, on the same disk if you like, as an encrypted destination starts on an empty one: %w", h.dest.Name, h.where(found), rootMarkerName, ErrRefused)
+		return fmt.Errorf("destination %q: the root holds files, %s among them, and no %s. If this root was pushed to before, sync a volume that is there with --init, which writes the marker back. Otherwise use a new folder as the root, on the same disk if you like, as an encrypted destination starts on an empty one. %s: %w", h.dest.Name, h.where(found), rootMarkerName, encryptedIsNewAdvice, ErrRefused)
 	}
 	if err := requireVolumeMarkers(ctx, tr, h.dest, h.names, []string{h.volume}); err != nil {
-		return fmt.Errorf("destination %q: the root holds files, %s among them, and no %s, which --init writes back only from a volume that was pushed there, and volume %q does not show that (%w). Sync a volume that is there with --init, or use a new folder as the root, on the same disk if you like: %w", h.dest.Name, h.where(found), rootMarkerName, h.volume, err, ErrRefused)
+		return fmt.Errorf("destination %q: the root holds files, %s among them, and no %s, which --init writes back only from a volume that was pushed there, and volume %q does not show that (%w). Sync a volume that is there with --init, or use a new folder as the root, on the same disk if you like. %s: %w", h.dest.Name, h.where(found), rootMarkerName, h.volume, err, encryptedIsNewAdvice, ErrRefused)
 	}
 	return h.writeRootMarker(ctx, tr)
 }

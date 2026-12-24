@@ -154,10 +154,14 @@ func fetchSnapshot(ctx context.Context, dest *config.Destination, snap IndexSnap
 	return f.Close()
 }
 
-// explainUnopened says what to do about a snapshot that no key in the key
-// file opens, and leaves every other failure as it is.
+// explainUnopened says what to do about a snapshot that does not decrypt,
+// and leaves every other failure as it is.
 func explainUnopened(ctx context.Context, tr transport, dir, name string, readErr error) error {
 	if !noKeyOpens(readErr) {
+		var damaged undecryptableError
+		if errors.As(readErr, &damaged) {
+			return fmt.Errorf("the index snapshot is damaged, and --snapshot installs another one: %w", readErr)
+		}
 		return readErr
 	}
 	advice := "no older snapshot of this volume opens with it"
@@ -168,12 +172,30 @@ func explainUnopened(ctx context.Context, tr transport, dir, name string, readEr
 	case len(older) > 0:
 		advice = "these older ones open with it, newest first, and --snapshot picks one: " + strings.Join(older, ", ")
 	}
-	return fmt.Errorf("the key file does not hold the key this index snapshot was written with, or the snapshot is damaged. A recovery kit can be older than the newest key; %s: %w", advice, readErr)
+	return fmt.Errorf("%w: the key file does not hold the key this index snapshot was written with, or the snapshot is damaged. A recovery kit can be older than the newest key; %s", readErr, advice)
 }
 
 func noKeyOpens(err error) bool {
 	var noKey *age.NoIdentityMatchError
 	return errors.As(err, &noKey)
+}
+
+// KeyFileOpensSnapshot reports whether a key in the key file opens snap,
+// reading its header alone.
+func KeyFileOpensSnapshot(ctx context.Context, dest *config.Destination, snap IndexSnapshot) (bool, error) {
+	tr, names, err := openForRecovery(ctx, dest, snap.Volume)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tr.Close() }()
+	rc, err := tr.Get(ctx, path.Join(snapshotDir(names, snap.Volume), snap.Name))
+	switch {
+	case noKeyOpens(err):
+		return false, nil
+	case err != nil:
+		return false, err
+	}
+	return true, rc.Close()
 }
 
 // olderSnapshotsThatOpen names the snapshots in dir taken before name that

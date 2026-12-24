@@ -52,9 +52,12 @@ The key file is always `key.txt` beside the config file. Config load refuses:
 config holds a key and lies inside the pushed volume, once symlinks are
 resolved, the push is refused and recorded as a refused run: the volume would
 copy the key to the target, a `local`, `sftp` or `kopia` destination or another
-machine. It looks at each push, so a kit saved into a synced folder stops the
-next one while the agent runs. A volume around an inner one that holds the key
-file is refused too. `--config` or `SQUIRREL_CONFIG` moves the config, and the
+machine. It looks at each push, so the agent's next one is stopped too. A
+volume around an inner one that holds the key file is refused as well, and so
+is one in which the index holds an exact copy of the key file under any name,
+which the refusal names. A copy that differs in any byte, white space
+included, goes unnoticed, and `kopia`, which reads the folder itself, can copy
+a kit that was saved since the last index. `--config` or `SQUIRREL_CONFIG` moves the config, and the
 key file with it. If the volume was synced while the key lay in it, the old key
 opens what is there: delete those copies, make a new key and start a new root.
 Every other command works in that state, `restore` and `recover` included.
@@ -114,7 +117,7 @@ machine still has it:
 | What happened | What to do |
 |---|---|
 | First setup | `squirrel key new`, store the kit, set `encrypted = true`, then `squirrel sync <volume> --to <destination> --init`. |
-| Replace a key | `squirrel key new`, and store the new kit. The next push encrypts to the new key. Nothing is uploaded again. |
+| Replace a key | `squirrel key new`, and store the new kit as a new entry, keeping the entries you have. The next push encrypts to the new key. Nothing is uploaded again. |
 | `key new` was stopped | Before it wrote the key file, at most a new kit holds a key that is not used. After that, the key is in the key file and `status` asks for a kit check. |
 | The kit is lost, the machine lives | Copy the key file into the password manager again, then `squirrel key check`. |
 | The machine is lost | On a new machine: restore the config, the server login and the host key line, and set every `env` secret. Save the kit as `key.txt` beside the config, readable only by you. Then `squirrel recover --from <destination> --execute`. |
@@ -201,11 +204,16 @@ it every time it opens an encrypted destination:
   which writes it again. The message of a push and of `verify` says so.
 - **`check` differs:** refused. The first key in the key file is not the one
   this root's names were derived from. When another key in the file is, the
-  message names it and says to put its line first.
+  message names its line and fingerprint and says to move it above the others.
 - **Missing, and the root holds files outside `.squirrel-staging`:** a push is
   refused. `--init` writes it back only if this volume's directory exists and
   its volume marker opens. Restore, recover and verify go on, since a file
   opens or it doesn't.
+- **To encrypt what a clear destination holds,** declare a new destination
+  under a new name with a new root, and restore offloaded files before the old
+  one goes. The refusals a destination changed in place can end in say so, and
+  none of them leads to a reset for it: a reset forgets the offloaded files,
+  which only the old root holds.
 - **The config and the root disagree** on whether it is encrypted: refused. A
   destination without `encrypted = true`, on either layout, refuses a root
   that holds `.squirrel-naming`.
@@ -257,11 +265,16 @@ object, and the layer encrypts and sends.
   ciphertext as it sends it, and reports that hash and the stored size to the
   landing. Before the rename, a local disk reads the staged file back and an
   sftp server runs its hash command; either must agree.
-- **Verification decrypts no artifact.** It compares the stored bytes with
-  the recorded fingerprint, so an sftp server with a hash command is never
-  downloaded from. It needs the key file for the names and the marker. The
-  check that a stored file's BLAKE3 equals its content hash or pack key
-  applies to plain destinations only.
+- **Verification decrypts no content.** It compares the stored bytes with
+  the recorded fingerprint, so an sftp server with a hash command never sends a
+  whole file. It needs the key file for the names and the marker. The check
+  that a stored file's BLAKE3 equals its content hash or pack key applies to
+  plain destinations only.
+- **A file counts as verified only when a key in the key file opens it.** The
+  pass reads the header of each file whose bytes match, a few kilobytes. One
+  that no key opens loses its proof like a lost file, so `offload` stops
+  relying on it, and the message says that the key is missing. One `verify`
+  with the key back gives the proof back.
 
 | Destination | Evidence at landing | Verify pass |
 |---|---|---|
@@ -272,7 +285,8 @@ object, and the layer encrypts and sends.
 **Offload** relies on an encrypted destination only while the last kit check
 lists exactly the keys of the key file; a missing or damaged key file never
 passes. A check that loses a key also withdraws the proof of every record on the
-encrypted destinations, which the next `verify` gives back.
+encrypted destinations, which the next `verify` gives back to what a key still
+opens.
 
 **A file already at its name** differs from what squirrel would send, because
 age encrypts each file under a fresh random key. Squirrel looks at the name
@@ -306,9 +320,10 @@ equal it.
   none once its map or receipt is gone. Without this, every volume but the
   first is refused, and so is the retry of a first push that died (tested).
 - **A push relies only on what the root holds.** Before a packed push leaves
-  a content out, it looks for every object and pack recorded for the volume's
-  present files, by name and size, and refuses the push when one isn't there.
-  Without this, the retry of a first push that died skips packs that are
+  a content out, it looks for every recorded object and pack, by name and
+  size. Each one the root lacks loses its verified mark, so offload stops
+  trusting it, and the push is refused when the volume's present files need
+  one. Without this, the retry of a first push that died skips packs that are
   gone, and offload deletes the only copy (tested). On an encrypted
   destination the size is that of the age file holding the pack or the padded
   object: 1,643 bytes of header and nonce for one recipient, the bytes, and 16

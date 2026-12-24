@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -222,7 +223,8 @@ func TestAnotherFirstKeyIsToldWhatToPutRight(t *testing.T) {
 	_, other := testKeyFile(t, 1)
 
 	f.useKeyFile(t, slices.Concat(second, first))
-	requireRefusal(t, f.gate(t, "pics", false), "key 2 in it did", k.Fingerprints()[0], "put that key's line first")
+	line := fmt.Sprintf("the key on line %d of it did", bytes.Count(slices.Concat(second, first), []byte("\n")))
+	requireRefusal(t, f.gate(t, "pics", false), line, k.Fingerprints()[0], "move that line above the other keys")
 	f.useKeyFile(t, slices.Concat(other, second))
 	requireRefusal(t, f.gate(t, "pics", false), "no other key in it did", "put the key file of this root back")
 }
@@ -504,14 +506,29 @@ func TestMarkersLeaveARootEmpty(t *testing.T) {
 	}
 }
 
-// faultyOpen opens a destination whose transport fails from the first call
-// at matches.
-func faultyOpen(at func(transportCall) bool) func(context.Context, *config.Destination) (transport, error) {
-	return func(ctx context.Context, dest *config.Destination) (transport, error) {
-		raw, err := openDestinationTransport(ctx, dest)
-		if err != nil {
-			return nil, err
-		}
-		return &faultTransport{transport: raw, crashAt: at, mode: crashBefore}, nil
+// A clear destination given `encrypted = true` under the same name ends in
+// refusals that all say to declare a new destination instead.
+func TestEncryptingADestinationInPlaceNamesANewOne(t *testing.T) {
+	for _, newRoot := range []bool{false, true} {
+		t.Run(fmt.Sprintf("new root %t", newRoot), func(t *testing.T) {
+			f := setupNativeContentFixture(t, localContent, "8B")
+			f.write(t, "a.txt", "a file above the threshold")
+			f.index(t)
+			f.mustPush(t)
+			dst := f.dst
+			f.encrypt(t)
+			if newRoot {
+				f.dst = t.TempDir()
+				f.pair.Destination.Root = f.dst
+			} else if err := os.MkdirAll(filepath.Join(dst, "pics"), 0o755); err != nil {
+				t.Fatal(err)
+			} else {
+				writeSpoiled(t, filepath.Join(dst, "pics", "clear.txt"), []byte("clear"))
+			}
+			for _, init := range []bool{false, true} {
+				_, err := f.push(t, Options{Init: init})
+				requireRefusal(t, err, "a new destination under a new name", "before you remove the old one")
+			}
+		})
 	}
 }

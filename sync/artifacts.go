@@ -122,7 +122,11 @@ func putBytes(ctx context.Context, art *artifactStore, runID int64, name string,
 	}
 	sum := blake3.Sum256(body)
 	if _, err := putArtifact(ctx, art, runID, artifactPut{name: name, src: tmp.Name(), size: int64(len(body)), sum: sum[:]}); err != nil {
-		return fmt.Errorf("upload %s to %s: %w", what, art.where(name), err)
+		err = fmt.Errorf("upload %s to %s: %w", what, art.where(name), err)
+		if errors.Is(err, errReadBackMismatch) || noKeyOpens(err) {
+			return fmt.Errorf("%w. The name carries the run number, and an index older than the destination counts from an earlier one: run the sync again, until a number is free", err)
+		}
+		return err
 	}
 	return nil
 }

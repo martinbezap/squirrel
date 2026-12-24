@@ -94,7 +94,11 @@ func (h *destinationRoot) ensureLocalRoot(ctx context.Context, init bool) error 
 // destination in its place.
 func (h *destinationRoot) bootstrapHint(ctx context.Context) string {
 	if h.volumeSyncedBefore(ctx) {
-		return fmt.Sprintf("volume %q has synced to it before, so the disk is most likely not mounted or the root moved; mount it and sync again (--init is only for a new, empty destination)", h.volume)
+		hint := fmt.Sprintf("volume %q has synced to it before, so the disk is most likely not mounted or the root moved; mount it and sync again (--init is only for a new, empty destination)", h.volume)
+		if h.dest.Encrypted {
+			hint += ". " + encryptedIsNewAdvice
+		}
+		return hint
 	}
 	return "re-run with --init to bootstrap (refusing in case the root is a typo or the disk is not mounted)"
 }

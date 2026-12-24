@@ -821,7 +821,7 @@ func TestDestinationRunIDNullVerifyMethodReadsUnverified(t *testing.T) {
 // TestContentVerifiedMethod pins which methods the offload gate accepts
 // as genuine content verification.
 func TestContentVerifiedMethod(t *testing.T) {
-	verified := []string{VerifyMethodPeer, VerifyMethodKopia}
+	verified := []string{VerifyMethodPeer}
 	for _, m := range verified {
 		if !ContentVerifiedMethod(m) {
 			t.Fatalf("method %q should be content-verified", m)
@@ -829,7 +829,7 @@ func TestContentVerifiedMethod(t *testing.T) {
 	}
 	// fingerprint-verified is intentionally NOT unconditionally content-
 	// verified: its acceptance is cadence-coupled and applied by the gate.
-	for _, m := range []string{VerifyMethodChecksum, VerifyMethodPresenceSize, VerifyMethodSizeMtime, VerifyMethodFingerprint, "", "bogus"} {
+	for _, m := range []string{VerifyMethodKopia, VerifyMethodChecksum, VerifyMethodPresenceSize, VerifyMethodSizeMtime, VerifyMethodFingerprint, "", "bogus"} {
 		if ContentVerifiedMethod(m) {
 			t.Fatalf("method %q must not be content-verified", m)
 		}

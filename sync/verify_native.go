@@ -21,7 +21,7 @@ import (
 // BLAKE3, and through any other hash their upload rows recorded; an sftp
 // server's are hashed by its hash command, and fingerprint nothing on a
 // server without one. The hashes are of the bytes as the destination stores
-// them, so an encrypted artifact is checked without decrypting it.
+// them, so an encrypted artifact is hashed without decrypting it.
 type transportChecksums struct {
 	tr    transport
 	dest  *config.Destination

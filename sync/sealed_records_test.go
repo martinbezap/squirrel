@@ -83,7 +83,7 @@ func TestSealedSizeIsTheSizeAPushStores(t *testing.T) {
 	}
 	var packs int
 	for _, r := range f.recordedUploads(t) {
-		if !r.InPack {
+		if r.PackID == 0 {
 			continue
 		}
 		packs++

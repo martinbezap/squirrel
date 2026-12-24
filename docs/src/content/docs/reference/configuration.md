@@ -87,7 +87,7 @@ server.
 |---|---|
 | `root` | Kopia repository path. |
 | `password` | Repository password (passed to kopia via environment). |
-| `verify_files_percent` | Percentage in (0, 100] of snapshot file bytes `kopia snapshot verify` reads back on every sync. Default `10`. Zero is rejected: a kopia leg gates [offload](/squirrel/guides/offloading/) as content-verified, so it must read real content. |
+| `verify_files_percent` | Percentage in (0, 100] of each new snapshot's files that `kopia snapshot verify` reads back. Default `10`. Zero is rejected: a sync counts as verified only when kopia reads some files back. |
 
 A `kopia` destination rejects `--dry-run`. See
 [Kopia](/squirrel/layouts/kopia/).
