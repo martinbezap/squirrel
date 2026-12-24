@@ -502,11 +502,11 @@ func TestContentAddressedPushHappyPath(t *testing.T) {
 	if rep.Verification.Verified() || rep.Verification.Method != VerifyMethodPresenceSize {
 		t.Fatalf("Verification = %+v, want unverified %q (presence is weaker than a content check)", rep.Verification, VerifyMethodPresenceSize)
 	}
-	if rep.Verification.Files != 2 || rep.RcloneResult.Transferred != 2 || rep.RcloneResult.Checked != 0 {
-		t.Fatalf("counts = files=%d transferred=%d checked=%d, want 2/2/0", rep.Verification.Files, rep.RcloneResult.Transferred, rep.RcloneResult.Checked)
+	if rep.Verification.Files != 2 || rep.Transfer.Transferred != 2 || rep.Transfer.Checked != 0 {
+		t.Fatalf("counts = files=%d transferred=%d checked=%d, want 2/2/0", rep.Verification.Files, rep.Transfer.Transferred, rep.Transfer.Checked)
 	}
-	if rep.RcloneResult.Bytes != int64(len("alpha")+len("beta")) {
-		t.Fatalf("Bytes = %d, want %d", rep.RcloneResult.Bytes, len("alpha")+len("beta"))
+	if rep.Transfer.Bytes != int64(len("alpha")+len("beta")) {
+		t.Fatalf("Bytes = %d, want %d", rep.Transfer.Bytes, len("alpha")+len("beta"))
 	}
 
 	for name, content := range map[string]string{"a.txt": "alpha", "b.txt": "beta"} {
@@ -638,8 +638,8 @@ func TestContentAddressedUploadOnce(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second sync: %v", err)
 	}
-	if rep.RcloneResult.Transferred != 0 || rep.RcloneResult.Checked != 1 {
-		t.Fatalf("transferred=%d checked=%d, want 0/1 (hash already recorded)", rep.RcloneResult.Transferred, rep.RcloneResult.Checked)
+	if rep.Transfer.Transferred != 0 || rep.Transfer.Checked != 1 {
+		t.Fatalf("transferred=%d checked=%d, want 0/1 (hash already recorded)", rep.Transfer.Transferred, rep.Transfer.Checked)
 	}
 	entries := f.readSegment(t, rep.RunID)
 	if len(entries) != 1 || entries[0].Path != "copy.txt" || entries[0].Blake3 != blake3Hex("alpha") {
@@ -760,8 +760,8 @@ func TestContentAddressedSegmentFailureThenRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatalf("retry sync: %v", err)
 	}
-	if rep2.RcloneResult.Transferred != 0 || rep2.RcloneResult.Checked != 1 {
-		t.Fatalf("retry transferred=%d checked=%d, want 0/1 (object already recorded)", rep2.RcloneResult.Transferred, rep2.RcloneResult.Checked)
+	if rep2.Transfer.Transferred != 0 || rep2.Transfer.Checked != 1 {
+		t.Fatalf("retry transferred=%d checked=%d, want 0/1 (object already recorded)", rep2.Transfer.Transferred, rep2.Transfer.Checked)
 	}
 	entries := f.readSegment(t, rep2.RunID)
 	if len(entries) != 1 || entries[0].Path != "a.txt" {
@@ -951,11 +951,11 @@ func TestContentAddressedDryRunPreview(t *testing.T) {
 	if rep.Verification.Verified() || rep.Verification.Method != VerifyMethodPresenceSize {
 		t.Fatalf("Verification = %+v, want unverified %q", rep.Verification, VerifyMethodPresenceSize)
 	}
-	if rep.Verification.Files != 2 || rep.RcloneResult.Transferred != 2 || rep.RcloneResult.Checked != 0 {
-		t.Fatalf("counts = files=%d objects=%d skipped=%d, want 2/2/0", rep.Verification.Files, rep.RcloneResult.Transferred, rep.RcloneResult.Checked)
+	if rep.Verification.Files != 2 || rep.Transfer.Transferred != 2 || rep.Transfer.Checked != 0 {
+		t.Fatalf("counts = files=%d objects=%d skipped=%d, want 2/2/0", rep.Verification.Files, rep.Transfer.Transferred, rep.Transfer.Checked)
 	}
-	if rep.RcloneResult.Bytes != int64(len("alpha")+len("beta")) {
-		t.Fatalf("Bytes = %d, want %d", rep.RcloneResult.Bytes, len("alpha")+len("beta"))
+	if rep.Transfer.Bytes != int64(len("alpha")+len("beta")) {
+		t.Fatalf("Bytes = %d, want %d", rep.Transfer.Bytes, len("alpha")+len("beta"))
 	}
 
 	// No runs row, no upload records, no objects on the remote.
@@ -1002,11 +1002,11 @@ func TestContentAddressedDryRunSkipsRecorded(t *testing.T) {
 	if rep.RunID != 0 {
 		t.Fatalf("RunID = %d, want 0", rep.RunID)
 	}
-	if rep.RcloneResult.Transferred != 1 || rep.RcloneResult.Checked != 1 {
-		t.Fatalf("objects=%d skipped=%d, want 1/1 (beta new, alpha already recorded)", rep.RcloneResult.Transferred, rep.RcloneResult.Checked)
+	if rep.Transfer.Transferred != 1 || rep.Transfer.Checked != 1 {
+		t.Fatalf("objects=%d skipped=%d, want 1/1 (beta new, alpha already recorded)", rep.Transfer.Transferred, rep.Transfer.Checked)
 	}
-	if rep.RcloneResult.Bytes != int64(len("beta")) {
-		t.Fatalf("Bytes = %d, want %d", rep.RcloneResult.Bytes, len("beta"))
+	if rep.Transfer.Bytes != int64(len("beta")) {
+		t.Fatalf("Bytes = %d, want %d", rep.Transfer.Bytes, len("beta"))
 	}
 }
 
@@ -1081,8 +1081,8 @@ func TestContentAddressedCrossVolumeDedup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("docs sync: %v", err)
 	}
-	if rep.RcloneResult.Transferred != 0 || rep.RcloneResult.Checked != 1 {
-		t.Fatalf("docs transferred=%d checked=%d, want 0/1 (object shared across volumes)", rep.RcloneResult.Transferred, rep.RcloneResult.Checked)
+	if rep.Transfer.Transferred != 0 || rep.Transfer.Checked != 1 {
+		t.Fatalf("docs transferred=%d checked=%d, want 0/1 (object shared across volumes)", rep.Transfer.Transferred, rep.Transfer.Checked)
 	}
 	data, err := os.ReadFile(f.volumeBlob(t, "docs", ManifestDirName, fmt.Sprintf("run-%d", rep.RunID)))
 	if err != nil {
@@ -1124,9 +1124,9 @@ func TestContentAddressedDriftRefusesObject(t *testing.T) {
 	if rep.Status != store.RunStatusFailed {
 		t.Fatalf("Status = %q, want failed", rep.Status)
 	}
-	if rep.RcloneResult.Transferred != 0 || rep.RcloneResult.Errors != 0 {
+	if rep.Transfer.Transferred != 0 || rep.Transfer.Errors != 0 {
 		t.Fatalf("counts = transferred=%d errors=%d, want 0/0 (drift is a refusal, not a transfer error)",
-			rep.RcloneResult.Transferred, rep.RcloneResult.Errors)
+			rep.Transfer.Transferred, rep.Transfer.Errors)
 	}
 	if len(rep.Warnings) == 0 || !strings.Contains(strings.Join(rep.Warnings, "\n"), "drifted") {
 		t.Fatalf("Warnings = %+v, want a drift advisory", rep.Warnings)
@@ -1159,8 +1159,8 @@ func TestContentAddressedDriftRefusesObject(t *testing.T) {
 	if err != nil {
 		t.Fatalf("retry sync: %v", err)
 	}
-	if rep2.RcloneResult.Transferred != 1 {
-		t.Fatalf("retry transferred = %d, want 1 (honest bytes upload after drift cleared)", rep2.RcloneResult.Transferred)
+	if rep2.Transfer.Transferred != 1 {
+		t.Fatalf("retry transferred = %d, want 1 (honest bytes upload after drift cleared)", rep2.Transfer.Transferred)
 	}
 	if has, _ := f.store.HasRemoteObject(context.Background(), row.ContentID, "offsite"); !has {
 		t.Fatalf("honest re-upload was not recorded")

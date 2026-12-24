@@ -145,8 +145,8 @@ func TestSyncHappyPath(t *testing.T) {
 	if rep.Status != store.RunStatusSuccess {
 		t.Fatalf("Status = %q, want success: %+v", rep.Status, rep)
 	}
-	if rep.RcloneResult.Transferred != 2 {
-		t.Fatalf("Transferred = %d, want 2", rep.RcloneResult.Transferred)
+	if rep.Transfer.Transferred != 2 {
+		t.Fatalf("Transferred = %d, want 2", rep.Transfer.Transferred)
 	}
 
 	// Destination layout: <dest.root>/<volume>/...
@@ -198,11 +198,11 @@ func TestSyncIdempotentReruns(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second Sync: %v", err)
 	}
-	if rep.RcloneResult.Transferred != 0 {
-		t.Fatalf("Transferred = %d, want 0 (idempotent)", rep.RcloneResult.Transferred)
+	if rep.Transfer.Transferred != 0 {
+		t.Fatalf("Transferred = %d, want 0 (idempotent)", rep.Transfer.Transferred)
 	}
-	if rep.RcloneResult.Checked < 1 {
-		t.Fatalf("Checked = %d, want ≥ 1 (file verified)", rep.RcloneResult.Checked)
+	if rep.Transfer.Checked < 1 {
+		t.Fatalf("Checked = %d, want ≥ 1 (file verified)", rep.Transfer.Checked)
 	}
 
 	runs, _ := f.store.ListRuns(context.Background(), store.ListRunsOpts{})
@@ -239,8 +239,8 @@ func TestSyncOverwriteMovesToHistory(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second Sync: %v", err)
 	}
-	if rep.RcloneResult.Transferred != 1 {
-		t.Fatalf("Transferred = %d, want 1 (the modified file)", rep.RcloneResult.Transferred)
+	if rep.Transfer.Transferred != 1 {
+		t.Fatalf("Transferred = %d, want 1 (the modified file)", rep.Transfer.Transferred)
 	}
 
 	// New content at destination.

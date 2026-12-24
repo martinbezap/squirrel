@@ -293,8 +293,8 @@ func (w *mirrorWriter) recordCommitted(ctx context.Context, ls []*landing) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	for _, l := range active(ls) {
-		w.rep.RcloneResult.Transferred++
-		w.rep.RcloneResult.Bytes += l.p.delta.SizeBytes
+		w.rep.Transfer.Transferred++
+		w.rep.Transfer.Bytes += l.p.delta.SizeBytes
 		w.settleLocked(l)
 	}
 }
@@ -317,7 +317,7 @@ func (w *mirrorWriter) settleLocked(l *landing) {
 		Stage:     runevents.StageUploading,
 		Done:      int64(w.done),
 		Total:     int64(w.total),
-		BytesDone: w.rep.RcloneResult.Bytes,
+		BytesDone: w.rep.Transfer.Bytes,
 	})
 }
 
@@ -332,7 +332,7 @@ func (w *mirrorWriter) confirm(ctx context.Context, d store.PathDelta) (bool, er
 	}
 	if err == nil && matchesRecord(e, live) {
 		w.mu.Lock()
-		w.rep.RcloneResult.Checked++
+		w.rep.Transfer.Checked++
 		w.mu.Unlock()
 		return true, nil
 	}
@@ -652,9 +652,9 @@ func (w *mirrorWriter) drop(l *landing, err error) {
 	case errors.Is(err, errTransportStalled):
 		w.stalled = true
 	}
-	w.rep.RcloneResult.Errors++
-	if int64(len(w.rep.RcloneResult.FailedFiles)) < maxFailedFiles {
-		w.rep.RcloneResult.FailedFiles = append(w.rep.RcloneResult.FailedFiles, FailedFile{Object: rel, Message: err.Error()})
+	w.rep.Transfer.Errors++
+	if int64(len(w.rep.Transfer.FailedFiles)) < maxFailedFiles {
+		w.rep.Transfer.FailedFiles = append(w.rep.Transfer.FailedFiles, FailedFile{Object: rel, Message: err.Error()})
 	}
 }
 
@@ -672,7 +672,7 @@ func (w *mirrorWriter) isStalled() bool {
 }
 
 func (w *mirrorWriter) result() error {
-	if n := w.rep.RcloneResult.Errors; n > 0 {
+	if n := w.rep.Transfer.Errors; n > 0 {
 		return fmt.Errorf("%d path(s) failed to land on %q; the receipt for run %d was not written and the durability vector did not advance", n, w.h.dest.Name, w.runID)
 	}
 	if w.drifted > 0 {

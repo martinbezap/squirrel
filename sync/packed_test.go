@@ -479,9 +479,9 @@ func TestPackedDedupAcrossRuns(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second sync: %v", err)
 	}
-	if rep2.RcloneResult.Transferred != 0 || rep2.RcloneResult.Checked != 1 {
+	if rep2.Transfer.Transferred != 0 || rep2.Transfer.Checked != 1 {
 		t.Fatalf("second sync transferred=%d checked=%d, want 0/1 (content already packed)",
-			rep2.RcloneResult.Transferred, rep2.RcloneResult.Checked)
+			rep2.Transfer.Transferred, rep2.Transfer.Checked)
 	}
 	secondMap := f.readPlacementMap(t, rep2.RunID)
 	if len(secondMap) != 0 {
@@ -594,7 +594,7 @@ func TestPackedFreshStartOnEmptyRoot(t *testing.T) {
 
 // TestPackedDryRunPreview: --dry-run reports the object-vs-pack routing a
 // real push would take — large content as would-be objects on
-// RcloneResult, small content as the pack-side PackPreview — without
+// Transfer, small content as the pack-side PackPreview — without
 // assembling or uploading any pack and without writing a runs row.
 func TestPackedDryRunPreview(t *testing.T) {
 	f := setupPackedFixture(t, "16B")
@@ -613,9 +613,9 @@ func TestPackedDryRunPreview(t *testing.T) {
 		t.Fatalf("Verification = %+v, want unverified %q with files=2", rep.Verification, VerifyMethodPresenceSize)
 	}
 	// Object side: the large file would upload as a per-hash object.
-	if rep.RcloneResult.Transferred != 1 || rep.RcloneResult.Checked != 0 || rep.RcloneResult.Bytes != 64 {
+	if rep.Transfer.Transferred != 1 || rep.Transfer.Checked != 0 || rep.Transfer.Bytes != 64 {
 		t.Fatalf("object side = objects=%d skipped=%d bytes=%d, want 1/0/64",
-			rep.RcloneResult.Transferred, rep.RcloneResult.Checked, rep.RcloneResult.Bytes)
+			rep.Transfer.Transferred, rep.Transfer.Checked, rep.Transfer.Bytes)
 	}
 	// Pack side: the small file would be bundled into one pack.
 	p := rep.PackPreview

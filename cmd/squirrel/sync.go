@@ -187,7 +187,7 @@ func writeRcloneConfigLogged(out io.Writer, rcl *sync.Rclone, cfg *config.Config
 // destination → volume for restores, whose bytes flow the other way from
 // a sync (the restore-arrow friction item).
 func printSyncReport(w io.Writer, rep sync.Report, runErr error, reverse bool) {
-	r := rep.RcloneResult
+	r := rep.Transfer
 	for _, msg := range rep.Warnings {
 		fmt.Fprintf(w, "warning: %s\n", msg)
 	}
@@ -278,7 +278,7 @@ func printSyncReport(w io.Writer, rep sync.Report, runErr error, reverse bool) {
 // line reports already_correct so an in-sync no-op is distinguishable from
 // an empty one — transferred=0 alone is ambiguous (friction F7).
 func printSyncSummaryLine(w io.Writer, rep sync.Report, src, dst string) {
-	r := rep.RcloneResult
+	r := rep.Transfer
 	switch {
 	case rep.Verification.Method == sync.VerifyMethodKopia:
 		// Kopia pushes have no rclone counters; render the snapshot's

@@ -53,11 +53,11 @@ func TestMirrorRestoreFromTheIndex(t *testing.T) {
 				t.Fatal(err)
 			}
 			rep, err := f.restore(t, f.store, RestoreOptions{ToPath: scratch})
-			if err == nil || rep.RcloneResult.Errors != 1 || rep.RcloneResult.FailedFiles[0].Object != "b.txt" {
-				t.Fatalf("restore = %v, failures %+v; want b.txt refused", err, rep.RcloneResult.FailedFiles)
+			if err == nil || rep.Transfer.Errors != 1 || rep.Transfer.FailedFiles[0].Object != "b.txt" {
+				t.Fatalf("restore = %v, failures %+v; want b.txt refused", err, rep.Transfer.FailedFiles)
 			}
-			if rep.RcloneResult.Transferred != 1 || rep.AlreadyCorrect != 1 {
-				t.Fatalf("counters = %+v already_correct=%d, want cat.jpg fetched and a.txt left alone", rep.RcloneResult, rep.AlreadyCorrect)
+			if rep.Transfer.Transferred != 1 || rep.AlreadyCorrect != 1 {
+				t.Fatalf("counters = %+v already_correct=%d, want cat.jpg fetched and a.txt left alone", rep.Transfer, rep.AlreadyCorrect)
 			}
 			if scratchFile(t, scratch, "2024/cat.jpg") != "meow" || scratchFile(t, scratch, "b.txt") != "" {
 				t.Fatal("restore placed the wrong bytes")
@@ -96,8 +96,8 @@ func TestMirrorRestoreOnAFreshMachine(t *testing.T) {
 			t.Cleanup(func() { fresh.Close() })
 			scratch := t.TempDir()
 			rep, err := f.restore(t, fresh, RestoreOptions{ToPath: scratch})
-			if err == nil || rep.RcloneResult.Errors != 1 || rep.RcloneResult.FailedFiles[0].Object != "c.txt" {
-				t.Fatalf("restore = %v, failures %+v; want c.txt refused", err, rep.RcloneResult.FailedFiles)
+			if err == nil || rep.Transfer.Errors != 1 || rep.Transfer.FailedFiles[0].Object != "c.txt" {
+				t.Fatalf("restore = %v, failures %+v; want c.txt refused", err, rep.Transfer.FailedFiles)
 			}
 			for rel, want := range map[string]string{"a.txt": "v2", "2024/cat.jpg": "meow", "foreign.txt": "not squirrel's", "c.txt": ""} {
 				if got := scratchFile(t, scratch, rel); got != want {
@@ -129,8 +129,8 @@ func TestMirrorRestoreInPlacePreservesWhatItReplaces(t *testing.T) {
 	f.write(t, "b.txt", "local edit")
 
 	rep, err := f.restore(t, f.store, RestoreOptions{InPlace: true})
-	if err != nil || rep.RcloneResult.Transferred != 1 || rep.AlreadyCorrect != 1 {
-		t.Fatalf("restore = %v, counters %+v already_correct=%d; want b.txt replaced and a.txt left alone", err, rep.RcloneResult, rep.AlreadyCorrect)
+	if err != nil || rep.Transfer.Transferred != 1 || rep.AlreadyCorrect != 1 {
+		t.Fatalf("restore = %v, counters %+v already_correct=%d; want b.txt replaced and a.txt left alone", err, rep.Transfer, rep.AlreadyCorrect)
 	}
 	if scratchFile(t, f.src, "b.txt") != "beta" {
 		t.Fatal("b.txt was not restored")
@@ -203,7 +203,7 @@ func TestMirrorRestoreSkipsABrokenReceiptWhole(t *testing.T) {
 	}
 	t.Cleanup(func() { fresh.Close() })
 	rep, err := f.restore(t, fresh, RestoreOptions{ToPath: t.TempDir()})
-	if err == nil || rep.RcloneResult.Errors != 1 || !warned(rep, "could not be read") {
-		t.Fatalf("restore = %v, errors=%d warnings=%v; want the broken receipt reported and a.txt checked against the older one", err, rep.RcloneResult.Errors, rep.Warnings)
+	if err == nil || rep.Transfer.Errors != 1 || !warned(rep, "could not be read") {
+		t.Fatalf("restore = %v, errors=%d warnings=%v; want the broken receipt reported and a.txt checked against the older one", err, rep.Transfer.Errors, rep.Warnings)
 	}
 }

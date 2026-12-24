@@ -85,7 +85,7 @@ func (p packedDestinations) requireRestore(t *testing.T, destination string, wan
 	target := t.TempDir()
 	rep, err := Restore(context.Background(), p.store, nil, p.cfg.Volumes["pics"], p.cfg.Destinations[destination], RestoreOptions{ToPath: target})
 	if err != nil || rep.Status != store.RunStatusSuccess {
-		t.Fatalf("restore from %s: status=%q err=%v failed=%+v", destination, rep.Status, err, rep.RcloneResult.FailedFiles)
+		t.Fatalf("restore from %s: status=%q err=%v failed=%+v", destination, rep.Status, err, rep.Transfer.FailedFiles)
 	}
 	for name, content := range want {
 		if got := mustReadRestored(t, target, name); got != content {
@@ -131,8 +131,8 @@ func TestPackedTwoDestinations(t *testing.T) {
 	p.syncTo(t, "two")
 	for _, destination := range []string{"one", "two"} {
 		p.requireRestore(t, destination, smallFiles)
-		if rep := p.syncTo(t, destination); rep.RcloneResult.Transferred != 0 {
-			t.Fatalf("second sync to %s transferred %d, want 0", destination, rep.RcloneResult.Transferred)
+		if rep := p.syncTo(t, destination); rep.Transfer.Transferred != 0 {
+			t.Fatalf("second sync to %s transferred %d, want 0", destination, rep.Transfer.Transferred)
 		}
 	}
 }
@@ -196,8 +196,8 @@ func TestPackedRaisedThresholdKeepsObjects(t *testing.T) {
 	p.syncTo(t, "one")
 	p.cfg.Destinations["one"].PackThreshold = 1 << 20
 	p.writeAndIndex(t, map[string]string{"copy.txt": "alpha"})
-	if rep := p.syncTo(t, "one"); rep.RcloneResult.Transferred != 0 || rep.RcloneResult.Checked != 1 {
-		t.Fatalf("sync after raising pack_threshold: transferred=%d checked=%d, want 0/1", rep.RcloneResult.Transferred, rep.RcloneResult.Checked)
+	if rep := p.syncTo(t, "one"); rep.Transfer.Transferred != 0 || rep.Transfer.Checked != 1 {
+		t.Fatalf("sync after raising pack_threshold: transferred=%d checked=%d, want 0/1", rep.Transfer.Transferred, rep.Transfer.Checked)
 	}
 	p.requireRestore(t, "one", map[string]string{"a.txt": "alpha", "copy.txt": "alpha"})
 }

@@ -77,8 +77,8 @@ func TestContentAddressedRestoreRoundTrip(t *testing.T) {
 	if rep.Status != store.RunStatusSuccess {
 		t.Fatalf("Status = %q, want success", rep.Status)
 	}
-	if rep.RcloneResult.Transferred != int64(len(files)) || rep.RcloneResult.Errors != 0 {
-		t.Fatalf("counts = transferred=%d errors=%d, want %d/0", rep.RcloneResult.Transferred, rep.RcloneResult.Errors, len(files))
+	if rep.Transfer.Transferred != int64(len(files)) || rep.Transfer.Errors != 0 {
+		t.Fatalf("counts = transferred=%d errors=%d, want %d/0", rep.Transfer.Transferred, rep.Transfer.Errors, len(files))
 	}
 	for name, content := range files {
 		if got := mustReadRestored(t, target, name); got != content {
@@ -120,8 +120,8 @@ func TestPackedRestoreRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("restore: %v (rep=%+v)", err, rep)
 	}
-	if rep.Status != store.RunStatusSuccess || rep.RcloneResult.Transferred != int64(len(files)) {
-		t.Fatalf("rep = status=%q transferred=%d, want success/%d", rep.Status, rep.RcloneResult.Transferred, len(files))
+	if rep.Status != store.RunStatusSuccess || rep.Transfer.Transferred != int64(len(files)) {
+		t.Fatalf("rep = status=%q transferred=%d, want success/%d", rep.Status, rep.Transfer.Transferred, len(files))
 	}
 	for name, content := range files {
 		if got := mustReadRestored(t, target, name); got != content {
@@ -160,8 +160,8 @@ func TestArchiveRestoreVerifyOnExtract(t *testing.T) {
 	if err == nil {
 		t.Fatalf("expected a verification failure, got nil (rep=%+v)", rep)
 	}
-	if rep.Status != store.RunStatusPartial || rep.RcloneResult.Errors != 1 {
-		t.Fatalf("rep = status=%q errors=%d, want partial/1", rep.Status, rep.RcloneResult.Errors)
+	if rep.Status != store.RunStatusPartial || rep.Transfer.Errors != 1 {
+		t.Fatalf("rep = status=%q errors=%d, want partial/1", rep.Status, rep.Transfer.Errors)
 	}
 	if _, statErr := os.Stat(filepath.Join(target, "a.txt")); statErr == nil {
 		t.Fatalf("corrupt bytes were written to the target despite the hash mismatch")
@@ -234,16 +234,16 @@ func TestPackedRestoreVerifyOnExtractMember(t *testing.T) {
 	if rerr == nil {
 		t.Fatalf("expected a pack-member verification failure, got nil (rep=%+v)", rrep)
 	}
-	if rrep.Status != store.RunStatusPartial || rrep.RcloneResult.Errors != 1 {
-		t.Fatalf("rep = status=%q errors=%d, want partial/1", rrep.Status, rrep.RcloneResult.Errors)
+	if rrep.Status != store.RunStatusPartial || rrep.Transfer.Errors != 1 {
+		t.Fatalf("rep = status=%q errors=%d, want partial/1", rrep.Status, rrep.Transfer.Errors)
 	}
 	// The corrupt member's bytes never reach the target...
 	if _, statErr := os.Stat(filepath.Join(target, "s2.txt")); statErr == nil {
 		t.Fatalf("corrupt pack member was written to the target despite the hash mismatch")
 	}
 	// ...while the pack's other members restore correctly.
-	if rrep.RcloneResult.Transferred != 2 {
-		t.Fatalf("transferred = %d, want 2 (the uncorrupted members)", rrep.RcloneResult.Transferred)
+	if rrep.Transfer.Transferred != 2 {
+		t.Fatalf("transferred = %d, want 2 (the uncorrupted members)", rrep.Transfer.Transferred)
 	}
 	for _, name := range []string{"s1.txt", "s3.txt"} {
 		if got := mustReadRestored(t, target, name); got != files[name] {
@@ -269,8 +269,8 @@ func TestArchiveRestoreDedup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("restore: %v", err)
 	}
-	if rep.RcloneResult.Transferred != 2 {
-		t.Fatalf("transferred = %d, want 2 files written", rep.RcloneResult.Transferred)
+	if rep.Transfer.Transferred != 2 {
+		t.Fatalf("transferred = %d, want 2 files written", rep.Transfer.Transferred)
 	}
 	for _, name := range []string{"a.txt", "copy/b.txt"} {
 		if got := mustReadRestored(t, target, name); got != "shared" {
@@ -333,8 +333,8 @@ func TestArchiveRestoreDryRun(t *testing.T) {
 	if rep.Status != store.RunStatusSuccess || rep.RunID != 0 {
 		t.Fatalf("rep = status=%q run=%d, want success with no runs row", rep.Status, rep.RunID)
 	}
-	if rep.RcloneResult.Transferred != 2 {
-		t.Fatalf("preview transferred = %d, want 2", rep.RcloneResult.Transferred)
+	if rep.Transfer.Transferred != 2 {
+		t.Fatalf("preview transferred = %d, want 2", rep.Transfer.Transferred)
 	}
 	if entries, _ := os.ReadDir(target); len(entries) != 0 {
 		t.Fatalf("dry-run wrote %d entries into the target", len(entries))
@@ -370,8 +370,8 @@ func TestArchiveRestoreRefusesSymlinkTarget(t *testing.T) {
 	if err == nil {
 		t.Fatalf("expected a symlink refusal, got nil (rep=%+v)", rep)
 	}
-	if rep.RcloneResult.Errors != 1 || rep.Status != store.RunStatusPartial {
-		t.Fatalf("rep = status=%q errors=%d, want partial/1", rep.Status, rep.RcloneResult.Errors)
+	if rep.Transfer.Errors != 1 || rep.Status != store.RunStatusPartial {
+		t.Fatalf("rep = status=%q errors=%d, want partial/1", rep.Status, rep.Transfer.Errors)
 	}
 	if got, _ := os.ReadFile(outside); string(got) != "precious" {
 		t.Fatalf("outside file clobbered through the symlink: %q", got)

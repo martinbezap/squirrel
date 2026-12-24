@@ -105,8 +105,8 @@ func TestVerifyMirrorFindingsMarkCopiesLost(t *testing.T) {
 	}
 
 	rep := f.mustPush(t)
-	if rep.RcloneResult.Transferred != 3 {
-		t.Fatalf("repair push transferred %d, want the three lost paths", rep.RcloneResult.Transferred)
+	if rep.Transfer.Transferred != 3 {
+		t.Fatalf("repair push transferred %d, want the three lost paths", rep.Transfer.Transferred)
 	}
 	if f.readDest(t, "gone.txt") != "gone" || f.readDest(t, "grown.txt") != "grown" || f.readDest(t, "flipped.txt") != "flipped" {
 		t.Fatal("the repair push did not restore the lost copies")

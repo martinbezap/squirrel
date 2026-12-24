@@ -111,9 +111,9 @@ func newRestorePlacer(vol *config.Volume, runID int64, targetInPlace bool, opts 
 // (nothing counted as an individual failure) is turned into a synthesised
 // failed-file so the runs row carries the reason.
 func finishRestore(ctx context.Context, s *store.Store, dryRun bool, runID int64, rep *Report, runErr error) {
-	if runErr != nil && rep.RcloneResult.Errors == 0 {
-		rep.RcloneResult.FatalError = true
-		rep.RcloneResult.FailedFiles = append(rep.RcloneResult.FailedFiles, FailedFile{Message: runErr.Error()})
+	if runErr != nil && rep.Transfer.Errors == 0 {
+		rep.Transfer.FatalError = true
+		rep.Transfer.FailedFiles = append(rep.Transfer.FailedFiles, FailedFile{Message: runErr.Error()})
 	}
 	finishRun(ctx, s, dryRun, runID, rep)
 }
@@ -158,7 +158,7 @@ type packMemberRestore struct {
 // and pack members, and restores each — recording per-content outcomes on
 // rep. It returns an error for a fatal problem (enumeration failure) or a
 // summary when individual contents failed; the caller derives the run's
-// terminal status from rep.RcloneResult.
+// terminal status from rep.Transfer.
 func (ar *archiveRestore) run(ctx context.Context, rep *Report, includeFile string) error {
 	contents, err := ar.resolveContents(ctx, includeFile)
 	if err != nil {
@@ -174,8 +174,8 @@ func (ar *archiveRestore) run(ctx context.Context, rep *Report, includeFile stri
 	for _, g := range packs {
 		ar.restorePack(ctx, rep, g)
 	}
-	if rep.RcloneResult.Errors > 0 {
-		return fmt.Errorf("restore of %q from %q: %d content item(s) failed", ar.vol.Name, ar.dest.Name, rep.RcloneResult.Errors)
+	if rep.Transfer.Errors > 0 {
+		return fmt.Errorf("restore of %q from %q: %d content item(s) failed", ar.vol.Name, ar.dest.Name, rep.Transfer.Errors)
 	}
 	return nil
 }
@@ -400,8 +400,8 @@ func (ar *archiveRestore) place(rep *Report, srcTmp string, c restoreContent) {
 			recordRestoreFailure(rep, p.rel, err)
 			continue
 		}
-		rep.RcloneResult.Transferred++
-		rep.RcloneResult.Bytes += c.size
+		rep.Transfer.Transferred++
+		rep.Transfer.Bytes += c.size
 	}
 }
 
@@ -420,16 +420,16 @@ func (ar *archiveRestore) writeOne(p restorePath, srcTmp string, want []byte) er
 // countContent tallies the files (and bytes) a content would restore,
 // used by the dry-run preview.
 func (ar *archiveRestore) countContent(rep *Report, c restoreContent) {
-	rep.RcloneResult.Transferred += int64(len(c.paths))
-	rep.RcloneResult.Bytes += c.size * int64(len(c.paths))
+	rep.Transfer.Transferred += int64(len(c.paths))
+	rep.Transfer.Bytes += c.size * int64(len(c.paths))
 }
 
 // recordRestoreFailure counts one failed restore item and captures its
 // message (capped).
 func recordRestoreFailure(rep *Report, object string, err error) {
-	rep.RcloneResult.Errors++
-	if int64(len(rep.RcloneResult.FailedFiles)) < maxFailedFiles {
-		rep.RcloneResult.FailedFiles = append(rep.RcloneResult.FailedFiles, FailedFile{Object: object, Message: err.Error()})
+	rep.Transfer.Errors++
+	if int64(len(rep.Transfer.FailedFiles)) < maxFailedFiles {
+		rep.Transfer.FailedFiles = append(rep.Transfer.FailedFiles, FailedFile{Object: object, Message: err.Error()})
 	}
 }
 

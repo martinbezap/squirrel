@@ -215,10 +215,10 @@ type objectUploads struct {
 // preview counts the split uploadObjects would record: needed content as
 // Transferred + Bytes, recorded content as Checked.
 func (o objectUploads) preview(rep *Report) {
-	rep.RcloneResult.Checked += o.recorded
+	rep.Transfer.Checked += o.recorded
 	for _, d := range o.needed {
-		rep.RcloneResult.Transferred++
-		rep.RcloneResult.Bytes += d.SizeBytes
+		rep.Transfer.Transferred++
+		rep.Transfer.Bytes += d.SizeBytes
 	}
 }
 
@@ -246,7 +246,7 @@ func (h *contentPusher) splitRecorded(ctx context.Context, planned []store.PathD
 // uploadObjects lands every planned content object the destination has
 // no upload record for. The content-addressed layout passes its whole
 // delta's uploads, the packed layout only the files at or above its pack
-// threshold. Counters land on rep.RcloneResult so the run report reads
+// threshold. Counters land on rep.Transfer so the run report reads
 // like the other rclone flows: Transferred = objects uploaded, Checked =
 // objects skipped as already recorded, Errors/FailedFiles = per-object
 // failures. Per-object failures don't stop the loop — every object that
@@ -260,7 +260,7 @@ func (h *contentPusher) splitRecorded(ctx context.Context, planned []store.PathD
 // object, letting the honest bytes land once they are restored — without
 // the drifted bytes ever being recorded under the hash.
 func (h *contentPusher) uploadObjects(ctx context.Context, rep *Report, runID int64, ops objectUploads) error {
-	rep.RcloneResult.Checked += ops.recorded
+	rep.Transfer.Checked += ops.recorded
 	var pending []store.PathDelta
 	var drifted int
 	for _, batch := range batches(ops.needed, func(d store.PathDelta) int64 { return d.SizeBytes }) {
@@ -276,9 +276,9 @@ func (h *contentPusher) uploadObjects(ctx context.Context, rep *Report, runID in
 				rep.Warnings = append(rep.Warnings, res.err.Error())
 				continue
 			case res.err != nil:
-				rep.RcloneResult.Errors++
-				if int64(len(rep.RcloneResult.FailedFiles)) < maxFailedFiles {
-					rep.RcloneResult.FailedFiles = append(rep.RcloneResult.FailedFiles,
+				rep.Transfer.Errors++
+				if int64(len(rep.Transfer.FailedFiles)) < maxFailedFiles {
+					rep.Transfer.FailedFiles = append(rep.Transfer.FailedFiles,
 						FailedFile{Object: d.Path, Message: res.err.Error()})
 				}
 				continue
@@ -287,16 +287,16 @@ func (h *contentPusher) uploadObjects(ctx context.Context, rep *Report, runID in
 			default:
 				pending = append(pending, d)
 			}
-			rep.RcloneResult.Transferred++
-			rep.RcloneResult.Bytes += d.SizeBytes
+			rep.Transfer.Transferred++
+			rep.Transfer.Bytes += d.SizeBytes
 		}
 		if slices.ContainsFunc(results, func(r artifactResult) bool { return errors.Is(r.err, errTransportStalled) }) {
 			break
 		}
 	}
 	h.captureFingerprints(ctx, rep, pending)
-	if rep.RcloneResult.Errors > 0 {
-		return fmt.Errorf("%d object(s) failed to land on %q; the manifest segment for run %d was not written and the durability vector did not advance", rep.RcloneResult.Errors, h.dest.Name, runID)
+	if rep.Transfer.Errors > 0 {
+		return fmt.Errorf("%d object(s) failed to land on %q; the manifest segment for run %d was not written and the durability vector did not advance", rep.Transfer.Errors, h.dest.Name, runID)
 	}
 	if drifted > 0 {
 		return fmt.Errorf("%d object(s) on %q were refused for drifting from their indexed hash; re-index the volume and sync again — the manifest segment for run %d was not written and the durability vector did not advance", drifted, h.dest.Name, runID)

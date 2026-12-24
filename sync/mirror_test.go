@@ -405,8 +405,8 @@ func TestMirrorPushWithoutRclone(t *testing.T) {
 	f.index(t)
 
 	rep := f.mustPush(t)
-	if rep.RcloneResult.Transferred != 2 || rep.RcloneResult.Bytes != int64(len("alpha")+len("meow")) {
-		t.Fatalf("counters = %+v, want 2 paths, 9 bytes", rep.RcloneResult)
+	if rep.Transfer.Transferred != 2 || rep.Transfer.Bytes != int64(len("alpha")+len("meow")) {
+		t.Fatalf("counters = %+v, want 2 paths, 9 bytes", rep.Transfer)
 	}
 	if f.readDest(t, "a.txt") != "alpha" || f.readDest(t, "2024/cat.jpg") != "meow" {
 		t.Fatal("destination bytes differ from the source")
@@ -450,8 +450,8 @@ func TestMirrorPushWithoutRclone(t *testing.T) {
 		t.Fatalf("first push already_correct = %d, want 0", rep.AlreadyCorrect)
 	}
 	again := f.mustPush(t)
-	if again.RcloneResult.Transferred != 0 || !again.Changed.Valid || again.Changed.Int64 != 0 || again.AlreadyCorrect != 2 {
-		t.Fatalf("unchanged push: counters=%+v changed=%+v already_correct=%d, want nothing written and both paths correct", again.RcloneResult, again.Changed, again.AlreadyCorrect)
+	if again.Transfer.Transferred != 0 || !again.Changed.Valid || again.Changed.Int64 != 0 || again.AlreadyCorrect != 2 {
+		t.Fatalf("unchanged push: counters=%+v changed=%+v already_correct=%d, want nothing written and both paths correct", again.Transfer, again.Changed, again.AlreadyCorrect)
 	}
 	if got := f.readDest(t, ".squirrel-index/run-"+strconv.FormatInt(again.RunID, 10)); got != "" {
 		t.Fatalf("unchanged push's receipt = %q, want empty", got)
@@ -663,8 +663,8 @@ func TestMirrorCrashTable(t *testing.T) {
 		{"every write, before the seal", isReceiptPut, crashBefore,
 			[]string{store.RemotePathDisplaced, store.RemotePathLive},
 			func(t *testing.T, _ *mirrorFixture, clean Report) {
-				if clean.RcloneResult.Transferred != 0 || clean.RcloneResult.Checked != 1 || clean.AlreadyCorrect != 2 {
-					t.Fatalf("clean push counters = %+v already_correct=%d, want the planned path confirmed and both paths correct", clean.RcloneResult, clean.AlreadyCorrect)
+				if clean.Transfer.Transferred != 0 || clean.Transfer.Checked != 1 || clean.AlreadyCorrect != 2 {
+					t.Fatalf("clean push counters = %+v already_correct=%d, want the planned path confirmed and both paths correct", clean.Transfer, clean.AlreadyCorrect)
 				}
 			}},
 	}
@@ -687,7 +687,7 @@ func runCrashCase(t *testing.T, f *mirrorFixture, c mirrorCrashCase) {
 	before := f.contentHashes(t)
 
 	if rep, err := f.pushCrashing(t, c.crashAt, c.mode); !crashedOn(rep, err) {
-		t.Fatalf("crashing push = %v (failures %+v), want the injected crash", err, rep.RcloneResult.FailedFiles)
+		t.Fatalf("crashing push = %v (failures %+v), want the injected crash", err, rep.Transfer.FailedFiles)
 	}
 	if got := f.rowsAt(t, "a.txt"); !slicesEqual(got, c.crashed) {
 		t.Fatalf("rows after the crash = %v, want %v", got, c.crashed)
@@ -709,7 +709,7 @@ func crashedOn(rep Report, err error) bool {
 	if errors.Is(err, errInjectedCrash) {
 		return true
 	}
-	for _, ff := range rep.RcloneResult.FailedFiles {
+	for _, ff := range rep.Transfer.FailedFiles {
 		if strings.Contains(ff.Message, errInjectedCrash.Error()) {
 			return err != nil
 		}
@@ -791,8 +791,8 @@ func TestMirrorDryRunWritesNothing(t *testing.T) {
 	if err != nil || rep.RunID != 0 {
 		t.Fatalf("dry run: run=%d err=%v", rep.RunID, err)
 	}
-	if rep.RcloneResult.Transferred != 2 || rep.RcloneResult.Bytes != int64(len("alpha two")+len("beta")) {
-		t.Fatalf("preview = %+v, want 2 paths", rep.RcloneResult)
+	if rep.Transfer.Transferred != 2 || rep.Transfer.Bytes != int64(len("alpha two")+len("beta")) {
+		t.Fatalf("preview = %+v, want 2 paths", rep.Transfer)
 	}
 	if _, err := os.Stat(f.dest("b.txt")); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("the dry run wrote b.txt: %v", err)
@@ -1066,8 +1066,8 @@ func TestMirrorReadBackRefusesBytesTheDiskChanged(t *testing.T) {
 	if err == nil || rep.Status != store.RunStatusFailed {
 		t.Fatalf("push: status=%q err=%v, want a failed run", rep.Status, err)
 	}
-	if len(rep.RcloneResult.FailedFiles) != 1 || !strings.Contains(rep.RcloneResult.FailedFiles[0].Message, errReadBackMismatch.Error()) {
-		t.Fatalf("failed files = %+v, want a read-back mismatch", rep.RcloneResult.FailedFiles)
+	if len(rep.Transfer.FailedFiles) != 1 || !strings.Contains(rep.Transfer.FailedFiles[0].Message, errReadBackMismatch.Error()) {
+		t.Fatalf("failed files = %+v, want a read-back mismatch", rep.Transfer.FailedFiles)
 	}
 	if _, err := os.Stat(f.dest("a.txt")); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("a.txt was committed: %v", err)

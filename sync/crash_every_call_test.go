@@ -167,7 +167,7 @@ func runMirrorCrashAt(t *testing.T, b mirrorBackend, fold nameFolding, crash fun
 	mirrorCrashScenario(t, f)
 	before := f.contentHashes(t)
 	if rep, err := crash(f); !crashedOn(rep, err) {
-		t.Fatalf("crashing push: status=%q err=%v failures=%+v, want the injected crash", rep.Status, err, rep.RcloneResult.FailedFiles)
+		t.Fatalf("crashing push: status=%q err=%v failures=%+v, want the injected crash", rep.Status, err, rep.Transfer.FailedFiles)
 	}
 	f.checkRecordsVouch(t, "tampered.txt")
 	f.checkOnlyGrew(t, before)
@@ -275,7 +275,7 @@ func runContentCrashAt(t *testing.T, b contentBackend, layout string, crash func
 	contentCrashScenario(t, f)
 	before := hashesOutsideStaging(t, f.dst)
 	if rep, err := crash(f); !crashedOn(rep, err) {
-		t.Fatalf("crashing push: status=%q err=%v failures=%+v, want the injected crash", rep.Status, err, rep.RcloneResult.FailedFiles)
+		t.Fatalf("crashing push: status=%q err=%v failures=%+v, want the injected crash", rep.Status, err, rep.Transfer.FailedFiles)
 	}
 	f.checkArtifactsVouch(t)
 	checkStillHeld(t, before, hashesOutsideStaging(t, f.dst))

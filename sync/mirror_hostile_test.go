@@ -328,7 +328,7 @@ func TestMirrorDiskFullMidWrite(t *testing.T) {
 				if err == nil || rep.Status == store.RunStatusSuccess {
 					t.Fatalf("push onto a full disk: status=%q err=%v, want it failed", rep.Status, err)
 				}
-				if msg := err.Error() + fmt.Sprint(rep.RcloneResult.FailedFiles); !strings.Contains(msg, c.errno.Error()) {
+				if msg := err.Error() + fmt.Sprint(rep.Transfer.FailedFiles); !strings.Contains(msg, c.errno.Error()) {
 					t.Fatalf("failure %q, want the disk's error %q named", msg, c.errno.Error())
 				}
 				if c.name != "receipt" && f.readDest(t, "a.txt") != "v1" {
@@ -376,8 +376,8 @@ func TestMirrorHistoryUnwritable(t *testing.T) {
 			before := f.contentHashes(t)
 
 			rep, err := f.push(t, Options{})
-			if err == nil || len(rep.RcloneResult.FailedFiles) != 1 {
-				t.Fatalf("push: err=%v failures=%+v, want a.txt failed", err, rep.RcloneResult.FailedFiles)
+			if err == nil || len(rep.Transfer.FailedFiles) != 1 {
+				t.Fatalf("push: err=%v failures=%+v, want a.txt failed", err, rep.Transfer.FailedFiles)
 			}
 			if f.readDest(t, "a.txt") != "v2" {
 				t.Fatal("the recorded version left its path although history could not take it")

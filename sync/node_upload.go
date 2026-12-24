@@ -103,8 +103,8 @@ func (d *nodeSyncDriver) uploadPaths(paths []string) error {
 	}
 	if d.opts.DryRun {
 		for _, j := range jobs {
-			d.report.RcloneResult.Transferred++
-			d.report.RcloneResult.Bytes += j.size
+			d.report.Transfer.Transferred++
+			d.report.Transfer.Bytes += j.size
 		}
 		return nil
 	}
@@ -270,8 +270,8 @@ func (d *nodeSyncDriver) endsTransfer(err error) bool {
 }
 
 func (d *nodeSyncDriver) noteUploaded(job uploadJob, total int) {
-	d.report.RcloneResult.Transferred++
-	d.report.RcloneResult.Bytes += job.size
+	d.report.Transfer.Transferred++
+	d.report.Transfer.Bytes += job.size
 	for _, rel := range job.rels {
 		delete(d.uploadFailures, rel)
 	}
@@ -305,7 +305,7 @@ func (d *nodeSyncDriver) retryable(failing []string) []string {
 // failing on the report, each with the upload error that explains it
 // when there was one.
 func (d *nodeSyncDriver) recordFailedPaths(resp syncproto.VerifyResponse) {
-	res := &d.report.RcloneResult
+	res := &d.report.Transfer
 	for _, rel := range failingPaths(resp) {
 		res.Errors++
 		if int64(len(res.FailedFiles)) >= maxFailedFiles {
@@ -328,9 +328,9 @@ func (d *nodeSyncDriver) emitProgress(total int) {
 	}
 	d.opts.Progress(runevents.Progress{
 		Stage:     runevents.StageUploading,
-		Done:      d.report.RcloneResult.Transferred,
+		Done:      d.report.Transfer.Transferred,
 		Total:     int64(total),
-		BytesDone: d.report.RcloneResult.Bytes,
+		BytesDone: d.report.Transfer.Bytes,
 	})
 }
 

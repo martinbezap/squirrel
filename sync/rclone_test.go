@@ -117,7 +117,7 @@ func TestParseJSONLogCapturesObjectlessErrors(t *testing.T) {
 		`{"level":"error","msg":"Attempt 2/3 failed with 1 errors and: nope","source":"x"}`,
 		`{"stats":{"errors":1,"fatalError":true,"totalTransfers":0,"totalChecks":0,"bytes":0}}`,
 	}, "\n")
-	var r RunResult
+	var r TransferResult
 	parseJSONLog(strings.NewReader(stream), &r, nil, nil)
 
 	if len(r.FailedFiles) != 2 {
@@ -144,7 +144,7 @@ func TestParseJSONLogCapturesFatalLevelAndRawStderr(t *testing.T) {
 		`{"level":"fatal","msg":"NoCredentialProviders: no valid providers in chain"}`,
 		`{"stats":{"errors":0,"fatalError":true,"totalTransfers":0,"totalChecks":0,"bytes":0}}`,
 	}, "\n")
-	var r RunResult
+	var r TransferResult
 	parseJSONLog(strings.NewReader(stream), &r, nil, nil)
 
 	if len(r.FailedFiles) != 1 || !strings.Contains(r.FailedFiles[0].Message, "NoCredentialProviders") {
@@ -156,7 +156,7 @@ func TestParseJSONLogCapturesFatalLevelAndRawStderr(t *testing.T) {
 }
 
 // TestParseJSONLogStderrBounded: a pathological non-JSON stream can't
-// balloon RunResult.Stderr past the cap, and the capture keeps the tail
+// balloon TransferResult.Stderr past the cap, and the capture keeps the tail
 // (rclone's fatal line prints last) — the final line survives while an
 // early one is trimmed from the front.
 func TestParseJSONLogStderrBounded(t *testing.T) {
@@ -164,7 +164,7 @@ func TestParseJSONLogStderrBounded(t *testing.T) {
 	for i := 0; i < 2000; i++ {
 		lines = append(lines, fmt.Sprintf("stderr line %04d", i))
 	}
-	var r RunResult
+	var r TransferResult
 	parseJSONLog(strings.NewReader(strings.Join(lines, "\n")), &r, nil, nil)
 	if len(r.Stderr) == 0 {
 		t.Fatal("Stderr empty, want the tail of the stream")
@@ -186,14 +186,14 @@ func TestParseJSONLogStderrBounded(t *testing.T) {
 func TestDisplayErrors(t *testing.T) {
 	cases := []struct {
 		name string
-		r    RunResult
+		r    TransferResult
 		want int64
 	}{
-		{"per-file errors", RunResult{Errors: 3}, 3},
-		{"fatal, no count, no captured files", RunResult{FatalError: true}, 1},
-		{"fatal, captured files", RunResult{FatalError: true, FailedFiles: []FailedFile{{Message: "a"}, {Message: "b"}}}, 2},
-		{"fatal but per-file count wins", RunResult{FatalError: true, Errors: 5}, 5},
-		{"clean", RunResult{}, 0},
+		{"per-file errors", TransferResult{Errors: 3}, 3},
+		{"fatal, no count, no captured files", TransferResult{FatalError: true}, 1},
+		{"fatal, captured files", TransferResult{FatalError: true, FailedFiles: []FailedFile{{Message: "a"}, {Message: "b"}}}, 2},
+		{"fatal but per-file count wins", TransferResult{FatalError: true, Errors: 5}, 5},
+		{"clean", TransferResult{}, 0},
 	}
 	for _, c := range cases {
 		if got := c.r.DisplayErrors(); got != c.want {
@@ -211,7 +211,7 @@ func TestParseJSONLogDetectsHashFallback(t *testing.T) {
 		`{"level":"notice","msg":"--checksum is in use but the source and destination have no hashes in common; falling back to --size-only","source":"x"}`,
 		`{"stats":{"errors":0,"fatalError":false,"totalTransfers":2,"totalChecks":0,"bytes":10}}`,
 	}, "\n")
-	var r RunResult
+	var r TransferResult
 	parseJSONLog(strings.NewReader(stream), &r, nil, nil)
 
 	if !r.HashFallback {
@@ -226,7 +226,7 @@ func TestParseJSONLogDetectsHashFallback(t *testing.T) {
 // fallback flag.
 func TestParseJSONLogNoFalseHashFallback(t *testing.T) {
 	stream := `{"stats":{"errors":0,"fatalError":false,"totalTransfers":2,"totalChecks":1,"bytes":10}}`
-	var r RunResult
+	var r TransferResult
 	parseJSONLog(strings.NewReader(stream), &r, nil, nil)
 	if r.HashFallback {
 		t.Fatalf("HashFallback = true on a clean run, want false")
@@ -242,7 +242,7 @@ func TestParseJSONLogEmitsProgressWithByteTotal(t *testing.T) {
 		`{"stats":{"errors":0,"fatalError":false,"totalTransfers":10,"totalChecks":0,"bytes":512,"totalBytes":2048}}`,
 		`{"stats":{"errors":0,"fatalError":false,"totalTransfers":10,"totalChecks":0,"bytes":2048,"totalBytes":2048}}`,
 	}, "\n")
-	var r RunResult
+	var r TransferResult
 	var events []runevents.Progress
 	parseJSONLog(strings.NewReader(stream), &r, func(p runevents.Progress) {
 		events = append(events, p)

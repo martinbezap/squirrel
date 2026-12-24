@@ -79,7 +79,7 @@ func encodePlacementMap(placements []PlacementEntry) ([]byte, error) {
 // content that would be bundled into packs rather than uploaded as
 // per-hash objects. It is populated only by a packed dry-run; zero-valued
 // for every other push (a real packed push and a content-addressed
-// dry-run both leave it zero, reporting only through RcloneResult).
+// dry-run both leave it zero, reporting only through Transfer).
 //
 // Bytes is the uncompressed member total — the compressed pack size is
 // unknown until a pack is assembled, which a dry-run must not do — and
@@ -153,11 +153,11 @@ type landedPack struct {
 	fingerprint *remoteChecksum
 }
 
-// preview reports the object side on rep.RcloneResult, exactly as the
+// preview reports the object side on rep.Transfer, exactly as the
 // content-addressed preview does, and the pack side on rep.PackPreview.
 func (o *packedOps) preview(rep *Report) {
 	o.objects.preview(rep)
-	rep.RcloneResult.Checked += o.alreadyHeld
+	rep.Transfer.Checked += o.alreadyHeld
 	rep.PackPreview = previewPacks(o.members, o.packSize)
 }
 
@@ -202,7 +202,7 @@ func (h *packedHandler) translate(ctx context.Context, p pushPlan) (*packedOps, 
 // the small content's packs. Nothing about the packs is recorded in the
 // store yet: seal does that once the map and segment landed.
 func (h *packedHandler) execute(ctx context.Context, rep *Report, runID int64, ops *packedOps) error {
-	rep.RcloneResult.Checked += ops.alreadyHeld
+	rep.Transfer.Checked += ops.alreadyHeld
 	if err := h.uploadObjects(ctx, rep, runID, ops.objects); err != nil {
 		return err
 	}
@@ -375,8 +375,8 @@ func (h *packedHandler) assembleAndUploadPacks(ctx context.Context, rep *Report,
 		if err != nil {
 			return nil, nil, err
 		}
-		rep.RcloneResult.Transferred++
-		rep.RcloneResult.Bytes += pack.compressedSize
+		rep.Transfer.Transferred++
+		rep.Transfer.Bytes += pack.compressedSize
 		packs = append(packs, landedPack{write: pack.toWrite(runID), fingerprint: fingerprint})
 		placements = append(placements, pack.placements()...)
 	}

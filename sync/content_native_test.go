@@ -298,8 +298,8 @@ func TestNativeContentStallRecordsOnlyWhatLanded(t *testing.T) {
 		return stallingPuts{transport: raw, n: 3, seen: new(atomic.Int32), release: release}, err
 	}
 	rep, err := h.Push(context.Background(), Options{})
-	if err == nil || len(rep.RcloneResult.FailedFiles) == 0 || !strings.Contains(rep.RcloneResult.FailedFiles[0].Message, errTransportStalled.Error()) {
-		t.Fatalf("stalled push = %v, failures %+v; want it failed on the stall", err, rep.RcloneResult.FailedFiles)
+	if err == nil || len(rep.Transfer.FailedFiles) == 0 || !strings.Contains(rep.Transfer.FailedFiles[0].Message, errTransportStalled.Error()) {
+		t.Fatalf("stalled push = %v, failures %+v; want it failed on the stall", err, rep.Transfer.FailedFiles)
 	}
 	for _, b := range bodies {
 		if _, recorded := f.remoteObject(t, b); recorded {
@@ -384,8 +384,8 @@ func TestNativeContentRefusesOtherBytesAtAnArtifactName(t *testing.T) {
 		t.Fatal(err)
 	}
 	rep, err := f.push(t, Options{})
-	if err == nil || len(rep.RcloneResult.FailedFiles) != 1 || !strings.Contains(rep.RcloneResult.FailedFiles[0].Message, errReadBackMismatch.Error()) {
-		t.Fatalf("push: err=%v failed=%+v, want the object refused as other bytes", err, rep.RcloneResult.FailedFiles)
+	if err == nil || len(rep.Transfer.FailedFiles) != 1 || !strings.Contains(rep.Transfer.FailedFiles[0].Message, errReadBackMismatch.Error()) {
+		t.Fatalf("push: err=%v failed=%+v, want the object refused as other bytes", err, rep.Transfer.FailedFiles)
 	}
 	if got, _ := os.ReadFile(f.objectPath("alpha")); string(got) != "other" {
 		t.Fatalf("object = %q, want the bytes that were there left alone", got)

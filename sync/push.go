@@ -166,7 +166,7 @@ func landPush[O operations](ctx context.Context, t pushTarget, l layout[O], rep 
 		}
 	}
 	rep.Status = store.RunStatusSuccess
-	rep.Verification.Bytes = rep.RcloneResult.Bytes
+	rep.Verification.Bytes = rep.Transfer.Bytes
 	return nil
 }
 

@@ -678,8 +678,8 @@ func TestNodeSyncIdempotentRerun(t *testing.T) {
 	}
 	// already-correct bucket means rclone shouldn't transfer
 	// anything new.
-	if rep2.RcloneResult.Transferred != 0 {
-		t.Logf("note: idempotent re-run transferred %d files (rclone version may not optimise this for files-from)", rep2.RcloneResult.Transferred)
+	if rep2.Transfer.Transferred != 0 {
+		t.Logf("note: idempotent re-run transferred %d files (rclone version may not optimise this for files-from)", rep2.Transfer.Transferred)
 	}
 	// Verify report should be empty (no transfer + no supersede ⇒
 	// nothing to verify).
@@ -1521,10 +1521,10 @@ func TestNodeSyncCopyFromExistingDedup(t *testing.T) {
 
 	// rclone must not have been invoked: pets/a.jpg was the only
 	// thing to sync, and the receiver materialised it locally. The
-	// zero-valued RcloneResult is the signal that phaseTransfer
+	// zero-valued Transfer is the signal that phaseTransfer
 	// short-circuited.
-	if rep.RcloneResult.Transferred != 0 {
-		t.Fatalf("RcloneResult.Transferred = %d, want 0 (CopyFromExisting should bypass rclone)", rep.RcloneResult.Transferred)
+	if rep.Transfer.Transferred != 0 {
+		t.Fatalf("Transfer.Transferred = %d, want 0 (CopyFromExisting should bypass rclone)", rep.Transfer.Transferred)
 	}
 
 	// The new path lives on the receiver with the expected content.

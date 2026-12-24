@@ -263,10 +263,10 @@ func finishHandlerRun(ctx context.Context, s *store.Store, rep *Report, runErr e
 func rcloneVerification(dest *config.Destination, opts Options, rep *Report) VerifyResult {
 	v := VerifyResult{
 		Method: VerifyMethodChecksum,
-		Files:  rep.RcloneResult.Transferred + rep.RcloneResult.Checked,
-		Bytes:  rep.RcloneResult.Bytes,
+		Files:  rep.Transfer.Transferred + rep.Transfer.Checked,
+		Bytes:  rep.Transfer.Bytes,
 	}
-	if EffectiveShallow(dest, opts.Shallow) || rep.RcloneResult.HashFallback {
+	if EffectiveShallow(dest, opts.Shallow) || rep.Transfer.HashFallback {
 		v.Method = VerifyMethodSizeMtime
 	}
 	v.verified = v.Method == VerifyMethodChecksum && rep.Status == store.RunStatusSuccess
@@ -282,6 +282,6 @@ func peerVerification(rep *Report) VerifyResult {
 		verified: rep.Status == store.RunStatusSuccess,
 		Method:   VerifyMethodPeer,
 		Files:    int64(len(rep.NodeVerify.Matched)),
-		Bytes:    rep.RcloneResult.Bytes,
+		Bytes:    rep.Transfer.Bytes,
 	}
 }
