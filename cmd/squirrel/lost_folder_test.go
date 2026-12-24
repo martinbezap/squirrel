@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -171,18 +172,69 @@ func TestFailedRestoreLeavesALostFolderUnclaimed(t *testing.T) {
 	m.checkRestored(t, "docs")
 }
 
-// TestStatusFlagsAMissingFolder: a volume whose folder is gone reads amber.
-func TestStatusFlagsAMissingFolder(t *testing.T) {
-	m := newSplitMachine(t, "packed")
-	healthy := runCLI(t, "--config", m.cfgPath, "status", "docs")
-	m.emptyDocs(t, true)
+// TestStatusFlagsALostFolder: an indexed volume whose folder is gone, or is
+// there without its marker, reads amber.
+func TestStatusFlagsALostFolder(t *testing.T) {
+	for state, missing := range folderStates {
+		t.Run(state, func(t *testing.T) {
+			m := newSplitMachine(t, "packed")
+			healthy := runCLI(t, "--config", m.cfgPath, "status", "docs")
+			m.emptyDocs(t, missing)
 
-	out, _ := runCLIExpectErr(t, "--config", m.cfgPath, "status", "docs")
+			out, _ := runCLIExpectErr(t, "--config", m.cfgPath, "status", "docs")
 
-	if !strings.Contains(healthy, "[green]") {
-		t.Errorf("status before the loss:\n%s", healthy)
+			want := "index: folder has no marker"
+			if missing {
+				want = "index: folder missing"
+			}
+			if !strings.Contains(healthy, "[green]") {
+				t.Errorf("status before the loss:\n%s", healthy)
+			}
+			if !strings.Contains(out, "[amber]") || !strings.Contains(out, want) {
+				t.Errorf("want amber and %q:\n%s", want, out)
+			}
+		})
 	}
-	if !strings.Contains(out, "[amber]") || !strings.Contains(out, "index: folder missing") {
-		t.Errorf("status of a missing folder:\n%s", out)
+}
+
+// TestRestoreSaysWhyItBroughtNothingBack: a restore of a volume whose every
+// file the index records as deleted says so and how to get them back, and one
+// that brings files back stays quiet about deletions.
+func TestRestoreSaysWhyItBroughtNothingBack(t *testing.T) {
+	m := newMachine(t, "layout = \"packed\"\n", "docs")
+	m.indexAndSync(t, "--init")
+	restore := []string{"--config", m.cfgPath, "restore", "docs", "--in-place"}
+	remove := func(rel string) {
+		if err := os.Remove(filepath.Join(m.path("docs"), filepath.FromSlash(rel))); err != nil {
+			t.Fatal(err)
+		}
 	}
+	const warning = "nothing to restore: the index records 2 file(s) of volume \"docs\" as deleted"
+
+	remove("a.txt")
+	runCLI(t, "--config", m.cfgPath, "index", "docs")
+	remove("sub/b.txt")
+	if out := runCLI(t, restore...); strings.Contains(out, "deleted") {
+		t.Errorf("a restore that brought a file back warns of deletions:\n%s", out)
+	}
+	remove("sub/b.txt")
+	m.indexAndSync(t)
+	out := runCLI(t, restore...)
+	if !strings.Contains(out, warning) || !strings.Contains(out, "`squirrel recover --from backup`") {
+		t.Errorf("restore does not say why it brought nothing back:\n%s", out)
+	}
+
+	runCLI(t, "--config", m.cfgPath, "recover", "--from", "backup", "--snapshot", oldestSnapshot(t, m, "docs"), "--execute", "--yes")
+	m.checkRestored(t, "docs")
+}
+
+// oldestSnapshot is the last index snapshot of the volume that `recover` lists.
+func oldestSnapshot(t *testing.T, m lostMachine, volume string) string {
+	t.Helper()
+	plan := runCLI(t, "--config", m.cfgPath, "recover", "--from", "backup")
+	listed := regexp.MustCompile(`(?m)^[> ] `+volume+`  (index-\S+\.db)`).FindAllStringSubmatch(plan, -1)
+	if len(listed) < 2 {
+		t.Fatalf("want an older and a newer snapshot:\n%s", plan)
+	}
+	return listed[len(listed)-1][1]
 }
