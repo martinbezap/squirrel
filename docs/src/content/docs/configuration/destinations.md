@@ -61,6 +61,10 @@ encrypted = true
 Every `sftp` destination has to set the key, so that a server holding your files
 in clear is always your choice. See [Encryption](/squirrel/layouts/encrypted/).
 
+If your config still has a `crypt` block, keep its passwords, and the values of
+the environment variables it names, as long as you keep the files stored with
+it: they open only with those.
+
 ## Secrets from the environment
 
 Secrets accept either a literal string or an inline `{ env = "VAR_NAME" }` table
