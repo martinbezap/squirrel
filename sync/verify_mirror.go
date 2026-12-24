@@ -246,11 +246,16 @@ func (p *mirrorPass) loseMissing(ctx context.Context, tr transport, c mirrorCopy
 	return p.loseCopy(ctx, c, &p.rep.PathsMissing)
 }
 
-// loseCopy marks a copy lost, which raises the destination's alarm, and lists
-// its name under the finding, unless a push moved its row since the pass read
-// it. It demotes the volume's evidence at once, so an interrupted pass leaves
-// none behind for a peer to pull.
+// loseCopy demotes the volume's evidence and then marks a copy lost, which
+// raises the destination's alarm, and lists its name under the finding, unless
+// a push moved its row since the pass read it. The demotion comes first:
+// later passes skip a lost row, so an interruption after the mark would leave
+// the evidence standing for a peer to pull. Through lostIn the pass demotes
+// once more at its end, after a push that judged the volume before the mark.
 func (p *mirrorPass) loseCopy(ctx context.Context, c mirrorCopy, finding *[]string) error {
+	if err := p.s.DemoteFingerprintVerifiedVector(ctx, c.VolumeID, p.dest.Name); err != nil {
+		return err
+	}
 	moved, raised, err := p.s.LoseStoredRemotePath(ctx, c.ID, c.State, store.DestinationAlarm{
 		Destination: p.dest.Name, Kind: store.AlarmKindVerifyMismatch,
 		Detail: "mirror copies changed or missing", RaisedRunID: p.rep.RunID,
@@ -261,7 +266,7 @@ func (p *mirrorPass) loseCopy(ctx context.Context, c mirrorCopy, finding *[]stri
 	*finding = append(*finding, c.name)
 	p.rep.AlarmRaised = p.rep.AlarmRaised || raised
 	p.lostIn[c.VolumeID] = true
-	return p.s.DemoteFingerprintVerifiedVector(ctx, c.VolumeID, p.dest.Name)
+	return nil
 }
 
 // lostCopiesReason names what the destination has not got back, a path's

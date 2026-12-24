@@ -2,6 +2,7 @@ package sync
 
 import (
 	"context"
+	"database/sql"
 	"os"
 	"path/filepath"
 	"slices"
@@ -524,6 +525,54 @@ func TestVerifyMirrorLossStandsWithoutARecordedOutcome(t *testing.T) {
 		t.Errorf("next pass = %+v, want a clean one that keeps the alarm", rep)
 	}
 	wantRed()
+}
+
+// execIndex runs a statement on the fixture's index database, past the store.
+func (f *mirrorFixture) execIndex(t *testing.T, statement string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", f.store.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if _, err := db.Exec(statement); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestVerifyMirrorEvidenceStaysDemotedForALostCopy: the evidence is demoted
+// before the copy is marked, so a pass stopped in between leaves the copy for
+// the next one to find, and demoted again at the end of the pass, after a push
+// that judged the volume before the mark and advances it behind it.
+func TestVerifyMirrorEvidenceStaysDemotedForALostCopy(t *testing.T) {
+	cases := map[string]string{
+		"stopped at the demotion": `CREATE TRIGGER hook BEFORE UPDATE ON destination_run_ids
+			BEGIN SELECT RAISE(ABORT, 'interrupted'); END`,
+		"advanced by a push after the mark": `CREATE TRIGGER hook AFTER UPDATE OF state ON remote_paths
+			BEGIN UPDATE destination_run_ids SET verify_method = 'fingerprint-verified'; END`,
+	}
+	for name, hook := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := setupMirrorFixture(t)
+			f.write(t, "a.txt", "first")
+			f.index(t)
+			f.mustPush(t)
+			if err := os.Remove(f.dest("a.txt")); err != nil {
+				t.Fatal(err)
+			}
+			f.execIndex(t, hook)
+			_, _ = VerifyRemote(context.Background(), f.store, f.pair.Destination)
+			f.execIndex(t, "DROP TRIGGER hook")
+			f.verify(t)
+
+			if _, err := f.store.GetDestinationAlarm(context.Background(), "usb"); err != nil {
+				t.Errorf("alarm = %v, want it standing", err)
+			}
+			if comps := volumeComponents(t, f.store, "pics", "usb"); len(comps) != 1 || comps[0].VerifyMethod != store.VerifyMethodPresenceSize {
+				t.Errorf("vector = %+v, want presence+size", comps)
+			}
+		})
+	}
 }
 
 // TestVerifyMirrorAcknowledgedLossStaysQuiet: after `verify ack`, a clean pass
