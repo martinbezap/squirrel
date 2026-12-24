@@ -308,6 +308,46 @@ offload_requires = ["box"]
 	}
 }
 
+// TestLoadRejectsKopiaOffloadRequires: kopia expires old snapshots, so naming
+// a kopia destination in offload_requires fails at load, alone or next to a
+// destination that can gate. The same destination stays a valid sync_to.
+func TestLoadRejectsKopiaOffloadRequires(t *testing.T) {
+	load := func(t *testing.T, requires string) error {
+		t.Helper()
+		_, err := Load(writeConfig(t, `
+[destinations.usb]
+type = "local"
+root = "/media/usb"
+
+[destinations.repo]
+type = "kopia"
+root = "/media/repo"
+password = "throwaway"
+
+[volumes.docs]
+path = "/tmp/docs"
+sync_to = ["usb", "repo"]
+offload_requires = `+requires+`
+`))
+		return err
+	}
+	for name, requires := range map[string]string{
+		"alone":               `["repo"]`,
+		"next to a good name": `["usb", "repo"]`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := load(t, requires)
+			if err == nil || !strings.Contains(err.Error(), "kopia deletes old snapshots") ||
+				!strings.Contains(err.Error(), "take the name out of offload_requires") {
+				t.Fatalf("err = %v, want a rejection with the reason and the way out", err)
+			}
+		})
+	}
+	if err := load(t, `["usb"]`); err != nil {
+		t.Fatalf("kopia in sync_to only: %v", err)
+	}
+}
+
 // TestLoadAcceptsLocalMirrorOffloadRequires: a native local mirror reads
 // every copy back through BLAKE3, so it may gate offload.
 func TestLoadAcceptsLocalMirrorOffloadRequires(t *testing.T) {

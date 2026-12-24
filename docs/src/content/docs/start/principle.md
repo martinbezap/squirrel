@@ -29,7 +29,7 @@ most one live (non-`superseded`) row per path — enforced by the
 :::note[The principle extends to sync]
 A mirror preserves what a push overwrites under
 `<dest>/<volume>/.squirrel-history/run-<id>/`, a
-[packed](/squirrel/layouts/packed/) destination never rewrites a file, and
+[packed](/squirrel/layouts/packed/) destination never rewrites a file. With both,
 `squirrel sync` never deletes at a destination even when the local copy is gone.
 :::
 
@@ -50,7 +50,9 @@ leaves every durable copy where it is, and sync never deletes at the
 destination. That separation is what makes
 [`squirrel offload`](/squirrel/guides/offloading/) safe rather than frightening
 — it reclaims local bytes *on purpose*, and only after proving the content is
-durable on every target the volume's offload policy requires.
+durable on every target the volume's offload policy requires. A
+[kopia repository](/squirrel/layouts/kopia/) is the exception: kopia deletes old
+snapshots by its own rules, so squirrel never counts it as a durable copy.
 
 ## Learn more
 
