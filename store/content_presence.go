@@ -157,18 +157,19 @@ func (s *Store) DestinationHasUploadRecords(ctx context.Context, destination str
 	return has != 0, nil
 }
 
-// RecordedUpload is an object or pack the index records on a destination as
-// holding a content that files of a volume have now.
+// RecordedUpload is a content the index records on a destination, as an
+// object of its own or as a member of a pack.
 type RecordedUpload struct {
 	ContentID int64
-	Files     int64 // the volume's present files with the content
-	InPack    bool
+	PackID    int64  // zero for an object
+	Files     int64  // the volume's present files with the content
 	Key       []byte // the object's content hash, or the pack's key
 	Size      int64  // the object's or pack's size on the destination
 }
 
-// ListRecordedUploads returns every object and pack recorded on destination
-// for the present files of the volume: what a push leaves out relies on.
+// ListRecordedUploads returns every object and pack member recorded on
+// destination, counting the files of the volume that rely on each: what a
+// push of it leaves out.
 func (s *Store) ListRecordedUploads(ctx context.Context, volumeID int64, destination string) ([]RecordedUpload, error) {
 	return queryRows(ctx, s.db, `
 		WITH wanted AS (
@@ -178,21 +179,24 @@ func (s *Store) ListRecordedUploads(ctx context.Context, volumeID int64, destina
 			WHERE fo.volume_id = ?1 AND f.status = 'present' AND `+reservedSubtreeFilter+`
 			GROUP BY f.content_id
 		)
-		SELECT w.content_id, w.files, 0, c.blake3, c.size_bytes
-		FROM wanted w
-		JOIN contents c ON c.id = w.content_id
-		JOIN remote_objects ro ON ro.content_id = w.content_id AND ro.destination = ?2
+		SELECT c.id, 0 AS pack_id, COALESCE(w.files, 0), c.blake3 AS key, c.size_bytes
+		FROM remote_objects ro
+		JOIN contents c ON c.id = ro.content_id
+		LEFT JOIN wanted w ON w.content_id = ro.content_id
+		WHERE ro.destination = ?2
 		UNION ALL
-		SELECT w.content_id, w.files, 1, p.pack_key, p.size_bytes
-		FROM wanted w
-		JOIN pack_members pm ON pm.content_id = w.content_id
-		JOIN remote_packs rp ON rp.pack_id = pm.pack_id AND rp.destination = ?2
-		JOIN packs p ON p.id = pm.pack_id
+		SELECT pm.content_id, p.id, COALESCE(w.files, 0), p.pack_key, p.size_bytes
+		FROM remote_packs rp
+		JOIN packs p ON p.id = rp.pack_id
+		JOIN pack_members pm ON pm.pack_id = rp.pack_id
+		LEFT JOIN wanted w ON w.content_id = pm.content_id
+		WHERE rp.destination = ?2
+		ORDER BY pack_id, key
 	`, scanRecordedUpload, volumeID, destination)
 }
 
 func scanRecordedUpload(s rowScanner) (RecordedUpload, error) {
 	var r RecordedUpload
-	err := s.Scan(&r.ContentID, &r.Files, &r.InPack, &r.Key, &r.Size)
+	err := s.Scan(&r.ContentID, &r.PackID, &r.Files, &r.Key, &r.Size)
 	return r, err
 }
