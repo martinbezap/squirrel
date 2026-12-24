@@ -52,9 +52,9 @@ func (f *heldFixture) pull(target string, run int64) {
 	seedRelayedFreshness(f.t, f.s, f.vol.ID, target, self.ID, run)
 }
 
-func (f *heldFixture) introducedAt(name string) int64 {
+func (f *heldFixture) introducedAt() int64 {
 	f.t.Helper()
-	return rowAt(f.t, f.s, f.vol.ID, name).FirstSeenRunID
+	return rowAt(f.t, f.s, f.vol.ID, "a.txt").FirstSeenRunID
 }
 
 // offload frees name, on a gate that checks "gone" and the targets in also.
@@ -119,13 +119,13 @@ func (f *heldFixture) want(held bool, require []string, dests ...string) {
 func TestUnheldTargetTheOffloadChecked(t *testing.T) {
 	t.Run("peer", func(t *testing.T) {
 		f := newHeldFixture(t)
-		f.cover("peer", f.introducedAt("a.txt"))
+		f.cover("peer", f.introducedAt())
 		f.offload("a.txt", "peer")
 		f.want(true, []string{"peer"})
 	})
 	t.Run("only a peer reaches it", func(t *testing.T) {
 		f := newHeldFixture(t)
-		f.pull("offsite", f.introducedAt("a.txt"))
+		f.pull("offsite", f.introducedAt())
 		f.offload("a.txt", "offsite")
 		f.want(true, []string{"offsite"})
 	})
@@ -144,8 +144,8 @@ func TestUnheldPeerAfterAFileWasEditedAndEditedBack(t *testing.T) {
 
 func TestUnheldTargetRequiredOnlySinceTheOffload(t *testing.T) {
 	f := newHeldFixture(t)
-	f.cover("peer", f.introducedAt("a.txt"))
-	f.pull("offsite", f.introducedAt("a.txt"))
+	f.cover("peer", f.introducedAt())
+	f.pull("offsite", f.introducedAt())
 	f.offload("a.txt")
 	f.want(false, []string{"peer", "offsite"})
 }
@@ -172,7 +172,7 @@ func TestUnheldTargetNeedsAReadableLine(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newHeldFixture(t)
-			f.cover("peer", f.introducedAt("a.txt"))
+			f.cover("peer", f.introducedAt())
 			runID := f.freeWithoutALine()
 			if c.note != "" {
 				line := store.RunAuditEntry{RunID: runID, Transition: store.TransitionOffloadTargets, Note: c.note}
@@ -192,7 +192,7 @@ func TestUnheldTargetWithRevokedEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetOrCreatePeerNode: %v", err)
 	}
-	self, run := selfNode(t, f.s), f.introducedAt("a.txt")
+	self, run := selfNode(t, f.s), f.introducedAt()
 	if err := f.s.UpsertDestinationRunIDPulled(ctx, f.vol.ID, "offsite", self.ID, run, store.VerifyMethodPeer, peer.ID, store.NowNs(), false); err != nil {
 		t.Fatalf("UpsertDestinationRunIDPulled: %v", err)
 	}
@@ -275,7 +275,7 @@ func TestOffloadThatCannotRecordItsTargetsFreesNothing(t *testing.T) {
 
 func TestOffloadRecordsTheTargetsItChecked(t *testing.T) {
 	f := newHeldFixture(t)
-	f.cover("peer", f.introducedAt("a.txt"))
+	f.cover("peer", f.introducedAt())
 	f.offload("a.txt", "peer")
 
 	audit, err := f.s.ListRunAudit(context.Background(), rowAt(t, f.s, f.vol.ID, "a.txt").StatusChangedRunID.Int64)
