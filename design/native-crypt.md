@@ -347,7 +347,10 @@ replay them in run order for each path's BLAKE3 and size. The decrypted
   age library and SQLite.
 - **Ciphertext everywhere.** After pushes of objects and packs, an index
   snapshot and a failed push, a walk of the encrypted root, with no list of
-  names, finds only files that start with the age header and open.
+  names, finds only files that start with the age header, and every one outside
+  `.squirrel-staging` opens. A push that died while it sent leaves the
+  beginning of an age file in staging. No file or directory name holds a volume
+  name, a content hash or a pack key.
 - **Keys.** Files written before and after `key new` both restore. New files
   are encrypted to the last key. Names don't change when a key is added. Test
   vectors pin the naming derivation and the key fingerprint.
