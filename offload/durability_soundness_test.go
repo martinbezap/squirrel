@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -118,7 +119,7 @@ func assertOffloaded(t *testing.T, s *store.Store, root string) {
 // isolating the freshness condition.
 func seedVerifiedComponent(t *testing.T, s *store.Store, volumeID int64, target string, nodeID, run int64) {
 	t.Helper()
-	if err := s.UpsertDestinationRunIDVerified(context.Background(), volumeID, target, nodeID, run, store.VerifyMethodKopia, false); err != nil {
+	if err := s.UpsertDestinationRunIDVerified(context.Background(), volumeID, target, nodeID, run, store.VerifyMethodPeer, false); err != nil {
 		t.Fatalf("UpsertDestinationRunIDVerified(%s): %v", target, err)
 	}
 }
@@ -452,34 +453,76 @@ func TestOffloadGateNamesPeerProvenance(t *testing.T) {
 	mustExist(t, filepath.Join(root, "a.txt"))
 }
 
-// TestOffloadContentVerifiedMethodsGate: peer-blake3 and kopia-verify
-// components each gate on their own (no fingerprint needed)
-// once the vector and freshness conditions hold — the stricter gate does
-// not refuse legitimately content-verified copies.
-func TestOffloadContentVerifiedMethodsGate(t *testing.T) {
-	for _, method := range []string{store.VerifyMethodPeer, store.VerifyMethodKopia} {
-		t.Run(method, func(t *testing.T) {
+// TestOffloadPeerComponentGates: a peer-blake3 component gates on its own (no
+// fingerprint needed) once the vector and freshness conditions hold.
+func TestOffloadPeerComponentGates(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "a.txt"), "alpha")
+	s := setupStore(t)
+	idx := indexVolume(t, s, root)
+	v := testVolume(t, s)
+	seedVector(t, s, v.ID, "t1", selfNode(t, s).ID, idx.RunID)
+
+	rep, err := Offload(context.Background(), s, root, Options{
+		Name: volName, Paths: []string{"."}, Require: []string{"t1"},
+	})
+	if err != nil {
+		t.Fatalf("Offload: %v", err)
+	}
+	oneResult(t, rep, "a.txt", OutcomeOffloaded)
+	mustBeGone(t, filepath.Join(root, "a.txt"))
+}
+
+// TestOffloadKopiaComponentKeepsFile: a kopia-verify component an index
+// already holds frees nothing, whether this node recorded it for a name that
+// is now a packed destination or a peer relayed it for a name outside the
+// config, and with no capability reported by anyone.
+func TestOffloadKopiaComponentKeepsFile(t *testing.T) {
+	ctx := context.Background()
+	cases := map[string]struct {
+		dests map[string]*config.Destination
+		seed  func(t *testing.T, s *store.Store, volumeID, nodeID, run int64)
+	}{
+		"recorded here": {
+			dests: map[string]*config.Destination{"t1": {Type: "local", Layout: config.LayoutPacked}},
+			seed: func(t *testing.T, s *store.Store, volumeID, nodeID, run int64) {
+				if err := s.UpsertDestinationRunIDVerified(ctx, volumeID, "t1", nodeID, run, store.VerifyMethodKopia, false); err != nil {
+					t.Fatalf("UpsertDestinationRunIDVerified: %v", err)
+				}
+				recordPush(t, s, volumeID, "t1")
+			},
+		},
+		"relayed by a peer": {
+			seed: func(t *testing.T, s *store.Store, volumeID, nodeID, run int64) {
+				peer, err := s.GetOrCreateOriginNode(ctx, "nas")
+				if err != nil {
+					t.Fatalf("GetOrCreateOriginNode: %v", err)
+				}
+				if err := s.UpsertDestinationRunIDPulled(ctx, volumeID, "t1", nodeID, run, store.VerifyMethodKopia, peer.ID, store.NowNs(), false); err != nil {
+					t.Fatalf("UpsertDestinationRunIDPulled: %v", err)
+				}
+				if err := s.MergeDestinationPushFreshness(ctx, volumeID, "t1", nodeID, run); err != nil {
+					t.Fatalf("MergeDestinationPushFreshness: %v", err)
+				}
+			},
+		},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
 			writeFile(t, filepath.Join(root, "a.txt"), "alpha")
 			s := setupStore(t)
-			ctx := context.Background()
 			idx := indexVolume(t, s, root)
-			v := testVolume(t, s)
-			self := selfNode(t, s)
-
-			if err := s.UpsertDestinationRunIDVerified(ctx, v.ID, "t1", self.ID, idx.RunID, method, false); err != nil {
-				t.Fatalf("UpsertDestinationRunIDVerified: %v", err)
-			}
-			recordPush(t, s, v.ID, "t1")
+			c.seed(t, s, testVolume(t, s).ID, selfNode(t, s).ID, idx.RunID)
 
 			rep, err := Offload(ctx, s, root, Options{
-				Name: volName, Paths: []string{"."}, Require: []string{"t1"},
+				Name: volName, Paths: []string{"."}, Require: []string{"t1"}, RequireDests: c.dests,
 			})
 			if err != nil {
 				t.Fatalf("Offload: %v", err)
 			}
-			oneResult(t, rep, "a.txt", OutcomeOffloaded)
-			mustBeGone(t, filepath.Join(root, "a.txt"))
+			oneFailure(t, oneResult(t, rep, "a.txt", OutcomeNotDurable), "t1", FailureNotVerified)
+			mustExist(t, filepath.Join(root, "a.txt"))
 		})
 	}
 }

@@ -189,6 +189,35 @@ func TestSealFailsWhenTheOutputDiffers(t *testing.T) {
 	}
 }
 
+// atEndOfSource calls do when r has no more to give.
+type atEndOfSource struct {
+	r  io.Reader
+	do func()
+}
+
+func (a atEndOfSource) Read(p []byte) (int, error) {
+	n, err := a.r.Read(p)
+	if err == io.EOF {
+		a.do()
+	}
+	return n, err
+}
+
+// Content the source gave that the encrypted bytes end without returning
+// fails the check.
+func TestSealFailsWhenContentIsLeftAtTheEnd(t *testing.T) {
+	f, _ := testKeyFile(t, 1)
+	var s *sealer
+	src := atEndOfSource{r: bytes.NewReader(testContent(3 * sealChunkSize)), do: func() { s.unchecked.WriteByte(0) }}
+	s, err := seal(src, f.Recipient(), f.Identities(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadAll(s); !errors.Is(err, errInlineCheck) {
+		t.Fatalf("read = %v, want errInlineCheck", err)
+	}
+}
+
 func TestSealReportsTheSourceFailure(t *testing.T) {
 	f, _ := testKeyFile(t, 1)
 	broken := errors.New("the source broke")

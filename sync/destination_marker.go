@@ -57,9 +57,12 @@ func (h *destinationRoot) ensureMarker(ctx context.Context, init bool) error {
 	}
 	name := path.Join(h.volumeDir(), volmark.MarkerName)
 	data, err := readSmallFile(ctx, tr, name, maxMarkerBytes)
+	var damaged undecryptableError
 	switch {
 	case err == nil:
 		return h.checkMarker(ctx, name, data)
+	case errors.As(err, &damaged):
+		return fmt.Errorf("destination %q: read %s: %w — %s", h.dest.Name, name, err, damagedMarkerAdvice)
 	case !errors.Is(err, fs.ErrNotExist):
 		return fmt.Errorf("destination %q: read %s: %w", h.dest.Name, name, err)
 	case !init:
@@ -86,12 +89,16 @@ func (h *destinationRoot) ensureLocalRoot(ctx context.Context, init bool) error 
 }
 
 // bootstrapHint is what a refusal over a missing root or marker asks for.
-// A volume that synced to the destination before points at an unmounted
+// A volume that synced to the destination since its last reset points at an unmounted
 // disk or a moved root, not at --init, which would bootstrap a new, empty
 // destination in its place.
 func (h *destinationRoot) bootstrapHint(ctx context.Context) string {
 	if h.volumeSyncedBefore(ctx) {
-		return fmt.Sprintf("volume %q has synced to it before, so the disk is most likely not mounted or the root moved; mount it and sync again (--init is only for a new, empty destination)", h.volume)
+		hint := fmt.Sprintf("volume %q has synced to it before, so the disk is most likely not mounted or the root moved; mount it and sync again (--init is only for a new, empty destination)", h.volume)
+		if h.dest.Encrypted {
+			hint += ". " + encryptedIsNewAdvice
+		}
+		return hint
 	}
 	return "re-run with --init to bootstrap (refusing in case the root is a typo or the disk is not mounted)"
 }
@@ -101,14 +108,18 @@ func (h *destinationRoot) volumeSyncedBefore(ctx context.Context) bool {
 	if err != nil {
 		return false
 	}
-	_, err = h.store.LatestSuccessfulSyncRun(ctx, v.ID, h.dest.Name)
-	return err == nil
+	last, err := h.store.LatestSuccessfulSyncRun(ctx, v.ID, h.dest.Name)
+	if err != nil {
+		return false
+	}
+	reset, err := h.store.LatestDestinationResetRunID(ctx, h.dest.Name)
+	return err == nil && reset < last.ID
 }
 
 func (h *destinationRoot) checkMarker(ctx context.Context, name string, data []byte) error {
 	m, err := volmark.Parse(data)
 	if err != nil {
-		return fmt.Errorf("destination %q: %w at %s: %w", h.dest.Name, err, h.where(name), ErrRefused)
+		return fmt.Errorf("destination %q: %w at %s — %s: %w", h.dest.Name, err, h.where(name), damagedMarkerAdvice, ErrRefused)
 	}
 	if m.Volume != h.volume {
 		return fmt.Errorf("destination %q: %s at %s names volume %q, want %q (refusing to sync over a different volume's tree): %w",
@@ -131,7 +142,7 @@ func (h *destinationRoot) checkPusher(ctx context.Context, name, node string) er
 	if node == self.Name {
 		return nil
 	}
-	return fmt.Errorf("destination %q: %s at %s says node %q pushes volume %q, and this index belongs to node %q, but one node pushes a volume to a packed destination. If this machine replaces %q, recover that index with `squirrel recover --from %s`; otherwise give this one a destination root of its own: %w",
+	return fmt.Errorf("destination %q: %s at %s says node %q pushes volume %q, and this index belongs to node %q, but one node pushes a volume to a packed destination. If this machine replaces %q and the destination holds its index snapshot, recover it with `squirrel recover --from %s`; otherwise give this machine a destination root of its own: %w",
 		h.dest.Name, volmark.MarkerName, h.where(name), node, h.volume, self.Name, node, h.dest.Name, ErrRefused)
 }
 

@@ -67,9 +67,9 @@ func TestRecordPackKeepsTheFirstUploadRecord(t *testing.T) {
 	if got.Checksum != nullStr("aaaa") {
 		t.Fatalf("checksum = %+v after the second record, want aaaa", got.Checksum)
 	}
-	members, err := s.ListPackMembers(context.Background(), first)
-	if err != nil || len(members) != 1 {
-		t.Fatalf("members = %+v (err %v), want the one", members, err)
+	var members int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM pack_members WHERE pack_id = ?`, first).Scan(&members); err != nil || members != 1 {
+		t.Fatalf("%d members (err %v), want the one", members, err)
 	}
 }
 

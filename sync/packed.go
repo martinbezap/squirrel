@@ -7,8 +7,10 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -210,6 +212,148 @@ func (h *packedHandler) translate(ctx context.Context, p pushPlan) (*packedOps, 
 	}, nil
 }
 
+// checkRecords looks at the root for every object and pack recorded on the
+// destination, at the size the record gives it there (see rootFile). A root
+// that lacks one the volume relies on is another root, or was wiped or
+// damaged.
+func (h *packedHandler) checkRecords(ctx context.Context, volumeID int64, withdraw bool) error {
+	lacking, odd, err := h.lackingUploads(ctx, volumeID)
+	if err != nil {
+		return err
+	}
+	var withdrawErr error
+	if withdraw {
+		withdrawErr = h.withdrawProof(ctx, lacking)
+	}
+	return errors.Join(h.refuseLacking(lacking, odd), withdrawErr)
+}
+
+// lackingUploads lists the records whose object or pack the root does not
+// hold, and names one that is there at another size.
+func (h *packedHandler) lackingUploads(ctx context.Context, volumeID int64) (lacking []store.RecordedUpload, odd string, err error) {
+	recorded, err := h.store.ListRecordedUploads(ctx, volumeID, h.dest.Name)
+	if err != nil || len(recorded) == 0 {
+		return nil, "", err
+	}
+	objects, err := h.fileSizes(ctx, ObjectsDirName)
+	if err != nil {
+		return nil, "", err
+	}
+	packs, err := h.fileSizes(ctx, PacksDirName)
+	if err != nil {
+		return nil, "", err
+	}
+	lacking = slices.DeleteFunc(recorded, func(r store.RecordedUpload) bool {
+		held := objects
+		if r.PackID != 0 {
+			held = packs
+		}
+		name, size := h.rootFile(r)
+		got, ok := held[path.Base(name)]
+		if ok && got != size {
+			odd = name
+		}
+		return ok && got == size
+	})
+	return lacking, odd, nil
+}
+
+// rootFile is the name under the root of the object or pack r records, and
+// the size it has there. It takes the names of the open root.
+func (h *packedHandler) rootFile(r store.RecordedUpload) (string, int64) {
+	name, size := objectName(h.art.names, r.Key), r.Size
+	if r.PackID != 0 {
+		name = packName(h.art.names, r.Key)
+	}
+	switch {
+	case !h.dest.Encrypted:
+		return name, size
+	case r.PackID != 0:
+		return name, sealedSize(size)
+	}
+	return name, sealedSize(paddedSize(size))
+}
+
+// withdrawProof does for the lacking records what a verify pass does for the
+// artifacts it finds missing, through a pass that reports nothing.
+func (h *packedHandler) withdrawProof(ctx context.Context, lacking []store.RecordedUpload) error {
+	pass := &packedPass{s: h.store, dest: h.dest, lostIn: map[int64]bool{}}
+	done := map[string]bool{}
+	var err error
+	for _, r := range lacking {
+		name, _ := h.rootFile(r)
+		if done[name] {
+			continue
+		}
+		done[name] = true
+		if r.PackID != 0 {
+			err = pass.losePack(ctx, store.RemotePackRecord{RemotePack: store.RemotePack{PackID: r.PackID}})
+		} else {
+			err = pass.loseObject(ctx, store.RemoteObjectRecord{RemoteObject: store.RemoteObject{ContentID: r.ContentID}})
+		}
+		if err != nil {
+			break
+		}
+	}
+	return errors.Join(err, demoteVolumes(ctx, h.store, h.dest.Name, pass.lostIn))
+}
+
+func (h *packedHandler) refuseLacking(lacking []store.RecordedUpload, odd string) error {
+	files := map[int64]int64{}
+	var first string
+	for _, r := range lacking {
+		if r.Files == 0 {
+			continue
+		}
+		files[r.ContentID] = r.Files
+		if first == "" {
+			first, _ = h.rootFile(r)
+		}
+	}
+	if len(files) == 0 {
+		return nil
+	}
+	var total int64
+	for _, n := range files {
+		total += n
+	}
+	var aside string
+	if odd != "" {
+		aside = fmt.Sprintf(" A file at another size than recorded is never replaced, so move it away first, keeping it: %s is one.", h.art.where(odd))
+	}
+	if h.dest.Encrypted {
+		aside += " " + encryptedIsNewAdvice + "."
+	}
+	return fmt.Errorf("destination %q: the root at %s lacks %d file(s) squirrel records uploading there, the first in %s, so it is another root, or was wiped or damaged. Put the right root or the missing files back, then run `squirrel verify %s`. Otherwise restore the files that exist only there and run `squirrel index`, then run `squirrel destination reset %s` and sync each volume with `--init`.%s: %w",
+		h.dest.Name, h.art.where("."), total, first, h.dest.Name, h.dest.Name, aside, ErrRefused)
+}
+
+// fileSizes lists the files of a destination-root directory with their
+// sizes; a root or directory that is not there holds none.
+func (h *packedHandler) fileSizes(ctx context.Context, dir string) (map[string]int64, error) {
+	var entries []entry
+	tr, err := h.art.root(ctx, 0)
+	if err == nil {
+		_, err = tr.Stat(ctx, dir)
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err == nil {
+		entries, err = tr.List(ctx, dir)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("destination %q: list %s/: %w", h.dest.Name, dir, err)
+	}
+	sizes := make(map[string]int64, len(entries))
+	for _, e := range entries {
+		if e.kind == kindFile {
+			sizes[e.name] = e.size
+		}
+	}
+	return sizes, nil
+}
+
 // execute lands the large content as objects, then assembles and uploads
 // the small content's packs, recording each as it lands.
 func (h *packedHandler) execute(ctx context.Context, rep *Report, runID int64, ops *packedOps) error {
@@ -300,7 +444,7 @@ func (h *packedHandler) landed(ctx context.Context, runID int64) (bool, error) {
 }
 
 func (h *packedHandler) foreignHistory(runID int64) error {
-	return fmt.Errorf("destination %q: the last successful sync (run %d) left no pack placement map at %s — its history is not packed (a mirror or content-addressed root); point the layout at a fresh destination or root, or (after wiping the remote root) run `squirrel destination reset %s`, instead of switching an existing one: %w", h.dest.Name, runID, h.art.where(mapName(runID)), h.dest.Name, ErrRefused)
+	return fmt.Errorf("destination %q: the last successful sync (run %d) left no pack placement map at %s: the placement map is missing. Put the right root or the map back. Otherwise point a changed layout at a new root, or (after wiping this one) run `squirrel destination reset %s`: %w", h.dest.Name, runID, h.art.where(mapName(runID)), h.dest.Name, ErrRefused)
 }
 
 // routeBySize splits the planned uploads by dest.PackThreshold: content at
@@ -511,7 +655,6 @@ func (p assembledPack) toWrite(runID int64) store.PackWrite {
 		Pack: store.Pack{
 			PackKey:      p.key,
 			SizeBytes:    p.compressedSize,
-			MemberCount:  int64(len(p.members)),
 			CreatedRunID: runID,
 		},
 		Members: members,

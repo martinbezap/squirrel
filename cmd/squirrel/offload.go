@@ -11,6 +11,7 @@ import (
 
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/offload"
+	"github.com/mbertschler/squirrel/status"
 	"github.com/mbertschler/squirrel/sync"
 )
 
@@ -75,6 +76,7 @@ func runOffload(cmd *cobra.Command, volumeName string, paths []string, olderThan
 		OlderThan:      olderThan,
 		Require:        vol.OffloadRequires,
 		RequireDests:   requiredDestinations(cfg, vol.OffloadRequires),
+		KitRefusal:     status.KitRefusal,
 		RelayedCaps:    relayedCaps,
 		MaxEvidenceAge: vol.OffloadMaxEvidenceAge,
 		DryRun:         dryRun,

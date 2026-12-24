@@ -112,7 +112,8 @@ You need the destination's files, `zstd` and `tar`. To recover one file:
 2. **Locate** that hash in the newest `packs/map-*` that lists it (the highest run
    number) to get its `pack`; an older map can name a pack that is gone. A hash
    with no map entry is an object of its own: the file is `objects/<blake3>`, byte
-   for byte, and you are done.
+   for byte, and you are done. If the pack the map names is gone, the file is
+   `objects/<blake3>` too.
 3. **Extract** it from the pack, where the member is named by its hash:
 
    ```sh

@@ -76,6 +76,8 @@ type Volume struct {
 	Name   string
 	Path   string   // absolute, ~ expanded
 	SyncTo []string // destination names declared on this volume
+	// KeyFile is where the key file lies, beside the config.
+	KeyFile string
 	// OffloadRequires is the volume's offload policy: the target names
 	// (destinations or peer nodes, the same flat namespace sync_to and
 	// runs.destination use) whose recorded durability must each cover a
@@ -230,8 +232,7 @@ const (
 // quoting rules; intersecting them avoids surprises.
 var nameRE = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]*$`)
 
-// Load reads and validates the TOML config at path. It refuses a config whose
-// key file a volume would copy. ErrNoConfig is returned
+// Load reads and validates the TOML config at path. ErrNoConfig is returned
 // when the file does not exist so callers can render a helpful "create your
 // config" message rather than treating it as a generic IO failure.
 func Load(path string) (*Config, error) {
@@ -250,9 +251,6 @@ func Load(path string) (*Config, error) {
 	}
 	cfg, err := raw.resolve(path)
 	if err != nil {
-		return nil, fmt.Errorf("invalid config %s: %w", path, err)
-	}
-	if err := cfg.refuseKeyInVolume(); err != nil {
 		return nil, fmt.Errorf("invalid config %s: %w", path, err)
 	}
 	// Hash the exact bytes that produced this Config, so the agent's later
@@ -473,9 +471,8 @@ func validateOffloadRequires(names []string) error {
 
 // rejectUnsatisfiableOffloadRequires fails config load when offload_requires
 // names a locally-configured destination that can never contribute a
-// durability component the offload gate accepts — the structural case being
-// an sftp mirror, which reads nothing back and records no fingerprint
-// (Destination.CanEverGateOffload). offload_requires is a
+// durability component the offload gate accepts — an sftp mirror or a kopia
+// repository (Destination.CanEverGateOffload). offload_requires is a
 // conjunction, so a single such target makes every file undeletable
 // forever: a policy error, not a pending state. Catching it here is fail-early — before, it was found
 // only at the first offload (#121's pre-check) or never (friction log F21).
@@ -493,7 +490,7 @@ func rejectUnsatisfiableOffloadRequires(names []string, dests map[string]*Destin
 			continue
 		}
 		if capable, reason := d.CanEverGateOffload(); !capable {
-			return fmt.Errorf("offload_requires names %q, which can never satisfy the durability gate (%s); require a local mirror, a packed destination, a kopia repository, or a peer node instead", n, reason)
+			return fmt.Errorf("offload_requires names %q, which can never satisfy the durability gate (%s); take the name out of offload_requires, or name a destination that can prove files: a local mirror, a packed destination, or a peer node", n, reason)
 		}
 	}
 	return nil

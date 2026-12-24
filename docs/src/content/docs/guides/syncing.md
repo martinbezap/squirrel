@@ -27,13 +27,15 @@ landed:
 | `sftp`, packed, server with a hash command | the server's hash matches the bytes sent | yes |
 | `sftp`, packed, server without one | size | no |
 | `sftp`, mirror | size and mtime | no |
-| `kopia` | `kopia snapshot verify` | yes |
+| `kopia` | `kopia snapshot verify` | no |
 
 See [offsite verification](/squirrel/guides/verification/) for the checks that
 run long after the push, and [peer sync](/squirrel/guides/peer-sync/) for syncs
 between machines, where both ends hash every byte.
 
-Sync never deletes at a destination: files removed locally remain there.
+Sync never deletes at a destination: files removed locally remain there. The
+exception is a [kopia destination](/squirrel/layouts/kopia/), where kopia deletes
+old snapshots by its own rules.
 
 ## Flags
 
@@ -75,9 +77,10 @@ squirrel sync pictures --to nas          # every time after
 
 A missing marker (or a missing kopia repository) is ambiguous — it could mean
 "genuinely new" or "the destination I expect is unreachable right now."
-Auto-creating in the second case would mint a fresh **empty** target, record it
-as durable, and — once [`offload`](/squirrel/guides/offloading/) trusts that
-durability — let it delete the only local copy.
+Auto-creating in the second case would mint a fresh **empty** target and record
+what lands in it as a good copy; on a `local` disk or an `sftp` server,
+[`offload`](/squirrel/guides/offloading/) could then trust it and delete the only
+local copy.
 
 Requiring `--init` keeps that irreversible "create a new target" step a one-time,
 human-driven act. In particular, **the agent/scheduler never passes `--init`**,

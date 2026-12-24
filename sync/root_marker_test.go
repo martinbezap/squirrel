@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -205,6 +206,29 @@ func TestAWrongKeyFileIsRefusedBeforeAnythingIsWritten(t *testing.T) {
 	})
 }
 
+// The first key names every file: a key file that has it elsewhere is told to
+// move it up, and one that lost it to be put back.
+func TestAnotherFirstKeyIsToldWhatToPutRight(t *testing.T) {
+	f := setupNativeContentFixture(t, localContent, "1B").encrypt(t)
+	k, first := f.keyFile(t)
+	both, err := keys.AddKey(first, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.useKeyFile(t, both)
+	if err := f.gate(t, "pics", true); err != nil {
+		t.Fatal(err)
+	}
+	second := both[len(first):]
+	_, other := testKeyFile(t, 1)
+
+	f.useKeyFile(t, slices.Concat(second, first))
+	line := fmt.Sprintf("the key on line %d of it did", bytes.Count(slices.Concat(second, first), []byte("\n")))
+	requireRefusal(t, f.gate(t, "pics", false), line, k.Fingerprints()[0], "move that line above the other keys")
+	f.useKeyFile(t, slices.Concat(other, second))
+	requireRefusal(t, f.gate(t, "pics", false), "no other key in it did", "put the key file of this root back")
+}
+
 // A root marker that does not open, or can't be read, stops a push and
 // leaves the root readable to a key file that opens a volume's marker.
 func TestADamagedRootMarkerStillLetsTheRootBeRead(t *testing.T) {
@@ -243,7 +267,7 @@ func TestADamagedRootMarkerStillLetsTheRootBeRead(t *testing.T) {
 				if err := f.openForReading("other", "pics"); err != nil {
 					t.Fatalf("a volume marker that opens proves the key file: %v", err)
 				}
-				requireErrorSaying(t, f.openForReading("other"), tc.says)
+				requireErrorSaying(t, f.openForReading("other"), tc.says, "No volume marker opens either", "run this again")
 
 				if err := os.Rename(f.rootMarkerFile(), filepath.Join(t.TempDir(), "kept")); err != nil {
 					t.Fatalf("move the marker away: %v", err)
@@ -254,6 +278,34 @@ func TestADamagedRootMarkerStillLetsTheRootBeRead(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A damaged volume marker is left alone, and a push and a check of the
+// markers both say how to have it written again.
+func TestADamagedVolumeMarkerNamesTheWayOut(t *testing.T) {
+	encryptedFixtures(t, func(t *testing.T, f *nativeContentFixture) {
+		if err := f.gate(t, "pics", true); err != nil {
+			t.Fatal(err)
+		}
+		marker := f.atDestination(f.names(t).volumeDir("pics"), volmark.MarkerName)
+		writeSpoiled(t, marker, []byte("damaged"))
+		for _, init := range []bool{false, true} {
+			requireErrorSaying(t, f.gate(t, "pics", init), damagedMarkerAdvice)
+		}
+		tr, names, err := openReadOnly(context.Background(), f.pair.Destination, "pics")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tr.Close() }()
+		requireErrorSaying(t, requireVolumeMarkers(context.Background(), tr, f.pair.Destination, names, []string{"pics"}), damagedMarkerAdvice)
+
+		if err := os.Rename(marker, filepath.Join(t.TempDir(), "kept")); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.gate(t, "pics", true); err != nil {
+			t.Fatalf("--init with the damaged marker moved away: %v", err)
+		}
+	})
 }
 
 func writeSpoiled(t *testing.T, path string, content []byte) {
@@ -378,7 +430,7 @@ func TestAnEncryptedDestinationRefusesAPlainRoot(t *testing.T) {
 		}
 		held := f.rootFiles(t)
 		requireRefusal(t, f.gate(t, "pics", false), "pics/"+volmark.MarkerName)
-		requireRefusal(t, f.gate(t, "pics", true), "empty root")
+		requireRefusal(t, f.gate(t, "pics", true), "use a new folder as the root")
 		if files := f.rootFiles(t); !slices.Equal(files, held) {
 			t.Fatalf("root holds %v, want %v", files, held)
 		}
@@ -387,15 +439,47 @@ func TestAnEncryptedDestinationRefusesAPlainRoot(t *testing.T) {
 
 // A listing that fails is reported as itself, never as an empty root.
 func TestAFailedListingIsNoEmptyRoot(t *testing.T) {
-	f := setupNativeContentFixture(t, localContent, "1B").encrypt(t)
-	h := newDestinationRoot(f.store, f.pair.Destination, "pics")
-	defer h.close()
-	h.openTransport = faultyOpen(func(c transportCall) bool { return c.op == "list" })
-	if err := h.ensureMarker(context.Background(), true); !errors.Is(err, errInjectedCrash) {
-		t.Fatalf("err = %v, want the failed listing", err)
+	for name, failing := range map[string]int{"the root": 1, "a folder below it": 2} {
+		t.Run(name, func(t *testing.T) {
+			f := setupNativeContentFixture(t, localContent, "1B").encrypt(t)
+			writeSpoiled(t, f.atDestination("plain.txt"), []byte("plain"))
+			if failing == 2 {
+				if err := os.Mkdir(f.atDestination("folder"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(f.atDestination("plain.txt"), f.atDestination("folder", "plain.txt")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			h := newDestinationRoot(f.store, f.pair.Destination, "pics")
+			defer h.close()
+			h.openTransport = failingListing(failing)
+			held := f.rootFiles(t)
+			if err := h.ensureMarker(context.Background(), true); !errors.Is(err, errRefusedCall) {
+				t.Fatalf("err = %v, want the failed listing", err)
+			}
+			if files := f.rootFiles(t); !slices.Equal(files, held) {
+				t.Fatalf("root holds %v, want %v", files, held)
+			}
+		})
 	}
-	if files := f.rootFiles(t); len(files) != 0 {
-		t.Fatalf("wrote %v", files)
+}
+
+// failingListing opens a destination whose nth listing fails, and no other
+// call.
+func failingListing(n int) func(context.Context, *config.Destination) (transport, error) {
+	return func(ctx context.Context, dest *config.Destination) (transport, error) {
+		raw, err := openDestinationTransport(ctx, dest)
+		if err != nil {
+			return nil, err
+		}
+		listings := 0
+		return refusingTransport{transport: raw, refuse: func(op, _ string) bool {
+			if op == "list" {
+				listings++
+			}
+			return op == "list" && listings == n
+		}}, nil
 	}
 }
 
@@ -422,14 +506,29 @@ func TestMarkersLeaveARootEmpty(t *testing.T) {
 	}
 }
 
-// faultyOpen opens a destination whose transport fails from the first call
-// at matches.
-func faultyOpen(at func(transportCall) bool) func(context.Context, *config.Destination) (transport, error) {
-	return func(ctx context.Context, dest *config.Destination) (transport, error) {
-		raw, err := openDestinationTransport(ctx, dest)
-		if err != nil {
-			return nil, err
-		}
-		return &faultTransport{transport: raw, crashAt: at, mode: crashBefore}, nil
+// A clear destination given `encrypted = true` under the same name ends in
+// refusals that all say to declare a new destination instead.
+func TestEncryptingADestinationInPlaceNamesANewOne(t *testing.T) {
+	for _, newRoot := range []bool{false, true} {
+		t.Run(fmt.Sprintf("new root %t", newRoot), func(t *testing.T) {
+			f := setupNativeContentFixture(t, localContent, "8B")
+			f.write(t, "a.txt", "a file above the threshold")
+			f.index(t)
+			f.mustPush(t)
+			dst := f.dst
+			f.encrypt(t)
+			if newRoot {
+				f.dst = t.TempDir()
+				f.pair.Destination.Root = f.dst
+			} else if err := os.MkdirAll(filepath.Join(dst, "pics"), 0o755); err != nil {
+				t.Fatal(err)
+			} else {
+				writeSpoiled(t, filepath.Join(dst, "pics", "clear.txt"), []byte("clear"))
+			}
+			for _, init := range []bool{false, true} {
+				_, err := f.push(t, Options{Init: init})
+				requireRefusal(t, err, "a new destination under a new name", "before you remove the old one")
+			}
+		})
 	}
 }

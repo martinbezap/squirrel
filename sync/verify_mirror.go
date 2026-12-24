@@ -119,13 +119,20 @@ func storedVolumes(rows []store.StoredRemotePath) []string {
 	return out
 }
 
+// damagedMarkerAdvice is the way out of a volume marker that is damaged.
+const damagedMarkerAdvice = "if the file is damaged, move it away, keeping it, and push with --init"
+
 // requireVolumeMarkers fails unless each volume's directory on the root
 // holds the .squirrel-volume marker naming it.
 func requireVolumeMarkers(ctx context.Context, tr transport, dest *config.Destination, names namer, volumes []string) error {
 	for _, v := range volumes {
 		name := path.Join(names.volumeDir(v), volmark.MarkerName)
 		data, err := readSmallFile(ctx, tr, name, maxMarkerBytes)
-		if err != nil {
+		var damaged undecryptableError
+		switch {
+		case errors.As(err, &damaged):
+			return fmt.Errorf("destination %q: read %s: %w — %s", dest.Name, name, err, damagedMarkerAdvice)
+		case err != nil:
 			return fmt.Errorf("destination %q: read %s: %w — the disk may not be mounted, or the root is wrong", dest.Name, name, err)
 		}
 		m, err := volmark.Parse(data)
@@ -133,7 +140,7 @@ func requireVolumeMarkers(ctx context.Context, tr transport, dest *config.Destin
 			err = fmt.Errorf("it names volume %q", m.Volume)
 		}
 		if err != nil {
-			return fmt.Errorf("destination %q: %s: %w", dest.Name, name, err)
+			return fmt.Errorf("destination %q: %s: %w — %s", dest.Name, name, err, damagedMarkerAdvice)
 		}
 	}
 	return nil

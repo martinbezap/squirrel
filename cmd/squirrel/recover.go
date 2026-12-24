@@ -144,7 +144,7 @@ func chooseSnapshot(snaps []sync.IndexSnapshot, want, destName string) (sync.Ind
 	if len(snaps) == 0 {
 		return sync.IndexSnapshot{}, fmt.Errorf("no index snapshots found under %s — this destination carries bytes but no catalog, "+
 			"so the volumes can still be restored by hand with `squirrel restore` once an index exists, "+
-			"but there is nothing here to recover the index from", destName)
+			"but there is nothing here to recover the index from. On an encrypted destination a wrong key file looks the same", destName)
 	}
 	if want == "" {
 		return snaps[0], nil
@@ -226,8 +226,27 @@ func executeRecovery(cmd *cobra.Command, cfg *config.Config, plan recoverPlan, o
 		return err
 	}
 	printRepairGuidance(out, cfg, plan)
-	fmt.Fprintf(out, "\nrecovery complete. `squirrel status` now answers for this machine again.\n")
+	printCompletion(cmd, plan)
 	return nil
+}
+
+// printCompletion closes a recovery, and names what stays closed when the
+// key file is older than the destination's newest index snapshot.
+func printCompletion(cmd *cobra.Command, plan recoverPlan) {
+	out := cmd.OutOrStdout()
+	newest := plan.snapshots[0]
+	opens, err := sync.KeyFileOpensSnapshot(cmd.Context(), plan.dest, newest)
+	switch {
+	case err != nil:
+		fmt.Fprintf(cmd.ErrOrStderr(), "warning: could not check that the key file opens the newest index snapshot: %v\n", err)
+	case !opens:
+		fmt.Fprintf(out, "\nrecovery complete as far as the key file reaches: no key in %s opens the newest index snapshot, %s. "+
+			"Files written with a newer key stay closed, and files added after the installed snapshot are missing from the index. "+
+			"Before you sync, copy the newer key into the key file from a kit that holds it and run recover again.\n",
+			plan.dest.KeyFile, newest.Name)
+		return
+	}
+	fmt.Fprintf(out, "\nrecovery complete. `squirrel status` now answers for this machine again.\n")
 }
 
 // recoverIndexPhase fetches the chosen snapshot and installs it as the live
@@ -320,11 +339,13 @@ func recordRecovery(cmd *cobra.Command, plan recoverPlan) {
 func recoverVolumesPhase(cmd *cobra.Command, cfg *config.Config, plan recoverPlan, opts recoverOptions) (bool, error) {
 	if !confirmPhase(cmd, opts, fmt.Sprintf(
 		"phase 2: restore %d volume(s) from %s into their configured paths?", len(plan.volumes), plan.dest.Name)) {
+		fmt.Fprintf(cmd.OutOrStdout(), "The index is installed and no volume has been restored. "+
+			"To restore them, run recover again. %s.\n", unfinishedRecoveryWarning)
 		return false, nil
 	}
 	if err := claimVolumeFolders(cmd, cfg, plan.volumes); err != nil {
-		return false, fmt.Errorf("%w — recovery stopped here; the index is installed and no volume has been restored, "+
-			"so fix that folder and run recover again", err)
+		return false, fmt.Errorf("%w — recovery stopped here; the index is installed and no volume has been restored. "+
+			"Fix the cause, then run recover again. %s", err, unfinishedRecoveryWarning)
 	}
 	// The config was read before the index was replaced; volumes are keyed
 	// by name in both, so the list stays valid across the install.

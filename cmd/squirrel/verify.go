@@ -97,8 +97,8 @@ func verifyTargetNames(cfg *config.Config, destName string) ([]string, error) {
 // per missing or mismatched object or pack, then the summary counters,
 // then the standing-alarm transition this pass caused (#157, F30).
 func printVerifyReport(out, errOut io.Writer, rep sync.RemoteVerifyReport, runErr error) {
-	printVerifyFailures(errOut, "object", rep.Destination, rep.Missing, rep.Mismatched)
-	printVerifyFailures(errOut, "pack", rep.Destination, rep.PacksMissing, rep.PackMismatched)
+	printVerifyFailures(errOut, "object", rep, rep.Missing, rep.Mismatched)
+	printVerifyFailures(errOut, "pack", rep, rep.PacksMissing, rep.PackMismatched)
 	printMirrorFailures(errOut, rep)
 	if runErr != nil {
 		fmt.Fprintf(errOut, "verify %s: %v\n", rep.Destination, runErr)
@@ -157,17 +157,24 @@ func printMirrorFailures(errOut io.Writer, rep sync.RemoteVerifyReport) {
 // printVerifyFailures writes one stderr line per missing or mismatched
 // artifact (an object or a pack), naming the kind so a mixed destination's
 // failures stay distinguishable.
-func printVerifyFailures(errOut io.Writer, kind, dest string, missing []string, mismatched []sync.RemoteObjectMismatch) {
+func printVerifyFailures(errOut io.Writer, kind string, rep sync.RemoteVerifyReport, missing []string, mismatched []sync.RemoteObjectMismatch) {
+	dest := rep.Destination
+	label := func(hash string) string {
+		if name, ok := rep.StoredAs[hash]; ok {
+			return fmt.Sprintf("%s (%s under the root)", hash, name)
+		}
+		return hash
+	}
 	for _, hash := range missing {
-		fmt.Fprintf(errOut, "error: %s %s on %q: recorded as uploaded but absent from the remote\n", kind, hash, dest)
+		fmt.Fprintf(errOut, "error: %s %s on %q: recorded as uploaded but absent from the remote\n", kind, label(hash), dest)
 	}
 	for _, m := range mismatched {
 		if m.Actual == "" {
 			fmt.Fprintf(errOut, "error: %s %s on %q: recorded %s %s, but the remote no longer exposes a %s checksum\n",
-				kind, m.Hash, dest, m.Algo, m.Recorded, m.Algo)
+				kind, label(m.Hash), dest, m.Algo, m.Recorded, m.Algo)
 			continue
 		}
 		fmt.Fprintf(errOut, "error: %s %s on %q: recorded %s %s, remote now reports %s — possible corruption or tampering\n",
-			kind, m.Hash, dest, m.Algo, m.Recorded, m.Actual)
+			kind, label(m.Hash), dest, m.Algo, m.Recorded, m.Actual)
 	}
 }

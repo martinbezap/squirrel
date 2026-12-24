@@ -61,6 +61,7 @@ func newRootCmd() *cobra.Command {
 	root.AddCommand(newNodeCmd())
 	root.AddCommand(newDestinationCmd())
 	root.AddCommand(newRecoverCmd())
+	root.AddCommand(newKeyCmd())
 	root.AddCommand(newVersionCmd())
 	return root
 }

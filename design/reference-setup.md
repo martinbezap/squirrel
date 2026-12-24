@@ -81,13 +81,15 @@ Until the cloud transport the household has one offsite, cloudbox.
 s3archive joins these flows as the second one.
 
 Offload gates may name only targets that *produce durability evidence*.
-Four shapes do: content-addressed and packed destinations (presence+size,
+Three shapes do: content-addressed and packed destinations (presence+size,
 upgraded to content-verified by the scan-back fingerprint), a mirror squirrel
 writes itself on a local disk — usb — which reads every copy back through
-BLAKE3 before committing it and advances as `fingerprint-verified`, peer nodes
-the offloading machine itself pushes to (`peer-blake3`), and kopia
-repositories (`kopia-verify`). Every other **mirror** never yields evidence
-the gate accepts. The crypt mirror cloudbox is written by rclone: the overlay
+BLAKE3 before committing it and advances as `fingerprint-verified`, and peer
+nodes the offloading machine itself pushes to (`peer-blake3`). A kopia
+repository proves no file: kopia deletes old snapshots by its own rules, so a
+file that is gone from the disk disappears from the repository too. Every other
+**mirror** never yields evidence the gate accepts. The crypt mirror cloudbox is
+written by rclone: the overlay
 hides the content hash, so rclone compares by size+mtime (friction log F21),
 and a plain rclone mirror's `--checksum` compare runs under the first hash
 both backends support, never against the index's BLAKE3 (#211). A native sftp

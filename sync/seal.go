@@ -81,6 +81,20 @@ func (c *causeReader) cause(err error) error {
 	return err
 }
 
+// undecryptableError is a stored file that was read and did not decrypt.
+type undecryptableError struct{ error }
+
+func (e undecryptableError) Unwrap() error { return e.error }
+
+// openFailure is why a stored file gave no content: the reader's own failure
+// when it had one, else that the file does not decrypt.
+func (c *causeReader) openFailure(err error) error {
+	if c.err != nil {
+		return c.err
+	}
+	return undecryptableError{err}
+}
+
 // sealer is the encrypted form of a source, read as a stream. It decrypts
 // what it encrypts and compares that with the source, and ends in io.EOF
 // only when all of the source came back. It holds a few chunks of memory
@@ -185,7 +199,7 @@ func openSealed(rc io.ReadCloser, identities []age.Identity) (io.ReadCloser, err
 	plain, err := age.Decrypt(src, identities...)
 	if err != nil {
 		_ = rc.Close()
-		return nil, fmt.Errorf("decrypt: %w", src.cause(err))
+		return nil, fmt.Errorf("decrypt: %w", src.openFailure(err))
 	}
 	return &unsealer{Closer: rc, src: src, plain: plain}, nil
 }
@@ -193,7 +207,7 @@ func openSealed(rc io.ReadCloser, identities []age.Identity) (io.ReadCloser, err
 func (u *unsealer) Read(p []byte) (int, error) {
 	n, err := u.plain.Read(p)
 	if err != nil && !errors.Is(err, io.EOF) {
-		err = fmt.Errorf("decrypt: %w", u.src.cause(err))
+		err = fmt.Errorf("decrypt: %w", u.src.openFailure(err))
 	}
 	return n, err
 }

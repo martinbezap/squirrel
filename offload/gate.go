@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -45,6 +46,7 @@ type gate struct {
 	lastPush  map[string]int64               // target → last whole-volume push run (local space)
 	freshness map[string]map[int64]int64     // target → origin node id → pulled push-freshness origin run
 	nodeNames map[int64]string
+	kit       map[string]Failure // target → why its kit check does not stand
 	// nowNs is the invocation's wall-clock, captured once so every
 	// candidate's staleness is judged against one instant and tests can
 	// inject a fixed time.
@@ -56,7 +58,7 @@ type gate struct {
 	maxEvidenceAge time.Duration
 }
 
-func loadGate(ctx context.Context, s *store.Store, volumeID int64, require []string, nowNs int64, maxEvidenceAge time.Duration) (*gate, error) {
+func loadGate(ctx context.Context, s *store.Store, volumeID int64, require []string, dests map[string]*config.Destination, refusal KitRefusal, nowNs int64, maxEvidenceAge time.Duration) (*gate, error) {
 	self, err := s.GetSelfNode(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("lookup self node: %w", err)
@@ -72,6 +74,9 @@ func loadGate(ctx context.Context, s *store.Store, volumeID int64, require []str
 		nodeNames:      map[int64]string{self.ID: self.Name},
 		nowNs:          nowNs,
 		maxEvidenceAge: maxEvidenceAge,
+	}
+	if g.kit, err = kitFailures(ctx, s, require, dests, refusal); err != nil {
+		return nil, err
 	}
 	for _, target := range require {
 		components, err := s.ListDestinationRunIDs(ctx, volumeID, target)
@@ -131,6 +136,10 @@ func (g *gate) check(ctx context.Context, row store.FileRow) ([]Failure, error) 
 	}
 	var failures []Failure
 	for _, target := range g.require {
+		if f, refused := g.kit[target]; refused {
+			failures = append(failures, f)
+			continue
+		}
 		comp, ok := g.vectors[target][originNode]
 		switch {
 		case !ok:
@@ -344,7 +353,7 @@ func (g *gate) freshnessFailure(ctx context.Context, target string, row store.Fi
 // methodVerified reports whether the target's component for this row
 // rests on genuine content verification.
 //
-// A peer-blake3 or kopia-verify component passes directly. A presence+size
+// A peer-blake3 component passes directly. A presence+size
 // component, and a fingerprint-verified one this node advanced itself, pass
 // for a row only while a verified fingerprint backs that row's content on
 // the target: a remote_objects row, a remote_packs row for the content's
@@ -355,8 +364,8 @@ func (g *gate) freshnessFailure(ctx context.Context, target string, row store.Fi
 // was decided at pull time, where that method survives only when the peer
 // relayed a positive verify cadence for the destination.
 //
-// Any other method (a size+mtime push or an unknown/pre-v19 component)
-// does not gate.
+// Any other method (a kopia-verify or size+mtime push, or an unknown/pre-v19
+// component) does not gate.
 func (g *gate) methodVerified(ctx context.Context, target string, comp component, row store.FileRow) (bool, error) {
 	switch comp.method {
 	case store.VerifyMethodFingerprint:

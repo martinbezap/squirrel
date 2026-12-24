@@ -130,7 +130,8 @@ in the run's audit trail.
 [`offload`](/squirrel/guides/offloading/) frees a file only while something
 verified proves it on each required destination. Otherwise it refuses the file as
 **not content-verified**. `squirrel verify <destination>` shows which case you
-have.
+have. A recorded [loss of a key](/squirrel/layouts/encrypted/) refuses every file
+on an encrypted destination this way until `verify` proves it again.
 
 ### An object or pack is gone, changed or unreadable
 
@@ -185,15 +186,28 @@ returns to a place outside the volume, and leave the original where it is.
 
 See [Servers without a hash command](#servers-without-a-hash-command).
 
+### A kopia repository
+
+The refusal names the evidence `kopia-verify`, and a
+[kopia repository proves no file](/squirrel/layouts/kopia/#what-it-proves). Take
+its name out of `offload_requires`. If the name now belongs to a destination of
+another type, the old kopia record can stay in the way: add a destination with a
+new name and an empty root to `sync_to`, sync each volume there with `--init`,
+and put the new name in `offload_requires`.
+
 ## Repairing a lost object or pack
 
-The next push does not send it again, because the index still records it. Two
-ways lead back:
+Nothing sends it again by itself, because the index still records it. While an
+object or pack that a volume's present files need is missing or cut short, a push
+of that volume is refused. Two ways lead back:
 
 - **Put the right bytes back**, from a snapshot of the disk or the server, say,
   and run `squirrel verify <destination>`. The pass restores the verified mark
   and the volume's evidence. This keeps every record. A file that only could not
-  be read needs no more than that pass, once it reads.
+  be read needs no more than that pass, once it reads. For an object whose file
+  is still on this machine, a copy is enough: the object's name is the file's
+  BLAKE3, so `squirrel query <name>` shows the path, and you copy that file to
+  `objects/<name>` under the destination root.
 - **Send it again** from this machine:
   1. **Restore the offloaded files first.**
      `squirrel restore <volume> --from <destination> --in-place` brings back

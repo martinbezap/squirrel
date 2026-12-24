@@ -1143,6 +1143,9 @@ func TestIndexWritesVolumeMarker(t *testing.T) {
 		t.Fatalf("marker created_at empty; want timestamp")
 	}
 
+	// The file a killed write of the marker left is not indexed either.
+	writeFile(t, filepath.Join(root, volmark.TempName), `{"vol`)
+
 	// Second run leaves the marker untouched. Read again and confirm
 	// timestamps match — a rewrite would bump CreatedAt.
 	if _, err := Index(context.Background(), s, root, Options{Name: "pics", Workers: 2}); err != nil {
@@ -1160,6 +1163,9 @@ func TestIndexWritesVolumeMarker(t *testing.T) {
 	v, _ := s.GetVolumeByPath(context.Background(), root)
 	if _, err := s.GetByPath(context.Background(), v.ID, volmark.MarkerName); err == nil {
 		t.Fatalf("walker indexed %s; want skipped", volmark.MarkerName)
+	}
+	if _, err := s.GetByPath(context.Background(), v.ID, volmark.TempName); err == nil {
+		t.Fatalf("walker indexed %s; want skipped", volmark.TempName)
 	}
 }
 

@@ -46,52 +46,82 @@ The key file is always `key.txt` beside the config file. Config load refuses:
   and defaults to `false`. On `kopia`, which encrypts itself, it is refused;
 - `encrypted = true` on any layout but `packed`, naming that layout;
 - `type = "s3"`, `"b2"` or `"gcs"`, naming the cloud transport they wait for;
-- `layout = "content-addressed"`, `crypt`, `checkers` and `force_path_style`;
-- a key file that lies inside a volume's path once symlinks are resolved, if it
-  holds a key or an encrypted destination needs it there: the volume would copy
-  it everywhere. `--config` or `SQUIRREL_CONFIG` moves the config, and the key
-  file with it.
+- `layout = "content-addressed"`, `crypt`, `checkers` and `force_path_style`.
+
+**Every push looks for the key file first.** When the `key.txt` beside the
+config holds a key and lies inside the pushed volume, once symlinks are
+resolved, the push is refused and recorded as a refused run: the volume would
+copy the key to the target, a `local`, `sftp` or `kopia` destination or another
+machine. It looks at each push, so the agent's next one is stopped too. A
+volume around an inner one that holds the key file is refused as well, and so
+is one in which the index holds an exact copy of the key file under any name,
+which the refusal names. A copy that differs in any byte, white space
+included, goes unnoticed, and `kopia`, which reads the folder itself, can copy
+a kit that was saved since the last index. `--config` or `SQUIRREL_CONFIG` moves the config, and the
+key file with it. If the volume was synced while the key lay in it, the old key
+opens what is there: delete those copies, make a new key and start a new root.
+Every other command works in that state, `restore` and `recover` included.
+`key new` refuses to write a key into a volume, with or without an encrypted
+destination, since the first setup makes the key first.
 
 The key file is read each time an encrypted destination is opened, so the
 agent uses a new key at its next push. Without a key file, a push, restore or
-verify fails and says first: save your kit as `key.txt` beside the config. It
-names `squirrel key new` only for a first setup. A key file that other users
-can read is a warning in `status` and `config check`.
+verify fails and says first: save your kit as `key.txt` beside the config.
 
-- **`squirrel key new`** creates a key. It shows the kit, which is the whole
-  new content of the key file (section 2), asks for it to be pasted back from
-  the password manager, and writes the key file only when the paste matches.
-  With a key file, the new key goes after the old ones, and the new kit
-  replaces the old one. Without one, it never asks to replace a kit: an
-  existing kit belongs in `key.txt`. It runs only in a terminal.
+Squirrel states which keys the record, the key file and the kit hold or lack,
+and never says to move, replace or delete one. A file without any key counts as
+no key file. One that can't be read, such as a link to a disk that isn't
+connected, only asks for that. One that doesn't parse gets one line that is
+enough without a kit: keep a copy outside every volume, make each key one line
+of plain text, correct the named line, and take it out only if that fails.
+`status` and `config check` warn of both, and of a key file others can read.
+
+- **`squirrel key new`** shows the kit, the whole new content of the key file
+  (section 2), and writes the file only when the paste back from the password
+  manager matches. A new kit is a new entry there, and the old ones stay. It
+  runs only in a terminal. A paste ends with Ctrl-D, and a wrong one is asked
+  for again.
 - **`squirrel key check`** reads the kit from standard input, a terminal
-  without echo or a pipe from a password manager's tool. It compares both
-  ways: it names a key the kit lacks, a key the key file lacks, and a
-  different first or last key, since the first names every file and the last
-  encrypts every new one.
+  without echo (up to Ctrl-D) or a pipe. It names a key either side lacks, and
+  a different first key (it names every file) or last key (it encrypts every
+  new one). A match is recorded. A mismatch marks the keys an earlier check
+  recorded and gives one advice whoever's kit it is, since adding a key loses
+  nothing: keep both, copy what the key file lacks into it, in the order the
+  keys were created, then save it as a new kit and check that. With no key
+  file, the kit is to be saved as `key.txt`, after looking for a copy with any
+  recorded key it lacks.
 
-No key is ever a command-line argument. A check that matches, in either
-command, is recorded as an `audit` run with a `kit-check` note. The note lists
-the *key fingerprint* of every key in order: 16 hex digits of the BLAKE3 hash
-of its public half as age prints it. The newest note is what squirrel expects
-to find. It is part of the index, so a recovered machine still has it:
+Both may wait long at their prompt, so `key check` reads the key file and the
+record after the paste, and `key new` looks at both again before it writes: it
+writes nothing over a changed key file, or one that lacks a key recorded
+meanwhile.
 
-- **The key file lacks a recorded key:** `key new` refuses, so the new kit
-  can't replace the last copy of that key, and `status` warns. Copy the key's
-  line back from the kit to its place, then run `key check`. If the kit lacks
-  it too, `key check` says that files written to it are lost, and records.
-- **The last match is more than 30 days old,** or there is none, and the
-  config has an encrypted destination: `status` and the TUI show the line
-  ``kit check due (last: 34 days ago): run `squirrel key check` ``. Nothing
-  else waits for it.
+No key is ever a command-line argument, and no command repeats one it was
+given. A match, in either command, is recorded as an `audit` run whose
+`kit-check` note lists the *key fingerprint* of every key in order: 16 hex
+digits of the BLAKE3 hash of its public half as age prints it. The newest note
+is what squirrel expects to find. It is part of the index, so a recovered
+machine still has it:
+
+- **The key file lacks a recorded key:** `status`, `key new` and a `key check`
+  with nothing pasted say one line. Copy it in, to its place, from a kit that
+  holds it. If no copy does, save the key file as a new kit and run
+  `key check`, which records the key as lost. Until then `key new` refuses.
+- **The last match is more than 30 days old,** or there is none, or the key
+  file holds a key it didn't list (a `key new` that died before its record),
+  and the config has an encrypted destination: `status` and the TUI show the
+  line ``kit check due (last: 34 days ago): run `squirrel key check` ``.
+  Nothing else waits for it. With no key file, they say to save the kit as
+  `key.txt`, or to run `squirrel key new` for a first setup.
 
 | What happened | What to do |
 |---|---|
 | First setup | `squirrel key new`, store the kit, set `encrypted = true`, then `squirrel sync <volume> --to <destination> --init`. |
-| Replace a key | `squirrel key new`, and store the new kit in place of the old one. The next push encrypts to the new key. Nothing is uploaded again. |
+| Replace a key | `squirrel key new`, and store the new kit as a new entry, keeping the entries you have. The next push encrypts to the new key. Nothing is uploaded again. |
+| `key new` was stopped | Before it wrote the key file, at most a new kit holds a key that is not used. After that, the key is in the key file and `status` asks for a kit check. |
 | The kit is lost, the machine lives | Copy the key file into the password manager again, then `squirrel key check`. |
 | The machine is lost | On a new machine: restore the config, the server login and the host key line, and set every `env` secret. Save the kit as `key.txt` beside the config, readable only by you. Then `squirrel recover --from <destination> --execute`. |
-| The key file and the kit are both lost | Nothing written so far opens. There is no back door. `squirrel key check` with no key file and empty input says that everything written so far is lost and records an empty key list. Then `squirrel key new` works again, for an empty root. |
+| The key file and the kit are both lost | Nothing written so far opens. There is no back door. `squirrel key check` in a terminal, with no key file and nothing pasted, records an empty key list. Then `squirrel key new` works again, for an empty root. A pipe that gives nothing records nothing, since the tool that feeds it may have failed. |
 | The wrong key file is in place | Every push, restore and verify of that destination is refused before it reads or writes a file (section 2). |
 | A pack or an object on the destination is damaged or gone | `verify` raises the alarm, but no push sends it again. Cure on a packed destination: restore the offloaded files first and index, since a reset forgets them; then `squirrel destination reset <destination> --yes` and a sync, which sends every present file again. On `local` and `sftp`, move a damaged file away first and keep it, since a damaged pack may hold a file that did not restore; a sync fails by name on a damaged file it would write again. |
 
@@ -168,13 +198,22 @@ it every time it opens an encrypted destination:
   that can't be read at all fails a push and counts the same for everything
   else. Restore,
   recover and verify go on when a volume's own marker opens, which proves the
-  key file. To push again, move the marker away and run `--init`.
+  key file. To push again, move the marker away and run `--init`. When no
+  volume marker opens either, move the root marker away and restore again.
+- **A volume marker is damaged:** move it away, keeping it, and run `--init`,
+  which writes it again. The message of a push and of `verify` says so.
 - **`check` differs:** refused. The first key in the key file is not the one
-  this root's names were derived from.
+  this root's names were derived from. When another key in the file is, the
+  message names its line and fingerprint and says to move it above the others.
 - **Missing, and the root holds files outside `.squirrel-staging`:** a push is
   refused. `--init` writes it back only if this volume's directory exists and
   its volume marker opens. Restore, recover and verify go on, since a file
   opens or it doesn't.
+- **To encrypt what a clear destination holds,** declare a new destination
+  under a new name with a new root, and restore offloaded files before the old
+  one goes. The refusals a destination changed in place can end in say so, and
+  none of them leads to a reset for it: a reset forgets the offloaded files,
+  which only the old root holds.
 - **The config and the root disagree** on whether it is encrypted: refused. A
   destination without `encrypted = true`, on either layout, refuses a root
   that holds `.squirrel-naming`.
@@ -226,24 +265,36 @@ object, and the layer encrypts and sends.
   ciphertext as it sends it, and reports that hash and the stored size to the
   landing. Before the rename, a local disk reads the staged file back and an
   sftp server runs its hash command; either must agree.
-- **Verification decrypts no artifact.** It compares the stored bytes with
-  the recorded fingerprint, so an sftp server with a hash command is never
-  downloaded from. It needs the key file for the names and the marker. The
-  check that a stored file's BLAKE3 equals its content hash or pack key
-  applies to plain destinations only.
+- **Verification decrypts no content.** It compares the stored bytes with
+  the recorded fingerprint, so an sftp server with a hash command never sends a
+  whole file. It needs the key file for the names and the marker. The check
+  that a stored file's BLAKE3 equals its content hash or pack key applies to
+  plain destinations only.
+- **A file counts as verified only when a key in the key file opens it.** The
+  pass reads the header of each file whose bytes match, a few kilobytes. One
+  that no key opens loses its proof like a lost file, so `offload` stops
+  relying on it, and the message says that the key is missing. One `verify`
+  with the key back gives the proof back.
 
 | Destination | Evidence at landing | Verify pass |
 |---|---|---|
 | `local`, encrypted | read-back of the ciphertext and the in-line check: `fingerprint-verified` | re-hashes the ciphertext |
 | `sftp`, encrypted, with a hash command | the server's hash equals the one computed while sending, and the in-line check: `fingerprint-verified` | the server hashes again |
-| `sftp`, encrypted, without one | `presence+size`, which never gates offload | presence and size |
+| `sftp`, encrypted, without one | `presence+size`, which never gates offload | presence |
+
+**Offload** relies on an encrypted destination only while the last kit check
+lists exactly the keys of the key file; a missing or damaged key file never
+passes. A check that loses a key also withdraws the proof of every record on the
+encrypted destinations, which the next `verify` gives back to what a key still
+opens.
 
 **A file already at its name** differs from what squirrel would send, because
 age encrypts each file under a fresh random key. Squirrel looks at the name
 first and sends nothing when a file is there. It is adopted only if it
-decrypts to the expected content, an object's padding included, which costs a
-download, and it is never replaced. Its fingerprint is the hash of the downloaded bytes; on sftp the
-server's hash must equal it.
+decrypts to the expected content, an object's padding included, and has the
+size squirrel writes for it, which costs a download. It is never replaced. Its
+fingerprint is the hash of the downloaded bytes; on sftp the server's hash must
+equal it.
 
 ## 4. Packs
 
@@ -268,6 +319,15 @@ server's hash must equal it.
   volume's last success from before the destination's last reset counts as
   none once its map or receipt is gone. Without this, every volume but the
   first is refused, and so is the retry of a first push that died (tested).
+- **A push relies only on what the root holds.** Before a packed push leaves
+  a content out, it looks for every recorded object and pack, by name and
+  size. Each one the root lacks loses its verified mark, so offload stops
+  trusting it, and the push is refused when the volume's present files need
+  one. Without this, the retry of a first push that died skips packs that are
+  gone, and offload deletes the only copy (tested). On an encrypted
+  destination the size is that of the age file holding the pack or the padded
+  object: 1,643 bytes of header and nonce for one recipient, the bytes, and 16
+  more for each 64 KiB chunk, of which there is at least one (tested).
 
 ## 5. Restore and recovery
 
@@ -306,7 +366,8 @@ steps as commands to paste, with a short script for the names:
 
 **If no snapshot opens,** decrypt every `index/run-<n>` of the volume and
 replay them in run order for each path's BLAKE3 and size. The decrypted
-`packs/map-<n>` files give a packed file's pack key.
+`packs/map-<n>` files give a packed file's pack key. If that pack is gone,
+the file is an object.
 
 ## 6. What we give up
 
@@ -388,8 +449,9 @@ replay them in run order for each path's BLAKE3 and size. The decrypted
   the kit first. `key new` writes nothing when the paste differs, and refuses
   without a terminal or when the key file lacks a recorded key. `key check`
   names a key missing on either side and a different first or last key; with
-  no key file and empty input it records an empty list, and `key new` works
-  again. The status lines appear and clear.
+  no key file and empty input from a terminal it records an empty list, and
+  `key new` works again; an empty pipe and a terminal that closes record
+  nothing. The status lines appear and clear.
 - **No rclone.** The crash and model suites from #217 run over encrypted and
   plain packed destinations on both transports, with no rclone on `PATH`.
 
