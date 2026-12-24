@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"os"
 	"slices"
 	"strings"
 
@@ -14,6 +13,7 @@ import (
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/offload"
 	"github.com/mbertschler/squirrel/store"
+	"github.com/mbertschler/squirrel/volmark"
 )
 
 // newDestinationResetCmd returns `squirrel destination reset <destination>`:
@@ -38,8 +38,9 @@ Use it to recover a wrecked or repointed destination — e.g. a wiped remote
 root, or an existing destination name pointed at a fresh root, where the layout
 guard would otherwise refuse on name-keyed run history alone. When the right
 root or the missing files can be put back, do that and run "squirrel verify"
-instead: it keeps every record. Otherwise restore the files that exist only
-there, run "squirrel index", reset, and sync each volume with --init.
+instead: it keeps every record. Otherwise run this reset, which names the
+offloaded files to restore first, with the commands, and then sync each volume
+with --init.
 
 This clears derived state only. The runs table and the append-only durability
 advance log are untouched, so the audit trail survives; the reset is itself
@@ -51,9 +52,9 @@ rest stays without a record.
 
 A sync sends only files that are on this machine. The reset therefore refuses,
 with --yes too, while the destination has offloaded files that nothing else is
-proven to hold. Restore them first, while the config names the root and layout
-that hold them. --forget-offloaded gives them up; keep the old root then, because
-it may hold their only copy.`,
+proven to hold, and prints the commands that restore them. Those need the config
+to name the root and layout that hold them. --forget-offloaded gives the files
+up; keep the old root then, because it may hold their only copy.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runDestinationReset(cmd, args[0], flags)
@@ -256,6 +257,14 @@ func printUnrecorded(out io.Writer, name string, files int, afterAList bool) {
 	fmt.Fprintf(out, "%d %soffloaded file(s) are not recorded on %q, and nothing is proven to hold them.\n", files, more, name)
 }
 
+// writeFolderAway says what to do before the commands of a volume whose path
+// doesn't carry its marker: an empty mount point, another disk or a lost folder.
+func writeFolderAway(b *strings.Builder, v store.Volume, destination string) {
+	fmt.Fprintf(b, "  %s isn't the folder of volume %q at the moment (missing, empty or another one): mount it or put it back first.\n", v.Path, v.Name)
+	fmt.Fprintf(b, "  If it is lost, run `squirrel restore %s --from %s --to <new folder>`, remove an empty folder at %s, move the new one there and only then run `squirrel index %s`: this order brings back every file.\n", v.Name, destination, v.Path, v.Name)
+	b.WriteString("  With the folder in place:\n")
+}
+
 // offloadedWayOut is how to reset without losing the files, volume by volume,
 // and what to do when they can't be restored.
 func offloadedWayOut(cfg *config.Config, name string, forgotten []offloadedOnly) string {
@@ -269,8 +278,8 @@ func offloadedWayOut(cfg *config.Config, name string, forgotten []offloadedOnly)
 		case !slices.Contains(declared.SyncTo, name):
 			fmt.Fprintf(&b, "  add %q to sync_to of volume %q in %s, then:\n", name, l.volume.Name, cfg.Path)
 		}
-		if info, err := os.Stat(l.volume.Path); err != nil || !info.IsDir() {
-			fmt.Fprintf(&b, "  the folder of volume %q, %s, isn't there: mount it or put it back first, then:\n", l.volume.Name, l.volume.Path)
+		if volmark.Validate(l.volume.Path, l.volume.Name) != nil {
+			writeFolderAway(&b, l.volume, name)
 		}
 		fmt.Fprintf(&b, "  squirrel index %s\n", l.volume.Name)
 		fmt.Fprintf(&b, "  squirrel restore %s --from %s --in-place\n", l.volume.Name, name)

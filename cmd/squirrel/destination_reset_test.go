@@ -434,13 +434,39 @@ func TestCLIDestinationResetNamesTheMissingSyncTo(t *testing.T) {
 	}
 }
 
-func TestCLIDestinationResetNamesAMissingFolder(t *testing.T) {
-	f := newResetFixture(t, "packed")
-	if err := os.RemoveAll(f.volumeDir); err != nil {
-		t.Fatal(err)
-	}
-	if out := f.refused("--yes"); !strings.Contains(out, "isn't there: mount it or put it back first") {
-		t.Fatalf("refusal says nothing of the folder:\n%s", out)
+// TestCLIDestinationResetNamesAFolderThatIsAway: a path without the volume's
+// marker gets the way back for a lost folder, and that way restores every file.
+func TestCLIDestinationResetNamesAFolderThatIsAway(t *testing.T) {
+	const away = `isn't the folder of volume "pics" at the moment`
+	for name, make := range map[string]func(path string) error{
+		"missing": func(string) error { return nil },
+		"empty":   func(path string) error { return os.Mkdir(path, 0o755) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newResetFixture(t, "packed")
+			if out := f.refused("--yes"); strings.Contains(out, away) {
+				t.Fatalf("refusal doubts a folder that is there:\n%s", out)
+			}
+			if err := os.RemoveAll(f.volumeDir); err != nil {
+				t.Fatal(err)
+			}
+			if err := make(f.volumeDir); err != nil {
+				t.Fatal(err)
+			}
+			if out := f.refused("--yes"); !strings.Contains(out, away) || !strings.Contains(out, "--to <new folder>") {
+				t.Fatalf("refusal says nothing of the folder:\n%s", out)
+			}
+			restored := filepath.Join(f.dir, "restored")
+			f.run("restore", "pics", "--from", "arch", "--to", restored)
+			if err := os.RemoveAll(f.volumeDir); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(restored, f.volumeDir); err != nil {
+				t.Fatal(err)
+			}
+			f.run("index", "pics")
+			f.run("destination", "reset", "arch", "--yes")
+		})
 	}
 }
 
