@@ -80,7 +80,7 @@ predecessor `ubi` is deprecated and rejected for new registry entries:
 [tools]
 rclone        = "1.74.1"
 golangci-lint = "2.12.2"
-"github:seaweedfs/seaweedfs" = { version = "3.80", exe = "weed" }
+"github:seaweedfs/seaweedfs" = "3.80"
 kopia                        = "latest"   # registry shorthand
 ```
 

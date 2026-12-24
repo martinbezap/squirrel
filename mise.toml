@@ -2,5 +2,5 @@
 rclone = "1.74.1"
 golangci-lint = "2.12.2"
 # Testbed services (design/testbed.md): S3 emulator + second-format backup.
-"github:seaweedfs/seaweedfs" = { version = "3.80", exe = "weed" }
+"github:seaweedfs/seaweedfs" = "3.80"
 kopia = "0.21.1"
