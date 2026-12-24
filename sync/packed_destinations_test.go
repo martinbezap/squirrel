@@ -11,8 +11,9 @@ import (
 	"github.com/mbertschler/squirrel/store"
 )
 
-// packedDestinations is volume "pics" pushed to several packed destinations on
-// local disk, each with its own root and pack_threshold.
+// packedDestinations is volume "pics" pushed to several destinations on local
+// disk, each with its own root: packed with its own pack_threshold, or
+// content-addressed where the threshold is empty.
 type packedDestinations struct {
 	*nativeContentFixture
 	cfg   *config.Config
@@ -39,8 +40,11 @@ func setupPackedDestinations(t *testing.T, thresholds map[string]string) packedD
 		if err := os.Mkdir(p.roots[name], 0o755); err != nil {
 			t.Fatal(err)
 		}
-		body += fmt.Sprintf("\n[destinations.%s]\ntype = \"local\"\nroot = %q\nlayout = \"packed\"\npack_threshold = %q\n",
-			name, p.roots[name], threshold)
+		layout := fmt.Sprintf("layout = \"packed\"\npack_threshold = %q", threshold)
+		if threshold == "" {
+			layout = "layout = \"content-addressed\""
+		}
+		body += fmt.Sprintf("\n[destinations.%s]\ntype = \"local\"\nroot = %q\n%s\n", name, p.roots[name], layout)
 	}
 	p.cfg = loadTestConfig(t, filepath.Join(dir, "config.toml"), body)
 	s, err := store.Open(filepath.Join(dir, "test.db"))
@@ -98,6 +102,17 @@ func (p packedDestinations) writeAndIndex(t *testing.T, files map[string]string)
 	p.index(t)
 }
 
+// replaceRootWithEmpty swaps the destination's root for a new, empty one.
+func (p packedDestinations) replaceRootWithEmpty(t *testing.T, destination string) {
+	t.Helper()
+	if err := os.RemoveAll(p.roots[destination]); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(p.roots[destination], 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func (p packedDestinations) reset(t *testing.T, destination string) {
 	t.Helper()
 	if _, _, err := p.store.ResetDestination(context.Background(), destination); err != nil {
@@ -131,12 +146,7 @@ func TestPackedResetOntoEmptyRoot(t *testing.T) {
 	p.syncTo(t, "one")
 	p.reset(t, "one")
 	p.requireRestore(t, "one", smallFiles)
-	if err := os.RemoveAll(p.roots["one"]); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(p.roots["one"], 0o755); err != nil {
-		t.Fatal(err)
-	}
+	p.replaceRootWithEmpty(t, "one")
 	p.reset(t, "one")
 	p.syncTo(t, "one")
 	p.requireRestore(t, "one", smallFiles)
@@ -190,4 +200,32 @@ func TestPackedRaisedThresholdKeepsObjects(t *testing.T) {
 		t.Fatalf("sync after raising pack_threshold: transferred=%d checked=%d, want 0/1", rep.RcloneResult.Transferred, rep.RcloneResult.Checked)
 	}
 	p.requireRestore(t, "one", map[string]string{"a.txt": "alpha", "copy.txt": "alpha"})
+}
+
+// TestPackedRecordedPackBeatsNewerPack: a restore reads the pack recorded on
+// its destination, also after another destination bundled the same content
+// into a newer pack.
+func TestPackedRecordedPackBeatsNewerPack(t *testing.T) {
+	p := setupPackedDestinations(t, map[string]string{"one": "1MiB", "two": "1MiB"})
+	p.writeAndIndex(t, smallFiles)
+	p.syncTo(t, "one")
+	p.syncTo(t, "two")
+	p.writeAndIndex(t, map[string]string{"added.txt": "added"})
+	p.replaceRootWithEmpty(t, "one")
+	p.reset(t, "one")
+	p.syncTo(t, "one")
+	p.syncTo(t, "two")
+	p.requireRestore(t, "two", smallFiles)
+}
+
+// TestContentAddressedRestoreIgnoresPacks: a reset content-addressed
+// destination restores its objects while another destination holds the same
+// content in a pack.
+func TestContentAddressedRestoreIgnoresPacks(t *testing.T) {
+	p := setupPackedDestinations(t, map[string]string{"objects": "", "packs": "1MiB"})
+	p.writeAndIndex(t, smallFiles)
+	p.syncTo(t, "objects")
+	p.syncTo(t, "packs")
+	p.reset(t, "objects")
+	p.requireRestore(t, "objects", smallFiles)
 }
