@@ -163,10 +163,15 @@ it every time it opens an encrypted destination:
 
 **One pusher.** On the packed layout, encrypted or not, a push refuses a
 volume marker that names another node. The refusal names both nodes and the
-way out: recover the index, or set the old `node_name` before a new index is
-created. A marker without a node name passes. Two machines would mix their run
-numbers in one volume and rotate each other's index snapshots away. A
-recovered index keeps its node name, so a rebuilt machine pushes on.
+way out: recover the index, or give this one a root of its own. A marker
+without a node name passes. Two machines would mix their run numbers in one
+volume and rotate each other's index snapshots away. A recovered index keeps
+its node name, so a rebuilt machine pushes on.
+
+An index takes `node_name` when it is created, and a later change renames
+nothing. A new index under the old name passes the check and is no way out:
+its run numbers start again, so a push fails on an old map until they pass
+it, and old and new segments interleave (tested).
 
 ### Padding
 
@@ -223,13 +228,21 @@ server's hash must equal it.
   so a pack has one key on every destination, as #221 needs.
 - **Each pack is recorded as it lands.** Right after its landing is confirmed,
   one transaction writes its `packs`, `pack_members` and `remote_packs` rows
-  with the fingerprint. Today that waits for the end of the run, so a push
-  that fails after 6 of 20 packs sends all 20 again (tested) and leaves packs
-  `verify` never sees.
-- **The placement map follows the manifest segment.** A run's map has one line
+  with the fingerprint. So a push that fails after 6 of 20 packs sends the
+  other 14 on the retry, and `verify` checks the 6.
+- **The placement map follows the manifest segment.** A run's map has a line
   for every packed content that its segment names as present, including
-  content an earlier run packed. So a pack from a failed run gets its lines
-  from the next run that names its content. No table changes.
+  content an earlier run packed.
+- **A map also lists what failed runs left.** It has a line for every member of
+  each pack the destination records from a run that no successful sync of that
+  run's volume has followed. The segment misses such a member when its file is
+  deleted or changed before the retry, and when the failed push sent it beyond
+  the changes: a row committed under a lower run id than a finished push, as a
+  peer's push can do, is in no later run's changes. No table changes.
+- **A reset destination with a wiped root starts over,** on both layouts. A
+  volume's last success from before the destination's last reset counts as
+  none once its map or receipt is gone. Without this, every volume but the
+  first is refused, and so is the retry of a first push that died (tested).
 
 ## 5. Restore and recovery
 
@@ -326,7 +339,9 @@ replay them in run order for each path's BLAKE3 and size. The decrypted
   ciphertext at a name is never replaced, and adopted only when it decrypts to
   the expected content and, on sftp, the server's hash equals the download's.
 - **Packs.** A push that fails after some packs sends only the missing ones on
-  the retry, `verify` covers the landed ones, and the retry's map lists them.
+  the retry, `verify` covers the landed ones, and the retry's map lists them,
+  also when their files are gone by then. After a reset with a wiped root,
+  every volume syncs again, in any order.
 - **One pusher.** A push from a second node to a packed volume is refused and
   names both nodes. A marker without a node name passes.
 - **Padding.** An object's stored size is its Padmé size plus age's overhead,
