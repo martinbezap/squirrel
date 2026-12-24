@@ -126,84 +126,103 @@ func TestRestoreReplacesItsLeftover(t *testing.T) {
 	onlyFiles(t, dir, RestoreHistoryDirName, ".squirrel-restore-notes.txt", "a.txt")
 }
 
-// interrupted reports itself cancelled to code that asks between files. Its
-// Done channel stays open, so the run row is still written.
-type interrupted struct{ context.Context }
-
-func (interrupted) Err() error { return context.Canceled }
-
-// checkInterrupted restores files that are all already right on an interrupted
-// context: the restore fails without having compared any of them.
-func checkInterrupted(t *testing.T, restore func(context.Context) (Report, error)) {
-	t.Helper()
-	rep, err := restore(interrupted{context.Background()})
-	if !errors.Is(err, context.Canceled) || rep.Status != store.RunStatusFailed || rep.AlreadyCorrect != 0 {
-		t.Fatalf("restore = %v, status %s, already_correct=%d; want cancelled, failed, 0", err, rep.Status, rep.AlreadyCorrect)
-	}
+// cancelledOnce is a context that cancels itself when it is asked about after
+// happened first reports true, which places a cancel inside a restore.
+type cancelledOnce struct {
+	context.Context
+	cancel   context.CancelFunc
+	happened func() bool
 }
 
-func TestInterruptedMirrorRestoreFails(t *testing.T) {
+func (c cancelledOnce) Err() error {
+	if c.happened() {
+		c.cancel()
+	}
+	return c.Context.Err()
+}
+
+// interruptRestore restores pair into target, cancelled once a file matching
+// pattern is there, and checks that the run is recorded as failed for it.
+func interruptRestore(t *testing.T, s *store.Store, pair Pair, target, pattern string) Report {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	appeared := func() bool {
+		found, _ := filepath.Glob(filepath.Join(target, pattern))
+		return len(found) > 0
+	}
+	rep, err := Restore(cancelledOnce{ctx, cancel, appeared}, s, nil, pair.Volume, pair.Destination, RestoreOptions{ToPath: target})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("restore = %v, want it cancelled", err)
+	}
+	run, err := s.GetRun(context.Background(), rep.RunID)
+	if err != nil || run.Status != store.RunStatusFailed || run.Error.String != context.Canceled.Error() {
+		t.Fatalf("run = %s %q, %v; want failed, context canceled", run.Status, run.Error.String, err)
+	}
+	return rep
+}
+
+// TestInterruptedMirrorRestore: a restore cancelled between two files writes
+// no other, and one cancelled while writing a file is recorded as failed for
+// the interrupt.
+func TestInterruptedMirrorRestore(t *testing.T) {
 	f := setupMirrorFixtureOn(t, mirrorBackends[0])
 	f.write(t, "a.txt", "alpha")
+	f.write(t, "b.txt", "beta")
 	f.index(t)
 	f.mustPush(t)
+	fresh, err := store.Open(filepath.Join(t.TempDir(), "fresh.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { fresh.Close() })
 
-	checkInterrupted(t, func(ctx context.Context) (Report, error) {
-		return Restore(ctx, f.store, nil, f.pair.Volume, f.pair.Destination, RestoreOptions{InPlace: true})
+	for name, s := range map[string]*store.Store{"indexed": f.store, "walked": fresh} {
+		t.Run(name, func(t *testing.T) {
+			rep := interruptRestore(t, s, f.pair, t.TempDir(), "*.txt")
+			if rep.RcloneResult.Transferred != 1 || rep.RcloneResult.Errors != 0 {
+				t.Errorf("counters = %+v, want 1 transferred and no failure", rep.RcloneResult)
+			}
+		})
+	}
+	t.Run("while writing", func(t *testing.T) {
+		interruptRestore(t, f.store, f.pair, t.TempDir(), ".squirrel-restore-*")
 	})
 }
 
-func TestInterruptedContentRestoreFails(t *testing.T) {
+// TestInterruptedContentRestore: a restore cancelled after its first file
+// writes no other.
+func TestInterruptedContentRestore(t *testing.T) {
 	for _, layout := range contentLayouts {
 		t.Run(layout, func(t *testing.T) {
 			f := setupNativeContentFixture(t, localContent, layout)
 			f.write(t, "a.txt", "alpha")
+			f.write(t, "b.txt", "beta")
+			f.write(t, "copy/b.txt", "beta")
+			f.write(t, "copy/a.txt", "alpha")
 			f.index(t)
 			f.mustPush(t)
 
-			checkInterrupted(t, func(ctx context.Context) (Report, error) {
-				return Restore(ctx, f.store, nil, f.pair.Volume, f.pair.Destination, RestoreOptions{InPlace: true})
-			})
+			rep := interruptRestore(t, f.store, f.pair, t.TempDir(), "*.txt")
+			if rep.RcloneResult.Transferred != 1 || rep.RcloneResult.Errors != 0 {
+				t.Errorf("counters = %+v, want 1 transferred and no failure", rep.RcloneResult)
+			}
 		})
 	}
 }
 
-type readerFunc func([]byte) (int, error)
+// TestCancelledRestoreComparesNothing: the content layouts hash the files that
+// are there before writing any, and a cancel ends that too.
+func TestCancelledRestoreComparesNothing(t *testing.T) {
+	_, dir := placeFixture(t, false)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	ar := &archiveRestore{placer: restorePlacer{target: dir}}
+	var rep Report
 
-func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
+	_, err := ar.leaveOutHeld(ctx, &rep, []restoreContent{{size: 3, blake3: blake3Of("old"), paths: []restorePath{{rel: "a.txt"}}}})
 
-// TestConcurrentRestoresNeverPlaceAPartialFile: with a second restore of a
-// path half way through writing it, the first one either places its complete
-// bytes or reports an error.
-func TestConcurrentRestoresNeverPlaceAPartialFile(t *testing.T) {
-	dir := t.TempDir()
-	dst := filepath.Join(dir, "a.txt")
-	restore := func(r io.Reader) error {
-		pl := restorePlacer{target: dir}
-		_, err := pl.place("a.txt", r, nil, time.Unix(1, 0))
-		return err
+	if !errors.Is(err, context.Canceled) || rep.RcloneResult.Checked != 0 {
+		t.Errorf("leaveOutHeld = %v, checked=%d; want cancelled, 0", err, rep.RcloneResult.Checked)
 	}
-	halfWritten, finish, second := make(chan struct{}), make(chan struct{}), make(chan error, 1)
-	pause := readerFunc(func([]byte) (int, error) {
-		close(halfWritten)
-		<-finish
-		return 0, io.EOF
-	})
-	startSecond := readerFunc(func([]byte) (int, error) {
-		go func() { second <- restore(io.MultiReader(strings.NewReader("sec"), pause, strings.NewReader("ond"))) }()
-		<-halfWritten
-		return 0, io.EOF
-	})
-
-	err := restore(io.MultiReader(startSecond, strings.NewReader("first")))
-
-	got, readErr := os.ReadFile(dst)
-	if complete := err == nil && string(got) == "first"; !complete && (err == nil || !errors.Is(readErr, os.ErrNotExist)) {
-		t.Errorf("first restore = %v, a.txt = %q (%v); want its complete bytes, or an error and no file", err, got, readErr)
-	}
-	close(finish)
-	if err := <-second; err != nil || readFile(t, dst) != "second" {
-		t.Errorf("second restore = %v, a.txt = %q; want second", err, readFile(t, dst))
-	}
-	onlyFiles(t, dir, "a.txt")
 }

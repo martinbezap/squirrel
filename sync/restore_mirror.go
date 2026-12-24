@@ -61,17 +61,19 @@ func (mr *mirrorRestore) run(ctx context.Context, rep *Report, includeFile strin
 	}
 	switch {
 	case includeFile != "":
-		include, loadErr := loadIncludeSet(includeFile)
-		if loadErr != nil {
-			return loadErr
+		include, err := loadIncludeSet(includeFile)
+		if err != nil {
+			return err
 		}
-		err = mr.restoreIndexed(ctx, rep, slices.DeleteFunc(rows, func(r store.PathDelta) bool { return !include[r.Path] }))
+		mr.restoreIndexed(ctx, rep, slices.DeleteFunc(rows, func(r store.PathDelta) bool { return !include[r.Path] }))
 	case len(rows) > 0:
-		err = mr.restoreIndexed(ctx, rep, rows)
+		mr.restoreIndexed(ctx, rep, rows)
 	default:
-		err = mr.restoreWalked(ctx, rep)
+		if err := mr.restoreWalked(ctx, rep); err != nil {
+			return err
+		}
 	}
-	if err != nil {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if rep.RcloneResult.Errors > 0 {
@@ -82,13 +84,13 @@ func (mr *mirrorRestore) run(ctx context.Context, rep *Report, includeFile strin
 
 // restoreIndexed restores each present path the index names, checked
 // against its indexed hash and stamped with its indexed mtime.
-func (mr *mirrorRestore) restoreIndexed(ctx context.Context, rep *Report, rows []store.PathDelta) error {
+func (mr *mirrorRestore) restoreIndexed(ctx context.Context, rep *Report, rows []store.PathDelta) {
 	for _, r := range rows {
-		if err := mr.restoreOne(ctx, rep, r.Path, r.SizeBytes, r.Blake3, time.Unix(0, r.MtimeNs)); err != nil {
-			return err
+		if ctx.Err() != nil {
+			return
 		}
+		mr.restoreOne(ctx, rep, r.Path, r.SizeBytes, r.Blake3, time.Unix(0, r.MtimeNs))
 	}
-	return nil
 }
 
 // restoreWalked restores every file of the mirrored tree. A file a receipt
@@ -100,16 +102,16 @@ func (mr *mirrorRestore) restoreWalked(ctx context.Context, rep *Report) error {
 		return err
 	}
 	unchecked, companions := 0, 0
-	err = mr.walk(ctx, rep, "", func(rel string, e entry, companion bool) error {
+	err = mr.walk(ctx, rep, "", func(rel string, e entry, companion bool) {
 		want, ok := receipts[rel]
 		switch {
 		case !ok && companion:
 			companions++
-			return nil
+			return
 		case !ok:
 			unchecked++
 		}
-		return mr.restoreOne(ctx, rep, rel, e.size, want, e.mtime)
+		mr.restoreOne(ctx, rep, rel, e.size, want, e.mtime)
 	})
 	if unchecked > 0 {
 		rep.Warnings = append(rep.Warnings, fmt.Sprintf("%d file(s) on %q are named in no receipt, so their bytes could not be checked; they are restored unchecked", unchecked, mr.dest.Name))
@@ -122,42 +124,37 @@ func (mr *mirrorRestore) restoreWalked(ctx context.Context, rep *Report) error {
 
 // restoreOne fetches rel from the mirror and places it. A path that
 // already holds the wanted bytes is left as it is and counted as already
-// correct; a failure is recorded against rel and the restore goes on. It
-// returns an error once ctx is done, which ends the restore.
-func (mr *mirrorRestore) restoreOne(ctx context.Context, rep *Report, rel string, size int64, want []byte, mtime time.Time) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
+// correct; a failure is recorded against rel and the restore goes on.
+func (mr *mirrorRestore) restoreOne(ctx context.Context, rep *Report, rel string, size int64, want []byte, mtime time.Time) {
 	if want != nil && mr.placer.holds(rel, size, want) {
 		rep.RcloneResult.Checked++
-		return nil
+		return
 	}
 	if mr.dryRun {
 		rep.RcloneResult.Transferred++
 		rep.RcloneResult.Bytes += size
-		return nil
+		return
 	}
 	rc, err := mr.tr.Get(ctx, path.Join(mr.vol.Name, rel))
 	if err != nil {
 		recordRestoreFailure(rep, rel, fmt.Errorf("fetch from %q: %w", mr.dest.Name, err))
-		return nil
+		return
 	}
 	defer func() { _ = rc.Close() }()
 	n, err := mr.placer.place(rel, ctxReader{ctx: ctx, r: rc}, want, mtime)
 	if err != nil {
 		recordRestoreFailure(rep, rel, err)
-		return nil
+		return
 	}
 	rep.RcloneResult.Transferred++
 	rep.RcloneResult.Bytes += n
-	return nil
 }
 
 // walk visits every file of the mirrored tree under dir, leaving out
 // squirrel's reserved entries at the volume root, and tells visit whether
 // the file is the AppleDouble companion of an entry beside it. An entry
 // that is neither a file nor a directory is reported and not restored.
-func (mr *mirrorRestore) walk(ctx context.Context, rep *Report, dir string, visit func(rel string, e entry, companion bool) error) error {
+func (mr *mirrorRestore) walk(ctx context.Context, rep *Report, dir string, visit func(rel string, e entry, companion bool)) error {
 	name := path.Join(mr.vol.Name, dir)
 	entries, err := mr.tr.List(ctx, name)
 	if err != nil {
@@ -165,6 +162,9 @@ func (mr *mirrorRestore) walk(ctx context.Context, rep *Report, dir string, visi
 	}
 	names := entryNames(entries)
 	for _, e := range entries {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		rel := path.Join(dir, e.name)
 		switch {
 		case !validName(rel) || path.Base(rel) != e.name:
@@ -175,9 +175,7 @@ func (mr *mirrorRestore) walk(ctx context.Context, rep *Report, dir string, visi
 				return err
 			}
 		case e.kind == kindFile:
-			if err := visit(rel, e, appleDouble(e.name, names)); err != nil {
-				return err
-			}
+			visit(rel, e, appleDouble(e.name, names))
 		default:
 			rep.Warnings = append(rep.Warnings, fmt.Sprintf("%s on %q is neither a file nor a directory; it is not restored", rel, mr.dest.Name))
 		}

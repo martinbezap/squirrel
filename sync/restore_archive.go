@@ -109,12 +109,14 @@ func newRestorePlacer(vol *config.Volume, runID int64, targetInPlace bool, opts 
 
 // finishRestore writes a restore run's terminal state. A fatal error
 // (nothing counted as an individual failure) is turned into a synthesised
-// failed-file so the runs row carries the reason. An interrupted restore still
-// writes it.
+// failed-file so the runs row carries the reason. An interrupted restore is
+// recorded as failed, with the interrupt as the reason.
 func finishRestore(ctx context.Context, s *store.Store, dryRun bool, runID int64, rep *Report, runErr error) {
-	if runErr != nil && rep.RcloneResult.Errors == 0 {
+	interrupted := ctx.Err()
+	if runErr != nil && (rep.RcloneResult.Errors == 0 || interrupted != nil) {
 		rep.RcloneResult.FatalError = true
-		rep.RcloneResult.FailedFiles = append(rep.RcloneResult.FailedFiles, FailedFile{Message: runErr.Error()})
+		reason := FailedFile{Message: cmp.Or(interrupted, runErr).Error()}
+		rep.RcloneResult.FailedFiles = slices.Insert(rep.RcloneResult.FailedFiles, 0, reason)
 	}
 	finishRun(context.WithoutCancel(ctx), s, dryRun, runID, rep)
 }
@@ -174,10 +176,19 @@ func (ar *archiveRestore) run(ctx context.Context, rep *Report, includeFile stri
 		return err
 	}
 	for _, c := range objects {
+		if ctx.Err() != nil {
+			break
+		}
 		ar.restoreObject(ctx, rep, c)
 	}
 	for _, g := range packs {
+		if ctx.Err() != nil {
+			break
+		}
 		ar.restorePack(ctx, rep, g)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	if rep.RcloneResult.Errors > 0 {
 		return fmt.Errorf("restore of %q from %q: %d content item(s) failed", ar.vol.Name, ar.dest.Name, rep.RcloneResult.Errors)
@@ -310,7 +321,7 @@ func (ar *archiveRestore) restoreObject(ctx context.Context, rep *Report, c rest
 		recordRestoreFailure(rep, c.firstPath(), fmt.Errorf("object hashes to %s, want %s", hex.EncodeToString(digest), hex.EncodeToString(c.blake3)))
 		return
 	}
-	ar.place(rep, tmp, c)
+	ar.place(ctx, rep, tmp, c)
 }
 
 // restorePack fetches one pack once and extracts every requested member
@@ -328,14 +339,14 @@ func (ar *archiveRestore) restorePack(ctx context.Context, rep *Report, g *packG
 		return
 	}
 	defer func() { _ = os.Remove(tmp) }()
-	ar.extractMembers(rep, tmp, g.members)
+	ar.extractMembers(ctx, rep, tmp, g.members)
 }
 
 // extractMembers streams the decompressed pack once, seeking to each
 // member's data offset and reading its length, re-hashing before writing.
 // A stream-level failure fails the remaining members; a per-member hash
 // mismatch fails only that content and continues.
-func (ar *archiveRestore) extractMembers(rep *Report, packTmp string, members []packMemberRestore) {
+func (ar *archiveRestore) extractMembers(ctx context.Context, rep *Report, packTmp string, members []packMemberRestore) {
 	f, err := os.Open(packTmp)
 	if err != nil {
 		ar.failMembers(rep, members, err)
@@ -350,6 +361,9 @@ func (ar *archiveRestore) extractMembers(rep *Report, packTmp string, members []
 	defer zr.Close()
 	var pos int64
 	for i, m := range members {
+		if ctx.Err() != nil {
+			return
+		}
 		if m.offset < pos {
 			ar.failMembers(rep, members[i:], fmt.Errorf("pack members overlap at offset %d", m.offset))
 			return
@@ -372,7 +386,7 @@ func (ar *archiveRestore) extractMembers(rep *Report, packTmp string, members []
 			recordRestoreFailure(rep, m.content.firstPath(), fmt.Errorf("pack member hashes to %s, want %s", hex.EncodeToString(digest), hex.EncodeToString(m.content.blake3)))
 			continue
 		}
-		ar.place(rep, memberTmp, m.content)
+		ar.place(ctx, rep, memberTmp, m.content)
 		_ = os.Remove(memberTmp)
 	}
 }
@@ -422,8 +436,11 @@ func (ar *archiveRestore) fetch(ctx context.Context, subpath string) (string, er
 // place writes the verified content at srcTmp to each of its paths under
 // the target directory, counting the files landed. A per-path write
 // failure is recorded and does not stop the others.
-func (ar *archiveRestore) place(rep *Report, srcTmp string, c restoreContent) {
-	for _, p := range c.paths {
+func (ar *archiveRestore) place(ctx context.Context, rep *Report, srcTmp string, c restoreContent) {
+	for i, p := range c.paths {
+		if i > 0 && ctx.Err() != nil {
+			return
+		}
 		if err := ar.writeOne(p, srcTmp, c.blake3); err != nil {
 			recordRestoreFailure(rep, p.rel, err)
 			continue
