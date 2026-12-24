@@ -202,10 +202,11 @@ stops only after you press Enter.
 Until then, keep the agent stopped, and don't run `squirrel index` and then
 `squirrel sync`; the agent does both on its own. That records the files not yet
 restored as missing and uploads that index, and `recover` then leaves them out.
-If a file can't be brought back at all, restore the rest and then run
-`squirrel index`, which records that file as missing.
 If that happened, pass `--snapshot` with a snapshot taken before the failed run,
 while the destination still holds one.
+If a file can't be brought back at all, restore the rest and then run
+`squirrel index`, which records that file as missing.
+
 After installing an older snapshot, a `sync` can fail on a file that is at its
 name already, until its run numbers pass those on the destination; run it again
 each time. Nothing is overwritten.

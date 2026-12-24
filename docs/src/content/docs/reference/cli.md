@@ -566,9 +566,9 @@ Use it to recover a wrecked or repointed destination — see
 
 An encrypted destination opens with the **key file**, `key.txt` beside the config
 file. A copy of that file in a password manager is the **recovery kit**. When
-both are lost, nothing encrypted can ever be opened. Keep beside the kit what a
-new machine needs to reach the destination: the config file, the server login,
-the host key line and every `{ env = … }` secret.
+both are lost, nothing encrypted can ever be opened. A new machine needs more
+than the kit to reach the destination: see
+[what to keep in your password manager](/squirrel/start/quickstart/#what-to-keep-in-your-password-manager).
 
 The key file must lie outside every volume, since a volume copies all it holds
 to its destinations. `key new` refuses to write one into a volume, and a sync of

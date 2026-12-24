@@ -74,7 +74,9 @@ side. Nothing is destroyed.
 When a restore into the volume's folder fails or is interrupted, run it again
 with `--in-place`. Until then keep the agent stopped and don't run
 `squirrel index` and then `squirrel sync`, which would record the files not yet
-restored as `missing`. The command says so.
+restored as `missing`. If a file can't be brought back at all, restore the rest
+and then run `squirrel index`, which records that file as missing. The command
+says both.
 
 ## Mirrors
 
