@@ -168,6 +168,15 @@ func TestWriteRefusesToDropAKey(t *testing.T) {
 	}
 }
 
+func TestWriteNamesTheKeyItWouldDrop(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "key.txt")
+	mustWrite(t, path, []byte(testKey+"\n"))
+	want := "write key file " + path + ": the new content lacks key " + testKeyTag + " of the file there now, or moves it"
+	if err := Write(path, mustAddKey(t, nil)); err == nil || err.Error() != want {
+		t.Fatalf("Write = %v, want %q", err, want)
+	}
+}
+
 func TestWriteOverAFileItCannotRead(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "key.txt")
@@ -175,8 +184,9 @@ func TestWriteOverAFileItCannotRead(t *testing.T) {
 	if err := os.WriteFile(path, damaged, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := Write(path, []byte(testKey+"\n")); err == nil {
-		t.Fatal("Write replaced a file it can't read as a key file")
+	want := "write key file " + path + ": the file there now can't be read as a key file: line 2: a hybrid key that is cut off or mistyped"
+	if err := Write(path, []byte(testKey+"\n")); err == nil || err.Error() != want {
+		t.Fatalf("Write = %v, want %q", err, want)
 	}
 	assertContent(t, path, damaged)
 	assertOnly(t, dir, "key.txt")
