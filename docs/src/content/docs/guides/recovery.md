@@ -89,9 +89,10 @@ that restore them. Something else holds a file when one of these is true:
 - a file on this machine has the same content;
 - another configured destination has a verified record of it, which a kopia
   repository never does;
-- a target in `offload_requires` that isn't a destination on this machine, such
-  as a peer, has content-verified evidence covering it, recorded while the file
-  was on this machine and before it was offloaded.
+- the offload that freed the file checked a target that is still in
+  `offload_requires` and isn't a destination on this machine, such as a peer,
+  and that target still passes the check `offload` runs, leaving the age limit
+  aside. A target added to `offload_requires` after the offload doesn't count.
 
 Restore the files, `squirrel index` the volume, and run the reset again. When
 they can't be restored, `--forget-offloaded` resets anyway. `--dry-run` lists

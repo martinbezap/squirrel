@@ -2,6 +2,8 @@ package offload
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
@@ -25,8 +27,8 @@ type UnheldOptions struct {
 // Unheld returns the volume's offloaded files that nothing is proven to hold,
 // in path order. A file is held when a present file on this machine has its
 // content, when a destination other than Without has a verified record of it,
-// or when a required target that is not a destination configured here has
-// content-verified evidence covering it, recorded while the path held it.
+// or when a required target that is not a destination configured here was
+// checked by the offload that freed the file and still passes the gate.
 func Unheld(ctx context.Context, s *store.Store, opts UnheldOptions) ([]store.FileRow, error) {
 	h, err := loadHolders(ctx, s, opts)
 	if err != nil {
@@ -56,36 +58,29 @@ func Unheld(ctx context.Context, s *store.Store, opts UnheldOptions) ([]store.Fi
 // holders is what may hold the offloaded files of one volume.
 type holders struct {
 	store        *store.Store
-	volumeID     int64
 	destinations []string
-	// targets are the required targets that are not destinations configured
-	// here: peers, and targets only a peer reaches. gate holds their
-	// durability vectors, and advances every applied write of each.
-	targets  []string
-	gate     *gate
-	advances map[string][]store.DestinationRunIDHistory
+	// gate requires the targets of the policy that are not destinations
+	// configured here: peers, and targets only a peer reaches.
+	gate *gate
+	// checked lists, per offload run, the targets its gate checked.
+	checked map[int64][]string
 }
 
 func loadHolders(ctx context.Context, s *store.Store, opts UnheldOptions) (*holders, error) {
-	h := &holders{store: s, volumeID: opts.VolumeID, advances: map[string][]store.DestinationRunIDHistory{}}
+	h := &holders{store: s, checked: map[int64][]string{}}
 	for name := range opts.Destinations {
 		if name != opts.Without {
 			h.destinations = append(h.destinations, name)
 		}
 	}
+	var targets []string
 	for _, name := range opts.Require {
-		if _, configured := opts.Destinations[name]; configured {
-			continue
+		if _, configured := opts.Destinations[name]; !configured {
+			targets = append(targets, name)
 		}
-		advances, err := s.ListDestinationRunIDHistory(ctx, opts.VolumeID, name)
-		if err != nil {
-			return nil, fmt.Errorf("list durability advances of %q: %w", name, err)
-		}
-		h.targets = append(h.targets, name)
-		h.advances[name] = advances
 	}
 	var err error
-	h.gate, err = loadGate(ctx, s, opts.VolumeID, h.targets, store.NowNs(), 0)
+	h.gate, err = loadGate(ctx, s, opts.VolumeID, targets, store.NowNs(), 0)
 	return h, err
 }
 
@@ -105,72 +100,45 @@ func (h *holders) holds(ctx context.Context, row store.FileRow) (bool, error) {
 			return verified, err
 		}
 	}
-	for _, target := range h.targets {
-		held, err := h.targetHolds(ctx, target, row)
-		if err != nil || held {
-			return held, err
-		}
-	}
-	return false, nil
+	return h.targetHolds(ctx, row)
 }
 
-// targetHolds reports whether a required target's vector covers the row's
-// content, content-verified, and already did while the path held it: between
-// the start of the run it appeared in and the start of the run that offloaded
-// it. Pushes send present files only, so a later vector covers the run of a
-// file the target never got.
-func (h *holders) targetHolds(ctx context.Context, target string, row store.FileRow) (bool, error) {
-	if !row.StatusChangedRunID.Valid {
-		return false, nil
-	}
-	originNode, originRun, err := h.gate.origin(ctx, row)
+// targetHolds reports whether a target the offload of the row checked still
+// passes the gate. The row's status_changed_run_id names that offload run, and
+// the run proved freshness against what came before it, so the gate reads the
+// row without it.
+func (h *holders) targetHolds(ctx context.Context, row store.FileRow) (bool, error) {
+	checked, err := h.checkedBy(ctx, row.StatusChangedRunID.Int64)
 	if err != nil {
 		return false, err
 	}
-	comp, ok := h.gate.vectors[target][originNode]
-	if !ok || comp.coveredRun < originRun {
-		return false, nil
-	}
-	if verified, err := h.gate.methodVerified(ctx, target, comp, row); err != nil || !verified {
-		return false, err
-	}
-	appeared, err := h.appearedRunID(ctx, row)
+	row.StatusChangedRunID = sql.NullInt64{}
+	failures, err := h.gate.check(ctx, row)
 	if err != nil {
 		return false, err
 	}
-	from, err := h.runStart(ctx, appeared)
-	if err != nil {
-		return false, err
-	}
-	until, err := h.runStart(ctx, row.StatusChangedRunID.Int64)
-	if err != nil {
-		return false, err
-	}
-	return slices.ContainsFunc(h.advances[target], func(a store.DestinationRunIDHistory) bool {
-		return a.OriginNodeID == originNode && a.OriginRunID >= originRun && a.AtNs > from && a.AtNs < until
+	return slices.ContainsFunc(h.gate.require, func(target string) bool {
+		return slices.Contains(checked, target) &&
+			!slices.ContainsFunc(failures, func(f Failure) bool { return f.Target == target })
 	}), nil
 }
 
-func (h *holders) runStart(ctx context.Context, runID int64) (int64, error) {
-	run, err := h.store.GetRun(ctx, runID)
-	if err != nil {
-		return 0, fmt.Errorf("lookup run %d: %w", runID, err)
+// checkedBy returns the targets the gate of an offload run checked. A run
+// whose line is absent or unreadable checked none.
+func (h *holders) checkedBy(ctx context.Context, runID int64) ([]string, error) {
+	if names, ok := h.checked[runID]; ok {
+		return names, nil
 	}
-	return run.StartedAtNs, nil
-}
-
-// appearedRunID is the run since which the path holds the row's content: its
-// first sighting, or the later run that replaced other content with it again.
-func (h *holders) appearedRunID(ctx context.Context, row store.FileRow) (int64, error) {
-	history, err := h.store.ListHistoryByPath(ctx, h.volumeID, row.Path)
+	audit, err := h.store.ListRunAudit(ctx, runID)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	appeared := row.FirstSeenRunID
-	for _, earlier := range history {
-		if earlier.Status == store.StatusSuperseded && earlier.StatusChangedRunID.Valid {
-			appeared = max(appeared, earlier.StatusChangedRunID.Int64)
+	var names []string
+	for _, a := range audit {
+		if a.Transition == store.TransitionOffloadTargets && json.Unmarshal([]byte(a.Note.String), &names) != nil {
+			names = nil
 		}
 	}
-	return appeared, nil
+	h.checked[runID] = names
+	return names, nil
 }
