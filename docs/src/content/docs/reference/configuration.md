@@ -61,7 +61,7 @@ See [Hooks](/squirrel/guides/hooks/).
 | Key | Meaning |
 |---|---|
 | `host` | Server hostname. |
-| `port` | SSH port (optional; `22` when omitted). |
+| `port` | SSH port as text, such as `"2222"` (optional; `"22"` when omitted). |
 | `user` | SSH user. |
 | `password` | Secret (literal or `{ env }`). |
 | `key_file` | Path to a private key file, as an alternative to `password` (optional; a leading `~/` is expanded). A passphrase-protected key goes through ssh-agent instead. |
