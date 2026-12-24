@@ -57,6 +57,7 @@ func BuildWithOptions(ctx context.Context, s *store.Store, cfg *config.Config, o
 		return Report{}, fmt.Errorf("list destination alarms: %w", err)
 	}
 	alarmByDest := indexAlarms(alarms)
+	rep.UntargetedAlarms = untargetedAlarms(cfg, alarms)
 	if rep.ConfigDrift, err = configDrift(ctx, s, rep.Now); err != nil {
 		return Report{}, err
 	}

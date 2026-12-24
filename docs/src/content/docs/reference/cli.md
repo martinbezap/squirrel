@@ -158,6 +158,12 @@ It lasts until a later pass succeeds, or a
 loss or anything `unchecked`, that pass must count nothing `unchecked`.
 [`verify ack`](#squirrel-verify-ack) clears the alarm and leaves this.
 
+A destination with a standing
+[alarm](/squirrel/guides/verification/#a-mismatch-latches-an-alarm) that no
+volume names in `sync_to` or `offload_requires` has no row, so a line above the
+grid names it, since when, what was found and `squirrel verify <destination>`,
+and holds the report at red on every scope.
+
 The [agent](/squirrel/guides/agent/) applies a config edit itself, but part of
 one can need a restart — its listener, its credentials, its scan loop. When it
 does, a line above the grid names exactly which keys, and holds the report at
@@ -242,11 +248,10 @@ check without parsing the grid:
 | `2` | red | A latched alarm, a failed or regressed sync, or a pair far past its cadence. |
 
 Passing a volume name scopes both the grid and the exit code to that volume, so
-a per-volume check is not reddened by an unrelated one. Config drift is the one
-exception: it is node-wide — every volume's paths, targets, and cadences came
-out of that file — so it is reported and counted on every scope. The TUI dashboard
-renders the same facts from the same query layer — see
-[Terminal UI](/squirrel/guides/tui/).
+a per-volume check is not reddened by an unrelated one. The lines above the grid
+are the exception: they are node-wide, so they are reported, and what they add
+to the exit code counted, on every scope. The TUI dashboard renders the same
+facts from the same query layer — see [Terminal UI](/squirrel/guides/tui/).
 
 ---
 

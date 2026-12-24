@@ -16,6 +16,8 @@ package status
 import (
 	"fmt"
 	"time"
+
+	"github.com/mbertschler/squirrel/store"
 )
 
 // Level is the "am I safe?" severity of a cell, a volume, or the whole
@@ -164,6 +166,9 @@ type Report struct {
 	// Keys is the state of the key file and its recovery kit, node-wide like
 	// ConfigDrift.
 	Keys Keys
+	// UntargetedAlarms are the standing alarms of destinations that no volume
+	// names as a target, so no row shows them. Node-wide like ConfigDrift.
+	UntargetedAlarms []store.DestinationAlarm
 }
 
 // Level is the worst level across every volume, floored by NodeLevel — the
@@ -176,10 +181,14 @@ func (r Report) Level() Level {
 	return l
 }
 
-// NodeLevel is the severity of what concerns the whole node: amber while
-// config drift or a key file warning stands.
+// NodeLevel is the severity of what concerns the whole node: red while an
+// untargeted alarm stands, else amber while config drift or a key file warning
+// does.
 func (r Report) NodeLevel() Level {
-	if r.ConfigDrift != nil || len(r.Keys.Warnings) > 0 {
+	switch {
+	case len(r.UntargetedAlarms) > 0:
+		return LevelCritical
+	case r.ConfigDrift != nil || len(r.Keys.Warnings) > 0:
 		return LevelWarn
 	}
 	return LevelNeutral

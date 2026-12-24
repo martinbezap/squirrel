@@ -123,6 +123,13 @@ func VerifyFailureLabel(f VerifyFailure) string {
 		f.Destination, HumanAge(f.Ago), strings.Map(printableOrSpace, f.Reason), next)
 }
 
+// UntargetedAlarmLabel is the node-wide line for one of the report's
+// UntargetedAlarms.
+func UntargetedAlarmLabel(a store.DestinationAlarm, now time.Time) string {
+	return fmt.Sprintf("%s: alarm raised %s ago: %s; run `squirrel verify %s`",
+		a.Destination, HumanAge(now.Sub(time.Unix(0, a.RaisedAtNs))), a.Detail, a.Destination)
+}
+
 func printableOrSpace(r rune) rune {
 	if unicode.IsPrint(r) {
 		return r

@@ -218,6 +218,33 @@ func TestCLIVerifyLeadsAnOffloadedLossBackToGreen(t *testing.T) {
 	m.wantGreen(t)
 }
 
+// A destination no volume names has no row, so its alarm is a red line of its
+// own, on every scope, until `verify ack`.
+func TestCLIStatusRedWhileADestinationNoVolumeNamesIsInAlarm(t *testing.T) {
+	m := setupMirrorCLI(t, map[string]string{"a.txt": "hello", "b.txt": "other"}, "spare")
+	config, err := os.ReadFile(m.config)
+	if err != nil {
+		t.Fatalf("read config: %v", err)
+	}
+	untargeted := strings.Replace(string(config), `sync_to = ["usb", "spare"]`+"\n"+`offload_requires = ["usb"]`, `sync_to = ["spare"]`, 1)
+	writeTestFile(t, m.config, untargeted)
+	m.wantGreen(t)
+	m.loseCopy(t)
+	m.run(t, "verify", "usb")
+
+	for _, scope := range [][]string{{"status"}, {"status", "pics"}} {
+		out, err := runCLIExpectErr(t, append([]string{"--config", m.config}, scope...)...)
+		var ec exitCodeError
+		if !errors.As(err, &ec) || ec.code != 2 {
+			t.Fatalf("%v = %v, want exit code 2:\n%s", scope, err, out)
+		}
+		statusLineWith(t, out, "usb: alarm raised ", "ago: mirror copies changed or missing; run `squirrel verify usb`")
+	}
+
+	m.run(t, "verify", "ack", "usb")
+	m.wantGreen(t)
+}
+
 // With no copy left, the kept alarm names what was lost and `verify ack` ends
 // it.
 func TestCLIStatusGreenAfterAnAcknowledgedLoss(t *testing.T) {
