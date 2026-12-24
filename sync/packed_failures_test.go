@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/index"
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -127,9 +129,14 @@ func (f *nativeContentFixture) packFiles(t *testing.T) []string {
 	return out
 }
 
-// requireEveryMemberMapped checks that the maps of the successful runs
-// together list every member of every pack recorded on "vault".
 func (f *nativeContentFixture) requireEveryMemberMapped(t *testing.T) {
+	t.Helper()
+	f.requireEveryMemberMappedOn(t, "vault")
+}
+
+// requireEveryMemberMappedOn checks that the maps of the successful runs
+// together list every member of every pack recorded on destination.
+func (f *nativeContentFixture) requireEveryMemberMappedOn(t *testing.T, destination string) {
 	t.Helper()
 	ctx := context.Background()
 	runs, err := f.store.ListRuns(ctx, store.ListRunsOpts{})
@@ -152,7 +159,7 @@ func (f *nativeContentFixture) requireEveryMemberMapped(t *testing.T) {
 			listed[p.Pack][p.Blake3] = true
 		}
 	}
-	records, err := f.store.ListRemotePacks(ctx, "vault")
+	records, err := f.store.ListRemotePacks(ctx, destination)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -354,5 +361,71 @@ func TestPackedMapFollowsTheSegment(t *testing.T) {
 	}
 	if quiet := f.mustPush(t); len(f.readPlacementMap(t, quiet.RunID)) != 0 {
 		t.Fatalf("a run with no changes lists %+v", f.readPlacementMap(t, quiet.RunID))
+	}
+}
+
+// TestPackedRetryMapsContentTheChangesNeverNamed: rows a run with a lower id
+// commits after a push planned are in no later run's changes, and the
+// destination's missing records put them in the plan. A push of them that
+// fails leaves a pack the retry still lists.
+func TestPackedRetryMapsContentTheChangesNeverNamed(t *testing.T) {
+	ctx := context.Background()
+	f, _ := pushed(t, "1MiB", map[string]string{"a.txt": "alpha"})
+	received, err := f.store.BeginRun(ctx, store.RunKindSync, f.volumeID(t), "peer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.mustPush(t)
+	f.write(t, "late.txt", "late")
+	if err := f.store.Upsert(ctx, store.FileRow{
+		VolumeID: f.volumeID(t), Path: "late.txt", Blake3: mustHex(t, blake3Hex("late")),
+		SizeBytes: 4, MtimeNs: f.mtimeNs(t, "late.txt"), Status: store.StatusPresent,
+		FirstSeenRunID: received, LastSeenRunID: received, IndexedAtNs: store.NowNs(),
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := f.pushVia(t, refusingRename(func(to string) bool { return path.Base(path.Dir(to)) == ManifestDirName })()); err == nil {
+		t.Fatal("push succeeded, want a failure at the segment")
+	}
+	retry := f.mustPush(t)
+	if segment := f.readSegment(t, retry.RunID); len(segment) != 0 {
+		t.Fatalf("the retry's segment = %+v, want the file named by no run's changes", segment)
+	}
+	if got := f.readPlacementMap(t, retry.RunID); len(got) != 1 || got[0].Blake3 != blake3Hex("late") {
+		t.Fatalf("the retry's map = %+v, want the content of the failed push", got)
+	}
+	f.requireEveryMemberMapped(t)
+}
+
+// TestPackedRecordedMembersAreMappedAfterAReset: a push of a reset
+// destination that dies with packs landed leaves none without a line, with a
+// wiped root or a kept one, for two volumes.
+func TestPackedRecordedMembersAreMappedAfterAReset(t *testing.T) {
+	for _, wiped := range []bool{true, false} {
+		t.Run(fmt.Sprintf("wiped=%t", wiped), func(t *testing.T) {
+			v := setupTwoVolumes(t, config.LayoutPacked)
+			v.mustPush(t, "pics")
+			v.mustPush(t, "docs")
+			if wiped {
+				v.resetAndWipe(t)
+			} else if _, _, err := v.store.ResetDestination(context.Background(), "one"); err != nil {
+				t.Fatal(err)
+			}
+			for _, volume := range []string{"pics", "docs"} {
+				if _, err := v.push(t, volume, dyingAtSecondArtifact); err == nil {
+					t.Fatalf("dying push of %s succeeded", volume)
+				}
+				if err := os.Remove(filepath.Join(v.vols[volume].Path, "a.bin")); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := index.Index(context.Background(), v.store, v.vols[volume].Path, index.Options{Name: volume}); err != nil {
+					t.Fatal(err)
+				}
+				v.mustPush(t, volume)
+			}
+			dest := &nativeContentFixture{store: v.store, dst: v.dest.Root}
+			dest.requireEveryMemberMappedOn(t, "one")
+		})
 	}
 }
