@@ -75,7 +75,9 @@ If the server gets a hash command later, start the destination over:
 3. run `squirrel sync <volume> --init` for each volume that uses it.
 
 Keep the old directory. It holds earlier versions and any file you have
-offloaded, which the new push can't send.
+offloaded, which the new push can't send. To have the new root hold the
+offloaded files too, bring them back before step 1 with
+`squirrel restore <volume> --from <name> --in-place`, then `squirrel index <volume>`.
 :::
 
 ## Reading a pass

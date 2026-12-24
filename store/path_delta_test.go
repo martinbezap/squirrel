@@ -158,9 +158,9 @@ func TestListContentMissingOnDestination(t *testing.T) {
 			t.Fatalf("Upsert %s: %v", p, err)
 		}
 	}
-	rows, err := s.ListPresentContent(ctx, vID)
+	rows, err := s.ListRestorableContent(ctx, vID)
 	if err != nil {
-		t.Fatalf("ListPresentContent: %v", err)
+		t.Fatalf("ListRestorableContent: %v", err)
 	}
 	if err := s.InsertRemoteObject(ctx, RemoteObject{ContentID: rows[0].ContentID, Destination: "offsite", UploadedRunID: r1}); err != nil {
 		t.Fatalf("InsertRemoteObject: %v", err)

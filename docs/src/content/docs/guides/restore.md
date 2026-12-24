@@ -12,6 +12,12 @@ squirrel restore pictures --from nas --to /tmp/pictures-restore
 
 It takes exactly one positional argument — the **volume name**.
 
+A restore brings back every path the index records as `present` or `offloaded`.
+A path that is `missing` (it left the disk without squirrel deleting it) or
+`superseded` stays out. A file [offloaded](/squirrel/guides/offloading/) before
+the chosen destination ever received it can't come back from there: the restore
+names it as failed and ends `partial`.
+
 ## Flags
 
 | Flag | Default | Meaning |
@@ -41,8 +47,8 @@ side. Nothing is destroyed.
 
 ## Mirrors
 
-- **With an index** that holds present files for the volume, each present path
-  is fetched by its path and its bytes are checked against the index's BLAKE3
+- **With an index** that holds present or offloaded files for the volume, each
+  such path is fetched by its path and its bytes are checked against the index's BLAKE3
   as they stream; a file whose bytes differ is refused, not written. A path that
   already holds its indexed bytes is left alone and counted as already correct.
 - **Without one** — a fresh machine, before or instead of
@@ -61,13 +67,18 @@ side. Nothing is destroyed.
 A [packed](/squirrel/layouts/packed/) destination has no mirrored tree to copy,
 so restore works from the **local index**:
 
-1. Each present path is resolved to its content BLAKE3 in the index.
+1. Each path is resolved to its content BLAKE3 in the index.
 2. The index says where that content is: an object of its own under `objects/`,
    or a member of a `tar.zst` pack under `packs/`.
 3. Each pack is fetched **once** — one download serves every requested file in
    it.
 4. Every object and pack member is **hashed with BLAKE3 and compared** before it
    is written, so a misplaced or corrupted byte is refused rather than restored.
+
+A packed restore writes every file it brings back, also one the target already
+holds unchanged. Restoring offloaded files with `--in-place` therefore moves the
+files still there into `.squirrel-restore-history/` and writes them again, so
+allow the disk space for both.
 
 :::note[Restoring when the local index is lost]
 If the index is gone, first recover it with

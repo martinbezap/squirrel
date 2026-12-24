@@ -50,25 +50,29 @@ func (s *Store) ListPathDeltaSince(ctx context.Context, volumeID, sinceRunID int
 	`, scanPathDelta, volumeID, sinceRunID)
 }
 
-// ListPresentContent returns the volume's live 'present' rows — the paths
-// whose current content has local bytes and therefore has a copy at a
-// destination — as (path, content) references ordered by path. The
-// reserved sync subtrees are excluded (they never travel to a
-// destination), matching ListPathDeltaSince. Restore of a packed
-// destination uses this to resolve each requested path to the
-// content hash it must fetch from objects/ or a pack.
-func (s *Store) ListPresentContent(ctx context.Context, volumeID int64) ([]PathDelta, error) {
+// restorableStatusFilter selects the files rows (alias f) a restore brings
+// back: the paths holding content now, whether its bytes are local or were
+// offloaded. Both are only reachable through a destination once the local
+// disk is gone.
+const restorableStatusFilter = `f.status IN ('present', 'offloaded')`
+
+// ListRestorableContent returns the volume's live 'present' and 'offloaded'
+// rows as (path, content) references ordered by path — what a restore
+// brings back. The reserved sync subtrees are excluded (they never travel
+// to a destination), matching ListPathDeltaSince.
+func (s *Store) ListRestorableContent(ctx context.Context, volumeID int64) ([]PathDelta, error) {
 	return queryRows(ctx, s.db, `
 		SELECT `+pathFromFolderAndName+`, f.folder_id, f.content_id, c.blake3, c.size_bytes, f.mtime_ns, f.status
 		FROM `+fileFromJoin+`
 		WHERE fo.volume_id = ?
-		  AND f.status = 'present'
+		  AND `+restorableStatusFilter+`
 		  AND `+reservedSubtreeFilter+`
 		ORDER BY `+pathFromFolderAndName+`
 	`, scanPathDelta, volumeID)
 }
 
-// ListContentMissingOnDestination returns the ListPresentContent rows whose
+// ListContentMissingOnDestination returns the volume's present rows, the
+// ones with local bytes to upload, whose
 // content the index records nowhere on the destination: no remote_objects
 // row, and no pack recorded in remote_packs. It is the set form of
 // ContentPresentOnDestination, so an upload still waiting for its

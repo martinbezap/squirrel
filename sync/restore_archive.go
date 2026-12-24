@@ -173,14 +173,14 @@ func (ar *archiveRestore) run(ctx context.Context, rep *Report, includeFile stri
 	return nil
 }
 
-// resolveContents lists the volume's present paths from the local index and
+// resolveContents lists the volume's restorable paths from the local index and
 // folds them into one restoreContent per hash (dedup). When includeFile is
 // set (a `--from <node>` origin filter the CLI materialised), only its paths
 // are restored.
 func (ar *archiveRestore) resolveContents(ctx context.Context, includeFile string) ([]restoreContent, error) {
-	rows, err := ar.store.ListPresentContent(ctx, ar.volID)
+	rows, err := ar.store.ListRestorableContent(ctx, ar.volID)
 	if err != nil {
-		return nil, fmt.Errorf("list present content for %q: %w", ar.vol.Name, err)
+		return nil, fmt.Errorf("list restorable content for %q: %w", ar.vol.Name, err)
 	}
 	var include map[string]bool
 	if includeFile != "" {

@@ -27,6 +27,13 @@ type lostMachine struct {
 // destination.
 func loseMachine(t *testing.T, volumes ...string) lostMachine {
 	t.Helper()
+	return loseMachineAfter(t, "", nil, volumes...)
+}
+
+// loseMachineAfter is loseMachine with extra settings for the destination,
+// and beforeLoss run on the synced machine.
+func loseMachineAfter(t *testing.T, destSettings string, beforeLoss func(lostMachine), volumes ...string) lostMachine {
+	t.Helper()
 	root := t.TempDir()
 	m := lostMachine{
 		home:    filepath.Join(root, "machine"),
@@ -39,20 +46,23 @@ func loseMachine(t *testing.T, volumes ...string) lostMachine {
 	}
 	body := "node_name = \"thisnode\"\n" +
 		"db = \"" + filepath.Join(m.home, "index.db") + "\"\n\n" +
-		"[destinations.backup]\ntype = \"local\"\nroot = \"" + m.dest + "\"\n"
+		"[destinations.backup]\ntype = \"local\"\nroot = \"" + m.dest + "\"\n" + destSettings
 	for _, v := range volumes {
 		if err := os.MkdirAll(filepath.Join(m.path(v), "sub"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		writeTestFile(t, filepath.Join(m.path(v), "a.txt"), v+" alpha")
 		writeTestFile(t, filepath.Join(m.path(v), "sub", "b.txt"), v+" beta")
-		body += "\n[volumes." + v + "]\npath = \"" + m.path(v) + "\"\nsync_to = [\"backup\"]\n"
+		body += "\n[volumes." + v + "]\npath = \"" + m.path(v) + "\"\nsync_to = [\"backup\"]\noffload_requires = [\"backup\"]\n"
 	}
 	m.cfgPath = writeCheckConfig(t, body)
 	for _, v := range volumes {
 		runCLI(t, "--config", m.cfgPath, "index", v)
 	}
 	runCLI(t, "--config", m.cfgPath, "sync", "--init")
+	if beforeLoss != nil {
+		beforeLoss(m)
+	}
 	if err := os.RemoveAll(m.home); err != nil {
 		t.Fatal(err)
 	}
@@ -72,8 +82,14 @@ func (m lostMachine) recoverArgs() []string {
 
 func (m lostMachine) checkRestored(t *testing.T, volume string) {
 	t.Helper()
+	m.checkTree(t, volume, m.path(volume))
+}
+
+// checkTree asserts that dir holds every file the volume had.
+func (m lostMachine) checkTree(t *testing.T, volume, dir string) {
+	t.Helper()
 	for rel, want := range map[string]string{"a.txt": volume + " alpha", "sub/b.txt": volume + " beta"} {
-		got, err := os.ReadFile(filepath.Join(m.path(volume), filepath.FromSlash(rel)))
+		got, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
 		if err != nil || string(got) != want {
 			t.Errorf("%s/%s = %q, %v; want %q", volume, rel, got, err, want)
 		}
@@ -103,6 +119,39 @@ func TestRecoverOnANewMachine(t *testing.T) {
 		}
 	}
 	runCLI(t, m.args("sync")...)
+}
+
+// TestRecoverBringsBackOffloadedFiles: the index a new machine recovers
+// holds files offloaded on the lost one, and recover brings them back like
+// the rest, as does a restore filtered by the node they came from. "docs"
+// is offloaded whole and "photos" in part.
+func TestRecoverBringsBackOffloadedFiles(t *testing.T) {
+	for _, tc := range []struct{ name, destSettings string }{
+		{"mirror", ""},
+		{"packed", "layout = \"packed\"\npack_threshold = \"10B\"\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := loseMachineAfter(t, tc.destSettings, func(m lostMachine) {
+				runCLI(t, "--config", m.cfgPath, "offload", "docs", ".")
+				runCLI(t, "--config", m.cfgPath, "offload", "photos", "sub")
+				for _, gone := range []string{"docs/a.txt", "docs/sub/b.txt", "photos/sub/b.txt"} {
+					if _, err := os.Stat(filepath.Join(m.home, gone)); !errors.Is(err, fs.ErrNotExist) {
+						t.Fatalf("%s was not offloaded (err=%v)", gone, err)
+					}
+				}
+				runCLI(t, "--config", m.cfgPath, "sync")
+			}, "docs", "photos")
+
+			runCLI(t, m.recoverArgs()...)
+
+			for _, v := range m.volumes {
+				m.checkRestored(t, v)
+				scratch := t.TempDir()
+				runCLI(t, m.args("restore", v, "--from", "thisnode", "--to", scratch)...)
+				m.checkTree(t, v, scratch)
+			}
+		})
+	}
 }
 
 // TestRecoverRefusesAnOccupiedFolder: a folder recover may not claim stops

@@ -300,9 +300,9 @@ func (f *mirrorFixture) checkInvariants(t *testing.T, before map[string]bool) {
 		}
 	}
 	f.checkOnlyGrew(t, before)
-	present, err := f.store.ListPresentContent(context.Background(), f.volumeID(t))
+	present, err := f.store.ListRestorableContent(context.Background(), f.volumeID(t))
 	if err != nil {
-		t.Fatalf("ListPresentContent: %v", err)
+		t.Fatalf("ListRestorableContent: %v", err)
 	}
 	for _, d := range present {
 		if liveContent[d.Path] != d.ContentID {

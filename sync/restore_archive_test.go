@@ -2,6 +2,7 @@ package sync
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mbertschler/squirrel/offload"
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -108,6 +110,49 @@ func TestPackedRestoreRoundTrip(t *testing.T) {
 	}
 	if fetched[PacksDirName] != 1 || fetched[ObjectsDirName] != 1 {
 		t.Fatalf("fetches = %v, want one pack and one object", fetched)
+	}
+}
+
+// TestPackedRestoreBringsBackOffloadedFiles: a file whose only copy is on
+// the destination comes back, whether it is an object or a pack member, in
+// place and with --to, and the next index records it as present again.
+func TestPackedRestoreBringsBackOffloadedFiles(t *testing.T) {
+	for _, inPlace := range []bool{true, false} {
+		for _, shape := range pendingShapes {
+			t.Run(fmt.Sprintf("%s in place=%t", shape.name, inPlace), func(t *testing.T) {
+				ctx := context.Background()
+				f, _ := pushed(t, "8B", map[string]string{"cold.txt": shape.first})
+				res, err := offload.Offload(ctx, f.store, f.src, offload.Options{
+					Name: "pics", Paths: []string{"."}, Require: []string{"vault"},
+				})
+				if err != nil || res.Offloaded != 1 {
+					t.Fatalf("offload = %+v, %v; want cold.txt offloaded", res, err)
+				}
+
+				opts, target := RestoreOptions{}, f.src
+				if !inPlace {
+					target = t.TempDir()
+					opts.ToPath = target
+				} else {
+					opts.InPlace = true
+				}
+				rep, err := f.restore(t, opts)
+				if err != nil || rep.Status != store.RunStatusSuccess || rep.Transfer.Transferred != 1 {
+					t.Fatalf("restore = %+v, %v; want one file transferred", rep, err)
+				}
+				if got := mustReadRestored(t, target, "cold.txt"); got != shape.first {
+					t.Fatalf("restored cold.txt = %q, want %q", got, shape.first)
+				}
+				if !inPlace {
+					return
+				}
+				f.index(t)
+				row, err := f.store.GetByPath(ctx, f.volumeID(t), "cold.txt")
+				if err != nil || row.Status != store.StatusPresent {
+					t.Fatalf("cold.txt after index = %q, %v; want present", row.Status, err)
+				}
+			})
+		}
 	}
 }
 

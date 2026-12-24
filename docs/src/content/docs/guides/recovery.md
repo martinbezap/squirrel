@@ -137,7 +137,8 @@ Each phase asks before it acts:
    beside it, never deleted. The recovery is recorded as an `audit` run *in the
    recovered database* — the one it replaced has stopped being the trail anyone
    reads, so that is the only place the record survives.
-2. **Restore the volumes.** First every volume's folder is claimed: a missing
+2. **Restore the volumes.** Every file the recovered index records as present
+   or offloaded comes back. First every volume's folder is claimed: a missing
    one is created, and an empty one gets its `.squirrel-volume` marker. A folder
    that holds files without a marker, or carries another volume's marker, stops
    the phase before any volume is restored; move those files elsewhere and run

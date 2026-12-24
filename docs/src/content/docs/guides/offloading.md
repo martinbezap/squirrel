@@ -181,10 +181,8 @@ bytes are never deleted.
 Offloaded files flip `present → offloaded` in the index under one `kind='offload'`
 run. The indexer treats an offloaded row's on-disk absence as expected (it never
 becomes `missing`), and re-acquiring the bytes
-([restore](/squirrel/guides/restore/) from a mirror, or copy-back) flips the row
-back to `present`. A restore from a
-[packed](/squirrel/layouts/packed/) destination leaves offloaded files out:
-[recover them from its packs](/squirrel/reference/formats/#disaster-recovery-without-squirrel).
+([restore](/squirrel/guides/restore/), or copy-back) flips the row back to
+`present` at the next index.
 
 :::tip[Preview first]
 Run with `--dry-run` to report the durability gate decisions without deleting

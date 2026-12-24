@@ -180,7 +180,7 @@ func (f *nativeContentFixture) remoteObject(t *testing.T, body string) (store.Re
 	if err != nil {
 		t.Fatal(err)
 	}
-	present, err := f.store.ListPresentContent(ctx, v.ID)
+	present, err := f.store.ListRestorableContent(ctx, v.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -190,7 +190,7 @@ func pickSingleRestoreDestination(cfg *config.Config, vol *config.Volume) (*conf
 }
 
 // writeRestorePathFilter materialises the path subset implied by
-// `--from <node>` to a tempfile, one path per line. It iterates ListPresentByOrigin against the volume row in the
+// `--from <node>` to a tempfile, one path per line. It iterates ListRestorableByOrigin against the volume row in the
 // DB (not the volume from config) so a missing volume row surfaces
 // before the restore starts. Returns the file path, a cleanup func,
 // and an error. The cleanup is non-nil even on error so deferring it
@@ -209,11 +209,11 @@ func writeRestorePathFilter(cmd *cobra.Command, s *store.Store, vol *config.Volu
 	}
 	cleanup := func() { _ = os.Remove(f.Name()) }
 	var count int
-	for row, iterErr := range s.ListPresentByOrigin(cmd.Context(), v.ID, nodeID) {
+	for row, iterErr := range s.ListRestorableByOrigin(cmd.Context(), v.ID, nodeID) {
 		if iterErr != nil {
 			_ = f.Close()
 			cleanup()
-			return "", func() {}, fmt.Errorf("list present by origin: %w", iterErr)
+			return "", func() {}, fmt.Errorf("list restorable by origin: %w", iterErr)
 		}
 		if _, err := fmt.Fprintln(f, row.Path); err != nil {
 			_ = f.Close()
