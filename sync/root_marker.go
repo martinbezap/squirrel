@@ -38,8 +38,8 @@ type openedRoot struct {
 	names namer
 	// marked reports that an encrypted root holds its root marker.
 	marked bool
-	// unopened is why no key opens the root marker: the key file belongs to
-	// another destination, or the marker is damaged.
+	// unopened is why the root marker does not open: it can't be read, it is
+	// damaged, or the key file belongs to another destination.
 	unopened error
 }
 
@@ -95,16 +95,20 @@ func readKeyFile(dest *config.Destination) (*keys.File, error) {
 // what it says about o.
 func (o openedRoot) readMarker(ctx context.Context, dest *config.Destination, tr transport) (openedRoot, error) {
 	stored, err := readSmallFile(ctx, tr, rootMarkerName, maxMarkerBytes)
-	if errors.Is(err, fs.ErrNotExist) {
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
 		return o, nil
-	}
-	if err != nil {
+	case err != nil && ctx.Err() != nil:
 		return openedRoot{}, fmt.Errorf("destination %q: read %s: %w", dest.Name, rootMarkerName, err)
 	}
 	o.marked = true
+	if err != nil {
+		o.unopened = fmt.Errorf("%s could not be read. If the file is damaged, move it away, keeping it, and push with --init: %w", rootMarkerName, err)
+		return o, nil
+	}
 	m, err := o.parseMarker(stored)
 	if err != nil {
-		o.unopened = err
+		o.unopened = fmt.Errorf("no key in %s opens %s: either the key file belongs to another destination, or the marker is damaged. If the key file is the right one, move the marker away, keeping it, and push with --init: %w: %w", dest.KeyFile, rootMarkerName, err, ErrRefused)
 		return o, nil
 	}
 	if m.Check != o.names.marker() {
@@ -126,9 +130,10 @@ func (o openedRoot) parseMarker(stored []byte) (rootMarker, error) {
 	return m, json.Unmarshal(data, &m)
 }
 
-// unopenedRefusal is the refusal over a root marker that no key opens.
+// unopenedRefusal stops a push, and a read that nothing else proves the key
+// file for, over a root marker that does not open.
 func (o openedRoot) unopenedRefusal(dest *config.Destination) error {
-	return fmt.Errorf("destination %q: no key in %s opens %s: either the key file belongs to another destination, or the marker is damaged. If the key file is the right one, move the marker away, keeping it, and push with --init: %w: %w", dest.Name, dest.KeyFile, rootMarkerName, o.unopened, ErrRefused)
+	return fmt.Errorf("destination %q: %w", dest.Name, o.unopened)
 }
 
 // proveByVolumeMarker lets a root whose marker does not open be read all the

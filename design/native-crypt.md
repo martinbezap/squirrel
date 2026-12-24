@@ -164,7 +164,9 @@ The first `--init` push to an empty root writes `.squirrel-naming`. It holds
 it every time it opens an encrypted destination:
 
 - **No key opens it:** a push is refused. The key file belongs to another
-  destination, or the marker is damaged, and the message says both. Restore,
+  destination, or the marker is damaged, and the message says both. A marker
+  that can't be read at all fails a push and counts the same for everything
+  else. Restore,
   recover and verify go on when a volume's own marker opens, which proves the
   key file. To push again, move the marker away and run `--init`.
 - **`check` differs:** refused. The first key in the key file is not the one
