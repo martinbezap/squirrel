@@ -124,13 +124,13 @@ $ squirrel offload photos . --dry-run
       laptop stops short of this file
       next: a whole-volume sync to usbdisk records the evidence here
       coordinates (2020/odd.jpg): component covers origin laptop through run 1,
-      this content needs run 2 (locally verified)
+      this content needs run 3 (locally verified)
   (--per-file lists every blocked path with its own reasons)
 
 durability requirements (26 files checked):
-  nas        satisfied for 26 of 26
-  cloudbox   satisfied for 0 of 26   blocks 26 files
-  usbdisk    satisfied for 25 of 26  blocks 1 file
+  nas       satisfied for 26 of 26
+  cloudbox  satisfied for 0 of 26   blocks 26 files
+  usbdisk   satisfied for 25 of 26  blocks 1 file
 (dry-run) offloaded=0 not_durable=26 drift=0 errors=0
 ```
 

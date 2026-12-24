@@ -172,14 +172,14 @@ func TestRemotePathOneLiveVersionPerPath(t *testing.T) {
 	}
 }
 
-// TestContentPresentOnDestinationCountsContentLayoutsOnly: the content
-// layouts' upload-once check counts only bytes where they read them. A
-// live mirror copy sits at its path, so a destination whose mirror records
-// outlived a switch to the packed layout still uploads the object.
-func TestContentPresentOnDestinationCountsContentLayoutsOnly(t *testing.T) {
+// TestMirrorCopyLeavesContentMissing: what a destination holds for the packed
+// layout counts only bytes where that layout reads them. A live mirror copy
+// sits at its path, so a destination whose mirror records outlived a switch
+// to the packed layout still uploads the object.
+func TestMirrorCopyLeavesContentMissing(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()
-	d, _, runID := remotePathFixture(t, s)
+	d, vID, runID := remotePathFixture(t, s)
 	id, err := s.BeginRemotePathCommit(ctx, commitWrite(d, runID))
 	if err != nil {
 		t.Fatalf("BeginRemotePathCommit: %v", err)
@@ -187,14 +187,14 @@ func TestContentPresentOnDestinationCountsContentLayoutsOnly(t *testing.T) {
 	if err := s.ConfirmRemotePathsLive(ctx, id); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := s.ContentPresentOnDestination(ctx, d.ContentID, "usb"); err != nil || ok {
-		t.Fatalf("ContentPresentOnDestination with only a mirror copy = %t, %v; want false", ok, err)
+	if missing, err := s.ListContentMissingOnDestination(ctx, vID, "usb"); err != nil || len(missing) != 1 {
+		t.Fatalf("missing with only a mirror copy = %v, %v; want the one file", missing, err)
 	}
 	if err := s.InsertRemoteObject(ctx, RemoteObject{ContentID: d.ContentID, Destination: "usb", UploadedRunID: runID}); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := s.ContentPresentOnDestination(ctx, d.ContentID, "usb"); err != nil || !ok {
-		t.Fatalf("ContentPresentOnDestination with an object = %t, %v; want true", ok, err)
+	if missing, err := s.ListContentMissingOnDestination(ctx, vID, "usb"); err != nil || len(missing) != 0 {
+		t.Fatalf("missing with an object = %v, %v; want none", missing, err)
 	}
 }
 

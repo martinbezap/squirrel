@@ -36,7 +36,7 @@ func TestMarkerMismatchAlwaysRefuses(t *testing.T) {
 			if m, _ := volmark.Parse(data); m.Volume != "other" {
 				t.Fatalf("mismatched marker was overwritten: now names %q", m.Volume)
 			}
-			f.wantNoSyncRuns(t, 0)
+			f.wantRefusedRuns(t, 2)
 		})
 	}
 }

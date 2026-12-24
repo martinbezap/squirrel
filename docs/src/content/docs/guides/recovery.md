@@ -57,10 +57,33 @@ recognises the fresh start on its own and the next sync re-uploads from scratch.
 A [packed](/squirrel/layouts/packed/#what-a-push-sends) destination needs no
 empty root: the next sync records every present file again on the root as it is.
 
+A reset forgets offloaded files too: the sync after it doesn't send them, and
+`verify` no longer checks their copies on this destination. Restore them first,
+as in [the steps below](#a-damaged-or-missing-file-on-a-packed-destination).
+
 :::note[Stop the agent first]
 A running agent may kick a sync on its cadence mid-reset. Nothing is lost — a
 re-upload is idempotent — but pausing the agent keeps the recovery legible.
 :::
+
+### A damaged or missing file on a packed destination
+
+No sync sends a recorded object or pack again, so a `verify` alarm over one of
+them takes a reset:
+
+1. **Restore the offloaded files first.**
+   `squirrel restore <volume> --from <destination> --in-place` brings back what
+   still reads and names each file it can't
+   ([what it rewrites](/squirrel/guides/restore/#packed-destinations)). Then
+   `squirrel index <volume>` records them as present, so the next sync sends
+   them.
+2. **Move a damaged file away**, out of the destination root, and keep it: a
+   damaged pack may hold a file the restore could not bring back. A sync never
+   replaces a file, so it fails by name on a damaged one that it would write
+   again. A missing file needs no such step.
+3. `squirrel destination reset <destination> --yes`, then
+   `squirrel sync <volume> --to <destination>` for every volume that uses it.
+4. `squirrel verify <destination>` clears the alarm once everything checks out.
 
 ## Rebuilding a machine from its hub
 

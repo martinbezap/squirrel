@@ -214,16 +214,12 @@ func TestRemoteObjectInsertRefusesDuplicate(t *testing.T) {
 
 // TestRemoteObjectFingerprintPending: a push whose landing confirmed no
 // fingerprint records the upload with the checksum pair NULL; the record
-// still gates upload-once dedup (HasRemoteObject).
+// is kept.
 func TestRemoteObjectFingerprintPending(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()
 	contentID, runID := remoteObjectFixture(t, s)
 
-	has, err := s.HasRemoteObject(ctx, contentID, "bucket-a")
-	if err != nil || has {
-		t.Fatalf("HasRemoteObject before insert = (%t, %v), want (false, nil)", has, err)
-	}
 	if err := s.InsertRemoteObject(ctx, RemoteObject{
 		ContentID: contentID, Destination: "bucket-a", UploadedRunID: runID,
 	}); err != nil {
@@ -235,10 +231,6 @@ func TestRemoteObjectFingerprintPending(t *testing.T) {
 	}
 	if got.ChecksumAlgo.Valid || got.Checksum.Valid {
 		t.Fatalf("pending upload carries a fingerprint: %+v", got)
-	}
-	has, err = s.HasRemoteObject(ctx, contentID, "bucket-a")
-	if err != nil || !has {
-		t.Fatalf("HasRemoteObject after insert = (%t, %v), want (true, nil)", has, err)
 	}
 }
 

@@ -251,9 +251,6 @@ func TestNativeContentPush(t *testing.T) {
 	}
 }
 
-// TestNativeContentWithoutServerHash: an sftp server that runs no programs
-// still takes every artifact, whole, but fingerprints nothing: the objects
-// stay pending with a warning and the vector stays presence+size.
 // stallingPuts holds the nth Put into staging, and every one after it,
 // until release is closed.
 type stallingPuts struct {
@@ -317,6 +314,9 @@ func TestNativeContentStallRecordsOnlyWhatLanded(t *testing.T) {
 	}
 }
 
+// TestNativeContentWithoutServerHash: an sftp server that runs no programs
+// still takes every artifact, whole, but fingerprints nothing: the objects
+// stay pending with a warning and the vector is not advanced.
 func TestNativeContentWithoutServerHash(t *testing.T) {
 	f := setupNativeContentFixture(t, sftpContentNoPrograms, "1B")
 	f.write(t, "a.txt", "alpha")
@@ -463,13 +463,17 @@ func TestNativeContentMarkerGate(t *testing.T) {
 			f.index(t)
 			fresh := f.entriesAtDestination(t)
 			_, _ = f.push(t, Options{DryRun: true})
-			if _, err := f.push(t, Options{}); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "--init") {
+			rep, err := f.push(t, Options{})
+			if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "--init") {
 				t.Fatalf("push without a marker = %v, want a refusal naming --init", err)
+			}
+			if rep.Status != store.RunStatusRefused || rep.RunID == 0 || rep.Transfer.DisplayErrors() != 1 {
+				t.Fatalf("report = status=%q run=%d errors=%d, want a recorded refusal", rep.Status, rep.RunID, rep.Transfer.DisplayErrors())
 			}
 			if after := f.entriesAtDestination(t); !slices.Equal(after, fresh) {
 				t.Fatalf("a dry run and a refused push wrote to the fresh root: %v", after)
 			}
-			f.wantNoSyncRuns(t, 0)
+			f.wantRefusedRuns(t, 1)
 			if rep, err := f.push(t, Options{Init: true}); err != nil || rep.Status != store.RunStatusSuccess {
 				t.Fatalf("--init push: status=%q err=%v", rep.Status, err)
 			}

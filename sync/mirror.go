@@ -54,21 +54,8 @@ func (h *mirrorHandler) root(ctx context.Context, runID int64) (transport, error
 	return h.guarded(ctx, nameGuard{volumeDir: h.vol.Name, runID: runID, finished: h.runFinished})
 }
 
-// markers gates the push on the per-volume .squirrel-volume marker, the
-// guard against pushing to an unmounted disk or a mistyped root. A refusal
-// is recorded as its own refused run, so a disk that stays unplugged shows
-// up in `squirrel runs` and the TUI. A dry run skips the gate: it writes
-// nothing.
 func (h *mirrorHandler) markers(ctx context.Context, rep *Report, volumeID int64, opts Options) error {
-	if opts.DryRun {
-		return nil
-	}
-	merr := h.ensureMarker(ctx, opts.Init)
-	if merr == nil {
-		return nil
-	}
-	_, err := recordSyncRefusal(ctx, h.store, volumeID, h.dest.Name, rep, merr)
-	return err
+	return h.gateOnMarker(ctx, rep, volumeID, opts)
 }
 
 // landed reports whether runID left its receipt at the destination.

@@ -75,13 +75,40 @@ func TestLoadRefusesRemovedSettings(t *testing.T) {
 		"b2":                {"type = \"b2\"\nbucket = \"b\"\nroot = \"/\"\n", "cloud transport"},
 		"gcs":               {"type = \"gcs\"\nbucket = \"b\"\nroot = \"/\"\n", "cloud transport"},
 		"content-addressed": {encryptedLocal + "layout = \"content-addressed\"\n", `unknown layout "content-addressed"`},
-		"crypt":             {encryptedSFTP + "encrypted = false\n\n[destinations.d.crypt]\npassword = \"pw\"\n", `unknown field "crypt"`},
 		"checkers":          {encryptedLocal + "checkers = 4\n", `unknown field "checkers"`},
 		"force_path_style":  {encryptedLocal + "force_path_style = true\n", `unknown field "force_path_style"`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := loadOneDestination(t, tc.body); err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("err = %v, want it to say %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// TestLoadRefusesCryptBeforeAnythingElse: whatever else is wrong with a
+// destination that has a crypt block, the refusal says to keep its passwords.
+func TestLoadRefusesCryptBeforeAnythingElse(t *testing.T) {
+	const block = "\n[destinations.d.crypt]\npassword = \"pw\"\n"
+	for name, body := range map[string]string{
+		"sftp without encrypted": encryptedSFTP,
+		"sftp with encrypted":    encryptedSFTP + "encrypted = false\n",
+		"sftp asking to encrypt": encryptedSFTP + "encrypted = true\n",
+		"local":                  encryptedLocal,
+		"kopia":                  encryptedKopia,
+		"s3":                     "type = \"s3\"\nbucket = \"b\"\nroot = \"/\"\n",
+		"content-addressed":      encryptedSFTP + "layout = \"content-addressed\"\n",
+		"no type":                "root = \"/data\"\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := loadOneDestination(t, body+block)
+			if err == nil {
+				t.Fatal("Load accepted it")
+			}
+			for _, want := range []string{"no longer exists", "save its passwords", "open only with them", "readable"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Fatalf("err = %v, want it to say %q", err, want)
+				}
 			}
 		})
 	}

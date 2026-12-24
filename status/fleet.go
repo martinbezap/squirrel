@@ -297,11 +297,11 @@ func fleetStaleBudget(p FleetPlace, vol *config.Volume) time.Duration {
 // of what this node knows, judged against the relationship's own budget.
 //
 // Coverage this node cannot speak to deliberately does not escalate here.
-// A pair that verifies by size+mtime — a shallow sync, or any crypt
-// destination, which cannot do better — records no durability component at
+// A pair that can prove nothing about its bytes — a packed destination on an
+// sftp server that runs no hash command — records no durability component at
 // all, so its row reads unknown forever; scoring that amber would leave the
-// reference household permanently off green for a destination behaving
-// exactly as configured. The grid already ambers evidence an offload policy
+// fleet permanently off green for a destination behaving exactly as
+// configured. The grid already ambers evidence an offload policy
 // actually needs, and FleetStateLabel says "unknown" out loud, which is the
 // honest report: not fine, not an alarm.
 //

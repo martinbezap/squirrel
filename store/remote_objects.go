@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 )
 
@@ -99,24 +98,6 @@ func (s *Store) GetRemoteObject(ctx context.Context, contentID int64, destinatio
 	`, contentID, destination).
 		Scan(&o.ContentID, &o.Destination, &o.UploadedRunID, &o.ChecksumAlgo, &o.Checksum, &o.VerifiedAtNs)
 	return o, err
-}
-
-// HasRemoteObject reports whether an upload record exists for the
-// (content, destination) pair. A push uses it as its
-// upload-once gate: a recorded content hash is skipped, fingerprint
-// present or pending.
-func (s *Store) HasRemoteObject(ctx context.Context, contentID int64, destination string) (bool, error) {
-	var one int
-	err := s.db.QueryRowContext(ctx, `
-		SELECT 1 FROM remote_objects WHERE content_id = ? AND destination = ?
-	`, contentID, destination).Scan(&one)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("lookup remote object: %w", err)
-	}
-	return true, nil
 }
 
 // MarkRemoteObjectVerified stamps verified_at_ns after a verification

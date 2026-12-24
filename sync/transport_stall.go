@@ -23,8 +23,9 @@ var errTransportStalled = errors.New("transport call made no progress")
 // stalledCalls counts, per destination name, the transport calls a push
 // gave up on that have not returned yet. A local call blocked in the
 // kernel cannot be interrupted, so it may still complete a move after its
-// push failed; a later push to the same destination refuses while any
-// remain, so it never reconciles against a move still in flight.
+// push failed; a later mirror push to the same destination refuses while any
+// remain, so it never settles its recorded moves against one still in
+// flight.
 var stalledCalls sync.Map // destination name → *atomic.Int64
 
 func stalledCounter(destination string) *atomic.Int64 {

@@ -186,8 +186,8 @@ func TestKopiaPushHappyPath(t *testing.T) {
 	if run.Status != store.RunStatusSuccess || run.FileCount != 3 {
 		t.Fatalf("run = %+v, want success with file_count=3", run)
 	}
-	if !run.Shallow.Valid || run.Shallow.Bool {
-		t.Fatalf("run.Shallow = %+v, want false (kopia verifies its own hashes)", run.Shallow)
+	if run.Shallow.Valid {
+		t.Fatalf("run.Shallow = %+v, want no hashing mode recorded", run.Shallow)
 	}
 
 	argv, env := readCallLog(t, logPath)

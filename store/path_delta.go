@@ -74,9 +74,10 @@ func (s *Store) ListRestorableContent(ctx context.Context, volumeID int64) ([]Pa
 // ListContentMissingOnDestination returns the volume's present rows, the
 // ones with local bytes to upload, whose
 // content the index records nowhere on the destination: no remote_objects
-// row, and no pack recorded in remote_packs. It is the set form of
-// ContentPresentOnDestination, so an upload still waiting for its
-// fingerprint counts as on the destination.
+// row, and no pack recorded in remote_packs. An upload still waiting for its
+// fingerprint counts as on the destination. A mirror copy is at its path
+// rather than where the packed layout reads its bytes, so remote_paths is
+// left to the mirror's own records.
 func (s *Store) ListContentMissingOnDestination(ctx context.Context, volumeID int64, destination string) ([]PathDelta, error) {
 	return queryRows(ctx, s.db, `
 		SELECT `+pathFromFolderAndName+`, f.folder_id, f.content_id, c.blake3, c.size_bytes, f.mtime_ns, f.status

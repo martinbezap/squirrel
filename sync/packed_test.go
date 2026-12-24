@@ -79,8 +79,8 @@ func TestPackedSizeRouting(t *testing.T) {
 	}
 
 	bigID := f.row(t, "big.bin").ContentID
-	if has, _ := f.store.HasRemoteObject(context.Background(), bigID, "vault"); !has {
-		t.Fatalf("large file has no remote_objects record")
+	if _, err := f.store.GetRemoteObject(context.Background(), bigID, "vault"); err != nil {
+		t.Fatalf("large file has no remote_objects record: %v", err)
 	}
 	if _, err := f.store.GetPackMember(context.Background(), bigID, "vault"); !store.IsNotFound(err) {
 		t.Fatalf("large file wrongly recorded as a pack member")
@@ -397,7 +397,7 @@ func TestPackedDryRunPreview(t *testing.T) {
 	f.wantNoSyncRuns(t, 0)
 	for _, name := range []string{"big.bin", "small.txt"} {
 		id := f.row(t, name).ContentID
-		if has, _ := f.store.HasRemoteObject(context.Background(), id, "vault"); has {
+		if _, err := f.store.GetRemoteObject(context.Background(), id, "vault"); !store.IsNotFound(err) {
 			t.Fatalf("dry-run recorded a remote object for %s", name)
 		}
 		if _, err := f.store.GetPackMember(context.Background(), id, "vault"); !store.IsNotFound(err) {
@@ -425,6 +425,25 @@ func (f *nativeContentFixture) wantNoSyncRuns(t *testing.T, seeded int) {
 	}
 	if syncRuns != seeded {
 		t.Fatalf("sync runs = %d, want %d: a dry run writes none", syncRuns, seeded)
+	}
+}
+
+// wantRefusedRuns asserts that the only sync runs recorded are n refused
+// pushes.
+func (f *nativeContentFixture) wantRefusedRuns(t *testing.T, n int) {
+	t.Helper()
+	runs, err := f.store.ListRuns(context.Background(), store.ListRunsOpts{})
+	if err != nil {
+		t.Fatalf("ListRuns: %v", err)
+	}
+	var statuses []string
+	for _, r := range runs {
+		if r.Kind == store.RunKindSync {
+			statuses = append(statuses, r.Status)
+		}
+	}
+	if want := slices.Repeat([]string{store.RunStatusRefused}, n); !slices.Equal(statuses, want) {
+		t.Fatalf("sync runs = %v, want %v", statuses, want)
 	}
 }
 
