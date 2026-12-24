@@ -57,8 +57,8 @@ func (f retargetFixture) declare(target string) {
 	}
 }
 
-func (f retargetFixture) asDestination() {
-	f.declare(fmt.Sprintf("[destinations.hub]\ntype = \"local\"\nlayout = \"packed\"\nroot = %q\n", f.root))
+func (f retargetFixture) asDestination(settings ...string) {
+	f.declare(fmt.Sprintf("[destinations.hub]\ntype = \"local\"\nlayout = \"packed\"\nroot = %q\n", f.root) + strings.Join(settings, ""))
 }
 
 func (f retargetFixture) asPeer(endpoint string) {
@@ -150,5 +150,24 @@ func TestCLIOffloadAfterAPeerBecomesADestination(t *testing.T) {
 	f.asDestination()
 	f.requireUnproven()
 	f.run("sync", "pics", "--to", "hub", "--init")
+	f.requireFreed()
+}
+
+// TestCLIOffloadAsksNoKeysOfAPeer: the upload records of an encrypted
+// destination, and its lost key, say nothing about a peer that takes its name.
+func TestCLIOffloadAsksNoKeysOfAPeer(t *testing.T) {
+	f := newRetargetFixture(t)
+	key := keyFixture{t: t, configPath: f.configPath, keyPath: filepath.Join(filepath.Dir(f.configPath), "key.txt"), dbPath: f.db}
+	f.asDestination("encrypted = true\n")
+	key.newKeys(1)
+	writeTestFile(t, filepath.Join(f.volume, "a.txt"), "content of a")
+	f.run("index", "pics")
+	f.run("sync", "pics", "--to", "hub", "--init")
+	if err := os.Remove(key.keyPath); err != nil {
+		t.Fatal(err)
+	}
+
+	f.asPeer(f.peerURL)
+	f.run("sync", "pics", "--to", "hub")
 	f.requireFreed()
 }

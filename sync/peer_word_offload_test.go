@@ -506,3 +506,25 @@ func TestOffloadKeepsWhatNoPushSends(t *testing.T) {
 		t.Errorf("sent.txt stayed: %+v", rep.Results)
 	}
 }
+
+// TestOffloadKeepsWhatAHubHeldUnderALostKey: the hub's encrypted destination
+// frees nothing on a machine that only pulled the report of it, whether or not
+// the hub has since lost the key.
+func TestOffloadKeepsWhatAHubHeldUnderALostKey(t *testing.T) {
+	p := setupPeerWord(t)
+	_, content := testKeyFile(t, 1)
+	p.offsite.Encrypted, p.offsite.KeyFile = true, filepath.Join(t.TempDir(), "key.txt")
+	if err := os.WriteFile(p.offsite.KeyFile, content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p.lapAdds(t, "a.txt", "first photo")
+	p.nasPushes(t)
+	p.lapPulls(t)
+	if err := os.Remove(p.offsite.KeyFile); err != nil {
+		t.Fatal(err)
+	}
+
+	p.requireKept(t, "a.txt")
+	p.lapPulls(t)
+	p.requireKept(t, "a.txt")
+}
