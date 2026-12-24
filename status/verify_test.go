@@ -37,7 +37,7 @@ func TestBuildVerifyFailure(t *testing.T) {
 		stateSay string
 	}{
 		{"after a successful sync", store.RunStatusSuccess, false, LevelWarn, "verify-failed"},
-		{"after a partial sync", store.RunStatusPartial, false, LevelWarn, "verify-failed"},
+		{"after a partial sync", store.RunStatusPartial, false, LevelWarn, "partial"},
 		{"after a failed sync", store.RunStatusFailed, false, LevelCritical, "failed"},
 		{"under an alarm", store.RunStatusSuccess, true, LevelCritical, "alarm"},
 	}

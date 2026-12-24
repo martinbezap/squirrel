@@ -71,7 +71,8 @@ func LastSyncLabel(t TargetStatus) string {
 
 // StateLabel names the coverage state, most-specific first: standing states
 // outrank the latest terminal outcome (a failed or partial run — both more
-// recent than any success), which outranks freshness.
+// recent than any success), which outranks a failed verify and then
+// freshness.
 func StateLabel(t TargetStatus) string {
 	switch t.Standing {
 	case StandingAlarm:
@@ -81,14 +82,14 @@ func StateLabel(t TargetStatus) string {
 	case StandingNeedsBootstrap:
 		return "needs-init"
 	}
-	if t.VerifyFailed && t.SyncLevel < LevelCritical {
-		return "verify-failed"
-	}
 	switch t.LastOutcome {
 	case "failed":
 		return "failed"
 	case "partial":
 		return "partial"
+	}
+	if t.VerifyFailed && t.SyncLevel < LevelCritical {
+		return "verify-failed"
 	}
 	if !t.SyncTarget {
 		return "—"
