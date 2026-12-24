@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
+	"strings"
 )
 
 // Run-audit transition kinds. The runs_audit.transition column is free
@@ -104,6 +106,11 @@ const (
 	// note carries the path and where the bytes now are, so the trail lists
 	// what squirrel preserved without vouching for it.
 	TransitionDisplaceUnrecorded = "displace-unrecorded"
+	// TransitionKitCheck records, against its own kind='audit' run, that the
+	// recovery kit and the key file were compared and what they held: the
+	// fingerprint of every key, oldest first. The newest one is what squirrel
+	// expects a key file to hold (see LatestKitCheck).
+	TransitionKitCheck = "kit-check"
 )
 
 // RunAudit is one row of the insert-only runs_audit log: a single
@@ -184,6 +191,48 @@ func (s *Store) ListRunAudit(ctx context.Context, runID int64) ([]RunAudit, erro
 		out = append(out, a)
 	}
 	return out, rows.Err()
+}
+
+// kitCheckKeys starts a kit-check note, so a check that found no key left
+// still has a note.
+const kitCheckKeys = "keys="
+
+// KitCheck is one recorded comparison of the recovery kit with the key file.
+type KitCheck struct {
+	AtNs int64
+	// Fingerprints names every key the check found, oldest first. It is empty
+	// when the check recorded that every key is lost.
+	Fingerprints []string
+}
+
+// Lacking returns the recorded fingerprints that are not among held.
+func (k KitCheck) Lacking(held []string) []string {
+	var lacking []string
+	for _, fingerprint := range k.Fingerprints {
+		if !slices.Contains(held, fingerprint) {
+			lacking = append(lacking, fingerprint)
+		}
+	}
+	return lacking
+}
+
+// LatestKitCheck returns the newest recorded kit check. When there is none,
+// IsNotFound reports true for the error.
+func (s *Store) LatestKitCheck(ctx context.Context) (KitCheck, error) {
+	var (
+		check KitCheck
+		note  string
+	)
+	err := s.db.QueryRowContext(ctx, `
+		SELECT at_ns, note FROM runs_audit WHERE transition = ? ORDER BY id DESC LIMIT 1
+	`, TransitionKitCheck).Scan(&check.AtNs, &note)
+	if err != nil {
+		return KitCheck{}, fmt.Errorf("look up the latest kit check: %w", err)
+	}
+	if keys := strings.TrimPrefix(note, kitCheckKeys); keys != "" {
+		check.Fingerprints = strings.Split(keys, ",")
+	}
+	return check, nil
 }
 
 // nullString maps "" to a NULL sql.NullString and any other value to a
