@@ -2,6 +2,7 @@ package keys
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -242,6 +243,51 @@ func TestWriteInAReadOnlyFolderLeavesTheOldFile(t *testing.T) {
 		t.Fatal("Write succeeded")
 	}
 	assertContent(t, path, first)
+}
+
+// A folder that can be written but not read cannot be flushed.
+func TestWriteInAFolderItCannotReadChangesNothing(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("the folder stays readable")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "key.txt")
+	first := mustAddKey(t, nil)
+	mustWrite(t, path, first)
+	if err := os.Chmod(dir, 0o300); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	if err := Write(path, mustAddKey(t, first)); err == nil {
+		t.Error("Write succeeded")
+	}
+	assertContent(t, path, first)
+	if err := Write(filepath.Join(dir, "new.txt"), first); err == nil {
+		t.Error("Write of a new file succeeded")
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	assertOnly(t, dir, "key.txt")
+}
+
+func TestAFailedFlushSaysTheNewKeyFileIsInPlace(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "key.txt")
+	first := mustAddKey(t, nil)
+	mustWrite(t, path, first)
+	second := mustAddKey(t, first)
+
+	flush := flushFolder
+	t.Cleanup(func() { flushFolder = flush })
+	refused := errors.New("flush refused")
+	flushFolder = func(*os.File) error { return refused }
+	err := Write(path, second)
+
+	const want = "the new key file is in place and the new kit is the right one"
+	if !errors.Is(err, refused) || !strings.Contains(err.Error(), want) {
+		t.Errorf("Write = %v, want it to say %q", err, want)
+	}
+	assertContent(t, path, second)
 }
 
 func encrypt(t *testing.T, to age.Recipient, plain string) []byte {
