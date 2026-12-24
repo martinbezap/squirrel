@@ -19,20 +19,18 @@ import (
 	"github.com/klauspost/compress/zstd"
 	"github.com/zeebo/blake3"
 
+	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/store"
 )
 
 // PacksDirName holds the packed layout's tar.zst packs and the per-run
 // placement maps at the destination root: packs/<pack-key hex> is one
-// immutable pack (raw compressed bytes, encrypted by the crypt overlay
-// when the destination has one), packs/map-<run id> the run's placement
-// map (see PlacementEntry). Like objects/, the directory is
-// destination-global — packs are addressed by the BLAKE3 of their
-// compressed bytes, so an identical pack assembled from an identical
-// content set names the same file — and run ids are globally unique, so a
-// map name never collides across volumes. An encrypted destination keys
-// the pack basename (namer.pack); the map keeps its run id, which recovery
-// needs in order to replay in order.
+// immutable pack (raw compressed bytes), packs/map-<run id> the run's
+// placement map (see PlacementEntry). Like objects/, the directory is
+// destination-global — packs are addressed by the BLAKE3 of their compressed
+// bytes, so an identical pack assembled from an identical content set names
+// the same file — and run ids are globally unique, so a map name never
+// collides across volumes.
 const PacksDirName = "packs"
 
 // packMapPrefix names a run's placement map under PacksDirName.
@@ -46,8 +44,7 @@ const packMapPrefix = "map-"
 //
 // Replaying a volume's manifest segments (path→blake3) together with every
 // placement map (blake3→pack, offset, length; the highest run id wins)
-// reconstructs path → hash →
-// (pack, offset, length): decompress packs/<pack> with stock zstd, then the
+// reconstructs path → hash → (pack, offset, length): decompress packs/<pack> with stock zstd, then the
 // member's bytes are the offset..offset+length slice of the uncompressed
 // tar (equivalently, the tar member named <blake3>). The format is stable
 // so a small external script can recover data from the destination without
@@ -80,8 +77,8 @@ func encodePlacementMap(placements []PlacementEntry) ([]byte, error) {
 // PackPreview reports the pack side of a packed --dry-run push: the
 // content that would be bundled into packs rather than uploaded as
 // per-hash objects. It is populated only by a packed dry-run; zero-valued
-// for every other push (a real packed push and a content-addressed
-// dry-run both leave it zero, reporting only through Transfer).
+// for every other push (a real packed push leaves it zero, reporting only
+// through Transfer).
 //
 // Bytes is the uncompressed member total — the compressed pack size is
 // unknown until a pack is assembled, which a dry-run must not do — and
@@ -99,29 +96,44 @@ type PackPreview struct {
 	SizeBand int64 // destination pack_size (target compressed pack size)
 }
 
-// packedHandler pushes a volume to a packed destination. Content at
-// or above dest.PackThreshold lands as a per-hash object exactly as the
-// content-addressed layout does (reusing contentPusher's object path);
-// content below the threshold is bundled into immutable tar.zst packs. Each
-// run writes a placement map locating its newly packed content plus the
-// same per-volume manifest segment the content-addressed layout writes, so
+// packedHandler pushes a volume to a packed destination. Content at or above
+// dest.PackThreshold lands as an object of its own; content below it is
+// bundled into immutable tar.zst packs. Each run writes a placement map
+// locating its newly packed content plus a per-volume manifest segment, so
 // the two together recover path → hash → bytes with no SQLite.
 //
-// Durability: this handler uploads packs, records them in the local
-// packs/pack_members tables, reads each pack's scan-back fingerprint into
-// remote_packs, and advances the destination durability vector — as
-// fingerprint-verified, never presence+size — only once every present
-// content of the pair is fingerprint-verified (see advanceMethod). The
-// offload gate then certifies a packed content through its pack's verified
-// remote_packs row. Large files reuse the content-addressed object path and
-// keep its per-object remote_objects record and fingerprint capture.
+// Durability: this handler uploads objects and packs, records each with the
+// fingerprint its landing confirmed, and advances the destination durability
+// vector — as fingerprint-verified — only once every present content of the
+// pair is fingerprint-verified (see advanceMethod). The offload gate then
+// certifies a packed content through its pack's verified remote_packs row,
+// and a large one through its object's remote_objects row.
 type packedHandler struct {
-	contentPusher
+	store *store.Store
+	vol   *config.Volume
+	dest  *config.Destination
+	art   *artifactStore
 }
 
 func (h *packedHandler) TargetName() string { return h.dest.Name }
 
 func (h *packedHandler) sealed() {}
+
+func (h *packedHandler) shelf(runID int64) *snapshotShelf { return h.art.shelf(runID) }
+
+func (h *packedHandler) markers(ctx context.Context, _ *Report, _ int64, opts Options) error {
+	return h.art.markers(ctx, opts)
+}
+
+func (h *packedHandler) rootEmpty(ctx context.Context) (bool, error) { return h.art.rootEmpty(ctx) }
+
+// firstPush lets a packed layout start over whatever the destination holds:
+// an artifact already at its name is confirmed and adopted, never replaced.
+func (h *packedHandler) firstPush(context.Context, int64) error { return nil }
+
+func (h *packedHandler) reconcile(ctx context.Context, rep *Report, _, runID int64) error {
+	return h.art.reconcile(ctx, rep, runID)
+}
 
 func (h *packedHandler) Push(ctx context.Context, opts Options) (Report, error) {
 	defer h.art.close()
@@ -130,7 +142,7 @@ func (h *packedHandler) Push(ctx context.Context, opts Options) (Report, error) 
 		rep.Verification.Method = VerifyMethodPresenceSize
 		return rep, fmt.Errorf("volume %q: the name collides with the destination-root %s/ directory of packed destination %q — rename the volume or use a mirrored destination", h.vol.Name, h.vol.Name, h.dest.Name)
 	}
-	return pushThrough(ctx, h.target(), h, opts)
+	return pushThrough(ctx, pushTarget{store: h.store, vol: h.vol, dest: h.dest}, h, opts)
 }
 
 // packedOps is the packed translation of a plan: the large content routed
@@ -157,8 +169,8 @@ type landedPack struct {
 	fingerprint *remoteChecksum
 }
 
-// preview reports the object side on rep.Transfer, exactly as the
-// content-addressed preview does, and the pack side on rep.PackPreview.
+// preview reports the object side on rep.Transfer and the pack side on
+// rep.PackPreview.
 func (o *packedOps) preview(rep *Report) {
 	o.objects.preview(rep)
 	rep.PackPreview = previewPacks(o.members, o.packSize)
@@ -224,7 +236,7 @@ func (h *packedHandler) execute(ctx context.Context, rep *Report, runID int64, o
 }
 
 // seal writes the placement map (the layout's landing evidence) and the
-// manifest segment, then records the packs and reads their fingerprints.
+// manifest segment, then records the packs and their fingerprints.
 // A pack_members row therefore always has its bytes, and their location,
 // offsite, and a run that failed earlier left nothing here to re-pack.
 func (h *packedHandler) seal(ctx context.Context, rep *Report, runID int64, p pushPlan, ops *packedOps) error {
@@ -241,7 +253,7 @@ func (h *packedHandler) seal(ctx context.Context, rep *Report, runID int64, p pu
 	if err := h.store.InsertPacks(ctx, writes); err != nil {
 		return fmt.Errorf("record packs for run %d: %w", runID, err)
 	}
-	h.capturePackFingerprints(ctx, rep, runID, ops.packs)
+	h.recordPackUploads(ctx, rep, runID, ops.packs)
 	return nil
 }
 
@@ -256,8 +268,8 @@ func (h *packedHandler) seal(ctx context.Context, rep *Report, runID int64, p pu
 //
 // The placement map and manifest segment are deliberately NOT in that
 // pending set: they are re-derivable squirrel-written metadata that carry
-// no scan-back fingerprint, and seal confirmed both landed at their
-// expected size before this runs.
+// no recorded fingerprint, and seal confirmed both landed before this
+// runs.
 //
 // Gating on the whole pending set rather than this run's writes is the
 // friction-log F13 fix: a run that packs nothing no longer advances
@@ -275,18 +287,13 @@ func (h *packedHandler) advanceMethod(ctx context.Context, rep *Report, p pushPl
 	return store.VerifyMethodFingerprint, nil
 }
 
-// capturePackFingerprints records a per-destination upload row for each
-// landed pack, with the fingerprint its landing confirmed or, failing
-// that, one read back over the shared capture surface on the packs/
-// directory. Every pack exceeds the multipart threshold, so on s3 the
-// composite ETag is read from the S3 API (never rclone's md5 slot, which
-// is blank for a multipart object); other rclone backends read `rclone
-// lsjson --hash`. A pack whose fingerprint could not be read stays pending
-// (checksum NULL) with a warning — never a fabricated value. The whole-pair
-// pending tally (CountVolumeContentsPendingFingerprint) is what
-// advanceMethod gates the vector advance on, so this returns nothing.
-func (h *packedHandler) capturePackFingerprints(ctx context.Context, rep *Report, runID int64, packs []landedPack) {
-	targets := make([]captureTarget, 0, len(packs))
+// recordPackUploads records a per-destination upload row for each landed
+// pack, with the fingerprint its landing confirmed. A pack that landed without
+// one stays pending (checksum NULL) with a warning — never a fabricated value.
+// The whole-pair pending tally is what advanceMethod gates the vector advance
+// on, so this returns nothing.
+func (h *packedHandler) recordPackUploads(ctx context.Context, rep *Report, runID int64, packs []landedPack) {
+	var pending int
 	for _, lp := range packs {
 		w := lp.write
 		pack, err := h.store.GetPackByKey(ctx, w.Pack.PackKey)
@@ -308,31 +315,21 @@ func (h *packedHandler) capturePackFingerprints(ctx context.Context, rep *Report
 			rep.Fingerprints++
 			continue
 		}
-		packID := pack.ID
-		targets = append(targets, captureTarget{
-			name:  h.names().pack(w.Pack.PackKey),
-			label: "pack",
-			record: func(ctx context.Context, algo, value string) error {
-				return h.store.SetRemotePackFingerprint(ctx, packID, h.dest.Name, algo, value, store.NowNs())
-			},
-		})
+		pending++
 	}
-	if len(targets) > 0 {
-		h.art.capture(ctx, rep, PacksDirName, targets)
-	}
+	h.art.warnUnfingerprinted(rep, PacksDirName, pending)
 }
 
 // landed reports whether runID's placement map is at the destination.
 // Every successful packed run uploads one (empty when no small content was
 // new), so its absence means the recorded history belongs to a different
-// layout — a mirror leaves no map, a content-addressed root leaves objects
-// and segments but no packs/ map — or a wiped root.
+// layout — a mirror leaves no map — or a wiped root.
 func (h *packedHandler) landed(ctx context.Context, runID int64) (bool, error) {
 	return h.art.exists(ctx, mapName(runID))
 }
 
 func (h *packedHandler) foreignHistory(runID int64) error {
-	return fmt.Errorf("destination %q: the last successful sync (run %d) left no pack placement map at %s — its history is not packed (a mirror or content-addressed root); point the layout at a fresh destination or root, or (after wiping the remote root) run `squirrel destination reset %s`, instead of switching an existing one: %w", h.dest.Name, runID, h.art.where(mapName(runID)), h.dest.Name, ErrRefused)
+	return fmt.Errorf("destination %q: the last successful sync (run %d) left no pack placement map at %s — its history is not packed (a mirror root); point the layout at a fresh destination or root, or (after wiping the remote root) run `squirrel destination reset %s`, instead of switching an existing one: %w", h.dest.Name, runID, h.art.where(mapName(runID)), h.dest.Name, ErrRefused)
 }
 
 // routeBySize splits the planned uploads by dest.PackThreshold: content at
@@ -429,8 +426,7 @@ func (h *packedHandler) buildOnePack(srcs []store.PathDelta, start int, level zs
 
 // uploadPack lands one staged pack at packs/<pack-key hex>, confirmed at
 // its compressed size and its key — the BLAKE3 of those bytes — then
-// removes the temp file. Through a crypt overlay the reported size is the
-// decrypted length, which is the compressed pack, so it compares directly.
+// removes the temp file.
 func (h *packedHandler) uploadPack(ctx context.Context, runID int64, pack assembledPack) (*remoteChecksum, error) {
 	defer func() { _ = os.Remove(pack.tmpPath) }()
 	fingerprint, err := putArtifact(ctx, h.art, runID, artifactPut{name: h.packName(pack.key), src: pack.tmpPath, size: pack.compressedSize, sum: pack.key})
@@ -455,7 +451,7 @@ func (h *packedHandler) uploadPlacementMap(ctx context.Context, placements []Pla
 // packName is one pack under the destination-root packs/ directory. The
 // basename is namer.pack's.
 func (h *packedHandler) packName(packKey []byte) string {
-	return path.Join(PacksDirName, h.names().pack(packKey))
+	return path.Join(PacksDirName, namerFor(h.dest).pack(packKey))
 }
 
 // mapName is one run's placement map under the destination-root packs/
@@ -597,7 +593,7 @@ func newPackWriter(dst io.Writer, level zstd.EncoderLevel) (*packWriter, error) 
 // span in the uncompressed tar. The bytes are re-hashed as they are read
 // and a drift from the indexed hash fails the build (errContentDrift), so a
 // size+mtime-preserving in-place edit never lands in a pack under the wrong
-// hash — the content-addressed invariant, applied to packed content.
+// hash — the invariant every stored object holds, applied to packed content.
 func (p *packWriter) add(src packSource) error {
 	f, err := os.Open(src.srcPath)
 	if err != nil {

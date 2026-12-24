@@ -11,8 +11,8 @@ import (
 )
 
 // TestOffloadIncapableTargetAbortsUpFront: a required target that can never
-// satisfy the gate (a mirror-layout crypt destination — size+mtime forever,
-// no fingerprint path) aborts the whole offload before any run row opens or
+// satisfy the gate (an sftp mirror — presence+size forever, no fingerprint
+// path) aborts the whole offload before any run row opens or
 // any candidate is walked, with a message naming the target and the reason.
 // This is the fail-fast surface: without it every file would report
 // not-durable forever with no hint the policy itself is the problem.
@@ -24,7 +24,7 @@ func TestOffloadIncapableTargetAbortsUpFront(t *testing.T) {
 	runsBefore := countRuns(t, s)
 
 	dests := map[string]*config.Destination{
-		"backup": {Name: "backup", Type: "sftp", Layout: config.LayoutMirror, Crypt: &config.Crypt{Password: "obscured"}},
+		"backup": {Name: "backup", Type: "sftp", Layout: config.LayoutMirror},
 	}
 	rep, err := Offload(context.Background(), s, root, Options{
 		Name: volName, Paths: []string{"."}, Require: []string{"backup"}, RequireDests: dests,
@@ -68,13 +68,13 @@ func TestCheckTargetsCanGateRelayed(t *testing.T) {
 	// Incapable relayed verdict → abort naming target, reason, and peer.
 	incapable := []RelayedTargetCapability{{
 		Target: "s3archive", Peer: "nas", CanGate: false,
-		Reason: "shallow path-mirrored crypt destination",
+		Reason: "sftp mirror destination",
 	}}
 	err := checkTargetsCanGate(require, nil, incapable)
 	if err == nil {
 		t.Fatal("checkTargetsCanGate with an incapable relayed target = nil, want abort")
 	}
-	for _, want := range []string{`"s3archive"`, "shallow path-mirrored crypt destination", `peer "nas"`} {
+	for _, want := range []string{`"s3archive"`, "sftp mirror destination", `peer "nas"`} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("err = %v, want it to contain %q", err, want)
 		}
@@ -105,7 +105,7 @@ func TestOffloadRelayedIncapableTargetAbortsUpFront(t *testing.T) {
 
 	relayed := []RelayedTargetCapability{{
 		Target: "cloudbox", Peer: "nas", CanGate: false,
-		Reason: "shallow path-mirrored crypt destination",
+		Reason: "sftp mirror destination",
 	}}
 	rep, err := Offload(context.Background(), s, root, Options{
 		Name: volName, Paths: []string{"."}, Require: []string{"cloudbox"}, RelayedCaps: relayed,
@@ -113,7 +113,7 @@ func TestOffloadRelayedIncapableTargetAbortsUpFront(t *testing.T) {
 	if err == nil {
 		t.Fatalf("Offload succeeded, want fail-fast; report = %+v", rep)
 	}
-	for _, want := range []string{`"cloudbox"`, "shallow path-mirrored crypt destination", `peer "nas"`} {
+	for _, want := range []string{`"cloudbox"`, "sftp mirror destination", `peer "nas"`} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("err = %v, want it to contain %q", err, want)
 		}
@@ -154,7 +154,7 @@ func TestOffloadRelayedCapablePendingStillWalks(t *testing.T) {
 }
 
 // TestOffloadCapableTargetPendingStillWalks: a required target that is
-// structurally capable (a content-addressed destination) but whose durability
+// structurally capable (a packed destination) but whose durability
 // evidence is not yet recorded must NOT fail fast — supplying its config to
 // the pre-check does not turn a genuinely-pending state into an abort. The
 // offload walks per file and reports OutcomeNotDurable, exactly as before
@@ -168,7 +168,7 @@ func TestOffloadCapableTargetPendingStillWalks(t *testing.T) {
 	self := selfNode(t, s)
 
 	dests := map[string]*config.Destination{
-		"t1": {Name: "t1", Type: "sftp", Layout: config.LayoutContentAddressed},
+		"t1": {Name: "t1", Type: "sftp", Layout: config.LayoutPacked},
 	}
 	rep, err := Offload(context.Background(), s, root, Options{
 		Name: volName, Paths: []string{"."}, Require: []string{"t1"}, RequireDests: dests,

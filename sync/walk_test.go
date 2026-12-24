@@ -149,7 +149,7 @@ func TestNodeSyncMerkleWalkSecondSyncIsScoped(t *testing.T) {
 	totalFiles := len(leaves) * filesPerLeaf
 
 	// First sync: every file transfers and lands on the receiver.
-	rep1, err := SyncNode(context.Background(), f.initStore, f.initVol, f.node, Options{Shallow: true})
+	rep1, err := SyncNode(context.Background(), f.initStore, f.initVol, f.node, Options{})
 	if err != nil {
 		t.Fatalf("first SyncNode: %v (rep=%+v)", err, rep1)
 	}
@@ -175,7 +175,7 @@ func TestNodeSyncMerkleWalkSecondSyncIsScoped(t *testing.T) {
 	}
 	f.indexInitiator(t)
 
-	rep2, err := SyncNode(context.Background(), f.initStore, f.initVol, f.node, Options{Shallow: true})
+	rep2, err := SyncNode(context.Background(), f.initStore, f.initVol, f.node, Options{})
 	if err != nil {
 		t.Fatalf("second SyncNode: %v (rep=%+v)", err, rep2)
 	}
@@ -242,7 +242,7 @@ func TestNodeSyncMerkleWalkInitiatorOnlySubtreeShortCircuits(t *testing.T) {
 	}
 	f.indexInitiator(t)
 
-	if _, err := SyncNode(context.Background(), f.initStore, f.initVol, f.node, Options{Shallow: true}); err != nil {
+	if _, err := SyncNode(context.Background(), f.initStore, f.initVol, f.node, Options{}); err != nil {
 		t.Fatalf("SyncNode: %v", err)
 	}
 	// One request for the root (which finds the whole subtree
@@ -300,7 +300,7 @@ func TestNodeSyncRefusesLegacyReceiver(t *testing.T) {
 		t.Fatalf("seed file: %v", err)
 	}
 	f.indexInitiator(t)
-	_, err := SyncNode(context.Background(), f.initStore, f.initVol, f.node, Options{Shallow: true})
+	_, err := SyncNode(context.Background(), f.initStore, f.initVol, f.node, Options{})
 	if err == nil {
 		t.Fatal("SyncNode succeeded against a v1 receiver; want a refusal")
 	}

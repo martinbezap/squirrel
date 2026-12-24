@@ -6,9 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path"
 	"path/filepath"
-	"strconv"
 	"time"
 
 	"github.com/mbertschler/squirrel/config"
@@ -18,11 +16,10 @@ import (
 	"github.com/mbertschler/squirrel/volmark"
 )
 
-// HistoryDirName is the directory at the destination, per volume, where
-// overwritten files are moved to preserve destination immutability.
-// rclone receives a path under this name as its --backup-dir argument.
-// The dotfile prefix keeps it out of casual browsing without hiding it
-// from `ls -a`.
+// HistoryDirName is the directory at a mirror destination, per volume, where
+// a push moves whatever it is about to overwrite, to preserve destination
+// immutability. The dotfile prefix keeps it out of casual browsing without
+// hiding it from `ls -a`.
 const HistoryDirName = ".squirrel-history"
 
 // ConflictsDirName is the agent-side equivalent of HistoryDirName for
@@ -35,11 +32,9 @@ const HistoryDirName = ".squirrel-history"
 const ConflictsDirName = ".squirrel-conflicts"
 
 // RestoreHistoryDirName is the local-side counterpart of
-// HistoryDirName: when restore runs in-place against a populated
-// vol.Path, rclone's --backup-dir is set to
-// <vol.Path>/<RestoreHistoryDirName>/run-<id>/ so any overwritten
-// bytes are preserved under a per-run subdirectory rather than
-// destroyed atomically by rclone copy.
+// HistoryDirName: a restore running in-place against a populated vol.Path
+// moves each file it replaces to
+// <vol.Path>/<RestoreHistoryDirName>/run-<id>/ first.
 const RestoreHistoryDirName = ".squirrel-restore-history"
 
 // IndexDirName is the per-volume directory at the destination where the
@@ -80,14 +75,10 @@ func terminalStatus(status string, runErr error) string {
 	return status
 }
 
-// Options shapes one Sync invocation.
+// Options shapes one push.
 type Options struct {
-	// Shallow drops --checksum so rclone uses its default size+mtime
-	// comparison. Faster but with no content comparison at all. Off by
-	// default — squirrel privileges integrity over speed.
-	Shallow bool
-	// DryRun forwards --dry-run to rclone. No bytes are transferred and no
-	// runs row is written (the prerequisite check still happens).
+	// DryRun previews the push: nothing is transferred and no runs row is
+	// written (the prerequisite check still happens).
 	DryRun bool
 	// Init authorises the writing of a fresh .squirrel-volume marker
 	// when the destination's per-volume directory does not yet carry
@@ -101,11 +92,10 @@ type Options struct {
 	// "started a goroutine, want a runID" gap without polling. Not
 	// invoked in DryRun mode (no row is written).
 	OnRunID func(runID int64)
-	// Progress, if non-nil, receives in-flight progress events derived
-	// from rclone's periodic stats output. The callback is invoked
-	// synchronously from rclone's stderr-reader goroutine; callers
-	// must keep it cheap (non-blocking channel send is the canonical
-	// shape). nil means no-op.
+	// Progress, if non-nil, receives in-flight progress events from a mirror
+	// or peer push. The callback is invoked synchronously while the push
+	// waits for it; callers must keep it cheap (non-blocking channel send is
+	// the canonical shape). nil means no-op.
 	Progress func(runevents.Progress)
 	// Snapshot, if non-nil, drives the snapshot-on-sync feature (#75):
 	// after a run reaches a terminal success/partial state, a VACUUM INTO
@@ -115,10 +105,9 @@ type Options struct {
 	Snapshot *Snapshotter
 }
 
-// Report is the outcome of one Sync invocation. Volume and Destination
+// Report is the outcome of one push or restore. Volume and Destination
 // echo the inputs for diagnostic clarity. RunID is the runs.id row that
-// was inserted; zero in dry-run mode. Transfer is the parsed rclone
-// summary, surfaced verbatim so callers can render whatever they need.
+// was inserted; zero in dry-run mode. Transfer counts what moved.
 type Report struct {
 	Volume      string
 	Destination string
@@ -132,8 +121,7 @@ type Report struct {
 	// AlreadyCorrect counts the paths the destination already held
 	// correctly, so a no-op-because-in-sync is distinguishable from a
 	// no-op-because-empty in the summary (transferred=0 alone is
-	// ambiguous — friction F7). For rclone bucket pushes and restores it
-	// is rclone's already-matching count; for peer syncs the handler
+	// ambiguous — friction F7). For peer syncs the handler
 	// derives it as present-total minus the paths the sync acted on
 	// (the Merkle walk never sends identical folders to /plan, so it
 	// cannot be counted from the disposition list alone).
@@ -153,7 +141,7 @@ type Report struct {
 	// restores and dry runs.
 	Verification VerifyResult
 	// FinishErr captures a failure to write the runs row's terminal state.
-	// It is independent of rclone success — the bytes may have transferred
+	// It is independent of the transfer's success — the bytes may have transferred
 	// correctly but the audit-trail row got stuck in 'running'. Callers
 	// should surface this distinctly from Transfer errors.
 	FinishErr error
@@ -162,17 +150,16 @@ type Report struct {
 	// .squirrel-history directory" so the user knows that content was
 	// silently filtered from the upload.
 	Warnings []string
-	// Fingerprints counts the provider checksums recorded for this run's
-	// freshly uploaded content-addressed objects (the scan-back
-	// fingerprint later `squirrel verify` passes compare against). Zero
-	// for other handler types; objects whose backend exposed no checksum
+	// Fingerprints counts the fingerprints recorded for the objects and
+	// packs this run landed, which later `squirrel verify` passes compare
+	// against. Zero for other layouts; artifacts that landed without one
 	// surface in Warnings instead.
 	Fingerprints int64
 	// PackPreview is populated only by a packed --dry-run push: the
 	// pack-side routing of the preview (content that would be bundled into
 	// packs, an estimated pack count, and the pack-size band). The
-	// object side of the preview rides on Transfer, as it does for the
-	// content-addressed dry-run. Zero-valued for every other push.
+	// object side of the preview rides on Transfer. Zero-valued for every
+	// other push.
 	PackPreview PackPreview
 	// NodeReceiverRunID is set on a successful node-sync handshake and
 	// echoed in the CLI output so the operator can join the two halves
@@ -249,8 +236,8 @@ type Report struct {
 // loser sees the winner's row and returns the "already running"
 // diagnostic from alreadyRunningErr. Stale 'running' rows from crashed
 // runs keep blocking here until cleared by `squirrel runs fail` (#37).
-func RunPair(ctx context.Context, s *store.Store, tools Tools, p Pair, opts Options) (Report, error) {
-	h, err := HandlerFor(s, tools, p)
+func RunPair(ctx context.Context, s *store.Store, kopia *Kopia, p Pair, opts Options) (Report, error) {
+	h, err := HandlerFor(s, kopia, p)
 	if err != nil {
 		rep := Report{Destination: p.TargetName()}
 		if p.Volume != nil {
@@ -280,88 +267,11 @@ func RunPair(ctx context.Context, s *store.Store, tools Tools, p Pair, opts Opti
 
 // alreadyRunningErr formats the diagnostic returned when a sync is
 // refused because another run of the same (volume, target) is still in
-// flight. Centralised so the bucket and peer paths surface identical
-// wording.
+// flight. Centralised so every push surfaces identical wording.
 func alreadyRunningErr(volName, target string, blocker *store.Run) error {
 	return fmt.Errorf("sync of %s → %s already running (run=%d, started %s)",
 		volName, target, blocker.ID,
 		time.Unix(0, blocker.StartedAtNs).UTC().Format(time.RFC3339))
-}
-
-// Sync runs one (volume, destination) pair via rclone. It:
-//  1. Checks the volume has been indexed (errors otherwise).
-//  2. Atomically inserts a 'running' runs row (refusing if another sync
-//     of the pair is already in flight) and defers its terminal update.
-//  3. Composes rclone arguments: copy, integrity flags, backup-dir under
-//     the destination's per-volume HistoryDirName/<run-id>/, and a filter
-//     that hides .squirrel-history from rclone's comparison entirely.
-//  4. Invokes rclone via the wrapper and finalises the run.
-func Sync(ctx context.Context, s *store.Store, rcl *Rclone, vol *config.Volume, dest *config.Destination, opts Options) (rep Report, err error) {
-	rep = Report{Volume: vol.Name, Destination: dest.Name}
-	if w := historyDirInSourceWarning(vol); w != "" {
-		rep.Warnings = append(rep.Warnings, w)
-	}
-	if w := cryptVerificationWarning(dest, opts.Shallow); w != "" {
-		rep.Warnings = append(rep.Warnings, w)
-	}
-
-	volID, err := requireIndexedVolume(ctx, s, vol)
-	if err != nil {
-		return rep, err
-	}
-
-	// Marker gate, read and (with --init) written through the same
-	// overlay the transfer uses. The dry-run path skips: it never writes,
-	// and refusing a dry-run on an uninitialised destination would
-	// prevent the "preview what would happen" workflow.
-	if !opts.DryRun {
-		if merr := ensureRemoteDestinationMarker(ctx, s, rcl, dest, vol.Name, opts.Init); merr != nil {
-			// A marker refusal fires before the sync run is allocated, so
-			// record it as its own terminal 'refused' run — otherwise a
-			// month-dead backup disk produces zero red anywhere but agent
-			// stderr (#157, F26).
-			return recordSyncRefusal(ctx, s, volID, dest.Name, &rep, merr)
-		}
-	}
-
-	runID, err := beginSyncRunGuarded(ctx, s, opts.DryRun, store.SyncRunSpec{
-		VolumeID:    volID,
-		Destination: dest.Name,
-		Shallow:     EffectiveShallow(dest, opts.Shallow),
-	}, vol.Name)
-	if err != nil {
-		return rep, err
-	}
-	if opts.OnRunID != nil && runID != 0 {
-		opts.OnRunID(runID)
-	}
-
-	if !opts.DryRun {
-		if rep.durabilityAdvance, err = captureDurabilityAdvance(ctx, s, volID); err != nil {
-			// The runs row is already allocated; close it as failed so a
-			// capture error (context cancel, transient DB) before rclone
-			// starts cannot leave it stuck in 'running'.
-			rep.RunID = runID
-			rep.Transfer.FatalError = true
-			rep.Transfer.FailedFiles = []FailedFile{{Message: err.Error()}}
-			finishRun(ctx, s, opts.DryRun, runID, &rep)
-			return rep, err
-		}
-	}
-
-	err = runRcloneOperation(ctx, s, rcl, opts.DryRun, runID, &rep, opts.Progress,
-		func(runID int64) ([]string, error) {
-			return buildRcloneArgs(vol, dest, runID, opts)
-		})
-	if !opts.DryRun {
-		rep.Verification = rcloneVerification(dest, opts, &rep)
-	}
-	// runRcloneOperation's deferred finishRun has committed the run's
-	// terminal state by now, so the snapshot reflects this run's own row.
-	// Destination syncs are eligible for the cloud ride-along; the
-	// Snapshotter no-ops on dry-run and on non-terminal-success states.
-	opts.Snapshot.afterSync(ctx, &rep, rcloneShelf{rcl: rcl, dir: indexDirURI(dest, vol.Name)})
-	return rep, err
 }
 
 // captureDurabilityAdvance snapshots the volume's present-set origin
@@ -405,8 +315,7 @@ func recordSyncRefusal(ctx context.Context, s *store.Store, volID int64, destNam
 	return *rep, refErr
 }
 
-// beginSyncRunGuarded is the sync-allocator the bucket and peer paths
-// share. It honours dry-run (returns 0 with no DB write) and delegates
+// beginSyncRunGuarded is the sync-allocator every push shares. It honours dry-run (returns 0 with no DB write) and delegates
 // to store.BeginSyncRunIfClear for the atomic gate. A blocked attempt
 // is rendered via alreadyRunningErr using the supplied volume name —
 // the caller knows it, the store row only carries the destination
@@ -423,56 +332,6 @@ func beginSyncRunGuarded(ctx context.Context, s *store.Store, dryRun bool, spec 
 		return 0, alreadyRunningErr(volName, spec.Destination, blocker)
 	}
 	return id, nil
-}
-
-// runRcloneOperation is the shared scaffold for Sync and Restore: it
-// invokes rclone via buildArgs, coerces a bare invocation failure into
-// FatalError, and arranges the deferred FinishRun that mutates *rep
-// before the helper returns. The runs row is allocated by the caller
-// (Sync uses the guarded sync allocator; Restore uses beginRestoreRun)
-// so the gate logic stays out of the rclone scaffold.
-func runRcloneOperation(
-	ctx context.Context,
-	s *store.Store,
-	rcl *Rclone,
-	dryRun bool,
-	runID int64,
-	rep *Report,
-	progress func(runevents.Progress),
-	buildArgs func(runID int64) ([]string, error),
-) (err error) {
-	rep.RunID = runID
-	defer func() {
-		finishRun(ctx, s, dryRun, runID, rep)
-	}()
-
-	args, err := buildArgs(runID)
-	if err != nil {
-		// Synthesise a FailedFile entry so the deferred finishRun
-		// writes a meaningful err message into the runs row — otherwise
-		// `squirrel runs` shows "failed" with no reason, hiding the
-		// (e.g.) runID=0 guard from forensic readers.
-		rep.Transfer.FatalError = true
-		rep.Transfer.FailedFiles = []FailedFile{{Message: err.Error()}}
-		return err
-	}
-	rep.Transfer, err = rcl.RunWithProgress(ctx, progress, args...)
-	if err != nil {
-		if rep.Transfer.Errors == 0 && !rep.Transfer.FatalError {
-			// Invocation failed without a parseable error count: treat as fatal.
-			rep.Transfer.FatalError = true
-		}
-		// Ensure a diagnostic reaches the run row's error column and the
-		// CLI output even when rclone logged no per-file error event — auth,
-		// host-key, and config failures print to stderr, not the JSON log
-		// (#157, F6/F15). The returned error already folds in the stderr
-		// tail, so it is the most complete single message available.
-		if len(rep.Transfer.FailedFiles) == 0 {
-			rep.Transfer.FailedFiles = []FailedFile{{Message: err.Error()}}
-		}
-		return fmt.Errorf("rclone: %w", err)
-	}
-	return nil
 }
 
 // requireIndexedVolume looks up the volume row by name and ensures at
@@ -507,38 +366,32 @@ func requireIndexedVolume(ctx context.Context, s *store.Store, vol *config.Volum
 }
 
 // beginRestoreRun inserts a kind='restore' runs row, unless dryRun is
-// set in which case it returns (0, nil) and no row is written. shallow
-// records whether the restore compared only size+mtime so the runs row
-// says which pulls were content-compared. Restore is not gated
+// set in which case it returns (0, nil) and no row is written. Restore is not gated
 // against concurrency the way sync is — the destination is the read side
 // here, and parallel restores into separate ToPath targets are a
 // legitimate workflow.
-func beginRestoreRun(ctx context.Context, s *store.Store, dryRun bool, volID int64, destName string, shallow bool) (int64, error) {
+func beginRestoreRun(ctx context.Context, s *store.Store, dryRun bool, volID int64, destName string) (int64, error) {
 	if dryRun {
 		return 0, nil
 	}
-	id, err := s.BeginRun(ctx, store.RunKindRestore, volID, destName, shallow)
+	id, err := s.BeginRun(ctx, store.RunKindRestore, volID, destName, false)
 	if err != nil {
 		return 0, fmt.Errorf("begin restore run: %w", err)
 	}
 	return id, nil
 }
 
-// finishRun is the deferred terminal-state writer shared by Sync and
-// Restore. A FinishRun failure would otherwise leave the run row stuck
-// in 'running' and only surface during the next `squirrel runs`
-// listing; recording it on rep.FinishErr lets the CLI surface it next
-// to the rclone outcome on this very run.
+// finishRun writes a restore's terminal state. A FinishRun failure would
+// otherwise leave the run row stuck in 'running' and only surface during the
+// next `squirrel runs` listing; recording it on rep.FinishErr lets the CLI
+// surface it next to the restore's outcome on this very run.
 func finishRun(ctx context.Context, s *store.Store, dryRun bool, runID int64, rep *Report) {
 	rep.Status = deriveStatus(rep.Transfer)
-	// rclone's "checks" are the files it found already matching at the
-	// destination and did not transfer — exactly the already-correct
-	// count the summary reports (F7). Peer syncs set this themselves.
+	// The files found already correct at the target, which the summary
+	// reports beside the ones written (F7).
 	rep.AlreadyCorrect = rep.Transfer.Checked
-	// The transfers are the other half of that split, and they are what
-	// this run actually changed at the destination — the number the
-	// no-op fold keys on (#182). Recording it here makes `already_correct`
-	// and the fold two views of one rclone summary.
+	// The files written are what this run actually changed — the number the
+	// no-op fold keys on (#182).
 	rep.Changed = knownChanged(rep.Transfer.Transferred)
 	if dryRun || runID == 0 {
 		return
@@ -562,8 +415,8 @@ func knownChanged(n int64) sql.NullInt64 {
 
 // finishRunRow writes a run's terminal state through the changed-count-aware
 // store call when the driver reported one, and through the plain FinishRun
-// (leaving runs.changed_count NULL) when it did not. Shared by the rclone
-// scaffold and the curated handlers so both make the same choice.
+// (leaving runs.changed_count NULL) when it did not. Shared by restores and
+// the curated handlers so both make the same choice.
 func finishRunRow(ctx context.Context, s *store.Store, runID int64, status, errMsg string, fileCount int64, changed sql.NullInt64) error {
 	if changed.Valid {
 		return s.FinishRunChanged(ctx, runID, status, errMsg, fileCount, changed.Int64)
@@ -573,8 +426,8 @@ func finishRunRow(ctx context.Context, s *store.Store, runID int64, status, errM
 
 // historyDirInSourceWarning returns a one-line advisory when the source
 // volume already contains a literal .squirrel-history or .squirrel-staging
-// directory. Sync filters them out of the transfer so they can't pollute
-// the destination tree, but the user should know that some local content
+// directory. A push leaves them out so they can't pollute the destination
+// tree, but the user should know that some local content
 // is being silently skipped under a reserved name.
 func historyDirInSourceWarning(vol *config.Volume) string {
 	for _, dir := range []string{HistoryDirName, StagingDirName} {
@@ -627,96 +480,6 @@ func validateLocalVolumeMarker(vol *config.Volume) error {
 	return fmt.Errorf("volume %q marker check: %w", vol.Name, err)
 }
 
-// ensureRemoteDestinationMarker is the gate against pushing to a wrong or
-// unreachable root for the destinations rclone writes (crypt mirrors,
-// mirrors on s3/b2/gcs, and the content layouts). It validates (or, with
-// init, writes) the .squirrel-volume marker at the per-volume root: a
-// matching marker passes, a missing one is bootstrapped only under init,
-// and one naming a different volume is always refused. It probes the
-// marker through remoteSubpathURI — the same overlay the layout's
-// transfers use, so a crypt destination's marker rides the encrypted path
-// too — and applies the same rules as a native mirror's gate.
-// Presence is decided by a stat (statRemoteExists), not by the read:
-// only a definite absence is eligible for an --init bootstrap, a present
-// marker is read and validated (a mismatch is always refused and never
-// overwritten), and a probe that fails for any other reason refuses
-// without writing — the invariant favours refusing over risking a write
-// to the wrong root.
-func ensureRemoteDestinationMarker(ctx context.Context, s *store.Store, rcl *Rclone, dest *config.Destination, volumeName string, init bool) error {
-	markerURI := remoteSubpathURI(dest, path.Join(namerFor(dest).volumeDir(volumeName), volmark.MarkerName))
-	// Absence is decided by a stat, not by cat's exit: bucket backends
-	// (s3/b2/gcs) return an empty body on a zero exit for a missing
-	// object, indistinguishable from an empty file, so inferring absence
-	// from cat would refuse a fresh --init with a confusing parse error.
-	// A stat that fails for any reason other than a definite absence
-	// refuses without writing — a reachability blip must never be read
-	// as a fresh root.
-	present, err := rcl.statRemoteExists(ctx, markerURI, concurrencyArgs(dest)...)
-	if err != nil {
-		return fmt.Errorf("destination %q: stat %s at %s: %w", dest.Name, volmark.MarkerName, markerURI, err)
-	}
-	if !present {
-		if !init {
-			return fmt.Errorf("destination %q at %s has no %s marker — re-run with --init to bootstrap (refusing in case the root is a typo): %w", dest.Name, markerURI, volmark.MarkerName, ErrRefused)
-		}
-		return writeRemoteMarker(ctx, s, rcl, dest, markerURI, volumeName)
-	}
-	// Present: read and validate. A volume mismatch or a corrupt/empty
-	// marker always refuses and is never overwritten, even under --init.
-	data, err := rcl.catRemote(ctx, markerURI, concurrencyArgs(dest)...)
-	if err != nil {
-		return fmt.Errorf("destination %q: read %s at %s: %w", dest.Name, volmark.MarkerName, markerURI, err)
-	}
-	return validateRemoteMarker(dest, markerURI, volumeName, data)
-}
-
-// validateRemoteMarker applies the volume-name gate to a marker read
-// from a remote destination. A mismatch is always refused (the root
-// almost certainly holds a different squirrel volume); a malformed
-// marker surfaces as an error rather than being silently overwritten.
-func validateRemoteMarker(dest *config.Destination, markerURI, volumeName string, data []byte) error {
-	m, err := volmark.Parse(data)
-	if err != nil {
-		return fmt.Errorf("destination %q: %w at %s", dest.Name, err, markerURI)
-	}
-	if m.Volume != volumeName {
-		return fmt.Errorf("destination %q: %s at %s names %q, want %q (refuse to sync over a different volume's tree): %w",
-			dest.Name, volmark.MarkerName, markerURI, m.Volume, volumeName, ErrRefused)
-	}
-	return nil
-}
-
-// writeRemoteMarker bootstraps the destination's per-volume marker over
-// rclone: it renders the marker bytes locally (byte-identical to a local
-// marker) and copyto's them to markerURI through the destination's
-// overlay, so a later read decrypts and validates cleanly.
-func writeRemoteMarker(ctx context.Context, s *store.Store, rcl *Rclone, dest *config.Destination, markerURI, volumeName string) error {
-	m, err := selfMarker(ctx, s, volumeName)
-	if err != nil {
-		return fmt.Errorf("destination %q: %w", dest.Name, err)
-	}
-	data, err := volmark.Marshal(m)
-	if err != nil {
-		return fmt.Errorf("destination %q: %w", dest.Name, err)
-	}
-	tmp, err := os.CreateTemp("", "squirrel-volume-*")
-	if err != nil {
-		return fmt.Errorf("destination %q: stage marker: %w", dest.Name, err)
-	}
-	defer func() { _ = os.Remove(tmp.Name()) }()
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return fmt.Errorf("destination %q: stage marker: %w", dest.Name, err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("destination %q: stage marker: %w", dest.Name, err)
-	}
-	if err := rcl.copyTo(ctx, tmp.Name(), markerURI, concurrencyArgs(dest)...); err != nil {
-		return fmt.Errorf("destination %q: write %s to %s: %w", dest.Name, volmark.MarkerName, markerURI, err)
-	}
-	return nil
-}
-
 // selfMarker builds the marker to stamp on first --init: the volume
 // name plus the writing node and time, so an operator inspecting the
 // marker later can answer "who claimed this root, and when?"
@@ -740,128 +503,6 @@ func deriveStatus(r TransferResult) string {
 		return store.RunStatusPartial
 	}
 	return store.RunStatusSuccess
-}
-
-// buildRcloneArgs composes the rclone command-line for one sync invocation.
-// Layout reminder: the source is the absolute volume path; the destination
-// is <dest>:<root>/<volume>/, with .squirrel-history living *inside* that
-// per-volume subtree so the destination is fully self-describing.
-//
-// A real (non-dry-run) sync must carry a non-zero runID — the backup-dir
-// uses it to bucket overwritten files into run-<id>/, and runID=0 would
-// collide every overwrite into the run-dry-run/ placeholder bucket. The
-// allocator guarantees this today, but we refuse here as a defensive
-// guard against any future regression that bypasses the allocator.
-func buildRcloneArgs(vol *config.Volume, dest *config.Destination, runID int64, opts Options) ([]string, error) {
-	if !opts.DryRun && runID == 0 {
-		return nil, fmt.Errorf("sync: refusing to build rclone args with runID=0 outside dry-run mode")
-	}
-	srcArg := withTrailingSlash(vol.Path)
-	dstArg := destinationVolumeURI(dest, vol.Name)
-	backupDir := backupDirURI(dest, vol.Name, runID, opts.DryRun)
-
-	args := []string{
-		"copy",
-		"--backup-dir", backupDir,
-		// The filter is bidirectional in rclone — both source and
-		// destination listings have .squirrel-history hidden from
-		// comparison, so a user volume that incidentally contains such a
-		// directory is silently excluded rather than uploaded. (We also
-		// warn at index time so the user isn't surprised.)
-		"--filter", "- /" + HistoryDirName + "/**",
-		// The .squirrel-volume marker is per-side metadata: source and
-		// destination each carry their own to identify the tree as
-		// squirrel-owned. Filtering it out of comparison ensures the
-		// source's marker doesn't propagate over the destination's.
-		"--filter", "- /" + volmark.MarkerName,
-		// .squirrel-restore-history is a local-side backup tree
-		// created by `restore --in-place`. It exists only on the
-		// source volume; filtering it out of sync uploads keeps it
-		// from leaking onto destinations.
-		"--filter", "- /" + RestoreHistoryDirName + "/**",
-		// .squirrel-index holds the cloud ride-along snapshots (#75).
-		// It is written by a separate copyto *after* the data transfer,
-		// so filtering it out of the data sync keeps an existing snapshot
-		// dir from being treated as user content (re-uploaded, or pulled
-		// back down on restore).
-		"--filter", "- /" + IndexDirName + "/**",
-		// .squirrel-staging holds a native mirror's in-flight writes;
-		// the name is reserved on every layout.
-		"--filter", "- /" + StagingDirName + "/**",
-	}
-	args = append(args, concurrencyArgs(dest)...)
-	if !EffectiveShallow(dest, opts.Shallow) {
-		args = append(args, "--checksum")
-	}
-	if opts.DryRun {
-		args = append(args, "--dry-run")
-	}
-	args = append(args, srcArg, dstArg)
-	return args, nil
-}
-
-// withTrailingSlash ensures the path ends in '/'. rclone treats
-// "src" and "src/" identically for copy, but explicitness avoids drift if
-// we later switch to commands that distinguish (e.g. `move`).
-func withTrailingSlash(p string) string {
-	if len(p) == 0 || p[len(p)-1] == '/' {
-		return p
-	}
-	return p + "/"
-}
-
-// remoteSubpathURI returns the rclone URI for subpath under dest's root.
-// type=local is an absolute filesystem path; a crypt destination is
-// addressed through its overlay remote, whose remote line already carries
-// the root; plain remotes prefix the root themselves.
-func remoteSubpathURI(dest *config.Destination, subpath string) string {
-	switch {
-	case dest.Type == "local":
-		return filepath.ToSlash(filepath.Join(dest.Root, subpath))
-	case dest.Crypt != nil:
-		return dest.CryptRemoteName() + ":" + subpath
-	default:
-		return dest.Name + ":" + path.Join(dest.RemoteRoot(), subpath)
-	}
-}
-
-// destinationVolumeURI returns the rclone destination spec for the given
-// volume under dest.
-func destinationVolumeURI(dest *config.Destination, volumeName string) string {
-	return remoteSubpathURI(dest, volumeName) + "/"
-}
-
-// backupDirURI returns the destination spec for rclone's --backup-dir for
-// this run. Path is per-volume per-run; for dry-run we still pass a
-// placeholder since rclone insists on the flag if --backup-dir is wanted
-// in the real run (we just never write to it).
-func backupDirURI(dest *config.Destination, volumeName string, runID int64, dryRun bool) string {
-	id := strconv.FormatInt(runID, 10)
-	if dryRun || runID == 0 {
-		id = "dry-run"
-	}
-	return remoteSubpathURI(dest, path.Join(volumeName, HistoryDirName, "run-"+id))
-}
-
-// EffectiveShallow reports whether a transfer to dest runs without a
-// content comparison. A crypt destination forces shallow: rclone crypt
-// remotes expose no content hashes, so --checksum cannot pass through the
-// overlay and rclone falls back to its size+mtime comparison.
-// The result is what the runs row records, keeping the audit trail honest
-// about which transfers were content-verified.
-func EffectiveShallow(dest *config.Destination, shallow bool) bool {
-	return shallow || dest.Crypt != nil
-}
-
-// cryptVerificationWarning returns the advisory for a non-shallow transfer
-// to a crypt destination, where EffectiveShallow downgrades verification
-// without the operator having asked for --shallow. An explicit --shallow
-// run already gets the CLI's shallow warning, so this stays empty then.
-func cryptVerificationWarning(dest *config.Destination, shallow bool) string {
-	if dest.Crypt == nil || shallow {
-		return ""
-	}
-	return fmt.Sprintf("destination %q is encrypted (crypt): checksum comparison cannot pass through the crypt overlay — comparing by size+mtime for this run, recorded as shallow", dest.Name)
 }
 
 // PairsFor builds the list of (volume, target) pairs to sync given
@@ -933,29 +574,15 @@ func (p Pair) TargetName() string {
 // IsNode reports whether this pair targets a peer node (vs. a bucket).
 func (p Pair) IsNode() bool { return p.Node != nil }
 
-// DrivesRclone reports whether syncing this pair invokes rclone. Every
-// destination does except kopia, which drives its own binary, and a native
-// one (local, or sftp without crypt, in any layout), which squirrel writes
-// itself; a peer node streams its bytes over the sync API.
-func (p Pair) DrivesRclone() bool {
-	return p.Destination != nil && p.Destination.Type != "kopia" && !p.Destination.Native()
-}
-
 // RestoreOptions shape one Restore invocation. ToPath overrides the local
 // target directory; when empty, the volume's declared path is used. The
 // override is for "pull a recovery copy somewhere else" — squirrel won't
 // silently clobber the live volume unless explicitly pointed at it.
-// IncludeFromFile, when non-empty, is a path to a newline-delimited
-// listing of volume-relative paths and gets forwarded to rclone as
-// --files-from-raw. Used by `restore --from <node>` to ship only that
-// node's source-attributed paths back to the local tree. We use the
-// raw variant (matching sync/node.go's writeFilesFrom flow) so paths
-// beginning with `#`/`;` or with surrounding whitespace are passed
-// through verbatim — the processed --files-from mode would treat
-// those as comments or trim them.
+// IncludeFromFile, when non-empty, is a path to a newline-delimited listing
+// of volume-relative paths, taken verbatim: only those are restored. `restore
+// --from <node>` uses it to ship only that node's source-attributed paths.
 type RestoreOptions struct {
 	ToPath          string
-	Shallow         bool
 	DryRun          bool
 	IncludeFromFile string
 	// InPlace authorises restore against a non-empty live vol.Path.
@@ -963,28 +590,26 @@ type RestoreOptions struct {
 	// run against a volume directory that contains anything beyond
 	// the marker — too easy to wipe local edits accidentally. When
 	// InPlace is set, the prior bytes of any overwritten path are
-	// preserved under .squirrel-restore-history/run-<id>/, mirroring
-	// the destination-side --backup-dir contract on the sync flow.
+	// preserved under .squirrel-restore-history/run-<id>/, as a mirror push
+	// preserves what it overwrites.
 	// Ignored when ToPath is set; the override is for "restore into
 	// scratch" workflows where the operator already accepted the
 	// target.
 	InPlace bool
 }
 
-// Restore reverses Sync back to the local filesystem, recording a
-// kind='restore' runs row. A native destination (local, or sftp without
-// crypt) is read through squirrel's own transport, so rcl may be nil for
-// one. A native mirror's every file is placed through a temporary file
-// beside its path, checked against the index — or, on a fresh machine,
-// against the mirror's receipts. An rclone mirror is copied down with
-// rclone. The content-addressed and packed layouts (which have no mirrored
-// tree) resolve each present path to its content hash in the local index,
-// fetch the per-hash object or pack member, and re-hash it before writing.
-// Restore is read-only against both the index and the destination — it
-// never uploads, never mutates content rows. An in-place restore without
-// InPlace is refused on a non-empty volume, and with it every file it
-// replaces moves into .squirrel-restore-history/run-<id>/.
-func Restore(ctx context.Context, s *store.Store, rcl *Rclone, vol *config.Volume, dest *config.Destination, opts RestoreOptions) (rep Report, err error) {
+// Restore brings a volume back to the local filesystem, recording a
+// kind='restore' runs row, reading the destination through squirrel's own
+// transport. A mirror's every file is placed through a temporary file beside
+// its path, checked against the index — or, on a fresh machine, against the
+// mirror's receipts. The packed layout (which has no mirrored tree) resolves
+// each present path to its content hash in the local index, fetches the
+// object or pack member, and re-hashes it before writing. Restore is
+// read-only against both the index and the destination — it never uploads,
+// never mutates content rows. An in-place restore without InPlace is refused
+// on a non-empty volume, and with it every file it replaces moves into
+// .squirrel-restore-history/run-<id>/.
+func Restore(ctx context.Context, s *store.Store, vol *config.Volume, dest *config.Destination, opts RestoreOptions) (rep Report, err error) {
 	rep = Report{Volume: vol.Name, Destination: dest.Name}
 	if dest.Type == "kopia" {
 		return rep, fmt.Errorf("destination %q is a kopia repository — restore from it with the kopia CLI (`kopia snapshot restore`)", dest.Name)
@@ -1000,30 +625,14 @@ func Restore(ctx context.Context, s *store.Store, rcl *Rclone, vol *config.Volum
 	if err != nil {
 		return rep, err
 	}
-	// Squirrel re-hashes every file it restores from a native mirror or an
-	// archive layout, so those pulls are content-verified regardless of
-	// --shallow or a crypt overlay; an rclone mirror pull records rclone's
-	// effective comparison instead.
-	archive := dest.Layout == config.LayoutContentAddressed || dest.Layout == config.LayoutPacked
-	shallow := EffectiveShallow(dest, opts.Shallow) && !archive && !dest.Native()
-	runID, err := beginRestoreRun(ctx, s, opts.DryRun, v.ID, dest.Name, shallow)
+	runID, err := beginRestoreRun(ctx, s, opts.DryRun, v.ID, dest.Name)
 	if err != nil {
 		return rep, err
 	}
-	switch {
-	case archive:
-		return rep, restoreArchive(ctx, s, rcl, vol, dest, v.ID, runID, targetInPlace, opts, &rep)
-	case dest.NativeMirror():
-		return rep, restoreMirror(ctx, s, vol, dest, v.ID, runID, targetInPlace, opts, &rep)
+	if dest.Layout == config.LayoutPacked {
+		return rep, restoreArchive(ctx, s, vol, dest, v.ID, runID, targetInPlace, opts, &rep)
 	}
-	if w := cryptVerificationWarning(dest, opts.Shallow); w != "" {
-		rep.Warnings = append(rep.Warnings, w)
-	}
-	err = runRcloneOperation(ctx, s, rcl, opts.DryRun, runID, &rep, nil,
-		func(runID int64) ([]string, error) {
-			return buildRestoreArgs(vol, dest, runID, opts), nil
-		})
-	return rep, err
+	return rep, restoreMirror(ctx, s, vol, dest, v.ID, runID, targetInPlace, opts, &rep)
 }
 
 // checkRestoreTarget applies the in-place gates and reports whether the
@@ -1100,59 +709,4 @@ func getOrCreateVolumeForRestore(ctx context.Context, s *store.Store, vol *confi
 		return store.Volume{}, fmt.Errorf("create volume %q: %w", vol.Name, err)
 	}
 	return v, nil
-}
-
-// buildRestoreArgs flips the source/destination of sync: source is
-// <dest>:<root>/<volume>/, destination is the local volume path (or
-// override). The .squirrel-history filter applies in the listing-based
-// flow so the destination's historical snapshots don't land in the
-// user's tree; the include-list flow doesn't need it because the
-// list is the authoritative subset. rclone in fact rejects --filter
-// alongside --files-from-raw ("the usage of --files-from-raw overrides
-// all other filters") so we must pick one or the other.
-//
-// Restore's in-place mode preserves local overwrites under
-// .squirrel-restore-history/run-<id>/ via --backup-dir, mirroring the
-// destination-side history that sync writes. When ToPath is set to a
-// genuine scratch target (a path other than vol.Path), no backup-dir
-// is added — the override is the operator's explicit "I have a fresh
-// directory, just copy" path. When --to points back at vol.Path the
-// flag is treated as in-place: same backup-dir contract as ToPath
-// unset.
-func buildRestoreArgs(vol *config.Volume, dest *config.Destination, runID int64, opts RestoreOptions) []string {
-	srcArg := destinationVolumeURI(dest, vol.Name)
-	target := vol.Path
-	if opts.ToPath != "" {
-		target = opts.ToPath
-	}
-	dstArg := withTrailingSlash(target)
-
-	args := []string{"copy"}
-	// inPlace mirrors Restore's isInPlaceRestore check. Errors here
-	// would have already surfaced in Restore() before buildRestoreArgs
-	// is called, so we treat the helper's err as "fall back to the
-	// safer literal compare" rather than propagate.
-	inPlace, _ := isInPlaceRestore(vol, opts.ToPath)
-	if inPlace && opts.InPlace && runID != 0 {
-		backupDir := filepath.Join(target, RestoreHistoryDirName, "run-"+strconv.FormatInt(runID, 10))
-		args = append(args, "--backup-dir", backupDir)
-	}
-	if opts.IncludeFromFile != "" {
-		args = append(args, "--files-from-raw", opts.IncludeFromFile)
-	} else {
-		args = append(args, "--filter", "- /"+HistoryDirName+"/**")
-		args = append(args, "--filter", "- /"+volmark.MarkerName)
-		args = append(args, "--filter", "- /"+RestoreHistoryDirName+"/**")
-		args = append(args, "--filter", "- /"+IndexDirName+"/**")
-		args = append(args, "--filter", "- /"+StagingDirName+"/**")
-	}
-	args = append(args, concurrencyArgs(dest)...)
-	if !EffectiveShallow(dest, opts.Shallow) {
-		args = append(args, "--checksum")
-	}
-	if opts.DryRun {
-		args = append(args, "--dry-run")
-	}
-	args = append(args, srcArg, dstArg)
-	return args
 }

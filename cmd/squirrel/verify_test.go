@@ -17,9 +17,9 @@ func TestVerifyUnknownDestination(t *testing.T) {
 	}
 }
 
-// TestVerifyNativeMirrorNeedsNoRclone: a local mirror is verifiable, and a
-// pass over one with nothing recorded yet runs without rclone.
-func TestVerifyNativeMirrorNeedsNoRclone(t *testing.T) {
+// TestVerifyMirrorWithNothingRecorded: a local mirror is verifiable, and a
+// pass over one with nothing recorded yet succeeds.
+func TestVerifyMirrorWithNothingRecorded(t *testing.T) {
 	fx := writeSyncFixture(t)
 	t.Setenv("PATH", t.TempDir())
 	out := runCLI(t, "verify", "scratch", "--config", fx.configPath)
@@ -48,11 +48,11 @@ func TestVerifyTargetNamesRefusesKopia(t *testing.T) {
 // stderr — never the misleading "no recorded objects" summary.
 func TestPrintVerifyReportErrorSuppressesSummary(t *testing.T) {
 	var out, errOut strings.Builder
-	printVerifyReport(&out, &errOut, sync.RemoteVerifyReport{Destination: "offsite"}, errors.New("rclone exploded"))
+	printVerifyReport(&out, &errOut, sync.RemoteVerifyReport{Destination: "offsite"}, errors.New("transport exploded"))
 	if out.Len() != 0 {
 		t.Fatalf("stdout = %q, want empty on an error run", out.String())
 	}
-	if !strings.Contains(errOut.String(), "rclone exploded") {
+	if !strings.Contains(errOut.String(), "transport exploded") {
 		t.Fatalf("stderr = %q, want the error surfaced", errOut.String())
 	}
 }

@@ -13,9 +13,8 @@ import (
 
 // shutdownGrace is how long Serve will wait for in-flight requests to
 // drain after the context is cancelled before forcing the listener
-// closed. Five seconds is enough for a single in-flight `rclone copy`
-// signaller round-trip in PR 3; longer-running streaming endpoints will
-// need to revisit.
+// closed. Five seconds is enough for a single in-flight request-response
+// round-trip; longer-running streaming endpoints will need to revisit.
 const shutdownGrace = 5 * time.Second
 
 // readHeaderTimeout caps how long a client can take to send request

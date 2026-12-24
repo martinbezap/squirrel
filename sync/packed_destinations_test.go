@@ -15,9 +15,8 @@ import (
 	"github.com/mbertschler/squirrel/store"
 )
 
-// packedDestinations is volume "pics" pushed to several destinations on local
-// disk, each with its own root: packed with its own pack_threshold, or
-// content-addressed where the threshold is empty.
+// packedDestinations is volume "pics" pushed to several packed destinations
+// on local disk, each with its own root and pack_threshold.
 type packedDestinations struct {
 	*nativeContentFixture
 	cfg   *config.Config
@@ -44,11 +43,7 @@ func setupPackedDestinations(t *testing.T, thresholds map[string]string) packedD
 		if err := os.Mkdir(p.roots[name], 0o755); err != nil {
 			t.Fatal(err)
 		}
-		layout := fmt.Sprintf("layout = \"packed\"\npack_threshold = %q", threshold)
-		if threshold == "" {
-			layout = "layout = \"content-addressed\""
-		}
-		body += fmt.Sprintf("\n[destinations.%s]\ntype = \"local\"\nroot = %q\n%s\n", name, p.roots[name], layout)
+		body += fmt.Sprintf("\n[destinations.%s]\ntype = \"local\"\nroot = %q\nlayout = \"packed\"\npack_threshold = %q\n", name, p.roots[name], threshold)
 	}
 	p.cfg = loadTestConfig(t, filepath.Join(dir, "config.toml"), body)
 	s, err := store.Open(filepath.Join(dir, "test.db"))
@@ -80,7 +75,7 @@ func (p packedDestinations) syncTo(t *testing.T, destination string) Report {
 func (p packedDestinations) push(t *testing.T, volume *config.Volume, destination string, opts Options) Report {
 	t.Helper()
 	pair := Pair{Volume: volume, Destination: p.cfg.Destinations[destination]}
-	rep, err := RunPair(context.Background(), p.store, Tools{}, pair, opts)
+	rep, err := RunPair(context.Background(), p.store, nil, pair, opts)
 	if err != nil || rep.Status != store.RunStatusSuccess {
 		t.Fatalf("sync %s to %s: status=%q err=%v warnings=%v", volume.Name, destination, rep.Status, err, rep.Warnings)
 	}
@@ -145,7 +140,7 @@ func (p packedDestinations) rootFiles(t *testing.T, destination string) []string
 func (p packedDestinations) requireRestore(t *testing.T, destination string, want map[string]string) {
 	t.Helper()
 	target := t.TempDir()
-	rep, err := Restore(context.Background(), p.store, nil, p.cfg.Volumes["pics"], p.cfg.Destinations[destination], RestoreOptions{ToPath: target})
+	rep, err := Restore(context.Background(), p.store, p.cfg.Volumes["pics"], p.cfg.Destinations[destination], RestoreOptions{ToPath: target})
 	if err != nil || rep.Status != store.RunStatusSuccess {
 		t.Fatalf("restore from %s: status=%q err=%v failed=%+v", destination, rep.Status, err, rep.Transfer.FailedFiles)
 	}

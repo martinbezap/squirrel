@@ -9,7 +9,6 @@ import (
 )
 
 func TestCLISyncErrorsWhenVolumeNotIndexed(t *testing.T) {
-	withoutRclone(t)
 	f := writeSyncFixture(t)
 	writeTestFile(t, filepath.Join(f.volumeDir, "a.txt"), "alpha")
 
@@ -21,7 +20,6 @@ func TestCLISyncErrorsWhenVolumeNotIndexed(t *testing.T) {
 }
 
 func TestCLISyncHappyPath(t *testing.T) {
-	withoutRclone(t)
 	f := writeSyncFixture(t)
 	writeTestFile(t, filepath.Join(f.volumeDir, "a.txt"), "alpha")
 	writeTestFile(t, filepath.Join(f.volumeDir, "b.txt"), "beta")
@@ -46,7 +44,6 @@ func TestCLISyncHappyPath(t *testing.T) {
 // volume reports already_correct so an in-sync no-op is distinguishable
 // from an empty one (transferred=0 alone is ambiguous).
 func TestCLISyncAlreadyCorrect(t *testing.T) {
-	withoutRclone(t)
 	f := writeSyncFixture(t)
 	writeTestFile(t, filepath.Join(f.volumeDir, "a.txt"), "alpha")
 	writeTestFile(t, filepath.Join(f.volumeDir, "b.txt"), "beta")
@@ -72,7 +69,6 @@ func TestCLISyncUnknownDestinationFlag(t *testing.T) {
 // target, the handler runs connect → snapshot create → verify, and the
 // per-pair output line renders the snapshot's own numbers.
 func TestCLISyncKopiaDestination(t *testing.T) {
-	requireRcloneCLI(t)
 	if runtime.GOOS == "windows" {
 		t.Skip("fake kopia shim is a POSIX shell script")
 	}
@@ -121,11 +117,6 @@ sync_to = ["mirror"]
 	if !strings.Contains(out, "snapshot=snap123") || !strings.Contains(out, "verified=true") {
 		t.Fatalf("output missing the kopia snapshot summary:\n%s", out)
 	}
-	// F11b: a kopia-only sync never touches rclone, so it must not print
-	// the "rclone.conf updated" line.
-	if strings.Contains(out, "rclone.conf updated") {
-		t.Fatalf("kopia-only sync should not log an rclone.conf update:\n%s", out)
-	}
 }
 
 func TestCLISyncRequiresConfig(t *testing.T) {
@@ -143,7 +134,6 @@ func TestCLISyncRequiresConfig(t *testing.T) {
 // sync/. We verify (a) the command succeeds and prints a report, (b)
 // nothing lands at the destination, and (c) no new runs row is recorded.
 func TestCLISyncDryRun(t *testing.T) {
-	withoutRclone(t)
 	f := writeSyncFixture(t)
 	writeTestFile(t, filepath.Join(f.volumeDir, "a.txt"), "alpha")
 	runCLI(t, "--config", f.configPath, "index", f.volumeName)
@@ -175,7 +165,6 @@ func TestCLISyncMissingExplicitConfigErrors(t *testing.T) {
 }
 
 func TestCLISyncRunsRowVisibleViaRunsCommand(t *testing.T) {
-	withoutRclone(t)
 	f := writeSyncFixture(t)
 	writeTestFile(t, filepath.Join(f.volumeDir, "a.txt"), "alpha")
 

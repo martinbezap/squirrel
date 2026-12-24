@@ -140,16 +140,9 @@ type Config struct {
 	// configuration — no volumes, no destinations, no nodes — which is what
 	// an embedder or a test of the auth/health surface wants.
 	Live *config.Live
-	// ConfigReloadPrepare, when set alongside Live, is handed each freshly
-	// loaded config before the agent swaps it in, to rebuild whatever
-	// config-derived state lives outside the agent — the CLI wires it to
-	// the rclone lookup and the squirrel-managed rclone.conf. Returning an
-	// error abandons that reload entirely: the agent keeps running the
-	// configuration it has, and the drift latch stands naming the failure.
-	ConfigReloadPrepare func(context.Context, *config.Config) error
 	// SyncRunner is the cadence scheduler's (#39) hook for invoking
 	// one (volume, destination) sync. The CLI wires this to a closure
-	// that calls sync.RunPair against a configured rclone wrapper.
+	// that calls sync.RunPair.
 	// Nil disables sync-kicking; index-only cadences still work, and
 	// an agent without any cadence-configured volume ignores this
 	// field entirely.

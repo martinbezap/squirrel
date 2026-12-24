@@ -10,6 +10,12 @@ import (
 	"time"
 )
 
+// DefaultStallTimeout bounds every transport call a push makes, and every
+// peer content upload, by progress. Ten minutes is comfortably longer than
+// the longest legitimate gap between two signs of progress, while bounding a
+// wedged endpoint far below an indefinite hang.
+const DefaultStallTimeout = 10 * time.Minute
+
 // errTransportStalled marks a transport call that made no progress for
 // its allowance: a hung disk, or a server that stopped answering.
 var errTransportStalled = errors.New("transport call made no progress")

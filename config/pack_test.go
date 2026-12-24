@@ -89,7 +89,7 @@ layout = "packed"
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if d := cfg.Destinations["scratch"]; d.Layout != LayoutPacked || !d.Native() {
+	if d := cfg.Destinations["scratch"]; d.Layout != LayoutPacked {
 		t.Fatalf("destination = %+v, want a native packed one", d)
 	}
 }

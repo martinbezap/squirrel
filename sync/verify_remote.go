@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
-	"maps"
-	"slices"
 
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/store"
@@ -125,12 +123,12 @@ func (r RemoteVerifyReport) failures() int {
 // checked out, partial when objects mismatched or went missing, failed
 // when the pass itself aborted. A 'verify-destination' runs_audit entry
 // carries the destination name and counters.
-func VerifyRemote(ctx context.Context, s *store.Store, rcl *Rclone, dest *config.Destination) (RemoteVerifyReport, error) {
+func VerifyRemote(ctx context.Context, s *store.Store, dest *config.Destination) (RemoteVerifyReport, error) {
 	rep := RemoteVerifyReport{Destination: dest.Name}
 	if !dest.Verifiable() {
 		return rep, fmt.Errorf("destination %q is a kopia repository, which squirrel keeps no records of to re-check: kopia verifies it on every sync", dest.Name)
 	}
-	if dest.NativeMirror() {
+	if dest.Layout == config.LayoutMirror {
 		return rep, verifyMirror(ctx, s, dest, &rep)
 	}
 	rows, err := s.ListRemoteObjects(ctx, dest.Name)
@@ -138,16 +136,11 @@ func VerifyRemote(ctx context.Context, s *store.Store, rcl *Rclone, dest *config
 		return rep, fmt.Errorf("list recorded objects for %q: %w", dest.Name, err)
 	}
 	rep.Objects = len(rows)
-	// A packed destination also keeps per-pack fingerprints; a
-	// content-addressed one has none, so this stays empty there.
-	var packs []store.RemotePackRecord
-	if dest.Layout == config.LayoutPacked {
-		packs, err = s.ListRemotePacks(ctx, dest.Name)
-		if err != nil {
-			return rep, fmt.Errorf("list recorded packs for %q: %w", dest.Name, err)
-		}
-		rep.Packs = len(packs)
+	packs, err := s.ListRemotePacks(ctx, dest.Name)
+	if err != nil {
+		return rep, fmt.Errorf("list recorded packs for %q: %w", dest.Name, err)
 	}
+	rep.Packs = len(packs)
 	if len(rows) == 0 && len(packs) == 0 {
 		return rep, nil
 	}
@@ -157,7 +150,7 @@ func VerifyRemote(ctx context.Context, s *store.Store, rcl *Rclone, dest *config
 	}
 	rep.RunID = runID
 
-	verifyErr := verifyThrough(ctx, s, rcl, dest, rows, packs, &rep)
+	verifyErr := verifyThrough(ctx, s, dest, rows, packs, &rep)
 	if err := recordVerifyOutcome(ctx, s, &rep, verifyErr); err != nil {
 		return rep, err
 	}
@@ -196,13 +189,6 @@ func upgradeFingerprintVectors(ctx context.Context, s *store.Store, destination 
 	return nil
 }
 
-// checksumSource reads the checksums a verify pass compares for a
-// destination's recorded objects and packs.
-type checksumSource interface {
-	objects(ctx context.Context, rows []store.RemoteObjectRecord) (artifactChecksums, error)
-	packs(ctx context.Context, packs []store.RemotePackRecord) (artifactChecksums, error)
-}
-
 // artifactChecksums is what a pass read of a destination's artifacts: the
 // checksums of each stored one, keyed by basename then hash name (none for
 // one nobody recorded), and the recorded ones present but not hashed this
@@ -213,12 +199,8 @@ type artifactChecksums struct {
 }
 
 // verifyThrough runs the sweeps against dest through squirrel's own
-// transport on a native destination, once its volume markers show the
-// root is the right one, and through rclone (and the S3 API) otherwise.
-func verifyThrough(ctx context.Context, s *store.Store, rcl *Rclone, dest *config.Destination, rows []store.RemoteObjectRecord, packs []store.RemotePackRecord, rep *RemoteVerifyReport) error {
-	if !dest.Native() {
-		return verifyRecorded(ctx, s, rcloneChecksums{rcl: rcl, dest: dest}, dest, rows, packs, rep)
-	}
+// transport, once its volume markers show the root is the right one.
+func verifyThrough(ctx context.Context, s *store.Store, dest *config.Destination, rows []store.RemoteObjectRecord, packs []store.RemotePackRecord, rep *RemoteVerifyReport) error {
 	volumes, err := syncedVolumes(ctx, s, dest.Name)
 	if err != nil {
 		return err
@@ -254,11 +236,10 @@ func syncedVolumes(ctx context.Context, s *store.Store, destination string) ([]s
 	return out, nil
 }
 
-// verifyRecorded sweeps a destination's recorded content objects (the
-// large-file per-object sweep, shared with content-addressed) and, for a
-// packed destination, its recorded packs — one fingerprint check per pack
-// vouching for all its members. Either sweep can be empty.
-func verifyRecorded(ctx context.Context, s *store.Store, src checksumSource, dest *config.Destination, rows []store.RemoteObjectRecord, packs []store.RemotePackRecord, rep *RemoteVerifyReport) error {
+// verifyRecorded sweeps a destination's recorded content objects and its
+// recorded packs — one fingerprint check per pack vouching for all its
+// members. Either sweep can be empty.
+func verifyRecorded(ctx context.Context, s *store.Store, src transportChecksums, dest *config.Destination, rows []store.RemoteObjectRecord, packs []store.RemotePackRecord, rep *RemoteVerifyReport) error {
 	if len(rows) > 0 {
 		if err := verifyRecordedObjects(ctx, s, src, dest, rows, rep); err != nil {
 			return err
@@ -283,14 +264,12 @@ func countUnchecked(rep *RemoteVerifyReport, fingerprinted bool, pending *int) {
 	*pending++
 }
 
-// contentMismatch is the finding when a plain destination reports the
-// BLAKE3 of an artifact whose name says what its BLAKE3 must be (an
-// object's content hash, a pack's key) and the two differ. It holds for
-// any backend that exposes BLAKE3; behind crypt the stored bytes are
-// ciphertext, so it never applies there.
-func contentMismatch(dest *config.Destination, hashes map[string]string, want []byte) (RemoteObjectMismatch, bool) {
+// contentMismatch is the finding when a destination reports the BLAKE3 of an
+// artifact whose name says what its BLAKE3 must be (an object's content hash,
+// a pack's key) and the two differ.
+func contentMismatch(hashes map[string]string, want []byte) (RemoteObjectMismatch, bool) {
 	got := hashes[store.ChecksumAlgoBlake3]
-	if dest.Crypt != nil || got == "" || got == hex.EncodeToString(want) {
+	if got == "" || got == hex.EncodeToString(want) {
 		return RemoteObjectMismatch{}, false
 	}
 	return RemoteObjectMismatch{Hash: hex.EncodeToString(want), Algo: store.ChecksumAlgoBlake3, Recorded: hex.EncodeToString(want), Actual: got}, true
@@ -298,7 +277,7 @@ func contentMismatch(dest *config.Destination, hashes map[string]string, want []
 
 // verifyRecordedObjects compares the remote listing against the recorded
 // rows and applies the per-object outcome to the store and the report.
-func verifyRecordedObjects(ctx context.Context, s *store.Store, src checksumSource, dest *config.Destination, rows []store.RemoteObjectRecord, rep *RemoteVerifyReport) error {
+func verifyRecordedObjects(ctx context.Context, s *store.Store, src transportChecksums, dest *config.Destination, rows []store.RemoteObjectRecord, rep *RemoteVerifyReport) error {
 	got, err := src.objects(ctx, rows)
 	if err != nil {
 		return fmt.Errorf("read object checksums from %q: %w", dest.Name, err)
@@ -317,7 +296,7 @@ func verifyRecordedObjects(ctx context.Context, s *store.Store, src checksumSour
 			countUnchecked(rep, row.ChecksumAlgo.Valid, &rep.Pending)
 			continue
 		}
-		if m, bad := contentMismatch(dest, hashes, row.Blake3); bad {
+		if m, bad := contentMismatch(hashes, row.Blake3); bad {
 			rep.Mismatched = append(rep.Mismatched, m)
 			continue
 		}
@@ -325,7 +304,7 @@ func verifyRecordedObjects(ctx context.Context, s *store.Store, src checksumSour
 			rep.Pending++
 			continue
 		}
-		actual := hashes[algoHashType(row.ChecksumAlgo.String)]
+		actual := hashes[row.ChecksumAlgo.String]
 		if actual == row.Checksum.String {
 			if err := s.MarkRemoteObjectVerified(ctx, row.ContentID, dest.Name, store.NowNs()); err != nil {
 				return fmt.Errorf("stamp verification of %s: %w", hash, err)
@@ -344,77 +323,11 @@ func verifyRecordedObjects(ctx context.Context, s *store.Store, src checksumSour
 	return nil
 }
 
-// rcloneChecksums reads a destination's checksums through rclone, and
-// through the S3 API on s3.
-type rcloneChecksums struct {
-	rcl  *Rclone
-	dest *config.Destination
-}
-
-func (c rcloneChecksums) objects(ctx context.Context, rows []store.RemoteObjectRecord) (artifactChecksums, error) {
-	byName, err := readObjectChecksums(ctx, c.rcl, c.dest, rows)
-	return artifactChecksums{byName: byName}, err
-}
-
-func (c rcloneChecksums) packs(ctx context.Context, packs []store.RemotePackRecord) (artifactChecksums, error) {
-	byName, err := readPackChecksums(ctx, c.rcl, c.dest, packs)
-	return artifactChecksums{byName: byName}, err
-}
-
-// readObjectChecksums reads the provider checksums verification compares,
-// keyed by object basename (namer.object) then rclone hash name. s3 reads raw
-// ETags straight from the S3 API — the only surface exposing a multipart
-// composite ETag — and presents each under the "md5" slot so the shared
-// comparison path (extractChecksum, algoHashType) treats it like any other
-// backend hash. Every other backend reads one batched `rclone lsjson
-// --hash` over the destination-global objects/ directory.
-func readObjectChecksums(ctx context.Context, rcl *Rclone, dest *config.Destination, rows []store.RemoteObjectRecord) (map[string]map[string]string, error) {
-	if dest.Type == "s3" {
-		reader, err := newS3ETagReader(dest, ObjectsDirName)
-		if err != nil {
-			return nil, err
-		}
-		etags, err := reader.objectETags(ctx)
-		if err != nil {
-			return nil, err
-		}
-		byName := make(map[string]map[string]string, len(etags))
-		for name, etag := range etags {
-			byName[listedPlainName(dest, name)] = map[string]string{"md5": etag}
-		}
-		return byName, nil
-	}
-	entries, err := rcl.listHashes(ctx, underlyingDirURI(dest, ObjectsDirName), verifyObjectHashTypes(dest, rows), concurrencyArgs(dest)...)
-	if err != nil {
-		return nil, err
-	}
-	byName := make(map[string]map[string]string, len(entries))
-	for _, e := range entries {
-		byName[listedPlainName(dest, e.Name)] = e.Hashes
-	}
-	return byName, nil
-}
-
-// verifyObjectHashTypes plans the --hash-type set the object sweep
-// requests from the recorded object rows.
-func verifyObjectHashTypes(dest *config.Destination, rows []store.RemoteObjectRecord) []string {
-	var recorded []string
-	pending := false
-	for _, row := range rows {
-		if row.ChecksumAlgo.Valid {
-			recorded = append(recorded, row.ChecksumAlgo.String)
-		} else {
-			pending = true
-		}
-	}
-	return verifyHashTypes(dest, recorded, pending)
-}
-
 // verifyRecordedPacks compares the remote packs/ listing against the
 // recorded pack rows and applies the per-pack outcome. One fingerprint
 // check per pack vouches for every content it holds, so a packed
 // destination is swept per pack rather than per member.
-func verifyRecordedPacks(ctx context.Context, s *store.Store, src checksumSource, dest *config.Destination, packs []store.RemotePackRecord, rep *RemoteVerifyReport) error {
+func verifyRecordedPacks(ctx context.Context, s *store.Store, src transportChecksums, dest *config.Destination, packs []store.RemotePackRecord, rep *RemoteVerifyReport) error {
 	got, err := src.packs(ctx, packs)
 	if err != nil {
 		return fmt.Errorf("read pack checksums from %q: %w", dest.Name, err)
@@ -431,7 +344,7 @@ func verifyRecordedPacks(ctx context.Context, s *store.Store, src checksumSource
 			countUnchecked(rep, row.ChecksumAlgo.Valid, &rep.PacksPending)
 			continue
 		}
-		if m, bad := contentMismatch(dest, hashes, row.PackKey); bad {
+		if m, bad := contentMismatch(hashes, row.PackKey); bad {
 			rep.PackMismatched = append(rep.PackMismatched, m)
 			continue
 		}
@@ -439,7 +352,7 @@ func verifyRecordedPacks(ctx context.Context, s *store.Store, src checksumSource
 			rep.PacksPending++
 			continue
 		}
-		actual := hashes[algoHashType(row.ChecksumAlgo.String)]
+		actual := hashes[row.ChecksumAlgo.String]
 		if actual == row.Checksum.String {
 			if err := s.MarkRemotePackVerified(ctx, row.PackID, dest.Name, store.NowNs()); err != nil {
 				return fmt.Errorf("stamp verification of pack %s: %w", key, err)
@@ -455,78 +368,6 @@ func verifyRecordedPacks(ctx context.Context, s *store.Store, src checksumSource
 		})
 	}
 	return nil
-}
-
-// readPackChecksums reads the provider checksums the pack sweep compares,
-// keyed by pack basename (namer.pack) then rclone hash name. s3 reads raw
-// ETags from the S3 API over the packs/ prefix — every pack is a multipart
-// object, so its composite ETag is only visible here, not through rclone.
-// Every other backend reads one batched `rclone lsjson --hash` over the
-// packs/ directory. The listing also returns the per-run placement maps
-// under packs/; they key on their own names and never match a pack
-// basename, so they are harmlessly ignored.
-func readPackChecksums(ctx context.Context, rcl *Rclone, dest *config.Destination, packs []store.RemotePackRecord) (map[string]map[string]string, error) {
-	if dest.Type == "s3" {
-		reader, err := newS3ETagReader(dest, PacksDirName)
-		if err != nil {
-			return nil, err
-		}
-		etags, err := reader.objectETags(ctx)
-		if err != nil {
-			return nil, err
-		}
-		byName := make(map[string]map[string]string, len(etags))
-		for name, etag := range etags {
-			byName[listedPlainName(dest, name)] = map[string]string{"md5": etag}
-		}
-		return byName, nil
-	}
-	entries, err := rcl.listHashes(ctx, underlyingDirURI(dest, PacksDirName), verifyPackHashTypes(dest, packs), concurrencyArgs(dest)...)
-	if err != nil {
-		return nil, err
-	}
-	byName := make(map[string]map[string]string, len(entries))
-	for _, e := range entries {
-		byName[listedPlainName(dest, e.Name)] = e.Hashes
-	}
-	return byName, nil
-}
-
-// verifyPackHashTypes plans the --hash-type set the pack sweep requests
-// from the recorded pack rows.
-func verifyPackHashTypes(dest *config.Destination, packs []store.RemotePackRecord) []string {
-	var recorded []string
-	pending := false
-	for _, row := range packs {
-		if row.ChecksumAlgo.Valid {
-			recorded = append(recorded, row.ChecksumAlgo.String)
-		} else {
-			pending = true
-		}
-	}
-	return verifyHashTypes(dest, recorded, pending)
-}
-
-// verifyHashTypes plans the --hash-type set one pass requests: the hash
-// names behind every recorded algo, plus the capture set when pending
-// rows need a first fingerprint. nil requests every hash the backend
-// exposes — required when pending rows exist on a backend with no
-// configured selection.
-func verifyHashTypes(dest *config.Destination, recordedAlgos []string, pending bool) []string {
-	set := map[string]bool{}
-	for _, algo := range recordedAlgos {
-		set[algoHashType(algo)] = true
-	}
-	if pending {
-		capture := captureHashTypes(dest)
-		if capture == nil {
-			return nil
-		}
-		for _, t := range capture {
-			set[t] = true
-		}
-	}
-	return slices.Sorted(maps.Keys(set))
 }
 
 // recordVerifyOutcome finishes the pass's audit run and appends the

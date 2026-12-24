@@ -4,13 +4,12 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -21,51 +20,8 @@ import (
 	"github.com/mbertschler/squirrel/store"
 )
 
-// setupPackedFixture reuses the content-addressed fake-rclone harness with
-// a packed destination: a small pack_threshold routes tiny files into packs
-// while a larger file still lands as an object. The shim's copyto/lsjson
-// playback is layout-agnostic, so the caFixture helpers work unchanged.
-func setupPackedFixture(t *testing.T, threshold string) *caFixture {
-	t.Helper()
-	f := setupCAFixture(t, fmt.Sprintf(`[destinations.offsite]
-type   = "sftp"
-host   = "remote.invalid"
-user   = "u"
-root   = "/data"
-layout = "packed"
-pack_threshold = %q
-pack_size      = "512MiB"
-zstd_level     = 3
-
-[destinations.offsite.crypt]
-password = "obscured-pw"
-`, threshold), "/data")
-	t.Setenv("RCLONE_FAKE_CRYPT_SUFFIX", cryptDataSuffix)
-	// The crypt suffix is now in force, so the marker must be re-seeded
-	// at the suffixed path the overlay resolves to.
-	f.seedMarker(t, "pics", "docs")
-	f.seedNamingMarker(t)
-	return f
-}
-
-func (f *caFixture) readPlacementMap(t *testing.T, runID int64) []PlacementEntry {
-	t.Helper()
-	data, err := os.ReadFile(f.remoteBlob(PacksDirName, fmt.Sprintf("map-%d", runID)))
-	if err != nil {
-		t.Fatalf("read placement map: %v", err)
-	}
-	var out []PlacementEntry
-	for _, line := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
-		if line == "" {
-			continue
-		}
-		var p PlacementEntry
-		if err := json.Unmarshal([]byte(line), &p); err != nil {
-			t.Fatalf("parse placement line %q: %v", line, err)
-		}
-		out = append(out, p)
-	}
-	return out
+func warnsContains(warns []string, sub string) bool {
+	return slices.ContainsFunc(warns, func(w string) bool { return strings.Contains(w, sub) })
 }
 
 // packOf is the pack the placement map of run runID names.
@@ -129,63 +85,6 @@ func TestPackedSizeRouting(t *testing.T) {
 	if _, err := f.store.GetPackMember(context.Background(), bigID, "vault"); !store.IsNotFound(err) {
 		t.Fatalf("large file wrongly recorded as a pack member")
 	}
-}
-
-// mustPackKeyOf returns the single pack key the fixture produced, read out
-// of the placement maps at the destination: an encrypted destination's pack
-// filename is its keyed name (namer.pack), and the map records the key.
-func mustPackKeyOf(t *testing.T, f *caFixture) []byte {
-	t.Helper()
-	entries, err := os.ReadDir(f.remotePath(PacksDirName))
-	if err != nil {
-		t.Fatalf("read packs dir: %v", err)
-	}
-	seen := map[string]bool{}
-	for _, e := range entries {
-		if !strings.HasPrefix(e.Name(), packMapPrefix) {
-			continue
-		}
-		data, err := os.ReadFile(f.remotePath(PacksDirName, e.Name()))
-		if err != nil {
-			t.Fatalf("read placement map %s: %v", e.Name(), err)
-		}
-		for _, line := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
-			if line == "" {
-				continue
-			}
-			var pe PlacementEntry
-			if err := json.Unmarshal([]byte(line), &pe); err != nil {
-				t.Fatalf("parse placement line %q: %v", line, err)
-			}
-			seen[pe.Pack] = true
-		}
-	}
-	if len(seen) != 1 {
-		t.Fatalf("want exactly one pack at the destination, placement maps name %d", len(seen))
-	}
-	for hexKey := range seen {
-		key, err := hex.DecodeString(hexKey)
-		if err != nil {
-			t.Fatalf("pack key %q not hex: %v", hexKey, err)
-		}
-		return key
-	}
-	return nil
-}
-
-// remotePackOf returns the remote_packs upload record for the single pack
-// the fixture produced on the offsite destination.
-func (f *caFixture) remotePackOf(t *testing.T) store.RemotePack {
-	t.Helper()
-	pack, err := f.store.GetPackByKey(context.Background(), mustPackKeyOf(t, f))
-	if err != nil {
-		t.Fatalf("GetPackByKey: %v", err)
-	}
-	rp, err := f.store.GetRemotePack(context.Background(), pack.ID, "offsite")
-	if err != nil {
-		t.Fatalf("GetRemotePack: %v", err)
-	}
-	return rp
 }
 
 // TestPackedDurabilityNotCertified pins both sides of the three-artifact
@@ -551,66 +450,11 @@ func TestPackedRefusesReservedVolumeName(t *testing.T) {
 			Volume:      &config.Volume{Name: name, Path: t.TempDir()},
 			Destination: f.pair.Destination,
 		}
-		_, err := RunPair(context.Background(), f.store, Tools{}, pair, Options{})
+		_, err := RunPair(context.Background(), f.store, nil, pair, Options{})
 		if err == nil || !strings.Contains(err.Error(), "collides") {
 			t.Fatalf("volume %q: expected collision refusal, got %v", name, err)
 		}
 	}
-}
-
-// dirS3Reader is a test s3ETagReader that scans the fixture's fake packs
-// directory and returns a stable composite ETag (<32 hex>-2) per pack file,
-// so pack fingerprint capture and verification exercise the S3 multipart
-// path with a value only the S3 API surface would expose. Placement maps
-// (map-<run>) are skipped, mirroring the production reader's per-file keys.
-type dirS3Reader struct{ dir string }
-
-func (r dirS3Reader) objectETags(context.Context) (map[string]string, error) {
-	entries, err := os.ReadDir(r.dir)
-	if err != nil {
-		return map[string]string{}, nil // dir not created yet: nothing listed
-	}
-	out := map[string]string{}
-	for _, e := range entries {
-		if e.IsDir() || strings.HasPrefix(e.Name(), "map-") {
-			continue
-		}
-		out[e.Name()] = e.Name()[:32] + "-2"
-	}
-	return out, nil
-}
-
-// s3PackedBlock declares a plain (no-crypt) s3 destination with the packed
-// layout; its pack ETag reads are mocked via installS3Reader.
-const s3PackedBlock = `[destinations.offsite]
-type     = "s3"
-provider = "Other"
-bucket   = "b"
-root     = "data"
-layout   = "packed"
-pack_threshold = "1MiB"
-pack_size      = "512MiB"
-zstd_level     = 3
-`
-
-// combinedS3Reader routes object and pack ETag reads to separate directory
-// scanners so a mixed-destination verify pass finds both.
-type combinedS3Reader struct {
-	packs, objects dirS3Reader
-}
-
-// installCombinedS3Reader points newS3ETagReader at the right scanner by the
-// dirName it is constructed with.
-func installCombinedS3Reader(t *testing.T, c combinedS3Reader) {
-	t.Helper()
-	prev := newS3ETagReader
-	newS3ETagReader = func(_ *config.Destination, dirName string) (s3ETagReader, error) {
-		if dirName == PacksDirName {
-			return c.packs, nil
-		}
-		return c.objects, nil
-	}
-	t.Cleanup(func() { newS3ETagReader = prev })
 }
 
 // --- pack-assembly unit helpers ---

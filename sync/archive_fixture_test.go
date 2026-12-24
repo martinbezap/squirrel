@@ -45,7 +45,7 @@ func (f *nativeContentFixture) vector(t *testing.T) []store.DestinationRunID {
 
 func (f *nativeContentFixture) restore(t *testing.T, opts RestoreOptions) (Report, error) {
 	t.Helper()
-	return Restore(context.Background(), f.store, nil, f.pair.Volume, f.pair.Destination, opts)
+	return Restore(context.Background(), f.store, f.pair.Volume, f.pair.Destination, opts)
 }
 
 func (f *nativeContentFixture) mtimeNs(t *testing.T, rel string) int64 {

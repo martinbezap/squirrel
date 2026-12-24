@@ -12,7 +12,7 @@ import (
 
 func (f *mirrorFixture) verify(t *testing.T) RemoteVerifyReport {
 	t.Helper()
-	rep, err := VerifyRemote(context.Background(), f.store, nil, f.pair.Destination)
+	rep, err := VerifyRemote(context.Background(), f.store, f.pair.Destination)
 	if err != nil {
 		t.Fatalf("VerifyRemote: %v", err)
 	}
@@ -162,7 +162,7 @@ func TestVerifyMirrorRefusesAnUnmountedRoot(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(f.dst, "pics")); err != nil {
 		t.Fatal(err)
 	}
-	rep, err := VerifyRemote(context.Background(), f.store, nil, f.pair.Destination)
+	rep, err := VerifyRemote(context.Background(), f.store, f.pair.Destination)
 	if err == nil || !strings.Contains(err.Error(), "nothing was checked") {
 		t.Fatalf("VerifyRemote = %+v, %v; want the pass refused", rep, err)
 	}

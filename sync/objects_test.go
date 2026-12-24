@@ -256,13 +256,16 @@ func TestContentPushReservedDirsStayHome(t *testing.T) {
 	f := setupNativeContentFixture(t, localContent, "1B")
 	f.write(t, "a.txt", "alpha")
 	f.write(t, HistoryDirName+"/secret.txt", "do-not-upload")
+	f.write(t, IndexDirName+"/stale.db", "stale-snapshot")
 	f.index(t)
 	rep := f.mustPush(t)
 	if entries := f.readSegment(t, rep.RunID); len(entries) != 1 || entries[0].Path != "a.txt" {
 		t.Fatalf("segment = %+v, want only a.txt", entries)
 	}
-	if _, err := os.Stat(f.objectPath("do-not-upload")); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("reserved content was uploaded as an object: %v", err)
+	for _, content := range []string{"do-not-upload", "stale-snapshot"} {
+		if _, err := os.Stat(f.objectPath(content)); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("reserved content %q was uploaded as an object: %v", content, err)
+		}
 	}
 	if !strings.Contains(strings.Join(rep.Warnings, "\n"), HistoryDirName) {
 		t.Fatalf("warnings = %v, want one naming %s", rep.Warnings, HistoryDirName)
@@ -329,7 +332,7 @@ func TestContentPushCrossVolumeDedup(t *testing.T) {
 	if err := volmark.Write(f.atDestination("docs"), volmark.Marker{Volume: "docs"}); err != nil {
 		t.Fatal(err)
 	}
-	rep, err := RunPair(context.Background(), f.store, Tools{}, Pair{Volume: docs, Destination: f.pair.Destination}, Options{})
+	rep, err := RunPair(context.Background(), f.store, nil, Pair{Volume: docs, Destination: f.pair.Destination}, Options{})
 	if err != nil {
 		t.Fatalf("docs push: %v", err)
 	}

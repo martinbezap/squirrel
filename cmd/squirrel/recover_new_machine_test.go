@@ -27,7 +27,6 @@ type lostMachine struct {
 // destination.
 func loseMachine(t *testing.T, volumes ...string) lostMachine {
 	t.Helper()
-	withoutRclone(t)
 	root := t.TempDir()
 	m := lostMachine{
 		home:    filepath.Join(root, "machine"),

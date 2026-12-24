@@ -133,7 +133,7 @@ func TestNodeSyncTransfersFiles(t *testing.T) {
 	}
 	f.indexInitiator(t)
 
-	rep, err := SyncNode(context.Background(), f.initStore, f.initVol, f.node, Options{Shallow: true})
+	rep, err := SyncNode(context.Background(), f.initStore, f.initVol, f.node, Options{})
 	if err != nil {
 		t.Fatalf("SyncNode: %v (rep=%+v)", err, rep)
 	}
@@ -236,7 +236,7 @@ func TestNodeSyncSupersedeMovesPriorBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.indexInitiator(t)
-	if _, err := SyncNode(context.Background(), f.initStore, f.initVol, f.node, Options{Shallow: true}); err != nil {
+	if _, err := SyncNode(context.Background(), f.initStore, f.initVol, f.node, Options{}); err != nil {
 		t.Fatalf("first SyncNode: %v", err)
 	}
 
@@ -244,7 +244,7 @@ func TestNodeSyncSupersedeMovesPriorBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.indexInitiator(t)
-	rep, err := SyncNode(context.Background(), f.initStore, f.initVol, f.node, Options{Shallow: true})
+	rep, err := SyncNode(context.Background(), f.initStore, f.initVol, f.node, Options{})
 	if err != nil {
 		t.Fatalf("second SyncNode: %v", err)
 	}
@@ -322,7 +322,7 @@ func TestNodeSyncResolvesConflictOnLocalWriteOnReceiver(t *testing.T) {
 	}
 	f.indexInitiator(t)
 
-	rep, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{Shallow: true})
+	rep, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{})
 	if err != nil {
 		t.Fatalf("SyncNode: %v (rep=%+v)", err, rep)
 	}
@@ -417,7 +417,7 @@ func TestNodeSyncResolvesConflictOnLocalWriteOnReceiver(t *testing.T) {
 	// Re-running sync immediately must produce zero conflicts: the
 	// receiver's new doc.md row is sourced from the initiator at the
 	// just-closed run, which is ≤ the watermark.
-	rep2, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{Shallow: true})
+	rep2, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{})
 	if err != nil {
 		t.Fatalf("second SyncNode: %v", err)
 	}
@@ -479,7 +479,7 @@ func TestNodeSyncContestedFreezeEndToEnd(t *testing.T) {
 	f.indexInitiator(t)
 
 	// Round 1: conflict. Initiator wins live; the loser is preserved once.
-	rep, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{Shallow: true})
+	rep, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{})
 	if err != nil || len(rep.NodeConflicts) != 1 {
 		t.Fatalf("round 1: err=%v conflicts=%+v, want one conflict", err, rep.NodeConflicts)
 	}
@@ -505,7 +505,7 @@ func TestNodeSyncContestedFreezeEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.indexInitiator(t)
-	rep2, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{Shallow: true})
+	rep2, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{})
 	if err != nil {
 		t.Fatalf("round 2 SyncNode: %v", err)
 	}
@@ -531,7 +531,7 @@ func TestNodeSyncContestedFreezeEndToEnd(t *testing.T) {
 
 	// Round 3: with the freeze lifted, the initiator's pending edit flows
 	// through as an ordinary supersede.
-	rep3, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{Shallow: true})
+	rep3, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{})
 	if err != nil {
 		t.Fatalf("round 3 SyncNode: %v", err)
 	}
@@ -661,7 +661,7 @@ func TestNodeSyncIdempotentRerun(t *testing.T) {
 	}
 	f.indexInitiator(t)
 
-	rep1, err := SyncNode(context.Background(), f.initStore, f.initVol, f.node, Options{Shallow: true})
+	rep1, err := SyncNode(context.Background(), f.initStore, f.initVol, f.node, Options{})
 	if err != nil {
 		t.Fatalf("first SyncNode: %v", err)
 	}
@@ -669,7 +669,7 @@ func TestNodeSyncIdempotentRerun(t *testing.T) {
 		t.Fatalf("first run status = %q", rep1.Status)
 	}
 
-	rep2, err := SyncNode(context.Background(), f.initStore, f.initVol, f.node, Options{Shallow: true})
+	rep2, err := SyncNode(context.Background(), f.initStore, f.initVol, f.node, Options{})
 	if err != nil {
 		t.Fatalf("second SyncNode: %v", err)
 	}
@@ -704,7 +704,7 @@ func TestNodeSyncRejectsUnknownVolume(t *testing.T) {
 		index.Options{Name: other.Name}); err != nil {
 		t.Fatalf("re-index: %v", err)
 	}
-	_, err := SyncNode(context.Background(), f.initStore, &other, f.node, Options{Shallow: true})
+	_, err := SyncNode(context.Background(), f.initStore, &other, f.node, Options{})
 	if err == nil {
 		t.Fatalf("expected error; got nil")
 	}
@@ -985,7 +985,7 @@ func TestNodeSyncEndToEndConflictAfterAgentSideIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.indexInitiator(t)
-	rep1, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{Shallow: true})
+	rep1, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{})
 	if err != nil {
 		t.Fatalf("round 1 SyncNode: %v", err)
 	}
@@ -1026,7 +1026,7 @@ func TestNodeSyncEndToEndConflictAfterAgentSideIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.indexInitiator(t)
-	rep2, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{Shallow: true})
+	rep2, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{})
 	if err != nil {
 		t.Fatalf("round 2 SyncNode: %v", err)
 	}
@@ -1120,7 +1120,7 @@ func TestNodeSyncConflictWhenPriorRowFromDifferentPeer(t *testing.T) {
 	}
 	f.indexInitiator(t)
 
-	rep, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{Shallow: true})
+	rep, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{})
 	if err != nil {
 		t.Fatalf("SyncNode: %v", err)
 	}
@@ -1492,7 +1492,7 @@ func TestNodeSyncCopyFromExistingDedup(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.indexInitiator(t)
-	if _, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{Shallow: true}); err != nil {
+	if _, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{}); err != nil {
 		t.Fatalf("first SyncNode: %v", err)
 	}
 
@@ -1511,7 +1511,7 @@ func TestNodeSyncCopyFromExistingDedup(t *testing.T) {
 	}
 	f.indexInitiator(t)
 
-	rep, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{Shallow: true})
+	rep, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{})
 	if err != nil {
 		t.Fatalf("second SyncNode: %v", err)
 	}
@@ -1885,7 +1885,7 @@ func TestNodeSyncCopyFromExistingPreservesOutOfBandFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.indexInitiator(t)
-	if _, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{Shallow: true}); err != nil {
+	if _, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{}); err != nil {
 		t.Fatalf("seed SyncNode: %v", err)
 	}
 
@@ -1916,7 +1916,7 @@ func TestNodeSyncCopyFromExistingPreservesOutOfBandFile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rep, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{Shallow: true})
+	rep, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{})
 	if err != nil {
 		t.Fatalf("dedup SyncNode: %v", err)
 	}

@@ -31,11 +31,6 @@ sync_to = ["mirror"]
 	if d.Params["password"] != "hunter2" {
 		t.Fatalf("password not resolved: %v", d.Params)
 	}
-	// type=kopia drives the kopia binary, so the repository password
-	// must never leak into the rendered rclone.conf.
-	if d.RcloneSection() != "" {
-		t.Fatalf("kopia destination should produce empty rclone section, got:\n%s", d.RcloneSection())
-	}
 	if got := cfg.Volumes["pictures"].SyncTo; len(got) != 1 || got[0] != "mirror" {
 		t.Fatalf("SyncTo = %v, want [mirror]", got)
 	}

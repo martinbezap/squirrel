@@ -160,7 +160,7 @@ func TestNodeSyncOriginCarriedVerbatimAcrossChain(t *testing.T) {
 	introRun := rowA.FirstSeenRunID
 
 	// Hop 1: alpha → bravo.
-	rep1, err := SyncNode(ctx, storeA, volA, bravo.node, Options{Shallow: true})
+	rep1, err := SyncNode(ctx, storeA, volA, bravo.node, Options{})
 	if err != nil || rep1.Status != store.RunStatusSuccess {
 		t.Fatalf("hop 1: err=%v status=%q", err, rep1.Status)
 	}
@@ -188,7 +188,7 @@ func TestNodeSyncOriginCarriedVerbatimAcrossChain(t *testing.T) {
 	if _, err := index.Index(ctx, bravo.store, bravo.vol.Path, index.Options{Name: "pics"}); err != nil {
 		t.Fatalf("index bravo: %v", err)
 	}
-	rep2, err := SyncNode(ctx, bravo.store, bravo.vol, charlie.node, Options{Shallow: true})
+	rep2, err := SyncNode(ctx, bravo.store, bravo.vol, charlie.node, Options{})
 	if err != nil || rep2.Status != store.RunStatusSuccess {
 		t.Fatalf("hop 2: err=%v status=%q", err, rep2.Status)
 	}
@@ -270,7 +270,7 @@ func TestNodeSyncAdvancesVectorAndPullsDurabilityAtClose(t *testing.T) {
 	}
 	f.indexInitiator(t)
 
-	rep, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{Shallow: true})
+	rep, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{})
 	if err != nil || rep.Status != store.RunStatusSuccess {
 		t.Fatalf("SyncNode: err=%v status=%q", err, rep.Status)
 	}
@@ -347,7 +347,7 @@ func TestNodeSyncPeerAdvanceSnapshotPinned(t *testing.T) {
 		t.Fatalf("PresentOriginMaxima: %v", err)
 	}
 
-	rep, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{Shallow: true})
+	rep, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{})
 	if err != nil || rep.Status != store.RunStatusSuccess {
 		t.Fatalf("SyncNode: err=%v status=%q", err, rep.Status)
 	}

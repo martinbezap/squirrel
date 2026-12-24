@@ -539,8 +539,8 @@ func TestPlanRejectsSelfAttributedOrigin(t *testing.T) {
 
 // TestPreStageTransferPreservesOutOfBandFile (#106a): a regular file
 // dropped at a Transfer destination out-of-band (no live index row) must
-// be moved into .squirrel-history/run-<id>/ before the rclone pass
-// overwrites it, since node syncs run without --backup-dir. The destination
+// be moved into .squirrel-history/run-<id>/ before the transfer overwrites
+// it. The destination
 // is freed for the incoming bytes and the prior bytes stay recoverable.
 func TestPreStageTransferPreservesOutOfBandFile(t *testing.T) {
 	ctx := context.Background()
@@ -567,7 +567,7 @@ func TestPreStageTransferPreservesOutOfBandFile(t *testing.T) {
 		t.Fatalf("conflicts = %d, want 0 (a plain out-of-band file is history, not a conflict)", len(plan.Conflicts))
 	}
 
-	// The destination is now free for rclone to deliver the incoming bytes.
+	// The destination is now free for the incoming bytes.
 	if _, err := os.Lstat(abs); !os.IsNotExist(err) {
 		t.Fatalf("Lstat drop.bin err = %v, want the destination cleared for the transfer", err)
 	}

@@ -20,24 +20,20 @@ import (
 	"github.com/mbertschler/squirrel/store"
 )
 
-// archiveRestore restores a content-addressed or packed destination back
-// to the local filesystem, read-only against both the index and the
-// destination. It resolves each requested path to a content hash from the
-// local index, locates the bytes (a per-hash object under objects/, or a
-// member inside a tar.zst pack under packs/), fetches through the same
-// read path sync writes through — squirrel's own transport on a native
-// destination, rclone (and its crypt overlay) otherwise — and re-hashes
-// every extracted content to BLAKE3 before writing: the
-// misplacement/corruption check the offset/length pack slicing needs.
-// Packs are fetched once per pack and every requested member is extracted
-// from that single stream.
+// archiveRestore restores a packed destination back to the local filesystem,
+// read-only against both the index and the destination. It resolves each
+// requested path to a content hash from the local index, locates the bytes (a
+// per-hash object under objects/, or a member inside a tar.zst pack under
+// packs/), fetches them through squirrel's own transport, and re-hashes every
+// extracted content to BLAKE3 before writing: the misplacement/corruption
+// check the offset/length pack slicing needs. Packs are fetched once per pack
+// and every requested member is extracted from that single stream.
 type archiveRestore struct {
 	store *store.Store
 	// fetchTo copies one destination-root artifact over the local file at
 	// localPath.
 	fetchTo func(ctx context.Context, name, localPath string) error
-	// tr is the destination's read-only transport, nil on a dry run and on
-	// a destination read through rclone.
+	// tr is the destination's read-only transport, nil on a dry run.
 	tr     transport
 	vol    *config.Volume
 	dest   *config.Destination
@@ -46,14 +42,14 @@ type archiveRestore struct {
 	dryRun bool
 }
 
-// restoreArchive orchestrates one content-addressed or packed restore: it
+// restoreArchive orchestrates one packed restore: it
 // wires the restorer, runs it, and writes the kind='restore' runs row's
 // terminal state. A fatal error (nothing counted as an individual failure)
 // is turned into a synthesised failed-file so the runs row carries the
 // reason. Read-only against the index and destination throughout.
-func restoreArchive(ctx context.Context, s *store.Store, rcl *Rclone, vol *config.Volume, dest *config.Destination, volID, runID int64, targetInPlace bool, opts RestoreOptions, rep *Report) error {
+func restoreArchive(ctx context.Context, s *store.Store, vol *config.Volume, dest *config.Destination, volID, runID int64, targetInPlace bool, opts RestoreOptions, rep *Report) error {
 	rep.RunID = runID
-	fetchTo, tr, release, err := archiveFetcher(ctx, rcl, dest, opts.DryRun)
+	fetchTo, tr, release, err := archiveFetcher(ctx, dest, opts.DryRun)
 	if err != nil {
 		finishRestore(ctx, s, opts.DryRun, runID, rep, err)
 		return err
@@ -69,15 +65,9 @@ func restoreArchive(ctx context.Context, s *store.Store, rcl *Rclone, vol *confi
 }
 
 // archiveFetcher is how a restore reads dest's artifacts: through one
-// read-only transport for the whole restore on a native destination,
-// through rclone otherwise. A dry run only counts, so it gets a nil fetcher.
-// release closes what it opened.
-func archiveFetcher(ctx context.Context, rcl *Rclone, dest *config.Destination, dryRun bool) (func(context.Context, string, string) error, transport, func(), error) {
-	if !dest.Native() {
-		return func(ctx context.Context, name, localPath string) error {
-			return rcl.copyTo(ctx, remoteSubpathURI(dest, name), localPath, concurrencyArgs(dest)...)
-		}, nil, func() {}, nil
-	}
+// read-only transport for the whole restore. A dry run only counts, so it
+// gets a nil fetcher. release closes what it opened.
+func archiveFetcher(ctx context.Context, dest *config.Destination, dryRun bool) (func(context.Context, string, string) error, transport, func(), error) {
 	if dryRun {
 		return nil, nil, func() {}, nil
 	}
@@ -215,14 +205,10 @@ func (ar *archiveRestore) resolveContents(ctx context.Context, includeFile strin
 }
 
 // classify splits the resolved contents into standalone objects and
-// per-pack member groups. A content-addressed destination holds objects
-// only; on a packed one GetPackMember places each content as a pack member or
-// a per-hash object. Pack groups are returned sorted by key and their members
-// sorted by offset so extraction streams the pack forward.
+// per-pack member groups: GetPackMember places each content as a pack member
+// or a per-hash object. Pack groups are returned sorted by key and their
+// members sorted by offset so extraction streams the pack forward.
 func (ar *archiveRestore) classify(ctx context.Context, contents []restoreContent) ([]restoreContent, []*packGroup, error) {
-	if ar.dest.Layout == config.LayoutContentAddressed {
-		return contents, nil, nil
-	}
 	var objects []restoreContent
 	byPack := map[int64]*packGroup{}
 	for _, c := range contents {

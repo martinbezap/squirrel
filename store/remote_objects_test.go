@@ -74,69 +74,6 @@ func TestRemoteObjectRoundTrip(t *testing.T) {
 	}
 }
 
-// TestSetRemoteObjectFingerprintFillsPendingPair: the scan-back pass fills
-// the NULL pair left by a fingerprint-pending upload and stamps the
-// verification instant in the same write (the read-back is the first
-// verification), leaving the rest of the row untouched.
-func TestSetRemoteObjectFingerprintFillsPendingPair(t *testing.T) {
-	s := openTestStore(t)
-	ctx := context.Background()
-	contentID, runID := remoteObjectFixture(t, s)
-
-	if err := s.InsertRemoteObject(ctx, RemoteObject{
-		ContentID: contentID, Destination: "bucket-a", UploadedRunID: runID,
-	}); err != nil {
-		t.Fatalf("InsertRemoteObject: %v", err)
-	}
-	if err := s.SetRemoteObjectFingerprint(ctx, contentID, "bucket-a", "sha256", "deadbeef", 12345); err != nil {
-		t.Fatalf("SetRemoteObjectFingerprint: %v", err)
-	}
-	got, err := s.GetRemoteObject(ctx, contentID, "bucket-a")
-	if err != nil {
-		t.Fatalf("GetRemoteObject: %v", err)
-	}
-	if got.ChecksumAlgo != nullStr("sha256") || got.Checksum != nullStr("deadbeef") {
-		t.Fatalf("pair = (%+v, %+v), want (sha256, deadbeef)", got.ChecksumAlgo, got.Checksum)
-	}
-	if got.UploadedRunID != runID || !got.VerifiedAtNs.Valid || got.VerifiedAtNs.Int64 != 12345 {
-		t.Fatalf("row = %+v, want run %d and verification stamp 12345", got, runID)
-	}
-}
-
-// TestSetRemoteObjectFingerprintRefusesOverwrite: a recorded fingerprint is
-// the comparison baseline for every later verification and must never be
-// silently replaced.
-func TestSetRemoteObjectFingerprintRefusesOverwrite(t *testing.T) {
-	s := openTestStore(t)
-	ctx := context.Background()
-	contentID, runID := remoteObjectFixture(t, s)
-
-	if err := s.InsertRemoteObject(ctx, RemoteObject{
-		ContentID: contentID, Destination: "bucket-a", UploadedRunID: runID,
-		ChecksumAlgo: nullStr("sha256"), Checksum: nullStr("original"),
-	}); err != nil {
-		t.Fatalf("InsertRemoteObject: %v", err)
-	}
-	err := s.SetRemoteObjectFingerprint(ctx, contentID, "bucket-a", "sha256", "tampered", 12345)
-	if err == nil {
-		t.Fatalf("overwrite of a recorded fingerprint succeeded")
-	}
-	got, err := s.GetRemoteObject(ctx, contentID, "bucket-a")
-	if err != nil {
-		t.Fatalf("GetRemoteObject: %v", err)
-	}
-	if got.Checksum != nullStr("original") {
-		t.Fatalf("checksum = %+v after refused overwrite, want original", got.Checksum)
-	}
-}
-
-func TestSetRemoteObjectFingerprintUnknownPair(t *testing.T) {
-	s := openTestStore(t)
-	if err := s.SetRemoteObjectFingerprint(context.Background(), 1, "bucket-a", "sha256", "x", 12345); err == nil {
-		t.Fatalf("fingerprint for unrecorded upload succeeded, want error")
-	}
-}
-
 // TestListRemoteObjects: the listing joins the content hash in, filters
 // by destination, and orders by hash.
 func TestListRemoteObjects(t *testing.T) {

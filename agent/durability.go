@@ -45,7 +45,7 @@ func (r *peerSyncRouter) durabilityResponse(ctx context.Context, volumeName stri
 	// Capability is a structural property of the config, independent of any
 	// recorded evidence — so it is advertised even for a volume with no
 	// store row yet (never indexed or synced on this node). That is exactly
-	// the crypt-mirror case a relayed pre-check must catch: incapable, and
+	// the sftp-mirror case a relayed pre-check must catch: incapable, and
 	// with no components it would otherwise never have anything to report.
 	caps := r.destinationCapabilities(volumeName)
 	v, err := r.srv.store.GetVolumeByName(ctx, volumeName)

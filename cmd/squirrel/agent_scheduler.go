@@ -4,143 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sync/atomic"
 
 	"github.com/mbertschler/squirrel/agent"
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/sync"
 )
-
-// schedulerTools owns the state the agent's scheduled work needs that is
-// derived from config but lives outside the agent process's own memory: the
-// located rclone binary and the squirrel-managed rclone.conf that names
-// every destination's remote.
-//
-// It exists because the agent reloads config (#204, F9). A destination
-// added to the file while the agent runs is only reachable if the
-// rclone.conf grew a section for it, so the agent hands each config it is
-// about to adopt to rebuild first; a rebuild that fails abandons the reload
-// and the agent keeps running the configuration it has.
-//
-// The pointer is atomic because a scheduled sync may be reading it while a
-// reload replaces it. The rclone.conf file itself is rewritten in place,
-// which an in-flight transfer does not notice: rclone parses its config
-// once at process start.
-type schedulerTools struct {
-	// rcl is nil only until the first config that needs rclone locates it.
-	// Once set it is replaced but never cleared — see rebuild.
-	rcl atomic.Pointer[sync.Rclone]
-}
-
-// rclone returns the wrapper scheduled work should use, or nil when no
-// configuration this process has run ever needed one.
-func (t *schedulerTools) rclone() *sync.Rclone { return t.rcl.Load() }
-
-// rebuild re-derives the tools from cfg. It locates rclone only when the
-// schedule needs it — at least one volume declares a sync_every cadence
-// with a destination on sync_to, or at least one verifiable destination
-// carries a verify cadence (F32, which reads provider checksums through
-// rclone). Pure index-only schedules (or a receive-only node whose only
-// cadence is a durability pull) skip the lookup, so a host without rclone
-// installed can still run the agent for its peer-sync surface, its index
-// cadences, or its durability pulls.
-//
-// The version preflight refuses an rclone below MinRcloneVersion, which
-// scheduled syncs and verifies both need. Failing here means the operator
-// gets a clear startup error — or, on a reload, a latch naming the reason —
-// rather than a midnight pager when the first scheduled run fires.
-// A config that needs no rclone leaves whatever was already located in
-// place rather than clearing it. Clearing would race the scheduler: a tick
-// that decided to kick a sync under the previous config can reach the
-// dispatcher just after the swap, and finding no rclone there would fail
-// that kick with a confusing "the configuration in force did not call for
-// rclone" — turning a cadence the operator merely removed into a failed run
-// in a trail that is never pruned. The retained wrapper is still correct for
-// exactly that kick: it addresses the rclone.conf describing the
-// destinations the kick was planned against.
-func (t *schedulerTools) rebuild(ctx context.Context, cfg *config.Config) error {
-	needsSync := anyVolumeNeedsScheduledSync(cfg)
-	needsVerify := anyScheduledVerifyNeedsRclone(cfg)
-	if !needsSync && !needsVerify {
-		return nil
-	}
-	rcl, err := sync.Find(ctx)
-	if err != nil {
-		return fmt.Errorf("scheduler needs rclone for scheduled syncs/verifies: %w", err)
-	}
-	// Bound every automatic transfer by the no-progress guard so a wedged
-	// endpoint fails its own run instead of hanging forever (#160, F25).
-	// Foreground `squirrel sync` leaves this unset — a human can interrupt.
-	rcl.StallTimeout = sync.DefaultStallTimeout
-	if _, err := rcl.WriteRcloneConfig(rcloneConfigPathFor(cfg), cfg.Destinations); err != nil {
-		return fmt.Errorf("write rclone config: %w", err)
-	}
-	t.rcl.Store(rcl)
-	return nil
-}
-
-// anyVolumeNeedsScheduledSync reports whether a scheduled sync will
-// invoke rclone. Only rclone-backed destinations count: a peer node
-// streams its bytes over the sync API, a kopia destination drives its own
-// binary, and squirrel writes a native destination itself, so a cadence naming
-// only those runs its whole schedule on a host with no rclone installed.
-func anyVolumeNeedsScheduledSync(cfg *config.Config) bool {
-	for _, v := range cfg.Volumes {
-		if v.SyncEvery <= 0 {
-			continue
-		}
-		for _, target := range v.SyncTo {
-			if targetNeedsRclone(cfg, target) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// targetNeedsRclone reports whether a sync_to name resolves to a
-// destination squirrel reaches through rclone. An unknown name counts as
-// needing it: config validation rejects those before the scheduler runs,
-// and guessing "no" here would trade a clear startup error for a
-// midnight one.
-func targetNeedsRclone(cfg *config.Config, target string) bool {
-	if _, isNode := cfg.Nodes[target]; isNode {
-		return false
-	}
-	if dest, ok := cfg.Destinations[target]; ok {
-		return sync.Pair{Destination: dest}.DrivesRclone()
-	}
-	return true
-}
-
-// anyScheduledVerifyNeedsRclone reports whether any verifiable destination
-// squirrel reaches through rclone has an effective verify cadence — its own
-// verify_every, or the [agent] verify_every default. Mirrors the scheduler's
-// own resolution so the rclone wiring lines up with what the scheduler will
-// actually fire; a native destination is verified through squirrel's own
-// transport.
-func anyScheduledVerifyNeedsRclone(cfg *config.Config) bool {
-	agentDefault := cfg.AgentVerifyEvery() > 0
-	for _, d := range cfg.Destinations {
-		if !d.Verifiable() || !(sync.Pair{Destination: d}).DrivesRclone() {
-			continue
-		}
-		if d.VerifyEvery > 0 || agentDefault {
-			return true
-		}
-	}
-	return false
-}
-
-func anyNodeNeedsScheduledPull(cfg *config.Config) bool {
-	for _, n := range cfg.Nodes {
-		if n.PullDurabilityEvery > 0 {
-			return true
-		}
-	}
-	return false
-}
 
 // buildSchedulerSyncRunner returns the closure the agent's cadence
 // scheduler invokes when it kicks a (volume, destination) sync. It resolves
@@ -152,21 +21,17 @@ func anyNodeNeedsScheduledPull(cfg *config.Config) bool {
 // destination added while the agent runs actually syncable: the scheduler
 // hands over a name, and this resolves it against whatever the agent is
 // running now.
-func buildSchedulerSyncRunner(live *config.Live, s *store.Store, tools *schedulerTools) agent.SyncRunner {
+func buildSchedulerSyncRunner(live *config.Live, s *store.Store) agent.SyncRunner {
 	return func(ctx context.Context, vol *config.Volume, destName string) agent.SyncRunReport {
 		cfg := live.Get()
 		pair, err := schedulerPairFor(cfg, vol, destName)
 		if err != nil {
 			return agent.SyncRunReport{Err: err}
 		}
-		rcl := tools.rclone()
-		if rcl == nil && pair.DrivesRclone() {
-			return agent.SyncRunReport{Err: errors.New("scheduled sync needs rclone, which the configuration in force did not call for")}
-		}
 		// Per-kick because the kopia lookup belongs to the kicks that
 		// target a kopia destination: a host whose schedule never
 		// touches one runs fine without the binary installed.
-		syncTools, err := sync.ToolsFor(cfg, []sync.Pair{pair}, rcl)
+		kopia, err := sync.KopiaFor(cfg, []sync.Pair{pair})
 		if err != nil {
 			return agent.SyncRunReport{Err: err}
 		}
@@ -176,7 +41,7 @@ func buildSchedulerSyncRunner(live *config.Live, s *store.Store, tools *schedule
 		if cfg.Backups.Enabled {
 			opts.Snapshot = sync.NewSnapshotter(s, snapshotConfig(cfg, s.Path()))
 		}
-		rep, runErr := sync.RunPair(ctx, s, syncTools, pair, opts)
+		rep, runErr := sync.RunPair(ctx, s, kopia, pair, opts)
 		return agent.SyncRunReport{
 			RunID:     rep.RunID,
 			Status:    rep.Status,
@@ -203,17 +68,13 @@ func schedulerPairFor(cfg *config.Config, vol *config.Volume, destName string) (
 // the two surfaces share one code path. The scheduler only calls it for
 // destinations that carry a resolved verify cadence, so a config with none
 // never reaches it.
-func buildSchedulerVerifyRunner(live *config.Live, s *store.Store, tools *schedulerTools) agent.VerifyRunner {
+func buildSchedulerVerifyRunner(live *config.Live, s *store.Store) agent.VerifyRunner {
 	return func(ctx context.Context, destName string) agent.VerifyRunReport {
 		dest, ok := live.Get().Destinations[destName]
 		if !ok {
 			return agent.VerifyRunReport{Status: store.RunStatusFailed, Err: fmt.Errorf("destination %q is not declared in config", destName)}
 		}
-		rcl := tools.rclone()
-		if rcl == nil && (sync.Pair{Destination: dest}).DrivesRclone() {
-			return agent.VerifyRunReport{Status: store.RunStatusFailed, Err: errors.New("scheduled verify needs rclone, which the configuration in force did not call for")}
-		}
-		rep, err := sync.VerifyRemote(ctx, s, rcl, dest)
+		rep, err := sync.VerifyRemote(ctx, s, dest)
 		return agent.VerifyRunReport{RunID: rep.RunID, Status: verifyRunStatus(rep, err), Err: err}
 	}
 }

@@ -16,32 +16,27 @@ import (
 
 	"github.com/zeebo/blake3"
 
-	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/store"
 )
 
-// Content-addressed destination layout: an append-only store of content
-// objects plus the manifest segments that map paths onto them. The
-// layout has no mirrored user tree — every byte under the destination
-// root is squirrel-written.
+// The packed destination layout is an append-only store: content objects,
+// packs and the manifest segments that map paths onto them. It has no
+// mirrored user tree — every byte under the destination root is
+// squirrel-written.
 const (
-	// ObjectsDirName holds one immutable object per BLAKE3 content
-	// hash at the destination root: objects/<lowercase hex>, raw file
-	// bytes (encrypted by the crypt overlay when the destination has
-	// one). On an encrypted destination the basename is the keyed
-	// name namer.object derives, so the remote discloses no content
-	// hash. The directory is destination-global — shared by every
-	// volume, matching remote_objects' (content, destination) key —
-	// so duplicated content across volumes uploads once. An object is
-	// uploaded once and never moved, overwritten, or deleted.
+	// ObjectsDirName holds one immutable object per BLAKE3 content hash at
+	// the destination root: objects/<lowercase hex>, raw file bytes. The
+	// directory is destination-global — shared by every volume, matching
+	// remote_objects' (content, destination) key — so duplicated content
+	// across volumes uploads once. An object is uploaded once and never
+	// moved, overwritten, or deleted.
 	ObjectsDirName = "objects"
-	// ManifestDirName holds one immutable manifest segment per sync
-	// run, per volume: <volume>/index/run-<run id> (the volume
-	// directory keyed by namer.volumeDir on an encrypted destination),
-	// the JSONL path-level delta of that run (see ManifestEntry).
-	// Replaying a volume's segments in run-id order reconstructs its
-	// full path→content mapping with no SQLite required. Distinct from
-	// IndexDirName, the dot-directory the snapshot ride-along writes.
+	// ManifestDirName holds one immutable manifest segment per sync run, per
+	// volume: <volume>/index/run-<run id>, the JSONL path-level delta of that
+	// run (see ManifestEntry). Replaying a volume's segments in run-id order
+	// reconstructs its full path→content mapping with no SQLite required.
+	// Distinct from IndexDirName, the dot-directory the snapshot ride-along
+	// writes.
 	ManifestDirName = "index"
 )
 
@@ -92,44 +87,6 @@ func encodeManifestSegment(delta []store.PathDelta) ([]byte, error) {
 	return out, nil
 }
 
-// contentPusher drives the object and manifest-segment transfers that
-// the content-addressed and packed layouts share. Both address content
-// objects at objects/<hash> on the destination-global root, write one
-// per-run manifest segment under <volume>/index/run-<id>, and fingerprint
-// freshly landed objects the same way. The content-addressed layout uses
-// this base directly; the packed layout embeds it and adds pack assembly
-// for content below its threshold. art is where the artifacts land.
-type contentPusher struct {
-	store *store.Store
-	vol   *config.Volume
-	dest  *config.Destination
-	art   artifactStore
-}
-
-// names is how this push names the artifacts it writes.
-func (h *contentPusher) names() namer { return namerFor(h.dest) }
-
-func (h *contentPusher) shelf(runID int64) snapshotShelf { return h.art.shelf(runID) }
-
-func (h *contentPusher) markers(ctx context.Context, _ *Report, _ int64, opts Options) error {
-	return h.art.markers(ctx, opts)
-}
-
-func (h *contentPusher) rootEmpty(ctx context.Context) (bool, error) { return h.art.rootEmpty(ctx) }
-
-// firstPush lets a content layout start over whatever the destination
-// holds: an artifact already at its name is confirmed and adopted, never
-// replaced.
-func (h *contentPusher) firstPush(context.Context, int64) error { return nil }
-
-func (h *contentPusher) reconcile(ctx context.Context, rep *Report, _, runID int64) error {
-	return h.art.reconcile(ctx, rep, runID)
-}
-
-func (h *contentPusher) target() pushTarget {
-	return pushTarget{store: h.store, vol: h.vol, dest: h.dest}
-}
-
 // objectUploads is the object side of a content push: the planned content
 // the destination has no upload record for, and how many planned contents
 // it already records (as a per-hash object or a pack member).
@@ -148,32 +105,9 @@ func (o objectUploads) preview(rep *Report) {
 	}
 }
 
-// splitRecorded splits planned content by whether the destination already
-// records it offsite, as a per-hash object or a pack member, so a threshold
-// change that reclassifies content never re-uploads bytes the destination
-// already holds in the other form. Both content layouts translate their
-// object side through it.
-func (h *contentPusher) splitRecorded(ctx context.Context, planned []store.PathDelta) (objectUploads, error) {
-	var out objectUploads
-	for _, d := range planned {
-		recorded, err := h.store.ContentPresentOnDestination(ctx, d.ContentID, h.dest.Name)
-		if err != nil {
-			return objectUploads{}, fmt.Errorf("lookup upload record for %s: %w", d.Path, err)
-		}
-		if recorded {
-			out.recorded++
-			continue
-		}
-		out.needed = append(out.needed, d)
-	}
-	return out, nil
-}
-
-// uploadObjects lands every planned content object the destination has
-// no upload record for. The content-addressed layout passes its whole
-// delta's uploads, the packed layout only the files at or above its pack
-// threshold. Counters land on rep.Transfer so the run report reads
-// like the other rclone flows: Transferred = objects uploaded, Checked =
+// uploadObjects lands every planned content object, the files at or above
+// the pack threshold that the destination has no upload record for. Counters
+// land on rep.Transfer: Transferred = objects uploaded, Checked =
 // objects skipped as already recorded, Errors/FailedFiles = per-object
 // failures. Per-object failures don't stop the loop — every object that
 // lands now is recorded and saves work on the retry — but any failure
@@ -185,10 +119,9 @@ func (h *contentPusher) splitRecorded(ctx context.Context, planned []store.PathD
 // advance. The next run recomputes the same delta and re-offers the
 // object, letting the honest bytes land once they are restored — without
 // the drifted bytes ever being recorded under the hash.
-func (h *contentPusher) uploadObjects(ctx context.Context, rep *Report, runID int64, ops objectUploads) error {
+func (h *packedHandler) uploadObjects(ctx context.Context, rep *Report, runID int64, ops objectUploads) error {
 	rep.Transfer.Checked += ops.recorded
-	var pending []store.PathDelta
-	var drifted int
+	var pending, drifted int
 	for _, batch := range batches(ops.needed, func(d store.PathDelta) int64 { return d.SizeBytes }) {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -211,7 +144,7 @@ func (h *contentPusher) uploadObjects(ctx context.Context, rep *Report, runID in
 			case res.fingerprint != nil:
 				rep.Fingerprints++
 			default:
-				pending = append(pending, d)
+				pending++
 			}
 			rep.Transfer.Transferred++
 			rep.Transfer.Bytes += d.SizeBytes
@@ -220,7 +153,7 @@ func (h *contentPusher) uploadObjects(ctx context.Context, rep *Report, runID in
 			break
 		}
 	}
-	h.captureFingerprints(ctx, rep, pending)
+	h.art.warnUnfingerprinted(rep, ObjectsDirName, pending)
 	if rep.Transfer.Errors > 0 {
 		return fmt.Errorf("%d object(s) failed to land on %q; the manifest segment for run %d was not written and the durability vector did not advance", rep.Transfer.Errors, h.dest.Name, runID)
 	}
@@ -228,30 +161,6 @@ func (h *contentPusher) uploadObjects(ctx context.Context, rep *Report, runID in
 		return fmt.Errorf("%d object(s) on %q were refused for drifting from their indexed hash; re-index the volume and sync again — the manifest segment for run %d was not written and the durability vector did not advance", drifted, h.dest.Name, runID)
 	}
 	return nil
-}
-
-// captureFingerprints fills the pending checksum pair of every object
-// confirmed during this run without one, read back from the destination's
-// objects/ directory (the scan-back capture over rclone). That read-back is
-// the first verification, so each object records and stamps verified_at_ns
-// in one write (SetRemoteObjectFingerprint) — matching the packed layout;
-// the later `squirrel verify` re-read re-stamps it on each re-confirmation.
-func (h *contentPusher) captureFingerprints(ctx context.Context, rep *Report, pending []store.PathDelta) {
-	if len(pending) == 0 {
-		return
-	}
-	targets := make([]captureTarget, 0, len(pending))
-	for _, d := range pending {
-		d := d
-		targets = append(targets, captureTarget{
-			name:  h.names().object(d.Blake3),
-			label: "object",
-			record: func(ctx context.Context, algo, value string) error {
-				return h.store.SetRemoteObjectFingerprint(ctx, d.ContentID, h.dest.Name, algo, value, store.NowNs())
-			},
-		})
-	}
-	h.art.capture(ctx, rep, ObjectsDirName, targets)
 }
 
 // plannedUploads selects the delta rows that need a content object —
@@ -279,14 +188,14 @@ var errContentDrift = errors.New("source content drifted from its indexed hash")
 
 // uploadBatch lands one batch of content objects and records each upload
 // that landed, with its fingerprint when the landing already confirmed
-// one. It guards the content-addressed invariant — the bytes stored under
+// one. It guards the store's invariant — the bytes stored under
 // a hash must be the bytes that produced it: the artifact store refuses a
 // source that no longer hashes to the indexed hash (errContentDrift),
 // catching a size+mtime-preserving in-place edit that a metadata stat
 // would pass. An upload is recorded only once the store returned its
 // landing confirmed and durable, so a recorded hash is always a confirmed
 // one; a crash in between lands the same bytes again on the next run.
-func (h *contentPusher) uploadBatch(ctx context.Context, runID int64, batch []store.PathDelta) []artifactResult {
+func (h *packedHandler) uploadBatch(ctx context.Context, runID int64, batch []store.PathDelta) []artifactResult {
 	items := make([]artifactPut, len(batch))
 	for i, d := range batch {
 		items[i] = artifactPut{name: h.objectName(d.Blake3), src: filepath.Join(h.vol.Path, filepath.FromSlash(d.Path)), size: d.SizeBytes, sum: d.Blake3}
@@ -306,7 +215,7 @@ func (h *contentPusher) uploadBatch(ctx context.Context, runID int64, batch []st
 
 // recordObject records the upload of d's content, with the fingerprint
 // its landing confirmed, if any.
-func (h *contentPusher) recordObject(ctx context.Context, runID int64, d store.PathDelta, cs *remoteChecksum) error {
+func (h *packedHandler) recordObject(ctx context.Context, runID int64, d store.PathDelta, cs *remoteChecksum) error {
 	obj := store.RemoteObject{ContentID: d.ContentID, Destination: h.dest.Name, UploadedRunID: runID}
 	if cs != nil {
 		obj.ChecksumAlgo = sql.NullString{String: cs.Algo, Valid: true}
@@ -338,7 +247,7 @@ func hashLocalFile(path string) ([]byte, error) {
 // landed at the expected size. Every run uploads one — an unchanged
 // volume yields an empty segment — so each successful run leaves the
 // landing evidence the next watermark check looks for.
-func (h *contentPusher) uploadSegment(ctx context.Context, delta []store.PathDelta, runID int64) error {
+func (h *packedHandler) uploadSegment(ctx context.Context, delta []store.PathDelta, runID int64) error {
 	body, err := encodeManifestSegment(delta)
 	if err != nil {
 		return err
@@ -348,14 +257,14 @@ func (h *contentPusher) uploadSegment(ctx context.Context, delta []store.PathDel
 
 // objectName is one content object under the destination-root objects/
 // directory. The basename is namer.object's.
-func (h *contentPusher) objectName(contentHash []byte) string {
-	return path.Join(ObjectsDirName, h.names().object(contentHash))
+func (h *packedHandler) objectName(contentHash []byte) string {
+	return path.Join(ObjectsDirName, namerFor(h.dest).object(contentHash))
 }
 
 // segmentName is one run's manifest segment under the destination's
 // per-volume index/ directory. The run id stays in clear: replaying the
 // segments in run order is what recovers a volume without squirrel, and
 // that ordering has to survive without the naming key.
-func (h *contentPusher) segmentName(runID int64) string {
-	return path.Join(h.names().volumeDir(h.vol.Name), ManifestDirName, "run-"+strconv.FormatInt(runID, 10))
+func (h *packedHandler) segmentName(runID int64) string {
+	return path.Join(namerFor(h.dest).volumeDir(h.vol.Name), ManifestDirName, "run-"+strconv.FormatInt(runID, 10))
 }

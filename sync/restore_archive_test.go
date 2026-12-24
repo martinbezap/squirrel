@@ -19,7 +19,7 @@ func (f *nativeContentFixture) restoreCountingFetches(t *testing.T, target strin
 	t.Helper()
 	ctx := context.Background()
 	dest := f.pair.Destination
-	fetch, tr, release, err := archiveFetcher(ctx, nil, dest, false)
+	fetch, tr, release, err := archiveFetcher(ctx, dest, false)
 	if err != nil {
 		t.Fatalf("archiveFetcher: %v", err)
 	}

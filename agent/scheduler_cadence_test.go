@@ -12,17 +12,17 @@ import (
 )
 
 // TestResolveVerifyCadences pins the per-destination-vs-agent-default
-// resolution and the verifiable-layout filter that the scheduler and the
-// CLI's rclone wiring both rely on.
+// resolution and the verifiable-destination filter the scheduler relies
+// on.
 func TestResolveVerifyCadences(t *testing.T) {
 	dests := map[string]*config.Destination{
-		"ca":     {Name: "ca", Layout: config.LayoutContentAddressed, VerifyEvery: time.Hour},
+		"usb":    {Name: "usb", Type: "local", Layout: config.LayoutMirror, VerifyEvery: time.Hour},
 		"packed": {Name: "packed", Layout: config.LayoutPacked}, // no own cadence → default
 		"vault":  {Name: "vault", Type: "kopia"},                // never verifiable
 	}
 	got := resolveVerifyCadences(dests, 6*time.Hour)
-	if got["ca"] != time.Hour {
-		t.Errorf("ca cadence = %s; want its own 1h", got["ca"])
+	if got["usb"] != time.Hour {
+		t.Errorf("usb cadence = %s; want its own 1h", got["usb"])
 	}
 	if got["packed"] != 6*time.Hour {
 		t.Errorf("packed cadence = %s; want the 6h agent default", got["packed"])
@@ -37,8 +37,8 @@ func TestResolveVerifyCadences(t *testing.T) {
 	if _, ok := noDefault["packed"]; ok {
 		t.Errorf("packed should be omitted when neither its own nor the agent default is set")
 	}
-	if noDefault["ca"] != time.Hour {
-		t.Errorf("ca should still carry its own 1h with no agent default")
+	if noDefault["usb"] != time.Hour {
+		t.Errorf("usb should still carry its own 1h with no agent default")
 	}
 }
 
@@ -108,7 +108,7 @@ func TestScheduledWorkInConfig(t *testing.T) {
 		{"agent-default verify cadence", &config.Config{
 			Agent:        &config.Agent{VerifyEvery: time.Hour},
 			Volumes:      idleVol,
-			Destinations: map[string]*config.Destination{"s3archive": {Name: "s3archive", Layout: config.LayoutContentAddressed}},
+			Destinations: map[string]*config.Destination{"usb": {Name: "usb", Type: "local", Layout: config.LayoutMirror}},
 		}, true},
 		{"verify default on an unverifiable destination", &config.Config{
 			Agent:        &config.Agent{VerifyEvery: time.Hour},
@@ -298,8 +298,7 @@ func TestSchedulerDurabilityPullPartialOnRewind(t *testing.T) {
 	}
 }
 
-// TestSchedulerNilCadenceRunners: when the injected runners are nil (no
-// rclone wired, no pull configured) the phases are inert and touch no
+// TestSchedulerNilCadenceRunners: when the injected runners are nil the phases are inert and touch no
 // watermark — a config that declares neither cadence never trips them.
 func TestSchedulerNilCadenceRunners(t *testing.T) {
 	f := newSchedulerFixture(t, &config.Volume{Name: "idle"})

@@ -26,7 +26,7 @@ func pushNativeMirror(t *testing.T, s *store.Store, root, dst string) *config.De
 	}
 	dest := &config.Destination{Name: "usb", Type: "local", Root: dst, Layout: config.LayoutMirror}
 	pair := sync.Pair{Volume: &config.Volume{Name: volName, Path: root}, Destination: dest}
-	rep, err := sync.RunPair(context.Background(), s, sync.Tools{}, pair, sync.Options{})
+	rep, err := sync.RunPair(context.Background(), s, nil, pair, sync.Options{})
 	if err != nil || rep.Status != store.RunStatusSuccess {
 		t.Fatalf("push: status=%q err=%v warnings=%v", rep.Status, err, rep.Warnings)
 	}
@@ -51,7 +51,7 @@ func TestOffloadGatesOnNativeLocalMirror(t *testing.T) {
 			if err := os.Remove(filepath.Join(dst, volName, "b.txt")); err != nil {
 				t.Fatal(err)
 			}
-			if rep, err := sync.VerifyRemote(ctx, s, nil, dest); err != nil || len(rep.PathsMissing) != 1 {
+			if rep, err := sync.VerifyRemote(ctx, s, dest); err != nil || len(rep.PathsMissing) != 1 {
 				t.Fatalf("verify = %+v, %v; want b.txt found missing", rep, err)
 			}
 

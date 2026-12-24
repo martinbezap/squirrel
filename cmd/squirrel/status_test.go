@@ -77,7 +77,6 @@ func TestCLIStatusNeverSyncedIsAmber(t *testing.T) {
 // TestCLIStatusAfterSyncIsGreen: once a fresh sync lands, the pair is
 // caught up within cadence and the command exits 0.
 func TestCLIStatusAfterSyncIsGreen(t *testing.T) {
-	withoutRclone(t)
 	cfg := writeStatusConfig(t)
 	runCLI(t, "--config", cfg, "index", "pics")
 	runCLI(t, "--config", cfg, "sync", "pics", "--init")
@@ -164,7 +163,7 @@ func TestCLIStatusRequiresConfig(t *testing.T) {
 
 // seedFleetEvidence records what a verified sync to the destination would
 // leave behind — a durability component covering the volume's present set
-// and a successful sync run — without needing rclone on the test machine.
+// and a successful sync run — without pushing anything.
 func seedFleetEvidence(t *testing.T, dbPath, destination string) {
 	t.Helper()
 	ctx := context.Background()

@@ -146,7 +146,7 @@ func TestFormatUploadingReportsETA(t *testing.T) {
 	}
 }
 
-// TestFormatUploadingNoTotalOmitsETA verifies that before rclone announces a
+// TestFormatUploadingNoTotalOmitsETA verifies that before a transfer announces a
 // byte total, no bogus ETA is rendered.
 func TestFormatUploadingNoTotalOmitsETA(t *testing.T) {
 	pp := newProgressPrinter(&bytes.Buffer{})

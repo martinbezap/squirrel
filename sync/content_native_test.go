@@ -111,7 +111,7 @@ func (f *nativeContentFixture) index(t *testing.T) {
 // push runs one push with no rclone wrapper at all.
 func (f *nativeContentFixture) push(t *testing.T, opts Options) (Report, error) {
 	t.Helper()
-	return RunPair(context.Background(), f.store, Tools{}, f.pair, opts)
+	return RunPair(context.Background(), f.store, nil, f.pair, opts)
 }
 
 func (f *nativeContentFixture) mustPush(t *testing.T) Report {
@@ -154,18 +154,11 @@ func (f *nativeContentFixture) pushVia(t *testing.T, wrap func(transport) transp
 
 func (f *nativeContentFixture) pushViaWith(t *testing.T, opts Options, wrap func(transport) transport) (Report, error) {
 	t.Helper()
-	h, err := HandlerFor(f.store, Tools{}, f.pair)
+	h, err := HandlerFor(f.store, nil, f.pair)
 	if err != nil {
 		t.Fatalf("HandlerFor: %v", err)
 	}
-	var art artifactStore
-	switch h := h.(type) {
-	case *contentAddressedHandler:
-		art = h.art
-	case *packedHandler:
-		art = h.art
-	}
-	root := art.(*transportArtifacts).destinationRoot
+	root := h.(*packedHandler).art.destinationRoot
 	root.openTransport = func(ctx context.Context, d *config.Destination) (transport, error) {
 		raw, err := openDestinationTransport(ctx, d)
 		if err != nil {
@@ -288,11 +281,11 @@ func TestNativeContentStallRecordsOnlyWhatLanded(t *testing.T) {
 		f.write(t, b+".txt", b)
 	}
 	f.index(t)
-	h, err := HandlerFor(f.store, Tools{}, f.pair)
+	h, err := HandlerFor(f.store, nil, f.pair)
 	if err != nil {
 		t.Fatal(err)
 	}
-	root := h.(*packedHandler).art.(*transportArtifacts).destinationRoot
+	root := h.(*packedHandler).art.destinationRoot
 	release := make(chan struct{})
 	root.stallTimeout = 50 * time.Millisecond
 	root.openTransport = func(ctx context.Context, d *config.Destination) (transport, error) {
@@ -555,7 +548,7 @@ func TestNativeContentRestoreWithoutRclone(t *testing.T) {
 				f.index(t)
 				f.mustPush(t)
 				to := t.TempDir()
-				rep, err := Restore(context.Background(), f.store, nil, f.pair.Volume, f.pair.Destination, RestoreOptions{ToPath: to})
+				rep, err := Restore(context.Background(), f.store, f.pair.Volume, f.pair.Destination, RestoreOptions{ToPath: to})
 				if err != nil || rep.Status != store.RunStatusSuccess {
 					t.Fatalf("restore: status=%q err=%v", rep.Status, err)
 				}
@@ -584,12 +577,12 @@ func TestNativeContentRideAlongAndRecover(t *testing.T) {
 				t.Fatalf("push: err=%v snapshot=%v", err, rep.SnapshotErr)
 			}
 			ctx := context.Background()
-			snaps, err := DiscoverIndexSnapshots(ctx, nil, f.pair.Destination, []string{"pics"})
+			snaps, err := DiscoverIndexSnapshots(ctx, f.pair.Destination, []string{"pics"})
 			if err != nil || len(snaps) != 1 || snaps[0].RunID != rep.RunID {
 				t.Fatalf("snapshots = %+v, %v; want run %d's", snaps, err, rep.RunID)
 			}
 			local := filepath.Join(t.TempDir(), "index.db")
-			if err := FetchIndexSnapshot(ctx, nil, f.pair.Destination, snaps[0], local); err != nil {
+			if err := FetchIndexSnapshot(ctx, f.pair.Destination, snaps[0], local); err != nil {
 				t.Fatalf("FetchIndexSnapshot: %v", err)
 			}
 		})
@@ -598,7 +591,7 @@ func TestNativeContentRideAlongAndRecover(t *testing.T) {
 
 func (f *nativeContentFixture) verify(t *testing.T) RemoteVerifyReport {
 	t.Helper()
-	rep, err := VerifyRemote(context.Background(), f.store, nil, f.pair.Destination)
+	rep, err := VerifyRemote(context.Background(), f.store, f.pair.Destination)
 	if err != nil {
 		t.Fatalf("VerifyRemote: %v", err)
 	}
@@ -635,7 +628,7 @@ func TestNativeContentVerifyWithoutRclone(t *testing.T) {
 					t.Fatal(err)
 				}
 				f.flipPack(t)
-				rep, err := VerifyRemote(context.Background(), f.store, nil, f.pair.Destination)
+				rep, err := VerifyRemote(context.Background(), f.store, f.pair.Destination)
 				if err != nil || len(rep.Mismatched) != 1 || len(rep.Missing) != 1 || len(rep.PackMismatched) != packs || !rep.AlarmRaised {
 					t.Fatalf("rep = %+v, %v; want one object changed, one gone, every pack changed, and the alarm raised", rep, err)
 				}
@@ -699,7 +692,7 @@ func TestNativeContentVerifyRefusesAnUnmountedRoot(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	rep, err := VerifyRemote(context.Background(), f.store, nil, f.pair.Destination)
+	rep, err := VerifyRemote(context.Background(), f.store, f.pair.Destination)
 	if err == nil || !strings.Contains(err.Error(), "nothing was checked") || rep.AlarmRaised {
 		t.Fatalf("VerifyRemote = %+v, %v; want the pass refused without an alarm", rep, err)
 	}

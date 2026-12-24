@@ -284,7 +284,7 @@ func runContentCrashAt(t *testing.T, b contentBackend, threshold string, crash f
 	f.checkArtifactsVouch(t)
 	checkStillHeld(t, before, hashesOutsideStaging(t, f.dst))
 	to := t.TempDir()
-	rep, err := Restore(context.Background(), f.store, nil, f.pair.Volume, f.pair.Destination, RestoreOptions{ToPath: to})
+	rep, err := Restore(context.Background(), f.store, f.pair.Volume, f.pair.Destination, RestoreOptions{ToPath: to})
 	if err != nil || rep.Status != store.RunStatusSuccess {
 		t.Fatalf("restore: status=%q err=%v", rep.Status, err)
 	}
@@ -300,7 +300,7 @@ func runContentCrashAt(t *testing.T, b contentBackend, threshold string, crash f
 // re-confirms each one and finds nothing gone or changed.
 func (f *nativeContentFixture) checkArtifactsVouch(t *testing.T) {
 	t.Helper()
-	rep, err := VerifyRemote(context.Background(), f.store, nil, f.pair.Destination)
+	rep, err := VerifyRemote(context.Background(), f.store, f.pair.Destination)
 	if err != nil || !rep.Clean() || rep.Unchecked != 0 {
 		t.Fatalf("verify = %+v, %v; want every recorded artifact re-confirmed", rep, err)
 	}

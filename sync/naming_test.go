@@ -1,20 +1,13 @@
 package sync
 
 import (
-	"context"
 	"encoding/hex"
-	"encoding/json"
 	"os"
-	"path/filepath"
 	"testing"
-
-	"github.com/mbertschler/squirrel/config"
-	"github.com/mbertschler/squirrel/store"
 )
 
-// TestPlainDestinationKeepsContentHashNames: without a crypt block there is
-// no key to derive from, so the append-only layouts name artifacts by
-// content hash and write no naming marker.
+// TestPlainDestinationKeepsContentHashNames: an unencrypted destination names
+// its artifacts by content hash.
 func TestPlainDestinationKeepsContentHashNames(t *testing.T) {
 	f := setupNativeContentFixture(t, localContent, "1B")
 	f.write(t, "a.txt", "alpha")
@@ -22,9 +15,6 @@ func TestPlainDestinationKeepsContentHashNames(t *testing.T) {
 	f.mustPush(t)
 	if _, err := os.Stat(f.objectPath("alpha")); err != nil {
 		t.Fatalf("object not at its content-hash name: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(f.dst, namingMarkerName)); err == nil {
-		t.Fatalf("an unencrypted destination wrote a %s marker", namingMarkerName)
 	}
 }
 
@@ -53,9 +43,8 @@ func TestKeyedNamesGolden(t *testing.T) {
 // names, so the objects/, packs/, and per-volume namespaces stay
 // independent even where a content hash and a pack key coincide.
 func TestKeyedNameDomainsSeparate(t *testing.T) {
-	dest := keyedTestDest(t)
+	n := namer{key: &[32]byte{1}}
 	raw := mustHex(t, blake3Hex("alpha"))
-	n := namerFor(dest)
 	obj, pack := n.object(raw), n.pack(raw)
 	if obj == pack {
 		t.Fatalf("object and pack names collide for identical input: %s", obj)
@@ -76,67 +65,12 @@ func TestKeyedNameDomainsSeparate(t *testing.T) {
 	}
 }
 
-// TestKeyedNamesFollowTheKey: two destinations differing only in their
-// crypt password name the same content differently, so one password's
-// archive discloses nothing about another's.
+// TestKeyedNamesFollowTheKey: two keys name the same content differently, so
+// one archive's names disclose nothing about another's.
 func TestKeyedNamesFollowTheKey(t *testing.T) {
 	raw := mustHex(t, blake3Hex("alpha"))
-	a, b := keyedTestDest(t), keyedTestDest(t)
-	b.Crypt.NamingKey = config.DeriveNamingKey("a-different-password", "")
-	if namerFor(a).object(raw) == namerFor(b).object(raw) {
+	a, b := namer{key: &[32]byte{1}}, namer{key: &[32]byte{2}}
+	if a.object(raw) == b.object(raw) {
 		t.Fatal("two naming keys produced one object name")
-	}
-}
-
-// keyedTestDest is an encrypted content-addressed destination, for the
-// naming assertions that need no remote.
-func keyedTestDest(t *testing.T) *config.Destination {
-	t.Helper()
-	d := &config.Destination{
-		Name:   "offsite",
-		Type:   "sftp",
-		Root:   "/data",
-		Layout: config.LayoutContentAddressed,
-		Crypt:  &config.Crypt{Password: "irrelevant-here"},
-	}
-	d.Crypt.NamingKey = config.DeriveNamingKey("hunter2", "the-salt")
-	if !d.HidesArtifactNames() {
-		t.Fatal("fixture destination does not hide artifact names")
-	}
-	return d
-}
-
-// keyedArchiveFixtures are the encrypted fixtures of both archive layouts,
-// each with an established keyed root.
-func keyedArchiveFixtures() map[string]func(*testing.T) *caFixture {
-	return map[string]func(*testing.T) *caFixture{
-		config.LayoutContentAddressed: setupContentAddressedFixture,
-		config.LayoutPacked:           func(t *testing.T) *caFixture { return setupPackedFixture(t, "1KiB") },
-	}
-}
-
-func mustListRuns(t *testing.T, f *caFixture) []store.Run {
-	t.Helper()
-	runs, err := f.store.ListRuns(context.Background(), store.ListRunsOpts{})
-	if err != nil {
-		t.Fatalf("ListRuns: %v", err)
-	}
-	return runs
-}
-
-// writeRemoteJSON materialises a JSON artifact at the destination root as
-// the crypt overlay would leave it, for the gate's refusal paths.
-func writeRemoteJSON(t *testing.T, f *caFixture, name string, v any) {
-	t.Helper()
-	body, err := json.Marshal(v)
-	if err != nil {
-		t.Fatalf("encode %s: %v", name, err)
-	}
-	p := f.remoteBlob(name)
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(p, body, 0o644); err != nil {
-		t.Fatalf("write %s: %v", name, err)
 	}
 }

@@ -25,9 +25,8 @@ import (
 
 // HistoryDirName mirrors sync.HistoryDirName at the agent side — the
 // reserved directory at the volume root where pre-supersede moves
-// stage prior bytes. Lowercase-duplicated here rather than imported to
-// keep the agent package free of the sync package's rclone
-// dependency.
+// stage prior bytes. Duplicated here because the sync package's tests
+// import agent, so agent cannot import sync.
 const HistoryDirName = ".squirrel-history"
 
 // ConflictsDirName mirrors sync.ConflictsDirName: the reserved
@@ -1185,9 +1184,9 @@ func copyFileToPath(srcAbs, dstAbs string, mtimeNs int64) error {
 
 // preMoveSupersedes copies prior bytes for every supersede-bucket
 // path into .squirrel-history/run-<receiverRunID>/ before /verify
-// runs. This is the receiver's counterpart of the bucket-side
-// `rclone --backup-dir` invariant: the receiver owns the move, and the
-// move happens up front so verify re-hashes a clean tree.
+// runs. This is the receiver's counterpart of the mirror's history moves:
+// the receiver owns the move, and the move happens up front so verify
+// re-hashes a clean tree.
 //
 // classify chose Supersede by reading the index, so the bytes on disk
 // are re-hashed here before they are moved: if they drifted out-of-band

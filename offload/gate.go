@@ -127,9 +127,8 @@ func loadGate(ctx context.Context, s *store.Store, volumeID int64, require []str
 //     pushes to directly the watermark is the last push in local run
 //     space; for a relayed target it never pushes to, the watermark is
 //     the pulled origin-space push-freshness coordinate for N;
-//   - method: that component is content-verified, or — for a presence-
-//     only content-addressed component — a verified scan-back
-//     fingerprint backs the gated object.
+//   - method: that component is content-verified, or — for a presence+size
+//     component — a verified fingerprint backs the gated content.
 //
 // The file passes only when every required target satisfies all four.
 // The returned failures carry one entry per failing target — at most one
@@ -351,8 +350,8 @@ func (g *gate) freshnessFailure(ctx context.Context, target string, row store.Fi
 // methodVerified reports whether the target's component for this row
 // rests on genuine content verification. A blake3 / peer-blake3 /
 // kopia-verify component passes directly. A presence+size component (a
-// content-addressed or packed offsite, where crypt hides the content hash)
-// passes only once a verified scan-back fingerprint backs the gated content
+// destination that compared no content hash)
+// passes only once a verified fingerprint backs the gated content
 // — via either layout: a remote_objects row (per-hash object) or a
 // remote_packs row for the content's pack, each carrying a checksum and a
 // verified_at_ns for this destination.
@@ -369,7 +368,7 @@ func (g *gate) freshnessFailure(ctx context.Context, target string, row store.Fi
 //     verified component passes here directly.
 //   - local (this node advanced it): it passes while the destination has a
 //     live verify cadence; without one it falls back to the per-content
-//     scan-back check, since the node holds the fingerprints itself and
+//     fingerprint check, since the node holds the fingerprints itself and
 //     re-reads them on every verify pass — the cadence coupling binds the
 //     relayed path, where the evidence cannot be re-read locally.
 //
@@ -391,7 +390,7 @@ func (g *gate) methodVerified(ctx context.Context, target string, comp component
 	return g.contentFingerprintVerified(ctx, target, row)
 }
 
-// contentFingerprintVerified reports whether a verified provider
+// contentFingerprintVerified reports whether a verified
 // fingerprint backs the row's content on the target (either layout).
 func (g *gate) contentFingerprintVerified(ctx context.Context, target string, row store.FileRow) (bool, error) {
 	verified, err := g.store.ContentFingerprintVerified(ctx, row.ContentID, target)

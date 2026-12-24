@@ -14,7 +14,7 @@ import (
 
 func (f *mirrorFixture) restore(t *testing.T, s *store.Store, opts RestoreOptions) (Report, error) {
 	t.Helper()
-	return Restore(context.Background(), s, nil, f.pair.Volume, f.pair.Destination, opts)
+	return Restore(context.Background(), s, f.pair.Volume, f.pair.Destination, opts)
 }
 
 // scratchFile reads rel under a restore target, "" when it is absent.

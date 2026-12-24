@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"io"
-	"slices"
 	"sort"
 
 	"github.com/spf13/cobra"
@@ -53,14 +52,9 @@ func runVerify(cmd *cobra.Command, destName string) error {
 	defer s.Close()
 
 	out := cmd.OutOrStdout()
-	rcl, err := verifyRclone(cmd, cfg, names)
-	if err != nil {
-		return err
-	}
-
 	var anyFailed bool
 	for _, name := range names {
-		rep, err := sync.VerifyRemote(cmd.Context(), s, rcl, cfg.Destinations[name])
+		rep, err := sync.VerifyRemote(cmd.Context(), s, cfg.Destinations[name])
 		printVerifyReport(out, cmd.ErrOrStderr(), rep, err)
 		if err != nil || !rep.Clean() {
 			anyFailed = true
@@ -70,24 +64,6 @@ func runVerify(cmd *cobra.Command, destName string) error {
 		return fmt.Errorf("one or more destinations failed verification")
 	}
 	return nil
-}
-
-// verifyRclone locates rclone and renders its config when a target is
-// reached through it; a native destination is verified without it.
-func verifyRclone(cmd *cobra.Command, cfg *config.Config, names []string) (*sync.Rclone, error) {
-	if !slices.ContainsFunc(names, func(name string) bool {
-		return sync.Pair{Destination: cfg.Destinations[name]}.DrivesRclone()
-	}) {
-		return nil, nil
-	}
-	rcl, err := sync.Find(cmd.Context())
-	if err != nil {
-		return nil, err
-	}
-	if err := writeRcloneConfigLogged(cmd.OutOrStdout(), rcl, cfg); err != nil {
-		return nil, err
-	}
-	return rcl, nil
 }
 
 // verifyTargetNames resolves the verification subjects in deterministic

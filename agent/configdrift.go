@@ -85,9 +85,8 @@ func newConfigMonitor(srv *Server) *configMonitor {
 	}
 	if srv.reloadable() {
 		m.reload = &reloader{
-			live:    srv.cfg.Live,
-			booted:  srv.cfg.Live.Get(),
-			prepare: srv.cfg.ConfigReloadPrepare,
+			live:   srv.cfg.Live,
+			booted: srv.cfg.Live.Get(),
 		}
 	}
 	return m

@@ -185,7 +185,7 @@ func TestMirrorLeavesAppleDoubleCompanionsToTheSystem(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { fresh.Close() })
-			rep, err := Restore(t.Context(), fresh, nil, f.pair.Volume, f.pair.Destination, RestoreOptions{ToPath: to})
+			rep, err := Restore(t.Context(), fresh, f.pair.Volume, f.pair.Destination, RestoreOptions{ToPath: to})
 			if err != nil || rep.Status != store.RunStatusSuccess {
 				t.Fatalf("restore: status=%q err=%v", rep.Status, err)
 			}
@@ -219,7 +219,7 @@ func TestMarkerRefusalOfADestinationSyncedBefore(t *testing.T) {
 			t.Fatalf("push with %s gone = %v, want a refusal naming an unmounted disk", gone, err)
 		}
 	}
-	if _, err := VerifyRemote(t.Context(), f.store, nil, f.pair.Destination); err == nil || !strings.Contains(err.Error(), "may not be mounted") {
+	if _, err := VerifyRemote(t.Context(), f.store, f.pair.Destination); err == nil || !strings.Contains(err.Error(), "may not be mounted") {
 		t.Fatalf("verify with the root gone = %v, want it named as a disk that may not be mounted", err)
 	}
 }

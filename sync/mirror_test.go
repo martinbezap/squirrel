@@ -129,7 +129,7 @@ func (f *mirrorFixture) index(t *testing.T) {
 func (f *mirrorFixture) push(t *testing.T, opts Options) (Report, error) {
 	t.Helper()
 	if !f.fold.folds() {
-		return RunPair(context.Background(), f.store, Tools{}, f.pair, opts)
+		return RunPair(context.Background(), f.store, nil, f.pair, opts)
 	}
 	return f.pushVia(t, opts, func(tr transport) transport { return tr })
 }
@@ -186,7 +186,7 @@ func (f *mirrorFixture) oneAtATime() { f.pair.Destination.Concurrency = 1 }
 
 func (f *mirrorFixture) handler(t *testing.T) *mirrorHandler {
 	t.Helper()
-	h, err := HandlerFor(f.store, Tools{}, f.pair)
+	h, err := HandlerFor(f.store, nil, f.pair)
 	if err != nil {
 		t.Fatalf("HandlerFor: %v", err)
 	}
@@ -742,21 +742,6 @@ func (f *mirrorFixture) checkStagingEmpty(t *testing.T, latest int64) {
 		if left, _ := os.ReadDir(filepath.Join(dir, e.Name())); len(left) != 0 {
 			t.Errorf("the latest run's staging holds %d entries", len(left))
 		}
-	}
-}
-
-// TestMirrorRefusesShallow: --shallow has nothing to switch off on a
-// native mirror, so it is refused before any run starts.
-func TestMirrorRefusesShallow(t *testing.T) {
-	f := setupMirrorFixture(t)
-	f.write(t, "a.txt", "alpha")
-	f.index(t)
-	_, err := f.push(t, Options{Shallow: true})
-	if err == nil || !strings.Contains(err.Error(), "--shallow") {
-		t.Fatalf("shallow push = %v, want a refusal naming --shallow", err)
-	}
-	if runs := mustListSyncRuns(t, f.store); len(runs) != 0 {
-		t.Fatalf("a refused shallow push wrote runs: %+v", runs)
 	}
 }
 

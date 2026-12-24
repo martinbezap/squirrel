@@ -16,7 +16,7 @@ import (
 // capabilityTestNode spins an in-process agent backing volume "pics" with
 // the given destinations and sync_to list, and returns a config.Node
 // pointing at it (over httptest, no TCP port). It is the minimal receiver
-// the capability probe needs — no rclone, no seeded index.
+// the capability probe needs — no seeded index.
 func capabilityTestNode(t *testing.T, dests map[string]*config.Destination, syncTo []string) *config.Node {
 	t.Helper()
 	root := t.TempDir()
@@ -45,11 +45,11 @@ func capabilityTestNode(t *testing.T, dests map[string]*config.Destination, sync
 // in the requested target set, and tags each with the owning peer (#145).
 func TestGatherRelayedCapabilitiesReadsPeer(t *testing.T) {
 	node := capabilityTestNode(t, map[string]*config.Destination{
-		"cloudbox":  {Name: "cloudbox", Type: "sftp", Layout: config.LayoutMirror, Crypt: &config.Crypt{Password: "obscured"}},
-		"s3archive": {Name: "s3archive", Type: "s3", Layout: config.LayoutPacked},
-	}, []string{"cloudbox", "s3archive"})
+		"cloudbox": {Name: "cloudbox", Type: "sftp", Layout: config.LayoutMirror},
+		"archive":  {Name: "archive", Type: "sftp", Layout: config.LayoutPacked},
+	}, []string{"cloudbox", "archive"})
 
-	targets := map[string]struct{}{"cloudbox": {}, "s3archive": {}}
+	targets := map[string]struct{}{"cloudbox": {}, "archive": {}}
 	caps, softErrs := GatherRelayedCapabilities(context.Background(), "pics", []*config.Node{node}, targets)
 	if len(softErrs) != 0 {
 		t.Fatalf("softErrs = %v, want none", softErrs)
@@ -59,13 +59,13 @@ func TestGatherRelayedCapabilitiesReadsPeer(t *testing.T) {
 		byTarget[c.Target] = c
 	}
 	if len(byTarget) != 2 {
-		t.Fatalf("caps = %+v, want cloudbox and s3archive", caps)
+		t.Fatalf("caps = %+v, want cloudbox and archive", caps)
 	}
 	if c := byTarget["cloudbox"]; c.CanGate || c.Peer != node.Name || c.Reason == "" {
 		t.Fatalf("cloudbox verdict = %+v, want incapable, peer=%s, with reason", c, node.Name)
 	}
-	if c := byTarget["s3archive"]; !c.CanGate || c.Peer != node.Name {
-		t.Fatalf("s3archive verdict = %+v, want capable, peer=%s", c, node.Name)
+	if c := byTarget["archive"]; !c.CanGate || c.Peer != node.Name {
+		t.Fatalf("archive verdict = %+v, want capable, peer=%s", c, node.Name)
 	}
 }
 
@@ -73,14 +73,14 @@ func TestGatherRelayedCapabilitiesReadsPeer(t *testing.T) {
 // advertises for destinations outside the requested target set are dropped.
 func TestGatherRelayedCapabilitiesFiltersToTargets(t *testing.T) {
 	node := capabilityTestNode(t, map[string]*config.Destination{
-		"cloudbox":  {Name: "cloudbox", Type: "sftp", Layout: config.LayoutMirror, Crypt: &config.Crypt{Password: "obscured"}},
-		"s3archive": {Name: "s3archive", Type: "s3", Layout: config.LayoutPacked},
-	}, []string{"cloudbox", "s3archive"})
+		"cloudbox": {Name: "cloudbox", Type: "sftp", Layout: config.LayoutMirror},
+		"archive":  {Name: "archive", Type: "sftp", Layout: config.LayoutPacked},
+	}, []string{"cloudbox", "archive"})
 
 	caps, _ := GatherRelayedCapabilities(context.Background(), "pics",
-		[]*config.Node{node}, map[string]struct{}{"s3archive": {}})
-	if len(caps) != 1 || caps[0].Target != "s3archive" {
-		t.Fatalf("caps = %+v, want only s3archive (cloudbox is not a requested target)", caps)
+		[]*config.Node{node}, map[string]struct{}{"archive": {}})
+	if len(caps) != 1 || caps[0].Target != "archive" {
+		t.Fatalf("caps = %+v, want only archive (cloudbox is not a requested target)", caps)
 	}
 }
 

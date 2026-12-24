@@ -60,7 +60,7 @@ type layout[O operations] interface {
 	advanceMethod(ctx context.Context, rep *Report, p pushPlan) (string, error)
 	// shelf is the destination's .squirrel-index/ directory, where
 	// runID's ride-along index snapshot lands.
-	shelf(runID int64) snapshotShelf
+	shelf(runID int64) *snapshotShelf
 }
 
 // pushTarget is the (volume, destination) pair one layout push serves.

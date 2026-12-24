@@ -273,7 +273,7 @@ func VolumesPage(rows []VolumeRow, dests map[string]*config.Destination) templ.C
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 22, "</tbody></table></div></div><div class=\"card\"><header class=\"card-header\"><h2 class=\"text-base font-semibold\">Destinations</h2><p class=\"text-sm text-muted-foreground\">Configured rclone targets used by <code class=\"text-xs\">sync</code>.</p></header><div class=\"overflow-x-auto\"><table class=\"w-full text-sm\"><thead class=\"text-left text-xs uppercase tracking-wide text-muted-foreground\"><tr><th class=\"px-4 py-2 font-medium\">Name</th><th class=\"px-4 py-2 font-medium\">Type</th><th class=\"px-4 py-2 font-medium\">Endpoint</th><th class=\"px-4 py-2 font-medium\">Root</th></tr></thead> <tbody>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 22, "</tbody></table></div></div><div class=\"card\"><header class=\"card-header\"><h2 class=\"text-base font-semibold\">Destinations</h2><p class=\"text-sm text-muted-foreground\">Configured destinations used by <code class=\"text-xs\">sync</code>.</p></header><div class=\"overflow-x-auto\"><table class=\"w-full text-sm\"><thead class=\"text-left text-xs uppercase tracking-wide text-muted-foreground\"><tr><th class=\"px-4 py-2 font-medium\">Name</th><th class=\"px-4 py-2 font-medium\">Type</th><th class=\"px-4 py-2 font-medium\">Endpoint</th><th class=\"px-4 py-2 font-medium\">Root</th></tr></thead> <tbody>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

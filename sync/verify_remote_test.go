@@ -216,7 +216,7 @@ func TestVerifyRemoteNoRecordedObjects(t *testing.T) {
 func TestVerifyRemoteRefusesKopia(t *testing.T) {
 	f := setupNativeContentFixture(t, localContent, "8B")
 	dest := &config.Destination{Name: "vault", Type: "kopia", Root: t.TempDir()}
-	rep, err := VerifyRemote(context.Background(), f.store, nil, dest)
+	rep, err := VerifyRemote(context.Background(), f.store, dest)
 	if err == nil || !strings.Contains(err.Error(), "kopia repository") || rep.RunID != 0 {
 		t.Fatalf("VerifyRemote = run %d, %v; want a kopia refusal and no run", rep.RunID, err)
 	}

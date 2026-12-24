@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -47,7 +46,7 @@ path = "/tmp/docs"
 // operator adds a volume and the running agent is hosting it a minute
 // later, with nothing typed and no latch left behind.
 func TestConfigMonitorReloadsPolicyChange(t *testing.T) {
-	f := newReloadFixture(t, nil)
+	f := newReloadFixture(t)
 	ctx := context.Background()
 
 	f.rewrite(addVolumeBody)
@@ -78,7 +77,7 @@ func TestConfigMonitorReloadsPolicyChange(t *testing.T) {
 // policy half of an edit goes live, and the latch names exactly what a
 // restart still owes rather than saying only that *something* changed.
 func TestConfigMonitorLatchesPendingRestartKeys(t *testing.T) {
-	f := newReloadFixture(t, nil)
+	f := newReloadFixture(t)
 	ctx := context.Background()
 
 	f.rewrite(rotatedTokenBody)
@@ -116,7 +115,7 @@ func TestConfigMonitorLatchesPendingRestartKeys(t *testing.T) {
 // rest of their edit. Nothing needs a restart any more — the listener is
 // already running that credential — so the latch must go.
 func TestConfigMonitorClearsWhenPendingKeyReverts(t *testing.T) {
-	f := newReloadFixture(t, nil)
+	f := newReloadFixture(t)
 	ctx := context.Background()
 
 	f.rewrite(rotatedTokenBody)
@@ -139,7 +138,7 @@ func TestConfigMonitorClearsWhenPendingKeyReverts(t *testing.T) {
 // stopped short for: a file that no longer loads must leave the running
 // agent exactly as it was, and say so.
 func TestConfigMonitorRefusesUnparseableConfig(t *testing.T) {
-	f := newReloadFixture(t, nil)
+	f := newReloadFixture(t)
 	ctx := context.Background()
 	before := f.live.Get()
 
@@ -162,37 +161,11 @@ func TestConfigMonitorRefusesUnparseableConfig(t *testing.T) {
 	if msg := store.ConfigDriftMessageFor(d.PendingKeys, d.ApplyError); !strings.Contains(msg, "could not be applied") {
 		t.Fatalf("latch message = %q, want it to say the edit was refused", msg)
 	}
-}
-
-// TestConfigMonitorRefusesWhenPrepareFails: the state derived from a config
-// is part of adopting it. If the rclone.conf cannot be rendered — or rclone
-// cannot be found for a destination the edit just added — the reload is
-// abandoned whole, not applied halfway.
-func TestConfigMonitorRefusesWhenPrepareFails(t *testing.T) {
-	f := newReloadFixture(t, func(context.Context, *config.Config) error {
-		return errors.New("rclone not found")
-	})
-	ctx := context.Background()
-	before := f.live.Get()
-
-	f.rewrite(addVolumeBody)
+	// The agent has not adopted the file, so the next check tries again and
+	// the refusal stays latched.
 	f.monitor.check(ctx)
-
-	if f.live.Get() != before {
-		t.Fatal("the reload swapped the config despite prepare failing")
-	}
-	d, ok := f.latch()
-	if !ok {
-		t.Fatal("no latch after prepare refused the new config")
-	}
-	if !strings.Contains(d.ApplyError, "rclone not found") {
-		t.Fatalf("latch reason = %q, want it to carry the prepare failure", d.ApplyError)
-	}
-	// The agent has not adopted the file, so the next check must try again
-	// rather than treating the edit as dealt with.
-	f.monitor.check(ctx)
-	if _, ok := f.latch(); !ok {
-		t.Fatal("the refusal latch disappeared on the next check")
+	if _, ok := f.latch(); !ok || f.live.Get() != before {
+		t.Fatal("the refusal did not survive the next check")
 	}
 }
 
@@ -200,7 +173,7 @@ func TestConfigMonitorRefusesWhenPrepareFails(t *testing.T) {
 // changes the file's bytes but not what it resolves to. The agent adopts it
 // silently — no latch, and no run in a trail that is never pruned.
 func TestConfigMonitorCosmeticEditRecordsNothing(t *testing.T) {
-	f := newReloadFixture(t, nil)
+	f := newReloadFixture(t)
 	ctx := context.Background()
 
 	f.rewrite(driftConfigBody + "\n# a note to self\n")

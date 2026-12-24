@@ -72,12 +72,12 @@ func TestRecoverFindsAMirrorsSnapshots(t *testing.T) {
 				t.Fatalf("push: err=%v snapshot=%v", err, rep.SnapshotErr)
 			}
 			ctx := context.Background()
-			snaps, err := DiscoverIndexSnapshots(ctx, nil, f.pair.Destination, []string{"pics", "never-synced"})
+			snaps, err := DiscoverIndexSnapshots(ctx, f.pair.Destination, []string{"pics", "never-synced"})
 			if err != nil || len(snaps) != 1 || snaps[0].RunID != rep.RunID {
 				t.Fatalf("discovery = %+v, %v; want run %d's snapshot", snaps, err, rep.RunID)
 			}
 			local := filepath.Join(t.TempDir(), snaps[0].Name)
-			if err := FetchIndexSnapshot(ctx, nil, f.pair.Destination, snaps[0], local); err != nil {
+			if err := FetchIndexSnapshot(ctx, f.pair.Destination, snaps[0], local); err != nil {
 				t.Fatalf("fetch: %v", err)
 			}
 			if fileHash(t, local) != fileHash(t, f.dest(IndexDirName+"/"+snaps[0].Name)) {

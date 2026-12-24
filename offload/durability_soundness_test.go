@@ -11,10 +11,31 @@ import (
 	"github.com/mbertschler/squirrel/store"
 )
 
-// packOneContent records a single-member pack for the content plus a
-// fingerprint-pending remote_packs row on the destination (the pack landed
-// but was not yet fingerprint-verified), and returns the pack id.
-func packOneContent(t *testing.T, s *store.Store, contentID, runID int64, dest string) int64 {
+// landedChecksum is the checksum pair and verification stamp an upload
+// record carries when the artifact was confirmed as it landed, or all NULL
+// when it landed without one.
+func landedChecksum(fingerprinted bool) (algo, checksum sql.NullString, verifiedAtNs sql.NullInt64) {
+	if !fingerprinted {
+		return
+	}
+	return sql.NullString{String: "sftp-sha256", Valid: true},
+		sql.NullString{String: "deadbeef", Valid: true},
+		sql.NullInt64{Int64: store.NowNs(), Valid: true}
+}
+
+// insertObject records the content as an object uploaded to the destination.
+func insertObject(t *testing.T, s *store.Store, contentID, runID int64, dest string, fingerprinted bool) {
+	t.Helper()
+	o := store.RemoteObject{ContentID: contentID, Destination: dest, UploadedRunID: runID}
+	o.ChecksumAlgo, o.Checksum, o.VerifiedAtNs = landedChecksum(fingerprinted)
+	if err := s.InsertRemoteObject(context.Background(), o); err != nil {
+		t.Fatalf("InsertRemoteObject: %v", err)
+	}
+}
+
+// packOneContent records a single-member pack for the content plus its
+// remote_packs row on the destination.
+func packOneContent(t *testing.T, s *store.Store, contentID, runID int64, dest string, fingerprinted bool) {
 	t.Helper()
 	ctx := context.Background()
 	key := make([]byte, 32)
@@ -30,51 +51,70 @@ func packOneContent(t *testing.T, s *store.Store, contentID, runID int64, dest s
 	if err != nil {
 		t.Fatalf("GetPackByKey: %v", err)
 	}
-	if err := s.InsertRemotePack(ctx, store.RemotePack{PackID: pack.ID, Destination: dest, UploadedRunID: runID}); err != nil {
+	rp := store.RemotePack{PackID: pack.ID, Destination: dest, UploadedRunID: runID}
+	rp.ChecksumAlgo, rp.Checksum, rp.VerifiedAtNs = landedChecksum(fingerprinted)
+	if err := s.InsertRemotePack(ctx, rp); err != nil {
 		t.Fatalf("InsertRemotePack: %v", err)
 	}
-	return pack.ID
 }
 
 // TestOffloadPackedMemberGatesViaPack is the packed analogue of
 // TestOffloadPresenceSizeHeldOutUntilFingerprint: a small file has no
 // remote_objects row, only a pack membership. With the pack's fingerprint
-// pending the presence+size component does not gate; once the pack's
-// scan-back fingerprint is verified, the member gates through it (two-source
-// presence).
+// pending the presence+size component does not gate; with the pack
+// fingerprint-verified as it landed, the member gates through it
+// (two-source presence).
 func TestOffloadPackedMemberGatesViaPack(t *testing.T) {
+	t.Run("pending pack refuses", func(t *testing.T) {
+		s, root := seedPresenceSize(t, func(s *store.Store, contentID, runID int64) {
+			packOneContent(t, s, contentID, runID, "offsite", false)
+		})
+		assertNotVerified(t, s, root)
+	})
+	t.Run("fingerprinted pack gates", func(t *testing.T) {
+		s, root := seedPresenceSize(t, func(s *store.Store, contentID, runID int64) {
+			packOneContent(t, s, contentID, runID, "offsite", true)
+		})
+		assertOffloaded(t, s, root)
+	})
+}
+
+// seedPresenceSize indexes one file and leaves its volume the way a push
+// that could not fingerprint everything would: a presence+size component
+// and the freshness watermark satisfied. upload records how the content
+// reached the destination.
+func seedPresenceSize(t *testing.T, upload func(s *store.Store, contentID, runID int64)) (*store.Store, string) {
+	t.Helper()
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "a.txt"), "tiny")
 	s := setupStore(t)
-	ctx := context.Background()
 	idx := indexVolume(t, s, root)
 	v := testVolume(t, s)
 	self := selfNode(t, s)
-
-	// Presence+size vector + freshness satisfied, like the packed push
-	// leaves them, but the pack fingerprint is pending.
-	if err := s.UpsertDestinationRunIDVerified(ctx, v.ID, "offsite", self.ID, idx.RunID, store.VerifyMethodPresenceSize, false); err != nil {
+	if err := s.UpsertDestinationRunIDVerified(context.Background(), v.ID, "offsite", self.ID, idx.RunID, store.VerifyMethodPresenceSize, false); err != nil {
 		t.Fatalf("UpsertDestinationRunIDVerified: %v", err)
 	}
 	recordPush(t, s, v.ID, "offsite")
-	row := rowAt(t, s, v.ID, "a.txt")
-	packID := packOneContent(t, s, row.ContentID, idx.RunID, "offsite")
+	upload(s, rowAt(t, s, v.ID, "a.txt").ContentID, idx.RunID)
+	return s, root
+}
 
-	rep, err := Offload(ctx, s, root, Options{Name: volName, Paths: []string{"."}, Require: []string{"offsite"}})
+func assertNotVerified(t *testing.T, s *store.Store, root string) {
+	t.Helper()
+	rep, err := Offload(context.Background(), s, root, Options{Name: volName, Paths: []string{"."}, Require: []string{"offsite"}})
 	if err != nil {
-		t.Fatalf("Offload (pending pack): %v", err)
+		t.Fatalf("Offload: %v", err)
 	}
 	res := oneResult(t, rep, "a.txt", OutcomeNotDurable)
 	oneFailure(t, res, "offsite", FailureNotVerified)
 	mustExist(t, filepath.Join(root, "a.txt"))
+}
 
-	// Fingerprint the pack: the member now gates via its verified pack.
-	if err := s.SetRemotePackFingerprint(ctx, packID, "offsite", "etag-md5", "abc-2", store.NowNs()); err != nil {
-		t.Fatalf("SetRemotePackFingerprint: %v", err)
-	}
-	rep, err = Offload(ctx, s, root, Options{Name: volName, Paths: []string{"."}, Require: []string{"offsite"}})
+func assertOffloaded(t *testing.T, s *store.Store, root string) {
+	t.Helper()
+	rep, err := Offload(context.Background(), s, root, Options{Name: volName, Paths: []string{"."}, Require: []string{"offsite"}})
 	if err != nil {
-		t.Fatalf("Offload (verified pack): %v", err)
+		t.Fatalf("Offload: %v", err)
 	}
 	oneResult(t, rep, "a.txt", OutcomeOffloaded)
 	mustBeGone(t, filepath.Join(root, "a.txt"))
@@ -324,66 +364,29 @@ func TestOffloadLocalPushTargetIgnoresRelayedFreshness(t *testing.T) {
 }
 
 // TestOffloadPresenceSizeHeldOutUntilFingerprint is the #109 fix: a
-// content-addressed component advanced with the presence+size method
-// does not gate on its own; once a verified scan-back fingerprint backs
-// the object (remote_objects.checksum + verified_at_ns), it does.
+// component advanced with the presence+size method does not gate on its
+// own; a fingerprint recorded as the object landed (remote_objects.checksum
+// + verified_at_ns) is what makes it gate.
 func TestOffloadPresenceSizeHeldOutUntilFingerprint(t *testing.T) {
-	root := t.TempDir()
-	writeFile(t, filepath.Join(root, "a.txt"), "alpha")
-	s := setupStore(t)
-	ctx := context.Background()
-	idx := indexVolume(t, s, root)
-	v := testVolume(t, s)
-	self := selfNode(t, s)
-
-	// Whole-volume push + freshness watermark satisfied, but the
-	// component is presence+size only (crypt offsite, no content hash).
-	if err := s.UpsertDestinationRunIDVerified(ctx, v.ID, "offsite", self.ID, idx.RunID, store.VerifyMethodPresenceSize, false); err != nil {
-		t.Fatalf("UpsertDestinationRunIDVerified: %v", err)
-	}
-	recordPush(t, s, v.ID, "offsite")
-
-	row := rowAt(t, s, v.ID, "a.txt")
-	if err := s.InsertRemoteObject(ctx, store.RemoteObject{
-		ContentID:     row.ContentID,
-		Destination:   "offsite",
-		UploadedRunID: idx.RunID,
-	}); err != nil {
-		t.Fatalf("InsertRemoteObject: %v", err)
-	}
-
-	rep, err := Offload(ctx, s, root, Options{
-		Name: volName, Paths: []string{"."}, Require: []string{"offsite"},
+	t.Run("pending object refuses", func(t *testing.T) {
+		s, root := seedPresenceSize(t, func(s *store.Store, contentID, runID int64) {
+			insertObject(t, s, contentID, runID, "offsite", false)
+		})
+		assertNotVerified(t, s, root)
 	})
-	if err != nil {
-		t.Fatalf("Offload (pending fingerprint): %v", err)
-	}
-	res := oneResult(t, rep, "a.txt", OutcomeNotDurable)
-	oneFailure(t, res, "offsite", FailureNotVerified)
-	mustExist(t, filepath.Join(root, "a.txt"))
-
-	// The scan-back pass records a fingerprint and confirms it in one write:
-	// now the presence+size component gates.
-	if err := s.SetRemoteObjectFingerprint(ctx, row.ContentID, "offsite", "sftp-sha256", "deadbeef", store.NowNs()); err != nil {
-		t.Fatalf("SetRemoteObjectFingerprint: %v", err)
-	}
-
-	rep, err = Offload(ctx, s, root, Options{
-		Name: volName, Paths: []string{"."}, Require: []string{"offsite"},
+	t.Run("fingerprinted object gates", func(t *testing.T) {
+		s, root := seedPresenceSize(t, func(s *store.Store, contentID, runID int64) {
+			insertObject(t, s, contentID, runID, "offsite", true)
+		})
+		assertOffloaded(t, s, root)
 	})
-	if err != nil {
-		t.Fatalf("Offload (verified fingerprint): %v", err)
-	}
-	oneResult(t, rep, "a.txt", OutcomeOffloaded)
-	mustBeGone(t, filepath.Join(root, "a.txt"))
 }
 
 // TestOffloadPresenceSizeUnverifiedFingerprintHeldOut: a row with a
-// checksum but a NULL verified_at_ns (constructed directly here — the
-// scan-back capture now stamps verification in the same write, so this
-// state only arises from a legacy/pre-verify-at-capture row or a partial
-// write) is not enough. The gate fails closed on a missing verification
-// stamp regardless of how the row got there.
+// checksum but a NULL verified_at_ns (constructed directly here — a
+// landing writes both together, so this state only arises from an older row
+// or a partial write) is not enough. The gate fails closed on a missing
+// verification stamp regardless of how the row got there.
 func TestOffloadPresenceSizeUnverifiedFingerprintHeldOut(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "a.txt"), "alpha")
@@ -660,14 +663,7 @@ func TestOffloadFingerprintVerifiedLocalCadenceCoupling(t *testing.T) {
 	t.Run("no cadence, local fingerprint falls back", func(t *testing.T) {
 		s, root, row, pushRun := seed(t)
 		ctx := context.Background()
-		if err := s.InsertRemoteObject(ctx, store.RemoteObject{
-			ContentID: row.ContentID, Destination: target, UploadedRunID: pushRun,
-		}); err != nil {
-			t.Fatalf("InsertRemoteObject: %v", err)
-		}
-		if err := s.SetRemoteObjectFingerprint(ctx, row.ContentID, target, "sftp-sha256", "abc", store.NowNs()); err != nil {
-			t.Fatalf("SetRemoteObjectFingerprint: %v", err)
-		}
+		insertObject(t, s, row.ContentID, pushRun, target, true)
 		rep, err := Offload(ctx, s, root, Options{
 			Name: volName, Paths: []string{"."}, Require: []string{target},
 		})

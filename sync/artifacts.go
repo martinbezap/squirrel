@@ -19,14 +19,15 @@ import (
 	"github.com/mbertschler/squirrel/store"
 )
 
-// transportArtifacts is an artifact store squirrel writes itself: a
-// content-addressed or packed destination on a local disk, or on an sftp
-// server without crypt. Each artifact is staged in the volume's
-// .squirrel-staging/run-<id>/ while BLAKE3 hashes the bytes sent, flushed,
-// read back — through BLAKE3 on a local disk, through the server's hash
-// command on sftp — and renamed onto its name, so it lands whole or not at
-// all. Artifacts land a batch at a time, several in flight.
-type transportArtifacts struct {
+// artifactStore is where a packed push lands its artifacts: a destination
+// root, on a local disk or on an sftp server. Names are slash-separated and
+// relative to that root, as namer and the layout constants build them. Each
+// artifact is staged in the volume's .squirrel-staging/run-<id>/ while BLAKE3
+// hashes the bytes sent, flushed, read back — through BLAKE3 on a local disk,
+// through the server's hash command on sftp — and renamed onto its name, so
+// it lands whole or not at all. Artifacts land a batch at a time, several in
+// flight.
+type artifactStore struct {
 	*destinationRoot
 
 	mu gosync.Mutex
@@ -37,21 +38,21 @@ type transportArtifacts struct {
 
 // root is the destination root as the push may hold it: guarded, so only
 // runID's own commits pass (none when runID is 0), and bounded by progress.
-func (a *transportArtifacts) root(ctx context.Context, runID int64) (transport, error) {
+func (a *artifactStore) root(ctx context.Context, runID int64) (transport, error) {
 	return a.guarded(ctx, nameGuard{volumeDir: a.volumeDir, runID: runID, content: true, finished: a.runFinished})
 }
 
 // markers gates a push that writes on the volume marker, as a native
 // mirror does: written under --init, which also creates a missing local
 // root, and refused otherwise.
-func (a *transportArtifacts) markers(ctx context.Context, opts Options) error {
+func (a *artifactStore) markers(ctx context.Context, opts Options) error {
 	if opts.DryRun {
 		return nil
 	}
 	return a.ensureMarker(ctx, opts.Init)
 }
 
-func (a *transportArtifacts) exists(ctx context.Context, name string) (bool, error) {
+func (a *artifactStore) exists(ctx context.Context, name string) (bool, error) {
 	tr, err := a.root(ctx, 0)
 	if err != nil {
 		return false, err
@@ -59,7 +60,7 @@ func (a *transportArtifacts) exists(ctx context.Context, name string) (bool, err
 	return present(ctx, tr, name)
 }
 
-func (a *transportArtifacts) rootEmpty(ctx context.Context) (bool, error) {
+func (a *artifactStore) rootEmpty(ctx context.Context) (bool, error) {
 	tr, err := a.root(ctx, 0)
 	if err != nil {
 		return false, err
@@ -70,12 +71,55 @@ func (a *transportArtifacts) rootEmpty(ctx context.Context) (bool, error) {
 // reconcile removes what finished runs left staged: a partial artifact
 // from a crash, a drifted source's copy, or one whose name another run's
 // landing already held.
-func (a *transportArtifacts) reconcile(ctx context.Context, rep *Report, runID int64) error {
+func (a *artifactStore) reconcile(ctx context.Context, rep *Report, runID int64) error {
 	tr, err := a.root(ctx, runID)
 	if err != nil {
 		return err
 	}
 	return a.clearFinishedStaging(ctx, rep, tr)
+}
+
+// artifactPut is one artifact to land: the local file src at name, size
+// bytes whose BLAKE3 is sum.
+type artifactPut struct {
+	name, src string
+	size      int64
+	sum       []byte
+}
+
+// artifactResult is how one artifact landed: the fingerprint the landing
+// confirmed, if any, or why it failed.
+type artifactResult struct {
+	fingerprint *remoteChecksum
+	err         error
+}
+
+// putArtifact lands one artifact through art.
+func putArtifact(ctx context.Context, art *artifactStore, runID int64, item artifactPut) (*remoteChecksum, error) {
+	r := art.putAll(ctx, runID, []artifactPut{item})[0]
+	return r.fingerprint, r.err
+}
+
+// putBytes lands body at name through art, staged in a temporary file.
+// what names the artifact in error messages.
+func putBytes(ctx context.Context, art *artifactStore, runID int64, name string, body []byte, what string) error {
+	tmp, err := os.CreateTemp("", "squirrel-meta-*")
+	if err != nil {
+		return fmt.Errorf("stage %s: %w", what, err)
+	}
+	defer func() { _ = os.Remove(tmp.Name()) }()
+	if _, err := tmp.Write(body); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("write %s: %w", what, err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("close %s: %w", what, err)
+	}
+	sum := blake3.Sum256(body)
+	if _, err := putArtifact(ctx, art, runID, artifactPut{name: name, src: tmp.Name(), size: int64(len(body)), sum: sum[:]}); err != nil {
+		return fmt.Errorf("upload %s to %s: %w", what, art.where(name), err)
+	}
+	return nil
 }
 
 // artifactLanding is one artifact on its way through putAll.
@@ -91,7 +135,7 @@ type artifactLanding struct {
 // of them before the next: stage, flush, confirm, rename, flush. An
 // artifact whose step fails drops out; one a stall or cancellation kept
 // from the final flush fails too, since only that flush lands it.
-func (a *transportArtifacts) putAll(ctx context.Context, runID int64, items []artifactPut) []artifactResult {
+func (a *artifactStore) putAll(ctx context.Context, runID int64, items []artifactPut) []artifactResult {
 	out := make([]artifactResult, len(items))
 	tr, err := a.root(ctx, runID)
 	if err != nil {
@@ -119,7 +163,7 @@ func (a *transportArtifacts) putAll(ctx context.Context, runID int64, items []ar
 
 // artifactBatch runs the steps of putAll over one batch.
 type artifactBatch struct {
-	a       *transportArtifacts
+	a       *artifactStore
 	tr      transport
 	n       int
 	stalled atomic.Bool
@@ -203,7 +247,7 @@ func (b *artifactBatch) rename(ctx context.Context, l *artifactLanding) error {
 // stage streams src into staged, hashing the bytes sent with BLAKE3 and,
 // on sftp, with the hash the server's command computes. It returns that
 // server-side hash's value for what was sent, or "" when there is none.
-func (a *transportArtifacts) stage(ctx context.Context, tr transport, staged, src string, size int64, sum []byte) (string, error) {
+func (a *artifactStore) stage(ctx context.Context, tr transport, staged, src string, size int64, sum []byte) (string, error) {
 	f, err := os.Open(src)
 	if err != nil {
 		return "", fmt.Errorf("open %s: %w", src, err)
@@ -240,7 +284,7 @@ func (a *transportArtifacts) stage(ctx context.Context, tr transport, staged, sr
 // at its name — a crash between its landing and its record, or an earlier
 // failed run's orphan — is downloaded and hashed instead, because squirrel
 // never replaces it.
-func (a *transportArtifacts) confirm(ctx context.Context, tr transport, name string, sum []byte, sent string, staged bool) (*remoteChecksum, error) {
+func (a *artifactStore) confirm(ctx context.Context, tr transport, name string, sum []byte, sent string, staged bool) (*remoteChecksum, error) {
 	if !readsBack(a.dest) {
 		cs, err := tr.ServerHash(ctx, name)
 		switch {
@@ -271,19 +315,19 @@ func (a *transportArtifacts) confirm(ctx context.Context, tr transport, name str
 	return &remoteChecksum{Algo: store.ChecksumAlgoBlake3, Value: hex.EncodeToString(got)}, nil
 }
 
-// capture warns about the artifacts that landed without a fingerprint: an
-// sftp server that runs no hash command squirrel trusts.
-func (a *transportArtifacts) capture(_ context.Context, rep *Report, dir string, targets []captureTarget) {
-	if len(targets) == 0 {
+// warnUnfingerprinted reports the artifacts under dir that landed without a
+// fingerprint: an sftp server that runs no hash command squirrel trusts.
+func (a *artifactStore) warnUnfingerprinted(rep *Report, dir string, count int) {
+	if count == 0 {
 		return
 	}
-	rep.Warnings = append(rep.Warnings, fmt.Sprintf("destination %q: %d artifact(s) under %s/ landed without a fingerprint (%v); they stay pending, so the destination cannot gate offload for them", a.dest.Name, len(targets), dir, a.noServerHash))
+	rep.Warnings = append(rep.Warnings, fmt.Sprintf("destination %q: %d artifact(s) under %s/ landed without a fingerprint (%v); they stay pending, so the destination cannot gate offload for them", a.dest.Name, count, dir, a.noServerHash))
 }
 
 // shelf is the volume's .squirrel-index/, reached through runID's guarded
 // transport.
-func (a *transportArtifacts) shelf(runID int64) snapshotShelf {
-	return transportShelf{
+func (a *artifactStore) shelf(runID int64) *snapshotShelf {
+	return &snapshotShelf{
 		open:   func(ctx context.Context) (transport, error) { return a.root(ctx, runID) },
 		volume: a.volumeDir,
 		runID:  runID,

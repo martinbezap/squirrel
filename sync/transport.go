@@ -11,6 +11,13 @@ import (
 	"time"
 )
 
+// remoteChecksum is one checksum of a stored file: the algo it was computed
+// with, as recorded beside an upload, and its value.
+type remoteChecksum struct {
+	Algo  string
+	Value string
+}
+
 // transport is byte-level access to one destination root. Names are
 // slash-separated and relative to the root, and a name whose path crosses
 // a symlink is refused. Put creates exclusively and Rename fails on an

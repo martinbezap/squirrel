@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -76,11 +75,11 @@ func setupFixture(t *testing.T) *syncFixture {
 }
 
 func (f *syncFixture) sync(opts Options) (Report, error) {
-	return RunPair(context.Background(), f.store, Tools{}, Pair{Volume: f.vol, Destination: f.dest}, opts)
+	return RunPair(context.Background(), f.store, nil, Pair{Volume: f.vol, Destination: f.dest}, opts)
 }
 
 func (f *syncFixture) restore(opts RestoreOptions) (Report, error) {
-	return Restore(context.Background(), f.store, nil, f.vol, f.dest, opts)
+	return Restore(context.Background(), f.store, f.vol, f.dest, opts)
 }
 
 // runIndex is a fixture helper that runs the indexer against the volume so
@@ -110,7 +109,7 @@ func TestSyncRequiresIndexedVolume(t *testing.T) {
 func TestSyncRefusesOnVolumePathMismatch(t *testing.T) {
 	f := setupFixture(t)
 	// Seed the volume row with a path that differs from f.vol.Path so the
-	// shared requireIndexedVolume gate fails before rclone is invoked.
+	// shared requireIndexedVolume gate fails before anything is written.
 	staleDir := t.TempDir()
 	if _, err := f.store.CreateVolume(context.Background(), f.vol.Name, staleDir); err != nil {
 		t.Fatalf("seed stale volume row: %v", err)
@@ -394,7 +393,7 @@ func TestRunPairRefusesWhenAnotherIsRunning(t *testing.T) {
 
 	beforeRuns, _ := f.store.ListRuns(context.Background(), store.ListRunsOpts{})
 	p := Pair{Volume: f.vol, Destination: f.dest}
-	rep, err := RunPair(context.Background(), f.store, Tools{}, p, Options{})
+	rep, err := RunPair(context.Background(), f.store, nil, p, Options{})
 	if err == nil {
 		t.Fatalf("expected refusal while a run is in flight; got rep=%+v", rep)
 	}
@@ -413,7 +412,7 @@ func TestRunPairRefusesWhenAnotherIsRunning(t *testing.T) {
 	if err := f.store.FinishRun(context.Background(), stuckID, store.RunStatusFailed, "test cleanup", 0); err != nil {
 		t.Fatalf("FinishRun: %v", err)
 	}
-	if _, err := RunPair(context.Background(), f.store, Tools{}, p, Options{}); err != nil {
+	if _, err := RunPair(context.Background(), f.store, nil, p, Options{}); err != nil {
 		t.Fatalf("RunPair after clearing stuck row: %v", err)
 	}
 }
@@ -448,7 +447,7 @@ func TestRunPairRefusesConcurrentInvocations(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			_, err := RunPair(context.Background(), f.store, Tools{}, p, Options{})
+			_, err := RunPair(context.Background(), f.store, nil, p, Options{})
 			mu.Lock()
 			defer mu.Unlock()
 			switch {
@@ -488,33 +487,6 @@ func TestRunPairRefusesConcurrentInvocations(t *testing.T) {
 	}
 	if syncRuns != 1 {
 		t.Fatalf("sync runs recorded = %d, want exactly 1", syncRuns)
-	}
-}
-
-// TestCheckMinVersion pins the floor at 1.71, the first rclone with the
-// sftp `hashes` option hash_algo renders into, and refuses below it
-// whether or not the run would compare checksums.
-func TestCheckMinVersion(t *testing.T) {
-	v := func(maj, min, pat int) Version {
-		return Version{Major: maj, Minor: min, Patch: pat,
-			Raw: fmt.Sprintf("rclone v%d.%d.%d", maj, min, pat)}
-	}
-	cases := []struct {
-		name    string
-		version Version
-		wantErr bool
-	}{
-		{"at floor", v(1, 71, 0), false},
-		{"above floor", v(1, 80, 0), false},
-		{"below floor", v(1, 70, 9), true},
-		{"old BLAKE3-era floor", v(1, 66, 0), true},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			if err := checkMinVersion(c.version); (err != nil) != c.wantErr {
-				t.Fatalf("err = %v, wantErr = %v", err, c.wantErr)
-			}
-		})
 	}
 }
 
@@ -599,149 +571,6 @@ sync_to = ["a"]
 	}
 	if _, err := PairsFor(cfg, "two", "b"); err == nil {
 		t.Fatalf("expected no-match error (volume 'two' doesn't sync to 'b')")
-	}
-}
-
-func TestBuildRcloneArgsRefusesZeroRunIDOutsideDryRun(t *testing.T) {
-	vol := &config.Volume{Name: "pics", Path: "/tmp/pics"}
-	dest := &config.Destination{Name: "scratch", Type: "local", Root: "/tmp/dst"}
-
-	// runID=0 outside dry-run is the bug shape #C4 guards against:
-	// backupDirURI would otherwise collide every overwrite into the
-	// run-dry-run/ placeholder bucket.
-	if _, err := buildRcloneArgs(vol, dest, 0, Options{DryRun: false}); err == nil {
-		t.Fatalf("expected refusal for runID=0 outside dry-run")
-	}
-
-	// runID=0 in dry-run is legitimate (the allocator returns 0 for
-	// dry-run by design) and must succeed.
-	if _, err := buildRcloneArgs(vol, dest, 0, Options{DryRun: true}); err != nil {
-		t.Fatalf("dry-run with runID=0 should be allowed, got %v", err)
-	}
-
-	// A real runID must always succeed regardless of dry-run.
-	if _, err := buildRcloneArgs(vol, dest, 17, Options{DryRun: false}); err != nil {
-		t.Fatalf("non-zero runID outside dry-run should be allowed, got %v", err)
-	}
-}
-
-// cryptFixtureDest returns a remote destination with a crypt overlay, the
-// shape the crypt addressing/verification tests share; these tests stop
-// at argument construction.
-func cryptFixtureDest() *config.Destination {
-	return &config.Destination{
-		Name:  "offsite",
-		Type:  "sftp",
-		Root:  "/data",
-		Crypt: &config.Crypt{Password: "obscured-pw"},
-	}
-}
-
-// TestBuildRcloneArgsCryptAddressing pins the two crypt behaviours of the
-// sync args builder: transfers and the backup-dir address the overlay
-// remote (whose remote line carries the root, so paths are
-// volume-relative), and the BLAKE3 flags are dropped because crypt
-// remotes expose no content hashes.
-func TestBuildRcloneArgsCryptAddressing(t *testing.T) {
-	vol := &config.Volume{Name: "pics", Path: "/tmp/pics"}
-
-	args, err := buildRcloneArgs(vol, cryptFixtureDest(), 7, Options{})
-	if err != nil {
-		t.Fatalf("buildRcloneArgs: %v", err)
-	}
-	joined := strings.Join(args, " ")
-	if got := args[len(args)-1]; got != "offsite-crypt:pics/" {
-		t.Fatalf("dst arg = %q, want offsite-crypt:pics/", got)
-	}
-	if !strings.Contains(joined, "--backup-dir offsite-crypt:pics/"+HistoryDirName+"/run-7") {
-		t.Fatalf("backup-dir not addressed through the crypt remote: %s", joined)
-	}
-	if strings.Contains(joined, "--checksum") || strings.Contains(joined, "--hash") {
-		t.Fatalf("checksum flags passed to a crypt destination: %s", joined)
-	}
-
-	plain := cryptFixtureDest()
-	plain.Crypt = nil
-	plainArgs, err := buildRcloneArgs(vol, plain, 7, Options{})
-	if err != nil {
-		t.Fatalf("buildRcloneArgs (plain): %v", err)
-	}
-	plainJoined := strings.Join(plainArgs, " ")
-	if got := plainArgs[len(plainArgs)-1]; got != "offsite:/data/pics/" {
-		t.Fatalf("plain dst arg = %q, want offsite:/data/pics/", got)
-	}
-	if !slices.Contains(plainArgs, "--checksum") {
-		t.Fatalf("plain destination lost --checksum: %s", plainJoined)
-	}
-	if slices.Contains(plainArgs, "--hash") {
-		t.Fatalf("plain destination passes --hash, which only picks a listing's output hash (#211): %s", plainJoined)
-	}
-}
-
-// TestBuildRestoreArgsCryptAddressing mirrors the sync case for the pull
-// direction: the source is the crypt remote and the checksum flag stays off.
-func TestBuildRestoreArgsCryptAddressing(t *testing.T) {
-	vol := &config.Volume{Name: "pics", Path: "/tmp/pics"}
-	args := buildRestoreArgs(vol, cryptFixtureDest(), 3, RestoreOptions{ToPath: "/tmp/scratch"})
-	joined := strings.Join(args, " ")
-	if got := args[len(args)-2]; got != "offsite-crypt:pics/" {
-		t.Fatalf("src arg = %q, want offsite-crypt:pics/", got)
-	}
-	if strings.Contains(joined, "--checksum") || strings.Contains(joined, "--hash") {
-		t.Fatalf("checksum flags passed for a crypt source: %s", joined)
-	}
-}
-
-// TestIndexDirURICrypt: the snapshot ride-along lands inside the encrypted
-// tree, addressed through the same overlay as the data transfer.
-func TestIndexDirURICrypt(t *testing.T) {
-	if got := indexDirURI(cryptFixtureDest(), "pics"); got != "offsite-crypt:pics/"+IndexDirName {
-		t.Fatalf("indexDirURI = %q, want offsite-crypt:pics/%s", got, IndexDirName)
-	}
-}
-
-// TestEffectiveShallowCrypt pins that a crypt destination downgrades a
-// non-shallow request (and that the runs row will say so), while a plain
-// destination passes the flag through.
-func TestEffectiveShallowCrypt(t *testing.T) {
-	crypt := cryptFixtureDest()
-	plain := cryptFixtureDest()
-	plain.Crypt = nil
-	cases := []struct {
-		dest    *config.Destination
-		shallow bool
-		want    bool
-	}{
-		{crypt, false, true},
-		{crypt, true, true},
-		{plain, false, false},
-		{plain, true, true},
-	}
-	for _, c := range cases {
-		if got := EffectiveShallow(c.dest, c.shallow); got != c.want {
-			t.Errorf("EffectiveShallow(crypt=%v, shallow=%v) = %v, want %v",
-				c.dest.Crypt != nil, c.shallow, got, c.want)
-		}
-	}
-}
-
-// TestCryptVerificationWarning: the advisory fires exactly when the
-// fallback is implicit — a crypt destination without --shallow. An
-// explicit --shallow run already gets the CLI's shallow warning, and a
-// plain destination has nothing to warn about.
-func TestCryptVerificationWarning(t *testing.T) {
-	crypt := cryptFixtureDest()
-	w := cryptVerificationWarning(crypt, false)
-	if !strings.Contains(w, "size+mtime") || !strings.Contains(w, crypt.Name) {
-		t.Fatalf("warning = %q, want one naming the destination and the size+mtime fallback", w)
-	}
-	if w := cryptVerificationWarning(crypt, true); w != "" {
-		t.Fatalf("warning = %q for an explicit --shallow run, want empty", w)
-	}
-	plain := cryptFixtureDest()
-	plain.Crypt = nil
-	if w := cryptVerificationWarning(plain, false); w != "" {
-		t.Fatalf("warning = %q for a plain destination, want empty", w)
 	}
 }
 
@@ -884,8 +713,8 @@ func TestRestoreRefusesPopulatedVolumeWithoutInPlace(t *testing.T) {
 	}
 }
 
-// TestRestoreInPlacePreservesLocalEdits asserts the --backup-dir
-// contract end-to-end: an --in-place restore with a hash-mismatched
+// TestRestoreInPlacePreservesLocalEdits asserts the restore history
+// end-to-end: an --in-place restore with a hash-mismatched
 // local file moves the prior bytes to
 // .squirrel-restore-history/run-<id>/<path>/ and lands the
 // destination's bytes at the live path.

@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/index"
 	"github.com/mbertschler/squirrel/store"
 )
@@ -368,34 +367,6 @@ func TestReservedSyncPathCoversIndexDir(t *testing.T) {
 			t.Fatalf("isReservedFolderPath does not cover bare %s", dir)
 		}
 	}
-}
-
-// TestBuildArgsFilterIndexDir asserts both the sync and restore arg
-// builders carry the .squirrel-index filter.
-func TestBuildArgsFilterIndexDir(t *testing.T) {
-	vol := &config.Volume{Name: "pics", Path: "/tmp/pics"}
-	dest := &config.Destination{Name: "scratch", Type: "local", Root: "/tmp/dst"}
-
-	syncArgs, err := buildRcloneArgs(vol, dest, 1, Options{})
-	if err != nil {
-		t.Fatalf("buildRcloneArgs: %v", err)
-	}
-	if !argsHaveFilter(syncArgs, "- /"+IndexDirName+"/**") {
-		t.Fatalf("sync args missing .squirrel-index filter: %v", syncArgs)
-	}
-	restoreArgs := buildRestoreArgs(vol, dest, 1, RestoreOptions{})
-	if !argsHaveFilter(restoreArgs, "- /"+IndexDirName+"/**") {
-		t.Fatalf("restore args missing .squirrel-index filter: %v", restoreArgs)
-	}
-}
-
-func argsHaveFilter(args []string, want string) bool {
-	for i, a := range args {
-		if a == "--filter" && i+1 < len(args) && args[i+1] == want {
-			return true
-		}
-	}
-	return false
 }
 
 // TestSnapshotterWithoutRcloneServesPeerPairs pins the coupling that lets

@@ -52,8 +52,8 @@ func sortedDestinationNames(m map[string]*config.Destination) []string {
 }
 
 // destEndpoint returns a short, user-recognisable rendering of where the
-// destination points. The exact param key differs per type (sftp uses
-// host, s3 uses bucket, etc.); this picks the most identifying one.
+// destination points: user@host for sftp, nothing for local, and the type
+// otherwise.
 func destEndpoint(d *config.Destination) string {
 	if d == nil {
 		return ""
@@ -65,18 +65,6 @@ func destEndpoint(d *config.Destination) string {
 				return u + "@" + h
 			}
 			return h
-		}
-	case "s3":
-		if b := d.Params["bucket"]; b != "" {
-			return "s3://" + b
-		}
-	case "b2":
-		if b := d.Params["bucket"]; b != "" {
-			return "b2://" + b
-		}
-	case "gcs":
-		if b := d.Params["bucket"]; b != "" {
-			return "gcs://" + b
 		}
 	case "local":
 		return ""
