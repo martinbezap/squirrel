@@ -80,7 +80,7 @@ host      = "offsite.example"
 user      = "backup"
 key_file  = "~/.ssh/offsite"
 root      = "/data/squirrel"
-encrypted = false
+encrypted = true                 # needs a key: see Encryption below
 layout    = "packed"
 ```
 
@@ -90,7 +90,18 @@ squirrel checks the host key of every sftp server against `known_hosts_file`, or
 
 ### Encryption
 
-Squirrel can't encrypt a destination of its own yet: what it writes to a `local` disk or an `sftp` server is stored in clear, which is why every `sftp` destination has to say `encrypted = false`. A kopia destination is encrypted today. Encryption of the packed layout with one post-quantum key is [planned](https://mbertschler.github.io/squirrel/layouts/encrypted/).
+A [packed](#packed-destinations) destination on a `local` disk or an `sftp` server can be encrypted with one post-quantum key in the open [age](https://c2sp.org/age) format. Every file is encrypted before it arrives and the destination holds no key. Every `sftp` destination says `encrypted = true` or `encrypted = false`; what an unencrypted one holds, mirrors included, is readable to whoever can read it. A kopia destination is encrypted by kopia.
+
+```sh
+squirrel key new                              # shows the recovery kit; save it, paste it back
+squirrel key check                            # compare the saved kit with the key file
+squirrel sync pictures --to offsite --init    # first push, with encrypted = true in config
+squirrel verify offsite
+```
+
+The key lives in `key.txt` beside the config file, on the machine that pushes. The **recovery kit** is a copy of that file in your password manager; lose both and nothing encrypted can ever be opened. Keep beside the kit what a new machine needs to reach your files: the config file, the server login, the host key line and every `{ env = … }` secret. There, save the kit as `key.txt` and run `squirrel recover --from offsite --execute`. `status` and the TUI ask for a `key check` every 30 days.
+
+More in [Quickstart](https://mbertschler.github.io/squirrel/start/quickstart/#set-up-an-encrypted-destination) and [Encryption](https://mbertschler.github.io/squirrel/layouts/encrypted/).
 
 ### Kopia destinations
 
@@ -141,7 +152,7 @@ squirrel verify archive
 squirrel verify            # every packed destination and every mirror
 ```
 
-On a `local` disk `verify` reads a packed destination's objects and packs back through BLAKE3; on an sftp server they are hashed again by the server's `sha256sum` (or the command `hash_algo` names). A mirror's copies are checked by size and mtime, and on a `local` disk a tenth of its bytes is read back each pass. A server that runs no hash command still takes your files, but squirrel can only check that they are there, and they never count toward [offload](#offloading), even if the server gets a hash command later. A mismatch latches an alarm. See [Offsite verification](https://mbertschler.github.io/squirrel/guides/verification/).
+On a `local` disk `verify` reads a packed destination's objects and packs back through BLAKE3; on an sftp server they are hashed again by the server's `sha256sum` (or the command `hash_algo` names). On an encrypted destination it compares the encrypted files, and decrypts none of them. A mirror's copies are checked by size and mtime, and on a `local` disk a tenth of its bytes is read back each pass. A server that runs no hash command still takes your files, but squirrel can only check that they are there, and they never count toward [offload](#offloading), even if the server gets a hash command later. A mismatch latches an alarm. See [Offsite verification](https://mbertschler.github.io/squirrel/guides/verification/).
 
 ### Offloading
 
@@ -216,7 +227,7 @@ cloud_keep = 7      # snapshots kept per <dest>/<volume>/.squirrel-index/ (0 = k
 
 `enabled = false` disables both halves; `cloud = false` keeps the local snapshot but uploads nothing. Snapshots are named `index-<ISO8601>-run-<id>.db` — lexically sortable and traceable to the run that produced them. A snapshot is taken after each volume and destination pair syncs. Locally, each `squirrel sync` keeps only its last, so `keep` counts syncs (under the agent, which syncs one pair at a time, pairs); a snapshot or upload failure is surfaced as a warning but never fails the sync.
 
-> **Privacy.** The ride-along payload is the *full global* `index.db` — paths and BLAKE3 hashes for **all** volumes (never file contents). It lands beside your data, in clear: whoever can read the destination can read your paths.
+> **Privacy.** The ride-along payload is the *full global* `index.db` — paths and BLAKE3 hashes for **all** volumes (never file contents). An encrypted destination encrypts it like every other file. On any other `local` or `sftp` destination it lands in clear: whoever can read the destination can read your paths.
 
 ## Quickstart
 
@@ -249,7 +260,7 @@ squirrel sync pictures --to mirror          # every time after
 
 `--init` authorises the one-time first-use setup, by destination type:
 
-- **`local`, `sftp`** — write a `.squirrel-volume` marker under the destination's volume directory. Every later sync **requires** that marker and refuses if it is missing (a missing marker after the fact almost always means the root is wrong — an unmounted disk, a typo, or the wrong server). A marker that names a *different* volume is always refused, with or without `--init`. The marker sits at the volume root in both layouts, and is filtered out of every transfer, comparison, and restore.
+- **`local`, `sftp`** — write a `.squirrel-volume` marker under the destination's volume directory. Every later sync **requires** that marker and refuses if it is missing (a missing marker after the fact almost always means the root is wrong — an unmounted disk, a typo, or the wrong server). A marker that names a *different* volume is always refused, with or without `--init`, and so is, on a packed destination, one written by another node: one machine pushes a volume there. The marker sits at the volume root in both layouts, and is filtered out of every transfer, comparison, and restore.
 - **`kopia`** — permits `kopia repository create` when connecting finds no repository.
 
 Why a flag rather than auto-create on first use: a missing marker (or a missing kopia repository) is ambiguous — it could mean "genuinely new" or "the destination I expect is unreachable right now." Auto-creating in the second case would mint a fresh **empty** target, record it as durable, and — once `offload` trusts that durability — let it delete the only local copy. Requiring `--init` keeps that irreversible "create a new target" step a one-time, human-driven act. In particular, **the agent/scheduler never passes `--init`**, so an unattended sync can never silently create an empty target on a transient outage.
@@ -294,6 +305,9 @@ squirrel        # bare invocation opens the TUI when stdin/stdout are a terminal
 squirrel index   <volume>            [--shallow] [--dry-run] [--workers N] [--progress]
 squirrel sync    [<volume>]          [--to DEST] [--dry-run] [--init] [--progress]
 squirrel verify  [<destination>]
+squirrel key new
+squirrel key check
+squirrel recover --from DEST         [--execute]
 squirrel offload <volume> [path...]  [--older-than DUR] [--dry-run]
 squirrel query   <hash-or-path>      [--history]
 squirrel query   --duplicates
