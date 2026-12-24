@@ -75,10 +75,11 @@ func TestBuildVerifyFailure(t *testing.T) {
 			if got := StateLabel(tg); got != tc.stateSay {
 				t.Errorf("StateLabel = %q, want %q", got, tc.stateSay)
 			}
-			if tg.VerifyFailure == nil {
-				t.Fatalf("target carries no verify failure")
+			failures := rep.Volumes[0].VerifyFailures
+			if !tg.VerifyFailed || len(failures) != 1 {
+				t.Fatalf("target failed = %v, failures = %+v, want one", tg.VerifyFailed, failures)
 			}
-			line := VerifyFailureLabel(tg)
+			line := VerifyFailureLabel(failures[0])
 			for _, want := range []string{"dest: verify failed ", "read a: permission denied", "run `squirrel verify dest`"} {
 				if !strings.Contains(line, want) {
 					t.Errorf("line %q lacks %q", line, want)
@@ -111,9 +112,69 @@ func TestBuildVerifyFailureNeedsAVerifiableDestination(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Build: %v", err)
 			}
-			if f := rep.Volumes[0].Targets[0].VerifyFailure; f != nil {
-				t.Errorf("verify failure = %+v, want none", f)
+			if f := rep.Volumes[0].VerifyFailures; len(f) != 0 || rep.Volumes[0].Targets[0].VerifyFailed {
+				t.Errorf("verify failures = %+v, want none", f)
 			}
 		})
+	}
+}
+
+// Two targets, one only in offload_requires, each with its own failure and
+// line.
+func TestBuildVerifyFailureOfEachTarget(t *testing.T) {
+	s := setupStore(t)
+	root, _ := indexTree(t, s, "docs")
+	recordFailedVerify(t, s, "disk", "boom")
+	recordFailedVerify(t, s, "cold", "bang")
+	rep, err := Build(context.Background(), s, cfgFor("docs", root, []string{"disk"}, []string{"cold"}, []string{"disk", "cold"}, nil))
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	v := rep.Volumes[0]
+	if len(v.VerifyFailures) != 2 || v.VerifyFailures[0].Destination != "disk" || v.VerifyFailures[1].Destination != "cold" {
+		t.Fatalf("failures = %+v, want disk and cold", v.VerifyFailures)
+	}
+	for _, tg := range v.Targets {
+		if !tg.VerifyFailed || tg.SyncLevel != LevelWarn || StateLabel(tg) != "verify-failed" {
+			t.Errorf("target %s: failed = %v level = %v state = %q", tg.Name, tg.VerifyFailed, tg.SyncLevel, StateLabel(tg))
+		}
+	}
+}
+
+// A destination of the config that no volume names any more still holds what
+// was pushed to it: its failure turns the volume amber without a target row.
+func TestBuildVerifyFailureWithoutATargetRow(t *testing.T) {
+	s := setupStore(t)
+	ctx := context.Background()
+	root, idx := indexTree(t, s, "docs")
+	v, err := s.GetVolumeByName(ctx, "docs")
+	if err != nil {
+		t.Fatalf("GetVolumeByName: %v", err)
+	}
+	self, err := s.GetSelfNode(ctx)
+	if err != nil {
+		t.Fatalf("GetSelfNode: %v", err)
+	}
+	if err := s.UpsertDestinationRunIDVerified(ctx, v.ID, "old", self.ID, idx.RunID, store.VerifyMethodFingerprint, false); err != nil {
+		t.Fatalf("seed vector: %v", err)
+	}
+	recordSuccessfulSync(t, s, v.ID, "dest")
+	cfg := cfgFor("docs", root, []string{"dest"}, nil, []string{"dest", "old"}, nil)
+
+	before, err := Build(ctx, s, cfg)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	recordFailedVerify(t, s, "old", "boom")
+	rep, err := Build(ctx, s, cfg)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	vs := rep.Volumes[0]
+	if before.Level() != LevelOK || rep.Level() != LevelWarn {
+		t.Errorf("level before = %v, after = %v, want ok then amber", before.Level(), rep.Level())
+	}
+	if len(vs.VerifyFailures) != 1 || vs.VerifyFailures[0].Destination != "old" || len(vs.Targets) != 1 || vs.Targets[0].VerifyFailed {
+		t.Errorf("failures = %+v, targets = %+v, want old listed and dest untouched", vs.VerifyFailures, vs.Targets)
 	}
 }

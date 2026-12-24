@@ -7,25 +7,41 @@ import (
 	"github.com/mbertschler/squirrel/store"
 )
 
-// VerifyFailure is the last `verify` of a destination that did not end in
-// success, standing until a pass reads everything.
+// VerifyFailure is the standing failure of `verify` over a destination that
+// holds content of a volume.
 type VerifyFailure struct {
-	Ago    time.Duration
-	Reason string
+	Destination string
+	Ago         time.Duration
+	Reason      string
 }
 
-// applyVerifyFailures raises each target whose destination has a standing
-// verify failure to at least amber. It takes the destinations this config can
-// run `verify` on, so the command the surfaces name always works.
+// applyVerifyFailures lists on the volume each standing verify failure of a
+// destination among its targets and fleet places, and raises a failed target
+// to at least amber. It takes the destinations this config can run `verify`
+// on, so the command the surfaces name always works.
 func applyVerifyFailures(vs *VolumeStatus, cfg *config.Config, failures map[string]store.VerifyFailure, now time.Time) {
-	for i := range vs.Targets {
-		t := &vs.Targets[i]
-		failure, failed := failures[t.Name]
-		destination := cfg.Destinations[t.Name]
+	add := func(name string) bool {
+		failure, failed := failures[name]
+		destination := cfg.Destinations[name]
 		if !failed || destination == nil || !destination.Verifiable() {
-			continue
+			return false
 		}
-		t.VerifyFailure = &VerifyFailure{Ago: now.Sub(time.Unix(0, failure.RecordedAtNs)), Reason: failure.Reason}
-		t.SyncLevel = worst(t.SyncLevel, LevelWarn)
+		vs.VerifyFailures = append(vs.VerifyFailures, VerifyFailure{
+			Destination: name,
+			Ago:         now.Sub(time.Unix(0, failure.RecordedAtNs)),
+			Reason:      failure.Reason,
+		})
+		return true
+	}
+	for i := range vs.Targets {
+		if t := &vs.Targets[i]; add(t.Name) {
+			t.VerifyFailed = true
+			t.SyncLevel = worst(t.SyncLevel, LevelWarn)
+		}
+	}
+	for _, p := range vs.Fleet {
+		if !p.SyncTarget && !p.Required {
+			add(p.Name)
+		}
 	}
 }

@@ -149,17 +149,22 @@ func TestRenderVolumeCoverageKeepsFleetWithoutTargets(t *testing.T) {
 	}
 }
 
-// TestRenderVolumeTargetsShowsVerifyFailure: the dashboard prints the same
-// line under the grid as `squirrel status`.
-func TestRenderVolumeTargetsShowsVerifyFailure(t *testing.T) {
-	target := status.TargetStatus{
-		Name: "usb", SyncTarget: true, SyncLevel: status.LevelWarn,
-		VerifyFailure: &status.VerifyFailure{Ago: 4 * time.Minute, Reason: "permission denied"},
+// TestRenderVolumeCoverageShowsVerifyFailures: the dashboard prints the same
+// lines under the grid as `squirrel status`, also for a destination that has
+// no target row.
+func TestRenderVolumeCoverageShowsVerifyFailures(t *testing.T) {
+	failures := []status.VerifyFailure{
+		{Destination: "usb", Ago: 4 * time.Minute, Reason: "permission denied"},
+		{Destination: "old-disk", Ago: time.Hour, Reason: "no route to host"},
 	}
-	got := renderVolumeTargets([]status.TargetStatus{target})
-	for _, want := range []string{"verify-failed", status.VerifyFailureLabel(target)} {
+	volume := status.VolumeStatus{
+		Name: "pics", Indexed: true, VerifyFailures: failures,
+		Targets: []status.TargetStatus{{Name: "usb", SyncTarget: true, VerifyFailed: true, SyncLevel: status.LevelWarn}},
+	}
+	got := (&dashboardModel{}).renderVolumeCoverage(volume)
+	for _, want := range []string{"verify-failed", status.VerifyFailureLabel(failures[0]), status.VerifyFailureLabel(failures[1])} {
 		if !strings.Contains(got, want) {
-			t.Errorf("grid missing %q:\n%s", want, got)
+			t.Errorf("block missing %q:\n%s", want, got)
 		}
 	}
 }

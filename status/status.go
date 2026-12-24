@@ -226,6 +226,9 @@ type VolumeStatus struct {
 	// pushes", Fleet answers "where else does this volume live, and how
 	// far behind is each copy", including places this node never pushes to.
 	Fleet []FleetPlace
+	// VerifyFailures are the standing `verify` failures of the destinations
+	// among Targets and Fleet.
+	VerifyFailures []VerifyFailure
 	// Offload is the volume's offload-readiness tally ("N GB offloadable
 	// now"). Offload.Applicable is false for a volume with no offload
 	// policy.
@@ -233,10 +236,11 @@ type VolumeStatus struct {
 }
 
 // Level is the worst level across the volume's targets and fleet places,
-// escalated to amber when the volume has never been indexed.
+// escalated to amber when the volume has never been indexed or a verify
+// failure stands.
 func (v VolumeStatus) Level() Level {
 	l := LevelNeutral
-	if !v.Indexed {
+	if !v.Indexed || len(v.VerifyFailures) > 0 {
 		l = LevelWarn
 	}
 	for _, t := range v.Targets {
@@ -280,12 +284,12 @@ type TargetStatus struct {
 	// a failed transfer precisely, distinct from an aged-out success.
 	LastOutcome string
 	// SyncLevel is the severity of the coverage dimension alone (freshness,
-	// standing state and VerifyFailure); durability is scored separately in
+	// standing state and VerifyFailed); durability is scored separately in
 	// Durability.
 	SyncLevel Level
-	// VerifyFailure is the standing failure of the destination's last
-	// `verify`, or nil when there is none.
-	VerifyFailure *VerifyFailure
+	// VerifyFailed is true when the volume's VerifyFailures name this
+	// target.
+	VerifyFailed bool
 	// Durability is the local-content durability on this target, or nil when
 	// durability is not tracked for the pair (a non-required target with no
 	// recorded vector).

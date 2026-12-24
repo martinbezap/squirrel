@@ -81,7 +81,7 @@ func StateLabel(t TargetStatus) string {
 	case StandingNeedsBootstrap:
 		return "needs-init"
 	}
-	if t.VerifyFailure != nil && t.SyncLevel < LevelCritical {
+	if t.VerifyFailed && t.SyncLevel < LevelCritical {
 		return "verify-failed"
 	}
 	switch t.LastOutcome {
@@ -106,12 +106,12 @@ func StateLabel(t TargetStatus) string {
 	}
 }
 
-// VerifyFailureLabel is the line under the grid for a target that carries a
-// VerifyFailure: which destination, since when, why, and what to run.
-func VerifyFailureLabel(t TargetStatus) string {
+// VerifyFailureLabel is the line under the grid for a VerifyFailure: which
+// destination, since when, why, and what to run.
+func VerifyFailureLabel(f VerifyFailure) string {
 	return fmt.Sprintf("%s: verify failed %s ago: %s; run `squirrel verify %s`",
-		t.Name, HumanAge(t.VerifyFailure.Ago),
-		strings.ReplaceAll(t.VerifyFailure.Reason, "\n", " "), t.Name)
+		f.Destination, HumanAge(f.Ago),
+		strings.ReplaceAll(f.Reason, "\n", " "), f.Destination)
 }
 
 // DurableLabel answers "is my local content durable here": yes/no for a

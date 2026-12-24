@@ -110,6 +110,9 @@ func renderStatusVolume(w io.Writer, v status.VolumeStatus) {
 	fmt.Fprintf(w, "\n%s  %s  [%s]\n", v.Name, v.Path, status.TrafficLight(v.Level()))
 	fmt.Fprintf(w, "  index: %s\n", status.IndexLabel(v))
 	renderStatusTargets(w, v.Targets)
+	for _, f := range v.VerifyFailures {
+		fmt.Fprintf(w, "  %s\n", status.VerifyFailureLabel(f))
+	}
 	renderStatusFleet(w, v.Fleet)
 	fmt.Fprintf(w, "  %s\n", status.OffloadLabel(v.Offload))
 }
@@ -126,11 +129,6 @@ func renderStatusTargets(w io.Writer, targets []status.TargetStatus) {
 			status.DurableLabel(t), status.MethodLabel(t), status.EvidenceLabel(t))
 	}
 	_ = tw.Flush()
-	for _, t := range targets {
-		if t.VerifyFailure != nil {
-			fmt.Fprintf(w, "  %s\n", status.VerifyFailureLabel(t))
-		}
-	}
 }
 
 // renderStatusFleet prints the fleet block: where else the volume lives and
