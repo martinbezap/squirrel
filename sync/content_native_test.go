@@ -481,6 +481,28 @@ func TestNativeContentMarkerGate(t *testing.T) {
 	}
 }
 
+// TestNativeContentMissingSourceFails: a push whose source directory is gone
+// fails and leaves the durability vector where it was.
+func TestNativeContentMissingSourceFails(t *testing.T) {
+	for name, threshold := range map[string]string{"objects": "1B", "packs": "1MiB"} {
+		t.Run(name, func(t *testing.T) {
+			f := setupNativeContentFixture(t, localContent, threshold)
+			f.write(t, "a.txt", "alpha")
+			f.index(t)
+			if err := os.RemoveAll(f.src); err != nil {
+				t.Fatal(err)
+			}
+			rep, err := f.push(t, Options{})
+			if err == nil || rep.Status != store.RunStatusFailed {
+				t.Fatalf("push = status=%q err=%v, want a failed push", rep.Status, err)
+			}
+			if vector := f.vector(t); len(vector) != 0 {
+				t.Fatalf("vector = %+v, want empty", vector)
+			}
+		})
+	}
+}
+
 // TestNativeContentDriftLeavesNothingAtTheName: a source whose bytes
 // drifted from their indexed hash is refused after staging; nothing lands
 // at the object's name, and the next push clears the staged copy and lands
