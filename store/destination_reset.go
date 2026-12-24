@@ -105,16 +105,13 @@ func (s *Store) DestinationRecordsContent(ctx context.Context, contentID int64, 
 // assertions while leaving the history intact. The contents and files rows —
 // the content squirrel must never lose track of — are untouched.
 //
-// forgottenOffloaded counts the offloaded files the caller found that only
-// this destination is known to hold, and goes into the run's note.
-//
 // The reset is itself recorded as a run: a kind='audit' row (the run kinds
 // are fixed by a CHECK, so this reuses the destination-scoped audit shape
 // BeginRemoteVerifyRun already uses — volume_id and destination NULL) whose
 // runs_audit trail carries a 'reset-destination' note with the destination
 // name and the cleared counts. Everything runs in one transaction: on any
 // error nothing is cleared and no run is recorded, so a reset is all-or-nothing.
-func (s *Store) ResetDestination(ctx context.Context, destination string, forgottenOffloaded ...int) (int64, DestinationResetCounts, error) {
+func (s *Store) ResetDestination(ctx context.Context, destination string) (int64, DestinationResetCounts, error) {
 	if destination == "" {
 		return 0, DestinationResetCounts{}, fmt.Errorf("ResetDestination: destination must be non-empty")
 	}
@@ -142,9 +139,6 @@ func (s *Store) ResetDestination(ctx context.Context, destination string, forgot
 	}
 	note := resetNotePrefix(destination) + fmt.Sprintf("objects=%d packs=%d paths=%d vector=%d freshness=%d",
 		counts.RemoteObjects, counts.RemotePacks, counts.RemotePaths, counts.VectorComponents, counts.FreshnessRows)
-	for _, n := range forgottenOffloaded {
-		note += fmt.Sprintf(" offloaded=%d", n)
-	}
 	if err := appendRunAuditTx(ctx, tx,
 		RunAuditEntry{RunID: runID, Transition: TransitionResetDestination, Note: note}, atNs); err != nil {
 		return 0, DestinationResetCounts{}, err

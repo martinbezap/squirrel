@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -275,19 +274,6 @@ func TestCLIDestinationResetForgetOffloaded(t *testing.T) {
 	if !strings.Contains(out, "one.txt") || !strings.Contains(out, "reset destination") {
 		t.Fatalf("forced reset output:\n%s", out)
 	}
-	s := f.store()
-	runID, err := s.LatestDestinationResetRunID(context.Background(), "arch")
-	if err != nil || runID == 0 {
-		t.Fatalf("LatestDestinationResetRunID = %d, %v", runID, err)
-	}
-	audit, err := s.ListRunAudit(context.Background(), runID)
-	if err != nil {
-		t.Fatalf("ListRunAudit: %v", err)
-	}
-	if !slices.ContainsFunc(audit, func(e store.RunAudit) bool { return strings.HasSuffix(e.Note.String, " offloaded=2") }) {
-		t.Fatalf("audit notes lack the forgotten count: %+v", audit)
-	}
-
 	writeTestFile(t, filepath.Join(f.volumeDir, "three.txt"), "third fake file")
 	f.run("index", "pics")
 	f.run("sync", "pics", "--to", "arch")

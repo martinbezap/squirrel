@@ -94,7 +94,7 @@ func runDestinationReset(cmd *cobra.Command, name string, flags resetFlags) erro
 		return resetRefusal(out, cfg, name, forgotten, flags, refused)
 	}
 
-	runID, cleared, err := s.ResetDestination(cmd.Context(), name, countOffloaded(forgotten))
+	runID, cleared, err := s.ResetDestination(cmd.Context(), name)
 	if err != nil {
 		return err
 	}
