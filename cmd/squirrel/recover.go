@@ -184,7 +184,9 @@ func printRecoveryPlan(out io.Writer, cfg *config.Config, plan recoverPlan, opts
 		fmt.Fprintf(out, "  %s ← %s, into %s\n", v, plan.dest.Name, cfg.Volumes[v].Path)
 	}
 	fmt.Fprintf(out, "  a missing folder is created and an empty one is claimed.\n")
-	fmt.Fprintf(out, "  each is a normal `squirrel restore`, verified against the index from phase 1.\n")
+	fmt.Fprintf(out, "  each is a `squirrel restore --in-place`, verified against the index from phase 1.\n")
+	fmt.Fprintf(out, "  in a folder that already holds this volume's files, files that differ are replaced "+
+		"and the replaced ones are kept under %s/.\n", sync.RestoreHistoryDirName)
 
 	if len(plan.peers) > 0 {
 		fmt.Fprintf(out, "\nphase 3 — re-pair the peers (%d)\n", len(plan.peers))
@@ -332,12 +334,10 @@ func recoverVolumesPhase(cmd *cobra.Command, cfg *config.Config, plan recoverPla
 	// by name in both, so the list stays valid across the install.
 	for _, name := range plan.volumes {
 		fmt.Fprintf(out, "\nrestoring %s …\n", name)
-		if err := runRestore(cmd, name, plan.dest.Name, sync.RestoreOptions{}); err != nil {
-			return false, fmt.Errorf("restore %s: %w — recovery stopped here; the index is installed and "+
-				"the volumes already restored are intact. Fix the cause, then run `squirrel restore <volume> --from %s` "+
-				"for %s and each volume after it, adding --in-place when its folder already holds files. "+
-				"Do this before the next `squirrel index`, `squirrel sync` or agent start",
-				name, err, plan.dest.Name, name)
+		if err := runRestore(cmd, name, plan.dest.Name, sync.RestoreOptions{InPlace: true}); err != nil {
+			return false, fmt.Errorf("restore %s: %w — recovery stopped here; the index is installed. "+
+				"Fix the cause, then run recover again. Until then keep the agent stopped and don't run "+
+				"`squirrel index` and then `squirrel sync`: recover would leave out the files not yet restored", name, err)
 		}
 	}
 	return true, nil

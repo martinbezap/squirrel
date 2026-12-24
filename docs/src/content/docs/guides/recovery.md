@@ -140,28 +140,24 @@ Each phase asks before it acts:
    one is created, and an empty one gets its `.squirrel-volume` marker. A folder
    that holds files without a marker, or carries another volume's marker, stops
    the phase before any volume is restored; move those files elsewhere and run
-   `recover` again. Then each volume gets a normal
-   [`restore`](/squirrel/guides/restore/), verified against the index from
-   phase 1, with its own run row.
+   `recover` again. Then each volume gets an
+   [in-place `restore`](/squirrel/guides/restore/), verified against the index
+   from phase 1, with its own run row. In a folder that already holds the
+   volume's files, files that differ are replaced, and the old versions move to
+   `.squirrel-restore-history/run-<id>/`.
 3. **Re-pair the peers.** Squirrel prints the [`agent cert`](/squirrel/reference/cli/#squirrel-agent)
    and [`node pair`](/squirrel/reference/cli/#squirrel-node) commands for each
    peer. Pairing writes to *both* machines and needs the peer reachable and
    consenting, so this side names the commands rather than running them.
 
 A step that cannot proceed stops the sequence and says why. If a volume's
-restore fails, the volumes before it are complete. Running `recover` again stops
-at the first of them, because its folder now holds files. Fix the cause, then
-restore the failed volume and each one after it, in the order the plan lists
-them. Do this before the next `squirrel index`, `squirrel sync` or agent start,
-which would record the files still missing as missing, and the restore would then
-leave them out:
+restore fails, fix the cause and run `recover` again: it finishes the restore.
 
-```
-squirrel restore photos --from cloudbox --in-place
-```
-
-`--in-place` is needed when the folder already holds files, such as those the
-failed restore wrote; a folder that is still empty restores without it.
+Until then, keep the agent stopped, and don't run `squirrel index` and then
+`squirrel sync`; the agent does both on its own. That records the files not yet
+restored as missing and uploads that index, and `recover` then leaves them out.
+If that happened, pass `--snapshot` with a snapshot taken before the failed run,
+while the destination still holds one.
 
 Two things it deliberately will not do. It **refuses a peer node as `--from`**:
 recovering a dead *edge* machine is a reverse peer push from the surviving hub
