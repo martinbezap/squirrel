@@ -2,9 +2,9 @@
 
 The canonical household squirrel is designed for. It is deliberately
 expansive: five machines, three volumes, and every supported target
-type in play — four peer nodes, `local`, `sftp`, `s3`, and `kopia`
-destinations, mirrored and packed layouts, crypt, offload with relayed
-evidence. If the UX works here, the two-machine starter setup falls out
+type in play — four peer nodes, `local`, `sftp`, and `kopia`
+destinations, mirrored and packed layouts, an encrypted destination,
+offload with relayed evidence. If the UX works here, the two-machine starter setup falls out
 for free.
 
 This is the yardstick for feature design, not just for the current UX
@@ -20,34 +20,39 @@ what happens to it at each lifecycle checkpoint below.
 | **laptop** | Daily driver, roaming, often asleep or away | 512 GB | Edge node. Originates photos and docs; pushes to nas; offloads old photo years to reclaim space |
 | **homepc** | Desktop at home, GUI, regularly on | 2 TB | Edge node. Originates photos and docs; pushes to nas; also mirrors to a USB disk (`local` destination) |
 | **htpc** | Home theater PC on the TV, no GUI, always at home | 1 TB | Edge node, receive-only. Holds the media + photos it plays back; nas pushes to it; offloads what it no longer needs locally |
-| **cloudbox** | Rented storage box: **pure SFTP access, cannot run programs** (Hetzner-Storage-Box-like) | 5 TB | `sftp` **destination** only — no agent, no index. Encrypted, browsable mirror: its names are the household's own paths, in clear |
-| *(bucket)* **s3archive** | S3 bucket on an archive-ish tier | ∞ | `s3` **destination**, packed + crypt: the cold, cheap, append-only copy |
+| **cloudbox** | Rented storage box: **SFTP access and `sha256sum`, no other programs** (Hetzner-Storage-Box-like) | 5 TB | `sftp` **destination** only — no agent, no index. Packed and encrypted: the offsite copy, and the one offload gates rest on |
+| *(bucket)* **s3archive** | S3 bucket on an archive-ish tier | ∞ | **Waiting for squirrel's own cloud transport**: the cold, cheap, append-only second offsite. An `s3` destination is refused until then |
 
-The two encrypted destinations disclose different amounts, and the split is
-the layout's, not the encryption's. `cloudbox` is a mirror, so its tree is
-browsable by design and the household's paths are legible to whoever runs the
-storage box — that is the price of a copy you can restore with nothing but an
-SFTP client. `s3archive` is packed, so every name under it is one squirrel
-chose, and squirrel keys those names from the crypt passwords: the bucket
-discloses no path, no volume name, and no content hash, so nobody holding a
-candidate file can test whether the household stores it without first finding
-the crypt passwords, at the same scrypt cost as attacking the encrypted data
-itself. A household that considers its filenames sensitive should read
-`cloudbox` as the weaker leg and lean on `s3archive` (or `kopia-mirror`) for
-that property.
+`cloudbox` holds nothing its operator can read. The nas encrypts every file
+with one post-quantum key before it leaves ([native-crypt.md](native-crypt.md)),
+and the names are keyed, so the box shows no path, no volume name and no
+content hash. It still shows how many volumes and files there are, when each
+landed and roughly how large they are.
 
 The Synology-vs-QNAP question dissolves at this level: both run the
 agent as a container with the volumes bind-mounted; every difference
 (package manager, mount paths, port exposure) sits below squirrel.
 What *does* matter is the fork the table encodes: the cloudbox cannot
-run programs, so it is a dumb **destination**; the NAS can, so it is a
+run squirrel, so it is a dumb **destination**; the NAS can, so it is a
 **node** — and since most bytes live there, it is the hub.
+
+## The key and the recovery kit
+
+Only the nas pushes to an encrypted destination, so only the nas has a key
+file: `key.txt` beside its config, outside every volume. A copy of that file in
+the household's password manager is the **recovery kit**. Beside it go what a
+replacement nas needs to reach cloudbox: the nas config, the cloudbox login,
+its host key line and every `{ env = … }` secret. The other machines need no
+key: they rely on the evidence the nas relays, and restore from the nas.
+
+Whether the kit is still there only a human can tell, so once the last
+`squirrel key check` is 30 days old, the nas's `status` and TUI ask for one.
 
 ## Topology
 
 ```
- laptop ──peer-sync──▶ ┌─────┐ ──rclone──▶ cloudbox  (sftp, crypt, mirror)
- homepc ──peer-sync──▶ │ nas │ ──rclone──▶ s3archive (s3, crypt, packed)
+ laptop ──peer-sync──▶ ┌─────┐ ──native──▶ cloudbox  (sftp, packed, encrypted)
+ homepc ──peer-sync──▶ │ nas │ ··········▶ s3archive (waits for the cloud transport)
                        │     │ ──kopia───▶ kopia-mirror (2nd NAS volume)
  htpc  ◀──peer-sync──  └─────┘
    ▲                      │
@@ -57,8 +62,7 @@ run programs, so it is a dumb **destination**; the NAS can, so it is a
 ```
 
 `native` is squirrel's own transport ([native-mirror.md](native-mirror.md)):
-every `local` destination and every `sftp` one without crypt, in any layout.
-`rclone` carries the encrypted destinations and the buckets.
+every `local` and `sftp` destination, in either layout.
 
 Initiation direction follows availability: the intermittently-awake
 machines (laptop, homepc) initiate toward the always-on nas; the nas
@@ -69,9 +73,12 @@ so nothing ever tries.
 
 | Volume | Lives on | Flow | Offload |
 |---|---|---|---|
-| **photos** | laptop, homepc, htpc, nas (master) | laptop/homepc → nas → cloudbox + s3archive + kopia-mirror; nas → htpc for TV slideshows | laptop offloads old years once nas + s3archive hold them |
-| **docs** | laptop, homepc, nas (master) | laptop/homepc → nas → cloudbox + s3archive + kopia-mirror; homepc also → usb | never — small enough to keep everywhere |
-| **media** | nas (master), htpc | nas → htpc; nas → cloudbox + s3archive | htpc offloads watched items once s3archive holds them |
+| **photos** | laptop, homepc, htpc, nas (master) | laptop/homepc → nas → cloudbox + kopia-mirror; nas → htpc for TV slideshows | laptop offloads old years once nas + cloudbox hold them |
+| **docs** | laptop, homepc, nas (master) | laptop/homepc → nas → cloudbox + kopia-mirror; homepc also → usb | never — small enough to keep everywhere |
+| **media** | nas (master), htpc | nas → htpc; nas → cloudbox | htpc offloads watched items once cloudbox holds them |
+
+Until the cloud transport the household has one offsite, cloudbox.
+s3archive joins these flows as the second one.
 
 Offload gates may name only targets that *produce durability evidence*.
 Four shapes do: content-addressed and packed destinations (presence+size,
@@ -92,13 +99,13 @@ wait-forever gate the walk hit with the laptop gating on the crypt-mirror
 cloudbox.
 
 A receive-only node (htpc) cannot credit its *upstream* peer, so its gate
-rests on the offsites the hub pushes to, reached via the durability pull.
-Media therefore also rides to s3archive: an offloadable volume must live on
+rests on the offsite the hub pushes to, reached via the durability pull.
+Media therefore also rides to cloudbox: an offloadable volume must live on
 at least one evidence-producing target.
 
 The offload story is the crown jewel and the reason this topology is
-worth its complexity: the laptop never talks to cloudbox or s3archive,
-yet its offload gate requires them. The evidence arrives relayed —
+worth its complexity: the laptop never talks to cloudbox,
+yet its offload gate requires it. The evidence arrives relayed —
 nas pushes, records durability vectors, and the laptop pulls them over
 the peer API. Content origin coordinates survive the hop (the laptop's
 photos stay attributed to `(laptop, run)` even when nas forwards them),
@@ -106,7 +113,7 @@ which is exactly what the version-vector gate needs.
 
 ## The kopia leg: implementation independence
 
-Every squirrel copy in the household — nas, htpc, cloudbox, s3archive,
+Every squirrel copy in the household — nas, htpc, cloudbox,
 usb — is produced by the same walker, hasher, indexer, and upload
 pipeline. A systematic squirrel bug (a walker silently skipping a
 directory class, an indexer recording the wrong state) replicates
@@ -118,18 +125,14 @@ the same disk, with its own end-to-end verification (`snapshot
 verify`) on every sync, recorded in squirrel's runs table like any
 other destination.
 
-For usb the shared walker is literal: a native mirror plans from the
-index, as the content layouts always did, so a file the indexer misses
-never reaches it. An rclone mirror walked the source itself, which let a missed file
-still reach it; of the household's copies only cloudbox keeps that until
-crypt moves to the native transport, and then none does. What an
-independent walk covered is kopia-mirror's job alone, and it covers only
-photos and docs. A periodic check comparing a plain directory walk with
-the index is the candidate that would give every layout some of that
-back (native-mirror.md, decision 7).
+The shared walker is literal: a mirror and a packed push both plan from the
+index, so a file the indexer misses never reaches them. An independent walk of
+the source is kopia-mirror's job alone, and it covers only photos and docs. A
+periodic check comparing a plain directory walk with the index is the candidate
+that would give every layout some of that back (native-mirror.md, decision 7).
 
 Because its purpose is *implementation* redundancy, not geo redundancy
-(cloudbox and s3archive cover that twice), living on the nas's second
+(cloudbox covers that), living on the nas's second
 disk group is fine: independent, cheap, fast to restore from. It is
 scoped to the irreplaceable volumes — photos and docs — and not to
 media, which is large and replaceable.
@@ -155,8 +158,8 @@ listen        = "0.0.0.0:8443"
 scan_interval = "168h"        # weekly drift scan over all volumes
 scan_strategy = "shallow"
 verify_every  = "168h"        # weekly offsite fingerprint re-check (F32),
-                              # the agent-level default for every packed/CA
-                              # destination (here: s3archive)
+                              # the agent-level default for every packed
+                              # destination and mirror (here: cloudbox)
 [agent.tls]
 cert = "/volume1/squirrel/agent.crt"   # self-signed; peers pin the fingerprint
 key  = "/volume1/squirrel/agent.key"
@@ -169,17 +172,17 @@ bearer = { env = "SQUIRREL_PEER_HOMEPC" }
 
 [volumes.photos]
 path       = "/volume1/photos"
-sync_to    = ["cloudbox", "s3archive", "kopia-mirror", "htpc"]
+sync_to    = ["cloudbox", "kopia-mirror", "htpc"]
 sync_every = "6h"
 
 [volumes.docs]
 path       = "/volume1/docs"
-sync_to    = ["cloudbox", "s3archive", "kopia-mirror"]
+sync_to    = ["cloudbox", "kopia-mirror"]
 sync_every = "6h"
 
 [volumes.media]
 path       = "/volume1/media"
-sync_to    = ["cloudbox", "s3archive", "htpc"]
+sync_to    = ["cloudbox", "htpc"]
 sync_every = "24h"
 
 [destinations.cloudbox]
@@ -189,25 +192,8 @@ user             = "u123456"
 password         = { env = "CLOUDBOX_PASSWORD" }
 root             = "/squirrel"
 known_hosts_file = "/volume1/squirrel/known_hosts"
-[destinations.cloudbox.crypt]
-password  = { env = "CLOUDBOX_CRYPT_PASSWORD" }
-password2 = { env = "CLOUDBOX_CRYPT_SALT" }
-
-[destinations.s3archive]
-type              = "s3"
-provider          = "AWS"
-region            = "eu-central-1"
-access_key_id     = { env = "AWS_ACCESS_KEY_ID" }
-secret_access_key = { env = "AWS_SECRET_ACCESS_KEY" }
-bucket            = "household-squirrel-archive"
-root              = "/"
-layout            = "packed"          # exercises objects/ + packs/ + maps
-pack_threshold    = "1MiB"
-pack_size         = "512MiB"
-storage_class     = "GLACIER_IR"
-[destinations.s3archive.crypt]
-password  = { env = "S3_CRYPT_PASSWORD" }
-password2 = { env = "S3_CRYPT_SALT" }
+layout           = "packed"
+encrypted        = true               # key.txt beside this config
 
 [destinations.kopia-mirror]
 type     = "kopia"
@@ -237,7 +223,7 @@ node_name = "laptop"
 path                     = "~/Pictures"
 sync_to                  = ["nas"]
 sync_every               = "1h"
-offload_requires         = ["nas", "s3archive"]
+offload_requires         = ["nas", "cloudbox"]
 offload_max_evidence_age = "720h"
 
 [volumes.docs]
@@ -286,7 +272,7 @@ bearer = { env = "SQUIRREL_PEER_NAS" }
 
 [volumes.media]
 path                     = "/data/media"
-offload_requires         = ["s3archive"]
+offload_requires         = ["cloudbox"]
 offload_max_evidence_age = "720h"
 
 [volumes.photos]
@@ -296,7 +282,7 @@ path = "/data/photos"
 endpoint              = "https://nas.home:8443"  # htpc can *pull durability*
 pull_durability_every = "24h"          # from nas on its own clock (F33), so the
                                        # media offload gate's relayed
-                                       # s3archive evidence stays fresh with
+                                       # cloudbox evidence stays fresh with
                                        # zero typed commands
 [nodes.nas.auth]
 bearer = { env = "SQUIRREL_PEER_HTPC" }
@@ -317,8 +303,9 @@ bootstrap the household should run itself. Today's coverage:
 | Durability pull after node sync | ✅ initiator side only |
 | Offsite fingerprint re-check (`verify_every`) | ✅ agent, per-destination or an `[agent]` default (F32) |
 | Durability refresh on a *receive-only* node (htpc) | ✅ agent, per-node `pull_durability_every` (F33) |
-| Applying a config edit | ❌ still a manual agent restart; the *drift* is detected and latched automatically ([F9](friction-log.md)) |
-| Offload | ❌ manual by design; the *readiness signal* should still be automatic ([F17](friction-log.md)) |
+| Applying a config edit | ✅ agent reloads it in place; an edit to the listener, credentials or scan loop latches the restart it still needs ([F9](friction-log.md)) |
+| Offload | ❌ manual by design; readiness shows on `status` and the TUI ([F17](friction-log.md)) |
+| Checking the recovery kit | ❌ only a human can; the hub's `status` and TUI ask every 30 days |
 
 ## Lifecycle checkpoints
 
@@ -326,9 +313,10 @@ The moments the testbed walk has to cover, in rough story order:
 
 1. **Bootstrap day** — five configs written by hand; tokens generated
    and distributed; TLS certs created and fingerprints pinned;
-   `sync --init` per fresh destination. How many steps, how many chances
+   `squirrel key new` on the nas and the recovery kit into the password
+   manager; `sync --init` per fresh destination. How many steps, how many chances
    to get one silently wrong?
-2. **First full push** — terabytes to two offsites over home upload
+2. **First full push** — terabytes to the offsite over home upload
    bandwidth: interruptions, resume, progress visibility over days.
 3. **Steady state** — a week of untyped operation; does the TUI answer
    "am I safe?" on each machine ([principle 3](ux-principles.md#3-the-tui-must-answer-am-i-safe-in-one-glance))?
@@ -340,18 +328,18 @@ The moments the testbed walk has to cover, in rough story order:
    mystical.
 6. **Conflict** — the same document edited on laptop and homepc between
    syncs; `.squirrel-conflicts/` must be discoverable and resolvable.
-7. **Scary moments** — a verify mismatch on s3archive; cloudbox dark
+7. **Scary moments** — a verify mismatch on cloudbox; cloudbox dark
    for a month (evidence ages out, offloads freeze — correctly, but
    how does the operator find out *why*?); the USB disk left unplugged
    (marker refusal).
 8. **Restore day** — the laptop dies; new laptop, restore docs + photos
-   from nas. Separately: the nas dies; restore a volume *and its
-   index* from cloudbox using the ride-along snapshot.
+   from nas. Separately: the nas dies; a replacement with the config, the
+   login, the host key line, the secrets and the recovery kit brings back
+   every volume *and the index* with `squirrel recover --from cloudbox`.
 
 ## Deliberate scope cuts
 
-- **b2 / gcs** — same rclone-bucket interaction shape as s3; nothing
-  new for the UX seat.
+- **s3, b2, gcs** — refused until squirrel has its own cloud transport.
 - **NAS vendor packaging** — container setup is below squirrel; we
   assume "can run a Docker container".
 - **Desktop app** — explicitly later; nothing here may depend on it.
