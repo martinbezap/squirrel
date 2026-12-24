@@ -79,13 +79,13 @@ type mirrorCopy struct {
 // that is not mounted, or a share emptied from under its root, fails the
 // pass instead of reading as every copy gone.
 func (p *mirrorPass) run(ctx context.Context, rows []store.StoredRemotePath) error {
-	tr, err := openReadOnly(ctx, p.dest)
+	tr, _, err := openReadOnly(ctx, p.dest)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tr.Close() }()
 	p.volumes = storedVolumes(rows)
-	if err := requireVolumeMarkers(ctx, tr, p.dest, p.volumes); err != nil {
+	if err := requireVolumeMarkers(ctx, tr, p.dest, namer{}, p.volumes); err != nil {
 		return fmt.Errorf("%w; nothing was checked", err)
 	}
 	var intact []mirrorCopy
@@ -119,13 +119,20 @@ func storedVolumes(rows []store.StoredRemotePath) []string {
 	return out
 }
 
+// damagedMarkerAdvice is the way out of a volume marker that is damaged.
+const damagedMarkerAdvice = "if the file is damaged, move it away, keeping it, and push with --init"
+
 // requireVolumeMarkers fails unless each volume's directory on the root
 // holds the .squirrel-volume marker naming it.
-func requireVolumeMarkers(ctx context.Context, tr transport, dest *config.Destination, volumes []string) error {
+func requireVolumeMarkers(ctx context.Context, tr transport, dest *config.Destination, names namer, volumes []string) error {
 	for _, v := range volumes {
-		name := path.Join(v, volmark.MarkerName)
+		name := path.Join(names.volumeDir(v), volmark.MarkerName)
 		data, err := readSmallFile(ctx, tr, name, maxMarkerBytes)
-		if err != nil {
+		var damaged undecryptableError
+		switch {
+		case errors.As(err, &damaged):
+			return fmt.Errorf("destination %q: read %s: %w — %s", dest.Name, name, err, damagedMarkerAdvice)
+		case err != nil:
 			return fmt.Errorf("destination %q: read %s: %w — the disk may not be mounted, or the root is wrong", dest.Name, name, err)
 		}
 		m, err := volmark.Parse(data)
@@ -133,7 +140,7 @@ func requireVolumeMarkers(ctx context.Context, tr transport, dest *config.Destin
 			err = fmt.Errorf("it names volume %q", m.Volume)
 		}
 		if err != nil {
-			return fmt.Errorf("destination %q: %s: %w", dest.Name, name, err)
+			return fmt.Errorf("destination %q: %s: %w — %s", dest.Name, name, err, damagedMarkerAdvice)
 		}
 	}
 	return nil
@@ -232,7 +239,7 @@ func (p *mirrorPass) rereadCopies(ctx context.Context, tr transport, copies []mi
 // loseMissing is loseCopy for a copy the destination does not show, once its
 // volume's marker says the root is still there: without it the pass ends.
 func (p *mirrorPass) loseMissing(ctx context.Context, tr transport, c mirrorCopy) error {
-	if err := requireVolumeMarkers(ctx, tr, p.dest, []string{c.Volume}); err != nil {
+	if err := requireVolumeMarkers(ctx, tr, p.dest, namer{}, []string{c.Volume}); err != nil {
 		return fmt.Errorf("%s is absent: %w", c.name, err)
 	}
 	return p.loseCopy(ctx, c, &p.rep.PathsMissing)
@@ -253,7 +260,7 @@ func (p *mirrorPass) loseCopy(ctx context.Context, c mirrorCopy, finding *[]stri
 // failToRead notes that the copy could not be read and withdraws its
 // verification, unless readErr ends the pass (see unreadFiles.note).
 func (p *mirrorPass) failToRead(ctx context.Context, tr transport, c mirrorCopy, readErr error) error {
-	if err := p.unread.note(ctx, tr, p.dest, p.volumes, readErr); err != nil {
+	if err := p.unread.note(ctx, tr, p.dest, namer{}, p.volumes, readErr); err != nil {
 		return err
 	}
 	p.lostIn[c.VolumeID] = true

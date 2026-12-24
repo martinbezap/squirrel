@@ -10,6 +10,8 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
+	"slices"
 	gosync "sync"
 	"sync/atomic"
 	"time"
@@ -26,7 +28,8 @@ import (
 // hashes the bytes sent, flushed, read back — through BLAKE3 on a local disk,
 // through the server's hash command on sftp — and renamed onto its name, so
 // it lands whole or not at all. Artifacts land a batch at a time, several in
-// flight.
+// flight. On an encrypted destination the bytes sent, hashed and read back
+// are the encrypted ones, and an artifact found at its name is left unsent.
 type artifactStore struct {
 	*destinationRoot
 
@@ -39,7 +42,7 @@ type artifactStore struct {
 // root is the destination root as the push may hold it: guarded, so only
 // runID's own commits pass (none when runID is 0), and bounded by progress.
 func (a *artifactStore) root(ctx context.Context, runID int64) (transport, error) {
-	return a.guarded(ctx, nameGuard{volumeDir: a.volumeDir, runID: runID, content: true, finished: a.runFinished})
+	return a.guarded(ctx, nameGuard{runID: runID, content: true, finished: a.runFinished})
 }
 
 func (a *artifactStore) exists(ctx context.Context, name string) (bool, error) {
@@ -75,6 +78,9 @@ type artifactPut struct {
 	name, src string
 	size      int64
 	sum       []byte
+	// pad marks a content object, whose size an encrypted destination hides
+	// behind its Padmé size.
+	pad bool
 }
 
 // artifactResult is how one artifact landed: the fingerprint the landing
@@ -82,6 +88,15 @@ type artifactPut struct {
 type artifactResult struct {
 	fingerprint *remoteChecksum
 	err         error
+}
+
+// failedResults is n artifacts that all failed on err.
+func failedResults(n int, err error) []artifactResult {
+	out := make([]artifactResult, n)
+	for i := range out {
+		out[i].err = err
+	}
+	return out
 }
 
 // putArtifact lands one artifact through art.
@@ -116,9 +131,11 @@ func putBytes(ctx context.Context, art *artifactStore, runID int64, name string,
 type artifactLanding struct {
 	artifactPut
 	staged string
-	// sent is the server-side hash of the bytes sent, "" without one.
-	sent string
-	res  *artifactResult
+	// stored is what the destination should hold of the staged artifact.
+	stored storedBytes
+	// found marks an artifact that had a file at its name already.
+	found bool
+	res   *artifactResult
 }
 
 // putAll takes the artifacts through the steps of a landing, each for all
@@ -126,24 +143,21 @@ type artifactLanding struct {
 // artifact whose step fails drops out; one a stall or cancellation kept
 // from the final flush fails too, since only that flush lands it.
 func (a *artifactStore) putAll(ctx context.Context, runID int64, items []artifactPut) []artifactResult {
-	out := make([]artifactResult, len(items))
 	tr, err := a.root(ctx, runID)
 	if err != nil {
-		for i := range out {
-			out[i].err = err
-		}
-		return out
+		return failedResults(len(items), err)
 	}
+	out := make([]artifactResult, len(items))
 	ls := make([]*artifactLanding, len(items))
 	for i, it := range items {
-		ls[i] = &artifactLanding{artifactPut: it, staged: stagingName(a.volumeDir, runID, stagingKey(it.name)), res: &out[i]}
+		ls[i] = &artifactLanding{artifactPut: it, staged: stagingName(a.volumeDir(), runID, stagingKey(it.name)), res: &out[i]}
 	}
 	b := artifactBatch{a: a, tr: tr, n: pushConcurrency(a.dest)}
 	b.each(ctx, ls, b.stage)
 	if b.flush(ctx, ls, "flush the staged artifacts") {
 		b.each(ctx, ls, b.confirmStaged)
 		b.each(ctx, ls, b.rename)
-		if b.flush(ctx, ls, "flush the landed artifacts") {
+		if b.flush(ctx, ls, "flush the landed artifacts", foundDirs(ls)...) {
 			return out
 		}
 	}
@@ -175,12 +189,12 @@ func (b *artifactBatch) each(ctx context.Context, ls []*artifactLanding, step fu
 // flush makes the batch's last step durable and reports whether it did.
 // A flush that fails fails every artifact still on its way; a stalled or
 // cancelled batch goes no further.
-func (b *artifactBatch) flush(ctx context.Context, ls []*artifactLanding, what string) bool {
+func (b *artifactBatch) flush(ctx context.Context, ls []*artifactLanding, what string, dirs ...string) bool {
 	pending := pendingArtifacts(ls)
 	if len(pending) == 0 || b.stalled.Load() || ctx.Err() != nil {
 		return false
 	}
-	if err := b.tr.Flush(ctx); err != nil {
+	if err := b.tr.Flush(ctx, dirs...); err != nil {
 		for _, l := range pending {
 			l.res.err = fmt.Errorf("%s: %w", what, err)
 		}
@@ -210,14 +224,42 @@ func pendingArtifacts(ls []*artifactLanding) []*artifactLanding {
 	return out
 }
 
+// foundDirs are the directories of the artifacts found at their names,
+// which an earlier push may not have flushed.
+func foundDirs(ls []*artifactLanding) []string {
+	var dirs []string
+	for _, l := range pendingArtifacts(ls) {
+		if dir := path.Dir(l.name); l.found && !slices.Contains(dirs, dir) {
+			dirs = append(dirs, dir)
+		}
+	}
+	return dirs
+}
+
+// stage streams an artifact into staging. An encrypted destination is asked
+// for the name first: a file there is confirmed by downloading it, so
+// nothing is sent beside it.
 func (b *artifactBatch) stage(ctx context.Context, l *artifactLanding) error {
-	sent, err := b.a.stage(ctx, b.tr, l.staged, l.src, l.size, l.sum)
-	l.sent = sent
+	if _, encrypted := b.tr.(sealedTransport); encrypted {
+		there, err := present(ctx, b.tr, l.name)
+		if err != nil {
+			return fmt.Errorf("look for %s: %w", l.name, err)
+		}
+		if there {
+			l.found = true
+			return nil
+		}
+	}
+	stored, err := b.a.stage(ctx, b.tr, l.staged, l.artifactPut)
+	l.stored = stored
 	return err
 }
 
 func (b *artifactBatch) confirmStaged(ctx context.Context, l *artifactLanding) error {
-	fingerprint, err := b.a.confirm(ctx, b.tr, l.staged, l.sum, l.sent, true)
+	if l.found {
+		return nil
+	}
+	fingerprint, err := b.a.confirm(ctx, b.tr, l.staged, l.stored, true)
 	l.res.fingerprint = fingerprint
 	return err
 }
@@ -225,84 +267,117 @@ func (b *artifactBatch) confirmStaged(ctx context.Context, l *artifactLanding) e
 // rename moves the staged artifact onto its name. A name that already
 // holds a file is confirmed instead, and never replaced.
 func (b *artifactBatch) rename(ctx context.Context, l *artifactLanding) error {
-	err := b.tr.Rename(ctx, l.staged, l.name)
-	if !errors.Is(err, fs.ErrExist) {
-		return err
+	if !l.found {
+		err := b.tr.Rename(ctx, l.staged, l.name)
+		if !errors.Is(err, fs.ErrExist) {
+			return err
+		}
+		l.found = true
 	}
-	fingerprint, err := b.a.confirm(ctx, b.tr, l.name, l.sum, l.sent, false)
+	fingerprint, err := b.adopt(ctx, l)
 	l.res.fingerprint = fingerprint
 	return err
 }
 
-// stage streams src into staged, hashing the bytes sent with BLAKE3 and,
-// on sftp, with the hash the server's command computes. It returns that
-// server-side hash's value for what was sent, or "" when there is none.
-func (a *artifactStore) stage(ctx context.Context, tr transport, staged, src string, size int64, sum []byte) (string, error) {
-	f, err := os.Open(src)
+// adopt confirms the file at an artifact's name. A plain one has to be the
+// bytes just sent; an encrypted one differs from anything sent, and has to
+// decrypt to the artifact.
+func (b *artifactBatch) adopt(ctx context.Context, l *artifactLanding) (*remoteChecksum, error) {
+	if sealed, encrypted := b.tr.(sealedTransport); encrypted {
+		return b.a.adoptSealed(ctx, sealed, l.artifactPut)
+	}
+	return b.a.confirm(ctx, b.tr, l.name, l.stored, false)
+}
+
+// stage sends the artifact to staged, checks that the source still hashes to
+// the artifact's sum, and returns what the destination should store.
+func (a *artifactStore) stage(ctx context.Context, tr transport, staged string, it artifactPut) (storedBytes, error) {
+	f, err := os.Open(it.src)
 	if err != nil {
-		return "", fmt.Errorf("open %s: %w", src, err)
+		return storedBytes{}, fmt.Errorf("open %s: %w", it.src, err)
 	}
 	defer f.Close()
 	b3 := blake3.New()
 	counted := &countWriter{w: b3}
-	sink := io.Writer(counted)
-	server := newArtifactHash(a.dest.HashAlgo)
-	if server != nil {
-		sink = io.MultiWriter(counted, server)
+	stored, err := send(ctx, tr, staged, io.TeeReader(f, counted), it, a.dest.HashAlgo)
+	if err != nil {
+		return storedBytes{}, fmt.Errorf("stage %s: %w", staged, err)
 	}
-	if err := tr.Put(ctx, staged, io.TeeReader(f, sink), time.Now()); err != nil {
-		return "", fmt.Errorf("stage %s: %w", staged, err)
-	}
-	if counted.n != size || !bytes.Equal(b3.Sum(nil), sum) {
-		return "", fmt.Errorf("%w: %s sent %d bytes hashing to %s, want %d bytes %s", errContentDrift, src, counted.n, hex.EncodeToString(b3.Sum(nil)), size, hex.EncodeToString(sum))
+	if counted.n != it.size || !bytes.Equal(b3.Sum(nil), it.sum) {
+		return storedBytes{}, fmt.Errorf("%w: %s sent %d bytes hashing to %s, want %d bytes %s", errContentDrift, it.src, counted.n, hex.EncodeToString(b3.Sum(nil)), it.size, hex.EncodeToString(it.sum))
 	}
 	e, err := tr.Stat(ctx, staged)
 	if err != nil {
-		return "", fmt.Errorf("confirm %s: %w", staged, err)
+		return storedBytes{}, fmt.Errorf("confirm %s: %w", staged, err)
 	}
-	if e.size != size {
-		return "", fmt.Errorf("%s landed with size %d, want %d", staged, e.size, size)
+	if e.size != stored.size {
+		return storedBytes{}, fmt.Errorf("%s landed with size %d, want %d", staged, e.size, stored.size)
 	}
-	return hexSum(server), nil
+	return stored, nil
 }
 
-// confirm checks that name holds the bytes sent — read back through
-// BLAKE3 against sum on a local disk, hashed by the server's command
-// against sent on sftp — and returns the fingerprint that earns. An sftp
-// server without the command confirms nothing and fingerprints nothing:
-// a staged artifact is committed with its fingerprint pending; one already
-// at its name — a crash between its landing and its record, or an earlier
+// send puts the artifact read from src at name and returns what the
+// destination should store: src itself on a plain destination, and on an
+// encrypted one its encrypted form, padded first for a content object.
+func send(ctx context.Context, tr transport, name string, src io.Reader, it artifactPut, hashAlgo string) (storedBytes, error) {
+	if sealed, encrypted := tr.(sealedTransport); encrypted {
+		if it.pad {
+			src = io.MultiReader(src, io.LimitReader(zeroReader{}, paddedSize(it.size)-it.size))
+		}
+		return sealed.putSealed(ctx, name, src, time.Now())
+	}
+	server := newArtifactHash(hashAlgo)
+	if server != nil {
+		src = io.TeeReader(src, server)
+	}
+	if err := tr.Put(ctx, name, src, time.Now()); err != nil {
+		return storedBytes{}, err
+	}
+	return storedBytes{size: it.size, blake3: it.sum, serverHash: hexSum(server)}, nil
+}
+
+// confirm checks that name stores the bytes wanted — read back through
+// BLAKE3 on a local disk, hashed by the server's command on sftp — and
+// returns the fingerprint that earns. An sftp server without the command
+// confirms nothing and fingerprints nothing: a staged artifact is committed
+// with its fingerprint pending; one already at its name on a plain
+// destination — a crash between its landing and its record, or an earlier
 // failed run's orphan — is downloaded and hashed instead, because squirrel
 // never replaces it.
-func (a *artifactStore) confirm(ctx context.Context, tr transport, name string, sum []byte, sent string, staged bool) (*remoteChecksum, error) {
+func (a *artifactStore) confirm(ctx context.Context, tr transport, name string, want storedBytes, staged bool) (*remoteChecksum, error) {
+	stored := storedView(tr)
 	if !readsBack(a.dest) {
-		cs, err := tr.ServerHash(ctx, name)
+		cs, err := stored.ServerHash(ctx, name)
 		switch {
-		case err == nil && cs.Value == sent:
+		case err == nil && cs.Value == want.serverHash:
 			return &cs, nil
 		case err == nil:
-			return nil, fmt.Errorf("%w: %s hashes to %s %s on the server, sent %s", errReadBackMismatch, name, cs.Algo, cs.Value, sent)
+			return nil, fmt.Errorf("%w: %s hashes to %s %s on the server, sent %s", errReadBackMismatch, name, cs.Algo, cs.Value, want.serverHash)
 		case !errors.Is(err, errNoServerHash):
 			return nil, fmt.Errorf("hash %s on the server: %w", name, err)
 		}
-		a.mu.Lock()
-		a.noServerHash = err
-		a.mu.Unlock()
+		a.noteNoServerHash(err)
 		if staged {
 			return nil, nil
 		}
 	}
-	got, err := readBack(ctx, tr, name)
+	got, err := readBack(ctx, stored, name)
 	if err != nil {
 		return nil, fmt.Errorf("read back %s: %w", name, err)
 	}
-	if !bytes.Equal(got, sum) {
-		return nil, fmt.Errorf("%w: %s hashes to %s, sent %s — squirrel never replaces it; inspect it", errReadBackMismatch, name, hex.EncodeToString(got), hex.EncodeToString(sum))
+	if !bytes.Equal(got, want.blake3) {
+		return nil, fmt.Errorf("%w: %s hashes to %s, sent %s — squirrel never replaces it; inspect it", errReadBackMismatch, name, hex.EncodeToString(got), hex.EncodeToString(want.blake3))
 	}
 	if !readsBack(a.dest) {
 		return nil, nil
 	}
 	return &remoteChecksum{Algo: store.ChecksumAlgoBlake3, Value: hex.EncodeToString(got)}, nil
+}
+
+func (a *artifactStore) noteNoServerHash(why error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.noServerHash = why
 }
 
 // warnUnfingerprinted reports the artifacts under dir that landed without a
@@ -318,9 +393,9 @@ func (a *artifactStore) warnUnfingerprinted(rep *Report, dir string, count int) 
 // transport.
 func (a *artifactStore) shelf(runID int64) *snapshotShelf {
 	return &snapshotShelf{
-		open:   func(ctx context.Context) (transport, error) { return a.root(ctx, runID) },
-		volume: a.volumeDir,
-		runID:  runID,
+		open:      func(ctx context.Context) (transport, error) { return a.root(ctx, runID) },
+		volumeDir: a.volumeDir,
+		runID:     runID,
 	}
 }
 

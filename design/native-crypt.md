@@ -46,12 +46,18 @@ The key file is always `key.txt` beside the config file. Config load refuses:
   and defaults to `false`. On `kopia`, which encrypts itself, it is refused;
 - `encrypted = true` on any layout but `packed`, naming that layout;
 - `type = "s3"`, `"b2"` or `"gcs"`, naming the cloud transport they wait for;
-- `layout = "content-addressed"`, `crypt`, `checkers` and `force_path_style`;
-- a key file that holds a key and lies inside a volume once symlinks are
-  resolved, and with an encrypted destination one that would lie there: the
-  volume would copy it everywhere. `--config` or `SQUIRREL_CONFIG` moves the
-  config, and the key file with it. `key new` and `key check` refuse the second
-  case without encryption too, since the first setup makes the key first.
+- `layout = "content-addressed"`, `crypt`, `checkers` and `force_path_style`.
+
+**Every push looks for the key file first.** When the `key.txt` beside the
+config holds a key and lies inside the pushed volume, once symlinks are
+resolved, the push is refused and recorded as a refused run: the volume would
+copy the key to the target, a `local`, `sftp` or `kopia` destination or another
+machine. It looks at each push, so a kit saved into a synced folder stops the
+next one while the agent runs. A volume around an inner one that holds the key
+file is refused too. `--config` or `SQUIRREL_CONFIG` moves the config, and the
+key file with it. If the volume was synced while the key lay in it, the old key
+opens what is there: delete those copies, make a new key and start a new root.
+Every other command works in that state, `restore` and `recover` included.
 
 The key file is read each time an encrypted destination is opened, so the
 agent uses a new key at its next push. Without a key file, a push, restore or
@@ -135,6 +141,10 @@ encrypted destination, so only the hub has a key file.
   <name("volume", volume)>/.squirrel-staging/…  files on their way in
 ```
 
+The root marker is staged in a volume's staging too. It counts as a marker
+wherever squirrel asks whether a root is empty, so a wiped root takes
+`destination reset` and `--init`.
+
 Every file under an encrypted root is a binary age file, encrypted to one key:
 markers, index snapshots and staged files included. It is about 1.6 KB larger
 than its content, plus 16 bytes per 64 KiB (measured with age v1.4).
@@ -178,21 +188,37 @@ The first `--init` push to an empty root writes `.squirrel-naming`. It holds
 `{"naming":"keyed-blake3-v2","check":"<name("marker", "")>"}`. Squirrel reads
 it every time it opens an encrypted destination:
 
-- **No key opens it:** refused. The key file belongs to another destination.
+- **No key opens it:** a push is refused. The key file belongs to another
+  destination, or the marker is damaged, and the message says both. A marker
+  that can't be read at all fails a push and counts the same for everything
+  else. Restore,
+  recover and verify go on when a volume's own marker opens, which proves the
+  key file. To push again, move the marker away and run `--init`. When no
+  volume marker opens either, move the root marker away and restore again.
+- **A volume marker is damaged:** move it away, keeping it, and run `--init`,
+  which writes it again. The message of a push and of `verify` says so.
 - **`check` differs:** refused. The first key in the key file is not the one
-  this root's names were derived from.
+  this root's names were derived from. When another key in the file is, the
+  message names it and says to put its line first.
 - **Missing, and the root holds files outside `.squirrel-staging`:** a push is
   refused. `--init` writes it back only if this volume's directory exists and
   its volume marker opens. Restore, recover and verify go on, since a file
-  opens or it doesn't; verify reports the missing marker as a finding.
-- **The config and the root disagree** on whether it is encrypted: refused.
+  opens or it doesn't.
+- **The config and the root disagree** on whether it is encrypted: refused. A
+  destination without `encrypted = true`, on either layout, refuses a root
+  that holds `.squirrel-naming`.
 
 **One pusher.** On the packed layout, encrypted or not, a push refuses a
 volume marker that names another node. The refusal names both nodes and the
-way out: recover the index, or set the old `node_name` before a new index is
-created. A marker without a node name passes. Two machines would mix their run
-numbers in one volume and rotate each other's index snapshots away. A
-recovered index keeps its node name, so a rebuilt machine pushes on.
+way out: recover the index, or give this one a root of its own. A marker
+without a node name passes. Two machines would mix their run numbers in one
+volume and rotate each other's index snapshots away. A recovered index keeps
+its node name, so a rebuilt machine pushes on.
+
+An index takes `node_name` when it is created, and a later change renames
+nothing. A new index under the old name passes the check and is no way out:
+its run numbers start again, so a push fails on an old map until they pass
+it, and old and new segments interleave (tested).
 
 ### Padding
 
@@ -205,18 +231,22 @@ E = floor(log2 L)        S = floor(log2 E) + 1
 padded = L rounded up to a multiple of 2^(E - S);   padded = L when L < 2
 ```
 
-It costs at most 3.1% from 64 KiB to 4 GiB and 1.6% above, about 1% of a
+It costs at most 3.125% from 64 KiB to 4 GiB and 1.6% above, about 1% of a
 media-heavy archive (calculated). The index and the manifest segment hold the
 real size, where a reader stops. Only objects are padded, with no setting.
 
 ## 3. Writing, evidence and verification
 
 The encryption layer is a transport that wraps the local or sftp transport.
-`openDestinationTransport`, the one function that opens a destination root,
-returns it for an encrypted destination, so artifacts, markers and index
-snapshots all pass through it. No layout sees ciphertext (the encrypted
-bytes). A source file is still checked against its indexed BLAKE3 first (the
-drift check); the layer then pads an object, encrypts, and sends.
+Opening a destination root gives two views of it, both behind the name guard
+and the stall watcher. The *clear view* encrypts on a write and decrypts on a
+read: markers, index snapshots, maps, segments, restore and recover use it. The
+*stored view* shows the bytes as they lie on the destination: the landing uses
+it for the size, the read-back and the server hash, and `verify` for its
+hashes. The landing sends an artifact through the layer and gets back the size
+and the hashes of the stored bytes. A source file is still checked against its
+indexed BLAKE3 first (the drift check); the artifact store then pads an
+object, and the layer encrypts and sends.
 
 - **The in-line decrypt check.** While it sends, the layer decrypts its own
   output with the key file's key and compares. A file that doesn't open is
@@ -227,19 +257,23 @@ drift check); the layer then pads an object, encrypts, and sends.
   sftp server runs its hash command; either must agree.
 - **Verification decrypts no artifact.** It compares the stored bytes with
   the recorded fingerprint, so an sftp server with a hash command is never
-  downloaded from. It needs the key file for the names and the marker.
+  downloaded from. It needs the key file for the names and the marker. The
+  check that a stored file's BLAKE3 equals its content hash or pack key
+  applies to plain destinations only.
 
 | Destination | Evidence at landing | Verify pass |
 |---|---|---|
 | `local`, encrypted | read-back of the ciphertext and the in-line check: `fingerprint-verified` | re-hashes the ciphertext |
 | `sftp`, encrypted, with a hash command | the server's hash equals the one computed while sending, and the in-line check: `fingerprint-verified` | the server hashes again |
-| `sftp`, encrypted, without one | `presence+size`, which never gates offload | presence and size |
+| `sftp`, encrypted, without one | `presence+size`, which never gates offload | presence |
 
 **A file already at its name** differs from what squirrel would send, because
-age encrypts each file under a fresh random key. It is adopted only if it
-decrypts to the expected BLAKE3, which costs a download, and it is never
-replaced. Its fingerprint is the hash of the downloaded bytes; on sftp the
-server's hash must equal it.
+age encrypts each file under a fresh random key. Squirrel looks at the name
+first and sends nothing when a file is there. It is adopted only if it
+decrypts to the expected content, an object's padding included, and has the
+size squirrel writes for it, which costs a download. It is never replaced. Its
+fingerprint is the hash of the downloaded bytes; on sftp the server's hash must
+equal it.
 
 ## 4. Packs
 
@@ -249,26 +283,45 @@ server's hash must equal it.
   so a pack has one key on every destination, as #221 needs.
 - **Each pack is recorded as it lands.** Right after its landing is confirmed,
   one transaction writes its `packs`, `pack_members` and `remote_packs` rows
-  with the fingerprint. Today that waits for the end of the run, so a push
-  that fails after 6 of 20 packs sends all 20 again (tested) and leaves packs
-  `verify` never sees.
-- **The placement map follows the manifest segment.** A run's map has one line
+  with the fingerprint. So a push that fails after 6 of 20 packs sends the
+  other 14 on the retry, and `verify` checks the 6.
+- **The placement map follows the manifest segment.** A run's map has a line
   for every packed content that its segment names as present, including
-  content an earlier run packed. So a pack from a failed run gets its lines
-  from the next run that names its content. No table changes.
+  content an earlier run packed.
+- **A map also lists what failed runs left.** It has a line for every member of
+  each pack the destination records from a run that no successful sync of that
+  run's volume has followed. The segment misses such a member when its file is
+  deleted or changed before the retry, and when the failed push sent it beyond
+  the changes: a row committed under a lower run id than a finished push, as a
+  peer's push can do, is in no later run's changes. No table changes.
+- **A reset destination with a wiped root starts over,** on both layouts. A
+  volume's last success from before the destination's last reset counts as
+  none once its map or receipt is gone. Without this, every volume but the
+  first is refused, and so is the retry of a first push that died (tested).
+- **A push relies only on what the root holds.** Before a packed push leaves
+  a content out, it looks for every object and pack recorded for the volume's
+  present files, by name and size, and refuses the push when one isn't there.
+  Without this, the retry of a first push that died skips packs that are
+  gone, and offload deletes the only copy (tested). On an encrypted
+  destination the size is that of the age file holding the pack or the padded
+  object: 1,643 bytes of header and nonce for one recipient, the bytes, and 16
+  more for each 64 KiB chunk, of which there is at least one (tested).
 
 ## 5. Restore and recovery
 
 Restore reads through the layer and takes the first `size_bytes` bytes of an
-object. Every restored file must hash to its BLAKE3, as today. `recover
+object. Every restored file must hash to its BLAKE3, as today. A pack that
+breaks off or stops decrypting still yields the members ahead of the damage. `recover
 --from` needs what section 1 lists for a lost machine.
 
 **Without squirrel,** with the server login, age v1.3 or newer, sqlite3,
-zstd, tar and a BLAKE3 tool (`b3sum`, or Python's `blake3` package):
+zstd, tar and Python's `blake3` package. The
+[encryption page](../docs/src/content/docs/layouts/encrypted.md) has these
+steps as commands to paste, with a short script for the names:
 
 1. Save the kit as `key.txt`.
-2. Derive the naming key and the names (section 2).
-   [formats](../docs/src/content/docs/reference/formats.md) shows how.
+2. Derive the naming key and the names (section 2). Remove any white space
+   around a line of `key.txt` first, which `age` refuses.
 3. In the volume's `.squirrel-index/`, take the snapshot whose name sorts
    last; the time comes first in the name. Decrypt it with
    `age -d -i key.txt <snapshot> > index.db`, and ask `sqlite3 index.db` for
@@ -286,12 +339,13 @@ zstd, tar and a BLAKE3 tool (`b3sum`, or Python's `blake3` package):
    ```
 4. For an object: `age -d -i key.txt objects/<name> | head -c <size> > file`.
    For a packed file:
-   `age -d -i key.txt packs/<name> | zstd -d | tar -xO <blake3> > file`.
-5. `b3sum file` must print the BLAKE3 from step 3.
+   `age -d -i key.txt packs/<name> | zstd -d | tar -xOf - <blake3> > file`.
+5. The file's BLAKE3 must be the one from step 3.
 
 **If no snapshot opens,** decrypt every `index/run-<n>` of the volume and
 replay them in run order for each path's BLAKE3 and size. The decrypted
-`packs/map-<n>` files give a packed file's pack key.
+`packs/map-<n>` files give a packed file's pack key. If that pack is gone,
+the file is an object.
 
 ## 6. What we give up
 
@@ -303,8 +357,13 @@ replay them in run order for each path's BLAKE3 and size. The decrypted
 - **Losing the key file and the kit loses the backup,** by design.
 - **A kit that is out of date.** The paste in `key new` proves a copy, not a
   save. If the machine dies before a new key reaches the password manager,
-  files written to that key are lost. Only the kit check guards against it,
-  and it only reminds.
+  files written to that key are lost, and after `cloud_keep` pushes `squirrel
+  recover` finds no snapshot it can open; the older files come back only by the
+  replay of section 5. Only the kit check guards against it, and it only
+  reminds.
+- **An older key file still pushes.** A key file that lacks a later key passes
+  both checks of the root marker and encrypts to its last key, the one that was
+  replaced. Only the `status` line of section 1 says so.
 - **An index restored from an old snapshot** numbers its runs below runs
   already on the destination. The replay of section 5 can then show an older
   state, and a push is refused when its number meets an older map (both
@@ -337,22 +396,29 @@ replay them in run order for each path's BLAKE3 and size. The decrypted
   age library and SQLite.
 - **Ciphertext everywhere.** After pushes of objects and packs, an index
   snapshot and a failed push, a walk of the encrypted root, with no list of
-  names, finds only files that start with the age header and open.
+  names, finds only files that start with the age header, and every one outside
+  `.squirrel-staging` opens. A push that died while it sent leaves the
+  beginning of an age file in staging. No file or directory name holds a volume
+  name, a content hash or a pack key.
 - **Keys.** Files written before and after `key new` both restore. New files
   are encrypted to the last key. Names don't change when a key is added. Test
   vectors pin the naming derivation and the key fingerprint.
 - **A wrong key.** A key file whose keys don't open the marker, and one whose
   first key differs, are refused before any file is written. A root that lost
-  its marker refuses a push and still restores. A root that holds only
-  staging takes `--init`.
+  its marker refuses a push and still restores, and so does one whose marker
+  is damaged. A root that holds only staging takes `--init`. A wiped root
+  takes `destination reset` and `--init`.
 - **The in-line check.** A layer that encrypts to a key outside the key file
   fails the landing; nothing is renamed or recorded.
 - **Evidence.** On sftp, a staged file whose server hash differs is never
-  renamed. Verify reports a flipped byte on both transports. Foreign
+  renamed. A verify pass over an untouched encrypted destination is clean, on
+  both transports, and reports a flipped byte. Foreign
   ciphertext at a name is never replaced, and adopted only when it decrypts to
   the expected content and, on sftp, the server's hash equals the download's.
 - **Packs.** A push that fails after some packs sends only the missing ones on
-  the retry, `verify` covers the landed ones, and the retry's map lists them.
+  the retry, `verify` covers the landed ones, and the retry's map lists them,
+  also when their files are gone by then. After a reset with a wiped root,
+  every volume syncs again, in any order.
 - **One pusher.** A push from a second node to a packed volume is refused and
   names both nodes. A marker without a node name passes.
 - **Padding.** An object's stored size is its Padmé size plus age's overhead,
@@ -428,8 +494,8 @@ wrong.
 **4. The encryption layer.** Depends on 2 and 3.
 - *Goal:* sections 2, 3 and 5 work on an encrypted packed destination. It
   lifts the refusal of `encrypted = true`.
-- *Owns:* `sync/`, `config/`, and the call sites in `cmd/squirrel/`
-  (`sync.go`, `restore.go`, `verify.go`, `recover.go`). Docs:
+- *Owns:* `sync/` and `config/`. Config load puts `Encrypted` and the key
+  file's path on the destination, so no call site changes. Docs:
   `reference/formats.md` with the new placement map rule and recovery query,
   `reference/on-disk-layout.md`, `reference/configuration.md`,
   `configuration/destinations.md` and `layouts/encrypted.md`. No file in

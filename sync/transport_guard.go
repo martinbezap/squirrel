@@ -24,8 +24,8 @@ type nameGuard struct {
 	// content marks a packed push, whose commits land
 	// on artifact names (see artifact); displacement is a mirror's alone.
 	content bool
-	// bootstrap lets a push under --init write the volume marker, before
-	// it holds a run.
+	// bootstrap lets a push under --init write the volume marker and the
+	// root marker, before it holds a run.
 	bootstrap bool
 	// finished reports whether a run has ended, so its staging may go.
 	finished func(runID int64) bool
@@ -41,8 +41,12 @@ const (
 // permit is the whole audit surface for destroying or moving bytes on a
 // destination. A bootstrap guard allows, run or not:
 //
-//   - Remove of the staged marker, <volume>/.squirrel-staging/volume-marker,
-//     and its Rename onto <volume>/.squirrel-volume.
+//   - Remove of the staged volume marker,
+//     <volume>/.squirrel-staging/volume-marker, and its Rename onto
+//     <volume>/.squirrel-volume;
+//   - Remove of the staged root marker,
+//     <volume>/.squirrel-staging/root-marker, and its Rename onto
+//     .squirrel-naming.
 //
 // Beyond that, a guard held by no run (runID 0, a dry run's reads)
 // refuses everything; otherwise it allows:
@@ -64,6 +68,8 @@ const (
 func (g nameGuard) permit(op guardOp, name, to string) error {
 	switch {
 	case g.bootstrap && name == markerStagingName(g.volumeDir) && (op == opRemove || to == path.Join(g.volumeDir, volmark.MarkerName)):
+		return nil
+	case g.bootstrap && name == rootMarkerStagingName(g.volumeDir) && (op == opRemove || to == rootMarkerName):
 		return nil
 	case g.runID == 0:
 	case op == opRemove:
@@ -174,6 +180,16 @@ const markerStagingBase = "volume-marker"
 // <volume>/.squirrel-staging/volume-marker.
 func markerStagingName(volumeDir string) string {
 	return path.Join(volumeDir, StagingDirName, markerStagingBase)
+}
+
+// rootMarkerStagingBase is the staging name the root marker is written to
+// before it is renamed onto .squirrel-naming.
+const rootMarkerStagingBase = "root-marker"
+
+// rootMarkerStagingName is where a --init push stages the root marker:
+// <volume>/.squirrel-staging/root-marker.
+func rootMarkerStagingName(volumeDir string) string {
+	return path.Join(volumeDir, StagingDirName, rootMarkerStagingBase)
 }
 
 // stagingName is where runID stages the path whose key is key:

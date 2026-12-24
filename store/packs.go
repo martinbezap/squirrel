@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 )
 
@@ -40,35 +41,43 @@ type PackWrite struct {
 	Members []PackMember
 }
 
-// InsertPacks records the run's assembled packs and their members in a
-// single transaction: either every pack row and member row lands or none
-// does, so a mid-insert failure never leaves a pack whose members are only
-// half-recorded. The packed writer calls this only after every pack, the
-// placement map, and the manifest segment have confirmed landing at the
-// destination, so a recorded pack_members row always has its bytes offsite.
+// RecordPack records a pack that landed on upload.Destination: the pack row,
+// its members and the destination's upload record, in one transaction. The
+// caller calls it only once the landing is confirmed, so a recorded pack has
+// its bytes there. upload.PackID is filled from the pack row.
+//
 // A pack whose key is already recorded is kept as it is: assembly is
-// deterministic, so a second destination sent the same content set produces
-// the same bytes, and with them the same members.
-func (s *Store) InsertPacks(ctx context.Context, writes []PackWrite) error {
-	if len(writes) == 0 {
-		return nil
+// deterministic, so the same content set produces the same bytes, and with
+// them the same members. An upload record the destination already holds for
+// it stays too.
+func (s *Store) RecordPack(ctx context.Context, w PackWrite, upload RemotePack) error {
+	if err := upload.validate(); err != nil {
+		return fmt.Errorf("record pack: %w", err)
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("begin pack insert: %w", err)
+		return fmt.Errorf("begin pack record: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	for _, w := range writes {
-		if err := insertPackTx(ctx, tx, w); err != nil {
-			return err
-		}
+	if upload.PackID, err = insertPackTx(ctx, tx, w); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, insertRemotePack+" ON CONFLICT (pack_id, destination) DO NOTHING", upload.values()...); err != nil {
+		return fmt.Errorf("insert remote pack: %w", err)
 	}
 	return tx.Commit()
 }
 
-func insertPackTx(ctx context.Context, tx *sql.Tx, w PackWrite) error {
+// insertPackTx inserts the pack and its members unless the key is recorded
+// already, and returns the pack's id either way.
+func insertPackTx(ctx context.Context, tx *sql.Tx, w PackWrite) (int64, error) {
 	if len(w.Pack.PackKey) != 32 {
-		return fmt.Errorf("insert pack: pack_key must be 32 bytes, got %d", len(w.Pack.PackKey))
+		return 0, fmt.Errorf("insert pack: pack_key must be 32 bytes, got %d", len(w.Pack.PackKey))
+	}
+	var recorded int64
+	err := tx.QueryRowContext(ctx, `SELECT id FROM packs WHERE pack_key = ?`, w.Pack.PackKey).Scan(&recorded)
+	if !errors.Is(err, sql.ErrNoRows) {
+		return recorded, err
 	}
 	// Derive member_count from the members actually inserted rather than
 	// trusting the caller's field, so the stored count can never drift
@@ -76,31 +85,23 @@ func insertPackTx(ctx context.Context, tx *sql.Tx, w PackWrite) error {
 	res, err := tx.ExecContext(ctx, `
 		INSERT INTO packs (pack_key, size_bytes, member_count, created_run_id)
 		VALUES (?, ?, ?, ?)
-		ON CONFLICT (pack_key) DO NOTHING
 	`, w.Pack.PackKey, w.Pack.SizeBytes, int64(len(w.Members)), w.Pack.CreatedRunID)
 	if err != nil {
-		return fmt.Errorf("insert pack: %w", err)
-	}
-	inserted, err := res.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("insert pack rows: %w", err)
-	}
-	if inserted == 0 {
-		return nil
+		return 0, fmt.Errorf("insert pack: %w", err)
 	}
 	packID, err := res.LastInsertId()
 	if err != nil {
-		return fmt.Errorf("insert pack id: %w", err)
+		return 0, fmt.Errorf("insert pack id: %w", err)
 	}
 	for _, m := range w.Members {
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO pack_members (content_id, pack_id, byte_offset, byte_length)
 			VALUES (?, ?, ?, ?)
 		`, m.ContentID, packID, m.ByteOffset, m.ByteLength); err != nil {
-			return fmt.Errorf("insert pack member content %d: %w", m.ContentID, err)
+			return 0, fmt.Errorf("insert pack member content %d: %w", m.ContentID, err)
 		}
 	}
-	return nil
+	return packID, nil
 }
 
 // GetPackMember returns the placement a restore of the content from
@@ -132,17 +133,6 @@ func (s *Store) GetPackMember(ctx context.Context, contentID int64, destination 
 	return m, err
 }
 
-// GetPackByKey returns the pack row for a pack key, or sql.ErrNoRows when
-// no pack with that key was recorded.
-func (s *Store) GetPackByKey(ctx context.Context, packKey []byte) (Pack, error) {
-	var p Pack
-	err := s.db.QueryRowContext(ctx, `
-		SELECT id, pack_key, size_bytes, member_count, created_run_id
-		FROM packs WHERE pack_key = ?
-	`, packKey).Scan(&p.ID, &p.PackKey, &p.SizeBytes, &p.MemberCount, &p.CreatedRunID)
-	return p, err
-}
-
 // GetPack returns the pack row for a pack id, or sql.ErrNoRows when no
 // pack with that id was recorded. Restore uses it to resolve a
 // pack_members row's pack_id back to the pack_key that names the pack at
@@ -154,27 +144,4 @@ func (s *Store) GetPack(ctx context.Context, id int64) (Pack, error) {
 		FROM packs WHERE id = ?
 	`, id).Scan(&p.ID, &p.PackKey, &p.SizeBytes, &p.MemberCount, &p.CreatedRunID)
 	return p, err
-}
-
-// ListPackMembers returns every member of one pack, ordered by byte offset
-// so the enumeration follows the pack's uncompressed tar layout.
-func (s *Store) ListPackMembers(ctx context.Context, packID int64) ([]PackMember, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT content_id, pack_id, byte_offset, byte_length
-		FROM pack_members WHERE pack_id = ?
-		ORDER BY byte_offset
-	`, packID)
-	if err != nil {
-		return nil, fmt.Errorf("list pack members for %d: %w", packID, err)
-	}
-	defer rows.Close()
-	var out []PackMember
-	for rows.Next() {
-		var m PackMember
-		if err := rows.Scan(&m.ContentID, &m.PackID, &m.ByteOffset, &m.ByteLength); err != nil {
-			return nil, fmt.Errorf("scan pack member row: %w", err)
-		}
-		out = append(out, m)
-	}
-	return out, rows.Err()
 }

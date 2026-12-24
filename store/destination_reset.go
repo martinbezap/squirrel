@@ -116,8 +116,8 @@ func (s *Store) ResetDestination(ctx context.Context, destination string) (int64
 		AlarmKindVerifyMismatchBeforeReset, destination); err != nil {
 		return 0, DestinationResetCounts{}, fmt.Errorf("mark destination %q alarm as before the reset: %w", destination, err)
 	}
-	note := fmt.Sprintf("destination=%q objects=%d packs=%d paths=%d vector=%d freshness=%d",
-		destination, counts.RemoteObjects, counts.RemotePacks, counts.RemotePaths, counts.VectorComponents, counts.FreshnessRows)
+	note := resetNotePrefix(destination) + fmt.Sprintf("objects=%d packs=%d paths=%d vector=%d freshness=%d",
+		counts.RemoteObjects, counts.RemotePacks, counts.RemotePaths, counts.VectorComponents, counts.FreshnessRows)
 	if err := appendRunAuditTx(ctx, tx,
 		RunAuditEntry{RunID: runID, Transition: TransitionResetDestination, Note: note}, atNs); err != nil {
 		return 0, DestinationResetCounts{}, err
@@ -129,6 +129,27 @@ func (s *Store) ResetDestination(ctx context.Context, destination string) (int64
 		return 0, DestinationResetCounts{}, fmt.Errorf("commit reset destination %q: %w", destination, err)
 	}
 	return runID, counts, nil
+}
+
+// resetNotePrefix opens the note of a reset of destination. The quoted name
+// ends where the name does, so no other destination's note starts with it.
+func resetNotePrefix(destination string) string {
+	return fmt.Sprintf("destination=%q ", destination)
+}
+
+// LatestDestinationResetRunID returns the run id of the last reset of
+// destination, or 0 when it was never reset.
+func (s *Store) LatestDestinationResetRunID(ctx context.Context, destination string) (int64, error) {
+	var id int64
+	prefix := resetNotePrefix(destination)
+	err := s.db.QueryRowContext(ctx, `
+		SELECT COALESCE(MAX(run_id), 0) FROM runs_audit
+		WHERE transition = ?1 AND substr(note, 1, length(?2)) = ?2
+	`, TransitionResetDestination, prefix).Scan(&id)
+	if err != nil {
+		return 0, fmt.Errorf("lookup last reset of destination %q: %w", destination, err)
+	}
+	return id, nil
 }
 
 // insertResetRunTx opens the kind='audit' run that records the reset. The

@@ -1,47 +1,43 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"testing"
 )
 
-// remotePackFixture creates one pack (with one member) so a packs row and a
-// pack_members row exist, and returns the pack id, its single member's
-// content id, and the run that created it.
-func remotePackFixture(t *testing.T, s *Store) (packID, contentID, runID int64) {
+// remotePackFixture creates one content and the single-member pack holding
+// it, not recorded yet, with the run that packs it.
+func remotePackFixture(t *testing.T, s *Store) (write PackWrite, contentID, runID int64) {
 	t.Helper()
-	ctx := context.Background()
 	vID := makeVolume(t, s, "/v")
 	runID = makeRun(t, s, vID)
 	contentID = packContentFixture(t, s, vID, runID, "a.txt", 0xa1)
-	if err := s.InsertPacks(ctx, []PackWrite{{
-		Pack:    Pack{PackKey: packKey(0x11), SizeBytes: 500, MemberCount: 1, CreatedRunID: runID},
-		Members: []PackMember{{ContentID: contentID, ByteOffset: 512, ByteLength: 1}},
-	}}); err != nil {
-		t.Fatalf("InsertPacks: %v", err)
-	}
-	pack, err := s.GetPackByKey(ctx, packKey(0x11))
-	if err != nil {
-		t.Fatalf("GetPackByKey: %v", err)
-	}
-	return pack.ID, contentID, runID
+	return singlePack(0x11, contentID, runID), contentID, runID
 }
 
-// TestRemotePackRoundTrip: insert records a pending pack upload without a
-// fingerprint, and Get reads it back.
-func TestRemotePackRoundTrip(t *testing.T) {
-	s := openTestStore(t)
-	ctx := context.Background()
-	packID, _, runID := remotePackFixture(t, s)
-
-	if err := s.InsertRemotePack(ctx, RemotePack{
-		PackID: packID, Destination: "bucket-a", UploadedRunID: runID,
-	}); err != nil {
-		t.Fatalf("InsertRemotePack: %v", err)
+func requireNoPacks(t *testing.T, s *Store) {
+	t.Helper()
+	var packs, members int
+	if err := s.db.QueryRow(`SELECT (SELECT COUNT(*) FROM packs), (SELECT COUNT(*) FROM pack_members)`).Scan(&packs, &members); err != nil {
+		t.Fatal(err)
 	}
-	got, err := s.GetRemotePack(ctx, packID, "bucket-a")
+	if packs != 0 || members != 0 {
+		t.Fatalf("packs = %d, members = %d; want the refused record to leave none", packs, members)
+	}
+}
+
+// TestRecordPackPending: an upload without a fingerprint is recorded as
+// pending.
+func TestRecordPackPending(t *testing.T) {
+	s := openTestStore(t)
+	write, _, runID := remotePackFixture(t, s)
+	id := recordPack(t, s, write, RemotePack{Destination: "bucket-a", UploadedRunID: runID})
+
+	got, err := s.GetRemotePack(context.Background(), id, "bucket-a")
 	if err != nil {
 		t.Fatalf("GetRemotePack: %v", err)
 	}
@@ -50,67 +46,56 @@ func TestRemotePackRoundTrip(t *testing.T) {
 	}
 }
 
-// TestRemotePackInsertRefusesDuplicate: the fingerprint recorded at upload
-// is the verification baseline, so a second insert for the same (pack,
-// destination) must fail rather than replace it.
-func TestRemotePackInsertRefusesDuplicate(t *testing.T) {
+// TestRecordPackKeepsTheFirstUploadRecord: the fingerprint recorded at
+// upload is the verification baseline, so recording the same (pack,
+// destination) again keeps it.
+func TestRecordPackKeepsTheFirstUploadRecord(t *testing.T) {
 	s := openTestStore(t)
-	ctx := context.Background()
-	packID, _, runID := remotePackFixture(t, s)
-
-	p := RemotePack{PackID: packID, Destination: "bucket-a", UploadedRunID: runID,
+	write, _, runID := remotePackFixture(t, s)
+	upload := RemotePack{Destination: "bucket-a", UploadedRunID: runID,
 		ChecksumAlgo: nullStr("etag-md5"), Checksum: nullStr("aaaa")}
-	if err := s.InsertRemotePack(ctx, p); err != nil {
-		t.Fatalf("first insert: %v", err)
+	first := recordPack(t, s, write, upload)
+	upload.Checksum = nullStr("bbbb")
+	if again := recordPack(t, s, write, upload); again != first {
+		t.Fatalf("second record made pack %d beside %d", again, first)
 	}
-	p.Checksum = nullStr("bbbb")
-	if err := s.InsertRemotePack(ctx, p); err == nil {
-		t.Fatalf("duplicate insert succeeded; fingerprint silently replaced")
-	}
-	got, err := s.GetRemotePack(ctx, packID, "bucket-a")
+
+	got, err := s.GetRemotePack(context.Background(), first, "bucket-a")
 	if err != nil {
 		t.Fatalf("GetRemotePack: %v", err)
 	}
 	if got.Checksum != nullStr("aaaa") {
-		t.Fatalf("checksum = %+v after refused insert, want aaaa", got.Checksum)
+		t.Fatalf("checksum = %+v after the second record, want aaaa", got.Checksum)
+	}
+	var members int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM pack_members WHERE pack_id = ?`, first).Scan(&members); err != nil || members != 1 {
+		t.Fatalf("%d members (err %v), want the one", members, err)
 	}
 }
 
-// TestRemotePackChecksumPairEnforced: a half-set pair is refused by both
-// the Go validation and the schema CHECK.
-func TestRemotePackChecksumPairEnforced(t *testing.T) {
+// TestRecordPackIsAllOrNothing: a record the upload row refuses leaves no
+// pack and no member behind.
+func TestRecordPackIsAllOrNothing(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()
-	packID, _, runID := remotePackFixture(t, s)
+	write, _, runID := remotePackFixture(t, s)
 
-	if err := s.InsertRemotePack(ctx, RemotePack{
-		PackID: packID, Destination: "bucket-a", UploadedRunID: runID, ChecksumAlgo: nullStr("etag-md5"),
-	}); err == nil {
-		t.Fatalf("algo without checksum accepted")
+	for name, upload := range map[string]RemotePack{
+		"no destination":        {UploadedRunID: runID},
+		"algo without checksum": {Destination: "bucket-a", UploadedRunID: runID, ChecksumAlgo: nullStr("etag-md5")},
+		"unknown uploading run": {Destination: "bucket-a", UploadedRunID: 99999},
+	} {
+		if err := s.RecordPack(ctx, write, upload); err == nil {
+			t.Fatalf("%s: accepted", name)
+		}
+		requireNoPacks(t, s)
 	}
+	recordPack(t, s, write, RemotePack{Destination: "bucket-a", UploadedRunID: runID})
 	if _, err := s.db.ExecContext(ctx, `
 		INSERT INTO remote_packs (pack_id, destination, uploaded_run_id, checksum_algo, checksum)
-		VALUES (?, 'bucket-a', ?, 'etag-md5', NULL)
-	`, packID, runID); err == nil {
+		SELECT id, 'bucket-b', ?, 'etag-md5', NULL FROM packs
+	`, runID); err == nil {
 		t.Fatalf("schema CHECK accepted a half-set checksum pair")
-	}
-}
-
-// TestRemotePackFKsEnforced: pack_id and uploaded_run_id are real FKs.
-func TestRemotePackFKsEnforced(t *testing.T) {
-	s := openTestStore(t)
-	ctx := context.Background()
-	packID, _, runID := remotePackFixture(t, s)
-
-	if err := s.InsertRemotePack(ctx, RemotePack{
-		PackID: 99999, Destination: "bucket-a", UploadedRunID: runID,
-	}); err == nil {
-		t.Fatalf("bogus pack id accepted; FK not enforced")
-	}
-	if err := s.InsertRemotePack(ctx, RemotePack{
-		PackID: packID, Destination: "bucket-a", UploadedRunID: 99999,
-	}); err == nil {
-		t.Fatalf("bogus run id accepted; FK not enforced")
 	}
 }
 
@@ -118,29 +103,16 @@ func TestRemotePackFKsEnforced(t *testing.T) {
 // orders by key.
 func TestListRemotePacks(t *testing.T) {
 	s := openTestStore(t)
-	ctx := context.Background()
 	vID := makeVolume(t, s, "/v")
 	runID := makeRun(t, s, vID)
 	c1 := packContentFixture(t, s, vID, runID, "a.txt", 0xa1)
 	c2 := packContentFixture(t, s, vID, runID, "b.txt", 0xa2)
-	if err := s.InsertPacks(ctx, []PackWrite{
-		{Pack: Pack{PackKey: packKey(0x22), SizeBytes: 1, MemberCount: 1, CreatedRunID: runID},
-			Members: []PackMember{{ContentID: c1, ByteOffset: 0, ByteLength: 1}}},
-		{Pack: Pack{PackKey: packKey(0x11), SizeBytes: 1, MemberCount: 1, CreatedRunID: runID},
-			Members: []PackMember{{ContentID: c2, ByteOffset: 0, ByteLength: 1}}},
-	}); err != nil {
-		t.Fatalf("InsertPacks: %v", err)
-	}
-	for _, k := range [][]byte{packKey(0x22), packKey(0x11)} {
-		pack, err := s.GetPackByKey(ctx, k)
-		if err != nil {
-			t.Fatalf("GetPackByKey: %v", err)
-		}
-		if err := s.InsertRemotePack(ctx, RemotePack{PackID: pack.ID, Destination: "bucket-a", UploadedRunID: runID}); err != nil {
-			t.Fatalf("InsertRemotePack: %v", err)
-		}
-	}
-	got, err := s.ListRemotePacks(ctx, "bucket-a")
+	upload := RemotePack{Destination: "bucket-a", UploadedRunID: runID}
+	recordPack(t, s, singlePack(0x22, c1, runID), upload)
+	recordPack(t, s, singlePack(0x11, c2, runID), upload)
+	recordPack(t, s, singlePack(0x33, c2, runID), RemotePack{Destination: "bucket-b", UploadedRunID: runID})
+
+	got, err := s.ListRemotePacks(context.Background(), "bucket-a")
 	if err != nil {
 		t.Fatalf("ListRemotePacks: %v", err)
 	}
@@ -150,6 +122,103 @@ func TestListRemotePacks(t *testing.T) {
 	if string(got[0].PackKey) != string(packKey(0x11)) || string(got[1].PackKey) != string(packKey(0x22)) {
 		t.Fatalf("order = %x, %x; want ascending by key", got[0].PackKey, got[1].PackKey)
 	}
+}
+
+// mapFixture is two volumes whose syncs land packs, each of one content.
+type mapFixture struct {
+	s          *Store
+	t          *testing.T
+	pics, docs int64
+	contents   map[byte]int64
+}
+
+func newMapFixture(t *testing.T) *mapFixture {
+	t.Helper()
+	s := openTestStore(t)
+	return &mapFixture{s: s, t: t, pics: makeVolume(t, s, "/pics"), docs: makeVolume(t, s, "/docs"), contents: map[byte]int64{}}
+}
+
+// run begins a sync of volume to destination that landed a pack per key,
+// and finishes it with status, "" leaving it running.
+func (f *mapFixture) run(volume int64, destination, status string, keys ...byte) {
+	f.t.Helper()
+	ctx := context.Background()
+	runID, err := f.s.BeginRun(ctx, RunKindSync, volume, destination)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	for _, key := range keys {
+		f.contents[key] = packContentFixture(f.t, f.s, volume, runID, fmt.Sprintf("%x.txt", key), key)
+		recordPack(f.t, f.s, singlePack(key, f.contents[key], runID), RemotePack{Destination: destination, UploadedRunID: runID})
+	}
+	if status != "" {
+		if err := f.s.FinishRun(ctx, runID, status, "", 0); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+}
+
+// listed is the pack keys, as their first byte, a map on "one" lists when
+// its segment names the contents of the packs named.
+func (f *mapFixture) listed(named ...byte) []byte {
+	f.t.Helper()
+	var ids []int64
+	for _, key := range named {
+		ids = append(ids, f.contents[key])
+	}
+	placements, err := f.s.ListMapPlacements(context.Background(), "one", ids)
+	if err != nil {
+		f.t.Fatalf("ListMapPlacements: %v", err)
+	}
+	var out []byte
+	for _, p := range placements {
+		if p.ByteOffset != 512 || p.ByteLength != 1 || len(p.Blake3) != 32 {
+			f.t.Fatalf("placement = %+v", p)
+		}
+		out = append(out, p.PackKey[0])
+	}
+	return out
+}
+
+func (f *mapFixture) require(want []byte, named ...byte) {
+	f.t.Helper()
+	if got := f.listed(named...); !bytes.Equal(got, want) {
+		f.t.Fatalf("map naming %x lists packs %x, want %x", named, got, want)
+	}
+}
+
+// TestListMapPlacementsOfUnlistedPacks: a map lists the packs of every run
+// that no successful sync of that run's volume has followed.
+func TestListMapPlacementsOfUnlistedPacks(t *testing.T) {
+	f := newMapFixture(t)
+	f.require(nil)
+	f.run(f.pics, "one", RunStatusSuccess, 0x01)
+	f.require(nil)
+	f.run(f.pics, "one", RunStatusFailed, 0x02)
+	f.run(f.pics, "one", "", 0x03)
+	f.require([]byte{0x02, 0x03})
+
+	f.run(f.docs, "one", RunStatusSuccess, 0x04)
+	f.run(f.pics, "two", RunStatusSuccess)
+	f.require([]byte{0x02, 0x03})
+
+	f.run(f.pics, "one", RunStatusSuccess)
+	f.require(nil)
+}
+
+// TestListMapPlacementsOfNamedContents: a named content is listed with the
+// pack the destination records it in, whichever run packed it.
+func TestListMapPlacementsOfNamedContents(t *testing.T) {
+	f := newMapFixture(t)
+	f.run(f.pics, "one", RunStatusSuccess, 0x01, 0x02)
+	f.run(f.pics, "two", RunStatusSuccess, 0x03)
+	f.require([]byte{0x02}, 0x02)
+	f.require([]byte{0x01, 0x02}, 0x01, 0x02)
+	f.require(nil, 0x03)
+
+	f.run(f.pics, "one", RunStatusFailed, 0x04)
+	f.require([]byte{0x04}, 0x04)
+	f.require([]byte{0x01, 0x04}, 0x01)
 }
 
 // TestGetRemotePackNotFound: the missing pair surfaces as sql.ErrNoRows.
@@ -167,7 +236,7 @@ func TestGetRemotePackNotFound(t *testing.T) {
 func TestTwoSourceFingerprintVerified(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()
-	packID, packed, runID := remotePackFixture(t, s)
+	write, packed, runID := remotePackFixture(t, s)
 	// A separate content uploaded as a plain object (same volume; makeVolume
 	// is idempotent on the path).
 	vID := makeVolume(t, s, "/v")
@@ -178,19 +247,15 @@ func TestTwoSourceFingerprintVerified(t *testing.T) {
 	assertVerified(t, s, obj, "bucket-a", false)
 
 	// Pending pack upload.
-	if err := s.InsertRemotePack(ctx, RemotePack{PackID: packID, Destination: "bucket-a", UploadedRunID: runID}); err != nil {
-		t.Fatalf("InsertRemotePack: %v", err)
-	}
+	recordPack(t, s, write, RemotePack{Destination: "bucket-a", UploadedRunID: runID})
 	assertVerified(t, s, packed, "bucket-a", false)
 
 	// A pack fingerprinted as it landed is verified via the pack source.
-	if err := s.InsertRemotePack(ctx, RemotePack{
-		PackID: packID, Destination: "bucket-c", UploadedRunID: runID,
+	recordPack(t, s, write, RemotePack{
+		Destination: "bucket-c", UploadedRunID: runID,
 		ChecksumAlgo: nullStr("sha256"), Checksum: nullStr("abc"),
 		VerifiedAtNs: sql.NullInt64{Int64: NowNs(), Valid: true},
-	}); err != nil {
-		t.Fatalf("InsertRemotePack: %v", err)
-	}
+	})
 	assertVerified(t, s, packed, "bucket-c", true)
 	assertVerified(t, s, packed, "bucket-b", false)
 

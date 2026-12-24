@@ -234,6 +234,9 @@ type Report struct {
 // diagnostic from alreadyRunningErr. Stale 'running' rows from crashed
 // runs keep blocking here until cleared by `squirrel runs fail` (#37).
 func RunPair(ctx context.Context, s *store.Store, kopia *Kopia, p Pair, opts Options) (Report, error) {
+	if p.Volume != nil && p.Volume.HoldsKeyFile() {
+		return refuseKeyInVolume(ctx, s, p, opts)
+	}
 	h, err := HandlerFor(s, kopia, p)
 	if err != nil {
 		rep := Report{Destination: p.TargetName()}
@@ -437,8 +440,8 @@ func historyDirInSourceWarning(vol *config.Volume) string {
 }
 
 // firstLocalVolumeEntry returns the name of the first entry in volPath
-// beyond the squirrel-owned reserved entries (the marker and the
-// restore-history subtree), or "" when there is none. An entry is treated
+// beyond the squirrel-owned reserved entries (the marker, its temporary
+// file and the restore-history subtree), or "" when there is none. An entry is treated
 // as content even if it's empty — a stale directory is enough to suggest
 // the user did not intend to overwrite this tree blindly.
 func firstLocalVolumeEntry(volPath string) (string, error) {
@@ -448,7 +451,7 @@ func firstLocalVolumeEntry(volPath string) (string, error) {
 	}
 	for _, e := range entries {
 		switch e.Name() {
-		case volmark.MarkerName, RestoreHistoryDirName:
+		case volmark.MarkerName, volmark.TempName, RestoreHistoryDirName:
 			continue
 		}
 		return e.Name(), nil

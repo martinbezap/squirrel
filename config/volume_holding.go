@@ -11,17 +11,29 @@ import (
 	"github.com/mbertschler/squirrel/keys"
 )
 
-func (c *Config) refuseKeyInVolume() error {
-	path := keys.Path(c.Path)
-	v := c.VolumeHolding(path)
-	if v == nil || !holdsKeyText(path) {
-		return nil
+// placeKeyFile tells each volume and each encrypted destination where the key
+// file lies.
+func (c *Config) placeKeyFile() error {
+	path, err := filepath.Abs(keys.Path(c.Path))
+	if err != nil {
+		return fmt.Errorf("locate the key file: %w", err)
 	}
-	return fmt.Errorf("the key file %s lies in volume %q, which would copy it to its destinations: "+
-		"move the config and the key file out of every volume and name the config with --config or SQUIRREL_CONFIG, "+
-		"and if the key file is a link, move the file it points to. "+
-		"If the volume was synced while the key file lay in it, delete the copy at its destinations and make a new key with `squirrel key new`",
-		path, v.Name)
+	for _, v := range c.Volumes {
+		v.KeyFile = path
+	}
+	for _, d := range c.Destinations {
+		if d.Encrypted {
+			d.KeyFile = path
+		}
+	}
+	return nil
+}
+
+// HoldsKeyFile reports whether the key file holds a key and lies in v, so
+// that a push of v would copy it.
+func (v *Volume) HoldsKeyFile() bool {
+	alone := Config{Volumes: map[string]*Volume{v.Name: v}}
+	return holdsKeyText(v.KeyFile) && alone.VolumeHolding(v.KeyFile) != nil
 }
 
 // holdsKeyText reports whether the file at path holds the start of a secret

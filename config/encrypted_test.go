@@ -1,6 +1,7 @@
 package config
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -15,6 +16,36 @@ const (
 func loadOneDestination(t *testing.T, body string) (*Config, error) {
 	t.Helper()
 	return Load(writeConfig(t, "[destinations.d]\n"+body))
+}
+
+// TestLoadEncryptedTrue: a packed destination takes `encrypted = true`, and
+// learns that its key file lies beside the config.
+func TestLoadEncryptedTrue(t *testing.T) {
+	for name, body := range map[string]string{
+		"sftp":  encryptedSFTP + packedLayout + "encrypted = true\n",
+		"local": encryptedLocal + packedLayout + "encrypted = true\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg, err := loadOneDestination(t, body)
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			d := cfg.Destinations["d"]
+			if want := filepath.Join(filepath.Dir(cfg.Path), "key.txt"); !d.Encrypted || d.KeyFile != want {
+				t.Fatalf("Encrypted = %v, KeyFile = %q, want true and %q", d.Encrypted, d.KeyFile, want)
+			}
+		})
+	}
+}
+
+func TestLoadGivesAClearDestinationNoKeyFile(t *testing.T) {
+	cfg, err := loadOneDestination(t, encryptedLocal+packedLayout+"encrypted = false\n")
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if d := cfg.Destinations["d"]; d.Encrypted || d.KeyFile != "" {
+		t.Fatalf("Encrypted = %v, KeyFile = %q", d.Encrypted, d.KeyFile)
+	}
 }
 
 // TestLoadEncryptedFalse: an sftp destination states `encrypted`, a local one
@@ -36,8 +67,7 @@ func TestLoadEncryptedFalse(t *testing.T) {
 }
 
 // TestLoadRefusesEncrypted: the key is required on sftp on every layout and
-// refused on kopia, and true is refused everywhere while squirrel cannot
-// encrypt, naming a layout that cannot be encrypted at all.
+// refused on kopia, and true is refused on a layout that cannot be encrypted.
 func TestLoadRefusesEncrypted(t *testing.T) {
 	for name, tc := range map[string]struct {
 		body string
@@ -47,10 +77,8 @@ func TestLoadRefusesEncrypted(t *testing.T) {
 		"sftp packed without the key": {encryptedSFTP + packedLayout, []string{"encrypted is required"}},
 		"kopia":                       {encryptedKopia + "encrypted = false\n", []string{"encrypted does not apply"}},
 		"not a boolean":               {encryptedLocal + "encrypted = \"false\"\n", []string{"true or false"}},
-		"true on a packed sftp":       {encryptedSFTP + packedLayout + "encrypted = true\n", []string{"can't encrypt yet"}},
-		"true on a packed local":      {encryptedLocal + packedLayout + "encrypted = true\n", []string{"can't encrypt yet"}},
-		"true on an sftp mirror":      {encryptedSFTP + "encrypted = true\n", []string{"can't encrypt yet", `"mirror" layout cannot be encrypted`}},
-		"true on a local mirror":      {encryptedLocal + "encrypted = true\n", []string{"can't encrypt yet", `"mirror" layout cannot be encrypted`}},
+		"true on an sftp mirror":      {encryptedSFTP + "encrypted = true\n", []string{`needs layout = "packed"`, `"mirror" layout cannot be encrypted`}},
+		"true on a local mirror":      {encryptedLocal + "encrypted = true\n", []string{`needs layout = "packed"`, `"mirror" layout cannot be encrypted`}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := loadOneDestination(t, tc.body)

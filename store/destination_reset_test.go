@@ -26,20 +26,11 @@ func seedDestinationState(t *testing.T, s *Store, vID, runID int64, destination 
 	}
 
 	packContent := packContentFixture(t, s, vID, runID, "packed.txt", 0xa2)
-	if err := s.InsertPacks(ctx, []PackWrite{{
-		Pack:    Pack{PackKey: packKey(0x11), SizeBytes: 10, MemberCount: 1, CreatedRunID: runID},
+	if err := s.RecordPack(ctx, PackWrite{
+		Pack:    Pack{PackKey: packKey(0x11), SizeBytes: 10, CreatedRunID: runID},
 		Members: []PackMember{{ContentID: packContent, ByteOffset: 0, ByteLength: 1}},
-	}}); err != nil {
-		t.Fatalf("InsertPacks: %v", err)
-	}
-	pack, err := s.GetPackByKey(ctx, packKey(0x11))
-	if err != nil {
-		t.Fatalf("GetPackByKey: %v", err)
-	}
-	if err := s.InsertRemotePack(ctx, RemotePack{
-		PackID: pack.ID, Destination: destination, UploadedRunID: runID,
-	}); err != nil {
-		t.Fatalf("InsertRemotePack: %v", err)
+	}, RemotePack{Destination: destination, UploadedRunID: runID}); err != nil {
+		t.Fatalf("RecordPack: %v", err)
 	}
 
 	if err := s.UpsertDestinationRunIDVerified(ctx, vID, destination, self.ID, 5, VerifyMethodKopia, false); err != nil {
@@ -198,4 +189,36 @@ func TestResetDestinationRejectsEmptyName(t *testing.T) {
 	if _, _, err := s.ResetDestination(ctx, ""); err == nil {
 		t.Fatalf("ResetDestination(\"\") succeeded, want error")
 	}
+}
+
+// TestLatestDestinationResetRunID: the newest reset of exactly the named
+// destination counts, also beside one whose name begins with it.
+func TestLatestDestinationResetRunID(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	requireLast := func(destination string, want int64) {
+		t.Helper()
+		got, err := s.LatestDestinationResetRunID(ctx, destination)
+		if err != nil || got != want {
+			t.Fatalf("LatestDestinationResetRunID(%q) = %d, %v; want %d", destination, got, err, want)
+		}
+	}
+	reset := func(destination string) int64 {
+		t.Helper()
+		runID, _, err := s.ResetDestination(ctx, destination)
+		if err != nil {
+			t.Fatalf("ResetDestination %s: %v", destination, err)
+		}
+		return runID
+	}
+
+	requireLast("vault", 0)
+	longer := reset("vault2")
+	requireLast("vault", 0)
+	first := reset("vault")
+	requireLast("vault", first)
+	requireLast("vault2", longer)
+	second := reset("vault")
+	requireLast("vault", second)
+	requireLast("vaul", 0)
 }

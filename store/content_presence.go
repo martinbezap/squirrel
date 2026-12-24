@@ -156,3 +156,43 @@ func (s *Store) DestinationHasUploadRecords(ctx context.Context, destination str
 	}
 	return has != 0, nil
 }
+
+// RecordedUpload is an object or pack the index records on a destination as
+// holding a content that files of a volume have now.
+type RecordedUpload struct {
+	ContentID int64
+	Files     int64 // the volume's present files with the content
+	InPack    bool
+	Key       []byte // the object's content hash, or the pack's key
+	Size      int64  // the object's or pack's size on the destination
+}
+
+// ListRecordedUploads returns every object and pack recorded on destination
+// for the present files of the volume: what a push leaves out relies on.
+func (s *Store) ListRecordedUploads(ctx context.Context, volumeID int64, destination string) ([]RecordedUpload, error) {
+	return queryRows(ctx, s.db, `
+		WITH wanted AS (
+			SELECT f.content_id, COUNT(*) AS files
+			FROM files f
+			JOIN folders fo ON fo.id = f.folder_id
+			WHERE fo.volume_id = ?1 AND f.status = 'present' AND `+reservedSubtreeFilter+`
+			GROUP BY f.content_id
+		)
+		SELECT w.content_id, w.files, 0, c.blake3, c.size_bytes
+		FROM wanted w
+		JOIN contents c ON c.id = w.content_id
+		JOIN remote_objects ro ON ro.content_id = w.content_id AND ro.destination = ?2
+		UNION ALL
+		SELECT w.content_id, w.files, 1, p.pack_key, p.size_bytes
+		FROM wanted w
+		JOIN pack_members pm ON pm.content_id = w.content_id
+		JOIN remote_packs rp ON rp.pack_id = pm.pack_id AND rp.destination = ?2
+		JOIN packs p ON p.id = pm.pack_id
+	`, scanRecordedUpload, volumeID, destination)
+}
+
+func scanRecordedUpload(s rowScanner) (RecordedUpload, error) {
+	var r RecordedUpload
+	err := s.Scan(&r.ContentID, &r.Files, &r.InPack, &r.Key, &r.Size)
+	return r, err
+}

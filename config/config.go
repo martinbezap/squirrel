@@ -76,6 +76,8 @@ type Volume struct {
 	Name   string
 	Path   string   // absolute, ~ expanded
 	SyncTo []string // destination names declared on this volume
+	// KeyFile is where the key file lies, beside the config.
+	KeyFile string
 	// OffloadRequires is the volume's offload policy: the target names
 	// (destinations or peer nodes, the same flat namespace sync_to and
 	// runs.destination use) whose recorded durability must each cover a
@@ -165,6 +167,11 @@ type Destination struct {
 	// Resolved at load time to one of the Layout* constants; an absent
 	// `layout` key resolves to LayoutMirror.
 	Layout string
+	// Encrypted reports that squirrel encrypts every file on the destination.
+	Encrypted bool
+	// KeyFile is where the key file of an encrypted destination lies, beside
+	// the config file; empty otherwise.
+	KeyFile string
 	// Params are type-specific parameters with any { env = "VAR" }
 	// references already resolved to literal strings: the login and host
 	// key settings for sftp, the repository password for kopia. Empty for
@@ -175,8 +182,6 @@ type Destination struct {
 	// Settable on sftp destinations only, defaulting to "sha256" for packed
 	// ones; empty otherwise.
 	HashAlgo string
-	// Encrypted reports that squirrel encrypts every file on the destination.
-	Encrypted bool
 	// Concurrency is how many files a push writes at once. Zero leaves the
 	// default in force.
 	Concurrency int
@@ -227,8 +232,7 @@ const (
 // quoting rules; intersecting them avoids surprises.
 var nameRE = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]*$`)
 
-// Load reads and validates the TOML config at path. It refuses a config whose
-// key file a volume would copy. ErrNoConfig is returned
+// Load reads and validates the TOML config at path. ErrNoConfig is returned
 // when the file does not exist so callers can render a helpful "create your
 // config" message rather than treating it as a generic IO failure.
 func Load(path string) (*Config, error) {
@@ -247,9 +251,6 @@ func Load(path string) (*Config, error) {
 	}
 	cfg, err := raw.resolve(path)
 	if err != nil {
-		return nil, fmt.Errorf("invalid config %s: %w", path, err)
-	}
-	if err := cfg.refuseKeyInVolume(); err != nil {
 		return nil, fmt.Errorf("invalid config %s: %w", path, err)
 	}
 	// Hash the exact bytes that produced this Config, so the agent's later
@@ -355,6 +356,9 @@ func (r *rawConfig) resolve(path string) (*Config, error) {
 			return nil, fmt.Errorf("agent: %w", err)
 		}
 		cfg.Agent = a
+	}
+	if err := cfg.placeKeyFile(); err != nil {
+		return nil, err
 	}
 	backups, err := resolveBackups(r.Backups)
 	if err != nil {
