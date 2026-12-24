@@ -44,15 +44,15 @@ func needsClaim(vol *config.Volume) (bool, error) {
 	if !errors.Is(err, volmark.ErrMissing) {
 		return false, validateLocalVolumeMarker(vol)
 	}
-	hasContent, err := localVolumeHasContent(vol.Path)
+	entry, err := firstLocalVolumeEntry(vol.Path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return true, nil
 	}
 	if err != nil {
 		return false, fmt.Errorf("volume %q: %w", vol.Name, err)
 	}
-	if hasContent {
-		return false, fmt.Errorf("volume %q at %s holds files and has no %s marker — refusing to claim it (move the files elsewhere first)", vol.Name, vol.Path, volmark.MarkerName)
+	if entry != "" {
+		return false, fmt.Errorf("volume %q at %s holds %s and has no %s marker — refusing to claim it (move the files elsewhere first)", vol.Name, vol.Path, entry, volmark.MarkerName)
 	}
 	return true, nil
 }

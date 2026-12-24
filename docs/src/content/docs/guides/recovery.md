@@ -152,7 +152,9 @@ A step that cannot proceed stops the sequence and says why. If a volume's
 restore fails, the volumes before it are complete. Running `recover` again stops
 at the first of them, because its folder now holds files. Fix the cause, then
 restore the failed volume and each one after it, in the order the plan lists
-them:
+them. Do this before the next `squirrel index`, `squirrel sync` or agent start,
+which would record the files still missing as missing, and the restore would then
+leave them out:
 
 ```
 squirrel restore photos --from cloudbox --in-place

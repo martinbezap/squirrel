@@ -86,6 +86,7 @@ func (m lostMachine) checkRestored(t *testing.T, volume string) {
 // and an index that records each volume's sync, so the next one goes through.
 func TestRecoverOnANewMachine(t *testing.T) {
 	m := loseMachine(t, "docs", "photos")
+	t.Setenv("TMPDIR", "/nonexistent")
 	if err := os.MkdirAll(m.path("photos"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +115,7 @@ func TestRecoverRefusesAnOccupiedFolder(t *testing.T) {
 		body   string
 		reason string
 	}{
-		{"files without a marker", "mine.txt", "keep me", "holds files"},
+		{"files without a marker", "mine.txt", "keep me", "holds mine.txt"},
 		{"marker of another volume", volmark.MarkerName, `{"volume":"music"}`, `names "music"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

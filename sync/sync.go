@@ -586,24 +586,24 @@ func historyDirInSourceWarning(vol *config.Volume) string {
 	return ""
 }
 
-// localVolumeHasContent reports whether vol.Path contains anything
+// firstLocalVolumeEntry returns the name of the first entry in volPath
 // beyond the squirrel-owned reserved entries (the marker and the
-// restore-history subtree). An entry is treated as content even if
-// it's empty — a stale directory is enough to suggest the user did
-// not intend to overwrite this tree blindly.
-func localVolumeHasContent(volPath string) (bool, error) {
+// restore-history subtree), or "" when there is none. An entry is treated
+// as content even if it's empty — a stale directory is enough to suggest
+// the user did not intend to overwrite this tree blindly.
+func firstLocalVolumeEntry(volPath string) (string, error) {
 	entries, err := os.ReadDir(volPath)
 	if err != nil {
-		return false, fmt.Errorf("read volume directory: %w", err)
+		return "", fmt.Errorf("read volume directory: %w", err)
 	}
 	for _, e := range entries {
 		switch e.Name() {
 		case volmark.MarkerName, RestoreHistoryDirName:
 			continue
 		}
-		return true, nil
+		return e.Name(), nil
 	}
-	return false, nil
+	return "", nil
 }
 
 // validateLocalVolumeMarker is the restore-time guard against
@@ -1051,11 +1051,11 @@ func checkRestoreTarget(vol *config.Volume, opts RestoreOptions) (bool, error) {
 	if opts.InPlace {
 		return true, nil
 	}
-	hasContent, err := localVolumeHasContent(vol.Path)
+	entry, err := firstLocalVolumeEntry(vol.Path)
 	if err != nil {
 		return true, err
 	}
-	if hasContent {
+	if entry != "" {
 		return true, fmt.Errorf("volume %q at %s is not empty — pass --in-place to overwrite (a per-run history of replaced files lands under %s/run-<id>/) or --to <scratch-path> to restore into a different directory", vol.Name, vol.Path, RestoreHistoryDirName)
 	}
 	return true, nil

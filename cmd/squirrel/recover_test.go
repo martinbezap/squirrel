@@ -103,6 +103,7 @@ func TestRecoverDryRunTouchesNothing(t *testing.T) {
 	for _, want := range []string{
 		"phase 1", "phase 2", "phase 3",
 		newest,
+		filepath.Join(filepath.Dir(destRoot), "photos"),
 		"Nothing has been touched",
 		"--execute",
 	} {

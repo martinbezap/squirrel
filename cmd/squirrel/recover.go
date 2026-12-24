@@ -96,7 +96,7 @@ func runRecover(cmd *cobra.Command, opts recoverOptions) error {
 		return err
 	}
 	out := cmd.OutOrStdout()
-	printRecoveryPlan(out, plan, opts)
+	printRecoveryPlan(out, cfg, plan, opts)
 	if !opts.Execute {
 		fmt.Fprintf(out, "\nNothing has been touched. Re-run with --execute to begin, "+
 			"confirming each phase as it comes.\n")
@@ -162,7 +162,7 @@ func chooseSnapshot(snaps []sync.IndexSnapshot, want, destName string) (sync.Ind
 
 // printRecoveryPlan states what was found and what each phase will do
 // before any of it happens.
-func printRecoveryPlan(out io.Writer, plan recoverPlan, opts recoverOptions) {
+func printRecoveryPlan(out io.Writer, cfg *config.Config, plan recoverPlan, opts recoverOptions) {
 	now := time.Now()
 	fmt.Fprintf(out, "recovering from destination %s (%s)\n\n", plan.dest.Name, plan.dest.Type)
 
@@ -181,8 +181,9 @@ func printRecoveryPlan(out io.Writer, plan recoverPlan, opts recoverOptions) {
 
 	fmt.Fprintf(out, "\nphase 2 — restore the volumes (%d)\n", len(plan.volumes))
 	for _, v := range plan.volumes {
-		fmt.Fprintf(out, "  %s ← %s\n", v, plan.dest.Name)
+		fmt.Fprintf(out, "  %s ← %s, into %s\n", v, plan.dest.Name, cfg.Volumes[v].Path)
 	}
+	fmt.Fprintf(out, "  a missing folder is created and an empty one is claimed.\n")
 	fmt.Fprintf(out, "  each is a normal `squirrel restore`, verified against the index from phase 1.\n")
 
 	if len(plan.peers) > 0 {
@@ -334,7 +335,8 @@ func recoverVolumesPhase(cmd *cobra.Command, cfg *config.Config, plan recoverPla
 		if err := runRestore(cmd, name, plan.dest.Name, sync.RestoreOptions{}); err != nil {
 			return false, fmt.Errorf("restore %s: %w — recovery stopped here; the index is installed and "+
 				"the volumes already restored are intact. Fix the cause, then run `squirrel restore <volume> --from %s` "+
-				"for %s and each volume after it, adding --in-place when its folder already holds files",
+				"for %s and each volume after it, adding --in-place when its folder already holds files. "+
+				"Do this before the next `squirrel index`, `squirrel sync` or agent start",
 				name, err, plan.dest.Name, name)
 		}
 	}

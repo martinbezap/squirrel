@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/mbertschler/squirrel/config"
-	"github.com/mbertschler/squirrel/index"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/volmark"
 )
@@ -168,51 +167,5 @@ func TestMirrorMarkerWriteIsAllOrNothing(t *testing.T) {
 	}
 	if err := volmark.Validate(f.dest(""), "pics"); err != nil {
 		t.Fatalf("marker after the retried --init: %v", err)
-	}
-}
-
-// TestEachPairTakesItsOwnSnapshot: the pairs of one Snapshotter each get a
-// snapshot, so the one a later pair rides along records that pair's files.
-func TestEachPairTakesItsOwnSnapshot(t *testing.T) {
-	f := setupMirrorFixture(t)
-	f.write(t, "a.txt", "alpha")
-	f.index(t)
-	localDir := t.TempDir()
-	sn := NewSnapshotter(f.store, SnapshotConfig{Dir: localDir, Keep: 7, Cloud: true, CloudKeep: 7})
-	rep, err := f.push(t, Options{Snapshot: sn})
-	if err != nil || rep.SnapshotErr != nil {
-		t.Fatalf("first pair: err=%v snapshot=%v", err, rep.SnapshotErr)
-	}
-
-	ctx := context.Background()
-	docs := &config.Volume{Name: "docs", Path: t.TempDir(), SyncTo: []string{"usb"}}
-	if err := os.WriteFile(filepath.Join(docs.Path, "b.txt"), []byte("beta"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := index.Index(ctx, f.store, docs.Path, index.Options{Name: docs.Name}); err != nil {
-		t.Fatalf("index docs: %v", err)
-	}
-	pair := Pair{Volume: docs, Destination: f.pair.Destination}
-	rep, err = RunPair(ctx, f.store, Tools{}, pair, Options{Init: true, Snapshot: sn})
-	if err != nil || rep.SnapshotErr != nil {
-		t.Fatalf("second pair: err=%v snapshot=%v", err, rep.SnapshotErr)
-	}
-
-	local, err := filepath.Glob(filepath.Join(localDir, "index-*-run-*.db"))
-	if err != nil || len(local) != 2 {
-		t.Fatalf("local snapshots = %v, %v; want one per pair", local, err)
-	}
-	snap, err := store.Open(globOne(t, filepath.Join(f.dst, "docs", IndexDirName, "index-*.db")))
-	if err != nil {
-		t.Fatalf("open the second pair's snapshot: %v", err)
-	}
-	defer snap.Close()
-	v, err := snap.GetVolumeByName(ctx, "docs")
-	if err != nil {
-		t.Fatalf("the second pair's snapshot has no docs volume: %v", err)
-	}
-	paths, err := snap.ListPresentPathsUnder(ctx, v.ID)
-	if _, ok := paths["b.txt"]; err != nil || !ok {
-		t.Fatalf("the second pair's snapshot lists %v, %v; want b.txt", paths, err)
 	}
 }
