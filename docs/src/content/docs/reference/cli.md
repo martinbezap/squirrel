@@ -573,7 +573,9 @@ the old one. Without one, save an existing kit as `key.txt` instead.
 
 It refuses while the key file lacks a key that a
 [kit check](#squirrel-key-check) recorded, so a new kit can't replace the last
-copy of that key.
+copy of that key. It looks again right before it writes: when the key file
+changed or a key was recorded while it waited, it writes nothing and says what
+to do with the kit you saved.
 
 ### squirrel key check
 

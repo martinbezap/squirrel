@@ -65,9 +65,9 @@ names `squirrel key new` only for a first setup. A key file that other users
 can read is a warning in `status` and `config check`, and so is one that can't
 be read as a key file. A file without permission to read it only needs to be
 made readable. One with no key in it asks for the kit, or for `squirrel key
-new` on a first setup, and `key check` treats it as no key file. A damaged line is corrected from the kit or taken out on its
-own, after a copy of the file is kept. Moving the file aside is advised only
-when no key in it can be read.
+new` on a first setup, and `key check` treats it as no key file. A damaged line
+is corrected from the kit or taken out on its own, after a copy of the file is
+kept. Moving the file aside is advised only when no key in it can be read.
 
 - **`squirrel key new`** creates a key. It shows the kit, which is the whole
   new content of the key file (section 2), asks for it to be pasted back from
