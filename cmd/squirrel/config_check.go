@@ -133,7 +133,7 @@ func checkKeyFile(cfg *config.Config, out io.Writer, tally *checkTally) {
 	case file.Missing:
 		line, detail = file.Path, "does not exist: save your recovery kit there, or for a first setup run `squirrel key new`"
 	case file.Err != nil:
-		line = file.Err.Error()
+		line = file.Trouble()
 	case file.OthersCanRead:
 		line = file.ReadableWarning()
 	default:

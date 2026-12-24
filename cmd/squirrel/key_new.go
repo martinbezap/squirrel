@@ -72,17 +72,17 @@ func runKeyNew(cmd *cobra.Command) error {
 // while the file lacks a key a kit check recorded, so the new kit can't replace
 // the last copy of one.
 func prepareKey(cmd *cobra.Command, s *store.Store, path string) (newKey, error) {
+	if file := status.InspectKeyFile(path); file.Err != nil && !errors.Is(file.Err, keys.ErrNoKey) {
+		return newKey{}, errors.New(file.Trouble())
+	}
 	content, err := os.ReadFile(path)
 	missing := errors.Is(err, fs.ErrNotExist)
 	if err != nil && !missing {
 		return newKey{}, fmt.Errorf("read key file: %w", err)
 	}
 	var held []string
-	switch f, err := keys.Parse(content); {
-	case err == nil:
+	if f, err := keys.Parse(content); err == nil {
 		held = f.Fingerprints()
-	case !errors.Is(err, keys.ErrNoKey):
-		return newKey{}, fmt.Errorf("key file %s: %w: fix it from your recovery kit first", path, err)
 	}
 	check, err := latestKitCheck(cmd.Context(), s)
 	if err != nil {

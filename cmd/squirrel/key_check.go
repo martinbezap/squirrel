@@ -56,10 +56,13 @@ func runKeyCheck(cmd *cobra.Command) error {
 		return err
 	}
 
+	if trouble := status.InspectKeyFile(c.path).Trouble(); trouble != "" {
+		return errors.New(trouble)
+	}
 	keyFile, err := keys.Read(c.path)
 	missing := errors.Is(err, fs.ErrNotExist)
 	if err != nil && !missing {
-		return fmt.Errorf("%w: compare the file with your recovery kit and fix it, then check again. If there is no kit, move the file aside first", err)
+		return err
 	}
 	kit, typed, err := c.readKit(missing)
 	if err != nil {

@@ -591,6 +591,11 @@ key (it names every file) or last key (it encrypts every new one). Comments,
 blank lines, spaces around a line and line ends don't count, but a comment that
 holds a key and a key that appears twice are refused.
 
+A key file that can't be read is left alone. Without the permission to read it,
+make it readable. With a damaged line, keep a copy of the file, correct that
+line from the kit or take only that line out, and check again. Move the file
+aside only when the command says so: no key in it can be read then.
+
 A match is recorded as an `audit` run with a `kit-check` note that lists the
 *key fingerprint* of every key: 16 hex digits of the BLAKE3 hash of its public
 half. The newest note is what squirrel expects a key file to hold. A mismatch

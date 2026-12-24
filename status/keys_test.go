@@ -142,7 +142,7 @@ func TestKeyWarnings(t *testing.T) {
 	f.wantWarning("lacks key "+f.prints[1], "copy it back")
 
 	f.writeKeyFile(f.content[:len(f.content)-10], 0o600)
-	f.wantWarning("line 5", "compare it with your recovery kit")
+	f.wantWarning("line 5", "keep a copy of the file")
 
 	f.writeKeyFile(f.content, 0o640)
 	f.wantWarning("other users can read", "chmod 600")
@@ -168,6 +168,58 @@ func TestKeyWarningsAreAmberAndTheReminderIsNot(t *testing.T) {
 	}
 	if rep.Level() != LevelWarn {
 		t.Fatalf("level = %v, want amber", rep.Level())
+	}
+}
+
+// Following the advice for a broken key file word for word must not give up a
+// key the file still holds.
+func TestKeyFileTroubleKeepsReadableKeys(t *testing.T) {
+	f := newKeysFixture(t)
+	whole := string(f.content)
+	var lines []string
+	for line := range strings.Lines(whole) {
+		if strings.HasPrefix(line, "AGE-SECRET-KEY") {
+			lines = append(lines, strings.TrimSpace(line))
+		}
+	}
+	cut := func(line string) string { return line[:len(line)-10] }
+
+	for name, c := range map[string]struct {
+		content string
+		aside   bool
+	}{
+		"the second key cut off": {lines[0] + "\n" + cut(lines[1]), false},
+		"the first key cut off":  {cut(lines[0]) + "\n" + lines[1], false},
+		"both keys on one line":  {lines[0] + lines[1], false},
+		"a key in a comment":     {"# " + lines[0] + "\n", false},
+		"the only key cut off":   {cut(lines[0]), true},
+		"no key at all":          {"not a key\n", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f.writeKeyFile([]byte(c.content), 0o600)
+			got := InspectKeyFile(f.keyPath).Trouble()
+			if aside := strings.Contains(got, "aside"); aside != c.aside {
+				t.Errorf("advises to move the file aside = %v, want %v: %q", aside, c.aside, got)
+			}
+			if strings.Contains(got, "AGE-SECRET-KEY-PQ-1") {
+				t.Errorf("key material in the line")
+			}
+		})
+	}
+}
+
+func TestKeyFileThatCannotBeReadOnlyNeedsToBeReadable(t *testing.T) {
+	f := newKeysFixture(t)
+	f.record(f.prints...)
+	f.writeKeyFile(f.content, 0o000)
+	if _, err := os.ReadFile(f.keyPath); err == nil {
+		t.Skip("this user reads a file without permission to")
+	}
+	f.wantWarning("permission denied: make the file readable")
+	for _, advice := range []string{"recovery kit", "aside"} {
+		if w := f.keys(0).Warnings[0]; strings.Contains(w, advice) {
+			t.Errorf("warning says %q: %q", advice, w)
+		}
 	}
 }
 

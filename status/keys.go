@@ -28,6 +28,10 @@ type KeyFile struct {
 	Missing bool
 	// Err is why a file that is there can't be read as a key file.
 	Err error
+	// unreadable is true when the file's content can't be read at all.
+	unreadable bool
+	// holdsKey is true when a damaged file still has a key that can be read.
+	holdsKey bool
 	// Fingerprints names its keys, oldest first. It is empty when Missing or
 	// Err is set.
 	Fingerprints []string
@@ -44,18 +48,48 @@ func InspectKeyFile(path string) KeyFile {
 		return k
 	}
 	if err != nil {
-		k.Err = fmt.Errorf("key file %s: %w", path, err)
+		k.Err, k.unreadable = fmt.Errorf("key file %s: %w", path, err), true
 		return k
 	}
 	// Windows reports every file as readable by all.
 	k.OthersCanRead = runtime.GOOS != "windows" && info.Mode().Perm()&0o044 != 0
-	f, err := keys.Read(path)
+	content, err := os.ReadFile(path)
 	if err != nil {
-		k.Err = err
+		k.Err, k.unreadable = fmt.Errorf("read key file: %w", err), true
+		return k
+	}
+	f, err := keys.Parse(content)
+	if err != nil {
+		k.Err, k.holdsKey = fmt.Errorf("key file %s: %w", path, err), holdsAKey(content)
 		return k
 	}
 	k.Fingerprints = f.Fingerprints()
 	return k
+}
+
+// holdsAKey reports whether any key in content can be read, wherever it sits: a
+// joined line or a comment keeps its keys.
+func holdsAKey(content []byte) bool {
+	const prefix = "AGE-SECRET-KEY-"
+	spaced := strings.ReplaceAll(string(content), prefix, " "+prefix)
+	return slices.ContainsFunc(strings.Fields(spaced), func(word string) bool {
+		_, err := keys.Parse([]byte(word))
+		return err == nil
+	})
+}
+
+// Trouble is the line about a key file that is there and gives no keys, or "".
+// It advises moving the file aside only when no key in it can be read.
+func (k KeyFile) Trouble() string {
+	switch {
+	case k.Err == nil:
+		return ""
+	case k.unreadable:
+		return fmt.Sprintf("%v: make the file readable", k.Err)
+	case k.holdsKey:
+		return fmt.Sprintf("%v: keep a copy of the file, correct that line from your recovery kit or take only that line out, then %s", k.Err, runKeyCheck)
+	}
+	return fmt.Sprintf("%v: correct the file from your recovery kit. If there is no kit, move the file aside, then %s", k.Err, runKeyCheck)
 }
 
 // ReadableWarning is the line about a key file other users can read, or "".
@@ -125,7 +159,7 @@ func buildKeys(ctx context.Context, s *store.Store, cfg *config.Config, now time
 	lost := check.Lacking(file.Fingerprints)
 	switch {
 	case file.Err != nil:
-		k.Warnings = append(k.Warnings, fmt.Sprintf("%v: compare it with your recovery kit", file.Err))
+		k.Warnings = append(k.Warnings, file.Trouble())
 	case file.Missing && len(lost) > 0:
 		k.Warnings = append(k.Warnings, fmt.Sprintf("there is no key file at %s, and a kit check recorded %s: save your recovery kit there, then %s",
 			file.Path, KeyNames(lost), runKeyCheck))

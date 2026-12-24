@@ -391,7 +391,7 @@ func TestKeyNewRefusesADamagedKeyFile(t *testing.T) {
 	if err == nil {
 		t.Fatalf("key new succeeded:\n%s", out)
 	}
-	wantContains(t, err.Error(), "line 3", "cut off or mistyped")
+	wantContains(t, err.Error(), "line 3", "cut off or mistyped", "move the file aside")
 	wantNoKey(t, out, err.Error())
 
 	out, err = f.keyCheck(damaged)
@@ -400,6 +400,54 @@ func TestKeyNewRefusesADamagedKeyFile(t *testing.T) {
 	}
 	wantContains(t, err.Error(), "line 3", "move the file aside")
 	wantNoKey(t, out, err.Error())
+}
+
+func TestKeyCommandsKeepTheReadableKeysOfABrokenKeyFile(t *testing.T) {
+	for name, c := range map[string]struct {
+		damage func(keyFile string)
+		want   string
+	}{
+		"a damaged second key": {func(path string) {
+			content, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("read: %v", err)
+			}
+			writeTestFile(t, path, string(content[:len(content)-10]))
+		}, "keep a copy of the file"},
+		"no permission to read": {func(path string) {
+			if err := os.Chmod(path, 0o000); err != nil {
+				t.Fatalf("chmod: %v", err)
+			}
+			if _, err := os.ReadFile(path); err == nil {
+				t.Skip("this user reads a file without permission to")
+			}
+		}, "make the file readable"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newKeyFixture(t)
+			f.newKeys(2)
+			kit := f.keyFile()
+			recorded, _ := f.recorded()
+			c.damage(f.keyPath)
+
+			newOut, newErr := f.keyNew(pastesShownKit)
+			checkOut, checkErr := f.keyCheck(kit + typedEnd)
+			for command, err := range map[string]error{"new": newErr, "check": checkErr} {
+				if err == nil {
+					t.Fatalf("key %s succeeded", command)
+				}
+				wantContains(t, err.Error(), c.want)
+				if strings.Contains(err.Error(), "aside") {
+					t.Errorf("key %s advises to move the file aside: %v", command, err)
+				}
+				wantNoKey(t, err.Error())
+			}
+			wantNoKey(t, newOut, checkOut)
+			if after, _ := f.recorded(); after.AtNs != recorded.AtNs {
+				t.Fatalf("a kit check was recorded")
+			}
+		})
+	}
 }
 
 // A password manager can join two lines or paste one twice.
