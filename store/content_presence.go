@@ -156,3 +156,22 @@ func (s *Store) DestinationHasUploadRecords(ctx context.Context, destination str
 	}
 	return has != 0, nil
 }
+
+// ListVolumesUploadedTo returns the names of the volumes whose runs made an
+// upload record of the destination that still stands.
+func (s *Store) ListVolumesUploadedTo(ctx context.Context, destination string) ([]string, error) {
+	return queryRows(ctx, s.db, `
+		SELECT name FROM volumes WHERE id IN (
+			SELECT r.volume_id FROM remote_objects u JOIN runs r ON r.id = u.uploaded_run_id WHERE u.destination = ?1
+			UNION SELECT r.volume_id FROM remote_packs u JOIN runs r ON r.id = u.uploaded_run_id WHERE u.destination = ?1
+			UNION SELECT r.volume_id FROM remote_paths u JOIN runs r ON r.id = u.written_run_id WHERE u.destination = ?1
+		)
+		ORDER BY name
+	`, scanVolumeName, destination)
+}
+
+func scanVolumeName(s rowScanner) (string, error) {
+	var name string
+	err := s.Scan(&name)
+	return name, err
+}

@@ -7,8 +7,10 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -131,7 +133,22 @@ func (h *packedHandler) rootEmpty(ctx context.Context) (bool, error) { return h.
 
 // firstPush lets a packed layout start over whatever the destination holds:
 // an artifact already at its name is confirmed and adopted, never replaced.
-func (h *packedHandler) firstPush(context.Context, int64) error { return nil }
+// It refuses a root that holds nothing beyond volume markers while squirrel
+// records uploads, which the push would skip.
+func (h *packedHandler) firstPush(ctx context.Context, _ int64) error {
+	recorded, err := h.store.DestinationHasUploadRecords(ctx, h.dest.Name)
+	if err != nil || !recorded {
+		return err
+	}
+	empty, err := h.rootEmpty(ctx)
+	if errors.Is(err, fs.ErrNotExist) || empty {
+		return h.art.uploadsMissing()
+	}
+	if err != nil {
+		return fmt.Errorf("destination %q: check whether the root is empty: %w", h.dest.Name, err)
+	}
+	return nil
+}
 
 func (h *packedHandler) reconcile(ctx context.Context, rep *Report, _, runID int64) error {
 	return h.art.reconcile(ctx, rep, runID)
