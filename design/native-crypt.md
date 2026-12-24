@@ -76,8 +76,9 @@ other users can read.
   compares both ways: a key the kit lacks, a key the key file lacks, and a
   different first or last key, since the first names every file and the last
   encrypts every new one. A match is always recorded. A mismatch says to copy
-  what the key file lacks from the kit and to save the file as a new kit, or,
-  when the two share no key and the kit lacks a recorded one, to change neither.
+  what the key file lacks from the kit and to save the file as a new kit. When
+  the two share no key it says to change neither, unless the kit holds every
+  recorded key and there is one.
   With no key file, a kit with every recorded key is to be saved as `key.txt`.
   One that lacks some asks for a copy that holds them; without one, save this
   one and check again.

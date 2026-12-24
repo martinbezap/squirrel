@@ -573,7 +573,7 @@ stays in the terminal's scrollback, so clear it afterwards.
 With a key file, the new key goes after the old ones. Store the new kit as a
 new entry and keep the old ones.
 
-It refuses while the key file doesn't parse, or lacks a key that a
+It refuses while the key file can't be read or parsed, or lacks a key that a
 [kit check](#squirrel-key-check) recorded. It looks again right before it
 writes: when the key file changed or a key was recorded while it waited, it
 writes nothing.
@@ -603,7 +603,7 @@ nothing and exits with an error.
 | A match, and a recorded key is in neither | Names it. Only a copy that holds it opens what was encrypted with it. |
 | The key file lacks a recorded key | Copy it in, to its place, from a kit that holds it. If none does, check a new copy of the key file, which records the key as lost. |
 | Another mismatch | Copy in what the kit holds beyond it, and check a new copy of the file. |
-| No key shared, and the kit lacks a recorded one | May be another machine's kit: change neither. Check with another copy, or with a new one of the key file. |
+| No key shared, and the kit lacks a recorded key or none is recorded | May be another machine's kit: change neither. Check with another copy, or with a new one of the key file. |
 | The key file can't be read, or links to a disk that isn't there | Make it readable, or connect the disk. |
 | The key file doesn't parse | Keep a copy, correct the named line from the kit or take only that line out, and check again. |
 | No key file, or one without any key; the kit holds every recorded key | Save the kit as `key.txt`, readable only by you. |
