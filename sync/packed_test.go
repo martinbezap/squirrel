@@ -421,6 +421,25 @@ func (f *nativeContentFixture) wantNoSyncRuns(t *testing.T, seeded int) {
 	}
 }
 
+// wantRefusedRuns asserts that the only sync runs recorded are n refused
+// pushes.
+func (f *nativeContentFixture) wantRefusedRuns(t *testing.T, n int) {
+	t.Helper()
+	runs, err := f.store.ListRuns(context.Background(), store.ListRunsOpts{})
+	if err != nil {
+		t.Fatalf("ListRuns: %v", err)
+	}
+	var statuses []string
+	for _, r := range runs {
+		if r.Kind == store.RunKindSync {
+			statuses = append(statuses, r.Status)
+		}
+	}
+	if want := slices.Repeat([]string{store.RunStatusRefused}, n); !slices.Equal(statuses, want) {
+		t.Fatalf("sync runs = %v, want %v", statuses, want)
+	}
+}
+
 // TestPackedDryRunRefusesLayoutFlip: the watermark guard runs in --dry-run
 // too, so a mirror-era history is refused in preview exactly as in a real
 // push — and the refusal writes no runs row.

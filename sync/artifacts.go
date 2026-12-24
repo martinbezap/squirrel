@@ -42,16 +42,6 @@ func (a *artifactStore) root(ctx context.Context, runID int64) (transport, error
 	return a.guarded(ctx, nameGuard{volumeDir: a.volumeDir, runID: runID, content: true, finished: a.runFinished})
 }
 
-// markers gates a push that writes on the volume marker, as a native
-// mirror does: written under --init, which also creates a missing local
-// root, and refused otherwise.
-func (a *artifactStore) markers(ctx context.Context, opts Options) error {
-	if opts.DryRun {
-		return nil
-	}
-	return a.ensureMarker(ctx, opts.Init)
-}
-
 func (a *artifactStore) exists(ctx context.Context, name string) (bool, error) {
 	tr, err := a.root(ctx, 0)
 	if err != nil {

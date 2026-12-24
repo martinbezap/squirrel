@@ -121,8 +121,8 @@ func (h *packedHandler) sealed() {}
 
 func (h *packedHandler) shelf(runID int64) *snapshotShelf { return h.art.shelf(runID) }
 
-func (h *packedHandler) markers(ctx context.Context, _ *Report, _ int64, opts Options) error {
-	return h.art.markers(ctx, opts)
+func (h *packedHandler) markers(ctx context.Context, rep *Report, volumeID int64, opts Options) error {
+	return h.art.gateOnMarker(ctx, rep, volumeID, opts)
 }
 
 func (h *packedHandler) rootEmpty(ctx context.Context) (bool, error) { return h.art.rootEmpty(ctx) }
