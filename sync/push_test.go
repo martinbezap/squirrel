@@ -2,6 +2,7 @@ package sync
 
 import (
 	"context"
+	"database/sql"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/index"
+	"github.com/mbertschler/squirrel/offload"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/volmark"
 )
@@ -407,13 +409,149 @@ func (v twoVolumes) requireRefused(t *testing.T, volume string, lacking int) {
 	if !errors.Is(err, ErrRefused) || rep.Status != store.RunStatusRefused {
 		t.Fatalf("push = status=%q err=%v, want a refusal", rep.Status, err)
 	}
-	for _, part := range []string{fmt.Sprintf("lacks %d file(s)", lacking), "the right root back", "squirrel destination reset one", "--init"} {
+	for _, part := range []string{fmt.Sprintf("lacks %d file(s)", lacking), "the first in ", "the right root or the missing files back", "squirrel verify one", "squirrel destination reset one", "--init"} {
 		if !strings.Contains(err.Error(), part) {
 			t.Fatalf("refusal = %q, want it to hold %q", err, part)
 		}
 	}
 	if after := filesUnder(t, v.dest.Root); !slices.Equal(after, before) {
 		t.Fatalf("the refused push left %v, was %v", after, before)
+	}
+}
+
+func (v twoVolumes) dryRun(t *testing.T, volume string) (Report, error) {
+	t.Helper()
+	return RunPair(context.Background(), v.store, nil, Pair{Volume: v.vols[volume], Destination: v.dest}, Options{DryRun: true})
+}
+
+// requireFreeable asserts how many of the volume's files `squirrel offload`
+// would delete on the word of "one".
+func (v twoVolumes) requireFreeable(t *testing.T, volume string, want int) {
+	t.Helper()
+	rep, err := offload.Offload(context.Background(), v.store, v.vols[volume].Path, offload.Options{
+		Name: volume, Paths: []string{"."}, Require: []string{"one"}, DryRun: true,
+	})
+	if err != nil || rep.Offloaded != want {
+		t.Fatalf("offload %s would free %d file(s), err=%v; want %d: %+v", volume, rep.Offloaded, err, want, rep.Results)
+	}
+}
+
+// lostRoot damages the root of a destination both volumes are on. restore
+// puts it back as it was, and held files of each volume are lacking until
+// then.
+type lostRoot struct {
+	name string
+	held int
+	lose func(t *testing.T, v twoVolumes) (restore func())
+}
+
+var lostRoots = []lostRoot{
+	{"one file deleted", 1, func(t *testing.T, v twoVolumes) func() {
+		return setAside(t, v, func() {
+			for _, dir := range []string{ObjectsDirName, PacksDirName} {
+				found, err := filepath.Glob(filepath.Join(v.dest.Root, dir, strings.Repeat("?", 64)))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(found) > 0 {
+					if err := os.Remove(found[0]); err != nil {
+						t.Fatal(err)
+					}
+					return
+				}
+			}
+			t.Fatal("no object or pack to delete")
+		})
+	}},
+	{"only the volume markers left", 2, func(t *testing.T, v twoVolumes) func() {
+		return setAside(t, v, func() { rootLosses[len(rootLosses)-1].lose(t, v) })
+	}},
+	{"an older copy put back", 1, func(t *testing.T, v twoVolumes) func() {
+		older := t.TempDir()
+		if err := os.CopyFS(older, os.DirFS(v.dest.Root)); err != nil {
+			t.Fatal(err)
+		}
+		content := incompressible(9)
+		v.files["pics"]["c.bin"] = content
+		for _, volume := range []string{"pics", "docs"} {
+			writeFile(t, filepath.Join(v.vols[volume].Path, "c.bin"), content)
+			if _, err := index.Index(context.Background(), v.store, v.vols[volume].Path, index.Options{Name: volume}); err != nil {
+				t.Fatal(err)
+			}
+			v.mustPush(t, volume)
+		}
+		newer := v.dest.Root
+		v.dest.Root = older
+		return func() { v.dest.Root = newer }
+	}},
+}
+
+// setAside keeps a copy of the root, damages the root, and returns what puts
+// the copy in its place.
+func setAside(t *testing.T, v twoVolumes, damage func()) (restore func()) {
+	t.Helper()
+	kept := t.TempDir()
+	if err := os.CopyFS(kept, os.DirFS(v.dest.Root)); err != nil {
+		t.Fatal(err)
+	}
+	damage()
+	return func() {
+		if err := os.RemoveAll(v.dest.Root); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.CopyFS(v.dest.Root, os.DirFS(kept)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestRefusedPushWithdrawsTheProofOfWhatTheRootLacks(t *testing.T) {
+	for layout, packThreshold := range map[string]int64{"packs": 1 << 20, "large objects": 1} {
+		for _, loss := range lostRoots {
+			t.Run(layout+"/"+loss.name, func(t *testing.T) {
+				t.Parallel()
+				v := setupTwoVolumes(t, config.LayoutPacked)
+				v.dest.PackThreshold = packThreshold
+				v.holdTheSameContent(t)
+				v.mustPush(t, "pics")
+				v.mustPush(t, "docs")
+				restore := loss.lose(t, v)
+				files := len(v.files["pics"])
+
+				if _, err := v.dryRun(t, "pics"); !errors.Is(err, ErrRefused) {
+					t.Fatalf("dry run = %v, want a refusal", err)
+				}
+				v.requireFreeable(t, "pics", files)
+				v.requireRefused(t, "pics", loss.held)
+				v.requireFreeable(t, "pics", files-loss.held)
+				v.requireFreeable(t, "docs", files-loss.held)
+
+				restore()
+				if _, err := VerifyRemote(context.Background(), v.store, v.dest); err != nil {
+					t.Fatalf("VerifyRemote: %v", err)
+				}
+				v.requireFreeable(t, "pics", files)
+				v.requireFreeable(t, "docs", files)
+			})
+		}
+	}
+}
+
+func TestRefusedPushReportsAFailedWithdrawal(t *testing.T) {
+	v := setupTwoVolumes(t, config.LayoutPacked)
+	v.mustPush(t, "pics")
+	db, err := sql.Open("sqlite", v.store.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	if _, err := db.Exec(`CREATE TRIGGER no_withdrawal BEFORE UPDATE OF verified_at_ns ON remote_packs BEGIN SELECT RAISE(ABORT, 'no room'); END`); err != nil {
+		t.Fatal(err)
+	}
+	rootLosses[len(rootLosses)-1].lose(t, v)
+	rep, err := v.push(t, "pics", nil)
+	if !errors.Is(err, ErrRefused) || rep.Status != store.RunStatusRefused || !strings.Contains(err.Error(), "no room") {
+		t.Fatalf("push = status=%q err=%v, want a refusal that names the failed withdrawal", rep.Status, err)
 	}
 }
 
@@ -480,6 +618,7 @@ func TestPackedPushLooksOnlyAtWhatItLeavesOut(t *testing.T) {
 			}
 			v.mustPush(t, "docs")
 			v.requireRestore(t, "docs")
+			v.requireFreeable(t, "pics", 1)
 			v.requireRefused(t, "pics", 1)
 		})
 	}
@@ -490,9 +629,7 @@ func TestPackedPushLooksOnlyAtWhatItLeavesOut(t *testing.T) {
 // squirrel records one.
 func TestPushDryRunBeforeTheRootExists(t *testing.T) {
 	v := setupTwoVolumes(t, config.LayoutPacked)
-	dryRun := func() (Report, error) {
-		return RunPair(context.Background(), v.store, nil, Pair{Volume: v.vols["pics"], Destination: v.dest}, Options{DryRun: true})
-	}
+	dryRun := func() (Report, error) { return v.dryRun(t, "pics") }
 	if rep, err := dryRun(); err != nil || rep.Status != store.RunStatusSuccess {
 		t.Fatalf("dry run = status=%q err=%v, want success", rep.Status, err)
 	}
