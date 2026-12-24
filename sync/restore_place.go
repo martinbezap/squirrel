@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"time"
 
@@ -29,16 +30,23 @@ type restorePlacer struct {
 	preserve bool
 	// landed maps the folded spelling of each path holding its content to
 	// that path.
-	landed map[string]string
+	landed  map[string]string
+	cleared map[string]bool
 }
+
+// stagedName matches the names stageRestored gives its temporary files.
+var stagedName = regexp.MustCompile(`^\.squirrel-restore-[0-9]+$`)
 
 // place writes the bytes r yields to rel, stamped with mtime. want, when
 // set, is the BLAKE3 they must hash to; nil places them unchecked. It
 // returns how many bytes it placed.
-func (pl restorePlacer) place(rel string, r io.Reader, want []byte, mtime time.Time) (int64, error) {
+func (pl *restorePlacer) place(rel string, r io.Reader, want []byte, mtime time.Time) (int64, error) {
 	dst := pl.path(rel)
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return 0, fmt.Errorf("create target dir: %w", err)
+	}
+	if err := pl.clearLeftovers(filepath.Dir(dst)); err != nil {
+		return 0, fmt.Errorf("restore %s: clear the leftovers of an interrupted restore: %w", rel, err)
 	}
 	if err := refuseNonRegularTarget(rel, dst); err != nil {
 		return 0, err
@@ -82,6 +90,27 @@ func (pl restorePlacer) refuseSharedName(rel string, want []byte) error {
 		return nil
 	}
 	return fmt.Errorf("refusing to write %s: this disk holds it and %s, restored just before, as one file — restore to a disk that tells the two names apart", rel, other)
+}
+
+// clearLeftovers removes, the first time a restore places a file into dir,
+// the staged files killed restores left there.
+func (pl *restorePlacer) clearLeftovers(dir string) error {
+	if pl.cleared[dir] {
+		return nil
+	}
+	if pl.cleared == nil {
+		pl.cleared = map[string]bool{}
+	}
+	pl.cleared[dir] = true
+	entries, err := os.ReadDir(dir)
+	for _, e := range entries {
+		if e.Type().IsRegular() && stagedName.MatchString(e.Name()) {
+			if rmErr := os.Remove(filepath.Join(dir, e.Name())); !errors.Is(rmErr, os.ErrNotExist) {
+				err = errors.Join(err, rmErr)
+			}
+		}
+	}
+	return err
 }
 
 // holds reports whether rel already holds size bytes hashing to want, so

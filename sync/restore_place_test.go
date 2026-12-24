@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -10,6 +11,8 @@ import (
 	"time"
 
 	"github.com/zeebo/blake3"
+
+	"github.com/mbertschler/squirrel/store"
 )
 
 func blake3Of(s string) []byte {
@@ -99,5 +102,127 @@ func TestPlaceReplacesOrPreserves(t *testing.T) {
 		if got := readFile(t, filepath.Join(dir, RestoreHistoryDirName, "run-7", "a.txt")); got != "old" {
 			t.Fatalf("restore history holds %q, want the replaced old", got)
 		}
+	}
+}
+
+// TestRestoreReplacesItsLeftover: a restore removes the staged file a killed
+// one left in a directory it places into, and nothing else of a like name.
+func TestRestoreReplacesItsLeftover(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, RestoreHistoryDirName), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{".squirrel-restore-1234567", ".squirrel-restore-notes.txt"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("half a fi"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	pl := restorePlacer{target: dir, landed: map[string]string{}}
+	if _, err := pl.place("a.txt", strings.NewReader("alpha"), nil, time.Unix(1, 0)); err != nil {
+		t.Fatal(err)
+	}
+
+	onlyFiles(t, dir, RestoreHistoryDirName, ".squirrel-restore-notes.txt", "a.txt")
+}
+
+// cancelledOnce is a context that cancels itself when it is asked about after
+// happened first reports true, which places a cancel inside a restore.
+type cancelledOnce struct {
+	context.Context
+	cancel   context.CancelFunc
+	happened func() bool
+}
+
+func (c cancelledOnce) Err() error {
+	if c.happened() {
+		c.cancel()
+	}
+	return c.Context.Err()
+}
+
+// interruptRestore restores pair into target, cancelled once a file matching
+// pattern is there, and checks that the run is recorded as failed for it.
+func interruptRestore(t *testing.T, s *store.Store, pair Pair, target, pattern string) Report {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	appeared := func() bool {
+		found, _ := filepath.Glob(filepath.Join(target, pattern))
+		return len(found) > 0
+	}
+	rep, err := Restore(cancelledOnce{ctx, cancel, appeared}, s, pair.Volume, pair.Destination, RestoreOptions{ToPath: target})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("restore = %v, want it cancelled", err)
+	}
+	run, err := s.GetRun(context.Background(), rep.RunID)
+	if err != nil || run.Status != store.RunStatusFailed || run.Error.String != context.Canceled.Error() {
+		t.Fatalf("run = %s %q, %v; want failed, context canceled", run.Status, run.Error.String, err)
+	}
+	return rep
+}
+
+// TestInterruptedMirrorRestore: a restore cancelled between two files writes
+// no other, and one cancelled while writing a file is recorded as failed for
+// the interrupt.
+func TestInterruptedMirrorRestore(t *testing.T) {
+	f := setupMirrorFixtureOn(t, mirrorBackends[0])
+	f.write(t, "a.txt", "alpha")
+	f.write(t, "b.txt", "beta")
+	f.index(t)
+	f.mustPush(t)
+	fresh, err := store.Open(filepath.Join(t.TempDir(), "fresh.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { fresh.Close() })
+
+	for name, s := range map[string]*store.Store{"indexed": f.store, "walked": fresh} {
+		t.Run(name, func(t *testing.T) {
+			rep := interruptRestore(t, s, f.pair, t.TempDir(), "*.txt")
+			if rep.Transfer.Transferred != 1 || rep.Transfer.Errors != 0 {
+				t.Errorf("counters = %+v, want 1 transferred and no failure", rep.Transfer)
+			}
+		})
+	}
+	t.Run("while writing", func(t *testing.T) {
+		interruptRestore(t, f.store, f.pair, t.TempDir(), ".squirrel-restore-*")
+	})
+}
+
+// TestInterruptedContentRestore: a restore cancelled after its first file
+// writes no other.
+func TestInterruptedContentRestore(t *testing.T) {
+	for name, threshold := range map[string]string{"objects": "1B", "pack": "16B"} {
+		t.Run(name, func(t *testing.T) {
+			f := setupNativeContentFixture(t, localContent, threshold)
+			f.write(t, "a.txt", "alpha")
+			f.write(t, "b.txt", "beta")
+			f.write(t, "copy/b.txt", "beta")
+			f.write(t, "copy/a.txt", "alpha")
+			f.index(t)
+			f.mustPush(t)
+
+			rep := interruptRestore(t, f.store, f.pair, t.TempDir(), "*.txt")
+			if rep.Transfer.Transferred != 1 || rep.Transfer.Errors != 0 {
+				t.Errorf("counters = %+v, want 1 transferred and no failure", rep.Transfer)
+			}
+		})
+	}
+}
+
+// TestCancelledRestoreComparesNothing: a packed restore hashes the files that
+// are there before writing any, and a cancel ends that too.
+func TestCancelledRestoreComparesNothing(t *testing.T) {
+	_, dir := placeFixture(t, false)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	ar := &archiveRestore{placer: restorePlacer{target: dir}}
+	var rep Report
+
+	_, err := ar.leaveOutHeld(ctx, &rep, []restoreContent{{size: 3, blake3: blake3Of("old"), paths: []restorePath{{rel: "a.txt"}}}})
+
+	if !errors.Is(err, context.Canceled) || rep.Transfer.Checked != 0 {
+		t.Errorf("leaveOutHeld = %v, checked=%d; want cancelled, 0", err, rep.Transfer.Checked)
 	}
 }

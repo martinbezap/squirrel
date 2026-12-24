@@ -50,18 +50,32 @@ func Read(path string) (*File, error) {
 
 // Parse reads the bytes of a key file or kit: one hybrid key per line, with
 // comments, blank lines and white space around a line ignored. Any other line
-// is refused by its number. Without a key it returns ErrNoKey.
+// is refused by its number, and so are a comment that holds a secret key and a
+// key that appears twice. Without a key it returns ErrNoKey.
 func Parse(content []byte) (*File, error) {
 	var f File
+	lineOf := map[string]int{}
 	for i, line := range strings.Split(string(content), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
+		line, number := strings.TrimSpace(line), i+1
+		if strings.HasPrefix(line, "#") {
+			// A joined line would hide its key, and a later write drop it.
+			if strings.Contains(strings.ToUpper(line), "AGE-SECRET-KEY-") {
+				return nil, fmt.Errorf("line %d: a key inside a comment; put it on a line of its own", number)
+			}
+			continue
+		}
+		if line == "" {
 			continue
 		}
 		key, err := parseKey(line)
 		if err != nil {
-			return nil, fmt.Errorf("line %d: %w", i+1, err)
+			return nil, fmt.Errorf("line %d: %w", number, err)
 		}
+		// Keys are added at the end, so the later copy is the one to delete.
+		if first, repeated := lineOf[line]; repeated {
+			return nil, fmt.Errorf("line %d repeats the key of line %d; delete line %d", number, first, number)
+		}
+		lineOf[line] = number
 		f.keys = append(f.keys, key)
 	}
 	if len(f.keys) == 0 {
@@ -84,7 +98,7 @@ func parseKey(line string) (*age.HybridIdentity, error) {
 	case strings.HasPrefix(line, "age1"):
 		return nil, errors.New("a public key (recipient) where a secret key belongs")
 	default:
-		return nil, errors.New("neither a key, a comment nor blank")
+		return nil, errors.New("neither a key, a comment nor blank; look for invisible characters, such as a byte order mark")
 	}
 }
 
@@ -114,7 +128,8 @@ func (f *File) Recipient() *age.HybridRecipient {
 }
 
 // Identities is every key, for age.Decrypt: a file from before a key was
-// added opens with an older one.
+// added opens with an older one. The String method of each returns the secret
+// key, so printing the result shows every key.
 func (f *File) Identities() []age.Identity {
 	identities := make([]age.Identity, len(f.keys))
 	for i, key := range f.keys {
