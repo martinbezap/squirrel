@@ -53,7 +53,7 @@ for user content:
 |---|---|
 | `.squirrel-history/run-<id>/` | Prior bytes of the files a sync run replaced on a [mirror](/squirrel/layouts/mirror/). |
 | `.squirrel-index/` | Ride-along [index snapshots](/squirrel/configuration/index-snapshots/), and a mirror's receipts. |
-| `.squirrel-restore-history/run-<id>/` | Files displaced by an [`--in-place` restore](/squirrel/guides/restore/). |
+| `.squirrel-restore-history/run-<id>/` | Files displaced by an [`--in-place` restore](/squirrel/guides/restore/). Where `run-<id>/` already holds that path, the file goes to `run-<id>-2/`, then `run-<id>-3/`. |
 | `.squirrel-staging/run-<id>/` | In-flight writes on a destination, renamed onto their names once confirmed. |
 
 A directory literally called `.squirrel-history` or `.squirrel-staging` in your

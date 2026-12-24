@@ -19,9 +19,10 @@ import (
 // stamped and flushed, and is then renamed over the path: a crash never
 // leaves a half-written file at a path, and bytes that fail their check
 // never reach one. With preserve, a file the path already held first moves
-// into .squirrel-restore-history/run-<id>/. A file one restore left content
-// at is never replaced with other content under another spelling of its
-// name, as a disk that folds names would.
+// into .squirrel-restore-history/run-<id>/, or run-<id>-2/ and so on, without
+// replacing anything there. A file one restore left content at is never
+// replaced with other content under another spelling of its name, as a disk
+// that folds names would.
 type restorePlacer struct {
 	target   string
 	runID    int64
@@ -146,7 +147,7 @@ func (pl restorePlacer) commit(rel, dst, tmp string) error {
 	return syncLocalDir(filepath.Dir(dst))
 }
 
-// backupExisting moves an existing regular file at dst under the per-run
+// backupExisting moves an existing regular file at dst under the
 // restore-history subtree so an in-place restore never destroys prior
 // bytes — the local-side counterpart of a mirror's .squirrel-history. The
 // caller has already refused any non-regular destination, so dst is absent
@@ -157,7 +158,10 @@ func (pl restorePlacer) backupExisting(rel, dst string) error {
 	} else if err != nil {
 		return fmt.Errorf("stat existing %s: %w", rel, err)
 	}
-	backup := filepath.Join(pl.target, RestoreHistoryDirName, "run-"+strconv.FormatInt(pl.runID, 10), filepath.FromSlash(rel))
+	backup, err := pl.freeHistoryPath(rel)
+	if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(backup), 0o755); err != nil {
 		return fmt.Errorf("create restore-history dir: %w", err)
 	}
@@ -165,6 +169,25 @@ func (pl restorePlacer) backupExisting(rel, dst string) error {
 		return fmt.Errorf("preserve overwritten %s: %w", rel, err)
 	}
 	return nil
+}
+
+// freeHistoryPath returns the first of run-<id>/, run-<id>-2/, run-<id>-3/ in
+// the restore history that holds nothing at rel. A run id comes round again
+// when the index is installed again from the same snapshot.
+func (pl restorePlacer) freeHistoryPath(rel string) (string, error) {
+	run := filepath.Join(pl.target, RestoreHistoryDirName, "run-"+strconv.FormatInt(pl.runID, 10))
+	dir := run
+	for n := 2; ; n++ {
+		backup := filepath.Join(dir, filepath.FromSlash(rel))
+		_, err := os.Lstat(backup)
+		if errors.Is(err, os.ErrNotExist) {
+			return backup, nil
+		}
+		if err != nil {
+			return "", fmt.Errorf("stat restore history for %s: %w", rel, err)
+		}
+		dir = run + "-" + strconv.Itoa(n)
+	}
 }
 
 // refuseNonRegularTarget refuses to write when the destination already

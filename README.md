@@ -214,7 +214,7 @@ cloud      = true   # ride a copy along to the destination (default true)
 cloud_keep = 7      # snapshots kept per <dest>/<volume>/.squirrel-index/ (0 = keep all)
 ```
 
-`enabled = false` disables both halves; `cloud = false` keeps the local snapshot but uploads nothing. Snapshots are named `index-<ISO8601>-run-<id>.db` — lexically sortable and traceable to the run that produced them. A snapshot is taken after each volume and destination pair syncs, so `keep` counts one local snapshot per pair; a snapshot or upload failure is surfaced as a warning but never fails the sync.
+`enabled = false` disables both halves; `cloud = false` keeps the local snapshot but uploads nothing. Snapshots are named `index-<ISO8601>-run-<id>.db` — lexically sortable and traceable to the run that produced them. A snapshot is taken after each volume and destination pair syncs. Locally, each `squirrel sync` keeps only its last, so `keep` counts syncs (under the agent, which syncs one pair at a time, pairs); a snapshot or upload failure is surfaced as a warning but never fails the sync.
 
 > **Privacy.** The ride-along payload is the *full global* `index.db` — paths and BLAKE3 hashes for **all** volumes (never file contents). It lands beside your data, in clear: whoever can read the destination can read your paths.
 

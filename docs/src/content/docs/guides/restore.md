@@ -80,18 +80,14 @@ side. Nothing is destroyed.
 A [packed](/squirrel/layouts/packed/) destination has no mirrored tree to copy,
 so restore works from the **local index**:
 
-1. Each path is resolved to its content BLAKE3 in the index.
+1. Each path is resolved to its content BLAKE3 in the index. A path that already
+   holds its indexed bytes is left alone and counted as already correct.
 2. The index says where that content is: an object of its own under `objects/`,
    or a member of a `tar.zst` pack under `packs/`.
-3. Each pack is fetched **once** — one download serves every requested file in
-   it.
+3. Each pack is fetched **once**: one download serves every file that needs it,
+   and an object or pack that no path needs is not fetched.
 4. Every object and pack member is **hashed with BLAKE3 and compared** before it
    is written, so a misplaced or corrupted byte is refused rather than restored.
-
-A packed restore writes every file it brings back, also one the target already
-holds unchanged. Restoring offloaded files with `--in-place` therefore moves the
-files still there into `.squirrel-restore-history/` and writes them again, so
-allow the disk space for both.
 
 :::note[Restoring when the local index is lost]
 If the index is gone, first recover it with

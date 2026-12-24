@@ -22,16 +22,16 @@ type lostMachine struct {
 	volumes []string
 }
 
-// loseMachine indexes and syncs the volumes in one sync invocation, then
-// deletes everything the machine held, leaving the config and the
-// destination.
+// loseMachine is loseMachineAfter with a mirror and nothing done before the loss.
 func loseMachine(t *testing.T, volumes ...string) lostMachine {
 	t.Helper()
-	return loseMachineAfter(t, "", nil, volumes...)
+	return loseMachineAfter(t, "layout = \"mirror\"\n", nil, volumes...)
 }
 
-// loseMachineAfter is loseMachine with extra settings for the destination,
-// and beforeLoss run on the synced machine.
+// loseMachineAfter indexes and syncs the volumes in one sync invocation to a
+// destination with the extra settings, runs beforeLoss on the synced machine,
+// then deletes everything the machine held, leaving the config and the
+// destination.
 func loseMachineAfter(t *testing.T, destSettings string, beforeLoss func(lostMachine), volumes ...string) lostMachine {
 	t.Helper()
 	root := t.TempDir()
@@ -207,30 +207,79 @@ func TestRecoverRefusesAnOccupiedFolder(t *testing.T) {
 	}
 }
 
-// TestRecoverFailedVolumeIsFinishedWithRestore pins the advice recover gives
-// when a restore fails halfway: a second recover run is refused at the first
-// restored volume, and `restore` finishes the failed volume and the rest.
-func TestRecoverFailedVolumeIsFinishedWithRestore(t *testing.T) {
+// TestSecondRecoverFinishesAnInterruptedOne: when a volume's restore fails,
+// running recover again after the cause is fixed restores the rest, and keeps
+// a local file that differs from the index in the restore history.
+func TestSecondRecoverFinishesAnInterruptedOne(t *testing.T) {
 	m := loseMachine(t, "docs", "music", "photos")
 	copyOnDest := filepath.Join(m.dest, "music", "sub", "b.txt")
 	writeTestFile(t, copyOnDest, "damaged")
 
-	_, err := runCLIExpectErr(t, m.recoverArgs()...)
-	for _, want := range []string{"restore music", "squirrel restore <volume> --from backup", "--in-place"} {
+	out, err := runCLIExpectErr(t, m.recoverArgs()...)
+	if !strings.Contains(out, ".squirrel-restore-history/") {
+		t.Errorf("plan does not say where replaced files go:\n%s", out)
+	}
+	for _, want := range []string{"restore music", "run recover again"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error = %v; want it to mention %q", err, want)
 		}
 	}
+
 	writeTestFile(t, copyOnDest, "music beta")
+	writeTestFile(t, filepath.Join(m.path("docs"), "a.txt"), "edited between the runs")
+	runCLI(t, m.recoverArgs()...)
 
-	_, err = runCLIExpectErr(t, m.recoverArgs()...)
-	if !strings.Contains(err.Error(), "restore docs") {
-		t.Errorf("second run error = %v; want a refusal at docs", err)
-	}
-
-	runCLI(t, m.args("restore", "music", "--from", "backup", "--in-place")...)
-	runCLI(t, m.args("restore", "photos", "--from", "backup")...)
 	for _, v := range m.volumes {
 		m.checkRestored(t, v)
+	}
+	kept, err := filepath.Glob(filepath.Join(m.path("docs"), ".squirrel-restore-history", "run-*", "a.txt"))
+	if err != nil || len(kept) != 1 {
+		t.Fatalf("restore history = %v, %v; want one replaced a.txt", kept, err)
+	}
+	if got, err := os.ReadFile(kept[0]); err != nil || string(got) != "edited between the runs" {
+		t.Errorf("restore history holds %q, %v; want the replaced bytes", got, err)
+	}
+}
+
+// TestRepeatedRecoverKeepsEveryReplacedFile: every recover runs against the
+// same index snapshot, so under the same run number. A repeated one leaves
+// restored files where they are, and each one that replaces a file adds it to
+// the restore history beside the files kept before.
+func TestRepeatedRecoverKeepsEveryReplacedFile(t *testing.T) {
+	for _, layout := range []string{"mirror", "packed"} {
+		t.Run(layout, func(t *testing.T) {
+			m := loseMachineAfter(t, "layout = \""+layout+"\"\n", nil, "docs")
+			history := filepath.Join(m.path("docs"), ".squirrel-restore-history")
+
+			runCLI(t, m.recoverArgs()...)
+			runCLI(t, m.recoverArgs()...)
+			if _, err := os.Stat(history); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("a recover of restored files wrote a restore history (err=%v)", err)
+			}
+
+			edits := []string{"edit 1", "edit 2", "edit 3"}
+			for _, edit := range edits {
+				writeTestFile(t, filepath.Join(m.path("docs"), "a.txt"), edit)
+				runCLI(t, m.recoverArgs()...)
+			}
+
+			m.checkRestored(t, "docs")
+			paths, err := filepath.Glob(filepath.Join(history, "run-*", "a.txt"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var kept []string
+			for _, p := range paths {
+				body, err := os.ReadFile(p)
+				if err != nil {
+					t.Fatal(err)
+				}
+				kept = append(kept, string(body))
+			}
+			slices.Sort(kept)
+			if !slices.Equal(kept, edits) {
+				t.Errorf("restore history holds %q, want %q", kept, edits)
+			}
+		})
 	}
 }
