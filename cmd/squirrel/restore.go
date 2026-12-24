@@ -13,10 +13,11 @@ import (
 	"github.com/mbertschler/squirrel/sync"
 )
 
-// unfinishedRestoreWarning is what an operator must not do before a restore
-// that stopped part way has been run to its end.
+// unfinishedRestoreWarning is what to tell an operator whose restore stopped
+// part way.
 const unfinishedRestoreWarning = "Until then keep the agent stopped and don't run " +
-	"`squirrel index` and then `squirrel sync`: that records the files not yet restored as missing, and they stay out"
+	"`squirrel index` and then `squirrel sync`: that records the files not yet restored as missing, and they stay out. " +
+	"If a file can't be brought back at all, restore the rest and then run `squirrel index`, which records that file as missing"
 
 // newRestoreCmd returns the `squirrel restore <volume>` cobra command. By
 // default it restores to the volume's declared path, overwriting whatever

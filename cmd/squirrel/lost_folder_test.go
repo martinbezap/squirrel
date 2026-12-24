@@ -245,6 +245,24 @@ func TestUnfinishedRestoreWarns(t *testing.T) {
 	}
 }
 
+// TestRestoreOfADamagedOnlyCopyCanBeClosed: the way out the warning names
+// records the file as missing, and the restore then ends.
+func TestRestoreOfADamagedOnlyCopyCanBeClosed(t *testing.T) {
+	m := newMachine(t, "layout = \"mirror\"\n", "docs")
+	m.indexAndSync(t, "--init")
+	writeTestFile(t, filepath.Join(m.dest, "docs", "sub", "b.txt"), "damaged")
+	m.emptyDocs(t, true)
+	restore := []string{"--config", m.cfgPath, "restore", "docs", "--in-place"}
+
+	_, failed := runCLIExpectErr(t, restore...)
+	indexed := runCLI(t, "--config", m.cfgPath, "index", "docs")
+	runCLI(t, restore...)
+
+	if failed == nil || !strings.Contains(indexed, "unchanged=1 missing=1") {
+		t.Errorf("a restore with a damaged file = %v, then index:\n%s", failed, indexed)
+	}
+}
+
 // TestInterruptedRestoreWarns: an interrupt part way says the same.
 func TestInterruptedRestoreWarns(t *testing.T) {
 	m := newMachine(t, "layout = \"mirror\"\n", "docs")
