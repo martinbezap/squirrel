@@ -458,6 +458,7 @@ func TestOffloadKeepsAnEditTheNodeRefused(t *testing.T) {
 		t.Errorf("status = %q, want partial", rep.Status)
 	}
 	p.requireKept(t, "doc.md")
+	p.requireEditReaches(t, "new.txt")
 
 	v, err := p.nas.GetVolumeByName(ctx, "pics")
 	if err != nil {
@@ -472,6 +473,23 @@ func TestOffloadKeepsAnEditTheNodeRefused(t *testing.T) {
 	}
 	if got, err := os.ReadFile(nasCopy); err != nil || string(got) != "second edit" {
 		t.Fatalf("nas holds %q, %v; want the second edit", got, err)
+	}
+}
+
+// requireEditReaches delivers rel while another path is frozen on nas, edits it
+// and syncs again. nas heard success for what it took, so the edit replaces it
+// without a conflict and only the frozen path is refused.
+func (p *peerWord) requireEditReaches(t *testing.T, rel string) {
+	t.Helper()
+	for _, body := range []string{"delivered", "edited"} {
+		p.lapWrites(t, rel, body)
+		rep, err := SyncNode(context.Background(), p.lap, p.lapVol, p.nasNode, Options{})
+		if err != nil || len(rep.NodeContested) != 1 || len(rep.NodeConflicts) != 0 {
+			t.Fatalf("sync of %s %s: contested=%+v conflicts=%+v err=%v, want the frozen path alone", body, rel, rep.NodeContested, rep.NodeConflicts, err)
+		}
+	}
+	if got, err := os.ReadFile(filepath.Join(p.nasVol.Path, rel)); err != nil || string(got) != "edited" {
+		t.Fatalf("nas holds %q, %v; want the edit", got, err)
 	}
 }
 
