@@ -195,7 +195,9 @@ func contentCrashScenario(t *testing.T, f *nativeContentFixture) {
 	f.write(t, "big.txt", "a larger file")
 	f.write(t, "gone.txt", "gone, soon")
 	f.index(t)
-	f.mustPush(t)
+	if rep, err := f.push(t, Options{Init: true}); err != nil || rep.Status != store.RunStatusSuccess {
+		t.Fatalf("first push: status=%q err=%v", rep.Status, err)
+	}
 	if err := os.Remove(filepath.Join(f.src, "gone.txt")); err != nil {
 		t.Fatal(err)
 	}
@@ -205,9 +207,29 @@ func contentCrashScenario(t *testing.T, f *nativeContentFixture) {
 	f.index(t)
 }
 
-func recordContentCalls(t *testing.T, b contentBackend, threshold string) []transportCall {
+// contentSetup is one destination the content crash tests run on.
+type contentSetup struct {
+	name  string
+	build func(t *testing.T) *nativeContentFixture
+}
+
+// contentSetups are every backend and pack_threshold, plain and encrypted.
+func contentSetups() []contentSetup {
+	var out []contentSetup
+	for _, b := range contentBackends {
+		for _, threshold := range contentThresholds {
+			plain := func(t *testing.T) *nativeContentFixture { return setupNativeContentFixture(t, b, threshold) }
+			out = append(out,
+				contentSetup{b.name + "/" + threshold, plain},
+				contentSetup{b.name + "/" + threshold + "/encrypted", func(t *testing.T) *nativeContentFixture { return plain(t).encrypt(t) }})
+		}
+	}
+	return out
+}
+
+func recordContentCalls(t *testing.T, setup contentSetup) []transportCall {
 	t.Helper()
-	f := setupNativeContentFixture(t, b, threshold)
+	f := setup.build(t)
 	f.oneAtATime()
 	contentCrashScenario(t, f)
 	var calls []transportCall
@@ -226,21 +248,19 @@ func recordContentCalls(t *testing.T, b contentBackend, threshold string) []tran
 // was. The next clean push lands the rest, a verify pass re-confirms every
 // artifact, and a restore returns the volume.
 func TestNativeContentCrashAtEveryTransportCall(t *testing.T) {
-	for _, b := range contentBackends {
-		for _, threshold := range contentThresholds {
-			t.Run(b.name+"/"+threshold, func(t *testing.T) {
-				for i, c := range recordContentCalls(t, b, threshold) {
-					for _, mode := range crashModesFor(c) {
-						t.Run(fmt.Sprintf("%03d-%s-%s-%s", i, c.op, path.Base(c.name), crashModeNames[mode]), func(t *testing.T) {
-							t.Parallel()
-							runContentCrashAt(t, b, threshold, func(f *nativeContentFixture) (Report, error) {
-								return f.pushCrashing(t, crashAtCall(i), mode)
-							})
+	for _, setup := range contentSetups() {
+		t.Run(setup.name, func(t *testing.T) {
+			for i, c := range recordContentCalls(t, setup) {
+				for _, mode := range crashModesFor(c) {
+					t.Run(fmt.Sprintf("%03d-%s-%s-%s", i, c.op, path.Base(c.name), crashModeNames[mode]), func(t *testing.T) {
+						t.Parallel()
+						runContentCrashAt(t, setup, func(f *nativeContentFixture) (Report, error) {
+							return f.pushCrashing(t, crashAtCall(i), mode)
 						})
-					}
+					})
 				}
-			})
-		}
+			}
+		})
 	}
 }
 
@@ -250,26 +270,24 @@ func TestNativeContentCrashAtEveryTransportCall(t *testing.T) {
 // artifact the destination does not hold; the next clean push lands the
 // rest.
 func TestNativeContentPowerCutAtEveryTransportCall(t *testing.T) {
-	for _, b := range contentBackends {
-		for _, threshold := range contentThresholds {
-			t.Run(b.name+"/"+threshold, func(t *testing.T) {
-				for i, c := range recordContentCalls(t, b, threshold) {
-					for _, cut := range powerCuts {
-						t.Run(fmt.Sprintf("%03d-%s-%s-%s", i, c.op, path.Base(c.name), cut.name), func(t *testing.T) {
-							t.Parallel()
-							runContentCrashAt(t, b, threshold, func(f *nativeContentFixture) (Report, error) {
-								return f.pushCuttingPower(t, crashAtCall(i), cut.mode, cut.keep)
-							})
+	for _, setup := range contentSetups() {
+		t.Run(setup.name, func(t *testing.T) {
+			for i, c := range recordContentCalls(t, setup) {
+				for _, cut := range powerCuts {
+					t.Run(fmt.Sprintf("%03d-%s-%s-%s", i, c.op, path.Base(c.name), cut.name), func(t *testing.T) {
+						t.Parallel()
+						runContentCrashAt(t, setup, func(f *nativeContentFixture) (Report, error) {
+							return f.pushCuttingPower(t, crashAtCall(i), cut.mode, cut.keep)
 						})
-					}
+					})
 				}
-			})
-		}
+			}
+		})
 	}
 }
 
-func runContentCrashAt(t *testing.T, b contentBackend, threshold string, crash func(*nativeContentFixture) (Report, error)) {
-	f := setupNativeContentFixture(t, b, threshold)
+func runContentCrashAt(t *testing.T, setup contentSetup, crash func(*nativeContentFixture) (Report, error)) {
+	f := setup.build(t)
 	f.oneAtATime()
 	contentCrashScenario(t, f)
 	before := hashesOutsideStaging(t, f.dst)

@@ -160,19 +160,20 @@ func TestARepeatedKeyIsRefused(t *testing.T) {
 	assertContent(t, path, repeated)
 }
 
-// The whole message is compared, since age's own errors quote their input.
+// Every refusal of a line is written out whole, once; the whole message is
+// compared, since age's own errors quote their input.
 func TestRefusalMessages(t *testing.T) {
-	for name, tc := range map[string]struct{ line, want string }{
-		"mistyped key": {
-			testKey[:30] + "B" + testKey[31:],
-			"line 1: a hybrid key that is cut off or mistyped",
-		},
-		"byte order mark": {
-			"\ufeff" + testKey,
-			"line 1: neither a key, a comment nor blank; look for invisible characters, such as a byte order mark",
-		},
+	const neither = "line 1: neither a key, a comment nor blank; look for invisible characters, such as a byte order mark"
+	for name, tc := range map[string]struct{ content, want string }{
+		"no key":          {"# a comment\n", "no key in it"},
+		"mistyped key":    {testKey[:30] + "B" + testKey[31:], "line 1: a hybrid key that is cut off or mistyped"},
+		"classic key":     {classicKey, "line 1: a classic X25519 key; only hybrid post-quantum keys are accepted"},
+		"public key":      {"age1example", "line 1: a public key (recipient) where a secret key belongs"},
+		"byte order mark": {"\ufeff" + testKey, neither},
+		"key in comment":  {"# " + testKey, "line 1: a key inside a comment; put it on a line of its own"},
+		"repeated key":    {testKey + "\n" + testKey, "line 2 repeats the key of line 1; delete line 2"},
 	} {
-		if _, err := Parse([]byte(tc.line)); err == nil || err.Error() != tc.want {
+		if _, err := Parse([]byte(tc.content)); err == nil || err.Error() != tc.want {
 			t.Errorf("%s: Parse = %v, want %q", name, err, tc.want)
 		}
 	}

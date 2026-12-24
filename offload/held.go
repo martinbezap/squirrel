@@ -83,7 +83,7 @@ func loadHolders(ctx context.Context, s *store.Store, opts UnheldOptions) (*hold
 		}
 	}
 	var err error
-	h.gate, err = loadGate(ctx, s, opts.VolumeID, peers, store.NowNs(), 0)
+	h.gate, err = loadGate(ctx, s, opts.VolumeID, peers, nil, nil, store.NowNs(), 0)
 	return h, err
 }
 

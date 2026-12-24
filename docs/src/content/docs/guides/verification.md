@@ -119,7 +119,8 @@ in the run's audit trail.
 [`offload`](/squirrel/guides/offloading/) frees a file only while something
 verified proves it on each required destination. Otherwise it refuses the file as
 **not content-verified**. `squirrel verify <destination>` shows which case you
-have.
+have. A recorded [loss of a key](/squirrel/layouts/encrypted/) refuses every file
+on an encrypted destination this way until `verify` proves it again.
 
 ### An object or pack is gone, changed or unreadable
 

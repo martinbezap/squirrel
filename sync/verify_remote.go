@@ -3,7 +3,9 @@ package sync
 import (
 	"context"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"path"
 	"slices"
 
 	"github.com/mbertschler/squirrel/config"
@@ -33,6 +35,9 @@ type RemoteVerifyReport struct {
 	// remote listing.
 	Missing    []string
 	Mismatched []RemoteObjectMismatch
+	// StoredAs maps the hash of a missing or mismatched object or pack to
+	// its file's name under the destination root, where the two differ.
+	StoredAs map[string]string
 	// Unchecked counts recorded objects and packs that are present but
 	// that this pass could not hash: an sftp server without the hash
 	// command or one recorded under another hash_algo, which keeps its
@@ -213,16 +218,16 @@ func verifyThrough(ctx context.Context, s *store.Store, dest *config.Destination
 	if err != nil {
 		return err
 	}
-	tr, err := openReadOnly(ctx, dest)
+	tr, names, err := openReadOnly(ctx, dest, volumes...)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tr.Close() }()
-	if err := requireVolumeMarkers(ctx, tr, dest, volumes); err != nil {
+	if err := requireVolumeMarkers(ctx, tr, dest, names, volumes); err != nil {
 		return fmt.Errorf("%w; nothing was checked", err)
 	}
-	pass := &packedPass{s: s, dest: dest, rep: rep, lostIn: map[int64]bool{}}
-	verifyErr := pass.run(ctx, transportChecksums{tr: tr, dest: dest, volumes: volumes}, rows, packs)
+	pass := &packedPass{s: s, dest: dest, names: names, rep: rep, lostIn: map[int64]bool{}}
+	verifyErr := pass.run(ctx, transportChecksums{tr: tr, dest: dest, names: names, volumes: volumes}, rows, packs)
 	if err := demoteVolumes(ctx, s, dest.Name, pass.lostIn); err != nil && verifyErr == nil {
 		verifyErr = err
 	}
@@ -286,20 +291,29 @@ func syncedVolumes(ctx context.Context, s *store.Store, destination string) ([]s
 }
 
 // packedPass is one verify pass over a packed destination: where it reports,
-// the volumes holding a file of an artifact whose proof it withdrew, and the
-// artifacts it could not read.
+// the volumes holding a file of an artifact whose proof it withdrew, the
+// artifacts it could not read, and those no key in the key file opens.
 type packedPass struct {
-	s      *store.Store
-	dest   *config.Destination
-	rep    *RemoteVerifyReport
-	lostIn map[int64]bool
-	unread unreadFiles
+	s       *store.Store
+	dest    *config.Destination
+	names   namer
+	rep     *RemoteVerifyReport
+	lostIn  map[int64]bool
+	unread  unreadFiles
+	keyless keylessFiles
+}
+
+// keylessFiles are the files a pass found as recorded that no key in the key
+// file opens.
+type keylessFiles struct {
+	count int
+	first string
 }
 
 // run sweeps the destination's recorded content objects and its recorded
 // packs — one fingerprint check per pack vouching for all its members.
 // Either sweep can be empty. A pass with unread artifacts fails once both
-// sweeps are through.
+// sweeps are through, and so does one with files no key opens.
 func (p *packedPass) run(ctx context.Context, src transportChecksums, rows []store.RemoteObjectRecord, packs []store.RemotePackRecord) error {
 	if len(rows) > 0 {
 		if err := p.verifyObjects(ctx, src, rows); err != nil {
@@ -311,12 +325,42 @@ func (p *packedPass) run(ctx context.Context, src transportChecksums, rows []sto
 			return err
 		}
 	}
-	return p.unread.err()
+	return errors.Join(p.keylessErr(), p.unread.err())
+}
+
+func (p *packedPass) keylessErr() error {
+	if p.keyless.count == 0 {
+		return nil
+	}
+	return fmt.Errorf("no key in %s opens %d file(s) on %q, the first %s under the root: the files are as they were sent, sealed for another key. Copy that key into the key file from a kit that holds it and run `squirrel verify` again; until then offload does not rely on them",
+		p.dest.KeyFile, p.keyless.count, p.dest.Name, p.keyless.first)
+}
+
+// opens reports whether a key in the key file opens the file at name, whose
+// bytes the pass found as recorded. It reads the header alone.
+func (p *packedPass) opens(ctx context.Context, src transportChecksums, name string) (bool, error) {
+	if !p.dest.Encrypted {
+		return true, nil
+	}
+	rc, err := src.tr.Get(ctx, name)
+	switch {
+	case err == nil:
+		_ = rc.Close()
+		return true, nil
+	case noKeyOpens(err):
+		if p.keyless.count == 0 {
+			p.keyless.first = name
+		}
+		p.keyless.count++
+		return false, nil
+	}
+	return false, p.unread.note(ctx, src.tr, p.dest, p.names, src.volumes, fmt.Errorf("open %s: %w", name, err))
 }
 
 // loseObject withdraws the proof a recorded object gave, once the pass found
 // it gone or different, or could not read it.
 func (p *packedPass) loseObject(ctx context.Context, row store.RemoteObjectRecord) error {
+	p.noteStoredAs(row.Blake3, objectName(p.names, row.Blake3))
 	if err := p.s.WithdrawRemoteObjectVerification(ctx, row.ContentID, p.dest.Name); err != nil {
 		return err
 	}
@@ -325,10 +369,22 @@ func (p *packedPass) loseObject(ctx context.Context, row store.RemoteObjectRecor
 
 // losePack is loseObject for a pack and every content it holds.
 func (p *packedPass) losePack(ctx context.Context, row store.RemotePackRecord) error {
+	p.noteStoredAs(row.PackKey, packName(p.names, row.PackKey))
 	if err := p.s.WithdrawRemotePackVerification(ctx, row.PackID, p.dest.Name); err != nil {
 		return err
 	}
 	return p.noteLost(p.s.ListVolumesHoldingPack(ctx, row.PackID))
+}
+
+func (p *packedPass) noteStoredAs(hash []byte, name string) {
+	key := hex.EncodeToString(hash)
+	if p.rep == nil || path.Base(name) == key {
+		return
+	}
+	if p.rep.StoredAs == nil {
+		p.rep.StoredAs = map[string]string{}
+	}
+	p.rep.StoredAs[key] = name
 }
 
 func (p *packedPass) noteLost(volumeIDs []int64, err error) error {
@@ -354,10 +410,11 @@ func countUnchecked(rep *RemoteVerifyReport, fingerprinted bool, pending *int) {
 
 // contentMismatch is the finding when a destination reports the BLAKE3 of an
 // artifact whose name says what its BLAKE3 must be (an object's content hash,
-// a pack's key) and the two differ.
-func contentMismatch(hashes map[string]string, want []byte) (RemoteObjectMismatch, bool) {
+// a pack's key) and the two differ. An encrypted destination stores other
+// bytes than the name speaks of, and its recorded fingerprint is the check.
+func contentMismatch(dest *config.Destination, hashes map[string]string, want []byte) (RemoteObjectMismatch, bool) {
 	got := hashes[store.ChecksumAlgoBlake3]
-	if got == "" || got == hex.EncodeToString(want) {
+	if dest.Encrypted || got == "" || got == hex.EncodeToString(want) {
 		return RemoteObjectMismatch{}, false
 	}
 	return RemoteObjectMismatch{Hash: hex.EncodeToString(want), Algo: store.ChecksumAlgoBlake3, Recorded: hex.EncodeToString(want), Actual: got}, true
@@ -372,7 +429,7 @@ func (p *packedPass) verifyObjects(ctx context.Context, src transportChecksums, 
 		return fmt.Errorf("read object checksums from %q: %w", dest.Name, err)
 	}
 	p.unread.add(got.unread)
-	names := namerFor(dest)
+	names := p.names
 	matched := 0
 	for _, row := range rows {
 		hash := hex.EncodeToString(row.Blake3)
@@ -394,7 +451,7 @@ func (p *packedPass) verifyObjects(ctx context.Context, src transportChecksums, 
 			countUnchecked(rep, row.ChecksumAlgo.Valid, &rep.Pending)
 			continue
 		}
-		if m, bad := contentMismatch(hashes, row.Blake3); bad {
+		if m, bad := contentMismatch(dest, hashes, row.Blake3); bad {
 			rep.Mismatched = append(rep.Mismatched, m)
 			if err := p.loseObject(ctx, row); err != nil {
 				return err
@@ -407,10 +464,20 @@ func (p *packedPass) verifyObjects(ctx context.Context, src transportChecksums, 
 		}
 		actual := hashes[row.ChecksumAlgo.String]
 		if actual == row.Checksum.String {
-			if err := s.MarkRemoteObjectVerified(ctx, row.ContentID, dest.Name, store.NowNs()); err != nil {
-				return fmt.Errorf("stamp verification of %s: %w", hash, err)
+			opens, err := p.opens(ctx, src, objectName(names, row.Blake3))
+			switch {
+			case err != nil:
+				return err
+			case !opens:
+				if err := p.loseObject(ctx, row); err != nil {
+					return err
+				}
+			default:
+				if err := s.MarkRemoteObjectVerified(ctx, row.ContentID, dest.Name, store.NowNs()); err != nil {
+					return fmt.Errorf("stamp verification of %s: %w", hash, err)
+				}
+				rep.Verified++
 			}
-			rep.Verified++
 			continue
 		}
 		rep.Mismatched = append(rep.Mismatched, RemoteObjectMismatch{
@@ -438,7 +505,7 @@ func (p *packedPass) verifyPacks(ctx context.Context, src transportChecksums, pa
 		return fmt.Errorf("read pack checksums from %q: %w", dest.Name, err)
 	}
 	p.unread.add(got.unread)
-	names := namerFor(dest)
+	names := p.names
 	for _, row := range packs {
 		key := hex.EncodeToString(row.PackKey)
 		hashes, ok := got.byName[names.pack(row.PackKey)]
@@ -458,7 +525,7 @@ func (p *packedPass) verifyPacks(ctx context.Context, src transportChecksums, pa
 			countUnchecked(rep, row.ChecksumAlgo.Valid, &rep.PacksPending)
 			continue
 		}
-		if m, bad := contentMismatch(hashes, row.PackKey); bad {
+		if m, bad := contentMismatch(dest, hashes, row.PackKey); bad {
 			rep.PackMismatched = append(rep.PackMismatched, m)
 			if err := p.losePack(ctx, row); err != nil {
 				return err
@@ -471,10 +538,20 @@ func (p *packedPass) verifyPacks(ctx context.Context, src transportChecksums, pa
 		}
 		actual := hashes[row.ChecksumAlgo.String]
 		if actual == row.Checksum.String {
-			if err := s.MarkRemotePackVerified(ctx, row.PackID, dest.Name, store.NowNs()); err != nil {
-				return fmt.Errorf("stamp verification of pack %s: %w", key, err)
+			opens, err := p.opens(ctx, src, packName(names, row.PackKey))
+			switch {
+			case err != nil:
+				return err
+			case !opens:
+				if err := p.losePack(ctx, row); err != nil {
+					return err
+				}
+			default:
+				if err := s.MarkRemotePackVerified(ctx, row.PackID, dest.Name, store.NowNs()); err != nil {
+					return fmt.Errorf("stamp verification of pack %s: %w", key, err)
+				}
+				rep.PacksVerified++
 			}
-			rep.PacksVerified++
 			continue
 		}
 		rep.PackMismatched = append(rep.PackMismatched, RemoteObjectMismatch{

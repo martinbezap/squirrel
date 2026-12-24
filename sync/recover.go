@@ -2,14 +2,18 @@ package sync
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"filippo.io/age"
 
 	"github.com/mbertschler/squirrel/config"
 )
@@ -51,14 +55,14 @@ func (s IndexSnapshot) Age(now time.Time) (time.Duration, bool) {
 // error — a destination that has simply never carried a given volume is a
 // normal answer to "what do you have", not a failure.
 func DiscoverIndexSnapshots(ctx context.Context, dest *config.Destination, volumes []string) ([]IndexSnapshot, error) {
-	tr, err := openForRecovery(ctx, dest)
+	tr, naming, err := openForRecovery(ctx, dest, volumes...)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = tr.Close() }()
 	var out []IndexSnapshot
 	for _, vol := range volumes {
-		names, err := listSnapshotNames(ctx, tr, path.Join(vol, IndexDirName))
+		names, err := listSnapshotNames(ctx, tr, snapshotDir(naming, vol))
 		if err != nil {
 			return nil, fmt.Errorf("list index snapshots for %s/%s: %w", dest.Name, vol, err)
 		}
@@ -72,11 +76,11 @@ func DiscoverIndexSnapshots(ctx context.Context, dest *config.Destination, volum
 
 // openForRecovery opens a destination to read its index snapshots. A kopia
 // repository holds none.
-func openForRecovery(ctx context.Context, dest *config.Destination) (transport, error) {
+func openForRecovery(ctx context.Context, dest *config.Destination, volumes ...string) (transport, namer, error) {
 	if dest.Type == "kopia" {
-		return nil, fmt.Errorf("destination %q is a kopia repository, which holds no index snapshots — recover from a local or sftp destination", dest.Name)
+		return nil, namer{}, fmt.Errorf("destination %q is a kopia repository, which holds no index snapshots — recover from a local or sftp destination", dest.Name)
 	}
-	return openReadOnly(ctx, dest)
+	return openReadOnly(ctx, dest, volumes...)
 }
 
 // sortSnapshots orders newest first, then by volume, then by name. Names
@@ -115,20 +119,25 @@ func parseSnapshotName(volume, name string) IndexSnapshot {
 	return snap
 }
 
+// snapshotDir is where a volume's ride-along snapshots lie under the root.
+func snapshotDir(names namer, volume string) string {
+	return path.Join(names.volumeDir(volume), IndexDirName)
+}
+
 // FetchIndexSnapshot downloads one snapshot to localPath, which must not
 // exist yet. It only moves the file; validating that the bytes are a
 // usable index at this binary's schema version is
 // store.PreflightCheckSnapshot's job, and the caller runs it before letting
 // the file near the live database.
 func FetchIndexSnapshot(ctx context.Context, dest *config.Destination, snap IndexSnapshot, localPath string) error {
-	if err := fetchThroughTransport(ctx, dest, path.Join(snap.Volume, IndexDirName, snap.Name), localPath); err != nil {
+	if err := fetchSnapshot(ctx, dest, snap, localPath); err != nil {
 		return fmt.Errorf("fetch index snapshot %s from %s: %w", snap.Name, dest.Name, err)
 	}
 	return nil
 }
 
-func fetchThroughTransport(ctx context.Context, dest *config.Destination, name, localPath string) error {
-	tr, err := openForRecovery(ctx, dest)
+func fetchSnapshot(ctx context.Context, dest *config.Destination, snap IndexSnapshot, localPath string) error {
+	tr, names, err := openForRecovery(ctx, dest, snap.Volume)
 	if err != nil {
 		return err
 	}
@@ -137,20 +146,101 @@ func fetchThroughTransport(ctx context.Context, dest *config.Destination, name, 
 	if err != nil {
 		return err
 	}
-	if err := copyOut(ctx, tr, name, f); err != nil {
+	dir := snapshotDir(names, snap.Volume)
+	if err := copyOut(ctx, tr, path.Join(dir, snap.Name), f); err != nil {
 		_ = f.Close()
-		return err
+		return explainUnopened(ctx, tr, dir, snap.Name, err)
 	}
 	return f.Close()
 }
 
+// explainUnopened says what to do about a snapshot that does not decrypt,
+// and leaves every other failure as it is.
+func explainUnopened(ctx context.Context, tr transport, dir, name string, readErr error) error {
+	if !noKeyOpens(readErr) {
+		var damaged undecryptableError
+		if errors.As(readErr, &damaged) {
+			return fmt.Errorf("the index snapshot is damaged, and --snapshot installs another one: %w", readErr)
+		}
+		return readErr
+	}
+	advice := "no older snapshot of this volume opens with it"
+	older, err := olderSnapshotsThatOpen(ctx, tr, dir, name)
+	switch {
+	case err != nil:
+		advice = fmt.Sprintf("looking for an older snapshot that opens failed: %v", err)
+	case len(older) > 0:
+		advice = "these older ones open with it, newest first, and --snapshot picks one: " + strings.Join(older, ", ")
+	}
+	return fmt.Errorf("%w: the key file does not hold the key this index snapshot was written with, or the snapshot is damaged. A recovery kit can be older than the newest key; %s", readErr, advice)
+}
+
+func noKeyOpens(err error) bool {
+	var noKey *age.NoIdentityMatchError
+	return errors.As(err, &noKey)
+}
+
+// KeyFileOpensSnapshot reports whether a key in the key file opens snap,
+// reading its header alone.
+func KeyFileOpensSnapshot(ctx context.Context, dest *config.Destination, snap IndexSnapshot) (bool, error) {
+	tr, names, err := openForRecovery(ctx, dest, snap.Volume)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tr.Close() }()
+	rc, err := tr.Get(ctx, path.Join(snapshotDir(names, snap.Volume), snap.Name))
+	switch {
+	case noKeyOpens(err):
+		return false, nil
+	case err != nil:
+		return false, err
+	}
+	return true, rc.Close()
+}
+
+// olderSnapshotsThatOpen names the snapshots in dir taken before name that
+// the key file opens, newest first. Only their headers are read.
+func olderSnapshotsThatOpen(ctx context.Context, tr transport, dir, name string) ([]string, error) {
+	names, err := listSnapshotNames(ctx, tr, dir)
+	if err != nil {
+		return nil, err
+	}
+	slices.Sort(names)
+	slices.Reverse(names)
+	var out []string
+	for _, n := range names {
+		if n >= name {
+			continue
+		}
+		rc, err := tr.Get(ctx, path.Join(dir, n))
+		switch {
+		case err == nil:
+			_ = rc.Close()
+			out = append(out, n)
+		case !noKeyOpens(err):
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
 // copyOut streams the file at name on tr into w.
 func copyOut(ctx context.Context, tr transport, name string, w io.Writer) error {
+	return copyOutPrefix(ctx, tr, name, w, -1)
+}
+
+// copyOutPrefix is copyOut of the first limit bytes, all of them when limit
+// is negative.
+func copyOutPrefix(ctx context.Context, tr transport, name string, w io.Writer, limit int64) error {
 	rc, err := tr.Get(ctx, name)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = rc.Close() }()
-	_, err = io.CopyBuffer(w, ctxReader{ctx: ctx, r: rc}, make([]byte, copyBufferSize))
+	var src io.Reader = ctxReader{ctx: ctx, r: rc}
+	if limit >= 0 {
+		src = io.LimitReader(src, limit)
+	}
+	_, err = io.CopyBuffer(w, src, make([]byte, copyBufferSize))
 	return err
 }
