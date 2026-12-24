@@ -212,16 +212,18 @@ func (ar *archiveRestore) resolveContents(ctx context.Context, includeFile strin
 }
 
 // classify splits the resolved contents into standalone objects and
-// per-pack member groups. A content with a pack_members row is a pack
-// member; everything else is a per-hash object (the content-addressed
-// layout has no packs, so every content lands there). Pack groups are
-// returned sorted by key and their members sorted by offset so extraction
-// streams the pack forward.
+// per-pack member groups. A content-addressed destination holds objects
+// only; on a packed one GetPackMember places each content as a pack member or
+// a per-hash object. Pack groups are returned sorted by key and their members
+// sorted by offset so extraction streams the pack forward.
 func (ar *archiveRestore) classify(ctx context.Context, contents []restoreContent) ([]restoreContent, []*packGroup, error) {
+	if ar.dest.Layout == config.LayoutContentAddressed {
+		return contents, nil, nil
+	}
 	var objects []restoreContent
 	byPack := map[int64]*packGroup{}
 	for _, c := range contents {
-		m, err := ar.store.GetPackMember(ctx, c.contentID)
+		m, err := ar.store.GetPackMember(ctx, c.contentID, ar.dest.Name)
 		if store.IsNotFound(err) {
 			objects = append(objects, c)
 			continue
