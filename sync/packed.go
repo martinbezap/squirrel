@@ -323,13 +323,13 @@ func (h *packedHandler) recordPackUploads(ctx context.Context, rep *Report, runI
 // landed reports whether runID's placement map is at the destination.
 // Every successful packed run uploads one (empty when no small content was
 // new), so its absence means the recorded history belongs to a different
-// layout — a mirror leaves no map — or a wiped root.
+// layout or a wiped root.
 func (h *packedHandler) landed(ctx context.Context, runID int64) (bool, error) {
 	return h.art.exists(ctx, mapName(runID))
 }
 
 func (h *packedHandler) foreignHistory(runID int64) error {
-	return fmt.Errorf("destination %q: the last successful sync (run %d) left no pack placement map at %s — its history is not packed (a mirror root); point the layout at a fresh destination or root, or (after wiping the remote root) run `squirrel destination reset %s`, instead of switching an existing one: %w", h.dest.Name, runID, h.art.where(mapName(runID)), h.dest.Name, ErrRefused)
+	return fmt.Errorf("destination %q: the last successful sync (run %d) left no pack placement map at %s — its history is not packed (a mirror or content-addressed root); point the layout at a fresh destination or root, or (after wiping the remote root) run `squirrel destination reset %s`, instead of switching an existing one: %w", h.dest.Name, runID, h.art.where(mapName(runID)), h.dest.Name, ErrRefused)
 }
 
 // routeBySize splits the planned uploads by dest.PackThreshold: content at
