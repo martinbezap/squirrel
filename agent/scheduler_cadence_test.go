@@ -217,8 +217,8 @@ func TestSchedulerVerifyErrorConsumesCadence(t *testing.T) {
 	}
 }
 
-// TestSchedulerDurabilityPullCadence walks the pull cadence for a volume
-// with a durability stake: first tick pulls, within-cadence skips,
+// TestSchedulerDurabilityPullCadence walks the pull cadence for a volume:
+// first tick pulls, within-cadence skips,
 // past-cadence re-fires. Counts ride into the finished log line.
 func TestSchedulerDurabilityPullCadence(t *testing.T) {
 	f := newSchedulerFixture(t, &config.Volume{
@@ -258,9 +258,9 @@ func TestSchedulerDurabilityPullCadence(t *testing.T) {
 	}
 }
 
-// TestSchedulerDurabilitySkipsVolumeWithoutStake: a volume that names
-// neither offload_requires nor sync_to is skipped.
-func TestSchedulerDurabilitySkipsVolumeWithoutStake(t *testing.T) {
+// TestSchedulerDurabilityPullsVolumeThatNamesNoTarget: a receive-only machine
+// names neither offload_requires nor sync_to and still pulls.
+func TestSchedulerDurabilityPullsVolumeThatNamesNoTarget(t *testing.T) {
 	f := newSchedulerFixture(t, &config.Volume{Name: "photos"})
 	sch := f.scheduler()
 	var calls int
@@ -271,8 +271,8 @@ func TestSchedulerDurabilitySkipsVolumeWithoutStake(t *testing.T) {
 	sch.pullEvery = map[string]time.Duration{"nas": time.Hour}
 
 	sch.tick(context.Background())
-	if calls != 0 {
-		t.Fatalf("pull invoked %d times for a stakeless volume; want 0", calls)
+	if calls != 1 {
+		t.Fatalf("pull invoked %d times; want 1", calls)
 	}
 }
 

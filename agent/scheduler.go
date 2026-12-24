@@ -725,8 +725,8 @@ func (s *scheduler) runVerify(ctx context.Context, destName string) {
 }
 
 // evaluateDurabilityPulls walks every peer with a pull_durability_every
-// cadence (F33) and, for each locally-configured volume with a stake in the
-// peer's evidence, kicks a durability pull when due. A nil durabilityPull
+// cadence (F33) and, for each locally-configured volume, kicks a durability
+// pull when due. A nil durabilityPull
 // disables the phase. Peers and volumes are visited in name order so the log
 // is deterministic.
 func (s *scheduler) evaluateDurabilityPulls(ctx context.Context) {
@@ -739,22 +739,12 @@ func (s *scheduler) evaluateDurabilityPulls(ctx context.Context) {
 				return
 			}
 			vol := s.volumes[volName]
-			if !volumeHasDurabilityStake(vol) {
-				continue
-			}
 			if !s.pullDue(volName, peer) {
 				continue
 			}
 			s.runDurabilityPull(ctx, vol, peer)
 		}
 	}
-}
-
-// volumeHasDurabilityStake reports whether a durability pull is worth its
-// request for this volume: a volume with neither offload_requires nor sync_to
-// is skipped.
-func volumeHasDurabilityStake(v *config.Volume) bool {
-	return len(v.OffloadRequires) > 0 || len(v.SyncTo) > 0
 }
 
 // pullDue reports whether `now - last_pull >= cadence` for the (volume,
