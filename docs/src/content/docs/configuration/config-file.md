@@ -90,10 +90,10 @@ Symlinks are skipped during indexing.
 ## The key file
 
 The [encryption](/squirrel/layouts/encrypted/) key lives in `key.txt` beside the
-config file, so `--config` and `$SQUIRREL_CONFIG` move it too. With an encrypted
-destination the key file has to lie outside every volume, which would otherwise
-copy it along with your files: squirrel refuses such a config. The config file
-holds no key, but keep a copy of it in your password manager beside the
+config file, so `--config` and `$SQUIRREL_CONFIG` move it too. It has to lie
+outside every volume, which would otherwise copy it along with your files:
+squirrel refuses such a config. The config file holds no key, but keep a copy of
+it in your password manager beside the
 [recovery kit](/squirrel/start/quickstart/#what-to-keep-in-your-password-manager).
 
 ## Next steps
