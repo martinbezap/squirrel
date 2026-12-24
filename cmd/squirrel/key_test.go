@@ -204,7 +204,7 @@ func TestKeyNewWritesWhatWasPastedBack(t *testing.T) {
 	if err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("key file mode = %v, err %v", info.Mode().Perm(), err)
 	}
-	wantContains(t, out, "new\r\nentry", "Keep this kit in your password manager", "nothing encrypted can ever be opened", "Recorded as run #")
+	wantContains(t, out, "new\r\nentry", "Keep this kit in your password manager.", "nothing encrypted can ever be opened", "Recorded as run #")
 	if n := strings.Count(out, "AGE-SECRET-KEY"); n != 1 {
 		t.Fatalf("the key was printed %d times", n)
 	}

@@ -182,9 +182,9 @@ func saveKey(cmd *cobra.Command, s *store.Store, k newKey) error {
 	if !k.first {
 		keep = "Keep the new kit in your password manager in place of the old one"
 	}
-	fmt.Fprintf(out, `%s, and beside it the config file, the
-server login, the host key line and every { env = … } secret.
-If the kit and %s are both lost, nothing encrypted can ever be opened.
+	fmt.Fprintf(out, `%s.
+Beside it, keep the config file, the server login, the host key line and every
+{ env = … } secret. If the kit and %s are both lost, nothing encrypted can ever be opened.
 `, keep, k.path)
 	return nil
 }
