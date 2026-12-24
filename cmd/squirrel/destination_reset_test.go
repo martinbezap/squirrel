@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/mbertschler/squirrel/store"
+	"github.com/mbertschler/squirrel/volmark"
 )
 
 // writeResetConfig writes a config with one local destination "arch" and a
@@ -438,9 +439,15 @@ func TestCLIDestinationResetNamesTheMissingSyncTo(t *testing.T) {
 // marker gets the way back for a lost folder, and that way restores every file.
 func TestCLIDestinationResetNamesAFolderThatIsAway(t *testing.T) {
 	const away = `isn't the folder of volume "pics" at the moment`
-	for name, make := range map[string]func(path string) error{
+	for name, replace := range map[string]func(path string) error{
 		"missing": func(string) error { return nil },
 		"empty":   func(path string) error { return os.Mkdir(path, 0o755) },
+		"another volume's": func(path string) error {
+			if err := os.Mkdir(path, 0o755); err != nil {
+				return err
+			}
+			return volmark.Write(path, volmark.Marker{Volume: "other"})
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newResetFixture(t, "packed")
@@ -450,7 +457,7 @@ func TestCLIDestinationResetNamesAFolderThatIsAway(t *testing.T) {
 			if err := os.RemoveAll(f.volumeDir); err != nil {
 				t.Fatal(err)
 			}
-			if err := make(f.volumeDir); err != nil {
+			if err := replace(f.volumeDir); err != nil {
 				t.Fatal(err)
 			}
 			if out := f.refused("--yes"); !strings.Contains(out, away) || !strings.Contains(out, "--to <new folder>") {
