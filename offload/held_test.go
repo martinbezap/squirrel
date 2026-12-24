@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/store"
@@ -20,6 +21,8 @@ type heldFixture struct {
 	s    *store.Store
 	root string
 	vol  store.Volume
+	// peers are the nodes the config declares.
+	peers []string
 }
 
 func newHeldFixture(t *testing.T) *heldFixture {
@@ -28,7 +31,7 @@ func newHeldFixture(t *testing.T) *heldFixture {
 	writeFile(t, filepath.Join(root, "a.txt"), "alpha")
 	s := setupStore(t)
 	indexVolume(t, s, root)
-	return &heldFixture{t: t, s: s, root: root, vol: testVolume(t, s)}
+	return &heldFixture{t: t, s: s, root: root, vol: testVolume(t, s), peers: []string{"peer"}}
 }
 
 // write puts content at name, indexes the volume and returns the run.
@@ -42,14 +45,6 @@ func (f *heldFixture) write(name, content string) int64 {
 func (f *heldFixture) cover(target string, run int64) {
 	f.t.Helper()
 	seedVector(f.t, f.s, f.vol.ID, target, selfNode(f.t, f.s).ID, run)
-}
-
-// pull records evidence about a target this node never pushes to.
-func (f *heldFixture) pull(target string, run int64) {
-	f.t.Helper()
-	self := selfNode(f.t, f.s)
-	seedVerifiedComponent(f.t, f.s, f.vol.ID, target, self.ID, run)
-	seedRelayedFreshness(f.t, f.s, f.vol.ID, target, self.ID, run)
 }
 
 func (f *heldFixture) introducedAt() int64 {
@@ -93,7 +88,7 @@ func (f *heldFixture) unheld(require []string, dests ...string) []string {
 		configured[name] = &config.Destination{Name: name, Type: "local"}
 	}
 	rows, err := Unheld(context.Background(), f.s, UnheldOptions{
-		VolumeID: f.vol.ID, Require: require, Destinations: configured, Without: "gone",
+		VolumeID: f.vol.ID, Require: require, Nodes: f.peers, Destinations: configured, Without: "gone",
 	})
 	if err != nil {
 		f.t.Fatalf("Unheld: %v", err)
@@ -116,19 +111,14 @@ func (f *heldFixture) want(held bool, require []string, dests ...string) {
 	}
 }
 
-func TestUnheldTargetTheOffloadChecked(t *testing.T) {
-	t.Run("peer", func(t *testing.T) {
-		f := newHeldFixture(t)
-		f.cover("peer", f.introducedAt())
-		f.offload("a.txt", "peer")
-		f.want(true, []string{"peer"})
-	})
-	t.Run("only a peer reaches it", func(t *testing.T) {
-		f := newHeldFixture(t)
-		f.pull("offsite", f.introducedAt())
-		f.offload("a.txt", "offsite")
-		f.want(true, []string{"offsite"})
-	})
+// A target of the offload counts only while it is a configured peer.
+func TestUnheldPeerTheOffloadChecked(t *testing.T) {
+	f := newHeldFixture(t)
+	f.cover("peer", f.introducedAt())
+	f.offload("a.txt", "peer")
+	f.want(true, []string{"peer"})
+	f.peers = nil
+	f.want(false, []string{"peer"})
 }
 
 // The push after the edit back reaches no higher run than the one before it,
@@ -142,12 +132,11 @@ func TestUnheldPeerAfterAFileWasEditedAndEditedBack(t *testing.T) {
 	f.want(true, []string{"peer"})
 }
 
-func TestUnheldTargetRequiredOnlySinceTheOffload(t *testing.T) {
+func TestUnheldPeerRequiredOnlySinceTheOffload(t *testing.T) {
 	f := newHeldFixture(t)
 	f.cover("peer", f.introducedAt())
-	f.pull("offsite", f.introducedAt())
 	f.offload("a.txt")
-	f.want(false, []string{"peer", "offsite"})
+	f.want(false, []string{"peer"})
 }
 
 // Each file goes by the run that freed it.
@@ -161,7 +150,7 @@ func TestUnheldGoesByTheRunThatFreedTheFile(t *testing.T) {
 	}
 }
 
-func TestUnheldTargetNeedsAReadableLine(t *testing.T) {
+func TestUnheldPeerNeedsAReadableLine(t *testing.T) {
 	for name, c := range map[string]struct {
 		note string
 		held bool
@@ -185,7 +174,7 @@ func TestUnheldTargetNeedsAReadableLine(t *testing.T) {
 	}
 }
 
-func TestUnheldTargetWithRevokedEvidence(t *testing.T) {
+func TestUnheldPeerWithRevokedEvidence(t *testing.T) {
 	f := newHeldFixture(t)
 	ctx := context.Background()
 	peer, err := f.s.GetOrCreatePeerNode(ctx, "relay", "https://relay.invalid", false)
@@ -193,24 +182,63 @@ func TestUnheldTargetWithRevokedEvidence(t *testing.T) {
 		t.Fatalf("GetOrCreatePeerNode: %v", err)
 	}
 	self, run := selfNode(t, f.s), f.introducedAt()
-	if err := f.s.UpsertDestinationRunIDPulled(ctx, f.vol.ID, "offsite", self.ID, run, store.VerifyMethodPeer, peer.ID, store.NowNs(), false); err != nil {
+	if err := f.s.UpsertDestinationRunIDPulled(ctx, f.vol.ID, "peer", self.ID, run, store.VerifyMethodPeer, peer.ID, store.NowNs(), false); err != nil {
 		t.Fatalf("UpsertDestinationRunIDPulled: %v", err)
 	}
-	seedRelayedFreshness(t, f.s, f.vol.ID, "offsite", self.ID, run)
-	f.offload("a.txt", "offsite")
-	f.want(true, []string{"offsite"})
+	recordPush(t, f.s, f.vol.ID, "peer")
+	f.offload("a.txt", "peer")
+	f.want(true, []string{"peer"})
 	if _, err := f.s.RevokeDestinationRunIDsFromSource(ctx, peer.ID); err != nil {
 		t.Fatalf("RevokeDestinationRunIDsFromSource: %v", err)
 	}
-	f.want(false, []string{"offsite"})
+	f.want(false, []string{"peer"})
 }
 
+// A present row counts while the file at its path is the one the index saw.
 func TestUnheldSameContentStillPresent(t *testing.T) {
 	f := newHeldFixture(t)
 	f.offload("a.txt")
 	f.want(false, nil)
 	f.write("copy.txt", "alpha")
 	f.want(true, nil)
+
+	path := filepath.Join(f.root, "copy.txt")
+	indexed := f.mtime("copy.txt")
+	f.put("copy.txt", "alpha", indexed.Add(time.Second))
+	f.want(false, nil)
+	f.put("copy.txt", "alpha, longer", indexed)
+	f.want(false, nil)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	f.want(false, nil)
+	f.put("kept.bin", "alpha", indexed)
+	if err := os.Symlink(filepath.Join(f.root, "kept.bin"), path); err != nil {
+		t.Fatal(err)
+	}
+	f.want(false, nil)
+}
+
+func TestUnheldMissingAndSupersededRowsHoldNothing(t *testing.T) {
+	for name, retire := range map[string]func(*heldFixture){
+		"missing": func(f *heldFixture) {
+			if err := os.Remove(filepath.Join(f.root, "copy.txt")); err != nil {
+				f.t.Fatal(err)
+			}
+			indexVolume(f.t, f.s, f.root)
+		},
+		"superseded": func(f *heldFixture) { f.write("copy.txt", "bravo") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newHeldFixture(t)
+			f.offload("a.txt")
+			f.write("copy.txt", "alpha")
+			indexed := f.mtime("copy.txt")
+			retire(f)
+			f.put("copy.txt", "alpha", indexed)
+			f.want(false, nil)
+		})
+	}
 }
 
 func TestUnheldOtherDestinationNeedsAVerifiedRecord(t *testing.T) {
@@ -233,6 +261,25 @@ func TestUnheldLeavesPresentAndMissingRowsOut(t *testing.T) {
 	f.write("b.txt", "bravo")
 	if got := f.unheld(nil); got != nil {
 		t.Fatalf("Unheld = %v, want none", got)
+	}
+}
+
+func (f *heldFixture) mtime(name string) time.Time {
+	f.t.Helper()
+	fi, err := os.Stat(filepath.Join(f.root, name))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return fi.ModTime()
+}
+
+// put writes content at name with that modification time, without indexing.
+func (f *heldFixture) put(name, content string, mtime time.Time) {
+	f.t.Helper()
+	path := filepath.Join(f.root, name)
+	writeFile(f.t, path, content)
+	if err := os.Chtimes(path, mtime, mtime); err != nil {
+		f.t.Fatal(err)
 	}
 }
 

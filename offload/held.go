@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 
 	"github.com/mbertschler/squirrel/config"
@@ -18,6 +20,8 @@ type UnheldOptions struct {
 	// Require is the volume's offload_requires policy, empty for a volume
 	// the config doesn't declare.
 	Require []string
+	// Nodes are the names of the peers configured on this machine.
+	Nodes []string
 	// Destinations are the destinations configured on this machine.
 	Destinations map[string]*config.Destination
 	// Without names the destination whose copies don't count.
@@ -25,10 +29,10 @@ type UnheldOptions struct {
 }
 
 // Unheld returns the volume's offloaded files that nothing is proven to hold,
-// in path order. A file is held when a present file on this machine has its
-// content, when a destination other than Without has a verified record of it,
-// or when a required target that is not a destination configured here was
-// checked by the offload that freed the file and still passes the gate.
+// in path order. A file is held when a file on this machine has its content and
+// is on disk as indexed, when a destination other than Without has a verified
+// record of it, or when a required peer was checked by the offload that freed
+// the file and still passes the gate.
 func Unheld(ctx context.Context, s *store.Store, opts UnheldOptions) ([]store.FileRow, error) {
 	h, err := loadHolders(ctx, s, opts)
 	if err != nil {
@@ -59,8 +63,7 @@ func Unheld(ctx context.Context, s *store.Store, opts UnheldOptions) ([]store.Fi
 type holders struct {
 	store        *store.Store
 	destinations []string
-	// gate requires the targets of the policy that are not destinations
-	// configured here: peers, and targets only a peer reaches.
+	// gate requires the targets of the policy that are configured peers.
 	gate *gate
 	// checked lists, per offload run, the targets its gate checked.
 	checked map[int64][]string
@@ -73,14 +76,14 @@ func loadHolders(ctx context.Context, s *store.Store, opts UnheldOptions) (*hold
 			h.destinations = append(h.destinations, name)
 		}
 	}
-	var targets []string
+	var peers []string
 	for _, name := range opts.Require {
-		if _, configured := opts.Destinations[name]; !configured {
-			targets = append(targets, name)
+		if slices.Contains(opts.Nodes, name) {
+			peers = append(peers, name)
 		}
 	}
 	var err error
-	h.gate, err = loadGate(ctx, s, opts.VolumeID, targets, store.NowNs(), 0)
+	h.gate, err = loadGate(ctx, s, opts.VolumeID, peers, store.NowNs(), 0)
 	return h, err
 }
 
@@ -90,7 +93,7 @@ func (h *holders) holds(ctx context.Context, row store.FileRow) (bool, error) {
 		return false, err
 	}
 	for _, o := range observations {
-		if o.File.Status == store.StatusPresent {
+		if o.File.Status == store.StatusPresent && onDisk(o) {
 			return true, nil
 		}
 	}
@@ -100,14 +103,22 @@ func (h *holders) holds(ctx context.Context, row store.FileRow) (bool, error) {
 			return verified, err
 		}
 	}
-	return h.targetHolds(ctx, row)
+	return h.peerHolds(ctx, row)
 }
 
-// targetHolds reports whether a target the offload of the row checked still
+// onDisk reports whether a regular file with the row's size and modification
+// time is at the row's path.
+func onDisk(o store.FileWithVolume) bool {
+	fi, err := os.Lstat(filepath.Join(o.Volume.Path, o.File.Path))
+	return err == nil && fi.Mode().IsRegular() &&
+		fi.Size() == o.File.SizeBytes && fi.ModTime().UnixNano() == o.File.MtimeNs
+}
+
+// peerHolds reports whether a peer the offload of the row checked still
 // passes the gate. The row's status_changed_run_id names that offload run, and
 // the run proved freshness against what came before it, so the gate reads the
 // row without it.
-func (h *holders) targetHolds(ctx context.Context, row store.FileRow) (bool, error) {
+func (h *holders) peerHolds(ctx context.Context, row store.FileRow) (bool, error) {
 	checked, err := h.checkedBy(ctx, row.StatusChangedRunID.Int64)
 	if err != nil {
 		return false, err
@@ -117,9 +128,9 @@ func (h *holders) targetHolds(ctx context.Context, row store.FileRow) (bool, err
 	if err != nil {
 		return false, err
 	}
-	return slices.ContainsFunc(h.gate.require, func(target string) bool {
-		return slices.Contains(checked, target) &&
-			!slices.ContainsFunc(failures, func(f Failure) bool { return f.Target == target })
+	return slices.ContainsFunc(h.gate.require, func(peer string) bool {
+		return slices.Contains(checked, peer) &&
+			!slices.ContainsFunc(failures, func(f Failure) bool { return f.Target == peer })
 	}), nil
 }
 
