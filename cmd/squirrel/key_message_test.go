@@ -153,9 +153,9 @@ func TestKeyCheckMessagesAboutAMatch(t *testing.T) {
 	f.record(pool.prints("ABC"))
 	stdout, _, _ = f.said(strings.NewReader(pool.file("A")+typedEnd), "check")
 	wantMessage(t, stdout, f.fill(`The kit matches {path}: key {A}. Recorded as run #3.
-Neither holds keys {B}, {C}, which an earlier check recorded. What was encrypted with
-it opens only with a copy that holds it: copy it from there into the key file
-and check again.
+Neither holds keys {B}, {C}, which an earlier check recorded. Files that need it
+can't be restored without a copy that holds it: copy it from there into the key
+file and check again. `+"`offload`"+` waits for the next `+"`squirrel verify`"+`.
 `, "{A}", pool.prints("A")[0], "{B}", pool.prints("B")[0], "{C}", pool.prints("C")[0]))
 }
 
@@ -184,8 +184,8 @@ func TestKeyCheckMessagesWithoutAKitOrAKeyFile(t *testing.T) {
 	stdout, stderr, failure := f.said(typing(types(typedEnd)), "check")
 	wantMessage(t, strings.TrimSuffix(stderr, "Error: "+failure+"\n"), f.fill(noKeyPrompt))
 	wantMessage(t, stdout, `Recorded as run #2: there is no key file and no kit.
-Without them, nothing encrypted so far can be opened.
-`+"`squirrel key new` makes a new key; push with it to an empty root.\n")
+`+"`squirrel key new` makes a new key; push with it to an empty root.\n"+
+		"Files that need a lost key can't be restored, and `offload` waits for the next\n`squirrel verify`.\n")
 
 	isTerminal = func(any) bool { return false }
 	_, _, failure = f.said(strings.NewReader(""), "check")

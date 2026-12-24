@@ -632,7 +632,7 @@ func TestKeyCheckWithNoKeyFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("key check: %v\n%s", err, out)
 	}
-	wantContains(t, out, "records that there is no kit either", "nothing encrypted so far can be opened")
+	wantContains(t, out, "records that there is no kit either", "Files that need a lost key can't be restored")
 	f.wantRecorded()
 
 	if out, err := f.keyNew(pastesShownKit); err != nil {
