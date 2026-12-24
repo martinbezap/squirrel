@@ -32,18 +32,21 @@ its per-content and per-pack upload ledgers, its live durability vector, and
 its push-freshness maxima. The next sync then treats the destination as fresh
 and re-uploads.
 
-Use it to recover a wrecked or repointed destination — e.g. after wiping the
-remote root, or pointing an existing destination name at a fresh root, where
-the layout guard would otherwise refuse on name-keyed run history alone.
+Use it to recover a wrecked or repointed destination — e.g. a wiped remote
+root, or an existing destination name pointed at a fresh root, where the layout
+guard would otherwise refuse on name-keyed run history alone.
 
 This clears derived state only. The runs table and the append-only durability
 advance log are untouched, so the audit trail survives; the reset is itself
-recorded as an audit run. The remote bytes are not deleted — wipe or repoint
-the remote root separately if you want the destination genuinely empty.
+recorded as an audit run. The remote bytes are not deleted. To start over with
+an empty destination, reset first, because the reset names the offloaded files
+that exist only there, and only then empty the root or point at a new one.
 
 A sync sends only files that are on this machine. The reset therefore refuses,
 with --yes too, while the destination has offloaded files that nothing else is
-proven to hold. Restore them first; --forget-offloaded gives them up.`,
+proven to hold. Restore them first, while the config names the root and layout
+that hold them. --forget-offloaded gives them up; keep the old root then, because
+it may hold their only copy.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runDestinationReset(cmd, args[0], flags)
@@ -99,7 +102,7 @@ func runDestinationReset(cmd *cobra.Command, name string, flags resetFlags) erro
 		return err
 	}
 	printOffloadedOnly(out, name, forgotten)
-	printResetResult(out, name, cleared, runID)
+	printResetResult(out, name, cleared, runID, len(forgotten) > 0)
 	return nil
 }
 
@@ -135,10 +138,14 @@ func printResetPreview(out io.Writer, name string, c store.DestinationResetCount
 
 // printResetResult renders the loud confirmation after a reset ran, naming
 // the audit run that recorded it and what to do next.
-func printResetResult(out io.Writer, name string, c store.DestinationResetCounts, runID int64) {
+func printResetResult(out io.Writer, name string, c store.DestinationResetCounts, runID int64, gaveUpFiles bool) {
 	fmt.Fprintf(out, "reset destination %q (run %d):\n", name, runID)
 	printResetCounts(out, c)
-	fmt.Fprintf(out, "next: the next sync re-uploads to %q; for a mirror layout, wipe or repoint the remote root so the layout guard sees a fresh start\n", name)
+	if gaveUpFiles {
+		fmt.Fprintf(out, "next: the next sync re-uploads to %q. The old root may hold the only copy of the files given up, so keep it: move it away or use a new root\n", name)
+		return
+	}
+	fmt.Fprintf(out, "next: the next sync re-uploads to %q; for a mirror layout, first move the files at its root away or point it at a new one, so the layout guard sees a fresh start\n", name)
 }
 
 func printResetCounts(out io.Writer, c store.DestinationResetCounts) {
@@ -228,7 +235,7 @@ func printOffloadedOnly(out io.Writer, name string, forgotten []offloadedOnly) {
 // and what to do when they can't be restored.
 func offloadedWayOut(cfg *config.Config, name string, forgotten []offloadedOnly) string {
 	var b strings.Builder
-	b.WriteString("Restore them first:\n")
+	b.WriteString("Restore them first, with the config naming the root and layout that hold them:\n")
 	for _, l := range forgotten {
 		declared, ok := cfg.Volumes[l.volume.Name]
 		switch {

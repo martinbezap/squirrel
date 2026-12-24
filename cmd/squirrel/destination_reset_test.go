@@ -271,7 +271,7 @@ func TestCLIDestinationResetAfterTheNamedRestore(t *testing.T) {
 func TestCLIDestinationResetForgetOffloaded(t *testing.T) {
 	f := newResetFixture(t, "packed")
 	out := f.run("destination", "reset", "arch", "--yes", "--forget-offloaded")
-	if !strings.Contains(out, "one.txt") || !strings.Contains(out, "reset destination") {
+	if !strings.Contains(out, "one.txt") || !strings.Contains(out, "reset destination") || !strings.Contains(out, "only copy") {
 		t.Fatalf("forced reset output:\n%s", out)
 	}
 	writeTestFile(t, filepath.Join(f.volumeDir, "three.txt"), "third fake file")
