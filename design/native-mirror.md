@@ -731,7 +731,7 @@ for local mirrors.
   path before its commit, and the staged copy goes with the run's staging.
 
   A match records `checksum_algo = blake3` and `verified_at_ns` on the row.
-  `CountVolumeContentsPendingFingerprint` and `ContentFingerprintVerified`
+  `CountVolumeContentsPendingFingerprint` and `ContentProofKeys`
   consult `remote_paths` rows in the `live` and `displaced` states. So a push
   advances as `fingerprint-verified` once no present content is pending, as
   the content layouts do; the gate accepts that component through the

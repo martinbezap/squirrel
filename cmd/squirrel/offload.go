@@ -10,7 +10,9 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/keys"
 	"github.com/mbertschler/squirrel/offload"
+	"github.com/mbertschler/squirrel/status"
 	"github.com/mbertschler/squirrel/sync"
 )
 
@@ -64,6 +66,10 @@ func runOffload(cmd *cobra.Command, volumeName string, paths []string, olderThan
 	}
 	defer s.Close()
 
+	keyRefusal, err := status.KeyRefusal(cmd.Context(), s, keys.Path(cfg.Path))
+	if err != nil {
+		return err
+	}
 	relayedCaps, warns := gatherRelayedOffloadCaps(cmd.Context(), cfg, vol)
 	for _, w := range warns {
 		fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", w)
@@ -75,6 +81,7 @@ func runOffload(cmd *cobra.Command, volumeName string, paths []string, olderThan
 		OlderThan:      olderThan,
 		Require:        vol.OffloadRequires,
 		RequireDests:   requiredDestinations(cfg, vol.OffloadRequires),
+		KeyRefusal:     keyRefusal,
 		RelayedCaps:    relayedCaps,
 		MaxEvidenceAge: vol.OffloadMaxEvidenceAge,
 		DryRun:         dryRun,

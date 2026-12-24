@@ -115,3 +115,12 @@ func TestReadTellsAMissingFileApart(t *testing.T) {
 		t.Fatalf("fingerprints = %v, want [%s]", got, testKeyTag)
 	}
 }
+
+func TestLacking(t *testing.T) {
+	if got := Lacking([]string{"aa", "bb", "cc"}, []string{"cc", "aa", "dd"}); !slices.Equal(got, []string{"bb"}) {
+		t.Fatalf("Lacking = %v, want [bb]", got)
+	}
+	if got := Lacking(nil, nil); got != nil {
+		t.Fatalf("Lacking of nothing = %v", got)
+	}
+}

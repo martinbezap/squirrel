@@ -152,6 +152,9 @@ func (m *dashboardModel) View() string {
 	if drift := m.renderConfigDrift(); drift != "" {
 		sections = append(sections, drift)
 	}
+	if keyFile := m.renderKeys(); keyFile != "" {
+		sections = append(sections, keyFile)
+	}
 	if alarms := m.renderAlarms(); alarms != "" {
 		sections = append(sections, alarms)
 	}
@@ -180,6 +183,25 @@ func (m *dashboardModel) renderConfigDrift() string {
 		return ""
 	}
 	return styleWarn.Render("Config drift") + "\n" + status.ConfigDriftLabel(*d)
+}
+
+// renderKeys shows what the key file and its recovery kit need: the warnings,
+// and the reminder to check the kit. Returns "" when they need nothing.
+func (m *dashboardModel) renderKeys() string {
+	k := m.data.coverage.Keys
+	header := styleHeader.Render("Key file")
+	var lines []string
+	for _, warning := range k.Warnings {
+		header = styleWarn.Render("Key file")
+		lines = append(lines, warning)
+	}
+	if k.Reminder != "" {
+		lines = append(lines, k.Reminder)
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	return header + "\n" + strings.Join(lines, "\n")
 }
 
 // renderAlarms shows the standing per-destination alarms (#157, F30) high

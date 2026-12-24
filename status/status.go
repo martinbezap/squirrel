@@ -3,8 +3,9 @@
 // (volume × target), the coverage and durability facts both the CLI
 // `squirrel status` command and the TUI dashboard render — friction-log
 // F16 (per-target sync coverage), F17 and F23 (durability and offload
-// readiness). It is read-only introspection (ux-principle 2): it opens no
-// run, reads no disk bytes, and mutates nothing.
+// readiness). It also says whether the key file and its recovery kit need
+// attention. It is read-only introspection (ux-principle 2): it opens no
+// run, reads no disk bytes but the key file, and mutates nothing.
 //
 // The package returns data and a severity per cell; it does not format for
 // any particular surface beyond the neutral HumanBytes helper. Each
@@ -160,20 +161,28 @@ type Report struct {
 	// else in the report it is node-wide: the agent's whole picture of
 	// volumes, destinations, and cadences comes from that one file.
 	ConfigDrift *ConfigDrift
+	// Keys is the state of the key file and its recovery kit, node-wide like
+	// ConfigDrift.
+	Keys Keys
 }
 
-// Level is the worst level across every volume, floored at amber while
-// config drift stands — the report's single "am I safe?" answer and the
-// basis for the CLI exit code.
+// Level is the worst level across every volume, floored by NodeLevel — the
+// report's single "am I safe?" answer and the basis for the CLI exit code.
 func (r Report) Level() Level {
-	l := LevelNeutral
-	if r.ConfigDrift != nil {
-		l = LevelWarn
-	}
+	l := r.NodeLevel()
 	for _, v := range r.Volumes {
 		l = worst(l, v.Level())
 	}
 	return l
+}
+
+// NodeLevel is the severity of what concerns the whole node: amber while
+// config drift or a key file warning stands.
+func (r Report) NodeLevel() Level {
+	if r.ConfigDrift != nil || len(r.Keys.Warnings) > 0 {
+		return LevelWarn
+	}
+	return LevelNeutral
 }
 
 // ConfigDrift is the node-wide "the config file changed under the running

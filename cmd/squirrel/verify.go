@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/status"
 	"github.com/mbertschler/squirrel/sync"
 )
 
@@ -100,6 +101,7 @@ func printVerifyReport(out, errOut io.Writer, rep sync.RemoteVerifyReport, runEr
 	printVerifyFailures(errOut, "object", rep, rep.Missing, rep.Mismatched)
 	printVerifyFailures(errOut, "pack", rep, rep.PacksMissing, rep.PackMismatched)
 	printMirrorFailures(errOut, rep)
+	printLackedKeys(errOut, rep)
 	if runErr != nil {
 		fmt.Fprintf(errOut, "verify %s: %v\n", rep.Destination, runErr)
 		printVerifyAlarmTransition(out, errOut, rep)
@@ -116,11 +118,11 @@ func printVerifyReport(out, errOut io.Writer, rep sync.RemoteVerifyReport, runEr
 		printVerifyAlarmTransition(out, errOut, rep)
 		return
 	}
-	fmt.Fprintf(out, "verify %s: run=%d objects=%d verified=%d pending=%d mismatched=%d missing=%d unrecorded=%d packs=%d packs_verified=%d packs_pending=%d packs_mismatched=%d packs_missing=%d unchecked=%d\n",
+	fmt.Fprintf(out, "verify %s: run=%d objects=%d verified=%d pending=%d mismatched=%d missing=%d unrecorded=%d packs=%d packs_verified=%d packs_pending=%d packs_mismatched=%d packs_missing=%d unchecked=%d lacking_key=%d\n",
 		rep.Destination, rep.RunID, rep.Objects, rep.Verified, rep.Pending,
 		len(rep.Mismatched), len(rep.Missing), rep.Unrecorded,
 		rep.Packs, rep.PacksVerified, rep.PacksPending,
-		len(rep.PackMismatched), len(rep.PacksMissing), rep.Unchecked)
+		len(rep.PackMismatched), len(rep.PacksMissing), rep.Unchecked, rep.LackingKey)
 	printVerifyAlarmTransition(out, errOut, rep)
 }
 
@@ -140,6 +142,16 @@ func printVerifyAlarmTransition(out, errOut io.Writer, rep sync.RemoteVerifyRepo
 		fmt.Fprintf(out, "verify %s: standing alarm stays: %s; run `squirrel verify ack %s` once you have dealt with it\n",
 			rep.Destination, rep.AlarmKept, rep.Destination)
 	}
+}
+
+// printLackedKeys writes the one stderr line for the recorded files that need
+// a key the key file lacks.
+func printLackedKeys(errOut io.Writer, rep sync.RemoteVerifyReport) {
+	if rep.LackingKey == 0 {
+		return
+	}
+	fmt.Fprintf(errOut, "error: %d file(s) or pack(s) on %q need %s, which the key file lacks. Copy what is missing into the key file from a kit that holds it and run `squirrel verify %s` again; %s\n",
+		rep.LackingKey, rep.Destination, status.KeyNames(rep.LackedKeys), rep.Destination, status.NoKitHoldsIt)
 }
 
 // printMirrorFailures writes one stderr line per mirror copy the pass found

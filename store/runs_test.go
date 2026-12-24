@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -326,5 +327,38 @@ func TestMigrateV10ToV11CreatesRunsAudit(t *testing.T) {
 	}
 	if len(audit) != 1 || audit[0].Transition != TransitionManualFail {
 		t.Fatalf("post-migration audit = %+v, want one manual-fail row", audit)
+	}
+}
+
+func TestKitCheckNewestWins(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+
+	if check, err := s.LatestKitCheck(ctx); err != nil || check.AtNs != 0 {
+		t.Fatalf("LatestKitCheck with none recorded = %+v, %v, want the zero value", check, err)
+	}
+
+	for _, keys := range [][]string{{"aa"}, {"aa", "bb"}, nil} {
+		runID, err := s.RecordKitCheck(ctx, keys)
+		if err != nil {
+			t.Fatalf("RecordKitCheck(%v): %v", keys, err)
+		}
+		check, err := s.LatestKitCheck(ctx)
+		if err != nil {
+			t.Fatalf("LatestKitCheck: %v", err)
+		}
+		if !slices.Equal(check.Fingerprints, keys) {
+			t.Fatalf("fingerprints = %v, want %v", check.Fingerprints, keys)
+		}
+		run, err := s.GetRun(ctx, runID)
+		if err != nil {
+			t.Fatalf("GetRun: %v", err)
+		}
+		if run.Kind != RunKindAudit || run.Status != RunStatusSuccess || run.VolumeID.Valid || !run.EndedAtNs.Valid {
+			t.Fatalf("run = %+v, want a finished volumeless audit run", run)
+		}
+		if check.AtNs != run.EndedAtNs.Int64 {
+			t.Fatalf("check at %d, run ended at %d", check.AtNs, run.EndedAtNs.Int64)
+		}
 	}
 }

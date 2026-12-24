@@ -77,6 +77,15 @@ three of these hold, for **every** required target:
 3. **Freshness** — if [`offload_max_evidence_age`](#evidence-staleness-opt-in)
    is set, the evidence must have been re-verified within it.
 
+On an [encrypted](/squirrel/layouts/encrypted/) destination a file counts only
+while the keys it needs are both in `key.txt` and in the last
+[kit check](/squirrel/reference/cli/#squirrel-key-check): the first key, which
+names the stored file, and the key that opens it. Run `squirrel key check` when
+offload asks for it; the age of a check holds nothing back. A lost key costs the
+files that need it, and the others are still freed. Evidence that another machine
+reported never counts for a destination that this machine's config declares
+encrypted.
+
 Files failing the gate are skipped and reported per target — see
 [Reading a refusal](#reading-a-refusal).
 
