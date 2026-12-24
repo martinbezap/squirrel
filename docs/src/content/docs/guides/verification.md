@@ -43,9 +43,10 @@ pack covers all the files inside it.
 On an [encrypted](/squirrel/layouts/encrypted/) destination the fingerprint is
 the hash of the encrypted file. While it sends, squirrel also decrypts its own
 output and compares it with what went in, so a file that would not open never
-gets its name. A later pass decrypts no stored object or pack: it compares the
-encrypted bytes, so an sftp server with a hash command is never downloaded from.
-The pass still needs the key file, for the names and the markers.
+gets its name. A later pass compares the encrypted files and decrypts no
+content. It does read the first few kilobytes of each, also from an sftp server,
+to see that a key in `key.txt` opens it. A file that none opens stops counting
+for offload until the missing key is back in the key file and a pass has run.
 
 ```toml
 [destinations.archive]
@@ -130,8 +131,9 @@ in the run's audit trail.
 [`offload`](/squirrel/guides/offloading/) frees a file only while something
 verified proves it on each required destination. Otherwise it refuses the file as
 **not content-verified**. `squirrel verify <destination>` shows which case you
-have. A recorded [loss of a key](/squirrel/layouts/encrypted/) refuses every file
-on an encrypted destination this way until `verify` proves it again.
+have. A [kit check](/squirrel/reference/cli/#squirrel-key-check) that records a
+lost key refuses every file on an encrypted destination this way until `verify`
+proves it again.
 
 ### An object or pack is gone, changed or unreadable
 

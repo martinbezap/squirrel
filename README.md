@@ -152,7 +152,7 @@ squirrel verify archive
 squirrel verify            # every packed destination and every mirror
 ```
 
-On a `local` disk `verify` reads a packed destination's objects and packs back through BLAKE3; on an sftp server they are hashed again by the server's `sha256sum` (or the command `hash_algo` names). On an encrypted destination it compares the encrypted files, and decrypts none of them. A mirror's copies are checked by size and mtime, and on a `local` disk a tenth of its bytes is read back each pass. A server that runs no hash command still takes your files, but squirrel can only check that they are there, and they never count toward [offload](#offloading), even if the server gets a hash command later. A mismatch latches an alarm. See [Offsite verification](https://mbertschler.github.io/squirrel/guides/verification/).
+On a `local` disk `verify` reads a packed destination's objects and packs back through BLAKE3; on an sftp server they are hashed again by the server's `sha256sum` (or the command `hash_algo` names). On an encrypted destination it compares the encrypted files without decrypting their content, and reads the start of each to see that a key in the key file opens it. A mirror's copies are checked by size and mtime, and on a `local` disk a tenth of its bytes is read back each pass. A server that runs no hash command still takes your files, but squirrel can only check that they are there, and they never count toward [offload](#offloading), even if the server gets a hash command later. A mismatch latches an alarm. See [Offsite verification](https://mbertschler.github.io/squirrel/guides/verification/).
 
 ### Offloading
 
