@@ -931,3 +931,37 @@ func compress(t *testing.T, raw []byte) []byte {
 	}
 	return buf.Bytes()
 }
+
+// TestPackedResetRewritesADamagedObject: an object damaged without a change of
+// size or modification time holds the source bytes again after a reset and a
+// sync.
+func TestPackedResetRewritesADamagedObject(t *testing.T) {
+	f := setupPackedFixture(t, "16B")
+	content := strings.Repeat("B", 64)
+	f.write(t, "big.bin", content)
+	f.index(t)
+	if _, err := f.sync(t); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	object := f.objectBlob(t, blake3Hex(content))
+	landed, err := os.Stat(object)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(object, []byte(strings.Repeat("x", len(content))), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(object, landed.ModTime(), landed.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.store.ResetDestination(context.Background(), "offsite"); err != nil {
+		t.Fatalf("ResetDestination: %v", err)
+	}
+
+	if _, err := f.sync(t); err != nil {
+		t.Fatalf("sync after reset: %v", err)
+	}
+	if got, err := os.ReadFile(object); err != nil || string(got) != content {
+		t.Fatalf("object after the sync = %q, %v; want the source bytes", got, err)
+	}
+}
