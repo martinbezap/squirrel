@@ -125,10 +125,10 @@ type Report struct {
 	// Layout is the destination's layout for a push through the shared
 	// planner (config.Layout*), so output renderers can tell a native
 	// mirror from a content layout; empty for every other push.
-	Layout       string
-	RunID        int64
+	Layout   string
+	RunID    int64
 	Transfer TransferResult
-	Status       string // success / partial / failed
+	Status   string // success / partial / failed
 	// AlreadyCorrect counts the paths the destination already held
 	// correctly, so a no-op-because-in-sync is distinguishable from a
 	// no-op-because-empty in the summary (transferred=0 alone is

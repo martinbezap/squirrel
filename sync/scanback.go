@@ -11,17 +11,6 @@ import (
 // --include filters.
 const fingerprintBatchSize = 200
 
-// captureTarget is one uploaded artifact (a content object or a pack)
-// whose scan-back fingerprint this run records: name is its remote
-// basename — the lowercase hex key the provider listing is keyed by —
-// label names the artifact in warnings, and record persists a captured
-// provider checksum against the artifact's upload row.
-type captureTarget struct {
-	name   string
-	label  string
-	record func(ctx context.Context, algo, value string) error
-}
-
 // captureScanBackFingerprints fills the pending provider checksum of every
 // target uploaded during this run, read back from dest's underlying remote
 // under dirName (ObjectsDirName or PacksDirName). s3 destinations read the
