@@ -323,8 +323,8 @@ func recoverVolumesPhase(cmd *cobra.Command, cfg *config.Config, plan recoverPla
 		return false, nil
 	}
 	if err := claimVolumeFolders(cmd, cfg, plan.volumes); err != nil {
-		return false, fmt.Errorf("%w — recovery stopped here; the index is installed and no volume has been restored, "+
-			"so fix that folder and run recover again", err)
+		return false, fmt.Errorf("%w — recovery stopped here; the index is installed and no volume has been restored. "+
+			"Fix the cause, then run recover again. %s", err, unfinishedRecoveryWarning)
 	}
 	// The config was read before the index was replaced; volumes are keyed
 	// by name in both, so the list stays valid across the install.

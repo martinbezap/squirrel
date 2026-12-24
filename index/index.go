@@ -373,8 +373,9 @@ func (i *indexer) visit(path string, d os.DirEntry, walkErr error) error {
 	// payload — indexing it would add a row to every volume, churn its
 	// mtime on each ensureVolumeMarker rewrite, and silently propagate
 	// the source's marker to destinations on sync. Skip it at walk
-	// time so the index stays purely a record of user content.
-	if !d.IsDir() && d.Name() == volmark.MarkerName && filepath.Dir(path) == i.absRoot {
+	// time so the index stays purely a record of user content. The same
+	// holds for the file a killed write of the marker leaves.
+	if !d.IsDir() && (d.Name() == volmark.MarkerName || d.Name() == volmark.TempName) && filepath.Dir(path) == i.absRoot {
 		return nil
 	}
 	if !shouldIndex(d) {
