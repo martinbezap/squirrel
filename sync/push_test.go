@@ -2,6 +2,7 @@ package sync
 
 import (
 	"context"
+	"database/sql"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/index"
+	"github.com/mbertschler/squirrel/offload"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/volmark"
 )
@@ -274,16 +276,19 @@ func TestPushRefusesARootWipedSinceTheLastReset(t *testing.T) {
 	}
 }
 
-// strandedLayout is one destination layout a lost root is tried on.
-type strandedLayout struct {
-	name, layout  string
-	packThreshold int64
-}
-
-var strandedLayouts = []strandedLayout{
-	{"packs", config.LayoutPacked, 1 << 20},
-	{"large objects", config.LayoutPacked, 1},
-	{"mirror", config.LayoutMirror, 0},
+// holdTheSameContent gives "docs" the files of "pics", so an upload of
+// either records the content of both.
+func (v twoVolumes) holdTheSameContent(t *testing.T) {
+	t.Helper()
+	v.files["docs"] = v.files["pics"]
+	for rel, content := range v.files["pics"] {
+		if err := os.WriteFile(filepath.Join(v.vols["docs"].Path, rel), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := index.Index(context.Background(), v.store, v.vols["docs"].Path, index.Options{Name: "docs"}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // strandedHistory leaves upload records on "one" and returns the volume
@@ -310,45 +315,36 @@ var strandedHistories = []strandedHistory{
 	}},
 }
 
-// holdTheSameContent gives "docs" the files of "pics", so an upload of
-// either records the content of both.
-func (v twoVolumes) holdTheSameContent(t *testing.T) {
-	t.Helper()
-	v.files["docs"] = v.files["pics"]
-	for rel, content := range v.files["pics"] {
-		if err := os.WriteFile(filepath.Join(v.vols["docs"].Path, rel), []byte(content), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := index.Index(context.Background(), v.store, v.vols["docs"].Path, index.Options{Name: "docs"}); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// rootLoss takes away the root's uploads. keepsMarkers says the volume
-// markers stay behind.
+// rootLoss takes away the root's uploads.
 type rootLoss struct {
-	name         string
-	keepsMarkers bool
-	lose         func(t *testing.T, v twoVolumes)
+	name string
+	lose func(t *testing.T, v twoVolumes)
 }
 
 var rootLosses = []rootLoss{
-	{"wiped", false, func(t *testing.T, v twoVolumes) {
+	{"wiped", func(t *testing.T, v twoVolumes) {
 		if err := os.RemoveAll(v.dest.Root); err != nil {
 			t.Fatal(err)
 		}
 	}},
-	{"moved to an empty folder", false, func(t *testing.T, v twoVolumes) {
+	{"moved to a folder with other files", func(t *testing.T, v twoVolumes) {
 		v.dest.Root = t.TempDir()
+		writeFile(t, filepath.Join(v.dest.Root, "holiday.txt"), "mine")
 	}},
-	{"moved to a folder with other files", false, func(t *testing.T, v twoVolumes) {
+	{"moved to another destination's root with the same volume markers", func(t *testing.T, v twoVolumes) {
 		v.dest.Root = t.TempDir()
-		if err := os.WriteFile(filepath.Join(v.dest.Root, "holiday.txt"), []byte("mine"), 0o644); err != nil {
-			t.Fatal(err)
+		for volume := range v.vols {
+			dir := filepath.Join(v.dest.Root, volume)
+			if err := os.Mkdir(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := volmark.Write(dir, volmark.Marker{Volume: volume}); err != nil {
+				t.Fatal(err)
+			}
 		}
+		writeFile(t, filepath.Join(v.dest.Root, PacksDirName, strings.Repeat("ab", 32)), "another destination's pack")
 	}},
-	{"only the volume markers left", true, func(t *testing.T, v twoVolumes) {
+	{"only the volume markers left", func(t *testing.T, v twoVolumes) {
 		err := filepath.WalkDir(v.dest.Root, func(p string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() || d.Name() == volmark.MarkerName {
 				return err
@@ -361,14 +357,23 @@ var rootLosses = []rootLoss{
 	}},
 }
 
+func writeFile(t *testing.T, name, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(name, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // dieAtSeal runs one push of volume that uploads and records everything
 // and dies writing its landing evidence.
 func (v twoVolumes) dieAtSeal(t *testing.T, volume string) {
 	t.Helper()
 	rep, err := v.push(t, volume, func(tr transport) transport {
 		return refusingTransport{transport: tr, refuse: func(op, name string) bool {
-			return (op == "rename" || op == "put") &&
-				(strings.HasPrefix(name, PacksDirName+"/"+packMapPrefix) || path.Base(path.Dir(name)) == IndexDirName)
+			return op == "rename" && strings.HasPrefix(name, PacksDirName+"/"+packMapPrefix)
 		}}
 	})
 	if !errors.Is(err, errRefusedCall) || rep.Status != store.RunStatusFailed {
@@ -376,114 +381,286 @@ func (v twoVolumes) dieAtSeal(t *testing.T, volume string) {
 	}
 }
 
-func rootEntries(t *testing.T, root string) []string {
+// filesUnder lists every file under root but the volume markers.
+func filesUnder(t *testing.T, root string) []string {
 	t.Helper()
-	return (&nativeContentFixture{dst: root}).entriesAtDestination(t)
-}
-
-func requireOnlyMarkers(t *testing.T, root string) {
-	t.Helper()
+	var out []string
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
 		if err == nil && !d.IsDir() && d.Name() != volmark.MarkerName {
-			t.Errorf("the refused push left %s", p)
+			out = append(out, p)
 		}
 		return err
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	return out
 }
 
-// TestPushRefusesARootThatLacksItsUploads: squirrel holds upload records and
-// the root does not hold those uploads, so a push under --init refuses and
-// uploads nothing, and a root without its markers stays as it is. Each way
-// out the refusal names ends with every file on the destination. A mirror
-// looks at every recorded path before it counts it, so with its markers kept
-// it writes the lost files again instead.
-func TestPushRefusesARootThatLacksItsUploads(t *testing.T) {
-	for _, l := range strandedLayouts {
+// requireRefused checks that a push of volume refuses a root that lacks
+// lacking of its recorded files, names both ways out and uploads nothing.
+func (v twoVolumes) requireRefused(t *testing.T, volume string, lacking int) {
+	t.Helper()
+	before := filesUnder(t, v.dest.Root)
+	rep, err := v.push(t, volume, nil)
+	if !errors.Is(err, ErrRefused) || rep.Status != store.RunStatusRefused {
+		t.Fatalf("push = status=%q err=%v, want a refusal", rep.Status, err)
+	}
+	for _, part := range []string{fmt.Sprintf("lacks %d file(s)", lacking), "the first in ", "the right root or the missing files back", "squirrel verify one", "squirrel destination reset one", "--init"} {
+		if !strings.Contains(err.Error(), part) {
+			t.Fatalf("refusal = %q, want it to hold %q", err, part)
+		}
+	}
+	if after := filesUnder(t, v.dest.Root); !slices.Equal(after, before) {
+		t.Fatalf("the refused push left %v, was %v", after, before)
+	}
+}
+
+func (v twoVolumes) dryRun(t *testing.T, volume string) (Report, error) {
+	t.Helper()
+	return RunPair(context.Background(), v.store, nil, Pair{Volume: v.vols[volume], Destination: v.dest}, Options{DryRun: true})
+}
+
+// requireFreeable asserts how many of the volume's files `squirrel offload`
+// would delete on the word of "one".
+func (v twoVolumes) requireFreeable(t *testing.T, volume string, want int) {
+	t.Helper()
+	rep, err := offload.Offload(context.Background(), v.store, v.vols[volume].Path, offload.Options{
+		Name: volume, Paths: []string{"."}, Require: []string{"one"}, DryRun: true,
+	})
+	if err != nil || rep.Offloaded != want {
+		t.Fatalf("offload %s would free %d file(s), err=%v; want %d: %+v", volume, rep.Offloaded, err, want, rep.Results)
+	}
+}
+
+// requireMethod asserts what the volume's durability vector for "one" says
+// to a peer.
+func (v twoVolumes) requireMethod(t *testing.T, volume, want string) {
+	t.Helper()
+	row, err := v.store.GetVolumeByName(context.Background(), volume)
+	if err != nil {
+		t.Fatal(err)
+	}
+	components, err := v.store.ListDestinationRunIDs(context.Background(), row.ID, "one")
+	if err != nil || len(components) != 1 || components[0].VerifyMethod != want {
+		t.Fatalf("vector of %s = %+v, err=%v; want one component at %q", volume, components, err, want)
+	}
+}
+
+// lostRoot damages the root of a destination both volumes are on. restore
+// puts it back as it was, and held files of each volume are lacking until
+// then.
+type lostRoot struct {
+	name string
+	held int
+	lose func(t *testing.T, v twoVolumes) (restore func())
+}
+
+var lostRoots = []lostRoot{
+	{"one file deleted", 1, func(t *testing.T, v twoVolumes) func() {
+		return setAside(t, v, func() {
+			for _, dir := range []string{ObjectsDirName, PacksDirName} {
+				found, err := filepath.Glob(filepath.Join(v.dest.Root, dir, strings.Repeat("?", 64)))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(found) > 0 {
+					if err := os.Remove(found[0]); err != nil {
+						t.Fatal(err)
+					}
+					return
+				}
+			}
+			t.Fatal("no object or pack to delete")
+		})
+	}},
+	{"only the volume markers left", 2, func(t *testing.T, v twoVolumes) func() {
+		return setAside(t, v, func() { rootLosses[len(rootLosses)-1].lose(t, v) })
+	}},
+	{"an older copy put back", 1, func(t *testing.T, v twoVolumes) func() {
+		older := t.TempDir()
+		if err := os.CopyFS(older, os.DirFS(v.dest.Root)); err != nil {
+			t.Fatal(err)
+		}
+		content := incompressible(9)
+		v.files["pics"]["c.bin"] = content
+		for _, volume := range []string{"pics", "docs"} {
+			writeFile(t, filepath.Join(v.vols[volume].Path, "c.bin"), content)
+			if _, err := index.Index(context.Background(), v.store, v.vols[volume].Path, index.Options{Name: volume}); err != nil {
+				t.Fatal(err)
+			}
+			v.mustPush(t, volume)
+		}
+		newer := v.dest.Root
+		v.dest.Root = older
+		return func() { v.dest.Root = newer }
+	}},
+}
+
+// setAside keeps a copy of the root, damages the root, and returns what puts
+// the copy in its place.
+func setAside(t *testing.T, v twoVolumes, damage func()) (restore func()) {
+	t.Helper()
+	kept := t.TempDir()
+	if err := os.CopyFS(kept, os.DirFS(v.dest.Root)); err != nil {
+		t.Fatal(err)
+	}
+	damage()
+	return func() {
+		if err := os.RemoveAll(v.dest.Root); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.CopyFS(v.dest.Root, os.DirFS(kept)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestRefusedPushWithdrawsTheProofOfWhatTheRootLacks(t *testing.T) {
+	for layout, packThreshold := range map[string]int64{"packs": 1 << 20, "large objects": 1} {
+		for _, loss := range lostRoots {
+			t.Run(layout+"/"+loss.name, func(t *testing.T) {
+				t.Parallel()
+				v := setupTwoVolumes(t, config.LayoutPacked)
+				v.dest.PackThreshold = packThreshold
+				v.holdTheSameContent(t)
+				v.mustPush(t, "pics")
+				v.mustPush(t, "docs")
+				restore := loss.lose(t, v)
+				files := len(v.files["pics"])
+
+				if _, err := v.dryRun(t, "pics"); !errors.Is(err, ErrRefused) {
+					t.Fatalf("dry run = %v, want a refusal", err)
+				}
+				v.requireFreeable(t, "pics", files)
+				v.requireRefused(t, "pics", loss.held)
+				v.requireFreeable(t, "pics", files-loss.held)
+				v.requireFreeable(t, "docs", files-loss.held)
+				v.requireMethod(t, "pics", store.VerifyMethodPresenceSize)
+				v.requireMethod(t, "docs", store.VerifyMethodPresenceSize)
+
+				restore()
+				if _, err := VerifyRemote(context.Background(), v.store, v.dest); err != nil {
+					t.Fatalf("VerifyRemote: %v", err)
+				}
+				v.requireFreeable(t, "pics", files)
+				v.requireFreeable(t, "docs", files)
+				v.requireMethod(t, "pics", store.VerifyMethodFingerprint)
+				v.requireMethod(t, "docs", store.VerifyMethodFingerprint)
+			})
+		}
+	}
+}
+
+// brokenList is a destination where a file vanishes while dir is listed.
+type brokenList struct {
+	transport
+	dir string
+}
+
+func (b brokenList) List(ctx context.Context, dir string) ([]entry, error) {
+	if dir == b.dir {
+		return nil, &fs.PathError{Op: "lstat", Path: dir + "/gone", Err: fs.ErrNotExist}
+	}
+	return b.transport.List(ctx, dir)
+}
+
+func TestPushKeepsTheProofWhenAListingFails(t *testing.T) {
+	v := setupTwoVolumes(t, config.LayoutPacked)
+	v.mustPush(t, "pics")
+	_, err := v.push(t, "pics", func(tr transport) transport { return brokenList{tr, PacksDirName} })
+	if err == nil || errors.Is(err, ErrRefused) || !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("push = %v, want the listing's error and no refusal", err)
+	}
+	v.requireFreeable(t, "pics", len(v.files["pics"]))
+}
+
+func TestRefusedPushReportsAFailedWithdrawal(t *testing.T) {
+	v := setupTwoVolumes(t, config.LayoutPacked)
+	v.mustPush(t, "pics")
+	db, err := sql.Open("sqlite", v.store.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	if _, err := db.Exec(`CREATE TRIGGER no_withdrawal BEFORE UPDATE OF verified_at_ns ON remote_packs BEGIN SELECT RAISE(ABORT, 'no room'); END`); err != nil {
+		t.Fatal(err)
+	}
+	rootLosses[len(rootLosses)-1].lose(t, v)
+	rep, err := v.push(t, "pics", nil)
+	if !errors.Is(err, ErrRefused) || rep.Status != store.RunStatusRefused || !strings.Contains(err.Error(), "no room") {
+		t.Fatalf("push = status=%q err=%v, want a refusal that names the failed withdrawal", rep.Status, err)
+	}
+}
+
+// resetAndPushBoth takes the refusal's second way out.
+func (v twoVolumes) resetAndPushBoth(t *testing.T) {
+	t.Helper()
+	if _, _, err := v.store.ResetDestination(context.Background(), "one"); err != nil {
+		t.Fatal(err)
+	}
+	for _, volume := range []string{"pics", "docs"} {
+		v.mustPush(t, volume)
+		v.requireRestore(t, volume)
+	}
+}
+
+// TestPackedPushRefusesARootThatLacksItsUploads: a push that would leave
+// content out on a record whose object or pack is not at the root refuses
+// and uploads nothing, and each way out the refusal names ends with every
+// file on the destination.
+func TestPackedPushRefusesARootThatLacksItsUploads(t *testing.T) {
+	for name, packThreshold := range map[string]int64{"packs": 1 << 20, "large objects": 1} {
 		for _, h := range strandedHistories {
 			for _, loss := range rootLosses {
-				t.Run(l.name+"/"+h.name+"/"+loss.name, func(t *testing.T) {
-					v := setupTwoVolumes(t, l.layout)
-					v.dest.PackThreshold = l.packThreshold
+				t.Run(name+"/"+h.name+"/"+loss.name, func(t *testing.T) {
+					t.Parallel()
+					v := setupTwoVolumes(t, config.LayoutPacked)
+					v.dest.PackThreshold = packThreshold
 					v.holdTheSameContent(t)
 					next := h.run(t, v)
 					original := v.dest.Root
 					loss.lose(t, v)
-					if l.layout == config.LayoutMirror && loss.keepsMarkers {
-						v.mustPush(t, next)
-						v.requireRestore(t, next)
-						return
-					}
-					v.requireRefused(t, next, loss)
+					v.requireRefused(t, next, 2)
 					if lost := v.dest.Root; lost != original {
 						v.dest.Root = original
 						v.mustPush(t, next)
 						v.requireRestore(t, next)
 						v.dest.Root = lost
 					}
-					if _, _, err := v.store.ResetDestination(context.Background(), "one"); err != nil {
-						t.Fatal(err)
-					}
-					for _, volume := range []string{"pics", "docs"} {
-						v.mustPush(t, volume)
-						v.requireRestore(t, volume)
-					}
+					v.resetAndPushBoth(t)
 				})
 			}
 		}
 	}
 }
 
-// requireRefused checks that a push of volume refuses the lost root, naming
-// both ways out, and leaves it without an upload.
-func (v twoVolumes) requireRefused(t *testing.T, volume string, loss rootLoss) {
-	t.Helper()
-	before := rootEntries(t, v.dest.Root)
-	_, missing := os.Stat(v.dest.Root)
-	rep, err := v.push(t, volume, nil)
-	if !errors.Is(err, ErrRefused) || rep.Status != store.RunStatusRefused {
-		t.Fatalf("push = status=%q err=%v, want a refusal", rep.Status, err)
-	}
-	for _, way := range []string{"the right root back", "squirrel destination reset one", "--init"} {
-		if !strings.Contains(err.Error(), way) {
-			t.Fatalf("refusal = %q, want it to hold %q", err, way)
-		}
-	}
-	if loss.keepsMarkers {
-		requireOnlyMarkers(t, v.dest.Root)
-	} else if after := rootEntries(t, v.dest.Root); !slices.Equal(after, before) {
-		t.Fatalf("the refused push changed the root: %v, was %v", after, before)
-	}
-	if _, err := os.Stat(v.dest.Root); os.IsNotExist(missing) && !os.IsNotExist(err) {
-		t.Fatalf("the refused push created the root: %v", err)
-	}
-}
-
-// TestPushMarksANewVolumeOnARootThatHoldsAnUpload: a volume renamed since it
-// pushed, and another volume pushing for the first time, mark a root that
-// carries the marker of a volume the records belong to.
-func TestPushMarksANewVolumeOnARootThatHoldsAnUpload(t *testing.T) {
-	for _, l := range strandedLayouts {
-		t.Run(l.name, func(t *testing.T) {
-			v := setupTwoVolumes(t, l.layout)
-			v.dest.PackThreshold = l.packThreshold
+// TestPackedPushLooksOnlyAtWhatItLeavesOut: a lost or cut pack refuses the
+// pushes of the volume that relies on it, a later one included, and no
+// other volume's.
+func TestPackedPushLooksOnlyAtWhatItLeavesOut(t *testing.T) {
+	for name, damage := range map[string]func(pack string) error{
+		"lost": os.Remove,
+		"cut":  func(pack string) error { return os.Truncate(pack, 1) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			v := setupTwoVolumes(t, config.LayoutPacked)
 			v.mustPush(t, "pics")
-
-			renamed := *v.vols["pics"]
-			renamed.Name = "photos"
-			v.vols["photos"], v.files["photos"] = &renamed, v.files["pics"]
-			if err := os.Remove(filepath.Join(renamed.Path, volmark.MarkerName)); err != nil {
+			packs, err := filepath.Glob(filepath.Join(v.dest.Root, PacksDirName, strings.Repeat("?", 64)))
+			if err != nil || len(packs) != 2 {
+				t.Fatalf("packs of pics = %v, %v; want 2", packs, err)
+			}
+			if err := damage(packs[0]); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := index.Index(context.Background(), v.store, renamed.Path, index.Options{Name: "photos"}); err != nil {
-				t.Fatal(err)
-			}
-			for _, volume := range []string{"photos", "docs"} {
-				v.mustPush(t, volume)
-				v.requireRestore(t, volume)
-			}
+			v.mustPush(t, "docs")
+			v.requireRestore(t, "docs")
+			v.requireFreeable(t, "pics", 1)
+			v.requireRefused(t, "pics", 1)
 		})
 	}
 }
@@ -493,9 +670,7 @@ func TestPushMarksANewVolumeOnARootThatHoldsAnUpload(t *testing.T) {
 // squirrel records one.
 func TestPushDryRunBeforeTheRootExists(t *testing.T) {
 	v := setupTwoVolumes(t, config.LayoutPacked)
-	dryRun := func() (Report, error) {
-		return RunPair(context.Background(), v.store, nil, Pair{Volume: v.vols["pics"], Destination: v.dest}, Options{DryRun: true})
-	}
+	dryRun := func() (Report, error) { return v.dryRun(t, "pics") }
 	if rep, err := dryRun(); err != nil || rep.Status != store.RunStatusSuccess {
 		t.Fatalf("dry run = status=%q err=%v, want success", rep.Status, err)
 	}

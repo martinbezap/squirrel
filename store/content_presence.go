@@ -157,21 +157,46 @@ func (s *Store) DestinationHasUploadRecords(ctx context.Context, destination str
 	return has != 0, nil
 }
 
-// ListVolumesUploadedTo returns the names of the volumes whose runs made an
-// upload record of the destination that still stands.
-func (s *Store) ListVolumesUploadedTo(ctx context.Context, destination string) ([]string, error) {
-	return queryRows(ctx, s.db, `
-		SELECT name FROM volumes WHERE id IN (
-			SELECT r.volume_id FROM remote_objects u JOIN runs r ON r.id = u.uploaded_run_id WHERE u.destination = ?1
-			UNION SELECT r.volume_id FROM remote_packs u JOIN runs r ON r.id = u.uploaded_run_id WHERE u.destination = ?1
-			UNION SELECT r.volume_id FROM remote_paths u JOIN runs r ON r.id = u.written_run_id WHERE u.destination = ?1
-		)
-		ORDER BY name
-	`, scanVolumeName, destination)
+// RecordedUpload is a content the index records on a destination, as an
+// object of its own or as a member of a pack.
+type RecordedUpload struct {
+	ContentID int64
+	PackID    int64  // zero for an object
+	Files     int64  // the volume's present files with the content
+	Key       []byte // the object's content hash, or the pack's key
+	Size      int64  // the object's or pack's size on the destination
 }
 
-func scanVolumeName(s rowScanner) (string, error) {
-	var name string
-	err := s.Scan(&name)
-	return name, err
+// ListRecordedUploads returns every object and pack member recorded on
+// destination, counting the files of the volume that rely on each: what a
+// push of it leaves out.
+func (s *Store) ListRecordedUploads(ctx context.Context, volumeID int64, destination string) ([]RecordedUpload, error) {
+	return queryRows(ctx, s.db, `
+		WITH wanted AS (
+			SELECT f.content_id, COUNT(*) AS files
+			FROM files f
+			JOIN folders fo ON fo.id = f.folder_id
+			WHERE fo.volume_id = ?1 AND f.status = 'present' AND `+reservedSubtreeFilter+`
+			GROUP BY f.content_id
+		)
+		SELECT c.id, 0 AS pack_id, COALESCE(w.files, 0), c.blake3 AS key, c.size_bytes
+		FROM remote_objects ro
+		JOIN contents c ON c.id = ro.content_id
+		LEFT JOIN wanted w ON w.content_id = ro.content_id
+		WHERE ro.destination = ?2
+		UNION ALL
+		SELECT pm.content_id, p.id, COALESCE(w.files, 0), p.pack_key, p.size_bytes
+		FROM remote_packs rp
+		JOIN packs p ON p.id = rp.pack_id
+		JOIN pack_members pm ON pm.pack_id = rp.pack_id
+		LEFT JOIN wanted w ON w.content_id = pm.content_id
+		WHERE rp.destination = ?2
+		ORDER BY pack_id, key
+	`, scanRecordedUpload, volumeID, destination)
+}
+
+func scanRecordedUpload(s rowScanner) (RecordedUpload, error) {
+	var r RecordedUpload
+	err := s.Scan(&r.ContentID, &r.PackID, &r.Files, &r.Key, &r.Size)
+	return r, err
 }
