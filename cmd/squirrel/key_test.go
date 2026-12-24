@@ -49,15 +49,22 @@ func useFakeTerminal(t *testing.T) {
 }
 
 // typist types one answer per prompt, each made from the output shown so far.
+// After the last answer the input ends, once: a prompt that reads on would loop
+// and fill the memory, so that stops the test run.
 type typist struct {
 	shown   *bytes.Buffer
 	answers []func(shown string) string
 	pending []byte
+	ended   bool
 }
 
 func (p *typist) Read(b []byte) (int, error) {
 	if len(p.pending) == 0 {
 		if len(p.answers) == 0 {
+			if p.ended {
+				panic("typist: read again after the input ended")
+			}
+			p.ended = true
 			return 0, io.EOF
 		}
 		p.pending = []byte(p.answers[0](p.shown.String()))
@@ -349,6 +356,70 @@ func TestKeyCommandsRefuseAKeyFileInAVolume(t *testing.T) {
 	wantContains(t, err.Error(), "may already be on that volume's destinations")
 	if f.keyFile() != before {
 		t.Fatalf("the key file changed")
+	}
+}
+
+func TestKeyNewNeedsATerminalOnBothSides(t *testing.T) {
+	for name, isInput := range map[string]bool{"only the input is one": true, "only the output is one": false} {
+		t.Run(name, func(t *testing.T) {
+			f := newKeyFixture(t)
+			useFakeTerminal(t)
+			isTerminal = func(stream any) bool {
+				_, input := stream.(*typist)
+				return input == isInput
+			}
+			out, err := f.keyNew(pastesShownKit)
+			if err == nil || !strings.Contains(err.Error(), "runs only in a terminal") {
+				t.Fatalf("err = %v", err)
+			}
+			wantNoKey(t, out)
+			if _, err := os.Stat(f.keyPath); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("a key file exists: %v", err)
+			}
+		})
+	}
+}
+
+// Echo must be off before a kit appears or is pasted, and on again afterwards.
+func TestKeyCommandsSwitchEchoOffAndOnAgain(t *testing.T) {
+	for name, c := range map[string]struct {
+		command string
+		answer  func(f keyFixture) func(string) string
+	}{
+		"new":             {"new", func(keyFixture) func(string) string { return pastesShownKit }},
+		"new, given up":   {"new", func(keyFixture) func(string) string { return types(typedCancel) }},
+		"check":           {"check", func(f keyFixture) func(string) string { return types(f.keyFile() + typedEnd) }},
+		"check, given up": {"check", func(keyFixture) func(string) string { return types(typedCancel) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newKeyFixture(t)
+			f.newKeys(1)
+			var out bytes.Buffer
+			raw, shownBefore := false, ""
+			makeRaw = func(any) (func(), error) {
+				raw, shownBefore = true, out.String()
+				return func() { raw = false }, nil
+			}
+			answer := c.answer(f)
+			in := &typist{shown: &out, answers: []func(string) string{func(shown string) string {
+				if !raw {
+					t.Errorf("the paste is read with echo on")
+				}
+				return answer(shown)
+			}}}
+
+			_ = f.run(in, &out, "key", c.command)
+			if len(in.answers) != 0 {
+				t.Fatalf("nothing was read:\n%s", out.String())
+			}
+			wantNoKey(t, shownBefore)
+			if strings.Contains(shownBefore, "Paste") {
+				t.Errorf("asked for the paste with echo on:\n%s", shownBefore)
+			}
+			if raw {
+				t.Errorf("the terminal is left without echo")
+			}
+		})
 	}
 }
 
