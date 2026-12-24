@@ -1,6 +1,7 @@
 package main
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -236,7 +237,6 @@ func TestSyncKeepsOneLocalSnapshotPerInvocation(t *testing.T) {
 		}
 		return names
 	}
-	var lastOfEach []string
 	uploaded := map[string]bool{}
 	for _, v := range volumes {
 		for _, d := range destinations {
@@ -247,14 +247,13 @@ func TestSyncKeepsOneLocalSnapshotPerInvocation(t *testing.T) {
 			for _, n := range names {
 				uploaded[n] = true
 			}
-			if v == "photos" && d == "second" {
-				lastOfEach = names
-			}
 		}
 	}
-	if len(uploaded) != 8 {
-		t.Errorf("distinct uploaded snapshots = %d, want one per pair and sync", len(uploaded))
+	oldestFirst := slices.Sorted(maps.Keys(uploaded))
+	if len(oldestFirst) != 8 {
+		t.Fatalf("uploaded snapshots = %v, want one per pair and sync", oldestFirst)
 	}
+	lastOfEach := []string{oldestFirst[3], oldestFirst[7]}
 	if local := snapshotsIn(root, "backups"); !slices.Equal(local, lastOfEach) {
 		t.Errorf("local snapshots = %v, want the last one of each sync %v", local, lastOfEach)
 	}
