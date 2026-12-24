@@ -87,7 +87,9 @@ copy, so restore works from the **local index** instead:
    squirrel's own transport on a `local` disk and on `sftp` without crypt, with
    no rclone involved, and rclone (and its `crypt` overlay) elsewhere. **Packs
    are fetched once** — one download serves every requested member of that
-   pack, never one fetch per file.
+   pack, never one fetch per file. A path that already holds its indexed bytes
+   is left alone and counted as already correct, and an object or pack that no
+   other path needs is not fetched.
 4. Every fetched object and extracted pack member is **re-hashed to BLAKE3 and
    compared** before it is written, so a misplaced or corrupted byte is refused
    rather than restored. (Because of this, `--shallow` does not weaken an

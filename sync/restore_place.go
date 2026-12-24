@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"time"
 
@@ -19,20 +20,28 @@ import (
 // stamped and flushed, and is then renamed over the path: a crash never
 // leaves a half-written file at a path, and bytes that fail their check
 // never reach one. With preserve, a file the path already held first moves
-// into .squirrel-restore-history/run-<id>/.
+// into .squirrel-restore-history/run-<id>/, without replacing anything there.
 type restorePlacer struct {
 	target   string
 	runID    int64
 	preserve bool
+	cleared  map[string]bool
+	held     map[string]bool
 }
+
+// stagedName matches the names stageRestored gives its temporary files.
+var stagedName = regexp.MustCompile(`^\.squirrel-restore-[0-9]+$`)
 
 // place writes the bytes r yields to rel, stamped with mtime. want, when
 // set, is the BLAKE3 they must hash to; nil places them unchecked. It
 // returns how many bytes it placed.
-func (pl restorePlacer) place(rel string, r io.Reader, want []byte, mtime time.Time) (int64, error) {
+func (pl *restorePlacer) place(rel string, r io.Reader, want []byte, mtime time.Time) (int64, error) {
 	dst := pl.path(rel)
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return 0, fmt.Errorf("create target dir: %w", err)
+	}
+	if err := pl.clearLeftovers(filepath.Dir(dst)); err != nil {
+		return 0, fmt.Errorf("restore %s: clear the leftovers of an interrupted restore: %w", rel, err)
 	}
 	if err := refuseNonRegularTarget(rel, dst); err != nil {
 		return 0, err
@@ -48,16 +57,46 @@ func (pl restorePlacer) place(rel string, r io.Reader, want []byte, mtime time.T
 	return n, nil
 }
 
+// clearLeftovers removes, the first time a restore places a file into dir,
+// the staged files killed restores left there. A file holds found right is one
+// of the restore's own, whatever its name.
+func (pl *restorePlacer) clearLeftovers(dir string) error {
+	if pl.cleared[dir] {
+		return nil
+	}
+	if pl.cleared == nil {
+		pl.cleared = map[string]bool{}
+	}
+	pl.cleared[dir] = true
+	entries, err := os.ReadDir(dir)
+	for _, e := range entries {
+		file := filepath.Join(dir, e.Name())
+		if e.Type().IsRegular() && stagedName.MatchString(e.Name()) && !pl.held[file] {
+			if rmErr := os.Remove(file); !errors.Is(rmErr, os.ErrNotExist) {
+				err = errors.Join(err, rmErr)
+			}
+		}
+	}
+	return err
+}
+
 // holds reports whether rel already holds size bytes hashing to want, so
 // a restore can leave it as it is.
-func (pl restorePlacer) holds(rel string, size int64, want []byte) bool {
+func (pl *restorePlacer) holds(rel string, size int64, want []byte) bool {
 	dst := pl.path(rel)
 	fi, err := os.Lstat(dst)
 	if err != nil || !fi.Mode().IsRegular() || fi.Size() != size {
 		return false
 	}
 	digest, err := hashLocalFile(dst)
-	return err == nil && bytes.Equal(digest, want)
+	if err != nil || !bytes.Equal(digest, want) {
+		return false
+	}
+	if pl.held == nil {
+		pl.held = map[string]bool{}
+	}
+	pl.held[dst] = true
+	return true
 }
 
 func (pl restorePlacer) path(rel string) string {
@@ -107,7 +146,7 @@ func (pl restorePlacer) commit(rel, dst, tmp string) error {
 	return syncLocalDir(filepath.Dir(dst))
 }
 
-// backupExisting moves an existing regular file at dst under the per-run
+// backupExisting moves an existing regular file at dst under the
 // restore-history subtree so an in-place restore never destroys prior
 // bytes — the local-side counterpart of a mirror's .squirrel-history. The
 // caller has already refused any non-regular destination, so dst is absent
@@ -118,7 +157,10 @@ func (pl restorePlacer) backupExisting(rel, dst string) error {
 	} else if err != nil {
 		return fmt.Errorf("stat existing %s: %w", rel, err)
 	}
-	backup := filepath.Join(pl.target, RestoreHistoryDirName, "run-"+strconv.FormatInt(pl.runID, 10), filepath.FromSlash(rel))
+	backup, err := pl.freeHistoryPath(rel)
+	if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(backup), 0o755); err != nil {
 		return fmt.Errorf("create restore-history dir: %w", err)
 	}
@@ -126,6 +168,25 @@ func (pl restorePlacer) backupExisting(rel, dst string) error {
 		return fmt.Errorf("preserve overwritten %s: %w", rel, err)
 	}
 	return nil
+}
+
+// freeHistoryPath returns the first of run-<id>/, run-<id>-2/, run-<id>-3/ in
+// the restore history that holds nothing at rel. A run id comes round again
+// when the index is installed again from the same snapshot.
+func (pl restorePlacer) freeHistoryPath(rel string) (string, error) {
+	run := filepath.Join(pl.target, RestoreHistoryDirName, "run-"+strconv.FormatInt(pl.runID, 10))
+	dir := run
+	for n := 2; ; n++ {
+		backup := filepath.Join(dir, filepath.FromSlash(rel))
+		_, err := os.Lstat(backup)
+		if errors.Is(err, os.ErrNotExist) {
+			return backup, nil
+		}
+		if err != nil {
+			return "", fmt.Errorf("stat restore history for %s: %w", rel, err)
+		}
+		dir = run + "-" + strconv.Itoa(n)
+	}
 }
 
 // refuseNonRegularTarget refuses to write when the destination already

@@ -125,7 +125,7 @@ the destination holds and how old each is, then prints the whole plan — which
 snapshot it would install, which volumes it would restore, which peers need
 re-pairing — and stops. Run it as often as you like while deciding.
 
-When the plan is right:
+When the plan is right, mount the disks your volumes live on and run:
 
 ```
 squirrel recover --from cloudbox --execute
@@ -138,15 +138,35 @@ Each phase asks before it acts:
    beside it, never deleted. The recovery is recorded as an `audit` run *in the
    recovered database* — the one it replaced has stopped being the trail anyone
    reads, so that is the only place the record survives.
-2. **Restore the volumes.** A normal [`restore`](/squirrel/guides/restore/) per
-   volume, verified against the index from phase 1, each with its own run row.
+2. **Restore the volumes.** First every volume's folder is claimed: a missing
+   one is created, and an empty one gets its `.squirrel-volume` marker. A folder
+   that holds files without a marker, or carries another volume's marker, stops
+   the phase before any volume is restored; move those files elsewhere and run
+   `recover` again. Then each volume gets an
+   [in-place `restore`](/squirrel/guides/restore/), verified against the index
+   from phase 1, with its own run row. In a folder that already holds the
+   volume's files, files that differ are replaced, and the old versions move to
+   `.squirrel-restore-history/run-<id>/`.
 3. **Re-pair the peers.** Squirrel prints the [`agent cert`](/squirrel/reference/cli/#squirrel-agent)
    and [`node pair`](/squirrel/reference/cli/#squirrel-node) commands for each
    peer. Pairing writes to *both* machines and needs the peer reachable and
    consenting, so this side names the commands rather than running them.
 
-A step that cannot proceed stops the sequence and says why, rather than
-half-recovering. Re-running picks up from the volume that failed.
+A problem in phase 1, or a folder that cannot be claimed, stops the sequence
+and says why. A volume whose restore fails does not hold up the others:
+`recover` goes on with the remaining volumes, then names the ones that failed and
+skips phase 3. Fix the cause and run `recover` again: it finishes the restore.
+Interrupting `recover` stops it at once, except at a `[y/N]` prompt, where it
+stops only after you press Enter.
+
+Until then, keep the agent stopped, and don't run `squirrel index` and then
+`squirrel sync`; the agent does both on its own. That records the files not yet
+restored as missing and uploads that index, and `recover` then leaves them out.
+If that happened, pass `--snapshot` with a snapshot taken before the failed run,
+while the destination still holds one.
+After installing an older snapshot, a `sync` can fail with "file exists" until
+its run numbers pass those already on the destination; run it again each time.
+Nothing is overwritten.
 
 Two things it deliberately will not do. It **refuses a peer node as `--from`**:
 recovering a dead *edge* machine is a reverse peer push from the surviving hub

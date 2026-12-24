@@ -73,6 +73,9 @@ func (mr *mirrorRestore) run(ctx context.Context, rep *Report, includeFile strin
 			return err
 		}
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if rep.RcloneResult.Errors > 0 {
 		return fmt.Errorf("restore of %q from %q: %d file(s) failed", mr.vol.Name, mr.dest.Name, rep.RcloneResult.Errors)
 	}
@@ -83,6 +86,9 @@ func (mr *mirrorRestore) run(ctx context.Context, rep *Report, includeFile strin
 // against its indexed hash and stamped with its indexed mtime.
 func (mr *mirrorRestore) restoreIndexed(ctx context.Context, rep *Report, rows []store.PathDelta) {
 	for _, r := range rows {
+		if ctx.Err() != nil {
+			return
+		}
 		mr.restoreOne(ctx, rep, r.Path, r.SizeBytes, r.Blake3, time.Unix(0, r.MtimeNs))
 	}
 }
@@ -156,6 +162,9 @@ func (mr *mirrorRestore) walk(ctx context.Context, rep *Report, dir string, visi
 	}
 	names := entryNames(entries)
 	for _, e := range entries {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		rel := path.Join(dir, e.name)
 		switch {
 		case !validName(rel) || path.Base(rel) != e.name:

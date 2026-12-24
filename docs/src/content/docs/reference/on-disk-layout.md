@@ -89,7 +89,7 @@ for user content:
 |---|---|
 | `.squirrel-history/run-<id>/` | Prior bytes of the files a sync run replaced on a [mirror](/squirrel/layouts/mirror/). |
 | `.squirrel-index/` | Ride-along [index snapshots](/squirrel/configuration/index-snapshots/), and a native mirror's receipts. |
-| `.squirrel-restore-history/run-<id>/` | Files displaced by an [`--in-place` restore](/squirrel/guides/restore/). |
+| `.squirrel-restore-history/run-<id>/` | Files displaced by an [`--in-place` restore](/squirrel/guides/restore/). Where `run-<id>/` already holds that path, the file goes to `run-<id>-2/`, then `run-<id>-3/`. |
 | `.squirrel-staging/run-<id>/` | In-flight writes on a destination squirrel writes itself, in any layout, renamed onto their names once confirmed. |
 
 One reserved **file** sits at the destination root rather than in a volume tree:
@@ -97,6 +97,11 @@ One reserved **file** sits at the destination root rather than in a volume tree:
 [encrypted](/squirrel/layouts/encrypted/) content-addressed or packed root. It is
 the gate that stops two naming schemes from being mixed into one root, and it
 never carries key material.
+
+At the root of a volume tree, the `.squirrel-volume` marker is staged as
+`.squirrel-volume.tmp` before it is renamed into place. A killed write can leave
+that file behind: it is not indexed, and the next write of the marker replaces
+it.
 
 A directory literally called `.squirrel-history` or `.squirrel-staging` in your
 **source** volume is also filtered (with a warning) to keep the reserved name out of the destination

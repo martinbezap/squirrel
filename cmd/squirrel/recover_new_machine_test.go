@@ -1,0 +1,342 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/mbertschler/squirrel/volmark"
+)
+
+// lostMachine is one machine's volumes and index, synced to a native local
+// mirror that outlives it.
+type lostMachine struct {
+	cfgPath string
+	home    string
+	dest    string
+	newDB   string
+	volumes []string
+}
+
+// loseMachine indexes and syncs the volumes to a mirror in one sync
+// invocation, then deletes everything the machine held, leaving the config and
+// the destination.
+func loseMachine(t *testing.T, volumes ...string) lostMachine {
+	t.Helper()
+	withoutRclone(t)
+	root := t.TempDir()
+	m := lostMachine{
+		home:    filepath.Join(root, "machine"),
+		dest:    filepath.Join(root, "dest"),
+		newDB:   filepath.Join(root, "new-machine", "index.db"),
+		volumes: volumes,
+	}
+	if err := os.MkdirAll(m.dest, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := "node_name = \"thisnode\"\n" +
+		"db = \"" + filepath.Join(m.home, "index.db") + "\"\n\n" +
+		"[destinations.backup]\ntype = \"local\"\nroot = \"" + m.dest + "\"\nlayout = \"mirror\"\n"
+	for _, v := range volumes {
+		if err := os.MkdirAll(filepath.Join(m.path(v), "sub"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeTestFile(t, filepath.Join(m.path(v), "a.txt"), v+" alpha")
+		writeTestFile(t, filepath.Join(m.path(v), "sub", "b.txt"), v+" beta")
+		body += "\n[volumes." + v + "]\npath = \"" + m.path(v) + "\"\nsync_to = [\"backup\"]\n"
+	}
+	m.cfgPath = writeCheckConfig(t, body)
+	for _, v := range volumes {
+		runCLI(t, "--config", m.cfgPath, "index", v)
+	}
+	runCLI(t, "--config", m.cfgPath, "sync", "--init")
+	if err := os.RemoveAll(m.home); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func (m lostMachine) path(volume string) string { return filepath.Join(m.home, volume) }
+
+// args prefixes a command line with the new machine's config and index.
+func (m lostMachine) args(args ...string) []string {
+	return append([]string{"--config", m.cfgPath, "--db", m.newDB}, args...)
+}
+
+func (m lostMachine) recoverArgs() []string {
+	return m.args("recover", "--from", "backup", "--execute", "--yes")
+}
+
+func (m lostMachine) checkRestored(t *testing.T, volume string) {
+	t.Helper()
+	for rel, want := range map[string]string{"a.txt": volume + " alpha", "sub/b.txt": volume + " beta"} {
+		got, err := os.ReadFile(filepath.Join(m.path(volume), filepath.FromSlash(rel)))
+		if err != nil || string(got) != want {
+			t.Errorf("%s/%s = %q, %v; want %q", volume, rel, got, err, want)
+		}
+	}
+}
+
+// TestRecoverOnANewMachine: with only the config, one recover run brings
+// back every file of every volume, whether its folder is missing, empty or
+// holding only what a killed write of its marker left, and an index that
+// records each volume's sync, so the next one goes through.
+func TestRecoverOnANewMachine(t *testing.T) {
+	m := loseMachine(t, "docs", "photos")
+	t.Setenv("TMPDIR", "/nonexistent")
+	if err := os.MkdirAll(m.path("photos"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	leftover := filepath.Join(m.path("photos"), volmark.TempName)
+	writeTestFile(t, leftover, `{"vol`)
+
+	out := runCLI(t, m.recoverArgs()...)
+
+	if _, err := os.Lstat(leftover); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the leftover of a killed marker write is still there (err=%v)", err)
+	}
+	if !strings.Contains(out, "recovery complete") {
+		t.Errorf("recovery did not complete:\n%s", out)
+	}
+	for _, v := range m.volumes {
+		m.checkRestored(t, v)
+		marker, err := volmark.Read(m.path(v))
+		if err != nil || marker.Volume != v || marker.Node != "thisnode" {
+			t.Errorf("%s marker = %+v, %v; want volume %s of node thisnode", v, marker, err, v)
+		}
+	}
+	runCLI(t, m.args("sync")...)
+}
+
+// TestRecoverRefusesAnOccupiedFolder: a folder recover may not claim stops
+// phase 2 before any folder is created or any volume restored.
+func TestRecoverRefusesAnOccupiedFolder(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		file   string
+		body   string
+		reason string
+	}{
+		{"files without a marker", "mine.txt", "keep me", "holds mine.txt"},
+		{"marker of another volume", volmark.MarkerName, `{"volume":"music"}`, `names "music"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := loseMachine(t, "docs", "photos")
+			if err := os.MkdirAll(m.path("photos"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeTestFile(t, filepath.Join(m.path("photos"), tc.file), tc.body)
+
+			out, err := runCLIExpectErr(t, m.recoverArgs()...)
+
+			if !strings.Contains(err.Error(), tc.reason) || !strings.Contains(err.Error(), "photos") {
+				t.Errorf("error = %v; want it to name photos and say %q", err, tc.reason)
+			}
+			if !strings.Contains(err.Error(), unfinishedRecoveryWarning) {
+				t.Errorf("error = %v; want the warning for an unfinished recovery", err)
+			}
+			if strings.Contains(out, "restoring ") {
+				t.Errorf("a volume was restored before the refusal:\n%s", out)
+			}
+			if _, err := os.Stat(m.path("docs")); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("docs folder was created before the refusal (err=%v)", err)
+			}
+			entries, err := os.ReadDir(m.path("photos"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var names []string
+			for _, e := range entries {
+				names = append(names, e.Name())
+			}
+			got, err := os.ReadFile(filepath.Join(m.path("photos"), tc.file))
+			if !slices.Equal(names, []string{tc.file}) || err != nil || string(got) != tc.body {
+				t.Errorf("photos = %v with %q (%v); want it untouched", names, got, err)
+			}
+
+			if err := os.Remove(filepath.Join(m.path("photos"), tc.file)); err != nil {
+				t.Fatal(err)
+			}
+			runCLI(t, m.recoverArgs()...)
+			m.checkRestored(t, "docs")
+			m.checkRestored(t, "photos")
+		})
+	}
+}
+
+// TestRecoverDeclinedBeforeTheVolumesWarns: the index is already installed when
+// phase 2 asks, so a run that ends there warns like any unfinished recovery.
+func TestRecoverDeclinedBeforeTheVolumesWarns(t *testing.T) {
+	for name, answers := range map[string][]string{
+		"no":        {"y\n", "n\n"},
+		"no answer": {"y\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := loseMachine(t, "docs")
+			var out bytes.Buffer
+			root := newRootCmd()
+			root.SetOut(&out)
+			root.SetErr(&out)
+			root.SetIn(&answerReader{answers: answers})
+			root.SetArgs(m.args("recover", "--from", "backup", "--execute"))
+
+			if err := root.Execute(); err != nil {
+				t.Fatalf("declining a phase should not be an error: %v\n%s", err, out.String())
+			}
+
+			if !strings.Contains(out.String(), unfinishedRecoveryWarning) {
+				t.Errorf("no warning for an unfinished recovery:\n%s", out.String())
+			}
+			if _, err := os.Stat(m.path("docs")); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("docs was restored without a yes (err=%v)", err)
+			}
+		})
+	}
+}
+
+// answerReader hands out one typed line per read, as a terminal does.
+type answerReader struct{ answers []string }
+
+func (r *answerReader) Read(p []byte) (int, error) {
+	if len(r.answers) == 0 {
+		return 0, io.EOF
+	}
+	n := copy(p, r.answers[0])
+	r.answers = r.answers[1:]
+	return n, nil
+}
+
+// TestSecondRecoverFinishesAnInterruptedOne: a volume that cannot be restored,
+// because its copy is damaged or it was never synced, is named in the error
+// and leaves every other volume restored. Running recover again after the
+// cause is fixed restores the rest, and keeps a local file that differs from
+// the index in the restore history.
+func TestSecondRecoverFinishesAnInterruptedOne(t *testing.T) {
+	m := loseMachine(t, "docs", "music", "photos")
+	copyOnDest := filepath.Join(m.dest, "music", "sub", "b.txt")
+	writeTestFile(t, copyOnDest, "damaged")
+	synced, err := os.ReadFile(m.cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, m.cfgPath, string(synced)+"\n[volumes.art]\npath = \""+m.path("art")+"\"\nsync_to = [\"backup\"]\n")
+
+	out, err := runCLIExpectErr(t, m.recoverArgs()...)
+	if !strings.Contains(out, ".squirrel-restore-history/") {
+		t.Errorf("plan does not say where replaced files go:\n%s", out)
+	}
+	for _, want := range []string{"restore art", "restore music", "every volume not named above is restored", "run recover again"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error = %v; want it to mention %q", err, want)
+		}
+	}
+	for _, v := range []string{"docs", "photos"} {
+		m.checkRestored(t, v)
+		if strings.Contains(err.Error(), "restore "+v) {
+			t.Errorf("error = %v; %s was restored", err, v)
+		}
+	}
+	if strings.Contains(out, "recovery complete") {
+		t.Errorf("recovery reported complete:\n%s", out)
+	}
+
+	writeTestFile(t, m.cfgPath, string(synced))
+	writeTestFile(t, copyOnDest, "music beta")
+	writeTestFile(t, filepath.Join(m.path("docs"), "a.txt"), "edited between the runs")
+	runCLI(t, m.recoverArgs()...)
+
+	for _, v := range m.volumes {
+		m.checkRestored(t, v)
+	}
+	kept, err := filepath.Glob(filepath.Join(m.path("docs"), ".squirrel-restore-history", "run-*", "a.txt"))
+	if err != nil || len(kept) != 1 {
+		t.Fatalf("restore history = %v, %v; want one replaced a.txt", kept, err)
+	}
+	if got, err := os.ReadFile(kept[0]); err != nil || string(got) != "edited between the runs" {
+		t.Errorf("restore history holds %q, %v; want the replaced bytes", got, err)
+	}
+}
+
+// cancelOnRestored is a command context that is cancelled once path exists,
+// as an interrupt during that volume's restore would.
+type cancelOnRestored struct {
+	context.Context
+	cancel context.CancelFunc
+	path   string
+}
+
+func (c cancelOnRestored) Err() error {
+	if _, err := os.Stat(c.path); err == nil {
+		c.cancel()
+	}
+	return c.Context.Err()
+}
+
+// TestInterruptedRecoverStartsNoFurtherVolume: a recover cancelled during a
+// volume's restore stops there and says to run it again.
+func TestInterruptedRecoverStartsNoFurtherVolume(t *testing.T) {
+	m := loseMachine(t, "docs", "photos")
+	isolateConfig(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var out bytes.Buffer
+	root := newRootCmd()
+	root.SetOut(&out)
+	root.SetErr(&out)
+	root.SetArgs(m.recoverArgs())
+
+	err := root.ExecuteContext(cancelOnRestored{ctx, cancel, filepath.Join(m.path("docs"), "a.txt")})
+
+	if err == nil || !strings.Contains(err.Error(), "Run recover again") {
+		t.Errorf("error = %v; want it to say to run recover again", err)
+	}
+	if strings.Contains(out.String(), "restoring photos") {
+		t.Errorf("a later volume was started:\n%s", out.String())
+	}
+}
+
+// TestRepeatedRecoverKeepsEveryReplacedFile: every recover runs against the
+// same index snapshot, so under the same run number. A repeated one leaves
+// restored files where they are, and each one that replaces a file adds it to
+// the restore history beside the files kept before.
+func TestRepeatedRecoverKeepsEveryReplacedFile(t *testing.T) {
+	m := loseMachine(t, "docs")
+	history := filepath.Join(m.path("docs"), ".squirrel-restore-history")
+
+	runCLI(t, m.recoverArgs()...)
+	runCLI(t, m.recoverArgs()...)
+	if _, err := os.Stat(history); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("a recover of restored files wrote a restore history (err=%v)", err)
+	}
+
+	edits := []string{"edit 1", "edit 2", "edit 3"}
+	for _, edit := range edits {
+		writeTestFile(t, filepath.Join(m.path("docs"), "a.txt"), edit)
+		runCLI(t, m.recoverArgs()...)
+	}
+
+	m.checkRestored(t, "docs")
+	paths, err := filepath.Glob(filepath.Join(history, "run-*", "a.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kept []string
+	for _, p := range paths {
+		body, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		kept = append(kept, string(body))
+	}
+	slices.Sort(kept)
+	if !slices.Equal(kept, edits) {
+		t.Errorf("restore history holds %q, want %q", kept, edits)
+	}
+}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -96,7 +97,7 @@ func runRecover(cmd *cobra.Command, opts recoverOptions) error {
 		return err
 	}
 	out := cmd.OutOrStdout()
-	printRecoveryPlan(out, plan, opts)
+	printRecoveryPlan(out, cfg, plan, opts)
 	if !opts.Execute {
 		fmt.Fprintf(out, "\nNothing has been touched. Re-run with --execute to begin, "+
 			"confirming each phase as it comes.\n")
@@ -162,7 +163,7 @@ func chooseSnapshot(snaps []sync.IndexSnapshot, want, destName string) (sync.Ind
 
 // printRecoveryPlan states what was found and what each phase will do
 // before any of it happens.
-func printRecoveryPlan(out io.Writer, plan recoverPlan, opts recoverOptions) {
+func printRecoveryPlan(out io.Writer, cfg *config.Config, plan recoverPlan, opts recoverOptions) {
 	now := time.Now()
 	fmt.Fprintf(out, "recovering from destination %s (%s)\n\n", plan.dest.Name, plan.dest.Type)
 
@@ -181,9 +182,12 @@ func printRecoveryPlan(out io.Writer, plan recoverPlan, opts recoverOptions) {
 
 	fmt.Fprintf(out, "\nphase 2 — restore the volumes (%d)\n", len(plan.volumes))
 	for _, v := range plan.volumes {
-		fmt.Fprintf(out, "  %s ← %s\n", v, plan.dest.Name)
+		fmt.Fprintf(out, "  %s ← %s, into %s\n", v, plan.dest.Name, cfg.Volumes[v].Path)
 	}
-	fmt.Fprintf(out, "  each is a normal `squirrel restore`, verified against the index from phase 1.\n")
+	fmt.Fprintf(out, "  a missing folder is created and an empty one is claimed.\n")
+	fmt.Fprintf(out, "  each is a `squirrel restore --in-place`, verified against the index from phase 1.\n")
+	fmt.Fprintf(out, "  in a folder that already holds this volume's files, files that differ are replaced "+
+		"and the replaced ones are kept under %s/.\n", sync.RestoreHistoryDirName)
 
 	if len(plan.peers) > 0 {
 		fmt.Fprintf(out, "\nphase 3 — re-pair the peers (%d)\n", len(plan.peers))
@@ -208,7 +212,7 @@ func snapshotAge(s sync.IndexSnapshot, now time.Time) string {
 }
 
 // executeRecovery runs the phases, each behind its own confirmation, and
-// stops at the first refusal or failure rather than half-recovering.
+// stops after a phase that was refused or failed.
 // A declined phase ends the run: each phase reports whether it went ahead,
 // and a false stops the sequence where it stands. Continuing past a "no"
 // would restore volumes against an index that was never installed, and
@@ -217,11 +221,11 @@ func snapshotAge(s sync.IndexSnapshot, now time.Time) string {
 // the command still exits 0.
 func executeRecovery(cmd *cobra.Command, cfg *config.Config, plan recoverPlan, opts recoverOptions) error {
 	out := cmd.OutOrStdout()
-	proceeded, err := recoverIndexPhase(cmd, plan, opts)
+	proceeded, err := recoverIndexPhase(cmd, cfg, plan, opts)
 	if err != nil || !proceeded {
 		return err
 	}
-	proceeded, err = recoverVolumesPhase(cmd, plan, opts)
+	proceeded, err = recoverVolumesPhase(cmd, cfg, plan, opts)
 	if err != nil || !proceeded {
 		return err
 	}
@@ -233,14 +237,22 @@ func executeRecovery(cmd *cobra.Command, cfg *config.Config, plan recoverPlan, o
 // recoverIndexPhase fetches the chosen snapshot and installs it as the live
 // index, then records the recovery in the database that has just become the
 // live one.
-func recoverIndexPhase(cmd *cobra.Command, plan recoverPlan, opts recoverOptions) (bool, error) {
+func recoverIndexPhase(cmd *cobra.Command, cfg *config.Config, plan recoverPlan, opts recoverOptions) (bool, error) {
 	out := cmd.OutOrStdout()
 	if !confirmPhase(cmd, opts, fmt.Sprintf(
 		"phase 1: fetch %s and make it this machine's index?", plan.chosen.Name)) {
 		return false, nil
 	}
 
-	dir, err := os.MkdirTemp("", "squirrel-recover-")
+	dbPath, err := resolveDBPath(cmd, cfg)
+	if err != nil {
+		return false, err
+	}
+	// Staged beside the live index, installing it is a rename within one filesystem.
+	if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
+		return false, fmt.Errorf("create db directory: %w", err)
+	}
+	dir, err := os.MkdirTemp(filepath.Dir(dbPath), "squirrel-recover-")
 	if err != nil {
 		return false, fmt.Errorf("create staging directory: %w", err)
 	}
@@ -309,22 +321,63 @@ func recordRecovery(cmd *cobra.Command, plan recoverPlan) {
 // confirmation for the phase rather than one per volume — the operator has
 // already seen the list, and a per-volume prompt on a five-volume hub is
 // ceremony, not consent.
-func recoverVolumesPhase(cmd *cobra.Command, plan recoverPlan, opts recoverOptions) (bool, error) {
-	out := cmd.OutOrStdout()
+func recoverVolumesPhase(cmd *cobra.Command, cfg *config.Config, plan recoverPlan, opts recoverOptions) (bool, error) {
 	if !confirmPhase(cmd, opts, fmt.Sprintf(
 		"phase 2: restore %d volume(s) from %s into their configured paths?", len(plan.volumes), plan.dest.Name)) {
+		fmt.Fprintf(cmd.OutOrStdout(), "The index is installed and no volume has been restored. "+
+			"To restore them, run recover again. %s.\n", unfinishedRecoveryWarning)
 		return false, nil
+	}
+	if err := claimVolumeFolders(cmd, cfg, plan.volumes); err != nil {
+		return false, fmt.Errorf("%w — recovery stopped here; the index is installed and no volume has been restored. "+
+			"Fix the cause, then run recover again. %s", err, unfinishedRecoveryWarning)
 	}
 	// The config was read before the index was replaced; volumes are keyed
 	// by name in both, so the list stays valid across the install.
-	for _, name := range plan.volumes {
-		fmt.Fprintf(out, "\nrestoring %s …\n", name)
-		if err := runRestore(cmd, name, plan.dest.Name, sync.RestoreOptions{}); err != nil {
-			return false, fmt.Errorf("restore %s: %w — recovery stopped here; the index is installed and "+
-				"the volumes already restored are intact, so re-running continues from this volume", name, err)
-		}
+	if err := restorePlannedVolumes(cmd, plan); err != nil {
+		return false, err
 	}
 	return true, nil
+}
+
+// unfinishedRecoveryWarning is what an operator must not do before a second
+// recover has restored the rest.
+const unfinishedRecoveryWarning = "Until then keep the agent stopped and don't run " +
+	"`squirrel index` and then `squirrel sync`: recover would leave out the files not yet restored"
+
+// restorePlannedVolumes restores every volume it can and reports the ones that
+// failed together. A cancelled command stops it at once.
+func restorePlannedVolumes(cmd *cobra.Command, plan recoverPlan) error {
+	var failed []error
+	for _, name := range plan.volumes {
+		fmt.Fprintf(cmd.OutOrStdout(), "\nrestoring %s …\n", name)
+		err := runRestore(cmd, name, plan.dest.Name, sync.RestoreOptions{InPlace: true})
+		if cancelled := cmd.Context().Err(); cancelled != nil {
+			return fmt.Errorf("restore %s: %w — recovery stopped here; the index is installed. "+
+				"Run recover again. %s", name, cancelled, unfinishedRecoveryWarning)
+		}
+		if err != nil {
+			failed = append(failed, fmt.Errorf("restore %s: %w", name, err))
+		}
+	}
+	if len(failed) > 0 {
+		return fmt.Errorf("%w\nevery volume not named above is restored; the index is installed. "+
+			"Fix the cause, then run recover again. %s", errors.Join(failed...), unfinishedRecoveryWarning)
+	}
+	return nil
+}
+
+func claimVolumeFolders(cmd *cobra.Command, cfg *config.Config, names []string) error {
+	s, err := openStore(cmd, cfg)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	vols := make([]*config.Volume, len(names))
+	for i, name := range names {
+		vols[i] = cfg.Volumes[name]
+	}
+	return sync.ClaimRecoveryFolders(cmd.Context(), s, vols)
 }
 
 // printRepairGuidance names the commands that re-establish each peer
