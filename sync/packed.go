@@ -44,7 +44,8 @@ const packMapPrefix = "map-"
 //	{"blake3":"<64 hex>","pack":"<64 hex>","offset":512,"length":123}
 //
 // Replaying a volume's manifest segments (path→blake3) together with every
-// placement map (blake3→pack, offset, length) reconstructs path → hash →
+// placement map (blake3→pack, offset, length; the highest run id wins)
+// reconstructs path → hash →
 // (pack, offset, length): decompress packs/<pack> with stock zstd, then the
 // member's bytes are the offset..offset+length slice of the uncompressed
 // tar (equivalently, the tar member named <blake3>). The format is stable
@@ -132,15 +133,17 @@ func (h *packedHandler) Push(ctx context.Context, opts Options) (Report, error) 
 }
 
 // packedOps is the packed translation of a plan: the large content routed
-// to per-hash objects, the small content still to be packed (hash-sorted,
-// so assembly is deterministic), and how much small content the
-// destination already holds. execute fills in the packs it landed, which
+// to per-hash objects, with the count of contents the destination already
+// records, and the small content still to be packed (hash-sorted, so
+// assembly is deterministic). execute fills in the packs it landed, which
 // seal records.
 type packedOps struct {
-	objects     objectUploads
-	members     []store.PathDelta
-	alreadyHeld int64
-	packSize    int64
+	objects  objectUploads
+	members  []store.PathDelta
+	packSize int64
+	// beyondDelta counts the planned contents that only the destination's
+	// missing records put in the plan.
+	beyondDelta int64
 
 	packs      []landedPack
 	placements []PlacementEntry
@@ -157,7 +160,6 @@ type landedPack struct {
 // content-addressed preview does, and the pack side on rep.PackPreview.
 func (o *packedOps) preview(rep *Report) {
 	o.objects.preview(rep)
-	rep.RcloneResult.Checked += o.alreadyHeld
 	rep.PackPreview = previewPacks(o.members, o.packSize)
 }
 
@@ -184,25 +186,31 @@ func previewPacks(small []store.PathDelta, packSize int64) PackPreview {
 	return p
 }
 
-// translate routes the delta's present content by dest.PackThreshold (see
-// routeBySize) and splits the large side by upload record.
+// translate plans every present content of the volume the destination has no
+// record of, in the delta or not, and routes it by dest.PackThreshold (see
+// routeBySize). The delta's other present contents count as recorded.
 func (h *packedHandler) translate(ctx context.Context, p pushPlan) (*packedOps, error) {
-	large, small, alreadyHeld, err := h.routeBySize(ctx, plannedUploads(p.delta))
+	missing, err := h.store.ListContentMissingOnDestination(ctx, p.volumeID, h.dest.Name)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("list content missing on %q: %w", h.dest.Name, err)
 	}
-	objects, err := h.splitRecorded(ctx, large)
-	if err != nil {
-		return nil, err
-	}
-	return &packedOps{objects: objects, members: small, alreadyHeld: alreadyHeld, packSize: h.dest.PackSize}, nil
+	planned := plannedUploads(missing)
+	large, small := h.routeBySize(planned)
+	inDelta := len(plannedUploads(p.delta))
+	inEither := len(plannedUploads(slices.Concat(p.delta, missing)))
+	return &packedOps{
+		objects:     objectUploads{needed: large, recorded: int64(inEither - len(planned))},
+		members:     small,
+		packSize:    h.dest.PackSize,
+		beyondDelta: int64(inEither - inDelta),
+	}, nil
 }
 
 // execute lands the large content as objects, then assembles and uploads
 // the small content's packs. Nothing about the packs is recorded in the
 // store yet: seal does that once the map and segment landed.
 func (h *packedHandler) execute(ctx context.Context, rep *Report, runID int64, ops *packedOps) error {
-	rep.RcloneResult.Checked += ops.alreadyHeld
+	rep.Changed = knownChanged(rep.Changed.Int64 + ops.beyondDelta)
 	if err := h.uploadObjects(ctx, rep, runID, ops.objects); err != nil {
 		return err
 	}
@@ -330,30 +338,21 @@ func (h *packedHandler) foreignHistory(runID int64) error {
 }
 
 // routeBySize splits the planned uploads by dest.PackThreshold: content at
-// or above it becomes a per-hash object (large), content below it becomes a
-// pack member (small) unless the destination already holds it, in a pack or
-// as an object, in which case it is skipped and counted. small is returned
-// sorted by hash so pack assembly is deterministic.
-func (h *packedHandler) routeBySize(ctx context.Context, planned []store.PathDelta) (large, small []store.PathDelta, alreadyHeld int64, err error) {
+// or above it becomes a per-hash object (large), content below it a pack
+// member (small). small is returned sorted by hash so pack assembly is
+// deterministic.
+func (h *packedHandler) routeBySize(planned []store.PathDelta) (large, small []store.PathDelta) {
 	for _, d := range planned {
 		if d.SizeBytes >= h.dest.PackThreshold {
 			large = append(large, d)
-			continue
+		} else {
+			small = append(small, d)
 		}
-		held, err := h.store.ContentPresentOnDestination(ctx, d.ContentID, h.dest.Name)
-		if err != nil {
-			return nil, nil, 0, fmt.Errorf("lookup upload record for %s: %w", d.Path, err)
-		}
-		if held {
-			alreadyHeld++
-			continue
-		}
-		small = append(small, d)
 	}
 	slices.SortFunc(small, func(a, b store.PathDelta) int {
 		return bytes.Compare(a.Blake3, b.Blake3)
 	})
-	return large, small, alreadyHeld, nil
+	return large, small
 }
 
 // assembleAndUploadPacks bundles the sorted small content into tar.zst

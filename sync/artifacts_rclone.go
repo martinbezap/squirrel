@@ -83,7 +83,7 @@ func (a *rcloneArtifacts) put(ctx context.Context, name, src string, size int64,
 		return fmt.Errorf("%w: %s now hashes to %s, indexed as %s", errContentDrift, src, hex.EncodeToString(digest), hex.EncodeToString(sum))
 	}
 	uri := a.where(name)
-	if err := a.rcl.copyTo(ctx, src, uri, concurrencyArgs(a.dest)...); err != nil {
+	if err := a.rcl.copyTo(ctx, src, uri, append(concurrencyArgs(a.dest), "--ignore-times")...); err != nil {
 		return err
 	}
 	landed, err := a.rcl.statRemote(ctx, uri, concurrencyArgs(a.dest)...)
