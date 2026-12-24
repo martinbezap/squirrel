@@ -25,8 +25,8 @@ func (c Comparison) Match() bool {
 func Compare(keyFile, kit *File) Comparison {
 	inFile, inKit := keyFile.Fingerprints(), kit.Fingerprints()
 	c := Comparison{
-		KitLacks:     without(inFile, inKit),
-		KeyFileLacks: without(inKit, inFile),
+		KitLacks:     Lacking(inFile, inKit),
+		KeyFileLacks: Lacking(inKit, inFile),
 	}
 	if inFile[0] != inKit[0] {
 		c.KeyFileFirst, c.KitFirst = inFile[0], inKit[0]
@@ -37,8 +37,8 @@ func Compare(keyFile, kit *File) Comparison {
 	return c
 }
 
-// without returns the elements of all that are not in held.
-func without(all, held []string) []string {
+// Lacking returns the fingerprints of all that are not among held.
+func Lacking(all, held []string) []string {
 	var missing []string
 	for _, fingerprint := range all {
 		if !slices.Contains(held, fingerprint) {

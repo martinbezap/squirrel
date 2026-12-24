@@ -3,18 +3,21 @@ package sync
 import (
 	"context"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"io/fs"
 	"path"
 	"slices"
 
 	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/keys"
 	"github.com/mbertschler/squirrel/store"
 )
 
 // RemoteVerifyReport summarises one verification pass over a
 // destination's recorded objects and packs, or a native
 // mirror's recorded copies. Every recorded object lands in exactly one of
-// Verified, Pending, Missing, Mismatched, Unchecked, or LackingKey.
+// Verified, Pending, Missing, Mismatched, or Unchecked.
 type RemoteVerifyReport struct {
 	Destination string
 	RunID       int64
@@ -43,8 +46,9 @@ type RemoteVerifyReport struct {
 	// proof, or a read that failed, which withdraws it. Neither is a
 	// finding.
 	Unchecked int
-	// LackingKey counts the recorded objects and packs that are as recorded
-	// and need a key the key file lacks; LackedKeys names those keys.
+	// LackingKey counts the recorded objects and packs that name a key the key
+	// file lacks, whatever else the pass finds of them; LackedKeys names
+	// those keys.
 	LackingKey int
 	LackedKeys []string
 
@@ -162,6 +166,7 @@ func VerifyRemote(ctx context.Context, s *store.Store, dest *config.Destination)
 	}
 	rep.RunID = runID
 
+	countLackedKeys(dest, rows, packs, &rep)
 	verifyErr := verifyThrough(ctx, s, dest, rows, packs, &rep)
 	if err := recordVerifyOutcome(ctx, s, &rep, verifyErr); err != nil {
 		return rep, err
@@ -176,6 +181,39 @@ func VerifyRemote(ctx context.Context, s *store.Store, dest *config.Destination)
 		}
 	}
 	return rep, verifyErr
+}
+
+// countLackedKeys reports the recorded objects and packs whose keys the key
+// file lacks. It reads the records alone, so the finding stands also when the
+// root does not open. A key file that can't be read or parsed is left to the
+// opening of the root to report.
+func countLackedKeys(dest *config.Destination, rows []store.RemoteObjectRecord, packs []store.RemotePackRecord, rep *RemoteVerifyReport) {
+	if !dest.Encrypted {
+		return
+	}
+	var held []string
+	k, err := keys.Read(dest.KeyFile)
+	switch {
+	case err == nil:
+		held = k.Fingerprints()
+	case !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, keys.ErrNoKey):
+		return
+	}
+	needed := make([][]string, 0, len(rows)+len(packs))
+	for _, r := range rows {
+		needed = append(needed, r.KeyFingerprints)
+	}
+	for _, p := range packs {
+		needed = append(needed, p.KeyFingerprints)
+	}
+	for _, record := range needed {
+		if lacked := keys.Lacking(record, held); len(lacked) > 0 {
+			rep.LackingKey++
+			rep.LackedKeys = append(rep.LackedKeys, lacked...)
+		}
+	}
+	slices.Sort(rep.LackedKeys)
+	rep.LackedKeys = slices.Compact(rep.LackedKeys)
 }
 
 // upgradeFingerprintVectors re-stamps the durability vector of every
@@ -230,9 +268,6 @@ func verifyThrough(ctx context.Context, s *store.Store, dest *config.Destination
 		return fmt.Errorf("%w; nothing was checked", err)
 	}
 	pass := &packedPass{s: s, dest: dest, names: names, rep: rep, lostIn: map[int64]bool{}}
-	if sealed, ok := tr.(sealedTransport); ok {
-		pass.heldKeys = sealed.keys.Fingerprints()
-	}
 	verifyErr := pass.run(ctx, transportChecksums{tr: tr, dest: dest, names: names, volumes: volumes}, rows, packs)
 	if err := demoteVolumes(ctx, s, dest.Name, pass.lostIn); err != nil && verifyErr == nil {
 		verifyErr = err
@@ -297,16 +332,15 @@ func syncedVolumes(ctx context.Context, s *store.Store, destination string) ([]s
 }
 
 // packedPass is one verify pass over a packed destination: where it reports,
-// the volumes holding a file of an artifact whose proof it withdrew, the
-// artifacts it could not read, and the keys the key file holds.
+// the volumes holding a file of an artifact whose proof it withdrew, and the
+// artifacts it could not read.
 type packedPass struct {
-	s        *store.Store
-	dest     *config.Destination
-	names    namer
-	rep      *RemoteVerifyReport
-	lostIn   map[int64]bool
-	unread   unreadFiles
-	heldKeys []string
+	s      *store.Store
+	dest   *config.Destination
+	names  namer
+	rep    *RemoteVerifyReport
+	lostIn map[int64]bool
+	unread unreadFiles
 }
 
 // run sweeps the destination's recorded content objects and its recorded
@@ -325,25 +359,6 @@ func (p *packedPass) run(ctx context.Context, src transportChecksums, rows []sto
 		}
 	}
 	return p.unread.err()
-}
-
-// holdsKeys reports whether the key file holds every key a recorded artifact
-// needs, and counts the artifact on the report otherwise.
-func (p *packedPass) holdsKeys(needed []string) bool {
-	holds := true
-	for _, key := range needed {
-		if slices.Contains(p.heldKeys, key) {
-			continue
-		}
-		holds = false
-		if !slices.Contains(p.rep.LackedKeys, key) {
-			p.rep.LackedKeys = append(p.rep.LackedKeys, key)
-		}
-	}
-	if !holds {
-		p.rep.LackingKey++
-	}
-	return holds
 }
 
 // loseObject withdraws the proof a recorded object gave, once the pass found
@@ -456,9 +471,7 @@ func (p *packedPass) verifyObjects(ctx context.Context, src transportChecksums, 
 			if err := s.MarkRemoteObjectVerified(ctx, row.ContentID, dest.Name, store.NowNs()); err != nil {
 				return fmt.Errorf("stamp verification of %s: %w", hash, err)
 			}
-			if p.holdsKeys(row.KeyFingerprints) {
-				rep.Verified++
-			}
+			rep.Verified++
 			continue
 		}
 		rep.Mismatched = append(rep.Mismatched, RemoteObjectMismatch{
@@ -522,9 +535,7 @@ func (p *packedPass) verifyPacks(ctx context.Context, src transportChecksums, pa
 			if err := s.MarkRemotePackVerified(ctx, row.PackID, dest.Name, store.NowNs()); err != nil {
 				return fmt.Errorf("stamp verification of pack %s: %w", key, err)
 			}
-			if p.holdsKeys(row.KeyFingerprints) {
-				rep.PacksVerified++
-			}
+			rep.PacksVerified++
 			continue
 		}
 		rep.PackMismatched = append(rep.PackMismatched, RemoteObjectMismatch{

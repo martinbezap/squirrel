@@ -261,9 +261,9 @@ That file stops counting for [`offload`](#squirrel-offload), without an alarm,
 until a pass reads it again.
 
 On an [encrypted](/squirrel/layouts/encrypted/) destination the pass also checks
-that the key file holds the keys each stored file needs. A file that needs
-another is intact, but a finding: the pass names the key, counts it as
-`lacking_key`, raises the alarm and exits non-zero.
+that the key file holds the keys each recorded file needs, before it opens the
+root. A file that needs another is a finding: the pass names the key, counts the
+file as `lacking_key`, raises the alarm and exits non-zero.
 
 A clean pass with nothing `unchecked` renews the destination's durability
 evidence, and stamps it content-verified for each volume with no file waiting for

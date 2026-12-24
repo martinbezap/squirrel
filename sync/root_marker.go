@@ -110,7 +110,7 @@ func (o openedRoot) readMarker(ctx context.Context, dest *config.Destination, tr
 	}
 	m, err := o.parseMarker(stored)
 	if err != nil {
-		o.unopened = fmt.Errorf("no key in %s opens %s: either the key file belongs to another destination, or the marker is damaged: %w: %w", dest.KeyFile, rootMarkerName, err, ErrRefused)
+		o.unopened = fmt.Errorf("no key in %s opens %s: either the key file belongs to another destination, or it lacks a key, which `squirrel status` then names, or the marker is damaged: %w: %w", dest.KeyFile, rootMarkerName, err, ErrRefused)
 		return o, nil
 	}
 	if m.Check != o.names.marker() {

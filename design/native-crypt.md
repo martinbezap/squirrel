@@ -198,9 +198,9 @@ The first `--init` push to an empty root writes `.squirrel-naming`. It holds
 it every time it opens an encrypted destination:
 
 - **No key opens it:** a push is refused. The key file belongs to another
-  destination, or the marker is damaged, and the message says both. A marker
-  that can't be read at all fails a push and counts the same for everything
-  else. Restore,
+  destination or lacks a key, or the marker is damaged, and the message says
+  so. A marker that can't be read at all fails a push and counts the same for
+  everything else. Restore,
   recover and verify go on when a volume's own marker opens, which proves the
   key file. To push again, move the marker away and run `--init`. When no
   volume marker opens either, move the root marker away and restore again.
@@ -276,12 +276,15 @@ object, and the layer encrypts and sends.
   plain destinations only.
 - **A file whose key the key file lacks is a finding.** Each upload record
   names the fingerprints of the root's first key, which names the file, and of
-  the key that opens it. The pass compares them with the key file and reads no
-  header: the stored bytes hash to what the push recorded, so that key still
-  opens them. Such a file is intact and keeps its verification stamp. The pass
-  raises the alarm, names the key and gives both ways: copy it into the key
-  file from a kit that holds it and run `verify` again; if no kit holds it,
-  declare a new destination with a new, empty root and sync to it.
+  the key that opens it. The pass compares the records with the key file before
+  it opens the root, so the finding stands also when no marker opens, and it
+  reads no header: stored bytes that hash to what the push recorded still open
+  with the recorded key. It withdraws no verification stamp for a lacking key.
+  The pass raises the alarm, names the key and gives both ways: copy what is
+  missing into the key file from a kit that holds it and run `verify` again;
+  if no kit holds it, declare a new destination under a new name with a new,
+  empty root, sync to it with `--init`, and restore offloaded files before you
+  remove the old one.
 
 | Destination | Evidence at landing | Verify pass |
 |---|---|---|
@@ -297,8 +300,8 @@ encrypted; a missing or damaged key file holds none. On a destination the
 config calls encrypted, a record without keys counts for nothing, and neither
 does another machine's evidence. So a file whose keys are there is freed while
 another's key is lost, and a key that comes back counts again once `key check`
-has recorded it. `status` names the files on a destination that need a key
-which neither the key file nor the last check holds.
+has recorded it. `status` says how many files or packs on a destination need a
+key that neither the key file nor the last check holds, and which key.
 
 **A file already at its name** differs from what squirrel would send, because
 age encrypts each file under a fresh random key. Squirrel looks at the name

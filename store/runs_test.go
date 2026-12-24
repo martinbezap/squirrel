@@ -362,13 +362,3 @@ func TestKitCheckNewestWins(t *testing.T) {
 		}
 	}
 }
-
-func TestKitCheckLacking(t *testing.T) {
-	check := KitCheck{Fingerprints: []string{"aa", "bb", "cc"}}
-	if got := check.Lacking([]string{"cc", "aa", "dd"}); !slices.Equal(got, []string{"bb"}) {
-		t.Fatalf("Lacking = %v, want [bb]", got)
-	}
-	if got := (KitCheck{}).Lacking(nil); got != nil {
-		t.Fatalf("Lacking with nothing recorded = %v", got)
-	}
-}

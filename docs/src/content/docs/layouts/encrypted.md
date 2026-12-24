@@ -81,9 +81,11 @@ encrypted bytes. A local disk reads each file back; an sftp server hashes it wit
 its own command. [`squirrel verify`](/squirrel/guides/verification/) compares the
 same stored bytes, and checks that `key.txt` holds the keys each file needs,
 which squirrel records as it stores the file. When one is missing, the pass
-names it and raises the alarm; the files are intact. Copy the key into `key.txt`
-from a kit that holds it, and run `squirrel verify` again. If no kit holds it,
-declare a new destination with a new, empty root and sync to it.
+names it and raises the alarm, also when the root doesn't open without it. Copy
+the key into `key.txt` from a kit that holds it, and run `squirrel verify` again.
+If no kit holds it, declare a new destination under a new name with a new, empty
+root, sync to it with `--init`, and restore offloaded files before you remove the
+old one.
 [Offload](/squirrel/guides/offloading/) frees a file only while its keys are in
 `key.txt` and in the last kit check.
 
@@ -102,7 +104,7 @@ it.
 | there is no key file | A new or rebuilt machine. | Save your kit as `key.txt` beside the config file, readable only by you. |
 | the key file lies in a volume | The `key.txt` beside the config holds a key, and a push of that volume would copy it. | Move the config and the key file out of every volume and name the config with `--config` or `SQUIRREL_CONFIG`; if the key file is a link, move the file it points to. If the volume was synced meanwhile, delete those copies, make a new key and start a new root. |
 | a file in a volume is a copy of the key file | A kit was saved, or the config folder copied, into a synced folder. | Delete that copy or move it out, then run `squirrel index <volume>`. If the volume was synced meanwhile, delete those copies at the destinations, make a new key and start a new root. |
-| no key in `key.txt` opens `.squirrel-naming` | The key file belongs to another destination, or that file in the root is damaged. | Put the right key file in place. When it is the right one, restore, recover and verify still work; to push again, move `.squirrel-naming` away, keeping it, and run `squirrel sync <volume> --to <destination> --init`. |
+| no key in `key.txt` opens `.squirrel-naming` | The key file belongs to another destination or lacks a key, which `squirrel status` then names, or that file in the root is damaged. | Put the right key file in place. When it is the right one, restore, recover and verify still work; to push again, move `.squirrel-naming` away, keeping it, and run `squirrel sync <volume> --to <destination> --init`. |
 | the key file does not hold the key this index snapshot was written with | `recover` with a kit saved before the newest key was added, or a damaged snapshot. | Use the newest kit. Without one, install an older snapshot the message names, with `--snapshot`; files written with the newest key stay closed, and `recover` says so when it ends. With the newer key at hand, run `recover` again before you sync. |
 | `.squirrel-naming` could not be read | That file in the root can't be read, or the destination stopped answering. | Restore, recover and verify still work. If the file is damaged, move it away, keeping it, and sync with `--init`. |
 | no volume marker opens either | The key file is the wrong one, or `.squirrel-naming` and the volume markers are all damaged. | With the right key file in place, move `.squirrel-naming` away, keeping it, and run the command again. |

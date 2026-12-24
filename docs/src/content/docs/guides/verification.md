@@ -113,10 +113,12 @@ evidence. A peer learns of it at its next durability pull. Acknowledging the
 alarm changes none of this.
 
 A **lacking key** is a finding too, on an
-[encrypted](/squirrel/layouts/encrypted/) destination: a file needs a key that
-`key.txt` doesn't hold. The stored file is intact, so it keeps its verified mark.
-The pass counts it as `lacking_key`, names the key, raises the alarm and exits
-non-zero. Copy the key into `key.txt` from a kit that holds it and run
+[encrypted](/squirrel/layouts/encrypted/) destination: a recorded file needs a
+key that `key.txt` doesn't hold. The pass counts such files from its records
+before it opens the root, so it says so also when the root doesn't open without
+that key. It counts them as `lacking_key`, names the key, raises the alarm and
+exits non-zero, and withdraws no verified mark for them. Copy the key into
+`key.txt` from a kit that holds it and run
 `squirrel verify <destination>` again. If no kit holds it, declare a new
 destination under a new name with a new, empty root, sync to it with `--init`,
 and restore offloaded files before you remove the old one.
