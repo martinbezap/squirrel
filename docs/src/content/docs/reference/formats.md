@@ -44,8 +44,16 @@ A full recovery is: replay every segment, then fetch the content of each
 
 ## Placement map format
 
-Each `packs/map-<run>` is JSONL — one JSON object per newly packed content, in the
-pack's member order:
+Each `packs/map-<run>` is JSONL — one JSON object for a content in a pack, grouped
+by pack and in each pack's member order. A run's map lists:
+
+- every content its segment names as `present` that the destination holds in a
+  pack, whichever run packed it, and
+- every content of each pack that a run packed and no successful sync of that
+  run's volume has followed: the run's own packs, and those of earlier runs that
+  failed.
+
+So a content can have a line in many maps.
 
 ```json
 {"blake3":"26e7…e5ad","pack":"9f3a…1c02","offset":512,"length":123}
