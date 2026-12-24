@@ -152,17 +152,15 @@ func (k *Kopia) snapshotCreate(ctx context.Context, cfgFile, password, sourcePat
 	return snap, nil
 }
 
-// DefaultVerifyFilesPercent is the fraction of snapshot file bytes
+// DefaultVerifyFilesPercent is the percentage of snapshot files
 // `kopia snapshot verify` reads back when a kopia destination does not
 // configure verify_files_percent. kopia's own default is 0 — manifest
-// and object-existence only, no file bytes — which would let a kopia
-// component gate offload on a check that read none of the content. A
-// non-zero default makes every kopia advance rest on a real, if
-// sampled, content read.
+// and object-existence only, no file read — so a non-zero default makes
+// every verified kopia sync rest on a real, if sampled, content read.
 const DefaultVerifyFilesPercent = 10
 
 // snapshotVerify runs kopia's own consistency check, scoped to the given
-// snapshot manifest id, reading back verifyFilesPercent of file bytes so
+// snapshot manifest id, reading back verifyFilesPercent of its files so
 // the verification covers real content rather than object existence
 // alone.
 func (k *Kopia) snapshotVerify(ctx context.Context, cfgFile, password, snapshotID string, verifyFilesPercent float64) error {
@@ -233,12 +231,9 @@ func (h *kopiaHandler) sealed() {}
 // param, falling back to DefaultVerifyFilesPercent when unset. The value
 // is a percentage in (0, 100]; a malformed, out-of-range, or zero value
 // is a configuration error rather than a silent fallback, since it
-// governs how much content a gating verification actually reads. Zero is
-// rejected explicitly: kopia accepts it (verify manifests and object
-// existence, read no file bytes) but a kopia component gates offload as
-// content-verified, so a zero-byte verify would let the gate delete the
-// only local copy on the strength of a check that read none of the
-// content.
+// decides how much of each new snapshot is read back, and with that whether
+// the sync counts as verified. Zero is rejected explicitly: kopia accepts
+// it and checks manifests and object existence, reading no file.
 func kopiaVerifyFilesPercent(dest *config.Destination) (float64, error) {
 	raw, ok := dest.Params["verify_files_percent"]
 	if !ok || raw == "" {
@@ -249,7 +244,7 @@ func kopiaVerifyFilesPercent(dest *config.Destination) (float64, error) {
 		return 0, fmt.Errorf("destination %q: verify_files_percent %q is not a number", dest.Name, raw)
 	}
 	if pct <= 0 || pct > 100 {
-		return 0, fmt.Errorf("destination %q: verify_files_percent %v is outside (0, 100] — a kopia verify that gates offload must read a non-zero fraction of file bytes", dest.Name, pct)
+		return 0, fmt.Errorf("destination %q: verify_files_percent %v is outside (0, 100] — a sync counts as verified only when kopia reads back some of the new snapshot's files", dest.Name, pct)
 	}
 	return pct, nil
 }
