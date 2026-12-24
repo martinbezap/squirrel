@@ -175,6 +175,8 @@ type Destination struct {
 	// Settable on sftp destinations only, defaulting to "sha256" for packed
 	// ones; empty otherwise.
 	HashAlgo string
+	// Encrypted reports that squirrel encrypts every file on the destination.
+	Encrypted bool
 	// Concurrency is how many files a push writes at once. Zero leaves the
 	// default in force.
 	Concurrency int
