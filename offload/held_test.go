@@ -186,22 +186,23 @@ func TestUnheldPeerNeedsAReadableLine(t *testing.T) {
 	}
 }
 
-func TestUnheldPeerWithRevokedEvidence(t *testing.T) {
+// A required peer this machine pushed to, with only a pulled record about it,
+// holds no freed file.
+func TestUnheldPeerKnownOnlyFromAPull(t *testing.T) {
 	f := newHeldFixture(t)
 	ctx := context.Background()
-	peer, err := f.s.GetOrCreatePeerNode(ctx, "relay", "https://relay.invalid", false)
+	relay, err := f.s.GetOrCreatePeerNode(ctx, "relay", "https://relay.invalid", false)
 	if err != nil {
 		t.Fatalf("GetOrCreatePeerNode: %v", err)
 	}
 	self, run := selfNode(t, f.s), f.introducedAt()
-	if err := f.s.UpsertDestinationRunIDPulled(ctx, f.vol.ID, "peer", self.ID, run, store.VerifyMethodPeer, peer.ID, store.NowNs(), false); err != nil {
+	if err := f.s.UpsertDestinationRunIDPulled(ctx, f.vol.ID, "peer", self.ID, run, store.VerifyMethodPeer, relay.ID, store.NowNs(), false); err != nil {
 		t.Fatalf("UpsertDestinationRunIDPulled: %v", err)
 	}
 	recordPush(t, f.s, f.vol.ID, "peer")
-	f.offload("a.txt", "peer")
-	f.want(true, []string{"peer"})
-	if _, err := f.s.RevokeDestinationRunIDsFromSource(ctx, peer.ID); err != nil {
-		t.Fatalf("RevokeDestinationRunIDsFromSource: %v", err)
+	line := store.RunAuditEntry{RunID: f.freeWithoutALine(), Transition: store.TransitionOffloadTargets, Note: `["peer"]`}
+	if err := f.s.AppendRunAudit(ctx, line); err != nil {
+		t.Fatalf("AppendRunAudit: %v", err)
 	}
 	f.want(false, []string{"peer"})
 }
