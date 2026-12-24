@@ -355,10 +355,11 @@ func countUnchecked(rep *RemoteVerifyReport, fingerprinted bool, pending *int) {
 
 // contentMismatch is the finding when a destination reports the BLAKE3 of an
 // artifact whose name says what its BLAKE3 must be (an object's content hash,
-// a pack's key) and the two differ.
-func contentMismatch(hashes map[string]string, want []byte) (RemoteObjectMismatch, bool) {
+// a pack's key) and the two differ. An encrypted destination stores other
+// bytes than the name speaks of, and its recorded fingerprint is the check.
+func contentMismatch(dest *config.Destination, hashes map[string]string, want []byte) (RemoteObjectMismatch, bool) {
 	got := hashes[store.ChecksumAlgoBlake3]
-	if got == "" || got == hex.EncodeToString(want) {
+	if dest.Encrypted || got == "" || got == hex.EncodeToString(want) {
 		return RemoteObjectMismatch{}, false
 	}
 	return RemoteObjectMismatch{Hash: hex.EncodeToString(want), Algo: store.ChecksumAlgoBlake3, Recorded: hex.EncodeToString(want), Actual: got}, true
@@ -395,7 +396,7 @@ func (p *packedPass) verifyObjects(ctx context.Context, src transportChecksums, 
 			countUnchecked(rep, row.ChecksumAlgo.Valid, &rep.Pending)
 			continue
 		}
-		if m, bad := contentMismatch(hashes, row.Blake3); bad {
+		if m, bad := contentMismatch(dest, hashes, row.Blake3); bad {
 			rep.Mismatched = append(rep.Mismatched, m)
 			if err := p.loseObject(ctx, row); err != nil {
 				return err
@@ -459,7 +460,7 @@ func (p *packedPass) verifyPacks(ctx context.Context, src transportChecksums, pa
 			countUnchecked(rep, row.ChecksumAlgo.Valid, &rep.PacksPending)
 			continue
 		}
-		if m, bad := contentMismatch(hashes, row.PackKey); bad {
+		if m, bad := contentMismatch(dest, hashes, row.PackKey); bad {
 			rep.PackMismatched = append(rep.PackMismatched, m)
 			if err := p.losePack(ctx, row); err != nil {
 				return err

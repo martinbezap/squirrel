@@ -20,7 +20,8 @@ import (
 // squirrel's own transport: a local disk's artifacts are read back through
 // BLAKE3, and through any other hash their upload rows recorded; an sftp
 // server's are hashed by its hash command, and fingerprint nothing on a
-// server without one.
+// server without one. The hashes are of the bytes as the destination stores
+// them, so an encrypted artifact is checked without decrypting it.
 type transportChecksums struct {
 	tr    transport
 	dest  *config.Destination
@@ -107,7 +108,7 @@ func (c transportChecksums) hash(ctx context.Context, name, recorded string) (ma
 	for _, h := range hashers {
 		writers = append(writers, h)
 	}
-	if err := copyOut(ctx, c.tr, name, io.MultiWriter(writers...)); err != nil {
+	if err := copyOut(ctx, storedView(c.tr), name, io.MultiWriter(writers...)); err != nil {
 		return nil, err
 	}
 	out := make(map[string]string, len(hashers))

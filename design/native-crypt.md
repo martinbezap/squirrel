@@ -225,7 +225,9 @@ object, and the layer encrypts and sends.
   sftp server runs its hash command; either must agree.
 - **Verification decrypts no artifact.** It compares the stored bytes with
   the recorded fingerprint, so an sftp server with a hash command is never
-  downloaded from. It needs the key file for the names and the marker.
+  downloaded from. It needs the key file for the names and the marker. The
+  check that a stored file's BLAKE3 equals its content hash or pack key
+  applies to plain destinations only.
 
 | Destination | Evidence at landing | Verify pass |
 |---|---|---|
@@ -357,7 +359,8 @@ replay them in run order for each path's BLAKE3 and size. The decrypted
 - **The in-line check.** A layer that encrypts to a key outside the key file
   fails the landing; nothing is renamed or recorded.
 - **Evidence.** On sftp, a staged file whose server hash differs is never
-  renamed. Verify reports a flipped byte on both transports. Foreign
+  renamed. A verify pass over an untouched encrypted destination is clean, on
+  both transports, and reports a flipped byte. Foreign
   ciphertext at a name is never replaced, and adopted only when it decrypts to
   the expected content and, on sftp, the server's hash equals the download's.
 - **Packs.** A push that fails after some packs sends only the missing ones on
