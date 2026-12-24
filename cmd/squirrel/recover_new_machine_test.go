@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"io/fs"
 	"os"
@@ -207,24 +209,41 @@ func TestRecoverRefusesAnOccupiedFolder(t *testing.T) {
 	}
 }
 
-// TestSecondRecoverFinishesAnInterruptedOne: when a volume's restore fails,
-// running recover again after the cause is fixed restores the rest, and keeps
-// a local file that differs from the index in the restore history.
+// TestSecondRecoverFinishesAnInterruptedOne: a volume that cannot be restored,
+// because its copy is damaged or it was never synced, is named in the error
+// and leaves every other volume restored. Running recover again after the
+// cause is fixed restores the rest, and keeps a local file that differs from
+// the index in the restore history.
 func TestSecondRecoverFinishesAnInterruptedOne(t *testing.T) {
 	m := loseMachine(t, "docs", "music", "photos")
 	copyOnDest := filepath.Join(m.dest, "music", "sub", "b.txt")
 	writeTestFile(t, copyOnDest, "damaged")
+	synced, err := os.ReadFile(m.cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, m.cfgPath, string(synced)+"\n[volumes.art]\npath = \""+m.path("art")+"\"\nsync_to = [\"backup\"]\n")
 
 	out, err := runCLIExpectErr(t, m.recoverArgs()...)
 	if !strings.Contains(out, ".squirrel-restore-history/") {
 		t.Errorf("plan does not say where replaced files go:\n%s", out)
 	}
-	for _, want := range []string{"restore music", "run recover again"} {
+	for _, want := range []string{"restore art", "restore music", "every volume not named above is restored", "run recover again"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error = %v; want it to mention %q", err, want)
 		}
 	}
+	for _, v := range []string{"docs", "photos"} {
+		m.checkRestored(t, v)
+		if strings.Contains(err.Error(), "restore "+v) {
+			t.Errorf("error = %v; %s was restored", err, v)
+		}
+	}
+	if strings.Contains(out, "recovery complete") {
+		t.Errorf("recovery reported complete:\n%s", out)
+	}
 
+	writeTestFile(t, m.cfgPath, string(synced))
 	writeTestFile(t, copyOnDest, "music beta")
 	writeTestFile(t, filepath.Join(m.path("docs"), "a.txt"), "edited between the runs")
 	runCLI(t, m.recoverArgs()...)
@@ -238,6 +257,44 @@ func TestSecondRecoverFinishesAnInterruptedOne(t *testing.T) {
 	}
 	if got, err := os.ReadFile(kept[0]); err != nil || string(got) != "edited between the runs" {
 		t.Errorf("restore history holds %q, %v; want the replaced bytes", got, err)
+	}
+}
+
+// cancelOnRestored is a command context that is cancelled once path exists,
+// as an interrupt during that volume's restore would.
+type cancelOnRestored struct {
+	context.Context
+	cancel context.CancelFunc
+	path   string
+}
+
+func (c cancelOnRestored) Err() error {
+	if _, err := os.Stat(c.path); err == nil {
+		c.cancel()
+	}
+	return c.Context.Err()
+}
+
+// TestInterruptedRecoverStartsNoFurtherVolume: a recover cancelled during a
+// volume's restore stops there and says to run it again.
+func TestInterruptedRecoverStartsNoFurtherVolume(t *testing.T) {
+	m := loseMachine(t, "docs", "photos")
+	isolateConfig(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var out bytes.Buffer
+	root := newRootCmd()
+	root.SetOut(&out)
+	root.SetErr(&out)
+	root.SetArgs(m.recoverArgs())
+
+	err := root.ExecuteContext(cancelOnRestored{ctx, cancel, filepath.Join(m.path("docs"), "a.txt")})
+
+	if err == nil || !strings.Contains(err.Error(), "Run recover again") {
+		t.Errorf("error = %v; want it to say to run recover again", err)
+	}
+	if strings.Contains(out.String(), "restoring photos") {
+		t.Errorf("a later volume was started:\n%s", out.String())
 	}
 }
 
