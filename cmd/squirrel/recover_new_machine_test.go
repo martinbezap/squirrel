@@ -132,6 +132,9 @@ func TestRecoverRefusesAnOccupiedFolder(t *testing.T) {
 			if !strings.Contains(err.Error(), tc.reason) || !strings.Contains(err.Error(), "photos") {
 				t.Errorf("error = %v; want it to name photos and say %q", err, tc.reason)
 			}
+			if !strings.Contains(err.Error(), unfinishedRecoveryWarning) {
+				t.Errorf("error = %v; want the warning for an unfinished recovery", err)
+			}
 			if strings.Contains(out, "restoring ") {
 				t.Errorf("a volume was restored before the refusal:\n%s", out)
 			}
