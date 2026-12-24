@@ -548,7 +548,7 @@ func (u *keyUser) endsRight(before store.KitCheck, said, pasted string) {
 		u.t.Fatalf("matched a kit that differs from the key file:\n%s", said)
 	}
 	u.wantRecorded(held...)
-	for _, gone := range before.Lacking(held) {
+	for _, gone := range keys.Lacking(before.Fingerprints, held) {
 		wantContains(u.t, said, "Neither holds", gone)
 	}
 }

@@ -120,7 +120,7 @@ func (c keyCheck) kitWithoutKeyFile(check store.KitCheck, content []byte) error 
 		return fmt.Errorf("the kit: %w; nothing is recorded", err)
 	}
 	advice := fmt.Sprintf("save the kit as %s, readable only by you, then run `squirrel key check` again", c.path)
-	if lacking := check.Lacking(kit.Fingerprints()); len(lacking) > 0 {
+	if lacking := keys.Lacking(check.Fingerprints, kit.Fingerprints()); len(lacking) > 0 {
 		advice = fmt.Sprintf("the kit lacks %s, which a kit check recorded: look for a copy that holds it. If there is none, %s", status.KeyNames(lacking), advice)
 	}
 	return errors.New("there is no key file to compare with: " + advice)
@@ -141,7 +141,7 @@ func (c keyCheck) compare(file status.KeyFile, check store.KitCheck, content []b
 		return err
 	}
 	fmt.Fprintf(out, "The kit matches %s: %s. Recorded as run #%d.\n", c.path, status.KeyNames(file.Fingerprints), runID)
-	if lacking := check.Lacking(file.Fingerprints); len(lacking) > 0 {
+	if lacking := keys.Lacking(check.Fingerprints, file.Fingerprints); len(lacking) > 0 {
 		fmt.Fprintf(out, `Neither holds %s, which an earlier check recorded. Files that need it
 can't be restored without a copy that holds it: copy it from there into the key
 file and check again.

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 )
@@ -105,32 +106,51 @@ func insertPackTx(ctx context.Context, tx *sql.Tx, w PackWrite) (int64, error) {
 }
 
 // GetPackMember returns the placement a restore of the content from
-// destination reads: the member in a pack recorded on the destination, one
-// with a standing verification first;
+// destination reads. A record whose keys are all among held comes before one
+// that needs another; a record that names no key needs none. Then it is the
+// member in a pack recorded on the destination, one with a standing
+// verification first;
 // otherwise sql.ErrNoRows when the content is recorded there as its own
 // object; otherwise, for a destination whose upload records were reset while
 // its root kept the data, the member in the newest pack a sync to it created,
 // or failing that in the newest pack. A verified object there comes before a
 // pack without a verification, so it is sql.ErrNoRows too. sql.ErrNoRows
 // also means the content is in no pack.
-func (s *Store) GetPackMember(ctx context.Context, contentID int64, destination string) (PackMember, error) {
+func (s *Store) GetPackMember(ctx context.Context, contentID int64, destination string, held ...string) (PackMember, error) {
 	var m PackMember
-	err := s.db.QueryRowContext(ctx, `
+	heldJSON, err := json.Marshal(append([]string{}, held...))
+	if err != nil {
+		return m, fmt.Errorf("encode key fingerprints: %w", err)
+	}
+	err = s.db.QueryRowContext(ctx, `
 		SELECT pm.content_id, pm.pack_id, pm.byte_offset, pm.byte_length
 		FROM pack_members pm
 		JOIN packs p ON p.id = pm.pack_id
 		JOIN runs r ON r.id = p.created_run_id
-		LEFT JOIN remote_packs rp ON rp.pack_id = pm.pack_id AND rp.destination = ?
-		WHERE pm.content_id = ?
-		  AND (rp.verified_at_ns IS NOT NULL OR NOT EXISTS (
+		LEFT JOIN remote_packs rp ON rp.pack_id = pm.pack_id AND rp.destination = ?1
+		WHERE pm.content_id = ?2
+		  AND NOT EXISTS (
 			SELECT 1 FROM remote_objects ro
-			WHERE ro.content_id = pm.content_id AND ro.destination = ?
-			  AND (rp.pack_id IS NULL OR ro.verified_at_ns IS NOT NULL)
-		  ))
-		ORDER BY rp.pack_id IS NULL, rp.verified_at_ns IS NULL, r.destination IS NOT ?, pm.pack_id DESC
+			WHERE ro.content_id = pm.content_id AND ro.destination = ?1
+			  AND (rp.pack_id IS NULL
+			    OR `+needsNoOtherKey("ro")+` > `+needsNoOtherKey("rp")+`
+			    OR (`+needsNoOtherKey("ro")+` = `+needsNoOtherKey("rp")+`
+			      AND rp.verified_at_ns IS NULL AND ro.verified_at_ns IS NOT NULL))
+		  )
+		ORDER BY rp.pack_id IS NULL, `+needsNoOtherKey("rp")+` DESC, rp.verified_at_ns IS NULL,
+			r.destination IS NOT ?1, pm.pack_id DESC
 		LIMIT 1
-	`, destination, contentID, destination, destination).Scan(&m.ContentID, &m.PackID, &m.ByteOffset, &m.ByteLength)
+	`, destination, contentID, string(heldJSON)).Scan(&m.ContentID, &m.PackID, &m.ByteOffset, &m.ByteLength)
 	return m, err
+}
+
+// needsNoOtherKey is the SQL that is 1 when every key the upload record names
+// is in the JSON array bound to ?3, also when it names none.
+func needsNoOtherKey(record string) string {
+	return `(NOT EXISTS (
+		SELECT 1 FROM json_each('["' || replace(` + record + `.key_fingerprints, ',', '","') || '"]') needed
+		WHERE needed.value NOT IN (SELECT value FROM json_each(?3))
+	))`
 }
 
 // GetPack returns the pack row for a pack id, or sql.ErrNoRows when no
