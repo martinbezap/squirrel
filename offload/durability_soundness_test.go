@@ -615,12 +615,10 @@ func TestOffloadFingerprintVerifiedRelayedBakedDownRefused(t *testing.T) {
 	mustExist(t, filepath.Join(root, "a.txt"))
 }
 
-// TestOffloadFingerprintVerifiedLocalCadenceCoupling covers a locally-
-// advanced fingerprint-verified component: it gates when the destination
-// carries a verify cadence, falls back to a locally-held object fingerprint
-// when it does not (the node re-reads its own objects), and refuses when
-// neither holds (issue #155).
-func TestOffloadFingerprintVerifiedLocalCadenceCoupling(t *testing.T) {
+// TestOffloadFingerprintVerifiedLocalNeedsItsOwnFingerprint: a component
+// this node advanced as fingerprint-verified gates a file only while a
+// verified fingerprint backs that file's own content on the target.
+func TestOffloadFingerprintVerifiedLocalNeedsItsOwnFingerprint(t *testing.T) {
 	const target = "arch"
 	seed := func(t *testing.T) (*store.Store, string, store.FileRow, int64) {
 		root := t.TempDir()
@@ -637,20 +635,7 @@ func TestOffloadFingerprintVerifiedLocalCadenceCoupling(t *testing.T) {
 		return s, root, rowAt(t, s, v.ID, "a.txt"), pushRun
 	}
 
-	t.Run("cadence accepts", func(t *testing.T) {
-		s, root, _, _ := seed(t)
-		rep, err := Offload(context.Background(), s, root, Options{
-			Name: volName, Paths: []string{"."}, Require: []string{target},
-			VerifyCadenced: map[string]bool{target: true},
-		})
-		if err != nil {
-			t.Fatalf("Offload: %v", err)
-		}
-		oneResult(t, rep, "a.txt", OutcomeOffloaded)
-		mustBeGone(t, filepath.Join(root, "a.txt"))
-	})
-
-	t.Run("no cadence, no local fingerprint refuses", func(t *testing.T) {
+	t.Run("no fingerprint refuses", func(t *testing.T) {
 		s, root, _, _ := seed(t)
 		rep, err := Offload(context.Background(), s, root, Options{
 			Name: volName, Paths: []string{"."}, Require: []string{target},
@@ -663,7 +648,7 @@ func TestOffloadFingerprintVerifiedLocalCadenceCoupling(t *testing.T) {
 		mustExist(t, filepath.Join(root, "a.txt"))
 	})
 
-	t.Run("no cadence, local fingerprint falls back", func(t *testing.T) {
+	t.Run("its own fingerprint passes", func(t *testing.T) {
 		s, root, row, pushRun := seed(t)
 		ctx := context.Background()
 		insertObject(t, s, row.ContentID, pushRun, target, true)

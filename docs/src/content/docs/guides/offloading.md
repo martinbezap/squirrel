@@ -58,9 +58,13 @@ three of these hold, for **every** required target:
 
 1. **Coverage** — content with origin `(node, run)` needs the target's recorded
    vector component for that node to be ≥ `run`.
-2. **Verification method** — the component must be *content-verified*. A
-   component recorded as `presence+size` (the object is there and the right
-   size) is refused: presence is not proof of bytes.
+2. **Proof of the bytes** — for a destination this machine pushes to, the file's
+   content needs its own verified
+   [fingerprint](/squirrel/guides/verification/#fingerprints) there (a kopia
+   repository vouches for its whole snapshot instead, and a peer node for what it
+   received). A destination that is merely holding something of the right size
+   proves nothing. Evidence pulled from a peer is taken for the component as a
+   whole, because the fingerprints behind it are on the peer.
 3. **Freshness** — if [`offload_max_evidence_age`](#evidence-staleness-opt-in)
    is set, the evidence must have been re-verified within it.
 
@@ -70,13 +74,14 @@ Files failing the gate are skipped and reported per target — see
 ### How a component becomes content-verified
 
 A packed push advances its component as `fingerprint-verified` when every object
-and pack it holds has a
+and pack behind the volume has a
 [fingerprint](/squirrel/guides/verification/#fingerprints): always on a local
 disk, on sftp when the server runs its hash command. A fingerprint is recorded
 only as the file lands, so a file that landed without one stays without, and
-squirrel records no evidence for a volume that holds such a file. Evidence a hub
-relays can open an edge machine's gate, as long as the hub has a `verify_every`
-cadence for that destination.
+squirrel records no new evidence for a volume that holds such a file, or held it
+once: deleting or offloading it here changes nothing about what the destination
+can prove. Evidence a hub relays can open an edge machine's gate, as long as the
+hub has a `verify_every` cadence for that destination.
 
 A mirror on a `local` disk earns it at push time: every copy is flushed to the
 disk, then read back through BLAKE3 before it is committed, so once every file of
@@ -85,8 +90,8 @@ the volume has such a copy, the push itself advances the component as
 counting for its file until the next push writes it again.
 
 :::note[One file without a fingerprint holds back the whole volume]
-An advance that skipped it would vouch for content only reachable through it, so
-newer files wait too.
+An advance that skipped it would vouch for that file on every machine that pulls
+the evidence, so newer files wait too, also after you delete it.
 [Starting over on an empty root](/squirrel/guides/verification/#servers-without-a-hash-command)
 clears it.
 :::
@@ -106,15 +111,14 @@ $ squirrel offload photos . --dry-run
   cloudbox: 26 files — no durability evidence yet: cloudbox has never reported
       holding content that originated on laptop
       next: no completed push to cloudbox is recorded on this node, so a
-      whole-volume sync and then a verify pass must happen where cloudbox is
-      reachable — here, or on the peer that pushes there, whose evidence arrives
-      with the next durability pull
+      whole-volume sync must happen where cloudbox is reachable — here, or on
+      the peer that pushes there, whose evidence arrives with the next
+      durability pull
       coordinates (e.g. 2019/p1.jpg): durability vector has no component for
       origin laptop; it must cover origin run 1
   usbdisk: 1 file — evidence is behind: usbdisk's coverage of content from
       laptop stops short of this file
-      next: a whole-volume sync to usbdisk, then a verify pass over it, records
-      the evidence here
+      next: a whole-volume sync to usbdisk records the evidence here
       coordinates (2020/odd.jpg): component covers origin laptop through run 1,
       this content needs run 2 (locally verified)
   (--per-file lists every blocked path with its own reasons)
@@ -141,7 +145,7 @@ The causes, in the order the gate applies them:
 | **evidence is behind** | The target's coverage of that origin stops at an earlier run than this file's. |
 | **evidence is too old** | Coverage is sound but was last re-verified outside [`offload_max_evidence_age`](#evidence-staleness-opt-in). |
 | **not pushed since this file appeared** | No completed whole-volume sync covers the run in which the path became present (re-acquisition). |
-| **stored but not content-verified** | The component rests on presence and size, not on proof of the bytes, as after a verify pass found a copy gone or changed. A local mirror's next push writes that copy again; a packed destination needs a clean verify pass. |
+| **not content-verified** | Nothing proves the target holds this file's bytes: no verified fingerprint backs its content, because it landed without one or a verify pass found a mirror copy gone or changed. A local mirror's next push writes that copy again. A missing fingerprint on a packed destination takes [starting over on an empty root](/squirrel/guides/verification/#servers-without-a-hash-command). |
 
 ## Evidence staleness (opt-in)
 

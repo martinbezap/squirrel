@@ -258,12 +258,9 @@ func (h *packedHandler) seal(ctx context.Context, rep *Report, runID int64, p pu
 }
 
 // advanceMethod closes the durability seam: the vector advances as
-// fingerprint-verified only once the whole (volume, destination) pair
-// carries a verified fingerprint behind every present file content, and is
-// held otherwise. That whole-state check is
-// CountVolumeContentsPendingFingerprint, which counts present contents
-// lacking a verified remote_objects (per-hash object) or remote_packs (pack
-// member) fingerprint on this destination — so it covers packs and per-hash
+// fingerprint-verified only once the whole (volume, destination) pair has
+// nothing pending, and is held otherwise. That whole-state check is
+// CountVolumeContentsPendingFingerprint, which covers packs and per-hash
 // objects, the two artifacts that carry content bytes.
 //
 // The placement map and manifest segment are deliberately NOT in that
@@ -281,7 +278,7 @@ func (h *packedHandler) advanceMethod(ctx context.Context, rep *Report, p pushPl
 		return "", fmt.Errorf("count pending fingerprints for %s: %w", h.dest.Name, err)
 	}
 	if pending > 0 {
-		rep.Warnings = append(rep.Warnings, fmt.Sprintf("destination %q: %d content(s) have no confirmed fingerprint, which only landing an artifact records; the durability vector was not advanced, so this destination cannot gate offload for them", h.dest.Name, pending))
+		rep.Warnings = append(rep.Warnings, fmt.Sprintf("destination %q: %d content(s) have no confirmed fingerprint, deleted and offloaded files counted, and only landing an artifact records one; the durability vector was not advanced, so this destination cannot gate offload for them", h.dest.Name, pending))
 		return "", nil
 	}
 	return store.VerifyMethodFingerprint, nil

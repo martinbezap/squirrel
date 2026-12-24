@@ -98,7 +98,8 @@ and the next run sends only what is still missing.
 
 The [durability evidence](/squirrel/guides/offloading/) advances when, on top of
 that, every file of the volume has a
-[fingerprint](/squirrel/guides/verification/#fingerprints) on the destination.
+[fingerprint](/squirrel/guides/verification/#fingerprints) on the destination,
+and so does every earlier one the destination still records an upload of.
 One fingerprint per pack covers all the files inside it.
 
 An sftp server that runs no hash command takes every file all the same, but

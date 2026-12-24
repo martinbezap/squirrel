@@ -309,26 +309,20 @@ offload_requires = ["box"]
 }
 
 // TestLoadAcceptsLocalMirrorOffloadRequires: a native local mirror reads
-// every copy back through BLAKE3, so it may gate offload, with a verify
-// cadence re-reading its copies.
+// every copy back through BLAKE3, so it may gate offload.
 func TestLoadAcceptsLocalMirrorOffloadRequires(t *testing.T) {
 	p := writeConfig(t, `
 [destinations.usb]
-type         = "local"
-root         = "/media/usb"
-verify_every = "168h"
+type = "local"
+root = "/media/usb"
 
 [volumes.docs]
 path = "/tmp/docs"
 sync_to = ["usb"]
 offload_requires = ["usb"]
 `)
-	cfg, err := Load(p)
-	if err != nil {
+	if _, err := Load(p); err != nil {
 		t.Fatalf("Load: %v", err)
-	}
-	if !cfg.VerifyCadencedTargets([]string{"usb"})["usb"] {
-		t.Fatal("the local mirror's verify cadence does not count for the gate")
 	}
 }
 

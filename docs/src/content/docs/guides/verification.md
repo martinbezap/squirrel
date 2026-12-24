@@ -62,8 +62,9 @@ with a warning, and every fingerprint stays **pending**:
 
 A fingerprint is recorded only as a file lands, where the server's hash is
 compared with what was sent. A file that landed without one stays `pending` for
-good, and while the volume holds such a file, the destination gets no new
-evidence for the volume, newer files included.
+good, and the destination gets no new evidence for a volume that holds such a
+file, or held it once: newer files wait too, also after you delete or offload the
+old one.
 
 :::caution[Set up the hash command before the first push]
 If the server gets a hash command later, start the destination over:
@@ -136,8 +137,8 @@ checks those, the live ones and those in `.squirrel-history`:
 
 A copy found gone or changed prints one loud line, latches the
 [alarm](#a-mismatch-latches-an-alarm), and stops counting as evidence for its
-file: the volume's evidence drops to `presence+size`, so offload checks each
-file's own copy until the next push writes the lost one again. That push writes
+file, and the volume's evidence drops to `presence+size`, which peers no longer
+take as proof, until the next push writes the lost copy again. That push writes
 it again as long as the index still holds that file there, with a warning; the
 copy that was found keeps its place in history if the push has to move it aside.
 

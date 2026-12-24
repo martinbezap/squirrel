@@ -3,11 +3,19 @@ package sync
 import (
 	"context"
 	"database/sql"
+	"maps"
 	"net"
+	"net/http/httptest"
+	"net/url"
 	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
+	"github.com/mbertschler/squirrel/agent"
+	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/offload"
+	"github.com/mbertschler/squirrel/store"
 )
 
 // offersHashCommand points the fixture's destination at a server over the
@@ -21,20 +29,198 @@ func (f *nativeContentFixture) offersHashCommand(t *testing.T) {
 	d.Params["known_hosts_file"] = srv.knownHosts(t, srv.hostKeys[0].PublicKey())
 }
 
+// losesHashCommand undoes offersHashCommand: it returns a function that
+// points the destination back at the server the fixture has now.
+func (f *nativeContentFixture) losesHashCommand() (restore func()) {
+	params := maps.Clone(f.pair.Destination.Params)
+	return func() { f.pair.Destination.Params = maps.Clone(params) }
+}
+
 // eligible is how many of the volume's files the offload gate would delete
-// on the strength of the fixture's destination, under a verify cadence or
-// without one.
-func (f *nativeContentFixture) eligible(t *testing.T, cadenced bool) int {
+// on the strength of the fixture's destination.
+func (f *nativeContentFixture) eligible(t *testing.T) int {
 	t.Helper()
 	res, err := offload.Readiness(context.Background(), f.store, offload.ReadinessOptions{
-		VolumeID:       f.volumeID(t),
-		Require:        []string{"vault"},
-		VerifyCadenced: map[string]bool{"vault": cadenced},
+		VolumeID: f.volumeID(t),
+		Require:  []string{"vault"},
 	})
 	if err != nil {
 		t.Fatalf("offload readiness: %v", err)
 	}
 	return res.OffloadableFiles
+}
+
+// eligibleOnPeer is how many of the named files a second node's offload
+// gate would delete: a node that received them from the fixture's node and
+// knows about vault only what it pulls from that node's agent.
+func (f *nativeContentFixture) eligibleOnPeer(t *testing.T, rels ...string) int {
+	t.Helper()
+	ctx := context.Background()
+	self, err := f.store.GetSelfNode(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := agent.New(agent.Config{
+		Listen: "127.0.0.1:0", Token: "test-token", Version: "test",
+		Live: config.NewLive(&config.Config{
+			Volumes:      map[string]*config.Volume{"pics": f.pair.Volume},
+			Destinations: map[string]*config.Destination{"vault": f.pair.Destination},
+			Agent:        &config.Agent{VerifyEvery: time.Hour},
+		}),
+	}, f.store)
+	if err != nil {
+		t.Fatalf("agent.New: %v", err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+	endpoint, err := url.Parse(ts.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	peer := openStoreWithName(t, filepath.Join(t.TempDir(), "peer.db"), "laptop")
+	vol := &config.Volume{Name: "pics", Path: t.TempDir(), OffloadRequires: []string{"vault"}}
+	volID := f.receive(t, peer, vol, self.Name, rels)
+	node := &config.Node{Name: self.Name, Endpoint: endpoint, Token: "test-token"}
+	if _, err := PullDurability(ctx, peer, vol, node, false); err != nil {
+		t.Fatalf("PullDurability: %v", err)
+	}
+	res, err := offload.Readiness(ctx, peer, offload.ReadinessOptions{VolumeID: volID, Require: vol.OffloadRequires})
+	if err != nil {
+		t.Fatalf("offload readiness on the peer: %v", err)
+	}
+	return res.OffloadableFiles
+}
+
+// receive records the named files on peer as present content that
+// originated on the fixture's node.
+func (f *nativeContentFixture) receive(t *testing.T, peer *store.Store, vol *config.Volume, from string, rels []string) int64 {
+	t.Helper()
+	ctx := context.Background()
+	v, err := peer.CreateVolume(ctx, vol.Name, vol.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	origin, err := peer.GetOrCreateOriginNode(ctx, from)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := peer.BeginRun(ctx, store.RunKindSync, v.ID, from)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range rels {
+		row, err := f.store.GetByPath(ctx, f.volumeID(t), rel)
+		if err != nil {
+			t.Fatalf("GetByPath %s: %v", rel, err)
+		}
+		intro, err := f.store.ContentIntroductionRunID(ctx, f.volumeID(t), row.ContentID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		row.VolumeID, row.Status, row.FirstSeenRunID, row.LastSeenRunID = v.ID, store.StatusPresent, run, run
+		if err := peer.Upsert(ctx, row, &store.Provenance{NodeID: origin.ID, RunID: intro}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return v.ID
+}
+
+// pendingShapes are a file that lands as an object of its own and one that
+// lands in a pack, under a pack threshold of 8 bytes.
+var pendingShapes = []struct{ name, first, second string }{
+	{"object", "a larger file", "another larger file"},
+	{"pack", "alpha", "bravo"},
+}
+
+func (f *nativeContentFixture) remove(t *testing.T, rel string) {
+	t.Helper()
+	if err := os.Remove(filepath.Join(f.src, rel)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestFileNeedsItsOwnFingerprint: the vector is fingerprint-verified and
+// covers a file's run before the file ever lands. It then lands without a
+// fingerprint, and the offload gate refuses it on its own account.
+func TestFileNeedsItsOwnFingerprint(t *testing.T) {
+	for _, tc := range pendingShapes {
+		t.Run(tc.name, func(t *testing.T) {
+			f := setupNativeContentFixture(t, sftpContentNoPrograms, "8B")
+			loseHashCommand := f.losesHashCommand()
+			f.write(t, "a.txt", tc.first)
+			f.index(t)
+			f.remove(t, "a.txt")
+			f.write(t, "b.txt", tc.second)
+			f.index(t)
+			f.offersHashCommand(t)
+			f.mustPush(t)
+
+			loseHashCommand()
+			f.write(t, "a.txt", tc.first)
+			f.index(t)
+			f.mustPush(t)
+
+			if n := f.eligible(t); n != 1 {
+				t.Errorf("offload preview counts %d file(s) as safe, want only b.txt", n)
+			}
+		})
+	}
+}
+
+// TestAbsentFileWithoutFingerprintHoldsTheEvidence: a file pushed without a
+// fingerprint leaves the volume, and a later push fingerprints the rest.
+// Neither that push nor a verify pass advances the evidence, so neither
+// this node nor a peer that pulls it takes the file as safe once it is
+// back.
+func TestAbsentFileWithoutFingerprintHoldsTheEvidence(t *testing.T) {
+	for _, tc := range pendingShapes {
+		t.Run(tc.name, func(t *testing.T) {
+			f := setupNativeContentFixture(t, sftpContentNoPrograms, "8B")
+			f.write(t, "a.txt", tc.first)
+			f.index(t)
+			f.mustPush(t)
+
+			f.remove(t, "a.txt")
+			f.offersHashCommand(t)
+			f.write(t, "b.txt", tc.second)
+			f.index(t)
+			f.mustPush(t)
+			f.verify(t)
+
+			f.write(t, "a.txt", tc.first)
+			f.index(t)
+			f.mustPush(t)
+
+			if n := f.eligible(t); n != 0 {
+				t.Errorf("offload preview counts %d file(s) as safe, want none", n)
+			}
+			if n := f.eligibleOnPeer(t, "a.txt", "b.txt"); n != 0 {
+				t.Errorf("the peer's offload preview counts %d file(s) as safe, want none", n)
+			}
+		})
+	}
+}
+
+// TestAbsentFingerprintedFileLeavesTheEvidenceAdvancing: a file that left
+// the volume with its fingerprint recorded holds nothing back.
+func TestAbsentFingerprintedFileLeavesTheEvidenceAdvancing(t *testing.T) {
+	for _, tc := range pendingShapes {
+		t.Run(tc.name, func(t *testing.T) {
+			f := setupNativeContentFixture(t, localContent, "8B")
+			f.write(t, "a.txt", tc.first)
+			f.index(t)
+			f.mustPush(t)
+			f.remove(t, "a.txt")
+			f.write(t, "b.txt", tc.second)
+			f.index(t)
+			f.mustPush(t)
+
+			if n := f.eligibleOnPeer(t, "a.txt", "b.txt"); n != 2 {
+				t.Errorf("the peer's offload preview counts %d file(s) as safe, want both", n)
+			}
+		})
+	}
 }
 
 // TestVerifyLeavesAPendingFingerprintPending: an artifact that landed on a
@@ -71,10 +257,8 @@ func TestVerifyLeavesAPendingFingerprintPending(t *testing.T) {
 			f.offersHashCommand(t)
 
 			rep := f.verify(t)
-			for _, cadenced := range []bool{false, true} {
-				if n := f.eligible(t, cadenced); n != 0 {
-					t.Errorf("offload preview (cadenced=%v) counts %d file(s) as safe, want none", cadenced, n)
-				}
+			if n := f.eligible(t); n != 0 {
+				t.Errorf("offload preview counts %d file(s) as safe, want none", n)
 			}
 			if tc.pending(rep) != 1 || rep.Verified != 0 || rep.PacksVerified != 0 {
 				t.Fatalf("rep = %+v, want the %s left pending", rep, tc.name)

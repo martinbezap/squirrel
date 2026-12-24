@@ -37,31 +37,25 @@ const (
 	// once every object and pack backing the (volume, destination) pair
 	// carries a verified fingerprint (the hash computed for the stored bytes
 	// as they landed). A push and `squirrel verify` both mint it (see
-	// UpgradeDestinationVectorToFingerprintVerified). It relays over the
-	// durability pull verbatim like any other method, letting a node that
-	// cannot re-read the object itself (a relayed offsite) treat the
-	// evidence as content-verified. Because that relayed evidence is only
-	// as trustworthy as the responder's re-confirmation cadence, the
-	// offload gate accepts it as content-verified only while a scheduled
-	// verify cadence keeps it fresh — hence it is deliberately absent from
-	// ContentVerifiedMethod, which the gate treats as unconditionally
-	// content-verified.
+	// UpgradeDestinationVectorToFingerprintVerified). On the node that
+	// advanced it, the offload gate still asks for each file's own
+	// fingerprint. A durability pull relays it to a node that cannot read
+	// those fingerprints, which accepts it only while the responder's verify
+	// cadence keeps the evidence fresh — hence it is absent from
+	// ContentVerifiedMethod.
 	VerifyMethodFingerprint = "fingerprint-verified"
 )
 
 // ContentVerifiedMethod reports whether a durability component advanced
-// by method carries genuine, cadence-independent content verification —
-// the precondition the offload gate applies before deleting a local copy.
+// by method vouches by itself for every file it covers, so the offload gate
+// may delete a local copy on it.
 // A presence-only, size+mtime, or checksum method is not content-verified;
 // an empty method (a pre-v19 component, or one whose provenance is unknown)
 // is treated as unverified so the gate refuses rather than over-claims.
 //
-// VerifyMethodFingerprint is deliberately excluded: its evidence counts as
-// content-verified only while a scheduled verify cadence keeps it
-// re-confirmed, a condition the offload gate applies itself (local: the
-// configured cadence; relayed: the responder's cadence, baked in at pull
-// time). Callers wanting the fingerprint-verified method to count must
-// apply that cadence check themselves rather than reading it here.
+// VerifyMethodFingerprint is excluded: the offload gate decides it by the
+// component's provenance, reading each file's own fingerprint for a
+// component this node advanced.
 func ContentVerifiedMethod(method string) bool {
 	switch method {
 	case VerifyMethodPeer, VerifyMethodKopia:
@@ -248,11 +242,10 @@ func (s *Store) AdvanceDestinationVectorTo(ctx context.Context, volumeID int64, 
 
 // UpgradeDestinationVectorToFingerprintVerified re-stamps the destination's
 // whole durability vector for the volume as VerifyMethodFingerprint when —
-// and only when — every present content of the volume already carries a
-// verified fingerprint on the destination (zero pending
-// artifacts). A clean `squirrel verify` pass calls it, which renews the age
-// of the evidence. The advance covers the whole present set, so one pending
-// artifact holds all of it.
+// and only when — CountVolumeContentsPendingFingerprint is zero. A clean
+// `squirrel verify` pass calls it, which renews the age of the evidence.
+// The advance covers the whole present set, so one pending content holds
+// all of it.
 //
 // selfNodeID is the coordinate NULL-origin content counts under, the same
 // PresentOriginMaxima the push captured. It returns whether the vector was

@@ -230,7 +230,8 @@ with the bytes it sent. A pass records none afterwards: an artifact without one
 stays pending and never counts for [`offload`](#squirrel-offload).
 
 A clean pass renews the destination's durability evidence, and stamps it
-content-verified for each volume whose present content is all fingerprinted. A
+content-verified for each volume with no file waiting for a fingerprint, present
+or once uploaded. A
 mismatch **latches a standing alarm** on the destination that survives the run
 and shows on every surface until acknowledged. On a mirror, a copy found gone or
 changed is also marked lost, and the next push writes it again.

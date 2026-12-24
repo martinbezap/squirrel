@@ -21,8 +21,8 @@ const (
 	// which the path became present (or, for a relayed target, no push
 	// freshness has been reported for the origin).
 	FailureNotPushed FailureKind = "not-pushed"
-	// FailureNotVerified: the component rests on presence rather than on
-	// content verification, and no verified fingerprint backs the object.
+	// FailureNotVerified: no verified fingerprint backs the file's content,
+	// and the component does not vouch for it by itself.
 	FailureNotVerified FailureKind = "not-content-verified"
 )
 

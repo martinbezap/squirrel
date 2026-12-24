@@ -12,9 +12,8 @@ import (
 
 // component is one loaded durability-vector entry: the highest origin
 // run covered for an origin node, the verification method that advanced
-// it, and the provenance of that advance. The method lets the gate
-// refuse a presence-only component that has no content verification
-// behind it; source is the asserting peer's node id when the component
+// it, and the provenance of that advance. The method and the provenance
+// decide whether the gate reads each file's own fingerprint; source is the asserting peer's node id when the component
 // was last advanced by a durability pull, and invalid (NULL) for the
 // locally-verified class — so the gate's decision names which peer's
 // evidence backed it. verifiedAt is the wall-clock of the last write that
@@ -55,17 +54,9 @@ type gate struct {
 	// Zero disables the time-based policy — the opt-in default, so the
 	// version-vector gate behaves exactly as before.
 	maxEvidenceAge time.Duration
-	// cadenced marks the required targets that carry an effective local
-	// verify cadence (a per-destination verify_every, or the [agent]
-	// default). A locally-verified fingerprint-verified component gates
-	// only while its destination is re-confirmed on a cadence; a target
-	// this node cannot see (a relayed offsite) is absent from the map, and
-	// the relayed cadence is enforced at pull time instead. Nil is a valid
-	// empty set — no target is treated as cadenced.
-	cadenced map[string]bool
 }
 
-func loadGate(ctx context.Context, s *store.Store, volumeID int64, require []string, nowNs int64, maxEvidenceAge time.Duration, cadenced map[string]bool) (*gate, error) {
+func loadGate(ctx context.Context, s *store.Store, volumeID int64, require []string, nowNs int64, maxEvidenceAge time.Duration) (*gate, error) {
 	self, err := s.GetSelfNode(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("lookup self node: %w", err)
@@ -81,7 +72,6 @@ func loadGate(ctx context.Context, s *store.Store, volumeID int64, require []str
 		nodeNames:      map[int64]string{self.ID: self.Name},
 		nowNs:          nowNs,
 		maxEvidenceAge: maxEvidenceAge,
-		cadenced:       cadenced,
 	}
 	for _, target := range require {
 		components, err := s.ListDestinationRunIDs(ctx, volumeID, target)
@@ -127,8 +117,8 @@ func loadGate(ctx context.Context, s *store.Store, volumeID int64, require []str
 //     pushes to directly the watermark is the last push in local run
 //     space; for a relayed target it never pushes to, the watermark is
 //     the pulled origin-space push-freshness coordinate for N;
-//   - method: that component is content-verified, or — for a presence+size
-//     component — a verified fingerprint backs the gated content.
+//   - method: that component is content-verified, or a verified fingerprint
+//     backs the gated content (see methodVerified).
 //
 // The file passes only when every required target satisfies all four.
 // The returned failures carry one entry per failing target — at most one
@@ -248,12 +238,12 @@ func (g *gate) behindFailure(ctx context.Context, target string, comp component,
 			origin, comp.coveredRun, originRun, g.provenance(ctx, comp)))
 }
 
-// notVerifiedFailure refuses a component that rests on presence rather
-// than on content verification, with no verified fingerprint behind the
-// gated object.
+// notVerifiedFailure refuses a file whose bytes nothing proves the target
+// holds: no verified fingerprint backs its content, and the component does
+// not vouch for it by itself.
 func (g *gate) notVerifiedFailure(ctx context.Context, target string, comp component, originNode int64) Failure {
 	return g.refuse(target, FailureNotVerified,
-		fmt.Sprintf("stored but not content-verified: %s recorded %q (%s) — presence is not proof of the bytes",
+		fmt.Sprintf("not content-verified: nothing proves %s holds this file's bytes (evidence %q, %s)",
 			target, displayMethod(comp.method), g.provenance(ctx, comp)),
 		fmt.Sprintf("component for origin %s covers run %d with method %q; a verified fingerprint must back the object before offload",
 			g.nodeName(ctx, originNode), comp.coveredRun, displayMethod(comp.method)))
@@ -348,44 +338,30 @@ func (g *gate) freshnessFailure(ctx context.Context, target string, row store.Fi
 }
 
 // methodVerified reports whether the target's component for this row
-// rests on genuine content verification. A blake3 / peer-blake3 /
-// kopia-verify component passes directly. A presence+size component (a
-// destination that compared no content hash)
-// passes only once a verified fingerprint backs the gated content
-// — via either layout: a remote_objects row (per-hash object) or a
-// remote_packs row for the content's pack, each carrying a checksum and a
-// verified_at_ns for this destination.
+// rests on genuine content verification.
 //
-// A fingerprint-verified component (the upgrade of a presence+size vector
-// once the whole pair carries verified fingerprints) is content-verified
-// only while a scheduled verify cadence keeps that evidence fresh:
+// A peer-blake3 or kopia-verify component passes directly. A presence+size
+// component, and a fingerprint-verified one this node advanced itself, pass
+// for a row only while a verified fingerprint backs that row's content on
+// the target: a remote_objects row, a remote_packs row for the content's
+// pack, or a mirror copy's remote_paths row.
 //
-//   - relayed (a durability pull tagged it): acceptance was decided at pull
-//     time, where a fingerprint-verified method survives only when the
-//     responder relayed a positive verify cadence for the destination
-//     (else it is baked down to presence+size, which then needs a local
-//     fingerprint this node does not hold). So a relayed fingerprint-
-//     verified component passes here directly.
-//   - local (this node advanced it): it passes while the destination has a
-//     live verify cadence; without one it falls back to the per-content
-//     fingerprint check, since the node holds the fingerprints itself and
-//     re-reads them on every verify pass — the cadence coupling binds the
-//     relayed path, where the evidence cannot be re-read locally.
+// A fingerprint-verified component a durability pull relayed passes
+// directly, because the fingerprints behind it are the peer's. Acceptance
+// was decided at pull time, where that method survives only when the peer
+// relayed a positive verify cadence for the destination.
 //
 // Any other method (a size+mtime push or an unknown/pre-v19 component)
 // does not gate.
 func (g *gate) methodVerified(ctx context.Context, target string, comp component, row store.FileRow) (bool, error) {
-	if store.ContentVerifiedMethod(comp.method) {
-		return true, nil
-	}
-	if comp.method == store.VerifyMethodFingerprint {
-		if comp.source.Valid || g.cadenced[target] {
+	switch comp.method {
+	case store.VerifyMethodFingerprint:
+		if comp.source.Valid {
 			return true, nil
 		}
-		return g.contentFingerprintVerified(ctx, target, row)
-	}
-	if comp.method != store.VerifyMethodPresenceSize {
-		return false, nil
+	case store.VerifyMethodPresenceSize:
+	default:
+		return store.ContentVerifiedMethod(comp.method), nil
 	}
 	return g.contentFingerprintVerified(ctx, target, row)
 }
