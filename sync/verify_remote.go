@@ -127,11 +127,11 @@ func (r RemoteVerifyReport) failures() int {
 // carries the destination name and counters.
 func VerifyRemote(ctx context.Context, s *store.Store, rcl *Rclone, dest *config.Destination) (RemoteVerifyReport, error) {
 	rep := RemoteVerifyReport{Destination: dest.Name}
+	if !dest.Verifiable() {
+		return rep, fmt.Errorf("destination %q is a kopia repository, which squirrel keeps no records of to re-check: kopia verifies it on every sync", dest.Name)
+	}
 	if dest.NativeMirror() {
 		return rep, verifyMirror(ctx, s, dest, &rep)
-	}
-	if dest.Layout != config.LayoutContentAddressed && dest.Layout != config.LayoutPacked {
-		return rep, fmt.Errorf("destination %q is an rclone mirror — verify covers the recorded objects and packs of content-addressed and packed destinations, and the recorded copies of a mirror squirrel writes itself", dest.Name)
 	}
 	rows, err := s.ListRemoteObjects(ctx, dest.Name)
 	if err != nil {

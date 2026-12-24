@@ -7,19 +7,23 @@ import (
 	"testing"
 )
 
-// TestCLIContentLayoutsOnLocalWithoutRclone: a content-addressed and a
-// packed destination on a local disk sync, verify and restore with no
-// rclone on PATH, and the sync fingerprints what it landed.
+// TestCLIContentLayoutsOnLocalWithoutRclone: a packed destination on a local
+// disk, holding a file in a pack or as an object of its own, syncs, verifies
+// and restores with no rclone on PATH, and the sync fingerprints what it
+// landed.
 func TestCLIContentLayoutsOnLocalWithoutRclone(t *testing.T) {
-	for _, layout := range []string{"content-addressed", "packed"} {
-		t.Run(layout, func(t *testing.T) {
+	for _, tc := range []struct{ name, keys string }{
+		{"pack", "layout = \"packed\"\n"},
+		{"object", "layout = \"packed\"\npack_threshold = \"1B\"\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			withoutRclone(t)
 			f := writeSyncFixture(t)
 			cfg, err := os.ReadFile(f.configPath)
 			if err != nil {
 				t.Fatal(err)
 			}
-			cfg = []byte(strings.Replace(string(cfg), "type = \"local\"\n", "type = \"local\"\nlayout = \""+layout+"\"\n", 1))
+			cfg = []byte(strings.Replace(string(cfg), "type = \"local\"\n", "type = \"local\"\n"+tc.keys, 1))
 			if err := os.WriteFile(f.configPath, cfg, 0o600); err != nil {
 				t.Fatal(err)
 			}

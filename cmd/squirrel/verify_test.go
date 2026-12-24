@@ -28,15 +28,15 @@ func TestVerifyNativeMirrorNeedsNoRclone(t *testing.T) {
 	}
 }
 
-// TestVerifyTargetNamesRefusesRcloneMirrors: an rclone mirror records
-// nothing to re-check, so naming one is refused, and a config holding only
-// such mirrors has no verify targets.
-func TestVerifyTargetNamesRefusesRcloneMirrors(t *testing.T) {
+// TestVerifyTargetNamesRefusesKopia: squirrel keeps no records of what kopia
+// stored, so naming a kopia repository is refused, and a config holding only
+// such repositories has no verify targets.
+func TestVerifyTargetNamesRefusesKopia(t *testing.T) {
 	cfg := &config.Config{Path: "squirrel.toml", Destinations: map[string]*config.Destination{
-		"cloudbox": {Name: "cloudbox", Type: "sftp", Layout: config.LayoutMirror, Crypt: &config.Crypt{Password: "x"}},
+		"vault": {Name: "vault", Type: "kopia"},
 	}}
-	if _, err := verifyTargetNames(cfg, "cloudbox"); err == nil || !strings.Contains(err.Error(), "rclone mirror") {
-		t.Fatalf("err = %v, want an rclone-mirror refusal", err)
+	if _, err := verifyTargetNames(cfg, "vault"); err == nil || !strings.Contains(err.Error(), "kopia repository") {
+		t.Fatalf("err = %v, want a kopia refusal", err)
 	}
 	if _, err := verifyTargetNames(cfg, ""); err == nil || !strings.Contains(err.Error(), "no verifiable destinations") {
 		t.Fatalf("err = %v, want no-destinations refusal", err)

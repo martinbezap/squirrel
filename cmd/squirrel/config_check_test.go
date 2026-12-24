@@ -95,8 +95,7 @@ func TestCLIConfigCheckOffloadMirrorCrypt(t *testing.T) {
 	writeTestFile(t, filepath.Join(docs, "d.txt"), "x")
 	body := "" +
 		"[volumes.docs]\npath = \"" + docs + "\"\noffload_requires = [\"cloudbox\"]\n\n" +
-		"[destinations.cloudbox]\ntype = \"sftp\"\nhost = \"h\"\nuser = \"u\"\nroot = \"/data\"\n" +
-		"[destinations.cloudbox.crypt]\npassword = \"pw\"\n"
+		"[destinations.cloudbox]\ntype = \"sftp\"\nhost = \"h\"\nuser = \"u\"\nroot = \"/data\"\nencrypted = false\n"
 	cfgPath := writeCheckConfig(t, body)
 
 	out, err := runCLIExpectErr(t, "--config", cfgPath, "config", "check")

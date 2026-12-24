@@ -15,7 +15,6 @@ import (
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/index"
 	"github.com/mbertschler/squirrel/store"
-	"github.com/mbertschler/squirrel/volmark"
 )
 
 // fakeRcloneScript is the PATH-shim stand-in for the rclone binary,
@@ -466,33 +465,6 @@ func (f *caFixture) readSegment(t *testing.T, runID int64) []ManifestEntry {
 		entries = append(entries, e)
 	}
 	return entries
-}
-
-// TestRemoteRootEmptyClassifiesErrors guards the layout guard's fail-closed
-// contract: only rclone's canonical not-found reads as an empty (fresh)
-// root; any other lsf error must surface so the guard refuses rather than
-// mistaking a broken probe (auth, network) for a wiped destination.
-func TestRemoteRootEmptyClassifiesErrors(t *testing.T) {
-	f := setupContentAddressedFixture(t)
-	ctx := context.Background()
-
-	// A canonical directory-not-found is a fresh root.
-	t.Setenv("RCLONE_FAKE_LSF_ERROR", "2020/01/01 ERROR : directory not found")
-	empty, err := f.rcl.remoteRootEmpty(ctx, "offsite:/data", []string{volmark.MarkerName})
-	if err != nil || !empty {
-		t.Fatalf("not-found lsf = (%t, %v), want (true, nil)", empty, err)
-	}
-
-	// An auth/network error must surface so the guard fails closed — never
-	// reported as an empty root just because stdout was empty.
-	t.Setenv("RCLONE_FAKE_LSF_ERROR", "Failed to create file system: 401 Unauthorized")
-	empty, err = f.rcl.remoteRootEmpty(ctx, "offsite:/data", []string{volmark.MarkerName})
-	if err == nil {
-		t.Fatalf("auth lsf error swallowed (empty=%t); guard would proceed instead of refusing", empty)
-	}
-	if empty {
-		t.Fatalf("auth lsf error reported empty root; must be false")
-	}
 }
 
 // seedRemoteFile writes one file under the fixture's remote root, standing

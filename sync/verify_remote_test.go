@@ -211,13 +211,13 @@ func TestVerifyRemoteNoRecordedObjects(t *testing.T) {
 	}
 }
 
-// TestVerifyRemoteRefusesRcloneMirror: an rclone mirror records nothing a
-// pass could re-check.
-func TestVerifyRemoteRefusesRcloneMirror(t *testing.T) {
-	f := setupContentAddressedFixture(t)
-	dest := &config.Destination{Name: "mirror", Type: "sftp", Root: "/data", Layout: config.LayoutMirror, Crypt: &config.Crypt{Password: "x"}}
-	_, err := VerifyRemote(context.Background(), f.store, f.rcl, dest)
-	if err == nil || !strings.Contains(err.Error(), "rclone mirror") {
-		t.Fatalf("err = %v, want an rclone-mirror refusal", err)
+// TestVerifyRemoteRefusesKopia: squirrel keeps no records of what kopia
+// stored, so a pass has nothing to re-check and records no run.
+func TestVerifyRemoteRefusesKopia(t *testing.T) {
+	f := setupNativeContentFixture(t, localContent, "8B")
+	dest := &config.Destination{Name: "vault", Type: "kopia", Root: t.TempDir()}
+	rep, err := VerifyRemote(context.Background(), f.store, nil, dest)
+	if err == nil || !strings.Contains(err.Error(), "kopia repository") || rep.RunID != 0 {
+		t.Fatalf("VerifyRemote = run %d, %v; want a kopia refusal and no run", rep.RunID, err)
 	}
 }

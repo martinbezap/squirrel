@@ -66,7 +66,7 @@ func sftpSettings(t *testing.T, dst string, commands map[string]string) string {
 	srv := startSFTPServer(t)
 	srv.runsHashCommands(commands)
 	host, port, _ := net.SplitHostPort(srv.addr)
-	return fmt.Sprintf("type = \"sftp\"\nroot = %q\nhost = %q\nport = %q\nuser = \"u\"\npassword = \"p\"\nknown_hosts_file = %q\n",
+	return fmt.Sprintf("type = \"sftp\"\nroot = %q\nhost = %q\nport = %q\nuser = \"u\"\npassword = \"p\"\nknown_hosts_file = %q\nencrypted = false\n",
 		dst, host, port, srv.knownHosts(t, srv.hostKeys[0].PublicKey()))
 }
 

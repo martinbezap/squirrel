@@ -13,12 +13,10 @@ import (
 )
 
 // newVerifyCmd returns the `squirrel verify [<destination>]` cobra
-// command: re-read the provider checksums of every object and pack recorded
-// on a content-addressed or packed destination and compare them against the
-// fingerprints captured at upload time. Matches stamp the object/pack
-// verified; artifacts uploaded before fingerprint capture (or whose capture
-// failed) get their fingerprint recorded on the first pass. A mismatch or a
-// missing object/pack is potential offsite corruption or tampering: it is
+// command: re-check what squirrel recorded storing on a destination, each
+// object and pack against the fingerprint captured when it landed. A match
+// stamps the artifact verified; one without a fingerprint stays pending. A
+// mismatch or a missing artifact is potential corruption or tampering: it is
 // reported per artifact and fails the command, with the destination and the
 // recorded fingerprint left exactly as found so the operator inspects the
 // evidence.
@@ -102,7 +100,7 @@ func verifyTargetNames(cfg *config.Config, destName string) ([]string, error) {
 			return nil, fmt.Errorf("unknown destination %q (declare it in %s)", destName, cfg.Path)
 		}
 		if !d.Verifiable() {
-			return nil, fmt.Errorf("destination %q is an rclone mirror — verify covers the recorded objects and packs of content-addressed and packed destinations, and the recorded copies of a mirror squirrel writes itself (local, or sftp without crypt)", destName)
+			return nil, fmt.Errorf("destination %q is a kopia repository, which squirrel keeps no records of to re-check: kopia verifies it on every sync", destName)
 		}
 		return []string{destName}, nil
 	}
@@ -113,7 +111,7 @@ func verifyTargetNames(cfg *config.Config, destName string) ([]string, error) {
 		}
 	}
 	if len(names) == 0 {
-		return nil, fmt.Errorf("no verifiable destinations declared in %s: verify covers content-addressed and packed destinations and native mirrors", cfg.Path)
+		return nil, fmt.Errorf("no verifiable destinations declared in %s: verify covers local and sftp destinations", cfg.Path)
 	}
 	sort.Strings(names)
 	return names, nil

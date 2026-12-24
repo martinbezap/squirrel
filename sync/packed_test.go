@@ -593,35 +593,6 @@ pack_size      = "512MiB"
 zstd_level     = 3
 `
 
-// TestPackedFingerprintCaptureS3: on an s3 packed destination the pack
-// scan-back fingerprint is the composite ETag read via the S3 API (never
-// rclone's md5 slot, blank for a multipart object), recorded verified, and
-// the durability vector advances. No rclone hash listing runs.
-func TestPackedFingerprintCaptureS3(t *testing.T) {
-	f := setupCAFixture(t, s3PackedBlock, "b/data")
-	installS3Reader(t, dirS3Reader{dir: f.remotePath(PacksDirName)})
-	f.write(t, "small.txt", "tiny")
-	f.index(t)
-	rep, err := f.sync(t)
-	if err != nil {
-		t.Fatalf("sync: %v", err)
-	}
-	if rep.Status != store.RunStatusSuccess || rep.Fingerprints != 1 {
-		t.Fatalf("rep = status=%q fingerprints=%d, want success with one pack fingerprint", rep.Status, rep.Fingerprints)
-	}
-	rp := f.remotePackOf(t)
-	if rp.ChecksumAlgo.String != AlgoEtagMD5Composite || !strings.HasSuffix(rp.Checksum.String, "-2") || !rp.VerifiedAtNs.Valid {
-		t.Fatalf("remote pack = %+v, want a verified composite-etag fingerprint read via the S3 API", rp)
-	}
-	if lines := f.captureLines(t); len(lines) != 0 {
-		t.Fatalf("s3 pack capture must not run an rclone hash listing:\n%s", strings.Join(lines, "\n"))
-	}
-	vector, err := f.store.ListDestinationRunIDs(context.Background(), f.volumeID(t), "offsite")
-	if err != nil || len(vector) != 1 {
-		t.Fatalf("vector = %+v (err=%v), want one component", vector, err)
-	}
-}
-
 // combinedS3Reader routes object and pack ETag reads to separate directory
 // scanners so a mixed-destination verify pass finds both.
 type combinedS3Reader struct {
