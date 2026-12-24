@@ -578,7 +578,8 @@ Takes no arguments and has no flags. It reads the kit from standard input: a
 terminal, where you paste it and press Ctrl-D, or a pipe. It compares both ways
 and names a key the kit lacks, a key the key file lacks, and a different first
 key (it names every file) or last key (it encrypts every new one). Comments,
-blank lines, spaces around a line and line ends don't count.
+blank lines, spaces around a line and line ends don't count, but a comment that
+holds a key and a key that appears twice are refused.
 
 A match is recorded as an `audit` run with a `kit-check` note that lists the
 *key fingerprint* of every key: 16 hex digits of the BLAKE3 hash of its public

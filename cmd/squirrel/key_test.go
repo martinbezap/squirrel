@@ -358,6 +358,51 @@ func TestKeyNewRefusesADamagedKeyFile(t *testing.T) {
 	wantNoKey(t, out, err.Error())
 }
 
+// A password manager can join two lines or paste one twice.
+func TestKeyPasteWithAHiddenOrRepeatedKeyWritesNothing(t *testing.T) {
+	f := newKeyFixture(t)
+	f.newKeys(1)
+	before := f.keyFile()
+	recorded, _ := f.recorded()
+	for name, c := range map[string]struct {
+		paste func(kit string) string
+		want  string
+	}{
+		"joined into a comment": {func(kit string) string {
+			lines := keyLines(kit)
+			return "# key 1 " + lines[0] + "\n" + lines[1] + "\n"
+		}, "a key inside a comment"},
+		"a key twice": {func(kit string) string {
+			return kit + keyLines(kit)[1] + "\n"
+		}, "repeats the key of line"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var pasted string
+			out, err := f.keyNew(func(shown string) string {
+				pasted = c.paste(strings.ReplaceAll(shownKit(shown), "\r\n", "\n"))
+				return pasted + typedEnd
+			}, types(typedCancel))
+			if !errors.Is(err, errKitCancelled) {
+				t.Fatalf("err = %v\n%s", err, out)
+			}
+			wantContains(t, out, c.want)
+			if f.keyFile() != before {
+				t.Fatalf("the key file changed")
+			}
+
+			out, err = f.keyCheck(pasted + typedEnd)
+			if err == nil {
+				t.Fatalf("key check succeeded:\n%s", out)
+			}
+			wantContains(t, err.Error(), c.want, "nothing is recorded")
+			wantNoKey(t, out, err.Error())
+			if after, _ := f.recorded(); after.AtNs != recorded.AtNs {
+				t.Fatalf("a kit check was recorded")
+			}
+		})
+	}
+}
+
 func TestKeyCommandsRepeatNoArgument(t *testing.T) {
 	f := newKeyFixture(t)
 	const secret = "AGE-SECRET-KEY-PQ-1EXAMPLE"
