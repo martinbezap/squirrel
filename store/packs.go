@@ -43,13 +43,12 @@ type PackWrite struct {
 // InsertPacks records the run's assembled packs and their members in a
 // single transaction: either every pack row and member row lands or none
 // does, so a mid-insert failure never leaves a pack whose members are only
-// half-recorded (which would make some content look packed and some not).
-// The packed writer calls this only after every pack, the placement map,
-// and the manifest segment have confirmed landing at the destination, so a
-// recorded pack_members row always has its bytes offsite. A pack whose key
-// is already recorded is kept as it is: assembly is deterministic, so a
-// second destination sent the same content set produces the same bytes,
-// and with them the same members.
+// half-recorded. The packed writer calls this only after every pack, the
+// placement map, and the manifest segment have confirmed landing at the
+// destination, so a recorded pack_members row always has its bytes offsite.
+// A pack whose key is already recorded is kept as it is: assembly is
+// deterministic, so a second destination sent the same content set produces
+// the same bytes, and with them the same members.
 func (s *Store) InsertPacks(ctx context.Context, writes []PackWrite) error {
 	if len(writes) == 0 {
 		return nil

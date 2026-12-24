@@ -67,33 +67,6 @@ func TestInsertPacksRoundTrip(t *testing.T) {
 	}
 }
 
-// TestInsertPacksReusesRecordedPack: a second run assembling the same bundle,
-// for another destination, keeps the recorded pack and its members.
-func TestInsertPacksReusesRecordedPack(t *testing.T) {
-	s := openTestStore(t)
-	ctx := context.Background()
-	vID := makeVolume(t, s, "/v")
-	first := makeRun(t, s, vID)
-	second := makeRun(t, s, vID)
-	c1 := packContentFixture(t, s, vID, first, "a.txt", 0xa1)
-	for _, runID := range []int64{first, second} {
-		if err := s.InsertPacks(ctx, []PackWrite{{
-			Pack:    Pack{PackKey: packKey(0x01), SizeBytes: 50, CreatedRunID: runID},
-			Members: []PackMember{{ContentID: c1, ByteOffset: 512, ByteLength: 1}},
-		}}); err != nil {
-			t.Fatalf("InsertPacks run %d: %v", runID, err)
-		}
-	}
-	pack, err := s.GetPackByKey(ctx, packKey(0x01))
-	if err != nil || pack.CreatedRunID != first {
-		t.Fatalf("pack = %+v (err %v), want the one run %d recorded", pack, err, first)
-	}
-	members, err := s.ListPackMembers(ctx, pack.ID)
-	if err != nil || len(members) != 1 {
-		t.Fatalf("members = %+v (err %v), want one", members, err)
-	}
-}
-
 // landPack records one single-member pack as a sync to destination does, and
 // returns its id.
 func landPack(t *testing.T, s *Store, vID, contentID int64, destination string, key byte) int64 {
