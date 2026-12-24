@@ -28,8 +28,8 @@ renaming the destination across every machine's config.
 
 A reset gives the record up, so keep it when you can: put the right root or the
 missing files back and run `squirrel verify <destination>`. When that can't be
-done, restore the files that exist only there, run `squirrel index`, reset, and
-sync each volume with `--init`.
+done, run `squirrel destination reset <destination>`, which names the offloaded
+files to restore first, with the commands. Then sync each volume with `--init`.
 
 ```sh
 squirrel destination reset offsite --dry-run   # preview what would clear
@@ -96,9 +96,11 @@ To keep the files, run `squirrel index` on the volume first, so that the restore
 doesn't replace a file edited since the last index. Then restore them, index
 again, and run the reset again. The restore needs the config to name the root and
 layout that hold them, and the volume's folder to be there: mount it or put it
-back first. When the files can't be restored, `--forget-offloaded` resets anyway.
-Keep the old root then, because it may hold their only copy: move it away or use
-a new root. `--dry-run` lists them without changing anything.
+back first. When the folder is lost, restore to a new one with `--to`, move that
+to the volume's path, in place of any empty folder there, and only then run
+`squirrel index`. When the files can't be restored, `--forget-offloaded` resets
+anyway. Keep the old root then, because it may hold their only copy: move it away
+or use a new root. `--dry-run` lists them without changing anything.
 
 No sync sends a recorded object or pack again, so a `verify` alarm over a damaged
 or missing one takes a reset. Its steps, which restore the offloaded files first,
