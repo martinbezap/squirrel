@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"path"
 	"slices"
 
 	"github.com/mbertschler/squirrel/config"
@@ -34,6 +35,9 @@ type RemoteVerifyReport struct {
 	// remote listing.
 	Missing    []string
 	Mismatched []RemoteObjectMismatch
+	// StoredAs maps the hash of a missing or mismatched object or pack to
+	// its file's name under the destination root, where the two differ.
+	StoredAs map[string]string
 	// Unchecked counts recorded objects and packs that are present but
 	// that this pass could not hash: an sftp server without the hash
 	// command or one recorded under another hash_algo, which keeps its
@@ -356,6 +360,7 @@ func (p *packedPass) opens(ctx context.Context, src transportChecksums, name str
 // loseObject withdraws the proof a recorded object gave, once the pass found
 // it gone or different, or could not read it.
 func (p *packedPass) loseObject(ctx context.Context, row store.RemoteObjectRecord) error {
+	p.noteStoredAs(row.Blake3, objectName(p.names, row.Blake3))
 	if err := p.s.WithdrawRemoteObjectVerification(ctx, row.ContentID, p.dest.Name); err != nil {
 		return err
 	}
@@ -364,10 +369,22 @@ func (p *packedPass) loseObject(ctx context.Context, row store.RemoteObjectRecor
 
 // losePack is loseObject for a pack and every content it holds.
 func (p *packedPass) losePack(ctx context.Context, row store.RemotePackRecord) error {
+	p.noteStoredAs(row.PackKey, packName(p.names, row.PackKey))
 	if err := p.s.WithdrawRemotePackVerification(ctx, row.PackID, p.dest.Name); err != nil {
 		return err
 	}
 	return p.noteLost(p.s.ListVolumesHoldingPack(ctx, row.PackID))
+}
+
+func (p *packedPass) noteStoredAs(hash []byte, name string) {
+	key := hex.EncodeToString(hash)
+	if path.Base(name) == key {
+		return
+	}
+	if p.rep.StoredAs == nil {
+		p.rep.StoredAs = map[string]string{}
+	}
+	p.rep.StoredAs[key] = name
 }
 
 func (p *packedPass) noteLost(volumeIDs []int64, err error) error {
