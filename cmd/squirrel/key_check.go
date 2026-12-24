@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 
 	"github.com/spf13/cobra"
 
@@ -109,8 +110,7 @@ func (c keyCheck) withoutKeyFile(check store.KitCheck, kit []byte, typed bool) e
 	}
 	fmt.Fprintf(c.cmd.OutOrStdout(), "Recorded as run #%d: there is no key file and no kit.\n"+
 		"Without them, nothing encrypted so far can be opened.\n"+
-		"`squirrel key new` makes a new key; push with it to an empty root.\n"+
-		"If you do find the kit or a copy of the key file, save it as %s and run `squirrel key check`.\n", runID, c.path)
+		"`squirrel key new` makes a new key; push with it to an empty root.\n", runID)
 	return nil
 }
 
@@ -131,15 +131,10 @@ func (c keyCheck) compare(file status.KeyFile, check store.KitCheck, content []b
 	if err != nil {
 		return fmt.Errorf("the kit: %w; nothing is recorded", err)
 	}
-	keyFile, err := keys.Parse(file.Content)
-	if err != nil {
-		return fmt.Errorf("key file %s: %w", c.path, err)
-	}
 	out := c.cmd.OutOrStdout()
-	if diff := keys.Compare(keyFile, kit); !diff.Match() {
-		printKitDifferences(out, c.path, diff)
-		fmt.Fprintln(out, mismatchAdvice(file, check, kit.Fingerprints(), diff))
-		return errors.New("the kit and the key file differ; nothing is recorded")
+	if diff := keys.Compare(file.Parsed, kit); !diff.Match() {
+		printKitDifferences(out, c.path, diff, check)
+		return errors.New("the kit and the key file differ")
 	}
 	runID, err := c.s.RecordKitCheck(c.cmd.Context(), file.Fingerprints)
 	if err != nil {
@@ -155,38 +150,28 @@ and check again.
 	return nil
 }
 
-func printKitDifferences(out io.Writer, path string, diff keys.Comparison) {
+func printKitDifferences(out io.Writer, path string, diff keys.Comparison, check store.KitCheck) {
 	fmt.Fprintf(out, "The kit and %s differ:\n", path)
-	for _, fingerprint := range diff.KitLacks {
-		fmt.Fprintf(out, "  the kit lacks key %s\n", fingerprint)
+	lacks := func(holder string, fingerprints []string) {
+		for _, fingerprint := range fingerprints {
+			note := ""
+			if slices.Contains(check.Fingerprints, fingerprint) {
+				note = " (recorded by an earlier check)"
+			}
+			fmt.Fprintf(out, "  %s lacks key %s%s\n", holder, fingerprint, note)
+		}
 	}
-	for _, fingerprint := range diff.KeyFileLacks {
-		fmt.Fprintf(out, "  the key file lacks key %s\n", fingerprint)
-	}
+	lacks("the kit", diff.KitLacks)
+	lacks("the key file", diff.KeyFileLacks)
 	if diff.KeyFileFirst != diff.KitFirst {
 		fmt.Fprintf(out, "  the first key differs: %s in the key file, %s in the kit\n", diff.KeyFileFirst, diff.KitFirst)
 	}
 	if diff.KeyFileLast != diff.KitLast {
 		fmt.Fprintf(out, "  the last key differs: %s in the key file, %s in the kit\n", diff.KeyFileLast, diff.KitLast)
 	}
-}
-
-// mismatchAdvice says how to reach a match without taking a key from the key
-// file or from any kit.
-func mismatchAdvice(file status.KeyFile, check store.KitCheck, kit []string, diff keys.Comparison) string {
-	noneShared := len(diff.KitLacks) == len(file.Fingerprints)
-	recorded := check.Fingerprints
-	if noneShared && (len(recorded) == 0 || len(check.Lacking(kit)) > 0) {
-		advice := "They share no key, and this may be the kit of another machine: change neither.\n"
-		if len(recorded) > 0 {
-			advice += "A check recorded " + status.KeyNames(recorded) + ".\n"
-		}
-		return advice + "Check with another copy of your kit. If there is none, save the key file as a new\nkit and run `squirrel key check` with that."
-	}
-	if lacking := file.LackingLine(check); lacking != "" {
-		return lacking
-	}
-	return fmt.Sprintf(`Put each key that %s lacks into it from the kit, with the lines in the order the
-keys were created, which their comments date. Then save a copy of the file in your
-password manager as a new kit, and run `+"`squirrel key check`"+` with that.`, file.Path)
+	fmt.Fprint(out, `Nothing is recorded. Keep both. If this is this machine's kit, copy each key that
+the key file lacks into it, and put the key file's lines in the order the keys
+were created, which their comments date. Then save the key file as a new kit in
+your password manager and check that one.
+`)
 }
