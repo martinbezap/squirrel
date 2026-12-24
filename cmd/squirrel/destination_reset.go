@@ -83,36 +83,36 @@ func runDestinationReset(cmd *cobra.Command, name string, flags resetFlags) erro
 		fmt.Fprintf(out, "destination %q has no recorded state — nothing to reset\n", name)
 		return nil
 	}
-	lost, err := findOffloadedOnlyOn(cmd.Context(), s, cfg, name)
+	forgotten, err := findOffloadedOnlyOn(cmd.Context(), s, cfg, name)
 	if err != nil {
 		return err
 	}
-	refused := len(lost) > 0 && !flags.forgetOffloaded
+	refused := len(forgotten) > 0 && !flags.forgetOffloaded
 	if flags.dryRun || refused || !flags.yes {
-		printResetPreview(out, name, counts, flags.dryRun)
-		printOffloadedOnly(out, name, lost)
-		return resetRefusal(out, cfg, name, lost, flags, refused)
+		printResetPreview(out, name, counts, flags.dryRun || refused)
+		printOffloadedOnly(out, name, forgotten)
+		return resetRefusal(out, cfg, name, forgotten, flags, refused)
 	}
 
-	runID, cleared, err := s.ResetDestination(cmd.Context(), name, countOffloaded(lost))
+	runID, cleared, err := s.ResetDestination(cmd.Context(), name, countOffloaded(forgotten))
 	if err != nil {
 		return err
 	}
-	printOffloadedOnly(out, name, lost)
+	printOffloadedOnly(out, name, forgotten)
 	printResetResult(out, name, cleared, runID)
 	return nil
 }
 
 // resetRefusal ends a reset that changes nothing: an error says why, and a
 // dry run reports an offloaded-files refusal without failing.
-func resetRefusal(out io.Writer, cfg *config.Config, name string, lost []offloadedOnly, flags resetFlags, refused bool) error {
+func resetRefusal(out io.Writer, cfg *config.Config, name string, forgotten []offloadedOnly, flags resetFlags, refused bool) error {
 	switch {
 	case refused && flags.dryRun:
-		fmt.Fprintf(out, "the reset would refuse. %s", offloadedWayOut(cfg, name, lost))
+		fmt.Fprintf(out, "the reset would refuse. %s", offloadedWayOut(cfg, name, forgotten))
 		return nil
 	case refused:
 		return fmt.Errorf("refusing to reset %q: it would forget %d offloaded file(s) that nothing else is proven to hold. %s",
-			name, countOffloaded(lost), offloadedWayOut(cfg, name, lost))
+			name, countOffloaded(forgotten), offloadedWayOut(cfg, name, forgotten))
 	case flags.dryRun:
 		return nil
 	default:
@@ -121,8 +121,8 @@ func resetRefusal(out io.Writer, cfg *config.Config, name string, lost []offload
 }
 
 // printResetPreview renders the per-category counts that a reset would clear.
-// dryRun toggles only the leading verb so the same table serves both the
-// explicit --dry-run preview and the confirmation gate.
+// dryRun toggles only the leading verb so the same table serves the --dry-run
+// preview, a refused reset and the confirmation gate.
 func printResetPreview(out io.Writer, name string, c store.DestinationResetCounts, dryRun bool) {
 	prefix := "reset would clear"
 	if !dryRun {
@@ -227,9 +227,9 @@ func contentOrigin(ctx context.Context, s *store.Store, volumeID int64, row stor
 	return self.ID, introduced, err
 }
 
-func countOffloaded(lost []offloadedOnly) int {
+func countOffloaded(forgotten []offloadedOnly) int {
 	var n int
-	for _, l := range lost {
+	for _, l := range forgotten {
 		n += len(l.files)
 	}
 	return n
@@ -240,18 +240,18 @@ const offloadedPathsShown = 5
 
 // printOffloadedOnly names what the reset forgets of the offloaded files:
 // the total count and size, then each volume with its first paths.
-func printOffloadedOnly(out io.Writer, name string, lost []offloadedOnly) {
-	if len(lost) == 0 {
+func printOffloadedOnly(out io.Writer, name string, forgotten []offloadedOnly) {
+	if len(forgotten) == 0 {
 		return
 	}
 	var bytes int64
-	for _, l := range lost {
+	for _, l := range forgotten {
 		for _, f := range l.files {
 			bytes += f.SizeBytes
 		}
 	}
-	fmt.Fprintf(out, "%d offloaded file(s), %s, are on %q and nothing else is proven to hold them:\n", countOffloaded(lost), humanBytes(bytes), name)
-	for _, l := range lost {
+	fmt.Fprintf(out, "%d offloaded file(s), %s, are on %q and nothing else is proven to hold them:\n", countOffloaded(forgotten), humanBytes(bytes), name)
+	for _, l := range forgotten {
 		fmt.Fprintf(out, "  volume %s: %d file(s)\n", l.volume.Name, len(l.files))
 		for _, f := range l.files[:min(len(l.files), offloadedPathsShown)] {
 			fmt.Fprintf(out, "    %s\n", f.Path)
@@ -264,10 +264,10 @@ func printOffloadedOnly(out io.Writer, name string, lost []offloadedOnly) {
 
 // offloadedWayOut is how to reset without losing the files, volume by volume,
 // and what to do when they can't be restored.
-func offloadedWayOut(cfg *config.Config, name string, lost []offloadedOnly) string {
+func offloadedWayOut(cfg *config.Config, name string, forgotten []offloadedOnly) string {
 	var b strings.Builder
 	b.WriteString("Restore them first:\n")
-	for _, l := range lost {
+	for _, l := range forgotten {
 		declared, ok := cfg.Volumes[l.volume.Name]
 		switch {
 		case !ok:
