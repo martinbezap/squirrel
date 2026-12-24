@@ -55,22 +55,6 @@ func TestFreshEvidencePasses(t *testing.T) {
 	}
 }
 
-// TestNullVerifiedAtRefusesUnderMaxAge: a component whose verified_at_ns is
-// unknown (a pre-v23 row, or one only ever advanced methodlessly at its
-// recorded run) is fail-closed — refused as never re-verified when a max
-// age is set, but unaffected when the policy is disabled.
-func TestNullVerifiedAtRefusesUnderMaxAge(t *testing.T) {
-	comp := component{coveredRun: 5, method: "blake3"}
-	f, refused := staleGate(maxAge).staleEvidenceFailure("t1", comp)
-	if !refused || !strings.Contains(f.Summary, "evidence age unknown") ||
-		!strings.Contains(f.Detail, "no verification timestamp") {
-		t.Fatalf("failure = %+v (refused %v), want a never-re-verified refusal", f, refused)
-	}
-	if f, refused := staleGate(0).staleEvidenceFailure("t1", comp); refused {
-		t.Fatalf("failure = %+v, want none when the staleness policy is disabled", f)
-	}
-}
-
 // TestOffloadEndToEndFreshEvidencePasses drives the full Offload path with
 // a configured max age: a freshly verified component (seedVector stamps
 // verified_at_ns at the write, moments before the gate's now) is within

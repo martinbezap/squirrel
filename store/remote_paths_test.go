@@ -409,12 +409,22 @@ func TestDemoteFingerprintVerifiedVector(t *testing.T) {
 	if err := s.UpsertDestinationRunIDVerified(ctx, vID, "usb", self.ID, runID, VerifyMethodFingerprint, false); err != nil {
 		t.Fatal(err)
 	}
+	nas, err := s.GetOrCreateOriginNode(ctx, "nas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpsertDestinationRunIDPulled(ctx, vID, "usb", nas.ID, runID, VerifyMethodFingerprint, nas.ID, NowNs(), false); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.DemoteFingerprintVerifiedVector(ctx, vID, "usb"); err != nil {
 		t.Fatalf("DemoteFingerprintVerifiedVector: %v", err)
 	}
 	comps, err := s.ListDestinationRunIDs(ctx, vID, "usb")
-	if err != nil || len(comps) != 1 || comps[0].VerifyMethod != VerifyMethodPresenceSize || comps[0].OriginRunID != runID {
-		t.Fatalf("vector = %+v, %v; want one presence+size component at run %d", comps, err, runID)
+	if err != nil || len(comps) != 2 || comps[0].VerifyMethod != VerifyMethodPresenceSize || comps[0].OriginRunID != runID {
+		t.Fatalf("vector = %+v, %v; want this node's component presence+size at run %d", comps, err, runID)
+	}
+	if comps[1].VerifyMethod != VerifyMethodFingerprint || !comps[1].SourceNodeID.Valid {
+		t.Fatalf("pulled component = %+v, want it left as the pull recorded it", comps[1])
 	}
 	if err := s.UpsertDestinationRunIDVerified(ctx, vID, "usb", self.ID, runID, VerifyMethodFingerprint, false); err != nil {
 		t.Fatal(err)

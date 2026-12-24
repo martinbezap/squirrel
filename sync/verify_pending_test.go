@@ -340,3 +340,70 @@ func TestVerifyLeavesAPendingFingerprintPending(t *testing.T) {
 		})
 	}
 }
+
+// forgetVerification leaves the fixture's components the way an upgrade leaves
+// records from before verification times: none, at a high run.
+func (f *nativeContentFixture) forgetVerification(t *testing.T) {
+	t.Helper()
+	db, err := sql.Open("sqlite", f.store.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`UPDATE destination_run_ids SET verified_at_ns = NULL, origin_run_id = 1000`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestCleanVerifyRenewsAComponentWithoutAVerificationTime: such a component
+// frees nothing, and a clean verify pass over a destination that fingerprinted
+// everything records it again.
+func TestCleanVerifyRenewsAComponentWithoutAVerificationTime(t *testing.T) {
+	for _, shape := range pendingShapes {
+		t.Run(shape.name, func(t *testing.T) {
+			f := setupNativeContentFixture(t, localContent, "8B")
+			f.write(t, "a.txt", shape.first)
+			f.index(t)
+			f.mustPush(t)
+			f.forgetVerification(t)
+			if n := f.eligible(t); n != 0 {
+				t.Fatalf("offload preview counts %d file(s) as safe before the pass, want none", n)
+			}
+
+			f.verify(t)
+			if n := f.eligible(t); n != 1 {
+				t.Errorf("offload preview counts %d file(s) as safe after the pass, want a.txt", n)
+			}
+		})
+	}
+}
+
+// TestPendingContentLeavesTheRenewalToAPush: while one content has no
+// fingerprint a verify pass records no component, and the next push does.
+func TestPendingContentLeavesTheRenewalToAPush(t *testing.T) {
+	for _, shape := range pendingShapes {
+		t.Run(shape.name, func(t *testing.T) {
+			f := setupNativeContentFixture(t, sftpContentNoPrograms, "8B")
+			loseHashCommand := f.losesHashCommand()
+			f.offersHashCommand(t)
+			f.write(t, "a.txt", shape.first)
+			f.index(t)
+			f.mustPush(t)
+			loseHashCommand()
+			f.write(t, "b.txt", shape.second)
+			f.index(t)
+			f.mustPush(t)
+			f.offersHashCommand(t)
+			f.forgetVerification(t)
+
+			f.verify(t)
+			if n := f.eligible(t); n != 0 {
+				t.Errorf("offload preview counts %d file(s) as safe after the pass, want none", n)
+			}
+			f.mustPush(t)
+			if n := f.eligible(t); n != 1 {
+				t.Errorf("offload preview counts %d file(s) as safe after the push, want a.txt", n)
+			}
+		})
+	}
+}

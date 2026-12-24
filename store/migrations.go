@@ -1944,9 +1944,10 @@ func contentsImmutableTriggers() []string {
 // class — the value AdvanceDestinationVectorTo writes when a destination
 // handler or peer-sync initiator confirms a transfer it observed itself; a
 // non-NULL value names the asserting peer the durability pull resolved.
-// Existing components carry over NULL, reading as locally-verified, which
-// is the safe inherited interpretation: a pull re-stamps a component it
-// asserts on the next pull, while a genuinely local row stays NULL forever.
+// Existing components carry over NULL, reading as locally-verified, though
+// one may have come from a pull. None carries a verification time, so none
+// counts as proof (DestinationRunID.CountsAsProof) until this node's next
+// push or verify pass writes it.
 //
 // No index: source_node_id is low-cardinality (a handful of peers).
 // Revoking a peer deleted by source_node_id alone,

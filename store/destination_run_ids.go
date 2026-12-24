@@ -370,6 +370,14 @@ func scanOriginComponent(s rowScanner) (OriginComponent, error) {
 	return c, err
 }
 
+// CountsAsProof reports whether the component is one offload and status rely
+// on: this node's own record, with the time it was verified. A record from an
+// upgraded index has no such time until this node's next push or verify pass
+// writes it, and until then may be one a pull brought in.
+func (c DestinationRunID) CountsAsProof() bool {
+	return !c.SourceNodeID.Valid && c.VerifiedAtNs.Valid
+}
+
 // UpsertDestinationRunID advances one component of a destination's
 // durability vector to originRunID, recording no verification method
 // (the component reads as unverified to the offload gate until a typed
@@ -432,7 +440,8 @@ func (s *Store) UpsertDestinationRunIDPulled(ctx context.Context, volumeID int64
 // the peer a durability pull took it from. This node's own record outranks a
 // pulled one:
 //
-//   - an own write carrying a method takes over a pulled record at any run;
+//   - an own write carrying a method takes over, at any run, a record that does
+//     not count as proof: a pulled one, or one without a verification time;
 //   - a pull leaves an own record as it is, whatever run it reports.
 //
 // Between writes of one kind the run is monotonic unless allowRewind is set,
@@ -491,7 +500,7 @@ func (s *Store) upsertDestinationRunID(ctx context.Context, volumeID int64, dest
 		WHERE (excluded.source_node_id IS NULL OR destination_run_ids.source_node_id IS NOT NULL)
 		  AND (excluded.origin_run_id >= destination_run_ids.origin_run_id OR ?
 		       OR (excluded.source_node_id IS NULL AND excluded.verify_method IS NOT NULL
-		           AND destination_run_ids.source_node_id IS NOT NULL))
+		           AND (destination_run_ids.source_node_id IS NOT NULL OR destination_run_ids.verified_at_ns IS NULL)))
 	`, volumeID, destination, originNodeID, originRunID, atNs, method, sourceNodeID, verifiedAt, allowRewind)
 	if err != nil {
 		return fmt.Errorf("upsert destination_run_ids: %w", err)

@@ -43,6 +43,12 @@ deleted on the peer afterwards is still freed here until the next sync, and that
 sync notices the deletion only once the peer has indexed. So index on the peer
 and sync from here right before you offload.
 
+Each record carries the time it was verified. An index upgraded from an earlier
+version holds records without one, and those count for nothing: nothing says
+whether this machine wrote them or a pull brought them in. The next sync to the
+target writes the record again. So does a `squirrel verify` of a destination
+that checks everything and finds every file of the volume fingerprinted.
+
 What a peer reports about its destinations arrives with the
 [peer durability pull](/squirrel/guides/peer-sync/#pull-durability), shows in
 [`squirrel status`](/squirrel/reference/cli/#squirrel-status), and frees
@@ -157,7 +163,7 @@ The causes, in the order the gate applies them:
 | Cause | Means |
 |---|---|
 | **never pushed the volume there** | No successful sync of this volume from this machine to the target is on record. |
-| **no durability evidence yet** | Nothing records that the target holds content from that origin node. |
+| **no durability evidence yet** | Nothing this machine recorded and verified says that the target holds content from that origin node. |
 | **evidence is behind** | The target's coverage of that origin stops at an earlier run than this file's. |
 | **evidence is too old** | Coverage is sound but was last re-verified outside [`offload_max_evidence_age`](#evidence-staleness-opt-in). |
 | **not pushed since this file appeared** | No completed whole-volume sync covers the run in which the path became present (re-acquisition). |
@@ -171,10 +177,6 @@ this (in wall-clock time) is treated as stale and refuses the offload, even when
 its version-vector coverage is sound. This stops the gate from trusting a
 destination that has been dead or unreachable for months on the strength of a
 claim never since re-confirmed.
-
-It is **fail-closed**: evidence with an unknown verification time (a row migrated
-from before the column existed, or one only ever touched without re-verification)
-is refused too.
 
 A fresh push or a clean verify pass re-stamps the evidence to now and clears the
 staleness. A write that carries no verification never refreshes the clock.

@@ -39,7 +39,7 @@ type gate struct {
 	// inject a fixed time.
 	nowNs int64
 	// maxEvidenceAge, when positive, refuses a component whose
-	// verified_at_ns is older than nowNs − maxEvidenceAge (or unknown).
+	// verified_at_ns is older than nowNs − maxEvidenceAge.
 	// Zero disables the time-based policy — the opt-in default, so the
 	// version-vector gate behaves exactly as before.
 	maxEvidenceAge time.Duration
@@ -68,7 +68,7 @@ func loadGate(ctx context.Context, s *store.Store, volumeID int64, require []str
 		}
 		vector := make(map[int64]component, len(components))
 		for _, c := range components {
-			if c.SourceNodeID.Valid {
+			if !c.CountsAsProof() {
 				continue
 			}
 			vector[c.OriginNodeID] = component{coveredRun: c.OriginRunID, method: c.VerifyMethod, verifiedAt: c.VerifiedAtNs}
@@ -225,20 +225,12 @@ func (g *gate) notVerifiedFailure(ctx context.Context, target string, comp compo
 // staleEvidenceFailure refuses the target when a max evidence age is
 // configured and the component's verification is older than that age in
 // wall-clock time — the time-based staleness policy (issue #131), a
-// complement to the version-vector coverage check above. It is
-// fail-closed: a component whose verified_at_ns is unknown (NULL — a
-// pre-v23 row, or one only ever advanced methodlessly at its recorded
-// run) is treated as infinitely stale and refused, since the gate cannot
-// show the coverage was recently re-confirmed. A zero maxEvidenceAge disables
+// complement to the version-vector coverage check above. loadGate keeps only
+// components that carry a verification time. A zero maxEvidenceAge disables
 // the policy entirely. The bool reports whether the target was refused.
 func (g *gate) staleEvidenceFailure(target string, comp component) (Failure, bool) {
 	if g.maxEvidenceAge <= 0 {
 		return Failure{}, false
-	}
-	if !comp.verifiedAt.Valid {
-		return g.refuse(target, FailureEvidenceStale,
-			fmt.Sprintf("evidence age unknown: nothing records when %s's coverage was last re-verified, and this volume accepts evidence only up to %s old", target, g.maxEvidenceAge),
-			fmt.Sprintf("component carries no verification timestamp; offload_max_evidence_age is %s", g.maxEvidenceAge)), true
 	}
 	if comp.verifiedAt.Int64 < g.nowNs-int64(g.maxEvidenceAge) {
 		age := time.Duration(g.nowNs - comp.verifiedAt.Int64)

@@ -106,6 +106,27 @@ func TestRequiredSyncTargetAwaitsItsFirstPushWithoutTheLine(t *testing.T) {
 	}
 }
 
+// TestPulledRecordNeverCoversATarget: nas reports a destination of the same
+// name as a disk this machine syncs to and has not pushed to yet.
+func TestPulledRecordNeverCoversATarget(t *testing.T) {
+	for name, required := range map[string][]string{"sync": nil, "sync and offload": {"usb"}} {
+		t.Run(name, func(t *testing.T) {
+			s := setupStore(t)
+			root, rep := indexTree(t, s, "photos")
+			v, err := s.GetVolumeByName(context.Background(), "photos")
+			if err != nil {
+				t.Fatal(err)
+			}
+			reportOn(t, s, v.ID, "usb", rep.RunID)
+
+			_, ts := buildPhotos(t, s, cfgFor("photos", root, []string{"usb"}, required, []string{"usb"}, nil), "usb")
+			if got := DurableLabel(ts); got == "yes" {
+				t.Errorf("durable = %q on another machine's report alone", got)
+			}
+		})
+	}
+}
+
 // TestRequiredTargetPushedBeforeItLeftSyncTo: a push on record keeps the
 // target's own coverage, without the line.
 func TestRequiredTargetPushedBeforeItLeftSyncTo(t *testing.T) {
