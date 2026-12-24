@@ -239,7 +239,7 @@ object, and the layer encrypts and sends.
 |---|---|---|
 | `local`, encrypted | read-back of the ciphertext and the in-line check: `fingerprint-verified` | re-hashes the ciphertext |
 | `sftp`, encrypted, with a hash command | the server's hash equals the one computed while sending, and the in-line check: `fingerprint-verified` | the server hashes again |
-| `sftp`, encrypted, without one | `presence+size`, which never gates offload | presence and size |
+| `sftp`, encrypted, without one | `presence+size`, which never gates offload | presence |
 
 **A file already at its name** differs from what squirrel would send, because
 age encrypts each file under a fresh random key. Squirrel looks at the name
