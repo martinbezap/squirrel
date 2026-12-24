@@ -1,11 +1,16 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
+	"slices"
+	"strings"
 
 	"github.com/spf13/cobra"
 
+	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/offload"
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -18,10 +23,7 @@ import (
 // append-only durability advance log are preserved; the reset itself is
 // recorded as an audit run.
 func newDestinationResetCmd() *cobra.Command {
-	var (
-		yes    bool
-		dryRun bool
-	)
+	var flags resetFlags
 	cmd := &cobra.Command{
 		Use:   "reset <destination>",
 		Short: "Forget a destination's recorded upload and durability state (audit-preserving)",
@@ -37,18 +39,27 @@ the layout guard would otherwise refuse on name-keyed run history alone.
 This clears derived state only. The runs table and the append-only durability
 advance log are untouched, so the audit trail survives; the reset is itself
 recorded as an audit run. The remote bytes are not deleted — wipe or repoint
-the remote root separately if you want the destination genuinely empty.`,
+the remote root separately if you want the destination genuinely empty.
+
+A sync sends only files that are on this machine. The reset therefore refuses,
+with --yes too, while the destination has offloaded files that nothing else is
+proven to hold. Restore them first; --forget-offloaded gives them up.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runDestinationReset(cmd, args[0], yes, dryRun)
+			return runDestinationReset(cmd, args[0], flags)
 		},
 	}
-	cmd.Flags().BoolVar(&yes, "yes", false, "confirm the reset; required to actually clear recorded state")
-	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "print what would be cleared without changing anything")
+	cmd.Flags().BoolVar(&flags.yes, "yes", false, "confirm the reset; required to actually clear recorded state")
+	cmd.Flags().BoolVar(&flags.dryRun, "dry-run", false, "print what would be cleared without changing anything")
+	cmd.Flags().BoolVar(&flags.forgetOffloaded, "forget-offloaded", false, "reset although offloaded files that can't be restored are forgotten with it")
 	return cmd
 }
 
-func runDestinationReset(cmd *cobra.Command, name string, yes, dryRun bool) error {
+type resetFlags struct {
+	yes, dryRun, forgetOffloaded bool
+}
+
+func runDestinationReset(cmd *cobra.Command, name string, flags resetFlags) error {
 	cfg, err := requireConfig(cmd)
 	if err != nil {
 		return err
@@ -72,21 +83,41 @@ func runDestinationReset(cmd *cobra.Command, name string, yes, dryRun bool) erro
 		fmt.Fprintf(out, "destination %q has no recorded state — nothing to reset\n", name)
 		return nil
 	}
-	if dryRun {
-		printResetPreview(out, name, counts, true)
-		return nil
-	}
-	if !yes {
-		printResetPreview(out, name, counts, false)
-		return fmt.Errorf("refusing to clear recorded state without confirmation; re-run with --yes (or --dry-run to preview)")
-	}
-
-	runID, cleared, err := s.ResetDestination(cmd.Context(), name)
+	lost, err := findOffloadedOnlyOn(cmd.Context(), s, cfg, name)
 	if err != nil {
 		return err
 	}
+	refused := len(lost) > 0 && !flags.forgetOffloaded
+	if flags.dryRun || refused || !flags.yes {
+		printResetPreview(out, name, counts, flags.dryRun)
+		printOffloadedOnly(out, name, lost)
+		return resetRefusal(out, cfg, name, lost, flags, refused)
+	}
+
+	runID, cleared, err := s.ResetDestination(cmd.Context(), name, countOffloaded(lost))
+	if err != nil {
+		return err
+	}
+	printOffloadedOnly(out, name, lost)
 	printResetResult(out, name, cleared, runID)
 	return nil
+}
+
+// resetRefusal ends a reset that changes nothing: an error says why, and a
+// dry run reports an offloaded-files refusal without failing.
+func resetRefusal(out io.Writer, cfg *config.Config, name string, lost []offloadedOnly, flags resetFlags, refused bool) error {
+	switch {
+	case refused && flags.dryRun:
+		fmt.Fprintf(out, "the reset would refuse. %s", offloadedWayOut(cfg, name, lost))
+		return nil
+	case refused:
+		return fmt.Errorf("refusing to reset %q: it would forget %d offloaded file(s) that nothing else is proven to hold. %s",
+			name, countOffloaded(lost), offloadedWayOut(cfg, name, lost))
+	case flags.dryRun:
+		return nil
+	default:
+		return fmt.Errorf("refusing to clear recorded state without confirmation; re-run with --yes (or --dry-run to preview)")
+	}
 }
 
 // printResetPreview renders the per-category counts that a reset would clear.
@@ -114,4 +145,143 @@ func printResetCounts(out io.Writer, c store.DestinationResetCounts) {
 	fmt.Fprintf(out, "  upload records: %d objects, %d packs, %d mirror paths\n", c.RemoteObjects, c.RemotePacks, c.RemotePaths)
 	fmt.Fprintf(out, "  durability vector: %d component(s)\n", c.VectorComponents)
 	fmt.Fprintf(out, "  push freshness: %d row(s)\n", c.FreshnessRows)
+}
+
+// offloadedOnly is one volume's offloaded files that a reset of a destination
+// would forget while nothing else is proven to hold them.
+type offloadedOnly struct {
+	volume store.Volume
+	files  []store.FileRow
+}
+
+// findOffloadedOnlyOn walks every volume of the index, in the config or not,
+// for offloaded files the destination holds by the index and nothing else is
+// proven to hold.
+func findOffloadedOnlyOn(ctx context.Context, s *store.Store, cfg *config.Config, name string) ([]offloadedOnly, error) {
+	volumes, err := s.ListVolumes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []offloadedOnly
+	for _, v := range volumes {
+		opts := offload.UnheldOptions{VolumeID: v.ID, Destinations: cfg.Destinations, Without: name}
+		if declared, ok := cfg.Volumes[v.Name]; ok {
+			opts.Require = declared.OffloadRequires
+		}
+		unheld, err := offload.Unheld(ctx, s, opts)
+		if err != nil {
+			return nil, fmt.Errorf("check the offloaded files of volume %q: %w", v.Name, err)
+		}
+		found := offloadedOnly{volume: v}
+		for _, row := range unheld {
+			holds, err := destinationHolds(ctx, s, cfg.Destinations[name], v.ID, row)
+			if err != nil {
+				return nil, err
+			}
+			if holds {
+				found.files = append(found.files, row)
+			}
+		}
+		if len(found.files) > 0 {
+			out = append(out, found)
+		}
+	}
+	return out, nil
+}
+
+// destinationHolds reports whether the index says the destination holds the
+// row's content: by an upload record, or for a kopia repository, of which
+// squirrel records none, by a vector that covers the file.
+func destinationHolds(ctx context.Context, s *store.Store, dest *config.Destination, volumeID int64, row store.FileRow) (bool, error) {
+	if dest.Verifiable() {
+		return s.DestinationRecordsContent(ctx, row.ContentID, dest.Name)
+	}
+	reset, err := s.LatestDestinationResetRunID(ctx, dest.Name)
+	if err != nil || row.StatusChangedRunID.Int64 < reset {
+		return false, err
+	}
+	originNode, originRun, err := contentOrigin(ctx, s, volumeID, row)
+	if err != nil {
+		return false, err
+	}
+	vector, err := s.ListDestinationRunIDs(ctx, volumeID, dest.Name)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(vector, func(c store.DestinationRunID) bool {
+		return c.OriginNodeID == originNode && c.OriginRunID >= originRun
+	}), nil
+}
+
+// contentOrigin is the (node, run) coordinate the durability vectors count the
+// row's content under.
+func contentOrigin(ctx context.Context, s *store.Store, volumeID int64, row store.FileRow) (int64, int64, error) {
+	if row.OriginNodeID.Valid && row.OriginRunID.Valid {
+		return row.OriginNodeID.Int64, row.OriginRunID.Int64, nil
+	}
+	self, err := s.GetSelfNode(ctx)
+	if err != nil {
+		return 0, 0, err
+	}
+	introduced, err := s.ContentIntroductionRunID(ctx, volumeID, row.ContentID)
+	return self.ID, introduced, err
+}
+
+func countOffloaded(lost []offloadedOnly) int {
+	var n int
+	for _, l := range lost {
+		n += len(l.files)
+	}
+	return n
+}
+
+// offloadedPathsShown bounds the paths a reset lists per volume.
+const offloadedPathsShown = 5
+
+// printOffloadedOnly names what the reset forgets of the offloaded files:
+// the total count and size, then each volume with its first paths.
+func printOffloadedOnly(out io.Writer, name string, lost []offloadedOnly) {
+	if len(lost) == 0 {
+		return
+	}
+	var bytes int64
+	for _, l := range lost {
+		for _, f := range l.files {
+			bytes += f.SizeBytes
+		}
+	}
+	fmt.Fprintf(out, "%d offloaded file(s), %s, are on %q and nothing else is proven to hold them:\n", countOffloaded(lost), humanBytes(bytes), name)
+	for _, l := range lost {
+		fmt.Fprintf(out, "  volume %s: %d file(s)\n", l.volume.Name, len(l.files))
+		for _, f := range l.files[:min(len(l.files), offloadedPathsShown)] {
+			fmt.Fprintf(out, "    %s\n", f.Path)
+		}
+		if more := len(l.files) - offloadedPathsShown; more > 0 {
+			fmt.Fprintf(out, "    … and %d more\n", more)
+		}
+	}
+}
+
+// offloadedWayOut is how to reset without losing the files, volume by volume,
+// and what to do when they can't be restored.
+func offloadedWayOut(cfg *config.Config, name string, lost []offloadedOnly) string {
+	var b strings.Builder
+	b.WriteString("Restore them first:\n")
+	for _, l := range lost {
+		declared, ok := cfg.Volumes[l.volume.Name]
+		switch {
+		case !ok:
+			fmt.Fprintf(&b, "  declare [volumes.%s] in %s, with path = %q and sync_to = [%q], then:\n", l.volume.Name, cfg.Path, l.volume.Path, name)
+		case cfg.Destinations[name].Verifiable() && !slices.Contains(declared.SyncTo, name):
+			fmt.Fprintf(&b, "  add %q to sync_to of volume %q in %s, then:\n", name, l.volume.Name, cfg.Path)
+		}
+		if cfg.Destinations[name].Verifiable() {
+			fmt.Fprintf(&b, "  squirrel restore %s --from %s --in-place\n", l.volume.Name, name)
+		} else {
+			fmt.Fprintf(&b, "  restore those of volume %s with `kopia snapshot restore`, from a snapshot taken before they were offloaded\n", l.volume.Name)
+		}
+		fmt.Fprintf(&b, "  squirrel index %s\n", l.volume.Name)
+	}
+	b.WriteString("Then run the reset again. Only when they can't be restored, add --forget-offloaded.\n")
+	return b.String()
 }
