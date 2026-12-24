@@ -386,7 +386,7 @@ func (f *resetFixture) seedPeerPush(peer string) {
 	if err := s.FinishRun(ctx, run, store.RunStatusSuccess, "", 0); err != nil {
 		f.t.Fatalf("FinishRun: %v", err)
 	}
-	if err := s.UpsertDestinationRunIDVerified(ctx, v.ID, peer, self.ID, run, store.VerifyMethodKopia, false); err != nil {
+	if err := s.UpsertDestinationRunIDVerified(ctx, v.ID, peer, self.ID, run, store.VerifyMethodPeer, false); err != nil {
 		f.t.Fatalf("UpsertDestinationRunIDVerified: %v", err)
 	}
 }
