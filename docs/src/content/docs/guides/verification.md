@@ -183,13 +183,17 @@ and put the new name in `offload_requires`.
 
 ## Repairing a lost object or pack
 
-The next push does not send it again, because the index still records it. Two
-ways lead back:
+Nothing sends it again by itself, because the index still records it. While an
+object or pack that a volume's present files need is missing or cut short, a push
+of that volume is refused. Two ways lead back:
 
 - **Put the right bytes back**, from a snapshot of the disk or the server, say,
   and run `squirrel verify <destination>`. The pass restores the verified mark
   and the volume's evidence. This keeps every record. A file that only could not
-  be read needs no more than that pass, once it reads.
+  be read needs no more than that pass, once it reads. For an object whose file
+  is still on this machine, a copy is enough: the object's name is the file's
+  BLAKE3, so `squirrel query <name>` shows the path, and you copy that file to
+  `objects/<name>` under the destination root.
 - **Send it again** from this machine:
   1. **Restore the offloaded files first.**
      `squirrel restore <volume> --from <destination> --in-place` brings back

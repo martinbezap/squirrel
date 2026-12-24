@@ -68,12 +68,13 @@ these files too, and the run's manifest segment still lists only the changed
 paths: earlier segments map the others.
 
 Before a push leaves a file out because the destination records it, squirrel
-lists `objects/` and `packs/` at the root: every object and pack recorded for the
-volume's present files has to be there, at its recorded size. If one isn't, the
-push is refused before it sends anything, and `--dry-run` is refused the same
-way. Put the right root back in the config, or
-[reset the destination](/squirrel/guides/recovery/#resetting-a-wrecked-destination)
-and sync with `--init`; move a damaged file away first.
+lists `objects/` and `packs/` at the root and looks for every recorded object and
+pack, at its recorded size. Each one the root lacks loses its verified mark, so
+[`offload`](/squirrel/guides/offloading/) no longer deletes a file on its word.
+If a present file of the volume needs one, the push is also refused before it
+sends anything. `--dry-run` is refused the same way, and writes nothing.
+[Repairing a lost object or pack](/squirrel/guides/verification/#repairing-a-lost-object-or-pack)
+has the ways back, and what to restore before you reset the destination.
 
 After [`squirrel destination reset`](/squirrel/guides/recovery/#resetting-a-wrecked-destination)
 on a root that kept its files, the next sync therefore sends and records every
