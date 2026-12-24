@@ -45,13 +45,15 @@ volume:
 
 ## Reserved directories
 
-Four directory names are reserved and **filtered out** of all sync and restore
+Five directory names are reserved and **filtered out** of all sync and restore
 transfers (and from peer-sync), so squirrel's own bookkeeping is never mistaken
-for user content:
+for user content. [`offload`](/squirrel/guides/offloading/) never frees a file
+under any of them, since no push sends it:
 
 | Directory | Purpose |
 |---|---|
 | `.squirrel-history/run-<id>/` | Prior bytes of the files a sync run replaced on a [mirror](/squirrel/layouts/mirror/). |
+| `.squirrel-conflicts/run-<id>/` | The version a [peer sync](/squirrel/guides/peer-sync/#conflicts-and-the-contested-freeze) conflict preserved on the receiving machine. |
 | `.squirrel-index/` | Ride-along [index snapshots](/squirrel/configuration/index-snapshots/), and a mirror's receipts. |
 | `.squirrel-restore-history/run-<id>/` | Files displaced by an [`--in-place` restore](/squirrel/guides/restore/). Where `run-<id>/` already holds that path, the file goes to `run-<id>-2/`, then `run-<id>-3/`. |
 | `.squirrel-staging/run-<id>/` | In-flight writes on a destination, renamed onto their names once confirmed. |

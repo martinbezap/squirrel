@@ -403,7 +403,9 @@ no contested paths — nothing frozen
 ```
 
 Every node mirrors the freeze into its own index, so the losing edge machine
-sees it too, not just the hub. See [Peer sync](/squirrel/guides/peer-sync/).
+sees it too, not just the hub. A sync that carries a refused path ends
+`partial`, so `squirrel sync` exits non-zero, and it records nothing for
+[`offload`](#squirrel-offload). See [Peer sync](/squirrel/guides/peer-sync/).
 
 ### squirrel conflicts resolve
 

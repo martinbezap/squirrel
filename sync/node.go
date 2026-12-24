@@ -734,6 +734,9 @@ func (d *nodeSyncDriver) phaseVerify() error {
 // skips them on commit — they'll be picked up by the next sync's
 // /plan when their on-disk content reappears.
 //
+// A run whose plan refused a frozen path ends partial once the receiver
+// has the close: this node's version of that path is not on the peer.
+//
 // On a verified successful close (status success acknowledged by the
 // receiver; never dry-run) the initiator records the durability
 // consequence: the peer is a destination in the flat target namespace,
@@ -755,7 +758,13 @@ func (d *nodeSyncDriver) phaseClose() error {
 	if err != nil {
 		return err
 	}
-	if d.report.Status != store.RunStatusSuccess || d.opts.DryRun {
+	if d.opts.DryRun {
+		return nil
+	}
+	if len(d.report.NodeContested) > 0 {
+		d.report.Status = store.RunStatusPartial
+	}
+	if d.report.Status != store.RunStatusSuccess {
 		return nil
 	}
 	if err := d.store.AdvanceDestinationVectorTo(d.ctx, d.volID, d.node.Name, store.VerifyMethodPeer, d.durabilityAdvance); err != nil {

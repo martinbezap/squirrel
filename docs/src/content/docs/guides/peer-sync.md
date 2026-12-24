@@ -107,6 +107,13 @@ forever, one conflict copy per tick. So the first conflict also raises a
 any peer is refused rather than applied, and the flip-flopping stops at the first
 conflict, preserved once.
 
+A sync that carries a refused path ends **partial** on the sending machine, so
+`squirrel sync` exits non-zero and `status` shows the target amber. The other
+files are delivered, but the run records nothing for
+[`offload`](/squirrel/guides/offloading/): files added or changed since the last
+successful sync stay on disk until you resolve the conflict on the receiving
+machine and sync once more.
+
 ```sh
 squirrel conflicts                              # what is frozen
 squirrel conflicts resolve <volume> <path>      # unfreeze it

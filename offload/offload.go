@@ -2,8 +2,8 @@
 // durable on every target the volume's offload policy requires. It is
 // the only place squirrel ever deletes user data: the gate is evaluated
 // entirely offline against the local index (the durability version
-// vectors in destination_run_ids, including components pulled from
-// peers), every candidate is re-verified against the on-disk bytes
+// vectors in destination_run_ids that this node recorded itself), every
+// candidate is re-verified against the on-disk bytes
 // immediately before the unlink, and the operation is recorded as a
 // kind='offload' run with each touched row flipped present → offloaded.
 package offload
@@ -252,7 +252,7 @@ func resolveVolume(ctx context.Context, s *store.Store, name, root string) (stor
 	return v, nil
 }
 
-// reservedSubtrees are the squirrel-owned preservation directories.
+// reservedSubtrees are the squirrel-owned directories.
 // They are excluded from sync transfers and from
 // AdvanceDestinationVector's present set, so a row under them can carry
 // an origin coordinate the vectors cover through *other* paths' content
@@ -264,6 +264,7 @@ var reservedSubtrees = []string{
 	".squirrel-conflicts",
 	".squirrel-restore-history",
 	".squirrel-index",
+	".squirrel-staging",
 }
 
 func underReservedSubtree(p string) bool {

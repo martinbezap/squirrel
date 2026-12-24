@@ -424,3 +424,75 @@ func TestOffloadFreesAReturnedFileAfterTheNextPush(t *testing.T) {
 		t.Fatalf("offload a.txt after the next sync = %+v, want it offloaded", res)
 	}
 }
+
+// TestOffloadKeepsAnEditTheNodeRefused: the path is frozen on nas, so a sync
+// carrying an edit of it ends partial and proves nothing, until the conflict is
+// resolved and the next sync has delivered it.
+func TestOffloadKeepsAnEditTheNodeRefused(t *testing.T) {
+	p := setupPeerWord(t)
+	p.lapVol.OffloadRequires = []string{"nas"}
+	ctx := context.Background()
+	nasCopy := filepath.Join(p.nasVol.Path, "doc.md")
+	if err := os.WriteFile(nasCopy, []byte("the nas version"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	indexPics(t, p.nas, p.nasVol)
+	p.lapAdds(t, "doc.md", "first edit")
+	p.lapWrites(t, "doc.md", "second edit")
+
+	rep, err := SyncNode(ctx, p.lap, p.lapVol, p.nasNode, Options{})
+	if err != nil || len(rep.NodeContested) != 1 {
+		t.Fatalf("sync of a frozen path: contested=%+v err=%v, want one refusal", rep.NodeContested, err)
+	}
+	if rep.Status != store.RunStatusPartial {
+		t.Errorf("status = %q, want partial", rep.Status)
+	}
+	p.requireKept(t, "doc.md")
+
+	v, err := p.nas.GetVolumeByName(ctx, "pics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cleared, err := p.nas.ClearContested(ctx, v.ID, "doc.md", "operator"); err != nil || !cleared {
+		t.Fatalf("ClearContested = %v, %v", cleared, err)
+	}
+	p.lapAdds(t, "other.txt", "another photo")
+	if res := p.offload(t, "doc.md"); res.Outcome != offload.OutcomeOffloaded {
+		t.Fatalf("offload after resolve and sync = %+v, want it offloaded", res)
+	}
+	if got, err := os.ReadFile(nasCopy); err != nil || string(got) != "second edit" {
+		t.Fatalf("nas holds %q, %v; want the second edit", got, err)
+	}
+}
+
+// TestOffloadKeepsWhatNoPushSends: a push leaves the reserved folders out, so
+// offload never frees what lies in them.
+func TestOffloadKeepsWhatNoPushSends(t *testing.T) {
+	p := setupPeerWord(t)
+	p.lapVol.OffloadRequires = []string{"nas"}
+	reserved := []string{HistoryDirName, ConflictsDirName, RestoreHistoryDirName, IndexDirName, StagingDirName}
+	for _, dir := range reserved {
+		if err := os.MkdirAll(filepath.Join(p.lapVol.Path, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(p.lapVol.Path, dir, "kept.txt"), []byte("under "+dir), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p.lapAdds(t, "sent.txt", "a photo")
+
+	rep, err := offload.Offload(context.Background(), p.lap, p.lapVol.Path, offload.Options{
+		Name: "pics", Paths: []string{"."}, Require: p.lapVol.OffloadRequires,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range reserved {
+		if _, err := os.Lstat(filepath.Join(p.lapVol.Path, dir, "kept.txt")); err != nil {
+			t.Errorf("offload deleted a file no push sends: %v", err)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(p.lapVol.Path, "sent.txt")); err == nil {
+		t.Errorf("sent.txt stayed: %+v", rep.Results)
+	}
+}
