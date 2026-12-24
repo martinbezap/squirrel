@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"filippo.io/age"
@@ -136,4 +137,41 @@ func (f *File) Identities() []age.Identity {
 		identities[i] = key
 	}
 	return identities
+}
+
+// NeededKeys are the fingerprints of the keys that a file which the key opener
+// opens needs: the first key, which names it, and opener, once when both are
+// the same.
+func (f *File) NeededKeys(opener string) []string {
+	return slices.Compact([]string{f.Fingerprints()[0], opener})
+}
+
+// SealingKeys are the NeededKeys of a new file, which the last key opens.
+func (f *File) SealingKeys() []string {
+	prints := f.Fingerprints()
+	return f.NeededKeys(prints[len(prints)-1])
+}
+
+// IdentitiesNotingOpener is Identities, setting opener to the fingerprint of
+// the key that unwraps a file's header.
+func (f *File) IdentitiesNotingOpener(opener *string) []age.Identity {
+	identities := f.Identities()
+	for i, fingerprint := range f.Fingerprints() {
+		identities[i] = notingIdentity{Identity: identities[i], fingerprint: fingerprint, opener: opener}
+	}
+	return identities
+}
+
+type notingIdentity struct {
+	age.Identity
+	fingerprint string
+	opener      *string
+}
+
+func (n notingIdentity) Unwrap(stanzas []*age.Stanza) ([]byte, error) {
+	fileKey, err := n.Identity.Unwrap(stanzas)
+	if err == nil {
+		*n.opener = n.fingerprint
+	}
+	return fileKey, err
 }

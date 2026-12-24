@@ -211,17 +211,16 @@ func (h *packedHandler) uploadBatch(ctx context.Context, runID int64, batch []st
 			res.err = fmt.Errorf("%s: %w — run `squirrel index %s` and sync again", d.Path, res.err, h.vol.Name)
 		}
 		if res.err == nil {
-			res.err = h.recordObject(ctx, runID, d, res.fingerprint)
+			res.err = h.recordObject(ctx, runID, d, res.landed)
 		}
 	}
 	return results
 }
 
-// recordObject records the upload of d's content, with the fingerprint
-// its landing confirmed, if any.
-func (h *packedHandler) recordObject(ctx context.Context, runID int64, d store.PathDelta, cs *remoteChecksum) error {
-	obj := store.RemoteObject{ContentID: d.ContentID, Destination: h.dest.Name, UploadedRunID: runID}
-	if cs != nil {
+// recordObject records the upload of d's content as it landed.
+func (h *packedHandler) recordObject(ctx context.Context, runID int64, d store.PathDelta, got landed) error {
+	obj := store.RemoteObject{ContentID: d.ContentID, Destination: h.dest.Name, UploadedRunID: runID, KeyFingerprints: got.keys}
+	if cs := got.fingerprint; cs != nil {
 		obj.ChecksumAlgo = sql.NullString{String: cs.Algo, Valid: true}
 		obj.Checksum = sql.NullString{String: cs.Value, Valid: true}
 		obj.VerifiedAtNs = sql.NullInt64{Int64: store.NowNs(), Valid: true}

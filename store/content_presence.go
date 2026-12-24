@@ -69,41 +69,43 @@ func (s *Store) CountVolumeContentsPendingFingerprint(ctx context.Context, volum
 	return pending, nil
 }
 
-// ContentFingerprintVerified reports whether a verified fingerprint backs
-// the content on the destination in any layout: a remote_objects row
+// ContentProofKeys returns, for each verified fingerprint that backs the
+// content on the destination in any layout, the keys its stored file needs,
+// none for a plain one. A verified fingerprint is a remote_objects row
 // carrying a checksum and a verified_at_ns, a remote_packs row (for a pack
 // this content belongs to) likewise re-confirmed, or a live or displaced
-// mirror copy whose remote_paths row records the BLAKE3 a read of the
-// stored bytes confirmed. The offload gate uses it to certify a
-// presence+size component — a coarse vector that only claims bytes-present
-// — so packed content gates exactly when its pack has a re-confirmed
-// fingerprint, the packed analogue of a per-object fingerprint. One verified pack vouches for every
-// member.
-func (s *Store) ContentFingerprintVerified(ctx context.Context, contentID int64, destination string) (bool, error) {
-	var verified int
-	err := s.db.QueryRowContext(ctx, `
-		SELECT
-			EXISTS (
-				SELECT 1 FROM remote_objects
-				WHERE content_id = ? AND destination = ?
-				  AND checksum IS NOT NULL AND verified_at_ns IS NOT NULL
-			)
-			OR EXISTS (
-				SELECT 1 FROM pack_members pm
-				JOIN remote_packs rp ON rp.pack_id = pm.pack_id
-				WHERE pm.content_id = ? AND rp.destination = ?
-				  AND rp.checksum IS NOT NULL AND rp.verified_at_ns IS NOT NULL
-			)
-			OR EXISTS (
-				SELECT 1 FROM remote_paths
-				WHERE content_id = ? AND destination = ? AND state IN ('live', 'displaced')
-				  AND checksum IS NOT NULL AND verified_at_ns IS NOT NULL
-			)
-	`, contentID, destination, contentID, destination, contentID, destination).Scan(&verified)
+// mirror copy whose remote_paths row records the BLAKE3 a read of the stored
+// bytes confirmed. The offload gate uses it to certify a presence+size
+// component — a coarse vector that only claims bytes-present — so packed
+// content gates exactly when its pack has a re-confirmed fingerprint. One
+// verified pack vouches for every member.
+func (s *Store) ContentProofKeys(ctx context.Context, contentID int64, destination string) ([][]string, error) {
+	proofs, err := queryRows(ctx, s.db, `
+		SELECT COALESCE(key_fingerprints, '') FROM remote_objects
+		WHERE content_id = ?1 AND destination = ?2
+		  AND checksum IS NOT NULL AND verified_at_ns IS NOT NULL
+		UNION ALL
+		SELECT COALESCE(rp.key_fingerprints, '') FROM pack_members pm
+		JOIN remote_packs rp ON rp.pack_id = pm.pack_id
+		WHERE pm.content_id = ?1 AND rp.destination = ?2
+		  AND rp.checksum IS NOT NULL AND rp.verified_at_ns IS NOT NULL
+		UNION ALL
+		SELECT '' WHERE EXISTS (
+			SELECT 1 FROM remote_paths
+			WHERE content_id = ?1 AND destination = ?2 AND state IN ('live', 'displaced')
+			  AND checksum IS NOT NULL AND verified_at_ns IS NOT NULL
+		)
+	`, scanFingerprints, contentID, destination)
 	if err != nil {
-		return false, fmt.Errorf("lookup content fingerprint on %q: %w", destination, err)
+		return nil, fmt.Errorf("lookup content fingerprint on %q: %w", destination, err)
 	}
-	return verified != 0, nil
+	return proofs, nil
+}
+
+func scanFingerprints(s rowScanner) ([]string, error) {
+	var encoded string
+	err := s.Scan(&encoded)
+	return decodeFingerprints(encoded), err
 }
 
 // ListVolumesHoldingContent returns the ids of the volumes with a file row

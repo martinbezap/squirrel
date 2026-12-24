@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/mbertschler/squirrel/config"
@@ -46,7 +47,9 @@ type gate struct {
 	lastPush  map[string]int64               // target → last whole-volume push run (local space)
 	freshness map[string]map[int64]int64     // target → origin node id → pulled push-freshness origin run
 	nodeNames map[int64]string
-	kit       map[string]Failure // target → why its kit check does not stand
+	// encrypted names the required targets the config declares encrypted.
+	encrypted  map[string]bool
+	keyRefusal KeyRefusal
 	// nowNs is the invocation's wall-clock, captured once so every
 	// candidate's staleness is judged against one instant and tests can
 	// inject a fixed time.
@@ -58,7 +61,7 @@ type gate struct {
 	maxEvidenceAge time.Duration
 }
 
-func loadGate(ctx context.Context, s *store.Store, volumeID int64, require []string, dests map[string]*config.Destination, refusal KitRefusal, nowNs int64, maxEvidenceAge time.Duration) (*gate, error) {
+func loadGate(ctx context.Context, s *store.Store, volumeID int64, require []string, dests map[string]*config.Destination, refusal KeyRefusal, nowNs int64, maxEvidenceAge time.Duration) (*gate, error) {
 	self, err := s.GetSelfNode(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("lookup self node: %w", err)
@@ -72,13 +75,13 @@ func loadGate(ctx context.Context, s *store.Store, volumeID int64, require []str
 		lastPush:       make(map[string]int64, len(require)),
 		freshness:      make(map[string]map[int64]int64, len(require)),
 		nodeNames:      map[int64]string{self.ID: self.Name},
+		encrypted:      make(map[string]bool, len(require)),
+		keyRefusal:     orNoKeys(refusal),
 		nowNs:          nowNs,
 		maxEvidenceAge: maxEvidenceAge,
 	}
-	if g.kit, err = kitFailures(ctx, s, require, dests, refusal); err != nil {
-		return nil, err
-	}
 	for _, target := range require {
+		g.encrypted[target] = dests[target] != nil && dests[target].Encrypted
 		components, err := s.ListDestinationRunIDs(ctx, volumeID, target)
 		if err != nil {
 			return nil, fmt.Errorf("load durability vector for %q: %w", target, err)
@@ -125,7 +128,10 @@ func loadGate(ctx context.Context, s *store.Store, volumeID int64, require []str
 //   - method: that component is content-verified, or a verified fingerprint
 //     backs the gated content (see methodVerified).
 //
-// The file passes only when every required target satisfies all four.
+// A content whose file on the target needs a key must have each of its keys
+// too (see keyFailure).
+//
+// The file passes only when every required target satisfies all of them.
 // The returned failures carry one entry per failing target — at most one
 // per target, the first condition that refused it — and an empty slice
 // means the gate passed.
@@ -136,10 +142,6 @@ func (g *gate) check(ctx context.Context, row store.FileRow) ([]Failure, error) 
 	}
 	var failures []Failure
 	for _, target := range g.require {
-		if f, refused := g.kit[target]; refused {
-			failures = append(failures, f)
-			continue
-		}
 		comp, ok := g.vectors[target][originNode]
 		switch {
 		case !ok:
@@ -157,11 +159,15 @@ func (g *gate) check(ctx context.Context, row store.FileRow) ([]Failure, error) 
 			failures = append(failures, f)
 			continue
 		}
-		verified, err := g.methodVerified(ctx, target, comp, row)
+		proofs, err := g.store.ContentProofKeys(ctx, row.ContentID, target)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("load fingerprint for content %d on %q: %w", row.ContentID, target, err)
 		}
-		if !verified {
+		if f, refused := g.keyFailure(target, proofs); refused {
+			failures = append(failures, f)
+			continue
+		}
+		if !g.methodVerified(target, comp, proofs) {
 			failures = append(failures, g.notVerifiedFailure(ctx, target, comp, originNode))
 		}
 	}
@@ -351,7 +357,11 @@ func (g *gate) freshnessFailure(ctx context.Context, target string, row store.Fi
 }
 
 // methodVerified reports whether the target's component for this row
-// rests on genuine content verification.
+// rests on genuine content verification. proofs are the keys of each verified
+// fingerprint of the row's content on the target.
+//
+// On a target the config declares encrypted, only a fingerprint recorded with
+// keys counts.
 //
 // A peer-blake3 component passes directly. A presence+size
 // component, and a fingerprint-verified one this node advanced itself, pass
@@ -366,21 +376,20 @@ func (g *gate) freshnessFailure(ctx context.Context, target string, row store.Fi
 //
 // Any other method (a kopia-verify or size+mtime push, or an unknown/pre-v19
 // component) does not gate.
-func (g *gate) methodVerified(ctx context.Context, target string, comp component, row store.FileRow) (bool, error) {
+func (g *gate) methodVerified(target string, comp component, proofs [][]string) bool {
+	if g.encrypted[target] {
+		return slices.ContainsFunc(proofs, func(needed []string) bool { return len(needed) > 0 })
+	}
 	switch comp.method {
 	case store.VerifyMethodFingerprint:
 		if comp.source.Valid {
-			return true, nil
+			return true
 		}
 	case store.VerifyMethodPresenceSize:
 	default:
-		return store.ContentVerifiedMethod(comp.method), nil
+		return store.ContentVerifiedMethod(comp.method)
 	}
-	verified, err := g.store.ContentFingerprintVerified(ctx, row.ContentID, target)
-	if err != nil {
-		return false, fmt.Errorf("load fingerprint for content %d on %q: %w", row.ContentID, target, err)
-	}
-	return verified, nil
+	return len(proofs) > 0
 }
 
 // displayMethod renders a possibly-empty method for a failure message.

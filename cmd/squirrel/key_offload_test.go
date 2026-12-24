@@ -2,38 +2,71 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
-	"github.com/mbertschler/squirrel/status"
+	"github.com/mbertschler/squirrel/keys"
 )
 
-// offloadFixture is a volume of two files with an encrypted packed destination
-// and a clear one, and offload_requires as given.
+// offloadFixture is a volume with an encrypted packed destination and a clear
+// one, and offload_requires as given.
 type offloadFixture struct {
 	keyFixture
+	requires string
+	// vault is the [destinations.vault] table, without its encrypted key.
+	vault string
 	files []string
 }
 
-func newOffloadFixture(t *testing.T, requires string) offloadFixture {
+// vaultOn is the settings of a vault kept under root.
+type vaultOn func(t *testing.T, root string) string
+
+func localVault(_ *testing.T, root string) string {
+	return fmt.Sprintf("type = \"local\"\nroot = %q\n", root)
+}
+
+func newOffloadFixture(t *testing.T, requires string) *offloadFixture {
 	t.Helper()
+	return newOffloadFixtureOn(t, requires, localVault)
+}
+
+func newOffloadFixtureOn(t *testing.T, requires string, vault vaultOn) *offloadFixture {
+	t.Helper()
+	isolateConfig(t)
 	useFakeTerminal(t)
-	f := offloadFixture{keyFixture: newKeyFixture(t)}
+	f := &offloadFixture{keyFixture: newKeyFixture(t), requires: requires}
 	dir := filepath.Dir(f.configPath)
-	config := fmt.Sprintf("db = %q\n[volumes.docs]\npath = %q\nsync_to = [\"vault\", \"plain\"]\noffload_requires = [%s]\n",
-		f.dbPath, filepath.Join(dir, "docs"), requires)
-	for _, name := range []string{"vault", "plain"} {
-		config += fmt.Sprintf("[destinations.%s]\ntype = \"local\"\nroot = %q\nlayout = \"packed\"\nencrypted = %v\n",
-			name, filepath.Join(dir, name), name == "vault")
-	}
-	writeTestFile(t, f.configPath, config)
+	f.vault = "[destinations.vault]\nlayout = \"packed\"\n" + vault(t, filepath.Join(dir, "vault"))
+	f.configure(true)
 	if err := os.Mkdir(filepath.Join(dir, "docs"), 0o700); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
 	return f
+}
+
+// configure writes the config with vault encrypted or not.
+func (f *offloadFixture) configure(encrypted bool) {
+	f.t.Helper()
+	f.writeConfig(`"vault", "plain"`, f.requires, fmt.Sprintf("%sencrypted = %v\n", f.vault, encrypted))
+}
+
+// configureWithoutVault writes a config that declares no vault.
+func (f *offloadFixture) configureWithoutVault() {
+	f.t.Helper()
+	f.writeConfig(`"plain"`, "", "")
+}
+
+func (f *offloadFixture) writeConfig(syncTo, requires, vault string) {
+	f.t.Helper()
+	dir := filepath.Dir(f.configPath)
+	writeTestFile(f.t, f.configPath, fmt.Sprintf("db = %q\n[volumes.docs]\npath = %q\nsync_to = [%s]\noffload_requires = [%s]\n"+
+		"[destinations.plain]\ntype = \"local\"\nroot = %q\nlayout = \"packed\"\n%s",
+		f.dbPath, filepath.Join(dir, "docs"), syncTo, requires, filepath.Join(dir, "plain"), vault))
 }
 
 func (f *offloadFixture) push(name string) {
@@ -45,48 +78,61 @@ func (f *offloadFixture) push(name string) {
 	f.squirrel("sync", "--init")
 }
 
-func (f offloadFixture) squirrel(args ...string) string {
+// squirrelErr runs a command and returns what it printed and failed with.
+func (f *offloadFixture) squirrelErr(args ...string) (string, error) {
 	f.t.Helper()
 	var out bytes.Buffer
-	if err := f.run(strings.NewReader(""), &out, args...); err != nil {
-		f.t.Fatalf("squirrel %s: %v\n%s", strings.Join(args, " "), err, out.String())
-	}
-	return out.String()
+	err := f.run(strings.NewReader(""), &out, args...)
+	return out.String(), err
 }
 
-// wantNothingFreed offloads the whole volume and checks that every file stays.
-func (f offloadFixture) wantNothingFreed(wants ...string) {
+func (f *offloadFixture) squirrel(args ...string) string {
+	f.t.Helper()
+	out, err := f.squirrelErr(args...)
+	if err != nil {
+		f.t.Fatalf("squirrel %s: %v\n%s", strings.Join(args, " "), err, out)
+	}
+	return out
+}
+
+// status runs `squirrel status`, whose exit code carries its level.
+func (f *offloadFixture) status() string {
+	f.t.Helper()
+	out, err := f.squirrelErr("status")
+	var level exitCodeError
+	if err != nil && !errors.As(err, &level) {
+		f.t.Fatalf("squirrel status: %v\n%s", err, out)
+	}
+	return out
+}
+
+// wantLostKeyWarning checks that status names key as lost for one stored file
+// of vault, and is not green.
+func (f *offloadFixture) wantLostKeyWarning(key string) {
+	f.t.Helper()
+	out := f.status()
+	wantContains(f.t, out, "1 file(s) or pack(s) on \"vault\" need key "+key+", which neither the key file nor the last kit check holds",
+		"If no kit holds it, declare a new destination")
+	if strings.Contains(out, "overall: green") {
+		f.t.Fatalf("status is green:\n%s", out)
+	}
+}
+
+// wantOffload offloads the whole volume and checks which of the pushed files,
+// oldest first, it freed.
+func (f *offloadFixture) wantOffload(freed ...bool) string {
 	f.t.Helper()
 	out := f.squirrel("offload", "docs", ".")
-	wantContains(f.t, out, wants...)
-	for _, path := range f.files {
-		if _, err := os.Stat(path); err != nil {
-			f.t.Fatalf("offload freed %s:\n%s", path, out)
+	for i, path := range f.files {
+		_, err := os.Stat(path)
+		if gone := errors.Is(err, os.ErrNotExist); gone != freed[i] {
+			f.t.Fatalf("%s: freed = %v, want %v\n%s", filepath.Base(path), gone, freed[i], out)
 		}
 	}
+	return out
 }
 
-func (f offloadFixture) wantKitRefusal() {
-	f.t.Helper()
-	check, _ := f.recorded()
-	why := status.KitRefusal(f.keyPath, check)
-	if !strings.Contains(why, "squirrel key check") {
-		f.t.Fatalf("refusal = %q", why)
-	}
-	f.wantNothingFreed("encrypted, and no kit check covers the key file as it is now", "next: "+why)
-}
-
-func (f offloadFixture) wantFreed() {
-	f.t.Helper()
-	out := f.squirrel("offload", "docs", ".")
-	for _, path := range f.files {
-		if _, err := os.Stat(path); !os.IsNotExist(err) {
-			f.t.Fatalf("offload kept %s: %v\n%s", path, err, out)
-		}
-	}
-}
-
-func (f offloadFixture) setKeyFile(content string, mode os.FileMode) {
+func (f *offloadFixture) setKeyFile(content string, mode os.FileMode) {
 	f.t.Helper()
 	_ = os.Remove(f.keyPath)
 	writeTestFile(f.t, f.keyPath, content)
@@ -95,105 +141,198 @@ func (f offloadFixture) setKeyFile(content string, mode os.FileMode) {
 	}
 }
 
-func (f offloadFixture) removeKeyFile() {
+func (f *offloadFixture) removeKeyFile() {
 	f.t.Helper()
 	if err := os.Remove(f.keyPath); err != nil {
 		f.t.Fatalf("remove: %v", err)
 	}
 }
 
-func TestOffloadNeedsAKitCheckThatCoversTheKeyFile(t *testing.T) {
+// keyOnlyFile is the key file with the key at index alone, or without it.
+func keyFileWithout(content string, index int) string {
+	return strings.Replace(content, keyLines(content)[index]+"\n", "", 1)
+}
+
+// addKeyByHand puts a second key into the key file, as an editor or a stopped
+// `key new` does: no kit check sees it.
+func (f *offloadFixture) addKeyByHand() {
+	f.t.Helper()
+	grown, err := keys.AddKey([]byte(f.keyFile()), time.Now())
+	if err != nil {
+		f.t.Fatalf("AddKey: %v", err)
+	}
+	f.setKeyFile(string(grown), 0o600)
+}
+
+// checkKitOfKeyFile runs `key check` with the key file as the kit.
+func (f *offloadFixture) checkKitOfKeyFile() {
+	f.t.Helper()
+	if out, err := f.keyCheck(f.keyFile() + typedEnd); err != nil {
+		f.t.Fatalf("key check: %v\n%s", err, out)
+	}
+}
+
+// loseSecondKey takes the second key out of the key file and records the loss.
+func (f *offloadFixture) loseSecondKey() {
+	f.t.Helper()
+	f.setKeyFile(keyFileWithout(f.keyFile(), 1), 0o600)
+	f.checkKitOfKeyFile()
+}
+
+// pushUnderTwoKeys pushes a file under one key and another one after a second
+// key was added, both recorded by `key new`.
+func pushUnderTwoKeys(f *offloadFixture) {
+	f.t.Helper()
+	f.newKeys(1)
+	f.push("one")
+	f.newKeys(1)
+	f.push("two")
+}
+
+// A second key that no kit check saw sealed a file, and the key file went back
+// to what it was.
+func TestOffloadKeepsWhatAnUncheckedKeySealedOnceThatKeyIsGone(t *testing.T) {
+	for name, vault := range map[string]vaultOn{"local": localVault, "sftp": sftpVault} {
+		t.Run(name, func(t *testing.T) {
+			f := newOffloadFixtureOn(t, `"vault"`, vault)
+			f.newKeys(1)
+			f.push("one")
+			checked := f.keyFile()
+			f.addKeyByHand()
+			second := f.fingerprints()[1]
+			f.push("two")
+			f.squirrel("verify", "vault")
+			f.setKeyFile(checked, 0o600)
+
+			f.wantLostKeyWarning(second)
+			out := f.wantOffload(true, false)
+			wantContains(t, out, "needs key "+second+", which neither the key file nor the last kit check holds",
+				"next: copy what is missing into "+f.keyPath, "`squirrel key check`")
+		})
+	}
+}
+
+// The loss of a key is recorded while the destination that needs it is out of
+// the config.
+func TestOffloadKeepsWhatALostKeySealedWhenItsDestinationComesBack(t *testing.T) {
+	f := newOffloadFixture(t, `"vault"`)
+	pushUnderTwoKeys(f)
+	second := f.fingerprints()[1]
+	f.configureWithoutVault()
+	f.loseSecondKey()
+	f.configure(true)
+
+	f.wantLostKeyWarning(second)
+	f.wantOffload(true, false)
+}
+
+// A verify pass stamps records after the loss of their key was recorded.
+func TestOffloadKeepsWhatALostKeySealedAfterALaterVerify(t *testing.T) {
+	f := newOffloadFixture(t, `"vault"`)
+	pushUnderTwoKeys(f)
+	f.loseSecondKey()
+	_, _ = f.squirrelErr("verify", "vault")
+
+	f.wantOffload(true, false)
+}
+
+// The key file is gone, and the config stops saying that vault is encrypted.
+func TestOffloadKeepsSealedFilesWhenTheConfigNoLongerSaysEncrypted(t *testing.T) {
+	f := newOffloadFixture(t, `"vault"`)
+	f.newKeys(1)
+	f.push("one")
+	f.removeKeyFile()
+	f.configure(false)
+	if out, err := f.squirrelErr("sync"); err == nil {
+		t.Fatalf("sync of a sealed root as a clear one succeeded:\n%s", out)
+	}
+
+	wantContains(t, f.status(), "there is no key at "+f.keyPath+", and a kit check recorded")
+	out := f.wantOffload(false)
+	wantContains(t, out, "which the key file lacks", "there is no key at "+f.keyPath)
+}
+
+// A key lost for good: verify raises the alarm, and verify and status name the
+// key and both ways on.
+func TestVerifyAndStatusNameALostKeyAndBothWaysOn(t *testing.T) {
+	f := newOffloadFixture(t, `"vault"`)
+	pushUnderTwoKeys(f)
+	second := f.fingerprints()[1]
+	f.loseSecondKey()
+	f.wantLostKeyWarning(second)
+
+	out, err := f.squirrelErr("verify", "vault")
+	if err == nil {
+		t.Fatalf("verify passed:\n%s", out)
+	}
+	wantContains(t, out, "1 file(s) or pack(s) on \"vault\" are intact, but the key file lacks key "+second,
+		"run `squirrel verify vault` again", "if no kit holds it, declare a new destination", "lacking_key=1", "ALARM vault")
+	wantContains(t, f.status(), "alarm", "overall: red", "offloadable now: 14 B (1 files)")
+}
+
+// A lost key costs the files that need it, and the others are freed.
+func TestOffloadCountsALostKeyAgainAfterKeyCheckAlone(t *testing.T) {
+	f := newOffloadFixture(t, `"vault"`)
+	pushUnderTwoKeys(f)
+	both := f.keyFile()
+	f.loseSecondKey()
+	f.wantOffload(true, false)
+
+	f.setKeyFile(both, 0o600)
+	f.wantOffload(true, false)
+	f.checkKitOfKeyFile()
+	f.wantOffload(true, true)
+}
+
+// The first key names the files, so each of them needs it.
+func TestOffloadFreesNothingOnceTheFirstKeyIsLost(t *testing.T) {
+	f := newOffloadFixture(t, `"vault"`)
+	pushUnderTwoKeys(f)
+	f.setKeyFile(keyFileWithout(f.keyFile(), 0), 0o600)
+	f.checkKitOfKeyFile()
+
+	f.wantOffload(false, false)
+}
+
+func TestOffloadNeedsTheKeysOfAFileInTheKeyFileAndTheCheck(t *testing.T) {
 	f := newOffloadFixture(t, `"vault"`)
 	f.newKeys(2)
 	f.push("one")
 	f.push("two")
 	kit := f.keyFile()
-	extra := newKeyPool(t)['X']
 
 	for name, content := range map[string]string{
-		"a key line removed":        strings.Replace(kit, keyLines(kit)[1], "", 1),
-		"a key no check has seen":   kit + extra + "\n",
+		"the last key removed":      keyFileWithout(kit, 1),
 		"a file that doesn't parse": kit + "not a key\n",
 		"a blank file":              "# nothing\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			f.t = t
 			f.setKeyFile(content, 0o600)
-			f.wantKitRefusal()
+			f.wantOffload(false, false)
 		})
 	}
 	f.t = t
 	f.removeKeyFile()
-	f.wantKitRefusal()
+	f.wantOffload(false, false)
 	f.setKeyFile(kit, 0o000)
 	if _, err := os.ReadFile(f.keyPath); err != nil {
-		f.wantKitRefusal()
+		f.wantOffload(false, false)
 	}
 
 	f.setKeyFile(kit, 0o600)
-	f.wantFreed()
-}
-
-// A record that every key is lost lists no key, and a missing or blank key file
-// holds none: that is no match.
-func TestOffloadRefusesWithoutAKeyFileAfterEveryKeyWasRecordedLost(t *testing.T) {
-	f := newOffloadFixture(t, `"vault"`)
-	f.newKeys(1)
-	f.push("one")
-	f.removeKeyFile()
-	out, err := f.keyCheck(typedEnd)
-	if err != nil {
-		t.Fatalf("key check: %v\n%s", err, out)
-	}
-	f.wantRecorded()
-
-	f.wantKitRefusal()
-	f.setKeyFile("", 0o600)
-	f.wantKitRefusal()
+	f.addKeyByHand()
+	f.wantOffload(true, true)
 }
 
 func TestOffloadRefusesAKeyNoCheckHasRecorded(t *testing.T) {
 	f := newOffloadFixture(t, `"vault"`)
 	f.setKeyFile(newKeyPool(t).file("A"), 0o600)
 	f.push("one")
-	f.wantKitRefusal()
+	wantContains(t, f.wantOffload(false), "which the last kit check lacks", "next: run `squirrel key check`")
 
-	if out, err := f.keyCheck(f.keyFile() + typedEnd); err != nil {
-		t.Fatalf("key check: %v\n%s", err, out)
-	}
-	f.wantFreed()
-}
-
-// A lost key takes the proof of the encrypted destinations with it, and a
-// verify pass gives it back to the files a key still opens.
-func TestARecordedLossHoldsOffloadUntilVerify(t *testing.T) {
-	f := newOffloadFixture(t, `"vault"`)
-	f.newKeys(1)
-	f.push("one")
-	f.newKeys(1)
-	f.push("two")
-	lines := keyLines(f.keyFile())
-	f.setKeyFile(lines[0]+"\n", 0o600)
-
-	out, err := f.keyCheck(f.keyFile() + typedEnd)
-	if err != nil {
-		t.Fatalf("key check: %v\n%s", err, out)
-	}
-	wantContains(t, out, "Neither holds key ")
-	f.wantNothingFreed("2 files blocked by the durability gate")
-
-	var verify bytes.Buffer
-	err = f.run(strings.NewReader(""), &verify, "verify", "vault")
-	if err == nil || !strings.Contains(verify.String(), "no key in ") {
-		t.Fatalf("verify: %v\n%s", err, verify.String())
-	}
-	out = f.squirrel("offload", "docs", ".")
-	if _, err := os.Stat(f.files[0]); !os.IsNotExist(err) {
-		t.Fatalf("offload kept the file of the key that stays: %v\n%s", err, out)
-	}
-	if _, err := os.Stat(f.files[1]); err != nil {
-		t.Fatalf("offload freed the file of the lost key:\n%s", out)
-	}
+	f.checkKitOfKeyFile()
+	f.wantOffload(true)
 }
 
 func TestOffloadJudgesAClearDestinationAsBefore(t *testing.T) {
@@ -202,8 +341,17 @@ func TestOffloadJudgesAClearDestinationAsBefore(t *testing.T) {
 	f.push("one")
 	kit := f.keyFile()
 	f.removeKeyFile()
-	f.wantNothingFreed("vault  satisfied for 0 of 1", "plain  satisfied for 1 of 1")
+	wantContains(t, f.wantOffload(false), "vault  satisfied for 0 of 1", "plain  satisfied for 1 of 1")
 
 	f.setKeyFile(kit, 0o600)
-	f.wantFreed()
+	f.wantOffload(true)
+}
+
+func TestOffloadFreesFromAClearDestinationWithoutAKeyFile(t *testing.T) {
+	f := newOffloadFixture(t, `"plain"`)
+	f.newKeys(1)
+	f.push("one")
+	f.removeKeyFile()
+
+	f.wantOffload(true)
 }

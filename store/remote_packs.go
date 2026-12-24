@@ -17,7 +17,8 @@ import (
 // the pack holds, so a verified remote_packs row certifies all its members
 // offsite. UploadedRunID references the local run that performed the
 // upload; VerifiedAtNs is NULL when the pack carries no fingerprint, or a
-// verify pass found it gone or different.
+// verify pass found it gone or different. KeyFingerprints is as in
+// RemoteObject.
 type RemotePack struct {
 	PackID        int64
 	Destination   string
@@ -25,6 +26,8 @@ type RemotePack struct {
 	ChecksumAlgo  sql.NullString
 	Checksum      sql.NullString
 	VerifiedAtNs  sql.NullInt64
+
+	KeyFingerprints []string
 }
 
 // validate reports whether the record names a destination and carries its
@@ -43,12 +46,12 @@ func (p RemotePack) validate() error {
 }
 
 const insertRemotePack = `
-	INSERT INTO remote_packs (pack_id, destination, uploaded_run_id, checksum_algo, checksum, verified_at_ns)
-	VALUES (?, ?, ?, ?, ?, ?)`
+	INSERT INTO remote_packs (pack_id, destination, uploaded_run_id, checksum_algo, checksum, verified_at_ns, key_fingerprints)
+	VALUES (?, ?, ?, ?, ?, ?, ?)`
 
 // values are the record's columns in insertRemotePack's order.
 func (p RemotePack) values() []any {
-	return []any{p.PackID, p.Destination, p.UploadedRunID, p.ChecksumAlgo, p.Checksum, p.VerifiedAtNs}
+	return []any{p.PackID, p.Destination, p.UploadedRunID, p.ChecksumAlgo, p.Checksum, p.VerifiedAtNs, encodeFingerprints(p.KeyFingerprints)}
 }
 
 // PackPlacement is where one content sits on a destination: the pack that
@@ -142,12 +145,14 @@ func (s *Store) WithdrawRemotePackVerification(ctx context.Context, packID int64
 // sql.ErrNoRows when the pack was never recorded as uploaded there.
 func (s *Store) GetRemotePack(ctx context.Context, packID int64, destination string) (RemotePack, error) {
 	var p RemotePack
+	var fingerprints string
 	err := s.db.QueryRowContext(ctx, `
-		SELECT pack_id, destination, uploaded_run_id, checksum_algo, checksum, verified_at_ns
+		SELECT pack_id, destination, uploaded_run_id, checksum_algo, checksum, verified_at_ns, COALESCE(key_fingerprints, '')
 		FROM remote_packs
 		WHERE pack_id = ? AND destination = ?
 	`, packID, destination).
-		Scan(&p.PackID, &p.Destination, &p.UploadedRunID, &p.ChecksumAlgo, &p.Checksum, &p.VerifiedAtNs)
+		Scan(&p.PackID, &p.Destination, &p.UploadedRunID, &p.ChecksumAlgo, &p.Checksum, &p.VerifiedAtNs, &fingerprints)
+	p.KeyFingerprints = decodeFingerprints(fingerprints)
 	return p, err
 }
 
@@ -164,7 +169,7 @@ type RemotePackRecord struct {
 func (s *Store) ListRemotePacks(ctx context.Context, destination string) ([]RemotePackRecord, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT r.pack_id, r.destination, r.uploaded_run_id,
-		       r.checksum_algo, r.checksum, r.verified_at_ns, p.pack_key
+		       r.checksum_algo, r.checksum, r.verified_at_ns, COALESCE(r.key_fingerprints, ''), p.pack_key
 		FROM remote_packs r
 		JOIN packs p ON p.id = r.pack_id
 		WHERE r.destination = ?
@@ -177,10 +182,12 @@ func (s *Store) ListRemotePacks(ctx context.Context, destination string) ([]Remo
 	var out []RemotePackRecord
 	for rows.Next() {
 		var r RemotePackRecord
+		var fingerprints string
 		if err := rows.Scan(&r.PackID, &r.Destination, &r.UploadedRunID,
-			&r.ChecksumAlgo, &r.Checksum, &r.VerifiedAtNs, &r.PackKey); err != nil {
+			&r.ChecksumAlgo, &r.Checksum, &r.VerifiedAtNs, &fingerprints, &r.PackKey); err != nil {
 			return nil, fmt.Errorf("scan remote pack row: %w", err)
 		}
+		r.KeyFingerprints = decodeFingerprints(fingerprints)
 		out = append(out, r)
 	}
 	return out, rows.Err()

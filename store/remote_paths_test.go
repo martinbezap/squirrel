@@ -253,7 +253,8 @@ func TestMirrorFingerprintsGateOnlyWhileStored(t *testing.T) {
 	d, vID, runID := remotePathFixture(t, s)
 	verified := func() bool {
 		t.Helper()
-		ok, err := s.ContentFingerprintVerified(ctx, d.ContentID, "usb")
+		proofs, err := s.ContentProofKeys(ctx, d.ContentID, "usb")
+		ok := len(proofs) > 0
 		if err != nil {
 			t.Fatal(err)
 		}
