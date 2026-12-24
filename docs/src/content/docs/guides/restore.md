@@ -29,7 +29,8 @@ names it as failed and ends `partial`.
 
 ## A missing or empty folder
 
-A volume whose folder is gone or empty needs nothing first. `restore` creates the
+If a volume lies on a disk of its own, mount that disk first. Otherwise a volume
+whose folder is gone or empty needs nothing first: `restore` creates the
 folder and writes its `.squirrel-volume` marker, and takes the marker back if it
 places no file. A folder that holds files without a marker is refused: move them
 elsewhere first, or restore with `--to`.
@@ -69,6 +70,11 @@ clobbering current data. `--in-place` permits it — and any file it would
 overwrite is first moved to `.squirrel-restore-history/run-<id>/`, mirroring the
 append-only [`.squirrel-history`](/squirrel/layouts/mirror/) behavior on the sync
 side. Nothing is destroyed.
+
+When a restore into the volume's folder fails or is interrupted, run it again
+with `--in-place`. Until then keep the agent stopped and don't run
+`squirrel index` and then `squirrel sync`, which would record the files not yet
+restored as `missing`. The command says so.
 
 ## Mirrors
 

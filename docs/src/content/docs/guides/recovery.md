@@ -180,14 +180,12 @@ Each phase asks before it acts:
    consenting, so this side names the commands rather than running them.
 
 The plan and the end of the run also list each volume that doesn't sync to the
-destination and isn't on this machine, with the command for it:
-
-- For a volume on a mirror, `squirrel restore <volume> --from <destination>`.
-  It brings back what the installed index records.
-- For a volume on a [packed](/squirrel/layouts/packed/) destination,
-  `squirrel recover --from <destination> --execute`. Only the index that
-  destination's own pushes uploaded is sure to record where it holds each file,
-  so a `restore` with the index just installed can fail.
+destination and isn't on this machine, with
+`squirrel recover --from <destination> --execute` for it. Run these right after
+this recovery, before you index, sync or offload anything, because each one
+replaces the index, and keep the agent stopped until then. Only the index a
+destination's own pushes uploaded is as new as what that destination holds, so a
+`restore` with the index just installed can leave files behind.
 
 A second `recover` replaces the index and keeps the replaced one beside it. If
 the first destination is a mirror, `sync` can then refuse it, when its last push

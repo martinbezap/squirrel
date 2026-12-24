@@ -133,7 +133,8 @@ row per configured target with its role, last sync, state, durability coverage,
 verify method, and evidence age — then the fleet block below, and the volume's
 offload readiness. A volume whose folder doesn't exist reads amber, with
 `index: folder missing`, and so does an indexed one whose folder has no
-`.squirrel-volume` marker, with `index: folder has no marker`.
+`.squirrel-volume` marker, with `index: folder has no marker`. A folder whose
+marker names another volume is amber too.
 
 ```
 docs  /home/you/Documents  [amber]
@@ -521,7 +522,8 @@ pairing needs both machines, so squirrel names them rather than running them.
 
 The plan and the end of the run list each volume that doesn't sync to the
 destination and isn't on this machine, with the command that
-[brings it back](/squirrel/guides/recovery/).
+[brings it back](/squirrel/guides/recovery/). Run those before you index, sync or
+offload anything.
 
 A failure in phase 1 or while claiming the folders stops the sequence there, and
 so does an interrupt.

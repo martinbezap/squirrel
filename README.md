@@ -99,7 +99,7 @@ squirrel sync pictures --to offsite --init    # first push, with encrypted = tru
 squirrel verify offsite
 ```
 
-The key lives in `key.txt` beside the config file, on the machine that pushes. The **recovery kit** is a copy of that file in your password manager; lose both and nothing encrypted can ever be opened. Keep beside the kit what a new machine needs to reach your files: the config file, the server login, the host key line and every `{ env = … }` secret. There, save the kit as `key.txt` and run `squirrel recover --from offsite --execute`. `status` and the TUI ask for a `key check` every 30 days.
+The key lives in `key.txt` beside the config file, on the machine that pushes. The **recovery kit** is a copy of that file in your password manager; lose both and nothing encrypted can ever be opened. A new machine also needs [what you keep beside the kit](https://mbertschler.github.io/squirrel/start/quickstart/#what-to-keep-in-your-password-manager). There, save the kit as `key.txt` and run `squirrel recover --from offsite --execute`. `status` and the TUI ask for a `key check` every 30 days.
 
 More in [Quickstart](https://mbertschler.github.io/squirrel/start/quickstart/#set-up-an-encrypted-destination) and [Encryption](https://mbertschler.github.io/squirrel/layouts/encrypted/).
 
