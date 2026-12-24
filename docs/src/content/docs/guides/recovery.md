@@ -31,6 +31,9 @@ squirrel destination reset offsite --dry-run   # preview what would clear
 squirrel destination reset offsite --yes       # actually clear it
 ```
 
+After a reset, every volume of an emptied root syncs again from the beginning, in
+any order. A first sync that died midway can just be run again.
+
 It is a **change** command, so it is weighty by design: it prints what it will
 clear, and refuses without `--yes` (or a `--dry-run` preview).
 

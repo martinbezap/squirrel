@@ -62,7 +62,8 @@ squirrel sync pictures --to nas          # every time after
   marker and refuses if it is missing (a missing marker after the fact almost
   always means the root is wrong — an unmounted disk, a typo, or the wrong
   server). A marker that names a *different* volume is always refused, with or
-  without `--init`. A mirror also refuses a volume's first push, `--init` or not,
+  without `--init`. A packed destination also refuses a marker that names another
+  node (see [packed](/squirrel/layouts/packed/#one-machine-pushes-a-volume)). A mirror also refuses a volume's first push, `--init` or not,
   onto a volume directory that already holds files squirrel has no record of
   writing (see [mirror](/squirrel/layouts/mirror/#how-a-mirror-is-written)). The
   marker sits at the volume root in both layouts, and is filtered out of every
