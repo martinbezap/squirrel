@@ -78,12 +78,18 @@ func holdsAKey(content []byte) bool {
 	})
 }
 
+// NoKey reports that there is no file, or one that holds no key: writing a key
+// file there loses nothing.
+func (k KeyFile) NoKey() bool { return k.Missing || errors.Is(k.Err, keys.ErrNoKey) }
+
 // Trouble is the line about a key file that is there and gives no keys, or "".
 // It advises moving the file aside only when no key in it can be read.
 func (k KeyFile) Trouble() string {
 	switch {
 	case k.Err == nil:
 		return ""
+	case errors.Is(k.Err, keys.ErrNoKey):
+		return fmt.Sprintf("%v: save your recovery kit as that file, or for a first setup run `squirrel key new`", k.Err)
 	case k.unreadable:
 		return fmt.Sprintf("%v: make the file readable", k.Err)
 	case k.holdsKey:

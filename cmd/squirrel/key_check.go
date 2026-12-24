@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
-	"os"
 
 	"github.com/spf13/cobra"
 
@@ -53,8 +51,7 @@ func runKeyCheck(cmd *cobra.Command) error {
 	}
 	defer s.Close()
 	c := keyCheck{cmd: cmd, s: s, path: keys.Path(cfg.Path)}
-	_, err = os.Stat(c.path)
-	saidMissing := errors.Is(err, fs.ErrNotExist)
+	saidMissing := status.InspectKeyFile(c.path).NoKey()
 	kit, typed, err := c.readKit(saidMissing)
 	if err != nil {
 		return err
@@ -69,19 +66,21 @@ func runKeyCheck(cmd *cobra.Command) error {
 // judge reads the key file and the record, which may both have changed while
 // the command waited for the kit.
 func (c keyCheck) judge(kit []byte, typed bool) error {
-	if trouble := status.InspectKeyFile(c.path).Trouble(); trouble != "" {
-		return errors.New(trouble)
+	file := status.InspectKeyFile(c.path)
+	if file.Err != nil && !file.NoKey() {
+		return errors.New(file.Trouble())
+	}
+	last, err := latestKitCheck(c.cmd.Context(), c.s)
+	if err != nil {
+		return err
+	}
+	c.last = last
+	if file.NoKey() {
+		return c.withoutKeyFile(kit, typed)
 	}
 	keyFile, err := keys.Read(c.path)
-	missing := errors.Is(err, fs.ErrNotExist)
-	if err != nil && !missing {
+	if err != nil {
 		return err
-	}
-	if c.last, err = latestKitCheck(c.cmd.Context(), c.s); err != nil {
-		return err
-	}
-	if missing {
-		return c.withoutKeyFile(kit, typed)
 	}
 	return c.compare(keyFile, kit)
 }
@@ -101,7 +100,7 @@ func (c keyCheck) readKit(missing bool) (kit []byte, typed bool, err error) {
 	defer restore()
 	prompt := "Paste the recovery kit from your password manager, then press Ctrl-D (Ctrl-C gives up).\nThe paste is not shown.\n"
 	if missing {
-		prompt = fmt.Sprintf("There is no key file at %s. Paste your recovery kit, then press Ctrl-D.\nCtrl-D with nothing pasted records that every key is lost. Ctrl-C gives up.\n", c.path)
+		prompt = fmt.Sprintf("There is no key at %s. Paste your recovery kit, then press Ctrl-D.\nCtrl-D with nothing pasted records that every key is lost. Ctrl-C gives up.\n", c.path)
 	}
 	fmt.Fprint(rawWriter{c.cmd.ErrOrStderr()}, prompt)
 	kit, err = readInterruptibly(c.cmd.Context(), in, readTypedKit)

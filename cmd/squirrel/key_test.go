@@ -770,6 +770,28 @@ func TestKeyCommandsWithAnotherMachinesKeys(t *testing.T) {
 	f.wantRecorded(prints...)
 }
 
+// An empty key file must not stand between a user and recording a loss.
+func TestKeyCheckTreatsAnEmptyKeyFileAsNone(t *testing.T) {
+	f := newKeyFixture(t)
+	f.newKeys(1)
+	kit, prints := f.keyFile(), f.fingerprints()
+	writeTestFile(t, f.keyPath, "")
+
+	out, err := f.keyCheck(kit + typedEnd)
+	if err == nil {
+		t.Fatalf("key check succeeded:\n%s", out)
+	}
+	wantContains(t, err.Error(), "save the kit as "+f.keyPath)
+	f.wantRecorded(prints...)
+
+	out, err = f.keyCheck(typedEnd)
+	if err != nil {
+		t.Fatalf("key check: %v\n%s", err, out)
+	}
+	wantContains(t, out, "records that every key is lost")
+	f.wantRecorded()
+}
+
 // A kit may only be overwritten when the key file holds every recorded key.
 func TestKeyCheckKeepsTheKitWhileARecordedKeyIsMissing(t *testing.T) {
 	f := newKeyFixture(t)

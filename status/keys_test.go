@@ -223,6 +223,17 @@ func TestKeyFileThatCannotBeReadOnlyNeedsToBeReadable(t *testing.T) {
 	}
 }
 
+func TestKeyFileWithNoKeyPointsToAFirstSetup(t *testing.T) {
+	f := newKeysFixture(t)
+	for _, content := range []string{"", "# a comment\n\n"} {
+		f.writeKeyFile([]byte(content), 0o600)
+		f.wantWarning("no key in it: save your recovery kit", "squirrel key new")
+		if w := f.keys(0).Warnings[0]; strings.Contains(w, "aside") {
+			t.Errorf("warning = %q", w)
+		}
+	}
+}
+
 // Copying a recorded key into another machine's key file would mix the two.
 func TestKeyFileThatHoldsNoRecordedKey(t *testing.T) {
 	f := newKeysFixture(t)
