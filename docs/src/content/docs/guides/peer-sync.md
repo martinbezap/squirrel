@@ -123,7 +123,8 @@ The freeze is not just the hub's business — each node mirrors it into its own
 index, so the losing edge machine sees a contested badge on its own dashboard
 instead of green 0-file syncs while its local file quietly differs from the
 hub's copy. Conflict and contested counts also land on the initiators' run
-rows.
+rows. The sending machine keeps its own freeze after you resolved on the
+receiving one, so with syncs in both directions, resolve the path on both.
 
 Resolving **clears the latch; it does not pick a winner.** The version that is
 live stays live. Adopting the preserved copy instead is a deliberate
