@@ -141,7 +141,9 @@ checked, bring them back before the reset with
 The push itself records the durability evidence that
 [`offload`](/squirrel/guides/offloading/) uses. A clean pass confirms it again,
 which counts for
-[evidence staleness](/squirrel/guides/offloading/#evidence-staleness-opt-in).
+[evidence staleness](/squirrel/guides/offloading/#evidence-staleness-opt-in). A
+pass that counted a file as `unchecked` confirms nothing again, so the evidence
+keeps ageing.
 Peers accept the evidence while the destination has a `verify_every` cadence on
 the machine that relays it.
 

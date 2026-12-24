@@ -161,11 +161,11 @@ func VerifyRemote(ctx context.Context, s *store.Store, dest *config.Destination)
 	if err := recordVerifyOutcome(ctx, s, &rep, verifyErr); err != nil {
 		return rep, err
 	}
-	// A clean pass re-stamps the vector of each volume whose present content
-	// is all fingerprinted, which renews the age of its evidence. A dirty
-	// pass must leave evidence as it is. Like RunPair's advance, a failure
-	// here surfaces as the command's error even though the audit run closed.
-	if verifyErr == nil && rep.Clean() {
+	// A clean pass that checked everything re-stamps the vector of each volume
+	// whose present content is all fingerprinted, which renews the age of its
+	// evidence. Like RunPair's advance, a failure here surfaces as the
+	// command's error even though the audit run closed.
+	if verifyErr == nil && rep.Clean() && rep.Unchecked == 0 {
 		if err := upgradeFingerprintVectors(ctx, s, dest.Name); err != nil {
 			return rep, err
 		}

@@ -186,8 +186,19 @@ func TestResetAndSyncEarnsTheProofAgain(t *testing.T) {
 	}
 }
 
+// evidenceAge is the verification instant of the volume's one component.
+func (f *nativeContentFixture) evidenceAge(t *testing.T) int64 {
+	t.Helper()
+	components, err := f.store.ListDestinationRunIDs(context.Background(), f.volumeID(t), "vault")
+	if err != nil || len(components) != 1 {
+		t.Fatalf("components = %+v, %v; want one", components, err)
+	}
+	return components[0].VerifiedAtNs.Int64
+}
+
 // TestVerifyThatCannotCheckKeepsTheProof: an sftp server that lost its hash
-// command leaves an artifact unchecked, which is no finding.
+// command leaves an artifact unchecked, which is no finding and renews no
+// evidence.
 func TestVerifyThatCannotCheckKeepsTheProof(t *testing.T) {
 	for _, shape := range pendingShapes {
 		t.Run(shape.name, func(t *testing.T) {
@@ -196,9 +207,13 @@ func TestVerifyThatCannotCheckKeepsTheProof(t *testing.T) {
 			f.index(t)
 			f.mustPush(t)
 			f.pair.Destination.HashAlgo = "sha1"
+			age := f.evidenceAge(t)
 
 			if rep := f.verify(t); !rep.Clean() || rep.Unchecked != 1 {
 				t.Fatalf("rep = %+v, want the artifact unchecked", rep)
+			}
+			if got := f.evidenceAge(t); got != age {
+				t.Errorf("evidence verified at %d, want %d: a pass that hashed nothing renews none", got, age)
 			}
 			if _, stamp := f.recordedProof(t); !stamp.Valid {
 				t.Error("the stamp was withdrawn without a finding")
