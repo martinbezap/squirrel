@@ -14,6 +14,7 @@ import (
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/offload"
 	"github.com/mbertschler/squirrel/store"
+	"github.com/mbertschler/squirrel/volmark"
 )
 
 // lateFactor is how many cadence periods a pair may fall behind before its
@@ -142,6 +143,8 @@ func buildVolume(ctx context.Context, s *store.Store, cfg *config.Config, self s
 	if err != nil {
 		return VolumeStatus{}, err
 	}
+	_, markerErr := volmark.Read(vol.Path)
+	vs.MarkerMissing = vs.LastIndexAgo != nil && errors.Is(markerErr, volmark.ErrMissing)
 	selfMax, err := selfOriginMax(ctx, s, dbVol.ID, self.ID)
 	if err != nil {
 		return VolumeStatus{}, err

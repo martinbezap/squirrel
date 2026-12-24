@@ -30,13 +30,16 @@ func HumanAge(d time.Duration) string {
 	}
 }
 
-// IndexLabel renders a volume's index freshness, a missing folder, or the
-// never-indexed gap
+// IndexLabel renders a volume's index freshness, what is wrong with its
+// folder, or the never-indexed gap
 // (friction-log F4 — a configured-but-unindexed volume must say so, not
 // render blank).
 func IndexLabel(v VolumeStatus) string {
 	if v.FolderMissing {
 		return "folder missing"
+	}
+	if v.MarkerMissing {
+		return "folder has no marker"
 	}
 	if !v.Indexed || v.LastIndexAgo == nil {
 		return "never indexed"

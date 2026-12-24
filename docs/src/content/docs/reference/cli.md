@@ -132,7 +132,8 @@ read-only "am I safe?" answer: per volume, when it was last indexed, then one
 row per configured target with its role, last sync, state, durability coverage,
 verify method, and evidence age — then the fleet block below, and the volume's
 offload readiness. A volume whose folder doesn't exist reads amber, with
-`index: folder missing`.
+`index: folder missing`, and so does an indexed one whose folder has no
+`.squirrel-volume` marker, with `index: folder has no marker`.
 
 ```
 docs  /home/you/Documents  [amber]
