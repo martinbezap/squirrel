@@ -41,8 +41,9 @@ func (h *destinationRoot) gateOnMarker(ctx context.Context, rep *Report, volumeI
 // uploads squirrel records (see requireUploadedMarker), and a marker naming
 // another volume, or one that does not parse, is always refused and never
 // overwritten; so is, on a packed destination, one naming another node. A
-// local root that does not exist yet is created under init, so a first push
-// can land on an empty disk, and refused like a missing marker otherwise.
+// local root that does not exist yet is created under init while squirrel
+// records no upload there, so a first push can land on an empty disk, and
+// refused otherwise.
 func (h *destinationRoot) ensureMarker(ctx context.Context, init bool) error {
 	if err := h.ensureLocalRoot(ctx, init); err != nil {
 		return err
