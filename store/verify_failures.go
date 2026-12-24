@@ -50,7 +50,7 @@ func (s *Store) StandingVerifyFailures(ctx context.Context) (map[string]VerifyFa
 				Reason: r.reason, RecordedAtNs: r.recordedAtNs, FoundLoss: lossCounted.MatchString(r.note),
 				aboutFiles: before.aboutFiles || r.status != RunStatusFailed || unchecked,
 			}
-		case r.startedAtNs > before.RecordedAtNs && !(before.aboutFiles && unchecked):
+		case r.startedAtNs > before.RecordedAtNs && (!before.aboutFiles || !unchecked):
 			delete(standing, destination)
 		}
 	}
