@@ -195,6 +195,8 @@ file, and the volume's evidence drops to `presence+size`, which peers no longer
 take as proof, until the next push writes the lost copy again. That push writes
 it again as long as the index still holds that file there, with a warning; the
 copy that was found keeps its place in history if the push has to move it aside.
+Before a pass records a copy as gone, it reads the volume's marker again: when
+that is gone too, the pass ends there and records nothing more.
 
 A local mirror earns its fingerprints at push time: every copy is flushed to the
 disk, then read back through BLAKE3 before it is committed. An sftp mirror is

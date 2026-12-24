@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/mbertschler/squirrel/offload"
 	"github.com/mbertschler/squirrel/store"
+	"github.com/mbertschler/squirrel/volmark"
 )
 
 // artifactDamages are the two definite findings: the artifact is gone, or
@@ -540,5 +542,71 @@ func TestVerifyStopsWhenTheRootIsGone(t *testing.T) {
 
 	if got, err := src.objects(context.Background(), rows); !errors.Is(err, errInjectedCrash) {
 		t.Fatalf("objects = %+v, %v; want the sweep ended by the read error", got, err)
+	}
+}
+
+// vanishingRoot takes the destination root away as the first copy of the
+// volume is looked at, as a server that loses its disk in the middle of a
+// pass does.
+type vanishingRoot struct {
+	transport
+	vanish func()
+}
+
+func (v vanishingRoot) Stat(ctx context.Context, name string) (entry, error) {
+	v.vanish()
+	return v.transport.Stat(ctx, name)
+}
+
+func (v vanishingRoot) Get(ctx context.Context, name string) (io.ReadCloser, error) {
+	if path.Base(name) != volmark.MarkerName {
+		v.vanish()
+	}
+	return v.transport.Get(ctx, name)
+}
+
+// TestVerifyOfAMirrorStopsWhenTheRootGoesMidPass: a copy that reads as
+// missing because the root is gone is no finding, whether the pass was
+// looking at it or re-reading it.
+func TestVerifyOfAMirrorStopsWhenTheRootGoesMidPass(t *testing.T) {
+	sweeps := map[string]func(ctx context.Context, p *mirrorPass, tr transport, c mirrorCopy) error{
+		"stat": func(ctx context.Context, p *mirrorPass, tr transport, c mirrorCopy) error {
+			_, err := p.statCopy(ctx, tr, c)
+			return err
+		},
+		"re-read": func(ctx context.Context, p *mirrorPass, tr transport, c mirrorCopy) error {
+			return p.rereadCopies(ctx, tr, []mirrorCopy{c})
+		},
+	}
+	for _, b := range mirrorBackends {
+		for name, sweep := range sweeps {
+			t.Run(b.name+"/"+name, func(t *testing.T) {
+				ctx := context.Background()
+				f := setupMirrorFixtureOn(t, b)
+				f.write(t, "a.txt", "alpha")
+				f.index(t)
+				f.mustPush(t)
+				rows, err := f.store.ListStoredRemotePaths(ctx, "usb")
+				if err != nil {
+					t.Fatal(err)
+				}
+				raw, err := openReadOnly(ctx, f.pair.Destination)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = raw.Close() }()
+				tr := vanishingRoot{transport: raw, vanish: func() { _ = os.RemoveAll(f.dst) }}
+				rep := RemoteVerifyReport{Destination: "usb"}
+				pass := &mirrorPass{s: f.store, dest: f.pair.Destination, rep: &rep, lostIn: map[int64]bool{}}
+
+				err = sweep(ctx, pass, tr, mirrorCopy{StoredRemotePath: rows[0], name: storedCopyName(rows[0])})
+				if err == nil || !rep.Clean() {
+					t.Errorf("sweep = %v, rep = %+v; want the pass ended without a finding", err, rep)
+				}
+				if lost := f.lostPaths(t); len(lost) != 0 {
+					t.Errorf("lost = %v, want every record untouched", lost)
+				}
+			})
+		}
 	}
 }

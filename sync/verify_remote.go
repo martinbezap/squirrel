@@ -223,7 +223,7 @@ func verifyThrough(ctx context.Context, s *store.Store, dest *config.Destination
 	}
 	defer func() { _ = tr.Close() }()
 	if err := requireVolumeMarkers(ctx, tr, dest, volumes); err != nil {
-		return err
+		return fmt.Errorf("%w; nothing was checked", err)
 	}
 	pass := &packedPass{s: s, dest: dest, rep: rep, lostIn: map[int64]bool{}}
 	verifyErr := pass.run(ctx, transportChecksums{tr: tr, dest: dest, volumes: volumes}, rows, packs)

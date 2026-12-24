@@ -85,7 +85,7 @@ func (p *mirrorPass) run(ctx context.Context, rows []store.StoredRemotePath) err
 	defer func() { _ = tr.Close() }()
 	p.volumes = storedVolumes(rows)
 	if err := requireVolumeMarkers(ctx, tr, p.dest, p.volumes); err != nil {
-		return err
+		return fmt.Errorf("%w; nothing was checked", err)
 	}
 	var intact []mirrorCopy
 	for _, r := range rows {
@@ -125,14 +125,14 @@ func requireVolumeMarkers(ctx context.Context, tr transport, dest *config.Destin
 		name := path.Join(v, volmark.MarkerName)
 		data, err := readSmallFile(ctx, tr, name, maxMarkerBytes)
 		if err != nil {
-			return fmt.Errorf("destination %q: read %s: %w — the disk may not be mounted, or the root is wrong; nothing was checked", dest.Name, name, err)
+			return fmt.Errorf("destination %q: read %s: %w — the disk may not be mounted, or the root is wrong", dest.Name, name, err)
 		}
 		m, err := volmark.Parse(data)
 		if err == nil && m.Volume != v {
 			err = fmt.Errorf("it names volume %q", m.Volume)
 		}
 		if err != nil {
-			return fmt.Errorf("destination %q: %s: %w — nothing was checked", dest.Name, name, err)
+			return fmt.Errorf("destination %q: %s: %w", dest.Name, name, err)
 		}
 	}
 	return nil
@@ -154,7 +154,7 @@ func (p *mirrorPass) statCopy(ctx context.Context, tr transport, c mirrorCopy) (
 	e, err := tr.Stat(ctx, c.name)
 	switch {
 	case errors.Is(err, fs.ErrNotExist) || errors.Is(err, errParentNotDir):
-		return false, p.loseCopy(ctx, c, &p.rep.PathsMissing)
+		return false, p.loseMissing(ctx, tr, c)
 	case err != nil:
 		return false, p.failToRead(ctx, tr, c, fmt.Errorf("stat %s: %w", c.name, err))
 	case !matchesRecord(e, c.RemotePath):
@@ -196,7 +196,7 @@ func (p *mirrorPass) rereadCopies(ctx context.Context, tr transport, copies []mi
 	for _, c := range copies {
 		sum, err := readBack(ctx, tr, c.name)
 		if errors.Is(err, fs.ErrNotExist) {
-			if err := p.loseCopy(ctx, c, &p.rep.PathsMissing); err != nil {
+			if err := p.loseMissing(ctx, tr, c); err != nil {
 				return err
 			}
 			continue
@@ -226,6 +226,15 @@ func (p *mirrorPass) rereadCopies(ctx context.Context, tr transport, copies []mi
 		}
 	}
 	return nil
+}
+
+// loseMissing is loseCopy for a copy the destination does not show, once its
+// volume's marker says the root is still there: without it the pass ends.
+func (p *mirrorPass) loseMissing(ctx context.Context, tr transport, c mirrorCopy) error {
+	if err := requireVolumeMarkers(ctx, tr, p.dest, []string{c.Volume}); err != nil {
+		return fmt.Errorf("%s is absent: %w", c.name, err)
+	}
+	return p.loseCopy(ctx, c, &p.rep.PathsMissing)
 }
 
 // loseCopy marks a copy lost and lists its name under the finding, unless a

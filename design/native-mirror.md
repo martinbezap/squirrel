@@ -765,7 +765,8 @@ for local mirrors.
   A copy that can't be read doesn't end the pass: it loses its verification
   without an alarm, its volume's components are demoted as for a finding, and the
   pass checks the others, records its findings and then fails. When the markers
-  can't be read any more, the pass stops at once.
+  can't be read any more, the pass stops at once. A copy that reads as missing
+  is recorded as such only once its volume's marker has been read again.
 
   Findings latch the existing destination alarm, also when the pass aborts
   after recording them, and mark the affected rows `lost` — only while the row
