@@ -41,20 +41,13 @@ func packOneContent(t *testing.T, s *store.Store, contentID, runID int64, dest s
 	key := make([]byte, 32)
 	key[0] = byte(contentID)
 	key[1] = 0x5a
-	if err := s.InsertPacks(ctx, []store.PackWrite{{
-		Pack:    store.Pack{PackKey: key, SizeBytes: 1, MemberCount: 1, CreatedRunID: runID},
-		Members: []store.PackMember{{ContentID: contentID, ByteOffset: 512, ByteLength: 1}},
-	}}); err != nil {
-		t.Fatalf("InsertPacks: %v", err)
-	}
-	pack, err := s.GetPackByKey(ctx, key)
-	if err != nil {
-		t.Fatalf("GetPackByKey: %v", err)
-	}
-	rp := store.RemotePack{PackID: pack.ID, Destination: dest, UploadedRunID: runID}
+	rp := store.RemotePack{Destination: dest, UploadedRunID: runID}
 	rp.ChecksumAlgo, rp.Checksum, rp.VerifiedAtNs = landedChecksum(fingerprinted)
-	if err := s.InsertRemotePack(ctx, rp); err != nil {
-		t.Fatalf("InsertRemotePack: %v", err)
+	if err := s.RecordPack(ctx, store.PackWrite{
+		Pack:    store.Pack{PackKey: key, SizeBytes: 1, CreatedRunID: runID},
+		Members: []store.PackMember{{ContentID: contentID, ByteOffset: 512, ByteLength: 1}},
+	}, rp); err != nil {
+		t.Fatalf("RecordPack: %v", err)
 	}
 }
 

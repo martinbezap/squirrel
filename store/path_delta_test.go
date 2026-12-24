@@ -170,18 +170,11 @@ func TestListContentMissingOnDestination(t *testing.T) {
 	}
 	for i, destination := range map[int]string{1: "offsite", 2: "other"} {
 		key := digest(byte(0x80 + i))
-		if err := s.InsertPacks(ctx, []PackWrite{{
+		if err := s.RecordPack(ctx, PackWrite{
 			Pack:    Pack{PackKey: key, SizeBytes: 1, CreatedRunID: r1},
 			Members: []PackMember{{ContentID: rows[i].ContentID, ByteLength: 1}},
-		}}); err != nil {
-			t.Fatalf("InsertPacks: %v", err)
-		}
-		pack, err := s.GetPackByKey(ctx, key)
-		if err != nil {
-			t.Fatalf("GetPackByKey: %v", err)
-		}
-		if err := s.InsertRemotePack(ctx, RemotePack{PackID: pack.ID, Destination: destination, UploadedRunID: r1}); err != nil {
-			t.Fatalf("InsertRemotePack: %v", err)
+		}, RemotePack{Destination: destination, UploadedRunID: r1}); err != nil {
+			t.Fatalf("RecordPack: %v", err)
 		}
 	}
 

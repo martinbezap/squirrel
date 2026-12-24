@@ -26,20 +26,11 @@ func seedDestinationState(t *testing.T, s *Store, vID, runID int64, destination 
 	}
 
 	packContent := packContentFixture(t, s, vID, runID, "packed.txt", 0xa2)
-	if err := s.InsertPacks(ctx, []PackWrite{{
-		Pack:    Pack{PackKey: packKey(0x11), SizeBytes: 10, MemberCount: 1, CreatedRunID: runID},
+	if err := s.RecordPack(ctx, PackWrite{
+		Pack:    Pack{PackKey: packKey(0x11), SizeBytes: 10, CreatedRunID: runID},
 		Members: []PackMember{{ContentID: packContent, ByteOffset: 0, ByteLength: 1}},
-	}}); err != nil {
-		t.Fatalf("InsertPacks: %v", err)
-	}
-	pack, err := s.GetPackByKey(ctx, packKey(0x11))
-	if err != nil {
-		t.Fatalf("GetPackByKey: %v", err)
-	}
-	if err := s.InsertRemotePack(ctx, RemotePack{
-		PackID: pack.ID, Destination: destination, UploadedRunID: runID,
-	}); err != nil {
-		t.Fatalf("InsertRemotePack: %v", err)
+	}, RemotePack{Destination: destination, UploadedRunID: runID}); err != nil {
+		t.Fatalf("RecordPack: %v", err)
 	}
 
 	if err := s.UpsertDestinationRunIDVerified(ctx, vID, destination, self.ID, 5, VerifyMethodKopia, false); err != nil {

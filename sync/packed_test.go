@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -31,11 +32,22 @@ func (f *nativeContentFixture) packOf(t *testing.T, runID int64) store.Pack {
 	if len(placements) == 0 {
 		t.Fatalf("placement map of run %d is empty", runID)
 	}
-	pack, err := f.store.GetPackByKey(context.Background(), mustHex(t, placements[0].Pack))
+	records, err := f.store.ListRemotePacks(context.Background(), "vault")
 	if err != nil {
-		t.Fatalf("GetPackByKey: %v", err)
+		t.Fatalf("ListRemotePacks: %v", err)
 	}
-	return pack
+	for _, r := range records {
+		if hex.EncodeToString(r.PackKey) != placements[0].Pack {
+			continue
+		}
+		pack, err := f.store.GetPack(context.Background(), r.PackID)
+		if err != nil {
+			t.Fatalf("GetPack: %v", err)
+		}
+		return pack
+	}
+	t.Fatalf("placement map of run %d names pack %s, which is not recorded", runID, placements[0].Pack)
+	return store.Pack{}
 }
 
 func (f *nativeContentFixture) remotePackOf(t *testing.T, runID int64) store.RemotePack {
