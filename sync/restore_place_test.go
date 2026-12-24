@@ -256,6 +256,46 @@ func TestInterruptedContentRestore(t *testing.T) {
 	}
 }
 
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
+
+// TestConcurrentRestoresNeverPlaceAPartialFile: with a second restore of a
+// path half way through writing it, the first one either places its complete
+// bytes or reports an error.
+func TestConcurrentRestoresNeverPlaceAPartialFile(t *testing.T) {
+	dir := t.TempDir()
+	dst := filepath.Join(dir, "a.txt")
+	restore := func(r io.Reader) error {
+		pl := restorePlacer{target: dir}
+		_, err := pl.place("a.txt", r, nil, time.Unix(1, 0))
+		return err
+	}
+	halfWritten, finish, second := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	pause := readerFunc(func([]byte) (int, error) {
+		close(halfWritten)
+		<-finish
+		return 0, io.EOF
+	})
+	startSecond := readerFunc(func([]byte) (int, error) {
+		go func() { second <- restore(io.MultiReader(strings.NewReader("sec"), pause, strings.NewReader("ond"))) }()
+		<-halfWritten
+		return 0, io.EOF
+	})
+
+	err := restore(io.MultiReader(startSecond, strings.NewReader("first")))
+
+	got, readErr := os.ReadFile(dst)
+	if complete := err == nil && string(got) == "first"; !complete && (err == nil || !errors.Is(readErr, os.ErrNotExist)) {
+		t.Errorf("first restore = %v, a.txt = %q (%v); want its complete bytes, or an error and no file", err, got, readErr)
+	}
+	close(finish)
+	if err := <-second; err != nil || readFile(t, dst) != "second" {
+		t.Errorf("second restore = %v, a.txt = %q; want second", err, readFile(t, dst))
+	}
+	onlyFiles(t, dir, "a.txt")
+}
+
 // TestCancelledRestoreComparesNothing: the content layouts hash the files that
 // are there before writing any, and a cancel ends that too.
 func TestCancelledRestoreComparesNothing(t *testing.T) {
