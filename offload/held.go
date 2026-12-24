@@ -1,7 +1,6 @@
 package offload
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -26,8 +25,8 @@ type UnheldOptions struct {
 // Unheld returns the volume's offloaded files that nothing is proven to hold,
 // in path order. A file is held when a present file on this machine has its
 // content, when a destination other than Without has a verified record of it,
-// or when a required target that is not a destination configured here passes
-// the offload gate on evidence from before the file was offloaded.
+// or when a required target that is not a destination configured here has
+// content-verified evidence covering it, recorded while the path held it.
 func Unheld(ctx context.Context, s *store.Store, opts UnheldOptions) ([]store.FileRow, error) {
 	h, err := loadHolders(ctx, s, opts)
 	if err != nil {
@@ -38,7 +37,8 @@ func Unheld(ctx context.Context, s *store.Store, opts UnheldOptions) ([]store.Fi
 		return nil, err
 	}
 	var out []store.FileRow
-	for _, row := range rows {
+	for _, path := range slices.Sorted(maps.Keys(rows)) {
+		row := rows[path]
 		if row.Status != store.StatusOffloaded {
 			continue
 		}
@@ -50,7 +50,6 @@ func Unheld(ctx context.Context, s *store.Store, opts UnheldOptions) ([]store.Fi
 			out = append(out, row)
 		}
 	}
-	slices.SortFunc(out, func(a, b store.FileRow) int { return cmp.Compare(a.Path, b.Path) })
 	return out, nil
 }
 
@@ -59,54 +58,35 @@ type holders struct {
 	store        *store.Store
 	volumeID     int64
 	destinations []string
-	targets      []*requiredTarget
-}
-
-// requiredTarget is a required target that is not a destination configured
-// here: a peer, or a target only a peer reaches.
-type requiredTarget struct {
-	name string
-	gate *gate
-	// pushes are the successful pushes from this node to the target, oldest
-	// first, and advances every change of its durability vector.
-	pushes   []int64
-	advances []store.DestinationRunIDHistory
+	// targets are the required targets that are not destinations configured
+	// here: peers, and targets only a peer reaches. gate holds their
+	// durability vectors, and advances every applied write of each.
+	targets  []string
+	gate     *gate
+	advances map[string][]store.DestinationRunIDHistory
 }
 
 func loadHolders(ctx context.Context, s *store.Store, opts UnheldOptions) (*holders, error) {
-	h := &holders{store: s, volumeID: opts.VolumeID}
-	for _, name := range slices.Sorted(maps.Keys(opts.Destinations)) {
-		if name != opts.Without && opts.Destinations[name].Verifiable() {
+	h := &holders{store: s, volumeID: opts.VolumeID, advances: map[string][]store.DestinationRunIDHistory{}}
+	for name := range opts.Destinations {
+		if name != opts.Without {
 			h.destinations = append(h.destinations, name)
 		}
 	}
 	for _, name := range opts.Require {
-		if _, configured := opts.Destinations[name]; configured || name == opts.Without {
+		if _, configured := opts.Destinations[name]; configured {
 			continue
 		}
-		t, err := loadRequiredTarget(ctx, s, opts.VolumeID, name)
+		advances, err := s.ListDestinationRunIDHistory(ctx, opts.VolumeID, name)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("list durability advances of %q: %w", name, err)
 		}
-		h.targets = append(h.targets, t)
+		h.targets = append(h.targets, name)
+		h.advances[name] = advances
 	}
-	return h, nil
-}
-
-func loadRequiredTarget(ctx context.Context, s *store.Store, volumeID int64, name string) (*requiredTarget, error) {
-	g, err := loadGate(ctx, s, volumeID, []string{name}, store.NowNs(), 0)
-	if err != nil {
-		return nil, err
-	}
-	pushes, err := s.ListSuccessfulPushRunIDs(ctx, volumeID, name)
-	if err != nil {
-		return nil, fmt.Errorf("list pushes to %q: %w", name, err)
-	}
-	advances, err := s.ListDestinationRunIDHistory(ctx, volumeID, name)
-	if err != nil {
-		return nil, fmt.Errorf("list durability advances of %q: %w", name, err)
-	}
-	return &requiredTarget{name: name, gate: g, pushes: pushes, advances: advances}, nil
+	var err error
+	h.gate, err = loadGate(ctx, s, opts.VolumeID, h.targets, store.NowNs(), 0)
+	return h, err
 }
 
 func (h *holders) holds(ctx context.Context, row store.FileRow) (bool, error) {
@@ -125,8 +105,8 @@ func (h *holders) holds(ctx context.Context, row store.FileRow) (bool, error) {
 			return verified, err
 		}
 	}
-	for _, t := range h.targets {
-		held, err := h.targetHolds(ctx, t, row)
+	for _, target := range h.targets {
+		held, err := h.targetHolds(ctx, target, row)
 		if err != nil || held {
 			return held, err
 		}
@@ -134,37 +114,49 @@ func (h *holders) holds(ctx context.Context, row store.FileRow) (bool, error) {
 	return false, nil
 }
 
-// targetHolds runs the offload gate, which is written for present files, on an
-// offloaded row as of its offload run. For a target this node pushes to, a
-// push has to fall between the file's appearance and that run: pushes send
-// present files only, while the vector of a later push covers the file's run
-// all the same. For any other target the vector has to have covered the file
-// before the offload run started.
-func (h *holders) targetHolds(ctx context.Context, t *requiredTarget, row store.FileRow) (bool, error) {
+// targetHolds reports whether a required target's vector covers the row's
+// content, content-verified, and already did while the path held it: between
+// the start of the run it appeared in and the start of the run that offloaded
+// it. Pushes send present files only, so a later vector covers the run of a
+// file the target never got.
+func (h *holders) targetHolds(ctx context.Context, target string, row store.FileRow) (bool, error) {
 	if !row.StatusChangedRunID.Valid {
 		return false, nil
 	}
-	offloadRun := row.StatusChangedRunID.Int64
-	t.gate.lastPush[t.name] = 0
-	if len(t.pushes) > 0 {
-		before, _ := slices.BinarySearch(t.pushes, offloadRun)
-		if before == 0 {
-			return false, nil
-		}
-		appeared, err := h.appearedRunID(ctx, row)
-		if err != nil {
-			return false, err
-		}
-		t.gate.lastPush[t.name] = t.pushes[before-1]
-		row.StatusChangedRunID.Int64 = appeared
-	} else {
-		covered, err := h.coveredBefore(ctx, t, row, offloadRun)
-		if err != nil || !covered {
-			return false, err
-		}
+	originNode, originRun, err := h.gate.origin(ctx, row)
+	if err != nil {
+		return false, err
 	}
-	failures, err := t.gate.check(ctx, row)
-	return err == nil && len(failures) == 0, err
+	comp, ok := h.gate.vectors[target][originNode]
+	if !ok || comp.coveredRun < originRun {
+		return false, nil
+	}
+	if verified, err := h.gate.methodVerified(ctx, target, comp, row); err != nil || !verified {
+		return false, err
+	}
+	appeared, err := h.appearedRunID(ctx, row)
+	if err != nil {
+		return false, err
+	}
+	from, err := h.runStart(ctx, appeared)
+	if err != nil {
+		return false, err
+	}
+	until, err := h.runStart(ctx, row.StatusChangedRunID.Int64)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(h.advances[target], func(a store.DestinationRunIDHistory) bool {
+		return a.OriginNodeID == originNode && a.OriginRunID >= originRun && a.AtNs > from && a.AtNs < until
+	}), nil
+}
+
+func (h *holders) runStart(ctx context.Context, runID int64) (int64, error) {
+	run, err := h.store.GetRun(ctx, runID)
+	if err != nil {
+		return 0, fmt.Errorf("lookup run %d: %w", runID, err)
+	}
+	return run.StartedAtNs, nil
 }
 
 // appearedRunID is the run since which the path holds the row's content: its
@@ -181,20 +173,4 @@ func (h *holders) appearedRunID(ctx context.Context, row store.FileRow) (int64, 
 		}
 	}
 	return appeared, nil
-}
-
-// coveredBefore reports whether the target's vector reached the row's content
-// before the offload run started.
-func (h *holders) coveredBefore(ctx context.Context, t *requiredTarget, row store.FileRow, offloadRun int64) (bool, error) {
-	originNode, originRun, err := t.gate.origin(ctx, row)
-	if err != nil {
-		return false, err
-	}
-	run, err := h.store.GetRun(ctx, offloadRun)
-	if err != nil {
-		return false, fmt.Errorf("lookup offload run %d: %w", offloadRun, err)
-	}
-	return slices.ContainsFunc(t.advances, func(a store.DestinationRunIDHistory) bool {
-		return a.OriginNodeID == originNode && a.OriginRunID >= originRun && a.AtNs < run.StartedAtNs
-	}), nil
 }

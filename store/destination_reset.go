@@ -90,23 +90,6 @@ func (s *Store) DestinationRecordsContent(ctx context.Context, contentID int64, 
 	return has, nil
 }
 
-// ListSuccessfulPushRunIDs returns, oldest first, the successful sync runs
-// this node pushed from the volume to destination. The runs a peer opened here
-// to push to this node share the kind and carry no shallow flag.
-func (s *Store) ListSuccessfulPushRunIDs(ctx context.Context, volumeID int64, destination string) ([]int64, error) {
-	return queryRows(ctx, s.db, `
-		SELECT id FROM runs
-		WHERE kind = 'sync' AND status = 'success'
-		  AND volume_id = ? AND destination = ?
-		  AND (peer_node_id IS NULL OR shallow IS NOT NULL)
-		ORDER BY id
-	`, func(sc rowScanner) (int64, error) {
-		var id int64
-		err := sc.Scan(&id)
-		return id, err
-	}, volumeID, destination)
-}
-
 // ResetDestination forgets everything the index records about a destination's
 // remote state — its per-content, per-pack and per-mirror-path upload
 // ledgers, its live durability vector, and its push-freshness maxima — so the next sync treats

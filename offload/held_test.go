@@ -47,7 +47,6 @@ func (f *heldFixture) pull(target string, run int64) {
 	f.t.Helper()
 	self := selfNode(f.t, f.s)
 	seedVerifiedComponent(f.t, f.s, f.vol.ID, target, self.ID, run)
-	seedRelayedFreshness(f.t, f.s, f.vol.ID, target, self.ID, run)
 }
 
 func (f *heldFixture) introducedAt(name string) int64 {
@@ -152,7 +151,7 @@ func TestUnheldRelayedTargetCoveredOnlySinceTheOffload(t *testing.T) {
 	f.want(false, []string{"offsite"})
 }
 
-// A run a peer opened here to push to this node is no push to that peer.
+// A run a peer opened here to push to this node is no evidence about it.
 func TestUnheldInboundPeerRunIsNoPush(t *testing.T) {
 	f := newHeldFixture(t)
 	ctx := context.Background()

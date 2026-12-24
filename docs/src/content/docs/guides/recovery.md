@@ -90,11 +90,12 @@ that restore them. Something else holds a file when one of these is true:
 - another configured destination has a verified record of it, which a kopia
   repository never does;
 - a target in `offload_requires` that isn't a destination on this machine, such
-  as a peer, had it before the file was offloaded.
+  as a peer, has content-verified evidence covering it, recorded while the file
+  was on this machine and before it was offloaded.
 
 Restore the files, `squirrel index` the volume, and run the reset again. When
-they can't be restored, `--forget-offloaded` resets anyway and notes their number
-on the reset's run. `--dry-run` lists them without changing anything.
+they can't be restored, `--forget-offloaded` resets anyway. `--dry-run` lists
+them without changing anything.
 
 No sync sends a recorded object or pack again, so a `verify` alarm over a damaged
 or missing one takes a reset. Its steps, which restore the offloaded files first,
