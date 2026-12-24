@@ -205,6 +205,28 @@ func TestAWrongKeyFileIsRefusedBeforeAnythingIsWritten(t *testing.T) {
 	})
 }
 
+// The first key names every file: a key file that has it elsewhere is told to
+// move it up, and one that lost it to be put back.
+func TestAnotherFirstKeyIsToldWhatToPutRight(t *testing.T) {
+	f := setupNativeContentFixture(t, localContent, "1B").encrypt(t)
+	k, first := f.keyFile(t)
+	both, err := keys.AddKey(first, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.useKeyFile(t, both)
+	if err := f.gate(t, "pics", true); err != nil {
+		t.Fatal(err)
+	}
+	second := both[len(first):]
+	_, other := testKeyFile(t, 1)
+
+	f.useKeyFile(t, slices.Concat(second, first))
+	requireRefusal(t, f.gate(t, "pics", false), "key 2 in it did", k.Fingerprints()[0], "put that key's line first")
+	f.useKeyFile(t, slices.Concat(other, second))
+	requireRefusal(t, f.gate(t, "pics", false), "no other key in it did", "put the key file of this root back")
+}
+
 // A root marker that does not open, or can't be read, stops a push and
 // leaves the root readable to a key file that opens a volume's marker.
 func TestADamagedRootMarkerStillLetsTheRootBeRead(t *testing.T) {

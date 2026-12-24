@@ -112,9 +112,26 @@ func (o openedRoot) readMarker(ctx context.Context, dest *config.Destination, tr
 		return o, nil
 	}
 	if m.Check != o.names.marker() {
-		return openedRoot{}, fmt.Errorf("destination %q: the first key in %s is not the one that named the files on this root, so none of them would be found — put the key file of this root back: %w", dest.Name, dest.KeyFile, ErrRefused)
+		return openedRoot{}, fmt.Errorf("destination %q: the first key in %s is not the one that named the files on this root, so none of them would be found; %s: %w", dest.Name, dest.KeyFile, firstKeyAdvice(o.keys, m.Check), ErrRefused)
 	}
 	return o, nil
+}
+
+// firstKeyAdvice is what to put right when the first key of k is not the one
+// a root's marker holds check of: move the key that is to the top, or put
+// this root's key file back.
+func firstKeyAdvice(k *keys.File, check string) string {
+	for i, identity := range k.Identities() {
+		alone, err := keys.Parse([]byte(identity.(fmt.Stringer).String()))
+		if err != nil {
+			continue
+		}
+		naming := alone.NamingKey()
+		if (namer{key: &naming}).marker() == check {
+			return fmt.Sprintf("key %d in it did (fingerprint %s), so put that key's line first", i+1, alone.Fingerprints()[0])
+		}
+	}
+	return "no other key in it did, so put the key file of this root back, from your kit"
 }
 
 func (o openedRoot) parseMarker(stored []byte) (rootMarker, error) {

@@ -180,7 +180,8 @@ it every time it opens an encrypted destination:
 - **A volume marker is damaged:** move it away, keeping it, and run `--init`,
   which writes it again. The message of a push and of `verify` says so.
 - **`check` differs:** refused. The first key in the key file is not the one
-  this root's names were derived from.
+  this root's names were derived from. When another key in the file is, the
+  message names it and says to put its line first.
 - **Missing, and the root holds files outside `.squirrel-staging`:** a push is
   refused. `--init` writes it back only if this volume's directory exists and
   its volume marker opens. Restore, recover and verify go on, since a file
