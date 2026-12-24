@@ -17,6 +17,11 @@ Severity scale:
 Walk metadata: squirrel @ branch `claude/open-source-comparison-zdbadt`,
 rclone 1.74.1, SeaweedFS 3.80, kopia 0.21.1, testbed of 2026-07-23.
 
+*Since [native-crypt.md](native-crypt.md), squirrel has no rclone, no
+`s3`, `b2` or `gcs` destinations, no `crypt` block and no content-addressed
+layout. Entries about them stay as the walk found them, and a note under each
+says so. Buckets return with squirrel's own cloud transport.*
+
 ---
 
 ## Checkpoint 1 — bootstrap day
@@ -34,6 +39,9 @@ Squirrel owns rclone.conf and hides rclone everywhere else, but crypt
 config leaks the `rclone obscure` step (4 manual invocations for two
 crypt destinations). Accepting plaintext-via-env and obscuring
 internally would match the "squirrel owns the rclone surface" stance.
+
+*Since: rclone and the `crypt` block are gone. An encrypted destination takes a
+key file that `squirrel key new` writes, so there is no password to prepare.*
 
 **F3 · S2 — ~~the peer-token matrix is easy to wire wrong.~~ (`squirrel node pair`, #171)** One
 nas↔htpc relationship needs four token bindings across two files
@@ -70,6 +78,8 @@ b2 renders `account`/`key`; and `TestRcloneSectionKeysMatchRcloneSchema`
 pins every rclone-backed type's rendered keys to rclone's real option
 names so a new backend can't repeat the class.
 
+*Since: squirrel logs in to sftp itself; no rclone.conf is rendered.*
+
 **F6 · S1 — ~~a failing rclone destination is undiagnosable from
 squirrel's output.~~ (stderr tail on the run row, #174)** The scheduler log and the CLI both surface only
 `rclone: rclone exit: exit status 1` — no stderr, no hint (auth? host
@@ -78,6 +88,8 @@ a `status=failed` run. Diagnosing F5 required hand-driving rclone
 against squirrel's generated conf — exactly the "you never touch
 rclone" boundary the README promises. Failure paths are supposed to
 be first-class; this is the single worst violation found so far.
+
+*Since: no rclone destination is left.*
 
 **F7 · S3 — ~~`transferred=0` is ambiguous.~~ (#179)** homepc's docs → nas sync
 (receiver already had identical content) prints the same
@@ -166,6 +178,9 @@ slash-trimmed; pinned by tests. *Process lesson for the log: every
 "success" the scheduler reported for s3archive during this era was a
 write to the wrong bucket.*
 
+*Since: bucket destinations are refused at config load until the cloud
+transport.*
+
 **F13 · S1 — ~~packed durability advances past a pending pack
 fingerprint~~ (real bug #3, fixed in #178).** Mechanism, from the
 DB evidence plus `packedHandler.certifyPacked`: the "no advance while
@@ -212,6 +227,8 @@ trail.~~ (#174)** `runs` shows bug-era cloudbox failures as `failed` with a
 blank ERROR column, while kopia failures carry their full message. The
 run row is the permanent record; for rclone it preserves no evidence
 at all (compounding F6, which is about the live surfaces).
+
+*Since: no rclone run is left.*
 
 **F16 · S2 — ~~per-destination sync coverage is invisible at a glance.~~ (coverage grid, #177)**
 The TUI dashboard and volumes tab show a single "LAST SYNC" cell per
@@ -304,6 +321,9 @@ may be named in `offload_requires` again. Every other mirror is still rejected
 at load: an rclone mirror (crypt, or on s3, b2, gcs) compares by checksum or
 size+mtime, and a native sftp mirror reads nothing back.
 
+*Since: there is no crypt mirror. Encryption is on the packed layout, and an
+encrypted packed destination can gate offload.*
+
 ## Checkpoints 4–5 — trip return + offload day
 
 **F22 · S2 — ~~gate refusals are per-file walls of jargon that can't
@@ -355,6 +375,9 @@ rclone timeout fired, no run failed, no surface showed anything wrong
 hand. Needs: per-destination workers (or at least a stall timeout +
 skip), rclone invocations bounded by --contimeout/--timeout, and the
 TUI showing "in flight since HH:MM" per pair.
+
+*Since: there is no rclone process to bound or kill; squirrel's own transports
+carry the stall timeout.*
 
 **F24 · S3 — ~~trip-return catch-up worked perfectly but invisibly.~~ (catch-up note, #179)**
 404 new photos: indexed and pushed to the hub in a single 30 s
@@ -497,6 +520,9 @@ recovery on one side cannot assume. `recovery.md` now describes the verb
 rather than carrying a parallel manual procedure, so the two cannot
 drift (#193).
 
+*Since: there is no crypt mirror and no content-addressed layout to restore
+from.*
+
 **Not walked:** `offload_max_evidence_age` staleness refusals (the
 gate currently refuses CA evidence earlier, on verify-method — F29 —
 so the staleness path can't be reached end-to-end; it is
@@ -617,6 +643,8 @@ native-mirror.md flushes once per batch and writes several paths at once
 count is gone. Rerun, a first push to the exFAT image takes 15–29 s against
 rclone's 19–25 s, and 50 s against 47 s at a 20 ms round trip.
 
+*Since: rclone is gone; the comparison is what the walk measured then.*
+
 Observed, by design: a copy corrupted in place on the local mirror, size and
 mtime kept, passed two verify passes because each re-reads only a tenth of
 the bytes; the restore's BLAKE3 refused it. Until its turn in the rotation,
@@ -694,3 +722,6 @@ shakedown on real backends. The walk exercised the chain against the
 testbed (SeaweedFS S3, sftp, kopia); offload has still never run
 against a real cold archive, and F29's fix in particular changes
 exactly the gate that shakedown is meant to test.
+
+*Since: there is no cold archive to shake down until the cloud transport. The
+reference setup's offsite is an encrypted packed sftp destination.*
