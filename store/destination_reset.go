@@ -69,6 +69,44 @@ func countDestinationRecordedState(ctx context.Context, q rowQuerier, destinatio
 	return c, nil
 }
 
+// DestinationRecordsContent reports whether the index records an upload of the
+// content to destination, verified or not: a per-hash object, a pack it is a
+// member of, or a mirror path in any state.
+func (s *Store) DestinationRecordsContent(ctx context.Context, contentID int64, destination string) (bool, error) {
+	var has bool
+	err := s.db.QueryRowContext(ctx, `
+		SELECT
+			EXISTS (SELECT 1 FROM remote_objects WHERE content_id = ?1 AND destination = ?2)
+			OR EXISTS (
+				SELECT 1 FROM pack_members pm
+				JOIN remote_packs rp ON rp.pack_id = pm.pack_id
+				WHERE pm.content_id = ?1 AND rp.destination = ?2
+			)
+			OR EXISTS (SELECT 1 FROM remote_paths WHERE content_id = ?1 AND destination = ?2)
+	`, contentID, destination).Scan(&has)
+	if err != nil {
+		return false, fmt.Errorf("lookup upload records of content %d on %q: %w", contentID, destination, err)
+	}
+	return has, nil
+}
+
+// ListSuccessfulPushRunIDs returns, oldest first, the successful sync runs
+// this node pushed from the volume to destination. The runs a peer opened here
+// to push to this node share the kind and carry no shallow flag.
+func (s *Store) ListSuccessfulPushRunIDs(ctx context.Context, volumeID int64, destination string) ([]int64, error) {
+	return queryRows(ctx, s.db, `
+		SELECT id FROM runs
+		WHERE kind = 'sync' AND status = 'success'
+		  AND volume_id = ? AND destination = ?
+		  AND (peer_node_id IS NULL OR shallow IS NOT NULL)
+		ORDER BY id
+	`, func(sc rowScanner) (int64, error) {
+		var id int64
+		err := sc.Scan(&id)
+		return id, err
+	}, volumeID, destination)
+}
+
 // ResetDestination forgets everything the index records about a destination's
 // remote state — its per-content, per-pack and per-mirror-path upload
 // ledgers, its live durability vector, and its push-freshness maxima — so the next sync treats
@@ -84,13 +122,16 @@ func countDestinationRecordedState(ctx context.Context, q rowQuerier, destinatio
 // assertions while leaving the history intact. The contents and files rows —
 // the content squirrel must never lose track of — are untouched.
 //
+// forgottenOffloaded counts the offloaded files the caller found that only
+// this destination is known to hold, and goes into the run's note.
+//
 // The reset is itself recorded as a run: a kind='audit' row (the run kinds
 // are fixed by a CHECK, so this reuses the destination-scoped audit shape
 // BeginRemoteVerifyRun already uses — volume_id and destination NULL) whose
 // runs_audit trail carries a 'reset-destination' note with the destination
 // name and the cleared counts. Everything runs in one transaction: on any
 // error nothing is cleared and no run is recorded, so a reset is all-or-nothing.
-func (s *Store) ResetDestination(ctx context.Context, destination string) (int64, DestinationResetCounts, error) {
+func (s *Store) ResetDestination(ctx context.Context, destination string, forgottenOffloaded ...int) (int64, DestinationResetCounts, error) {
 	if destination == "" {
 		return 0, DestinationResetCounts{}, fmt.Errorf("ResetDestination: destination must be non-empty")
 	}
@@ -118,6 +159,9 @@ func (s *Store) ResetDestination(ctx context.Context, destination string) (int64
 	}
 	note := resetNotePrefix(destination) + fmt.Sprintf("objects=%d packs=%d paths=%d vector=%d freshness=%d",
 		counts.RemoteObjects, counts.RemotePacks, counts.RemotePaths, counts.VectorComponents, counts.FreshnessRows)
+	for _, n := range forgottenOffloaded {
+		note += fmt.Sprintf(" offloaded=%d", n)
+	}
 	if err := appendRunAuditTx(ctx, tx,
 		RunAuditEntry{RunID: runID, Transition: TransitionResetDestination, Note: note}, atNs); err != nil {
 		return 0, DestinationResetCounts{}, err
