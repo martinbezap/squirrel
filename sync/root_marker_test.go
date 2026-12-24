@@ -503,15 +503,3 @@ func TestMarkersLeaveARootEmpty(t *testing.T) {
 		t.Fatalf("treeEmpty(pics) = %v, %v", empty, err)
 	}
 }
-
-// faultyOpen opens a destination whose transport fails from the first call
-// at matches.
-func faultyOpen(at func(transportCall) bool) func(context.Context, *config.Destination) (transport, error) {
-	return func(ctx context.Context, dest *config.Destination) (transport, error) {
-		raw, err := openDestinationTransport(ctx, dest)
-		if err != nil {
-			return nil, err
-		}
-		return &faultTransport{transport: raw, crashAt: at, mode: crashBefore}, nil
-	}
-}
