@@ -88,7 +88,7 @@ offloaded file you did not restore stays without a fingerprint.
 
 An encrypted destination sends nothing where a file is already at the name.
 squirrel downloads that file instead and takes it only if it decrypts to the
-expected content, so this costs a download rather than room on the server.
+expected content, so such a file costs a download and leaves no second copy.
 :::
 
 ## Reading a pass
