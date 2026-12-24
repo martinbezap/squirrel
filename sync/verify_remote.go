@@ -378,7 +378,7 @@ func (p *packedPass) losePack(ctx context.Context, row store.RemotePackRecord) e
 
 func (p *packedPass) noteStoredAs(hash []byte, name string) {
 	key := hex.EncodeToString(hash)
-	if path.Base(name) == key {
+	if p.rep == nil || path.Base(name) == key {
 		return
 	}
 	if p.rep.StoredAs == nil {

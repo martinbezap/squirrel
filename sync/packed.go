@@ -275,7 +275,7 @@ func (h *packedHandler) rootFile(r store.RecordedUpload) (string, int64) {
 }
 
 // withdrawProof does for the lacking records what a verify pass does for the
-// artifacts it finds missing.
+// artifacts it finds missing, through a pass that reports nothing.
 func (h *packedHandler) withdrawProof(ctx context.Context, lacking []store.RecordedUpload) error {
 	pass := &packedPass{s: h.store, dest: h.dest, lostIn: map[int64]bool{}}
 	done := map[string]bool{}
