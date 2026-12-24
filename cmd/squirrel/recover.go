@@ -320,6 +320,8 @@ func recordRecovery(cmd *cobra.Command, plan recoverPlan) {
 func recoverVolumesPhase(cmd *cobra.Command, cfg *config.Config, plan recoverPlan, opts recoverOptions) (bool, error) {
 	if !confirmPhase(cmd, opts, fmt.Sprintf(
 		"phase 2: restore %d volume(s) from %s into their configured paths?", len(plan.volumes), plan.dest.Name)) {
+		fmt.Fprintf(cmd.OutOrStdout(), "The index is installed and no volume has been restored. "+
+			"To restore them, run recover again. %s.\n", unfinishedRecoveryWarning)
 		return false, nil
 	}
 	if err := claimVolumeFolders(cmd, cfg, plan.volumes); err != nil {
