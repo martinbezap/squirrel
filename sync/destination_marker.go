@@ -172,7 +172,7 @@ func (h *destinationRoot) checkPusher(ctx context.Context, name, node string) er
 	if node == self.Name {
 		return nil
 	}
-	return fmt.Errorf("destination %q: %s at %s says node %q pushes volume %q, and this index belongs to node %q, but one node pushes a volume to a packed destination. If this machine replaces %q, recover that index with `squirrel recover --from %s`; otherwise give this one a destination root of its own: %w",
+	return fmt.Errorf("destination %q: %s at %s says node %q pushes volume %q, and this index belongs to node %q, but one node pushes a volume to a packed destination. If this machine replaces %q and the destination holds its index snapshot, recover it with `squirrel recover --from %s`; otherwise give this machine a destination root of its own: %w",
 		h.dest.Name, volmark.MarkerName, h.where(name), node, h.volumeDir, self.Name, node, h.dest.Name, ErrRefused)
 }
 

@@ -130,7 +130,10 @@ passes.
 A machine that replaces the old one
 [recovers its index](/squirrel/guides/recovery/) with
 `squirrel recover --from <destination>`, which keeps the node name, and pushes
-on. Any other machine needs a destination `root` of its own.
+on. That takes an [index snapshot](/squirrel/configuration/index-snapshots/) at
+the destination. There is none with `[backups] cloud = false`, or when no sync
+there has succeeded. Then, and for any other machine, the way out is a
+destination `root` of its own, which gets everything uploaded again.
 
 An index takes its node name from
 [`node_name`](/squirrel/reference/configuration/) when it is created. Changing the

@@ -132,7 +132,7 @@ func TestPackedPushRefusesAnotherNodesVolume(t *testing.T) {
 				if run, err := f.store.GetRun(context.Background(), rep.RunID); err != nil || run.Status != store.RunStatusRefused {
 					t.Fatalf("init=%v: recorded run = %+v, %v; want it refused", init, run, err)
 				}
-				for _, part := range []string{`node "other-node"`, fmt.Sprintf("node %q", self.Name), "squirrel recover --from vault", "root of its own"} {
+				for _, part := range []string{`node "other-node"`, fmt.Sprintf("node %q", self.Name), "squirrel recover --from vault", "index snapshot", "root of its own"} {
 					if !strings.Contains(err.Error(), part) {
 						t.Fatalf("refusal = %q, want it to hold %q", err, part)
 					}
