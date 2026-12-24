@@ -41,17 +41,17 @@ func newSplitMachine(t *testing.T, layout string) lostMachine {
 
 func (m lostMachine) otherDest() string { return filepath.Join(m.root, "other-dest") }
 
-// emptyFolder removes the volume's folder and, unless missing is wanted,
-// creates it again without anything in it.
-func (m lostMachine) emptyFolder(t *testing.T, volume string, missing bool) {
+// emptyDocs removes the docs folder and, unless missing is wanted, creates it
+// again without anything in it.
+func (m lostMachine) emptyDocs(t *testing.T, missing bool) {
 	t.Helper()
-	if err := os.RemoveAll(m.path(volume)); err != nil {
+	if err := os.RemoveAll(m.path("docs")); err != nil {
 		t.Fatal(err)
 	}
 	if missing {
 		return
 	}
-	if err := os.MkdirAll(m.path(volume), 0o755); err != nil {
+	if err := os.MkdirAll(m.path("docs"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -75,7 +75,7 @@ func TestRecoverNamesTheVolumesItLeavesOut(t *testing.T) {
 				m := newSplitMachine(t, layout)
 				m.lose(t)
 				if !missing {
-					m.emptyFolder(t, "docs", false)
+					m.emptyDocs(t, false)
 				}
 
 				plan := runCLI(t, m.args("recover", "--from", "backup")...)
@@ -112,7 +112,7 @@ func TestRestoreBringsBackALostFolder(t *testing.T) {
 	for name, missing := range folderStates {
 		t.Run(name, func(t *testing.T) {
 			m := newSplitMachine(t, "packed")
-			m.emptyFolder(t, "docs", missing)
+			m.emptyDocs(t, missing)
 
 			out, err := runCLIExpectErr(t, "--config", m.cfgPath, "index", "docs")
 			if !missing && !strings.Contains(err.Error(), "`squirrel restore docs`") {
@@ -136,7 +136,7 @@ func TestRestoreBringsBackALostFolder(t *testing.T) {
 // neither refusal leads to the other.
 func TestFolderHoldingOtherFilesIsLeftAlone(t *testing.T) {
 	m := newSplitMachine(t, "packed")
-	m.emptyFolder(t, "docs", false)
+	m.emptyDocs(t, false)
 	writeTestFile(t, filepath.Join(m.path("docs"), "a.txt.new"), "saved after the loss")
 
 	if _, err := runCLIExpectErr(t, "--config", m.cfgPath, "index", "docs"); !strings.Contains(err.Error(), "move anything the folder holds elsewhere") {
@@ -155,15 +155,15 @@ func TestFolderHoldingOtherFilesIsLeftAlone(t *testing.T) {
 // keeps index refusing the folder, and works once its cause is gone.
 func TestFailedRestoreLeavesALostFolderUnclaimed(t *testing.T) {
 	m := newSplitMachine(t, "packed")
-	m.emptyFolder(t, "docs", true)
+	m.emptyDocs(t, true)
 	away := m.otherDest() + ".away"
 	if err := os.Rename(m.otherDest(), away); err != nil {
 		t.Fatal(err)
 	}
 
-	runCLIExpectErr(t, "--config", m.cfgPath, "restore", "docs")
+	_, _ = runCLIExpectErr(t, "--config", m.cfgPath, "restore", "docs")
 
-	runCLIExpectErr(t, "--config", m.cfgPath, "index", "docs")
+	_, _ = runCLIExpectErr(t, "--config", m.cfgPath, "index", "docs")
 	if err := os.Rename(away, m.otherDest()); err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +175,7 @@ func TestFailedRestoreLeavesALostFolderUnclaimed(t *testing.T) {
 func TestStatusFlagsAMissingFolder(t *testing.T) {
 	m := newSplitMachine(t, "packed")
 	healthy := runCLI(t, "--config", m.cfgPath, "status", "docs")
-	m.emptyFolder(t, "docs", true)
+	m.emptyDocs(t, true)
 
 	out, _ := runCLIExpectErr(t, "--config", m.cfgPath, "status", "docs")
 
