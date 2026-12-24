@@ -323,7 +323,6 @@ func (u *keyUser) follow(said string) {
 	case has("take only that line out"):
 		u.repair(said)
 	case has("They share no key"):
-		u.wantRecordedNamed(said)
 		u.saveNewKit()
 	case has("copy what is missing in"):
 		u.copyIn(strings.Split(lackedKeys.FindStringSubmatch(said)[1], ", "))
@@ -336,6 +335,7 @@ func (u *keyUser) follow(said string) {
 			u.firstSetup()
 		}
 	case has("Put each key that"):
+		u.wantSharedKey(said)
 		u.merge(keyLines(u.kit))
 		u.saveNewKit()
 	case has("save the key file as a new one"):
@@ -347,16 +347,49 @@ func (u *keyUser) follow(said string) {
 	u.nothingThrownAway()
 }
 
-func (u *keyUser) wantRecordedNamed(said string) {
+func (u *keyUser) sharesKey() bool {
+	held := keyLines(u.keyFileContent())
+	return slices.ContainsFunc(keyLines(u.kit), func(line string) bool { return slices.Contains(held, line) })
+}
+
+// kitOfOtherKeys checks what `key check` answers to a kit with no key in common
+// with the key file: the line for a lacking key when the kit holds every
+// recorded one, and to change neither when it doesn't.
+func (u *keyUser) kitOfOtherKeys() {
 	u.t.Helper()
-	check, _ := u.recorded()
-	for _, print := range check.Fingerprints {
-		if !strings.Contains(said, print) {
-			u.t.Errorf("does not name recorded key %s:\n%s", print, said)
-		}
+	file := status.InspectKeyFile(u.keyPath)
+	if len(file.Fingerprints) == 0 || u.kit == "" || u.sharesKey() {
+		return
 	}
-	if strings.Contains(said, "into") {
-		u.t.Errorf("says to copy into a file it has no key in common with:\n%s", said)
+	kit, err := keys.Parse([]byte(u.kit))
+	if err != nil {
+		u.t.Fatalf("keys.Parse: %v", err)
+	}
+	recorded, _ := u.recorded()
+	said, err := u.check(u.kit)
+	if err == nil {
+		u.t.Fatalf("matched a kit with no key in common:\n%s", said)
+	}
+	if len(recorded.Fingerprints) > 0 && len(recorded.Lacking(kit.Fingerprints())) == 0 {
+		wantContains(u.t, said, file.LackingLine(recorded))
+		return
+	}
+	_, advice, found := strings.Cut(said, "They share no key")
+	if !found {
+		u.t.Fatalf("does not say that they share no key:\n%s", said)
+	}
+	wantContains(u.t, advice, append([]string{"change neither"}, recorded.Fingerprints...)...)
+	if strings.Contains(advice, "into") {
+		u.t.Errorf("says to copy into the key file:\n%s", said)
+	}
+}
+
+// wantSharedKey keeps a kit with no key in common from being mixed into the key
+// file.
+func (u *keyUser) wantSharedKey(said string) {
+	u.t.Helper()
+	if !u.sharesKey() {
+		u.t.Errorf("says to merge a kit with no key in common:\n%s", said)
 	}
 }
 
@@ -523,6 +556,7 @@ func TestKeyAdviceLeadsOutOfEveryState(t *testing.T) {
 					u := newKeyUser(t, pool, state, indexes[recordName], kitNames(kitState, state.kit, recorded))
 					u.nothingThrownAway()
 					u.commandsAgree()
+					u.kitOfOtherKeys()
 					u.finish()
 				})
 			}
