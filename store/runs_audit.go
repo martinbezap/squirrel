@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -216,8 +217,8 @@ func (k KitCheck) Lacking(held []string) []string {
 	return lacking
 }
 
-// LatestKitCheck returns the newest recorded kit check. When there is none,
-// IsNotFound reports true for the error.
+// LatestKitCheck returns the newest recorded kit check, or the zero KitCheck
+// when there is none.
 func (s *Store) LatestKitCheck(ctx context.Context) (KitCheck, error) {
 	var (
 		check KitCheck
@@ -226,6 +227,9 @@ func (s *Store) LatestKitCheck(ctx context.Context) (KitCheck, error) {
 	err := s.db.QueryRowContext(ctx, `
 		SELECT at_ns, note FROM runs_audit WHERE transition = ? ORDER BY id DESC LIMIT 1
 	`, TransitionKitCheck).Scan(&check.AtNs, &note)
+	if errors.Is(err, sql.ErrNoRows) {
+		return KitCheck{}, nil
+	}
 	if err != nil {
 		return KitCheck{}, fmt.Errorf("look up the latest kit check: %w", err)
 	}

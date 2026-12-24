@@ -334,8 +334,8 @@ func TestKitCheckNewestWins(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()
 
-	if _, err := s.LatestKitCheck(ctx); !IsNotFound(err) {
-		t.Fatalf("LatestKitCheck with none recorded: err = %v, want not found", err)
+	if check, err := s.LatestKitCheck(ctx); err != nil || check.AtNs != 0 {
+		t.Fatalf("LatestKitCheck with none recorded = %+v, %v, want the zero value", check, err)
 	}
 
 	for _, keys := range [][]string{{"aa"}, {"aa", "bb"}, nil} {

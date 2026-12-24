@@ -147,8 +147,8 @@ func buildKeys(ctx context.Context, s *store.Store, cfg *config.Config, now time
 		return Keys{Warnings: []string{w}}, nil
 	}
 	check, err := s.LatestKitCheck(ctx)
-	checked := err == nil
-	if err != nil && !store.IsNotFound(err) {
+	checked := check.AtNs != 0
+	if err != nil {
 		return Keys{}, err
 	}
 

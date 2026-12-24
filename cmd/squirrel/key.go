@@ -67,9 +67,5 @@ func readKeyState(ctx context.Context, s *store.Store, path string) (state keySt
 }
 
 func latestKitCheck(ctx context.Context, s *store.Store) (store.KitCheck, error) {
-	check, err := s.LatestKitCheck(ctx)
-	if store.IsNotFound(err) {
-		return store.KitCheck{}, nil
-	}
-	return check, err
+	return s.LatestKitCheck(ctx)
 }

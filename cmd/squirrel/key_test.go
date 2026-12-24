@@ -138,13 +138,10 @@ func (f keyFixture) recorded() (check store.KitCheck, checked bool) {
 	}
 	defer s.Close()
 	check, err = s.LatestKitCheck(context.Background())
-	if store.IsNotFound(err) {
-		return check, false
-	}
 	if err != nil {
 		f.t.Fatalf("LatestKitCheck: %v", err)
 	}
-	return check, true
+	return check, check.AtNs != 0
 }
 
 func (f keyFixture) wantRecorded(fingerprints ...string) {
