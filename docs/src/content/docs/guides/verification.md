@@ -125,7 +125,9 @@ ways lead back:
   1. move a changed object or pack out of its place and keep it, since a push
      never replaces a file;
   2. run `squirrel destination reset <destination> --yes`, then
-     `squirrel sync <volume>` for each volume that uses the destination.
+     `squirrel sync <volume>` for each volume that uses the destination;
+  3. run `squirrel verify ack <destination>`, because a pass can't clear the
+     alarm after a reset.
 
 The reset forgets what the index records as uploaded there, and the sync sends
 only files that are on this machine. An offloaded file stays on the destination
@@ -157,6 +159,11 @@ Clear it either way:
 squirrel verify archive              # a clean pass clears the alarm itself
 squirrel verify ack archive          # or acknowledge it explicitly
 ```
+
+A clean pass leaves the alarm standing when it could not check everything the
+alarm may be about: it counted files as `unchecked`, or
+[`squirrel destination reset`](/squirrel/guides/recovery/#resetting-a-wrecked-destination)
+has since forgotten what was found. Only `verify ack` clears it then.
 
 The raise and the clear are both recorded, with the operator's name on an
 explicit ack — "someone decided this was fine" stays as auditable as the failure

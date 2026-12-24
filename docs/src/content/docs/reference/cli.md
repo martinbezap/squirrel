@@ -250,7 +250,9 @@ Exactly one positional — the destination name. No flags. Clears the latch rais
 by a verify mismatch so the destination stops showing red; the raise and the
 clear both survive in the audit trail with the operator recorded. What the pass
 found stays in force: acknowledging proves nothing about the bytes. A subsequent
-clean verify pass also clears the alarm on its own.
+clean verify pass also clears the alarm on its own, unless it counted files as
+`unchecked` or the destination was reset after the alarm was raised: then only
+`verify ack` clears it.
 
 ---
 

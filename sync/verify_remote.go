@@ -72,10 +72,13 @@ type RemoteVerifyReport struct {
 	// the destination because it was not clean (#157, F30). A pass on an
 	// already-alarmed destination leaves it false (the latch was already
 	// there). AlarmCleared is true when a clean pass auto-cleared a
-	// previously standing alarm. Both drive the CLI's loud surfacing; the
-	// authoritative state lives in the destination_alarms latch.
+	// previously standing alarm, and AlarmKept when a clean pass left one
+	// standing because it could not check all the alarm may be about. All
+	// three drive the CLI's surfacing; the authoritative state lives in the
+	// destination_alarms latch.
 	AlarmRaised  bool
 	AlarmCleared bool
+	AlarmKept    bool
 }
 
 // RemoteObjectMismatch is one object whose provider checksum no longer
@@ -509,7 +512,7 @@ func recordVerifyOutcome(ctx context.Context, s *store.Store, rep *RemoteVerifyR
 // missing object/pack/copy raises the alarm (idempotent — a re-detection
 // keeps the original "in alarm since"), even when it aborted afterwards: a
 // mirror's findings are already recorded by then. A clean pass auto-clears
-// any standing alarm, recording the clear against this verify run. A pass
+// a standing alarm (see autoClearAlarm). A pass
 // that aborted with no finding proves nothing about the destination's
 // integrity, so it neither raises nor clears — its failed run row is the
 // record.
@@ -529,6 +532,25 @@ func applyVerifyAlarm(ctx context.Context, s *store.Store, rep *RemoteVerifyRepo
 			return fmt.Errorf("raise standing alarm for %q: %w", rep.Destination, err)
 		}
 		rep.AlarmRaised = raised
+		return nil
+	}
+	return autoClearAlarm(ctx, s, rep)
+}
+
+// autoClearAlarm clears a standing alarm after a clean pass, recording the
+// clear against that run. The alarm stays when the pass could not hash an
+// artifact, or when a destination reset has since dropped the records of what
+// was found.
+func autoClearAlarm(ctx context.Context, s *store.Store, rep *RemoteVerifyReport) error {
+	alarm, err := s.GetDestinationAlarm(ctx, rep.Destination)
+	if store.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("look up standing alarm for %q: %w", rep.Destination, err)
+	}
+	if rep.Unchecked > 0 || alarm.Kind == store.AlarmKindVerifyMismatchBeforeReset {
+		rep.AlarmKept = true
 		return nil
 	}
 	cleared, err := s.ClearDestinationAlarm(ctx, rep.Destination, rep.RunID, "")

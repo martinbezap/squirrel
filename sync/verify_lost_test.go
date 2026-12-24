@@ -375,3 +375,49 @@ func TestRefusalNamesTheResetForAnUnfingerprintedFile(t *testing.T) {
 		})
 	}
 }
+
+// TestVerifyKeepsAnAlarmItCannotRecheck: a clean pass leaves the alarm
+// standing when the damaged artifact is still there but the pass did not
+// check it: after a destination reset dropped its record, or without the
+// hash it was recorded under.
+func TestVerifyKeepsAnAlarmItCannotRecheck(t *testing.T) {
+	blind := map[string]func(t *testing.T, f *nativeContentFixture){
+		"reset": func(t *testing.T, f *nativeContentFixture) {
+			if _, _, err := f.store.ResetDestination(context.Background(), "vault"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.push(t, Options{}); err == nil {
+				t.Fatal("a push over a changed pack succeeded")
+			}
+		},
+		"no hash": func(_ *testing.T, f *nativeContentFixture) { f.pair.Destination.HashAlgo = "sha1" },
+	}
+	for name, loseSight := range blind {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			f := setupNativeContentFixture(t, sftpContent, "8B")
+			f.write(t, "a.txt", "a larger file")
+			f.write(t, "b.txt", "alpha")
+			f.index(t)
+			f.mustPush(t)
+			artifact := f.artifactOf(t, "alpha")
+			bad := readArtifact(t, artifact)
+			bad[0] ^= 0xff
+			if err := os.WriteFile(artifact, bad, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if rep := f.verify(t); !rep.AlarmRaised {
+				t.Fatalf("rep = %+v, want the alarm raised", rep)
+			}
+			loseSight(t, f)
+
+			rep := f.verify(t)
+			if !rep.Clean() || rep.AlarmCleared || !rep.AlarmKept {
+				t.Errorf("rep = %+v, want a clean pass that keeps the alarm", rep)
+			}
+			if _, err := f.store.GetDestinationAlarm(ctx, "vault"); err != nil {
+				t.Errorf("standing alarm: %v", err)
+			}
+		})
+	}
+}

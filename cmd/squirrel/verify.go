@@ -124,7 +124,8 @@ func printVerifyReport(out, errOut io.Writer, rep sync.RemoteVerifyReport, runEr
 
 // printVerifyAlarmTransition surfaces the standing-alarm change this pass
 // made: a raised alarm shouts on stderr with how to clear it, an
-// auto-cleared alarm is a quiet confidence line on stdout.
+// auto-cleared alarm is a quiet confidence line on stdout, and one a clean
+// pass leaves standing says how to acknowledge it.
 func printVerifyAlarmTransition(out, errOut io.Writer, rep sync.RemoteVerifyReport) {
 	if rep.AlarmRaised {
 		fmt.Fprintf(errOut, "ALARM %s: verification failed — this destination stays in alarm until a clean `squirrel verify %s` clears it or you run `squirrel verify ack %s`\n",
@@ -132,6 +133,10 @@ func printVerifyAlarmTransition(out, errOut io.Writer, rep sync.RemoteVerifyRepo
 	}
 	if rep.AlarmCleared {
 		fmt.Fprintf(out, "verify %s: standing alarm cleared by this clean pass\n", rep.Destination)
+	}
+	if rep.AlarmKept {
+		fmt.Fprintf(out, "verify %s: standing alarm stays: this pass did not check everything it may be about; run `squirrel verify ack %s` once you have dealt with it\n",
+			rep.Destination, rep.Destination)
 	}
 }
 

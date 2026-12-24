@@ -13,6 +13,11 @@ import (
 // the table without a migration.
 const AlarmKindVerifyMismatch = "verify-mismatch"
 
+// AlarmKindVerifyMismatchBeforeReset marks a verify-mismatch alarm that was
+// standing when its destination was reset. The records of what it found are
+// gone, so only an operator's acknowledgement clears it.
+const AlarmKindVerifyMismatchBeforeReset = "verify-mismatch-before-reset"
+
 // DestinationAlarm is one row of the destination_alarms latch: an abnormal
 // condition on a destination that persists ("latches") until a subsequent
 // clean check auto-clears it or an operator acks it. It is derived standing

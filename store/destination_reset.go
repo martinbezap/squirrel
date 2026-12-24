@@ -112,6 +112,10 @@ func (s *Store) ResetDestination(ctx context.Context, destination string) (int64
 	if err := deleteDestinationRecordedStateTx(ctx, tx, destination); err != nil {
 		return 0, DestinationResetCounts{}, err
 	}
+	if _, err := tx.ExecContext(ctx, `UPDATE destination_alarms SET kind = ? WHERE destination = ?`,
+		AlarmKindVerifyMismatchBeforeReset, destination); err != nil {
+		return 0, DestinationResetCounts{}, fmt.Errorf("mark destination %q alarm as before the reset: %w", destination, err)
+	}
 	note := fmt.Sprintf("destination=%q objects=%d packs=%d paths=%d vector=%d freshness=%d",
 		destination, counts.RemoteObjects, counts.RemotePacks, counts.RemotePaths, counts.VectorComponents, counts.FreshnessRows)
 	if err := appendRunAuditTx(ctx, tx,
