@@ -126,6 +126,37 @@ func (s *Store) HasIrreplaceableLostPath(ctx context.Context, destination string
 	return has, nil
 }
 
+// destinationsLackingLocalContent returns the destinations with a lost row
+// whose content a present file on this machine holds, and no live or
+// displaced row on that destination does.
+func (s *Store) destinationsLackingLocalContent(ctx context.Context) (map[string]bool, error) {
+	names, err := queryRows(ctx, s.db, `
+		SELECT DISTINCT lost.destination FROM remote_paths lost
+		WHERE lost.state = 'lost'
+		  AND EXISTS (
+			SELECT 1 FROM files f
+			WHERE f.content_id = lost.content_id AND f.status = 'present'
+		  )
+		  AND NOT EXISTS (
+			SELECT 1 FROM remote_paths held
+			WHERE held.content_id = lost.content_id AND held.destination = lost.destination
+			  AND held.state IN ('live', 'displaced')
+		  )
+	`, func(sc rowScanner) (string, error) {
+		var name string
+		err := sc.Scan(&name)
+		return name, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("look for destinations lacking a copy: %w", err)
+	}
+	lacking := map[string]bool{}
+	for _, name := range names {
+		lacking[name] = true
+	}
+	return lacking, nil
+}
+
 // ListRemotePathRepairs returns the volume's present paths the destination
 // lost: a lost row holds the path's current content, and no committing or
 // live row does. A push writes them again although the index did not change
