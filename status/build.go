@@ -60,6 +60,9 @@ func BuildWithOptions(ctx context.Context, s *store.Store, cfg *config.Config, o
 	if rep.ConfigDrift, err = configDrift(ctx, s, rep.Now); err != nil {
 		return Report{}, err
 	}
+	if rep.Keys, err = buildKeys(ctx, s, cfg, rep.Now); err != nil {
+		return Report{}, err
+	}
 	for _, name := range sortedVolumeNames(cfg) {
 		vs, err := buildVolume(ctx, s, cfg, self, alarmByDest, cfg.Volumes[name], rep.Now, opts)
 		if err != nil {

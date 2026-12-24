@@ -1,0 +1,146 @@
+package status
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/keys"
+	"github.com/mbertschler/squirrel/store"
+)
+
+// kitCheckEvery is how old the last kit check gets before status asks for one.
+const kitCheckEvery = 30 * 24 * time.Hour
+
+const runKeyCheck = "run `squirrel key check`"
+
+// KeyFile is the state of a key file on disk. It holds no key.
+type KeyFile struct {
+	Path string
+	// Missing is true when there is no file at Path.
+	Missing bool
+	// Err is why a file that is there can't be read as a key file.
+	Err error
+	// Fingerprints names its keys, oldest first. It is empty when Missing or
+	// Err is set.
+	Fingerprints []string
+	// OthersCanRead is true when other users can read the file.
+	OthersCanRead bool
+}
+
+// InspectKeyFile reads the state of the key file at path.
+func InspectKeyFile(path string) KeyFile {
+	k := KeyFile{Path: path}
+	info, err := os.Stat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		k.Missing = true
+		return k
+	}
+	if err != nil {
+		k.Err = fmt.Errorf("key file %s: %w", path, err)
+		return k
+	}
+	// Windows reports every file as readable by all.
+	k.OthersCanRead = runtime.GOOS != "windows" && info.Mode().Perm()&0o044 != 0
+	f, err := keys.Read(path)
+	if err != nil {
+		k.Err = err
+		return k
+	}
+	k.Fingerprints = f.Fingerprints()
+	return k
+}
+
+// ReadableWarning is the line about a key file other users can read, or "".
+func (k KeyFile) ReadableWarning() string {
+	if !k.OthersCanRead {
+		return ""
+	}
+	return fmt.Sprintf("other users can read the key file %s: run `chmod 600` on it", k.Path)
+}
+
+// Keys is what status says about this node's key file and its recovery kit.
+type Keys struct {
+	// Warnings are states of the key file that make the report amber.
+	Warnings []string
+	// Reminder asks for a kit check, or for the key file itself, or is "". It
+	// changes no level.
+	Reminder string
+}
+
+// HasEncryptedDestination reports whether cfg declares a destination squirrel
+// encrypts.
+func HasEncryptedDestination(cfg *config.Config) bool {
+	for _, d := range cfg.Destinations {
+		if d.Encrypted {
+			return true
+		}
+	}
+	return false
+}
+
+// buildKeys is empty for a config that has neither an encrypted destination nor
+// a key file.
+func buildKeys(ctx context.Context, s *store.Store, cfg *config.Config, now time.Time) (Keys, error) {
+	file := InspectKeyFile(keys.Path(cfg.Path))
+	encrypted := HasEncryptedDestination(cfg)
+	if file.Missing && !encrypted {
+		return Keys{}, nil
+	}
+	check, err := s.LatestKitCheck(ctx)
+	checked := err == nil
+	if err != nil && !store.IsNotFound(err) {
+		return Keys{}, err
+	}
+
+	var k Keys
+	if w := file.ReadableWarning(); w != "" {
+		k.Warnings = append(k.Warnings, w)
+	}
+	lost := check.Lacking(file.Fingerprints)
+	switch {
+	case file.Err != nil:
+		k.Warnings = append(k.Warnings, fmt.Sprintf("%v: compare it with your recovery kit", file.Err))
+	case file.Missing && len(lost) > 0:
+		k.Warnings = append(k.Warnings, fmt.Sprintf("there is no key file at %s, and a kit check recorded %s: save your recovery kit there, then %s",
+			file.Path, KeyNames(lost), runKeyCheck))
+	case len(lost) > 0:
+		k.Warnings = append(k.Warnings, fmt.Sprintf("the key file %s lacks %s, which a kit check recorded: copy it back from your recovery kit to its place, then %s",
+			file.Path, KeyNames(lost), runKeyCheck))
+	case file.Missing:
+		k.Reminder = fmt.Sprintf("no key file at %s: save your recovery kit there, or for a first setup run `squirrel key new`", file.Path)
+	case encrypted:
+		k.Reminder = kitCheckReminder(check, checked, file.Fingerprints, now)
+	}
+	return k, nil
+}
+
+// kitCheckReminder asks for a kit check when the last one is too old, or when
+// the key file holds a key it did not see.
+func kitCheckReminder(check store.KitCheck, checked bool, held []string, now time.Time) string {
+	if !checked {
+		return "kit check due (last: never): " + runKeyCheck
+	}
+	age := now.Sub(time.Unix(0, check.AtNs))
+	switch {
+	case age > kitCheckEvery:
+		return fmt.Sprintf("kit check due (last: %d days ago): %s", int(age.Hours()/24), runKeyCheck)
+	case len((store.KitCheck{Fingerprints: held}).Lacking(check.Fingerprints)) > 0:
+		return "kit check due (the key file holds a key no check has seen): " + runKeyCheck
+	}
+	return ""
+}
+
+// KeyNames renders key fingerprints for a message: "key a" or "keys a, b".
+func KeyNames(fingerprints []string) string {
+	if len(fingerprints) == 1 {
+		return "key " + fingerprints[0]
+	}
+	return "keys " + strings.Join(fingerprints, ", ")
+}
