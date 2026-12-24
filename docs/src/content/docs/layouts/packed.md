@@ -1,66 +1,67 @@
 ---
 title: Packed
-description: The content-addressed layout with a size split — large files stay one-object-per-hash, small files are bundled into big immutable tar.zst packs.
+description: An append-only layout that stores large files one object per content hash and bundles small files into immutable tar.zst packs.
 ---
 
-A [content-addressed](/squirrel/layouts/content-addressed/) destination stores
-one object per file. That is ideal until a volume holds a great many *small*
-files: one remote object apiece is slow to write, slow to list, and on some
-providers billed per object.
-
-The **packed** layout is the content-addressed layout with a size split — large
-files stay one-object-per-hash, small files are bundled into a few big immutable
-archives.
+By default a destination [mirrors](/squirrel/layouts/mirror/) the volume's tree.
+A `local` or `sftp` destination can instead use the **packed** layout: an
+append-only store that names content by its BLAKE3 hash and never rewrites or
+moves it. Large files land as one object each. Small files are bundled into a few
+big archives, which spares the destination a great many small writes.
 
 ```toml
 [destinations.archive]
-type   = "sftp"
-host   = "archive.example"
-user   = "u"
-root   = "/data"
-layout = "packed"
-pack_threshold = "1MiB"   # files smaller than this are packed; at/above land as objects
-pack_size      = "512MiB" # target size of one pack before it is closed
+type      = "sftp"
+host      = "archive.example"
+user      = "backup"
+root      = "/data"
+encrypted = false
+layout    = "packed"
+
+pack_threshold = "1MiB"   # smaller files are packed; this size and above land as objects
+pack_size      = "128MiB" # target size of one pack before it is closed
 zstd_level     = 3        # 1 fastest … 4 best
 ```
 
-## Routing by size
+Without them, `pack_threshold` is 32 MiB, `pack_size` 128 MiB and `zstd_level` 3.
 
-Routing is by **size**: content at or above `pack_threshold` lands as
-`objects/<hash>` exactly as in the content-addressed layout (same per-object
-`remote_objects` record and scan-back fingerprint); content below it is bundled.
+With `pack_threshold = "1"` every non-empty file is stored as an object of its
+own.
 
-The destination root therefore holds three streams:
+## What the destination holds
 
-- **`objects/<hash>`** — large files, exactly as content-addressed (shared across
-  volumes, uploaded once per hash).
-- **`packs/<pack-key>`** — one immutable **tar.zst pack** per bundle: small
-  files, hash-sorted into a normalized PAX tar and solid-compressed with zstd
-  (encrypted client-side when the destination has a `crypt` block). The file name
-  is the BLAKE3 of the compressed bytes, so an identical bundle names the same
-  file. A pack is never rewritten or deleted. Content a destination already
-  holds is not sent to it again, and each packed destination receives its own
-  copy.
-- **`packs/map-<run>`** — one **placement map** per sync run: JSONL locating each
-  newly packed content inside its pack, alongside the same
-  `<volume>/index/run-<id>` manifest segment the content-addressed layout writes.
-  See the [placement map format](/squirrel/reference/formats/#placement-map-format).
+```
+<dest.root>/
+  objects/<blake3>          # one large file's raw bytes, shared by all volumes
+  packs/<pack-key>          # a tar.zst archive of small files
+  packs/map-<run>           # where run <run> put each file it packed
+  pictures/index/run-<run>  # what run <run> changed in the volume "pictures"
+```
 
-:::note[On an encrypted destination these names are keyed]
-Add a [`crypt`](/squirrel/layouts/encrypted/) block and packs and objects are
-named by a keyed BLAKE3 hash derived from the crypt passwords rather than by
-their own key, and the per-volume directory with them. Placement maps keep their
-`map-<run>` names so replay order survives without the key. See
-[Encrypted](/squirrel/layouts/encrypted/).
-:::
+- **`objects/<blake3>`** — each content is stored **once** per destination,
+  however many paths or volumes share it. A rename or a reorganisation changes
+  only the path mapping: nothing is uploaded again.
+- **`packs/<pack-key>`** — small files, sorted by hash into a tar archive and
+  compressed with zstd. The name is the BLAKE3 of the compressed bytes. Content
+  the destination already holds is not packed again.
+- **`packs/map-<run>`** — the run's [placement map](/squirrel/reference/formats/#placement-map-format):
+  which pack holds each newly packed content.
+- **`<volume>/index/run-<run>`** — the run's
+  [manifest segment](/squirrel/reference/formats/#manifest-segment-format): the
+  path changes of one volume. Replaying the segments in run order gives the
+  volume's path-to-content mapping, now and at any earlier run.
+
+The volume's `.squirrel-volume` marker and its
+[index snapshots](/squirrel/configuration/index-snapshots/) sit beside `index/`.
 
 ## What a push sends
 
 A push sends what changed since the last successful sync, and every present file
 whose content the index records neither as an object nor in a pack on this
 destination. So files the destination is missing from those records arrive with
-the next `squirrel sync`, also when nothing changed locally. An upload whose
-fingerprint is still pending is recorded, and isn't sent again. The run counts as
+the next `squirrel sync`, also when nothing changed locally. A file that landed without a
+[fingerprint](/squirrel/guides/verification/#fingerprints) is recorded, and isn't
+sent again. The run counts as
 changed in the [run history](/squirrel/concepts/runs/), `--dry-run` reports
 these files too, and the run's manifest segment still lists only the changed
 paths: earlier segments map the others.
@@ -70,41 +71,57 @@ on a root that kept its files, the next sync therefore sends and records every
 present file again; offloaded files are not sent. Small files are bundled anew: a bundle identical to an earlier
 pack takes the same name, and any other lands as a new pack beside the old ones.
 
-## Three-artifact durability
+## How it is written
 
-Durability is **transactional per run and three-artifact**: a run advances the
-destination's durability evidence only once *all three* of its artifacts — every
-pack, the run's `packs/map-<run>`, and its `index/run-<run>` segment — are
-confirmed on the remote **and** every pack has a verified scan-back fingerprint.
+Objects land in batches of up to 64, several at once
+([`concurrency`](/squirrel/reference/configuration/#common-keys)). Packs, the map
+and the segment land one at a time. Each file:
 
-A pack's fingerprint is confirmed as it lands where squirrel writes the
-destination itself — read back through BLAKE3 on a `local` disk, hashed by the
-server's command on `sftp` (see
-[how it is written](/squirrel/layouts/content-addressed/#how-it-is-written)) —
-and read straight back from the provider after upload elsewhere. One check per
-~512 MB pack vouches for every file it holds, the packed analogue of the
-per-object fingerprint. If none is available, the pack is left **pending** with
-a warning and the vector is *not* advanced, so unverified packed content is
-never counted durable.
-[`squirrel verify`](/squirrel/guides/verification/) fills any pending pack
-fingerprint and re-confirms the rest, per pack.
+1. streams into `<volume>/.squirrel-staging/run-<id>/` while BLAKE3 hashes the
+   bytes sent, and is refused if they no longer match the index; it is then
+   flushed to stable storage;
+2. is checked before it gets its name: read back through BLAKE3 on a `local`
+   disk, hashed by the server's `sha256sum` (or the command
+   [`hash_algo`](/squirrel/guides/verification/#fingerprints) names) on `sftp`;
+3. is renamed onto its name. A file already at that name is never replaced:
+   squirrel checks that it holds the right bytes, or fails;
+4. counts only after a second flush has made the rename durable.
 
-## Shared properties
+A first push needs [`--init`](/squirrel/guides/syncing/#first-use-and-the-squirrel-volume-marker),
+which writes the volume marker and, on a `local` disk, creates a missing root.
 
-Properties match the content-addressed layout:
+## When a run counts
 
-- It is written by squirrel itself on a `local` disk and on `sftp` without
-  `crypt`, and by rclone elsewhere, in the
-  [same way](/squirrel/layouts/content-addressed/#how-it-is-written).
-- Verification is presence+size (recorded shallow).
-- The layout is chosen at first use and refuses to run against a
-  differently-shaped history.
-- `--dry-run` previews the push: the objects and pack members it would upload,
-  written nowhere.
-- [`squirrel restore`](/squirrel/guides/restore/) **restores the layout**: it
-  resolves each present path to its content in the local index, fetches each
-  pack once to serve all its members, and re-hashes every extracted member
-  before writing. Cold tiers (Glacier / Deep Archive) need a manual thaw first;
-  see the [restore guide](/squirrel/guides/restore/#content-addressed-and-packed-destinations).
-  When the local index is lost, the format still
-  [recovers without squirrel](/squirrel/reference/formats/#disaster-recovery-without-squirrel).
+A run succeeds only when every object, every pack, the map and the segment have
+landed. A failed run may leave files that no segment names. They are harmless,
+and the next run sends only what is still missing.
+
+The [durability evidence](/squirrel/guides/offloading/) advances when, on top of
+that, every file of the volume has a
+[fingerprint](/squirrel/guides/verification/#fingerprints) on the destination.
+One fingerprint per pack covers all the files inside it.
+
+An sftp server that runs no hash command takes every file all the same, but
+fingerprints nothing. The run succeeds with a warning, no evidence is recorded,
+and the destination cannot free space through
+[offload](/squirrel/guides/offloading/). A hash command added later does not
+fingerprint those files. See
+[servers without a hash command](/squirrel/guides/verification/#servers-without-a-hash-command).
+
+## Using it
+
+- **Choose the layout when the destination is first used.** A mirrored
+  destination can't be switched to packed, or back: point the new layout at a
+  fresh root. A push that finds the other layout's history refuses.
+- **`--dry-run` previews the push:** the objects it would upload and their bytes,
+  and how many files it would bundle into about how many packs. It writes
+  nothing.
+- **[`squirrel restore`](/squirrel/guides/restore/#packed-destinations)** finds
+  each path's content in the local index, fetches each pack once for all the
+  files it needs from it, and checks every file against its BLAKE3 before writing
+  it.
+- **[`squirrel verify`](/squirrel/guides/verification/)** re-checks every
+  recorded object and pack.
+- **Without squirrel,** the
+  [formats](/squirrel/reference/formats/#disaster-recovery-without-squirrel) are
+  simple enough to recover files with standard tools.

@@ -12,82 +12,129 @@ machines are five processes on loopback ports.
 |---|---|---|
 | nas, laptop, homepc, htpc | 4 × `squirrel agent`, each with its own config + db + `node_name`, on `127.0.0.1:750{1..4}` | Node identity lives in (config, db, name) — the code never cares that the "machines" share a kernel |
 | LAN between household machines | the peer-sync API itself — bytes stream to `[nodes.X] endpoint` alongside the plan | Since v4 a peer is one address; there is no separate byte-path to stand in for, and the loopback agents exercise the real transport |
-| cloudbox (pure SFTP, no programs) | `rclone serve sftp --user u123456 --pass …` on `127.0.0.1:2222`, serving an empty dir | Exactly the product shape: an SFTP endpoint you cannot run code on. Presents a real host key, so the `known_hosts_file` UX is exercised too |
-| s3archive | SeaweedFS `weed server -s3` on `127.0.0.1:8333` (same creds/config as `test/integration/s3config.json`) | Already the reference S3 endpoint for the integration tests; proven to produce the composite multipart ETags the fingerprint path depends on |
+| cloudbox (an SFTP storage box that also runs `sha256sum`) | OpenSSH `sshd`, run by the current user on `127.0.0.1:2222`, serving a folder ([recipe](#cloudbox-an-sshd-of-your-own)) | A real SFTP server with a real host key, so the `known_hosts_file` UX is exercised too |
+| s3archive | none until squirrel has its own cloud transport | — |
 | kopia-mirror | `kopia` binary + a repo directory | Same as production: squirrel drives the CLI |
-| usb disk | a plain directory; "unplugging" = renaming it. On macOS, an exFAT disk image (`hdiutil create -fs ExFAT -type SPARSE`, attached with `-mountpoint`) is closer: it folds case, gets macOS's `._` companion files, and keeps rclone from cloning files on APFS; "unplugging" = `hdiutil detach` | `local` destination + marker semantics don't care about hardware |
+| usb disk | a plain directory; "unplugging" = renaming it. On macOS, an exFAT disk image (`hdiutil create -fs ExFAT -type SPARSE`, attached with `-mountpoint`) is closer: it folds case and gets macOS's `._` companion files; "unplugging" = `hdiutil detach` | `local` destination + marker semantics don't care about hardware |
 
-### The sftp server and native mirrors
+Deliberately not simulated: Synology/QNAP packaging (below squirrel) and real
+network partitions — a dead machine or dark destination is simulated by stopping
+its process, which is also what the failure looks like to the surviving side.
 
-`rclone serve sftp` is also the server the sftp transport's contract suite runs
-against: `go test ./sync` starts one per case whenever rclone is on PATH
-(`TestSFTPTransportContractAgainstRcloneServe`). It differs from an OpenSSH
-server in three ways the suite accounts for:
+## cloudbox: an `sshd` of your own
 
-- its rename replaces an existing target (`TestSFTPServersRenameOverAnExistingName`),
-  which is why the transport checks every target first;
-- it hides symlinks, so the symlink cases skip there;
-- it offers no `fsync@openssh.com`, so a push to it skips the flush.
+Tried on macOS with the system's OpenSSH. Run it in a POSIX shell from the repo
+root. The server runs as you, listens on loopback only and accepts one throwaway
+key. A second instance on port 2223 runs no programs (`ForceCommand
+internal-sftp`): it shows what a server without a hash command looks like.
 
-cloudbox is an encrypted mirror, so rclone still writes it. To walk a native
-sftp mirror, declare a second, plain sftp destination against the same server:
+Both roots lie under the repo, so the repo's path may hold only letters, digits,
+`.`, `_`, `-` and `/`. With any other character squirrel runs no hash command on
+either server.
 
-```toml
-[destinations.cloudbox-plain]
+```sh
+C=$PWD/.testbed/cloudbox
+mkdir -p $C/data $C/nohash
+ssh-keygen -q -t ed25519 -N '' -f $C/host_key
+ssh-keygen -q -t ed25519 -N '' -f $C/client_key
+cp $C/client_key.pub $C/authorized_keys
+
+cat > $C/sshd_config <<EOF
+ListenAddress 127.0.0.1:2222
+HostKey $C/host_key
+AuthorizedKeysFile $C/authorized_keys
+PidFile $C/sshd.pid
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+UsePAM no
+StrictModes no
+Subsystem sftp internal-sftp
+EOF
+sed -e 's/:2222$/:2223/' -e 's/sshd\.pid$/sshd-nohash.pid/' $C/sshd_config > $C/sshd_config.nohash
+echo 'ForceCommand internal-sftp' >> $C/sshd_config.nohash
+
+/usr/sbin/sshd -f $C/sshd_config -E $C/sshd.log
+/usr/sbin/sshd -f $C/sshd_config.nohash -E $C/sshd-nohash.log
+
+# pin the host key for both ports
+for port in 2222 2223; do
+  printf '[127.0.0.1]:%s %s\n' $port "$(cut -d' ' -f1,2 $C/host_key.pub)"
+done > $C/known_hosts
+```
+
+A packed push with fake files to both, then verify, an offload preview and a
+restore:
+
+```sh
+N=$PWD/.testbed/nas
+mkdir -p $N/volumes/photos/2024
+head -c 3000000 /dev/urandom > $N/volumes/photos/2024/raw.raw
+for i in 1 2 3 4 5; do head -c 20000 /dev/urandom > $N/volumes/photos/2024/img-$i.jpg; done
+
+cat > $N/config.toml <<EOF
+db        = "$N/index.db"
+node_name = "nas"
+
+[volumes.photos]
+path             = "$N/volumes/photos"
+sync_to          = ["cloudbox", "cloudbox-nohash"]
+offload_requires = ["cloudbox", "cloudbox-nohash"]
+
+[destinations.cloudbox]
 type             = "sftp"
 host             = "127.0.0.1"
 port             = "2222"
-user             = "u123456"
-password         = { env = "CLOUDBOX_PASS" }
-root             = "/plain"
-known_hosts_file = ".testbed/cloudbox/known_hosts"
+user             = "$(id -un)"
+key_file         = "$C/client_key"
+known_hosts_file = "$C/known_hosts"
+root             = "$C/data"
+encrypted        = false
+layout           = "packed"
+pack_threshold   = "1MiB"
+
+[destinations.cloudbox-nohash]
+type             = "sftp"
+host             = "127.0.0.1"
+port             = "2223"
+user             = "$(id -un)"
+key_file         = "$C/client_key"
+known_hosts_file = "$C/known_hosts"
+root             = "$C/nohash"
+encrypted        = false
+layout           = "packed"
+pack_threshold   = "1MiB"
+EOF
+
+sq() { go run ./cmd/squirrel --config $N/config.toml "$@"; }
+sq index photos
+sq sync photos --init
+sq verify
+sq offload photos . --dry-run
+for dest in cloudbox cloudbox-nohash; do
+  sq restore photos --from $dest --to $PWD/.testbed/restore-$dest
+  diff -r -x .squirrel-volume $N/volumes/photos $PWD/.testbed/restore-$dest
+done
 ```
 
-squirrel refuses the server until its host key is pinned; the first push's
-refusal prints the known_hosts line to add. Serve with `--key <file>` to keep
-the key stable across restarts (without it, rclone reuses keys it generated in
-its cache directory).
+On `cloudbox-nohash` the push succeeds with warnings that its files have no
+fingerprint, `verify` counts them as `pending`, and the offload preview shows
+`cloudbox` satisfied for all six files and `cloudbox-nohash` for none. Both
+restores match the source.
 
-### Benchmarking native against rclone
+Stop the servers when done:
 
-The 2026-09-24 numbers ([native-mirror.md](native-mirror.md), section 8)
-came from `main`'s binary and the branch's, each installed with
-`GOBIN=<dir> go install ./cmd/squirrel` from its own tree, pushing
-`gendata` trees on fresh indexes to the exFAT image and to `rclone serve
-sftp`. Loopback hides what a real link costs per round trip, so a third
-destination reached the same server through a TCP proxy that delays every
-chunk by a fixed time each way, kept outside the repo. Restart `rclone serve
-sftp` after removing files under its root behind its back: its directory
-cache otherwise keeps answering for them. The 2026-09-25 rerun after
-decision 8 added the branch's binary from before the change as a third
-column, and gave every exFAT run a freshly created image: a sparse image's
-timings drift as it fills.
-
-Deliberately not simulated: Synology/QNAP packaging (below squirrel),
-b2/gcs (same shape as s3), real network partitions — a dead machine or
-dark destination is simulated by stopping its process, which is also
-what the failure looks like to the surviving side.
+```sh
+kill $(cat $C/sshd.pid) $(cat $C/sshd-nohash.pid)
+```
 
 ## Binaries via mise
 
-The repo already pins rclone through `mise.toml`. The other two
-testbed binaries install the same way, straight from GitHub releases,
-no plugins. Prefer a registry shorthand where one exists (kopia is in
-the mise registry); otherwise use the built-in `github` backend — its
-predecessor `ubi` is deprecated and rejected for new registry entries:
+kopia installs like the repo's own tools in `mise.toml`, from the mise registry:
 
 ```toml
 [tools]
-rclone        = "1.74.1"
-golangci-lint = "2.12.2"
-"github:seaweedfs/seaweedfs" = "3.80"
-kopia                        = "latest"   # registry shorthand
+kopia = "latest"
 ```
-
-(Exact pins to be finalized when the testbed lands; CI keeps using the
-`test/integration/docker-compose.yml` fixture, which stays untouched —
-the testbed is for interactive dogfooding in environments with or
-without Docker.)
 
 ## Layout on disk
 
@@ -99,8 +146,7 @@ Everything under a git-ignored `.testbed/` at the repo root:
   laptop/   config.toml  index.db  volumes/{photos,docs}/
   homepc/   config.toml  index.db  volumes/{photos,docs}/  usb/
   htpc/     config.toml  index.db  volumes/{media,photos}/
-  cloudbox/ data/                  # rclone serve sftp root
-  s3/       data/                  # weed -dir
+  cloudbox/ data/  nohash/         # sftp roots, beside the servers' keys and configs
   kopia/    repo/
   certs/    …                      # self-signed per agent + pinned fingerprints
 ```
@@ -128,7 +174,7 @@ order, as the user would: bootstrap each machine by hand *once*
 purpose — the friction there is data), then let the agents run,
 watching through `squirrel tui` on each node. Every rough edge goes
 into a friction log with severity; failure injection (kill cloudbox's
-process for a "month", corrupt an object in `s3/data`, rename the usb
+`sshd` for a "month", corrupt an object in `cloudbox/data`, rename the usb
 dir, edit the same doc on two nodes between cadences) covers
 checkpoints 6–8.
 

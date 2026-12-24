@@ -22,8 +22,8 @@ required.
 ```toml
 [volumes.pictures]
 path                     = "~/Pictures"
-sync_to                  = ["nas", "offsite"]
-offload_requires         = ["nas", "offsite"]
+sync_to                  = ["usbdisk", "offsite"]
+offload_requires         = ["usbdisk", "offsite"]
 offload_max_evidence_age = "720h"   # optional; default disabled
 ```
 
@@ -38,19 +38,16 @@ has not arrived yet simply keeps the gate closed.
 :::caution[An unsatisfiable requirement is a config error, not a closed gate]
 A target that can *never* produce evidence the gate accepts is rejected when the
 config loads, rather than leaving a gate that silently never opens. That is every
-[mirror](/squirrel/layouts/mirror/) except one squirrel writes itself on a
-`local` disk:
+[mirror](/squirrel/layouts/mirror/) on `sftp`: it reads nothing back, and never
+hashes your file names on the server, so its copies are never fingerprinted. A
+mirror on a `local` disk reads every copy back through BLAKE3 and can gate, as
+can a [packed](/squirrel/layouts/packed/) destination and kopia. The check covers
+targets only a peer pushes to as well, using the capabilities that peer reports.
 
-- a mirror rclone writes (an encrypted one, or one on `s3`, `b2` or `gcs`)
-  compares each copy by checksum or by size+mtime, never against the BLAKE3 in
-  the index, and records nothing a verify pass could upgrade;
-- a mirror on `sftp` reads nothing back, and never hashes your file names on
-  the server, so its copies are never fingerprinted.
-
-A mirror on a `local` disk reads every copy back through BLAKE3 and can gate.
-The check covers targets only a peer pushes to as well, using the capabilities
-that peer reports. This distinction is the whole point: a refusal you see always
-means **not yet**, never **never**.
+A refusal you see therefore means **not yet**. The one exception is a packed
+destination holding files that landed without a fingerprint, because its sftp
+server [ran no hash command](/squirrel/guides/verification/#servers-without-a-hash-command):
+squirrel only finds that out when it pushes there.
 :::
 
 ## The durability gate
@@ -63,9 +60,7 @@ three of these hold, for **every** required target:
    vector component for that node to be ≥ `run`.
 2. **Verification method** — the component must be *content-verified*. A
    component recorded as `presence+size` (the object is there and the right
-   size) is refused: presence is not proof of bytes. So is a mirror's
-   `checksum` (compared under a hash the transfer picked, not the index's
-   BLAKE3).
+   size) is refused: presence is not proof of bytes.
 3. **Freshness** — if [`offload_max_evidence_age`](#evidence-staleness-opt-in)
    is set, the evidence must have been re-verified within it.
 
@@ -74,35 +69,26 @@ Files failing the gate are skipped and reported per target — see
 
 ### How a component becomes content-verified
 
-A content-addressed or packed push advances its component as
-`fingerprint-verified` when every object and pack it holds got a fingerprint as
-it landed: always on a local disk, on sftp when the server runs its hash
-command, from the provider's checksum on a bucket. Otherwise the component
-stays `presence+size` — a server that runs no programs, a crypt remote that
-exposes no hash to compare — and is **upgraded** when a
-[`squirrel verify`](/squirrel/guides/verification/) pass finds every underlying
-object and pack fingerprint-verified: the component is re-stamped as
-content-verified and relays to peers that way, so a hub's certified archive can
-open an edge machine's gate.
+A packed push advances its component as `fingerprint-verified` when every object
+and pack it holds has a
+[fingerprint](/squirrel/guides/verification/#fingerprints): always on a local
+disk, on sftp when the server runs its hash command. A fingerprint is recorded
+only as the file lands, so a file that landed without one stays without, and
+squirrel records no evidence for a volume that holds such a file. Evidence a hub
+relays can open an edge machine's gate, as long as the hub has a `verify_every`
+cadence for that destination.
 
-A mirror on a `local` disk earns the same upgrade at push time: every copy is
-flushed to the disk, then read back through BLAKE3 before it is committed, so
-once every file of the volume has such a copy, the push itself advances the
-component as `fingerprint-verified`. A copy a verify pass later finds gone or changed stops
+A mirror on a `local` disk earns it at push time: every copy is flushed to the
+disk, then read back through BLAKE3 before it is committed, so once every file of
+the volume has such a copy, the push itself advances the component as
+`fingerprint-verified`. A copy a verify pass later finds gone or changed stops
 counting for its file until the next push writes it again.
 
-The practical consequence: on a cold-archive target whose fingerprints stay
-pending, offload becomes possible after verification has run, not merely after
-the sync succeeded. Give
-`verify` [its own agent cadence](/squirrel/guides/agent/) and this happens
-unattended; run it by hand and offload waits on you.
-
-:::note[Verify also re-attempts the advance]
-A destination with any still-pending fingerprint holds its whole durability
-vector back, not just the pending object — an advance that skipped a pending
-pack would vouch for content only reachable through it. Verify certifies the
-outstanding set and re-attempts the advance itself, so the vector does not wait
-for the next content-writing sync to notice.
+:::note[One file without a fingerprint holds back the whole volume]
+An advance that skipped it would vouch for content only reachable through it, so
+newer files wait too.
+[Starting over on an empty root](/squirrel/guides/verification/#servers-without-a-hash-command)
+clears it.
 :::
 
 ## Reading a refusal
@@ -125,9 +111,9 @@ $ squirrel offload photos . --dry-run
       with the next durability pull
       coordinates (e.g. 2019/p1.jpg): durability vector has no component for
       origin laptop; it must cover origin run 1
-  s3archive: 1 file — evidence is behind: s3archive's coverage of content from
+  usbdisk: 1 file — evidence is behind: usbdisk's coverage of content from
       laptop stops short of this file
-      next: a whole-volume sync to s3archive, then a verify pass over it, records
+      next: a whole-volume sync to usbdisk, then a verify pass over it, records
       the evidence here
       coordinates (2020/odd.jpg): component covers origin laptop through run 1,
       this content needs run 2 (locally verified)
@@ -136,7 +122,7 @@ $ squirrel offload photos . --dry-run
 durability requirements (26 files checked):
   nas        satisfied for 26 of 26
   cloudbox   satisfied for 0 of 26   blocks 26 files
-  s3archive  satisfied for 25 of 26  blocks 1 file
+  usbdisk    satisfied for 25 of 26  blocks 1 file
 (dry-run) offloaded=0 not_durable=26 drift=0 errors=0
 ```
 
@@ -155,7 +141,7 @@ The causes, in the order the gate applies them:
 | **evidence is behind** | The target's coverage of that origin stops at an earlier run than this file's. |
 | **evidence is too old** | Coverage is sound but was last re-verified outside [`offload_max_evidence_age`](#evidence-staleness-opt-in). |
 | **not pushed since this file appeared** | No completed whole-volume sync covers the run in which the path became present (re-acquisition). |
-| **stored but not content-verified** | The component rests on presence or on an rclone mirror's checksum comparison, not on proof of the bytes; a verify pass upgrades a `presence+size` component, and a local mirror's next push rewrites a copy verify found gone or changed. |
+| **stored but not content-verified** | The component rests on presence and size, not on proof of the bytes, as after a verify pass found a copy gone or changed. A local mirror's next push writes that copy again; a packed destination needs a clean verify pass. |
 
 ## Evidence staleness (opt-in)
 
@@ -190,8 +176,11 @@ bytes are never deleted.
 
 Offloaded files flip `present → offloaded` in the index under one `kind='offload'`
 run. The indexer treats an offloaded row's on-disk absence as expected (it never
-becomes `missing`), and re-acquiring the bytes ([restore](/squirrel/guides/restore/)
-or copy-back) flips the row back to `present`.
+becomes `missing`), and re-acquiring the bytes
+([restore](/squirrel/guides/restore/) from a mirror, or copy-back) flips the row
+back to `present`. A restore from a
+[packed](/squirrel/layouts/packed/) destination leaves offloaded files out:
+[recover them from its packs](/squirrel/reference/formats/#disaster-recovery-without-squirrel).
 
 :::tip[Preview first]
 Run with `--dry-run` to report the durability gate decisions without deleting

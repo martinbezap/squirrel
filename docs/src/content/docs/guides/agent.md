@@ -20,9 +20,9 @@ The agent requires an `[agent]` block in config.
   (`index_every` / `sync_every`).
 - **Scheduled audits** — runs [`audit`](/squirrel/guides/auditing/) passes on a
   schedule.
-- **Scheduled verify** — re-checks each content-addressed/packed destination's
-  recorded objects and packs against their upload fingerprints, and each native
-  mirror's recorded copies, on its `verify_every` cadence (per-destination, or
+- **Scheduled verify** — re-checks each packed destination's recorded objects
+  and packs against their fingerprints, and each mirror's recorded copies, on its
+  `verify_every` cadence (per-destination, or
   an `[agent]` default) — the same pass as
   [`squirrel verify`](/squirrel/guides/verification/), recorded as an `audit`
   run. Offsite bitrot detection stops depending on anyone typing it.
@@ -41,13 +41,12 @@ The agent requires an `[agent]` block in config.
 
 ## One slow destination cannot stall the rest
 
-Syncs are dispatched **per destination**, so a cloud target that has gone dark
+Syncs are dispatched **per destination**, so an offsite server that has gone dark
 does not hold up local NAS→HTPC replication behind it. Two bounds keep a sick
 destination from occupying its own worker forever:
 
-- every automatic transfer has a connect bound — rclone's connect and I/O
-  timeouts, or a one-minute connect and handshake limit on an sftp destination
-  squirrel writes itself — so a dead endpoint fails rather than hanging;
+- an sftp destination has a one-minute connect and handshake limit, so a dead
+  server fails rather than hanging;
 - a **stall timeout** (10 minutes without progress by default) covers the case
   those miss — an endpoint that is live but stuck, accepting the connection and
   then never moving bytes.
@@ -76,7 +75,7 @@ The line is between what the agent *does* and what the agent *is*.
 | Config | Effect of a reload |
 |---|---|
 | `[volumes.*]` | Added, removed, repathed; new `sync_every` / `index_every` / `hook` cadences arm on the next scheduler tick, and the peer-sync endpoints host a new volume immediately |
-| `[destinations.*]` | Added, removed, retuned; the managed `rclone.conf` is re-rendered as part of adopting the change |
+| `[destinations.*]` | Added, removed, retuned |
 | `[nodes.*]` | Added, removed, re-addressed; a new `pull_durability_every` arms on the next tick |
 | `[backups]` | Applies to the next snapshot-on-sync |
 | `[agent] verify_every` | The fleet-wide default cadence is re-resolved per tick |
@@ -108,10 +107,8 @@ rotate a credential and then think better of it.
 ### A config that will not load never reaches the agent
 
 The agent validates the whole file before it applies any of it. If the file no
-longer parses, or state derived from it cannot be rebuilt (rclone has gone
-missing, say, for a destination the edit just added), **nothing** is adopted: the
-agent keeps running the last configuration it knows works, and the latch says
-why.
+longer parses or fails validation, **nothing** is adopted: the agent keeps
+running the last configuration it knows works, and the latch says why.
 
 ```
 config on disk has changed but could not be applied (parse …: …); the agent is still running the last config it loaded

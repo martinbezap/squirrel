@@ -27,9 +27,10 @@ most one live (non-`superseded`) row per path — enforced by the
 `uniq_files_live_per_path` partial unique index.
 
 :::note[The principle extends to sync]
-Overwrites at the destination are preserved under
-`<dest>/<volume>/.squirrel-history/run-<id>/`, and `squirrel sync` never deletes
-files at the destination even when the local copy is gone.
+A mirror preserves what a push overwrites under
+`<dest>/<volume>/.squirrel-history/run-<id>/`, a
+[packed](/squirrel/layouts/packed/) destination never rewrites a file, and
+`squirrel sync` never deletes at a destination even when the local copy is gone.
 :::
 
 ## History is never lost

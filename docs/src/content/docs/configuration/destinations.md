@@ -1,40 +1,52 @@
 ---
 title: Destinations & secrets
-description: Declare local, sftp, bucket and kopia destinations, resolve secrets from environment variables, and let squirrel own rclone.conf.
+description: Declare local, sftp and kopia destinations, check sftp host keys, and resolve secrets from environment variables.
 ---
 
-A **destination** is a named remote (or local directory) that volumes sync to.
-Every destination is declared in config and referenced by name from a volume's
-`sync_to` list.
+A **destination** is a named place that volumes sync to: a directory, an SFTP
+server or a kopia repository. Every destination is declared in config and
+referenced by name from a volume's `sync_to` list.
 
 ```toml
+[destinations.usbdisk]
+type = "local"
+root = "/mnt/usb/squirrel"
+
 [destinations.nas]
-type     = "sftp"
-host     = "nas.local"
-user     = "martin"
-password = { env = "NAS_PASSWORD" }
-root     = "/volume1/squirrel"
+type      = "sftp"
+host      = "nas.local"
+user      = "backup"
+password  = { env = "NAS_PASSWORD" }
+root      = "/srv/squirrel"
+encrypted = false
 
 [destinations.offsite]
-type              = "s3"
-provider          = "AWS"
-region            = "eu-central-1"
-access_key_id     = { env = "AWS_ACCESS_KEY_ID" }
-secret_access_key = { env = "AWS_SECRET_ACCESS_KEY" }
-bucket            = "squirrel-backup"
-root              = "/squirrel"
+type      = "sftp"
+host      = "offsite.example"
+user      = "backup"
+key_file  = "~/.ssh/offsite"
+root      = "/data/squirrel"
+encrypted = false
+layout    = "packed"
 ```
 
 ## Supported types
 
-| Type | Written by | Notes |
+| Type | What it is | Notes |
 |---|---|---|
-| `local` | squirrel | A local directory; requires a `.squirrel-volume` marker (see [first use](/squirrel/guides/syncing/)). |
-| `sftp` | squirrel; rclone with `crypt` | The server's host key must be in `known_hosts_file` or `~/.ssh/known_hosts`. |
-| `s3` | rclone | Set `provider`, `region`, `bucket`; optional `storage_class`. |
-| `b2` | rclone | Backblaze B2. |
-| `gcs` | rclone | Google Cloud Storage. |
-| `kopia` | kopia CLI | An independently-verifiable [kopia repository](/squirrel/layouts/kopia/). |
+| `local` | A directory: a second disk, a mounted share | Requires a `.squirrel-volume` marker (see [first use](/squirrel/guides/syncing/#first-use-and-the-squirrel-volume-marker)). |
+| `sftp` | A directory on an SFTP server | The server's host key must be pinned. Needs `encrypted`. |
+| `kopia` | A local [kopia repository](/squirrel/layouts/kopia/) | Written by the `kopia` binary, encrypted by kopia. |
+
+squirrel writes `local` and `sftp` destinations itself. Cloud object storage
+(`s3`, `b2`, `gcs`) is not supported yet: those types are refused until squirrel
+has its own cloud transport.
+
+## Encryption
+
+squirrel can't encrypt a destination of its own yet, so `encrypted` can only be
+`false`. Every `sftp` destination has to set it, to say that the server holds
+your files in clear. See [Encryption](/squirrel/layouts/encrypted/).
 
 ## Secrets from the environment
 
@@ -48,67 +60,43 @@ password = { env = "NAS_PASSWORD" }
 An unset environment variable is a hard error at config load — squirrel will not
 start a transfer to a misconfigured destination.
 
-:::caution[Never hand-edit rclone.conf]
-For the destinations rclone writes, squirrel writes its own `rclone.conf` next
-to the config file (`~/.squirrel/rclone.conf`, mode `0600`) on every sync
-invocation. You do not run `rclone config` and you should not edit `rclone.conf`
-by hand.
-:::
+## SFTP
 
-## Backend-specific parameters
+### Logging in
 
-Some parameters apply to only one backend type and are rejected (as an unknown
-field) on the others.
+squirrel logs in with `key_file`, `password`, or both. With neither set, it uses
+the keys your `ssh-agent` holds. A key file protected by a passphrase has to go
+through `ssh-agent`.
 
-### SFTP host-key validation
+### Host keys
 
-squirrel checks the host key of every sftp destination it writes — every one
-without `crypt` — against `known_hosts_file`, or `~/.ssh/known_hosts` when that
-is unset, and refuses a server the file does not hold; the refusal prints the
-line that trusts it. On an encrypted sftp destination rclone checks it, and
-**without `known_hosts_file` rclone does not validate the server's host key**:
-it connects to whatever host answers. Set it so a redirected or impersonated
-server is rejected.
+squirrel checks the server's host key against `known_hosts_file`, or
+`~/.ssh/known_hosts` when that is unset, and refuses a server the file does not
+hold. The refusal prints the line that trusts it: compare the fingerprint it
+shows with the server's before you add it.
 
 ```toml
 [destinations.nas]
-type                = "sftp"
-host                = "nas.local"
-user                = "martin"
-password            = { env = "NAS_PASSWORD" }
-root                = "/volume1/squirrel"
-known_hosts_file    = "~/.ssh/known_hosts"      # validate the server host key (recommended)
+# ...
+known_hosts_file    = "~/.ssh/known_hosts"
 host_key_algorithms = "ssh-ed25519 ssh-rsa"     # optional: pin accepted host-key algorithms
 ```
 
-On an encrypted destination both map to the rclone sftp options of the same
-name.
+### What the server should offer
 
-### S3 storage class
-
-`storage_class` maps to rclone's s3 `storage_class` config key and accepts
-whatever value the chosen s3-compatible backend supports (typically a default
-tier plus one or more cheaper archive/cold tiers). Absent, the backend's default
-class is used. Use the exact value string your provider documents.
-
-```toml
-[destinations.offsite]
-type          = "s3"
-# ...
-storage_class = "<provider archive tier>"   # archive tiers cost less to store, more to read
-```
+Any SFTP server takes your files. One that also lets squirrel run a hash command
+(`sha256sum` by default) can prove what it holds, which the
+[packed](/squirrel/layouts/packed/) layout needs before
+[offload](/squirrel/guides/offloading/) frees space. Set it up before the first
+push: files are fingerprinted only as they land. See
+[servers without a hash command](/squirrel/guides/verification/#servers-without-a-hash-command).
 
 ## Choosing a layout
 
-By default a destination **mirrors** the volume's tree. Any destination but
-kopia can instead opt into an append-only, content-addressed or packed layout,
-and any non-`local` destination can encrypt contents with a `crypt` block.
-squirrel writes a `local` destination, and an `sftp` one without `crypt`, itself
-in every layout; rclone writes the others. See:
+By default a destination **mirrors** the volume's tree. A `local` or `sftp`
+destination can use the packed layout instead. See:
 
 - [Mirror (default)](/squirrel/layouts/mirror/)
-- [Encrypted (crypt)](/squirrel/layouts/encrypted/)
-- [Content-addressed](/squirrel/layouts/content-addressed/)
 - [Packed](/squirrel/layouts/packed/)
 - [Kopia](/squirrel/layouts/kopia/)
 

@@ -103,7 +103,7 @@ outright, smallest first:
 > **From one computer to every device you own.**
 > Squirrel works the same at any size: one machine backing up to one
 > destination, or many machines sharing several — local drives, network
-> storage, cloud buckets, cold archive. Same config file, same commands.
+> storage, an SFTP server somewhere else. Same config file, same commands.
 > Add machines and destinations as you get them.
 
 Lead with the smallest case; the many-device setup is the top of the

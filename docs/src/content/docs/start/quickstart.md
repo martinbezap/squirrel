@@ -49,15 +49,14 @@ squirrel sync pictures --to nas     # just one
 squirrel sync                       # every (volume, destination) pair in config
 ```
 
-Sync compares every file with its copy on the destination by checksum, and a
-copy that fails the check after transfer keeps the run from being marked
-success. Use `--shallow` to fall back to a size+mtime comparison for a big
-initial push.
+squirrel hashes every file as it sends it and refuses one that no longer matches
+the index. What it can check afterwards
+[depends on the destination](/squirrel/guides/syncing/#verification).
 
 :::caution[First use needs `--init`]
-Destinations that need first-use setup (a `local` marker, a new kopia
-repository) must be bootstrapped once with `--init`. Without it squirrel refuses
-to create anything — this keeps "create a new empty target" a human-driven act.
+Every destination must be bootstrapped once with `--init`, which writes its
+marker or creates its kopia repository. Without it squirrel refuses to create
+anything — this keeps "create a new empty target" a human-driven act.
 See [Syncing & first use](/squirrel/guides/syncing/).
 :::
 
@@ -120,8 +119,7 @@ squirrel        # bare invocation opens the TUI when stdin/stdout are a terminal
 ## What's next
 
 - [Destinations & secrets](/squirrel/configuration/destinations/) — configure
-  NAS, S3, B2, GCS, SFTP.
-- [Destination layouts](/squirrel/layouts/mirror/) — mirror, encrypted, kopia,
-  content-addressed, packed.
+  local disks, SFTP servers and kopia repositories.
+- [Destination layouts](/squirrel/layouts/mirror/) — mirror and packed.
 - [Offloading](/squirrel/guides/offloading/) — reclaim local space once content
-  is durable offsite.
+  is durable elsewhere.

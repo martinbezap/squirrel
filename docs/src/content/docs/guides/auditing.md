@@ -32,9 +32,9 @@ recorded rows — it catches files that changed without being re-indexed.
 ### `--deep`: catch bit-rot
 
 `--deep` re-reads and re-hashes every file, catching silent corruption where the
-bytes changed but `(size, mtime)` did not. It is the local counterpart to the
-offsite [scan-back fingerprint](/squirrel/guides/verification/) — one checks the
-copy on your disk, the other the copy in cold storage.
+bytes changed but `(size, mtime)` did not. Its counterpart for your destinations
+is [`squirrel verify`](/squirrel/guides/verification/): one checks the files you
+work on, the other the copies.
 
 ### `--folders`: index-only Merkle check
 

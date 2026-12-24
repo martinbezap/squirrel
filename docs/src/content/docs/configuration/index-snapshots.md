@@ -1,15 +1,15 @@
 ---
 title: Index snapshots
-description: After every successful sync, squirrel snapshots the whole index to a local tier and rides a copy along to destination buckets. On by default, zero-config.
+description: After every successful sync, squirrel snapshots the whole index to a local tier and rides a copy along to the destination. On by default, zero-config.
 ---
 
 The catalog should be as redundant as the data it describes. After every
 successful sync, squirrel takes one `VACUUM INTO` snapshot of the whole index (a
-self-contained, `db check`-able `.db` file) to a **local tier** and — for
-destination (bucket/sftp/…) syncs — rides a copy **along to the destination**,
+self-contained, `db check`-able `.db` file) to a **local tier** and — for syncs
+to a `local` or `sftp` destination — rides a copy **along to the destination**,
 under each synced volume's `.squirrel-index/`.
 
-A restore-from-cloud then yields the data *and* the index that explains it.
+The destination then holds the data *and* the index that explains it.
 
 ## On by default
 
@@ -21,7 +21,7 @@ enabled with the defaults below.
 enabled    = true   # local snapshot-on-sync (default true)
 dir        = ""     # local snapshot directory (default: <dir of db>/backups)
 keep       = 7      # local snapshots kept (rotation; 0 = keep all)
-cloud      = true   # ride a copy along to destination buckets (default true)
+cloud      = true   # ride a copy along to the destination (default true)
 cloud_keep = 7      # snapshots kept per <dest>/<volume>/.squirrel-index/ (0 = keep all)
 ```
 
@@ -43,12 +43,10 @@ transfers and from peer-sync, so a snapshot is never mistaken for user content.
 :::caution[Privacy]
 The ride-along payload is the *full global* `index.db` — paths and BLAKE3 hashes
 for **all** volumes (never file contents), so every destination a volume syncs
-to holds the catalog of every other volume too. On a destination with a
-[`crypt`](/squirrel/layouts/encrypted/) block the snapshot's contents are
-encrypted client-side like the rest of the data; its name (snapshot time and
-run id), size, and modification time stay readable. Without one it lands in
-plaintext. To keep your paths from a destination's operator, pair `crypt` with
-the content-addressed or packed layout: a mirror keeps its own tree in clear.
+to holds the catalog of every other volume too. It is stored in clear: squirrel
+can't [encrypt](/squirrel/layouts/encrypted/) a destination yet. Set
+`cloud = false` to keep your paths off your destinations, at the price of having
+no index there to [recover](/squirrel/guides/recovery/) from.
 :::
 
 ## Manual snapshots
