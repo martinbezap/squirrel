@@ -132,6 +132,18 @@ func TestUnheldPeerAfterAFileWasEditedAndEditedBack(t *testing.T) {
 	f.want(true, []string{"peer"})
 }
 
+// Upload records under a peer's name are those of a destination that had the
+// name before, so the evidence under it is that destination's.
+func TestUnheldPeerThatTookADestinationsName(t *testing.T) {
+	f := newHeldFixture(t)
+	f.cover("peer", f.introducedAt())
+	f.offload("a.txt", "peer")
+	f.want(true, []string{"peer"})
+	row := rowAt(t, f.s, f.vol.ID, "a.txt")
+	insertObject(t, f.s, row.ContentID, row.FirstSeenRunID, "peer", true)
+	f.want(false, []string{"peer"})
+}
+
 func TestUnheldPeerRequiredOnlySinceTheOffload(t *testing.T) {
 	f := newHeldFixture(t)
 	f.cover("peer", f.introducedAt())

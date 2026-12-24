@@ -32,7 +32,7 @@ type UnheldOptions struct {
 // in path order. A file is held when a file on this machine has its content and
 // is on disk as indexed, when a destination other than Without has a verified
 // record of it, or when a required peer was checked by the offload that freed
-// the file and still passes the gate.
+// the file, still passes the gate, and has no upload record of it.
 func Unheld(ctx context.Context, s *store.Store, opts UnheldOptions) ([]store.FileRow, error) {
 	h, err := loadHolders(ctx, s, opts)
 	if err != nil {
@@ -117,7 +117,8 @@ func onDisk(o store.FileWithVolume) bool {
 // peerHolds reports whether a peer the offload of the row checked still
 // passes the gate. The row's status_changed_run_id names that offload run, and
 // the run proved freshness against what came before it, so the gate reads the
-// row without it.
+// row without it. A peer sync writes no upload records, so records under a
+// peer's name belong to a destination that had the name before.
 func (h *holders) peerHolds(ctx context.Context, row store.FileRow) (bool, error) {
 	checked, err := h.checkedBy(ctx, row.StatusChangedRunID.Int64)
 	if err != nil {
@@ -128,10 +129,16 @@ func (h *holders) peerHolds(ctx context.Context, row store.FileRow) (bool, error
 	if err != nil {
 		return false, err
 	}
-	return slices.ContainsFunc(h.gate.require, func(peer string) bool {
-		return slices.Contains(checked, peer) &&
-			!slices.ContainsFunc(failures, func(f Failure) bool { return f.Target == peer })
-	}), nil
+	for _, peer := range h.gate.require {
+		if !slices.Contains(checked, peer) || slices.ContainsFunc(failures, func(f Failure) bool { return f.Target == peer }) {
+			continue
+		}
+		recorded, err := h.store.DestinationRecordsContent(ctx, row.ContentID, peer)
+		if err != nil || !recorded {
+			return err == nil, err
+		}
+	}
+	return false, nil
 }
 
 // checkedBy returns the targets the gate of an offload run checked. A run
