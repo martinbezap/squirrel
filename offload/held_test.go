@@ -1,6 +1,7 @@
 package offload
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"os"
@@ -23,6 +24,8 @@ type heldFixture struct {
 	vol  store.Volume
 	// peers are the nodes the config declares.
 	peers []string
+	// types gives a configured destination a type other than local.
+	types map[string]string
 }
 
 func newHeldFixture(t *testing.T) *heldFixture {
@@ -85,7 +88,7 @@ func (f *heldFixture) unheld(require []string, dests ...string) []string {
 	f.t.Helper()
 	configured := map[string]*config.Destination{"gone": {Name: "gone", Type: "local"}}
 	for _, name := range dests {
-		configured[name] = &config.Destination{Name: name, Type: "local"}
+		configured[name] = &config.Destination{Name: name, Type: cmp.Or(f.types[name], "local")}
 	}
 	rows, err := Unheld(context.Background(), f.s, UnheldOptions{
 		VolumeID: f.vol.ID, Require: require, Nodes: f.peers, Destinations: configured, Without: "gone",
@@ -262,6 +265,18 @@ func TestUnheldOtherDestinationNeedsAVerifiedRecord(t *testing.T) {
 	f.want(false, []string{"gone"}, "unproven")
 	insertObject(t, f.s, row.ContentID, row.FirstSeenRunID, "proven", true)
 	f.want(true, nil, "unproven", "proven")
+}
+
+// A destination switched to kopia keeps its old records, and offload relies on
+// none of them.
+func TestUnheldKopiaDestinationWithOldRecords(t *testing.T) {
+	f := newHeldFixture(t)
+	f.offload("a.txt")
+	row := rowAt(t, f.s, f.vol.ID, "a.txt")
+	insertObject(t, f.s, row.ContentID, row.FirstSeenRunID, "switched", true)
+	f.want(true, nil, "switched")
+	f.types = map[string]string{"switched": "kopia"}
+	f.want(false, nil, "switched")
 }
 
 func TestUnheldLeavesPresentAndMissingRowsOut(t *testing.T) {

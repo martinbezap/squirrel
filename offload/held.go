@@ -30,8 +30,8 @@ type UnheldOptions struct {
 
 // Unheld returns the volume's offloaded files that nothing is proven to hold,
 // in path order. A file is held when a file on this machine has its content and
-// is on disk as indexed, when a destination other than Without has a verified
-// record of it, or when a required peer was checked by the offload that freed
+// is on disk as indexed, when a destination other than Without that can gate an
+// offload has a verified record of it, or when a required peer was checked by the offload that freed
 // the file, still passes the gate, and has no upload record of it.
 func Unheld(ctx context.Context, s *store.Store, opts UnheldOptions) ([]store.FileRow, error) {
 	h, err := loadHolders(ctx, s, opts)
@@ -71,8 +71,8 @@ type holders struct {
 
 func loadHolders(ctx context.Context, s *store.Store, opts UnheldOptions) (*holders, error) {
 	h := &holders{store: s, checked: map[int64][]string{}}
-	for name := range opts.Destinations {
-		if name != opts.Without {
+	for name, d := range opts.Destinations {
+		if gates, _ := d.CanEverGateOffload(); gates && name != opts.Without {
 			h.destinations = append(h.destinations, name)
 		}
 	}

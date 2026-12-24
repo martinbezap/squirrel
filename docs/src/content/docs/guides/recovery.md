@@ -80,8 +80,8 @@ like other old versions. Something else holds a file when one of these is true:
 
 - a file on this machine has the same content, and is still on disk with the size
   and modification time the index recorded;
-- another configured destination has a verified record of it, which a kopia
-  repository never does;
+- another configured destination has a verified record of it and could gate an
+  offload, which a kopia repository and an sftp mirror never can;
 - the offload that freed the file checked a peer that is configured on this
   machine and still in `offload_requires`, and that peer still passes the check
   `offload` runs, leaving the age limit aside. A peer added to `offload_requires`
