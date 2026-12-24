@@ -68,8 +68,8 @@ anyone typing a command — and loses nothing.
 ## From one computer to every device you own
 
 Squirrel works the same at any size: one machine backing up to one destination,
-or many machines sharing several — local drives, network storage, cloud buckets,
-cold archive. Same config file, same commands. Add machines and destinations as
+or many machines sharing several — local drives, network storage, an SFTP server
+somewhere else. Same config file, same commands. Add machines and destinations as
 you get them.
 
 ## Under the hood
@@ -83,28 +83,26 @@ How the guarantees above are enforced, one layer down.
     still finds a hash whose path now holds different content.
   </Card>
   <Card title="Verified uploads" icon="seti:lock">
-    Peer syncs hash every byte with BLAKE3 on both ends, and mirror syncs compare
-    every copy by checksum. Encrypted remotes fall back to size+mtime, and
-    cold-archive tiers get a metadata-only scan-back fingerprint check that never
-    re-downloads a byte.
+    Every file is hashed with BLAKE3 as it is sent. A local disk is read back
+    in full, an SFTP server that offers a hash command confirms each packed file
+    it takes, and peer syncs hash on both ends.
+    [`squirrel verify`](/squirrel/guides/verification/) checks again later.
   </Card>
   <Card title="Append-only by design" icon="seti:folder">
     Overwrites are preserved under `.squirrel-history/`, and sync never deletes
     at the destination even when the local copy is gone. History is an audit
     trail, never auto-pruned.
   </Card>
-  <Card title="Many backends, one config" icon="setting">
-    Mirror, encrypted, kopia, content-addressed, and packed layouts across
-    local, sftp, s3, b2, and gcs — all declared in one TOML file. Squirrel owns
-    the [rclone](https://rclone.org) command line so you never run
-    `rclone config`.
+  <Card title="Many destinations, one config" icon="setting">
+    Mirrored or packed trees on local disks and SFTP servers, and kopia
+    repositories — all declared in one TOML file.
   </Card>
 </CardGrid>
 
 ## Where to next
 
 <CardGrid>
-  <LinkCard title="Installation" href="/squirrel/start/install/" description="Install squirrel and rclone." />
+  <LinkCard title="Installation" href="/squirrel/start/install/" description="Install squirrel, a single binary." />
   <LinkCard title="Quickstart" href="/squirrel/start/quickstart/" description="Index a volume and sync it in a few commands." />
   <LinkCard title="The agent" href="/squirrel/guides/agent/" description="Hand the routine loop over and stop typing commands." />
   <LinkCard title="The core principle" href="/squirrel/start/principle/" description="Why squirrel indexes content, not paths." />
