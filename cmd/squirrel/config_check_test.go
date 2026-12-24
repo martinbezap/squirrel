@@ -107,6 +107,24 @@ func TestCLIConfigCheckOffloadSFTPMirror(t *testing.T) {
 	}
 }
 
+// TestCLIConfigCheckOffloadUndeclaredTargetWarns: a required name this
+// config declares neither as a destination nor as a node is a warning, and
+// the check still passes.
+func TestCLIConfigCheckOffloadUndeclaredTargetWarns(t *testing.T) {
+	docs := t.TempDir()
+	writeTestFile(t, filepath.Join(docs, "d.txt"), "x")
+	cfgPath := writeCheckConfig(t, "[volumes.docs]\npath = \""+docs+"\"\noffload_requires = [\"elsewhere\"]\n")
+
+	out := runCLI(t, "--config", cfgPath, "config", "check")
+	want := "this machine can't push there, so offload frees nothing: take elsewhere out of offload_requires, or declare the target here and sync to it"
+	if !strings.Contains(out, "warn  docs → elsewhere") || !strings.Contains(out, want) {
+		t.Fatalf("expected a warning naming elsewhere:\n%s", out)
+	}
+	if !strings.Contains(out, "resolvable, 1 warning") {
+		t.Fatalf("expected warning summary:\n%s", out)
+	}
+}
+
 // TestCLIConfigCheckReadOnly guards principle 2: `config check` must not
 // mutate anything. The config declares a db path that must never be
 // created by a check.

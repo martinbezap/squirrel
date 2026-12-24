@@ -131,10 +131,10 @@ func checkOffloadPolicies(cfg *config.Config, out io.Writer, tally *checkTally) 
 }
 
 // offloadTargetStatus classifies one offload_requires target. A destination
-// that can never yield offload-grade evidence (an sftp mirror, F21) is a fatal misconfiguration — the gate would wait
-// forever. A peer node yields peer-blake3 evidence directly. A name that is
-// neither is an external target whose evidence must arrive relayed via a
-// peer; that is legitimate, so it is reported without alarm.
+// that can never yield offload-grade evidence (an sftp mirror, F21) is a fatal
+// misconfiguration — the gate would wait forever. A peer node yields
+// peer-blake3 evidence directly. A name that is neither gets a warning, since
+// this machine has no way to push there.
 func offloadTargetStatus(cfg *config.Config, target string) (status, detail string) {
 	if d, ok := cfg.Destinations[target]; ok {
 		if capable, reason := d.CanEverGateOffload(); !capable {
@@ -145,7 +145,8 @@ func offloadTargetStatus(cfg *config.Config, target string) (status, detail stri
 	if _, ok := cfg.Nodes[target]; ok {
 		return statusOK, "peer node (peer-blake3 evidence)"
 	}
-	return statusOK, "external target — evidence must arrive relayed via a peer"
+	return statusWarn, fmt.Sprintf("this machine can't push there, so offload frees nothing: "+
+		"take %s out of offload_requires, or declare the target here and sync to it", target)
 }
 
 func printSummary(out io.Writer, cfg *config.Config, tally checkTally) error {
