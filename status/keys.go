@@ -30,6 +30,8 @@ type KeyFile struct {
 	// Fingerprints names its keys, oldest first. It is empty unless the whole
 	// file parses.
 	Fingerprints []string
+	// Parsed is the parsed file, nil unless the whole file parses.
+	Parsed *keys.File
 	// OthersCanRead is true when other users can read the file.
 	OthersCanRead bool
 	err           error
@@ -54,11 +56,10 @@ func InspectKeyFile(path string) KeyFile {
 	case err != nil:
 		k.err, k.unreadable = fmt.Errorf("key file %s: %w", path, err), true
 	default:
-		f, err := keys.Parse(k.Content)
-		if err != nil {
+		if k.Parsed, err = keys.Parse(k.Content); err != nil {
 			k.err = fmt.Errorf("key file %s: %w", path, err)
 		} else {
-			k.Fingerprints = f.Fingerprints()
+			k.Fingerprints = k.Parsed.Fingerprints()
 		}
 	}
 	return k
@@ -76,7 +77,7 @@ func (k KeyFile) Trouble() string {
 	case k.unreadable:
 		return fmt.Sprintf("%v: make the file readable, or connect the disk it lies on", k.err)
 	}
-	return fmt.Sprintf("%v: keep a copy of the file, correct that line from your recovery kit or take only that line out, then %s", k.err, runKeyCheck)
+	return fmt.Sprintf("%v: keep a copy of the file outside every volume. A key is one line, without quotes, in a plain text file (not UTF-16): correct the named line, from your recovery kit if you have it, and take that line alone out only if it can't be corrected. Then %s", k.err, runKeyCheck)
 }
 
 // LackingLine is the line about keys that check recorded and the key file
