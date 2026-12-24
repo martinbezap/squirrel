@@ -321,6 +321,9 @@ func (h *packedHandler) refuseLacking(lacking []store.RecordedUpload, odd string
 	if odd != "" {
 		aside = fmt.Sprintf(" A file at another size than recorded is never replaced, so move it away first, keeping it: %s is one.", h.art.where(odd))
 	}
+	if h.dest.Encrypted {
+		aside += " " + encryptedIsNewAdvice + "."
+	}
 	return fmt.Errorf("destination %q: the root at %s lacks %d file(s) squirrel records uploading there, the first in %s, so it is another root, or was wiped or damaged. Put the right root or the missing files back, then run `squirrel verify %s`. Otherwise restore the files that exist only there, run `squirrel destination reset %s` and sync each volume with `--init`.%s: %w",
 		h.dest.Name, h.art.where("."), total, first, h.dest.Name, h.dest.Name, aside, ErrRefused)
 }
@@ -435,7 +438,7 @@ func (h *packedHandler) landed(ctx context.Context, runID int64) (bool, error) {
 }
 
 func (h *packedHandler) foreignHistory(runID int64) error {
-	return fmt.Errorf("destination %q: the last successful sync (run %d) left no pack placement map at %s — its history is not packed (a mirror or content-addressed root); point the layout at a fresh destination or root, or (after wiping the remote root) run `squirrel destination reset %s`, instead of switching an existing one: %w", h.dest.Name, runID, h.art.where(mapName(runID)), h.dest.Name, ErrRefused)
+	return fmt.Errorf("destination %q: the last successful sync (run %d) left no pack placement map at %s: the placement map is missing. Put the right root or the map back. Otherwise point a changed layout at a new root, or (after wiping this one) run `squirrel destination reset %s`: %w", h.dest.Name, runID, h.art.where(mapName(runID)), h.dest.Name, ErrRefused)
 }
 
 // routeBySize splits the planned uploads by dest.PackThreshold: content at

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -501,5 +502,32 @@ func TestMarkersLeaveARootEmpty(t *testing.T) {
 	}
 	if empty, err := treeEmpty(context.Background(), tr, "pics"); err != nil || !empty {
 		t.Fatalf("treeEmpty(pics) = %v, %v", empty, err)
+	}
+}
+
+// A clear destination given `encrypted = true` under the same name ends in
+// refusals that all say to declare a new destination instead.
+func TestEncryptingADestinationInPlaceNamesANewOne(t *testing.T) {
+	for _, newRoot := range []bool{false, true} {
+		t.Run(fmt.Sprintf("new root %t", newRoot), func(t *testing.T) {
+			f := setupNativeContentFixture(t, localContent, "8B")
+			f.write(t, "a.txt", "a file above the threshold")
+			f.index(t)
+			f.mustPush(t)
+			dst := f.dst
+			f.encrypt(t)
+			if newRoot {
+				f.dst = t.TempDir()
+				f.pair.Destination.Root = f.dst
+			} else if err := os.MkdirAll(filepath.Join(dst, "pics"), 0o755); err != nil {
+				t.Fatal(err)
+			} else {
+				writeSpoiled(t, filepath.Join(dst, "pics", "clear.txt"), []byte("clear"))
+			}
+			for _, init := range []bool{false, true} {
+				_, err := f.push(t, Options{Init: init})
+				requireRefusal(t, err, "a new destination under a new name", "before you remove the old one")
+			}
+		})
 	}
 }

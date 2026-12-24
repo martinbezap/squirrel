@@ -49,8 +49,10 @@ so keep the kit in your password manager and in no synced folder.
 
 A root holds either clear or encrypted files. Squirrel refuses a root that holds
 clear files for an encrypted destination, and an encrypted root for a destination
-without `encrypted = true`. To encrypt what a clear destination holds, give the
-encrypted one a new root and push again.
+without `encrypted = true`. To encrypt what a clear destination holds, declare a
+new destination under a new name, with a new root, and sync to it. Restore
+offloaded files before you remove the old destination: only it holds them. Do
+not change the old one in place, and do not reset it.
 
 ## The key file and the kit
 
@@ -101,7 +103,7 @@ it.
 | `.squirrel-volume`: if the file is damaged, move it away | A volume's marker in the root can't be read or opened. | Move that file away, keeping it, and sync with `--init`, which writes it again. |
 | the first key in `key.txt` is not the one that named the files | The first key names every file, and the key file has another one at its top. | When the message names a key in the file, move that key's line to the top. Otherwise put the key file of this root back, from your kit. |
 | the root holds files and no `.squirrel-naming` | Something removed the file. | Restore, recover and verify still work. `--init` on a volume that was pushed there writes it back. |
-| the last successful sync left no pack placement map | The root was wiped, and the index still records its uploads. | `squirrel destination reset <destination> --yes`, then sync with `--init`. |
+| the last successful sync left no pack placement map | The map is missing: the root was wiped or damaged, or is another one. | `squirrel destination reset <destination> --yes`, then sync with `--init`. |
 | the root lacks files squirrel records uploading there | A file under the root was deleted or cut short, or the config points at another root. | Put the right root back. Otherwise move away a file the message names, keeping it, run `squirrel destination reset <destination> --yes`, then sync each volume with `--init`. |
 
 ## Getting files back

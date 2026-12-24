@@ -189,6 +189,11 @@ it every time it opens an encrypted destination:
   refused. `--init` writes it back only if this volume's directory exists and
   its volume marker opens. Restore, recover and verify go on, since a file
   opens or it doesn't.
+- **To encrypt what a clear destination holds,** declare a new destination
+  under a new name with a new root, and restore offloaded files before the old
+  one goes. The refusals a destination changed in place can end in say so, and
+  none of them leads to a reset for it: a reset forgets the offloaded files,
+  which only the old root holds.
 - **The config and the root disagree** on whether it is encrypted: refused. A
   destination without `encrypted = true`, on either layout, refuses a root
   that holds `.squirrel-naming`.
