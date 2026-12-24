@@ -31,7 +31,7 @@ squirrel conflicts
 squirrel conflicts resolve <volume> <path>
 squirrel restore <volume>            [--from NAME] [--to PATH] [--dry-run] [--in-place]
 squirrel recover --from NAME         [--snapshot NAME] [--execute] [--yes] [--force]
-squirrel destination reset <dest>    [--yes] [--dry-run]
+squirrel destination reset <dest>    [--yes] [--dry-run] [--forget-offloaded]
 squirrel audit   [<volume>]          [--deep | --folders]
 squirrel config check
 squirrel node pair <peer>            [--local-endpoint URL] [--peer-endpoint URL]
@@ -504,10 +504,15 @@ destination, so the next sync treats it as fresh and re-uploads. The runs table
 and the append-only durability advance log are preserved, and the reset is
 recorded as an audit run; the remote bytes are untouched.
 
+While the destination holds [offloaded](/squirrel/guides/offloading/) files that
+nothing else is proven to hold, the reset refuses, with `--yes` too, and names
+them and the commands that restore them.
+
 | Flag | Default | Meaning |
 |---|---|---|
 | `--yes` | `false` | Confirm the reset; required to actually clear state. |
-| `--dry-run` | `false` | Print what would be cleared without changing anything. |
+| `--dry-run` | `false` | Print what would be cleared, and whether the reset would refuse, without changing anything. |
+| `--forget-offloaded` | `false` | Reset although offloaded files that can't be restored are forgotten with it. |
 
 Use it to recover a wrecked or repointed destination — see
 [Resetting a wrecked destination](/squirrel/guides/recovery/#resetting-a-wrecked-destination).

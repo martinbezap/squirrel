@@ -78,10 +78,27 @@ recognises the fresh start on its own and the next sync re-uploads from scratch.
 A [packed](/squirrel/layouts/packed/#what-a-push-sends) destination needs no
 empty root: the next sync records every present file again on the root as it is.
 
-A reset forgets offloaded files too: the sync after it doesn't send them, and
-`verify` no longer checks their copies on this destination. No sync sends a
-recorded object or pack again, so a `verify` alarm over a damaged or missing one
-takes a reset. Its steps, which restore the offloaded files first, are in
+A sync sends only files that are on this machine, so a reset would forget the
+[offloaded](/squirrel/guides/offloading/) ones: no sync would send them again,
+and `verify` would no longer check their copies on this destination. The reset
+therefore refuses, with `--yes` too, and changes nothing while the index records
+offloaded files on this destination that nothing else is proven to hold. It
+prints how many, their size, their volumes and the first paths, and the commands
+that restore them. Something else holds a file when one of these is true:
+
+- a file on this machine has the same content;
+- another configured destination has a verified record of it, which a kopia
+  repository never does;
+- a target in `offload_requires` that isn't a destination on this machine, such
+  as a peer, had it before the file was offloaded.
+
+Restore the files, `squirrel index` the volume, and run the reset again. When
+they can't be restored, `--forget-offloaded` resets anyway and notes their number
+on the reset's run. `--dry-run` lists them without changing anything.
+
+No sync sends a recorded object or pack again, so a `verify` alarm over a damaged
+or missing one takes a reset. Its steps, which restore the offloaded files first,
+are in
 [Repairing a lost object or pack](/squirrel/guides/verification/#repairing-a-lost-object-or-pack).
 
 :::note[Stop the agent first]
