@@ -17,9 +17,8 @@ const (
 	// FailureEvidenceStale: coverage is sound, but the evidence has not
 	// been re-verified inside the volume's offload_max_evidence_age.
 	FailureEvidenceStale FailureKind = "evidence-stale"
-	// FailureNotPushed: no completed whole-volume push covers the run in
-	// which the path became present (or, for a relayed target, no push
-	// freshness has been reported for the origin).
+	// FailureNotPushed: no completed whole-volume push of this node covers
+	// the run in which the path became present.
 	FailureNotPushed FailureKind = "not-pushed"
 	// FailureNotVerified: no verified fingerprint backs the file's content,
 	// and the component does not vouch for it by itself.
@@ -33,7 +32,7 @@ const (
 //   - Summary says what is wrong, in words that explain themselves;
 //   - Advice says what makes it pass, and where that has to happen;
 //   - Detail carries the durability-vector coordinates verbatim (runs,
-//     methods, provenance) — precise, and per-file.
+//     methods) — precise, and per-file.
 //
 // Summary and Advice are deliberately free of per-file numbers: files
 // refused for the same cause share them exactly, which is what makes

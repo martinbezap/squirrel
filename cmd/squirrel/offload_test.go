@@ -139,9 +139,9 @@ func TestCLIOffloadReportsGateFailures(t *testing.T) {
 	out := runCLI(t, "--config", f.configPath, "offload", "pics", ".")
 	for _, want := range []string{
 		"1 file blocked by the durability gate (of 1 selected)",
-		"second: 1 file — no durability evidence yet",
-		"next: ",
-		"coordinates (a.txt): durability vector has no component for origin",
+		"second: 1 file — this machine has never pushed the volume to second itself",
+		"next: sync it there from this machine, or take second out of offload_requires",
+		"coordinates (a.txt): no successful whole-volume push",
 		"vault", "satisfied for 1 of 1",
 		"second", "satisfied for 0 of 1", "blocks 1 file",
 		"offloaded=0 not_durable=1",
@@ -172,7 +172,7 @@ func TestCLIOffloadPerFileListsEveryBlockedPath(t *testing.T) {
 	for _, want := range []string{
 		"skipped a.txt: not durable",
 		"skipped b.txt: not durable",
-		"second: no durability evidence yet",
+		"second: this machine has never pushed the volume to second itself",
 		"2 files blocked by the durability gate",
 	} {
 		if !strings.Contains(out, want) {

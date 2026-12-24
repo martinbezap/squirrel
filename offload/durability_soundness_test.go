@@ -184,24 +184,15 @@ func TestOffloadFreshnessRefusesReacquiredFile(t *testing.T) {
 	mustBeGone(t, filepath.Join(root, "a.txt"))
 }
 
-// TestOffloadFreshnessRefusesUnpushedTarget: a target with a covering
-// vector component but neither a local whole-volume push nor pulled
-// push-freshness evidence never gates. With no local push the target is
-// treated as relayed, and with no freshness evidence the relayed branch
-// refuses — the safe direction. This also covers the #103 over-advance
-// windows: a row indexed mid-push leaves a target whose freshness can't
-// reach it.
+// TestOffloadFreshnessRefusesUnpushedTarget: a covering vector component for
+// a target with no successful whole-volume push of this node never gates.
 func TestOffloadFreshnessRefusesUnpushedTarget(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "a.txt"), "alpha")
 	s := setupStore(t)
 	idx := indexVolume(t, s, root)
 	v := testVolume(t, s)
-	self := selfNode(t, s)
-
-	// Vector covers the content (e.g. a stale advance slipped through),
-	// but no push run and no freshness evidence exist.
-	seedVerifiedComponent(t, s, v.ID, "t1", self.ID, idx.RunID)
+	seedVerifiedComponent(t, s, v.ID, "t1", selfNode(t, s).ID, idx.RunID)
 
 	rep, err := Offload(context.Background(), s, root, Options{
 		Name: volName, Paths: []string{"."}, Require: []string{"t1"},
@@ -211,148 +202,9 @@ func TestOffloadFreshnessRefusesUnpushedTarget(t *testing.T) {
 	}
 	res := oneResult(t, rep, "a.txt", OutcomeNotDurable)
 	f := oneFailure(t, res, "t1", FailureNotPushed)
-	if !strings.Contains(f.Detail, "no push-freshness coordinate") {
-		t.Fatalf("detail = %q, want a no-freshness-evidence refusal", f.Detail)
-	}
-	mustExist(t, filepath.Join(root, "a.txt"))
-}
-
-// seedRelayedFreshness records pulled origin-space push-freshness for a
-// relayed target (one the local node never pushes to): the coordinate the
-// peer durability pull merges from the pushing node's most recent
-// whole-volume push.
-func seedRelayedFreshness(t *testing.T, s *store.Store, volumeID int64, target string, nodeID, run int64) {
-	t.Helper()
-	if err := s.MergeDestinationPushFreshness(context.Background(), volumeID, target, nodeID, run); err != nil {
-		t.Fatalf("MergeDestinationPushFreshness(%s): %v", target, err)
-	}
-}
-
-// TestOffloadPeerRelayedTargetGatesOnPulledFreshness is the anti-wedge
-// proof. A peer-relayed target — named in offload_requires but never
-// pushed to by this node, so its local whole-volume push watermark is
-// always 0 — must NOT wedge into a permanent no-op. It offloads when the
-// pulled origin-space push-freshness covers the content's origin run, and
-// refuses when the freshness is below it or absent. Without the pulled
-// freshness coordinate every file on the offsite tier would fail
-// freshness forever — exactly the workflow the feature exists for.
-func TestOffloadPeerRelayedTargetGatesOnPulledFreshness(t *testing.T) {
-	const target = "remote-archive"
-
-	t.Run("passes when freshness covers origin", func(t *testing.T) {
-		root := t.TempDir()
-		writeFile(t, filepath.Join(root, "a.txt"), "alpha")
-		s := setupStore(t)
-		idx := indexVolume(t, s, root)
-		v := testVolume(t, s)
-		self := selfNode(t, s)
-
-		// Pulled vector + pulled freshness both cover the content's origin
-		// run; there is no local push to this target (watermark 0).
-		seedVerifiedComponent(t, s, v.ID, target, self.ID, idx.RunID)
-		seedRelayedFreshness(t, s, v.ID, target, self.ID, idx.RunID)
-
-		rep, err := Offload(context.Background(), s, root, Options{
-			Name: volName, Paths: []string{"."}, Require: []string{target},
-		})
-		if err != nil {
-			t.Fatalf("Offload: %v", err)
-		}
-		oneResult(t, rep, "a.txt", OutcomeOffloaded)
-		mustBeGone(t, filepath.Join(root, "a.txt"))
-	})
-
-	t.Run("refuses when freshness is below origin", func(t *testing.T) {
-		root := t.TempDir()
-		writeFile(t, filepath.Join(root, "a.txt"), "alpha")
-		s := setupStore(t)
-		idx := indexVolume(t, s, root)
-		v := testVolume(t, s)
-		self := selfNode(t, s)
-
-		seedVerifiedComponent(t, s, v.ID, target, self.ID, idx.RunID)
-		// Freshness predates the content's origin run: the pushing node's
-		// latest whole-volume push did not cover it.
-		seedRelayedFreshness(t, s, v.ID, target, self.ID, idx.RunID-1)
-
-		rep, err := Offload(context.Background(), s, root, Options{
-			Name: volName, Paths: []string{"."}, Require: []string{target},
-		})
-		if err != nil {
-			t.Fatalf("Offload: %v", err)
-		}
-		res := oneResult(t, rep, "a.txt", OutcomeNotDurable)
-		f := oneFailure(t, res, target, FailureNotPushed)
-		if !strings.Contains(f.Detail, "reported push freshness covers origin") {
-			t.Fatalf("detail = %q, want a stale-freshness refusal", f.Detail)
-		}
-		mustExist(t, filepath.Join(root, "a.txt"))
-	})
-
-	t.Run("refuses when no freshness evidence", func(t *testing.T) {
-		root := t.TempDir()
-		writeFile(t, filepath.Join(root, "a.txt"), "alpha")
-		s := setupStore(t)
-		idx := indexVolume(t, s, root)
-		v := testVolume(t, s)
-		self := selfNode(t, s)
-
-		// Vector covers the content but no freshness was ever pulled.
-		seedVerifiedComponent(t, s, v.ID, target, self.ID, idx.RunID)
-
-		rep, err := Offload(context.Background(), s, root, Options{
-			Name: volName, Paths: []string{"."}, Require: []string{target},
-		})
-		if err != nil {
-			t.Fatalf("Offload: %v", err)
-		}
-		res := oneResult(t, rep, "a.txt", OutcomeNotDurable)
-		f := oneFailure(t, res, target, FailureNotPushed)
-		if !strings.Contains(f.Detail, "no push-freshness coordinate") {
-			t.Fatalf("detail = %q, want a no-freshness-evidence refusal", f.Detail)
-		}
-		mustExist(t, filepath.Join(root, "a.txt"))
-	})
-}
-
-// TestOffloadLocalPushTargetIgnoresRelayedFreshness: a target this node
-// pushes to directly still gates on the local-run-space watermark, not on
-// pulled push-freshness. A local push watermark behind the path's
-// became-present run refuses even when relayed freshness would cover it —
-// the local determination wins for a locally-pushed target.
-func TestOffloadLocalPushTargetIgnoresRelayedFreshness(t *testing.T) {
-	const target = "t1"
-	root := t.TempDir()
-	writeFile(t, filepath.Join(root, "a.txt"), "alpha")
-	s := setupStore(t)
-	idx := indexVolume(t, s, root)
-	v := testVolume(t, s)
-	self := selfNode(t, s)
-
-	seedVerifiedComponent(t, s, v.ID, target, self.ID, idx.RunID)
-	// Relayed freshness would cover the origin, but this node pushes to
-	// the target directly, so the gate uses the local watermark instead.
-	seedRelayedFreshness(t, s, v.ID, target, self.ID, idx.RunID)
-
-	// A local push exists but it predates the re-acquisition of the path.
-	recordPush(t, s, v.ID, target)
-	if err := os.Remove(filepath.Join(root, "a.txt")); err != nil {
-		t.Fatal(err)
-	}
-	indexVolume(t, s, root)
-	writeFile(t, filepath.Join(root, "a.txt"), "alpha")
-	indexVolume(t, s, root) // re-acquire past the local push
-
-	rep, err := Offload(context.Background(), s, root, Options{
-		Name: volName, Paths: []string{"."}, Require: []string{target},
-	})
-	if err != nil {
-		t.Fatalf("Offload: %v", err)
-	}
-	res := oneResult(t, rep, "a.txt", OutcomeNotDurable)
-	f := oneFailure(t, res, "t1", FailureNotPushed)
-	if !strings.Contains(f.Detail, "last whole-volume push run") {
-		t.Fatalf("detail = %q, want a local-push freshness refusal", f.Detail)
+	want := "this machine has never pushed the volume to t1 itself"
+	if f.Summary != want || f.Advice != "sync it there from this machine, or take t1 out of offload_requires" {
+		t.Fatalf("failure = %+v, want %q and what to do", f, want)
 	}
 	mustExist(t, filepath.Join(root, "a.txt"))
 }
@@ -416,43 +268,6 @@ func TestOffloadPresenceSizeUnverifiedFingerprintHeldOut(t *testing.T) {
 	mustExist(t, filepath.Join(root, "a.txt"))
 }
 
-// TestOffloadGateNamesPeerProvenance: a stale component a durability pull
-// asserted names the asserting peer in the gate's refusal — the audit
-// trail answers "which evidence (and from which peer) gated this offload"
-// (the residual of #104). A locally-verified component reads "locally
-// verified" instead.
-func TestOffloadGateNamesPeerProvenance(t *testing.T) {
-	root := t.TempDir()
-	writeFile(t, filepath.Join(root, "a.txt"), "alpha")
-	s := setupStore(t)
-	ctx := context.Background()
-	idx := indexVolume(t, s, root)
-	v := testVolume(t, s)
-	self := selfNode(t, s)
-
-	peer, err := s.GetOrCreateOriginNode(ctx, "nas")
-	if err != nil {
-		t.Fatalf("GetOrCreateOriginNode(nas): %v", err)
-	}
-	if err := s.UpsertDestinationRunIDPulled(ctx, v.ID, "t1", self.ID, idx.RunID-1, store.VerifyMethodKopia, peer.ID, store.NowNs(), false); err != nil {
-		t.Fatalf("UpsertDestinationRunIDPulled: %v", err)
-	}
-	recordPush(t, s, v.ID, "t1")
-
-	rep, err := Offload(ctx, s, root, Options{
-		Name: volName, Paths: []string{"."}, Require: []string{"t1"},
-	})
-	if err != nil {
-		t.Fatalf("Offload: %v", err)
-	}
-	res := oneResult(t, rep, "a.txt", OutcomeNotDurable)
-	f := oneFailure(t, res, "t1", FailureEvidenceBehind)
-	if !strings.Contains(f.Detail, "asserted by peer nas") {
-		t.Fatalf("detail = %q, want the behind refusal naming the asserting peer nas", f.Detail)
-	}
-	mustExist(t, filepath.Join(root, "a.txt"))
-}
-
 // TestOffloadPeerComponentGates: a peer-blake3 component gates on its own (no
 // fingerprint needed) once the vector and freshness conditions hold.
 func TestOffloadPeerComponentGates(t *testing.T) {
@@ -474,57 +289,28 @@ func TestOffloadPeerComponentGates(t *testing.T) {
 }
 
 // TestOffloadKopiaComponentKeepsFile: a kopia-verify component an index
-// already holds frees nothing, whether this node recorded it for a name that
-// is now a packed destination or a peer relayed it for a name outside the
-// config, and with no capability reported by anyone.
+// already holds, for a name that is now a packed destination, frees nothing.
 func TestOffloadKopiaComponentKeepsFile(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "a.txt"), "alpha")
+	s := setupStore(t)
 	ctx := context.Background()
-	cases := map[string]struct {
-		dests map[string]*config.Destination
-		seed  func(t *testing.T, s *store.Store, volumeID, nodeID, run int64)
-	}{
-		"recorded here": {
-			dests: map[string]*config.Destination{"t1": {Type: "local", Layout: config.LayoutPacked}},
-			seed: func(t *testing.T, s *store.Store, volumeID, nodeID, run int64) {
-				if err := s.UpsertDestinationRunIDVerified(ctx, volumeID, "t1", nodeID, run, store.VerifyMethodKopia, false); err != nil {
-					t.Fatalf("UpsertDestinationRunIDVerified: %v", err)
-				}
-				recordPush(t, s, volumeID, "t1")
-			},
-		},
-		"relayed by a peer": {
-			seed: func(t *testing.T, s *store.Store, volumeID, nodeID, run int64) {
-				peer, err := s.GetOrCreateOriginNode(ctx, "nas")
-				if err != nil {
-					t.Fatalf("GetOrCreateOriginNode: %v", err)
-				}
-				if err := s.UpsertDestinationRunIDPulled(ctx, volumeID, "t1", nodeID, run, store.VerifyMethodKopia, peer.ID, store.NowNs(), false); err != nil {
-					t.Fatalf("UpsertDestinationRunIDPulled: %v", err)
-				}
-				if err := s.MergeDestinationPushFreshness(ctx, volumeID, "t1", nodeID, run); err != nil {
-					t.Fatalf("MergeDestinationPushFreshness: %v", err)
-				}
-			},
-		},
+	idx := indexVolume(t, s, root)
+	v := testVolume(t, s)
+	if err := s.UpsertDestinationRunIDVerified(ctx, v.ID, "t1", selfNode(t, s).ID, idx.RunID, store.VerifyMethodKopia, false); err != nil {
+		t.Fatalf("UpsertDestinationRunIDVerified: %v", err)
 	}
-	for name, c := range cases {
-		t.Run(name, func(t *testing.T) {
-			root := t.TempDir()
-			writeFile(t, filepath.Join(root, "a.txt"), "alpha")
-			s := setupStore(t)
-			idx := indexVolume(t, s, root)
-			c.seed(t, s, testVolume(t, s).ID, selfNode(t, s).ID, idx.RunID)
+	recordPush(t, s, v.ID, "t1")
 
-			rep, err := Offload(ctx, s, root, Options{
-				Name: volName, Paths: []string{"."}, Require: []string{"t1"}, RequireDests: c.dests,
-			})
-			if err != nil {
-				t.Fatalf("Offload: %v", err)
-			}
-			oneFailure(t, oneResult(t, rep, "a.txt", OutcomeNotDurable), "t1", FailureNotVerified)
-			mustExist(t, filepath.Join(root, "a.txt"))
-		})
+	rep, err := Offload(ctx, s, root, Options{
+		Name: volName, Paths: []string{"."}, Require: []string{"t1"},
+		RequireDests: map[string]*config.Destination{"t1": {Type: "local", Layout: config.LayoutPacked}},
+	})
+	if err != nil {
+		t.Fatalf("Offload: %v", err)
 	}
+	oneFailure(t, oneResult(t, rep, "a.txt", OutcomeNotDurable), "t1", FailureNotVerified)
+	mustExist(t, filepath.Join(root, "a.txt"))
 }
 
 // TestOffloadOldEvidenceRefused: a checksum or size+mtime component, as older
@@ -586,68 +372,29 @@ func TestOffloadDurableFileStillPasses(t *testing.T) {
 	oneResult(t, rep, "sub/b.txt", OutcomeOffloaded)
 }
 
-// TestOffloadFingerprintVerifiedRelayedGates is the crown-jewel relayed
-// path (issue #155): a peer-asserted fingerprint-verified component gates.
-// It exists only because the responder relayed a positive verify cadence
-// (the pull bakes it to presence+size otherwise), so the puller — which
-// holds no local fingerprint of the object — may treat the relayed
-// evidence as content-verified.
-func TestOffloadFingerprintVerifiedRelayedGates(t *testing.T) {
-	const target = "s3archive"
+// TestOffloadIgnoresPulledRecords: a component another machine reported frees
+// nothing, over a target this node pushes to as well.
+func TestOffloadIgnoresPulledRecords(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "a.txt"), "alpha")
 	s := setupStore(t)
 	ctx := context.Background()
 	idx := indexVolume(t, s, root)
 	v := testVolume(t, s)
-	self := selfNode(t, s)
-
 	peer, err := s.GetOrCreateOriginNode(ctx, "nas")
 	if err != nil {
 		t.Fatalf("GetOrCreateOriginNode: %v", err)
 	}
-	if err := s.UpsertDestinationRunIDPulled(ctx, v.ID, target, self.ID, idx.RunID, store.VerifyMethodFingerprint, peer.ID, store.NowNs(), false); err != nil {
+	if err := s.UpsertDestinationRunIDPulled(ctx, v.ID, "t1", selfNode(t, s).ID, idx.RunID, store.VerifyMethodPeer, peer.ID, store.NowNs(), false); err != nil {
 		t.Fatalf("UpsertDestinationRunIDPulled: %v", err)
 	}
-	seedRelayedFreshness(t, s, v.ID, target, self.ID, idx.RunID)
+	recordPush(t, s, v.ID, "t1")
 
-	rep, err := Offload(ctx, s, root, Options{Name: volName, Paths: []string{"."}, Require: []string{target}})
+	rep, err := Offload(ctx, s, root, Options{Name: volName, Paths: []string{"."}, Require: []string{"t1"}})
 	if err != nil {
 		t.Fatalf("Offload: %v", err)
 	}
-	oneResult(t, rep, "a.txt", OutcomeOffloaded)
-	mustBeGone(t, filepath.Join(root, "a.txt"))
-}
-
-// TestOffloadFingerprintVerifiedRelayedBakedDownRefused is the fail-closed
-// direction: when the responder relays no verify cadence the pull stores
-// the component as presence+size (see relayedMethod), and the puller has no
-// local fingerprint to back it — so the gate refuses (issue #155).
-func TestOffloadFingerprintVerifiedRelayedBakedDownRefused(t *testing.T) {
-	const target = "s3archive"
-	root := t.TempDir()
-	writeFile(t, filepath.Join(root, "a.txt"), "alpha")
-	s := setupStore(t)
-	ctx := context.Background()
-	idx := indexVolume(t, s, root)
-	v := testVolume(t, s)
-	self := selfNode(t, s)
-
-	peer, err := s.GetOrCreateOriginNode(ctx, "nas")
-	if err != nil {
-		t.Fatalf("GetOrCreateOriginNode: %v", err)
-	}
-	if err := s.UpsertDestinationRunIDPulled(ctx, v.ID, target, self.ID, idx.RunID, store.VerifyMethodPresenceSize, peer.ID, store.NowNs(), false); err != nil {
-		t.Fatalf("UpsertDestinationRunIDPulled: %v", err)
-	}
-	seedRelayedFreshness(t, s, v.ID, target, self.ID, idx.RunID)
-
-	rep, err := Offload(ctx, s, root, Options{Name: volName, Paths: []string{"."}, Require: []string{target}})
-	if err != nil {
-		t.Fatalf("Offload: %v", err)
-	}
-	res := oneResult(t, rep, "a.txt", OutcomeNotDurable)
-	oneFailure(t, res, target, FailureNotVerified)
+	oneFailure(t, oneResult(t, rep, "a.txt", OutcomeNotDurable), "t1", FailureNoEvidence)
 	mustExist(t, filepath.Join(root, "a.txt"))
 }
 

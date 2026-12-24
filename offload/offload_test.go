@@ -229,6 +229,7 @@ func TestOffloadGateMissingComponent(t *testing.T) {
 	v := testVolume(t, s)
 	self := selfNode(t, s)
 	seedVector(t, s, v.ID, "t1", self.ID, idx.RunID)
+	recordPush(t, s, v.ID, "t2")
 
 	rep, err := Offload(context.Background(), s, root, Options{
 		Name: volName, Paths: []string{"."}, Require: []string{"t1", "t2"},
@@ -342,36 +343,11 @@ func TestOffloadPeerOriginContent(t *testing.T) {
 	res := oneResult(t, rep, "ahead.txt", OutcomeNotDurable)
 	f := oneFailure(t, res, "t1", FailureEvidenceBehind)
 	if !strings.Contains(f.Summary, "coverage of content from peer1") ||
-		!strings.Contains(f.Detail, "covers origin peer1 through run 7, this content needs run 9 (locally verified)") {
-		t.Fatalf("failure = %+v, want a behind refusal naming origin peer1 and local provenance", f)
+		!strings.Contains(f.Detail, "covers origin peer1 through run 7, this content needs run 9") {
+		t.Fatalf("failure = %+v, want a behind refusal naming origin peer1", f)
 	}
 	mustBeGone(t, filepath.Join(root, "covered.txt"))
 	mustExist(t, filepath.Join(root, "ahead.txt"))
-}
-
-// TestOffloadPeerPulledEvidenceTarget: the policy may require a target
-// whose vector component arrives via the peer durability pull, landing
-// in destination_run_ids under the target name. The gate consumes those
-// rows like any other — here the target was also pushed to locally
-// (seedVector records the push), so its freshness watermark is current.
-// The peer-relayed-only case (no local push, gated on pulled freshness)
-// is covered by TestOffloadPeerRelayedTargetGatesOnPulledFreshness.
-func TestOffloadPeerPulledEvidenceTarget(t *testing.T) {
-	root := t.TempDir()
-	writeFile(t, filepath.Join(root, "a.txt"), "alpha")
-	s := setupStore(t)
-	idx := indexVolume(t, s, root)
-	v := testVolume(t, s)
-	seedVector(t, s, v.ID, "remote-archive", selfNode(t, s).ID, idx.RunID)
-
-	rep, err := Offload(context.Background(), s, root, Options{
-		Name: volName, Paths: []string{"a.txt"}, Require: []string{"remote-archive"},
-	})
-	if err != nil {
-		t.Fatalf("Offload: %v", err)
-	}
-	oneResult(t, rep, "a.txt", OutcomeOffloaded)
-	mustBeGone(t, filepath.Join(root, "a.txt"))
 }
 
 // TestOffloadEmptyPolicyRefused: without an explicit offload policy the
