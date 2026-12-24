@@ -419,9 +419,9 @@ func TestArchiveRestoreLeavesCorrectFiles(t *testing.T) {
 				return rep
 			}
 
-			f.write(t, "copy/a.txt", "local edit")
+			f.write(t, "copy/a.txt", "gamma")
 			restore(true, 1, 2)
-			if got := mustReadRestored(t, f.src, "copy/a.txt"); got != "local edit" {
+			if got := mustReadRestored(t, f.src, "copy/a.txt"); got != "gamma" {
 				t.Fatalf("dry run wrote copy/a.txt = %q", got)
 			}
 			rep := restore(false, 1, 2)
