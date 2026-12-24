@@ -1,0 +1,69 @@
+package sync
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+
+	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/store"
+	"github.com/mbertschler/squirrel/volmark"
+)
+
+// ClaimRecoveryFolders prepares the volume folders of a machine being
+// recovered: it creates each missing one and writes the volume marker into
+// each empty one. A folder that already carries its volume's marker passes.
+// One that holds files without a marker, or carries another volume's, is
+// refused, and every folder is checked before the first is created or marked.
+func ClaimRecoveryFolders(ctx context.Context, s *store.Store, vols []*config.Volume) error {
+	var unclaimed []*config.Volume
+	for _, vol := range vols {
+		claim, err := needsClaim(vol)
+		if err != nil {
+			return err
+		}
+		if claim {
+			unclaimed = append(unclaimed, vol)
+		}
+	}
+	for _, vol := range unclaimed {
+		if err := claimFolder(ctx, s, vol); err != nil {
+			return fmt.Errorf("volume %q: %w", vol.Name, err)
+		}
+	}
+	return nil
+}
+
+func needsClaim(vol *config.Volume) (bool, error) {
+	err := volmark.Validate(vol.Path, vol.Name)
+	if err == nil {
+		return false, nil
+	}
+	if !errors.Is(err, volmark.ErrMissing) {
+		return false, validateLocalVolumeMarker(vol)
+	}
+	hasContent, err := localVolumeHasContent(vol.Path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return true, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("volume %q: %w", vol.Name, err)
+	}
+	if hasContent {
+		return false, fmt.Errorf("volume %q at %s holds files and has no %s marker — refusing to claim it (move the files elsewhere first)", vol.Name, vol.Path, volmark.MarkerName)
+	}
+	return true, nil
+}
+
+func claimFolder(ctx context.Context, s *store.Store, vol *config.Volume) error {
+	if err := os.MkdirAll(vol.Path, 0o755); err != nil {
+		return fmt.Errorf("create folder: %w", err)
+	}
+	m, err := selfMarker(ctx, s, vol.Name)
+	if err != nil {
+		return err
+	}
+	return volmark.Write(vol.Path, m)
+}

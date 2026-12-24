@@ -610,8 +610,9 @@ func localVolumeHasContent(volPath string) (bool, error) {
 // pointing the operation at the wrong local directory. Unlike sync's
 // --init flag, restore deliberately offers no bootstrap: the safety
 // property is "refuse to overwrite a tree we haven't previously
-// claimed." A fresh local volume must run `squirrel index <vol>`
-// first (which writes the marker) before restoring into it.
+// claimed." `squirrel index <vol>` claims a folder by writing the
+// marker, and ClaimRecoveryFolders claims the empty ones of a machine
+// being recovered.
 func validateLocalVolumeMarker(vol *config.Volume) error {
 	err := volmark.Validate(vol.Path, vol.Name)
 	if err == nil {

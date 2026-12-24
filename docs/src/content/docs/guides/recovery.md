@@ -123,7 +123,7 @@ the destination holds and how old each is, then prints the whole plan — which
 snapshot it would install, which volumes it would restore, which peers need
 re-pairing — and stops. Run it as often as you like while deciding.
 
-When the plan is right:
+When the plan is right, mount the disks your volumes live on and run:
 
 ```
 squirrel recover --from cloudbox --execute
@@ -136,15 +136,30 @@ Each phase asks before it acts:
    beside it, never deleted. The recovery is recorded as an `audit` run *in the
    recovered database* — the one it replaced has stopped being the trail anyone
    reads, so that is the only place the record survives.
-2. **Restore the volumes.** A normal [`restore`](/squirrel/guides/restore/) per
-   volume, verified against the index from phase 1, each with its own run row.
+2. **Restore the volumes.** First every volume's folder is claimed: a missing
+   one is created, and an empty one gets its `.squirrel-volume` marker. A folder
+   that holds files without a marker, or carries another volume's marker, stops
+   the phase before any volume is restored; move those files elsewhere and run
+   `recover` again. Then each volume gets a normal
+   [`restore`](/squirrel/guides/restore/), verified against the index from
+   phase 1, with its own run row.
 3. **Re-pair the peers.** Squirrel prints the [`agent cert`](/squirrel/reference/cli/#squirrel-agent)
    and [`node pair`](/squirrel/reference/cli/#squirrel-node) commands for each
    peer. Pairing writes to *both* machines and needs the peer reachable and
    consenting, so this side names the commands rather than running them.
 
-A step that cannot proceed stops the sequence and says why, rather than
-half-recovering. Re-running picks up from the volume that failed.
+A step that cannot proceed stops the sequence and says why. If a volume's
+restore fails, the volumes before it are complete. Running `recover` again stops
+at the first of them, because its folder now holds files. Fix the cause, then
+restore the failed volume and each one after it, in the order the plan lists
+them:
+
+```
+squirrel restore photos --from cloudbox --in-place
+```
+
+`--in-place` is needed when the folder already holds files, such as those the
+failed restore wrote; a folder that is still empty restores without it.
 
 Two things it deliberately will not do. It **refuses a peer node as `--from`**:
 recovering a dead *edge* machine is a reverse peer push from the surviving hub

@@ -221,7 +221,7 @@ func executeRecovery(cmd *cobra.Command, cfg *config.Config, plan recoverPlan, o
 	if err != nil || !proceeded {
 		return err
 	}
-	proceeded, err = recoverVolumesPhase(cmd, plan, opts)
+	proceeded, err = recoverVolumesPhase(cmd, cfg, plan, opts)
 	if err != nil || !proceeded {
 		return err
 	}
@@ -309,11 +309,15 @@ func recordRecovery(cmd *cobra.Command, plan recoverPlan) {
 // confirmation for the phase rather than one per volume — the operator has
 // already seen the list, and a per-volume prompt on a five-volume hub is
 // ceremony, not consent.
-func recoverVolumesPhase(cmd *cobra.Command, plan recoverPlan, opts recoverOptions) (bool, error) {
+func recoverVolumesPhase(cmd *cobra.Command, cfg *config.Config, plan recoverPlan, opts recoverOptions) (bool, error) {
 	out := cmd.OutOrStdout()
 	if !confirmPhase(cmd, opts, fmt.Sprintf(
 		"phase 2: restore %d volume(s) from %s into their configured paths?", len(plan.volumes), plan.dest.Name)) {
 		return false, nil
+	}
+	if err := claimVolumeFolders(cmd, cfg, plan.volumes); err != nil {
+		return false, fmt.Errorf("%w — recovery stopped here; the index is installed and no volume has been restored, "+
+			"so fix that folder and run recover again", err)
 	}
 	// The config was read before the index was replaced; volumes are keyed
 	// by name in both, so the list stays valid across the install.
@@ -321,10 +325,25 @@ func recoverVolumesPhase(cmd *cobra.Command, plan recoverPlan, opts recoverOptio
 		fmt.Fprintf(out, "\nrestoring %s …\n", name)
 		if err := runRestore(cmd, name, plan.dest.Name, sync.RestoreOptions{}); err != nil {
 			return false, fmt.Errorf("restore %s: %w — recovery stopped here; the index is installed and "+
-				"the volumes already restored are intact, so re-running continues from this volume", name, err)
+				"the volumes already restored are intact. Fix the cause, then run `squirrel restore <volume> --from %s` "+
+				"for %s and each volume after it, adding --in-place when its folder already holds files",
+				name, err, plan.dest.Name, name)
 		}
 	}
 	return true, nil
+}
+
+func claimVolumeFolders(cmd *cobra.Command, cfg *config.Config, names []string) error {
+	s, err := openStore(cmd, cfg)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	vols := make([]*config.Volume, len(names))
+	for i, name := range names {
+		vols[i] = cfg.Volumes[name]
+	}
+	return sync.ClaimRecoveryFolders(cmd.Context(), s, vols)
 }
 
 // printRepairGuidance names the commands that re-establish each peer
