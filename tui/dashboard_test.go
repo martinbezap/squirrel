@@ -148,3 +148,18 @@ func TestRenderVolumeCoverageKeepsFleetWithoutTargets(t *testing.T) {
 		t.Errorf("block = %q, want the no-targets note and the fleet row", got)
 	}
 }
+
+// TestRenderVolumeTargetsShowsVerifyFailure: the dashboard prints the same
+// line under the grid as `squirrel status`.
+func TestRenderVolumeTargetsShowsVerifyFailure(t *testing.T) {
+	target := status.TargetStatus{
+		Name: "usb", SyncTarget: true, SyncLevel: status.LevelWarn,
+		VerifyFailure: &status.VerifyFailure{Ago: 4 * time.Minute, Reason: "permission denied"},
+	}
+	got := renderVolumeTargets([]status.TargetStatus{target})
+	for _, want := range []string{"verify-failed", status.VerifyFailureLabel(target)} {
+		if !strings.Contains(got, want) {
+			t.Errorf("grid missing %q:\n%s", want, got)
+		}
+	}
+}

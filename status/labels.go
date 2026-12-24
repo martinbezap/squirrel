@@ -3,6 +3,7 @@ package status
 import (
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/mbertschler/squirrel/store"
@@ -80,6 +81,9 @@ func StateLabel(t TargetStatus) string {
 	case StandingNeedsBootstrap:
 		return "needs-init"
 	}
+	if t.VerifyFailure != nil && t.SyncLevel < LevelCritical {
+		return "verify-failed"
+	}
 	switch t.LastOutcome {
 	case "failed":
 		return "failed"
@@ -100,6 +104,14 @@ func StateLabel(t TargetStatus) string {
 	default:
 		return "ok"
 	}
+}
+
+// VerifyFailureLabel is the line under the grid for a target that carries a
+// VerifyFailure: which destination, since when, why, and what to run.
+func VerifyFailureLabel(t TargetStatus) string {
+	return fmt.Sprintf("%s: verify failed %s ago: %s; run `squirrel verify %s`",
+		t.Name, HumanAge(t.VerifyFailure.Ago),
+		strings.ReplaceAll(t.VerifyFailure.Reason, "\n", " "), t.Name)
 }
 
 // DurableLabel answers "is my local content durable here": yes/no for a
