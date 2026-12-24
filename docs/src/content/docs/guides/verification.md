@@ -122,10 +122,8 @@ ways lead back:
 - **Send it again** from this machine:
   1. **Restore the offloaded files first.**
      `squirrel restore <volume> --from <destination> --in-place` brings back
-     what still reads and names each file it can't
-     ([what it rewrites](/squirrel/guides/restore/#packed-destinations)). Then
-     `squirrel index <volume>` records them as present, so the next sync sends
-     them.
+     what still reads and names each file it can't. Then `squirrel index <volume>`
+     records them as present, so the next sync sends them.
   2. **Move a changed object or pack away**, out of the destination root, and
      keep it: a damaged pack may hold a file the restore could not bring back. A
      push never replaces a file, so it fails by name on a changed one that it
