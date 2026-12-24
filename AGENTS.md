@@ -74,10 +74,7 @@ User docs live in `docs/src/content/docs/` (Astro Starlight). Golden tests in
 
 Fix a failure by writing the docs, never by loosening the test. No test checks
 *framing* — a page where every fact is true but the feature is described as it
-used to be; that is the self-review's job. The audit documents
-(`design/friction-log.md`, `SAFETY-AUDIT.md`) go stale when an issue closes
-without its entry being annotated; the weekly `docs-audit` workflow reports
-those.
+used to be; that is the self-review's job.
 
 # Code quality
 
