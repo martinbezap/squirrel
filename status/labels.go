@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/mbertschler/squirrel/store"
 )
@@ -108,11 +109,25 @@ func StateLabel(t TargetStatus) string {
 }
 
 // VerifyFailureLabel is the line under the grid for a VerifyFailure: which
-// destination, since when, why, and what to run.
+// destination, since when, why, and the way out. The reason can quote a file
+// name, so whatever a terminal would act on is blanked.
 func VerifyFailureLabel(f VerifyFailure) string {
-	return fmt.Sprintf("%s: verify failed %s ago: %s; run `squirrel verify %s`",
-		f.Destination, HumanAge(f.Ago),
-		strings.ReplaceAll(f.Reason, "\n", " "), f.Destination)
+	next := fmt.Sprintf("run `squirrel verify %s`", f.Destination)
+	switch {
+	case f.FoundLoss && f.Mirror:
+		next = `see "A mirror copy is gone or changed" in the verification guide`
+	case f.FoundLoss:
+		next += `, which names what is lost, and see "Repairing a lost object or pack" in the verification guide`
+	}
+	return fmt.Sprintf("%s: verify failed %s ago: %s; %s",
+		f.Destination, HumanAge(f.Ago), strings.Map(printableOrSpace, f.Reason), next)
+}
+
+func printableOrSpace(r rune) rune {
+	if unicode.IsPrint(r) {
+		return r
+	}
+	return ' '
 }
 
 // DurableLabel answers "is my local content durable here": yes/no for a

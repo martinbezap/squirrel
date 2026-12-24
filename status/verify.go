@@ -13,6 +13,9 @@ type VerifyFailure struct {
 	Destination string
 	Ago         time.Duration
 	Reason      string
+	// FoundLoss is set when the pass counted something missing or changed,
+	// and Mirror when the destination's layout is a mirror.
+	FoundLoss, Mirror bool
 }
 
 // applyVerifyFailures lists on the volume each standing verify failure of a
@@ -30,6 +33,8 @@ func applyVerifyFailures(vs *VolumeStatus, cfg *config.Config, failures map[stri
 			Destination: name,
 			Ago:         now.Sub(time.Unix(0, failure.RecordedAtNs)),
 			Reason:      failure.Reason,
+			FoundLoss:   failure.FoundLoss,
+			Mirror:      destination.Layout == config.LayoutMirror,
 		})
 		return true
 	}
