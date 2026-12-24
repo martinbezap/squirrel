@@ -109,22 +109,18 @@ func (r RemoteVerifyReport) failures() int {
 		len(r.PathsMissing) + len(r.PathsChanged)
 }
 
-// VerifyRemote re-reads the provider checksums of every object recorded
-// on dest's underlying remote — one batched `lsjson --hash` over the
-// destination-global objects/ directory — and compares them verbatim
-// against the fingerprints recorded at upload time. Matches stamp
-// verified_at_ns; objects with a pending fingerprint stay pending, since
-// what the destination reports now is compared with nothing squirrel sent;
-// mismatches and missing objects land loudly on the report. A recorded
-// object or pack found missing or mismatched loses its verified_at_ns, and
-// the evidence of every volume holding a file of it is demoted, so the
-// offload gate stops taking the destination's word for that content. The
-// pass reads the destination and updates local verification state only.
-//
-// A native destination is read through squirrel's own transport instead,
-// so rcl may be nil for one: a local disk's artifacts are read back through
-// BLAKE3, an sftp server's hashed by its hash command, and a native
-// mirror's copies are checked by verifyMirror.
+// VerifyRemote hashes every object and pack recorded on a packed
+// destination again, through squirrel's own transport — a local disk's read
+// back through BLAKE3, an sftp server's hashed by its hash command — and
+// compares each with the fingerprint recorded at upload time. A mirror's
+// copies are checked by verifyMirror. Matches stamp verified_at_ns; artifacts
+// with a pending fingerprint stay pending, since what the destination reports
+// now is compared with nothing squirrel sent; mismatches and missing files
+// land loudly on the report. A recorded object or pack found missing or
+// mismatched loses its verified_at_ns, and the evidence of every volume
+// holding a file of it is demoted, so the offload gate stops taking the
+// destination's word for that content. The pass reads the destination and
+// updates local verification state only.
 //
 // The pass is recorded as a kind='audit' run: success when every object
 // checked out, partial when objects mismatched or went missing, failed

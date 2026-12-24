@@ -446,3 +446,29 @@ func TestArchiveRestoreLeavesCorrectFiles(t *testing.T) {
 		})
 	}
 }
+
+// TestFailedRestoreRemovesItsTemporaryFiles: an object and a pack member
+// that can't be written to their paths leave nothing behind in the
+// temporary folder.
+func TestFailedRestoreRemovesItsTemporaryFiles(t *testing.T) {
+	for name, file := range map[string]string{"object": "a larger file", "pack member": "alpha"} {
+		t.Run(name, func(t *testing.T) {
+			f, _ := pushed(t, "8B", map[string]string{"a.txt": file})
+			target := t.TempDir()
+			if err := os.MkdirAll(filepath.Join(target, "a.txt", "in the way"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			temporary := t.TempDir()
+			t.Setenv("TMPDIR", temporary)
+
+			rep, err := f.restore(t, RestoreOptions{ToPath: target})
+			if err == nil || rep.Transfer.Errors != 1 {
+				t.Fatalf("restore = %v, errors=%d; want a.txt to fail", err, rep.Transfer.Errors)
+			}
+			left, err := filepath.Glob(filepath.Join(temporary, "squirrel-restore-*"))
+			if err != nil || len(left) != 0 {
+				t.Errorf("left behind = %v, %v; want no temporary file", left, err)
+			}
+		})
+	}
+}

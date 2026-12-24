@@ -309,6 +309,28 @@ func TestVerifyMirrorReadsEveryUnverifiedCopyAtOnce(t *testing.T) {
 	}
 }
 
+// TestVerifyMirrorUnreadableCopyLowersItsVolumesEvidence: a copy a pass
+// could not read demotes its volume's evidence, without any finding beside
+// it.
+func TestVerifyMirrorUnreadableCopyLowersItsVolumesEvidence(t *testing.T) {
+	f := setupMirrorFixture(t)
+	f.write(t, "a.txt", "alpha")
+	f.index(t)
+	f.mustPush(t)
+	if comps := volumeComponents(t, f.store, "pics", "usb"); len(comps) != 1 || comps[0].VerifyMethod != store.VerifyMethodFingerprint {
+		t.Fatalf("vector after the push = %+v, want fingerprint-verified", comps)
+	}
+	unreadable(t, f.dest("a.txt"))
+
+	rep, err := VerifyRemote(context.Background(), f.store, f.pair.Destination)
+	if err == nil || !rep.Clean() {
+		t.Fatalf("VerifyRemote = %+v, %v; want a failed pass without a finding", rep, err)
+	}
+	if comps := volumeComponents(t, f.store, "pics", "usb"); len(comps) != 1 || comps[0].VerifyMethod != store.VerifyMethodPresenceSize {
+		t.Fatalf("vector after the failed read = %+v, want presence+size", comps)
+	}
+}
+
 // damageQuietly flips the case of the copy of rel and keeps its size and
 // mtime, which only a re-read can tell.
 func (f *mirrorFixture) damageQuietly(t *testing.T, rel string) {
