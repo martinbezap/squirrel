@@ -524,7 +524,6 @@ func (p assembledPack) toWrite(runID int64) store.PackWrite {
 		Pack: store.Pack{
 			PackKey:      p.key,
 			SizeBytes:    p.compressedSize,
-			MemberCount:  int64(len(p.members)),
 			CreatedRunID: runID,
 		},
 		Members: members,

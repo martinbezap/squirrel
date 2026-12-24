@@ -145,26 +145,3 @@ func (s *Store) GetPack(ctx context.Context, id int64) (Pack, error) {
 	`, id).Scan(&p.ID, &p.PackKey, &p.SizeBytes, &p.MemberCount, &p.CreatedRunID)
 	return p, err
 }
-
-// ListPackMembers returns every member of one pack, ordered by byte offset
-// so the enumeration follows the pack's uncompressed tar layout.
-func (s *Store) ListPackMembers(ctx context.Context, packID int64) ([]PackMember, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT content_id, pack_id, byte_offset, byte_length
-		FROM pack_members WHERE pack_id = ?
-		ORDER BY byte_offset
-	`, packID)
-	if err != nil {
-		return nil, fmt.Errorf("list pack members for %d: %w", packID, err)
-	}
-	defer rows.Close()
-	var out []PackMember
-	for rows.Next() {
-		var m PackMember
-		if err := rows.Scan(&m.ContentID, &m.PackID, &m.ByteOffset, &m.ByteLength); err != nil {
-			return nil, fmt.Errorf("scan pack member row: %w", err)
-		}
-		out = append(out, m)
-	}
-	return out, rows.Err()
-}

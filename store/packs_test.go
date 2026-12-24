@@ -82,13 +82,11 @@ func TestRecordPackRoundTrip(t *testing.T) {
 	if pack.SizeBytes != 500 || pack.MemberCount != 2 || pack.CreatedRunID != runID {
 		t.Fatalf("pack = %+v, want size 500 members 2 run %d", pack, runID)
 	}
-	members, err := s.ListPackMembers(ctx, id)
-	if err != nil {
-		t.Fatalf("ListPackMembers: %v", err)
-	}
-	if len(members) != 2 || members[0].ContentID != c1 || members[0].ByteOffset != 512 ||
-		members[1].ContentID != c2 || members[1].PackID != id {
-		t.Fatalf("members = %+v, want c1@512 then c2 linked to pack %d", members, id)
+	for content, offset := range map[int64]int64{c1: 512, c2: 1024} {
+		m, err := s.GetPackMember(ctx, content, "one")
+		if err != nil || m.PackID != id || m.ByteOffset != offset {
+			t.Fatalf("GetPackMember(%d) = %+v (err %v), want pack %d at %d", content, m, err, id, offset)
+		}
 	}
 }
 
