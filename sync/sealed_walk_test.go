@@ -9,6 +9,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/store"
 )
 
 // After pushes of objects and packs, an index snapshot and a push that died
@@ -95,4 +98,71 @@ func (f *nativeContentFixture) walkEncryptedRoot(t *testing.T, secrets []string)
 		t.Fatal(err)
 	}
 	return cutOff
+}
+
+// A destination that says `encrypted = true` in a config file gets no byte in
+// the clear: every file is an age file, and none holds a source's content or
+// name.
+func TestAPushFromAConfigWithEncryptedTrue(t *testing.T) {
+	sources := map[string]string{"notes-of-mine.txt": "a small secret, packed", "diary-of-mine.txt": lone}
+	for _, b := range contentBackends {
+		t.Run(b.name, func(t *testing.T) {
+			f := loadEncryptedConfig(t, b)
+			for name, body := range sources {
+				f.write(t, name, body)
+			}
+			f.index(t)
+			f.mustInit(t)
+			files := f.rootFiles(t)
+			if len(files) < 5 {
+				t.Fatalf("root holds %v", files)
+			}
+			for _, file := range files {
+				stored := readArtifact(t, filepath.Join(f.dst, filepath.FromSlash(file)))
+				if !bytes.HasPrefix(stored, []byte(ageHeader)) {
+					t.Errorf("%s is not an age file", file)
+				}
+				for name, body := range sources {
+					if bytes.Contains(stored, []byte(name)) || bytes.Contains(stored, []byte(body)) {
+						t.Errorf("%s holds %s in the clear", file, name)
+					}
+				}
+			}
+		})
+	}
+}
+
+// loadEncryptedConfig is a fixture whose destination and key file come from a
+// config file alone.
+func loadEncryptedConfig(t *testing.T, b contentBackend) *nativeContentFixture {
+	t.Helper()
+	root := t.TempDir()
+	f := &nativeContentFixture{src: filepath.Join(root, "src"), dst: filepath.Join(root, "vault")}
+	conf := filepath.Join(root, "conf")
+	for _, d := range []string{f.src, f.dst, conf} {
+		if err := os.Mkdir(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, key := testKeyFile(t, 1)
+	settings := strings.ReplaceAll(b.settings(t, f.dst), "encrypted = false\n", "")
+	body := "[destinations.vault]\n" + settings + "layout = \"packed\"\nencrypted = true\npack_threshold = \"" + encryptedThreshold + "\"\n"
+	body += "\n[volumes.pics]\npath = \"" + f.src + "\"\nsync_to = [\"vault\"]\n"
+	for name, content := range map[string][]byte{"config.toml": []byte(body), "key.txt": key} {
+		if err := os.WriteFile(filepath.Join(conf, name), content, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg, err := config.Load(filepath.Join(conf, "config.toml"))
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+	s, err := store.Open(filepath.Join(root, "test.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	f.store = s
+	f.pair = Pair{Volume: cfg.Volumes["pics"], Destination: cfg.Destinations["vault"]}
+	return f
 }

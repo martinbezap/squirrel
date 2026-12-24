@@ -359,6 +359,9 @@ func (r *rawConfig) resolve(path string) (*Config, error) {
 		}
 		cfg.Agent = a
 	}
+	if err := cfg.placeKeyFile(); err != nil {
+		return nil, err
+	}
 	backups, err := resolveBackups(r.Backups)
 	if err != nil {
 		return nil, fmt.Errorf("backups: %w", err)

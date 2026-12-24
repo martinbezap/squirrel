@@ -87,7 +87,8 @@ func resolveDestination(name string, raw map[string]any) (*Destination, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := checkEncrypted(raw, typ, layout); err != nil {
+	encrypted, err := resolveEncrypted(raw, typ, layout)
+	if err != nil {
 		return nil, err
 	}
 	hashAlgo, err := resolveHashAlgo(raw, typ, layout)
@@ -112,7 +113,7 @@ func resolveDestination(name string, raw map[string]any) (*Destination, error) {
 	}
 	return &Destination{
 		Name: name, Type: typ, Root: root, Layout: layout, Params: params,
-		HashAlgo: hashAlgo, Concurrency: concurrency,
+		HashAlgo: hashAlgo, Concurrency: concurrency, Encrypted: encrypted,
 		PackThreshold: pack.threshold, PackSize: pack.size, ZstdLevel: pack.zstdLevel,
 		VerifyEvery: verifyEvery,
 	}, nil
@@ -158,27 +159,26 @@ func resolveRoot(raw map[string]any) (string, error) {
 	return root, nil
 }
 
-// checkEncrypted validates the `encrypted` key, which an sftp destination
-// has to state. Squirrel cannot encrypt yet, so only false loads.
-func checkEncrypted(raw map[string]any, typ, layout string) error {
+// resolveEncrypted reads the `encrypted` key, which an sftp destination has
+// to state. Only the packed layout can be encrypted.
+func resolveEncrypted(raw map[string]any, typ, layout string) (bool, error) {
 	v, ok := raw["encrypted"]
 	switch {
 	case !ok && typ == "sftp":
-		return errors.New("encrypted is required on an sftp destination: squirrel can't encrypt yet, so set `encrypted = false`, which leaves the files readable to whoever can read the server")
+		return false, errors.New("encrypted is required on an sftp destination: `encrypted = true` encrypts every file and needs layout = \"packed\", `encrypted = false` leaves the files readable to whoever can read the server")
 	case !ok:
-		return nil
+		return false, nil
 	case typ == "kopia":
-		return errors.New(`encrypted does not apply to type "kopia", whose repositories kopia encrypts itself`)
+		return false, errors.New(`encrypted does not apply to type "kopia", whose repositories kopia encrypts itself`)
 	}
 	switch encrypted, isBool := v.(bool); {
 	case !isBool:
-		return errors.New("encrypted must be true or false")
-	case !encrypted:
-		return nil
-	case layout != LayoutPacked:
-		return fmt.Errorf("encrypted = true is refused: squirrel can't encrypt yet, and the %q layout cannot be encrypted at all", layout)
+		return false, errors.New("encrypted must be true or false")
+	case encrypted && layout != LayoutPacked:
+		return false, fmt.Errorf("encrypted = true needs layout = \"packed\": the %q layout cannot be encrypted", layout)
+	default:
+		return encrypted, nil
 	}
-	return errors.New("encrypted = true is refused: squirrel can't encrypt yet")
 }
 
 // resolveVerifyEvery validates the optional per-destination `verify_every`
