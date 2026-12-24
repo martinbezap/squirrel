@@ -68,9 +68,10 @@ To recover one packed file end-to-end:
 
 1. **Replay** the volume's `index/run-*` segments to resolve a path to its
    `blake3` (as above).
-2. **Locate** that hash in any `packs/map-*` to get its `pack`, `offset`, and
-   `length`. (A hash at or above the pack threshold has no map entry — its bytes
-   are at `objects/<blake3>` instead.)
+2. **Locate** that hash in the newest `packs/map-*` that lists it (the highest
+   run number) to get its `pack`, `offset`, and `length`; an older map can name a
+   pack that is gone. (A hash at or above the pack threshold has no map entry —
+   its bytes are at `objects/<blake3>` instead.)
 3. **Extract** — stream the pack through stock zstd and tar. The member is named
    by its hash, or equivalently is the `offset..offset+length` slice of the
    decompressed tar:

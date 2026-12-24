@@ -66,8 +66,8 @@ these files too, and the run's manifest segment still lists only the changed
 paths: earlier segments map the others.
 
 After [`squirrel destination reset`](/squirrel/guides/recovery/#resetting-a-wrecked-destination)
-on a root that kept its files, the next sync therefore sends and records
-everything again. Small files are bundled anew: a bundle identical to an earlier
+on a root that kept its files, the next sync therefore sends and records every
+present file again; offloaded files are not sent. Small files are bundled anew: a bundle identical to an earlier
 pack takes the same name, and any other lands as a new pack beside the old ones.
 
 ## Three-artifact durability
