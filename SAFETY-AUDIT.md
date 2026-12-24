@@ -38,7 +38,7 @@ Nothing in the Critical or High tiers is open.
 Beyond the 22, the durability addenda: D1 and D2 are discharged. D2's
 content-addressed layout and crypt overlay are gone, and an encrypted
 destination decrypts its own output while it sends; the
-[D2 status note](#d2) has the detail.
+[D2 status note](#d2-content-addressed-offsite-push-proves-presencesize-not-decrypt-correctness) has the detail.
 
 ### Still open
 
