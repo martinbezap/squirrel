@@ -85,3 +85,95 @@ func TestRefusedWritesShowNoKeyMaterial(t *testing.T) {
 		assertNoKeyMaterial(t, err)
 	}
 }
+
+// Each form hides testKey, the second key of a file, in a comment, as a
+// password manager that joins lines or changes line ends would.
+func TestAKeyInsideACommentIsRefused(t *testing.T) {
+	first := mustAddKey(t, nil)
+	whole := string(first) + "# key 2, created 2027-03-02\n" + testKey + "\n"
+	joined := func(with string) string {
+		return strings.ReplaceAll(strings.TrimSuffix(whole, "\n"), "\n", with)
+	}
+	for name, tc := range map[string]struct {
+		content string
+		line    string
+	}{
+		"the key on its comment, by a space": {strings.Replace(whole, "03-02\n", "03-02 ", 1), "4"},
+		"the key on its comment, by nothing": {strings.Replace(whole, "03-02\n", "03-02", 1), "4"},
+		"all lines joined by a space":        {joined(" "), "1"},
+		"all lines joined by nothing":        {joined(""), "1"},
+		"carriage returns alone":             {joined("\r"), "1"},
+		"line separators":                    {joined("\u2028"), "1"},
+		"next line characters":               {joined("\u0085"), "1"},
+		"lower case":                         {string(first) + "  # " + strings.ToLower(testKey) + "\n", "4"},
+		"a key commented out":                {string(first) + "#" + testKey + "\n", "4"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			want := "line " + tc.line + ": a key inside a comment; put it on a line of its own"
+			content := []byte(tc.content)
+			path := filepath.Join(t.TempDir(), "key.txt")
+			if err := os.WriteFile(path, content, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, parseErr := Parse(content)
+			_, addErr := AddKey(content, testDay)
+			for call, err := range map[string]error{
+				"Parse":         parseErr,
+				"AddKey":        addErr,
+				"Write of it":   Write(filepath.Join(t.TempDir(), "key.txt"), content),
+				"Write over it": Write(path, first),
+			} {
+				if err == nil || !strings.HasSuffix(err.Error(), want) {
+					t.Errorf("%s = %v, want %q", call, err, want)
+					continue
+				}
+				assertNoKeyMaterial(t, err)
+			}
+			assertContent(t, path, content)
+		})
+	}
+}
+
+func TestARepeatedKeyIsRefused(t *testing.T) {
+	two := mustAddKey(t, []byte(testKey+"\n"))
+	repeated := []byte(string(two) + "\n# pasted again\n" + testKey + "\n")
+	const want = "line 6 repeats the key of line 1; delete line 6"
+
+	path := filepath.Join(t.TempDir(), "key.txt")
+	if err := os.WriteFile(path, repeated, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, parseErr := Parse(repeated)
+	_, addErr := AddKey(repeated, testDay)
+	for call, err := range map[string]error{
+		"Parse":         parseErr,
+		"AddKey":        addErr,
+		"Write of it":   Write(filepath.Join(t.TempDir(), "key.txt"), repeated),
+		"Write over it": Write(path, two),
+	} {
+		if err == nil || !strings.HasSuffix(err.Error(), want) {
+			t.Errorf("%s = %v, want %q", call, err, want)
+			continue
+		}
+		assertNoKeyMaterial(t, err)
+	}
+	assertContent(t, path, repeated)
+}
+
+// The whole message is compared, since age's own errors quote their input.
+func TestRefusalMessages(t *testing.T) {
+	for name, tc := range map[string]struct{ line, want string }{
+		"mistyped key": {
+			testKey[:30] + "B" + testKey[31:],
+			"line 1: a hybrid key that is cut off or mistyped",
+		},
+		"byte order mark": {
+			"\ufeff" + testKey,
+			"line 1: neither a key, a comment nor blank; look for invisible characters, such as a byte order mark",
+		},
+	} {
+		if _, err := Parse([]byte(tc.line)); err == nil || err.Error() != tc.want {
+			t.Errorf("%s: Parse = %v, want %q", name, err, tc.want)
+		}
+	}
+}
