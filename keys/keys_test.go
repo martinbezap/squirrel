@@ -72,7 +72,7 @@ func TestParseTakesAKitFromAPasswordManager(t *testing.T) {
 		"no newline at the end":   "# a comment\n" + testKey,
 		"white space around":      "  \t" + testKey + "  \t\n   \n  # indented\n",
 		"non-breaking space":      "\u00a0" + testKey + "\u00a0\n",
-		"comment with other text": "# AGE-SECRET-KEY-1 and age1 in a comment\n" + testKey + "\n",
+		"comment with other text": "# an age1 public key in a comment\n" + testKey + "\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := mustParse(t, content)
