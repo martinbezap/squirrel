@@ -230,6 +230,9 @@ func newIndexer(ctx context.Context, s *store.Store, root string, opts Options) 
 		if err != nil {
 			return nil, fmt.Errorf("resolve self node for marker: %w", err)
 		}
+		if err := refuseStrangeFolder(ctx, s, vol.ID, absRoot, opts.Name); err != nil {
+			return nil, err
+		}
 		if err := ensureVolumeMarker(absRoot, opts.Name, self.Name); err != nil {
 			return nil, err
 		}
@@ -624,6 +627,29 @@ func (i *indexer) rowFor(w workItem, hashed hashedFile) store.FileRow {
 		LastSeenRunID:  i.runID,
 		IndexedAtNs:    store.NowNs(),
 	}
+}
+
+// refuseStrangeFolder refuses a folder with no marker that holds none of the
+// files indexed for the volume, such as one on a new or unmounted disk, before
+// indexing it records every one of them as missing.
+func refuseStrangeFolder(ctx context.Context, s *store.Store, volumeID int64, absRoot, volumeName string) error {
+	if _, err := volmark.Read(absRoot); !errors.Is(err, volmark.ErrMissing) {
+		return nil
+	}
+	present, err := s.ListPresentPathsUnder(ctx, volumeID)
+	if err != nil {
+		return fmt.Errorf("list indexed files: %w", err)
+	}
+	for rel := range present {
+		if _, err := os.Lstat(filepath.Join(absRoot, filepath.FromSlash(rel))); err == nil {
+			return nil
+		}
+	}
+	if len(present) == 0 {
+		return nil
+	}
+	return fmt.Errorf("volume %q at %s has no %s marker and holds none of the %d file(s) indexed for it — bring them back with `squirrel restore %s` (move anything the folder holds elsewhere first)",
+		volumeName, absRoot, volmark.MarkerName, len(present), volumeName)
 }
 
 // ensureVolumeMarker reads the .squirrel-volume marker at absRoot and
