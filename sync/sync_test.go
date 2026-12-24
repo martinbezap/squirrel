@@ -667,14 +667,17 @@ func TestSyncRefusesMismatchedDestinationMarker(t *testing.T) {
 }
 
 // TestRestoreRefusesMissingLocalMarker exercises the source-side
-// guard: restore writes into the local vol.Path and must refuse if
-// the marker doesn't name this volume.
+// guard: restore writes into the local vol.Path and must refuse a folder
+// that holds files and no marker.
 func TestRestoreRefusesMissingLocalMarker(t *testing.T) {
 	f := setupFixture(t)
 	if err := os.Remove(filepath.Join(f.vol.Path, volmark.MarkerName)); err != nil && !os.IsNotExist(err) {
 		t.Fatalf("clear source marker: %v", err)
 	}
-	_, err := f.restore(RestoreOptions{})
+	if err := os.WriteFile(filepath.Join(f.vol.Path, "other.txt"), []byte("someone else's"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := f.restore(RestoreOptions{InPlace: true})
 	if err == nil || !strings.Contains(err.Error(), "no .squirrel-volume marker") {
 		t.Fatalf("expected missing-marker refusal, got %v", err)
 	}
