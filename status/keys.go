@@ -21,77 +21,83 @@ const kitCheckEvery = 30 * 24 * time.Hour
 
 const runKeyCheck = "run `squirrel key check`"
 
-// KeyFile is the state of a key file on disk. It holds no key.
+// KeyFile is the key file on disk as it was read.
 type KeyFile struct {
 	Path string
-	// Missing is true when there is no file at Path.
-	Missing bool
-	// Err is why a file that is there can't be read as a key file.
-	Err        error
-	unreadable bool
-	holdsKey   bool
-	// Fingerprints names its keys, oldest first. It is empty when Missing or
-	// Err is set.
+	// Content is what the file holds, secret keys included. It is nil when
+	// there is no file or it can't be read.
+	Content []byte
+	// Fingerprints names its keys, oldest first. It is empty unless the whole
+	// file parses.
 	Fingerprints []string
 	// OthersCanRead is true when other users can read the file.
 	OthersCanRead bool
+	err           error
+	unreadable    bool
 }
 
-// InspectKeyFile reads the state of the key file at path.
+// InspectKeyFile reads the key file at path.
 func InspectKeyFile(path string) KeyFile {
 	k := KeyFile{Path: path}
 	info, err := os.Stat(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		k.Missing = true
-		return k
+	if err == nil {
+		// Windows reports every file as readable by all.
+		k.OthersCanRead = runtime.GOOS != "windows" && info.Mode().Perm()&0o044 != 0
+		k.Content, err = os.ReadFile(path)
 	}
-	if err != nil {
-		k.Err, k.unreadable = fmt.Errorf("key file %s: %w", path, err), true
-		return k
+	target, linkErr := os.Readlink(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist) && linkErr == nil:
+		k.err, k.unreadable = fmt.Errorf("key file %s: it links to %s, which is not there", path, target), true
+	case errors.Is(err, fs.ErrNotExist):
+		k.err = keys.ErrNoKey
+	case err != nil:
+		k.err, k.unreadable = fmt.Errorf("key file %s: %w", path, err), true
+	default:
+		f, err := keys.Parse(k.Content)
+		if err != nil {
+			k.err = fmt.Errorf("key file %s: %w", path, err)
+		} else {
+			k.Fingerprints = f.Fingerprints()
+		}
 	}
-	// Windows reports every file as readable by all.
-	k.OthersCanRead = runtime.GOOS != "windows" && info.Mode().Perm()&0o044 != 0
-	content, err := os.ReadFile(path)
-	if err != nil {
-		k.Err, k.unreadable = fmt.Errorf("read key file: %w", err), true
-		return k
-	}
-	f, err := keys.Parse(content)
-	if err != nil {
-		k.Err, k.holdsKey = fmt.Errorf("key file %s: %w", path, err), holdsAKeyAnywhere(content)
-		return k
-	}
-	k.Fingerprints = f.Fingerprints()
 	return k
 }
 
-func holdsAKeyAnywhere(content []byte) bool {
-	const prefix = "AGE-SECRET-KEY-"
-	spaced := strings.ReplaceAll(string(content), prefix, " "+prefix)
-	return slices.ContainsFunc(strings.Fields(spaced), func(word string) bool {
-		_, err := keys.Parse([]byte(word))
-		return err == nil
-	})
-}
+// NoKey reports that there is no key file, or one that is blank but for
+// comments.
+func (k KeyFile) NoKey() bool { return errors.Is(k.err, keys.ErrNoKey) }
 
-// NoKey reports that there is no file, or one that holds no key: writing a key
-// file there loses nothing.
-func (k KeyFile) NoKey() bool { return k.Missing || errors.Is(k.Err, keys.ErrNoKey) }
-
-// Trouble is the line about a key file that is there and gives no keys, or "".
-// It advises moving the file aside only when no key in it can be read.
+// Trouble is the line about a key file that can't be read or parsed, or "".
 func (k KeyFile) Trouble() string {
 	switch {
-	case k.Err == nil:
+	case k.err == nil || k.NoKey():
 		return ""
-	case errors.Is(k.Err, keys.ErrNoKey):
-		return fmt.Sprintf("%v: save your recovery kit as that file, or for a first setup run `squirrel key new`", k.Err)
 	case k.unreadable:
-		return fmt.Sprintf("%v: make the file readable", k.Err)
-	case k.holdsKey:
-		return fmt.Sprintf("%v: keep a copy of the file, correct that line from your recovery kit or take only that line out, then %s", k.Err, runKeyCheck)
+		return fmt.Sprintf("%v: make the file readable, or connect the disk it lies on", k.err)
 	}
-	return fmt.Sprintf("%v: correct the file from your recovery kit. If there is no kit, move the file aside, then %s", k.Err, runKeyCheck)
+	return fmt.Sprintf("%v: keep a copy of the file, correct that line from your recovery kit or take only that line out, then %s", k.err, runKeyCheck)
+}
+
+// LackingLine is the line about keys that check recorded and the key file
+// doesn't hold, or "".
+func (k KeyFile) LackingLine(check store.KitCheck) string {
+	lacking := check.Lacking(k.Fingerprints)
+	switch {
+	case len(lacking) == 0:
+		return ""
+	case k.NoKey():
+		return fmt.Sprintf("there is no key at %s, and a kit check recorded %s: save your recovery kit there, then %s",
+			k.Path, KeyNames(lacking), runKeyCheck)
+	}
+	return fmt.Sprintf("the key file %s lacks %s, which a kit check recorded: copy what is missing in from a kit that holds it, each line to its place. If no copy holds it, save the key file as a new kit and %s, which records it as lost",
+		k.Path, KeyNames(lacking), runKeyCheck)
+}
+
+// NoKeyLine is the line about a missing or blank key file when no kit check
+// recorded a key.
+func (k KeyFile) NoKeyLine() string {
+	return fmt.Sprintf("there is no key at %s: save your recovery kit there, or for a first setup run `squirrel key new`", k.Path)
 }
 
 // ReadableWarning is the line about a key file other users can read, or "".
@@ -100,21 +106,6 @@ func (k KeyFile) ReadableWarning() string {
 		return ""
 	}
 	return fmt.Sprintf("other users can read the key file %s: run `chmod 600` on it", k.Path)
-}
-
-// VolumeWarning is the line about a key file that lies, or would lie, in a
-// volume of cfg, or "".
-func (k KeyFile) VolumeWarning(cfg *config.Config) string {
-	v := cfg.VolumeHolding(k.Path)
-	if v == nil {
-		return ""
-	}
-	exposed := ""
-	if !k.Missing {
-		exposed = ". Its key may already be on that volume's destinations"
-	}
-	return fmt.Sprintf("the key file %s lies in volume %q, which would copy it: move the config, and any key file beside it, out of every volume, and name the config with --config or SQUIRREL_CONFIG%s",
-		k.Path, v.Name, exposed)
 }
 
 // Keys is what status says about this node's key file and its recovery kit.
@@ -140,14 +131,10 @@ func HasEncryptedDestination(cfg *config.Config) bool {
 func buildKeys(ctx context.Context, s *store.Store, cfg *config.Config, now time.Time) (Keys, error) {
 	file := InspectKeyFile(keys.Path(cfg.Path))
 	encrypted := HasEncryptedDestination(cfg)
-	if file.Missing && !encrypted {
+	if file.NoKey() && !encrypted {
 		return Keys{}, nil
 	}
-	if w := file.VolumeWarning(cfg); w != "" {
-		return Keys{Warnings: []string{w}}, nil
-	}
 	check, err := s.LatestKitCheck(ctx)
-	checked := check.AtNs != 0
 	if err != nil {
 		return Keys{}, err
 	}
@@ -156,29 +143,22 @@ func buildKeys(ctx context.Context, s *store.Store, cfg *config.Config, now time
 	if w := file.ReadableWarning(); w != "" {
 		k.Warnings = append(k.Warnings, w)
 	}
-	lost := check.Lacking(file.Fingerprints)
-	foreign := ForeignKeyWarning(file.Path, file.Fingerprints, check)
+	trouble, lacking := file.Trouble(), file.LackingLine(check)
 	switch {
-	case file.NoKey() && len(lost) > 0:
-		k.Warnings = append(k.Warnings, fmt.Sprintf("there is no key at %s, and a kit check recorded %s: save your recovery kit there, then %s",
-			file.Path, KeyNames(lost), runKeyCheck))
-	case file.Err != nil:
-		k.Warnings = append(k.Warnings, file.Trouble())
-	case foreign != "":
-		k.Warnings = append(k.Warnings, foreign)
-	case len(lost) > 0:
-		k.Warnings = append(k.Warnings, fmt.Sprintf("the key file %s lacks %s, which a kit check recorded: copy it back from your recovery kit to its place, then %s",
-			file.Path, KeyNames(lost), runKeyCheck))
-	case file.Missing:
-		k.Reminder = fmt.Sprintf("no key file at %s: save your recovery kit there, or for a first setup run `squirrel key new`", file.Path)
+	case trouble != "":
+		k.Warnings = append(k.Warnings, trouble)
+	case lacking != "":
+		k.Warnings = append(k.Warnings, lacking)
+	case file.NoKey():
+		k.Reminder = file.NoKeyLine()
 	case encrypted:
-		k.Reminder = kitCheckReminder(check, checked, file.Fingerprints, now)
+		k.Reminder = kitCheckReminder(check, file.Fingerprints, now)
 	}
 	return k, nil
 }
 
-func kitCheckReminder(check store.KitCheck, checked bool, held []string, now time.Time) string {
-	if !checked {
+func kitCheckReminder(check store.KitCheck, held []string, now time.Time) string {
+	if check.AtNs == 0 {
 		return "kit check due (last: never): " + runKeyCheck
 	}
 	age := now.Sub(time.Unix(0, check.AtNs))
@@ -189,16 +169,6 @@ func kitCheckReminder(check store.KitCheck, checked bool, held []string, now tim
 		return "kit check due (the key file holds a key no check has seen): " + runKeyCheck
 	}
 	return ""
-}
-
-// ForeignKeyWarning is the line about a key file whose keys, held, include none
-// of those the check recorded, or "".
-func ForeignKeyWarning(path string, held []string, check store.KitCheck) string {
-	if len(held) == 0 || len(check.Fingerprints) == 0 || len(check.Lacking(held)) < len(check.Fingerprints) {
-		return ""
-	}
-	return fmt.Sprintf("the key file %s holds none of the keys a kit check recorded (%s): it is another machine's or an outdated one. Move it aside, save your recovery kit there, then %s",
-		path, KeyNames(check.Fingerprints), runKeyCheck)
 }
 
 // KeyNames renders key fingerprints for a message: "key a" or "keys a, b".

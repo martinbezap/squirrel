@@ -139,7 +139,7 @@ func TestKeyWarnings(t *testing.T) {
 
 	second := strings.Index(string(f.content), "# key 2")
 	f.writeKeyFile(f.content[:second], 0o600)
-	f.wantWarning("lacks key "+f.prints[1], "copy it back")
+	f.wantWarning("lacks key "+f.prints[1], "copy what is missing in")
 
 	f.writeKeyFile(f.content[:len(f.content)-10], 0o600)
 	f.wantWarning("line 5", "keep a copy of the file")
@@ -171,41 +171,65 @@ func TestKeyWarningsAreAmberAndTheReminderIsNot(t *testing.T) {
 	}
 }
 
-// Following the advice for a broken key file word for word must not give up a
-// key the file still holds.
-func TestKeyFileTroubleKeepsReadableKeys(t *testing.T) {
+// However a file fails to parse, the same line answers it: a key in an odd
+// format is still a key.
+func TestKeyFileThatDoesNotParseGetsOneLine(t *testing.T) {
 	f := newKeysFixture(t)
-	whole := string(f.content)
 	var lines []string
-	for line := range strings.Lines(whole) {
+	for line := range strings.Lines(string(f.content)) {
 		if strings.HasPrefix(line, "AGE-SECRET-KEY") {
 			lines = append(lines, strings.TrimSpace(line))
 		}
 	}
-	cut := func(line string) string { return line[:len(line)-10] }
+	utf16 := "\xff\xfe"
+	for _, c := range string(f.content) {
+		utf16 += string([]byte{byte(c), 0})
+	}
 
-	for name, c := range map[string]struct {
-		content string
-		aside   bool
-	}{
-		"the second key cut off": {lines[0] + "\n" + cut(lines[1]), false},
-		"the first key cut off":  {cut(lines[0]) + "\n" + lines[1], false},
-		"both keys on one line":  {lines[0] + lines[1], false},
-		"a key in a comment":     {"# " + lines[0] + "\n", false},
-		"the only key cut off":   {cut(lines[0]), true},
-		"no key at all":          {"not a key\n", true},
+	for name, content := range map[string]string{
+		"a key cut off":         lines[0] + "\n" + lines[1][:len(lines[1])-10],
+		"both keys on one line": lines[0] + lines[1],
+		"a key in a comment":    "# " + lines[0] + "\n",
+		"a repeated key":        lines[0] + "\n" + lines[0],
+		"a wrapped key":         lines[0][:40] + "\n" + lines[0][40:],
+		"a key in quotes":       `"` + lines[0] + `"`,
+		"a UTF-16 file":         utf16,
+		"no key at all":         "not a key\n",
 	} {
 		t.Run(name, func(t *testing.T) {
-			f.writeKeyFile([]byte(c.content), 0o600)
-			got := InspectKeyFile(f.keyPath).Trouble()
-			if aside := strings.Contains(got, "aside"); aside != c.aside {
-				t.Errorf("advises to move the file aside = %v, want %v: %q", aside, c.aside, got)
+			f.writeKeyFile([]byte(content), 0o600)
+			file := InspectKeyFile(f.keyPath)
+			want := ": keep a copy of the file, correct that line from your recovery kit or take only that line out, then run `squirrel key check`"
+			if got := file.Trouble(); !strings.HasSuffix(got, want) || strings.Contains(got, "AGE-SECRET-KEY-PQ-1") {
+				t.Errorf("trouble = %q", got)
 			}
-			if strings.Contains(got, "AGE-SECRET-KEY-PQ-1") {
-				t.Errorf("key material in the line")
+			if file.NoKey() {
+				t.Errorf("counts as no key file")
 			}
 		})
 	}
+}
+
+// A disk that is not connected still holds the key file, so it must not read as
+// missing.
+func TestKeyFileLinkedToNothingAsksForTheDisk(t *testing.T) {
+	f := newKeysFixture(t)
+	f.record(f.prints...)
+	target := filepath.Join(t.TempDir(), "unplugged", "key.txt")
+	if err := os.Symlink(target, f.keyPath); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+	f.wantWarning("links to "+target+", which is not there", "make the file readable, or connect the disk")
+}
+
+func TestBlankKeyFileCountsAsNone(t *testing.T) {
+	f := newKeysFixture(t)
+	for _, content := range []string{"", "# a comment\n\n"} {
+		f.writeKeyFile([]byte(content), 0o600)
+		f.wantReminder(0, "there is no key at "+f.keyPath+": save your recovery kit there, or for a first setup")
+	}
+	f.record(f.prints...)
+	f.wantWarning("there is no key at", f.prints[0], "save your recovery kit there")
 }
 
 func TestKeyFileThatCannotBeReadOnlyNeedsToBeReadable(t *testing.T) {
@@ -221,52 +245,6 @@ func TestKeyFileThatCannotBeReadOnlyNeedsToBeReadable(t *testing.T) {
 			t.Errorf("warning says %q: %q", advice, w)
 		}
 	}
-}
-
-func TestKeyFileWithNoKeyPointsToAFirstSetup(t *testing.T) {
-	f := newKeysFixture(t)
-	for _, content := range []string{"", "# a comment\n\n"} {
-		f.writeKeyFile([]byte(content), 0o600)
-		f.wantWarning("no key in it: save your recovery kit", "squirrel key new")
-		if w := f.keys(0).Warnings[0]; strings.Contains(w, "aside") {
-			t.Errorf("warning = %q", w)
-		}
-	}
-
-	// With a recorded key it is no first setup.
-	f.record(f.prints...)
-	f.wantWarning("there is no key at", f.prints[0], "save your recovery kit there")
-	if w := f.keys(0).Warnings[0]; strings.Contains(w, "key new") {
-		t.Errorf("warning = %q", w)
-	}
-}
-
-// Copying a recorded key into another machine's key file would mix the two.
-func TestKeyFileThatHoldsNoRecordedKey(t *testing.T) {
-	f := newKeysFixture(t)
-	f.record("0123456789abcdef")
-	f.writeKeyFile(f.content, 0o600)
-	f.wantWarning("holds none of the keys a kit check recorded (key 0123456789abcdef)", "Move it aside")
-	if w := f.keys(0).Warnings[0]; strings.Contains(w, "copy it back") {
-		t.Errorf("warning = %q", w)
-	}
-}
-
-// Every other line about the key file would have a key saved into the volume.
-func TestKeyFileInAVolumeGivesOnlyThatWarning(t *testing.T) {
-	f := newKeysFixture(t)
-	f.cfg.Volumes = map[string]*config.Volume{"home": {Name: "home", Path: filepath.Dir(f.keyPath)}}
-	f.record(f.prints...)
-	f.wantWarning("lies in volume \"home\"", "--config or SQUIRREL_CONFIG")
-
-	f.writeKeyFile(f.content[:strings.Index(string(f.content), "# key 2")], 0o644)
-	f.wantWarning("lies in volume \"home\"", "may already be on that volume's destinations")
-	if k := f.keys(0); k.Reminder != "" {
-		t.Fatalf("reminder = %q", k.Reminder)
-	}
-
-	f.cfg.Destinations["cloudbox"].Encrypted = false
-	f.wantWarning("lies in volume \"home\"")
 }
 
 func TestNoKeyLinesWithoutEncryptionAndKeyFile(t *testing.T) {

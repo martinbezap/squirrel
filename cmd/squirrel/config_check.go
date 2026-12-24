@@ -120,17 +120,14 @@ func checkNodes(cfg *config.Config, out io.Writer) {
 
 func checkKeyFile(cfg *config.Config, out io.Writer, tally *checkTally) {
 	file := status.InspectKeyFile(keys.Path(cfg.Path))
-	if file.Missing && !status.HasEncryptedDestination(cfg) {
+	if file.NoKey() && !status.HasEncryptedDestination(cfg) {
 		return
 	}
 	state, line, detail := statusWarn, "", ""
-	inVolume := file.VolumeWarning(cfg)
 	switch {
-	case inVolume != "":
-		line = inVolume
-	case file.Missing:
-		line, detail = file.Path, "does not exist: save your recovery kit there, or for a first setup run `squirrel key new`"
-	case file.Err != nil:
+	case file.NoKey():
+		line = file.NoKeyLine()
+	case file.Trouble() != "":
 		line = file.Trouble()
 	case file.OthersCanRead:
 		line = file.ReadableWarning()

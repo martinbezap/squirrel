@@ -23,7 +23,7 @@ func newKeyNewCmd() *cobra.Command {
 		Long: `Make a new key. The command shows the recovery kit, which is the whole new
 content of the key file, waits for you to paste it back from your password
 manager, and writes the key file only when the paste matches. With a key file,
-the new key goes after the old ones and the new kit replaces the old one.
+the new key goes after the old ones.
 
 It runs only in a terminal.`,
 		Args: refuseKeyArguments,
@@ -38,7 +38,6 @@ type newKey struct {
 	oldContent []byte
 	content    []byte
 	file       *keys.File
-	first      bool
 }
 
 func runKeyNew(cmd *cobra.Command) error {
@@ -62,7 +61,7 @@ func runKeyNew(cmd *cobra.Command) error {
 	if err != nil {
 		return err
 	}
-	if err := confirmKit(cmd, s, k); err != nil {
+	if err := confirmKit(cmd, k); err != nil {
 		return err
 	}
 	if err := k.stillCurrent(cmd.Context(), s); err != nil {
@@ -72,37 +71,30 @@ func runKeyNew(cmd *cobra.Command) error {
 }
 
 func prepareKey(cmd *cobra.Command, s *store.Store, path string) (newKey, error) {
-	if file := status.InspectKeyFile(path); file.Err != nil && !errors.Is(file.Err, keys.ErrNoKey) {
-		return newKey{}, errors.New(file.Trouble())
+	file := status.InspectKeyFile(path)
+	if trouble := file.Trouble(); trouble != "" {
+		return newKey{}, errors.New(trouble)
 	}
-	state, err := readKeyState(cmd.Context(), s, path)
+	check, err := s.LatestKitCheck(cmd.Context())
 	if err != nil {
 		return newKey{}, err
 	}
-	if foreign := status.ForeignKeyWarning(path, state.held, state.check); foreign != "" {
-		return newKey{}, fmt.Errorf("no new key: %s", foreign)
-	}
-	if lost := state.lost(); len(lost) > 0 {
-		cure := "copy it back from your recovery kit to its place"
-		if len(state.content) == 0 {
-			cure = "save your recovery kit as that file"
-		}
-		return newKey{}, fmt.Errorf("no new key: %s lacks %s, which a kit check recorded, and a new kit must not replace the last copy. First %s, then run `squirrel key check`. If the kit is lost too, `squirrel key check` says what is lost",
-			path, status.KeyNames(lost), cure)
+	if lacking := file.LackingLine(check); lacking != "" {
+		return newKey{}, errors.New("no new key: " + lacking)
 	}
 
-	next, err := keys.AddKey(state.content, time.Now())
+	next, err := keys.AddKey(file.Content, time.Now())
 	if err != nil {
 		return newKey{}, err
 	}
-	file, err := keys.Parse(next)
+	parsed, err := keys.Parse(next)
 	if err != nil {
 		return newKey{}, err
 	}
-	return newKey{path: path, oldContent: state.content, content: next, file: file, first: len(file.Fingerprints()) == 1}, nil
+	return newKey{path: path, oldContent: file.Content, content: next, file: parsed}, nil
 }
 
-func confirmKit(cmd *cobra.Command, s *store.Store, k newKey) error {
+func confirmKit(cmd *cobra.Command, k newKey) error {
 	in := cmd.InOrStdin()
 	restore, err := makeRaw(in)
 	if err != nil {
@@ -115,7 +107,7 @@ func confirmKit(cmd *cobra.Command, s *store.Store, k newKey) error {
 		fmt.Fprint(out, "\nPaste the kit from your password manager, then press Ctrl-D (Ctrl-C gives up).\nThe paste is not shown.\n")
 		pasted, err := readInterruptibly(cmd.Context(), in, readTypedKit)
 		if err != nil {
-			return k.abandoned(cmd.Context(), s, err)
+			return abandoned(err)
 		}
 		problem := pasteProblem(k.file, pasted)
 		if problem == "" {
@@ -126,14 +118,12 @@ func confirmKit(cmd *cobra.Command, s *store.Store, k newKey) error {
 }
 
 func showKit(out io.Writer, k newKey) {
-	if k.first {
-		fmt.Fprintf(out, `This is your recovery kit, all of what %s will hold. Store it as a new
-entry in your password manager. If you already have a recovery kit, press
-Ctrl-C and save that one as the key file instead.
+	fmt.Fprintf(out, `This is your recovery kit, all of what %s will hold. Store it in your
+password manager as a new entry, and keep the entries you have.
 `, k.path)
-	} else {
-		fmt.Fprintf(out, `This is your new recovery kit: your keys so far and the new one. Replace the
-kit in your password manager with it.
+	if len(k.file.Fingerprints()) == 1 {
+		fmt.Fprint(out, `If you already have a recovery kit, press Ctrl-C and save that one as the key
+file instead.
 `)
 	}
 	fmt.Fprintf(out, "\n%s", k.content)
@@ -152,26 +142,22 @@ func pasteProblem(want *keys.File, pasted []byte) string {
 }
 
 func (k newKey) stillCurrent(ctx context.Context, s *store.Store) error {
-	state, err := readKeyState(ctx, s, k.path)
-	switch {
-	case err != nil:
-		return k.abandoned(ctx, s, err)
-	case len(state.lost()) > 0:
-		return k.abandoned(ctx, s, fmt.Errorf("a kit check recorded %s, which %s lacks", status.KeyNames(state.lost()), k.path))
-	case !bytes.Equal(state.content, k.oldContent):
-		return k.abandoned(ctx, s, fmt.Errorf("%s changed while the command waited", k.path))
+	file := status.InspectKeyFile(k.path)
+	check, err := s.LatestKitCheck(ctx)
+	if err != nil {
+		return abandoned(err)
+	}
+	if file.Trouble() != "" || !bytes.Equal(file.Content, k.oldContent) {
+		return abandoned(fmt.Errorf("%s changed while the command waited", k.path))
+	}
+	if lacking := check.Lacking(file.Fingerprints); len(lacking) > 0 {
+		return abandoned(fmt.Errorf("a kit check recorded %s, which %s lacks", status.KeyNames(lacking), k.path))
 	}
 	return nil
 }
 
-func (k newKey) abandoned(ctx context.Context, s *store.Store, cause error) error {
-	if k.first {
-		return fmt.Errorf("%w: no key was written. If you already saved the kit shown, delete that entry: its key is not used", cause)
-	}
-	if state, err := readKeyState(context.WithoutCancel(ctx), s, k.path); err != nil || len(state.lost()) > 0 {
-		return fmt.Errorf("%w: no key was written. If you already replaced your kit, take the earlier one back from your password manager's history: it may hold keys that %s lacks. Then run `squirrel key check`", cause, k.path)
-	}
-	return fmt.Errorf("%w: no key was written. If you already replaced your kit, copy the whole of %s into your password manager again", cause, k.path)
+func abandoned(cause error) error {
+	return fmt.Errorf("%w: no key was written, so the new key in the kit shown is not used", cause)
 }
 
 func saveKey(cmd *cobra.Command, s *store.Store, k newKey) error {
@@ -185,13 +171,9 @@ func saveKey(cmd *cobra.Command, s *store.Store, k newKey) error {
 		return fmt.Errorf("the key is written, but the kit check was not recorded: %w. Run `squirrel key check`", err)
 	}
 	fmt.Fprintf(out, "Recorded as run #%d.\n\n", runID)
-	keep := "Keep this kit in your password manager"
-	if !k.first {
-		keep = "Keep the new kit in your password manager in place of the old one"
-	}
-	fmt.Fprintf(out, `%s.
+	fmt.Fprintf(out, `Keep this kit in your password manager.
 Beside it, keep the config file, the server login, the host key line and every
 { env = … } secret. If the kit and %s are both lost, nothing encrypted can ever be opened.
-`, keep, k.path)
+`, k.path)
 	return nil
 }

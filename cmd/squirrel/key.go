@@ -1,18 +1,13 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
-	"io/fs"
-	"os"
 
 	"github.com/spf13/cobra"
 
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/keys"
-	"github.com/mbertschler/squirrel/status"
-	"github.com/mbertschler/squirrel/store"
 )
 
 // newKeyCmd returns `squirrel key`, the parent of the commands that make the
@@ -38,34 +33,12 @@ func refuseKeyArguments(cmd *cobra.Command, args []string) error {
 	return errors.New("`" + cmd.CommandPath() + "` takes no arguments: a key is never typed on a command line. If you typed one there, remove it from your shell history")
 }
 
+// refuseKeyFileInVolume keeps a key from being saved where a volume would copy
+// it. Loading the config already refuses a key file that lies there.
 func refuseKeyFileInVolume(cfg *config.Config) error {
-	if w := status.InspectKeyFile(keys.Path(cfg.Path)).VolumeWarning(cfg); w != "" {
-		return errors.New(w)
+	path := keys.Path(cfg.Path)
+	if v := cfg.VolumeHolding(path); v != nil {
+		return fmt.Errorf("the key file %s would lie in volume %q, which would copy it: move the config out of every volume and name it with --config or SQUIRREL_CONFIG", path, v.Name)
 	}
 	return nil
-}
-
-type keyState struct {
-	// content is nil when there is no key file.
-	content []byte
-	held    []string
-	check   store.KitCheck
-}
-
-func (k keyState) lost() []string { return k.check.Lacking(k.held) }
-
-func readKeyState(ctx context.Context, s *store.Store, path string) (state keyState, err error) {
-	state.content, err = os.ReadFile(path)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return keyState{}, fmt.Errorf("read key file: %w", err)
-	}
-	if f, err := keys.Parse(state.content); err == nil {
-		state.held = f.Fingerprints()
-	}
-	state.check, err = latestKitCheck(ctx, s)
-	return state, err
-}
-
-func latestKitCheck(ctx context.Context, s *store.Store) (store.KitCheck, error) {
-	return s.LatestKitCheck(ctx)
 }
