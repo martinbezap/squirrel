@@ -14,6 +14,7 @@ machines are five processes on loopback ports.
 | LAN between household machines | the peer-sync API itself — bytes stream to `[nodes.X] endpoint` alongside the plan | Since v4 a peer is one address; there is no separate byte-path to stand in for, and the loopback agents exercise the real transport |
 | cloudbox (an SFTP storage box that also runs `sha256sum`) | OpenSSH `sshd`, run by the current user on `127.0.0.1:2222`, serving a folder ([recipe](#cloudbox-an-sshd-of-your-own)) | A real SFTP server with a real host key, so the `known_hosts_file` UX is exercised too |
 | s3archive | none until squirrel has its own cloud transport | — |
+| the household's password manager | a copy of `nas/key.txt` kept outside `nas/`, deleted with the testbed | The key and its kit are throwaway |
 | kopia-mirror | `kopia` binary + a repo directory | Same as production: squirrel drives the CLI |
 | usb disk | a plain directory; "unplugging" = renaming it. On macOS, an exFAT disk image (`hdiutil create -fs ExFAT -type SPARSE`, attached with `-mountpoint`) is closer: it folds case and gets macOS's `._` companion files; "unplugging" = `hdiutil detach` | `local` destination + marker semantics don't care about hardware |
 
@@ -62,8 +63,9 @@ for port in 2222 2223; do
 done > $C/known_hosts
 ```
 
-A packed push with fake files to both, then verify, an offload preview and a
-restore:
+An encrypted, packed push with fake files to both, then verify, an offload
+preview and a restore. `squirrel key new` runs only in a terminal: it shows the
+recovery kit and waits for you to paste it back, here from your own screen.
 
 ```sh
 N=$PWD/.testbed/nas
@@ -88,7 +90,7 @@ user             = "$(id -un)"
 key_file         = "$C/client_key"
 known_hosts_file = "$C/known_hosts"
 root             = "$C/data"
-encrypted        = false
+encrypted        = true
 layout           = "packed"
 pack_threshold   = "1MiB"
 
@@ -100,12 +102,15 @@ user             = "$(id -un)"
 key_file         = "$C/client_key"
 known_hosts_file = "$C/known_hosts"
 root             = "$C/nohash"
-encrypted        = false
+encrypted        = true
 layout           = "packed"
 pack_threshold   = "1MiB"
 EOF
 
 sq() { go run ./cmd/squirrel --config $N/config.toml "$@"; }
+sq key new
+sq key check < $N/key.txt
+cp $N/key.txt $PWD/.testbed/recovery-kit.txt   # the password manager's copy
 sq index photos
 sq sync photos --init
 sq verify
@@ -114,12 +119,25 @@ for dest in cloudbox cloudbox-nohash; do
   sq restore photos --from $dest --to $PWD/.testbed/restore-$dest
   diff -r -x .squirrel-volume $N/volumes/photos $PWD/.testbed/restore-$dest
 done
+
+# nothing on either server is readable: every file starts with the age header
+find $C/data $C/nohash -type f -exec sh -c 'head -c 21 "$1"; echo' _ {} \; | sort | uniq -c
 ```
 
 On `cloudbox-nohash` the push succeeds with warnings that its files have no
 fingerprint, `verify` counts them as `pending`, and the offload preview shows
 `cloudbox` satisfied for all six files and `cloudbox-nohash` for none. Both
 restores match the source.
+
+Then lose the nas: its files, index and key file. The config and the kit are
+what is left.
+
+```sh
+mv $N/volumes $N/lost && rm $N/index.db* $N/key.txt
+cp $PWD/.testbed/recovery-kit.txt $N/key.txt && chmod 600 $N/key.txt
+sq recover --from cloudbox --execute --yes
+diff -r -x .squirrel-volume $N/lost/photos $N/volumes/photos
+```
 
 Stop the servers when done:
 
@@ -142,7 +160,7 @@ Everything under a git-ignored `.testbed/` at the repo root:
 
 ```
 .testbed/
-  nas/      config.toml  index.db  volumes/{photos,docs,media}/
+  nas/      config.toml  key.txt  index.db  volumes/{photos,docs,media}/
   laptop/   config.toml  index.db  volumes/{photos,docs}/
   homepc/   config.toml  index.db  volumes/{photos,docs}/  usb/
   htpc/     config.toml  index.db  volumes/{media,photos}/
@@ -175,7 +193,8 @@ purpose — the friction there is data), then let the agents run,
 watching through `squirrel tui` on each node. Every rough edge goes
 into a friction log with severity; failure injection (kill cloudbox's
 `sshd` for a "month", corrupt an object in `cloudbox/data`, rename the usb
-dir, edit the same doc on two nodes between cadences) covers
+dir, delete `nas/` but for its config and secrets and recover it from cloudbox
+with the kit, edit the same doc on two nodes between cadences) covers
 checkpoints 6–8.
 
 Once the manual walk has produced the friction log, a `testbed up`
