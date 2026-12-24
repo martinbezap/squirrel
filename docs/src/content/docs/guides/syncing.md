@@ -60,11 +60,7 @@ squirrel sync pictures --to nas          # every time after
 
 - **`local`, `sftp`** — write a `.squirrel-volume` marker under the
   destination's volume directory. On a `local` destination whose root does not
-  exist yet, `--init` also creates the root. While squirrel records uploads to the
-  destination, `--init` does neither unless the root holds the marker of a volume
-  that made them (see [resetting a wrecked
-  destination](/squirrel/guides/recovery/#resetting-a-wrecked-destination)).
-  Every later sync **requires** that
+  exist yet, `--init` also creates the root. Every later sync **requires** that
   marker and refuses if it is missing (a missing marker after the fact almost
   always means the root is wrong — an unmounted disk, a typo, or the wrong
   server). A marker that names a *different* volume is always refused, with or

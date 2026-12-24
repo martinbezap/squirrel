@@ -47,8 +47,9 @@ type layout[O operations] interface {
 	// reconcile settles, once at push start, whatever an earlier push left
 	// in flight on the destination, so translate reads settled records.
 	reconcile(ctx context.Context, rep *Report, volumeID, runID int64) error
-	// translate turns the plan into this layout's operations. It reads
-	// squirrel's records and writes nothing: a dry run is translate alone.
+	// translate turns the plan into this layout's operations, or refuses a
+	// destination that lacks what they rely on. It writes nothing: a dry run
+	// is translate alone.
 	translate(ctx context.Context, p pushPlan) (O, error)
 	// execute performs the operations and records each confirmed one.
 	execute(ctx context.Context, rep *Report, runID int64, ops O) error

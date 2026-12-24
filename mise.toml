@@ -1,4 +1,6 @@
 [tools]
 golangci-lint = "2.12.2"
+# The stock age tool, at the version of the library in go.mod.
+age = "1.4.0"
 # Testbed service (design/testbed.md): second-format backup.
 kopia = "0.21.1"
