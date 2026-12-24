@@ -251,7 +251,7 @@ Every push hashes each file with BLAKE3 as it sends it and refuses one that no l
 
 ### First use and the `.squirrel-volume` marker
 
-Every destination must be bootstrapped once with `--init`; without it squirrel refuses to create anything:
+A `local` or `sftp` destination needs `--init` once for each volume, and a kopia repository once; without it squirrel refuses to create anything:
 
 ```
 squirrel sync pictures --to mirror --init   # first time only
