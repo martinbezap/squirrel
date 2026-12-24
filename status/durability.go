@@ -12,8 +12,8 @@ import (
 // target. Durability is tracked when the target is offload-required or when
 // a vector component for it already exists; a non-required target with no
 // recorded evidence returns nil (nothing to report). A target counts what
-// counts as proof for the offload gate, and only a peer-blake3 or
-// fingerprint-verified component covers a required one.
+// counts as proof for the offload gate, and on a required target a
+// kopia-verify component leaves it uncovered.
 func buildDurability(ctx context.Context, s *store.Store, volID int64, self store.Node, selfMax int64, vol *config.Volume, name string, kind TargetKind, now time.Time) (*Durability, error) {
 	unpushed, err := canNeverFree(ctx, s, volID, vol, name, kind)
 	if err != nil {
@@ -37,8 +37,8 @@ func buildDurability(ctx context.Context, s *store.Store, volID int64, self stor
 	}
 	if hasComp {
 		d.Method = comp.VerifyMethod
-		vouches := comp.VerifyMethod == store.VerifyMethodPeer || comp.VerifyMethod == store.VerifyMethodFingerprint
-		d.Covered = (vouches || !required) && comp.OriginRunID >= selfMax
+		refused := required && comp.VerifyMethod == store.VerifyMethodKopia
+		d.Covered = !refused && comp.OriginRunID >= selfMax
 		d.EvidenceAge = evidenceAge(comp.VerifiedAtNs, now)
 	}
 	d.Stale = d.LocalContent && evidenceStale(d)
