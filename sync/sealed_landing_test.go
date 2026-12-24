@@ -128,6 +128,9 @@ func TestEncryptedPushRecordsTheStoredBytes(t *testing.T) {
 
 		pack, rec := f.onlyPack(t)
 		name := packName(f.names(t), pack.PackKey)
+		if held := f.decrypted(t, f.atDestination(filepath.FromSlash(name))); int64(len(held)) != pack.SizeBytes {
+			t.Fatalf("pack holds %d bytes, want its %d with no padding", len(held), pack.SizeBytes)
+		}
 		algo, value, size := storedProof(t, b, f.atDestination(filepath.FromSlash(name)))
 		if pack.SizeBytes >= size || rec.ChecksumAlgo.String != algo || rec.Checksum.String != value {
 			t.Fatalf("pack record = %+v %+v, want %s %s over %d stored bytes", pack, rec, algo, value, size)
@@ -212,6 +215,12 @@ func TestEncryptedPushAdoptsItsOwnOrphan(t *testing.T) {
 		orphan, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if b.name == sftpContent.name {
+			rep, err := f.pushVia(t, func(tr transport) transport { return lyingHashTransport{tr} })
+			if _, ok := f.remoteObject(t, lone); ok || err == nil {
+				t.Fatalf("push over a server hash that differs: status=%q err=%v, recorded=%t", rep.Status, err, ok)
+			}
 		}
 		var sent []string
 		rep, err := f.pushVia(t, func(tr transport) transport {
@@ -302,31 +311,68 @@ func (s swappingTransport) Put(ctx context.Context, name string, r io.Reader, mt
 	return s.transport.Put(ctx, name, bytes.NewReader(s.swap(name, sent)), mtime)
 }
 
+// lyingHashTransport is a server whose hash command answers wrong.
+type lyingHashTransport struct{ transport }
+
+func (l lyingHashTransport) ServerHash(ctx context.Context, name string) (remoteChecksum, error) {
+	cs, err := l.transport.ServerHash(ctx, name)
+	cs.Value = strings.Repeat("0", len(cs.Value))
+	return cs, err
+}
+
+// oversizingTransport reports the file whose name ends in suffix one byte
+// longer than it is.
+type oversizingTransport struct {
+	transport
+	suffix string
+}
+
+func (o oversizingTransport) Stat(ctx context.Context, name string) (entry, error) {
+	e, err := o.transport.Stat(ctx, name)
+	if strings.HasSuffix(name, o.suffix) {
+		e.size++
+	}
+	return e, err
+}
+
 // An artifact stored as other bytes than were sent lands nowhere, even when
-// they are as long and encrypted to the same keys.
+// they are as long and encrypted to the same keys, and neither does one the
+// destination reports at another size.
 func TestEncryptedPushRecordsNothingItCannotReadBack(t *testing.T) {
-	encryptedContent(t, func(t *testing.T, _ contentBackend, f *nativeContentFixture) {
-		other := f.sealedFor(t, padded(lone))
-		key := stagingKey(objectName(f.names(t), mustHex(t, blake3Hex(lone))))
-		rep, err := f.pushViaWith(t, Options{Init: true}, func(tr transport) transport {
+	faults := map[string]func(tr transport, key string, other []byte) transport{
+		"other bytes": func(tr transport, key string, other []byte) transport {
 			return swappingTransport{transport: tr, swap: func(name string, sent []byte) []byte {
 				if strings.HasSuffix(name, key) {
 					return other
 				}
 				return sent
 			}}
+		},
+		"another size": func(tr transport, key string, _ []byte) transport {
+			return oversizingTransport{transport: tr, suffix: key}
+		},
+	}
+	for name, fault := range faults {
+		t.Run(name, func(t *testing.T) {
+			encryptedContent(t, func(t *testing.T, _ contentBackend, f *nativeContentFixture) {
+				other := f.sealedFor(t, padded(lone))
+				key := stagingKey(objectName(f.names(t), mustHex(t, blake3Hex(lone))))
+				rep, err := f.pushViaWith(t, Options{Init: true}, func(tr transport) transport {
+					return fault(tr, key, other)
+				})
+				if err == nil || rep.Status == store.RunStatusSuccess {
+					t.Fatalf("push: status=%q err=%v, want a failure", rep.Status, err)
+				}
+				if _, err := os.Stat(f.sealedObjectPath(t, lone)); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("the object landed: %v", err)
+				}
+				if obj, ok := f.remoteObject(t, lone); ok {
+					t.Fatalf("recorded %+v", obj)
+				}
+				f.mustPush(t)
+			})
 		})
-		if err == nil || rep.Status == store.RunStatusSuccess {
-			t.Fatalf("push: status=%q err=%v, want a failure", rep.Status, err)
-		}
-		if _, err := os.Stat(f.sealedObjectPath(t, lone)); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("the object landed: %v", err)
-		}
-		if obj, ok := f.remoteObject(t, lone); ok {
-			t.Fatalf("recorded %+v", obj)
-		}
-		f.mustPush(t)
-	})
+	}
 }
 
 func TestEncryptedPushAfterAWipeAndAReset(t *testing.T) {

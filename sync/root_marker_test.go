@@ -415,15 +415,47 @@ func TestAnEncryptedDestinationRefusesAPlainRoot(t *testing.T) {
 
 // A listing that fails is reported as itself, never as an empty root.
 func TestAFailedListingIsNoEmptyRoot(t *testing.T) {
-	f := setupNativeContentFixture(t, localContent, "1B").encrypt(t)
-	h := newDestinationRoot(f.store, f.pair.Destination, "pics")
-	defer h.close()
-	h.openTransport = faultyOpen(func(c transportCall) bool { return c.op == "list" })
-	if err := h.ensureMarker(context.Background(), true); !errors.Is(err, errInjectedCrash) {
-		t.Fatalf("err = %v, want the failed listing", err)
+	for name, failing := range map[string]int{"the root": 1, "a folder below it": 2} {
+		t.Run(name, func(t *testing.T) {
+			f := setupNativeContentFixture(t, localContent, "1B").encrypt(t)
+			writeSpoiled(t, f.atDestination("plain.txt"), []byte("plain"))
+			if failing == 2 {
+				if err := os.Mkdir(f.atDestination("folder"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(f.atDestination("plain.txt"), f.atDestination("folder", "plain.txt")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			h := newDestinationRoot(f.store, f.pair.Destination, "pics")
+			defer h.close()
+			h.openTransport = failingListing(failing)
+			held := f.rootFiles(t)
+			if err := h.ensureMarker(context.Background(), true); !errors.Is(err, errRefusedCall) {
+				t.Fatalf("err = %v, want the failed listing", err)
+			}
+			if files := f.rootFiles(t); !slices.Equal(files, held) {
+				t.Fatalf("root holds %v, want %v", files, held)
+			}
+		})
 	}
-	if files := f.rootFiles(t); len(files) != 0 {
-		t.Fatalf("wrote %v", files)
+}
+
+// failingListing opens a destination whose nth listing fails, and no other
+// call.
+func failingListing(n int) func(context.Context, *config.Destination) (transport, error) {
+	return func(ctx context.Context, dest *config.Destination) (transport, error) {
+		raw, err := openDestinationTransport(ctx, dest)
+		if err != nil {
+			return nil, err
+		}
+		listings := 0
+		return refusingTransport{transport: raw, refuse: func(op, _ string) bool {
+			if op == "list" {
+				listings++
+			}
+			return op == "list" && listings == n
+		}}, nil
 	}
 }
 
