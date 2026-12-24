@@ -329,24 +329,3 @@ func TestCLIDestinationResetVolumeNotInConfig(t *testing.T) {
 		}
 	}
 }
-
-// TestCLIDestinationResetKopia: squirrel records no upload to a kopia
-// repository, so a vector that covers an offloaded file stands for it.
-func TestCLIDestinationResetKopia(t *testing.T) {
-	cfg, volumeDir := writeOffloadConfig(t, []string{"vault"})
-	body, err := os.ReadFile(cfg.configPath)
-	if err != nil {
-		t.Fatalf("read config: %v", err)
-	}
-	writeTestFile(t, cfg.configPath, string(body)+fmt.Sprintf("\n[destinations.vault]\ntype = \"kopia\"\nroot = %q\npassword = \"throwaway\"\n", t.TempDir()))
-	writeTestFile(t, filepath.Join(volumeDir, "a.txt"), "alpha")
-	runCLI(t, "--config", cfg.configPath, "index", "pics")
-	seedOffloadEvidence(t, cfg.dbPath, []string{"vault"})
-	runCLI(t, "--config", cfg.configPath, "offload", "pics", ".")
-
-	_, err = runCLIExpectErr(t, "--config", cfg.configPath, "destination", "reset", "vault", "--yes")
-	if !strings.Contains(err.Error(), "kopia snapshot restore") {
-		t.Fatalf("want the kopia way out, got %v", err)
-	}
-	runCLI(t, "--config", cfg.configPath, "destination", "reset", "vault", "--yes", "--forget-offloaded")
-}

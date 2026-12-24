@@ -174,7 +174,7 @@ func findOffloadedOnlyOn(ctx context.Context, s *store.Store, cfg *config.Config
 		}
 		found := offloadedOnly{volume: v}
 		for _, row := range unheld {
-			holds, err := destinationHolds(ctx, s, cfg.Destinations[name], v.ID, row)
+			holds, err := s.DestinationRecordsContent(ctx, row.ContentID, name)
 			if err != nil {
 				return nil, err
 			}
@@ -187,44 +187,6 @@ func findOffloadedOnlyOn(ctx context.Context, s *store.Store, cfg *config.Config
 		}
 	}
 	return out, nil
-}
-
-// destinationHolds reports whether the index says the destination holds the
-// row's content: by an upload record, or for a kopia repository, of which
-// squirrel records none, by a vector that covers the file.
-func destinationHolds(ctx context.Context, s *store.Store, dest *config.Destination, volumeID int64, row store.FileRow) (bool, error) {
-	if dest.Verifiable() {
-		return s.DestinationRecordsContent(ctx, row.ContentID, dest.Name)
-	}
-	reset, err := s.LatestDestinationResetRunID(ctx, dest.Name)
-	if err != nil || row.StatusChangedRunID.Int64 < reset {
-		return false, err
-	}
-	originNode, originRun, err := contentOrigin(ctx, s, volumeID, row)
-	if err != nil {
-		return false, err
-	}
-	vector, err := s.ListDestinationRunIDs(ctx, volumeID, dest.Name)
-	if err != nil {
-		return false, err
-	}
-	return slices.ContainsFunc(vector, func(c store.DestinationRunID) bool {
-		return c.OriginNodeID == originNode && c.OriginRunID >= originRun
-	}), nil
-}
-
-// contentOrigin is the (node, run) coordinate the durability vectors count the
-// row's content under.
-func contentOrigin(ctx context.Context, s *store.Store, volumeID int64, row store.FileRow) (int64, int64, error) {
-	if row.OriginNodeID.Valid && row.OriginRunID.Valid {
-		return row.OriginNodeID.Int64, row.OriginRunID.Int64, nil
-	}
-	self, err := s.GetSelfNode(ctx)
-	if err != nil {
-		return 0, 0, err
-	}
-	introduced, err := s.ContentIntroductionRunID(ctx, volumeID, row.ContentID)
-	return self.ID, introduced, err
 }
 
 func countOffloaded(forgotten []offloadedOnly) int {
@@ -272,14 +234,10 @@ func offloadedWayOut(cfg *config.Config, name string, forgotten []offloadedOnly)
 		switch {
 		case !ok:
 			fmt.Fprintf(&b, "  declare [volumes.%s] in %s, with path = %q and sync_to = [%q], then:\n", l.volume.Name, cfg.Path, l.volume.Path, name)
-		case cfg.Destinations[name].Verifiable() && !slices.Contains(declared.SyncTo, name):
+		case !slices.Contains(declared.SyncTo, name):
 			fmt.Fprintf(&b, "  add %q to sync_to of volume %q in %s, then:\n", name, l.volume.Name, cfg.Path)
 		}
-		if cfg.Destinations[name].Verifiable() {
-			fmt.Fprintf(&b, "  squirrel restore %s --from %s --in-place\n", l.volume.Name, name)
-		} else {
-			fmt.Fprintf(&b, "  restore those of volume %s with `kopia snapshot restore`, from a snapshot taken before they were offloaded\n", l.volume.Name)
-		}
+		fmt.Fprintf(&b, "  squirrel restore %s --from %s --in-place\n", l.volume.Name, name)
 		fmt.Fprintf(&b, "  squirrel index %s\n", l.volume.Name)
 	}
 	b.WriteString("Then run the reset again. Only when they can't be restored, add --forget-offloaded.\n")
