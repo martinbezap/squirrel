@@ -86,6 +86,9 @@ func pushThrough[O operations](ctx context.Context, t pushTarget, l layout[O], o
 	if err != nil {
 		return rep, err
 	}
+	if w := historyDirInSourceWarning(t.vol); w != "" {
+		rep.Warnings = append(rep.Warnings, w)
+	}
 	if err := l.markers(ctx, &rep, volID, opts); err != nil {
 		return rep, err
 	}
