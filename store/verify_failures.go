@@ -32,9 +32,9 @@ type verifyRecord struct {
 // StandingVerifyFailures returns the standing verify failure of each
 // destination that has one, keyed by destination name. A pass that did not
 // succeed sets it, and a reset of the destination drops it. A successful pass
-// drops it when it started after the failure was recorded, for a failure
-// about files left nothing unchecked, and the destination lacks no copy it
-// lost of a file on this machine.
+// drops it when it started after the failure was recorded, left nothing
+// unchecked if the failure is about files, and the destination holds again
+// every copy it lost of a file on this machine.
 func (s *Store) StandingVerifyFailures(ctx context.Context) (map[string]VerifyFailure, error) {
 	records, err := s.verifyAndResetRecords(ctx)
 	if err != nil {
