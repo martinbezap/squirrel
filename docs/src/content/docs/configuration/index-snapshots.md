@@ -31,9 +31,11 @@ cloud_keep = 7      # snapshots kept per <dest>/<volume>/.squirrel-index/ (0 = k
 ## Naming and behavior
 
 Snapshots are named `index-<ISO8601>-run-<id>.db` — lexically sortable and
-traceable to the run that produced them. A single snapshot is taken per
-`squirrel sync` invocation and fanned out to every target; a snapshot or upload
-failure is surfaced as a warning but **never fails the sync**.
+traceable to the run that produced them. A snapshot is taken after each volume
+and destination pair syncs, so the copy that rides along records that sync. The
+local `keep` counts these: a `squirrel sync` that covers three pairs writes three
+local snapshots. A snapshot or upload failure is surfaced as a warning but
+**never fails the sync**.
 
 The `.squirrel-index/` directory is filtered out of all sync and restore
 transfers and from peer-sync, so a snapshot is never mistaken for user content.

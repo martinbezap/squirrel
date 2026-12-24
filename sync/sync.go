@@ -108,13 +108,10 @@ type Options struct {
 	// shape). nil means no-op.
 	Progress func(runevents.Progress)
 	// Snapshot, if non-nil, drives the snapshot-on-sync feature (#75):
-	// after a run reaches a terminal success/partial state, a single
-	// VACUUM INTO snapshot is taken (lazily, once per CLI invocation) to
-	// the local tier and, for destination syncs, ridden along to the
-	// destination bucket. nil disables the feature for this run (dry-run,
-	// restore, or `[backups] enabled=false`). One Snapshotter is shared
-	// across every pair of one `squirrel sync` so the VACUUM happens once
-	// and fans out.
+	// after a run reaches a terminal success/partial state, a VACUUM INTO
+	// snapshot is taken to the local tier and, for destination syncs,
+	// ridden along to the destination bucket. nil disables the feature for
+	// this run (dry-run, restore, or `[backups] enabled=false`).
 	Snapshot *Snapshotter
 }
 
@@ -589,32 +586,33 @@ func historyDirInSourceWarning(vol *config.Volume) string {
 	return ""
 }
 
-// localVolumeHasContent reports whether vol.Path contains anything
+// firstLocalVolumeEntry returns the name of the first entry in volPath
 // beyond the squirrel-owned reserved entries (the marker and the
-// restore-history subtree). An entry is treated as content even if
-// it's empty — a stale directory is enough to suggest the user did
-// not intend to overwrite this tree blindly.
-func localVolumeHasContent(volPath string) (bool, error) {
+// restore-history subtree), or "" when there is none. An entry is treated
+// as content even if it's empty — a stale directory is enough to suggest
+// the user did not intend to overwrite this tree blindly.
+func firstLocalVolumeEntry(volPath string) (string, error) {
 	entries, err := os.ReadDir(volPath)
 	if err != nil {
-		return false, fmt.Errorf("read volume directory: %w", err)
+		return "", fmt.Errorf("read volume directory: %w", err)
 	}
 	for _, e := range entries {
 		switch e.Name() {
 		case volmark.MarkerName, RestoreHistoryDirName:
 			continue
 		}
-		return true, nil
+		return e.Name(), nil
 	}
-	return false, nil
+	return "", nil
 }
 
 // validateLocalVolumeMarker is the restore-time guard against
 // pointing the operation at the wrong local directory. Unlike sync's
 // --init flag, restore deliberately offers no bootstrap: the safety
 // property is "refuse to overwrite a tree we haven't previously
-// claimed." A fresh local volume must run `squirrel index <vol>`
-// first (which writes the marker) before restoring into it.
+// claimed." `squirrel index <vol>` claims a folder by writing the
+// marker, and ClaimRecoveryFolders claims the empty ones of a machine
+// being recovered.
 func validateLocalVolumeMarker(vol *config.Volume) error {
 	err := volmark.Validate(vol.Path, vol.Name)
 	if err == nil {
@@ -1053,11 +1051,11 @@ func checkRestoreTarget(vol *config.Volume, opts RestoreOptions) (bool, error) {
 	if opts.InPlace {
 		return true, nil
 	}
-	hasContent, err := localVolumeHasContent(vol.Path)
+	entry, err := firstLocalVolumeEntry(vol.Path)
 	if err != nil {
 		return true, err
 	}
-	if hasContent {
+	if entry != "" {
 		return true, fmt.Errorf("volume %q at %s is not empty — pass --in-place to overwrite (a per-run history of replaced files lands under %s/run-<id>/) or --to <scratch-path> to restore into a different directory", vol.Name, vol.Path, RestoreHistoryDirName)
 	}
 	return true, nil

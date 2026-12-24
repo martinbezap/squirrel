@@ -38,8 +38,8 @@ func globOne(t *testing.T, pattern string) string {
 // TestSyncCloudRideAlong is the headline acceptance: after a successful
 // destination sync a snapshot lands under
 // <dest>/<volume>/.squirrel-index/, is the *global* index.db (carries
-// rows for a volume that was never synced to this destination, per
-// decision #1), opens cleanly, and a local-tier copy exists alongside.
+// rows for a volume that was never synced to this destination), opens
+// cleanly, and a local-tier copy exists alongside.
 // The filename carries the producing run id.
 func TestSyncCloudRideAlong(t *testing.T) {
 	f := setupFixture(t)
@@ -209,8 +209,6 @@ func TestCloudRotationBoundsDir(t *testing.T) {
 	indexDir := filepath.Join(f.dest.Root, f.vol.Name, IndexDirName)
 	var names []string
 	for i := 0; i < 3; i++ {
-		// A fresh Snapshotter per invocation: that is the real shape (one
-		// per `squirrel sync`), and each takes its own single snapshot.
 		sn := f.snapshotterFor(t, SnapshotConfig{Dir: t.TempDir(), Keep: 7, Cloud: true, CloudKeep: 2})
 		rep, err := Sync(context.Background(), f.store, f.rcl, f.vol, f.dest, Options{Snapshot: sn})
 		if err != nil {

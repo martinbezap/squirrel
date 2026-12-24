@@ -86,10 +86,8 @@ func runSync(cmd *cobra.Command, volumeName, destinationName string, progress bo
 			return err
 		}
 	}
-	// One snapshotter shared across every pair: the VACUUM INTO snapshot
-	// is taken once per invocation and fanned out (decision #1). Disabled
-	// for dry-run (no run rows to snapshot against) and when [backups] is
-	// turned off.
+	// Disabled for dry-run (no run rows to snapshot against) and when
+	// [backups] is turned off.
 	if !opts.DryRun && cfg.Backups.Enabled {
 		opts.Snapshot = sync.NewSnapshotter(s, snapshotConfig(cfg, s.Path()))
 	}

@@ -123,7 +123,7 @@ func sortSnapshots(snaps []IndexSnapshot) {
 
 // parseSnapshotName reads the volume-scoped identity out of a snapshot
 // filename of the form `index-<timestamp>-run-<id>.db`, the shape
-// ensureLocalSnapshot writes. Anything that does not match keeps its name
+// takeLocalSnapshot writes. Anything that does not match keeps its name
 // and reports a zero time and run.
 func parseSnapshotName(volume, name string) IndexSnapshot {
 	snap := IndexSnapshot{Volume: volume, Name: name}

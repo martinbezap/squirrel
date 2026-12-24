@@ -459,14 +459,15 @@ run purely to find out what is recoverable.
 Phase 1 installs the index and is the only destructive step; it preserves any
 existing index beside the new one rather than deleting it, and records the
 recovery as an `audit` run **in the recovered database** — the one it replaced
-is no longer the trail anyone reads. Phase 2 runs a normal
-[`restore`](#squirrel-restore) per volume, each with its own run row. Phase 3
-prints the [`agent cert`](#squirrel-agent) and [`node pair`](#squirrel-node)
-commands; pairing needs both machines, so squirrel names them rather than
-running them.
+is no longer the trail anyone reads. Phase 2 creates missing folders, marks empty
+ones, and refuses a folder that holds files without a marker or has another
+volume's marker, before any volume is restored. It then runs a normal
+[`restore`](#squirrel-restore) per volume, each with its own run row; if one
+fails, follow the [recovery guide](/squirrel/guides/recovery/). Phase 3 prints
+the [`agent cert`](#squirrel-agent) and [`node pair`](#squirrel-node) commands;
+pairing needs both machines, so squirrel names them rather than running them.
 
 A failure stops the sequence where it happened rather than half-recovering.
-Re-running continues from the volume that failed.
 
 ---
 
