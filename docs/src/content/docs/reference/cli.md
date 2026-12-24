@@ -147,15 +147,15 @@ under the grid gives the reason and what to do:
 ```
 
 A destination that holds something of the volume, though the config no longer
-names it for that volume, has no row but still gets the line. Where the pass
-found something missing or changed, the line also names the section of the
+names it for that volume, has no row but still gets the line. Where something
+was found missing or changed, the line also names the section of the
 [verification guide](/squirrel/guides/verification/) with the repair.
 
-It lasts until a pass that started after the failure succeeds, or a
-[`destination reset`](#squirrel-destination-reset) drops the records. If one of
-the passes that did not succeed found something missing or changed, or counted
-something `unchecked`, that success must also count nothing `unchecked`.
-[`verify ack`](#squirrel-verify-ack) clears the alarm and leaves this.
+It lasts until a later pass succeeds, or a
+[`destination reset`](#squirrel-destination-reset) drops the records. After a
+loss or anything `unchecked`, that pass must count nothing `unchecked`. A mirror
+that lost a copy of a file on this machine stays amber until a sync wrote it
+again. [`verify ack`](#squirrel-verify-ack) clears the alarm and leaves this.
 
 The [agent](/squirrel/guides/agent/) applies a config edit itself, but part of
 one can need a restart — its listener, its credentials, its scan loop. When it
