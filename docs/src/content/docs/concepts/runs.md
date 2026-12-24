@@ -40,7 +40,7 @@ squirrel runs --changes    # hide clean no-ops
 ```
 
 `--changes` keys on how many files a run actually *changed*, which is not the
-same as how many it considered: a bucket push or an index run counts everything
+same as how many it considered: a destination push or an index run counts everything
 it examined. Runs recorded before that count existed are shown rather than
 folded — their change count is unknown, and squirrel does not guess.
 
@@ -51,7 +51,7 @@ folded — their change count is unknown, and squirrel does not guess.
 | `running` | In flight. |
 | `success` | Completed, no errors. |
 | `partial` | Completed with some per-file errors. |
-| `failed` | A mid-flight failure. The error is recorded on the row — including for rclone destinations, whose stderr tail is preserved. |
+| `failed` | A mid-flight failure. The error is recorded on the row — including for kopia destinations, whose stderr tail is preserved. |
 | `refused` | A preflight refusal: a missing `.squirrel-volume` marker, an un-bootstrapped kopia repository, a layout guard. The run row exists so the refusal is visible in the audit trail and the TUI, not only on the agent's stderr. |
 | `aborted` | A `running` row reaped because the process that owned it died mid-run. The agent reaps its own orphans at startup, so a killed agent no longer leaves a phantom run ticking on the dashboard. |
 
