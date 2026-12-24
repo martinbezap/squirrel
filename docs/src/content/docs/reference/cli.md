@@ -137,6 +137,18 @@ docs  /home/you/Documents  [amber]
 overall: amber
 ```
 
+A destination whose last [`verify`](#squirrel-verify) did not succeed reads
+`verify-failed` and holds the report at amber, or stays red where something
+worse stands. A line under the grid gives the reason and the command:
+
+```
+  nas: verify failed 3h ago: read object checksums from "nas": list objects: permission denied; run `squirrel verify nas`
+```
+
+It lasts until a pass succeeds with nothing `unchecked`, or a
+[`destination reset`](#squirrel-destination-reset) drops the records.
+[`verify ack`](#squirrel-verify-ack) clears the alarm and leaves this.
+
 The [agent](/squirrel/guides/agent/) applies a config edit itself, but part of
 one can need a restart — its listener, its credentials, its scan loop. When it
 does, a line above the grid names exactly which keys, and holds the report at
@@ -199,7 +211,7 @@ check without parsing the grid:
 | Exit | Level | Meaning |
 |---|---|---|
 | `0` | green / neutral | Caught up within cadence and durable where policy requires; nothing to report. |
-| `1` | amber | Not caught up yet, needs a one-time bootstrap, evidence aged past policy, or the agent's config has drifted from the file on disk. Recoverable and expected. |
+| `1` | amber | Not caught up yet, needs a one-time bootstrap, evidence aged past policy, or the agent's config has drifted from the file on disk, or a destination's last `verify` did not succeed. Recoverable and expected. |
 | `2` | red | A latched alarm, a failed or regressed sync, or a pair far past its cadence. |
 
 Passing a volume name scopes both the grid and the exit code to that volume, so
