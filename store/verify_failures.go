@@ -42,13 +42,14 @@ func (s *Store) StandingVerifyFailures(ctx context.Context) (map[string]VerifyFa
 		destination := noteDestination(r.note)
 		before := standing[destination]
 		unchecked := !strings.Contains(r.note, " unchecked=0 ")
+		foundLoss := lossCounted.MatchString(r.note)
 		switch {
 		case r.transition == TransitionResetDestination:
 			delete(standing, destination)
 		case r.status != RunStatusSuccess:
 			standing[destination] = VerifyFailure{
-				Reason: r.reason, RecordedAtNs: r.recordedAtNs, FoundLoss: lossCounted.MatchString(r.note),
-				aboutFiles: before.aboutFiles || r.status != RunStatusFailed || unchecked,
+				Reason: r.reason, RecordedAtNs: r.recordedAtNs, FoundLoss: foundLoss,
+				aboutFiles: before.aboutFiles || foundLoss || unchecked,
 			}
 		case r.startedAtNs > before.RecordedAtNs && (!before.aboutFiles || !unchecked):
 			delete(standing, destination)
