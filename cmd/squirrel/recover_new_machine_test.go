@@ -22,10 +22,16 @@ type lostMachine struct {
 	volumes []string
 }
 
-// loseMachine indexes and syncs the volumes in one sync invocation, then
-// deletes everything the machine held, leaving the config and the
-// destination.
+// loseMachine is loseMachineOn with a mirror.
 func loseMachine(t *testing.T, volumes ...string) lostMachine {
+	t.Helper()
+	return loseMachineOn(t, "mirror", volumes...)
+}
+
+// loseMachineOn indexes and syncs the volumes to a destination of the given
+// layout in one sync invocation, then deletes everything the machine held,
+// leaving the config and the destination.
+func loseMachineOn(t *testing.T, layout string, volumes ...string) lostMachine {
 	t.Helper()
 	withoutRclone(t)
 	root := t.TempDir()
@@ -40,7 +46,7 @@ func loseMachine(t *testing.T, volumes ...string) lostMachine {
 	}
 	body := "node_name = \"thisnode\"\n" +
 		"db = \"" + filepath.Join(m.home, "index.db") + "\"\n\n" +
-		"[destinations.backup]\ntype = \"local\"\nroot = \"" + m.dest + "\"\n"
+		"[destinations.backup]\ntype = \"local\"\nroot = \"" + m.dest + "\"\nlayout = \"" + layout + "\"\n"
 	for _, v := range volumes {
 		if err := os.MkdirAll(filepath.Join(m.path(v), "sub"), 0o755); err != nil {
 			t.Fatal(err)
@@ -190,5 +196,43 @@ func TestSecondRecoverFinishesAnInterruptedOne(t *testing.T) {
 	}
 	if got, err := os.ReadFile(kept[0]); err != nil || string(got) != "edited between the runs" {
 		t.Errorf("restore history holds %q, %v; want the replaced bytes", got, err)
+	}
+}
+
+// TestRepeatedRecoverKeepsEveryReplacedFile: every recover runs against the
+// same index snapshot, so under the same run number. Each one that replaces a
+// file adds it to the restore history beside the files kept before.
+func TestRepeatedRecoverKeepsEveryReplacedFile(t *testing.T) {
+	for _, layout := range []string{"mirror", "packed"} {
+		t.Run(layout, func(t *testing.T) {
+			m := loseMachineOn(t, layout, "docs")
+			history := filepath.Join(m.path("docs"), ".squirrel-restore-history")
+
+			runCLI(t, m.recoverArgs()...)
+
+			edits := []string{"edit 1", "edit 2", "edit 3"}
+			for _, edit := range edits {
+				writeTestFile(t, filepath.Join(m.path("docs"), "a.txt"), edit)
+				runCLI(t, m.recoverArgs()...)
+			}
+
+			m.checkRestored(t, "docs")
+			paths, err := filepath.Glob(filepath.Join(history, "run-*", "a.txt"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var kept []string
+			for _, p := range paths {
+				body, err := os.ReadFile(p)
+				if err != nil {
+					t.Fatal(err)
+				}
+				kept = append(kept, string(body))
+			}
+			slices.Sort(kept)
+			if !slices.Equal(kept, edits) {
+				t.Errorf("restore history holds %q, want %q", kept, edits)
+			}
+		})
 	}
 }

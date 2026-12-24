@@ -144,7 +144,8 @@ Each phase asks before it acts:
    [in-place `restore`](/squirrel/guides/restore/), verified against the index
    from phase 1, with its own run row. In a folder that already holds the
    volume's files, files that differ are replaced, and the old versions move to
-   `.squirrel-restore-history/run-<id>/`.
+   `.squirrel-restore-history/run-<id>/`. When a repeated `recover` gets the same
+   run number again, a path already kept there goes to `run-<id>-2/`, and so on.
 3. **Re-pair the peers.** Squirrel prints the [`agent cert`](/squirrel/reference/cli/#squirrel-agent)
    and [`node pair`](/squirrel/reference/cli/#squirrel-node) commands for each
    peer. Pairing writes to *both* machines and needs the peer reachable and
