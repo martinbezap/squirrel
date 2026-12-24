@@ -72,6 +72,11 @@ index. This is how evidence about targets only a peer pushes to reaches this nod
 — a name in `offload_requires` with no locally recorded evidence keeps the
 offload gate closed until a pull brings that evidence in.
 
+For a target this machine itself has a completed whole-volume sync to, a pull
+takes no vector component: this machine's own syncs and verify passes are the
+evidence there, so what a verify pass withdrew cannot come back from a peer that
+still holds it.
+
 | Flag | Default | Meaning |
 |---|---|---|
 | `--allow-rewind` | off | Accept peer components below the locally recorded value (a recovery override). |

@@ -621,7 +621,9 @@ Two positionals: volume then peer (a node name). Output oldest-first, columns
 squirrel peer-sync pull-durability <volume> <peer>
 ```
 
-Two positionals: volume then peer (a node name from config).
+Two positionals: volume then peer (a node name from config). For a target this
+machine has a completed whole-volume sync to, the pull takes no vector
+component: this machine's own evidence stands.
 
 | Flag | Default | Meaning |
 |---|---|---|
