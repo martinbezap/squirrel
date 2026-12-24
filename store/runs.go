@@ -97,10 +97,10 @@ type Run struct {
 	CorrelatedRunID sql.NullInt64
 	// Shallow is true when the run compared no content: an index or audit
 	// walk that skipped the rehash of files with unchanged size and mtime,
-	// and a mirror or packed push, which plans from the index. It is false
-	// for kopia and peer pushes and for restores. NULL (Valid=false) on the
-	// receiver side of a node sync and on the pre-v10 history that never
-	// recorded it.
+	// and a mirror or packed push, recorded as confirming what landed by
+	// presence and size. It is false for kopia and peer pushes and for
+	// restores. NULL (Valid=false) on the receiver side of a node sync and
+	// on the pre-v10 history that never recorded it.
 	Shallow sql.NullBool
 }
 
