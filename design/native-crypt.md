@@ -131,7 +131,9 @@ AGE-SECRET-KEY-PQ-1…
 It is a standard age identity file (age calls a secret key an identity), so
 the stock `age -d -i key.txt` reads it. Squirrel only ever adds a key at the
 end, through a temporary file and a rename, readable only by its owner. A
-comparison with a kit ignores comments and blank lines.
+comparison with a kit ignores comments and blank lines. Squirrel also accepts
+white space around a line, as a saved kit may carry it; `age` refuses it, so
+remove it before opening a file with `age`.
 
 - **The last key encrypts every new file.** Encrypting needs only a key's
   public half, which squirrel derives in memory and never writes.
