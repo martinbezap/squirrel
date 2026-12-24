@@ -2,6 +2,7 @@ package sync
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -450,5 +451,53 @@ func TestVerifyMirrorSaysWhyTheAlarmStaysWithNothingLeftToCheck(t *testing.T) {
 
 	if rep := f.verify(t); rep.Paths != 0 || rep.AlarmKept == "" {
 		t.Errorf("rep = %+v, want nothing to check and the alarm kept", rep)
+	}
+}
+
+// TestVerifyMirrorRaisesTheAlarmForAReapedRun: an agent that starts during a
+// pass marks its run aborted, and what the pass found still raises the alarm.
+func TestVerifyMirrorRaisesTheAlarmForAReapedRun(t *testing.T) {
+	ctx := context.Background()
+	f := setupMirrorFixture(t)
+	f.write(t, "a.txt", "first")
+	f.write(t, "b.txt", "beta")
+	f.index(t)
+	f.mustPush(t)
+	f.offload(t, "a.txt")
+	if err := os.Remove(f.dest("a.txt")); err != nil {
+		t.Fatal(err)
+	}
+	runID, err := f.store.BeginRemoteVerifyRun(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := f.store.ListStoredRemotePaths(ctx, "usb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep := RemoteVerifyReport{Destination: "usb", RunID: runID}
+	pass := &mirrorPass{s: f.store, dest: f.pair.Destination, rep: &rep, lostIn: map[int64]bool{}}
+	if err := pass.run(ctx, rows); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.AbortRunningRuns(ctx, "reaped"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := recordVerifyOutcome(ctx, f.store, &rep, nil); !errors.Is(err, store.ErrAlreadyFinished) {
+		t.Fatalf("recordVerifyOutcome = %v, want ErrAlreadyFinished", err)
+	}
+	alarm, err := f.store.GetDestinationAlarm(ctx, "usb")
+	if err != nil {
+		t.Fatalf("alarm after the reaped pass: %v", err)
+	}
+	if second := f.verify(t); !second.Clean() || second.AlarmCleared {
+		t.Errorf("second pass = %+v, want a clean one that keeps the alarm", second)
+	}
+	if _, err := f.store.ClearDestinationAlarm(ctx, "usb", alarm.RaisedRunID, "tester"); err != nil {
+		t.Fatalf("verify ack: %v", err)
+	}
+	if _, err := f.store.GetDestinationAlarm(ctx, "usb"); !store.IsNotFound(err) {
+		t.Errorf("alarm after ack = %v, want none", err)
 	}
 }

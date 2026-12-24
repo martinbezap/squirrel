@@ -3,6 +3,7 @@ package sync
 import (
 	"context"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -516,10 +517,11 @@ func recordVerifyOutcome(ctx context.Context, s *store.Store, rep *RemoteVerifyR
 	// A verification pass records nothing new at the destination, so a
 	// clean one folds away as steady-state noise (#182); a finding stays
 	// visible through the run's status.
-	if err := s.FinishRunChanged(ctx, rep.RunID, status, errMsg, int64(rep.Objects+rep.Packs+rep.Paths), 0); err != nil {
-		return fmt.Errorf("finish verify run %d: %w", rep.RunID, err)
+	finishErr := s.FinishRunChanged(ctx, rep.RunID, status, errMsg, int64(rep.Objects+rep.Packs+rep.Paths), 0)
+	if finishErr != nil {
+		finishErr = fmt.Errorf("finish verify run %d: %w", rep.RunID, finishErr)
 	}
-	return applyVerifyAlarm(ctx, s, rep, verifyErr)
+	return errors.Join(finishErr, applyVerifyAlarm(ctx, s, rep, verifyErr))
 }
 
 // applyVerifyAlarm latches or clears the destination's standing alarm from
