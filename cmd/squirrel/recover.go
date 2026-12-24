@@ -144,7 +144,7 @@ func chooseSnapshot(snaps []sync.IndexSnapshot, want, destName string) (sync.Ind
 	if len(snaps) == 0 {
 		return sync.IndexSnapshot{}, fmt.Errorf("no index snapshots found under %s — this destination carries bytes but no catalog, "+
 			"so the volumes can still be restored by hand with `squirrel restore` once an index exists, "+
-			"but there is nothing here to recover the index from", destName)
+			"but there is nothing here to recover the index from. On an encrypted destination a wrong key file looks the same", destName)
 	}
 	if want == "" {
 		return snaps[0], nil
