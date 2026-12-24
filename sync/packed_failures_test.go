@@ -9,7 +9,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -342,25 +341,6 @@ func TestPackedMapNamesItsOwnDestinationsPack(t *testing.T) {
 				t.Fatalf("map-%d on %q names pack %s recorded on %q", runID, destination, line.Pack, packs[line.Pack])
 			}
 		}
-	}
-}
-
-// TestPackedMapFollowsTheSegment: a run whose segment names content an
-// earlier run packed lists it again.
-func TestPackedMapFollowsTheSegment(t *testing.T) {
-	f, first := pushed(t, "1MiB", map[string]string{"a.txt": "alpha"})
-	f.write(t, "copy.txt", "alpha")
-	f.index(t)
-	rep := f.mustPush(t)
-	if rep.Transfer.Transferred != 0 {
-		t.Fatalf("transferred %d, want the content recorded", rep.Transfer.Transferred)
-	}
-	got, want := f.readPlacementMap(t, rep.RunID), f.readPlacementMap(t, first.RunID)
-	if !slices.Equal(got, want) {
-		t.Fatalf("map = %+v, want the line of the first run's map %+v", got, want)
-	}
-	if quiet := f.mustPush(t); len(f.readPlacementMap(t, quiet.RunID)) != 0 {
-		t.Fatalf("a run with no changes lists %+v", f.readPlacementMap(t, quiet.RunID))
 	}
 }
 

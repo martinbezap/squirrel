@@ -300,14 +300,16 @@ func TestPackedDRReplay(t *testing.T) {
 
 // TestPackedDedupAcrossRuns: content already packed is not re-packed on a
 // later run — a new path carrying already-packed content adds no pack, and
-// its manifest line still maps onto the existing pack via the earlier map.
+// the run's map follows its segment, naming the existing pack again. A run
+// with no changes lists nothing.
 func TestPackedDedupAcrossRuns(t *testing.T) {
 	f := setupNativeContentFixture(t, localContent, "1MiB")
 	f.write(t, "a.txt", "shared-small")
 	f.index(t)
 	first := f.mustPush(t)
-	if m := f.readPlacementMap(t, first.RunID); len(m) != 1 {
-		t.Fatalf("first map = %+v, want one entry", m)
+	packed := f.readPlacementMap(t, first.RunID)
+	if len(packed) != 1 {
+		t.Fatalf("first map = %+v, want one entry", packed)
 	}
 
 	f.write(t, "copy.txt", "shared-small")
@@ -316,12 +318,15 @@ func TestPackedDedupAcrossRuns(t *testing.T) {
 	if rep.Transfer.Transferred != 0 || rep.Transfer.Checked != 1 {
 		t.Fatalf("second push transferred=%d checked=%d, want 0/1", rep.Transfer.Transferred, rep.Transfer.Checked)
 	}
-	if m := f.readPlacementMap(t, rep.RunID); len(m) != 0 {
-		t.Fatalf("second map = %+v, want empty (nothing newly packed)", m)
+	if m := f.readPlacementMap(t, rep.RunID); !slices.Equal(m, packed) {
+		t.Fatalf("second map = %+v, want the line of the first %+v", m, packed)
 	}
 	entries := f.readSegment(t, rep.RunID)
 	if len(entries) != 1 || entries[0].Path != "copy.txt" || entries[0].Blake3 != blake3Hex("shared-small") {
 		t.Fatalf("second segment = %+v, want copy.txt onto the shared hash", entries)
+	}
+	if m := f.readPlacementMap(t, f.mustPush(t).RunID); len(m) != 0 {
+		t.Fatalf("map of a run with no changes = %+v, want empty", m)
 	}
 }
 
