@@ -85,6 +85,9 @@ squirrel index <volume>
 
 Takes exactly one positional argument — a volume name declared in config.
 Indexing by raw path is not supported. See [Indexing](/squirrel/guides/indexing/).
+A folder that has no `.squirrel-volume` marker and holds none of the files indexed
+for the volume is refused, and nothing is recorded as missing: see
+[a missing or empty folder](/squirrel/guides/restore/#a-missing-or-empty-folder).
 
 | Flag | Default | Meaning |
 |---|---|---|
@@ -128,7 +131,8 @@ Optional single positional; omitted = every declared volume. No flags. The
 read-only "am I safe?" answer: per volume, when it was last indexed, then one
 row per configured target with its role, last sync, state, durability coverage,
 verify method, and evidence age — then the fleet block below, and the volume's
-offload readiness.
+offload readiness. A volume whose folder doesn't exist reads amber, with
+`index: folder missing`.
 
 ```
 docs  /home/you/Documents  [amber]
@@ -449,6 +453,9 @@ squirrel restore <volume>
 
 Exactly one positional — the volume name. It brings back every path the index
 records as `present` or `offloaded`. See [Restoring](/squirrel/guides/restore/).
+A [missing or empty folder](/squirrel/guides/restore/#a-missing-or-empty-folder)
+is created and claimed first; one that holds files without a `.squirrel-volume`
+marker is refused.
 
 | Flag | Default | Meaning |
 |---|---|---|
@@ -502,6 +509,10 @@ the cause and run `recover` again (see the
 [recovery guide](/squirrel/guides/recovery/)). Phase 3 prints
 the [`agent cert`](#squirrel-agent) and [`node pair`](#squirrel-node) commands;
 pairing needs both machines, so squirrel names them rather than running them.
+
+The plan and the end of the run list each volume that doesn't sync to the
+destination and isn't on this machine, with the command that
+[brings it back](/squirrel/guides/recovery/).
 
 A failure in phase 1 or while claiming the folders stops the sequence there, and
 so does an interrupt.

@@ -130,8 +130,8 @@ squirrel recover --from offsite             # shows what is there, changes nothi
 squirrel recover --from offsite --execute   # brings back the index and the files
 ```
 
-This brings back the volumes that sync to `offsite`. A volume that syncs only
-elsewhere comes back with a `recover` from its own destination. See
+This brings back the volumes that sync to `offsite`, and lists every other volume
+with the command that brings it back. See
 [Recovery](/squirrel/guides/recovery/).
 
 ## Sync a volume to its destinations

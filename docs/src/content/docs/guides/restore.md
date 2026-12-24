@@ -27,6 +27,22 @@ names it as failed and ends `partial`.
 | `--dry-run` | off | Preview what the restore would fetch without transferring. |
 | `--in-place` | off | Permit restore against a non-empty live `vol.Path`; overwritten files are moved to `.squirrel-restore-history/run-<id>/`. |
 
+## A missing or empty folder
+
+A volume whose folder is gone or empty needs nothing first. `restore` creates the
+folder and writes its `.squirrel-volume` marker, and takes the marker back if it
+places no file. A folder that holds files without a marker is refused: move them
+elsewhere first, or restore with `--to`.
+
+`squirrel index` refuses a folder without a marker too, when it holds none of the
+files indexed for the volume, so a new or unmounted disk is never recorded as
+having lost them all.
+
+A folder that was emptied but kept its marker counts as emptied on purpose: the
+next index records the files as `missing`. A packed destination then restores
+nothing and reports success. An index snapshot from before brings them back:
+`squirrel recover --from <destination> --snapshot <name> --execute`.
+
 ## Verification on the way down
 
 A restore hashes every file with BLAKE3 as it arrives and refuses one that does

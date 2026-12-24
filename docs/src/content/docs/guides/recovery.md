@@ -179,6 +179,21 @@ Each phase asks before it acts:
    peer. Pairing writes to *both* machines and needs the peer reachable and
    consenting, so this side names the commands rather than running them.
 
+The plan and the end of the run also list each volume that doesn't sync to the
+destination and isn't on this machine, with the command for it:
+
+- For a volume on a mirror, `squirrel restore <volume> --from <destination>`.
+  It brings back what the installed index records.
+- For a volume on a [packed](/squirrel/layouts/packed/) destination,
+  `squirrel recover --from <destination> --execute`. Only the index that
+  destination's own pushes uploaded is sure to record where it holds each file,
+  so a `restore` with the index just installed can fail.
+
+A second `recover` replaces the index and keeps the replaced one beside it. If
+the first destination is a mirror, `sync` can then refuse it, when its last push
+came after the second index was uploaded. The refusal names the `recover` that
+fixes this, and the volumes restored already stay as they are.
+
 A problem in phase 1, or a folder that cannot be claimed, stops the sequence
 and says why. A volume whose restore fails does not hold up the others:
 `recover` goes on with the remaining volumes, then names the ones that failed and
