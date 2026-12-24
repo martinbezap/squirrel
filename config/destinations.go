@@ -78,32 +78,6 @@ var destSchemas = map[string]destSchema{
 		renderKey: map[string]string{"password": "pass"},
 		obscure:   map[string]bool{"password": true},
 	},
-	"s3": {
-		// storage_class maps to rclone's s3 storage_class config key; its
-		// accepted values are whatever the backend supports (commonly
-		// STANDARD and various archive tiers). The unknown-field check
-		// confines it to this type.
-		rcloneType:     "s3",
-		requiredString: []string{"provider", "bucket"},
-		optionalString: []string{"region", "endpoint", "storage_class"},
-		secretFields:   []string{"access_key_id", "secret_access_key"},
-	},
-	"b2": {
-		rcloneType:     "b2",
-		requiredString: []string{"bucket"},
-		secretFields:   []string{"account_id", "application_key"},
-		// rclone's b2 backend names these `account` (the key ID) and `key`
-		// (the application key). squirrel keeps the more descriptive
-		// account_id/application_key in config and renames only at render
-		// time (friction log F5).
-		renderKey: map[string]string{"account_id": "account", "application_key": "key"},
-	},
-	"gcs": {
-		rcloneType:     "gcs",
-		requiredString: []string{"bucket"},
-		optionalString: []string{"service_account_file"},
-		secretFields:   []string{"service_account_credentials"},
-	},
 	"kopia": {
 		// root is the local filesystem path of the kopia repository.
 		// The password unlocks the repository (and creates it on first
@@ -117,6 +91,10 @@ var destSchemas = map[string]destSchema{
 		requiredSecret: []string{"password"},
 	},
 }
+
+// cloudTypes are the object-storage types, refused until squirrel has a
+// transport of its own for them.
+var cloudTypes = map[string]bool{"s3": true, "b2": true, "gcs": true}
 
 // SupportedTypes returns the sorted list of destination types squirrel
 // supports. Used by error messages so users see what they could have
@@ -142,20 +120,18 @@ func resolveDestination(name string, raw map[string]any) (*Destination, error) {
 	if err != nil {
 		return nil, err
 	}
-	crypt, layout, err := resolveCryptAndLayout(raw, typ)
+	layout, err := resolveLayout(raw, typ)
 	if err != nil {
 		return nil, err
 	}
-	native := isNative(typ, crypt != nil)
-	hashAlgo, err := resolveHashAlgo(raw, typ, layout, native)
+	if err := checkEncrypted(raw, typ, layout); err != nil {
+		return nil, err
+	}
+	hashAlgo, err := resolveHashAlgo(raw, typ, layout)
 	if err != nil {
 		return nil, err
 	}
-	checkers, concurrency, err := resolveParallelism(raw, typ, native)
-	if err != nil {
-		return nil, err
-	}
-	pathStyle, err := resolvePathStyle(raw, typ)
+	concurrency, err := resolveConcurrency(raw, typ)
 	if err != nil {
 		return nil, err
 	}
@@ -163,7 +139,7 @@ func resolveDestination(name string, raw map[string]any) (*Destination, error) {
 	if err != nil {
 		return nil, err
 	}
-	verifyEvery, err := resolveVerifyEvery(raw, verifiable(layout, native && isMirrorLayout(layout)))
+	verifyEvery, err := resolveVerifyEvery(raw, typ != "kopia")
 	if err != nil {
 		return nil, err
 	}
@@ -173,7 +149,7 @@ func resolveDestination(name string, raw map[string]any) (*Destination, error) {
 	}
 	return &Destination{
 		Name: name, Type: typ, Root: root, Layout: layout, Params: params,
-		Crypt: crypt, HashAlgo: hashAlgo, Checkers: checkers, Concurrency: concurrency, PathStyle: pathStyle,
+		HashAlgo: hashAlgo, Concurrency: concurrency,
 		PackThreshold: pack.threshold, PackSize: pack.size, ZstdLevel: pack.zstdLevel,
 		VerifyEvery: verifyEvery,
 	}, nil
@@ -185,6 +161,9 @@ func resolveDestinationType(raw map[string]any) (string, destSchema, error) {
 	typ, ok := raw["type"].(string)
 	if !ok || typ == "" {
 		return "", destSchema{}, errors.New("type is required")
+	}
+	if cloudTypes[typ] {
+		return "", destSchema{}, fmt.Errorf("type %q waits for squirrel's own cloud transport, which is not built yet (supported: %v)", typ, SupportedTypes())
 	}
 	schema, ok := destSchemas[typ]
 	if !ok {
@@ -206,38 +185,34 @@ func resolveRoot(raw map[string]any) (string, error) {
 	return root, nil
 }
 
-// resolveCryptAndLayout resolves the crypt block and the layout together,
-// because the layout decides whether the crypt passwords must also yield an
-// artifact-naming key. A crypt mirror passes its passwords to rclone
-// verbatim and derives none.
-func resolveCryptAndLayout(raw map[string]any, typ string) (*Crypt, string, error) {
-	crypt, err := resolveCrypt(raw, typ)
-	if err != nil {
-		return nil, "", err
-	}
-	layout, err := resolveLayout(raw, typ)
-	if err != nil {
-		return nil, "", err
-	}
+// checkEncrypted validates the `encrypted` key, which an sftp destination
+// has to state. Squirrel cannot encrypt yet, so only false loads.
+func checkEncrypted(raw map[string]any, typ, layout string) error {
+	v, ok := raw["encrypted"]
 	switch {
-	case crypt == nil:
-	case layoutHidesArtifactNames(layout):
-		if err := crypt.deriveNamingKey(); err != nil {
-			return nil, "", err
-		}
-	case revealsEmpty(crypt.Password):
-		return nil, "", errEmptyRevealedPassword
+	case !ok && typ == "sftp":
+		return errors.New("encrypted is required on an sftp destination: squirrel can't encrypt yet, so set `encrypted = false`, which leaves the files readable to whoever can read the server")
+	case !ok:
+		return nil
+	case typ == "kopia":
+		return errors.New(`encrypted does not apply to type "kopia", whose repositories kopia encrypts itself`)
 	}
-	return crypt, layout, nil
+	switch encrypted, isBool := v.(bool); {
+	case !isBool:
+		return errors.New("encrypted must be true or false")
+	case !encrypted:
+		return nil
+	case layout != LayoutPacked:
+		return fmt.Errorf("encrypted = true is refused: squirrel can't encrypt yet, and the %q layout cannot be encrypted at all", layout)
+	}
+	return errors.New("encrypted = true is refused: squirrel can't encrypt yet")
 }
 
 // resolveVerifyEvery validates the optional per-destination `verify_every`
 // cadence that drives the agent's scheduled re-check of this destination's
 // records (the same pass as `squirrel verify`). It is meaningful only where
-// squirrel records what it stored — the content-addressed and packed
-// layouts' objects and packs, a native mirror's copies — so a present key
-// on an rclone mirror is rejected rather than silently ignored. Empty stays
-// zero: no per-destination cadence, an [agent] verify_every default may
+// squirrel records what it stored, which a kopia repository is not. Empty
+// stays zero: no per-destination cadence, an [agent] verify_every default may
 // still apply.
 func resolveVerifyEvery(raw map[string]any, verifiable bool) (time.Duration, error) {
 	v, err := optionalString(raw, "verify_every")
@@ -248,86 +223,38 @@ func resolveVerifyEvery(raw map[string]any, verifiable bool) (time.Duration, err
 		return 0, nil
 	}
 	if !verifiable {
-		return 0, fmt.Errorf("verify_every requires the %q or %q layout, or a mirror squirrel writes itself (local, or sftp without crypt): an rclone mirror keeps no records of what it stored to re-check", LayoutContentAddressed, LayoutPacked)
+		return 0, errors.New(`verify_every does not apply to type "kopia": squirrel keeps no records of what kopia stored to re-check`)
 	}
 	return parseVolumeCadence("verify_every", v)
 }
 
-// sftpHashAlgos are the checksum types rclone's sftp backend can read
-// via a server-side sum command, the valid values for `hash_algo` on an
-// sftp destination rclone writes.
-var sftpHashAlgos = map[string]bool{
-	"md5": true, "sha1": true, "sha256": true, "crc32": true,
-	"blake3": true, "xxh3": true, "xxh128": true,
-}
-
-// nativeHashAlgos are the valid values for `hash_algo` on a content-
-// addressed or packed sftp destination squirrel writes itself: the hashes
-// whose server command (md5sum, sha1sum, sha256sum, b3sum) squirrel runs,
-// and which it computes itself to check the server's answer.
-var nativeHashAlgos = map[string]bool{"md5": true, "sha1": true, "sha256": true, "blake3": true}
+// sftpHashAlgos are the valid values for `hash_algo`: the hashes whose
+// server command (md5sum, sha1sum, sha256sum, b3sum) squirrel runs, and
+// which it computes itself to check the server's answer.
+var sftpHashAlgos = map[string]bool{"md5": true, "sha1": true, "sha256": true, "blake3": true}
 
 // resolveHashAlgo validates the optional `hash_algo` key: which hash
-// command the sftp server runs to fingerprint what squirrel stored. Every
-// other type exposes a fixed checksum, so the key is rejected there, and
-// so is it on a native sftp mirror, which runs no command on the server.
-// Content-addressed sftp destinations, and packed ones squirrel writes
-// itself, default to "sha256" so fingerprints get a strong checksum.
-func resolveHashAlgo(raw map[string]any, typ, layout string, native bool) (string, error) {
+// command the sftp server runs to fingerprint what squirrel stored. A packed
+// sftp destination defaults to "sha256". Every other shape runs no command,
+// so the key is rejected there.
+func resolveHashAlgo(raw map[string]any, typ, layout string) (string, error) {
 	v, err := optionalString(raw, "hash_algo")
 	if err != nil {
 		return "", err
 	}
-	if v == "" {
-		if typ == "sftp" && (layout == LayoutContentAddressed || (native && layout == LayoutPacked)) {
-			return "sha256", nil
-		}
-		return "", nil
-	}
-	allowed := sftpHashAlgos
 	switch {
+	case v == "" && typ == "sftp" && layout == LayoutPacked:
+		return "sha256", nil
+	case v == "":
+		return "", nil
 	case typ != "sftp":
-		return "", fmt.Errorf(`hash_algo is only supported on type "sftp" destinations; type %q exposes a fixed checksum`, typ)
-	case native && isMirrorLayout(layout):
-		return "", errors.New("hash_algo names the hash command run on the sftp server, and a mirror without crypt runs none: squirrel writes it itself and hashes every file as it sends it")
-	case native:
-		allowed = nativeHashAlgos
-	}
-	if !allowed[v] {
-		return "", fmt.Errorf("unknown hash_algo %q (supported: %v)", v, sortedKeys(allowed))
+		return "", fmt.Errorf(`hash_algo is only supported on type "sftp" destinations, not %q`, typ)
+	case layout != LayoutPacked:
+		return "", errors.New("hash_algo names the hash command run on the sftp server, and a mirror runs none: squirrel hashes every file as it sends it")
+	case !sftpHashAlgos[v]:
+		return "", fmt.Errorf("unknown hash_algo %q (supported: %v)", v, sortedKeys(sftpHashAlgos))
 	}
 	return v, nil
-}
-
-// resolveCheckers validates the optional `checkers` key: a positive
-// integer cap on rclone's concurrent checkers for this destination. A
-// native destination runs no rclone, so the key is rejected there.
-func resolveCheckers(raw map[string]any, typ string, native bool) (int, error) {
-	v, ok := raw["checkers"]
-	if !ok {
-		return 0, nil
-	}
-	switch {
-	case native:
-		return 0, fmt.Errorf("checkers caps rclone's checkers, and a type %q destination without crypt is written by squirrel itself, without rclone", typ)
-	case typ == "kopia":
-		return 0, fmt.Errorf("checkers requires an rclone-remote destination type, not %q", typ)
-	}
-	n, isInt := v.(int64)
-	if !isInt || n <= 0 {
-		return 0, errors.New("checkers must be a positive integer")
-	}
-	return int(n), nil
-}
-
-// resolveParallelism validates the keys that cap how much a push does at
-// once: `checkers` and `concurrency`.
-func resolveParallelism(raw map[string]any, typ string, native bool) (checkers, concurrency int, err error) {
-	if checkers, err = resolveCheckers(raw, typ, native); err != nil {
-		return 0, 0, err
-	}
-	concurrency, err = resolveConcurrency(raw, typ)
-	return checkers, concurrency, err
 }
 
 // resolveConcurrency validates the optional `concurrency` key: a positive
@@ -339,32 +266,13 @@ func resolveConcurrency(raw map[string]any, typ string) (int, error) {
 		return 0, nil
 	}
 	if typ == "kopia" {
-		return 0, errors.New("concurrency sets how many files squirrel or rclone writes at once, and a kopia destination is written by kopia")
+		return 0, errors.New("concurrency sets how many files squirrel writes at once, and a kopia destination is written by kopia")
 	}
 	n, isInt := v.(int64)
 	if !isInt || n <= 0 {
 		return 0, errors.New("concurrency must be a positive integer")
 	}
 	return int(n), nil
-}
-
-// resolvePathStyle validates the optional `force_path_style` key: a
-// boolean confined to s3 destinations, consumed by the direct S3 ETag
-// client (not rendered into rclone.conf — it governs only squirrel's own
-// listing). An absent key is false.
-func resolvePathStyle(raw map[string]any, typ string) (bool, error) {
-	v, ok := raw["force_path_style"]
-	if !ok {
-		return false, nil
-	}
-	if typ != "s3" {
-		return false, fmt.Errorf(`force_path_style is only supported on type "s3" destinations, not %q`, typ)
-	}
-	b, ok := v.(bool)
-	if !ok {
-		return false, errors.New("force_path_style must be a boolean")
-	}
-	return b, nil
 }
 
 func sortedKeys(m map[string]bool) []string {
@@ -377,9 +285,8 @@ func sortedKeys(m map[string]bool) []string {
 }
 
 // resolveLayout validates the optional `layout` key of a destination. An
-// absent key resolves to LayoutMirror. LayoutContentAddressed and
-// LayoutPacked are squirrel's own formats, on any type but "kopia", whose
-// repositories already use kopia's own content-addressed format.
+// absent key resolves to LayoutMirror. LayoutPacked is squirrel's own format,
+// on any type but "kopia", whose repositories have their own.
 func resolveLayout(raw map[string]any, typ string) (string, error) {
 	v, err := optionalString(raw, "layout")
 	if err != nil {
@@ -388,13 +295,13 @@ func resolveLayout(raw map[string]any, typ string) (string, error) {
 	switch v {
 	case "", LayoutMirror:
 		return LayoutMirror, nil
-	case LayoutContentAddressed, LayoutPacked:
+	case LayoutPacked:
 		if typ == "kopia" {
-			return "", fmt.Errorf(`layout %q does not apply to type "kopia": kopia repositories are content-addressed by kopia itself`, v)
+			return "", fmt.Errorf(`layout %q does not apply to type "kopia": kopia repositories have kopia's own format`, v)
 		}
 		return v, nil
 	default:
-		return "", fmt.Errorf("unknown layout %q (supported: %q, %q, %q)", v, LayoutMirror, LayoutContentAddressed, LayoutPacked)
+		return "", fmt.Errorf("unknown layout %q (supported: %q, %q)", v, LayoutMirror, LayoutPacked)
 	}
 }
 
@@ -402,7 +309,7 @@ func resolveLayout(raw map[string]any, typ string) (string, error) {
 // the corresponding key. Sizes are in bytes.
 const (
 	defaultPackThreshold = 32 << 20  // 32 MiB
-	defaultPackSize      = 512 << 20 // 512 MiB
+	defaultPackSize      = 128 << 20 // 128 MiB
 	defaultZstdLevel     = 3
 	// minZstdLevel/maxZstdLevel bound zstd_level to the range
 	// klauspost/compress exposes: 1 (fastest) .. 4 (best).
@@ -625,13 +532,13 @@ func validateCryptRemoteNames(dests map[string]*Destination) error {
 
 // universalDestKeys are the destination keys every type accepts, resolved
 // outside the per-type destSchema: squirrel's own concepts (type, root,
-// crypt, layout) and the layout knobs, each validated by its own resolver
+// encrypted, layout) and the layout knobs, each validated by its own resolver
 // above. They are part of the destination config surface exactly like the
 // schema fields, so they live at package level rather than inline in the
 // unknown-field check that consumes them.
 var universalDestKeys = []string{
-	"type", "root", "crypt", "layout",
-	"hash_algo", "checkers", "concurrency", "force_path_style",
+	"type", "root", "encrypted", "layout",
+	"hash_algo", "concurrency",
 	"pack_threshold", "pack_size", "zstd_level",
 	"verify_every",
 }
@@ -875,29 +782,14 @@ func isMirrorLayout(layout string) bool {
 }
 
 // Verifiable reports whether `squirrel verify` re-checks this destination:
-// squirrel records what it stored there, as the content-addressed and
-// packed layouts' objects and packs, or as a native mirror's copies.
-func (d *Destination) Verifiable() bool {
-	return verifiable(d.Layout, d.NativeMirror())
-}
-
-func verifiable(layout string, nativeMirror bool) bool {
-	return layout == LayoutContentAddressed || layout == LayoutPacked || nativeMirror
-}
+// squirrel records what it stored everywhere but in a kopia repository.
+func (d *Destination) Verifiable() bool { return d.Type != "kopia" }
 
 // HidesArtifactNames reports whether this destination names its content
 // objects, packs, and per-volume directories by a keyed BLAKE3 hash derived
-// from its crypt passwords, so the remote discloses neither a path nor a
-// content hash. It holds for an encrypted destination on the append-only
-// layouts; a mirror's names are the volume's own paths.
+// from its crypt passwords.
 func (d *Destination) HidesArtifactNames() bool {
-	return d.Crypt != nil && layoutHidesArtifactNames(d.Layout)
-}
-
-// layoutHidesArtifactNames reports whether layout stores its artifacts
-// under names squirrel chooses, which it can key.
-func layoutHidesArtifactNames(layout string) bool {
-	return layout == LayoutContentAddressed || layout == LayoutPacked
+	return d.Crypt != nil && (d.Layout == LayoutContentAddressed || d.Layout == LayoutPacked)
 }
 
 // CanEverGateOffload reports whether a durability push to this destination
@@ -906,29 +798,18 @@ func layoutHidesArtifactNames(layout string) bool {
 // upgrades a presence+size component. When it returns false, reason names
 // the structural gap for the caller's message; it is empty when capable.
 //
-// The content-addressed and packed layouts advance with presence+size but
-// stay upgradable — their fingerprint is read back over the stored
-// ciphertext, so a crypt overlay does not block it — and kopia's own
-// repository verification is capable outright. So is a native local mirror:
-// every copy it writes is read back through BLAKE3 before it is committed,
-// and `squirrel verify` re-reads them. The incapable shapes are the other
-// mirrors. A native sftp mirror reads nothing back, and its paths — the
-// volume's own file names — never go on a server command line, so its
-// evidence stays presence+size. An rclone mirror compares source against
-// destination by rclone's --checksum — under a hash rclone picks, unrelated
-// to the index's BLAKE3 — or, behind a crypt overlay, by size+mtime alone
-// (sync.EffectiveShallow), and records nothing a later `squirrel verify`
-// could upgrade (#211).
+// The packed layout advances once every object and pack behind a volume has
+// a fingerprint, confirmed as it landed, and kopia's own repository
+// verification is capable outright. So is a local mirror: every copy it
+// writes is read back through BLAKE3 before it is committed, and `squirrel
+// verify` re-reads them. An sftp mirror reads nothing back, and its paths —
+// the volume's own file names — never go on a server command line, so its
+// evidence stays presence+size.
 func (d *Destination) CanEverGateOffload() (bool, string) {
-	switch {
-	case d.Type == "kopia", d.Layout == LayoutContentAddressed || d.Layout == LayoutPacked:
-		return true, ""
-	case d.NativeMirror() && d.Type == "local":
-		return true, ""
-	case d.NativeMirror():
-		return false, "sftp mirror destination: a push reads nothing back, and its paths are the volume's own file names, which squirrel never puts on a server command line, so no copy is fingerprinted and its evidence stays presence+size, which is not content-verified; a local mirror, or a content-addressed or packed sftp destination, can gate"
+	if d.Type == "sftp" && d.Layout == LayoutMirror {
+		return false, "sftp mirror destination: a push reads nothing back, and its paths are the volume's own file names, which squirrel never puts on a server command line, so no copy is fingerprinted and its evidence stays presence+size, which is not content-verified; a local mirror, or a packed sftp destination, can gate"
 	}
-	return false, "mirror destination: a sync compares it with the source by rclone's checksum or by size+mtime, never against the index's BLAKE3, and records nothing a later verify could upgrade"
+	return true, ""
 }
 
 // VerifyCadencedTargets marks the required targets that carry an effective

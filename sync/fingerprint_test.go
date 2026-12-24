@@ -2,7 +2,6 @@ package sync
 
 import (
 	"context"
-	"errors"
 	"os"
 	"slices"
 	"strings"
@@ -107,39 +106,6 @@ func (f *caFixture) captureLines(t *testing.T) []string {
 	return out
 }
 
-// TestCaptureReadsUnderlyingRemote pins the privacy-critical argv shape
-// of fingerprint capture on a crypt destination: the listing addresses
-// the base remote (the fingerprint is over the stored ciphertext; with
-// filename encryption off the underlying key equals the overlay path),
-// requests exactly the configured hash type, and scopes the listing to
-// this run's uploads.
-func TestCaptureReadsUnderlyingRemote(t *testing.T) {
-	f := setupContentAddressedFixture(t)
-	f.write(t, "a.txt", "alpha")
-	f.index(t)
-	if _, err := f.sync(t); err != nil {
-		t.Fatalf("sync: %v", err)
-	}
-
-	lines := f.captureLines(t)
-	if len(lines) != 1 {
-		t.Fatalf("capture lsjson invocations = %d, want one batched call:\n%s", len(lines), strings.Join(lines, "\n"))
-	}
-	line := lines[0]
-	for _, want := range []string{
-		"offsite:/data/objects",
-		"--hash-type sha256",
-		"--include " + listedRemoteName(f.dest(), namerFor(f.dest()).object(mustHex(t, blake3Hex("alpha")))),
-	} {
-		if !strings.Contains(line, want) {
-			t.Fatalf("capture argv lacks %q:\n%s", want, line)
-		}
-	}
-	if strings.Contains(line, "offsite-crypt:") {
-		t.Fatalf("capture addressed the crypt overlay:\n%s", line)
-	}
-}
-
 // s3DestBlock declares a plain (no-crypt) content-addressed s3
 // destination named offsite for the capture/verify tests, whose ETag
 // reads are mocked via installS3Reader.
@@ -151,106 +117,6 @@ root     = "data"
 layout   = "content-addressed"
 `
 
-// TestCaptureRecordsEtagFlavorForS3: on an s3 destination the recorded
-// fingerprint is the object ETag read via the S3 API, labeled etag-md5 for
-// a plain whole-object value — and no rclone hash listing runs, since the
-// ETag never comes through rclone.
-func TestCaptureRecordsEtagFlavorForS3(t *testing.T) {
-	f := setupCAFixture(t, s3DestBlock, "")
-	installS3Reader(t, fakeS3Reader{etags: map[string]string{
-		blake3Hex("alpha"): "9e107d9d372bb6826bd81d3542a419d6",
-	}})
-	f.write(t, "a.txt", "alpha")
-	f.index(t)
-	if _, err := f.sync(t); err != nil {
-		t.Fatalf("sync: %v", err)
-	}
-
-	obj := f.remoteObject(t, "a.txt")
-	if obj.ChecksumAlgo.String != AlgoEtagMD5 || obj.Checksum.String != "9e107d9d372bb6826bd81d3542a419d6" {
-		t.Fatalf("remote object = %+v, want an etag-md5 fingerprint read via the S3 API", obj)
-	}
-	if lines := f.captureLines(t); len(lines) != 0 {
-		t.Fatalf("s3 capture must not run an rclone hash listing:\n%s", strings.Join(lines, "\n"))
-	}
-}
-
-// TestCaptureCompositeEtagRecordedOpaquely: a multipart-style composite
-// ETag read via the S3 API is recorded as-is under its own flavor and
-// verifies by verbatim comparison — no recomputation anywhere.
-func TestCaptureCompositeEtagRecordedOpaquely(t *testing.T) {
-	f := setupCAFixture(t, s3DestBlock, "")
-	installS3Reader(t, fakeS3Reader{etags: map[string]string{
-		blake3Hex("alpha"): "9e107d9d372bb6826bd81d3542a419d6-12",
-	}})
-	f.write(t, "a.txt", "alpha")
-	f.index(t)
-	if _, err := f.sync(t); err != nil {
-		t.Fatalf("sync: %v", err)
-	}
-
-	obj := f.remoteObject(t, "a.txt")
-	if obj.ChecksumAlgo.String != AlgoEtagMD5Composite || obj.Checksum.String != "9e107d9d372bb6826bd81d3542a419d6-12" {
-		t.Fatalf("remote object = %+v, want the composite etag recorded verbatim", obj)
-	}
-
-	rep, err := VerifyRemote(context.Background(), f.store, f.rcl, f.pair.Destination)
-	if err != nil {
-		t.Fatalf("VerifyRemote: %v", err)
-	}
-	if rep.Verified != 1 || !rep.Clean() {
-		t.Fatalf("rep = %+v, want the composite etag verified by verbatim compare", rep)
-	}
-}
-
-// TestCaptureS3ReadErrorStaysPending: a transient S3 read failure leaves
-// every fingerprint pending with a warning and never fabricates one — the
-// push still succeeds, since capture is off the durability critical path.
-func TestCaptureS3ReadErrorStaysPending(t *testing.T) {
-	f := setupCAFixture(t, s3DestBlock, "")
-	installS3Reader(t, fakeS3Reader{err: errors.New("connection reset")})
-	f.write(t, "a.txt", "alpha")
-	f.index(t)
-
-	rep, err := f.sync(t)
-	if err != nil {
-		t.Fatalf("sync: %v", err)
-	}
-	if rep.Status != store.RunStatusSuccess || rep.Fingerprints != 0 {
-		t.Fatalf("rep = status=%q fingerprints=%d, want success with none recorded", rep.Status, rep.Fingerprints)
-	}
-	if !warnsContains(rep.Warnings, "checksums stay pending") {
-		t.Fatalf("Warnings = %v, want a capture-failed advisory", rep.Warnings)
-	}
-	if obj := f.remoteObject(t, "a.txt"); obj.ChecksumAlgo.Valid || obj.Checksum.Valid {
-		t.Fatalf("remote object = %+v, want a pending pair", obj)
-	}
-}
-
-// TestCaptureS3AbsentObjectStaysPending: an object the S3 listing does not
-// return yet stays pending with the distinct "not yet returned" advisory,
-// separate from a hard read failure — the push still succeeds.
-func TestCaptureS3AbsentObjectStaysPending(t *testing.T) {
-	f := setupCAFixture(t, s3DestBlock, "")
-	installS3Reader(t, fakeS3Reader{etags: map[string]string{}})
-	f.write(t, "a.txt", "alpha")
-	f.index(t)
-
-	rep, err := f.sync(t)
-	if err != nil {
-		t.Fatalf("sync: %v", err)
-	}
-	if rep.Status != store.RunStatusSuccess || rep.Fingerprints != 0 {
-		t.Fatalf("rep = status=%q fingerprints=%d, want success with none recorded", rep.Status, rep.Fingerprints)
-	}
-	if !warnsContains(rep.Warnings, "not yet returned by the remote listing") {
-		t.Fatalf("Warnings = %v, want a not-yet-listed advisory", rep.Warnings)
-	}
-	if obj := f.remoteObject(t, "a.txt"); obj.ChecksumAlgo.Valid || obj.Checksum.Valid {
-		t.Fatalf("remote object = %+v, want a pending pair", obj)
-	}
-}
-
 // warnsContains reports whether any warning contains sub.
 func warnsContains(warns []string, sub string) bool {
 	for _, w := range warns {
@@ -259,102 +125,6 @@ func warnsContains(warns []string, sub string) bool {
 		}
 	}
 	return false
-}
-
-// TestCaptureNoChecksumWarns: a backend exposing no checksum leaves the
-// pair pending with a run-report warning — the push still succeeds.
-func TestCaptureNoChecksumWarns(t *testing.T) {
-	f := setupContentAddressedFixture(t)
-	t.Setenv("RCLONE_FAKE_NO_HASHES", "1")
-	f.write(t, "a.txt", "alpha")
-	f.index(t)
-
-	rep, err := f.sync(t)
-	if err != nil {
-		t.Fatalf("sync: %v", err)
-	}
-	if rep.Status != store.RunStatusSuccess || rep.Fingerprints != 0 {
-		t.Fatalf("rep = status=%q fingerprints=%d, want success with none recorded", rep.Status, rep.Fingerprints)
-	}
-	var warned bool
-	for _, w := range rep.Warnings {
-		if strings.Contains(w, "fingerprint stays pending") {
-			warned = true
-		}
-	}
-	if !warned {
-		t.Fatalf("Warnings = %v, want a fingerprint-pending advisory", rep.Warnings)
-	}
-	obj := f.remoteObject(t, "a.txt")
-	if obj.ChecksumAlgo.Valid || obj.Checksum.Valid {
-		t.Fatalf("remote object = %+v, want a pending pair", obj)
-	}
-}
-
-// TestCaptureMissingFromListingStaysPending: an object the remote
-// listing does not return yet leaves the pair pending with a distinct
-// "not yet returned" advisory — separate from a returned-but-no-hash
-// object — and the push still succeeds.
-func TestCaptureMissingFromListingStaysPending(t *testing.T) {
-	f := setupContentAddressedFixture(t)
-	t.Setenv("RCLONE_FAKE_EMPTY_LISTING", "1")
-	f.write(t, "a.txt", "alpha")
-	f.index(t)
-
-	rep, err := f.sync(t)
-	if err != nil {
-		t.Fatalf("sync: %v", err)
-	}
-	if rep.Status != store.RunStatusSuccess || rep.Fingerprints != 0 {
-		t.Fatalf("rep = status=%q fingerprints=%d, want success with none recorded", rep.Status, rep.Fingerprints)
-	}
-	var warned bool
-	for _, w := range rep.Warnings {
-		if strings.Contains(w, "not yet returned by the remote listing") {
-			warned = true
-		}
-	}
-	if !warned {
-		t.Fatalf("Warnings = %v, want a not-yet-listed advisory distinct from no-checksum", rep.Warnings)
-	}
-	obj := f.remoteObject(t, "a.txt")
-	if obj.ChecksumAlgo.Valid || obj.Checksum.Valid {
-		t.Fatalf("remote object = %+v, want a pending pair", obj)
-	}
-}
-
-// TestCheckersCapInArgv: a destination's checkers cap reaches every
-// rclone invocation the content-addressed push and the verify pass run
-// against it.
-func TestCheckersCapInArgv(t *testing.T) {
-	f := setupCAFixture(t, `[destinations.offsite]
-type     = "sftp"
-host     = "remote.invalid"
-user     = "u"
-root     = "/data"
-layout   = "content-addressed"
-checkers = 3
-
-[destinations.offsite.crypt]
-password = "obscured-pw"
-`, "/data")
-	f.seedNamingMarker(t)
-	f.write(t, "a.txt", "alpha")
-	f.index(t)
-	if _, err := f.sync(t); err != nil {
-		t.Fatalf("sync: %v", err)
-	}
-	if _, err := VerifyRemote(context.Background(), f.store, f.rcl, f.pair.Destination); err != nil {
-		t.Fatalf("VerifyRemote: %v", err)
-	}
-
-	for _, line := range f.shimLog(t) {
-		if strings.Contains(line, " copyto ") || strings.Contains(line, " lsjson ") {
-			if !strings.Contains(line, "--checkers 3") {
-				t.Fatalf("argv lacks --checkers 3:\n%s", line)
-			}
-		}
-	}
 }
 
 // remoteObject fetches the upload record for a path on the fixture's

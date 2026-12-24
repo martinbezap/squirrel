@@ -9,6 +9,7 @@ func TestLoadDestinationLayoutDefaultsToMirror(t *testing.T) {
 	p := writeConfig(t, `
 [destinations.offsite]
 type = "sftp"
+encrypted = false
 host = "example"
 user = "u"
 root = "/data"
@@ -19,31 +20,6 @@ root = "/data"
 	}
 	if got := cfg.Destinations["offsite"].Layout; got != LayoutMirror {
 		t.Fatalf("Layout = %q, want %q", got, LayoutMirror)
-	}
-}
-
-func TestLoadDestinationContentAddressedLayout(t *testing.T) {
-	p := writeConfig(t, `
-[destinations.offsite]
-type   = "sftp"
-host   = "example"
-user   = "u"
-root   = "/data"
-layout = "content-addressed"
-
-[destinations.offsite.crypt]
-password = "obscured-pw"
-`)
-	cfg, err := Load(p)
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	d := cfg.Destinations["offsite"]
-	if d.Layout != LayoutContentAddressed {
-		t.Fatalf("Layout = %q, want %q", d.Layout, LayoutContentAddressed)
-	}
-	if d.Crypt == nil {
-		t.Fatalf("crypt block lost when combined with layout")
 	}
 }
 
@@ -63,41 +39,11 @@ layout = "mirror"
 	}
 }
 
-// TestLoadContentAddressedOnLocal: squirrel writes a content-addressed
-// destination on a local disk itself, so the layout is valid there.
-func TestLoadContentAddressedOnLocal(t *testing.T) {
-	cfg, err := Load(writeConfig(t, `
-[destinations.scratch]
-type   = "local"
-root   = "/tmp/dst"
-layout = "content-addressed"
-`))
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if d := cfg.Destinations["scratch"]; d.Layout != LayoutContentAddressed || !d.Native() {
-		t.Fatalf("destination = %+v, want a native content-addressed one", d)
-	}
-}
-
-func TestLoadRejectsContentAddressedOnKopia(t *testing.T) {
-	p := writeConfig(t, `
-[destinations.mirror]
-type     = "kopia"
-root     = "/tmp/repo"
-password = "hunter2"
-layout   = "content-addressed"
-`)
-	_, err := Load(p)
-	if err == nil || !strings.Contains(err.Error(), "kopia") {
-		t.Fatalf("expected kopia rejection, got %v", err)
-	}
-}
-
 func TestLoadRejectsUnknownLayout(t *testing.T) {
 	p := writeConfig(t, `
 [destinations.offsite]
 type   = "sftp"
+encrypted = false
 host   = "example"
 user   = "u"
 root   = "/data"

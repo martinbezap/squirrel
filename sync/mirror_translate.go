@@ -90,10 +90,10 @@ func (o *mirrorOps) preview(rep *Report) {
 	rep.AlreadyCorrect = o.inSync
 	for _, p := range o.paths {
 		if p.current {
-			rep.RcloneResult.Checked++
+			rep.Transfer.Checked++
 			continue
 		}
-		rep.RcloneResult.Transferred++
-		rep.RcloneResult.Bytes += p.delta.SizeBytes
+		rep.Transfer.Transferred++
+		rep.Transfer.Bytes += p.delta.SizeBytes
 	}
 }

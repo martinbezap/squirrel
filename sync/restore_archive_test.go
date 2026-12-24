@@ -3,6 +3,7 @@ package sync
 import (
 	"context"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -12,62 +13,50 @@ import (
 	"github.com/mbertschler/squirrel/store"
 )
 
-// restore runs a restore of the fixture's "pics" volume from its offsite
-// destination with the given options.
-func (f *caFixture) restore(t *testing.T, opts RestoreOptions) (Report, error) {
+// restoreCountingFetches restores "pics" into target and tallies the
+// artifacts read from the destination, by the directory they sit in.
+func (f *nativeContentFixture) restoreCountingFetches(t *testing.T, target string) (Report, map[string]int) {
 	t.Helper()
-	return Restore(context.Background(), f.store, f.rcl, f.pair.Volume, f.pair.Destination, opts)
-}
-
-// resetLog truncates the fake-rclone call log so a later assertion counts
-// only the invocations made after the reset.
-func (f *caFixture) resetLog(t *testing.T) {
-	t.Helper()
-	if err := os.WriteFile(f.logPath, nil, 0o644); err != nil {
-		t.Fatalf("reset shim log: %v", err)
-	}
-}
-
-// copytoCount returns how many logged rclone invocations are a `copyto`
-// whose argv mentions substr (e.g. "packs/" or "objects/").
-func (f *caFixture) copytoCount(t *testing.T, substr string) int {
-	t.Helper()
-	data, err := os.ReadFile(f.logPath)
+	ctx := context.Background()
+	dest := f.pair.Destination
+	fetch, tr, release, err := archiveFetcher(ctx, nil, dest, false)
 	if err != nil {
-		t.Fatalf("read shim log: %v", err)
+		t.Fatalf("archiveFetcher: %v", err)
 	}
-	n := 0
-	for _, line := range strings.Split(string(data), "\n") {
-		if strings.Contains(line, " copyto ") && strings.Contains(line, substr) {
-			n++
-		}
+	defer release()
+	fetched := map[string]int{}
+	ar := &archiveRestore{
+		store: f.store, tr: tr, vol: f.pair.Volume, dest: dest, volID: f.volumeID(t),
+		placer: newRestorePlacer(f.pair.Volume, 0, false, RestoreOptions{ToPath: target}),
+		fetchTo: func(ctx context.Context, name, localPath string) error {
+			fetched[path.Dir(name)]++
+			return fetch(ctx, name, localPath)
+		},
 	}
-	return n
+	var rep Report
+	if err := ar.run(ctx, &rep, ""); err != nil {
+		t.Fatalf("restore: %v (rep=%+v)", err, rep)
+	}
+	return rep, fetched
 }
 
-func mustReadRestored(t *testing.T, dir, rel string) string {
+// pushed is a fixture with files indexed and pushed once.
+func pushed(t *testing.T, threshold string, files map[string]string) (*nativeContentFixture, Report) {
 	t.Helper()
-	body, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
-	if err != nil {
-		t.Fatalf("read restored %s: %v", rel, err)
-	}
-	return string(body)
-}
-
-// TestContentAddressedRestoreRoundTrip syncs a content-addressed volume,
-// restores it into a scratch directory, and confirms every path's bytes
-// come back — resolved from the local index and fetched per hash through
-// the crypt overlay. The run is recorded as kind='restore'.
-func TestContentAddressedRestoreRoundTrip(t *testing.T) {
-	f := setupContentAddressedFixture(t)
-	files := map[string]string{"a.txt": "alpha", "dir/b.txt": "beta", "dir/sub/c.txt": "gamma"}
+	f := setupNativeContentFixture(t, localContent, threshold)
 	for name, content := range files {
 		f.write(t, name, content)
 	}
 	f.index(t)
-	if _, err := f.sync(t); err != nil {
-		t.Fatalf("sync: %v", err)
-	}
+	return f, f.mustPush(t)
+}
+
+// TestObjectRestoreRoundTrip restores a destination holding one object per
+// content and confirms every path's bytes come back — resolved from the
+// local index and fetched per hash. The run is recorded as kind='restore'.
+func TestObjectRestoreRoundTrip(t *testing.T) {
+	files := map[string]string{"a.txt": "alpha", "dir/b.txt": "beta", "dir/sub/c.txt": "gamma"}
+	f, _ := pushed(t, "1B", files)
 
 	target := t.TempDir()
 	rep, err := f.restore(t, RestoreOptions{ToPath: target})
@@ -77,8 +66,8 @@ func TestContentAddressedRestoreRoundTrip(t *testing.T) {
 	if rep.Status != store.RunStatusSuccess {
 		t.Fatalf("Status = %q, want success", rep.Status)
 	}
-	if rep.RcloneResult.Transferred != int64(len(files)) || rep.RcloneResult.Errors != 0 {
-		t.Fatalf("counts = transferred=%d errors=%d, want %d/0", rep.RcloneResult.Transferred, rep.RcloneResult.Errors, len(files))
+	if rep.Transfer.Transferred != int64(len(files)) || rep.Transfer.Errors != 0 {
+		t.Fatalf("counts = transferred=%d errors=%d, want %d/0", rep.Transfer.Transferred, rep.Transfer.Errors, len(files))
 	}
 	for name, content := range files {
 		if got := mustReadRestored(t, target, name); got != content {
@@ -99,42 +88,26 @@ func TestContentAddressedRestoreRoundTrip(t *testing.T) {
 // and confirms the pack is fetched exactly once for all its members
 // (batch-by-pack) while the object is fetched on its own.
 func TestPackedRestoreRoundTrip(t *testing.T) {
-	f := setupPackedFixture(t, "16B")
 	files := map[string]string{
 		"big.bin":  strings.Repeat("B", 64), // >= threshold -> object
 		"s1.txt":   "one",                   // < threshold -> pack
 		"s2.txt":   "two",                   // < threshold -> pack
 		"d/s3.txt": "three",                 // < threshold -> pack
 	}
-	for name, content := range files {
-		f.write(t, name, content)
-	}
-	f.index(t)
-	if _, err := f.sync(t); err != nil {
-		t.Fatalf("sync: %v", err)
-	}
+	f, _ := pushed(t, "16B", files)
 
-	f.resetLog(t)
 	target := t.TempDir()
-	rep, err := f.restore(t, RestoreOptions{ToPath: target})
-	if err != nil {
-		t.Fatalf("restore: %v (rep=%+v)", err, rep)
-	}
-	if rep.Status != store.RunStatusSuccess || rep.RcloneResult.Transferred != int64(len(files)) {
-		t.Fatalf("rep = status=%q transferred=%d, want success/%d", rep.Status, rep.RcloneResult.Transferred, len(files))
+	rep, fetched := f.restoreCountingFetches(t, target)
+	if rep.Transfer.Transferred != int64(len(files)) {
+		t.Fatalf("transferred = %d, want %d", rep.Transfer.Transferred, len(files))
 	}
 	for name, content := range files {
 		if got := mustReadRestored(t, target, name); got != content {
 			t.Fatalf("restored %s = %q, want %q", name, got, content)
 		}
 	}
-	// One pack fetch serves all three small members; the object is fetched
-	// on its own. Never a fetch per member.
-	if n := f.copytoCount(t, PacksDirName+"/"); n != 1 {
-		t.Fatalf("pack copyto count = %d, want 1 (batch by pack)", n)
-	}
-	if n := f.copytoCount(t, ObjectsDirName+"/"); n != 1 {
-		t.Fatalf("object copyto count = %d, want 1", n)
+	if fetched[PacksDirName] != 1 || fetched[ObjectsDirName] != 1 {
+		t.Fatalf("fetches = %v, want one pack and one object", fetched)
 	}
 }
 
@@ -143,15 +116,9 @@ func TestPackedRestoreRoundTrip(t *testing.T) {
 // is refused, the run is not clean, and the corrupt bytes never reach the
 // target.
 func TestArchiveRestoreVerifyOnExtract(t *testing.T) {
-	f := setupContentAddressedFixture(t)
-	f.write(t, "a.txt", "alpha")
-	f.index(t)
-	if _, err := f.sync(t); err != nil {
-		t.Fatalf("sync: %v", err)
-	}
+	f, _ := pushed(t, "1B", map[string]string{"a.txt": "alpha"})
 	// Tamper with the stored object: same length, different bytes.
-	obj := f.objectBlob(t, blake3Hex("alpha"))
-	if err := os.WriteFile(obj, []byte("BRAVO"), 0o644); err != nil {
+	if err := os.WriteFile(f.objectPath("alpha"), []byte("BRAVO"), 0o644); err != nil {
 		t.Fatalf("corrupt object: %v", err)
 	}
 
@@ -160,8 +127,8 @@ func TestArchiveRestoreVerifyOnExtract(t *testing.T) {
 	if err == nil {
 		t.Fatalf("expected a verification failure, got nil (rep=%+v)", rep)
 	}
-	if rep.Status != store.RunStatusPartial || rep.RcloneResult.Errors != 1 {
-		t.Fatalf("rep = status=%q errors=%d, want partial/1", rep.Status, rep.RcloneResult.Errors)
+	if rep.Status != store.RunStatusPartial || rep.Transfer.Errors != 1 {
+		t.Fatalf("rep = status=%q errors=%d, want partial/1", rep.Status, rep.Transfer.Errors)
 	}
 	if _, statErr := os.Stat(filepath.Join(target, "a.txt")); statErr == nil {
 		t.Fatalf("corrupt bytes were written to the target despite the hash mismatch")
@@ -177,20 +144,12 @@ func TestArchiveRestoreVerifyOnExtract(t *testing.T) {
 // exercising the readMember/extractMembers verify-before-write branch and the
 // mid-stream continue that lets later members survive a failed one.
 func TestPackedRestoreVerifyOnExtractMember(t *testing.T) {
-	f := setupPackedFixture(t, "16B")
 	files := map[string]string{
 		"s1.txt": "one",   // < threshold -> pack
 		"s2.txt": "two",   // < threshold -> pack (the member we corrupt)
 		"s3.txt": "three", // < threshold -> pack
 	}
-	for name, content := range files {
-		f.write(t, name, content)
-	}
-	f.index(t)
-	rep, err := f.sync(t)
-	if err != nil {
-		t.Fatalf("sync: %v", err)
-	}
+	f, rep := pushed(t, "16B", files)
 
 	// All three tiny files must share one pack, so this genuinely tests
 	// "other members in the same pack still restore" rather than trivially
@@ -213,7 +172,7 @@ func TestPackedRestoreVerifyOnExtractMember(t *testing.T) {
 	// every other member's offset is unchanged), then recompress and write the
 	// pack back. The pack key no longer matches the tampered bytes, but restore
 	// verifies per member, not per pack — so only s2.txt's re-hash must fail.
-	packPath := f.packBlob(t, corrupt.Pack)
+	packPath := f.atDestination(PacksDirName, corrupt.Pack)
 	packBytes, err := os.ReadFile(packPath)
 	if err != nil {
 		t.Fatalf("read pack: %v", err)
@@ -234,16 +193,16 @@ func TestPackedRestoreVerifyOnExtractMember(t *testing.T) {
 	if rerr == nil {
 		t.Fatalf("expected a pack-member verification failure, got nil (rep=%+v)", rrep)
 	}
-	if rrep.Status != store.RunStatusPartial || rrep.RcloneResult.Errors != 1 {
-		t.Fatalf("rep = status=%q errors=%d, want partial/1", rrep.Status, rrep.RcloneResult.Errors)
+	if rrep.Status != store.RunStatusPartial || rrep.Transfer.Errors != 1 {
+		t.Fatalf("rep = status=%q errors=%d, want partial/1", rrep.Status, rrep.Transfer.Errors)
 	}
 	// The corrupt member's bytes never reach the target...
 	if _, statErr := os.Stat(filepath.Join(target, "s2.txt")); statErr == nil {
 		t.Fatalf("corrupt pack member was written to the target despite the hash mismatch")
 	}
 	// ...while the pack's other members restore correctly.
-	if rrep.RcloneResult.Transferred != 2 {
-		t.Fatalf("transferred = %d, want 2 (the uncorrupted members)", rrep.RcloneResult.Transferred)
+	if rrep.Transfer.Transferred != 2 {
+		t.Fatalf("transferred = %d, want 2 (the uncorrupted members)", rrep.Transfer.Transferred)
 	}
 	for _, name := range []string{"s1.txt", "s3.txt"} {
 		if got := mustReadRestored(t, target, name); got != files[name] {
@@ -255,30 +214,20 @@ func TestPackedRestoreVerifyOnExtractMember(t *testing.T) {
 // TestArchiveRestoreDedup confirms one fetch serves every path that
 // references the same content, and all of them are written.
 func TestArchiveRestoreDedup(t *testing.T) {
-	f := setupContentAddressedFixture(t)
-	f.write(t, "a.txt", "shared")
-	f.write(t, "copy/b.txt", "shared")
-	f.index(t)
-	if _, err := f.sync(t); err != nil {
-		t.Fatalf("sync: %v", err)
-	}
+	f, _ := pushed(t, "1B", map[string]string{"a.txt": "shared", "copy/b.txt": "shared"})
 
-	f.resetLog(t)
 	target := t.TempDir()
-	rep, err := f.restore(t, RestoreOptions{ToPath: target})
-	if err != nil {
-		t.Fatalf("restore: %v", err)
-	}
-	if rep.RcloneResult.Transferred != 2 {
-		t.Fatalf("transferred = %d, want 2 files written", rep.RcloneResult.Transferred)
+	rep, fetched := f.restoreCountingFetches(t, target)
+	if rep.Transfer.Transferred != 2 {
+		t.Fatalf("transferred = %d, want 2 files written", rep.Transfer.Transferred)
 	}
 	for _, name := range []string{"a.txt", "copy/b.txt"} {
 		if got := mustReadRestored(t, target, name); got != "shared" {
 			t.Fatalf("restored %s = %q, want shared", name, got)
 		}
 	}
-	if n := f.copytoCount(t, ObjectsDirName+"/"); n != 1 {
-		t.Fatalf("object copyto count = %d, want 1 (one fetch for the shared content)", n)
+	if fetched[ObjectsDirName] != 1 {
+		t.Fatalf("fetches = %v, want one for the shared content", fetched)
 	}
 }
 
@@ -287,12 +236,7 @@ func TestArchiveRestoreDedup(t *testing.T) {
 // .squirrel-restore-history/run-<id>/ before writing the restored bytes —
 // the local-side counterpart of sync's --backup-dir. Nothing is destroyed.
 func TestArchiveRestoreInPlacePreservesOverwritten(t *testing.T) {
-	f := setupContentAddressedFixture(t)
-	f.write(t, "a.txt", "alpha")
-	f.index(t) // writes the .squirrel-volume marker in-place
-	if _, err := f.sync(t); err != nil {
-		t.Fatalf("sync: %v", err)
-	}
+	f, _ := pushed(t, "1B", map[string]string{"a.txt": "alpha"})
 	// Diverge the live copy without re-indexing, so the index still maps
 	// a.txt onto the "alpha" content.
 	live := filepath.Join(f.pair.Volume.Path, "a.txt")
@@ -316,15 +260,11 @@ func TestArchiveRestoreInPlacePreservesOverwritten(t *testing.T) {
 // TestArchiveRestoreDryRun previews the work without fetching, writing, or
 // recording a runs row.
 func TestArchiveRestoreDryRun(t *testing.T) {
-	f := setupContentAddressedFixture(t)
-	f.write(t, "a.txt", "alpha")
-	f.write(t, "b.txt", "beta")
-	f.index(t)
-	if _, err := f.sync(t); err != nil {
-		t.Fatalf("sync: %v", err)
+	f, _ := pushed(t, "1B", map[string]string{"a.txt": "alpha", "b.txt": "beta"})
+	// A preview reads nothing, so it works with the destination gone.
+	if err := os.RemoveAll(f.dst); err != nil {
+		t.Fatal(err)
 	}
-
-	f.resetLog(t)
 	target := t.TempDir()
 	rep, err := f.restore(t, RestoreOptions{ToPath: target, DryRun: true})
 	if err != nil {
@@ -333,14 +273,11 @@ func TestArchiveRestoreDryRun(t *testing.T) {
 	if rep.Status != store.RunStatusSuccess || rep.RunID != 0 {
 		t.Fatalf("rep = status=%q run=%d, want success with no runs row", rep.Status, rep.RunID)
 	}
-	if rep.RcloneResult.Transferred != 2 {
-		t.Fatalf("preview transferred = %d, want 2", rep.RcloneResult.Transferred)
+	if rep.Transfer.Transferred != 2 {
+		t.Fatalf("preview transferred = %d, want 2", rep.Transfer.Transferred)
 	}
 	if entries, _ := os.ReadDir(target); len(entries) != 0 {
 		t.Fatalf("dry-run wrote %d entries into the target", len(entries))
-	}
-	if n := f.copytoCount(t, ""); n != 0 {
-		t.Fatalf("dry-run issued %d copyto calls, want 0", n)
 	}
 }
 
@@ -349,12 +286,7 @@ func TestArchiveRestoreDryRun(t *testing.T) {
 // it — following would let a write clobber a path outside the restore
 // target. The symlink and its target are both left untouched.
 func TestArchiveRestoreRefusesSymlinkTarget(t *testing.T) {
-	f := setupContentAddressedFixture(t)
-	f.write(t, "a.txt", "alpha")
-	f.index(t)
-	if _, err := f.sync(t); err != nil {
-		t.Fatalf("sync: %v", err)
-	}
+	f, _ := pushed(t, "1B", map[string]string{"a.txt": "alpha"})
 
 	target := t.TempDir()
 	outside := filepath.Join(t.TempDir(), "precious.txt")
@@ -370,8 +302,8 @@ func TestArchiveRestoreRefusesSymlinkTarget(t *testing.T) {
 	if err == nil {
 		t.Fatalf("expected a symlink refusal, got nil (rep=%+v)", rep)
 	}
-	if rep.RcloneResult.Errors != 1 || rep.Status != store.RunStatusPartial {
-		t.Fatalf("rep = status=%q errors=%d, want partial/1", rep.Status, rep.RcloneResult.Errors)
+	if rep.Transfer.Errors != 1 || rep.Status != store.RunStatusPartial {
+		t.Fatalf("rep = status=%q errors=%d, want partial/1", rep.Status, rep.Transfer.Errors)
 	}
 	if got, _ := os.ReadFile(outside); string(got) != "precious" {
 		t.Fatalf("outside file clobbered through the symlink: %q", got)
@@ -386,7 +318,7 @@ func TestArchiveRestoreRefusesSymlinkTarget(t *testing.T) {
 // the mtime the index recorded, matching the mirror pull, so a follow-up
 // index sees no spurious drift.
 func TestArchiveRestorePreservesMtime(t *testing.T) {
-	f := setupContentAddressedFixture(t)
+	f := setupNativeContentFixture(t, localContent, "1B")
 	f.write(t, "a.txt", "alpha")
 	want := time.Unix(1_600_000_000, 0)
 	src := filepath.Join(f.pair.Volume.Path, "a.txt")
@@ -394,9 +326,7 @@ func TestArchiveRestorePreservesMtime(t *testing.T) {
 		t.Fatalf("set source mtime: %v", err)
 	}
 	f.index(t)
-	if _, err := f.sync(t); err != nil {
-		t.Fatalf("sync: %v", err)
-	}
+	f.mustPush(t)
 
 	target := t.TempDir()
 	if _, err := f.restore(t, RestoreOptions{ToPath: target}); err != nil {

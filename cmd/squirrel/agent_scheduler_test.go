@@ -60,9 +60,9 @@ func TestAnyDestinationNeedsScheduledVerify(t *testing.T) {
 	}
 
 	cfg := base()
-	cfg.Destinations["m"] = &config.Destination{Layout: config.LayoutMirror, VerifyEvery: time.Hour}
+	cfg.Destinations["vault"] = &config.Destination{Type: "kopia", VerifyEvery: time.Hour}
 	if anyScheduledVerifyNeedsRclone(cfg) {
-		t.Fatalf("mirror layout must never need scheduled verify")
+		t.Fatalf("a kopia repository must never need scheduled verify")
 	}
 
 	cfg = base()

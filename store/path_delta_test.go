@@ -94,7 +94,7 @@ func TestListPathDeltaSince(t *testing.T) {
 
 // TestListPathDeltaSinceExcludesReservedSubtrees: rows under the
 // squirrel-reserved directories never travel to a destination, so they
-// must not surface in the manifest delta either.
+// surface neither in the manifest delta nor as missing there.
 func TestListPathDeltaSinceExcludesReservedSubtrees(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()
@@ -131,6 +131,63 @@ func TestListPathDeltaSinceExcludesReservedSubtrees(t *testing.T) {
 	}
 	if len(delta) != 1 || delta[0].Path != "real.txt" {
 		t.Fatalf("delta = %v, want only real.txt", deltaKeys(delta))
+	}
+	missing, err := s.ListContentMissingOnDestination(ctx, vID, "offsite")
+	if err != nil {
+		t.Fatalf("ListContentMissingOnDestination: %v", err)
+	}
+	if len(missing) != 1 || missing[0].Path != "real.txt" {
+		t.Fatalf("missing = %v, want only real.txt", deltaKeys(missing))
+	}
+}
+
+// TestListContentMissingOnDestination: an object or a pack recorded on the
+// destination holds its content there, fingerprinted or not; an upload to
+// another destination does not.
+func TestListContentMissingOnDestination(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	vID := makeVolume(t, s, "/v")
+	r1 := makeRun(t, s, vID)
+	for i, p := range []string{"a-object", "b-pack", "c-elsewhere", "d-never"} {
+		if err := s.Upsert(ctx, FileRow{
+			VolumeID: vID, Path: p, Blake3: digest(byte(0x70 + i)), SizeBytes: 1,
+			MtimeNs: 1, Status: StatusPresent,
+			FirstSeenRunID: r1, LastSeenRunID: r1, IndexedAtNs: 1,
+		}, nil); err != nil {
+			t.Fatalf("Upsert %s: %v", p, err)
+		}
+	}
+	rows, err := s.ListPresentContent(ctx, vID)
+	if err != nil {
+		t.Fatalf("ListPresentContent: %v", err)
+	}
+	if err := s.InsertRemoteObject(ctx, RemoteObject{ContentID: rows[0].ContentID, Destination: "offsite", UploadedRunID: r1}); err != nil {
+		t.Fatalf("InsertRemoteObject: %v", err)
+	}
+	for i, destination := range map[int]string{1: "offsite", 2: "other"} {
+		key := digest(byte(0x80 + i))
+		if err := s.InsertPacks(ctx, []PackWrite{{
+			Pack:    Pack{PackKey: key, SizeBytes: 1, CreatedRunID: r1},
+			Members: []PackMember{{ContentID: rows[i].ContentID, ByteLength: 1}},
+		}}); err != nil {
+			t.Fatalf("InsertPacks: %v", err)
+		}
+		pack, err := s.GetPackByKey(ctx, key)
+		if err != nil {
+			t.Fatalf("GetPackByKey: %v", err)
+		}
+		if err := s.InsertRemotePack(ctx, RemotePack{PackID: pack.ID, Destination: destination, UploadedRunID: r1}); err != nil {
+			t.Fatalf("InsertRemotePack: %v", err)
+		}
+	}
+
+	missing, err := s.ListContentMissingOnDestination(ctx, vID, "offsite")
+	if err != nil {
+		t.Fatalf("ListContentMissingOnDestination: %v", err)
+	}
+	if got := deltaKeys(missing); len(got) != 2 || got[0].path != "c-elsewhere" || got[1].path != "d-never" {
+		t.Fatalf("missing = %v, want c-elsewhere and d-never", got)
 	}
 }
 

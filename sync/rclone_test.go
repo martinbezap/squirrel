@@ -117,7 +117,7 @@ func TestParseJSONLogCapturesObjectlessErrors(t *testing.T) {
 		`{"level":"error","msg":"Attempt 2/3 failed with 1 errors and: nope","source":"x"}`,
 		`{"stats":{"errors":1,"fatalError":true,"totalTransfers":0,"totalChecks":0,"bytes":0}}`,
 	}, "\n")
-	var r RunResult
+	var r TransferResult
 	parseJSONLog(strings.NewReader(stream), &r, nil, nil)
 
 	if len(r.FailedFiles) != 2 {
@@ -144,7 +144,7 @@ func TestParseJSONLogCapturesFatalLevelAndRawStderr(t *testing.T) {
 		`{"level":"fatal","msg":"NoCredentialProviders: no valid providers in chain"}`,
 		`{"stats":{"errors":0,"fatalError":true,"totalTransfers":0,"totalChecks":0,"bytes":0}}`,
 	}, "\n")
-	var r RunResult
+	var r TransferResult
 	parseJSONLog(strings.NewReader(stream), &r, nil, nil)
 
 	if len(r.FailedFiles) != 1 || !strings.Contains(r.FailedFiles[0].Message, "NoCredentialProviders") {
@@ -156,7 +156,7 @@ func TestParseJSONLogCapturesFatalLevelAndRawStderr(t *testing.T) {
 }
 
 // TestParseJSONLogStderrBounded: a pathological non-JSON stream can't
-// balloon RunResult.Stderr past the cap, and the capture keeps the tail
+// balloon TransferResult.Stderr past the cap, and the capture keeps the tail
 // (rclone's fatal line prints last) — the final line survives while an
 // early one is trimmed from the front.
 func TestParseJSONLogStderrBounded(t *testing.T) {
@@ -164,7 +164,7 @@ func TestParseJSONLogStderrBounded(t *testing.T) {
 	for i := 0; i < 2000; i++ {
 		lines = append(lines, fmt.Sprintf("stderr line %04d", i))
 	}
-	var r RunResult
+	var r TransferResult
 	parseJSONLog(strings.NewReader(strings.Join(lines, "\n")), &r, nil, nil)
 	if len(r.Stderr) == 0 {
 		t.Fatal("Stderr empty, want the tail of the stream")
@@ -186,14 +186,14 @@ func TestParseJSONLogStderrBounded(t *testing.T) {
 func TestDisplayErrors(t *testing.T) {
 	cases := []struct {
 		name string
-		r    RunResult
+		r    TransferResult
 		want int64
 	}{
-		{"per-file errors", RunResult{Errors: 3}, 3},
-		{"fatal, no count, no captured files", RunResult{FatalError: true}, 1},
-		{"fatal, captured files", RunResult{FatalError: true, FailedFiles: []FailedFile{{Message: "a"}, {Message: "b"}}}, 2},
-		{"fatal but per-file count wins", RunResult{FatalError: true, Errors: 5}, 5},
-		{"clean", RunResult{}, 0},
+		{"per-file errors", TransferResult{Errors: 3}, 3},
+		{"fatal, no count, no captured files", TransferResult{FatalError: true}, 1},
+		{"fatal, captured files", TransferResult{FatalError: true, FailedFiles: []FailedFile{{Message: "a"}, {Message: "b"}}}, 2},
+		{"fatal but per-file count wins", TransferResult{FatalError: true, Errors: 5}, 5},
+		{"clean", TransferResult{}, 0},
 	}
 	for _, c := range cases {
 		if got := c.r.DisplayErrors(); got != c.want {
@@ -211,7 +211,7 @@ func TestParseJSONLogDetectsHashFallback(t *testing.T) {
 		`{"level":"notice","msg":"--checksum is in use but the source and destination have no hashes in common; falling back to --size-only","source":"x"}`,
 		`{"stats":{"errors":0,"fatalError":false,"totalTransfers":2,"totalChecks":0,"bytes":10}}`,
 	}, "\n")
-	var r RunResult
+	var r TransferResult
 	parseJSONLog(strings.NewReader(stream), &r, nil, nil)
 
 	if !r.HashFallback {
@@ -226,7 +226,7 @@ func TestParseJSONLogDetectsHashFallback(t *testing.T) {
 // fallback flag.
 func TestParseJSONLogNoFalseHashFallback(t *testing.T) {
 	stream := `{"stats":{"errors":0,"fatalError":false,"totalTransfers":2,"totalChecks":1,"bytes":10}}`
-	var r RunResult
+	var r TransferResult
 	parseJSONLog(strings.NewReader(stream), &r, nil, nil)
 	if r.HashFallback {
 		t.Fatalf("HashFallback = true on a clean run, want false")
@@ -242,7 +242,7 @@ func TestParseJSONLogEmitsProgressWithByteTotal(t *testing.T) {
 		`{"stats":{"errors":0,"fatalError":false,"totalTransfers":10,"totalChecks":0,"bytes":512,"totalBytes":2048}}`,
 		`{"stats":{"errors":0,"fatalError":false,"totalTransfers":10,"totalChecks":0,"bytes":2048,"totalBytes":2048}}`,
 	}, "\n")
-	var r RunResult
+	var r TransferResult
 	var events []runevents.Progress
 	parseJSONLog(strings.NewReader(stream), &r, func(p runevents.Progress) {
 		events = append(events, p)
@@ -320,126 +320,6 @@ func writeFakeConfig(t *testing.T, body string) *config.Config {
 	return cfg
 }
 
-func TestWriteRcloneConfigRendersSFTP(t *testing.T) {
-	cfg := writeFakeConfig(t, `
-[destinations.nas]
-type = "sftp"
-host = "nas.local"
-user = "martin"
-root = "/data"
-password = "sftp-secret"
-`)
-	r := &Rclone{}
-	target := filepath.Join(t.TempDir(), "rclone.conf")
-	if _, err := r.WriteRcloneConfig(target, cfg.Destinations); err != nil {
-		t.Fatalf("WriteRcloneConfig: %v", err)
-	}
-	info, err := os.Stat(target)
-	if err != nil {
-		t.Fatalf("stat rclone.conf: %v", err)
-	}
-	if info.Mode().Perm() != 0o600 {
-		t.Fatalf("perm = %o, want 0600 (secrets are inside this file)", info.Mode().Perm())
-	}
-	body, _ := os.ReadFile(target)
-	// rclone's sftp secret option is `pass`, obscured — never the verbatim
-	// `password` key (which rclone ignores) nor the plaintext (friction F5).
-	for _, want := range []string{"[nas]", "type = sftp", "host = nas.local", "pass = "} {
-		if !strings.Contains(string(body), want) {
-			t.Fatalf("rclone.conf missing %q:\n%s", want, body)
-		}
-	}
-	if strings.Contains(string(body), "sftp-secret") {
-		t.Fatalf("plaintext sftp password leaked into rclone.conf:\n%s", body)
-	}
-}
-
-// TestWriteRcloneConfigRendersSFTPHostKeyValidation confirms the optional
-// sftp host-key params reach the written rclone.conf: known_hosts_file is
-// what enables server host-key validation, and host_key_algorithms pins the
-// accepted algorithms. Absent these, rclone does no host-key validation.
-func TestWriteRcloneConfigRendersSFTPHostKeyValidation(t *testing.T) {
-	cfg := writeFakeConfig(t, `
-[destinations.nas]
-type                = "sftp"
-host                = "nas.local"
-user                = "martin"
-root                = "/data"
-password            = "p"
-known_hosts_file    = "~/.ssh/known_hosts"
-host_key_algorithms = "ssh-ed25519 ssh-rsa"
-`)
-	r := &Rclone{}
-	target := filepath.Join(t.TempDir(), "rclone.conf")
-	if _, err := r.WriteRcloneConfig(target, cfg.Destinations); err != nil {
-		t.Fatalf("WriteRcloneConfig: %v", err)
-	}
-	body, _ := os.ReadFile(target)
-	for _, want := range []string{
-		"known_hosts_file = ~/.ssh/known_hosts",
-		"host_key_algorithms = ssh-ed25519 ssh-rsa",
-	} {
-		if !strings.Contains(string(body), want) {
-			t.Fatalf("rclone.conf missing %q:\n%s", want, body)
-		}
-	}
-}
-
-// TestWriteRcloneConfigRendersS3StorageClass confirms the optional s3
-// storage_class reaches the written rclone.conf.
-func TestWriteRcloneConfigRendersS3StorageClass(t *testing.T) {
-	cfg := writeFakeConfig(t, `
-[destinations.archive]
-type              = "s3"
-provider          = "AWS"
-bucket            = "squirrel"
-root              = "/p"
-storage_class     = "DEEP_ARCHIVE"
-access_key_id     = "AK"
-secret_access_key = "sk"
-`)
-	r := &Rclone{}
-	target := filepath.Join(t.TempDir(), "rclone.conf")
-	if _, err := r.WriteRcloneConfig(target, cfg.Destinations); err != nil {
-		t.Fatalf("WriteRcloneConfig: %v", err)
-	}
-	body, _ := os.ReadFile(target)
-	if !strings.Contains(string(body), "storage_class = DEEP_ARCHIVE") {
-		t.Fatalf("rclone.conf missing storage_class:\n%s", body)
-	}
-}
-
-// TestWriteRcloneConfigTightensExistingPermissions exercises the chmod
-// path. OpenFile's perm argument is only honored on create, so a file
-// that already exists with looser perms (e.g., 0644 from a previous
-// version of squirrel) would otherwise keep those perms. We pre-create
-// the file at 0644 and verify the write tightens it to 0600.
-func TestWriteRcloneConfigTightensExistingPermissions(t *testing.T) {
-	cfg := writeFakeConfig(t, `
-[destinations.nas]
-type = "sftp"
-host = "nas.local"
-user = "martin"
-root = "/data"
-password = "p"
-`)
-	target := filepath.Join(t.TempDir(), "rclone.conf")
-	if err := os.WriteFile(target, []byte("stale"), 0o644); err != nil {
-		t.Fatalf("seed loose-perm file: %v", err)
-	}
-	r := &Rclone{}
-	if _, err := r.WriteRcloneConfig(target, cfg.Destinations); err != nil {
-		t.Fatalf("WriteRcloneConfig: %v", err)
-	}
-	info, err := os.Stat(target)
-	if err != nil {
-		t.Fatalf("stat: %v", err)
-	}
-	if info.Mode().Perm() != 0o600 {
-		t.Fatalf("perm = %o, want 0600 (chmod on existing file failed)", info.Mode().Perm())
-	}
-}
-
 func TestWriteRcloneConfigSkipsLocalDestinations(t *testing.T) {
 	// type=local does not need an rclone remote — rclone addresses local
 	// paths directly. Writing it into rclone.conf would create a section
@@ -457,103 +337,6 @@ root = "/tmp/scratch"
 	body, _ := os.ReadFile(target)
 	if strings.Contains(string(body), "scratch") {
 		t.Fatalf("local destination should not appear in rclone.conf:\n%s", body)
-	}
-}
-
-// TestWriteRcloneConfigRendersCryptOverlay is the file-level golden for a
-// crypt destination: the underlying remote section exactly as without
-// crypt, then the overlay section wrapping it at the destination root.
-func TestWriteRcloneConfigRendersCryptOverlay(t *testing.T) {
-	cfg := writeFakeConfig(t, `
-[destinations.offsite]
-type = "sftp"
-host = "host.example"
-user = "u"
-root = "/data"
-password = "transport-pw"
-
-[destinations.offsite.crypt]
-obscured  = true
-password  = "obscured-pw"
-password2 = "obscured-salt"
-`)
-	r := &Rclone{}
-	target := filepath.Join(t.TempDir(), "rclone.conf")
-	if _, err := r.WriteRcloneConfig(target, cfg.Destinations); err != nil {
-		t.Fatalf("WriteRcloneConfig: %v", err)
-	}
-	body, err := os.ReadFile(target)
-	if err != nil {
-		t.Fatalf("read rclone.conf: %v", err)
-	}
-	// The sftp `pass` value is rcloneObscure("transport-pw"): AES-CTR under
-	// rclone's fixed published key with a zero IV, base64 raw-URL. The zero
-	// IV makes the render deterministic (so this file-level golden is
-	// stable) yet fully revealable by rclone. The crypt overlay's password
-	// is a user-supplied obscured value, passed through verbatim.
-	want := `[offsite]
-type = sftp
-host = host.example
-user = u
-pass = AAAAAAAAAAAAAAAAAAAAADCpyAwmj8ezVRxkXA
-
-[offsite-crypt]
-type = crypt
-remote = offsite:/data
-filename_encryption = off
-directory_name_encryption = false
-password = obscured-pw
-password2 = obscured-salt
-`
-	if string(body) != want {
-		t.Fatalf("rclone.conf:\n%s\nwant:\n%s", body, want)
-	}
-}
-
-// TestWriteRcloneConfigSkipsUnchanged verifies the content-comparison
-// short-circuit: a second render of identical destinations reports
-// wrote=false and leaves the file's mtime untouched. The mtime is pinned
-// to a known past instant via Chtimes so the assertion can't race the
-// filesystem clock — if the function rewrote the file, the rename would
-// stamp a fresh mtime and the comparison would fail deterministically.
-func TestWriteRcloneConfigSkipsUnchanged(t *testing.T) {
-	cfg := writeFakeConfig(t, `
-[destinations.nas]
-type = "sftp"
-host = "nas.local"
-user = "martin"
-root = "/data"
-password = "p"
-`)
-	r := &Rclone{}
-	target := filepath.Join(t.TempDir(), "rclone.conf")
-
-	wrote, err := r.WriteRcloneConfig(target, cfg.Destinations)
-	if err != nil {
-		t.Fatalf("first WriteRcloneConfig: %v", err)
-	}
-	if !wrote {
-		t.Fatalf("first write reported wrote=false; want a fresh file to be written")
-	}
-
-	pinned := time.Unix(1_000_000, 0)
-	if err := os.Chtimes(target, pinned, pinned); err != nil {
-		t.Fatalf("pin mtime: %v", err)
-	}
-
-	wrote, err = r.WriteRcloneConfig(target, cfg.Destinations)
-	if err != nil {
-		t.Fatalf("second WriteRcloneConfig: %v", err)
-	}
-	if wrote {
-		t.Fatalf("identical render reported wrote=true; want the write skipped")
-	}
-	info, err := os.Stat(target)
-	if err != nil {
-		t.Fatalf("stat: %v", err)
-	}
-	if !info.ModTime().Equal(pinned) {
-		t.Fatalf("mtime changed to %v after identical render; want it left at %v (write was not skipped)", info.ModTime(), pinned)
 	}
 }
 
@@ -684,35 +467,5 @@ func TestRunBackupDirMoves(t *testing.T) {
 	}
 	if string(old) != "v1" {
 		t.Fatalf("backup-dir a.txt = %q, want v1", old)
-	}
-}
-
-// TestRemoteSubpathURIBucketBackend pins that plain (non-crypt) remote
-// URIs include the bucket for bucket-addressed backends. rclone treats
-// the first path segment as the bucket, so omitting it sends transfers
-// to a bucket named after root's first segment or the volume itself.
-func TestRemoteSubpathURIBucketBackend(t *testing.T) {
-	t.Setenv("K", "k")
-	cfg := writeFakeConfig(t, `
-[destinations.arch]
-type              = "s3"
-provider          = "Other"
-bucket            = "bkt"
-root              = "/"
-access_key_id     = { env = "K" }
-secret_access_key = { env = "K" }
-
-[destinations.box]
-type     = "sftp"
-host     = "h"
-user     = "u"
-root     = "/abs"
-password = { env = "K" }
-`)
-	if got, want := remoteSubpathURI(cfg.Destinations["arch"], "docs"), "arch:bkt/docs"; got != want {
-		t.Errorf("s3 URI = %q, want %q", got, want)
-	}
-	if got, want := remoteSubpathURI(cfg.Destinations["box"], "docs"), "box:/abs/docs"; got != want {
-		t.Errorf("sftp URI = %q, want %q", got, want)
 	}
 }

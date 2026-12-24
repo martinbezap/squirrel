@@ -73,8 +73,8 @@ func (mr *mirrorRestore) run(ctx context.Context, rep *Report, includeFile strin
 			return err
 		}
 	}
-	if rep.RcloneResult.Errors > 0 {
-		return fmt.Errorf("restore of %q from %q: %d file(s) failed", mr.vol.Name, mr.dest.Name, rep.RcloneResult.Errors)
+	if rep.Transfer.Errors > 0 {
+		return fmt.Errorf("restore of %q from %q: %d file(s) failed", mr.vol.Name, mr.dest.Name, rep.Transfer.Errors)
 	}
 	return nil
 }
@@ -121,12 +121,12 @@ func (mr *mirrorRestore) restoreWalked(ctx context.Context, rep *Report) error {
 // correct; a failure is recorded against rel and the restore goes on.
 func (mr *mirrorRestore) restoreOne(ctx context.Context, rep *Report, rel string, size int64, want []byte, mtime time.Time) {
 	if want != nil && mr.placer.holds(rel, size, want) {
-		rep.RcloneResult.Checked++
+		rep.Transfer.Checked++
 		return
 	}
 	if mr.dryRun {
-		rep.RcloneResult.Transferred++
-		rep.RcloneResult.Bytes += size
+		rep.Transfer.Transferred++
+		rep.Transfer.Bytes += size
 		return
 	}
 	rc, err := mr.tr.Get(ctx, path.Join(mr.vol.Name, rel))
@@ -140,8 +140,8 @@ func (mr *mirrorRestore) restoreOne(ctx context.Context, rep *Report, rel string
 		recordRestoreFailure(rep, rel, err)
 		return
 	}
-	rep.RcloneResult.Transferred++
-	rep.RcloneResult.Bytes += n
+	rep.Transfer.Transferred++
+	rep.Transfer.Bytes += n
 }
 
 // walk visits every file of the mirrored tree under dir, leaving out

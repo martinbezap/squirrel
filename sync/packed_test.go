@@ -68,62 +68,65 @@ func (f *caFixture) readPlacementMap(t *testing.T, runID int64) []PlacementEntry
 	return out
 }
 
+// packOf is the pack the placement map of run runID names.
+func (f *nativeContentFixture) packOf(t *testing.T, runID int64) store.Pack {
+	t.Helper()
+	placements := f.readPlacementMap(t, runID)
+	if len(placements) == 0 {
+		t.Fatalf("placement map of run %d is empty", runID)
+	}
+	pack, err := f.store.GetPackByKey(context.Background(), mustHex(t, placements[0].Pack))
+	if err != nil {
+		t.Fatalf("GetPackByKey: %v", err)
+	}
+	return pack
+}
+
+func (f *nativeContentFixture) remotePackOf(t *testing.T, runID int64) store.RemotePack {
+	t.Helper()
+	rp, err := f.store.GetRemotePack(context.Background(), f.packOf(t, runID).ID, "vault")
+	if err != nil {
+		t.Fatalf("GetRemotePack: %v", err)
+	}
+	return rp
+}
+
 // TestPackedSizeRouting: a file at/above the threshold lands as an object,
 // a file below it lands inside a pack (not as an object), and the pack, its
 // local rows, and the placement map all reflect the small file.
 func TestPackedSizeRouting(t *testing.T) {
-	f := setupPackedFixture(t, "16B")
-	f.write(t, "big.bin", strings.Repeat("B", 64)) // >= threshold -> object
-	f.write(t, "small.txt", "tiny")                // < threshold -> pack
+	f := setupNativeContentFixture(t, localContent, "16B")
+	big := strings.Repeat("B", 64)
+	f.write(t, "big.bin", big)      // >= threshold -> object
+	f.write(t, "small.txt", "tiny") // < threshold -> pack
 	f.index(t)
+	rep := f.mustPush(t)
 
-	rep, err := f.sync(t)
-	if err != nil {
-		t.Fatalf("sync: %v (rep=%+v)", err, rep)
-	}
-	if rep.Status != store.RunStatusSuccess {
-		t.Fatalf("Status = %q, want success", rep.Status)
-	}
-	// The large file is a plain object; the small file is not.
-	if _, err := os.Stat(f.objectBlob(t, blake3Hex(strings.Repeat("B", 64)))); err != nil {
+	if _, err := os.Stat(f.objectPath(big)); err != nil {
 		t.Fatalf("large file did not land as an object: %v", err)
 	}
-	if _, err := os.Stat(f.objectBlob(t, blake3Hex("tiny"))); err == nil {
-		t.Fatalf("small file wrongly landed as an object")
+	if _, err := os.Stat(f.objectPath("tiny")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("small file wrongly landed as an object: %v", err)
 	}
 
-	// A pack exists and the small content has a pack_members row.
-	smallRow, err := f.store.GetByPath(context.Background(), f.volumeID(t), "small.txt")
-	if err != nil {
-		t.Fatalf("GetByPath small: %v", err)
+	placements := f.readPlacementMap(t, rep.RunID)
+	if len(placements) != 1 || placements[0].Blake3 != blake3Hex("tiny") || placements[0].Length != 4 {
+		t.Fatalf("placement map = %+v, want one tiny entry", placements)
 	}
-	m, err := f.store.GetPackMember(context.Background(), smallRow.ContentID, "offsite")
+	pack := f.packOf(t, rep.RunID)
+	m, err := f.store.GetPackMember(context.Background(), f.row(t, "small.txt").ContentID, "vault")
 	if err != nil {
 		t.Fatalf("GetPackMember small: %v", err)
-	}
-	pack, err := f.store.GetPackByKey(context.Background(), mustPackKeyOf(t, f))
-	if err != nil {
-		t.Fatalf("GetPackByKey: %v", err)
 	}
 	if m.PackID != pack.ID || m.ByteLength != 4 {
 		t.Fatalf("pack member = %+v, want pack %d length 4", m, pack.ID)
 	}
 
-	// The placement map has exactly the small content.
-	placements := f.readPlacementMap(t, rep.RunID)
-	if len(placements) != 1 || placements[0].Blake3 != blake3Hex("tiny") || placements[0].Length != 4 {
-		t.Fatalf("placement map = %+v, want one tiny entry", placements)
-	}
-
-	// The large file kept the content-addressed per-object record.
-	bigRow, err := f.store.GetByPath(context.Background(), f.volumeID(t), "big.bin")
-	if err != nil {
-		t.Fatalf("GetByPath big: %v", err)
-	}
-	if has, _ := f.store.HasRemoteObject(context.Background(), bigRow.ContentID, "offsite"); !has {
+	bigID := f.row(t, "big.bin").ContentID
+	if has, _ := f.store.HasRemoteObject(context.Background(), bigID, "vault"); !has {
 		t.Fatalf("large file has no remote_objects record")
 	}
-	if _, err := f.store.GetPackMember(context.Background(), bigRow.ContentID, "offsite"); !store.IsNotFound(err) {
+	if _, err := f.store.GetPackMember(context.Background(), bigID, "vault"); !store.IsNotFound(err) {
 		t.Fatalf("large file wrongly recorded as a pack member")
 	}
 }
@@ -186,144 +189,70 @@ func (f *caFixture) remotePackOf(t *testing.T) store.RemotePack {
 }
 
 // TestPackedDurabilityNotCertified pins both sides of the three-artifact
-// gate seam: with a pack fingerprint captured the run certifies durability
-// (a presence+size vector component plus a verified remote_packs row); with
-// the fingerprint left pending (the backend exposes no checksum) the run
-// still succeeds but the vector is NOT advanced — unverified packed content
-// is never counted durable.
+// gate seam: with a pack fingerprint the run certifies durability; with the
+// fingerprint pending (the server runs no hash command) the run still
+// succeeds but the vector is NOT advanced — unverified packed content is
+// never counted durable.
 func TestPackedDurabilityNotCertified(t *testing.T) {
 	t.Run("certified after fingerprint", func(t *testing.T) {
-		f := setupPackedFixture(t, "1MiB")
+		f := setupNativeContentFixture(t, localContent, "1MiB")
 		f.write(t, "small.txt", "tiny")
 		f.index(t)
-		rep, err := f.sync(t)
-		if err != nil {
-			t.Fatalf("sync: %v", err)
-		}
-		if rep.Status != store.RunStatusSuccess {
-			t.Fatalf("Status = %q, want success", rep.Status)
-		}
-		// The run report stays unverified (presence+size); the durability
-		// vector is upgraded separately once the pack's fingerprint lands.
+		rep := f.mustPush(t)
+
 		if rep.Verification.Verified() {
 			t.Fatalf("packed push reported verified; presence+size is not content-verified")
 		}
 		if rep.Fingerprints != 1 {
-			t.Fatalf("Fingerprints = %d, want 1 (the pack scan-back)", rep.Fingerprints)
+			t.Fatalf("Fingerprints = %d, want 1", rep.Fingerprints)
 		}
-		rp := f.remotePackOf(t)
-		if !rp.Checksum.Valid || !rp.VerifiedAtNs.Valid {
-			t.Fatalf("remote pack = %+v, want a verified fingerprint after capture", rp)
+		if rp := f.remotePackOf(t, rep.RunID); !rp.Checksum.Valid || !rp.VerifiedAtNs.Valid {
+			t.Fatalf("remote pack = %+v, want a verified fingerprint", rp)
 		}
-		vector, err := f.store.ListDestinationRunIDs(context.Background(), f.volumeID(t), "offsite")
-		if err != nil {
-			t.Fatalf("ListDestinationRunIDs: %v", err)
-		}
-		// With the pack fingerprinted the whole pair is fingerprint-verified,
-		// so certify advances the vector to fingerprint-verified (#155).
-		if len(vector) != 1 || vector[0].VerifyMethod != store.VerifyMethodFingerprint {
-			t.Fatalf("vector = %+v, want one fingerprint-verified component (certified after fingerprint)", vector)
+		if vector := f.vector(t); len(vector) != 1 || vector[0].VerifyMethod != store.VerifyMethodFingerprint {
+			t.Fatalf("vector = %+v, want one fingerprint-verified component", vector)
 		}
 	})
 
 	t.Run("not certified while pending", func(t *testing.T) {
-		f := setupPackedFixture(t, "1MiB")
-		t.Setenv("RCLONE_FAKE_NO_HASHES", "1") // backend exposes no checksum
+		f := setupNativeContentFixture(t, sftpContentNoPrograms, "1MiB")
 		f.write(t, "small.txt", "tiny")
 		f.index(t)
-		rep, err := f.sync(t)
-		if err != nil {
-			t.Fatalf("sync: %v", err)
-		}
-		if rep.Status != store.RunStatusSuccess {
-			t.Fatalf("Status = %q, want success (capture is off the critical path)", rep.Status)
-		}
+		rep := f.mustPush(t)
+
 		if rep.Fingerprints != 0 {
 			t.Fatalf("Fingerprints = %d, want 0 while pending", rep.Fingerprints)
 		}
-		rp := f.remotePackOf(t)
-		if rp.Checksum.Valid || rp.VerifiedAtNs.Valid {
+		if rp := f.remotePackOf(t, rep.RunID); rp.Checksum.Valid || rp.VerifiedAtNs.Valid {
 			t.Fatalf("remote pack = %+v, want a pending pair (no fabricated fingerprint)", rp)
 		}
-		if !warnsContains(rep.Warnings, "not yet fingerprint-verified") {
+		if !warnsContains(rep.Warnings, "no confirmed fingerprint") {
 			t.Fatalf("Warnings = %v, want a not-advanced advisory", rep.Warnings)
 		}
-		vector, err := f.store.ListDestinationRunIDs(context.Background(), f.volumeID(t), "offsite")
-		if err != nil {
-			t.Fatalf("ListDestinationRunIDs: %v", err)
-		}
-		if len(vector) != 0 {
+		if vector := f.vector(t); len(vector) != 0 {
 			t.Fatalf("vector = %+v, want empty (pending fingerprint must not certify)", vector)
 		}
 	})
 }
 
-// TestPackedVerifyThenAdvance is the friction-log F13(b) fix for packed: a
-// pack whose fingerprint capture failed holds the whole vector (empty), and
-// a later `squirrel verify` that fills the fingerprint re-attempts the
-// advance itself — upgrading the vector to fingerprint-verified rather than
-// stalling until the next content-writing sync.
-func TestPackedVerifyThenAdvance(t *testing.T) {
-	f := setupPackedFixture(t, "1MiB")
-	ctx := context.Background()
-	t.Setenv("RCLONE_FAKE_NO_HASHES", "1")
-	f.write(t, "small.txt", "tiny")
-	f.index(t)
-	if _, err := f.sync(t); err != nil {
-		t.Fatalf("sync: %v", err)
-	}
-	if vec, _ := f.store.ListDestinationRunIDs(ctx, f.volumeID(t), "offsite"); len(vec) != 0 {
-		t.Fatalf("vector = %+v, want empty while the pack fingerprint is pending", vec)
-	}
-
-	t.Setenv("RCLONE_FAKE_NO_HASHES", "")
-	rep, err := VerifyRemote(ctx, f.store, f.rcl, f.pair.Destination)
-	if err != nil {
-		t.Fatalf("VerifyRemote: %v", err)
-	}
-	if rep.PacksPopulated != 1 || !rep.Clean() {
-		t.Fatalf("verify rep = %+v, want one pack fingerprint populated on a clean pass", rep)
-	}
-	vec, err := f.store.ListDestinationRunIDs(ctx, f.volumeID(t), "offsite")
-	if err != nil {
-		t.Fatalf("ListDestinationRunIDs: %v", err)
-	}
-	if len(vec) != 1 || vec[0].VerifyMethod != store.VerifyMethodFingerprint {
-		t.Fatalf("vector = %+v, want one fingerprint-verified component after verify", vec)
-	}
-}
-
 // TestPackedLaterRunHeldByPendingPack is the friction-log F13(a) fix: a
 // later run whose own pack is fingerprint-verified must NOT advance the
-// vector while an earlier run's pack is still pending. The per-state gate
-// holds the whole advance — the old per-run gate advanced vacuously past
-// the earlier pending pack.
+// vector while an earlier run's pack is still pending.
 func TestPackedLaterRunHeldByPendingPack(t *testing.T) {
-	f := setupPackedFixture(t, "1MiB")
-	ctx := context.Background()
-
-	// Run A: the pack lands but the backend exposes no checksum -> pending.
-	t.Setenv("RCLONE_FAKE_NO_HASHES", "1")
+	f := setupNativeContentFixture(t, sftpContentNoPrograms, "1MiB")
 	f.write(t, "one.txt", "first")
 	f.index(t)
-	if _, err := f.sync(t); err != nil {
-		t.Fatalf("run A sync: %v", err)
-	}
+	f.mustPush(t)
 
-	// Run B: its own pack IS fingerprinted, but run A's pack stays pending.
-	t.Setenv("RCLONE_FAKE_NO_HASHES", "")
+	f.offersHashCommand(t)
 	f.write(t, "two.txt", "second")
 	f.index(t)
-	if _, err := f.sync(t); err != nil {
-		t.Fatalf("run B sync: %v", err)
+	rep := f.mustPush(t)
+	if rp := f.remotePackOf(t, rep.RunID); !rp.Checksum.Valid {
+		t.Fatalf("run B's pack = %+v, want it fingerprinted", rp)
 	}
-
-	vec, err := f.store.ListDestinationRunIDs(ctx, f.volumeID(t), "offsite")
-	if err != nil {
-		t.Fatalf("ListDestinationRunIDs: %v", err)
-	}
-	if len(vec) != 0 {
-		t.Fatalf("vector = %+v, want empty: run B must not advance past run A's still-pending pack", vec)
+	if vector := f.vector(t); len(vector) != 0 {
+		t.Fatalf("vector = %+v, want empty: run B must not advance past run A's pending pack", vector)
 	}
 }
 
@@ -401,7 +330,7 @@ func TestPackedStockTarRecoverable(t *testing.T) {
 // offset/length slice the uncompressed tar at the right member bytes —
 // the disaster-recovery path a small external script would take.
 func TestPackedDRReplay(t *testing.T) {
-	f := setupPackedFixture(t, "1MiB")
+	f := setupNativeContentFixture(t, localContent, "1MiB")
 	files := map[string]string{
 		"docs/a.txt": "content of a",
 		"docs/b.txt": "content of b, longer",
@@ -411,19 +340,14 @@ func TestPackedDRReplay(t *testing.T) {
 		f.write(t, name, content)
 	}
 	f.index(t)
-	rep, err := f.sync(t)
-	if err != nil {
-		t.Fatalf("sync: %v", err)
-	}
+	rep := f.mustPush(t)
 
-	// Path manifest maps path -> hash.
 	pathToHash := map[string]string{}
 	for _, e := range f.readSegment(t, rep.RunID) {
 		if e.Status == store.StatusPresent {
 			pathToHash[e.Path] = e.Blake3
 		}
 	}
-	// Placement map maps hash -> (pack, offset, length).
 	placeByHash := map[string]PlacementEntry{}
 	for _, p := range f.readPlacementMap(t, rep.RunID) {
 		placeByHash[p.Blake3] = p
@@ -438,8 +362,7 @@ func TestPackedDRReplay(t *testing.T) {
 		if !ok {
 			t.Fatalf("no placement for %s (%s)", name, hash)
 		}
-		// Fetch and decompress the pack, then slice by offset/length.
-		packBytes, err := os.ReadFile(f.packBlob(t, place.Pack))
+		packBytes, err := os.ReadFile(f.atDestination(PacksDirName, place.Pack))
 		if err != nil {
 			t.Fatalf("read pack %s: %v", place.Pack, err)
 		}
@@ -461,36 +384,38 @@ func TestPackedDRReplay(t *testing.T) {
 // later run — a new path carrying already-packed content adds no pack, and
 // its manifest line still maps onto the existing pack via the earlier map.
 func TestPackedDedupAcrossRuns(t *testing.T) {
-	f := setupPackedFixture(t, "1MiB")
+	f := setupNativeContentFixture(t, localContent, "1MiB")
 	f.write(t, "a.txt", "shared-small")
 	f.index(t)
-	rep1, err := f.sync(t)
-	if err != nil {
-		t.Fatalf("first sync: %v", err)
-	}
-	firstMap := f.readPlacementMap(t, rep1.RunID)
-	if len(firstMap) != 1 {
-		t.Fatalf("first map = %+v, want one entry", firstMap)
+	first := f.mustPush(t)
+	if m := f.readPlacementMap(t, first.RunID); len(m) != 1 {
+		t.Fatalf("first map = %+v, want one entry", m)
 	}
 
 	f.write(t, "copy.txt", "shared-small")
 	f.index(t)
-	rep2, err := f.sync(t)
-	if err != nil {
-		t.Fatalf("second sync: %v", err)
+	rep := f.mustPush(t)
+	if rep.Transfer.Transferred != 0 || rep.Transfer.Checked != 1 {
+		t.Fatalf("second push transferred=%d checked=%d, want 0/1", rep.Transfer.Transferred, rep.Transfer.Checked)
 	}
-	if rep2.RcloneResult.Transferred != 0 || rep2.RcloneResult.Checked != 1 {
-		t.Fatalf("second sync transferred=%d checked=%d, want 0/1 (content already packed)",
-			rep2.RcloneResult.Transferred, rep2.RcloneResult.Checked)
+	if m := f.readPlacementMap(t, rep.RunID); len(m) != 0 {
+		t.Fatalf("second map = %+v, want empty (nothing newly packed)", m)
 	}
-	secondMap := f.readPlacementMap(t, rep2.RunID)
-	if len(secondMap) != 0 {
-		t.Fatalf("second map = %+v, want empty (nothing newly packed)", secondMap)
-	}
-	// The path still maps onto the shared content in the segment.
-	entries := f.readSegment(t, rep2.RunID)
+	entries := f.readSegment(t, rep.RunID)
 	if len(entries) != 1 || entries[0].Path != "copy.txt" || entries[0].Blake3 != blake3Hex("shared-small") {
 		t.Fatalf("second segment = %+v, want copy.txt onto the shared hash", entries)
+	}
+}
+
+// wantNotPackedRefusal asserts a push refused a root whose history is not
+// packed.
+func wantNotPackedRefusal(t *testing.T, rep Report, err error) {
+	t.Helper()
+	if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "not packed") {
+		t.Fatalf("push = %v, want the packed-history refusal", err)
+	}
+	if rep.Status != store.RunStatusRefused {
+		t.Fatalf("Status = %q, want refused", rep.Status)
 	}
 }
 
@@ -498,111 +423,55 @@ func TestPackedDedupAcrossRuns(t *testing.T) {
 // success looks content-addressed (a segment but no placement map) is
 // refused rather than diffed against the wrong baseline.
 func TestPackedWatermarkGuardRefusesContentAddressed(t *testing.T) {
-	f := setupPackedFixture(t, "1MiB")
+	f := setupNativeContentFixture(t, localContent, "1MiB")
 	f.write(t, "a.txt", "tiny")
 	f.index(t)
+	run := f.seedSuccessfulRun(t)
+	f.seedFile(t, "pics", ManifestDirName, fmt.Sprintf("run-%d", run))
 
-	ctx := context.Background()
-	// Seed a successful sync run with a manifest segment but no placement
-	// map — the shape a content-addressed era leaves behind.
-	caRun, err := f.store.BeginRun(ctx, store.RunKindSync, f.volumeID(t), "offsite", false)
-	if err != nil {
-		t.Fatalf("seed ca-era run: %v", err)
-	}
-	if err := f.store.FinishRun(ctx, caRun, store.RunStatusSuccess, "", 1); err != nil {
-		t.Fatalf("finish ca-era run: %v", err)
-	}
-	segPath := f.volumeBlob(t, "pics", ManifestDirName, fmt.Sprintf("run-%d", caRun))
-	if err := os.MkdirAll(filepath.Dir(segPath), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(segPath, []byte{}, 0o644); err != nil {
-		t.Fatalf("seed segment: %v", err)
-	}
-
-	rep, err := f.sync(t)
-	if err == nil || !strings.Contains(err.Error(), "not packed") {
-		t.Fatalf("expected packed-history refusal, got %v", err)
-	}
-	if !errors.Is(err, ErrRefused) {
-		t.Fatalf("layout guard should be a refusal (ErrRefused), got %v", err)
-	}
-	if rep.Status != store.RunStatusRefused {
-		t.Fatalf("Status = %q, want refused", rep.Status)
-	}
+	rep, err := f.push(t, Options{})
+	wantNotPackedRefusal(t, rep, err)
 }
 
 // TestPackedWatermarkGuardRefusesMirror: a mirror-era success (no segment,
-// no map) is refused too.
+// no map, files under the root) is refused too.
 func TestPackedWatermarkGuardRefusesMirror(t *testing.T) {
-	f := setupPackedFixture(t, "1MiB")
+	f := setupNativeContentFixture(t, localContent, "1MiB")
 	f.write(t, "a.txt", "tiny")
 	f.index(t)
+	f.seedSuccessfulRun(t)
+	f.seedFile(t, "pics", "a.txt")
 
-	ctx := context.Background()
-	mirrorRun, err := f.store.BeginRun(ctx, store.RunKindSync, f.volumeID(t), "offsite", false)
-	if err != nil {
-		t.Fatalf("seed mirror run: %v", err)
-	}
-	if err := f.store.FinishRun(ctx, mirrorRun, store.RunStatusSuccess, "", 1); err != nil {
-		t.Fatalf("finish mirror run: %v", err)
-	}
-	// A real mirror era leaves files under the root, so the root is
-	// non-empty — a genuine layout conflict, not a wiped destination.
-	seedRemoteFile(t, f, "pics", "a.txt")
-	rep, err := f.sync(t)
-	if err == nil || !strings.Contains(err.Error(), "not packed") {
-		t.Fatalf("expected packed-history refusal, got %v", err)
-	}
-	if !errors.Is(err, ErrRefused) {
-		t.Fatalf("layout guard should be a refusal (ErrRefused), got %v", err)
-	}
-	if rep.Status != store.RunStatusRefused {
-		t.Fatalf("Status = %q, want refused", rep.Status)
-	}
+	rep, err := f.push(t, Options{})
+	wantNotPackedRefusal(t, rep, err)
 }
 
 // TestPackedFreshStartOnEmptyRoot is the packed analogue of the F20 fix: a
-// prior success recorded under this destination name, but an empty remote
-// root, is a fresh start rather than a refusal.
+// prior success recorded under this destination name, but a root holding no
+// history, is a fresh start rather than a refusal.
 func TestPackedFreshStartOnEmptyRoot(t *testing.T) {
-	f := setupPackedFixture(t, "1MiB")
+	f := setupNativeContentFixture(t, localContent, "1MiB")
 	f.write(t, "a.txt", "tiny")
 	f.index(t)
+	f.seedSuccessfulRun(t)
 
-	ctx := context.Background()
-	staleRun, err := f.store.BeginRun(ctx, store.RunKindSync, f.volumeID(t), "offsite", false)
-	if err != nil {
-		t.Fatalf("seed stale run: %v", err)
-	}
-	if err := f.store.FinishRun(ctx, staleRun, store.RunStatusSuccess, "", 1); err != nil {
-		t.Fatalf("finish stale run: %v", err)
-	}
-	// Remote root left empty — the guard reads it as a fresh start.
-
-	rep, err := f.sync(t)
-	if err != nil {
-		t.Fatalf("fresh-start sync failed: %v (rep=%+v)", err, rep)
-	}
-	if rep.Status != store.RunStatusSuccess {
-		t.Fatalf("Status = %q, want success", rep.Status)
-	}
-	if _, err := os.Stat(f.remoteBlob(PacksDirName, fmt.Sprintf("map-%d", rep.RunID))); err != nil {
-		t.Fatalf("fresh start wrote no placement map: %v", err)
+	rep := f.mustPush(t)
+	if got := f.readPlacementMap(t, rep.RunID); len(got) != 1 {
+		t.Fatalf("fresh start placement map = %+v, want the one file", got)
 	}
 }
 
 // TestPackedDryRunPreview: --dry-run reports the object-vs-pack routing a
-// real push would take — large content as would-be objects on
-// RcloneResult, small content as the pack-side PackPreview — without
-// assembling or uploading any pack and without writing a runs row.
+// real push would take, without assembling or uploading any pack and without
+// writing a runs row.
 func TestPackedDryRunPreview(t *testing.T) {
-	f := setupPackedFixture(t, "16B")
-	f.write(t, "big.bin", strings.Repeat("B", 64)) // >= threshold -> object
-	f.write(t, "small.txt", "tiny")                // < threshold -> pack
+	f := setupNativeContentFixture(t, localContent, "16B")
+	big := strings.Repeat("B", 64)
+	f.write(t, "big.bin", big)      // >= threshold -> object
+	f.write(t, "small.txt", "tiny") // < threshold -> pack
 	f.index(t)
 
-	rep, err := RunPair(context.Background(), f.store, Tools{Rclone: f.rcl}, f.pair, Options{DryRun: true})
+	rep, err := f.push(t, Options{DryRun: true})
 	if err != nil {
 		t.Fatalf("dry-run: %v (rep=%+v)", err, rep)
 	}
@@ -612,97 +481,77 @@ func TestPackedDryRunPreview(t *testing.T) {
 	if rep.Verification.Verified() || rep.Verification.Method != VerifyMethodPresenceSize || rep.Verification.Files != 2 {
 		t.Fatalf("Verification = %+v, want unverified %q with files=2", rep.Verification, VerifyMethodPresenceSize)
 	}
-	// Object side: the large file would upload as a per-hash object.
-	if rep.RcloneResult.Transferred != 1 || rep.RcloneResult.Checked != 0 || rep.RcloneResult.Bytes != 64 {
-		t.Fatalf("object side = objects=%d skipped=%d bytes=%d, want 1/0/64",
-			rep.RcloneResult.Transferred, rep.RcloneResult.Checked, rep.RcloneResult.Bytes)
+	if rep.Transfer.Transferred != 1 || rep.Transfer.Checked != 0 || rep.Transfer.Bytes != 64 {
+		t.Fatalf("object side = %+v, want 1/0/64", rep.Transfer)
 	}
-	// Pack side: the small file would be bundled into one pack.
 	p := rep.PackPreview
 	if p.Contents != 1 || p.Bytes != 4 || p.Packs != 1 || p.SizeBand != f.pair.Destination.PackSize {
 		t.Fatalf("PackPreview = %+v, want 1 content / 4 bytes / 1 pack / band %d", p, f.pair.Destination.PackSize)
 	}
-
-	// No runs row, no upload records, no pack rows, no artifacts on the remote.
-	runs, _ := f.store.ListRuns(context.Background(), store.ListRunsOpts{})
-	for _, r := range runs {
-		if r.Kind == store.RunKindSync {
-			t.Fatalf("dry-run wrote a sync runs row: %+v", r)
+	f.wantNoSyncRuns(t, 0)
+	for _, name := range []string{"big.bin", "small.txt"} {
+		id := f.row(t, name).ContentID
+		if has, _ := f.store.HasRemoteObject(context.Background(), id, "vault"); has {
+			t.Fatalf("dry-run recorded a remote object for %s", name)
+		}
+		if _, err := f.store.GetPackMember(context.Background(), id, "vault"); !store.IsNotFound(err) {
+			t.Fatalf("dry-run recorded a pack member for %s", name)
 		}
 	}
-	bigRow, err := f.store.GetByPath(context.Background(), f.volumeID(t), "big.bin")
-	if err != nil {
-		t.Fatalf("GetByPath big: %v", err)
-	}
-	if has, _ := f.store.HasRemoteObject(context.Background(), bigRow.ContentID, "offsite"); has {
-		t.Fatalf("dry-run recorded a remote object for big.bin")
-	}
-	smallRow, err := f.store.GetByPath(context.Background(), f.volumeID(t), "small.txt")
-	if err != nil {
-		t.Fatalf("GetByPath small: %v", err)
-	}
-	if _, err := f.store.GetPackMember(context.Background(), smallRow.ContentID, "offsite"); !store.IsNotFound(err) {
-		t.Fatalf("dry-run recorded a pack member for small.txt")
-	}
-	if _, err := os.Stat(f.objectBlob(t, blake3Hex(strings.Repeat("B", 64)))); err == nil {
-		t.Fatalf("dry-run uploaded an object")
-	}
-	if entries, err := os.ReadDir(f.remotePath(PacksDirName)); err == nil && len(entries) > 0 {
-		t.Fatalf("dry-run wrote pack artifacts: %v", entries)
+	for _, dir := range []string{ObjectsDirName, PacksDirName} {
+		if entries, err := os.ReadDir(f.atDestination(dir)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("dry-run wrote under %s/: %v %v", dir, entries, err)
+		}
 	}
 }
 
-// TestPackedDryRunRefusesLayoutFlip: the watermark guard runs in
-// --dry-run too, so a mirror-era history (a recorded last success with no
-// placement map) is refused in preview exactly as in a real push — and
-// the refusal writes no runs row.
-func TestPackedDryRunRefusesLayoutFlip(t *testing.T) {
-	f := setupPackedFixture(t, "1MiB")
-	f.write(t, "a.txt", "tiny")
-	f.index(t)
-
-	ctx := context.Background()
-	mirrorRun, err := f.store.BeginRun(ctx, store.RunKindSync, f.volumeID(t), "offsite", false)
+func (f *nativeContentFixture) wantNoSyncRuns(t *testing.T, seeded int) {
+	t.Helper()
+	runs, err := f.store.ListRuns(context.Background(), store.ListRunsOpts{})
 	if err != nil {
-		t.Fatalf("seed mirror run: %v", err)
+		t.Fatalf("ListRuns: %v", err)
 	}
-	if err := f.store.FinishRun(ctx, mirrorRun, store.RunStatusSuccess, "", 1); err != nil {
-		t.Fatalf("finish mirror run: %v", err)
-	}
-	// Leave mirror-era bytes at the root so this is a genuine layout
-	// conflict rather than a wiped destination, which the fresh-start
-	// recognition legitimately lets through.
-	seedRemoteFile(t, f, "pics", "a.txt")
-
-	rep, err := RunPair(ctx, f.store, Tools{Rclone: f.rcl}, f.pair, Options{DryRun: true})
-	if err == nil || !strings.Contains(err.Error(), "not packed") {
-		t.Fatalf("expected dry-run layout-flip refusal, got %v", err)
-	}
-	if rep.RunID != 0 {
-		t.Fatalf("RunID = %d, want 0 (a refused dry-run writes no runs row)", rep.RunID)
-	}
-	runs, _ := f.store.ListRuns(ctx, store.ListRunsOpts{})
 	syncRuns := 0
 	for _, r := range runs {
 		if r.Kind == store.RunKindSync {
 			syncRuns++
 		}
 	}
-	if syncRuns != 1 {
-		t.Fatalf("sync runs = %d, want 1 (only the seed; dry-run wrote none)", syncRuns)
+	if syncRuns != seeded {
+		t.Fatalf("sync runs = %d, want %d: a dry run writes none", syncRuns, seeded)
 	}
+}
+
+// TestPackedDryRunRefusesLayoutFlip: the watermark guard runs in --dry-run
+// too, so a mirror-era history is refused in preview exactly as in a real
+// push — and the refusal writes no runs row.
+func TestPackedDryRunRefusesLayoutFlip(t *testing.T) {
+	f := setupNativeContentFixture(t, localContent, "1MiB")
+	f.write(t, "a.txt", "tiny")
+	f.index(t)
+	f.seedSuccessfulRun(t)
+	f.seedFile(t, "pics", "a.txt")
+
+	rep, err := f.push(t, Options{DryRun: true})
+	if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "not packed") {
+		t.Fatalf("expected dry-run layout-flip refusal, got %v", err)
+	}
+	if rep.RunID != 0 {
+		t.Fatalf("RunID = %d, want 0 (a refused dry-run writes no runs row)", rep.RunID)
+	}
+	f.wantNoSyncRuns(t, 1)
 }
 
 // TestPackedRefusesReservedVolumeName: a volume named like a destination
 // root directory (objects/ or packs/) is refused.
 func TestPackedRefusesReservedVolumeName(t *testing.T) {
-	f := setupPackedFixture(t, "1MiB")
+	f := setupNativeContentFixture(t, localContent, "1MiB")
 	for _, name := range []string{ObjectsDirName, PacksDirName} {
 		pair := Pair{
 			Volume:      &config.Volume{Name: name, Path: t.TempDir()},
 			Destination: f.pair.Destination,
 		}
-		_, err := RunPair(context.Background(), f.store, Tools{Rclone: f.rcl}, pair, Options{})
+		_, err := RunPair(context.Background(), f.store, Tools{}, pair, Options{})
 		if err == nil || !strings.Contains(err.Error(), "collides") {
 			t.Fatalf("volume %q: expected collision refusal, got %v", name, err)
 		}
@@ -743,90 +592,6 @@ pack_threshold = "1MiB"
 pack_size      = "512MiB"
 zstd_level     = 3
 `
-
-// TestPackedFingerprintCaptureS3: on an s3 packed destination the pack
-// scan-back fingerprint is the composite ETag read via the S3 API (never
-// rclone's md5 slot, blank for a multipart object), recorded verified, and
-// the durability vector advances. No rclone hash listing runs.
-func TestPackedFingerprintCaptureS3(t *testing.T) {
-	f := setupCAFixture(t, s3PackedBlock, "b/data")
-	installS3Reader(t, dirS3Reader{dir: f.remotePath(PacksDirName)})
-	f.write(t, "small.txt", "tiny")
-	f.index(t)
-	rep, err := f.sync(t)
-	if err != nil {
-		t.Fatalf("sync: %v", err)
-	}
-	if rep.Status != store.RunStatusSuccess || rep.Fingerprints != 1 {
-		t.Fatalf("rep = status=%q fingerprints=%d, want success with one pack fingerprint", rep.Status, rep.Fingerprints)
-	}
-	rp := f.remotePackOf(t)
-	if rp.ChecksumAlgo.String != AlgoEtagMD5Composite || !strings.HasSuffix(rp.Checksum.String, "-2") || !rp.VerifiedAtNs.Valid {
-		t.Fatalf("remote pack = %+v, want a verified composite-etag fingerprint read via the S3 API", rp)
-	}
-	if lines := f.captureLines(t); len(lines) != 0 {
-		t.Fatalf("s3 pack capture must not run an rclone hash listing:\n%s", strings.Join(lines, "\n"))
-	}
-	vector, err := f.store.ListDestinationRunIDs(context.Background(), f.volumeID(t), "offsite")
-	if err != nil || len(vector) != 1 {
-		t.Fatalf("vector = %+v (err=%v), want one component", vector, err)
-	}
-}
-
-// TestPackedVerifyRefreshesPackFingerprint: `squirrel verify` populates a
-// pending pack fingerprint, then on a later pass re-confirms it (verbatim
-// compare) and refreshes verified_at_ns — the per-pack sweep, one check per
-// pack. It also handles a mixed destination carrying both a large object
-// and a pack.
-func TestPackedVerifyRefreshesPackFingerprint(t *testing.T) {
-	f := setupCAFixture(t, s3PackedBlock, "b/data")
-	// Capture fails at push (empty listing), leaving the pack pending.
-	installS3Reader(t, fakeS3Reader{etags: map[string]string{}})
-	f.write(t, "small.txt", "tiny")                         // -> pack
-	f.write(t, "big.bin", strings.Repeat("B", 2*1024*1024)) // >= 1MiB -> object
-	f.index(t)
-	if _, err := f.sync(t); err != nil {
-		t.Fatalf("sync: %v", err)
-	}
-	if rp := f.remotePackOf(t); rp.Checksum.Valid {
-		t.Fatalf("pack fingerprint recorded despite empty listing: %+v", rp)
-	}
-
-	// A verify pass with readers that now surface the composite ETags
-	// populates the pending pack and the large object fingerprint. The pack
-	// sweep reads packs/, the object sweep objects/ — route each by dirName.
-	installCombinedS3Reader(t, combinedS3Reader{
-		packs:   dirS3Reader{dir: f.remotePath(PacksDirName)},
-		objects: dirS3Reader{dir: f.remotePath(ObjectsDirName)},
-	})
-	rep, err := VerifyRemote(context.Background(), f.store, f.rcl, f.pair.Destination)
-	if err != nil {
-		t.Fatalf("VerifyRemote populate: %v", err)
-	}
-	if rep.PacksPopulated != 1 || rep.Packs != 1 {
-		t.Fatalf("verify rep = %+v, want one pack populated", rep)
-	}
-	rp := f.remotePackOf(t)
-	if !rp.Checksum.Valid || !rp.VerifiedAtNs.Valid {
-		t.Fatalf("pack after populate = %+v, want a verified fingerprint", rp)
-	}
-	firstVerify := rp.VerifiedAtNs.Int64
-
-	// A second pass re-confirms and refreshes verified_at_ns.
-	rep, err = VerifyRemote(context.Background(), f.store, f.rcl, f.pair.Destination)
-	if err != nil {
-		t.Fatalf("VerifyRemote refresh: %v", err)
-	}
-	if rep.PacksVerified != 1 {
-		t.Fatalf("verify rep = %+v, want one pack re-verified", rep)
-	}
-	if rp = f.remotePackOf(t); rp.VerifiedAtNs.Int64 < firstVerify {
-		t.Fatalf("verified_at_ns not refreshed: %d < %d", rp.VerifiedAtNs.Int64, firstVerify)
-	}
-	if !rep.Clean() {
-		t.Fatalf("verify rep not clean on a mixed object+pack destination: %+v", rep)
-	}
-}
 
 // combinedS3Reader routes object and pack ETag reads to separate directory
 // scanners so a mixed-destination verify pass finds both.

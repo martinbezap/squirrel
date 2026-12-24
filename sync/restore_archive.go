@@ -36,11 +36,14 @@ type archiveRestore struct {
 	// fetchTo copies one destination-root artifact over the local file at
 	// localPath.
 	fetchTo func(ctx context.Context, name, localPath string) error
-	vol     *config.Volume
-	dest    *config.Destination
-	volID   int64
-	placer  restorePlacer
-	dryRun  bool
+	// tr is the destination's read-only transport, nil on a dry run and on
+	// a destination read through rclone.
+	tr     transport
+	vol    *config.Volume
+	dest   *config.Destination
+	volID  int64
+	placer restorePlacer
+	dryRun bool
 }
 
 // restoreArchive orchestrates one content-addressed or packed restore: it
@@ -50,14 +53,14 @@ type archiveRestore struct {
 // reason. Read-only against the index and destination throughout.
 func restoreArchive(ctx context.Context, s *store.Store, rcl *Rclone, vol *config.Volume, dest *config.Destination, volID, runID int64, targetInPlace bool, opts RestoreOptions, rep *Report) error {
 	rep.RunID = runID
-	fetchTo, release, err := archiveFetcher(ctx, rcl, dest, opts.DryRun)
+	fetchTo, tr, release, err := archiveFetcher(ctx, rcl, dest, opts.DryRun)
 	if err != nil {
 		finishRestore(ctx, s, opts.DryRun, runID, rep, err)
 		return err
 	}
 	defer release()
 	ar := &archiveRestore{
-		store: s, fetchTo: fetchTo, vol: vol, dest: dest, volID: volID,
+		store: s, fetchTo: fetchTo, tr: tr, vol: vol, dest: dest, volID: volID,
 		placer: newRestorePlacer(vol, runID, targetInPlace, opts), dryRun: opts.DryRun,
 	}
 	runErr := ar.run(ctx, rep, opts.IncludeFromFile)
@@ -69,18 +72,18 @@ func restoreArchive(ctx context.Context, s *store.Store, rcl *Rclone, vol *confi
 // read-only transport for the whole restore on a native destination,
 // through rclone otherwise. A dry run only counts, so it gets a nil fetcher.
 // release closes what it opened.
-func archiveFetcher(ctx context.Context, rcl *Rclone, dest *config.Destination, dryRun bool) (func(context.Context, string, string) error, func(), error) {
+func archiveFetcher(ctx context.Context, rcl *Rclone, dest *config.Destination, dryRun bool) (func(context.Context, string, string) error, transport, func(), error) {
 	if !dest.Native() {
 		return func(ctx context.Context, name, localPath string) error {
 			return rcl.copyTo(ctx, remoteSubpathURI(dest, name), localPath, concurrencyArgs(dest)...)
-		}, func() {}, nil
+		}, nil, func() {}, nil
 	}
 	if dryRun {
-		return nil, func() {}, nil
+		return nil, nil, func() {}, nil
 	}
 	tr, err := openReadOnly(ctx, dest)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	fetch := func(ctx context.Context, name, localPath string) error {
 		f, err := os.OpenFile(localPath, os.O_WRONLY|os.O_TRUNC, 0)
@@ -93,7 +96,7 @@ func archiveFetcher(ctx context.Context, rcl *Rclone, dest *config.Destination, 
 		}
 		return f.Close()
 	}
-	return fetch, func() { _ = tr.Close() }, nil
+	return fetch, tr, func() { _ = tr.Close() }, nil
 }
 
 // newRestorePlacer targets the volume's path, or --to. It preserves what
@@ -111,9 +114,9 @@ func newRestorePlacer(vol *config.Volume, runID int64, targetInPlace bool, opts 
 // (nothing counted as an individual failure) is turned into a synthesised
 // failed-file so the runs row carries the reason.
 func finishRestore(ctx context.Context, s *store.Store, dryRun bool, runID int64, rep *Report, runErr error) {
-	if runErr != nil && rep.RcloneResult.Errors == 0 {
-		rep.RcloneResult.FatalError = true
-		rep.RcloneResult.FailedFiles = append(rep.RcloneResult.FailedFiles, FailedFile{Message: runErr.Error()})
+	if runErr != nil && rep.Transfer.Errors == 0 {
+		rep.Transfer.FatalError = true
+		rep.Transfer.FailedFiles = append(rep.Transfer.FailedFiles, FailedFile{Message: runErr.Error()})
 	}
 	finishRun(ctx, s, dryRun, runID, rep)
 }
@@ -158,7 +161,7 @@ type packMemberRestore struct {
 // and pack members, and restores each — recording per-content outcomes on
 // rep. It returns an error for a fatal problem (enumeration failure) or a
 // summary when individual contents failed; the caller derives the run's
-// terminal status from rep.RcloneResult.
+// terminal status from rep.Transfer.
 func (ar *archiveRestore) run(ctx context.Context, rep *Report, includeFile string) error {
 	contents, err := ar.resolveContents(ctx, includeFile)
 	if err != nil {
@@ -174,8 +177,8 @@ func (ar *archiveRestore) run(ctx context.Context, rep *Report, includeFile stri
 	for _, g := range packs {
 		ar.restorePack(ctx, rep, g)
 	}
-	if rep.RcloneResult.Errors > 0 {
-		return fmt.Errorf("restore of %q from %q: %d content item(s) failed", ar.vol.Name, ar.dest.Name, rep.RcloneResult.Errors)
+	if rep.Transfer.Errors > 0 {
+		return fmt.Errorf("restore of %q from %q: %d content item(s) failed", ar.vol.Name, ar.dest.Name, rep.Transfer.Errors)
 	}
 	return nil
 }
@@ -231,6 +234,14 @@ func (ar *archiveRestore) classify(ctx context.Context, contents []restoreConten
 		if err != nil {
 			return nil, nil, fmt.Errorf("locate content %s: %w", hex.EncodeToString(c.blake3), err)
 		}
+		own, err := ar.holdsOwnObject(ctx, c, m.PackID)
+		if err != nil {
+			return nil, nil, fmt.Errorf("locate content %s: %w", hex.EncodeToString(c.blake3), err)
+		}
+		if own {
+			objects = append(objects, c)
+			continue
+		}
 		g := byPack[m.PackID]
 		if g == nil {
 			pack, err := ar.store.GetPack(ctx, m.PackID)
@@ -243,6 +254,21 @@ func (ar *archiveRestore) classify(ctx context.Context, contents []restoreConten
 		g.members = append(g.members, packMemberRestore{content: c, offset: m.ByteOffset, length: m.ByteLength})
 	}
 	return objects, sortedPackGroups(byPack), nil
+}
+
+// holdsOwnObject reports whether c is to be read from its own object
+// although the index places it in a pack: the pack is one this destination
+// records no upload of, as after a `destination reset`, and the object is at
+// its name.
+func (ar *archiveRestore) holdsOwnObject(ctx context.Context, c restoreContent, packID int64) (bool, error) {
+	if ar.tr == nil {
+		return false, nil
+	}
+	_, err := ar.store.GetRemotePack(ctx, packID, ar.dest.Name)
+	if !store.IsNotFound(err) {
+		return false, err
+	}
+	return present(ctx, ar.tr, path.Join(ObjectsDirName, namerFor(ar.dest).object(c.blake3)))
 }
 
 // sortedPackGroups returns the groups keyed by pack id in a deterministic
@@ -400,8 +426,8 @@ func (ar *archiveRestore) place(rep *Report, srcTmp string, c restoreContent) {
 			recordRestoreFailure(rep, p.rel, err)
 			continue
 		}
-		rep.RcloneResult.Transferred++
-		rep.RcloneResult.Bytes += c.size
+		rep.Transfer.Transferred++
+		rep.Transfer.Bytes += c.size
 	}
 }
 
@@ -420,16 +446,16 @@ func (ar *archiveRestore) writeOne(p restorePath, srcTmp string, want []byte) er
 // countContent tallies the files (and bytes) a content would restore,
 // used by the dry-run preview.
 func (ar *archiveRestore) countContent(rep *Report, c restoreContent) {
-	rep.RcloneResult.Transferred += int64(len(c.paths))
-	rep.RcloneResult.Bytes += c.size * int64(len(c.paths))
+	rep.Transfer.Transferred += int64(len(c.paths))
+	rep.Transfer.Bytes += c.size * int64(len(c.paths))
 }
 
 // recordRestoreFailure counts one failed restore item and captures its
 // message (capped).
 func recordRestoreFailure(rep *Report, object string, err error) {
-	rep.RcloneResult.Errors++
-	if int64(len(rep.RcloneResult.FailedFiles)) < maxFailedFiles {
-		rep.RcloneResult.FailedFiles = append(rep.RcloneResult.FailedFiles, FailedFile{Object: object, Message: err.Error()})
+	rep.Transfer.Errors++
+	if int64(len(rep.Transfer.FailedFiles)) < maxFailedFiles {
+		rep.Transfer.FailedFiles = append(rep.Transfer.FailedFiles, FailedFile{Object: object, Message: err.Error()})
 	}
 }
 

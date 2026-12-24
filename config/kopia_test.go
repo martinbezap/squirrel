@@ -69,22 +69,6 @@ root = "/tmp/kopia-repo"
 	}
 }
 
-func TestLoadRejectsCryptOnKopiaDestination(t *testing.T) {
-	p := writeConfig(t, `
-[destinations.mirror]
-type     = "kopia"
-root     = "/tmp/kopia-repo"
-password = "pw"
-
-[destinations.mirror.crypt]
-password = "obscured-pw"
-`)
-	_, err := Load(p)
-	if err == nil || !strings.Contains(err.Error(), `type "kopia"`) {
-		t.Fatalf("expected crypt-on-kopia rejection, got %v", err)
-	}
-}
-
 func TestLoadRejectsUnknownFieldOnKopia(t *testing.T) {
 	p := writeConfig(t, `
 [destinations.mirror]

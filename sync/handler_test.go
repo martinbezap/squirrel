@@ -97,7 +97,7 @@ func TestRcloneVerification(t *testing.T) {
 	}
 	for _, c := range cases {
 		rep := &Report{Status: c.status}
-		rep.RcloneResult = RunResult{Transferred: 2, Checked: 3, Bytes: 42, HashFallback: c.hashFallback}
+		rep.Transfer = TransferResult{Transferred: 2, Checked: 3, Bytes: 42, HashFallback: c.hashFallback}
 		v := rcloneVerification(c.dest, c.opts, rep)
 		if v.Verified() != c.wantVerified || v.Method != c.wantMethod {
 			t.Errorf("%s: verified=%t method=%q, want %t %q", c.name, v.Verified(), v.Method, c.wantVerified, c.wantMethod)

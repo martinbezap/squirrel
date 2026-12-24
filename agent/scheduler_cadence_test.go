@@ -18,7 +18,7 @@ func TestResolveVerifyCadences(t *testing.T) {
 	dests := map[string]*config.Destination{
 		"ca":     {Name: "ca", Layout: config.LayoutContentAddressed, VerifyEvery: time.Hour},
 		"packed": {Name: "packed", Layout: config.LayoutPacked}, // no own cadence → default
-		"mirror": {Name: "mirror", Layout: config.LayoutMirror}, // never verifiable
+		"vault":  {Name: "vault", Type: "kopia"},                // never verifiable
 	}
 	got := resolveVerifyCadences(dests, 6*time.Hour)
 	if got["ca"] != time.Hour {
@@ -27,8 +27,8 @@ func TestResolveVerifyCadences(t *testing.T) {
 	if got["packed"] != 6*time.Hour {
 		t.Errorf("packed cadence = %s; want the 6h agent default", got["packed"])
 	}
-	if _, ok := got["mirror"]; ok {
-		t.Errorf("mirror layout must never carry a verify cadence, got %s", got["mirror"])
+	if _, ok := got["vault"]; ok {
+		t.Errorf("a kopia repository must never carry a verify cadence, got %s", got["vault"])
 	}
 
 	// With no agent default, a verifiable destination without its own
@@ -110,10 +110,10 @@ func TestScheduledWorkInConfig(t *testing.T) {
 			Volumes:      idleVol,
 			Destinations: map[string]*config.Destination{"s3archive": {Name: "s3archive", Layout: config.LayoutContentAddressed}},
 		}, true},
-		{"verify default on an unverifiable layout", &config.Config{
+		{"verify default on an unverifiable destination", &config.Config{
 			Agent:        &config.Agent{VerifyEvery: time.Hour},
 			Volumes:      idleVol,
-			Destinations: map[string]*config.Destination{"cloudbox": {Name: "cloudbox", Layout: config.LayoutMirror}},
+			Destinations: map[string]*config.Destination{"vault": {Name: "vault", Type: "kopia"}},
 		}, false},
 		{"receive-only pull cadence", &config.Config{
 			Agent:   &config.Agent{},

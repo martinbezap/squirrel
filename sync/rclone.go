@@ -272,67 +272,7 @@ func writeRcloneConfigAtomic(path string, data []byte) error {
 	return nil
 }
 
-// RunResult summarises the outcome of one rclone invocation as parsed from
-// the --use-json-log output stream. Transferred and Checked come from the
-// final stats line; Errors counts per-file error events. FailedFiles lists
-// the individual error messages (capped to avoid unbounded memory for a
-// pathological run).
-type RunResult struct {
-	Transferred int64
-	Checked     int64
-	Errors      int64
-	Bytes       int64
-	FailedFiles []FailedFile
-	// FatalError is true when the run failed in a way that did not produce
-	// per-file errors — e.g. source root missing, auth failure.
-	FatalError bool
-	// HashFallback is true when rclone reported that --checksum found no
-	// hash source and destination share, and silently fell back to a
-	// size-based comparison. A run that hit this path compared no content,
-	// however rclone exited, so the caller must not record it as verified.
-	HashFallback bool
-	// Stderr is a bounded tail of rclone's non-JSON stderr — the
-	// human-readable diagnostics it prints before (or instead of) the
-	// structured JSON log: backend construction, config, auth, and host-key
-	// failures. Bounded to maxStderrCapture bytes so a pathological run
-	// can't balloon memory. It is the evidence that made a failing
-	// destination undiagnosable when it was dropped on the floor (#157,
-	// F6/F15); callers fold it into the run row's error and the scheduler
-	// log. Empty when rclone emitted only structured events.
-	Stderr string
-}
-
-// DisplayErrors is the error count for summary lines and status
-// reconciliation. It returns rclone's per-file Errors, except that a fatal
-// invocation failure that produced no per-file count reports the number of
-// captured diagnostics (at least one) — so a run that is status=failed
-// never simultaneously claims errors=0, the contradiction F6 flagged.
-func (r RunResult) DisplayErrors() int64 {
-	if r.Errors > 0 {
-		return r.Errors
-	}
-	if r.FatalError {
-		if n := int64(len(r.FailedFiles)); n > 0 {
-			return n
-		}
-		return 1
-	}
-	return 0
-}
-
-// FailedFile is one per-object error from the JSON log. Object may be
-// empty for errors that do not relate to a specific file (auth, listing).
-type FailedFile struct {
-	Object  string
-	Message string
-}
-
-// maxFailedFiles caps the in-memory list of failed-file diagnostics so a
-// run that explodes on millions of files cannot exhaust memory. The total
-// error count in RunResult.Errors is exact regardless of this cap.
-const maxFailedFiles = 100
-
-// maxStderrCapture bounds RunResult.Stderr. rclone's fatal diagnostics are
+// maxStderrCapture bounds TransferResult.Stderr. rclone's fatal diagnostics are
 // a line or two; 4 KiB keeps a useful tail of a chattier failure without
 // letting a misbehaving child stream unbounded bytes into the run row.
 const maxStderrCapture = 4 << 10
@@ -340,11 +280,11 @@ const maxStderrCapture = 4 << 10
 // Run executes `rclone <args...> --config <r.Config> --use-json-log` with
 // the given extra arguments. It streams both stdout (rclone writes to
 // stderr by default but --use-json-log routes structured output to stderr
-// too) and stderr line-by-line, parsing each JSON event into RunResult.
+// too) and stderr line-by-line, parsing each JSON event into TransferResult.
 // The returned error is non-nil iff invocation itself failed or rclone
-// exited non-zero; per-file errors land in RunResult.FailedFiles without
+// exited non-zero; per-file errors land in TransferResult.FailedFiles without
 // failing the call so the caller can decide how to surface them.
-func (r *Rclone) Run(ctx context.Context, args ...string) (RunResult, error) {
+func (r *Rclone) Run(ctx context.Context, args ...string) (TransferResult, error) {
 	return r.RunWithProgress(ctx, nil, args...)
 }
 
@@ -357,9 +297,9 @@ func (r *Rclone) Run(ctx context.Context, args ...string) (RunResult, error) {
 // while the copy is in flight (its default cadence is 1 minute, which
 // is uselessly coarse for the desktop's live-progress UI). The final
 // stats line at end-of-run is unaffected.
-func (r *Rclone) RunWithProgress(ctx context.Context, onProgress func(runevents.Progress), args ...string) (RunResult, error) {
+func (r *Rclone) RunWithProgress(ctx context.Context, onProgress func(runevents.Progress), args ...string) (TransferResult, error) {
 	if r.Config == "" {
-		return RunResult{}, errors.New("rclone wrapper: Config not set (call WriteRcloneConfig first)")
+		return TransferResult{}, errors.New("rclone wrapper: Config not set (call WriteRcloneConfig first)")
 	}
 	// A per-run cancel backs the no-progress guard: rclone's own timeouts
 	// bound a dead connection, the guard bounds a live-but-wedged one (F25).
@@ -372,11 +312,11 @@ func (r *Rclone) RunWithProgress(ctx context.Context, onProgress func(runevents.
 
 	cmd, stderr, stdout, err := r.startRclone(runCtx, args)
 	if err != nil {
-		return RunResult{}, err
+		return TransferResult{}, err
 	}
 
 	var (
-		result RunResult
+		result TransferResult
 		wg     sync.WaitGroup
 	)
 	wg.Add(2)
@@ -837,7 +777,7 @@ func isErrorLevel(level string) bool {
 // that never reaches the JSON log still carries its reason (#157,
 // F6/F15). onProgress, if non-nil, is invoked once per stats event so
 // callers can drive a live UI.
-func parseJSONLog(r io.Reader, result *RunResult, onProgress func(runevents.Progress), onAdvance func()) {
+func parseJSONLog(r io.Reader, result *TransferResult, onProgress func(runevents.Progress), onAdvance func()) {
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	var lastProgressTotal int64
@@ -888,7 +828,7 @@ func parseJSONLog(r io.Reader, result *RunResult, onProgress func(runevents.Prog
 // with flat counters — lets it fire. Checks count as progress so a long
 // verification pass over an already-populated destination is not mistaken
 // for a stall.
-func notifyAdvance(result *RunResult, last *int64, onAdvance func()) {
+func notifyAdvance(result *TransferResult, last *int64, onAdvance func()) {
 	if onAdvance == nil {
 		return
 	}
@@ -903,7 +843,7 @@ func notifyAdvance(result *RunResult, last *int64, onAdvance func()) {
 // optional progress callback. Errors is taken as the running maximum so a
 // per-attempt stats line that reports fewer errors than a prior one (a
 // retry that partially recovered) can't erase the peak failure count.
-func applyStatsEvent(result *RunResult, st *rcloneStats, onProgress func(runevents.Progress)) {
+func applyStatsEvent(result *TransferResult, st *rcloneStats, onProgress func(runevents.Progress)) {
 	result.Transferred = st.TotalTransfers
 	result.Checked = st.TotalChecks
 	result.Bytes = st.Bytes
@@ -929,7 +869,7 @@ func applyStatsEvent(result *RunResult, st *rcloneStats, onProgress func(runeven
 // line last, so the tail is the most diagnostic slice to retain when a
 // chatty run overflows the bound; older lines are trimmed from the front.
 // Blank lines are skipped so the capture stays dense.
-func appendStderr(result *RunResult, line []byte) {
+func appendStderr(result *TransferResult, line []byte) {
 	trimmed := strings.TrimSpace(string(line))
 	if trimmed == "" {
 		return

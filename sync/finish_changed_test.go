@@ -11,7 +11,7 @@ import (
 // finishTestStore opens an empty index with one volume, returning the store
 // and the volume id sync/restore runs can be opened against. It needs no
 // rclone binary — these tests drive the terminal-state writer directly with
-// a synthesised RunResult.
+// a synthesised TransferResult.
 func finishTestStore(t *testing.T) (*store.Store, int64) {
 	t.Helper()
 	s, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
@@ -35,8 +35,8 @@ func TestFinishRunRecordsTransferredAsChanged(t *testing.T) {
 	s, volID := finishTestStore(t)
 	ctx := context.Background()
 
-	inSync := &Report{RcloneResult: RunResult{Checked: 42}}
-	moved := &Report{RcloneResult: RunResult{Transferred: 3, Checked: 39}}
+	inSync := &Report{Transfer: TransferResult{Checked: 42}}
+	moved := &Report{Transfer: TransferResult{Transferred: 3, Checked: 39}}
 	for _, tc := range []struct {
 		name        string
 		rep         *Report

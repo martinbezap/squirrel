@@ -54,6 +54,23 @@ own.
 The volume's `.squirrel-volume` marker and its
 [index snapshots](/squirrel/configuration/index-snapshots/) sit beside `index/`.
 
+## What a push sends
+
+A push sends what changed since the last successful sync, and every present file
+whose content the index records neither as an object nor in a pack on this
+destination. So files the destination is missing from those records arrive with
+the next `squirrel sync`, also when nothing changed locally. A file that landed without a
+[fingerprint](/squirrel/guides/verification/#fingerprints) is recorded, and isn't
+sent again. The run counts as
+changed in the [run history](/squirrel/concepts/runs/), `--dry-run` reports
+these files too, and the run's manifest segment still lists only the changed
+paths: earlier segments map the others.
+
+After [`squirrel destination reset`](/squirrel/guides/recovery/#resetting-a-wrecked-destination)
+on a root that kept its files, the next sync therefore sends and records every
+present file again; offloaded files are not sent. Small files are bundled anew: a bundle identical to an earlier
+pack takes the same name, and any other lands as a new pack beside the old ones.
+
 ## How it is written
 
 Objects land in batches of up to 64, several at once

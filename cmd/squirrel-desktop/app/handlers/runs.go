@@ -275,7 +275,7 @@ func (h *Runs) runSyncGoroutine(name, dest string, pair syncpkg.Pair, tools sync
 		log.Printf("desktop: sync %s → %s: %v", name, dest, err)
 	case rep.Status != store.RunStatusSuccess:
 		log.Printf("desktop: sync %s → %s finished status=%s run=%d errors=%d",
-			name, dest, rep.Status, rep.RunID, rep.RcloneResult.Errors)
+			name, dest, rep.Status, rep.RunID, rep.Transfer.Errors)
 	}
 }
 

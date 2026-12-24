@@ -117,7 +117,7 @@ type Options struct {
 
 // Report is the outcome of one Sync invocation. Volume and Destination
 // echo the inputs for diagnostic clarity. RunID is the runs.id row that
-// was inserted; zero in dry-run mode. RcloneResult is the parsed rclone
+// was inserted; zero in dry-run mode. Transfer is the parsed rclone
 // summary, surfaced verbatim so callers can render whatever they need.
 type Report struct {
 	Volume      string
@@ -125,10 +125,10 @@ type Report struct {
 	// Layout is the destination's layout for a push through the shared
 	// planner (config.Layout*), so output renderers can tell a native
 	// mirror from a content layout; empty for every other push.
-	Layout       string
-	RunID        int64
-	RcloneResult RunResult
-	Status       string // success / partial / failed
+	Layout   string
+	RunID    int64
+	Transfer TransferResult
+	Status   string // success / partial / failed
 	// AlreadyCorrect counts the paths the destination already held
 	// correctly, so a no-op-because-in-sync is distinguishable from a
 	// no-op-because-empty in the summary (transferred=0 alone is
@@ -155,7 +155,7 @@ type Report struct {
 	// FinishErr captures a failure to write the runs row's terminal state.
 	// It is independent of rclone success — the bytes may have transferred
 	// correctly but the audit-trail row got stuck in 'running'. Callers
-	// should surface this distinctly from RcloneResult errors.
+	// should surface this distinctly from Transfer errors.
 	FinishErr error
 	// Warnings is a list of non-fatal advisories the CLI should surface.
 	// Currently used for "source volume contains a reserved
@@ -171,7 +171,7 @@ type Report struct {
 	// PackPreview is populated only by a packed --dry-run push: the
 	// pack-side routing of the preview (content that would be bundled into
 	// packs, an estimated pack count, and the pack-size band). The
-	// object side of the preview rides on RcloneResult, as it does for the
+	// object side of the preview rides on Transfer, as it does for the
 	// content-addressed dry-run. Zero-valued for every other push.
 	PackPreview PackPreview
 	// NodeReceiverRunID is set on a successful node-sync handshake and
@@ -342,8 +342,8 @@ func Sync(ctx context.Context, s *store.Store, rcl *Rclone, vol *config.Volume, 
 			// capture error (context cancel, transient DB) before rclone
 			// starts cannot leave it stuck in 'running'.
 			rep.RunID = runID
-			rep.RcloneResult.FatalError = true
-			rep.RcloneResult.FailedFiles = []FailedFile{{Message: err.Error()}}
+			rep.Transfer.FatalError = true
+			rep.Transfer.FailedFiles = []FailedFile{{Message: err.Error()}}
 			finishRun(ctx, s, opts.DryRun, runID, &rep)
 			return rep, err
 		}
@@ -452,23 +452,23 @@ func runRcloneOperation(
 		// writes a meaningful err message into the runs row — otherwise
 		// `squirrel runs` shows "failed" with no reason, hiding the
 		// (e.g.) runID=0 guard from forensic readers.
-		rep.RcloneResult.FatalError = true
-		rep.RcloneResult.FailedFiles = []FailedFile{{Message: err.Error()}}
+		rep.Transfer.FatalError = true
+		rep.Transfer.FailedFiles = []FailedFile{{Message: err.Error()}}
 		return err
 	}
-	rep.RcloneResult, err = rcl.RunWithProgress(ctx, progress, args...)
+	rep.Transfer, err = rcl.RunWithProgress(ctx, progress, args...)
 	if err != nil {
-		if rep.RcloneResult.Errors == 0 && !rep.RcloneResult.FatalError {
+		if rep.Transfer.Errors == 0 && !rep.Transfer.FatalError {
 			// Invocation failed without a parseable error count: treat as fatal.
-			rep.RcloneResult.FatalError = true
+			rep.Transfer.FatalError = true
 		}
 		// Ensure a diagnostic reaches the run row's error column and the
 		// CLI output even when rclone logged no per-file error event — auth,
 		// host-key, and config failures print to stderr, not the JSON log
 		// (#157, F6/F15). The returned error already folds in the stderr
 		// tail, so it is the most complete single message available.
-		if len(rep.RcloneResult.FailedFiles) == 0 {
-			rep.RcloneResult.FailedFiles = []FailedFile{{Message: err.Error()}}
+		if len(rep.Transfer.FailedFiles) == 0 {
+			rep.Transfer.FailedFiles = []FailedFile{{Message: err.Error()}}
 		}
 		return fmt.Errorf("rclone: %w", err)
 	}
@@ -530,24 +530,24 @@ func beginRestoreRun(ctx context.Context, s *store.Store, dryRun bool, volID int
 // listing; recording it on rep.FinishErr lets the CLI surface it next
 // to the rclone outcome on this very run.
 func finishRun(ctx context.Context, s *store.Store, dryRun bool, runID int64, rep *Report) {
-	rep.Status = deriveStatus(rep.RcloneResult)
+	rep.Status = deriveStatus(rep.Transfer)
 	// rclone's "checks" are the files it found already matching at the
 	// destination and did not transfer — exactly the already-correct
 	// count the summary reports (F7). Peer syncs set this themselves.
-	rep.AlreadyCorrect = rep.RcloneResult.Checked
+	rep.AlreadyCorrect = rep.Transfer.Checked
 	// The transfers are the other half of that split, and they are what
 	// this run actually changed at the destination — the number the
 	// no-op fold keys on (#182). Recording it here makes `already_correct`
 	// and the fold two views of one rclone summary.
-	rep.Changed = knownChanged(rep.RcloneResult.Transferred)
+	rep.Changed = knownChanged(rep.Transfer.Transferred)
 	if dryRun || runID == 0 {
 		return
 	}
 	errMsg := ""
-	if rep.Status == store.RunStatusFailed && len(rep.RcloneResult.FailedFiles) > 0 {
-		errMsg = rep.RcloneResult.FailedFiles[0].Message
+	if rep.Status == store.RunStatusFailed && len(rep.Transfer.FailedFiles) > 0 {
+		errMsg = rep.Transfer.FailedFiles[0].Message
 	}
-	fileCount := rep.RcloneResult.Transferred + rep.RcloneResult.Checked
+	fileCount := rep.Transfer.Transferred + rep.Transfer.Checked
 	if err := finishRunRow(ctx, s, runID, rep.Status, errMsg, fileCount, rep.Changed); err != nil {
 		rep.FinishErr = err
 	}
@@ -732,7 +732,7 @@ func selfMarker(ctx context.Context, s *store.Store, volumeName string) (volmark
 	}, nil
 }
 
-func deriveStatus(r RunResult) string {
+func deriveStatus(r TransferResult) string {
 	if r.FatalError {
 		return store.RunStatusFailed
 	}

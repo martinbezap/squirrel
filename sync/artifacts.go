@@ -51,6 +51,17 @@ type artifactPut struct {
 	sum       []byte
 }
 
+// captureTarget is one uploaded artifact (a content object or a pack)
+// whose scan-back fingerprint this run records: name is its remote
+// basename — the lowercase hex key the provider listing is keyed by —
+// label names the artifact in warnings, and record persists a captured
+// provider checksum against the artifact's upload row.
+type captureTarget struct {
+	name   string
+	label  string
+	record func(ctx context.Context, algo, value string) error
+}
+
 // artifactResult is how one artifact landed: the fingerprint the landing
 // confirmed, if any, or why it failed.
 type artifactResult struct {

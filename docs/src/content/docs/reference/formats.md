@@ -65,9 +65,10 @@ You need the destination's files, `zstd` and `tar`. To recover one file:
 
 1. **Replay** the volume's `index/run-*` segments to resolve a path to its
    `blake3` (as above).
-2. **Locate** that hash in the `packs/map-*` files to get its `pack`. A hash with
-   no map entry is an object of its own: the file is `objects/<blake3>`, byte for
-   byte, and you are done.
+2. **Locate** that hash in the newest `packs/map-*` that lists it (the highest run
+   number) to get its `pack`; an older map can name a pack that is gone. A hash
+   with no map entry is an object of its own: the file is `objects/<blake3>`, byte
+   for byte, and you are done.
 3. **Extract** it from the pack, where the member is named by its hash:
 
    ```sh
