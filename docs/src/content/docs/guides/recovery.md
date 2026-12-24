@@ -81,16 +81,19 @@ like other old versions. Something else holds a file when one of these is true:
 - a file on this machine has the same content, and is still on disk with the size
   and modification time the index recorded;
 - another configured destination has a verified record of it and could gate an
-  offload, which a kopia repository and an sftp mirror never can;
-- the offload that freed the file checked a peer that is configured on this
-  machine and still in `offload_requires`, and that peer still passes the check
-  `offload` runs, leaving the age limit aside. A peer added to `offload_requires`
-  after the offload doesn't count.
+  offload, which a kopia repository and an sftp mirror never can.
+
+A copy on another machine doesn't count here, also when the offload relied on it.
+When a named volume syncs to a machine under `[nodes]`, the reset names that
+machine. Check that it has the files and then go on with `--forget-offloaded`, or
+restore them first. The flag gives up the named files of every volume, so add it
+only when each of them can't be restored or is checked to be on another machine.
 
 A destination that can't be reached still counts as a holder, so run
 `squirrel verify` on the other destinations first. The reset also counts, without
-refusing, the offloaded files that this destination has no record of and nothing
-is proven to hold, such as those recorded under the name it had before a rename.
+refusing, the offloaded files that this destination has no record of and no other
+destination is proven to hold, such as those recorded under the name it had
+before a rename. It changes nothing for them.
 
 To keep the files, run `squirrel index` on the volume first, so that the restore
 doesn't replace a file edited since the last index. Then restore them, index
@@ -98,10 +101,9 @@ again, and run the reset again. The restore needs the config to name the type,
 root and layout that hold them, and the volume's folder to be there: mount it or
 put it back first. When the folder is lost, restore to a new one with `--to`,
 move that to the volume's path, in place of any empty folder there, and only
-then run `squirrel index`. When the files can't be restored,
-`--forget-offloaded` resets anyway. Keep the old root then, because it may hold
-their only copy: move it away or use a new root. `--dry-run` lists them without
-changing anything.
+then run `squirrel index`. `--forget-offloaded` resets without restoring. Keep
+the old root then, because it may hold the only copy of a file: move it away or
+use a new root. `--dry-run` lists the files without changing anything.
 
 No sync sends a recorded object or pack again, so a `verify` alarm over a damaged
 or missing one takes a reset. Its steps, which restore the offloaded files first,

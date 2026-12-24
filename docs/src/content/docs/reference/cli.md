@@ -530,14 +530,16 @@ recorded as an audit run; the remote bytes are untouched.
 
 While the destination holds [offloaded](/squirrel/guides/offloading/) files that
 nothing else is proven to hold, the reset refuses, with `--yes` too, and names
-them and the commands that restore them. It also counts, without refusing, the
-unproven offloaded files that the destination has no record of.
+them and the commands that restore them. A copy on another machine doesn't count;
+for a volume that syncs to one, the reset names the machine. It also counts,
+without refusing, the offloaded files that the destination has no record of and
+no other destination is proven to hold.
 
 | Flag | Default | Meaning |
 |---|---|---|
 | `--yes` | `false` | Confirm the reset; required to actually clear state. |
 | `--dry-run` | `false` | Print what would be cleared, and whether the reset would refuse, without changing anything. |
-| `--forget-offloaded` | `false` | Reset although offloaded files that can't be restored are forgotten with it. |
+| `--forget-offloaded` | `false` | Reset although the listed offloaded files are forgotten with it. |
 
 Use it to recover a wrecked or repointed destination — see
 [Resetting a wrecked destination](/squirrel/guides/recovery/#resetting-a-wrecked-destination).
