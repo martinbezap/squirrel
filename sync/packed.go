@@ -194,12 +194,8 @@ func previewPacks(small []store.PathDelta, packSize int64) PackPreview {
 
 // translate plans every present content of the volume the destination has no
 // record of, in the delta or not, and routes it by dest.PackThreshold (see
-// routeBySize). The delta's other present contents count as recorded, once
-// the root is seen to hold what their records name.
+// routeBySize). The delta's other present contents count as recorded.
 func (h *packedHandler) translate(ctx context.Context, p pushPlan) (*packedOps, error) {
-	if err := h.requireRecordedUploads(ctx, p.volumeID); err != nil {
-		return nil, err
-	}
 	missing, err := h.store.ListContentMissingOnDestination(ctx, p.volumeID, h.dest.Name)
 	if err != nil {
 		return nil, fmt.Errorf("list content missing on %q: %w", h.dest.Name, err)
@@ -216,41 +212,98 @@ func (h *packedHandler) translate(ctx context.Context, p pushPlan) (*packedOps, 
 	}, nil
 }
 
-// requireRecordedUploads holds a push to what it leaves out on the strength
-// of a record: each such object and pack is at the root, at its recorded
-// size. A root that lacks one is another root, or was wiped or damaged.
-func (h *packedHandler) requireRecordedUploads(ctx context.Context, volumeID int64) error {
+// checkRecords looks at the root for every object and pack recorded on the
+// destination, at its recorded size. A root that lacks one the volume relies
+// on is another root, or was wiped or damaged.
+func (h *packedHandler) checkRecords(ctx context.Context, volumeID int64, withdraw bool) error {
+	lacking, err := h.lackingUploads(ctx, volumeID)
+	if err != nil {
+		return err
+	}
+	var withdrawErr error
+	if withdraw {
+		withdrawErr = h.withdrawProof(ctx, lacking)
+	}
+	return errors.Join(h.refuseLacking(lacking), withdrawErr)
+}
+
+// lackingUploads lists the records whose object or pack the root does not
+// hold.
+func (h *packedHandler) lackingUploads(ctx context.Context, volumeID int64) ([]store.RecordedUpload, error) {
 	recorded, err := h.store.ListRecordedUploads(ctx, volumeID, h.dest.Name)
 	if err != nil || len(recorded) == 0 {
-		return err
+		return nil, err
 	}
 	objects, err := h.fileSizes(ctx, ObjectsDirName)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	packs, err := h.fileSizes(ctx, PacksDirName)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	lacking := map[int64]int64{}
-	for _, r := range recorded {
-		held, name := objects, h.objectName
-		if r.InPack {
-			held, name = packs, h.packName
+	return slices.DeleteFunc(recorded, func(r store.RecordedUpload) bool {
+		held := objects
+		if r.PackID != 0 {
+			held = packs
 		}
-		if size, ok := held[path.Base(name(r.Key))]; !ok || size != r.Size {
-			lacking[r.ContentID] = r.Files
+		size, ok := held[path.Base(h.uploadName(r))]
+		return ok && size == r.Size
+	}), nil
+}
+
+func (h *packedHandler) uploadName(r store.RecordedUpload) string {
+	if r.PackID != 0 {
+		return h.packName(r.Key)
+	}
+	return h.objectName(r.Key)
+}
+
+// withdrawProof does for the lacking records what a verify pass does for the
+// artifacts it finds missing.
+func (h *packedHandler) withdrawProof(ctx context.Context, lacking []store.RecordedUpload) error {
+	pass := &packedPass{s: h.store, dest: h.dest, lostIn: map[int64]bool{}}
+	done := map[string]bool{}
+	var err error
+	for _, r := range lacking {
+		name := h.uploadName(r)
+		if done[name] {
+			continue
+		}
+		done[name] = true
+		if r.PackID != 0 {
+			err = pass.losePack(ctx, store.RemotePackRecord{RemotePack: store.RemotePack{PackID: r.PackID}})
+		} else {
+			err = pass.loseObject(ctx, store.RemoteObjectRecord{RemoteObject: store.RemoteObject{ContentID: r.ContentID}})
+		}
+		if err != nil {
+			break
 		}
 	}
-	if len(lacking) == 0 {
+	return errors.Join(err, demoteVolumes(ctx, h.store, h.dest.Name, pass.lostIn))
+}
+
+func (h *packedHandler) refuseLacking(lacking []store.RecordedUpload) error {
+	files := map[int64]int64{}
+	var first string
+	for _, r := range lacking {
+		if r.Files == 0 {
+			continue
+		}
+		files[r.ContentID] = r.Files
+		if first == "" {
+			first = h.uploadName(r)
+		}
+	}
+	if len(files) == 0 {
 		return nil
 	}
-	var files int64
-	for _, n := range lacking {
-		files += n
+	var total int64
+	for _, n := range files {
+		total += n
 	}
-	return fmt.Errorf("destination %q: the root at %s lacks %d file(s) squirrel records uploading there, so it is another root, or was wiped or damaged. Put the right root back in the config, or run `squirrel destination reset %s` and then sync each volume with `--init`: %w",
-		h.dest.Name, h.art.where("."), files, h.dest.Name, ErrRefused)
+	return fmt.Errorf("destination %q: the root at %s lacks %d file(s) squirrel records uploading there, the first in %s, so it is another root, or was wiped or damaged. Put the right root or the missing files back, then run `squirrel verify %s`. Otherwise restore the files that exist only there, run `squirrel destination reset %s` and sync each volume with `--init`: %w",
+		h.dest.Name, h.art.where("."), total, first, h.dest.Name, h.dest.Name, ErrRefused)
 }
 
 // fileSizes lists the files of a destination-root directory with their
