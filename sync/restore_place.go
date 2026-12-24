@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -16,7 +18,7 @@ import (
 
 // restorePlacer lands restored files in a target tree. Each file streams
 // into a temporary file beside its path while it is hashed, is checked,
-// stamped and flushed, and is then renamed over the path: a crash never
+// flushed and stamped, and is then renamed over the path: a crash never
 // leaves a half-written file at a path, and bytes that fail their check
 // never reach one. With preserve, a file the path already held first moves
 // into .squirrel-restore-history/run-<id>/, without replacing anything there.
@@ -74,33 +76,71 @@ func createStaged(dst string) (*os.File, error) {
 	return os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 }
 
-// stageRestored streams r into a fresh temporary file beside dst while
-// hashing it, and returns the file's name once its bytes check out, carry
-// mtime, and are flushed to disk.
+// stageRestored streams r into a temporary file beside dst while hashing it,
+// and returns the file's name once its bytes check out, are flushed to disk,
+// and carry mtime.
 func stageRestored(dst string, r io.Reader, want []byte, mtime time.Time) (string, int64, error) {
 	f, err := createStaged(dst)
 	if err != nil {
 		return "", 0, err
 	}
-	h := blake3.New()
-	n, err := io.CopyBuffer(io.MultiWriter(f, h), r, make([]byte, copyBufferSize))
-	if err == nil && want != nil && !bytes.Equal(h.Sum(nil), want) {
-		err = fmt.Errorf("the bytes hash to %s, want %s", hex.EncodeToString(h.Sum(nil)), hex.EncodeToString(want))
-	}
+	wrote, err := f.Stat()
+	var n int64
 	if err == nil {
-		err = os.Chtimes(f.Name(), mtime, mtime)
-	}
-	if err == nil {
-		err = f.Sync()
+		n, err = writeStaged(f, r, want)
 	}
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
+	own, claimErr := claimStaged(f.Name(), wrote)
+	if err == nil {
+		err = claimErr
+	}
+	if err == nil {
+		err = os.Chtimes(own, mtime, mtime)
+	}
 	if err != nil {
-		_ = os.Remove(f.Name())
+		if claimErr == nil {
+			_ = os.Remove(own)
+		}
 		return "", 0, err
 	}
-	return f.Name(), n, nil
+	return own, n, nil
+}
+
+// writeStaged copies r into f, checks the bytes against want and flushes them.
+func writeStaged(f *os.File, r io.Reader, want []byte) (int64, error) {
+	h := blake3.New()
+	n, err := io.CopyBuffer(io.MultiWriter(f, h), r, make([]byte, copyBufferSize))
+	if err != nil {
+		return n, err
+	}
+	if want != nil && !bytes.Equal(h.Sum(nil), want) {
+		return n, fmt.Errorf("the bytes hash to %s, want %s", hex.EncodeToString(h.Sum(nil)), hex.EncodeToString(want))
+	}
+	return n, f.Sync()
+}
+
+// claimStaged moves the staged file from the name every restore of its path
+// shares to one of this restore's own, so that stamping and placing it reach
+// the file wrote describes and no other. Another restore's file goes back to
+// the shared name.
+func claimStaged(shared string, wrote fs.FileInfo) (string, error) {
+	errTaken := errors.New("another restore is writing this file")
+	own := shared + "-" + strconv.FormatUint(rand.Uint64(), 36)
+	if err := os.Rename(shared, own); errors.Is(err, os.ErrNotExist) {
+		return "", errTaken
+	} else if err != nil {
+		return "", err
+	}
+	held, err := os.Lstat(own)
+	if err != nil {
+		return "", err
+	}
+	if !os.SameFile(wrote, held) {
+		return "", errors.Join(errTaken, os.Rename(own, shared))
+	}
+	return own, nil
 }
 
 // commit renames the staged file over rel, first moving a file rel holds

@@ -164,3 +164,48 @@ func TestInterruptedContentRestoreFails(t *testing.T) {
 		})
 	}
 }
+
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
+
+// TestConcurrentRestoresNeverPlaceAPartialFile: a second restore of a path,
+// still writing when the first one is done, leaves the first one nothing to
+// place: it reports the second, which then places its own complete bytes.
+func TestConcurrentRestoresNeverPlaceAPartialFile(t *testing.T) {
+	dir := t.TempDir()
+	pl := restorePlacer{target: dir}
+	dst := filepath.Join(dir, "a.txt")
+	halfWritten, finish, second := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	pause := readerFunc(func([]byte) (int, error) {
+		close(halfWritten)
+		<-finish
+		return 0, io.EOF
+	})
+	startSecond := readerFunc(func([]byte) (int, error) {
+		go func() {
+			r := io.MultiReader(strings.NewReader("sec"), pause, strings.NewReader("ond"))
+			_, err := pl.place("a.txt", r, nil, time.Unix(2, 0))
+			second <- err
+		}()
+		<-halfWritten
+		return 0, io.EOF
+	})
+
+	_, err := pl.place("a.txt", io.MultiReader(startSecond, strings.NewReader("first")), nil, time.Unix(1, 0))
+
+	if err == nil || !strings.Contains(err.Error(), "another restore is writing this file") {
+		t.Errorf("first place = %v, want it to report the other restore", err)
+	}
+	if got, readErr := os.ReadFile(dst); !errors.Is(readErr, os.ErrNotExist) {
+		t.Errorf("a.txt = %q (%v) while the second restore is half way, want no file", got, readErr)
+	}
+	close(finish)
+	if err := <-second; err != nil {
+		t.Fatalf("second place: %v", err)
+	}
+	if fi, err := os.Stat(dst); err != nil || readFile(t, dst) != "second" || !fi.ModTime().Equal(time.Unix(2, 0)) {
+		t.Errorf("a.txt = %v, %v; want the second restore's bytes and time", fi, err)
+	}
+	onlyFiles(t, dir, "a.txt")
+}
