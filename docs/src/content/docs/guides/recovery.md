@@ -83,7 +83,9 @@ them takes a reset:
    again. A missing file needs no such step.
 3. `squirrel destination reset <destination> --yes`, then
    `squirrel sync <volume> --to <destination>` for every volume that uses it.
-4. `squirrel verify <destination>` clears the alarm once everything checks out.
+4. `squirrel verify <destination>` checks everything it holds now. Then
+   `squirrel verify ack <destination>` clears the alarm, which a pass can't do
+   after a reset.
 
 ## Rebuilding a machine from its hub
 

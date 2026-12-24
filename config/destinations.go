@@ -505,8 +505,8 @@ func (d *Destination) Verifiable() bool { return d.Type != "kopia" }
 // upgrades a presence+size component. When it returns false, reason names
 // the structural gap for the caller's message; it is empty when capable.
 //
-// The packed layout advances once every object and pack behind a volume has
-// a fingerprint, confirmed as it landed, and kopia's own repository
+// The packed layout is content-verified once every object and pack behind a
+// volume has a fingerprint, confirmed as it landed, and kopia's own repository
 // verification is capable outright. So is a local mirror: every copy it
 // writes is read back through BLAKE3 before it is committed, and `squirrel
 // verify` re-reads them. An sftp mirror reads nothing back, and its paths —

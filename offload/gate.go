@@ -268,9 +268,9 @@ func notVerifiedCure(target string, recorded, fingerprinted bool) string {
 	case !recorded:
 		return fmt.Sprintf("a plain `squirrel sync` writes the copy to %s again", target)
 	case fingerprinted:
-		return fmt.Sprintf("`squirrel verify` found its object or pack gone or changed: put the right bytes back and run `squirrel verify %s`, or move a changed file away, run `squirrel destination reset %s --yes` and sync again", target, target)
+		return fmt.Sprintf("`squirrel verify` found its object or pack gone or changed: put the right bytes back and run `squirrel verify %s`, or restore the files offloaded to %s, move a changed file away, run `squirrel destination reset %s --yes` and sync again", target, target, target)
 	default:
-		return fmt.Sprintf("it landed without a fingerprint, and a sync alone doesn't send it again: once %s's server runs its hash command, run `squirrel destination reset %s --yes`, then `squirrel sync`", target, target)
+		return fmt.Sprintf("it landed without a fingerprint, and a sync alone doesn't send it again: once %s's server runs its hash command, restore the files offloaded there, run `squirrel destination reset %s --yes`, then `squirrel sync`", target, target)
 	}
 }
 
