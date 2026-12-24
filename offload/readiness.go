@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -18,6 +19,8 @@ type ReadinessOptions struct {
 	// volume has no offload policy, and Readiness reports Applicable=false
 	// without evaluating anything.
 	Require []string
+	// RequireDests is Options.RequireDests.
+	RequireDests map[string]*config.Destination
 	// MaxEvidenceAge is the volume's offload_max_evidence_age; it feeds the
 	// same time-based staleness gate an offload would apply. Zero disables
 	// the staleness policy.
@@ -57,7 +60,7 @@ func Readiness(ctx context.Context, s *store.Store, opts ReadinessOptions) (Read
 		return ReadinessReport{Applicable: false}, nil
 	}
 	now := time.Now()
-	g, err := loadGate(ctx, s, opts.VolumeID, opts.Require, now.UnixNano(), opts.MaxEvidenceAge)
+	g, err := loadGate(ctx, s, opts.VolumeID, opts.Require, opts.RequireDests, now.UnixNano(), opts.MaxEvidenceAge)
 	if err != nil {
 		return ReadinessReport{}, err
 	}

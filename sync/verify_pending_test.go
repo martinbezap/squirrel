@@ -43,13 +43,18 @@ func (f *nativeContentFixture) losesHashCommand() (restore func()) {
 	return func() { f.pair.Destination.Params = maps.Clone(params) }
 }
 
+// declared is the config's destination table holding d alone.
+func declared(d *config.Destination) map[string]*config.Destination {
+	return map[string]*config.Destination{d.Name: d}
+}
+
 // eligible is how many of the volume's files the offload gate would delete
 // on the strength of the fixture's destination.
 func (f *nativeContentFixture) eligible(t *testing.T) int {
 	t.Helper()
 	res, err := offload.Readiness(context.Background(), f.store, offload.ReadinessOptions{
 		VolumeID: f.volumeID(t),
-		Require:  []string{"vault"},
+		Require:  []string{"vault"}, RequireDests: declared(f.pair.Destination),
 	})
 	if err != nil {
 		t.Fatalf("offload readiness: %v", err)

@@ -2,6 +2,7 @@ package status
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"time"
 
@@ -145,7 +146,7 @@ func fleetRefs(cfg *config.Config, targets []TargetStatus, ev fleetEvidence) []f
 // buildFleetPlace assembles one row: what the place is missing, whether it
 // holds anything this node has not seen, the three ages, and the severity.
 func buildFleetPlace(ctx context.Context, s *store.Store, vol *config.Volume, volID int64, ref fleetRef, ev fleetEvidence, now time.Time) (FleetPlace, error) {
-	comps := ev.comps[ref.name]
+	comps := fleetComponents(ev.comps[ref.name], ref.kind)
 	p := FleetPlace{
 		Name:         ref.name,
 		Kind:         ref.kind,
@@ -169,6 +170,14 @@ func buildFleetPlace(ctx context.Context, s *store.Store, vol *config.Volume, vo
 	p.Stale = budget > 0 && (p.AsOfAgo == nil || *p.AsOfAgo > budget)
 	p.Level = fleetLevel(p, vol)
 	return p, nil
+}
+
+// fleetComponents leaves out this node's own records from before a configured
+// peer became a destination, or a destination a peer.
+func fleetComponents(comps []store.DestinationRunID, kind TargetKind) []store.DestinationRunID {
+	return slices.DeleteFunc(slices.Clone(comps), func(c store.DestinationRunID) bool {
+		return kind != KindRelayed && !c.SourceNodeID.Valid && !c.FitsTarget(kind == KindDestination)
+	})
 }
 
 // fleetLastSync is the age of this node's last successful push to the

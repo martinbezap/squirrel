@@ -93,9 +93,18 @@ func seedPresenceSize(t *testing.T, upload func(s *store.Store, contentID, runID
 	return s, root
 }
 
+// destinationsNamed declares the targets as destinations of this machine.
+func destinationsNamed(names ...string) map[string]*config.Destination {
+	dests := map[string]*config.Destination{}
+	for _, name := range names {
+		dests[name] = &config.Destination{Name: name, Type: "local", Layout: config.LayoutPacked}
+	}
+	return dests
+}
+
 func assertNotVerified(t *testing.T, s *store.Store, root string) {
 	t.Helper()
-	rep, err := Offload(context.Background(), s, root, Options{Name: volName, Paths: []string{"."}, Require: []string{"offsite"}})
+	rep, err := Offload(context.Background(), s, root, Options{Name: volName, Paths: []string{"."}, Require: []string{"offsite"}, RequireDests: destinationsNamed("offsite")})
 	if err != nil {
 		t.Fatalf("Offload: %v", err)
 	}
@@ -106,7 +115,7 @@ func assertNotVerified(t *testing.T, s *store.Store, root string) {
 
 func assertOffloaded(t *testing.T, s *store.Store, root string) {
 	t.Helper()
-	rep, err := Offload(context.Background(), s, root, Options{Name: volName, Paths: []string{"."}, Require: []string{"offsite"}})
+	rep, err := Offload(context.Background(), s, root, Options{Name: volName, Paths: []string{"."}, Require: []string{"offsite"}, RequireDests: destinationsNamed("offsite")})
 	if err != nil {
 		t.Fatalf("Offload: %v", err)
 	}
@@ -332,7 +341,7 @@ func TestOffloadOldEvidenceRefused(t *testing.T) {
 			}
 			recordPush(t, s, v.ID, "usb")
 
-			rep, err := Offload(ctx, s, root, Options{Name: volName, Paths: []string{"."}, Require: []string{"usb"}})
+			rep, err := Offload(ctx, s, root, Options{Name: volName, Paths: []string{"."}, Require: []string{"usb"}, RequireDests: destinationsNamed("usb")})
 			if err != nil {
 				t.Fatalf("Offload: %v", err)
 			}
@@ -421,7 +430,7 @@ func TestOffloadFingerprintVerifiedLocalNeedsItsOwnFingerprint(t *testing.T) {
 	t.Run("no fingerprint refuses", func(t *testing.T) {
 		s, root, _, _ := seed(t)
 		rep, err := Offload(context.Background(), s, root, Options{
-			Name: volName, Paths: []string{"."}, Require: []string{target},
+			Name: volName, Paths: []string{"."}, Require: []string{target}, RequireDests: destinationsNamed(target),
 		})
 		if err != nil {
 			t.Fatalf("Offload: %v", err)
@@ -436,7 +445,7 @@ func TestOffloadFingerprintVerifiedLocalNeedsItsOwnFingerprint(t *testing.T) {
 		ctx := context.Background()
 		insertObject(t, s, row.ContentID, pushRun, target, true)
 		rep, err := Offload(ctx, s, root, Options{
-			Name: volName, Paths: []string{"."}, Require: []string{target},
+			Name: volName, Paths: []string{"."}, Require: []string{target}, RequireDests: destinationsNamed(target),
 		})
 		if err != nil {
 			t.Fatalf("Offload: %v", err)

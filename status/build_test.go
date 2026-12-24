@@ -96,7 +96,7 @@ func TestBuildFullyDurable(t *testing.T) {
 	}
 	recordSuccessfulSync(t, s, v.ID, "dest")
 
-	cfg := cfgFor("photos", root, []string{"dest"}, []string{"dest"}, []string{"dest"}, nil)
+	cfg := cfgFor("photos", root, []string{"dest"}, []string{"dest"}, nil, []string{"dest"})
 	rep, err := Build(ctx, s, cfg)
 	if err != nil {
 		t.Fatalf("Build: %v", err)
@@ -112,7 +112,7 @@ func TestBuildFullyDurable(t *testing.T) {
 		t.Fatalf("targets = %d, want 1", len(vs.Targets))
 	}
 	tg := vs.Targets[0]
-	if tg.Kind != KindDestination || !tg.SyncTarget || !tg.Required {
+	if tg.Kind != KindNode || !tg.SyncTarget || !tg.Required {
 		t.Errorf("target role wrong: %+v", tg)
 	}
 	if tg.Standing != StandingNone || tg.SyncLevel != LevelOK {
@@ -291,7 +291,7 @@ func TestBuildSkipOffloadReadiness(t *testing.T) {
 		t.Fatalf("seed vector: %v", err)
 	}
 	recordSuccessfulSync(t, s, v.ID, "dest")
-	cfg := cfgFor("photos", root, []string{"dest"}, []string{"dest"}, []string{"dest"}, nil)
+	cfg := cfgFor("photos", root, []string{"dest"}, []string{"dest"}, nil, []string{"dest"})
 
 	skipped, err := BuildWithOptions(ctx, s, cfg, Options{SkipOffloadReadiness: true})
 	if err != nil {

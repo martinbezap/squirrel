@@ -36,7 +36,10 @@ destination/node namespace that `sync_to` uses.
 
 A file is freed on proof this machine recorded itself: its own syncs to a target
 and its own verify passes over it. So name targets that this machine syncs to,
-either a destination or a peer node that received the files from here.
+either a destination or a peer node that received the files from here. The proof
+also has to fit what the name is in the config now: a destination passes only on
+records of its own uploads and any other name only on a peer sync, so a name that
+changes from one to the other refuses until the next sync to it.
 
 For a peer node, what counts is that this machine sent it the file. A file
 deleted on the peer afterwards is still freed here until the next sync, and that

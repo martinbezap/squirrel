@@ -21,7 +21,7 @@ const v21Photo = "a photo from before the upgrade"
 
 // seedV21 records, the way a schema-21 index holds it, one file of volume
 // pics, a successful sync to usb and to offsite, and for each a
-// content-verified component at a high run. That schema names no source: usb's
+// component at a high run. That schema names no source: usb's
 // stands for this node's own, offsite's for one a pull brought in.
 func seedV21(t *testing.T, dbPath, volDir string) {
 	t.Helper()
@@ -52,8 +52,8 @@ func seedV21(t *testing.T, dbPath, volDir string) {
 		{`INSERT INTO files (folder_id, name, content_id, mtime_ns, status, first_seen_run_id, last_seen_run_id, indexed_at_ns)
 			VALUES (1, 'a.txt', 1, ?, 'present', 1, 1, 2)`, []any{info.ModTime().UnixNano()}},
 		{`INSERT INTO destination_run_ids (volume_id, destination, origin_node_id, origin_run_id, updated_at_ns, verify_method)
-			SELECT 1, 'usb', id, 1000, 7, 'peer-blake3' FROM nodes WHERE name = 'lap'
-			UNION ALL SELECT 1, 'offsite', id, 1000, 7, 'peer-blake3' FROM nodes WHERE name = 'lap'`, nil},
+			SELECT 1, 'usb', id, 1000, 7, 'fingerprint-verified' FROM nodes WHERE name = 'lap'
+			UNION ALL SELECT 1, 'offsite', id, 1000, 7, 'fingerprint-verified' FROM nodes WHERE name = 'lap'`, nil},
 	} {
 		if _, err := db.ExecContext(ctx, stmt.sql, stmt.args...); err != nil {
 			t.Fatalf("seed %q: %v", stmt.sql, err)
@@ -91,7 +91,12 @@ func TestOffloadOnAnUpgradedIndexWaitsForTheNextPush(t *testing.T) {
 			t.Errorf("status says %s is durable = %q before any push of this binary", target.Name, got)
 		}
 	}
-	res := offloadPhoto(t, s, volDir)
+	res := offloadPhoto(t, s, cfg, volDir)
+	for _, f := range res.Failures {
+		if f.Kind != offload.FailureNoEvidence {
+			t.Errorf("before a push: %s refuses as %q, want the old component ignored", f.Target, f.Kind)
+		}
+	}
 	if _, err := os.Lstat(filepath.Join(volDir, "a.txt")); err != nil || len(res.Failures) != 2 {
 		t.Fatalf("before a push: file %v, result %+v; want it kept and both targets refusing", err, res)
 	}
@@ -102,7 +107,7 @@ func TestOffloadOnAnUpgradedIndexWaitsForTheNextPush(t *testing.T) {
 			t.Fatalf("push to %s: status=%q err=%v warnings=%v", name, rep.Status, err, rep.Warnings)
 		}
 	}
-	if res := offloadPhoto(t, s, volDir); res.Outcome != offload.OutcomeOffloaded {
+	if res := offloadPhoto(t, s, cfg, volDir); res.Outcome != offload.OutcomeOffloaded {
 		t.Fatalf("after the pushes = %+v, want it offloaded", res)
 	}
 }
@@ -124,10 +129,10 @@ func v21Config(t *testing.T, root, volDir string) *config.Config {
 	return cfg
 }
 
-func offloadPhoto(t *testing.T, s *store.Store, volDir string) offload.FileResult {
+func offloadPhoto(t *testing.T, s *store.Store, cfg *config.Config, volDir string) offload.FileResult {
 	t.Helper()
 	rep, err := offload.Offload(context.Background(), s, volDir, offload.Options{
-		Name: "pics", Paths: []string{"a.txt"}, Require: []string{"usb", "offsite"},
+		Name: "pics", Paths: []string{"a.txt"}, Require: []string{"usb", "offsite"}, RequireDests: cfg.Destinations,
 	})
 	if err != nil || len(rep.Results) != 1 {
 		t.Fatalf("offload: %+v, %v", rep.Results, err)

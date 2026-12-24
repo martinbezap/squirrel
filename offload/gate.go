@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -45,7 +46,7 @@ type gate struct {
 	maxEvidenceAge time.Duration
 }
 
-func loadGate(ctx context.Context, s *store.Store, volumeID int64, require []string, nowNs int64, maxEvidenceAge time.Duration) (*gate, error) {
+func loadGate(ctx context.Context, s *store.Store, volumeID int64, require []string, dests map[string]*config.Destination, nowNs int64, maxEvidenceAge time.Duration) (*gate, error) {
 	self, err := s.GetSelfNode(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("lookup self node: %w", err)
@@ -68,7 +69,7 @@ func loadGate(ctx context.Context, s *store.Store, volumeID int64, require []str
 		}
 		vector := make(map[int64]component, len(components))
 		for _, c := range components {
-			if !c.CountsAsProof() {
+			if !c.CountsAsProof(dests[target] != nil) {
 				continue
 			}
 			vector[c.OriginNodeID] = component{coveredRun: c.OriginRunID, method: c.VerifyMethod, verifiedAt: c.VerifiedAtNs}

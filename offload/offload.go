@@ -45,10 +45,11 @@ type Options struct {
 	Require []string
 	// RequireDests carries the resolved destination config for each
 	// required target that is configured locally, keyed by target name.
-	// Offload consults it once up front to fail fast when a required
-	// target is structurally incapable of ever satisfying the durability
-	// gate (see checkTargetsCanGate). A nil map skips the pre-check. It
-	// never changes a per-file gate decision.
+	// Offload consults it up front to fail fast when a required target is
+	// structurally incapable of ever satisfying the durability gate (see
+	// checkTargetsCanGate), and the gate reads a target in it as a
+	// destination and any other as a peer node (see
+	// store.DestinationRunID.CountsAsProof).
 	RequireDests map[string]*config.Destination
 	// MaxEvidenceAge, when positive, refuses any required target whose
 	// durability evidence was last re-verified longer ago than this in
@@ -162,7 +163,7 @@ func Offload(ctx context.Context, s *store.Store, root string, opts Options) (re
 		return Report{}, err
 	}
 	now := time.Now()
-	g, err := loadGate(ctx, s, vol.ID, opts.Require, now.UnixNano(), opts.MaxEvidenceAge)
+	g, err := loadGate(ctx, s, vol.ID, opts.Require, opts.RequireDests, now.UnixNano(), opts.MaxEvidenceAge)
 	if err != nil {
 		return Report{}, err
 	}

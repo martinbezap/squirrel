@@ -154,6 +154,7 @@ func buildVolume(ctx context.Context, s *store.Store, cfg *config.Config, self s
 	readiness, err := offload.Readiness(ctx, s, offload.ReadinessOptions{
 		VolumeID:       dbVol.ID,
 		Require:        vol.OffloadRequires,
+		RequireDests:   cfg.Destinations,
 		MaxEvidenceAge: vol.OffloadMaxEvidenceAge,
 	})
 	if err != nil {
@@ -228,7 +229,7 @@ func buildTarget(ctx context.Context, s *store.Store, cfg *config.Config, self s
 	}
 	ts.SyncLevel = syncLevel(ts, lastTerminal)
 	if indexed {
-		dur, err := buildDurability(ctx, s, volID, self, selfMax, vol, name, now)
+		dur, err := buildDurability(ctx, s, volID, self, selfMax, vol, name, ts.Kind, now)
 		if err != nil {
 			return TargetStatus{}, err
 		}

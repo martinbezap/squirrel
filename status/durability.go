@@ -14,7 +14,7 @@ import (
 // recorded evidence returns nil (nothing to report). A target counts what
 // counts as proof for the offload gate, and on a required target a
 // kopia-verify component leaves it uncovered.
-func buildDurability(ctx context.Context, s *store.Store, volID int64, self store.Node, selfMax int64, vol *config.Volume, name string, now time.Time) (*Durability, error) {
+func buildDurability(ctx context.Context, s *store.Store, volID int64, self store.Node, selfMax int64, vol *config.Volume, name string, kind TargetKind, now time.Time) (*Durability, error) {
 	unpushed, err := canNeverFree(ctx, s, volID, vol, name)
 	if err != nil {
 		return nil, err
@@ -27,7 +27,7 @@ func buildDurability(ctx context.Context, s *store.Store, volID int64, self stor
 		return nil, err
 	}
 	required := contains(vol.OffloadRequires, name)
-	hasComp = hasComp && comp.CountsAsProof()
+	hasComp = hasComp && comp.CountsAsProof(kind == KindDestination)
 	if !required && !hasComp {
 		return nil, nil
 	}

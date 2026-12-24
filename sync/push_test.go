@@ -429,7 +429,7 @@ func (v twoVolumes) dryRun(t *testing.T, volume string) (Report, error) {
 func (v twoVolumes) requireFreeable(t *testing.T, volume string, want int) {
 	t.Helper()
 	rep, err := offload.Offload(context.Background(), v.store, v.vols[volume].Path, offload.Options{
-		Name: volume, Paths: []string{"."}, Require: []string{"one"}, DryRun: true,
+		Name: volume, Paths: []string{"."}, Require: []string{"one"}, RequireDests: declared(v.dest), DryRun: true,
 	})
 	if err != nil || rep.Offloaded != want {
 		t.Fatalf("offload %s would free %d file(s), err=%v; want %d: %+v", volume, rep.Offloaded, err, want, rep.Results)

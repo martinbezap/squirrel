@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -180,6 +181,15 @@ func verifyOffsite(t *testing.T, s *store.Store, dest *config.Destination) {
 	t.Logf("verify offsite: clean=%v err=%v", rep.Clean(), err)
 }
 
+// lapDestinations is the destination table of the laptop's config, which
+// declares offsite once the volume syncs there.
+func (p *peerWord) lapDestinations() map[string]*config.Destination {
+	if !slices.Contains(p.lapVol.SyncTo, "offsite") {
+		return nil
+	}
+	return declared(p.offsite)
+}
+
 func (p *peerWord) offload(t *testing.T, rel string) offload.FileResult {
 	t.Helper()
 	v, err := p.lap.GetVolumeByName(context.Background(), "pics")
@@ -195,7 +205,7 @@ func (p *peerWord) offload(t *testing.T, rel string) offload.FileResult {
 		t.Logf("lap holds for %s: origin=%d run=%d method=%q from_peer=%v", target, c.OriginNodeID, c.OriginRunID, c.VerifyMethod, c.SourceNodeID.Valid)
 	}
 	rep, err := offload.Offload(context.Background(), p.lap, p.lapVol.Path, offload.Options{
-		Name: "pics", Paths: []string{rel}, Require: p.lapVol.OffloadRequires,
+		Name: "pics", Paths: []string{rel}, Require: p.lapVol.OffloadRequires, RequireDests: p.lapDestinations(),
 	})
 	if err != nil || len(rep.Results) != 1 {
 		t.Fatalf("offload %s: results=%+v err=%v", rel, rep.Results, err)
