@@ -42,7 +42,7 @@ func refusedRunSpec(ctx context.Context, s *store.Store, volID int64, p Pair) (s
 	if p.Node == nil {
 		return spec, nil
 	}
-	peer, err := s.GetOrCreatePeerNode(ctx, p.Node.Name, p.Node.Endpoint.String(), true)
+	peer, err := s.GetOrCreatePeerNode(ctx, p.Node.Name, p.Node.Endpoint.String(), false)
 	if err != nil {
 		return spec, fmt.Errorf("record peer node: %w", err)
 	}
