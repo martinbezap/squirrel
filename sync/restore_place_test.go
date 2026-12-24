@@ -105,22 +105,25 @@ func TestPlaceReplacesOrPreserves(t *testing.T) {
 	}
 }
 
-// TestRestoreReplacesItsLeftover: a restore killed while writing a file leaves
-// its staged bytes beside it, and the next restore of that file removes them.
+// TestRestoreReplacesItsLeftover: a restore removes the staged file a killed
+// one left in a directory it places into, and nothing else of a like name.
 func TestRestoreReplacesItsLeftover(t *testing.T) {
 	dir := t.TempDir()
-	leftover := filepath.Join(dir, ".squirrel-restore-"+stagingKey("a.txt")[:16])
-	if err := os.WriteFile(leftover, []byte("half a fi"), 0o600); err != nil {
+	if err := os.Mkdir(filepath.Join(dir, RestoreHistoryDirName), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{".squirrel-restore-1234567", ".squirrel-restore-notes.txt"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("half a fi"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	pl := restorePlacer{target: dir}
+	if _, err := pl.place("a.txt", strings.NewReader("alpha"), nil, time.Unix(1, 0)); err != nil {
 		t.Fatal(err)
 	}
 
-	if _, err := (restorePlacer{target: dir}).place("a.txt", strings.NewReader("alpha"), nil, time.Unix(1, 0)); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := os.Lstat(leftover); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("leftover is still there (err=%v)", err)
-	}
+	onlyFiles(t, dir, RestoreHistoryDirName, ".squirrel-restore-notes.txt", "a.txt")
 }
 
 // interrupted reports itself cancelled to code that asks between files. Its
@@ -169,13 +172,17 @@ type readerFunc func([]byte) (int, error)
 
 func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
 
-// TestConcurrentRestoresNeverPlaceAPartialFile: a second restore of a path,
-// still writing when the first one is done, leaves the first one nothing to
-// place: it reports the second, which then places its own complete bytes.
+// TestConcurrentRestoresNeverPlaceAPartialFile: with a second restore of a
+// path half way through writing it, the first one either places its complete
+// bytes or reports an error.
 func TestConcurrentRestoresNeverPlaceAPartialFile(t *testing.T) {
 	dir := t.TempDir()
-	pl := restorePlacer{target: dir}
 	dst := filepath.Join(dir, "a.txt")
+	restore := func(r io.Reader) error {
+		pl := restorePlacer{target: dir}
+		_, err := pl.place("a.txt", r, nil, time.Unix(1, 0))
+		return err
+	}
 	halfWritten, finish, second := make(chan struct{}), make(chan struct{}), make(chan error, 1)
 	pause := readerFunc(func([]byte) (int, error) {
 		close(halfWritten)
@@ -183,29 +190,20 @@ func TestConcurrentRestoresNeverPlaceAPartialFile(t *testing.T) {
 		return 0, io.EOF
 	})
 	startSecond := readerFunc(func([]byte) (int, error) {
-		go func() {
-			r := io.MultiReader(strings.NewReader("sec"), pause, strings.NewReader("ond"))
-			_, err := pl.place("a.txt", r, nil, time.Unix(2, 0))
-			second <- err
-		}()
+		go func() { second <- restore(io.MultiReader(strings.NewReader("sec"), pause, strings.NewReader("ond"))) }()
 		<-halfWritten
 		return 0, io.EOF
 	})
 
-	_, err := pl.place("a.txt", io.MultiReader(startSecond, strings.NewReader("first")), nil, time.Unix(1, 0))
+	err := restore(io.MultiReader(startSecond, strings.NewReader("first")))
 
-	if err == nil || !strings.Contains(err.Error(), "another restore is writing this file") {
-		t.Errorf("first place = %v, want it to report the other restore", err)
-	}
-	if got, readErr := os.ReadFile(dst); !errors.Is(readErr, os.ErrNotExist) {
-		t.Errorf("a.txt = %q (%v) while the second restore is half way, want no file", got, readErr)
+	got, readErr := os.ReadFile(dst)
+	if complete := err == nil && string(got) == "first"; !complete && (err == nil || !errors.Is(readErr, os.ErrNotExist)) {
+		t.Errorf("first restore = %v, a.txt = %q (%v); want its complete bytes, or an error and no file", err, got, readErr)
 	}
 	close(finish)
-	if err := <-second; err != nil {
-		t.Fatalf("second place: %v", err)
-	}
-	if fi, err := os.Stat(dst); err != nil || readFile(t, dst) != "second" || !fi.ModTime().Equal(time.Unix(2, 0)) {
-		t.Errorf("a.txt = %v, %v; want the second restore's bytes and time", fi, err)
+	if err := <-second; err != nil || readFile(t, dst) != "second" {
+		t.Errorf("second restore = %v, a.txt = %q; want second", err, readFile(t, dst))
 	}
 	onlyFiles(t, dir, "a.txt")
 }
