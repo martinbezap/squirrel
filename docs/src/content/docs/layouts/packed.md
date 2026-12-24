@@ -54,6 +54,23 @@ their own key, and the per-volume directory with them. Placement maps keep their
 [Encrypted](/squirrel/layouts/encrypted/).
 :::
 
+## What a push sends
+
+A push sends what changed since the last successful sync, and every present file
+whose content the index records neither as an object nor in a pack on this
+destination. So files the destination is missing from those records arrive with
+the next `squirrel sync`, also when nothing changed locally. An upload whose
+fingerprint is still pending is recorded, and isn't sent again. The run counts as
+changed in the [run history](/squirrel/concepts/runs/), `--dry-run` reports
+these files too, and the run's manifest segment still lists only the changed
+paths: earlier segments map the others.
+
+After [`squirrel destination reset`](/squirrel/guides/recovery/#resetting-a-wrecked-destination)
+on a root that kept its files, the next sync therefore records everything again.
+An object already at its name is confirmed and kept. Small files are bundled
+anew: a bundle identical to an earlier pack has its name and is kept too, and
+any other lands as a new pack beside the old ones.
+
 ## Three-artifact durability
 
 Durability is **transactional per run and three-artifact**: a run advances the

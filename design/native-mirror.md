@@ -230,6 +230,9 @@ content layouts don't have.
 | packed | object uploads for content at or above `pack_threshold`; pack members for the rest |
 | mirror | one path write per present path whose live record doesn't hold that content |
 
+A packed push plans, besides the delta, the present content the destination has
+no upload record for.
+
 Rows that are `missing`, `offloaded` or `superseded` produce no transfer in any
 layout. A destination keeps content the source no longer has.
 
