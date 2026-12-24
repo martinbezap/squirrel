@@ -60,6 +60,9 @@ func BuildWithOptions(ctx context.Context, s *store.Store, cfg *config.Config, o
 	if rep.ConfigDrift, err = configDrift(ctx, s, rep.Now); err != nil {
 		return Report{}, err
 	}
+	if rep.Keys, err = buildKeys(ctx, s, cfg, rep.Now); err != nil {
+		return Report{}, err
+	}
 	verifyFailures, err := s.StandingVerifyFailures(ctx)
 	if err != nil {
 		return Report{}, err
@@ -159,6 +162,8 @@ func buildVolume(ctx context.Context, s *store.Store, cfg *config.Config, self s
 	readiness, err := offload.Readiness(ctx, s, offload.ReadinessOptions{
 		VolumeID:       dbVol.ID,
 		Require:        vol.OffloadRequires,
+		RequireDests:   cfg.Destinations,
+		KitRefusal:     KitRefusal,
 		MaxEvidenceAge: vol.OffloadMaxEvidenceAge,
 	})
 	if err != nil {

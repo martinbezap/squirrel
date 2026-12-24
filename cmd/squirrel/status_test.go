@@ -7,7 +7,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/mbertschler/squirrel/keys"
+	"github.com/mbertschler/squirrel/status"
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -246,4 +249,65 @@ func statusLineWith(t *testing.T, out, first, second string) string {
 	}
 	t.Fatalf("no line contains %q and %q:\n%s", first, second, out)
 	return ""
+}
+
+// TestCLIStatusKeyFileWarnings: a key file that other users can read, and one
+// that lacks a recorded key, turn an otherwise green node amber on every scope.
+func TestCLIStatusKeyFileWarnings(t *testing.T) {
+	cfg := writeStatusConfig(t)
+	runCLI(t, "--config", cfg, "index", "pics")
+	runCLI(t, "--config", cfg, "sync", "pics", "--init")
+	keyPath := filepath.Join(filepath.Dir(cfg), "key.txt")
+	content, err := keys.AddKey(nil, time.Now())
+	if err != nil {
+		t.Fatalf("AddKey: %v", err)
+	}
+	if err := keys.Write(keyPath, content); err != nil {
+		t.Fatalf("keys.Write: %v", err)
+	}
+	if out := runCLI(t, "--config", cfg, "status"); !strings.Contains(out, "overall: green") {
+		t.Fatalf("a sound key file should leave status green:\n%s", out)
+	}
+
+	if err := os.Chmod(keyPath, 0o644); err != nil {
+		t.Fatalf("chmod: %v", err)
+	}
+	for _, args := range [][]string{{"status"}, {"status", "pics"}} {
+		out, err := runCLIExpectErr(t, append([]string{"--config", cfg}, args...)...)
+		var ec exitCodeError
+		if !errors.As(err, &ec) || ec.code != 1 {
+			t.Fatalf("%v: err = %v, want exit 1", args, err)
+		}
+		wantContains(t, out, "other users can read the key file", "overall: amber")
+	}
+
+	s, err := store.Open(filepath.Join(filepath.Dir(cfg), "index.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	defer s.Close()
+	if err := os.Chmod(keyPath, 0o600); err != nil {
+		t.Fatalf("chmod: %v", err)
+	}
+	k, err := keys.Parse(content)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if _, err := s.RecordKitCheck(context.Background(), append(k.Fingerprints(), "0123456789abcdef")); err != nil {
+		t.Fatalf("RecordKitCheck: %v", err)
+	}
+	out, _ := runCLIExpectErr(t, "--config", cfg, "status")
+	wantContains(t, out, "lacks key 0123456789abcdef", "overall: amber")
+}
+
+// TestStatusKitReminderOnlyReminds: the reminder prints and leaves the traffic
+// light and the exit code alone.
+func TestStatusKitReminderOnlyReminds(t *testing.T) {
+	const reminder = "kit check due (last: 34 days ago): run `squirrel key check`"
+	var out strings.Builder
+	worst := renderStatus(&out, status.Report{Keys: status.Keys{Reminder: reminder}}, "")
+	if worst.ExitCode() != 0 {
+		t.Fatalf("exit code = %d", worst.ExitCode())
+	}
+	wantContains(t, out.String(), reminder, "overall: green")
 }

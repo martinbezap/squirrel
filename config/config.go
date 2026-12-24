@@ -76,6 +76,8 @@ type Volume struct {
 	Name   string
 	Path   string   // absolute, ~ expanded
 	SyncTo []string // destination names declared on this volume
+	// KeyFile is where the key file lies, beside the config.
+	KeyFile string
 	// OffloadRequires is the volume's offload policy: the target names
 	// (destinations or peer nodes, the same flat namespace sync_to and
 	// runs.destination use) whose recorded durability must each cover a
@@ -165,6 +167,11 @@ type Destination struct {
 	// Resolved at load time to one of the Layout* constants; an absent
 	// `layout` key resolves to LayoutMirror.
 	Layout string
+	// Encrypted reports that squirrel encrypts every file on the destination.
+	Encrypted bool
+	// KeyFile is where the key file of an encrypted destination lies, beside
+	// the config file; empty otherwise.
+	KeyFile string
 	// Params are type-specific parameters with any { env = "VAR" }
 	// references already resolved to literal strings: the login and host
 	// key settings for sftp, the repository password for kopia. Empty for
@@ -349,6 +356,9 @@ func (r *rawConfig) resolve(path string) (*Config, error) {
 			return nil, fmt.Errorf("agent: %w", err)
 		}
 		cfg.Agent = a
+	}
+	if err := cfg.placeKeyFile(); err != nil {
+		return nil, err
 	}
 	backups, err := resolveBackups(r.Backups)
 	if err != nil {

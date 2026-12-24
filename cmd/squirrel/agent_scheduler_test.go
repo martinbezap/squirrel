@@ -1,9 +1,17 @@
 package main
 
 import (
+	"context"
 	"errors"
+	"os"
+	"path/filepath"
+	"strconv"
 	"testing"
+	"time"
 
+	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/index"
+	"github.com/mbertschler/squirrel/keys"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/sync"
 )
@@ -42,5 +50,54 @@ func TestDurabilityPullStatus(t *testing.T) {
 	}
 	if got, msg := durabilityPullStatus(sync.DurabilityPullReport{}, errors.New("timeout")); got != store.RunStatusFailed || msg != "timeout" {
 		t.Fatalf("errored pull = (%q,%q), want (failed,timeout)", got, msg)
+	}
+}
+
+// A key file saved into a synced folder while the agent runs stops the next
+// scheduled sync of that volume, which records a refused run.
+func TestScheduledSyncRefusesAKeyFileThatAppears(t *testing.T) {
+	root := t.TempDir()
+	home, dst := filepath.Join(root, "home"), filepath.Join(root, "usb")
+	for _, dir := range []string{filepath.Join(home, "squirrel"), dst} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := filepath.Join(home, "squirrel", "config.toml")
+	body := "[destinations.usb]\ntype = \"local\"\nroot = " + strconv.Quote(dst) +
+		"\n[volumes.home]\npath = " + strconv.Quote(home) + "\nsync_to = [\"usb\"]\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := store.Open(filepath.Join(root, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	kick := buildSchedulerSyncRunner(config.NewLive(cfg), s)
+
+	key, err := keys.AddKey(nil, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "squirrel", "key.txt"), key, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := index.Index(context.Background(), s, home, index.Options{Name: "home"}); err != nil {
+		t.Fatal(err)
+	}
+	rep := kick(context.Background(), cfg.Volumes["home"], "usb")
+	if !errors.Is(rep.Err, sync.ErrRefused) || rep.Status != store.RunStatusRefused {
+		t.Fatalf("scheduled sync = status=%q err=%v, want a refusal", rep.Status, rep.Err)
+	}
+	if run, err := s.GetRun(context.Background(), rep.RunID); err != nil || run.Status != store.RunStatusRefused {
+		t.Fatalf("run %d = %+v, %v; want it recorded as refused", rep.RunID, run, err)
+	}
+	if held, err := os.ReadDir(dst); err != nil || len(held) != 0 {
+		t.Fatalf("the destination holds %v, %v", held, err)
 	}
 }

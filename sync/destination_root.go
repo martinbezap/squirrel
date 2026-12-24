@@ -20,9 +20,9 @@ import (
 // first use, closed when the push returns, and handed to a layout only
 // behind a name guard and bounded by progress.
 type destinationRoot struct {
-	store     *store.Store
-	dest      *config.Destination
-	volumeDir string // the volume's directory under the root
+	store  *store.Store
+	dest   *config.Destination
+	volume string // the volume's name
 	// openTransport opens the destination root; tests wrap it to inject
 	// faults.
 	openTransport func(context.Context, *config.Destination) (transport, error)
@@ -32,28 +32,66 @@ type destinationRoot struct {
 	// Flush is allowed the time to write.
 	unflushed atomic.Int64
 
-	raw transport // opened on first use, closed by close
+	raw        transport // opened on first use, closed by close
+	openedRoot           // known once the root is open
 }
 
-func newDestinationRoot(s *store.Store, dest *config.Destination, volumeDir string) *destinationRoot {
-	return &destinationRoot{store: s, dest: dest, volumeDir: volumeDir, openTransport: openDestinationTransport, stallTimeout: DefaultStallTimeout}
+func newDestinationRoot(s *store.Store, dest *config.Destination, volume string) *destinationRoot {
+	return &destinationRoot{store: s, dest: dest, volume: volume, openTransport: openDestinationTransport, stallTimeout: DefaultStallTimeout}
 }
 
-// guarded is the destination root behind guard, bounded by progress.
-func (h *destinationRoot) guarded(ctx context.Context, guard nameGuard) (transport, error) {
-	if h.raw == nil {
-		raw, err := h.openTransport(ctx, h.dest)
-		if err != nil {
-			return nil, err
-		}
-		h.raw = raw
+// open opens the root for a push, which needs the root marker of an
+// encrypted destination to open, when there is one.
+func (h *destinationRoot) open(ctx context.Context) error {
+	if h.raw != nil {
+		return nil
 	}
+	raw, err := h.openTransport(ctx, h.dest)
+	if err != nil {
+		return err
+	}
+	opened, err := openRoot(ctx, h.dest, h.bounded(raw))
+	if err == nil && opened.unopened != nil {
+		err = opened.unopenedRefusal(h.dest)
+	}
+	if err != nil {
+		_ = raw.Close()
+		return err
+	}
+	h.raw, h.openedRoot = raw, opened
+	return nil
+}
+
+// bounded is tr with every call bounded by progress.
+func (h *destinationRoot) bounded(tr transport) transport {
 	return stallTransport{
-		transport: guardedTransport{transport: h.raw, guard: guard},
+		transport: tr,
 		timeout:   h.stallTimeout,
 		stalled:   stalledCounter(h.dest.Name),
 		unflushed: &h.unflushed,
-	}, nil
+	}
+}
+
+// naming opens the root and returns how it names its artifacts.
+func (h *destinationRoot) naming(ctx context.Context) (namer, error) {
+	if err := h.open(ctx); err != nil {
+		return namer{}, err
+	}
+	return h.names, nil
+}
+
+// volumeDir is the volume's directory under the root, known once the root is
+// open.
+func (h *destinationRoot) volumeDir() string { return h.names.volumeDir(h.volume) }
+
+// guarded is the destination root behind guard, held to the volume's
+// directory and bounded by progress.
+func (h *destinationRoot) guarded(ctx context.Context, guard nameGuard) (transport, error) {
+	if err := h.open(ctx); err != nil {
+		return nil, err
+	}
+	guard.volumeDir = h.volumeDir()
+	return h.view(h.bounded(guardedTransport{transport: h.raw, guard: guard}), h.dest), nil
 }
 
 func (h *destinationRoot) close() {
@@ -75,7 +113,7 @@ func (h *destinationRoot) runFinished(runID int64) bool {
 // Anything in staging squirrel did not name, a run directory of a run the
 // index does not know included, is reported and left alone.
 func (h *destinationRoot) clearFinishedStaging(ctx context.Context, rep *Report, tr transport) error {
-	dir := path.Join(h.volumeDir, StagingDirName)
+	dir := path.Join(h.volumeDir(), StagingDirName)
 	runs, err := tr.List(ctx, dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -85,7 +123,7 @@ func (h *destinationRoot) clearFinishedStaging(ctx context.Context, rep *Report,
 	}
 	names := entryNames(runs)
 	for _, e := range runs {
-		if e.name == markerStagingBase || isFoldProbe(e.name) || appleDouble(e.name, names) {
+		if e.name == markerStagingBase || e.name == rootMarkerStagingBase || isFoldProbe(e.name) || appleDouble(e.name, names) {
 			continue
 		}
 		runID, ok := stagingRunID(e)
