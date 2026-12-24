@@ -130,12 +130,12 @@ func (h *mirrorHandler) firstPush(ctx context.Context, volumeID int64) error {
 	if err != nil {
 		return fmt.Errorf("destination %q: check whether %s/ is empty: %w", h.dest.Name, h.vol.Name, err)
 	}
-	return fmt.Errorf("destination %q: %s/ already holds files, but squirrel has no record of syncing volume %q there; a native mirror does not adopt a tree it did not record writing: if squirrel wrote it, recover this index from it with `squirrel recover --from %s`; otherwise point the destination at a fresh root, or empty %s/ apart from its %s: %w",
+	return fmt.Errorf("destination %q: %s/ already holds files, but squirrel has no record of syncing volume %q there; a native mirror does not adopt a tree it did not record writing: if squirrel wrote it, recover this index from it with `squirrel recover --from %s`; otherwise point the destination at a fresh root, or move everything in %s/ except its %s away: %w",
 		h.dest.Name, h.vol.Name, h.vol.Name, h.dest.Name, h.vol.Name, volmark.MarkerName, ErrRefused)
 }
 
 func (h *mirrorHandler) foreignHistory(runID int64) error {
-	return fmt.Errorf("destination %q: the last successful sync (run %d) left no receipt at %s, so the root holds a tree this mirror did not write or was emptied while squirrel still records uploads to it; a mirror does not adopt an existing tree: point the destination at a fresh or emptied root, and after emptying it run `squirrel destination reset %s`: %w", h.dest.Name, runID, h.receiptName(runID), h.dest.Name, ErrRefused)
+	return fmt.Errorf("destination %q: the last successful sync (run %d) left no receipt at %s, so the root holds a tree this mirror did not write or was emptied while squirrel still records uploads to it; a mirror does not adopt an existing tree. Put the right root back in the config, or run `squirrel destination reset %s` first, then point the destination at a fresh root or move the files at its root away, and sync each volume with `--init`: %w", h.dest.Name, runID, h.receiptName(runID), h.dest.Name, ErrRefused)
 }
 
 // seal writes the run's receipt, the manifest segment of its delta,
