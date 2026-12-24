@@ -78,8 +78,8 @@ type pushTarget struct {
 //
 //	requireIndexedVolume → markers → begin run → reconcile → check records → plan → translate → execute → seal → advance → finish → ride-along
 //
-// A dry run checks the records without withdrawing, stops after translate and reports the operations' preview; it
-// writes no runs row.
+// A dry run checks the records without withdrawing, stops after translate and
+// reports the operations' preview; it writes no runs row.
 func pushThrough[O operations](ctx context.Context, t pushTarget, l layout[O], opts Options) (rep Report, err error) {
 	rep = Report{Volume: t.vol.Name, Destination: t.dest.Name, Layout: t.dest.Layout}
 	defer func() {
