@@ -2,14 +2,18 @@ package sync
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"filippo.io/age"
 
 	"github.com/mbertschler/squirrel/config"
 )
@@ -142,11 +146,60 @@ func fetchSnapshot(ctx context.Context, dest *config.Destination, snap IndexSnap
 	if err != nil {
 		return err
 	}
-	if err := copyOut(ctx, tr, path.Join(snapshotDir(names, snap.Volume), snap.Name), f); err != nil {
+	dir := snapshotDir(names, snap.Volume)
+	if err := copyOut(ctx, tr, path.Join(dir, snap.Name), f); err != nil {
 		_ = f.Close()
-		return err
+		return explainUnopened(ctx, tr, dir, snap.Name, err)
 	}
 	return f.Close()
+}
+
+// explainUnopened says what to do about a snapshot that no key in the key
+// file opens, and leaves every other failure as it is.
+func explainUnopened(ctx context.Context, tr transport, dir, name string, readErr error) error {
+	if !noKeyOpens(readErr) {
+		return readErr
+	}
+	advice := "no older snapshot of this volume opens with it"
+	older, err := olderSnapshotsThatOpen(ctx, tr, dir, name)
+	switch {
+	case err != nil:
+		advice = fmt.Sprintf("looking for an older snapshot that opens failed: %v", err)
+	case len(older) > 0:
+		advice = "these older ones open with it, newest first, and --snapshot picks one: " + strings.Join(older, ", ")
+	}
+	return fmt.Errorf("the key file does not hold the key this index snapshot was written with, or the snapshot is damaged. A recovery kit can be older than the newest key; %s: %w", advice, readErr)
+}
+
+func noKeyOpens(err error) bool {
+	var noKey *age.NoIdentityMatchError
+	return errors.As(err, &noKey)
+}
+
+// olderSnapshotsThatOpen names the snapshots in dir taken before name that
+// the key file opens, newest first. Only their headers are read.
+func olderSnapshotsThatOpen(ctx context.Context, tr transport, dir, name string) ([]string, error) {
+	names, err := listSnapshotNames(ctx, tr, dir)
+	if err != nil {
+		return nil, err
+	}
+	slices.Sort(names)
+	slices.Reverse(names)
+	var out []string
+	for _, n := range names {
+		if n >= name {
+			continue
+		}
+		rc, err := tr.Get(ctx, path.Join(dir, n))
+		switch {
+		case err == nil:
+			_ = rc.Close()
+			out = append(out, n)
+		case !noKeyOpens(err):
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // copyOut streams the file at name on tr into w.
