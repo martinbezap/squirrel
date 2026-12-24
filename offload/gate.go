@@ -199,8 +199,6 @@ func localRoute(target string, kind FailureKind) string {
 		return fmt.Sprintf("the next whole-volume sync to %s covers it", target)
 	case FailureEvidenceStale:
 		return fmt.Sprintf("a verify pass over %s re-stamps the evidence here", target)
-	case FailureNotVerified:
-		return fmt.Sprintf("no verify pass records a missing fingerprint, only landing the content does: %s needs an empty root and `squirrel destination reset %s` to receive it again", target, target)
 	default:
 		return fmt.Sprintf("a whole-volume sync to %s records the evidence here", target)
 	}
@@ -254,14 +252,26 @@ func (g *gate) notVerifiedFailure(ctx context.Context, target string, comp compo
 	if g.lastPush[target] == 0 {
 		return f, nil
 	}
-	recorded, err := g.store.ContentArtifactRecorded(ctx, contentID, target)
+	recorded, fingerprinted, err := g.store.ContentArtifacts(ctx, contentID, target)
 	if err != nil {
 		return Failure{}, err
 	}
-	if !recorded {
-		f.Advice = fmt.Sprintf("a plain `squirrel sync` writes the copy to %s again", target)
-	}
+	f.Advice = notVerifiedCure(target, recorded, fingerprinted)
 	return f, nil
+}
+
+// notVerifiedCure phrases the fix for a file nothing proves on a target this
+// node pushes to: by the object or pack the target records for it, or for a
+// mirror, which records neither, by the next sync.
+func notVerifiedCure(target string, recorded, fingerprinted bool) string {
+	switch {
+	case !recorded:
+		return fmt.Sprintf("a plain `squirrel sync` writes the copy to %s again", target)
+	case fingerprinted:
+		return fmt.Sprintf("`squirrel verify` found its object or pack gone or changed: put the right bytes back and run `squirrel verify %s`, or move a changed file away, run `squirrel destination reset %s --yes` and sync again", target, target)
+	default:
+		return fmt.Sprintf("it landed without a fingerprint, and a sync alone doesn't send it again: once %s's server runs its hash command, run `squirrel destination reset %s --yes`, then `squirrel sync`", target, target)
+	}
 }
 
 // staleEvidenceFailure refuses the target when a max evidence age is

@@ -133,23 +133,23 @@ func (s *Store) ContentFingerprintVerified(ctx context.Context, contentID int64,
 	return verified != 0, nil
 }
 
-// ContentArtifactRecorded reports whether destination records an object or a
-// pack holding the content.
-func (s *Store) ContentArtifactRecorded(ctx context.Context, contentID int64, destination string) (bool, error) {
-	var recorded int
-	err := s.db.QueryRowContext(ctx, `
-		SELECT
-			EXISTS (SELECT 1 FROM remote_objects WHERE content_id = ? AND destination = ?)
-			OR EXISTS (
-				SELECT 1 FROM pack_members pm
-				JOIN remote_packs rp ON rp.pack_id = pm.pack_id
-				WHERE pm.content_id = ? AND rp.destination = ?
-			)
-	`, contentID, destination, contentID, destination).Scan(&recorded)
+// ContentArtifacts reports whether destination records an object or a pack
+// holding the content, and whether any of those carries a fingerprint.
+func (s *Store) ContentArtifacts(ctx context.Context, contentID int64, destination string) (recorded, fingerprinted bool, err error) {
+	var records, fingerprints int
+	err = s.db.QueryRowContext(ctx, `
+		SELECT COUNT(*), COUNT(checksum) FROM (
+			SELECT checksum FROM remote_objects WHERE content_id = ? AND destination = ?
+			UNION ALL
+			SELECT rp.checksum FROM pack_members pm
+			JOIN remote_packs rp ON rp.pack_id = pm.pack_id
+			WHERE pm.content_id = ? AND rp.destination = ?
+		)
+	`, contentID, destination, contentID, destination).Scan(&records, &fingerprints)
 	if err != nil {
-		return false, fmt.Errorf("lookup content artifacts on %q: %w", destination, err)
+		return false, false, fmt.Errorf("lookup content artifacts on %q: %w", destination, err)
 	}
-	return recorded != 0, nil
+	return records > 0, fingerprints > 0, nil
 }
 
 // ListVolumesHoldingContent returns the ids of the volumes with a file row

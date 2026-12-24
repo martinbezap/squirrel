@@ -69,17 +69,20 @@ the files that have their own fingerprint. A peer can't check single files, so i
 offloads none on this machine's evidence.
 
 :::caution[Set up the hash command before the first push]
-If the server gets a hash command later, start the destination over:
+A sync alone never sends those files again. If the server gets a hash command
+later, have them sent again to the same `root`:
 
-1. point its `root` at a new, empty directory;
-2. run `squirrel destination reset <name> --yes`, which forgets what the index
-   records about the destination;
-3. run `squirrel sync <volume> --init` for each volume that uses it.
+1. run `squirrel destination reset <name> --yes`, which forgets what the index
+   records as uploaded there;
+2. run `squirrel sync <volume>` for each volume that uses it.
 
-Keep the old directory. It holds earlier versions and any file you have
-offloaded, which the new push can't send. To have the new root hold the
-offloaded files too, bring them back before step 1 with
-`squirrel restore <volume> --from <name> --in-place`, then `squirrel index <volume>`.
+The sync uploads every file that is on this machine and checks it. Where the
+name already holds those bytes, the file there stays and the second copy remains
+under `<volume>/.squirrel-staging/`, so the server needs that much room. Offloaded
+files stay as they are, without a fingerprint, and `restore` still finds them. To
+have them fingerprinted too, bring them back before the reset with
+`squirrel restore <volume> --from <name> --in-place`, then
+`squirrel index <volume>`.
 :::
 
 ## Reading a pass

@@ -149,7 +149,7 @@ The causes, in the order the gate applies them:
 | **evidence is behind** | The target's coverage of that origin stops at an earlier run than this file's. |
 | **evidence is too old** | Coverage is sound but was last re-verified outside [`offload_max_evidence_age`](#evidence-staleness-opt-in). |
 | **not pushed since this file appeared** | No completed whole-volume sync covers the run in which the path became present (re-acquisition). |
-| **not content-verified** | Nothing proves the target holds this file's bytes: no verified fingerprint backs its content, because it landed without one, or a verify pass found its copy, object or pack gone or changed. A local mirror's next push writes a lost copy again. A lost object or pack [takes a repair](/squirrel/guides/verification/#repairing-a-lost-object-or-pack). A file that landed without a fingerprint takes [starting over on an empty root](/squirrel/guides/verification/#servers-without-a-hash-command). |
+| **not content-verified** | Nothing proves the target holds this file's bytes: no verified fingerprint backs its content, because it landed without one, or a verify pass found its copy, object or pack gone or changed. A local mirror's next push writes a lost copy again. A lost object or pack [takes a repair](/squirrel/guides/verification/#repairing-a-lost-object-or-pack). A file that landed without a fingerprint takes [a reset and a sync](/squirrel/guides/verification/#servers-without-a-hash-command). |
 
 ## Evidence staleness (opt-in)
 

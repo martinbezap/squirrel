@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mbertschler/squirrel/offload"
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -107,6 +108,9 @@ func TestVerifyFindingWithdrawsProof(t *testing.T) {
 					}
 					if n := f.eligible(t); n != 0 {
 						t.Errorf("offload preview counts %d file(s) as safe, want none", n)
+					}
+					if advice := f.advice(t); !strings.Contains(advice, "right bytes back") {
+						t.Errorf("advice = %q, want the repair of a lost object or pack", advice)
 					}
 					if n := peer.eligible(t); n != 0 {
 						t.Errorf("the peer's offload preview counts %d file(s) as safe, want none", n)
@@ -316,6 +320,57 @@ func TestVerifyReportsAMissingPack(t *testing.T) {
 			want := []string{hex.EncodeToString(packs[0].PackKey)}
 			if !slices.Equal(rep.PacksMissing, want) || rep.PacksVerified != 0 || !rep.AlarmRaised {
 				t.Errorf("rep = %+v, want the pack %v missing and the alarm raised", rep, want)
+			}
+		})
+	}
+}
+
+// advice is what the offload refusal of the fixture's first blocked file says
+// to do.
+func (f *nativeContentFixture) advice(t *testing.T) string {
+	t.Helper()
+	rep, err := offload.Offload(context.Background(), f.store, f.src, offload.Options{
+		Name: "pics", Paths: []string{"."}, Require: []string{"vault"}, DryRun: true,
+	})
+	if err != nil {
+		t.Fatalf("offload: %v", err)
+	}
+	for _, r := range rep.Results {
+		for _, failure := range r.Failures {
+			return failure.Advice
+		}
+	}
+	return ""
+}
+
+// TestRefusalNamesTheResetForAnUnfingerprintedFile: a sync alone does not
+// send a file that landed without a fingerprint again. Once the server runs
+// its hash command, a destination reset and a sync on the same root do.
+func TestRefusalNamesTheResetForAnUnfingerprintedFile(t *testing.T) {
+	for _, shape := range pendingShapes {
+		t.Run(shape.name, func(t *testing.T) {
+			f := setupNativeContentFixture(t, sftpContent, "8B")
+			srv := startSFTPServer(t)
+			f.pointsAt(t, srv)
+			f.write(t, "a.txt", shape.first)
+			f.index(t)
+			f.mustPush(t)
+			srv.runsHashCommands(map[string]string{"sha256sum": "sha256"})
+			f.mustPush(t)
+
+			if n := f.eligible(t); n != 0 {
+				t.Fatalf("offload preview counts %d file(s) as safe after a sync alone, want none", n)
+			}
+			advice := f.advice(t)
+			if !strings.Contains(advice, "destination reset vault --yes") || strings.Contains(advice, "empty root") {
+				t.Errorf("advice = %q, want the reset on the same root", advice)
+			}
+			if _, _, err := f.store.ResetDestination(context.Background(), "vault"); err != nil {
+				t.Fatal(err)
+			}
+			f.mustPush(t)
+			if n := f.eligible(t); n != 1 {
+				t.Errorf("offload preview counts %d file(s) as safe, want a.txt", n)
 			}
 		})
 	}

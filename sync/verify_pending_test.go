@@ -24,6 +24,12 @@ func (f *nativeContentFixture) offersHashCommand(t *testing.T) {
 	t.Helper()
 	srv := startSFTPServer(t)
 	srv.runsHashCommands(map[string]string{"sha256sum": "sha256"})
+	f.pointsAt(t, srv)
+}
+
+// pointsAt moves the fixture's destination to srv, over the same root.
+func (f *nativeContentFixture) pointsAt(t *testing.T, srv *sftpTestServer) {
+	t.Helper()
 	d := f.pair.Destination
 	d.Params["host"], d.Params["port"], _ = net.SplitHostPort(srv.addr)
 	d.Params["known_hosts_file"] = srv.knownHosts(t, srv.hostKeys[0].PublicKey())
