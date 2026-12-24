@@ -131,6 +131,28 @@ func TestGetPackMemberPerDestination(t *testing.T) {
 	requirePack("unknown", two)
 }
 
+// TestGetPackMemberPrefersAVerifiedPack: of the packs a destination records
+// with the content, one whose verification stands is read before a newer
+// one without.
+func TestGetPackMemberPrefersAVerifiedPack(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	vID := makeVolume(t, s, "/v")
+	c1 := packContentFixture(t, s, vID, makeRun(t, s, vID), "a.txt", 0xa1)
+	older := landPack(t, s, vID, c1, "one", 0x01)
+	newer := landPack(t, s, vID, c1, "one", 0x02)
+
+	for _, want := range []int64{newer, older} {
+		m, err := s.GetPackMember(ctx, c1, "one")
+		if err != nil || m.PackID != want {
+			t.Fatalf("GetPackMember = %+v (err %v), want pack %d", m, err, want)
+		}
+		if err := s.MarkRemotePackVerified(ctx, older, "one", NowNs()); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // TestInsertPacksRejectsBadKey: a pack key that is not 32 bytes is refused
 // (the schema CHECK plus the accessor guard).
 func TestInsertPacksRejectsBadKey(t *testing.T) {

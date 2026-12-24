@@ -104,7 +104,8 @@ func insertPackTx(ctx context.Context, tx *sql.Tx, w PackWrite) error {
 }
 
 // GetPackMember returns the placement a restore of the content from
-// destination reads: the member in a pack recorded on the destination;
+// destination reads: the member in a pack recorded on the destination, one
+// with a standing verification first;
 // otherwise sql.ErrNoRows when the content is recorded there as its own
 // object; otherwise, for a destination whose upload records were reset while
 // its root kept the data, the member in the newest pack a sync to it created,
@@ -123,7 +124,7 @@ func (s *Store) GetPackMember(ctx context.Context, contentID int64, destination 
 			SELECT 1 FROM remote_objects ro
 			WHERE ro.content_id = pm.content_id AND ro.destination = ?
 		  ))
-		ORDER BY rp.pack_id IS NULL, r.destination IS NOT ?, pm.pack_id DESC
+		ORDER BY rp.pack_id IS NULL, rp.verified_at_ns IS NULL, r.destination IS NOT ?, pm.pack_id DESC
 		LIMIT 1
 	`, destination, contentID, destination, destination).Scan(&m.ContentID, &m.PackID, &m.ByteOffset, &m.ByteLength)
 	return m, err
