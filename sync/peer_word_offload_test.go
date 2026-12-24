@@ -44,7 +44,11 @@ func setupPeerWord(t *testing.T) *peerWord {
 		nasVol:  nasVol,
 		offsite: offsite,
 	}
-	p.serveNas(t)
+	p.nasNode = serveNode(t, "nas", p.nas, &config.Config{
+		Volumes:      map[string]*config.Volume{"pics": p.nasVol},
+		Destinations: map[string]*config.Destination{"offsite": p.offsite},
+		Agent:        &config.Agent{VerifyEvery: time.Hour},
+	})
 	return p
 }
 
@@ -65,16 +69,13 @@ func loadOffsite(t *testing.T, volDir, root string) (*config.Volume, *config.Des
 	return cfg.Volumes["pics"], cfg.Destinations["offsite"]
 }
 
-func (p *peerWord) serveNas(t *testing.T) {
+// serveNode serves s's agent under cfg and returns the config another machine
+// dials it with.
+func serveNode(t *testing.T, name string, s *store.Store, cfg *config.Config) *config.Node {
 	t.Helper()
 	srv, err := agent.New(agent.Config{
-		Listen: "127.0.0.1:0", Token: "test-token", Version: "test",
-		Live: config.NewLive(&config.Config{
-			Volumes:      map[string]*config.Volume{"pics": p.nasVol},
-			Destinations: map[string]*config.Destination{"offsite": p.offsite},
-			Agent:        &config.Agent{VerifyEvery: time.Hour},
-		}),
-	}, p.nas)
+		Listen: "127.0.0.1:0", Token: "test-token", Version: "test", Live: config.NewLive(cfg),
+	}, s)
 	if err != nil {
 		t.Fatalf("agent.New: %v", err)
 	}
@@ -84,7 +85,7 @@ func (p *peerWord) serveNas(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p.nasNode = &config.Node{Name: "nas", Endpoint: endpoint, Token: "test-token"}
+	return &config.Node{Name: name, Endpoint: endpoint, Token: "test-token"}
 }
 
 func indexPics(t *testing.T, s *store.Store, vol *config.Volume) {
@@ -184,12 +185,13 @@ func (p *peerWord) offload(t *testing.T, rel string) offload.FileResult {
 	if err != nil {
 		t.Fatal(err)
 	}
-	components, err := p.lap.ListDestinationRunIDs(context.Background(), v.ID, "offsite")
+	target := p.lapVol.OffloadRequires[0]
+	components, err := p.lap.ListDestinationRunIDs(context.Background(), v.ID, target)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range components {
-		t.Logf("lap holds for offsite: origin=%d run=%d method=%q from_peer=%v", c.OriginNodeID, c.OriginRunID, c.VerifyMethod, c.SourceNodeID.Valid)
+		t.Logf("lap holds for %s: origin=%d run=%d method=%q from_peer=%v", target, c.OriginNodeID, c.OriginRunID, c.VerifyMethod, c.SourceNodeID.Valid)
 	}
 	rep, err := offload.Offload(context.Background(), p.lap, p.lapVol.Path, offload.Options{
 		Name: "pics", Paths: []string{rel}, Require: p.lapVol.OffloadRequires,
@@ -200,16 +202,16 @@ func (p *peerWord) offload(t *testing.T, rel string) offload.FileResult {
 	return rep.Results[0]
 }
 
-// requireKept offloads rel and requires it to stay on disk, refused over
-// offsite.
+// requireKept offloads rel and requires it to stay on disk, refused over the
+// target the laptop requires.
 func (p *peerWord) requireKept(t *testing.T, rel string) {
 	t.Helper()
 	res := p.offload(t, rel)
 	if _, err := os.Lstat(filepath.Join(p.lapVol.Path, rel)); err != nil {
 		t.Fatalf("offload deleted %s: %v", rel, err)
 	}
-	if res.Outcome != offload.OutcomeNotDurable || len(res.Failures) != 1 || res.Failures[0].Target != "offsite" {
-		t.Fatalf("offload %s = %+v, want a refusal over offsite", rel, res)
+	if res.Outcome != offload.OutcomeNotDurable || len(res.Failures) != 1 || res.Failures[0].Target != p.lapVol.OffloadRequires[0] {
+		t.Fatalf("offload %s = %+v, want a refusal over %s", rel, res, p.lapVol.OffloadRequires[0])
 	}
 }
 
