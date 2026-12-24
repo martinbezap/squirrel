@@ -31,7 +31,7 @@ func scratchFile(t *testing.T, dir, rel string) string {
 }
 
 // TestMirrorRestoreFromTheIndex: with an index, a native mirror restore
-// fetches each present path through the transport with no rclone, checks
+// fetches each present path through the transport, checks
 // it against the indexed hash, and leaves a path that already holds its
 // bytes alone. A mirrored file whose bytes no longer match the index is
 // refused, never placed.

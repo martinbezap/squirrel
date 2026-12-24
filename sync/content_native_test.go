@@ -108,7 +108,7 @@ func (f *nativeContentFixture) index(t *testing.T) {
 	}
 }
 
-// push runs one push with no rclone wrapper at all.
+// push runs one push.
 func (f *nativeContentFixture) push(t *testing.T, opts Options) (Report, error) {
 	t.Helper()
 	return RunPair(context.Background(), f.store, nil, f.pair, opts)
@@ -204,13 +204,13 @@ func wantFingerprint(b contentBackend, body string) (string, string) {
 	return "sha256", hex.EncodeToString(sum[:])
 }
 
-// TestNativeContentPushWithoutRclone: a push lands objects alone or with packs, to a local
-// disk and to an sftp server with no rclone wrapper. Every artifact lands
+// TestNativeContentPush: a push lands objects alone or with packs, to a
+// local disk and to an sftp server. Every artifact lands
 // at its name with its bytes, records the fingerprint its landing confirmed
 // — a read-back BLAKE3 locally, the server's sha256 over sftp — and the
 // vector advances as fingerprint-verified. The next push clears the first
 // run's staging.
-func TestNativeContentPushWithoutRclone(t *testing.T) {
+func TestNativeContentPush(t *testing.T) {
 	for _, b := range contentBackends {
 		for _, threshold := range contentThresholds {
 			t.Run(b.name+"/"+threshold, func(t *testing.T) {
@@ -535,10 +535,9 @@ func TestNativeContentDriftLeavesNothingAtTheName(t *testing.T) {
 	}
 }
 
-// TestNativeContentRestoreWithoutRclone: both content layouts restore from
-// a local disk and from an sftp server with no rclone wrapper, every byte
-// re-hashed on the way down.
-func TestNativeContentRestoreWithoutRclone(t *testing.T) {
+// TestNativeContentRestore: a packed destination restores from a local disk
+// and from an sftp server, every byte re-hashed on the way down.
+func TestNativeContentRestore(t *testing.T) {
 	for _, b := range contentBackends {
 		for _, threshold := range contentThresholds {
 			t.Run(b.name+"/"+threshold, func(t *testing.T) {
@@ -564,7 +563,7 @@ func TestNativeContentRestoreWithoutRclone(t *testing.T) {
 
 // TestNativeContentRideAlongAndRecover: a native content push rides the
 // index snapshot along through the transport, and recover's discovery lists
-// and fetches it without rclone.
+// and fetches it.
 func TestNativeContentRideAlongAndRecover(t *testing.T) {
 	for _, b := range contentBackends {
 		t.Run(b.name, func(t *testing.T) {
@@ -598,11 +597,11 @@ func (f *nativeContentFixture) verify(t *testing.T) RemoteVerifyReport {
 	return rep
 }
 
-// TestNativeContentVerifyWithoutRclone: verify re-reads a native content
+// TestNativeContentVerify: verify re-reads a native content
 // destination through the transport — BLAKE3 against the content hash or
 // pack key on a local disk, the server's hash command over sftp — and
 // finds an artifact changed in place or gone.
-func TestNativeContentVerifyWithoutRclone(t *testing.T) {
+func TestNativeContentVerify(t *testing.T) {
 	for _, b := range contentBackends {
 		for _, threshold := range contentThresholds {
 			t.Run(b.name+"/"+threshold, func(t *testing.T) {

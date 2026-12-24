@@ -206,7 +206,7 @@ func TestLatestSuccessfulSyncRun(t *testing.T) {
 
 	finish := func(dest, status string) int64 {
 		t.Helper()
-		id, err := s.BeginRun(ctx, RunKindSync, vID, dest, true)
+		id, err := s.BeginRun(ctx, RunKindSync, vID, dest)
 		if err != nil {
 			t.Fatalf("BeginRun: %v", err)
 		}

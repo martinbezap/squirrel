@@ -125,7 +125,7 @@ func (f *mirrorFixture) index(t *testing.T) {
 	}
 }
 
-// push runs one push with no rclone wrapper at all.
+// push runs one push.
 func (f *mirrorFixture) push(t *testing.T, opts Options) (Report, error) {
 	t.Helper()
 	if !f.fold.folds() {
@@ -392,13 +392,12 @@ func (f *mirrorFixture) contentHashOf(t *testing.T, volID int64, r store.RemoteP
 	return ""
 }
 
-// TestMirrorPushWithoutRclone: a local mirror pushes through the native
-// handler with no rclone wrapper, lands every present path with its bytes
+// TestMirrorPush: a local mirror push lands every present path with its bytes
 // and mtime, records each one live with the BLAKE3 its read-back
 // confirmed, writes the run's receipt, and advances the vector as
 // fingerprint-verified. An unchanged second push writes nothing and still
 // leaves a receipt.
-func TestMirrorPushWithoutRclone(t *testing.T) {
+func TestMirrorPush(t *testing.T) {
 	f := setupMirrorFixture(t)
 	f.write(t, "a.txt", "alpha")
 	f.write(t, "2024/cat.jpg", "meow")
@@ -806,8 +805,9 @@ func TestMirrorMarkerRefusalIsRecorded(t *testing.T) {
 	}
 }
 
-// TestMirrorWatermarkRule: a native mirror adopts no existing tree. An
-// rclone-era success with its tree still there is refused; once the root
+// TestMirrorWatermarkRule: a native mirror adopts no existing tree. A
+// recorded success with its tree still there and no record of its paths is
+// refused; once the root
 // is emptied it is a fresh start; and a root emptied behind squirrel's back
 // while its records remain is refused again.
 func TestMirrorWatermarkRule(t *testing.T) {
@@ -815,11 +815,11 @@ func TestMirrorWatermarkRule(t *testing.T) {
 	f.write(t, "a.txt", "alpha")
 	f.index(t)
 	ctx := context.Background()
-	rcloneRun, err := f.store.BeginRun(ctx, store.RunKindSync, f.volumeID(t), "usb", false)
+	earlier, err := f.store.BeginRun(ctx, store.RunKindSync, f.volumeID(t), "usb")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.store.FinishRun(ctx, rcloneRun, store.RunStatusSuccess, "", 1); err != nil {
+	if err := f.store.FinishRun(ctx, earlier, store.RunStatusSuccess, "", 1); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(f.dest("a.txt"), []byte("alpha"), 0o644); err != nil {
@@ -828,7 +828,7 @@ func TestMirrorWatermarkRule(t *testing.T) {
 
 	_, err = f.push(t, Options{})
 	if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "does not adopt") {
-		t.Fatalf("push over an rclone-era tree = %v, want a refusal", err)
+		t.Fatalf("push over an unrecorded tree = %v, want a refusal", err)
 	}
 
 	if err := os.Remove(f.dest("a.txt")); err != nil {

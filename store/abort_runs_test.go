@@ -20,11 +20,11 @@ func TestAbortRunningRuns(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BeginIndexRun: %v", err)
 	}
-	syncing, err := s.BeginRun(ctx, RunKindSync, vol.ID, "offsite", false)
+	syncing, err := s.BeginRun(ctx, RunKindSync, vol.ID, "offsite")
 	if err != nil {
 		t.Fatalf("BeginRun sync: %v", err)
 	}
-	done, err := s.BeginRun(ctx, RunKindSync, vol.ID, "other", false)
+	done, err := s.BeginRun(ctx, RunKindSync, vol.ID, "other")
 	if err != nil {
 		t.Fatalf("BeginRun done: %v", err)
 	}
@@ -86,7 +86,7 @@ func TestLatestFinishedRunStatusScope(t *testing.T) {
 		t.Fatalf("CreateVolume: %v", err)
 	}
 
-	refused, err := s.BeginRun(ctx, RunKindSync, vol.ID, "dead", false)
+	refused, err := s.BeginRun(ctx, RunKindSync, vol.ID, "dead")
 	if err != nil {
 		t.Fatalf("BeginRun refused: %v", err)
 	}
@@ -101,7 +101,7 @@ func TestLatestFinishedRunStatusScope(t *testing.T) {
 		t.Fatalf("LatestFinishedRun = %+v, want the refused run", got)
 	}
 
-	if _, err := s.BeginRun(ctx, RunKindSync, vol.ID, "crashed", false); err != nil {
+	if _, err := s.BeginRun(ctx, RunKindSync, vol.ID, "crashed"); err != nil {
 		t.Fatalf("BeginRun crashed: %v", err)
 	}
 	if _, err := s.AbortRunningRuns(ctx, "killed"); err != nil {

@@ -59,7 +59,7 @@ func TestMirrorRideAlongThroughTheTransport(t *testing.T) {
 
 // TestRecoverFindsAMirrorsSnapshots: recover's discovery lists a native
 // mirror's ride-along snapshots and fetches one through the transport,
-// with no rclone wrapper, on both backends.
+// on both backends.
 func TestRecoverFindsAMirrorsSnapshots(t *testing.T) {
 	for _, b := range mirrorBackends {
 		t.Run(b.name, func(t *testing.T) {

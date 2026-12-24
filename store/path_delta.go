@@ -5,7 +5,7 @@ import (
 )
 
 // PathDelta is one path-level state change, as exported into a
-// content-addressed destination's manifest segment: the volume-relative
+// packed destination's manifest segment: the volume-relative
 // path, its content coordinates, and the status the change left the row
 // in. Status is one of the files statuses — 'present' (the path's
 // current content), 'superseded' (an outgoing content observation),
@@ -54,8 +54,8 @@ func (s *Store) ListPathDeltaSince(ctx context.Context, volumeID, sinceRunID int
 // whose current content has local bytes and therefore has a copy at a
 // destination — as (path, content) references ordered by path. The
 // reserved sync subtrees are excluded (they never travel to a
-// destination), matching ListPathDeltaSince. Restore of a content-addressed
-// or packed destination uses this to resolve each requested path to the
+// destination), matching ListPathDeltaSince. Restore of a packed
+// destination uses this to resolve each requested path to the
 // content hash it must fetch from objects/ or a pack.
 func (s *Store) ListPresentContent(ctx context.Context, volumeID int64) ([]PathDelta, error) {
 	return queryRows(ctx, s.db, `

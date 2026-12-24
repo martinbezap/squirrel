@@ -11,7 +11,7 @@ import (
 // Run kinds. The runs.volume_id column is nullable so a future sync run can
 // span volumes; index runs are always scoped to a single volume. Sync and
 // restore runs additionally carry a non-empty runs.destination naming the
-// rclone destination; index, audit, and offload runs leave destination
+// destination or peer node; index, audit, and offload runs leave destination
 // NULL. Audit runs share the index run-kind's shape — they walk a volume
 // root and reconcile the index with on-disk reality — but are tagged
 // separately so out-of-band drift detections don't dilute the index-run
@@ -88,19 +88,19 @@ type Run struct {
 	FileCount   int64
 	// ChangedCount is how many files the run actually changed —
 	// transferred, added, superseded, offloaded — as opposed to
-	// FileCount's "files the run considered", which for bucket pushes and
+	// FileCount's "files the run considered", which for destination pushes and
 	// index runs also counts everything already correct or unchanged.
 	// NULL (Valid=false) means unknown: rows written before v28, and runs
 	// whose driver has no honest changed count to report. See Run.NoOp.
 	ChangedCount    sql.NullInt64
 	PeerNodeID      sql.NullInt64
 	CorrelatedRunID sql.NullInt64
-	// Shallow is true when the run skipped its content comparison in
-	// favour of the (size, mtime) shortcut: a skipped rehash for index
-	// and audit runs, an rclone copy without --checksum for
-	// initiator-side sync and restore runs. NULL (Valid=false) for
-	// the receiver side of a node sync (which makes no such choice) and
-	// for the pre-v10 history that never recorded it.
+	// Shallow is true when the run compared no content: an index or audit
+	// walk that skipped the rehash of files with unchanged size and mtime,
+	// and a mirror or packed push, which plans from the index. It is false
+	// for kopia and peer pushes and for restores. NULL (Valid=false) on the
+	// receiver side of a node sync and on the pre-v10 history that never
+	// recorded it.
 	Shallow sql.NullBool
 }
 
@@ -114,7 +114,7 @@ type Run struct {
 // count (a kopia snapshot reports only its total file count; a destination
 // reset changes recorded state, not files) — it falls back to the
 // FileCount == 0 heuristic. That fallback errs toward showing: FileCount
-// over-counts for bucket and index runs, so such a run stays visible
+// over-counts for destination and index runs, so such a run stays visible
 // rather than risking a hidden run that moved content.
 func (r Run) NoOp() bool {
 	if r.Status != RunStatusSuccess {
@@ -130,11 +130,9 @@ func (r Run) NoOp() bool {
 // id. Callers must pair it with FinishRun (typically via defer with an
 // error pointer or an explicit terminal call). volumeID must reference
 // an existing volume; destination must be non-empty (sync/restore must
-// name an rclone target). shallow records whether the transfer skipped
-// the checksum comparison (rclone's size+mtime shortcut) so forensic
-// readers can tell which restores compared content. Index and audit kinds
-// belong on BeginIndexRun and are rejected here.
-func (s *Store) BeginRun(ctx context.Context, kind string, volumeID int64, destination string, shallow bool) (int64, error) {
+// name its destination). Index and audit kinds belong on BeginIndexRun and
+// are rejected here.
+func (s *Store) BeginRun(ctx context.Context, kind string, volumeID int64, destination string) (int64, error) {
 	if kind == RunKindIndex || kind == RunKindAudit {
 		return 0, fmt.Errorf("BeginRun: kind %q must go through BeginIndexRun so runs.shallow is recorded", kind)
 	}
@@ -144,8 +142,8 @@ func (s *Store) BeginRun(ctx context.Context, kind string, volumeID int64, desti
 	}
 	res, err := s.db.ExecContext(ctx, `
 		INSERT INTO runs (kind, volume_id, destination, started_at_ns, status, file_count, shallow)
-		VALUES (?, ?, ?, ?, 'running', 0, ?)
-	`, kind, volumeID, destVal, NowNs(), shallow)
+		VALUES (?, ?, ?, ?, 'running', 0, 0)
+	`, kind, volumeID, destVal, NowNs())
 	if err != nil {
 		return 0, fmt.Errorf("insert run: %w", err)
 	}
@@ -159,8 +157,8 @@ func (s *Store) BeginRun(ctx context.Context, kind string, volumeID int64, desti
 // BeginIndexRun is BeginRun's sibling for kind='index' or kind='audit'
 // rows that additionally records whether the walk ran in shallow mode
 // (skip rehash when size/mtime match). Index and audit are the only run
-// kinds where the shortcut applies; sync/restore go through BeginRun and
-// leave runs.shallow NULL. The kind argument is validated to be one of
+// kinds that walk the disk; sync and restore go through BeginRun or
+// BeginSyncRunIfClear. The kind argument is validated to be one of
 // the two index-shaped kinds so this entry point can't silently widen
 // shallow's meaning later.
 func (s *Store) BeginIndexRun(ctx context.Context, kind string, volumeID int64, shallow bool) (int64, error) {
@@ -332,8 +330,8 @@ func (s *Store) FinishRun(ctx context.Context, runID int64, status string, errMs
 }
 
 // FinishRunChanged is FinishRun for the drivers that know how many files
-// their run actually changed: rclone's transferred count for a bucket
-// push, the manifest delta for a content-layout push, the receiver-verified
+// their run actually changed: the transferred count for a mirror push, the
+// manifest delta and anything sent beyond it for a packed push, the receiver-verified
 // paths for a peer sync, added+modified for an index walk, the offloaded
 // count for an offload. changedCount is recorded alongside fileCount so a
 // clean run that changed nothing reads as the no-op it is regardless of
@@ -612,12 +610,11 @@ func (s *Store) CountMissingFilesByRun(ctx context.Context, runID int64) (int, e
 
 // SyncRunSpec captures the columns BeginSyncRunIfClear writes onto a
 // kind='sync' row. PeerNodeID and CorrelatedRunID are zero values
-// (sql.NullInt64{Valid: false}) for bucket syncs and carry the peer
+// (sql.NullInt64{Valid: false}) for destination syncs and carry the peer
 // linkage for node syncs. Destination is exact-match against the same
-// string the guard query checks (bucket destination name, or peer node
-// name from the initiator's config). Shallow records whether the
-// transfer skipped the checksum comparison (rclone's size+mtime shortcut)
-// so forensic readers can tell which syncs compared content.
+// string the guard query checks (destination name, or peer node name from
+// the initiator's config). Shallow is stored in runs.shallow (see
+// Run.Shallow).
 type SyncRunSpec struct {
 	VolumeID        int64
 	Destination     string
@@ -837,7 +834,7 @@ func (s *Store) LatestSuccessfulIndexRun(ctx context.Context, volumeID int64) (R
 // LatestFinishedRun returns the most recent terminal-status run of the
 // given kind for (volumeID, destination). destination must be "" for
 // index/audit kinds (the schema CHECK ensures those carry no destination)
-// and the rclone destination or peer node name for sync/restore kinds.
+// and the destination or peer node name for sync/restore kinds.
 // Returns sql.ErrNoRows when no matching run exists.
 //
 // The scheduler (#39) computes `now - last_finished` from this row to
@@ -874,7 +871,7 @@ func (s *Store) LatestFinishedRun(ctx context.Context, kind string, volumeID int
 
 // LatestSuccessfulSyncRun returns the most recent kind='sync' run for
 // the (volume, destination) pair that finished in status 'success'.
-// The content-addressed push uses it as the destination's manifest
+// The packed push uses it as the destination's manifest
 // watermark: a success means that run's objects and segment were
 // confirmed landed, so the next delta starts after it; failed and
 // partial runs left no segment and must stay covered by the next delta.
@@ -893,8 +890,8 @@ func (s *Store) LatestSuccessfulSyncRun(ctx context.Context, volumeID int64, des
 
 // LastSuccessfulWholeVolumePushRunID returns the highest local run id of
 // a successful whole-volume push of the volume to destination, or 0 when
-// the destination has no such push yet. Every curated push (rclone
-// bucket, content-addressed, kopia, and the peer handshake) records a
+// the destination has no such push yet. Every curated push (mirror,
+// packed, kopia, and the peer handshake) records a
 // kind='sync' run whose status reaches 'success' only on a fully landed,
 // verified transfer of the volume's present set, so the max successful
 // sync id is the freshness watermark in local run space: a path that

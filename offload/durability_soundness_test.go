@@ -493,7 +493,7 @@ func TestOffloadContentVerifiedMethodsGate(t *testing.T) {
 
 // TestOffloadChecksumMethodRefused: a mirror sync's checksum component
 // covering the file, fresh and locally recorded, still does not gate — the
-// comparison ran under a hash rclone picked, never the index's BLAKE3
+// comparison ran under the backend's own hash, never the index's BLAKE3
 // (#211).
 func TestOffloadChecksumMethodRefused(t *testing.T) {
 	root := t.TempDir()

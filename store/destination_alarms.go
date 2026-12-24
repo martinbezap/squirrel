@@ -7,7 +7,7 @@ import (
 
 // AlarmKindVerifyMismatch is the destination_alarms.kind for a standing
 // alarm raised when `squirrel verify` finds a recorded object or pack whose
-// provider checksum no longer matches its upload fingerprint, or that has
+// server checksum no longer matches its upload fingerprint, or that has
 // gone missing from the remote (#157, F30). It is the only alarm kind
 // today; the column is free text so a future standing condition can share
 // the table without a migration.

@@ -138,7 +138,7 @@ const ProtocolVersionContested = 3
 // ProtocolVersionInlineTransfer moves the bytes themselves onto the
 // sync API. Up to ProtocolVersionContested the initiator negotiated a
 // plan over HTTP and then delivered the bytes out-of-band, through an
-// rclone target prefix the operator configured separately (`[nodes.X]
+// file transfer target the operator configured separately (`[nodes.X]
 // path`) and squirrel could not validate: a directory that existed but
 // was not the peer's storage looked identical to a correct one, and the
 // bytes landed somewhere the receiver never saw (friction log F34).

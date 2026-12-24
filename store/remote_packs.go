@@ -51,7 +51,7 @@ func (s *Store) InsertRemotePack(ctx context.Context, p RemotePack) error {
 }
 
 // MarkRemotePackVerified stamps verified_at_ns after a verification pass
-// re-read the provider checksum and found it equal to the recorded one.
+// re-read the server checksum and found it equal to the recorded one.
 // Returns an error when no record exists for the pair — verifying an
 // unrecorded upload is a caller bug.
 func (s *Store) MarkRemotePackVerified(ctx context.Context, packID int64, destination string, atNs int64) error {

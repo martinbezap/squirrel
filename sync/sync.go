@@ -202,7 +202,7 @@ type Report struct {
 	// receiver-side ones.
 	NodePendingWarnings []string
 	// DurabilityPull summarises the automatic post-close durability
-	// metadata pull from the peer. Zero-valued for bucket syncs and
+	// metadata pull from the peer. Zero-valued for destination syncs and
 	// for node syncs that didn't reach a successful close. Refused
 	// rewinds are mirrored into Warnings so the CLI surfaces them
 	// without special-casing this field.
@@ -212,22 +212,19 @@ type Report struct {
 	// RunPair advances the destination vector to exactly these
 	// components after a verified success, so the advance reflects only
 	// what the push enumerated — never a live set re-read after the
-	// transfer. Handlers that advance the vector themselves (content-
-	// addressed, peer) leave it nil.
+	// transfer. Handlers that advance the vector themselves (mirror,
+	// packed, peer) leave it nil.
 	durabilityAdvance []store.OriginComponent
 }
 
 // RunPair is the single entry point for one sync invocation. It
 // resolves the curated Handler for the pair's target type and runs its
 // Push. CLI callers use it directly so the per-Pair printing loop is a
-// one-liner; the per-flavour functions (Sync, SyncNode) remain exported
-// for tests and for callers that already have the typed destination in
-// hand.
+// one-liner.
 //
-// A verified successful bucket push (rclone's checksum comparison for a
-// mirror, repository verify for kopia) advances the destination's
-// durability vector; peer pushes advance it inside the handshake's close
-// phase instead.
+// A verified successful kopia push advances the destination's durability
+// vector here; mirror and packed pushes advance it themselves, and peer
+// pushes inside the handshake's close phase.
 //
 // Concurrency: every handler allocates the 'running' kind='sync' row
 // via store.BeginSyncRunIfClear, which does the check + insert
@@ -303,7 +300,7 @@ func captureDurabilityAdvance(ctx context.Context, s *store.Store, volumeID int6
 // surface the same message; a failure to even record the refusal is folded
 // into the returned error rather than masking the original refusal.
 func recordSyncRefusal(ctx context.Context, s *store.Store, volID int64, destName string, rep *Report, refErr error) (Report, error) {
-	id, err := s.BeginRun(ctx, store.RunKindSync, volID, destName, false)
+	id, err := s.BeginRun(ctx, store.RunKindSync, volID, destName)
 	if err != nil {
 		return *rep, fmt.Errorf("%w (also failed to record the refusal as a run: %w)", refErr, err)
 	}
@@ -374,7 +371,7 @@ func beginRestoreRun(ctx context.Context, s *store.Store, dryRun bool, volID int
 	if dryRun {
 		return 0, nil
 	}
-	id, err := s.BeginRun(ctx, store.RunKindRestore, volID, destName, false)
+	id, err := s.BeginRun(ctx, store.RunKindRestore, volID, destName)
 	if err != nil {
 		return 0, fmt.Errorf("begin restore run: %w", err)
 	}

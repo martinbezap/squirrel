@@ -10,18 +10,17 @@ import (
 // Verification methods recorded on a durability component's
 // VerifyMethod. They name the comparison that last advanced the
 // component, so the offload gate can require a genuinely content-checked
-// method before it deletes the only local copy. sync re-exports these as
-// its VerifyMethod* identifiers, keeping one source of truth.
+// method before it deletes the only local copy. sync re-exports the ones it
+// records as its VerifyMethod* identifiers, keeping one source of truth.
 const (
-	// VerifyMethodChecksum is rclone's --checksum comparison of source
-	// against destination under whichever hash both backends support (MD5
-	// on local and s3). The offload gate refuses it: the hash is rclone's
-	// pick, unrelated to the index's BLAKE3, and an object missing its hash
-	// on either side passes on size alone.
+	// VerifyMethodChecksum is a backend's checksum comparison under a hash
+	// other than the index's BLAKE3, found on components older versions
+	// recorded. The offload gate refuses it: an object missing its hash on
+	// either side passed on size alone.
 	VerifyMethodChecksum = "checksum"
-	// VerifyMethodSizeMtime is rclone's default size+mtime comparison,
-	// used for --shallow runs and forced by crypt destinations. Not a
-	// content check.
+	// VerifyMethodSizeMtime is a size+mtime comparison, found on components
+	// older versions recorded. The offload gate refuses it: it compares no
+	// content.
 	VerifyMethodSizeMtime = "size+mtime"
 	// VerifyMethodPeer is the node-sync handshake's receiver-side BLAKE3
 	// re-hash of every delivered path.
@@ -29,16 +28,15 @@ const (
 	// VerifyMethodKopia is kopia's own repository verification
 	// (`kopia snapshot verify`).
 	VerifyMethodKopia = "kopia-verify"
-	// VerifyMethodPresenceSize is the content-addressed push's check:
-	// presence plus the expected ciphertext size, no content hash. Not a
-	// content check on its own — a verified scan-back fingerprint must
-	// back the object before such a component gates offload.
+	// VerifyMethodPresenceSize is a mirror or packed push's check: what it
+	// landed is present at the expected size. Not a content check on its own
+	// — a verified fingerprint must back the content before such a component
+	// gates offload.
 	VerifyMethodPresenceSize = "presence+size"
 	// VerifyMethodFingerprint is the upgrade of a presence+size component
 	// once every object and pack backing the (volume, destination) pair
-	// carries a verified provider fingerprint (a local BLAKE3 confirmed at
-	// upload, re-confirmed against the provider's checksum of the stored
-	// bytes). Capture and `squirrel verify` both mint it (see
+	// carries a verified fingerprint (the hash computed for the stored bytes
+	// as they landed). A push and `squirrel verify` both mint it (see
 	// UpgradeDestinationVectorToFingerprintVerified). It relays over the
 	// durability pull verbatim like any other method, letting a node that
 	// cannot re-read the object itself (a relayed offsite) treat the
@@ -94,7 +92,7 @@ func KnownVerifyMethod(method string) bool {
 // DestinationRunID is one component of a destination's durability
 // version vector: the highest origin-space run id of OriginNodeID's
 // content known durable on Destination for VolumeID. Destination is the
-// unified target name — a bucket destination or a peer node name, the
+// unified target name — a destination or a peer node name, the
 // same namespace runs.destination uses. OriginRunID is in the origin
 // node's run space, so like contents.origin_run_id it is not a local
 // runs FK. Content with origin (N, r) is durable on a destination iff
@@ -227,7 +225,7 @@ func scanDestinationRunID(s rowScanner) (DestinationRunID, error) {
 // AdvanceDestinationVectorTo advances the destination's durability
 // vector to exactly the supplied components, tagging each with
 // verifyMethod. Callers compute the components once from the push's own
-// enumeration snapshot (a content-addressed delta, a peer plan, a
+// enumeration snapshot (a manifest delta, a peer plan, a
 // pre-transfer listing) so the advance reflects only what was actually
 // transferred — never a wider live set re-read after the transfer, which
 // would claim durability for rows committed mid-push. Each component
@@ -251,7 +249,7 @@ func (s *Store) AdvanceDestinationVectorTo(ctx context.Context, volumeID int64, 
 // UpgradeDestinationVectorToFingerprintVerified re-stamps the destination's
 // whole durability vector for the volume as VerifyMethodFingerprint when —
 // and only when — every present content of the volume already carries a
-// verified provider fingerprint on the destination (zero pending
+// verified fingerprint on the destination (zero pending
 // artifacts). A clean `squirrel verify` pass calls it, which renews the age
 // of the evidence. The advance covers the whole present set, so one pending
 // artifact holds all of it.

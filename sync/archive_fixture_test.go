@@ -92,7 +92,7 @@ func (f *nativeContentFixture) seedFile(t *testing.T, parts ...string) {
 func (f *nativeContentFixture) seedSuccessfulRun(t *testing.T) int64 {
 	t.Helper()
 	ctx := context.Background()
-	runID, err := f.store.BeginRun(ctx, store.RunKindSync, f.volumeID(t), "vault", false)
+	runID, err := f.store.BeginRun(ctx, store.RunKindSync, f.volumeID(t), "vault")
 	if err != nil {
 		t.Fatalf("seed run: %v", err)
 	}

@@ -88,7 +88,7 @@ func TestMigrateToV28LeavesHistoryUnknown(t *testing.T) {
 	}
 
 	// New runs on the migrated database record the real count.
-	runID, err := s.BeginRun(ctx, RunKindSync, 1, "bucket", false)
+	runID, err := s.BeginRun(ctx, RunKindSync, 1, "bucket")
 	if err != nil {
 		t.Fatalf("BeginRun: %v", err)
 	}

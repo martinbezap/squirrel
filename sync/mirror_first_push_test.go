@@ -16,7 +16,7 @@ import (
 
 // TestMirrorRefusesATreeItHasNoRecordOf: a volume's first push to a native
 // mirror refuses a volume directory that already holds files squirrel has
-// no record of writing — a tree rclone wrote, or a native mirror whose
+// no record of writing — a tree another tool wrote, or a mirror whose
 // index is gone — and a dry run refuses the same. Nothing moves. Another
 // volume on the same root still starts fresh, and so does one whose
 // directory holds only its marker and staging.

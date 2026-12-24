@@ -6,8 +6,7 @@ import (
 )
 
 // ContentPresentOnDestination reports whether the content is recorded as
-// uploaded to the destination by either offsite layout: a remote_objects
-// row (the content-addressed per-hash object) or a remote_packs row for a
+// uploaded to the destination: a remote_objects row (a per-hash object) or a remote_packs row for a
 // pack this content belongs to (the packed layout bundles it). Fingerprint
 // state is ignored — this is the upload-once dedup gate, the two-source
 // generalisation of HasRemoteObject, so a push never re-uploads bytes
@@ -34,7 +33,7 @@ func (s *Store) ContentPresentOnDestination(ctx context.Context, contentID int64
 }
 
 // CountVolumeContentsPendingFingerprint counts the distinct present
-// contents of the volume that do NOT yet carry a verified provider
+// contents of the volume that do NOT yet carry a verified
 // fingerprint on the destination — the whole-state "pending artifact"
 // tally the fingerprint-verified upgrade gates on. A content counts as
 // pending unless a remote_objects row, a member pack's remote_packs row, or
@@ -90,8 +89,7 @@ func (s *Store) CountVolumeContentsPendingFingerprint(ctx context.Context, volum
 // stored bytes confirmed. The offload gate uses it to certify a
 // presence+size component — a coarse vector that only claims bytes-present
 // — so packed content gates exactly when its pack has a re-confirmed
-// fingerprint, the packed analogue of the per-object scan-back the
-// content-addressed layout requires. One verified pack vouches for every
+// fingerprint, the packed analogue of a per-object fingerprint. One verified pack vouches for every
 // member.
 func (s *Store) ContentFingerprintVerified(ctx context.Context, contentID int64, destination string) (bool, error) {
 	var verified int

@@ -100,8 +100,8 @@ func (s *Store) GetRemoteObject(ctx context.Context, contentID int64, destinatio
 }
 
 // HasRemoteObject reports whether an upload record exists for the
-// (content, destination) pair. The content-addressed push uses it as
-// its upload-once gate: a recorded content hash is skipped, fingerprint
+// (content, destination) pair. A push uses it as its
+// upload-once gate: a recorded content hash is skipped, fingerprint
 // present or pending.
 func (s *Store) HasRemoteObject(ctx context.Context, contentID int64, destination string) (bool, error) {
 	var one int
@@ -118,7 +118,7 @@ func (s *Store) HasRemoteObject(ctx context.Context, contentID int64, destinatio
 }
 
 // MarkRemoteObjectVerified stamps verified_at_ns after a verification
-// pass re-read the provider checksum and found it equal to the recorded
+// pass re-read the server checksum and found it equal to the recorded
 // one. Returns an error when no record exists for the pair — verifying
 // an unrecorded upload is a caller bug.
 func (s *Store) MarkRemoteObjectVerified(ctx context.Context, contentID int64, destination string, atNs int64) error {

@@ -139,7 +139,7 @@ func TestBuildNeedsBootstrap(t *testing.T) {
 	ctx := context.Background()
 	root, _ := indexTree(t, s, "docs")
 	v, _ := s.GetVolumeByName(ctx, "docs")
-	id, err := s.BeginRun(ctx, store.RunKindSync, v.ID, "dest", false)
+	id, err := s.BeginRun(ctx, store.RunKindSync, v.ID, "dest")
 	if err != nil {
 		t.Fatalf("BeginRun: %v", err)
 	}

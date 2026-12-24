@@ -20,7 +20,7 @@ func (f *mirrorFixture) verify(t *testing.T) RemoteVerifyReport {
 }
 
 // TestVerifyMirrorChecksEveryStoredCopy: a pass checks the live and the
-// displaced copies without rclone, re-reads a slice of them on a local
+// displaced copies, re-reads a slice of them on a local
 // disk, and stays clean while they hold what squirrel stored.
 func TestVerifyMirrorChecksEveryStoredCopy(t *testing.T) {
 	f := setupMirrorFixture(t)

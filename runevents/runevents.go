@@ -15,7 +15,7 @@ package runevents
 const (
 	StageWalking   = "walking"   // index: filesystem traversal in progress
 	StageHashing   = "hashing"   // index: regular files being hashed
-	StageUploading = "uploading" // sync: rclone copy in progress
+	StageUploading = "uploading" // sync: files being transferred
 	StageDone      = "done"      // terminal — used by the final frame
 )
 

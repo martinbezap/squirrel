@@ -23,8 +23,8 @@ import (
 )
 
 // peerUploadStallTimeout is the no-progress bound on one content upload.
-// It shares DefaultStallTimeout with scheduled rclone transfers and
-// applies to foreground syncs too: a peer that takes no bytes for that
+// It shares DefaultStallTimeout with destination transfers and applies to
+// foreground syncs too: a peer that takes no bytes for that
 // long is wedged, and failing the upload lets the next run resume.
 const peerUploadStallTimeout = DefaultStallTimeout
 

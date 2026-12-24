@@ -187,7 +187,7 @@ func seedFleetEvidence(t *testing.T, dbPath, destination string) {
 	if err := s.AdvanceDestinationVectorTo(ctx, vol.ID, destination, store.VerifyMethodKopia, components); err != nil {
 		t.Fatalf("AdvanceDestinationVectorTo: %v", err)
 	}
-	id, err := s.BeginRun(ctx, store.RunKindSync, vol.ID, destination, false)
+	id, err := s.BeginRun(ctx, store.RunKindSync, vol.ID, destination)
 	if err != nil {
 		t.Fatalf("BeginRun: %v", err)
 	}

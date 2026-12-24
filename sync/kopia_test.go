@@ -78,7 +78,7 @@ func installFakeKopia(t *testing.T) (logPath string) {
 
 // kopiaFixture is the kopia analogue of syncFixture: a store, a config
 // with one volume syncing to one kopia destination, and the kopia wrapper built
-// the way the CLI builds them. No rclone involved.
+// the way the CLI builds them.
 type kopiaFixture struct {
 	store *store.Store
 	cfg   *config.Config

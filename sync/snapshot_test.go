@@ -12,8 +12,7 @@ import (
 	"github.com/mbertschler/squirrel/store"
 )
 
-// snapshotterFor builds a Snapshotter wired to the fixture's store and
-// rclone wrapper, with the local tier pointed at a fresh temp dir.
+// snapshotterFor builds a Snapshotter wired to the fixture's store, with the local tier pointed at a fresh temp dir.
 func (f *syncFixture) snapshotterFor(t *testing.T, cfg SnapshotConfig) *Snapshotter {
 	t.Helper()
 	if cfg.Dir == "" {
@@ -369,12 +368,10 @@ func TestReservedSyncPathCoversIndexDir(t *testing.T) {
 	}
 }
 
-// TestSnapshotterWithoutRcloneServesPeerPairs pins the coupling that lets
-// a peer-only or kopia-only sync run on a host with no rclone installed:
-// the Snapshotter holds no rclone wrapper, and the handlers that have no
-// ride-along (peer sync, kopia) pass no shelf, so it still takes its local
-// snapshot.
-func TestSnapshotterWithoutRcloneServesPeerPairs(t *testing.T) {
+// TestSnapshotterServesPeerPairs: the handlers that have no ride-along
+// (peer sync, kopia) pass no shelf, and the Snapshotter still takes its
+// local snapshot.
+func TestSnapshotterServesPeerPairs(t *testing.T) {
 	f := setupFixture(t)
 	sn := NewSnapshotter(f.store, SnapshotConfig{
 		Dir: filepath.Join(t.TempDir(), "backups"), Keep: 7, Cloud: true, CloudKeep: 7,
@@ -384,6 +381,6 @@ func TestSnapshotterWithoutRcloneServesPeerPairs(t *testing.T) {
 	sn.afterSync(context.Background(), rep, nil)
 
 	if rep.SnapshotErr != nil {
-		t.Fatalf("SnapshotErr = %v, want the local snapshot to succeed without rclone", rep.SnapshotErr)
+		t.Fatalf("SnapshotErr = %v, want the local snapshot to succeed", rep.SnapshotErr)
 	}
 }

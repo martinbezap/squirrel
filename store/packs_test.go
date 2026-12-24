@@ -72,7 +72,7 @@ func TestInsertPacksRoundTrip(t *testing.T) {
 func landPack(t *testing.T, s *Store, vID, contentID int64, destination string, key byte) int64 {
 	t.Helper()
 	ctx := context.Background()
-	runID, err := s.BeginRun(ctx, RunKindSync, vID, destination, false)
+	runID, err := s.BeginRun(ctx, RunKindSync, vID, destination)
 	if err != nil {
 		t.Fatalf("BeginRun: %v", err)
 	}

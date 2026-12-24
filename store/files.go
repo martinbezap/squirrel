@@ -961,7 +961,7 @@ func (s *Store) ListPresentFilesInFolder(ctx context.Context, folderID int64) ([
 // "introduced locally" convention — and falls back to a status-scoped
 // scan because the partial index excludes those rows by construction.
 //
-// Yielded in path order so a caller streaming to `rclone --files-from`
+// Yielded in path order so a caller writing the paths to a file
 // produces a stable, diffable listing. iter.Seq2 is used so large
 // volumes don't materialise the whole row set in memory before the
 // caller starts consuming it.
