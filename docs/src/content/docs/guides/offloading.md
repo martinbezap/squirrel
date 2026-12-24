@@ -38,10 +38,12 @@ has not arrived yet simply keeps the gate closed.
 :::caution[An unsatisfiable requirement is a config error, not a closed gate]
 A target that can *never* produce evidence the gate accepts is rejected when the
 config loads, rather than leaving a gate that silently never opens. That is every
-[mirror](/squirrel/layouts/mirror/) on `sftp`: it reads nothing back, and never
-hashes your file names on the server, so its copies are never fingerprinted. A
-mirror on a `local` disk reads every copy back through BLAKE3 and can gate, as
-can a [packed](/squirrel/layouts/packed/) destination and kopia. The check covers
+[mirror](/squirrel/layouts/mirror/) on `sftp`, which reads nothing back and never
+hashes your file names on the server, so its copies are never fingerprinted. It
+is also every [kopia destination](/squirrel/layouts/kopia/). To get the config
+loading again, take the name out of `offload_requires`, or name a destination
+that can prove files: a mirror on a `local` disk, a
+[packed](/squirrel/layouts/packed/) destination or a peer node. The check covers
 targets only a peer pushes to as well, using the capabilities that peer reports.
 
 A refusal you see therefore means **not yet**. The one exception is a packed
@@ -49,6 +51,13 @@ destination holding files that landed without a fingerprint, because its sftp
 server [ran no hash command](/squirrel/guides/verification/#servers-without-a-hash-command):
 squirrel only finds that out when it pushes there.
 :::
+
+## Kopia destinations
+
+A [kopia destination](/squirrel/layouts/kopia/) belongs in `sync_to`: it never
+frees your disk, and over time it loses every file that is gone from the disk,
+offloaded ones included. [What it proves](/squirrel/layouts/kopia/#what-it-proves)
+says why.
 
 ## The durability gate
 
@@ -60,11 +69,11 @@ three of these hold, for **every** required target:
    vector component for that node to be ≥ `run`.
 2. **Proof of the bytes** — for a destination this machine pushes to, the file's
    content needs its own verified
-   [fingerprint](/squirrel/guides/verification/#fingerprints) there (a kopia
-   repository vouches for its whole snapshot instead, and a peer node for what it
-   received). A destination that is merely holding something of the right size
-   proves nothing. Evidence pulled from a peer is taken for the component as a
-   whole, because the fingerprints behind it are on the peer.
+   [fingerprint](/squirrel/guides/verification/#fingerprints) there (a peer node
+   vouches for what it received instead). A destination that is merely holding
+   something of the right size proves nothing. Evidence pulled from a peer is
+   taken for the component as a whole, because the fingerprints behind it are on
+   the peer.
 3. **Freshness** — if [`offload_max_evidence_age`](#evidence-staleness-opt-in)
    is set, the evidence must have been re-verified within it.
 
