@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mbertschler/squirrel/offload"
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -121,18 +122,22 @@ func TestVerifyMirrorFindingsMarkCopiesLost(t *testing.T) {
 	}
 }
 
-// TestVerifyMirrorGoesOnPastACopyItCannotRead: the re-read of one copy
-// failing leaves the ones after it checked.
+// TestVerifyMirrorGoesOnPastACopyItCannotRead: a copy that can't be looked
+// at or re-read stops counting without an alarm of its own, the others are
+// still checked, and a pass that reads it brings it back.
 func TestVerifyMirrorGoesOnPastACopyItCannotRead(t *testing.T) {
 	f := setupMirrorFixture(t)
-	f.write(t, "a.txt", "x")
-	f.index(t)
-	f.mustPush(t)
-	f.write(t, "b.txt", "a much longer file")
-	f.index(t)
-	f.mustPush(t)
-
+	for _, file := range [][2]string{{"a.txt", "x"}, {"b.txt", "a much longer file"}, {"d/c.txt", "in a folder"}} {
+		f.write(t, file[0], file[1])
+		f.index(t)
+		f.mustPush(t)
+	}
 	unreadable(t, f.dest("a.txt"))
+	folder := f.dest("d")
+	if err := os.Chmod(folder, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(folder, 0o755) })
 	flipped := f.dest("b.txt")
 	fi, _ := os.Stat(flipped)
 	if err := os.WriteFile(flipped, []byte("A MUCH LONGER FILE"), 0o644); err != nil {
@@ -148,6 +153,50 @@ func TestVerifyMirrorGoesOnPastACopyItCannotRead(t *testing.T) {
 	}
 	if got := f.lostPaths(t); !slices.Equal(got, []string{"b.txt"}) {
 		t.Fatalf("lost = %v, want b.txt alone", got)
+	}
+	f.requireVerified(t, "a.txt", false)
+	f.requireVerified(t, "d/c.txt", false)
+	if advice := f.adviceFor(t, "a.txt"); !strings.Contains(advice, "`squirrel verify usb` re-reads it") {
+		t.Errorf("advice = %q, want the verify that reads the copy again", advice)
+	}
+
+	if err := os.Chmod(f.dest("a.txt"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		f.verify(t)
+	}
+	f.requireVerified(t, "a.txt", true)
+	f.requireVerified(t, "d/c.txt", true)
+}
+
+// adviceFor is the offload gate's advice for rel.
+func (f *mirrorFixture) adviceFor(t *testing.T, rel string) string {
+	t.Helper()
+	res, err := offload.Offload(context.Background(), f.store, f.src, offload.Options{
+		Name: "pics", Paths: []string{rel}, Require: []string{"usb"}, DryRun: true,
+	})
+	if err != nil || len(res.Results) != 1 || len(res.Results[0].Failures) != 1 {
+		t.Fatalf("offload = %+v, %v; want %s refused once", res, err, rel)
+	}
+	return res.Results[0].Failures[0].Advice
+}
+
+// requireVerified checks whether a verified copy on the mirror backs the
+// content of rel.
+func (f *mirrorFixture) requireVerified(t *testing.T, rel string, want bool) {
+	t.Helper()
+	ctx := context.Background()
+	row, err := f.store.GetByPath(ctx, f.volumeID(t), rel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.store.ContentFingerprintVerified(ctx, row.ContentID, "usb")
+	if err != nil || got != want {
+		t.Errorf("%s verified = %t, %v; want %t", rel, got, err, want)
 	}
 }
 

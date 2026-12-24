@@ -39,6 +39,10 @@ type sftpTestServer struct {
 	hung chan struct{}
 
 	mu sync.Mutex
+	// conns are the connections accepted so far, and diesIn counts the file
+	// hashes left before the server drops them all.
+	conns  []net.Conn
+	diesIn int
 	// commands maps each hash command the server runs to the hash it
 	// actually computes; a server with none runs no programs.
 	commands map[string]string
@@ -50,6 +54,30 @@ func (s *sftpTestServer) runsHashCommands(commands map[string]string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.commands = commands
+}
+
+// diesOnHash makes the server drop every connection when it is asked to
+// hash its nth file from now on.
+func (s *sftpTestServer) diesOnHash(n int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.diesIn = n
+}
+
+func (s *sftpTestServer) dies() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.diesIn == 0 {
+		return false
+	}
+	s.diesIn--
+	if s.diesIn > 0 {
+		return false
+	}
+	for _, c := range s.conns {
+		_ = c.Close()
+	}
+	return true
 }
 
 func (s *sftpTestServer) hashCommand(name string) (string, bool) {
@@ -116,6 +144,9 @@ func startSFTPServer(t *testing.T, hostKeys ...ssh.Signer) *sftpTestServer {
 			if err != nil {
 				return
 			}
+			srv.mu.Lock()
+			srv.conns = append(srv.conns, c)
+			srv.mu.Unlock()
 			go serveSSH(c, cfg, srv)
 		}
 	}()
@@ -171,6 +202,9 @@ func (s *sftpTestServer) serveExec(ch ssh.Channel, cmd string) {
 	var in io.Reader = ch
 	name := "-"
 	if len(fields) == 2 {
+		if s.dies() {
+			return
+		}
 		f, err := os.Open(fields[1])
 		if err != nil {
 			status = 1

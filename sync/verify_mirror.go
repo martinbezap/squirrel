@@ -24,7 +24,9 @@ const mirrorRereadShare = 10
 // through BLAKE3. A copy that is gone or changed is marked lost, which
 // latches the destination's alarm, demotes its volume's evidence to
 // presence+size, and makes the next push write the path again if the index
-// still holds that content there.
+// still holds that content there. A copy that can't be read loses its
+// verification and demotes the evidence alike, without an alarm, until a
+// pass reads it.
 func verifyMirror(ctx context.Context, s *store.Store, dest *config.Destination, rep *RemoteVerifyReport) error {
 	rows, err := s.ListStoredRemotePaths(ctx, dest.Name)
 	if err != nil {
@@ -53,8 +55,9 @@ func verifyMirror(ctx context.Context, s *store.Store, dest *config.Destination,
 	return verifyErr
 }
 
-// mirrorPass is one verify pass over a native mirror: where it reports, and
-// the volumes it found a copy lost in, and the copies it could not read.
+// mirrorPass is one verify pass over a native mirror: where it reports, the
+// volumes holding a copy whose proof it withdrew, and the copies it could not
+// read.
 type mirrorPass struct {
 	s      *store.Store
 	dest   *config.Destination
@@ -153,7 +156,7 @@ func (p *mirrorPass) statCopy(ctx context.Context, tr transport, c mirrorCopy) (
 	case errors.Is(err, fs.ErrNotExist) || errors.Is(err, errParentNotDir):
 		return false, p.loseCopy(ctx, c, &p.rep.PathsMissing)
 	case err != nil:
-		return false, p.unread.note(ctx, tr, p.dest, p.volumes, fmt.Errorf("stat %s: %w", c.name, err))
+		return false, p.failToRead(ctx, tr, c, fmt.Errorf("stat %s: %w", c.name, err))
 	case !matchesRecord(e, c.RemotePath):
 		return false, p.loseCopy(ctx, c, &p.rep.PathsChanged)
 	}
@@ -193,7 +196,7 @@ func (p *mirrorPass) rereadCopies(ctx context.Context, tr transport, copies []mi
 			continue
 		}
 		if err != nil {
-			if err := p.unread.note(ctx, tr, p.dest, p.volumes, fmt.Errorf("re-read %s: %w", c.name, err)); err != nil {
+			if err := p.failToRead(ctx, tr, c, fmt.Errorf("re-read %s: %w", c.name, err)); err != nil {
 				return err
 			}
 			continue
@@ -231,8 +234,18 @@ func (p *mirrorPass) loseCopy(ctx context.Context, c mirrorCopy, finding *[]stri
 	return nil
 }
 
-// demoteVolumes demotes the evidence of every volume a pass found something
-// lost in, so the offload gate stops taking the destination's word for that
+// failToRead notes that the copy could not be read and withdraws its
+// verification, unless readErr ends the pass (see unreadFiles.note).
+func (p *mirrorPass) failToRead(ctx context.Context, tr transport, c mirrorCopy, readErr error) error {
+	if err := p.unread.note(ctx, tr, p.dest, p.volumes, readErr); err != nil {
+		return err
+	}
+	p.lostIn[c.VolumeID] = true
+	return p.s.WithdrawRemotePathVerification(ctx, c.ID)
+}
+
+// demoteVolumes demotes the evidence of every volume a pass withdrew a proof
+// in, so the offload gate stops taking the destination's word for that
 // volume as a whole.
 func demoteVolumes(ctx context.Context, s *store.Store, destination string, lostIn map[int64]bool) error {
 	for volumeID := range lostIn {

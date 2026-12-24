@@ -69,6 +69,16 @@ func (s *Store) RecordRemotePathVerified(ctx context.Context, id int64, checksum
 	return n == 1, nil
 }
 
+// WithdrawRemotePathVerification clears verified_at_ns after a verification
+// pass could not read the copy, so the row stops proving its content until a
+// read confirms it again. The checksum stays for that comparison.
+func (s *Store) WithdrawRemotePathVerification(ctx context.Context, id int64) error {
+	if _, err := s.db.ExecContext(ctx, `UPDATE remote_paths SET verified_at_ns = NULL WHERE id = ?`, id); err != nil {
+		return fmt.Errorf("withdraw verification of remote path %d: %w", id, err)
+	}
+	return nil
+}
+
 // LoseStoredRemotePath marks a row lost that a verify pass found missing or
 // changed, provided it is still in state, the state the pass read it in.
 // It reports whether the row moved: a push may have moved it since, and

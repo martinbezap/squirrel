@@ -229,11 +229,13 @@ An object or pack gets its fingerprint when it lands, where squirrel compares it
 with the bytes it sent. A pass records none afterwards: an artifact without one
 stays pending and never counts for [`offload`](#squirrel-offload). A file the
 pass fails to read doesn't stop it: it checks the others, then exits non-zero.
+That file stops counting for [`offload`](#squirrel-offload), without an alarm,
+until a pass reads it again.
 
 A clean pass with nothing `unchecked` renews the destination's durability
 evidence, and stamps it content-verified for each volume with no file waiting for
-a fingerprint, present or once uploaded. A mismatch **latches a standing alarm** on the destination that
-survives the run and shows on every surface until acknowledged. A copy, object or
+a fingerprint, present or once uploaded. A mismatch **latches a standing alarm**
+on the destination that survives the run and shows on every surface until acknowledged. A copy, object or
 pack found gone or changed stops counting for [`offload`](#squirrel-offload), and
 its volumes' evidence drops to `presence+size`. A mirror's next push writes the
 lost copy again; a lost object or pack

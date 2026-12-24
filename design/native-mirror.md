@@ -761,9 +761,10 @@ for local mirrors.
   and fails, marking nothing, when one is missing or names another volume: an
   unmounted disk or an emptied share must not read as every copy gone.
 
-  A copy that can't be read doesn't end the pass: it is noted, keeps its proof,
-  and the pass checks the others, records its findings and then fails. When the
-  markers can't be read any more, the pass stops at once.
+  A copy that can't be read doesn't end the pass: it loses its verification
+  without an alarm, its volume's components are demoted as for a finding, and the
+  pass checks the others, records its findings and then fails. When the markers
+  can't be read any more, the pass stops at once.
 
   Findings latch the existing destination alarm, also when the pass aborts
   after recording them, and mark the affected rows `lost` — only while the row

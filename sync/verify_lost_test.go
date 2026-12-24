@@ -240,31 +240,79 @@ func unreadable(t *testing.T, path string) {
 	t.Cleanup(func() { _ = os.Chmod(path, 0o644) })
 }
 
-// TestVerifyThatFailsToReadKeepsTheProof: a pass that cannot read an
-// artifact fails and records no finding about it.
-func TestVerifyThatFailsToReadKeepsTheProof(t *testing.T) {
-	for _, shape := range pendingShapes {
-		t.Run(shape.name, func(t *testing.T) {
-			f, _ := pushed(t, "8B", map[string]string{"a.txt": shape.first})
-			unreadable(t, f.artifactOf(t, shape.first))
+// TestVerifyThatFailsToReadWithdrawsProof: a pass that cannot read an
+// artifact fails without an alarm, and neither this node nor a peer takes its
+// file as safe until a later pass reads the right bytes.
+func TestVerifyThatFailsToReadWithdrawsProof(t *testing.T) {
+	for _, b := range contentBackends {
+		for _, shape := range pendingShapes {
+			t.Run(b.name+"/"+shape.name, func(t *testing.T) {
+				f := setupNativeContentFixture(t, b, "8B")
+				f.write(t, "a.txt", shape.first)
+				f.index(t)
+				f.mustPush(t)
+				peer := f.newPeer(t, "a.txt")
+				checksum, _ := f.recordedProof(t)
+				artifact := f.artifactOf(t, shape.first)
+				unreadable(t, artifact)
 
-			rep, err := VerifyRemote(context.Background(), f.store, f.pair.Destination)
-			if err == nil {
-				t.Fatalf("rep = %+v, want the pass to fail", rep)
-			}
-			if _, stamp := f.recordedProof(t); !stamp.Valid {
-				t.Error("the stamp was withdrawn without a finding")
-			}
-			if n := f.eligible(t); n != 1 {
-				t.Errorf("offload preview counts %d file(s) as safe, want a.txt", n)
-			}
-		})
+				rep, err := VerifyRemote(context.Background(), f.store, f.pair.Destination)
+				if err == nil || !rep.Clean() || rep.AlarmRaised {
+					t.Fatalf("VerifyRemote = %+v, %v; want a failed pass without a finding", rep, err)
+				}
+				if after, stamp := f.recordedProof(t); after != checksum || stamp.Valid {
+					t.Errorf("proof = %v verified %v, want the checksum kept and the stamp withdrawn", after, stamp)
+				}
+				if here, there := f.eligible(t), peer.eligible(t); here != 0 || there != 0 {
+					t.Errorf("safe after the failed read: here %d, peer %d; want none", here, there)
+				}
+				if got := peer.methods(t); !slices.Equal(got, []string{store.VerifyMethodPresenceSize}) {
+					t.Errorf("the peer holds %v, want presence+size", got)
+				}
+
+				if err := os.Chmod(artifact, 0o644); err != nil {
+					t.Fatal(err)
+				}
+				f.verify(t)
+				if here, there := f.eligible(t), peer.eligible(t); here != 1 || there != 1 {
+					t.Errorf("safe after reading it again: here %d, peer %d; want 1 and 1", here, there)
+				}
+			})
+		}
 	}
 }
 
-// TestVerifyThatAbortsKeepsItsFindings: a pass that fails at the packs after
-// finding an object gone has withdrawn that object's proof and demoted the
-// evidence.
+// TestVerifyOverADyingSFTPConnectionChangesNothing: a connection that drops
+// in the middle of a sweep ends the pass, and the files it had not read yet
+// keep their proof.
+func TestVerifyOverADyingSFTPConnectionChangesNothing(t *testing.T) {
+	f := setupNativeContentFixture(t, sftpContent, "1B")
+	srv := startSFTPServer(t)
+	srv.runsHashCommands(map[string]string{"sha256sum": "sha256"})
+	f.pointsAt(t, srv)
+	for _, name := range []string{"a.txt", "b.txt", "c.txt", "d.txt"} {
+		f.write(t, name, "content of "+name)
+	}
+	f.index(t)
+	f.mustPush(t)
+	age := f.evidenceAge(t)
+	srv.diesOnHash(2)
+
+	rep, err := VerifyRemote(context.Background(), f.store, f.pair.Destination)
+	if err == nil || !rep.Clean() || rep.AlarmRaised || strings.Contains(err.Error(), "could not be read") {
+		t.Fatalf("VerifyRemote = %+v, %v; want the pass ended by the lost connection", rep, err)
+	}
+	if n := f.eligible(t); n != 4 {
+		t.Errorf("offload preview counts %d file(s) as safe, want all four", n)
+	}
+	if got := f.evidenceAge(t); got != age {
+		t.Errorf("evidence verified at %d, want %d", got, age)
+	}
+}
+
+// TestVerifyThatAbortsKeepsItsFindings: a pass that fails on an unreadable
+// pack after finding an object gone has withdrawn that object's proof and
+// demoted the evidence.
 func TestVerifyThatAbortsKeepsItsFindings(t *testing.T) {
 	f, _ := pushed(t, "8B", map[string]string{"a.txt": "a larger file", "b.txt": "alpha"})
 	peer := f.newPeer(t, "a.txt")
@@ -276,8 +324,8 @@ func TestVerifyThatAbortsKeepsItsFindings(t *testing.T) {
 	if _, err := VerifyRemote(context.Background(), f.store, f.pair.Destination); err == nil {
 		t.Fatal("want the pass to fail")
 	}
-	if n := f.eligible(t); n != 1 {
-		t.Errorf("offload preview counts %d file(s) as safe, want only b.txt", n)
+	if n := f.eligible(t); n != 0 {
+		t.Errorf("offload preview counts %d file(s) as safe, want none", n)
 	}
 	if n := peer.eligible(t); n != 0 {
 		t.Errorf("the peer's offload preview counts %d file(s) as safe, want none", n)
@@ -441,7 +489,7 @@ func TestVerifyKeepsAnAlarmItCannotRecheck(t *testing.T) {
 
 // TestVerifyGoesOnPastAFileItCannotRead: one unreadable artifact hides no
 // other loss. The pass records what is missing, raises the alarm and then
-// fails, and the unreadable one keeps its proof.
+// fails, and the unreadable one stops counting too.
 func TestVerifyGoesOnPastAFileItCannotRead(t *testing.T) {
 	f, _ := pushed(t, "8B", map[string]string{"a.txt": "a larger file", "b.txt": "another larger file", "c.txt": "alpha"})
 	age := f.evidenceAge(t)
@@ -460,8 +508,8 @@ func TestVerifyGoesOnPastAFileItCannotRead(t *testing.T) {
 	if len(rep.Missing) != 1 || len(rep.PacksMissing) != 1 || !rep.AlarmRaised {
 		t.Fatalf("rep = %+v, want the missing object and pack found and the alarm raised", rep)
 	}
-	if n := f.eligible(t); n != 1 {
-		t.Errorf("offload preview counts %d file(s) as safe, want only a.txt", n)
+	if n := f.eligible(t); n != 0 {
+		t.Errorf("offload preview counts %d file(s) as safe, want none", n)
 	}
 	if got := f.evidenceAge(t); got != age {
 		t.Errorf("evidence verified at %d, want %d: a failed pass renews none", got, age)

@@ -34,9 +34,10 @@ type RemoteVerifyReport struct {
 	Missing    []string
 	Mismatched []RemoteObjectMismatch
 	// Unchecked counts recorded objects and packs that are present but
-	// that the destination could not hash this pass (an sftp server
-	// without the hash command, or one recorded under another hash_algo):
-	// neither re-confirmed nor a finding.
+	// that this pass could not hash: an sftp server without the hash
+	// command or one recorded under another hash_algo, which keeps its
+	// proof, or a read that failed, which withdraws it. Neither is a
+	// finding.
 	Unchecked int
 
 	// Pack counters mirror the object ones for a packed destination's
@@ -199,11 +200,12 @@ func upgradeFingerprintVectors(ctx context.Context, s *store.Store, destination 
 // artifactChecksums is what a pass read of a destination's artifacts: the
 // checksums of each stored one, keyed by basename then hash name (none for
 // one nobody recorded), and the recorded ones present but not hashed this
-// pass, which count neither as verified nor as a finding. unread holds the
-// ones among those that failed to read.
+// pass, which count neither as verified nor as a finding. failed are the ones
+// among those that could not be read, and unread counts them.
 type artifactChecksums struct {
 	byName    map[string]map[string]string
 	unchecked map[string]bool
+	failed    map[string]bool
 	unread    unreadFiles
 }
 
@@ -288,8 +290,8 @@ func syncedVolumes(ctx context.Context, s *store.Store, destination string) ([]s
 }
 
 // packedPass is one verify pass over a packed destination: where it reports,
-// the volumes holding a file of an artifact it found lost, and the artifacts
-// it could not read.
+// the volumes holding a file of an artifact whose proof it withdrew, and the
+// artifacts it could not read.
 type packedPass struct {
 	s      *store.Store
 	dest   *config.Destination
@@ -317,7 +319,7 @@ func (p *packedPass) run(ctx context.Context, src transportChecksums, rows []sto
 }
 
 // loseObject withdraws the proof a recorded object gave, once the pass found
-// it gone or different.
+// it gone or different, or could not read it.
 func (p *packedPass) loseObject(ctx context.Context, row store.RemoteObjectRecord) error {
 	if err := p.s.WithdrawRemoteObjectVerification(ctx, row.ContentID, p.dest.Name); err != nil {
 		return err
@@ -387,6 +389,11 @@ func (p *packedPass) verifyObjects(ctx context.Context, src transportChecksums, 
 			continue
 		}
 		matched++
+		if got.failed[names.object(row.Blake3)] {
+			if err := p.loseObject(ctx, row); err != nil {
+				return err
+			}
+		}
 		if got.unchecked[names.object(row.Blake3)] {
 			countUnchecked(rep, row.ChecksumAlgo.Valid, &rep.Pending)
 			continue
@@ -445,6 +452,11 @@ func (p *packedPass) verifyPacks(ctx context.Context, src transportChecksums, pa
 				return err
 			}
 			continue
+		}
+		if got.failed[names.pack(row.PackKey)] {
+			if err := p.losePack(ctx, row); err != nil {
+				return err
+			}
 		}
 		if got.unchecked[names.pack(row.PackKey)] {
 			countUnchecked(rep, row.ChecksumAlgo.Valid, &rep.PacksPending)

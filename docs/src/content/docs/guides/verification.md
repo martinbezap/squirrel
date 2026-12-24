@@ -101,10 +101,13 @@ that object or pack, and peers offload nothing of the volume on this machine's
 evidence. A peer learns of it at its next durability pull. Acknowledging the
 alarm changes none of this.
 
-A pass that fails to read a file, or cannot check one, withdraws nothing for it.
-A file it fails to read doesn't stop it: the pass checks all the others, records
-what is missing or changed, then fails and renews no evidence. It stops at once
-when a volume's marker can't be read any more.
+A pass that cannot check a file (`unchecked`) withdraws nothing for it. A file
+it fails to read loses its verified mark, without an alarm, and every volume with
+a file in it drops to `presence+size`, until a pass reads the right bytes again.
+It doesn't stop the pass: the pass checks all the others, records what is missing
+or changed, then fails and renews no evidence. It stops at once, changing nothing
+more, when a volume's marker can't be read any more: the disk or the server is
+gone.
 
 A pass first reads each volume's `.squirrel-volume` marker and stops, checking
 nothing, when one is missing: an unmounted disk must not read as every copy
@@ -118,7 +121,8 @@ ways lead back:
 
 - **Put the right bytes back**, from a snapshot of the disk or the server, say,
   and run `squirrel verify <destination>`. The pass restores the verified mark
-  and the volume's evidence. This keeps every record.
+  and the volume's evidence. This keeps every record. A file that only could not
+  be read needs no more than that pass, once it reads.
 - **Send it again** from this machine:
   1. **Restore the offloaded files first.**
      `squirrel restore <volume> --from <destination> --in-place` brings back
