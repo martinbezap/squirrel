@@ -4,47 +4,43 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
-	"time"
-
-	"github.com/mbertschler/squirrel/keys"
 )
 
-// Verify counts an object or pack only when a key in the key file opens it.
-// What none opens loses its proof, so offload keeps those files, and one
-// verify with the key back gives it back.
-func TestVerifyWithdrawsTheProofOfWhatNoKeyOpens(t *testing.T) {
+// An object or pack whose key the key file lacks is a finding of its own: the
+// pass runs to its end, raises the alarm and keeps the proof of the stored
+// bytes, so offload takes the file again as soon as the key is back.
+func TestVerifyReportsWhatTheKeyFileHasNoKeyFor(t *testing.T) {
 	encryptedContent(t, func(t *testing.T, _ contentBackend, f *nativeContentFixture) {
 		f.mustInit(t)
 		_, first := f.keyFile(t)
-		both, err := keys.AddKey(first, time.Now())
-		if err != nil {
-			t.Fatal(err)
-		}
-		f.useKeyFile(t, both)
+		second := f.addKey(t)
+		_, both := f.keyFile(t)
 		f.write(t, "lone-later.txt", strings.Repeat("stored for the second key\n", 8))
 		f.write(t, "shared-later.txt", "packed, second key\n")
 		f.index(t)
 		f.mustPush(t)
 
 		f.useKeyFile(t, first)
-		rep, err := VerifyRemote(context.Background(), f.store, f.pair.Destination)
-		requireErrorSaying(t, err, "no key in", "opens 2 file(s)", "as they were sent", "until then offload does not rely")
-		if strings.Contains(err.Error(), "could not be read") || len(rep.Mismatched)+len(rep.PackMismatched) != 0 {
-			t.Fatalf("rep = %+v, err = %v; want the files told apart from damaged ones", rep, err)
+		rep := f.verify(t)
+		if rep.LackingKey != 2 || !slices.Equal(rep.LackedKeys, []string{second}) || rep.Clean() || !rep.AlarmRaised {
+			t.Fatalf("rep = %+v; want 2 files lacking %s and an alarm", rep, second)
 		}
-		if rep.Verified != 1 || rep.PacksVerified != 1 {
-			t.Fatalf("verified %d object(s) and %d pack(s), want the one of each the first key opens", rep.Verified, rep.PacksVerified)
+		if rep.Verified != 1 || rep.PacksVerified != 1 || len(rep.Mismatched)+len(rep.PackMismatched) != 0 {
+			t.Fatalf("rep = %+v; want the one object and pack of the first key verified", rep)
 		}
 		if n := f.eligible(t); n != 3 {
-			t.Fatalf("%d files count as safe, want the 3 the first key opens", n)
+			t.Fatalf("%d files count as safe, want the 3 whose keys are there", n)
 		}
 
 		f.useKeyFile(t, both)
-		f.verify(t)
 		if n := f.eligible(t); n != 5 {
-			t.Fatalf("%d files count as safe after a verify with both keys, want 5", n)
+			t.Fatalf("%d files count as safe with both keys back, want 5", n)
+		}
+		if rep := f.verify(t); !rep.Clean() || !rep.AlarmCleared {
+			t.Fatalf("rep = %+v; want a clean pass that clears the alarm", rep)
 		}
 	})
 }
