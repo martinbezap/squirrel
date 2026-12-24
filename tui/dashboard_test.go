@@ -149,6 +149,26 @@ func TestRenderVolumeCoverageKeepsFleetWithoutTargets(t *testing.T) {
 	}
 }
 
+// TestRenderVolumeCoverageShowsVerifyFailures: the dashboard prints the same
+// lines under the grid as `squirrel status`, also for a destination that has
+// no target row.
+func TestRenderVolumeCoverageShowsVerifyFailures(t *testing.T) {
+	failures := []status.VerifyFailure{
+		{Destination: "usb", Ago: 4 * time.Minute, Reason: "permission denied"},
+		{Destination: "old-disk", Ago: time.Hour, Reason: "no route to host"},
+	}
+	volume := status.VolumeStatus{
+		Name: "pics", Indexed: true, VerifyFailures: failures,
+		Targets: []status.TargetStatus{{Name: "usb", SyncTarget: true, VerifyFailed: true, SyncLevel: status.LevelWarn}},
+	}
+	got := (&dashboardModel{}).renderVolumeCoverage(volume)
+	for _, want := range []string{"verify-failed", status.VerifyFailureLabel(failures[0]), status.VerifyFailureLabel(failures[1])} {
+		if !strings.Contains(got, want) {
+			t.Errorf("block missing %q:\n%s", want, got)
+		}
+	}
+}
+
 func TestDashboardShowsKeyFileLines(t *testing.T) {
 	m := newDashboardModel(openTestStore(t), nil)
 	m.loaded = true

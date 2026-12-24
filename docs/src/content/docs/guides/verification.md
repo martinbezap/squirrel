@@ -151,8 +151,8 @@ See [Repairing a lost object or pack](#repairing-a-lost-object-or-pack).
 
 ### A mirror copy is gone or changed
 
-If the file is still on this machine, the next sync writes it again, and the pass
-after it clears the alarm:
+The next sync writes it again if the file is unchanged here and its volume
+still syncs there. Once every lost copy is back, a pass clears the alarm:
 
 ```sh
 squirrel sync <volume> --to <destination>
@@ -161,16 +161,20 @@ squirrel verify <destination>
 
 For an [offloaded](/squirrel/guides/offloading/) file, first bring it back from
 a destination that holds it, then run the two commands above. The mirror itself
-does when it has the same content at another path or in its history:
+does when it has the same content at another path or in its history. Index the
+volume first, so that the restore doesn't replace a file edited since the last
+index:
 
 ```sh
+squirrel index <volume>
 squirrel restore <volume> --from <destination> --in-place
 squirrel index <volume>
 ```
 
-When no destination holds it, the file is lost. Note which one it was, then run
-`squirrel verify ack <destination>`. A sync writes only what the volume holds
-now, so an old version lost from `.squirrel-history` doesn't come back either.
+Some copies don't come back this way: the file is lost, you changed or deleted
+it here since, its volume no longer syncs there, or the copy was an old version
+in `.squirrel-history`. Once every other copy is back, note which they were and
+run `squirrel verify ack <destination>`. It ends the alarm for all of them.
 
 ### A mirror copy can't be read
 
@@ -221,16 +225,20 @@ of that volume is refused. Two ways lead back:
   BLAKE3, so `squirrel query <name>` shows the path, and you copy that file to
   `objects/<name>` under the destination root.
 - **Send it again** from this machine:
-  1. **Restore the offloaded files first.**
+  1. **Restore the offloaded files first.** Run `squirrel index <volume>`, so
+     that the restore doesn't replace a file edited since the last index. Then
      `squirrel restore <volume> --from <destination> --in-place` brings back
-     what still reads and names each file it can't. Then `squirrel index <volume>`
-     records them as present, so the next sync sends them.
+     what still reads and names each file it can't, and another
+     `squirrel index <volume>` records them as present, so the next sync sends
+     them.
   2. **Move a changed or unreadable object or pack away**, out of the
      destination root, and keep it: a damaged pack may hold a file the restore
      could not bring back. A push never replaces a file, so it fails by name on
      such a one that it would write again. A missing one needs no such step.
   3. `squirrel destination reset <destination> --yes`, then
      `squirrel sync <volume> --to <destination>` for every volume that uses it.
+     When the reset refuses for offloaded files that step 1 could not restore,
+     add `--forget-offloaded`, which gives them up.
   4. `squirrel verify <destination>` checks everything it holds now. Then
      `squirrel verify ack <destination>` clears the alarm, if one stands: a pass
      can't do that after a reset.
@@ -271,12 +279,14 @@ A clean pass leaves the alarm standing, and says why, when:
 - it counted files as `unchecked`;
 - [`squirrel destination reset`](/squirrel/guides/recovery/#resetting-a-wrecked-destination)
   has since forgotten what was found;
-- a mirror lost a copy of a file that is neither on this machine nor anywhere
-  else on the mirror, such as an offloaded file or an old version.
+- a mirror lost a copy that no sync has written again, unless it holds the
+  content elsewhere.
 
-`verify ack` clears it. The record of a lost copy stays after that, so a later
-alarm on the same mirror needs a `verify ack` too, unless the content has turned
-up again.
+`verify ack` clears the alarm, and
+[`status`](/squirrel/reference/cli/#squirrel-status) stays amber while a failed
+`verify` still stands. The record of a lost copy stays after that, so a later
+alarm on the same mirror needs a `verify ack` too, unless a sync has written it
+again.
 
 The raise and the clear are both recorded, with the operator's name on an
 explicit ack — "someone decided this was fine" stays as auditable as the failure

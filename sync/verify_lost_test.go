@@ -610,3 +610,32 @@ func TestVerifyOfAMirrorStopsWhenTheRootGoesMidPass(t *testing.T) {
 		}
 	}
 }
+
+// TestVerifyReapedPassLeavesANewerAlarm: the agent's start marks a running
+// pass aborted, and that pass, ending without a finding, clears nothing a
+// newer one raised.
+func TestVerifyReapedPassLeavesANewerAlarm(t *testing.T) {
+	ctx := context.Background()
+	f, _ := pushed(t, "8B", map[string]string{"a.txt": "a larger file", "b.txt": "alpha"})
+	reaped, err := f.store.BeginRemoteVerifyRun(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.AbortRunningRuns(ctx, "reaped"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(f.objectPath("a larger file")); err != nil {
+		t.Fatal(err)
+	}
+	if rep := f.verify(t); !rep.AlarmRaised {
+		t.Fatalf("rep = %+v, want the alarm raised", rep)
+	}
+
+	old := RemoteVerifyReport{Destination: "vault", RunID: reaped}
+	if err := recordVerifyOutcome(ctx, f.store, &old, nil); !errors.Is(err, store.ErrAlreadyFinished) {
+		t.Fatalf("recordVerifyOutcome = %v, want ErrAlreadyFinished", err)
+	}
+	if _, err := f.store.GetDestinationAlarm(ctx, "vault"); err != nil || old.AlarmCleared {
+		t.Errorf("alarm = %v, cleared = %t; want it standing", err, old.AlarmCleared)
+	}
+}

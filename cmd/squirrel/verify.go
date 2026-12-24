@@ -132,7 +132,7 @@ func printVerifyReport(out, errOut io.Writer, rep sync.RemoteVerifyReport, runEr
 // pass leaves standing says how to acknowledge it.
 func printVerifyAlarmTransition(out, errOut io.Writer, rep sync.RemoteVerifyReport) {
 	if rep.AlarmRaised {
-		fmt.Fprintf(errOut, "ALARM %s: verification failed — this destination stays in alarm until a clean `squirrel verify %s` clears it or you run `squirrel verify ack %s`\n",
+		fmt.Fprintf(errOut, "ALARM %s: verification failed — this destination stays in alarm until the loss is repaired and a clean `squirrel verify %s` confirms it, or you run `squirrel verify ack %s`\n",
 			rep.Destination, rep.Destination, rep.Destination)
 	}
 	if rep.AlarmCleared {

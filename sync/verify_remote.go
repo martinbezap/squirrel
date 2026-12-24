@@ -577,10 +577,14 @@ func recordVerifyOutcome(ctx context.Context, s *store.Store, rep *RemoteVerifyR
 	// A verification pass records nothing new at the destination, so a
 	// clean one folds away as steady-state noise (#182); a finding stays
 	// visible through the run's status.
-	if err := s.FinishRunChanged(ctx, rep.RunID, status, errMsg, int64(rep.Objects+rep.Packs+rep.Paths), 0); err != nil {
-		return fmt.Errorf("finish verify run %d: %w", rep.RunID, err)
+	finishErr := s.FinishRunChanged(ctx, rep.RunID, status, errMsg, int64(rep.Objects+rep.Packs+rep.Paths), 0)
+	if finishErr != nil {
+		finishErr = fmt.Errorf("finish verify run %d: %w", rep.RunID, finishErr)
+		if rep.Clean() {
+			return finishErr
+		}
 	}
-	return applyVerifyAlarm(ctx, s, rep, verifyErr)
+	return errors.Join(finishErr, applyVerifyAlarm(ctx, s, rep, verifyErr))
 }
 
 // applyVerifyAlarm latches or clears the destination's standing alarm from
@@ -607,7 +611,7 @@ func applyVerifyAlarm(ctx context.Context, s *store.Store, rep *RemoteVerifyRepo
 		if err != nil {
 			return fmt.Errorf("raise standing alarm for %q: %w", rep.Destination, err)
 		}
-		rep.AlarmRaised = raised
+		rep.AlarmRaised = rep.AlarmRaised || raised
 		return nil
 	}
 	return autoClearAlarm(ctx, s, rep)
@@ -632,8 +636,8 @@ func autoClearAlarm(ctx context.Context, s *store.Store, rep *RemoteVerifyReport
 // judgeStandingAlarm reports whether the destination is in alarm, and sets
 // rep.AlarmKept when a clean pass must leave that alarm standing: the pass
 // could not hash an artifact, a destination reset has since dropped the
-// records of what was found, or the destination lost a copy whose content is
-// neither on this machine nor elsewhere on it.
+// records of what was found, or the destination has not got back a copy it
+// lost.
 func judgeStandingAlarm(ctx context.Context, s *store.Store, rep *RemoteVerifyReport) (bool, error) {
 	alarm, err := s.GetDestinationAlarm(ctx, rep.Destination)
 	if store.IsNotFound(err) {
@@ -646,9 +650,9 @@ func judgeStandingAlarm(ctx context.Context, s *store.Store, rep *RemoteVerifyRe
 		rep.AlarmKept = "this pass did not check everything it may be about"
 		return true, nil
 	}
-	lost, err := s.HasIrreplaceableLostPath(ctx, rep.Destination)
-	if lost {
-		rep.AlarmKept = "it lost a copy of a file that is neither on this machine nor anywhere else on it"
+	lost, err := s.ListUnheldLostPaths(ctx, rep.Destination)
+	if len(lost) > 0 {
+		rep.AlarmKept = lostCopiesReason(rep.Destination, lost)
 	}
 	return true, err
 }

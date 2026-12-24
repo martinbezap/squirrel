@@ -341,6 +341,9 @@ func (m *dashboardModel) renderVolumeCoverage(v status.VolumeStatus) string {
 	meta := styleMuted.Render(fmt.Sprintf("index %s · %s",
 		status.IndexLabel(v), status.OffloadLabel(offload)))
 	blocks := []string{title, meta, renderVolumeTargets(v.Targets)}
+	for _, f := range v.VerifyFailures {
+		blocks = append(blocks, styleWarn.Render(status.VerifyFailureLabel(f)))
+	}
 	// A volume with no targets can still live elsewhere — the hub's copy of
 	// a volume an edge machine pushes to it names no target at all — so the
 	// fleet block is appended either way.
