@@ -77,8 +77,13 @@ type pushTarget struct {
 // A dry run stops after translate and reports the operations' preview; it
 // writes no runs row. The runs row records shallow=true: every layout
 // confirms what landed by presence and size, and the audit trail says so.
-func pushThrough[O operations](ctx context.Context, t pushTarget, l layout[O], opts Options) (Report, error) {
-	rep := Report{Volume: t.vol.Name, Destination: t.dest.Name, Layout: t.dest.Layout}
+func pushThrough[O operations](ctx context.Context, t pushTarget, l layout[O], opts Options) (rep Report, err error) {
+	rep = Report{Volume: t.vol.Name, Destination: t.dest.Name, Layout: t.dest.Layout}
+	defer func() {
+		if err != nil && rep.Transfer.Errors == 0 {
+			rep.Transfer.FatalError = true
+		}
+	}()
 	// Stamped up front so output renderers key their formatting off the
 	// method even when the push fails early.
 	rep.Verification.Method = VerifyMethodPresenceSize
@@ -93,7 +98,8 @@ func pushThrough[O operations](ctx context.Context, t pushTarget, l layout[O], o
 		return rep, err
 	}
 	if opts.DryRun {
-		return rep, previewPush(ctx, t, l, &rep, volID)
+		err = previewPush(ctx, t, l, &rep, volID)
+		return rep, err
 	}
 	runID, err := beginSyncRunGuarded(ctx, t.store, false, store.SyncRunSpec{
 		VolumeID:    volID,
