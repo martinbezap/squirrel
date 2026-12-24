@@ -4,8 +4,9 @@ description: A kopia destination pushes a volume into a local kopia repository �
 ---
 
 A `kopia` destination pushes a volume into a local [kopia](https://kopia.io)
-repository instead of an rclone remote — useful as a second, independently
-verifiable backup format on another disk.
+repository — useful as a second, independently verifiable backup format on
+another disk. The repository is encrypted. It needs the `kopia` binary on your
+`PATH`.
 
 ```toml
 [destinations.mirror]
@@ -18,8 +19,8 @@ path    = "~/Pictures"
 sync_to = ["nas", "mirror"]
 ```
 
-Like rclone, the kopia binary is driven as an opaque child process with squirrel
-owning the command line: each sync connects to the repository at `root`, runs
+Squirrel drives the kopia binary as a child process and owns its command line:
+each sync connects to the repository at `root`, runs
 `kopia snapshot create` on the volume path, then `kopia snapshot verify` on the
 new snapshot. The repository password is passed to kopia via its **environment,
 never on the command line**, and the per-destination kopia config file lives next
@@ -31,15 +32,14 @@ The first sync to a new kopia destination must be run interactively once with
 repository. See [Syncing & first use](/squirrel/guides/syncing/).
 :::
 
-## Properties that differ from rclone destinations
+## How it differs from local and sftp destinations
 
-- **Kopia verifies its own content hashes**, so the runs row is never recorded as
-  shallow and `--shallow` has no effect on kopia pairs. Whether a given run
-  counts as verified comes from kopia itself — a clean snapshot plus a passing
-  `snapshot verify`.
+- **Kopia verifies its own content hashes.** Whether a run counts as verified
+  comes from kopia itself — a clean snapshot plus a passing `snapshot verify`.
 - **`--dry-run` is refused** — kopia has no equivalent.
-- **A `crypt` block is rejected** — kopia encrypts its repository itself. Keep
-  the repository password safe; the repository is unreadable without it.
+- **The `encrypted` key is refused** — kopia
+  [encrypts](/squirrel/layouts/encrypted/) its repository itself. Keep the
+  repository password safe; the repository is unreadable without it.
 - **Restore goes through the kopia CLI** (`kopia snapshot restore`), since the
   repository is kopia's own format. [`squirrel restore`](/squirrel/guides/restore/)
   refuses kopia destinations and says so.
