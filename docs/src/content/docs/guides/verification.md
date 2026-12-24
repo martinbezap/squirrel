@@ -174,6 +174,15 @@ returns to a place outside the volume, and leave the original where it is.
 
 See [Servers without a hash command](#servers-without-a-hash-command).
 
+### A kopia repository
+
+The refusal names the evidence `kopia-verify`, and a
+[kopia repository proves no file](/squirrel/layouts/kopia/#what-it-proves). Take
+its name out of `offload_requires`. If the name now belongs to a destination of
+another type, the old kopia record can stay in the way: add a destination with a
+new name and an empty root to `sync_to`, sync each volume there with `--init`,
+and put the new name in `offload_requires`.
+
 ## Repairing a lost object or pack
 
 The next push does not send it again, because the index still records it. Two
