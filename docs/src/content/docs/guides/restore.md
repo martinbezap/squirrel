@@ -38,12 +38,12 @@ flushed and then renamed over it, so a restore that stops halfway never leaves a
 truncated file behind.
 
 Two names the target disk holds as one file, such as `Photo.jpg` and
-`photo.jpg` on a disk that ignores case, can't both be restored there. Restore
-writes the offloaded files first, so an offloaded file gets the name, and it
-reports the other path as failed. Restore to a disk that tells the names apart
-to get both. The same order decides between a file `d` and a path under a folder
-`d`: with `--to`, the offloaded one lands. In place, move what is in the way
-aside and run the restore again.
+`photo.jpg` on a disk that ignores case, can't both be restored there: restore
+reports the second as failed. Restore to a disk that tells the names apart to get
+both. From a mirror, restore writes the offloaded files first, so an offloaded
+file gets the name. The same order decides there between a file `d` and a path
+under a folder `d`: with `--to`, the offloaded one lands. In place, move what is
+in the way aside and run the restore again.
 
 ## Restoring in place
 
