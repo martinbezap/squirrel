@@ -145,6 +145,9 @@ type Report struct {
 	// correctly but the audit-trail row got stuck in 'running'. Callers
 	// should surface this distinctly from Transfer errors.
 	FinishErr error
+	// InPlace is set on a restore that started writing into the volume's own
+	// folder.
+	InPlace bool
 	// Warnings is a list of non-fatal advisories the CLI should surface.
 	// Currently used for "source volume contains a reserved
 	// .squirrel-history directory" so the user knows that content was
@@ -610,6 +613,7 @@ func Restore(ctx context.Context, s *store.Store, vol *config.Volume, dest *conf
 	if err != nil {
 		return rep, err
 	}
+	rep.InPlace = targetInPlace && !opts.DryRun
 	if claim {
 		if err := claimFolder(ctx, s, vol); err != nil {
 			return rep, fmt.Errorf("volume %q: %w", vol.Name, err)

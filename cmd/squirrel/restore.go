@@ -13,6 +13,11 @@ import (
 	"github.com/mbertschler/squirrel/sync"
 )
 
+// unfinishedRestoreWarning is what an operator must not do before a restore
+// that stopped part way has been run to its end.
+const unfinishedRestoreWarning = "Until then keep the agent stopped and don't run " +
+	"`squirrel index` and then `squirrel sync`: that records the files not yet restored as missing, and they stay out"
+
 // newRestoreCmd returns the `squirrel restore <volume>` cobra command. By
 // default it restores to the volume's declared path, overwriting whatever
 // is there on a hash mismatch. Use --to to point at a scratch directory.
@@ -34,11 +39,15 @@ func newRestoreCmd() *cobra.Command {
 		Short: "Pull a volume back from one of its destinations",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runRestore(cmd, args[0], from, sync.RestoreOptions{
+			rep, err := runRestore(cmd, args[0], from, sync.RestoreOptions{
 				ToPath:  to,
 				DryRun:  dryRun,
 				InPlace: inPlace,
 			})
+			if err != nil && rep.InPlace {
+				return fmt.Errorf("%w — run it again with --in-place. %s", err, unfinishedRestoreWarning)
+			}
+			return err
 		},
 	}
 	cmd.Flags().StringVar(&from, "from", "", "destination name to pull from, or peer node name to filter by content origin (overloaded; names are unique across both kinds)")
@@ -48,35 +57,38 @@ func newRestoreCmd() *cobra.Command {
 	return cmd
 }
 
-func runRestore(cmd *cobra.Command, volumeName, fromName string, opts sync.RestoreOptions) error {
+// runRestore restores one volume and prints its report, which it returns for
+// the caller to judge what a failed run left behind.
+func runRestore(cmd *cobra.Command, volumeName, fromName string, opts sync.RestoreOptions) (sync.Report, error) {
+	var none sync.Report
 	cfg, err := requireConfig(cmd)
 	if err != nil {
-		return err
+		return none, err
 	}
 	vol, ok := cfg.Volumes[volumeName]
 	if !ok {
-		return fmt.Errorf("unknown volume %q (declare it in %s)", volumeName, cfg.Path)
+		return none, fmt.Errorf("unknown volume %q (declare it in %s)", volumeName, cfg.Path)
 	}
 
 	s, err := openStore(cmd, cfg)
 	if err != nil {
-		return err
+		return none, err
 	}
 	defer s.Close()
 
 	dest, originNode, err := resolveRestoreTarget(cmd, s, cfg, vol, fromName)
 	if err != nil {
-		return err
+		return none, err
 	}
 
 	if originNode.active {
 		includeFile, cleanup, err := writeRestorePathFilter(cmd, s, vol, originNode.nodeID)
 		if err != nil {
-			return err
+			return none, err
 		}
 		defer cleanup()
 		if includeFile == "" {
-			return fmt.Errorf("no rows attributed to --from %q for volume %q", fromName, vol.Name)
+			return none, fmt.Errorf("no rows attributed to --from %q for volume %q", fromName, vol.Name)
 		}
 		opts.IncludeFromFile = includeFile
 	}
@@ -87,9 +99,9 @@ func runRestore(cmd *cobra.Command, volumeName, fromName string, opts sync.Resto
 	// "volume → destination" would misreport the byte-flow direction.
 	printSyncReport(out, rep, runErr, true)
 	if runErr != nil || rep.Status != "success" {
-		return fmt.Errorf("restore did not complete cleanly")
+		return rep, fmt.Errorf("restore did not complete cleanly")
 	}
-	return nil
+	return rep, nil
 }
 
 // restoreOriginFilter is the resolution of `--from <name>` against the

@@ -356,7 +356,7 @@ func TestRecoverRefusesAnOccupiedFolder(t *testing.T) {
 			if !strings.Contains(err.Error(), tc.reason) || !strings.Contains(err.Error(), "photos") {
 				t.Errorf("error = %v; want it to name photos and say %q", err, tc.reason)
 			}
-			if !strings.Contains(err.Error(), unfinishedRecoveryWarning) {
+			if !strings.Contains(err.Error(), unfinishedRestoreWarning) {
 				t.Errorf("error = %v; want the warning for an unfinished recovery", err)
 			}
 			if strings.Contains(out, "restoring ") {
@@ -408,7 +408,7 @@ func TestRecoverDeclinedBeforeTheVolumesWarns(t *testing.T) {
 				t.Fatalf("declining a phase should not be an error: %v\n%s", err, out.String())
 			}
 
-			if !strings.Contains(out.String(), unfinishedRecoveryWarning) {
+			if !strings.Contains(out.String(), unfinishedRestoreWarning) {
 				t.Errorf("no warning for an unfinished recovery:\n%s", out.String())
 			}
 			if _, err := os.Stat(m.path("docs")); !errors.Is(err, fs.ErrNotExist) {
