@@ -65,7 +65,8 @@ before it arrives, and the destination holds no key. Set it up once:
    squirrel key check
    ```
 
-3. **Declare the destination**, and add `"offsite"` to the volume's `sync_to`:
+3. **Declare the destination** in place of the `offsite` of the minimal config,
+   and list `"offsite"` in the volume's `sync_to`:
 
    ```toml
    [destinations.offsite]
@@ -129,7 +130,9 @@ squirrel recover --from offsite             # shows what is there, changes nothi
 squirrel recover --from offsite --execute   # brings back the index and the files
 ```
 
-See [Recovery](/squirrel/guides/recovery/).
+This brings back the volumes that sync to `offsite`. A volume that syncs only
+elsewhere comes back with a `recover` from its own destination. See
+[Recovery](/squirrel/guides/recovery/).
 
 ## Sync a volume to its destinations
 
@@ -139,14 +142,16 @@ squirrel sync pictures --to nas     # just one
 squirrel sync                       # every (volume, destination) pair in config
 ```
 
+Each volume needs a `squirrel index` before its first sync.
+
 squirrel hashes every file as it sends it and refuses one that no longer matches
 the index. What it can check afterwards
 [depends on the destination](/squirrel/guides/syncing/#verification).
 
 :::caution[First use needs `--init`]
-Every destination must be bootstrapped once with `--init`, which writes its
-marker or creates its kopia repository. Without it squirrel refuses to create
-anything — this keeps "create a new empty target" a human-driven act.
+A `local` or `sftp` destination needs `--init` once for each volume, which
+writes the volume's marker, and a kopia repository needs it once, to be created.
+Without it squirrel refuses to create anything — this keeps "create a new empty target" a human-driven act.
 See [Syncing & first use](/squirrel/guides/syncing/).
 :::
 
