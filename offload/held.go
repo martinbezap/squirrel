@@ -55,9 +55,9 @@ func isHeld(ctx context.Context, s *store.Store, destinations []string, row stor
 		}
 	}
 	for _, name := range destinations {
-		verified, err := s.ContentFingerprintVerified(ctx, row.ContentID, name)
-		if err != nil || verified {
-			return verified, err
+		proofs, err := s.ContentProofKeys(ctx, row.ContentID, name)
+		if err != nil || len(proofs) > 0 {
+			return err == nil, err
 		}
 	}
 	return false, nil

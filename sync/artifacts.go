@@ -83,11 +83,18 @@ type artifactPut struct {
 	pad bool
 }
 
-// artifactResult is how one artifact landed: the fingerprint the landing
-// confirmed, if any, or why it failed.
-type artifactResult struct {
+// landed is what the record of a landed artifact holds: the fingerprint the
+// landing confirmed, if any, and the keys its stored file needs, none on a
+// plain destination.
+type landed struct {
 	fingerprint *remoteChecksum
-	err         error
+	keys        []string
+}
+
+// artifactResult is how one artifact landed, or why it failed.
+type artifactResult struct {
+	landed
+	err error
 }
 
 // failedResults is n artifacts that all failed on err.
@@ -100,9 +107,9 @@ func failedResults(n int, err error) []artifactResult {
 }
 
 // putArtifact lands one artifact through art.
-func putArtifact(ctx context.Context, art *artifactStore, runID int64, item artifactPut) (*remoteChecksum, error) {
+func putArtifact(ctx context.Context, art *artifactStore, runID int64, item artifactPut) (landed, error) {
 	r := art.putAll(ctx, runID, []artifactPut{item})[0]
-	return r.fingerprint, r.err
+	return r.landed, r.err
 }
 
 // putBytes lands body at name through art, staged in a temporary file.
@@ -265,6 +272,9 @@ func (b *artifactBatch) confirmStaged(ctx context.Context, l *artifactLanding) e
 	}
 	fingerprint, err := b.a.confirm(ctx, b.tr, l.staged, l.stored, true)
 	l.res.fingerprint = fingerprint
+	if sealed, encrypted := b.tr.(sealedTransport); encrypted {
+		l.res.keys = sealed.keys.SealingKeys()
+	}
 	return err
 }
 
@@ -278,19 +288,20 @@ func (b *artifactBatch) rename(ctx context.Context, l *artifactLanding) error {
 		}
 		l.found = true
 	}
-	fingerprint, err := b.adopt(ctx, l)
-	l.res.fingerprint = fingerprint
+	var err error
+	l.res.landed, err = b.adopt(ctx, l)
 	return err
 }
 
 // adopt confirms the file at an artifact's name. A plain one has to be the
 // bytes just sent; an encrypted one differs from anything sent, and has to
 // decrypt to the artifact.
-func (b *artifactBatch) adopt(ctx context.Context, l *artifactLanding) (*remoteChecksum, error) {
+func (b *artifactBatch) adopt(ctx context.Context, l *artifactLanding) (landed, error) {
 	if sealed, encrypted := b.tr.(sealedTransport); encrypted {
 		return b.a.adoptSealed(ctx, sealed, l.artifactPut)
 	}
-	return b.a.confirm(ctx, b.tr, l.name, l.stored, false)
+	fingerprint, err := b.a.confirm(ctx, b.tr, l.name, l.stored, false)
+	return landed{fingerprint: fingerprint}, err
 }
 
 // stage sends the artifact to staged, checks that the source still hashes to

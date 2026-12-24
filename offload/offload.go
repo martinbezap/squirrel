@@ -49,12 +49,12 @@ type Options struct {
 	// gate (see checkTargetsCanGate). A required target absent from the
 	// map — a peer-relayed target this node has no local destination for —
 	// is assessed against RelayedCaps instead; a nil map skips the
-	// local half of the pre-check. An encrypted one is relied on only as
-	// KitRefusal allows.
+	// local half of the pre-check. On an encrypted one, only upload records
+	// that name their keys count.
 	RequireDests map[string]*config.Destination
-	// KitRefusal judges the kit check for the encrypted ones among
-	// RequireDests.
-	KitRefusal KitRefusal
+	// KeyRefusal judges the keys an upload record names. Without it, no file
+	// that needs a key is deleted.
+	KeyRefusal KeyRefusal
 	// RelayedCaps carries the owning peers' advertised gating capability
 	// for peer-relayed required targets — the ones with no local
 	// destination config — gathered by the caller from the durability
@@ -178,7 +178,7 @@ func Offload(ctx context.Context, s *store.Store, root string, opts Options) (re
 		return Report{}, err
 	}
 	now := time.Now()
-	g, err := loadGate(ctx, s, vol.ID, opts.Require, opts.RequireDests, opts.KitRefusal, now.UnixNano(), opts.MaxEvidenceAge)
+	g, err := loadGate(ctx, s, vol.ID, opts.Require, opts.RequireDests, opts.KeyRefusal, now.UnixNano(), opts.MaxEvidenceAge)
 	if err != nil {
 		return Report{}, err
 	}

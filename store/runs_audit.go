@@ -237,9 +237,7 @@ func latestKitCheck(ctx context.Context, q rowQuerier) (KitCheck, error) {
 	if err != nil {
 		return KitCheck{}, fmt.Errorf("look up the latest kit check: %w", err)
 	}
-	if keys := strings.TrimPrefix(note, kitCheckKeys); keys != "" {
-		check.Fingerprints = strings.Split(keys, ",")
-	}
+	check.Fingerprints = decodeFingerprints(strings.TrimPrefix(note, kitCheckKeys))
 	return check, nil
 }
 

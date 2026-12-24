@@ -479,16 +479,16 @@ func (h *packedHandler) uploadPacks(ctx context.Context, rep *Report, runID int6
 			return err
 		}
 		i = next
-		fingerprint, err := h.uploadPack(ctx, runID, pack)
+		got, err := h.uploadPack(ctx, runID, pack)
 		if err != nil {
 			return err
 		}
 		rep.Transfer.Transferred++
 		rep.Transfer.Bytes += pack.compressedSize
-		if err := h.recordPack(ctx, runID, pack, fingerprint); err != nil {
+		if err := h.recordPack(ctx, runID, pack, got); err != nil {
 			return err
 		}
-		if fingerprint != nil {
+		if got.fingerprint != nil {
 			rep.Fingerprints++
 		} else {
 			pending++
@@ -500,9 +500,9 @@ func (h *packedHandler) uploadPacks(ctx context.Context, rep *Report, runID int6
 // recordPack records a pack whose landing is confirmed, with the
 // fingerprint that confirmation gave. Without one the pack stays pending
 // (checksum NULL).
-func (h *packedHandler) recordPack(ctx context.Context, runID int64, pack assembledPack, cs *remoteChecksum) error {
-	upload := store.RemotePack{Destination: h.dest.Name, UploadedRunID: runID}
-	if cs != nil {
+func (h *packedHandler) recordPack(ctx context.Context, runID int64, pack assembledPack, got landed) error {
+	upload := store.RemotePack{Destination: h.dest.Name, UploadedRunID: runID, KeyFingerprints: got.keys}
+	if cs := got.fingerprint; cs != nil {
 		upload.ChecksumAlgo = sql.NullString{String: cs.Algo, Valid: true}
 		upload.Checksum = sql.NullString{String: cs.Value, Valid: true}
 		upload.VerifiedAtNs = sql.NullInt64{Int64: store.NowNs(), Valid: true}
@@ -563,17 +563,17 @@ func (h *packedHandler) buildOnePack(srcs []store.PathDelta, start int, level zs
 // uploadPack lands one staged pack at packs/<pack-key hex>, confirmed at
 // its compressed size and its key — the BLAKE3 of those bytes — then
 // removes the temp file.
-func (h *packedHandler) uploadPack(ctx context.Context, runID int64, pack assembledPack) (*remoteChecksum, error) {
+func (h *packedHandler) uploadPack(ctx context.Context, runID int64, pack assembledPack) (landed, error) {
 	defer func() { _ = os.Remove(pack.tmpPath) }()
 	names, err := h.art.naming(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("upload pack %s: %w", hex.EncodeToString(pack.key), err)
+		return landed{}, fmt.Errorf("upload pack %s: %w", hex.EncodeToString(pack.key), err)
 	}
-	fingerprint, err := putArtifact(ctx, h.art, runID, artifactPut{name: packName(names, pack.key), src: pack.tmpPath, size: pack.compressedSize, sum: pack.key})
+	got, err := putArtifact(ctx, h.art, runID, artifactPut{name: packName(names, pack.key), src: pack.tmpPath, size: pack.compressedSize, sum: pack.key})
 	if err != nil {
-		return nil, fmt.Errorf("upload pack %s: %w", hex.EncodeToString(pack.key), err)
+		return landed{}, fmt.Errorf("upload pack %s: %w", hex.EncodeToString(pack.key), err)
 	}
-	return fingerprint, nil
+	return got, nil
 }
 
 // uploadPlacementMap writes the run's placement map and confirms it landed
