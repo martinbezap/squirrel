@@ -9,14 +9,11 @@ import (
 // highest origin run of OriginNodeID's content that was present on the
 // pushing node when it last completed a successful whole-volume push of
 // VolumeID to Destination. Coordinates live in the origin node's run
-// space, like contents.origin_run_id and DestinationRunID.OriginRunID, so
-// a node that never pushes to Destination directly can still compare a
-// gated content's origin run against it.
+// space, like contents.origin_run_id and DestinationRunID.OriginRunID.
 //
 // Unlike the monotonic durability vector (DestinationRunID), this maximum
 // is overwritten per push: it tracks the most recent push's coverage, not
-// the all-time maximum, so it answers "is this content's origin run
-// covered by a *fresh* push" rather than "was it ever durable".
+// the all-time maximum. A durability pull carries it to peers.
 type DestinationPushFreshness struct {
 	VolumeID     int64
 	Destination  string
@@ -50,12 +47,8 @@ func (s *Store) UpsertDestinationPushFreshness(ctx context.Context, volumeID int
 // MergeDestinationPushFreshness raises the freshness coordinate for
 // (volume, destination, origin node) to originRunID only when it exceeds
 // the recorded value, leaving a higher recorded value in place. The
-// durability pull uses it to accumulate freshness evidence about a
-// relayed target across pulls: a target is append-only, so once a push
-// covered origin run R every coordinate up to R was pushed and persists,
-// making the highest coordinate ever observed the soundest cached fact.
-// A stale pull reporting a lower value never rewinds the puller — the
-// monotonic accumulation mirrors the durability vector's pull merge.
+// durability pull uses it to accumulate what peers report about a
+// destination, so a stale pull reporting a lower value never rewinds it.
 func (s *Store) MergeDestinationPushFreshness(ctx context.Context, volumeID int64, destination string, originNodeID, originRunID int64) error {
 	if destination == "" {
 		return fmt.Errorf("MergeDestinationPushFreshness: destination must be non-empty")
@@ -76,9 +69,7 @@ func (s *Store) MergeDestinationPushFreshness(ctx context.Context, volumeID int6
 
 // ListDestinationPushFreshness returns every freshness coordinate for one
 // (volume, destination), ordered by origin node id. An empty slice means
-// the destination has no recorded whole-volume push for the volume yet —
-// which the offload gate reads as "no freshness evidence" and refuses a
-// relayed target on.
+// the destination has no recorded whole-volume push for the volume yet.
 func (s *Store) ListDestinationPushFreshness(ctx context.Context, volumeID int64, destination string) ([]DestinationPushFreshness, error) {
 	return queryRows(ctx, s.db,
 		`SELECT volume_id, destination, origin_node_id, origin_run_id, updated_at_ns
@@ -90,8 +81,7 @@ func (s *Store) ListDestinationPushFreshness(ctx context.Context, volumeID int64
 
 // ListVolumeDestinationPushFreshness returns every freshness coordinate
 // for the volume across all destinations, ordered by destination then
-// origin node id. The peer durability endpoint serves it so a relayed
-// target's freshness evidence travels to a node that never pushes there.
+// origin node id. The peer durability endpoint serves it.
 func (s *Store) ListVolumeDestinationPushFreshness(ctx context.Context, volumeID int64) ([]DestinationPushFreshness, error) {
 	return queryRows(ctx, s.db,
 		`SELECT volume_id, destination, origin_node_id, origin_run_id, updated_at_ns

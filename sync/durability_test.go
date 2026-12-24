@@ -328,8 +328,8 @@ func TestPullDurabilityStoresEveryReportedDestination(t *testing.T) {
 	}
 }
 
-// TestPullDurabilityRefusesRewind: a peer component below the locally
-// recorded value is refused and reported, leaving the local value in
+// TestPullDurabilityRefusesRewind: a peer component below the one an earlier
+// pull recorded is refused and reported, leaving the local value in
 // place; the allow-rewind opt-in accepts it.
 func TestPullDurabilityRefusesRewind(t *testing.T) {
 	f := setupNodeFixture(t)
@@ -349,8 +349,8 @@ func TestPullDurabilityRefusesRewind(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetOrCreateOriginNode: %v", err)
 	}
-	if err := f.initStore.UpsertDestinationRunID(ctx, v.ID, "offsite-b", origin.ID, 9, false); err != nil {
-		t.Fatalf("seed local floor: %v", err)
+	if err := f.initStore.UpsertDestinationRunIDPulled(ctx, v.ID, "offsite-b", origin.ID, 9, "", origin.ID, 0, false); err != nil {
+		t.Fatalf("seed an earlier pull: %v", err)
 	}
 
 	rep, err := PullDurability(ctx, f.initStore, f.initVol, f.node, false)

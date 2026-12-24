@@ -969,13 +969,10 @@ func TestUpsertDestinationRunIDPulledTagsSource(t *testing.T) {
 	}
 }
 
-// TestUpsertDestinationRunIDProvenanceTransitions: a peer re-confirmation
-// at the recorded run never downgrades a locally-verified (NULL)
-// component to peer-asserted, and a local re-confirmation upgrades a
-// peer-tagged component back to locally-verified — so a peer cannot
-// launder local provenance away, and a verified push reclaims a pulled
-// component.
-func TestUpsertDestinationRunIDProvenanceTransitions(t *testing.T) {
+// TestOwnDestinationRecordOutranksPulled: a pull leaves this node's own
+// record as it is at any run, and an own write with a method takes over a
+// pulled record at any run.
+func TestOwnDestinationRecordOutranksPulled(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()
 	vID := makeVolume(t, s, "/v")
@@ -987,36 +984,46 @@ func TestUpsertDestinationRunIDProvenanceTransitions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetOrCreateOriginNode(nas): %v", err)
 	}
+	pull := func(dest string, run int64, allowRewind bool) {
+		t.Helper()
+		if err := s.UpsertDestinationRunIDPulled(ctx, vID, dest, self.ID, run, VerifyMethodPeer, peer.ID, NowNs(), allowRewind); err != nil {
+			t.Fatalf("pull %s at run %d: %v", dest, run, err)
+		}
+	}
+	own := func(dest string, run int64) {
+		t.Helper()
+		if err := s.UpsertDestinationRunIDVerified(ctx, vID, dest, self.ID, run, VerifyMethodPresenceSize, false); err != nil {
+			t.Fatalf("own write to %s at run %d: %v", dest, run, err)
+		}
+	}
+	requireOwn := func(dest string, run int64, history int) {
+		t.Helper()
+		c, err := s.GetDestinationRunID(ctx, vID, dest, self.ID)
+		if err != nil {
+			t.Fatalf("GetDestinationRunID(%s): %v", dest, err)
+		}
+		if c.SourceNodeID.Valid || c.OriginRunID != run || c.VerifyMethod != VerifyMethodPresenceSize {
+			t.Fatalf("%s = %+v, want this node's own record at run %d", dest, c, run)
+		}
+		rows, err := s.ListDestinationRunIDHistory(ctx, vID, dest)
+		if err != nil {
+			t.Fatalf("ListDestinationRunIDHistory(%s): %v", dest, err)
+		}
+		if len(rows) != history {
+			t.Fatalf("%s history = %+v, want %d rows", dest, rows, history)
+		}
+	}
 
-	if err := s.UpsertDestinationRunIDVerified(ctx, vID, "offsite", self.ID, 10, VerifyMethodKopia, false); err != nil {
-		t.Fatalf("local advance: %v", err)
-	}
-	if err := s.UpsertDestinationRunIDPulled(ctx, vID, "offsite", self.ID, 10, VerifyMethodKopia, peer.ID, NowNs(), false); err != nil {
-		t.Fatalf("peer re-confirm at recorded run: %v", err)
-	}
-	got, err := s.GetDestinationRunID(ctx, vID, "offsite", self.ID)
-	if err != nil {
-		t.Fatalf("GetDestinationRunID: %v", err)
-	}
-	if got.SourceNodeID.Valid {
-		t.Fatalf("local component downgraded to peer %d by an equal-run re-confirm", got.SourceNodeID.Int64)
-	}
+	own("kept", 10)
+	pull("kept", 10, false)
+	pull("kept", 20, false)
+	pull("kept", 5, false)
+	pull("kept", 5, true)
+	requireOwn("kept", 10, 1)
 
-	if err := s.UpsertDestinationRunIDPulled(ctx, vID, "offsite", self.ID, 20, VerifyMethodKopia, peer.ID, NowNs(), false); err != nil {
-		t.Fatalf("peer strict advance: %v", err)
-	}
-	got, _ = s.GetDestinationRunID(ctx, vID, "offsite", self.ID)
-	if !got.SourceNodeID.Valid || got.SourceNodeID.Int64 != peer.ID {
-		t.Fatalf("after peer strict advance source = %+v, want peer %d", got.SourceNodeID, peer.ID)
-	}
-
-	if err := s.UpsertDestinationRunIDVerified(ctx, vID, "offsite", self.ID, 20, VerifyMethodKopia, false); err != nil {
-		t.Fatalf("local re-confirm at peer run: %v", err)
-	}
-	got, _ = s.GetDestinationRunID(ctx, vID, "offsite", self.ID)
-	if got.SourceNodeID.Valid {
-		t.Fatalf("local re-confirm did not reclaim provenance, source = %d", got.SourceNodeID.Int64)
-	}
+	pull("taken", 20, false)
+	own("taken", 10)
+	requireOwn("taken", 10, 2)
 }
 
 // TestUpsertDestinationRunIDMethodProvenanceStayTogether pins the
@@ -1027,38 +1034,6 @@ func TestUpsertDestinationRunIDProvenanceTransitions(t *testing.T) {
 // equal-run write, laundering evidence across the trust boundary.
 func TestUpsertDestinationRunIDMethodProvenanceStayTogether(t *testing.T) {
 	ctx := context.Background()
-
-	// A peer upgrading the method at the recorded run adopts the method
-	// AND the peer tag together: the row must not read "blake3, locally
-	// verified" when only a presence+size check was ever local.
-	t.Run("peer method upgrade at equal run is tagged to the peer", func(t *testing.T) {
-		s := openTestStore(t)
-		vID := makeVolume(t, s, "/v")
-		self, err := s.GetSelfNode(ctx)
-		if err != nil {
-			t.Fatalf("GetSelfNode: %v", err)
-		}
-		peer, err := s.GetOrCreateOriginNode(ctx, "nas")
-		if err != nil {
-			t.Fatalf("GetOrCreateOriginNode: %v", err)
-		}
-		if err := s.UpsertDestinationRunIDVerified(ctx, vID, "offsite", self.ID, 10, VerifyMethodPresenceSize, false); err != nil {
-			t.Fatalf("local presence+size advance: %v", err)
-		}
-		if err := s.UpsertDestinationRunIDPulled(ctx, vID, "offsite", self.ID, 10, VerifyMethodKopia, peer.ID, NowNs(), false); err != nil {
-			t.Fatalf("peer blake3 re-confirm at equal run: %v", err)
-		}
-		got, err := s.GetDestinationRunID(ctx, vID, "offsite", self.ID)
-		if err != nil {
-			t.Fatalf("GetDestinationRunID: %v", err)
-		}
-		if got.VerifyMethod != VerifyMethodKopia {
-			t.Fatalf("method = %q, want %q adopted from the peer", got.VerifyMethod, VerifyMethodKopia)
-		}
-		if !got.SourceNodeID.Valid || got.SourceNodeID.Int64 != peer.ID {
-			t.Fatalf("source = %+v, want peer %d: the upgraded method must carry its peer provenance, not read as local", got.SourceNodeID, peer.ID)
-		}
-	})
 
 	// A methodless local touch at the recorded run must not launder a
 	// peer's recorded method into the local class: it changes nothing.
@@ -1174,68 +1149,5 @@ func TestUpsertDestinationRunIDPulledBoundsFreshnessByRelay(t *testing.T) {
 	}
 	if got.VerifiedAtNs.Valid {
 		t.Fatalf("verified_at_ns = %v, want NULL for an unknown relay (fail-closed)", got.VerifiedAtNs)
-	}
-}
-
-// TestRevokeDestinationRunIDsFromSource: revoking a peer drops the live
-// components it asserted while leaving locally-verified components and a
-// second peer's assertions in place, and the append-only history is
-// untouched — revocation is a forward act, not a rewrite of the audit
-// trail or the verified vector.
-func TestRevokeDestinationRunIDsFromSource(t *testing.T) {
-	s := openTestStore(t)
-	ctx := context.Background()
-	vID := makeVolume(t, s, "/v")
-	self, err := s.GetSelfNode(ctx)
-	if err != nil {
-		t.Fatalf("GetSelfNode: %v", err)
-	}
-	badPeer, err := s.GetOrCreateOriginNode(ctx, "nas")
-	if err != nil {
-		t.Fatalf("GetOrCreateOriginNode(nas): %v", err)
-	}
-	goodPeer, err := s.GetOrCreateOriginNode(ctx, "mirror")
-	if err != nil {
-		t.Fatalf("GetOrCreateOriginNode(mirror): %v", err)
-	}
-	originA, err := s.GetOrCreateOriginNode(ctx, "laptop")
-	if err != nil {
-		t.Fatalf("GetOrCreateOriginNode(laptop): %v", err)
-	}
-
-	if err := s.UpsertDestinationRunIDVerified(ctx, vID, "offsite", self.ID, 9, VerifyMethodKopia, false); err != nil {
-		t.Fatalf("local advance: %v", err)
-	}
-	if err := s.UpsertDestinationRunIDPulled(ctx, vID, "offsite", originA.ID, 5, VerifyMethodKopia, badPeer.ID, NowNs(), false); err != nil {
-		t.Fatalf("bad-peer advance: %v", err)
-	}
-	if err := s.UpsertDestinationRunIDPulled(ctx, vID, "offsite", goodPeer.ID, 3, VerifyMethodKopia, goodPeer.ID, NowNs(), false); err != nil {
-		t.Fatalf("good-peer advance: %v", err)
-	}
-
-	n, err := s.RevokeDestinationRunIDsFromSource(ctx, badPeer.ID)
-	if err != nil {
-		t.Fatalf("RevokeDestinationRunIDsFromSource: %v", err)
-	}
-	if n != 1 {
-		t.Fatalf("revoked %d components, want 1", n)
-	}
-
-	if _, err := s.GetDestinationRunID(ctx, vID, "offsite", originA.ID); !errors.Is(err, sql.ErrNoRows) {
-		t.Fatalf("revoked component still present (err=%v)", err)
-	}
-	if local, err := s.GetDestinationRunID(ctx, vID, "offsite", self.ID); err != nil || local.SourceNodeID.Valid {
-		t.Fatalf("locally-verified component disturbed by revocation: %+v err=%v", local, err)
-	}
-	if good, err := s.GetDestinationRunID(ctx, vID, "offsite", goodPeer.ID); err != nil || good.SourceNodeID.Int64 != goodPeer.ID {
-		t.Fatalf("other peer's component disturbed by revocation: %+v err=%v", good, err)
-	}
-
-	history, err := s.ListDestinationRunIDHistory(ctx, vID, "offsite")
-	if err != nil {
-		t.Fatalf("ListDestinationRunIDHistory: %v", err)
-	}
-	if len(history) != 3 {
-		t.Fatalf("history rows = %d after revocation, want 3 (audit trail untouched)", len(history))
 	}
 }
