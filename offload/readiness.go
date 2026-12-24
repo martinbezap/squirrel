@@ -19,9 +19,9 @@ type ReadinessOptions struct {
 	// volume has no offload policy, and Readiness reports Applicable=false
 	// without evaluating anything.
 	Require []string
-	// RequireDests and KitRefusal are as in Options.
+	// RequireDests and KeyRefusal are as in Options.
 	RequireDests map[string]*config.Destination
-	KitRefusal   KitRefusal
+	KeyRefusal   KeyRefusal
 	// MaxEvidenceAge is the volume's offload_max_evidence_age; it feeds the
 	// same time-based staleness gate an offload would apply. Zero disables
 	// the staleness policy.
@@ -61,7 +61,7 @@ func Readiness(ctx context.Context, s *store.Store, opts ReadinessOptions) (Read
 		return ReadinessReport{Applicable: false}, nil
 	}
 	now := time.Now()
-	g, err := loadGate(ctx, s, opts.VolumeID, opts.Require, opts.RequireDests, opts.KitRefusal, now.UnixNano(), opts.MaxEvidenceAge)
+	g, err := loadGate(ctx, s, opts.VolumeID, opts.Require, opts.RequireDests, opts.KeyRefusal, now.UnixNano(), opts.MaxEvidenceAge)
 	if err != nil {
 		return ReadinessReport{}, err
 	}

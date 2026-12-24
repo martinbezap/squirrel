@@ -34,7 +34,6 @@ It runs only in a terminal.`,
 }
 
 type newKey struct {
-	encrypted  []string
 	path       string
 	oldContent []byte
 	content    []byte
@@ -63,7 +62,6 @@ func runKeyNew(cmd *cobra.Command) error {
 	if err != nil {
 		return err
 	}
-	k.encrypted = status.EncryptedDestinations(cfg)
 	if err := confirmKit(cmd, k); err != nil {
 		return err
 	}
@@ -153,7 +151,7 @@ func (k newKey) stillCurrent(ctx context.Context, s *store.Store) error {
 	if file.Trouble() != "" || !bytes.Equal(file.Content, k.oldContent) {
 		return abandoned(fmt.Errorf("%s changed while the command waited", k.path))
 	}
-	if lacking := check.Lacking(file.Fingerprints); len(lacking) > 0 {
+	if lacking := keys.Lacking(check.Fingerprints, file.Fingerprints); len(lacking) > 0 {
 		return abandoned(fmt.Errorf("a kit check recorded %s, which %s lacks", status.KeyNames(lacking), k.path))
 	}
 	return nil
@@ -169,7 +167,7 @@ func saveKey(cmd *cobra.Command, s *store.Store, k newKey) error {
 	}
 	out := cmd.OutOrStdout()
 	fmt.Fprintf(out, "\nThe paste matches. The key is written to %s.\n", k.path)
-	runID, err := s.RecordKitCheck(cmd.Context(), k.file.Fingerprints(), k.encrypted...)
+	runID, err := s.RecordKitCheck(cmd.Context(), k.file.Fingerprints())
 	if err != nil {
 		return fmt.Errorf("the key is written, but the kit check was not recorded: %w. Run `squirrel key check`", err)
 	}

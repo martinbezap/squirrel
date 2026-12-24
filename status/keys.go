@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"runtime"
 	"slices"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/keys"
+	"github.com/mbertschler/squirrel/offload"
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -83,7 +85,7 @@ func (k KeyFile) Trouble() string {
 // LackingLine is the line about keys that check recorded and the key file
 // doesn't hold, or "".
 func (k KeyFile) LackingLine(check store.KitCheck) string {
-	lacking := check.Lacking(k.Fingerprints)
+	lacking := keys.Lacking(check.Fingerprints, k.Fingerprints)
 	switch {
 	case len(lacking) == 0:
 		return ""
@@ -130,36 +132,92 @@ func EncryptedDestinations(cfg *config.Config) []string {
 	return names
 }
 
-// KitRefusal is the offload.KitRefusal of the key file at path: status's line
-// for its state, ending in `squirrel key check`. The age of the check plays no
-// role.
-func KitRefusal(path string, check store.KitCheck) string {
-	file := InspectKeyFile(path)
-	line := file.Trouble()
-	if line == "" {
-		line = file.LackingLine(check)
-	}
-	if line == "" && file.NoKey() {
-		line = file.NoKeyLine()
-	}
-	if line == "" {
-		return kitCheckReminder(check, file.Fingerprints, time.Unix(0, check.AtNs))
-	}
-	if !strings.Contains(line, runKeyCheck) {
-		line += "; then " + runKeyCheck
-	}
-	return line
-}
+// NoKitHoldsIt is the way on when a key that stored files need is in no kit.
+const NoKitHoldsIt = "if no kit holds it, declare a new destination under a new name with a new, empty root, sync to it with `--init`, and restore offloaded files before you remove the old one"
 
-func buildKeys(ctx context.Context, s *store.Store, cfg *config.Config, now time.Time) (Keys, error) {
-	file := InspectKeyFile(keys.Path(cfg.Path))
-	encrypted := len(EncryptedDestinations(cfg)) > 0
-	if file.NoKey() && !encrypted {
-		return Keys{}, nil
-	}
+// KeyRefusal reads the key file at path and the last kit check, and returns
+// the offload.KeyRefusal that answers from them. The age of the check plays no
+// role.
+func KeyRefusal(ctx context.Context, s *store.Store, path string) (offload.KeyRefusal, error) {
 	check, err := s.LatestKitCheck(ctx)
 	if err != nil {
-		return Keys{}, err
+		return nil, err
+	}
+	return keyRefusal(InspectKeyFile(path), check), nil
+}
+
+func keyRefusal(file KeyFile, check store.KitCheck) offload.KeyRefusal {
+	return func(needed []string) (string, string) {
+		lacked := keys.Lacking(needed, file.Fingerprints)
+		unchecked := keys.Lacking(needed, check.Fingerprints)
+		switch {
+		case len(lacked) > 0:
+			holder := "the key file lacks"
+			if len(keys.Lacking(lacked, unchecked)) == 0 {
+				holder = "neither the key file nor the last kit check holds"
+			}
+			return fmt.Sprintf("needs %s, which %s", KeyNames(lacked), holder), file.wayBack()
+		case len(unchecked) > 0:
+			return fmt.Sprintf("needs %s, which the last kit check lacks", KeyNames(unchecked)), runKeyCheck
+		}
+		return "", ""
+	}
+}
+
+// wayBack is how a key that the key file lacks gets back into it, or what to
+// do without it.
+func (k KeyFile) wayBack() string {
+	restore := fmt.Sprintf("copy what is missing into %s from a kit that holds it", k.Path)
+	switch {
+	case k.Trouble() != "":
+		restore = k.Trouble()
+	case k.NoKey():
+		restore = fmt.Sprintf("there is no key at %s: save your recovery kit there", k.Path)
+	}
+	if !strings.Contains(restore, runKeyCheck) {
+		restore += ", then " + runKeyCheck
+	}
+	return restore + ". " + strings.ToUpper(NoKitHoldsIt[:1]) + NoKitHoldsIt[1:]
+}
+
+// lostKeyWarnings is one line per destination whose stored files need a key
+// that neither the key file nor the last kit check holds.
+func (k KeyFile) lostKeyWarnings(check store.KitCheck, uploads []store.KeyedUploads) []string {
+	held := slices.Concat(k.Fingerprints, check.Fingerprints)
+	records := map[string]int{}
+	lost := map[string][]string{}
+	for _, u := range uploads {
+		if missing := keys.Lacking(u.Fingerprints, held); len(missing) > 0 {
+			records[u.Destination] += u.Records
+			lost[u.Destination] = append(lost[u.Destination], missing...)
+		}
+	}
+	var warnings []string
+	for _, destination := range slices.Sorted(maps.Keys(records)) {
+		slices.Sort(lost[destination])
+		warnings = append(warnings, fmt.Sprintf("%d file(s) or pack(s) on %q need %s, which neither the key file nor the last kit check holds: %s",
+			records[destination], destination, KeyNames(slices.Compact(lost[destination])), k.wayBack()))
+	}
+	return warnings
+}
+
+// buildKeys reads the key file and the last kit check, and returns what status
+// says about them and the refusal that every volume's readiness asks.
+func buildKeys(ctx context.Context, s *store.Store, cfg *config.Config, now time.Time) (Keys, offload.KeyRefusal, error) {
+	file := InspectKeyFile(keys.Path(cfg.Path))
+	check, err := s.LatestKitCheck(ctx)
+	if err != nil {
+		return Keys{}, nil, err
+	}
+	uploads, err := s.CountKeyedUploads(ctx)
+	if err != nil {
+		return Keys{}, nil, err
+	}
+	uploads = slices.DeleteFunc(uploads, func(u store.KeyedUploads) bool { return cfg.Destinations[u.Destination] == nil })
+	encrypted := len(EncryptedDestinations(cfg)) > 0
+	refusal := keyRefusal(file, check)
+	if file.NoKey() && !encrypted && len(uploads) == 0 {
+		return Keys{}, refusal, nil
 	}
 
 	var k Keys
@@ -177,7 +235,8 @@ func buildKeys(ctx context.Context, s *store.Store, cfg *config.Config, now time
 	case encrypted:
 		k.Reminder = kitCheckReminder(check, file.Fingerprints, now)
 	}
-	return k, nil
+	k.Warnings = append(k.Warnings, file.lostKeyWarnings(check, uploads)...)
+	return k, refusal, nil
 }
 
 func kitCheckReminder(check store.KitCheck, held []string, now time.Time) string {

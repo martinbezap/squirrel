@@ -5,7 +5,7 @@ import (
 	"io"
 	"time"
 
-	"filippo.io/age"
+	"github.com/mbertschler/squirrel/keys"
 )
 
 // sealedTransport is an encrypted destination as its content is written and
@@ -13,9 +13,8 @@ import (
 // those of the transport below, which storedView returns.
 type sealedTransport struct {
 	transport
-	recipient  age.Recipient
-	identities []age.Identity
-	hashAlgo   string
+	keys     *keys.File
+	hashAlgo string
 }
 
 // storedView is tr without its encryption: the bytes as they lie on the
@@ -34,7 +33,7 @@ func (t sealedTransport) Put(ctx context.Context, name string, r io.Reader, mtim
 
 // putSealed is Put, returning what the destination stores of the file.
 func (t sealedTransport) putSealed(ctx context.Context, name string, r io.Reader, mtime time.Time) (storedBytes, error) {
-	s, err := seal(r, t.recipient, t.identities, t.hashAlgo)
+	s, err := seal(r, t.keys.Recipient(), t.keys.Identities(), t.hashAlgo)
 	if err != nil {
 		return storedBytes{}, err
 	}
@@ -50,5 +49,5 @@ func (t sealedTransport) Get(ctx context.Context, name string) (io.ReadCloser, e
 	if err != nil {
 		return nil, err
 	}
-	return openSealed(rc, t.identities)
+	return openSealed(rc, t.keys.Identities())
 }

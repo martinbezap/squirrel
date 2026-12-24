@@ -198,8 +198,8 @@ func (f *mirrorFixture) requireVerified(t *testing.T, rel string, want bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := f.store.ContentFingerprintVerified(ctx, row.ContentID, "usb")
-	if err != nil || got != want {
+	proofs, err := f.store.ContentProofKeys(ctx, row.ContentID, "usb")
+	if got := len(proofs) > 0; err != nil || got != want {
 		t.Errorf("%s verified = %t, %v; want %t", rel, got, err, want)
 	}
 }

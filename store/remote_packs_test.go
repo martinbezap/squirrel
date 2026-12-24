@@ -277,11 +277,11 @@ func TestTwoSourceFingerprintVerified(t *testing.T) {
 
 func assertVerified(t *testing.T, s *Store, contentID int64, dest string, want bool) {
 	t.Helper()
-	verified, err := s.ContentFingerprintVerified(context.Background(), contentID, dest)
+	proofs, err := s.ContentProofKeys(context.Background(), contentID, dest)
 	if err != nil {
-		t.Fatalf("ContentFingerprintVerified: %v", err)
+		t.Fatalf("ContentProofKeys: %v", err)
 	}
-	if verified != want {
-		t.Fatalf("ContentFingerprintVerified(content %d, %q) = %t, want %t", contentID, dest, verified, want)
+	if verified := len(proofs) > 0; verified != want {
+		t.Fatalf("content %d on %q verified = %t, want %t", contentID, dest, verified, want)
 	}
 }

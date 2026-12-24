@@ -27,8 +27,10 @@ and encrypts packed destinations on `local` and `sftp` with squirrel's own code.
 10. **Objects are padded,** always.
 11. **Packs are not seekable.** The default pack size drops from 512 MiB to
     128 MiB, and a pack is recorded when it lands.
-12. **A kit check is asked for every 30 days. It only reminds.** It never
-    holds back offload credit, has no setting, and no peer is told of it.
+12. **A kit check is asked for every 30 days. Its age holds nothing back.** It
+    has no setting, and no peer is told of it. What the last check lists does
+    count: `offload` frees a file only when the keys it needs are in the key
+    file and in that check (section 3).
 13. **One machine pushes per volume and packed destination.**
 
 ## 1. What the operator does and sees
@@ -111,8 +113,8 @@ machine still has it:
   file holds a key it didn't list (a `key new` that died before its record),
   and the config has an encrypted destination: `status` and the TUI show the
   line ``kit check due (last: 34 days ago): run `squirrel key check` ``.
-  Nothing else waits for it. With no key file, they say to save the kit as
-  `key.txt`, or to run `squirrel key new` for a first setup.
+  The age of a check holds nothing back. With no key file, they say to save the
+  kit as `key.txt`, or to run `squirrel key new` for a first setup.
 
 | What happened | What to do |
 |---|---|
@@ -194,9 +196,9 @@ The first `--init` push to an empty root writes `.squirrel-naming`. It holds
 it every time it opens an encrypted destination:
 
 - **No key opens it:** a push is refused. The key file belongs to another
-  destination, or the marker is damaged, and the message says both. A marker
-  that can't be read at all fails a push and counts the same for everything
-  else. Restore,
+  destination or lacks a key, or the marker is damaged, and the message says
+  so. A marker that can't be read at all fails a push and counts the same for
+  everything else. Restore,
   recover and verify go on when a volume's own marker opens, which proves the
   key file. To push again, move the marker away and run `--init`. When no
   volume marker opens either, move the root marker away and restore again.
@@ -270,11 +272,17 @@ object, and the layer encrypts and sends.
   whole file. It needs the key file for the names and the marker. The check
   that a stored file's BLAKE3 equals its content hash or pack key applies to
   plain destinations only.
-- **A file counts as verified only when a key in the key file opens it.** The
-  pass reads the header of each file whose bytes match, a few kilobytes. One
-  that no key opens loses its proof like a lost file, so `offload` stops
-  relying on it, and the message says that the key is missing. One `verify`
-  with the key back gives the proof back.
+- **A file whose key the key file lacks is a finding.** Each upload record
+  names the fingerprints of the root's first key, which names the file, and of
+  the key that opens it. The pass compares the records with the key file before
+  it opens the root, so the finding stands also when no marker opens, and it
+  reads no header: stored bytes that hash to what the push recorded still open
+  with the recorded key. It withdraws no verification stamp for a lacking key.
+  The pass raises the alarm, names the key and gives both ways: copy what is
+  missing into the key file from a kit that holds it and run `verify` again;
+  if no kit holds it, declare a new destination under a new name with a new,
+  empty root, sync to it with `--init`, and restore offloaded files before you
+  remove the old one.
 
 | Destination | Evidence at landing | Verify pass |
 |---|---|---|
@@ -282,11 +290,16 @@ object, and the layer encrypts and sends.
 | `sftp`, encrypted, with a hash command | the server's hash equals the one computed while sending, and the in-line check: `fingerprint-verified` | the server hashes again |
 | `sftp`, encrypted, without one | `presence+size`, which never gates offload | presence |
 
-**Offload** relies on an encrypted destination only while the last kit check
-lists exactly the keys of the key file; a missing or damaged key file never
-passes. A check that loses a key also withdraws the proof of every record on the
-encrypted destinations, which the next `verify` gives back to what a key still
-opens.
+**Offload** asks per file. A push writes the keys a file needs into its upload
+record, and a file it adopts gets the key that really opened it. A record that
+names keys counts only when each of them is in the key file as it is now and in
+the last kit check, also when the config no longer calls the destination
+encrypted; a missing or damaged key file holds none. On a destination the
+config calls encrypted, a record without keys counts for nothing, and neither
+does another machine's evidence. So a file whose keys are there is freed while
+another's key is lost, and a key that comes back counts again once `key check`
+has recorded it. `status` says how many files or packs on a destination need a
+key that neither the key file nor the last check holds, and which key.
 
 **A file already at its name** differs from what squirrel would send, because
 age encrypts each file under a fresh random key. Squirrel looks at the name
@@ -381,8 +394,8 @@ the file is an object.
   save. If the machine dies before a new key reaches the password manager,
   files written to that key are lost, and after `cloud_keep` pushes `squirrel
   recover` finds no snapshot it can open; the older files come back only by the
-  replay of section 5. Only the kit check guards against it, and it only
-  reminds.
+  replay of section 5. Only the kit check guards against it: it reminds, and
+  until it lists the new key `offload` frees no file that needs that key.
 - **An older key file still pushes.** A key file that lacks a later key passes
   both checks of the root marker and encrypts to its last key, the one that was
   replaced. Only the `status` line of section 1 says so.

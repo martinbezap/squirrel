@@ -37,9 +37,11 @@ on the machine that pushes, and a copy of that file in a password
 manager is the recovery kit ([`native-crypt.md`](native-crypt.md)).
 Whether that copy still exists is a question only a human can answer.
 So once the last check is 30 days old, `status` and the TUI ask for
-`squirrel key check`, which compares the kit with the key file. It is a
-reminder and never a failure: pushes, verification, restore and offload
-never wait for it, and nothing about it travels between machines. A new
+`squirrel key check`, which compares the kit with the key file. The
+reminder is never a failure, and the age of a check holds nothing back:
+pushes, verification and restore never wait for it, and `offload` frees a
+file only when the keys it needs are in the key file and in the last check.
+Nothing about the check travels between machines. A new
 routine human act needs the same bar: something the agent structurally
 cannot do, whose absence can lose data.
 
