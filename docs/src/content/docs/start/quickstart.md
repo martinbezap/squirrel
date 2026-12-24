@@ -94,9 +94,10 @@ before it arrives, and the destination holds no key. Set it up once:
    squirrel verify offsite
    ```
 
-   This reads the files back through the server's `sha256sum`. A server that
-   [runs no hash command](/squirrel/guides/verification/#servers-without-a-hash-command)
-   can only be checked for the files being there.
+   The server hashes each file with `sha256sum` and squirrel compares. On a
+   server that
+   [runs no hash command](/squirrel/guides/verification/#servers-without-a-hash-command),
+   verify can only see that the files are there.
 
 ### What to keep in your password manager
 

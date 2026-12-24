@@ -143,7 +143,7 @@ pack_size      = "128MiB" # target size of one pack before it is closed
 zstd_level     = 3        # 1 fastest … 4 best
 ```
 
-Large files land as `objects/<blake3>`, each content once per destination. Small files are bundled into immutable `packs/<pack-key>` tar.zst archives. Every run adds a placement map (`packs/map-<run>`) and, per volume, a manifest segment (`<volume>/index/run-<run>`). Each file is staged, checked and only then renamed onto its name, never over a file already there. `--dry-run` previews the push, and `squirrel restore` checks every file against its BLAKE3. The formats are simple enough to [recover without squirrel](https://mbertschler.github.io/squirrel/reference/formats/#disaster-recovery-without-squirrel). More in [Packed](https://mbertschler.github.io/squirrel/layouts/packed/).
+Large files land as `objects/<blake3>`, each content once per destination. Small files are bundled into immutable `packs/<pack-key>` tar.zst archives. Every run adds a placement map (`packs/map-<run>`) and, per volume, a manifest segment (`<volume>/index/run-<run>`). On an encrypted destination every one of these names, and each volume's directory, is a keyed hash. Each file is staged, checked and only then renamed onto its name, never over a file already there. `--dry-run` previews the push, and `squirrel restore` checks every file against its BLAKE3. The formats are simple enough to [recover without squirrel](https://mbertschler.github.io/squirrel/reference/formats/#disaster-recovery-without-squirrel). More in [Packed](https://mbertschler.github.io/squirrel/layouts/packed/).
 
 ### Offsite verification (`squirrel verify`)
 
