@@ -259,9 +259,8 @@ func TestSchedulerDurabilityPullCadence(t *testing.T) {
 }
 
 // TestSchedulerDurabilitySkipsVolumeWithoutStake: a volume that names
-// neither offload_requires nor sync_to has no evidence to gain from a pull
-// (every component would be dropped), so it is skipped — the reference
-// htpc's playback-only photos volume, versus its offloadable media volume.
+// neither offload_requires nor sync_to is skipped — the reference htpc's
+// playback-only photos volume, versus its media volume.
 func TestSchedulerDurabilitySkipsVolumeWithoutStake(t *testing.T) {
 	f := newSchedulerFixture(t, &config.Volume{Name: "photos"})
 	sch := f.scheduler()

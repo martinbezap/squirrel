@@ -750,13 +750,9 @@ func (s *scheduler) evaluateDurabilityPulls(ctx context.Context) {
 	}
 }
 
-// volumeHasDurabilityStake reports whether a durability pull could advance
-// anything for this volume. The merge keeps only components for destinations
-// the volume references (offload_requires ∪ sync_to — see
-// sync.acceptedDestinations), so a volume naming neither has nothing to gain
-// and is skipped. This is what lets the reference htpc pull its media
-// volume's relayed s3archive evidence while skipping the photos volume it
-// merely plays back.
+// volumeHasDurabilityStake reports whether a durability pull is worth its
+// request for this volume: a volume with neither offload_requires nor sync_to
+// is skipped.
 func volumeHasDurabilityStake(v *config.Volume) bool {
 	return len(v.OffloadRequires) > 0 || len(v.SyncTo) > 0
 }
@@ -788,7 +784,7 @@ func (s *scheduler) runDurabilityPull(ctx context.Context, vol *config.Volume, p
 	s.logger.Info("scheduler.finished",
 		"kind", "pull-durability", "volume", vol.Name, "peer", peer,
 		"run_id", rep.RunID, "status", status,
-		"fetched", rep.Fetched, "applied", rep.Applied, "dropped", rep.Dropped,
+		"fetched", rep.Fetched, "applied", rep.Applied,
 		"rewinds", rep.Rewinds,
 		"duration_ms", duration.Milliseconds())
 	if rep.Err != nil {

@@ -10,12 +10,6 @@ import (
 	"github.com/mbertschler/squirrel/syncproto"
 )
 
-// maxDurabilityDropSamples caps how many dropped entries the report
-// retains as detail. The Dropped count stays exact; only the sampled
-// Drops slice is bounded, so an adversarial peer flooding out-of-scope
-// destinations cannot blow up the report or the output that renders it.
-const maxDurabilityDropSamples = 16
-
 // maxOriginNodesPerPull bounds how many distinct origin-node names one
 // durability pull will resolve (and so, for novel names, create as local
 // nodes rows). A real volume's content originates on a handful of nodes;
@@ -25,48 +19,15 @@ const maxOriginNodesPerPull = 256
 
 // DurabilityPullReport summarises one durability metadata pull from a
 // peer: how many entries (vector components and freshness coordinates)
-// were fetched, how many components landed in the local
-// destination_run_ids (advanced or re-confirmed), how many were refused
-// as rewinds, and how many entries were dropped because the peer named a
-// destination outside this volume's accepted target set. A component for a
-// destination this node pushes to itself is left out; every other fetched
-// entry lands in exactly one of the applied / rewind / dropped buckets
-// (a merged freshness coordinate counts as applied).
+// were fetched, how many landed locally (advanced or re-confirmed), and
+// which components were refused as rewinds. A fetched entry the pull leaves
+// out counts under neither.
 type DurabilityPullReport struct {
 	Volume  string
 	Peer    string
 	Fetched int
 	Applied int
-	Dropped int
 	Rewinds []DurabilityRewind
-	// Drops samples the dropped entries up to maxDurabilityDropSamples;
-	// Dropped is the exact total.
-	Drops []DurabilityDrop
-}
-
-// recordDrop counts a dropped entry and samples it into Drops up to the
-// cap, so the exact total survives while the detail stays bounded.
-func (r *DurabilityPullReport) recordDrop(d DurabilityDrop) {
-	r.Dropped++
-	if len(r.Drops) < maxDurabilityDropSamples {
-		r.Drops = append(r.Drops, d)
-	}
-}
-
-// DurabilityDrop is one pulled entry the merge discarded because its
-// destination falls outside the volume's accepted target set
-// (offload_requires ∪ sync_to). Drops are counted and sampled so a peer
-// asserting evidence for destinations this node uses for neither offload
-// nor sync stays observable.
-type DurabilityDrop struct {
-	Destination string
-	OriginNode  string
-	Kind        string // "component" or "freshness"
-}
-
-func (d DurabilityDrop) String() string {
-	return fmt.Sprintf("%s for unconfigured destination %s origin %s",
-		d.Kind, d.Destination, d.OriginNode)
 }
 
 // DurabilityRewind is one component the pull refused because the peer
@@ -88,20 +49,15 @@ func (r DurabilityRewind) String() string {
 // the volume and merges them into the local destination_run_ids under
 // the same destination names — peers and destinations share one flat target
 // namespace, so a component about a destination only the peer can see
-// lands as locally cached evidence for offline decisions. The merge is
-// metadata-only and monotonic: each component routes through the
-// watermark store, refused rewinds are reported on the result (not
-// applied), and allowRewind is the explicit recovery override.
+// lands as locally cached evidence that status shows offline; the offload
+// gate reads this node's own records alone. The merge is metadata-only and
+// monotonic: each component routes through the watermark store, refused
+// rewinds are reported on the result (not applied), and allowRewind is the
+// explicit recovery override.
 //
-// The merge is scoped to destinations this volume actually references
-// (offload_requires ∪ sync_to); evidence for any other destination is
-// dropped, so a buggy or compromised peer cannot pollute the local
-// vector with rows for destinations this node neither requires for
-// offload nor syncs to.
-//
-// For a destination this node has a successful whole-volume push to, the
-// components come from this node's own pushes and verify passes alone: a
-// peer may still hold evidence this node has since withdrawn.
+// A destination that bears this node's own name is left out. So are the
+// components of a destination this node has a successful whole-volume push
+// to, which come from this node's own pushes and verify passes alone.
 //
 // The standalone `peer-sync pull-durability` command and the automatic
 // post-close pull share this implementation.
@@ -113,29 +69,12 @@ func PullDurability(ctx context.Context, s *store.Store, vol *config.Volume, nod
 		}
 		return DurabilityPullReport{}, fmt.Errorf("lookup volume %q: %w", vol.Name, err)
 	}
-	return pullDurability(ctx, s, newNodeClient(node), vol.Name, v.ID, node.Name, acceptedDestinations(vol), allowRewind)
-}
-
-// acceptedDestinations is the set of destination names this volume
-// references: the union of its offload_requires and sync_to entries.
-// A pulled durability entry for any name outside this set has no bearing
-// on the volume's local decisions and is dropped by the pull.
-func acceptedDestinations(vol *config.Volume) map[string]struct{} {
-	accepted := make(map[string]struct{}, len(vol.OffloadRequires)+len(vol.SyncTo))
-	for _, name := range vol.OffloadRequires {
-		accepted[name] = struct{}{}
-	}
-	for _, name := range vol.SyncTo {
-		accepted[name] = struct{}{}
-	}
-	return accepted
+	return pullDurability(ctx, s, newNodeClient(node), vol.Name, v.ID, node.Name, allowRewind)
 }
 
 // pullDurability is the transport-injected body of PullDurability,
 // shared with the node-sync driver (which already holds a client).
-// accepted scopes which destinations the merge will store (see
-// acceptedDestinations).
-func pullDurability(ctx context.Context, s *store.Store, client *nodeClient, volumeName string, volumeID int64, peerName string, accepted map[string]struct{}, allowRewind bool) (DurabilityPullReport, error) {
+func pullDurability(ctx context.Context, s *store.Store, client *nodeClient, volumeName string, volumeID int64, peerName string, allowRewind bool) (DurabilityPullReport, error) {
 	rep := DurabilityPullReport{Volume: volumeName, Peer: peerName}
 	resp, err := client.durability(ctx, syncproto.DurabilityRequest{Volume: volumeName})
 	if err != nil {
@@ -144,6 +83,10 @@ func pullDurability(ctx context.Context, s *store.Store, client *nodeClient, vol
 	sourceNode, err := s.GetOrCreateOriginNode(ctx, peerName)
 	if err != nil {
 		return rep, fmt.Errorf("resolve source peer %q: %w", peerName, err)
+	}
+	self, err := s.GetSelfNode(ctx)
+	if err != nil {
+		return rep, fmt.Errorf("lookup self node: %w", err)
 	}
 	rep.Fetched = len(resp.Components) + len(resp.Freshness)
 	originIDs := make(map[string]int64, 4)
@@ -168,12 +111,11 @@ func pullDurability(ctx context.Context, s *store.Store, client *nodeClient, vol
 		return node.ID, nil
 	}
 	for _, c := range resp.Components {
-		if _, ok := accepted[c.Destination]; !ok {
-			rep.recordDrop(DurabilityDrop{Destination: c.Destination, OriginNode: c.OriginNode, Kind: "component"})
-			continue
-		}
 		if err := validateComponent(c); err != nil {
 			return rep, fmt.Errorf("component %+v: %w", c, err)
+		}
+		if c.Destination == self.Name {
+			continue
 		}
 		pushed, err := s.LastSuccessfulWholeVolumePushRunID(ctx, volumeID, c.Destination)
 		if err != nil {
@@ -203,12 +145,11 @@ func pullDurability(ctx context.Context, s *store.Store, client *nodeClient, vol
 		rep.Applied++
 	}
 	for _, f := range resp.Freshness {
-		if _, ok := accepted[f.Destination]; !ok {
-			rep.recordDrop(DurabilityDrop{Destination: f.Destination, OriginNode: f.OriginNode, Kind: "freshness"})
-			continue
-		}
 		if err := validateFreshness(f); err != nil {
 			return rep, fmt.Errorf("freshness %+v: %w", f, err)
+		}
+		if f.Destination == self.Name {
+			continue
 		}
 		nodeID, err := resolveOrigin(f.OriginNode)
 		if err != nil {
@@ -224,14 +165,9 @@ func pullDurability(ctx context.Context, s *store.Store, client *nodeClient, vol
 
 // relayedMethod is the verify method a pulled component is stored under.
 // It is the responder's method verbatim, except a fingerprint-verified
-// component is baked down to presence+size unless the responder relayed a
-// positive verify cadence for the destination: that method is content-
-// verified for the puller's offload gate (the fingerprint cannot be
-// re-read locally), so it is only honoured while the responder keeps
-// re-confirming it. Absence of the cadence (an older responder that never
-// sends it, or a destination the responder runs on no cadence) fails the
-// coupling closed — the component then needs a local fingerprint the
-// relaying node does not hold, so the gate refuses (issue #155).
+// component is recorded as presence+size unless the responder relayed a
+// positive verify cadence for the destination, which is what keeps that
+// evidence re-confirmed (issue #155).
 func relayedMethod(c syncproto.DurabilityComponent) string {
 	if c.VerifyMethod == store.VerifyMethodFingerprint && c.VerifyEveryNs <= 0 {
 		return store.VerifyMethodPresenceSize
@@ -243,12 +179,8 @@ func relayedMethod(c syncproto.DurabilityComponent) string {
 // touches the local vector: destination and origin names are
 // identities, the run id must be a positive origin-space id, and the
 // verify method must be empty or a method this build recognises. The
-// method check is defence-in-depth, not a trust boundary (the peer is
-// trusted to assert its own durability — see SAFETY-AUDIT.md D1): the
-// gate already refuses to offload on an unrecognised method, so the
-// only effect of an unknown non-empty method reaching the store is a
-// silently-inert row. Refusing it here turns a peer bug or a
-// version-skew method string into a loud error at the pull instead.
+// method check turns a peer bug or a version-skew method string into a
+// loud error at the pull.
 func validateComponent(c syncproto.DurabilityComponent) error {
 	if c.Destination == "" {
 		return errors.New("destination must be non-empty")

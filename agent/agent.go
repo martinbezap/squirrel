@@ -93,7 +93,6 @@ type DurabilityPullReport struct {
 	Err     error
 	Fetched int
 	Applied int
-	Dropped int
 	Rewinds int
 }
 
