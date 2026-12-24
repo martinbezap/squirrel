@@ -160,6 +160,7 @@ The causes, in the order the gate applies them:
 
 | Cause | Means |
 |---|---|
+| **encrypted, and no kit check covers the key file as it is now** | The last kit check doesn't list exactly the keys `key.txt` holds, or there is no key file. The `next:` line says what to do. |
 | **no durability evidence yet** | The target has never reported holding content from that origin node — nothing recorded at all. |
 | **evidence is behind** | The target's coverage of that origin stops at an earlier run than this file's. |
 | **evidence is too old** | Coverage is sound but was last re-verified outside [`offload_max_evidence_age`](#evidence-staleness-opt-in). |
