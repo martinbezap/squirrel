@@ -133,22 +133,7 @@ func (h *packedHandler) rootEmpty(ctx context.Context) (bool, error) { return h.
 
 // firstPush lets a packed layout start over whatever the destination holds:
 // an artifact already at its name is confirmed and adopted, never replaced.
-// It refuses a root that holds nothing beyond volume markers while squirrel
-// records uploads, which the push would skip.
-func (h *packedHandler) firstPush(ctx context.Context, _ int64) error {
-	recorded, err := h.store.DestinationHasUploadRecords(ctx, h.dest.Name)
-	if err != nil || !recorded {
-		return err
-	}
-	empty, err := h.rootEmpty(ctx)
-	if errors.Is(err, fs.ErrNotExist) || empty {
-		return h.art.uploadsMissing()
-	}
-	if err != nil {
-		return fmt.Errorf("destination %q: check whether the root is empty: %w", h.dest.Name, err)
-	}
-	return nil
-}
+func (h *packedHandler) firstPush(context.Context, int64) error { return nil }
 
 func (h *packedHandler) reconcile(ctx context.Context, rep *Report, _, runID int64) error {
 	return h.art.reconcile(ctx, rep, runID)
@@ -209,8 +194,12 @@ func previewPacks(small []store.PathDelta, packSize int64) PackPreview {
 
 // translate plans every present content of the volume the destination has no
 // record of, in the delta or not, and routes it by dest.PackThreshold (see
-// routeBySize). The delta's other present contents count as recorded.
+// routeBySize). The delta's other present contents count as recorded, once
+// the root is seen to hold what their records name.
 func (h *packedHandler) translate(ctx context.Context, p pushPlan) (*packedOps, error) {
+	if err := h.requireRecordedUploads(ctx, p.volumeID); err != nil {
+		return nil, err
+	}
 	missing, err := h.store.ListContentMissingOnDestination(ctx, p.volumeID, h.dest.Name)
 	if err != nil {
 		return nil, fmt.Errorf("list content missing on %q: %w", h.dest.Name, err)
@@ -225,6 +214,63 @@ func (h *packedHandler) translate(ctx context.Context, p pushPlan) (*packedOps, 
 		packSize:    h.dest.PackSize,
 		beyondDelta: int64(inEither - inDelta),
 	}, nil
+}
+
+// requireRecordedUploads holds a push to what it leaves out on the strength
+// of a record: each such object and pack is at the root, at its recorded
+// size. A root that lacks one is another root, or was wiped or damaged.
+func (h *packedHandler) requireRecordedUploads(ctx context.Context, volumeID int64) error {
+	recorded, err := h.store.ListRecordedUploads(ctx, volumeID, h.dest.Name)
+	if err != nil || len(recorded) == 0 {
+		return err
+	}
+	objects, err := h.fileSizes(ctx, ObjectsDirName)
+	if err != nil {
+		return err
+	}
+	packs, err := h.fileSizes(ctx, PacksDirName)
+	if err != nil {
+		return err
+	}
+	lacking := map[int64]int64{}
+	for _, r := range recorded {
+		held, name := objects, h.objectName
+		if r.InPack {
+			held, name = packs, h.packName
+		}
+		if size, ok := held[path.Base(name(r.Key))]; !ok || size != r.Size {
+			lacking[r.ContentID] = r.Files
+		}
+	}
+	if len(lacking) == 0 {
+		return nil
+	}
+	var files int64
+	for _, n := range lacking {
+		files += n
+	}
+	return fmt.Errorf("destination %q: the root at %s lacks %d file(s) squirrel records uploading there, so it is another root, or was wiped or damaged. Put the right root back in the config, or run `squirrel destination reset %s` and then sync each volume with `--init`: %w",
+		h.dest.Name, h.art.where("."), files, h.dest.Name, ErrRefused)
+}
+
+// fileSizes lists the files of a destination-root directory with their
+// sizes; a root or directory that is not there holds none.
+func (h *packedHandler) fileSizes(ctx context.Context, dir string) (map[string]int64, error) {
+	var entries []entry
+	tr, err := h.art.root(ctx, 0)
+	if err == nil {
+		entries, err = tr.List(ctx, dir)
+	}
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("destination %q: list %s/: %w", h.dest.Name, dir, err)
+	}
+	sizes := make(map[string]int64, len(entries))
+	for _, e := range entries {
+		if e.kind == kindFile {
+			sizes[e.name] = e.size
+		}
+	}
+	return sizes, nil
 }
 
 // execute lands the large content as objects, then assembles and uploads

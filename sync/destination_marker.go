@@ -37,13 +37,11 @@ func (h *destinationRoot) gateOnMarker(ctx context.Context, rep *Report, volumeI
 
 // ensureMarker is a native destination's gate against a wrong or unmounted
 // root: the destination's <volume>/.squirrel-volume must name this volume.
-// A missing marker is written only under init, on a root that holds the
-// uploads squirrel records (see requireUploadedMarker), and a marker naming
-// another volume, or one that does not parse, is always refused and never
+// A missing marker is written only under init, and a marker naming another
+// volume, or one that does not parse, is always refused and never
 // overwritten; so is, on a packed destination, one naming another node. A
-// local root that does not exist yet is created under init while squirrel
-// records no upload there, so a first push can land on an empty disk, and
-// refused otherwise.
+// local root that does not exist yet is created under init, so a first push
+// can land on an empty disk, and refused like a missing marker otherwise.
 func (h *destinationRoot) ensureMarker(ctx context.Context, init bool) error {
 	if err := h.ensureLocalRoot(ctx, init); err != nil {
 		return err
@@ -62,41 +60,7 @@ func (h *destinationRoot) ensureMarker(ctx context.Context, init bool) error {
 	case !init:
 		return fmt.Errorf("destination %q has no %s at %s — %s: %w", h.dest.Name, volmark.MarkerName, h.where(name), h.bootstrapHint(ctx), ErrRefused)
 	}
-	if err := h.requireUploadedMarker(ctx, tr); err != nil {
-		return err
-	}
 	return h.writeMarker(ctx, tr, name)
-}
-
-// requireUploadedMarker holds a root about to be marked to the upload
-// records of the destination: it must carry the marker of at least one
-// volume they belong to. A root without one is another root, or was wiped,
-// and a push would skip everything the records name.
-func (h *destinationRoot) requireUploadedMarker(ctx context.Context, tr transport) error {
-	volumes, err := h.store.ListVolumesUploadedTo(ctx, h.dest.Name)
-	if err != nil {
-		return fmt.Errorf("destination %q: list the volumes uploaded to it: %w", h.dest.Name, err)
-	}
-	for _, volume := range volumes {
-		name := path.Join(volume, volmark.MarkerName)
-		held, err := present(ctx, tr, name)
-		if err != nil {
-			return fmt.Errorf("destination %q: look for %s: %w", h.dest.Name, h.where(name), err)
-		}
-		if held {
-			return nil
-		}
-	}
-	if len(volumes) == 0 {
-		return nil
-	}
-	return h.uploadsMissing()
-}
-
-// uploadsMissing refuses a root that lacks the uploads squirrel records.
-func (h *destinationRoot) uploadsMissing() error {
-	return fmt.Errorf("destination %q: squirrel records uploads that %s does not hold, so it is another root or was wiped. Put the right root back in the config, or run `squirrel destination reset %s` and then sync each volume with `--init`: %w",
-		h.dest.Name, h.where("."), h.dest.Name, ErrRefused)
 }
 
 func (h *destinationRoot) ensureLocalRoot(ctx context.Context, init bool) error {
@@ -108,27 +72,16 @@ func (h *destinationRoot) ensureLocalRoot(ctx context.Context, init bool) error 
 	case !errors.Is(err, fs.ErrNotExist):
 		return nil
 	case init:
-		return h.createLocalRoot(ctx)
+		if err := os.MkdirAll(h.dest.Root, 0o755); err != nil {
+			return fmt.Errorf("destination %q: create root %s: %w", h.dest.Name, h.dest.Root, err)
+		}
+		return nil
 	}
 	return fmt.Errorf("destination %q has no root at %s — %s: %w", h.dest.Name, h.dest.Root, h.bootstrapHint(ctx), ErrRefused)
 }
 
-func (h *destinationRoot) createLocalRoot(ctx context.Context) error {
-	recorded, err := h.store.DestinationHasUploadRecords(ctx, h.dest.Name)
-	if err != nil {
-		return err
-	}
-	if recorded {
-		return h.uploadsMissing()
-	}
-	if err := os.MkdirAll(h.dest.Root, 0o755); err != nil {
-		return fmt.Errorf("destination %q: create root %s: %w", h.dest.Name, h.dest.Root, err)
-	}
-	return nil
-}
-
 // bootstrapHint is what a refusal over a missing root or marker asks for.
-// A volume that synced to the destination before points at an unmounted
+// A volume that synced to the destination since its last reset points at an unmounted
 // disk or a moved root, not at --init, which would bootstrap a new, empty
 // destination in its place.
 func (h *destinationRoot) bootstrapHint(ctx context.Context) string {
@@ -143,8 +96,12 @@ func (h *destinationRoot) volumeSyncedBefore(ctx context.Context) bool {
 	if err != nil {
 		return false
 	}
-	_, err = h.store.LatestSuccessfulSyncRun(ctx, v.ID, h.dest.Name)
-	return err == nil
+	last, err := h.store.LatestSuccessfulSyncRun(ctx, v.ID, h.dest.Name)
+	if err != nil {
+		return false
+	}
+	reset, err := h.store.LatestDestinationResetRunID(ctx, h.dest.Name)
+	return err == nil && reset < last.ID
 }
 
 func (h *destinationRoot) checkMarker(ctx context.Context, name string, data []byte) error {
