@@ -46,13 +46,12 @@ func encryptedContent(t *testing.T, run func(t *testing.T, b contentBackend, f *
 	}
 }
 
-func (f *nativeContentFixture) mustInit(t *testing.T) Report {
+func (f *nativeContentFixture) mustInit(t *testing.T) {
 	t.Helper()
 	rep, err := f.push(t, Options{Init: true})
 	if err != nil || rep.Status != store.RunStatusSuccess {
 		t.Fatalf("push --init: status=%q err=%v warnings=%v", rep.Status, err, rep.Warnings)
 	}
-	return rep
 }
 
 func (f *nativeContentFixture) sealedObjectPath(t *testing.T, body string) string {
