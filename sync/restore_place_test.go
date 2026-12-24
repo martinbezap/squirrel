@@ -24,7 +24,7 @@ func placeFixture(t *testing.T, preserve bool) (restorePlacer, string) {
 	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("old"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	return restorePlacer{target: dir, runID: 7, preserve: preserve}, dir
+	return restorePlacer{target: dir, runID: 7, preserve: preserve, landed: map[string]string{}}, dir
 }
 
 // onlyFiles asserts dir holds exactly the named entries: no temporary

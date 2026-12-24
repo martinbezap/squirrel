@@ -80,10 +80,11 @@ func (mr *mirrorRestore) run(ctx context.Context, rep *Report, includeFile strin
 }
 
 // restoreIndexed restores each path the index names, checked
-// against its indexed hash and stamped with its indexed mtime.
+// against its indexed hash and stamped with its indexed mtime. A path whose
+// own bytes are gone or changed is restored from another copy of its content.
 func (mr *mirrorRestore) restoreIndexed(ctx context.Context, rep *Report, rows []store.PathDelta) {
 	for _, r := range rows {
-		mr.restoreOne(ctx, rep, r.Path, r.SizeBytes, r.Blake3, time.Unix(0, r.MtimeNs))
+		mr.restoreOne(ctx, rep, r.Path, r.ContentID, r.SizeBytes, r.Blake3, time.Unix(0, r.MtimeNs))
 	}
 }
 
@@ -105,7 +106,7 @@ func (mr *mirrorRestore) restoreWalked(ctx context.Context, rep *Report) error {
 		case !ok:
 			unchecked++
 		}
-		mr.restoreOne(ctx, rep, rel, e.size, want, e.mtime)
+		mr.restoreOne(ctx, rep, rel, 0, e.size, want, e.mtime)
 	})
 	if unchecked > 0 {
 		rep.Warnings = append(rep.Warnings, fmt.Sprintf("%d file(s) on %q are named in no receipt, so their bytes could not be checked; they are restored unchecked", unchecked, mr.dest.Name))
@@ -119,7 +120,8 @@ func (mr *mirrorRestore) restoreWalked(ctx context.Context, rep *Report) error {
 // restoreOne fetches rel from the mirror and places it. A path that
 // already holds the wanted bytes is left as it is and counted as already
 // correct; a failure is recorded against rel and the restore goes on.
-func (mr *mirrorRestore) restoreOne(ctx context.Context, rep *Report, rel string, size int64, want []byte, mtime time.Time) {
+// contentID is 0 for a path the index doesn't name.
+func (mr *mirrorRestore) restoreOne(ctx context.Context, rep *Report, rel string, contentID, size int64, want []byte, mtime time.Time) {
 	if want != nil && mr.placer.holds(rel, size, want) {
 		rep.Transfer.Checked++
 		return
@@ -129,19 +131,44 @@ func (mr *mirrorRestore) restoreOne(ctx context.Context, rep *Report, rel string
 		rep.Transfer.Bytes += size
 		return
 	}
-	rc, err := mr.tr.Get(ctx, path.Join(mr.vol.Name, rel))
-	if err != nil {
-		recordRestoreFailure(rep, rel, fmt.Errorf("fetch from %q: %w", mr.dest.Name, err))
-		return
+	n, err := mr.fetch(ctx, path.Join(mr.vol.Name, rel), rel, want, mtime)
+	if err != nil && contentID != 0 {
+		n, err = mr.fetchCopy(ctx, contentID, rel, want, mtime, err)
 	}
-	defer func() { _ = rc.Close() }()
-	n, err := mr.placer.place(rel, ctxReader{ctx: ctx, r: rc}, want, mtime)
 	if err != nil {
 		recordRestoreFailure(rep, rel, err)
 		return
 	}
 	rep.Transfer.Transferred++
 	rep.Transfer.Bytes += n
+}
+
+// fetch places rel from the mirror's file at name.
+func (mr *mirrorRestore) fetch(ctx context.Context, name, rel string, want []byte, mtime time.Time) (int64, error) {
+	rc, err := mr.tr.Get(ctx, name)
+	if err != nil {
+		return 0, fmt.Errorf("fetch from %q: %w", mr.dest.Name, err)
+	}
+	defer func() { _ = rc.Close() }()
+	return mr.placer.place(rel, ctxReader{ctx: ctx, r: rc}, want, mtime)
+}
+
+// fetchCopy places rel from any live or displaced copy of its content the
+// index records on the mirror. When none yields it, the error is the last
+// copy's, or ownErr, why rel's own path did not, if there is no copy.
+func (mr *mirrorRestore) fetchCopy(ctx context.Context, contentID int64, rel string, want []byte, mtime time.Time, ownErr error) (int64, error) {
+	copies, err := mr.store.ListStoredContentCopies(ctx, mr.dest.Name, contentID)
+	if err != nil {
+		return 0, errors.Join(ownErr, err)
+	}
+	for _, c := range copies {
+		n, err := mr.fetch(ctx, storedCopyName(c), rel, want, mtime)
+		if err == nil {
+			return n, nil
+		}
+		ownErr = err
+	}
+	return 0, ownErr
 }
 
 // walk visits every file of the mirrored tree under dir, leaving out

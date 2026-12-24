@@ -97,7 +97,7 @@ func newRestorePlacer(vol *config.Volume, runID int64, targetInPlace bool, opts 
 	if opts.ToPath != "" {
 		target = opts.ToPath
 	}
-	return restorePlacer{target: target, runID: runID, preserve: targetInPlace && opts.InPlace}
+	return restorePlacer{target: target, runID: runID, preserve: targetInPlace && opts.InPlace, landed: map[string]string{}}
 }
 
 // finishRestore writes a restore run's terminal state. A fatal error

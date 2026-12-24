@@ -57,9 +57,11 @@ func (s *Store) ListPathDeltaSince(ctx context.Context, volumeID, sinceRunID int
 const restorableStatusFilter = `f.status IN ('present', 'offloaded')`
 
 // ListRestorableContent returns the volume's live 'present' and 'offloaded'
-// rows as (path, content) references ordered by path — what a restore
-// brings back. The reserved sync subtrees are excluded (they never travel
-// to a destination), matching ListPathDeltaSince.
+// rows as (path, content) references, what a restore brings back: the
+// offloaded ones first, then the present ones, each by path. An offloaded
+// path has no local copy, so it gets a name two rows can't both have. The
+// reserved sync subtrees are excluded (they never travel to a destination),
+// matching ListPathDeltaSince.
 func (s *Store) ListRestorableContent(ctx context.Context, volumeID int64) ([]PathDelta, error) {
 	return queryRows(ctx, s.db, `
 		SELECT `+pathFromFolderAndName+`, f.folder_id, f.content_id, c.blake3, c.size_bytes, f.mtime_ns, f.status
@@ -67,7 +69,7 @@ func (s *Store) ListRestorableContent(ctx context.Context, volumeID int64) ([]Pa
 		WHERE fo.volume_id = ?
 		  AND `+restorableStatusFilter+`
 		  AND `+reservedSubtreeFilter+`
-		ORDER BY `+pathFromFolderAndName+`
+		ORDER BY f.status != 'offloaded', `+pathFromFolderAndName+`
 	`, scanPathDelta, volumeID)
 }
 

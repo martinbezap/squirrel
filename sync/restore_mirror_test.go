@@ -166,7 +166,7 @@ func TestMirrorRestoreRefusesAnEscapingName(t *testing.T) {
 	parent := t.TempDir()
 	target := filepath.Join(parent, "target")
 	mr := &mirrorRestore{store: f.store, vol: f.pair.Volume, dest: f.pair.Destination,
-		tr: escapingListing{raw}, placer: restorePlacer{target: target}}
+		tr: escapingListing{raw}, placer: restorePlacer{target: target, landed: map[string]string{}}}
 	var rep Report
 	if err := mr.restoreWalked(context.Background(), &rep); !errors.Is(err, errInvalidName) {
 		t.Fatalf("walk over an escaping name = %v, want errInvalidName", err)
@@ -205,5 +205,106 @@ func TestMirrorRestoreSkipsABrokenReceiptWhole(t *testing.T) {
 	rep, err := f.restore(t, fresh, RestoreOptions{ToPath: t.TempDir()})
 	if err == nil || rep.Transfer.Errors != 1 || !warned(rep, "could not be read") {
 		t.Fatalf("restore = %v, errors=%d warnings=%v; want the broken receipt reported and a.txt checked against the older one", err, rep.Transfer.Errors, rep.Warnings)
+	}
+}
+
+// offload removes rel's local file and records it offloaded.
+func (f *mirrorFixture) offload(t *testing.T, rel string) {
+	t.Helper()
+	ctx := context.Background()
+	row, err := f.store.GetByPath(ctx, f.volumeID(t), rel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(f.src, filepath.FromSlash(rel))); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.MarkOffloaded(ctx, f.volumeID(t), rel, row.ContentID, row.LastSeenRunID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f *mirrorFixture) restoreTo(t *testing.T, dir string) (Report, error) {
+	t.Helper()
+	return f.restore(t, f.store, RestoreOptions{ToPath: dir})
+}
+
+// TestMirrorRestoreTakesAnotherCopyOfTheContent: a path without its bytes
+// is restored from any copy of the same content the mirror holds.
+func TestMirrorRestoreTakesAnotherCopyOfTheContent(t *testing.T) {
+	for _, b := range mirrorBackends {
+		t.Run(b.name, func(t *testing.T) {
+			f := setupMirrorFixtureOn(t, b)
+			f.write(t, "a.txt", "same")
+			f.write(t, "b.txt", "same")
+			f.index(t)
+			f.mustPush(t)
+			f.offload(t, "b.txt")
+			if err := os.Remove(f.dest("b.txt")); err != nil {
+				t.Fatal(err)
+			}
+
+			scratch := t.TempDir()
+			if _, err := f.restoreTo(t, scratch); err != nil {
+				t.Fatalf("restore: %v", err)
+			}
+			if got := scratchFile(t, scratch, "b.txt"); got != "same" {
+				t.Fatalf("b.txt = %q, want it from a.txt's copy", got)
+			}
+		})
+	}
+}
+
+// TestMirrorRestoreOfAFileUnderAFolderThatBecameAFile: the offloaded file
+// comes out of the history and takes the name; the file that replaced its
+// folder is refused.
+func TestMirrorRestoreOfAFileUnderAFolderThatBecameAFile(t *testing.T) {
+	f := setupMirrorFixture(t)
+	f.write(t, "d/x.txt", "inside")
+	f.index(t)
+	f.mustPush(t)
+	f.offload(t, "d/x.txt")
+	if err := os.Remove(filepath.Join(f.src, "d")); err != nil {
+		t.Fatal(err)
+	}
+	f.write(t, "d", "now a file")
+	f.index(t)
+	f.mustPush(t)
+
+	scratch := t.TempDir()
+	rep, err := f.restoreTo(t, scratch)
+	if err == nil || rep.Transfer.Errors != 1 || rep.Transfer.FailedFiles[0].Object != "d" {
+		t.Fatalf("restore = %v, failures %+v; want d alone refused", err, rep.Transfer.FailedFiles)
+	}
+	if got := scratchFile(t, scratch, "d/x.txt"); got != "inside" {
+		t.Fatalf("d/x.txt = %q, want the offloaded bytes", got)
+	}
+}
+
+// TestMirrorRestoreKeepsTheOffloadedOfTwoNamesThatFoldTogether: a disk
+// that ignores case holds one of the two names. The offloaded file gets it,
+// and the restore says which one it could not write, also when run again.
+func TestMirrorRestoreKeepsTheOffloadedOfTwoNamesThatFoldTogether(t *testing.T) {
+	f := setupMirrorFixture(t)
+	if !diskFolding(t, f.dst).caseless {
+		t.Skip("this disk tells the two names apart")
+	}
+	f.write(t, "Photo.jpg", "old")
+	f.index(t)
+	f.mustPush(t)
+	f.offload(t, "Photo.jpg")
+	f.write(t, "photo.jpg", "new")
+	f.index(t)
+	f.mustPush(t)
+
+	scratch := t.TempDir()
+	for range 2 {
+		rep, err := f.restoreTo(t, scratch)
+		if err == nil || rep.Transfer.Errors != 1 || rep.Transfer.FailedFiles[0].Object != "photo.jpg" {
+			t.Fatalf("restore = %v, failures %+v; want photo.jpg refused", err, rep.Transfer.FailedFiles)
+		}
+		if got := scratchFile(t, scratch, "Photo.jpg"); got != "old" {
+			t.Fatalf("Photo.jpg = %q, want the offloaded bytes", got)
+		}
 	}
 }

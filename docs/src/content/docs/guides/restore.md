@@ -37,6 +37,14 @@ Every restored file lands through a temporary file beside its path, which is
 flushed and then renamed over it, so a restore that stops halfway never leaves a
 truncated file behind.
 
+Two names the target disk holds as one file, such as `Photo.jpg` and
+`photo.jpg` on a disk that ignores case, can't both be restored there. Restore
+writes the offloaded files first, so an offloaded file gets the name, and it
+reports the other path as failed. Restore to a disk that tells the names apart
+to get both. The same order decides between a file `d` and a path under a folder
+`d`: with `--to`, the offloaded one lands. In place, move what is in the way
+aside and run the restore again.
+
 ## Restoring in place
 
 By default restore refuses to write into a non-empty live volume path, to avoid
@@ -49,8 +57,13 @@ side. Nothing is destroyed.
 
 - **With an index** that holds present or offloaded files for the volume, each
   such path is fetched by its path and its bytes are checked against the
-  index's BLAKE3 as they stream; a file whose bytes differ is refused, not written. A path that
+  index's BLAKE3 as they stream; bytes that differ are never written. A path that
   already holds its indexed bytes is left alone and counted as already correct.
+  When the path's own copy is gone or changed, restore takes the same content
+  from any other copy the index records on the mirror, live or in
+  `.squirrel-history/`, and checks it the same way. So two files with the same
+  content, a folder that a file replaced, and a name that changed only in case
+  still come back. A path with no good copy anywhere is reported as failed.
 - **Without one** — a fresh machine, before or instead of
   [`squirrel recover`](/squirrel/guides/recovery/) — restore walks the mirrored
   tree, leaving out `.squirrel-history/`, `.squirrel-index/`,

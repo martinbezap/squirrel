@@ -19,6 +19,16 @@ type StoredRemotePath struct {
 // recently verified first, never-verified ones before all others, so a pass
 // that re-reads only a slice of them rotates through the whole set.
 func (s *Store) ListStoredRemotePaths(ctx context.Context, destination string) ([]StoredRemotePath, error) {
+	return s.storedRemotePaths(ctx, "rp.destination = ?", destination)
+}
+
+// ListStoredContentCopies returns the destination's live and displaced rows
+// holding the content, in any volume and at any path.
+func (s *Store) ListStoredContentCopies(ctx context.Context, destination string, contentID int64) ([]StoredRemotePath, error) {
+	return s.storedRemotePaths(ctx, "rp.destination = ? AND rp.content_id = ?", destination, contentID)
+}
+
+func (s *Store) storedRemotePaths(ctx context.Context, where string, args ...any) ([]StoredRemotePath, error) {
 	return queryRows(ctx, s.db, `
 		SELECT rp.id, rp.content_id, rp.written_run_id,
 		       rp.state, rp.displaced_run_id, rp.mtime_ns, rp.checksum,
@@ -28,7 +38,7 @@ func (s *Store) ListStoredRemotePaths(ctx context.Context, destination string) (
 		JOIN folders fo ON fo.id = rp.folder_id
 		JOIN volumes v ON v.id = fo.volume_id
 		JOIN contents c ON c.id = rp.content_id
-		WHERE rp.destination = ? AND rp.state IN ('live', 'displaced')
+		WHERE `+where+` AND rp.state IN ('live', 'displaced')
 		ORDER BY rp.verified_at_ns IS NOT NULL, rp.verified_at_ns, rp.id
 	`, func(sc rowScanner) (StoredRemotePath, error) {
 		var r StoredRemotePath
@@ -36,7 +46,7 @@ func (s *Store) ListStoredRemotePaths(ctx context.Context, destination string) (
 			&r.State, &r.DisplacedRunID, &r.MtimeNs, &r.Checksum,
 			&r.Path, &r.SizeBytes, &r.Blake3, &r.VolumeID, &r.Volume)
 		return r, err
-	}, destination)
+	}, args...)
 }
 
 // RecordRemotePathVerified records that a read of a live or displaced
