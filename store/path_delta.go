@@ -68,6 +68,31 @@ func (s *Store) ListPresentContent(ctx context.Context, volumeID int64) ([]PathD
 	`, scanPathDelta, volumeID)
 }
 
+// ListContentMissingOnDestination returns the ListPresentContent rows whose
+// content the index records nowhere on the destination: no remote_objects
+// row, and no pack recorded in remote_packs. It is the set form of
+// ContentPresentOnDestination, so an upload still waiting for its
+// fingerprint counts as on the destination.
+func (s *Store) ListContentMissingOnDestination(ctx context.Context, volumeID int64, destination string) ([]PathDelta, error) {
+	return queryRows(ctx, s.db, `
+		SELECT `+pathFromFolderAndName+`, f.folder_id, f.content_id, c.blake3, c.size_bytes, f.mtime_ns, f.status
+		FROM `+fileFromJoin+`
+		WHERE fo.volume_id = ?
+		  AND f.status = 'present'
+		  AND `+reservedSubtreeFilter+`
+		  AND NOT EXISTS (
+			SELECT 1 FROM remote_objects ro
+			WHERE ro.content_id = f.content_id AND ro.destination = ?
+		  )
+		  AND NOT EXISTS (
+			SELECT 1 FROM pack_members pm
+			JOIN remote_packs rp ON rp.pack_id = pm.pack_id
+			WHERE pm.content_id = f.content_id AND rp.destination = ?
+		  )
+		ORDER BY `+pathFromFolderAndName+`
+	`, scanPathDelta, volumeID, destination, destination)
+}
+
 func scanPathDelta(s rowScanner) (PathDelta, error) {
 	var d PathDelta
 	err := s.Scan(&d.Path, &d.FolderID, &d.ContentID, &d.Blake3, &d.SizeBytes, &d.MtimeNs, &d.Status)
