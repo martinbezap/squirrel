@@ -152,15 +152,15 @@ func (k *Kopia) snapshotCreate(ctx context.Context, cfgFile, password, sourcePat
 	return snap, nil
 }
 
-// DefaultVerifyFilesPercent is the fraction of snapshot file bytes
+// DefaultVerifyFilesPercent is the percentage of snapshot files
 // `kopia snapshot verify` reads back when a kopia destination does not
 // configure verify_files_percent. kopia's own default is 0 — manifest
-// and object-existence only, no file bytes — so a non-zero default makes
+// and object-existence only, no file read — so a non-zero default makes
 // every verified kopia sync rest on a real, if sampled, content read.
 const DefaultVerifyFilesPercent = 10
 
 // snapshotVerify runs kopia's own consistency check, scoped to the given
-// snapshot manifest id, reading back verifyFilesPercent of file bytes so
+// snapshot manifest id, reading back verifyFilesPercent of its files so
 // the verification covers real content rather than object existence
 // alone.
 func (k *Kopia) snapshotVerify(ctx context.Context, cfgFile, password, snapshotID string, verifyFilesPercent float64) error {
@@ -233,7 +233,7 @@ func (h *kopiaHandler) sealed() {}
 // is a configuration error rather than a silent fallback, since it
 // decides how much of each new snapshot is read back, and with that whether
 // the sync counts as verified. Zero is rejected explicitly: kopia accepts
-// it and checks manifests and object existence, reading no file bytes.
+// it and checks manifests and object existence, reading no file.
 func kopiaVerifyFilesPercent(dest *config.Destination) (float64, error) {
 	raw, ok := dest.Params["verify_files_percent"]
 	if !ok || raw == "" {
@@ -244,7 +244,7 @@ func kopiaVerifyFilesPercent(dest *config.Destination) (float64, error) {
 		return 0, fmt.Errorf("destination %q: verify_files_percent %q is not a number", dest.Name, raw)
 	}
 	if pct <= 0 || pct > 100 {
-		return 0, fmt.Errorf("destination %q: verify_files_percent %v is outside (0, 100] — a sync counts as verified only when kopia reads back part of the new snapshot's file bytes", dest.Name, pct)
+		return 0, fmt.Errorf("destination %q: verify_files_percent %v is outside (0, 100] — a sync counts as verified only when kopia reads back some of the new snapshot's files", dest.Name, pct)
 	}
 	return pct, nil
 }

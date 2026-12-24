@@ -461,7 +461,7 @@ func setupKopiaFixtureWithPercent(t *testing.T, percent string) *kopiaFixture {
 
 // TestKopiaVerifyFilesPercentConfigurable is the #108 depth fix: the
 // destination's verify_files_percent flows into the snapshot verify argv
-// so the verification reads a configured fraction of file bytes rather
+// so the verification reads a configured percentage of the files rather
 // than kopia's bytes-free default.
 func TestKopiaVerifyFilesPercentConfigurable(t *testing.T) {
 	logPath := installFakeKopia(t)
@@ -507,8 +507,8 @@ func TestKopiaVerifyFilesPercentDefault(t *testing.T) {
 // TestKopiaVerifyFilesPercentRejectsZero pins the chosen finding-2
 // behavior: verify_files_percent = "0" is a configuration error, not an
 // accepted value. kopia accepts 0 (verify manifests and object existence,
-// read no file bytes), but a sync counts as verified only when part of the
-// new snapshot's bytes is read back. Negative and out-of-range values are
+// read no file), but a sync counts as verified only when some of the new
+// snapshot's files are read back. Negative and out-of-range values are
 // rejected the same way; a positive value passes.
 func TestKopiaVerifyFilesPercentRejectsZero(t *testing.T) {
 	for _, tc := range []struct {

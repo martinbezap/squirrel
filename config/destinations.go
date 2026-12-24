@@ -44,10 +44,10 @@ var destSchemas = map[string]destSchema{
 		// root is the local filesystem path of the kopia repository.
 		// The password unlocks the repository (and creates it on first
 		// use); kopia encrypts the repository contents itself.
-		// verify_files_percent is the fraction of snapshot file bytes
-		// `kopia snapshot verify` reads back of each new snapshot, and with
-		// that whether the sync counts as verified (default applied by the
-		// kopia handler when unset).
+		// verify_files_percent is the percentage of each new snapshot's files
+		// `kopia snapshot verify` reads back, and with that whether the sync
+		// counts as verified (default applied by the kopia handler when
+		// unset).
 		optionalString: []string{"verify_files_percent"},
 		requiredSecret: []string{"password"},
 	},
