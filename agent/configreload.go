@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"context"
 	"maps"
 	"reflect"
 
@@ -154,7 +153,7 @@ type reloadResult struct {
 // apply loads the config file, works out what the change means, and adopts
 // the half it can. A failure at any step before the swap leaves the running
 // agent exactly as it was; the error is what the latch will say.
-func (r *reloader) apply(ctx context.Context, path string) (reloadResult, error) {
+func (r *reloader) apply(path string) (reloadResult, error) {
 	next, err := config.Load(path)
 	if err != nil {
 		return reloadResult{}, err
