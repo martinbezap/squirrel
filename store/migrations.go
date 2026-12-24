@@ -1949,8 +1949,8 @@ func contentsImmutableTriggers() []string {
 // asserts on the next pull, while a genuinely local row stays NULL forever.
 //
 // No index: source_node_id is low-cardinality (a handful of peers).
-// RevokeDestinationRunIDsFromSource deletes by source_node_id alone,
-// across every volume, so it is a deliberate full-table scan of a tiny
+// Revoking a peer deleted by source_node_id alone,
+// across every volume, so it was a deliberate full-table scan of a tiny
 // table — an index on so few distinct values would not be used and would
 // violate the repo's low-cardinality-index guidance.
 func migrateV21ToV22(ctx context.Context, db *sql.DB) error {

@@ -54,7 +54,7 @@ func runDestinationReset(cmd *cobra.Command, name string, yes, dryRun bool) erro
 		return err
 	}
 	if _, ok := cfg.Destinations[name]; !ok {
-		return fmt.Errorf("unknown destination %q (declare it in %s); destination reset clears a destination's recorded state — a peer node's durability assertions are revoked separately", name, cfg.Path)
+		return fmt.Errorf("unknown destination %q (declare it in %s); destination reset clears a destination's recorded state", name, cfg.Path)
 	}
 
 	s, err := openStore(cmd, cfg)

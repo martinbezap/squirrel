@@ -79,10 +79,9 @@ func countDestinationRecordedState(ctx context.Context, q rowQuerier, destinatio
 //
 // The reset is audit-preserving. It never touches the runs table or the
 // append-only destination_run_ids_history advance log, so the record of what
-// was ever asserted durable survives; only the live derived state is cleared,
-// exactly as RevokeDestinationRunIDsFromSource clears a peer's live
-// assertions while leaving the history intact. The contents and files rows —
-// the content squirrel must never lose track of — are untouched.
+// was ever asserted durable survives; only the live derived state is cleared.
+// The contents and files rows — the content squirrel must never lose track of —
+// are untouched.
 //
 // The reset is itself recorded as a run: a kind='audit' row (the run kinds
 // are fixed by a CHECK, so this reuses the destination-scoped audit shape
