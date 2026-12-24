@@ -359,7 +359,7 @@ func restorePlannedVolumes(cmd *cobra.Command, plan recoverPlan) error {
 		}
 	}
 	if len(failed) > 0 {
-		return fmt.Errorf("%w\nevery other volume is restored; the index is installed. "+
+		return fmt.Errorf("%w\nevery volume not named above is restored; the index is installed. "+
 			"Fix the cause, then run recover again. %s", errors.Join(failed...), unfinishedRecoveryWarning)
 	}
 	return nil

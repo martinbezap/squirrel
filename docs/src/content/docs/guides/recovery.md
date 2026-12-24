@@ -163,8 +163,9 @@ Until then, keep the agent stopped, and don't run `squirrel index` and then
 restored as missing and uploads that index, and `recover` then leaves them out.
 If that happened, pass `--snapshot` with a snapshot taken before the failed run,
 while the destination still holds one.
-After installing an older snapshot, the first `sync` can fail with "file exists"
-or "read back differently"; run it again, and nothing is overwritten.
+After installing an older snapshot, a `sync` can fail with "file exists" until
+its run numbers pass those already on the destination; run it again each time.
+Nothing is overwritten.
 
 Two things it deliberately will not do. It **refuses a peer node as `--from`**:
 recovering a dead *edge* machine is a reverse peer push from the surviving hub

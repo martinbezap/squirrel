@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"io/fs"
 	"os"
@@ -178,7 +180,7 @@ func TestSecondRecoverFinishesAnInterruptedOne(t *testing.T) {
 	if !strings.Contains(out, ".squirrel-restore-history/") {
 		t.Errorf("plan does not say where replaced files go:\n%s", out)
 	}
-	for _, want := range []string{"restore art", "restore music", "every other volume is restored", "run recover again"} {
+	for _, want := range []string{"restore art", "restore music", "every volume not named above is restored", "run recover again"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error = %v; want it to mention %q", err, want)
 		}
@@ -207,6 +209,44 @@ func TestSecondRecoverFinishesAnInterruptedOne(t *testing.T) {
 	}
 	if got, err := os.ReadFile(kept[0]); err != nil || string(got) != "edited between the runs" {
 		t.Errorf("restore history holds %q, %v; want the replaced bytes", got, err)
+	}
+}
+
+// cancelOnRestored is a command context that is cancelled once path exists,
+// as an interrupt during that volume's restore would.
+type cancelOnRestored struct {
+	context.Context
+	cancel context.CancelFunc
+	path   string
+}
+
+func (c cancelOnRestored) Err() error {
+	if _, err := os.Stat(c.path); err == nil {
+		c.cancel()
+	}
+	return c.Context.Err()
+}
+
+// TestInterruptedRecoverStartsNoFurtherVolume: a recover cancelled during a
+// volume's restore stops there and says to run it again.
+func TestInterruptedRecoverStartsNoFurtherVolume(t *testing.T) {
+	m := loseMachine(t, "docs", "photos")
+	isolateConfig(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var out bytes.Buffer
+	root := newRootCmd()
+	root.SetOut(&out)
+	root.SetErr(&out)
+	root.SetArgs(m.recoverArgs())
+
+	err := root.ExecuteContext(cancelOnRestored{ctx, cancel, filepath.Join(m.path("docs"), "a.txt")})
+
+	if err == nil || !strings.Contains(err.Error(), "Run recover again") {
+		t.Errorf("error = %v; want it to say to run recover again", err)
+	}
+	if strings.Contains(out.String(), "restoring photos") {
+		t.Errorf("a later volume was started:\n%s", out.String())
 	}
 }
 
