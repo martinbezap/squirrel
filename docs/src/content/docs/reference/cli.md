@@ -151,10 +151,10 @@ names it for that volume, has no row but still gets the line. Where the pass
 found something missing or changed, the line also names the section of the
 [verification guide](/squirrel/guides/verification/) with the repair.
 
-It lasts until a pass that started after it succeeds, or a
+It lasts until a pass that started after the failure succeeds, or a
 [`destination reset`](#squirrel-destination-reset) drops the records. If one of
-the passes that did not succeed found something, counted something `unchecked` or was
-aborted, the success must also count nothing `unchecked`.
+the passes that did not succeed found something, counted something `unchecked`
+or was aborted, that success must also count nothing `unchecked`.
 [`verify ack`](#squirrel-verify-ack) clears the alarm and leaves this.
 
 The [agent](/squirrel/guides/agent/) applies a config edit itself, but part of
