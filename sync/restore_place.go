@@ -26,6 +26,7 @@ type restorePlacer struct {
 	runID    int64
 	preserve bool
 	cleared  map[string]bool
+	held     map[string]bool
 }
 
 // stagedName matches the names stageRestored gives its temporary files.
@@ -57,7 +58,8 @@ func (pl *restorePlacer) place(rel string, r io.Reader, want []byte, mtime time.
 }
 
 // clearLeftovers removes, the first time a restore places a file into dir,
-// the staged files killed restores left there.
+// the staged files killed restores left there. A file holds found right is one
+// of the restore's own, whatever its name.
 func (pl *restorePlacer) clearLeftovers(dir string) error {
 	if pl.cleared[dir] {
 		return nil
@@ -68,8 +70,9 @@ func (pl *restorePlacer) clearLeftovers(dir string) error {
 	pl.cleared[dir] = true
 	entries, err := os.ReadDir(dir)
 	for _, e := range entries {
-		if e.Type().IsRegular() && stagedName.MatchString(e.Name()) {
-			if rmErr := os.Remove(filepath.Join(dir, e.Name())); !errors.Is(rmErr, os.ErrNotExist) {
+		file := filepath.Join(dir, e.Name())
+		if e.Type().IsRegular() && stagedName.MatchString(e.Name()) && !pl.held[file] {
+			if rmErr := os.Remove(file); !errors.Is(rmErr, os.ErrNotExist) {
 				err = errors.Join(err, rmErr)
 			}
 		}
@@ -79,14 +82,21 @@ func (pl *restorePlacer) clearLeftovers(dir string) error {
 
 // holds reports whether rel already holds size bytes hashing to want, so
 // a restore can leave it as it is.
-func (pl restorePlacer) holds(rel string, size int64, want []byte) bool {
+func (pl *restorePlacer) holds(rel string, size int64, want []byte) bool {
 	dst := pl.path(rel)
 	fi, err := os.Lstat(dst)
 	if err != nil || !fi.Mode().IsRegular() || fi.Size() != size {
 		return false
 	}
 	digest, err := hashLocalFile(dst)
-	return err == nil && bytes.Equal(digest, want)
+	if err != nil || !bytes.Equal(digest, want) {
+		return false
+	}
+	if pl.held == nil {
+		pl.held = map[string]bool{}
+	}
+	pl.held[dst] = true
+	return true
 }
 
 func (pl restorePlacer) path(rel string) string {

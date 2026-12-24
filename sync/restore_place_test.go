@@ -126,6 +126,51 @@ func TestRestoreReplacesItsLeftover(t *testing.T) {
 	onlyFiles(t, dir, RestoreHistoryDirName, ".squirrel-restore-notes.txt", "a.txt")
 }
 
+// TestRestoreKeepsAFileNamedLikeItsLeftovers: an indexed file with the name of
+// a staged file stays, whether the restore finds it right or places it before
+// the other files of its directory.
+func TestRestoreKeepsAFileNamedLikeItsLeftovers(t *testing.T) {
+	const name = ".squirrel-restore-42"
+	restoreOver := func(t *testing.T, s *store.Store, pair Pair, missing ...string) {
+		t.Helper()
+		for _, rel := range missing {
+			if err := os.Remove(filepath.Join(pair.Volume.Path, rel)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := Restore(context.Background(), s, nil, pair.Volume, pair.Destination, RestoreOptions{InPlace: true}); err != nil {
+			t.Fatal(err)
+		}
+		for rel, want := range map[string]string{name: "kept", "a.txt": "alpha"} {
+			if got := readFile(t, filepath.Join(pair.Volume.Path, rel)); got != want {
+				t.Errorf("without %v: %s = %q, want %q", missing, rel, got, want)
+			}
+		}
+	}
+	check := func(t *testing.T, s *store.Store, pair Pair) {
+		restoreOver(t, s, pair, "a.txt")
+		restoreOver(t, s, pair, "a.txt", name)
+	}
+	t.Run("mirror", func(t *testing.T) {
+		f := setupMirrorFixtureOn(t, mirrorBackends[0])
+		f.write(t, name, "kept")
+		f.write(t, "a.txt", "alpha")
+		f.index(t)
+		f.mustPush(t)
+		check(t, f.store, f.pair)
+	})
+	for _, layout := range contentLayouts {
+		t.Run(layout, func(t *testing.T) {
+			f := setupNativeContentFixture(t, localContent, layout)
+			f.write(t, name, "kept")
+			f.write(t, "a.txt", "alpha")
+			f.index(t)
+			f.mustPush(t)
+			check(t, f.store, f.pair)
+		})
+	}
+}
+
 // cancelledOnce is a context that cancels itself when it is asked about after
 // happened first reports true, which places a cancel inside a restore.
 type cancelledOnce struct {
