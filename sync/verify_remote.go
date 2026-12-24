@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"path"
 	"slices"
-	"time"
 
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/store"
@@ -570,8 +569,7 @@ func (p *packedPass) verifyPacks(ctx context.Context, src transportChecksums, pa
 
 // recordVerifyOutcome finishes the pass's audit run and appends the
 // 'verify-destination' runs_audit entry naming the destination and
-// counters. A pass with findings records them although ctx is cancelled: no
-// write starts after 5 seconds, and one that has started can wait 5 more.
+// counters.
 func recordVerifyOutcome(ctx context.Context, s *store.Store, rep *RemoteVerifyReport, verifyErr error) error {
 	status := store.RunStatusSuccess
 	errMsg := ""
@@ -587,11 +585,6 @@ func recordVerifyOutcome(ctx context.Context, s *store.Store, rep *RemoteVerifyR
 		rep.Destination, rep.Objects, rep.Verified, rep.Pending, len(rep.Mismatched), len(rep.Missing), rep.Unrecorded,
 		rep.Packs, rep.PacksVerified, rep.PacksPending, len(rep.PackMismatched), len(rep.PacksMissing),
 		rep.Unchecked, rep.Paths, rep.PathsReread, len(rep.PathsChanged), len(rep.PathsMissing))
-	if !rep.Clean() {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-	}
 	if err := s.AppendRunAudit(ctx, store.RunAuditEntry{
 		RunID: rep.RunID, Transition: store.TransitionVerifyDestination, Note: note,
 	}); err != nil {
@@ -603,6 +596,9 @@ func recordVerifyOutcome(ctx context.Context, s *store.Store, rep *RemoteVerifyR
 	finishErr := s.FinishRunChanged(ctx, rep.RunID, status, errMsg, int64(rep.Objects+rep.Packs+rep.Paths), 0)
 	if finishErr != nil {
 		finishErr = fmt.Errorf("finish verify run %d: %w", rep.RunID, finishErr)
+		if rep.Clean() {
+			return finishErr
+		}
 	}
 	return errors.Join(finishErr, applyVerifyAlarm(ctx, s, rep, verifyErr))
 }
@@ -610,8 +606,8 @@ func recordVerifyOutcome(ctx context.Context, s *store.Store, rep *RemoteVerifyR
 // applyVerifyAlarm latches or clears the destination's standing alarm from
 // this pass's outcome (#157, F30). A pass that detected a mismatch or a
 // missing object/pack/copy raises the alarm (idempotent — a re-detection
-// keeps the original "in alarm since"), even when it aborted afterwards: a
-// mirror's findings are already recorded by then. A clean pass auto-clears
+// keeps the original "in alarm since"), even when it aborted afterwards; a
+// mirror's alarm already stands from the copy it lost. A clean pass auto-clears
 // a standing alarm (see autoClearAlarm). A pass
 // that aborted with no finding proves nothing about the destination's
 // integrity, so it neither raises nor clears — its failed run row is the
@@ -631,7 +627,7 @@ func applyVerifyAlarm(ctx context.Context, s *store.Store, rep *RemoteVerifyRepo
 		if err != nil {
 			return fmt.Errorf("raise standing alarm for %q: %w", rep.Destination, err)
 		}
-		rep.AlarmRaised = raised
+		rep.AlarmRaised = rep.AlarmRaised || raised
 		return nil
 	}
 	return autoClearAlarm(ctx, s, rep)
@@ -656,8 +652,8 @@ func autoClearAlarm(ctx context.Context, s *store.Store, rep *RemoteVerifyReport
 // judgeStandingAlarm reports whether the destination is in alarm, and sets
 // rep.AlarmKept when a clean pass must leave that alarm standing: the pass
 // could not hash an artifact, a destination reset has since dropped the
-// records of what was found, or the destination lost a copy whose content is
-// neither on this machine nor elsewhere on it.
+// records of what was found, or the destination has not got back a copy it
+// lost.
 func judgeStandingAlarm(ctx context.Context, s *store.Store, rep *RemoteVerifyReport) (bool, error) {
 	alarm, err := s.GetDestinationAlarm(ctx, rep.Destination)
 	if store.IsNotFound(err) {
@@ -670,9 +666,26 @@ func judgeStandingAlarm(ctx context.Context, s *store.Store, rep *RemoteVerifyRe
 		rep.AlarmKept = "this pass did not check everything it may be about"
 		return true, nil
 	}
-	lost, err := s.HasIrreplaceableLostPath(ctx, rep.Destination)
-	if lost {
-		rep.AlarmKept = "it lost a copy of a file that is neither on this machine nor anywhere else on it"
+	lost, err := s.ListUnheldLostPaths(ctx, rep.Destination)
+	if len(lost) > 0 {
+		rep.AlarmKept = lostCopiesReason(rep.Destination, lost)
 	}
 	return true, err
+}
+
+// lostCopiesReason names what the destination has not got back, a path's
+// current version before an old one, and the way to each end of the alarm.
+func lostCopiesReason(destination string, lost []store.StoredRemotePath) string {
+	current := func(r store.StoredRemotePath) bool { return !r.DisplacedRunID.Valid }
+	first := lost[max(slices.IndexFunc(lost, current), 0)]
+	name := path.Join(first.Volume, first.Path)
+	if !current(first) {
+		name = historyName(first.Volume, first.DisplacedRunID.Int64, first.Path)
+	}
+	what := fmt.Sprintf("the copy %q it lost", name)
+	if len(lost) > 1 {
+		what = fmt.Sprintf("%d copies it lost, the first %q", len(lost), name)
+	}
+	return fmt.Sprintf("it still lacks %s: for a file on this machine, run `squirrel sync %s --to %s` and verify again; for an offloaded one, first run `squirrel restore %s --from <other destination> --in-place` and `squirrel index %s`; an ack is for a file with no copy left",
+		what, first.Volume, destination, first.Volume, first.Volume)
 }

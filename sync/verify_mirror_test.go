@@ -2,14 +2,11 @@ package sync
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/offload"
@@ -355,7 +352,7 @@ func (f *mirrorFixture) damageQuietly(t *testing.T, rel string) {
 
 // TestVerifyMirrorKeepsTheAlarmWhileALostCopyIsNowhereElse: a pass that
 // finds nothing new leaves the alarm standing while a lost copy's content is
-// neither on this machine nor elsewhere on the destination.
+// nowhere on the destination and no push can write it.
 func TestVerifyMirrorKeepsTheAlarmWhileALostCopyIsNowhereElse(t *testing.T) {
 	losses := map[string]func(t *testing.T, f *mirrorFixture) string{
 		"offloaded file": func(t *testing.T, f *mirrorFixture) string {
@@ -397,14 +394,14 @@ func TestVerifyMirrorKeepsTheAlarmWhileALostCopyIsNowhereElse(t *testing.T) {
 }
 
 // TestVerifyMirrorClearsTheAlarmOnceTheContentIsSafeAgain: a lost copy no
-// longer holds the alarm once its content is back on this machine, or while
-// the destination holds it elsewhere.
+// longer holds the alarm once a push wrote it again, or while the destination
+// holds its content elsewhere.
 func TestVerifyMirrorClearsTheAlarmOnceTheContentIsSafeAgain(t *testing.T) {
 	cases := map[string]struct {
 		files   []string
 		recover func(t *testing.T, f *mirrorFixture)
 	}{
-		"back on this machine": {[]string{"a.txt"}, func(t *testing.T, f *mirrorFixture) {
+		"restored and pushed again": {[]string{"a.txt"}, func(t *testing.T, f *mirrorFixture) {
 			f.write(t, "a.txt", "first")
 			f.index(t)
 			f.mustPush(t)
@@ -505,101 +502,151 @@ func cancelledContext() context.Context {
 	return ctx
 }
 
-// TestVerifyMirrorRaisesTheAlarmForAReapedRun: an agent that starts during a
-// pass marks its run aborted, and what the pass found still raises the alarm.
-func TestVerifyMirrorRaisesTheAlarmForAReapedRun(t *testing.T) {
+// TestVerifyMirrorLossStandsWithoutARecordedOutcome: a pass interrupted after
+// it marked a copy, with nothing recorded at its end, leaves the alarm, the
+// demoted evidence and a red status, and the next pass keeps all three.
+func TestVerifyMirrorLossStandsWithoutARecordedOutcome(t *testing.T) {
 	ctx := context.Background()
 	f := offloadedMirror(t)
 	f.loseOnlyCopy(t)
-	rep := f.passUpToItsOutcome(t)
-	if _, err := f.store.AbortRunningRuns(ctx, "reaped"); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := recordVerifyOutcome(ctx, f.store, &rep, nil); !errors.Is(err, store.ErrAlreadyFinished) {
-		t.Fatalf("recordVerifyOutcome = %v, want ErrAlreadyFinished", err)
-	}
-	alarm, err := f.store.GetDestinationAlarm(ctx, "usb")
-	if err != nil {
-		t.Fatalf("alarm after the reaped pass: %v", err)
-	}
-	if second := f.verify(t); !second.Clean() || second.AlarmCleared {
-		t.Errorf("second pass = %+v, want a clean one that keeps the alarm", second)
-	}
-	if _, err := f.store.ClearDestinationAlarm(ctx, "usb", alarm.RaisedRunID, "tester"); err != nil {
-		t.Fatalf("verify ack: %v", err)
-	}
-	if _, err := f.store.GetDestinationAlarm(ctx, "usb"); !store.IsNotFound(err) {
-		t.Errorf("alarm after ack = %v, want none", err)
-	}
-}
-
-// TestVerifyMirrorRecordsTheFindingsOfACancelledPass: a loss found before the
-// interruption raises the alarm, and status stays red after a second pass.
-func TestVerifyMirrorRecordsTheFindingsOfACancelledPass(t *testing.T) {
-	ctx := context.Background()
-	f := offloadedMirror(t)
-	f.loseOnlyCopy(t)
-	rep := f.passUpToItsOutcome(t)
-
-	cancelled := cancelledContext()
-	if err := recordVerifyOutcome(cancelled, f.store, &rep, cancelled.Err()); err != nil {
-		t.Fatalf("recordVerifyOutcome: %v", err)
-	}
-	if !rep.AlarmRaised {
+	if rep := f.passUpToItsOutcome(t); !rep.AlarmRaised {
 		t.Fatalf("rep = %+v, want the alarm raised", rep)
 	}
-	f.verify(t)
-	report, err := status.Build(ctx, f.store, &config.Config{
-		Volumes:      map[string]*config.Volume{"pics": f.pair.Volume},
-		Destinations: map[string]*config.Destination{"usb": f.pair.Destination},
-	})
-	if err != nil || len(report.Volumes) != 1 || report.Volumes[0].Level() != status.LevelCritical {
-		t.Fatalf("status = %+v, %v; want one red volume", report.Volumes, err)
+	wantRed := func() {
+		t.Helper()
+		report, err := status.Build(ctx, f.store, &config.Config{
+			Volumes:      map[string]*config.Volume{"pics": f.pair.Volume},
+			Destinations: map[string]*config.Destination{"usb": f.pair.Destination},
+		})
+		if err != nil || len(report.Volumes) != 1 || report.Volumes[0].Level() != status.LevelCritical {
+			t.Fatalf("status = %+v, %v; want one red volume", report.Volumes, err)
+		}
+		if comps := volumeComponents(t, f.store, "pics", "usb"); len(comps) != 1 || comps[0].VerifyMethod != store.VerifyMethodPresenceSize {
+			t.Fatalf("vector = %+v, want presence+size", comps)
+		}
 	}
+	wantRed()
+	if rep := f.verify(t); !rep.Clean() || rep.AlarmCleared {
+		t.Errorf("next pass = %+v, want a clean one that keeps the alarm", rep)
+	}
+	wantRed()
 }
 
-// TestVerifyMirrorRecordsNothingForACancelledCleanPass: an interruption with
-// nothing found raises no alarm and leaves status as it was.
-func TestVerifyMirrorRecordsNothingForACancelledCleanPass(t *testing.T) {
+// TestVerifyMirrorAcknowledgedLossStaysQuiet: after `verify ack`, a clean pass
+// raises nothing for a copy whose file was deleted here on purpose.
+func TestVerifyMirrorAcknowledgedLossStaysQuiet(t *testing.T) {
 	ctx := context.Background()
-	f := offloadedMirror(t)
-	rep := f.passUpToItsOutcome(t)
+	f := setupMirrorFixture(t)
+	f.write(t, "a.txt", "first")
+	f.write(t, "b.txt", "beta")
+	f.index(t)
+	f.mustPush(t)
+	if err := os.Remove(filepath.Join(f.src, "a.txt")); err != nil {
+		t.Fatal(err)
+	}
+	f.index(t)
+	f.loseOnlyCopy(t)
+	found := f.verify(t)
+	if !found.AlarmRaised {
+		t.Fatalf("rep = %+v, want the alarm raised", found)
+	}
+	if _, err := f.store.ClearDestinationAlarm(ctx, "usb", found.RunID, "tester"); err != nil {
+		t.Fatalf("verify ack: %v", err)
+	}
 
-	cancelled := cancelledContext()
-	if err := recordVerifyOutcome(cancelled, f.store, &rep, cancelled.Err()); !errors.Is(err, context.Canceled) {
-		t.Fatalf("recordVerifyOutcome = %v, want context.Canceled", err)
+	if rep := f.verify(t); !rep.Clean() || rep.AlarmRaised || rep.AlarmKept != "" {
+		t.Errorf("rep = %+v, want a clean pass without an alarm", rep)
 	}
 	if _, err := f.store.GetDestinationAlarm(ctx, "usb"); !store.IsNotFound(err) {
 		t.Errorf("alarm = %v, want none", err)
 	}
-	failures, err := f.store.StandingVerifyFailures(ctx)
-	if err != nil || len(failures) != 0 {
-		t.Errorf("failures = %+v, %v; want none", failures, err)
+}
+
+// TestVerifyMirrorKeepsTheAlarmUntilEveryLostCopyIsWritten: the alarm ends
+// once a push has written each lost copy again. A push that fails, or ends
+// partial, before it wrote one ends nothing.
+func TestVerifyMirrorKeepsTheAlarmUntilEveryLostCopyIsWritten(t *testing.T) {
+	f := setupMirrorFixture(t)
+	for _, name := range []string{"a.txt", "b.txt", "c.txt"} {
+		f.write(t, name, "content of "+name)
+	}
+	f.index(t)
+	f.mustPush(t)
+	for _, name := range []string{"a.txt", "b.txt"} {
+		if err := os.Remove(f.dest(name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if rep := f.verify(t); !rep.AlarmRaised {
+		t.Fatalf("rep = %+v, want the alarm raised", rep)
+	}
+	wantKept := func(lacking string) {
+		t.Helper()
+		if rep := f.verify(t); !rep.Clean() || rep.AlarmCleared || !strings.Contains(rep.AlarmKept, lacking) {
+			t.Fatalf("rep = %+v, want the alarm kept, naming %q", rep, lacking)
+		}
+	}
+	source := func(name string) string { return filepath.Join(f.src, name) }
+	pushWithout := func(names ...string) {
+		t.Helper()
+		for _, name := range names {
+			unreadable(t, source(name))
+		}
+		rep, err := f.push(t, Options{})
+		if err == nil && rep.Status == store.RunStatusSuccess {
+			t.Fatalf("push without %v = %+v, want it failed or partial", names, rep)
+		}
+		for _, name := range names {
+			if err := os.Chmod(source(name), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	pushWithout("a.txt", "b.txt")
+	wantKept(`2 copies it lost, the first "pics/`)
+	pushWithout("b.txt")
+	wantKept(`the copy "pics/b.txt" it lost`)
+	f.mustPush(t)
+	if rep := f.verify(t); !rep.AlarmCleared || rep.AlarmKept != "" {
+		t.Errorf("rep = %+v, want the alarm cleared", rep)
 	}
 }
 
-// TestVerifyMirrorGivesUpRecordingOnABusyDatabase: the agent's shutdown waits
-// for the outcome, so a held write lock ends the attempt.
-func TestVerifyMirrorGivesUpRecordingOnABusyDatabase(t *testing.T) {
-	f := offloadedMirror(t)
-	f.loseOnlyCopy(t)
-	rep := f.passUpToItsOutcome(t)
-	other, err := sql.Open("sqlite", f.store.Path()+"?_txlock=immediate")
-	if err != nil {
-		t.Fatal(err)
+// TestOffloadNeverCountsALostMirrorCopy: between the mark and the next push,
+// a file whose content the mirror holds nowhere is kept, and one it still
+// holds at another path counts.
+func TestOffloadNeverCountsALostMirrorCopy(t *testing.T) {
+	f := setupMirrorFixture(t)
+	for name, content := range map[string]string{
+		"a.txt": "both copies lost", "b.txt": "both copies lost",
+		"c.txt": "one copy lost", "d.txt": "one copy lost",
+		"e.txt": "intact",
+	} {
+		f.write(t, name, content)
 	}
-	defer func() { _ = other.Close() }()
-	lock, err := other.Begin()
-	if err != nil {
-		t.Fatal(err)
+	f.index(t)
+	f.mustPush(t)
+	for _, name := range []string{"a.txt", "b.txt", "c.txt"} {
+		if err := os.Remove(f.dest(name)); err != nil {
+			t.Fatal(err)
+		}
 	}
-	defer func() { _ = lock.Rollback() }()
+	f.passUpToItsOutcome(t)
 
-	start := time.Now()
-	cancelled := cancelledContext()
-	err = recordVerifyOutcome(cancelled, f.store, &rep, cancelled.Err())
-	if took := time.Since(start); err == nil || took > 11*time.Second {
-		t.Fatalf("recordVerifyOutcome = %v after %v, want an error within 11s", err, took)
+	res, err := offload.Offload(context.Background(), f.store, f.src, offload.Options{
+		Name: "pics", Paths: []string{"a.txt", "b.txt", "c.txt", "d.txt", "e.txt"}, Require: []string{"usb"}, DryRun: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var counted []string
+	for _, r := range res.Results {
+		if r.Outcome == offload.OutcomeOffloaded {
+			counted = append(counted, r.Path)
+		}
+	}
+	if want := []string{"c.txt", "d.txt", "e.txt"}; !slices.Equal(counted, want) {
+		t.Errorf("offload counts %v, want %v", counted, want)
 	}
 }

@@ -21,13 +21,13 @@ type StoredRemotePath struct {
 // recently verified first, never-verified ones before all others, so a pass
 // that re-reads only a slice of them rotates through the whole set.
 func (s *Store) ListStoredRemotePaths(ctx context.Context, destination string) ([]StoredRemotePath, error) {
-	return s.storedRemotePaths(ctx, "rp.destination = ?", destination)
+	return s.storedRemotePaths(ctx, "rp.destination = ? AND rp.state IN ('live', 'displaced')", destination)
 }
 
 // ListStoredContentCopies returns the destination's live and displaced rows
 // holding the content, in any volume and at any path.
 func (s *Store) ListStoredContentCopies(ctx context.Context, destination string, contentID int64) ([]StoredRemotePath, error) {
-	return s.storedRemotePaths(ctx, "rp.destination = ? AND rp.content_id = ?", destination, contentID)
+	return s.storedRemotePaths(ctx, "rp.destination = ? AND rp.content_id = ? AND rp.state IN ('live', 'displaced')", destination, contentID)
 }
 
 func (s *Store) storedRemotePaths(ctx context.Context, where string, args ...any) ([]StoredRemotePath, error) {
@@ -40,7 +40,7 @@ func (s *Store) storedRemotePaths(ctx context.Context, where string, args ...any
 		JOIN folders fo ON fo.id = rp.folder_id
 		JOIN volumes v ON v.id = fo.volume_id
 		JOIN contents c ON c.id = rp.content_id
-		WHERE `+where+` AND rp.state IN ('live', 'displaced')
+		WHERE `+where+`
 		ORDER BY rp.verified_at_ns IS NOT NULL, rp.verified_at_ns, rp.id
 	`, func(sc rowScanner) (StoredRemotePath, error) {
 		var r StoredRemotePath
@@ -82,79 +82,49 @@ func (s *Store) WithdrawRemotePathVerification(ctx context.Context, id int64) er
 }
 
 // LoseStoredRemotePath marks a row lost that a verify pass found missing or
-// changed, provided it is still in state, the state the pass read it in.
-// It reports whether the row moved: a push may have moved it since, and
-// then the pass's finding describes a version that is no longer there.
-func (s *Store) LoseStoredRemotePath(ctx context.Context, id int64, state string) (bool, error) {
-	res, err := s.db.ExecContext(ctx, `
+// changed, provided it is still in state, the state the pass read it in, and
+// latches alarm in the same transaction: later passes skip a lost row. moved
+// reports whether the row moved: a push may have moved it since, and then the
+// pass's finding describes a version that is no longer there. raised is
+// RaiseDestinationAlarm's.
+func (s *Store) LoseStoredRemotePath(ctx context.Context, id int64, state string, alarm DestinationAlarm) (moved, raised bool, err error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, false, fmt.Errorf("begin losing remote path %d: %w", id, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	res, err := tx.ExecContext(ctx, `
 		UPDATE remote_paths SET state = 'lost' WHERE id = ? AND state = ? AND state IN ('live', 'displaced')
 	`, id, state)
 	if err != nil {
-		return false, fmt.Errorf("mark remote path %d lost: %w", id, err)
+		return false, false, fmt.Errorf("mark remote path %d lost: %w", id, err)
 	}
 	n, err := res.RowsAffected()
 	if err != nil {
-		return false, fmt.Errorf("mark remote path %d lost: %w", id, err)
+		return false, false, fmt.Errorf("mark remote path %d lost: %w", id, err)
 	}
-	return n == 1, nil
+	if n != 1 {
+		return false, false, nil
+	}
+	if raised, err = raiseDestinationAlarmTx(ctx, tx, alarm); err != nil {
+		return false, false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, false, fmt.Errorf("commit losing remote path %d: %w", id, err)
+	}
+	return true, raised, nil
 }
 
-// HasIrreplaceableLostPath reports whether the destination has a lost row
-// whose content no present file on this machine holds, and no live or
-// displaced row on the destination either: a file offloaded since, or an old
-// version.
-func (s *Store) HasIrreplaceableLostPath(ctx context.Context, destination string) (bool, error) {
-	var has bool
-	err := s.db.QueryRowContext(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM remote_paths lost
-			WHERE lost.destination = ? AND lost.state = 'lost'
-			  AND NOT EXISTS (
-				SELECT 1 FROM files f
-				WHERE f.content_id = lost.content_id AND f.status = 'present'
-			  )
-			  AND NOT EXISTS (
-				SELECT 1 FROM remote_paths held
-				WHERE held.content_id = lost.content_id AND held.destination = lost.destination
-				  AND held.state IN ('live', 'displaced')
-			  )
-		)
-	`, destination).Scan(&has)
-	if err != nil {
-		return false, fmt.Errorf("look for lost paths on %q: %w", destination, err)
-	}
-	return has, nil
-}
-
-// destinationsLackingLocalContent returns the destinations with a lost row
-// whose content a present file on this machine holds, and no live or
-// displaced row on that destination does.
-func (s *Store) destinationsLackingLocalContent(ctx context.Context) (map[string]bool, error) {
-	names, err := queryRows(ctx, s.db, `
-		SELECT DISTINCT lost.destination FROM remote_paths lost
-		WHERE lost.state = 'lost'
-		  AND EXISTS (
-			SELECT 1 FROM files f
-			WHERE f.content_id = lost.content_id AND f.status = 'present'
-		  )
-		  AND NOT EXISTS (
+// ListUnheldLostPaths returns the destination's lost rows whose content no
+// live or displaced row on it holds: the copies it lost and has not got back.
+func (s *Store) ListUnheldLostPaths(ctx context.Context, destination string) ([]StoredRemotePath, error) {
+	return s.storedRemotePaths(ctx, `rp.destination = ? AND rp.state = 'lost'
+		AND NOT EXISTS (
 			SELECT 1 FROM remote_paths held
-			WHERE held.content_id = lost.content_id AND held.destination = lost.destination
+			WHERE held.content_id = rp.content_id AND held.destination = rp.destination
 			  AND held.state IN ('live', 'displaced')
-		  )
-	`, func(sc rowScanner) (string, error) {
-		var name string
-		err := sc.Scan(&name)
-		return name, err
-	})
-	if err != nil {
-		return nil, fmt.Errorf("look for destinations lacking a copy: %w", err)
-	}
-	lacking := map[string]bool{}
-	for _, name := range names {
-		lacking[name] = true
-	}
-	return lacking, nil
+		)`, destination)
 }
 
 // ListRemotePathRepairs returns the volume's present paths the destination

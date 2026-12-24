@@ -1,10 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -72,31 +75,39 @@ func TestCLIStatusAmberWhileVerifyCannotReadAFile(t *testing.T) {
 	}
 }
 
-// mirrorCLI is a volume synced to a local mirror.
+// mirrorCLI is a volume synced to the local mirror usb.
 type mirrorCLI struct {
 	config, volume, mirror string
 }
 
-// setupMirrorCLI writes the named files, syncs them and verifies the mirror.
-func setupMirrorCLI(t *testing.T, files map[string]string) mirrorCLI {
+// setupMirrorCLI writes the named files, syncs them to usb and to each spare
+// mirror, and verifies usb.
+func setupMirrorCLI(t *testing.T, files map[string]string, spares ...string) mirrorCLI {
 	t.Helper()
 	root := t.TempDir()
 	m := mirrorCLI{
 		config: filepath.Join(root, "config.toml"),
 		volume: filepath.Join(root, "pics"),
-		mirror: filepath.Join(root, "dst"),
+		mirror: filepath.Join(root, "usb"),
 	}
-	for _, dir := range []string{m.volume, m.mirror} {
+	config := "db = \"" + filepath.Join(root, "index.db") + "\"\n"
+	targets := append([]string{"usb"}, spares...)
+	for i, name := range targets {
+		dir := filepath.Join(root, name)
+		config += "[destinations." + name + "]\ntype = \"local\"\nroot = \"" + dir + "\"\nlayout = \"mirror\"\n"
+		targets[i] = strconv.Quote(name)
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatalf("mkdir: %v", err)
 		}
 	}
+	writeTestFile(t, m.config, config+"[volumes.pics]\npath = \""+m.volume+"\"\nsync_to = ["+
+		strings.Join(targets, ", ")+"]\noffload_requires = [\"usb\"]\n")
+	if err := os.MkdirAll(m.volume, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
 	for name, content := range files {
 		writeTestFile(t, filepath.Join(m.volume, name), content)
 	}
-	writeTestFile(t, m.config, "db = \""+filepath.Join(root, "index.db")+"\"\n"+
-		"[destinations.usb]\ntype = \"local\"\nroot = \""+m.mirror+"\"\nlayout = \"mirror\"\n"+
-		"[volumes.pics]\npath = \""+m.volume+"\"\nsync_to = [\"usb\"]\noffload_requires = [\"usb\"]\n")
 	m.run(t, "index", "pics")
 	m.run(t, "sync", "pics", "--init")
 	m.run(t, "verify", "usb")
@@ -108,26 +119,33 @@ func (m mirrorCLI) run(t *testing.T, args ...string) string {
 	return runCLI(t, append([]string{"--config", m.config}, args...)...)
 }
 
-// loseCopy deletes the mirror's copy of rel and has a verify pass find it.
+func (m mirrorCLI) offload(t *testing.T, rel string) {
+	t.Helper()
+	if out := m.run(t, "offload", "pics", rel); !strings.Contains(out, "offloaded=1 ") {
+		t.Fatalf("offload:\n%s", out)
+	}
+}
+
+// loseCopy deletes usb's copy of rel and has a verify pass find it.
 func (m mirrorCLI) loseCopy(t *testing.T, rel string) {
 	t.Helper()
 	if err := os.Remove(filepath.Join(m.mirror, "pics", rel)); err != nil {
 		t.Fatalf("remove copy: %v", err)
 	}
-	if _, err := runCLIExpectErr(t, "--config", m.config, "verify", "usb"); err == nil {
-		t.Fatalf("verify passed with %s gone", rel)
+	out, err := runCLIExpectErr(t, "--config", m.config, "verify", "usb")
+	if err == nil || !strings.Contains(out, "ALARM usb:") {
+		t.Fatalf("verify with %s gone = %v:\n%s", rel, err, out)
 	}
 }
 
-// wantAmber asserts status names the failed verify and the repair of a mirror.
-func (m mirrorCLI) wantAmber(t *testing.T) {
+func (m mirrorCLI) wantRed(t *testing.T) {
 	t.Helper()
 	out, err := runCLIExpectErr(t, "--config", m.config, "status")
 	var ec exitCodeError
-	if !errors.As(err, &ec) || ec.code != 1 {
-		t.Fatalf("status = %v, want exit code 1:\n%s", err, out)
+	if !errors.As(err, &ec) || ec.code != 2 {
+		t.Fatalf("status = %v, want exit code 2:\n%s", err, out)
 	}
-	statusLineWith(t, out, "usb: verify failed", `see "A mirror copy is gone or changed"`)
+	statusLineWith(t, out, "usb", "alarm")
 }
 
 func (m mirrorCLI) wantGreen(t *testing.T) {
@@ -138,13 +156,13 @@ func (m mirrorCLI) wantGreen(t *testing.T) {
 	}
 }
 
-// A mirror lacking a copy of a file on this machine stays amber through clean
-// and unrelated failed passes, until a sync writes the copy again.
-func TestCLIStatusAmberUntilSyncRewritesALostCopy(t *testing.T) {
+// A mirror lacking a copy stays red through clean and unrelated failed passes,
+// until a sync writes the copy again.
+func TestCLIStatusRedUntilSyncRewritesALostCopy(t *testing.T) {
 	m := setupMirrorCLI(t, map[string]string{"a.txt": "hello", "b.txt": "other"})
 	m.loseCopy(t, "a.txt")
 	m.run(t, "verify", "usb")
-	m.wantAmber(t)
+	m.wantRed(t)
 
 	marker := filepath.Join(m.mirror, "pics", volmark.MarkerName)
 	if err := os.Rename(marker, marker+".aside"); err != nil {
@@ -157,7 +175,7 @@ func TestCLIStatusAmberUntilSyncRewritesALostCopy(t *testing.T) {
 		t.Fatalf("rename marker back: %v", err)
 	}
 	m.run(t, "verify", "usb")
-	m.wantAmber(t)
+	m.wantRed(t)
 
 	m.run(t, "sync", "pics")
 	m.run(t, "verify", "usb")
@@ -173,14 +191,76 @@ func TestCLIStatusGreenWhenTheMirrorHoldsALostCopyElsewhere(t *testing.T) {
 	m.wantGreen(t)
 }
 
-// An acknowledged loss of an offloaded file ends with the next clean pass.
+// The commands the kept alarm names bring an offloaded file back from another
+// destination and end in green.
+func TestCLIVerifyLeadsAnOffloadedLossBackToGreen(t *testing.T) {
+	m := setupMirrorCLI(t, map[string]string{"a.txt": "hello", "b.txt": "other"}, "spare")
+	m.offload(t, "a.txt")
+	m.loseCopy(t, "a.txt")
+	kept := m.run(t, "verify", "usb")
+	m.wantRed(t)
+
+	quoted := regexp.MustCompile("`squirrel ([^`]+)`")
+	commands := map[string]string{}
+	for _, match := range quoted.FindAllStringSubmatch(kept, -1) {
+		command := strings.ReplaceAll(match[1], "<other destination>", "spare")
+		verb, _, _ := strings.Cut(command, " ")
+		commands[verb] = command
+	}
+	for _, verb := range []string{"restore", "index", "sync"} {
+		if commands[verb] == "" {
+			t.Fatalf("verify names no `squirrel %s`:\n%s", verb, kept)
+		}
+		m.run(t, strings.Fields(commands[verb])...)
+	}
+	if out := m.run(t, "verify", "usb"); !strings.Contains(out, "standing alarm cleared") {
+		t.Fatalf("verify after the repair:\n%s", out)
+	}
+	m.wantGreen(t)
+}
+
+// With no copy left, the kept alarm names what was lost and `verify ack` ends
+// it.
 func TestCLIStatusGreenAfterAnAcknowledgedLoss(t *testing.T) {
 	m := setupMirrorCLI(t, map[string]string{"a.txt": "hello", "b.txt": "other"})
-	if out := m.run(t, "offload", "pics", "a.txt"); !strings.Contains(out, "offloaded=1 ") {
-		t.Fatalf("offload:\n%s", out)
-	}
+	m.offload(t, "a.txt")
 	m.loseCopy(t, "a.txt")
+	kept := m.run(t, "verify", "usb")
+	for _, want := range []string{`the copy "pics/a.txt" it lost`, "squirrel verify ack usb"} {
+		if !strings.Contains(kept, want) {
+			t.Errorf("verify does not say %q:\n%s", want, kept)
+		}
+	}
 	m.run(t, "verify", "ack", "usb")
 	m.run(t, "verify", "usb")
 	m.wantGreen(t)
+}
+
+// A key file that opens nothing on an encrypted destination keeps status amber
+// until the key is back and a pass succeeded.
+func TestCLIStatusAmberWhileNoKeyOpensTheDestination(t *testing.T) {
+	f := newOffloadFixture(t, `"vault"`)
+	f.newKeys(1)
+	f.push("one")
+	f.squirrel("verify", "vault")
+	kit := f.keyFile()
+	f.setKeyFile(newKeyPool(t)['X']+"\n", 0o600)
+	var verify bytes.Buffer
+	if err := f.run(strings.NewReader(""), &verify, "verify", "vault"); err == nil || !strings.Contains(verify.String(), "no key in ") {
+		t.Fatalf("verify with another key: %v\n%s", err, verify.String())
+	}
+
+	var status bytes.Buffer
+	err := f.run(strings.NewReader(""), &status, "status")
+	var ec exitCodeError
+	if !errors.As(err, &ec) || ec.code != 1 {
+		t.Fatalf("status = %v, want exit code 1:\n%s", err, status.String())
+	}
+	statusLineWith(t, status.String(), "vault: verify failed", "no key in ")
+
+	f.setKeyFile(kit, 0o600)
+	f.squirrel("verify", "vault")
+	if out := f.squirrel("status"); strings.Contains(out, "verify failed") || !strings.Contains(out, "overall: green") {
+		t.Fatalf("want green after a pass with the key back:\n%s", out)
+	}
 }

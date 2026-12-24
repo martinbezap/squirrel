@@ -12,9 +12,7 @@ import (
 type VerifyFailure struct {
 	Reason       string
 	RecordedAtNs int64
-	// FoundLoss is set when the pass counted something missing or changed,
-	// or the destination still lacks a copy it lost of a file on this
-	// machine.
+	// FoundLoss is set when the pass counted something missing or changed.
 	FoundLoss bool
 	// aboutFiles is set when only a pass with nothing unchecked can answer.
 	aboutFiles bool
@@ -32,17 +30,12 @@ type verifyRecord struct {
 // StandingVerifyFailures returns the standing verify failure of each
 // destination that has one, keyed by destination name. A pass that did not
 // succeed sets it, and a reset of the destination drops it. A successful pass
-// drops it when it started after the failure was recorded, left nothing
-// unchecked if the failure is about files, and the destination holds again
-// every copy it lost of a file on this machine.
+// drops it when it started after the failure was recorded, and left nothing
+// unchecked if the failure is about files.
 func (s *Store) StandingVerifyFailures(ctx context.Context) (map[string]VerifyFailure, error) {
 	records, err := s.verifyAndResetRecords(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list verify passes: %w", err)
-	}
-	lacking, err := s.destinationsLackingLocalContent(ctx)
-	if err != nil {
-		return nil, err
 	}
 	standing := map[string]VerifyFailure{}
 	for _, r := range records {
@@ -55,10 +48,10 @@ func (s *Store) StandingVerifyFailures(ctx context.Context) (map[string]VerifyFa
 			delete(standing, destination)
 		case r.status != RunStatusSuccess:
 			standing[destination] = VerifyFailure{
-				Reason: r.reason, RecordedAtNs: r.recordedAtNs, FoundLoss: foundLoss || lacking[destination],
+				Reason: r.reason, RecordedAtNs: r.recordedAtNs, FoundLoss: foundLoss,
 				aboutFiles: before.aboutFiles || foundLoss || unchecked,
 			}
-		case r.startedAtNs > before.RecordedAtNs && (!before.aboutFiles || !unchecked) && !lacking[destination]:
+		case r.startedAtNs > before.RecordedAtNs && (!before.aboutFiles || !unchecked):
 			delete(standing, destination)
 		}
 	}

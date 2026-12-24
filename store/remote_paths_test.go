@@ -375,7 +375,8 @@ func TestListRemotePathRepairs(t *testing.T) {
 
 // TestLoseStoredRemotePathOnlyFromTheStateRead: a verify finding marks a
 // row lost only while it is still in the state the pass read, so a push
-// that moved the row in between keeps its record.
+// that moved the row in between keeps its record, and latches the alarm
+// with the mark.
 func TestLoseStoredRemotePathOnlyFromTheStateRead(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()
@@ -384,14 +385,21 @@ func TestLoseStoredRemotePathOnlyFromTheStateRead(t *testing.T) {
 	if err := s.BeginRemotePathsDisplace(ctx, runID, id); err != nil {
 		t.Fatal(err)
 	}
-	if moved, err := s.LoseStoredRemotePath(ctx, id, RemotePathLive); err != nil || moved {
-		t.Fatalf("lose a row read live that is now displacing = %t, %v; want untouched", moved, err)
+	alarm := DestinationAlarm{Destination: "usb", Kind: AlarmKindVerifyMismatch, Detail: "gone", RaisedRunID: runID}
+	if moved, raised, err := s.LoseStoredRemotePath(ctx, id, RemotePathLive, alarm); err != nil || moved || raised {
+		t.Fatalf("lose a row read live that is now displacing = %t, %t, %v; want untouched", moved, raised, err)
+	}
+	if _, err := s.GetDestinationAlarm(ctx, "usb"); !IsNotFound(err) {
+		t.Fatalf("alarm without a lost row = %v, want none", err)
 	}
 	if err := s.ConfirmRemotePathsDisplaced(ctx, id); err != nil {
 		t.Fatal(err)
 	}
-	if moved, err := s.LoseStoredRemotePath(ctx, id, RemotePathDisplaced); err != nil || !moved {
-		t.Fatalf("lose a displaced row = %t, %v; want moved", moved, err)
+	if moved, raised, err := s.LoseStoredRemotePath(ctx, id, RemotePathDisplaced, alarm); err != nil || !moved || !raised {
+		t.Fatalf("lose a displaced row = %t, %t, %v; want moved and raised", moved, raised, err)
+	}
+	if got, err := s.GetDestinationAlarm(ctx, "usb"); err != nil || got.RaisedRunID != runID {
+		t.Fatalf("alarm = %+v, %v; want the one of run %d", got, err, runID)
 	}
 }
 
