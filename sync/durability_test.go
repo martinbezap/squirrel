@@ -3,6 +3,7 @@ package sync
 import (
 	"context"
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -114,14 +115,16 @@ func TestPullDurabilityMergesFreshness(t *testing.T) {
 		t.Fatalf("PullDurability: %v", err)
 	}
 
-	for dest, want := range map[string]int64{"offsite-a": 12, "offsite-b": 8} {
-		fresh, err := f.initStore.ListDestinationPushFreshness(ctx, v.ID, dest)
-		if err != nil {
-			t.Fatalf("ListDestinationPushFreshness %s: %v", dest, err)
-		}
-		if len(fresh) != 1 || fresh[0].OriginRunID != want {
-			t.Fatalf("%s freshness = %+v, want one coordinate at %d", dest, fresh, want)
-		}
+	fresh, err := f.initStore.ListVolumeDestinationPushFreshness(ctx, v.ID)
+	if err != nil {
+		t.Fatalf("ListVolumeDestinationPushFreshness: %v", err)
+	}
+	got := map[string]int64{}
+	for _, c := range fresh {
+		got[c.Destination] = c.OriginRunID
+	}
+	if want := map[string]int64{"offsite-a": 12, "offsite-b": 8}; len(fresh) != 2 || !maps.Equal(got, want) {
+		t.Fatalf("freshness = %+v, want one coordinate per destination, %v", fresh, want)
 	}
 }
 

@@ -67,18 +67,6 @@ func (s *Store) MergeDestinationPushFreshness(ctx context.Context, volumeID int6
 	return nil
 }
 
-// ListDestinationPushFreshness returns every freshness coordinate for one
-// (volume, destination), ordered by origin node id. An empty slice means
-// the destination has no recorded whole-volume push for the volume yet.
-func (s *Store) ListDestinationPushFreshness(ctx context.Context, volumeID int64, destination string) ([]DestinationPushFreshness, error) {
-	return queryRows(ctx, s.db,
-		`SELECT volume_id, destination, origin_node_id, origin_run_id, updated_at_ns
-		 FROM destination_push_freshness
-		 WHERE volume_id = ? AND destination = ?
-		 ORDER BY origin_node_id`,
-		scanDestinationPushFreshness, volumeID, destination)
-}
-
 // ListVolumeDestinationPushFreshness returns every freshness coordinate
 // for the volume across all destinations, ordered by destination then
 // origin node id. The peer durability endpoint serves it.
