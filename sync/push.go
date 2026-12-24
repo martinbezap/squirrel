@@ -202,9 +202,11 @@ func planPush[O operations](ctx context.Context, t pushTarget, l layout[O], volI
 //  1. no successful sync of this (volume, destination): 0, once the
 //     layout's firstPush gate passes;
 //  2. the last success left its landing evidence: that run's id;
-//  3. the evidence is absent but the destination is a fresh start
+//  3. the evidence is absent and the destination was reset since that run:
+//     as with no successful sync;
+//  4. the evidence is absent but the destination is a fresh start
 //     (freshStart): 0;
-//  4. otherwise refuse, because a delta computed against a history this
+//  5. otherwise refuse, because a delta computed against a history this
 //     destination no longer shows would silently skip content.
 func pushWatermark[O operations](ctx context.Context, t pushTarget, l layout[O], volID int64) (int64, error) {
 	last, err := t.store.LatestSuccessfulSyncRun(ctx, volID, t.dest.Name)
@@ -220,6 +222,13 @@ func pushWatermark[O operations](ctx context.Context, t pushTarget, l layout[O],
 	}
 	if landed {
 		return last.ID, nil
+	}
+	reset, err := t.store.LatestDestinationResetRunID(ctx, t.dest.Name)
+	if err != nil {
+		return 0, err
+	}
+	if reset > last.ID {
+		return 0, l.firstPush(ctx, volID)
 	}
 	fresh, err := freshStart(ctx, t, l)
 	if err != nil {

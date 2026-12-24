@@ -190,3 +190,35 @@ func TestResetDestinationRejectsEmptyName(t *testing.T) {
 		t.Fatalf("ResetDestination(\"\") succeeded, want error")
 	}
 }
+
+// TestLatestDestinationResetRunID: the newest reset of exactly the named
+// destination counts, also beside one whose name begins with it.
+func TestLatestDestinationResetRunID(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	requireLast := func(destination string, want int64) {
+		t.Helper()
+		got, err := s.LatestDestinationResetRunID(ctx, destination)
+		if err != nil || got != want {
+			t.Fatalf("LatestDestinationResetRunID(%q) = %d, %v; want %d", destination, got, err, want)
+		}
+	}
+	reset := func(destination string) int64 {
+		t.Helper()
+		runID, _, err := s.ResetDestination(ctx, destination)
+		if err != nil {
+			t.Fatalf("ResetDestination %s: %v", destination, err)
+		}
+		return runID
+	}
+
+	requireLast("vault", 0)
+	longer := reset("vault2")
+	requireLast("vault", 0)
+	first := reset("vault")
+	requireLast("vault", first)
+	requireLast("vault2", longer)
+	second := reset("vault")
+	requireLast("vault", second)
+	requireLast("vaul", 0)
+}
