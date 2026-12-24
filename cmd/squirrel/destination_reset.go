@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -63,7 +64,7 @@ files up; keep the old root then, because it may hold their only copy.`,
 		},
 	}
 	cmd.Flags().BoolVar(&flags.yes, "yes", false, "confirm the reset; required to actually clear recorded state")
-	cmd.Flags().BoolVar(&flags.dryRun, "dry-run", false, "print what would be cleared without changing anything")
+	cmd.Flags().BoolVar(&flags.dryRun, "dry-run", false, "print what would be cleared, with every offloaded path at risk, without changing anything")
 	cmd.Flags().BoolVar(&flags.forgetOffloaded, "forget-offloaded", false, "reset although the listed offloaded files are forgotten with it")
 	return cmd
 }
@@ -103,7 +104,8 @@ func runDestinationReset(cmd *cobra.Command, name string, flags resetFlags) erro
 	refused := len(forgotten) > 0 && !flags.forgetOffloaded
 	if flags.dryRun || refused || !flags.yes {
 		printResetPreview(out, name, counts, flags.dryRun || refused)
-		printOffloadedOnly(out, name, forgotten)
+		limit, cut := previewPaths(flags.dryRun)
+		printOffloadedOnly(out, name, forgotten, limit, cut)
 		printUnrecorded(out, name, unrecorded, len(forgotten) > 0)
 		return resetRefusal(out, cfg, name, forgotten, flags, refused)
 	}
@@ -112,7 +114,7 @@ func runDestinationReset(cmd *cobra.Command, name string, flags resetFlags) erro
 	if err != nil {
 		return err
 	}
-	printOffloadedOnly(out, name, forgotten)
+	printOffloadedOnly(out, name, forgotten, offloadedPathsShown, "")
 	printUnrecorded(out, name, unrecorded, len(forgotten) > 0)
 	printResetResult(out, name, cleared, runID, len(forgotten) > 0)
 	return nil
@@ -214,12 +216,23 @@ func countOffloaded(forgotten []offloadedOnly) int {
 	return n
 }
 
-// offloadedPathsShown bounds the paths a reset lists per volume.
+// offloadedPathsShown bounds the paths a reset lists per volume, except in a
+// dry run.
 const offloadedPathsShown = 5
 
+// previewPaths is how many paths per volume a preview lists, and what it says
+// about the ones it cuts.
+func previewPaths(dryRun bool) (limit int, cut string) {
+	if dryRun {
+		return math.MaxInt, ""
+	}
+	return offloadedPathsShown, "; --dry-run lists all of them"
+}
+
 // printOffloadedOnly names what the reset forgets of the offloaded files:
-// the total count and size, then each volume with its first paths.
-func printOffloadedOnly(out io.Writer, name string, forgotten []offloadedOnly) {
+// the total count and size, then each volume with its first paths, up to limit.
+// cut ends the line that counts the rest.
+func printOffloadedOnly(out io.Writer, name string, forgotten []offloadedOnly, limit int, cut string) {
 	if len(forgotten) == 0 {
 		return
 	}
@@ -232,11 +245,11 @@ func printOffloadedOnly(out io.Writer, name string, forgotten []offloadedOnly) {
 	fmt.Fprintf(out, "%d offloaded file(s), %s, are on %q and nothing else is proven to hold them:\n", countOffloaded(forgotten), humanBytes(bytes), name)
 	for _, l := range forgotten {
 		fmt.Fprintf(out, "  volume %s: %d file(s)\n", l.volume.Name, len(l.files))
-		for _, f := range l.files[:min(len(l.files), offloadedPathsShown)] {
+		for _, f := range l.files[:min(len(l.files), limit)] {
 			fmt.Fprintf(out, "    %s\n", f.Path)
 		}
-		if more := len(l.files) - offloadedPathsShown; more > 0 {
-			fmt.Fprintf(out, "    … and %d more\n", more)
+		if more := len(l.files) - limit; more > 0 {
+			fmt.Fprintf(out, "    … and %d more%s\n", more, cut)
 		}
 	}
 }

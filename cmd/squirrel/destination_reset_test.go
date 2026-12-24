@@ -411,6 +411,9 @@ func TestCLIDestinationResetNamesMachinesPerVolume(t *testing.T) {
 	if !strings.Contains(out, "squirrel restore docs --from arch --in-place") {
 		t.Fatalf("way out lacks the second volume:\n%s", out)
 	}
+	if !strings.Contains(out, forEveryVolume) {
+		t.Fatalf("the volume without a machine took back the closing line:\n%s", out)
+	}
 }
 
 // TestCLIDestinationResetCountsNoReusedName: a destination that became a machine
@@ -450,6 +453,41 @@ func (f *resetFixture) seedPeerPush(peer string) {
 	}
 	if err := s.UpsertDestinationRunIDVerified(ctx, v.ID, peer, self.ID, run, store.VerifyMethodPeer, false); err != nil {
 		f.t.Fatalf("UpsertDestinationRunIDVerified: %v", err)
+	}
+}
+
+// TestCLIDestinationResetListsEveryPathInADryRun: other runs list the first
+// five paths of a volume.
+func TestCLIDestinationResetListsEveryPathInADryRun(t *testing.T) {
+	f := newResetFixture(t, "packed")
+	names := []string{"one.txt", "two.txt"}
+	for i := range 5 {
+		name := fmt.Sprintf("more%d.txt", i)
+		writeTestFile(t, filepath.Join(f.volumeDir, name), "fake content of "+name)
+		names = append(names, name)
+	}
+	f.run("index", "pics")
+	f.run("sync", "pics", "--to", "arch")
+	if out := f.run("offload", "pics", "."); !strings.Contains(out, "offloaded=5") {
+		t.Fatalf("offload of the further files:\n%s", out)
+	}
+	listed := func(out string) (n int) {
+		for _, name := range names {
+			if strings.Contains(out, "    "+name+"\n") {
+				n++
+			}
+		}
+		return n
+	}
+
+	if out := f.run("destination", "reset", "arch", "--dry-run"); listed(out) != 7 || strings.Contains(out, "more\n") || strings.Contains(out, "… and") {
+		t.Fatalf("a dry run lists every path:\n%s", out)
+	}
+	if out := f.refused("--yes"); listed(out) != 5 || !strings.Contains(out, "… and 2 more; --dry-run lists all of them\n") {
+		t.Fatalf("a refusal lists five and points at --dry-run:\n%s", out)
+	}
+	if out := f.run("destination", "reset", "arch", "--yes", "--forget-offloaded"); listed(out) != 5 || !strings.Contains(out, "… and 2 more\n") {
+		t.Fatalf("a reset lists five, with the records gone:\n%s", out)
 	}
 }
 

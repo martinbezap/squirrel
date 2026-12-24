@@ -75,7 +75,7 @@ and `verify` would no longer check their copies on this destination. The reset
 therefore refuses, with `--yes` too, and changes nothing while the index records
 offloaded files on this destination that nothing else is proven to hold. It
 prints how many, their size, their volumes and the first paths, and the commands
-that restore them. A file replaced by a new one at the same path isn't named,
+that restore them; `--dry-run` prints every path. A file replaced by a new one at the same path isn't named,
 like other old versions. Something else holds a file when one of these is true:
 
 - a file on this machine has the same content, and is still on disk with the size
@@ -103,7 +103,8 @@ put it back first. When the folder is lost, restore to a new one with `--to`,
 move that to the volume's path, in place of any empty folder there, and only
 then run `squirrel index`. `--forget-offloaded` resets without restoring. Keep
 the old root then, because it may hold the only copy of a file: move it away or
-use a new root. `--dry-run` lists the files without changing anything.
+use a new root. `--dry-run` lists every one of the files without changing
+anything.
 
 No sync sends a recorded object or pack again, so a `verify` alarm over a damaged
 or missing one takes a reset. Its steps, which restore the offloaded files first,

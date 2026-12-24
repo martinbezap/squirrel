@@ -538,7 +538,7 @@ no other destination is proven to hold.
 | Flag | Default | Meaning |
 |---|---|---|
 | `--yes` | `false` | Confirm the reset; required to actually clear state. |
-| `--dry-run` | `false` | Print what would be cleared, and whether the reset would refuse, without changing anything. |
+| `--dry-run` | `false` | Print what would be cleared, and whether the reset would refuse, without changing anything. Lists every path of the offloaded files at risk; other runs list five per volume. |
 | `--forget-offloaded` | `false` | Reset although the listed offloaded files are forgotten with it. |
 
 Use it to recover a wrecked or repointed destination — see
