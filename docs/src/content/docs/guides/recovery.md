@@ -146,21 +146,25 @@ Each phase asks before it acts:
    [in-place `restore`](/squirrel/guides/restore/), verified against the index
    from phase 1, with its own run row. In a folder that already holds the
    volume's files, files that differ are replaced, and the old versions move to
-   `.squirrel-restore-history/run-<id>/`. When a repeated `recover` gets the same
-   run number again, a path already kept there goes to `run-<id>-2/`, and so on.
+   `.squirrel-restore-history/run-<id>/`.
 3. **Re-pair the peers.** Squirrel prints the [`agent cert`](/squirrel/reference/cli/#squirrel-agent)
    and [`node pair`](/squirrel/reference/cli/#squirrel-node) commands for each
    peer. Pairing writes to *both* machines and needs the peer reachable and
    consenting, so this side names the commands rather than running them.
 
-A step that cannot proceed stops the sequence and says why. If a volume's
-restore fails, fix the cause and run `recover` again: it finishes the restore.
+A problem in phase 1, or a folder that cannot be claimed, stops the sequence
+and says why. A volume whose restore fails does not hold up the others:
+`recover` goes on with the remaining volumes, then names the ones that failed and
+skips phase 3. Fix the cause and run `recover` again: it finishes the restore.
+Interrupting `recover` stops it at once.
 
 Until then, keep the agent stopped, and don't run `squirrel index` and then
 `squirrel sync`; the agent does both on its own. That records the files not yet
 restored as missing and uploads that index, and `recover` then leaves them out.
 If that happened, pass `--snapshot` with a snapshot taken before the failed run,
 while the destination still holds one.
+After installing an older snapshot, the first `sync` can fail with "file exists"
+or "read back differently"; run it again, and nothing is overwritten.
 
 Two things it deliberately will not do. It **refuses a peer node as `--from`**:
 recovering a dead *edge* machine is a reverse peer push from the surviving hub

@@ -462,13 +462,15 @@ recovery as an `audit` run **in the recovered database** — the one it replaced
 is no longer the trail anyone reads. Phase 2 creates missing folders, marks empty
 ones, and refuses a folder that holds files without a marker or has another
 volume's marker, before any volume is restored. It then runs an in-place
-[`restore`](#squirrel-restore) per volume, each with its own run row; if one
-fails, fix the cause and run `recover` again (see the
-[recovery guide](/squirrel/guides/recovery/)). Phase 3 prints
+[`restore`](#squirrel-restore) per volume, each with its own run row. If one
+fails, the remaining volumes are still restored, the command ends with an error
+naming those that failed, and phase 3 is skipped; fix the cause and run `recover`
+again (see the [recovery guide](/squirrel/guides/recovery/)). Phase 3 prints
 the [`agent cert`](#squirrel-agent) and [`node pair`](#squirrel-node) commands;
 pairing needs both machines, so squirrel names them rather than running them.
 
-A failure stops the sequence where it happened rather than half-recovering.
+A failure in phase 1 or while claiming the folders stops the sequence there, and
+so does an interrupt.
 
 ---
 
