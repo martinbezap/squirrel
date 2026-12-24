@@ -194,6 +194,8 @@ ways lead back:
      such a one that it would write again. A missing one needs no such step.
   3. `squirrel destination reset <destination> --yes`, then
      `squirrel sync <volume> --to <destination>` for every volume that uses it.
+     When the reset refuses for offloaded files that step 1 could not restore,
+     add `--forget-offloaded`, which gives them up.
   4. `squirrel verify <destination>` checks everything it holds now. Then
      `squirrel verify ack <destination>` clears the alarm, if one stands: a pass
      can't do that after a reset.
