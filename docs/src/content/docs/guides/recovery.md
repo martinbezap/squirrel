@@ -20,9 +20,9 @@ refuses to proceed. The classic case: after wiping a destination, or pointing an
 existing destination name at a fresh `root`, the layout guard refuses — its
 recorded history under that destination name expects a
 [packed](/squirrel/layouts/packed/) placement map or a
-[mirror](/squirrel/layouts/mirror/)'s receipt that is no longer there. An emptied
-root is refused too while its upload records remain:
-a push would otherwise skip everything those records claim is still there.
+[mirror](/squirrel/layouts/mirror/)'s receipt that is no longer there, or a
+packed push [looks for](/squirrel/layouts/packed/#what-a-push-sends) an object or
+pack it records and doesn't find it.
 Before this verb, the only escape was hand-editing SQLite or
 renaming the destination across every machine's config.
 

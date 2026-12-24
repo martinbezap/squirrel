@@ -268,6 +268,11 @@ server's hash must equal it.
   volume's last success from before the destination's last reset counts as
   none once its map or receipt is gone. Without this, every volume but the
   first is refused, and so is the retry of a first push that died (tested).
+- **A push relies only on what the root holds.** Before a packed push leaves
+  a content out, it looks for every object and pack recorded for the volume's
+  present files, by name and size, and refuses the push when one isn't there.
+  Without this, the retry of a first push that died skips packs that are
+  gone, and offload deletes the only copy (tested).
 
 ## 5. Restore and recovery
 
@@ -306,7 +311,8 @@ steps as commands to paste, with a short script for the names:
 
 **If no snapshot opens,** decrypt every `index/run-<n>` of the volume and
 replay them in run order for each path's BLAKE3 and size. The decrypted
-`packs/map-<n>` files give a packed file's pack key.
+`packs/map-<n>` files give a packed file's pack key. If that pack is gone,
+the file is an object.
 
 ## 6. What we give up
 

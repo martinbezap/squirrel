@@ -7,8 +7,10 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -192,8 +194,12 @@ func previewPacks(small []store.PathDelta, packSize int64) PackPreview {
 
 // translate plans every present content of the volume the destination has no
 // record of, in the delta or not, and routes it by dest.PackThreshold (see
-// routeBySize). The delta's other present contents count as recorded.
+// routeBySize). The delta's other present contents count as recorded, once
+// the root is seen to hold what their records name.
 func (h *packedHandler) translate(ctx context.Context, p pushPlan) (*packedOps, error) {
+	if err := h.requireRecordedUploads(ctx, p.volumeID); err != nil {
+		return nil, err
+	}
 	missing, err := h.store.ListContentMissingOnDestination(ctx, p.volumeID, h.dest.Name)
 	if err != nil {
 		return nil, fmt.Errorf("list content missing on %q: %w", h.dest.Name, err)
@@ -208,6 +214,80 @@ func (h *packedHandler) translate(ctx context.Context, p pushPlan) (*packedOps, 
 		packSize:    h.dest.PackSize,
 		beyondDelta: int64(inEither - inDelta),
 	}, nil
+}
+
+// requireRecordedUploads holds a push to what it leaves out on the strength
+// of a record: each such object and pack is at the root, at the size the
+// record gives it there (see rootFile). A root that lacks one is another root, or was wiped or damaged.
+func (h *packedHandler) requireRecordedUploads(ctx context.Context, volumeID int64) error {
+	recorded, err := h.store.ListRecordedUploads(ctx, volumeID, h.dest.Name)
+	if err != nil || len(recorded) == 0 {
+		return err
+	}
+	objects, err := h.fileSizes(ctx, ObjectsDirName)
+	if err != nil {
+		return err
+	}
+	packs, err := h.fileSizes(ctx, PacksDirName)
+	if err != nil {
+		return err
+	}
+	lacking := map[int64]int64{}
+	for _, r := range recorded {
+		held := objects
+		if r.InPack {
+			held = packs
+		}
+		name, size := h.rootFile(r)
+		if got, ok := held[path.Base(name)]; !ok || got != size {
+			lacking[r.ContentID] = r.Files
+		}
+	}
+	if len(lacking) == 0 {
+		return nil
+	}
+	var files int64
+	for _, n := range lacking {
+		files += n
+	}
+	return fmt.Errorf("destination %q: the root at %s lacks %d file(s) squirrel records uploading there, so it is another root, or was wiped or damaged. Put the right root back in the config, or run `squirrel destination reset %s` and then sync each volume with `--init`: %w",
+		h.dest.Name, h.art.where("."), files, h.dest.Name, ErrRefused)
+}
+
+// rootFile is the name under the root of the object or pack r records, and
+// the size it has there. It takes the names of the open root.
+func (h *packedHandler) rootFile(r store.RecordedUpload) (string, int64) {
+	name, size := objectName(h.art.names, r.Key), r.Size
+	if r.InPack {
+		name = packName(h.art.names, r.Key)
+	}
+	switch {
+	case !h.dest.Encrypted:
+		return name, size
+	case r.InPack:
+		return name, sealedSize(size)
+	}
+	return name, sealedSize(paddedSize(size))
+}
+
+// fileSizes lists the files of a destination-root directory with their
+// sizes; a root or directory that is not there holds none.
+func (h *packedHandler) fileSizes(ctx context.Context, dir string) (map[string]int64, error) {
+	var entries []entry
+	tr, err := h.art.root(ctx, 0)
+	if err == nil {
+		entries, err = tr.List(ctx, dir)
+	}
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("destination %q: list %s/: %w", h.dest.Name, dir, err)
+	}
+	sizes := make(map[string]int64, len(entries))
+	for _, e := range entries {
+		if e.kind == kindFile {
+			sizes[e.name] = e.size
+		}
+	}
+	return sizes, nil
 }
 
 // execute lands the large content as objects, then assembles and uploads
@@ -511,7 +591,6 @@ func (p assembledPack) toWrite(runID int64) store.PackWrite {
 		Pack: store.Pack{
 			PackKey:      p.key,
 			SizeBytes:    p.compressedSize,
-			MemberCount:  int64(len(p.members)),
 			CreatedRunID: runID,
 		},
 		Members: members,

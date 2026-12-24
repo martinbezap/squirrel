@@ -78,5 +78,9 @@ func downloadSealed(ctx context.Context, tr sealedTransport, it artifactPut, has
 	if head+rest != size || !bytes.Equal(h.Sum(nil), it.sum) {
 		return storedBytes{}, fmt.Errorf("%w: it holds %d bytes of other content, want %d bytes starting with %s", errReadBackMismatch, head+rest, size, hex.EncodeToString(it.sum))
 	}
-	return sum.stored(), nil
+	stored := sum.stored()
+	if want := sealedSize(size); stored.size != want {
+		return storedBytes{}, fmt.Errorf("%w: it holds the content in a file of %d bytes, and squirrel writes one of %d", errReadBackMismatch, stored.size, want)
+	}
+	return stored, nil
 }

@@ -67,6 +67,14 @@ changed in the [run history](/squirrel/concepts/runs/), `--dry-run` reports
 these files too, and the run's manifest segment still lists only the changed
 paths: earlier segments map the others.
 
+Before a push leaves a file out because the destination records it, squirrel
+lists `objects/` and `packs/` at the root: every object and pack recorded for the
+volume's present files has to be there, at its recorded size. If one isn't, the
+push is refused before it sends anything, and `--dry-run` is refused the same
+way. Put the right root back in the config, or
+[reset the destination](/squirrel/guides/recovery/#resetting-a-wrecked-destination)
+and sync with `--init`; move a damaged file away first.
+
 After [`squirrel destination reset`](/squirrel/guides/recovery/#resetting-a-wrecked-destination)
 on a root that kept its files, the next sync therefore sends and records every
 present file again; offloaded files are not sent. Small files are bundled anew: a bundle identical to an earlier
@@ -130,7 +138,10 @@ passes.
 A machine that replaces the old one
 [recovers its index](/squirrel/guides/recovery/) with
 `squirrel recover --from <destination>`, which keeps the node name, and pushes
-on. Any other machine needs a destination `root` of its own.
+on. That takes an [index snapshot](/squirrel/configuration/index-snapshots/) at
+the destination. There is none with `[backups] cloud = false`, or when no sync
+there has succeeded. Then, and for any other machine, the way out is a
+destination `root` of its own, which gets everything uploaded again.
 
 An index takes its node name from
 [`node_name`](/squirrel/reference/configuration/) when it is created. Changing the
