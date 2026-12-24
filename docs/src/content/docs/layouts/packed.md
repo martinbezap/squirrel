@@ -38,8 +38,9 @@ The destination root therefore holds three streams:
   files, hash-sorted into a normalized PAX tar and solid-compressed with zstd
   (encrypted client-side when the destination has a `crypt` block). The file name
   is the BLAKE3 of the compressed bytes, so an identical bundle names the same
-  file. A pack is written once and never rewritten or deleted; content already
-  packed is never re-packed.
+  file. A pack is never rewritten or deleted. Content a destination already
+  holds is not sent to it again, and each packed destination receives its own
+  copy.
 - **`packs/map-<run>`** — one **placement map** per sync run: JSONL locating each
   newly packed content inside its pack, alongside the same
   `<volume>/index/run-<id>` manifest segment the content-addressed layout writes.

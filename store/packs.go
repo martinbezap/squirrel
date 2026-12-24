@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 )
 
@@ -103,26 +102,6 @@ func insertPackTx(ctx context.Context, tx *sql.Tx, w PackWrite) error {
 		}
 	}
 	return nil
-}
-
-// HasPackMember reports whether the content is already packed on some pack.
-// The packed writer uses it as its pack-once gate: packing is
-// destination-independent (a pack's bytes are content-global — see
-// remote_packs for the per-destination upload record), so content recorded
-// as packed is never re-packed on any later run or for any other packed
-// destination.
-func (s *Store) HasPackMember(ctx context.Context, contentID int64) (bool, error) {
-	var one int
-	err := s.db.QueryRowContext(ctx, `
-		SELECT 1 FROM pack_members WHERE content_id = ?
-	`, contentID).Scan(&one)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("lookup pack member: %w", err)
-	}
-	return true, nil
 }
 
 // GetPackMember returns the placement a restore of the content from
