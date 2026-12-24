@@ -247,3 +247,21 @@ func statusLineWith(t *testing.T, out, first, second string) string {
 	t.Fatalf("no line contains %q and %q:\n%s", first, second, out)
 	return ""
 }
+
+// TestCLIStatusNamesATargetThisMachineNeverPushesTo: a required target that
+// nothing here pushes to prints the line under the grid and exits 1.
+func TestCLIStatusNamesATargetThisMachineNeverPushesTo(t *testing.T) {
+	f, volumeDir := writeOffloadConfig(t, []string{"s3archive"})
+	writeTestFile(t, filepath.Join(volumeDir, "a.txt"), "alpha")
+	runCLI(t, "--config", f.configPath, "index", "pics")
+
+	out, err := runCLIExpectErr(t, "--config", f.configPath, "status")
+	var ec exitCodeError
+	if !errors.As(err, &ec) || ec.code != 1 {
+		t.Fatalf("status = %v, want exit code 1:\n%s", err, out)
+	}
+	want := "this machine has never pushed the volume to s3archive itself: sync it there from this machine, or take s3archive out of offload_requires"
+	if !strings.Contains(out, want) {
+		t.Fatalf("output missing %q:\n%s", want, out)
+	}
+}

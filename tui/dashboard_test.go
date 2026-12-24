@@ -148,3 +148,13 @@ func TestRenderVolumeCoverageKeepsFleetWithoutTargets(t *testing.T) {
 		t.Errorf("block = %q, want the no-targets note and the fleet row", got)
 	}
 }
+
+// TestRenderVolumeTargetsNamesATargetNeverPushed: the dashboard prints the
+// same line under the grid as `squirrel status`.
+func TestRenderVolumeTargetsNamesATargetNeverPushed(t *testing.T) {
+	got := renderVolumeTargets([]status.TargetStatus{{Name: "s3archive", Required: true}})
+	want := status.NeverPushedLabel(status.TargetStatus{Name: "s3archive", Required: true})
+	if want == "" || !strings.Contains(got, want) {
+		t.Errorf("block = %q, want the line %q", got, want)
+	}
+}

@@ -11,14 +11,25 @@ import (
 // buildDurability computes the local-content durability of a volume on one
 // target. Durability is tracked when the target is offload-required or when
 // a vector component for it already exists; a non-required target with no
-// recorded evidence returns nil (nothing to report). A kopia-verify component
-// leaves a required target uncovered, as the offload gate refuses it.
+// recorded evidence returns nil (nothing to report). A required target counts
+// what this node recorded itself, as the offload gate does, and a kopia-verify
+// component leaves it uncovered.
 func buildDurability(ctx context.Context, s *store.Store, volID int64, self store.Node, selfMax int64, vol *config.Volume, name string, now time.Time) (*Durability, error) {
+	unpushed, err := canNeverFree(ctx, s, volID, vol, name)
+	if err != nil {
+		return nil, err
+	}
+	if unpushed {
+		return neverPushedDurability(), nil
+	}
 	comp, hasComp, err := selfComponent(ctx, s, volID, name, self.ID)
 	if err != nil {
 		return nil, err
 	}
 	required := contains(vol.OffloadRequires, name)
+	if required && comp.SourceNodeID.Valid {
+		hasComp = false
+	}
 	if !required && !hasComp {
 		return nil, nil
 	}
