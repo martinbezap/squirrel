@@ -66,7 +66,8 @@ can read is a warning in `status` and `config check`.
 - **`squirrel key check`** reads the kit from standard input, a terminal
   without echo or a pipe from a password manager's tool. It compares both
   ways: it names a key the kit lacks, a key the key file lacks, and a
-  different first key.
+  different first or last key, since the first names every file and the last
+  encrypts every new one.
 
 No key is ever a command-line argument. A check that matches, in either
 command, is recorded as an `audit` run with a `kit-check` note. The note lists
@@ -336,9 +337,9 @@ replay them in run order for each path's BLAKE3 and size. The decrypted
 - **Config and commands.** Each refusal of section 1. A missing key file names
   the kit first. `key new` writes nothing when the paste differs, and refuses
   without a terminal or when the key file lacks a recorded key. `key check`
-  names a key missing on either side and a different first key; with no key
-  file and empty input it records an empty list, and `key new` works again.
-  The status lines appear and clear.
+  names a key missing on either side and a different first or last key; with
+  no key file and empty input it records an empty list, and `key new` works
+  again. The status lines appear and clear.
 - **No rclone.** The crash and model suites from #217 run over encrypted and
   plain packed destinations on both transports, with no rclone on `PATH`.
 

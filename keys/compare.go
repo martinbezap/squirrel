@@ -10,11 +10,15 @@ type Comparison struct {
 	KeyFileLacks []string
 	// KeyFileFirst and KitFirst are the first key of each, set when they differ.
 	KeyFileFirst, KitFirst string
+	// KeyFileLast and KitLast are the last key of each, set when they differ.
+	KeyFileLast, KitLast string
 }
 
-// Match reports that both hold the same keys and name files by the same one.
+// Match reports that both hold the same keys, name files by the same one and
+// encrypt to the same one.
 func (c Comparison) Match() bool {
-	return len(c.KitLacks) == 0 && len(c.KeyFileLacks) == 0 && c.KeyFileFirst == c.KitFirst
+	return len(c.KitLacks) == 0 && len(c.KeyFileLacks) == 0 &&
+		c.KeyFileFirst == c.KitFirst && c.KeyFileLast == c.KitLast
 }
 
 // Compare compares a key file with a recovery kit, both ways.
@@ -26,6 +30,9 @@ func Compare(keyFile, kit *File) Comparison {
 	}
 	if inFile[0] != inKit[0] {
 		c.KeyFileFirst, c.KitFirst = inFile[0], inKit[0]
+	}
+	if last, kitLast := inFile[len(inFile)-1], inKit[len(inKit)-1]; last != kitLast {
+		c.KeyFileLast, c.KitLast = last, kitLast
 	}
 	return c
 }
