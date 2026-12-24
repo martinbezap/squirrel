@@ -225,6 +225,8 @@ type VolumeStatus struct {
 	// configured machine reports nothing" gap, surfaced as amber rather than
 	// a blank screen.
 	Indexed bool
+	// FolderMissing is true when nothing is at Path.
+	FolderMissing bool
 	// LastIndexAgo is the age of the most recent successful index run, or
 	// nil when the volume has never been indexed.
 	LastIndexAgo *time.Duration
@@ -245,7 +247,7 @@ type VolumeStatus struct {
 // escalated to amber when the volume has never been indexed.
 func (v VolumeStatus) Level() Level {
 	l := LevelNeutral
-	if !v.Indexed {
+	if !v.Indexed || v.FolderMissing {
 		l = LevelWarn
 	}
 	for _, t := range v.Targets {

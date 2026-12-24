@@ -3,7 +3,10 @@ package status
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -124,6 +127,8 @@ func buildVolume(ctx context.Context, s *store.Store, cfg *config.Config, self s
 	// Applicable reflects the config policy, not whether a tally ran, so a
 	// never-indexed or skip-readiness volume still reports "has a policy".
 	vs.Offload.Applicable = len(vol.OffloadRequires) > 0
+	_, statErr := os.Stat(vol.Path)
+	vs.FolderMissing = errors.Is(statErr, fs.ErrNotExist)
 	dbVol, err := s.GetVolumeByName(ctx, vol.Name)
 	if store.IsNotFound(err) {
 		vs.Targets, err = buildTargets(ctx, s, cfg, self, alarmByDest, vol, 0, false, 0, now)
