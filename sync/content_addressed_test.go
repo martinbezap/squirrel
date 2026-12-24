@@ -64,14 +64,13 @@ resolve() {
   *) printf '%s' "$1" ;;
   esac
 }
-hashtypes="" includes="" stat=0 keep=0 a1="" a2=""
+hashtypes="" includes="" stat=0 a1="" a2=""
 while [ $# -gt 0 ]; do
   case "$1" in
   --stat) stat=1 ;;
   --hash-type) shift; hashtypes="$hashtypes $1" ;;
   --include) shift; includes="$includes $1" ;;
   --checkers) shift ;;
-  --ignore-existing) keep=1 ;;
   -R) ;;
   --*) ;;
   *) if [ -z "$a1" ]; then a1="$1"; else a2="$1"; fi ;;
@@ -102,7 +101,6 @@ copyto)
   ${RCLONE_FAKE_FAIL_GLOB:-//none//}) echo "fake copyto failure for $a2" >&2; exit 1 ;;
   esac
   dst=$(resolve "$a2")
-  if [ "$keep" = 1 ] && [ -f "$dst" ]; then exit 0; fi
   mkdir -p "$(dirname "$dst")" && cp "$(resolve "$a1")" "$dst"
   ;;
 cat)
