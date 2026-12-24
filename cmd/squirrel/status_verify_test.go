@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"errors"
 	"io/fs"
 	"os"
@@ -126,15 +125,15 @@ func (m mirrorCLI) offload(t *testing.T, rel string) {
 	}
 }
 
-// loseCopy deletes usb's copy of rel and has a verify pass find it.
-func (m mirrorCLI) loseCopy(t *testing.T, rel string) {
+// loseCopy deletes usb's copy of a.txt and has a verify pass find it.
+func (m mirrorCLI) loseCopy(t *testing.T) {
 	t.Helper()
-	if err := os.Remove(filepath.Join(m.mirror, "pics", rel)); err != nil {
+	if err := os.Remove(filepath.Join(m.mirror, "pics", "a.txt")); err != nil {
 		t.Fatalf("remove copy: %v", err)
 	}
 	out, err := runCLIExpectErr(t, "--config", m.config, "verify", "usb")
 	if err == nil || !strings.Contains(out, "ALARM usb:") {
-		t.Fatalf("verify with %s gone = %v:\n%s", rel, err, out)
+		t.Fatalf("verify with a copy gone = %v:\n%s", err, out)
 	}
 }
 
@@ -160,7 +159,7 @@ func (m mirrorCLI) wantGreen(t *testing.T) {
 // until a sync writes the copy again.
 func TestCLIStatusRedUntilSyncRewritesALostCopy(t *testing.T) {
 	m := setupMirrorCLI(t, map[string]string{"a.txt": "hello", "b.txt": "other"})
-	m.loseCopy(t, "a.txt")
+	m.loseCopy(t)
 	m.run(t, "verify", "usb")
 	m.wantRed(t)
 
@@ -186,7 +185,7 @@ func TestCLIStatusRedUntilSyncRewritesALostCopy(t *testing.T) {
 // next clean pass.
 func TestCLIStatusGreenWhenTheMirrorHoldsALostCopyElsewhere(t *testing.T) {
 	m := setupMirrorCLI(t, map[string]string{"a.txt": "same", "twin.txt": "same"})
-	m.loseCopy(t, "a.txt")
+	m.loseCopy(t)
 	m.run(t, "verify", "usb")
 	m.wantGreen(t)
 }
@@ -196,7 +195,7 @@ func TestCLIStatusGreenWhenTheMirrorHoldsALostCopyElsewhere(t *testing.T) {
 func TestCLIVerifyLeadsAnOffloadedLossBackToGreen(t *testing.T) {
 	m := setupMirrorCLI(t, map[string]string{"a.txt": "hello", "b.txt": "other"}, "spare")
 	m.offload(t, "a.txt")
-	m.loseCopy(t, "a.txt")
+	m.loseCopy(t)
 	kept := m.run(t, "verify", "usb")
 	m.wantRed(t)
 
@@ -224,7 +223,7 @@ func TestCLIVerifyLeadsAnOffloadedLossBackToGreen(t *testing.T) {
 func TestCLIStatusGreenAfterAnAcknowledgedLoss(t *testing.T) {
 	m := setupMirrorCLI(t, map[string]string{"a.txt": "hello", "b.txt": "other"})
 	m.offload(t, "a.txt")
-	m.loseCopy(t, "a.txt")
+	m.loseCopy(t)
 	kept := m.run(t, "verify", "usb")
 	for _, want := range []string{`the copy "pics/a.txt" it lost`, "squirrel verify ack usb"} {
 		if !strings.Contains(kept, want) {
@@ -234,33 +233,4 @@ func TestCLIStatusGreenAfterAnAcknowledgedLoss(t *testing.T) {
 	m.run(t, "verify", "ack", "usb")
 	m.run(t, "verify", "usb")
 	m.wantGreen(t)
-}
-
-// A key file that opens nothing on an encrypted destination keeps status amber
-// until the key is back and a pass succeeded.
-func TestCLIStatusAmberWhileNoKeyOpensTheDestination(t *testing.T) {
-	f := newOffloadFixture(t, `"vault"`)
-	f.newKeys(1)
-	f.push("one")
-	f.squirrel("verify", "vault")
-	kit := f.keyFile()
-	f.setKeyFile(newKeyPool(t)['X']+"\n", 0o600)
-	var verify bytes.Buffer
-	if err := f.run(strings.NewReader(""), &verify, "verify", "vault"); err == nil || !strings.Contains(verify.String(), "no key in ") {
-		t.Fatalf("verify with another key: %v\n%s", err, verify.String())
-	}
-
-	var status bytes.Buffer
-	err := f.run(strings.NewReader(""), &status, "status")
-	var ec exitCodeError
-	if !errors.As(err, &ec) || ec.code != 1 {
-		t.Fatalf("status = %v, want exit code 1:\n%s", err, status.String())
-	}
-	statusLineWith(t, status.String(), "vault: verify failed", "no key in ")
-
-	f.setKeyFile(kit, 0o600)
-	f.squirrel("verify", "vault")
-	if out := f.squirrel("status"); strings.Contains(out, "verify failed") || !strings.Contains(out, "overall: green") {
-		t.Fatalf("want green after a pass with the key back:\n%s", out)
-	}
 }

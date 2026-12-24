@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
+	"slices"
 
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/store"
@@ -261,6 +262,23 @@ func (p *mirrorPass) loseCopy(ctx context.Context, c mirrorCopy, finding *[]stri
 	p.rep.AlarmRaised = p.rep.AlarmRaised || raised
 	p.lostIn[c.VolumeID] = true
 	return p.s.DemoteFingerprintVerifiedVector(ctx, c.VolumeID, p.dest.Name)
+}
+
+// lostCopiesReason names what the destination has not got back, a path's
+// current version before an old one, and the way to each end of the alarm.
+func lostCopiesReason(destination string, lost []store.StoredRemotePath) string {
+	current := func(r store.StoredRemotePath) bool { return !r.DisplacedRunID.Valid }
+	first := lost[max(slices.IndexFunc(lost, current), 0)]
+	name := path.Join(first.Volume, first.Path)
+	if !current(first) {
+		name = historyName(first.Volume, first.DisplacedRunID.Int64, first.Path)
+	}
+	what := fmt.Sprintf("the copy %q it lost", name)
+	if len(lost) > 1 {
+		what = fmt.Sprintf("%d copies it lost, the first %q", len(lost), name)
+	}
+	return fmt.Sprintf("it still lacks %s: for a file on this machine, run `squirrel sync %s --to %s` and verify again; for an offloaded one, first run `squirrel restore %s --from <other destination> --in-place` and `squirrel index %s`; an ack is for a file with no copy left",
+		what, first.Volume, destination, first.Volume, first.Volume)
 }
 
 // failToRead notes that the copy could not be read and withdraws its

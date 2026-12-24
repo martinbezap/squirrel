@@ -496,12 +496,6 @@ func (f *mirrorFixture) passUpToItsOutcome(t *testing.T) RemoteVerifyReport {
 	return rep
 }
 
-func cancelledContext() context.Context {
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	return ctx
-}
-
 // TestVerifyMirrorLossStandsWithoutARecordedOutcome: a pass interrupted after
 // it marked a copy, with nothing recorded at its end, leaves the alarm, the
 // demoted evidence and a red status, and the next pass keeps all three.

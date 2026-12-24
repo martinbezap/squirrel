@@ -606,8 +606,8 @@ func recordVerifyOutcome(ctx context.Context, s *store.Store, rep *RemoteVerifyR
 // applyVerifyAlarm latches or clears the destination's standing alarm from
 // this pass's outcome (#157, F30). A pass that detected a mismatch or a
 // missing object/pack/copy raises the alarm (idempotent — a re-detection
-// keeps the original "in alarm since"), even when it aborted afterwards; a
-// mirror's alarm already stands from the copy it lost. A clean pass auto-clears
+// keeps the original "in alarm since"), even when it aborted afterwards: a
+// mirror's findings are already recorded by then. A clean pass auto-clears
 // a standing alarm (see autoClearAlarm). A pass
 // that aborted with no finding proves nothing about the destination's
 // integrity, so it neither raises nor clears — its failed run row is the
@@ -671,21 +671,4 @@ func judgeStandingAlarm(ctx context.Context, s *store.Store, rep *RemoteVerifyRe
 		rep.AlarmKept = lostCopiesReason(rep.Destination, lost)
 	}
 	return true, err
-}
-
-// lostCopiesReason names what the destination has not got back, a path's
-// current version before an old one, and the way to each end of the alarm.
-func lostCopiesReason(destination string, lost []store.StoredRemotePath) string {
-	current := func(r store.StoredRemotePath) bool { return !r.DisplacedRunID.Valid }
-	first := lost[max(slices.IndexFunc(lost, current), 0)]
-	name := path.Join(first.Volume, first.Path)
-	if !current(first) {
-		name = historyName(first.Volume, first.DisplacedRunID.Int64, first.Path)
-	}
-	what := fmt.Sprintf("the copy %q it lost", name)
-	if len(lost) > 1 {
-		what = fmt.Sprintf("%d copies it lost, the first %q", len(lost), name)
-	}
-	return fmt.Sprintf("it still lacks %s: for a file on this machine, run `squirrel sync %s --to %s` and verify again; for an offloaded one, first run `squirrel restore %s --from <other destination> --in-place` and `squirrel index %s`; an ack is for a file with no copy left",
-		what, first.Volume, destination, first.Volume, first.Volume)
 }
