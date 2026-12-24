@@ -17,13 +17,19 @@ type KeyedUploads struct {
 // and set of keys.
 func (s *Store) CountKeyedUploads(ctx context.Context) ([]KeyedUploads, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT destination, key_fingerprints, COUNT(*) FROM (
-			SELECT destination, key_fingerprints FROM remote_objects
-			UNION ALL
-			SELECT destination, key_fingerprints FROM remote_packs
-		)
-		WHERE key_fingerprints IS NOT NULL
-		GROUP BY destination, key_fingerprints
+		SELECT pair.destination, pair.key_fingerprints,
+			(SELECT COUNT(*) FROM remote_objects o
+			 WHERE o.destination = pair.destination AND o.key_fingerprints = pair.key_fingerprints)
+			+ (SELECT COUNT(*) FROM remote_packs p
+			   WHERE p.destination = pair.destination AND p.key_fingerprints = pair.key_fingerprints)
+		FROM (
+			SELECT DISTINCT destination, key_fingerprints FROM (
+				SELECT destination, key_fingerprints FROM remote_objects
+				UNION ALL
+				SELECT destination, key_fingerprints FROM remote_packs
+			)
+			WHERE key_fingerprints IS NOT NULL
+		) pair
 	`)
 	if err != nil {
 		return nil, fmt.Errorf("count the uploads that need keys: %w", err)
