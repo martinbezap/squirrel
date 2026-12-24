@@ -44,11 +44,17 @@ transfers and from peer-sync, so a snapshot is never mistaken for user content.
 :::caution[Privacy]
 The ride-along payload is the *full global* `index.db` — paths and BLAKE3 hashes
 for **all** volumes (never file contents), so every destination a volume syncs
-to holds the catalog of every other volume too. It is stored in clear: squirrel
-can't [encrypt](/squirrel/layouts/encrypted/) a destination yet. Set
-`cloud = false` to keep your paths off your destinations, at the price of having
-no index there to [recover](/squirrel/guides/recovery/) from.
+to holds the catalog of every other volume too. On an
+[encrypted](/squirrel/layouts/encrypted/) destination it is encrypted like every
+other file. On any other `local` or `sftp` destination it is stored in clear.
+Set `cloud = false` to keep your paths off your destinations, at the price of
+having no index there to [recover](/squirrel/guides/recovery/) from.
 :::
+
+A snapshot on an encrypted destination is encrypted to your newest key. After
+`squirrel key new`, store the new recovery kit at once: an older kit opens none
+of the snapshots taken since, and after `cloud_keep` more pushes none that are
+left.
 
 ## Manual snapshots
 

@@ -41,8 +41,11 @@ func needsClaim(vol *config.Volume) (bool, error) {
 	if err == nil {
 		return false, nil
 	}
+	if _, ok := errors.AsType[*volmark.ErrMismatch](err); ok {
+		return false, fmt.Errorf("volume %q: %w (refusing to restore over a different volume's tree)", vol.Name, err)
+	}
 	if !errors.Is(err, volmark.ErrMissing) {
-		return false, validateLocalVolumeMarker(vol)
+		return false, fmt.Errorf("volume %q marker check: %w", vol.Name, err)
 	}
 	entry, err := firstLocalVolumeEntry(vol.Path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -52,7 +55,7 @@ func needsClaim(vol *config.Volume) (bool, error) {
 		return false, fmt.Errorf("volume %q: %w", vol.Name, err)
 	}
 	if entry != "" {
-		return false, fmt.Errorf("volume %q at %s holds %s and has no %s marker — refusing to claim it (move the files elsewhere first)", vol.Name, vol.Path, entry, volmark.MarkerName)
+		return false, fmt.Errorf("volume %q at %s holds %s and has no %s marker — refusing to claim it (move the files elsewhere first, or restore with `--to <scratch>`)", vol.Name, vol.Path, entry, volmark.MarkerName)
 	}
 	return true, nil
 }

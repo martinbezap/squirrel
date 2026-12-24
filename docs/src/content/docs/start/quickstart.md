@@ -41,6 +41,99 @@ missing (rows are not deleted).
 
 See [Indexing](/squirrel/guides/indexing/) for details.
 
+## Set up an encrypted destination
+
+A [packed](/squirrel/layouts/packed/) destination on a disk or an SFTP server
+can be [encrypted](/squirrel/layouts/encrypted/): squirrel encrypts every file
+before it arrives, and the destination holds no key. Set it up once:
+
+1. **Make the key.**
+
+   ```sh
+   squirrel key new
+   ```
+
+   It shows the **recovery kit**. Save it as a new entry in your password
+   manager and paste it back from there. Only then does squirrel write the key
+   file, `key.txt`, beside your config file. Lose both the kit and `key.txt` and
+   nothing encrypted can ever be opened.
+
+2. **Check the stored kit.** Open the entry in your password manager afresh and
+   paste it:
+
+   ```sh
+   squirrel key check
+   ```
+
+3. **Declare the destination** in place of the `offsite` of the minimal config,
+   and list `"offsite"` in the volume's `sync_to`:
+
+   ```toml
+   [destinations.offsite]
+   type      = "sftp"
+   host      = "offsite.example"
+   user      = "backup"
+   key_file  = "~/.ssh/offsite"   # the SSH login, unrelated to key.txt
+   root      = "/data/squirrel"
+   layout    = "packed"
+   encrypted = true
+   ```
+
+   squirrel accepts an sftp server only when its
+   [host key](/squirrel/configuration/destinations/#host-keys) is in
+   `known_hosts`.
+
+4. **Push**, the first time with `--init`:
+
+   ```sh
+   squirrel sync pictures --to offsite --init
+   ```
+
+5. **Verify** what arrived:
+
+   ```sh
+   squirrel verify offsite
+   ```
+
+   The server hashes each file with `sha256sum` and squirrel compares. On a
+   server that
+   [runs no hash command](/squirrel/guides/verification/#servers-without-a-hash-command),
+   verify can only see that the files are there.
+
+### What to keep in your password manager
+
+The kit opens the files. A new machine also has to reach them, so keep all of
+these:
+
+- the recovery kit;
+- the config file;
+- the server login: the password, or the SSH key that `key_file` names;
+- the server's host key line from `known_hosts`;
+- the value of every `{ env = "…" }` secret. One unset variable fails the config
+  load.
+
+[`squirrel status`](/squirrel/reference/cli/#squirrel-status) and the TUI ask
+for a [`squirrel key check`](/squirrel/reference/cli/#squirrel-key-check) every
+30 days. It is a reminder: pushes and restores carry on. Running
+[`squirrel key new`](/squirrel/reference/cli/#squirrel-key-new) again adds a new
+key for new files. Store the new kit at once, as a new entry, and keep the old
+ones.
+
+### On a new machine
+
+Put the config file, the login and the host key line back, set the `env`
+secrets, and save the kit as `key.txt` beside the config, readable only by you
+(`chmod 600`). Then:
+
+```sh
+squirrel recover --from offsite             # shows what is there, changes nothing
+squirrel recover --from offsite --execute   # brings back the index and the files
+```
+
+This brings back the volumes that sync to `offsite`, and lists every other volume
+with the command that brings it back. Run those commands before anything else. See
+[Recovery](/squirrel/guides/recovery/).
+
 ## Sync a volume to its destinations
 
 ```sh
@@ -49,14 +142,16 @@ squirrel sync pictures --to nas     # just one
 squirrel sync                       # every (volume, destination) pair in config
 ```
 
+Each volume needs a `squirrel index` before its first sync.
+
 squirrel hashes every file as it sends it and refuses one that no longer matches
 the index. What it can check afterwards
 [depends on the destination](/squirrel/guides/syncing/#verification).
 
 :::caution[First use needs `--init`]
-Every destination must be bootstrapped once with `--init`, which writes its
-marker or creates its kopia repository. Without it squirrel refuses to create
-anything — this keeps "create a new empty target" a human-driven act.
+A `local` or `sftp` destination needs `--init` once for each volume, which
+writes the volume's marker, and a kopia repository needs it once, to be created.
+Without it squirrel refuses to create anything — this keeps "create a new empty target" a human-driven act.
 See [Syncing & first use](/squirrel/guides/syncing/).
 :::
 
@@ -121,5 +216,7 @@ squirrel        # bare invocation opens the TUI when stdin/stdout are a terminal
 - [Destinations & secrets](/squirrel/configuration/destinations/) — configure
   local disks, SFTP servers and kopia repositories.
 - [Destination layouts](/squirrel/layouts/mirror/) — mirror and packed.
+- [Encryption](/squirrel/layouts/encrypted/) — what is encrypted, and what a
+  destination can still see.
 - [Offloading](/squirrel/guides/offloading/) — reclaim local space once content
   is durable elsewhere.

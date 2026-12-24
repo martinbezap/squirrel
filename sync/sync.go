@@ -145,6 +145,9 @@ type Report struct {
 	// correctly but the audit-trail row got stuck in 'running'. Callers
 	// should surface this distinctly from Transfer errors.
 	FinishErr error
+	// InPlace is set on a restore that started writing into the volume's own
+	// folder.
+	InPlace bool
 	// Warnings is a list of non-fatal advisories the CLI should surface.
 	// Currently used for "source volume contains a reserved
 	// .squirrel-history directory" so the user knows that content was
@@ -461,27 +464,6 @@ func firstLocalVolumeEntry(volPath string) (string, error) {
 	return "", nil
 }
 
-// validateLocalVolumeMarker is the restore-time guard against
-// pointing the operation at the wrong local directory. Unlike sync's
-// --init flag, restore deliberately offers no bootstrap: the safety
-// property is "refuse to overwrite a tree we haven't previously
-// claimed." `squirrel index <vol>` claims a folder by writing the
-// marker, and ClaimRecoveryFolders claims the empty ones of a machine
-// being recovered.
-func validateLocalVolumeMarker(vol *config.Volume) error {
-	err := volmark.Validate(vol.Path, vol.Name)
-	if err == nil {
-		return nil
-	}
-	if errors.Is(err, volmark.ErrMissing) {
-		return fmt.Errorf("volume %q at %s has no %s marker — refusing to restore (run `squirrel index %s` first or use `--to <scratch>` to restore elsewhere)", vol.Name, vol.Path, volmark.MarkerName, vol.Name)
-	}
-	if _, ok := errors.AsType[*volmark.ErrMismatch](err); ok {
-		return fmt.Errorf("volume %q: %w (refusing to restore over a different volume's tree)", vol.Name, err)
-	}
-	return fmt.Errorf("volume %q marker check: %w", vol.Name, err)
-}
-
 // selfMarker builds the marker to stamp on first --init: the volume
 // name plus the writing node and time, so an operator inspecting the
 // marker later can answer "who claimed this root, and when?"
@@ -616,7 +598,7 @@ func Restore(ctx context.Context, s *store.Store, vol *config.Volume, dest *conf
 	if dest.Type == "kopia" {
 		return rep, fmt.Errorf("destination %q is a kopia repository — restore from it with the kopia CLI (`kopia snapshot restore`)", dest.Name)
 	}
-	targetInPlace, err := checkRestoreTarget(vol, opts)
+	targetInPlace, claim, err := checkRestoreTarget(vol, opts)
 	if err != nil {
 		return rep, err
 	}
@@ -631,45 +613,71 @@ func Restore(ctx context.Context, s *store.Store, vol *config.Volume, dest *conf
 	if err != nil {
 		return rep, err
 	}
+	rep.InPlace = targetInPlace && !opts.DryRun
+	if claim {
+		if err := claimFolder(ctx, s, vol); err != nil {
+			return rep, fmt.Errorf("volume %q: %w", vol.Name, err)
+		}
+		defer unclaimIfNothingLanded(vol, &rep)
+	}
+	defer warnNothingRestored(ctx, s, v.ID, &rep)
 	if dest.Layout == config.LayoutPacked {
 		return rep, restoreArchive(ctx, s, vol, dest, v.ID, runID, targetInPlace, opts, &rep)
 	}
 	return rep, restoreMirror(ctx, s, vol, dest, v.ID, runID, targetInPlace, opts, &rep)
 }
 
+// warnNothingRestored says why a successful restore brought no file back, when
+// the index records files of the volume as deleted.
+func warnNothingRestored(ctx context.Context, s *store.Store, volumeID int64, rep *Report) {
+	if rep.Status != store.RunStatusSuccess || rep.Transfer.Transferred+rep.Transfer.Checked > 0 {
+		return
+	}
+	deleted, err := s.CountMissingFilesInVolume(ctx, volumeID)
+	if err != nil || deleted == 0 {
+		return
+	}
+	rep.Warnings = append(rep.Warnings, fmt.Sprintf("nothing to restore: the index records %d file(s) of volume %q as deleted, and a restore leaves those out. "+
+		"An index snapshot taken before they were deleted brings them back: `squirrel recover --from %s` lists the snapshots, and `--snapshot <name> --execute` installs one and restores",
+		deleted, rep.Volume, rep.Destination))
+}
+
 // checkRestoreTarget applies the in-place gates and reports whether the
-// restore writes into the live volume path. "In-place" is the dangerous
-// direction: an unset ToPath is the canonical request, but a caller who
-// explicitly passes ToPath == vol.Path is asking for the same thing and
-// must go through the same gates — otherwise `--to <vol.Path>` would
-// silently bypass the marker check, the non-empty refusal, AND the
-// overwrite backup.
+// restore writes into the live volume path, and whether it claims that folder
+// first. "In-place" is the dangerous direction: an unset ToPath is the
+// canonical request, but a caller who explicitly passes ToPath == vol.Path is
+// asking for the same thing and goes through the same gates.
 //
-// Into the live path, a marker naming this volume is required: a missing
-// or mismatched one is the strongest signal that vol.Path is a typo or an
-// unrelated tree. And a non-empty live path — the most realistic data-loss
-// path, where the destination's view replaces local edits — is refused
-// unless InPlace. A genuine scratch --to bypasses both, because the
-// operator explicitly redirected to an unrelated directory.
-func checkRestoreTarget(vol *config.Volume, opts RestoreOptions) (bool, error) {
-	targetInPlace, err := isInPlaceRestore(vol, opts.ToPath)
-	if err != nil || opts.DryRun || !targetInPlace {
-		return targetInPlace, err
+// Into the live path, a folder that is missing or empty is claimed. One that
+// holds files needs a marker naming this volume, and is refused when
+// non-empty unless InPlace — the most realistic data-loss path, where the
+// destination's view replaces local edits. A genuine scratch --to bypasses
+// the gates, because the operator redirected to an unrelated directory.
+func checkRestoreTarget(vol *config.Volume, opts RestoreOptions) (inPlace, claim bool, err error) {
+	inPlace, err = isInPlaceRestore(vol, opts.ToPath)
+	if err != nil || opts.DryRun || !inPlace {
+		return inPlace, false, err
 	}
-	if err := validateLocalVolumeMarker(vol); err != nil {
-		return true, err
-	}
-	if opts.InPlace {
-		return true, nil
+	claim, err = needsClaim(vol)
+	if err != nil || claim || opts.InPlace {
+		return true, claim, err
 	}
 	entry, err := firstLocalVolumeEntry(vol.Path)
 	if err != nil {
-		return true, err
+		return true, false, err
 	}
 	if entry != "" {
-		return true, fmt.Errorf("volume %q at %s is not empty — pass --in-place to overwrite (a per-run history of replaced files lands under %s/run-<id>/) or --to <scratch-path> to restore into a different directory", vol.Name, vol.Path, RestoreHistoryDirName)
+		return true, false, fmt.Errorf("volume %q at %s is not empty — pass --in-place to overwrite (a per-run history of replaced files lands under %s/run-<id>/) or --to <scratch-path> to restore into a different directory", vol.Name, vol.Path, RestoreHistoryDirName)
 	}
-	return true, nil
+	return true, false, nil
+}
+
+// unclaimIfNothingLanded takes the marker back from a folder the restore
+// claimed and then put no file into, so that `squirrel index` still refuses it.
+func unclaimIfNothingLanded(vol *config.Volume, rep *Report) {
+	if rep.Transfer.Transferred == 0 {
+		_ = os.Remove(volmark.Path(vol.Path))
+	}
 }
 
 // isInPlaceRestore reports whether the restore target equals

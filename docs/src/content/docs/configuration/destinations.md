@@ -113,6 +113,20 @@ destination can use the packed layout instead. See:
 - [Packed](/squirrel/layouts/packed/)
 - [Kopia](/squirrel/layouts/kopia/)
 
+## Upgrading an older config
+
+Squirrel refuses to load a config that still has one of these, and says which:
+
+- **An `sftp` destination without `encrypted`.** Add `encrypted = false`, or
+  `true` on an empty root (see [Encryption](/squirrel/layouts/encrypted/)).
+- **An `s3`, `b2` or `gcs` destination, or the `content-addressed` layout.**
+  Take the destination out.
+- **A `crypt` block.** Save its passwords, and the values of the environment
+  variables it names, before you remove it, and keep them as long as you keep
+  the files stored with it: those open only with them.
+- **A kopia destination in `offload_requires`.** Take it out of that list; it
+  stays in `sync_to`. See [Offloading](/squirrel/guides/offloading/#kopia-destinations).
+
 ## Next steps
 
 - [Configuration reference](/squirrel/reference/configuration/) — all destination

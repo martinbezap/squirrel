@@ -62,9 +62,8 @@ Without the key file and without the kit, nothing on an encrypted destination ca
 ever be opened. There is no other way in.
 :::
 
-Keep beside the kit what a new machine needs to reach the destination: the config
-file, the server login, the host key line and the value of every `{ env = … }`
-secret.
+A new machine needs more than the kit to reach the destination: see
+[what to keep in your password manager](/squirrel/start/quickstart/#what-to-keep-in-your-password-manager).
 
 `squirrel key new` on a machine that has a key file adds a key. New files are
 encrypted to the new key, and the old keys stay in the file to open older ones,

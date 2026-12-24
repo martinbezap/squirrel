@@ -85,6 +85,9 @@ squirrel index <volume>
 
 Takes exactly one positional argument — a volume name declared in config.
 Indexing by raw path is not supported. See [Indexing](/squirrel/guides/indexing/).
+A folder of an indexed volume that has no `.squirrel-volume` marker and holds none
+of its files is refused, and nothing is recorded as missing: see
+[a missing or empty folder](/squirrel/guides/restore/#a-missing-or-empty-folder).
 
 | Flag | Default | Meaning |
 |---|---|---|
@@ -128,7 +131,10 @@ Optional single positional; omitted = every declared volume. No flags. The
 read-only "am I safe?" answer: per volume, when it was last indexed, then one
 row per configured target with its role, last sync, state, durability coverage,
 verify method, and evidence age — then the fleet block below, and the volume's
-offload readiness.
+offload readiness. A volume whose folder doesn't exist reads amber, with
+`index: folder missing`, and so does an indexed one whose folder has no
+`.squirrel-volume` marker, with `index: folder has no marker`. A folder whose
+marker names another volume is amber too.
 
 ```
 docs  /home/you/Documents  [amber]
@@ -246,7 +252,7 @@ check without parsing the grid:
 | Exit | Level | Meaning |
 |---|---|---|
 | `0` | green / neutral | Caught up within cadence and durable where policy requires; nothing to report. |
-| `1` | amber | Not caught up yet, needs a one-time bootstrap, evidence aged past policy, the agent's config has drifted from the file on disk, the key file needs attention, or a destination's last `verify` did not succeed. Recoverable and expected. |
+| `1` | amber | Not caught up yet, needs a one-time bootstrap, evidence aged past policy, the agent's config has drifted from the file on disk, the key file needs attention, a destination's last `verify` did not succeed, or a volume was never indexed or its folder is missing or not the one indexed. Recoverable and expected. |
 | `2` | red | A latched alarm, a failed or regressed sync, or a pair far past its cadence. |
 
 Passing a volume name scopes both the grid and the exit code to that volume, so
@@ -480,6 +486,9 @@ squirrel restore <volume>
 
 Exactly one positional — the volume name. It brings back every path the index
 records as `present` or `offloaded`. See [Restoring](/squirrel/guides/restore/).
+A [missing or empty folder](/squirrel/guides/restore/#a-missing-or-empty-folder)
+is created and claimed first; one that holds files without a `.squirrel-volume`
+marker is refused.
 
 | Flag | Default | Meaning |
 |---|---|---|
@@ -534,6 +543,11 @@ the cause and run `recover` again (see the
 the [`agent cert`](#squirrel-agent) and [`node pair`](#squirrel-node) commands;
 pairing needs both machines, so squirrel names them rather than running them.
 
+The plan and the end of the run list each volume that doesn't sync to the
+destination and isn't on this machine, with the command that
+[brings it back](/squirrel/guides/recovery/). Run those before you index, sync or
+offload anything.
+
 A failure in phase 1 or while claiming the folders stops the sequence there, and
 so does an interrupt.
 
@@ -584,9 +598,9 @@ Use it to recover a wrecked or repointed destination — see
 
 An encrypted destination opens with the **key file**, `key.txt` beside the config
 file. A copy of that file in a password manager is the **recovery kit**. When
-both are lost, nothing encrypted can ever be opened. Keep beside the kit what a
-new machine needs to reach the destination: the config file, the server login,
-the host key line and every `{ env = … }` secret.
+both are lost, nothing encrypted can ever be opened. A new machine needs more
+than the kit to reach the destination: see
+[what to keep in your password manager](/squirrel/start/quickstart/#what-to-keep-in-your-password-manager).
 
 The key file must lie outside every volume, since a volume copies all it holds
 to its destinations. `key new` refuses to write one into a volume, and a sync of

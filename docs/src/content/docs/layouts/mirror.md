@@ -59,6 +59,10 @@ one stopped.
 On sftp, squirrel checks the server's host key against `known_hosts` and refuses
 a server it does not know (see [sftp keys](/squirrel/reference/configuration/#sftp)).
 
+A mirror is never [encrypted](/squirrel/layouts/encrypted/): whoever can read
+the destination can read your files and their names. An sftp mirror says so with
+`encrypted = false`.
+
 ### Names a disk can't tell apart
 
 Disks formatted APFS or HFS+ (macOS), exFAT or NTFS treat `a.jpg` and `A.jpg`
@@ -126,5 +130,6 @@ for another layout when you need:
 
 - **Many small files bundled, each content stored once** →
   [Packed](/squirrel/layouts/packed/)
-- **A second independent format, or encryption today** →
-  [Kopia](/squirrel/layouts/kopia/) (see [Encryption](/squirrel/layouts/encrypted/))
+- **Encryption** → [Packed](/squirrel/layouts/packed/) with
+  [`encrypted = true`](/squirrel/layouts/encrypted/)
+- **A second independent format** → [Kopia](/squirrel/layouts/kopia/)

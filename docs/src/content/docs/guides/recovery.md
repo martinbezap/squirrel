@@ -170,7 +170,25 @@ before the catalog means restoring with nothing to verify against; re-pairing
 peers before the index is back means a peer syncing into an empty node.
 
 [`squirrel recover`](/squirrel/reference/cli/#squirrel-recover) sequences them.
-Point it at a destination that carried this machine's syncs:
+
+An [encrypted](/squirrel/layouts/encrypted/) destination needs its key file
+first. Put your config file back, and save the newest
+[recovery kit](/squirrel/layouts/encrypted/#the-key-file-and-the-kit) from your
+password manager as `key.txt` beside it, readable only by you (`chmod 600`).
+Without it `recover` stops:
+
+```
+Error: destination "cloudbox" is encrypted and there is no key file: …
+```
+
+With an older kit, saved before a newer key was added, `recover` still lists the
+snapshots. `--execute` then refuses the newest one and names the older ones that
+open, if the destination still keeps one, for you to pass with `--snapshot`.
+Files written with the newer key stay closed, and later pushes use the old key.
+Without squirrel, see
+[Getting files back without squirrel](/squirrel/layouts/encrypted/#getting-files-back-without-squirrel).
+
+Point `recover` at a destination that carried this machine's syncs:
 
 ```
 squirrel recover --from cloudbox
@@ -209,6 +227,19 @@ Each phase asks before it acts:
    peer. Pairing writes to *both* machines and needs the peer reachable and
    consenting, so this side names the commands rather than running them.
 
+The plan and the end of the run also list each volume that doesn't sync to the
+destination and isn't on this machine, with
+`squirrel recover --from <destination> --execute` for it. Run these right after
+this recovery, before you index, sync or offload anything, because each one
+replaces the index, and keep the agent stopped until then. Only the index a
+destination's own pushes uploaded is as new as what that destination holds, so a
+`restore` with the index just installed can leave files behind.
+
+A second `recover` replaces the index and keeps the replaced one beside it. If
+the first destination is a mirror, `sync` can then refuse it, when its last push
+came after the second index was uploaded. The refusal names the `recover` that
+fixes this, and the volumes restored already stay as they are.
+
 A problem in phase 1, or a folder that cannot be claimed, stops the sequence
 and says why. A volume whose restore fails does not hold up the others:
 `recover` goes on with the remaining volumes, then names the ones that failed and
@@ -221,9 +252,12 @@ Until then, keep the agent stopped, and don't run `squirrel index` and then
 restored as missing and uploads that index, and `recover` then leaves them out.
 If that happened, pass `--snapshot` with a snapshot taken before the failed run,
 while the destination still holds one.
-After installing an older snapshot, a `sync` can fail with "file exists" until
-its run numbers pass those already on the destination; run it again each time.
-Nothing is overwritten.
+If a file can't be brought back at all, restore the rest and then run
+`squirrel index`, which records that file as missing.
+
+After installing an older snapshot, a `sync` can fail on a file that is at its
+name already, until its run numbers pass those on the destination; run it again
+each time. Nothing is overwritten.
 
 Two things it deliberately will not do. It **refuses a peer node as `--from`**:
 recovering a dead *edge* machine is a reverse peer push from the surviving hub

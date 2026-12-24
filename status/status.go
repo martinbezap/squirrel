@@ -234,6 +234,13 @@ type VolumeStatus struct {
 	// configured machine reports nothing" gap, surfaced as amber rather than
 	// a blank screen.
 	Indexed bool
+	// FolderMissing is true when nothing is at Path.
+	FolderMissing bool
+	// MarkerMissing is true when an indexed volume's folder has no marker.
+	MarkerMissing bool
+	// MarkerVolume is the volume the folder's marker names, when that is
+	// another one.
+	MarkerVolume string
 	// LastIndexAgo is the age of the most recent successful index run, or
 	// nil when the volume has never been indexed.
 	LastIndexAgo *time.Duration
@@ -254,11 +261,11 @@ type VolumeStatus struct {
 }
 
 // Level is the worst level across the volume's targets and fleet places,
-// escalated to amber when the volume has never been indexed or a verify
-// failure stands.
+// escalated to amber when the volume has never been indexed, its folder is
+// not the one that was indexed, or a verify failure stands.
 func (v VolumeStatus) Level() Level {
 	l := LevelNeutral
-	if !v.Indexed || len(v.VerifyFailures) > 0 {
+	if !v.Indexed || v.folderLost() || len(v.VerifyFailures) > 0 {
 		l = LevelWarn
 	}
 	for _, t := range v.Targets {
@@ -268,6 +275,12 @@ func (v VolumeStatus) Level() Level {
 		l = worst(l, p.Level)
 	}
 	return l
+}
+
+// folderLost reports a configured folder that is missing, unmarked or marked
+// as another volume.
+func (v VolumeStatus) folderLost() bool {
+	return v.FolderMissing || v.MarkerMissing || v.MarkerVolume != ""
 }
 
 // TargetStatus is one (volume × target) cell: is this target caught up,

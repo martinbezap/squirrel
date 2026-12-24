@@ -70,7 +70,9 @@ squirrel peer-sync pull-durability <volume> <peer>
 Fetches a peer's destination **durability vectors** for a volume into the local
 index. This is how evidence about targets only a peer pushes to reaches this node
 — a name in `offload_requires` with no locally recorded evidence keeps the
-offload gate closed until a pull brings that evidence in.
+offload gate closed until a pull brings that evidence in. A machine that only
+relies on a peer's evidence about an
+[encrypted](/squirrel/layouts/encrypted/) destination needs no key file.
 
 For a target this machine itself has a completed whole-volume sync to, a pull
 takes no vector component: this machine's own syncs and verify passes are the

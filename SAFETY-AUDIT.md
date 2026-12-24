@@ -35,11 +35,10 @@ titles. The result:
 
 Nothing in the Critical or High tiers is open.
 
-Beyond the 22, the durability addenda: D1 is discharged, and **D2 stays
-open by design** — the read-back-decrypt `--verify` mode its sketch
-proposed was never built, so a wrong-at-upload object that preserves
-decrypted size is still theoretically undetected. The scan-back
-fingerprint narrowed the gap; the [D2 status note](#d2) has the detail.
+Beyond the 22, the durability addenda: D1 and D2 are discharged. D2's
+content-addressed layout and crypt overlay are gone, and an encrypted
+destination decrypts its own output while it sends; the
+[D2 status note](#d2-content-addressed-offsite-push-proves-presencesize-not-decrypt-correctness) has the detail.
 
 ### Still open
 
@@ -1557,6 +1556,9 @@ changing the model: pulls are scoped to the volume's accepted destinations
 components are tagged with their asserting peer, making revocation possible
 ([#133](https://github.com/mbertschler/squirrel/pull/133)).
 
+The bucket push and the crypt overlay named above are gone with rclone
+([design/native-crypt.md](design/native-crypt.md)).
+
 **Issue:** `durability: document the relayed-evidence trust boundary; add verify-method allow-list and origin-node cap as defence-in-depth`
 → shipped in [#128](https://github.com/mbertschler/squirrel/pull/128)
 
@@ -1615,36 +1617,28 @@ content object. Ongoing bitrot is caught by the scan-back re-verify; a
   the wrong content is caught and the run fails before the durability
   vector advances; without it, behaviour is unchanged.
 
-**Status:** Open by design — the sketch was never built, and the gap it
-describes has narrowed rather than closed.
+**Status:** Closed by native encryption
+([design/native-crypt.md](design/native-crypt.md)). The content-addressed
+layout and the crypt overlay this finding describes are removed. An encrypted
+destination, on the packed layout, closes the gap at the push, without the
+sketched `--verify` download:
 
-What did land is the scan-back fingerprint
-([#116](https://github.com/mbertschler/squirrel/pull/116),
-[#137](https://github.com/mbertschler/squirrel/pull/137) for multipart S3
-ETags): the provider's checksum of the stored *ciphertext* is captured at
-upload and re-confirmed by `squirrel verify` on the agent's `verify_every`
-cadence. Round two then made the offload gate honest about what that
-proves — `presence+size` is explicitly **not** content-verified, and
-`fingerprint-verified` counts only while a verify cadence keeps it fresh
-([#109](https://github.com/mbertschler/squirrel/issues/109),
-`store.ContentVerifiedMethod`). So the *consequence* the finding worried
-about — a presence-only advance gating an offload — is gone.
+- the source is hashed as the stream that is encrypted is read, and a file that
+  no longer matches its indexed BLAKE3 is refused, so no re-hash-then-read
+  window is left;
+- while it sends, the pushing machine decrypts its own output with the key
+  file's key and compares it with what went in, and a file that doesn't open is
+  never renamed onto its name;
+- the stored bytes are then confirmed against what was sent, by a read-back on a
+  local disk or the server's hash command on sftp, and that hash is the
+  fingerprint `verify` compares later.
 
-Since [#217](https://github.com/mbertschler/squirrel/pull/217), a
-destination without crypt that squirrel writes itself closes the gap: each
-artifact is staged, read back through BLAKE3 on a local disk or hashed by
-the server's command on sftp, and only then renamed onto its name. The gap
-stays for crypt destinations, which rclone writes.
-
-The narrow original gap remains there: nothing downloads an object back through
-the crypt overlay and BLAKE3s the plaintext, so a wrong-at-upload object
-that happens to preserve decrypted size is still theoretically undetected.
-No `--verify` mode exists. This stays a deliberate non-decision rather than
-an oversight; the cost (one egress download per object, impossible against
-cold tiers) is the reason, and it is unchanged.
+An sftp server without a hash command confirms nothing about the stored bytes:
+it records `presence+size`, which never gates offload. A file that is already at
+its name is downloaded, decrypted and compared before it is adopted.
 
 **Issue:** `sync: optional read-back-decrypt-rehash verification for content-addressed uploads`
-→ **not built**; no tracking issue filed
+→ not needed; no tracking issue filed
 
 ---
 

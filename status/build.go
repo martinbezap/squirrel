@@ -3,7 +3,10 @@ package status
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -11,6 +14,7 @@ import (
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/offload"
 	"github.com/mbertschler/squirrel/store"
+	"github.com/mbertschler/squirrel/volmark"
 )
 
 // lateFactor is how many cadence periods a pair may fall behind before its
@@ -131,6 +135,8 @@ func buildVolume(ctx context.Context, s *store.Store, cfg *config.Config, self s
 	// Applicable reflects the config policy, not whether a tally ran, so a
 	// never-indexed or skip-readiness volume still reports "has a policy".
 	vs.Offload.Applicable = len(vol.OffloadRequires) > 0
+	_, statErr := os.Stat(vol.Path)
+	vs.FolderMissing = errors.Is(statErr, fs.ErrNotExist)
 	dbVol, err := s.GetVolumeByName(ctx, vol.Name)
 	if store.IsNotFound(err) {
 		vs.Targets, err = buildTargets(ctx, s, cfg, self, alarmByDest, vol, 0, false, 0, now)
@@ -143,6 +149,11 @@ func buildVolume(ctx context.Context, s *store.Store, cfg *config.Config, self s
 	vs.LastIndexAgo, err = lastIndexAge(ctx, s, dbVol.ID, now)
 	if err != nil {
 		return VolumeStatus{}, err
+	}
+	markerErr := volmark.Validate(vol.Path, vol.Name)
+	vs.MarkerMissing = vs.LastIndexAgo != nil && errors.Is(markerErr, volmark.ErrMissing)
+	if mismatch, ok := errors.AsType[*volmark.ErrMismatch](markerErr); ok {
+		vs.MarkerVolume = mismatch.Found
 	}
 	selfMax, err := selfOriginMax(ctx, s, dbVol.ID, self.ID)
 	if err != nil {
