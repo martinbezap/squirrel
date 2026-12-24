@@ -20,26 +20,45 @@ func orNoKeys(refusal KeyRefusal) KeyRefusal {
 	}
 }
 
-// keyFailure refuses a target on which every verified fingerprint of a content
-// is that of a file needing a key that can't be counted on. A file that needs
-// none counts only on a target the config does not declare encrypted.
-func (g *gate) keyFailure(target string, proofs [][]string) (Failure, bool) {
-	var refusal Failure
+// recordVerdict is what the verified records of one content on one target are
+// worth.
+type recordVerdict struct {
+	counts bool
+	// needs, summary and advice are of the last record that keys keep from
+	// counting. They are set when no record counts.
+	needs           []string
+	summary, advice string
+}
+
+// judgeRecords judges the verified records of one content on one target, each
+// given as the keys its stored file needs. A record counts when refusal passes
+// those keys. On a target the config declares encrypted it also has to need one.
+func judgeRecords(proofs [][]string, encrypted bool, refusal KeyRefusal) recordVerdict {
+	var out recordVerdict
 	for _, needed := range proofs {
 		if len(needed) == 0 {
-			if !g.encrypted[target] {
-				return Failure{}, false
+			if !encrypted {
+				return recordVerdict{counts: true}
 			}
 			continue
 		}
-		summary, advice := g.keyRefusal(needed)
+		summary, advice := refusal(needed)
 		if summary == "" {
-			return Failure{}, false
+			return recordVerdict{counts: true}
 		}
-		refusal = Failure{
-			Target: target, Kind: FailureKeyMissing, Summary: summary, Advice: advice,
-			Detail: fmt.Sprintf("the stored file needs %s", strings.Join(needed, ", ")),
-		}
+		out = recordVerdict{needs: needed, summary: summary, advice: advice}
 	}
-	return refusal, refusal.Kind != ""
+	return out
+}
+
+// keyFailure refuses a target on which keys keep every verified record of a
+// content from counting.
+func keyFailure(target string, records recordVerdict) (Failure, bool) {
+	if records.summary == "" {
+		return Failure{}, false
+	}
+	return Failure{
+		Target: target, Kind: FailureKeyMissing, Summary: records.summary, Advice: records.advice,
+		Detail: fmt.Sprintf("the stored file needs %s", strings.Join(records.needs, ", ")),
+	}, true
 }

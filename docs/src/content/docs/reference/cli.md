@@ -31,7 +31,7 @@ squirrel conflicts
 squirrel conflicts resolve <volume> <path>
 squirrel restore <volume>            [--from NAME] [--to PATH] [--dry-run] [--in-place]
 squirrel recover --from NAME         [--snapshot NAME] [--execute] [--yes] [--force]
-squirrel destination reset <dest>    [--yes] [--dry-run]
+squirrel destination reset <dest>    [--yes] [--dry-run] [--forget-offloaded]
 squirrel key new
 squirrel key check
 squirrel audit   [<volume>]          [--deep | --folders]
@@ -536,10 +536,19 @@ destination, so the next sync treats it as fresh and re-uploads. The runs table
 and the append-only durability advance log are preserved, and the reset is
 recorded as an audit run; the remote bytes are untouched.
 
+While the destination holds [offloaded](/squirrel/guides/offloading/) files that
+nothing else is proven to hold, the reset refuses, with `--yes` too, and names
+them and the commands that restore them. A copy on another machine doesn't count;
+for a volume that syncs to one, the reset names the machine. A record on another
+destination counts only where `offload` would accept it, keys included, and the
+reset says when keys are why one doesn't. It also counts, without refusing, the offloaded files that the destination has no record of and
+no other destination is proven to hold.
+
 | Flag | Default | Meaning |
 |---|---|---|
 | `--yes` | `false` | Confirm the reset; required to actually clear state. |
-| `--dry-run` | `false` | Print what would be cleared without changing anything. |
+| `--dry-run` | `false` | Print what would be cleared, and whether the reset would refuse, without changing anything. Lists every path of the offloaded files at risk; other runs list five per volume. |
+| `--forget-offloaded` | `false` | Reset although the listed offloaded files are forgotten with it. |
 
 Use it to recover a wrecked or repointed destination — see
 [Resetting a wrecked destination](/squirrel/guides/recovery/#resetting-a-wrecked-destination).
