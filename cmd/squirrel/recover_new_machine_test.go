@@ -84,17 +84,23 @@ func (m lostMachine) checkRestored(t *testing.T, volume string) {
 }
 
 // TestRecoverOnANewMachine: with only the config, one recover run brings
-// back every file of every volume, whether its folder is missing or empty,
-// and an index that records each volume's sync, so the next one goes through.
+// back every file of every volume, whether its folder is missing, empty or
+// holding only what a killed write of its marker left, and an index that
+// records each volume's sync, so the next one goes through.
 func TestRecoverOnANewMachine(t *testing.T) {
 	m := loseMachine(t, "docs", "photos")
 	t.Setenv("TMPDIR", "/nonexistent")
 	if err := os.MkdirAll(m.path("photos"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	leftover := filepath.Join(m.path("photos"), volmark.TempName)
+	writeTestFile(t, leftover, `{"vol`)
 
 	out := runCLI(t, m.recoverArgs()...)
 
+	if _, err := os.Lstat(leftover); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the leftover of a killed marker write is still there (err=%v)", err)
+	}
 	if !strings.Contains(out, "recovery complete") {
 		t.Errorf("recovery did not complete:\n%s", out)
 	}

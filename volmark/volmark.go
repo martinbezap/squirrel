@@ -23,6 +23,11 @@ import (
 // (same treatment as .squirrel-history and .squirrel-conflicts).
 const MarkerName = ".squirrel-volume"
 
+// TempName is the reserved name Write stages the marker under, beside it. A
+// killed write leaves the file behind: tools that walk a volume skip it like
+// the marker, and the next Write replaces it.
+const TempName = MarkerName + ".tmp"
+
 // Marker is the parsed contents of a .squirrel-volume file. Volume
 // is the only field consulted for validation; Node and CreatedAt are
 // forensic metadata so an operator inspecting the marker later can
@@ -111,8 +116,8 @@ func Marshal(m Marker) ([]byte, error) {
 	return append(data, '\n'), nil
 }
 
-// Write atomically writes m to <root>/.squirrel-volume via a sibling
-// tempfile + rename. The root directory must already exist; missing
+// Write atomically writes m to <root>/.squirrel-volume through TempName and
+// a rename. The root directory must already exist; missing
 // intermediate directories surface as an explicit error rather than a
 // silent create-on-write since the marker lives at the volume root,
 // which the caller has already validated.
@@ -124,31 +129,36 @@ func Write(root string, m Marker) error {
 	if _, err := os.Stat(root); err != nil {
 		return fmt.Errorf("volmark.Write: stat root %s: %w", root, err)
 	}
-	tmp, err := os.CreateTemp(root, ".squirrel-volume.*")
+	tmpPath := filepath.Join(root, TempName)
+	err = stage(tmpPath, data)
+	if err == nil {
+		err = os.Rename(tmpPath, Path(root))
+	}
 	if err != nil {
-		return fmt.Errorf("volmark.Write: create temp: %w", err)
-	}
-	tmpPath := tmp.Name()
-	cleanup := func() { _ = os.Remove(tmpPath) }
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		cleanup()
-		return fmt.Errorf("volmark.Write: write temp: %w", err)
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		cleanup()
-		return fmt.Errorf("volmark.Write: sync temp: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		cleanup()
-		return fmt.Errorf("volmark.Write: close temp: %w", err)
-	}
-	if err := os.Rename(tmpPath, Path(root)); err != nil {
-		cleanup()
-		return fmt.Errorf("volmark.Write: rename: %w", err)
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("volmark.Write: %w", err)
 	}
 	return nil
+}
+
+// stage writes data to a new file at path, in place of whatever a killed
+// write left there, and flushes it.
+func stage(path string, data []byte) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }
 
 // Validate reads the marker at root and verifies its Volume field

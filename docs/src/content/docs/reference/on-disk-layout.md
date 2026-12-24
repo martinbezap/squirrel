@@ -98,6 +98,11 @@ One reserved **file** sits at the destination root rather than in a volume tree:
 the gate that stops two naming schemes from being mixed into one root, and it
 never carries key material.
 
+At the root of a volume tree, the `.squirrel-volume` marker is staged as
+`.squirrel-volume.tmp` before it is renamed into place. A killed write can leave
+that file behind: it is not indexed, and the next write of the marker replaces
+it.
+
 A directory literally called `.squirrel-history` or `.squirrel-staging` in your
 **source** volume is also filtered (with a warning) to keep the reserved name out of the destination
 tree by accident.
