@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -10,6 +11,8 @@ import (
 	"time"
 
 	"github.com/zeebo/blake3"
+
+	"github.com/mbertschler/squirrel/store"
 )
 
 func blake3Of(s string) []byte {
@@ -117,5 +120,47 @@ func TestRestoreReplacesItsLeftover(t *testing.T) {
 
 	if _, err := os.Lstat(leftover); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("leftover is still there (err=%v)", err)
+	}
+}
+
+// interrupted reports itself cancelled to code that asks between files. Its
+// Done channel stays open, so the run row is still written.
+type interrupted struct{ context.Context }
+
+func (interrupted) Err() error { return context.Canceled }
+
+// checkInterrupted restores files that are all already right on an interrupted
+// context: the restore fails without having compared any of them.
+func checkInterrupted(t *testing.T, restore func(context.Context) (Report, error)) {
+	t.Helper()
+	rep, err := restore(interrupted{context.Background()})
+	if !errors.Is(err, context.Canceled) || rep.Status != store.RunStatusFailed || rep.AlreadyCorrect != 0 {
+		t.Fatalf("restore = %v, status %s, already_correct=%d; want cancelled, failed, 0", err, rep.Status, rep.AlreadyCorrect)
+	}
+}
+
+func TestInterruptedMirrorRestoreFails(t *testing.T) {
+	f := setupMirrorFixtureOn(t, mirrorBackends[0])
+	f.write(t, "a.txt", "alpha")
+	f.index(t)
+	f.mustPush(t)
+
+	checkInterrupted(t, func(ctx context.Context) (Report, error) {
+		return Restore(ctx, f.store, nil, f.pair.Volume, f.pair.Destination, RestoreOptions{InPlace: true})
+	})
+}
+
+func TestInterruptedContentRestoreFails(t *testing.T) {
+	for _, layout := range contentLayouts {
+		t.Run(layout, func(t *testing.T) {
+			f := setupNativeContentFixture(t, localContent, layout)
+			f.write(t, "a.txt", "alpha")
+			f.index(t)
+			f.mustPush(t)
+
+			checkInterrupted(t, func(ctx context.Context) (Report, error) {
+				return Restore(ctx, f.store, nil, f.pair.Volume, f.pair.Destination, RestoreOptions{InPlace: true})
+			})
+		})
 	}
 }

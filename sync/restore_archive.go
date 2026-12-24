@@ -109,13 +109,14 @@ func newRestorePlacer(vol *config.Volume, runID int64, targetInPlace bool, opts 
 
 // finishRestore writes a restore run's terminal state. A fatal error
 // (nothing counted as an individual failure) is turned into a synthesised
-// failed-file so the runs row carries the reason.
+// failed-file so the runs row carries the reason. An interrupted restore still
+// writes it.
 func finishRestore(ctx context.Context, s *store.Store, dryRun bool, runID int64, rep *Report, runErr error) {
 	if runErr != nil && rep.RcloneResult.Errors == 0 {
 		rep.RcloneResult.FatalError = true
 		rep.RcloneResult.FailedFiles = append(rep.RcloneResult.FailedFiles, FailedFile{Message: runErr.Error()})
 	}
-	finishRun(ctx, s, dryRun, runID, rep)
+	finishRun(context.WithoutCancel(ctx), s, dryRun, runID, rep)
 }
 
 // restoreContent is one content to restore and the volume-relative paths it
@@ -164,7 +165,11 @@ func (ar *archiveRestore) run(ctx context.Context, rep *Report, includeFile stri
 	if err != nil {
 		return err
 	}
-	objects, packs, err := ar.classify(ctx, ar.leaveOutHeld(rep, contents))
+	wanted, err := ar.leaveOutHeld(ctx, rep, contents)
+	if err != nil {
+		return err
+	}
+	objects, packs, err := ar.classify(ctx, wanted)
 	if err != nil {
 		return err
 	}
@@ -213,19 +218,25 @@ func (ar *archiveRestore) resolveContents(ctx context.Context, includeFile strin
 
 // leaveOutHeld drops each path that already holds its content, counting it as
 // already correct, and each content left with no path to restore.
-func (ar *archiveRestore) leaveOutHeld(rep *Report, contents []restoreContent) []restoreContent {
+func (ar *archiveRestore) leaveOutHeld(ctx context.Context, rep *Report, contents []restoreContent) ([]restoreContent, error) {
 	var out []restoreContent
 	for _, c := range contents {
-		all := len(c.paths)
-		c.paths = slices.DeleteFunc(c.paths, func(p restorePath) bool {
-			return ar.placer.holds(p.rel, c.size, c.blake3)
-		})
-		rep.RcloneResult.Checked += int64(all - len(c.paths))
-		if len(c.paths) > 0 {
+		var wanted []restorePath
+		for _, p := range c.paths {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			if ar.placer.holds(p.rel, c.size, c.blake3) {
+				rep.RcloneResult.Checked++
+				continue
+			}
+			wanted = append(wanted, p)
+		}
+		if c.paths = wanted; len(wanted) > 0 {
 			out = append(out, c)
 		}
 	}
-	return out
+	return out, nil
 }
 
 // classify splits the resolved contents into standalone objects and
