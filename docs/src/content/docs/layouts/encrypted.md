@@ -73,7 +73,9 @@ A push decrypts what it sends while it sends it, so a file that doesn't open
 never gets its name. The fingerprint squirrel records is the hash of the stored,
 encrypted bytes. A local disk reads each file back; an sftp server hashes it with
 its own command. [`squirrel verify`](/squirrel/guides/verification/) compares the
-same stored bytes, so it downloads nothing from a server that hashes.
+same stored bytes, then reads the first few kilobytes of each file, to see that a
+key in `key.txt` opens it. A file that none opens stops counting for offload
+until a `verify` with its key in the file again.
 
 An sftp server without a hash command proves only that a file is there with the
 right size. That never counts for [offload](/squirrel/guides/offloading/), which

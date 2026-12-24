@@ -237,11 +237,16 @@ object, and the layer encrypts and sends.
   ciphertext as it sends it, and reports that hash and the stored size to the
   landing. Before the rename, a local disk reads the staged file back and an
   sftp server runs its hash command; either must agree.
-- **Verification decrypts no artifact.** It compares the stored bytes with
-  the recorded fingerprint, so an sftp server with a hash command is never
-  downloaded from. It needs the key file for the names and the marker. The
-  check that a stored file's BLAKE3 equals its content hash or pack key
-  applies to plain destinations only.
+- **Verification decrypts no content.** It compares the stored bytes with
+  the recorded fingerprint, so an sftp server with a hash command never sends a
+  whole file. It needs the key file for the names and the marker. The check
+  that a stored file's BLAKE3 equals its content hash or pack key applies to
+  plain destinations only.
+- **A file counts as verified only when a key in the key file opens it.** The
+  pass reads the header of each file whose bytes match, a few kilobytes. One
+  that no key opens loses its proof like a lost file, so `offload` stops
+  relying on it, and the message says that the key is missing. One `verify`
+  with the key back gives the proof back.
 
 | Destination | Evidence at landing | Verify pass |
 |---|---|---|
