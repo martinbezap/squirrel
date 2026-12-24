@@ -61,3 +61,45 @@ func TestStallBoundsEveryRead(t *testing.T) {
 		t.Fatal("the read that finally returned is still counted as outstanding")
 	}
 }
+
+// trickle yields one byte after each pause until left runs out.
+type trickle struct {
+	pause time.Duration
+	left  int
+}
+
+func (r *trickle) Read(b []byte) (int, error) {
+	if r.left == 0 {
+		return 0, io.EOF
+	}
+	time.Sleep(r.pause)
+	r.left--
+	b[0] = 'x'
+	return 1, nil
+}
+
+type drainingPuts struct{ transport }
+
+func (drainingPuts) Put(_ context.Context, _ string, r io.Reader, _ time.Time) error {
+	_, err := io.Copy(io.Discard, r)
+	return err
+}
+
+// TestStallSparesAnAdvancingTransfer: a Put that keeps reading runs for
+// longer than the allowance, because each chunk starts the allowance anew.
+func TestStallSparesAnAdvancingTransfer(t *testing.T) {
+	const timeout, pause, chunks = 500 * time.Millisecond, 20 * time.Millisecond, 60
+	stalled := new(atomic.Int64)
+	s := stallTransport{transport: drainingPuts{}, timeout: timeout, stalled: stalled}
+
+	start := time.Now()
+	if err := s.Put(context.Background(), "f", &trickle{pause: pause, left: chunks}, time.Time{}); err != nil {
+		t.Fatalf("Put = %v, want the advancing transfer spared", err)
+	}
+	if elapsed := time.Since(start); elapsed < 2*timeout {
+		t.Fatalf("Put took %s, want it to outlast two allowances of %s", elapsed, timeout)
+	}
+	if stalled.Load() != 0 {
+		t.Fatalf("calls given up on = %d, want 0", stalled.Load())
+	}
+}
