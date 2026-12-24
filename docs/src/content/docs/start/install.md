@@ -1,6 +1,6 @@
 ---
 title: Installation
-description: Install squirrel with go install, plus the rclone dependency required to sync and restore against bucket destinations.
+description: Install squirrel with go install or a prebuilt binary. Local and sftp destinations need nothing else.
 ---
 
 ## Install squirrel
@@ -9,38 +9,17 @@ description: Install squirrel with go install, plus the rclone dependency requir
 go install github.com/mbertschler/squirrel/cmd/squirrel@latest
 ```
 
-## Install rclone
+Without a Go toolchain, download a binary from the
+[releases page](https://github.com/mbertschler/squirrel/releases) and put it on
+your `PATH`.
 
-You will also need [rclone](https://rclone.org) ≥ 1.71 on your `PATH` to
-[`sync`](/squirrel/guides/syncing/) or [`restore`](/squirrel/guides/restore/)
-against a **bucket destination** (`local`, `sftp`, `s3`, `b2`, `gcs`). 1.71
-added the sftp `hashes` option, which squirrel sets from
-[`hash_algo`](/squirrel/reference/configuration/) so the offsite fingerprint of an
-sftp destination uses the hash you chose.
+Nothing else is needed: squirrel writes `local` and `sftp` destinations and
+talks to [peer nodes](/squirrel/guides/peer-sync/) itself.
 
-Syncing to a **[peer node](/squirrel/guides/peer-sync/)** does not use rclone:
-those bytes stream over the peer's own sync API. A machine whose only targets
-are peers — a laptop that only ever syncs to your other devices — needs no
-rclone installed, and its agent will not look for one.
+## Optional: kopia
 
-```sh
-brew install rclone     # macOS
-apt install rclone      # Debian / Ubuntu
-```
-
-:::tip
-Squirrel writes and owns its own `rclone.conf` (see
-[Destinations & secrets](/squirrel/configuration/destinations/)). You do **not**
-run `rclone config`, and you should not edit `rclone.conf` by hand.
-:::
-
-## Optional backends
-
-Two destination types drive an external binary rather than rclone. Install these
-only if you use them:
-
-- **[kopia](https://kopia.io)** — for [kopia destinations](/squirrel/layouts/kopia/),
-  a second independently-verifiable backup format.
+A [kopia destination](/squirrel/layouts/kopia/) needs the
+[kopia](https://kopia.io) binary on your `PATH`. Install it only if you use one.
 
 ## Next steps
 

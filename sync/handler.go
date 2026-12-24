@@ -17,28 +17,20 @@ import (
 // method are the same strings — store owns them because the offload gate
 // reads them to decide whether a component is content-verified.
 const (
-	// VerifyMethodChecksum is rclone's --checksum comparison under the
-	// first hash both backends support.
-	VerifyMethodChecksum = store.VerifyMethodChecksum
-	// VerifyMethodSizeMtime is rclone's default comparison, used for
-	// --shallow runs and forced by crypt destinations.
-	VerifyMethodSizeMtime = store.VerifyMethodSizeMtime
 	// VerifyMethodPeer is the node-sync handshake's receiver-side
 	// BLAKE3 re-hash of every delivered path.
 	VerifyMethodPeer = store.VerifyMethodPeer
 	// VerifyMethodKopia is kopia's own repository consistency check
 	// (`kopia snapshot verify`).
 	VerifyMethodKopia = store.VerifyMethodKopia
-	// VerifyMethodPresenceSize is the content-addressed push's check:
-	// rclone reported every transfer succeeded, and a follow-up listing
-	// confirmed each object and the manifest segment present at the
-	// expected size. Presence evidence is weaker than a content check
-	// (crypt remotes expose no hashes), so results carrying it stay
-	// unverified until the provider-checksum fingerprint pass lands.
+	// VerifyMethodPresenceSize is a push that confirmed what it landed
+	// present at the expected size. That is weaker than a content check, so
+	// results carrying it stay unverified until every artifact behind them
+	// is fingerprinted.
 	VerifyMethodPresenceSize = store.VerifyMethodPresenceSize
-	// VerifyMethodFingerprint upgrades a presence+size component once every
-	// object and pack backing the (volume, destination) pair is
-	// fingerprint-verified. Minted by capture and by `squirrel verify`.
+	// VerifyMethodFingerprint replaces presence+size once every object and
+	// pack backing the (volume, destination) pair carries a confirmed
+	// fingerprint.
 	VerifyMethodFingerprint = store.VerifyMethodFingerprint
 )
 
@@ -65,32 +57,15 @@ type VerifyResult struct {
 // advances the destination's durability vector under Method.
 func (v VerifyResult) Verified() bool { return v.verified }
 
-// Tools bundles the configured external-tool wrappers the curated
-// handlers drive. Rclone backs bucket targets; Kopia backs
-// kopia targets and is filled in by ToolsFor exactly when a pair needs
-// it.
-type Tools struct {
-	Rclone *Rclone
-	Kopia  *Kopia
-}
-
-// ToolsFor bundles the wrappers pairs need: the caller's configured
-// rclone wrapper plus, when any pair targets a kopia destination, a
-// kopia wrapper whose destination config files live next to the
-// squirrel config — the same directory rclone.conf is managed in.
-func ToolsFor(cfg *config.Config, pairs []Pair, rcl *Rclone) (Tools, error) {
-	tools := Tools{Rclone: rcl}
+// KopiaFor is the kopia wrapper pairs need: nil when none targets a kopia
+// destination. Its destination config files live next to the squirrel config.
+func KopiaFor(cfg *config.Config, pairs []Pair) (*Kopia, error) {
 	for _, p := range pairs {
 		if p.Destination != nil && p.Destination.Type == "kopia" {
-			kop, err := FindKopia(filepath.Dir(cfg.Path))
-			if err != nil {
-				return Tools{}, err
-			}
-			tools.Kopia = kop
-			break
+			return FindKopia(filepath.Dir(cfg.Path))
 		}
 	}
-	return tools, nil
+	return nil, nil
 }
 
 // Handler is the curated, type-determined driver for one (volume,
@@ -113,53 +88,26 @@ type Handler interface {
 }
 
 // HandlerFor returns the curated handler for p, chosen by the target's
-// declared type.
-func HandlerFor(s *store.Store, tools Tools, p Pair) (Handler, error) {
+// declared type and layout.
+func HandlerFor(s *store.Store, kopia *Kopia, p Pair) (Handler, error) {
 	switch {
 	case p.IsNode():
 		return &peerHandler{store: s, vol: p.Volume, node: p.Node}, nil
 	case p.Destination == nil:
 		return nil, errors.New("pair names no destination or node")
 	case p.Destination.Type == "kopia":
-		if tools.Kopia == nil {
-			return nil, fmt.Errorf("destination %q: kopia wrapper is required (build Tools via ToolsFor)", p.Destination.Name)
+		if kopia == nil {
+			return nil, fmt.Errorf("destination %q: kopia wrapper is required (find it with KopiaFor)", p.Destination.Name)
 		}
-		return &kopiaHandler{store: s, kopia: tools.Kopia, vol: p.Volume, dest: p.Destination}, nil
+		return &kopiaHandler{store: s, kopia: kopia, vol: p.Volume, dest: p.Destination}, nil
 	case p.Destination.Layout == config.LayoutPacked:
-		pusher, err := contentPusherFor(s, tools, p)
-		if err != nil {
-			return nil, err
-		}
-		return &packedHandler{pusher}, nil
-	case p.Destination.Layout == config.LayoutContentAddressed:
-		pusher, err := contentPusherFor(s, tools, p)
-		if err != nil {
-			return nil, err
-		}
-		return &contentAddressedHandler{pusher}, nil
-	case p.Destination.NativeMirror():
+		return &packedHandler{
+			store: s, vol: p.Volume, dest: p.Destination,
+			art: &artifactStore{destinationRoot: newDestinationRoot(s, p.Destination, p.Volume.Name)},
+		}, nil
+	default:
 		return &mirrorHandler{destinationRoot: newDestinationRoot(s, p.Destination, p.Volume.Name), vol: p.Volume}, nil
-	default:
-		if tools.Rclone == nil {
-			return nil, fmt.Errorf("destination %q: rclone wrapper is required", p.Destination.Name)
-		}
-		return &rcloneHandler{store: s, rcl: tools.Rclone, vol: p.Volume, dest: p.Destination}, nil
 	}
-}
-
-// contentPusherFor is a content layout's push: through squirrel's own
-// transport onto a native destination, through rclone onto any other.
-func contentPusherFor(s *store.Store, tools Tools, p Pair) (contentPusher, error) {
-	pusher := contentPusher{store: s, vol: p.Volume, dest: p.Destination}
-	switch {
-	case p.Destination.Native():
-		pusher.art = &transportArtifacts{destinationRoot: newDestinationRoot(s, p.Destination, p.Volume.Name)}
-	case tools.Rclone == nil:
-		return contentPusher{}, fmt.Errorf("destination %q: rclone wrapper is required", p.Destination.Name)
-	default:
-		pusher.art = &rcloneArtifacts{store: s, rcl: tools.Rclone, vol: p.Volume, dest: p.Destination}
-	}
-	return pusher, nil
 }
 
 // openDestinationTransport opens a native destination's root: a directory
@@ -189,22 +137,6 @@ func openReadOnly(ctx context.Context, dest *config.Destination) (transport, err
 	}, nil
 }
 
-// rcloneHandler pushes to an rclone-backed bucket destination via Sync.
-type rcloneHandler struct {
-	store *store.Store
-	rcl   *Rclone
-	vol   *config.Volume
-	dest  *config.Destination
-}
-
-func (h *rcloneHandler) TargetName() string { return h.dest.Name }
-
-func (h *rcloneHandler) Push(ctx context.Context, opts Options) (Report, error) {
-	return Sync(ctx, h.store, h.rcl, h.vol, h.dest, opts)
-}
-
-func (h *rcloneHandler) sealed() {}
-
 // peerHandler pushes to a peer node via the SyncNode handshake.
 type peerHandler struct {
 	store *store.Store
@@ -220,11 +152,10 @@ func (h *peerHandler) Push(ctx context.Context, opts Options) (Report, error) {
 
 func (h *peerHandler) sealed() {}
 
-// finishHandlerRun writes a handler-driven run's terminal state,
-// mirroring the rclone scaffold's finishRun contract: a FinishRun failure
+// finishHandlerRun writes a push's terminal state: a FinishRun failure
 // lands on rep.FinishErr so the caller surfaces it next to the push
-// outcome. The kopia, content-addressed, and packed handlers share it;
-// their file counts ride on rep.Verification.Files.
+// outcome. The kopia, mirror, and packed handlers share it; their file
+// counts ride on rep.Verification.Files.
 //
 // A preflight refusal (runErr wrapping ErrRefused — a kopia connect
 // without --init, a layout guard) overrides the derived status to
@@ -233,7 +164,7 @@ func (h *peerHandler) sealed() {}
 // generic failure (#157, F26).
 //
 // rep.Changed rides along as runs.changed_count where the handler set it
-// (the content-layout pushes count their manifest delta); kopia leaves it
+// (the mirror and packed pushes count their manifest delta); kopia leaves it
 // unset, since a snapshot summary reports the whole tree and no honest
 // changed count — that run keeps the conservative file_count rendering.
 func finishHandlerRun(ctx context.Context, s *store.Store, rep *Report, runErr error) {
@@ -250,29 +181,6 @@ func finishHandlerRun(ctx context.Context, s *store.Store, rep *Report, runErr e
 	}
 }
 
-// rcloneVerification derives the typed durability report for one rclone
-// mirror transfer: rclone's --checksum comparison when it was in force,
-// its size+mtime comparison otherwise. Only a fully successful checksum
-// run is verified, advancing the durability vector under
-// VerifyMethodChecksum — a method the offload gate refuses.
-//
-// A run that asked for --checksum but hit rclone's "no hashes in common"
-// fallback is downgraded to size+mtime here even though the flag was set
-// and rclone exited 0: rclone silently compared by size, so the vector
-// must not advance.
-func rcloneVerification(dest *config.Destination, opts Options, rep *Report) VerifyResult {
-	v := VerifyResult{
-		Method: VerifyMethodChecksum,
-		Files:  rep.RcloneResult.Transferred + rep.RcloneResult.Checked,
-		Bytes:  rep.RcloneResult.Bytes,
-	}
-	if EffectiveShallow(dest, opts.Shallow) || rep.RcloneResult.HashFallback {
-		v.Method = VerifyMethodSizeMtime
-	}
-	v.verified = v.Method == VerifyMethodChecksum && rep.Status == store.RunStatusSuccess
-	return v
-}
-
 // peerVerification derives the typed durability report for one node
 // sync. Both ends hash every uploaded byte and the receiver re-hashes
 // every delivered path with BLAKE3 during the handshake's verify phase,
@@ -282,6 +190,6 @@ func peerVerification(rep *Report) VerifyResult {
 		verified: rep.Status == store.RunStatusSuccess,
 		Method:   VerifyMethodPeer,
 		Files:    int64(len(rep.NodeVerify.Matched)),
-		Bytes:    rep.RcloneResult.Bytes,
+		Bytes:    rep.Transfer.Bytes,
 	}
 }

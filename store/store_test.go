@@ -1429,7 +1429,7 @@ func TestBeginRunDestinationRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BeginRun index: %v", err)
 	}
-	syncID, err := s.BeginRun(ctx, RunKindSync, vID, "nas", false)
+	syncID, err := s.BeginRun(ctx, RunKindSync, vID, "nas")
 	if err != nil {
 		t.Fatalf("BeginRun sync: %v", err)
 	}
@@ -1477,11 +1477,7 @@ func TestBeginIndexRunRecordsShallow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BeginIndexRun audit: %v", err)
 	}
-	syncShallowID, err := s.BeginRun(ctx, RunKindSync, vID, "nas", true)
-	if err != nil {
-		t.Fatalf("BeginRun sync shallow: %v", err)
-	}
-	restoreFullID, err := s.BeginRun(ctx, RunKindRestore, vID, "nas", false)
+	restoreFullID, err := s.BeginRun(ctx, RunKindRestore, vID, "nas")
 	if err != nil {
 		t.Fatalf("BeginRun restore full: %v", err)
 	}
@@ -1502,9 +1498,6 @@ func TestBeginIndexRunRecordsShallow(t *testing.T) {
 	}
 	if got := byID[auditID]; !got.Shallow.Valid || !got.Shallow.Bool {
 		t.Fatalf("audit shallow run: got %+v, want valid=true bool=true", got.Shallow)
-	}
-	if got := byID[syncShallowID]; !got.Shallow.Valid || !got.Shallow.Bool {
-		t.Fatalf("sync shallow run: got %+v, want valid=true bool=true", got.Shallow)
 	}
 	if got := byID[restoreFullID]; !got.Shallow.Valid || got.Shallow.Bool {
 		t.Fatalf("restore full run: got %+v, want valid=true bool=false", got.Shallow)
@@ -1545,7 +1538,7 @@ func TestBeginRunRejectsIndexAuditKind(t *testing.T) {
 	vID := makeVolume(t, s, "/v")
 
 	for _, kind := range []string{RunKindIndex, RunKindAudit} {
-		if _, err := s.BeginRun(ctx, kind, vID, "", false); err == nil {
+		if _, err := s.BeginRun(ctx, kind, vID, ""); err == nil {
 			t.Fatalf("BeginRun(%q) accepted, want error directing to BeginIndexRun", kind)
 		}
 	}
@@ -1574,7 +1567,7 @@ func TestLatestSuccessfulIndexRun(t *testing.T) {
 	okID, _ := s.BeginIndexRun(ctx, RunKindIndex, vID, false)
 	_ = s.FinishRun(ctx, okID, RunStatusSuccess, "", 3)
 
-	syncID, _ := s.BeginRun(ctx, RunKindSync, vID, "nas", false)
+	syncID, _ := s.BeginRun(ctx, RunKindSync, vID, "nas")
 	_ = s.FinishRun(ctx, syncID, RunStatusSuccess, "", 3)
 
 	got, err := s.LatestSuccessfulIndexRun(ctx, vID)
@@ -1610,9 +1603,9 @@ func TestLatestSuccessfulRunsByVolumeAndKind(t *testing.T) {
 	_ = s.FinishRun(ctx, oldIdx, RunStatusSuccess, "", 10)
 	failIdx, _ := s.BeginIndexRun(ctx, RunKindIndex, volA, false)
 	_ = s.FinishRun(ctx, failIdx, RunStatusFailed, "boom", 0)
-	syncNas, _ := s.BeginRun(ctx, RunKindSync, volA, "nas", false)
+	syncNas, _ := s.BeginRun(ctx, RunKindSync, volA, "nas")
 	_ = s.FinishRun(ctx, syncNas, RunStatusPartial, "", 5)
-	syncS3, _ := s.BeginRun(ctx, RunKindSync, volA, "s3", false)
+	syncS3, _ := s.BeginRun(ctx, RunKindSync, volA, "s3")
 	_ = s.FinishRun(ctx, syncS3, RunStatusSuccess, "", 5)
 
 	// volB: only a single successful index, no sync. The map should
@@ -1689,7 +1682,7 @@ func TestFreshV6SelfNodeRow(t *testing.T) {
 // TestOpenRejectsInvalidNodeName guards the identifier rule that the
 // config layer also enforces — programmatic callers that bypass config
 // should still be unable to seed a self row with a name later layers
-// (sync wire, rclone.conf section, destination subfolder) would reject.
+// (sync wire, config key, destination subfolder) would reject.
 func TestOpenRejectsInvalidNodeName(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "test.db")
 	_, err := OpenWithOptions(dsn, OpenOptions{NodeName: "has spaces"})
@@ -2700,7 +2693,7 @@ func TestListRunsByPeer(t *testing.T) {
 	r1, _ := s.BeginPeerSyncRun(ctx, vID, peerA.ID, 101, "peer-a")
 	r2, _ := s.BeginPeerSyncRun(ctx, vID, peerA.ID, 102, "peer-a")
 	r3, _ := s.BeginPeerSyncRun(ctx, vID, peerB.ID, 201, "peer-b")
-	bucketRun, _ := s.BeginRun(ctx, RunKindSync, vID, "scratch", false)
+	bucketRun, _ := s.BeginRun(ctx, RunKindSync, vID, "scratch")
 	_ = bucketRun
 	_ = makeRun(t, s, vID) // an index run, to confirm it's excluded too
 	_ = r3
@@ -3107,7 +3100,7 @@ func TestMarkMissingStampsRunIDAndCount(t *testing.T) {
 // store layer. Many goroutines race to start the same (volume,
 // destination) sync; the BEGIN IMMEDIATE wrap inside
 // BeginSyncRunIfClear must serialise them so exactly one inserts and
-// the rest see the inserted row as the blocker. This is the rclone-free
+// the rest see the inserted row as the blocker. This is the store-level
 // companion to TestRunPairRefusesConcurrentInvocations in the sync
 // package.
 func TestBeginSyncRunIfClearAtomic(t *testing.T) {
@@ -3212,46 +3205,49 @@ func TestBeginSyncRunIfClearRejectsEmptyDestination(t *testing.T) {
 	}
 }
 
-// TestBeginSyncRunIfClearRecordsShallow pins M1 on the production sync
-// gate: a run started with Shallow:true persists shallow=1 so a forensic
-// reader can tell the transfer skipped the checksum comparison, while
-// Shallow:false (the default, checksum comparison) persists shallow=0.
-func TestBeginSyncRunIfClearRecordsShallow(t *testing.T) {
-	dsn := filepath.Join(t.TempDir(), "test.db")
-	s, err := Open(dsn)
+// TestOnlyAnInitiatedNodeSyncRecordsShallow: a set runs.shallow on a sync row
+// is what marks the pushing side of a node sync, so a destination push and a
+// refusal leave it NULL.
+func TestOnlyAnInitiatedNodeSyncRecordsShallow(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
 	defer s.Close()
 	ctx := context.Background()
 	vID := makeVolume(t, s, "/v")
-
-	shallowID, _, err := s.BeginSyncRunIfClear(ctx, SyncRunSpec{
-		VolumeID: vID, Destination: "nas", Shallow: true,
-	})
+	self, err := s.GetSelfNode(ctx)
 	if err != nil {
-		t.Fatalf("BeginSyncRunIfClear shallow: %v", err)
-	}
-	fullID, _, err := s.BeginSyncRunIfClear(ctx, SyncRunSpec{
-		VolumeID: vID, Destination: "scratch", Shallow: false,
-	})
-	if err != nil {
-		t.Fatalf("BeginSyncRunIfClear full: %v", err)
+		t.Fatalf("GetSelfNode: %v", err)
 	}
 
-	shallowRun, err := s.GetRun(ctx, shallowID)
+	peerID, _, err := s.BeginSyncRunIfClear(ctx, SyncRunSpec{
+		VolumeID: vID, Destination: "nas", PeerNodeID: sql.NullInt64{Int64: self.ID, Valid: true},
+	})
 	if err != nil {
-		t.Fatalf("GetRun shallow: %v", err)
+		t.Fatalf("BeginSyncRunIfClear node: %v", err)
 	}
-	if !shallowRun.Shallow.Valid || !shallowRun.Shallow.Bool {
-		t.Fatalf("shallow sync run: got %+v, want valid=true bool=true", shallowRun.Shallow)
-	}
-	fullRun, err := s.GetRun(ctx, fullID)
+	pushID, _, err := s.BeginSyncRunIfClear(ctx, SyncRunSpec{VolumeID: vID, Destination: "scratch"})
 	if err != nil {
-		t.Fatalf("GetRun full: %v", err)
+		t.Fatalf("BeginSyncRunIfClear destination: %v", err)
 	}
-	if !fullRun.Shallow.Valid || fullRun.Shallow.Bool {
-		t.Fatalf("full sync run: got %+v, want valid=true bool=false", fullRun.Shallow)
+	refusalID, err := s.BeginRun(ctx, RunKindSync, vID, "offsite")
+	if err != nil {
+		t.Fatalf("BeginRun: %v", err)
+	}
+
+	for id, want := range map[int64]sql.NullBool{
+		peerID:    {Valid: true},
+		pushID:    {},
+		refusalID: {},
+	} {
+		run, err := s.GetRun(ctx, id)
+		if err != nil {
+			t.Fatalf("GetRun %d: %v", id, err)
+		}
+		if run.Shallow != want {
+			t.Fatalf("run %s shallow = %+v, want %+v", run.Destination.String, run.Shallow, want)
+		}
 	}
 }
 

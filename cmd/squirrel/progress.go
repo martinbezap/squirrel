@@ -88,7 +88,7 @@ func (p *progressPrinter) clear() {
 // format renders one event into a single line. Stage selects the shape:
 // the index path reports counts + throughput + current path (no total is
 // known up front), while the sync path reports done/total files and bytes
-// with an ETA once rclone has announced the total.
+// with an ETA once the transfer has announced the total.
 func (p *progressPrinter) format(ev runevents.Progress) string {
 	rate := p.rate(ev.BytesDone)
 	switch ev.Stage {

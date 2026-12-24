@@ -21,7 +21,7 @@ var errGuardRefused = errors.New("the name guard refuses this operation")
 type nameGuard struct {
 	volumeDir string // the volume's directory under the destination root
 	runID     int64  // the push holding the guard
-	// content marks a content-addressed or packed push, whose commits land
+	// content marks a packed push, whose commits land
 	// on artifact names (see artifact); displacement is a mirror's alone.
 	content bool
 	// bootstrap lets a push under --init write the volume marker, before
@@ -54,7 +54,7 @@ const (
 //     <volume>/.squirrel-staging/fold-probe-é;
 //   - Rename from this run's staging onto a snapshot name (the ride-along),
 //     or onto what the layout commits: a live name for a mirror, an
-//     artifact name for a content layout (see artifact);
+//     artifact name for the packed layout (see artifact);
 //   - for a mirror, Rename of a live name to the same path under this
 //     run's history (a displacement):
 //     <volume>/.squirrel-history/run-<this run>/<path>.
@@ -90,7 +90,7 @@ func (g nameGuard) commitTarget(name string) bool {
 	return ok
 }
 
-// artifact reports whether name is one a content layout's run commits: a
+// artifact reports whether name is one a packed push commits: a
 // content object, objects/<hex>; a pack, packs/<hex>; this run's placement
 // map, packs/map-<run>; or this run's manifest segment,
 // <volume>/index/run-<run>.

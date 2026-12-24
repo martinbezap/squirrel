@@ -22,14 +22,6 @@ type ReadinessOptions struct {
 	// same time-based staleness gate an offload would apply. Zero disables
 	// the staleness policy.
 	MaxEvidenceAge time.Duration
-	// VerifyCadenced is Options.VerifyCadenced: the required targets under
-	// an effective local verify cadence, from
-	// config.Config.VerifyCadencedTargets. It must be the same set the real
-	// offload passes — it widens the gate for locally-advanced
-	// fingerprint-verified components, so a readiness call that omitted it
-	// would report fewer bytes than an offload would actually move. Nil is
-	// a valid empty set.
-	VerifyCadenced map[string]bool
 }
 
 // ReadinessReport totals what an offload of the whole volume would move
@@ -51,7 +43,7 @@ type ReadinessReport struct {
 // pass the offload gate for the volume — the "N GB offloadable now"
 // decision-support number (friction log F17) without the side effects of
 // `offload --dry-run`. It reads only the local index (durability vectors,
-// scan-back fingerprints), opens no run, reads no disk bytes, validates no
+// recorded fingerprints), opens no run, reads no disk bytes, validates no
 // volume marker, and deletes nothing, so it is safe to call from a
 // read-only introspection surface at any time.
 //
@@ -65,7 +57,7 @@ func Readiness(ctx context.Context, s *store.Store, opts ReadinessOptions) (Read
 		return ReadinessReport{Applicable: false}, nil
 	}
 	now := time.Now()
-	g, err := loadGate(ctx, s, opts.VolumeID, opts.Require, now.UnixNano(), opts.MaxEvidenceAge, opts.VerifyCadenced)
+	g, err := loadGate(ctx, s, opts.VolumeID, opts.Require, now.UnixNano(), opts.MaxEvidenceAge)
 	if err != nil {
 		return ReadinessReport{}, err
 	}

@@ -17,9 +17,9 @@ func TestVerifyUnknownDestination(t *testing.T) {
 	}
 }
 
-// TestVerifyNativeMirrorNeedsNoRclone: a local mirror is verifiable, and a
-// pass over one with nothing recorded yet runs without rclone.
-func TestVerifyNativeMirrorNeedsNoRclone(t *testing.T) {
+// TestVerifyMirrorWithNothingRecorded: a local mirror is verifiable, and a
+// pass over one with nothing recorded yet succeeds.
+func TestVerifyMirrorWithNothingRecorded(t *testing.T) {
 	fx := writeSyncFixture(t)
 	t.Setenv("PATH", t.TempDir())
 	out := runCLI(t, "verify", "scratch", "--config", fx.configPath)
@@ -28,15 +28,15 @@ func TestVerifyNativeMirrorNeedsNoRclone(t *testing.T) {
 	}
 }
 
-// TestVerifyTargetNamesRefusesRcloneMirrors: an rclone mirror records
-// nothing to re-check, so naming one is refused, and a config holding only
-// such mirrors has no verify targets.
-func TestVerifyTargetNamesRefusesRcloneMirrors(t *testing.T) {
+// TestVerifyTargetNamesRefusesKopia: squirrel keeps no records of what kopia
+// stored, so naming a kopia repository is refused, and a config holding only
+// such repositories has no verify targets.
+func TestVerifyTargetNamesRefusesKopia(t *testing.T) {
 	cfg := &config.Config{Path: "squirrel.toml", Destinations: map[string]*config.Destination{
-		"cloudbox": {Name: "cloudbox", Type: "sftp", Layout: config.LayoutMirror, Crypt: &config.Crypt{Password: "x"}},
+		"vault": {Name: "vault", Type: "kopia"},
 	}}
-	if _, err := verifyTargetNames(cfg, "cloudbox"); err == nil || !strings.Contains(err.Error(), "rclone mirror") {
-		t.Fatalf("err = %v, want an rclone-mirror refusal", err)
+	if _, err := verifyTargetNames(cfg, "vault"); err == nil || !strings.Contains(err.Error(), "kopia repository") {
+		t.Fatalf("err = %v, want a kopia refusal", err)
 	}
 	if _, err := verifyTargetNames(cfg, ""); err == nil || !strings.Contains(err.Error(), "no verifiable destinations") {
 		t.Fatalf("err = %v, want no-destinations refusal", err)
@@ -48,11 +48,11 @@ func TestVerifyTargetNamesRefusesRcloneMirrors(t *testing.T) {
 // stderr — never the misleading "no recorded objects" summary.
 func TestPrintVerifyReportErrorSuppressesSummary(t *testing.T) {
 	var out, errOut strings.Builder
-	printVerifyReport(&out, &errOut, sync.RemoteVerifyReport{Destination: "offsite"}, errors.New("rclone exploded"))
+	printVerifyReport(&out, &errOut, sync.RemoteVerifyReport{Destination: "offsite"}, errors.New("transport exploded"))
 	if out.Len() != 0 {
 		t.Fatalf("stdout = %q, want empty on an error run", out.String())
 	}
-	if !strings.Contains(errOut.String(), "rclone exploded") {
+	if !strings.Contains(errOut.String(), "transport exploded") {
 		t.Fatalf("stderr = %q, want the error surfaced", errOut.String())
 	}
 }
@@ -64,5 +64,26 @@ func TestPrintVerifyReportCleanEmptyShowsSummary(t *testing.T) {
 	printVerifyReport(&out, &errOut, sync.RemoteVerifyReport{Destination: "offsite"}, nil)
 	if !strings.Contains(out.String(), "nothing recorded to verify") {
 		t.Fatalf("stdout = %q, want the no-objects summary on a clean run", out.String())
+	}
+}
+
+// TestPrintVerifyReportShowsTheAlarmBesideAnError: a pass that raised the
+// alarm and then failed on an unreadable file still says that it did.
+func TestPrintVerifyReportShowsTheAlarmBesideAnError(t *testing.T) {
+	var out, errOut strings.Builder
+	rep := sync.RemoteVerifyReport{Destination: "offsite", PathsMissing: []string{"pics/a.txt"}, AlarmRaised: true}
+	printVerifyReport(&out, &errOut, rep, errors.New("1 file(s) could not be read"))
+	if !strings.Contains(errOut.String(), "ALARM offsite") {
+		t.Fatalf("stderr = %q, want the raised alarm", errOut.String())
+	}
+}
+
+// TestPrintVerifyReportShowsAKeptAlarmWithNothingRecorded: a pass with
+// nothing left to check still says why the alarm stays.
+func TestPrintVerifyReportShowsAKeptAlarmWithNothingRecorded(t *testing.T) {
+	var out, errOut strings.Builder
+	printVerifyReport(&out, &errOut, sync.RemoteVerifyReport{Destination: "offsite", AlarmKept: "because"}, nil)
+	if !strings.Contains(out.String(), "standing alarm stays: because") {
+		t.Fatalf("stdout = %q, want the kept alarm", out.String())
 	}
 }

@@ -12,8 +12,8 @@ import (
 	"github.com/mbertschler/squirrel/volmark"
 )
 
-// TestMirrorPushOverSFTP: a plain sftp mirror pushes natively with no
-// rclone wrapper. --init writes the marker through the transport, a
+// TestMirrorPushOverSFTP: a plain sftp mirror pushes natively.
+// --init writes the marker through the transport, a
 // changed path moves its prior version into history, and every run
 // leaves its receipt. Nothing is read back, so no row records a
 // fingerprint and the vector stays presence+size.

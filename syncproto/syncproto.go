@@ -138,7 +138,7 @@ const ProtocolVersionContested = 3
 // ProtocolVersionInlineTransfer moves the bytes themselves onto the
 // sync API. Up to ProtocolVersionContested the initiator negotiated a
 // plan over HTTP and then delivered the bytes out-of-band, through an
-// rclone target prefix the operator configured separately (`[nodes.X]
+// file transfer target the operator configured separately (`[nodes.X]
 // path`) and squirrel could not validate: a directory that existed but
 // was not the peer's storage looked identical to a correct one, and the
 // bytes landed somewhere the receiver never saw (friction log F34).
@@ -465,7 +465,7 @@ type DurabilityResponse struct {
 // DurabilityComponent is one destination-vector component: the highest
 // origin-space run of OriginNode's content the responding node has
 // verified durable on Destination. Destination names live in the flat
-// target namespace shared by buckets and peers; OriginNode is a node
+// target namespace shared by destinations and peers; OriginNode is a node
 // name (the cross-node identity), and OriginRun is in that node's run
 // space. UpdatedAtNs is when the responding node last advanced or
 // re-confirmed the component. VerifyMethod names the comparison that
@@ -522,11 +522,10 @@ type DurabilityFreshness struct {
 
 // DestinationCapability advertises one destination the responding node
 // owns and whether it can ever gate offload. Destination is in the flat
-// target namespace shared by buckets and peers. CanGate is the responder's
+// target namespace shared by destinations and peers. CanGate is the responder's
 // own config.Destination.CanEverGateOffload verdict: false marks a
-// structurally-incapable shape (today, a crypt mirror — the overlay hides
-// the content hash and the mirror layout keeps no fingerprint to upgrade
-// it), and Reason names that gap verbatim for the puller's abort message.
+// structurally-incapable shape (today, an sftp mirror, which reads nothing
+// back and records no fingerprint), and Reason names that gap verbatim for the puller's abort message.
 // The puller runs no predicate of its own on a relayed target — it has no
 // config for it — so it trusts the owning peer's verdict, exactly as it
 // trusts that peer's durability assertions (SAFETY-AUDIT.md D1). Reason is

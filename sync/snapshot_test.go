@@ -8,13 +8,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/index"
 	"github.com/mbertschler/squirrel/store"
 )
 
-// snapshotterFor builds a Snapshotter wired to the fixture's store and
-// rclone wrapper, with the local tier pointed at a fresh temp dir.
+// snapshotterFor builds a Snapshotter wired to the fixture's store, with the local tier pointed at a fresh temp dir.
 func (f *syncFixture) snapshotterFor(t *testing.T, cfg SnapshotConfig) *Snapshotter {
 	t.Helper()
 	if cfg.Dir == "" {
@@ -33,6 +31,15 @@ func globOne(t *testing.T, pattern string) string {
 		t.Fatalf("glob %s = %d matches, want exactly 1: %v", pattern, len(matches), matches)
 	}
 	return matches[0]
+}
+
+// requireNoSnapshots fails when an index snapshot reached the destination.
+func requireNoSnapshots(t *testing.T, f *syncFixture) {
+	t.Helper()
+	snaps, err := filepath.Glob(filepath.Join(f.dest.Root, f.vol.Name, IndexDirName, "*.db"))
+	if err != nil || len(snaps) != 0 {
+		t.Fatalf("destination snapshots = %v, %v; want none", snaps, err)
+	}
 }
 
 // TestSyncCloudRideAlong is the headline acceptance: after a successful
@@ -61,7 +68,7 @@ func TestSyncCloudRideAlong(t *testing.T) {
 
 	localDir := t.TempDir()
 	sn := f.snapshotterFor(t, SnapshotConfig{Dir: localDir, Keep: 7, Cloud: true, CloudKeep: 7})
-	rep, err := Sync(context.Background(), f.store, f.rcl, f.vol, f.dest, Options{Snapshot: sn})
+	rep, err := f.sync(Options{Snapshot: sn})
 	if err != nil {
 		t.Fatalf("Sync: %v (rep=%+v)", err, rep)
 	}
@@ -121,7 +128,7 @@ func TestSyncCloudDisabledKeepsLocalSnapshot(t *testing.T) {
 
 	localDir := t.TempDir()
 	sn := f.snapshotterFor(t, SnapshotConfig{Dir: localDir, Keep: 7, Cloud: false, CloudKeep: 7})
-	rep, err := Sync(context.Background(), f.store, f.rcl, f.vol, f.dest, Options{Snapshot: sn})
+	rep, err := f.sync(Options{Snapshot: sn})
 	if err != nil {
 		t.Fatalf("Sync: %v", err)
 	}
@@ -132,9 +139,7 @@ func TestSyncCloudDisabledKeepsLocalSnapshot(t *testing.T) {
 		t.Fatalf("local backups dir missing: %v", err)
 	}
 	globOne(t, filepath.Join(localDir, "index-*-run-*.db"))
-	if _, err := os.Stat(filepath.Join(f.dest.Root, f.vol.Name, IndexDirName)); !os.IsNotExist(err) {
-		t.Fatalf("cloud .squirrel-index exists with cloud=false (err=%v)", err)
-	}
+	requireNoSnapshots(t, f)
 }
 
 // TestSyncNoSnapshotterIsNoOp: a nil Options.Snapshot (feature disabled,
@@ -146,16 +151,14 @@ func TestSyncNoSnapshotterIsNoOp(t *testing.T) {
 	}
 	f.runIndex(t)
 
-	rep, err := Sync(context.Background(), f.store, f.rcl, f.vol, f.dest, Options{})
+	rep, err := f.sync(Options{})
 	if err != nil {
 		t.Fatalf("Sync: %v", err)
 	}
 	if rep.SnapshotErr != nil {
 		t.Fatalf("SnapshotErr = %v, want nil", rep.SnapshotErr)
 	}
-	if _, err := os.Stat(filepath.Join(f.dest.Root, f.vol.Name, IndexDirName)); !os.IsNotExist(err) {
-		t.Fatalf("snapshot taken with no Snapshotter (err=%v)", err)
-	}
+	requireNoSnapshots(t, f)
 }
 
 // TestSnapshotErrorDoesNotFailSync injects a backup failure (the local
@@ -176,7 +179,7 @@ func TestSnapshotErrorDoesNotFailSync(t *testing.T) {
 	}
 	sn := NewSnapshotter(f.store, SnapshotConfig{Dir: filepath.Join(blocker, "backups"), Keep: 7, Cloud: true, CloudKeep: 7})
 
-	rep, err := Sync(context.Background(), f.store, f.rcl, f.vol, f.dest, Options{Snapshot: sn})
+	rep, err := f.sync(Options{Snapshot: sn})
 	if err != nil {
 		t.Fatalf("Sync returned error for a snapshot-only failure: %v", err)
 	}
@@ -210,7 +213,7 @@ func TestCloudRotationBoundsDir(t *testing.T) {
 	var names []string
 	for i := 0; i < 3; i++ {
 		sn := f.snapshotterFor(t, SnapshotConfig{Dir: t.TempDir(), Keep: 7, Cloud: true, CloudKeep: 2})
-		rep, err := Sync(context.Background(), f.store, f.rcl, f.vol, f.dest, Options{Snapshot: sn})
+		rep, err := f.sync(Options{Snapshot: sn})
 		if err != nil {
 			t.Fatalf("Sync %d: %v", i, err)
 		}
@@ -343,7 +346,7 @@ func TestSyncFiltersOutIndexDirFromSource(t *testing.T) {
 	// No snapshotter here: we are asserting the *data sync* filter, not the
 	// ride-along, so any .squirrel-index at the destination would be from
 	// the source tree leaking through.
-	if _, err := Sync(context.Background(), f.store, f.rcl, f.vol, f.dest, Options{}); err != nil {
+	if _, err := f.sync(Options{}); err != nil {
 		t.Fatalf("Sync: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(f.dest.Root, f.vol.Name, IndexDirName, "stale.db")); err == nil {
@@ -365,40 +368,10 @@ func TestReservedSyncPathCoversIndexDir(t *testing.T) {
 	}
 }
 
-// TestBuildArgsFilterIndexDir asserts both the sync and restore arg
-// builders carry the .squirrel-index filter.
-func TestBuildArgsFilterIndexDir(t *testing.T) {
-	vol := &config.Volume{Name: "pics", Path: "/tmp/pics"}
-	dest := &config.Destination{Name: "scratch", Type: "local", Root: "/tmp/dst"}
-
-	syncArgs, err := buildRcloneArgs(vol, dest, 1, Options{})
-	if err != nil {
-		t.Fatalf("buildRcloneArgs: %v", err)
-	}
-	if !argsHaveFilter(syncArgs, "- /"+IndexDirName+"/**") {
-		t.Fatalf("sync args missing .squirrel-index filter: %v", syncArgs)
-	}
-	restoreArgs := buildRestoreArgs(vol, dest, 1, RestoreOptions{})
-	if !argsHaveFilter(restoreArgs, "- /"+IndexDirName+"/**") {
-		t.Fatalf("restore args missing .squirrel-index filter: %v", restoreArgs)
-	}
-}
-
-func argsHaveFilter(args []string, want string) bool {
-	for i, a := range args {
-		if a == "--filter" && i+1 < len(args) && args[i+1] == want {
-			return true
-		}
-	}
-	return false
-}
-
-// TestSnapshotterWithoutRcloneServesPeerPairs pins the coupling that lets
-// a peer-only or kopia-only sync run on a host with no rclone installed:
-// the Snapshotter holds no rclone wrapper, and the handlers that have no
-// ride-along (peer sync, kopia) pass no shelf, so it still takes its local
-// snapshot.
-func TestSnapshotterWithoutRcloneServesPeerPairs(t *testing.T) {
+// TestSnapshotterServesPeerPairs: the handlers that have no ride-along
+// (peer sync, kopia) pass no shelf, and the Snapshotter still takes its
+// local snapshot.
+func TestSnapshotterServesPeerPairs(t *testing.T) {
 	f := setupFixture(t)
 	sn := NewSnapshotter(f.store, SnapshotConfig{
 		Dir: filepath.Join(t.TempDir(), "backups"), Keep: 7, Cloud: true, CloudKeep: 7,
@@ -408,6 +381,6 @@ func TestSnapshotterWithoutRcloneServesPeerPairs(t *testing.T) {
 	sn.afterSync(context.Background(), rep, nil)
 
 	if rep.SnapshotErr != nil {
-		t.Fatalf("SnapshotErr = %v, want the local snapshot to succeed without rclone", rep.SnapshotErr)
+		t.Fatalf("SnapshotErr = %v, want the local snapshot to succeed", rep.SnapshotErr)
 	}
 }

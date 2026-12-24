@@ -1,111 +1,218 @@
 ---
 title: Offsite verification
-description: squirrel verify re-checks what squirrel stored — content-addressed and packed objects by their fingerprint, a native mirror's copies by size and mtime, and on a local disk by BLAKE3.
+description: squirrel verify re-checks what squirrel stored — packed objects and packs by their fingerprint, a mirror's copies by size and mtime, and on a local disk by BLAKE3.
 ---
 
-Cold archive storage is exactly the copy you can't cheaply re-download and
-re-hash. [Content-addressed](/squirrel/layouts/content-addressed/) and
-[packed](/squirrel/layouts/packed/) destinations on a bucket therefore get a
-metadata-only integrity check: the **scan-back fingerprint**. A destination
-squirrel writes itself — `local`, or `sftp` without crypt — is re-hashed in
-full instead (below).
-
-## How the scan-back fingerprint works
-
-After each object upload is confirmed, squirrel reads the *provider's own
-checksum* of the stored bytes (the ciphertext, for `crypt` destinations) back
-from the remote and records it in the index next to the upload.
-
-Verification then re-fetches the same metadata later and compares **provider
-value then vs provider value now** — squirrel never recomputes a provider
-checksum, so provider-specific composite forms are handled as opaque strings, and
-on a bucket **no object body is ever transferred**.
-
-The read is done via a direct S3 `ListObjectsV2` for `s3`, `rclone lsjson
---hash` for every other backend rclone writes, and squirrel's own transport for
-a destination it writes itself (below).
-
-## What gets recorded, by backend
-
-- **`s3`** — the object **ETag**, recorded as `etag-md5` for a single-part
-  upload's whole-object MD5, or `etag-md5-composite` for a multipart object's
-  `<hex>-<parts>` value, stored verbatim either way. The ETag is read straight
-  from the S3 API with a paginated `ListObjectsV2` over the `objects/` prefix,
-  *not* through rclone: rclone funnels every hash read through `Object.Hash(MD5)`,
-  which returns an empty string for a composite ETag, so a multipart (or
-  client-encrypted, always-streamed) object would otherwise never expose a
-  fingerprint. Listing is archive-tier-safe (no per-object `HEAD`, no restore),
-  and the composite ETag is fixed at upload time and unaffected by later
-  storage-class transitions or server-side encryption. For S3-compatible
-  providers whose endpoint the client addresses wrongly, set `force_path_style =
-  true`.
-- **`local`** — the BLAKE3 of the stored bytes, which squirrel reads back itself,
-  past the page cache where the system allows: as each object or pack lands,
-  before it gets its name, and on every verify pass. Here the fingerprint is a
-  content check too: an object's BLAKE3 must equal its name, a pack's its key.
-- **`sftp`** — the checksum computed server-side by the remote's hash command.
-  Content-addressed sftp destinations, and packed ones without crypt, default
-  to **SHA-256** (`hash_algo = "sha256"`); set `hash_algo` if your server only
-  offers another type. Without `crypt` squirrel runs the command itself — `md5sum`, `sha1sum`,
-  `sha256sum` or `b3sum`, probed once per session — on the staged copy before it
-  gets its name, and checks the answer against the bytes it sent. A server that
-  runs no programs leaves every fingerprint pending, with a warning. The command
-  line carries only the destination root and the artifact's hex name, and only
-  when both hold nothing but letters, digits, `.`, `_`, `-` and `/`.
-- **other backends** — whatever hash `rclone lsjson --hash` exposes, recorded
-  under its rclone hash name (e.g. `sha1` on b2). A backend exposing no checksum
-  leaves the fingerprint pending, with a warning in the sync output.
-
-## Running verify
-
-Re-verify a destination (or every destination verify covers) at any time:
+A copy that was good when it landed can rot, be changed or disappear.
+`squirrel verify` checks a destination again, long after the push.
 
 ```sh
 squirrel verify archive
 squirrel verify
 ```
 
-With no argument, `verify` covers every content-addressed or packed destination
-and every [native mirror](#native-mirrors) in config. An explicit destination
-must be one of those, else it errors: a mirror rclone writes records nothing to
-re-check.
+With no argument, `verify` covers every [packed](/squirrel/layouts/packed/)
+destination and every [mirror](/squirrel/layouts/mirror/) in config.
+[Kopia](/squirrel/layouts/kopia/) destinations check themselves during sync.
 
-The pass lists the destination's `objects/` directory once (batched, and
-metadata-only on a bucket; on a `local` destination squirrel re-reads every
-recorded artifact, on plain sftp the server re-hashes each one), then per
-recorded object:
+## What a pass can tell you
 
-- a **match** stamps the object verified in the index;
-- an object **without a fingerprint yet** (uploaded before this feature, or whose
-  capture failed) gets one recorded and is counted separately;
-- an object an sftp server **cannot hash this pass** — its hash command is
-  gone, or the object was fingerprinted under another `hash_algo` — is counted
-  as `unchecked`: neither re-confirmed nor a finding;
-- a **mismatch or missing object** prints one loud line per object and exits
-  non-zero — that is potential offsite corruption or tampering, and squirrel
-  deliberately leaves both the destination and the recorded fingerprint untouched
-  for inspection.
+| Destination | A pass checks |
+|---|---|
+| Packed, `local` | every recorded object and pack, read back in full through BLAKE3 |
+| Packed, `sftp` with a hash command | every recorded object and pack, hashed again by the server |
+| Packed, `sftp` without one | only that every recorded file is still listed, **not what it holds** |
+| Mirror, `local` | every copy's size and mtime, every unverified copy read back, and a tenth of the stored bytes besides |
+| Mirror, `sftp` | every copy's size and mtime |
 
-Each pass is recorded as an `audit` run, with the destination and counters in the
-run's audit trail.
+## Fingerprints
 
-## A clean pass unlocks offload
+On a packed destination squirrel records a **fingerprint** for every object and
+pack: a hash of the stored file as the destination itself returns it. One per
+pack covers all the files inside it.
 
-Verification is not only a bitrot check — it is what makes a cold-archive
-destination usable by [`offload`](/squirrel/guides/offloading/). Content-addressed
-and packed uploads are recorded as `presence+size` at write time, and the offload
-gate refuses that method. When a pass leaves every object and pack of a
-(volume, destination) pair fingerprint-verified, squirrel **upgrades the
-durability vector to a content-verified method** and re-attempts any advance that
-was held back, relaying the upgraded method to peers.
+- **`local`** — the BLAKE3 of the stored bytes, which squirrel reads back, past
+  the page cache where the system allows.
+- **`sftp`** — the answer of a hash command on the server: `sha256sum` by
+  default, or `md5sum`, `sha1sum` or `b3sum` through `hash_algo` (`md5`, `sha1`,
+  `sha256`, `blake3`). squirrel tries the command on a known input once per
+  session, and at push time compares its answer with the bytes it sent. The
+  command line carries only the destination root and the file's hex name, and
+  only when both hold nothing but letters, digits, `.`, `_`, `-` and `/`.
 
-A push whose objects all got their fingerprint as they landed advances the
-vector content-verified by itself: squirrel reads each one back on a local disk,
-hashes it with the server's command on sftp, and scans it back right after the
-upload elsewhere. Where a fingerprint stays pending — a server that runs no
-programs, a backend that exposes none at upload — the sequence is sync → verify
-→ offloadable, not sync → offloadable. Giving verify [its own agent cadence](/squirrel/guides/agent/)
-(`verify_every`) keeps that unattended.
+```toml
+[destinations.archive]
+# ...
+hash_algo    = "sha256"  # packed sftp only
+verify_every = "168h"    # the agent runs verify on this cadence
+```
+
+## Servers without a hash command
+
+Some SFTP servers take files and run nothing. A root path with other characters
+than those above has the same effect. A packed push to such a server succeeds
+with a warning, and every fingerprint stays **pending**:
+
+- the durability evidence is recorded as `presence+size`, and
+  [offload](/squirrel/guides/offloading/) never frees a file that has no
+  fingerprint;
+- `verify` counts the files as `pending`, and notices only the ones that are
+  gone;
+- [`squirrel restore`](/squirrel/guides/restore/) still checks every file it
+  brings back against its BLAKE3.
+
+A fingerprint is recorded only as a file lands, where the server's hash is
+compared with what was sent. A file that landed without one stays `pending` for
+good, and the evidence of a volume that holds such a file, or held it once, stays
+`presence+size`, also after you delete or offload it. This machine still offloads
+the files that have their own fingerprint. A peer can't check single files, so it
+offloads none on this machine's evidence.
+
+:::caution[Set up the hash command before the first push]
+A sync alone never sends those files again. If the server gets a hash command
+later, have them sent again to the same `root` as in
+[Repairing a lost object or pack](#repairing-a-lost-object-or-pack), with nothing
+to move away.
+
+The sync uploads every file that is on this machine and checks it. Where the
+name already holds those bytes, the file there stays and the second copy remains
+under `<volume>/.squirrel-staging/`, so the server needs that much room. An
+offloaded file you did not restore stays without a fingerprint.
+:::
+
+## Reading a pass
+
+Per recorded object or pack:
+
+- a **match** stamps it verified in the index;
+- one that **landed without a fingerprint** stays `pending`: verify checks only
+  that it is there;
+- one an sftp server **cannot hash this pass** — its hash command is gone, or the
+  file was fingerprinted under another `hash_algo` — is counted as `unchecked`:
+  neither re-confirmed nor a finding;
+- a **mismatch or missing file** prints one loud line and exits non-zero — that
+  is potential corruption or tampering.
+
+For such a finding squirrel leaves the destination as it is and keeps the
+recorded fingerprint, for inspection and for the next comparison. The object or
+pack loses its verified mark, and every volume with a file in it drops to
+`presence+size`: [offload](/squirrel/guides/offloading/) refuses the files in
+that object or pack, and peers offload nothing of the volume on this machine's
+evidence. A peer learns of it at its next durability pull. Acknowledging the
+alarm changes none of this.
+
+A pass that cannot check a file (`unchecked`) withdraws nothing for it. A file
+it fails to read loses its verified mark, without an alarm, and every volume with
+a file in it drops to `presence+size`, until a pass reads the right bytes again.
+It doesn't stop the pass: the pass checks all the others, records what is missing
+or changed, then fails and renews no evidence. It stops at once, changing nothing
+more, when a volume's marker can't be read any more: the disk or the server is
+gone.
+
+A pass first reads each volume's `.squirrel-volume` marker and stops, checking
+nothing, when one is missing: an unmounted disk must not read as every copy
+gone. Each pass is recorded as an `audit` run, with the destination and counters
+in the run's audit trail.
+
+## When nothing verified proves a file
+
+[`offload`](/squirrel/guides/offloading/) frees a file only while something
+verified proves it on each required destination. Otherwise it refuses the file as
+**not content-verified**. `squirrel verify <destination>` shows which case you
+have.
+
+### An object or pack is gone, changed or unreadable
+
+See [Repairing a lost object or pack](#repairing-a-lost-object-or-pack).
+
+### A mirror copy is gone or changed
+
+If the file is still on this machine, the next sync writes it again, and the pass
+after it clears the alarm:
+
+```sh
+squirrel sync <volume> --to <destination>
+squirrel verify <destination>
+```
+
+For an [offloaded](/squirrel/guides/offloading/) file, first bring it back from
+a destination that holds it, then run the two commands above. The mirror itself
+does when it has the same content at another path or in its history:
+
+```sh
+squirrel restore <volume> --from <destination> --in-place
+squirrel index <volume>
+```
+
+When no destination holds it, the file is lost. Note which one it was, then run
+`squirrel verify ack <destination>`. A sync writes only what the volume holds
+now, so an old version lost from `.squirrel-history` doesn't come back either.
+
+### A mirror copy can't be read
+
+`verify` fails and names the first file it could not read. Every pass reads each
+copy that has no verified mark, so once the copy is readable again, one
+`squirrel verify <destination>` brings the mark back.
+
+If it stays unreadable and the file is on this machine, move the copy out of the
+volume's directory on the destination, keep it, and run:
+
+```sh
+squirrel verify <destination>              # records the copy as gone
+squirrel sync <volume> --to <destination>  # writes it again
+squirrel verify <destination>              # clears the alarm
+```
+
+**Don't move, delete or overwrite the copy of an offloaded file**: it may be the
+last one. `squirrel query <path>` shows whether a file is `offloaded`. If another
+destination holds it, bring it back from there as above, and then take the steps
+for a file that is on this machine. If none does, remove what stops the read
+(a permission, a cable, the disk's connection), or copy what the disk still
+returns to a place outside the volume, and leave the original where it is.
+
+### A file on a server without a hash command
+
+See [Servers without a hash command](#servers-without-a-hash-command).
+
+## Repairing a lost object or pack
+
+The next push does not send it again, because the index still records it. Two
+ways lead back:
+
+- **Put the right bytes back**, from a snapshot of the disk or the server, say,
+  and run `squirrel verify <destination>`. The pass restores the verified mark
+  and the volume's evidence. This keeps every record. A file that only could not
+  be read needs no more than that pass, once it reads.
+- **Send it again** from this machine:
+  1. **Restore the offloaded files first.**
+     `squirrel restore <volume> --from <destination> --in-place` brings back
+     what still reads and names each file it can't. Then `squirrel index <volume>`
+     records them as present, so the next sync sends them.
+  2. **Move a changed or unreadable object or pack away**, out of the
+     destination root, and keep it: a damaged pack may hold a file the restore
+     could not bring back. A push never replaces a file, so it fails by name on
+     such a one that it would write again. A missing one needs no such step.
+  3. `squirrel destination reset <destination> --yes`, then
+     `squirrel sync <volume> --to <destination>` for every volume that uses it.
+  4. `squirrel verify <destination>` checks everything it holds now. Then
+     `squirrel verify ack <destination>` clears the alarm, if one stands: a pass
+     can't do that after a reset.
+
+The reset forgets what the index records as uploaded there, and the sync sends
+only files that are on this machine. An offloaded file you did not restore stays
+on the destination and `restore` still finds it, but `verify` no longer checks
+it.
+
+## A pass keeps evidence current
+
+The push itself records the durability evidence that
+[`offload`](/squirrel/guides/offloading/) uses. A clean pass confirms it again,
+which counts for
+[evidence staleness](/squirrel/guides/offloading/#evidence-staleness-opt-in). A
+pass that counted a file as `unchecked` confirms nothing again, so the evidence
+keeps ageing.
+Peers accept the evidence while the destination has a `verify_every` cadence on
+the machine that relays it.
 
 ## A mismatch latches an alarm
 
@@ -122,63 +229,42 @@ squirrel verify archive              # a clean pass clears the alarm itself
 squirrel verify ack archive          # or acknowledge it explicitly
 ```
 
+A clean pass leaves the alarm standing, and says why, when:
+
+- it counted files as `unchecked`;
+- [`squirrel destination reset`](/squirrel/guides/recovery/#resetting-a-wrecked-destination)
+  has since forgotten what was found;
+- a mirror lost a copy of a file that is neither on this machine nor anywhere
+  else on the mirror, such as an offloaded file or an old version.
+
+`verify ack` clears it. The record of a lost copy stays after that, so a later
+alarm on the same mirror needs a `verify ack` too, unless the content has turned
+up again.
+
 The raise and the clear are both recorded, with the operator's name on an
 explicit ack — "someone decided this was fine" stays as auditable as the failure
 that raised it.
 
-:::note[Why the ciphertext fingerprint is stable]
-Because crypt encrypts with a random per-file nonce, the fingerprint is a
-property of the *uploaded ciphertext*, not of the content — which is exactly
-right here: the layout is append-only and each object is uploaded once, so the
-fingerprint is stable for the life of the object.
+## Mirrors
 
-On an [encrypted](/squirrel/layouts/encrypted/) destination the listing is keyed
-by the artifact's keyed name rather than its content hash, which squirrel derives
-locally from the crypt passwords. Verification is otherwise identical, so keying
-the names costs no depth of checking and no offload eligibility.
-:::
+A [mirror](/squirrel/layouts/mirror/) records every copy it stored, and verify
+checks those, the live ones and those in `.squirrel-history`:
 
-## Native mirrors
+- by size and mtime, one `lstat` each;
+- on a `local` disk, also by re-reading through BLAKE3 every copy without a
+  verified mark, and besides those the least recently checked copies until it has
+  read a tenth of the stored bytes, so every byte is read again within about ten
+  passes.
 
-A [mirror](/squirrel/layouts/mirror/) squirrel writes itself — on a `local`
-disk, or on `sftp` without crypt — records every copy it stored, so verify
-re-checks those instead of objects. It reaches the mirror through squirrel's own
-transport, without rclone. Each pass:
-
-- checks every copy squirrel stored, the live ones and those in
-  `.squirrel-history`, by size and mtime — one `lstat` each;
-- on a `local` disk, also re-reads the least recently checked copies through
-  BLAKE3, until it has read a tenth of the stored bytes, so every byte is read
-  again within about ten passes.
-
-A pass first reads every volume's `.squirrel-volume` marker and stops, checking
-nothing, when one is missing: an unmounted disk must not read as every copy
-gone. A copy found gone or changed prints one loud line, latches the
+A copy found gone or changed prints one loud line, latches the
 [alarm](#a-mismatch-latches-an-alarm), and stops counting as evidence for its
-file: the volume's evidence drops to `presence+size`, so offload checks each
-file's own copy until the next push writes the lost one again. The next push writes it again as long as the index still holds that file
-there, with a warning; the copy that was found keeps its place in history if the
-push has to move it aside.
+file, and the volume's evidence drops to `presence+size`, which peers no longer
+take as proof, until the next push writes the lost copy again. That push writes
+it again as long as the index still holds that file there, with a warning; the
+copy that was found keeps its place in history if the push has to move it aside.
+Before a pass records a copy as gone, it reads the volume's marker again: when
+that is gone too, the pass ends there and records nothing more.
 
 A local mirror earns its fingerprints at push time: every copy is flushed to the
-disk, then read back through BLAKE3 before it is committed. An sftp mirror is checked by size and
-mtime alone, and never gates offload.
-
-## Related knobs
-
-```toml
-[destinations.archive]
-# ...
-hash_algo        = "sha256"  # sftp only: which server-side hash the fingerprint uses
-checkers         = 4         # rclone destinations only: cap rclone's concurrent checkers
-force_path_style = true      # s3 only: path-style bucket addressing for the ETag reader
-```
-
-`checkers` flows into `--checkers` on the rclone invocations squirrel runs
-against that destination — useful when a provider caps simultaneous connections
-(server-side hashing typically uses one connection per concurrent check).
-
-`force_path_style` governs only squirrel's own S3 client (the one that reads
-scan-back ETags), not the rclone transport. Leave it off for AWS and most
-providers; set it `true` only for an S3-compatible provider (a minio host, an IP
-endpoint) whose addressing the auto-detection gets wrong.
+disk, then read back through BLAKE3 before it is committed. An sftp mirror is
+checked by size and mtime alone, and never gates offload.

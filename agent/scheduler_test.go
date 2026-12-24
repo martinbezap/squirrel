@@ -961,8 +961,8 @@ func TestSchedulerAnyScheduledVolume(t *testing.T) {
 	}
 }
 
-// TestSchedulerDropsSyncWhenRunnerNil covers the index-only schedule
-// on a host without rclone: SyncRunner is nil, so any sync-triggering
+// TestSchedulerDropsSyncWhenRunnerNil covers the index-only schedule:
+// SyncRunner is nil, so any sync-triggering
 // path logs a skip and creates no runs. The pre-sync index still runs
 // (we don't know upfront that sync will be a no-op), but the sync
 // itself doesn't materialise.
@@ -974,8 +974,8 @@ func TestSchedulerDropsSyncWhenRunnerNil(t *testing.T) {
 	})
 	f.seedFile()
 	sch := f.scheduler()
-	// A dispatcher with no runner is the index-only-host case (no rclone
-	// wired): sync-triggering paths log a skip and create no sync rows.
+	// A dispatcher with no runner is the index-only-host case:
+	// sync-triggering paths log a skip and create no sync rows.
 	sch.dispatch = newSyncDispatcher(nil, f.srv.cfg.Logger, f.clock.Now, defaultMaxParallelSyncs)
 
 	sch.tick(context.Background())

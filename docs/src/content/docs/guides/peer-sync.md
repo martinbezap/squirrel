@@ -47,10 +47,6 @@ taking for ten minutes, as a hung disk behind a live agent would. Either way
 the receiver keeps every upload it verified on the way in, so the next run
 picks up where this one stopped rather than starting over.
 
-Peer sync uses no external binary — [rclone](/squirrel/start/install/) is for
-bucket destinations. A machine whose only targets are peers needs none
-installed.
-
 Both ends must speak peer-sync protocol v4 or later. An older peer is refused
 with an upgrade instruction rather than silently degraded.
 
@@ -75,6 +71,11 @@ Fetches a peer's destination **durability vectors** for a volume into the local
 index. This is how evidence about targets only a peer pushes to reaches this node
 — a name in `offload_requires` with no locally recorded evidence keeps the
 offload gate closed until a pull brings that evidence in.
+
+For a target this machine itself has a completed whole-volume sync to, a pull
+takes no vector component: this machine's own syncs and verify passes are the
+evidence there, so what a verify pass withdrew cannot come back from a peer that
+still holds it.
 
 | Flag | Default | Meaning |
 |---|---|---|

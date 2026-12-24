@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"io"
-	"slices"
 	"sort"
 
 	"github.com/spf13/cobra"
@@ -13,15 +12,13 @@ import (
 )
 
 // newVerifyCmd returns the `squirrel verify [<destination>]` cobra
-// command: re-read the provider checksums of every object and pack recorded
-// on a content-addressed or packed destination and compare them against the
-// fingerprints captured at upload time. Matches stamp the object/pack
-// verified; artifacts uploaded before fingerprint capture (or whose capture
-// failed) get their fingerprint recorded on the first pass. A mismatch or a
-// missing object/pack is potential offsite corruption or tampering: it is
-// reported per artifact and fails the command, with the destination and the
-// recorded fingerprint left exactly as found so the operator inspects the
-// evidence.
+// command: re-check what squirrel recorded storing on a destination, each
+// object and pack against the fingerprint captured when it landed. A match
+// stamps the artifact verified; one without a fingerprint stays pending. A
+// mismatch or a missing artifact is potential corruption or tampering: it is
+// reported per artifact and fails the command. The artifact loses its verified
+// mark, while the destination and the recorded fingerprint stay as they are
+// for the operator to inspect.
 func newVerifyCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "verify [<destination>]",
@@ -55,14 +52,9 @@ func runVerify(cmd *cobra.Command, destName string) error {
 	defer s.Close()
 
 	out := cmd.OutOrStdout()
-	rcl, err := verifyRclone(cmd, cfg, names)
-	if err != nil {
-		return err
-	}
-
 	var anyFailed bool
 	for _, name := range names {
-		rep, err := sync.VerifyRemote(cmd.Context(), s, rcl, cfg.Destinations[name])
+		rep, err := sync.VerifyRemote(cmd.Context(), s, cfg.Destinations[name])
 		printVerifyReport(out, cmd.ErrOrStderr(), rep, err)
 		if err != nil || !rep.Clean() {
 			anyFailed = true
@@ -72,24 +64,6 @@ func runVerify(cmd *cobra.Command, destName string) error {
 		return fmt.Errorf("one or more destinations failed verification")
 	}
 	return nil
-}
-
-// verifyRclone locates rclone and renders its config when a target is
-// reached through it; a native destination is verified without it.
-func verifyRclone(cmd *cobra.Command, cfg *config.Config, names []string) (*sync.Rclone, error) {
-	if !slices.ContainsFunc(names, func(name string) bool {
-		return sync.Pair{Destination: cfg.Destinations[name]}.DrivesRclone()
-	}) {
-		return nil, nil
-	}
-	rcl, err := sync.Find(cmd.Context())
-	if err != nil {
-		return nil, err
-	}
-	if err := writeRcloneConfigLogged(cmd.OutOrStdout(), rcl, cfg); err != nil {
-		return nil, err
-	}
-	return rcl, nil
 }
 
 // verifyTargetNames resolves the verification subjects in deterministic
@@ -102,7 +76,7 @@ func verifyTargetNames(cfg *config.Config, destName string) ([]string, error) {
 			return nil, fmt.Errorf("unknown destination %q (declare it in %s)", destName, cfg.Path)
 		}
 		if !d.Verifiable() {
-			return nil, fmt.Errorf("destination %q is an rclone mirror — verify covers the recorded objects and packs of content-addressed and packed destinations, and the recorded copies of a mirror squirrel writes itself (local, or sftp without crypt)", destName)
+			return nil, fmt.Errorf("destination %q is a kopia repository, which squirrel keeps no records of to re-check: kopia verifies it on every sync", destName)
 		}
 		return []string{destName}, nil
 	}
@@ -113,7 +87,7 @@ func verifyTargetNames(cfg *config.Config, destName string) ([]string, error) {
 		}
 	}
 	if len(names) == 0 {
-		return nil, fmt.Errorf("no verifiable destinations declared in %s: verify covers content-addressed and packed destinations and native mirrors", cfg.Path)
+		return nil, fmt.Errorf("no verifiable destinations declared in %s: verify covers local and sftp destinations", cfg.Path)
 	}
 	sort.Strings(names)
 	return names, nil
@@ -128,6 +102,7 @@ func printVerifyReport(out, errOut io.Writer, rep sync.RemoteVerifyReport, runEr
 	printMirrorFailures(errOut, rep)
 	if runErr != nil {
 		fmt.Fprintf(errOut, "verify %s: %v\n", rep.Destination, runErr)
+		printVerifyAlarmTransition(out, errOut, rep)
 		return
 	}
 	if rep.Paths > 0 {
@@ -138,19 +113,21 @@ func printVerifyReport(out, errOut io.Writer, rep sync.RemoteVerifyReport, runEr
 	}
 	if rep.Objects == 0 && rep.Packs == 0 {
 		fmt.Fprintf(out, "verify %s: nothing recorded to verify\n", rep.Destination)
+		printVerifyAlarmTransition(out, errOut, rep)
 		return
 	}
-	fmt.Fprintf(out, "verify %s: run=%d objects=%d verified=%d fingerprinted=%d pending=%d mismatched=%d missing=%d unrecorded=%d packs=%d packs_verified=%d packs_fingerprinted=%d packs_pending=%d packs_mismatched=%d packs_missing=%d unchecked=%d\n",
-		rep.Destination, rep.RunID, rep.Objects, rep.Verified, rep.Populated, rep.Pending,
+	fmt.Fprintf(out, "verify %s: run=%d objects=%d verified=%d pending=%d mismatched=%d missing=%d unrecorded=%d packs=%d packs_verified=%d packs_pending=%d packs_mismatched=%d packs_missing=%d unchecked=%d\n",
+		rep.Destination, rep.RunID, rep.Objects, rep.Verified, rep.Pending,
 		len(rep.Mismatched), len(rep.Missing), rep.Unrecorded,
-		rep.Packs, rep.PacksVerified, rep.PacksPopulated, rep.PacksPending,
+		rep.Packs, rep.PacksVerified, rep.PacksPending,
 		len(rep.PackMismatched), len(rep.PacksMissing), rep.Unchecked)
 	printVerifyAlarmTransition(out, errOut, rep)
 }
 
 // printVerifyAlarmTransition surfaces the standing-alarm change this pass
 // made: a raised alarm shouts on stderr with how to clear it, an
-// auto-cleared alarm is a quiet confidence line on stdout.
+// auto-cleared alarm is a quiet confidence line on stdout, and one a clean
+// pass leaves standing says how to acknowledge it.
 func printVerifyAlarmTransition(out, errOut io.Writer, rep sync.RemoteVerifyReport) {
 	if rep.AlarmRaised {
 		fmt.Fprintf(errOut, "ALARM %s: verification failed — this destination stays in alarm until a clean `squirrel verify %s` clears it or you run `squirrel verify ack %s`\n",
@@ -158,6 +135,10 @@ func printVerifyAlarmTransition(out, errOut io.Writer, rep sync.RemoteVerifyRepo
 	}
 	if rep.AlarmCleared {
 		fmt.Fprintf(out, "verify %s: standing alarm cleared by this clean pass\n", rep.Destination)
+	}
+	if rep.AlarmKept != "" {
+		fmt.Fprintf(out, "verify %s: standing alarm stays: %s; run `squirrel verify ack %s` once you have dealt with it\n",
+			rep.Destination, rep.AlarmKept, rep.Destination)
 	}
 }
 

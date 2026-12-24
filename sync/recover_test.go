@@ -6,8 +6,8 @@ import (
 )
 
 // TestParseSnapshotName reads the identity back out of the filenames
-// takeLocalSnapshot writes. The name is the only metadata every rclone
-// backend agrees on, so this parse is what a recovery's "how old is this
+// takeLocalSnapshot writes. The name is the only metadata every
+// destination agrees on, so this parse is what a recovery's "how old is this
 // catalog" answer rests on.
 func TestParseSnapshotName(t *testing.T) {
 	want := time.Date(2026, 8, 7, 12, 0, 0, 0, time.UTC)

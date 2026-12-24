@@ -16,7 +16,7 @@ import (
 // newRestoreCmd returns the `squirrel restore <volume>` cobra command. By
 // default it restores to the volume's declared path, overwriting whatever
 // is there on a hash mismatch. Use --to to point at a scratch directory.
-// --from accepts either a destination name (pick which bucket to pull
+// --from accepts either a destination name (pick which one to pull
 // from when the volume has multiple) or a node name (filter to paths
 // whose content originates at that node — handy on a receiver that
 // holds files pushed by multiple peers). Destination and node names
@@ -26,7 +26,6 @@ func newRestoreCmd() *cobra.Command {
 	var (
 		from    string
 		to      string
-		shallow bool
 		dryRun  bool
 		inPlace bool
 	)
@@ -37,7 +36,6 @@ func newRestoreCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runRestore(cmd, args[0], from, sync.RestoreOptions{
 				ToPath:  to,
-				Shallow: shallow,
 				DryRun:  dryRun,
 				InPlace: inPlace,
 			})
@@ -45,7 +43,6 @@ func newRestoreCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&from, "from", "", "destination name to pull from, or peer node name to filter by content origin (overloaded; names are unique across both kinds)")
 	cmd.Flags().StringVar(&to, "to", "", "local target path (default: the volume's declared path)")
-	cmd.Flags().BoolVar(&shallow, "shallow", false, "skip the checksum comparison on the way down from an rclone mirror (every other destination's bytes are always re-hashed)")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "preview what the restore would fetch without transferring")
 	cmd.Flags().BoolVar(&inPlace, "in-place", false, "permit restore against a non-empty live vol.Path; overwritten files are moved to .squirrel-restore-history/run-<id>/")
 	return cmd
@@ -84,16 +81,8 @@ func runRestore(cmd *cobra.Command, volumeName, fromName string, opts sync.Resto
 		opts.IncludeFromFile = includeFile
 	}
 
-	rcl, err := rcloneFor(cmd, cfg, dest)
-	if err != nil {
-		return err
-	}
 	out := cmd.OutOrStdout()
-	if opts.Shallow && rcl != nil {
-		fmt.Fprintln(out, shallowSyncWarning)
-	}
-
-	rep, runErr := sync.Restore(cmd.Context(), s, rcl, vol, dest, opts)
+	rep, runErr := sync.Restore(cmd.Context(), s, vol, dest, opts)
 	// Restore pulls destination → local, so flip the arrow: the sync-shaped
 	// "volume → destination" would misreport the byte-flow direction.
 	printSyncReport(out, rep, runErr, true)
@@ -191,20 +180,19 @@ func pickSingleRestoreDestination(cfg *config.Config, vol *config.Volume) (*conf
 	}
 	dest, ok := cfg.Destinations[vol.SyncTo[0]]
 	if !ok {
-		// sync_to may name a node, not a bucket; restore doesn't pull from
+		// sync_to may name a node; restore doesn't pull from
 		// peer nodes. Rebuilding an edge machine from its hub is a reverse
 		// peer push driven from the hub — the same mechanism nas→htpc uses
 		// daily — not a restore, so point there rather than dead-ending.
-		return nil, fmt.Errorf("volume %q syncs only to peer node %q; restore pulls from bucket destinations, not nodes — to rebuild this machine from its hub, drive a reverse peer push from the hub (see the machine-replacement runbook: the Recovery guide, guides/recovery)", vol.Name, vol.SyncTo[0])
+		return nil, fmt.Errorf("volume %q syncs only to peer node %q; restore pulls from destinations, not nodes — to rebuild this machine from its hub, drive a reverse peer push from the hub (see the machine-replacement runbook: the Recovery guide, guides/recovery)", vol.Name, vol.SyncTo[0])
 	}
 	return dest, nil
 }
 
 // writeRestorePathFilter materialises the path subset implied by
-// `--from <node>` to a tempfile suitable for rclone's --files-from
-// flag. It iterates ListPresentByOrigin against the volume row in the
+// `--from <node>` to a tempfile, one path per line. It iterates ListRestorableByOrigin against the volume row in the
 // DB (not the volume from config) so a missing volume row surfaces
-// before rclone gets invoked. Returns the file path, a cleanup func,
+// before the restore starts. Returns the file path, a cleanup func,
 // and an error. The cleanup is non-nil even on error so deferring it
 // is always safe.
 func writeRestorePathFilter(cmd *cobra.Command, s *store.Store, vol *config.Volume, nodeID sql.NullInt64) (string, func(), error) {
@@ -221,11 +209,11 @@ func writeRestorePathFilter(cmd *cobra.Command, s *store.Store, vol *config.Volu
 	}
 	cleanup := func() { _ = os.Remove(f.Name()) }
 	var count int
-	for row, iterErr := range s.ListPresentByOrigin(cmd.Context(), v.ID, nodeID) {
+	for row, iterErr := range s.ListRestorableByOrigin(cmd.Context(), v.ID, nodeID) {
 		if iterErr != nil {
 			_ = f.Close()
 			cleanup()
-			return "", func() {}, fmt.Errorf("list present by origin: %w", iterErr)
+			return "", func() {}, fmt.Errorf("list restorable by origin: %w", iterErr)
 		}
 		if _, err := fmt.Fprintln(f, row.Path); err != nil {
 			_ = f.Close()

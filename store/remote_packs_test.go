@@ -29,9 +29,8 @@ func remotePackFixture(t *testing.T, s *Store) (packID, contentID, runID int64) 
 	return pack.ID, contentID, runID
 }
 
-// TestRemotePackRoundTrip: insert records a pending pack upload, the
-// scan-back fingerprint fills the pair and stamps verified in one write,
-// and Get reads it back.
+// TestRemotePackRoundTrip: insert records a pending pack upload without a
+// fingerprint, and Get reads it back.
 func TestRemotePackRoundTrip(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()
@@ -46,56 +45,8 @@ func TestRemotePackRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetRemotePack: %v", err)
 	}
-	if got.ChecksumAlgo.Valid || got.Checksum.Valid || got.VerifiedAtNs.Valid {
-		t.Fatalf("fresh upload carries a fingerprint: %+v", got)
-	}
-
-	if err := s.SetRemotePackFingerprint(ctx, packID, "bucket-a", "etag-md5", "abc-12", 4242); err != nil {
-		t.Fatalf("SetRemotePackFingerprint: %v", err)
-	}
-	got, err = s.GetRemotePack(ctx, packID, "bucket-a")
-	if err != nil {
-		t.Fatalf("GetRemotePack after fingerprint: %v", err)
-	}
-	if got.ChecksumAlgo != nullStr("etag-md5") || got.Checksum != nullStr("abc-12") {
-		t.Fatalf("pair = (%+v, %+v), want (etag-md5, abc-12)", got.ChecksumAlgo, got.Checksum)
-	}
-	if !got.VerifiedAtNs.Valid || got.VerifiedAtNs.Int64 != 4242 {
-		t.Fatalf("VerifiedAtNs = %+v, want 4242 (scan-back read verifies at capture)", got.VerifiedAtNs)
-	}
-}
-
-// TestSetRemotePackFingerprintRefusesOverwrite: a recorded fingerprint is
-// the comparison baseline and must never be silently replaced.
-func TestSetRemotePackFingerprintRefusesOverwrite(t *testing.T) {
-	s := openTestStore(t)
-	ctx := context.Background()
-	packID, _, runID := remotePackFixture(t, s)
-
-	if err := s.InsertRemotePack(ctx, RemotePack{
-		PackID: packID, Destination: "bucket-a", UploadedRunID: runID,
-		ChecksumAlgo: nullStr("sha256"), Checksum: nullStr("original"),
-	}); err != nil {
-		t.Fatalf("InsertRemotePack: %v", err)
-	}
-	if err := s.SetRemotePackFingerprint(ctx, packID, "bucket-a", "sha256", "tampered", 1); err == nil {
-		t.Fatalf("overwrite of a recorded pack fingerprint succeeded")
-	}
-	got, err := s.GetRemotePack(ctx, packID, "bucket-a")
-	if err != nil {
-		t.Fatalf("GetRemotePack: %v", err)
-	}
-	if got.Checksum != nullStr("original") {
-		t.Fatalf("checksum = %+v after refused overwrite, want original", got.Checksum)
-	}
-}
-
-// TestSetRemotePackFingerprintUnknownPair: filling a fingerprint for an
-// unrecorded upload errors.
-func TestSetRemotePackFingerprintUnknownPair(t *testing.T) {
-	s := openTestStore(t)
-	if err := s.SetRemotePackFingerprint(context.Background(), 1, "bucket-a", "sha256", "x", 1); err == nil {
-		t.Fatalf("fingerprint for unrecorded pack upload succeeded, want error")
+	if got.UploadedRunID != runID || got.ChecksumAlgo.Valid || got.Checksum.Valid || got.VerifiedAtNs.Valid {
+		t.Fatalf("round trip = %+v, want run %d and no fingerprint", got, runID)
 	}
 }
 
@@ -115,6 +66,13 @@ func TestRemotePackInsertRefusesDuplicate(t *testing.T) {
 	p.Checksum = nullStr("bbbb")
 	if err := s.InsertRemotePack(ctx, p); err == nil {
 		t.Fatalf("duplicate insert succeeded; fingerprint silently replaced")
+	}
+	got, err := s.GetRemotePack(ctx, packID, "bucket-a")
+	if err != nil {
+		t.Fatalf("GetRemotePack: %v", err)
+	}
+	if got.Checksum != nullStr("aaaa") {
+		t.Fatalf("checksum = %+v after refused insert, want aaaa", got.Checksum)
 	}
 }
 
@@ -202,11 +160,11 @@ func TestGetRemotePackNotFound(t *testing.T) {
 	}
 }
 
-// TestTwoSourcePresence: a packed content counts as present-and-verified on
-// a destination via its pack's remote_packs row — the two-source predicate
-// the dedup check and the offload gate share. A content-addressed object
-// row still counts too, and neither counts on a different destination.
-func TestTwoSourcePresence(t *testing.T) {
+// TestTwoSourceFingerprintVerified: a packed content counts as verified on a
+// destination via its pack's remote_packs row, a large one via its
+// remote_objects row, and neither counts before a fingerprint is recorded or
+// on a different destination.
+func TestTwoSourceFingerprintVerified(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()
 	packID, packed, runID := remotePackFixture(t, s)
@@ -215,51 +173,50 @@ func TestTwoSourcePresence(t *testing.T) {
 	vID := makeVolume(t, s, "/v")
 	obj := packContentFixture(t, s, vID, runID, "big.bin", 0xc0)
 
-	// Before any upload record: neither present nor verified.
-	assertPresence(t, s, packed, "bucket-a", false, false)
-	assertPresence(t, s, obj, "bucket-a", false, false)
+	// Before any upload record.
+	assertVerified(t, s, packed, "bucket-a", false)
+	assertVerified(t, s, obj, "bucket-a", false)
 
-	// Pending pack upload: present (dedup) but not verified (gate).
+	// Pending pack upload.
 	if err := s.InsertRemotePack(ctx, RemotePack{PackID: packID, Destination: "bucket-a", UploadedRunID: runID}); err != nil {
 		t.Fatalf("InsertRemotePack: %v", err)
 	}
-	assertPresence(t, s, packed, "bucket-a", true, false)
-	// Not present on a different destination.
-	assertPresence(t, s, packed, "bucket-b", false, false)
+	assertVerified(t, s, packed, "bucket-a", false)
 
-	// Fingerprint the pack: now verified via the pack source.
-	if err := s.SetRemotePackFingerprint(ctx, packID, "bucket-a", "etag-md5", "abc-9", NowNs()); err != nil {
-		t.Fatalf("SetRemotePackFingerprint: %v", err)
+	// A pack fingerprinted as it landed is verified via the pack source.
+	if err := s.InsertRemotePack(ctx, RemotePack{
+		PackID: packID, Destination: "bucket-c", UploadedRunID: runID,
+		ChecksumAlgo: nullStr("sha256"), Checksum: nullStr("abc"),
+		VerifiedAtNs: sql.NullInt64{Int64: NowNs(), Valid: true},
+	}); err != nil {
+		t.Fatalf("InsertRemotePack: %v", err)
 	}
-	assertPresence(t, s, packed, "bucket-a", true, true)
+	assertVerified(t, s, packed, "bucket-c", true)
+	assertVerified(t, s, packed, "bucket-b", false)
 
-	// The object source: pending (present, unverified), then the scan-back
-	// fingerprint records and verifies it in one write.
+	// The object source, pending and fingerprinted alike.
 	if err := s.InsertRemoteObject(ctx, RemoteObject{ContentID: obj, Destination: "bucket-a", UploadedRunID: runID}); err != nil {
 		t.Fatalf("InsertRemoteObject: %v", err)
 	}
-	assertPresence(t, s, obj, "bucket-a", true, false)
-	if err := s.SetRemoteObjectFingerprint(ctx, obj, "bucket-a", "sha256", "deadbeef", NowNs()); err != nil {
-		t.Fatalf("SetRemoteObjectFingerprint: %v", err)
+	assertVerified(t, s, obj, "bucket-a", false)
+	if err := s.InsertRemoteObject(ctx, RemoteObject{
+		ContentID: obj, Destination: "bucket-c", UploadedRunID: runID,
+		ChecksumAlgo: nullStr("sha256"), Checksum: nullStr("deadbeef"),
+		VerifiedAtNs: sql.NullInt64{Int64: NowNs(), Valid: true},
+	}); err != nil {
+		t.Fatalf("InsertRemoteObject: %v", err)
 	}
-	assertPresence(t, s, obj, "bucket-a", true, true)
+	assertVerified(t, s, obj, "bucket-c", true)
+	assertVerified(t, s, obj, "bucket-b", false)
 }
 
-func assertPresence(t *testing.T, s *Store, contentID int64, dest string, wantPresent, wantVerified bool) {
+func assertVerified(t *testing.T, s *Store, contentID int64, dest string, want bool) {
 	t.Helper()
-	ctx := context.Background()
-	present, err := s.ContentPresentOnDestination(ctx, contentID, dest)
-	if err != nil {
-		t.Fatalf("ContentPresentOnDestination: %v", err)
-	}
-	if present != wantPresent {
-		t.Fatalf("ContentPresentOnDestination(content %d, %q) = %t, want %t", contentID, dest, present, wantPresent)
-	}
-	verified, err := s.ContentFingerprintVerified(ctx, contentID, dest)
+	verified, err := s.ContentFingerprintVerified(context.Background(), contentID, dest)
 	if err != nil {
 		t.Fatalf("ContentFingerprintVerified: %v", err)
 	}
-	if verified != wantVerified {
-		t.Fatalf("ContentFingerprintVerified(content %d, %q) = %t, want %t", contentID, dest, verified, wantVerified)
+	if verified != want {
+		t.Fatalf("ContentFingerprintVerified(content %d, %q) = %t, want %t", contentID, dest, verified, want)
 	}
 }

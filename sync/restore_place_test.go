@@ -27,7 +27,7 @@ func placeFixture(t *testing.T, preserve bool) (restorePlacer, string) {
 	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("old"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	return restorePlacer{target: dir, runID: 7, preserve: preserve}, dir
+	return restorePlacer{target: dir, runID: 7, preserve: preserve, landed: map[string]string{}}, dir
 }
 
 // onlyFiles asserts dir holds exactly the named entries: no temporary
@@ -118,7 +118,7 @@ func TestRestoreReplacesItsLeftover(t *testing.T) {
 		}
 	}
 
-	pl := restorePlacer{target: dir}
+	pl := restorePlacer{target: dir, landed: map[string]string{}}
 	if _, err := pl.place("a.txt", strings.NewReader("alpha"), nil, time.Unix(1, 0)); err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +138,7 @@ func TestRestoreKeepsAFileNamedLikeItsLeftovers(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if _, err := Restore(context.Background(), s, nil, pair.Volume, pair.Destination, RestoreOptions{InPlace: true}); err != nil {
+		if _, err := Restore(context.Background(), s, pair.Volume, pair.Destination, RestoreOptions{InPlace: true}); err != nil {
 			t.Fatal(err)
 		}
 		for rel, want := range map[string]string{name: "kept", "a.txt": "alpha"} {
@@ -159,9 +159,9 @@ func TestRestoreKeepsAFileNamedLikeItsLeftovers(t *testing.T) {
 		f.mustPush(t)
 		check(t, f.store, f.pair)
 	})
-	for _, layout := range contentLayouts {
-		t.Run(layout, func(t *testing.T) {
-			f := setupNativeContentFixture(t, localContent, layout)
+	for _, threshold := range contentThresholds {
+		t.Run("packed from "+threshold, func(t *testing.T) {
+			f := setupNativeContentFixture(t, localContent, threshold)
 			f.write(t, name, "kept")
 			f.write(t, "a.txt", "alpha")
 			f.index(t)
@@ -196,7 +196,7 @@ func interruptRestore(t *testing.T, s *store.Store, pair Pair, target, pattern s
 		found, _ := filepath.Glob(filepath.Join(target, pattern))
 		return len(found) > 0
 	}
-	rep, err := Restore(cancelledOnce{ctx, cancel, appeared}, s, nil, pair.Volume, pair.Destination, RestoreOptions{ToPath: target})
+	rep, err := Restore(cancelledOnce{ctx, cancel, appeared}, s, pair.Volume, pair.Destination, RestoreOptions{ToPath: target})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("restore = %v, want it cancelled", err)
 	}
@@ -225,8 +225,8 @@ func TestInterruptedMirrorRestore(t *testing.T) {
 	for name, s := range map[string]*store.Store{"indexed": f.store, "walked": fresh} {
 		t.Run(name, func(t *testing.T) {
 			rep := interruptRestore(t, s, f.pair, t.TempDir(), "*.txt")
-			if rep.RcloneResult.Transferred != 1 || rep.RcloneResult.Errors != 0 {
-				t.Errorf("counters = %+v, want 1 transferred and no failure", rep.RcloneResult)
+			if rep.Transfer.Transferred != 1 || rep.Transfer.Errors != 0 {
+				t.Errorf("counters = %+v, want 1 transferred and no failure", rep.Transfer)
 			}
 		})
 	}
@@ -238,9 +238,9 @@ func TestInterruptedMirrorRestore(t *testing.T) {
 // TestInterruptedContentRestore: a restore cancelled after its first file
 // writes no other.
 func TestInterruptedContentRestore(t *testing.T) {
-	for _, layout := range contentLayouts {
-		t.Run(layout, func(t *testing.T) {
-			f := setupNativeContentFixture(t, localContent, layout)
+	for name, threshold := range map[string]string{"objects": "1B", "pack": "16B"} {
+		t.Run(name, func(t *testing.T) {
+			f := setupNativeContentFixture(t, localContent, threshold)
 			f.write(t, "a.txt", "alpha")
 			f.write(t, "b.txt", "beta")
 			f.write(t, "copy/b.txt", "beta")
@@ -249,8 +249,8 @@ func TestInterruptedContentRestore(t *testing.T) {
 			f.mustPush(t)
 
 			rep := interruptRestore(t, f.store, f.pair, t.TempDir(), "*.txt")
-			if rep.RcloneResult.Transferred != 1 || rep.RcloneResult.Errors != 0 {
-				t.Errorf("counters = %+v, want 1 transferred and no failure", rep.RcloneResult)
+			if rep.Transfer.Transferred != 1 || rep.Transfer.Errors != 0 {
+				t.Errorf("counters = %+v, want 1 transferred and no failure", rep.Transfer)
 			}
 		})
 	}
@@ -267,7 +267,7 @@ func TestConcurrentRestoresNeverPlaceAPartialFile(t *testing.T) {
 	dir := t.TempDir()
 	dst := filepath.Join(dir, "a.txt")
 	restore := func(r io.Reader) error {
-		pl := restorePlacer{target: dir}
+		pl := restorePlacer{target: dir, landed: map[string]string{}}
 		_, err := pl.place("a.txt", r, nil, time.Unix(1, 0))
 		return err
 	}
@@ -296,7 +296,7 @@ func TestConcurrentRestoresNeverPlaceAPartialFile(t *testing.T) {
 	onlyFiles(t, dir, "a.txt")
 }
 
-// TestCancelledRestoreComparesNothing: the content layouts hash the files that
+// TestCancelledRestoreComparesNothing: a packed restore hashes the files that
 // are there before writing any, and a cancel ends that too.
 func TestCancelledRestoreComparesNothing(t *testing.T) {
 	_, dir := placeFixture(t, false)
@@ -307,7 +307,7 @@ func TestCancelledRestoreComparesNothing(t *testing.T) {
 
 	_, err := ar.leaveOutHeld(ctx, &rep, []restoreContent{{size: 3, blake3: blake3Of("old"), paths: []restorePath{{rel: "a.txt"}}}})
 
-	if !errors.Is(err, context.Canceled) || rep.RcloneResult.Checked != 0 {
-		t.Errorf("leaveOutHeld = %v, checked=%d; want cancelled, 0", err, rep.RcloneResult.Checked)
+	if !errors.Is(err, context.Canceled) || rep.Transfer.Checked != 0 {
+		t.Errorf("leaveOutHeld = %v, checked=%d; want cancelled, 0", err, rep.Transfer.Checked)
 	}
 }

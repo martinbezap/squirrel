@@ -25,9 +25,8 @@ import (
 
 // HistoryDirName mirrors sync.HistoryDirName at the agent side — the
 // reserved directory at the volume root where pre-supersede moves
-// stage prior bytes. Lowercase-duplicated here rather than imported to
-// keep the agent package free of the sync package's rclone
-// dependency.
+// stage prior bytes. Duplicated here because the sync package's tests
+// import agent, so agent cannot import sync.
 const HistoryDirName = ".squirrel-history"
 
 // ConflictsDirName mirrors sync.ConflictsDirName: the reserved
@@ -1069,8 +1068,7 @@ func (r *peerSyncRouter) preStageCopyFromExisting(sess *peerSession) error {
 		// classify decided CopyFromExisting in good faith), move it to
 		// history before copyFileToPath's atomic os.Rename overwrites
 		// the bytes silently. Mirrors preMoveSupersedes' contract: the
-		// receiver owns the history move when the bucket-side
-		// --backup-dir doesn't apply.
+		// receiver owns the history move.
 		if _, err := os.Lstat(dstAbs); err == nil {
 			histDst := filepath.Join(histRoot, relPath)
 			if err := os.MkdirAll(filepath.Dir(histDst), 0o755); err != nil {
@@ -1185,9 +1183,9 @@ func copyFileToPath(srcAbs, dstAbs string, mtimeNs int64) error {
 
 // preMoveSupersedes copies prior bytes for every supersede-bucket
 // path into .squirrel-history/run-<receiverRunID>/ before /verify
-// runs. This is the receiver's counterpart of the bucket-side
-// `rclone --backup-dir` invariant: the receiver owns the move, and the
-// move happens up front so verify re-hashes a clean tree.
+// runs. This is the receiver's counterpart of the mirror's history moves:
+// the receiver owns the move, and the move happens up front so verify
+// re-hashes a clean tree.
 //
 // classify chose Supersede by reading the index, so the bytes on disk
 // are re-hashed here before they are moved: if they drifted out-of-band

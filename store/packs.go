@@ -104,12 +104,14 @@ func insertPackTx(ctx context.Context, tx *sql.Tx, w PackWrite) error {
 }
 
 // GetPackMember returns the placement a restore of the content from
-// destination reads: the member in a pack recorded on the destination;
+// destination reads: the member in a pack recorded on the destination, one
+// with a standing verification first;
 // otherwise sql.ErrNoRows when the content is recorded there as its own
 // object; otherwise, for a destination whose upload records were reset while
 // its root kept the data, the member in the newest pack a sync to it created,
-// or failing that in the newest pack. sql.ErrNoRows also means the content is
-// in no pack.
+// or failing that in the newest pack. A verified object there comes before a
+// pack without a verification, so it is sql.ErrNoRows too. sql.ErrNoRows
+// also means the content is in no pack.
 func (s *Store) GetPackMember(ctx context.Context, contentID int64, destination string) (PackMember, error) {
 	var m PackMember
 	err := s.db.QueryRowContext(ctx, `
@@ -119,11 +121,12 @@ func (s *Store) GetPackMember(ctx context.Context, contentID int64, destination 
 		JOIN runs r ON r.id = p.created_run_id
 		LEFT JOIN remote_packs rp ON rp.pack_id = pm.pack_id AND rp.destination = ?
 		WHERE pm.content_id = ?
-		  AND (rp.pack_id IS NOT NULL OR NOT EXISTS (
+		  AND (rp.verified_at_ns IS NOT NULL OR NOT EXISTS (
 			SELECT 1 FROM remote_objects ro
 			WHERE ro.content_id = pm.content_id AND ro.destination = ?
+			  AND (rp.pack_id IS NULL OR ro.verified_at_ns IS NOT NULL)
 		  ))
-		ORDER BY rp.pack_id IS NULL, r.destination IS NOT ?, pm.pack_id DESC
+		ORDER BY rp.pack_id IS NULL, rp.verified_at_ns IS NULL, r.destination IS NOT ?, pm.pack_id DESC
 		LIMIT 1
 	`, destination, contentID, destination, destination).Scan(&m.ContentID, &m.PackID, &m.ByteOffset, &m.ByteLength)
 	return m, err

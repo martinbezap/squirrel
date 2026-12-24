@@ -56,7 +56,7 @@ func cfgFor(volName, root string, syncTo, requires []string, dests, nodes []stri
 		SyncEvery:       time.Hour,
 	}
 	for _, d := range dests {
-		cfg.Destinations[d] = &config.Destination{Name: d, Type: "s3", Layout: config.LayoutContentAddressed}
+		cfg.Destinations[d] = &config.Destination{Name: d, Type: "sftp", Layout: config.LayoutPacked}
 	}
 	for _, n := range nodes {
 		cfg.Nodes[n] = &config.Node{Name: n}
@@ -139,7 +139,7 @@ func TestBuildNeedsBootstrap(t *testing.T) {
 	ctx := context.Background()
 	root, _ := indexTree(t, s, "docs")
 	v, _ := s.GetVolumeByName(ctx, "docs")
-	id, err := s.BeginRun(ctx, store.RunKindSync, v.ID, "dest", false)
+	id, err := s.BeginRun(ctx, store.RunKindSync, v.ID, "dest")
 	if err != nil {
 		t.Fatalf("BeginRun: %v", err)
 	}

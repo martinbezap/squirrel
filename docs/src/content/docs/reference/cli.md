@@ -17,7 +17,7 @@ Resolution precedence for the database path is `--db` > config `db` field >
 
 ```
 squirrel index   <volume>            [--shallow] [--dry-run] [--workers N] [--progress]
-squirrel sync    [<volume>]          [--to DEST] [--shallow] [--dry-run] [--init] [--progress]
+squirrel sync    [<volume>]          [--to DEST] [--dry-run] [--init] [--progress]
 squirrel status  [<volume>]
 squirrel verify  [<destination>]
 squirrel verify ack <destination>
@@ -29,7 +29,7 @@ squirrel hooks                       [--volume NAME] [--limit N]
 squirrel volumes
 squirrel conflicts
 squirrel conflicts resolve <volume> <path>
-squirrel restore <volume>            [--from NAME] [--to PATH] [--shallow] [--dry-run] [--in-place]
+squirrel restore <volume>            [--from NAME] [--to PATH] [--dry-run] [--in-place]
 squirrel recover --from NAME         [--snapshot NAME] [--execute] [--yes] [--force]
 squirrel destination reset <dest>    [--yes] [--dry-run]
 squirrel audit   [<volume>]          [--deep | --folders]
@@ -59,8 +59,8 @@ answers "what is recoverable here" and stops.
 
 [`verify`](#squirrel-verify) straddles the two on purpose, and is listed in
 neither: it is read-only *against the remote*, but writes what it learns
-locally — recording fingerprints, upgrading a durability vector, and latching
-an alarm on a mismatch. It is a question whose answer squirrel keeps.
+locally — what it found, renewed durability evidence, and an alarm latched on a
+mismatch. It is a question whose answer squirrel keeps.
 
 ---
 
@@ -108,7 +108,6 @@ Optional single positional. No arg = every `(volume, destination)` pair; one arg
 | Flag | Default | Meaning |
 |---|---|---|
 | `--to` | all | Limit to this destination name. |
-| `--shallow` | `false` | Skip the checksum comparison on rclone mirror destinations; trust rclone's size+mtime comparison. Refused on a native mirror (`local`, or `sftp` without crypt), which has no comparison to skip. A peer sync hashes every byte on both ends regardless. |
 | `--dry-run` | `false` | Preview what a push would transfer without transferring; no runs row is written. |
 | `--init` | `false` | Authorise first-use destination bootstrap. |
 | `--progress`, `-P` | auto on a TTY | Show live transfer progress (files, bytes, rate, ETA). |
@@ -175,7 +174,7 @@ destination dropped from the config that still holds copies of this content.
 (it holds content this machine has never seen), **diverged** (both), or
 **unknown**. A `MISSING` of `—` is not zero: it means nothing here records what
 that place holds, which is the normal reading for a machine that pushes *to* this
-one, and for any pair that compares by size+mtime rather than by content.
+one, and for a destination that has recorded no durability for this volume yet.
 
 `LAST CHANGE` is when content there last moved as far as this machine knows.
 `LAST VERIFIED` is the age of the *oldest* verification behind that place's
@@ -214,24 +213,33 @@ renders the same facts from the same query layer — see
 
 ## squirrel verify
 
-**Re-check what squirrel recorded storing on a destination: objects and packs against their upload fingerprints, a native mirror's copies by size and mtime, and on a local disk a rotating tenth of them by BLAKE3.**
+**Re-check what squirrel recorded storing on a destination: objects and packs against their upload fingerprints, a mirror's copies by size and mtime, and on a local disk the unverified ones and a rotating tenth of the rest by BLAKE3.**
 
 ```
 squirrel verify [<destination>]
 ```
 
-Optional single positional. If omitted, verifies every content-addressed or
-packed destination and every native mirror in config (sorted). An explicit
-destination must be one of those, else it errors: a mirror rclone writes records
-nothing to re-check. No flags. See
+Optional single positional. If omitted, verifies every `local` and `sftp`
+destination in config (sorted). Naming a `kopia` destination is an error:
+squirrel keeps no records of what kopia stored, and kopia verifies its repository
+on every sync. No flags. See
 [Offsite verification](/squirrel/guides/verification/).
 
-A clean pass does two things beyond reporting: it fills any pending fingerprints
-and then **upgrades the destination's durability vector to a content-verified
-method**, which is what lets [`offload`](#squirrel-offload) accept it. A mismatch
-**latches a standing alarm** on the destination that survives the run and shows
-on every surface until acknowledged. On a native mirror, a copy found gone or
-changed is also marked lost, and the next push writes it again.
+An object or pack gets its fingerprint when it lands, where squirrel compares it
+with the bytes it sent. A pass records none afterwards: an artifact without one
+stays pending and never counts for [`offload`](#squirrel-offload). A file the
+pass fails to read doesn't stop it: it checks the others, then exits non-zero.
+That file stops counting for [`offload`](#squirrel-offload), without an alarm,
+until a pass reads it again.
+
+A clean pass with nothing `unchecked` renews the destination's durability
+evidence, and stamps it content-verified for each volume with no file waiting for
+a fingerprint, present or once uploaded. A mismatch **latches a standing alarm**
+on the destination that survives the run and shows on every surface until acknowledged. A copy, object or
+pack found gone or changed stops counting for [`offload`](#squirrel-offload), and
+its volumes' evidence drops to `presence+size`. A mirror's next push writes the
+lost copy again; a lost object or pack
+[takes a repair](/squirrel/guides/verification/#repairing-a-lost-object-or-pack).
 
 ### squirrel verify ack
 
@@ -243,8 +251,13 @@ squirrel verify ack <destination>
 
 Exactly one positional — the destination name. No flags. Clears the latch raised
 by a verify mismatch so the destination stops showing red; the raise and the
-clear both survive in the audit trail with the operator recorded. A subsequent
-clean verify pass also clears the alarm on its own.
+clear both survive in the audit trail with the operator recorded. What the pass
+found stays in force: acknowledging proves nothing about the bytes. A subsequent
+clean verify pass also clears the alarm on its own, unless it counted files as
+`unchecked`, the destination was reset after the alarm was raised, or a mirror
+lost a copy of a file that is neither on this machine nor anywhere else on it:
+then only `verify ack` clears it. See
+[A mismatch latches an alarm](/squirrel/guides/verification/#a-mismatch-latches-an-alarm).
 
 ---
 
@@ -410,24 +423,20 @@ winner live. Adopting the preserved version instead is a deliberate
 squirrel restore <volume>
 ```
 
-Exactly one positional — the volume name. See [Restoring](/squirrel/guides/restore/).
+Exactly one positional — the volume name. It brings back every path the index
+records as `present` or `offloaded`. See [Restoring](/squirrel/guides/restore/).
 
 | Flag | Default | Meaning |
 |---|---|---|
 | `--from` | — | Destination name to pull from, or peer node name to filter by content origin. |
 | `--to` | volume's declared path | Local target path. |
-| `--shallow` | `false` | Skip the checksum comparison on the way down from an rclone mirror. Native mirrors and the content-addressed and packed layouts are always re-hashed to BLAKE3. |
 | `--dry-run` | `false` | Preview what the restore would fetch without transferring. |
 | `--in-place` | `false` | Permit restore against a non-empty live path; overwritten files move to `.squirrel-restore-history/run-<id>/`. |
 
-A [native mirror](/squirrel/guides/restore/#native-mirrors) restore needs no rclone:
-with an index it checks each path against it, and without one it walks the mirror
-and checks each file against the mirror's receipts.
-
-Restore from an [encrypted (`crypt`)](/squirrel/layouts/encrypted/) mirror is
-always a size+mtime comparison (recorded shallow) even without `--shallow`,
-because rclone crypt remotes don't expose content hashes. An encrypted
-content-addressed or packed restore re-hashes every file to BLAKE3.
+Every restored file is re-hashed to BLAKE3. A
+[mirror](/squirrel/guides/restore/#mirrors) restore checks each path against the
+index, and without one it walks the mirror and checks each file against the
+mirror's receipts.
 
 ---
 
@@ -462,10 +471,11 @@ recovery as an `audit` run **in the recovered database** — the one it replaced
 is no longer the trail anyone reads. Phase 2 creates missing folders, marks empty
 ones, and refuses a folder that holds files without a marker or has another
 volume's marker, before any volume is restored. It then runs an in-place
-[`restore`](#squirrel-restore) per volume, each with its own run row. If one
-fails, the remaining volumes are still restored, the command ends with an error
-naming those that failed, and phase 3 is skipped; fix the cause and run `recover`
-again (see the [recovery guide](/squirrel/guides/recovery/)). Phase 3 prints
+[`restore`](#squirrel-restore) per volume, offloaded files included, each with
+its own run row. If one fails, the remaining volumes are still restored, the
+command ends with an error naming those that failed, and phase 3 is skipped; fix
+the cause and run `recover` again (see the
+[recovery guide](/squirrel/guides/recovery/)). Phase 3 prints
 the [`agent cert`](#squirrel-agent) and [`node pair`](#squirrel-node) commands;
 pairing needs both machines, so squirrel names them rather than running them.
 
@@ -619,7 +629,9 @@ Two positionals: volume then peer (a node name). Output oldest-first, columns
 squirrel peer-sync pull-durability <volume> <peer>
 ```
 
-Two positionals: volume then peer (a node name from config).
+Two positionals: volume then peer (a node name from config). For a target this
+machine has a completed whole-volume sync to, the pull takes no vector
+component: this machine's own evidence stands.
 
 | Flag | Default | Meaning |
 |---|---|---|
@@ -673,6 +685,13 @@ schema version.
 | Flag | Default | Meaning |
 |---|---|---|
 | `--force` | `false` | Skip the running-agent check; required when another process legitimately holds the DB open. |
+
+A file [offloaded](#squirrel-offload) after the snapshot was taken is `present`
+in it and gone from disk. The next index records it as `missing`, and `restore`
+then leaves it out. So before the next `squirrel index`, `squirrel sync` or agent
+start, run `squirrel restore <volume> --from <destination> --in-place` for each
+volume. It puts the snapshot's version of a file over a newer one, which it keeps
+under `.squirrel-restore-history/`.
 
 ### squirrel db schema
 

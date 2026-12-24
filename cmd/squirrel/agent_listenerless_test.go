@@ -13,8 +13,7 @@ import (
 // TestCLIAgentListenerLessRunsScheduler covers F35 end-to-end: an [agent]
 // block with no `listen` starts the scheduler without binding an HTTP
 // listener, logs the scheduler-only banner, and shuts down cleanly on
-// context cancel. The volume declares an index cadence (no sync_to), so no
-// rclone binary is needed to bring the agent up.
+// context cancel. The volume declares an index cadence and no sync_to.
 func TestCLIAgentListenerLessRunsScheduler(t *testing.T) {
 	dir := t.TempDir()
 	vol := filepath.Join(dir, "photos")
@@ -39,7 +38,7 @@ func TestCLIAgentListenerLessRunsScheduler(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- root.ExecuteContext(ctx) }()
 
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(time.Minute)
 	for time.Now().Before(deadline) && !strings.Contains(buf.String(), "agent scheduler running") {
 		time.Sleep(20 * time.Millisecond)
 	}

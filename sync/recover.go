@@ -19,9 +19,8 @@ import (
 // these to <dest>/<volume>/.squirrel-index/ after a successful sync; this is
 // the reading half, for the case the machine that wrote them is gone.
 //
-// TakenAt and RunID are parsed out of the filename rather than statted,
-// because the name is the only metadata every rclone backend agrees on and
-// snapshot names are deliberately lexically sortable. Either may be zero if
+// TakenAt and RunID are parsed out of the filename, because snapshot names
+// are deliberately lexically sortable and carry both. Either may be zero if
 // a name does not follow the convention — the snapshot is still listed, and
 // still restorable, because refusing to show an operator a recovery
 // candidate over an unparsed filename would be the wrong trade in the one
@@ -46,25 +45,20 @@ func (s IndexSnapshot) Age(now time.Time) (time.Duration, bool) {
 // DiscoverIndexSnapshots lists the ride-along index snapshots a destination
 // holds for each named volume, newest first, then by volume. It is
 // read-only: it lists, it does not fetch, so an operator can be told what
-// is recoverable before anything is touched. A native destination is
-// listed through squirrel's own transport, so rcl may be nil for one.
+// is recoverable before anything is touched.
 //
 // A volume directory that does not exist yields no snapshots rather than an
 // error — a destination that has simply never carried a given volume is a
 // normal answer to "what do you have", not a failure.
-func DiscoverIndexSnapshots(ctx context.Context, rcl *Rclone, dest *config.Destination, volumes []string) ([]IndexSnapshot, error) {
-	list := func(vol string) ([]string, error) { return listSnapshotsStrict(ctx, rcl, indexDirURI(dest, vol)) }
-	if dest.Native() {
-		tr, err := openReadOnly(ctx, dest)
-		if err != nil {
-			return nil, err
-		}
-		defer func() { _ = tr.Close() }()
-		list = func(vol string) ([]string, error) { return listSnapshotNames(ctx, tr, path.Join(vol, IndexDirName)) }
+func DiscoverIndexSnapshots(ctx context.Context, dest *config.Destination, volumes []string) ([]IndexSnapshot, error) {
+	tr, err := openForRecovery(ctx, dest)
+	if err != nil {
+		return nil, err
 	}
+	defer func() { _ = tr.Close() }()
 	var out []IndexSnapshot
 	for _, vol := range volumes {
-		names, err := list(vol)
+		names, err := listSnapshotNames(ctx, tr, path.Join(vol, IndexDirName))
 		if err != nil {
 			return nil, fmt.Errorf("list index snapshots for %s/%s: %w", dest.Name, vol, err)
 		}
@@ -76,33 +70,13 @@ func DiscoverIndexSnapshots(ctx context.Context, rcl *Rclone, dest *config.Desti
 	return out, nil
 }
 
-// listSnapshotsStrict lists one .squirrel-index/ directory, treating only a
-// genuinely absent directory as "no snapshots" and surfacing every other
-// failure.
-//
-// It deliberately does not reuse listSnapshots, whose contract is the
-// rotation path's: there, any lsf failure with empty output means "nothing
-// to rotate", and being wrong costs one skipped rotation. Here the same
-// heuristic would report a destination as carrying no catalog when the real
-// answer was a bad credential or an unreachable host — an empty recovery
-// plan presented as fact, at the moment the operator can least afford to be
-// told the wrong thing. Not-found is decided by rclone's own message, the
-// same discrimination remoteRootEmpty uses.
-func listSnapshotsStrict(ctx context.Context, rcl *Rclone, dirURI string) ([]string, error) {
-	out, err := rcl.runPlain(ctx, "lsf", "--files-only", dirURI)
-	if err != nil {
-		if isRemoteNotFound(err) {
-			return nil, nil
-		}
-		return nil, err
+// openForRecovery opens a destination to read its index snapshots. A kopia
+// repository holds none.
+func openForRecovery(ctx context.Context, dest *config.Destination) (transport, error) {
+	if dest.Type == "kopia" {
+		return nil, fmt.Errorf("destination %q is a kopia repository, which holds no index snapshots — recover from a local or sftp destination", dest.Name)
 	}
-	var names []string
-	for _, line := range strings.Split(string(out), "\n") {
-		if name := strings.TrimSpace(line); isSnapshotName(name) {
-			names = append(names, name)
-		}
-	}
-	return names, nil
+	return openReadOnly(ctx, dest)
 }
 
 // sortSnapshots orders newest first, then by volume, then by name. Names
@@ -145,22 +119,16 @@ func parseSnapshotName(volume, name string) IndexSnapshot {
 // exist yet. It only moves the file; validating that the bytes are a
 // usable index at this binary's schema version is
 // store.PreflightCheckSnapshot's job, and the caller runs it before letting
-// the file near the live database. rcl may be nil for a native destination.
-func FetchIndexSnapshot(ctx context.Context, rcl *Rclone, dest *config.Destination, snap IndexSnapshot, localPath string) error {
-	var err error
-	if dest.Native() {
-		err = fetchThroughTransport(ctx, dest, path.Join(snap.Volume, IndexDirName, snap.Name), localPath)
-	} else {
-		err = rcl.copyTo(ctx, indexDirURI(dest, snap.Volume)+"/"+snap.Name, localPath)
-	}
-	if err != nil {
+// the file near the live database.
+func FetchIndexSnapshot(ctx context.Context, dest *config.Destination, snap IndexSnapshot, localPath string) error {
+	if err := fetchThroughTransport(ctx, dest, path.Join(snap.Volume, IndexDirName, snap.Name), localPath); err != nil {
 		return fmt.Errorf("fetch index snapshot %s from %s: %w", snap.Name, dest.Name, err)
 	}
 	return nil
 }
 
 func fetchThroughTransport(ctx context.Context, dest *config.Destination, name, localPath string) error {
-	tr, err := openReadOnly(ctx, dest)
+	tr, err := openForRecovery(ctx, dest)
 	if err != nil {
 		return err
 	}

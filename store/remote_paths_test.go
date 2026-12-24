@@ -172,14 +172,14 @@ func TestRemotePathOneLiveVersionPerPath(t *testing.T) {
 	}
 }
 
-// TestContentPresentOnDestinationCountsContentLayoutsOnly: the content
-// layouts' upload-once check counts only bytes where they read them. A
-// live mirror copy sits at its path, so a destination whose mirror records
-// outlived a switch to a content layout still uploads the object.
-func TestContentPresentOnDestinationCountsContentLayoutsOnly(t *testing.T) {
+// TestMirrorCopyLeavesContentMissing: what a destination holds for the packed
+// layout counts only bytes where that layout reads them. A live mirror copy
+// sits at its path, so a destination whose mirror records outlived a switch
+// to the packed layout still uploads the object.
+func TestMirrorCopyLeavesContentMissing(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()
-	d, _, runID := remotePathFixture(t, s)
+	d, vID, runID := remotePathFixture(t, s)
 	id, err := s.BeginRemotePathCommit(ctx, commitWrite(d, runID))
 	if err != nil {
 		t.Fatalf("BeginRemotePathCommit: %v", err)
@@ -187,14 +187,14 @@ func TestContentPresentOnDestinationCountsContentLayoutsOnly(t *testing.T) {
 	if err := s.ConfirmRemotePathsLive(ctx, id); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := s.ContentPresentOnDestination(ctx, d.ContentID, "usb"); err != nil || ok {
-		t.Fatalf("ContentPresentOnDestination with only a mirror copy = %t, %v; want false", ok, err)
+	if missing, err := s.ListContentMissingOnDestination(ctx, vID, "usb"); err != nil || len(missing) != 1 {
+		t.Fatalf("missing with only a mirror copy = %v, %v; want the one file", missing, err)
 	}
 	if err := s.InsertRemoteObject(ctx, RemoteObject{ContentID: d.ContentID, Destination: "usb", UploadedRunID: runID}); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := s.ContentPresentOnDestination(ctx, d.ContentID, "usb"); err != nil || !ok {
-		t.Fatalf("ContentPresentOnDestination with an object = %t, %v; want true", ok, err)
+	if missing, err := s.ListContentMissingOnDestination(ctx, vID, "usb"); err != nil || len(missing) != 0 {
+		t.Fatalf("missing with an object = %v, %v; want none", missing, err)
 	}
 }
 
@@ -421,5 +421,31 @@ func TestDemoteFingerprintVerifiedVector(t *testing.T) {
 	}
 	if comps, _ := s.ListDestinationRunIDs(ctx, vID, "usb"); comps[0].VerifyMethod != VerifyMethodFingerprint {
 		t.Fatalf("vector after a later advance = %+v, want fingerprint-verified again", comps)
+	}
+}
+
+// TestAbsentFilesStillCountAsPending: a missing or offloaded file whose
+// recorded upload has no fingerprint holds the upgrade back.
+func TestAbsentFilesStillCountAsPending(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	vID := makeVolume(t, s, "/v")
+	r1 := makeRun(t, s, vID)
+	cold := packContentFixture(t, s, vID, r1, "cold.txt", 0xc1)
+	gone := packContentFixture(t, s, vID, r1, "gone.txt", 0xc2)
+	for _, id := range []int64{cold, gone} {
+		if err := s.InsertRemoteObject(ctx, RemoteObject{ContentID: id, Destination: "offsite", UploadedRunID: r1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.MarkOffloaded(ctx, vID, "cold.txt", cold, r1); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.MarkMissing(ctx, vID, makeRun(t, s, vID)); err != nil || n != 1 {
+		t.Fatalf("MarkMissing = %d, %v; want gone.txt", n, err)
+	}
+
+	if n, err := s.CountVolumeContentsPendingFingerprint(ctx, vID, "offsite"); err != nil || n != 2 {
+		t.Fatalf("pending = %d, %v; want both absent files", n, err)
 	}
 }

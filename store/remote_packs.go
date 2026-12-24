@@ -3,22 +3,20 @@ package store
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 )
 
 // RemotePack is the per-(pack, destination) upload record for the packed
-// layout — the pack-level analog of RemoteObject. The row is written once
-// at upload time; ChecksumAlgo and Checksum carry the provider's own
-// checksum for the uploaded pack (an S3 multipart ETag, or the backend
-// hash for non-s3 remotes), compared verbatim on later verification
-// passes. The pair is NULL together while the fingerprint is still pending
-// — the upload happened but the scan-back read hasn't filled the provider
-// checksum in yet (a CHECK in the schema keeps the two columns paired).
-// One re-confirmed fingerprint per pack vouches for every content the pack
-// holds, so a verified remote_packs row certifies all its members offsite.
-// UploadedRunID references the local run that performed the upload;
-// VerifiedAtNs is NULL until a fingerprint read confirms the pack.
+// layout — the pack-level analog of RemoteObject. The row is written once,
+// as the pack lands. ChecksumAlgo and Checksum carry the checksum the
+// destination's server computed for the pack then, compared verbatim on
+// later verification passes. The pair is NULL together, and stays so, when
+// the server offered none (a CHECK in the schema keeps the two columns
+// paired). One re-confirmed fingerprint per pack vouches for every content
+// the pack holds, so a verified remote_packs row certifies all its members
+// offsite. UploadedRunID references the local run that performed the
+// upload; VerifiedAtNs is NULL when the pack carries no fingerprint, or a
+// verify pass found it gone or different.
 type RemotePack struct {
 	PackID        int64
 	Destination   string
@@ -29,10 +27,10 @@ type RemotePack struct {
 }
 
 // InsertRemotePack records one freshly uploaded pack, with the checksum
-// pair NULL when the scan-back fingerprint comes later. A pack's bytes are
+// pair NULL when the landing produced no fingerprint. A pack's bytes are
 // content-global and uploaded at most once per destination, so a second
-// insert for the same (pack, destination) fails on the primary key rather
-// than silently replacing the record future verifications compare against.
+// insert for the same (pack, destination) fails on the primary key and the
+// record future verifications compare against stays.
 func (s *Store) InsertRemotePack(ctx context.Context, p RemotePack) error {
 	if p.Destination == "" {
 		return fmt.Errorf("InsertRemotePack: destination must be non-empty")
@@ -53,43 +51,8 @@ func (s *Store) InsertRemotePack(ctx context.Context, p RemotePack) error {
 	return nil
 }
 
-// SetRemotePackFingerprint fills the pending checksum pair on an upload
-// record and stamps verified_at_ns in one write: the scan-back read of the
-// provider checksum after the upload was confirmed both records the
-// fingerprint and is its first verification — a genuine read of the stored
-// bytes' provider checksum. Only a NULL pair is filled — the recorded
-// fingerprint is the baseline every later verification compares against, so
-// a second write for the same (pack, destination) fails instead of
-// replacing it, and a missing record errors as a caller bug.
-func (s *Store) SetRemotePackFingerprint(ctx context.Context, packID int64, destination, algo, checksum string, atNs int64) error {
-	if algo == "" || checksum == "" {
-		return fmt.Errorf("SetRemotePackFingerprint: algo and checksum must be non-empty")
-	}
-	res, err := s.db.ExecContext(ctx, `
-		UPDATE remote_packs SET checksum_algo = ?, checksum = ?, verified_at_ns = ?
-		WHERE pack_id = ? AND destination = ?
-		  AND checksum_algo IS NULL AND checksum IS NULL
-	`, algo, checksum, atNs, packID, destination)
-	if err != nil {
-		return fmt.Errorf("set remote pack fingerprint: %w", err)
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("set remote pack fingerprint rows: %w", err)
-	}
-	if n == 0 {
-		if _, getErr := s.GetRemotePack(ctx, packID, destination); errors.Is(getErr, sql.ErrNoRows) {
-			return fmt.Errorf("set remote pack fingerprint: no remote pack for pack %d on %q", packID, destination)
-		} else if getErr != nil {
-			return fmt.Errorf("set remote pack fingerprint: %w", getErr)
-		}
-		return fmt.Errorf("set remote pack fingerprint: pack %d on %q already has a recorded fingerprint", packID, destination)
-	}
-	return nil
-}
-
 // MarkRemotePackVerified stamps verified_at_ns after a verification pass
-// re-read the provider checksum and found it equal to the recorded one.
+// re-read the server checksum and found it equal to the recorded one.
 // Returns an error when no record exists for the pair — verifying an
 // unrecorded upload is a caller bug.
 func (s *Store) MarkRemotePackVerified(ctx context.Context, packID int64, destination string, atNs int64) error {
@@ -106,6 +69,19 @@ func (s *Store) MarkRemotePackVerified(ctx context.Context, packID int64, destin
 	}
 	if n == 0 {
 		return fmt.Errorf("mark remote pack verified: no remote pack for pack %d on %q", packID, destination)
+	}
+	return nil
+}
+
+// WithdrawRemotePackVerification is WithdrawRemoteObjectVerification for a
+// pack: its record stops proving any of its members.
+func (s *Store) WithdrawRemotePackVerification(ctx context.Context, packID int64, destination string) error {
+	_, err := s.db.ExecContext(ctx, `
+		UPDATE remote_packs SET verified_at_ns = NULL
+		WHERE pack_id = ? AND destination = ?
+	`, packID, destination)
+	if err != nil {
+		return fmt.Errorf("withdraw remote pack verification: %w", err)
 	}
 	return nil
 }

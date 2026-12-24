@@ -85,9 +85,8 @@ func newConfigMonitor(srv *Server) *configMonitor {
 	}
 	if srv.reloadable() {
 		m.reload = &reloader{
-			live:    srv.cfg.Live,
-			booted:  srv.cfg.Live.Get(),
-			prepare: srv.cfg.ConfigReloadPrepare,
+			live:   srv.cfg.Live,
+			booted: srv.cfg.Live.Get(),
 		}
 	}
 	return m
@@ -148,7 +147,7 @@ func (m *configMonitor) check(ctx context.Context) {
 // edit is live, part of it waits for a restart, or none of it took and the
 // agent is still running what it had.
 func (m *configMonitor) applyOnDisk(ctx context.Context, disk []byte) {
-	res, err := m.reload.apply(ctx, m.path)
+	res, err := m.reload.apply(m.path)
 	if err != nil {
 		m.logger.Error("config reload refused", "config", m.path, "err", err.Error())
 		m.raise(ctx, store.ConfigDriftState{

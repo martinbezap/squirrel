@@ -14,7 +14,7 @@ import (
 
 func (f *mirrorFixture) restore(t *testing.T, s *store.Store, opts RestoreOptions) (Report, error) {
 	t.Helper()
-	return Restore(context.Background(), s, nil, f.pair.Volume, f.pair.Destination, opts)
+	return Restore(context.Background(), s, f.pair.Volume, f.pair.Destination, opts)
 }
 
 // scratchFile reads rel under a restore target, "" when it is absent.
@@ -31,7 +31,7 @@ func scratchFile(t *testing.T, dir, rel string) string {
 }
 
 // TestMirrorRestoreFromTheIndex: with an index, a native mirror restore
-// fetches each present path through the transport with no rclone, checks
+// fetches each present path through the transport, checks
 // it against the indexed hash, and leaves a path that already holds its
 // bytes alone. A mirrored file whose bytes no longer match the index is
 // refused, never placed.
@@ -53,11 +53,11 @@ func TestMirrorRestoreFromTheIndex(t *testing.T) {
 				t.Fatal(err)
 			}
 			rep, err := f.restore(t, f.store, RestoreOptions{ToPath: scratch})
-			if err == nil || rep.RcloneResult.Errors != 1 || rep.RcloneResult.FailedFiles[0].Object != "b.txt" {
-				t.Fatalf("restore = %v, failures %+v; want b.txt refused", err, rep.RcloneResult.FailedFiles)
+			if err == nil || rep.Transfer.Errors != 1 || rep.Transfer.FailedFiles[0].Object != "b.txt" {
+				t.Fatalf("restore = %v, failures %+v; want b.txt refused", err, rep.Transfer.FailedFiles)
 			}
-			if rep.RcloneResult.Transferred != 1 || rep.AlreadyCorrect != 1 {
-				t.Fatalf("counters = %+v already_correct=%d, want cat.jpg fetched and a.txt left alone", rep.RcloneResult, rep.AlreadyCorrect)
+			if rep.Transfer.Transferred != 1 || rep.AlreadyCorrect != 1 {
+				t.Fatalf("counters = %+v already_correct=%d, want cat.jpg fetched and a.txt left alone", rep.Transfer, rep.AlreadyCorrect)
 			}
 			if scratchFile(t, scratch, "2024/cat.jpg") != "meow" || scratchFile(t, scratch, "b.txt") != "" {
 				t.Fatal("restore placed the wrong bytes")
@@ -96,8 +96,8 @@ func TestMirrorRestoreOnAFreshMachine(t *testing.T) {
 			t.Cleanup(func() { fresh.Close() })
 			scratch := t.TempDir()
 			rep, err := f.restore(t, fresh, RestoreOptions{ToPath: scratch})
-			if err == nil || rep.RcloneResult.Errors != 1 || rep.RcloneResult.FailedFiles[0].Object != "c.txt" {
-				t.Fatalf("restore = %v, failures %+v; want c.txt refused", err, rep.RcloneResult.FailedFiles)
+			if err == nil || rep.Transfer.Errors != 1 || rep.Transfer.FailedFiles[0].Object != "c.txt" {
+				t.Fatalf("restore = %v, failures %+v; want c.txt refused", err, rep.Transfer.FailedFiles)
 			}
 			for rel, want := range map[string]string{"a.txt": "v2", "2024/cat.jpg": "meow", "foreign.txt": "not squirrel's", "c.txt": ""} {
 				if got := scratchFile(t, scratch, rel); got != want {
@@ -129,8 +129,8 @@ func TestMirrorRestoreInPlacePreservesWhatItReplaces(t *testing.T) {
 	f.write(t, "b.txt", "local edit")
 
 	rep, err := f.restore(t, f.store, RestoreOptions{InPlace: true})
-	if err != nil || rep.RcloneResult.Transferred != 1 || rep.AlreadyCorrect != 1 {
-		t.Fatalf("restore = %v, counters %+v already_correct=%d; want b.txt replaced and a.txt left alone", err, rep.RcloneResult, rep.AlreadyCorrect)
+	if err != nil || rep.Transfer.Transferred != 1 || rep.AlreadyCorrect != 1 {
+		t.Fatalf("restore = %v, counters %+v already_correct=%d; want b.txt replaced and a.txt left alone", err, rep.Transfer, rep.AlreadyCorrect)
 	}
 	if scratchFile(t, f.src, "b.txt") != "beta" {
 		t.Fatal("b.txt was not restored")
@@ -166,7 +166,7 @@ func TestMirrorRestoreRefusesAnEscapingName(t *testing.T) {
 	parent := t.TempDir()
 	target := filepath.Join(parent, "target")
 	mr := &mirrorRestore{store: f.store, vol: f.pair.Volume, dest: f.pair.Destination,
-		tr: escapingListing{raw}, placer: restorePlacer{target: target}}
+		tr: escapingListing{raw}, placer: restorePlacer{target: target, landed: map[string]string{}}}
 	var rep Report
 	if err := mr.restoreWalked(context.Background(), &rep); !errors.Is(err, errInvalidName) {
 		t.Fatalf("walk over an escaping name = %v, want errInvalidName", err)
@@ -203,7 +203,98 @@ func TestMirrorRestoreSkipsABrokenReceiptWhole(t *testing.T) {
 	}
 	t.Cleanup(func() { fresh.Close() })
 	rep, err := f.restore(t, fresh, RestoreOptions{ToPath: t.TempDir()})
-	if err == nil || rep.RcloneResult.Errors != 1 || !warned(rep, "could not be read") {
-		t.Fatalf("restore = %v, errors=%d warnings=%v; want the broken receipt reported and a.txt checked against the older one", err, rep.RcloneResult.Errors, rep.Warnings)
+	if err == nil || rep.Transfer.Errors != 1 || !warned(rep, "could not be read") {
+		t.Fatalf("restore = %v, errors=%d warnings=%v; want the broken receipt reported and a.txt checked against the older one", err, rep.Transfer.Errors, rep.Warnings)
+	}
+}
+
+// offload removes rel's local file and records it offloaded.
+func (f *mirrorFixture) offload(t *testing.T, rel string) {
+	t.Helper()
+	offloadFile(t, f.store, f.volumeID(t), f.src, rel)
+}
+
+func (f *mirrorFixture) restoreTo(t *testing.T, dir string) (Report, error) {
+	t.Helper()
+	return f.restore(t, f.store, RestoreOptions{ToPath: dir})
+}
+
+// TestMirrorRestoreTakesAnotherCopyOfTheContent: a path without its bytes
+// is restored from any copy of the same content the mirror holds.
+func TestMirrorRestoreTakesAnotherCopyOfTheContent(t *testing.T) {
+	for _, b := range mirrorBackends {
+		t.Run(b.name, func(t *testing.T) {
+			f := setupMirrorFixtureOn(t, b)
+			f.write(t, "a.txt", "same")
+			f.write(t, "b.txt", "same")
+			f.index(t)
+			f.mustPush(t)
+			f.offload(t, "b.txt")
+			if err := os.Remove(f.dest("b.txt")); err != nil {
+				t.Fatal(err)
+			}
+
+			scratch := t.TempDir()
+			if _, err := f.restoreTo(t, scratch); err != nil {
+				t.Fatalf("restore: %v", err)
+			}
+			if got := scratchFile(t, scratch, "b.txt"); got != "same" {
+				t.Fatalf("b.txt = %q, want it from a.txt's copy", got)
+			}
+		})
+	}
+}
+
+// TestMirrorRestoreOfAFileUnderAFolderThatBecameAFile: the offloaded file
+// comes out of the history and takes the name; the file that replaced its
+// folder is refused.
+func TestMirrorRestoreOfAFileUnderAFolderThatBecameAFile(t *testing.T) {
+	f := setupMirrorFixture(t)
+	f.write(t, "d/x.txt", "inside")
+	f.index(t)
+	f.mustPush(t)
+	f.offload(t, "d/x.txt")
+	if err := os.Remove(filepath.Join(f.src, "d")); err != nil {
+		t.Fatal(err)
+	}
+	f.write(t, "d", "now a file")
+	f.index(t)
+	f.mustPush(t)
+
+	scratch := t.TempDir()
+	rep, err := f.restoreTo(t, scratch)
+	if err == nil || rep.Transfer.Errors != 1 || rep.Transfer.FailedFiles[0].Object != "d" {
+		t.Fatalf("restore = %v, failures %+v; want d alone refused", err, rep.Transfer.FailedFiles)
+	}
+	if got := scratchFile(t, scratch, "d/x.txt"); got != "inside" {
+		t.Fatalf("d/x.txt = %q, want the offloaded bytes", got)
+	}
+}
+
+// TestMirrorRestoreKeepsTheOffloadedOfTwoNamesThatFoldTogether: a disk
+// that ignores case holds one of the two names. The offloaded file gets it,
+// and the restore says which one it could not write, also when run again.
+func TestMirrorRestoreKeepsTheOffloadedOfTwoNamesThatFoldTogether(t *testing.T) {
+	f := setupMirrorFixture(t)
+	if !diskFolding(t, f.dst).caseless {
+		t.Skip("this disk tells the two names apart")
+	}
+	f.write(t, "Photo.jpg", "old")
+	f.index(t)
+	f.mustPush(t)
+	f.offload(t, "Photo.jpg")
+	f.write(t, "photo.jpg", "new")
+	f.index(t)
+	f.mustPush(t)
+
+	scratch := t.TempDir()
+	for range 2 {
+		rep, err := f.restoreTo(t, scratch)
+		if err == nil || rep.Transfer.Errors != 1 || rep.Transfer.FailedFiles[0].Object != "photo.jpg" {
+			t.Fatalf("restore = %v, failures %+v; want photo.jpg refused", err, rep.Transfer.FailedFiles)
+		}
+		if got := scratchFile(t, scratch, "Photo.jpg"); got != "old" {
+			t.Fatalf("Photo.jpg = %q, want the offloaded bytes", got)
+		}
 	}
 }

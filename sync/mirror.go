@@ -21,12 +21,12 @@ import (
 )
 
 // mirrorHandler pushes a volume to a native mirror: the volume's tree at
-// <dest.root>/<volume>/, written through a transport instead of rclone.
-// It plans from the index like the content layouts, writes each changed
+// <dest.root>/<volume>/, written through a transport.
+// It plans from the index like the packed layout, writes each changed
 // path through .squirrel-staging/, moves whatever the path held into
 // .squirrel-history/run-<id>/ first, and records every version it wrote
 // in remote_paths. Each run leaves a receipt, the same manifest segment the
-// content layouts write, at <volume>/.squirrel-index/run-<id>.
+// packed layout writes, at <volume>/.squirrel-index/run-<id>.
 type mirrorHandler struct {
 	*destinationRoot
 	vol      *config.Volume
@@ -40,9 +40,6 @@ func (h *mirrorHandler) sealed() {}
 func (h *mirrorHandler) Push(ctx context.Context, opts Options) (Report, error) {
 	rep := Report{Volume: h.vol.Name, Destination: h.dest.Name}
 	rep.Verification.Method = VerifyMethodPresenceSize
-	if opts.Shallow {
-		return rep, fmt.Errorf("destination %q is a native mirror: a push already decides from squirrel's records, confirms each planned path's size and mtime, and moves whatever is there aside before writing, so --shallow has nothing to switch off", h.dest.Name)
-	}
 	if n := stalledCounter(h.dest.Name).Load(); n > 0 {
 		return rep, fmt.Errorf("destination %q: %d transport call(s) an earlier push gave up on have not returned — the disk or server may be hung; wait, or restart squirrel once it is reachable again", h.dest.Name, n)
 	}
@@ -57,21 +54,8 @@ func (h *mirrorHandler) root(ctx context.Context, runID int64) (transport, error
 	return h.guarded(ctx, nameGuard{volumeDir: h.vol.Name, runID: runID, finished: h.runFinished})
 }
 
-// markers gates the push on the per-volume .squirrel-volume marker, the
-// guard against pushing to an unmounted disk or a mistyped root. A refusal
-// is recorded as its own refused run, so a disk that stays unplugged shows
-// up in `squirrel runs` and the TUI. A dry run skips the gate: it writes
-// nothing.
 func (h *mirrorHandler) markers(ctx context.Context, rep *Report, volumeID int64, opts Options) error {
-	if opts.DryRun {
-		return nil
-	}
-	merr := h.ensureMarker(ctx, opts.Init)
-	if merr == nil {
-		return nil
-	}
-	_, err := recordSyncRefusal(ctx, h.store, volumeID, h.dest.Name, rep, merr)
-	return err
+	return h.gateOnMarker(ctx, rep, volumeID, opts)
 }
 
 // landed reports whether runID left its receipt at the destination.
@@ -127,7 +111,7 @@ func treeEmpty(ctx context.Context, tr transport, dir string, skip ...string) (b
 
 // firstPush refuses to start a volume's mirror over a volume directory
 // that already holds files squirrel has no record of writing — a tree
-// rclone wrote, another layout's, or a native mirror whose index is gone:
+// another layout's, or a mirror whose index is gone:
 // a native mirror adopts no tree. A first push that crashed left records,
 // so its retry passes.
 func (h *mirrorHandler) firstPush(ctx context.Context, volumeID int64) error {
@@ -151,7 +135,7 @@ func (h *mirrorHandler) firstPush(ctx context.Context, volumeID int64) error {
 }
 
 func (h *mirrorHandler) foreignHistory(runID int64) error {
-	return fmt.Errorf("destination %q: the last successful sync (run %d) left no receipt at %s, so the root holds a tree this mirror did not write (by rclone, or another layout) or was emptied while squirrel still records uploads to it; a native mirror does not adopt an existing tree: point the destination at a fresh or emptied root, and after emptying it run `squirrel destination reset %s`: %w", h.dest.Name, runID, h.receiptName(runID), h.dest.Name, ErrRefused)
+	return fmt.Errorf("destination %q: the last successful sync (run %d) left no receipt at %s, so the root holds a tree this mirror did not write or was emptied while squirrel still records uploads to it; a mirror does not adopt an existing tree: point the destination at a fresh or emptied root, and after emptying it run `squirrel destination reset %s`: %w", h.dest.Name, runID, h.receiptName(runID), h.dest.Name, ErrRefused)
 }
 
 // seal writes the run's receipt, the manifest segment of its delta,
@@ -204,8 +188,8 @@ func (h *mirrorHandler) advanceMethod(ctx context.Context, _ *Report, p pushPlan
 
 // shelf is the mirror's <volume>/.squirrel-index/, reached through runID's
 // guarded transport.
-func (h *mirrorHandler) shelf(runID int64) snapshotShelf {
-	return transportShelf{
+func (h *mirrorHandler) shelf(runID int64) *snapshotShelf {
+	return &snapshotShelf{
 		open:   func(ctx context.Context) (transport, error) { return h.root(ctx, runID) },
 		volume: h.vol.Name,
 		runID:  runID,

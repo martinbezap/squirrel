@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -12,24 +11,6 @@ import (
 
 	"github.com/mbertschler/squirrel/volmark"
 )
-
-// requireRcloneCLI mirrors sync.requireRclone but for the CLI tests in
-// this package. Sync and restore tests both shell out to the real
-// rclone binary; without it installed, the test is skipped (and that's
-// surfaced in test output).
-func requireRcloneCLI(t *testing.T) {
-	t.Helper()
-	if _, err := exec.LookPath("rclone"); err != nil {
-		t.Skip("rclone not on PATH; install rclone ≥ 1.71 to run these tests")
-	}
-}
-
-// withoutRclone hides rclone from the test: PATH names only an empty
-// directory, so a command that reached for rclone would fail to find it.
-func withoutRclone(t *testing.T) {
-	t.Helper()
-	t.Setenv("PATH", t.TempDir())
-}
 
 // syncFixturePaths bundles the paths writeSyncFixture lays down so callers
 // can pass them straight to the CLI via --config / --db.

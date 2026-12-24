@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
-	"maps"
 	"slices"
 
 	"github.com/mbertschler/squirrel/config"
@@ -12,9 +11,9 @@ import (
 )
 
 // RemoteVerifyReport summarises one verification pass over a
-// destination's recorded content-addressed objects and packs, or a native
+// destination's recorded objects and packs, or a native
 // mirror's recorded copies. Every recorded object lands in exactly one of
-// Verified, Populated, Pending, Missing, or Mismatched.
+// Verified, Pending, Missing, Mismatched, or Unchecked.
 type RemoteVerifyReport struct {
 	Destination string
 	RunID       int64
@@ -23,12 +22,8 @@ type RemoteVerifyReport struct {
 	// Verified objects matched their recorded fingerprint and had
 	// verified_at_ns stamped.
 	Verified int
-	// Populated objects had no fingerprint yet (uploaded before capture
-	// existed, or a capture that failed) and got one recorded on this
-	// pass.
-	Populated int
-	// Pending objects still have no fingerprint: the backend exposes no
-	// checksum for them.
+	// Pending objects have no fingerprint: their landing confirmed none,
+	// and only a landing records one.
 	Pending int
 	// Unrecorded counts objects present under the destination's objects/
 	// directory with no upload record — orphans of runs that failed
@@ -39,32 +34,31 @@ type RemoteVerifyReport struct {
 	Missing    []string
 	Mismatched []RemoteObjectMismatch
 	// Unchecked counts recorded objects and packs that are present but
-	// that the destination could not hash this pass (an sftp server
-	// without the hash command, or one recorded under another hash_algo):
-	// neither re-confirmed nor a finding.
+	// that this pass could not hash: an sftp server without the hash
+	// command or one recorded under another hash_algo, which keeps its
+	// proof, or a read that failed, which withdraws it. Neither is a
+	// finding.
 	Unchecked int
 
 	// Pack counters mirror the object ones for a packed destination's
 	// per-pack sweep — one fingerprint check per pack vouches for every
-	// content it holds. Zero on a content-addressed destination.
+	// content it holds. Zero on a mirror.
 	Packs int
 	// PacksVerified matched their recorded fingerprint and had
 	// verified_at_ns refreshed.
 	PacksVerified int
-	// PacksPopulated had no fingerprint yet and got one recorded.
-	PacksPopulated int
-	// PacksPending still have no fingerprint: the backend exposes none.
+	// PacksPending have no fingerprint.
 	PacksPending int
 	// PacksMissing lists recorded packs (hex key) absent from the remote
 	// listing.
 	PacksMissing []string
-	// PackMismatched lists packs whose provider checksum no longer matches
+	// PackMismatched lists packs whose server checksum no longer matches
 	// the recorded one (Hash holds the pack key hex).
 	PackMismatched []RemoteObjectMismatch
 
 	// Paths counts a native mirror's recorded copies, the live and the
-	// displaced ones; each is checked by size and mtime. Zero on the
-	// content layouts.
+	// displaced ones; each is checked by size and mtime. Zero on a
+	// packed destination.
 	Paths int
 	// PathsReread counts the copies a re-read through BLAKE3 confirmed:
 	// on a local disk, the least recently verified share of them.
@@ -79,16 +73,18 @@ type RemoteVerifyReport struct {
 	// the destination because it was not clean (#157, F30). A pass on an
 	// already-alarmed destination leaves it false (the latch was already
 	// there). AlarmCleared is true when a clean pass auto-cleared a
-	// previously standing alarm. Both drive the CLI's loud surfacing; the
-	// authoritative state lives in the destination_alarms latch.
+	// previously standing alarm, and AlarmKept says why a clean pass left
+	// one standing, empty otherwise. All three drive the CLI's surfacing;
+	// the authoritative state lives in the destination_alarms latch.
 	AlarmRaised  bool
 	AlarmCleared bool
+	AlarmKept    string
 }
 
 // RemoteObjectMismatch is one object whose provider checksum no longer
 // matches the fingerprint recorded at upload time — potential corruption
-// or tampering at the destination. The recorded fingerprint stays
-// untouched so the evidence survives the pass.
+// or tampering at the destination. The recorded fingerprint stays for
+// inspection and for the next comparison.
 type RemoteObjectMismatch struct {
 	Hash     string
 	Algo     string
@@ -113,48 +109,44 @@ func (r RemoteVerifyReport) failures() int {
 		len(r.PathsMissing) + len(r.PathsChanged)
 }
 
-// VerifyRemote re-reads the provider checksums of every object recorded
-// on dest's underlying remote — one batched `lsjson --hash` over the
-// destination-global objects/ directory — and compares them verbatim
-// against the fingerprints recorded at upload time. Matches stamp
-// verified_at_ns; objects with a pending fingerprint get one recorded;
-// mismatches and missing objects land loudly on the report. The pass
-// reads the destination and updates local verification state only.
-//
-// A native destination is read through squirrel's own transport instead,
-// so rcl may be nil for one: a local disk's artifacts are read back through
-// BLAKE3, an sftp server's hashed by its hash command, and a native
-// mirror's copies are checked by verifyMirror.
+// VerifyRemote hashes every object and pack recorded on a packed
+// destination again, through squirrel's own transport — a local disk's read
+// back through BLAKE3, an sftp server's hashed by its hash command — and
+// compares each with the fingerprint recorded at upload time. A mirror's
+// copies are checked by verifyMirror. Matches stamp verified_at_ns; artifacts
+// with a pending fingerprint stay pending, since what the destination reports
+// now is compared with nothing squirrel sent; mismatches and missing files
+// land loudly on the report. A recorded object or pack found missing or
+// mismatched loses its verified_at_ns, and the evidence of every volume
+// holding a file of it is demoted, so the offload gate stops taking the
+// destination's word for that content. The pass reads the destination and
+// updates local verification state only.
 //
 // The pass is recorded as a kind='audit' run: success when every object
 // checked out, partial when objects mismatched or went missing, failed
 // when the pass itself aborted. A 'verify-destination' runs_audit entry
 // carries the destination name and counters.
-func VerifyRemote(ctx context.Context, s *store.Store, rcl *Rclone, dest *config.Destination) (RemoteVerifyReport, error) {
+func VerifyRemote(ctx context.Context, s *store.Store, dest *config.Destination) (RemoteVerifyReport, error) {
 	rep := RemoteVerifyReport{Destination: dest.Name}
-	if dest.NativeMirror() {
-		return rep, verifyMirror(ctx, s, dest, &rep)
+	if !dest.Verifiable() {
+		return rep, fmt.Errorf("destination %q is a kopia repository, which squirrel keeps no records of to re-check: kopia verifies it on every sync", dest.Name)
 	}
-	if dest.Layout != config.LayoutContentAddressed && dest.Layout != config.LayoutPacked {
-		return rep, fmt.Errorf("destination %q is an rclone mirror — verify covers the recorded objects and packs of content-addressed and packed destinations, and the recorded copies of a mirror squirrel writes itself", dest.Name)
+	if dest.Layout == config.LayoutMirror {
+		return rep, verifyMirror(ctx, s, dest, &rep)
 	}
 	rows, err := s.ListRemoteObjects(ctx, dest.Name)
 	if err != nil {
 		return rep, fmt.Errorf("list recorded objects for %q: %w", dest.Name, err)
 	}
 	rep.Objects = len(rows)
-	// A packed destination also keeps per-pack fingerprints; a
-	// content-addressed one has none, so this stays empty there.
-	var packs []store.RemotePackRecord
-	if dest.Layout == config.LayoutPacked {
-		packs, err = s.ListRemotePacks(ctx, dest.Name)
-		if err != nil {
-			return rep, fmt.Errorf("list recorded packs for %q: %w", dest.Name, err)
-		}
-		rep.Packs = len(packs)
+	packs, err := s.ListRemotePacks(ctx, dest.Name)
+	if err != nil {
+		return rep, fmt.Errorf("list recorded packs for %q: %w", dest.Name, err)
 	}
+	rep.Packs = len(packs)
 	if len(rows) == 0 && len(packs) == 0 {
-		return rep, nil
+		_, err := judgeStandingAlarm(ctx, s, &rep)
+		return rep, err
 	}
 	runID, err := s.BeginRemoteVerifyRun(ctx)
 	if err != nil {
@@ -162,18 +154,15 @@ func VerifyRemote(ctx context.Context, s *store.Store, rcl *Rclone, dest *config
 	}
 	rep.RunID = runID
 
-	verifyErr := verifyThrough(ctx, s, rcl, dest, rows, packs, &rep)
+	verifyErr := verifyThrough(ctx, s, dest, rows, packs, &rep)
 	if err := recordVerifyOutcome(ctx, s, &rep, verifyErr); err != nil {
 		return rep, err
 	}
-	// A clean pass may have filled the last pending fingerprint of a
-	// (volume, destination) pair: re-attempt the durability-vector upgrade
-	// now so the vector no longer stalls until the next content-writing
-	// sync (friction-log F13). A dirty pass (mismatch or missing artifact)
-	// leaves the recorded fingerprints as found, so it must not advance
-	// evidence. Like RunPair's advance, an upgrade failure surfaces as the
-	// command's error even though the audit run already closed.
-	if verifyErr == nil && rep.Clean() {
+	// A clean pass that checked everything re-stamps the vector of each volume
+	// whose present content is all fingerprinted, which renews the age of its
+	// evidence. Like RunPair's advance, a failure here surfaces as the
+	// command's error even though the audit run closed.
+	if verifyErr == nil && rep.Clean() && rep.Unchecked == 0 {
 		if err := upgradeFingerprintVectors(ctx, s, dest.Name); err != nil {
 			return rep, err
 		}
@@ -204,30 +193,23 @@ func upgradeFingerprintVectors(ctx context.Context, s *store.Store, destination 
 	return nil
 }
 
-// checksumSource reads the checksums a verify pass compares for a
-// destination's recorded objects and packs.
-type checksumSource interface {
-	objects(ctx context.Context, rows []store.RemoteObjectRecord) (artifactChecksums, error)
-	packs(ctx context.Context, packs []store.RemotePackRecord) (artifactChecksums, error)
-}
-
 // artifactChecksums is what a pass read of a destination's artifacts: the
 // checksums of each stored one, keyed by basename then hash name (none for
 // one nobody recorded), and the recorded ones present but not hashed this
-// pass, which count neither as verified nor as a finding.
+// pass, which count neither as verified nor as a finding. failed are the ones
+// among those that could not be read, and unread counts them.
 type artifactChecksums struct {
 	byName    map[string]map[string]string
 	unchecked map[string]bool
+	failed    map[string]bool
+	unread    unreadFiles
 }
 
 // verifyThrough runs the sweeps against dest through squirrel's own
-// transport on a native destination, once its volume markers show the
-// root is the right one, and through rclone (and the S3 API) otherwise.
-func verifyThrough(ctx context.Context, s *store.Store, rcl *Rclone, dest *config.Destination, rows []store.RemoteObjectRecord, packs []store.RemotePackRecord, rep *RemoteVerifyReport) error {
-	if !dest.Native() {
-		return verifyRecorded(ctx, s, rcloneChecksums{rcl: rcl, dest: dest}, dest, rows, packs, rep)
-	}
-	volumes, err := syncedVolumes(ctx, s, dest.Name)
+// transport, once its volume markers show the root is the right one, and
+// demotes the evidence of the volumes a sweep found an artifact lost in.
+func verifyThrough(ctx context.Context, s *store.Store, dest *config.Destination, rows []store.RemoteObjectRecord, packs []store.RemotePackRecord, rep *RemoteVerifyReport) error {
+	volumes, err := markedVolumes(ctx, s, dest.Name, rows, packs)
 	if err != nil {
 		return err
 	}
@@ -237,9 +219,50 @@ func verifyThrough(ctx context.Context, s *store.Store, rcl *Rclone, dest *confi
 	}
 	defer func() { _ = tr.Close() }()
 	if err := requireVolumeMarkers(ctx, tr, dest, volumes); err != nil {
-		return err
+		return fmt.Errorf("%w; nothing was checked", err)
 	}
-	return verifyRecorded(ctx, s, transportChecksums{tr: tr, dest: dest}, dest, rows, packs, rep)
+	pass := &packedPass{s: s, dest: dest, rep: rep, lostIn: map[int64]bool{}}
+	verifyErr := pass.run(ctx, transportChecksums{tr: tr, dest: dest, volumes: volumes}, rows, packs)
+	if err := demoteVolumes(ctx, s, dest.Name, pass.lostIn); err != nil && verifyErr == nil {
+		verifyErr = err
+	}
+	return verifyErr
+}
+
+// markedVolumes names the volumes whose marker the destination's root must
+// hold before a sweep may call an artifact missing: those with a successful
+// sync to it, and those whose runs uploaded a recorded artifact, which a
+// failed sync leaves behind too.
+func markedVolumes(ctx context.Context, s *store.Store, destination string, rows []store.RemoteObjectRecord, packs []store.RemotePackRecord) ([]string, error) {
+	volumes, err := syncedVolumes(ctx, s, destination)
+	if err != nil {
+		return nil, err
+	}
+	runs := map[int64]bool{}
+	for _, r := range rows {
+		runs[r.UploadedRunID] = true
+	}
+	for _, p := range packs {
+		runs[p.UploadedRunID] = true
+	}
+	all, err := s.ListVolumes(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list volumes: %w", err)
+	}
+	names := make(map[int64]string, len(all))
+	for _, v := range all {
+		names[v.ID] = v.Name
+	}
+	for id := range runs {
+		run, err := s.GetRun(ctx, id)
+		if err != nil {
+			return nil, fmt.Errorf("lookup upload run %d: %w", id, err)
+		}
+		if name, ok := names[run.VolumeID.Int64]; ok && !slices.Contains(volumes, name) {
+			volumes = append(volumes, name)
+		}
+	}
+	return volumes, nil
 }
 
 // syncedVolumes names the volumes that have a successful sync to the
@@ -262,20 +285,58 @@ func syncedVolumes(ctx context.Context, s *store.Store, destination string) ([]s
 	return out, nil
 }
 
-// verifyRecorded sweeps a destination's recorded content objects (the
-// large-file per-object sweep, shared with content-addressed) and, for a
-// packed destination, its recorded packs — one fingerprint check per pack
-// vouching for all its members. Either sweep can be empty.
-func verifyRecorded(ctx context.Context, s *store.Store, src checksumSource, dest *config.Destination, rows []store.RemoteObjectRecord, packs []store.RemotePackRecord, rep *RemoteVerifyReport) error {
+// packedPass is one verify pass over a packed destination: where it reports,
+// the volumes holding a file of an artifact whose proof it withdrew, and the
+// artifacts it could not read.
+type packedPass struct {
+	s      *store.Store
+	dest   *config.Destination
+	rep    *RemoteVerifyReport
+	lostIn map[int64]bool
+	unread unreadFiles
+}
+
+// run sweeps the destination's recorded content objects and its recorded
+// packs — one fingerprint check per pack vouching for all its members.
+// Either sweep can be empty. A pass with unread artifacts fails once both
+// sweeps are through.
+func (p *packedPass) run(ctx context.Context, src transportChecksums, rows []store.RemoteObjectRecord, packs []store.RemotePackRecord) error {
 	if len(rows) > 0 {
-		if err := verifyRecordedObjects(ctx, s, src, dest, rows, rep); err != nil {
+		if err := p.verifyObjects(ctx, src, rows); err != nil {
 			return err
 		}
 	}
 	if len(packs) > 0 {
-		if err := verifyRecordedPacks(ctx, s, src, dest, packs, rep); err != nil {
+		if err := p.verifyPacks(ctx, src, packs); err != nil {
 			return err
 		}
+	}
+	return p.unread.err()
+}
+
+// loseObject withdraws the proof a recorded object gave, once the pass found
+// it gone or different, or could not read it.
+func (p *packedPass) loseObject(ctx context.Context, row store.RemoteObjectRecord) error {
+	if err := p.s.WithdrawRemoteObjectVerification(ctx, row.ContentID, p.dest.Name); err != nil {
+		return err
+	}
+	return p.noteLost(p.s.ListVolumesHoldingContent(ctx, row.ContentID))
+}
+
+// losePack is loseObject for a pack and every content it holds.
+func (p *packedPass) losePack(ctx context.Context, row store.RemotePackRecord) error {
+	if err := p.s.WithdrawRemotePackVerification(ctx, row.PackID, p.dest.Name); err != nil {
+		return err
+	}
+	return p.noteLost(p.s.ListVolumesHoldingPack(ctx, row.PackID))
+}
+
+func (p *packedPass) noteLost(volumeIDs []int64, err error) error {
+	if err != nil {
+		return fmt.Errorf("list volumes holding a lost artifact on %q: %w", p.dest.Name, err)
+	}
+	for _, id := range volumeIDs {
+		p.lostIn[id] = true
 	}
 	return nil
 }
@@ -291,26 +352,26 @@ func countUnchecked(rep *RemoteVerifyReport, fingerprinted bool, pending *int) {
 	*pending++
 }
 
-// contentMismatch is the finding when a plain destination reports the
-// BLAKE3 of an artifact whose name says what its BLAKE3 must be (an
-// object's content hash, a pack's key) and the two differ. It holds for
-// any backend that exposes BLAKE3; behind crypt the stored bytes are
-// ciphertext, so it never applies there.
-func contentMismatch(dest *config.Destination, hashes map[string]string, want []byte) (RemoteObjectMismatch, bool) {
+// contentMismatch is the finding when a destination reports the BLAKE3 of an
+// artifact whose name says what its BLAKE3 must be (an object's content hash,
+// a pack's key) and the two differ.
+func contentMismatch(hashes map[string]string, want []byte) (RemoteObjectMismatch, bool) {
 	got := hashes[store.ChecksumAlgoBlake3]
-	if dest.Crypt != nil || got == "" || got == hex.EncodeToString(want) {
+	if got == "" || got == hex.EncodeToString(want) {
 		return RemoteObjectMismatch{}, false
 	}
 	return RemoteObjectMismatch{Hash: hex.EncodeToString(want), Algo: store.ChecksumAlgoBlake3, Recorded: hex.EncodeToString(want), Actual: got}, true
 }
 
-// verifyRecordedObjects compares the remote listing against the recorded
-// rows and applies the per-object outcome to the store and the report.
-func verifyRecordedObjects(ctx context.Context, s *store.Store, src checksumSource, dest *config.Destination, rows []store.RemoteObjectRecord, rep *RemoteVerifyReport) error {
+// verifyObjects compares the remote listing against the recorded rows and
+// applies the per-object outcome to the store and the report.
+func (p *packedPass) verifyObjects(ctx context.Context, src transportChecksums, rows []store.RemoteObjectRecord) error {
+	s, dest, rep := p.s, p.dest, p.rep
 	got, err := src.objects(ctx, rows)
 	if err != nil {
 		return fmt.Errorf("read object checksums from %q: %w", dest.Name, err)
 	}
+	p.unread.add(got.unread)
 	names := namerFor(dest)
 	matched := 0
 	for _, row := range rows {
@@ -318,24 +379,33 @@ func verifyRecordedObjects(ctx context.Context, s *store.Store, src checksumSour
 		hashes, ok := got.byName[names.object(row.Blake3)]
 		if !ok {
 			rep.Missing = append(rep.Missing, hash)
-			continue
-		}
-		matched++
-		if got.unchecked[names.object(row.Blake3)] {
-			countUnchecked(rep, row.ChecksumAlgo.Valid, &rep.Pending)
-			continue
-		}
-		if m, bad := contentMismatch(dest, hashes, row.Blake3); bad {
-			rep.Mismatched = append(rep.Mismatched, m)
-			continue
-		}
-		if !row.ChecksumAlgo.Valid {
-			if err := populateFingerprint(ctx, s, dest, row, hashes, rep); err != nil {
+			if err := p.loseObject(ctx, row); err != nil {
 				return err
 			}
 			continue
 		}
-		actual := hashes[algoHashType(row.ChecksumAlgo.String)]
+		matched++
+		if got.failed[names.object(row.Blake3)] {
+			if err := p.loseObject(ctx, row); err != nil {
+				return err
+			}
+		}
+		if got.unchecked[names.object(row.Blake3)] {
+			countUnchecked(rep, row.ChecksumAlgo.Valid, &rep.Pending)
+			continue
+		}
+		if m, bad := contentMismatch(hashes, row.Blake3); bad {
+			rep.Mismatched = append(rep.Mismatched, m)
+			if err := p.loseObject(ctx, row); err != nil {
+				return err
+			}
+			continue
+		}
+		if !row.ChecksumAlgo.Valid {
+			rep.Pending++
+			continue
+		}
+		actual := hashes[row.ChecksumAlgo.String]
 		if actual == row.Checksum.String {
 			if err := s.MarkRemoteObjectVerified(ctx, row.ContentID, dest.Name, store.NowNs()); err != nil {
 				return fmt.Errorf("stamp verification of %s: %w", hash, err)
@@ -349,126 +419,57 @@ func verifyRecordedObjects(ctx context.Context, s *store.Store, src checksumSour
 			Recorded: row.Checksum.String,
 			Actual:   actual,
 		})
+		if err := p.loseObject(ctx, row); err != nil {
+			return err
+		}
 	}
 	rep.Unrecorded = len(got.byName) - matched
 	return nil
 }
 
-// rcloneChecksums reads a destination's checksums through rclone, and
-// through the S3 API on s3.
-type rcloneChecksums struct {
-	rcl  *Rclone
-	dest *config.Destination
-}
-
-func (c rcloneChecksums) objects(ctx context.Context, rows []store.RemoteObjectRecord) (artifactChecksums, error) {
-	byName, err := readObjectChecksums(ctx, c.rcl, c.dest, rows)
-	return artifactChecksums{byName: byName}, err
-}
-
-func (c rcloneChecksums) packs(ctx context.Context, packs []store.RemotePackRecord) (artifactChecksums, error) {
-	byName, err := readPackChecksums(ctx, c.rcl, c.dest, packs)
-	return artifactChecksums{byName: byName}, err
-}
-
-// readObjectChecksums reads the provider checksums verification compares,
-// keyed by object basename (namer.object) then rclone hash name. s3 reads raw
-// ETags straight from the S3 API — the only surface exposing a multipart
-// composite ETag — and presents each under the "md5" slot so the shared
-// comparison path (extractChecksum, algoHashType) treats it like any other
-// backend hash. Every other backend reads one batched `rclone lsjson
-// --hash` over the destination-global objects/ directory.
-func readObjectChecksums(ctx context.Context, rcl *Rclone, dest *config.Destination, rows []store.RemoteObjectRecord) (map[string]map[string]string, error) {
-	if dest.Type == "s3" {
-		reader, err := newS3ETagReader(dest, ObjectsDirName)
-		if err != nil {
-			return nil, err
-		}
-		etags, err := reader.objectETags(ctx)
-		if err != nil {
-			return nil, err
-		}
-		byName := make(map[string]map[string]string, len(etags))
-		for name, etag := range etags {
-			byName[listedPlainName(dest, name)] = map[string]string{"md5": etag}
-		}
-		return byName, nil
-	}
-	entries, err := rcl.listHashes(ctx, underlyingDirURI(dest, ObjectsDirName), verifyObjectHashTypes(dest, rows), concurrencyArgs(dest)...)
-	if err != nil {
-		return nil, err
-	}
-	byName := make(map[string]map[string]string, len(entries))
-	for _, e := range entries {
-		byName[listedPlainName(dest, e.Name)] = e.Hashes
-	}
-	return byName, nil
-}
-
-// populateFingerprint records the first fingerprint for a row whose pair
-// is still pending, stamping verified_at_ns since this verify read is that
-// object's first confirmation (mirrors populatePackFingerprint); a backend
-// exposing no checksum keeps it pending.
-func populateFingerprint(ctx context.Context, s *store.Store, dest *config.Destination, row store.RemoteObjectRecord, hashes map[string]string, rep *RemoteVerifyReport) error {
-	cs, ok := extractChecksum(dest, hashes)
-	if !ok {
-		rep.Pending++
-		return nil
-	}
-	if err := s.SetRemoteObjectFingerprint(ctx, row.ContentID, dest.Name, cs.Algo, cs.Value, store.NowNs()); err != nil {
-		return fmt.Errorf("record fingerprint for %s: %w", hex.EncodeToString(row.Blake3), err)
-	}
-	rep.Populated++
-	return nil
-}
-
-// verifyObjectHashTypes plans the --hash-type set the object sweep
-// requests from the recorded object rows.
-func verifyObjectHashTypes(dest *config.Destination, rows []store.RemoteObjectRecord) []string {
-	var recorded []string
-	pending := false
-	for _, row := range rows {
-		if row.ChecksumAlgo.Valid {
-			recorded = append(recorded, row.ChecksumAlgo.String)
-		} else {
-			pending = true
-		}
-	}
-	return verifyHashTypes(dest, recorded, pending)
-}
-
-// verifyRecordedPacks compares the remote packs/ listing against the
-// recorded pack rows and applies the per-pack outcome. One fingerprint
-// check per pack vouches for every content it holds, so a packed
-// destination is swept per pack rather than per member.
-func verifyRecordedPacks(ctx context.Context, s *store.Store, src checksumSource, dest *config.Destination, packs []store.RemotePackRecord, rep *RemoteVerifyReport) error {
+// verifyPacks compares the remote packs/ listing against the recorded pack
+// rows and applies the per-pack outcome. One fingerprint check per pack
+// vouches for every content it holds, so a packed destination is swept per
+// pack rather than per member.
+func (p *packedPass) verifyPacks(ctx context.Context, src transportChecksums, packs []store.RemotePackRecord) error {
+	s, dest, rep := p.s, p.dest, p.rep
 	got, err := src.packs(ctx, packs)
 	if err != nil {
 		return fmt.Errorf("read pack checksums from %q: %w", dest.Name, err)
 	}
+	p.unread.add(got.unread)
 	names := namerFor(dest)
 	for _, row := range packs {
 		key := hex.EncodeToString(row.PackKey)
 		hashes, ok := got.byName[names.pack(row.PackKey)]
 		if !ok {
 			rep.PacksMissing = append(rep.PacksMissing, key)
+			if err := p.losePack(ctx, row); err != nil {
+				return err
+			}
 			continue
+		}
+		if got.failed[names.pack(row.PackKey)] {
+			if err := p.losePack(ctx, row); err != nil {
+				return err
+			}
 		}
 		if got.unchecked[names.pack(row.PackKey)] {
 			countUnchecked(rep, row.ChecksumAlgo.Valid, &rep.PacksPending)
 			continue
 		}
-		if m, bad := contentMismatch(dest, hashes, row.PackKey); bad {
+		if m, bad := contentMismatch(hashes, row.PackKey); bad {
 			rep.PackMismatched = append(rep.PackMismatched, m)
-			continue
-		}
-		if !row.ChecksumAlgo.Valid {
-			if err := populatePackFingerprint(ctx, s, dest, row, hashes, rep); err != nil {
+			if err := p.losePack(ctx, row); err != nil {
 				return err
 			}
 			continue
 		}
-		actual := hashes[algoHashType(row.ChecksumAlgo.String)]
+		if !row.ChecksumAlgo.Valid {
+			rep.PacksPending++
+			continue
+		}
+		actual := hashes[row.ChecksumAlgo.String]
 		if actual == row.Checksum.String {
 			if err := s.MarkRemotePackVerified(ctx, row.PackID, dest.Name, store.NowNs()); err != nil {
 				return fmt.Errorf("stamp verification of pack %s: %w", key, err)
@@ -482,95 +483,11 @@ func verifyRecordedPacks(ctx context.Context, s *store.Store, src checksumSource
 			Recorded: row.Checksum.String,
 			Actual:   actual,
 		})
+		if err := p.losePack(ctx, row); err != nil {
+			return err
+		}
 	}
 	return nil
-}
-
-// readPackChecksums reads the provider checksums the pack sweep compares,
-// keyed by pack basename (namer.pack) then rclone hash name. s3 reads raw
-// ETags from the S3 API over the packs/ prefix — every pack is a multipart
-// object, so its composite ETag is only visible here, not through rclone.
-// Every other backend reads one batched `rclone lsjson --hash` over the
-// packs/ directory. The listing also returns the per-run placement maps
-// under packs/; they key on their own names and never match a pack
-// basename, so they are harmlessly ignored.
-func readPackChecksums(ctx context.Context, rcl *Rclone, dest *config.Destination, packs []store.RemotePackRecord) (map[string]map[string]string, error) {
-	if dest.Type == "s3" {
-		reader, err := newS3ETagReader(dest, PacksDirName)
-		if err != nil {
-			return nil, err
-		}
-		etags, err := reader.objectETags(ctx)
-		if err != nil {
-			return nil, err
-		}
-		byName := make(map[string]map[string]string, len(etags))
-		for name, etag := range etags {
-			byName[listedPlainName(dest, name)] = map[string]string{"md5": etag}
-		}
-		return byName, nil
-	}
-	entries, err := rcl.listHashes(ctx, underlyingDirURI(dest, PacksDirName), verifyPackHashTypes(dest, packs), concurrencyArgs(dest)...)
-	if err != nil {
-		return nil, err
-	}
-	byName := make(map[string]map[string]string, len(entries))
-	for _, e := range entries {
-		byName[listedPlainName(dest, e.Name)] = e.Hashes
-	}
-	return byName, nil
-}
-
-// populatePackFingerprint records the first fingerprint for a pack whose
-// pair is still pending; a backend exposing no checksum keeps it pending.
-func populatePackFingerprint(ctx context.Context, s *store.Store, dest *config.Destination, row store.RemotePackRecord, hashes map[string]string, rep *RemoteVerifyReport) error {
-	cs, ok := extractChecksum(dest, hashes)
-	if !ok {
-		rep.PacksPending++
-		return nil
-	}
-	if err := s.SetRemotePackFingerprint(ctx, row.PackID, dest.Name, cs.Algo, cs.Value, store.NowNs()); err != nil {
-		return fmt.Errorf("record fingerprint for pack %s: %w", hex.EncodeToString(row.PackKey), err)
-	}
-	rep.PacksPopulated++
-	return nil
-}
-
-// verifyPackHashTypes plans the --hash-type set the pack sweep requests
-// from the recorded pack rows.
-func verifyPackHashTypes(dest *config.Destination, packs []store.RemotePackRecord) []string {
-	var recorded []string
-	pending := false
-	for _, row := range packs {
-		if row.ChecksumAlgo.Valid {
-			recorded = append(recorded, row.ChecksumAlgo.String)
-		} else {
-			pending = true
-		}
-	}
-	return verifyHashTypes(dest, recorded, pending)
-}
-
-// verifyHashTypes plans the --hash-type set one pass requests: the hash
-// names behind every recorded algo, plus the capture set when pending
-// rows need a first fingerprint. nil requests every hash the backend
-// exposes — required when pending rows exist on a backend with no
-// configured selection.
-func verifyHashTypes(dest *config.Destination, recordedAlgos []string, pending bool) []string {
-	set := map[string]bool{}
-	for _, algo := range recordedAlgos {
-		set[algoHashType(algo)] = true
-	}
-	if pending {
-		capture := captureHashTypes(dest)
-		if capture == nil {
-			return nil
-		}
-		for _, t := range capture {
-			set[t] = true
-		}
-	}
-	return slices.Sorted(maps.Keys(set))
 }
 
 // recordVerifyOutcome finishes the pass's audit run and appends the
@@ -587,23 +504,19 @@ func recordVerifyOutcome(ctx context.Context, s *store.Store, rep *RemoteVerifyR
 		status = store.RunStatusPartial
 		errMsg = fmt.Sprintf("%d object(s)/pack(s)/mirror copies failed verification on %q", rep.failures(), rep.Destination)
 	}
-	note := fmt.Sprintf("destination=%s objects=%d verified=%d fingerprinted=%d pending=%d mismatched=%d missing=%d unrecorded=%d packs=%d packs_verified=%d packs_fingerprinted=%d packs_pending=%d packs_mismatched=%d packs_missing=%d unchecked=%d paths=%d paths_reread=%d paths_changed=%d paths_missing=%d",
-		rep.Destination, rep.Objects, rep.Verified, rep.Populated, rep.Pending, len(rep.Mismatched), len(rep.Missing), rep.Unrecorded,
-		rep.Packs, rep.PacksVerified, rep.PacksPopulated, rep.PacksPending, len(rep.PackMismatched), len(rep.PacksMissing),
+	note := fmt.Sprintf("destination=%s objects=%d verified=%d pending=%d mismatched=%d missing=%d unrecorded=%d packs=%d packs_verified=%d packs_pending=%d packs_mismatched=%d packs_missing=%d unchecked=%d paths=%d paths_reread=%d paths_changed=%d paths_missing=%d",
+		rep.Destination, rep.Objects, rep.Verified, rep.Pending, len(rep.Mismatched), len(rep.Missing), rep.Unrecorded,
+		rep.Packs, rep.PacksVerified, rep.PacksPending, len(rep.PackMismatched), len(rep.PacksMissing),
 		rep.Unchecked, rep.Paths, rep.PathsReread, len(rep.PathsChanged), len(rep.PathsMissing))
 	if err := s.AppendRunAudit(ctx, store.RunAuditEntry{
 		RunID: rep.RunID, Transition: store.TransitionVerifyDestination, Note: note,
 	}); err != nil {
 		return err
 	}
-	// A verification pass moves no content, so what it changes is the
-	// fingerprints it recorded for the first time: the initial capture pass
-	// over a destination stays visible, and the cadence passes that only
-	// re-confirmed what was already recorded fold away as steady-state
-	// noise (#182). A pass that found a mismatch or a missing object is
-	// 'partial' or 'failed' and stays visible on status alone.
-	changed := int64(rep.Populated + rep.PacksPopulated)
-	if err := s.FinishRunChanged(ctx, rep.RunID, status, errMsg, int64(rep.Objects+rep.Packs+rep.Paths), changed); err != nil {
+	// A verification pass records nothing new at the destination, so a
+	// clean one folds away as steady-state noise (#182); a finding stays
+	// visible through the run's status.
+	if err := s.FinishRunChanged(ctx, rep.RunID, status, errMsg, int64(rep.Objects+rep.Packs+rep.Paths), 0); err != nil {
 		return fmt.Errorf("finish verify run %d: %w", rep.RunID, err)
 	}
 	return applyVerifyAlarm(ctx, s, rep, verifyErr)
@@ -614,7 +527,7 @@ func recordVerifyOutcome(ctx context.Context, s *store.Store, rep *RemoteVerifyR
 // missing object/pack/copy raises the alarm (idempotent — a re-detection
 // keeps the original "in alarm since"), even when it aborted afterwards: a
 // mirror's findings are already recorded by then. A clean pass auto-clears
-// any standing alarm, recording the clear against this verify run. A pass
+// a standing alarm (see autoClearAlarm). A pass
 // that aborted with no finding proves nothing about the destination's
 // integrity, so it neither raises nor clears — its failed run row is the
 // record.
@@ -636,10 +549,45 @@ func applyVerifyAlarm(ctx context.Context, s *store.Store, rep *RemoteVerifyRepo
 		rep.AlarmRaised = raised
 		return nil
 	}
+	return autoClearAlarm(ctx, s, rep)
+}
+
+// autoClearAlarm clears a standing alarm after a clean pass, recording the
+// clear against that run, unless judgeStandingAlarm finds a reason to keep
+// it.
+func autoClearAlarm(ctx context.Context, s *store.Store, rep *RemoteVerifyReport) error {
+	standing, err := judgeStandingAlarm(ctx, s, rep)
+	if err != nil || !standing || rep.AlarmKept != "" {
+		return err
+	}
 	cleared, err := s.ClearDestinationAlarm(ctx, rep.Destination, rep.RunID, "")
 	if err != nil {
 		return fmt.Errorf("auto-clear standing alarm for %q: %w", rep.Destination, err)
 	}
 	rep.AlarmCleared = cleared
 	return nil
+}
+
+// judgeStandingAlarm reports whether the destination is in alarm, and sets
+// rep.AlarmKept when a clean pass must leave that alarm standing: the pass
+// could not hash an artifact, a destination reset has since dropped the
+// records of what was found, or the destination lost a copy whose content is
+// neither on this machine nor elsewhere on it.
+func judgeStandingAlarm(ctx context.Context, s *store.Store, rep *RemoteVerifyReport) (bool, error) {
+	alarm, err := s.GetDestinationAlarm(ctx, rep.Destination)
+	if store.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("look up standing alarm for %q: %w", rep.Destination, err)
+	}
+	if rep.Unchecked > 0 || alarm.Kind == store.AlarmKindVerifyMismatchBeforeReset {
+		rep.AlarmKept = "this pass did not check everything it may be about"
+		return true, nil
+	}
+	lost, err := s.HasIrreplaceableLostPath(ctx, rep.Destination)
+	if lost {
+		rep.AlarmKept = "it lost a copy of a file that is neither on this machine nor anywhere else on it"
+	}
+	return true, err
 }

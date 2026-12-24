@@ -76,7 +76,6 @@ func TestRecoverRejectsPeerNode(t *testing.T) {
 // catalog is a real state, and the message has to say what is still
 // possible rather than only what failed.
 func TestRecoverWithoutSnapshotsExplains(t *testing.T) {
-	withoutRclone(t) // a local mirror is read through squirrel's own transport
 	cfgPath, _ := recoverConfig(t)
 	out, err := runCLIExpectErr(t, "--config", cfgPath, "recover", "--from", "scratch")
 	joined := out + err.Error()
@@ -93,7 +92,6 @@ func TestRecoverWithoutSnapshotsExplains(t *testing.T) {
 // runs `squirrel recover --from X` to find out what is there must not
 // discover they have started a recovery.
 func TestRecoverDryRunTouchesNothing(t *testing.T) {
-	withoutRclone(t) // a local mirror is read through squirrel's own transport
 	cfgPath, destRoot := recoverConfig(t)
 	newest := "index-20260807T120000.000Z-run-42.db"
 	seedSnapshots(t, destRoot, "photos", "index-20260101T090000.000Z-run-7.db", newest)
@@ -120,7 +118,6 @@ func TestRecoverDryRunTouchesNothing(t *testing.T) {
 // TestRecoverRejectsUnknownSnapshot: naming a snapshot that is not there
 // stops before any fetch, and says how to see the real list.
 func TestRecoverRejectsUnknownSnapshot(t *testing.T) {
-	withoutRclone(t) // a local mirror is read through squirrel's own transport
 	cfgPath, destRoot := recoverConfig(t)
 	seedSnapshots(t, destRoot, "photos", "index-20260807T120000.000Z-run-42.db")
 
@@ -172,7 +169,6 @@ func TestSnapshotAgeUnknownIsSaid(t *testing.T) {
 // which is itself the property worth pinning: absence of an answer is not
 // consent.
 func TestRecoverDeclinedPhaseStopsTheSequence(t *testing.T) {
-	withoutRclone(t) // a local mirror is read through squirrel's own transport
 	cfgPath, destRoot := recoverConfig(t)
 	seedSnapshots(t, destRoot, "photos", "index-20260807T120000.000Z-run-42.db")
 
@@ -199,7 +195,7 @@ func TestRecoverDeclinedPhaseStopsTheSequence(t *testing.T) {
 }
 
 // TestConfirmPhaseTreatsAnythingButYesAsNo pins the half of the
-// stop-the-sequence property that needs no rclone: what counts as consent.
+// stop-the-sequence property that needs no destination: what counts as consent.
 // EOF is the case that matters most — a recovery driven from a script with
 // no stdin must stop, not proceed on an unanswered question.
 func TestConfirmPhaseTreatsAnythingButYesAsNo(t *testing.T) {

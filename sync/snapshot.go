@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -40,7 +39,7 @@ type Snapshotter struct {
 	store     *store.Store
 	dir       string // resolved local snapshot directory
 	keep      int    // local rotation bound (0 = no rotation)
-	cloud     bool   // ride snapshots along to destination buckets
+	cloud     bool   // ride snapshots along to destinations
 	cloudKeep int    // per-volume .squirrel-index/ rotation bound
 	last      string // local snapshot written last, "" before the first
 }
@@ -67,16 +66,6 @@ func NewSnapshotter(s *store.Store, cfg SnapshotConfig) *Snapshotter {
 	}
 }
 
-// snapshotShelf is a destination's per-volume .squirrel-index/ directory,
-// where ride-along snapshots are kept.
-type snapshotShelf interface {
-	// upload copies the local snapshot at localPath onto the shelf as name.
-	upload(ctx context.Context, localPath, name string) error
-	// snapshots lists the snapshot names on the shelf.
-	snapshots(ctx context.Context) ([]string, error)
-	remove(ctx context.Context, name string) error
-}
-
 // afterSync is the post-run hook every push calls once the run's terminal
 // state is committed. It takes a local snapshot and, with cloud
 // enabled, rides a copy along to shelf; a nil shelf (peer and kopia
@@ -84,7 +73,7 @@ type snapshotShelf interface {
 // Failures are surfaced on rep.SnapshotErr and never mutate rep.Status —
 // the snapshot is defense-in-depth, not part of the sync's success
 // contract. A nil receiver (feature disabled) is a no-op.
-func (sn *Snapshotter) afterSync(ctx context.Context, rep *Report, shelf snapshotShelf) {
+func (sn *Snapshotter) afterSync(ctx context.Context, rep *Report, shelf *snapshotShelf) {
 	if sn == nil {
 		return
 	}
@@ -150,7 +139,7 @@ func (sn *Snapshotter) removeSuperseded(newest string) error {
 // <volume>/.squirrel-index/, then rotates that directory to at most
 // cloudKeep snapshots. The uploaded copy keeps the snapshot's filename so
 // the catalog is traceable to its producing run on the destination too.
-func (sn *Snapshotter) rideAlong(ctx context.Context, localPath string, rep *Report, shelf snapshotShelf) error {
+func (sn *Snapshotter) rideAlong(ctx context.Context, localPath string, rep *Report, shelf *snapshotShelf) error {
 	if err := shelf.upload(ctx, localPath, filepath.Base(localPath)); err != nil {
 		return fmt.Errorf("ride-along upload to %s: %w", rep.Destination, err)
 	}
@@ -164,7 +153,7 @@ func (sn *Snapshotter) rideAlong(ctx context.Context, localPath string, rep *Rep
 // cloudKeep remain. Snapshots are lexically sortable (decision #3), so
 // "newest N" is the tail of the name-sorted list — no per-file metadata
 // read required. cloudKeep<=0 means "no rotation".
-func (sn *Snapshotter) rotateCloud(ctx context.Context, shelf snapshotShelf) error {
+func (sn *Snapshotter) rotateCloud(ctx context.Context, shelf *snapshotShelf) error {
 	if sn.cloudKeep <= 0 {
 		return nil
 	}
@@ -190,40 +179,22 @@ func isSnapshotName(name string) bool {
 	return strings.HasPrefix(name, snapshotPrefix) && strings.HasSuffix(name, ".db")
 }
 
-// rcloneShelf is the .squirrel-index/ directory of a destination rclone
-// writes, addressed through the same overlay as its data.
-type rcloneShelf struct {
-	rcl *Rclone
-	dir string // the directory's rclone URI
-}
-
-func (s rcloneShelf) upload(ctx context.Context, localPath, name string) error {
-	return s.rcl.copyTo(ctx, localPath, s.dir+"/"+name)
-}
-
-func (s rcloneShelf) snapshots(ctx context.Context) ([]string, error) {
-	return s.rcl.listSnapshots(ctx, s.dir)
-}
-
-func (s rcloneShelf) remove(ctx context.Context, name string) error {
-	return s.rcl.deleteFile(ctx, s.dir+"/"+name)
-}
-
-// transportShelf is a native destination's <volume>/.squirrel-index/, reached
-// through runID's guarded transport, which open returns.
-type transportShelf struct {
+// snapshotShelf is a destination's <volume>/.squirrel-index/, where ride-along
+// snapshots are kept, reached through runID's guarded transport, which open
+// returns.
+type snapshotShelf struct {
 	open   func(context.Context) (transport, error)
 	volume string
 	runID  int64
 }
 
-func (s transportShelf) dir() string { return path.Join(s.volume, IndexDirName) }
+func (s *snapshotShelf) dir() string { return path.Join(s.volume, IndexDirName) }
 
 // upload stages the snapshot in runID's staging, then renames it onto
 // name, so an upload that fails halfway never leaves a truncated snapshot
 // for recovery to offer as the newest. A partial staged copy goes with the
 // run's staging at the next push.
-func (s transportShelf) upload(ctx context.Context, localPath, name string) error {
+func (s *snapshotShelf) upload(ctx context.Context, localPath, name string) error {
 	tr, err := s.open(ctx)
 	if err != nil {
 		return err
@@ -244,7 +215,7 @@ func (s transportShelf) upload(ctx context.Context, localPath, name string) erro
 	return landStaged(ctx, tr, staged, path.Join(s.dir(), name))
 }
 
-func (s transportShelf) snapshots(ctx context.Context) ([]string, error) {
+func (s *snapshotShelf) snapshots(ctx context.Context) ([]string, error) {
 	tr, err := s.open(ctx)
 	if err != nil {
 		return nil, err
@@ -271,19 +242,12 @@ func listSnapshotNames(ctx context.Context, tr transport, dir string) ([]string,
 	return names, nil
 }
 
-func (s transportShelf) remove(ctx context.Context, name string) error {
+func (s *snapshotShelf) remove(ctx context.Context, name string) error {
 	tr, err := s.open(ctx)
 	if err != nil {
 		return err
 	}
 	return tr.Remove(ctx, path.Join(s.dir(), name))
-}
-
-// indexDirURI returns the rclone URI of the per-volume .squirrel-index/
-// directory under dest, addressed the same way the data transfer is
-// (through the crypt overlay when the destination has one).
-func indexDirURI(dest *config.Destination, volumeName string) string {
-	return remoteSubpathURI(dest, path.Join(namerFor(dest).volumeDir(volumeName), IndexDirName))
 }
 
 // rotateSnapshots deletes the oldest snapshot-on-sync files in dir until

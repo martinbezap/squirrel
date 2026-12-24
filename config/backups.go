@@ -5,7 +5,7 @@ import "fmt"
 // Backups is the resolved `[backups]` configuration governing the
 // snapshot-on-sync feature (#75): after a successful sync, squirrel takes
 // a VACUUM INTO snapshot of the index to a local tier and — for
-// destination syncs — rides a copy along to the destination bucket so the
+// destination syncs — rides a copy along to the destination so the
 // catalog inherits the same redundancy as the data it describes.
 //
 // Defense-in-depth is the default: an absent `[backups]` table means

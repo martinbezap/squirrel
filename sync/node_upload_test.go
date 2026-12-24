@@ -61,7 +61,7 @@ func TestNodeSyncVanishedFileLeavesRestCommitted(t *testing.T) {
 	if rep.Status != store.RunStatusPartial {
 		t.Fatalf("status = %q, want partial", rep.Status)
 	}
-	failed := rep.RcloneResult.FailedFiles
+	failed := rep.Transfer.FailedFiles
 	if len(failed) != 1 || failed[0].Object != "gone.txt" || !strings.Contains(failed[0].Message, "no such file") {
 		t.Fatalf("failed files = %+v, want gone.txt with the local read error", failed)
 	}
@@ -94,7 +94,7 @@ func TestNodeSyncSendsIndexedPrefixOfAppendedFile(t *testing.T) {
 		t.Fatalf("SyncNode: %v", err)
 	}
 	if rep.Status != store.RunStatusSuccess {
-		t.Fatalf("status = %q, want success (failed files: %+v)", rep.Status, rep.RcloneResult.FailedFiles)
+		t.Fatalf("status = %q, want success (failed files: %+v)", rep.Status, rep.Transfer.FailedFiles)
 	}
 	got, err := os.ReadFile(filepath.Join(f.recvVol.Path, "log.txt"))
 	if err != nil {
@@ -208,8 +208,8 @@ func TestUploadPathsKeepsGoingPastFailedObjects(t *testing.T) {
 	if err := d.uploadPaths([]string{"a.txt", "b.txt", "c.txt", "d.txt"}); err != nil {
 		t.Fatalf("uploadPaths = %v, want the run to carry on", err)
 	}
-	if d.report.RcloneResult.Transferred != 2 {
-		t.Errorf("transferred = %d, want 2", d.report.RcloneResult.Transferred)
+	if d.report.Transfer.Transferred != 2 {
+		t.Errorf("transferred = %d, want 2", d.report.Transfer.Transferred)
 	}
 	if got := d.retryable([]string{"a.txt", "c.txt"}); len(got) != 2 {
 		t.Errorf("retryable = %v, want both receiver-side failures", got)
@@ -257,9 +257,9 @@ func TestUploadFallsBackToAnotherCopy(t *testing.T) {
 	if err := d.uploadPaths([]string{"IMG_1 (1).jpg", "IMG_1.jpg"}); err != nil {
 		t.Fatal(err)
 	}
-	if d.report.RcloneResult.Transferred != 1 || len(d.uploadFailures) != 0 {
+	if d.report.Transfer.Transferred != 1 || len(d.uploadFailures) != 0 {
 		t.Fatalf("transferred = %d, failures = %v, want one upload from the surviving copy",
-			d.report.RcloneResult.Transferred, d.uploadFailures)
+			d.report.Transfer.Transferred, d.uploadFailures)
 	}
 }
 

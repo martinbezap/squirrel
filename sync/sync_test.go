@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -17,13 +16,10 @@ import (
 	"github.com/mbertschler/squirrel/volmark"
 )
 
-// syncFixture holds the bits each end-to-end test sets up: a store, a
-// configured rclone wrapper, and a squirrel config with one volume + one
-// local destination. The helper exists because every test in this file
-// repeats the same scaffold.
+// syncFixture holds the bits each end-to-end test sets up: a store and a
+// squirrel config with one volume + one local mirror destination.
 type syncFixture struct {
 	store *store.Store
-	rcl   *Rclone
 	cfg   *config.Config
 	vol   *config.Volume
 	dest  *config.Destination
@@ -31,8 +27,6 @@ type syncFixture struct {
 
 func setupFixture(t *testing.T) *syncFixture {
 	t.Helper()
-	requireRclone(t)
-
 	root := t.TempDir()
 	volPath := filepath.Join(root, "src")
 	if err := os.MkdirAll(volPath, 0o755); err != nil {
@@ -72,22 +66,20 @@ func setupFixture(t *testing.T) *syncFixture {
 		t.Fatalf("config.Load: %v", err)
 	}
 
-	rcl, err := Find(context.Background())
-	if err != nil {
-		t.Fatalf("Find rclone: %v", err)
-	}
-	rcl.Config = filepath.Join(root, "rclone.conf")
-	if err := os.WriteFile(rcl.Config, []byte{}, 0o600); err != nil {
-		t.Fatalf("seed rclone.conf: %v", err)
-	}
-
 	return &syncFixture{
 		store: s,
-		rcl:   rcl,
 		cfg:   cfg,
 		vol:   cfg.Volumes["pics"],
 		dest:  cfg.Destinations["scratch"],
 	}
+}
+
+func (f *syncFixture) sync(opts Options) (Report, error) {
+	return RunPair(context.Background(), f.store, nil, Pair{Volume: f.vol, Destination: f.dest}, opts)
+}
+
+func (f *syncFixture) restore(opts RestoreOptions) (Report, error) {
+	return Restore(context.Background(), f.store, f.vol, f.dest, opts)
 }
 
 // runIndex is a fixture helper that runs the indexer against the volume so
@@ -104,7 +96,7 @@ func (f *syncFixture) runIndex(t *testing.T) {
 
 func TestSyncRequiresIndexedVolume(t *testing.T) {
 	f := setupFixture(t)
-	_, err := Sync(context.Background(), f.store, f.rcl, f.vol, f.dest, Options{})
+	_, err := f.sync(Options{})
 	if err == nil || !strings.Contains(err.Error(), "never been indexed") {
 		t.Fatalf("expected unindexed-volume error, got %v", err)
 	}
@@ -117,12 +109,12 @@ func TestSyncRequiresIndexedVolume(t *testing.T) {
 func TestSyncRefusesOnVolumePathMismatch(t *testing.T) {
 	f := setupFixture(t)
 	// Seed the volume row with a path that differs from f.vol.Path so the
-	// shared requireIndexedVolume gate fails before rclone is invoked.
+	// shared requireIndexedVolume gate fails before anything is written.
 	staleDir := t.TempDir()
 	if _, err := f.store.CreateVolume(context.Background(), f.vol.Name, staleDir); err != nil {
 		t.Fatalf("seed stale volume row: %v", err)
 	}
-	_, err := Sync(context.Background(), f.store, f.rcl, f.vol, f.dest, Options{})
+	_, err := f.sync(Options{})
 	if err == nil || !strings.Contains(err.Error(), "resolve the conflict") {
 		t.Fatalf("expected path-mismatch error, got %v", err)
 	}
@@ -138,15 +130,15 @@ func TestSyncHappyPath(t *testing.T) {
 	}
 	f.runIndex(t)
 
-	rep, err := Sync(context.Background(), f.store, f.rcl, f.vol, f.dest, Options{})
+	rep, err := f.sync(Options{})
 	if err != nil {
 		t.Fatalf("Sync: %v (rep=%+v)", err, rep)
 	}
 	if rep.Status != store.RunStatusSuccess {
 		t.Fatalf("Status = %q, want success: %+v", rep.Status, rep)
 	}
-	if rep.RcloneResult.Transferred != 2 {
-		t.Fatalf("Transferred = %d, want 2", rep.RcloneResult.Transferred)
+	if rep.Transfer.Transferred != 2 {
+		t.Fatalf("Transferred = %d, want 2", rep.Transfer.Transferred)
 	}
 
 	// Destination layout: <dest.root>/<volume>/...
@@ -181,7 +173,7 @@ func TestSyncHappyPath(t *testing.T) {
 }
 
 // TestSyncIdempotentReruns confirms that re-running sync with no source
-// changes produces a no-op rclone call (Transferred=0, Checked>0) and
+// changes writes nothing (Transferred=0, AlreadyCorrect=1) and
 // inserts a fresh runs row each time — sync calls are first-class events,
 // not de-duplicated.
 func TestSyncIdempotentReruns(t *testing.T) {
@@ -191,18 +183,18 @@ func TestSyncIdempotentReruns(t *testing.T) {
 	}
 	f.runIndex(t)
 
-	if _, err := Sync(context.Background(), f.store, f.rcl, f.vol, f.dest, Options{}); err != nil {
+	if _, err := f.sync(Options{}); err != nil {
 		t.Fatalf("first Sync: %v", err)
 	}
-	rep, err := Sync(context.Background(), f.store, f.rcl, f.vol, f.dest, Options{})
+	rep, err := f.sync(Options{})
 	if err != nil {
 		t.Fatalf("second Sync: %v", err)
 	}
-	if rep.RcloneResult.Transferred != 0 {
-		t.Fatalf("Transferred = %d, want 0 (idempotent)", rep.RcloneResult.Transferred)
+	if rep.Transfer.Transferred != 0 {
+		t.Fatalf("Transferred = %d, want 0 (idempotent)", rep.Transfer.Transferred)
 	}
-	if rep.RcloneResult.Checked < 1 {
-		t.Fatalf("Checked = %d, want ≥ 1 (file verified)", rep.RcloneResult.Checked)
+	if rep.AlreadyCorrect != 1 {
+		t.Fatalf("AlreadyCorrect = %d, want 1", rep.AlreadyCorrect)
 	}
 
 	runs, _ := f.store.ListRuns(context.Background(), store.ListRunsOpts{})
@@ -227,7 +219,7 @@ func TestSyncOverwriteMovesToHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.runIndex(t)
-	if _, err := Sync(context.Background(), f.store, f.rcl, f.vol, f.dest, Options{}); err != nil {
+	if _, err := f.sync(Options{}); err != nil {
 		t.Fatalf("first Sync: %v", err)
 	}
 
@@ -235,12 +227,12 @@ func TestSyncOverwriteMovesToHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.runIndex(t)
-	rep, err := Sync(context.Background(), f.store, f.rcl, f.vol, f.dest, Options{})
+	rep, err := f.sync(Options{})
 	if err != nil {
 		t.Fatalf("second Sync: %v", err)
 	}
-	if rep.RcloneResult.Transferred != 1 {
-		t.Fatalf("Transferred = %d, want 1 (the modified file)", rep.RcloneResult.Transferred)
+	if rep.Transfer.Transferred != 1 {
+		t.Fatalf("Transferred = %d, want 1 (the modified file)", rep.Transfer.Transferred)
 	}
 
 	// New content at destination.
@@ -261,7 +253,7 @@ func TestSyncOverwriteMovesToHistory(t *testing.T) {
 }
 
 // TestSyncDoesNotDeleteRemovedFiles: deleting a local file does not remove
-// it from the destination. We never pass --delete-* to rclone.
+// it from the destination.
 func TestSyncDoesNotDeleteRemovedFiles(t *testing.T) {
 	f := setupFixture(t)
 	if err := os.WriteFile(filepath.Join(f.vol.Path, "a.txt"), []byte("alpha"), 0o644); err != nil {
@@ -271,14 +263,14 @@ func TestSyncDoesNotDeleteRemovedFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.runIndex(t)
-	if _, err := Sync(context.Background(), f.store, f.rcl, f.vol, f.dest, Options{}); err != nil {
+	if _, err := f.sync(Options{}); err != nil {
 		t.Fatalf("first Sync: %v", err)
 	}
 	if err := os.Remove(filepath.Join(f.vol.Path, "b.txt")); err != nil {
 		t.Fatal(err)
 	}
 	f.runIndex(t)
-	if _, err := Sync(context.Background(), f.store, f.rcl, f.vol, f.dest, Options{}); err != nil {
+	if _, err := f.sync(Options{}); err != nil {
 		t.Fatalf("second Sync: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(f.dest.Root, f.vol.Name, "b.txt")); err != nil {
@@ -302,7 +294,7 @@ func TestSyncFiltersOutHistoryFromSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.runIndex(t)
-	if _, err := Sync(context.Background(), f.store, f.rcl, f.vol, f.dest, Options{}); err != nil {
+	if _, err := f.sync(Options{}); err != nil {
 		t.Fatalf("Sync: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(f.dest.Root, f.vol.Name, HistoryDirName, "secret.txt")); err == nil {
@@ -321,7 +313,7 @@ func TestSyncDryRunPath(t *testing.T) {
 	f.runIndex(t)
 
 	beforeRuns, _ := f.store.ListRuns(context.Background(), store.ListRunsOpts{})
-	rep, err := Sync(context.Background(), f.store, f.rcl, f.vol, f.dest, Options{DryRun: true})
+	rep, err := f.sync(Options{DryRun: true})
 	if err != nil {
 		t.Fatalf("Sync --dry-run: %v", err)
 	}
@@ -332,44 +324,11 @@ func TestSyncDryRunPath(t *testing.T) {
 	if len(afterRuns) != len(beforeRuns) {
 		t.Fatalf("dry-run inserted %d new runs rows, want 0", len(afterRuns)-len(beforeRuns))
 	}
-	// rclone --dry-run still reports what *would* be transferred via the
-	// stats summary, so Transferred can be non-zero; we just verify no
-	// physical bytes landed at the destination.
 	if _, err := os.Stat(filepath.Join(f.dest.Root, f.vol.Name, "a.txt")); err == nil {
 		t.Fatalf("dry-run wrote to destination; want no-op")
 	}
 	if rep.Verification.Verified() {
 		t.Fatalf("dry-run must report an unverified result; got %+v", rep.Verification)
-	}
-}
-
-// TestSyncHappyPathStampsVerification rides on the happy-path fixture
-// to pin the typed durability report a default (checksum) mirror sync
-// produces.
-func TestSyncHappyPathStampsVerification(t *testing.T) {
-	f := setupFixture(t)
-	if err := os.WriteFile(filepath.Join(f.vol.Path, "a.txt"), []byte("alpha"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	f.runIndex(t)
-
-	rep, err := Sync(context.Background(), f.store, f.rcl, f.vol, f.dest, Options{})
-	if err != nil {
-		t.Fatalf("Sync: %v", err)
-	}
-	if !rep.Verification.Verified() || rep.Verification.Method != VerifyMethodChecksum {
-		t.Fatalf("Verification = %+v, want verified checksum", rep.Verification)
-	}
-	if rep.Verification.Files != 1 {
-		t.Fatalf("Verification.Files = %d, want 1", rep.Verification.Files)
-	}
-
-	shallowRep, err := Sync(context.Background(), f.store, f.rcl, f.vol, f.dest, Options{Shallow: true})
-	if err != nil {
-		t.Fatalf("shallow Sync: %v", err)
-	}
-	if shallowRep.Verification.Verified() || shallowRep.Verification.Method != VerifyMethodSizeMtime {
-		t.Fatalf("shallow Verification = %+v, want unverified size+mtime", shallowRep.Verification)
 	}
 }
 
@@ -390,7 +349,7 @@ func TestSyncWarnsAboutHistoryDirInSource(t *testing.T) {
 	}
 	f.runIndex(t)
 
-	rep, err := Sync(context.Background(), f.store, f.rcl, f.vol, f.dest, Options{})
+	rep, err := f.sync(Options{})
 	if err != nil {
 		t.Fatalf("Sync: %v", err)
 	}
@@ -427,14 +386,14 @@ func TestRunPairRefusesWhenAnotherIsRunning(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetVolumeByName: %v", err)
 	}
-	stuckID, err := f.store.BeginRun(context.Background(), store.RunKindSync, v.ID, f.dest.Name, false)
+	stuckID, err := f.store.BeginRun(context.Background(), store.RunKindSync, v.ID, f.dest.Name)
 	if err != nil {
 		t.Fatalf("seed running sync row: %v", err)
 	}
 
 	beforeRuns, _ := f.store.ListRuns(context.Background(), store.ListRunsOpts{})
 	p := Pair{Volume: f.vol, Destination: f.dest}
-	rep, err := RunPair(context.Background(), f.store, Tools{Rclone: f.rcl}, p, Options{})
+	rep, err := RunPair(context.Background(), f.store, nil, p, Options{})
 	if err == nil {
 		t.Fatalf("expected refusal while a run is in flight; got rep=%+v", rep)
 	}
@@ -453,7 +412,7 @@ func TestRunPairRefusesWhenAnotherIsRunning(t *testing.T) {
 	if err := f.store.FinishRun(context.Background(), stuckID, store.RunStatusFailed, "test cleanup", 0); err != nil {
 		t.Fatalf("FinishRun: %v", err)
 	}
-	if _, err := RunPair(context.Background(), f.store, Tools{Rclone: f.rcl}, p, Options{}); err != nil {
+	if _, err := RunPair(context.Background(), f.store, nil, p, Options{}); err != nil {
 		t.Fatalf("RunPair after clearing stuck row: %v", err)
 	}
 }
@@ -488,7 +447,7 @@ func TestRunPairRefusesConcurrentInvocations(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			_, err := RunPair(context.Background(), f.store, Tools{Rclone: f.rcl}, p, Options{})
+			_, err := RunPair(context.Background(), f.store, nil, p, Options{})
 			mu.Lock()
 			defer mu.Unlock()
 			switch {
@@ -531,33 +490,6 @@ func TestRunPairRefusesConcurrentInvocations(t *testing.T) {
 	}
 }
 
-// TestCheckMinVersion pins the floor at 1.71, the first rclone with the
-// sftp `hashes` option hash_algo renders into, and refuses below it
-// whether or not the run would compare checksums.
-func TestCheckMinVersion(t *testing.T) {
-	v := func(maj, min, pat int) Version {
-		return Version{Major: maj, Minor: min, Patch: pat,
-			Raw: fmt.Sprintf("rclone v%d.%d.%d", maj, min, pat)}
-	}
-	cases := []struct {
-		name    string
-		version Version
-		wantErr bool
-	}{
-		{"at floor", v(1, 71, 0), false},
-		{"above floor", v(1, 80, 0), false},
-		{"below floor", v(1, 70, 9), true},
-		{"old BLAKE3-era floor", v(1, 66, 0), true},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			if err := checkMinVersion(c.version); (err != nil) != c.wantErr {
-				t.Fatalf("err = %v, wantErr = %v", err, c.wantErr)
-			}
-		})
-	}
-}
-
 // TestRestoreRefusesOnVolumePathMismatch documents the parity with
 // index.resolveNamedVolume: a DB row whose volumes.path no longer
 // matches what config declares causes restore to refuse rather than
@@ -577,7 +509,7 @@ func TestRestoreRefusesOnVolumePathMismatch(t *testing.T) {
 	if err := volmark.Write(f.vol.Path, volmark.Marker{Volume: f.vol.Name}); err != nil {
 		t.Fatal(err)
 	}
-	_, err := Restore(context.Background(), f.store, f.rcl, f.vol, f.dest, RestoreOptions{})
+	_, err := f.restore(RestoreOptions{})
 	if err == nil || !strings.Contains(err.Error(), "resolve the conflict") {
 		t.Fatalf("expected path-mismatch error, got %v", err)
 	}
@@ -642,149 +574,6 @@ sync_to = ["a"]
 	}
 }
 
-func TestBuildRcloneArgsRefusesZeroRunIDOutsideDryRun(t *testing.T) {
-	vol := &config.Volume{Name: "pics", Path: "/tmp/pics"}
-	dest := &config.Destination{Name: "scratch", Type: "local", Root: "/tmp/dst"}
-
-	// runID=0 outside dry-run is the bug shape #C4 guards against:
-	// backupDirURI would otherwise collide every overwrite into the
-	// run-dry-run/ placeholder bucket.
-	if _, err := buildRcloneArgs(vol, dest, 0, Options{DryRun: false}); err == nil {
-		t.Fatalf("expected refusal for runID=0 outside dry-run")
-	}
-
-	// runID=0 in dry-run is legitimate (the allocator returns 0 for
-	// dry-run by design) and must succeed.
-	if _, err := buildRcloneArgs(vol, dest, 0, Options{DryRun: true}); err != nil {
-		t.Fatalf("dry-run with runID=0 should be allowed, got %v", err)
-	}
-
-	// A real runID must always succeed regardless of dry-run.
-	if _, err := buildRcloneArgs(vol, dest, 17, Options{DryRun: false}); err != nil {
-		t.Fatalf("non-zero runID outside dry-run should be allowed, got %v", err)
-	}
-}
-
-// cryptFixtureDest returns a remote destination with a crypt overlay, the
-// shape the crypt addressing/verification tests share; these tests stop
-// at argument construction.
-func cryptFixtureDest() *config.Destination {
-	return &config.Destination{
-		Name:  "offsite",
-		Type:  "sftp",
-		Root:  "/data",
-		Crypt: &config.Crypt{Password: "obscured-pw"},
-	}
-}
-
-// TestBuildRcloneArgsCryptAddressing pins the two crypt behaviours of the
-// sync args builder: transfers and the backup-dir address the overlay
-// remote (whose remote line carries the root, so paths are
-// volume-relative), and the BLAKE3 flags are dropped because crypt
-// remotes expose no content hashes.
-func TestBuildRcloneArgsCryptAddressing(t *testing.T) {
-	vol := &config.Volume{Name: "pics", Path: "/tmp/pics"}
-
-	args, err := buildRcloneArgs(vol, cryptFixtureDest(), 7, Options{})
-	if err != nil {
-		t.Fatalf("buildRcloneArgs: %v", err)
-	}
-	joined := strings.Join(args, " ")
-	if got := args[len(args)-1]; got != "offsite-crypt:pics/" {
-		t.Fatalf("dst arg = %q, want offsite-crypt:pics/", got)
-	}
-	if !strings.Contains(joined, "--backup-dir offsite-crypt:pics/"+HistoryDirName+"/run-7") {
-		t.Fatalf("backup-dir not addressed through the crypt remote: %s", joined)
-	}
-	if strings.Contains(joined, "--checksum") || strings.Contains(joined, "--hash") {
-		t.Fatalf("checksum flags passed to a crypt destination: %s", joined)
-	}
-
-	plain := cryptFixtureDest()
-	plain.Crypt = nil
-	plainArgs, err := buildRcloneArgs(vol, plain, 7, Options{})
-	if err != nil {
-		t.Fatalf("buildRcloneArgs (plain): %v", err)
-	}
-	plainJoined := strings.Join(plainArgs, " ")
-	if got := plainArgs[len(plainArgs)-1]; got != "offsite:/data/pics/" {
-		t.Fatalf("plain dst arg = %q, want offsite:/data/pics/", got)
-	}
-	if !slices.Contains(plainArgs, "--checksum") {
-		t.Fatalf("plain destination lost --checksum: %s", plainJoined)
-	}
-	if slices.Contains(plainArgs, "--hash") {
-		t.Fatalf("plain destination passes --hash, which only picks a listing's output hash (#211): %s", plainJoined)
-	}
-}
-
-// TestBuildRestoreArgsCryptAddressing mirrors the sync case for the pull
-// direction: the source is the crypt remote and the checksum flag stays off.
-func TestBuildRestoreArgsCryptAddressing(t *testing.T) {
-	vol := &config.Volume{Name: "pics", Path: "/tmp/pics"}
-	args := buildRestoreArgs(vol, cryptFixtureDest(), 3, RestoreOptions{ToPath: "/tmp/scratch"})
-	joined := strings.Join(args, " ")
-	if got := args[len(args)-2]; got != "offsite-crypt:pics/" {
-		t.Fatalf("src arg = %q, want offsite-crypt:pics/", got)
-	}
-	if strings.Contains(joined, "--checksum") || strings.Contains(joined, "--hash") {
-		t.Fatalf("checksum flags passed for a crypt source: %s", joined)
-	}
-}
-
-// TestIndexDirURICrypt: the snapshot ride-along lands inside the encrypted
-// tree, addressed through the same overlay as the data transfer.
-func TestIndexDirURICrypt(t *testing.T) {
-	if got := indexDirURI(cryptFixtureDest(), "pics"); got != "offsite-crypt:pics/"+IndexDirName {
-		t.Fatalf("indexDirURI = %q, want offsite-crypt:pics/%s", got, IndexDirName)
-	}
-}
-
-// TestEffectiveShallowCrypt pins that a crypt destination downgrades a
-// non-shallow request (and that the runs row will say so), while a plain
-// destination passes the flag through.
-func TestEffectiveShallowCrypt(t *testing.T) {
-	crypt := cryptFixtureDest()
-	plain := cryptFixtureDest()
-	plain.Crypt = nil
-	cases := []struct {
-		dest    *config.Destination
-		shallow bool
-		want    bool
-	}{
-		{crypt, false, true},
-		{crypt, true, true},
-		{plain, false, false},
-		{plain, true, true},
-	}
-	for _, c := range cases {
-		if got := EffectiveShallow(c.dest, c.shallow); got != c.want {
-			t.Errorf("EffectiveShallow(crypt=%v, shallow=%v) = %v, want %v",
-				c.dest.Crypt != nil, c.shallow, got, c.want)
-		}
-	}
-}
-
-// TestCryptVerificationWarning: the advisory fires exactly when the
-// fallback is implicit — a crypt destination without --shallow. An
-// explicit --shallow run already gets the CLI's shallow warning, and a
-// plain destination has nothing to warn about.
-func TestCryptVerificationWarning(t *testing.T) {
-	crypt := cryptFixtureDest()
-	w := cryptVerificationWarning(crypt, false)
-	if !strings.Contains(w, "size+mtime") || !strings.Contains(w, crypt.Name) {
-		t.Fatalf("warning = %q, want one naming the destination and the size+mtime fallback", w)
-	}
-	if w := cryptVerificationWarning(crypt, true); w != "" {
-		t.Fatalf("warning = %q for an explicit --shallow run, want empty", w)
-	}
-	plain := cryptFixtureDest()
-	plain.Crypt = nil
-	if w := cryptVerificationWarning(plain, false); w != "" {
-		t.Fatalf("warning = %q for a plain destination, want empty", w)
-	}
-}
-
 // TestSyncRefusesUninitialisedDestination removes the bootstrap
 // marker that setupFixture seeded and confirms Sync refuses to run
 // without --init. This is the threat model: a typo in dest.Root
@@ -802,7 +591,7 @@ func TestSyncRefusesUninitialisedDestination(t *testing.T) {
 		t.Fatalf("remove seeded marker: %v", err)
 	}
 
-	rep, err := Sync(context.Background(), f.store, f.rcl, f.vol, f.dest, Options{})
+	rep, err := f.sync(Options{})
 	if err == nil || !strings.Contains(err.Error(), "--init") {
 		t.Fatalf("expected --init hint, got %v", err)
 	}
@@ -839,7 +628,7 @@ func TestSyncInitWritesMarker(t *testing.T) {
 		t.Fatalf("clear dst volume: %v", err)
 	}
 
-	rep, err := Sync(context.Background(), f.store, f.rcl, f.vol, f.dest, Options{Init: true})
+	rep, err := f.sync(Options{Init: true})
 	if err != nil {
 		t.Fatalf("Sync with Init: %v", err)
 	}
@@ -870,8 +659,8 @@ func TestSyncRefusesMismatchedDestinationMarker(t *testing.T) {
 	}
 
 	for _, init := range []bool{false, true} {
-		_, err := Sync(context.Background(), f.store, f.rcl, f.vol, f.dest, Options{Init: init})
-		if err == nil || !strings.Contains(err.Error(), `names "video"`) {
+		_, err := f.sync(Options{Init: init})
+		if err == nil || !strings.Contains(err.Error(), `names volume "video"`) {
 			t.Fatalf("Init=%v: expected mismatch error, got %v", init, err)
 		}
 	}
@@ -885,7 +674,7 @@ func TestRestoreRefusesMissingLocalMarker(t *testing.T) {
 	if err := os.Remove(filepath.Join(f.vol.Path, volmark.MarkerName)); err != nil && !os.IsNotExist(err) {
 		t.Fatalf("clear source marker: %v", err)
 	}
-	_, err := Restore(context.Background(), f.store, f.rcl, f.vol, f.dest, RestoreOptions{})
+	_, err := f.restore(RestoreOptions{})
 	if err == nil || !strings.Contains(err.Error(), "no .squirrel-volume marker") {
 		t.Fatalf("expected missing-marker refusal, got %v", err)
 	}
@@ -899,7 +688,7 @@ func TestRestoreToPathSkipsMarkerCheck(t *testing.T) {
 		t.Fatalf("clear source marker: %v", err)
 	}
 	scratch := t.TempDir()
-	rep, err := Restore(context.Background(), f.store, f.rcl, f.vol, f.dest, RestoreOptions{ToPath: scratch})
+	rep, err := f.restore(RestoreOptions{ToPath: scratch})
 	if err != nil {
 		t.Fatalf("Restore --to scratch: %v (rep=%+v)", err, rep)
 	}
@@ -918,14 +707,14 @@ func TestRestoreRefusesPopulatedVolumeWithoutInPlace(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(f.vol.Path, "local-edit.txt"), []byte("user wrote this"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	_, err := Restore(context.Background(), f.store, f.rcl, f.vol, f.dest, RestoreOptions{})
+	_, err := f.restore(RestoreOptions{})
 	if err == nil || !strings.Contains(err.Error(), "--in-place") {
 		t.Fatalf("expected --in-place refusal, got %v", err)
 	}
 }
 
-// TestRestoreInPlacePreservesLocalEdits asserts the --backup-dir
-// contract end-to-end: an --in-place restore with a hash-mismatched
+// TestRestoreInPlacePreservesLocalEdits asserts the restore history
+// end-to-end: an --in-place restore with a hash-mismatched
 // local file moves the prior bytes to
 // .squirrel-restore-history/run-<id>/<path>/ and lands the
 // destination's bytes at the live path.
@@ -937,14 +726,14 @@ func TestRestoreInPlacePreservesLocalEdits(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.runIndex(t)
-	if _, err := Sync(context.Background(), f.store, f.rcl, f.vol, f.dest, Options{}); err != nil {
+	if _, err := f.sync(Options{}); err != nil {
 		t.Fatalf("seed Sync: %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(f.vol.Path, "a.txt"), []byte("local-edit-bytes"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
-	rep, err := Restore(context.Background(), f.store, f.rcl, f.vol, f.dest, RestoreOptions{InPlace: true})
+	rep, err := f.restore(RestoreOptions{InPlace: true})
 	if err != nil {
 		t.Fatalf("Restore --in-place: %v (rep=%+v)", err, rep)
 	}
@@ -978,7 +767,7 @@ func TestRestoreToPathSkipsInPlaceCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.runIndex(t)
-	if _, err := Sync(context.Background(), f.store, f.rcl, f.vol, f.dest, Options{}); err != nil {
+	if _, err := f.sync(Options{}); err != nil {
 		t.Fatalf("seed Sync: %v", err)
 	}
 
@@ -987,7 +776,7 @@ func TestRestoreToPathSkipsInPlaceCheck(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(scratch, "preexisting.txt"), []byte("scratch had this"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	rep, err := Restore(context.Background(), f.store, f.rcl, f.vol, f.dest, RestoreOptions{ToPath: scratch})
+	rep, err := f.restore(RestoreOptions{ToPath: scratch})
 	if err != nil {
 		t.Fatalf("Restore --to populated scratch: %v (rep=%+v)", err, rep)
 	}
@@ -1010,7 +799,7 @@ func TestRestoreToPathEqualVolPathTreatedAsInPlace(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err := Restore(context.Background(), f.store, f.rcl, f.vol, f.dest, RestoreOptions{ToPath: f.vol.Path})
+	_, err := f.restore(RestoreOptions{ToPath: f.vol.Path})
 	if err == nil || !strings.Contains(err.Error(), "--in-place") {
 		t.Fatalf("expected --in-place refusal when --to equals vol.Path, got %v", err)
 	}

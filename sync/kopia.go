@@ -26,10 +26,10 @@ var ansiEscapeRE = regexp.MustCompile("\x1b\\[[0-9;?]*[ -/]*[@-~]")
 // stripANSI removes ANSI escape sequences from s.
 func stripANSI(s string) string { return ansiEscapeRE.ReplaceAllString(s, "") }
 
-// Kopia is a configured kopia wrapper. Like rclone, kopia is treated as
-// an opaque child process: squirrel owns the argv, points every
+// Kopia is a configured kopia wrapper. Kopia is treated as an opaque
+// child process: squirrel owns the argv, points every
 // invocation at a destination-scoped config file under ConfigDir
-// (kopia-<destination>.config, sibling to rclone.conf), and hands the
+// (kopia-<destination>.config), and hands the
 // repository password to the child via KOPIA_PASSWORD in its
 // environment — the password stays out of argv, logs, and error
 // strings. The user's own kopia configuration is left untouched.

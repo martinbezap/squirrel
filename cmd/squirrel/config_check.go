@@ -6,7 +6,6 @@ import (
 	"io"
 	"os"
 	"sort"
-	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -98,14 +97,10 @@ func checkDestinations(cfg *config.Config, out io.Writer) {
 	fmt.Fprintf(out, "destinations (%d)\n", len(cfg.Destinations))
 	for _, name := range sortedKeys(cfg.Destinations) {
 		d := cfg.Destinations[name]
-		parts := []string{d.Type, d.Layout}
-		if d.Crypt != nil {
-			parts = append(parts, "crypt")
-		}
 		// Destinations resolved (Load succeeded), so they are all ok here;
 		// their remote reachability is a sync-time concern, not something a
 		// read-only check probes.
-		printCheckLine(out, statusOK, name, strings.Join(parts, " "))
+		printCheckLine(out, statusOK, name, d.Type+" "+d.Layout)
 	}
 }
 
@@ -136,8 +131,7 @@ func checkOffloadPolicies(cfg *config.Config, out io.Writer, tally *checkTally) 
 }
 
 // offloadTargetStatus classifies one offload_requires target. A destination
-// that can never yield offload-grade evidence (a mirror-layout crypt
-// destination, F21) is a fatal misconfiguration — the gate would wait
+// that can never yield offload-grade evidence (an sftp mirror, F21) is a fatal misconfiguration — the gate would wait
 // forever. A peer node yields peer-blake3 evidence directly. A name that is
 // neither is an external target whose evidence must arrive relayed via a
 // peer; that is legitimate, so it is reported without alarm.

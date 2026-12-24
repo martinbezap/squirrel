@@ -66,7 +66,7 @@ func sftpSettings(t *testing.T, dst string, commands map[string]string) string {
 	srv := startSFTPServer(t)
 	srv.runsHashCommands(commands)
 	host, port, _ := net.SplitHostPort(srv.addr)
-	return fmt.Sprintf("type = \"sftp\"\nroot = %q\nhost = %q\nport = %q\nuser = \"u\"\npassword = \"p\"\nknown_hosts_file = %q\n",
+	return fmt.Sprintf("type = \"sftp\"\nroot = %q\nhost = %q\nport = %q\nuser = \"u\"\npassword = \"p\"\nknown_hosts_file = %q\nencrypted = false\n",
 		dst, host, port, srv.knownHosts(t, srv.hostKeys[0].PublicKey()))
 }
 
@@ -125,11 +125,11 @@ func (f *mirrorFixture) index(t *testing.T) {
 	}
 }
 
-// push runs one push with no rclone wrapper at all.
+// push runs one push.
 func (f *mirrorFixture) push(t *testing.T, opts Options) (Report, error) {
 	t.Helper()
 	if !f.fold.folds() {
-		return RunPair(context.Background(), f.store, Tools{}, f.pair, opts)
+		return RunPair(context.Background(), f.store, nil, f.pair, opts)
 	}
 	return f.pushVia(t, opts, func(tr transport) transport { return tr })
 }
@@ -186,7 +186,7 @@ func (f *mirrorFixture) oneAtATime() { f.pair.Destination.Concurrency = 1 }
 
 func (f *mirrorFixture) handler(t *testing.T) *mirrorHandler {
 	t.Helper()
-	h, err := HandlerFor(f.store, Tools{}, f.pair)
+	h, err := HandlerFor(f.store, nil, f.pair)
 	if err != nil {
 		t.Fatalf("HandlerFor: %v", err)
 	}
@@ -300,9 +300,9 @@ func (f *mirrorFixture) checkInvariants(t *testing.T, before map[string]bool) {
 		}
 	}
 	f.checkOnlyGrew(t, before)
-	present, err := f.store.ListPresentContent(context.Background(), f.volumeID(t))
+	present, err := f.store.ListRestorableContent(context.Background(), f.volumeID(t))
 	if err != nil {
-		t.Fatalf("ListPresentContent: %v", err)
+		t.Fatalf("ListRestorableContent: %v", err)
 	}
 	for _, d := range present {
 		if liveContent[d.Path] != d.ContentID {
@@ -392,21 +392,20 @@ func (f *mirrorFixture) contentHashOf(t *testing.T, volID int64, r store.RemoteP
 	return ""
 }
 
-// TestMirrorPushWithoutRclone: a local mirror pushes through the native
-// handler with no rclone wrapper, lands every present path with its bytes
+// TestMirrorPush: a local mirror push lands every present path with its bytes
 // and mtime, records each one live with the BLAKE3 its read-back
 // confirmed, writes the run's receipt, and advances the vector as
 // fingerprint-verified. An unchanged second push writes nothing and still
 // leaves a receipt.
-func TestMirrorPushWithoutRclone(t *testing.T) {
+func TestMirrorPush(t *testing.T) {
 	f := setupMirrorFixture(t)
 	f.write(t, "a.txt", "alpha")
 	f.write(t, "2024/cat.jpg", "meow")
 	f.index(t)
 
 	rep := f.mustPush(t)
-	if rep.RcloneResult.Transferred != 2 || rep.RcloneResult.Bytes != int64(len("alpha")+len("meow")) {
-		t.Fatalf("counters = %+v, want 2 paths, 9 bytes", rep.RcloneResult)
+	if rep.Transfer.Transferred != 2 || rep.Transfer.Bytes != int64(len("alpha")+len("meow")) {
+		t.Fatalf("counters = %+v, want 2 paths, 9 bytes", rep.Transfer)
 	}
 	if f.readDest(t, "a.txt") != "alpha" || f.readDest(t, "2024/cat.jpg") != "meow" {
 		t.Fatal("destination bytes differ from the source")
@@ -442,16 +441,16 @@ func TestMirrorPushWithoutRclone(t *testing.T) {
 		t.Fatalf("vector = %+v, want one fingerprint-verified component", comps)
 	}
 	run, err := f.store.GetRun(context.Background(), rep.RunID)
-	if err != nil || !run.Shallow.Valid || !run.Shallow.Bool {
-		t.Fatalf("run = %+v, %v; want recorded shallow", run, err)
+	if err != nil || run.Shallow.Valid {
+		t.Fatalf("run = %+v, %v; want no hashing mode recorded", run, err)
 	}
 
 	if rep.AlreadyCorrect != 0 {
 		t.Fatalf("first push already_correct = %d, want 0", rep.AlreadyCorrect)
 	}
 	again := f.mustPush(t)
-	if again.RcloneResult.Transferred != 0 || !again.Changed.Valid || again.Changed.Int64 != 0 || again.AlreadyCorrect != 2 {
-		t.Fatalf("unchanged push: counters=%+v changed=%+v already_correct=%d, want nothing written and both paths correct", again.RcloneResult, again.Changed, again.AlreadyCorrect)
+	if again.Transfer.Transferred != 0 || !again.Changed.Valid || again.Changed.Int64 != 0 || again.AlreadyCorrect != 2 {
+		t.Fatalf("unchanged push: counters=%+v changed=%+v already_correct=%d, want nothing written and both paths correct", again.Transfer, again.Changed, again.AlreadyCorrect)
 	}
 	if got := f.readDest(t, ".squirrel-index/run-"+strconv.FormatInt(again.RunID, 10)); got != "" {
 		t.Fatalf("unchanged push's receipt = %q, want empty", got)
@@ -663,8 +662,8 @@ func TestMirrorCrashTable(t *testing.T) {
 		{"every write, before the seal", isReceiptPut, crashBefore,
 			[]string{store.RemotePathDisplaced, store.RemotePathLive},
 			func(t *testing.T, _ *mirrorFixture, clean Report) {
-				if clean.RcloneResult.Transferred != 0 || clean.RcloneResult.Checked != 1 || clean.AlreadyCorrect != 2 {
-					t.Fatalf("clean push counters = %+v already_correct=%d, want the planned path confirmed and both paths correct", clean.RcloneResult, clean.AlreadyCorrect)
+				if clean.Transfer.Transferred != 0 || clean.Transfer.Checked != 1 || clean.AlreadyCorrect != 2 {
+					t.Fatalf("clean push counters = %+v already_correct=%d, want the planned path confirmed and both paths correct", clean.Transfer, clean.AlreadyCorrect)
 				}
 			}},
 	}
@@ -687,7 +686,7 @@ func runCrashCase(t *testing.T, f *mirrorFixture, c mirrorCrashCase) {
 	before := f.contentHashes(t)
 
 	if rep, err := f.pushCrashing(t, c.crashAt, c.mode); !crashedOn(rep, err) {
-		t.Fatalf("crashing push = %v (failures %+v), want the injected crash", err, rep.RcloneResult.FailedFiles)
+		t.Fatalf("crashing push = %v (failures %+v), want the injected crash", err, rep.Transfer.FailedFiles)
 	}
 	if got := f.rowsAt(t, "a.txt"); !slicesEqual(got, c.crashed) {
 		t.Fatalf("rows after the crash = %v, want %v", got, c.crashed)
@@ -709,7 +708,7 @@ func crashedOn(rep Report, err error) bool {
 	if errors.Is(err, errInjectedCrash) {
 		return true
 	}
-	for _, ff := range rep.RcloneResult.FailedFiles {
+	for _, ff := range rep.Transfer.FailedFiles {
 		if strings.Contains(ff.Message, errInjectedCrash.Error()) {
 			return err != nil
 		}
@@ -745,21 +744,6 @@ func (f *mirrorFixture) checkStagingEmpty(t *testing.T, latest int64) {
 	}
 }
 
-// TestMirrorRefusesShallow: --shallow has nothing to switch off on a
-// native mirror, so it is refused before any run starts.
-func TestMirrorRefusesShallow(t *testing.T) {
-	f := setupMirrorFixture(t)
-	f.write(t, "a.txt", "alpha")
-	f.index(t)
-	_, err := f.push(t, Options{Shallow: true})
-	if err == nil || !strings.Contains(err.Error(), "--shallow") {
-		t.Fatalf("shallow push = %v, want a refusal naming --shallow", err)
-	}
-	if runs := mustListSyncRuns(t, f.store); len(runs) != 0 {
-		t.Fatalf("a refused shallow push wrote runs: %+v", runs)
-	}
-}
-
 func mustListSyncRuns(t *testing.T, s *store.Store) []store.Run {
 	t.Helper()
 	runs, err := s.ListRuns(context.Background(), store.ListRunsOpts{})
@@ -791,8 +775,8 @@ func TestMirrorDryRunWritesNothing(t *testing.T) {
 	if err != nil || rep.RunID != 0 {
 		t.Fatalf("dry run: run=%d err=%v", rep.RunID, err)
 	}
-	if rep.RcloneResult.Transferred != 2 || rep.RcloneResult.Bytes != int64(len("alpha two")+len("beta")) {
-		t.Fatalf("preview = %+v, want 2 paths", rep.RcloneResult)
+	if rep.Transfer.Transferred != 2 || rep.Transfer.Bytes != int64(len("alpha two")+len("beta")) {
+		t.Fatalf("preview = %+v, want 2 paths", rep.Transfer)
 	}
 	if _, err := os.Stat(f.dest("b.txt")); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("the dry run wrote b.txt: %v", err)
@@ -821,8 +805,9 @@ func TestMirrorMarkerRefusalIsRecorded(t *testing.T) {
 	}
 }
 
-// TestMirrorWatermarkRule: a native mirror adopts no existing tree. An
-// rclone-era success with its tree still there is refused; once the root
+// TestMirrorWatermarkRule: a native mirror adopts no existing tree. A
+// recorded success with its tree still there and no record of its paths is
+// refused; once the root
 // is emptied it is a fresh start; and a root emptied behind squirrel's back
 // while its records remain is refused again.
 func TestMirrorWatermarkRule(t *testing.T) {
@@ -830,11 +815,11 @@ func TestMirrorWatermarkRule(t *testing.T) {
 	f.write(t, "a.txt", "alpha")
 	f.index(t)
 	ctx := context.Background()
-	rcloneRun, err := f.store.BeginRun(ctx, store.RunKindSync, f.volumeID(t), "usb", false)
+	earlier, err := f.store.BeginRun(ctx, store.RunKindSync, f.volumeID(t), "usb")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.store.FinishRun(ctx, rcloneRun, store.RunStatusSuccess, "", 1); err != nil {
+	if err := f.store.FinishRun(ctx, earlier, store.RunStatusSuccess, "", 1); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(f.dest("a.txt"), []byte("alpha"), 0o644); err != nil {
@@ -843,7 +828,7 @@ func TestMirrorWatermarkRule(t *testing.T) {
 
 	_, err = f.push(t, Options{})
 	if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "does not adopt") {
-		t.Fatalf("push over an rclone-era tree = %v, want a refusal", err)
+		t.Fatalf("push over an unrecorded tree = %v, want a refusal", err)
 	}
 
 	if err := os.Remove(f.dest("a.txt")); err != nil {
@@ -1066,8 +1051,8 @@ func TestMirrorReadBackRefusesBytesTheDiskChanged(t *testing.T) {
 	if err == nil || rep.Status != store.RunStatusFailed {
 		t.Fatalf("push: status=%q err=%v, want a failed run", rep.Status, err)
 	}
-	if len(rep.RcloneResult.FailedFiles) != 1 || !strings.Contains(rep.RcloneResult.FailedFiles[0].Message, errReadBackMismatch.Error()) {
-		t.Fatalf("failed files = %+v, want a read-back mismatch", rep.RcloneResult.FailedFiles)
+	if len(rep.Transfer.FailedFiles) != 1 || !strings.Contains(rep.Transfer.FailedFiles[0].Message, errReadBackMismatch.Error()) {
+		t.Fatalf("failed files = %+v, want a read-back mismatch", rep.Transfer.FailedFiles)
 	}
 	if _, err := os.Stat(f.dest("a.txt")); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("a.txt was committed: %v", err)

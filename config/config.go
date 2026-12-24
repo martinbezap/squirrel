@@ -151,51 +151,33 @@ type VolumeHook struct {
 // skipped rather than stacked.
 const DefaultHookTimeout = time.Hour
 
-// Destination is one sync target driven by a curated external tool. Type
-// selects the handler and drives which Params are required: the rclone
-// types (local, sftp, s3, b2, gcs) render into rclone.conf, while
-// type=kopia drives the kopia binary against a local repository.
+// Destination is one sync target. Type selects what writes it and drives
+// which Params are required: squirrel writes local and sftp destinations
+// itself, while type=kopia drives the kopia binary against a local
+// repository.
 type Destination struct {
 	Name string
-	Type string // local, sftp, s3, b2, gcs, kopia
-	Root string // remote-side base directory; for kopia, the repository path
+	Type string // local, sftp, kopia
+	Root string // base directory at the destination; for kopia, the repository path
 	// Layout selects how the destination stores a volume's data:
-	// LayoutMirror replicates the volume's tree, LayoutContentAddressed
-	// stores append-only content objects plus per-run manifest segments.
+	// LayoutMirror replicates the volume's tree, LayoutPacked stores
+	// append-only objects and packs plus per-run manifest segments.
 	// Resolved at load time to one of the Layout* constants; an absent
 	// `layout` key resolves to LayoutMirror.
 	Layout string
 	// Params are type-specific parameters with any { env = "VAR" }
-	// references already resolved to literal strings: rclone backend
-	// parameters for the rclone types, the repository password for
-	// kopia. Empty for type=local (no rclone remote needed).
+	// references already resolved to literal strings: the login and host
+	// key settings for sftp, the repository password for kopia. Empty for
+	// type=local.
 	Params map[string]string
-	// Crypt is non-nil when the destination declares a
-	// [destinations.<name>.crypt] block: client-side encryption through
-	// rclone's crypt overlay. Transfers then address the overlay remote
-	// (CryptRemoteName) instead of the underlying remote.
-	Crypt *Crypt
-	// HashAlgo is the provider checksum type (rclone hash name, e.g.
-	// "sha256") that scan-back fingerprints record for this destination.
-	// Settable on sftp destinations only — the one backend where rclone
-	// must be told which server-side hash command to run (rendered as
-	// the sftp `hashes` option). Defaults to "sha256" for
-	// content-addressed sftp destinations; empty otherwise.
+	// HashAlgo names the hash command squirrel runs on an sftp server to
+	// fingerprint what a packed push stored (md5, sha1, sha256 or blake3).
+	// Settable on sftp destinations only, defaulting to "sha256" for packed
+	// ones; empty otherwise.
 	HashAlgo string
-	// Checkers caps rclone's concurrent checkers (--checkers) on
-	// invocations against this destination, for providers that cap
-	// simultaneous connections. Zero leaves rclone's default in force.
-	Checkers int
-	// Concurrency is how many files a push writes at once: squirrel's own
-	// paths in flight on a local or plain sftp destination, rclone's
-	// --transfers on one rclone writes. Zero leaves the default in force.
+	// Concurrency is how many files a push writes at once. Zero leaves the
+	// default in force.
 	Concurrency int
-	// PathStyle forces path-style bucket addressing (bucket in the URL
-	// path, not the host) for the direct S3 client that reads scan-back
-	// ETags. Settable on s3 destinations only, for S3-compatible providers
-	// whose endpoint the client's auto-detection addresses wrongly (an IP,
-	// a minio host). Off — the default — lets the client pick per endpoint.
-	PathStyle bool
 	// PackThreshold is the content-size ceiling (bytes) under which a file
 	// is bundled into a tar.zst pack instead of uploaded as its own
 	// object. Meaningful only for LayoutPacked destinations, where it
@@ -203,7 +185,7 @@ type Destination struct {
 	PackThreshold int64
 	// PackSize is the target uploaded (compressed) size (bytes) of one
 	// pack; the writer seals a pack once it reaches this size. Meaningful
-	// only for LayoutPacked destinations, where it defaults to 512 MiB;
+	// only for LayoutPacked destinations, where it defaults to 128 MiB;
 	// zero on every other layout.
 	PackSize int64
 	// ZstdLevel is the klauspost/compress zstd compression level applied
@@ -213,10 +195,10 @@ type Destination struct {
 	ZstdLevel int
 	// VerifyEvery is the agent-scheduler cadence for re-checking this
 	// destination's recorded objects and packs against their upload
-	// fingerprints — the same pass as `squirrel verify`, recorded as an
-	// `audit` run. Meaningful only on the content-addressed and packed
-	// layouts that keep per-artifact fingerprints; rejected at load on any
-	// other layout. Zero means "no per-destination verify cadence"; an
+	// fingerprints, or a mirror's copies — the same pass as `squirrel
+	// verify`, recorded as an `audit` run. Rejected at load on kopia, where
+	// squirrel keeps no such records. Zero means "no per-destination verify
+	// cadence"; an
 	// [agent] verify_every default may still apply. Verify is read-only —
 	// the agent never writes to or bootstraps the destination.
 	VerifyEvery time.Duration
@@ -230,48 +212,17 @@ const (
 	// like the local volume, with overwrites preserved under
 	// .squirrel-history/run-<id>/.
 	LayoutMirror = "mirror"
-	// LayoutContentAddressed stores one immutable object per BLAKE3
-	// content hash under objects/ plus one manifest segment per sync
-	// run under index/, an append-only archive layout where a local
-	// rename re-uploads nothing. Valid for rclone-remote destinations
-	// only.
-	LayoutContentAddressed = "content-addressed"
-	// LayoutPacked bundles small files into immutable tar.zst packs
-	// (plus per-object storage for large files), an append-only archive
-	// layout tuned for cold destinations that penalise many small
-	// objects. Valid for rclone-remote destinations only. Tuned by the
-	// pack_threshold, pack_size, and zstd_level knobs.
+	// LayoutPacked bundles small files into immutable tar.zst packs (plus
+	// per-hash objects for large files) and a manifest segment per run, an
+	// append-only archive layout in which a local rename re-uploads nothing.
+	// Tuned by the pack_threshold, pack_size, and zstd_level knobs.
 	LayoutPacked = "packed"
 )
 
-// Crypt is the optional client-side encryption overlay for a destination.
-// squirrel renders it as an rclone crypt remote stacked on the underlying
-// remote and addresses sync/restore transfers through it, so file contents
-// are encrypted before they leave the machine. Contents only:
-// filename_encryption is fixed off; the append-only layouts key the names
-// they choose instead (NamingKey), and a mirror keeps the volume's paths.
-type Crypt struct {
-	// Password is the content-encryption password already in rclone-obscured
-	// form — the representation rclone's own crypt config stores and rclone
-	// renders into rclone.conf. The config accepts plaintext (a literal or
-	// { env = "VAR" }) and squirrel obscures it at load time; a config that
-	// still supplies a pre-obscured value sets `obscured = true` so it is
-	// stored here verbatim.
-	Password string
-	// Password2 is the salt, in the same obscured form as Password.
-	// Optional but recommended, matching rclone's crypt config.
-	Password2 string
-	// NamingKey is the artifact-naming key Load derives from the two
-	// passwords (DeriveNamingKey) where Destination.HidesArtifactNames
-	// holds; it is zero on a crypt mirror.
-	NamingKey [32]byte
-}
-
 // nameRE is the syntactic rule for volume and destination names. We pick a
-// conservative subset because the same identifier ends up as: a TOML key,
-// a filesystem subfolder at the destination, and an rclone.conf section
-// name. Each layer has its own quoting rules; intersecting them avoids
-// surprises.
+// conservative subset because the same identifier ends up as: a TOML key
+// and a filesystem subfolder at the destination. Each layer has its own
+// quoting rules; intersecting them avoids surprises.
 var nameRE = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]*$`)
 
 // Load reads and validates the TOML config at path. ErrNoConfig is returned
@@ -374,9 +325,6 @@ func (r *rawConfig) resolve(path string) (*Config, error) {
 			return nil, fmt.Errorf("destinations.%s: %w", name, err)
 		}
 		cfg.Destinations[name] = dest
-	}
-	if err := validateCryptRemoteNames(cfg.Destinations); err != nil {
-		return nil, err
 	}
 	for name, raw := range r.Nodes {
 		if _, clash := cfg.Destinations[name]; clash {
@@ -514,13 +462,11 @@ func validateOffloadRequires(names []string) error {
 // rejectUnsatisfiableOffloadRequires fails config load when offload_requires
 // names a locally-configured destination that can never contribute a
 // durability component the offload gate accepts — the structural case being
-// an rclone mirror, whose checksum or size+mtime comparison is never
-// content-verified and whose layout records no scan-back fingerprint to
-// upgrade (Destination.CanEverGateOffload). offload_requires is a
+// an sftp mirror, which reads nothing back and records no fingerprint
+// (Destination.CanEverGateOffload). offload_requires is a
 // conjunction, so a single such target makes every file undeletable
 // forever: a policy error, not a pending state. Catching it here is fail-early — before, it was found
-// only at the first offload (#121's pre-check) or, for the reference laptop
-// gating on the crypt-mirror cloudbox, never (friction log F21).
+// only at the first offload (#121's pre-check) or never (friction log F21).
 //
 // Only names with a resolved local destination are judged here at config
 // load. A name absent from dests is a peer-relayed target this node cannot
@@ -535,7 +481,7 @@ func rejectUnsatisfiableOffloadRequires(names []string, dests map[string]*Destin
 			continue
 		}
 		if capable, reason := d.CanEverGateOffload(); !capable {
-			return fmt.Errorf("offload_requires names %q, which can never satisfy the durability gate (%s); require a local mirror, a content-addressed or packed destination, a kopia repository, or a peer node instead", n, reason)
+			return fmt.Errorf("offload_requires names %q, which can never satisfy the durability gate (%s); require a local mirror, a packed destination, a kopia repository, or a peer node instead", n, reason)
 		}
 	}
 	return nil

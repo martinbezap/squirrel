@@ -15,9 +15,8 @@ import (
 	"github.com/mbertschler/squirrel/store"
 )
 
-// packedDestinations is volume "pics" pushed to several destinations on local
-// disk, each with its own root: packed with its own pack_threshold, or
-// content-addressed where the threshold is empty.
+// packedDestinations is volume "pics" pushed to several packed destinations
+// on local disk, each with its own root and pack_threshold.
 type packedDestinations struct {
 	*nativeContentFixture
 	cfg   *config.Config
@@ -44,11 +43,7 @@ func setupPackedDestinations(t *testing.T, thresholds map[string]string) packedD
 		if err := os.Mkdir(p.roots[name], 0o755); err != nil {
 			t.Fatal(err)
 		}
-		layout := fmt.Sprintf("layout = \"packed\"\npack_threshold = %q", threshold)
-		if threshold == "" {
-			layout = "layout = \"content-addressed\""
-		}
-		body += fmt.Sprintf("\n[destinations.%s]\ntype = \"local\"\nroot = %q\n%s\n", name, p.roots[name], layout)
+		body += fmt.Sprintf("\n[destinations.%s]\ntype = \"local\"\nroot = %q\nlayout = \"packed\"\npack_threshold = %q\n", name, p.roots[name], threshold)
 	}
 	p.cfg = loadTestConfig(t, filepath.Join(dir, "config.toml"), body)
 	s, err := store.Open(filepath.Join(dir, "test.db"))
@@ -80,7 +75,7 @@ func (p packedDestinations) syncTo(t *testing.T, destination string) Report {
 func (p packedDestinations) push(t *testing.T, volume *config.Volume, destination string, opts Options) Report {
 	t.Helper()
 	pair := Pair{Volume: volume, Destination: p.cfg.Destinations[destination]}
-	rep, err := RunPair(context.Background(), p.store, Tools{}, pair, opts)
+	rep, err := RunPair(context.Background(), p.store, nil, pair, opts)
 	if err != nil || rep.Status != store.RunStatusSuccess {
 		t.Fatalf("sync %s to %s: status=%q err=%v warnings=%v", volume.Name, destination, rep.Status, err, rep.Warnings)
 	}
@@ -145,9 +140,9 @@ func (p packedDestinations) rootFiles(t *testing.T, destination string) []string
 func (p packedDestinations) requireRestore(t *testing.T, destination string, want map[string]string) {
 	t.Helper()
 	target := t.TempDir()
-	rep, err := Restore(context.Background(), p.store, nil, p.cfg.Volumes["pics"], p.cfg.Destinations[destination], RestoreOptions{ToPath: target})
+	rep, err := Restore(context.Background(), p.store, p.cfg.Volumes["pics"], p.cfg.Destinations[destination], RestoreOptions{ToPath: target})
 	if err != nil || rep.Status != store.RunStatusSuccess {
-		t.Fatalf("restore from %s: status=%q err=%v failed=%+v", destination, rep.Status, err, rep.RcloneResult.FailedFiles)
+		t.Fatalf("restore from %s: status=%q err=%v failed=%+v", destination, rep.Status, err, rep.Transfer.FailedFiles)
 	}
 	for name, content := range want {
 		if got := mustReadRestored(t, target, name); got != content {
@@ -193,8 +188,8 @@ func TestPackedTwoDestinations(t *testing.T) {
 	p.syncTo(t, "two")
 	for _, destination := range []string{"one", "two"} {
 		p.requireRestore(t, destination, smallFiles)
-		if rep := p.syncTo(t, destination); rep.RcloneResult.Transferred != 0 {
-			t.Fatalf("second sync to %s transferred %d, want 0", destination, rep.RcloneResult.Transferred)
+		if rep := p.syncTo(t, destination); rep.Transfer.Transferred != 0 {
+			t.Fatalf("second sync to %s transferred %d, want 0", destination, rep.Transfer.Transferred)
 		}
 	}
 }
@@ -258,8 +253,8 @@ func TestPackedRaisedThresholdKeepsObjects(t *testing.T) {
 	p.syncTo(t, "one")
 	p.cfg.Destinations["one"].PackThreshold = 1 << 20
 	p.writeAndIndex(t, map[string]string{"copy.txt": "alpha"})
-	if rep := p.syncTo(t, "one"); rep.RcloneResult.Transferred != 0 || rep.RcloneResult.Checked != 1 {
-		t.Fatalf("sync after raising pack_threshold: transferred=%d checked=%d, want 0/1", rep.RcloneResult.Transferred, rep.RcloneResult.Checked)
+	if rep := p.syncTo(t, "one"); rep.Transfer.Transferred != 0 || rep.Transfer.Checked != 1 {
+		t.Fatalf("sync after raising pack_threshold: transferred=%d checked=%d, want 0/1", rep.Transfer.Transferred, rep.Transfer.Checked)
 	}
 	p.requireRestore(t, "one", map[string]string{"a.txt": "alpha", "copy.txt": "alpha"})
 }
@@ -280,11 +275,11 @@ func TestPackedRecordedPackBeatsNewerPack(t *testing.T) {
 	p.requireRestore(t, "two", smallFiles)
 }
 
-// TestContentAddressedRestoreIgnoresPacks: a reset content-addressed
-// destination restores its objects while another destination holds the same
-// content in a pack.
-func TestContentAddressedRestoreIgnoresPacks(t *testing.T) {
-	p := setupPackedDestinations(t, map[string]string{"objects": "", "packs": "1MiB"})
+// TestRestoreAfterResetIgnoresAnotherDestinationsPacks: a reset destination
+// that stores every content as an object restores those objects while
+// another destination holds the same content in a pack.
+func TestRestoreAfterResetIgnoresAnotherDestinationsPacks(t *testing.T) {
+	p := setupPackedDestinations(t, map[string]string{"objects": "1B", "packs": "1MiB"})
 	p.writeAndIndex(t, smallFiles)
 	p.syncTo(t, "objects")
 	p.syncTo(t, "packs")
@@ -322,8 +317,8 @@ func TestPackedSendsWhatTheDestinationLacks(t *testing.T) {
 	p.requireVector(t, "one")
 
 	rep := p.syncTo(t, "one")
-	if rep.RcloneResult.Transferred != 0 {
-		t.Fatalf("third sync transferred %d, want 0", rep.RcloneResult.Transferred)
+	if rep.Transfer.Transferred != 0 {
+		t.Fatalf("third sync transferred %d, want 0", rep.Transfer.Transferred)
 	}
 	p.requireSent(t, rep, 0)
 }
@@ -340,8 +335,8 @@ func TestPackedResetWithKeptRoot(t *testing.T) {
 
 	root := p.rootFiles(t, "one")
 	rep := p.push(t, p.cfg.Volumes["pics"], "one", Options{DryRun: true})
-	if rep.RcloneResult.Transferred != 1 || rep.PackPreview.Contents != 2 {
-		t.Fatalf("dry run: objects=%d packed contents=%d, want 1 and 2", rep.RcloneResult.Transferred, rep.PackPreview.Contents)
+	if rep.Transfer.Transferred != 1 || rep.PackPreview.Contents != 2 {
+		t.Fatalf("dry run: objects=%d packed contents=%d, want 1 and 2", rep.Transfer.Transferred, rep.PackPreview.Contents)
 	}
 	if after := p.rootFiles(t, "one"); !slices.Equal(after, root) || !p.recordedState(t).Empty() {
 		t.Fatalf("dry run wrote: root %v, was %v; recorded %+v", after, root, p.recordedState(t))

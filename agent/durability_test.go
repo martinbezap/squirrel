@@ -147,7 +147,7 @@ func TestDurabilityEndpointRelaysVerifyCadence(t *testing.T) {
 
 // TestDurabilityEndpointAdvertisesCapabilities: the endpoint advertises,
 // per destination the node syncs the volume to, whether it can ever gate
-// offload — a crypt mirror as incapable (with a reason), a packed
+// offload — an sftp mirror as incapable (with a reason), a packed
 // destination as capable — so a peer gating on a relayed required target
 // can fail fast (#145). A sync_to entry that is not a local destination
 // (a node) contributes no capability.
@@ -158,8 +158,8 @@ func TestDurabilityEndpointAdvertisesCapabilities(t *testing.T) {
 		SyncTo: []string{"cloudbox", "s3archive", "nas"},
 	}
 	dests := map[string]*config.Destination{
-		"cloudbox":  {Name: "cloudbox", Type: "sftp", Layout: config.LayoutMirror, Crypt: &config.Crypt{Password: "obscured"}},
-		"s3archive": {Name: "s3archive", Type: "s3", Layout: config.LayoutPacked, Crypt: &config.Crypt{Password: "obscured"}},
+		"cloudbox":  {Name: "cloudbox", Type: "sftp", Layout: config.LayoutMirror},
+		"s3archive": {Name: "s3archive", Type: "sftp", Layout: config.LayoutPacked},
 	}
 	srv := newTestServer(t, Config{
 		Live: config.NewLive(&config.Config{Volumes: map[string]*config.Volume{vol.Name: vol}, Destinations: dests}),

@@ -149,7 +149,7 @@ func TestListContentMissingOnDestination(t *testing.T) {
 	ctx := context.Background()
 	vID := makeVolume(t, s, "/v")
 	r1 := makeRun(t, s, vID)
-	for i, p := range []string{"a-object", "b-pack", "c-elsewhere", "d-never"} {
+	for i, p := range []string{"a-object", "b-pack", "c-pack-elsewhere", "d-object-elsewhere"} {
 		if err := s.Upsert(ctx, FileRow{
 			VolumeID: vID, Path: p, Blake3: digest(byte(0x70 + i)), SizeBytes: 1,
 			MtimeNs: 1, Status: StatusPresent,
@@ -158,11 +158,14 @@ func TestListContentMissingOnDestination(t *testing.T) {
 			t.Fatalf("Upsert %s: %v", p, err)
 		}
 	}
-	rows, err := s.ListPresentContent(ctx, vID)
+	rows, err := s.ListRestorableContent(ctx, vID)
 	if err != nil {
-		t.Fatalf("ListPresentContent: %v", err)
+		t.Fatalf("ListRestorableContent: %v", err)
 	}
 	if err := s.InsertRemoteObject(ctx, RemoteObject{ContentID: rows[0].ContentID, Destination: "offsite", UploadedRunID: r1}); err != nil {
+		t.Fatalf("InsertRemoteObject: %v", err)
+	}
+	if err := s.InsertRemoteObject(ctx, RemoteObject{ContentID: rows[3].ContentID, Destination: "other", UploadedRunID: r1}); err != nil {
 		t.Fatalf("InsertRemoteObject: %v", err)
 	}
 	for i, destination := range map[int]string{1: "offsite", 2: "other"} {
@@ -186,8 +189,8 @@ func TestListContentMissingOnDestination(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListContentMissingOnDestination: %v", err)
 	}
-	if got := deltaKeys(missing); len(got) != 2 || got[0].path != "c-elsewhere" || got[1].path != "d-never" {
-		t.Fatalf("missing = %v, want c-elsewhere and d-never", got)
+	if got := deltaKeys(missing); len(got) != 2 || got[0].path != "c-pack-elsewhere" || got[1].path != "d-object-elsewhere" {
+		t.Fatalf("missing = %v, want the two held only elsewhere", got)
 	}
 }
 
@@ -206,7 +209,7 @@ func TestLatestSuccessfulSyncRun(t *testing.T) {
 
 	finish := func(dest, status string) int64 {
 		t.Helper()
-		id, err := s.BeginRun(ctx, RunKindSync, vID, dest, true)
+		id, err := s.BeginRun(ctx, RunKindSync, vID, dest)
 		if err != nil {
 			t.Fatalf("BeginRun: %v", err)
 		}

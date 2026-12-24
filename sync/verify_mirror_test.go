@@ -4,15 +4,17 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/mbertschler/squirrel/offload"
 	"github.com/mbertschler/squirrel/store"
 )
 
 func (f *mirrorFixture) verify(t *testing.T) RemoteVerifyReport {
 	t.Helper()
-	rep, err := VerifyRemote(context.Background(), f.store, nil, f.pair.Destination)
+	rep, err := VerifyRemote(context.Background(), f.store, f.pair.Destination)
 	if err != nil {
 		t.Fatalf("VerifyRemote: %v", err)
 	}
@@ -20,7 +22,7 @@ func (f *mirrorFixture) verify(t *testing.T) RemoteVerifyReport {
 }
 
 // TestVerifyMirrorChecksEveryStoredCopy: a pass checks the live and the
-// displaced copies without rclone, re-reads a slice of them on a local
+// displaced copies, re-reads a slice of them on a local
 // disk, and stays clean while they hold what squirrel stored.
 func TestVerifyMirrorChecksEveryStoredCopy(t *testing.T) {
 	f := setupMirrorFixture(t)
@@ -105,8 +107,8 @@ func TestVerifyMirrorFindingsMarkCopiesLost(t *testing.T) {
 	}
 
 	rep := f.mustPush(t)
-	if rep.RcloneResult.Transferred != 3 {
-		t.Fatalf("repair push transferred %d, want the three lost paths", rep.RcloneResult.Transferred)
+	if rep.Transfer.Transferred != 3 {
+		t.Fatalf("repair push transferred %d, want the three lost paths", rep.Transfer.Transferred)
 	}
 	if f.readDest(t, "gone.txt") != "gone" || f.readDest(t, "grown.txt") != "grown" || f.readDest(t, "flipped.txt") != "flipped" {
 		t.Fatal("the repair push did not restore the lost copies")
@@ -117,6 +119,84 @@ func TestVerifyMirrorFindingsMarkCopiesLost(t *testing.T) {
 	}
 	if rep := f.verify(t); !rep.Clean() {
 		t.Fatalf("pass after the repair = %+v, want clean", rep)
+	}
+}
+
+// TestVerifyMirrorGoesOnPastACopyItCannotRead: a copy that can't be looked
+// at or re-read stops counting without an alarm of its own, the others are
+// still checked, and a pass that reads it brings it back.
+func TestVerifyMirrorGoesOnPastACopyItCannotRead(t *testing.T) {
+	f := setupMirrorFixture(t)
+	for _, file := range [][2]string{{"a.txt", "x"}, {"b.txt", "a much longer file"}, {"d/c.txt", "in a folder"}} {
+		f.write(t, file[0], file[1])
+		f.index(t)
+		f.mustPush(t)
+	}
+	unreadable(t, f.dest("a.txt"))
+	folder := f.dest("d")
+	if err := os.Chmod(folder, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(folder, 0o755) })
+	flipped := f.dest("b.txt")
+	fi, _ := os.Stat(flipped)
+	if err := os.WriteFile(flipped, []byte("A MUCH LONGER FILE"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(flipped, fi.ModTime(), fi.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+
+	rep, err := VerifyRemote(context.Background(), f.store, f.pair.Destination)
+	if err == nil || len(rep.PathsChanged) != 1 || !rep.AlarmRaised {
+		t.Fatalf("VerifyRemote = %+v, %v; want the changed copy found and the pass failed", rep, err)
+	}
+	if got := f.lostPaths(t); !slices.Equal(got, []string{"b.txt"}) {
+		t.Fatalf("lost = %v, want b.txt alone", got)
+	}
+	f.requireVerified(t, "a.txt", false)
+	f.requireVerified(t, "d/c.txt", false)
+	if advice := f.adviceFor(t, "a.txt"); !strings.Contains(advice, `"When nothing verified proves a file"`) {
+		t.Errorf("advice = %q, want the guide's section named", advice)
+	}
+
+	if err := os.Chmod(f.dest("a.txt"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		f.verify(t)
+	}
+	f.requireVerified(t, "a.txt", true)
+	f.requireVerified(t, "d/c.txt", true)
+}
+
+// adviceFor is the offload gate's advice for rel.
+func (f *mirrorFixture) adviceFor(t *testing.T, rel string) string {
+	t.Helper()
+	res, err := offload.Offload(context.Background(), f.store, f.src, offload.Options{
+		Name: "pics", Paths: []string{rel}, Require: []string{"usb"}, DryRun: true,
+	})
+	if err != nil || len(res.Results) != 1 || len(res.Results[0].Failures) != 1 {
+		t.Fatalf("offload = %+v, %v; want %s refused once", res, err, rel)
+	}
+	return res.Results[0].Failures[0].Advice
+}
+
+// requireVerified checks whether a verified copy on the mirror backs the
+// content of rel.
+func (f *mirrorFixture) requireVerified(t *testing.T, rel string, want bool) {
+	t.Helper()
+	ctx := context.Background()
+	row, err := f.store.GetByPath(ctx, f.volumeID(t), rel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.store.ContentFingerprintVerified(ctx, row.ContentID, "usb")
+	if err != nil || got != want {
+		t.Errorf("%s verified = %t, %v; want %t", rel, got, err, want)
 	}
 }
 
@@ -162,11 +242,213 @@ func TestVerifyMirrorRefusesAnUnmountedRoot(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(f.dst, "pics")); err != nil {
 		t.Fatal(err)
 	}
-	rep, err := VerifyRemote(context.Background(), f.store, nil, f.pair.Destination)
+	rep, err := VerifyRemote(context.Background(), f.store, f.pair.Destination)
 	if err == nil || !strings.Contains(err.Error(), "nothing was checked") {
 		t.Fatalf("VerifyRemote = %+v, %v; want the pass refused", rep, err)
 	}
 	if lost := f.lostPaths(t); len(lost) != 0 || rep.AlarmRaised {
 		t.Fatalf("lost = %v, alarm raised = %t; want no record touched", lost, rep.AlarmRaised)
+	}
+}
+
+// TestVerifyMirrorUnreadableCopyHidesNoDamage: a copy that stays unreadable
+// takes nothing from the share of the bytes a pass re-reads, so the rotation
+// still reaches a copy changed behind an unchanged size and mtime.
+func TestVerifyMirrorUnreadableCopyHidesNoDamage(t *testing.T) {
+	f := setupMirrorFixture(t)
+	for _, name := range []string{"a", "b", "c", "d"} {
+		f.write(t, name, "same size")
+	}
+	f.index(t)
+	f.mustPush(t)
+	rows, err := f.store.ListStoredRemotePaths(context.Background(), "usb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	unreadable(t, f.dest(rows[0].Path))
+	f.damageQuietly(t, rows[len(rows)-1].Path)
+
+	var found []string
+	for range len(rows) {
+		rep, err := VerifyRemote(context.Background(), f.store, f.pair.Destination)
+		if err == nil {
+			t.Fatal("want every pass to fail on the unreadable copy")
+		}
+		found = append(found, rep.PathsChanged...)
+	}
+	if want := []string{"pics/" + rows[len(rows)-1].Path}; !slices.Equal(found, want) {
+		t.Fatalf("changed = %v after %d passes, want %v", found, len(rows), want)
+	}
+}
+
+// TestVerifyMirrorReadsEveryUnverifiedCopyAtOnce: once copies that could not
+// be read are readable again, one pass verifies all of them.
+func TestVerifyMirrorReadsEveryUnverifiedCopyAtOnce(t *testing.T) {
+	f := setupMirrorFixture(t)
+	names := []string{"d/a", "d/b", "d/c", "d/e"}
+	for _, name := range names {
+		f.write(t, name, "same size "+name)
+	}
+	f.index(t)
+	f.mustPush(t)
+	folder := f.dest("d")
+	if err := os.Chmod(folder, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(folder, 0o755) })
+	if _, err := VerifyRemote(context.Background(), f.store, f.pair.Destination); err == nil {
+		t.Skip("this user reads every folder")
+	}
+	if err := os.Chmod(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	f.verify(t)
+	for _, name := range names {
+		f.requireVerified(t, name, true)
+	}
+}
+
+// TestVerifyMirrorUnreadableCopyLowersItsVolumesEvidence: a copy a pass
+// could not read demotes its volume's evidence, without any finding beside
+// it.
+func TestVerifyMirrorUnreadableCopyLowersItsVolumesEvidence(t *testing.T) {
+	f := setupMirrorFixture(t)
+	f.write(t, "a.txt", "alpha")
+	f.index(t)
+	f.mustPush(t)
+	if comps := volumeComponents(t, f.store, "pics", "usb"); len(comps) != 1 || comps[0].VerifyMethod != store.VerifyMethodFingerprint {
+		t.Fatalf("vector after the push = %+v, want fingerprint-verified", comps)
+	}
+	unreadable(t, f.dest("a.txt"))
+
+	rep, err := VerifyRemote(context.Background(), f.store, f.pair.Destination)
+	if err == nil || !rep.Clean() {
+		t.Fatalf("VerifyRemote = %+v, %v; want a failed pass without a finding", rep, err)
+	}
+	if comps := volumeComponents(t, f.store, "pics", "usb"); len(comps) != 1 || comps[0].VerifyMethod != store.VerifyMethodPresenceSize {
+		t.Fatalf("vector after the failed read = %+v, want presence+size", comps)
+	}
+}
+
+// damageQuietly flips the case of the copy of rel and keeps its size and
+// mtime, which only a re-read can tell.
+func (f *mirrorFixture) damageQuietly(t *testing.T, rel string) {
+	t.Helper()
+	p := f.dest(rel)
+	fi, err := os.Stat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(strings.ToUpper(f.readDest(t, rel))), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(p, fi.ModTime(), fi.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestVerifyMirrorKeepsTheAlarmWhileALostCopyIsNowhereElse: a pass that
+// finds nothing new leaves the alarm standing while a lost copy's content is
+// neither on this machine nor elsewhere on the destination.
+func TestVerifyMirrorKeepsTheAlarmWhileALostCopyIsNowhereElse(t *testing.T) {
+	losses := map[string]func(t *testing.T, f *mirrorFixture) string{
+		"offloaded file": func(t *testing.T, f *mirrorFixture) string {
+			f.offload(t, "a.txt")
+			return f.dest("a.txt")
+		},
+		"old version in the history folder": func(t *testing.T, f *mirrorFixture) string {
+			f.write(t, "a.txt", "second")
+			f.index(t)
+			displaced := f.mustPush(t)
+			return f.onDisk(historyName("pics", displaced.RunID, "a.txt"))
+		},
+	}
+	for name, prepare := range losses {
+		t.Run(name, func(t *testing.T) {
+			f := setupMirrorFixture(t)
+			f.write(t, "a.txt", "first")
+			f.write(t, "b.txt", "beta")
+			f.index(t)
+			f.mustPush(t)
+			copyPath := prepare(t, f)
+			if err := os.Remove(copyPath); err != nil {
+				t.Fatal(err)
+			}
+			if rep := f.verify(t); !rep.AlarmRaised {
+				t.Fatalf("rep = %+v, want the alarm raised", rep)
+			}
+			f.mustPush(t)
+
+			rep := f.verify(t)
+			if !rep.Clean() || rep.AlarmCleared || rep.AlarmKept == "" {
+				t.Errorf("rep = %+v, want a clean pass that keeps the alarm", rep)
+			}
+			if _, err := f.store.GetDestinationAlarm(context.Background(), "usb"); err != nil {
+				t.Errorf("standing alarm: %v", err)
+			}
+		})
+	}
+}
+
+// TestVerifyMirrorClearsTheAlarmOnceTheContentIsSafeAgain: a lost copy no
+// longer holds the alarm once its content is back on this machine, or while
+// the destination holds it elsewhere.
+func TestVerifyMirrorClearsTheAlarmOnceTheContentIsSafeAgain(t *testing.T) {
+	cases := map[string]struct {
+		files   []string
+		recover func(t *testing.T, f *mirrorFixture)
+	}{
+		"back on this machine": {[]string{"a.txt"}, func(t *testing.T, f *mirrorFixture) {
+			f.write(t, "a.txt", "first")
+			f.index(t)
+			f.mustPush(t)
+		}},
+		"held at another path": {[]string{"a.txt", "twin.txt"}, func(*testing.T, *mirrorFixture) {}},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := setupMirrorFixture(t)
+			for _, file := range c.files {
+				f.write(t, file, "first")
+			}
+			f.write(t, "b.txt", "beta")
+			f.index(t)
+			f.mustPush(t)
+			for _, file := range c.files {
+				f.offload(t, file)
+			}
+			if err := os.Remove(f.dest("a.txt")); err != nil {
+				t.Fatal(err)
+			}
+			if rep := f.verify(t); !rep.AlarmRaised {
+				t.Fatalf("rep = %+v, want the alarm raised", rep)
+			}
+			c.recover(t, f)
+
+			if rep := f.verify(t); !rep.AlarmCleared || rep.AlarmKept != "" {
+				t.Errorf("rep = %+v, want the alarm cleared", rep)
+			}
+		})
+	}
+}
+
+// TestVerifyMirrorSaysWhyTheAlarmStaysWithNothingLeftToCheck: a mirror whose
+// only copy is lost still says why it is in alarm.
+func TestVerifyMirrorSaysWhyTheAlarmStaysWithNothingLeftToCheck(t *testing.T) {
+	f := setupMirrorFixture(t)
+	f.write(t, "a.txt", "alone")
+	f.index(t)
+	f.mustPush(t)
+	f.offload(t, "a.txt")
+	if err := os.Remove(f.dest("a.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if rep := f.verify(t); !rep.AlarmRaised {
+		t.Fatalf("rep = %+v, want the alarm raised", rep)
+	}
+
+	if rep := f.verify(t); rep.Paths != 0 || rep.AlarmKept == "" {
+		t.Errorf("rep = %+v, want nothing to check and the alarm kept", rep)
 	}
 }

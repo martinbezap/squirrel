@@ -11,7 +11,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -40,6 +39,10 @@ type sftpTestServer struct {
 	hung chan struct{}
 
 	mu sync.Mutex
+	// conns are the connections accepted so far, and diesIn counts the file
+	// hashes left before the server drops them all.
+	conns  []net.Conn
+	diesIn int
 	// commands maps each hash command the server runs to the hash it
 	// actually computes; a server with none runs no programs.
 	commands map[string]string
@@ -51,6 +54,30 @@ func (s *sftpTestServer) runsHashCommands(commands map[string]string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.commands = commands
+}
+
+// diesOnHash makes the server drop every connection when it is asked to
+// hash its nth file from now on.
+func (s *sftpTestServer) diesOnHash(n int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.diesIn = n
+}
+
+func (s *sftpTestServer) dies() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.diesIn == 0 {
+		return false
+	}
+	s.diesIn--
+	if s.diesIn > 0 {
+		return false
+	}
+	for _, c := range s.conns {
+		_ = c.Close()
+	}
+	return true
 }
 
 func (s *sftpTestServer) hashCommand(name string) (string, bool) {
@@ -117,6 +144,9 @@ func startSFTPServer(t *testing.T, hostKeys ...ssh.Signer) *sftpTestServer {
 			if err != nil {
 				return
 			}
+			srv.mu.Lock()
+			srv.conns = append(srv.conns, c)
+			srv.mu.Unlock()
 			go serveSSH(c, cfg, srv)
 		}
 	}()
@@ -172,6 +202,9 @@ func (s *sftpTestServer) serveExec(ch ssh.Channel, cmd string) {
 	var in io.Reader = ch
 	name := "-"
 	if len(fields) == 2 {
+		if s.dies() {
+			return
+		}
 		f, err := os.Open(fields[1])
 		if err != nil {
 			status = 1
@@ -269,29 +302,18 @@ func TestSFTPTransportContract(t *testing.T) {
 }
 
 // TestSFTPServersRenameOverAnExistingName pins why the transport checks a
-// rename's target itself: the raw protocol rename of both test servers —
-// pkg/sftp's own, and rclone serve sftp, the testbed's — replaces an
-// existing name.
+// rename's target itself: the raw protocol rename of the test server
+// replaces an existing name.
 func TestSFTPServersRenameOverAnExistingName(t *testing.T) {
-	servers := map[string]func(t *testing.T) *sftpTransport{
-		"pkg-sftp": func(t *testing.T) *sftpTransport {
-			return mustDialSFTP(t, startSFTPServer(t).destination(t, t.TempDir()))
-		},
-		"rclone-serve": rcloneServeTransport,
+	tr := mustDialSFTP(t, startSFTPServer(t).destination(t, t.TempDir()))
+	t.Cleanup(func() { _ = tr.Close() })
+	mustPut(t, tr, "x", "from")
+	mustPut(t, tr, "y", "to")
+	if err := tr.client.Rename(tr.full("x"), tr.full("y")); err != nil {
+		t.Skipf("this server refuses the replacing rename itself: %v", err)
 	}
-	for name, open := range servers {
-		t.Run(name, func(t *testing.T) {
-			tr := open(t)
-			t.Cleanup(func() { _ = tr.Close() })
-			mustPut(t, tr, "x", "from")
-			mustPut(t, tr, "y", "to")
-			if err := tr.client.Rename(tr.full("x"), tr.full("y")); err != nil {
-				t.Skipf("this server refuses the replacing rename itself: %v", err)
-			}
-			if got := mustRead(t, tr, "y"); got != "from" {
-				t.Fatalf("y after the raw rename = %q, want from", got)
-			}
-		})
+	if got := mustRead(t, tr, "y"); got != "from" {
+		t.Fatalf("y after the raw rename = %q, want from", got)
 	}
 }
 
@@ -426,64 +448,4 @@ func shortTempDir(t *testing.T) string {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	return dir
-}
-
-// TestSFTPTransportContractAgainstRcloneServe runs the contract against
-// the testbed's server, `rclone serve sftp`. That server hides symlinks,
-// so the symlink cases skip there.
-func TestSFTPTransportContractAgainstRcloneServe(t *testing.T) {
-	runTransportContract(t, func(t *testing.T) (transport, func(target, name string)) {
-		return rcloneServeTransport(t), func(string, string) { t.Skip("rclone serve sftp hides symlinks") }
-	})
-}
-
-// rcloneServeTransport serves a fresh directory with `rclone serve sftp`
-// and dials it; the test skips without rclone on PATH.
-func rcloneServeTransport(t *testing.T) *sftpTransport {
-	t.Helper()
-	rclone, err := exec.LookPath("rclone")
-	if err != nil {
-		t.Skip("rclone not on PATH")
-	}
-	hostPriv, hostKey := newKey(t)
-	keyFile := filepath.Join(t.TempDir(), "host_key")
-	block, err := ssh.MarshalPrivateKey(hostPriv, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(keyFile, pem.EncodeToMemory(block), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	srv := startRcloneServe(t, rclone, t.TempDir(), keyFile, hostKey)
-	return mustDialSFTP(t, srv.destination(t, "/"))
-}
-
-// startRcloneServe serves dir with `rclone serve sftp` on a free loopback
-// port until the test ends.
-func startRcloneServe(t *testing.T, rclone, dir, keyFile string, hostKey ssh.Signer) *sftpTestServer {
-	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := l.Addr().String()
-	_ = l.Close()
-	cmd := exec.Command(rclone, "serve", "sftp", dir, "--addr", addr, "--user", "u", "--pass", "p",
-		"--key", keyFile, "--config", filepath.Join(t.TempDir(), "rclone.conf"))
-	if err := cmd.Start(); err != nil {
-		t.Fatalf("start rclone serve sftp: %v", err)
-	}
-	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
-	for i := 0; ; i++ {
-		c, err := net.DialTimeout("tcp", addr, time.Second)
-		if err == nil {
-			_ = c.Close()
-			break
-		}
-		if i == 100 {
-			t.Fatalf("rclone serve sftp never listened on %s: %v", addr, err)
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	return &sftpTestServer{addr: addr, hostKeys: []ssh.Signer{hostKey}}
 }

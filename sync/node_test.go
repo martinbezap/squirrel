@@ -39,9 +39,6 @@ type nodeFixture struct {
 
 // setupNodeFixture lays down the on-disk volume dirs, opens initiator and
 // receiver stores, and spins an in-process agent to back the receiver.
-// Peer sync drives no external binary, so every test in this package can
-// use the one fixture — there is no rclone-present variant to pick
-// between any more.
 func setupNodeFixture(t *testing.T) *nodeFixture {
 	t.Helper()
 	root := t.TempDir()
@@ -133,7 +130,7 @@ func TestNodeSyncTransfersFiles(t *testing.T) {
 	}
 	f.indexInitiator(t)
 
-	rep, err := SyncNode(context.Background(), f.initStore, f.initVol, f.node, Options{Shallow: true})
+	rep, err := SyncNode(context.Background(), f.initStore, f.initVol, f.node, Options{})
 	if err != nil {
 		t.Fatalf("SyncNode: %v (rep=%+v)", err, rep)
 	}
@@ -236,7 +233,7 @@ func TestNodeSyncSupersedeMovesPriorBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.indexInitiator(t)
-	if _, err := SyncNode(context.Background(), f.initStore, f.initVol, f.node, Options{Shallow: true}); err != nil {
+	if _, err := SyncNode(context.Background(), f.initStore, f.initVol, f.node, Options{}); err != nil {
 		t.Fatalf("first SyncNode: %v", err)
 	}
 
@@ -244,7 +241,7 @@ func TestNodeSyncSupersedeMovesPriorBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.indexInitiator(t)
-	rep, err := SyncNode(context.Background(), f.initStore, f.initVol, f.node, Options{Shallow: true})
+	rep, err := SyncNode(context.Background(), f.initStore, f.initVol, f.node, Options{})
 	if err != nil {
 		t.Fatalf("second SyncNode: %v", err)
 	}
@@ -278,7 +275,7 @@ func TestNodeSyncSupersedeMovesPriorBytes(t *testing.T) {
 // sync arrives carrying a different blake3 at the same path.
 //
 // The expected resolution is "initiator wins live, loser preserved":
-// rclone delivers the initiator's bytes to the original path, while
+// the upload delivers the initiator's bytes to the original path, while
 // the receiver moves the prior bytes to
 // .squirrel-conflicts/run-<id>/<path> and seeds an index row there
 // carrying the prior blake3 + prior provenance. The run is NOT a
@@ -322,7 +319,7 @@ func TestNodeSyncResolvesConflictOnLocalWriteOnReceiver(t *testing.T) {
 	}
 	f.indexInitiator(t)
 
-	rep, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{Shallow: true})
+	rep, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{})
 	if err != nil {
 		t.Fatalf("SyncNode: %v (rep=%+v)", err, rep)
 	}
@@ -417,7 +414,7 @@ func TestNodeSyncResolvesConflictOnLocalWriteOnReceiver(t *testing.T) {
 	// Re-running sync immediately must produce zero conflicts: the
 	// receiver's new doc.md row is sourced from the initiator at the
 	// just-closed run, which is ≤ the watermark.
-	rep2, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{Shallow: true})
+	rep2, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{})
 	if err != nil {
 		t.Fatalf("second SyncNode: %v", err)
 	}
@@ -479,7 +476,7 @@ func TestNodeSyncContestedFreezeEndToEnd(t *testing.T) {
 	f.indexInitiator(t)
 
 	// Round 1: conflict. Initiator wins live; the loser is preserved once.
-	rep, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{Shallow: true})
+	rep, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{})
 	if err != nil || len(rep.NodeConflicts) != 1 {
 		t.Fatalf("round 1: err=%v conflicts=%+v, want one conflict", err, rep.NodeConflicts)
 	}
@@ -505,7 +502,7 @@ func TestNodeSyncContestedFreezeEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.indexInitiator(t)
-	rep2, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{Shallow: true})
+	rep2, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{})
 	if err != nil {
 		t.Fatalf("round 2 SyncNode: %v", err)
 	}
@@ -531,7 +528,7 @@ func TestNodeSyncContestedFreezeEndToEnd(t *testing.T) {
 
 	// Round 3: with the freeze lifted, the initiator's pending edit flows
 	// through as an ordinary supersede.
-	rep3, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{Shallow: true})
+	rep3, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{})
 	if err != nil {
 		t.Fatalf("round 3 SyncNode: %v", err)
 	}
@@ -641,19 +638,8 @@ func (f *nodeFixture) refuseUploads(t *testing.T, status int) {
 	f.node.Endpoint = endpoint
 }
 
-// TestNodeSyncVerifyMismatchPartialStatus simulates rclone "succeeding"
-// but the on-disk content being wrong (the agent's re-hash will
-// catch it). We inject the mismatch by writing different content
-// directly into the receiver volume between rclone-finish and verify,
-// using a stub Rclone wrapper. Since wiring a stub here is heavy, we
-// instead corrupt the file *after* the initiator-side sync succeeds
-// and re-run sync — except this time we ALSO snapshot the
-// verify+report on the original successful run. So we end up
-// validating the "verify-returns-partial" code path by directly
-// driving the receiver's verifySession via TestVerifyReportsMismatch
-// below. The integration here just sanity-checks that
-// "files-from" only ships transfer-bucket paths in the rclone
-// invocation; the supersede + already-correct paths skip transfer.
+// TestNodeSyncIdempotentRerun: a second sync of an unchanged volume
+// transfers nothing and has nothing to verify.
 func TestNodeSyncIdempotentRerun(t *testing.T) {
 	f := setupNodeFixture(t)
 	if err := os.WriteFile(filepath.Join(f.initVol.Path, "a.txt"), []byte("hello"), 0o644); err != nil {
@@ -661,7 +647,7 @@ func TestNodeSyncIdempotentRerun(t *testing.T) {
 	}
 	f.indexInitiator(t)
 
-	rep1, err := SyncNode(context.Background(), f.initStore, f.initVol, f.node, Options{Shallow: true})
+	rep1, err := SyncNode(context.Background(), f.initStore, f.initVol, f.node, Options{})
 	if err != nil {
 		t.Fatalf("first SyncNode: %v", err)
 	}
@@ -669,17 +655,15 @@ func TestNodeSyncIdempotentRerun(t *testing.T) {
 		t.Fatalf("first run status = %q", rep1.Status)
 	}
 
-	rep2, err := SyncNode(context.Background(), f.initStore, f.initVol, f.node, Options{Shallow: true})
+	rep2, err := SyncNode(context.Background(), f.initStore, f.initVol, f.node, Options{})
 	if err != nil {
 		t.Fatalf("second SyncNode: %v", err)
 	}
 	if rep2.Status != store.RunStatusSuccess {
 		t.Fatalf("second run status = %q", rep2.Status)
 	}
-	// already-correct bucket means rclone shouldn't transfer
-	// anything new.
-	if rep2.RcloneResult.Transferred != 0 {
-		t.Logf("note: idempotent re-run transferred %d files (rclone version may not optimise this for files-from)", rep2.RcloneResult.Transferred)
+	if rep2.Transfer.Transferred != 0 {
+		t.Fatalf("idempotent re-run transferred %d files, want 0", rep2.Transfer.Transferred)
 	}
 	// Verify report should be empty (no transfer + no supersede ⇒
 	// nothing to verify).
@@ -704,7 +688,7 @@ func TestNodeSyncRejectsUnknownVolume(t *testing.T) {
 		index.Options{Name: other.Name}); err != nil {
 		t.Fatalf("re-index: %v", err)
 	}
-	_, err := SyncNode(context.Background(), f.initStore, &other, f.node, Options{Shallow: true})
+	_, err := SyncNode(context.Background(), f.initStore, &other, f.node, Options{})
 	if err == nil {
 		t.Fatalf("expected error; got nil")
 	}
@@ -715,9 +699,8 @@ func TestNodeSyncRejectsUnknownVolume(t *testing.T) {
 
 // TestVerifyReportsMismatch is an agent-side check: drive begin →
 // plan → corrupt the on-disk content → verify. The verify endpoint
-// must surface the mismatch. We intentionally don't go through
-// rclone here so the test is independent of the rclone-version
-// constraints and so we can corrupt the receiver's tree directly.
+// must surface the mismatch. It drives the endpoints directly so it can
+// corrupt the receiver's tree between /plan and /verify.
 func TestVerifyReportsMismatch(t *testing.T) {
 	f := setupNodeFixture(t)
 	ctx := context.Background()
@@ -750,7 +733,7 @@ func TestVerifyReportsMismatch(t *testing.T) {
 		t.Fatalf("/plan: %v", err)
 	}
 	// Plant a file on disk at the receiver after /plan: this represents
-	// the bytes a (mocked) rclone transfer delivered to the Transfer
+	// the bytes a (mocked) transfer delivered to the Transfer
 	// destination, with content that doesn't match the initiator's claim.
 	// Planting it post-plan keeps it clear of the Transfer pre-stage,
 	// which moves any out-of-band pre-existing file aside.
@@ -807,9 +790,8 @@ func TestVolumeLockSerializesInFlightSyncs(t *testing.T) {
 }
 
 // TestPlanResponseContainsAllDispositions is an agent-side white-box
-// check that the four dispositions emerge from one mixed payload. It
-// doesn't go through rclone — just /begin and /plan via the test
-// HTTP server.
+// check that the four dispositions emerge from one mixed payload, through
+// /begin and /plan on the test HTTP server.
 func TestPlanResponseContainsAllDispositions(t *testing.T) {
 	f := setupNodeFixture(t)
 	ctx := context.Background()
@@ -950,7 +932,7 @@ func TestPlanResponseContainsAllDispositions(t *testing.T) {
 		t.Fatalf("evolved.txt prior bytes were not pre-moved")
 	}
 	// Conflict side-effect: local.txt prior bytes moved into the
-	// conflicts dir; the original path is empty so rclone could
+	// conflicts dir; the original path is empty so the upload could
 	// deliver the initiator's bytes there. Index reflects both rows.
 	confMatches, _ := filepath.Glob(filepath.Join(f.recvVol.Path, agent.ConflictsDirName, "run-*", "local.txt"))
 	if len(confMatches) == 0 {
@@ -985,7 +967,7 @@ func TestNodeSyncEndToEndConflictAfterAgentSideIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.indexInitiator(t)
-	rep1, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{Shallow: true})
+	rep1, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{})
 	if err != nil {
 		t.Fatalf("round 1 SyncNode: %v", err)
 	}
@@ -1026,7 +1008,7 @@ func TestNodeSyncEndToEndConflictAfterAgentSideIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.indexInitiator(t)
-	rep2, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{Shallow: true})
+	rep2, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{})
 	if err != nil {
 		t.Fatalf("round 2 SyncNode: %v", err)
 	}
@@ -1120,7 +1102,7 @@ func TestNodeSyncConflictWhenPriorRowFromDifferentPeer(t *testing.T) {
 	}
 	f.indexInitiator(t)
 
-	rep, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{Shallow: true})
+	rep, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{})
 	if err != nil {
 		t.Fatalf("SyncNode: %v", err)
 	}
@@ -1213,9 +1195,8 @@ func TestCollectIndexEntriesSkipsReservedDirs(t *testing.T) {
 // TestBeginPendingWarningsSurfaceAuditDrift drives the issue #17
 // acceptance path: the receiver runs an audit against an out-of-band
 // file modification, then a subsequent /v1/sync/begin returns a
-// PendingWarnings line. Exercised via the nodeClient directly (no
-// rclone) so the agent→syncproto→client→Report propagation is
-// pinned without depending on the rclone binary at test time.
+// PendingWarnings line. Exercised via the nodeClient directly so the
+// agent→syncproto→client→Report propagation is pinned on its own.
 func TestBeginPendingWarningsSurfaceAuditDrift(t *testing.T) {
 	f := setupNodeFixture(t)
 	ctx := context.Background()
@@ -1478,7 +1459,7 @@ func fileInode(t *testing.T, abs string) uint64 {
 // initiator then renames its copy to `pets/a.jpg` (same content,
 // different path). Round 2 must satisfy `pets/a.jpg` from the
 // receiver's existing `a.jpg` via the CopyFromExisting branch — no
-// rclone transfer happens, and the materialised path is an
+// transfer happens, and the materialised path is an
 // independent inode (not a hardlink to the source) so a future
 // per-path edit on either side can't propagate through shared inode
 // metadata.
@@ -1492,7 +1473,7 @@ func TestNodeSyncCopyFromExistingDedup(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.indexInitiator(t)
-	if _, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{Shallow: true}); err != nil {
+	if _, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{}); err != nil {
 		t.Fatalf("first SyncNode: %v", err)
 	}
 
@@ -1511,7 +1492,7 @@ func TestNodeSyncCopyFromExistingDedup(t *testing.T) {
 	}
 	f.indexInitiator(t)
 
-	rep, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{Shallow: true})
+	rep, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{})
 	if err != nil {
 		t.Fatalf("second SyncNode: %v", err)
 	}
@@ -1519,12 +1500,12 @@ func TestNodeSyncCopyFromExistingDedup(t *testing.T) {
 		t.Fatalf("Status = %q, want success: %+v", rep.Status, rep)
 	}
 
-	// rclone must not have been invoked: pets/a.jpg was the only
+	// Nothing may travel: pets/a.jpg was the only
 	// thing to sync, and the receiver materialised it locally. The
-	// zero-valued RcloneResult is the signal that phaseTransfer
+	// zero-valued Transfer is the signal that phaseTransfer
 	// short-circuited.
-	if rep.RcloneResult.Transferred != 0 {
-		t.Fatalf("RcloneResult.Transferred = %d, want 0 (CopyFromExisting should bypass rclone)", rep.RcloneResult.Transferred)
+	if rep.Transfer.Transferred != 0 {
+		t.Fatalf("Transfer.Transferred = %d, want 0 (CopyFromExisting sends nothing)", rep.Transfer.Transferred)
 	}
 
 	// The new path lives on the receiver with the expected content.
@@ -1662,8 +1643,8 @@ func TestPlanCopyFromExistingDirectAPI(t *testing.T) {
 // TestPlanDedupStrategyOff asserts that an initiator opting out of
 // dedup (BeginRequest.DedupStrategy = "off") gets the plain Transfer
 // disposition even when the receiver holds the same blake3 at another
-// path. No pre-stage copy must happen; the initiator's rclone is the
-// only path that will deliver the bytes.
+// path. No pre-stage copy must happen; the initiator's upload is the only
+// path that will deliver the bytes.
 func TestPlanDedupStrategyOff(t *testing.T) {
 	f := setupNodeFixture(t)
 	ctx := context.Background()
@@ -1885,7 +1866,7 @@ func TestNodeSyncCopyFromExistingPreservesOutOfBandFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.indexInitiator(t)
-	if _, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{Shallow: true}); err != nil {
+	if _, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{}); err != nil {
 		t.Fatalf("seed SyncNode: %v", err)
 	}
 
@@ -1916,7 +1897,7 @@ func TestNodeSyncCopyFromExistingPreservesOutOfBandFile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rep, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{Shallow: true})
+	rep, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{})
 	if err != nil {
 		t.Fatalf("dedup SyncNode: %v", err)
 	}

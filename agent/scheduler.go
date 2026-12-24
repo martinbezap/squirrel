@@ -113,9 +113,9 @@ func (s *scheduler) refresh() {
 	s.pullEvery = resolvePullCadences(cur.Nodes)
 }
 
-// resolveVerifyCadences maps each verifiable destination (content-addressed,
-// packed, or a native mirror) to its effective verify cadence: the destination's own
-// verify_every when set, otherwise the [agent] verify_every default. Only
+// resolveVerifyCadences maps each verifiable destination (packed or mirror)
+// to its effective verify cadence: the destination's own verify_every when
+// set, otherwise the [agent] verify_every default. Only
 // destinations with a positive resulting cadence are included, so a config
 // with neither knob set yields an empty map and no verify activity.
 func resolveVerifyCadences(dests map[string]*config.Destination, def time.Duration) map[string]time.Duration {
@@ -219,8 +219,8 @@ func (s *scheduler) run(ctx context.Context) {
 		case <-ctx.Done():
 			// Drain in-flight hooks and per-destination sync workers before
 			// returning so Serve's shutdown wait doesn't race a goroutine
-			// writing its outcome. ctx is already cancelled, so any rclone
-			// child has been killed and the workers return promptly.
+			// writing its outcome. ctx is already cancelled, so the workers
+			// return promptly.
 			s.hooks.wait()
 			s.dispatch.wait()
 			return
@@ -665,7 +665,7 @@ func (s *scheduler) syncInFlight(ctx context.Context, vol *config.Volume, volume
 
 // evaluateVerify walks every destination with a resolved verify cadence
 // (F32) and kicks its verify pass when due, in name order for deterministic
-// logs. A nil verifyRun (no rclone wired, or no verifiable destination)
+// logs. A nil verifyRun
 // disables the phase. The pass is the same one `squirrel verify` runs and
 // records its own kind='audit' run; the agent never bootstraps or writes to
 // the destination, so the marker/init boundary is respected.

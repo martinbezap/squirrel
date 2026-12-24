@@ -169,7 +169,7 @@ func openSQLite(dsn string) (*sql.DB, error) {
 // resolveNodeName returns the explicit name when non-empty, else the host
 // name. Explicit names are validated against the identifier rule the
 // config layer enforces — the same string lands as a TOML key, a
-// destination subfolder, and an rclone.conf section, so syntactic gaps
+// destination subfolder, so syntactic gaps
 // between the store and the config would let a database be seeded with
 // an identity that later config parsing rejects. The hostname fallback
 // is sanitised rather than rejected because real-world hostnames often

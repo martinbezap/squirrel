@@ -14,8 +14,8 @@ import (
 )
 
 // mirrorRereadShare is the share of a local mirror's stored bytes one
-// verify pass re-reads, least recently verified first: a tenth, so every
-// byte is read again within about ten passes.
+// verify pass re-reads among the verified copies, least recently verified
+// first: a tenth, so every byte is read again within about ten passes.
 const mirrorRereadShare = 10
 
 // verifyMirror checks every copy a native mirror holds by squirrel's
@@ -24,7 +24,9 @@ const mirrorRereadShare = 10
 // through BLAKE3. A copy that is gone or changed is marked lost, which
 // latches the destination's alarm, demotes its volume's evidence to
 // presence+size, and makes the next push write the path again if the index
-// still holds that content there.
+// still holds that content there. A copy that can't be read loses its
+// verification and demotes the evidence alike, without an alarm, until a
+// pass reads it.
 func verifyMirror(ctx context.Context, s *store.Store, dest *config.Destination, rep *RemoteVerifyReport) error {
 	rows, err := s.ListStoredRemotePaths(ctx, dest.Name)
 	if err != nil {
@@ -32,7 +34,8 @@ func verifyMirror(ctx context.Context, s *store.Store, dest *config.Destination,
 	}
 	rep.Paths = len(rows)
 	if len(rows) == 0 {
-		return nil
+		_, err := judgeStandingAlarm(ctx, s, rep)
+		return err
 	}
 	runID, err := s.BeginRemoteVerifyRun(ctx)
 	if err != nil {
@@ -41,7 +44,7 @@ func verifyMirror(ctx context.Context, s *store.Store, dest *config.Destination,
 	rep.RunID = runID
 	pass := &mirrorPass{s: s, dest: dest, rep: rep, lostIn: map[int64]bool{}}
 	verifyErr := pass.run(ctx, rows)
-	if err := pass.demoteLostVolumes(ctx); err != nil && verifyErr == nil {
+	if err := demoteVolumes(ctx, s, dest.Name, pass.lostIn); err != nil && verifyErr == nil {
 		verifyErr = err
 	}
 	if err := recordVerifyOutcome(ctx, s, rep, verifyErr); err != nil {
@@ -53,13 +56,17 @@ func verifyMirror(ctx context.Context, s *store.Store, dest *config.Destination,
 	return verifyErr
 }
 
-// mirrorPass is one verify pass over a native mirror: where it reports, and
-// the volumes it found a copy lost in.
+// mirrorPass is one verify pass over a native mirror: where it reports, the
+// volumes holding a copy whose proof it withdrew, and the copies it could not
+// read.
 type mirrorPass struct {
 	s      *store.Store
 	dest   *config.Destination
 	rep    *RemoteVerifyReport
 	lostIn map[int64]bool
+	// volumes are the ones whose marker the root held when the pass began.
+	volumes []string
+	unread  unreadFiles
 }
 
 // mirrorCopy is one recorded copy as a verify pass addresses it.
@@ -77,8 +84,9 @@ func (p *mirrorPass) run(ctx context.Context, rows []store.StoredRemotePath) err
 		return err
 	}
 	defer func() { _ = tr.Close() }()
-	if err := requireVolumeMarkers(ctx, tr, p.dest, storedVolumes(rows)); err != nil {
-		return err
+	p.volumes = storedVolumes(rows)
+	if err := requireVolumeMarkers(ctx, tr, p.dest, p.volumes); err != nil {
+		return fmt.Errorf("%w; nothing was checked", err)
 	}
 	var intact []mirrorCopy
 	for _, r := range rows {
@@ -91,10 +99,12 @@ func (p *mirrorPass) run(ctx context.Context, rows []store.StoredRemotePath) err
 			intact = append(intact, c)
 		}
 	}
-	if !readsBack(p.dest) {
-		return nil
+	if readsBack(p.dest) {
+		if err := p.rereadCopies(ctx, tr, rereadSlice(intact)); err != nil {
+			return err
+		}
 	}
-	return p.rereadCopies(ctx, tr, rereadSlice(intact))
+	return p.unread.err()
 }
 
 func storedVolumes(rows []store.StoredRemotePath) []string {
@@ -116,14 +126,14 @@ func requireVolumeMarkers(ctx context.Context, tr transport, dest *config.Destin
 		name := path.Join(v, volmark.MarkerName)
 		data, err := readSmallFile(ctx, tr, name, maxMarkerBytes)
 		if err != nil {
-			return fmt.Errorf("destination %q: read %s: %w — the disk may not be mounted, or the root is wrong; nothing was checked", dest.Name, name, err)
+			return fmt.Errorf("destination %q: read %s: %w — the disk may not be mounted, or the root is wrong", dest.Name, name, err)
 		}
 		m, err := volmark.Parse(data)
 		if err == nil && m.Volume != v {
 			err = fmt.Errorf("it names volume %q", m.Volume)
 		}
 		if err != nil {
-			return fmt.Errorf("destination %q: %s: %w — nothing was checked", dest.Name, name, err)
+			return fmt.Errorf("destination %q: %s: %w", dest.Name, name, err)
 		}
 	}
 	return nil
@@ -139,33 +149,40 @@ func storedCopyName(r store.StoredRemotePath) string {
 }
 
 // statCopy checks one copy's size and mtime and reports whether it is
-// intact. A copy that is gone or changed is recorded as a finding.
+// intact. A copy that is gone or changed is recorded as a finding, one that
+// can't be looked at as unread.
 func (p *mirrorPass) statCopy(ctx context.Context, tr transport, c mirrorCopy) (bool, error) {
 	e, err := tr.Stat(ctx, c.name)
 	switch {
 	case errors.Is(err, fs.ErrNotExist) || errors.Is(err, errParentNotDir):
-		return false, p.loseCopy(ctx, c, &p.rep.PathsMissing)
+		return false, p.loseMissing(ctx, tr, c)
 	case err != nil:
-		return false, fmt.Errorf("stat %s: %w", c.name, err)
+		return false, p.failToRead(ctx, tr, c, fmt.Errorf("stat %s: %w", c.name, err))
 	case !matchesRecord(e, c.RemotePath):
 		return false, p.loseCopy(ctx, c, &p.rep.PathsChanged)
 	}
 	return true, nil
 }
 
-// rereadSlice picks the copies one pass re-reads: least recently verified
-// first, until they cover mirrorRereadShare of the bytes the destination
-// holds, and always at least one.
+// rereadSlice picks the copies one pass re-reads: every one without a
+// verification, and of the verified ones the least recently verified, until
+// they cover mirrorRereadShare of the bytes the destination holds, and
+// always at least one. copies come in ListStoredRemotePaths' order.
 func rereadSlice(copies []mirrorCopy) []mirrorCopy {
 	var total int64
 	for _, c := range copies {
 		total += c.SizeBytes
 	}
 	var read int64
+	var verified int
 	for i, c := range copies {
-		if i > 0 && read*mirrorRereadShare >= total {
+		if !c.Verified {
+			continue
+		}
+		if verified > 0 && read*mirrorRereadShare >= total {
 			return copies[:i]
 		}
+		verified++
 		read += c.SizeBytes
 	}
 	return copies
@@ -180,13 +197,16 @@ func (p *mirrorPass) rereadCopies(ctx context.Context, tr transport, copies []mi
 	for _, c := range copies {
 		sum, err := readBack(ctx, tr, c.name)
 		if errors.Is(err, fs.ErrNotExist) {
-			if err := p.loseCopy(ctx, c, &p.rep.PathsMissing); err != nil {
+			if err := p.loseMissing(ctx, tr, c); err != nil {
 				return err
 			}
 			continue
 		}
 		if err != nil {
-			return fmt.Errorf("re-read %s: %w", c.name, err)
+			if err := p.failToRead(ctx, tr, c, fmt.Errorf("re-read %s: %w", c.name, err)); err != nil {
+				return err
+			}
+			continue
 		}
 		want := hex.EncodeToString(c.Blake3)
 		if c.Checksum.Valid {
@@ -209,6 +229,15 @@ func (p *mirrorPass) rereadCopies(ctx context.Context, tr transport, copies []mi
 	return nil
 }
 
+// loseMissing is loseCopy for a copy the destination does not show, once its
+// volume's marker says the root is still there: without it the pass ends.
+func (p *mirrorPass) loseMissing(ctx context.Context, tr transport, c mirrorCopy) error {
+	if err := requireVolumeMarkers(ctx, tr, p.dest, []string{c.Volume}); err != nil {
+		return fmt.Errorf("%s is absent: %w", c.name, err)
+	}
+	return p.loseCopy(ctx, c, &p.rep.PathsMissing)
+}
+
 // loseCopy marks a copy lost and lists its name under the finding, unless a
 // push moved its row since the pass read it.
 func (p *mirrorPass) loseCopy(ctx context.Context, c mirrorCopy, finding *[]string) error {
@@ -221,12 +250,22 @@ func (p *mirrorPass) loseCopy(ctx context.Context, c mirrorCopy, finding *[]stri
 	return nil
 }
 
-// demoteLostVolumes demotes the evidence of every volume the pass found a
-// copy lost in, so the offload gate stops taking the destination's word
-// for that volume as a whole until a push writes the copies again.
-func (p *mirrorPass) demoteLostVolumes(ctx context.Context) error {
-	for volumeID := range p.lostIn {
-		if err := p.s.DemoteFingerprintVerifiedVector(ctx, volumeID, p.dest.Name); err != nil {
+// failToRead notes that the copy could not be read and withdraws its
+// verification, unless readErr ends the pass (see unreadFiles.note).
+func (p *mirrorPass) failToRead(ctx context.Context, tr transport, c mirrorCopy, readErr error) error {
+	if err := p.unread.note(ctx, tr, p.dest, p.volumes, readErr); err != nil {
+		return err
+	}
+	p.lostIn[c.VolumeID] = true
+	return p.s.WithdrawRemotePathVerification(ctx, c.ID)
+}
+
+// demoteVolumes demotes the evidence of every volume a pass withdrew a proof
+// in, so the offload gate stops taking the destination's word for that
+// volume as a whole.
+func demoteVolumes(ctx context.Context, s *store.Store, destination string, lostIn map[int64]bool) error {
+	for volumeID := range lostIn {
+		if err := s.DemoteFingerprintVerifiedVector(ctx, volumeID, destination); err != nil {
 			return err
 		}
 	}

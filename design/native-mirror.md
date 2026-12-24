@@ -459,14 +459,14 @@ CREATE INDEX idx_remote_paths_unsettled ON remote_paths (destination)
 - **A row is `lost` when its bytes are no longer where it says.** A push or a
   verify pass found other bytes there, or nothing. The row keeps its history
   but stops vouching for its content.
-- **The upload-once check leaves mirror copies out.** The plan was for
-  `ContentPresentOnDestination` to gain `remote_paths` rows in the `live` and
-  `displaced` states as a third source. Its only callers are the content
-  layouts' upload-once checks, and a mirror copy isn't at `objects/<hash>`: a
-  destination whose mirror records outlived a switch to a content layout would
-  skip those objects and still seal. So the check stays with objects and packs,
-  and the mirror decides from its own records. `DestinationHasUploadRecords`
-  does count every `remote_paths` row.
+- **The upload-once check leaves mirror copies out.** The plan was for it to
+  gain `remote_paths` rows in the `live` and `displaced` states as a third
+  source. Its only users are the content layouts, and a mirror copy isn't at
+  `objects/<hash>`: a destination whose mirror records outlived a switch to a
+  content layout would skip those objects and still seal. So the check stays
+  with objects and packs (`ListContentMissingOnDestination`), and the mirror
+  decides from its own records. `DestinationHasUploadRecords` does count every
+  `remote_paths` row.
 
 ### Translation rules
 
@@ -750,16 +750,27 @@ for local mirrors.
   - It checks the size and mtime of every `live` and `displaced` row with
     `Lstat`. Both states count as stored content, so both are checked. This is
     cheap and catches deletion, truncation and replacement.
-  - On local mirrors, it re-hashes a slice of rows, oldest `verified_at_ns`
-    first (never-verified first of all), until the slice covers a tenth of the
-    bytes the destination holds (`mirrorRereadShare`, `sync/verify_mirror.go`),
-    and always at least one row. So every byte is re-read within about ten
-    passes. Kopia's `verify_files_percent` is the precedent for sampled
+  - On local mirrors, it re-hashes every row without a `verified_at_ns`, and
+    of the others a slice, oldest `verified_at_ns` first, until the slice covers
+    a tenth of the bytes the destination holds (`mirrorRereadShare`,
+    `sync/verify_mirror.go`), and always at least one row. So every byte is
+    re-read within about ten passes, and a copy that can't be read takes nothing
+    from the slice. Kopia's `verify_files_percent` is the precedent for sampled
     read-back.
 
   A pass first reads every volume's `.squirrel-volume` through the transport
   and fails, marking nothing, when one is missing or names another volume: an
   unmounted disk or an emptied share must not read as every copy gone.
+
+  A copy that can't be read doesn't end the pass: it loses its verification
+  without an alarm, its volume's components are demoted as for a finding, and the
+  pass checks the others, records its findings and then fails. When the markers
+  can't be read any more, the pass stops at once. A copy that reads as missing
+  is recorded as such only once its volume's marker has been read again.
+
+  A clean pass keeps a standing alarm while a `lost` row's content is neither
+  `present` on this machine nor in a `live` or `displaced` row on the
+  destination; only `verify ack` clears it then.
 
   Findings latch the existing destination alarm, also when the pass aborts
   after recording them, and mark the affected rows `lost` — only while the row
@@ -816,7 +827,9 @@ same steps.
 (`sync/verify_native.go`): once the marker of every volume that synced there
 is in place, it lists `objects/` and `packs/` and re-reads every recorded
 artifact — through BLAKE3, and through any other hash its row recorded, on a
-local disk; through the server's hash command on sftp. An artifact the
+local disk; through the server's hash command on sftp. An artifact it fails to
+read is handled as on a mirror, and only a pass that checked everything renews
+evidence. An artifact the
 server cannot hash this pass (no command, or a row recorded under another
 `hash_algo`) is counted unchecked: neither re-confirmed nor a finding. On a
 plain destination a BLAKE3 that differs from what the name says (an object's
@@ -837,10 +850,11 @@ addressed local destinations by path; that restriction is gone.
 
 - **Mirror restore with an index** uses the archive restore pipeline
   (`sync/restore_mirror.go`):
-  1. resolve the present paths;
-  2. `Get` each one by path;
+  1. resolve the present and offloaded paths, the offloaded ones first;
+  2. `Get` each one by path, and when that yields no bytes that match, any other
+     live or displaced copy of the same content the records name;
   3. BLAKE3 while streaming;
-  4. place it.
+  4. place it, unless the disk holds its name and one placed before as one file.
 
   Placing goes through a temporary file in the target directory, a sync and a
   rename (`sync/restore_place.go`). Archive restore wrote with `O_TRUNC` in

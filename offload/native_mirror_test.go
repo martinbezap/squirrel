@@ -26,7 +26,7 @@ func pushNativeMirror(t *testing.T, s *store.Store, root, dst string) *config.De
 	}
 	dest := &config.Destination{Name: "usb", Type: "local", Root: dst, Layout: config.LayoutMirror}
 	pair := sync.Pair{Volume: &config.Volume{Name: volName, Path: root}, Destination: dest}
-	rep, err := sync.RunPair(context.Background(), s, sync.Tools{}, pair, sync.Options{})
+	rep, err := sync.RunPair(context.Background(), s, nil, pair, sync.Options{})
 	if err != nil || rep.Status != store.RunStatusSuccess {
 		t.Fatalf("push: status=%q err=%v warnings=%v", rep.Status, err, rep.Warnings)
 	}
@@ -35,40 +35,46 @@ func pushNativeMirror(t *testing.T, s *store.Store, root, dst string) *config.De
 
 // TestOffloadGatesOnNativeLocalMirror: a native local mirror reads every
 // copy back through BLAKE3, so its push alone lets offload delete the local
-// bytes, with or without a verify cadence. Once a verify pass finds a copy
-// gone, that copy stops vouching and its file stays.
+// bytes. Once a verify pass finds a copy gone, that copy stops vouching and
+// its file stays, until the next sync writes it again.
 func TestOffloadGatesOnNativeLocalMirror(t *testing.T) {
-	for _, cadenced := range []bool{false, true} {
-		t.Run(map[bool]string{false: "no cadence", true: "verify cadence"}[cadenced], func(t *testing.T) {
-			root, dst := t.TempDir(), t.TempDir()
-			writeFile(t, filepath.Join(root, "a.txt"), "alpha")
-			writeFile(t, filepath.Join(root, "b.txt"), "bravo")
-			s := setupStore(t)
-			ctx := context.Background()
-			indexVolume(t, s, root)
-			dest := pushNativeMirror(t, s, root, dst)
+	root, dst := t.TempDir(), t.TempDir()
+	writeFile(t, filepath.Join(root, "a.txt"), "alpha")
+	writeFile(t, filepath.Join(root, "b.txt"), "bravo")
+	s := setupStore(t)
+	ctx := context.Background()
+	indexVolume(t, s, root)
+	dest := pushNativeMirror(t, s, root, dst)
 
-			if err := os.Remove(filepath.Join(dst, volName, "b.txt")); err != nil {
-				t.Fatal(err)
-			}
-			if rep, err := sync.VerifyRemote(ctx, s, nil, dest); err != nil || len(rep.PathsMissing) != 1 {
-				t.Fatalf("verify = %+v, %v; want b.txt found missing", rep, err)
-			}
-
-			rep, err := Offload(ctx, s, root, Options{
-				Name: volName, Paths: []string{"."}, Require: []string{"usb"},
-				RequireDests:   map[string]*config.Destination{"usb": dest},
-				VerifyCadenced: map[string]bool{"usb": cadenced},
-			})
-			if err != nil {
-				t.Fatalf("Offload: %v", err)
-			}
-			oneResult(t, rep, "a.txt", OutcomeOffloaded)
-			mustBeGone(t, filepath.Join(root, "a.txt"))
-			oneFailure(t, oneResult(t, rep, "b.txt", OutcomeNotDurable), "usb", FailureNotVerified)
-			mustExist(t, filepath.Join(root, "b.txt"))
-		})
+	if err := os.Remove(filepath.Join(dst, volName, "b.txt")); err != nil {
+		t.Fatal(err)
 	}
+	if rep, err := sync.VerifyRemote(ctx, s, dest); err != nil || len(rep.PathsMissing) != 1 {
+		t.Fatalf("verify = %+v, %v; want b.txt found missing", rep, err)
+	}
+
+	opts := Options{
+		Name: volName, Paths: []string{"."}, Require: []string{"usb"},
+		RequireDests: map[string]*config.Destination{"usb": dest},
+	}
+	rep, err := Offload(ctx, s, root, opts)
+	if err != nil {
+		t.Fatalf("Offload: %v", err)
+	}
+	oneResult(t, rep, "a.txt", OutcomeOffloaded)
+	mustBeGone(t, filepath.Join(root, "a.txt"))
+	refusal := oneFailure(t, oneResult(t, rep, "b.txt", OutcomeNotDurable), "usb", FailureNotVerified)
+	mustExist(t, filepath.Join(root, "b.txt"))
+	if !strings.Contains(refusal.Advice, `"When nothing verified proves a file"`) {
+		t.Errorf("advice = %q, want the guide's section named", refusal.Advice)
+	}
+
+	pushNativeMirror(t, s, root, dst)
+	rep, err = Offload(ctx, s, root, opts)
+	if err != nil {
+		t.Fatalf("Offload after the sync: %v", err)
+	}
+	oneResult(t, rep, "b.txt", OutcomeOffloaded)
 }
 
 // TestOffloadRefusesNativeSFTPMirrorUpFront: a native sftp mirror reads

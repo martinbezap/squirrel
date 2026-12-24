@@ -12,6 +12,8 @@ type StoredRemotePath struct {
 	RemotePath
 	VolumeID int64
 	Volume   string
+	// Verified is whether the row records a standing verification.
+	Verified bool
 }
 
 // ListStoredRemotePaths returns every live and displaced row on the
@@ -19,24 +21,34 @@ type StoredRemotePath struct {
 // recently verified first, never-verified ones before all others, so a pass
 // that re-reads only a slice of them rotates through the whole set.
 func (s *Store) ListStoredRemotePaths(ctx context.Context, destination string) ([]StoredRemotePath, error) {
+	return s.storedRemotePaths(ctx, "rp.destination = ?", destination)
+}
+
+// ListStoredContentCopies returns the destination's live and displaced rows
+// holding the content, in any volume and at any path.
+func (s *Store) ListStoredContentCopies(ctx context.Context, destination string, contentID int64) ([]StoredRemotePath, error) {
+	return s.storedRemotePaths(ctx, "rp.destination = ? AND rp.content_id = ?", destination, contentID)
+}
+
+func (s *Store) storedRemotePaths(ctx context.Context, where string, args ...any) ([]StoredRemotePath, error) {
 	return queryRows(ctx, s.db, `
 		SELECT rp.id, rp.content_id, rp.written_run_id,
 		       rp.state, rp.displaced_run_id, rp.mtime_ns, rp.checksum,
 		       CASE fo.path WHEN '' THEN rp.name ELSE fo.path || '/' || rp.name END,
-		       c.size_bytes, c.blake3, v.id, v.name
+		       c.size_bytes, c.blake3, v.id, v.name, rp.verified_at_ns IS NOT NULL
 		FROM remote_paths rp
 		JOIN folders fo ON fo.id = rp.folder_id
 		JOIN volumes v ON v.id = fo.volume_id
 		JOIN contents c ON c.id = rp.content_id
-		WHERE rp.destination = ? AND rp.state IN ('live', 'displaced')
+		WHERE `+where+` AND rp.state IN ('live', 'displaced')
 		ORDER BY rp.verified_at_ns IS NOT NULL, rp.verified_at_ns, rp.id
 	`, func(sc rowScanner) (StoredRemotePath, error) {
 		var r StoredRemotePath
 		err := sc.Scan(&r.ID, &r.ContentID, &r.WrittenRunID,
 			&r.State, &r.DisplacedRunID, &r.MtimeNs, &r.Checksum,
-			&r.Path, &r.SizeBytes, &r.Blake3, &r.VolumeID, &r.Volume)
+			&r.Path, &r.SizeBytes, &r.Blake3, &r.VolumeID, &r.Volume, &r.Verified)
 		return r, err
-	}, destination)
+	}, args...)
 }
 
 // RecordRemotePathVerified records that a read of a live or displaced
@@ -59,6 +71,16 @@ func (s *Store) RecordRemotePathVerified(ctx context.Context, id int64, checksum
 	return n == 1, nil
 }
 
+// WithdrawRemotePathVerification clears verified_at_ns after a verification
+// pass could not read the copy, so the row stops proving its content until a
+// read confirms it again. The checksum stays for that comparison.
+func (s *Store) WithdrawRemotePathVerification(ctx context.Context, id int64) error {
+	if _, err := s.db.ExecContext(ctx, `UPDATE remote_paths SET verified_at_ns = NULL WHERE id = ?`, id); err != nil {
+		return fmt.Errorf("withdraw verification of remote path %d: %w", id, err)
+	}
+	return nil
+}
+
 // LoseStoredRemotePath marks a row lost that a verify pass found missing or
 // changed, provided it is still in state, the state the pass read it in.
 // It reports whether the row moved: a push may have moved it since, and
@@ -75,6 +97,33 @@ func (s *Store) LoseStoredRemotePath(ctx context.Context, id int64, state string
 		return false, fmt.Errorf("mark remote path %d lost: %w", id, err)
 	}
 	return n == 1, nil
+}
+
+// HasIrreplaceableLostPath reports whether the destination has a lost row
+// whose content no present file on this machine holds, and no live or
+// displaced row on the destination either: a file offloaded since, or an old
+// version.
+func (s *Store) HasIrreplaceableLostPath(ctx context.Context, destination string) (bool, error) {
+	var has bool
+	err := s.db.QueryRowContext(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM remote_paths lost
+			WHERE lost.destination = ? AND lost.state = 'lost'
+			  AND NOT EXISTS (
+				SELECT 1 FROM files f
+				WHERE f.content_id = lost.content_id AND f.status = 'present'
+			  )
+			  AND NOT EXISTS (
+				SELECT 1 FROM remote_paths held
+				WHERE held.content_id = lost.content_id AND held.destination = lost.destination
+				  AND held.state IN ('live', 'displaced')
+			  )
+		)
+	`, destination).Scan(&has)
+	if err != nil {
+		return false, fmt.Errorf("look for lost paths on %q: %w", destination, err)
+	}
+	return has, nil
 }
 
 // ListRemotePathRepairs returns the volume's present paths the destination

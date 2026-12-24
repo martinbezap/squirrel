@@ -5,8 +5,8 @@ description: A per-volume hook nudges an external tool when content changes or o
 
 A volume can declare a per-volume **hook** — a command the [agent](/squirrel/guides/agent/)
 runs to nudge an external tool when the volume's content changes. Squirrel stays
-tool-agnostic: it never learns what the command does (a backup with
-kopia/restic, an `rclone copy`, a shell script — all the same to squirrel). It
+tool-agnostic: it never learns what the command does (an upload, a second backup
+tool, a shell script — all the same to squirrel). It
 exec's the command **without a shell**, passes context through environment
 variables, and records only the generic outcome (exit code, timestamps).
 

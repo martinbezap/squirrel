@@ -10,10 +10,8 @@ import (
 func TestLoadPackedLayoutDefaults(t *testing.T) {
 	cfg, err := Load(writeConfig(t, `
 [destinations.cold]
-type   = "s3"
-provider = "AWS"
-bucket = "b"
-root   = "p"
+type   = "local"
+root   = "/mnt/cold"
 layout = "packed"
 `))
 	if err != nil {
@@ -26,8 +24,8 @@ layout = "packed"
 	if d.PackThreshold != 32<<20 {
 		t.Fatalf("PackThreshold = %d, want %d", d.PackThreshold, 32<<20)
 	}
-	if d.PackSize != 512<<20 {
-		t.Fatalf("PackSize = %d, want %d", d.PackSize, 512<<20)
+	if d.PackSize != 128<<20 {
+		t.Fatalf("PackSize = %d, want %d", d.PackSize, 128<<20)
 	}
 	if d.ZstdLevel != 3 {
 		t.Fatalf("ZstdLevel = %d, want 3", d.ZstdLevel)
@@ -39,10 +37,8 @@ layout = "packed"
 func TestLoadPackedLayoutExplicitKnobs(t *testing.T) {
 	cfg, err := Load(writeConfig(t, `
 [destinations.cold]
-type   = "s3"
-provider = "AWS"
-bucket = "b"
-root   = "p"
+type   = "local"
+root   = "/mnt/cold"
 layout = "packed"
 pack_threshold = "8MiB"
 pack_size      = "1GiB"
@@ -68,10 +64,8 @@ zstd_level     = 4
 func TestLoadNonPackedLayoutZeroesPackKnobs(t *testing.T) {
 	cfg, err := Load(writeConfig(t, `
 [destinations.plain]
-type = "s3"
-provider = "AWS"
-bucket = "b"
-root = "p"
+type = "local"
+root = "/mnt/plain"
 `))
 	if err != nil {
 		t.Fatalf("Load: %v", err)
@@ -95,7 +89,7 @@ layout = "packed"
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if d := cfg.Destinations["scratch"]; d.Layout != LayoutPacked || !d.Native() {
+	if d := cfg.Destinations["scratch"]; d.Layout != LayoutPacked {
 		t.Fatalf("destination = %+v, want a native packed one", d)
 	}
 }
@@ -123,10 +117,8 @@ func TestLoadRejectsBadZstdLevel(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			_, err := Load(writeConfig(t, `
 [destinations.cold]
-type   = "s3"
-provider = "AWS"
-bucket = "b"
-root   = "p"
+type   = "local"
+root   = "/mnt/cold"
 layout = "packed"
 `+c.body+"\n"))
 			if err == nil || !strings.Contains(err.Error(), "zstd_level") {
@@ -149,10 +141,8 @@ func TestLoadRejectsBadPackSizes(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			_, err := Load(writeConfig(t, `
 [destinations.cold]
-type   = "s3"
-provider = "AWS"
-bucket = "b"
-root   = "p"
+type   = "local"
+root   = "/mnt/cold"
 layout = "packed"
 `+c.body+"\n"))
 			if err == nil {
@@ -171,10 +161,8 @@ layout = "packed"
 func TestLoadRejectsPackKnobsOnNonPackedLayout(t *testing.T) {
 	_, err := Load(writeConfig(t, `
 [destinations.plain]
-type   = "s3"
-provider = "AWS"
-bucket = "b"
-root   = "p"
+type   = "local"
+root   = "/mnt/cold"
 pack_size = "1GiB"
 `))
 	if err == nil || !strings.Contains(err.Error(), "pack_size") {

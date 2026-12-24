@@ -17,6 +17,23 @@ import (
 // maxMarkerBytes bounds how much of a destination's marker squirrel reads.
 const maxMarkerBytes = 64 << 10
 
+// gateOnMarker gates a push that writes on the volume marker, the guard
+// against pushing to an unmounted disk or a mistyped root. A refusal is
+// recorded as its own refused run, so a disk that stays unplugged shows up
+// in `squirrel runs` and the TUI. A dry run skips the gate: it writes
+// nothing.
+func (h *destinationRoot) gateOnMarker(ctx context.Context, rep *Report, volumeID int64, opts Options) error {
+	if opts.DryRun {
+		return nil
+	}
+	merr := h.ensureMarker(ctx, opts.Init)
+	if merr == nil {
+		return nil
+	}
+	_, err := recordSyncRefusal(ctx, h.store, volumeID, h.dest.Name, rep, merr)
+	return err
+}
+
 // ensureMarker is a native destination's gate against a wrong or unmounted
 // root: the destination's <volume>/.squirrel-volume must name this volume.
 // A missing marker is written only under init, and a marker naming another

@@ -296,14 +296,12 @@ func fleetStaleBudget(p FleetPlace, vol *config.Volume) time.Duration {
 // not the backlog — that says whether that is fine. So the score is the age
 // of what this node knows, judged against the relationship's own budget.
 //
-// Coverage this node cannot speak to deliberately does not escalate here.
-// A pair that verifies by size+mtime — a shallow sync, or any crypt
-// destination, which cannot do better — records no durability component at
-// all, so its row reads unknown forever; scoring that amber would leave the
-// reference household permanently off green for a destination behaving
-// exactly as configured. The grid already ambers evidence an offload policy
-// actually needs, and FleetStateLabel says "unknown" out loud, which is the
-// honest report: not fine, not an alarm.
+// How much this node can prove about the bytes deliberately does not
+// escalate here. A packed destination on an sftp server that runs no hash
+// command records presence+size for good; scoring that amber would leave the
+// fleet permanently off green for a destination behaving exactly as
+// configured. The grid already ambers evidence an offload policy actually
+// needs.
 //
 // A place this node puts nothing on (an edge machine that pushes here) is
 // informational for the same reason — it is not this node's job to keep

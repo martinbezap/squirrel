@@ -60,7 +60,7 @@ type layout[O operations] interface {
 	advanceMethod(ctx context.Context, rep *Report, p pushPlan) (string, error)
 	// shelf is the destination's .squirrel-index/ directory, where
 	// runID's ride-along index snapshot lands.
-	shelf(runID int64) snapshotShelf
+	shelf(runID int64) *snapshotShelf
 }
 
 // pushTarget is the (volume, destination) pair one layout push serves.
@@ -75,10 +75,14 @@ type pushTarget struct {
 //	requireIndexedVolume → markers → begin run → reconcile → plan → translate → execute → seal → advance → finish → ride-along
 //
 // A dry run stops after translate and reports the operations' preview; it
-// writes no runs row. The runs row records shallow=true: every layout
-// confirms what landed by presence and size, and the audit trail says so.
-func pushThrough[O operations](ctx context.Context, t pushTarget, l layout[O], opts Options) (Report, error) {
-	rep := Report{Volume: t.vol.Name, Destination: t.dest.Name, Layout: t.dest.Layout}
+// writes no runs row.
+func pushThrough[O operations](ctx context.Context, t pushTarget, l layout[O], opts Options) (rep Report, err error) {
+	rep = Report{Volume: t.vol.Name, Destination: t.dest.Name, Layout: t.dest.Layout}
+	defer func() {
+		if err != nil && rep.Transfer.Errors == 0 {
+			rep.Transfer.FatalError = true
+		}
+	}()
 	// Stamped up front so output renderers key their formatting off the
 	// method even when the push fails early.
 	rep.Verification.Method = VerifyMethodPresenceSize
@@ -86,16 +90,19 @@ func pushThrough[O operations](ctx context.Context, t pushTarget, l layout[O], o
 	if err != nil {
 		return rep, err
 	}
+	if w := historyDirInSourceWarning(t.vol); w != "" {
+		rep.Warnings = append(rep.Warnings, w)
+	}
 	if err := l.markers(ctx, &rep, volID, opts); err != nil {
 		return rep, err
 	}
 	if opts.DryRun {
-		return rep, previewPush(ctx, t, l, &rep, volID)
+		err = previewPush(ctx, t, l, &rep, volID)
+		return rep, err
 	}
 	runID, err := beginSyncRunGuarded(ctx, t.store, false, store.SyncRunSpec{
 		VolumeID:    volID,
 		Destination: t.dest.Name,
-		Shallow:     true,
 	}, t.vol.Name)
 	if err != nil {
 		return rep, err
@@ -166,7 +173,7 @@ func landPush[O operations](ctx context.Context, t pushTarget, l layout[O], rep 
 		}
 	}
 	rep.Status = store.RunStatusSuccess
-	rep.Verification.Bytes = rep.RcloneResult.Bytes
+	rep.Verification.Bytes = rep.Transfer.Bytes
 	return nil
 }
 

@@ -61,11 +61,8 @@ func configKeys(t *testing.T) []string {
 
 // destinationKeys collects the `[destinations.<name>]` surface: the keys
 // every type accepts plus every field of every registered type's schema.
-// The crypt sub-table's keys are validated inline in resolveCrypt and are
-// listed here alongside them.
 func destinationKeys() []string {
 	out := append([]string{}, universalDestKeys...)
-	out = append(out, "password", "password2", "obscured") // crypt sub-table
 	for _, schema := range destSchemas {
 		out = append(out, schema.requiredString...)
 		out = append(out, schema.optionalString...)

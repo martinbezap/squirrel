@@ -10,6 +10,12 @@ import (
 	"time"
 )
 
+// DefaultStallTimeout bounds every transport call a push makes, and every
+// peer content upload, by progress. Ten minutes is comfortably longer than
+// the longest legitimate gap between two signs of progress, while bounding a
+// wedged endpoint far below an indefinite hang.
+const DefaultStallTimeout = 10 * time.Minute
+
 // errTransportStalled marks a transport call that made no progress for
 // its allowance: a hung disk, or a server that stopped answering.
 var errTransportStalled = errors.New("transport call made no progress")
@@ -17,8 +23,9 @@ var errTransportStalled = errors.New("transport call made no progress")
 // stalledCalls counts, per destination name, the transport calls a push
 // gave up on that have not returned yet. A local call blocked in the
 // kernel cannot be interrupted, so it may still complete a move after its
-// push failed; a later push to the same destination refuses while any
-// remain, so it never reconciles against a move still in flight.
+// push failed; a later mirror push to the same destination refuses while any
+// remain, so it never settles its recorded moves against one still in
+// flight.
 var stalledCalls sync.Map // destination name → *atomic.Int64
 
 func stalledCounter(destination string) *atomic.Int64 {

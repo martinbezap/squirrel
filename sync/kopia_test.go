@@ -77,12 +77,12 @@ func installFakeKopia(t *testing.T) (logPath string) {
 }
 
 // kopiaFixture is the kopia analogue of syncFixture: a store, a config
-// with one volume syncing to one kopia destination, and the Tools built
-// the way the CLI builds them. No rclone involved.
+// with one volume syncing to one kopia destination, and the kopia wrapper built
+// the way the CLI builds them.
 type kopiaFixture struct {
 	store *store.Store
 	cfg   *config.Config
-	tools Tools
+	tools *Kopia
 	pair  Pair
 }
 
@@ -122,12 +122,12 @@ func setupKopiaFixture(t *testing.T) *kopiaFixture {
 	if len(pairs) != 1 || pairs[0].Destination == nil || pairs[0].Destination.Type != "kopia" {
 		t.Fatalf("pairs = %+v, want one kopia pair", pairs)
 	}
-	tools, err := ToolsFor(cfg, pairs, nil)
+	tools, err := KopiaFor(cfg, pairs)
 	if err != nil {
-		t.Fatalf("ToolsFor: %v", err)
+		t.Fatalf("KopiaFor: %v", err)
 	}
-	if tools.Kopia == nil {
-		t.Fatalf("ToolsFor left Kopia nil for a kopia pair")
+	if tools == nil {
+		t.Fatalf("KopiaFor returned nil for a kopia pair")
 	}
 
 	if _, err := index.Index(context.Background(), s, volPath, index.Options{Name: "pics"}); err != nil {
@@ -186,8 +186,8 @@ func TestKopiaPushHappyPath(t *testing.T) {
 	if run.Status != store.RunStatusSuccess || run.FileCount != 3 {
 		t.Fatalf("run = %+v, want success with file_count=3", run)
 	}
-	if !run.Shallow.Valid || run.Shallow.Bool {
-		t.Fatalf("run.Shallow = %+v, want false (kopia verifies its own hashes)", run.Shallow)
+	if run.Shallow.Valid {
+		t.Fatalf("run.Shallow = %+v, want no hashing mode recorded", run.Shallow)
 	}
 
 	argv, env := readCallLog(t, logPath)
@@ -372,7 +372,7 @@ func TestKopiaRequiresIndexedVolume(t *testing.T) {
 func TestRestoreRefusesKopiaDestination(t *testing.T) {
 	installFakeKopia(t)
 	f := setupKopiaFixture(t)
-	_, err := Restore(context.Background(), f.store, nil, f.pair.Volume, f.pair.Destination, RestoreOptions{})
+	_, err := Restore(context.Background(), f.store, f.pair.Volume, f.pair.Destination, RestoreOptions{})
 	if err == nil || !strings.Contains(err.Error(), "kopia") {
 		t.Fatalf("expected kopia-restore refusal, got %v", err)
 	}
@@ -449,9 +449,9 @@ func setupKopiaFixtureWithPercent(t *testing.T, percent string) *kopiaFixture {
 	if err != nil {
 		t.Fatalf("PairsFor: %v", err)
 	}
-	tools, err := ToolsFor(cfg, pairs, nil)
+	tools, err := KopiaFor(cfg, pairs)
 	if err != nil {
-		t.Fatalf("ToolsFor: %v", err)
+		t.Fatalf("KopiaFor: %v", err)
 	}
 	if _, err := index.Index(context.Background(), s, volPath, index.Options{Name: "pics"}); err != nil {
 		t.Fatalf("index.Index: %v", err)

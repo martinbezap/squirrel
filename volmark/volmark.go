@@ -87,7 +87,7 @@ func Read(root string) (*Marker, error) {
 // Parse decodes marker bytes and enforces the required volume field. It
 // is the format's single decoder: Read composes it with a filesystem
 // read, and callers that already hold the marker bytes (for instance a
-// marker fetched over rclone from a remote destination) parse them
+// marker fetched from a remote destination) parse them
 // directly without touching the local disk.
 func Parse(data []byte) (*Marker, error) {
 	var m Marker
@@ -103,7 +103,7 @@ func Parse(data []byte) (*Marker, error) {
 // Marshal renders m as the canonical marker file bytes (indented JSON
 // with a trailing newline). It is the format's single encoder: Write
 // composes it with an atomic filesystem write, and callers writing a
-// marker through another transport (rclone copyto to a remote root) use
+// marker through another transport (to a remote root) use
 // the same bytes so a remote marker is byte-identical to a local one.
 func Marshal(m Marker) ([]byte, error) {
 	if m.Volume == "" {

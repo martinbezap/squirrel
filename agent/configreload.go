@@ -1,8 +1,6 @@
 package agent
 
 import (
-	"context"
-	"fmt"
 	"maps"
 	"reflect"
 
@@ -126,9 +124,7 @@ func agentBlock(c *config.Config) config.Agent {
 // file changed, this decides what that means and makes it so.
 //
 // The order is the whole design. Load and validate first, so a file that no
-// longer parses cannot touch a running agent; rebuild the derived state
-// outside the agent next, so a destination the agent could not actually
-// reach never becomes the config it is running; and only then swap, in one
+// longer parses cannot touch a running agent, and only then swap, in one
 // atomic store that no reader can observe halfway.
 type reloader struct {
 	live *config.Live
@@ -137,9 +133,6 @@ type reloader struct {
 	// it is the baseline the restart-only half of every later edit is
 	// measured against.
 	booted *config.Config
-	// prepare rebuilds config-derived state the agent does not own (the
-	// CLI's rclone lookup and rclone.conf). Nil when there is none.
-	prepare func(context.Context, *config.Config) error
 }
 
 // reloadResult is one reload attempt's outcome: what changed, what of it
@@ -160,17 +153,12 @@ type reloadResult struct {
 // apply loads the config file, works out what the change means, and adopts
 // the half it can. A failure at any step before the swap leaves the running
 // agent exactly as it was; the error is what the latch will say.
-func (r *reloader) apply(ctx context.Context, path string) (reloadResult, error) {
+func (r *reloader) apply(path string) (reloadResult, error) {
 	next, err := config.Load(path)
 	if err != nil {
 		return reloadResult{}, err
 	}
 	applied, pending := configChanges(r.live.Get(), r.booted, next)
-	if r.prepare != nil {
-		if err := r.prepare(ctx, next); err != nil {
-			return reloadResult{}, fmt.Errorf("rebuild state derived from the new config: %w", err)
-		}
-	}
 	r.live.Store(next)
 	return reloadResult{cfg: next, applied: applied, pending: pending}, nil
 }

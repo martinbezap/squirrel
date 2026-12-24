@@ -9,9 +9,9 @@ import (
 )
 
 // finishTestStore opens an empty index with one volume, returning the store
-// and the volume id sync/restore runs can be opened against. It needs no
-// rclone binary — these tests drive the terminal-state writer directly with
-// a synthesised RunResult.
+// and the volume id sync/restore runs can be opened against. These tests
+// drive the terminal-state writer directly with a synthesised
+// TransferResult.
 func finishTestStore(t *testing.T) (*store.Store, int64) {
 	t.Helper()
 	s, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
@@ -26,8 +26,8 @@ func finishTestStore(t *testing.T) (*store.Store, int64) {
 	return s, vol.ID
 }
 
-// TestFinishRunRecordsTransferredAsChanged covers the bucket-push half of
-// #182: rclone's file_count is transferred + already-correct, so only the
+// TestFinishRunRecordsTransferredAsChanged covers the destination-push half
+// of #182: the run's file_count is transferred + already-correct, so only the
 // transferred count can tell an in-sync push from one that moved content.
 // The two runs below differ in nothing else — same file_count, same status
 // — yet only the in-sync one folds out of `runs --changes` and the TUI.
@@ -35,8 +35,8 @@ func TestFinishRunRecordsTransferredAsChanged(t *testing.T) {
 	s, volID := finishTestStore(t)
 	ctx := context.Background()
 
-	inSync := &Report{RcloneResult: RunResult{Checked: 42}}
-	moved := &Report{RcloneResult: RunResult{Transferred: 3, Checked: 39}}
+	inSync := &Report{Transfer: TransferResult{Checked: 42}}
+	moved := &Report{Transfer: TransferResult{Transferred: 3, Checked: 39}}
 	for _, tc := range []struct {
 		name        string
 		rep         *Report
@@ -46,7 +46,7 @@ func TestFinishRunRecordsTransferredAsChanged(t *testing.T) {
 		{"in-sync push", inSync, 0, true},
 		{"push that transferred", moved, 3, false},
 	} {
-		runID, err := s.BeginRun(ctx, store.RunKindSync, volID, "scratch", false)
+		runID, err := s.BeginRun(ctx, store.RunKindSync, volID, "scratch")
 		if err != nil {
 			t.Fatalf("%s: BeginRun: %v", tc.name, err)
 		}
@@ -77,7 +77,7 @@ func TestFinishRunRecordsTransferredAsChanged(t *testing.T) {
 func TestFinishHandlerRunLeavesKopiaChangedUnknown(t *testing.T) {
 	s, volID := finishTestStore(t)
 	ctx := context.Background()
-	runID, err := s.BeginRun(ctx, store.RunKindSync, volID, "vault", false)
+	runID, err := s.BeginRun(ctx, store.RunKindSync, volID, "vault")
 	if err != nil {
 		t.Fatalf("BeginRun: %v", err)
 	}

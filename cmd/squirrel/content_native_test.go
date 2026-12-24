@@ -7,19 +7,21 @@ import (
 	"testing"
 )
 
-// TestCLIContentLayoutsOnLocalWithoutRclone: a content-addressed and a
-// packed destination on a local disk sync, verify and restore with no
-// rclone on PATH, and the sync fingerprints what it landed.
-func TestCLIContentLayoutsOnLocalWithoutRclone(t *testing.T) {
-	for _, layout := range []string{"content-addressed", "packed"} {
-		t.Run(layout, func(t *testing.T) {
-			withoutRclone(t)
+// TestCLIPackedOnLocal: a packed destination on a local disk, holding a file
+// in a pack or as an object of its own, syncs, verifies and restores, and
+// the sync fingerprints what it landed.
+func TestCLIPackedOnLocal(t *testing.T) {
+	for _, tc := range []struct{ name, keys string }{
+		{"pack", "layout = \"packed\"\n"},
+		{"object", "layout = \"packed\"\npack_threshold = \"1B\"\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			f := writeSyncFixture(t)
 			cfg, err := os.ReadFile(f.configPath)
 			if err != nil {
 				t.Fatal(err)
 			}
-			cfg = []byte(strings.Replace(string(cfg), "type = \"local\"\n", "type = \"local\"\nlayout = \""+layout+"\"\n", 1))
+			cfg = []byte(strings.Replace(string(cfg), "type = \"local\"\n", "type = \"local\"\n"+tc.keys, 1))
 			if err := os.WriteFile(f.configPath, cfg, 0o600); err != nil {
 				t.Fatal(err)
 			}
@@ -27,8 +29,8 @@ func TestCLIContentLayoutsOnLocalWithoutRclone(t *testing.T) {
 			runCLI(t, "--config", f.configPath, "index", f.volumeName)
 
 			out := runCLI(t, "--config", f.configPath, "sync", "pics")
-			if !strings.Contains(out, "status=success") || !strings.Contains(out, "fingerprints=1") || strings.Contains(out, "rclone") {
-				t.Fatalf("sync output = %q, want a fingerprinted success with no rclone preamble", out)
+			if !strings.Contains(out, "status=success") || !strings.Contains(out, "fingerprints=1") {
+				t.Fatalf("sync output = %q, want a fingerprinted success", out)
 			}
 			if out := runCLI(t, "--config", f.configPath, "verify", "scratch"); !strings.Contains(out, "mismatched=0 missing=0") {
 				t.Fatalf("verify output = %q, want a clean pass", out)

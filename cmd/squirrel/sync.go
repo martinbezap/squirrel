@@ -3,8 +3,6 @@ package main
 import (
 	"fmt"
 	"io"
-	"path/filepath"
-	"slices"
 
 	"github.com/spf13/cobra"
 
@@ -19,7 +17,6 @@ import (
 func newSyncCmd() *cobra.Command {
 	var (
 		to       string
-		shallow  bool
 		dryRun   bool
 		initDst  bool
 		progress bool
@@ -34,14 +31,12 @@ func newSyncCmd() *cobra.Command {
 				volumeName = args[0]
 			}
 			return runSync(cmd, volumeName, to, progress, sync.Options{
-				Shallow: shallow,
-				DryRun:  dryRun,
-				Init:    initDst,
+				DryRun: dryRun,
+				Init:   initDst,
 			})
 		},
 	}
 	cmd.Flags().StringVar(&to, "to", "", "limit to this destination name (default: every destination declared on the volume)")
-	cmd.Flags().BoolVar(&shallow, "shallow", false, "skip the checksum comparison on an rclone mirror; trust rclone's default size+mtime comparison (refused on a native mirror: local, or sftp without crypt)")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "preview what a push would transfer without transferring; no runs row is written")
 	cmd.Flags().BoolVar(&initDst, "init", false, "authorise first-use destination bootstrap: write a .squirrel-volume marker, or create a kopia repository when connect finds none (refused without --init so a typo or outage can't mint a fresh empty target)")
 	cmd.Flags().BoolVarP(&progress, "progress", "P", false, "show live transfer progress (auto-enabled on a terminal; use --progress=false to force off)")
@@ -63,29 +58,11 @@ func runSync(cmd *cobra.Command, volumeName, destinationName string, progress bo
 	}
 	defer s.Close()
 
-	// A batch of kopia and peer pairs alone starts on a host without
-	// rclone and prints none of its preamble: no version check, no
-	// "rclone.conf updated" line, no --shallow warning (F11b).
-	var rcl *sync.Rclone
-	if slices.ContainsFunc(pairs, sync.Pair.DrivesRclone) {
-		rcl, err = sync.Find(cmd.Context())
-		if err != nil {
-			return err
-		}
-	}
-	tools, err := sync.ToolsFor(cfg, pairs, rcl)
+	kopia, err := sync.KopiaFor(cfg, pairs)
 	if err != nil {
 		return err
 	}
 	out := cmd.OutOrStdout()
-	if rcl != nil {
-		if opts.Shallow {
-			fmt.Fprintln(out, shallowSyncWarning)
-		}
-		if err := writeRcloneConfigLogged(out, rcl, cfg); err != nil {
-			return err
-		}
-	}
 	// Disabled for dry-run (no run rows to snapshot against) and when
 	// [backups] is turned off.
 	if !opts.DryRun && cfg.Backups.Enabled {
@@ -104,7 +81,7 @@ func runSync(cmd *cobra.Command, volumeName, destinationName string, progress bo
 			pp = newProgressPrinter(cmd.ErrOrStderr())
 			opts.Progress = pp.update
 		}
-		rep, err := sync.RunPair(cmd.Context(), s, tools, p, opts)
+		rep, err := sync.RunPair(cmd.Context(), s, kopia, p, opts)
 		if pp != nil {
 			pp.clear()
 		}
@@ -136,58 +113,11 @@ func snapshotConfig(cfg *config.Config, dbPath string) sync.SnapshotConfig {
 	}
 }
 
-// shallowSyncWarning is printed at the CLI layer when a sync or restore
-// runs with --shallow. It spells out the safety trade so the operator
-// knows a destination whose size and mtime happen to match the source
-// won't be re-verified by content hash on this run.
-const shallowSyncWarning = "warning: shallow mode: skipping the checksum comparison; destination drift with matching size/mtime will not be detected"
-
-// rcloneConfigPathFor co-locates the rclone.conf next to the squirrel
-// config so a user inspecting ~/.squirrel/ finds both files. Its contents
-// are derived from the squirrel config and should not be edited by hand;
-// squirrel rewrites the file only when that derived content changes.
-func rcloneConfigPathFor(cfg *config.Config) string {
-	return filepath.Join(filepath.Dir(cfg.Path), "rclone.conf")
-}
-
-// rcloneFor locates rclone and renders its config for reading dest. A
-// native destination is read through squirrel's own transport, so it gets
-// a nil wrapper and no rclone preamble.
-func rcloneFor(cmd *cobra.Command, cfg *config.Config, dest *config.Destination) (*sync.Rclone, error) {
-	if dest.Native() {
-		return nil, nil
-	}
-	rcl, err := sync.Find(cmd.Context())
-	if err != nil {
-		return nil, err
-	}
-	if err := writeRcloneConfigLogged(cmd.OutOrStdout(), rcl, cfg); err != nil {
-		return nil, err
-	}
-	return rcl, nil
-}
-
-// writeRcloneConfigLogged renders the rclone.conf and logs a single line
-// when the file actually changed. An unexpected rewrite is worth
-// surfacing: the config is derived deterministically from squirrel's
-// config, so a rewrite between two otherwise-identical invocations means a
-// destination's resolved credentials or layout shifted underfoot.
-func writeRcloneConfigLogged(out io.Writer, rcl *sync.Rclone, cfg *config.Config) error {
-	wrote, err := rcl.WriteRcloneConfig(rcloneConfigPathFor(cfg), cfg.Destinations)
-	if err != nil {
-		return err
-	}
-	if wrote {
-		fmt.Fprintf(out, "rclone.conf updated at %s\n", rcloneConfigPathFor(cfg))
-	}
-	return nil
-}
-
 // printSyncReport renders one pair's outcome. reverse flips the arrow to
 // destination → volume for restores, whose bytes flow the other way from
 // a sync (the restore-arrow friction item).
 func printSyncReport(w io.Writer, rep sync.Report, runErr error, reverse bool) {
-	r := rep.RcloneResult
+	r := rep.Transfer
 	for _, msg := range rep.Warnings {
 		fmt.Fprintf(w, "warning: %s\n", msg)
 	}
@@ -248,7 +178,7 @@ func printSyncReport(w io.Writer, rep sync.Report, runErr error, reverse bool) {
 		fmt.Fprintf(w, "    resolve with: squirrel conflicts resolve %q %q\n", rep.Volume, c.Path)
 	}
 	for _, ff := range r.FailedFiles {
-		// Some rclone errors (auth, listing, fatal copy) have no Object.
+		// Some errors belong to the whole transfer and have no Object.
 		// Render those as a bare "error: ..." rather than "error : ...".
 		if ff.Object == "" {
 			fmt.Fprintf(w, "  error: %s\n", ff.Message)
@@ -257,7 +187,7 @@ func printSyncReport(w io.Writer, rep sync.Report, runErr error, reverse bool) {
 		}
 	}
 	if rep.FinishErr != nil {
-		// Distinct from rclone errors: the data is at the destination, but
+		// Distinct from transfer errors: the data is at the destination, but
 		// the runs row is stuck in 'running' until manually reconciled.
 		fmt.Fprintf(w, "  warning: failed to record terminal run state: %v\n", rep.FinishErr)
 	}
@@ -274,25 +204,25 @@ func printSyncReport(w io.Writer, rep sync.Report, runErr error, reverse bool) {
 
 // printSyncSummaryLine renders the one-line counter summary for a pair,
 // keyed off the handler's verification method. src/dst carry the already
-// direction-resolved endpoints. The default (rclone bucket / peer / restore)
+// direction-resolved endpoints. The default (mirror / peer / restore)
 // line reports already_correct so an in-sync no-op is distinguishable from
 // an empty one — transferred=0 alone is ambiguous (friction F7).
 func printSyncSummaryLine(w io.Writer, rep sync.Report, src, dst string) {
-	r := rep.RcloneResult
+	r := rep.Transfer
 	switch {
 	case rep.Verification.Method == sync.VerifyMethodKopia:
-		// Kopia pushes have no rclone counters; render the snapshot's
+		// Kopia pushes have no transfer counters; render the snapshot's
 		// own numbers instead.
 		fmt.Fprintf(w, "%s → %s  status=%s files=%d bytes=%d snapshot=%s verified=%t run=%d\n",
 			src, dst, rep.Status,
 			rep.Verification.Files, rep.Verification.Bytes,
 			rep.Verification.SnapshotID, rep.Verification.Verified(), rep.RunID,
 		)
-	case rep.Layout == config.LayoutContentAddressed || rep.Layout == config.LayoutPacked:
-		// Content-addressed pushes count objects, with skipped = hashes
-		// the destination already recorded, entries = manifest segment
-		// lines, and fingerprints = provider checksums captured for the
-		// fresh uploads.
+	case rep.Layout == config.LayoutPacked:
+		// Packed pushes count objects, with skipped = hashes the
+		// destination already recorded, entries = manifest segment lines,
+		// and fingerprints = server checksums recorded for the fresh
+		// uploads.
 		fmt.Fprintf(w, "%s → %s  status=%s objects=%d skipped=%d errors=%d bytes=%d entries=%d fingerprints=%d run=%d\n",
 			src, dst, rep.Status,
 			r.Transferred, r.Checked, r.DisplayErrors(), r.Bytes,

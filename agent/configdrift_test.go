@@ -41,17 +41,16 @@ type driftFixture struct {
 // agent can notice an edit but not adopt it — the shape an embedder gets.
 func newDriftFixture(t *testing.T) *driftFixture {
 	t.Helper()
-	return buildDriftFixture(t, false, nil)
+	return buildDriftFixture(t, false)
 }
 
-// newReloadFixture builds the reloading monitor, optionally with a prepare
-// hook standing in for the CLI's rclone.conf render.
-func newReloadFixture(t *testing.T, prepare func(context.Context, *config.Config) error) *driftFixture {
+// newReloadFixture builds the reloading monitor.
+func newReloadFixture(t *testing.T) *driftFixture {
 	t.Helper()
-	return buildDriftFixture(t, true, prepare)
+	return buildDriftFixture(t, true)
 }
 
-func buildDriftFixture(t *testing.T, reload bool, prepare func(context.Context, *config.Config) error) *driftFixture {
+func buildDriftFixture(t *testing.T, reload bool) *driftFixture {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "config.toml")
 	if err := os.WriteFile(path, []byte(driftConfigBody), 0o600); err != nil {
@@ -78,7 +77,6 @@ func buildDriftFixture(t *testing.T, reload bool, prepare func(context.Context, 
 	}
 	if reload {
 		agentCfg.Live = config.NewLive(cfg)
-		agentCfg.ConfigReloadPrepare = prepare
 	}
 	srv, err := New(agentCfg, s)
 	if err != nil {

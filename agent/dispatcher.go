@@ -159,9 +159,8 @@ func (d *syncDispatcher) next(destName, done string) *config.Volume {
 
 // runOne takes an overall parallelism slot (or bails on shutdown), runs the
 // sync, and emits the kicked/finished/error logs. A sync that stalls is
-// failed by its transfer's no-progress bound (the rclone child is killed,
-// or the peer upload cancelled); its diagnosable error lands here and in
-// the run row.
+// failed by its transfer's no-progress bound; its diagnosable error lands
+// here and in the run row.
 func (d *syncDispatcher) runOne(ctx context.Context, vol *config.Volume, destName string) {
 	select {
 	case d.sem <- struct{}{}:
@@ -206,9 +205,8 @@ func (d *syncDispatcher) runOne(ctx context.Context, vol *config.Volume, destNam
 }
 
 // wait blocks until every destination worker has drained. The scheduler
-// calls it during shutdown, after the run context is cancelled (which kills
-// any in-flight rclone child and cancels any peer upload), so it returns
-// promptly.
+// calls it during shutdown, after the run context is cancelled (which
+// cancels any in-flight transfer), so it returns promptly.
 func (d *syncDispatcher) wait() {
 	d.wg.Wait()
 }

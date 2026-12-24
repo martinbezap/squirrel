@@ -155,7 +155,6 @@ func buildVolume(ctx context.Context, s *store.Store, cfg *config.Config, self s
 		VolumeID:       dbVol.ID,
 		Require:        vol.OffloadRequires,
 		MaxEvidenceAge: vol.OffloadMaxEvidenceAge,
-		VerifyCadenced: cfg.VerifyCadencedTargets(vol.OffloadRequires),
 	})
 	if err != nil {
 		return VolumeStatus{}, fmt.Errorf("offload readiness for %q: %w", vol.Name, err)

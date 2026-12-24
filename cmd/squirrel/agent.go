@@ -51,11 +51,7 @@ func runAgent(cmd *cobra.Command) error {
 	if err := reapOrphanedRunsAtStartup(cmd.Context(), s, logger); err != nil {
 		return err
 	}
-	agentCfg, err := buildAgentConfig(cmd, cfg, s, logger)
-	if err != nil {
-		return err
-	}
-	srv, err := agent.New(agentCfg, s)
+	srv, err := agent.New(buildAgentConfig(cmd, cfg, s, logger), s)
 	if err != nil {
 		return err
 	}
@@ -63,38 +59,31 @@ func runAgent(cmd *cobra.Command) error {
 }
 
 // buildAgentConfig assembles the agent's configuration from the loaded
-// config file, and locates the tools its scheduled work needs. The two
-// belong together because both sides of the reload path are wired here: the
-// live holder the agent swaps into, and the rebuild hook that re-derives
-// rclone's view of the destinations from whatever it swaps in (#204).
-func buildAgentConfig(cmd *cobra.Command, cfg *config.Config, s *store.Store, logger *slog.Logger) (agent.Config, error) {
+// config file, with the live holder the agent swaps reloaded config into
+// (#204).
+func buildAgentConfig(cmd *cobra.Command, cfg *config.Config, s *store.Store, logger *slog.Logger) agent.Config {
 	live := config.NewLive(cfg)
-	tools := &schedulerTools{}
-	if err := tools.rebuild(cmd.Context(), cfg); err != nil {
-		return agent.Config{}, err
-	}
 	return agent.Config{
-		Listen:              cfg.Agent.Listen,
-		Token:               cfg.Agent.Token,
-		PeerTokens:          cfg.Agent.PeerTokens,
-		TLSCert:             cfg.Agent.TLSCert,
-		TLSKey:              cfg.Agent.TLSKey,
-		Version:             version,
-		Live:                live,
-		ConfigReloadPrepare: tools.rebuild,
-		SyncRunner:          buildSchedulerSyncRunner(live, s, tools),
-		VerifyRunner:        buildSchedulerVerifyRunner(live, s, tools),
-		DurabilityPuller:    buildSchedulerDurabilityPuller(live, s),
-		ScanInterval:        cfg.Agent.ScanInterval,
-		ScanStrategy:        cfg.Agent.ScanStrategy,
-		ScanLogger:          cmd.ErrOrStderr(),
-		Logger:              logger,
+		Listen:           cfg.Agent.Listen,
+		Token:            cfg.Agent.Token,
+		PeerTokens:       cfg.Agent.PeerTokens,
+		TLSCert:          cfg.Agent.TLSCert,
+		TLSKey:           cfg.Agent.TLSKey,
+		Version:          version,
+		Live:             live,
+		SyncRunner:       buildSchedulerSyncRunner(live, s),
+		VerifyRunner:     buildSchedulerVerifyRunner(live, s),
+		DurabilityPuller: buildSchedulerDurabilityPuller(live, s),
+		ScanInterval:     cfg.Agent.ScanInterval,
+		ScanStrategy:     cfg.Agent.ScanStrategy,
+		ScanLogger:       cmd.ErrOrStderr(),
+		Logger:           logger,
 		// The file this process parsed and the digest of its bytes: the
 		// agent re-reads the same path on a cadence, adopts what it can, and
 		// says which of the rest still wants a restart (F9).
 		ConfigPath:   cfg.Path,
 		ConfigDigest: cfg.Digest,
-	}, nil
+	}
 }
 
 // serveAgent dispatches the built server to its run path: the listener-less

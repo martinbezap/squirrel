@@ -512,3 +512,38 @@ func TestPullDurabilityCapsOriginNodeCreation(t *testing.T) {
 		t.Fatalf("PullDurability = %v, want the origin-node cap refusal", err)
 	}
 }
+
+// TestPullDurabilityLeavesOwnEvidenceAlone: a node that pushes to a
+// destination takes no component for it from a peer, so evidence it
+// withdrew cannot come back from a peer that still holds it.
+func TestPullDurabilityLeavesOwnEvidenceAlone(t *testing.T) {
+	f := setupNodeFixture(t)
+	ctx := context.Background()
+	f.initVol.OffloadRequires = []string{"offsite-a", "offsite-b"}
+	seedReceiverDurability(t, f, map[string]int64{"offsite-a": 12, "offsite-b": 5})
+
+	v, err := f.initStore.CreateVolume(ctx, f.initVol.Name, f.initVol.Path)
+	if err != nil {
+		t.Fatalf("CreateVolume on initiator: %v", err)
+	}
+	run, err := f.initStore.BeginRun(ctx, store.RunKindSync, v.ID, "offsite-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.initStore.FinishRun(ctx, run, store.RunStatusSuccess, "", 0); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := PullDurability(ctx, f.initStore, f.initVol, f.node, false); err != nil {
+		t.Fatalf("PullDurability: %v", err)
+	}
+	for dest, want := range map[string]int{"offsite-a": 0, "offsite-b": 1} {
+		components, err := f.initStore.ListDestinationRunIDs(ctx, v.ID, dest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(components) != want {
+			t.Errorf("%s components = %+v, want %d", dest, components, want)
+		}
+	}
+}

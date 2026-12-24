@@ -5,9 +5,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"path/filepath"
 	"strconv"
-	gosync "sync"
 	"time"
 
 	"github.com/a-h/templ"
@@ -27,16 +25,6 @@ import (
 type Runs struct {
 	Config *config.Config
 	Store  *store.Store
-	// rcloneMu serialises per-invocation rclone setup (Find +
-	// WriteRcloneConfig). The file write is idempotent — content is
-	// fully derived from cfg.Destinations — but back-to-back syncs
-	// from the UI shouldn't race on partial truncation. The actual
-	// sync run is then handed off without the lock so concurrent syncs
-	// of distinct (volume, dest) pairs proceed in parallel; same-pair
-	// concurrency is already gated by store.BeginSyncRunIfClear inside
-	// sync.RunPair.
-	rcloneMu gosync.Mutex
-
 	// hub fans Progress events from in-flight index/sync goroutines
 	// out to any SSE subscribers. Shared across the lifetime of the
 	// handler so a tab opened after the run starts still receives
@@ -148,9 +136,9 @@ func (h *Runs) StartIndex(w http.ResponseWriter, r *http.Request) {
 //
 // Validation: we resolve {name} against config.Volumes and {dest}
 // against that volume's declared sync_to entries. Dispatch between
-// bucket and node destinations is left to sync.PairsFor / RunPair —
-// the desktop doesn't reach into config.Destinations / config.Nodes
-// directly, which keeps the bucket-vs-node policy in one place.
+// destinations and nodes is left to sync.PairsFor / RunPair — the desktop
+// doesn't reach into config.Destinations / config.Nodes directly, which
+// keeps that policy in one place.
 func (h *Runs) StartSync(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	dest := r.PathValue("dest")
@@ -160,7 +148,7 @@ func (h *Runs) StartSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	pair, tools, err := h.resolveSyncTarget(r.Context(), name, dest)
+	pair, kopia, err := h.resolveSyncTarget(name, dest)
 	if err != nil {
 		log.Printf("desktop: sync %s → %s: %v", name, dest, err)
 		http.Redirect(w, r, "/runs", http.StatusSeeOther)
@@ -177,7 +165,7 @@ func (h *Runs) StartSync(w http.ResponseWriter, r *http.Request) {
 		priorMax = h.latestSyncRunID(r.Context(), v.ID, dest)
 	}
 
-	go h.runSyncGoroutine(name, dest, pair, tools)
+	go h.runSyncGoroutine(name, dest, pair, kopia)
 
 	if volumeID == 0 {
 		// No volumes row yet means the volume has never been
@@ -224,33 +212,26 @@ func (h *Runs) runIndexGoroutine(path, name string) {
 }
 
 // resolveSyncTarget converts the validated (name, dest) into the
-// concrete sync.Pair plus the configured tool wrappers, isolating the
-// fail-fast surface that should redirect to /runs from the
+// concrete sync.Pair plus the kopia wrapper it needs, if any, isolating
+// the fail-fast surface that should redirect to /runs from the
 // validate-and-redirect-to-detail flow in StartSync.
-func (h *Runs) resolveSyncTarget(ctx context.Context, name, dest string) (syncpkg.Pair, syncpkg.Tools, error) {
+func (h *Runs) resolveSyncTarget(name, dest string) (syncpkg.Pair, *syncpkg.Kopia, error) {
 	pairs, err := syncpkg.PairsFor(h.Config, name, dest)
 	if err != nil {
-		return syncpkg.Pair{}, syncpkg.Tools{}, fmt.Errorf("pairs: %w", err)
+		return syncpkg.Pair{}, nil, fmt.Errorf("pairs: %w", err)
 	}
-	var rcl *syncpkg.Rclone
-	if pairs[0].DrivesRclone() {
-		rcl, err = h.prepareRclone(ctx)
-		if err != nil {
-			return syncpkg.Pair{}, syncpkg.Tools{}, fmt.Errorf("prepare rclone: %w", err)
-		}
-	}
-	tools, err := syncpkg.ToolsFor(h.Config, pairs[:1], rcl)
+	kopia, err := syncpkg.KopiaFor(h.Config, pairs[:1])
 	if err != nil {
-		return syncpkg.Pair{}, syncpkg.Tools{}, err
+		return syncpkg.Pair{}, nil, err
 	}
-	return pairs[0], tools, nil
+	return pairs[0], kopia, nil
 }
 
 // runSyncGoroutine is the body of the background sync goroutine. It
 // uses a fresh context.Background() because the sync may outlive the
 // HTTP request that kicked it off, and surfaces non-success outcomes
 // via the request log — the runs table carries the durable state.
-func (h *Runs) runSyncGoroutine(name, dest string, pair syncpkg.Pair, tools syncpkg.Tools) {
+func (h *Runs) runSyncGoroutine(name, dest string, pair syncpkg.Pair, kopia *syncpkg.Kopia) {
 	ctx := context.Background()
 	var runID int64
 	opts := syncpkg.Options{
@@ -269,35 +250,14 @@ func (h *Runs) runSyncGoroutine(name, dest string, pair syncpkg.Pair, tools sync
 			h.hub.Close(runID)
 		}
 	}()
-	rep, err := syncpkg.RunPair(ctx, h.Store, tools, pair, opts)
+	rep, err := syncpkg.RunPair(ctx, h.Store, kopia, pair, opts)
 	switch {
 	case err != nil:
 		log.Printf("desktop: sync %s → %s: %v", name, dest, err)
 	case rep.Status != store.RunStatusSuccess:
 		log.Printf("desktop: sync %s → %s finished status=%s run=%d errors=%d",
-			name, dest, rep.Status, rep.RunID, rep.RcloneResult.Errors)
+			name, dest, rep.Status, rep.RunID, rep.Transfer.Errors)
 	}
-}
-
-// prepareRclone locates the rclone binary, verifies the version
-// floor, and (re)writes the squirrel-managed rclone.conf next to the
-// loaded config. Per-invocation rather than long-lived: Find is a
-// PATH lookup, WriteRcloneConfig is an idempotent file rewrite, and
-// binding setup to each trigger means a user can install or upgrade
-// rclone without restarting the desktop. The mutex prevents two
-// concurrent triggers from racing on the config-file truncate.
-func (h *Runs) prepareRclone(ctx context.Context) (*syncpkg.Rclone, error) {
-	h.rcloneMu.Lock()
-	defer h.rcloneMu.Unlock()
-	rcl, err := syncpkg.Find(ctx)
-	if err != nil {
-		return nil, err
-	}
-	confPath := filepath.Join(filepath.Dir(h.Config.Path), "rclone.conf")
-	if _, err := rcl.WriteRcloneConfig(confPath, h.Config.Destinations); err != nil {
-		return nil, err
-	}
-	return rcl, nil
 }
 
 // volumeDeclaresDestination reports whether dest appears in the

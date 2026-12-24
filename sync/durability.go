@@ -28,7 +28,8 @@ const maxOriginNodesPerPull = 256
 // were fetched, how many components landed in the local
 // destination_run_ids (advanced or re-confirmed), how many were refused
 // as rewinds, and how many entries were dropped because the peer named a
-// destination outside this volume's accepted target set. Every fetched
+// destination outside this volume's accepted target set. A component for a
+// destination this node pushes to itself is left out; every other fetched
 // entry lands in exactly one of the applied / rewind / dropped buckets
 // (a merged freshness coordinate counts as applied).
 type DurabilityPullReport struct {
@@ -85,7 +86,7 @@ func (r DurabilityRewind) String() string {
 
 // PullDurability fetches the peer's destination durability vectors for
 // the volume and merges them into the local destination_run_ids under
-// the same destination names — peers and buckets share one flat target
+// the same destination names — peers and destinations share one flat target
 // namespace, so a component about a destination only the peer can see
 // lands as locally cached evidence for offline decisions. The merge is
 // metadata-only and monotonic: each component routes through the
@@ -97,6 +98,10 @@ func (r DurabilityRewind) String() string {
 // dropped, so a buggy or compromised peer cannot pollute the local
 // vector with rows for destinations this node neither requires for
 // offload nor syncs to.
+//
+// For a destination this node has a successful whole-volume push to, the
+// components come from this node's own pushes and verify passes alone: a
+// peer may still hold evidence this node has since withdrawn.
 //
 // The standalone `peer-sync pull-durability` command and the automatic
 // post-close pull share this implementation.
@@ -169,6 +174,13 @@ func pullDurability(ctx context.Context, s *store.Store, client *nodeClient, vol
 		}
 		if err := validateComponent(c); err != nil {
 			return rep, fmt.Errorf("component %+v: %w", c, err)
+		}
+		pushed, err := s.LastSuccessfulWholeVolumePushRunID(ctx, volumeID, c.Destination)
+		if err != nil {
+			return rep, err
+		}
+		if pushed > 0 {
+			continue
 		}
 		nodeID, err := resolveOrigin(c.OriginNode)
 		if err != nil {

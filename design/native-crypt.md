@@ -91,7 +91,7 @@ to find. It is part of the index, so a recovered machine still has it:
 | The machine is lost | On a new machine: restore the config, the server login and the host key line, and set every `env` secret. Save the kit as `key.txt` beside the config, readable only by you. Then `squirrel recover --from <destination> --execute`. |
 | The key file and the kit are both lost | Nothing written so far opens. There is no back door. `squirrel key check` with no key file and empty input says that everything written so far is lost and records an empty key list. Then `squirrel key new` works again, for an empty root. |
 | The wrong key file is in place | Every push, restore and verify of that destination is refused before it reads or writes a file (section 2). |
-| A pack or an object on the destination is damaged or gone | `verify` raises the alarm, but no push sends it again. Cure on a packed destination: `squirrel destination reset <destination> --yes` and a sync, which sends every present file again. On `local` and `sftp`, remove a damaged file first, or that sync fails on it by name. |
+| A pack or an object on the destination is damaged or gone | `verify` raises the alarm, but no push sends it again. Cure on a packed destination: restore the offloaded files first and index, since a reset forgets them; then `squirrel destination reset <destination> --yes` and a sync, which sends every present file again. On `local` and `sftp`, move a damaged file away first and keep it, since a damaged pack may hold a file that did not restore; a sync fails by name on a damaged file it would write again. |
 
 **Keep beside the kit** what that row needs: the config file, the server login
 (the SSH key or password), the host key line and the value of every `{ env = …

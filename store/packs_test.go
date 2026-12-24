@@ -72,7 +72,7 @@ func TestInsertPacksRoundTrip(t *testing.T) {
 func landPack(t *testing.T, s *Store, vID, contentID int64, destination string, key byte) int64 {
 	t.Helper()
 	ctx := context.Background()
-	runID, err := s.BeginRun(ctx, RunKindSync, vID, destination, false)
+	runID, err := s.BeginRun(ctx, RunKindSync, vID, destination)
 	if err != nil {
 		t.Fatalf("BeginRun: %v", err)
 	}
@@ -129,6 +129,62 @@ func TestGetPackMemberPerDestination(t *testing.T) {
 	}
 	requirePack("one", one)
 	requirePack("unknown", two)
+}
+
+// TestGetPackMemberPrefersAVerifiedPack: of the packs a destination records
+// with the content, one whose verification stands is read before a newer
+// one without.
+func TestGetPackMemberPrefersAVerifiedPack(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	vID := makeVolume(t, s, "/v")
+	c1 := packContentFixture(t, s, vID, makeRun(t, s, vID), "a.txt", 0xa1)
+	older := landPack(t, s, vID, c1, "one", 0x01)
+	newer := landPack(t, s, vID, c1, "one", 0x02)
+
+	for _, want := range []int64{newer, older} {
+		m, err := s.GetPackMember(ctx, c1, "one")
+		if err != nil || m.PackID != want {
+			t.Fatalf("GetPackMember = %+v (err %v), want pack %d", m, err, want)
+		}
+		if err := s.MarkRemotePackVerified(ctx, older, "one", NowNs()); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// TestGetPackMemberYieldsToAVerifiedObject: where a destination records the
+// content as its own verified object, a pack without a verification is not
+// what a restore reads.
+func TestGetPackMemberYieldsToAVerifiedObject(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	vID := makeVolume(t, s, "/v")
+	runID := makeRun(t, s, vID)
+	c1 := packContentFixture(t, s, vID, runID, "a.txt", 0xa1)
+	pack := landPack(t, s, vID, c1, "one", 0x01)
+	if err := s.InsertRemoteObject(ctx, RemoteObject{ContentID: c1, Destination: "one", UploadedRunID: runID}); err != nil {
+		t.Fatalf("InsertRemoteObject: %v", err)
+	}
+	requirePack := func(when string) {
+		t.Helper()
+		if m, err := s.GetPackMember(ctx, c1, "one"); err != nil || m.PackID != pack {
+			t.Fatalf("GetPackMember %s = %+v (err %v), want pack %d", when, m, err, pack)
+		}
+	}
+	requirePack("while neither is verified")
+
+	if err := s.MarkRemoteObjectVerified(ctx, c1, "one", NowNs()); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := s.GetPackMember(ctx, c1, "one"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("GetPackMember beside a verified object = %+v (err %v), want ErrNoRows", m, err)
+	}
+
+	if err := s.MarkRemotePackVerified(ctx, pack, "one", NowNs()); err != nil {
+		t.Fatal(err)
+	}
+	requirePack("once both are verified")
 }
 
 // TestInsertPacksRejectsBadKey: a pack key that is not 32 bytes is refused

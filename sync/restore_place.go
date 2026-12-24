@@ -20,13 +20,18 @@ import (
 // stamped and flushed, and is then renamed over the path: a crash never
 // leaves a half-written file at a path, and bytes that fail their check
 // never reach one. With preserve, a file the path already held first moves
-// into .squirrel-restore-history/run-<id>/, without replacing anything there.
+// into .squirrel-restore-history/run-<id>/, or run-<id>-2/ and so on, without
+// replacing anything there. A file one restore left content at is never
+// replaced with other content under another spelling of its name, as a disk
+// that folds names would.
 type restorePlacer struct {
 	target   string
 	runID    int64
 	preserve bool
-	cleared  map[string]bool
-	held     map[string]bool
+	// landed maps the folded spelling of each path holding its content to
+	// that path.
+	landed  map[string]string
+	cleared map[string]bool
 }
 
 // stagedName matches the names stageRestored gives its temporary files.
@@ -46,6 +51,9 @@ func (pl *restorePlacer) place(rel string, r io.Reader, want []byte, mtime time.
 	if err := refuseNonRegularTarget(rel, dst); err != nil {
 		return 0, err
 	}
+	if err := pl.refuseSharedName(rel, want); err != nil {
+		return 0, err
+	}
 	tmp, n, err := stageRestored(dst, r, want, mtime)
 	if err != nil {
 		return 0, fmt.Errorf("restore %s: %w", rel, err)
@@ -54,7 +62,43 @@ func (pl *restorePlacer) place(rel string, r io.Reader, want []byte, mtime time.
 		_ = os.Remove(tmp)
 		return 0, err
 	}
+	pl.land(rel)
 	return n, nil
+}
+
+func (pl restorePlacer) land(rel string) {
+	pl.landed[foldedName(rel)] = rel
+}
+
+func (pl restorePlacer) hasLanded(file string) bool {
+	rel, err := filepath.Rel(pl.target, file)
+	if err != nil {
+		return false
+	}
+	_, ok := pl.landed[foldedName(filepath.ToSlash(rel))]
+	return ok
+}
+
+func foldedName(rel string) string {
+	return nameFolding{caseless: true, normless: true}.key(rel)
+}
+
+// refuseSharedName fails when the disk holds rel and a path restored before
+// it as one file, with content other than want.
+func (pl restorePlacer) refuseSharedName(rel string, want []byte) error {
+	other, ok := pl.landed[foldedName(rel)]
+	if !ok || other == rel {
+		return nil
+	}
+	a, errA := os.Lstat(pl.path(other))
+	b, errB := os.Lstat(pl.path(rel))
+	if errA != nil || errB != nil || !os.SameFile(a, b) {
+		return nil
+	}
+	if digest, err := hashLocalFile(pl.path(rel)); err == nil && bytes.Equal(digest, want) {
+		return nil
+	}
+	return fmt.Errorf("refusing to write %s: this disk holds it and %s, restored just before, as one file — restore to a disk that tells the two names apart", rel, other)
 }
 
 // clearLeftovers removes, the first time a restore places a file into dir,
@@ -71,7 +115,7 @@ func (pl *restorePlacer) clearLeftovers(dir string) error {
 	entries, err := os.ReadDir(dir)
 	for _, e := range entries {
 		file := filepath.Join(dir, e.Name())
-		if e.Type().IsRegular() && stagedName.MatchString(e.Name()) && !pl.held[file] {
+		if e.Type().IsRegular() && stagedName.MatchString(e.Name()) && !pl.hasLanded(file) {
 			if rmErr := os.Remove(file); !errors.Is(rmErr, os.ErrNotExist) {
 				err = errors.Join(err, rmErr)
 			}
@@ -82,21 +126,18 @@ func (pl *restorePlacer) clearLeftovers(dir string) error {
 
 // holds reports whether rel already holds size bytes hashing to want, so
 // a restore can leave it as it is.
-func (pl *restorePlacer) holds(rel string, size int64, want []byte) bool {
+func (pl restorePlacer) holds(rel string, size int64, want []byte) bool {
 	dst := pl.path(rel)
 	fi, err := os.Lstat(dst)
 	if err != nil || !fi.Mode().IsRegular() || fi.Size() != size {
 		return false
 	}
 	digest, err := hashLocalFile(dst)
-	if err != nil || !bytes.Equal(digest, want) {
-		return false
+	held := err == nil && bytes.Equal(digest, want)
+	if held {
+		pl.land(rel)
 	}
-	if pl.held == nil {
-		pl.held = map[string]bool{}
-	}
-	pl.held[dst] = true
-	return true
+	return held
 }
 
 func (pl restorePlacer) path(rel string) string {
