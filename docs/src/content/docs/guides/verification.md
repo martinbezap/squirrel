@@ -128,8 +128,8 @@ See [Repairing a lost object or pack](#repairing-a-lost-object-or-pack).
 
 ### A mirror copy is gone or changed
 
-If the file is still on this machine, the next sync writes it again, and once
-every lost copy is back, a pass clears the alarm:
+The next sync writes it again if the file is unchanged here and its volume
+still syncs there. Once every lost copy is back, a pass clears the alarm:
 
 ```sh
 squirrel sync <volume> --to <destination>
@@ -145,9 +145,9 @@ squirrel restore <volume> --from <destination> --in-place
 squirrel index <volume>
 ```
 
-When the file is lost, or you deleted it on purpose, note which it was and run
-`squirrel verify ack <destination>`. A sync writes only what the volume holds
-now, so an old version lost from `.squirrel-history` doesn't come back either.
+Otherwise note which it was and run `squirrel verify ack <destination>`: the
+file is lost, you changed or deleted it here since, its volume no longer syncs
+there, or the copy was an old version in `.squirrel-history`.
 
 ### A mirror copy can't be read
 
