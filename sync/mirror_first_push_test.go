@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -221,5 +222,25 @@ func TestMarkerRefusalOfADestinationSyncedBefore(t *testing.T) {
 	}
 	if _, err := VerifyRemote(t.Context(), f.store, f.pair.Destination); err == nil || !strings.Contains(err.Error(), "may not be mounted") {
 		t.Fatalf("verify with the root gone = %v, want it named as a disk that may not be mounted", err)
+	}
+}
+
+// TestMirrorRefusesATreeKeptAcrossAReset: a reset drops the records of a
+// mirror's tree, so a push over the kept tree, its last receipt gone, adopts
+// nothing.
+func TestMirrorRefusesATreeKeptAcrossAReset(t *testing.T) {
+	f := setupMirrorFixture(t)
+	f.write(t, "a.txt", "alpha")
+	f.index(t)
+	f.mustPush(t)
+	if _, _, err := f.store.ResetDestination(context.Background(), "usb"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(f.dest(IndexDirName)); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := f.push(t, Options{}); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "does not adopt") {
+		t.Fatalf("push over the kept tree = %v, want a refusal", err)
 	}
 }
