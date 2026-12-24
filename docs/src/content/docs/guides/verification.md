@@ -70,19 +70,14 @@ offloads none on this machine's evidence.
 
 :::caution[Set up the hash command before the first push]
 A sync alone never sends those files again. If the server gets a hash command
-later, have them sent again to the same `root`:
-
-1. run `squirrel destination reset <name> --yes`, which forgets what the index
-   records as uploaded there;
-2. run `squirrel sync <volume>` for each volume that uses it.
+later, have them sent again to the same `root` as in
+[Repairing a lost object or pack](#repairing-a-lost-object-or-pack), with nothing
+to move away.
 
 The sync uploads every file that is on this machine and checks it. Where the
 name already holds those bytes, the file there stays and the second copy remains
-under `<volume>/.squirrel-staging/`, so the server needs that much room. Offloaded
-files stay as they are, without a fingerprint, and `restore` still finds them. To
-have them fingerprinted too, bring them back before the reset with
-`squirrel restore <volume> --from <name> --in-place`, then
-`squirrel index <volume>`.
+under `<volume>/.squirrel-staging/`, so the server needs that much room. An
+offloaded file you did not restore stays without a fingerprint.
 :::
 
 ## Reading a pass
@@ -124,20 +119,27 @@ ways lead back:
 - **Put the right bytes back**, from a snapshot of the disk or the server, say,
   and run `squirrel verify <destination>`. The pass restores the verified mark
   and the volume's evidence. This keeps every record.
-- **Send it again** from this machine, which works for the files still on it:
-  1. move a changed object or pack out of its place and keep it, since a push
-     never replaces a file;
-  2. run `squirrel destination reset <destination> --yes`, then
-     `squirrel sync <volume>` for each volume that uses the destination;
-  3. run `squirrel verify ack <destination>`, because a pass can't clear the
-     alarm after a reset.
+- **Send it again** from this machine:
+  1. **Restore the offloaded files first.**
+     `squirrel restore <volume> --from <destination> --in-place` brings back
+     what still reads and names each file it can't
+     ([what it rewrites](/squirrel/guides/restore/#packed-destinations)). Then
+     `squirrel index <volume>` records them as present, so the next sync sends
+     them.
+  2. **Move a changed object or pack away**, out of the destination root, and
+     keep it: a damaged pack may hold a file the restore could not bring back. A
+     push never replaces a file, so it fails by name on a changed one that it
+     would write again. A missing one needs no such step.
+  3. `squirrel destination reset <destination> --yes`, then
+     `squirrel sync <volume> --to <destination>` for every volume that uses it.
+  4. `squirrel verify <destination>` checks everything it holds now. Then
+     `squirrel verify ack <destination>` clears the alarm, which a pass can't do
+     after a reset.
 
 The reset forgets what the index records as uploaded there, and the sync sends
-only files that are on this machine. An offloaded file stays on the destination
-and `restore` still finds it, but `verify` no longer checks it. To keep such files
-checked, bring them back before the reset with
-`squirrel restore <volume> --from <destination> --in-place`, then
-`squirrel index <volume>`.
+only files that are on this machine. An offloaded file you did not restore stays
+on the destination and `restore` still finds it, but `verify` no longer checks
+it.
 
 ## A pass keeps evidence current
 

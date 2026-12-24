@@ -70,11 +70,8 @@ After [`squirrel destination reset`](/squirrel/guides/recovery/#resetting-a-wrec
 on a root that kept its files, the next sync therefore sends and records every
 present file again; offloaded files are not sent. Small files are bundled anew: a bundle identical to an earlier
 pack takes the same name, and any other lands as a new pack beside the old ones.
-A push never replaces a file, so after damage
-[move the damaged file away](/squirrel/guides/recovery/#a-damaged-or-missing-file-on-a-packed-destination)
-before the reset, or the sync fails on it by name if it would write it again. A
-missing file needs only the reset and the sync. Restore offloaded files before
-either.
+After a damaged or missing object or pack, follow
+[Repairing a lost object or pack](/squirrel/guides/verification/#repairing-a-lost-object-or-pack).
 
 ## How it is written
 

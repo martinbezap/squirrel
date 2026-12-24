@@ -260,7 +260,7 @@ func (g *gate) notVerifiedFailure(ctx context.Context, target string, comp compo
 	return f, nil
 }
 
-// notVerifiedCure phrases the fix for a file nothing proves on a target this
+// notVerifiedCure names the fix for a file nothing proves on a target this
 // node pushes to: by the object or pack the target records for it, or for a
 // mirror, which records neither, by the next sync.
 func notVerifiedCure(target string, recorded, fingerprinted bool) string {
@@ -268,9 +268,9 @@ func notVerifiedCure(target string, recorded, fingerprinted bool) string {
 	case !recorded:
 		return fmt.Sprintf("a plain `squirrel sync` writes the copy to %s again", target)
 	case fingerprinted:
-		return fmt.Sprintf("`squirrel verify` found its object or pack gone or changed: put the right bytes back and run `squirrel verify %s`, or restore the files offloaded to %s, move a changed file away, run `squirrel destination reset %s --yes` and sync again", target, target, target)
+		return fmt.Sprintf("`squirrel verify` found its object or pack on %s gone or changed, and a sync doesn't send it again: see \"Repairing a lost object or pack\" in the verification guide", target)
 	default:
-		return fmt.Sprintf("it landed without a fingerprint, and a sync alone doesn't send it again: once %s's server runs its hash command, restore the files offloaded there, run `squirrel destination reset %s --yes`, then `squirrel sync`", target, target)
+		return fmt.Sprintf("it landed on %s without a fingerprint, and a sync alone doesn't send it again: see \"Servers without a hash command\" in the verification guide", target)
 	}
 }
 
@@ -388,12 +388,6 @@ func (g *gate) methodVerified(ctx context.Context, target string, comp component
 	default:
 		return store.ContentVerifiedMethod(comp.method), nil
 	}
-	return g.contentFingerprintVerified(ctx, target, row)
-}
-
-// contentFingerprintVerified reports whether a verified
-// fingerprint backs the row's content on the target (either layout).
-func (g *gate) contentFingerprintVerified(ctx context.Context, target string, row store.FileRow) (bool, error) {
 	verified, err := g.store.ContentFingerprintVerified(ctx, row.ContentID, target)
 	if err != nil {
 		return false, fmt.Errorf("load fingerprint for content %d on %q: %w", row.ContentID, target, err)

@@ -111,7 +111,7 @@ func TestVerifyFindingWithdrawsProof(t *testing.T) {
 					if n := f.eligible(t); n != 0 {
 						t.Errorf("offload preview counts %d file(s) as safe, want none", n)
 					}
-					if advice := f.advice(t); !strings.Contains(advice, "right bytes back") {
+					if advice := f.advice(t); !strings.Contains(advice, `"Repairing a lost object or pack"`) {
 						t.Errorf("advice = %q, want the repair of a lost object or pack", advice)
 					}
 					if n := peer.eligible(t); n != 0 {
@@ -360,10 +360,10 @@ func (f *nativeContentFixture) advice(t *testing.T) string {
 	return ""
 }
 
-// TestRefusalNamesTheResetForAnUnfingerprintedFile: a sync alone does not
+// TestRefusalOfAnUnfingerprintedFileNamesItsGuide: a sync alone does not
 // send a file that landed without a fingerprint again. Once the server runs
 // its hash command, a destination reset and a sync on the same root do.
-func TestRefusalNamesTheResetForAnUnfingerprintedFile(t *testing.T) {
+func TestRefusalOfAnUnfingerprintedFileNamesItsGuide(t *testing.T) {
 	for _, shape := range pendingShapes {
 		t.Run(shape.name, func(t *testing.T) {
 			f := setupNativeContentFixture(t, sftpContent, "8B")
@@ -379,8 +379,8 @@ func TestRefusalNamesTheResetForAnUnfingerprintedFile(t *testing.T) {
 				t.Fatalf("offload preview counts %d file(s) as safe after a sync alone, want none", n)
 			}
 			advice := f.advice(t)
-			if !strings.Contains(advice, "destination reset vault --yes") || strings.Contains(advice, "empty root") {
-				t.Errorf("advice = %q, want the reset on the same root", advice)
+			if !strings.Contains(advice, `"Servers without a hash command"`) {
+				t.Errorf("advice = %q, want the guide's section named", advice)
 			}
 			if _, _, err := f.store.ResetDestination(context.Background(), "vault"); err != nil {
 				t.Fatal(err)
