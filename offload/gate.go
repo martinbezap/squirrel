@@ -153,7 +153,11 @@ func (g *gate) check(ctx context.Context, row store.FileRow) ([]Failure, error) 
 			return nil, err
 		}
 		if !verified {
-			failures = append(failures, g.notVerifiedFailure(ctx, target, comp, originNode))
+			f, err := g.notVerifiedFailure(ctx, target, comp, originNode, row.ContentID)
+			if err != nil {
+				return nil, err
+			}
+			failures = append(failures, f)
 		}
 	}
 	return failures, nil
@@ -241,12 +245,23 @@ func (g *gate) behindFailure(ctx context.Context, target string, comp component,
 // notVerifiedFailure refuses a file whose bytes nothing proves the target
 // holds: no verified fingerprint backs its content, and the component does
 // not vouch for it by itself.
-func (g *gate) notVerifiedFailure(ctx context.Context, target string, comp component, originNode int64) Failure {
-	return g.refuse(target, FailureNotVerified,
+func (g *gate) notVerifiedFailure(ctx context.Context, target string, comp component, originNode, contentID int64) (Failure, error) {
+	f := g.refuse(target, FailureNotVerified,
 		fmt.Sprintf("not content-verified: nothing proves %s holds this file's bytes (evidence %q, %s)",
 			target, displayMethod(comp.method), g.provenance(ctx, comp)),
 		fmt.Sprintf("component for origin %s covers run %d with method %q; a verified fingerprint must back this content before offload",
 			g.nodeName(ctx, originNode), comp.coveredRun, displayMethod(comp.method)))
+	if g.lastPush[target] == 0 {
+		return f, nil
+	}
+	recorded, err := g.store.ContentArtifactRecorded(ctx, contentID, target)
+	if err != nil {
+		return Failure{}, err
+	}
+	if !recorded {
+		f.Advice = fmt.Sprintf("a plain `squirrel sync` writes the copy to %s again", target)
+	}
+	return f, nil
 }
 
 // staleEvidenceFailure refuses the target when a max evidence age is

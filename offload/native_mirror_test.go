@@ -36,7 +36,7 @@ func pushNativeMirror(t *testing.T, s *store.Store, root, dst string) *config.De
 // TestOffloadGatesOnNativeLocalMirror: a native local mirror reads every
 // copy back through BLAKE3, so its push alone lets offload delete the local
 // bytes. Once a verify pass finds a copy gone, that copy stops vouching and
-// its file stays.
+// its file stays, and the refusal names the sync that writes it again.
 func TestOffloadGatesOnNativeLocalMirror(t *testing.T) {
 	root, dst := t.TempDir(), t.TempDir()
 	writeFile(t, filepath.Join(root, "a.txt"), "alpha")
@@ -53,17 +53,28 @@ func TestOffloadGatesOnNativeLocalMirror(t *testing.T) {
 		t.Fatalf("verify = %+v, %v; want b.txt found missing", rep, err)
 	}
 
-	rep, err := Offload(ctx, s, root, Options{
+	opts := Options{
 		Name: volName, Paths: []string{"."}, Require: []string{"usb"},
 		RequireDests: map[string]*config.Destination{"usb": dest},
-	})
+	}
+	rep, err := Offload(ctx, s, root, opts)
 	if err != nil {
 		t.Fatalf("Offload: %v", err)
 	}
 	oneResult(t, rep, "a.txt", OutcomeOffloaded)
 	mustBeGone(t, filepath.Join(root, "a.txt"))
-	oneFailure(t, oneResult(t, rep, "b.txt", OutcomeNotDurable), "usb", FailureNotVerified)
+	refusal := oneFailure(t, oneResult(t, rep, "b.txt", OutcomeNotDurable), "usb", FailureNotVerified)
 	mustExist(t, filepath.Join(root, "b.txt"))
+	if !strings.Contains(refusal.Advice, "plain `squirrel sync`") || strings.Contains(refusal.Advice, "reset") {
+		t.Errorf("advice = %q, want a plain sync and no reset", refusal.Advice)
+	}
+
+	pushNativeMirror(t, s, root, dst)
+	rep, err = Offload(ctx, s, root, opts)
+	if err != nil {
+		t.Fatalf("Offload after the sync: %v", err)
+	}
+	oneResult(t, rep, "b.txt", OutcomeOffloaded)
 }
 
 // TestOffloadRefusesNativeSFTPMirrorUpFront: a native sftp mirror reads
