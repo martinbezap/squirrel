@@ -378,7 +378,7 @@ func TestAnEncryptedDestinationRefusesAPlainRoot(t *testing.T) {
 		}
 		held := f.rootFiles(t)
 		requireRefusal(t, f.gate(t, "pics", false), "pics/"+volmark.MarkerName)
-		requireRefusal(t, f.gate(t, "pics", true), "empty root")
+		requireRefusal(t, f.gate(t, "pics", true), "use a new folder as the root")
 		if files := f.rootFiles(t); !slices.Equal(files, held) {
 			t.Fatalf("root holds %v, want %v", files, held)
 		}

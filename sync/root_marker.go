@@ -167,10 +167,10 @@ func (h *destinationRoot) ensureRootMarker(ctx context.Context, tr transport, in
 		return h.writeRootMarker(ctx, tr)
 	}
 	if !init {
-		return fmt.Errorf("destination %q: the root holds files, %s among them, and no %s. If this root was pushed to before, sync a volume that is there with --init, which writes the marker back; an encrypted destination otherwise needs an empty root: %w", h.dest.Name, h.where(found), rootMarkerName, ErrRefused)
+		return fmt.Errorf("destination %q: the root holds files, %s among them, and no %s. If this root was pushed to before, sync a volume that is there with --init, which writes the marker back. Otherwise use a new folder as the root, on the same disk if you like, as an encrypted destination starts on an empty one: %w", h.dest.Name, h.where(found), rootMarkerName, ErrRefused)
 	}
 	if err := requireVolumeMarkers(ctx, tr, h.dest, h.names, []string{h.volume}); err != nil {
-		return fmt.Errorf("destination %q: the root holds files, %s among them, and no %s, which --init writes back only from a volume that was pushed there, and volume %q does not show that (%w). Sync a volume that is there with --init, or point the destination at an empty root: %w", h.dest.Name, h.where(found), rootMarkerName, h.volume, err, ErrRefused)
+		return fmt.Errorf("destination %q: the root holds files, %s among them, and no %s, which --init writes back only from a volume that was pushed there, and volume %q does not show that (%w). Sync a volume that is there with --init, or use a new folder as the root, on the same disk if you like: %w", h.dest.Name, h.where(found), rootMarkerName, h.volume, err, ErrRefused)
 	}
 	return h.writeRootMarker(ctx, tr)
 }

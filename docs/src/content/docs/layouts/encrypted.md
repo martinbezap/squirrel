@@ -38,7 +38,8 @@ push of one new small photo makes a pack that shows about how large it is.
 1. Run [`squirrel key new`](/squirrel/reference/cli/#squirrel-key). It writes the
    key file `key.txt` beside the config file, after you have saved a copy of it,
    the **recovery kit**, in your password manager and pasted it back.
-2. Declare the destination with `encrypted = true`, on an empty root.
+2. Declare the destination with `encrypted = true`, on an empty root: on a disk
+   that already holds files, system files included, use a new folder on it.
 3. Run `squirrel sync <volume> --to <destination> --init`.
 
 The key file has to lie outside every volume, or the volume would copy it to its
