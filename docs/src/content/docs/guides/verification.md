@@ -195,16 +195,20 @@ of that volume is refused. Two ways lead back:
   BLAKE3, so `squirrel query <name>` shows the path, and you copy that file to
   `objects/<name>` under the destination root.
 - **Send it again** from this machine:
-  1. **Restore the offloaded files first.**
+  1. **Restore the offloaded files first.** Run `squirrel index <volume>`, so
+     that the restore doesn't replace a file edited since the last index. Then
      `squirrel restore <volume> --from <destination> --in-place` brings back
-     what still reads and names each file it can't. Then `squirrel index <volume>`
-     records them as present, so the next sync sends them.
+     what still reads and names each file it can't, and another
+     `squirrel index <volume>` records them as present, so the next sync sends
+     them.
   2. **Move a changed or unreadable object or pack away**, out of the
      destination root, and keep it: a damaged pack may hold a file the restore
      could not bring back. A push never replaces a file, so it fails by name on
      such a one that it would write again. A missing one needs no such step.
   3. `squirrel destination reset <destination> --yes`, then
      `squirrel sync <volume> --to <destination>` for every volume that uses it.
+     When the reset refuses for offloaded files that step 1 could not restore,
+     add `--forget-offloaded`, which gives them up.
   4. `squirrel verify <destination>` checks everything it holds now. Then
      `squirrel verify ack <destination>` clears the alarm, if one stands: a pass
      can't do that after a reset.

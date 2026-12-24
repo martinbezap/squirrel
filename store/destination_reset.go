@@ -69,6 +69,27 @@ func countDestinationRecordedState(ctx context.Context, q rowQuerier, destinatio
 	return c, nil
 }
 
+// DestinationRecordsContent reports whether the index records an upload of the
+// content to destination, verified or not: a per-hash object, a pack it is a
+// member of, or a mirror path in any state.
+func (s *Store) DestinationRecordsContent(ctx context.Context, contentID int64, destination string) (bool, error) {
+	var has bool
+	err := s.db.QueryRowContext(ctx, `
+		SELECT
+			EXISTS (SELECT 1 FROM remote_objects WHERE content_id = ?1 AND destination = ?2)
+			OR EXISTS (
+				SELECT 1 FROM pack_members pm
+				JOIN remote_packs rp ON rp.pack_id = pm.pack_id
+				WHERE pm.content_id = ?1 AND rp.destination = ?2
+			)
+			OR EXISTS (SELECT 1 FROM remote_paths WHERE content_id = ?1 AND destination = ?2)
+	`, contentID, destination).Scan(&has)
+	if err != nil {
+		return false, fmt.Errorf("lookup upload records of content %d on %q: %w", contentID, destination, err)
+	}
+	return has, nil
+}
+
 // ResetDestination forgets everything the index records about a destination's
 // remote state — its per-content, per-pack and per-mirror-path upload
 // ledgers, its live durability vector, and its push-freshness maxima — so the next sync treats
