@@ -122,7 +122,25 @@ before the catalog means restoring with nothing to verify against; re-pairing
 peers before the index is back means a peer syncing into an empty node.
 
 [`squirrel recover`](/squirrel/reference/cli/#squirrel-recover) sequences them.
-Point it at a destination that carried this machine's syncs:
+
+An [encrypted](/squirrel/layouts/encrypted/) destination needs its key file
+first. Put your config file back, and save the newest
+[recovery kit](/squirrel/layouts/encrypted/#the-key-file-and-the-kit) from your
+password manager as `key.txt` beside it, readable only by you (`chmod 600`).
+Without it `recover` stops:
+
+```
+Error: destination "cloudbox" is encrypted and there is no key file: …
+```
+
+With an older kit, saved before a newer key was added, `recover` still lists the
+snapshots. `--execute` then refuses the newest one and names the older ones that
+open, if the destination still keeps one, for you to pass with `--snapshot`.
+Files written with the newer key stay closed, and later pushes use the old key.
+Without squirrel, see
+[Getting files back without squirrel](/squirrel/layouts/encrypted/#getting-files-back-without-squirrel).
+
+Point `recover` at a destination that carried this machine's syncs:
 
 ```
 squirrel recover --from cloudbox
@@ -172,9 +190,9 @@ Until then, keep the agent stopped, and don't run `squirrel index` and then
 restored as missing and uploads that index, and `recover` then leaves them out.
 If that happened, pass `--snapshot` with a snapshot taken before the failed run,
 while the destination still holds one.
-After installing an older snapshot, a `sync` can fail with "file exists" until
-its run numbers pass those already on the destination; run it again each time.
-Nothing is overwritten.
+After installing an older snapshot, a `sync` can fail on a file that is at its
+name already, until its run numbers pass those on the destination; run it again
+each time. Nothing is overwritten.
 
 Two things it deliberately will not do. It **refuses a peer node as `--from`**:
 recovering a dead *edge* machine is a reverse peer push from the surviving hub
