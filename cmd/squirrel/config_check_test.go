@@ -107,21 +107,42 @@ func TestCLIConfigCheckOffloadSFTPMirror(t *testing.T) {
 	}
 }
 
-// TestCLIConfigCheckOffloadUndeclaredTargetWarns: a required name this
-// config declares neither as a destination nor as a node is a warning, and
-// the check still passes.
-func TestCLIConfigCheckOffloadUndeclaredTargetWarns(t *testing.T) {
+// TestCLIConfigCheckOffloadTargetOutsideSyncToWarns: a required name the
+// volume doesn't sync to is a warning, declared or not, and the check still
+// passes.
+func TestCLIConfigCheckOffloadTargetOutsideSyncToWarns(t *testing.T) {
+	want := "this machine doesn't sync the volume there, so offload frees nothing on it; add it to sync_to or take it out of offload_requires"
+	for name, declared := range map[string]string{
+		"undeclared":  "",
+		"destination": "[destinations.elsewhere]\ntype = \"local\"\nroot = \"/tmp\"\n",
+		"node":        "node_name = \"here\"\n[nodes.elsewhere]\nendpoint = \"https://elsewhere:8443\"\n[nodes.elsewhere.auth]\nbearer = \"tok\"\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			docs := t.TempDir()
+			writeTestFile(t, filepath.Join(docs, "d.txt"), "x")
+			volume := "[volumes.docs]\npath = \"" + docs + "\"\noffload_requires = [\"elsewhere\"]\n"
+			head, tables := "", declared
+			if rest, ok := strings.CutPrefix(declared, "node_name = \"here\"\n"); ok {
+				head, tables = "node_name = \"here\"\n", rest
+			}
+			out := runCLI(t, "--config", writeCheckConfig(t, head+volume+tables), "config", "check")
+			if !strings.Contains(out, "warn  docs → elsewhere  "+want) || !strings.Contains(out, "resolvable, 1 warning") {
+				t.Fatalf("expected one warning on elsewhere:\n%s", out)
+			}
+		})
+	}
+}
+
+// TestCLIConfigCheckOffloadTargetInSyncToIsOK: the volume syncs to the target
+// it requires.
+func TestCLIConfigCheckOffloadTargetInSyncToIsOK(t *testing.T) {
 	docs := t.TempDir()
 	writeTestFile(t, filepath.Join(docs, "d.txt"), "x")
-	cfgPath := writeCheckConfig(t, "[volumes.docs]\npath = \""+docs+"\"\noffload_requires = [\"elsewhere\"]\n")
-
-	out := runCLI(t, "--config", cfgPath, "config", "check")
-	want := "this machine can't push there, so offload frees nothing: take elsewhere out of offload_requires, or declare the target here and sync to it"
-	if !strings.Contains(out, "warn  docs → elsewhere") || !strings.Contains(out, want) {
-		t.Fatalf("expected a warning naming elsewhere:\n%s", out)
-	}
-	if !strings.Contains(out, "resolvable, 1 warning") {
-		t.Fatalf("expected warning summary:\n%s", out)
+	body := "[volumes.docs]\npath = \"" + docs + "\"\nsync_to = [\"usb\"]\noffload_requires = [\"usb\"]\n" +
+		"[destinations.usb]\ntype = \"local\"\nroot = \"" + t.TempDir() + "\"\n"
+	out := runCLI(t, "--config", writeCheckConfig(t, body), "config", "check")
+	if !strings.Contains(out, "ok    docs → usb") || !strings.Contains(out, "all resolvable") {
+		t.Fatalf("expected usb ok:\n%s", out)
 	}
 }
 

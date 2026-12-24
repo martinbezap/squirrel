@@ -580,11 +580,10 @@ Nodes report their endpoint. Whether a peer answers is a sync-time question,
 not one a read-only check can settle — the same way a destination's remote
 reachability is left to the sync that needs it.
 
-Each name in `offload_requires` gets a line too. A name that is neither a
-destination nor a node in this config is a warning: this machine can't push
-there, so [`offload`](#squirrel-offload) frees nothing. Take the name out of
-`offload_requires`, or declare the target here and sync to it. A warning leaves
-the exit code at zero.
+Each name in `offload_requires` gets a line too. A name that isn't in the
+volume's `sync_to` is a warning: this machine doesn't sync the volume there, so
+[`offload`](#squirrel-offload) frees nothing on it. Add the name to `sync_to`,
+or take it out of `offload_requires`. A warning leaves the exit code at zero.
 
 ---
 
