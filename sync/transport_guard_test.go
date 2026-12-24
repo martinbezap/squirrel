@@ -130,6 +130,8 @@ func TestNameGuardBootstrap(t *testing.T) {
 		{"remove the marker", opRemove, "pics/.squirrel-volume", "", false},
 		{"another volume's staged marker", opRename, "docs/.squirrel-staging/volume-marker", "docs/.squirrel-volume", false},
 		{"remove a live file", opRemove, "pics/a.txt", "", false},
+		{"commit without a run number", opRename, "pics/.squirrel-staging/run-0/" + strings.Repeat("ab", 32), "pics/a.txt", false},
+		{"displace without a run number", opRename, "pics/a.txt", "pics/.squirrel-history/run-0/a.txt", false},
 	}
 	g := nameGuard{volumeDir: "pics", bootstrap: true}
 	for _, c := range cases {
