@@ -100,8 +100,8 @@ func (a *rcloneArtifacts) put(ctx context.Context, name, src string, size int64,
 
 // copyArgs are the copyto flags that land name. An object or a pack is named
 // after its content, so a file already at its name is kept and confirmed by
-// the stat that follows: through a crypt overlay a second copy would write new
-// ciphertext over it.
+// the stat that follows; a plain copyto through a crypt overlay would replace
+// it with new ciphertext.
 func (a *rcloneArtifacts) copyArgs(name string) []string {
 	args := concurrencyArgs(a.dest)
 	dir, base := path.Split(name)
