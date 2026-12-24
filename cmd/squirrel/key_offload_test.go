@@ -265,9 +265,53 @@ func TestVerifyAndStatusNameALostKeyAndBothWaysOn(t *testing.T) {
 	if err == nil {
 		t.Fatalf("verify passed:\n%s", out)
 	}
-	wantContains(t, out, "1 file(s) or pack(s) on \"vault\" are intact, but the key file lacks key "+second,
+	wantContains(t, out, "1 file(s) or pack(s) on \"vault\" need key "+second+", which the key file lacks",
 		"run `squirrel verify vault` again", "if no kit holds it, declare a new destination", "lacking_key=1", "ALARM vault")
 	wantContains(t, f.status(), "alarm", "overall: red", "offloadable now: 14 B (1 files)")
+}
+
+// A lost key that keeps the root from opening is a finding of verify all the
+// same, with its alarm, until a pass with the key clears it.
+func TestVerifyNamesALostKeyWhenTheRootDoesNotOpen(t *testing.T) {
+	oneKeyAtATime := pushUnderTwoKeys
+	bothKeysFirst := func(f *offloadFixture) {
+		f.newKeys(2)
+		f.push("one")
+	}
+	for name, c := range map[string]struct {
+		push func(*offloadFixture)
+		// lost are the keys that lose takes away, by their place in the file.
+		lose  func(*offloadFixture)
+		lost  []int
+		files int
+	}{
+		"the first key": {push: oneKeyAtATime, lost: []int{0}, files: 2, lose: func(f *offloadFixture) {
+			f.setKeyFile(keyFileWithout(f.keyFile(), 0), 0o600)
+			f.checkKitOfKeyFile()
+		}},
+		"every key":                 {push: oneKeyAtATime, lost: []int{0, 1}, files: 2, lose: (*offloadFixture).removeKeyFile},
+		"the key of the first push": {push: bothKeysFirst, lost: []int{1}, files: 1, lose: (*offloadFixture).loseSecondKey},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newOffloadFixture(t, `"vault"`)
+			c.push(f)
+			kit, prints := f.keyFile(), f.fingerprints()
+			c.lose(f)
+
+			out, err := f.squirrelErr("verify", "vault")
+			if err == nil {
+				t.Fatalf("verify passed:\n%s", out)
+			}
+			wantContains(t, out, fmt.Sprintf("%d file(s) or pack(s) on \"vault\" need key", c.files), "ALARM vault")
+			for _, i := range c.lost {
+				wantContains(t, out, prints[i])
+			}
+			wantContains(t, f.status(), "overall: red")
+
+			f.setKeyFile(kit, 0o600)
+			wantContains(t, f.squirrel("verify", "vault"), "lacking_key=0", "standing alarm cleared")
+		})
+	}
 }
 
 // A lost key costs the files that need it, and the others are freed.

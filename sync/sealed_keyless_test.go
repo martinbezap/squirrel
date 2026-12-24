@@ -28,8 +28,8 @@ func TestVerifyReportsWhatTheKeyFileHasNoKeyFor(t *testing.T) {
 		if rep.LackingKey != 2 || !slices.Equal(rep.LackedKeys, []string{second}) || rep.Clean() || !rep.AlarmRaised {
 			t.Fatalf("rep = %+v; want 2 files lacking %s and an alarm", rep, second)
 		}
-		if rep.Verified != 1 || rep.PacksVerified != 1 || len(rep.Mismatched)+len(rep.PackMismatched) != 0 {
-			t.Fatalf("rep = %+v; want the one object and pack of the first key verified", rep)
+		if rep.Verified != 2 || rep.PacksVerified != 2 || len(rep.Mismatched)+len(rep.PackMismatched) != 0 {
+			t.Fatalf("rep = %+v; want every stored file verified as recorded", rep)
 		}
 		if n := f.eligible(t); n != 3 {
 			t.Fatalf("%d files count as safe, want the 3 whose keys are there", n)
