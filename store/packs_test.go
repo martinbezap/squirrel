@@ -67,65 +67,95 @@ func TestInsertPacksRoundTrip(t *testing.T) {
 	}
 }
 
-// TestHasPackMember: the pack-once gate reports content unpacked before the
-// insert and packed after, and GetPackMember returns the placement.
-func TestHasPackMember(t *testing.T) {
+// TestInsertPacksReusesRecordedPack: a second run assembling the same bundle,
+// for another destination, keeps the recorded pack and its members.
+func TestInsertPacksReusesRecordedPack(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()
 	vID := makeVolume(t, s, "/v")
-	runID := makeRun(t, s, vID)
-	c1 := packContentFixture(t, s, vID, runID, "a.txt", 0xb1)
-
-	if has, err := s.HasPackMember(ctx, c1); err != nil || has {
-		t.Fatalf("HasPackMember before = %v (err %v), want false", has, err)
+	first := makeRun(t, s, vID)
+	second := makeRun(t, s, vID)
+	c1 := packContentFixture(t, s, vID, first, "a.txt", 0xa1)
+	for _, runID := range []int64{first, second} {
+		if err := s.InsertPacks(ctx, []PackWrite{{
+			Pack:    Pack{PackKey: packKey(0x01), SizeBytes: 50, CreatedRunID: runID},
+			Members: []PackMember{{ContentID: c1, ByteOffset: 512, ByteLength: 1}},
+		}}); err != nil {
+			t.Fatalf("InsertPacks run %d: %v", runID, err)
+		}
 	}
-	if _, err := s.GetPackMember(ctx, c1); !errors.Is(err, sql.ErrNoRows) {
-		t.Fatalf("GetPackMember before = %v, want ErrNoRows", err)
+	pack, err := s.GetPackByKey(ctx, packKey(0x01))
+	if err != nil || pack.CreatedRunID != first {
+		t.Fatalf("pack = %+v (err %v), want the one run %d recorded", pack, err, first)
 	}
-
-	if err := s.InsertPacks(ctx, []PackWrite{{
-		Pack:    Pack{PackKey: packKey(0x22), SizeBytes: 9, MemberCount: 1, CreatedRunID: runID},
-		Members: []PackMember{{ContentID: c1, ByteOffset: 512, ByteLength: 1}},
-	}}); err != nil {
-		t.Fatalf("InsertPacks: %v", err)
-	}
-
-	if has, err := s.HasPackMember(ctx, c1); err != nil || !has {
-		t.Fatalf("HasPackMember after = %v (err %v), want true", has, err)
-	}
-	m, err := s.GetPackMember(ctx, c1)
-	if err != nil || m.ByteOffset != 512 || m.ByteLength != 1 {
-		t.Fatalf("GetPackMember after = %+v (err %v), want offset 512 length 1", m, err)
+	members, err := s.ListPackMembers(ctx, pack.ID)
+	if err != nil || len(members) != 1 {
+		t.Fatalf("members = %+v (err %v), want one", members, err)
 	}
 }
 
-// TestInsertPacksRejectsSecondPackForContent: pack_members' primary key on
-// content_id enforces packed-exactly-once — a second pack claiming the same
-// content fails, and because the insert is transactional the second pack's
-// row does not land either.
-func TestInsertPacksRejectsSecondPackForContent(t *testing.T) {
+// landPack records one single-member pack as a sync to destination does, and
+// returns its id.
+func landPack(t *testing.T, s *Store, vID, contentID int64, destination string, key byte) int64 {
+	t.Helper()
+	ctx := context.Background()
+	runID, err := s.BeginRun(ctx, RunKindSync, vID, destination, false)
+	if err != nil {
+		t.Fatalf("BeginRun: %v", err)
+	}
+	if err := s.InsertPacks(ctx, []PackWrite{{
+		Pack:    Pack{PackKey: packKey(key), SizeBytes: 50, CreatedRunID: runID},
+		Members: []PackMember{{ContentID: contentID, ByteOffset: 512, ByteLength: 1}},
+	}}); err != nil {
+		t.Fatalf("InsertPacks: %v", err)
+	}
+	pack, err := s.GetPackByKey(ctx, packKey(key))
+	if err != nil {
+		t.Fatalf("GetPackByKey: %v", err)
+	}
+	if err := s.InsertRemotePack(ctx, RemotePack{PackID: pack.ID, Destination: destination, UploadedRunID: runID}); err != nil {
+		t.Fatalf("InsertRemotePack: %v", err)
+	}
+	return pack.ID
+}
+
+// TestGetPackMemberPerDestination: one content sits in a pack per destination,
+// and each destination is pointed at the bytes it holds, with or without
+// upload records.
+func TestGetPackMemberPerDestination(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()
 	vID := makeVolume(t, s, "/v")
 	runID := makeRun(t, s, vID)
-	c1 := packContentFixture(t, s, vID, runID, "a.txt", 0xc1)
+	c1 := packContentFixture(t, s, vID, runID, "a.txt", 0xa1)
+	requirePack := func(destination string, want int64) {
+		t.Helper()
+		m, err := s.GetPackMember(ctx, c1, destination)
+		if err != nil || m.PackID != want {
+			t.Fatalf("GetPackMember(%q) = %+v (err %v), want pack %d", destination, m, err, want)
+		}
+	}
+	if _, err := s.GetPackMember(ctx, c1, "one"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("GetPackMember of unpacked content = %v, want ErrNoRows", err)
+	}
 
-	if err := s.InsertPacks(ctx, []PackWrite{{
-		Pack:    Pack{PackKey: packKey(0x33), SizeBytes: 9, MemberCount: 1, CreatedRunID: runID},
-		Members: []PackMember{{ContentID: c1, ByteOffset: 512, ByteLength: 1}},
-	}}); err != nil {
-		t.Fatalf("first InsertPacks: %v", err)
+	one := landPack(t, s, vID, c1, "one", 0x01)
+	two := landPack(t, s, vID, c1, "two", 0x02)
+	requirePack("one", one)
+	requirePack("two", two)
+
+	if err := s.InsertRemoteObject(ctx, RemoteObject{ContentID: c1, Destination: "objects", UploadedRunID: runID}); err != nil {
+		t.Fatalf("InsertRemoteObject: %v", err)
 	}
-	err := s.InsertPacks(ctx, []PackWrite{{
-		Pack:    Pack{PackKey: packKey(0x44), SizeBytes: 9, MemberCount: 1, CreatedRunID: runID},
-		Members: []PackMember{{ContentID: c1, ByteOffset: 512, ByteLength: 1}},
-	}})
-	if err == nil {
-		t.Fatalf("second InsertPacks for the same content unexpectedly succeeded")
+	if _, err := s.GetPackMember(ctx, c1, "objects"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("GetPackMember where the content is an object = %v, want ErrNoRows", err)
 	}
-	if _, err := s.GetPackByKey(ctx, packKey(0x44)); !errors.Is(err, sql.ErrNoRows) {
-		t.Fatalf("rolled-back pack still present: %v", err)
+
+	if _, _, err := s.ResetDestination(ctx, "one"); err != nil {
+		t.Fatalf("ResetDestination: %v", err)
 	}
+	requirePack("one", one)
+	requirePack("unknown", two)
 }
 
 // TestInsertPacksRejectsBadKey: a pack key that is not 32 bytes is refused

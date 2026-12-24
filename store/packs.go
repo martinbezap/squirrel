@@ -24,9 +24,9 @@ type Pack struct {
 // PackMember locates one content inside a pack's uncompressed tar:
 // ByteOffset is where the member's data begins and ByteLength its size, so
 // a reader that decompresses the pack can slice the content back out
-// without stock tar. The PRIMARY KEY on content_id enforces that a given
-// content is packed exactly once — its offset/length can never become
-// ambiguous — so the packed writer relies on this to never re-pack.
+// without stock tar. One content sits in one pack or several: each packed
+// destination receives its own copy, and destinations that were sent
+// different content sets get different packs.
 type PackMember struct {
 	ContentID  int64
 	PackID     int64
@@ -47,9 +47,10 @@ type PackWrite struct {
 // half-recorded (which would make some content look packed and some not).
 // The packed writer calls this only after every pack, the placement map,
 // and the manifest segment have confirmed landing at the destination, so a
-// recorded pack_members row always has its bytes offsite. Content is packed
-// at most once (the pack_members primary key on content_id), so a duplicate
-// content fails the insert rather than silently repointing it.
+// recorded pack_members row always has its bytes offsite. A pack whose key
+// is already recorded is kept as it is: assembly is deterministic, so a
+// second destination sent the same content set produces the same bytes,
+// and with them the same members.
 func (s *Store) InsertPacks(ctx context.Context, writes []PackWrite) error {
 	if len(writes) == 0 {
 		return nil
@@ -60,33 +61,48 @@ func (s *Store) InsertPacks(ctx context.Context, writes []PackWrite) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 	for _, w := range writes {
-		if len(w.Pack.PackKey) != 32 {
-			return fmt.Errorf("insert pack: pack_key must be 32 bytes, got %d", len(w.Pack.PackKey))
-		}
-		// Derive member_count from the members actually inserted rather than
-		// trusting the caller's field, so the stored count can never drift
-		// from the pack_members rows that reference this pack.
-		res, err := tx.ExecContext(ctx, `
-			INSERT INTO packs (pack_key, size_bytes, member_count, created_run_id)
-			VALUES (?, ?, ?, ?)
-		`, w.Pack.PackKey, w.Pack.SizeBytes, int64(len(w.Members)), w.Pack.CreatedRunID)
-		if err != nil {
-			return fmt.Errorf("insert pack: %w", err)
-		}
-		packID, err := res.LastInsertId()
-		if err != nil {
-			return fmt.Errorf("insert pack id: %w", err)
-		}
-		for _, m := range w.Members {
-			if _, err := tx.ExecContext(ctx, `
-				INSERT INTO pack_members (content_id, pack_id, byte_offset, byte_length)
-				VALUES (?, ?, ?, ?)
-			`, m.ContentID, packID, m.ByteOffset, m.ByteLength); err != nil {
-				return fmt.Errorf("insert pack member content %d: %w", m.ContentID, err)
-			}
+		if err := insertPackTx(ctx, tx, w); err != nil {
+			return err
 		}
 	}
 	return tx.Commit()
+}
+
+func insertPackTx(ctx context.Context, tx *sql.Tx, w PackWrite) error {
+	if len(w.Pack.PackKey) != 32 {
+		return fmt.Errorf("insert pack: pack_key must be 32 bytes, got %d", len(w.Pack.PackKey))
+	}
+	// Derive member_count from the members actually inserted rather than
+	// trusting the caller's field, so the stored count can never drift
+	// from the pack_members rows that reference this pack.
+	res, err := tx.ExecContext(ctx, `
+		INSERT INTO packs (pack_key, size_bytes, member_count, created_run_id)
+		VALUES (?, ?, ?, ?)
+		ON CONFLICT (pack_key) DO NOTHING
+	`, w.Pack.PackKey, w.Pack.SizeBytes, int64(len(w.Members)), w.Pack.CreatedRunID)
+	if err != nil {
+		return fmt.Errorf("insert pack: %w", err)
+	}
+	inserted, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("insert pack rows: %w", err)
+	}
+	if inserted == 0 {
+		return nil
+	}
+	packID, err := res.LastInsertId()
+	if err != nil {
+		return fmt.Errorf("insert pack id: %w", err)
+	}
+	for _, m := range w.Members {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO pack_members (content_id, pack_id, byte_offset, byte_length)
+			VALUES (?, ?, ?, ?)
+		`, m.ContentID, packID, m.ByteOffset, m.ByteLength); err != nil {
+			return fmt.Errorf("insert pack member content %d: %w", m.ContentID, err)
+		}
+	}
+	return nil
 }
 
 // HasPackMember reports whether the content is already packed on some pack.
@@ -109,14 +125,29 @@ func (s *Store) HasPackMember(ctx context.Context, contentID int64) (bool, error
 	return true, nil
 }
 
-// GetPackMember returns the placement of one content, or sql.ErrNoRows when
-// the content is not packed.
-func (s *Store) GetPackMember(ctx context.Context, contentID int64) (PackMember, error) {
+// GetPackMember returns the placement a restore of the content from
+// destination reads: the member in a pack recorded on the destination;
+// otherwise sql.ErrNoRows when the content is recorded there as its own
+// object; otherwise, for a destination whose upload records were reset while
+// its root kept the data, the member in the newest pack a sync to it created,
+// or failing that in the newest pack. sql.ErrNoRows also means the content is
+// in no pack.
+func (s *Store) GetPackMember(ctx context.Context, contentID int64, destination string) (PackMember, error) {
 	var m PackMember
 	err := s.db.QueryRowContext(ctx, `
-		SELECT content_id, pack_id, byte_offset, byte_length
-		FROM pack_members WHERE content_id = ?
-	`, contentID).Scan(&m.ContentID, &m.PackID, &m.ByteOffset, &m.ByteLength)
+		SELECT pm.content_id, pm.pack_id, pm.byte_offset, pm.byte_length
+		FROM pack_members pm
+		JOIN packs p ON p.id = pm.pack_id
+		JOIN runs r ON r.id = p.created_run_id
+		LEFT JOIN remote_packs rp ON rp.pack_id = pm.pack_id AND rp.destination = ?
+		WHERE pm.content_id = ?
+		  AND (rp.pack_id IS NOT NULL OR NOT EXISTS (
+			SELECT 1 FROM remote_objects ro
+			WHERE ro.content_id = pm.content_id AND ro.destination = ?
+		  ))
+		ORDER BY rp.pack_id IS NULL, r.destination IS NOT ?, pm.pack_id DESC
+		LIMIT 1
+	`, destination, contentID, destination, destination).Scan(&m.ContentID, &m.PackID, &m.ByteOffset, &m.ByteLength)
 	return m, err
 }
 
