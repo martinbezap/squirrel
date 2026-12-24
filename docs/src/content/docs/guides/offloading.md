@@ -38,6 +38,11 @@ A file is freed on proof this machine recorded itself: its own syncs to a target
 and its own verify passes over it. So name targets that this machine syncs to,
 either a destination or a peer node that received the files from here.
 
+For a peer node, what counts is that this machine sent it the file. A file
+deleted on the peer afterwards is still freed here until the next sync, and that
+sync notices the deletion only once the peer has indexed. So index on the peer
+and sync from here right before you offload.
+
 What a peer reports about its destinations arrives with the
 [peer durability pull](/squirrel/guides/peer-sync/#pull-durability), shows in
 [`squirrel status`](/squirrel/reference/cli/#squirrel-status), and frees
