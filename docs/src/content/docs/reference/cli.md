@@ -32,6 +32,8 @@ squirrel conflicts resolve <volume> <path>
 squirrel restore <volume>            [--from NAME] [--to PATH] [--dry-run] [--in-place]
 squirrel recover --from NAME         [--snapshot NAME] [--execute] [--yes] [--force]
 squirrel destination reset <dest>    [--yes] [--dry-run]
+squirrel key new
+squirrel key check
 squirrel audit   [<volume>]          [--deep | --folders]
 squirrel config check
 squirrel node pair <peer>            [--local-endpoint URL] [--peer-endpoint URL]
@@ -53,8 +55,8 @@ Commands split into two families ([UX principle 2](https://github.com/mbertschle
 `config check`, `peer-sync history`, `db schema`, `db check`, `tui`) is safe at
 any time and mutates nothing; **change** (`sync --init`, `offload`, `restore`,
 `recover --execute`, `destination reset`, `conflicts resolve`, `verify ack`,
-`db restore`, `agent cert`, `node pair`) is deliberate and typed by hand on
-purpose. `recover` without `--execute` belongs to the introspection half: it
+`db restore`, `agent cert`, `node pair`, `key new`, `key check`) is deliberate
+and typed by hand on purpose. `recover` without `--execute` belongs to the introspection half: it
 answers "what is recoverable here" and stops.
 
 [`verify`](#squirrel-verify) straddles the two on purpose, and is listed in
@@ -149,6 +151,24 @@ config on disk has changed; the agent applied what it could and agent.auth.token
 The same line reports an edit the agent could not adopt at all — a file that no
 longer parses — in which case it is still running the last config it loaded.
 
+A config with an [encrypted destination or a key file](#squirrel-key) can add
+lines above the grid too. Three states of the key file hold the report at amber,
+on every scope: it lacks a key that a kit check recorded, it can't be read as a
+key file, or other users can read it.
+
+```
+the key file /home/you/.squirrel/key.txt lacks key 3f9a0c2b51d7e846, which a kit check recorded: copy it back from your recovery kit to its place, then run `squirrel key check`
+```
+
+With an encrypted destination, a reminder asks for a
+[kit check](#squirrel-key-check) once the last match is more than 30 days old,
+when there is none, or when the key file holds a key no check has seen. It only
+reminds: the traffic light and the exit code stay as they are.
+
+```
+kit check due (last: 34 days ago): run `squirrel key check`
+```
+
 Below the target grid, a **fleet** block answers where else the volume lives —
 the other machines as well as the destinations — and how current each copy is
 relative to this one:
@@ -199,7 +219,7 @@ check without parsing the grid:
 | Exit | Level | Meaning |
 |---|---|---|
 | `0` | green / neutral | Caught up within cadence and durable where policy requires; nothing to report. |
-| `1` | amber | Not caught up yet, needs a one-time bootstrap, evidence aged past policy, or the agent's config has drifted from the file on disk. Recoverable and expected. |
+| `1` | amber | Not caught up yet, needs a one-time bootstrap, evidence aged past policy, the agent's config has drifted from the file on disk, or the key file needs attention. Recoverable and expected. |
 | `2` | red | A latched alarm, a failed or regressed sync, or a pair far past its cadence. |
 
 Passing a volume name scopes both the grid and the exit code to that volume, so
@@ -511,6 +531,70 @@ Use it to recover a wrecked or repointed destination — see
 
 ---
 
+## squirrel key
+
+**Make the encryption key and check its recovery kit.**
+
+An encrypted destination opens with the **key file**, `key.txt` beside the config
+file. A copy of that file in a password manager is the **recovery kit**. When
+both are lost, nothing encrypted can ever be opened. Keep beside the kit what a
+new machine needs to reach the destination: the config file, the server login,
+the host key line and every `{ env = … }` secret.
+
+On its own the command prints help.
+
+### squirrel key new
+
+**Make a key, and write it once its recovery kit is pasted back.**
+
+```
+squirrel key new
+```
+
+Takes no arguments, has no flags and runs only in a terminal. It shows the kit,
+which is the whole new content of the key file, and waits for it to be pasted
+back from the password manager: paste, then press Ctrl-D. The paste is not
+shown. The key file is written, readable only by you, when the paste holds the
+same keys. A different paste is asked for again; Ctrl-C gives up and writes
+nothing. The kit stays in the terminal's scrollback, so clear it afterwards.
+
+With a key file, the new key goes after the old ones and the new kit replaces
+the old one. Without one, save an existing kit as `key.txt` instead.
+
+It refuses while the key file lacks a key that a
+[kit check](#squirrel-key-check) recorded, so a new kit can't replace the last
+copy of that key.
+
+### squirrel key check
+
+**Compare your recovery kit with the key file.**
+
+```
+squirrel key check
+<your password manager's tool> | squirrel key check
+```
+
+Takes no arguments and has no flags. It reads the kit from standard input: a
+terminal, where you paste it and press Ctrl-D, or a pipe. It compares both ways
+and names a key the kit lacks, a key the key file lacks, and a different first
+key (it names every file) or last key (it encrypts every new one). Comments,
+blank lines, spaces around a line and line ends don't count.
+
+A match is recorded as an `audit` run with a `kit-check` note that lists the
+*key fingerprint* of every key: 16 hex digits of the BLAKE3 hash of its public
+half. The newest note is what squirrel expects a key file to hold. A mismatch
+records nothing and exits with an error.
+
+| What the check finds | What it does |
+|---|---|
+| The key file lacks a recorded key, the kit holds it | Names it. Copy its line from the kit to its place, then check again. |
+| Neither holds a recorded key | Says the files written with it are lost, and records the keys that are left. |
+| No key file, a kit is pasted | Asks you to save the kit as `key.txt`, readable only by you. |
+| No key file, Ctrl-D with nothing pasted | Records that every key is lost. `squirrel key new` then works again; push to an empty root. |
+| A pipe gives nothing | Records nothing: the tool that feeds the pipe may have failed. |
+
+---
+
 ## squirrel audit
 
 **Walk a volume looking for out-of-band drift since the last index.**
@@ -562,6 +646,10 @@ nodes (0)
 
 1 volumes, 1 destinations, 0 nodes — all resolvable
 ```
+
+With a key file or an encrypted destination, a `key file` section says `ok`, or
+warns that other users can read the file, that it can't be read as a key file,
+or that it is missing.
 
 Nodes report their endpoint. Whether a peer answers is a sync-time question,
 not one a read-only check can settle — the same way a destination's remote
