@@ -2,14 +2,18 @@ package sync
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/offload"
+	"github.com/mbertschler/squirrel/status"
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -454,19 +458,31 @@ func TestVerifyMirrorSaysWhyTheAlarmStaysWithNothingLeftToCheck(t *testing.T) {
 	}
 }
 
-// TestVerifyMirrorRaisesTheAlarmForAReapedRun: an agent that starts during a
-// pass marks its run aborted, and what the pass found still raises the alarm.
-func TestVerifyMirrorRaisesTheAlarmForAReapedRun(t *testing.T) {
-	ctx := context.Background()
+// offloadedMirror is a pushed mirror of two files with a.txt offloaded, so
+// that its copy is the only one.
+func offloadedMirror(t *testing.T) *mirrorFixture {
+	t.Helper()
 	f := setupMirrorFixture(t)
 	f.write(t, "a.txt", "first")
 	f.write(t, "b.txt", "beta")
 	f.index(t)
 	f.mustPush(t)
 	f.offload(t, "a.txt")
+	return f
+}
+
+func (f *mirrorFixture) loseOnlyCopy(t *testing.T) {
+	t.Helper()
 	if err := os.Remove(f.dest("a.txt")); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// passUpToItsOutcome runs a mirror verify pass and leaves its outcome to be
+// recorded.
+func (f *mirrorFixture) passUpToItsOutcome(t *testing.T) RemoteVerifyReport {
+	t.Helper()
+	ctx := context.Background()
 	runID, err := f.store.BeginRemoteVerifyRun(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -480,6 +496,22 @@ func TestVerifyMirrorRaisesTheAlarmForAReapedRun(t *testing.T) {
 	if err := pass.run(ctx, rows); err != nil {
 		t.Fatal(err)
 	}
+	return rep
+}
+
+func cancelledContext() context.Context {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	return ctx
+}
+
+// TestVerifyMirrorRaisesTheAlarmForAReapedRun: an agent that starts during a
+// pass marks its run aborted, and what the pass found still raises the alarm.
+func TestVerifyMirrorRaisesTheAlarmForAReapedRun(t *testing.T) {
+	ctx := context.Background()
+	f := offloadedMirror(t)
+	f.loseOnlyCopy(t)
+	rep := f.passUpToItsOutcome(t)
 	if _, err := f.store.AbortRunningRuns(ctx, "reaped"); err != nil {
 		t.Fatal(err)
 	}
@@ -499,5 +531,75 @@ func TestVerifyMirrorRaisesTheAlarmForAReapedRun(t *testing.T) {
 	}
 	if _, err := f.store.GetDestinationAlarm(ctx, "usb"); !store.IsNotFound(err) {
 		t.Errorf("alarm after ack = %v, want none", err)
+	}
+}
+
+// TestVerifyMirrorRecordsTheFindingsOfACancelledPass: a loss found before the
+// interruption raises the alarm, and status stays red after a second pass.
+func TestVerifyMirrorRecordsTheFindingsOfACancelledPass(t *testing.T) {
+	ctx := context.Background()
+	f := offloadedMirror(t)
+	f.loseOnlyCopy(t)
+	rep := f.passUpToItsOutcome(t)
+
+	cancelled := cancelledContext()
+	if err := recordVerifyOutcome(cancelled, f.store, &rep, cancelled.Err()); err != nil {
+		t.Fatalf("recordVerifyOutcome: %v", err)
+	}
+	if !rep.AlarmRaised {
+		t.Fatalf("rep = %+v, want the alarm raised", rep)
+	}
+	f.verify(t)
+	report, err := status.Build(ctx, f.store, &config.Config{
+		Volumes:      map[string]*config.Volume{"pics": f.pair.Volume},
+		Destinations: map[string]*config.Destination{"usb": f.pair.Destination},
+	})
+	if err != nil || len(report.Volumes) != 1 || report.Volumes[0].Level() != status.LevelCritical {
+		t.Fatalf("status = %+v, %v; want one red volume", report.Volumes, err)
+	}
+}
+
+// TestVerifyMirrorRecordsNothingForACancelledCleanPass: an interruption with
+// nothing found raises no alarm and leaves status as it was.
+func TestVerifyMirrorRecordsNothingForACancelledCleanPass(t *testing.T) {
+	ctx := context.Background()
+	f := offloadedMirror(t)
+	rep := f.passUpToItsOutcome(t)
+
+	cancelled := cancelledContext()
+	if err := recordVerifyOutcome(cancelled, f.store, &rep, cancelled.Err()); !errors.Is(err, context.Canceled) {
+		t.Fatalf("recordVerifyOutcome = %v, want context.Canceled", err)
+	}
+	if _, err := f.store.GetDestinationAlarm(ctx, "usb"); !store.IsNotFound(err) {
+		t.Errorf("alarm = %v, want none", err)
+	}
+	failures, err := f.store.StandingVerifyFailures(ctx)
+	if err != nil || len(failures) != 0 {
+		t.Errorf("failures = %+v, %v; want none", failures, err)
+	}
+}
+
+// TestVerifyMirrorGivesUpRecordingOnABusyDatabase: the agent's shutdown waits
+// for the outcome, so a held write lock ends the attempt.
+func TestVerifyMirrorGivesUpRecordingOnABusyDatabase(t *testing.T) {
+	f := offloadedMirror(t)
+	f.loseOnlyCopy(t)
+	rep := f.passUpToItsOutcome(t)
+	other, err := sql.Open("sqlite", f.store.Path()+"?_txlock=immediate")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = other.Close() }()
+	lock, err := other.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lock.Rollback() }()
+
+	start := time.Now()
+	cancelled := cancelledContext()
+	err = recordVerifyOutcome(cancelled, f.store, &rep, cancelled.Err())
+	if took := time.Since(start); err == nil || took > 11*time.Second {
+		t.Fatalf("recordVerifyOutcome = %v after %v, want an error within 11s", err, took)
 	}
 }
