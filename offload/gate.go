@@ -198,7 +198,7 @@ func localRoute(target string, kind FailureKind) string {
 	case FailureNotPushed:
 		return fmt.Sprintf("the next whole-volume sync to %s covers it", target)
 	case FailureEvidenceStale:
-		return fmt.Sprintf("a verify pass over %s re-stamps the evidence here", target)
+		return fmt.Sprintf("a verify pass over %s with nothing `unchecked` re-stamps the evidence here", target)
 	default:
 		return fmt.Sprintf("a whole-volume sync to %s records the evidence here", target)
 	}
