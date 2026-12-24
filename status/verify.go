@@ -25,7 +25,7 @@ func applyVerifyFailures(vs *VolumeStatus, cfg *config.Config, failures map[stri
 		if !failed || destination == nil || !destination.Verifiable() {
 			continue
 		}
-		t.VerifyFailure = &VerifyFailure{Ago: now.Sub(time.Unix(0, failure.EndedAtNs)), Reason: failure.Reason}
+		t.VerifyFailure = &VerifyFailure{Ago: now.Sub(time.Unix(0, failure.RecordedAtNs)), Reason: failure.Reason}
 		t.SyncLevel = worst(t.SyncLevel, LevelWarn)
 	}
 }

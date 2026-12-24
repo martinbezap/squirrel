@@ -3,69 +3,73 @@ package store
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 )
 
-// VerifyFailure is a `verify` pass over a destination that did not end in
-// success and that no later pass has answered.
+// VerifyFailure is what stands against a destination after a `verify` pass
+// over it that did not end in success.
 type VerifyFailure struct {
-	RunID     int64
-	Reason    string
-	EndedAtNs int64
+	Reason       string
+	RecordedAtNs int64
+	// FoundLoss is set when the pass counted something missing or changed.
+	FoundLoss bool
+	// aboutFiles is set when only a pass with nothing unchecked can answer.
+	aboutFiles bool
 }
 
-// verifyRecord is one finished verify pass or destination reset.
+var lossCounted = regexp.MustCompile(`(missing|mismatched|changed)=[1-9]`)
+
+// verifyRecord is one verify pass that is no longer running, or one
+// destination reset.
 type verifyRecord struct {
-	VerifyFailure
-	transition, note, status string
+	transition, note, status, reason string
+	startedAtNs, recordedAtNs        int64
 }
 
 // StandingVerifyFailures returns the standing verify failure of each
-// destination that has one, keyed by destination name. A later pass answers a
-// failure when it succeeds with nothing left unchecked, and so does a reset of
-// the destination, which drops the records the failure was about. Running and
-// aborted passes decide nothing.
+// destination that has one, keyed by destination name. A pass that did not
+// succeed sets it, and a reset of the destination drops it. A successful pass
+// drops it when it started after the failure was recorded and, for a failure
+// about files, left nothing unchecked.
 func (s *Store) StandingVerifyFailures(ctx context.Context) (map[string]VerifyFailure, error) {
 	records, err := s.verifyAndResetRecords(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list verify passes: %w", err)
 	}
-	lastReset := map[string]int64{}
-	for _, r := range records {
-		if r.transition == TransitionResetDestination {
-			destination := noteDestination(r.note)
-			lastReset[destination] = max(lastReset[destination], r.RunID)
-		}
-	}
-	failures := map[string]VerifyFailure{}
-	answered := map[string]bool{}
+	standing := map[string]VerifyFailure{}
 	for _, r := range records {
 		destination := noteDestination(r.note)
+		before := standing[destination]
+		unchecked := !strings.Contains(r.note, " unchecked=0 ")
 		switch {
-		case r.transition != TransitionVerifyDestination || answered[destination] || r.RunID < lastReset[destination]:
+		case r.transition == TransitionResetDestination:
+			delete(standing, destination)
 		case r.status != RunStatusSuccess:
-			failures[destination], answered[destination] = r.VerifyFailure, true
-		case readEverything(r.note):
-			answered[destination] = true
+			standing[destination] = VerifyFailure{
+				Reason: r.reason, RecordedAtNs: r.recordedAtNs, FoundLoss: lossCounted.MatchString(r.note),
+				aboutFiles: before.aboutFiles || r.status != RunStatusFailed || unchecked,
+			}
+		case r.startedAtNs > before.RecordedAtNs && !(before.aboutFiles && unchecked):
+			delete(standing, destination)
 		}
 	}
-	return failures, nil
+	return standing, nil
 }
 
-// verifyAndResetRecords returns every verify pass that reached an outcome and
-// every destination reset, the latest recorded first.
+// verifyAndResetRecords returns every verify pass that is no longer running
+// and every destination reset, in the order they were recorded.
 func (s *Store) verifyAndResetRecords(ctx context.Context) ([]verifyRecord, error) {
 	return queryRows(ctx, s.db, `
-		SELECT a.run_id, a.transition, a.note, r.status, COALESCE(r.error, ''), r.ended_at_ns
+		SELECT a.transition, a.note, r.status, COALESCE(r.error, ''), r.started_at_ns, a.at_ns
 		FROM runs_audit a JOIN runs r ON r.id = a.run_id
-		WHERE a.transition IN (?, ?) AND r.status IN (?, ?, ?)
-		ORDER BY a.id DESC
+		WHERE a.transition IN (?, ?) AND r.status <> ?
+		ORDER BY a.id
 	`, func(sc rowScanner) (verifyRecord, error) {
 		var r verifyRecord
-		err := sc.Scan(&r.RunID, &r.transition, &r.note, &r.status, &r.Reason, &r.EndedAtNs)
+		err := sc.Scan(&r.transition, &r.note, &r.status, &r.reason, &r.startedAtNs, &r.recordedAtNs)
 		return r, err
-	}, TransitionVerifyDestination, TransitionResetDestination,
-		RunStatusSuccess, RunStatusPartial, RunStatusFailed)
+	}, TransitionVerifyDestination, TransitionResetDestination, RunStatusRunning)
 }
 
 // noteDestination reads the destination a verify or reset note opens with. A
@@ -73,14 +77,4 @@ func (s *Store) verifyAndResetRecords(ctx context.Context) ([]verifyRecord, erro
 func noteDestination(note string) string {
 	name, _, _ := strings.Cut(strings.TrimPrefix(note, "destination="), " ")
 	return strings.Trim(name, `"`)
-}
-
-// readEverything reports whether a verify note counts nothing as unchecked.
-func readEverything(note string) bool {
-	for _, counter := range strings.Fields(note) {
-		if unchecked, ok := strings.CutPrefix(counter, "unchecked="); ok {
-			return unchecked == "0"
-		}
-	}
-	return true
 }

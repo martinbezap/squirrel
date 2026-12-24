@@ -12,25 +12,24 @@ type recordedPass struct {
 const (
 	fullPass    = "objects=1 verified=1 unchecked=0 paths=0"
 	partialRead = "objects=1 verified=0 unchecked=1 paths=0"
+	lostObject  = "objects=1 verified=0 missing=1 unchecked=0 paths=0"
 	// resetStep and runningPass stand for history that is no finished pass.
 	resetStep   = "reset"
 	runningPass = "running"
 )
 
-func recordVerifyPass(t *testing.T, s *Store, destination string, p recordedPass) int64 {
+func beginVerifyPass(t *testing.T, s *Store) int64 {
 	t.Helper()
-	ctx := context.Background()
-	if p.status == resetStep {
-		runID, _, err := s.ResetDestination(ctx, destination)
-		if err != nil {
-			t.Fatalf("reset: %v", err)
-		}
-		return runID
-	}
-	runID, err := s.BeginRemoteVerifyRun(ctx)
+	runID, err := s.BeginRemoteVerifyRun(context.Background())
 	if err != nil {
 		t.Fatalf("begin: %v", err)
 	}
+	return runID
+}
+
+func endVerifyPass(t *testing.T, s *Store, runID int64, destination string, p recordedPass) {
+	t.Helper()
+	ctx := context.Background()
 	if err := s.AppendRunAudit(ctx, RunAuditEntry{
 		RunID: runID, Transition: TransitionVerifyDestination,
 		Note: "destination=" + destination + " " + p.note,
@@ -42,57 +41,153 @@ func recordVerifyPass(t *testing.T, s *Store, destination string, p recordedPass
 			t.Fatalf("finish: %v", err)
 		}
 	}
-	return runID
+}
+
+func recordVerifyPass(t *testing.T, s *Store, destination string, p recordedPass) {
+	t.Helper()
+	if p.status == resetStep {
+		if _, _, err := s.ResetDestination(context.Background(), destination); err != nil {
+			t.Fatalf("reset: %v", err)
+		}
+		return
+	}
+	endVerifyPass(t, s, beginVerifyPass(t, s), destination, p)
+}
+
+// wantStanding asserts what stands against "disk": the failure with reason,
+// or nothing for an empty reason.
+func wantStanding(t *testing.T, s *Store, reason string) VerifyFailure {
+	t.Helper()
+	got, err := s.StandingVerifyFailures(context.Background())
+	if err != nil {
+		t.Fatalf("StandingVerifyFailures: %v", err)
+	}
+	f, ok := got["disk"]
+	switch {
+	case reason == "" && len(got) != 0:
+		t.Fatalf("failures = %+v, want none", got)
+	case reason != "" && (len(got) != 1 || !ok || f.Reason != reason || f.RecordedAtNs == 0):
+		t.Fatalf("failures = %+v, want disk with %q", got, reason)
+	}
+	return f
 }
 
 func TestStandingVerifyFailures(t *testing.T) {
-	failed := recordedPass{fullPass, RunStatusFailed}
+	outage := recordedPass{fullPass, RunStatusFailed}
+	unread := recordedPass{partialRead, RunStatusFailed}
+	findings := recordedPass{lostObject, RunStatusPartial}
 	clean := recordedPass{fullPass, RunStatusSuccess}
 	skipped := recordedPass{partialRead, RunStatusSuccess}
+	running := recordedPass{fullPass, runningPass}
+	reset := recordedPass{status: resetStep}
 	cases := []struct {
 		name    string
 		history []recordedPass
-		// standing is the index of the pass whose failure stands, -1 for none.
-		standing int
+		// standing is the status of the pass whose failure stands, "" for none.
+		standing string
 	}{
-		{"never verified", nil, -1},
-		{"clean", []recordedPass{clean}, -1},
-		{"failed", []recordedPass{clean, failed}, 1},
-		{"findings", []recordedPass{{fullPass, RunStatusPartial}}, 0},
-		{"the latest failure is the one reported", []recordedPass{failed, failed}, 1},
-		{"full pass after a failure", []recordedPass{failed, clean}, -1},
-		{"success that names no unchecked count", []recordedPass{failed, {"objects=1", RunStatusSuccess}}, -1},
-		{"success with unchecked alone", []recordedPass{skipped}, -1},
-		{"success with unchecked after a failure", []recordedPass{failed, skipped, skipped}, 0},
-		{"success with unchecked after a full pass", []recordedPass{failed, clean, skipped}, -1},
-		{"running pass after a failure", []recordedPass{failed, {fullPass, runningPass}}, 0},
-		{"aborted pass after a failure", []recordedPass{failed, {fullPass, RunStatusAborted}}, 0},
-		{"aborted pass alone", []recordedPass{{fullPass, RunStatusAborted}}, -1},
-		{"reset after a failure", []recordedPass{failed, {status: resetStep}}, -1},
-		{"failure after a reset", []recordedPass{{status: resetStep}, failed}, 1},
+		{"never verified", nil, ""},
+		{"clean", []recordedPass{clean}, ""},
+		{"success with unchecked alone", []recordedPass{skipped}, ""},
+		{"failed", []recordedPass{clean, outage}, RunStatusFailed},
+		{"findings", []recordedPass{findings}, RunStatusPartial},
+		{"the latest failure is the one reported", []recordedPass{outage, findings}, RunStatusPartial},
+		{"full pass after a failure", []recordedPass{outage, unread, findings, clean}, ""},
+		{"one outage where passes count unchecked", []recordedPass{outage, skipped}, ""},
+		{"unread file where passes count unchecked", []recordedPass{unread, skipped, skipped}, RunStatusFailed},
+		{"findings where passes count unchecked", []recordedPass{findings, skipped}, RunStatusPartial},
+		{"outage on top of an unread file", []recordedPass{unread, outage, skipped}, RunStatusFailed},
+		{"running pass after a failure", []recordedPass{outage, running}, RunStatusFailed},
+		{"aborted pass alone", []recordedPass{{fullPass, RunStatusAborted}}, RunStatusAborted},
+		{"aborted pass where passes count unchecked", []recordedPass{{fullPass, RunStatusAborted}, skipped}, RunStatusAborted},
+		{"reset after a failure", []recordedPass{findings, reset}, ""},
+		{"failure after a reset", []recordedPass{reset, outage}, RunStatusFailed},
+		{"a reset drops what it was about", []recordedPass{unread, reset, outage, skipped}, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			s := openTestStore(t)
-			var runs []int64
 			for _, p := range tc.history {
-				runs = append(runs, recordVerifyPass(t, s, "disk", p))
+				recordVerifyPass(t, s, "disk", p)
 			}
-			got, err := s.StandingVerifyFailures(context.Background())
-			if err != nil {
-				t.Fatalf("StandingVerifyFailures: %v", err)
+			want := ""
+			if tc.standing != "" {
+				want = "reason " + tc.standing
 			}
-			if tc.standing < 0 {
-				if len(got) != 0 {
-					t.Fatalf("failures = %+v, want none", got)
-				}
-				return
-			}
-			want := "reason " + tc.history[tc.standing].status
-			if f := got["disk"]; len(got) != 1 || f.RunID != runs[tc.standing] || f.Reason != want || f.EndedAtNs == 0 {
-				t.Fatalf("failures = %+v, want run %d with %q", got, runs[tc.standing], want)
-			}
+			wantStanding(t, s, want)
 		})
+	}
+}
+
+// Passes that run at the same time count in the order they are recorded, and a
+// success answers only a failure recorded before it started.
+func TestStandingVerifyFailuresOfOverlappingPasses(t *testing.T) {
+	failed := recordedPass{fullPass, RunStatusFailed}
+	findings := recordedPass{lostObject, RunStatusPartial}
+	clean := recordedPass{fullPass, RunStatusSuccess}
+
+	t.Run("an older pass ends after a failure", func(t *testing.T) {
+		s := openTestStore(t)
+		older, newer := beginVerifyPass(t, s), beginVerifyPass(t, s)
+		endVerifyPass(t, s, newer, "disk", failed)
+		endVerifyPass(t, s, older, "disk", clean)
+		wantStanding(t, s, "reason failed")
+	})
+	t.Run("a newer pass began before the failure was recorded", func(t *testing.T) {
+		s := openTestStore(t)
+		older, newer := beginVerifyPass(t, s), beginVerifyPass(t, s)
+		endVerifyPass(t, s, older, "disk", failed)
+		endVerifyPass(t, s, newer, "disk", clean)
+		wantStanding(t, s, "reason failed")
+	})
+	t.Run("the pass that began first fails last", func(t *testing.T) {
+		s := openTestStore(t)
+		first, second := beginVerifyPass(t, s), beginVerifyPass(t, s)
+		endVerifyPass(t, s, second, "disk", failed)
+		third := beginVerifyPass(t, s)
+		endVerifyPass(t, s, first, "disk", findings)
+		endVerifyPass(t, s, third, "disk", clean)
+		wantStanding(t, s, "reason partial")
+	})
+}
+
+// The agent's start marks every running pass aborted, also one that goes on to
+// record a finding.
+func TestStandingVerifyFailuresOfAnAbortedPassWithAFinding(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	runID := beginVerifyPass(t, s)
+	if _, err := s.AbortRunningRuns(ctx, "reaped"); err != nil {
+		t.Fatalf("abort: %v", err)
+	}
+	wantStanding(t, s, "")
+	if err := s.AppendRunAudit(ctx, RunAuditEntry{
+		RunID: runID, Transition: TransitionVerifyDestination, Note: "destination=disk " + lostObject,
+	}); err != nil {
+		t.Fatalf("audit: %v", err)
+	}
+	if f := wantStanding(t, s, "reaped"); !f.FoundLoss {
+		t.Errorf("failure = %+v, want the loss", f)
+	}
+}
+
+func TestStandingVerifyFailuresReportsALoss(t *testing.T) {
+	cases := map[string]bool{
+		fullPass:                              false,
+		partialRead:                           false,
+		"missing=1 unchecked=0 paths=0":       true,
+		"mismatched=2 unchecked=0 paths=0":    true,
+		"packs_missing=10 unchecked=0 ":       true,
+		"packs_mismatched=1 unchecked=0 ":     true,
+		"unchecked=0 paths_changed=1":         true,
+		"unchecked=0 paths=4 paths_missing=1": true,
+	}
+	for note, want := range cases {
+		s := openTestStore(t)
+		recordVerifyPass(t, s, "disk", recordedPass{note, RunStatusPartial})
+		if f := wantStanding(t, s, "reason partial"); f.FoundLoss != want {
+			t.Errorf("FoundLoss of %q = %v, want %v", note, f.FoundLoss, want)
+		}
 	}
 }
 
@@ -103,12 +198,5 @@ func TestStandingVerifyFailuresKeepsDestinationsApart(t *testing.T) {
 	recordVerifyPass(t, s, "disk2", recordedPass{fullPass, RunStatusFailed})
 	recordVerifyPass(t, s, "disk2", recordedPass{fullPass, RunStatusSuccess})
 	recordVerifyPass(t, s, "disk2", recordedPass{status: resetStep})
-
-	got, err := s.StandingVerifyFailures(context.Background())
-	if err != nil {
-		t.Fatalf("StandingVerifyFailures: %v", err)
-	}
-	if _, ok := got["disk"]; len(got) != 1 || !ok {
-		t.Fatalf("failures = %+v, want disk alone", got)
-	}
+	wantStanding(t, s, "reason failed")
 }
