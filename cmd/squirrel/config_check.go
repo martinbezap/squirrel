@@ -168,7 +168,7 @@ func offloadTargetStatus(cfg *config.Config, vol *config.Volume, target string) 
 		}
 	}
 	if !slices.Contains(vol.SyncTo, target) {
-		return statusWarn, "this machine doesn't sync the volume there, so offload frees nothing on it; " +
+		return statusWarn, "this machine doesn't sync the volume there, so offload frees nothing new on it; " +
 			"add it to sync_to or take it out of offload_requires"
 	}
 	if isDestination {

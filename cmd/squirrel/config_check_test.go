@@ -114,7 +114,7 @@ func TestCLIConfigCheckOffloadSFTPMirror(t *testing.T) {
 // volume doesn't sync to is a warning, declared or not, and the check still
 // passes.
 func TestCLIConfigCheckOffloadTargetOutsideSyncToWarns(t *testing.T) {
-	want := "this machine doesn't sync the volume there, so offload frees nothing on it; add it to sync_to or take it out of offload_requires"
+	want := "this machine doesn't sync the volume there, so offload frees nothing new on it; add it to sync_to or take it out of offload_requires"
 	for name, declared := range map[string]string{
 		"undeclared":  "",
 		"destination": "[destinations.elsewhere]\ntype = \"local\"\nroot = \"/tmp\"\n",

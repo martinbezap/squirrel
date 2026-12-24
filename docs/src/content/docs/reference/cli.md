@@ -701,7 +701,7 @@ reachability is left to the sync that needs it.
 
 Each name in `offload_requires` gets a line too. A name that isn't in the
 volume's `sync_to` is a warning: this machine doesn't sync the volume there, so
-[`offload`](#squirrel-offload) frees nothing on it. Add the name to `sync_to`,
+[`offload`](#squirrel-offload) frees nothing new on it. Add the name to `sync_to`,
 or take it out of `offload_requires`. A warning leaves the exit code at zero.
 
 ---
