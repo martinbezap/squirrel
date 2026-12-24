@@ -43,10 +43,9 @@ pack covers all the files inside it.
 On an [encrypted](/squirrel/layouts/encrypted/) destination the fingerprint is
 the hash of the encrypted file. While it sends, squirrel also decrypts its own
 output and compares it with what went in, so a file that would not open never
-gets its name. A later pass compares the encrypted files and decrypts no
-content. It does read the first few kilobytes of each, also from an sftp server,
-to see that a key in `key.txt` opens it. A file that none opens stops counting
-for offload until the missing key is back in the key file and a pass has run.
+gets its name. A later pass compares the encrypted files and decrypts nothing.
+It also checks that `key.txt` holds the keys each file needs: a
+[lacking key](#reading-a-pass) is a finding.
 
 ```toml
 [destinations.archive]
