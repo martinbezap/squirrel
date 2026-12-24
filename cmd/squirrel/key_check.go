@@ -30,9 +30,10 @@ password manager's tool. A match is recorded.`,
 }
 
 type keyCheck struct {
-	cmd  *cobra.Command
-	s    *store.Store
-	path string
+	cmd       *cobra.Command
+	s         *store.Store
+	path      string
+	encrypted []string
 }
 
 func runKeyCheck(cmd *cobra.Command) error {
@@ -45,7 +46,7 @@ func runKeyCheck(cmd *cobra.Command) error {
 		return err
 	}
 	defer s.Close()
-	c := keyCheck{cmd: cmd, s: s, path: keys.Path(cfg.Path)}
+	c := keyCheck{cmd: cmd, s: s, path: keys.Path(cfg.Path), encrypted: status.EncryptedDestinations(cfg)}
 	noKey := status.InspectKeyFile(c.path).NoKey()
 	kit, typed, err := c.readKit(noKey)
 	if err != nil {
@@ -104,13 +105,13 @@ func (c keyCheck) withoutKeyFile(check store.KitCheck, kit []byte, typed bool) e
 	if !typed {
 		return errors.New("the pipe gave nothing, so nothing is recorded: check that your password manager's tool works. With neither a key file nor a kit, run `squirrel key check` in a terminal and press Ctrl-D")
 	}
-	runID, err := c.s.RecordKitCheck(c.cmd.Context(), nil)
+	runID, err := c.s.RecordKitCheck(c.cmd.Context(), nil, c.encrypted...)
 	if err != nil {
 		return err
 	}
 	fmt.Fprintf(c.cmd.OutOrStdout(), "Recorded as run #%d: there is no key file and no kit.\n"+
-		"Without them, nothing encrypted so far can be opened.\n"+
-		"`squirrel key new` makes a new key; push with it to an empty root.\n", runID)
+		"`squirrel key new` makes a new key; push with it to an empty root.\n"+
+		"Files that need a lost key can't be restored, and `offload` waits for the next\n`squirrel verify`.\n", runID)
 	return nil
 }
 
@@ -136,15 +137,15 @@ func (c keyCheck) compare(file status.KeyFile, check store.KitCheck, content []b
 		printKitDifferences(out, c.path, diff, check)
 		return errors.New("the kit and the key file differ")
 	}
-	runID, err := c.s.RecordKitCheck(c.cmd.Context(), file.Fingerprints)
+	runID, err := c.s.RecordKitCheck(c.cmd.Context(), file.Fingerprints, c.encrypted...)
 	if err != nil {
 		return err
 	}
 	fmt.Fprintf(out, "The kit matches %s: %s. Recorded as run #%d.\n", c.path, status.KeyNames(file.Fingerprints), runID)
 	if lacking := check.Lacking(file.Fingerprints); len(lacking) > 0 {
-		fmt.Fprintf(out, `Neither holds %s, which an earlier check recorded. What was encrypted with
-it opens only with a copy that holds it: copy it from there into the key file
-and check again.
+		fmt.Fprintf(out, `Neither holds %s, which an earlier check recorded. Files that need it
+can't be restored without a copy that holds it: copy it from there into the key
+file and check again. `+"`offload`"+` waits for the next `+"`squirrel verify`"+`.
 `, status.KeyNames(lacking))
 	}
 	return nil

@@ -220,11 +220,15 @@ func (k KitCheck) Lacking(held []string) []string {
 // LatestKitCheck returns the newest recorded kit check, or the zero KitCheck
 // when there is none.
 func (s *Store) LatestKitCheck(ctx context.Context) (KitCheck, error) {
+	return latestKitCheck(ctx, s.db)
+}
+
+func latestKitCheck(ctx context.Context, q rowQuerier) (KitCheck, error) {
 	var (
 		check KitCheck
 		note  string
 	)
-	err := s.db.QueryRowContext(ctx, `
+	err := q.QueryRowContext(ctx, `
 		SELECT at_ns, note FROM runs_audit WHERE transition = ? ORDER BY id DESC LIMIT 1
 	`, TransitionKitCheck).Scan(&check.AtNs, &note)
 	if errors.Is(err, sql.ErrNoRows) {
