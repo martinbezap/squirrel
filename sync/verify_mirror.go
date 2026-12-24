@@ -148,9 +148,10 @@ func requireVolumeMarkers(ctx context.Context, tr transport, dest *config.Destin
 }
 
 // storedCopyName is where a live copy sits, <volume>/<path>, or a displaced
-// one, <volume>/.squirrel-history/run-<displaced run>/<path>.
+// one, <volume>/.squirrel-history/run-<displaced run>/<path>. For a lost row
+// it is where the copy was.
 func storedCopyName(r store.StoredRemotePath) string {
-	if r.State == store.RemotePathDisplaced {
+	if r.DisplacedRunID.Valid {
 		return historyName(r.Volume, r.DisplacedRunID.Int64, r.Path)
 	}
 	return path.Join(r.Volume, r.Path)
@@ -277,23 +278,14 @@ func lostCopiesReason(destination string, lost []store.StoredRemotePath) string 
 	first := lost[max(slices.IndexFunc(lost, current), 0)]
 	names := map[string]bool{}
 	for _, r := range lost {
-		names[lostCopyName(r)] = true
+		names[storedCopyName(r)] = true
 	}
-	what := fmt.Sprintf("%q", lostCopyName(first))
+	what := fmt.Sprintf("%q", storedCopyName(first))
 	if len(names) > 1 {
-		what = fmt.Sprintf("%d copies, the first %q", len(names), lostCopyName(first))
+		what = fmt.Sprintf("%d copies, the first %q", len(names), storedCopyName(first))
 	}
 	return fmt.Sprintf("it still lacks %s: run `squirrel sync %s --to %s` and verify again; if it stays, see \"A mirror copy is gone or changed\" in the verification guide",
 		what, first.Volume, destination)
-}
-
-// lostCopyName is storedCopyName for a lost row, whose displaced run tells
-// whether the copy was in the history.
-func lostCopyName(r store.StoredRemotePath) string {
-	if r.DisplacedRunID.Valid {
-		return historyName(r.Volume, r.DisplacedRunID.Int64, r.Path)
-	}
-	return path.Join(r.Volume, r.Path)
 }
 
 // failToRead notes that the copy could not be read and withdraws its
