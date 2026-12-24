@@ -10,7 +10,7 @@ import (
 )
 
 // SchemaVersion is the schema version this binary writes and reads.
-const SchemaVersion = 33
+const SchemaVersion = 34
 
 // freshSchemaBaseline is the version applied to a brand-new database. The
 // chain in `migrations` continues from here. v1 is no longer reachable from
@@ -76,6 +76,7 @@ func buildMigrations(mctx migrationCtx) []migration {
 		{version: 31, up: migrateV30ToV31},
 		{version: 32, up: migrateV31ToV32},
 		{version: 33, up: migrateV32ToV33},
+		{version: 34, up: migrateV33ToV34},
 	}
 }
 
@@ -2019,9 +2020,8 @@ func migrateV22ToV23(ctx context.Context, db *sql.DB) error {
 //     pack, keyed by a 32-byte pack_key, carrying its uploaded
 //     (compressed) size, member count, and the run that created it.
 //   - pack_members: content → its byte slice of a pack's uncompressed
-//     tar. The PRIMARY KEY on content_id alone enforces that a given
-//     content is packed exactly once, so a member's offset/length never
-//     become ambiguous.
+//     tar, keyed on content_id (v34 widens the key to
+//     (content_id, pack_id)).
 //   - remote_packs: the per-pack upload fingerprint — the pack-level
 //     analog of remote_objects. One row per (pack, destination) carrying
 //     the provider checksum recorded at upload and the last verification
@@ -2532,4 +2532,45 @@ func migrateV32ToV33(ctx context.Context, db *sql.DB) error {
 		}
 	}
 	return tx.Commit()
+}
+
+// --- v33 → v34 ---
+
+// migrateV33ToV34 widens the pack_members primary key from content_id to
+// (content_id, pack_id): each packed destination receives its own copy of a
+// content, and two destinations' packs can bundle it differently.
+func migrateV33ToV34(ctx context.Context, db *sql.DB) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	present, err := tableExists(ctx, tx, "pack_members")
+	if err != nil {
+		return err
+	}
+	if present {
+		if err := rebuildTableAsStrict(ctx, tx, packMembersV34()); err != nil {
+			return fmt.Errorf("migrate to schema v34: %w", err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO schema_version (version) VALUES (34)`); err != nil {
+		return fmt.Errorf("record schema v34: %w", err)
+	}
+	return tx.Commit()
+}
+
+func packMembersV34() strictRebuild {
+	return strictRebuild{
+		table: "pack_members",
+		body: `(
+	content_id  INTEGER NOT NULL REFERENCES contents(id),
+	pack_id     INTEGER NOT NULL REFERENCES packs(id),
+	byte_offset INTEGER NOT NULL,
+	byte_length INTEGER NOT NULL,
+	PRIMARY KEY (content_id, pack_id)
+)`,
+		objects: []string{`CREATE INDEX idx_pack_members_pack ON pack_members(pack_id)`},
+	}
 }

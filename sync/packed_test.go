@@ -97,7 +97,7 @@ func TestPackedSizeRouting(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetByPath small: %v", err)
 	}
-	m, err := f.store.GetPackMember(context.Background(), smallRow.ContentID)
+	m, err := f.store.GetPackMember(context.Background(), smallRow.ContentID, "offsite")
 	if err != nil {
 		t.Fatalf("GetPackMember small: %v", err)
 	}
@@ -123,7 +123,7 @@ func TestPackedSizeRouting(t *testing.T) {
 	if has, _ := f.store.HasRemoteObject(context.Background(), bigRow.ContentID, "offsite"); !has {
 		t.Fatalf("large file has no remote_objects record")
 	}
-	if has, _ := f.store.HasPackMember(context.Background(), bigRow.ContentID); has {
+	if _, err := f.store.GetPackMember(context.Background(), bigRow.ContentID, "offsite"); !store.IsNotFound(err) {
 		t.Fatalf("large file wrongly recorded as a pack member")
 	}
 }
@@ -641,7 +641,7 @@ func TestPackedDryRunPreview(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetByPath small: %v", err)
 	}
-	if has, _ := f.store.HasPackMember(context.Background(), smallRow.ContentID); has {
+	if _, err := f.store.GetPackMember(context.Background(), smallRow.ContentID, "offsite"); !store.IsNotFound(err) {
 		t.Fatalf("dry-run recorded a pack member for small.txt")
 	}
 	if _, err := os.Stat(f.objectBlob(t, blake3Hex(strings.Repeat("B", 64)))); err == nil {
