@@ -258,6 +258,11 @@ After installing an older snapshot, a `sync` can fail on a file that is at its
 name already, until its run numbers pass those on the destination; run it again
 each time. Nothing is overwritten.
 
+Before you offload after a recovery, run `squirrel verify` and sync each volume
+to its other destinations and machines, because the recovered index holds old
+proof about them; `verify` alone is enough only for a packed destination on a
+local disk or with a hash command, which it reads in full.
+
 Two things it deliberately will not do. It **refuses a peer node as `--from`**:
 recovering a dead *edge* machine is a reverse peer push from the surviving hub
 (above), not a recover run. And it never runs unattended — `--yes` exists for a
