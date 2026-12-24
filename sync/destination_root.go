@@ -20,9 +20,9 @@ import (
 // first use, closed when the push returns, and handed to a layout only
 // behind a name guard and bounded by progress.
 type destinationRoot struct {
-	store     *store.Store
-	dest      *config.Destination
-	volumeDir string // the volume's directory under the root
+	store  *store.Store
+	dest   *config.Destination
+	volume string // the volume's name
 	// openTransport opens the destination root; tests wrap it to inject
 	// faults.
 	openTransport func(context.Context, *config.Destination) (transport, error)
@@ -32,22 +32,45 @@ type destinationRoot struct {
 	// Flush is allowed the time to write.
 	unflushed atomic.Int64
 
-	raw transport // opened on first use, closed by close
+	raw   transport // opened on first use, closed by close
+	names namer     // how the root names its artifacts, known once it is open
 }
 
-func newDestinationRoot(s *store.Store, dest *config.Destination, volumeDir string) *destinationRoot {
-	return &destinationRoot{store: s, dest: dest, volumeDir: volumeDir, openTransport: openDestinationTransport, stallTimeout: DefaultStallTimeout}
+func newDestinationRoot(s *store.Store, dest *config.Destination, volume string) *destinationRoot {
+	return &destinationRoot{store: s, dest: dest, volume: volume, openTransport: openDestinationTransport, stallTimeout: DefaultStallTimeout}
 }
 
-// guarded is the destination root behind guard, bounded by progress.
-func (h *destinationRoot) guarded(ctx context.Context, guard nameGuard) (transport, error) {
-	if h.raw == nil {
-		raw, err := h.openTransport(ctx, h.dest)
-		if err != nil {
-			return nil, err
-		}
-		h.raw = raw
+func (h *destinationRoot) open(ctx context.Context) error {
+	if h.raw != nil {
+		return nil
 	}
+	raw, err := h.openTransport(ctx, h.dest)
+	if err != nil {
+		return err
+	}
+	h.raw = raw
+	return nil
+}
+
+// naming opens the root and returns how it names its artifacts.
+func (h *destinationRoot) naming(ctx context.Context) (namer, error) {
+	if err := h.open(ctx); err != nil {
+		return namer{}, err
+	}
+	return h.names, nil
+}
+
+// volumeDir is the volume's directory under the root, known once the root is
+// open.
+func (h *destinationRoot) volumeDir() string { return h.names.volumeDir(h.volume) }
+
+// guarded is the destination root behind guard, held to the volume's
+// directory and bounded by progress.
+func (h *destinationRoot) guarded(ctx context.Context, guard nameGuard) (transport, error) {
+	if err := h.open(ctx); err != nil {
+		return nil, err
+	}
+	guard.volumeDir = h.volumeDir()
 	return stallTransport{
 		transport: guardedTransport{transport: h.raw, guard: guard},
 		timeout:   h.stallTimeout,
@@ -75,7 +98,7 @@ func (h *destinationRoot) runFinished(runID int64) bool {
 // Anything in staging squirrel did not name, a run directory of a run the
 // index does not know included, is reported and left alone.
 func (h *destinationRoot) clearFinishedStaging(ctx context.Context, rep *Report, tr transport) error {
-	dir := path.Join(h.volumeDir, StagingDirName)
+	dir := path.Join(h.volumeDir(), StagingDirName)
 	runs, err := tr.List(ctx, dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil

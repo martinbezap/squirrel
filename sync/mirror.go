@@ -51,7 +51,7 @@ func (h *mirrorHandler) Push(ctx context.Context, opts Options) (Report, error) 
 // root is the destination root as a layout may hold it: guarded, so only
 // runID's own moves pass (none when runID is 0), and bounded by progress.
 func (h *mirrorHandler) root(ctx context.Context, runID int64) (transport, error) {
-	return h.guarded(ctx, nameGuard{volumeDir: h.vol.Name, runID: runID, finished: h.runFinished})
+	return h.guarded(ctx, nameGuard{runID: runID, finished: h.runFinished})
 }
 
 func (h *mirrorHandler) markers(ctx context.Context, rep *Report, volumeID int64, opts Options) error {
@@ -190,9 +190,9 @@ func (h *mirrorHandler) advanceMethod(ctx context.Context, _ *Report, p pushPlan
 // guarded transport.
 func (h *mirrorHandler) shelf(runID int64) *snapshotShelf {
 	return &snapshotShelf{
-		open:   func(ctx context.Context) (transport, error) { return h.root(ctx, runID) },
-		volume: h.vol.Name,
-		runID:  runID,
+		open:      func(ctx context.Context) (transport, error) { return h.root(ctx, runID) },
+		volumeDir: h.volumeDir,
+		runID:     runID,
 	}
 }
 

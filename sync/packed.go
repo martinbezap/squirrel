@@ -421,7 +421,11 @@ func (h *packedHandler) buildOnePack(srcs []store.PathDelta, start int, level zs
 // removes the temp file.
 func (h *packedHandler) uploadPack(ctx context.Context, runID int64, pack assembledPack) (*remoteChecksum, error) {
 	defer func() { _ = os.Remove(pack.tmpPath) }()
-	fingerprint, err := putArtifact(ctx, h.art, runID, artifactPut{name: h.packName(pack.key), src: pack.tmpPath, size: pack.compressedSize, sum: pack.key})
+	names, err := h.art.naming(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("upload pack %s: %w", hex.EncodeToString(pack.key), err)
+	}
+	fingerprint, err := putArtifact(ctx, h.art, runID, artifactPut{name: packName(names, pack.key), src: pack.tmpPath, size: pack.compressedSize, sum: pack.key})
 	if err != nil {
 		return nil, fmt.Errorf("upload pack %s: %w", hex.EncodeToString(pack.key), err)
 	}
@@ -442,8 +446,8 @@ func (h *packedHandler) uploadPlacementMap(ctx context.Context, placements []Pla
 
 // packName is one pack under the destination-root packs/ directory. The
 // basename is namer.pack's.
-func (h *packedHandler) packName(packKey []byte) string {
-	return path.Join(PacksDirName, namerFor(h.dest).pack(packKey))
+func packName(names namer, packKey []byte) string {
+	return path.Join(PacksDirName, names.pack(packKey))
 }
 
 // mapName is one run's placement map under the destination-root packs/

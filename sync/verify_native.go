@@ -22,26 +22,25 @@ import (
 // server's are hashed by its hash command, and fingerprint nothing on a
 // server without one.
 type transportChecksums struct {
-	tr   transport
-	dest *config.Destination
+	tr    transport
+	dest  *config.Destination
+	names namer
 	// volumes are the ones whose marker the root held when the pass began.
 	volumes []string
 }
 
 func (c transportChecksums) objects(ctx context.Context, rows []store.RemoteObjectRecord) (artifactChecksums, error) {
-	names := namerFor(c.dest)
 	want := make(map[string]string, len(rows))
 	for _, r := range rows {
-		want[names.object(r.Blake3)] = r.ChecksumAlgo.String
+		want[c.names.object(r.Blake3)] = r.ChecksumAlgo.String
 	}
 	return c.read(ctx, ObjectsDirName, want)
 }
 
 func (c transportChecksums) packs(ctx context.Context, packs []store.RemotePackRecord) (artifactChecksums, error) {
-	names := namerFor(c.dest)
 	want := make(map[string]string, len(packs))
 	for _, p := range packs {
-		want[names.pack(p.PackKey)] = p.ChecksumAlgo.String
+		want[c.names.pack(p.PackKey)] = p.ChecksumAlgo.String
 	}
 	return c.read(ctx, PacksDirName, want)
 }

@@ -79,7 +79,7 @@ type mirrorCopy struct {
 // that is not mounted, or a share emptied from under its root, fails the
 // pass instead of reading as every copy gone.
 func (p *mirrorPass) run(ctx context.Context, rows []store.StoredRemotePath) error {
-	tr, err := openReadOnly(ctx, p.dest)
+	tr, _, err := openReadOnly(ctx, p.dest)
 	if err != nil {
 		return err
 	}

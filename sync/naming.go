@@ -4,8 +4,6 @@ import (
 	"encoding/hex"
 
 	"github.com/zeebo/blake3"
-
-	"github.com/mbertschler/squirrel/config"
 )
 
 // Artifact-name domains. Each is mixed into the keyed hash so the same
@@ -22,12 +20,6 @@ const (
 // holds a naming key, by content hash otherwise.
 type namer struct {
 	key *[32]byte
-}
-
-// namerFor is the naming dest's artifacts are written and read under: content
-// hashes, since no destination is encrypted yet.
-func namerFor(*config.Destination) namer {
-	return namer{}
 }
 
 // object is the basename of one content object.

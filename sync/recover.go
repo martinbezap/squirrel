@@ -51,14 +51,14 @@ func (s IndexSnapshot) Age(now time.Time) (time.Duration, bool) {
 // error — a destination that has simply never carried a given volume is a
 // normal answer to "what do you have", not a failure.
 func DiscoverIndexSnapshots(ctx context.Context, dest *config.Destination, volumes []string) ([]IndexSnapshot, error) {
-	tr, err := openForRecovery(ctx, dest)
+	tr, naming, err := openForRecovery(ctx, dest)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = tr.Close() }()
 	var out []IndexSnapshot
 	for _, vol := range volumes {
-		names, err := listSnapshotNames(ctx, tr, path.Join(vol, IndexDirName))
+		names, err := listSnapshotNames(ctx, tr, snapshotDir(naming, vol))
 		if err != nil {
 			return nil, fmt.Errorf("list index snapshots for %s/%s: %w", dest.Name, vol, err)
 		}
@@ -72,9 +72,9 @@ func DiscoverIndexSnapshots(ctx context.Context, dest *config.Destination, volum
 
 // openForRecovery opens a destination to read its index snapshots. A kopia
 // repository holds none.
-func openForRecovery(ctx context.Context, dest *config.Destination) (transport, error) {
+func openForRecovery(ctx context.Context, dest *config.Destination) (transport, namer, error) {
 	if dest.Type == "kopia" {
-		return nil, fmt.Errorf("destination %q is a kopia repository, which holds no index snapshots — recover from a local or sftp destination", dest.Name)
+		return nil, namer{}, fmt.Errorf("destination %q is a kopia repository, which holds no index snapshots — recover from a local or sftp destination", dest.Name)
 	}
 	return openReadOnly(ctx, dest)
 }
@@ -115,20 +115,25 @@ func parseSnapshotName(volume, name string) IndexSnapshot {
 	return snap
 }
 
+// snapshotDir is where a volume's ride-along snapshots lie under the root.
+func snapshotDir(names namer, volume string) string {
+	return path.Join(names.volumeDir(volume), IndexDirName)
+}
+
 // FetchIndexSnapshot downloads one snapshot to localPath, which must not
 // exist yet. It only moves the file; validating that the bytes are a
 // usable index at this binary's schema version is
 // store.PreflightCheckSnapshot's job, and the caller runs it before letting
 // the file near the live database.
 func FetchIndexSnapshot(ctx context.Context, dest *config.Destination, snap IndexSnapshot, localPath string) error {
-	if err := fetchThroughTransport(ctx, dest, path.Join(snap.Volume, IndexDirName, snap.Name), localPath); err != nil {
+	if err := fetchSnapshot(ctx, dest, snap, localPath); err != nil {
 		return fmt.Errorf("fetch index snapshot %s from %s: %w", snap.Name, dest.Name, err)
 	}
 	return nil
 }
 
-func fetchThroughTransport(ctx context.Context, dest *config.Destination, name, localPath string) error {
-	tr, err := openForRecovery(ctx, dest)
+func fetchSnapshot(ctx context.Context, dest *config.Destination, snap IndexSnapshot, localPath string) error {
+	tr, names, err := openForRecovery(ctx, dest)
 	if err != nil {
 		return err
 	}
@@ -137,7 +142,7 @@ func fetchThroughTransport(ctx context.Context, dest *config.Destination, name, 
 	if err != nil {
 		return err
 	}
-	if err := copyOut(ctx, tr, name, f); err != nil {
+	if err := copyOut(ctx, tr, path.Join(snapshotDir(names, snap.Volume), snap.Name), f); err != nil {
 		_ = f.Close()
 		return err
 	}

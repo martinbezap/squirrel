@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path"
 	"slices"
 	"time"
 
@@ -35,6 +34,7 @@ type archiveRestore struct {
 	fetchTo func(ctx context.Context, name, localPath string) error
 	// tr is the destination's read-only transport, nil on a dry run.
 	tr     transport
+	names  namer
 	vol    *config.Volume
 	dest   *config.Destination
 	volID  int64
@@ -49,14 +49,14 @@ type archiveRestore struct {
 // reason. Read-only against the index and destination throughout.
 func restoreArchive(ctx context.Context, s *store.Store, vol *config.Volume, dest *config.Destination, volID, runID int64, targetInPlace bool, opts RestoreOptions, rep *Report) error {
 	rep.RunID = runID
-	fetchTo, tr, release, err := archiveFetcher(ctx, dest, opts.DryRun)
+	fetchTo, tr, names, release, err := archiveFetcher(ctx, dest, opts.DryRun)
 	if err != nil {
 		finishRestore(ctx, s, opts.DryRun, runID, rep, err)
 		return err
 	}
 	defer release()
 	ar := &archiveRestore{
-		store: s, fetchTo: fetchTo, tr: tr, vol: vol, dest: dest, volID: volID,
+		store: s, fetchTo: fetchTo, tr: tr, names: names, vol: vol, dest: dest, volID: volID,
 		placer: newRestorePlacer(vol, runID, targetInPlace, opts), dryRun: opts.DryRun,
 	}
 	runErr := ar.run(ctx, rep, opts.IncludeFromFile)
@@ -67,13 +67,13 @@ func restoreArchive(ctx context.Context, s *store.Store, vol *config.Volume, des
 // archiveFetcher is how a restore reads dest's artifacts: through one
 // read-only transport for the whole restore. A dry run only counts, so it
 // gets a nil fetcher. release closes what it opened.
-func archiveFetcher(ctx context.Context, dest *config.Destination, dryRun bool) (func(context.Context, string, string) error, transport, func(), error) {
+func archiveFetcher(ctx context.Context, dest *config.Destination, dryRun bool) (func(context.Context, string, string) error, transport, namer, func(), error) {
 	if dryRun {
-		return nil, nil, func() {}, nil
+		return nil, nil, namer{}, func() {}, nil
 	}
-	tr, err := openReadOnly(ctx, dest)
+	tr, names, err := openReadOnly(ctx, dest)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, namer{}, nil, err
 	}
 	fetch := func(ctx context.Context, name, localPath string) error {
 		f, err := os.OpenFile(localPath, os.O_WRONLY|os.O_TRUNC, 0)
@@ -86,7 +86,7 @@ func archiveFetcher(ctx context.Context, dest *config.Destination, dryRun bool) 
 		}
 		return f.Close()
 	}
-	return fetch, tr, func() { _ = tr.Close() }, nil
+	return fetch, tr, names, func() { _ = tr.Close() }, nil
 }
 
 // newRestorePlacer targets the volume's path, or --to. It preserves what
@@ -293,7 +293,7 @@ func (ar *archiveRestore) holdsOwnObject(ctx context.Context, c restoreContent, 
 	if !store.IsNotFound(err) {
 		return false, err
 	}
-	return present(ctx, ar.tr, path.Join(ObjectsDirName, namerFor(ar.dest).object(c.blake3)))
+	return present(ctx, ar.tr, objectName(ar.names, c.blake3))
 }
 
 // sortedPackGroups returns the groups keyed by pack id in a deterministic
@@ -318,7 +318,7 @@ func (ar *archiveRestore) restoreObject(ctx context.Context, rep *Report, c rest
 		ar.countContent(rep, c)
 		return
 	}
-	tmp, err := ar.fetch(ctx, path.Join(ObjectsDirName, namerFor(ar.dest).object(c.blake3)))
+	tmp, err := ar.fetch(ctx, objectName(ar.names, c.blake3))
 	if err != nil {
 		recordRestoreFailure(rep, c.firstPath(), err)
 		return
@@ -345,7 +345,7 @@ func (ar *archiveRestore) restorePack(ctx context.Context, rep *Report, g *packG
 		}
 		return
 	}
-	tmp, err := ar.fetch(ctx, path.Join(PacksDirName, namerFor(ar.dest).pack(g.key)))
+	tmp, err := ar.fetch(ctx, packName(ar.names, g.key))
 	if err != nil {
 		ar.failMembers(rep, g.members, err)
 		return

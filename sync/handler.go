@@ -121,20 +121,20 @@ func openDestinationTransport(ctx context.Context, dest *config.Destination) (tr
 
 // openReadOnly opens a native destination's root for reading alone: the name
 // guard, held by no run, refuses every move and removal, and every call is
-// bounded by progress.
-func openReadOnly(ctx context.Context, dest *config.Destination) (transport, error) {
+// bounded by progress. It returns how the root names its artifacts.
+func openReadOnly(ctx context.Context, dest *config.Destination) (transport, namer, error) {
 	raw, err := openDestinationTransport(ctx, dest)
 	if dest.Type == "local" && errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("destination %q has no root at %s — the disk may not be mounted, or the root is wrong: %w", dest.Name, dest.Root, err)
+		return nil, namer{}, fmt.Errorf("destination %q has no root at %s — the disk may not be mounted, or the root is wrong: %w", dest.Name, dest.Root, err)
 	}
 	if err != nil {
-		return nil, err
+		return nil, namer{}, err
 	}
 	return stallTransport{
 		transport: guardedTransport{transport: raw},
 		timeout:   DefaultStallTimeout,
 		stalled:   stalledCounter(dest.Name),
-	}, nil
+	}, namer{}, nil
 }
 
 // peerHandler pushes to a peer node via the SyncNode handshake.

@@ -39,7 +39,7 @@ type artifactStore struct {
 // root is the destination root as the push may hold it: guarded, so only
 // runID's own commits pass (none when runID is 0), and bounded by progress.
 func (a *artifactStore) root(ctx context.Context, runID int64) (transport, error) {
-	return a.guarded(ctx, nameGuard{volumeDir: a.volumeDir, runID: runID, content: true, finished: a.runFinished})
+	return a.guarded(ctx, nameGuard{runID: runID, content: true, finished: a.runFinished})
 }
 
 func (a *artifactStore) exists(ctx context.Context, name string) (bool, error) {
@@ -84,6 +84,15 @@ type artifactResult struct {
 	err         error
 }
 
+// failedResults is n artifacts that all failed on err.
+func failedResults(n int, err error) []artifactResult {
+	out := make([]artifactResult, n)
+	for i := range out {
+		out[i].err = err
+	}
+	return out
+}
+
 // putArtifact lands one artifact through art.
 func putArtifact(ctx context.Context, art *artifactStore, runID int64, item artifactPut) (*remoteChecksum, error) {
 	r := art.putAll(ctx, runID, []artifactPut{item})[0]
@@ -126,17 +135,14 @@ type artifactLanding struct {
 // artifact whose step fails drops out; one a stall or cancellation kept
 // from the final flush fails too, since only that flush lands it.
 func (a *artifactStore) putAll(ctx context.Context, runID int64, items []artifactPut) []artifactResult {
-	out := make([]artifactResult, len(items))
 	tr, err := a.root(ctx, runID)
 	if err != nil {
-		for i := range out {
-			out[i].err = err
-		}
-		return out
+		return failedResults(len(items), err)
 	}
+	out := make([]artifactResult, len(items))
 	ls := make([]*artifactLanding, len(items))
 	for i, it := range items {
-		ls[i] = &artifactLanding{artifactPut: it, staged: stagingName(a.volumeDir, runID, stagingKey(it.name)), res: &out[i]}
+		ls[i] = &artifactLanding{artifactPut: it, staged: stagingName(a.volumeDir(), runID, stagingKey(it.name)), res: &out[i]}
 	}
 	b := artifactBatch{a: a, tr: tr, n: pushConcurrency(a.dest)}
 	b.each(ctx, ls, b.stage)
@@ -318,9 +324,9 @@ func (a *artifactStore) warnUnfingerprinted(rep *Report, dir string, count int) 
 // transport.
 func (a *artifactStore) shelf(runID int64) *snapshotShelf {
 	return &snapshotShelf{
-		open:   func(ctx context.Context) (transport, error) { return a.root(ctx, runID) },
-		volume: a.volumeDir,
-		runID:  runID,
+		open:      func(ctx context.Context) (transport, error) { return a.root(ctx, runID) },
+		volumeDir: a.volumeDir,
+		runID:     runID,
 	}
 }
 

@@ -213,7 +213,7 @@ func verifyThrough(ctx context.Context, s *store.Store, dest *config.Destination
 	if err != nil {
 		return err
 	}
-	tr, err := openReadOnly(ctx, dest)
+	tr, names, err := openReadOnly(ctx, dest)
 	if err != nil {
 		return err
 	}
@@ -221,8 +221,8 @@ func verifyThrough(ctx context.Context, s *store.Store, dest *config.Destination
 	if err := requireVolumeMarkers(ctx, tr, dest, volumes); err != nil {
 		return fmt.Errorf("%w; nothing was checked", err)
 	}
-	pass := &packedPass{s: s, dest: dest, rep: rep, lostIn: map[int64]bool{}}
-	verifyErr := pass.run(ctx, transportChecksums{tr: tr, dest: dest, volumes: volumes}, rows, packs)
+	pass := &packedPass{s: s, dest: dest, names: names, rep: rep, lostIn: map[int64]bool{}}
+	verifyErr := pass.run(ctx, transportChecksums{tr: tr, dest: dest, names: names, volumes: volumes}, rows, packs)
 	if err := demoteVolumes(ctx, s, dest.Name, pass.lostIn); err != nil && verifyErr == nil {
 		verifyErr = err
 	}
@@ -291,6 +291,7 @@ func syncedVolumes(ctx context.Context, s *store.Store, destination string) ([]s
 type packedPass struct {
 	s      *store.Store
 	dest   *config.Destination
+	names  namer
 	rep    *RemoteVerifyReport
 	lostIn map[int64]bool
 	unread unreadFiles
@@ -372,7 +373,7 @@ func (p *packedPass) verifyObjects(ctx context.Context, src transportChecksums, 
 		return fmt.Errorf("read object checksums from %q: %w", dest.Name, err)
 	}
 	p.unread.add(got.unread)
-	names := namerFor(dest)
+	names := p.names
 	matched := 0
 	for _, row := range rows {
 		hash := hex.EncodeToString(row.Blake3)
@@ -438,7 +439,7 @@ func (p *packedPass) verifyPacks(ctx context.Context, src transportChecksums, pa
 		return fmt.Errorf("read pack checksums from %q: %w", dest.Name, err)
 	}
 	p.unread.add(got.unread)
-	names := namerFor(dest)
+	names := p.names
 	for _, row := range packs {
 		key := hex.EncodeToString(row.PackKey)
 		hashes, ok := got.byName[names.pack(row.PackKey)]
