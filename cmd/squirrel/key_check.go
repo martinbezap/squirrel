@@ -171,8 +171,7 @@ func printKitDifferences(out io.Writer, path string, diff keys.Comparison, check
 		fmt.Fprintf(out, "  the last key differs: %s in the key file, %s in the kit\n", diff.KeyFileLast, diff.KitLast)
 	}
 	fmt.Fprint(out, `Nothing is recorded. Keep both. If this is this machine's kit, copy each key that
-the key file lacks into it, and put the key file's lines in the order the keys
-were created, which their comments date. Then save the key file as a new kit in
-your password manager and check that one.
+the key file lacks into it, in the order the keys were created. Then save the
+key file as a new kit in your password manager and check that one.
 `)
 }

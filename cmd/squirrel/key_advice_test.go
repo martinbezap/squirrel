@@ -468,15 +468,19 @@ func (u *keyUser) copyIn(said string) {
 	}
 }
 
-// merge copies lines into the key file: at its end, or in the order the keys
-// were created.
+// merge copies the lines the key file lacks into it: at its end, or in the
+// order the keys were created. With none lacking it leaves the file alone.
 func (u *keyUser) merge(lines []string, inOrder bool) {
 	u.t.Helper()
 	all := keyLines(u.keyFileContent())
+	held := len(all)
 	for _, line := range lines {
 		if !slices.Contains(all, line) {
 			all = append(all, line)
 		}
+	}
+	if len(all) == held {
+		return
 	}
 	if inOrder {
 		slices.SortFunc(all, func(a, b string) int { return u.pool.created(a) - u.pool.created(b) })
@@ -597,15 +601,16 @@ func TestKeyAdviceLeadsOutOfEveryState(t *testing.T) {
 	}
 }
 
-// An older kit beside a newer key file, and the same keys in another order,
-// end with both keys in the key file, in the order they were created.
+// An older kit beside a newer key file ends with both keys, in the order they
+// were created. The same keys in another order stay as the key file has them,
+// since a root may ask for that order.
 func TestKeyCheckLeadsToBothKeys(t *testing.T) {
 	useFakeTerminal(t)
 	pool := newKeyPool(t)
 	indexes := databases(t, pool)
-	for name, c := range map[string]struct{ file, kit string }{
-		"an older kit":  {"lacking the older key", "A"},
-		"another order": {"another order", "AB"},
+	for name, c := range map[string]struct{ file, kit, ends string }{
+		"an older kit":  {"lacking the older key", "A", "AB"},
+		"another order": {"another order", "AB", "BA"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			u := newKeyUser(t, pool, keyFileStates[c.file], indexes["same"], c.kit)
@@ -618,7 +623,7 @@ func TestKeyCheckLeadsToBothKeys(t *testing.T) {
 			if said, err = u.check(u.kit); err != nil {
 				t.Fatalf("key check: %v\n%s", err, said)
 			}
-			u.wantRecorded(pool.prints("AB")...)
+			u.wantRecorded(pool.prints(c.ends)...)
 		})
 	}
 }
