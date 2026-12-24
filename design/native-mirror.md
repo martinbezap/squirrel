@@ -761,6 +761,10 @@ for local mirrors.
   and fails, marking nothing, when one is missing or names another volume: an
   unmounted disk or an emptied share must not read as every copy gone.
 
+  A copy that can't be read doesn't end the pass: it is noted, keeps its proof,
+  and the pass checks the others, records its findings and then fails. When the
+  markers can't be read any more, the pass stops at once.
+
   Findings latch the existing destination alarm, also when the pass aborts
   after recording them, and mark the affected rows `lost` — only while the row
   is still in the state the pass read it in, since a push may be moving it. A
@@ -816,7 +820,9 @@ same steps.
 (`sync/verify_native.go`): once the marker of every volume that synced there
 is in place, it lists `objects/` and `packs/` and re-reads every recorded
 artifact — through BLAKE3, and through any other hash its row recorded, on a
-local disk; through the server's hash command on sftp. An artifact the
+local disk; through the server's hash command on sftp. An artifact it fails to
+read is handled as on a mirror, and only a pass that checked everything renews
+evidence. An artifact the
 server cannot hash this pass (no command, or a row recorded under another
 `hash_algo`) is counted unchecked: neither re-confirmed nor a finding. On a
 plain destination a BLAKE3 that differs from what the name says (an object's
@@ -837,10 +843,11 @@ addressed local destinations by path; that restriction is gone.
 
 - **Mirror restore with an index** uses the archive restore pipeline
   (`sync/restore_mirror.go`):
-  1. resolve the present paths;
-  2. `Get` each one by path;
+  1. resolve the present and offloaded paths, the offloaded ones first;
+  2. `Get` each one by path, and when that yields no bytes that match, any other
+     live or displaced copy of the same content the records name;
   3. BLAKE3 while streaming;
-  4. place it.
+  4. place it, unless the disk holds its name and one placed before as one file.
 
   Placing goes through a temporary file in the target directory, a sync and a
   rename (`sync/restore_place.go`). Archive restore wrote with `O_TRUNC` in
