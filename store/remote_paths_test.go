@@ -423,3 +423,29 @@ func TestDemoteFingerprintVerifiedVector(t *testing.T) {
 		t.Fatalf("vector after a later advance = %+v, want fingerprint-verified again", comps)
 	}
 }
+
+// TestAbsentFilesStillCountAsPending: a missing or offloaded file whose
+// recorded upload has no fingerprint holds the upgrade back.
+func TestAbsentFilesStillCountAsPending(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	vID := makeVolume(t, s, "/v")
+	r1 := makeRun(t, s, vID)
+	cold := packContentFixture(t, s, vID, r1, "cold.txt", 0xc1)
+	gone := packContentFixture(t, s, vID, r1, "gone.txt", 0xc2)
+	for _, id := range []int64{cold, gone} {
+		if err := s.InsertRemoteObject(ctx, RemoteObject{ContentID: id, Destination: "offsite", UploadedRunID: r1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.MarkOffloaded(ctx, vID, "cold.txt", cold, r1); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.MarkMissing(ctx, vID, makeRun(t, s, vID)); err != nil || n != 1 {
+		t.Fatalf("MarkMissing = %d, %v; want gone.txt", n, err)
+	}
+
+	if n, err := s.CountVolumeContentsPendingFingerprint(ctx, vID, "offsite"); err != nil || n != 2 {
+		t.Fatalf("pending = %d, %v; want both absent files", n, err)
+	}
+}

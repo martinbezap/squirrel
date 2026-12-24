@@ -211,17 +211,7 @@ func TestMirrorRestoreSkipsABrokenReceiptWhole(t *testing.T) {
 // offload removes rel's local file and records it offloaded.
 func (f *mirrorFixture) offload(t *testing.T, rel string) {
 	t.Helper()
-	ctx := context.Background()
-	row, err := f.store.GetByPath(ctx, f.volumeID(t), rel)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(filepath.Join(f.src, filepath.FromSlash(rel))); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.store.MarkOffloaded(ctx, f.volumeID(t), rel, row.ContentID, row.LastSeenRunID); err != nil {
-		t.Fatal(err)
-	}
+	offloadFile(t, f.store, f.volumeID(t), f.src, rel)
 }
 
 func (f *mirrorFixture) restoreTo(t *testing.T, dir string) (Report, error) {

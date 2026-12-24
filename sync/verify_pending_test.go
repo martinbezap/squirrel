@@ -222,6 +222,9 @@ func TestAbsentFileWithoutFingerprintKeepsPeersRefusing(t *testing.T) {
 			f.index(t)
 			f.mustPush(t)
 			f.verify(t)
+			if n := f.newPeer(t, "b.txt").eligible(t); n != 0 {
+				t.Errorf("with a.txt absent, the peer's offload preview counts %d file(s) as safe, want none", n)
+			}
 
 			f.write(t, "a.txt", tc.first)
 			f.index(t)
