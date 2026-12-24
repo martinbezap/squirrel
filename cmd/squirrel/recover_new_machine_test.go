@@ -449,7 +449,7 @@ func TestSecondRecoverFinishesAnInterruptedOne(t *testing.T) {
 	if !strings.Contains(out, ".squirrel-restore-history/") {
 		t.Errorf("plan does not say where replaced files go:\n%s", out)
 	}
-	for _, want := range []string{"restore art", "restore music", "every volume not named above is restored", "run recover again"} {
+	for _, want := range []string{"restore art", "restore music", "every other volume of the plan is restored", "run recover again"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error = %v; want it to mention %q", err, want)
 		}

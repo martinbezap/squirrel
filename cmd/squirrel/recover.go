@@ -185,6 +185,8 @@ func printRecoveryPlan(out io.Writer, cfg *config.Config, plan recoverPlan, opts
 	fmt.Fprintf(out, "  in a folder that already holds this volume's files, files that differ are replaced "+
 		"and the replaced ones are kept under %s/.\n", sync.RestoreHistoryDirName)
 
+	printLeftOutVolumes(out, cfg, plan)
+
 	if len(plan.peers) > 0 {
 		fmt.Fprintf(out, "\nphase 3 — re-pair the peers (%d)\n", len(plan.peers))
 		for _, p := range plan.peers {
@@ -195,6 +197,34 @@ func printRecoveryPlan(out io.Writer, cfg *config.Config, plan recoverPlan, opts
 	if opts.Snapshot == "" && len(plan.snapshots) > 1 {
 		fmt.Fprintf(out, "\n(--snapshot <name> installs a different one; the newest is the default.)\n")
 	}
+}
+
+// printLeftOutVolumes names each configured volume the recovery leaves alone,
+// with the command that brings it back.
+func printLeftOutVolumes(out io.Writer, cfg *config.Config, plan recoverPlan) {
+	if len(plan.volumes) == len(cfg.Volumes) {
+		return
+	}
+	fmt.Fprintf(out, "\nnot restored, because they don't sync to %s:\n", plan.dest.Name)
+	for _, name := range sortedKeys(cfg.Volumes) {
+		if !slices.Contains(plan.volumes, name) {
+			fmt.Fprintf(out, "  %s: %s\n", name, howToRestore(cfg, cfg.Volumes[name]))
+		}
+	}
+	fmt.Fprintf(out, "  `squirrel restore` brings back what the installed index, %s, records of a volume.\n",
+		snapshotAge(plan.chosen, time.Now()))
+}
+
+func howToRestore(cfg *config.Config, vol *config.Volume) string {
+	for _, target := range vol.SyncTo {
+		if dest, ok := cfg.Destinations[target]; ok && dest.Type != "kopia" {
+			return fmt.Sprintf("run `squirrel restore %s --from %s`", vol.Name, target)
+		}
+	}
+	if len(vol.SyncTo) == 0 {
+		return "it syncs nowhere"
+	}
+	return fmt.Sprintf("it syncs to %s, which `squirrel restore` can't read — see the recovery guide", strings.Join(vol.SyncTo, ", "))
 }
 
 // snapshotAge renders a snapshot's age, or says plainly that the filename
@@ -227,6 +257,7 @@ func executeRecovery(cmd *cobra.Command, cfg *config.Config, plan recoverPlan, o
 	}
 	printRepairGuidance(out, cfg, plan)
 	printCompletion(cmd, plan)
+	printLeftOutVolumes(out, cfg, plan)
 	return nil
 }
 
@@ -376,7 +407,7 @@ func restorePlannedVolumes(cmd *cobra.Command, plan recoverPlan) error {
 		}
 	}
 	if len(failed) > 0 {
-		return fmt.Errorf("%w\nevery volume not named above is restored; the index is installed. "+
+		return fmt.Errorf("%w\nevery other volume of the plan is restored; the index is installed. "+
 			"Fix the cause, then run recover again. %s", errors.Join(failed...), unfinishedRecoveryWarning)
 	}
 	return nil
