@@ -144,8 +144,11 @@ func buildVolume(ctx context.Context, s *store.Store, cfg *config.Config, self s
 	if err != nil {
 		return VolumeStatus{}, err
 	}
-	_, markerErr := volmark.Read(vol.Path)
+	markerErr := volmark.Validate(vol.Path, vol.Name)
 	vs.MarkerMissing = vs.LastIndexAgo != nil && errors.Is(markerErr, volmark.ErrMissing)
+	if mismatch, ok := errors.AsType[*volmark.ErrMismatch](markerErr); ok {
+		vs.MarkerVolume = mismatch.Found
+	}
 	selfMax, err := selfOriginMax(ctx, s, dbVol.ID, self.ID)
 	if err != nil {
 		return VolumeStatus{}, err

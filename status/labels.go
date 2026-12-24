@@ -41,6 +41,9 @@ func IndexLabel(v VolumeStatus) string {
 	if v.MarkerMissing {
 		return "folder has no marker"
 	}
+	if v.MarkerVolume != "" {
+		return fmt.Sprintf("folder is marked as volume %q", v.MarkerVolume)
+	}
 	if !v.Indexed || v.LastIndexAgo == nil {
 		return "never indexed"
 	}

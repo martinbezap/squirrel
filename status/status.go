@@ -229,6 +229,9 @@ type VolumeStatus struct {
 	FolderMissing bool
 	// MarkerMissing is true when an indexed volume's folder has no marker.
 	MarkerMissing bool
+	// MarkerVolume is the volume the folder's marker names, when that is
+	// another one.
+	MarkerVolume string
 	// LastIndexAgo is the age of the most recent successful index run, or
 	// nil when the volume has never been indexed.
 	LastIndexAgo *time.Duration
@@ -249,7 +252,7 @@ type VolumeStatus struct {
 // escalated to amber when the volume has never been indexed.
 func (v VolumeStatus) Level() Level {
 	l := LevelNeutral
-	if !v.Indexed || v.FolderMissing || v.MarkerMissing {
+	if !v.Indexed || v.FolderMissing || v.MarkerMissing || v.MarkerVolume != "" {
 		l = LevelWarn
 	}
 	for _, t := range v.Targets {
