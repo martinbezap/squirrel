@@ -2,6 +2,7 @@ package sync
 
 import (
 	"context"
+	"database/sql"
 	"slices"
 	"strings"
 	"testing"
@@ -98,4 +99,37 @@ func TestPlainRecordsNameNoKey(t *testing.T) {
 	writeEncryptedContent(t, f)
 	f.mustPush(t)
 	f.wantRecordedKeys(t, "object ", "pack ")
+}
+
+// Two syncs that overlapped around a new key leave one content in two packs.
+// Once that key is lost, a restore reads the pack the first key opens.
+func TestRestoreReadsThePackThatAHeldKeyOpens(t *testing.T) {
+	encryptedContent(t, func(t *testing.T, _ contentBackend, f *nativeContentFixture) {
+		f.mustInit(t)
+		_, first := f.keyFile(t)
+		db, err := sql.Open("sqlite", f.store.Path())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = db.Close() })
+		exec := func(statement string) {
+			t.Helper()
+			if _, err := db.Exec(statement); err != nil {
+				t.Fatal(err)
+			}
+		}
+		exec("CREATE TABLE set_aside AS SELECT * FROM remote_packs")
+		exec("DELETE FROM remote_packs")
+		f.addKey(t)
+		f.write(t, "later.txt", "packed, second key\n")
+		f.index(t)
+		f.mustPush(t)
+		exec("INSERT INTO remote_packs SELECT * FROM set_aside")
+
+		f.useKeyFile(t, first)
+		rep, err := Restore(context.Background(), f.store, f.pair.Volume, f.pair.Destination, RestoreOptions{ToPath: t.TempDir()})
+		if failed := rep.Transfer.FailedFiles; err == nil || len(failed) != 1 || failed[0].Object != "later.txt" {
+			t.Fatalf("restore: err = %v, failed = %+v; want only later.txt, which needs the lost key", err, failed)
+		}
+	})
 }

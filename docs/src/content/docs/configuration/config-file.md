@@ -22,7 +22,22 @@ sync_to = ["nas", "offsite"]
 [volumes.docs]
 path    = "~/Documents"
 sync_to = ["nas"]
+
+[destinations.nas]
+type = "local"
+root = "/mnt/nas/squirrel"
+
+[destinations.offsite]
+type      = "sftp"
+host      = "offsite.example"
+user      = "backup"
+root      = "/data/squirrel"
+encrypted = false          # or true, see Encryption
+layout    = "packed"
 ```
+
+Every `sftp` destination says whether squirrel
+[encrypts](/squirrel/layouts/encrypted/) it.
 
 ## The database
 
@@ -71,6 +86,15 @@ Symlinks are skipped during indexing.
 
 - `--config <path>` or `$SQUIRREL_CONFIG` overrides the default config location.
 - `--db <path>` overrides the `db` field for a single invocation.
+
+## The key file
+
+The [encryption](/squirrel/layouts/encrypted/) key lives in `key.txt` beside the
+config file, so `--config` and `$SQUIRREL_CONFIG` move it too. It has to lie
+outside every volume, which would otherwise copy it along with your files:
+squirrel refuses such a config. The config file holds no key, but keep a copy of
+it in your password manager beside the
+[recovery kit](/squirrel/start/quickstart/#what-to-keep-in-your-password-manager).
 
 ## Next steps
 

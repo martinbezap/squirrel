@@ -177,6 +177,7 @@ The causes, in the order the gate applies them:
 | **evidence is behind** | The target's coverage of that origin stops at an earlier run than this file's. |
 | **evidence is too old** | Coverage is sound but was last re-verified outside [`offload_max_evidence_age`](#evidence-staleness-opt-in). |
 | **not pushed since this file appeared** | No completed whole-volume sync covers the run in which the path became present (re-acquisition). |
+| **needs a key that `key.txt` or the last kit check lacks** | An [encrypted](/squirrel/layouts/encrypted/) destination only. The refusal names the key, and the `next:` line says what to do. |
 | **not content-verified** | Nothing proves the target holds this file's bytes: no verified fingerprint backs its content, because it landed without one, or a verify pass found its copy, object or pack gone or changed, or could not read it. [When nothing verified proves a file](/squirrel/guides/verification/#when-nothing-verified-proves-a-file) has the repair for each case. |
 
 ## Evidence staleness (opt-in)

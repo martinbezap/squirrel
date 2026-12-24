@@ -66,6 +66,11 @@ timestamps**: a rewrite that produces identical bytes — `touch`, an editor
 saving an unmodified buffer, a configuration-management tool re-rendering the
 same template — is not a change and does nothing at all.
 
+The [key file](/squirrel/layouts/encrypted/) needs no reload at all: squirrel
+reads it each time it opens an encrypted destination, so a new key is used at the
+next push. It is readable only by its owner, so run `squirrel key new` as the
+user the agent runs as.
+
 ### What reloads, and what still wants a restart
 
 The line is between what the agent *does* and what the agent *is*.

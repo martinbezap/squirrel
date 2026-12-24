@@ -5,8 +5,8 @@ description: An append-only layout that stores large files one object per conten
 
 By default a destination [mirrors](/squirrel/layouts/mirror/) the volume's tree.
 A `local` or `sftp` destination can instead use the **packed** layout: an
-append-only store that names content by its BLAKE3 hash and never rewrites or
-moves it. Large files land as one object each. Small files are bundled into a few
+append-only store that names content by hash and never rewrites or moves it.
+Large files land as one object each. Small files are bundled into a few
 big archives, which spares the destination a great many small writes.
 
 ```toml
@@ -37,6 +37,11 @@ own.
   packs/map-<run>           # which pack holds the files run <run> lists
   pictures/index/run-<run>  # what run <run> changed in the volume "pictures"
 ```
+
+These are the names with `encrypted = false`. With `encrypted = true` every file
+is encrypted, and keyed hashes name the objects, the packs and the volume's
+directory, showing no content hash and no volume name. See
+[Encryption](/squirrel/layouts/encrypted/).
 
 - **`objects/<blake3>`** — each content is stored **once** per destination,
   however many paths or volumes share it. A rename or a reorganisation changes
@@ -69,7 +74,8 @@ paths: earlier segments map the others.
 
 Before a push leaves a file out because the destination records it, squirrel
 lists `objects/` and `packs/` at the root and looks for every recorded object and
-pack, at its recorded size. Each one the root lacks loses its verified mark, so
+pack, at the size it has there, which on an encrypted destination is that of the
+encrypted file. Each one the root lacks loses its verified mark, so
 [`offload`](/squirrel/guides/offloading/) no longer deletes a file on its word.
 If a present file of the volume needs one, the push is also refused before it
 sends anything. `--dry-run` is refused the same way, and writes nothing.
@@ -164,4 +170,5 @@ setting later does not rename it.
   recorded object and pack.
 - **Without squirrel,** the
   [formats](/squirrel/reference/formats/#disaster-recovery-without-squirrel) are
-  simple enough to recover files with standard tools.
+  simple enough to recover files with standard tools. An encrypted destination
+  has [its own steps](/squirrel/layouts/encrypted/#getting-files-back-without-squirrel).

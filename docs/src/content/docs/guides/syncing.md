@@ -48,8 +48,8 @@ old snapshots by its own rules.
 
 ## First use and the `.squirrel-volume` marker
 
-Every destination must be bootstrapped **once** with `--init`; without it
-squirrel refuses to create anything:
+A `local` or `sftp` destination needs `--init` **once** for each volume, and a
+kopia repository once; without it squirrel refuses to create anything:
 
 ```sh
 squirrel sync pictures --to nas --init   # first time only

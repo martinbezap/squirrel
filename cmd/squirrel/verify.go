@@ -132,7 +132,7 @@ func printVerifyReport(out, errOut io.Writer, rep sync.RemoteVerifyReport, runEr
 // pass leaves standing says how to acknowledge it.
 func printVerifyAlarmTransition(out, errOut io.Writer, rep sync.RemoteVerifyReport) {
 	if rep.AlarmRaised {
-		fmt.Fprintf(errOut, "ALARM %s: verification failed — this destination stays in alarm until a clean `squirrel verify %s` clears it or you run `squirrel verify ack %s`\n",
+		fmt.Fprintf(errOut, "ALARM %s: verification failed — this destination stays in alarm until the loss is repaired and a clean `squirrel verify %s` confirms it, or you run `squirrel verify ack %s`\n",
 			rep.Destination, rep.Destination, rep.Destination)
 	}
 	if rep.AlarmCleared {
@@ -144,13 +144,13 @@ func printVerifyAlarmTransition(out, errOut io.Writer, rep sync.RemoteVerifyRepo
 	}
 }
 
-// printLackedKeys writes the one stderr line for the files the pass found
-// intact and needing a key the key file lacks.
+// printLackedKeys writes the one stderr line for the recorded files that need
+// a key the key file lacks.
 func printLackedKeys(errOut io.Writer, rep sync.RemoteVerifyReport) {
 	if rep.LackingKey == 0 {
 		return
 	}
-	fmt.Fprintf(errOut, "error: %d file(s) or pack(s) on %q are intact, but the key file lacks %s, which they need. Copy what is missing into the key file from a kit that holds it and run `squirrel verify %s` again; %s\n",
+	fmt.Fprintf(errOut, "error: %d file(s) or pack(s) on %q need %s, which the key file lacks. Copy what is missing into the key file from a kit that holds it and run `squirrel verify %s` again; %s\n",
 		rep.LackingKey, rep.Destination, status.KeyNames(rep.LackedKeys), rep.Destination, status.NoKitHoldsIt)
 }
 

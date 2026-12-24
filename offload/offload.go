@@ -10,7 +10,6 @@ package offload
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -191,9 +190,6 @@ func Offload(ctx context.Context, s *store.Store, root string, opts Options) (re
 	report.RunID = runID
 	defer func() { finishRun(ctx, s, runID, &report, err) }()
 
-	if err := recordCheckedTargets(ctx, s, runID, opts.Require); err != nil {
-		return report, err
-	}
 	err = offloadFiles(ctx, s, g, root, vol.ID, runID, candidates, &report)
 	report.summarise(opts.Require)
 	return report, err
@@ -369,19 +365,6 @@ func beginRun(ctx context.Context, s *store.Store, volumeID int64, volumeName st
 			time.Unix(0, blocker.StartedAtNs).UTC().Format(time.RFC3339))
 	}
 	return runID, nil
-}
-
-// recordCheckedTargets writes down, on the run, the targets its gate checks.
-// Whether such a target holds a freed file is later judged by this line.
-func recordCheckedTargets(ctx context.Context, s *store.Store, runID int64, require []string) error {
-	note, err := json.Marshal(require)
-	if err == nil {
-		err = s.AppendRunAudit(ctx, store.RunAuditEntry{RunID: runID, Transition: store.TransitionOffloadTargets, Note: string(note)})
-	}
-	if err != nil {
-		return fmt.Errorf("record the checked targets, so nothing is freed: %w", err)
-	}
-	return nil
 }
 
 // finishRun finalises the kind='offload' runs row: 'failed' carrying

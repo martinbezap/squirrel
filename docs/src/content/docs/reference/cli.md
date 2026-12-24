@@ -85,6 +85,9 @@ squirrel index <volume>
 
 Takes exactly one positional argument — a volume name declared in config.
 Indexing by raw path is not supported. See [Indexing](/squirrel/guides/indexing/).
+A folder of an indexed volume that has no `.squirrel-volume` marker and holds none
+of its files is refused, and nothing is recorded as missing: see
+[a missing or empty folder](/squirrel/guides/restore/#a-missing-or-empty-folder).
 
 | Flag | Default | Meaning |
 |---|---|---|
@@ -128,7 +131,10 @@ Optional single positional; omitted = every declared volume. No flags. The
 read-only "am I safe?" answer: per volume, when it was last indexed, then one
 row per configured target with its role, last sync, state, durability coverage,
 verify method, and evidence age — then the fleet block below, and the volume's
-offload readiness.
+offload readiness. A volume whose folder doesn't exist reads amber, with
+`index: folder missing`, and so does an indexed one whose folder has no
+`.squirrel-volume` marker, with `index: folder has no marker`. A folder whose
+marker names another volume is amber too.
 
 ```
 docs  /home/you/Documents  [amber]
@@ -138,6 +144,31 @@ docs  /home/you/Documents  [amber]
   offload: no policy
 overall: amber
 ```
+
+A destination whose last [`verify`](#squirrel-verify) did not succeed holds the
+volume at amber, or red where something worse stands. Its row reads
+`verify-failed`, unless an alarm or the last sync has a word of its own. A line
+under the grid gives the reason and what to do:
+
+```
+  nas: verify failed 3h ago: read object checksums from "nas": list objects: permission denied; run `squirrel verify nas`
+```
+
+A destination that holds something of the volume, though the config no longer
+names it for that volume, has no row but still gets the line. Where something
+was found missing or changed, the line also names the section of the
+[verification guide](/squirrel/guides/verification/) with the repair.
+
+It lasts until a later pass succeeds, or a
+[`destination reset`](#squirrel-destination-reset) drops the records. After a
+loss or anything `unchecked`, that pass must count nothing `unchecked`.
+[`verify ack`](#squirrel-verify-ack) clears the alarm and leaves this.
+
+A destination with a standing
+[alarm](/squirrel/guides/verification/#a-mismatch-latches-an-alarm) that no
+volume names in `sync_to` or `offload_requires` has no row, so a line above the
+grid names it, since when, what was found and `squirrel verify <destination>`,
+and holds the report at red on every scope.
 
 The [agent](/squirrel/guides/agent/) applies a config edit itself, but part of
 one can need a restart — its listener, its credentials, its scan loop. When it
@@ -229,15 +260,14 @@ check without parsing the grid:
 | Exit | Level | Meaning |
 |---|---|---|
 | `0` | green / neutral | Caught up within cadence and durable where policy requires; nothing to report. |
-| `1` | amber | Not caught up yet, needs a one-time bootstrap, evidence aged past policy, the agent's config has drifted from the file on disk, or the key file needs attention. Recoverable and expected. |
+| `1` | amber | Not caught up yet, needs a one-time bootstrap, evidence aged past policy, the agent's config has drifted from the file on disk, the key file needs attention, a destination's last `verify` did not succeed, or a volume was never indexed or its folder is missing or not the one indexed. Recoverable and expected. |
 | `2` | red | A latched alarm, a failed or regressed sync, or a pair far past its cadence. |
 
 Passing a volume name scopes both the grid and the exit code to that volume, so
-a per-volume check is not reddened by an unrelated one. Config drift is the one
-exception: it is node-wide — every volume's paths, targets, and cadences came
-out of that file — so it is reported and counted on every scope. The TUI dashboard
-renders the same facts from the same query layer — see
-[Terminal UI](/squirrel/guides/tui/).
+a per-volume check is not reddened by an unrelated one. The lines above the grid
+are the exception: they are node-wide, so they are reported, and what they add
+to the exit code counted, on every scope. The TUI dashboard renders the same
+facts from the same query layer — see [Terminal UI](/squirrel/guides/tui/).
 
 ---
 
@@ -263,9 +293,9 @@ That file stops counting for [`offload`](#squirrel-offload), without an alarm,
 until a pass reads it again.
 
 On an [encrypted](/squirrel/layouts/encrypted/) destination the pass also checks
-that the key file holds the keys each stored file needs. A file that needs
-another is intact, but a finding: the pass names the key, counts it as
-`lacking_key`, raises the alarm and exits non-zero.
+that the key file holds the keys each recorded file needs, before it opens the
+root. A file that needs another is a finding: the pass names the key, counts the
+file as `lacking_key`, raises the alarm and exits non-zero.
 
 A clean pass with nothing `unchecked` renews the destination's durability
 evidence, and stamps it content-verified for each volume with no file waiting for
@@ -290,8 +320,7 @@ clear both survive in the audit trail with the operator recorded. What the pass
 found stays in force: acknowledging proves nothing about the bytes. A subsequent
 clean verify pass also clears the alarm on its own, unless it counted files as
 `unchecked`, the destination was reset after the alarm was raised, or a mirror
-lost a copy of a file that is neither on this machine nor anywhere else on it:
-then only `verify ack` clears it. See
+still lacks a copy it lost, which a sync has to write again. See
 [A mismatch latches an alarm](/squirrel/guides/verification/#a-mismatch-latches-an-alarm).
 
 ---
@@ -467,6 +496,9 @@ squirrel restore <volume>
 
 Exactly one positional — the volume name. It brings back every path the index
 records as `present` or `offloaded`. See [Restoring](/squirrel/guides/restore/).
+A [missing or empty folder](/squirrel/guides/restore/#a-missing-or-empty-folder)
+is created and claimed first; one that holds files without a `.squirrel-volume`
+marker is refused.
 
 | Flag | Default | Meaning |
 |---|---|---|
@@ -521,6 +553,11 @@ the cause and run `recover` again (see the
 the [`agent cert`](#squirrel-agent) and [`node pair`](#squirrel-node) commands;
 pairing needs both machines, so squirrel names them rather than running them.
 
+The plan and the end of the run list each volume that doesn't sync to the
+destination and isn't on this machine, with the command that
+[brings it back](/squirrel/guides/recovery/). Run those before you index, sync or
+offload anything.
+
 A failure in phase 1 or while claiming the folders stops the sequence there, and
 so does an interrupt.
 
@@ -548,14 +585,17 @@ recorded as an audit run; the remote bytes are untouched.
 
 While the destination holds [offloaded](/squirrel/guides/offloading/) files that
 nothing else is proven to hold, the reset refuses, with `--yes` too, and names
-them and the commands that restore them. It also counts, without refusing, the
-unproven offloaded files that the destination has no record of.
+them and the commands that restore them. A copy on another machine doesn't count;
+for a volume that syncs to one, the reset names the machine. A record on another
+destination counts only where `offload` would accept it, keys included, and the
+reset says when keys are why one doesn't. It also counts, without refusing, the offloaded files that the destination has no record of and
+no other destination is proven to hold.
 
 | Flag | Default | Meaning |
 |---|---|---|
 | `--yes` | `false` | Confirm the reset; required to actually clear state. |
-| `--dry-run` | `false` | Print what would be cleared, and whether the reset would refuse, without changing anything. |
-| `--forget-offloaded` | `false` | Reset although offloaded files that can't be restored are forgotten with it. |
+| `--dry-run` | `false` | Print what would be cleared, and whether the reset would refuse, without changing anything. Lists every path of the offloaded files at risk; other runs list five per volume. |
+| `--forget-offloaded` | `false` | Reset although the listed offloaded files are forgotten with it. |
 
 Use it to recover a wrecked or repointed destination — see
 [Resetting a wrecked destination](/squirrel/guides/recovery/#resetting-a-wrecked-destination).
@@ -568,9 +608,9 @@ Use it to recover a wrecked or repointed destination — see
 
 An encrypted destination opens with the **key file**, `key.txt` beside the config
 file. A copy of that file in a password manager is the **recovery kit**. When
-both are lost, nothing encrypted can ever be opened. Keep beside the kit what a
-new machine needs to reach the destination: the config file, the server login,
-the host key line and every `{ env = … }` secret.
+both are lost, nothing encrypted can ever be opened. A new machine needs more
+than the kit to reach the destination: see
+[what to keep in your password manager](/squirrel/start/quickstart/#what-to-keep-in-your-password-manager).
 
 The key file must lie outside every volume, since a volume copies all it holds
 to its destinations. `key new` refuses to write one into a volume, and a sync of

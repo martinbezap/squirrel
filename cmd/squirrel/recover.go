@@ -17,6 +17,7 @@ import (
 	"github.com/mbertschler/squirrel/status"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/sync"
+	"github.com/mbertschler/squirrel/volmark"
 )
 
 // newRecoverCmd builds `squirrel recover` — the guided form of the disaster
@@ -185,6 +186,8 @@ func printRecoveryPlan(out io.Writer, cfg *config.Config, plan recoverPlan, opts
 	fmt.Fprintf(out, "  in a folder that already holds this volume's files, files that differ are replaced "+
 		"and the replaced ones are kept under %s/.\n", sync.RestoreHistoryDirName)
 
+	printLeftOutVolumes(out, cfg, plan)
+
 	if len(plan.peers) > 0 {
 		fmt.Fprintf(out, "\nphase 3 — re-pair the peers (%d)\n", len(plan.peers))
 		for _, p := range plan.peers {
@@ -195,6 +198,40 @@ func printRecoveryPlan(out io.Writer, cfg *config.Config, plan recoverPlan, opts
 	if opts.Snapshot == "" && len(plan.snapshots) > 1 {
 		fmt.Fprintf(out, "\n(--snapshot <name> installs a different one; the newest is the default.)\n")
 	}
+}
+
+// printLeftOutVolumes names each configured volume the recovery leaves alone
+// and whose folder is not on this machine yet, with the command that brings it
+// back.
+func printLeftOutVolumes(out io.Writer, cfg *config.Config, plan recoverPlan) {
+	var lines []string
+	for _, name := range sortedKeys(cfg.Volumes) {
+		vol := cfg.Volumes[name]
+		_, unclaimed := volmark.Read(vol.Path)
+		if unclaimed != nil && !slices.Contains(plan.volumes, name) {
+			lines = append(lines, fmt.Sprintf("  %s: %s\n", name, howToRestore(cfg, vol)))
+		}
+	}
+	if len(lines) > 0 {
+		fmt.Fprintf(out, "\nnot restored, because they don't sync to %s.\n"+
+			"Run these right after this recovery, before you index, sync or offload anything, because each one replaces the index:\n%s",
+			plan.dest.Name, strings.Join(lines, ""))
+	}
+}
+
+// howToRestore names the command for a volume the installed index was not
+// taken from. Only the index a destination's own pushes uploaded is as new as
+// what that destination holds.
+func howToRestore(cfg *config.Config, vol *config.Volume) string {
+	for _, target := range vol.SyncTo {
+		if dest, ok := cfg.Destinations[target]; ok && dest.Type != "kopia" {
+			return fmt.Sprintf("run `squirrel recover --from %s --execute`", target)
+		}
+	}
+	if len(vol.SyncTo) == 0 {
+		return "it syncs nowhere"
+	}
+	return fmt.Sprintf("it syncs to %s, which `squirrel recover` can't read — see the recovery guide", strings.Join(vol.SyncTo, ", "))
 }
 
 // snapshotAge renders a snapshot's age, or says plainly that the filename
@@ -227,6 +264,7 @@ func executeRecovery(cmd *cobra.Command, cfg *config.Config, plan recoverPlan, o
 	}
 	printRepairGuidance(out, cfg, plan)
 	printCompletion(cmd, plan)
+	printLeftOutVolumes(out, cfg, plan)
 	return nil
 }
 
@@ -340,12 +378,12 @@ func recoverVolumesPhase(cmd *cobra.Command, cfg *config.Config, plan recoverPla
 	if !confirmPhase(cmd, opts, fmt.Sprintf(
 		"phase 2: restore %d volume(s) from %s into their configured paths?", len(plan.volumes), plan.dest.Name)) {
 		fmt.Fprintf(cmd.OutOrStdout(), "The index is installed and no volume has been restored. "+
-			"To restore them, run recover again. %s.\n", unfinishedRecoveryWarning)
+			"To restore them, run recover again. %s.\n", unfinishedRestoreWarning)
 		return false, nil
 	}
 	if err := claimVolumeFolders(cmd, cfg, plan.volumes); err != nil {
 		return false, fmt.Errorf("%w — recovery stopped here; the index is installed and no volume has been restored. "+
-			"Fix the cause, then run recover again. %s", err, unfinishedRecoveryWarning)
+			"Fix the cause, then run recover again. %s", err, unfinishedRestoreWarning)
 	}
 	// The config was read before the index was replaced; volumes are keyed
 	// by name in both, so the list stays valid across the install.
@@ -355,29 +393,24 @@ func recoverVolumesPhase(cmd *cobra.Command, cfg *config.Config, plan recoverPla
 	return true, nil
 }
 
-// unfinishedRecoveryWarning is what an operator must not do before a second
-// recover has restored the rest.
-const unfinishedRecoveryWarning = "Until then keep the agent stopped and don't run " +
-	"`squirrel index` and then `squirrel sync`: recover would leave out the files not yet restored"
-
 // restorePlannedVolumes restores every volume it can and reports the ones that
 // failed together. A cancelled command stops it at once.
 func restorePlannedVolumes(cmd *cobra.Command, plan recoverPlan) error {
 	var failed []error
 	for _, name := range plan.volumes {
 		fmt.Fprintf(cmd.OutOrStdout(), "\nrestoring %s …\n", name)
-		err := runRestore(cmd, name, plan.dest.Name, sync.RestoreOptions{InPlace: true})
+		_, err := runRestore(cmd, name, plan.dest.Name, sync.RestoreOptions{InPlace: true})
 		if cancelled := cmd.Context().Err(); cancelled != nil {
 			return fmt.Errorf("restore %s: %w — recovery stopped here; the index is installed. "+
-				"Run recover again. %s", name, cancelled, unfinishedRecoveryWarning)
+				"Run recover again. %s", name, cancelled, unfinishedRestoreWarning)
 		}
 		if err != nil {
 			failed = append(failed, fmt.Errorf("restore %s: %w", name, err))
 		}
 	}
 	if len(failed) > 0 {
-		return fmt.Errorf("%w\nevery volume not named above is restored; the index is installed. "+
-			"Fix the cause, then run recover again. %s", errors.Join(failed...), unfinishedRecoveryWarning)
+		return fmt.Errorf("%w\nevery other volume of the plan is restored; the index is installed. "+
+			"Fix the cause, then run recover again. %s", errors.Join(failed...), unfinishedRestoreWarning)
 	}
 	return nil
 }

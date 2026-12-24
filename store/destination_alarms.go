@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 )
 
@@ -56,30 +57,41 @@ func (s *Store) RaiseDestinationAlarm(ctx context.Context, destination, kind, de
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	raised, err = raiseDestinationAlarmTx(ctx, tx, DestinationAlarm{
+		Destination: destination, Kind: kind, Detail: detail, RaisedRunID: raisedRunID,
+	})
+	if err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("commit raise alarm %q: %w", destination, err)
+	}
+	return raised, nil
+}
+
+// raiseDestinationAlarmTx is RaiseDestinationAlarm within tx. It stamps the
+// raise itself and leaves a's RaisedAtNs unread.
+func raiseDestinationAlarmTx(ctx context.Context, tx *sql.Tx, a DestinationAlarm) (bool, error) {
 	atNs := NowNs()
 	res, err := tx.ExecContext(ctx, `
 		INSERT INTO destination_alarms (destination, kind, detail, raised_run_id, raised_at_ns)
 		VALUES (?, ?, ?, ?, ?)
 		ON CONFLICT(destination) DO NOTHING
-	`, destination, kind, detail, raisedRunID, atNs)
+	`, a.Destination, a.Kind, a.Detail, a.RaisedRunID, atNs)
 	if err != nil {
-		return false, fmt.Errorf("raise alarm %q: %w", destination, err)
+		return false, fmt.Errorf("raise alarm %q: %w", a.Destination, err)
 	}
 	inserted, err := res.RowsAffected()
 	if err != nil {
-		return false, fmt.Errorf("raise alarm %q rows affected: %w", destination, err)
+		return false, fmt.Errorf("raise alarm %q rows affected: %w", a.Destination, err)
 	}
 	if inserted == 0 {
-		// Already in alarm: keep the original latch untouched.
-		return false, tx.Commit()
+		return false, nil
 	}
-	note := fmt.Sprintf("destination=%s %s", destination, detail)
+	note := fmt.Sprintf("destination=%s %s", a.Destination, a.Detail)
 	if err := appendRunAuditTx(ctx, tx,
-		RunAuditEntry{RunID: raisedRunID, Transition: TransitionAlarmRaise, Note: note}, atNs); err != nil {
+		RunAuditEntry{RunID: a.RaisedRunID, Transition: TransitionAlarmRaise, Note: note}, atNs); err != nil {
 		return false, err
-	}
-	if err := tx.Commit(); err != nil {
-		return false, fmt.Errorf("commit raise alarm %q: %w", destination, err)
 	}
 	return true, nil
 }

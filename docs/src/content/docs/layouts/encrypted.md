@@ -62,9 +62,8 @@ Without the key file and without the kit, nothing on an encrypted destination ca
 ever be opened. There is no other way in.
 :::
 
-Keep beside the kit what a new machine needs to reach the destination: the config
-file, the server login, the host key line and the value of every `{ env = … }`
-secret.
+A new machine needs more than the kit to reach the destination: see
+[what to keep in your password manager](/squirrel/start/quickstart/#what-to-keep-in-your-password-manager).
 
 `squirrel key new` on a machine that has a key file adds a key. New files are
 encrypted to the new key, and the old keys stay in the file to open older ones,
@@ -82,9 +81,11 @@ encrypted bytes. A local disk reads each file back; an sftp server hashes it wit
 its own command. [`squirrel verify`](/squirrel/guides/verification/) compares the
 same stored bytes, and checks that `key.txt` holds the keys each file needs,
 which squirrel records as it stores the file. When one is missing, the pass
-names it and raises the alarm; the files are intact. Copy the key into `key.txt`
-from a kit that holds it, and run `squirrel verify` again. If no kit holds it,
-declare a new destination with a new, empty root and sync to it.
+names it and raises the alarm, also when the root doesn't open without it. Copy
+the key into `key.txt` from a kit that holds it, and run `squirrel verify` again.
+If no kit holds it, declare a new destination under a new name with a new, empty
+root, sync to it with `--init`, and restore offloaded files before you remove the
+old one.
 [Offload](/squirrel/guides/offloading/) frees a file only while its keys are in
 `key.txt` and in the last kit check.
 
@@ -103,15 +104,15 @@ it.
 | there is no key file | A new or rebuilt machine. | Save your kit as `key.txt` beside the config file, readable only by you. |
 | the key file lies in a volume | The `key.txt` beside the config holds a key, and a push of that volume would copy it. | Move the config and the key file out of every volume and name the config with `--config` or `SQUIRREL_CONFIG`; if the key file is a link, move the file it points to. If the volume was synced meanwhile, delete those copies, make a new key and start a new root. |
 | a file in a volume is a copy of the key file | A kit was saved, or the config folder copied, into a synced folder. | Delete that copy or move it out, then run `squirrel index <volume>`. If the volume was synced meanwhile, delete those copies at the destinations, make a new key and start a new root. |
-| no key in `key.txt` opens `.squirrel-naming` | The key file belongs to another destination, or that file in the root is damaged. | Put the right key file in place. When it is the right one, restore, recover and verify still work; to push again, move `.squirrel-naming` away, keeping it, and run `squirrel sync <volume> --to <destination> --init`. |
+| no key in `key.txt` opens `.squirrel-naming` | The key file belongs to another destination or lacks a key, which `squirrel status` then names, or that file in the root is damaged. | Put the right key file in place. When it is the right one, restore, recover and verify still work; to push again, move `.squirrel-naming` away, keeping it, and run `squirrel sync <volume> --to <destination> --init`. |
 | the key file does not hold the key this index snapshot was written with | `recover` with a kit saved before the newest key was added, or a damaged snapshot. | Use the newest kit. Without one, install an older snapshot the message names, with `--snapshot`; files written with the newest key stay closed, and `recover` says so when it ends. With the newer key at hand, run `recover` again before you sync. |
 | `.squirrel-naming` could not be read | That file in the root can't be read, or the destination stopped answering. | Restore, recover and verify still work. If the file is damaged, move it away, keeping it, and sync with `--init`. |
 | no volume marker opens either | The key file is the wrong one, or `.squirrel-naming` and the volume markers are all damaged. | With the right key file in place, move `.squirrel-naming` away, keeping it, and run the command again. |
 | `.squirrel-volume`: if the file is damaged, move it away | A volume's marker in the root can't be read or opened. | Move that file away, keeping it, and sync with `--init`, which writes it again. |
 | the first key in `key.txt` is not the one that named the files | The first key names every file, and the key file has another one at its top. | When the message names a line of the file, move that line above the other keys. Otherwise put the key file of this root back, from your kit. |
 | the root holds files and no `.squirrel-naming` | Something removed the file. | Restore, recover and verify still work. `--init` on a volume that was pushed there writes it back. |
-| the last successful sync left no pack placement map | The map is missing: the root was wiped or damaged, or is another one. | `squirrel destination reset <destination> --yes`, then sync with `--init`. |
-| the root lacks files squirrel records uploading there | A file under the root was deleted or cut short, or the config points at another root. | Put the right root or the missing files back, then run `squirrel verify <destination>`. Otherwise restore the files that exist only there, run `squirrel index`, move away a file the message names, keeping it, run `squirrel destination reset <destination> --yes`, and sync each volume with `--init`. |
+| the last successful sync left no pack placement map | The map is missing: the root was wiped or damaged, or is another one. | Put the right root or the map back and sync again. Otherwise `squirrel destination reset <destination> --yes`, which names the offloaded files to restore first, with the commands; then sync each volume with `--init`. |
+| the root lacks files squirrel records uploading there | A file under the root was deleted or cut short, or the config points at another root. | Put the right root or the missing files back, then run `squirrel verify <destination>`. Otherwise `squirrel destination reset <destination> --yes`, which names the offloaded files to restore first, with the commands; then move away a file the message names, keeping it, and sync each volume with `--init`. |
 | the name carries the run number | The index is older than the destination, as after `recover` with an older snapshot. | Run the sync again, until a number is free. |
 
 ## Getting files back

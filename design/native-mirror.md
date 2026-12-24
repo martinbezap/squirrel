@@ -731,7 +731,7 @@ for local mirrors.
   path before its commit, and the staged copy goes with the run's staging.
 
   A match records `checksum_algo = blake3` and `verified_at_ns` on the row.
-  `CountVolumeContentsPendingFingerprint` and `ContentFingerprintVerified`
+  `CountVolumeContentsPendingFingerprint` and `ContentProofKeys`
   consult `remote_paths` rows in the `live` and `displaced` states. So a push
   advances as `fingerprint-verified` once no present content is pending, as
   the content layouts do; the gate accepts that component through the
@@ -768,9 +768,10 @@ for local mirrors.
   can't be read any more, the pass stops at once. A copy that reads as missing
   is recorded as such only once its volume's marker has been read again.
 
-  A clean pass keeps a standing alarm while a `lost` row's content is neither
-  `present` on this machine nor in a `live` or `displaced` row on the
-  destination; only `verify ack` clears it then.
+  A copy is marked `lost` and the alarm raised in one transaction, since later
+  passes skip a `lost` row. A clean pass keeps the alarm while a `lost` row's
+  content is in no `live` or `displaced` row on the destination: a push has to
+  write it again, or `verify ack` clears the alarm.
 
   Findings latch the existing destination alarm, also when the pass aborts
   after recording them, and mark the affected rows `lost` — only while the row

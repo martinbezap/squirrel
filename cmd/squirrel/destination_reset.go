@@ -1,17 +1,22 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/keys"
 	"github.com/mbertschler/squirrel/offload"
+	"github.com/mbertschler/squirrel/status"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/volmark"
 )
@@ -53,16 +58,19 @@ rest stays without a record.
 A sync sends only files that are on this machine. The reset therefore refuses,
 with --yes too, while the destination has offloaded files that nothing else is
 proven to hold, and prints the commands that restore them. Those need the config
-to name the root and layout that hold them. --forget-offloaded gives the files
-up; keep the old root then, because it may hold their only copy.`,
+to name the type, root and layout that hold them. A file is held elsewhere when
+this machine still has its content or another destination has a verified record
+of it that offload would accept; a copy on another machine doesn't count.
+--forget-offloaded gives the files up; keep the old root then, because it may
+hold their only copy.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runDestinationReset(cmd, args[0], flags)
 		},
 	}
 	cmd.Flags().BoolVar(&flags.yes, "yes", false, "confirm the reset; required to actually clear recorded state")
-	cmd.Flags().BoolVar(&flags.dryRun, "dry-run", false, "print what would be cleared without changing anything")
-	cmd.Flags().BoolVar(&flags.forgetOffloaded, "forget-offloaded", false, "reset although offloaded files that can't be restored are forgotten with it")
+	cmd.Flags().BoolVar(&flags.dryRun, "dry-run", false, "print what would be cleared, with every offloaded path at risk, without changing anything")
+	cmd.Flags().BoolVar(&flags.forgetOffloaded, "forget-offloaded", false, "reset although the listed offloaded files are forgotten with it")
 	return cmd
 }
 
@@ -101,7 +109,8 @@ func runDestinationReset(cmd *cobra.Command, name string, flags resetFlags) erro
 	refused := len(forgotten) > 0 && !flags.forgetOffloaded
 	if flags.dryRun || refused || !flags.yes {
 		printResetPreview(out, name, counts, flags.dryRun || refused)
-		printOffloadedOnly(out, name, forgotten)
+		limit, cut := previewPaths(flags.dryRun)
+		printOffloadedOnly(out, name, forgotten, limit, cut)
 		printUnrecorded(out, name, unrecorded, len(forgotten) > 0)
 		return resetRefusal(out, cfg, name, forgotten, flags, refused)
 	}
@@ -110,7 +119,7 @@ func runDestinationReset(cmd *cobra.Command, name string, flags resetFlags) erro
 	if err != nil {
 		return err
 	}
-	printOffloadedOnly(out, name, forgotten)
+	printOffloadedOnly(out, name, forgotten, offloadedPathsShown, "")
 	printUnrecorded(out, name, unrecorded, len(forgotten) > 0)
 	printResetResult(out, name, cleared, runID, len(forgotten) > 0)
 	return nil
@@ -168,7 +177,7 @@ func printResetCounts(out io.Writer, c store.DestinationResetCounts) {
 // would forget while nothing else is proven to hold them.
 type offloadedOnly struct {
 	volume store.Volume
-	files  []store.FileRow
+	files  []offload.UnheldFile
 }
 
 // findOffloadedOnlyOn walks every volume of the index, in the config or not,
@@ -180,13 +189,12 @@ func findOffloadedOnlyOn(ctx context.Context, s *store.Store, cfg *config.Config
 	if err != nil {
 		return nil, 0, err
 	}
-	nodes := slices.Collect(maps.Keys(cfg.Nodes))
+	keyRefusal, err := status.KeyRefusal(ctx, s, keys.Path(cfg.Path))
+	if err != nil {
+		return nil, 0, err
+	}
 	for _, v := range volumes {
-		opts := offload.UnheldOptions{VolumeID: v.ID, Nodes: nodes, Destinations: cfg.Destinations, Without: name}
-		if declared, ok := cfg.Volumes[v.Name]; ok {
-			opts.Require = declared.OffloadRequires
-		}
-		unheld, err := offload.Unheld(ctx, s, opts)
+		unheld, err := offload.Unheld(ctx, s, offload.UnheldOptions{VolumeID: v.ID, Destinations: cfg.Destinations, Without: name, KeyRefusal: keyRefusal})
 		if err != nil {
 			return nil, 0, fmt.Errorf("check the offloaded files of volume %q: %w", v.Name, err)
 		}
@@ -217,12 +225,23 @@ func countOffloaded(forgotten []offloadedOnly) int {
 	return n
 }
 
-// offloadedPathsShown bounds the paths a reset lists per volume.
+// offloadedPathsShown bounds the paths a reset lists per volume, except in a
+// dry run.
 const offloadedPathsShown = 5
 
+// previewPaths is how many paths per volume a preview lists, and what it says
+// about the ones it cuts.
+func previewPaths(dryRun bool) (limit int, cut string) {
+	if dryRun {
+		return math.MaxInt, ""
+	}
+	return offloadedPathsShown, "; --dry-run lists all of them"
+}
+
 // printOffloadedOnly names what the reset forgets of the offloaded files:
-// the total count and size, then each volume with its first paths.
-func printOffloadedOnly(out io.Writer, name string, forgotten []offloadedOnly) {
+// the total count and size, then each volume with its first paths, up to limit.
+// cut ends the line that counts the rest.
+func printOffloadedOnly(out io.Writer, name string, forgotten []offloadedOnly, limit int, cut string) {
 	if len(forgotten) == 0 {
 		return
 	}
@@ -235,17 +254,38 @@ func printOffloadedOnly(out io.Writer, name string, forgotten []offloadedOnly) {
 	fmt.Fprintf(out, "%d offloaded file(s), %s, are on %q and nothing else is proven to hold them:\n", countOffloaded(forgotten), humanBytes(bytes), name)
 	for _, l := range forgotten {
 		fmt.Fprintf(out, "  volume %s: %d file(s)\n", l.volume.Name, len(l.files))
-		for _, f := range l.files[:min(len(l.files), offloadedPathsShown)] {
+		for _, f := range l.files[:min(len(l.files), limit)] {
 			fmt.Fprintf(out, "    %s\n", f.Path)
 		}
-		if more := len(l.files) - offloadedPathsShown; more > 0 {
-			fmt.Fprintf(out, "    … and %d more\n", more)
+		if more := len(l.files) - limit; more > 0 {
+			fmt.Fprintf(out, "    … and %d more%s\n", more, cut)
 		}
+	}
+	printKeyRefused(out, forgotten)
+}
+
+// printKeyRefused says, per destination and reason, for how many of the listed
+// files keys keep a verified record from counting.
+func printKeyRefused(out io.Writer, forgotten []offloadedOnly) {
+	files := map[offload.KeyRefused]int{}
+	for _, l := range forgotten {
+		for _, f := range l.files {
+			for _, refused := range f.KeyRefused {
+				files[refused]++
+			}
+		}
+	}
+	byDestination := func(a, b offload.KeyRefused) int {
+		return cmp.Or(cmp.Compare(a.Destination, b.Destination), cmp.Compare(a.Summary, b.Summary))
+	}
+	for _, r := range slices.SortedFunc(maps.Keys(files), byDestination) {
+		fmt.Fprintf(out, "%q doesn't count for %d of them: the stored copy %s; %s\n", r.Destination, files[r], r.Summary, r.Advice)
 	}
 }
 
-// printUnrecorded counts the offloaded files that nothing is proven to hold and
-// the destination has no record of, such as those recorded under another name.
+// printUnrecorded counts the offloaded files without a proven holder that the
+// destination has no record of, such as those only on another machine or
+// recorded under another name.
 func printUnrecorded(out io.Writer, name string, files int, afterAList bool) {
 	if files == 0 {
 		return
@@ -254,7 +294,7 @@ func printUnrecorded(out io.Writer, name string, files int, afterAList bool) {
 	if afterAList {
 		more = "more "
 	}
-	fmt.Fprintf(out, "%d %soffloaded file(s) are not recorded on %q, and nothing is proven to hold them.\n", files, more, name)
+	fmt.Fprintf(out, "%d %soffloaded file(s) are not recorded on %q, and no other destination is proven to hold them; this reset changes nothing for them.\n", files, more, name)
 }
 
 // writeFolderAway says what to do before the commands of a volume whose path
@@ -266,25 +306,53 @@ func writeFolderAway(b *strings.Builder, v store.Volume, destination string) {
 }
 
 // offloadedWayOut is how to reset without losing the files, volume by volume,
-// and what to do when they can't be restored.
+// and when to give them up.
 func offloadedWayOut(cfg *config.Config, name string, forgotten []offloadedOnly) string {
 	var b strings.Builder
-	b.WriteString("Restore them first, with the config naming the root and layout that hold them:\n")
+	b.WriteString("Restore them first, with the config naming the type, root and layout that hold them:\n")
+	closing := "Then run the reset again. Only when they can't be restored, add --forget-offloaded.\n"
 	for _, l := range forgotten {
-		declared, ok := cfg.Volumes[l.volume.Name]
-		switch {
-		case !ok:
-			fmt.Fprintf(&b, "  declare [volumes.%s] in %s, with path = %q and sync_to = [%q], then:\n", l.volume.Name, cfg.Path, l.volume.Path, name)
-		case !slices.Contains(declared.SyncTo, name):
-			fmt.Fprintf(&b, "  add %q to sync_to of volume %q in %s, then:\n", name, l.volume.Name, cfg.Path)
+		if machines := syncedMachines(cfg, l.volume.Name); len(machines) > 0 {
+			fmt.Fprintf(&b, "  squirrel doesn't count copies on other machines here, so check that %s has the files of volume %q and then go on with --forget-offloaded, or restore them first with these commands.\n",
+				strings.Join(machines, " or "), l.volume.Name)
+			closing = "Then run the reset again. --forget-offloaded gives up the listed files of every volume, so add it only when each of them can't be restored or is checked to be on another machine.\n"
 		}
-		if volmark.Validate(l.volume.Path, l.volume.Name) != nil {
-			writeFolderAway(&b, l.volume, name)
-		}
-		fmt.Fprintf(&b, "  squirrel index %s\n", l.volume.Name)
-		fmt.Fprintf(&b, "  squirrel restore %s --from %s --in-place\n", l.volume.Name, name)
-		fmt.Fprintf(&b, "  squirrel index %s\n", l.volume.Name)
+		writeRestore(&b, cfg, name, l.volume)
 	}
-	b.WriteString("Then run the reset again. Only when they can't be restored, add --forget-offloaded.\n")
+	b.WriteString(closing)
 	return b.String()
+}
+
+// syncedMachines quotes, in order, the [nodes] in the volume's sync_to.
+func syncedMachines(cfg *config.Config, volume string) []string {
+	declared, ok := cfg.Volumes[volume]
+	if !ok {
+		return nil
+	}
+	var out []string
+	for _, target := range declared.SyncTo {
+		if _, ok := cfg.Nodes[target]; ok {
+			out = append(out, strconv.Quote(target))
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// writeRestore writes the commands that bring the volume's files back from the
+// destination, after what the config and the folder need first.
+func writeRestore(b *strings.Builder, cfg *config.Config, name string, v store.Volume) {
+	declared, ok := cfg.Volumes[v.Name]
+	switch {
+	case !ok:
+		fmt.Fprintf(b, "  declare [volumes.%s] in %s, with path = %q and sync_to = [%q], then:\n", v.Name, cfg.Path, v.Path, name)
+	case !slices.Contains(declared.SyncTo, name):
+		fmt.Fprintf(b, "  add %q to sync_to of volume %q in %s, then:\n", name, v.Name, cfg.Path)
+	}
+	if volmark.Validate(v.Path, v.Name) != nil {
+		writeFolderAway(b, v, name)
+	}
+	fmt.Fprintf(b, "  squirrel index %s\n", v.Name)
+	fmt.Fprintf(b, "  squirrel restore %s --from %s --in-place\n", v.Name, name)
+	fmt.Fprintf(b, "  squirrel index %s\n", v.Name)
 }

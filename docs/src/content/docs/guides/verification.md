@@ -40,6 +40,13 @@ pack covers all the files inside it.
   command line carries only the destination root and the file's hex name, and
   only when both hold nothing but letters, digits, `.`, `_`, `-` and `/`.
 
+On an [encrypted](/squirrel/layouts/encrypted/) destination the fingerprint is
+the hash of the encrypted file. While it sends, squirrel also decrypts its own
+output and compares it with what went in, so a file that would not open never
+gets its name. A later pass compares the encrypted files and decrypts nothing.
+It also checks that `key.txt` holds the keys each file needs: a
+[lacking key](#reading-a-pass) is a finding.
+
 ```toml
 [destinations.archive]
 # ...
@@ -77,6 +84,10 @@ The sync uploads every file that is on this machine and checks it. Where the
 name already holds those bytes, the file there stays and the second copy remains
 under `<volume>/.squirrel-staging/`, so the server needs that much room. An
 offloaded file you did not restore stays without a fingerprint.
+
+An encrypted destination sends nothing where a file is already at the name.
+squirrel downloads that file instead and takes it only if it decrypts to the
+expected content, so such a file costs a download and leaves no second copy.
 :::
 
 ## Reading a pass
@@ -100,10 +111,12 @@ that object or pack. A peer's `status` learns of it at its next durability pull.
 Acknowledging the alarm changes none of this.
 
 A **lacking key** is a finding too, on an
-[encrypted](/squirrel/layouts/encrypted/) destination: a file needs a key that
-`key.txt` doesn't hold. The stored file is intact, so it keeps its verified mark.
-The pass counts it as `lacking_key`, names the key, raises the alarm and exits
-non-zero. Copy the key into `key.txt` from a kit that holds it and run
+[encrypted](/squirrel/layouts/encrypted/) destination: a recorded file needs a
+key that `key.txt` doesn't hold. The pass counts such files from its records
+before it opens the root, so it says so also when the root doesn't open without
+that key. It counts them as `lacking_key`, names the key, raises the alarm and
+exits non-zero, and withdraws no verified mark for them. Copy the key into
+`key.txt` from a kit that holds it and run
 `squirrel verify <destination>` again. If no kit holds it, declare a new
 destination under a new name with a new, empty root, sync to it with `--init`,
 and restore offloaded files before you remove the old one.
@@ -136,8 +149,8 @@ See [Repairing a lost object or pack](#repairing-a-lost-object-or-pack).
 
 ### A mirror copy is gone or changed
 
-If the file is still on this machine, the next sync writes it again, and the pass
-after it clears the alarm:
+The next sync writes it again if the file is unchanged here and its volume
+still syncs there. Once every lost copy is back, a pass clears the alarm:
 
 ```sh
 squirrel sync <volume> --to <destination>
@@ -146,16 +159,20 @@ squirrel verify <destination>
 
 For an [offloaded](/squirrel/guides/offloading/) file, first bring it back from
 a destination that holds it, then run the two commands above. The mirror itself
-does when it has the same content at another path or in its history:
+does when it has the same content at another path or in its history. Index the
+volume first, so that the restore doesn't replace a file edited since the last
+index:
 
 ```sh
+squirrel index <volume>
 squirrel restore <volume> --from <destination> --in-place
 squirrel index <volume>
 ```
 
-When no destination holds it, the file is lost. Note which one it was, then run
-`squirrel verify ack <destination>`. A sync writes only what the volume holds
-now, so an old version lost from `.squirrel-history` doesn't come back either.
+Some copies don't come back this way: the file is lost, you changed or deleted
+it here since, its volume no longer syncs there, or the copy was an old version
+in `.squirrel-history`. Once every other copy is back, note which they were and
+run `squirrel verify ack <destination>`. It ends the alarm for all of them.
 
 ### A mirror copy can't be read
 
@@ -258,12 +275,14 @@ A clean pass leaves the alarm standing, and says why, when:
 - it counted files as `unchecked`;
 - [`squirrel destination reset`](/squirrel/guides/recovery/#resetting-a-wrecked-destination)
   has since forgotten what was found;
-- a mirror lost a copy of a file that is neither on this machine nor anywhere
-  else on the mirror, such as an offloaded file or an old version.
+- a mirror lost a copy that no sync has written again, unless it holds the
+  content elsewhere.
 
-`verify ack` clears it. The record of a lost copy stays after that, so a later
-alarm on the same mirror needs a `verify ack` too, unless the content has turned
-up again.
+`verify ack` clears the alarm, and
+[`status`](/squirrel/reference/cli/#squirrel-status) stays amber while a failed
+`verify` still stands. The record of a lost copy stays after that, so a later
+alarm on the same mirror needs a `verify ack` too, unless a sync has written it
+again.
 
 The raise and the clear are both recorded, with the operator's name on an
 explicit ack — "someone decided this was fine" stays as auditable as the failure

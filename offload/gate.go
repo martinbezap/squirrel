@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/mbertschler/squirrel/config"
@@ -149,11 +148,12 @@ func (g *gate) check(ctx context.Context, row store.FileRow) ([]Failure, error) 
 		if err != nil {
 			return nil, err
 		}
-		if f, refused := g.keyFailure(target, proofs); refused {
+		records := judgeRecords(proofs, g.encrypted[target], g.keyRefusal)
+		if f, refused := keyFailure(target, records); refused {
 			failures = append(failures, f)
 			continue
 		}
-		if !g.methodVerified(target, comp, proofs) {
+		if !g.methodVerified(target, comp, records.counts) {
 			failures = append(failures, g.notVerifiedFailure(ctx, target, comp, originNode))
 		}
 	}
@@ -294,11 +294,10 @@ func (g *gate) proofKeys(ctx context.Context, contentID int64, target string) ([
 }
 
 // methodVerified reports whether the target's component for this row
-// rests on genuine content verification. proofs are the keys of each verified
-// fingerprint of the row's content on the target.
+// rests on genuine content verification. recordCounts is judgeRecords' answer
+// for the row's content on the target.
 //
-// On a target the config declares encrypted, only a fingerprint recorded with
-// keys counts.
+// On a target the config declares encrypted, only such a record counts.
 //
 // A peer-blake3 component passes directly. A presence+size or
 // fingerprint-verified one passes for a row only while a verified fingerprint
@@ -306,16 +305,16 @@ func (g *gate) proofKeys(ctx context.Context, contentID int64, target string) ([
 // row for the content's pack, or a mirror copy's remote_paths row. Any other
 // method (a kopia-verify or size+mtime push, or an unknown/pre-v19 component)
 // does not gate.
-func (g *gate) methodVerified(target string, comp component, proofs [][]string) bool {
+func (g *gate) methodVerified(target string, comp component, recordCounts bool) bool {
 	if g.encrypted[target] {
-		return slices.ContainsFunc(proofs, func(needed []string) bool { return len(needed) > 0 })
+		return recordCounts
 	}
 	switch comp.method {
 	case store.VerifyMethodFingerprint, store.VerifyMethodPresenceSize:
 	default:
 		return store.ContentVerifiedMethod(comp.method)
 	}
-	return len(proofs) > 0
+	return recordCounts
 }
 
 // displayMethod renders a possibly-empty method for a failure message.

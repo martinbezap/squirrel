@@ -196,6 +196,50 @@ func TestGetPackMemberYieldsToAVerifiedObject(t *testing.T) {
 	requirePack("once both are verified")
 }
 
+// TestGetPackMemberPrefersARecordWhoseKeysAreHeld: two syncs that overlapped
+// around a new key leave one content in two packs, or in a pack and an object,
+// and only one of them opens once that key is lost.
+func TestGetPackMemberPrefersARecordWhoseKeysAreHeld(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	vID := makeVolume(t, s, "/v")
+	runID := makeRun(t, s, vID)
+	c1 := packContentFixture(t, s, vID, runID, "a.txt", 0xa1)
+	older := landPack(t, s, vID, c1, "one", 0x01)
+	newer := landPack(t, s, vID, c1, "one", 0x02)
+	needs := func(table, column string, id int64, keys string) {
+		t.Helper()
+		if _, err := s.db.ExecContext(ctx, "UPDATE "+table+" SET key_fingerprints = ? WHERE "+column+" = ?", keys, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	requirePack := func(want int64, held ...string) {
+		t.Helper()
+		if m, err := s.GetPackMember(ctx, c1, "one", held...); err != nil || m.PackID != want {
+			t.Fatalf("GetPackMember with %v = %+v (err %v), want pack %d", held, m, err, want)
+		}
+	}
+	needs("remote_packs", "pack_id", older, "aa")
+	needs("remote_packs", "pack_id", newer, "aa,bb")
+
+	requirePack(newer, "aa", "bb")
+	requirePack(older, "aa")
+	requirePack(newer)
+	if err := s.MarkRemotePackVerified(ctx, newer, "one", NowNs()); err != nil {
+		t.Fatal(err)
+	}
+	requirePack(older, "aa")
+
+	if err := s.InsertRemoteObject(ctx, RemoteObject{ContentID: c1, Destination: "one", UploadedRunID: runID}); err != nil {
+		t.Fatalf("InsertRemoteObject: %v", err)
+	}
+	needs("remote_objects", "content_id", c1, "cc")
+	requirePack(older, "aa")
+	if m, err := s.GetPackMember(ctx, c1, "one", "cc"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("GetPackMember where only the object opens = %+v (err %v), want ErrNoRows", m, err)
+	}
+}
+
 // TestRecordPackRejectsBadKey: a pack key that is not 32 bytes is refused
 // (the schema CHECK plus the accessor guard).
 func TestRecordPackRejectsBadKey(t *testing.T) {

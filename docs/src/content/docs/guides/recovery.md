@@ -74,32 +74,39 @@ and `verify` would no longer check their copies on this destination. The reset
 therefore refuses, with `--yes` too, and changes nothing while the index records
 offloaded files on this destination that nothing else is proven to hold. It
 prints how many, their size, their volumes and the first paths, and the commands
-that restore them. A file replaced by a new one at the same path isn't named,
+that restore them; `--dry-run` prints every path. A file replaced by a new one at the same path isn't named,
 like other old versions. Something else holds a file when one of these is true:
 
 - a file on this machine has the same content, and is still on disk with the size
   and modification time the index recorded;
-- another configured destination has a verified record of it, which a kopia
-  repository never does;
-- the offload that freed the file checked a peer that is configured on this
-  machine and still in `offload_requires`, and that peer still passes the check
-  `offload` runs, leaving the age limit aside. A peer added to `offload_requires`
-  after the offload doesn't count.
+- another configured destination has a verified record of it that `offload`
+  would accept: never a kopia repository or an sftp mirror, and for an
+  encrypted copy only while the key file and the last kit check hold every key
+  it needs. When keys are why a copy doesn't count, the reset says so and what
+  to do.
+
+A copy on another machine doesn't count here, also when the offload relied on it.
+When a named volume syncs to a machine under `[nodes]`, the reset names that
+machine. Check that it has the files and then go on with `--forget-offloaded`, or
+restore them first. The flag gives up the named files of every volume, so add it
+only when each of them can't be restored or is checked to be on another machine.
 
 A destination that can't be reached still counts as a holder, so run
 `squirrel verify` on the other destinations first. The reset also counts, without
-refusing, the offloaded files that this destination has no record of and nothing
-is proven to hold, such as those recorded under the name it had before a rename.
+refusing, the offloaded files that this destination has no record of and no other
+destination is proven to hold, such as those recorded under the name it had
+before a rename. It changes nothing for them.
 
 To keep the files, run `squirrel index` on the volume first, so that the restore
 doesn't replace a file edited since the last index. Then restore them, index
-again, and run the reset again. The restore needs the config to name the root and
-layout that hold them, and the volume's folder to be there: mount it or put it
-back first. When the folder is lost, restore to a new one with `--to`, move that
-to the volume's path, in place of any empty folder there, and only then run
-`squirrel index`. When the files can't be restored, `--forget-offloaded` resets
-anyway. Keep the old root then, because it may hold their only copy: move it away
-or use a new root. `--dry-run` lists them without changing anything.
+again, and run the reset again. The restore needs the config to name the type,
+root and layout that hold them, and the volume's folder to be there: mount it or
+put it back first. When the folder is lost, restore to a new one with `--to`,
+move that to the volume's path, in place of any empty folder there, and only
+then run `squirrel index`. `--forget-offloaded` resets without restoring. Keep
+the old root then, because it may hold the only copy of a file: move it away or
+use a new root. `--dry-run` lists every one of the files without changing
+anything.
 
 No sync sends a recorded object or pack again, so a `verify` alarm over a damaged
 or missing one takes a reset. Its steps, which restore the offloaded files first,
@@ -162,7 +169,25 @@ before the catalog means restoring with nothing to verify against; re-pairing
 peers before the index is back means a peer syncing into an empty node.
 
 [`squirrel recover`](/squirrel/reference/cli/#squirrel-recover) sequences them.
-Point it at a destination that carried this machine's syncs:
+
+An [encrypted](/squirrel/layouts/encrypted/) destination needs its key file
+first. Put your config file back, and save the newest
+[recovery kit](/squirrel/layouts/encrypted/#the-key-file-and-the-kit) from your
+password manager as `key.txt` beside it, readable only by you (`chmod 600`).
+Without it `recover` stops:
+
+```
+Error: destination "cloudbox" is encrypted and there is no key file: …
+```
+
+With an older kit, saved before a newer key was added, `recover` still lists the
+snapshots. `--execute` then refuses the newest one and names the older ones that
+open, if the destination still keeps one, for you to pass with `--snapshot`.
+Files written with the newer key stay closed, and later pushes use the old key.
+Without squirrel, see
+[Getting files back without squirrel](/squirrel/layouts/encrypted/#getting-files-back-without-squirrel).
+
+Point `recover` at a destination that carried this machine's syncs:
 
 ```
 squirrel recover --from cloudbox
@@ -201,6 +226,19 @@ Each phase asks before it acts:
    peer. Pairing writes to *both* machines and needs the peer reachable and
    consenting, so this side names the commands rather than running them.
 
+The plan and the end of the run also list each volume that doesn't sync to the
+destination and isn't on this machine, with
+`squirrel recover --from <destination> --execute` for it. Run these right after
+this recovery, before you index, sync or offload anything, because each one
+replaces the index, and keep the agent stopped until then. Only the index a
+destination's own pushes uploaded is as new as what that destination holds, so a
+`restore` with the index just installed can leave files behind.
+
+A second `recover` replaces the index and keeps the replaced one beside it. If
+the first destination is a mirror, `sync` can then refuse it, when its last push
+came after the second index was uploaded. The refusal names the `recover` that
+fixes this, and the volumes restored already stay as they are.
+
 A problem in phase 1, or a folder that cannot be claimed, stops the sequence
 and says why. A volume whose restore fails does not hold up the others:
 `recover` goes on with the remaining volumes, then names the ones that failed and
@@ -213,9 +251,12 @@ Until then, keep the agent stopped, and don't run `squirrel index` and then
 restored as missing and uploads that index, and `recover` then leaves them out.
 If that happened, pass `--snapshot` with a snapshot taken before the failed run,
 while the destination still holds one.
-After installing an older snapshot, a `sync` can fail with "file exists" until
-its run numbers pass those already on the destination; run it again each time.
-Nothing is overwritten.
+If a file can't be brought back at all, restore the rest and then run
+`squirrel index`, which records that file as missing.
+
+After installing an older snapshot, a `sync` can fail on a file that is at its
+name already, until its run numbers pass those on the destination; run it again
+each time. Nothing is overwritten.
 
 Two things it deliberately will not do. It **refuses a peer node as `--from`**:
 recovering a dead *edge* machine is a reverse peer push from the surviving hub

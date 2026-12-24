@@ -3,7 +3,9 @@ package status
 import (
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/mbertschler/squirrel/store"
 )
@@ -30,10 +32,20 @@ func HumanAge(d time.Duration) string {
 	}
 }
 
-// IndexLabel renders a volume's index freshness or the never-indexed gap
+// IndexLabel renders a volume's index freshness, what is wrong with its
+// folder, or the never-indexed gap
 // (friction-log F4 — a configured-but-unindexed volume must say so, not
 // render blank).
 func IndexLabel(v VolumeStatus) string {
+	if v.FolderMissing {
+		return "folder missing"
+	}
+	if v.MarkerMissing {
+		return "folder has no marker"
+	}
+	if v.MarkerVolume != "" {
+		return fmt.Sprintf("folder is marked as volume %q", v.MarkerVolume)
+	}
 	if !v.Indexed || v.LastIndexAgo == nil {
 		return "never indexed"
 	}
@@ -70,7 +82,8 @@ func LastSyncLabel(t TargetStatus) string {
 
 // StateLabel names the coverage state, most-specific first: standing states
 // outrank the latest terminal outcome (a failed or partial run — both more
-// recent than any success), which outranks freshness.
+// recent than any success), which outranks a failed verify and then
+// freshness.
 func StateLabel(t TargetStatus) string {
 	switch t.Standing {
 	case StandingAlarm:
@@ -86,6 +99,9 @@ func StateLabel(t TargetStatus) string {
 	case "partial":
 		return "partial"
 	}
+	if t.VerifyFailed && t.SyncLevel < LevelCritical {
+		return "verify-failed"
+	}
 	if !t.SyncTarget {
 		return "—"
 	}
@@ -100,6 +116,35 @@ func StateLabel(t TargetStatus) string {
 	default:
 		return "ok"
 	}
+}
+
+// VerifyFailureLabel is the line under the grid for a VerifyFailure: which
+// destination, since when, why, and the way out. The reason can quote a file
+// name, so whatever a terminal would act on is blanked.
+func VerifyFailureLabel(f VerifyFailure) string {
+	next := fmt.Sprintf("run `squirrel verify %s`", f.Destination)
+	switch {
+	case f.FoundLoss && f.Mirror:
+		next = `see "A mirror copy is gone or changed" in the verification guide`
+	case f.FoundLoss:
+		next += `, which names what is lost, and see "Repairing a lost object or pack" in the verification guide`
+	}
+	return fmt.Sprintf("%s: verify failed %s ago: %s; %s",
+		f.Destination, HumanAge(f.Ago), strings.Map(printableOrSpace, f.Reason), next)
+}
+
+// UntargetedAlarmLabel is the node-wide line for one of the report's
+// UntargetedAlarms.
+func UntargetedAlarmLabel(a store.DestinationAlarm, now time.Time) string {
+	return fmt.Sprintf("%s: alarm raised %s ago: %s; run `squirrel verify %s`",
+		a.Destination, HumanAge(now.Sub(time.Unix(0, a.RaisedAtNs))), a.Detail, a.Destination)
+}
+
+func printableOrSpace(r rune) rune {
+	if unicode.IsPrint(r) {
+		return r
+	}
+	return ' '
 }
 
 // DurableLabel answers "is my local content durable here": yes/no for a

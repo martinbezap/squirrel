@@ -151,7 +151,7 @@ func (k newKey) stillCurrent(ctx context.Context, s *store.Store) error {
 	if file.Trouble() != "" || !bytes.Equal(file.Content, k.oldContent) {
 		return abandoned(fmt.Errorf("%s changed while the command waited", k.path))
 	}
-	if lacking := check.Lacking(file.Fingerprints); len(lacking) > 0 {
+	if lacking := keys.Lacking(check.Fingerprints, file.Fingerprints); len(lacking) > 0 {
 		return abandoned(fmt.Errorf("a kit check recorded %s, which %s lacks", status.KeyNames(lacking), k.path))
 	}
 	return nil

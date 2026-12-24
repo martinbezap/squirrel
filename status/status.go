@@ -16,6 +16,8 @@ package status
 import (
 	"fmt"
 	"time"
+
+	"github.com/mbertschler/squirrel/store"
 )
 
 // Level is the "am I safe?" severity of a cell, a volume, or the whole
@@ -164,6 +166,9 @@ type Report struct {
 	// Keys is the state of the key file and its recovery kit, node-wide like
 	// ConfigDrift.
 	Keys Keys
+	// UntargetedAlarms are the standing alarms of destinations that no volume
+	// names as a target, so no row shows them. Node-wide like ConfigDrift.
+	UntargetedAlarms []store.DestinationAlarm
 }
 
 // Level is the worst level across every volume, floored by NodeLevel — the
@@ -176,10 +181,14 @@ func (r Report) Level() Level {
 	return l
 }
 
-// NodeLevel is the severity of what concerns the whole node: amber while
-// config drift or a key file warning stands.
+// NodeLevel is the severity of what concerns the whole node: red while an
+// untargeted alarm stands, else amber while config drift or a key file warning
+// does.
 func (r Report) NodeLevel() Level {
-	if r.ConfigDrift != nil || len(r.Keys.Warnings) > 0 {
+	switch {
+	case len(r.UntargetedAlarms) > 0:
+		return LevelCritical
+	case r.ConfigDrift != nil || len(r.Keys.Warnings) > 0:
 		return LevelWarn
 	}
 	return LevelNeutral
@@ -225,6 +234,13 @@ type VolumeStatus struct {
 	// configured machine reports nothing" gap, surfaced as amber rather than
 	// a blank screen.
 	Indexed bool
+	// FolderMissing is true when nothing is at Path.
+	FolderMissing bool
+	// MarkerMissing is true when an indexed volume's folder has no marker.
+	MarkerMissing bool
+	// MarkerVolume is the volume the folder's marker names, when that is
+	// another one.
+	MarkerVolume string
 	// LastIndexAgo is the age of the most recent successful index run, or
 	// nil when the volume has never been indexed.
 	LastIndexAgo *time.Duration
@@ -235,6 +251,9 @@ type VolumeStatus struct {
 	// pushes", Fleet answers "where else does this volume live, and how
 	// far behind is each copy", including places this node never pushes to.
 	Fleet []FleetPlace
+	// VerifyFailures are the standing `verify` failures of the destinations
+	// among Targets and Fleet.
+	VerifyFailures []VerifyFailure
 	// Offload is the volume's offload-readiness tally ("N GB offloadable
 	// now"). Offload.Applicable is false for a volume with no offload
 	// policy.
@@ -242,10 +261,11 @@ type VolumeStatus struct {
 }
 
 // Level is the worst level across the volume's targets and fleet places,
-// escalated to amber when the volume has never been indexed.
+// escalated to amber when the volume has never been indexed, its folder is
+// not the one that was indexed, or a verify failure stands.
 func (v VolumeStatus) Level() Level {
 	l := LevelNeutral
-	if !v.Indexed {
+	if !v.Indexed || v.folderLost() || len(v.VerifyFailures) > 0 {
 		l = LevelWarn
 	}
 	for _, t := range v.Targets {
@@ -255,6 +275,12 @@ func (v VolumeStatus) Level() Level {
 		l = worst(l, p.Level)
 	}
 	return l
+}
+
+// folderLost reports a configured folder that is missing, unmarked or marked
+// as another volume.
+func (v VolumeStatus) folderLost() bool {
+	return v.FolderMissing || v.MarkerMissing || v.MarkerVolume != ""
 }
 
 // TargetStatus is one (volume × target) cell: is this target caught up,
@@ -288,9 +314,13 @@ type TargetStatus struct {
 	// node has never run a sync against the target. It lets a surface name
 	// a failed transfer precisely, distinct from an aged-out success.
 	LastOutcome string
-	// SyncLevel is the severity of the coverage dimension alone (freshness
-	// and standing state); durability is scored separately in Durability.
+	// SyncLevel is the severity of the coverage dimension alone (freshness,
+	// standing state and VerifyFailed); durability is scored separately in
+	// Durability.
 	SyncLevel Level
+	// VerifyFailed is true when the volume's VerifyFailures name this
+	// target.
+	VerifyFailed bool
 	// Durability is the local-content durability on this target, or nil when
 	// durability is not tracked for the pair (a non-required target with no
 	// recorded vector).

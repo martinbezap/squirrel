@@ -1,8 +1,10 @@
 # Native encryption: one key, the age format, and no rclone
 
-*Proposed.* This is step 3 of replacing rclone with squirrel's own code, after
-#210, #211 and [native-mirror.md](native-mirror.md) (#217). It deletes rclone
-and encrypts packed destinations on `local` and `sftp` with squirrel's own code.
+*Built.* Where this document and the program differ, the program wins.
+
+This is step 3 of replacing rclone with squirrel's own code, after #210, #211
+and [native-mirror.md](native-mirror.md) (#217). It deletes rclone and encrypts
+packed destinations on `local` and `sftp` with squirrel's own code.
 
 ## Decisions
 
@@ -125,7 +127,7 @@ machine still has it:
 | The machine is lost | On a new machine: restore the config, the server login and the host key line, and set every `env` secret. Save the kit as `key.txt` beside the config, readable only by you. Then `squirrel recover --from <destination> --execute`. |
 | The key file and the kit are both lost | Nothing written so far opens. There is no back door. `squirrel key check` in a terminal, with no key file and nothing pasted, records an empty key list. Then `squirrel key new` works again, for an empty root. A pipe that gives nothing records nothing, since the tool that feeds it may have failed. |
 | The wrong key file is in place | Every push, restore and verify of that destination is refused before it reads or writes a file (section 2). |
-| A pack or an object on the destination is damaged or gone | `verify` raises the alarm, but no push sends it again. Cure on a packed destination: restore the offloaded files first and index, since a reset forgets them; then `squirrel destination reset <destination> --yes` and a sync, which sends every present file again. On `local` and `sftp`, move a damaged file away first and keep it, since a damaged pack may hold a file that did not restore; a sync fails by name on a damaged file it would write again. |
+| A pack or an object on the destination is damaged or gone | `verify` raises the alarm, but no push sends it again. Cure on a packed destination: index, restore the offloaded files and index again, so that no later edit is replaced; then `squirrel destination reset <destination> --yes`, which refuses while such files are only there, and a sync, which sends every present file again. On `local` and `sftp`, move a damaged file away first and keep it, since a damaged pack may hold a file that did not restore; a sync fails by name on a damaged file it would write again. |
 
 **Keep beside the kit** what that row needs: the config file, the server login
 (the SSH key or password), the host key line and the value of every `{ env = …
@@ -196,9 +198,9 @@ The first `--init` push to an empty root writes `.squirrel-naming`. It holds
 it every time it opens an encrypted destination:
 
 - **No key opens it:** a push is refused. The key file belongs to another
-  destination, or the marker is damaged, and the message says both. A marker
-  that can't be read at all fails a push and counts the same for everything
-  else. Restore,
+  destination or lacks a key, or the marker is damaged, and the message says
+  so. A marker that can't be read at all fails a push and counts the same for
+  everything else. Restore,
   recover and verify go on when a volume's own marker opens, which proves the
   key file. To push again, move the marker away and run `--init`. When no
   volume marker opens either, move the root marker away and restore again.
@@ -274,12 +276,15 @@ object, and the layer encrypts and sends.
   plain destinations only.
 - **A file whose key the key file lacks is a finding.** Each upload record
   names the fingerprints of the root's first key, which names the file, and of
-  the key that opens it. The pass compares them with the key file and reads no
-  header: the stored bytes hash to what the push recorded, so that key still
-  opens them. Such a file is intact and keeps its verification stamp. The pass
-  raises the alarm, names the key and gives both ways: copy it into the key
-  file from a kit that holds it and run `verify` again; if no kit holds it,
-  declare a new destination with a new, empty root and sync to it.
+  the key that opens it. The pass compares the records with the key file before
+  it opens the root, so the finding stands also when no marker opens, and it
+  reads no header: stored bytes that hash to what the push recorded still open
+  with the recorded key. It withdraws no verification stamp for a lacking key.
+  The pass raises the alarm, names the key and gives both ways: copy what is
+  missing into the key file from a kit that holds it and run `verify` again;
+  if no kit holds it, declare a new destination under a new name with a new,
+  empty root, sync to it with `--init`, and restore offloaded files before you
+  remove the old one.
 
 | Destination | Evidence at landing | Verify pass |
 |---|---|---|
@@ -296,9 +301,9 @@ config calls encrypted, a record without keys counts for nothing. So a file
 whose keys are there is freed while another's key is lost, and a key that comes
 back counts again once `key check` has recorded it. Another machine's report of
 a destination frees nothing, so it needs no keys, and a machine that takes the
-name of an old encrypted destination is judged as a peer. `status` names the
-files on a destination that need a key which neither the key file nor the last
-check holds.
+name of an old encrypted destination is judged as a peer. `status` says how many
+files or packs on a destination need a key that neither the key file nor the
+last check holds, and which key.
 
 **A file already at its name** differs from what squirrel would send, because
 age encrypts each file under a fresh random key. Squirrel looks at the name
@@ -466,96 +471,3 @@ the file is an object.
   nothing. The status lines appear and clear.
 - **No rclone.** The crash and model suites from #217 run over encrypted and
   plain packed destinations on both transports, with no rclone on `PATH`.
-
-## 8. Order of work and the documents that change
-
-This pull request holds the design only, with its amendments to three other
-design documents, and is merged first. Each package then gets its own branch
-from `main` and its own pull request, merged with a merge commit after a
-review and green pipelines. #221 and the two recovery fixes land on `main`
-before package 1.
-
-**`main` is safe after every package:** config load refuses `encrypted = true`
-until package 4 lands, so nothing is ever written in the clear to a
-destination that asked for encryption.
-
-The order is 1; then 2 and 3 together; then 4 and 5 together; then 6. The two
-packages of a pair share no file. 5 merges after 4 and does its walk by hand
-then, because its status lines need an encrypted destination that loads. Every
-package keeps the checks of `AGENTS.md` green, writes the reference pages for
-what it adds or removes, and amends this document when the code proves it
-wrong.
-
-**1. Remove rclone, the content-addressed layout and the bucket code.**
-- *Goal:* `local`, `sftp` and `kopia` destinations, two layouts, no rclone.
-- *Owns:* the whole tree. It deletes the rclone wrapper and its config
-  rendering, the rclone mirror path in `sync/sync.go`, the content-addressed
-  handler, `sync/scanback.go` (after moving `captureTarget` out of it),
-  `sync/s3reader*.go`, the s3, b2 and gcs schemas, the `crypt` block,
-  `--shallow`, `checkers`, `force_path_style`, `test/integration/`, and rclone
-  and SeaweedFS in the pipeline and `mise.toml`. It adds the `encrypted` key
-  to the config and to the shared test fixtures, requires it on sftp and
-  refuses `true`. It keeps the object code that the packed layout shares and
-  the keyed naming in `sync/naming.go`, renames `Report.RcloneResult`, moves
-  the shared fixtures to packed destinations on the native transports, runs
-  the sftp contract tests against the in-process server, and sets the default
-  `pack_size`. Every page, the README and `design/testbed.md` lose rclone,
-  buckets and the content-addressed layout. The testbed's `cloudbox` becomes
-  an OpenSSH `sshd` run by the current user on a loopback port, which also
-  runs `sha256sum` (tried on macOS).
-- *Accepted when:* no file outside `design/`, `SAFETY-AUDIT.md` and the
-  migration history names rclone; no package imports minio or scrypt; the
-  tests pass with no rclone on `PATH`; and a real `squirrel sync` and
-  `squirrel restore` work on a packed `local` and a packed `sftp` destination.
-
-**2. The key file.** Depends on 1.
-- *Goal:* squirrel can read, create and extend a key file.
-- *Owns:* a new `keys` package (the path beside the config, parse, generate,
-  add a key, compare with a kit, the naming key, key fingerprints, the last
-  key's public half), `go.mod`, and `age` in `mise.toml`.
-- *Accepted when:* the key tests of section 7 pass, and a key file it writes
-  opens a file made by the stock `age` command, and the reverse.
-
-**3. Packs and one pusher.** Depends on 1.
-- *Goal:* section 4, and the one-pusher rule of section 2.
-- *Owns:* `sync/packed.go`, `sync/destination_marker.go`, `store/packs.go`,
-  `store/remote_packs.go`, their tests, and `layouts/packed.md`.
-- *Accepted when:* its tests of section 7 pass, and with the real program a
-  push killed after some packs sends only the missing ones on the retry. A
-  killed run blocks the next manual sync as "already running" until
-  `squirrel runs fail <id>` or an agent restart.
-
-**4. The encryption layer.** Depends on 2 and 3.
-- *Goal:* sections 2, 3 and 5 work on an encrypted packed destination. It
-  lifts the refusal of `encrypted = true`.
-- *Owns:* `sync/` and `config/`. Config load puts `Encrypted` and the key
-  file's path on the destination, so no call site changes. Docs:
-  `reference/formats.md` with the new placement map rule and recovery query,
-  `reference/on-disk-layout.md`, `reference/configuration.md`,
-  `configuration/destinations.md` and `layouts/encrypted.md`. No file in
-  `store/`, `status/` or `tui/`.
-- *Accepted when:* its tests of section 7 pass on both transports, and one
-  file is recovered from a real push with the stock tools alone.
-
-**5. The key commands and the kit check.** Depends on 2; merges after 4.
-- *Goal:* section 1's commands, record and status lines.
-- *Owns:* `cmd/squirrel/key*.go`, `root.go`, `status.go` and
-  `config_check.go`; the `kit-check` audit run in `store/runs.go` and
-  `store/runs_audit.go`; `status/`, `tui/`; `reference/cli.md`,
-  `concepts/runs.md`, and the command list in `ux-principles.md` §2. Of the
-  pair, only this package may change `go.mod`.
-- *Accepted when:* the command tests of section 7 pass, and `key new`,
-  `key check` and the status lines were walked by hand in a terminal.
-
-**6. The recovery proof and the documents.** Depends on 4 and 5.
-- *Goal:* the lost-machine test, and documents that describe what was built.
-- *Owns:* the lost-machine test, and the last pass over every document: the
-  guides, `layouts/mirror.md` and `kopia.md`, the `configuration/` and
-  `start/` pages, `index.mdx` and `README.md`; `reference-setup.md`
-  (`cloudbox` as an encrypted packed destination that gates offload,
-  `s3archive` waiting for the cloud transport, the hub's key file and kit),
-  `testbed.md` and this document's status; SAFETY-AUDIT D2 closed, and the
-  friction-log entries about rclone, buckets and encrypted mirrors annotated.
-- *Accepted when:* the lost-machine test passes, the testbed walk of the
-  reference setup works with `cloudbox` as an encrypted packed destination
-  verified by `sha256sum`, and no page describes a feature as it used to be.

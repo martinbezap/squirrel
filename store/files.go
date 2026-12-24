@@ -939,6 +939,19 @@ func (s *Store) CountPresentFilesInVolume(ctx context.Context, volumeID int64) (
 	return n, nil
 }
 
+// CountMissingFilesInVolume returns the number of paths in the volume whose
+// file left the disk (status='missing').
+func (s *Store) CountMissingFilesInVolume(ctx context.Context, volumeID int64) (int64, error) {
+	var n int64
+	err := s.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM `+fileFromJoin+`
+		 WHERE f.status = 'missing' AND fo.volume_id = ?`, volumeID).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("count missing files in volume %d: %w", volumeID, err)
+	}
+	return n, nil
+}
+
 // ListPresentFilesInFolder returns every present file row in one
 // folder, ordered by name ascending so the caller's downstream
 // processing is deterministic. Used by the Merkle walk's initiator

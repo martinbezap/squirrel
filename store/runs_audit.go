@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 )
 
@@ -107,10 +106,6 @@ const (
 	// note carries the path and where the bytes now are, so the trail lists
 	// what squirrel preserved without vouching for it.
 	TransitionDisplaceUnrecorded = "displace-unrecorded"
-	// TransitionOffloadTargets records, against a kind='offload' run and
-	// before it frees a file, the targets its gate checks. The note is a JSON
-	// list of their names.
-	TransitionOffloadTargets = "offload-targets"
 	// TransitionKitCheck records, against its own kind='audit' run, that the
 	// recovery kit and the key file were compared and what they held: the
 	// fingerprint of every key, oldest first. The newest one is what squirrel
@@ -210,29 +205,14 @@ type KitCheck struct {
 	Fingerprints []string
 }
 
-// Lacking returns the recorded fingerprints that are not among held.
-func (k KitCheck) Lacking(held []string) []string {
-	var lacking []string
-	for _, fingerprint := range k.Fingerprints {
-		if !slices.Contains(held, fingerprint) {
-			lacking = append(lacking, fingerprint)
-		}
-	}
-	return lacking
-}
-
 // LatestKitCheck returns the newest recorded kit check, or the zero KitCheck
 // when there is none.
 func (s *Store) LatestKitCheck(ctx context.Context) (KitCheck, error) {
-	return latestKitCheck(ctx, s.db)
-}
-
-func latestKitCheck(ctx context.Context, q rowQuerier) (KitCheck, error) {
 	var (
 		check KitCheck
 		note  string
 	)
-	err := q.QueryRowContext(ctx, `
+	err := s.db.QueryRowContext(ctx, `
 		SELECT at_ns, note FROM runs_audit WHERE transition = ? ORDER BY id DESC LIMIT 1
 	`, TransitionKitCheck).Scan(&check.AtNs, &note)
 	if errors.Is(err, sql.ErrNoRows) {

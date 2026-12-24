@@ -85,7 +85,7 @@ func (k KeyFile) Trouble() string {
 // LackingLine is the line about keys that check recorded and the key file
 // doesn't hold, or "".
 func (k KeyFile) LackingLine(check store.KitCheck) string {
-	lacking := check.Lacking(k.Fingerprints)
+	lacking := keys.Lacking(check.Fingerprints, k.Fingerprints)
 	switch {
 	case len(lacking) == 0:
 		return ""
@@ -148,12 +148,12 @@ func KeyRefusal(ctx context.Context, s *store.Store, path string) (offload.KeyRe
 
 func keyRefusal(file KeyFile, check store.KitCheck) offload.KeyRefusal {
 	return func(needed []string) (string, string) {
-		lacked := without(needed, file.Fingerprints)
-		unchecked := without(needed, check.Fingerprints)
+		lacked := keys.Lacking(needed, file.Fingerprints)
+		unchecked := keys.Lacking(needed, check.Fingerprints)
 		switch {
 		case len(lacked) > 0:
 			holder := "the key file lacks"
-			if len(without(lacked, unchecked)) == 0 {
+			if len(keys.Lacking(lacked, unchecked)) == 0 {
 				holder = "neither the key file nor the last kit check holds"
 			}
 			return fmt.Sprintf("needs %s, which %s", KeyNames(lacked), holder), file.wayBack()
@@ -180,11 +180,6 @@ func (k KeyFile) wayBack() string {
 	return restore + ". " + strings.ToUpper(NoKitHoldsIt[:1]) + NoKitHoldsIt[1:]
 }
 
-// without returns the fingerprints of all that are not among held.
-func without(all, held []string) []string {
-	return slices.DeleteFunc(slices.Clone(all), func(fingerprint string) bool { return slices.Contains(held, fingerprint) })
-}
-
 // lostKeyWarnings is one line per destination whose stored files need a key
 // that neither the key file nor the last kit check holds.
 func (k KeyFile) lostKeyWarnings(check store.KitCheck, uploads []store.KeyedUploads) []string {
@@ -192,7 +187,7 @@ func (k KeyFile) lostKeyWarnings(check store.KitCheck, uploads []store.KeyedUplo
 	records := map[string]int{}
 	lost := map[string][]string{}
 	for _, u := range uploads {
-		if missing := without(u.Fingerprints, held); len(missing) > 0 {
+		if missing := keys.Lacking(u.Fingerprints, held); len(missing) > 0 {
 			records[u.Destination] += u.Records
 			lost[u.Destination] = append(lost[u.Destination], missing...)
 		}
