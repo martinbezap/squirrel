@@ -138,9 +138,12 @@ squirrel verify <destination>
 
 For an [offloaded](/squirrel/guides/offloading/) file, first bring it back from
 a destination that holds it, then run the two commands above. The mirror itself
-does when it has the same content at another path or in its history:
+does when it has the same content at another path or in its history. Index the
+volume first, so that the restore doesn't replace a file edited since the last
+index:
 
 ```sh
+squirrel index <volume>
 squirrel restore <volume> --from <destination> --in-place
 squirrel index <volume>
 ```
