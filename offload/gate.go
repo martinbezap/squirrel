@@ -13,10 +13,10 @@ import (
 // component is one loaded durability-vector entry: the highest origin
 // run covered for an origin node, the verification method that advanced
 // it, and the provenance of that advance. The method and the provenance
-// decide whether the gate reads each file's own fingerprint; source is the asserting peer's node id when the component
-// was last advanced by a durability pull, and invalid (NULL) for the
-// locally-verified class — so the gate's decision names which peer's
-// evidence backed it. verifiedAt is the wall-clock of the last write that
+// decide whether the gate reads each file's own fingerprint. source is the
+// asserting peer's node id when the component was last advanced by a
+// durability pull, and invalid (NULL) for the locally-verified class — so
+// the gate's decision names which peer's evidence backed it. verifiedAt is the wall-clock of the last write that
 // carried a verify method or advanced the run — for a pulled component the
 // responder's own instant, capped at now (NULL when unknown) — the basis
 // for the time-based staleness policy.
@@ -245,7 +245,7 @@ func (g *gate) notVerifiedFailure(ctx context.Context, target string, comp compo
 	return g.refuse(target, FailureNotVerified,
 		fmt.Sprintf("not content-verified: nothing proves %s holds this file's bytes (evidence %q, %s)",
 			target, displayMethod(comp.method), g.provenance(ctx, comp)),
-		fmt.Sprintf("component for origin %s covers run %d with method %q; a verified fingerprint must back the object before offload",
+		fmt.Sprintf("component for origin %s covers run %d with method %q; a verified fingerprint must back this content before offload",
 			g.nodeName(ctx, originNode), comp.coveredRun, displayMethod(comp.method)))
 }
 

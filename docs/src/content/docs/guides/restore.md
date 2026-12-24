@@ -48,8 +48,8 @@ side. Nothing is destroyed.
 ## Mirrors
 
 - **With an index** that holds present or offloaded files for the volume, each
-  such path is fetched by its path and its bytes are checked against the index's BLAKE3
-  as they stream; a file whose bytes differ is refused, not written. A path that
+  such path is fetched by its path and its bytes are checked against the
+  index's BLAKE3 as they stream; a file whose bytes differ is refused, not written. A path that
   already holds its indexed bytes is left alone and counted as already correct.
 - **Without one** — a fresh machine, before or instead of
   [`squirrel recover`](/squirrel/guides/recovery/) — restore walks the mirrored
