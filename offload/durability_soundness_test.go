@@ -491,31 +491,34 @@ func TestOffloadContentVerifiedMethodsGate(t *testing.T) {
 	}
 }
 
-// TestOffloadChecksumMethodRefused: a mirror sync's checksum component
-// covering the file, fresh and locally recorded, still does not gate — the
-// comparison ran under the backend's own hash, never the index's BLAKE3
-// (#211).
-func TestOffloadChecksumMethodRefused(t *testing.T) {
-	root := t.TempDir()
-	writeFile(t, filepath.Join(root, "a.txt"), "alpha")
-	s := setupStore(t)
-	ctx := context.Background()
-	idx := indexVolume(t, s, root)
-	v := testVolume(t, s)
-	self := selfNode(t, s)
+// TestOffloadOldEvidenceRefused: a checksum or size+mtime component, as older
+// versions recorded it, does not gate even when it covers the file, is fresh
+// and locally recorded — neither compared the index's BLAKE3 (#211).
+func TestOffloadOldEvidenceRefused(t *testing.T) {
+	for _, method := range []string{store.VerifyMethodChecksum, store.VerifyMethodSizeMtime} {
+		t.Run(method, func(t *testing.T) {
+			root := t.TempDir()
+			writeFile(t, filepath.Join(root, "a.txt"), "alpha")
+			s := setupStore(t)
+			ctx := context.Background()
+			idx := indexVolume(t, s, root)
+			v := testVolume(t, s)
+			self := selfNode(t, s)
 
-	if err := s.UpsertDestinationRunIDVerified(ctx, v.ID, "usb", self.ID, idx.RunID, store.VerifyMethodChecksum, false); err != nil {
-		t.Fatalf("UpsertDestinationRunIDVerified: %v", err)
-	}
-	recordPush(t, s, v.ID, "usb")
+			if err := s.UpsertDestinationRunIDVerified(ctx, v.ID, "usb", self.ID, idx.RunID, method, false); err != nil {
+				t.Fatalf("UpsertDestinationRunIDVerified: %v", err)
+			}
+			recordPush(t, s, v.ID, "usb")
 
-	rep, err := Offload(ctx, s, root, Options{Name: volName, Paths: []string{"."}, Require: []string{"usb"}})
-	if err != nil {
-		t.Fatalf("Offload: %v", err)
+			rep, err := Offload(ctx, s, root, Options{Name: volName, Paths: []string{"."}, Require: []string{"usb"}})
+			if err != nil {
+				t.Fatalf("Offload: %v", err)
+			}
+			res := oneResult(t, rep, "a.txt", OutcomeNotDurable)
+			oneFailure(t, res, "usb", FailureNotVerified)
+			mustExist(t, filepath.Join(root, "a.txt"))
+		})
 	}
-	res := oneResult(t, rep, "a.txt", OutcomeNotDurable)
-	oneFailure(t, res, "usb", FailureNotVerified)
-	mustExist(t, filepath.Join(root, "a.txt"))
 }
 
 // TestOffloadDurableFileStillPasses is the anti-wedge guard: a file with
