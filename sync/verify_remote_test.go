@@ -165,42 +165,6 @@ func TestVerifyRemoteMismatchIsLoudAndPreservesEvidence(t *testing.T) {
 	}
 }
 
-// TestVerifyRemotePopulatesPendingPair: objects uploaded without a
-// fingerprint get one recorded and stamped verified on the first pass
-// (counted as populated, since it is the first record), and re-confirm as
-// matches on the next.
-func TestVerifyRemotePopulatesPendingPair(t *testing.T) {
-	f := setupContentAddressedFixture(t)
-	t.Setenv("RCLONE_FAKE_NO_HASHES", "1")
-	f.write(t, "a.txt", "alpha")
-	f.index(t)
-	if _, err := f.sync(t); err != nil {
-		t.Fatalf("sync: %v", err)
-	}
-
-	t.Setenv("RCLONE_FAKE_NO_HASHES", "")
-	ctx := context.Background()
-	rep, err := VerifyRemote(ctx, f.store, f.rcl, f.pair.Destination)
-	if err != nil {
-		t.Fatalf("first VerifyRemote: %v", err)
-	}
-	if rep.Populated != 1 || rep.Verified != 0 || !rep.Clean() {
-		t.Fatalf("rep = %+v, want one populated fingerprint and none verified", rep)
-	}
-	obj := f.remoteObject(t, "a.txt")
-	if obj.ChecksumAlgo.String != "sha256" || !obj.VerifiedAtNs.Valid {
-		t.Fatalf("object = %+v, want a fresh sha256 fingerprint stamped verified", obj)
-	}
-
-	rep, err = VerifyRemote(ctx, f.store, f.rcl, f.pair.Destination)
-	if err != nil {
-		t.Fatalf("second VerifyRemote: %v", err)
-	}
-	if rep.Verified != 1 || rep.Populated != 0 {
-		t.Fatalf("rep = %+v, want the populated fingerprint verified on the second pass", rep)
-	}
-}
-
 // TestVerifyRemotePendingStaysPendingWithoutChecksums: a backend that
 // exposes no checksums keeps the pair pending without failing the pass.
 func TestVerifyRemotePendingStaysPendingWithoutChecksums(t *testing.T) {
@@ -216,7 +180,7 @@ func TestVerifyRemotePendingStaysPendingWithoutChecksums(t *testing.T) {
 	if err != nil {
 		t.Fatalf("VerifyRemote: %v", err)
 	}
-	if rep.Pending != 1 || rep.Populated != 0 || !rep.Clean() {
+	if rep.Pending != 1 || !rep.Clean() {
 		t.Fatalf("rep = %+v, want one still-pending object on a clean pass", rep)
 	}
 }

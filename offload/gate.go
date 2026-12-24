@@ -207,9 +207,9 @@ func localRoute(target string, kind FailureKind) string {
 	case FailureEvidenceStale:
 		return fmt.Sprintf("a verify pass over %s re-stamps the evidence here", target)
 	case FailureNotVerified:
-		return fmt.Sprintf("a verify pass over %s certifies the stored objects and upgrades the evidence here", target)
+		return fmt.Sprintf("no verify pass records a missing fingerprint, only landing the content does: %s needs an empty root and `squirrel destination reset %s` to receive it again", target, target)
 	default:
-		return fmt.Sprintf("a whole-volume sync to %s, then a verify pass over it, records the evidence here", target)
+		return fmt.Sprintf("a whole-volume sync to %s records the evidence here", target)
 	}
 }
 
@@ -219,10 +219,12 @@ func pendingAct(kind FailureKind) string {
 	switch kind {
 	case FailureNotPushed:
 		return "a whole-volume sync"
-	case FailureEvidenceStale, FailureNotVerified:
+	case FailureEvidenceStale:
 		return "a verify pass"
+	case FailureNotVerified:
+		return "landing the content again"
 	default:
-		return "a whole-volume sync and then a verify pass"
+		return "a whole-volume sync"
 	}
 }
 

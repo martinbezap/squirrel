@@ -14,7 +14,7 @@ import (
 // RemoteVerifyReport summarises one verification pass over a
 // destination's recorded content-addressed objects and packs, or a native
 // mirror's recorded copies. Every recorded object lands in exactly one of
-// Verified, Populated, Pending, Missing, or Mismatched.
+// Verified, Pending, Missing, Mismatched, or Unchecked.
 type RemoteVerifyReport struct {
 	Destination string
 	RunID       int64
@@ -23,12 +23,8 @@ type RemoteVerifyReport struct {
 	// Verified objects matched their recorded fingerprint and had
 	// verified_at_ns stamped.
 	Verified int
-	// Populated objects had no fingerprint yet (uploaded before capture
-	// existed, or a capture that failed) and got one recorded on this
-	// pass.
-	Populated int
-	// Pending objects still have no fingerprint: the backend exposes no
-	// checksum for them.
+	// Pending objects have no fingerprint: their landing confirmed none,
+	// and only a landing records one.
 	Pending int
 	// Unrecorded counts objects present under the destination's objects/
 	// directory with no upload record — orphans of runs that failed
@@ -51,9 +47,7 @@ type RemoteVerifyReport struct {
 	// PacksVerified matched their recorded fingerprint and had
 	// verified_at_ns refreshed.
 	PacksVerified int
-	// PacksPopulated had no fingerprint yet and got one recorded.
-	PacksPopulated int
-	// PacksPending still have no fingerprint: the backend exposes none.
+	// PacksPending have no fingerprint.
 	PacksPending int
 	// PacksMissing lists recorded packs (hex key) absent from the remote
 	// listing.
@@ -117,7 +111,8 @@ func (r RemoteVerifyReport) failures() int {
 // on dest's underlying remote — one batched `lsjson --hash` over the
 // destination-global objects/ directory — and compares them verbatim
 // against the fingerprints recorded at upload time. Matches stamp
-// verified_at_ns; objects with a pending fingerprint get one recorded;
+// verified_at_ns; objects with a pending fingerprint stay pending, since
+// what the destination reports now is compared with nothing squirrel sent;
 // mismatches and missing objects land loudly on the report. The pass
 // reads the destination and updates local verification state only.
 //
@@ -166,13 +161,10 @@ func VerifyRemote(ctx context.Context, s *store.Store, rcl *Rclone, dest *config
 	if err := recordVerifyOutcome(ctx, s, &rep, verifyErr); err != nil {
 		return rep, err
 	}
-	// A clean pass may have filled the last pending fingerprint of a
-	// (volume, destination) pair: re-attempt the durability-vector upgrade
-	// now so the vector no longer stalls until the next content-writing
-	// sync (friction-log F13). A dirty pass (mismatch or missing artifact)
-	// leaves the recorded fingerprints as found, so it must not advance
-	// evidence. Like RunPair's advance, an upgrade failure surfaces as the
-	// command's error even though the audit run already closed.
+	// A clean pass re-stamps the vector of each volume whose present content
+	// is all fingerprinted, which renews the age of its evidence. A dirty
+	// pass must leave evidence as it is. Like RunPair's advance, a failure
+	// here surfaces as the command's error even though the audit run closed.
 	if verifyErr == nil && rep.Clean() {
 		if err := upgradeFingerprintVectors(ctx, s, dest.Name); err != nil {
 			return rep, err
@@ -330,9 +322,7 @@ func verifyRecordedObjects(ctx context.Context, s *store.Store, src checksumSour
 			continue
 		}
 		if !row.ChecksumAlgo.Valid {
-			if err := populateFingerprint(ctx, s, dest, row, hashes, rep); err != nil {
-				return err
-			}
+			rep.Pending++
 			continue
 		}
 		actual := hashes[algoHashType(row.ChecksumAlgo.String)]
@@ -405,23 +395,6 @@ func readObjectChecksums(ctx context.Context, rcl *Rclone, dest *config.Destinat
 	return byName, nil
 }
 
-// populateFingerprint records the first fingerprint for a row whose pair
-// is still pending, stamping verified_at_ns since this verify read is that
-// object's first confirmation (mirrors populatePackFingerprint); a backend
-// exposing no checksum keeps it pending.
-func populateFingerprint(ctx context.Context, s *store.Store, dest *config.Destination, row store.RemoteObjectRecord, hashes map[string]string, rep *RemoteVerifyReport) error {
-	cs, ok := extractChecksum(dest, hashes)
-	if !ok {
-		rep.Pending++
-		return nil
-	}
-	if err := s.SetRemoteObjectFingerprint(ctx, row.ContentID, dest.Name, cs.Algo, cs.Value, store.NowNs()); err != nil {
-		return fmt.Errorf("record fingerprint for %s: %w", hex.EncodeToString(row.Blake3), err)
-	}
-	rep.Populated++
-	return nil
-}
-
 // verifyObjectHashTypes plans the --hash-type set the object sweep
 // requests from the recorded object rows.
 func verifyObjectHashTypes(dest *config.Destination, rows []store.RemoteObjectRecord) []string {
@@ -463,9 +436,7 @@ func verifyRecordedPacks(ctx context.Context, s *store.Store, src checksumSource
 			continue
 		}
 		if !row.ChecksumAlgo.Valid {
-			if err := populatePackFingerprint(ctx, s, dest, row, hashes, rep); err != nil {
-				return err
-			}
+			rep.PacksPending++
 			continue
 		}
 		actual := hashes[algoHashType(row.ChecksumAlgo.String)]
@@ -521,21 +492,6 @@ func readPackChecksums(ctx context.Context, rcl *Rclone, dest *config.Destinatio
 	return byName, nil
 }
 
-// populatePackFingerprint records the first fingerprint for a pack whose
-// pair is still pending; a backend exposing no checksum keeps it pending.
-func populatePackFingerprint(ctx context.Context, s *store.Store, dest *config.Destination, row store.RemotePackRecord, hashes map[string]string, rep *RemoteVerifyReport) error {
-	cs, ok := extractChecksum(dest, hashes)
-	if !ok {
-		rep.PacksPending++
-		return nil
-	}
-	if err := s.SetRemotePackFingerprint(ctx, row.PackID, dest.Name, cs.Algo, cs.Value, store.NowNs()); err != nil {
-		return fmt.Errorf("record fingerprint for pack %s: %w", hex.EncodeToString(row.PackKey), err)
-	}
-	rep.PacksPopulated++
-	return nil
-}
-
 // verifyPackHashTypes plans the --hash-type set the pack sweep requests
 // from the recorded pack rows.
 func verifyPackHashTypes(dest *config.Destination, packs []store.RemotePackRecord) []string {
@@ -587,23 +543,19 @@ func recordVerifyOutcome(ctx context.Context, s *store.Store, rep *RemoteVerifyR
 		status = store.RunStatusPartial
 		errMsg = fmt.Sprintf("%d object(s)/pack(s)/mirror copies failed verification on %q", rep.failures(), rep.Destination)
 	}
-	note := fmt.Sprintf("destination=%s objects=%d verified=%d fingerprinted=%d pending=%d mismatched=%d missing=%d unrecorded=%d packs=%d packs_verified=%d packs_fingerprinted=%d packs_pending=%d packs_mismatched=%d packs_missing=%d unchecked=%d paths=%d paths_reread=%d paths_changed=%d paths_missing=%d",
-		rep.Destination, rep.Objects, rep.Verified, rep.Populated, rep.Pending, len(rep.Mismatched), len(rep.Missing), rep.Unrecorded,
-		rep.Packs, rep.PacksVerified, rep.PacksPopulated, rep.PacksPending, len(rep.PackMismatched), len(rep.PacksMissing),
+	note := fmt.Sprintf("destination=%s objects=%d verified=%d pending=%d mismatched=%d missing=%d unrecorded=%d packs=%d packs_verified=%d packs_pending=%d packs_mismatched=%d packs_missing=%d unchecked=%d paths=%d paths_reread=%d paths_changed=%d paths_missing=%d",
+		rep.Destination, rep.Objects, rep.Verified, rep.Pending, len(rep.Mismatched), len(rep.Missing), rep.Unrecorded,
+		rep.Packs, rep.PacksVerified, rep.PacksPending, len(rep.PackMismatched), len(rep.PacksMissing),
 		rep.Unchecked, rep.Paths, rep.PathsReread, len(rep.PathsChanged), len(rep.PathsMissing))
 	if err := s.AppendRunAudit(ctx, store.RunAuditEntry{
 		RunID: rep.RunID, Transition: store.TransitionVerifyDestination, Note: note,
 	}); err != nil {
 		return err
 	}
-	// A verification pass moves no content, so what it changes is the
-	// fingerprints it recorded for the first time: the initial capture pass
-	// over a destination stays visible, and the cadence passes that only
-	// re-confirmed what was already recorded fold away as steady-state
-	// noise (#182). A pass that found a mismatch or a missing object is
-	// 'partial' or 'failed' and stays visible on status alone.
-	changed := int64(rep.Populated + rep.PacksPopulated)
-	if err := s.FinishRunChanged(ctx, rep.RunID, status, errMsg, int64(rep.Objects+rep.Packs+rep.Paths), changed); err != nil {
+	// A verification pass records nothing new at the destination, so a
+	// clean one folds away as steady-state noise (#182); a finding stays
+	// visible through the run's status.
+	if err := s.FinishRunChanged(ctx, rep.RunID, status, errMsg, int64(rep.Objects+rep.Packs+rep.Paths), 0); err != nil {
 		return fmt.Errorf("finish verify run %d: %w", rep.RunID, err)
 	}
 	return applyVerifyAlarm(ctx, s, rep, verifyErr)

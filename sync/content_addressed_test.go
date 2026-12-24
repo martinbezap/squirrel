@@ -590,37 +590,6 @@ func TestContentAddressedPushHappyPath(t *testing.T) {
 	}
 }
 
-// TestContentAddressedVerifyUpgradesVector is the friction-log F13(b) side
-// for the content-addressed layout: a push whose object fingerprint capture
-// failed advances presence+size, and a later verify that fills the
-// fingerprint upgrades the component to fingerprint-verified (issue #155).
-func TestContentAddressedVerifyUpgradesVector(t *testing.T) {
-	f := setupContentAddressedFixture(t)
-	ctx := context.Background()
-	t.Setenv("RCLONE_FAKE_NO_HASHES", "1")
-	f.write(t, "a.txt", "alpha")
-	f.index(t)
-	if _, err := f.sync(t); err != nil {
-		t.Fatalf("sync: %v", err)
-	}
-	vec, _ := f.store.ListDestinationRunIDs(ctx, f.volumeID(t), "offsite")
-	if len(vec) != 1 || vec[0].VerifyMethod != VerifyMethodPresenceSize {
-		t.Fatalf("vector = %+v, want one presence+size component while the fingerprint is pending", vec)
-	}
-
-	t.Setenv("RCLONE_FAKE_NO_HASHES", "")
-	if _, err := VerifyRemote(ctx, f.store, f.rcl, f.pair.Destination); err != nil {
-		t.Fatalf("VerifyRemote: %v", err)
-	}
-	vec, err := f.store.ListDestinationRunIDs(ctx, f.volumeID(t), "offsite")
-	if err != nil {
-		t.Fatalf("ListDestinationRunIDs: %v", err)
-	}
-	if len(vec) != 1 || vec[0].VerifyMethod != VerifyMethodFingerprint {
-		t.Fatalf("vector = %+v, want fingerprint-verified after verify", vec)
-	}
-}
-
 // TestContentAddressedUploadOnce: a second run uploads only hashes the
 // destination has no record of — a new path carrying already-recorded
 // content transfers nothing and still lands in the manifest.

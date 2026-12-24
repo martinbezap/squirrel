@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -253,17 +254,14 @@ func (h *packedHandler) seal(ctx context.Context, rep *Report, runID int64, p pu
 // Gating on the whole pending set rather than this run's writes is the
 // friction-log F13 fix: a run that packs nothing no longer advances
 // vacuously past an earlier still-pending pack, and a still-pending artifact
-// anywhere in the pair holds the whole advance. `squirrel verify` fills a
-// pending fingerprint later and re-attempts this advance itself (see the
-// store upgrade), so the vector no longer stalls until the next
-// content-writing sync.
+// anywhere in the pair holds the whole advance.
 func (h *packedHandler) advanceMethod(ctx context.Context, rep *Report, p pushPlan) (string, error) {
 	pending, err := h.store.CountVolumeContentsPendingFingerprint(ctx, p.volumeID, h.dest.Name)
 	if err != nil {
 		return "", fmt.Errorf("count pending fingerprints for %s: %w", h.dest.Name, err)
 	}
 	if pending > 0 {
-		rep.Warnings = append(rep.Warnings, fmt.Sprintf("destination %q: %d content(s) are not yet fingerprint-verified; the durability vector was not advanced — run `squirrel verify` to certify them", h.dest.Name, pending))
+		rep.Warnings = append(rep.Warnings, fmt.Sprintf("destination %q: %d content(s) have no confirmed fingerprint, which only landing an artifact records; the durability vector was not advanced, so this destination cannot gate offload for them", h.dest.Name, pending))
 		return "", nil
 	}
 	return store.VerifyMethodFingerprint, nil
@@ -288,21 +286,21 @@ func (h *packedHandler) capturePackFingerprints(ctx context.Context, rep *Report
 			rep.Warnings = append(rep.Warnings, fmt.Sprintf("look up recorded pack %s: %v", hex.EncodeToString(w.Pack.PackKey), err))
 			continue
 		}
-		if err := h.store.InsertRemotePack(ctx, store.RemotePack{
-			PackID: pack.ID, Destination: h.dest.Name, UploadedRunID: runID,
-		}); err != nil {
+		row := store.RemotePack{PackID: pack.ID, Destination: h.dest.Name, UploadedRunID: runID}
+		if cs := lp.fingerprint; cs != nil {
+			row.ChecksumAlgo = sql.NullString{String: cs.Algo, Valid: true}
+			row.Checksum = sql.NullString{String: cs.Value, Valid: true}
+			row.VerifiedAtNs = sql.NullInt64{Int64: store.NowNs(), Valid: true}
+		}
+		if err := h.store.InsertRemotePack(ctx, row); err != nil {
 			rep.Warnings = append(rep.Warnings, fmt.Sprintf("record pack upload %s: %v", hex.EncodeToString(w.Pack.PackKey), err))
 			continue
 		}
-		packID := pack.ID
-		if cs := lp.fingerprint; cs != nil {
-			if err := h.store.SetRemotePackFingerprint(ctx, packID, h.dest.Name, cs.Algo, cs.Value, store.NowNs()); err != nil {
-				rep.Warnings = append(rep.Warnings, fmt.Sprintf("record fingerprint for pack %s: %v", hex.EncodeToString(w.Pack.PackKey), err))
-				continue
-			}
+		if row.Checksum.Valid {
 			rep.Fingerprints++
 			continue
 		}
+		packID := pack.ID
 		targets = append(targets, captureTarget{
 			name:  h.names().pack(w.Pack.PackKey),
 			label: "pack",

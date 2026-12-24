@@ -252,12 +252,9 @@ func (s *Store) AdvanceDestinationVectorTo(ctx context.Context, volumeID int64, 
 // whole durability vector for the volume as VerifyMethodFingerprint when —
 // and only when — every present content of the volume already carries a
 // verified provider fingerprint on the destination (zero pending
-// artifacts). It is the per-state gate that fixes the two friction-log F13
-// defects: capture and `squirrel verify` both call it, so the advance
-// happens exactly when the outstanding fingerprints are complete, never
-// vacuously past a still-pending pack (the advance covers the whole present
-// set, so one pending artifact holds all of it) and never left stranded
-// after verify fills the last fingerprint.
+// artifacts). A clean `squirrel verify` pass calls it, which renews the age
+// of the evidence. The advance covers the whole present set, so one pending
+// artifact holds all of it.
 //
 // selfNodeID is the coordinate NULL-origin content counts under, the same
 // PresentOriginMaxima the push captured. It returns whether the vector was

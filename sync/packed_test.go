@@ -245,7 +245,7 @@ func TestPackedDurabilityNotCertified(t *testing.T) {
 		if rp.Checksum.Valid || rp.VerifiedAtNs.Valid {
 			t.Fatalf("remote pack = %+v, want a pending pair (no fabricated fingerprint)", rp)
 		}
-		if !warnsContains(rep.Warnings, "not yet fingerprint-verified") {
+		if !warnsContains(rep.Warnings, "no confirmed fingerprint") {
 			t.Fatalf("Warnings = %v, want a not-advanced advisory", rep.Warnings)
 		}
 		vector, err := f.store.ListDestinationRunIDs(context.Background(), f.volumeID(t), "offsite")
@@ -256,41 +256,6 @@ func TestPackedDurabilityNotCertified(t *testing.T) {
 			t.Fatalf("vector = %+v, want empty (pending fingerprint must not certify)", vector)
 		}
 	})
-}
-
-// TestPackedVerifyThenAdvance is the friction-log F13(b) fix for packed: a
-// pack whose fingerprint capture failed holds the whole vector (empty), and
-// a later `squirrel verify` that fills the fingerprint re-attempts the
-// advance itself — upgrading the vector to fingerprint-verified rather than
-// stalling until the next content-writing sync.
-func TestPackedVerifyThenAdvance(t *testing.T) {
-	f := setupPackedFixture(t, "1MiB")
-	ctx := context.Background()
-	t.Setenv("RCLONE_FAKE_NO_HASHES", "1")
-	f.write(t, "small.txt", "tiny")
-	f.index(t)
-	if _, err := f.sync(t); err != nil {
-		t.Fatalf("sync: %v", err)
-	}
-	if vec, _ := f.store.ListDestinationRunIDs(ctx, f.volumeID(t), "offsite"); len(vec) != 0 {
-		t.Fatalf("vector = %+v, want empty while the pack fingerprint is pending", vec)
-	}
-
-	t.Setenv("RCLONE_FAKE_NO_HASHES", "")
-	rep, err := VerifyRemote(ctx, f.store, f.rcl, f.pair.Destination)
-	if err != nil {
-		t.Fatalf("VerifyRemote: %v", err)
-	}
-	if rep.PacksPopulated != 1 || !rep.Clean() {
-		t.Fatalf("verify rep = %+v, want one pack fingerprint populated on a clean pass", rep)
-	}
-	vec, err := f.store.ListDestinationRunIDs(ctx, f.volumeID(t), "offsite")
-	if err != nil {
-		t.Fatalf("ListDestinationRunIDs: %v", err)
-	}
-	if len(vec) != 1 || vec[0].VerifyMethod != store.VerifyMethodFingerprint {
-		t.Fatalf("vector = %+v, want one fingerprint-verified component after verify", vec)
-	}
 }
 
 // TestPackedLaterRunHeldByPendingPack is the friction-log F13(a) fix: a
@@ -770,61 +735,6 @@ func TestPackedFingerprintCaptureS3(t *testing.T) {
 	vector, err := f.store.ListDestinationRunIDs(context.Background(), f.volumeID(t), "offsite")
 	if err != nil || len(vector) != 1 {
 		t.Fatalf("vector = %+v (err=%v), want one component", vector, err)
-	}
-}
-
-// TestPackedVerifyRefreshesPackFingerprint: `squirrel verify` populates a
-// pending pack fingerprint, then on a later pass re-confirms it (verbatim
-// compare) and refreshes verified_at_ns — the per-pack sweep, one check per
-// pack. It also handles a mixed destination carrying both a large object
-// and a pack.
-func TestPackedVerifyRefreshesPackFingerprint(t *testing.T) {
-	f := setupCAFixture(t, s3PackedBlock, "b/data")
-	// Capture fails at push (empty listing), leaving the pack pending.
-	installS3Reader(t, fakeS3Reader{etags: map[string]string{}})
-	f.write(t, "small.txt", "tiny")                         // -> pack
-	f.write(t, "big.bin", strings.Repeat("B", 2*1024*1024)) // >= 1MiB -> object
-	f.index(t)
-	if _, err := f.sync(t); err != nil {
-		t.Fatalf("sync: %v", err)
-	}
-	if rp := f.remotePackOf(t); rp.Checksum.Valid {
-		t.Fatalf("pack fingerprint recorded despite empty listing: %+v", rp)
-	}
-
-	// A verify pass with readers that now surface the composite ETags
-	// populates the pending pack and the large object fingerprint. The pack
-	// sweep reads packs/, the object sweep objects/ — route each by dirName.
-	installCombinedS3Reader(t, combinedS3Reader{
-		packs:   dirS3Reader{dir: f.remotePath(PacksDirName)},
-		objects: dirS3Reader{dir: f.remotePath(ObjectsDirName)},
-	})
-	rep, err := VerifyRemote(context.Background(), f.store, f.rcl, f.pair.Destination)
-	if err != nil {
-		t.Fatalf("VerifyRemote populate: %v", err)
-	}
-	if rep.PacksPopulated != 1 || rep.Packs != 1 {
-		t.Fatalf("verify rep = %+v, want one pack populated", rep)
-	}
-	rp := f.remotePackOf(t)
-	if !rp.Checksum.Valid || !rp.VerifiedAtNs.Valid {
-		t.Fatalf("pack after populate = %+v, want a verified fingerprint", rp)
-	}
-	firstVerify := rp.VerifiedAtNs.Int64
-
-	// A second pass re-confirms and refreshes verified_at_ns.
-	rep, err = VerifyRemote(context.Background(), f.store, f.rcl, f.pair.Destination)
-	if err != nil {
-		t.Fatalf("VerifyRemote refresh: %v", err)
-	}
-	if rep.PacksVerified != 1 {
-		t.Fatalf("verify rep = %+v, want one pack re-verified", rep)
-	}
-	if rp = f.remotePackOf(t); rp.VerifiedAtNs.Int64 < firstVerify {
-		t.Fatalf("verified_at_ns not refreshed: %d < %d", rp.VerifiedAtNs.Int64, firstVerify)
-	}
-	if !rep.Clean() {
-		t.Fatalf("verify rep not clean on a mixed object+pack destination: %+v", rep)
 	}
 }
 
