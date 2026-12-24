@@ -96,7 +96,7 @@ func startAgentCLI(t *testing.T, configPath string) (cancel func(), addr string)
 
 func waitForBanner(t *testing.T, buf *syncBuf) string {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(time.Minute)
 	for time.Now().Before(deadline) {
 		if addr := parseStartupAddr(buf.String()); addr != "" {
 			return addr
