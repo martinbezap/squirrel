@@ -308,6 +308,50 @@ func TestKeyNewNeedsATerminal(t *testing.T) {
 	}
 }
 
+// The volume would copy the key to its destinations.
+func TestKeyCommandsRefuseAKeyFileInAVolume(t *testing.T) {
+	f := newKeyFixture(t)
+	useFakeTerminal(t)
+	outside := "db = \"" + f.dbPath + "\"\n"
+	inVolume := outside + "[volumes.home]\npath = \"" + filepath.Dir(f.configPath) + "\"\n"
+	refuses := func(command string, out string, err error) {
+		t.Helper()
+		if err == nil {
+			t.Fatalf("key %s succeeded:\n%s", command, out)
+		}
+		wantContains(t, err.Error(), "lies in volume \"home\"", "--config or SQUIRREL_CONFIG")
+		wantNoKey(t, out, err.Error())
+		if strings.Contains(out, "Paste") {
+			t.Errorf("key %s asked for a paste:\n%s", command, out)
+		}
+	}
+
+	writeTestFile(t, f.configPath, inVolume)
+	out, err := f.keyNew(pastesShownKit)
+	refuses("new", out, err)
+	out, err = f.keyCheck(typedEnd)
+	refuses("check", out, err)
+	if _, err := os.Stat(f.keyPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a key file exists: %v", err)
+	}
+	if _, checked := f.recorded(); checked {
+		t.Fatalf("a kit check was recorded")
+	}
+
+	writeTestFile(t, f.configPath, outside)
+	f.newKeys(1)
+	writeTestFile(t, f.configPath, inVolume)
+	before := f.keyFile()
+	out, err = f.keyNew(pastesShownKit)
+	refuses("new", out, err)
+	out, err = f.keyCheck(before + typedEnd)
+	refuses("check", out, err)
+	wantContains(t, err.Error(), "may already be on that volume's destinations")
+	if f.keyFile() != before {
+		t.Fatalf("the key file changed")
+	}
+}
+
 func TestKeyNewRefusesWhileARecordedKeyIsMissing(t *testing.T) {
 	f := newKeyFixture(t)
 	f.newKeys(2)

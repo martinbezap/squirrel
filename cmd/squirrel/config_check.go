@@ -126,7 +126,10 @@ func checkKeyFile(cfg *config.Config, out io.Writer, tally *checkTally) {
 		return
 	}
 	state, line, detail := statusWarn, "", ""
+	inVolume := file.VolumeWarning(cfg)
 	switch {
+	case inVolume != "":
+		line = inVolume
 	case file.Missing:
 		line, detail = file.Path, "does not exist: save your recovery kit there, or for a first setup run `squirrel key new`"
 	case file.Err != nil:

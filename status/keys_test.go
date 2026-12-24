@@ -171,6 +171,23 @@ func TestKeyWarningsAreAmberAndTheReminderIsNot(t *testing.T) {
 	}
 }
 
+// Every other line about the key file would have a key saved into the volume.
+func TestKeyFileInAVolumeGivesOnlyThatWarning(t *testing.T) {
+	f := newKeysFixture(t)
+	f.cfg.Volumes = map[string]*config.Volume{"home": {Name: "home", Path: filepath.Dir(f.keyPath)}}
+	f.record(f.prints...)
+	f.wantWarning("lies in volume \"home\"", "--config or SQUIRREL_CONFIG")
+
+	f.writeKeyFile(f.content[:strings.Index(string(f.content), "# key 2")], 0o644)
+	f.wantWarning("lies in volume \"home\"", "may already be on that volume's destinations")
+	if k := f.keys(0); k.Reminder != "" {
+		t.Fatalf("reminder = %q", k.Reminder)
+	}
+
+	f.cfg.Destinations["cloudbox"].Encrypted = false
+	f.wantWarning("lies in volume \"home\"")
+}
+
 func TestNoKeyLinesWithoutEncryptionAndKeyFile(t *testing.T) {
 	f := newKeysFixture(t)
 	f.cfg.Destinations["cloudbox"].Encrypted = false

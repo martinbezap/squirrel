@@ -6,6 +6,9 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/keys"
+	"github.com/mbertschler/squirrel/status"
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -30,6 +33,13 @@ func refuseKeyArguments(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 	return errors.New("`" + cmd.CommandPath() + "` takes no arguments: a key is never typed on a command line. If you typed one there, remove it from your shell history")
+}
+
+func refuseKeyFileInVolume(cfg *config.Config) error {
+	if w := status.InspectKeyFile(keys.Path(cfg.Path)).VolumeWarning(cfg); w != "" {
+		return errors.New(w)
+	}
+	return nil
 }
 
 // latestKitCheck is the newest recorded kit check, or an empty one.

@@ -51,6 +51,13 @@ The key file is always `key.txt` beside the config file. Config load refuses:
   once symlinks are resolved: the volume would copy it everywhere. `--config`
   or `SQUIRREL_CONFIG` moves the config, and the key file with it.
 
+`key new` and `key check` refuse as well, with or without encryption, when the
+key file lies or would lie inside a volume, and say how to move the config out:
+the first setup makes the key before any destination is encrypted. `status` and
+`config check` warn about such a config, say that a key there may already be on
+the volume's destinations, and give no other line about the key file, since
+following one would save a key there.
+
 The key file is read each time an encrypted destination is opened, so the
 agent uses a new key at its next push. Without a key file, a push, restore or
 verify fails and says first: save your kit as `key.txt` beside the config. It

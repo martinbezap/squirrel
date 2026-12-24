@@ -152,9 +152,9 @@ The same line reports an edit the agent could not adopt at all — a file that n
 longer parses — in which case it is still running the last config it loaded.
 
 A config with an [encrypted destination or a key file](#squirrel-key) can add
-lines above the grid too. Three states of the key file hold the report at amber,
-on every scope: it lacks a key that a kit check recorded, it can't be read as a
-key file, or other users can read it.
+lines above the grid too. Four states of the key file hold the report at amber,
+on every scope: it lies inside a volume, it lacks a key that a kit check
+recorded, it can't be read as a key file, or other users can read it.
 
 ```
 the key file /home/you/.squirrel/key.txt lacks key 3f9a0c2b51d7e846, which a kit check recorded: copy it back from your recovery kit to its place, then run `squirrel key check`
@@ -544,6 +544,13 @@ both are lost, nothing encrypted can ever be opened. Keep beside the kit what a
 new machine needs to reach the destination: the config file, the server login,
 the host key line and every `{ env = … }` secret.
 
+The key file must lie outside every volume, since a volume copies all it holds
+to its destinations. Where the config's folder is inside one, `key new` and
+`key check` refuse: move the config and any key file together, and name the
+config with `--config` or `SQUIRREL_CONFIG`. A key file that lay inside a volume
+may already be on that volume's destinations; `status` and `config check` warn
+while it lies there.
+
 On its own the command prints help.
 
 ### squirrel key new
@@ -652,8 +659,8 @@ nodes (0)
 ```
 
 With a key file or an encrypted destination, a `key file` section says `ok`, or
-warns that other users can read the file, that it can't be read as a key file,
-or that it is missing.
+warns that the file lies inside a volume, that other users can read it, that it
+can't be read as a key file, or that it is missing.
 
 Nodes report their endpoint. Whether a peer answers is a sync-time question,
 not one a read-only check can settle — the same way a destination's remote

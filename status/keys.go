@@ -66,6 +66,21 @@ func (k KeyFile) ReadableWarning() string {
 	return fmt.Sprintf("other users can read the key file %s: run `chmod 600` on it", k.Path)
 }
 
+// VolumeWarning is the line about a key file that lies, or would lie, in a
+// volume of cfg, or "".
+func (k KeyFile) VolumeWarning(cfg *config.Config) string {
+	v := cfg.VolumeHolding(k.Path)
+	if v == nil {
+		return ""
+	}
+	exposed := ""
+	if !k.Missing {
+		exposed = ". Its key may already be on that volume's destinations"
+	}
+	return fmt.Sprintf("the key file %s lies in volume %q, which would copy it: move the config, and any key file beside it, out of every volume, and name the config with --config or SQUIRREL_CONFIG%s",
+		k.Path, v.Name, exposed)
+}
+
 // Keys is what status says about this node's key file and its recovery kit.
 type Keys struct {
 	// Warnings are states of the key file that make the report amber.
@@ -93,6 +108,9 @@ func buildKeys(ctx context.Context, s *store.Store, cfg *config.Config, now time
 	encrypted := HasEncryptedDestination(cfg)
 	if file.Missing && !encrypted {
 		return Keys{}, nil
+	}
+	if w := file.VolumeWarning(cfg); w != "" {
+		return Keys{Warnings: []string{w}}, nil
 	}
 	check, err := s.LatestKitCheck(ctx)
 	checked := err == nil

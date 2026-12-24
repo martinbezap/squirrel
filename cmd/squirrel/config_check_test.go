@@ -156,4 +156,8 @@ func TestCLIConfigCheckReportsTheKeyFile(t *testing.T) {
 		t.Fatalf("chmod: %v", err)
 	}
 	wantContains(t, runCLI(t, "--config", configPath, "config", "check"), "warn  key file "+keyPath+": line 1")
+
+	writeTestFile(t, configPath, "[volumes.home]\npath = \""+filepath.Dir(configPath)+"\"\n")
+	wantContains(t, runCLI(t, "--config", configPath, "--db", filepath.Join(t.TempDir(), "index.db"), "config", "check"),
+		"warn  the key file "+keyPath+" lies in volume \"home\"", "may already be on", "1 warning")
 }
