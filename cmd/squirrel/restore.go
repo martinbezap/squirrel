@@ -16,7 +16,7 @@ import (
 // newRestoreCmd returns the `squirrel restore <volume>` cobra command. By
 // default it restores to the volume's declared path, overwriting whatever
 // is there on a hash mismatch. Use --to to point at a scratch directory.
-// --from accepts either a destination name (pick which bucket to pull
+// --from accepts either a destination name (pick which one to pull
 // from when the volume has multiple) or a node name (filter to paths
 // whose content originates at that node — handy on a receiver that
 // holds files pushed by multiple peers). Destination and node names
@@ -180,7 +180,7 @@ func pickSingleRestoreDestination(cfg *config.Config, vol *config.Volume) (*conf
 	}
 	dest, ok := cfg.Destinations[vol.SyncTo[0]]
 	if !ok {
-		// sync_to may name a node, not a bucket; restore doesn't pull from
+		// sync_to may name a node; restore doesn't pull from
 		// peer nodes. Rebuilding an edge machine from its hub is a reverse
 		// peer push driven from the hub — the same mechanism nas→htpc uses
 		// daily — not a restore, so point there rather than dead-ending.

@@ -53,7 +53,7 @@ type Agent struct {
 	// unconditionally — the bit-rot-detection schedule.
 	ScanStrategy string
 	// VerifyEvery is the default cadence the agent re-verifies every
-	// content-addressed/packed destination on when the destination itself
+	// verifiable destination on when the destination itself
 	// declares no `verify_every` — the offsite fingerprint re-check that
 	// otherwise happens only when `squirrel verify` is typed. Zero (the
 	// default) means no fleet-wide verify cadence; a per-destination

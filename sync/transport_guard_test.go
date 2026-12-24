@@ -69,7 +69,7 @@ func TestNameGuardPermits(t *testing.T) {
 	}
 }
 
-// TestNameGuardContentLayout: a content layout's guard commits this run's
+// TestNameGuardContentLayout: a packed push's guard commits this run's
 // staging onto artifact names alone, and displaces nothing.
 func TestNameGuardContentLayout(t *testing.T) {
 	key := strings.Repeat("ab", 32)

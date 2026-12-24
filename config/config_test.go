@@ -286,9 +286,8 @@ offload_requires = ["nas", "nas"]
 }
 
 // TestLoadRejectsSFTPMirrorOffloadRequires: a native sftp mirror reads
-// nothing back and never hashes a mirror path on the server, so it can no
-// more gate offload than a crypt mirror can. Naming one fails at load, and
-// the reason says why.
+// nothing back and never hashes a mirror path on the server, so it can
+// never gate offload. Naming one fails at load, and the reason says why.
 func TestLoadRejectsSFTPMirrorOffloadRequires(t *testing.T) {
 	p := writeConfig(t, `
 [destinations.box]

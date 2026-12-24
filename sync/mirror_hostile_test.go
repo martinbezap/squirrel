@@ -510,7 +510,7 @@ func TestNativeContentNeverFollowsASymlinkAtAnArtifactName(t *testing.T) {
 	}
 }
 
-// TestNativeContentSourceDriftWhileStreaming: a content layout refuses an
+// TestNativeContentSourceDriftWhileStreaming: a packed push refuses an
 // object whose source changed while it streamed; nothing lands at the
 // object's name.
 func TestNativeContentSourceDriftWhileStreaming(t *testing.T) {

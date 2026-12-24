@@ -317,7 +317,7 @@ func TestNodeSyncAdvancesVectorAndPullsDurabilityAtClose(t *testing.T) {
 // TestNodeSyncPeerAdvanceSnapshotPinned is the finding-3 fix: the peer
 // close-phase advance is pinned to the present-set origin maxima captured
 // before the transfer (and tagged peer-blake3), the same snapshot the
-// bucket, content-addressed, and kopia handlers use — not a live read of
+// mirror, packed, and kopia handlers use — not a live read of
 // the present set after the transfer. The advance equals
 // PresentOriginMaxima taken before the sync, and the same push records
 // the origin-space push-freshness coordinate so a downstream puller can

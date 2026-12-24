@@ -30,7 +30,7 @@ func statusChangedRun(t *testing.T, s *Store, volumeID int64, status string) int
 // the row state machine supports and pins where the stamp lands:
 // insert, unchanged re-observation, supersession, missing flip,
 // reappearance, and content revert. The stamp is what the
-// content-addressed manifest delta keys on, so each transition must
+// manifest delta keys on, so each transition must
 // move it exactly once — and the no-op touch must leave it alone.
 func TestStatusChangedRunStamps(t *testing.T) {
 	s := openTestStore(t)

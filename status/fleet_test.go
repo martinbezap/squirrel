@@ -224,9 +224,8 @@ func TestFleetStaleReadsUnknown(t *testing.T) {
 }
 
 // TestFleetUnverifiablePairStaysGreen guards the regression that would make
-// the fleet view unusable in the reference household: a crypt destination
-// (or any shallow sync) verifies by size+mtime and so records no durability
-// component at all. The row reads unknown, but a destination behaving
+// the fleet view unusable in the reference household: a destination that a
+// successful push left no durability component for. The row reads unknown, but a destination behaving
 // exactly as configured must not hold the report off green.
 func TestFleetUnverifiablePairStaysGreen(t *testing.T) {
 	s := setupStore(t)

@@ -1068,8 +1068,7 @@ func (r *peerSyncRouter) preStageCopyFromExisting(sess *peerSession) error {
 		// classify decided CopyFromExisting in good faith), move it to
 		// history before copyFileToPath's atomic os.Rename overwrites
 		// the bytes silently. Mirrors preMoveSupersedes' contract: the
-		// receiver owns the history move when the bucket-side
-		// --backup-dir doesn't apply.
+		// receiver owns the history move.
 		if _, err := os.Lstat(dstAbs); err == nil {
 			histDst := filepath.Join(histRoot, relPath)
 			if err := os.MkdirAll(filepath.Dir(histDst), 0o755); err != nil {

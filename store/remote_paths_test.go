@@ -175,7 +175,7 @@ func TestRemotePathOneLiveVersionPerPath(t *testing.T) {
 // TestContentPresentOnDestinationCountsContentLayoutsOnly: the content
 // layouts' upload-once check counts only bytes where they read them. A
 // live mirror copy sits at its path, so a destination whose mirror records
-// outlived a switch to a content layout still uploads the object.
+// outlived a switch to the packed layout still uploads the object.
 func TestContentPresentOnDestinationCountsContentLayoutsOnly(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()

@@ -221,8 +221,7 @@ func recordContentCalls(t *testing.T, b contentBackend, threshold string) []tran
 	return calls
 }
 
-// TestNativeContentCrashAtEveryTransportCall: a content-addressed or
-// packed push that dies at any one of its transport calls leaves every
+// TestNativeContentCrashAtEveryTransportCall: a packed push that dies at any one of its transport calls leaves every
 // recorded artifact at its name with its bytes and every byte where it
 // was. The next clean push lands the rest, a verify pass re-confirms every
 // artifact, and a restore returns the volume.

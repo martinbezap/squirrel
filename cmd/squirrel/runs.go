@@ -358,7 +358,7 @@ func printRuns(out io.Writer, runs []store.Run, volumes map[int64]string, nodes 
 	return tw.Flush()
 }
 
-// peerLabel formats the peer attribution for a runs row. Bucket-sync
+// peerLabel formats the peer attribution for a runs row. Destination-sync
 // and non-sync rows print "—"; peer-sync rows print
 // "<peer-name> correlated=<id>" so the operator can pair the two
 // halves of one logical sync against the receiver's `squirrel runs`
@@ -396,7 +396,7 @@ func peerDirectionArrow(r store.Run) string {
 
 // conflictLabel formats the per-run conflict count for the listing.
 // Non-peer-sync runs print "—" so the column doesn't pretend the
-// concept is meaningful for index/restore/bucket-sync rows.
+// concept is meaningful for index/restore/destination-sync rows.
 func conflictLabel(r store.Run, conflicts map[int64]int) string {
 	if r.Kind != store.RunKindSync || !r.PeerNodeID.Valid {
 		return "—"

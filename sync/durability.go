@@ -85,7 +85,7 @@ func (r DurabilityRewind) String() string {
 
 // PullDurability fetches the peer's destination durability vectors for
 // the volume and merges them into the local destination_run_ids under
-// the same destination names — peers and buckets share one flat target
+// the same destination names — peers and destinations share one flat target
 // namespace, so a component about a destination only the peer can see
 // lands as locally cached evidence for offline decisions. The merge is
 // metadata-only and monotonic: each component routes through the

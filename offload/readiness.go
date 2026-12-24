@@ -51,7 +51,7 @@ type ReadinessReport struct {
 // pass the offload gate for the volume — the "N GB offloadable now"
 // decision-support number (friction log F17) without the side effects of
 // `offload --dry-run`. It reads only the local index (durability vectors,
-// scan-back fingerprints), opens no run, reads no disk bytes, validates no
+// recorded fingerprints), opens no run, reads no disk bytes, validates no
 // volume marker, and deletes nothing, so it is safe to call from a
 // read-only introspection surface at any time.
 //

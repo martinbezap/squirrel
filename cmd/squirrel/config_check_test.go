@@ -77,16 +77,16 @@ func TestCLIConfigCheckMissingVolumeFails(t *testing.T) {
 	}
 }
 
-// TestCLIConfigCheckOffloadMirrorCrypt exercises the offload_requires
-// satisfiability check (F21): a mirror-layout crypt destination can never
-// yield offload evidence, so naming it is a fatal misconfiguration.
+// TestCLIConfigCheckOffloadSFTPMirror exercises the offload_requires
+// satisfiability check (F21): an sftp mirror can never yield offload
+// evidence, so naming it is a fatal misconfiguration.
 //
 // The rejection now lands at config load (#155's
 // rejectUnsatisfiableOffloadRequires), ahead of `config check`'s own
 // per-target classification, so what a user sees from `config check` is the
 // load error. Either way the command must name the target, explain why it can
 // never gate, and exit non-zero — that contract is what this pins.
-func TestCLIConfigCheckOffloadMirrorCrypt(t *testing.T) {
+func TestCLIConfigCheckOffloadSFTPMirror(t *testing.T) {
 	dir := t.TempDir()
 	docs := filepath.Join(dir, "docs")
 	if err := os.MkdirAll(docs, 0o755); err != nil {

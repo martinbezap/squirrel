@@ -10,7 +10,7 @@ import (
 )
 
 // RemoteVerifyReport summarises one verification pass over a
-// destination's recorded content-addressed objects and packs, or a native
+// destination's recorded objects and packs, or a native
 // mirror's recorded copies. Every recorded object lands in exactly one of
 // Verified, Pending, Missing, Mismatched, or Unchecked.
 type RemoteVerifyReport struct {
@@ -40,7 +40,7 @@ type RemoteVerifyReport struct {
 
 	// Pack counters mirror the object ones for a packed destination's
 	// per-pack sweep — one fingerprint check per pack vouches for every
-	// content it holds. Zero on a content-addressed destination.
+	// content it holds. Zero on a mirror.
 	Packs int
 	// PacksVerified matched their recorded fingerprint and had
 	// verified_at_ns refreshed.
@@ -50,13 +50,13 @@ type RemoteVerifyReport struct {
 	// PacksMissing lists recorded packs (hex key) absent from the remote
 	// listing.
 	PacksMissing []string
-	// PackMismatched lists packs whose provider checksum no longer matches
+	// PackMismatched lists packs whose server checksum no longer matches
 	// the recorded one (Hash holds the pack key hex).
 	PackMismatched []RemoteObjectMismatch
 
 	// Paths counts a native mirror's recorded copies, the live and the
-	// displaced ones; each is checked by size and mtime. Zero on the
-	// content layouts.
+	// displaced ones; each is checked by size and mtime. Zero on a
+	// packed destination.
 	Paths int
 	// PathsReread counts the copies a re-read through BLAKE3 confirmed:
 	// on a local disk, the least recently verified share of them.

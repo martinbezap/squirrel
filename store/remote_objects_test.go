@@ -212,10 +212,9 @@ func TestRemoteObjectInsertRefusesDuplicate(t *testing.T) {
 	}
 }
 
-// TestRemoteObjectFingerprintPending: the content-addressed push
-// records the upload with the checksum pair NULL; the record gates
-// upload-once dedup (HasRemoteObject) until the scan-back pass fills
-// the fingerprint in.
+// TestRemoteObjectFingerprintPending: a push whose landing confirmed no
+// fingerprint records the upload with the checksum pair NULL; the record
+// still gates upload-once dedup (HasRemoteObject).
 func TestRemoteObjectFingerprintPending(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()

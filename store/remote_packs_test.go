@@ -162,7 +162,7 @@ func TestGetRemotePackNotFound(t *testing.T) {
 
 // TestTwoSourcePresence: a packed content counts as present-and-verified on
 // a destination via its pack's remote_packs row — the two-source predicate
-// the dedup check and the offload gate share. A content-addressed object
+// the dedup check and the offload gate share. A per-hash object
 // row still counts too, and neither counts on a different destination.
 func TestTwoSourcePresence(t *testing.T) {
 	s := openTestStore(t)

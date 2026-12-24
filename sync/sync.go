@@ -100,7 +100,7 @@ type Options struct {
 	// Snapshot, if non-nil, drives the snapshot-on-sync feature (#75):
 	// after a run reaches a terminal success/partial state, a VACUUM INTO
 	// snapshot is taken to the local tier and, for destination syncs,
-	// ridden along to the destination bucket. nil disables the feature for
+	// ridden along to the destination. nil disables the feature for
 	// this run (dry-run, restore, or `[backups] enabled=false`).
 	Snapshot *Snapshotter
 }
@@ -113,7 +113,7 @@ type Report struct {
 	Destination string
 	// Layout is the destination's layout for a push through the shared
 	// planner (config.Layout*), so output renderers can tell a native
-	// mirror from a content layout; empty for every other push.
+	// mirror from a packed destination; empty for every other push.
 	Layout   string
 	RunID    int64
 	Transfer TransferResult
@@ -131,7 +131,7 @@ type Report struct {
 	// as opposed to the "files covered" counts above, which also include
 	// everything already correct. It lands in runs.changed_count so
 	// `squirrel runs --changes` and the TUI fold can collapse an in-sync
-	// bucket push (#182). Invalid (Valid=false) means the handler has no
+	// mirror push (#182). Invalid (Valid=false) means the handler has no
 	// honest count to report — a kopia snapshot knows only its total file
 	// count — and the run keeps the conservative file_count rendering.
 	Changed sql.NullInt64
@@ -164,11 +164,11 @@ type Report struct {
 	// NodeReceiverRunID is set on a successful node-sync handshake and
 	// echoed in the CLI output so the operator can join the two halves
 	// of one logical sync against the receiver's `squirrel runs`
-	// listing. Zero for bucket syncs and for runs that failed before
+	// listing. Zero for destination syncs and for runs that failed before
 	// /begin returned.
 	NodeReceiverRunID int64
 	// NodeVerify carries the receiver's verification report after a
-	// node sync. Empty for bucket syncs.
+	// node sync. Empty for destination syncs.
 	NodeVerify syncproto.VerifyResponse
 	// NodeConflicts is non-empty when a node sync resolved one or more
 	// `conflict` dispositions: paths where the receiver's prior bytes
@@ -506,7 +506,7 @@ func deriveStatus(r TransferResult) string {
 // optional volume-name and destination/node-name filters. An empty
 // volumeName means "every volume with sync_to declared"; an empty
 // destinationName means "every target on the matched volume(s)". The
-// destinationName matches against both buckets and nodes — they share
+// destinationName matches against both destinations and nodes — they share
 // a flat namespace from the user's perspective.
 func PairsFor(cfg *config.Config, volumeName, destinationName string) ([]Pair, error) {
 	if volumeName != "" {
@@ -515,9 +515,9 @@ func PairsFor(cfg *config.Config, volumeName, destinationName string) ([]Pair, e
 		}
 	}
 	if destinationName != "" {
-		_, bucketOK := cfg.Destinations[destinationName]
+		_, destinationOK := cfg.Destinations[destinationName]
 		_, nodeOK := cfg.Nodes[destinationName]
-		if !bucketOK && !nodeOK {
+		if !destinationOK && !nodeOK {
 			return nil, fmt.Errorf("unknown destination or node %q", destinationName)
 		}
 	}
@@ -568,7 +568,7 @@ func (p Pair) TargetName() string {
 	return ""
 }
 
-// IsNode reports whether this pair targets a peer node (vs. a bucket).
+// IsNode reports whether this pair targets a peer node (vs. a destination).
 func (p Pair) IsNode() bool { return p.Node != nil }
 
 // RestoreOptions shape one Restore invocation. ToPath overrides the local

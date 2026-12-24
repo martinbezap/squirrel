@@ -21,8 +21,8 @@ import (
 	"github.com/mbertschler/squirrel/volmark"
 )
 
-// nativeContentFixture is one volume, "pics", pushed to a content-addressed
-// or packed destination squirrel writes itself, "vault": a directory on
+// nativeContentFixture is one volume, "pics", pushed to a packed
+// destination, "vault": a directory on
 // this machine, or one an in-process sftp server serves. dst is where the
 // destination's bytes land on this machine either way.
 type nativeContentFixture struct {
@@ -270,7 +270,7 @@ func (s stallingPuts) Put(ctx context.Context, name string, r io.Reader, mtime t
 	return s.transport.Put(ctx, name, r, mtime)
 }
 
-// TestNativeContentStallRecordsOnlyWhatLanded: a content-addressed push
+// TestNativeContentStallRecordsOnlyWhatLanded: a packed push
 // whose transport stalls halfway through a batch records no object it did
 // not land and flush, so the push after the stall clears lands the rest.
 func TestNativeContentStallRecordsOnlyWhatLanded(t *testing.T) {

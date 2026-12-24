@@ -30,7 +30,7 @@ const nodeSyncRetries = 2
 // flow described in issue #18. It mirrors Sync's shape — same Report,
 // same runs-row lifecycle, same prerequisite that the source volume
 // is indexed — but instead of driving a transfer against a passive
-// bucket it negotiates a plan with the receiver agent and then streams
+// destination it negotiates a plan with the receiver agent and then streams
 // each content object to it over the same authenticated connection,
 // with no destination-side history to manage (the receiver pre-moves
 // prior bytes itself).
@@ -144,8 +144,8 @@ type nodeSyncDriver struct {
 	// durabilityAdvance is the present-set origin maxima captured before
 	// the transfer. phaseClose advances the peer's durability vector to
 	// exactly this snapshot, so a row committed between enumeration and
-	// close is never claimed durable — matching the bucket, content-
-	// addressed, and kopia handlers.
+	// close is never claimed durable — matching the mirror, packed, and
+	// kopia handlers.
 	durabilityAdvance []store.OriginComponent
 }
 
@@ -354,7 +354,7 @@ func (d *nodeSyncDriver) recordAlreadyCorrect(plan syncproto.PlanResponse) {
 // correlated id, not the other way around. The local insert goes
 // through store.BeginSyncRunIfClear so two concurrent initiator
 // invocations against the same (volume, peer) can't both proceed —
-// the loser surfaces the same diagnostic the bucket path does.
+// the loser surfaces the same diagnostic a destination push does.
 func (d *nodeSyncDriver) phaseBegin() error {
 	peer, err := d.store.GetOrCreatePeerNode(d.ctx, d.node.Name, d.node.Endpoint.String(), true)
 	if err != nil {
