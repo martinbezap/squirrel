@@ -107,10 +107,6 @@ const (
 	// note carries the path and where the bytes now are, so the trail lists
 	// what squirrel preserved without vouching for it.
 	TransitionDisplaceUnrecorded = "displace-unrecorded"
-	// TransitionOffloadTargets records, against a kind='offload' run and
-	// before it frees a file, the targets its gate checks. The note is a JSON
-	// list of their names.
-	TransitionOffloadTargets = "offload-targets"
 	// TransitionKitCheck records, against its own kind='audit' run, that the
 	// recovery kit and the key file were compared and what they held: the
 	// fingerprint of every key, oldest first. The newest one is what squirrel

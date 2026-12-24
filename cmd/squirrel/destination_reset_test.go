@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -144,15 +145,21 @@ type resetFixture struct {
 	configPath, dbPath string
 	volumeDir, dir     string
 	layout             string
-	// requires is the volume's offload_requires.
-	requires []string
+	destinations       []string
+	// volumes is further config for volumes besides pics.
+	volumes string
 }
+
+const (
+	machineSentence = "squirrel doesn't count copies on other machines here"
+	forEveryVolume  = "gives up the listed files of every volume"
+)
 
 func newResetFixture(t *testing.T, layout string) *resetFixture {
 	t.Helper()
 	dir := t.TempDir()
 	f := &resetFixture{
-		t: t, dir: dir, layout: layout, requires: []string{"arch"},
+		t: t, dir: dir, layout: layout, destinations: []string{"arch", "spare"},
 		configPath: filepath.Join(dir, "config.toml"), dbPath: filepath.Join(dir, "index.db"),
 		volumeDir: filepath.Join(dir, "pics"),
 	}
@@ -168,21 +175,29 @@ func newResetFixture(t *testing.T, layout string) *resetFixture {
 	return f
 }
 
-// declare writes the config with the volume.
-func (f *resetFixture) declare() {
+// declare writes the config with the volume, which syncs to the machines too.
+func (f *resetFixture) declare(machines ...string) {
 	f.t.Helper()
-	quoted := make([]string, len(f.requires))
-	for i, r := range f.requires {
-		quoted[i] = strconv.Quote(r)
+	syncTo := slices.Clone(f.destinations)
+	var nodes string
+	for _, name := range machines {
+		if !slices.Contains(syncTo, name) {
+			syncTo = append(syncTo, name)
+		}
+		nodes += fmt.Sprintf("\n[nodes.%s]\nendpoint = \"https://%s.invalid:8443\"\n[nodes.%s.auth]\nbearer = \"test-token\"\n", name, name, name)
 	}
-	f.writeConfig(fmt.Sprintf("[volumes.pics]\npath = %q\nsync_to = [\"arch\", \"spare\"]\noffload_requires = [%s]\n",
-		f.volumeDir, strings.Join(quoted, ", ")))
+	quoted := make([]string, len(syncTo))
+	for i, name := range syncTo {
+		quoted[i] = strconv.Quote(name)
+	}
+	f.writeConfig(fmt.Sprintf("[volumes.pics]\npath = %q\nsync_to = [%s]\noffload_requires = [\"arch\"]\n%s%s",
+		f.volumeDir, strings.Join(quoted, ", "), f.volumes, nodes))
 }
 
 func (f *resetFixture) writeConfig(volume string) {
 	f.t.Helper()
 	body := fmt.Sprintf("db = %q\n\n%s", f.dbPath, volume)
-	for _, name := range []string{"arch", "spare"} {
+	for _, name := range f.destinations {
 		body += fmt.Sprintf("\n[destinations.%s]\ntype = \"local\"\nroot = %q\n", name, filepath.Join(f.dir, name))
 		if f.layout == "packed" {
 			body += "layout = \"packed\"\n"
@@ -228,6 +243,19 @@ func (f *resetFixture) recorded() store.DestinationResetCounts {
 		f.t.Fatalf("CountDestinationRecordedState: %v", err)
 	}
 	return counts
+}
+
+// offloadFromBoth restores the files, pushes them to spare too and offloads
+// them again.
+func (f *resetFixture) offloadFromBoth() {
+	f.t.Helper()
+	f.run("restore", "pics", "--from", "arch", "--in-place")
+	f.run("index", "pics")
+	f.run("sync", "pics", "--to", "arch")
+	f.run("sync", "pics", "--to", "spare", "--init")
+	if out := f.run("offload", "pics", "."); !strings.Contains(out, "offloaded=2") {
+		f.t.Fatalf("offload after the second push:\n%s", out)
+	}
 }
 
 var resetLayouts = []string{"packed", "mirror"}
@@ -312,10 +340,7 @@ func TestCLIDestinationResetWithAnotherHolder(t *testing.T) {
 	for _, layout := range resetLayouts {
 		t.Run(layout, func(t *testing.T) {
 			f := newResetFixture(t, layout)
-			f.run("restore", "pics", "--from", "arch", "--in-place")
-			f.run("index", "pics")
-			f.run("sync", "pics", "--to", "spare", "--init")
-			f.run("offload", "pics", ".")
+			f.offloadFromBoth()
 			f.run("destination", "reset", "arch", "--yes")
 		})
 	}
@@ -342,29 +367,65 @@ func TestCLIDestinationResetVolumeNotInConfig(t *testing.T) {
 	}
 }
 
-// TestCLIDestinationResetWithAPeerHolder: a peer holds the files while it is
-// declared and in offload_requires.
-func TestCLIDestinationResetWithAPeerHolder(t *testing.T) {
+// TestCLIDestinationResetCountsNoMachine: a copy on a machine the volume syncs
+// to leaves the file unheld, and the way out names that machine.
+func TestCLIDestinationResetCountsNoMachine(t *testing.T) {
 	f := newResetFixture(t, "packed")
-	f.run("restore", "pics", "--from", "arch", "--in-place")
-	f.run("index", "pics")
-	f.run("sync", "pics", "--to", "arch")
-	f.seedPeerPush("peer")
-	f.requires = []string{"arch", "peer"}
-	f.declare()
-	if out := f.run("offload", "pics", "."); !strings.Contains(out, "offloaded=2") {
-		t.Fatalf("offload against both targets:\n%s", out)
+	if out := f.refused("--yes"); strings.Contains(out, machineSentence) {
+		t.Fatalf("a volume without a machine got the sentence:\n%s", out)
 	}
-	f.refused("--yes")
-	f.declarePeer("peer")
-	f.requires = []string{"arch"}
+	f.seedPeerPush("nas")
+	f.seedPeerPush("attic")
+	f.declare("nas", "attic")
+	const want = `check that "attic" or "nas" has the files of volume "pics"`
+	for _, out := range []string{f.refused("--yes"), f.run("destination", "reset", "arch", "--dry-run")} {
+		if !strings.Contains(out, want) || !strings.Contains(out, forEveryVolume) {
+			t.Fatalf("way out lacks the machines:\n%s", out)
+		}
+	}
+	f.run("destination", "reset", "arch", "--yes", "--forget-offloaded")
+}
+
+// TestCLIDestinationResetNamesMachinesPerVolume: of two listed volumes, the one
+// that syncs to a machine gets the sentence.
+func TestCLIDestinationResetNamesMachinesPerVolume(t *testing.T) {
+	f := newResetFixture(t, "packed")
+	docs := filepath.Join(f.dir, "docs")
+	if err := os.MkdirAll(docs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(docs, "note.txt"), "fake note")
+	f.volumes = fmt.Sprintf("\n[volumes.docs]\npath = %q\nsync_to = [\"arch\"]\noffload_requires = [\"arch\"]\n", docs)
 	f.declare()
-	f.declarePeer("peer")
-	f.refused("--yes")
-	f.requires = []string{"arch", "peer"}
-	f.declare()
-	f.declarePeer("peer")
-	f.run("destination", "reset", "arch", "--yes")
+	f.run("index", "docs")
+	f.run("sync", "docs", "--to", "arch", "--init")
+	if out := f.run("offload", "docs", "."); !strings.Contains(out, "offloaded=1") {
+		t.Fatalf("offload of docs:\n%s", out)
+	}
+	f.declare("nas")
+
+	out := f.refused("--yes")
+	if strings.Count(out, machineSentence) != 1 || !strings.Contains(out, `has the files of volume "pics"`) {
+		t.Fatalf("want the sentence for pics alone:\n%s", out)
+	}
+	if !strings.Contains(out, "squirrel restore docs --from arch --in-place") {
+		t.Fatalf("way out lacks the second volume:\n%s", out)
+	}
+}
+
+// TestCLIDestinationResetCountsNoReusedName: a destination that became a machine
+// keeps its records under the name, and they hold nothing.
+func TestCLIDestinationResetCountsNoReusedName(t *testing.T) {
+	f := newResetFixture(t, "packed")
+	f.offloadFromBoth()
+	if out := f.run("destination", "reset", "arch", "--dry-run"); strings.Contains(out, "would refuse") {
+		t.Fatalf("spare's record doesn't count as a destination:\n%s", out)
+	}
+	f.destinations = []string{"arch"}
+	f.declare("spare")
+	if out, want := f.refused("--yes"), `check that "spare" has the files`; !strings.Contains(out, want) {
+		t.Fatalf("refusal lacks %q:\n%s", want, out)
+	}
 }
 
 // seedPeerPush records a verified push of the volume to the peer.
@@ -392,16 +453,6 @@ func (f *resetFixture) seedPeerPush(peer string) {
 	}
 }
 
-// declarePeer adds a [nodes] block to the config.
-func (f *resetFixture) declarePeer(name string) {
-	f.t.Helper()
-	body, err := os.ReadFile(f.configPath)
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	writeTestFile(f.t, f.configPath, fmt.Sprintf("%s\n[nodes.%s]\nendpoint = \"https://peer.invalid:8443\"\n[nodes.%s.auth]\nbearer = \"test-token\"\n", body, name, name))
-}
-
 // TestCLIDestinationResetCountsUnrecordedOffloadedFiles: a destination renamed
 // onto the same packed root has no record of what was offloaded under its old
 // name, and says how many files that leaves unproven.
@@ -417,7 +468,7 @@ func TestCLIDestinationResetCountsUnrecordedOffloadedFiles(t *testing.T) {
 	f.run("index", "pics")
 	f.run("sync", "pics", "--to", "moved", "--init")
 
-	want := `2 offloaded file(s) are not recorded on "moved", and nothing is proven to hold them.`
+	want := `2 offloaded file(s) are not recorded on "moved", and no other destination is proven to hold them; this reset changes nothing for them.`
 	for _, flag := range []string{"--dry-run", "--yes"} {
 		if out := f.run("destination", "reset", "moved", flag); !strings.Contains(out, want) {
 			t.Fatalf("reset %s lacks %q:\n%s", flag, want, out)
