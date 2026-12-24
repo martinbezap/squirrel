@@ -506,7 +506,8 @@ recorded as an audit run; the remote bytes are untouched.
 
 While the destination holds [offloaded](/squirrel/guides/offloading/) files that
 nothing else is proven to hold, the reset refuses, with `--yes` too, and names
-them and the commands that restore them.
+them and the commands that restore them. It also counts, without refusing, the
+unproven offloaded files that the destination has no record of.
 
 | Flag | Default | Meaning |
 |---|---|---|

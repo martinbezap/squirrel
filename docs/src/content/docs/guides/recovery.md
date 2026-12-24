@@ -26,14 +26,19 @@ pack it records and doesn't find it.
 Before this verb, the only escape was hand-editing SQLite or
 renaming the destination across every machine's config.
 
+A reset gives the record up, so keep it when you can: put the right root or the
+missing files back and run `squirrel verify <destination>`. When that can't be
+done, restore the files that exist only there, run `squirrel index`, reset, and
+sync each volume with `--init`.
+
 ```sh
 squirrel destination reset offsite --dry-run   # preview what would clear
 squirrel destination reset offsite --yes       # actually clear it
 ```
 
-After a reset, sync every volume of an emptied or new root with `--init`: they
-start from the beginning, in any order. A first sync that died midway can just be
-run again.
+After a reset, sync every volume with `--init` to a new root, or to one whose
+files you moved away: they start from the beginning, in any order. A first sync
+that died midway can just be run again.
 
 It is a **change** command, so it is weighty by design: it prints what it will
 clear, and refuses without `--yes` (or a `--dry-run` preview).
@@ -56,11 +61,13 @@ Preserved (the audit trail):
 
 The **stored bytes are not touched** — reset only clears squirrel's *record*.
 If you want the destination genuinely empty, reset first, because the reset names
-the offloaded files that exist only there, and only then empty its root or point
-at a new one. Once the configured root is empty, the layout guard
-recognises the fresh start on its own and the next sync re-uploads from scratch.
-A [packed](/squirrel/layouts/packed/#what-a-push-sends) destination needs no
-empty root: the next sync records every present file again on the root as it is.
+the offloaded files that exist only there, and only then move the files at its
+root away or point at a new one. The layout guard then recognises the fresh start
+on its own and the next sync re-uploads from scratch. A
+[mirror](/squirrel/layouts/mirror/) needs that before the next sync: a root left
+in place gets only the changes after a reset, and the rest stays without a
+record. A [packed](/squirrel/layouts/packed/#what-a-push-sends) destination needs
+no new root: the next sync records every present file again on the root as it is.
 
 A sync sends only files that are on this machine, so a reset would forget the
 [offloaded](/squirrel/guides/offloading/) ones: no sync would send them again,
@@ -68,21 +75,30 @@ and `verify` would no longer check their copies on this destination. The reset
 therefore refuses, with `--yes` too, and changes nothing while the index records
 offloaded files on this destination that nothing else is proven to hold. It
 prints how many, their size, their volumes and the first paths, and the commands
-that restore them. Something else holds a file when one of these is true:
+that restore them. A file replaced by a new one at the same path isn't named,
+like other old versions. Something else holds a file when one of these is true:
 
-- a file on this machine has the same content;
+- a file on this machine has the same content, and is still on disk with the size
+  and modification time the index recorded;
 - another configured destination has a verified record of it, which a kopia
   repository never does;
-- the offload that freed the file checked a target that is still in
-  `offload_requires` and isn't a destination on this machine, such as a peer,
-  and that target still passes the check `offload` runs, leaving the age limit
-  aside. A target added to `offload_requires` after the offload doesn't count.
+- the offload that freed the file checked a peer that is configured on this
+  machine and still in `offload_requires`, and that peer still passes the check
+  `offload` runs, leaving the age limit aside. A peer added to `offload_requires`
+  after the offload doesn't count.
 
-Restore the files, `squirrel index` the volume, and run the reset again. The
-restore needs the config to name the root and layout that hold them. When they
-can't be restored, `--forget-offloaded` resets anyway. Keep the old root then,
-because it may hold their only copy: move it away or use a new root. `--dry-run`
-lists them without changing anything.
+A destination that can't be reached still counts as a holder, so run
+`squirrel verify` on the other destinations first. The reset also counts, without
+refusing, the offloaded files that this destination has no record of and nothing
+is proven to hold, such as those recorded under the name it had before a rename.
+
+To keep the files, run `squirrel index` on the volume first, so that the restore
+doesn't replace a file edited since the last index. Then restore them, index
+again, and run the reset again. The restore needs the config to name the root and
+layout that hold them, and the volume's folder to be there: mount it or put it
+back first. When the files can't be restored, `--forget-offloaded` resets anyway.
+Keep the old root then, because it may hold their only copy: move it away or use
+a new root. `--dry-run` lists them without changing anything.
 
 No sync sends a recorded object or pack again, so a `verify` alarm over a damaged
 or missing one takes a reset. Its steps, which restore the offloaded files first,
