@@ -128,8 +128,8 @@ See [Repairing a lost object or pack](#repairing-a-lost-object-or-pack).
 
 ### A mirror copy is gone or changed
 
-If the file is still on this machine, the next sync writes it again, and the pass
-after it clears the alarm:
+If the file is still on this machine, the next sync writes it again, and once
+every lost copy is back, a pass clears the alarm:
 
 ```sh
 squirrel sync <volume> --to <destination>
@@ -145,7 +145,7 @@ squirrel restore <volume> --from <destination> --in-place
 squirrel index <volume>
 ```
 
-When no destination holds it, the file is lost. Note which one it was, then run
+When the file is lost, or you deleted it on purpose, note which it was and run
 `squirrel verify ack <destination>`. A sync writes only what the volume holds
 now, so an old version lost from `.squirrel-history` doesn't come back either.
 
@@ -248,14 +248,14 @@ A clean pass leaves the alarm standing, and says why, when:
 - it counted files as `unchecked`;
 - [`squirrel destination reset`](/squirrel/guides/recovery/#resetting-a-wrecked-destination)
   has since forgotten what was found;
-- a mirror lost a copy of a file that is neither on this machine nor anywhere
-  else on the mirror, such as an offloaded file or an old version.
+- a mirror lost a copy that no sync has written again, unless it holds the
+  content elsewhere.
 
 `verify ack` clears the alarm, and
 [`status`](/squirrel/reference/cli/#squirrel-status) stays amber while a failed
 `verify` still stands. The record of a lost copy stays after that, so a later
-alarm on the same mirror needs a `verify ack` too, unless the content has turned
-up again.
+alarm on the same mirror needs a `verify ack` too, unless a sync has written it
+again.
 
 The raise and the clear are both recorded, with the operator's name on an
 explicit ack — "someone decided this was fine" stays as auditable as the failure

@@ -155,9 +155,8 @@ was found missing or changed, the line also names the section of the
 
 It lasts until a later pass succeeds, or a
 [`destination reset`](#squirrel-destination-reset) drops the records. After a
-loss or anything `unchecked`, that pass must count nothing `unchecked`. A mirror
-that lost a copy of a file on this machine stays amber until a sync wrote it
-again. [`verify ack`](#squirrel-verify-ack) clears the alarm and leaves this.
+loss or anything `unchecked`, that pass must count nothing `unchecked`.
+[`verify ack`](#squirrel-verify-ack) clears the alarm and leaves this.
 
 The [agent](/squirrel/guides/agent/) applies a config edit itself, but part of
 one can need a restart — its listener, its credentials, its scan loop. When it
@@ -295,8 +294,7 @@ clear both survive in the audit trail with the operator recorded. What the pass
 found stays in force: acknowledging proves nothing about the bytes. A subsequent
 clean verify pass also clears the alarm on its own, unless it counted files as
 `unchecked`, the destination was reset after the alarm was raised, or a mirror
-lost a copy of a file that is neither on this machine nor anywhere else on it:
-then only `verify ack` clears it. See
+still lacks a copy it lost, which a sync has to write again. See
 [A mismatch latches an alarm](/squirrel/guides/verification/#a-mismatch-latches-an-alarm).
 
 ---
