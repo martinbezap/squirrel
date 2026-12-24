@@ -13,6 +13,7 @@ import (
 
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/keys"
+	"github.com/mbertschler/squirrel/offload"
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -130,25 +131,57 @@ func EncryptedDestinations(cfg *config.Config) []string {
 	return names
 }
 
-// KitRefusal is the offload.KitRefusal of the key file at path: status's line
-// for its state, ending in `squirrel key check`. The age of the check plays no
+// NoKitHoldsIt is the way on when a key that stored files need is in no kit.
+const NoKitHoldsIt = "if no kit holds it, declare a new destination under a new name with a new, empty root, sync to it with `--init`, and restore offloaded files before you remove the old one"
+
+// KeyRefusal reads the key file at path and the last kit check, and returns
+// the offload.KeyRefusal that answers from them. The age of the check plays no
 // role.
-func KitRefusal(path string, check store.KitCheck) string {
-	file := InspectKeyFile(path)
-	line := file.Trouble()
-	if line == "" {
-		line = file.LackingLine(check)
+func KeyRefusal(ctx context.Context, s *store.Store, path string) (offload.KeyRefusal, error) {
+	check, err := s.LatestKitCheck(ctx)
+	if err != nil {
+		return nil, err
 	}
-	if line == "" && file.NoKey() {
-		line = file.NoKeyLine()
+	return keyRefusal(InspectKeyFile(path), check), nil
+}
+
+func keyRefusal(file KeyFile, check store.KitCheck) offload.KeyRefusal {
+	return func(needed []string) (string, string) {
+		lacked := without(needed, file.Fingerprints)
+		unchecked := without(needed, check.Fingerprints)
+		switch {
+		case len(lacked) > 0:
+			holder := "the key file lacks"
+			if len(without(lacked, unchecked)) == 0 {
+				holder = "neither the key file nor the last kit check holds"
+			}
+			return fmt.Sprintf("needs %s, which %s", KeyNames(lacked), holder), file.wayBack()
+		case len(unchecked) > 0:
+			return fmt.Sprintf("needs %s, which the last kit check lacks", KeyNames(unchecked)), runKeyCheck
+		}
+		return "", ""
 	}
-	if line == "" {
-		return kitCheckReminder(check, file.Fingerprints, time.Unix(0, check.AtNs))
+}
+
+// wayBack is how a key that the key file lacks gets back into it, or what to
+// do without it.
+func (k KeyFile) wayBack() string {
+	restore := fmt.Sprintf("copy what is missing into %s from a kit that holds it", k.Path)
+	switch {
+	case k.Trouble() != "":
+		restore = k.Trouble()
+	case k.NoKey():
+		restore = fmt.Sprintf("there is no key at %s: save your recovery kit there", k.Path)
 	}
-	if !strings.Contains(line, runKeyCheck) {
-		line += "; then " + runKeyCheck
+	if !strings.Contains(restore, runKeyCheck) {
+		restore += ", then " + runKeyCheck
 	}
-	return line
+	return restore + ". " + strings.ToUpper(NoKitHoldsIt[:1]) + NoKitHoldsIt[1:]
+}
+
+// without returns the fingerprints of all that are not among held.
+func without(all, held []string) []string {
+	return slices.DeleteFunc(slices.Clone(all), func(fingerprint string) bool { return slices.Contains(held, fingerprint) })
 }
 
 func buildKeys(ctx context.Context, s *store.Store, cfg *config.Config, now time.Time) (Keys, error) {

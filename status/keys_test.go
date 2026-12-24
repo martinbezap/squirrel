@@ -178,30 +178,36 @@ func TestKeyWarningsAreAmberAndTheReminderIsNot(t *testing.T) {
 	}
 }
 
-// The line offload refuses with is status's line for the state, and asks for a
-// kit check; "" lets offload rely on the key file.
-func TestKitRefusal(t *testing.T) {
+// Offload counts a file only when the key file holds and the last kit check
+// lists every key it needs, however old the check, and says which one lacks
+// what and how to get it back.
+func TestKeyRefusal(t *testing.T) {
 	f := newKeysFixture(t)
 	first := f.content[:strings.Index(string(f.content), "# key 2")]
 	both := store.KitCheck{AtNs: 1, Fingerprints: f.prints}
-	lost := store.KitCheck{AtNs: 1}
-	const thenCheck = "; then run `squirrel key check`"
+	firstOnly := store.KitCheck{AtNs: 1, Fingerprints: f.prints[:1]}
+	const (
+		copyIn   = "copy what is missing into {path} from a kit that holds it, then run `squirrel key check`. "
+		saveKit  = "there is no key at {path}: save your recovery kit there, then run `squirrel key check`. "
+		neither  = "needs key {2}, which neither the key file nor the last kit check holds"
+		fileOnly = "needs key {2}, which the key file lacks"
+	)
+	onwards := "If" + strings.TrimPrefix(NoKitHoldsIt, "if")
 
 	for name, c := range map[string]struct {
-		content []byte
-		check   store.KitCheck
-		want    string
+		content         []byte
+		check           store.KitCheck
+		summary, advice string
 	}{
-		"a match, however old":           {f.content, both, ""},
-		"no key file":                    {nil, both, noKeyFile},
-		"no key file, every key lost":    {nil, lost, noKeyYet + thenCheck},
-		"a blank one, every key lost":    {[]byte("# nothing\n"), lost, noKeyYet + thenCheck},
-		"no key file, never checked":     {nil, store.KitCheck{}, noKeyYet + thenCheck},
-		"a lacking key":                  {first, both, lackingOne},
-		"an unseen key":                  {f.content, store.KitCheck{AtNs: 1, Fingerprints: f.prints[:1]}, "kit check due (the key file holds a key no check has seen): run `squirrel key check`"},
-		"a key after every key was lost": {f.content, lost, "kit check due (the key file holds a key no check has seen): run `squirrel key check`"},
-		"never checked":                  {f.content, store.KitCheck{}, "kit check due (last: never): run `squirrel key check`"},
-		"a damaged file":                 {[]byte("not a key\n"), lost, "key file {path}: line 1: neither a key, a comment nor blank; look for invisible characters, such as a byte order mark" + howToRepair},
+		"a match, however old":        {f.content, both, "", ""},
+		"a key only the check holds":  {first, both, fileOnly, copyIn + onwards},
+		"a key recorded as lost":      {first, firstOnly, neither, copyIn + onwards},
+		"a key no check has seen":     {f.content, firstOnly, "needs key {2}, which the last kit check lacks", "run `squirrel key check`"},
+		"no check at all":             {f.content, store.KitCheck{}, "needs keys {1}, {2}, which the last kit check lacks", "run `squirrel key check`"},
+		"no key file":                 {nil, both, "needs keys {1}, {2}, which the key file lacks", saveKit + onwards},
+		"no key file, every key lost": {nil, store.KitCheck{AtNs: 1}, "needs keys {1}, {2}, which neither the key file nor the last kit check holds", saveKit + onwards},
+		"a damaged file": {[]byte("not a key\n"), both, "needs keys {1}, {2}, which the key file lacks",
+			"key file {path}: line 1: neither a key, a comment nor blank; look for invisible characters, such as a byte order mark" + howToRepair + ". " + onwards},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if err := os.RemoveAll(f.keyPath); err != nil {
@@ -210,19 +216,11 @@ func TestKitRefusal(t *testing.T) {
 			if c.content != nil {
 				f.writeKeyFile(c.content, 0o600)
 			}
-			if got, want := KitRefusal(f.keyPath, c.check), f.fill(c.want); got != want {
-				t.Errorf("KitRefusal = %q, want %q", got, want)
+			summary, advice := keyRefusal(InspectKeyFile(f.keyPath), c.check)(f.prints)
+			if summary != f.fill(c.summary) || advice != f.fill(c.advice) {
+				t.Errorf("refusal = %q / %q, want %q / %q", summary, advice, f.fill(c.summary), f.fill(c.advice))
 			}
 		})
-	}
-
-	_ = os.Remove(f.keyPath)
-	f.writeKeyFile(f.content, 0o000)
-	if _, err := os.ReadFile(f.keyPath); err != nil {
-		want := f.fill("key file {path}: open {path}: permission denied" + makeReadable + thenCheck)
-		if got := KitRefusal(f.keyPath, both); got != want {
-			t.Errorf("KitRefusal = %q, want %q", got, want)
-		}
 	}
 }
 

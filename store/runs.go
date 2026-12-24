@@ -206,10 +206,8 @@ func (s *Store) beginVolumelessAuditRun(ctx context.Context, label string) (int6
 
 // RecordKitCheck records a kit check that found these keys, as a finished
 // kind='audit' run and its 'kit-check' note in one transaction, and returns the
-// run id. No fingerprints records that every key is lost. A check that finds no
-// key, or lacks a key of the check before it, takes back in the same
-// transaction what the records of the encrypted destinations prove.
-func (s *Store) RecordKitCheck(ctx context.Context, fingerprints []string, encrypted ...string) (int64, error) {
+// run id. No fingerprints records that every key is lost.
+func (s *Store) RecordKitCheck(ctx context.Context, fingerprints []string) (int64, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, fmt.Errorf("begin kit check: %w", err)
@@ -217,17 +215,6 @@ func (s *Store) RecordKitCheck(ctx context.Context, fingerprints []string, encry
 	defer func() { _ = tx.Rollback() }()
 
 	atNs := NowNs()
-	before, err := latestKitCheck(ctx, tx)
-	if err != nil {
-		return 0, err
-	}
-	if len(fingerprints) == 0 || len(before.Lacking(fingerprints)) > 0 {
-		for _, destination := range encrypted {
-			if err := withdrawProofTx(ctx, tx, destination, atNs); err != nil {
-				return 0, err
-			}
-		}
-	}
 	res, err := tx.ExecContext(ctx, `
 		INSERT INTO runs (kind, volume_id, destination, started_at_ns, ended_at_ns, status, file_count)
 		VALUES ('audit', NULL, NULL, ?, ?, 'success', 0)
