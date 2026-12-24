@@ -57,9 +57,12 @@ func (h *destinationRoot) ensureMarker(ctx context.Context, init bool) error {
 	}
 	name := path.Join(h.volumeDir(), volmark.MarkerName)
 	data, err := readSmallFile(ctx, tr, name, maxMarkerBytes)
+	var damaged undecryptableError
 	switch {
 	case err == nil:
 		return h.checkMarker(ctx, name, data)
+	case errors.As(err, &damaged):
+		return fmt.Errorf("destination %q: read %s: %w — %s", h.dest.Name, name, err, damagedMarkerAdvice)
 	case !errors.Is(err, fs.ErrNotExist):
 		return fmt.Errorf("destination %q: read %s: %w", h.dest.Name, name, err)
 	case !init:
@@ -112,7 +115,7 @@ func (h *destinationRoot) volumeSyncedBefore(ctx context.Context) bool {
 func (h *destinationRoot) checkMarker(ctx context.Context, name string, data []byte) error {
 	m, err := volmark.Parse(data)
 	if err != nil {
-		return fmt.Errorf("destination %q: %w at %s: %w", h.dest.Name, err, h.where(name), ErrRefused)
+		return fmt.Errorf("destination %q: %w at %s — %s: %w", h.dest.Name, err, h.where(name), damagedMarkerAdvice, ErrRefused)
 	}
 	if m.Volume != h.volume {
 		return fmt.Errorf("destination %q: %s at %s names volume %q, want %q (refusing to sync over a different volume's tree): %w",

@@ -168,7 +168,10 @@ it every time it opens an encrypted destination:
   that can't be read at all fails a push and counts the same for everything
   else. Restore,
   recover and verify go on when a volume's own marker opens, which proves the
-  key file. To push again, move the marker away and run `--init`.
+  key file. To push again, move the marker away and run `--init`. When no
+  volume marker opens either, move the root marker away and restore again.
+- **A volume marker is damaged:** move it away, keeping it, and run `--init`,
+  which writes it again. The message of a push and of `verify` says so.
 - **`check` differs:** refused. The first key in the key file is not the one
   this root's names were derived from.
 - **Missing, and the root holds files outside `.squirrel-staging`:** a push is

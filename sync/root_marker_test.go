@@ -243,7 +243,7 @@ func TestADamagedRootMarkerStillLetsTheRootBeRead(t *testing.T) {
 				if err := f.openForReading("other", "pics"); err != nil {
 					t.Fatalf("a volume marker that opens proves the key file: %v", err)
 				}
-				requireErrorSaying(t, f.openForReading("other"), tc.says)
+				requireErrorSaying(t, f.openForReading("other"), tc.says, "No volume marker opens either", "run this again")
 
 				if err := os.Rename(f.rootMarkerFile(), filepath.Join(t.TempDir(), "kept")); err != nil {
 					t.Fatalf("move the marker away: %v", err)
@@ -254,6 +254,34 @@ func TestADamagedRootMarkerStillLetsTheRootBeRead(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A damaged volume marker is left alone, and a push and a check of the
+// markers both say how to have it written again.
+func TestADamagedVolumeMarkerNamesTheWayOut(t *testing.T) {
+	encryptedFixtures(t, func(t *testing.T, f *nativeContentFixture) {
+		if err := f.gate(t, "pics", true); err != nil {
+			t.Fatal(err)
+		}
+		marker := f.atDestination(f.names(t).volumeDir("pics"), volmark.MarkerName)
+		writeSpoiled(t, marker, []byte("damaged"))
+		for _, init := range []bool{false, true} {
+			requireErrorSaying(t, f.gate(t, "pics", init), damagedMarkerAdvice)
+		}
+		tr, names, err := openReadOnly(context.Background(), f.pair.Destination, "pics")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tr.Close() }()
+		requireErrorSaying(t, requireVolumeMarkers(context.Background(), tr, f.pair.Destination, names, []string{"pics"}), damagedMarkerAdvice)
+
+		if err := os.Rename(marker, filepath.Join(t.TempDir(), "kept")); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.gate(t, "pics", true); err != nil {
+			t.Fatalf("--init with the damaged marker moved away: %v", err)
+		}
+	})
 }
 
 func writeSpoiled(t *testing.T, path string, content []byte) {

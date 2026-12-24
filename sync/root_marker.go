@@ -103,12 +103,12 @@ func (o openedRoot) readMarker(ctx context.Context, dest *config.Destination, tr
 	}
 	o.marked = true
 	if err != nil {
-		o.unopened = fmt.Errorf("%s could not be read. If the file is damaged, move it away, keeping it, and push with --init: %w", rootMarkerName, err)
+		o.unopened = fmt.Errorf("%s could not be read: %w", rootMarkerName, err)
 		return o, nil
 	}
 	m, err := o.parseMarker(stored)
 	if err != nil {
-		o.unopened = fmt.Errorf("no key in %s opens %s: either the key file belongs to another destination, or the marker is damaged. If the key file is the right one, move the marker away, keeping it, and push with --init: %w: %w", dest.KeyFile, rootMarkerName, err, ErrRefused)
+		o.unopened = fmt.Errorf("no key in %s opens %s: either the key file belongs to another destination, or the marker is damaged: %w: %w", dest.KeyFile, rootMarkerName, err, ErrRefused)
 		return o, nil
 	}
 	if m.Check != o.names.marker() {
@@ -133,7 +133,7 @@ func (o openedRoot) parseMarker(stored []byte) (rootMarker, error) {
 // unopenedRefusal stops a push, and a read that nothing else proves the key
 // file for, over a root marker that does not open.
 func (o openedRoot) unopenedRefusal(dest *config.Destination) error {
-	return fmt.Errorf("destination %q: %w", dest.Name, o.unopened)
+	return fmt.Errorf("destination %q: %w. If the key file is the right one and %s is damaged, move it away, keeping it, and push with --init", dest.Name, o.unopened, rootMarkerName)
 }
 
 // proveByVolumeMarker lets a root whose marker does not open be read all the
@@ -148,7 +148,7 @@ func (o openedRoot) proveByVolumeMarker(ctx context.Context, dest *config.Destin
 			return nil
 		}
 	}
-	return o.unopenedRefusal(dest)
+	return fmt.Errorf("destination %q: %w. No volume marker opens either, so if the key file is the right one, move %s away, keeping it, and run this again", dest.Name, o.unopened, rootMarkerName)
 }
 
 // ensureRootMarker writes an encrypted root's missing marker under --init:
