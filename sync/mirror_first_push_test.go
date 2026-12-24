@@ -223,6 +223,13 @@ func TestMarkerRefusalOfADestinationSyncedBefore(t *testing.T) {
 	if _, err := VerifyRemote(t.Context(), f.store, f.pair.Destination); err == nil || !strings.Contains(err.Error(), "may not be mounted") {
 		t.Fatalf("verify with the root gone = %v, want it named as a disk that may not be mounted", err)
 	}
+
+	if _, _, err := f.store.ResetDestination(t.Context(), "usb"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.push(t, Options{}); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "re-run with --init") {
+		t.Fatalf("push of a reset destination = %v, want it to ask for --init", err)
+	}
 }
 
 // TestMirrorRefusesATreeKeptAcrossAReset: a reset drops the records of a
@@ -242,5 +249,29 @@ func TestMirrorRefusesATreeKeptAcrossAReset(t *testing.T) {
 
 	if _, err := f.push(t, Options{}); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "does not adopt") {
 		t.Fatalf("push over the kept tree = %v, want a refusal", err)
+	}
+}
+
+// TestMirrorRetryOntoAWipedRootWritesEveryFileAgain: a mirror looks at each
+// path it recorded, so the retry of a first push that died writes a wiped
+// tree again.
+func TestMirrorRetryOntoAWipedRootWritesEveryFileAgain(t *testing.T) {
+	f := setupMirrorFixture(t)
+	f.write(t, "a.txt", "alpha")
+	f.index(t)
+	if rep, err := f.pushCrashing(t, func(c transportCall) bool {
+		return c.op == "put" && strings.Contains(c.name, IndexDirName+"/run-")
+	}, crashBefore); !crashedOn(rep, err) {
+		t.Fatalf("crashing first push = %v, want the injected crash", err)
+	}
+	if err := os.RemoveAll(f.dst); err != nil {
+		t.Fatal(err)
+	}
+
+	if rep, err := f.push(t, Options{Init: true}); err != nil || rep.Status != store.RunStatusSuccess {
+		t.Fatalf("retry: status=%q err=%v", rep.Status, err)
+	}
+	if f.readDest(t, "a.txt") != "alpha" {
+		t.Fatal("the retry left the file out")
 	}
 }

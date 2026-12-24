@@ -31,6 +31,38 @@ func TestWriteThenReadRoundTrip(t *testing.T) {
 	}
 }
 
+// TestWriteReplacesALeftover: the file a killed write leaves at TempName is
+// replaced, and a link there is replaced itself, leaving its target alone.
+func TestWriteReplacesALeftover(t *testing.T) {
+	outside := filepath.Join(t.TempDir(), "keep.txt")
+	if err := os.WriteFile(outside, []byte("keep me"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for name, leave := range map[string]func(tmp string) error{
+		"half written": func(tmp string) error { return os.WriteFile(tmp, []byte(`{"vol`), 0o600) },
+		"link":         func(tmp string) error { return os.Symlink(outside, tmp) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			if err := leave(filepath.Join(root, TempName)); err != nil {
+				t.Fatal(err)
+			}
+			if err := Write(root, Marker{Volume: "pics"}); err != nil {
+				t.Fatalf("Write: %v", err)
+			}
+			if err := Validate(root, "pics"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Lstat(filepath.Join(root, TempName)); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("leftover still there (err=%v)", err)
+			}
+			if got, err := os.ReadFile(outside); err != nil || string(got) != "keep me" {
+				t.Errorf("file outside = %q, %v; want it untouched", got, err)
+			}
+		})
+	}
+}
+
 func TestWriteRefusesEmptyVolume(t *testing.T) {
 	root := t.TempDir()
 	if err := Write(root, Marker{}); err == nil {

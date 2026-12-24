@@ -66,7 +66,8 @@ can read is a warning in `status` and `config check`.
 - **`squirrel key check`** reads the kit from standard input, a terminal
   without echo or a pipe from a password manager's tool. It compares both
   ways: it names a key the kit lacks, a key the key file lacks, and a
-  different first key.
+  different first or last key, since the first names every file and the last
+  encrypts every new one.
 
 No key is ever a command-line argument. A check that matches, in either
 command, is recorded as an `audit` run with a `kit-check` note. The note lists
@@ -131,7 +132,12 @@ AGE-SECRET-KEY-PQ-1…
 It is a standard age identity file (age calls a secret key an identity), so
 the stock `age -d -i key.txt` reads it. Squirrel only ever adds a key at the
 end, through a temporary file and a rename, readable only by its owner. A
-comparison with a kit ignores comments and blank lines.
+comparison with a kit ignores comments and blank lines. Squirrel also accepts
+white space around a line, as a saved kit may carry it; `age` refuses it, so
+remove it before opening a file with `age`. Squirrel refuses a comment that
+holds a secret key, since a joined line would hide the key there, and a key
+that appears twice, since new files would go to the wrong one. `age` skips
+such a comment without a word.
 
 - **The last key encrypts every new file.** Encrypting needs only a key's
   public half, which squirrel derives in memory and never writes.
@@ -243,11 +249,11 @@ server's hash must equal it.
   volume's last success from before the destination's last reset counts as
   none once its map or receipt is gone. Without this, every volume but the
   first is refused, and so is the retry of a first push that died (tested).
-- **A root that lacks the recorded uploads is refused,** on both layouts.
-  While uploads are recorded, `--init` marks a root only when it holds the
-  marker of a volume that made one. A packed first push also refuses a root
-  with nothing beyond markers. Without these, the retry of a first push that
-  died skips packs that are gone, and offload deletes the only copy (tested).
+- **A push relies only on what the root holds.** Before a packed push leaves
+  a content out, it looks for every object and pack recorded for the volume's
+  present files, by name and size, and refuses the push when one isn't there.
+  Without this, the retry of a first push that died skips packs that are
+  gone, and offload deletes the only copy (tested).
 
 ## 5. Restore and recovery
 
@@ -355,9 +361,9 @@ the file is an object.
 - **Config and commands.** Each refusal of section 1. A missing key file names
   the kit first. `key new` writes nothing when the paste differs, and refuses
   without a terminal or when the key file lacks a recorded key. `key check`
-  names a key missing on either side and a different first key; with no key
-  file and empty input it records an empty list, and `key new` works again.
-  The status lines appear and clear.
+  names a key missing on either side and a different first or last key; with
+  no key file and empty input it records an empty list, and `key new` works
+  again. The status lines appear and clear.
 - **No rclone.** The crash and model suites from #217 run over encrypted and
   plain packed destinations on both transports, with no rclone on `PATH`.
 
