@@ -33,6 +33,7 @@ func TestOnlyOwnPushesCountAsSyncs(t *testing.T) {
 		{"node push", peer, flag, true},
 		{"received push, or a node push from before the flag", peer, sql.NullBool{}, false},
 	}
+	var newestOwn int64
 	for _, row := range rows {
 		res, err := s.db.ExecContext(ctx, `
 			INSERT INTO runs (kind, volume_id, destination, started_at_ns, status, file_count, peer_node_id, shallow)
@@ -46,7 +47,7 @@ func TestOnlyOwnPushesCountAsSyncs(t *testing.T) {
 		}
 		want := int64(0)
 		if row.own {
-			want = id
+			want, newestOwn = id, id
 		}
 		pushed, err := s.LastSuccessfulWholeVolumePushRunID(ctx, v.ID, row.destination)
 		if err != nil {
@@ -63,5 +64,12 @@ func TestOnlyOwnPushesCountAsSyncs(t *testing.T) {
 		if pushed != want || successful.ID != want || finished.ID != want {
 			t.Errorf("%s: push %d, successful %d, finished %d, want %d", row.destination, pushed, successful.ID, finished.ID, want)
 		}
+	}
+	latest, err := s.LatestSuccessfulRunsByVolumeAndKind(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := latest[v.ID][RunKindSync].ID; got != newestOwn {
+		t.Errorf("last sync of the volume is run %d, want this node's newest push %d", got, newestOwn)
 	}
 }

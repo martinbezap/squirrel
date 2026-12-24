@@ -929,8 +929,8 @@ func (s *Store) LastSuccessfulWholeVolumePushRunID(ctx context.Context, volumeID
 // Runs with NULL volume_id (today's cross-volume sync placeholder) are
 // excluded; cross-volume runs don't belong to any single volume row.
 // Sync runs are de-duplicated across destinations: a volume's "last sync"
-// is the latest successful sync to any of its destinations, which is
-// what dashboards generally mean by the term.
+// is this node's latest successful push to any of its targets (see
+// ownPushFilter).
 func (s *Store) LatestSuccessfulRunsByVolumeAndKind(ctx context.Context) (map[int64]map[string]Run, error) {
 	// Correlated subquery picks the max id per (volume_id, kind) among
 	// success/partial rows. SQLite handles the NULL semantics correctly:
@@ -946,8 +946,9 @@ func (s *Store) LatestSuccessfulRunsByVolumeAndKind(ctx context.Context) (map[in
 		    WHERE r2.volume_id = r1.volume_id
 		      AND r2.kind = r1.kind
 		      AND r2.status IN ('success','partial')
+		      AND (r2.kind <> ? OR `+ownPushFilter+`)
 		  )
-	`)
+	`, RunKindSync)
 	if err != nil {
 		return nil, fmt.Errorf("latest successful runs: %w", err)
 	}
