@@ -32,7 +32,7 @@ func loseMachine(t *testing.T, volumes ...string) lostMachine {
 	m := lostMachine{
 		home:    filepath.Join(root, "machine"),
 		dest:    filepath.Join(root, "dest"),
-		newDB:   filepath.Join(root, "new-machine.db"),
+		newDB:   filepath.Join(root, "new-machine", "index.db"),
 		volumes: volumes,
 	}
 	if err := os.MkdirAll(m.dest, 0o755); err != nil {

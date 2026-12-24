@@ -217,7 +217,7 @@ func snapshotAge(s sync.IndexSnapshot, now time.Time) string {
 // the command still exits 0.
 func executeRecovery(cmd *cobra.Command, cfg *config.Config, plan recoverPlan, opts recoverOptions) error {
 	out := cmd.OutOrStdout()
-	proceeded, err := recoverIndexPhase(cmd, plan, opts)
+	proceeded, err := recoverIndexPhase(cmd, cfg, plan, opts)
 	if err != nil || !proceeded {
 		return err
 	}
@@ -233,14 +233,22 @@ func executeRecovery(cmd *cobra.Command, cfg *config.Config, plan recoverPlan, o
 // recoverIndexPhase fetches the chosen snapshot and installs it as the live
 // index, then records the recovery in the database that has just become the
 // live one.
-func recoverIndexPhase(cmd *cobra.Command, plan recoverPlan, opts recoverOptions) (bool, error) {
+func recoverIndexPhase(cmd *cobra.Command, cfg *config.Config, plan recoverPlan, opts recoverOptions) (bool, error) {
 	out := cmd.OutOrStdout()
 	if !confirmPhase(cmd, opts, fmt.Sprintf(
 		"phase 1: fetch %s and make it this machine's index?", plan.chosen.Name)) {
 		return false, nil
 	}
 
-	dir, err := os.MkdirTemp("", "squirrel-recover-")
+	dbPath, err := resolveDBPath(cmd, cfg)
+	if err != nil {
+		return false, err
+	}
+	// Staged beside the live index, installing it is a rename within one filesystem.
+	if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
+		return false, fmt.Errorf("create db directory: %w", err)
+	}
+	dir, err := os.MkdirTemp(filepath.Dir(dbPath), "squirrel-recover-")
 	if err != nil {
 		return false, fmt.Errorf("create staging directory: %w", err)
 	}
