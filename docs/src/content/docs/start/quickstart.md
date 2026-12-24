@@ -115,7 +115,8 @@ these:
 for a [`squirrel key check`](/squirrel/reference/cli/#squirrel-key-check) every
 30 days. It is a reminder: pushes and restores carry on. Running
 [`squirrel key new`](/squirrel/reference/cli/#squirrel-key-new) again adds a new
-key for new files; store the new kit in place of the old one at once.
+key for new files. Store the new kit at once, as a new entry, and keep the old
+ones.
 
 ### On a new machine
 
