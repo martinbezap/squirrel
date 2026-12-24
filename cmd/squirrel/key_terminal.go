@@ -18,14 +18,11 @@ const (
 
 var errKitCancelled = errors.New("cancelled")
 
-// isTerminal and makeRaw are how the key commands reach a terminal.
 var (
 	isTerminal = func(stream any) bool {
 		f, ok := stream.(*os.File)
 		return ok && term.IsTerminal(int(f.Fd()))
 	}
-	// makeRaw stops a stream that isTerminal accepted from showing and acting on
-	// what is typed or pasted, until restore is called.
 	makeRaw = func(stream any) (restore func(), err error) {
 		fd := int(stream.(*os.File).Fd())
 		state, err := term.MakeRaw(fd)
@@ -47,8 +44,6 @@ func (r rawWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// readTypedKit reads a kit from a raw terminal up to Ctrl-D. Ctrl-C, and a
-// terminal that goes away, cancel.
 func readTypedKit(in io.Reader) ([]byte, error) {
 	var kit []byte
 	chunk := make([]byte, 4096)
@@ -69,7 +64,6 @@ func readTypedKit(in io.Reader) ([]byte, error) {
 	}
 }
 
-// readPipedKit reads all of a pipe.
 func readPipedKit(in io.Reader) ([]byte, error) {
 	kit, err := io.ReadAll(in)
 	if err != nil {

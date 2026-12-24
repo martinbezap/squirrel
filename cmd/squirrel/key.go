@@ -45,15 +45,13 @@ func refuseKeyFileInVolume(cfg *config.Config) error {
 	return nil
 }
 
-// keyState is what the key file and the record hold at one moment. content is nil
-// when there is no key file.
 type keyState struct {
+	// content is nil when there is no key file.
 	content []byte
 	held    []string
 	check   store.KitCheck
 }
 
-// lost names the recorded keys that the key file lacks.
 func (k keyState) lost() []string { return k.check.Lacking(k.held) }
 
 func readKeyState(ctx context.Context, s *store.Store, path string) (state keyState, err error) {
@@ -68,7 +66,6 @@ func readKeyState(ctx context.Context, s *store.Store, path string) (state keySt
 	return state, err
 }
 
-// latestKitCheck is the newest recorded kit check, or an empty one.
 func latestKitCheck(ctx context.Context, s *store.Store) (store.KitCheck, error) {
 	check, err := s.LatestKitCheck(ctx)
 	if store.IsNotFound(err) {

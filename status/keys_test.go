@@ -135,7 +135,7 @@ func TestKitCheckReminderForAKeyNoCheckSaw(t *testing.T) {
 func TestKeyWarnings(t *testing.T) {
 	f := newKeysFixture(t)
 	f.record(f.prints...)
-	f.wantWarning("there is no key file", f.prints[0], f.prints[1], "save your recovery kit")
+	f.wantWarning("there is no key at", f.prints[0], f.prints[1], "save your recovery kit")
 
 	second := strings.Index(string(f.content), "# key 2")
 	f.writeKeyFile(f.content[:second], 0o600)
@@ -231,6 +231,13 @@ func TestKeyFileWithNoKeyPointsToAFirstSetup(t *testing.T) {
 		if w := f.keys(0).Warnings[0]; strings.Contains(w, "aside") {
 			t.Errorf("warning = %q", w)
 		}
+	}
+
+	// With a recorded key it is no first setup.
+	f.record(f.prints...)
+	f.wantWarning("there is no key at", f.prints[0], "save your recovery kit there")
+	if w := f.keys(0).Warnings[0]; strings.Contains(w, "key new") {
+		t.Errorf("warning = %q", w)
 	}
 }
 

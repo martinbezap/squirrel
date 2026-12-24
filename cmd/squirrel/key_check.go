@@ -28,12 +28,10 @@ password manager's tool. A match is recorded.`,
 	}
 }
 
-// keyCheck is one run of `squirrel key check`.
 type keyCheck struct {
 	cmd  *cobra.Command
 	s    *store.Store
 	path string
-	// last is the newest recorded check, empty when there is none.
 	last store.KitCheck
 }
 
@@ -51,21 +49,18 @@ func runKeyCheck(cmd *cobra.Command) error {
 	}
 	defer s.Close()
 	c := keyCheck{cmd: cmd, s: s, path: keys.Path(cfg.Path)}
-	saidMissing := status.InspectKeyFile(c.path).NoKey()
-	kit, typed, err := c.readKit(saidMissing)
+	promptSaysLoss := status.InspectKeyFile(c.path).NoKey()
+	kit, typed, err := c.readKit(promptSaysLoss)
 	if err != nil {
 		return err
 	}
-	// Only the prompt for a missing key file says what an empty paste records.
-	if !saidMissing && len(bytes.TrimSpace(kit)) == 0 {
+	if !promptSaysLoss && len(bytes.TrimSpace(kit)) == 0 {
 		return fmt.Errorf("the kit: %w; nothing is recorded", keys.ErrNoKey)
 	}
-	return c.judge(kit, typed)
+	return c.checkAfterPaste(kit, typed)
 }
 
-// judge reads the key file and the record, which may both have changed while
-// the command waited for the kit.
-func (c keyCheck) judge(kit []byte, typed bool) error {
+func (c keyCheck) checkAfterPaste(kit []byte, typed bool) error {
 	file := status.InspectKeyFile(c.path)
 	if file.Err != nil && !file.NoKey() {
 		return errors.New(file.Trouble())
@@ -85,9 +80,7 @@ func (c keyCheck) judge(kit []byte, typed bool) error {
 	return c.compare(keyFile, kit)
 }
 
-// readKit reads a kit from standard input. typed is true when it came from a
-// terminal.
-func (c keyCheck) readKit(missing bool) (kit []byte, typed bool, err error) {
+func (c keyCheck) readKit(noKey bool) (kit []byte, typed bool, err error) {
 	in := c.cmd.InOrStdin()
 	if !isTerminal(in) {
 		kit, err = readInterruptibly(c.cmd.Context(), in, readPipedKit)
@@ -99,7 +92,7 @@ func (c keyCheck) readKit(missing bool) (kit []byte, typed bool, err error) {
 	}
 	defer restore()
 	prompt := "Paste the recovery kit from your password manager, then press Ctrl-D (Ctrl-C gives up).\nThe paste is not shown.\n"
-	if missing {
+	if noKey {
 		prompt = fmt.Sprintf("There is no key at %s. Paste your recovery kit, then press Ctrl-D.\nCtrl-D with nothing pasted records that every key is lost. Ctrl-C gives up.\n", c.path)
 	}
 	fmt.Fprint(rawWriter{c.cmd.ErrOrStderr()}, prompt)
@@ -107,8 +100,6 @@ func (c keyCheck) readKit(missing bool) (kit []byte, typed bool, err error) {
 	return kit, true, err
 }
 
-// withoutKeyFile records that every key is lost when there is no kit either. It
-// takes that only from a terminal, since a tool that fails gives a pipe nothing.
 func (c keyCheck) withoutKeyFile(kit []byte, typed bool) error {
 	if len(bytes.TrimSpace(kit)) > 0 {
 		return c.kitWithoutKeyFile(kit)
@@ -127,8 +118,6 @@ func (c keyCheck) withoutKeyFile(kit []byte, typed bool) error {
 	return nil
 }
 
-// kitWithoutKeyFile says what to do with a kit that has no key file to compare
-// with. A kit that lacks a recorded key is saved only when no copy holds it.
 func (c keyCheck) kitWithoutKeyFile(content []byte) error {
 	kit, err := keys.Parse(content)
 	if err != nil {
@@ -145,8 +134,6 @@ func (c keyCheck) kitWithoutKeyFile(content []byte) error {
 	return fmt.Errorf("there is no key file, and the kit lacks %s, which a kit check recorded: it is an older copy or another machine's. Paste a copy that holds it%s", status.KeyNames(lost), fallback)
 }
 
-// compare records the check when the kit matches the key file, and otherwise
-// says how they differ.
 func (c keyCheck) compare(keyFile *keys.File, content []byte) error {
 	kit, err := keys.Parse(content)
 	if err != nil {
@@ -176,8 +163,6 @@ file and check again.
 	return nil
 }
 
-// printKitDifferences names every difference and the one step that loses
-// nothing: a kit is only overwritten when the key file holds all it holds.
 func printKitDifferences(out io.Writer, path string, diff keys.Comparison, lost []string, noneShared bool) {
 	fmt.Fprintf(out, "The kit and %s differ:\n", path)
 	for _, fingerprint := range diff.KitLacks {

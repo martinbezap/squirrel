@@ -27,11 +27,9 @@ type KeyFile struct {
 	// Missing is true when there is no file at Path.
 	Missing bool
 	// Err is why a file that is there can't be read as a key file.
-	Err error
-	// unreadable is true when the file's content can't be read at all.
+	Err        error
 	unreadable bool
-	// holdsKey is true when a damaged file still has a key that can be read.
-	holdsKey bool
+	holdsKey   bool
 	// Fingerprints names its keys, oldest first. It is empty when Missing or
 	// Err is set.
 	Fingerprints []string
@@ -60,16 +58,14 @@ func InspectKeyFile(path string) KeyFile {
 	}
 	f, err := keys.Parse(content)
 	if err != nil {
-		k.Err, k.holdsKey = fmt.Errorf("key file %s: %w", path, err), holdsAKey(content)
+		k.Err, k.holdsKey = fmt.Errorf("key file %s: %w", path, err), holdsAKeyAnywhere(content)
 		return k
 	}
 	k.Fingerprints = f.Fingerprints()
 	return k
 }
 
-// holdsAKey reports whether any key in content can be read, wherever it sits: a
-// joined line or a comment keeps its keys.
-func holdsAKey(content []byte) bool {
+func holdsAKeyAnywhere(content []byte) bool {
 	const prefix = "AGE-SECRET-KEY-"
 	spaced := strings.ReplaceAll(string(content), prefix, " "+prefix)
 	return slices.ContainsFunc(strings.Fields(spaced), func(word string) bool {
@@ -141,8 +137,6 @@ func HasEncryptedDestination(cfg *config.Config) bool {
 	return false
 }
 
-// buildKeys is empty for a config that has neither an encrypted destination nor
-// a key file.
 func buildKeys(ctx context.Context, s *store.Store, cfg *config.Config, now time.Time) (Keys, error) {
 	file := InspectKeyFile(keys.Path(cfg.Path))
 	encrypted := HasEncryptedDestination(cfg)
@@ -165,13 +159,13 @@ func buildKeys(ctx context.Context, s *store.Store, cfg *config.Config, now time
 	lost := check.Lacking(file.Fingerprints)
 	foreign := ForeignKeyWarning(file.Path, file.Fingerprints, check)
 	switch {
+	case file.NoKey() && len(lost) > 0:
+		k.Warnings = append(k.Warnings, fmt.Sprintf("there is no key at %s, and a kit check recorded %s: save your recovery kit there, then %s",
+			file.Path, KeyNames(lost), runKeyCheck))
 	case file.Err != nil:
 		k.Warnings = append(k.Warnings, file.Trouble())
 	case foreign != "":
 		k.Warnings = append(k.Warnings, foreign)
-	case file.Missing && len(lost) > 0:
-		k.Warnings = append(k.Warnings, fmt.Sprintf("there is no key file at %s, and a kit check recorded %s: save your recovery kit there, then %s",
-			file.Path, KeyNames(lost), runKeyCheck))
 	case len(lost) > 0:
 		k.Warnings = append(k.Warnings, fmt.Sprintf("the key file %s lacks %s, which a kit check recorded: copy it back from your recovery kit to its place, then %s",
 			file.Path, KeyNames(lost), runKeyCheck))
@@ -183,8 +177,6 @@ func buildKeys(ctx context.Context, s *store.Store, cfg *config.Config, now time
 	return k, nil
 }
 
-// kitCheckReminder asks for a kit check when the last one is too old, or when
-// the key file holds a key it did not see.
 func kitCheckReminder(check store.KitCheck, checked bool, held []string, now time.Time) string {
 	if !checked {
 		return "kit check due (last: never): " + runKeyCheck

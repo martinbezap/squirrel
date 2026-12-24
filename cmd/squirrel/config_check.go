@@ -118,8 +118,6 @@ func checkNodes(cfg *config.Config, out io.Writer) {
 	}
 }
 
-// checkKeyFile reports the key file when there is one, or when a destination
-// needs it.
 func checkKeyFile(cfg *config.Config, out io.Writer, tally *checkTally) {
 	file := status.InspectKeyFile(keys.Path(cfg.Path))
 	if file.Missing && !status.HasEncryptedDestination(cfg) {
