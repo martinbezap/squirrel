@@ -67,6 +67,17 @@ func TestPrintVerifyReportCleanEmptyShowsSummary(t *testing.T) {
 	}
 }
 
+// TestPrintVerifyReportShowsTheAlarmBesideAnError: a pass that raised the
+// alarm and then failed on an unreadable file still says that it did.
+func TestPrintVerifyReportShowsTheAlarmBesideAnError(t *testing.T) {
+	var out, errOut strings.Builder
+	rep := sync.RemoteVerifyReport{Destination: "offsite", PathsMissing: []string{"pics/a.txt"}, AlarmRaised: true}
+	printVerifyReport(&out, &errOut, rep, errors.New("1 file(s) could not be read"))
+	if !strings.Contains(errOut.String(), "ALARM offsite") {
+		t.Fatalf("stderr = %q, want the raised alarm", errOut.String())
+	}
+}
+
 // TestPrintVerifyReportShowsAKeptAlarmWithNothingRecorded: a pass with
 // nothing left to check still says why the alarm stays.
 func TestPrintVerifyReportShowsAKeptAlarmWithNothingRecorded(t *testing.T) {

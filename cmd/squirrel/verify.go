@@ -102,6 +102,7 @@ func printVerifyReport(out, errOut io.Writer, rep sync.RemoteVerifyReport, runEr
 	printMirrorFailures(errOut, rep)
 	if runErr != nil {
 		fmt.Fprintf(errOut, "verify %s: %v\n", rep.Destination, runErr)
+		printVerifyAlarmTransition(out, errOut, rep)
 		return
 	}
 	if rep.Paths > 0 {
