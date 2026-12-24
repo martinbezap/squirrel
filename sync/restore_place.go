@@ -70,6 +70,15 @@ func (pl restorePlacer) land(rel string) {
 	pl.landed[foldedName(rel)] = rel
 }
 
+func (pl restorePlacer) hasLanded(file string) bool {
+	rel, err := filepath.Rel(pl.target, file)
+	if err != nil {
+		return false
+	}
+	_, ok := pl.landed[foldedName(filepath.ToSlash(rel))]
+	return ok
+}
+
 func foldedName(rel string) string {
 	return nameFolding{caseless: true, normless: true}.key(rel)
 }
@@ -93,7 +102,8 @@ func (pl restorePlacer) refuseSharedName(rel string, want []byte) error {
 }
 
 // clearLeftovers removes, the first time a restore places a file into dir,
-// the staged files killed restores left there.
+// the staged files killed restores left there. A file holds found right is one
+// of the restore's own, whatever its name.
 func (pl *restorePlacer) clearLeftovers(dir string) error {
 	if pl.cleared[dir] {
 		return nil
@@ -104,8 +114,9 @@ func (pl *restorePlacer) clearLeftovers(dir string) error {
 	pl.cleared[dir] = true
 	entries, err := os.ReadDir(dir)
 	for _, e := range entries {
-		if e.Type().IsRegular() && stagedName.MatchString(e.Name()) {
-			if rmErr := os.Remove(filepath.Join(dir, e.Name())); !errors.Is(rmErr, os.ErrNotExist) {
+		file := filepath.Join(dir, e.Name())
+		if e.Type().IsRegular() && stagedName.MatchString(e.Name()) && !pl.hasLanded(file) {
+			if rmErr := os.Remove(file); !errors.Is(rmErr, os.ErrNotExist) {
 				err = errors.Join(err, rmErr)
 			}
 		}
