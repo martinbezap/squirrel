@@ -768,6 +768,10 @@ for local mirrors.
   can't be read any more, the pass stops at once. A copy that reads as missing
   is recorded as such only once its volume's marker has been read again.
 
+  A clean pass keeps a standing alarm while a `lost` row's content is neither
+  `present` on this machine nor in a `live` or `displaced` row on the
+  destination; only `verify ack` clears it then.
+
   Findings latch the existing destination alarm, also when the pass aborts
   after recording them, and mark the affected rows `lost` — only while the row
   is still in the state the pass read it in, since a push may be moving it. A

@@ -254,8 +254,10 @@ by a verify mismatch so the destination stops showing red; the raise and the
 clear both survive in the audit trail with the operator recorded. What the pass
 found stays in force: acknowledging proves nothing about the bytes. A subsequent
 clean verify pass also clears the alarm on its own, unless it counted files as
-`unchecked` or the destination was reset after the alarm was raised: then only
-`verify ack` clears it.
+`unchecked`, the destination was reset after the alarm was raised, or a mirror
+lost a copy of a file that is neither on this machine nor anywhere else on it:
+then only `verify ack` clears it. See
+[A mismatch latches an alarm](/squirrel/guides/verification/#a-mismatch-latches-an-alarm).
 
 ---
 

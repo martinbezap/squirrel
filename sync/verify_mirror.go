@@ -34,7 +34,8 @@ func verifyMirror(ctx context.Context, s *store.Store, dest *config.Destination,
 	}
 	rep.Paths = len(rows)
 	if len(rows) == 0 {
-		return nil
+		_, err := judgeStandingAlarm(ctx, s, rep)
+		return err
 	}
 	runID, err := s.BeginRemoteVerifyRun(ctx)
 	if err != nil {

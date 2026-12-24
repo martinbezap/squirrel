@@ -169,10 +169,17 @@ squirrel verify archive              # a clean pass clears the alarm itself
 squirrel verify ack archive          # or acknowledge it explicitly
 ```
 
-A clean pass leaves the alarm standing when it could not check everything the
-alarm may be about: it counted files as `unchecked`, or
-[`squirrel destination reset`](/squirrel/guides/recovery/#resetting-a-wrecked-destination)
-has since forgotten what was found. Only `verify ack` clears it then.
+A clean pass leaves the alarm standing, and says why, when:
+
+- it counted files as `unchecked`;
+- [`squirrel destination reset`](/squirrel/guides/recovery/#resetting-a-wrecked-destination)
+  has since forgotten what was found;
+- a mirror lost a copy of a file that is neither on this machine nor anywhere
+  else on the mirror, such as an offloaded file or an old version.
+
+`verify ack` clears it. The record of a lost copy stays after that, so a later
+alarm on the same mirror needs a `verify ack` too, unless the content has turned
+up again.
 
 The raise and the clear are both recorded, with the operator's name on an
 explicit ack — "someone decided this was fine" stays as auditable as the failure

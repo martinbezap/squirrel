@@ -99,6 +99,33 @@ func (s *Store) LoseStoredRemotePath(ctx context.Context, id int64, state string
 	return n == 1, nil
 }
 
+// HasIrreplaceableLostPath reports whether the destination has a lost row
+// whose content no present file on this machine holds, and no live or
+// displaced row on the destination either: a file offloaded since, or an old
+// version.
+func (s *Store) HasIrreplaceableLostPath(ctx context.Context, destination string) (bool, error) {
+	var has bool
+	err := s.db.QueryRowContext(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM remote_paths lost
+			WHERE lost.destination = ? AND lost.state = 'lost'
+			  AND NOT EXISTS (
+				SELECT 1 FROM files f
+				WHERE f.content_id = lost.content_id AND f.status = 'present'
+			  )
+			  AND NOT EXISTS (
+				SELECT 1 FROM remote_paths held
+				WHERE held.content_id = lost.content_id AND held.destination = lost.destination
+				  AND held.state IN ('live', 'displaced')
+			  )
+		)
+	`, destination).Scan(&has)
+	if err != nil {
+		return false, fmt.Errorf("look for lost paths on %q: %w", destination, err)
+	}
+	return has, nil
+}
+
 // ListRemotePathRepairs returns the volume's present paths the destination
 // lost: a lost row holds the path's current content, and no committing or
 // live row does. A push writes them again although the index did not change

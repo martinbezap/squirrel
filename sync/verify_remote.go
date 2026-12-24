@@ -73,13 +73,12 @@ type RemoteVerifyReport struct {
 	// the destination because it was not clean (#157, F30). A pass on an
 	// already-alarmed destination leaves it false (the latch was already
 	// there). AlarmCleared is true when a clean pass auto-cleared a
-	// previously standing alarm, and AlarmKept when a clean pass left one
-	// standing because it could not check all the alarm may be about. All
-	// three drive the CLI's surfacing; the authoritative state lives in the
-	// destination_alarms latch.
+	// previously standing alarm, and AlarmKept says why a clean pass left
+	// one standing, empty otherwise. All three drive the CLI's surfacing;
+	// the authoritative state lives in the destination_alarms latch.
 	AlarmRaised  bool
 	AlarmCleared bool
-	AlarmKept    bool
+	AlarmKept    string
 }
 
 // RemoteObjectMismatch is one object whose provider checksum no longer
@@ -150,7 +149,8 @@ func VerifyRemote(ctx context.Context, s *store.Store, dest *config.Destination)
 	}
 	rep.Packs = len(packs)
 	if len(rows) == 0 && len(packs) == 0 {
-		return rep, nil
+		_, err := judgeStandingAlarm(ctx, s, &rep)
+		return rep, err
 	}
 	runID, err := s.BeginRemoteVerifyRun(ctx)
 	if err != nil {
@@ -557,20 +557,12 @@ func applyVerifyAlarm(ctx context.Context, s *store.Store, rep *RemoteVerifyRepo
 }
 
 // autoClearAlarm clears a standing alarm after a clean pass, recording the
-// clear against that run. The alarm stays when the pass could not hash an
-// artifact, or when a destination reset has since dropped the records of what
-// was found.
+// clear against that run, unless judgeStandingAlarm finds a reason to keep
+// it.
 func autoClearAlarm(ctx context.Context, s *store.Store, rep *RemoteVerifyReport) error {
-	alarm, err := s.GetDestinationAlarm(ctx, rep.Destination)
-	if store.IsNotFound(err) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("look up standing alarm for %q: %w", rep.Destination, err)
-	}
-	if rep.Unchecked > 0 || alarm.Kind == store.AlarmKindVerifyMismatchBeforeReset {
-		rep.AlarmKept = true
-		return nil
+	standing, err := judgeStandingAlarm(ctx, s, rep)
+	if err != nil || !standing || rep.AlarmKept != "" {
+		return err
 	}
 	cleared, err := s.ClearDestinationAlarm(ctx, rep.Destination, rep.RunID, "")
 	if err != nil {
@@ -578,4 +570,28 @@ func autoClearAlarm(ctx context.Context, s *store.Store, rep *RemoteVerifyReport
 	}
 	rep.AlarmCleared = cleared
 	return nil
+}
+
+// judgeStandingAlarm reports whether the destination is in alarm, and sets
+// rep.AlarmKept when a clean pass must leave that alarm standing: the pass
+// could not hash an artifact, a destination reset has since dropped the
+// records of what was found, or the destination lost a copy whose content is
+// neither on this machine nor elsewhere on it.
+func judgeStandingAlarm(ctx context.Context, s *store.Store, rep *RemoteVerifyReport) (bool, error) {
+	alarm, err := s.GetDestinationAlarm(ctx, rep.Destination)
+	if store.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("look up standing alarm for %q: %w", rep.Destination, err)
+	}
+	if rep.Unchecked > 0 || alarm.Kind == store.AlarmKindVerifyMismatchBeforeReset {
+		rep.AlarmKept = "this pass did not check everything it may be about"
+		return true, nil
+	}
+	lost, err := s.HasIrreplaceableLostPath(ctx, rep.Destination)
+	if lost {
+		rep.AlarmKept = "it lost a copy of a file that is neither on this machine nor anywhere else on it"
+	}
+	return true, err
 }

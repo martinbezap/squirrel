@@ -66,3 +66,13 @@ func TestPrintVerifyReportCleanEmptyShowsSummary(t *testing.T) {
 		t.Fatalf("stdout = %q, want the no-objects summary on a clean run", out.String())
 	}
 }
+
+// TestPrintVerifyReportShowsAKeptAlarmWithNothingRecorded: a pass with
+// nothing left to check still says why the alarm stays.
+func TestPrintVerifyReportShowsAKeptAlarmWithNothingRecorded(t *testing.T) {
+	var out, errOut strings.Builder
+	printVerifyReport(&out, &errOut, sync.RemoteVerifyReport{Destination: "offsite", AlarmKept: "because"}, nil)
+	if !strings.Contains(out.String(), "standing alarm stays: because") {
+		t.Fatalf("stdout = %q, want the kept alarm", out.String())
+	}
+}

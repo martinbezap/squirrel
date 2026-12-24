@@ -479,7 +479,7 @@ func TestVerifyKeepsAnAlarmItCannotRecheck(t *testing.T) {
 			loseSight(t, f)
 
 			rep := f.verify(t)
-			if !rep.Clean() || rep.AlarmCleared || !rep.AlarmKept {
+			if !rep.Clean() || rep.AlarmCleared || rep.AlarmKept == "" {
 				t.Errorf("rep = %+v, want a clean pass that keeps the alarm", rep)
 			}
 			if _, err := f.store.GetDestinationAlarm(ctx, "vault"); err != nil {

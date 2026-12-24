@@ -325,3 +325,108 @@ func (f *mirrorFixture) damageQuietly(t *testing.T, rel string) {
 		t.Fatal(err)
 	}
 }
+
+// TestVerifyMirrorKeepsTheAlarmWhileALostCopyIsNowhereElse: a pass that
+// finds nothing new leaves the alarm standing while a lost copy's content is
+// neither on this machine nor elsewhere on the destination.
+func TestVerifyMirrorKeepsTheAlarmWhileALostCopyIsNowhereElse(t *testing.T) {
+	losses := map[string]func(t *testing.T, f *mirrorFixture) string{
+		"offloaded file": func(t *testing.T, f *mirrorFixture) string {
+			f.offload(t, "a.txt")
+			return f.dest("a.txt")
+		},
+		"old version in the history folder": func(t *testing.T, f *mirrorFixture) string {
+			f.write(t, "a.txt", "second")
+			f.index(t)
+			displaced := f.mustPush(t)
+			return f.onDisk(historyName("pics", displaced.RunID, "a.txt"))
+		},
+	}
+	for name, prepare := range losses {
+		t.Run(name, func(t *testing.T) {
+			f := setupMirrorFixture(t)
+			f.write(t, "a.txt", "first")
+			f.write(t, "b.txt", "beta")
+			f.index(t)
+			f.mustPush(t)
+			copyPath := prepare(t, f)
+			if err := os.Remove(copyPath); err != nil {
+				t.Fatal(err)
+			}
+			if rep := f.verify(t); !rep.AlarmRaised {
+				t.Fatalf("rep = %+v, want the alarm raised", rep)
+			}
+			f.mustPush(t)
+
+			rep := f.verify(t)
+			if !rep.Clean() || rep.AlarmCleared || rep.AlarmKept == "" {
+				t.Errorf("rep = %+v, want a clean pass that keeps the alarm", rep)
+			}
+			if _, err := f.store.GetDestinationAlarm(context.Background(), "usb"); err != nil {
+				t.Errorf("standing alarm: %v", err)
+			}
+		})
+	}
+}
+
+// TestVerifyMirrorClearsTheAlarmOnceTheContentIsSafeAgain: a lost copy no
+// longer holds the alarm once its content is back on this machine, or while
+// the destination holds it elsewhere.
+func TestVerifyMirrorClearsTheAlarmOnceTheContentIsSafeAgain(t *testing.T) {
+	cases := map[string]struct {
+		files   []string
+		recover func(t *testing.T, f *mirrorFixture)
+	}{
+		"back on this machine": {[]string{"a.txt"}, func(t *testing.T, f *mirrorFixture) {
+			f.write(t, "a.txt", "first")
+			f.index(t)
+			f.mustPush(t)
+		}},
+		"held at another path": {[]string{"a.txt", "twin.txt"}, func(*testing.T, *mirrorFixture) {}},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := setupMirrorFixture(t)
+			for _, file := range c.files {
+				f.write(t, file, "first")
+			}
+			f.write(t, "b.txt", "beta")
+			f.index(t)
+			f.mustPush(t)
+			for _, file := range c.files {
+				f.offload(t, file)
+			}
+			if err := os.Remove(f.dest("a.txt")); err != nil {
+				t.Fatal(err)
+			}
+			if rep := f.verify(t); !rep.AlarmRaised {
+				t.Fatalf("rep = %+v, want the alarm raised", rep)
+			}
+			c.recover(t, f)
+
+			if rep := f.verify(t); !rep.AlarmCleared || rep.AlarmKept != "" {
+				t.Errorf("rep = %+v, want the alarm cleared", rep)
+			}
+		})
+	}
+}
+
+// TestVerifyMirrorSaysWhyTheAlarmStaysWithNothingLeftToCheck: a mirror whose
+// only copy is lost still says why it is in alarm.
+func TestVerifyMirrorSaysWhyTheAlarmStaysWithNothingLeftToCheck(t *testing.T) {
+	f := setupMirrorFixture(t)
+	f.write(t, "a.txt", "alone")
+	f.index(t)
+	f.mustPush(t)
+	f.offload(t, "a.txt")
+	if err := os.Remove(f.dest("a.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if rep := f.verify(t); !rep.AlarmRaised {
+		t.Fatalf("rep = %+v, want the alarm raised", rep)
+	}
+
+	if rep := f.verify(t); rep.Paths != 0 || rep.AlarmKept == "" {
+		t.Errorf("rep = %+v, want nothing to check and the alarm kept", rep)
+	}
+}

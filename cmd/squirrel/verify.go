@@ -112,6 +112,7 @@ func printVerifyReport(out, errOut io.Writer, rep sync.RemoteVerifyReport, runEr
 	}
 	if rep.Objects == 0 && rep.Packs == 0 {
 		fmt.Fprintf(out, "verify %s: nothing recorded to verify\n", rep.Destination)
+		printVerifyAlarmTransition(out, errOut, rep)
 		return
 	}
 	fmt.Fprintf(out, "verify %s: run=%d objects=%d verified=%d pending=%d mismatched=%d missing=%d unrecorded=%d packs=%d packs_verified=%d packs_pending=%d packs_mismatched=%d packs_missing=%d unchecked=%d\n",
@@ -134,9 +135,9 @@ func printVerifyAlarmTransition(out, errOut io.Writer, rep sync.RemoteVerifyRepo
 	if rep.AlarmCleared {
 		fmt.Fprintf(out, "verify %s: standing alarm cleared by this clean pass\n", rep.Destination)
 	}
-	if rep.AlarmKept {
-		fmt.Fprintf(out, "verify %s: standing alarm stays: this pass did not check everything it may be about; run `squirrel verify ack %s` once you have dealt with it\n",
-			rep.Destination, rep.Destination)
+	if rep.AlarmKept != "" {
+		fmt.Fprintf(out, "verify %s: standing alarm stays: %s; run `squirrel verify ack %s` once you have dealt with it\n",
+			rep.Destination, rep.AlarmKept, rep.Destination)
 	}
 }
 
