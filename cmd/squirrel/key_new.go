@@ -48,8 +48,9 @@ func runKeyNew(cmd *cobra.Command) error {
 	if err != nil {
 		return err
 	}
-	if err := refuseKeyFileInVolume(cfg); err != nil {
-		return err
+	path := keys.Path(cfg.Path)
+	if v := cfg.VolumeHolding(path); v != nil {
+		return fmt.Errorf("the key file %s would lie in volume %q, which would copy it: move the config out of every volume and name it with --config or SQUIRREL_CONFIG", path, v.Name)
 	}
 	s, err := openStore(cmd, cfg)
 	if err != nil {
@@ -57,7 +58,7 @@ func runKeyNew(cmd *cobra.Command) error {
 	}
 	defer s.Close()
 
-	k, err := prepareKey(cmd, s, keys.Path(cfg.Path))
+	k, err := prepareKey(cmd, s, path)
 	if err != nil {
 		return err
 	}

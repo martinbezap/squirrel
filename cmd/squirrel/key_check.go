@@ -39,9 +39,6 @@ func runKeyCheck(cmd *cobra.Command) error {
 	if err != nil {
 		return err
 	}
-	if err := refuseKeyFileInVolume(cfg); err != nil {
-		return err
-	}
 	s, err := openStore(cmd, cfg)
 	if err != nil {
 		return err
