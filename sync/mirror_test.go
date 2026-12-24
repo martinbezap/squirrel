@@ -441,8 +441,8 @@ func TestMirrorPush(t *testing.T) {
 		t.Fatalf("vector = %+v, want one fingerprint-verified component", comps)
 	}
 	run, err := f.store.GetRun(context.Background(), rep.RunID)
-	if err != nil || !run.Shallow.Valid || !run.Shallow.Bool {
-		t.Fatalf("run = %+v, %v; want recorded shallow", run, err)
+	if err != nil || run.Shallow.Valid {
+		t.Fatalf("run = %+v, %v; want no hashing mode recorded", run, err)
 	}
 
 	if rep.AlreadyCorrect != 0 {

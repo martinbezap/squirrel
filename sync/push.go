@@ -75,8 +75,7 @@ type pushTarget struct {
 //	requireIndexedVolume → markers → begin run → reconcile → plan → translate → execute → seal → advance → finish → ride-along
 //
 // A dry run stops after translate and reports the operations' preview; it
-// writes no runs row. The runs row records shallow=true: every layout
-// confirms what landed by presence and size, and the audit trail says so.
+// writes no runs row.
 func pushThrough[O operations](ctx context.Context, t pushTarget, l layout[O], opts Options) (rep Report, err error) {
 	rep = Report{Volume: t.vol.Name, Destination: t.dest.Name, Layout: t.dest.Layout}
 	defer func() {
@@ -104,7 +103,6 @@ func pushThrough[O operations](ctx context.Context, t pushTarget, l layout[O], o
 	runID, err := beginSyncRunGuarded(ctx, t.store, false, store.SyncRunSpec{
 		VolumeID:    volID,
 		Destination: t.dest.Name,
-		Shallow:     true,
 	}, t.vol.Name)
 	if err != nil {
 		return rep, err

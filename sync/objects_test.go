@@ -96,8 +96,8 @@ func TestObjectPushHappyPath(t *testing.T) {
 		t.Fatalf("segment entry = %+v, want present alpha", entries[0])
 	}
 	run, err := f.store.GetRun(context.Background(), rep.RunID)
-	if err != nil || run.Status != store.RunStatusSuccess || run.FileCount != 2 || !run.Shallow.Valid || !run.Shallow.Bool {
-		t.Fatalf("run = %+v, %v; want success file_count=2 shallow=true", run, err)
+	if err != nil || run.Status != store.RunStatusSuccess || run.FileCount != 2 || run.Shallow.Valid {
+		t.Fatalf("run = %+v, %v; want success file_count=2 and no hashing mode", run, err)
 	}
 	obj, ok := f.remoteObject(t, "alpha")
 	if !ok || obj.UploadedRunID != rep.RunID || obj.Checksum.String != blake3Hex("alpha") || !obj.VerifiedAtNs.Valid {

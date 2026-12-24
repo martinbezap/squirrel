@@ -95,12 +95,11 @@ type Run struct {
 	ChangedCount    sql.NullInt64
 	PeerNodeID      sql.NullInt64
 	CorrelatedRunID sql.NullInt64
-	// Shallow is true when the run compared no content: an index or audit
-	// walk that skipped the rehash of files with unchanged size and mtime,
-	// and a mirror or packed push, recorded as confirming what landed by
-	// presence and size. It is false for kopia and peer pushes and for
-	// restores. NULL (Valid=false) on the receiver side of a node sync and
-	// on the pre-v10 history that never recorded it.
+	// Shallow records the hashing mode of an index or audit walk: true when
+	// it skipped the rehash of files with unchanged size and mtime. A
+	// restore records false, and so does the initiator's row of a node sync,
+	// which marks it as the side that pushed. New rows of every other sync
+	// hold NULL (Valid=false); older ones may hold either value.
 	Shallow sql.NullBool
 }
 
@@ -142,8 +141,8 @@ func (s *Store) BeginRun(ctx context.Context, kind string, volumeID int64, desti
 	}
 	res, err := s.db.ExecContext(ctx, `
 		INSERT INTO runs (kind, volume_id, destination, started_at_ns, status, file_count, shallow)
-		VALUES (?, ?, ?, ?, 'running', 0, 0)
-	`, kind, volumeID, destVal, NowNs())
+		VALUES (?, ?, ?, ?, 'running', 0, ?)
+	`, kind, volumeID, destVal, NowNs(), sql.NullBool{Valid: kind == RunKindRestore})
 	if err != nil {
 		return 0, fmt.Errorf("insert run: %w", err)
 	}
@@ -613,14 +612,12 @@ func (s *Store) CountMissingFilesByRun(ctx context.Context, runID int64) (int, e
 // (sql.NullInt64{Valid: false}) for destination syncs and carry the peer
 // linkage for node syncs. Destination is exact-match against the same
 // string the guard query checks (destination name, or peer node name from
-// the initiator's config). Shallow is stored in runs.shallow (see
-// Run.Shallow).
+// the initiator's config).
 type SyncRunSpec struct {
 	VolumeID        int64
 	Destination     string
 	PeerNodeID      sql.NullInt64
 	CorrelatedRunID sql.NullInt64
-	Shallow         bool
 }
 
 // BeginSyncRunIfClear atomically inserts a 'running' kind='sync' row for
@@ -684,7 +681,8 @@ func (s *Store) BeginSyncRunIfClear(ctx context.Context, spec SyncRunSpec) (int6
 			kind, volume_id, destination, started_at_ns, status, file_count,
 			peer_node_id, correlated_run_id, shallow
 		) VALUES ('sync', ?, ?, ?, 'running', 0, ?, ?, ?)
-	`, spec.VolumeID, spec.Destination, NowNs(), spec.PeerNodeID, spec.CorrelatedRunID, spec.Shallow)
+	`, spec.VolumeID, spec.Destination, NowNs(), spec.PeerNodeID, spec.CorrelatedRunID,
+		sql.NullBool{Valid: spec.PeerNodeID.Valid})
 	if err != nil {
 		return 0, nil, fmt.Errorf("insert sync run: %w", err)
 	}
