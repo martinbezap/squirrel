@@ -47,8 +47,12 @@ type layout[O operations] interface {
 	// reconcile settles, once at push start, whatever an earlier push left
 	// in flight on the destination, so translate reads settled records.
 	reconcile(ctx context.Context, rep *Report, volumeID, runID int64) error
-	// translate turns the plan into this layout's operations. It reads
-	// squirrel's records and writes nothing: a dry run is translate alone.
+	// checkRecords refuses a destination that lacks what a push of the
+	// volume would leave out on the strength of a record. With withdraw set,
+	// what it finds missing loses the proof it gave.
+	checkRecords(ctx context.Context, volumeID int64, withdraw bool) error
+	// translate turns the plan into this layout's operations. It writes
+	// nothing.
 	translate(ctx context.Context, p pushPlan) (O, error)
 	// execute performs the operations and records each confirmed one.
 	execute(ctx context.Context, rep *Report, runID int64, ops O) error
@@ -72,10 +76,10 @@ type pushTarget struct {
 
 // pushThrough is the single push driver every layout shares:
 //
-//	requireIndexedVolume → markers → begin run → reconcile → plan → translate → execute → seal → advance → finish → ride-along
+//	requireIndexedVolume → markers → begin run → reconcile → check records → plan → translate → execute → seal → advance → finish → ride-along
 //
-// A dry run stops after translate and reports the operations' preview; it
-// writes no runs row.
+// A dry run checks the records without withdrawing, stops after translate and
+// reports the operations' preview; it writes no runs row.
 func pushThrough[O operations](ctx context.Context, t pushTarget, l layout[O], opts Options) (rep Report, err error) {
 	rep = Report{Volume: t.vol.Name, Destination: t.dest.Name, Layout: t.dest.Layout}
 	defer func() {
@@ -121,6 +125,9 @@ func pushThrough[O operations](ctx context.Context, t pushTarget, l layout[O], o
 // then reports the translation's preview. The watermark rule still reads
 // the destination, so a dry run refuses exactly what a push would.
 func previewPush[O operations](ctx context.Context, t pushTarget, l layout[O], rep *Report, volID int64) error {
+	if err := l.checkRecords(ctx, volID, false); err != nil {
+		return err
+	}
 	p, err := planPush(ctx, t, l, volID, false)
 	if err != nil {
 		return err
@@ -142,6 +149,9 @@ func previewPush[O operations](ctx context.Context, t pushTarget, l layout[O], r
 func landPush[O operations](ctx context.Context, t pushTarget, l layout[O], rep *Report, volID, runID int64) error {
 	rep.Status = store.RunStatusFailed
 	if err := l.reconcile(ctx, rep, volID, runID); err != nil {
+		return err
+	}
+	if err := l.checkRecords(ctx, volID, true); err != nil {
 		return err
 	}
 	p, err := planPush(ctx, t, l, volID, true)
@@ -202,9 +212,11 @@ func planPush[O operations](ctx context.Context, t pushTarget, l layout[O], volI
 //  1. no successful sync of this (volume, destination): 0, once the
 //     layout's firstPush gate passes;
 //  2. the last success left its landing evidence: that run's id;
-//  3. the evidence is absent but the destination is a fresh start
+//  3. the evidence is absent and the destination was reset since that run:
+//     as with no successful sync;
+//  4. the evidence is absent but the destination is a fresh start
 //     (freshStart): 0;
-//  4. otherwise refuse, because a delta computed against a history this
+//  5. otherwise refuse, because a delta computed against a history this
 //     destination no longer shows would silently skip content.
 func pushWatermark[O operations](ctx context.Context, t pushTarget, l layout[O], volID int64) (int64, error) {
 	last, err := t.store.LatestSuccessfulSyncRun(ctx, volID, t.dest.Name)
@@ -220,6 +232,13 @@ func pushWatermark[O operations](ctx context.Context, t pushTarget, l layout[O],
 	}
 	if landed {
 		return last.ID, nil
+	}
+	reset, err := t.store.LatestDestinationResetRunID(ctx, t.dest.Name)
+	if err != nil {
+		return 0, err
+	}
+	if reset > last.ID {
+		return 0, l.firstPush(ctx, volID)
 	}
 	fresh, err := freshStart(ctx, t, l)
 	if err != nil {

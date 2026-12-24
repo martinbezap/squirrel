@@ -7,8 +7,10 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -36,19 +38,21 @@ const PacksDirName = "packs"
 // packMapPrefix names a run's placement map under PacksDirName.
 const packMapPrefix = "map-"
 
-// PlacementEntry is one line of a placement map: where a single newly
-// packed content lives inside its pack's uncompressed tar. JSON-encoded
+// PlacementEntry is one line of a placement map: where a single packed
+// content lives inside its pack's uncompressed tar. JSON-encoded
 // with exactly these fields in this order, one object per line (JSONL).
 //
 //	{"blake3":"<64 hex>","pack":"<64 hex>","offset":512,"length":123}
 //
-// Replaying a volume's manifest segments (path→blake3) together with every
-// placement map (blake3→pack, offset, length; the highest run id wins)
-// reconstructs path → hash → (pack, offset, length): decompress packs/<pack> with stock zstd, then the
-// member's bytes are the offset..offset+length slice of the uncompressed
-// tar (equivalently, the tar member named <blake3>). The format is stable
-// so a small external script can recover data from the destination without
-// squirrel.
+// A run's map lists every packed content its segment names as present, and
+// every member of each pack recorded by a run that no successful sync of that
+// run's volume has followed. Replaying a volume's manifest segments
+// (path→blake3) together with every placement map (blake3→pack, offset,
+// length; the highest run id wins) reconstructs path → hash → (pack, offset,
+// length): decompress packs/<pack> with stock zstd, then the member's bytes
+// are the offset..offset+length slice of the uncompressed tar (equivalently,
+// the tar member named <blake3>). The format is stable so a small external
+// script can recover data from the destination without squirrel.
 type PlacementEntry struct {
 	Blake3 string `json:"blake3"`
 	Pack   string `json:"pack"`
@@ -56,11 +60,10 @@ type PlacementEntry struct {
 	Length int64  `json:"length"`
 }
 
-// encodePlacementMap renders placements as JSONL in the given order, which
-// is deterministic (packs are built over hash-sorted content, members
-// stay in that order). An empty run encodes to an empty map; the map still
-// uploads so every successful run leaves the landing evidence the next
-// watermark check looks for.
+// encodePlacementMap renders placements as JSONL in the given order. No
+// placements encode to an empty map; the map still uploads so every
+// successful run leaves the landing evidence the next watermark check
+// looks for.
 func encodePlacementMap(placements []PlacementEntry) ([]byte, error) {
 	var out []byte
 	for _, p := range placements {
@@ -98,9 +101,10 @@ type PackPreview struct {
 
 // packedHandler pushes a volume to a packed destination. Content at or above
 // dest.PackThreshold lands as an object of its own; content below it is
-// bundled into immutable tar.zst packs. Each run writes a placement map
-// locating its newly packed content plus a per-volume manifest segment, so
-// the two together recover path → hash → bytes with no SQLite.
+// bundled into immutable tar.zst packs. Each object and pack is recorded as
+// it lands. Each run writes a placement map locating packed content plus a
+// per-volume manifest segment, so the two together recover path → hash →
+// bytes with no SQLite.
 //
 // Durability: this handler uploads objects and packs, records each with the
 // fingerprint its landing confirmed, and advances the destination durability
@@ -148,8 +152,7 @@ func (h *packedHandler) Push(ctx context.Context, opts Options) (Report, error) 
 // packedOps is the packed translation of a plan: the large content routed
 // to per-hash objects, with the count of contents the destination already
 // records, and the small content still to be packed (hash-sorted, so
-// assembly is deterministic). execute fills in the packs it landed, which
-// seal records.
+// assembly is deterministic).
 type packedOps struct {
 	objects  objectUploads
 	members  []store.PathDelta
@@ -157,16 +160,6 @@ type packedOps struct {
 	// beyondDelta counts the planned contents that only the destination's
 	// missing records put in the plan.
 	beyondDelta int64
-
-	packs      []landedPack
-	placements []PlacementEntry
-}
-
-// landedPack is one pack execute landed: the rows to record, and the
-// fingerprint the landing confirmed, nil while capture must read one.
-type landedPack struct {
-	write       store.PackWrite
-	fingerprint *remoteChecksum
 }
 
 // preview reports the object side on rep.Transfer and the pack side on
@@ -219,42 +212,171 @@ func (h *packedHandler) translate(ctx context.Context, p pushPlan) (*packedOps, 
 	}, nil
 }
 
+// checkRecords looks at the root for every object and pack recorded on the
+// destination, at its recorded size. A root that lacks one the volume relies
+// on is another root, or was wiped or damaged.
+func (h *packedHandler) checkRecords(ctx context.Context, volumeID int64, withdraw bool) error {
+	lacking, err := h.lackingUploads(ctx, volumeID)
+	if err != nil {
+		return err
+	}
+	var withdrawErr error
+	if withdraw {
+		withdrawErr = h.withdrawProof(ctx, lacking)
+	}
+	return errors.Join(h.refuseLacking(lacking), withdrawErr)
+}
+
+// lackingUploads lists the records whose object or pack the root does not
+// hold.
+func (h *packedHandler) lackingUploads(ctx context.Context, volumeID int64) ([]store.RecordedUpload, error) {
+	recorded, err := h.store.ListRecordedUploads(ctx, volumeID, h.dest.Name)
+	if err != nil || len(recorded) == 0 {
+		return nil, err
+	}
+	objects, err := h.fileSizes(ctx, ObjectsDirName)
+	if err != nil {
+		return nil, err
+	}
+	packs, err := h.fileSizes(ctx, PacksDirName)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(recorded, func(r store.RecordedUpload) bool {
+		held := objects
+		if r.PackID != 0 {
+			held = packs
+		}
+		size, ok := held[path.Base(h.uploadName(r))]
+		return ok && size == r.Size
+	}), nil
+}
+
+func (h *packedHandler) uploadName(r store.RecordedUpload) string {
+	if r.PackID != 0 {
+		return h.packName(r.Key)
+	}
+	return h.objectName(r.Key)
+}
+
+// withdrawProof does for the lacking records what a verify pass does for the
+// artifacts it finds missing.
+func (h *packedHandler) withdrawProof(ctx context.Context, lacking []store.RecordedUpload) error {
+	pass := &packedPass{s: h.store, dest: h.dest, lostIn: map[int64]bool{}}
+	done := map[string]bool{}
+	var err error
+	for _, r := range lacking {
+		name := h.uploadName(r)
+		if done[name] {
+			continue
+		}
+		done[name] = true
+		if r.PackID != 0 {
+			err = pass.losePack(ctx, store.RemotePackRecord{RemotePack: store.RemotePack{PackID: r.PackID}})
+		} else {
+			err = pass.loseObject(ctx, store.RemoteObjectRecord{RemoteObject: store.RemoteObject{ContentID: r.ContentID}})
+		}
+		if err != nil {
+			break
+		}
+	}
+	return errors.Join(err, demoteVolumes(ctx, h.store, h.dest.Name, pass.lostIn))
+}
+
+func (h *packedHandler) refuseLacking(lacking []store.RecordedUpload) error {
+	files := map[int64]int64{}
+	var first string
+	for _, r := range lacking {
+		if r.Files == 0 {
+			continue
+		}
+		files[r.ContentID] = r.Files
+		if first == "" {
+			first = h.uploadName(r)
+		}
+	}
+	if len(files) == 0 {
+		return nil
+	}
+	var total int64
+	for _, n := range files {
+		total += n
+	}
+	return fmt.Errorf("destination %q: the root at %s lacks %d file(s) squirrel records uploading there, the first in %s, so it is another root, or was wiped or damaged. Put the right root or the missing files back, then run `squirrel verify %s`. Otherwise restore the files that exist only there and run `squirrel index`, then run `squirrel destination reset %s` and sync each volume with `--init`: %w",
+		h.dest.Name, h.art.where("."), total, first, h.dest.Name, h.dest.Name, ErrRefused)
+}
+
+// fileSizes lists the files of a destination-root directory with their
+// sizes; a root or directory that is not there holds none.
+func (h *packedHandler) fileSizes(ctx context.Context, dir string) (map[string]int64, error) {
+	var entries []entry
+	tr, err := h.art.root(ctx, 0)
+	if err == nil {
+		_, err = tr.Stat(ctx, dir)
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err == nil {
+		entries, err = tr.List(ctx, dir)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("destination %q: list %s/: %w", h.dest.Name, dir, err)
+	}
+	sizes := make(map[string]int64, len(entries))
+	for _, e := range entries {
+		if e.kind == kindFile {
+			sizes[e.name] = e.size
+		}
+	}
+	return sizes, nil
+}
+
 // execute lands the large content as objects, then assembles and uploads
-// the small content's packs. Nothing about the packs is recorded in the
-// store yet: seal does that once the map and segment landed.
+// the small content's packs, recording each as it lands.
 func (h *packedHandler) execute(ctx context.Context, rep *Report, runID int64, ops *packedOps) error {
 	rep.Changed = knownChanged(rep.Changed.Int64 + ops.beyondDelta)
 	if err := h.uploadObjects(ctx, rep, runID, ops.objects); err != nil {
 		return err
 	}
-	packs, placements, err := h.assembleAndUploadPacks(ctx, rep, runID, ops.members)
-	if err != nil {
-		return err
-	}
-	ops.packs, ops.placements = packs, placements
-	return nil
+	return h.uploadPacks(ctx, rep, runID, ops.members)
 }
 
 // seal writes the placement map (the layout's landing evidence) and the
-// manifest segment, then records the packs and their fingerprints.
-// A pack_members row therefore always has its bytes, and their location,
-// offsite, and a run that failed earlier left nothing here to re-pack.
-func (h *packedHandler) seal(ctx context.Context, rep *Report, runID int64, p pushPlan, ops *packedOps) error {
-	if err := h.uploadPlacementMap(ctx, ops.placements, runID); err != nil {
+// manifest segment.
+func (h *packedHandler) seal(ctx context.Context, _ *Report, runID int64, p pushPlan, _ *packedOps) error {
+	placements, err := h.mapPlacements(ctx, p.delta)
+	if err != nil {
 		return err
 	}
-	if err := h.uploadSegment(ctx, p.delta, runID); err != nil {
+	if err := h.uploadPlacementMap(ctx, placements, runID); err != nil {
 		return err
 	}
-	writes := make([]store.PackWrite, len(ops.packs))
-	for i, lp := range ops.packs {
-		writes[i] = lp.write
+	return h.uploadSegment(ctx, p.delta, runID)
+}
+
+// mapPlacements is what this run's placement map lists, read from the
+// records of the packs on the destination (see store.ListMapPlacements),
+// so a pack an earlier, failed run landed gets its lines too.
+func (h *packedHandler) mapPlacements(ctx context.Context, delta []store.PathDelta) ([]PlacementEntry, error) {
+	var named []int64
+	for _, d := range plannedUploads(delta) {
+		named = append(named, d.ContentID)
 	}
-	if err := h.store.InsertPacks(ctx, writes); err != nil {
-		return fmt.Errorf("record packs for run %d: %w", runID, err)
+	recorded, err := h.store.ListMapPlacements(ctx, h.dest.Name, named)
+	if err != nil {
+		return nil, fmt.Errorf("list placements on %q: %w", h.dest.Name, err)
 	}
-	h.recordPackUploads(ctx, rep, runID, ops.packs)
-	return nil
+	out := make([]PlacementEntry, len(recorded))
+	for i, r := range recorded {
+		out[i] = PlacementEntry{
+			Blake3: hex.EncodeToString(r.Blake3),
+			Pack:   hex.EncodeToString(r.PackKey),
+			Offset: r.ByteOffset,
+			Length: r.ByteLength,
+		}
+	}
+	return out, nil
 }
 
 // advanceMethod closes the durability seam: the vector advances as
@@ -291,39 +413,6 @@ func (h *packedHandler) advanceMethod(ctx context.Context, rep *Report, p pushPl
 	return store.VerifyMethodPresenceSize, nil
 }
 
-// recordPackUploads records a per-destination upload row for each landed
-// pack, with the fingerprint its landing confirmed. A pack that landed without
-// one stays pending (checksum NULL) with a warning — never a fabricated value.
-// The whole-pair pending tally is what advanceMethod gates the vector advance
-// on, so this returns nothing.
-func (h *packedHandler) recordPackUploads(ctx context.Context, rep *Report, runID int64, packs []landedPack) {
-	var pending int
-	for _, lp := range packs {
-		w := lp.write
-		pack, err := h.store.GetPackByKey(ctx, w.Pack.PackKey)
-		if err != nil {
-			rep.Warnings = append(rep.Warnings, fmt.Sprintf("look up recorded pack %s: %v", hex.EncodeToString(w.Pack.PackKey), err))
-			continue
-		}
-		row := store.RemotePack{PackID: pack.ID, Destination: h.dest.Name, UploadedRunID: runID}
-		if cs := lp.fingerprint; cs != nil {
-			row.ChecksumAlgo = sql.NullString{String: cs.Algo, Valid: true}
-			row.Checksum = sql.NullString{String: cs.Value, Valid: true}
-			row.VerifiedAtNs = sql.NullInt64{Int64: store.NowNs(), Valid: true}
-		}
-		if err := h.store.InsertRemotePack(ctx, row); err != nil {
-			rep.Warnings = append(rep.Warnings, fmt.Sprintf("record pack upload %s: %v", hex.EncodeToString(w.Pack.PackKey), err))
-			continue
-		}
-		if row.Checksum.Valid {
-			rep.Fingerprints++
-			continue
-		}
-		pending++
-	}
-	h.art.warnUnfingerprinted(rep, PacksDirName, pending)
-}
-
 // landed reports whether runID's placement map is at the destination.
 // Every successful packed run uploads one (empty when no small content was
 // new), so its absence means the recorded history belongs to a different
@@ -354,31 +443,52 @@ func (h *packedHandler) routeBySize(planned []store.PathDelta) (large, small []s
 	return large, small
 }
 
-// assembleAndUploadPacks bundles the sorted small content into tar.zst
-// packs, staging and uploading one pack at a time so memory and disk stay
-// bounded regardless of corpus size. It returns the packs to record
-// locally and the placement entries for the run's map; nothing is recorded
-// in the store here (push does that only after the map and segment land).
-func (h *packedHandler) assembleAndUploadPacks(ctx context.Context, rep *Report, runID int64, small []store.PathDelta) ([]landedPack, []PlacementEntry, error) {
+// uploadPacks bundles the sorted small content into tar.zst packs, staging,
+// uploading and recording one pack at a time so memory and disk stay
+// bounded regardless of corpus size. A push that fails keeps every pack it
+// recorded, and the next one sends the rest.
+func (h *packedHandler) uploadPacks(ctx context.Context, rep *Report, runID int64, small []store.PathDelta) error {
 	level := zstdEncoderLevel(h.dest.ZstdLevel)
-	var packs []landedPack
-	var placements []PlacementEntry
+	var pending int
+	defer func() { h.art.warnUnfingerprinted(rep, PacksDirName, pending) }()
 	for i := 0; i < len(small); {
 		pack, next, err := h.buildOnePack(small, i, level)
 		if err != nil {
-			return nil, nil, err
+			return err
 		}
 		i = next
 		fingerprint, err := h.uploadPack(ctx, runID, pack)
 		if err != nil {
-			return nil, nil, err
+			return err
 		}
 		rep.Transfer.Transferred++
 		rep.Transfer.Bytes += pack.compressedSize
-		packs = append(packs, landedPack{write: pack.toWrite(runID), fingerprint: fingerprint})
-		placements = append(placements, pack.placements()...)
+		if err := h.recordPack(ctx, runID, pack, fingerprint); err != nil {
+			return err
+		}
+		if fingerprint != nil {
+			rep.Fingerprints++
+		} else {
+			pending++
+		}
 	}
-	return packs, placements, nil
+	return nil
+}
+
+// recordPack records a pack whose landing is confirmed, with the
+// fingerprint that confirmation gave. Without one the pack stays pending
+// (checksum NULL).
+func (h *packedHandler) recordPack(ctx context.Context, runID int64, pack assembledPack, cs *remoteChecksum) error {
+	upload := store.RemotePack{Destination: h.dest.Name, UploadedRunID: runID}
+	if cs != nil {
+		upload.ChecksumAlgo = sql.NullString{String: cs.Algo, Valid: true}
+		upload.Checksum = sql.NullString{String: cs.Value, Valid: true}
+		upload.VerifiedAtNs = sql.NullInt64{Int64: store.NowNs(), Valid: true}
+	}
+	if err := h.store.RecordPack(ctx, pack.toWrite(runID), upload); err != nil {
+		return fmt.Errorf("record pack %s: %w", hex.EncodeToString(pack.key), err)
+	}
+	return nil
 }
 
 // buildOnePack assembles content from srcs starting at index start into a
@@ -489,11 +599,9 @@ type packSource struct {
 }
 
 // packedMember is a content's placement inside a pack under assembly: the
-// data offset and length in the uncompressed tar, plus the identity needed
-// for the local row and the placement map.
+// data offset and length in the uncompressed tar, and the content's id.
 type packedMember struct {
 	contentID int64
-	blake3    []byte
 	offset    int64
 	length    int64
 }
@@ -521,25 +629,10 @@ func (p assembledPack) toWrite(runID int64) store.PackWrite {
 		Pack: store.Pack{
 			PackKey:      p.key,
 			SizeBytes:    p.compressedSize,
-			MemberCount:  int64(len(p.members)),
 			CreatedRunID: runID,
 		},
 		Members: members,
 	}
-}
-
-func (p assembledPack) placements() []PlacementEntry {
-	hexKey := hex.EncodeToString(p.key)
-	out := make([]PlacementEntry, len(p.members))
-	for i, m := range p.members {
-		out[i] = PlacementEntry{
-			Blake3: hex.EncodeToString(m.blake3),
-			Pack:   hexKey,
-			Offset: m.offset,
-			Length: m.length,
-		}
-	}
-	return out
 }
 
 // countWriter counts the bytes written through it, so pack assembly can
@@ -574,7 +667,8 @@ type packWriter struct {
 // newPackWriter wires tar → uncompressed counter → zstd → compressed
 // counter → (dst, hasher). Concurrency is pinned to one so the compressed
 // bytes — and thus the pack key — are reproducible for a given input and
-// level, making retry within a run idempotent.
+// level: a retry that rebuilds a pack whose record is missing finds its
+// bytes already at their name.
 func newPackWriter(dst io.Writer, level zstd.EncoderLevel) (*packWriter, error) {
 	hasher := blake3.New()
 	ccount := &countWriter{w: io.MultiWriter(dst, hasher)}
@@ -629,7 +723,6 @@ func (p *packWriter) add(src packSource) error {
 	}
 	p.members = append(p.members, packedMember{
 		contentID: src.contentID,
-		blake3:    src.blake3,
 		offset:    offset,
 		length:    src.size,
 	})

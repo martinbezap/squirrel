@@ -44,8 +44,16 @@ A full recovery is: replay every segment, then fetch the content of each
 
 ## Placement map format
 
-Each `packs/map-<run>` is JSONL — one JSON object per newly packed content, in the
-pack's member order:
+Each `packs/map-<run>` is JSONL — one JSON object for a content in a pack, grouped
+by pack and in each pack's member order. A run's map lists:
+
+- every content its segment names as `present` that the destination holds in a
+  pack, whichever run packed it, and
+- every content of each pack that a run packed and no successful sync of that
+  run's volume has followed: the run's own packs, and those of earlier runs that
+  failed.
+
+So a content can have a line in many maps.
 
 ```json
 {"blake3":"26e7…e5ad","pack":"9f3a…1c02","offset":512,"length":123}
@@ -68,7 +76,8 @@ You need the destination's files, `zstd` and `tar`. To recover one file:
 2. **Locate** that hash in the newest `packs/map-*` that lists it (the highest run
    number) to get its `pack`; an older map can name a pack that is gone. A hash
    with no map entry is an object of its own: the file is `objects/<blake3>`, byte
-   for byte, and you are done.
+   for byte, and you are done. If the pack the map names is gone, the file is
+   `objects/<blake3>` too.
 3. **Extract** it from the pack, where the member is named by its hash:
 
    ```sh

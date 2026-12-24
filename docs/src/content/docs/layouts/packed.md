@@ -34,7 +34,7 @@ own.
 <dest.root>/
   objects/<blake3>          # one large file's raw bytes, shared by all volumes
   packs/<pack-key>          # a tar.zst archive of small files
-  packs/map-<run>           # where run <run> put each file it packed
+  packs/map-<run>           # which pack holds the files run <run> lists
   pictures/index/run-<run>  # what run <run> changed in the volume "pictures"
 ```
 
@@ -45,7 +45,8 @@ own.
   compressed with zstd. The name is the BLAKE3 of the compressed bytes. Content
   the destination already holds is not packed again.
 - **`packs/map-<run>`** — the run's [placement map](/squirrel/reference/formats/#placement-map-format):
-  which pack holds each newly packed content.
+  which pack holds each content the run names, and each one in a pack that an
+  earlier, failed run left.
 - **`<volume>/index/run-<run>`** — the run's
   [manifest segment](/squirrel/reference/formats/#manifest-segment-format): the
   path changes of one volume. Replaying the segments in run order gives the
@@ -65,6 +66,15 @@ sent again. The run counts as
 changed in the [run history](/squirrel/concepts/runs/), `--dry-run` reports
 these files too, and the run's manifest segment still lists only the changed
 paths: earlier segments map the others.
+
+Before a push leaves a file out because the destination records it, squirrel
+lists `objects/` and `packs/` at the root and looks for every recorded object and
+pack, at its recorded size. Each one the root lacks loses its verified mark, so
+[`offload`](/squirrel/guides/offloading/) no longer deletes a file on its word.
+If a present file of the volume needs one, the push is also refused before it
+sends anything. `--dry-run` is refused the same way, and writes nothing.
+[Repairing a lost object or pack](/squirrel/guides/verification/#repairing-a-lost-object-or-pack)
+has the ways back, and what to restore before you reset the destination.
 
 After [`squirrel destination reset`](/squirrel/guides/recovery/#resetting-a-wrecked-destination)
 on a root that kept its files, the next sync therefore sends and records every
@@ -95,8 +105,14 @@ which writes the volume marker and, on a `local` disk, creates a missing root.
 ## When a run counts
 
 A run succeeds only when every object, every pack, the map and the segment have
-landed. A failed run may leave files that no segment names. They are harmless,
-and the next run sends only what is still missing.
+landed. Each object and pack is recorded as soon as it has landed, so a failed run
+keeps what it sent: the next run sends only what is still missing,
+[`verify`](/squirrel/guides/verification/) already checks the rest, and the next
+successful run's map lists those packs.
+
+A run that dies between a landing and its record leaves a file no record names.
+A later push of the same content finds it at its name, checks it and records it.
+If the content changed in between, the file stays unused and does no harm.
 
 The [durability evidence](/squirrel/guides/offloading/) advances when, on top of
 that, every file of the volume has a
@@ -111,6 +127,26 @@ all the same, but fingerprints nothing. The run succeeds with a warning, and the
 destination cannot free space through [offload](/squirrel/guides/offloading/). A
 hash command added later does not fingerprint those files. See
 [servers without a hash command](/squirrel/guides/verification/#servers-without-a-hash-command).
+
+## One machine pushes a volume
+
+One machine pushes each volume to a packed destination. Two would mix their run
+numbers in the volume and rotate each other's index snapshots away. The volume's
+`.squirrel-volume` marker names the node that wrote it, and a push from an index
+of another node is refused, with `--init` too. A marker without a node name
+passes.
+
+A machine that replaces the old one
+[recovers its index](/squirrel/guides/recovery/) with
+`squirrel recover --from <destination>`, which keeps the node name, and pushes
+on. That takes an [index snapshot](/squirrel/configuration/index-snapshots/) at
+the destination. There is none with `[backups] cloud = false`, or when no sync
+there has succeeded. Then, and for any other machine, the way out is a
+destination `root` of its own, which gets everything uploaded again.
+
+An index takes its node name from
+[`node_name`](/squirrel/reference/configuration/) when it is created. Changing the
+setting later does not rename it.
 
 ## Using it
 

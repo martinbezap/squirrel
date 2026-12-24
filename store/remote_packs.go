@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 )
 
@@ -26,29 +27,80 @@ type RemotePack struct {
 	VerifiedAtNs  sql.NullInt64
 }
 
-// InsertRemotePack records one freshly uploaded pack, with the checksum
-// pair NULL when the landing produced no fingerprint. A pack's bytes are
-// content-global and uploaded at most once per destination, so a second
-// insert for the same (pack, destination) fails on the primary key and the
-// record future verifications compare against stays.
-func (s *Store) InsertRemotePack(ctx context.Context, p RemotePack) error {
+// validate reports whether the record names a destination and carries its
+// checksum pair whole.
+func (p RemotePack) validate() error {
 	if p.Destination == "" {
-		return fmt.Errorf("InsertRemotePack: destination must be non-empty")
+		return fmt.Errorf("destination must be non-empty")
 	}
 	if p.ChecksumAlgo.Valid != p.Checksum.Valid {
-		return fmt.Errorf("InsertRemotePack: checksum_algo and checksum must be set together")
+		return fmt.Errorf("checksum_algo and checksum must be set together")
 	}
 	if p.ChecksumAlgo.Valid && (p.ChecksumAlgo.String == "" || p.Checksum.String == "") {
-		return fmt.Errorf("InsertRemotePack: checksum_algo and checksum must be non-empty when set")
-	}
-	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO remote_packs (pack_id, destination, uploaded_run_id, checksum_algo, checksum, verified_at_ns)
-		VALUES (?, ?, ?, ?, ?, ?)
-	`, p.PackID, p.Destination, p.UploadedRunID, p.ChecksumAlgo, p.Checksum, p.VerifiedAtNs)
-	if err != nil {
-		return fmt.Errorf("insert remote pack: %w", err)
+		return fmt.Errorf("checksum_algo and checksum must be non-empty when set")
 	}
 	return nil
+}
+
+const insertRemotePack = `
+	INSERT INTO remote_packs (pack_id, destination, uploaded_run_id, checksum_algo, checksum, verified_at_ns)
+	VALUES (?, ?, ?, ?, ?, ?)`
+
+// values are the record's columns in insertRemotePack's order.
+func (p RemotePack) values() []any {
+	return []any{p.PackID, p.Destination, p.UploadedRunID, p.ChecksumAlgo, p.Checksum, p.VerifiedAtNs}
+}
+
+// PackPlacement is where one content sits on a destination: the pack that
+// holds it and the member's data span in the pack's uncompressed tar.
+type PackPlacement struct {
+	Blake3     []byte
+	PackKey    []byte
+	ByteOffset int64
+	ByteLength int64
+}
+
+// ListMapPlacements returns the placements a run's map on destination lists,
+// ordered by pack key and offset:
+//
+//   - every member of a pack recorded there by a run that no successful sync
+//     of that run's volume has followed, the running one's own packs among
+//     them, and
+//   - every content of contentIDs that a pack recorded there holds.
+func (s *Store) ListMapPlacements(ctx context.Context, destination string, contentIDs []int64) ([]PackPlacement, error) {
+	ids, err := json.Marshal(contentIDs)
+	if err != nil {
+		return nil, fmt.Errorf("encode content ids: %w", err)
+	}
+	return queryRows(ctx, s.db, `
+		WITH last_success AS (
+			SELECT volume_id, MAX(id) AS run_id FROM runs
+			WHERE destination = ?1 AND kind = 'sync' AND status = 'success'
+			GROUP BY volume_id
+		)
+		SELECT c.blake3, p.pack_key, pm.byte_offset, pm.byte_length
+		FROM remote_packs rp
+		JOIN runs u ON u.id = rp.uploaded_run_id
+		LEFT JOIN last_success l ON l.volume_id = u.volume_id
+		JOIN pack_members pm ON pm.pack_id = rp.pack_id
+		JOIN packs p ON p.id = rp.pack_id
+		JOIN contents c ON c.id = pm.content_id
+		WHERE rp.destination = ?1 AND rp.uploaded_run_id > COALESCE(l.run_id, 0)
+		UNION
+		SELECT c.blake3, p.pack_key, pm.byte_offset, pm.byte_length
+		FROM json_each(?2) named
+		CROSS JOIN pack_members pm ON pm.content_id = named.value
+		JOIN remote_packs rp ON rp.pack_id = pm.pack_id AND rp.destination = ?1
+		JOIN packs p ON p.id = pm.pack_id
+		JOIN contents c ON c.id = pm.content_id
+		ORDER BY 2, 3
+	`, scanPackPlacement, destination, string(ids))
+}
+
+func scanPackPlacement(s rowScanner) (PackPlacement, error) {
+	var p PackPlacement
+	err := s.Scan(&p.Blake3, &p.PackKey, &p.ByteOffset, &p.ByteLength)
+	return p, err
 }
 
 // MarkRemotePackVerified stamps verified_at_ns after a verification pass

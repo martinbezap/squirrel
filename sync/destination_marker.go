@@ -11,6 +11,7 @@ import (
 	"path"
 	"time"
 
+	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/volmark"
 )
 
@@ -38,9 +39,9 @@ func (h *destinationRoot) gateOnMarker(ctx context.Context, rep *Report, volumeI
 // root: the destination's <volume>/.squirrel-volume must name this volume.
 // A missing marker is written only under init, and a marker naming another
 // volume, or one that does not parse, is always refused and never
-// overwritten. A local root that does not exist yet is created under init,
-// so a first push can land on an empty disk, and refused like a missing
-// marker otherwise.
+// overwritten; so is, on a packed destination, one naming another node. A
+// local root that does not exist yet is created under init, so a first push
+// can land on an empty disk, and refused like a missing marker otherwise.
 func (h *destinationRoot) ensureMarker(ctx context.Context, init bool) error {
 	if err := h.ensureLocalRoot(ctx, init); err != nil {
 		return err
@@ -53,7 +54,7 @@ func (h *destinationRoot) ensureMarker(ctx context.Context, init bool) error {
 	data, err := readSmallFile(ctx, tr, name, maxMarkerBytes)
 	switch {
 	case err == nil:
-		return h.checkMarker(name, data)
+		return h.checkMarker(ctx, name, data)
 	case !errors.Is(err, fs.ErrNotExist):
 		return fmt.Errorf("destination %q: read %s: %w", h.dest.Name, name, err)
 	case !init:
@@ -80,7 +81,7 @@ func (h *destinationRoot) ensureLocalRoot(ctx context.Context, init bool) error 
 }
 
 // bootstrapHint is what a refusal over a missing root or marker asks for.
-// A volume that synced to the destination before points at an unmounted
+// A volume that synced to the destination since its last reset points at an unmounted
 // disk or a moved root, not at --init, which would bootstrap a new, empty
 // destination in its place.
 func (h *destinationRoot) bootstrapHint(ctx context.Context) string {
@@ -95,11 +96,15 @@ func (h *destinationRoot) volumeSyncedBefore(ctx context.Context) bool {
 	if err != nil {
 		return false
 	}
-	_, err = h.store.LatestSuccessfulSyncRun(ctx, v.ID, h.dest.Name)
-	return err == nil
+	last, err := h.store.LatestSuccessfulSyncRun(ctx, v.ID, h.dest.Name)
+	if err != nil {
+		return false
+	}
+	reset, err := h.store.LatestDestinationResetRunID(ctx, h.dest.Name)
+	return err == nil && reset < last.ID
 }
 
-func (h *destinationRoot) checkMarker(name string, data []byte) error {
+func (h *destinationRoot) checkMarker(ctx context.Context, name string, data []byte) error {
 	m, err := volmark.Parse(data)
 	if err != nil {
 		return fmt.Errorf("destination %q: %w at %s: %w", h.dest.Name, err, h.where(name), ErrRefused)
@@ -108,7 +113,25 @@ func (h *destinationRoot) checkMarker(name string, data []byte) error {
 		return fmt.Errorf("destination %q: %s at %s names volume %q, want %q (refusing to sync over a different volume's tree): %w",
 			h.dest.Name, volmark.MarkerName, h.where(name), m.Volume, h.volumeDir, ErrRefused)
 	}
-	return nil
+	if h.dest.Layout != config.LayoutPacked || m.Node == "" {
+		return nil
+	}
+	return h.checkPusher(ctx, name, m.Node)
+}
+
+// checkPusher holds a volume on a packed destination to the node that
+// pushes it: two indexes would mix their run numbers in the volume and
+// rotate each other's index snapshots away.
+func (h *destinationRoot) checkPusher(ctx context.Context, name, node string) error {
+	self, err := h.store.GetSelfNode(ctx)
+	if err != nil {
+		return fmt.Errorf("destination %q: resolve self node: %w", h.dest.Name, err)
+	}
+	if node == self.Name {
+		return nil
+	}
+	return fmt.Errorf("destination %q: %s at %s says node %q pushes volume %q, and this index belongs to node %q, but one node pushes a volume to a packed destination. If this machine replaces %q and the destination holds its index snapshot, recover it with `squirrel recover --from %s`; otherwise give this machine a destination root of its own: %w",
+		h.dest.Name, volmark.MarkerName, h.where(name), node, h.volumeDir, self.Name, node, h.dest.Name, ErrRefused)
 }
 
 // writeMarker stages the marker, then renames it onto name, so a write
