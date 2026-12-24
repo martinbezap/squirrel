@@ -328,8 +328,12 @@ func TestNativeContentWithoutServerHash(t *testing.T) {
 	if !strings.Contains(strings.Join(rep.Warnings, "\n"), "without a fingerprint") {
 		t.Fatalf("warnings = %v, want the pending fingerprints named", rep.Warnings)
 	}
-	if comps := volumeComponents(t, f.store, "pics", "vault"); len(comps) != 0 {
-		t.Fatalf("vector = %+v, want none while a fingerprint is pending", comps)
+	comps := volumeComponents(t, f.store, "pics", "vault")
+	if len(comps) != 1 || comps[0].VerifyMethod != store.VerifyMethodPresenceSize {
+		t.Fatalf("vector = %+v, want presence+size while a fingerprint is pending", comps)
+	}
+	if n := f.eligible(t); n != 0 {
+		t.Errorf("offload preview counts %d file(s) as safe, want none", n)
 	}
 }
 
