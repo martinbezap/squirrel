@@ -170,7 +170,7 @@ func printSyncReport(w io.Writer, rep sync.Report, runErr error, reverse bool) {
 		// Quote the args: a contested path may contain whitespace
 		// (validateRelPath allows it), which would otherwise split into
 		// several shell words when the operator copy-pastes the hint.
-		fmt.Fprintf(w, "    resolve with: squirrel conflicts resolve %q %q\n", rep.Volume, c.Path)
+		fmt.Fprintf(w, "    resolve on %s with: squirrel conflicts resolve %q %q, then sync again here\n", rep.Destination, rep.Volume, c.Path)
 	}
 	for _, ff := range r.FailedFiles {
 		// Some errors belong to the whole transfer and have no Object.
