@@ -134,7 +134,10 @@ the stock `age -d -i key.txt` reads it. Squirrel only ever adds a key at the
 end, through a temporary file and a rename, readable only by its owner. A
 comparison with a kit ignores comments and blank lines. Squirrel also accepts
 white space around a line, as a saved kit may carry it; `age` refuses it, so
-remove it before opening a file with `age`.
+remove it before opening a file with `age`. Squirrel refuses a comment that
+holds a secret key, since a joined line would hide the key there, and a key
+that appears twice, since new files would go to the wrong one. `age` skips
+such a comment without a word.
 
 - **The last key encrypts every new file.** Encrypting needs only a key's
   public half, which squirrel derives in memory and never writes.
