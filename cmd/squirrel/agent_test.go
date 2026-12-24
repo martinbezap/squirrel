@@ -79,6 +79,9 @@ func startAgentCLI(t *testing.T, configPath string) (cancel func(), addr string)
 
 	addr = waitForBanner(t, buf)
 	return func() {
+		// A connection the client dialled and never used would hold the
+		// server's shutdown for its whole drain grace.
+		http.DefaultClient.CloseIdleConnections()
 		c()
 		select {
 		case err := <-done:
