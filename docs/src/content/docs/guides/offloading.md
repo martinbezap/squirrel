@@ -54,11 +54,10 @@ squirrel only finds that out when it pushes there.
 
 ## Kopia destinations
 
-A [kopia destination](/squirrel/layouts/kopia/) is a second backup in another
-tool's format, and belongs in `sync_to`. It never frees your disk: kopia deletes
-old snapshots by its own rules, so a file that is gone from the disk disappears
-from the repository too. That includes a file you offload on the strength of
-your other destinations: over time, the kopia repository loses it.
+A [kopia destination](/squirrel/layouts/kopia/) belongs in `sync_to`: it never
+frees your disk, and over time it loses every file that is gone from the disk,
+offloaded ones included. [What it proves](/squirrel/layouts/kopia/#what-it-proves)
+says why.
 
 ## The durability gate
 
