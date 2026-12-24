@@ -36,11 +36,14 @@ type archiveRestore struct {
 	// fetchTo copies one destination-root artifact over the local file at
 	// localPath.
 	fetchTo func(ctx context.Context, name, localPath string) error
-	vol     *config.Volume
-	dest    *config.Destination
-	volID   int64
-	placer  restorePlacer
-	dryRun  bool
+	// tr is the destination's read-only transport, nil on a dry run and on
+	// a destination read through rclone.
+	tr     transport
+	vol    *config.Volume
+	dest   *config.Destination
+	volID  int64
+	placer restorePlacer
+	dryRun bool
 }
 
 // restoreArchive orchestrates one content-addressed or packed restore: it
@@ -50,14 +53,14 @@ type archiveRestore struct {
 // reason. Read-only against the index and destination throughout.
 func restoreArchive(ctx context.Context, s *store.Store, rcl *Rclone, vol *config.Volume, dest *config.Destination, volID, runID int64, targetInPlace bool, opts RestoreOptions, rep *Report) error {
 	rep.RunID = runID
-	fetchTo, release, err := archiveFetcher(ctx, rcl, dest, opts.DryRun)
+	fetchTo, tr, release, err := archiveFetcher(ctx, rcl, dest, opts.DryRun)
 	if err != nil {
 		finishRestore(ctx, s, opts.DryRun, runID, rep, err)
 		return err
 	}
 	defer release()
 	ar := &archiveRestore{
-		store: s, fetchTo: fetchTo, vol: vol, dest: dest, volID: volID,
+		store: s, fetchTo: fetchTo, tr: tr, vol: vol, dest: dest, volID: volID,
 		placer: newRestorePlacer(vol, runID, targetInPlace, opts), dryRun: opts.DryRun,
 	}
 	runErr := ar.run(ctx, rep, opts.IncludeFromFile)
@@ -69,18 +72,18 @@ func restoreArchive(ctx context.Context, s *store.Store, rcl *Rclone, vol *confi
 // read-only transport for the whole restore on a native destination,
 // through rclone otherwise. A dry run only counts, so it gets a nil fetcher.
 // release closes what it opened.
-func archiveFetcher(ctx context.Context, rcl *Rclone, dest *config.Destination, dryRun bool) (func(context.Context, string, string) error, func(), error) {
+func archiveFetcher(ctx context.Context, rcl *Rclone, dest *config.Destination, dryRun bool) (func(context.Context, string, string) error, transport, func(), error) {
 	if !dest.Native() {
 		return func(ctx context.Context, name, localPath string) error {
 			return rcl.copyTo(ctx, remoteSubpathURI(dest, name), localPath, concurrencyArgs(dest)...)
-		}, func() {}, nil
+		}, nil, func() {}, nil
 	}
 	if dryRun {
-		return nil, func() {}, nil
+		return nil, nil, func() {}, nil
 	}
 	tr, err := openReadOnly(ctx, dest)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	fetch := func(ctx context.Context, name, localPath string) error {
 		f, err := os.OpenFile(localPath, os.O_WRONLY|os.O_TRUNC, 0)
@@ -93,7 +96,7 @@ func archiveFetcher(ctx context.Context, rcl *Rclone, dest *config.Destination, 
 		}
 		return f.Close()
 	}
-	return fetch, func() { _ = tr.Close() }, nil
+	return fetch, tr, func() { _ = tr.Close() }, nil
 }
 
 // newRestorePlacer targets the volume's path, or --to. It preserves what
@@ -231,6 +234,14 @@ func (ar *archiveRestore) classify(ctx context.Context, contents []restoreConten
 		if err != nil {
 			return nil, nil, fmt.Errorf("locate content %s: %w", hex.EncodeToString(c.blake3), err)
 		}
+		own, err := ar.holdsOwnObject(ctx, c, m.PackID)
+		if err != nil {
+			return nil, nil, fmt.Errorf("locate content %s: %w", hex.EncodeToString(c.blake3), err)
+		}
+		if own {
+			objects = append(objects, c)
+			continue
+		}
 		g := byPack[m.PackID]
 		if g == nil {
 			pack, err := ar.store.GetPack(ctx, m.PackID)
@@ -243,6 +254,21 @@ func (ar *archiveRestore) classify(ctx context.Context, contents []restoreConten
 		g.members = append(g.members, packMemberRestore{content: c, offset: m.ByteOffset, length: m.ByteLength})
 	}
 	return objects, sortedPackGroups(byPack), nil
+}
+
+// holdsOwnObject reports whether c is to be read from its own object
+// although the index places it in a pack: the pack is one this destination
+// records no upload of, as after a `destination reset`, and the object is at
+// its name.
+func (ar *archiveRestore) holdsOwnObject(ctx context.Context, c restoreContent, packID int64) (bool, error) {
+	if ar.tr == nil {
+		return false, nil
+	}
+	_, err := ar.store.GetRemotePack(ctx, packID, ar.dest.Name)
+	if !store.IsNotFound(err) {
+		return false, err
+	}
+	return present(ctx, ar.tr, path.Join(ObjectsDirName, namerFor(ar.dest).object(c.blake3)))
 }
 
 // sortedPackGroups returns the groups keyed by pack id in a deterministic

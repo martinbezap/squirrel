@@ -222,7 +222,7 @@ func TestPackedRecordedPackBeatsNewerPack(t *testing.T) {
 // destination restores its objects while another destination holds the same
 // content in a pack.
 func TestContentAddressedRestoreIgnoresPacks(t *testing.T) {
-	p := setupPackedDestinations(t, map[string]string{"objects": "", "packs": "1MiB"})
+	p := setupPackedDestinations(t, map[string]string{"objects": "1B", "packs": "1MiB"})
 	p.writeAndIndex(t, smallFiles)
 	p.syncTo(t, "objects")
 	p.syncTo(t, "packs")
