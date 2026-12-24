@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"runtime"
 	"slices"
@@ -184,15 +185,44 @@ func without(all, held []string) []string {
 	return slices.DeleteFunc(slices.Clone(all), func(fingerprint string) bool { return slices.Contains(held, fingerprint) })
 }
 
-func buildKeys(ctx context.Context, s *store.Store, cfg *config.Config, now time.Time) (Keys, error) {
-	file := InspectKeyFile(keys.Path(cfg.Path))
-	encrypted := len(EncryptedDestinations(cfg)) > 0
-	if file.NoKey() && !encrypted {
-		return Keys{}, nil
+// lostKeyWarnings is one line per destination whose stored files need a key
+// that neither the key file nor the last kit check holds.
+func (k KeyFile) lostKeyWarnings(check store.KitCheck, uploads []store.KeyedUploads) []string {
+	held := slices.Concat(k.Fingerprints, check.Fingerprints)
+	records := map[string]int{}
+	lost := map[string][]string{}
+	for _, u := range uploads {
+		if missing := without(u.Fingerprints, held); len(missing) > 0 {
+			records[u.Destination] += u.Records
+			lost[u.Destination] = append(lost[u.Destination], missing...)
+		}
 	}
+	var warnings []string
+	for _, destination := range slices.Sorted(maps.Keys(records)) {
+		slices.Sort(lost[destination])
+		warnings = append(warnings, fmt.Sprintf("%d file(s) or pack(s) on %q need %s, which neither the key file nor the last kit check holds: %s",
+			records[destination], destination, KeyNames(slices.Compact(lost[destination])), k.wayBack()))
+	}
+	return warnings
+}
+
+// buildKeys reads the key file and the last kit check, and returns what status
+// says about them and the refusal that every volume's readiness asks.
+func buildKeys(ctx context.Context, s *store.Store, cfg *config.Config, now time.Time) (Keys, offload.KeyRefusal, error) {
+	file := InspectKeyFile(keys.Path(cfg.Path))
 	check, err := s.LatestKitCheck(ctx)
 	if err != nil {
-		return Keys{}, err
+		return Keys{}, nil, err
+	}
+	uploads, err := s.CountKeyedUploads(ctx)
+	if err != nil {
+		return Keys{}, nil, err
+	}
+	uploads = slices.DeleteFunc(uploads, func(u store.KeyedUploads) bool { return cfg.Destinations[u.Destination] == nil })
+	encrypted := len(EncryptedDestinations(cfg)) > 0
+	refusal := keyRefusal(file, check)
+	if file.NoKey() && !encrypted && len(uploads) == 0 {
+		return Keys{}, refusal, nil
 	}
 
 	var k Keys
@@ -210,7 +240,8 @@ func buildKeys(ctx context.Context, s *store.Store, cfg *config.Config, now time
 	case encrypted:
 		k.Reminder = kitCheckReminder(check, file.Fingerprints, now)
 	}
-	return k, nil
+	k.Warnings = append(k.Warnings, file.lostKeyWarnings(check, uploads)...)
+	return k, refusal, nil
 }
 
 func kitCheckReminder(check store.KitCheck, held []string, now time.Time) string {

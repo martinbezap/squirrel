@@ -106,6 +106,18 @@ func (f *offloadFixture) status() string {
 	return out
 }
 
+// wantLostKeyWarning checks that status names key as lost for one stored file
+// of vault, and is not green.
+func (f *offloadFixture) wantLostKeyWarning(key string) {
+	f.t.Helper()
+	out := f.status()
+	wantContains(f.t, out, "1 file(s) or pack(s) on \"vault\" need key "+key+", which neither the key file nor the last kit check holds",
+		"If no kit holds it, declare a new destination")
+	if strings.Contains(out, "overall: green") {
+		f.t.Fatalf("status is green:\n%s", out)
+	}
+}
+
 // wantOffload offloads the whole volume and checks which of the pushed files,
 // oldest first, it freed.
 func (f *offloadFixture) wantOffload(freed ...bool) string {
@@ -192,6 +204,7 @@ func TestOffloadKeepsWhatAnUncheckedKeySealedOnceThatKeyIsGone(t *testing.T) {
 			f.squirrel("verify", "vault")
 			f.setKeyFile(checked, 0o600)
 
+			f.wantLostKeyWarning(second)
 			out := f.wantOffload(true, false)
 			wantContains(t, out, "needs key "+second+", which neither the key file nor the last kit check holds",
 				"next: copy what is missing into "+f.keyPath, "`squirrel key check`")
@@ -204,10 +217,12 @@ func TestOffloadKeepsWhatAnUncheckedKeySealedOnceThatKeyIsGone(t *testing.T) {
 func TestOffloadKeepsWhatALostKeySealedWhenItsDestinationComesBack(t *testing.T) {
 	f := newOffloadFixture(t, `"vault"`)
 	pushUnderTwoKeys(f)
+	second := f.fingerprints()[1]
 	f.configureWithoutVault()
 	f.loseSecondKey()
 	f.configure(true)
 
+	f.wantLostKeyWarning(second)
 	f.wantOffload(true, false)
 }
 
@@ -232,8 +247,27 @@ func TestOffloadKeepsSealedFilesWhenTheConfigNoLongerSaysEncrypted(t *testing.T)
 		t.Fatalf("sync of a sealed root as a clear one succeeded:\n%s", out)
 	}
 
+	wantContains(t, f.status(), "there is no key at "+f.keyPath+", and a kit check recorded")
 	out := f.wantOffload(false)
 	wantContains(t, out, "which the key file lacks", "there is no key at "+f.keyPath)
+}
+
+// A key lost for good: verify raises the alarm, and verify and status name the
+// key and both ways on.
+func TestVerifyAndStatusNameALostKeyAndBothWaysOn(t *testing.T) {
+	f := newOffloadFixture(t, `"vault"`)
+	pushUnderTwoKeys(f)
+	second := f.fingerprints()[1]
+	f.loseSecondKey()
+	f.wantLostKeyWarning(second)
+
+	out, err := f.squirrelErr("verify", "vault")
+	if err == nil {
+		t.Fatalf("verify passed:\n%s", out)
+	}
+	wantContains(t, out, "1 file(s) or pack(s) on \"vault\" are intact, but the key file lacks key "+second,
+		"run `squirrel verify vault` again", "if no kit holds it, declare a new destination", "lacking_key=1", "ALARM vault")
+	wantContains(t, f.status(), "alarm", "overall: red", "offloadable now: 14 B (1 files)")
 }
 
 // A lost key costs the files that need it, and the others are freed.

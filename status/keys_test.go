@@ -72,7 +72,7 @@ func (f *keysFixture) record(fingerprints ...string) {
 
 func (f *keysFixture) keys(after time.Duration) Keys {
 	f.t.Helper()
-	k, err := buildKeys(context.Background(), f.s, f.cfg, time.Now().Add(after))
+	k, _, err := buildKeys(context.Background(), f.s, f.cfg, time.Now().Add(after))
 	if err != nil {
 		f.t.Fatalf("buildKeys: %v", err)
 	}

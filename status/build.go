@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/mbertschler/squirrel/config"
-	"github.com/mbertschler/squirrel/keys"
 	"github.com/mbertschler/squirrel/offload"
 	"github.com/mbertschler/squirrel/store"
 )
@@ -61,11 +60,8 @@ func BuildWithOptions(ctx context.Context, s *store.Store, cfg *config.Config, o
 	if rep.ConfigDrift, err = configDrift(ctx, s, rep.Now); err != nil {
 		return Report{}, err
 	}
-	if rep.Keys, err = buildKeys(ctx, s, cfg, rep.Now); err != nil {
-		return Report{}, err
-	}
-	refusal, err := KeyRefusal(ctx, s, keys.Path(cfg.Path))
-	if err != nil {
+	var refusal offload.KeyRefusal
+	if rep.Keys, refusal, err = buildKeys(ctx, s, cfg, rep.Now); err != nil {
 		return Report{}, err
 	}
 	for _, name := range sortedVolumeNames(cfg) {
