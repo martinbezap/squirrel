@@ -93,5 +93,6 @@ Each destination's durability is tracked as a **version vector** — per origin
 node, the highest run whose content is confirmed durable at that destination. The
 [offload gate](/squirrel/guides/offloading/) and
 [peer sync](/squirrel/guides/peer-sync/) both operate on these vectors: offload
-reads them to decide what is safe to delete locally, and peer-sync exchanges them
-so a node can trust durability on a target only a peer pushes to.
+reads the ones this machine recorded itself to decide what is safe to delete
+locally, and peer-sync exchanges them so `status` shows a target only a peer
+pushes to.

@@ -164,10 +164,18 @@ relative to this one:
 
 `KIND` says what sort of place it is, in this config's terms: a peer **node**, a
 **destination** this machine drives itself, or **relayed** — a name this machine
-has no config for, whose evidence arrives via a peer's
-[durability pull](/squirrel/guides/peer-sync/). An `offload_requires` entry only
-the hub can reach is relayed from every edge machine's seat, and so is a
-destination dropped from the config that still holds copies of this content.
+has no config for, known from a peer's
+[durability pull](/squirrel/guides/peer-sync/). A destination only the hub
+pushes to is relayed from every edge machine's seat, and so is a destination
+dropped from the config that still holds copies of this content.
+
+A target in `offload_requires` that this machine neither syncs to nor has ever
+pushed the volume to can never free a file here, whatever a peer reports about
+it. Its row is amber, `DURABLE` reads `no`, and one line under the grid says why:
+
+```
+this machine has never pushed the volume to s3archive itself: sync it there from this machine, or take s3archive out of offload_requires
+```
 
 `STATE` compares that place's content with this machine's: **same**, **behind**
 (it has not received everything here — `MISSING` counts how many files), **ahead**
@@ -629,13 +637,14 @@ Two positionals: volume then peer (a node name). Output oldest-first, columns
 squirrel peer-sync pull-durability <volume> <peer>
 ```
 
-Two positionals: volume then peer (a node name from config). For a target this
+Two positionals: volume then peer (a node name from config). What it fetches
+shows in [`status`](#squirrel-status) and frees nothing. For a target this
 machine has a completed whole-volume sync to, the pull takes no vector
 component: this machine's own evidence stands.
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--allow-rewind` | `false` | Accept peer components below the locally recorded value (recovery override). |
+| `--allow-rewind` | `false` | Accept peer components below what an earlier pull recorded (recovery override). |
 
 ---
 

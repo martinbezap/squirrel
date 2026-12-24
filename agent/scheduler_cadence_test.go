@@ -81,7 +81,7 @@ func TestSchedulerAnyScheduledWork(t *testing.T) {
 // TestScheduledWorkInConfig is the config-side half of the same gate, which
 // the CLI uses to refuse a do-nothing listener-less agent (F35). It must
 // agree with anyScheduledWork on every cadence — in particular a
-// receive-only machine (the reference htpc: no volume cadence, no scan, no
+// receive-only machine (no volume cadence, no scan, no
 // listener) whose sole work is a peer pull_durability_every, or a
 // verify-only machine, since refusing either would keep exactly the nodes
 // F32/F33 exist to serve from ever starting.
@@ -259,8 +259,7 @@ func TestSchedulerDurabilityPullCadence(t *testing.T) {
 }
 
 // TestSchedulerDurabilitySkipsVolumeWithoutStake: a volume that names
-// neither offload_requires nor sync_to is skipped — the reference htpc's
-// playback-only photos volume, versus its media volume.
+// neither offload_requires nor sync_to is skipped.
 func TestSchedulerDurabilitySkipsVolumeWithoutStake(t *testing.T) {
 	f := newSchedulerFixture(t, &config.Volume{Name: "photos"})
 	sch := f.scheduler()

@@ -49,8 +49,7 @@ Preserved (the audit trail):
 - the **runs** table — every past sync, verify, and audit stays; the reset is
   itself recorded as a new audit run.
 - the append-only **durability advance log** — the record of what was ever
-  asserted durable survives, exactly as [revoking a peer](/squirrel/guides/peer-sync/)
-  leaves its history intact.
+  asserted durable survives.
 - the **content and files** rows — squirrel never loses track of content.
 
 The **stored bytes are not touched** — reset only clears squirrel's *record*.
