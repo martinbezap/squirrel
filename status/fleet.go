@@ -187,7 +187,7 @@ func fleetLastSync(ctx context.Context, s *store.Store, volID int64, ref fleetRe
 	if ref.target != nil {
 		return ref.target.LastSyncAgo, nil
 	}
-	run, err := latestSuccessfulSync(ctx, s, volID, ref.name)
+	run, err := latestSuccessfulSync(ctx, s, volID, ref.name, ref.kind)
 	if err != nil {
 		return nil, err
 	}

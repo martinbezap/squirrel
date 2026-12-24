@@ -450,7 +450,8 @@ func (s *scheduler) dispatchableSyncDests(ctx context.Context, vol *config.Volum
 // destination) pair. A volume with no finished sync to this destination
 // yet is always due.
 func (s *scheduler) syncDue(ctx context.Context, volumeID int64, destination string, cadence time.Duration) (bool, error) {
-	r, err := s.store.LatestFinishedRun(ctx, store.RunKindSync, volumeID, destination)
+	to := store.PushKindFor(s.loaded.Nodes[destination] == nil)
+	r, err := s.store.LatestFinishedPush(ctx, volumeID, destination, to)
 	if err != nil {
 		if store.IsNotFound(err) {
 			return true, nil
@@ -465,7 +466,7 @@ func (s *scheduler) syncDue(ctx context.Context, volumeID int64, destination str
 // naturally satisfies the standalone-index cadence without any
 // special-casing in the decision logic.
 func (s *scheduler) indexDue(ctx context.Context, volumeID int64, cadence time.Duration) (bool, error) {
-	r, err := s.store.LatestFinishedRun(ctx, store.RunKindIndex, volumeID, "")
+	r, err := s.store.LatestFinishedRun(ctx, store.RunKindIndex, volumeID)
 	if err != nil {
 		if store.IsNotFound(err) {
 			return true, nil

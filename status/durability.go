@@ -15,7 +15,7 @@ import (
 // counts as proof for the offload gate, and on a required target a
 // kopia-verify component leaves it uncovered.
 func buildDurability(ctx context.Context, s *store.Store, volID int64, self store.Node, selfMax int64, vol *config.Volume, name string, kind TargetKind, now time.Time) (*Durability, error) {
-	unpushed, err := canNeverFree(ctx, s, volID, vol, name)
+	unpushed, err := canNeverFree(ctx, s, volID, vol, name, kind)
 	if err != nil {
 		return nil, err
 	}

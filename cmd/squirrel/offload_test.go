@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -42,12 +43,21 @@ func writeOffloadConfig(t *testing.T, requires []string) (configFixture, string)
 	return configFixture{configPath: configPath, dbPath: dbPath}, volumeDir
 }
 
+// peerRunSpec is the run of a push to the peer node name.
+func peerRunSpec(t *testing.T, s *store.Store, volumeID int64, name string) store.SyncRunSpec {
+	t.Helper()
+	peer, err := s.GetOrCreateOriginNode(context.Background(), name)
+	if err != nil {
+		t.Fatalf("GetOrCreateOriginNode(%s): %v", name, err)
+	}
+	return store.SyncRunSpec{VolumeID: volumeID, Destination: name, PeerNodeID: sql.NullInt64{Int64: peer.ID, Valid: true}}
+}
+
 // seedOffloadEvidence opens the fixture DB directly and records the
-// durability a verified whole-volume push leaves: a content-verified
+// durability a verified whole-volume push to a peer leaves: a content-verified
 // (peer-blake3) vector component for the self node at the file's introduction
 // run, plus a successful kind='sync' run that advances the freshness
-// watermark past the file's became-present run — the same evidence the
-// destination handlers leave behind.
+// watermark past the file's became-present run.
 func seedOffloadEvidence(t *testing.T, dbPath string, targets []string) {
 	t.Helper()
 	ctx := context.Background()
@@ -72,7 +82,7 @@ func seedOffloadEvidence(t *testing.T, dbPath string, targets []string) {
 		if err := s.UpsertDestinationRunIDVerified(ctx, v.ID, target, self.ID, row.FirstSeenRunID, store.VerifyMethodPeer, false); err != nil {
 			t.Fatalf("UpsertDestinationRunID(%s): %v", target, err)
 		}
-		id, blocker, err := s.BeginSyncRunIfClear(ctx, store.SyncRunSpec{VolumeID: v.ID, Destination: target})
+		id, blocker, err := s.BeginSyncRunIfClear(ctx, peerRunSpec(t, s, v.ID, target))
 		if err != nil || blocker != nil {
 			t.Fatalf("BeginSyncRunIfClear(%s): err=%v blocker=%+v", target, err, blocker)
 		}

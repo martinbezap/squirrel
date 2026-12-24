@@ -88,7 +88,7 @@ func seedPresenceSize(t *testing.T, upload func(s *store.Store, contentID, runID
 	if err := s.UpsertDestinationRunIDVerified(context.Background(), v.ID, "offsite", self.ID, idx.RunID, store.VerifyMethodPresenceSize, false); err != nil {
 		t.Fatalf("UpsertDestinationRunIDVerified: %v", err)
 	}
-	recordPush(t, s, v.ID, "offsite")
+	recordDestinationPush(t, s, v.ID, "offsite")
 	upload(s, rowAt(t, s, v.ID, "a.txt").ContentID, idx.RunID)
 	return s, root
 }
@@ -254,7 +254,7 @@ func TestOffloadPresenceSizeUnverifiedFingerprintHeldOut(t *testing.T) {
 	if err := s.UpsertDestinationRunIDVerified(ctx, v.ID, "offsite", self.ID, idx.RunID, store.VerifyMethodPresenceSize, false); err != nil {
 		t.Fatalf("UpsertDestinationRunIDVerified: %v", err)
 	}
-	recordPush(t, s, v.ID, "offsite")
+	recordDestinationPush(t, s, v.ID, "offsite")
 	row := rowAt(t, s, v.ID, "a.txt")
 	// Recorded checksum but verified_at_ns left NULL.
 	if err := s.InsertRemoteObject(ctx, store.RemoteObject{
@@ -309,7 +309,7 @@ func TestOffloadKopiaComponentKeepsFile(t *testing.T) {
 	if err := s.UpsertDestinationRunIDVerified(ctx, v.ID, "t1", selfNode(t, s).ID, idx.RunID, store.VerifyMethodKopia, false); err != nil {
 		t.Fatalf("UpsertDestinationRunIDVerified: %v", err)
 	}
-	recordPush(t, s, v.ID, "t1")
+	recordDestinationPush(t, s, v.ID, "t1")
 
 	rep, err := Offload(ctx, s, root, Options{
 		Name: volName, Paths: []string{"."}, Require: []string{"t1"},
@@ -339,7 +339,7 @@ func TestOffloadOldEvidenceRefused(t *testing.T) {
 			if err := s.UpsertDestinationRunIDVerified(ctx, v.ID, "usb", self.ID, idx.RunID, method, false); err != nil {
 				t.Fatalf("UpsertDestinationRunIDVerified: %v", err)
 			}
-			recordPush(t, s, v.ID, "usb")
+			recordDestinationPush(t, s, v.ID, "usb")
 
 			rep, err := Offload(ctx, s, root, Options{Name: volName, Paths: []string{"."}, Require: []string{"usb"}, RequireDests: destinationsNamed("usb")})
 			if err != nil {
@@ -423,7 +423,7 @@ func TestOffloadFingerprintVerifiedLocalNeedsItsOwnFingerprint(t *testing.T) {
 		if err := s.UpsertDestinationRunIDVerified(ctx, v.ID, target, self.ID, idx.RunID, store.VerifyMethodFingerprint, false); err != nil {
 			t.Fatalf("UpsertDestinationRunIDVerified: %v", err)
 		}
-		pushRun := recordPush(t, s, v.ID, target)
+		pushRun := recordDestinationPush(t, s, v.ID, target)
 		return s, root, rowAt(t, s, v.ID, "a.txt"), pushRun
 	}
 

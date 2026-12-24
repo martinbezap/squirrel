@@ -86,7 +86,7 @@ func loadGate(ctx context.Context, s *store.Store, volumeID int64, require []str
 		}
 		g.vectors[target] = vector
 
-		push, err := s.LastSuccessfulWholeVolumePushRunID(ctx, volumeID, target)
+		push, err := s.LastSuccessfulWholeVolumePushRunID(ctx, volumeID, target, store.PushKindFor(dests[target] != nil))
 		if err != nil {
 			return nil, fmt.Errorf("load last push watermark for %q: %w", target, err)
 		}

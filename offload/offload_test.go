@@ -2,6 +2,7 @@ package offload
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -84,20 +85,35 @@ func seedVector(t *testing.T, s *store.Store, volumeID int64, target string, nod
 	recordPush(t, s, volumeID, target)
 }
 
-// recordPush records a successful whole-volume push run for (volume,
+// recordPush records a successful whole-volume push run for (volume, peer
 // target), advancing the freshness watermark the gate reads to "now"
 // (the latest run id), past every present row's status_changed_run_id.
-func recordPush(t *testing.T, s *store.Store, volumeID int64, target string) int64 {
+func recordPush(t *testing.T, s *store.Store, volumeID int64, target string) {
 	t.Helper()
-	id, blocker, err := s.BeginSyncRunIfClear(context.Background(), store.SyncRunSpec{
-		VolumeID:    volumeID,
-		Destination: target,
+	peer, err := s.GetOrCreateOriginNode(context.Background(), target)
+	if err != nil {
+		t.Fatalf("GetOrCreateOriginNode(%s): %v", target, err)
+	}
+	recordPushRun(t, s, store.SyncRunSpec{
+		VolumeID: volumeID, Destination: target,
+		PeerNodeID: sql.NullInt64{Int64: peer.ID, Valid: true},
 	})
+}
+
+// recordDestinationPush is recordPush for a target that is a destination.
+func recordDestinationPush(t *testing.T, s *store.Store, volumeID int64, target string) int64 {
+	t.Helper()
+	return recordPushRun(t, s, store.SyncRunSpec{VolumeID: volumeID, Destination: target})
+}
+
+func recordPushRun(t *testing.T, s *store.Store, spec store.SyncRunSpec) int64 {
+	t.Helper()
+	id, blocker, err := s.BeginSyncRunIfClear(context.Background(), spec)
 	if err != nil || blocker != nil {
-		t.Fatalf("BeginSyncRunIfClear(%s): err=%v blocker=%+v", target, err, blocker)
+		t.Fatalf("BeginSyncRunIfClear(%s): err=%v blocker=%+v", spec.Destination, err, blocker)
 	}
 	if err := s.FinishRun(context.Background(), id, store.RunStatusSuccess, "", 0); err != nil {
-		t.Fatalf("FinishRun(%s): %v", target, err)
+		t.Fatalf("FinishRun(%s): %v", spec.Destination, err)
 	}
 	return id
 }

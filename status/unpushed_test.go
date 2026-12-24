@@ -39,7 +39,7 @@ func pushedToNas(t *testing.T, s *store.Store, required ...string) (*config.Conf
 	if err != nil {
 		t.Fatal(err)
 	}
-	recordSuccessfulSync(t, s, v.ID, "nas")
+	recordPeerSync(t, s, v.ID, "nas")
 	return cfgFor("photos", root, []string{"nas"}, required, nil, []string{"nas"}), v.ID, rep.RunID
 }
 
@@ -132,7 +132,7 @@ func TestPulledRecordNeverCoversATarget(t *testing.T) {
 func TestRequiredTargetPushedBeforeItLeftSyncTo(t *testing.T) {
 	s := setupStore(t)
 	cfg, volID, run := pushedToNas(t, s, "s3archive")
-	recordSuccessfulSync(t, s, volID, "s3archive")
+	recordPeerSync(t, s, volID, "s3archive")
 	self, err := s.GetSelfNode(context.Background())
 	if err != nil {
 		t.Fatal(err)

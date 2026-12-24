@@ -26,12 +26,12 @@ func TestOnlyOwnPushesCountAsSyncs(t *testing.T) {
 		destination string
 		peer        sql.NullInt64
 		shallow     sql.NullBool
-		own         bool
+		to          PushKind // the kind it counts for, 0 for none
 	}{
-		{"destination push", sql.NullInt64{}, sql.NullBool{}, true},
-		{"destination push with the older flag", sql.NullInt64{}, flag, true},
-		{"node push", peer, flag, true},
-		{"received push, or a node push from before the flag", peer, sql.NullBool{}, false},
+		{"destination push", sql.NullInt64{}, sql.NullBool{}, PushToDestination},
+		{"destination push with the older flag", sql.NullInt64{}, flag, PushToDestination},
+		{"node push", peer, flag, PushToPeer},
+		{"received push, or a node push from before the flag", peer, sql.NullBool{}, 0},
 	}
 	var newestOwn int64
 	for _, row := range rows {
@@ -45,24 +45,15 @@ func TestOnlyOwnPushesCountAsSyncs(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := int64(0)
-		if row.own {
-			want, newestOwn = id, id
+		if row.to != 0 {
+			newestOwn = id
 		}
-		pushed, err := s.LastSuccessfulWholeVolumePushRunID(ctx, v.ID, row.destination)
-		if err != nil {
-			t.Fatal(err)
-		}
-		successful, err := s.LatestSuccessfulSyncRun(ctx, v.ID, row.destination)
-		if err != nil && !IsNotFound(err) {
-			t.Fatal(err)
-		}
-		finished, err := s.LatestFinishedRun(ctx, RunKindSync, v.ID, row.destination)
-		if err != nil && !IsNotFound(err) {
-			t.Fatal(err)
-		}
-		if pushed != want || successful.ID != want || finished.ID != want {
-			t.Errorf("%s: push %d, successful %d, finished %d, want %d", row.destination, pushed, successful.ID, finished.ID, want)
+		for _, to := range []PushKind{PushToDestination, PushToPeer} {
+			want := int64(0)
+			if row.to == to {
+				want = id
+			}
+			requirePushLookups(t, s, v.ID, row.destination, to, want)
 		}
 	}
 	latest, err := s.LatestSuccessfulRunsByVolumeAndKind(ctx)
@@ -71,5 +62,27 @@ func TestOnlyOwnPushesCountAsSyncs(t *testing.T) {
 	}
 	if got := latest[v.ID][RunKindSync].ID; got != newestOwn {
 		t.Errorf("last sync of the volume is run %d, want this node's newest push %d", got, newestOwn)
+	}
+}
+
+// requirePushLookups checks that each lookup of pushes of kind to finds run
+// want, or none when want is 0.
+func requirePushLookups(t *testing.T, s *Store, volumeID int64, destination string, to PushKind, want int64) {
+	t.Helper()
+	ctx := context.Background()
+	pushed, err := s.LastSuccessfulWholeVolumePushRunID(ctx, volumeID, destination, to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	successful, err := s.LatestSuccessfulSyncRun(ctx, volumeID, destination, to)
+	if err != nil && !IsNotFound(err) {
+		t.Fatal(err)
+	}
+	finished, err := s.LatestFinishedPush(ctx, volumeID, destination, to)
+	if err != nil && !IsNotFound(err) {
+		t.Fatal(err)
+	}
+	if pushed != want || successful.ID != want || finished.ID != want {
+		t.Errorf("%s, kind %d: push %d, successful %d, finished %d, want %d", destination, to, pushed, successful.ID, finished.ID, want)
 	}
 }

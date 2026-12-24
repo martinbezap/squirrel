@@ -78,7 +78,7 @@ func (s *Store) ListMapPlacements(ctx context.Context, destination string, conte
 	return queryRows(ctx, s.db, `
 		WITH last_success AS (
 			SELECT volume_id, MAX(id) AS run_id FROM runs
-			WHERE destination = ?1 AND kind = 'sync' AND status = 'success'
+			WHERE destination = ?1 AND kind = 'sync' AND status = 'success' AND peer_node_id IS NULL
 			GROUP BY volume_id
 		)
 		SELECT c.blake3, p.pack_key, pm.byte_offset, pm.byte_length

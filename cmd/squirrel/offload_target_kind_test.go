@@ -19,6 +19,8 @@ import (
 type retargetFixture struct {
 	t                                     *testing.T
 	db, configPath, volume, root, peerURL string
+	// docs, when set, is the path of a second volume.
+	docs string
 }
 
 func newRetargetFixture(t *testing.T) retargetFixture {
@@ -26,8 +28,8 @@ func newRetargetFixture(t *testing.T) retargetFixture {
 	dir := t.TempDir()
 	f := retargetFixture{t: t, db: filepath.Join(dir, "index.db"), configPath: filepath.Join(dir, "config.toml"),
 		volume: filepath.Join(dir, "pics"), root: filepath.Join(dir, "root")}
-	received := filepath.Join(dir, "received")
-	for _, d := range []string{f.volume, f.root, received} {
+	received, receivedDocs := filepath.Join(dir, "received"), filepath.Join(dir, "received-docs")
+	for _, d := range []string{f.volume, f.root, received, receivedDocs} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -38,7 +40,9 @@ func newRetargetFixture(t *testing.T) retargetFixture {
 	}
 	t.Cleanup(func() { _ = hub.Close() })
 	srv, err := agent.New(agent.Config{Listen: "127.0.0.1:0", Token: "test-token", Version: "test",
-		Live: config.NewLive(&config.Config{Volumes: map[string]*config.Volume{"pics": {Name: "pics", Path: received}}})}, hub)
+		Live: config.NewLive(&config.Config{Volumes: map[string]*config.Volume{
+			"pics": {Name: "pics", Path: received}, "docs": {Name: "docs", Path: receivedDocs},
+		}})}, hub)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,13 +56,20 @@ func (f retargetFixture) declare(target string) {
 	f.t.Helper()
 	body := fmt.Sprintf("db = %q\nnode_name = \"lap\"\n[volumes.pics]\npath = %q\nsync_to = [\"hub\"]\noffload_requires = [\"hub\"]\n%s",
 		f.db, f.volume, target)
+	if f.docs != "" {
+		body += fmt.Sprintf("[volumes.docs]\npath = %q\nsync_to = [\"hub\"]\noffload_requires = [\"hub\"]\n", f.docs)
+	}
 	if err := os.WriteFile(f.configPath, []byte(body), 0o600); err != nil {
 		f.t.Fatal(err)
 	}
 }
 
 func (f retargetFixture) asDestination(settings ...string) {
-	f.declare(fmt.Sprintf("[destinations.hub]\ntype = \"local\"\nlayout = \"packed\"\nroot = %q\n", f.root) + strings.Join(settings, ""))
+	f.asLayout("packed", settings...)
+}
+
+func (f retargetFixture) asLayout(layout string, settings ...string) {
+	f.declare(fmt.Sprintf("[destinations.hub]\ntype = \"local\"\nlayout = %q\nroot = %q\n", layout, f.root) + strings.Join(settings, ""))
 }
 
 func (f retargetFixture) asPeer(endpoint string) {
@@ -96,8 +107,8 @@ func (f retargetFixture) requireUnproven() {
 	if _, err := os.Stat(filepath.Join(f.volume, "a.txt")); err != nil {
 		f.t.Fatalf("offload freed a file nothing proves hub holds:\n%s", out)
 	}
-	if !strings.Contains(out, "a whole-volume sync to hub records the evidence here") {
-		f.t.Errorf("refusal doesn't say to sync:\n%s", out)
+	if !strings.Contains(out, "never pushed the volume to hub itself") {
+		f.t.Errorf("refusal doesn't say the volume never went there:\n%s", out)
 	}
 	status, _ := runCLIExpectErr(f.t, "--config", f.configPath, "status")
 	var rows [][]string
@@ -170,4 +181,93 @@ func TestCLIOffloadAsksNoKeysOfAPeer(t *testing.T) {
 	f.asPeer(f.peerURL)
 	f.run("sync", "pics", "--to", "hub")
 	f.requireFreed()
+}
+
+// addAndSync writes a file into volume, indexes it and syncs it to hub.
+func (f retargetFixture) addAndSync(volume, dir, name string, syncArgs ...string) {
+	f.t.Helper()
+	writeTestFile(f.t, filepath.Join(dir, name), "content of "+volume+"/"+name)
+	f.run("index", volume)
+	f.run(append([]string{"sync", volume, "--to", "hub"}, syncArgs...)...)
+}
+
+func (f retargetFixture) requireOffloads(volume, dir, name string) {
+	f.t.Helper()
+	out := f.run("offload", volume, name)
+	if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+		f.t.Fatalf("offload kept %s/%s:\n%s", volume, name, out)
+	}
+}
+
+// TestCLISyncTwoVolumesAfterAPeerBecomesADestination: the syncs to a peer
+// count for no destination that takes its name, so each volume makes its first
+// push there.
+func TestCLISyncTwoVolumesAfterAPeerBecomesADestination(t *testing.T) {
+	for _, layout := range []string{"packed", "mirror"} {
+		t.Run(layout, func(t *testing.T) {
+			f := newRetargetFixture(t)
+			f.docs = filepath.Join(filepath.Dir(f.volume), "docs")
+			if err := os.MkdirAll(f.docs, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			f.asPeer(f.peerURL)
+			f.addAndSync("pics", f.volume, "a.txt")
+			f.addAndSync("docs", f.docs, "b.txt")
+
+			f.asLayout(layout)
+			f.run("sync", "pics", "--to", "hub", "--init")
+			f.run("verify", "hub")
+			out, err := runCLIExpectErr(t, "--config", f.configPath, "sync", "docs", "--to", "hub")
+			if err == nil || !strings.Contains(out+err.Error(), "re-run with --init to bootstrap") {
+				t.Errorf("first sync without --init: %v\n%s", err, out)
+			}
+			f.run("sync", "docs", "--to", "hub", "--init")
+			f.requireOffloads("pics", f.volume, "a.txt")
+			f.requireOffloads("docs", f.docs, "b.txt")
+		})
+	}
+}
+
+// TestCLISyncAfterADestinationWasAPeerForAWhile: a destination keeps its own
+// history while its name belongs to a peer.
+func TestCLISyncAfterADestinationWasAPeerForAWhile(t *testing.T) {
+	for _, layout := range []string{"packed", "mirror"} {
+		t.Run(layout, func(t *testing.T) {
+			f := newRetargetFixture(t)
+			f.asLayout(layout)
+			f.addAndSync("pics", f.volume, "a.txt", "--init")
+			f.asPeer(f.peerURL)
+			f.addAndSync("pics", f.volume, "b.txt")
+			f.asLayout(layout)
+			out := f.run("offload", "pics", "a.txt")
+			if _, err := os.Stat(filepath.Join(f.volume, "a.txt")); err != nil || !strings.Contains(out, "a whole-volume sync to hub records the evidence here") {
+				t.Fatalf("offload on the peer's record: %v\n%s", err, out)
+			}
+			f.addAndSync("pics", f.volume, "c.txt")
+			f.requireOffloads("pics", f.volume, "c.txt")
+		})
+	}
+}
+
+// TestCLIStatusNeverSyncedAfterAPeerBecomesADestination: status shows no last
+// sync for a destination that only the peer of its name has had.
+func TestCLIStatusNeverSyncedAfterAPeerBecomesADestination(t *testing.T) {
+	f := newRetargetFixture(t)
+	f.asPeer(f.peerURL)
+	f.addAndSync("pics", f.volume, "a.txt")
+
+	f.asDestination()
+	status, _ := runCLIExpectErr(t, "--config", f.configPath, "status")
+	if strings.Contains(status, "overall: green") {
+		t.Errorf("status is green:\n%s", status)
+	}
+	for line := range strings.SplitSeq(status, "\n") {
+		if fields := strings.Fields(line); len(fields) > 2 && fields[0] == "hub" {
+			if !strings.Contains(line, "never") {
+				t.Errorf("status shows a last sync to hub:\n%s", status)
+			}
+			return
+		}
+	}
+	t.Errorf("status has no row of hub:\n%s", status)
 }

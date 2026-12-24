@@ -285,7 +285,7 @@ func syncedVolumes(ctx context.Context, s *store.Store, destination string) ([]s
 	}
 	var out []string
 	for _, v := range all {
-		_, err := s.LatestSuccessfulSyncRun(ctx, v.ID, destination)
+		_, err := s.LatestSuccessfulSyncRun(ctx, v.ID, destination, store.PushToDestination)
 		switch {
 		case err == nil:
 			out = append(out, v.Name)

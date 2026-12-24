@@ -20,11 +20,11 @@ func NeverPushedLabel(t TargetStatus) string {
 
 // canNeverFree reports whether a required target is one that no push of this
 // node reaches: it is left out of sync_to and has no successful push on record.
-func canNeverFree(ctx context.Context, s *store.Store, volID int64, vol *config.Volume, name string) (bool, error) {
+func canNeverFree(ctx context.Context, s *store.Store, volID int64, vol *config.Volume, name string, kind TargetKind) (bool, error) {
 	if !contains(vol.OffloadRequires, name) || contains(vol.SyncTo, name) {
 		return false, nil
 	}
-	pushed, err := s.LastSuccessfulWholeVolumePushRunID(ctx, volID, name)
+	pushed, err := s.LastSuccessfulWholeVolumePushRunID(ctx, volID, name, store.PushKindFor(kind == KindDestination))
 	return pushed == 0, err
 }
 

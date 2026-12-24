@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/volmark"
 )
 
@@ -108,7 +109,7 @@ func (h *destinationRoot) volumeSyncedBefore(ctx context.Context) bool {
 	if err != nil {
 		return false
 	}
-	last, err := h.store.LatestSuccessfulSyncRun(ctx, v.ID, h.dest.Name)
+	last, err := h.store.LatestSuccessfulSyncRun(ctx, v.ID, h.dest.Name, store.PushToDestination)
 	if err != nil {
 		return false
 	}

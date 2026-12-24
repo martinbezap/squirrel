@@ -2,6 +2,7 @@ package status
 
 import (
 	"context"
+	"database/sql"
 	"os"
 	"path/filepath"
 	"strings"
@@ -66,7 +67,23 @@ func cfgFor(volName, root string, syncTo, requires []string, dests, nodes []stri
 
 func recordSuccessfulSync(t *testing.T, s *store.Store, volID int64, dest string) {
 	t.Helper()
-	id, blocker, err := s.BeginSyncRunIfClear(context.Background(), store.SyncRunSpec{VolumeID: volID, Destination: dest})
+	recordSyncRun(t, s, store.SyncRunSpec{VolumeID: volID, Destination: dest})
+}
+
+// recordPeerSync is recordSuccessfulSync for a target that is a peer node.
+func recordPeerSync(t *testing.T, s *store.Store, volID int64, name string) {
+	t.Helper()
+	peer, err := s.GetOrCreateOriginNode(context.Background(), name)
+	if err != nil {
+		t.Fatalf("GetOrCreateOriginNode(%s): %v", name, err)
+	}
+	recordSyncRun(t, s, store.SyncRunSpec{VolumeID: volID, Destination: name, PeerNodeID: sql.NullInt64{Int64: peer.ID, Valid: true}})
+}
+
+func recordSyncRun(t *testing.T, s *store.Store, spec store.SyncRunSpec) {
+	t.Helper()
+	dest := spec.Destination
+	id, blocker, err := s.BeginSyncRunIfClear(context.Background(), spec)
 	if err != nil || blocker != nil {
 		t.Fatalf("BeginSyncRunIfClear(%s): err=%v blocker=%+v", dest, err, blocker)
 	}
@@ -94,7 +111,7 @@ func TestBuildFullyDurable(t *testing.T) {
 	if err := s.UpsertDestinationRunIDVerified(ctx, v.ID, "dest", self.ID, idx.RunID, store.VerifyMethodPeer, false); err != nil {
 		t.Fatalf("seed vector: %v", err)
 	}
-	recordSuccessfulSync(t, s, v.ID, "dest")
+	recordPeerSync(t, s, v.ID, "dest")
 
 	cfg := cfgFor("photos", root, []string{"dest"}, []string{"dest"}, nil, []string{"dest"})
 	rep, err := Build(ctx, s, cfg)
@@ -290,7 +307,7 @@ func TestBuildSkipOffloadReadiness(t *testing.T) {
 	if err := s.UpsertDestinationRunIDVerified(ctx, v.ID, "dest", self.ID, idx.RunID, store.VerifyMethodPeer, false); err != nil {
 		t.Fatalf("seed vector: %v", err)
 	}
-	recordSuccessfulSync(t, s, v.ID, "dest")
+	recordPeerSync(t, s, v.ID, "dest")
 	cfg := cfgFor("photos", root, []string{"dest"}, []string{"dest"}, nil, []string{"dest"})
 
 	skipped, err := BuildWithOptions(ctx, s, cfg, Options{SkipOffloadReadiness: true})

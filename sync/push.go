@@ -219,7 +219,7 @@ func planPush[O operations](ctx context.Context, t pushTarget, l layout[O], volI
 //  5. otherwise refuse, because a delta computed against a history this
 //     destination no longer shows would silently skip content.
 func pushWatermark[O operations](ctx context.Context, t pushTarget, l layout[O], volID int64) (int64, error) {
-	last, err := t.store.LatestSuccessfulSyncRun(ctx, volID, t.dest.Name)
+	last, err := t.store.LatestSuccessfulSyncRun(ctx, volID, t.dest.Name, store.PushToDestination)
 	if store.IsNotFound(err) {
 		return 0, l.firstPush(ctx, volID)
 	}

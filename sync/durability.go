@@ -117,11 +117,11 @@ func pullDurability(ctx context.Context, s *store.Store, client *nodeClient, vol
 		if c.Destination == self.Name {
 			continue
 		}
-		pushed, err := s.LastSuccessfulWholeVolumePushRunID(ctx, volumeID, c.Destination)
+		pushed, err := pushedHere(ctx, s, volumeID, c.Destination)
 		if err != nil {
 			return rep, err
 		}
-		if pushed > 0 {
+		if pushed {
 			continue
 		}
 		nodeID, err := resolveOrigin(c.OriginNode)
@@ -173,6 +173,18 @@ func relayedMethod(c syncproto.DurabilityComponent) string {
 		return store.VerifyMethodPresenceSize
 	}
 	return c.VerifyMethod
+}
+
+// pushedHere reports whether this node has pushed the volume to name, as
+// either kind of target.
+func pushedHere(ctx context.Context, s *store.Store, volumeID int64, name string) (bool, error) {
+	for _, to := range []store.PushKind{store.PushToDestination, store.PushToPeer} {
+		id, err := s.LastSuccessfulWholeVolumePushRunID(ctx, volumeID, name, to)
+		if err != nil || id > 0 {
+			return id > 0, err
+		}
+	}
+	return false, nil
 }
 
 // validateComponent guards the wire-supplied component before it
