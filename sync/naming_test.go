@@ -4,6 +4,8 @@ import (
 	"encoding/hex"
 	"os"
 	"testing"
+
+	"github.com/mbertschler/squirrel/keys"
 )
 
 // TestPlainDestinationKeepsContentHashNames: an unencrypted destination names
@@ -18,20 +20,23 @@ func TestPlainDestinationKeepsContentHashNames(t *testing.T) {
 	}
 }
 
-// TestKeyedNamesGolden pins the names derived under a fixed key, as the
-// blake3 Python package computes them too. They are the on-remote format:
-// changing a domain tag or the separator renames every stored artifact.
+// TestKeyedNamesGolden pins the names of the key file whose naming key and
+// object name the keys package pins, as the blake3 Python package computes
+// them too. They are the on-remote format: changing a domain tag or the
+// separator renames every stored artifact.
 func TestKeyedNamesGolden(t *testing.T) {
-	var key [32]byte
-	for i := range key {
-		key[i] = byte(i)
+	k, err := keys.Parse([]byte("AGE-SECRET-KEY-PQ-17USVN837Y6L9SGY3TA9NYJLNTXQRE3W9G4JV32YG54MGXELCQ6ZSDVXHLM\n"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	n := namer{key: &key}
-	content := mustHex(t, blake3Hex("alpha"))
+	naming := k.NamingKey()
+	n := namer{key: &naming}
+	content := mustHex(t, blake3Hex("squirrel test content"))
 	for _, tc := range []struct{ artifact, got, want string }{
-		{"object", n.object(content), "21d232103b50905cffe724c56064f08f6459c275ad7e50b64b7a428f932995ed"},
-		{"pack", n.pack(content), "6f0814ea8c8ab2e91052b2e493875dfa85e3103368f62e4750386bbbb051835f"},
-		{"volume directory", n.volumeDir("pics"), "27a9dea6c0b5fa0dbcecea454025d2d870393d8810b7ccde84581c63ef05ca3d"},
+		{"object", n.object(content), "b5e91a87065625af827f8ce13d6761b5eea366622ffa88fcab854cb587bba0fd"},
+		{"pack", n.pack(content), "c44da656500b9e2b41d17f6212a62e257db412fa41da4d2414d337a913d3e4a7"},
+		{"volume directory", n.volumeDir("pics"), "8b1e91244ccf229e0ce8a3b10ce472d141dbc433b83cdf86c79587df810f01c4"},
+		{"marker check", n.marker(), "ff56c0b5d1ba1a5cae2d2868704f5604b457c5a7bdf412b22e510562eea78de2"},
 	} {
 		if tc.got != tc.want {
 			t.Errorf("%s name = %s, want %s", tc.artifact, tc.got, tc.want)

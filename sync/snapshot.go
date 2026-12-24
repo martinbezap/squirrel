@@ -183,12 +183,14 @@ func isSnapshotName(name string) bool {
 // snapshots are kept, reached through runID's guarded transport, which open
 // returns.
 type snapshotShelf struct {
-	open   func(context.Context) (transport, error)
-	volume string
-	runID  int64
+	open func(context.Context) (transport, error)
+	// volumeDir is the volume's directory under the root, known once open
+	// returned.
+	volumeDir func() string
+	runID     int64
 }
 
-func (s *snapshotShelf) dir() string { return path.Join(s.volume, IndexDirName) }
+func (s *snapshotShelf) dir() string { return path.Join(s.volumeDir(), IndexDirName) }
 
 // upload stages the snapshot in runID's staging, then renames it onto
 // name, so an upload that fails halfway never leaves a truncated snapshot
@@ -208,7 +210,7 @@ func (s *snapshotShelf) upload(ctx context.Context, localPath, name string) erro
 	if err != nil {
 		return err
 	}
-	staged := stagingName(s.volume, s.runID, stagingKey(path.Join(IndexDirName, name)))
+	staged := stagingName(s.volumeDir(), s.runID, stagingKey(path.Join(IndexDirName, name)))
 	if err := tr.Put(ctx, staged, f, fi.ModTime()); err != nil {
 		return err
 	}
