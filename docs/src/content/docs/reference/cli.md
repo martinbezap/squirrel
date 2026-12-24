@@ -296,6 +296,10 @@ are reported in aggregate — grouped by target and cause, with each required
 target's satisfied count — see
 [Reading a refusal](/squirrel/guides/offloading/#reading-a-refusal).
 
+An encrypted destination counts only while the last
+[kit check](#squirrel-key-check) lists exactly the keys of the key file. After a
+check that lost a key, it counts again once [`verify`](#squirrel-verify) has run.
+
 | Flag | Default | Meaning |
 |---|---|---|
 | `--older-than` | — | Only files whose indexed mtime is older than this duration (Go durations like `720h`, or whole days like `90d`). |
@@ -600,13 +604,13 @@ exits with an error.
 
 | What there is | What it says |
 |---|---|
-| A match, and a recorded key is in neither | Names it. Only a copy that holds it opens what was encrypted with it. |
+| A match, and a recorded key is in neither | Names it. Only a copy that holds it opens what was encrypted with it, and `offload` waits for the next `verify`. |
 | A mismatch | Marks the keys an earlier check recorded. Keep both. Copy what the key file lacks into it, in the order the keys were created, then check it as a new kit. |
 | Nothing pasted, and the key file lacks a recorded key | Copy it in from a kit that holds it. If none does, check a new copy of the key file, which records the key as lost. |
 | The key file can't be read, or links to a disk that isn't there | Make it readable, or connect the disk. |
 | The key file doesn't parse | Keep a copy outside every volume and correct the named line. Take it out only if that fails. |
 | No key file, or one without any key | Save the kit as `key.txt`, readable only by you. If it lacks a recorded key, look for a copy that holds it first. |
-| The same, Ctrl-D with nothing pasted | Records that there is no kit either. `squirrel key new` then works again; push to an empty root. |
+| The same, Ctrl-D with nothing pasted | Records that there is no kit either. `squirrel key new` then works again; push to an empty root. `offload` waits for the next `verify`. |
 | A pipe gives nothing | Records nothing: the tool that feeds the pipe may have failed. |
 
 ---

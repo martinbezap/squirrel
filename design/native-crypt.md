@@ -269,6 +269,11 @@ object, and the layer encrypts and sends.
 | `sftp`, encrypted, with a hash command | the server's hash equals the one computed while sending, and the in-line check: `fingerprint-verified` | the server hashes again |
 | `sftp`, encrypted, without one | `presence+size`, which never gates offload | presence |
 
+**Offload** relies on an encrypted destination only while the last kit check
+lists exactly the keys of the key file; a missing or damaged key file never
+passes. A check that loses a key also withdraws the proof of every record on the
+encrypted destinations, which the next `verify` gives back.
+
 **A file already at its name** differs from what squirrel would send, because
 age encrypts each file under a fresh random key. Squirrel looks at the name
 first and sends nothing when a file is there. It is adopted only if it
