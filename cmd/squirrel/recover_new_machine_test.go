@@ -3,26 +3,31 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"errors"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/mbertschler/squirrel/keys"
 	"github.com/mbertschler/squirrel/volmark"
 )
 
-// lostMachine is one machine's volumes and index, synced to a native local
-// mirror that outlives it.
+// lostMachine is one machine's volumes and index, synced to a local
+// destination that outlives it.
 type lostMachine struct {
+	root    string
 	cfgPath string
 	home    string
 	dest    string
 	newDB   string
 	volumes []string
+	files   map[string]map[string]string
 }
 
 // loseMachine is loseMachineAfter with a mirror and nothing done before the loss.
@@ -33,12 +38,25 @@ func loseMachine(t *testing.T, volumes ...string) lostMachine {
 
 // loseMachineAfter indexes and syncs the volumes in one sync invocation to a
 // destination with the extra settings, runs beforeLoss on the synced machine,
-// then deletes everything the machine held, leaving the config and the
-// destination.
+// then loses it.
 func loseMachineAfter(t *testing.T, destSettings string, beforeLoss func(lostMachine), volumes ...string) lostMachine {
+	t.Helper()
+	m := newMachine(t, destSettings, volumes...)
+	m.indexAndSync(t, "--init")
+	if beforeLoss != nil {
+		beforeLoss(m)
+	}
+	m.lose(t)
+	return m
+}
+
+// newMachine writes the config and the first two files of each volume, with
+// one destination that has the extra settings.
+func newMachine(t *testing.T, destSettings string, volumes ...string) lostMachine {
 	t.Helper()
 	root := t.TempDir()
 	m := lostMachine{
+		root:    root,
 		home:    filepath.Join(root, "machine"),
 		dest:    filepath.Join(root, "dest"),
 		newDB:   filepath.Join(root, "new-machine", "index.db"),
@@ -59,17 +77,36 @@ func loseMachineAfter(t *testing.T, destSettings string, beforeLoss func(lostMac
 		body += "\n[volumes." + v + "]\npath = \"" + m.path(v) + "\"\nsync_to = [\"backup\"]\noffload_requires = [\"backup\"]\n"
 	}
 	m.cfgPath = writeCheckConfig(t, body)
-	for _, v := range volumes {
+	return m
+}
+
+func (m lostMachine) indexAndSync(t *testing.T, syncFlags ...string) {
+	t.Helper()
+	for _, v := range m.volumes {
 		runCLI(t, "--config", m.cfgPath, "index", v)
 	}
-	runCLI(t, "--config", m.cfgPath, "sync", "--init")
-	if beforeLoss != nil {
-		beforeLoss(m)
-	}
+	runCLI(t, append([]string{"--config", m.cfgPath, "sync"}, syncFlags...)...)
+}
+
+// lose deletes everything the machine held, its key file included, leaving the
+// config and the destination.
+func (m lostMachine) lose(t *testing.T) {
+	t.Helper()
 	if err := os.RemoveAll(m.home); err != nil {
 		t.Fatal(err)
 	}
-	return m
+	beside, err := os.ReadDir(filepath.Dir(m.cfgPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range beside {
+		if e.Name() == filepath.Base(m.cfgPath) {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(filepath.Dir(m.cfgPath), e.Name())); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 func (m lostMachine) path(volume string) string { return filepath.Join(m.home, volume) }
@@ -128,6 +165,138 @@ func TestRecoverOnANewMachine(t *testing.T) {
 		}
 	}
 	runCLI(t, m.args("sync")...)
+}
+
+// TestRecoverALostMachineFromItsKit: a machine that pushed to an encrypted
+// destination comes back from the recovery kit, the config and the destination,
+// files written under an older key included, and pushes on. Without the kit
+// the same recovery is refused.
+func TestRecoverALostMachineFromItsKit(t *testing.T) {
+	m, kit := loseEncryptedMachine(t)
+
+	m.checkRefusedWithoutKit(t)
+
+	if err := os.WriteFile(keys.Path(m.cfgPath), []byte(kit), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runCLI(t, m.recoverArgs()...)
+	for _, v := range m.volumes {
+		got := readTree(t, m.path(v))
+		delete(got, volmark.MarkerName)
+		if !maps.Equal(got, m.files[v]) {
+			t.Errorf("%s holds %v, want %v byte for byte", v, slices.Sorted(maps.Keys(got)), slices.Sorted(maps.Keys(m.files[v])))
+		}
+	}
+	got := openWithoutSquirrel(t, kit, m.dest, "backup", "docs", "large.bin")
+	if string(got) != m.files["docs"]["large.bin"] {
+		t.Errorf("docs/large.bin opened without squirrel is %d other bytes", len(got))
+	}
+	m.checkPushesOn(t)
+}
+
+// loseEncryptedMachine loses a machine that pushed small and large files to an
+// encrypted packed destination, added a key, and pushed more. It returns the
+// recovery kit that `key new` showed last.
+func loseEncryptedMachine(t *testing.T) (lostMachine, string) {
+	t.Helper()
+	m := newMachine(t, "layout = \"packed\"\nencrypted = true\npack_threshold = \"1KiB\"\n", "docs", "photos")
+	useFakeTerminal(t)
+	m.newKey(t)
+	for _, v := range m.volumes {
+		writeRandomFile(t, filepath.Join(m.path(v), "large.bin"))
+	}
+	m.indexAndSync(t, "--init")
+	kit := m.newKey(t)
+	for _, v := range m.volumes {
+		writeRandomFile(t, filepath.Join(m.path(v), "sub", "later.bin"))
+		writeTestFile(t, filepath.Join(m.path(v), "later.txt"), v+" under the second key")
+	}
+	m.indexAndSync(t)
+	m.files = map[string]map[string]string{}
+	for _, v := range m.volumes {
+		m.files[v] = readTree(t, m.path(v))
+		delete(m.files[v], volmark.MarkerName)
+	}
+	m.lose(t)
+	return m, kit
+}
+
+// newKey runs `key new` and returns the kit it showed, as a password manager
+// keeps it.
+func (m lostMachine) newKey(t *testing.T) string {
+	t.Helper()
+	shown, err := keyFixture{t: t, configPath: m.cfgPath}.keyNew(pastesShownKit)
+	if err != nil {
+		t.Fatalf("key new: %v\n%s", err, shown)
+	}
+	return strings.ReplaceAll(shownKit(shown), "\r\n", "\n")
+}
+
+func (m lostMachine) checkRefusedWithoutKit(t *testing.T) {
+	t.Helper()
+	config := filepath.Dir(m.cfgPath)
+	root, beside := readTree(t, m.root), readTree(t, config)
+
+	_, err := runCLIExpectErr(t, m.recoverArgs()...)
+
+	if !strings.Contains(err.Error(), "there is no key file") {
+		t.Errorf("error = %v; want it to ask for the key file", err)
+	}
+	if !maps.Equal(readTree(t, m.root), root) || !maps.Equal(readTree(t, config), beside) {
+		t.Errorf("the refused recovery wrote something")
+	}
+}
+
+// checkPushesOn asserts that the recovered index takes a new file, pushes it
+// and verifies clean.
+func (m lostMachine) checkPushesOn(t *testing.T) {
+	t.Helper()
+	writeRandomFile(t, filepath.Join(m.path("docs"), "after.bin"))
+	runCLI(t, m.args("index", "docs")...)
+	runCLI(t, m.args("sync")...)
+	runCLI(t, m.args("verify", "backup")...)
+
+	scratch := t.TempDir()
+	runCLI(t, m.args("restore", "docs", "--from", "backup", "--to", scratch)...)
+	if readTree(t, scratch)["after.bin"] != readTree(t, m.path("docs"))["after.bin"] {
+		t.Errorf("the file pushed after the recovery does not come back")
+	}
+}
+
+func writeRandomFile(t *testing.T, path string) {
+	t.Helper()
+	content := make([]byte, 64<<10)
+	if _, err := rand.Read(content); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, path, string(content))
+}
+
+// readTree maps every file under dir to its content, and every directory, as
+// its path with a trailing slash, to "".
+func readTree(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	tree := map[string]string{}
+	err := filepath.WalkDir(dir, func(path string, e fs.DirEntry, err error) error {
+		if err != nil || path == dir {
+			return err
+		}
+		rel, err := filepath.Rel(dir, path)
+		if err != nil {
+			return err
+		}
+		if e.IsDir() {
+			tree[filepath.ToSlash(rel)+"/"] = ""
+			return nil
+		}
+		content, err := os.ReadFile(path)
+		tree[filepath.ToSlash(rel)] = string(content)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tree
 }
 
 // TestRecoverBringsBackOffloadedFiles: the index a new machine recovers
