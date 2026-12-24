@@ -1,11 +1,35 @@
 package config
 
 import (
+	"bytes"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+
+	"github.com/mbertschler/squirrel/keys"
 )
+
+func (c *Config) refuseKeyInVolume() error {
+	path := keys.Path(c.Path)
+	v := c.VolumeHolding(path)
+	if v == nil || !holdsKeyText(path) {
+		return nil
+	}
+	return fmt.Errorf("the key file %s lies in volume %q, which would copy it to its destinations: "+
+		"move the config and the key file out of every volume and name the config with --config or SQUIRREL_CONFIG, "+
+		"and if the key file is a link, move the file it points to. "+
+		"If the volume was synced while the key file lay in it, delete the copy at its destinations and make a new key with `squirrel key new`",
+		path, v.Name)
+}
+
+// holdsKeyText reports whether the file at path holds the start of a secret
+// key, in one-byte text or in UTF-16.
+func holdsKeyText(path string) bool {
+	content, err := os.ReadFile(path)
+	return err == nil && bytes.Contains(bytes.ReplaceAll(content, []byte{0}, nil), []byte("AGE-SECRET-KEY-"))
+}
 
 // VolumeHolding returns the volume that the file or folder at path lies in, or
 // nil. Symlinks are resolved first, and folders are compared as files on disk,

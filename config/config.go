@@ -225,7 +225,8 @@ const (
 // quoting rules; intersecting them avoids surprises.
 var nameRE = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]*$`)
 
-// Load reads and validates the TOML config at path. ErrNoConfig is returned
+// Load reads and validates the TOML config at path. It refuses a config whose
+// key file a volume would copy. ErrNoConfig is returned
 // when the file does not exist so callers can render a helpful "create your
 // config" message rather than treating it as a generic IO failure.
 func Load(path string) (*Config, error) {
@@ -244,6 +245,9 @@ func Load(path string) (*Config, error) {
 	}
 	cfg, err := raw.resolve(path)
 	if err != nil {
+		return nil, fmt.Errorf("invalid config %s: %w", path, err)
+	}
+	if err := cfg.refuseKeyInVolume(); err != nil {
 		return nil, fmt.Errorf("invalid config %s: %w", path, err)
 	}
 	// Hash the exact bytes that produced this Config, so the agent's later
