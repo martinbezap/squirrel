@@ -44,6 +44,21 @@ repository. See [Syncing & first use](/squirrel/guides/syncing/).
   repository is kopia's own format. [`squirrel restore`](/squirrel/guides/restore/)
   refuses kopia destinations and says so.
 
+## What it proves
+
+A verified sync says that kopia wrote a snapshot of the volume and read back
+some of its files:
+[`verify_files_percent`](/squirrel/reference/configuration/#kopia), 10 by
+default, picked at random.
+
+**Squirrel never frees your disk on the strength of a kopia repository**, and
+refuses a kopia destination in
+[`offload_requires`](/squirrel/guides/offloading/). kopia deletes old snapshots
+by its own rules, so a file that is gone from the disk disappears from the
+repository too. That includes a file you offload on the strength of your other
+destinations: over time, the repository loses it. For a file that is no longer
+on your disk, rely on the destinations in `offload_requires`.
+
 ## When to use kopia
 
 Use a kopia destination when you want a backup in a **different tool's format**
