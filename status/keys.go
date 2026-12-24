@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -131,7 +132,7 @@ func kitCheckReminder(check store.KitCheck, checked bool, held []string, now tim
 	switch {
 	case age > kitCheckEvery:
 		return fmt.Sprintf("kit check due (last: %d days ago): %s", int(age.Hours()/24), runKeyCheck)
-	case len((store.KitCheck{Fingerprints: held}).Lacking(check.Fingerprints)) > 0:
+	case slices.ContainsFunc(held, func(key string) bool { return !slices.Contains(check.Fingerprints, key) }):
 		return "kit check due (the key file holds a key no check has seen): " + runKeyCheck
 	}
 	return ""

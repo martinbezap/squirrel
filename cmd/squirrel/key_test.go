@@ -354,7 +354,7 @@ func TestKeyNewRefusesADamagedKeyFile(t *testing.T) {
 	if err == nil {
 		t.Fatalf("key check succeeded:\n%s", out)
 	}
-	wantContains(t, err.Error(), "line 3")
+	wantContains(t, err.Error(), "line 3", "move the file aside")
 	wantNoKey(t, out, err.Error())
 }
 
