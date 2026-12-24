@@ -49,7 +49,7 @@ Every squirrel command belongs to one of two families:
 
 - **Change**: edit config, `sync --init`, `offload`, `restore`,
   `--allow-rewind`, `destination reset`, `db restore`, `agent cert`,
-  `node pair`. Deliberate, human-driven, often irreversible — these
+  `node pair`, `key new`, `key check`. Deliberate, human-driven, often irreversible — these
   *should* be explicit typed acts, and should feel weighty
   (confirmations, dry-runs, loud reporting).
 - **Introspection**: `tui`, `status`, `runs`, `query`, `volumes`,

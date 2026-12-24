@@ -55,21 +55,25 @@ The key file is read each time an encrypted destination is opened, so the
 agent uses a new key at its next push. Without a key file, a push, restore or
 verify fails and says first: save your kit as `key.txt` beside the config. It
 names `squirrel key new` only for a first setup. A key file that other users
-can read is a warning in `status` and `config check`.
+can read is a warning in `status` and `config check`, and so is one that can't
+be read as a key file.
 
 - **`squirrel key new`** creates a key. It shows the kit, which is the whole
   new content of the key file (section 2), asks for it to be pasted back from
   the password manager, and writes the key file only when the paste matches.
   With a key file, the new key goes after the old ones, and the new kit
   replaces the old one. Without one, it never asks to replace a kit: an
-  existing kit belongs in `key.txt`. It runs only in a terminal.
+  existing kit belongs in `key.txt`. It runs only in a terminal. A paste ends
+  with Ctrl-D, and a different one is asked for again, so a key that was
+  never written doesn't stay in the password manager.
 - **`squirrel key check`** reads the kit from standard input, a terminal
-  without echo or a pipe from a password manager's tool. It compares both
+  without echo (up to Ctrl-D) or a pipe from a password manager's tool. It compares both
   ways: it names a key the kit lacks, a key the key file lacks, and a
   different first or last key, since the first names every file and the last
   encrypts every new one.
 
-No key is ever a command-line argument. A check that matches, in either
+No key is ever a command-line argument, and no command repeats an argument it
+was given by mistake. A check that matches, in either
 command, is recorded as an `audit` run with a `kit-check` note. The note lists
 the *key fingerprint* of every key in order: 16 hex digits of the BLAKE3 hash
 of its public half as age prints it. The newest note is what squirrel expects
@@ -79,18 +83,22 @@ to find. It is part of the index, so a recovered machine still has it:
   can't replace the last copy of that key, and `status` warns. Copy the key's
   line back from the kit to its place, then run `key check`. If the kit lacks
   it too, `key check` says that files written to it are lost, and records.
-- **The last match is more than 30 days old,** or there is none, and the
-  config has an encrypted destination: `status` and the TUI show the line
-  ``kit check due (last: 34 days ago): run `squirrel key check` ``. Nothing
-  else waits for it.
+- **The last match is more than 30 days old,** or there is none, or the key
+  file holds a key it didn't list (a `key new` that died before its record),
+  and the config has an encrypted destination: `status` and the TUI show the
+  line ``kit check due (last: 34 days ago): run `squirrel key check` ``.
+  Nothing else waits for it. With no key file and no recorded key, the line
+  says to save the kit as `key.txt`, or to run `squirrel key new` for a first
+  setup.
 
 | What happened | What to do |
 |---|---|
 | First setup | `squirrel key new`, store the kit, set `encrypted = true`, then `squirrel sync <volume> --to <destination> --init`. |
 | Replace a key | `squirrel key new`, and store the new kit in place of the old one. The next push encrypts to the new key. Nothing is uploaded again. |
+| `key new` was stopped | Before it wrote the key file, only the password manager may have changed: delete a first kit saved there, or copy the key file into it again. After that, the key is in the key file and `status` asks for a kit check. |
 | The kit is lost, the machine lives | Copy the key file into the password manager again, then `squirrel key check`. |
 | The machine is lost | On a new machine: restore the config, the server login and the host key line, and set every `env` secret. Save the kit as `key.txt` beside the config, readable only by you. Then `squirrel recover --from <destination> --execute`. |
-| The key file and the kit are both lost | Nothing written so far opens. There is no back door. `squirrel key check` with no key file and empty input says that everything written so far is lost and records an empty key list. Then `squirrel key new` works again, for an empty root. |
+| The key file and the kit are both lost | Nothing written so far opens. There is no back door. `squirrel key check` in a terminal, with no key file and nothing pasted, says that everything written so far is lost and records an empty key list. Then `squirrel key new` works again, for an empty root. A pipe that gives nothing records nothing, since the tool that feeds it may have failed. |
 | The wrong key file is in place | Every push, restore and verify of that destination is refused before it reads or writes a file (section 2). |
 | A pack or an object on the destination is damaged or gone | `verify` raises the alarm, but no push sends it again. Cure on a packed destination: restore the offloaded files first and index, since a reset forgets them; then `squirrel destination reset <destination> --yes` and a sync, which sends every present file again. On `local` and `sftp`, move a damaged file away first and keep it, since a damaged pack may hold a file that did not restore; a sync fails by name on a damaged file it would write again. |
 
@@ -338,8 +346,9 @@ replay them in run order for each path's BLAKE3 and size. The decrypted
   the kit first. `key new` writes nothing when the paste differs, and refuses
   without a terminal or when the key file lacks a recorded key. `key check`
   names a key missing on either side and a different first or last key; with
-  no key file and empty input it records an empty list, and `key new` works
-  again. The status lines appear and clear.
+  no key file and empty input from a terminal it records an empty list, and
+  `key new` works again; an empty pipe and a terminal that closes record
+  nothing. The status lines appear and clear.
 - **No rclone.** The crash and model suites from #217 run over encrypted and
   plain packed destinations on both transports, with no rclone on `PATH`.
 
