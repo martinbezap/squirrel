@@ -252,7 +252,7 @@ check without parsing the grid:
 | Exit | Level | Meaning |
 |---|---|---|
 | `0` | green / neutral | Caught up within cadence and durable where policy requires; nothing to report. |
-| `1` | amber | Not caught up yet, needs a one-time bootstrap, evidence aged past policy, the agent's config has drifted from the file on disk, the key file needs attention, or a destination's last `verify` did not succeed. Recoverable and expected. |
+| `1` | amber | Not caught up yet, needs a one-time bootstrap, evidence aged past policy, the agent's config has drifted from the file on disk, the key file needs attention, a destination's last `verify` did not succeed, or a volume was never indexed or its folder is missing or not the one indexed. Recoverable and expected. |
 | `2` | red | A latched alarm, a failed or regressed sync, or a pair far past its cadence. |
 
 Passing a volume name scopes both the grid and the exit code to that volume, so
