@@ -84,7 +84,7 @@ func (h *mirrorHandler) rootEmpty(ctx context.Context) (bool, error) {
 	return treeEmpty(ctx, tr, ".")
 }
 
-// treeEmpty reports whether dir holds no file beyond volume markers,
+// treeEmpty reports whether dir holds no file beyond squirrel's markers,
 // walking it until the first one. The directories in skip are not walked.
 func treeEmpty(ctx context.Context, tr transport, dir string, skip ...string) (bool, error) {
 	entries, err := tr.List(ctx, dir)
@@ -101,7 +101,7 @@ func treeEmpty(ctx context.Context, tr transport, dir string, skip ...string) (b
 			if err != nil || !empty {
 				return false, err
 			}
-		case e.kind == kindFile && e.name == volmark.MarkerName:
+		case e.kind == kindFile && isMarker(dir, e.name):
 		default:
 			return false, nil
 		}

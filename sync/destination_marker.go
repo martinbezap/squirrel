@@ -50,6 +50,11 @@ func (h *destinationRoot) ensureMarker(ctx context.Context, init bool) error {
 	if err != nil {
 		return err
 	}
+	if h.keys != nil && !h.marked {
+		if err := h.ensureRootMarker(ctx, tr, init); err != nil {
+			return err
+		}
+	}
 	name := path.Join(h.volumeDir(), volmark.MarkerName)
 	data, err := readSmallFile(ctx, tr, name, maxMarkerBytes)
 	switch {

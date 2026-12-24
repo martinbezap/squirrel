@@ -213,12 +213,12 @@ func verifyThrough(ctx context.Context, s *store.Store, dest *config.Destination
 	if err != nil {
 		return err
 	}
-	tr, names, err := openReadOnly(ctx, dest)
+	tr, names, err := openReadOnly(ctx, dest, volumes...)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tr.Close() }()
-	if err := requireVolumeMarkers(ctx, tr, dest, volumes); err != nil {
+	if err := requireVolumeMarkers(ctx, tr, dest, names, volumes); err != nil {
 		return fmt.Errorf("%w; nothing was checked", err)
 	}
 	pass := &packedPass{s: s, dest: dest, names: names, rep: rep, lostIn: map[int64]bool{}}

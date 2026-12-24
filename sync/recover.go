@@ -51,7 +51,7 @@ func (s IndexSnapshot) Age(now time.Time) (time.Duration, bool) {
 // error — a destination that has simply never carried a given volume is a
 // normal answer to "what do you have", not a failure.
 func DiscoverIndexSnapshots(ctx context.Context, dest *config.Destination, volumes []string) ([]IndexSnapshot, error) {
-	tr, naming, err := openForRecovery(ctx, dest)
+	tr, naming, err := openForRecovery(ctx, dest, volumes...)
 	if err != nil {
 		return nil, err
 	}
@@ -72,11 +72,11 @@ func DiscoverIndexSnapshots(ctx context.Context, dest *config.Destination, volum
 
 // openForRecovery opens a destination to read its index snapshots. A kopia
 // repository holds none.
-func openForRecovery(ctx context.Context, dest *config.Destination) (transport, namer, error) {
+func openForRecovery(ctx context.Context, dest *config.Destination, volumes ...string) (transport, namer, error) {
 	if dest.Type == "kopia" {
 		return nil, namer{}, fmt.Errorf("destination %q is a kopia repository, which holds no index snapshots — recover from a local or sftp destination", dest.Name)
 	}
-	return openReadOnly(ctx, dest)
+	return openReadOnly(ctx, dest, volumes...)
 }
 
 // sortSnapshots orders newest first, then by volume, then by name. Names
@@ -133,7 +133,7 @@ func FetchIndexSnapshot(ctx context.Context, dest *config.Destination, snap Inde
 }
 
 func fetchSnapshot(ctx context.Context, dest *config.Destination, snap IndexSnapshot, localPath string) error {
-	tr, names, err := openForRecovery(ctx, dest)
+	tr, names, err := openForRecovery(ctx, dest, snap.Volume)
 	if err != nil {
 		return err
 	}

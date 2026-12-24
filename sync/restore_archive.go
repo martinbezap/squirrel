@@ -49,7 +49,7 @@ type archiveRestore struct {
 // reason. Read-only against the index and destination throughout.
 func restoreArchive(ctx context.Context, s *store.Store, vol *config.Volume, dest *config.Destination, volID, runID int64, targetInPlace bool, opts RestoreOptions, rep *Report) error {
 	rep.RunID = runID
-	fetchTo, tr, names, release, err := archiveFetcher(ctx, dest, opts.DryRun)
+	fetchTo, tr, names, release, err := archiveFetcher(ctx, dest, vol.Name, opts.DryRun)
 	if err != nil {
 		finishRestore(ctx, s, opts.DryRun, runID, rep, err)
 		return err
@@ -67,11 +67,11 @@ func restoreArchive(ctx context.Context, s *store.Store, vol *config.Volume, des
 // archiveFetcher is how a restore reads dest's artifacts: through one
 // read-only transport for the whole restore. A dry run only counts, so it
 // gets a nil fetcher. release closes what it opened.
-func archiveFetcher(ctx context.Context, dest *config.Destination, dryRun bool) (func(context.Context, string, string) error, transport, namer, func(), error) {
+func archiveFetcher(ctx context.Context, dest *config.Destination, volume string, dryRun bool) (func(context.Context, string, string) error, transport, namer, func(), error) {
 	if dryRun {
 		return nil, nil, namer{}, func() {}, nil
 	}
-	tr, names, err := openReadOnly(ctx, dest)
+	tr, names, err := openReadOnly(ctx, dest, volume)
 	if err != nil {
 		return nil, nil, namer{}, nil, err
 	}

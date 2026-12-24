@@ -165,6 +165,11 @@ type Destination struct {
 	// Resolved at load time to one of the Layout* constants; an absent
 	// `layout` key resolves to LayoutMirror.
 	Layout string
+	// Encrypted reports that squirrel encrypts every file on the destination.
+	Encrypted bool
+	// KeyFile is where the key file of an encrypted destination lies, beside
+	// the config file; empty otherwise.
+	KeyFile string
 	// Params are type-specific parameters with any { env = "VAR" }
 	// references already resolved to literal strings: the login and host
 	// key settings for sftp, the repository password for kopia. Empty for

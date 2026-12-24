@@ -69,7 +69,7 @@ func (c transportChecksums) read(ctx context.Context, dir string, want map[strin
 		}
 		hashes, err := c.hash(ctx, path.Join(dir, e.name), recorded)
 		if err != nil {
-			if err := out.unread.note(ctx, c.tr, c.dest, c.volumes, fmt.Errorf("hash %s: %w", e.name, err)); err != nil {
+			if err := out.unread.note(ctx, c.tr, c.dest, c.names, c.volumes, fmt.Errorf("hash %s: %w", e.name, err)); err != nil {
 				return artifactChecksums{}, err
 			}
 			out.failed[e.name] = true
@@ -128,8 +128,8 @@ type unreadFiles struct {
 // back, to end the pass at once, when the pass was cancelled or the root no
 // longer shows the volumes' markers: a disk or a server that is gone says
 // nothing about its files.
-func (u *unreadFiles) note(ctx context.Context, tr transport, dest *config.Destination, volumes []string, readErr error) error {
-	if ctx.Err() != nil || requireVolumeMarkers(ctx, tr, dest, volumes) != nil {
+func (u *unreadFiles) note(ctx context.Context, tr transport, dest *config.Destination, names namer, volumes []string, readErr error) error {
+	if ctx.Err() != nil || requireVolumeMarkers(ctx, tr, dest, names, volumes) != nil {
 		return readErr
 	}
 	u.add(unreadFiles{count: 1, first: readErr})

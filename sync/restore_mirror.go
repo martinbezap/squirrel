@@ -39,7 +39,7 @@ type mirrorRestore struct {
 // kind='restore' runs row's terminal state.
 func restoreMirror(ctx context.Context, s *store.Store, vol *config.Volume, dest *config.Destination, volID, runID int64, targetInPlace bool, opts RestoreOptions, rep *Report) error {
 	rep.RunID = runID
-	tr, _, err := openReadOnly(ctx, dest)
+	tr, _, err := openReadOnly(ctx, dest, vol.Name)
 	if err != nil {
 		finishRestore(ctx, s, opts.DryRun, runID, rep, err)
 		return err

@@ -32,14 +32,16 @@ type destinationRoot struct {
 	// Flush is allowed the time to write.
 	unflushed atomic.Int64
 
-	raw   transport // opened on first use, closed by close
-	names namer     // how the root names its artifacts, known once it is open
+	raw        transport // opened on first use, closed by close
+	openedRoot           // known once the root is open
 }
 
 func newDestinationRoot(s *store.Store, dest *config.Destination, volume string) *destinationRoot {
 	return &destinationRoot{store: s, dest: dest, volume: volume, openTransport: openDestinationTransport, stallTimeout: DefaultStallTimeout}
 }
 
+// open opens the root for a push, which needs the root marker of an
+// encrypted destination to open, when there is one.
 func (h *destinationRoot) open(ctx context.Context) error {
 	if h.raw != nil {
 		return nil
@@ -48,8 +50,26 @@ func (h *destinationRoot) open(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	h.raw = raw
+	opened, err := openRoot(ctx, h.dest, h.bounded(raw))
+	if err == nil && opened.unopened != nil {
+		err = opened.unopenedRefusal(h.dest)
+	}
+	if err != nil {
+		_ = raw.Close()
+		return err
+	}
+	h.raw, h.openedRoot = raw, opened
 	return nil
+}
+
+// bounded is tr with every call bounded by progress.
+func (h *destinationRoot) bounded(tr transport) transport {
+	return stallTransport{
+		transport: tr,
+		timeout:   h.stallTimeout,
+		stalled:   stalledCounter(h.dest.Name),
+		unflushed: &h.unflushed,
+	}
 }
 
 // naming opens the root and returns how it names its artifacts.
@@ -71,12 +91,7 @@ func (h *destinationRoot) guarded(ctx context.Context, guard nameGuard) (transpo
 		return nil, err
 	}
 	guard.volumeDir = h.volumeDir()
-	return stallTransport{
-		transport: guardedTransport{transport: h.raw, guard: guard},
-		timeout:   h.stallTimeout,
-		stalled:   stalledCounter(h.dest.Name),
-		unflushed: &h.unflushed,
-	}, nil
+	return h.view(h.bounded(guardedTransport{transport: h.raw, guard: guard}), h.dest), nil
 }
 
 func (h *destinationRoot) close() {
@@ -108,7 +123,7 @@ func (h *destinationRoot) clearFinishedStaging(ctx context.Context, rep *Report,
 	}
 	names := entryNames(runs)
 	for _, e := range runs {
-		if e.name == markerStagingBase || isFoldProbe(e.name) || appleDouble(e.name, names) {
+		if e.name == markerStagingBase || e.name == rootMarkerStagingBase || isFoldProbe(e.name) || appleDouble(e.name, names) {
 			continue
 		}
 		runID, ok := stagingRunID(e)

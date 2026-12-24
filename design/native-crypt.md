@@ -115,6 +115,10 @@ encrypted destination, so only the hub has a key file.
   <name("volume", volume)>/.squirrel-staging/…  files on their way in
 ```
 
+The root marker is staged in a volume's staging too. It counts as a marker
+wherever squirrel asks whether a root is empty, so a wiped root takes
+`destination reset` and `--init`.
+
 Every file under an encrypted root is a binary age file, encrypted to one key:
 markers, index snapshots and staged files included. It is about 1.6 KB larger
 than its content, plus 16 bytes per 64 KiB (measured with age v1.4).
@@ -158,14 +162,19 @@ The first `--init` push to an empty root writes `.squirrel-naming`. It holds
 `{"naming":"keyed-blake3-v2","check":"<name("marker", "")>"}`. Squirrel reads
 it every time it opens an encrypted destination:
 
-- **No key opens it:** refused. The key file belongs to another destination.
+- **No key opens it:** a push is refused. The key file belongs to another
+  destination, or the marker is damaged, and the message says both. Restore,
+  recover and verify go on when a volume's own marker opens, which proves the
+  key file. To push again, move the marker away and run `--init`.
 - **`check` differs:** refused. The first key in the key file is not the one
   this root's names were derived from.
 - **Missing, and the root holds files outside `.squirrel-staging`:** a push is
   refused. `--init` writes it back only if this volume's directory exists and
   its volume marker opens. Restore, recover and verify go on, since a file
-  opens or it doesn't; verify reports the missing marker as a finding.
-- **The config and the root disagree** on whether it is encrypted: refused.
+  opens or it doesn't.
+- **The config and the root disagree** on whether it is encrypted: refused. A
+  destination without `encrypted = true`, on either layout, refuses a root
+  that holds `.squirrel-naming`.
 
 **One pusher.** On the packed layout, encrypted or not, a push refuses a
 volume marker that names another node. The refusal names both nodes and the
@@ -197,11 +206,15 @@ real size, where a reader stops. Only objects are padded, with no setting.
 ## 3. Writing, evidence and verification
 
 The encryption layer is a transport that wraps the local or sftp transport.
-`openDestinationTransport`, the one function that opens a destination root,
-returns it for an encrypted destination, so artifacts, markers and index
-snapshots all pass through it. No layout sees ciphertext (the encrypted
-bytes). A source file is still checked against its indexed BLAKE3 first (the
-drift check); the layer then pads an object, encrypts, and sends.
+Opening a destination root gives two views of it, both behind the name guard
+and the stall watcher. The *clear view* encrypts on a write and decrypts on a
+read: markers, index snapshots, maps, segments, restore and recover use it. The
+*stored view* shows the bytes as they lie on the destination: the landing uses
+it for the size, the read-back and the server hash, and `verify` for its
+hashes. The landing sends an artifact through the layer and gets back the size
+and the hashes of the stored bytes. A source file is still checked against its
+indexed BLAKE3 first (the drift check); the artifact store then pads an
+object, and the layer encrypts and sends.
 
 - **The in-line decrypt check.** While it sends, the layer decrypts its own
   output with the key file's key and compares. A file that doesn't open is
@@ -336,8 +349,9 @@ replay them in run order for each path's BLAKE3 and size. The decrypted
   vectors pin the naming derivation and the key fingerprint.
 - **A wrong key.** A key file whose keys don't open the marker, and one whose
   first key differs, are refused before any file is written. A root that lost
-  its marker refuses a push and still restores. A root that holds only
-  staging takes `--init`.
+  its marker refuses a push and still restores, and so does one whose marker
+  is damaged. A root that holds only staging takes `--init`. A wiped root
+  takes `destination reset` and `--init`.
 - **The in-line check.** A layer that encrypts to a key outside the key file
   fails the landing; nothing is renamed or recorded.
 - **Evidence.** On sftp, a staged file whose server hash differs is never

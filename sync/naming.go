@@ -14,6 +14,7 @@ const (
 	nameDomainObject = "object"
 	nameDomainPack   = "pack"
 	nameDomainVolume = "volume"
+	nameDomainMarker = "marker"
 )
 
 // namer names one destination's artifacts: by a keyed BLAKE3 hash when it
@@ -46,6 +47,9 @@ func (n namer) volumeDir(volumeName string) string {
 	}
 	return n.keyedName(nameDomainVolume, []byte(volumeName))
 }
+
+// marker is the check value of an encrypted root's marker.
+func (n namer) marker() string { return n.keyedName(nameDomainMarker, nil) }
 
 // keyedName is the lowercase hex keyed BLAKE3 of domain, a NUL separator,
 // and input.
