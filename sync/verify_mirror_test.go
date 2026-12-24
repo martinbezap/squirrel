@@ -656,6 +656,26 @@ func TestVerifyMirrorKeepsTheAlarmUntilEveryLostCopyIsWritten(t *testing.T) {
 	}
 }
 
+// TestVerifyMirrorCountsACopyLostTwiceOnce: a copy lost, written again and lost
+// again is one the mirror lacks.
+func TestVerifyMirrorCountsACopyLostTwiceOnce(t *testing.T) {
+	f := setupMirrorFixture(t)
+	f.write(t, "a.txt", "first")
+	f.index(t)
+	f.mustPush(t)
+	for range 2 {
+		f.mustPush(t)
+		if err := os.Remove(f.dest("a.txt")); err != nil {
+			t.Fatal(err)
+		}
+		f.verify(t)
+	}
+
+	if rep := f.verify(t); !strings.Contains(rep.AlarmKept, `lacks "pics/a.txt": `) {
+		t.Errorf("kept = %q, want the one copy named", rep.AlarmKept)
+	}
+}
+
 // TestOffloadNeverCountsALostMirrorCopy: between the mark and the next push,
 // a file whose content the mirror holds nowhere is kept, and one it still
 // holds at another path counts.

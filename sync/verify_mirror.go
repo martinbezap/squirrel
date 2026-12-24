@@ -2,6 +2,7 @@ package sync
 
 import (
 	"context"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -280,11 +281,26 @@ func lostCopiesReason(destination string, lost []store.StoredRemotePath) string 
 		name = historyName(first.Volume, first.DisplacedRunID.Int64, first.Path)
 	}
 	what := fmt.Sprintf("%q", name)
-	if len(lost) > 1 {
-		what = fmt.Sprintf("%d copies, the first %q", len(lost), name)
+	if n := countCopies(lost); n > 1 {
+		what = fmt.Sprintf("%d copies, the first %q", n, name)
 	}
 	return fmt.Sprintf("it still lacks %s: run `squirrel sync %s --to %s` and verify again; if it stays, see \"A mirror copy is gone or changed\" in the verification guide",
 		what, first.Volume, destination)
+}
+
+// countCopies counts the copies behind rows: each loss of a copy leaves a row
+// of its own.
+func countCopies(rows []store.StoredRemotePath) int {
+	type stored struct {
+		volume, path string
+		displacedRun sql.NullInt64
+		contentID    int64
+	}
+	copies := map[stored]bool{}
+	for _, r := range rows {
+		copies[stored{r.Volume, r.Path, r.DisplacedRunID, r.ContentID}] = true
+	}
+	return len(copies)
 }
 
 // failToRead notes that the copy could not be read and withdraws its
