@@ -61,10 +61,6 @@ encrypted = true
 Every `sftp` destination has to set the key, so that a server holding your files
 in clear is always your choice. See [Encryption](/squirrel/layouts/encrypted/).
 
-If your config still has a `crypt` block, keep its passwords, and the values of
-the environment variables it names, as long as you keep the files stored with
-it: they open only with those.
-
 ## Secrets from the environment
 
 Secrets accept either a literal string or an inline `{ env = "VAR_NAME" }` table
@@ -116,6 +112,20 @@ destination can use the packed layout instead. See:
 - [Mirror (default)](/squirrel/layouts/mirror/)
 - [Packed](/squirrel/layouts/packed/)
 - [Kopia](/squirrel/layouts/kopia/)
+
+## Upgrading an older config
+
+Squirrel refuses to load a config that still has one of these, and says which:
+
+- **An `sftp` destination without `encrypted`.** Add `encrypted = false`, or
+  `true` on an empty root (see [Encryption](/squirrel/layouts/encrypted/)).
+- **An `s3`, `b2` or `gcs` destination, or the `content-addressed` layout.**
+  Take the destination out.
+- **A `crypt` block.** Save its passwords, and the values of the environment
+  variables it names, before you remove it, and keep them as long as you keep
+  the files stored with it: those open only with them.
+- **A kopia destination in `offload_requires`.** Take it out of that list; it
+  stays in `sync_to`. See [Offloading](/squirrel/guides/offloading/#kopia-destinations).
 
 ## Next steps
 
