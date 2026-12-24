@@ -80,8 +80,8 @@ func runStatus(cmd *cobra.Command, volume string) error {
 // volumes it printed. When volume is non-empty only that volume is shown,
 // and only its level drives the return (so a scripted per-volume check
 // isn't reddened by an unrelated volume) — with one deliberate exception:
-// what concerns the whole node, config drift and the key file, counts on every
-// scope.
+// what concerns the whole node — config drift, the key file, and untargeted
+// alarms — counts on every scope.
 func renderStatus(w io.Writer, rep status.Report, volume string) status.Level {
 	worst := rep.NodeLevel()
 	renderStatusNode(w, rep)
@@ -100,6 +100,9 @@ func renderStatus(w io.Writer, rep status.Report, volume string) status.Level {
 
 // renderStatusNode prints the node-wide lines that head the output.
 func renderStatusNode(w io.Writer, rep status.Report) {
+	for _, a := range rep.UntargetedAlarms {
+		fmt.Fprintln(w, status.UntargetedAlarmLabel(a, rep.Now))
+	}
 	if rep.ConfigDrift != nil {
 		fmt.Fprintf(w, "%s\n", status.ConfigDriftLabel(*rep.ConfigDrift))
 	}
@@ -118,6 +121,9 @@ func renderStatusVolume(w io.Writer, v status.VolumeStatus) {
 	fmt.Fprintf(w, "\n%s  %s  [%s]\n", v.Name, v.Path, status.TrafficLight(v.Level()))
 	fmt.Fprintf(w, "  index: %s\n", status.IndexLabel(v))
 	renderStatusTargets(w, v.Targets)
+	for _, f := range v.VerifyFailures {
+		fmt.Fprintf(w, "  %s\n", status.VerifyFailureLabel(f))
+	}
 	renderStatusFleet(w, v.Fleet)
 	fmt.Fprintf(w, "  %s\n", status.OffloadLabel(v.Offload))
 }

@@ -42,6 +42,9 @@ func TestVerifyReportsWhatTheKeyFileHasNoKeyFor(t *testing.T) {
 		if rep := f.verify(t); !rep.Clean() || !rep.AlarmCleared {
 			t.Fatalf("rep = %+v; want a clean pass that clears the alarm", rep)
 		}
+		if standing, err := f.store.StandingVerifyFailures(context.Background()); err != nil || len(standing) != 0 {
+			t.Fatalf("standing = %+v, err = %v; want no failure left", standing, err)
+		}
 	})
 }
 

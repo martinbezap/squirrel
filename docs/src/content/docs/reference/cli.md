@@ -139,6 +139,31 @@ docs  /home/you/Documents  [amber]
 overall: amber
 ```
 
+A destination whose last [`verify`](#squirrel-verify) did not succeed holds the
+volume at amber, or red where something worse stands. Its row reads
+`verify-failed`, unless an alarm or the last sync has a word of its own. A line
+under the grid gives the reason and what to do:
+
+```
+  nas: verify failed 3h ago: read object checksums from "nas": list objects: permission denied; run `squirrel verify nas`
+```
+
+A destination that holds something of the volume, though the config no longer
+names it for that volume, has no row but still gets the line. Where something
+was found missing or changed, the line also names the section of the
+[verification guide](/squirrel/guides/verification/) with the repair.
+
+It lasts until a later pass succeeds, or a
+[`destination reset`](#squirrel-destination-reset) drops the records. After a
+loss or anything `unchecked`, that pass must count nothing `unchecked`.
+[`verify ack`](#squirrel-verify-ack) clears the alarm and leaves this.
+
+A destination with a standing
+[alarm](/squirrel/guides/verification/#a-mismatch-latches-an-alarm) that no
+volume names in `sync_to` or `offload_requires` has no row, so a line above the
+grid names it, since when, what was found and `squirrel verify <destination>`,
+and holds the report at red on every scope.
+
 The [agent](/squirrel/guides/agent/) applies a config edit itself, but part of
 one can need a restart — its listener, its credentials, its scan loop. When it
 does, a line above the grid names exactly which keys, and holds the report at
@@ -221,15 +246,14 @@ check without parsing the grid:
 | Exit | Level | Meaning |
 |---|---|---|
 | `0` | green / neutral | Caught up within cadence and durable where policy requires; nothing to report. |
-| `1` | amber | Not caught up yet, needs a one-time bootstrap, evidence aged past policy, the agent's config has drifted from the file on disk, or the key file needs attention. Recoverable and expected. |
+| `1` | amber | Not caught up yet, needs a one-time bootstrap, evidence aged past policy, the agent's config has drifted from the file on disk, the key file needs attention, or a destination's last `verify` did not succeed. Recoverable and expected. |
 | `2` | red | A latched alarm, a failed or regressed sync, or a pair far past its cadence. |
 
 Passing a volume name scopes both the grid and the exit code to that volume, so
-a per-volume check is not reddened by an unrelated one. Config drift is the one
-exception: it is node-wide — every volume's paths, targets, and cadences came
-out of that file — so it is reported and counted on every scope. The TUI dashboard
-renders the same facts from the same query layer — see
-[Terminal UI](/squirrel/guides/tui/).
+a per-volume check is not reddened by an unrelated one. The lines above the grid
+are the exception: they are node-wide, so they are reported, and what they add
+to the exit code counted, on every scope. The TUI dashboard renders the same
+facts from the same query layer — see [Terminal UI](/squirrel/guides/tui/).
 
 ---
 
@@ -282,8 +306,7 @@ clear both survive in the audit trail with the operator recorded. What the pass
 found stays in force: acknowledging proves nothing about the bytes. A subsequent
 clean verify pass also clears the alarm on its own, unless it counted files as
 `unchecked`, the destination was reset after the alarm was raised, or a mirror
-lost a copy of a file that is neither on this machine nor anywhere else on it:
-then only `verify ack` clears it. See
+still lacks a copy it lost, which a sync has to write again. See
 [A mismatch latches an alarm](/squirrel/guides/verification/#a-mismatch-latches-an-alarm).
 
 ---
