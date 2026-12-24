@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
+	"path"
+	"strings"
 
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/store"
@@ -83,7 +85,7 @@ func (a *rcloneArtifacts) put(ctx context.Context, name, src string, size int64,
 		return fmt.Errorf("%w: %s now hashes to %s, indexed as %s", errContentDrift, src, hex.EncodeToString(digest), hex.EncodeToString(sum))
 	}
 	uri := a.where(name)
-	if err := a.rcl.copyTo(ctx, src, uri, concurrencyArgs(a.dest)...); err != nil {
+	if err := a.rcl.copyTo(ctx, src, uri, a.copyArgs(name)...); err != nil {
 		return err
 	}
 	landed, err := a.rcl.statRemote(ctx, uri, concurrencyArgs(a.dest)...)
@@ -94,6 +96,19 @@ func (a *rcloneArtifacts) put(ctx context.Context, name, src string, size int64,
 		return fmt.Errorf("%s landed with size %d, want %d", uri, landed, size)
 	}
 	return nil
+}
+
+// copyArgs are the copyto flags that land name. An object or a pack is named
+// after its content, so a file already at its name is kept and confirmed by
+// the stat that follows; a plain copyto through a crypt overlay would replace
+// it with new ciphertext.
+func (a *rcloneArtifacts) copyArgs(name string) []string {
+	args := concurrencyArgs(a.dest)
+	dir, base := path.Split(name)
+	if dir == ObjectsDirName+"/" || dir == PacksDirName+"/" && !strings.HasPrefix(base, packMapPrefix) {
+		args = append(args, "--ignore-existing")
+	}
+	return args
 }
 
 func (a *rcloneArtifacts) capture(ctx context.Context, rep *Report, dir string, targets []captureTarget) {
