@@ -551,7 +551,7 @@ config: move the config and the key file out, and name the config with
 file would lie in one.
 
 `status`, `key new` and `key check` say which keys the record, the key file and
-the kit hold or lack. None says to move, replace or delete a key file or a kit.
+the kit hold or lack, and never to move, replace or delete one.
 
 On its own the command prints help.
 
@@ -588,26 +588,24 @@ squirrel key check
 ```
 
 Takes no arguments and has no flags. It reads the kit from standard input, a
-terminal (paste, then Ctrl-D) or a pipe, compares both ways and names a key the kit lacks, a key the key file lacks, and a different first
-key (it names every file) or last key (it encrypts every new one). Comments,
-blank lines, spaces around a line and line ends don't count, but a comment that
-holds a key and a key that appears twice are refused.
+terminal (paste, then Ctrl-D) or a pipe, and names a key either side lacks, and
+a different first key (it names every file) or last key (it encrypts every new
+one). Comments, blank lines, spaces around a line and line ends don't count, but
+a comment that holds a key and a key that appears twice are refused.
 
-A match is always recorded, as an `audit` run whose `kit-check` note lists every
-*key fingerprint*: 16 hex digits of the BLAKE3 hash of the public half. The
-newest note is what squirrel expects a key file to hold. A mismatch records
-nothing and exits with an error.
+A match is recorded as an `audit` run whose `kit-check` note lists every *key
+fingerprint*: 16 hex digits of the BLAKE3 hash of the public half. The newest
+note is what squirrel expects a key file to hold. A mismatch records nothing and
+exits with an error.
 
 | What there is | What it says |
 |---|---|
 | A match, and a recorded key is in neither | Names it. Only a copy that holds it opens what was encrypted with it. |
-| The key file lacks a recorded key | Copy it in, to its place, from a kit that holds it. If none does, check a new copy of the key file, which records the key as lost. |
-| Another mismatch | Copy in what the kit holds beyond it, and check a new copy of the file. |
-| No key shared, and the kit lacks a recorded key or none is recorded | May be another machine's kit: change neither. Check with another copy, or with a new one of the key file. |
+| A mismatch | Marks the keys an earlier check recorded. Keep both. Copy what the key file lacks into it, in the order the keys were created, then check it as a new kit. |
+| Nothing pasted, and the key file lacks a recorded key | Copy it in from a kit that holds it. If none does, check a new copy of the key file, which records the key as lost. |
 | The key file can't be read, or links to a disk that isn't there | Make it readable, or connect the disk. |
-| The key file doesn't parse | Keep a copy, correct the named line from the kit or take only that line out, and check again. |
-| No key file, or one without any key; the kit holds every recorded key | Save the kit as `key.txt`, readable only by you. |
-| The same, but the kit lacks a recorded key | Look for a copy that holds it. If there is none, save this one as `key.txt` and check again. |
+| The key file doesn't parse | Keep a copy outside every volume and correct the named line. Take it out only if that fails. |
+| No key file, or one without any key | Save the kit as `key.txt`, readable only by you. If it lacks a recorded key, look for a copy that holds it first. |
 | The same, Ctrl-D with nothing pasted | Records that there is no kit either. `squirrel key new` then works again; push to an empty root. |
 | A pipe gives nothing | Records nothing: the tool that feeds the pipe may have failed. |
 

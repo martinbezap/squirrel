@@ -57,48 +57,45 @@ The key file is read each time an encrypted destination is opened, so the
 agent uses a new key at its next push. Without a key file, a push, restore or
 verify fails and says first: save your kit as `key.txt` beside the config.
 
-Squirrel can't know whose a key file or a kit is. It states which keys the
-record, the key file and the kit hold or lack, and never says to move, replace
-or delete one. A file without any key, blank or comments alone, counts as no
-key file. One that can't be read, such as a link to a disk that isn't
-connected, only asks for that. One that doesn't parse gets one line: keep a
-copy, correct the named line from the kit or take only that line out, then
-check. Both are warnings in `status` and `config check`, as is a key file that
-other users can read.
+Squirrel states which keys the record, the key file and the kit hold or lack,
+and never says to move, replace or delete one. A file without any key counts as
+no key file. One that can't be read, such as a link to a disk that isn't
+connected, only asks for that. One that doesn't parse gets one line that is
+enough without a kit: keep a copy outside every volume, make each key one line
+of plain text, correct the named line, and take it out only if that fails.
+`status` and `config check` warn of both, and of a key file others can read.
 
-- **`squirrel key new`** creates a key. It shows the kit, the whole new content
-  of the key file (section 2), asks for it to be pasted back from the password
-  manager, and writes the key file only when the paste matches. A new kit is a
-  new entry there, and the old ones stay. It runs only in a terminal. A paste
-  ends with Ctrl-D, and a different one is asked for again.
+- **`squirrel key new`** shows the kit, the whole new content of the key file
+  (section 2), and writes the file only when the paste back from the password
+  manager matches. A new kit is a new entry there, and the old ones stay. It
+  runs only in a terminal. A paste ends with Ctrl-D, and a wrong one is asked
+  for again.
 - **`squirrel key check`** reads the kit from standard input, a terminal
-  without echo (up to Ctrl-D) or a pipe from a password manager's tool. It
-  compares both ways: a key the kit lacks, a key the key file lacks, and a
-  different first or last key, since the first names every file and the last
-  encrypts every new one. A match is always recorded. A mismatch says to copy
-  what the key file lacks from the kit and to save the file as a new kit. When
-  the two share no key it says to change neither, unless the kit holds every
-  recorded key and there is one.
-  With no key file, a kit with every recorded key is to be saved as `key.txt`.
-  One that lacks some asks for a copy that holds them; without one, save this
-  one and check again.
+  without echo (up to Ctrl-D) or a pipe. It names a key either side lacks, and
+  a different first key (it names every file) or last key (it encrypts every
+  new one). A match is recorded. A mismatch marks the keys an earlier check
+  recorded and gives one advice whoever's kit it is, since adding a key loses
+  nothing: keep both, copy what the key file lacks into it, in the order the
+  keys were created, then save it as a new kit and check that. With no key
+  file, the kit is to be saved as `key.txt`, after looking for a copy with any
+  recorded key it lacks.
 
-Both commands may wait long at their prompt, so `key check` reads the key file
-and the record after the paste, and `key new` looks at both again right before
-it writes: it writes nothing over a key file that changed, or that lacks a key
-recorded meanwhile.
+Both may wait long at their prompt, so `key check` reads the key file and the
+record after the paste, and `key new` looks at both again before it writes: it
+writes nothing over a changed key file, or one that lacks a key recorded
+meanwhile.
 
 No key is ever a command-line argument, and no command repeats one it was
-given by mistake. A match, in either command, is recorded as an `audit` run
-with a `kit-check` note that lists the *key fingerprint* of every key in order:
-16 hex digits of the BLAKE3 hash of its public half as age prints it. The
-newest note is what squirrel expects to find. It is part of the index, so a
-recovered machine still has it:
+given. A match, in either command, is recorded as an `audit` run whose
+`kit-check` note lists the *key fingerprint* of every key in order: 16 hex
+digits of the BLAKE3 hash of its public half as age prints it. The newest note
+is what squirrel expects to find. It is part of the index, so a recovered
+machine still has it:
 
-- **The key file lacks a recorded key:** `status`, `key new` and `key check`
-  say one line. Copy it in, to its place, from a kit that holds it. If no copy
-  does, save the key file as a new kit and run `key check`, which records the
-  key as lost. Until then `key new` refuses.
+- **The key file lacks a recorded key:** `status`, `key new` and a `key check`
+  with nothing pasted say one line. Copy it in, to its place, from a kit that
+  holds it. If no copy does, save the key file as a new kit and run
+  `key check`, which records the key as lost. Until then `key new` refuses.
 - **The last match is more than 30 days old,** or there is none, or the key
   file holds a key it didn't list (a `key new` that died before its record),
   and the config has an encrypted destination: `status` and the TUI show the
