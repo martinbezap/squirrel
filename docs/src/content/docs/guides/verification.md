@@ -145,9 +145,10 @@ squirrel restore <volume> --from <destination> --in-place
 squirrel index <volume>
 ```
 
-Otherwise note which it was and run `squirrel verify ack <destination>`: the
-file is lost, you changed or deleted it here since, its volume no longer syncs
-there, or the copy was an old version in `.squirrel-history`.
+Some copies don't come back this way: the file is lost, you changed or deleted
+it here since, its volume no longer syncs there, or the copy was an old version
+in `.squirrel-history`. Once every other copy is back, note which they were and
+run `squirrel verify ack <destination>`. It ends the alarm for all of them.
 
 ### A mirror copy can't be read
 

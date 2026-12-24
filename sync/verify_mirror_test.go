@@ -3,6 +3,7 @@ package sync
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -647,7 +648,7 @@ func TestVerifyMirrorKeepsTheAlarmUntilEveryLostCopyIsWritten(t *testing.T) {
 	}
 
 	pushWithout("a.txt", "b.txt")
-	wantKept(`lacks 2 copies, the first "pics/`)
+	wantKept(`lacks "pics/a.txt", "pics/b.txt": `)
 	pushWithout("b.txt")
 	wantKept(`lacks "pics/b.txt": `)
 	f.mustPush(t)
@@ -673,6 +674,28 @@ func TestVerifyMirrorCountsACopyLostTwiceOnce(t *testing.T) {
 
 	if rep := f.verify(t); !strings.Contains(rep.AlarmKept, `lacks "pics/a.txt": `) {
 		t.Errorf("kept = %q, want the one copy named", rep.AlarmKept)
+	}
+}
+
+// TestLostCopiesReasonNamesTenCurrentCopiesFirst: the line lists current
+// versions before old ones, and counts what is over ten.
+func TestLostCopiesReasonNamesTenCurrentCopiesFirst(t *testing.T) {
+	copyAt := func(volume, path string, displacedRun int64) store.StoredRemotePath {
+		r := store.StoredRemotePath{Volume: volume}
+		r.Path = path
+		r.DisplacedRunID = sql.NullInt64{Int64: displacedRun, Valid: displacedRun != 0}
+		return r
+	}
+	lost := []store.StoredRemotePath{copyAt("docs", "old.txt", 3)}
+	for i := range 11 {
+		lost = append(lost, copyAt("pics", fmt.Sprintf("%02d.txt", i), 0))
+	}
+
+	got := lostCopiesReason("usb", lost)
+	for _, want := range []string{`lacks "pics/00.txt", `, `"pics/09.txt", and 2 more: `, "`squirrel sync pics --to usb`"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("reason %q lacks %q", got, want)
+		}
 	}
 }
 

@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -8,6 +9,8 @@ import (
 	"io/fs"
 	"path"
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/store"
@@ -270,22 +273,26 @@ func (p *mirrorPass) loseCopy(ctx context.Context, c mirrorCopy, finding *[]stri
 	return nil
 }
 
+// maxLostCopiesNamed bounds how many lost copies a kept alarm lists.
+const maxLostCopiesNamed = 10
+
 // lostCopiesReason names what the destination has not got back, a path's
-// current version before an old one, the push that writes it again, and where
-// the other ways out are.
+// current version before an old one, the push that writes the first again, and
+// where the other ways out are.
 func lostCopiesReason(destination string, lost []store.StoredRemotePath) string {
-	current := func(r store.StoredRemotePath) bool { return !r.DisplacedRunID.Valid }
-	first := lost[max(slices.IndexFunc(lost, current), 0)]
-	names := map[string]bool{}
+	slices.SortFunc(lost, func(a, b store.StoredRemotePath) int {
+		return cmp.Or(cmp.Compare(a.DisplacedRunID.Int64, b.DisplacedRunID.Int64), cmp.Compare(storedCopyName(a), storedCopyName(b)))
+	})
+	var names []string
 	for _, r := range lost {
-		names[storedCopyName(r)] = true
+		names = append(names, strconv.Quote(storedCopyName(r)))
 	}
-	what := fmt.Sprintf("%q", storedCopyName(first))
-	if len(names) > 1 {
-		what = fmt.Sprintf("%d copies, the first %q", len(names), storedCopyName(first))
+	names = slices.Compact(names)
+	if more := len(names) - maxLostCopiesNamed; more > 0 {
+		names = append(names[:maxLostCopiesNamed], fmt.Sprintf("and %d more", more))
 	}
 	return fmt.Sprintf("it still lacks %s: run `squirrel sync %s --to %s` and verify again; if it stays, see \"A mirror copy is gone or changed\" in the verification guide",
-		what, first.Volume, destination)
+		strings.Join(names, ", "), lost[0].Volume, destination)
 }
 
 // failToRead notes that the copy could not be read and withdraws its
