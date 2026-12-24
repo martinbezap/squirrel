@@ -285,11 +285,12 @@ func (s *Store) UpgradeDestinationVectorToFingerprintVerified(ctx context.Contex
 // DemoteFingerprintVerifiedVector re-stamps every locally advanced
 // fingerprint-verified component of the (volume, destination) vector as
 // presence+size, at the run and verification instant it already records:
-// a verify pass found content the destination held gone or changed, so its
-// vector no longer vouches for the volume as a whole. The offload gate then
+// a verify pass found content the destination held gone or changed, or a
+// push left content without a fingerprint, so the vector no longer vouches
+// for the volume as a whole. The offload gate then
 // checks each content's own fingerprint, and a peer pulling the vector sees
-// presence+size. The next push that leaves nothing pending upgrades it
-// again. Each demotion is logged in destination_run_ids_history.
+// presence+size. A push or a clean verify pass that leaves nothing pending
+// upgrades it again. Each demotion is logged in destination_run_ids_history.
 func (s *Store) DemoteFingerprintVerifiedVector(ctx context.Context, volumeID int64, destination string) error {
 	components, err := s.ListDestinationRunIDs(ctx, volumeID, destination)
 	if err != nil {

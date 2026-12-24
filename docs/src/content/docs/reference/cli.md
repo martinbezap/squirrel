@@ -231,9 +231,12 @@ stays pending and never counts for [`offload`](#squirrel-offload).
 
 A clean pass renews the destination's durability evidence, and stamps it
 content-verified for each volume with no file waiting for a fingerprint, present
-or once uploaded. A mismatch **latches a standing alarm** on the destination that survives the run
-and shows on every surface until acknowledged. On a mirror, a copy found gone or
-changed is also marked lost, and the next push writes it again.
+or once uploaded. A mismatch **latches a standing alarm** on the destination that
+survives the run and shows on every surface until acknowledged. A copy, object or
+pack found gone or changed stops counting for [`offload`](#squirrel-offload), and
+its volumes' evidence drops to `presence+size`. A mirror's next push writes the
+lost copy again; a lost object or pack
+[takes a repair](/squirrel/guides/verification/#repairing-a-lost-object-or-pack).
 
 ### squirrel verify ack
 
@@ -245,7 +248,8 @@ squirrel verify ack <destination>
 
 Exactly one positional — the destination name. No flags. Clears the latch raised
 by a verify mismatch so the destination stops showing red; the raise and the
-clear both survive in the audit trail with the operator recorded. A subsequent
+clear both survive in the audit trail with the operator recorded. What the pass
+found stays in force: acknowledging proves nothing about the bytes. A subsequent
 clean verify pass also clears the alarm on its own.
 
 ---

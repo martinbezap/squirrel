@@ -15,7 +15,8 @@ import (
 // paired). One re-confirmed fingerprint per pack vouches for every content
 // the pack holds, so a verified remote_packs row certifies all its members
 // offsite. UploadedRunID references the local run that performed the
-// upload; VerifiedAtNs is NULL when the pack carries no fingerprint.
+// upload; VerifiedAtNs is NULL when the pack carries no fingerprint, or a
+// verify pass found it gone or different.
 type RemotePack struct {
 	PackID        int64
 	Destination   string
@@ -68,6 +69,19 @@ func (s *Store) MarkRemotePackVerified(ctx context.Context, packID int64, destin
 	}
 	if n == 0 {
 		return fmt.Errorf("mark remote pack verified: no remote pack for pack %d on %q", packID, destination)
+	}
+	return nil
+}
+
+// WithdrawRemotePackVerification is WithdrawRemoteObjectVerification for a
+// pack: its record stops proving any of its members.
+func (s *Store) WithdrawRemotePackVerification(ctx context.Context, packID int64, destination string) error {
+	_, err := s.db.ExecContext(ctx, `
+		UPDATE remote_packs SET verified_at_ns = NULL
+		WHERE pack_id = ? AND destination = ?
+	`, packID, destination)
+	if err != nil {
+		return fmt.Errorf("withdraw remote pack verification: %w", err)
 	}
 	return nil
 }

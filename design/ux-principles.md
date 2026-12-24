@@ -70,8 +70,9 @@ not decide for you.
 `verify` sits deliberately across the line: read-only against the
 remote, but it writes what it learns locally — stamping the fingerprints
 it re-confirmed, upgrading a durability vector to content-verified once
-every underlying object has one, and latching an alarm on a mismatch. It
-is a question whose answer squirrel keeps.
+every underlying object has one, and, where it finds bytes gone or
+changed, withdrawing that proof and latching an alarm. It is a question
+whose answer squirrel keeps.
 
 ## 3. The TUI must answer "am I safe?" in one glance
 

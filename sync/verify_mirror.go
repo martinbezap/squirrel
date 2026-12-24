@@ -41,7 +41,7 @@ func verifyMirror(ctx context.Context, s *store.Store, dest *config.Destination,
 	rep.RunID = runID
 	pass := &mirrorPass{s: s, dest: dest, rep: rep, lostIn: map[int64]bool{}}
 	verifyErr := pass.run(ctx, rows)
-	if err := pass.demoteLostVolumes(ctx); err != nil && verifyErr == nil {
+	if err := demoteVolumes(ctx, s, dest.Name, pass.lostIn); err != nil && verifyErr == nil {
 		verifyErr = err
 	}
 	if err := recordVerifyOutcome(ctx, s, rep, verifyErr); err != nil {
@@ -221,12 +221,12 @@ func (p *mirrorPass) loseCopy(ctx context.Context, c mirrorCopy, finding *[]stri
 	return nil
 }
 
-// demoteLostVolumes demotes the evidence of every volume the pass found a
-// copy lost in, so the offload gate stops taking the destination's word
-// for that volume as a whole until a push writes the copies again.
-func (p *mirrorPass) demoteLostVolumes(ctx context.Context) error {
-	for volumeID := range p.lostIn {
-		if err := p.s.DemoteFingerprintVerifiedVector(ctx, volumeID, p.dest.Name); err != nil {
+// demoteVolumes demotes the evidence of every volume a pass found something
+// lost in, so the offload gate stops taking the destination's word for that
+// volume as a whole.
+func demoteVolumes(ctx context.Context, s *store.Store, destination string, lostIn map[int64]bool) error {
+	for volumeID := range lostIn {
+		if err := s.DemoteFingerprintVerifiedVector(ctx, volumeID, destination); err != nil {
 			return err
 		}
 	}

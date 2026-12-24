@@ -112,10 +112,10 @@ func countAuditTransition(t *testing.T, s *store.Store, runID int64, transition 
 	return n
 }
 
-// TestVerifyRemoteMismatchIsLoudAndPreservesEvidence: a changed artifact is
-// reported per object, marks the run partial, and leaves both the recorded
-// fingerprint and the verification stamp untouched.
-func TestVerifyRemoteMismatchIsLoudAndPreservesEvidence(t *testing.T) {
+// TestVerifyRemoteMismatchIsLoudAndKeepsTheFingerprint: a changed artifact
+// is reported per object and marks the run partial. The recorded
+// fingerprint stays and the verification stamp is withdrawn.
+func TestVerifyRemoteMismatchIsLoudAndKeepsTheFingerprint(t *testing.T) {
 	for _, b := range contentBackends {
 		t.Run(b.name, func(t *testing.T) {
 			f := setupNativeContentFixture(t, b, "1B")
@@ -136,8 +136,8 @@ func TestVerifyRemoteMismatchIsLoudAndPreservesEvidence(t *testing.T) {
 			}
 
 			after, _ := f.remoteObject(t, "alpha")
-			if after.Checksum != recorded.Checksum || after.VerifiedAtNs != recorded.VerifiedAtNs {
-				t.Fatalf("object = %+v after mismatch, want the fingerprint and capture-time stamp unchanged", after)
+			if after.Checksum != recorded.Checksum || after.VerifiedAtNs.Valid {
+				t.Fatalf("object = %+v after mismatch, want the fingerprint kept and the stamp withdrawn", after)
 			}
 			run, err := f.store.GetRun(context.Background(), rep.RunID)
 			if err != nil {

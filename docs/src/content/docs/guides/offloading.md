@@ -74,14 +74,19 @@ Files failing the gate are skipped and reported per target — see
 ### How a component becomes content-verified
 
 A packed push advances its component as `fingerprint-verified` when every object
-and pack behind the volume has a
+and pack behind the volume has a verified
 [fingerprint](/squirrel/guides/verification/#fingerprints): always on a local
-disk, on sftp when the server runs its hash command. A fingerprint is recorded
-only as the file lands, so a file that landed without one stays without, and
-squirrel records no new evidence for a volume that holds such a file, or held it
-once: deleting or offloading it here changes nothing about what the destination
-can prove. Evidence a hub relays can open an edge machine's gate, as long as the
-hub has a `verify_every` cadence for that destination.
+disk, on sftp when the server runs its hash command. While one has none, the
+component is recorded as `presence+size`: this machine still offloads the files
+that have a fingerprint of their own, and a peer, which can't check single files,
+offloads none on this machine's evidence. A fingerprint is recorded only as the
+file lands, so a file that landed without one stays without, also after you
+delete or offload it here. Evidence a hub relays can open an edge machine's gate,
+as long as the hub has a `verify_every` cadence for that destination.
+
+A `squirrel verify` that finds an object or pack gone or changed does the same
+to every volume with a file in it, until a later pass finds the right bytes
+again. See [Reading a pass](/squirrel/guides/verification/#reading-a-pass).
 
 A mirror on a `local` disk earns it at push time: every copy is flushed to the
 disk, then read back through BLAKE3 before it is committed, so once every file of
@@ -89,11 +94,10 @@ the volume has such a copy, the push itself advances the component as
 `fingerprint-verified`. A copy a verify pass later finds gone or changed stops
 counting for its file until the next push writes it again.
 
-:::note[One file without a fingerprint holds back the whole volume]
-An advance that skipped it would vouch for that file on every machine that pulls
-the evidence, so newer files wait too, also after you delete it.
-[Starting over on an empty root](/squirrel/guides/verification/#servers-without-a-hash-command)
-clears it.
+:::note[One file without a fingerprint stops the peers]
+A peer takes evidence for a volume as a whole. One file without a fingerprint, or
+one lost object or pack, therefore stops peers from offloading any file of that
+volume on this machine's evidence. This machine refuses only the files concerned.
 :::
 
 ## Reading a refusal
@@ -145,7 +149,7 @@ The causes, in the order the gate applies them:
 | **evidence is behind** | The target's coverage of that origin stops at an earlier run than this file's. |
 | **evidence is too old** | Coverage is sound but was last re-verified outside [`offload_max_evidence_age`](#evidence-staleness-opt-in). |
 | **not pushed since this file appeared** | No completed whole-volume sync covers the run in which the path became present (re-acquisition). |
-| **not content-verified** | Nothing proves the target holds this file's bytes: no verified fingerprint backs its content, because it landed without one or a verify pass found a mirror copy gone or changed. A local mirror's next push writes that copy again. A missing fingerprint on a packed destination takes [starting over on an empty root](/squirrel/guides/verification/#servers-without-a-hash-command). |
+| **not content-verified** | Nothing proves the target holds this file's bytes: no verified fingerprint backs its content, because it landed without one, or a verify pass found its copy, object or pack gone or changed. A local mirror's next push writes a lost copy again. A lost object or pack [takes a repair](/squirrel/guides/verification/#repairing-a-lost-object-or-pack). A file that landed without a fingerprint takes [starting over on an empty root](/squirrel/guides/verification/#servers-without-a-hash-command). |
 
 ## Evidence staleness (opt-in)
 

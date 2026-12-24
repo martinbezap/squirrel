@@ -53,8 +53,9 @@ Some SFTP servers take files and run nothing. A root path with other characters
 than those above has the same effect. A packed push to such a server succeeds
 with a warning, and every fingerprint stays **pending**:
 
-- no durability evidence is recorded, so the destination never satisfies the
-  [offload](/squirrel/guides/offloading/) gate;
+- the durability evidence is recorded as `presence+size`, and
+  [offload](/squirrel/guides/offloading/) never frees a file that has no
+  fingerprint;
 - `verify` counts the files as `pending`, and notices only the ones that are
   gone;
 - [`squirrel restore`](/squirrel/guides/restore/) still checks every file it
@@ -62,9 +63,10 @@ with a warning, and every fingerprint stays **pending**:
 
 A fingerprint is recorded only as a file lands, where the server's hash is
 compared with what was sent. A file that landed without one stays `pending` for
-good, and the destination gets no new evidence for a volume that holds such a
-file, or held it once: newer files wait too, also after you delete or offload the
-old one.
+good, and the evidence of a volume that holds such a file, or held it once, stays
+`presence+size`, also after you delete or offload it. This machine still offloads
+the files that have their own fingerprint. A peer can't check single files, so it
+offloads none on this machine's evidence.
 
 :::caution[Set up the hash command before the first push]
 If the server gets a hash command later, start the destination over:
@@ -91,13 +93,43 @@ Per recorded object or pack:
   file was fingerprinted under another `hash_algo` — is counted as `unchecked`:
   neither re-confirmed nor a finding;
 - a **mismatch or missing file** prints one loud line and exits non-zero — that
-  is potential corruption or tampering, and squirrel deliberately leaves both the
-  destination and the recorded fingerprint untouched for inspection.
+  is potential corruption or tampering.
+
+For such a finding squirrel leaves the destination as it is and keeps the
+recorded fingerprint, for inspection and for the next comparison. The object or
+pack loses its verified mark, and every volume with a file in it drops to
+`presence+size`: [offload](/squirrel/guides/offloading/) refuses the files in
+that object or pack, and peers offload nothing of the volume on this machine's
+evidence. A peer learns of it at its next durability pull. Acknowledging the
+alarm changes none of this.
+
+A pass that fails to read a file, or cannot check one, withdraws nothing for it.
 
 A pass first reads each volume's `.squirrel-volume` marker and stops, checking
 nothing, when one is missing: an unmounted disk must not read as every copy
 gone. Each pass is recorded as an `audit` run, with the destination and counters
 in the run's audit trail.
+
+## Repairing a lost object or pack
+
+The next push does not send it again, because the index still records it. Two
+ways lead back:
+
+- **Put the right bytes back**, from a snapshot of the disk or the server, say,
+  and run `squirrel verify <destination>`. The pass restores the verified mark
+  and the volume's evidence. This keeps every record.
+- **Send it again** from this machine, which works for the files still on it:
+  1. move a changed object or pack out of its place and keep it, since a push
+     never replaces a file;
+  2. run `squirrel destination reset <destination> --yes`, then
+     `squirrel sync <volume>` for each volume that uses the destination.
+
+The reset forgets what the index records as uploaded there, and the sync sends
+only files that are on this machine. An offloaded file stays on the destination
+and `restore` still finds it, but `verify` no longer checks it. To keep such files
+checked, bring them back before the reset with
+`squirrel restore <volume> --from <destination> --in-place`, then
+`squirrel index <volume>`.
 
 ## A pass keeps evidence current
 

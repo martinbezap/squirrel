@@ -16,9 +16,9 @@ import (
 // object and pack against the fingerprint captured when it landed. A match
 // stamps the artifact verified; one without a fingerprint stays pending. A
 // mismatch or a missing artifact is potential corruption or tampering: it is
-// reported per artifact and fails the command, with the destination and the
-// recorded fingerprint left exactly as found so the operator inspects the
-// evidence.
+// reported per artifact and fails the command. The artifact loses its verified
+// mark, while the destination and the recorded fingerprint stay as they are
+// for the operator to inspect.
 func newVerifyCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "verify [<destination>]",

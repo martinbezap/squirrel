@@ -50,13 +50,18 @@ func (f *nativeContentFixture) eligible(t *testing.T) int {
 	return res.OffloadableFiles
 }
 
-// eligibleOnPeer is how many of the named files a second node's offload
-// gate would delete: a node that received them from the fixture's node and
-// knows about vault only what it pulls from that node's agent.
-func (f *nativeContentFixture) eligibleOnPeer(t *testing.T, rels ...string) int {
+// peerNode is a second node that received files from the fixture's node
+// and knows about vault only what it pulls from that node's agent.
+type peerNode struct {
+	store *store.Store
+	vol   *config.Volume
+	volID int64
+	node  *config.Node
+}
+
+func (f *nativeContentFixture) newPeer(t *testing.T, rels ...string) *peerNode {
 	t.Helper()
-	ctx := context.Background()
-	self, err := f.store.GetSelfNode(ctx)
+	self, err := f.store.GetSelfNode(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,18 +83,42 @@ func (f *nativeContentFixture) eligibleOnPeer(t *testing.T, rels ...string) int 
 		t.Fatal(err)
 	}
 
-	peer := openStoreWithName(t, filepath.Join(t.TempDir(), "peer.db"), "laptop")
-	vol := &config.Volume{Name: "pics", Path: t.TempDir(), OffloadRequires: []string{"vault"}}
-	volID := f.receive(t, peer, vol, self.Name, rels)
-	node := &config.Node{Name: self.Name, Endpoint: endpoint, Token: "test-token"}
-	if _, err := PullDurability(ctx, peer, vol, node, false); err != nil {
+	p := &peerNode{
+		store: openStoreWithName(t, filepath.Join(t.TempDir(), "peer.db"), "laptop"),
+		vol:   &config.Volume{Name: "pics", Path: t.TempDir(), OffloadRequires: []string{"vault"}},
+		node:  &config.Node{Name: self.Name, Endpoint: endpoint, Token: "test-token"},
+	}
+	p.volID = f.receive(t, p.store, p.vol, self.Name, rels)
+	return p
+}
+
+// eligible pulls the fixture node's evidence and returns how many of the
+// received files the peer's offload gate would delete on it.
+func (p *peerNode) eligible(t *testing.T) int {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := PullDurability(ctx, p.store, p.vol, p.node, false); err != nil {
 		t.Fatalf("PullDurability: %v", err)
 	}
-	res, err := offload.Readiness(ctx, peer, offload.ReadinessOptions{VolumeID: volID, Require: vol.OffloadRequires})
+	res, err := offload.Readiness(ctx, p.store, offload.ReadinessOptions{VolumeID: p.volID, Require: p.vol.OffloadRequires})
 	if err != nil {
 		t.Fatalf("offload readiness on the peer: %v", err)
 	}
 	return res.OffloadableFiles
+}
+
+// methods lists the verify methods of the components the peer holds.
+func (p *peerNode) methods(t *testing.T) []string {
+	t.Helper()
+	components, err := p.store.ListDestinationRunIDs(context.Background(), p.volID, "vault")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, c := range components {
+		out = append(out, c.VerifyMethod)
+	}
+	return out
 }
 
 // receive records the named files on peer as present content that
@@ -168,12 +197,12 @@ func TestFileNeedsItsOwnFingerprint(t *testing.T) {
 	}
 }
 
-// TestAbsentFileWithoutFingerprintHoldsTheEvidence: a file pushed without a
-// fingerprint leaves the volume, and a later push fingerprints the rest.
-// Neither that push nor a verify pass advances the evidence, so neither
-// this node nor a peer that pulls it takes the file as safe once it is
-// back.
-func TestAbsentFileWithoutFingerprintHoldsTheEvidence(t *testing.T) {
+// TestAbsentFileWithoutFingerprintKeepsPeersRefusing: a file pushed without
+// a fingerprint leaves the volume, and a later push fingerprints the rest.
+// Neither that push nor a verify pass upgrades the evidence. This node
+// frees the file that has its own fingerprint and keeps the returned one,
+// and a peer that pulls the evidence takes neither as safe.
+func TestAbsentFileWithoutFingerprintKeepsPeersRefusing(t *testing.T) {
 	for _, tc := range pendingShapes {
 		t.Run(tc.name, func(t *testing.T) {
 			f := setupNativeContentFixture(t, sftpContentNoPrograms, "8B")
@@ -192,10 +221,40 @@ func TestAbsentFileWithoutFingerprintHoldsTheEvidence(t *testing.T) {
 			f.index(t)
 			f.mustPush(t)
 
-			if n := f.eligible(t); n != 0 {
-				t.Errorf("offload preview counts %d file(s) as safe, want none", n)
+			if n := f.eligible(t); n != 1 {
+				t.Errorf("offload preview counts %d file(s) as safe, want only b.txt", n)
 			}
-			if n := f.eligibleOnPeer(t, "a.txt", "b.txt"); n != 0 {
+			if n := f.newPeer(t, "a.txt", "b.txt").eligible(t); n != 0 {
+				t.Errorf("the peer's offload preview counts %d file(s) as safe, want none", n)
+			}
+		})
+	}
+}
+
+// TestPendingPushDemotesComponentsItCannotRewrite: the recorded component
+// covers a later run than any present file, so the advance of a push cannot
+// rewrite it. The push demotes it, and a peer refuses the file that landed
+// without a fingerprint.
+func TestPendingPushDemotesComponentsItCannotRewrite(t *testing.T) {
+	for _, tc := range pendingShapes {
+		t.Run(tc.name, func(t *testing.T) {
+			f := setupNativeContentFixture(t, sftpContentNoPrograms, "8B")
+			loseHashCommand := f.losesHashCommand()
+			f.write(t, "a.txt", tc.first)
+			f.index(t)
+			f.remove(t, "a.txt")
+			f.write(t, "b.txt", tc.second)
+			f.index(t)
+			f.offersHashCommand(t)
+			f.mustPush(t)
+
+			loseHashCommand()
+			f.remove(t, "b.txt")
+			f.write(t, "a.txt", tc.first)
+			f.index(t)
+			f.mustPush(t)
+
+			if n := f.newPeer(t, "a.txt").eligible(t); n != 0 {
 				t.Errorf("the peer's offload preview counts %d file(s) as safe, want none", n)
 			}
 		})
@@ -216,7 +275,7 @@ func TestAbsentFingerprintedFileLeavesTheEvidenceAdvancing(t *testing.T) {
 			f.index(t)
 			f.mustPush(t)
 
-			if n := f.eligibleOnPeer(t, "a.txt", "b.txt"); n != 2 {
+			if n := f.newPeer(t, "a.txt", "b.txt").eligible(t); n != 2 {
 				t.Errorf("the peer's offload preview counts %d file(s) as safe, want both", n)
 			}
 		})

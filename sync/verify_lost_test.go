@@ -1,0 +1,294 @@
+package sync
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/mbertschler/squirrel/store"
+)
+
+// artifactDamages are the two definite findings: the artifact is gone, or
+// holds other bytes.
+var artifactDamages = []struct {
+	name   string
+	damage func(path string, good []byte) error
+}{
+	{"missing", func(path string, _ []byte) error { return os.Remove(path) }},
+	{"changed", func(path string, good []byte) error {
+		bad := bytes.Clone(good)
+		bad[0] ^= 0xff
+		return os.WriteFile(path, bad, 0o644)
+	}},
+}
+
+// artifactOf is the file at the destination holding body: its object, or
+// under a pack threshold of 8 bytes the one pack.
+func (f *nativeContentFixture) artifactOf(t *testing.T, body string) string {
+	t.Helper()
+	if len(body) >= 8 {
+		return f.objectPath(body)
+	}
+	packs, err := f.store.ListRemotePacks(context.Background(), "vault")
+	if err != nil || len(packs) != 1 {
+		t.Fatalf("packs = %+v, %v; want one", packs, err)
+	}
+	return f.atDestination(PacksDirName, namerFor(f.pair.Destination).pack(packs[0].PackKey))
+}
+
+// recordedProof is the checksum and verification stamp of the one artifact
+// the fixture's destination records.
+func (f *nativeContentFixture) recordedProof(t *testing.T) (sql.NullString, sql.NullInt64) {
+	t.Helper()
+	ctx := context.Background()
+	objects, err := f.store.ListRemoteObjects(ctx, "vault")
+	if err != nil {
+		t.Fatal(err)
+	}
+	packs, err := f.store.ListRemotePacks(ctx, "vault")
+	if err != nil {
+		t.Fatal(err)
+	}
+	switch {
+	case len(objects) == 1 && len(packs) == 0:
+		return objects[0].Checksum, objects[0].VerifiedAtNs
+	case len(objects) == 0 && len(packs) == 1:
+		return packs[0].Checksum, packs[0].VerifiedAtNs
+	}
+	t.Fatalf("objects = %+v, packs = %+v; want one artifact", objects, packs)
+	return sql.NullString{}, sql.NullInt64{}
+}
+
+func readArtifact(t *testing.T, path string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+// TestVerifyFindingWithdrawsProof: once a pass finds an artifact gone or
+// changed, neither this node nor a peer that already held the evidence takes
+// its file as safe, acknowledging the alarm changes nothing, and a later
+// pass that finds the right bytes again restores both.
+func TestVerifyFindingWithdrawsProof(t *testing.T) {
+	for _, b := range contentBackends {
+		for _, shape := range pendingShapes {
+			for _, d := range artifactDamages {
+				t.Run(b.name+"/"+shape.name+"/"+d.name, func(t *testing.T) {
+					ctx := context.Background()
+					f := setupNativeContentFixture(t, b, "8B")
+					f.write(t, "a.txt", shape.first)
+					f.index(t)
+					f.mustPush(t)
+					peer := f.newPeer(t, "a.txt")
+					if here, there := f.eligible(t), peer.eligible(t); here != 1 || there != 1 {
+						t.Fatalf("safe before the damage: here %d, peer %d; want 1 and 1", here, there)
+					}
+					checksum, _ := f.recordedProof(t)
+					artifact := f.artifactOf(t, shape.first)
+					good := readArtifact(t, artifact)
+					if err := d.damage(artifact, good); err != nil {
+						t.Fatal(err)
+					}
+
+					if rep := f.verify(t); rep.Clean() {
+						t.Fatalf("rep = %+v, want a finding", rep)
+					}
+					if after, stamp := f.recordedProof(t); after != checksum || stamp.Valid {
+						t.Errorf("proof = %v verified %v, want the checksum kept and the stamp withdrawn", after, stamp)
+					}
+					if n := f.eligible(t); n != 0 {
+						t.Errorf("offload preview counts %d file(s) as safe, want none", n)
+					}
+					if n := peer.eligible(t); n != 0 {
+						t.Errorf("the peer's offload preview counts %d file(s) as safe, want none", n)
+					}
+					if got := peer.methods(t); !slices.Equal(got, []string{store.VerifyMethodPresenceSize}) {
+						t.Errorf("the peer holds %v, want presence+size", got)
+					}
+					alarm, err := f.store.GetDestinationAlarm(ctx, "vault")
+					if err != nil {
+						t.Fatal(err)
+					}
+					if cleared, err := f.store.ClearDestinationAlarm(ctx, "vault", alarm.RaisedRunID, "operator"); err != nil || !cleared {
+						t.Fatalf("acknowledge: cleared=%t err=%v", cleared, err)
+					}
+					if n := f.eligible(t); n != 0 {
+						t.Errorf("after acknowledging the alarm, %d file(s) count as safe, want none", n)
+					}
+
+					if err := os.WriteFile(artifact, good, 0o644); err != nil {
+						t.Fatal(err)
+					}
+					if rep := f.verify(t); !rep.Clean() {
+						t.Fatalf("rep = %+v, want a clean pass over the right bytes", rep)
+					}
+					if here, there := f.eligible(t), peer.eligible(t); here != 1 || there != 1 {
+						t.Errorf("safe after the repair: here %d, peer %d; want 1 and 1", here, there)
+					}
+				})
+			}
+		}
+	}
+}
+
+// TestResetAndSyncEarnsTheProofAgain: after a finding, a destination reset
+// and a sync land the content again. A push never replaces a file, so a
+// changed one has to be moved away first.
+func TestResetAndSyncEarnsTheProofAgain(t *testing.T) {
+	for _, b := range contentBackends {
+		for _, shape := range pendingShapes {
+			for _, d := range artifactDamages {
+				t.Run(b.name+"/"+shape.name+"/"+d.name, func(t *testing.T) {
+					f := setupNativeContentFixture(t, b, "8B")
+					f.write(t, "a.txt", shape.first)
+					f.index(t)
+					f.mustPush(t)
+					artifact := f.artifactOf(t, shape.first)
+					if err := d.damage(artifact, readArtifact(t, artifact)); err != nil {
+						t.Fatal(err)
+					}
+					f.verify(t)
+					if _, _, err := f.store.ResetDestination(context.Background(), "vault"); err != nil {
+						t.Fatal(err)
+					}
+
+					if d.name == "changed" {
+						if _, err := f.push(t, Options{}); err == nil {
+							t.Fatal("a push over a changed file succeeded")
+						}
+						if n := f.eligible(t); n != 0 {
+							t.Fatalf("offload preview counts %d file(s) as safe, want none", n)
+						}
+						if err := os.Rename(artifact, artifact+".damaged"); err != nil {
+							t.Fatal(err)
+						}
+					}
+					f.mustPush(t)
+					if n := f.eligible(t); n != 1 {
+						t.Errorf("offload preview counts %d file(s) as safe, want a.txt", n)
+					}
+				})
+			}
+		}
+	}
+}
+
+// TestVerifyThatCannotCheckKeepsTheProof: an sftp server that lost its hash
+// command leaves an artifact unchecked, which is no finding.
+func TestVerifyThatCannotCheckKeepsTheProof(t *testing.T) {
+	for _, shape := range pendingShapes {
+		t.Run(shape.name, func(t *testing.T) {
+			f := setupNativeContentFixture(t, sftpContent, "8B")
+			f.write(t, "a.txt", shape.first)
+			f.index(t)
+			f.mustPush(t)
+			f.pair.Destination.HashAlgo = "sha1"
+
+			if rep := f.verify(t); !rep.Clean() || rep.Unchecked != 1 {
+				t.Fatalf("rep = %+v, want the artifact unchecked", rep)
+			}
+			if _, stamp := f.recordedProof(t); !stamp.Valid {
+				t.Error("the stamp was withdrawn without a finding")
+			}
+			if n := f.newPeer(t, "a.txt").eligible(t); n != 1 {
+				t.Errorf("the peer's offload preview counts %d file(s) as safe, want a.txt", n)
+			}
+		})
+	}
+}
+
+// unreadable takes the read permission off the file at path for the rest of
+// the test.
+func unreadable(t *testing.T, path string) {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every file")
+	}
+	if err := os.Chmod(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(path, 0o644) })
+}
+
+// TestVerifyThatFailsToReadKeepsTheProof: a pass that cannot read an
+// artifact fails and records no finding about it.
+func TestVerifyThatFailsToReadKeepsTheProof(t *testing.T) {
+	for _, shape := range pendingShapes {
+		t.Run(shape.name, func(t *testing.T) {
+			f, _ := pushed(t, "8B", map[string]string{"a.txt": shape.first})
+			unreadable(t, f.artifactOf(t, shape.first))
+
+			rep, err := VerifyRemote(context.Background(), f.store, f.pair.Destination)
+			if err == nil {
+				t.Fatalf("rep = %+v, want the pass to fail", rep)
+			}
+			if _, stamp := f.recordedProof(t); !stamp.Valid {
+				t.Error("the stamp was withdrawn without a finding")
+			}
+			if n := f.eligible(t); n != 1 {
+				t.Errorf("offload preview counts %d file(s) as safe, want a.txt", n)
+			}
+		})
+	}
+}
+
+// TestVerifyThatAbortsKeepsItsFindings: a pass that fails at the packs after
+// finding an object gone has withdrawn that object's proof and demoted the
+// evidence.
+func TestVerifyThatAbortsKeepsItsFindings(t *testing.T) {
+	f, _ := pushed(t, "8B", map[string]string{"a.txt": "a larger file", "b.txt": "alpha"})
+	peer := f.newPeer(t, "a.txt")
+	if err := os.Remove(f.objectPath("a larger file")); err != nil {
+		t.Fatal(err)
+	}
+	unreadable(t, f.artifactOf(t, "alpha"))
+
+	if _, err := VerifyRemote(context.Background(), f.store, f.pair.Destination); err == nil {
+		t.Fatal("want the pass to fail")
+	}
+	if n := f.eligible(t); n != 1 {
+		t.Errorf("offload preview counts %d file(s) as safe, want only b.txt", n)
+	}
+	if n := peer.eligible(t); n != 0 {
+		t.Errorf("the peer's offload preview counts %d file(s) as safe, want none", n)
+	}
+}
+
+// TestVerifyRefusesAnEmptiedRootAfterAFailedPush: a push that failed leaves
+// upload records without a successful sync. A root without the volume's
+// marker still fails the pass and loses no proof.
+func TestVerifyRefusesAnEmptiedRootAfterAFailedPush(t *testing.T) {
+	f := setupNativeContentFixture(t, localContent, "1B")
+	f.write(t, "a.txt", "alpha")
+	f.write(t, "b.txt", "bravo")
+	f.index(t)
+	f.write(t, "b.txt", "BRAVO")
+	if _, err := f.push(t, Options{}); err == nil {
+		t.Fatal("want the push of a drifted file to fail")
+	}
+	if err := os.RemoveAll(f.dst); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(f.dst, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	rep, err := VerifyRemote(context.Background(), f.store, f.pair.Destination)
+	if err == nil || !strings.Contains(err.Error(), "nothing was checked") || rep.AlarmRaised {
+		t.Fatalf("VerifyRemote = %+v, %v; want the pass refused without an alarm", rep, err)
+	}
+	if _, stamp := f.recordedProof(t); !stamp.Valid {
+		t.Error("the stamp was withdrawn although nothing was checked")
+	}
+	if _, err := os.Stat(filepath.Join(f.dst, ObjectsDirName)); !os.IsNotExist(err) {
+		t.Errorf("verify wrote to the destination: %v", err)
+	}
+}

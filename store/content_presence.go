@@ -133,6 +133,37 @@ func (s *Store) ContentFingerprintVerified(ctx context.Context, contentID int64,
 	return verified != 0, nil
 }
 
+// ListVolumesHoldingContent returns the ids of the volumes with a file row
+// of any status holding the content.
+func (s *Store) ListVolumesHoldingContent(ctx context.Context, contentID int64) ([]int64, error) {
+	return queryRows(ctx, s.db, `
+		SELECT DISTINCT fo.volume_id
+		FROM files f
+		JOIN folders fo ON fo.id = f.folder_id
+		WHERE f.content_id = ?
+		ORDER BY fo.volume_id
+	`, scanVolumeID, contentID)
+}
+
+// ListVolumesHoldingPack is ListVolumesHoldingContent over every member of
+// the pack.
+func (s *Store) ListVolumesHoldingPack(ctx context.Context, packID int64) ([]int64, error) {
+	return queryRows(ctx, s.db, `
+		SELECT DISTINCT fo.volume_id
+		FROM pack_members pm
+		JOIN files f ON f.content_id = pm.content_id
+		JOIN folders fo ON fo.id = f.folder_id
+		WHERE pm.pack_id = ?
+		ORDER BY fo.volume_id
+	`, scanVolumeID, packID)
+}
+
+func scanVolumeID(s rowScanner) (int64, error) {
+	var id int64
+	err := s.Scan(&id)
+	return id, err
+}
+
 // DestinationHasUploadRecords reports whether the index records any upload
 // to the destination, in any volume: a per-hash object, a pack, or a
 // mirror path in any state. The push

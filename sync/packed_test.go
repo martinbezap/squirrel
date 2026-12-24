@@ -90,8 +90,8 @@ func TestPackedSizeRouting(t *testing.T) {
 // TestPackedDurabilityNotCertified pins both sides of the three-artifact
 // gate seam: with a pack fingerprint the run certifies durability; with the
 // fingerprint pending (the server runs no hash command) the run still
-// succeeds but the vector is NOT advanced — unverified packed content is
-// never counted durable.
+// succeeds and the vector advances as presence+size only, so unverified
+// packed content is never counted durable.
 func TestPackedDurabilityNotCertified(t *testing.T) {
 	t.Run("certified after fingerprint", func(t *testing.T) {
 		f := setupNativeContentFixture(t, localContent, "1MiB")
@@ -126,17 +126,21 @@ func TestPackedDurabilityNotCertified(t *testing.T) {
 			t.Fatalf("remote pack = %+v, want a pending pair (no fabricated fingerprint)", rp)
 		}
 		if !warnsContains(rep.Warnings, "no confirmed fingerprint") {
-			t.Fatalf("Warnings = %v, want a not-advanced advisory", rep.Warnings)
+			t.Fatalf("Warnings = %v, want a pending-fingerprint advisory", rep.Warnings)
 		}
-		if vector := f.vector(t); len(vector) != 0 {
-			t.Fatalf("vector = %+v, want empty (pending fingerprint must not certify)", vector)
+		if vector := f.vector(t); len(vector) != 1 || vector[0].VerifyMethod != store.VerifyMethodPresenceSize {
+			t.Fatalf("vector = %+v, want one presence+size component", vector)
+		}
+		if n := f.eligible(t); n != 0 {
+			t.Fatalf("offload preview counts %d file(s) as safe, want none", n)
 		}
 	})
 }
 
 // TestPackedLaterRunHeldByPendingPack is the friction-log F13(a) fix: a
 // later run whose own pack is fingerprint-verified must NOT advance the
-// vector while an earlier run's pack is still pending.
+// vector as fingerprint-verified while an earlier run's pack is still
+// pending. Only the file with its own fingerprint may be offloaded.
 func TestPackedLaterRunHeldByPendingPack(t *testing.T) {
 	f := setupNativeContentFixture(t, sftpContentNoPrograms, "1MiB")
 	f.write(t, "one.txt", "first")
@@ -150,8 +154,11 @@ func TestPackedLaterRunHeldByPendingPack(t *testing.T) {
 	if rp := f.remotePackOf(t, rep.RunID); !rp.Checksum.Valid {
 		t.Fatalf("run B's pack = %+v, want it fingerprinted", rp)
 	}
-	if vector := f.vector(t); len(vector) != 0 {
-		t.Fatalf("vector = %+v, want empty: run B must not advance past run A's pending pack", vector)
+	if vector := f.vector(t); len(vector) != 1 || vector[0].VerifyMethod != store.VerifyMethodPresenceSize {
+		t.Fatalf("vector = %+v, want presence+size: run A's pack is still pending", vector)
+	}
+	if n := f.eligible(t); n != 1 {
+		t.Fatalf("offload preview counts %d file(s) as safe, want only two.txt", n)
 	}
 }
 

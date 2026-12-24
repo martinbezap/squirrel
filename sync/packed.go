@@ -104,10 +104,10 @@ type PackPreview struct {
 //
 // Durability: this handler uploads objects and packs, records each with the
 // fingerprint its landing confirmed, and advances the destination durability
-// vector — as fingerprint-verified — only once every present content of the
-// pair is fingerprint-verified (see advanceMethod). The offload gate then
-// certifies a packed content through its pack's verified remote_packs row,
-// and a large one through its object's remote_objects row.
+// vector: as fingerprint-verified once every content of the pair is
+// fingerprint-verified, and as presence+size until then (see advanceMethod).
+// The offload gate certifies a packed content through its pack's verified
+// remote_packs row, and a large one through its object's remote_objects row.
 type packedHandler struct {
 	store *store.Store
 	vol   *config.Volume
@@ -259,9 +259,11 @@ func (h *packedHandler) seal(ctx context.Context, rep *Report, runID int64, p pu
 
 // advanceMethod closes the durability seam: the vector advances as
 // fingerprint-verified only once the whole (volume, destination) pair has
-// nothing pending, and is held otherwise. That whole-state check is
+// nothing pending, and as presence+size otherwise. That whole-state check is
 // CountVolumeContentsPendingFingerprint, which covers packs and per-hash
-// objects, the two artifacts that carry content bytes.
+// objects, the two artifacts that carry content bytes. With presence+size the
+// offload gate reads each file's own fingerprint here, and a peer, which
+// holds none of them, refuses.
 //
 // The placement map and manifest segment are deliberately NOT in that
 // pending set: they are re-derivable squirrel-written metadata that carry
@@ -270,18 +272,23 @@ func (h *packedHandler) seal(ctx context.Context, rep *Report, runID int64, p pu
 //
 // Gating on the whole pending set rather than this run's writes is the
 // friction-log F13 fix: a run that packs nothing no longer advances
-// vacuously past an earlier still-pending pack, and a still-pending artifact
-// anywhere in the pair holds the whole advance.
+// vacuously past an earlier still-pending pack.
+//
+// The components already recorded are demoted too: the advance rewrites only
+// the origins with a present file, and never lowers a run.
 func (h *packedHandler) advanceMethod(ctx context.Context, rep *Report, p pushPlan) (string, error) {
 	pending, err := h.store.CountVolumeContentsPendingFingerprint(ctx, p.volumeID, h.dest.Name)
 	if err != nil {
 		return "", fmt.Errorf("count pending fingerprints for %s: %w", h.dest.Name, err)
 	}
-	if pending > 0 {
-		rep.Warnings = append(rep.Warnings, fmt.Sprintf("destination %q: %d content(s) have no confirmed fingerprint, deleted and offloaded files counted, and only landing an artifact records one; the durability vector was not advanced, so this destination cannot gate offload for them", h.dest.Name, pending))
-		return "", nil
+	if pending == 0 {
+		return store.VerifyMethodFingerprint, nil
 	}
-	return store.VerifyMethodFingerprint, nil
+	if err := h.store.DemoteFingerprintVerifiedVector(ctx, p.volumeID, h.dest.Name); err != nil {
+		return "", err
+	}
+	rep.Warnings = append(rep.Warnings, fmt.Sprintf("destination %q: %d content(s) have no confirmed fingerprint, deleted and offloaded files counted; the durability evidence advanced as presence+size, so offload here frees only files with a fingerprint of their own, and peers free none", h.dest.Name, pending))
+	return store.VerifyMethodPresenceSize, nil
 }
 
 // recordPackUploads records a per-destination upload row for each landed

@@ -14,7 +14,9 @@ import (
 // pair is NULL together, and stays so, when the server offered none (a
 // CHECK in the schema keeps the two columns paired). UploadedRunID
 // references the local run that performed the upload. VerifiedAtNs is
-// stamped together with a fingerprint, and again by each later verify pass.
+// stamped together with a fingerprint, and again by each later verify pass
+// that finds the object matching it. A pass that finds the object gone or
+// different withdraws the stamp and keeps the fingerprint.
 type RemoteObject struct {
 	ContentID     int64
 	Destination   string
@@ -135,6 +137,21 @@ func (s *Store) MarkRemoteObjectVerified(ctx context.Context, contentID int64, d
 	}
 	if n == 0 {
 		return fmt.Errorf("mark remote object verified: no remote object for content %d on %q", contentID, destination)
+	}
+	return nil
+}
+
+// WithdrawRemoteObjectVerification clears verified_at_ns after a
+// verification pass found the object gone or different, so the record stops
+// proving the content is at the destination. The recorded checksum stays for
+// inspection and for the next comparison.
+func (s *Store) WithdrawRemoteObjectVerification(ctx context.Context, contentID int64, destination string) error {
+	_, err := s.db.ExecContext(ctx, `
+		UPDATE remote_objects SET verified_at_ns = NULL
+		WHERE content_id = ? AND destination = ?
+	`, contentID, destination)
+	if err != nil {
+		return fmt.Errorf("withdraw remote object verification: %w", err)
 	}
 	return nil
 }
