@@ -222,3 +222,34 @@ func TestLatestDestinationResetRunID(t *testing.T) {
 	requireLast("vault", second)
 	requireLast("vaul", 0)
 }
+
+// TestDestinationRecordsContent: an object and a pack membership both count as
+// a record of their content, on their own destination only and until a reset.
+func TestDestinationRecordsContent(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	vID := makeVolume(t, s, "/v")
+	runID := makeRun(t, s, vID)
+	seedDestinationState(t, s, vID, runID, "arch")
+	rows, err := s.LoadVolumeIndex(ctx, vID)
+	if err != nil {
+		t.Fatalf("LoadVolumeIndex: %v", err)
+	}
+	records := func(path, destination string, want bool) {
+		t.Helper()
+		got, err := s.DestinationRecordsContent(ctx, rows[path].ContentID, destination)
+		if err != nil || got != want {
+			t.Fatalf("DestinationRecordsContent(%s, %s) = %v, %v, want %v", path, destination, got, err, want)
+		}
+	}
+	for _, path := range []string{"obj.txt", "packed.txt"} {
+		records(path, "arch", true)
+		records(path, "other", false)
+	}
+	if _, _, err := s.ResetDestination(ctx, "arch"); err != nil {
+		t.Fatalf("ResetDestination: %v", err)
+	}
+	for _, path := range []string{"obj.txt", "packed.txt"} {
+		records(path, "arch", false)
+	}
+}

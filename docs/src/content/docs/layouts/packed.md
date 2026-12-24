@@ -151,8 +151,9 @@ setting later does not rename it.
 ## Using it
 
 - **Choose the layout when the destination is first used.** A mirrored
-  destination can't be switched to packed, or back: point the new layout at a
-  fresh root. A push that finds the other layout's history refuses.
+  destination can't be switched to packed, or back, in place: declare a new
+  destination with a root of its own, or reset this one first and only then point
+  it at a fresh root. A push that finds the other layout's history refuses.
 - **`--dry-run` previews the push:** the objects it would upload and their bytes,
   and how many files it would bundle into about how many packs. It writes
   nothing.

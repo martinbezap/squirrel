@@ -334,7 +334,7 @@ func TestPackedDedupAcrossRuns(t *testing.T) {
 // packed.
 func wantNotPackedRefusal(t *testing.T, rep Report, err error) {
 	t.Helper()
-	if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "placement map is missing") {
+	if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "left no pack placement map") {
 		t.Fatalf("push = %v, want the packed-history refusal", err)
 	}
 	if rep.Status != store.RunStatusRefused {
@@ -475,7 +475,7 @@ func TestPackedDryRunRefusesLayoutFlip(t *testing.T) {
 	f.seedFile(t, "pics", "a.txt")
 
 	rep, err := f.push(t, Options{DryRun: true})
-	if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "placement map is missing") {
+	if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "left no pack placement map") {
 		t.Fatalf("expected dry-run layout-flip refusal, got %v", err)
 	}
 	if rep.RunID != 0 {
