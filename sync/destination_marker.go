@@ -32,7 +32,7 @@ func (h *destinationRoot) gateOnMarker(ctx context.Context, rep *Report, volumeI
 	if merr == nil {
 		return nil
 	}
-	_, err := recordSyncRefusal(ctx, h.store, volumeID, h.dest.Name, rep, merr)
+	_, err := recordSyncRefusal(ctx, h.store, store.SyncRunSpec{VolumeID: volumeID, Destination: h.dest.Name}, rep, merr)
 	return err
 }
 

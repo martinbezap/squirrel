@@ -3,6 +3,7 @@ package sync
 import (
 	"context"
 	"errors"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -107,7 +108,7 @@ func TestPushRefusesAVolumeThatHoldsTheKeyFile(t *testing.T) {
 		k.wantRefused(t, cfg, volume)
 	}
 	for _, pair := range []Pair{
-		{Volume: cfg.Volumes["inner"], Node: &config.Node{Name: "hub"}},
+		{Volume: cfg.Volumes["inner"], Node: &config.Node{Name: "hub", Endpoint: &url.URL{Scheme: "https", Host: "hub.invalid"}}},
 		{Volume: cfg.Volumes["inner"], Destination: &config.Destination{Name: "repo", Type: "kopia"}},
 	} {
 		if rep, err := RunPair(context.Background(), k.store, nil, pair, Options{}); !errors.Is(err, ErrRefused) || rep.Status != store.RunStatusRefused {

@@ -745,7 +745,25 @@ func (s *Store) BeginSyncRunIfClear(ctx context.Context, spec SyncRunSpec) (int6
 		return 0, nil, fmt.Errorf("check running sync: %w", scanErr)
 	}
 
-	res, err := tx.ExecContext(ctx, `
+	id, err := insertSyncRun(ctx, tx.ExecContext, spec)
+	if err != nil {
+		return 0, nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, nil, fmt.Errorf("commit sync run: %w", err)
+	}
+	return id, nil, nil
+}
+
+// BeginRefusedSyncRun inserts the row BeginSyncRunIfClear would, past its
+// concurrency gate, for a push refused before it transfers anything. The
+// caller finishes it at once.
+func (s *Store) BeginRefusedSyncRun(ctx context.Context, spec SyncRunSpec) (int64, error) {
+	return insertSyncRun(ctx, s.db.ExecContext, spec)
+}
+
+func insertSyncRun(ctx context.Context, exec func(context.Context, string, ...any) (sql.Result, error), spec SyncRunSpec) (int64, error) {
+	res, err := exec(ctx, `
 		INSERT INTO runs (
 			kind, volume_id, destination, started_at_ns, status, file_count,
 			peer_node_id, correlated_run_id, shallow
@@ -753,16 +771,13 @@ func (s *Store) BeginSyncRunIfClear(ctx context.Context, spec SyncRunSpec) (int6
 	`, spec.VolumeID, spec.Destination, NowNs(), spec.PeerNodeID, spec.CorrelatedRunID,
 		sql.NullBool{Valid: spec.PeerNodeID.Valid})
 	if err != nil {
-		return 0, nil, fmt.Errorf("insert sync run: %w", err)
+		return 0, fmt.Errorf("insert sync run: %w", err)
 	}
 	id, err := res.LastInsertId()
 	if err != nil {
-		return 0, nil, fmt.Errorf("sync run last insert id: %w", err)
+		return 0, fmt.Errorf("sync run last insert id: %w", err)
 	}
-	if err := tx.Commit(); err != nil {
-		return 0, nil, fmt.Errorf("commit sync run: %w", err)
-	}
-	return id, nil, nil
+	return id, nil
 }
 
 // BeginIndexRunIfClear atomically inserts a 'running' kind='index' or
