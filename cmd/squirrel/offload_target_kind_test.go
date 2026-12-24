@@ -271,3 +271,19 @@ func TestCLIStatusNeverSyncedAfterAPeerBecomesADestination(t *testing.T) {
 	}
 	t.Errorf("status has no row of hub:\n%s", status)
 }
+
+// TestCLIRestoreFromADestinationThatWasAPeer: the peer stays in the index, and
+// --from names the destination the config declares.
+func TestCLIRestoreFromADestinationThatWasAPeer(t *testing.T) {
+	f := newRetargetFixture(t)
+	f.asPeer(f.peerURL)
+	f.addAndSync("pics", f.volume, "a.txt")
+	f.asDestination()
+	f.addAndSync("pics", f.volume, "b.txt", "--init")
+
+	target := filepath.Join(t.TempDir(), "restored")
+	f.run("restore", "pics", "--from", "hub", "--to", target)
+	if _, err := os.Stat(filepath.Join(target, "a.txt")); err != nil {
+		t.Fatalf("restore from hub: %v", err)
+	}
+}

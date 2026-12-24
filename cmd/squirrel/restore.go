@@ -107,12 +107,11 @@ type restoreOriginFilter struct {
 // destination name (returns the destination, no filter), or empty
 // (auto-picks the destination).
 //
-// Resolution checks both namespaces and errors on a tie so a
-// `node_name` matching a destination name can't silently steal
-// `--from <self-node>`: config.Load enforces uniqueness across
+// A peer stays in the `nodes` table after its name moved to a destination, so
+// the destination the config declares wins over it. This machine's own name
+// matching a destination is an error: config.Load enforces uniqueness across
 // [nodes.X] and [destinations.X], but does not check the top-level
-// node_name. An honest collision is surfaced rather than picked one
-// way or the other.
+// node_name.
 func resolveRestoreTarget(cmd *cobra.Command, s *store.Store, cfg *config.Config, vol *config.Volume, fromName string) (*config.Destination, restoreOriginFilter, error) {
 	if fromName == "" {
 		dest, err := pickSingleRestoreDestination(cfg, vol)
@@ -123,10 +122,10 @@ func resolveRestoreTarget(cmd *cobra.Command, s *store.Store, cfg *config.Config
 		return nil, restoreOriginFilter{}, err
 	}
 	destMatch, destOK := cfg.Destinations[fromName]
-	if nodeFound && destOK {
-		return nil, restoreOriginFilter{}, fmt.Errorf("--from %q is ambiguous: it names both a node (self or peer) and a destination — rename one to disambiguate", fromName)
+	if nodeFound && destOK && !filter.nodeID.Valid {
+		return nil, restoreOriginFilter{}, fmt.Errorf("--from %q is ambiguous: it names both this machine and a destination — rename one to disambiguate", fromName)
 	}
-	if nodeFound {
+	if nodeFound && !destOK {
 		dest, err := pickSingleRestoreDestination(cfg, vol)
 		if err != nil {
 			return nil, restoreOriginFilter{}, fmt.Errorf("--from %q is a node name; %w", fromName, err)
