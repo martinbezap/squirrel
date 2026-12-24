@@ -3,11 +3,15 @@ package sync
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/index"
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -70,12 +74,69 @@ func loadTestConfig(t *testing.T, path, body string) *config.Config {
 
 func (p packedDestinations) syncTo(t *testing.T, destination string) Report {
 	t.Helper()
-	pair := Pair{Volume: p.cfg.Volumes["pics"], Destination: p.cfg.Destinations[destination]}
-	rep, err := RunPair(context.Background(), p.store, Tools{}, pair, Options{Init: true})
+	return p.push(t, p.cfg.Volumes["pics"], destination, Options{Init: true})
+}
+
+func (p packedDestinations) push(t *testing.T, volume *config.Volume, destination string, opts Options) Report {
+	t.Helper()
+	pair := Pair{Volume: volume, Destination: p.cfg.Destinations[destination]}
+	rep, err := RunPair(context.Background(), p.store, Tools{}, pair, opts)
 	if err != nil || rep.Status != store.RunStatusSuccess {
-		t.Fatalf("sync %s: status=%q err=%v warnings=%v", destination, rep.Status, err, rep.Warnings)
+		t.Fatalf("sync %s to %s: status=%q err=%v warnings=%v", volume.Name, destination, rep.Status, err, rep.Warnings)
 	}
 	return rep
+}
+
+// requireSent checks what a sync sent: the files its run counts as changed,
+// which decide whether the run history folds it away as a no-op.
+func (p packedDestinations) requireSent(t *testing.T, rep Report, changed int64) {
+	t.Helper()
+	run, err := p.store.GetRun(context.Background(), rep.RunID)
+	if err != nil {
+		t.Fatalf("GetRun: %v", err)
+	}
+	if run.ChangedCount.Int64 != changed || run.NoOp() != (changed == 0) {
+		t.Fatalf("run %d: changed=%d noop=%v, want changed=%d", run.ID, run.ChangedCount.Int64, run.NoOp(), changed)
+	}
+}
+
+// requireVector checks that the durability vector of "pics" on destination
+// has advanced.
+func (p packedDestinations) requireVector(t *testing.T, destination string) {
+	t.Helper()
+	ctx := context.Background()
+	vol, err := p.store.GetVolumeByName(ctx, "pics")
+	if err != nil {
+		t.Fatalf("GetVolumeByName: %v", err)
+	}
+	vector, err := p.store.ListDestinationRunIDs(ctx, vol.ID, destination)
+	if err != nil || len(vector) == 0 {
+		t.Fatalf("durability vector of %s = %v, %v; want it advanced", destination, vector, err)
+	}
+}
+
+func (p packedDestinations) recordedState(t *testing.T, destination string) store.DestinationResetCounts {
+	t.Helper()
+	counts, err := p.store.CountDestinationRecordedState(context.Background(), destination)
+	if err != nil {
+		t.Fatalf("CountDestinationRecordedState: %v", err)
+	}
+	return counts
+}
+
+func (p packedDestinations) rootFiles(t *testing.T, destination string) []string {
+	t.Helper()
+	var files []string
+	err := filepath.WalkDir(p.roots[destination], func(path string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			files = append(files, path)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
 }
 
 // requireRestore restores "pics" from destination into an empty directory and
@@ -228,4 +289,91 @@ func TestContentAddressedRestoreIgnoresPacks(t *testing.T) {
 	p.syncTo(t, "packs")
 	p.reset(t, "objects")
 	p.requireRestore(t, "objects", smallFiles)
+}
+
+// largeAndSmallFiles lands as one object and one pack on a destination with
+// a pack_threshold of 16B.
+var largeAndSmallFiles = map[string]string{
+	"big.bin":   strings.Repeat("B", 64),
+	"a.txt":     "alpha",
+	"dir/b.txt": "beta",
+}
+
+// TestPackedSendsWhatTheDestinationLacks: the last successful sync covers
+// files the destination neither holds nor has a record of, and the volume
+// is unchanged. The next sync sends them.
+func TestPackedSendsWhatTheDestinationLacks(t *testing.T) {
+	p := setupPackedDestinations(t, map[string]string{"one": "16B"})
+	p.writeAndIndex(t, largeAndSmallFiles)
+	p.syncTo(t, "one")
+	p.reset(t, "one")
+	for _, file := range p.rootFiles(t, "one") {
+		dir := filepath.Base(filepath.Dir(file))
+		if dir == ObjectsDirName || dir == PacksDirName && !strings.HasPrefix(filepath.Base(file), packMapPrefix) {
+			if err := os.Remove(file); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	p.requireSent(t, p.syncTo(t, "one"), 3)
+	p.requireRestore(t, "one", largeAndSmallFiles)
+	p.requireVector(t, "one")
+
+	rep := p.syncTo(t, "one")
+	if rep.RcloneResult.Transferred != 0 {
+		t.Fatalf("third sync transferred %d, want 0", rep.RcloneResult.Transferred)
+	}
+	p.requireSent(t, rep, 0)
+}
+
+// TestPackedResetWithKeptRoot: after a reset of a destination whose root
+// kept its files, a dry run reports every file and writes nothing, and the
+// next sync records them all again, counting a newly indexed one once.
+func TestPackedResetWithKeptRoot(t *testing.T) {
+	p := setupPackedDestinations(t, map[string]string{"one": "16B"})
+	p.writeAndIndex(t, largeAndSmallFiles)
+	p.syncTo(t, "one")
+	before := p.recordedState(t, "one")
+	p.reset(t, "one")
+
+	root := p.rootFiles(t, "one")
+	rep := p.push(t, p.cfg.Volumes["pics"], "one", Options{DryRun: true})
+	if rep.RcloneResult.Transferred != 1 || rep.PackPreview.Contents != 2 {
+		t.Fatalf("dry run: objects=%d packed contents=%d, want 1 and 2", rep.RcloneResult.Transferred, rep.PackPreview.Contents)
+	}
+	if after := p.rootFiles(t, "one"); !slices.Equal(after, root) || !p.recordedState(t, "one").Empty() {
+		t.Fatalf("dry run wrote: root %v, was %v; recorded %+v", after, root, p.recordedState(t, "one"))
+	}
+
+	p.writeAndIndex(t, map[string]string{"new.txt": "new"})
+	p.requireSent(t, p.syncTo(t, "one"), 4)
+	after := p.recordedState(t, "one")
+	if after.RemoteObjects != before.RemoteObjects || after.RemotePacks != before.RemotePacks {
+		t.Fatalf("recorded after the sync = %+v, before the reset %+v", after, before)
+	}
+	p.requireVector(t, "one")
+	p.requireRestore(t, "one", largeAndSmallFiles)
+	p.requireRestore(t, "one", map[string]string{"new.txt": "new"})
+}
+
+// TestPackedMissingFilesStayPerVolume: two volumes share a destination that
+// lacks the records of both, and a sync sends the files of its own volume.
+func TestPackedMissingFilesStayPerVolume(t *testing.T) {
+	p := setupPackedDestinations(t, map[string]string{"one": "1MiB"})
+	p.writeAndIndex(t, smallFiles)
+	docs := *p.cfg.Volumes["pics"]
+	docs.Name, docs.Path = "docs", t.TempDir()
+	if err := os.WriteFile(filepath.Join(docs.Path, "note.txt"), []byte("note"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := index.Index(context.Background(), p.store, docs.Path, index.Options{Name: docs.Name}); err != nil {
+		t.Fatalf("index docs: %v", err)
+	}
+	p.syncTo(t, "one")
+	p.push(t, &docs, "one", Options{Init: true})
+	p.reset(t, "one")
+
+	p.requireSent(t, p.syncTo(t, "one"), 2)
+	p.requireSent(t, p.push(t, &docs, "one", Options{Init: true}), 1)
 }

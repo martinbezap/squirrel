@@ -141,6 +141,9 @@ type packedOps struct {
 	members     []store.PathDelta
 	alreadyHeld int64
 	packSize    int64
+	// beyondDelta counts the planned contents that only the destination's
+	// missing records put in the plan.
+	beyondDelta int64
 
 	packs      []landedPack
 	placements []PlacementEntry
@@ -184,10 +187,17 @@ func previewPacks(small []store.PathDelta, packSize int64) PackPreview {
 	return p
 }
 
-// translate routes the delta's present content by dest.PackThreshold (see
-// routeBySize) and splits the large side by upload record.
+// translate plans the delta's present content and every present content of
+// the volume the destination has no record of, routes it by
+// dest.PackThreshold (see routeBySize), and splits the large side by upload
+// record.
 func (h *packedHandler) translate(ctx context.Context, p pushPlan) (*packedOps, error) {
-	large, small, alreadyHeld, err := h.routeBySize(ctx, plannedUploads(p.delta))
+	missing, err := h.store.ListContentMissingOnDestination(ctx, p.volumeID, h.dest.Name)
+	if err != nil {
+		return nil, fmt.Errorf("list content missing on %q: %w", h.dest.Name, err)
+	}
+	planned := plannedUploads(slices.Concat(p.delta, missing))
+	large, small, alreadyHeld, err := h.routeBySize(ctx, planned)
 	if err != nil {
 		return nil, err
 	}
@@ -195,13 +205,17 @@ func (h *packedHandler) translate(ctx context.Context, p pushPlan) (*packedOps, 
 	if err != nil {
 		return nil, err
 	}
-	return &packedOps{objects: objects, members: small, alreadyHeld: alreadyHeld, packSize: h.dest.PackSize}, nil
+	return &packedOps{
+		objects: objects, members: small, alreadyHeld: alreadyHeld, packSize: h.dest.PackSize,
+		beyondDelta: int64(len(planned) - len(plannedUploads(p.delta))),
+	}, nil
 }
 
 // execute lands the large content as objects, then assembles and uploads
 // the small content's packs. Nothing about the packs is recorded in the
 // store yet: seal does that once the map and segment landed.
 func (h *packedHandler) execute(ctx context.Context, rep *Report, runID int64, ops *packedOps) error {
+	rep.Changed = knownChanged(rep.Changed.Int64 + ops.beyondDelta)
 	rep.RcloneResult.Checked += ops.alreadyHeld
 	if err := h.uploadObjects(ctx, rep, runID, ops.objects); err != nil {
 		return err

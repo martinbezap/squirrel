@@ -8,8 +8,8 @@ import (
 	"github.com/mbertschler/squirrel/store"
 )
 
-// pushPlan is what one push must land: the volume's index changes since the
-// destination's last confirmed run, and the durability snapshot the push
+// pushPlan is what one push is planned from: the volume's index changes since
+// the destination's last confirmed run, and the durability snapshot the push
 // advances to once they land.
 type pushPlan struct {
 	volumeID  int64
@@ -142,9 +142,9 @@ func landPush[O operations](ctx context.Context, t pushTarget, l layout[O], rep 
 		return err
 	}
 	rep.Verification.Files = int64(len(p.delta))
-	// The delta is what this push newly records at the destination, so an
-	// empty one is a genuine no-op, which is what the runs fold keys on
-	// (#182).
+	// The delta counts as changed, and a layout's execute adds what it sends
+	// beyond it, so zero is a genuine no-op, which is what the runs fold keys
+	// on (#182).
 	rep.Changed = knownChanged(int64(len(p.delta)))
 	ops, err := l.translate(ctx, p)
 	if err != nil {
