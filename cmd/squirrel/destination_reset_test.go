@@ -258,8 +258,8 @@ func TestCLIDestinationResetAfterTheNamedRestore(t *testing.T) {
 					ran++
 				}
 			}
-			if ran != 2 {
-				t.Fatalf("ran %d named commands, want restore and index", ran)
+			if ran != 3 {
+				t.Fatalf("ran %d named commands, want index, restore and index", ran)
 			}
 			if out := f.run("destination", "reset", "arch", "--yes"); !strings.Contains(out, "reset destination") {
 				t.Fatalf("reset after the restore:\n%s", out)
@@ -270,6 +270,17 @@ func TestCLIDestinationResetAfterTheNamedRestore(t *testing.T) {
 
 func TestCLIDestinationResetForgetOffloaded(t *testing.T) {
 	f := newResetFixture(t, "packed")
+	before := f.recorded()
+	if out := f.run("destination", "reset", "arch", "--dry-run", "--forget-offloaded"); !strings.Contains(out, "one.txt") {
+		t.Fatalf("forced dry run lacks the files:\n%s", out)
+	}
+	_, err := runCLIExpectErr(t, "--config", f.configPath, "destination", "reset", "arch", "--forget-offloaded")
+	if !strings.Contains(err.Error(), "--yes") {
+		t.Fatalf("forced reset without --yes: %v", err)
+	}
+	if after := f.recorded(); after != before {
+		t.Fatalf("an unconfirmed reset changed the recorded state: %+v, was %+v", after, before)
+	}
 	out := f.run("destination", "reset", "arch", "--yes", "--forget-offloaded")
 	if !strings.Contains(out, "one.txt") || !strings.Contains(out, "reset destination") || !strings.Contains(out, "only copy") {
 		t.Fatalf("forced reset output:\n%s", out)
@@ -327,5 +338,123 @@ func TestCLIDestinationResetVolumeNotInConfig(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Fatalf("refusal lacks %q:\n%s", want, out)
 		}
+	}
+}
+
+// TestCLIDestinationResetWithAPeerHolder: a peer holds the files while it is
+// declared and in offload_requires.
+func TestCLIDestinationResetWithAPeerHolder(t *testing.T) {
+	f := newResetFixture(t, "packed")
+	f.run("restore", "pics", "--from", "arch", "--in-place")
+	f.run("index", "pics")
+	f.run("sync", "pics", "--to", "arch")
+	f.seedPeerPush("peer")
+	f.requires = []string{"arch", "peer"}
+	f.declare()
+	if out := f.run("offload", "pics", "."); !strings.Contains(out, "offloaded=2") {
+		t.Fatalf("offload against both targets:\n%s", out)
+	}
+	f.refused("--yes")
+	f.declarePeer("peer")
+	f.requires = []string{"arch"}
+	f.declare()
+	f.declarePeer("peer")
+	f.refused("--yes")
+	f.requires = []string{"arch", "peer"}
+	f.declare()
+	f.declarePeer("peer")
+	f.run("destination", "reset", "arch", "--yes")
+}
+
+// seedPeerPush records a verified push of the volume to the peer.
+func (f *resetFixture) seedPeerPush(peer string) {
+	f.t.Helper()
+	ctx := context.Background()
+	s := f.store()
+	v, err := s.GetOrCreateVolume(ctx, f.volumeDir)
+	if err != nil {
+		f.t.Fatalf("GetOrCreateVolume: %v", err)
+	}
+	self, err := s.GetSelfNode(ctx)
+	if err != nil {
+		f.t.Fatalf("GetSelfNode: %v", err)
+	}
+	run, blocker, err := s.BeginSyncRunIfClear(ctx, store.SyncRunSpec{VolumeID: v.ID, Destination: peer})
+	if err != nil || blocker != nil {
+		f.t.Fatalf("BeginSyncRunIfClear: err=%v blocker=%+v", err, blocker)
+	}
+	if err := s.FinishRun(ctx, run, store.RunStatusSuccess, "", 0); err != nil {
+		f.t.Fatalf("FinishRun: %v", err)
+	}
+	if err := s.UpsertDestinationRunIDVerified(ctx, v.ID, peer, self.ID, run, store.VerifyMethodKopia, false); err != nil {
+		f.t.Fatalf("UpsertDestinationRunIDVerified: %v", err)
+	}
+}
+
+// declarePeer adds a [nodes] block to the config.
+func (f *resetFixture) declarePeer(name string) {
+	f.t.Helper()
+	body, err := os.ReadFile(f.configPath)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	writeTestFile(f.t, f.configPath, fmt.Sprintf("%s\n[nodes.%s]\nendpoint = \"https://peer.invalid:8443\"\n[nodes.%s.auth]\nbearer = \"test-token\"\n", body, name, name))
+}
+
+// TestCLIDestinationResetCountsUnrecordedOffloadedFiles: a destination renamed
+// onto the same packed root has no record of what was offloaded under its old
+// name, and says how many files that leaves unproven.
+func TestCLIDestinationResetCountsUnrecordedOffloadedFiles(t *testing.T) {
+	f := newResetFixture(t, "packed")
+	body, err := os.ReadFile(f.configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	renamed := strings.NewReplacer(`[destinations.arch]`, `[destinations.moved]`, `"arch"`, `"moved"`).Replace(string(body))
+	writeTestFile(t, f.configPath, renamed)
+	writeTestFile(t, filepath.Join(f.volumeDir, "three.txt"), "third fake file")
+	f.run("index", "pics")
+	f.run("sync", "pics", "--to", "moved", "--init")
+
+	want := `2 offloaded file(s) are not recorded on "moved", and nothing is proven to hold them.`
+	for _, flag := range []string{"--dry-run", "--yes"} {
+		if out := f.run("destination", "reset", "moved", flag); !strings.Contains(out, want) {
+			t.Fatalf("reset %s lacks %q:\n%s", flag, want, out)
+		}
+	}
+}
+
+// TestCLIDestinationResetNamesTheMissingSyncTo: a volume that no longer syncs
+// to the destination needs it back to restore from it.
+func TestCLIDestinationResetNamesTheMissingSyncTo(t *testing.T) {
+	f := newResetFixture(t, "packed")
+	f.writeConfig(fmt.Sprintf("[volumes.pics]\npath = %q\nsync_to = [\"spare\"]\n", f.volumeDir))
+	if out, want := f.refused("--yes"), `add "arch" to sync_to of volume "pics"`; !strings.Contains(out, want) {
+		t.Fatalf("refusal lacks %q:\n%s", want, out)
+	}
+}
+
+func TestCLIDestinationResetNamesAMissingFolder(t *testing.T) {
+	f := newResetFixture(t, "packed")
+	if err := os.RemoveAll(f.volumeDir); err != nil {
+		t.Fatal(err)
+	}
+	if out := f.refused("--yes"); !strings.Contains(out, "isn't there: mount it or put it back first") {
+		t.Fatalf("refusal says nothing of the folder:\n%s", out)
+	}
+}
+
+// TestCLIDestinationResetNamesALostCopy: a copy that verify marked lost is
+// still the only record of where the file went.
+func TestCLIDestinationResetNamesALostCopy(t *testing.T) {
+	f := newResetFixture(t, "mirror")
+	if err := os.Remove(filepath.Join(f.dir, "arch", "pics", "one.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := runCLIExpectErr(t, "--config", f.configPath, "verify", "arch"); err == nil {
+		t.Fatalf("verify passed over a deleted copy:\n%s", out)
+	}
+	if out := f.refused("--yes"); !strings.Contains(out, "one.txt") {
+		t.Fatalf("refusal lacks the lost file:\n%s", out)
 	}
 }

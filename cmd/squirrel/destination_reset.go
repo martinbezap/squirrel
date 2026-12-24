@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
+	"os"
 	"slices"
 	"strings"
 
@@ -34,13 +36,18 @@ and re-uploads.
 
 Use it to recover a wrecked or repointed destination — e.g. a wiped remote
 root, or an existing destination name pointed at a fresh root, where the layout
-guard would otherwise refuse on name-keyed run history alone.
+guard would otherwise refuse on name-keyed run history alone. When the right
+root or the missing files can be put back, do that and run "squirrel verify"
+instead: it keeps every record. Otherwise restore the files that exist only
+there, run "squirrel index", reset, and sync each volume with --init.
 
 This clears derived state only. The runs table and the append-only durability
 advance log are untouched, so the audit trail survives; the reset is itself
-recorded as an audit run. The remote bytes are not deleted. To start over with
-an empty destination, reset first, because the reset names the offloaded files
-that exist only there, and only then empty the root or point at a new one.
+recorded as an audit run. The remote bytes are not deleted. To start over, reset
+first, because the reset names the offloaded files that exist only there, and
+only then move the files at the root away or point at a new one. A mirror needs
+that before the next sync: a root left in place gets only the changes, and the
+rest stays without a record.
 
 A sync sends only files that are on this machine. The reset therefore refuses,
 with --yes too, while the destination has offloaded files that nothing else is
@@ -86,7 +93,7 @@ func runDestinationReset(cmd *cobra.Command, name string, flags resetFlags) erro
 		fmt.Fprintf(out, "destination %q has no recorded state — nothing to reset\n", name)
 		return nil
 	}
-	forgotten, err := findOffloadedOnlyOn(cmd.Context(), s, cfg, name)
+	forgotten, unrecorded, err := findOffloadedOnlyOn(cmd.Context(), s, cfg, name)
 	if err != nil {
 		return err
 	}
@@ -94,6 +101,7 @@ func runDestinationReset(cmd *cobra.Command, name string, flags resetFlags) erro
 	if flags.dryRun || refused || !flags.yes {
 		printResetPreview(out, name, counts, flags.dryRun || refused)
 		printOffloadedOnly(out, name, forgotten)
+		printUnrecorded(out, name, unrecorded, len(forgotten) > 0)
 		return resetRefusal(out, cfg, name, forgotten, flags, refused)
 	}
 
@@ -102,6 +110,7 @@ func runDestinationReset(cmd *cobra.Command, name string, flags resetFlags) erro
 		return err
 	}
 	printOffloadedOnly(out, name, forgotten)
+	printUnrecorded(out, name, unrecorded, len(forgotten) > 0)
 	printResetResult(out, name, cleared, runID, len(forgotten) > 0)
 	return nil
 }
@@ -141,11 +150,11 @@ func printResetPreview(out io.Writer, name string, c store.DestinationResetCount
 func printResetResult(out io.Writer, name string, c store.DestinationResetCounts, runID int64, gaveUpFiles bool) {
 	fmt.Fprintf(out, "reset destination %q (run %d):\n", name, runID)
 	printResetCounts(out, c)
+	fmt.Fprintf(out, "next: the next sync re-uploads to %q.", name)
 	if gaveUpFiles {
-		fmt.Fprintf(out, "next: the next sync re-uploads to %q. The old root may hold the only copy of the files given up, so keep it: move it away or use a new root\n", name)
-		return
+		fmt.Fprint(out, " The old root may hold the only copy of the files given up, so keep it.")
 	}
-	fmt.Fprintf(out, "next: the next sync re-uploads to %q; for a mirror layout, first move the files at its root away or point it at a new one, so the layout guard sees a fresh start\n", name)
+	fmt.Fprintln(out, " For a mirror layout, before that sync move the files at its root away or point it at a new one: a root left in place gets only the changes, and the rest stays without a record.")
 }
 
 func printResetCounts(out io.Writer, c store.DestinationResetCounts) {
@@ -162,38 +171,41 @@ type offloadedOnly struct {
 }
 
 // findOffloadedOnlyOn walks every volume of the index, in the config or not,
-// for offloaded files the destination holds by the index and nothing else is
-// proven to hold.
-func findOffloadedOnlyOn(ctx context.Context, s *store.Store, cfg *config.Config, name string) ([]offloadedOnly, error) {
+// for offloaded files nothing but the destination is proven to hold. It returns
+// those the destination holds by the index, and counts those it has no record
+// of.
+func findOffloadedOnlyOn(ctx context.Context, s *store.Store, cfg *config.Config, name string) (recorded []offloadedOnly, unrecorded int, err error) {
 	volumes, err := s.ListVolumes(ctx)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	var out []offloadedOnly
+	nodes := slices.Collect(maps.Keys(cfg.Nodes))
 	for _, v := range volumes {
-		opts := offload.UnheldOptions{VolumeID: v.ID, Destinations: cfg.Destinations, Without: name}
+		opts := offload.UnheldOptions{VolumeID: v.ID, Nodes: nodes, Destinations: cfg.Destinations, Without: name}
 		if declared, ok := cfg.Volumes[v.Name]; ok {
 			opts.Require = declared.OffloadRequires
 		}
 		unheld, err := offload.Unheld(ctx, s, opts)
 		if err != nil {
-			return nil, fmt.Errorf("check the offloaded files of volume %q: %w", v.Name, err)
+			return nil, 0, fmt.Errorf("check the offloaded files of volume %q: %w", v.Name, err)
 		}
 		found := offloadedOnly{volume: v}
 		for _, row := range unheld {
 			holds, err := s.DestinationRecordsContent(ctx, row.ContentID, name)
 			if err != nil {
-				return nil, err
+				return nil, 0, err
 			}
 			if holds {
 				found.files = append(found.files, row)
+			} else {
+				unrecorded++
 			}
 		}
 		if len(found.files) > 0 {
-			out = append(out, found)
+			recorded = append(recorded, found)
 		}
 	}
-	return out, nil
+	return recorded, unrecorded, nil
 }
 
 func countOffloaded(forgotten []offloadedOnly) int {
@@ -231,6 +243,19 @@ func printOffloadedOnly(out io.Writer, name string, forgotten []offloadedOnly) {
 	}
 }
 
+// printUnrecorded counts the offloaded files that nothing is proven to hold and
+// the destination has no record of, such as those recorded under another name.
+func printUnrecorded(out io.Writer, name string, files int, afterAList bool) {
+	if files == 0 {
+		return
+	}
+	more := ""
+	if afterAList {
+		more = "more "
+	}
+	fmt.Fprintf(out, "%d %soffloaded file(s) are not recorded on %q, and nothing is proven to hold them.\n", files, more, name)
+}
+
 // offloadedWayOut is how to reset without losing the files, volume by volume,
 // and what to do when they can't be restored.
 func offloadedWayOut(cfg *config.Config, name string, forgotten []offloadedOnly) string {
@@ -244,6 +269,10 @@ func offloadedWayOut(cfg *config.Config, name string, forgotten []offloadedOnly)
 		case !slices.Contains(declared.SyncTo, name):
 			fmt.Fprintf(&b, "  add %q to sync_to of volume %q in %s, then:\n", name, l.volume.Name, cfg.Path)
 		}
+		if info, err := os.Stat(l.volume.Path); err != nil || !info.IsDir() {
+			fmt.Fprintf(&b, "  the folder of volume %q, %s, isn't there: mount it or put it back first, then:\n", l.volume.Name, l.volume.Path)
+		}
+		fmt.Fprintf(&b, "  squirrel index %s\n", l.volume.Name)
 		fmt.Fprintf(&b, "  squirrel restore %s --from %s --in-place\n", l.volume.Name, name)
 		fmt.Fprintf(&b, "  squirrel index %s\n", l.volume.Name)
 	}
