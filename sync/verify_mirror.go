@@ -2,7 +2,6 @@ package sync
 
 import (
 	"context"
-	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -276,31 +275,25 @@ func (p *mirrorPass) loseCopy(ctx context.Context, c mirrorCopy, finding *[]stri
 func lostCopiesReason(destination string, lost []store.StoredRemotePath) string {
 	current := func(r store.StoredRemotePath) bool { return !r.DisplacedRunID.Valid }
 	first := lost[max(slices.IndexFunc(lost, current), 0)]
-	name := path.Join(first.Volume, first.Path)
-	if !current(first) {
-		name = historyName(first.Volume, first.DisplacedRunID.Int64, first.Path)
+	names := map[string]bool{}
+	for _, r := range lost {
+		names[lostCopyName(r)] = true
 	}
-	what := fmt.Sprintf("%q", name)
-	if n := countCopies(lost); n > 1 {
-		what = fmt.Sprintf("%d copies, the first %q", n, name)
+	what := fmt.Sprintf("%q", lostCopyName(first))
+	if len(names) > 1 {
+		what = fmt.Sprintf("%d copies, the first %q", len(names), lostCopyName(first))
 	}
 	return fmt.Sprintf("it still lacks %s: run `squirrel sync %s --to %s` and verify again; if it stays, see \"A mirror copy is gone or changed\" in the verification guide",
 		what, first.Volume, destination)
 }
 
-// countCopies counts the copies behind rows: each loss of a copy leaves a row
-// of its own.
-func countCopies(rows []store.StoredRemotePath) int {
-	type stored struct {
-		volume, path string
-		displacedRun sql.NullInt64
-		contentID    int64
+// lostCopyName is storedCopyName for a lost row, whose displaced run tells
+// whether the copy was in the history.
+func lostCopyName(r store.StoredRemotePath) string {
+	if r.DisplacedRunID.Valid {
+		return historyName(r.Volume, r.DisplacedRunID.Int64, r.Path)
 	}
-	copies := map[stored]bool{}
-	for _, r := range rows {
-		copies[stored{r.Volume, r.Path, r.DisplacedRunID, r.ContentID}] = true
-	}
-	return len(copies)
+	return path.Join(r.Volume, r.Path)
 }
 
 // failToRead notes that the copy could not be read and withdraws its
