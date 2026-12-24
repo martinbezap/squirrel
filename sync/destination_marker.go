@@ -46,15 +46,23 @@ func (h *destinationRoot) ensureMarker(ctx context.Context, init bool) error {
 	if err := h.ensureLocalRoot(ctx, init); err != nil {
 		return err
 	}
-	tr, err := h.guarded(ctx, nameGuard{volumeDir: h.volumeDir, bootstrap: init})
+	tr, err := h.guarded(ctx, nameGuard{bootstrap: init})
 	if err != nil {
 		return err
 	}
-	name := path.Join(h.volumeDir, volmark.MarkerName)
+	if h.keys != nil && !h.marked {
+		if err := h.ensureRootMarker(ctx, tr, init); err != nil {
+			return err
+		}
+	}
+	name := path.Join(h.volumeDir(), volmark.MarkerName)
 	data, err := readSmallFile(ctx, tr, name, maxMarkerBytes)
+	var damaged undecryptableError
 	switch {
 	case err == nil:
 		return h.checkMarker(ctx, name, data)
+	case errors.As(err, &damaged):
+		return fmt.Errorf("destination %q: read %s: %w — %s", h.dest.Name, name, err, damagedMarkerAdvice)
 	case !errors.Is(err, fs.ErrNotExist):
 		return fmt.Errorf("destination %q: read %s: %w", h.dest.Name, name, err)
 	case !init:
@@ -86,13 +94,17 @@ func (h *destinationRoot) ensureLocalRoot(ctx context.Context, init bool) error 
 // destination in its place.
 func (h *destinationRoot) bootstrapHint(ctx context.Context) string {
 	if h.volumeSyncedBefore(ctx) {
-		return fmt.Sprintf("volume %q has synced to it before, so the disk is most likely not mounted or the root moved; mount it and sync again (--init is only for a new, empty destination)", h.volumeDir)
+		hint := fmt.Sprintf("volume %q has synced to it before, so the disk is most likely not mounted or the root moved; mount it and sync again (--init is only for a new, empty destination)", h.volume)
+		if h.dest.Encrypted {
+			hint += ". " + encryptedIsNewAdvice
+		}
+		return hint
 	}
 	return "re-run with --init to bootstrap (refusing in case the root is a typo or the disk is not mounted)"
 }
 
 func (h *destinationRoot) volumeSyncedBefore(ctx context.Context) bool {
-	v, err := h.store.GetVolumeByName(ctx, h.volumeDir)
+	v, err := h.store.GetVolumeByName(ctx, h.volume)
 	if err != nil {
 		return false
 	}
@@ -107,11 +119,11 @@ func (h *destinationRoot) volumeSyncedBefore(ctx context.Context) bool {
 func (h *destinationRoot) checkMarker(ctx context.Context, name string, data []byte) error {
 	m, err := volmark.Parse(data)
 	if err != nil {
-		return fmt.Errorf("destination %q: %w at %s: %w", h.dest.Name, err, h.where(name), ErrRefused)
+		return fmt.Errorf("destination %q: %w at %s — %s: %w", h.dest.Name, err, h.where(name), damagedMarkerAdvice, ErrRefused)
 	}
-	if m.Volume != h.volumeDir {
+	if m.Volume != h.volume {
 		return fmt.Errorf("destination %q: %s at %s names volume %q, want %q (refusing to sync over a different volume's tree): %w",
-			h.dest.Name, volmark.MarkerName, h.where(name), m.Volume, h.volumeDir, ErrRefused)
+			h.dest.Name, volmark.MarkerName, h.where(name), m.Volume, h.volume, ErrRefused)
 	}
 	if h.dest.Layout != config.LayoutPacked || m.Node == "" {
 		return nil
@@ -131,7 +143,7 @@ func (h *destinationRoot) checkPusher(ctx context.Context, name, node string) er
 		return nil
 	}
 	return fmt.Errorf("destination %q: %s at %s says node %q pushes volume %q, and this index belongs to node %q, but one node pushes a volume to a packed destination. If this machine replaces %q and the destination holds its index snapshot, recover it with `squirrel recover --from %s`; otherwise give this machine a destination root of its own: %w",
-		h.dest.Name, volmark.MarkerName, h.where(name), node, h.volumeDir, self.Name, node, h.dest.Name, ErrRefused)
+		h.dest.Name, volmark.MarkerName, h.where(name), node, h.volume, self.Name, node, h.dest.Name, ErrRefused)
 }
 
 // writeMarker stages the marker, then renames it onto name, so a write
@@ -139,7 +151,7 @@ func (h *destinationRoot) checkPusher(ctx context.Context, name, node string) er
 // are flushed before the rename and the rename before it returns. A copy
 // an earlier --init left staged is cleared first.
 func (h *destinationRoot) writeMarker(ctx context.Context, tr transport, name string) error {
-	m, err := selfMarker(ctx, h.store, h.volumeDir)
+	m, err := selfMarker(ctx, h.store, h.volume)
 	if err != nil {
 		return fmt.Errorf("destination %q: %w", h.dest.Name, err)
 	}
@@ -147,7 +159,7 @@ func (h *destinationRoot) writeMarker(ctx context.Context, tr transport, name st
 	if err != nil {
 		return fmt.Errorf("destination %q: %w", h.dest.Name, err)
 	}
-	staged := markerStagingName(h.volumeDir)
+	staged := markerStagingName(h.volumeDir())
 	if err := tr.Remove(ctx, staged); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("destination %q: clear the staged marker %s: %w", h.dest.Name, h.where(staged), err)
 	}

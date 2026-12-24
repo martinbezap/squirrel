@@ -15,7 +15,10 @@ import (
 // references the local run that performed the upload. VerifiedAtNs is
 // stamped together with a fingerprint, and again by each later verify pass
 // that finds the object matching it. A pass that finds the object gone or
-// different withdraws the stamp and keeps the fingerprint.
+// different withdraws the stamp and keeps the fingerprint. KeyFingerprints
+// names the keys the stored file needs: the root's first key, which names it,
+// and the one that opens it, once when both are the same. It is empty for a
+// plain file.
 type RemoteObject struct {
 	ContentID     int64
 	Destination   string
@@ -23,6 +26,8 @@ type RemoteObject struct {
 	ChecksumAlgo  sql.NullString
 	Checksum      sql.NullString
 	VerifiedAtNs  sql.NullInt64
+
+	KeyFingerprints []string
 }
 
 // InsertRemoteObject records one freshly uploaded object, with its
@@ -42,9 +47,9 @@ func (s *Store) InsertRemoteObject(ctx context.Context, o RemoteObject) error {
 		return fmt.Errorf("InsertRemoteObject: checksum_algo and checksum must be non-empty when set")
 	}
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO remote_objects (content_id, destination, uploaded_run_id, checksum_algo, checksum, verified_at_ns)
-		VALUES (?, ?, ?, ?, ?, ?)
-	`, o.ContentID, o.Destination, o.UploadedRunID, o.ChecksumAlgo, o.Checksum, o.VerifiedAtNs)
+		INSERT INTO remote_objects (content_id, destination, uploaded_run_id, checksum_algo, checksum, verified_at_ns, key_fingerprints)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+	`, o.ContentID, o.Destination, o.UploadedRunID, o.ChecksumAlgo, o.Checksum, o.VerifiedAtNs, encodeFingerprints(o.KeyFingerprints))
 	if err != nil {
 		return fmt.Errorf("insert remote object: %w", err)
 	}
@@ -64,7 +69,7 @@ type RemoteObjectRecord struct {
 func (s *Store) ListRemoteObjects(ctx context.Context, destination string) ([]RemoteObjectRecord, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT r.content_id, r.destination, r.uploaded_run_id,
-		       r.checksum_algo, r.checksum, r.verified_at_ns, c.blake3
+		       r.checksum_algo, r.checksum, r.verified_at_ns, COALESCE(r.key_fingerprints, ''), c.blake3
 		FROM remote_objects r
 		JOIN contents c ON c.id = r.content_id
 		WHERE r.destination = ?
@@ -77,10 +82,12 @@ func (s *Store) ListRemoteObjects(ctx context.Context, destination string) ([]Re
 	var out []RemoteObjectRecord
 	for rows.Next() {
 		var r RemoteObjectRecord
+		var fingerprints string
 		if err := rows.Scan(&r.ContentID, &r.Destination, &r.UploadedRunID,
-			&r.ChecksumAlgo, &r.Checksum, &r.VerifiedAtNs, &r.Blake3); err != nil {
+			&r.ChecksumAlgo, &r.Checksum, &r.VerifiedAtNs, &fingerprints, &r.Blake3); err != nil {
 			return nil, fmt.Errorf("scan remote object row: %w", err)
 		}
+		r.KeyFingerprints = decodeFingerprints(fingerprints)
 		out = append(out, r)
 	}
 	return out, rows.Err()
@@ -91,12 +98,14 @@ func (s *Store) ListRemoteObjects(ctx context.Context, destination string) ([]Re
 // uploaded there.
 func (s *Store) GetRemoteObject(ctx context.Context, contentID int64, destination string) (RemoteObject, error) {
 	var o RemoteObject
+	var fingerprints string
 	err := s.db.QueryRowContext(ctx, `
-		SELECT content_id, destination, uploaded_run_id, checksum_algo, checksum, verified_at_ns
+		SELECT content_id, destination, uploaded_run_id, checksum_algo, checksum, verified_at_ns, COALESCE(key_fingerprints, '')
 		FROM remote_objects
 		WHERE content_id = ? AND destination = ?
 	`, contentID, destination).
-		Scan(&o.ContentID, &o.Destination, &o.UploadedRunID, &o.ChecksumAlgo, &o.Checksum, &o.VerifiedAtNs)
+		Scan(&o.ContentID, &o.Destination, &o.UploadedRunID, &o.ChecksumAlgo, &o.Checksum, &o.VerifiedAtNs, &fingerprints)
+	o.KeyFingerprints = decodeFingerprints(fingerprints)
 	return o, err
 }
 

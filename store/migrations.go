@@ -10,7 +10,7 @@ import (
 )
 
 // SchemaVersion is the schema version this binary writes and reads.
-const SchemaVersion = 34
+const SchemaVersion = 35
 
 // freshSchemaBaseline is the version applied to a brand-new database. The
 // chain in `migrations` continues from here. v1 is no longer reachable from
@@ -77,6 +77,7 @@ func buildMigrations(mctx migrationCtx) []migration {
 		{version: 32, up: migrateV31ToV32},
 		{version: 33, up: migrateV32ToV33},
 		{version: 34, up: migrateV33ToV34},
+		{version: 35, up: migrateV34ToV35},
 	}
 }
 
@@ -2574,4 +2575,33 @@ func packMembersV34() strictRebuild {
 )`,
 		objects: []string{`CREATE INDEX idx_pack_members_pack ON pack_members(pack_id)`},
 	}
+}
+
+// --- v34 → v35 ---
+
+// migrateV34ToV35 gives each upload record key_fingerprints, the keys its
+// stored file needs, comma-separated, and NULL for a plain file.
+func migrateV34ToV35(ctx context.Context, db *sql.DB) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	for _, table := range []string{"remote_objects", "remote_packs"} {
+		present, err := tableExists(ctx, tx, table)
+		if err != nil {
+			return err
+		}
+		if !present {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `ALTER TABLE `+table+` ADD COLUMN key_fingerprints TEXT CHECK (key_fingerprints <> '')`); err != nil {
+			return fmt.Errorf("migrate to schema v35: %w", err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO schema_version (version) VALUES (35)`); err != nil {
+		return fmt.Errorf("record schema v35: %w", err)
+	}
+	return tx.Commit()
 }

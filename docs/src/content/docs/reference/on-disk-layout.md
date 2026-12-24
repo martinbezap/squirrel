@@ -43,6 +43,26 @@ volume:
     .squirrel-index/index-…-run-13.db
 ```
 
+## Encrypted packed
+
+An [encrypted](/squirrel/layouts/encrypted/) destination has the same shape.
+Every file is an age file, and the names of objects, packs and volume
+directories are [keyed hashes](/squirrel/reference/formats/#encrypted-destinations):
+
+```
+<dest.root>/
+  .squirrel-naming                           # root marker
+  objects/
+    b5e9…a0fd
+  packs/
+    c44d…e4a7
+    map-13
+  8b1e…01c4/                                 # the volume "pictures"
+    .squirrel-volume
+    index/run-12
+    .squirrel-index/index-…-run-13.db
+```
+
 ## Reserved directories
 
 Five directory names are reserved and **filtered out** of all sync and restore

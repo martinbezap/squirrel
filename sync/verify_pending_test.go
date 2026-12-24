@@ -49,12 +49,23 @@ func declared(d *config.Destination) map[string]*config.Destination {
 }
 
 // eligible is how many of the volume's files the offload gate would delete
-// on the strength of the fixture's destination.
+// on the strength of the fixture's destination, with every key in its key file
+// counted as checked.
 func (f *nativeContentFixture) eligible(t *testing.T) int {
 	t.Helper()
 	res, err := offload.Readiness(context.Background(), f.store, offload.ReadinessOptions{
-		VolumeID: f.volumeID(t),
-		Require:  []string{"vault"}, RequireDests: declared(f.pair.Destination),
+		VolumeID:     f.volumeID(t),
+		Require:      []string{"vault"},
+		RequireDests: declared(f.pair.Destination),
+		KeyRefusal: func(needed []string) (string, string) {
+			k, _ := f.keyFile(t)
+			for _, fingerprint := range needed {
+				if !slices.Contains(k.Fingerprints(), fingerprint) {
+					return "a key is missing", ""
+				}
+			}
+			return "", ""
+		},
 	})
 	if err != nil {
 		t.Fatalf("offload readiness: %v", err)

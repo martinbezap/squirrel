@@ -158,3 +158,21 @@ func TestRenderVolumeTargetsNamesATargetNeverPushed(t *testing.T) {
 		t.Errorf("block = %q, want the line %q", got, want)
 	}
 }
+
+func TestDashboardShowsKeyFileLines(t *testing.T) {
+	m := newDashboardModel(openTestStore(t), nil)
+	m.loaded = true
+	if strings.Contains(m.View(), "Key file") {
+		t.Fatalf("key section without anything to say:\n%s", m.View())
+	}
+	m.data.coverage.Keys = status.Keys{
+		Warnings: []string{"other users can read the key file"},
+		Reminder: "kit check due (last: never): run `squirrel key check`",
+	}
+	view := m.View()
+	for _, want := range []string{"Key file", "other users can read", "kit check due (last: never)"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("missing %q in:\n%s", want, view)
+		}
+	}
+}

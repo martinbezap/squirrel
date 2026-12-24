@@ -60,8 +60,12 @@ func BuildWithOptions(ctx context.Context, s *store.Store, cfg *config.Config, o
 	if rep.ConfigDrift, err = configDrift(ctx, s, rep.Now); err != nil {
 		return Report{}, err
 	}
+	var refusal offload.KeyRefusal
+	if rep.Keys, refusal, err = buildKeys(ctx, s, cfg, rep.Now); err != nil {
+		return Report{}, err
+	}
 	for _, name := range sortedVolumeNames(cfg) {
-		vs, err := buildVolume(ctx, s, cfg, self, alarmByDest, cfg.Volumes[name], rep.Now, opts)
+		vs, err := buildVolume(ctx, s, cfg, self, alarmByDest, cfg.Volumes[name], refusal, rep.Now, opts)
 		if err != nil {
 			return Report{}, err
 		}
@@ -116,7 +120,7 @@ func sortedVolumeNames(cfg *config.Config) []string {
 // buildVolume assembles one volume's status. A volume with no index row
 // (declared but never indexed) still lists its planned targets so the
 // grid shows the configured coverage rather than a blank line.
-func buildVolume(ctx context.Context, s *store.Store, cfg *config.Config, self store.Node, alarmByDest map[string]store.DestinationAlarm, vol *config.Volume, now time.Time, opts Options) (VolumeStatus, error) {
+func buildVolume(ctx context.Context, s *store.Store, cfg *config.Config, self store.Node, alarmByDest map[string]store.DestinationAlarm, vol *config.Volume, refusal offload.KeyRefusal, now time.Time, opts Options) (VolumeStatus, error) {
 	vs := VolumeStatus{Name: vol.Name, Path: vol.Path}
 	// Applicable reflects the config policy, not whether a tally ran, so a
 	// never-indexed or skip-readiness volume still reports "has a policy".
@@ -155,6 +159,7 @@ func buildVolume(ctx context.Context, s *store.Store, cfg *config.Config, self s
 		VolumeID:       dbVol.ID,
 		Require:        vol.OffloadRequires,
 		RequireDests:   cfg.Destinations,
+		KeyRefusal:     refusal,
 		MaxEvidenceAge: vol.OffloadMaxEvidenceAge,
 	})
 	if err != nil {

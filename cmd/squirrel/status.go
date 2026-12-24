@@ -80,16 +80,11 @@ func runStatus(cmd *cobra.Command, volume string) error {
 // volumes it printed. When volume is non-empty only that volume is shown,
 // and only its level drives the return (so a scripted per-volume check
 // isn't reddened by an unrelated volume) — with one deliberate exception:
-// config drift is node-wide and counts on every scope.
+// what concerns the whole node, config drift and the key file, counts on every
+// scope.
 func renderStatus(w io.Writer, rep status.Report, volume string) status.Level {
-	worst := status.LevelNeutral
-	// Config drift heads the output and counts towards every scope,
-	// including a single-volume one: the agent read this volume's path,
-	// targets, and cadences out of the file that has since changed (F9).
-	if rep.ConfigDrift != nil {
-		fmt.Fprintf(w, "%s\n", status.ConfigDriftLabel(*rep.ConfigDrift))
-		worst = status.LevelWarn
-	}
+	worst := rep.NodeLevel()
+	renderStatusNode(w, rep)
 	for _, v := range rep.Volumes {
 		if volume != "" && v.Name != volume {
 			continue
@@ -101,6 +96,19 @@ func renderStatus(w io.Writer, rep status.Report, volume string) status.Level {
 	}
 	fmt.Fprintf(w, "overall: %s\n", status.TrafficLight(worst))
 	return worst
+}
+
+// renderStatusNode prints the node-wide lines that head the output.
+func renderStatusNode(w io.Writer, rep status.Report) {
+	if rep.ConfigDrift != nil {
+		fmt.Fprintf(w, "%s\n", status.ConfigDriftLabel(*rep.ConfigDrift))
+	}
+	for _, warning := range rep.Keys.Warnings {
+		fmt.Fprintln(w, warning)
+	}
+	if rep.Keys.Reminder != "" {
+		fmt.Fprintln(w, rep.Keys.Reminder)
+	}
 }
 
 // renderStatusVolume prints one volume's header, its target grid, its fleet

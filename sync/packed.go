@@ -213,10 +213,11 @@ func (h *packedHandler) translate(ctx context.Context, p pushPlan) (*packedOps, 
 }
 
 // checkRecords looks at the root for every object and pack recorded on the
-// destination, at its recorded size. A root that lacks one the volume relies
-// on is another root, or was wiped or damaged.
+// destination, at the size the record gives it there (see rootFile). A root
+// that lacks one the volume relies on is another root, or was wiped or
+// damaged.
 func (h *packedHandler) checkRecords(ctx context.Context, volumeID int64, withdraw bool) error {
-	lacking, err := h.lackingUploads(ctx, volumeID)
+	lacking, odd, err := h.lackingUploads(ctx, volumeID)
 	if err != nil {
 		return err
 	}
@@ -224,49 +225,63 @@ func (h *packedHandler) checkRecords(ctx context.Context, volumeID int64, withdr
 	if withdraw {
 		withdrawErr = h.withdrawProof(ctx, lacking)
 	}
-	return errors.Join(h.refuseLacking(lacking), withdrawErr)
+	return errors.Join(h.refuseLacking(lacking, odd), withdrawErr)
 }
 
 // lackingUploads lists the records whose object or pack the root does not
-// hold.
-func (h *packedHandler) lackingUploads(ctx context.Context, volumeID int64) ([]store.RecordedUpload, error) {
+// hold, and names one that is there at another size.
+func (h *packedHandler) lackingUploads(ctx context.Context, volumeID int64) (lacking []store.RecordedUpload, odd string, err error) {
 	recorded, err := h.store.ListRecordedUploads(ctx, volumeID, h.dest.Name)
 	if err != nil || len(recorded) == 0 {
-		return nil, err
+		return nil, "", err
 	}
 	objects, err := h.fileSizes(ctx, ObjectsDirName)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	packs, err := h.fileSizes(ctx, PacksDirName)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	return slices.DeleteFunc(recorded, func(r store.RecordedUpload) bool {
+	lacking = slices.DeleteFunc(recorded, func(r store.RecordedUpload) bool {
 		held := objects
 		if r.PackID != 0 {
 			held = packs
 		}
-		size, ok := held[path.Base(h.uploadName(r))]
-		return ok && size == r.Size
-	}), nil
+		name, size := h.rootFile(r)
+		got, ok := held[path.Base(name)]
+		if ok && got != size {
+			odd = name
+		}
+		return ok && got == size
+	})
+	return lacking, odd, nil
 }
 
-func (h *packedHandler) uploadName(r store.RecordedUpload) string {
+// rootFile is the name under the root of the object or pack r records, and
+// the size it has there. It takes the names of the open root.
+func (h *packedHandler) rootFile(r store.RecordedUpload) (string, int64) {
+	name, size := objectName(h.art.names, r.Key), r.Size
 	if r.PackID != 0 {
-		return h.packName(r.Key)
+		name = packName(h.art.names, r.Key)
 	}
-	return h.objectName(r.Key)
+	switch {
+	case !h.dest.Encrypted:
+		return name, size
+	case r.PackID != 0:
+		return name, sealedSize(size)
+	}
+	return name, sealedSize(paddedSize(size))
 }
 
 // withdrawProof does for the lacking records what a verify pass does for the
-// artifacts it finds missing.
+// artifacts it finds missing, through a pass that reports nothing.
 func (h *packedHandler) withdrawProof(ctx context.Context, lacking []store.RecordedUpload) error {
 	pass := &packedPass{s: h.store, dest: h.dest, lostIn: map[int64]bool{}}
 	done := map[string]bool{}
 	var err error
 	for _, r := range lacking {
-		name := h.uploadName(r)
+		name, _ := h.rootFile(r)
 		if done[name] {
 			continue
 		}
@@ -283,7 +298,7 @@ func (h *packedHandler) withdrawProof(ctx context.Context, lacking []store.Recor
 	return errors.Join(err, demoteVolumes(ctx, h.store, h.dest.Name, pass.lostIn))
 }
 
-func (h *packedHandler) refuseLacking(lacking []store.RecordedUpload) error {
+func (h *packedHandler) refuseLacking(lacking []store.RecordedUpload, odd string) error {
 	files := map[int64]int64{}
 	var first string
 	for _, r := range lacking {
@@ -292,7 +307,7 @@ func (h *packedHandler) refuseLacking(lacking []store.RecordedUpload) error {
 		}
 		files[r.ContentID] = r.Files
 		if first == "" {
-			first = h.uploadName(r)
+			first, _ = h.rootFile(r)
 		}
 	}
 	if len(files) == 0 {
@@ -302,8 +317,15 @@ func (h *packedHandler) refuseLacking(lacking []store.RecordedUpload) error {
 	for _, n := range files {
 		total += n
 	}
-	return fmt.Errorf("destination %q: the root at %s lacks %d file(s) squirrel records uploading there, the first in %s, so it is another root, or was wiped or damaged. Put the right root or the missing files back, then run `squirrel verify %s`. Otherwise restore the files that exist only there and run `squirrel index`, then run `squirrel destination reset %s` and sync each volume with `--init`: %w",
-		h.dest.Name, h.art.where("."), total, first, h.dest.Name, h.dest.Name, ErrRefused)
+	var aside string
+	if odd != "" {
+		aside = fmt.Sprintf(" A file at another size than recorded is never replaced, so move it away first, keeping it: %s is one.", h.art.where(odd))
+	}
+	if h.dest.Encrypted {
+		aside += " " + encryptedIsNewAdvice + "."
+	}
+	return fmt.Errorf("destination %q: the root at %s lacks %d file(s) squirrel records uploading there, the first in %s, so it is another root, or was wiped or damaged. Put the right root or the missing files back, then run `squirrel verify %s`. Otherwise restore the files that exist only there and run `squirrel index`, then run `squirrel destination reset %s` and sync each volume with `--init`.%s: %w",
+		h.dest.Name, h.art.where("."), total, first, h.dest.Name, h.dest.Name, aside, ErrRefused)
 }
 
 // fileSizes lists the files of a destination-root directory with their
@@ -422,7 +444,7 @@ func (h *packedHandler) landed(ctx context.Context, runID int64) (bool, error) {
 }
 
 func (h *packedHandler) foreignHistory(runID int64) error {
-	return fmt.Errorf("destination %q: the last successful sync (run %d) left no pack placement map at %s, so it is another root, was wiped, or its history is not packed (a mirror or content-addressed root). Put the right root and layout or the missing files back, then run `squirrel verify %s`. Otherwise declare a new destination for the packed layout, or start this one over: run `squirrel destination reset %s`, which names the offloaded files to restore first, with the commands; then point it at a fresh root or move the files at its root away, and sync each volume with `--init`: %w", h.dest.Name, runID, h.art.where(mapName(runID)), h.dest.Name, h.dest.Name, ErrRefused)
+	return fmt.Errorf("destination %q: the last successful sync (run %d) left no pack placement map at %s: the placement map is missing, so it is another root, was wiped, or its history is not packed (a mirror or content-addressed root). Put the right root and layout or the missing files back, then run `squirrel verify %s`. Otherwise declare a new destination for the packed layout, or start this one over: run `squirrel destination reset %s`, which names the offloaded files to restore first, with the commands; then point it at a fresh root or move the files at its root away, and sync each volume with `--init`: %w", h.dest.Name, runID, h.art.where(mapName(runID)), h.dest.Name, h.dest.Name, ErrRefused)
 }
 
 // routeBySize splits the planned uploads by dest.PackThreshold: content at
@@ -457,16 +479,16 @@ func (h *packedHandler) uploadPacks(ctx context.Context, rep *Report, runID int6
 			return err
 		}
 		i = next
-		fingerprint, err := h.uploadPack(ctx, runID, pack)
+		got, err := h.uploadPack(ctx, runID, pack)
 		if err != nil {
 			return err
 		}
 		rep.Transfer.Transferred++
 		rep.Transfer.Bytes += pack.compressedSize
-		if err := h.recordPack(ctx, runID, pack, fingerprint); err != nil {
+		if err := h.recordPack(ctx, runID, pack, got); err != nil {
 			return err
 		}
-		if fingerprint != nil {
+		if got.fingerprint != nil {
 			rep.Fingerprints++
 		} else {
 			pending++
@@ -478,9 +500,9 @@ func (h *packedHandler) uploadPacks(ctx context.Context, rep *Report, runID int6
 // recordPack records a pack whose landing is confirmed, with the
 // fingerprint that confirmation gave. Without one the pack stays pending
 // (checksum NULL).
-func (h *packedHandler) recordPack(ctx context.Context, runID int64, pack assembledPack, cs *remoteChecksum) error {
-	upload := store.RemotePack{Destination: h.dest.Name, UploadedRunID: runID}
-	if cs != nil {
+func (h *packedHandler) recordPack(ctx context.Context, runID int64, pack assembledPack, got landed) error {
+	upload := store.RemotePack{Destination: h.dest.Name, UploadedRunID: runID, KeyFingerprints: got.keys}
+	if cs := got.fingerprint; cs != nil {
 		upload.ChecksumAlgo = sql.NullString{String: cs.Algo, Valid: true}
 		upload.Checksum = sql.NullString{String: cs.Value, Valid: true}
 		upload.VerifiedAtNs = sql.NullInt64{Int64: store.NowNs(), Valid: true}
@@ -541,13 +563,17 @@ func (h *packedHandler) buildOnePack(srcs []store.PathDelta, start int, level zs
 // uploadPack lands one staged pack at packs/<pack-key hex>, confirmed at
 // its compressed size and its key — the BLAKE3 of those bytes — then
 // removes the temp file.
-func (h *packedHandler) uploadPack(ctx context.Context, runID int64, pack assembledPack) (*remoteChecksum, error) {
+func (h *packedHandler) uploadPack(ctx context.Context, runID int64, pack assembledPack) (landed, error) {
 	defer func() { _ = os.Remove(pack.tmpPath) }()
-	fingerprint, err := putArtifact(ctx, h.art, runID, artifactPut{name: h.packName(pack.key), src: pack.tmpPath, size: pack.compressedSize, sum: pack.key})
+	names, err := h.art.naming(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("upload pack %s: %w", hex.EncodeToString(pack.key), err)
+		return landed{}, fmt.Errorf("upload pack %s: %w", hex.EncodeToString(pack.key), err)
 	}
-	return fingerprint, nil
+	got, err := putArtifact(ctx, h.art, runID, artifactPut{name: packName(names, pack.key), src: pack.tmpPath, size: pack.compressedSize, sum: pack.key})
+	if err != nil {
+		return landed{}, fmt.Errorf("upload pack %s: %w", hex.EncodeToString(pack.key), err)
+	}
+	return got, nil
 }
 
 // uploadPlacementMap writes the run's placement map and confirms it landed
@@ -564,8 +590,8 @@ func (h *packedHandler) uploadPlacementMap(ctx context.Context, placements []Pla
 
 // packName is one pack under the destination-root packs/ directory. The
 // basename is namer.pack's.
-func (h *packedHandler) packName(packKey []byte) string {
-	return path.Join(PacksDirName, namerFor(h.dest).pack(packKey))
+func packName(names namer, packKey []byte) string {
+	return path.Join(PacksDirName, names.pack(packKey))
 }
 
 // mapName is one run's placement map under the destination-root packs/

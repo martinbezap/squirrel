@@ -23,6 +23,9 @@ const (
 	// FailureNotVerified: no verified fingerprint backs the file's content,
 	// and the component does not vouch for it by itself.
 	FailureNotVerified FailureKind = "not-content-verified"
+	// FailureKeyMissing: the stored file needs a key that the key file or the
+	// last kit check lacks.
+	FailureKeyMissing FailureKind = "key-missing"
 )
 
 // Failure is one required target's refusal of one file. The three text

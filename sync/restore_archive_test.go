@@ -23,18 +23,18 @@ func (f *nativeContentFixture) restoreCountingFetches(t *testing.T, target strin
 	t.Helper()
 	ctx := context.Background()
 	dest := f.pair.Destination
-	fetch, tr, release, err := archiveFetcher(ctx, dest, false)
+	fetch, tr, names, release, err := archiveFetcher(ctx, dest, f.pair.Volume.Name, false)
 	if err != nil {
 		t.Fatalf("archiveFetcher: %v", err)
 	}
 	defer release()
 	fetched := map[string]int{}
 	ar := &archiveRestore{
-		store: f.store, tr: tr, vol: f.pair.Volume, dest: dest, volID: f.volumeID(t),
+		store: f.store, tr: tr, names: names, vol: f.pair.Volume, dest: dest, volID: f.volumeID(t),
 		placer: newRestorePlacer(f.pair.Volume, 0, false, RestoreOptions{ToPath: target}),
-		fetchTo: func(ctx context.Context, name, localPath string) error {
+		fetchTo: func(ctx context.Context, name, localPath string, limit int64) error {
 			fetched[path.Dir(name)]++
-			return fetch(ctx, name, localPath)
+			return fetch(ctx, name, localPath, limit)
 		},
 	}
 	var rep Report
@@ -405,7 +405,7 @@ func TestArchiveRestoreLeavesCorrectFiles(t *testing.T) {
 				t.Fatal(err)
 			}
 			big := blake3.Sum256([]byte("a larger file"))
-			if err := os.Remove(filepath.Join(f.dst, ObjectsDirName, namerFor(f.pair.Destination).object(big[:]))); err != nil {
+			if err := os.Remove(filepath.Join(f.dst, ObjectsDirName, namer{}.object(big[:]))); err != nil {
 				t.Fatal(err)
 			}
 			restore := func(dryRun bool, transferred, correct int64) Report {

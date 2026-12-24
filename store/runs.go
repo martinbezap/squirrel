@@ -210,6 +210,42 @@ func (s *Store) beginVolumelessAuditRun(ctx context.Context, label string) (int6
 	return id, nil
 }
 
+// RecordKitCheck records a kit check that found these keys, as a finished
+// kind='audit' run and its 'kit-check' note in one transaction, and returns the
+// run id. No fingerprints records that every key is lost.
+func (s *Store) RecordKitCheck(ctx context.Context, fingerprints []string) (int64, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("begin kit check: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	atNs := NowNs()
+	res, err := tx.ExecContext(ctx, `
+		INSERT INTO runs (kind, volume_id, destination, started_at_ns, ended_at_ns, status, file_count)
+		VALUES ('audit', NULL, NULL, ?, ?, 'success', 0)
+	`, atNs, atNs)
+	if err != nil {
+		return 0, fmt.Errorf("insert kit check run: %w", err)
+	}
+	runID, err := res.LastInsertId()
+	if err != nil {
+		return 0, fmt.Errorf("kit check run last insert id: %w", err)
+	}
+	for _, entry := range []RunAuditEntry{
+		{RunID: runID, Transition: TransitionKitCheck, Note: kitCheckKeys + strings.Join(fingerprints, ",")},
+		{RunID: runID, Transition: TransitionFinish, Note: RunStatusSuccess},
+	} {
+		if err := appendRunAuditTx(ctx, tx, entry, atNs); err != nil {
+			return 0, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("commit kit check: %w", err)
+	}
+	return runID, nil
+}
+
 // BeginRemoteVerifyRun records the start of a remote-object verification
 // pass as a kind='audit' run; the verified destination lands in the run's
 // 'verify-destination' runs_audit note. See beginVolumelessAuditRun.

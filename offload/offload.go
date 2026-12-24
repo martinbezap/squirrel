@@ -49,8 +49,12 @@ type Options struct {
 	// structurally incapable of ever satisfying the durability gate (see
 	// checkTargetsCanGate), and the gate reads a target in it as a
 	// destination and any other as a peer node (see
-	// store.DestinationRunID.CountsAsProof).
+	// store.DestinationRunID.CountsAsProof). On an encrypted one, only upload
+	// records that name their keys count.
 	RequireDests map[string]*config.Destination
+	// KeyRefusal judges the keys an upload record names. Without it, no file
+	// that needs a key is deleted.
+	KeyRefusal KeyRefusal
 	// MaxEvidenceAge, when positive, refuses any required target whose
 	// durability evidence was last re-verified longer ago than this in
 	// wall-clock time (issue #131). Zero disables the time-based
@@ -163,7 +167,7 @@ func Offload(ctx context.Context, s *store.Store, root string, opts Options) (re
 		return Report{}, err
 	}
 	now := time.Now()
-	g, err := loadGate(ctx, s, vol.ID, opts.Require, opts.RequireDests, now.UnixNano(), opts.MaxEvidenceAge)
+	g, err := loadGate(ctx, s, vol.ID, opts.Require, opts.RequireDests, opts.KeyRefusal, now.UnixNano(), opts.MaxEvidenceAge)
 	if err != nil {
 		return Report{}, err
 	}

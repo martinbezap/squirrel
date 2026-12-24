@@ -83,7 +83,7 @@ func loadHolders(ctx context.Context, s *store.Store, opts UnheldOptions) (*hold
 		}
 	}
 	var err error
-	h.gate, err = loadGate(ctx, s, opts.VolumeID, peers, nil, store.NowNs(), 0)
+	h.gate, err = loadGate(ctx, s, opts.VolumeID, peers, nil, nil, store.NowNs(), 0)
 	return h, err
 }
 
@@ -98,9 +98,9 @@ func (h *holders) holds(ctx context.Context, row store.FileRow) (bool, error) {
 		}
 	}
 	for _, name := range h.destinations {
-		verified, err := h.store.ContentFingerprintVerified(ctx, row.ContentID, name)
-		if err != nil || verified {
-			return verified, err
+		proofs, err := h.store.ContentProofKeys(ctx, row.ContentID, name)
+		if err != nil || len(proofs) > 0 {
+			return err == nil, err
 		}
 	}
 	return h.peerHolds(ctx, row)

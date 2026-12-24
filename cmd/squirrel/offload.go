@@ -9,7 +9,9 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/keys"
 	"github.com/mbertschler/squirrel/offload"
+	"github.com/mbertschler/squirrel/status"
 )
 
 // newOffloadCmd returns the `squirrel offload <volume> [path...]` cobra
@@ -62,12 +64,17 @@ func runOffload(cmd *cobra.Command, volumeName string, paths []string, olderThan
 	}
 	defer s.Close()
 
+	keyRefusal, err := status.KeyRefusal(cmd.Context(), s, keys.Path(cfg.Path))
+	if err != nil {
+		return err
+	}
 	rep, err := offload.Offload(cmd.Context(), s, vol.Path, offload.Options{
 		Name:           volumeName,
 		Paths:          paths,
 		OlderThan:      olderThan,
 		Require:        vol.OffloadRequires,
 		RequireDests:   requiredDestinations(cfg, vol.OffloadRequires),
+		KeyRefusal:     keyRefusal,
 		MaxEvidenceAge: vol.OffloadMaxEvidenceAge,
 		DryRun:         dryRun,
 	})

@@ -20,28 +20,28 @@ import (
 // squirrel's own transport: a local disk's artifacts are read back through
 // BLAKE3, and through any other hash their upload rows recorded; an sftp
 // server's are hashed by its hash command, and fingerprint nothing on a
-// server without one.
+// server without one. The hashes are of the bytes as the destination stores
+// them, so an encrypted artifact is hashed without decrypting it.
 type transportChecksums struct {
-	tr   transport
-	dest *config.Destination
+	tr    transport
+	dest  *config.Destination
+	names namer
 	// volumes are the ones whose marker the root held when the pass began.
 	volumes []string
 }
 
 func (c transportChecksums) objects(ctx context.Context, rows []store.RemoteObjectRecord) (artifactChecksums, error) {
-	names := namerFor(c.dest)
 	want := make(map[string]string, len(rows))
 	for _, r := range rows {
-		want[names.object(r.Blake3)] = r.ChecksumAlgo.String
+		want[c.names.object(r.Blake3)] = r.ChecksumAlgo.String
 	}
 	return c.read(ctx, ObjectsDirName, want)
 }
 
 func (c transportChecksums) packs(ctx context.Context, packs []store.RemotePackRecord) (artifactChecksums, error) {
-	names := namerFor(c.dest)
 	want := make(map[string]string, len(packs))
 	for _, p := range packs {
-		want[names.pack(p.PackKey)] = p.ChecksumAlgo.String
+		want[c.names.pack(p.PackKey)] = p.ChecksumAlgo.String
 	}
 	return c.read(ctx, PacksDirName, want)
 }
@@ -70,7 +70,7 @@ func (c transportChecksums) read(ctx context.Context, dir string, want map[strin
 		}
 		hashes, err := c.hash(ctx, path.Join(dir, e.name), recorded)
 		if err != nil {
-			if err := out.unread.note(ctx, c.tr, c.dest, c.volumes, fmt.Errorf("hash %s: %w", e.name, err)); err != nil {
+			if err := out.unread.note(ctx, c.tr, c.dest, c.names, c.volumes, fmt.Errorf("hash %s: %w", e.name, err)); err != nil {
 				return artifactChecksums{}, err
 			}
 			out.failed[e.name] = true
@@ -108,7 +108,7 @@ func (c transportChecksums) hash(ctx context.Context, name, recorded string) (ma
 	for _, h := range hashers {
 		writers = append(writers, h)
 	}
-	if err := copyOut(ctx, c.tr, name, io.MultiWriter(writers...)); err != nil {
+	if err := copyOut(ctx, storedView(c.tr), name, io.MultiWriter(writers...)); err != nil {
 		return nil, err
 	}
 	out := make(map[string]string, len(hashers))
@@ -129,8 +129,8 @@ type unreadFiles struct {
 // back, to end the pass at once, when the pass was cancelled or the root no
 // longer shows the volumes' markers: a disk or a server that is gone says
 // nothing about its files.
-func (u *unreadFiles) note(ctx context.Context, tr transport, dest *config.Destination, volumes []string, readErr error) error {
-	if ctx.Err() != nil || requireVolumeMarkers(ctx, tr, dest, volumes) != nil {
+func (u *unreadFiles) note(ctx context.Context, tr transport, dest *config.Destination, names namer, volumes []string, readErr error) error {
+	if ctx.Err() != nil || requireVolumeMarkers(ctx, tr, dest, names, volumes) != nil {
 		return readErr
 	}
 	u.add(unreadFiles{count: 1, first: readErr})

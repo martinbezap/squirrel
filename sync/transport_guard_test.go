@@ -116,6 +116,19 @@ func TestNameGuardContentLayout(t *testing.T) {
 // TestNameGuardBootstrap: under --init the guard also lets the marker be
 // staged, renamed onto .squirrel-volume, and a stale staged copy removed —
 // run or not — and nothing more.
+// Only a guard of a push with --init moves the root marker into place.
+func TestNameGuardRootMarker(t *testing.T) {
+	staged := rootMarkerStagingName("pics")
+	for _, bootstrap := range []bool{true, false} {
+		g := nameGuard{volumeDir: "pics", bootstrap: bootstrap, runID: 7}
+		for op, to := range map[guardOp]string{opRename: rootMarkerName, opRemove: ""} {
+			if err := g.permit(op, staged, to); bootstrap != (err == nil) {
+				t.Errorf("bootstrap=%t: permit(%v %q) = %v", bootstrap, op, to, err)
+			}
+		}
+	}
+}
+
 func TestNameGuardBootstrap(t *testing.T) {
 	cases := []struct {
 		name     string

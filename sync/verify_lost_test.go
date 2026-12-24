@@ -44,7 +44,7 @@ func (f *nativeContentFixture) artifactOf(t *testing.T, body string) string {
 	if err != nil || len(packs) != 1 {
 		t.Fatalf("packs = %+v, %v; want one", packs, err)
 	}
-	return f.atDestination(PacksDirName, namerFor(f.pair.Destination).pack(packs[0].PackKey))
+	return f.atDestination(PacksDirName, namer{}.pack(packs[0].PackKey))
 }
 
 // recordedProof is the checksum and verification stamp of the one artifact
@@ -531,7 +531,7 @@ func (goneTransport) Get(context.Context, string) (io.ReadCloser, error) {
 // longer shows its marker ends the sweep at once.
 func TestVerifyStopsWhenTheRootIsGone(t *testing.T) {
 	f, _ := pushed(t, "8B", map[string]string{"a.txt": "a larger file"})
-	tr, err := openReadOnly(context.Background(), f.pair.Destination)
+	tr, _, err := openReadOnly(context.Background(), f.pair.Destination)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -592,7 +592,7 @@ func TestVerifyOfAMirrorStopsWhenTheRootGoesMidPass(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				raw, err := openReadOnly(ctx, f.pair.Destination)
+				raw, _, err := openReadOnly(ctx, f.pair.Destination)
 				if err != nil {
 					t.Fatal(err)
 				}

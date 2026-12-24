@@ -196,9 +196,13 @@ var errContentDrift = errors.New("source content drifted from its indexed hash")
 // landing confirmed and durable, so a recorded hash is always a confirmed
 // one; a crash in between lands the same bytes again on the next run.
 func (h *packedHandler) uploadBatch(ctx context.Context, runID int64, batch []store.PathDelta) []artifactResult {
+	names, err := h.art.naming(ctx)
+	if err != nil {
+		return failedResults(len(batch), err)
+	}
 	items := make([]artifactPut, len(batch))
 	for i, d := range batch {
-		items[i] = artifactPut{name: h.objectName(d.Blake3), src: filepath.Join(h.vol.Path, filepath.FromSlash(d.Path)), size: d.SizeBytes, sum: d.Blake3}
+		items[i] = artifactPut{name: objectName(names, d.Blake3), src: filepath.Join(h.vol.Path, filepath.FromSlash(d.Path)), size: d.SizeBytes, sum: d.Blake3, pad: true}
 	}
 	results := h.art.putAll(ctx, runID, items)
 	for i, d := range batch {
@@ -207,17 +211,16 @@ func (h *packedHandler) uploadBatch(ctx context.Context, runID int64, batch []st
 			res.err = fmt.Errorf("%s: %w — run `squirrel index %s` and sync again", d.Path, res.err, h.vol.Name)
 		}
 		if res.err == nil {
-			res.err = h.recordObject(ctx, runID, d, res.fingerprint)
+			res.err = h.recordObject(ctx, runID, d, res.landed)
 		}
 	}
 	return results
 }
 
-// recordObject records the upload of d's content, with the fingerprint
-// its landing confirmed, if any.
-func (h *packedHandler) recordObject(ctx context.Context, runID int64, d store.PathDelta, cs *remoteChecksum) error {
-	obj := store.RemoteObject{ContentID: d.ContentID, Destination: h.dest.Name, UploadedRunID: runID}
-	if cs != nil {
+// recordObject records the upload of d's content as it landed.
+func (h *packedHandler) recordObject(ctx context.Context, runID int64, d store.PathDelta, got landed) error {
+	obj := store.RemoteObject{ContentID: d.ContentID, Destination: h.dest.Name, UploadedRunID: runID, KeyFingerprints: got.keys}
+	if cs := got.fingerprint; cs != nil {
 		obj.ChecksumAlgo = sql.NullString{String: cs.Algo, Valid: true}
 		obj.Checksum = sql.NullString{String: cs.Value, Valid: true}
 		obj.VerifiedAtNs = sql.NullInt64{Int64: store.NowNs(), Valid: true}
@@ -252,19 +255,23 @@ func (h *packedHandler) uploadSegment(ctx context.Context, delta []store.PathDel
 	if err != nil {
 		return err
 	}
-	return putBytes(ctx, h.art, runID, h.segmentName(runID), body, "manifest segment")
+	names, err := h.art.naming(ctx)
+	if err != nil {
+		return err
+	}
+	return putBytes(ctx, h.art, runID, segmentName(names, h.vol.Name, runID), body, "manifest segment")
 }
 
 // objectName is one content object under the destination-root objects/
 // directory. The basename is namer.object's.
-func (h *packedHandler) objectName(contentHash []byte) string {
-	return path.Join(ObjectsDirName, namerFor(h.dest).object(contentHash))
+func objectName(names namer, contentHash []byte) string {
+	return path.Join(ObjectsDirName, names.object(contentHash))
 }
 
 // segmentName is one run's manifest segment under the destination's
 // per-volume index/ directory. The run id stays in clear: replaying the
 // segments in run order is what recovers a volume without squirrel, and
 // that ordering has to survive without the naming key.
-func (h *packedHandler) segmentName(runID int64) string {
-	return path.Join(namerFor(h.dest).volumeDir(h.vol.Name), ManifestDirName, "run-"+strconv.FormatInt(runID, 10))
+func segmentName(names namer, volume string, runID int64) string {
+	return path.Join(names.volumeDir(volume), ManifestDirName, "run-"+strconv.FormatInt(runID, 10))
 }

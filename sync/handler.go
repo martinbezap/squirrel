@@ -121,20 +121,32 @@ func openDestinationTransport(ctx context.Context, dest *config.Destination) (tr
 
 // openReadOnly opens a native destination's root for reading alone: the name
 // guard, held by no run, refuses every move and removal, and every call is
-// bounded by progress.
-func openReadOnly(ctx context.Context, dest *config.Destination) (transport, error) {
+// bounded by progress. It returns how the root names its artifacts. An
+// encrypted root whose marker does not open is read all the same when the
+// marker of one of volumes opens.
+func openReadOnly(ctx context.Context, dest *config.Destination, volumes ...string) (transport, namer, error) {
 	raw, err := openDestinationTransport(ctx, dest)
 	if dest.Type == "local" && errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("destination %q has no root at %s — the disk may not be mounted, or the root is wrong: %w", dest.Name, dest.Root, err)
+		return nil, namer{}, fmt.Errorf("destination %q has no root at %s — the disk may not be mounted, or the root is wrong: %w", dest.Name, dest.Root, err)
 	}
 	if err != nil {
-		return nil, err
+		return nil, namer{}, err
 	}
-	return stallTransport{
+	bounded := stallTransport{
 		transport: guardedTransport{transport: raw},
 		timeout:   DefaultStallTimeout,
 		stalled:   stalledCounter(dest.Name),
-	}, nil
+	}
+	opened, err := openRoot(ctx, dest, bounded)
+	tr := opened.view(bounded, dest)
+	if err == nil {
+		err = opened.proveByVolumeMarker(ctx, dest, tr, volumes)
+	}
+	if err != nil {
+		_ = raw.Close()
+		return nil, namer{}, err
+	}
+	return tr, opened.names, nil
 }
 
 // peerHandler pushes to a peer node via the SyncNode handshake.
