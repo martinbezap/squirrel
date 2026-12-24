@@ -60,11 +60,21 @@ with a warning, and every fingerprint stays **pending**:
 - [`squirrel restore`](/squirrel/guides/restore/) still checks every file it
   brings back against its BLAKE3.
 
+A fingerprint is recorded only as a file lands, where the server's hash is
+compared with what was sent. A file that landed without one stays `pending` for
+good, and while the volume holds such a file, the destination gets no new
+evidence for the volume, newer files included.
+
 :::caution[Set up the hash command before the first push]
-A pending file has no fingerprint from the time it landed. The first pass that
-can hash it records what the server holds *then* and, with any `hash_algo` but
-`blake3`, can't compare that with the content. A file damaged in between gets a
-fingerprint like a good one, and offload trusts it.
+If the server gets a hash command later, start the destination over:
+
+1. point its `root` at a new, empty directory;
+2. run `squirrel destination reset <name> --yes`, which forgets what the index
+   records about the destination;
+3. run `squirrel sync <volume> --init` for each volume that uses it.
+
+Keep the old directory. It holds earlier versions and any file you have
+offloaded, which the new push can't send.
 :::
 
 ## Reading a pass
@@ -72,7 +82,8 @@ fingerprint like a good one, and offload trusts it.
 Per recorded object or pack:
 
 - a **match** stamps it verified in the index;
-- one **without a fingerprint yet** gets one recorded and is counted separately;
+- one that **landed without a fingerprint** stays `pending`: verify checks only
+  that it is there;
 - one an sftp server **cannot hash this pass** — its hash command is gone, or the
   file was fingerprinted under another `hash_algo` — is counted as `unchecked`:
   neither re-confirmed nor a finding;
@@ -85,14 +96,14 @@ nothing, when one is missing: an unmounted disk must not read as every copy
 gone. Each pass is recorded as an `audit` run, with the destination and counters
 in the run's audit trail.
 
-## A clean pass unlocks offload
+## A pass keeps evidence current
 
-A packed push whose files all got their fingerprint as they landed advances the
-durability evidence by itself. When some stayed pending, it records none. Once a
-pass finds every object and pack of a (volume, destination) pair
-fingerprint-verified, squirrel records the evidence and
-[`offload`](/squirrel/guides/offloading/) can use it. Peers accept it while the
-destination has a `verify_every` cadence on the machine that relays it.
+The push itself records the durability evidence that
+[`offload`](/squirrel/guides/offloading/) uses. A clean pass confirms it again,
+which counts for
+[evidence staleness](/squirrel/guides/offloading/#evidence-staleness-opt-in).
+Peers accept the evidence while the destination has a `verify_every` cadence on
+the machine that relays it.
 
 ## A mismatch latches an alarm
 
