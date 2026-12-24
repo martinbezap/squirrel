@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"os"
 
 	"github.com/spf13/cobra"
 
@@ -52,10 +53,22 @@ func runKeyCheck(cmd *cobra.Command) error {
 	}
 	defer s.Close()
 	c := keyCheck{cmd: cmd, s: s, path: keys.Path(cfg.Path)}
-	if c.last, err = latestKitCheck(cmd.Context(), s); err != nil {
+	_, err = os.Stat(c.path)
+	saidMissing := errors.Is(err, fs.ErrNotExist)
+	kit, typed, err := c.readKit(saidMissing)
+	if err != nil {
 		return err
 	}
+	// Only the prompt for a missing key file says what an empty paste records.
+	if !saidMissing && len(bytes.TrimSpace(kit)) == 0 {
+		return fmt.Errorf("the kit: %w; nothing is recorded", keys.ErrNoKey)
+	}
+	return c.judge(kit, typed)
+}
 
+// judge reads the key file and the record, which may both have changed while
+// the command waited for the kit.
+func (c keyCheck) judge(kit []byte, typed bool) error {
 	if trouble := status.InspectKeyFile(c.path).Trouble(); trouble != "" {
 		return errors.New(trouble)
 	}
@@ -64,8 +77,7 @@ func runKeyCheck(cmd *cobra.Command) error {
 	if err != nil && !missing {
 		return err
 	}
-	kit, typed, err := c.readKit(missing)
-	if err != nil {
+	if c.last, err = latestKitCheck(c.cmd.Context(), c.s); err != nil {
 		return err
 	}
 	if missing {

@@ -254,7 +254,7 @@ func TestKeyNewGivenUpWritesNothing(t *testing.T) {
 			if !errors.Is(err, errKitCancelled) {
 				t.Fatalf("err = %v\n%s", err, out)
 			}
-			wantContains(t, err.Error(), "no key file was written", "delete that entry")
+			wantContains(t, err.Error(), "no key was written", "delete that entry")
 			wantNoKey(t, err.Error())
 			if _, err := os.Stat(f.keyPath); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("a key file exists: %v", err)
@@ -269,7 +269,7 @@ func TestKeyNewGivenUpWritesNothing(t *testing.T) {
 			if !errors.Is(err, errKitCancelled) {
 				t.Fatalf("second key: err = %v\n%s", err, out)
 			}
-			wantContains(t, err.Error(), "is unchanged", "into your password manager again")
+			wantContains(t, err.Error(), "no key was written", "into your password manager again")
 			if f.keyFile() != before {
 				t.Fatalf("the key file changed")
 			}
@@ -394,7 +394,7 @@ func TestKeyNewRefusesADamagedKeyFile(t *testing.T) {
 	wantContains(t, err.Error(), "line 3", "cut off or mistyped", "move the file aside")
 	wantNoKey(t, out, err.Error())
 
-	out, err = f.keyCheck(damaged)
+	out, err = f.keyCheck(damaged + typedEnd)
 	if err == nil {
 		t.Fatalf("key check succeeded:\n%s", out)
 	}
@@ -447,6 +447,124 @@ func TestKeyCommandsKeepTheReadableKeysOfABrokenKeyFile(t *testing.T) {
 				t.Fatalf("a kit check was recorded")
 			}
 		})
+	}
+}
+
+// whileWaiting does what another terminal does before the answer is typed.
+func whileWaiting(do func(), answer func(shown string) string) func(string) string {
+	return func(shown string) string {
+		do()
+		return answer(shown)
+	}
+}
+
+// sharingIndex is a second config on the same index, with a copy of the key
+// file.
+func (f keyFixture) sharingIndex() keyFixture {
+	f.t.Helper()
+	other := newKeyFixture(f.t)
+	other.dbPath = f.dbPath
+	writeTestFile(f.t, other.configPath, "db = \""+f.dbPath+"\"\n")
+	writeTestFile(f.t, other.keyPath, f.keyFile())
+	if err := os.Chmod(other.keyPath, 0o600); err != nil {
+		f.t.Fatalf("chmod: %v", err)
+	}
+	return other
+}
+
+func TestKeyCheckReadsTheKeyFileAndRecordAfterThePaste(t *testing.T) {
+	f := newKeyFixture(t)
+	f.newKeys(1)
+	old := f.keyFile()
+
+	var out bytes.Buffer
+	in := &typist{shown: &out, answers: []func(string) string{
+		whileWaiting(func() { f.newKeys(1) }, types(old+typedEnd)),
+	}}
+	if err := f.run(in, &out, "key", "check"); err == nil {
+		t.Fatalf("key check succeeded:\n%s", out.String())
+	}
+	wantContains(t, out.String(), "the kit lacks key "+f.fingerprints()[1])
+	f.wantRecorded(f.fingerprints()...)
+
+	// Another config on the same index records a key: the check names it.
+	other, kit := f.sharingIndex(), f.keyFile()
+	out.Reset()
+	in = &typist{shown: &out, answers: []func(string) string{
+		whileWaiting(func() { other.newKeys(1) }, types(kit+typedEnd)),
+	}}
+	if err := f.run(in, &out, "key", "check"); err != nil {
+		t.Fatalf("key check: %v\n%s", err, out.String())
+	}
+	wantContains(t, out.String(), "Neither holds key "+other.fingerprints()[2])
+}
+
+func TestKeyCheckRecordsALossOnlyAfterAskingForIt(t *testing.T) {
+	f := newKeyFixture(t)
+	f.newKeys(1)
+	prints := f.fingerprints()
+
+	var out bytes.Buffer
+	in := &typist{shown: &out, answers: []func(string) string{
+		whileWaiting(func() {
+			if err := os.Remove(f.keyPath); err != nil {
+				t.Fatalf("remove: %v", err)
+			}
+		}, types(typedEnd)),
+	}}
+	err := f.run(in, &out, "key", "check")
+	if err == nil {
+		t.Fatalf("key check succeeded:\n%s", out.String())
+	}
+	wantContains(t, err.Error(), "no key in it; nothing is recorded")
+	f.wantRecorded(prints...)
+}
+
+// The other config records a key that this key file lacks, so this file must
+// never be copied over the kit.
+func TestKeyNewLooksAtTheRecordAgainBeforeItWrites(t *testing.T) {
+	for name, answer := range map[string]func(string) string{
+		"pasted back": pastesShownKit,
+		"given up":    types(typedCancel),
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newKeyFixture(t)
+			f.newKeys(1)
+			other, before := f.sharingIndex(), f.keyFile()
+
+			out, err := f.keyNew(whileWaiting(func() { other.newKeys(1) }, answer))
+			if err == nil {
+				t.Fatalf("key new succeeded:\n%s", out)
+			}
+			wantContains(t, err.Error(), "no key was written", "take the earlier one back")
+			if strings.Contains(err.Error(), "copy the whole of") {
+				t.Errorf("advises to overwrite the kit: %v", err)
+			}
+			wantNoKey(t, err.Error())
+			if f.keyFile() != before {
+				t.Fatalf("the key file changed")
+			}
+			f.wantRecorded(other.fingerprints()...)
+		})
+	}
+}
+
+func TestKeyNewWritesNothingOverAChangedKeyFile(t *testing.T) {
+	f := newKeyFixture(t)
+	f.newKeys(1)
+	recorded, _ := f.recorded()
+	changed := f.keyFile() + "# a note added meanwhile\n"
+
+	out, err := f.keyNew(whileWaiting(func() { writeTestFile(t, f.keyPath, changed) }, pastesShownKit))
+	if err == nil {
+		t.Fatalf("key new succeeded:\n%s", out)
+	}
+	wantContains(t, err.Error(), "changed while the command waited", "copy the whole of "+f.keyPath)
+	if f.keyFile() != changed {
+		t.Fatalf("the key file changed")
+	}
+	if after, _ := f.recorded(); after.AtNs != recorded.AtNs {
+		t.Fatalf("a kit check was recorded")
 	}
 }
 

@@ -1,11 +1,11 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
-	"os"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -35,7 +35,9 @@ It runs only in a terminal.`,
 
 // newKey is a key file with one more key, not written yet.
 type newKey struct {
-	path    string
+	path string
+	// before is the key file that content adds to.
+	before  []byte
 	content []byte
 	file    *keys.File
 	first   bool
@@ -62,7 +64,10 @@ func runKeyNew(cmd *cobra.Command) error {
 	if err != nil {
 		return err
 	}
-	if err := confirmKit(cmd, k); err != nil {
+	if err := confirmKit(cmd, s, k); err != nil {
+		return err
+	}
+	if err := k.stillCurrent(cmd.Context(), s); err != nil {
 		return err
 	}
 	return saveKey(cmd, s, k)
@@ -75,22 +80,13 @@ func prepareKey(cmd *cobra.Command, s *store.Store, path string) (newKey, error)
 	if file := status.InspectKeyFile(path); file.Err != nil && !errors.Is(file.Err, keys.ErrNoKey) {
 		return newKey{}, errors.New(file.Trouble())
 	}
-	content, err := os.ReadFile(path)
-	missing := errors.Is(err, fs.ErrNotExist)
-	if err != nil && !missing {
-		return newKey{}, fmt.Errorf("read key file: %w", err)
-	}
-	var held []string
-	if f, err := keys.Parse(content); err == nil {
-		held = f.Fingerprints()
-	}
-	check, err := latestKitCheck(cmd.Context(), s)
+	content, lost, err := keyState(cmd.Context(), s, path)
 	if err != nil {
 		return newKey{}, err
 	}
-	if lost := check.Lacking(held); len(lost) > 0 {
+	if len(lost) > 0 {
 		cure := "copy it back from your recovery kit to its place"
-		if missing {
+		if content == nil {
 			cure = "save your recovery kit as that file"
 		}
 		return newKey{}, fmt.Errorf("no new key: %s lacks %s, which a kit check recorded, and a new kit must not replace the last copy. First %s, then run `squirrel key check`. If the kit is lost too, `squirrel key check` says what is lost",
@@ -105,12 +101,12 @@ func prepareKey(cmd *cobra.Command, s *store.Store, path string) (newKey, error)
 	if err != nil {
 		return newKey{}, err
 	}
-	return newKey{path: path, content: next, file: file, first: len(held) == 0}, nil
+	return newKey{path: path, before: content, content: next, file: file, first: len(file.Fingerprints()) == 1}, nil
 }
 
 // confirmKit shows the kit and returns once it was pasted back. The terminal
 // stays raw from before the kit appears, so no paste is ever echoed.
-func confirmKit(cmd *cobra.Command, k newKey) error {
+func confirmKit(cmd *cobra.Command, s *store.Store, k newKey) error {
 	in := cmd.InOrStdin()
 	restore, err := makeRaw(in)
 	if err != nil {
@@ -123,7 +119,7 @@ func confirmKit(cmd *cobra.Command, k newKey) error {
 		fmt.Fprint(out, "\nPaste the kit from your password manager, then press Ctrl-D (Ctrl-C gives up).\nThe paste is not shown.\n")
 		pasted, err := readInterruptibly(cmd.Context(), in, readTypedKit)
 		if err != nil {
-			return k.abandoned(err)
+			return k.abandoned(cmd.Context(), s, err)
 		}
 		problem := pasteProblem(k.file, pasted)
 		if problem == "" {
@@ -159,12 +155,31 @@ func pasteProblem(want *keys.File, pasted []byte) string {
 	return ""
 }
 
-// abandoned adds to cause what to do with a kit whose key was not written.
-func (k newKey) abandoned(cause error) error {
-	if k.first {
-		return fmt.Errorf("%w: no key file was written. If you already saved the kit shown, delete that entry: its key is not used", cause)
+// stillCurrent refuses to write once the key file or the record has moved on
+// while the command waited for the paste.
+func (k newKey) stillCurrent(ctx context.Context, s *store.Store) error {
+	content, lost, err := keyState(ctx, s, k.path)
+	switch {
+	case err != nil:
+		return k.abandoned(ctx, s, err)
+	case len(lost) > 0:
+		return k.abandoned(ctx, s, fmt.Errorf("a kit check recorded %s, which %s lacks", status.KeyNames(lost), k.path))
+	case !bytes.Equal(content, k.before):
+		return k.abandoned(ctx, s, fmt.Errorf("%s changed while the command waited", k.path))
 	}
-	return fmt.Errorf("%w: %s is unchanged. If you already replaced your kit, copy the whole of that file into your password manager again", cause, k.path)
+	return nil
+}
+
+// abandoned adds to cause what to do with a kit whose key was not written. The
+// key file may only overwrite the kit while it holds every recorded key.
+func (k newKey) abandoned(ctx context.Context, s *store.Store, cause error) error {
+	if k.first {
+		return fmt.Errorf("%w: no key was written. If you already saved the kit shown, delete that entry: its key is not used", cause)
+	}
+	if _, lost, err := keyState(context.WithoutCancel(ctx), s, k.path); err != nil || len(lost) > 0 {
+		return fmt.Errorf("%w: no key was written. If you already replaced your kit, take the earlier one back from your password manager's history: it may hold keys that %s lacks. Then run `squirrel key check`", cause, k.path)
+	}
+	return fmt.Errorf("%w: no key was written. If you already replaced your kit, copy the whole of %s into your password manager again", cause, k.path)
 }
 
 // saveKey writes the key file and records that its kit was checked.

@@ -3,6 +3,9 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io/fs"
+	"os"
 
 	"github.com/spf13/cobra"
 
@@ -40,6 +43,24 @@ func refuseKeyFileInVolume(cfg *config.Config) error {
 		return errors.New(w)
 	}
 	return nil
+}
+
+// keyState reads the key file, nil when there is none, and names the recorded
+// keys it lacks.
+func keyState(ctx context.Context, s *store.Store, path string) (content []byte, lost []string, err error) {
+	content, err = os.ReadFile(path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, fmt.Errorf("read key file: %w", err)
+	}
+	var held []string
+	if f, err := keys.Parse(content); err == nil {
+		held = f.Fingerprints()
+	}
+	check, err := latestKitCheck(ctx, s)
+	if err != nil {
+		return nil, nil, err
+	}
+	return content, check.Lacking(held), nil
 }
 
 // latestKitCheck is the newest recorded kit check, or an empty one.

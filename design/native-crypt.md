@@ -82,6 +82,11 @@ when no key in it can be read.
   different first or last key, since the first names every file and the last
   encrypts every new one.
 
+Both commands may wait long at their prompt, so `key check` reads the key file
+and the record after the paste, and `key new` looks at both again right before
+it writes: it writes nothing over a key file that changed, or that lacks a key
+recorded meanwhile.
+
 No key is ever a command-line argument, and no command repeats an argument it
 was given by mistake. A check that matches, in either
 command, is recorded as an `audit` run with a `kit-check` note. The note lists
@@ -105,7 +110,7 @@ to find. It is part of the index, so a recovered machine still has it:
 |---|---|
 | First setup | `squirrel key new`, store the kit, set `encrypted = true`, then `squirrel sync <volume> --to <destination> --init`. |
 | Replace a key | `squirrel key new`, and store the new kit in place of the old one. The next push encrypts to the new key. Nothing is uploaded again. |
-| `key new` was stopped | Before it wrote the key file, only the password manager may have changed: delete a first kit saved there, or copy the key file into it again. After that, the key is in the key file and `status` asks for a kit check. |
+| `key new` was stopped | Before it wrote the key file, only the password manager may have changed: delete a first kit saved there, or put your kit back as the command says. After that, the key is in the key file and `status` asks for a kit check. |
 | The kit is lost, the machine lives | Copy the key file into the password manager again, then `squirrel key check`. |
 | The machine is lost | On a new machine: restore the config, the server login and the host key line, and set every `env` secret. Save the kit as `key.txt` beside the config, readable only by you. Then `squirrel recover --from <destination> --execute`. |
 | The key file and the kit are both lost | Nothing written so far opens. There is no back door. `squirrel key check` in a terminal, with no key file and nothing pasted, says that everything written so far is lost and records an empty key list. Then `squirrel key new` works again, for an empty root. A pipe that gives nothing records nothing, since the tool that feeds it may have failed. |
