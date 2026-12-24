@@ -9,7 +9,7 @@ import (
 	"github.com/mbertschler/squirrel/store"
 )
 
-// reportOn records what nas reports about destination: a content-verified
+// reportOn records what nas reports about destination: a fingerprint-verified
 // component and a push covering run.
 func reportOn(t *testing.T, s *store.Store, volID int64, destination string, run int64) {
 	t.Helper()
@@ -22,7 +22,7 @@ func reportOn(t *testing.T, s *store.Store, volID int64, destination string, run
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.UpsertDestinationRunIDPulled(ctx, volID, destination, self.ID, run, store.VerifyMethodPeer, nas.ID, store.NowNs(), false); err != nil {
+	if err := s.UpsertDestinationRunIDPulled(ctx, volID, destination, self.ID, run, store.VerifyMethodFingerprint, nas.ID, store.NowNs(), false); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.MergeDestinationPushFreshness(ctx, volID, destination, self.ID, run); err != nil {
