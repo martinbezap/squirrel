@@ -199,6 +199,12 @@ ride-along snapshot and swap it in as the live index with
 [`squirrel db restore`](/squirrel/reference/cli/#squirrel-db). `runs` and `query`
 answer immediately against the recovered catalog.
 
+A file [offloaded](/squirrel/guides/offloading/) after that snapshot was taken is
+`present` in it and gone from disk. Bring it back with
+`squirrel restore <volume> --from <destination> --in-place` before the next
+`squirrel index`, `squirrel sync` or agent start, which would record it as
+`missing`, and the restore would then leave it out.
+
 ### Packed recovery
 
 The [packed](/squirrel/layouts/packed/) format is deliberately simple enough to

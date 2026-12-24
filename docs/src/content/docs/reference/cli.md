@@ -679,6 +679,13 @@ schema version.
 |---|---|---|
 | `--force` | `false` | Skip the running-agent check; required when another process legitimately holds the DB open. |
 
+A file [offloaded](#squirrel-offload) after the snapshot was taken is `present`
+in it and gone from disk. The next index records it as `missing`, and `restore`
+then leaves it out. So before the next `squirrel index`, `squirrel sync` or agent
+start, run `squirrel restore <volume> --from <destination> --in-place` for each
+volume. It puts the snapshot's version of a file over a newer one, which it keeps
+under `.squirrel-restore-history/`.
+
 ### squirrel db schema
 
 **Print the index database's DDL (tables, indexes, triggers).**
