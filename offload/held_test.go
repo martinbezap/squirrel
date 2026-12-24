@@ -139,6 +139,21 @@ func TestUnheldOtherDestinationNeedsAVerifiedRecord(t *testing.T) {
 	f.want(true, "unproven", "proven")
 }
 
+// The search goes on past a destination whose record keys rule out.
+func TestUnheldRecordBehindOneThatKeysRuleOut(t *testing.T) {
+	f := newHeldFixture(t)
+	f.offload()
+	row := rowAt(t, f.s, f.vol.ID, "a.txt")
+	sealed := store.RemoteObject{ContentID: row.ContentID, Destination: "keyed", UploadedRunID: row.FirstSeenRunID, KeyFingerprints: []string{"lost"}}
+	sealed.ChecksumAlgo, sealed.Checksum, sealed.VerifiedAtNs = landedChecksum(true)
+	if err := f.s.InsertRemoteObject(context.Background(), sealed); err != nil {
+		t.Fatalf("InsertRemoteObject: %v", err)
+	}
+	insertObject(t, f.s, row.ContentID, row.FirstSeenRunID, "plain", true)
+	f.want(false, "keyed")
+	f.want(true, "keyed", "plain")
+}
+
 // A destination switched to a kind that can gate no offload keeps its old
 // records, and offload relies on none of them.
 func TestUnheldDestinationThatCanGateNoOffload(t *testing.T) {
