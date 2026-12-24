@@ -237,9 +237,11 @@ A clean pass leaves the alarm standing, and says why, when:
 - a mirror lost a copy of a file that is neither on this machine nor anywhere
   else on the mirror, such as an offloaded file or an old version.
 
-`verify ack` clears it. The record of a lost copy stays after that, so a later
-alarm on the same mirror needs a `verify ack` too, unless the content has turned
-up again.
+`verify ack` clears it, and
+[`status`](/squirrel/reference/cli/#squirrel-status) stays amber until a later
+pass succeeds with nothing `unchecked`. The record of a lost copy stays after
+that, so a later alarm on the same mirror needs a `verify ack` too, unless the
+content has turned up again.
 
 The raise and the clear are both recorded, with the operator's name on an
 explicit ack — "someone decided this was fine" stays as auditable as the failure
