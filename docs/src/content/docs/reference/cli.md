@@ -545,10 +545,10 @@ new machine needs to reach the destination: the config file, the server login,
 the host key line and every `{ env = … }` secret.
 
 The key file must lie outside every volume, since a volume copies all it holds
-to its destinations. Where it lies in one and holds a key, no command loads the
-config: move the config and the key file out, and name the config with
-`--config` or `SQUIRREL_CONFIG`. `key new` and `key check` refuse where the key
-file would lie in one.
+to its destinations. `key new` refuses to write one into a volume, and a sync of
+a volume that holds one is refused and recorded as a refused run: move the
+config and the key file out, and name the config with `--config` or
+`SQUIRREL_CONFIG`. Every other command still works.
 
 `status`, `key new` and `key check` say which keys the record, the key file and
 the kit hold or lack, and never to move, replace or delete one.

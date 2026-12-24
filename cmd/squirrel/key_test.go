@@ -296,8 +296,8 @@ func TestKeyNewGivenUpWritesNothing(t *testing.T) {
 	}
 }
 
-// A key saved there would reach the volume's destinations. A key file that is
-// there already stops the config from loading.
+// A key saved there would reach the volume's destinations. `key check` writes
+// no key, so it works there, on a key file that lies there already too.
 func TestOnlyKeyNewRefusesAPlaceInAVolume(t *testing.T) {
 	f := newKeyFixture(t)
 	useFakeTerminal(t)
@@ -316,11 +316,12 @@ func TestOnlyKeyNewRefusesAPlaceInAVolume(t *testing.T) {
 		t.Fatalf("a key file exists: %v", err)
 	}
 
-	out, err = f.keyCheck(typedEnd)
+	writeTestFile(t, f.keyPath, newKeyPool(t).file("A"))
+	out, err = f.keyCheck(f.keyFile() + typedEnd)
 	if err != nil {
 		t.Fatalf("key check: %v\n%s", err, out)
 	}
-	wantContains(t, out, "Paste your recovery kit")
+	wantContains(t, out, "The kit matches")
 }
 
 func TestKeyNewNeedsATerminalOnBothSides(t *testing.T) {

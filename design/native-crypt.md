@@ -58,6 +58,8 @@ file is refused too. `--config` or `SQUIRREL_CONFIG` moves the config, and the
 key file with it. If the volume was synced while the key lay in it, the old key
 opens what is there: delete those copies, make a new key and start a new root.
 Every other command works in that state, `restore` and `recover` included.
+`key new` refuses to write a key into a volume, with or without an encrypted
+destination, since the first setup makes the key first.
 
 The key file is read each time an encrypted destination is opened, so the
 agent uses a new key at its next push. Without a key file, a push, restore or
