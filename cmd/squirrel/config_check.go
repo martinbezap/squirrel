@@ -10,6 +10,8 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/keys"
+	"github.com/mbertschler/squirrel/status"
 )
 
 // Per-check status markers. statusFail is fatal (the command exits
@@ -69,6 +71,7 @@ func runConfigCheck(cmd *cobra.Command) error {
 	checkVolumes(cfg, out, &tally)
 	checkDestinations(cfg, out)
 	checkNodes(cfg, out)
+	checkKeyFile(cfg, out, &tally)
 	checkOffloadPolicies(cfg, out, &tally)
 
 	return printSummary(out, cfg, tally)
@@ -113,6 +116,29 @@ func checkNodes(cfg *config.Config, out io.Writer) {
 		// sync-time concern, exactly as a destination's reachability is.
 		printCheckLine(out, statusOK, name, n.Endpoint.String())
 	}
+}
+
+// checkKeyFile reports the key file when there is one, or when a destination
+// needs it.
+func checkKeyFile(cfg *config.Config, out io.Writer, tally *checkTally) {
+	file := status.InspectKeyFile(keys.Path(cfg.Path))
+	if file.Missing && !status.HasEncryptedDestination(cfg) {
+		return
+	}
+	state, line, detail := statusWarn, "", ""
+	switch {
+	case file.Missing:
+		line, detail = file.Path, "does not exist: save your recovery kit there, or for a first setup run `squirrel key new`"
+	case file.Err != nil:
+		line = file.Err.Error()
+	case file.OthersCanRead:
+		line = file.ReadableWarning()
+	default:
+		state, line, detail = statusOK, file.Path, plural(len(file.Fingerprints), "key")
+	}
+	fmt.Fprintln(out, "key file")
+	tally.add(state)
+	printCheckLine(out, state, line, detail)
 }
 
 func checkOffloadPolicies(cfg *config.Config, out io.Writer, tally *checkTally) {

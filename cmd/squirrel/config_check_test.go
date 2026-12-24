@@ -5,6 +5,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/mbertschler/squirrel/keys"
 )
 
 // writeCheckConfig writes body to a config.toml in a fresh temp dir and
@@ -125,4 +128,32 @@ func TestCLIConfigCheckReadOnly(t *testing.T) {
 	if _, err := os.Stat(dbPath); !os.IsNotExist(err) {
 		t.Fatalf("config check created the database at %s (must be read-only)", dbPath)
 	}
+}
+
+func TestCLIConfigCheckReportsTheKeyFile(t *testing.T) {
+	configPath := writeCheckConfig(t, "")
+	keyPath := filepath.Join(filepath.Dir(configPath), "key.txt")
+	if out := runCLI(t, "--config", configPath, "config", "check"); strings.Contains(out, "key file") {
+		t.Fatalf("no key file and no encryption should add no section:\n%s", out)
+	}
+
+	content, err := keys.AddKey(nil, time.Now())
+	if err != nil {
+		t.Fatalf("AddKey: %v", err)
+	}
+	if err := keys.Write(keyPath, content); err != nil {
+		t.Fatalf("keys.Write: %v", err)
+	}
+	wantContains(t, runCLI(t, "--config", configPath, "config", "check"), "ok    "+keyPath+"  1 key\n")
+
+	if err := os.Chmod(keyPath, 0o604); err != nil {
+		t.Fatalf("chmod: %v", err)
+	}
+	wantContains(t, runCLI(t, "--config", configPath, "config", "check"), "warn  other users can read the key file", "1 warning")
+
+	writeTestFile(t, keyPath, "not a key\n")
+	if err := os.Chmod(keyPath, 0o600); err != nil {
+		t.Fatalf("chmod: %v", err)
+	}
+	wantContains(t, runCLI(t, "--config", configPath, "config", "check"), "warn  key file "+keyPath+": line 1")
 }
