@@ -39,7 +39,7 @@ A `files` row carries a status:
 | `present` | The current live content at the path. |
 | `superseded` | Historical — the outgoing content of a path that changed. |
 | `missing` | Previously indexed, no longer on disk. |
-| `offloaded` | Local bytes deleted by [`offload`](/squirrel/guides/offloading/) but durable offsite. |
+| `offloaded` | Local bytes deleted by [`offload`](/squirrel/guides/offloading/) but durable elsewhere. |
 
 The indexer treats an `offloaded` row's on-disk absence as expected (it never
 becomes `missing`), and re-acquiring the bytes flips it back to `present`.
@@ -48,8 +48,7 @@ becomes `missing`), and re-acquiring the bytes flips it back to `present`.
 
 Real databases migrate through a **forward-only Go registry** in
 `store/migrations.go`. A fresh DB applies the v5 baseline, then steps to the
-current `SchemaVersion` (schema version 10 at time of writing; older databases
-auto-migrate forward on first open). That chain is the source of truth — there
+current `SchemaVersion` (older databases auto-migrate forward on first open). That chain is the source of truth — there
 are no `.sql` migration files.
 
 `store/schema.sql` is a **generated, flattened snapshot** of the schema at

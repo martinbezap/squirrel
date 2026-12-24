@@ -1,6 +1,6 @@
 ---
 title: Recovery & disaster runbooks
-description: Recover a dead hub with the guided `squirrel recover` flow, reset a wrecked destination, rebuild a machine from its hub, and the mechanisms underneath — mirror restore, index-snapshot recovery, and packed/content-addressed recovery.
+description: Recover a dead hub with the guided `squirrel recover` flow, reset a wrecked destination, rebuild a machine from its hub, and the mechanisms underneath — mirror restore, index-snapshot recovery, and packed recovery.
 ---
 
 Recovery in squirrel is deliberately a set of **explicit, human-driven acts**
@@ -16,19 +16,19 @@ upload ledgers, its live durability vector, and its push-freshness maxima — so
 the next sync treats the destination as fresh and re-uploads.
 
 Use it when a destination's recorded state no longer matches reality and a sync
-refuses to proceed. The classic case: after wiping a remote, or pointing an
+refuses to proceed. The classic case: after wiping a destination, or pointing an
 existing destination name at a fresh `root`, the layout guard refuses — its
 recorded history under that destination name expects a
-[content-addressed](/squirrel/layouts/content-addressed/) manifest segment, a
-[packed](/squirrel/layouts/packed/) placement map, or a native
-[mirror](/squirrel/layouts/mirror/)'s receipt that is no longer there. An emptied root is refused too while its upload records remain:
+[packed](/squirrel/layouts/packed/) placement map or a
+[mirror](/squirrel/layouts/mirror/)'s receipt that is no longer there. An emptied
+root is refused too while its upload records remain:
 a push would otherwise skip everything those records claim is still there.
 Before this verb, the only escape was hand-editing SQLite or
 renaming the destination across every machine's config.
 
 ```sh
-squirrel destination reset s3archive --dry-run   # preview what would clear
-squirrel destination reset s3archive --yes        # actually clear it
+squirrel destination reset offsite --dry-run   # preview what would clear
+squirrel destination reset offsite --yes       # actually clear it
 ```
 
 It is a **change** command, so it is weighty by design: it prints what it will
@@ -50,15 +50,14 @@ Preserved (the audit trail):
   leaves its history intact.
 - the **content and files** rows — squirrel never loses track of content.
 
-The **remote bytes are not touched** — reset only clears squirrel's *record*.
-If you want the destination genuinely empty, wipe or repoint the remote root
-separately. Once the configured root is empty on the remote, the layout guard
+The **stored bytes are not touched** — reset only clears squirrel's *record*.
+If you want the destination genuinely empty, wipe or repoint its root
+separately. Once the configured root is empty, the layout guard
 recognises the fresh start on its own and the next sync re-uploads from scratch.
 
 :::note[Stop the agent first]
 A running agent may kick a sync on its cadence mid-reset. Nothing is lost — a
-content-addressed re-upload is idempotent — but pausing the agent keeps the
-recovery legible.
+re-upload is idempotent — but pausing the agent keeps the recovery legible.
 :::
 
 ## Rebuilding a machine from its hub
@@ -177,25 +176,23 @@ destination carries bytes but no catalog to recover the index from.
 
 ### Mirror restore
 
-For a [mirror](/squirrel/layouts/mirror/) destination (including an encrypted
-one), [`squirrel restore`](/squirrel/guides/restore/) pulls the volume back
-byte-for-byte. A native mirror checks every file against the index's BLAKE3, or
-against its receipts without an index; an rclone mirror decrypts on the way down
-and compares checksums where the backend exposes them.
+For a [mirror](/squirrel/layouts/mirror/) destination,
+[`squirrel restore`](/squirrel/guides/restore/) pulls the volume back
+byte-for-byte, checking every file against the index's BLAKE3, or against the
+mirror's receipts without an index.
 
 ### Recovering the index too
 
 squirrel rides an [index snapshot](/squirrel/configuration/index-snapshots/)
 along to its destinations under `.squirrel-index/`. When the hub itself dies,
-a restore from a destination yields the data *and* the index that explains it — fetch
-the ride-along snapshot and swap it in as the live index with
+a destination holds the data *and* the index that explains it — fetch the
+ride-along snapshot and swap it in as the live index with
 [`squirrel db restore`](/squirrel/reference/cli/#squirrel-db). `runs` and `query`
 answer immediately against the recovered catalog.
 
-### Packed & content-addressed recovery
+### Packed recovery
 
-The [content-addressed](/squirrel/layouts/content-addressed/) and
-[packed](/squirrel/layouts/packed/) formats are deliberately simple enough to
+The [packed](/squirrel/layouts/packed/) format is deliberately simple enough to
 [recover without squirrel](/squirrel/reference/formats/#disaster-recovery-without-squirrel)
 — the manifest and pack formats are documented, so the bytes are recoverable
 with standard tools even if squirrel is unavailable.

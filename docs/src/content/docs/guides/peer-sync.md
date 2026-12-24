@@ -47,10 +47,6 @@ taking for ten minutes, as a hung disk behind a live agent would. Either way
 the receiver keeps every upload it verified on the way in, so the next run
 picks up where this one stopped rather than starting over.
 
-Peer sync uses no external binary — [rclone](/squirrel/start/install/) is for
-bucket destinations. A machine whose only targets are peers needs none
-installed.
-
 Both ends must speak peer-sync protocol v4 or later. An older peer is refused
 with an upgrade instruction rather than silently degraded.
 
