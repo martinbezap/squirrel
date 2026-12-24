@@ -531,8 +531,9 @@ recorded as an audit run; the remote bytes are untouched.
 While the destination holds [offloaded](/squirrel/guides/offloading/) files that
 nothing else is proven to hold, the reset refuses, with `--yes` too, and names
 them and the commands that restore them. A copy on another machine doesn't count;
-for a volume that syncs to one, the reset names the machine. It also counts,
-without refusing, the offloaded files that the destination has no record of and
+for a volume that syncs to one, the reset names the machine. A record on another
+destination counts only where `offload` would accept it, keys included, and the
+reset says when keys are why one doesn't. It also counts, without refusing, the offloaded files that the destination has no record of and
 no other destination is proven to hold.
 
 | Flag | Default | Meaning |

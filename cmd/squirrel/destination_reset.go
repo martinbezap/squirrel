@@ -60,8 +60,9 @@ with --yes too, while the destination has offloaded files that nothing else is
 proven to hold, and prints the commands that restore them. Those need the config
 to name the type, root and layout that hold them. A file is held elsewhere when
 this machine still has its content or another destination has a verified record
-of it; a copy on another machine doesn't count. --forget-offloaded gives the
-files up; keep the old root then, because it may hold their only copy.`,
+of it that offload would accept; a copy on another machine doesn't count.
+--forget-offloaded gives the files up; keep the old root then, because it may
+hold their only copy.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runDestinationReset(cmd, args[0], flags)

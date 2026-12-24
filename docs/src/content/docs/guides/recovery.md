@@ -80,8 +80,11 @@ like other old versions. Something else holds a file when one of these is true:
 
 - a file on this machine has the same content, and is still on disk with the size
   and modification time the index recorded;
-- another configured destination has a verified record of it and could gate an
-  offload, which a kopia repository and an sftp mirror never can.
+- another configured destination has a verified record of it that `offload`
+  would accept: never a kopia repository or an sftp mirror, and for an
+  encrypted copy only while the key file and the last kit check hold every key
+  it needs. When keys are why a copy doesn't count, the reset says so and what
+  to do.
 
 A copy on another machine doesn't count here, also when the offload relied on it.
 When a named volume syncs to a machine under `[nodes]`, the reset names that
