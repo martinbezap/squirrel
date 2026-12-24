@@ -616,10 +616,26 @@ func Restore(ctx context.Context, s *store.Store, vol *config.Volume, dest *conf
 		}
 		defer unclaimIfNothingLanded(vol, &rep)
 	}
+	defer warnNothingRestored(ctx, s, v.ID, &rep)
 	if dest.Layout == config.LayoutPacked {
 		return rep, restoreArchive(ctx, s, vol, dest, v.ID, runID, targetInPlace, opts, &rep)
 	}
 	return rep, restoreMirror(ctx, s, vol, dest, v.ID, runID, targetInPlace, opts, &rep)
+}
+
+// warnNothingRestored says why a successful restore brought no file back, when
+// the index records files of the volume as deleted.
+func warnNothingRestored(ctx context.Context, s *store.Store, volumeID int64, rep *Report) {
+	if rep.Status != store.RunStatusSuccess || rep.Transfer.Transferred+rep.Transfer.Checked > 0 {
+		return
+	}
+	deleted, err := s.CountMissingFilesInVolume(ctx, volumeID)
+	if err != nil || deleted == 0 {
+		return
+	}
+	rep.Warnings = append(rep.Warnings, fmt.Sprintf("nothing to restore: the index records %d file(s) of volume %q as deleted, and a restore leaves those out. "+
+		"An index snapshot taken before they were deleted brings them back: `squirrel recover --from %s` lists the snapshots, and `--snapshot <name> --execute` installs one and restores",
+		deleted, rep.Volume, rep.Destination))
 }
 
 // checkRestoreTarget applies the in-place gates and reports whether the

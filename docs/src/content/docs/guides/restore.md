@@ -40,7 +40,8 @@ having lost them all.
 
 A folder that was emptied but kept its marker counts as emptied on purpose: the
 next index records the files as `missing`. A packed destination then restores
-nothing and reports success. An index snapshot from before brings them back:
+nothing, and the report warns with the number of files recorded as deleted. An
+index snapshot from before brings them back:
 `squirrel recover --from <destination> --snapshot <name> --execute`.
 
 ## Verification on the way down
