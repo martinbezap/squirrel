@@ -648,7 +648,7 @@ func refuseStrangeFolder(ctx context.Context, s *store.Store, volumeID int64, ab
 	if len(present) == 0 {
 		return nil
 	}
-	return fmt.Errorf("volume %q at %s has no %s marker and holds none of the %d file(s) indexed for it — bring them back with `squirrel restore %s` (move anything the folder holds elsewhere first)",
+	return fmt.Errorf("volume %q at %s has no %s marker and holds none of the %d file(s) indexed for it — bring them back with `squirrel restore %s`, or, if the index was recovered from another destination, with `squirrel recover` from this volume's own (move anything the folder holds elsewhere first)",
 		volumeName, absRoot, volmark.MarkerName, len(present), volumeName)
 }
 
