@@ -446,7 +446,7 @@ func (v twoVolumes) requireRefused(t *testing.T, volume string, loss rootLoss) {
 	if !errors.Is(err, ErrRefused) || rep.Status != store.RunStatusRefused {
 		t.Fatalf("push = status=%q err=%v, want a refusal", rep.Status, err)
 	}
-	for _, way := range []string{"the right root back", "squirrel destination reset one"} {
+	for _, way := range []string{"the right root back", "squirrel destination reset one", "--init"} {
 		if !strings.Contains(err.Error(), way) {
 			t.Fatalf("refusal = %q, want it to hold %q", err, way)
 		}

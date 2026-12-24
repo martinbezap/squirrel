@@ -92,6 +92,9 @@ and the segment land one at a time. Each file:
 
 A first push needs [`--init`](/squirrel/guides/syncing/#first-use-and-the-squirrel-volume-marker),
 which writes the volume marker and, on a `local` disk, creates a missing root.
+Both are refused on a root that
+[lacks the uploads](/squirrel/guides/recovery/#resetting-a-wrecked-destination)
+squirrel records there.
 
 ## When a run counts
 

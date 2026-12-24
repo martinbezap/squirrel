@@ -243,6 +243,11 @@ server's hash must equal it.
   volume's last success from before the destination's last reset counts as
   none once its map or receipt is gone. Without this, every volume but the
   first is refused, and so is the retry of a first push that died (tested).
+- **A root that lacks the recorded uploads is refused,** on both layouts.
+  While uploads are recorded, `--init` marks a root only when it holds the
+  marker of a volume that made one. A packed first push also refuses a root
+  with nothing beyond markers. Without these, the retry of a first push that
+  died skips packs that are gone, and offload deletes the only copy (tested).
 
 ## 5. Restore and recovery
 

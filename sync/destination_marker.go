@@ -94,7 +94,7 @@ func (h *destinationRoot) requireUploadedMarker(ctx context.Context, tr transpor
 
 // uploadsMissing refuses a root that lacks the uploads squirrel records.
 func (h *destinationRoot) uploadsMissing() error {
-	return fmt.Errorf("destination %q: squirrel records uploads that %s does not hold, so it is another root or was wiped. Put the right root back in the config, or run `squirrel destination reset %s` and sync again: %w",
+	return fmt.Errorf("destination %q: squirrel records uploads that %s does not hold, so it is another root or was wiped. Put the right root back in the config, or run `squirrel destination reset %s` and then sync each volume with `--init`: %w",
 		h.dest.Name, h.where("."), h.dest.Name, ErrRefused)
 }
 
