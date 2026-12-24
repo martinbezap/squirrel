@@ -153,11 +153,7 @@ func (g *gate) check(ctx context.Context, row store.FileRow) ([]Failure, error) 
 			return nil, err
 		}
 		if !verified {
-			f, err := g.notVerifiedFailure(ctx, target, comp, originNode, row.ContentID)
-			if err != nil {
-				return nil, err
-			}
-			failures = append(failures, f)
+			failures = append(failures, g.notVerifiedFailure(ctx, target, comp, originNode))
 		}
 	}
 	return failures, nil
@@ -192,9 +188,15 @@ func (g *gate) route(target string, kind FailureKind) string {
 		target, pendingAct(kind), target)
 }
 
+// notVerifiedSection is where the verification guide lists each way a file
+// can lack proof, with its repair.
+const notVerifiedSection = `"When nothing verified proves a file" in the verification guide`
+
 // localRoute phrases the fix for a target this node pushes to itself.
 func localRoute(target string, kind FailureKind) string {
 	switch kind {
+	case FailureNotVerified:
+		return "see " + notVerifiedSection
 	case FailureNotPushed:
 		return fmt.Sprintf("the next whole-volume sync to %s covers it", target)
 	case FailureEvidenceStale:
@@ -213,7 +215,7 @@ func pendingAct(kind FailureKind) string {
 	case FailureEvidenceStale:
 		return "a verify pass"
 	case FailureNotVerified:
-		return "landing the content again"
+		return "the repair in " + notVerifiedSection
 	default:
 		return "a whole-volume sync"
 	}
@@ -243,41 +245,12 @@ func (g *gate) behindFailure(ctx context.Context, target string, comp component,
 // notVerifiedFailure refuses a file whose bytes nothing proves the target
 // holds: no verified fingerprint backs its content, and the component does
 // not vouch for it by itself.
-func (g *gate) notVerifiedFailure(ctx context.Context, target string, comp component, originNode, contentID int64) (Failure, error) {
-	f := g.refuse(target, FailureNotVerified,
+func (g *gate) notVerifiedFailure(ctx context.Context, target string, comp component, originNode int64) Failure {
+	return g.refuse(target, FailureNotVerified,
 		fmt.Sprintf("not content-verified: nothing proves %s holds this file's bytes (evidence %q, %s)",
 			target, displayMethod(comp.method), g.provenance(ctx, comp)),
 		fmt.Sprintf("component for origin %s covers run %d with method %q; a verified fingerprint must back this content before offload",
 			g.nodeName(ctx, originNode), comp.coveredRun, displayMethod(comp.method)))
-	if g.lastPush[target] == 0 {
-		return f, nil
-	}
-	recorded, fingerprinted, err := g.store.ContentArtifacts(ctx, contentID, target)
-	if err != nil {
-		return Failure{}, err
-	}
-	copies, err := g.store.ListStoredContentCopies(ctx, target, contentID)
-	if err != nil {
-		return Failure{}, err
-	}
-	f.Advice = notVerifiedCure(target, recorded, fingerprinted, len(copies) > 0)
-	return f, nil
-}
-
-// notVerifiedCure names the fix for a file nothing proves on a target this
-// node pushes to: by the object or pack the target records for it, or for a
-// mirror, which records neither, by the copy it holds or the next sync.
-func notVerifiedCure(target string, recorded, fingerprinted, copied bool) string {
-	switch {
-	case !recorded && copied:
-		return fmt.Sprintf("its copy on %s has no standing verification: `squirrel verify %s` re-reads it", target, target)
-	case !recorded:
-		return fmt.Sprintf("a plain `squirrel sync` writes the copy to %s again", target)
-	case fingerprinted:
-		return fmt.Sprintf("`squirrel verify` found its object or pack on %s gone, changed or unreadable, and a sync doesn't send it again: see \"Repairing a lost object or pack\" in the verification guide", target)
-	default:
-		return fmt.Sprintf("it landed on %s without a fingerprint, and a sync alone doesn't send it again: see \"Servers without a hash command\" in the verification guide", target)
-	}
 }
 
 // staleEvidenceFailure refuses the target when a max evidence age is

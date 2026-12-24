@@ -36,7 +36,7 @@ func pushNativeMirror(t *testing.T, s *store.Store, root, dst string) *config.De
 // TestOffloadGatesOnNativeLocalMirror: a native local mirror reads every
 // copy back through BLAKE3, so its push alone lets offload delete the local
 // bytes. Once a verify pass finds a copy gone, that copy stops vouching and
-// its file stays, and the refusal names the sync that writes it again.
+// its file stays, until the next sync writes it again.
 func TestOffloadGatesOnNativeLocalMirror(t *testing.T) {
 	root, dst := t.TempDir(), t.TempDir()
 	writeFile(t, filepath.Join(root, "a.txt"), "alpha")
@@ -65,8 +65,8 @@ func TestOffloadGatesOnNativeLocalMirror(t *testing.T) {
 	mustBeGone(t, filepath.Join(root, "a.txt"))
 	refusal := oneFailure(t, oneResult(t, rep, "b.txt", OutcomeNotDurable), "usb", FailureNotVerified)
 	mustExist(t, filepath.Join(root, "b.txt"))
-	if !strings.Contains(refusal.Advice, "plain `squirrel sync`") || strings.Contains(refusal.Advice, "reset") {
-		t.Errorf("advice = %q, want a plain sync and no reset", refusal.Advice)
+	if !strings.Contains(refusal.Advice, `"When nothing verified proves a file"`) {
+		t.Errorf("advice = %q, want the guide's section named", refusal.Advice)
 	}
 
 	pushNativeMirror(t, s, root, dst)

@@ -156,8 +156,8 @@ func TestVerifyMirrorGoesOnPastACopyItCannotRead(t *testing.T) {
 	}
 	f.requireVerified(t, "a.txt", false)
 	f.requireVerified(t, "d/c.txt", false)
-	if advice := f.adviceFor(t, "a.txt"); !strings.Contains(advice, "`squirrel verify usb` re-reads it") {
-		t.Errorf("advice = %q, want the verify that reads the copy again", advice)
+	if advice := f.adviceFor(t, "a.txt"); !strings.Contains(advice, `"When nothing verified proves a file"`) {
+		t.Errorf("advice = %q, want the guide's section named", advice)
 	}
 
 	if err := os.Chmod(f.dest("a.txt"), 0o644); err != nil {

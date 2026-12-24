@@ -114,6 +114,66 @@ nothing, when one is missing: an unmounted disk must not read as every copy
 gone. Each pass is recorded as an `audit` run, with the destination and counters
 in the run's audit trail.
 
+## When nothing verified proves a file
+
+[`offload`](/squirrel/guides/offloading/) frees a file only while something
+verified proves it on each required destination. Otherwise it refuses the file as
+**not content-verified**. `squirrel verify <destination>` shows which case you
+have.
+
+### An object or pack is gone, changed or unreadable
+
+See [Repairing a lost object or pack](#repairing-a-lost-object-or-pack).
+
+### A mirror copy is gone or changed
+
+If the file is still on this machine, the next sync writes it again, and the pass
+after it clears the alarm:
+
+```sh
+squirrel sync <volume> --to <destination>
+squirrel verify <destination>
+```
+
+For an [offloaded](/squirrel/guides/offloading/) file, first bring it back from
+a destination that holds it, then run the two commands above. The mirror itself
+does when it has the same content at another path or in its history:
+
+```sh
+squirrel restore <volume> --from <destination> --in-place
+squirrel index <volume>
+```
+
+When no destination holds it, the file is lost. Note which one it was, then run
+`squirrel verify ack <destination>`. A sync writes only what the volume holds
+now, so an old version lost from `.squirrel-history` doesn't come back either.
+
+### A mirror copy can't be read
+
+`verify` fails and names the first file it could not read. Every pass reads each
+copy that has no verified mark, so once the copy is readable again, one
+`squirrel verify <destination>` brings the mark back.
+
+If it stays unreadable and the file is on this machine, move the copy out of the
+volume's directory on the destination, keep it, and run:
+
+```sh
+squirrel verify <destination>              # records the copy as gone
+squirrel sync <volume> --to <destination>  # writes it again
+squirrel verify <destination>              # clears the alarm
+```
+
+**Don't move, delete or overwrite the copy of an offloaded file**: it may be the
+last one. `squirrel query <path>` shows whether a file is `offloaded`. If another
+destination holds it, bring it back from there as above, and then take the steps
+for a file that is on this machine. If none does, remove what stops the read
+(a permission, a cable, the disk's connection), or copy what the disk still
+returns to a place outside the volume, and leave the original where it is.
+
+### A file on a server without a hash command
+
+See [Servers without a hash command](#servers-without-a-hash-command).
+
 ## Repairing a lost object or pack
 
 The next push does not send it again, because the index still records it. Two
@@ -128,15 +188,15 @@ ways lead back:
      `squirrel restore <volume> --from <destination> --in-place` brings back
      what still reads and names each file it can't. Then `squirrel index <volume>`
      records them as present, so the next sync sends them.
-  2. **Move a changed object or pack away**, out of the destination root, and
-     keep it: a damaged pack may hold a file the restore could not bring back. A
-     push never replaces a file, so it fails by name on a changed one that it
-     would write again. A missing one needs no such step.
+  2. **Move a changed or unreadable object or pack away**, out of the
+     destination root, and keep it: a damaged pack may hold a file the restore
+     could not bring back. A push never replaces a file, so it fails by name on
+     such a one that it would write again. A missing one needs no such step.
   3. `squirrel destination reset <destination> --yes`, then
      `squirrel sync <volume> --to <destination>` for every volume that uses it.
   4. `squirrel verify <destination>` checks everything it holds now. Then
-     `squirrel verify ack <destination>` clears the alarm, which a pass can't do
-     after a reset.
+     `squirrel verify ack <destination>` clears the alarm, if one stands: a pass
+     can't do that after a reset.
 
 The reset forgets what the index records as uploaded there, and the sync sends
 only files that are on this machine. An offloaded file you did not restore stays
