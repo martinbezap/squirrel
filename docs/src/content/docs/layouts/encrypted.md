@@ -67,7 +67,9 @@ secret.
 
 `squirrel key new` on a machine that has a key file adds a key. New files are
 encrypted to the new key, and the old keys stay in the file to open older ones,
-so store the new kit in place of the old one. Nothing is uploaded again. Whoever
+so store the new kit in your password manager as a new entry, and keep the
+entries you have: an old kit may hold the only copy of a key. Nothing is
+uploaded again. Whoever
 holds an old key and can read the destination still opens every file written
 before the new one, and can test whether a known file is stored there.
 
@@ -78,8 +80,9 @@ never gets its name. The fingerprint squirrel records is the hash of the stored,
 encrypted bytes. A local disk reads each file back; an sftp server hashes it with
 its own command. [`squirrel verify`](/squirrel/guides/verification/) compares the
 same stored bytes, then reads the first few kilobytes of each file, to see that a
-key in `key.txt` opens it. A file that none opens stops counting for offload
-until a `verify` with its key in the file again.
+key in `key.txt` opens it. A file that none opens stops counting for offload:
+copy the missing key into `key.txt` from a kit that holds it, and run
+`squirrel verify` again.
 
 An sftp server without a hash command proves only that a file is there with the
 right size. That never counts for [offload](/squirrel/guides/offloading/), which
@@ -101,7 +104,7 @@ it.
 | `.squirrel-naming` could not be read | That file in the root can't be read, or the destination stopped answering. | Restore, recover and verify still work. If the file is damaged, move it away, keeping it, and sync with `--init`. |
 | no volume marker opens either | The key file is the wrong one, or `.squirrel-naming` and the volume markers are all damaged. | With the right key file in place, move `.squirrel-naming` away, keeping it, and run the command again. |
 | `.squirrel-volume`: if the file is damaged, move it away | A volume's marker in the root can't be read or opened. | Move that file away, keeping it, and sync with `--init`, which writes it again. |
-| the first key in `key.txt` is not the one that named the files | The first key names every file, and the key file has another one at its top. | When the message names a key in the file, move that key's line to the top. Otherwise put the key file of this root back, from your kit. |
+| the first key in `key.txt` is not the one that named the files | The first key names every file, and the key file has another one at its top. | When the message names a line of the file, move that line above the other keys. Otherwise put the key file of this root back, from your kit. |
 | the root holds files and no `.squirrel-naming` | Something removed the file. | Restore, recover and verify still work. `--init` on a volume that was pushed there writes it back. |
 | the last successful sync left no pack placement map | The map is missing: the root was wiped or damaged, or is another one. | `squirrel destination reset <destination> --yes`, then sync with `--init`. |
 | the root lacks files squirrel records uploading there | A file under the root was deleted or cut short, or the config points at another root. | Put the right root back. Otherwise move away a file the message names, keeping it, run `squirrel destination reset <destination> --yes`, then sync each volume with `--init`. |

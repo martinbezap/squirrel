@@ -223,7 +223,8 @@ func TestAnotherFirstKeyIsToldWhatToPutRight(t *testing.T) {
 	_, other := testKeyFile(t, 1)
 
 	f.useKeyFile(t, slices.Concat(second, first))
-	requireRefusal(t, f.gate(t, "pics", false), "key 2 in it did", k.Fingerprints()[0], "put that key's line first")
+	line := fmt.Sprintf("the key on line %d of it did", bytes.Count(slices.Concat(second, first), []byte("\n")))
+	requireRefusal(t, f.gate(t, "pics", false), line, k.Fingerprints()[0], "move that line above the other keys")
 	f.useKeyFile(t, slices.Concat(other, second))
 	requireRefusal(t, f.gate(t, "pics", false), "no other key in it did", "put the key file of this root back")
 }

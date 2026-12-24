@@ -328,7 +328,7 @@ func (p *packedPass) keylessErr() error {
 	if p.keyless.count == 0 {
 		return nil
 	}
-	return fmt.Errorf("no key in %s opens %d file(s) on %q, the first %s under the root: the files are as they were sent, sealed for another key. Put the key file that holds it back and verify again; until then offload does not rely on them",
+	return fmt.Errorf("no key in %s opens %d file(s) on %q, the first %s under the root: the files are as they were sent, sealed for another key. Copy that key into the key file from a kit that holds it and run `squirrel verify` again; until then offload does not rely on them",
 		p.dest.KeyFile, p.keyless.count, p.dest.Name, p.keyless.first)
 }
 

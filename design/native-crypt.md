@@ -98,7 +98,7 @@ to find. It is part of the index, so a recovered machine still has it:
 | What happened | What to do |
 |---|---|
 | First setup | `squirrel key new`, store the kit, set `encrypted = true`, then `squirrel sync <volume> --to <destination> --init`. |
-| Replace a key | `squirrel key new`, and store the new kit in place of the old one. The next push encrypts to the new key. Nothing is uploaded again. |
+| Replace a key | `squirrel key new`, and store the new kit as a new entry, keeping the entries you have. The next push encrypts to the new key. Nothing is uploaded again. |
 | The kit is lost, the machine lives | Copy the key file into the password manager again, then `squirrel key check`. |
 | The machine is lost | On a new machine: restore the config, the server login and the host key line, and set every `env` secret. Save the kit as `key.txt` beside the config, readable only by you. Then `squirrel recover --from <destination> --execute`. |
 | The key file and the kit are both lost | Nothing written so far opens. There is no back door. `squirrel key check` with no key file and empty input says that everything written so far is lost and records an empty key list. Then `squirrel key new` works again, for an empty root. |
@@ -184,7 +184,7 @@ it every time it opens an encrypted destination:
   which writes it again. The message of a push and of `verify` says so.
 - **`check` differs:** refused. The first key in the key file is not the one
   this root's names were derived from. When another key in the file is, the
-  message names it and says to put its line first.
+  message names its line and fingerprint and says to move it above the others.
 - **Missing, and the root holds files outside `.squirrel-staging`:** a push is
   refused. `--init` writes it back only if this volume's directory exists and
   its volume marker opens. Restore, recover and verify go on, since a file

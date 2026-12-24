@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"os"
 	"path"
+	"strings"
 	"time"
 
 	"github.com/mbertschler/squirrel/config"
@@ -112,23 +114,24 @@ func (o openedRoot) readMarker(ctx context.Context, dest *config.Destination, tr
 		return o, nil
 	}
 	if m.Check != o.names.marker() {
-		return openedRoot{}, fmt.Errorf("destination %q: the first key in %s is not the one that named the files on this root, so none of them would be found; %s: %w", dest.Name, dest.KeyFile, firstKeyAdvice(o.keys, m.Check), ErrRefused)
+		return openedRoot{}, fmt.Errorf("destination %q: the first key in %s is not the one that named the files on this root, so none of them would be found; %s: %w", dest.Name, dest.KeyFile, firstKeyAdvice(dest.KeyFile, m.Check), ErrRefused)
 	}
 	return o, nil
 }
 
-// firstKeyAdvice is what to put right when the first key of k is not the one
-// a root's marker holds check of: move the key that is to the top, or put
-// this root's key file back.
-func firstKeyAdvice(k *keys.File, check string) string {
-	for i, identity := range k.Identities() {
-		alone, err := keys.Parse([]byte(identity.(fmt.Stringer).String()))
+// firstKeyAdvice is what to put right when the first key of the key file at
+// path is not the one a root's marker holds check of: move the line that is
+// to the top, or put this root's key file back.
+func firstKeyAdvice(path, check string) string {
+	content, _ := os.ReadFile(path)
+	for i, line := range strings.Split(string(content), "\n") {
+		alone, err := keys.Parse([]byte(line))
 		if err != nil {
 			continue
 		}
 		naming := alone.NamingKey()
 		if (namer{key: &naming}).marker() == check {
-			return fmt.Sprintf("key %d in it did (fingerprint %s), so put that key's line first", i+1, alone.Fingerprints()[0])
+			return fmt.Sprintf("the key on line %d of it did (fingerprint %s), so move that line above the other keys", i+1, alone.Fingerprints()[0])
 		}
 	}
 	return "no other key in it did, so put the key file of this root back, from your kit"
