@@ -43,14 +43,14 @@ const packMapPrefix = "map-"
 //	{"blake3":"<64 hex>","pack":"<64 hex>","offset":512,"length":123}
 //
 // A run's map lists every packed content its segment names as present, and
-// every member of each pack recorded since a successful run of the
-// uploading volume. Replaying a volume's manifest segments (path→blake3) together with every
-// placement map (blake3→pack, offset, length; the highest run id wins)
-// reconstructs path → hash → (pack, offset, length): decompress packs/<pack> with stock zstd, then the
-// member's bytes are the offset..offset+length slice of the uncompressed
-// tar (equivalently, the tar member named <blake3>). The format is stable
-// so a small external script can recover data from the destination without
-// squirrel.
+// every member of each pack recorded by a run that no successful sync of that
+// run's volume has followed. Replaying a volume's manifest segments
+// (path→blake3) together with every placement map (blake3→pack, offset,
+// length; the highest run id wins) reconstructs path → hash → (pack, offset,
+// length): decompress packs/<pack> with stock zstd, then the member's bytes
+// are the offset..offset+length slice of the uncompressed tar (equivalently,
+// the tar member named <blake3>). The format is stable so a small external
+// script can recover data from the destination without squirrel.
 type PlacementEntry struct {
 	Blake3 string `json:"blake3"`
 	Pack   string `json:"pack"`
@@ -477,11 +477,9 @@ type packSource struct {
 }
 
 // packedMember is a content's placement inside a pack under assembly: the
-// data offset and length in the uncompressed tar, plus the identity needed
-// for the local row and the placement map.
+// data offset and length in the uncompressed tar, and the content's id.
 type packedMember struct {
 	contentID int64
-	blake3    []byte
 	offset    int64
 	length    int64
 }
@@ -604,7 +602,6 @@ func (p *packWriter) add(src packSource) error {
 	}
 	p.members = append(p.members, packedMember{
 		contentID: src.contentID,
-		blake3:    src.blake3,
 		offset:    offset,
 		length:    src.size,
 	})
