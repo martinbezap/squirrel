@@ -16,8 +16,8 @@ upload ledgers, its live durability vector, and its push-freshness maxima — so
 the next sync treats the destination as fresh and re-uploads.
 
 Use it when a destination's recorded state no longer matches reality and a sync
-refuses to proceed. The classic case: after wiping a destination, or pointing an
-existing destination name at a fresh `root`, the layout guard refuses — its
+refuses to proceed. The classic case: a destination was wiped, or an existing
+destination name now points at a fresh `root`, and the layout guard refuses — its
 recorded history under that destination name expects a
 [packed](/squirrel/layouts/packed/) placement map or a
 [mirror](/squirrel/layouts/mirror/)'s receipt that is no longer there, or a
@@ -31,8 +31,9 @@ squirrel destination reset offsite --dry-run   # preview what would clear
 squirrel destination reset offsite --yes       # actually clear it
 ```
 
-After a reset, every volume of an emptied root syncs again from the beginning, in
-any order. A first sync that died midway can just be run again.
+After a reset, sync every volume of an emptied or new root with `--init`: they
+start from the beginning, in any order. A first sync that died midway can just be
+run again.
 
 It is a **change** command, so it is weighty by design: it prints what it will
 clear, and refuses without `--yes` (or a `--dry-run` preview).
@@ -54,8 +55,9 @@ Preserved (the audit trail):
 - the **content and files** rows — squirrel never loses track of content.
 
 The **stored bytes are not touched** — reset only clears squirrel's *record*.
-If you want the destination genuinely empty, wipe or repoint its root
-separately. Once the configured root is empty, the layout guard
+If you want the destination genuinely empty, reset first, because the reset names
+the offloaded files that exist only there, and only then empty its root or point
+at a new one. Once the configured root is empty, the layout guard
 recognises the fresh start on its own and the next sync re-uploads from scratch.
 A [packed](/squirrel/layouts/packed/#what-a-push-sends) destination needs no
 empty root: the next sync records every present file again on the root as it is.
@@ -76,9 +78,11 @@ that restore them. Something else holds a file when one of these is true:
   and that target still passes the check `offload` runs, leaving the age limit
   aside. A target added to `offload_requires` after the offload doesn't count.
 
-Restore the files, `squirrel index` the volume, and run the reset again. When
-they can't be restored, `--forget-offloaded` resets anyway. `--dry-run` lists
-them without changing anything.
+Restore the files, `squirrel index` the volume, and run the reset again. The
+restore needs the config to name the root and layout that hold them. When they
+can't be restored, `--forget-offloaded` resets anyway. Keep the old root then,
+because it may hold their only copy: move it away or use a new root. `--dry-run`
+lists them without changing anything.
 
 No sync sends a recorded object or pack again, so a `verify` alarm over a damaged
 or missing one takes a reset. Its steps, which restore the offloaded files first,

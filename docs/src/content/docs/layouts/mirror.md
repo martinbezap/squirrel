@@ -45,8 +45,12 @@ push leaves a **receipt** at `.squirrel-index/run-<id>`: the run's changes in th
 so the mirror can be checked without the index. A push that finds no receipt for
 the last success it recorded refuses, unless the root is empty and squirrel holds
 no records for it. A volume's first push refuses too when its directory already
-holds files squirrel has no record of writing. So a mirror starts on a fresh or
-emptied root: squirrel does not adopt a tree some other tool wrote. If the tree
+holds files squirrel has no record of writing. So a mirror starts on a fresh
+root, or one whose files you moved away: squirrel does not adopt a tree some other
+tool wrote. Where squirrel still records uploads there,
+[reset the destination](/squirrel/guides/recovery/#resetting-a-wrecked-destination)
+first, because the reset names the offloaded files that exist only there, and only
+then empty the root or point at a new one. If the tree
 is a squirrel mirror whose index you lost, recover the index from it with
 [`squirrel recover --from`](/squirrel/guides/recovery/) instead: the index
 snapshots and receipts on the mirror let the next push carry on where the last
