@@ -40,7 +40,8 @@ push of one new small photo makes a pack that shows about how large it is.
    the **recovery kit**, in your password manager and pasted it back.
 2. Declare the destination with `encrypted = true`, on an empty root: on a disk
    that already holds files, system files included, use a new folder on it.
-3. Run `squirrel sync <volume> --to <destination> --init`.
+3. Run `squirrel index <volume>`, then
+   `squirrel sync <volume> --to <destination> --init`.
 
 The key file has to lie outside every volume, or the volume would copy it to its
 destinations. Every push looks first and refuses a volume that holds it, or an
@@ -79,10 +80,13 @@ A push decrypts what it sends while it sends it, so a file that doesn't open
 never gets its name. The fingerprint squirrel records is the hash of the stored,
 encrypted bytes. A local disk reads each file back; an sftp server hashes it with
 its own command. [`squirrel verify`](/squirrel/guides/verification/) compares the
-same stored bytes, then reads the first few kilobytes of each file, to see that a
-key in `key.txt` opens it. A file that none opens stops counting for offload:
-copy the missing key into `key.txt` from a kit that holds it, and run
-`squirrel verify` again.
+same stored bytes, and checks that `key.txt` holds the keys each file needs,
+which squirrel records as it stores the file. When one is missing, the pass
+names it and raises the alarm; the files are intact. Copy the key into `key.txt`
+from a kit that holds it, and run `squirrel verify` again. If no kit holds it,
+declare a new destination with a new, empty root and sync to it.
+[Offload](/squirrel/guides/offloading/) frees a file only while its keys are in
+`key.txt` and in the last kit check.
 
 An sftp server without a hash command proves only that a file is there with the
 right size. That never counts for [offload](/squirrel/guides/offloading/), which

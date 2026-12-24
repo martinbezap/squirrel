@@ -152,9 +152,11 @@ The same line reports an edit the agent could not adopt at all — a file that n
 longer parses — in which case it is still running the last config it loaded.
 
 A config with an [encrypted destination or a key file](#squirrel-key) can add
-lines above the grid too. Three states of the key file hold the report at amber,
-on every scope: it lacks a key that a kit check recorded, it can't be read or
-parsed, or other users can read it.
+lines above the grid too. These hold the report at amber, on every scope: the
+key file lacks a key that a kit check recorded, it can't be read or parsed,
+other users can read it, or stored files need a key that neither it nor the last
+kit check holds. That last line names the destination, the number of files or
+packs, the key and the two ways on.
 
 ```
 the key file /home/you/.squirrel/key.txt lacks key 3f9a0c2b51d7e846, which a kit check recorded: copy what is missing in from a kit that holds it, each line to its place. If no copy holds it, save the key file as a new kit and run `squirrel key check`, which records it as lost
@@ -252,6 +254,11 @@ pass fails to read doesn't stop it: it checks the others, then exits non-zero.
 That file stops counting for [`offload`](#squirrel-offload), without an alarm,
 until a pass reads it again.
 
+On an [encrypted](/squirrel/layouts/encrypted/) destination the pass also checks
+that the key file holds the keys each stored file needs. A file that needs
+another is intact, but a finding: the pass names the key, counts it as
+`lacking_key`, raises the alarm and exits non-zero.
+
 A clean pass with nothing `unchecked` renews the destination's durability
 evidence, and stamps it content-verified for each volume with no file waiting for
 a fingerprint, present or once uploaded. A mismatch **latches a standing alarm**
@@ -296,9 +303,10 @@ are reported in aggregate — grouped by target and cause, with each required
 target's satisfied count — see
 [Reading a refusal](/squirrel/guides/offloading/#reading-a-refusal).
 
-An encrypted destination counts only while the last
-[kit check](#squirrel-key-check) lists exactly the keys of the key file. After a
-check that lost a key, it counts again once [`verify`](#squirrel-verify) has run.
+A file on an encrypted destination counts only while the keys it needs are in the
+key file and in the last [kit check](#squirrel-key-check); a refusal names the
+key that is missing. See
+[The durability gate](/squirrel/guides/offloading/#the-durability-gate).
 
 | Flag | Default | Meaning |
 |---|---|---|
@@ -604,13 +612,13 @@ exits with an error.
 
 | What there is | What it says |
 |---|---|
-| A match, and a recorded key is in neither | Names it. Only a copy that holds it opens what was encrypted with it, and `offload` waits for the next `verify`. |
+| A match, and a recorded key is in neither | Names it. Only a copy that holds it opens what was encrypted with it. |
 | A mismatch | Marks the keys an earlier check recorded. Keep both. Copy what the key file lacks into it, in the order the keys were created, then check it as a new kit. |
 | Nothing pasted, and the key file lacks a recorded key | Copy it in from a kit that holds it. If none does, check a new copy of the key file, which records the key as lost. |
 | The key file can't be read, or links to a disk that isn't there | Make it readable, or connect the disk. |
 | The key file doesn't parse | Keep a copy outside every volume and correct the named line. Take it out only if that fails. |
 | No key file, or one without any key | Save the kit as `key.txt`, readable only by you. If it lacks a recorded key, look for a copy that holds it first. |
-| The same, Ctrl-D with nothing pasted | Records that there is no kit either. `squirrel key new` then works again; push to an empty root. `offload` waits for the next `verify`. |
+| The same, Ctrl-D with nothing pasted | Records that there is no kit either. `squirrel key new` then works again; push to an empty root. |
 | A pipe gives nothing | Records nothing: the tool that feeds the pipe may have failed. |
 
 ---

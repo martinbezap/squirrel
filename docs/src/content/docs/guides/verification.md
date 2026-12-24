@@ -101,6 +101,15 @@ that object or pack, and peers offload nothing of the volume on this machine's
 evidence. A peer learns of it at its next durability pull. Acknowledging the
 alarm changes none of this.
 
+A **lacking key** is a finding too, on an
+[encrypted](/squirrel/layouts/encrypted/) destination: a file needs a key that
+`key.txt` doesn't hold. The stored file is intact, so it keeps its verified mark.
+The pass counts it as `lacking_key`, names the key, raises the alarm and exits
+non-zero. Copy the key into `key.txt` from a kit that holds it and run
+`squirrel verify <destination>` again. If no kit holds it, declare a new
+destination under a new name with a new, empty root, sync to it with `--init`,
+and restore offloaded files before you remove the old one.
+
 A pass that cannot check a file (`unchecked`) withdraws nothing for it. A file
 it fails to read loses its verified mark, without an alarm, and every volume with
 a file in it drops to `presence+size`, until a pass reads the right bytes again.
@@ -119,8 +128,9 @@ in the run's audit trail.
 [`offload`](/squirrel/guides/offloading/) frees a file only while something
 verified proves it on each required destination. Otherwise it refuses the file as
 **not content-verified**. `squirrel verify <destination>` shows which case you
-have. A recorded [loss of a key](/squirrel/layouts/encrypted/) refuses every file
-on an encrypted destination this way until `verify` proves it again.
+have. A file that needs a key which `key.txt` or the last
+[kit check](/squirrel/reference/cli/#squirrel-key-check) lacks is refused for
+that instead, and the refusal names the key.
 
 ### An object or pack is gone, changed or unreadable
 
