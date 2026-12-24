@@ -250,3 +250,78 @@ func TestVerifyMirrorRefusesAnUnmountedRoot(t *testing.T) {
 		t.Fatalf("lost = %v, alarm raised = %t; want no record touched", lost, rep.AlarmRaised)
 	}
 }
+
+// TestVerifyMirrorUnreadableCopyHidesNoDamage: a copy that stays unreadable
+// takes nothing from the share of the bytes a pass re-reads, so the rotation
+// still reaches a copy changed behind an unchanged size and mtime.
+func TestVerifyMirrorUnreadableCopyHidesNoDamage(t *testing.T) {
+	f := setupMirrorFixture(t)
+	for _, name := range []string{"a", "b", "c", "d"} {
+		f.write(t, name, "same size")
+	}
+	f.index(t)
+	f.mustPush(t)
+	rows, err := f.store.ListStoredRemotePaths(context.Background(), "usb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	unreadable(t, f.dest(rows[0].Path))
+	f.damageQuietly(t, rows[len(rows)-1].Path)
+
+	var found []string
+	for range len(rows) {
+		rep, err := VerifyRemote(context.Background(), f.store, f.pair.Destination)
+		if err == nil {
+			t.Fatal("want every pass to fail on the unreadable copy")
+		}
+		found = append(found, rep.PathsChanged...)
+	}
+	if want := []string{"pics/" + rows[len(rows)-1].Path}; !slices.Equal(found, want) {
+		t.Fatalf("changed = %v after %d passes, want %v", found, len(rows), want)
+	}
+}
+
+// TestVerifyMirrorReadsEveryUnverifiedCopyAtOnce: once copies that could not
+// be read are readable again, one pass verifies all of them.
+func TestVerifyMirrorReadsEveryUnverifiedCopyAtOnce(t *testing.T) {
+	f := setupMirrorFixture(t)
+	names := []string{"d/a", "d/b", "d/c", "d/e"}
+	for _, name := range names {
+		f.write(t, name, "same size "+name)
+	}
+	f.index(t)
+	f.mustPush(t)
+	folder := f.dest("d")
+	if err := os.Chmod(folder, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(folder, 0o755) })
+	if _, err := VerifyRemote(context.Background(), f.store, f.pair.Destination); err == nil {
+		t.Skip("this user reads every folder")
+	}
+	if err := os.Chmod(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	f.verify(t)
+	for _, name := range names {
+		f.requireVerified(t, name, true)
+	}
+}
+
+// damageQuietly flips the case of the copy of rel and keeps its size and
+// mtime, which only a re-read can tell.
+func (f *mirrorFixture) damageQuietly(t *testing.T, rel string) {
+	t.Helper()
+	p := f.dest(rel)
+	fi, err := os.Stat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(strings.ToUpper(f.readDest(t, rel))), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(p, fi.ModTime(), fi.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+}

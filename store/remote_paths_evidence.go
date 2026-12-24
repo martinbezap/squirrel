@@ -12,6 +12,8 @@ type StoredRemotePath struct {
 	RemotePath
 	VolumeID int64
 	Volume   string
+	// Verified is whether the row records a standing verification.
+	Verified bool
 }
 
 // ListStoredRemotePaths returns every live and displaced row on the
@@ -33,7 +35,7 @@ func (s *Store) storedRemotePaths(ctx context.Context, where string, args ...any
 		SELECT rp.id, rp.content_id, rp.written_run_id,
 		       rp.state, rp.displaced_run_id, rp.mtime_ns, rp.checksum,
 		       CASE fo.path WHEN '' THEN rp.name ELSE fo.path || '/' || rp.name END,
-		       c.size_bytes, c.blake3, v.id, v.name
+		       c.size_bytes, c.blake3, v.id, v.name, rp.verified_at_ns IS NOT NULL
 		FROM remote_paths rp
 		JOIN folders fo ON fo.id = rp.folder_id
 		JOIN volumes v ON v.id = fo.volume_id
@@ -44,7 +46,7 @@ func (s *Store) storedRemotePaths(ctx context.Context, where string, args ...any
 		var r StoredRemotePath
 		err := sc.Scan(&r.ID, &r.ContentID, &r.WrittenRunID,
 			&r.State, &r.DisplacedRunID, &r.MtimeNs, &r.Checksum,
-			&r.Path, &r.SizeBytes, &r.Blake3, &r.VolumeID, &r.Volume)
+			&r.Path, &r.SizeBytes, &r.Blake3, &r.VolumeID, &r.Volume, &r.Verified)
 		return r, err
 	}, args...)
 }

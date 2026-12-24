@@ -750,11 +750,12 @@ for local mirrors.
   - It checks the size and mtime of every `live` and `displaced` row with
     `Lstat`. Both states count as stored content, so both are checked. This is
     cheap and catches deletion, truncation and replacement.
-  - On local mirrors, it re-hashes a slice of rows, oldest `verified_at_ns`
-    first (never-verified first of all), until the slice covers a tenth of the
-    bytes the destination holds (`mirrorRereadShare`, `sync/verify_mirror.go`),
-    and always at least one row. So every byte is re-read within about ten
-    passes. Kopia's `verify_files_percent` is the precedent for sampled
+  - On local mirrors, it re-hashes every row without a `verified_at_ns`, and
+    of the others a slice, oldest `verified_at_ns` first, until the slice covers
+    a tenth of the bytes the destination holds (`mirrorRereadShare`,
+    `sync/verify_mirror.go`), and always at least one row. So every byte is
+    re-read within about ten passes, and a copy that can't be read takes nothing
+    from the slice. Kopia's `verify_files_percent` is the precedent for sampled
     read-back.
 
   A pass first reads every volume's `.squirrel-volume` through the transport

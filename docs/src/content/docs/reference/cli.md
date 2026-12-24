@@ -213,7 +213,7 @@ renders the same facts from the same query layer — see
 
 ## squirrel verify
 
-**Re-check what squirrel recorded storing on a destination: objects and packs against their upload fingerprints, a mirror's copies by size and mtime, and on a local disk a rotating tenth of them by BLAKE3.**
+**Re-check what squirrel recorded storing on a destination: objects and packs against their upload fingerprints, a mirror's copies by size and mtime, and on a local disk the unverified ones and a rotating tenth of the rest by BLAKE3.**
 
 ```
 squirrel verify [<destination>]

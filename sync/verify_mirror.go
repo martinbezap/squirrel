@@ -14,8 +14,8 @@ import (
 )
 
 // mirrorRereadShare is the share of a local mirror's stored bytes one
-// verify pass re-reads, least recently verified first: a tenth, so every
-// byte is read again within about ten passes.
+// verify pass re-reads among the verified copies, least recently verified
+// first: a tenth, so every byte is read again within about ten passes.
 const mirrorRereadShare = 10
 
 // verifyMirror checks every copy a native mirror holds by squirrel's
@@ -163,19 +163,25 @@ func (p *mirrorPass) statCopy(ctx context.Context, tr transport, c mirrorCopy) (
 	return true, nil
 }
 
-// rereadSlice picks the copies one pass re-reads: least recently verified
-// first, until they cover mirrorRereadShare of the bytes the destination
-// holds, and always at least one.
+// rereadSlice picks the copies one pass re-reads: every one without a
+// verification, and of the verified ones the least recently verified, until
+// they cover mirrorRereadShare of the bytes the destination holds, and
+// always at least one. copies come in ListStoredRemotePaths' order.
 func rereadSlice(copies []mirrorCopy) []mirrorCopy {
 	var total int64
 	for _, c := range copies {
 		total += c.SizeBytes
 	}
 	var read int64
+	var verified int
 	for i, c := range copies {
-		if i > 0 && read*mirrorRereadShare >= total {
+		if !c.Verified {
+			continue
+		}
+		if verified > 0 && read*mirrorRereadShare >= total {
 			return copies[:i]
 		}
+		verified++
 		read += c.SizeBytes
 	}
 	return copies

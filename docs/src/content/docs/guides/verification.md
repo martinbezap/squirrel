@@ -22,7 +22,7 @@ destination and every [mirror](/squirrel/layouts/mirror/) in config.
 | Packed, `local` | every recorded object and pack, read back in full through BLAKE3 |
 | Packed, `sftp` with a hash command | every recorded object and pack, hashed again by the server |
 | Packed, `sftp` without one | only that every recorded file is still listed, **not what it holds** |
-| Mirror, `local` | every copy's size and mtime, and a tenth of the stored bytes read back |
+| Mirror, `local` | every copy's size and mtime, every unverified copy read back, and a tenth of the stored bytes besides |
 | Mirror, `sftp` | every copy's size and mtime |
 
 ## Fingerprints
@@ -184,9 +184,10 @@ A [mirror](/squirrel/layouts/mirror/) records every copy it stored, and verify
 checks those, the live ones and those in `.squirrel-history`:
 
 - by size and mtime, one `lstat` each;
-- on a `local` disk, also by re-reading the least recently checked copies through
-  BLAKE3 until it has read a tenth of the stored bytes, so every byte is read
-  again within about ten passes.
+- on a `local` disk, also by re-reading through BLAKE3 every copy without a
+  verified mark, and besides those the least recently checked copies until it has
+  read a tenth of the stored bytes, so every byte is read again within about ten
+  passes.
 
 A copy found gone or changed prints one loud line, latches the
 [alarm](#a-mismatch-latches-an-alarm), and stops counting as evidence for its
