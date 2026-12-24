@@ -34,8 +34,8 @@ folder and writes its `.squirrel-volume` marker, and takes the marker back if it
 places no file. A folder that holds files without a marker is refused: move them
 elsewhere first, or restore with `--to`.
 
-`squirrel index` refuses a folder without a marker too, when it holds none of the
-files indexed for the volume, so a new or unmounted disk is never recorded as
+`squirrel index` refuses a folder of an indexed volume too, when it has no marker
+and holds none of the volume's files, so a new or unmounted disk is never recorded as
 having lost them all.
 
 A folder that was emptied but kept its marker counts as emptied on purpose: the

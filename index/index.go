@@ -629,12 +629,17 @@ func (i *indexer) rowFor(w workItem, hashed hashedFile) store.FileRow {
 	}
 }
 
-// refuseStrangeFolder refuses a folder with no marker that holds none of the
-// files indexed for the volume, such as one on a new or unmounted disk, before
+// refuseStrangeFolder refuses a folder of an indexed volume that has no marker
+// and holds none of its files, such as one on a new or unmounted disk, before
 // indexing it records every one of them as missing.
 func refuseStrangeFolder(ctx context.Context, s *store.Store, volumeID int64, absRoot, volumeName string) error {
 	if _, err := volmark.Read(absRoot); !errors.Is(err, volmark.ErrMissing) {
 		return nil
+	}
+	if _, err := s.LatestSuccessfulIndexRun(ctx, volumeID); store.IsNotFound(err) {
+		return nil
+	} else if err != nil {
+		return fmt.Errorf("look up the last index run: %w", err)
 	}
 	present, err := s.ListPresentPathsUnder(ctx, volumeID)
 	if err != nil {

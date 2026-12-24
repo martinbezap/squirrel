@@ -85,8 +85,8 @@ squirrel index <volume>
 
 Takes exactly one positional argument — a volume name declared in config.
 Indexing by raw path is not supported. See [Indexing](/squirrel/guides/indexing/).
-A folder that has no `.squirrel-volume` marker and holds none of the files indexed
-for the volume is refused, and nothing is recorded as missing: see
+A folder of an indexed volume that has no `.squirrel-volume` marker and holds none
+of its files is refused, and nothing is recorded as missing: see
 [a missing or empty folder](/squirrel/guides/restore/#a-missing-or-empty-folder).
 
 | Flag | Default | Meaning |
