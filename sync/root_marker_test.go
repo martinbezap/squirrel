@@ -205,33 +205,74 @@ func TestAWrongKeyFileIsRefusedBeforeAnythingIsWritten(t *testing.T) {
 	})
 }
 
+// A root marker that does not open, or can't be read, stops a push and
+// leaves the root readable to a key file that opens a volume's marker.
 func TestADamagedRootMarkerStillLetsTheRootBeRead(t *testing.T) {
-	encryptedFixtures(t, func(t *testing.T, f *nativeContentFixture) {
-		if err := f.gate(t, "pics", true); err != nil {
-			t.Fatal(err)
-		}
-		marker, err := os.ReadFile(f.rootMarkerFile())
-		if err != nil {
-			t.Fatal(err)
-		}
-		marker[len(marker)-1] ^= 1
-		if err := os.WriteFile(f.rootMarkerFile(), marker, 0o644); err != nil {
-			t.Fatal(err)
-		}
-		requireRefusal(t, f.gate(t, "pics", false), "damaged", "move the marker away")
-		requireRefusal(t, f.gate(t, "pics", true), "damaged")
-		if err := f.openForReading("other", "pics"); err != nil {
-			t.Fatalf("a volume marker that opens proves the key file: %v", err)
-		}
-		requireRefusal(t, f.openForReading("other"), "damaged")
+	spoil := map[string]struct {
+		do   func(t *testing.T, path string)
+		says string
+	}{
+		"a flipped byte": {func(t *testing.T, path string) {
+			marker := readArtifact(t, path)
+			marker[len(marker)-1] ^= 1
+			writeSpoiled(t, path, marker)
+		}, "damaged"},
+		"oversized": {func(t *testing.T, path string) {
+			writeSpoiled(t, path, make([]byte, maxMarkerBytes+1))
+		}, "could not be read"},
+		"unreadable": {func(t *testing.T, path string) { unreadable(t, path) }, "could not be read"},
+		"a directory": {func(t *testing.T, path string) {
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(path, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}, "could not be read"},
+	}
+	for name, tc := range spoil {
+		t.Run(name, func(t *testing.T) {
+			encryptedFixtures(t, func(t *testing.T, f *nativeContentFixture) {
+				if err := f.gate(t, "pics", true); err != nil {
+					t.Fatal(err)
+				}
+				tc.do(t, f.rootMarkerFile())
+				for _, init := range []bool{false, true} {
+					requireErrorSaying(t, f.gate(t, "pics", init), tc.says, "move")
+				}
+				if err := f.openForReading("other", "pics"); err != nil {
+					t.Fatalf("a volume marker that opens proves the key file: %v", err)
+				}
+				requireErrorSaying(t, f.openForReading("other"), tc.says)
 
-		if err := os.Rename(f.rootMarkerFile(), filepath.Join(t.TempDir(), "kept")); err != nil {
-			t.Fatalf("move the marker away: %v", err)
+				if err := os.Rename(f.rootMarkerFile(), filepath.Join(t.TempDir(), "kept")); err != nil {
+					t.Fatalf("move the marker away: %v", err)
+				}
+				if err := f.gate(t, "pics", true); err != nil {
+					t.Fatalf("--init with the spoiled marker moved away: %v", err)
+				}
+			})
+		})
+	}
+}
+
+func writeSpoiled(t *testing.T, path string, content []byte) {
+	t.Helper()
+	if err := os.WriteFile(path, content, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func requireErrorSaying(t *testing.T, err error, wants ...string) {
+	t.Helper()
+	if err == nil {
+		t.Fatal("no error")
+	}
+	for _, want := range wants {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("err = %v, want it to say %q", err, want)
 		}
-		if err := f.gate(t, "pics", true); err != nil {
-			t.Fatalf("--init with the damaged marker moved away: %v", err)
-		}
-	})
+	}
 }
 
 func TestALostRootMarker(t *testing.T) {

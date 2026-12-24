@@ -47,9 +47,10 @@ The key file is always `key.txt` beside the config file. Config load refuses:
 - `encrypted = true` on any layout but `packed`, naming that layout;
 - `type = "s3"`, `"b2"` or `"gcs"`, naming the cloud transport they wait for;
 - `layout = "content-addressed"`, `crypt`, `checkers` and `force_path_style`;
-- with an encrypted destination, a key file that lies inside a volume's path
-  once symlinks are resolved: the volume would copy it everywhere. `--config`
-  or `SQUIRREL_CONFIG` moves the config, and the key file with it.
+- a key file that lies inside a volume's path once symlinks are resolved, if it
+  holds a key or an encrypted destination needs it there: the volume would copy
+  it everywhere. `--config` or `SQUIRREL_CONFIG` moves the config, and the key
+  file with it.
 
 The key file is read each time an encrypted destination is opened, so the
 agent uses a new key at its next push. Without a key file, a push, restore or
@@ -163,7 +164,9 @@ The first `--init` push to an empty root writes `.squirrel-naming`. It holds
 it every time it opens an encrypted destination:
 
 - **No key opens it:** a push is refused. The key file belongs to another
-  destination, or the marker is damaged, and the message says both. Restore,
+  destination, or the marker is damaged, and the message says both. A marker
+  that can't be read at all fails a push and counts the same for everything
+  else. Restore,
   recover and verify go on when a volume's own marker opens, which proves the
   key file. To push again, move the marker away and run `--init`.
 - **`check` differs:** refused. The first key in the key file is not the one
@@ -274,11 +277,13 @@ breaks off or stops decrypting still yields the members ahead of the damage. `re
 --from` needs what section 1 lists for a lost machine.
 
 **Without squirrel,** with the server login, age v1.3 or newer, sqlite3,
-zstd, tar and a BLAKE3 tool (`b3sum`, or Python's `blake3` package):
+zstd, tar and Python's `blake3` package. The
+[encryption page](../docs/src/content/docs/layouts/encrypted.md) has these
+steps as commands to paste, with a short script for the names:
 
 1. Save the kit as `key.txt`.
-2. Derive the naming key and the names (section 2).
-   [formats](../docs/src/content/docs/reference/formats.md) shows how.
+2. Derive the naming key and the names (section 2). Remove any white space
+   around a line of `key.txt` first, which `age` refuses.
 3. In the volume's `.squirrel-index/`, take the snapshot whose name sorts
    last; the time comes first in the name. Decrypt it with
    `age -d -i key.txt <snapshot> > index.db`, and ask `sqlite3 index.db` for
@@ -296,8 +301,8 @@ zstd, tar and a BLAKE3 tool (`b3sum`, or Python's `blake3` package):
    ```
 4. For an object: `age -d -i key.txt objects/<name> | head -c <size> > file`.
    For a packed file:
-   `age -d -i key.txt packs/<name> | zstd -d | tar -xO <blake3> > file`.
-5. `b3sum file` must print the BLAKE3 from step 3.
+   `age -d -i key.txt packs/<name> | zstd -d | tar -xOf - <blake3> > file`.
+5. The file's BLAKE3 must be the one from step 3.
 
 **If no snapshot opens,** decrypt every `index/run-<n>` of the volume and
 replay them in run order for each path's BLAKE3 and size. The decrypted
@@ -313,8 +318,13 @@ replay them in run order for each path's BLAKE3 and size. The decrypted
 - **Losing the key file and the kit loses the backup,** by design.
 - **A kit that is out of date.** The paste in `key new` proves a copy, not a
   save. If the machine dies before a new key reaches the password manager,
-  files written to that key are lost. Only the kit check guards against it,
-  and it only reminds.
+  files written to that key are lost, and after `cloud_keep` pushes `squirrel
+  recover` finds no snapshot it can open; the older files come back only by the
+  replay of section 5. Only the kit check guards against it, and it only
+  reminds.
+- **An older key file still pushes.** A key file that lacks a later key passes
+  both checks of the root marker and encrypts to its last key, the one that was
+  replaced. Only the `status` line of section 1 says so.
 - **An index restored from an old snapshot** numbers its runs below runs
   already on the destination. The replay of section 5 can then show an older
   state, and a push is refused when its number meets an older map (both
@@ -347,7 +357,10 @@ replay them in run order for each path's BLAKE3 and size. The decrypted
   age library and SQLite.
 - **Ciphertext everywhere.** After pushes of objects and packs, an index
   snapshot and a failed push, a walk of the encrypted root, with no list of
-  names, finds only files that start with the age header and open.
+  names, finds only files that start with the age header, and every one outside
+  `.squirrel-staging` opens. A push that died while it sent leaves the
+  beginning of an age file in staging. No file or directory name holds a volume
+  name, a content hash or a pack key.
 - **Keys.** Files written before and after `key new` both restore. New files
   are encrypted to the last key. Names don't change when a key is added. Test
   vectors pin the naming derivation and the key fingerprint.
@@ -441,8 +454,8 @@ wrong.
 **4. The encryption layer.** Depends on 2 and 3.
 - *Goal:* sections 2, 3 and 5 work on an encrypted packed destination. It
   lifts the refusal of `encrypted = true`.
-- *Owns:* `sync/`, `config/`, and the call sites in `cmd/squirrel/`
-  (`sync.go`, `restore.go`, `verify.go`, `recover.go`). Docs:
+- *Owns:* `sync/` and `config/`. Config load puts `Encrypted` and the key
+  file's path on the destination, so no call site changes. Docs:
   `reference/formats.md` with the new placement map rule and recovery query,
   `reference/on-disk-layout.md`, `reference/configuration.md`,
   `configuration/destinations.md` and `layouts/encrypted.md`. No file in

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -139,6 +140,64 @@ func TestEncryptedPushRecordsTheStoredBytes(t *testing.T) {
 		}
 		f.mustPush(t)
 	})
+}
+
+// The first push is the one that writes the markers: one that dies at any of
+// its transport calls, or loses power there, is finished by the next --init.
+func TestEncryptedFirstPushCrashAtEveryCall(t *testing.T) {
+	for _, b := range contentBackends {
+		setup := func(t *testing.T) *nativeContentFixture {
+			f := setupNativeContentFixture(t, b, encryptedThreshold).encrypt(t)
+			writeEncryptedContent(t, f)
+			f.oneAtATime()
+			return f
+		}
+		t.Run(b.name, func(t *testing.T) {
+			for i, c := range recordFirstPushCalls(t, setup(t)) {
+				for _, mode := range crashModesFor(c) {
+					t.Run(fmt.Sprintf("%03d-%s-%s", i, c.op, crashModeNames[mode]), func(t *testing.T) {
+						t.Parallel()
+						runFirstPushCrash(t, setup(t), &faultTransport{crashAt: crashAtCall(i), mode: mode})
+					})
+				}
+				for _, cut := range powerCuts {
+					t.Run(fmt.Sprintf("%03d-%s-cut-%s", i, c.op, cut.name), func(t *testing.T) {
+						t.Parallel()
+						runFirstPushCrash(t, setup(t), &faultTransport{crashAt: crashAtCall(i), mode: cut.mode, powerCut: true, keep: cut.keep})
+					})
+				}
+			}
+		})
+	}
+}
+
+func recordFirstPushCalls(t *testing.T, f *nativeContentFixture) []transportCall {
+	t.Helper()
+	var calls []transportCall
+	rep, err := f.pushViaWith(t, Options{Init: true}, func(tr transport) transport {
+		return &faultTransport{transport: tr, mode: crashBefore, crashAt: func(c transportCall) bool {
+			calls = append(calls, c)
+			return false
+		}}
+	})
+	if err != nil || rep.Status != store.RunStatusSuccess {
+		t.Fatalf("recording push: status=%q err=%v", rep.Status, err)
+	}
+	return calls
+}
+
+func runFirstPushCrash(t *testing.T, f *nativeContentFixture, fault *faultTransport) {
+	t.Helper()
+	rep, err := f.pushViaWith(t, Options{Init: true}, func(tr transport) transport {
+		fault.transport = tr
+		return fault
+	})
+	if !crashedOn(rep, err) {
+		t.Fatalf("crashing push: status=%q err=%v, want the injected crash", rep.Status, err)
+	}
+	f.mustInit(t)
+	f.checkArtifactsVouch(t)
+	wantRestored(t, f.restoreAll(t), allEncryptedContent())
 }
 
 // A file at an artifact's name is confirmed by what it decrypts to, and

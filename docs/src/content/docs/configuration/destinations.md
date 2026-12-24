@@ -44,9 +44,22 @@ has its own cloud transport.
 
 ## Encryption
 
-squirrel can't encrypt a destination of its own yet, so `encrypted` can only be
-`false`. Every `sftp` destination has to set it, to say that the server holds
-your files in clear. See [Encryption](/squirrel/layouts/encrypted/).
+With `encrypted = true`, squirrel encrypts every file it writes to a `local` or
+`sftp` destination, with a key that stays on this machine. It needs the
+[packed](/squirrel/layouts/packed/) layout:
+
+```toml
+[destinations.cloudbox]
+type      = "sftp"
+host      = "cloudbox.example"
+user      = "backup"
+root      = "/srv/squirrel"
+layout    = "packed"
+encrypted = true
+```
+
+Every `sftp` destination has to set the key, so that a server holding your files
+in clear is always your choice. See [Encryption](/squirrel/layouts/encrypted/).
 
 ## Secrets from the environment
 

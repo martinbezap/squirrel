@@ -46,7 +46,7 @@ See [Hooks](/squirrel/guides/hooks/).
 |---|---|---|
 | `type` | all | `local`, `sftp`, or `kopia`. The cloud types `s3`, `b2` and `gcs` are refused: they wait for squirrel's own cloud transport. |
 | `root` | all | Base path at the destination. |
-| `encrypted` | `local`, `sftp` | Required on `sftp`, optional on `local` (default `false`), refused on `kopia`, whose repositories kopia encrypts itself. Squirrel can't encrypt yet, so `true` is refused and `false` is the only accepted value: whoever can read the destination can read your files. |
+| `encrypted` | `local`, `sftp` | Required on `sftp`, optional on `local` (default `false`), refused on `kopia`, whose repositories kopia encrypts itself. `true` needs `layout = "packed"` and [encrypts](/squirrel/layouts/encrypted/) every file squirrel writes there with the key file, `key.txt` beside the config file. With `false`, whoever can read the destination can read your files. |
 | `layout` | `local`, `sftp` | `mirror` (default) or `packed`. |
 | `concurrency` | `local`, `sftp` | How many files a push writes at once (optional; a positive integer). The default is `4` on `local` and `8` on `sftp`, where every file in flight shares one SSH connection; lower it for a slow disk or USB bridge, or a server that answers one request at a time. |
 

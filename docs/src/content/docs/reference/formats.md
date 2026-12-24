@@ -66,9 +66,45 @@ So a content can have a line in many maps.
 | `offset` | Byte offset of the content inside the pack's **uncompressed** tar. |
 | `length` | Byte length of the content inside the pack's uncompressed tar. |
 
+## Encrypted destinations
+
+An [encrypted](/squirrel/layouts/encrypted/) destination holds the same files,
+each one as a binary [age](https://c2sp.org/age) file encrypted to one
+post-quantum key, under keyed names. An object is followed by zero bytes inside
+the age file, up to the size the Padmé rule gives it; the manifest and the index
+hold its real size.
+
+```
+naming_key      = BLAKE3_derive_key("squirrel destination artifact naming v2", first key)
+name(domain, x) = hex(BLAKE3_keyed(naming_key, domain || 0x00 || x))
+```
+
+`first key` is the first secret key in the key file, as age prints it:
+`AGE-SECRET-KEY-PQ-1…` in upper case, without white space. `x` is the 32 bytes
+of a hash, or the volume's name:
+
+| File | Name |
+|---|---|
+| Object | `objects/name("object", blake3)` |
+| Pack | `packs/name("pack", pack key)` |
+| Volume directory | `name("volume", volume name)/` |
+| Placement map | `packs/map-<run>`, as on a clear destination |
+
+The root also holds `.squirrel-naming`, encrypted like every file:
+
+```json
+{"naming":"keyed-blake3-v2","check":"<name(\"marker\", \"\")>"}
+```
+
+It opens only with the key file that wrote it, and `check` pins the first key.
+
+[Getting files back without squirrel](/squirrel/layouts/encrypted/#getting-files-back-without-squirrel)
+walks through an encrypted recovery.
+
 ## Disaster recovery without squirrel
 
-The path→hash mapping comes from the manifest segments; the packs add hash→bytes.
+This is for a clear destination. The path→hash mapping comes from the manifest
+segments; the packs add hash→bytes.
 You need the destination's files, `zstd` and `tar`. To recover one file:
 
 1. **Replay** the volume's `index/run-*` segments to resolve a path to its

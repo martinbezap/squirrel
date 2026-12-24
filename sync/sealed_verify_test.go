@@ -5,8 +5,11 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/mbertschler/squirrel/keys"
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -83,6 +86,49 @@ func TestEncryptedIndexSnapshotRecovers(t *testing.T) {
 		}
 		if _, err := store.PreflightCheckSnapshot(ctx, local); err != nil {
 			t.Fatalf("PreflightCheckSnapshot: %v", err)
+		}
+	})
+}
+
+// A kit saved before the newest key was added opens the snapshots written
+// until then, and the refusal of a newer one names them.
+func TestAnOlderKeyFileIsToldWhichSnapshotsOpen(t *testing.T) {
+	encryptedContent(t, func(t *testing.T, _ contentBackend, f *nativeContentFixture) {
+		ctx := context.Background()
+		sn := NewSnapshotter(f.store, SnapshotConfig{Dir: t.TempDir(), Keep: 7, Cloud: true, CloudKeep: 7})
+		push := func(init bool) {
+			t.Helper()
+			if rep, err := f.push(t, Options{Init: init, Snapshot: sn}); err != nil || rep.SnapshotErr != nil {
+				t.Fatalf("push: err=%v snapshot=%v", err, rep.SnapshotErr)
+			}
+		}
+		push(true)
+		_, kit := f.keyFile(t)
+		grown, err := keys.AddKey(kit, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.useKeyFile(t, grown)
+		f.write(t, "later.txt", "written after the second key")
+		f.index(t)
+		push(false)
+		f.useKeyFile(t, kit)
+
+		snaps, err := DiscoverIndexSnapshots(ctx, f.pair.Destination, []string{"pics"})
+		if err != nil || len(snaps) != 2 {
+			t.Fatalf("snapshots = %+v, %v; want two", snaps, err)
+		}
+		err = FetchIndexSnapshot(ctx, f.pair.Destination, snaps[0], filepath.Join(t.TempDir(), "index.db"))
+		if err == nil {
+			t.Fatal("the newest snapshot opened with the older key file")
+		}
+		for _, want := range []string{"does not hold the key", "older than the newest key", "--snapshot", snaps[1].Name} {
+			if !strings.Contains(err.Error(), want) {
+				t.Fatalf("err = %v, want it to say %q", err, want)
+			}
+		}
+		if err := FetchIndexSnapshot(ctx, f.pair.Destination, snaps[1], filepath.Join(t.TempDir(), "index.db")); err != nil {
+			t.Fatalf("FetchIndexSnapshot of the older one: %v", err)
 		}
 	})
 }
