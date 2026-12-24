@@ -251,9 +251,6 @@ func TestNativeContentPush(t *testing.T) {
 	}
 }
 
-// TestNativeContentWithoutServerHash: an sftp server that runs no programs
-// still takes every artifact, whole, but fingerprints nothing: the objects
-// stay pending with a warning and the vector stays presence+size.
 // stallingPuts holds the nth Put into staging, and every one after it,
 // until release is closed.
 type stallingPuts struct {
@@ -317,6 +314,9 @@ func TestNativeContentStallRecordsOnlyWhatLanded(t *testing.T) {
 	}
 }
 
+// TestNativeContentWithoutServerHash: an sftp server that runs no programs
+// still takes every artifact, whole, but fingerprints nothing: the objects
+// stay pending with a warning and the vector is not advanced.
 func TestNativeContentWithoutServerHash(t *testing.T) {
 	f := setupNativeContentFixture(t, sftpContentNoPrograms, "1B")
 	f.write(t, "a.txt", "alpha")
