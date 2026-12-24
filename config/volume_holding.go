@@ -33,14 +33,17 @@ func (c *Config) placeKeyFile() error {
 // that a push of v would copy it.
 func (v *Volume) HoldsKeyFile() bool {
 	alone := Config{Volumes: map[string]*Volume{v.Name: v}}
-	return holdsKeyText(v.KeyFile) && alone.VolumeHolding(v.KeyFile) != nil
+	return v.KeyFileContent() != nil && alone.VolumeHolding(v.KeyFile) != nil
 }
 
-// holdsKeyText reports whether the file at path holds the start of a secret
-// key, in one-byte text or in UTF-16.
-func holdsKeyText(path string) bool {
-	content, err := os.ReadFile(path)
-	return err == nil && bytes.Contains(bytes.ReplaceAll(content, []byte{0}, nil), []byte("AGE-SECRET-KEY-"))
+// KeyFileContent is what the key file holds when that includes the start of a
+// secret key, in one-byte text or in UTF-16, else nil.
+func (v *Volume) KeyFileContent() []byte {
+	content, err := os.ReadFile(v.KeyFile)
+	if err != nil || !bytes.Contains(bytes.ReplaceAll(content, []byte{0}, nil), []byte("AGE-SECRET-KEY-")) {
+		return nil
+	}
+	return content
 }
 
 // VolumeHolding returns the volume that the file or folder at path lies in, or

@@ -52,9 +52,12 @@ The key file is always `key.txt` beside the config file. Config load refuses:
 config holds a key and lies inside the pushed volume, once symlinks are
 resolved, the push is refused and recorded as a refused run: the volume would
 copy the key to the target, a `local`, `sftp` or `kopia` destination or another
-machine. It looks at each push, so a kit saved into a synced folder stops the
-next one while the agent runs. A volume around an inner one that holds the key
-file is refused too. `--config` or `SQUIRREL_CONFIG` moves the config, and the
+machine. It looks at each push, so the agent's next one is stopped too. A
+volume around an inner one that holds the key file is refused as well, and so
+is one in which the index holds an exact copy of the key file under any name,
+which the refusal names. A copy that differs in any byte, white space
+included, goes unnoticed, and `kopia`, which reads the folder itself, can copy
+a kit that was saved since the last index. `--config` or `SQUIRREL_CONFIG` moves the config, and the
 key file with it. If the volume was synced while the key lay in it, the old key
 opens what is there: delete those copies, make a new key and start a new root.
 Every other command works in that state, `restore` and `recover` included.
