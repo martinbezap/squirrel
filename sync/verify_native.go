@@ -24,6 +24,8 @@ import (
 type transportChecksums struct {
 	tr   transport
 	dest *config.Destination
+	// volumes are the ones whose marker the root held when the pass began.
+	volumes []string
 }
 
 func (c transportChecksums) objects(ctx context.Context, rows []store.RemoteObjectRecord) (artifactChecksums, error) {
@@ -46,7 +48,8 @@ func (c transportChecksums) packs(ctx context.Context, packs []store.RemotePackR
 
 // read lists dir and hashes each file a row recorded; want maps a
 // basename to the algo its row recorded, "" while pending. A dir that does
-// not exist holds nothing.
+// not exist holds nothing. A file that can't be read counts as unchecked
+// and is noted in unread.
 func (c transportChecksums) read(ctx context.Context, dir string, want map[string]string) (artifactChecksums, error) {
 	out := artifactChecksums{byName: map[string]map[string]string{}, unchecked: map[string]bool{}}
 	entries, err := c.tr.List(ctx, dir)
@@ -67,7 +70,9 @@ func (c transportChecksums) read(ctx context.Context, dir string, want map[strin
 		}
 		hashes, err := c.hash(ctx, path.Join(dir, e.name), recorded)
 		if err != nil {
-			return artifactChecksums{}, fmt.Errorf("hash %s: %w", e.name, err)
+			if err := out.unread.note(ctx, c.tr, c.dest, c.volumes, fmt.Errorf("hash %s: %w", e.name, err)); err != nil {
+				return artifactChecksums{}, err
+			}
 		}
 		out.byName[e.name] = hashes
 		out.unchecked[e.name] = hashes == nil
@@ -110,4 +115,39 @@ func (c transportChecksums) hash(ctx context.Context, name, recorded string) (ma
 		out[algo] = hex.EncodeToString(h.Sum(nil))
 	}
 	return out, nil
+}
+
+// unreadFiles are the files a pass could not read although the destination
+// still answered: how many, and why the first of them failed.
+type unreadFiles struct {
+	count int
+	first error
+}
+
+// note records that reading one file failed with readErr. It hands readErr
+// back, to end the pass at once, when the pass was cancelled or the root no
+// longer shows the volumes' markers: a disk or a server that is gone says
+// nothing about its files.
+func (u *unreadFiles) note(ctx context.Context, tr transport, dest *config.Destination, volumes []string, readErr error) error {
+	if ctx.Err() != nil || requireVolumeMarkers(ctx, tr, dest, volumes) != nil {
+		return readErr
+	}
+	u.add(unreadFiles{count: 1, first: readErr})
+	return nil
+}
+
+func (u *unreadFiles) add(more unreadFiles) {
+	if u.first == nil {
+		u.first = more.first
+	}
+	u.count += more.count
+}
+
+// err is what fails a pass that left files unread, once it has checked the
+// others.
+func (u unreadFiles) err() error {
+	if u.count == 0 {
+		return nil
+	}
+	return fmt.Errorf("%d file(s) could not be read, the first: %w", u.count, u.first)
 }

@@ -227,7 +227,8 @@ on every sync. No flags. See
 
 An object or pack gets its fingerprint when it lands, where squirrel compares it
 with the bytes it sent. A pass records none afterwards: an artifact without one
-stays pending and never counts for [`offload`](#squirrel-offload).
+stays pending and never counts for [`offload`](#squirrel-offload). A file the
+pass fails to read doesn't stop it: it checks the others, then exits non-zero.
 
 A clean pass with nothing `unchecked` renews the destination's durability
 evidence, and stamps it content-verified for each volume with no file waiting for

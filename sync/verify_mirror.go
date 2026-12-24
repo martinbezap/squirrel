@@ -54,12 +54,15 @@ func verifyMirror(ctx context.Context, s *store.Store, dest *config.Destination,
 }
 
 // mirrorPass is one verify pass over a native mirror: where it reports, and
-// the volumes it found a copy lost in.
+// the volumes it found a copy lost in, and the copies it could not read.
 type mirrorPass struct {
 	s      *store.Store
 	dest   *config.Destination
 	rep    *RemoteVerifyReport
 	lostIn map[int64]bool
+	// volumes are the ones whose marker the root held when the pass began.
+	volumes []string
+	unread  unreadFiles
 }
 
 // mirrorCopy is one recorded copy as a verify pass addresses it.
@@ -77,7 +80,8 @@ func (p *mirrorPass) run(ctx context.Context, rows []store.StoredRemotePath) err
 		return err
 	}
 	defer func() { _ = tr.Close() }()
-	if err := requireVolumeMarkers(ctx, tr, p.dest, storedVolumes(rows)); err != nil {
+	p.volumes = storedVolumes(rows)
+	if err := requireVolumeMarkers(ctx, tr, p.dest, p.volumes); err != nil {
 		return err
 	}
 	var intact []mirrorCopy
@@ -91,10 +95,12 @@ func (p *mirrorPass) run(ctx context.Context, rows []store.StoredRemotePath) err
 			intact = append(intact, c)
 		}
 	}
-	if !readsBack(p.dest) {
-		return nil
+	if readsBack(p.dest) {
+		if err := p.rereadCopies(ctx, tr, rereadSlice(intact)); err != nil {
+			return err
+		}
 	}
-	return p.rereadCopies(ctx, tr, rereadSlice(intact))
+	return p.unread.err()
 }
 
 func storedVolumes(rows []store.StoredRemotePath) []string {
@@ -139,14 +145,15 @@ func storedCopyName(r store.StoredRemotePath) string {
 }
 
 // statCopy checks one copy's size and mtime and reports whether it is
-// intact. A copy that is gone or changed is recorded as a finding.
+// intact. A copy that is gone or changed is recorded as a finding, one that
+// can't be looked at as unread.
 func (p *mirrorPass) statCopy(ctx context.Context, tr transport, c mirrorCopy) (bool, error) {
 	e, err := tr.Stat(ctx, c.name)
 	switch {
 	case errors.Is(err, fs.ErrNotExist) || errors.Is(err, errParentNotDir):
 		return false, p.loseCopy(ctx, c, &p.rep.PathsMissing)
 	case err != nil:
-		return false, fmt.Errorf("stat %s: %w", c.name, err)
+		return false, p.unread.note(ctx, tr, p.dest, p.volumes, fmt.Errorf("stat %s: %w", c.name, err))
 	case !matchesRecord(e, c.RemotePath):
 		return false, p.loseCopy(ctx, c, &p.rep.PathsChanged)
 	}
@@ -186,7 +193,10 @@ func (p *mirrorPass) rereadCopies(ctx context.Context, tr transport, copies []mi
 			continue
 		}
 		if err != nil {
-			return fmt.Errorf("re-read %s: %w", c.name, err)
+			if err := p.unread.note(ctx, tr, p.dest, p.volumes, fmt.Errorf("re-read %s: %w", c.name, err)); err != nil {
+				return err
+			}
+			continue
 		}
 		want := hex.EncodeToString(c.Blake3)
 		if c.Checksum.Valid {

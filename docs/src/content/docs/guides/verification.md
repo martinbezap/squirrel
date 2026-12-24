@@ -107,6 +107,9 @@ evidence. A peer learns of it at its next durability pull. Acknowledging the
 alarm changes none of this.
 
 A pass that fails to read a file, or cannot check one, withdraws nothing for it.
+A file it fails to read doesn't stop it: the pass checks all the others, records
+what is missing or changed, then fails and renews no evidence. It stops at once
+when a volume's marker can't be read any more.
 
 A pass first reads each volume's `.squirrel-volume` marker and stops, checking
 nothing, when one is missing: an unmounted disk must not read as every copy

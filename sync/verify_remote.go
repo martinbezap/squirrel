@@ -199,10 +199,12 @@ func upgradeFingerprintVectors(ctx context.Context, s *store.Store, destination 
 // artifactChecksums is what a pass read of a destination's artifacts: the
 // checksums of each stored one, keyed by basename then hash name (none for
 // one nobody recorded), and the recorded ones present but not hashed this
-// pass, which count neither as verified nor as a finding.
+// pass, which count neither as verified nor as a finding. unread holds the
+// ones among those that failed to read.
 type artifactChecksums struct {
 	byName    map[string]map[string]string
 	unchecked map[string]bool
+	unread    unreadFiles
 }
 
 // verifyThrough runs the sweeps against dest through squirrel's own
@@ -222,7 +224,7 @@ func verifyThrough(ctx context.Context, s *store.Store, dest *config.Destination
 		return err
 	}
 	pass := &packedPass{s: s, dest: dest, rep: rep, lostIn: map[int64]bool{}}
-	verifyErr := pass.run(ctx, transportChecksums{tr: tr, dest: dest}, rows, packs)
+	verifyErr := pass.run(ctx, transportChecksums{tr: tr, dest: dest, volumes: volumes}, rows, packs)
 	if err := demoteVolumes(ctx, s, dest.Name, pass.lostIn); err != nil && verifyErr == nil {
 		verifyErr = err
 	}
@@ -286,17 +288,20 @@ func syncedVolumes(ctx context.Context, s *store.Store, destination string) ([]s
 }
 
 // packedPass is one verify pass over a packed destination: where it reports,
-// and the volumes holding a file of an artifact it found lost.
+// the volumes holding a file of an artifact it found lost, and the artifacts
+// it could not read.
 type packedPass struct {
 	s      *store.Store
 	dest   *config.Destination
 	rep    *RemoteVerifyReport
 	lostIn map[int64]bool
+	unread unreadFiles
 }
 
 // run sweeps the destination's recorded content objects and its recorded
 // packs — one fingerprint check per pack vouching for all its members.
-// Either sweep can be empty.
+// Either sweep can be empty. A pass with unread artifacts fails once both
+// sweeps are through.
 func (p *packedPass) run(ctx context.Context, src transportChecksums, rows []store.RemoteObjectRecord, packs []store.RemotePackRecord) error {
 	if len(rows) > 0 {
 		if err := p.verifyObjects(ctx, src, rows); err != nil {
@@ -308,7 +313,7 @@ func (p *packedPass) run(ctx context.Context, src transportChecksums, rows []sto
 			return err
 		}
 	}
-	return nil
+	return p.unread.err()
 }
 
 // loseObject withdraws the proof a recorded object gave, once the pass found
@@ -368,6 +373,7 @@ func (p *packedPass) verifyObjects(ctx context.Context, src transportChecksums, 
 	if err != nil {
 		return fmt.Errorf("read object checksums from %q: %w", dest.Name, err)
 	}
+	p.unread.add(got.unread)
 	names := namerFor(dest)
 	matched := 0
 	for _, row := range rows {
@@ -428,6 +434,7 @@ func (p *packedPass) verifyPacks(ctx context.Context, src transportChecksums, pa
 	if err != nil {
 		return fmt.Errorf("read pack checksums from %q: %w", dest.Name, err)
 	}
+	p.unread.add(got.unread)
 	names := namerFor(dest)
 	for _, row := range packs {
 		key := hex.EncodeToString(row.PackKey)

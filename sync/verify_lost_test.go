@@ -5,6 +5,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/hex"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -434,5 +436,61 @@ func TestVerifyKeepsAnAlarmItCannotRecheck(t *testing.T) {
 				t.Errorf("standing alarm: %v", err)
 			}
 		})
+	}
+}
+
+// TestVerifyGoesOnPastAFileItCannotRead: one unreadable artifact hides no
+// other loss. The pass records what is missing, raises the alarm and then
+// fails, and the unreadable one keeps its proof.
+func TestVerifyGoesOnPastAFileItCannotRead(t *testing.T) {
+	f, _ := pushed(t, "8B", map[string]string{"a.txt": "a larger file", "b.txt": "another larger file", "c.txt": "alpha"})
+	age := f.evidenceAge(t)
+	unreadable(t, f.objectPath("a larger file"))
+	if err := os.Remove(f.objectPath("another larger file")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(f.dst, PacksDirName)); err != nil {
+		t.Fatal(err)
+	}
+
+	rep, err := VerifyRemote(context.Background(), f.store, f.pair.Destination)
+	if err == nil || !strings.Contains(err.Error(), "could not be read") {
+		t.Fatalf("err = %v, want the pass to fail on the unreadable file", err)
+	}
+	if len(rep.Missing) != 1 || len(rep.PacksMissing) != 1 || !rep.AlarmRaised {
+		t.Fatalf("rep = %+v, want the missing object and pack found and the alarm raised", rep)
+	}
+	if n := f.eligible(t); n != 1 {
+		t.Errorf("offload preview counts %d file(s) as safe, want only a.txt", n)
+	}
+	if got := f.evidenceAge(t); got != age {
+		t.Errorf("evidence verified at %d, want %d: a failed pass renews none", got, age)
+	}
+}
+
+// goneTransport answers no read: the disk or the server is gone.
+type goneTransport struct{ transport }
+
+func (goneTransport) Get(context.Context, string) (io.ReadCloser, error) {
+	return nil, errInjectedCrash
+}
+
+// TestVerifyStopsWhenTheRootIsGone: a read that fails on a root that no
+// longer shows its marker ends the sweep at once.
+func TestVerifyStopsWhenTheRootIsGone(t *testing.T) {
+	f, _ := pushed(t, "8B", map[string]string{"a.txt": "a larger file"})
+	tr, err := openReadOnly(context.Background(), f.pair.Destination)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tr.Close() }()
+	rows, err := f.store.ListRemoteObjects(context.Background(), "vault")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := transportChecksums{tr: goneTransport{tr}, dest: f.pair.Destination, volumes: []string{"pics"}}
+
+	if got, err := src.objects(context.Background(), rows); !errors.Is(err, errInjectedCrash) {
+		t.Fatalf("objects = %+v, %v; want the sweep ended by the read error", got, err)
 	}
 }

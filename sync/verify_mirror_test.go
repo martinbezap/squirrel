@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -117,6 +118,36 @@ func TestVerifyMirrorFindingsMarkCopiesLost(t *testing.T) {
 	}
 	if rep := f.verify(t); !rep.Clean() {
 		t.Fatalf("pass after the repair = %+v, want clean", rep)
+	}
+}
+
+// TestVerifyMirrorGoesOnPastACopyItCannotRead: the re-read of one copy
+// failing leaves the ones after it checked.
+func TestVerifyMirrorGoesOnPastACopyItCannotRead(t *testing.T) {
+	f := setupMirrorFixture(t)
+	f.write(t, "a.txt", "x")
+	f.index(t)
+	f.mustPush(t)
+	f.write(t, "b.txt", "a much longer file")
+	f.index(t)
+	f.mustPush(t)
+
+	unreadable(t, f.dest("a.txt"))
+	flipped := f.dest("b.txt")
+	fi, _ := os.Stat(flipped)
+	if err := os.WriteFile(flipped, []byte("A MUCH LONGER FILE"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(flipped, fi.ModTime(), fi.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+
+	rep, err := VerifyRemote(context.Background(), f.store, f.pair.Destination)
+	if err == nil || len(rep.PathsChanged) != 1 || !rep.AlarmRaised {
+		t.Fatalf("VerifyRemote = %+v, %v; want the changed copy found and the pass failed", rep, err)
+	}
+	if got := f.lostPaths(t); !slices.Equal(got, []string{"b.txt"}) {
+		t.Fatalf("lost = %v, want b.txt alone", got)
 	}
 }
 
