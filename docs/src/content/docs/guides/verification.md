@@ -40,6 +40,13 @@ pack covers all the files inside it.
   command line carries only the destination root and the file's hex name, and
   only when both hold nothing but letters, digits, `.`, `_`, `-` and `/`.
 
+On an [encrypted](/squirrel/layouts/encrypted/) destination the fingerprint is
+the hash of the encrypted file. While it sends, squirrel also decrypts its own
+output and compares it with what went in, so a file that would not open never
+gets its name. A later pass decrypts no stored object or pack: it compares the
+encrypted bytes, so an sftp server with a hash command is never downloaded from.
+The pass still needs the key file, for the names and the markers.
+
 ```toml
 [destinations.archive]
 # ...
@@ -78,6 +85,10 @@ The sync uploads every file that is on this machine and checks it. Where the
 name already holds those bytes, the file there stays and the second copy remains
 under `<volume>/.squirrel-staging/`, so the server needs that much room. An
 offloaded file you did not restore stays without a fingerprint.
+
+An encrypted destination sends nothing where a file is already at the name.
+squirrel downloads that file instead and takes it only if it decrypts to the
+expected content, so this costs a download rather than room on the server.
 :::
 
 ## Reading a pass

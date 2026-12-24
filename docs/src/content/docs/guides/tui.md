@@ -27,6 +27,11 @@ routine state, so a healthy fleet is a short screen.
   restart"*), or the reason an edit could not be adopted at all. It stands until
   the restart happens or the file comes back, so neither a forgotten restart nor
   a config that stopped parsing can hide.
+- **Key file** — on a machine with an
+  [encrypted](/squirrel/layouts/encrypted/) destination: what is wrong with the
+  key file, such as a key a kit check recorded that it lacks, and a reminder once
+  the last [`squirrel key check`](/squirrel/reference/cli/#squirrel-key-check) is
+  30 days old. The reminder changes no colour.
 - **Alarms** — standing per-destination alarms raised by a
   [verify](/squirrel/guides/verification/) mismatch. An alarm latches: it
   outlives the run that found it and stays until a clean pass or an explicit

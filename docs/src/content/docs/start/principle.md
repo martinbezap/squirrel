@@ -31,6 +31,10 @@ A mirror preserves what a push overwrites under
 `<dest>/<volume>/.squirrel-history/run-<id>/`, a
 [packed](/squirrel/layouts/packed/) destination never rewrites a file, and
 `squirrel sync` never deletes at a destination even when the local copy is gone.
+
+An [encrypted](/squirrel/layouts/encrypted/) destination is only as retrievable
+as its key. A new key is added beside the old ones, so old files stay open, and
+a copy of the key file in your password manager is what survives the machine.
 :::
 
 ## History is never lost

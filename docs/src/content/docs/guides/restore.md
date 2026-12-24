@@ -89,11 +89,18 @@ so restore works from the **local index**:
 4. Every object and pack member is **hashed with BLAKE3 and compared** before it
    is written, so a misplaced or corrupted byte is refused rather than restored.
 
+An [encrypted](/squirrel/layouts/encrypted/) destination restores the same way
+and needs the key file, `key.txt` beside the config. Every key in it is tried, so
+files written before a key was replaced open too. A pack that is cut off or
+damaged part way still gives the files ahead of the damage.
+
 :::note[Restoring when the local index is lost]
 If the index is gone, first recover it with
 [`squirrel recover`](/squirrel/guides/recovery/), or recover the data directly
 from the
 [on-disk format](/squirrel/reference/formats/#disaster-recovery-without-squirrel).
+For an encrypted destination, first save your recovery kit as `key.txt` beside
+the config.
 :::
 
 ## Kopia destinations
@@ -108,4 +115,6 @@ For a full disaster-recovery scenario, remember that squirrel rides an
 destinations under `.squirrel-index/`. A destination holds the data *and* the
 index that explains it — use [`squirrel db restore`](/squirrel/reference/cli/#squirrel-db)
 to swap that snapshot in as the live index, or let
-[`squirrel recover`](/squirrel/guides/recovery/) do both.
+[`squirrel recover`](/squirrel/guides/recovery/) do both. On an encrypted
+destination the snapshot is encrypted too; `squirrel recover` opens it with your
+key file.
