@@ -164,7 +164,7 @@ func (ar *archiveRestore) run(ctx context.Context, rep *Report, includeFile stri
 	if err != nil {
 		return err
 	}
-	objects, packs, err := ar.classify(ctx, contents)
+	objects, packs, err := ar.classify(ctx, ar.leaveOutHeld(rep, contents))
 	if err != nil {
 		return err
 	}
@@ -209,6 +209,23 @@ func (ar *archiveRestore) resolveContents(ctx context.Context, includeFile strin
 		out = append(out, restoreContent{contentID: r.ContentID, blake3: r.Blake3, size: r.SizeBytes, paths: []restorePath{{rel: r.Path, mtimeNs: r.MtimeNs}}})
 	}
 	return out, nil
+}
+
+// leaveOutHeld drops each path that already holds its content, counting it as
+// already correct, and each content left with no path to restore.
+func (ar *archiveRestore) leaveOutHeld(rep *Report, contents []restoreContent) []restoreContent {
+	var out []restoreContent
+	for _, c := range contents {
+		all := len(c.paths)
+		c.paths = slices.DeleteFunc(c.paths, func(p restorePath) bool {
+			return ar.placer.holds(p.rel, c.size, c.blake3)
+		})
+		rep.RcloneResult.Checked += int64(all - len(c.paths))
+		if len(c.paths) > 0 {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // classify splits the resolved contents into standalone objects and

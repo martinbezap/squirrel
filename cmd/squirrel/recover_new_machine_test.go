@@ -200,8 +200,9 @@ func TestSecondRecoverFinishesAnInterruptedOne(t *testing.T) {
 }
 
 // TestRepeatedRecoverKeepsEveryReplacedFile: every recover runs against the
-// same index snapshot, so under the same run number. Each one that replaces a
-// file adds it to the restore history beside the files kept before.
+// same index snapshot, so under the same run number. A repeated one leaves
+// restored files where they are, and each one that replaces a file adds it to
+// the restore history beside the files kept before.
 func TestRepeatedRecoverKeepsEveryReplacedFile(t *testing.T) {
 	for _, layout := range []string{"mirror", "packed"} {
 		t.Run(layout, func(t *testing.T) {
@@ -209,6 +210,10 @@ func TestRepeatedRecoverKeepsEveryReplacedFile(t *testing.T) {
 			history := filepath.Join(m.path("docs"), ".squirrel-restore-history")
 
 			runCLI(t, m.recoverArgs()...)
+			runCLI(t, m.recoverArgs()...)
+			if _, err := os.Stat(history); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("a recover of restored files wrote a restore history (err=%v)", err)
+			}
 
 			edits := []string{"edit 1", "edit 2", "edit 3"}
 			for _, edit := range edits {

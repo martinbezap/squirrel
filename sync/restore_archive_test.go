@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zeebo/blake3"
+
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -408,5 +410,64 @@ func TestArchiveRestorePreservesMtime(t *testing.T) {
 	}
 	if fi.ModTime().UnixNano() != want.UnixNano() {
 		t.Fatalf("restored mtime = %v, want the index-recorded %v", fi.ModTime(), want)
+	}
+}
+
+// TestArchiveRestoreLeavesCorrectFiles: a path that already holds its indexed
+// bytes keeps its file and modification time and is counted as already
+// correct, and a content with no other path is not fetched.
+func TestArchiveRestoreLeavesCorrectFiles(t *testing.T) {
+	for _, layout := range contentLayouts {
+		t.Run(layout, func(t *testing.T) {
+			f := setupNativeContentFixture(t, localContent, layout)
+			f.write(t, "a.txt", "alpha")
+			f.write(t, "copy/a.txt", "alpha")
+			f.write(t, "big.txt", "a larger file")
+			f.index(t)
+			f.mustPush(t)
+			stamp := time.Unix(1_600_000_000, 0)
+			if err := os.Chtimes(filepath.Join(f.src, "a.txt"), stamp, stamp); err != nil {
+				t.Fatal(err)
+			}
+			big := blake3.Sum256([]byte("a larger file"))
+			if err := os.Remove(filepath.Join(f.dst, ObjectsDirName, namerFor(f.pair.Destination).object(big[:]))); err != nil {
+				t.Fatal(err)
+			}
+			restore := func(dryRun bool, transferred, correct int64) Report {
+				t.Helper()
+				rep, err := Restore(context.Background(), f.store, nil, f.pair.Volume, f.pair.Destination,
+					RestoreOptions{InPlace: true, DryRun: dryRun})
+				if err != nil || rep.RcloneResult.Transferred != transferred || rep.AlreadyCorrect != correct {
+					t.Fatalf("dry_run=%t: transferred=%d already_correct=%d err=%v, want %d/%d",
+						dryRun, rep.RcloneResult.Transferred, rep.AlreadyCorrect, err, transferred, correct)
+				}
+				return rep
+			}
+
+			f.write(t, "copy/a.txt", "local edit")
+			restore(true, 1, 2)
+			if got := mustReadRestored(t, f.src, "copy/a.txt"); got != "local edit" {
+				t.Fatalf("dry run wrote copy/a.txt = %q", got)
+			}
+			rep := restore(false, 1, 2)
+			if got := mustReadRestored(t, f.src, "copy/a.txt"); got != "alpha" {
+				t.Fatalf("copy/a.txt = %q, want alpha", got)
+			}
+			history := filepath.Join(f.src, RestoreHistoryDirName, "run-"+strconv.FormatInt(rep.RunID, 10))
+			if kept, err := os.ReadDir(history); err != nil || len(kept) != 1 || kept[0].Name() != "copy" {
+				t.Fatalf("restore history = %v, %v; want only copy/a.txt", kept, err)
+			}
+			if fi, err := os.Stat(filepath.Join(f.src, "a.txt")); err != nil || !fi.ModTime().Equal(stamp) {
+				t.Fatalf("a.txt was touched: %v, %v", fi, err)
+			}
+
+			for _, dir := range []string{ObjectsDirName, PacksDirName} {
+				if err := os.RemoveAll(filepath.Join(f.dst, dir)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			restore(true, 0, 3)
+			restore(false, 0, 3)
+		})
 	}
 }
