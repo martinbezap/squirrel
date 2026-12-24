@@ -5,33 +5,6 @@ import (
 	"fmt"
 )
 
-// ContentPresentOnDestination reports whether the content is recorded as
-// uploaded to the destination: a remote_objects row (a per-hash object) or a remote_packs row for a
-// pack this content belongs to (the packed layout bundles it). Fingerprint
-// state is ignored — this is the upload-once dedup gate, the two-source
-// generalisation of HasRemoteObject, so a push never re-uploads bytes
-// already offsite in either form. Both branches are per-destination: a pack
-// this content sits in counts only when that pack was uploaded to *this*
-// destination, so a pack landed elsewhere never suppresses a needed upload.
-// A mirror copy is at its path rather than where these layouts read their
-// bytes, so remote_paths is left to the mirror's own records.
-func (s *Store) ContentPresentOnDestination(ctx context.Context, contentID int64, destination string) (bool, error) {
-	var present int
-	err := s.db.QueryRowContext(ctx, `
-		SELECT
-			EXISTS (SELECT 1 FROM remote_objects WHERE content_id = ? AND destination = ?)
-			OR EXISTS (
-				SELECT 1 FROM pack_members pm
-				JOIN remote_packs rp ON rp.pack_id = pm.pack_id
-				WHERE pm.content_id = ? AND rp.destination = ?
-			)
-	`, contentID, destination, contentID, destination).Scan(&present)
-	if err != nil {
-		return false, fmt.Errorf("lookup content presence on %q: %w", destination, err)
-	}
-	return present != 0, nil
-}
-
 // CountVolumeContentsPendingFingerprint counts the volume's distinct
 // contents that hold back the fingerprint-verified upgrade on the
 // destination. A content counts while no remote_objects row, member pack's

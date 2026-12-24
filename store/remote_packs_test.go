@@ -160,11 +160,11 @@ func TestGetRemotePackNotFound(t *testing.T) {
 	}
 }
 
-// TestTwoSourcePresence: a packed content counts as present-and-verified on
-// a destination via its pack's remote_packs row — the two-source predicate
-// the dedup check and the offload gate share. A per-hash object
-// row still counts too, and neither counts on a different destination.
-func TestTwoSourcePresence(t *testing.T) {
+// TestTwoSourceFingerprintVerified: a packed content counts as verified on a
+// destination via its pack's remote_packs row, a large one via its
+// remote_objects row, and neither counts before a fingerprint is recorded or
+// on a different destination.
+func TestTwoSourceFingerprintVerified(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()
 	packID, packed, runID := remotePackFixture(t, s)
@@ -173,17 +173,15 @@ func TestTwoSourcePresence(t *testing.T) {
 	vID := makeVolume(t, s, "/v")
 	obj := packContentFixture(t, s, vID, runID, "big.bin", 0xc0)
 
-	// Before any upload record: neither present nor verified.
-	assertPresence(t, s, packed, "bucket-a", false, false)
-	assertPresence(t, s, obj, "bucket-a", false, false)
+	// Before any upload record.
+	assertVerified(t, s, packed, "bucket-a", false)
+	assertVerified(t, s, obj, "bucket-a", false)
 
-	// Pending pack upload: present (dedup) but not verified (gate).
+	// Pending pack upload.
 	if err := s.InsertRemotePack(ctx, RemotePack{PackID: packID, Destination: "bucket-a", UploadedRunID: runID}); err != nil {
 		t.Fatalf("InsertRemotePack: %v", err)
 	}
-	assertPresence(t, s, packed, "bucket-a", true, false)
-	// Not present on a different destination.
-	assertPresence(t, s, packed, "bucket-b", false, false)
+	assertVerified(t, s, packed, "bucket-a", false)
 
 	// A pack fingerprinted as it landed is verified via the pack source.
 	if err := s.InsertRemotePack(ctx, RemotePack{
@@ -193,13 +191,14 @@ func TestTwoSourcePresence(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("InsertRemotePack: %v", err)
 	}
-	assertPresence(t, s, packed, "bucket-c", true, true)
+	assertVerified(t, s, packed, "bucket-c", true)
+	assertVerified(t, s, packed, "bucket-b", false)
 
 	// The object source, pending and fingerprinted alike.
 	if err := s.InsertRemoteObject(ctx, RemoteObject{ContentID: obj, Destination: "bucket-a", UploadedRunID: runID}); err != nil {
 		t.Fatalf("InsertRemoteObject: %v", err)
 	}
-	assertPresence(t, s, obj, "bucket-a", true, false)
+	assertVerified(t, s, obj, "bucket-a", false)
 	if err := s.InsertRemoteObject(ctx, RemoteObject{
 		ContentID: obj, Destination: "bucket-c", UploadedRunID: runID,
 		ChecksumAlgo: nullStr("sha256"), Checksum: nullStr("deadbeef"),
@@ -207,24 +206,17 @@ func TestTwoSourcePresence(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("InsertRemoteObject: %v", err)
 	}
-	assertPresence(t, s, obj, "bucket-c", true, true)
+	assertVerified(t, s, obj, "bucket-c", true)
+	assertVerified(t, s, obj, "bucket-b", false)
 }
 
-func assertPresence(t *testing.T, s *Store, contentID int64, dest string, wantPresent, wantVerified bool) {
+func assertVerified(t *testing.T, s *Store, contentID int64, dest string, want bool) {
 	t.Helper()
-	ctx := context.Background()
-	present, err := s.ContentPresentOnDestination(ctx, contentID, dest)
-	if err != nil {
-		t.Fatalf("ContentPresentOnDestination: %v", err)
-	}
-	if present != wantPresent {
-		t.Fatalf("ContentPresentOnDestination(content %d, %q) = %t, want %t", contentID, dest, present, wantPresent)
-	}
-	verified, err := s.ContentFingerprintVerified(ctx, contentID, dest)
+	verified, err := s.ContentFingerprintVerified(context.Background(), contentID, dest)
 	if err != nil {
 		t.Fatalf("ContentFingerprintVerified: %v", err)
 	}
-	if verified != wantVerified {
-		t.Fatalf("ContentFingerprintVerified(content %d, %q) = %t, want %t", contentID, dest, verified, wantVerified)
+	if verified != want {
+		t.Fatalf("ContentFingerprintVerified(content %d, %q) = %t, want %t", contentID, dest, verified, want)
 	}
 }
