@@ -115,9 +115,10 @@ func (p packedDestinations) requireVector(t *testing.T, destination string) {
 	}
 }
 
-func (p packedDestinations) recordedState(t *testing.T, destination string) store.DestinationResetCounts {
+// recordedState counts what the index records about destination "one".
+func (p packedDestinations) recordedState(t *testing.T) store.DestinationResetCounts {
 	t.Helper()
-	counts, err := p.store.CountDestinationRecordedState(context.Background(), destination)
+	counts, err := p.store.CountDestinationRecordedState(context.Background(), "one")
 	if err != nil {
 		t.Fatalf("CountDestinationRecordedState: %v", err)
 	}
@@ -334,7 +335,7 @@ func TestPackedResetWithKeptRoot(t *testing.T) {
 	p := setupPackedDestinations(t, map[string]string{"one": "16B"})
 	p.writeAndIndex(t, largeAndSmallFiles)
 	p.syncTo(t, "one")
-	before := p.recordedState(t, "one")
+	before := p.recordedState(t)
 	p.reset(t, "one")
 
 	root := p.rootFiles(t, "one")
@@ -342,13 +343,13 @@ func TestPackedResetWithKeptRoot(t *testing.T) {
 	if rep.RcloneResult.Transferred != 1 || rep.PackPreview.Contents != 2 {
 		t.Fatalf("dry run: objects=%d packed contents=%d, want 1 and 2", rep.RcloneResult.Transferred, rep.PackPreview.Contents)
 	}
-	if after := p.rootFiles(t, "one"); !slices.Equal(after, root) || !p.recordedState(t, "one").Empty() {
-		t.Fatalf("dry run wrote: root %v, was %v; recorded %+v", after, root, p.recordedState(t, "one"))
+	if after := p.rootFiles(t, "one"); !slices.Equal(after, root) || !p.recordedState(t).Empty() {
+		t.Fatalf("dry run wrote: root %v, was %v; recorded %+v", after, root, p.recordedState(t))
 	}
 
 	p.writeAndIndex(t, map[string]string{"new.txt": "new"})
 	p.requireSent(t, p.syncTo(t, "one"), 4)
-	after := p.recordedState(t, "one")
+	after := p.recordedState(t)
 	if after.RemoteObjects != before.RemoteObjects || after.RemotePacks != before.RemotePacks {
 		t.Fatalf("recorded after the sync = %+v, before the reset %+v", after, before)
 	}
