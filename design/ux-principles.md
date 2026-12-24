@@ -31,17 +31,17 @@ specific keys rather than the whole file. A restart is no longer a
 routine step, only the residue of one narrow class of edit, and the
 agent says precisely when that class is what you typed.)
 
-**One deliberate exception: the recovery drill.** An encrypted backup
-nobody can open is worse than none, and whether the recovery kit still
-exists is a question only a human can answer, because the agent never
-holds the kit ([`native-crypt.md`](native-crypt.md)). So squirrel asks
-for the drill monthly by default: a reminder on the surfaces the human
-already reads, well before it falls due, and never a failure. One thing
-waits for it: a destination whose kit hasn't been drilled within the
-cadence earns no offload credit, because an unproven kit must not stand
-behind deleting the other copy. Pushes, verification and restore never
-wait. It has no off switch. A new routine human act needs the same bar:
-something the agent structurally cannot do, whose absence can lose data.
+**One deliberate exception: the kit check.** An encrypted backup nobody
+can open is worse than none. The key that opens it lives in a key file
+on the machine that pushes, and a copy of that file in a password
+manager is the recovery kit ([`native-crypt.md`](native-crypt.md)).
+Whether that copy still exists is a question only a human can answer.
+So once the last check is 30 days old, `status` and the TUI ask for
+`squirrel key check`, which compares the kit with the key file. It is a
+reminder and never a failure: pushes, verification, restore and offload
+never wait for it, and nothing about it travels between machines. A new
+routine human act needs the same bar: something the agent structurally
+cannot do, whose absence can lose data.
 
 ## 2. The CLI is for change and for questions — never for operations
 

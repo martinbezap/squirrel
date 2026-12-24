@@ -2,7 +2,8 @@
 
 *Implemented in #217.* This is step 2 of replacing rclone with squirrel's own
 transports. Peer sync dropped rclone in #210. #211 made the mirror's evidence
-honest. Step 3 is S3 for the packed and content-addressed layouts.
+honest. Step 3 is [native encryption](native-crypt.md), which deletes rclone
+and the content-addressed layout; squirrel's own cloud transport follows it.
 
 ## Summary
 
@@ -40,7 +41,8 @@ plugs in as a third layout.
   [native-crypt.md](native-crypt.md): crypt is refused on mirrors, and cloudbox
   becomes an encrypted packed destination.
 - **Mirrors on s3, b2 and gcs.** A mirror needs rename, and object stores have
-  none (see "Transport").
+  none (see "Transport"). [native-crypt.md](native-crypt.md) refuses every
+  s3, b2 and gcs destination until squirrel has its own cloud transport.
 - **Peer sync.** It keeps its negotiated plan, where the receiver decides.
 - **Kopia.**
 
@@ -1051,7 +1053,8 @@ checklist splits them into sections for separate sessions:
    section 5.
 6. **Content-addressed and packed on `local` and `sftp`** move to the
    transport.
-7. **S3 transport**: step 3 of the plan, on its own branch afterwards.
+7. **Squirrel's own cloud transport**: after native encryption, on its own
+   branch.
 
 The crypt decision is independent of this order. Once made, it becomes a
 crypt transport wrapper, and then cloudbox moves.

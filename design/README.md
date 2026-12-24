@@ -17,10 +17,10 @@ each time.
 - [`native-mirror.md`](native-mirror.md) — *implemented in #217*: one
   planner shared by every layout, a small transport, and every `local` and
   plain `sftp` destination written without rclone.
-- [`native-crypt.md`](native-crypt.md) — *proposed*: age encryption through
-  a per-destination data key that an agent key or a required recovery kit
-  opens, rclone crypt removed, packed as the one content layout, and seekable
-  packs.
+- [`native-crypt.md`](native-crypt.md) — *proposed*: packed destinations
+  encrypted in the age format to one post-quantum key, whose copy in a
+  password manager is the recovery kit; rclone, the content-addressed layout
+  and the bucket code deleted; smaller packs, recorded as they land.
 
 ## How to use this folder
 
