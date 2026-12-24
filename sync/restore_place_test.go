@@ -101,3 +101,21 @@ func TestPlaceReplacesOrPreserves(t *testing.T) {
 		}
 	}
 }
+
+// TestRestoreReplacesItsLeftover: a restore killed while writing a file leaves
+// its staged bytes beside it, and the next restore of that file removes them.
+func TestRestoreReplacesItsLeftover(t *testing.T) {
+	dir := t.TempDir()
+	leftover := filepath.Join(dir, ".squirrel-restore-"+stagingKey("a.txt")[:16])
+	if err := os.WriteFile(leftover, []byte("half a fi"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := (restorePlacer{target: dir}).place("a.txt", strings.NewReader("alpha"), nil, time.Unix(1, 0)); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := os.Lstat(leftover); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("leftover is still there (err=%v)", err)
+	}
+}

@@ -19,8 +19,7 @@ import (
 // stamped and flushed, and is then renamed over the path: a crash never
 // leaves a half-written file at a path, and bytes that fail their check
 // never reach one. With preserve, a file the path already held first moves
-// into .squirrel-restore-history/run-<id>/, or run-<id>-2/ and so on, without
-// replacing anything there.
+// into .squirrel-restore-history/run-<id>/, without replacing anything there.
 type restorePlacer struct {
 	target   string
 	runID    int64
@@ -65,11 +64,21 @@ func (pl restorePlacer) path(rel string) string {
 	return filepath.Join(pl.target, filepath.FromSlash(rel))
 }
 
+// createStaged creates dst's staging file beside it, in place of one a killed
+// restore left there: the name derives from dst's.
+func createStaged(dst string) (*os.File, error) {
+	name := filepath.Join(filepath.Dir(dst), ".squirrel-restore-"+stagingKey(filepath.Base(dst))[:16])
+	if err := os.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("remove the leftover of an interrupted restore: %w", err)
+	}
+	return os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+}
+
 // stageRestored streams r into a fresh temporary file beside dst while
 // hashing it, and returns the file's name once its bytes check out, carry
 // mtime, and are flushed to disk.
 func stageRestored(dst string, r io.Reader, want []byte, mtime time.Time) (string, int64, error) {
-	f, err := os.CreateTemp(filepath.Dir(dst), ".squirrel-restore-*")
+	f, err := createStaged(dst)
 	if err != nil {
 		return "", 0, err
 	}
