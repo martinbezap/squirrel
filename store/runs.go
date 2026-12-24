@@ -66,6 +66,12 @@ func isTerminalStatus(status string) bool {
 	return false
 }
 
+// ownPushFilter keeps the runs of this node's own pushes among the sync runs.
+// A push to a peer and one from it both name the peer as destination, and only
+// the side that pushed sets shallow. A peer's row without it was received, or
+// is too old to tell, and stays out. Rows with no peer pass.
+const ownPushFilter = `(peer_node_id IS NULL OR shallow IS NOT NULL)`
+
 // Run is one entry in the runs table. VolumeID uses sql.NullInt64 because the
 // column is nullable (cross-volume sync runs in the future); EndedAtNs and
 // Error are likewise nullable while a run is still in-flight or finished
@@ -844,7 +850,7 @@ func (s *Store) LatestSuccessfulIndexRun(ctx context.Context, volumeID int64) (R
 // instead of re-minting an identical refusal every tick. 'aborted' is
 // deliberately excluded: a run reaped mid-flight never completed, so the
 // cadence should re-attempt rather than treat the crash as a finished
-// window.
+// window. A push received from a peer is left out (see ownPushFilter).
 func (s *Store) LatestFinishedRun(ctx context.Context, kind string, volumeID int64, destination string) (Run, error) {
 	var row *sql.Row
 	if destination == "" {
@@ -861,18 +867,19 @@ func (s *Store) LatestFinishedRun(ctx context.Context, kind string, volumeID int
 			 FROM runs
 			 WHERE kind = ? AND volume_id = ? AND destination = ?
 			   AND status IN ('success','partial','failed','refused')
+			   AND `+ownPushFilter+`
 			 ORDER BY id DESC LIMIT 1`,
 			kind, volumeID, destination)
 	}
 	return scanRun(row.Scan)
 }
 
-// LatestSuccessfulSyncRun returns the most recent kind='sync' run for
-// the (volume, destination) pair that finished in status 'success'.
-// The packed push uses it as the destination's manifest
-// watermark: a success means that run's objects and segment were
-// confirmed landed, so the next delta starts after it; failed and
-// partial runs left no segment and must stay covered by the next delta.
+// LatestSuccessfulSyncRun returns the most recent push this node made of
+// the volume to destination that finished in status 'success'. The packed
+// push uses it as the destination's manifest watermark: a success means
+// that run's objects and segment were confirmed landed, so the next delta
+// starts after it; failed and partial runs left no segment and must stay
+// covered by the next delta.
 // Returns sql.ErrNoRows when the destination has no successful sync of
 // the volume yet.
 func (s *Store) LatestSuccessfulSyncRun(ctx context.Context, volumeID int64, destination string) (Run, error) {
@@ -880,14 +887,15 @@ func (s *Store) LatestSuccessfulSyncRun(ctx context.Context, volumeID int64, des
 		SELECT `+runColumns+`
 		FROM runs
 		WHERE kind = 'sync' AND volume_id = ? AND destination = ?
-		  AND status = 'success'
+		  AND status = 'success' AND `+ownPushFilter+`
 		ORDER BY id DESC LIMIT 1
 	`, volumeID, destination)
 	return scanRun(row.Scan)
 }
 
 // LastSuccessfulWholeVolumePushRunID returns the highest local run id of
-// a successful whole-volume push of the volume to destination, or 0 when
+// a successful whole-volume push this node made of the volume to
+// destination, or 0 when
 // the destination has no such push yet. Every curated push (mirror,
 // packed, kopia, and the peer handshake) records a
 // kind='sync' run whose status reaches 'success' only on a fully landed,
@@ -902,7 +910,7 @@ func (s *Store) LastSuccessfulWholeVolumePushRunID(ctx context.Context, volumeID
 	err := s.db.QueryRowContext(ctx, `
 		SELECT MAX(id) FROM runs
 		WHERE kind = 'sync' AND status = 'success'
-		  AND volume_id = ? AND destination = ?
+		  AND volume_id = ? AND destination = ? AND `+ownPushFilter+`
 	`, volumeID, destination).Scan(&id)
 	if err != nil {
 		return 0, fmt.Errorf("last successful whole-volume push to %q: %w", destination, err)
