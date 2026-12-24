@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"slices"
@@ -290,5 +291,32 @@ func TestVerifyRefusesAnEmptiedRootAfterAFailedPush(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(f.dst, ObjectsDirName)); !os.IsNotExist(err) {
 		t.Errorf("verify wrote to the destination: %v", err)
+	}
+}
+
+// TestVerifyReportsAMissingPack: a recorded pack that is gone is named on the
+// report and raises the alarm.
+func TestVerifyReportsAMissingPack(t *testing.T) {
+	for _, b := range contentBackends {
+		t.Run(b.name, func(t *testing.T) {
+			f := setupNativeContentFixture(t, b, "8B")
+			f.write(t, "a.txt", "alpha")
+			f.index(t)
+			f.mustPush(t)
+			artifact := f.artifactOf(t, "alpha")
+			packs, err := f.store.ListRemotePacks(context.Background(), "vault")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(artifact); err != nil {
+				t.Fatal(err)
+			}
+
+			rep := f.verify(t)
+			want := []string{hex.EncodeToString(packs[0].PackKey)}
+			if !slices.Equal(rep.PacksMissing, want) || rep.PacksVerified != 0 || !rep.AlarmRaised {
+				t.Errorf("rep = %+v, want the pack %v missing and the alarm raised", rep, want)
+			}
+		})
 	}
 }
