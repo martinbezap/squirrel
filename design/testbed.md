@@ -109,8 +109,8 @@ EOF
 
 sq() { go run ./cmd/squirrel --config $N/config.toml "$@"; }
 sq key new
-sq key check < $N/key.txt
 cp $N/key.txt $PWD/.testbed/recovery-kit.txt   # the password manager's copy
+sq key check < $PWD/.testbed/recovery-kit.txt
 sq index photos
 sq sync photos --init
 sq verify
