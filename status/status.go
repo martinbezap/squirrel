@@ -27,7 +27,7 @@ type Level int
 
 const (
 	// LevelNeutral is an informational state that says nothing about
-	// safety: a relayed target this node never pushes to, a durability
+	// safety: the sync coverage of a target this node never pushes to, a durability
 	// figure for a volume with no offload policy, content that does not
 	// originate locally. It never escalates the worst-of aggregation and
 	// contributes exit code 0.

@@ -20,7 +20,7 @@ what happens to it at each lifecycle checkpoint below.
 | **laptop** | Daily driver, roaming, often asleep or away | 512 GB | Edge node. Originates photos and docs; pushes to nas; offloads old photo years to reclaim space |
 | **homepc** | Desktop at home, GUI, regularly on | 2 TB | Edge node. Originates photos and docs; pushes to nas; also mirrors to a USB disk (`local` destination) |
 | **htpc** | Home theater PC on the TV, no GUI, always at home | 1 TB | Edge node, receive-only. Holds the media + photos it plays back; nas pushes to it; offload frees nothing here |
-| **cloudbox** | Rented storage box: **SFTP access and `sha256sum`, no other programs** (Hetzner-Storage-Box-like) | 5 TB | `sftp` **destination** only — no agent, no index. Packed and encrypted: the offsite copy, and the one offload gates rest on |
+| **cloudbox** | Rented storage box: **SFTP access and `sha256sum`, no other programs** (Hetzner-Storage-Box-like) | 5 TB | `sftp` **destination** only — no agent, no index. Packed and encrypted: the offsite copy |
 | *(bucket)* **s3archive** | S3 bucket on an archive-ish tier | ∞ | **Waiting for squirrel's own cloud transport**: the cold, cheap, append-only second offsite. An `s3` destination is refused until then |
 
 `cloudbox` holds nothing its operator can read. The nas encrypts every file
@@ -43,7 +43,8 @@ file: `key.txt` beside its config, outside every volume. A copy of that file in
 the household's password manager is the **recovery kit**. Beside it go what a
 replacement nas needs to reach cloudbox: the nas config, the cloudbox login,
 its host key line and every `{ env = … }` secret. The other machines need no
-key: they rely on the evidence the nas relays, and restore from the nas.
+key: they send nothing to an encrypted destination, and they restore from the
+nas.
 
 Whether the kit is still there only a human can tell, so once the last
 `squirrel key check` is 30 days old, the nas's `status` and TUI ask for one.
