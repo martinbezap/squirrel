@@ -102,8 +102,12 @@ than the loss it should show, and a push of the hub covers only the files the
 hub still has; content origin coordinates survive the hop, so the laptop's
 photos stay attributed to `(laptop, run)` when nas forwards them.
 
-A receive-only node (htpc) pushes nowhere, so it frees nothing by offload. To
-free files there, give it a target of its own to push to.
+A receive-only node (htpc) pushes nowhere, so it frees nothing by offload, and
+it can have no `offload_requires` today. If it names s3archive or nas anyway,
+`squirrel offload` refuses every file with "this machine has never pushed the
+volume to s3archive itself" (or "to nas itself"), whatever nas reported about
+it, and `squirrel status` stays amber until the name is out or the machine
+pushes there. To free files there, give it a target of its own to push to.
 
 ## The kopia leg: implementation independence
 
