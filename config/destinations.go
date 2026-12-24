@@ -72,6 +72,9 @@ func resolveDestination(name string, raw map[string]any) (*Destination, error) {
 	if !nameRE.MatchString(name) {
 		return nil, fmt.Errorf("invalid destination name (must match %s)", nameRE)
 	}
+	if err := refuseCrypt(raw); err != nil {
+		return nil, err
+	}
 	typ, schema, err := resolveDestinationType(raw)
 	if err != nil {
 		return nil, err
@@ -113,6 +116,16 @@ func resolveDestination(name string, raw map[string]any) (*Destination, error) {
 		PackThreshold: pack.threshold, PackSize: pack.size, ZstdLevel: pack.zstdLevel,
 		VerifyEvery: verifyEvery,
 	}, nil
+}
+
+// refuseCrypt stops at a `crypt` block before any other check can ask for an
+// edit: the block may hold the only copy of the passwords that open the files
+// stored with it.
+func refuseCrypt(raw map[string]any) error {
+	if _, ok := raw["crypt"]; !ok {
+		return nil
+	}
+	return errors.New("crypt is refused: this encryption no longer exists in squirrel. Before you remove the block, save its passwords, and the values of any environment variables it names, somewhere safe: the files stored with it open only with them. `encrypted = false` would store new files readable to whoever can read the destination")
 }
 
 // resolveDestinationType reads the required `type` key and the schema it
