@@ -104,6 +104,10 @@ const (
 	// note carries the path and where the bytes now are, so the trail lists
 	// what squirrel preserved without vouching for it.
 	TransitionDisplaceUnrecorded = "displace-unrecorded"
+	// TransitionOffloadTargets records, against a kind='offload' run and
+	// before it frees a file, the targets its gate checks. The note is a JSON
+	// list of their names.
+	TransitionOffloadTargets = "offload-targets"
 )
 
 // RunAudit is one row of the insert-only runs_audit log: a single
