@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/mbertschler/squirrel/config"
@@ -30,24 +29,18 @@ const snapshotTimeLayout = "20060102T150405.000Z"
 // (and chronologically) sortable for rotation.
 const snapshotPrefix = "index-"
 
-// Snapshotter coordinates the snapshot-on-sync feature (#75) across the
-// pairs of one `squirrel sync` invocation. It takes at most one VACUUM
-// INTO snapshot — lazily, on the first pair that reaches a terminal
-// success/partial state — and reuses that single file for the local tier
-// and every destination ride-along. Construct one per CLI invocation with
-// NewSnapshotter and pass it via Options.Snapshot; a nil *Snapshotter is
-// the disabled state and every method is a safe no-op on it.
+// Snapshotter drives the snapshot-on-sync feature (#75). After each pair
+// that reaches a terminal success/partial state it takes a VACUUM INTO
+// snapshot for the local tier and rides that file along to the pair's
+// destination, so the snapshot records the pair's own run. Construct one
+// with NewSnapshotter and pass it via Options.Snapshot; a nil *Snapshotter
+// is the disabled state and afterSync is a safe no-op on it.
 type Snapshotter struct {
 	store     *store.Store
 	dir       string // resolved local snapshot directory
 	keep      int    // local rotation bound (0 = no rotation)
 	cloud     bool   // ride snapshots along to destination buckets
 	cloudKeep int    // per-volume .squirrel-index/ rotation bound
-
-	mu        sync.Mutex
-	taken     bool   // the single VACUUM has been attempted
-	localPath string // the snapshot file, "" if the VACUUM failed
-	takeErr   error  // memoised local-snapshot/rotation error
 }
 
 // SnapshotConfig is the resolved input to NewSnapshotter. The CLI builds
@@ -60,9 +53,8 @@ type SnapshotConfig struct {
 	CloudKeep int
 }
 
-// NewSnapshotter returns a Snapshotter ready to be shared across one
-// invocation's pairs. The store backs the VACUUM INTO snapshot; each
-// push hands over the shelf its ride-along lands on.
+// NewSnapshotter returns a Snapshotter. The store backs the VACUUM INTO
+// snapshot; each push hands over the shelf its ride-along lands on.
 func NewSnapshotter(s *store.Store, cfg SnapshotConfig) *Snapshotter {
 	return &Snapshotter{
 		store:     s,
@@ -84,7 +76,7 @@ type snapshotShelf interface {
 }
 
 // afterSync is the post-run hook every push calls once the run's terminal
-// state is committed. It takes (once) the local snapshot and, with cloud
+// state is committed. It takes a local snapshot and, with cloud
 // enabled, rides a copy along to shelf; a nil shelf (peer and kopia
 // pushes) keeps the local snapshot only.
 // Failures are surfaced on rep.SnapshotErr and never mutate rep.Status —
@@ -104,7 +96,7 @@ func (sn *Snapshotter) afterSync(ctx context.Context, rep *Report, shelf snapsho
 		return
 	}
 
-	localPath, err := sn.ensureLocalSnapshot(ctx, rep.RunID)
+	localPath, err := sn.takeLocalSnapshot(ctx, rep.RunID)
 	if err != nil {
 		rep.SnapshotErr = err
 	}
@@ -120,33 +112,20 @@ func (sn *Snapshotter) afterSync(ctx context.Context, rep *Report, shelf snapsho
 	}
 }
 
-// ensureLocalSnapshot takes the single VACUUM INTO snapshot the first
-// time it is called and memoises the result; later pairs reuse the same
-// file (decision #1: one snapshot per invocation, fanned out — never one
-// VACUUM per pair). The returned path is "" only when the VACUUM failed;
-// a non-fatal rotation error is returned alongside a valid path so the
+// takeLocalSnapshot writes a VACUUM INTO snapshot into the local tier and
+// rotates that directory. The returned path is "" only when the VACUUM
+// failed; a rotation error is returned alongside a valid path so the
 // ride-along still proceeds.
-func (sn *Snapshotter) ensureLocalSnapshot(ctx context.Context, runID int64) (string, error) {
-	sn.mu.Lock()
-	defer sn.mu.Unlock()
-	if sn.taken {
-		return sn.localPath, sn.takeErr
-	}
-	sn.taken = true
-
+func (sn *Snapshotter) takeLocalSnapshot(ctx context.Context, runID int64) (string, error) {
 	name := fmt.Sprintf("%s%s-run-%d.db", snapshotPrefix, time.Now().UTC().Format(snapshotTimeLayout), runID)
 	dst := filepath.Join(sn.dir, name)
 	if err := sn.store.Backup(ctx, dst); err != nil {
-		sn.takeErr = fmt.Errorf("snapshot index to %s: %w", dst, err)
-		return "", sn.takeErr
+		return "", fmt.Errorf("snapshot index to %s: %w", dst, err)
 	}
-	sn.localPath = dst
 	if _, err := rotateSnapshots(sn.dir, sn.keep); err != nil {
-		// The snapshot we just wrote is valid; a rotation hiccup shouldn't
-		// block the ride-along. Record it but keep the path.
-		sn.takeErr = fmt.Errorf("rotate local snapshots in %s: %w", sn.dir, err)
+		return dst, fmt.Errorf("rotate local snapshots in %s: %w", sn.dir, err)
 	}
-	return sn.localPath, sn.takeErr
+	return dst, nil
 }
 
 // rideAlong uploads localPath to the destination's

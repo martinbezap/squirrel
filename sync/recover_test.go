@@ -6,7 +6,7 @@ import (
 )
 
 // TestParseSnapshotName reads the identity back out of the filenames
-// ensureLocalSnapshot writes. The name is the only metadata every rclone
+// takeLocalSnapshot writes. The name is the only metadata every rclone
 // backend agrees on, so this parse is what a recovery's "how old is this
 // catalog" answer rests on.
 func TestParseSnapshotName(t *testing.T) {

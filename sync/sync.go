@@ -108,13 +108,10 @@ type Options struct {
 	// shape). nil means no-op.
 	Progress func(runevents.Progress)
 	// Snapshot, if non-nil, drives the snapshot-on-sync feature (#75):
-	// after a run reaches a terminal success/partial state, a single
-	// VACUUM INTO snapshot is taken (lazily, once per CLI invocation) to
-	// the local tier and, for destination syncs, ridden along to the
-	// destination bucket. nil disables the feature for this run (dry-run,
-	// restore, or `[backups] enabled=false`). One Snapshotter is shared
-	// across every pair of one `squirrel sync` so the VACUUM happens once
-	// and fans out.
+	// after a run reaches a terminal success/partial state, a VACUUM INTO
+	// snapshot is taken to the local tier and, for destination syncs,
+	// ridden along to the destination bucket. nil disables the feature for
+	// this run (dry-run, restore, or `[backups] enabled=false`).
 	Snapshot *Snapshotter
 }
 
