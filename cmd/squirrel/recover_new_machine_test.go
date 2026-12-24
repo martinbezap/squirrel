@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -99,17 +100,23 @@ func (m lostMachine) checkTree(t *testing.T, volume, dir string) {
 }
 
 // TestRecoverOnANewMachine: with only the config, one recover run brings
-// back every file of every volume, whether its folder is missing or empty,
-// and an index that records each volume's sync, so the next one goes through.
+// back every file of every volume, whether its folder is missing, empty or
+// holding only what a killed write of its marker left, and an index that
+// records each volume's sync, so the next one goes through.
 func TestRecoverOnANewMachine(t *testing.T) {
 	m := loseMachine(t, "docs", "photos")
 	t.Setenv("TMPDIR", "/nonexistent")
 	if err := os.MkdirAll(m.path("photos"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	leftover := filepath.Join(m.path("photos"), volmark.TempName)
+	writeTestFile(t, leftover, `{"vol`)
 
 	out := runCLI(t, m.recoverArgs()...)
 
+	if _, err := os.Lstat(leftover); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the leftover of a killed marker write is still there (err=%v)", err)
+	}
 	if !strings.Contains(out, "recovery complete") {
 		t.Errorf("recovery did not complete:\n%s", out)
 	}
@@ -180,6 +187,9 @@ func TestRecoverRefusesAnOccupiedFolder(t *testing.T) {
 			if !strings.Contains(err.Error(), tc.reason) || !strings.Contains(err.Error(), "photos") {
 				t.Errorf("error = %v; want it to name photos and say %q", err, tc.reason)
 			}
+			if !strings.Contains(err.Error(), unfinishedRecoveryWarning) {
+				t.Errorf("error = %v; want the warning for an unfinished recovery", err)
+			}
 			if strings.Contains(out, "restoring ") {
 				t.Errorf("a volume was restored before the refusal:\n%s", out)
 			}
@@ -207,6 +217,48 @@ func TestRecoverRefusesAnOccupiedFolder(t *testing.T) {
 			m.checkRestored(t, "photos")
 		})
 	}
+}
+
+// TestRecoverDeclinedBeforeTheVolumesWarns: the index is already installed when
+// phase 2 asks, so a run that ends there warns like any unfinished recovery.
+func TestRecoverDeclinedBeforeTheVolumesWarns(t *testing.T) {
+	for name, answers := range map[string][]string{
+		"no":        {"y\n", "n\n"},
+		"no answer": {"y\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := loseMachine(t, "docs")
+			var out bytes.Buffer
+			root := newRootCmd()
+			root.SetOut(&out)
+			root.SetErr(&out)
+			root.SetIn(&answerReader{answers: answers})
+			root.SetArgs(m.args("recover", "--from", "backup", "--execute"))
+
+			if err := root.Execute(); err != nil {
+				t.Fatalf("declining a phase should not be an error: %v\n%s", err, out.String())
+			}
+
+			if !strings.Contains(out.String(), unfinishedRecoveryWarning) {
+				t.Errorf("no warning for an unfinished recovery:\n%s", out.String())
+			}
+			if _, err := os.Stat(m.path("docs")); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("docs was restored without a yes (err=%v)", err)
+			}
+		})
+	}
+}
+
+// answerReader hands out one typed line per read, as a terminal does.
+type answerReader struct{ answers []string }
+
+func (r *answerReader) Read(p []byte) (int, error) {
+	if len(r.answers) == 0 {
+		return 0, io.EOF
+	}
+	n := copy(p, r.answers[0])
+	r.answers = r.answers[1:]
+	return n, nil
 }
 
 // TestSecondRecoverFinishesAnInterruptedOne: a volume that cannot be restored,
