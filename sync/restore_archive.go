@@ -251,8 +251,12 @@ func (ar *archiveRestore) leaveOutHeld(ctx context.Context, rep *Report, content
 func (ar *archiveRestore) classify(ctx context.Context, contents []restoreContent) ([]restoreContent, []*packGroup, error) {
 	var objects []restoreContent
 	byPack := map[int64]*packGroup{}
+	var held []string
+	if sealed, ok := ar.tr.(sealedTransport); ok {
+		held = sealed.keys.Fingerprints()
+	}
 	for _, c := range contents {
-		m, err := ar.store.GetPackMember(ctx, c.contentID, ar.dest.Name)
+		m, err := ar.store.GetPackMember(ctx, c.contentID, ar.dest.Name, held...)
 		if store.IsNotFound(err) {
 			objects = append(objects, c)
 			continue
