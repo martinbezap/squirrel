@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -189,5 +190,72 @@ func TestCLISyncRunsRowVisibleViaRunsCommand(t *testing.T) {
 	}
 	if !strings.Contains(out, "scratch") {
 		t.Fatalf("runs output missing 'scratch' destination: %s", out)
+	}
+}
+
+// TestSyncKeepsOneLocalSnapshotPerInvocation: one sync leaves one local index
+// snapshot, its last, so `keep` reaches back over earlier syncs even when it is
+// lower than the number of pairs, while every destination and volume gets a
+// snapshot from each pair's own run.
+func TestSyncKeepsOneLocalSnapshotPerInvocation(t *testing.T) {
+	withoutRclone(t)
+	root := t.TempDir()
+	body := "db = \"" + filepath.Join(root, "index.db") + "\"\n\n[backups]\nkeep = 2\n"
+	volumes, destinations := []string{"docs", "photos"}, []string{"first", "second"}
+	for _, d := range destinations {
+		dir := filepath.Join(root, d)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		body += "\n[destinations." + d + "]\ntype = \"local\"\nroot = \"" + dir + "\"\n"
+	}
+	for _, v := range volumes {
+		dir := filepath.Join(root, "volumes", v)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeTestFile(t, filepath.Join(dir, "a.txt"), v)
+		body += "\n[volumes." + v + "]\npath = \"" + dir + "\"\nsync_to = [\"first\", \"second\"]\n"
+	}
+	cfgPath := writeCheckConfig(t, body)
+	for _, v := range volumes {
+		runCLI(t, "--config", cfgPath, "index", v)
+	}
+
+	runCLI(t, "--config", cfgPath, "sync", "--init")
+	runCLI(t, "--config", cfgPath, "sync")
+
+	snapshotsIn := func(dir ...string) []string {
+		matches, err := filepath.Glob(filepath.Join(append(dir, "index-*.db")...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		names := make([]string, len(matches))
+		for i, m := range matches {
+			names[i] = filepath.Base(m)
+		}
+		return names
+	}
+	var lastOfEach []string
+	uploaded := map[string]bool{}
+	for _, v := range volumes {
+		for _, d := range destinations {
+			names := snapshotsIn(root, d, v, ".squirrel-index")
+			if len(names) != 2 {
+				t.Fatalf("%s/%s snapshots = %v, want one from each sync", d, v, names)
+			}
+			for _, n := range names {
+				uploaded[n] = true
+			}
+			if v == "photos" && d == "second" {
+				lastOfEach = names
+			}
+		}
+	}
+	if len(uploaded) != 8 {
+		t.Errorf("distinct uploaded snapshots = %d, want one per pair and sync", len(uploaded))
+	}
+	if local := snapshotsIn(root, "backups"); !slices.Equal(local, lastOfEach) {
+		t.Errorf("local snapshots = %v, want the last one of each sync %v", local, lastOfEach)
 	}
 }

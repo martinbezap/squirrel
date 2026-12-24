@@ -34,13 +34,15 @@ const snapshotPrefix = "index-"
 // snapshot for the local tier and rides that file along to the pair's
 // destination, so the snapshot records the pair's own run. Construct one
 // with NewSnapshotter and pass it via Options.Snapshot; a nil *Snapshotter
-// is the disabled state and afterSync is a safe no-op on it.
+// is the disabled state and afterSync is a safe no-op on it. One Snapshotter
+// serves one invocation and leaves one local snapshot behind, its last.
 type Snapshotter struct {
 	store     *store.Store
 	dir       string // resolved local snapshot directory
 	keep      int    // local rotation bound (0 = no rotation)
 	cloud     bool   // ride snapshots along to destination buckets
 	cloudKeep int    // per-volume .squirrel-index/ rotation bound
+	last      string // local snapshot written last, "" before the first
 }
 
 // SnapshotConfig is the resolved input to NewSnapshotter. The CLI builds
@@ -112,20 +114,36 @@ func (sn *Snapshotter) afterSync(ctx context.Context, rep *Report, shelf snapsho
 	}
 }
 
-// takeLocalSnapshot writes a VACUUM INTO snapshot into the local tier and
-// rotates that directory. The returned path is "" only when the VACUUM
-// failed; a rotation error is returned alongside a valid path so the
-// ride-along still proceeds.
+// takeLocalSnapshot writes a VACUUM INTO snapshot into the local tier,
+// removes the one it supersedes and rotates that directory. The returned path
+// is "" only when the VACUUM failed; a rotation error is returned alongside a
+// valid path so the ride-along still proceeds.
 func (sn *Snapshotter) takeLocalSnapshot(ctx context.Context, runID int64) (string, error) {
 	name := fmt.Sprintf("%s%s-run-%d.db", snapshotPrefix, time.Now().UTC().Format(snapshotTimeLayout), runID)
 	dst := filepath.Join(sn.dir, name)
 	if err := sn.store.Backup(ctx, dst); err != nil {
 		return "", fmt.Errorf("snapshot index to %s: %w", dst, err)
 	}
-	if _, err := rotateSnapshots(sn.dir, sn.keep); err != nil {
+	removeErr := sn.removeSuperseded(dst)
+	_, rotateErr := rotateSnapshots(sn.dir, sn.keep)
+	if err := errors.Join(removeErr, rotateErr); err != nil {
 		return dst, fmt.Errorf("rotate local snapshots in %s: %w", sn.dir, err)
 	}
 	return dst, nil
+}
+
+// removeSuperseded deletes the local snapshot written before newest, which
+// holds everything it held.
+func (sn *Snapshotter) removeSuperseded(newest string) error {
+	superseded := sn.last
+	sn.last = newest
+	if superseded == "" {
+		return nil
+	}
+	if err := os.Remove(superseded); !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // rideAlong uploads localPath to the destination's

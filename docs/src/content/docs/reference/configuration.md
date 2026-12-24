@@ -169,7 +169,7 @@ table = enabled with these defaults.
 |---|---|---|
 | `enabled` | `true` | Local snapshot-on-sync. `false` disables both halves. |
 | `dir` | `<dir of db>/backups` | Local snapshot directory. |
-| `keep` | `7` | Local snapshots kept, one per volume and destination pair synced (rotation; `0` = keep all). |
+| `keep` | `7` | Local snapshots kept, one per `squirrel sync` run, or per pair under the agent (rotation; `0` = keep all). |
 | `cloud` | `true` | Ride a copy along to destination buckets. |
 | `cloud_keep` | `7` | Snapshots kept per `<dest>/<volume>/.squirrel-index/` (`0` = keep all). |
 
