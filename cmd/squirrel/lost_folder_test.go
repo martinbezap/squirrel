@@ -1,8 +1,11 @@
 package main
 
 import (
+	"context"
 	"errors"
+	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -15,8 +18,9 @@ import (
 // newSplitMachine indexes and syncs a machine whose photos go to "backup" and
 // whose docs go only to "other", a destination of the given layout, with a
 // volume that syncs nowhere and one that syncs only to a kopia repository.
-// The photos are pushed first, so the index on "backup" holds no record of
-// what "other" received.
+// The docs are pushed, then the photos, then the docs again with a new file and
+// an edited one, so the index on "backup" knows an older state of the docs than
+// "other" holds.
 func newSplitMachine(t *testing.T, layout string) lostMachine {
 	t.Helper()
 	m := newMachine(t, "layout = \"packed\"\n", "docs", "photos")
@@ -33,11 +37,31 @@ func newSplitMachine(t *testing.T, layout string) lostMachine {
 	if err := os.MkdirAll(m.otherDest(), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, v := range []string{"photos", "docs"} {
+	push := func(v string, flags ...string) {
 		runCLI(t, "--config", m.cfgPath, "index", v)
-		runCLI(t, "--config", m.cfgPath, "sync", v, "--init")
+		runCLI(t, append([]string{"--config", m.cfgPath, "sync", v}, flags...)...)
 	}
+	push("docs", "--init")
+	push("photos", "--init")
+	writeTestFile(t, filepath.Join(m.path("docs"), "a.txt"), "docs alpha, edited")
+	writeTestFile(t, filepath.Join(m.path("docs"), "c.txt"), "docs gamma")
+	push("docs")
 	return m
+}
+
+// checkNewestDocs asserts that the split machine's docs are as it last pushed
+// them.
+func (m lostMachine) checkNewestDocs(t *testing.T) {
+	t.Helper()
+	got := readTree(t, m.path("docs"))
+	delete(got, volmark.MarkerName)
+	want := map[string]string{"a.txt": "docs alpha, edited", "sub/b.txt": "docs beta", "c.txt": "docs gamma"}
+	maps.DeleteFunc(got, func(rel, _ string) bool {
+		return strings.HasSuffix(rel, "/") || strings.HasPrefix(rel, ".squirrel-restore-history/")
+	})
+	if !maps.Equal(got, want) {
+		t.Errorf("docs hold %q, want %q", got, want)
+	}
 }
 
 func (m lostMachine) otherDest() string { return filepath.Join(m.root, "other-dest") }
@@ -60,17 +84,10 @@ func (m lostMachine) emptyDocs(t *testing.T, missing bool) {
 var folderStates = map[string]bool{"missing folder": true, "empty folder": false}
 
 // TestRecoverNamesTheVolumesItLeavesOut: the plan and the end of a recovery
-// name each volume that does not sync to the destination, and the command they
-// give for one brings its files back.
+// name each volume that does not sync to the destination, say to run its
+// command first, and the command they give brings the newest files back.
 func TestRecoverNamesTheVolumesItLeavesOut(t *testing.T) {
-	commands := map[string]struct {
-		line string
-		args []string
-	}{
-		"packed": {"docs: run `squirrel recover --from other --execute`", []string{"recover", "--from", "other", "--execute", "--yes"}},
-		"mirror": {"docs: run `squirrel restore docs --from other`", []string{"restore", "docs", "--from", "other"}},
-	}
-	for layout, command := range commands {
+	for _, layout := range []string{"packed", "mirror"} {
 		for state, missing := range folderStates {
 			t.Run(layout+" with "+state, func(t *testing.T) {
 				m := newSplitMachine(t, layout)
@@ -81,10 +98,15 @@ func TestRecoverNamesTheVolumesItLeavesOut(t *testing.T) {
 
 				plan := runCLI(t, m.args("recover", "--from", "backup")...)
 				out := runCLI(t, m.recoverArgs()...)
-				checkLeftOut(t, plan, out, command.line, "scratch: it syncs nowhere", "snapshots: it syncs to vault")
+				checkLeftOut(t, plan, out,
+					"Run these right after this recovery, before you index, sync or offload anything, because each one replaces the index:",
+					"docs: run `squirrel recover --from other --execute`",
+					"scratch: it syncs nowhere",
+					"snapshots: it syncs to vault")
 
-				then := runCLI(t, m.args(command.args...)...)
-				m.checkRestored(t, "docs")
+				then := runCLI(t, m.args("recover", "--from", "other", "--execute", "--yes")...)
+
+				m.checkNewestDocs(t)
 				m.checkRestored(t, "photos")
 				if strings.Contains(then, "photos: ") {
 					t.Errorf("the command for docs sends the user back to photos:\n%s", then)
@@ -121,11 +143,11 @@ func TestRestoreBringsBackALostFolder(t *testing.T) {
 			}
 			runCLI(t, "--config", m.cfgPath, "restore", "docs")
 
-			m.checkRestored(t, "docs")
+			m.checkNewestDocs(t)
 			if marker, err := volmark.Read(m.path("docs")); err != nil || marker.Volume != "docs" {
 				t.Errorf("marker = %+v, %v; want volume docs", marker, err)
 			}
-			if out := runCLI(t, "--config", m.cfgPath, "index", "docs"); !strings.Contains(out, "unchanged=2 missing=0") {
+			if out := runCLI(t, "--config", m.cfgPath, "index", "docs"); !strings.Contains(out, "unchanged=3 missing=0") {
 				t.Errorf("index after the restore:\n%s", out)
 			}
 		})
@@ -169,7 +191,96 @@ func TestFailedRestoreLeavesALostFolderUnclaimed(t *testing.T) {
 		t.Fatal(err)
 	}
 	runCLI(t, "--config", m.cfgPath, "restore", "docs")
-	m.checkRestored(t, "docs")
+	m.checkNewestDocs(t)
+}
+
+// TestIndexRefusalSaysBothWaysOut: the refusal of an emptied folder names the
+// disk to mount, and how to keep a deletion made on purpose.
+func TestIndexRefusalSaysBothWaysOut(t *testing.T) {
+	m := newSplitMachine(t, "packed")
+	m.emptyDocs(t, false)
+
+	_, err := runCLIExpectErr(t, "--config", m.cfgPath, "index", "docs")
+
+	for _, want := range []string{"mount that disk first", "restore, then delete the files again and keep .squirrel-volume"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("index = %v; want %q", err, want)
+		}
+	}
+	runCLI(t, "--config", m.cfgPath, "restore", "docs")
+	for _, rel := range []string{"a.txt", "c.txt", "sub"} {
+		if err := os.RemoveAll(filepath.Join(m.path("docs"), rel)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if out := runCLI(t, "--config", m.cfgPath, "index", "docs"); !strings.Contains(out, "missing=3") {
+		t.Errorf("a deletion made on purpose is not recorded:\n%s", out)
+	}
+}
+
+// TestUnfinishedRestoreWarns: a restore into the volume's folder that fails or
+// is interrupted says to run it again before indexing; a refused one and one
+// into another folder say nothing of the kind.
+func TestUnfinishedRestoreWarns(t *testing.T) {
+	m := newMachine(t, "layout = \"mirror\"\n", "docs")
+	m.indexAndSync(t, "--init")
+	copyOnDest := filepath.Join(m.dest, "docs", "sub", "b.txt")
+	writeTestFile(t, copyOnDest, "damaged")
+	if err := os.Remove(filepath.Join(m.path("docs"), "sub", "b.txt")); err != nil {
+		t.Fatal(err)
+	}
+	restore := []string{"--config", m.cfgPath, "restore", "docs"}
+
+	_, failed := runCLIExpectErr(t, append(restore, "--in-place")...)
+	_, refused := runCLIExpectErr(t, restore...)
+	_, elsewhere := runCLIExpectErr(t, append(restore, "--to", t.TempDir())...)
+
+	if !strings.Contains(failed.Error(), "run it again with --in-place. "+unfinishedRestoreWarning) {
+		t.Errorf("a failed restore = %v", failed)
+	}
+	for name, err := range map[string]error{"refused": refused, "into another folder": elsewhere} {
+		if strings.Contains(err.Error(), unfinishedRestoreWarning) {
+			t.Errorf("a restore %s warns: %v", name, err)
+		}
+	}
+}
+
+// TestInterruptedRestoreWarns: an interrupt part way says the same.
+func TestInterruptedRestoreWarns(t *testing.T) {
+	m := newMachine(t, "layout = \"mirror\"\n", "docs")
+	m.indexAndSync(t, "--init")
+	m.emptyDocs(t, true)
+	isolateConfig(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	root := newRootCmd()
+	root.SetOut(io.Discard)
+	root.SetErr(io.Discard)
+	root.SetArgs([]string{"--config", m.cfgPath, "restore", "docs"})
+
+	err := root.ExecuteContext(cancelOnRestored{ctx, cancel, filepath.Join(m.path("docs"), "a.txt")})
+
+	if err == nil || !strings.Contains(err.Error(), unfinishedRestoreWarning) {
+		t.Errorf("an interrupted restore = %v", err)
+	}
+}
+
+// TestStatusFlagsAForeignMarker: a folder carrying another volume's marker
+// reads amber and says whose.
+func TestStatusFlagsAForeignMarker(t *testing.T) {
+	m := newMachine(t, "layout = \"mirror\"\n", "docs", "photos")
+	m.indexAndSync(t, "--init")
+	marker, err := os.ReadFile(volmark.Path(m.path("photos")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, volmark.Path(m.path("docs")), string(marker))
+
+	out, _ := runCLIExpectErr(t, "--config", m.cfgPath, "status", "docs")
+
+	if !strings.Contains(out, "[amber]") || !strings.Contains(out, "index: folder is marked as volume \"photos\"") {
+		t.Errorf("status of a foreign folder:\n%s", out)
+	}
 }
 
 // TestStatusFlagsALostFolder: an indexed volume whose folder is gone, or is
