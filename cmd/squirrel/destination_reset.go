@@ -261,7 +261,7 @@ func printUnrecorded(out io.Writer, name string, files int, afterAList bool) {
 // doesn't carry its marker: an empty mount point, another disk or a lost folder.
 func writeFolderAway(b *strings.Builder, v store.Volume, destination string) {
 	fmt.Fprintf(b, "  %s isn't the folder of volume %q at the moment (missing, empty or another one): mount it or put it back first.\n", v.Path, v.Name)
-	fmt.Fprintf(b, "  If it is lost, run `squirrel restore %s --from %s --to <new folder>`, remove an empty folder at %s, move the new one there and only then run `squirrel index %s`: this order brings back every file.\n", v.Name, destination, v.Path, v.Name)
+	fmt.Fprintf(b, "  If it is lost, run `squirrel restore %s --from %s --to <new folder>`, remove an empty folder at %s, move the new one there and only then run `squirrel index %s`: an index of an empty folder marks every file missing.\n", v.Name, destination, v.Path, v.Name)
 	b.WriteString("  With the folder in place:\n")
 }
 
