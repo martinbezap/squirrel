@@ -232,6 +232,21 @@ func (h *packedHandler) requireRecordedUploads(ctx context.Context, volumeID int
 	if err != nil {
 		return err
 	}
+	files, odd := h.lackingFiles(recorded, objects, packs)
+	if files == 0 {
+		return nil
+	}
+	var aside string
+	if odd != "" {
+		aside = fmt.Sprintf(" A file at another size than recorded is never replaced, so move it away first, keeping it: %s is one.", h.art.where(odd))
+	}
+	return fmt.Errorf("destination %q: the root at %s lacks %d file(s) squirrel records uploading there, so it is another root, or was wiped or damaged. Put the right root back in the config, or run `squirrel destination reset %s` and then sync each volume with `--init`.%s: %w",
+		h.dest.Name, h.art.where("."), files, h.dest.Name, aside, ErrRefused)
+}
+
+// lackingFiles counts the files of the records whose object or pack the
+// listings lack at its size, and names one that is there at another size.
+func (h *packedHandler) lackingFiles(recorded []store.RecordedUpload, objects, packs map[string]int64) (files int64, odd string) {
 	lacking := map[int64]int64{}
 	for _, r := range recorded {
 		held := objects
@@ -239,19 +254,19 @@ func (h *packedHandler) requireRecordedUploads(ctx context.Context, volumeID int
 			held = packs
 		}
 		name, size := h.rootFile(r)
-		if got, ok := held[path.Base(name)]; !ok || got != size {
-			lacking[r.ContentID] = r.Files
+		got, ok := held[path.Base(name)]
+		if ok && got == size {
+			continue
 		}
+		if ok {
+			odd = name
+		}
+		lacking[r.ContentID] = r.Files
 	}
-	if len(lacking) == 0 {
-		return nil
-	}
-	var files int64
 	for _, n := range lacking {
 		files += n
 	}
-	return fmt.Errorf("destination %q: the root at %s lacks %d file(s) squirrel records uploading there, so it is another root, or was wiped or damaged. Put the right root back in the config, or run `squirrel destination reset %s` and then sync each volume with `--init`: %w",
-		h.dest.Name, h.art.where("."), files, h.dest.Name, ErrRefused)
+	return files, odd
 }
 
 // rootFile is the name under the root of the object or pack r records, and

@@ -93,6 +93,7 @@ it.
 | the first key in `key.txt` is not the one that named the files | The first key names every file. | Put the key file of this root back, from your kit. |
 | the root holds files and no `.squirrel-naming` | Something removed the file. | Restore, recover and verify still work. `--init` on a volume that was pushed there writes it back. |
 | the last successful sync left no pack placement map | The root was wiped, and the index still records its uploads. | `squirrel destination reset <destination> --yes`, then sync with `--init`. |
+| the root lacks files squirrel records uploading there | A file under the root was deleted or cut short, or the config points at another root. | Put the right root back. Otherwise move away a file the message names, keeping it, run `squirrel destination reset <destination> --yes`, then sync each volume with `--init`. |
 
 ## Getting files back
 

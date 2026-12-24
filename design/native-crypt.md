@@ -241,9 +241,10 @@ object, and the layer encrypts and sends.
 **A file already at its name** differs from what squirrel would send, because
 age encrypts each file under a fresh random key. Squirrel looks at the name
 first and sends nothing when a file is there. It is adopted only if it
-decrypts to the expected content, an object's padding included, which costs a
-download, and it is never replaced. Its fingerprint is the hash of the downloaded bytes; on sftp the
-server's hash must equal it.
+decrypts to the expected content, an object's padding included, and has the
+size squirrel writes for it, which costs a download. It is never replaced. Its
+fingerprint is the hash of the downloaded bytes; on sftp the server's hash must
+equal it.
 
 ## 4. Packs
 
@@ -272,7 +273,10 @@ server's hash must equal it.
   a content out, it looks for every object and pack recorded for the volume's
   present files, by name and size, and refuses the push when one isn't there.
   Without this, the retry of a first push that died skips packs that are
-  gone, and offload deletes the only copy (tested).
+  gone, and offload deletes the only copy (tested). On an encrypted
+  destination the size is that of the age file holding the pack or the padded
+  object: 1,643 bytes of header and nonce for one recipient, the bytes, and 16
+  more for each 64 KiB chunk, of which there is at least one (tested).
 
 ## 5. Restore and recovery
 
