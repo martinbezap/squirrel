@@ -47,80 +47,72 @@ The key file is always `key.txt` beside the config file. Config load refuses:
 - `encrypted = true` on any layout but `packed`, naming that layout;
 - `type = "s3"`, `"b2"` or `"gcs"`, naming the cloud transport they wait for;
 - `layout = "content-addressed"`, `crypt`, `checkers` and `force_path_style`;
-- with an encrypted destination, a key file that lies inside a volume's path
-  once symlinks are resolved: the volume would copy it everywhere. `--config`
-  or `SQUIRREL_CONFIG` moves the config, and the key file with it.
-
-`key new` and `key check` refuse as well, with or without encryption, when the
-key file lies or would lie inside a volume, and say how to move the config out:
-the first setup makes the key before any destination is encrypted. `status` and
-`config check` warn about such a config, say that a key there may already be on
-the volume's destinations, and give no other line about the key file, since
-following one would save a key there.
+- a key file that holds a key and lies inside a volume once symlinks are
+  resolved, and with an encrypted destination one that would lie there: the
+  volume would copy it everywhere. `--config` or `SQUIRREL_CONFIG` moves the
+  config, and the key file with it. `key new` and `key check` refuse the second
+  case without encryption too, since the first setup makes the key first.
 
 The key file is read each time an encrypted destination is opened, so the
 agent uses a new key at its next push. Without a key file, a push, restore or
-verify fails and says first: save your kit as `key.txt` beside the config. It
-names `squirrel key new` only for a first setup. A key file that other users
-can read is a warning in `status` and `config check`, and so is one that can't
-be read as a key file. A file without permission to read it only needs to be
-made readable. One with no key in it asks for the kit, or for `squirrel key
-new` on a first setup, and `key check` treats it as no key file. A damaged line
-is corrected from the kit or taken out on its own, after a copy of the file is
-kept. Moving the file aside is advised only when no key in it can be read.
+verify fails and says first: save your kit as `key.txt` beside the config.
 
-- **`squirrel key new`** creates a key. It shows the kit, which is the whole
-  new content of the key file (section 2), asks for it to be pasted back from
-  the password manager, and writes the key file only when the paste matches.
-  With a key file, the new key goes after the old ones, and the new kit
-  replaces the old one. Without one, it never asks to replace a kit: an
-  existing kit belongs in `key.txt`. It runs only in a terminal. A paste ends
-  with Ctrl-D, and a different one is asked for again, so a key that was
-  never written doesn't stay in the password manager.
+Squirrel can't know whose a key file or a kit is. It states which keys the
+record, the key file and the kit hold or lack, and never says to move, replace
+or delete one. A file without any key, blank or comments alone, counts as no
+key file. One that can't be read, such as a link to a disk that isn't
+connected, only asks for that. One that doesn't parse gets one line: keep a
+copy, correct the named line from the kit or take only that line out, then
+check. Both are warnings in `status` and `config check`, as is a key file that
+other users can read.
+
+- **`squirrel key new`** creates a key. It shows the kit, the whole new content
+  of the key file (section 2), asks for it to be pasted back from the password
+  manager, and writes the key file only when the paste matches. A new kit is a
+  new entry there, and the old ones stay. It runs only in a terminal. A paste
+  ends with Ctrl-D, and a different one is asked for again.
 - **`squirrel key check`** reads the kit from standard input, a terminal
-  without echo (up to Ctrl-D) or a pipe from a password manager's tool. It compares both
-  ways: it names a key the kit lacks, a key the key file lacks, and a
+  without echo (up to Ctrl-D) or a pipe from a password manager's tool. It
+  compares both ways: a key the kit lacks, a key the key file lacks, and a
   different first or last key, since the first names every file and the last
-  encrypts every new one. When the two share no key, it says that one of them
-  belongs to another machine and to change neither. With no key file, it names
-  the recorded keys the paste lacks, and asks to save the paste as `key.txt`
-  only when it lacks none, or when it is an older copy and no copy holds more.
+  encrypts every new one. A match is always recorded. A mismatch says to copy
+  what the key file lacks from the kit and to save the file as a new kit, or,
+  when the two share no key and the kit lacks a recorded one, to change neither.
+  With no key file, a kit with every recorded key is to be saved as `key.txt`.
+  One that lacks some asks for a copy that holds them; without one, save this
+  one and check again.
 
 Both commands may wait long at their prompt, so `key check` reads the key file
 and the record after the paste, and `key new` looks at both again right before
 it writes: it writes nothing over a key file that changed, or that lacks a key
 recorded meanwhile.
 
-No key is ever a command-line argument, and no command repeats an argument it
-was given by mistake. A check that matches, in either
-command, is recorded as an `audit` run with a `kit-check` note. The note lists
-the *key fingerprint* of every key in order: 16 hex digits of the BLAKE3 hash
-of its public half as age prints it. The newest note is what squirrel expects
-to find. It is part of the index, so a recovered machine still has it:
+No key is ever a command-line argument, and no command repeats one it was
+given by mistake. A match, in either command, is recorded as an `audit` run
+with a `kit-check` note that lists the *key fingerprint* of every key in order:
+16 hex digits of the BLAKE3 hash of its public half as age prints it. The
+newest note is what squirrel expects to find. It is part of the index, so a
+recovered machine still has it:
 
-- **The key file lacks a recorded key:** `key new` refuses, so the new kit
-  can't replace the last copy of that key, and `status` warns. Copy the key's
-  line back from the kit to its place, then run `key check`. If the kit lacks
-  it too, `key check` says that files written to it are lost, and records.
-- **The key file holds none of the recorded keys:** it is another machine's or
-  an outdated one. `status`, `key new` and `key check` say to move it aside and
-  save the kit there, and nothing is recorded.
+- **The key file lacks a recorded key:** `status`, `key new` and `key check`
+  say one line. Copy it in, to its place, from a kit that holds it. If no copy
+  does, save the key file as a new kit and run `key check`, which records the
+  key as lost. Until then `key new` refuses.
 - **The last match is more than 30 days old,** or there is none, or the key
   file holds a key it didn't list (a `key new` that died before its record),
   and the config has an encrypted destination: `status` and the TUI show the
   line ``kit check due (last: 34 days ago): run `squirrel key check` ``.
-  Nothing else waits for it. With no key file and no recorded key, the line
-  says to save the kit as `key.txt`, or to run `squirrel key new` for a first
-  setup.
+  Nothing else waits for it. With no key file, they say to save the kit as
+  `key.txt`, or to run `squirrel key new` for a first setup.
 
 | What happened | What to do |
 |---|---|
 | First setup | `squirrel key new`, store the kit, set `encrypted = true`, then `squirrel sync <volume> --to <destination> --init`. |
-| Replace a key | `squirrel key new`, and store the new kit in place of the old one. The next push encrypts to the new key. Nothing is uploaded again. |
-| `key new` was stopped | Before it wrote the key file, only the password manager may have changed: delete a first kit saved there, or put your kit back as the command says. After that, the key is in the key file and `status` asks for a kit check. |
+| Replace a key | `squirrel key new`, and store the new kit. The next push encrypts to the new key. Nothing is uploaded again. |
+| `key new` was stopped | Before it wrote the key file, at most a new kit holds a key that is not used. After that, the key is in the key file and `status` asks for a kit check. |
 | The kit is lost, the machine lives | Copy the key file into the password manager again, then `squirrel key check`. |
 | The machine is lost | On a new machine: restore the config, the server login and the host key line, and set every `env` secret. Save the kit as `key.txt` beside the config, readable only by you. Then `squirrel recover --from <destination> --execute`. |
-| The key file and the kit are both lost | Nothing written so far opens. There is no back door. `squirrel key check` in a terminal, with no key file and nothing pasted, says that everything written so far is lost and records an empty key list. Then `squirrel key new` works again, for an empty root. A pipe that gives nothing records nothing, since the tool that feeds it may have failed. |
+| The key file and the kit are both lost | Nothing written so far opens. There is no back door. `squirrel key check` in a terminal, with no key file and nothing pasted, records an empty key list. Then `squirrel key new` works again, for an empty root. A pipe that gives nothing records nothing, since the tool that feeds it may have failed. |
 | The wrong key file is in place | Every push, restore and verify of that destination is refused before it reads or writes a file (section 2). |
 | A pack or an object on the destination is damaged or gone | `verify` raises the alarm, but no push sends it again. Cure on a packed destination: restore the offloaded files first and index, since a reset forgets them; then `squirrel destination reset <destination> --yes` and a sync, which sends every present file again. On `local` and `sftp`, move a damaged file away first and keep it, since a damaged pack may hold a file that did not restore; a sync fails by name on a damaged file it would write again. |
 

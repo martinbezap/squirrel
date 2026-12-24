@@ -152,12 +152,12 @@ The same line reports an edit the agent could not adopt at all — a file that n
 longer parses — in which case it is still running the last config it loaded.
 
 A config with an [encrypted destination or a key file](#squirrel-key) can add
-lines above the grid too. Four states of the key file hold the report at amber,
-on every scope: it lies inside a volume, it lacks a key that a kit check
-recorded, it can't be read as a key file, or other users can read it.
+lines above the grid too. Three states of the key file hold the report at amber,
+on every scope: it lacks a key that a kit check recorded, it can't be read or
+parsed, or other users can read it.
 
 ```
-the key file /home/you/.squirrel/key.txt lacks key 3f9a0c2b51d7e846, which a kit check recorded: copy it back from your recovery kit to its place, then run `squirrel key check`
+the key file /home/you/.squirrel/key.txt lacks key 3f9a0c2b51d7e846, which a kit check recorded: copy what is missing in from a kit that holds it, each line to its place. If no copy holds it, save the key file as a new kit and run `squirrel key check`, which records it as lost
 ```
 
 With an encrypted destination, a reminder asks for a
@@ -545,11 +545,13 @@ new machine needs to reach the destination: the config file, the server login,
 the host key line and every `{ env = … }` secret.
 
 The key file must lie outside every volume, since a volume copies all it holds
-to its destinations. Where the config's folder is inside one, `key new` and
-`key check` refuse: move the config and any key file together, and name the
-config with `--config` or `SQUIRREL_CONFIG`. A key file that lay inside a volume
-may already be on that volume's destinations; `status` and `config check` warn
-while it lies there.
+to its destinations. Where it lies in one and holds a key, no command loads the
+config: move the config and the key file out, and name the config with
+`--config` or `SQUIRREL_CONFIG`. `key new` and `key check` refuse where the key
+file would lie in one.
+
+`status`, `key new` and `key check` say which keys the record, the key file and
+the kit hold or lack. None says to move, replace or delete a key file or a kit.
 
 On its own the command prints help.
 
@@ -562,20 +564,19 @@ squirrel key new
 ```
 
 Takes no arguments, has no flags and runs only in a terminal. It shows the kit,
-which is the whole new content of the key file, and waits for it to be pasted
-back from the password manager: paste, then press Ctrl-D. The paste is not
-shown. The key file is written, readable only by you, when the paste holds the
-same keys. A different paste is asked for again; Ctrl-C gives up and writes
-nothing. The kit stays in the terminal's scrollback, so clear it afterwards.
+the whole new content of the key file, and waits for it to be pasted back from
+the password manager: paste, then press Ctrl-D. The paste is not shown. The key
+file is written, readable only by you, when the paste holds the same keys. A
+different paste is asked for again; Ctrl-C gives up and writes nothing. The kit
+stays in the terminal's scrollback, so clear it afterwards.
 
-With a key file, the new key goes after the old ones and the new kit replaces
-the old one. Without one, save an existing kit as `key.txt` instead.
+With a key file, the new key goes after the old ones. Store the new kit as a
+new entry and keep the old ones.
 
-It refuses while the key file lacks a key that a
-[kit check](#squirrel-key-check) recorded, so a new kit can't replace the last
-copy of that key. It looks again right before it writes: when the key file
-changed or a key was recorded while it waited, it writes nothing and says what
-to do with the kit you saved.
+It refuses while the key file doesn't parse, or lacks a key that a
+[kit check](#squirrel-key-check) recorded. It looks again right before it
+writes: when the key file changed or a key was recorded while it waited, it
+writes nothing.
 
 ### squirrel key check
 
@@ -586,33 +587,28 @@ squirrel key check
 <your password manager's tool> | squirrel key check
 ```
 
-Takes no arguments and has no flags. It reads the kit from standard input: a
-terminal, where you paste it and press Ctrl-D, or a pipe. It compares both ways
-and names a key the kit lacks, a key the key file lacks, and a different first
+Takes no arguments and has no flags. It reads the kit from standard input, a
+terminal (paste, then Ctrl-D) or a pipe, compares both ways and names a key the kit lacks, a key the key file lacks, and a different first
 key (it names every file) or last key (it encrypts every new one). Comments,
 blank lines, spaces around a line and line ends don't count, but a comment that
 holds a key and a key that appears twice are refused.
 
-A key file that can't be read is left alone. Without the permission to read it,
-make it readable. With a damaged line, keep a copy of the file, correct that
-line from the kit or take only that line out, and check again. Move the file
-aside only when the command says so: no key in it can be read then. A key file
-with no key in it counts as no key file.
+A match is always recorded, as an `audit` run whose `kit-check` note lists every
+*key fingerprint*: 16 hex digits of the BLAKE3 hash of the public half. The
+newest note is what squirrel expects a key file to hold. A mismatch records
+nothing and exits with an error.
 
-A match is recorded as an `audit` run with a `kit-check` note that lists the
-*key fingerprint* of every key: 16 hex digits of the BLAKE3 hash of its public
-half. The newest note is what squirrel expects a key file to hold. A mismatch
-records nothing and exits with an error.
-
-| What the check finds | What it does |
+| What there is | What it says |
 |---|---|
-| The key file lacks a recorded key, the kit holds it | Names it. Copy its line from the kit to its place, then check again. |
-| Neither holds a recorded key | Says the files written with it are lost, and records the keys that are left. |
-| The kit and the key file share no key | Says one of them belongs to another machine and to change neither. |
-| The key file holds none of the recorded keys | Says to move it aside and save your kit there. Records nothing. |
-| No key file, the pasted kit holds every recorded key | Asks you to save the kit as `key.txt`, readable only by you. |
-| No key file, the pasted kit lacks a recorded key | Names the key. Paste a copy that holds it. With an older copy and no newer one, save the older one: the next check records what is lost. |
-| No key file, Ctrl-D with nothing pasted | Records that every key is lost. `squirrel key new` then works again; push to an empty root. |
+| A match, and a recorded key is in neither | Names it. Only a copy that holds it opens what was encrypted with it. |
+| The key file lacks a recorded key | Copy it in, to its place, from a kit that holds it. If none does, check a new copy of the key file, which records the key as lost. |
+| Another mismatch | Copy in what the kit holds beyond it, and check a new copy of the file. |
+| No key shared, and the kit lacks a recorded one | May be another machine's kit: change neither. Check with another copy, or with a new one of the key file. |
+| The key file can't be read, or links to a disk that isn't there | Make it readable, or connect the disk. |
+| The key file doesn't parse | Keep a copy, correct the named line from the kit or take only that line out, and check again. |
+| No key file, or one without any key; the kit holds every recorded key | Save the kit as `key.txt`, readable only by you. |
+| The same, but the kit lacks a recorded key | Look for a copy that holds it. If there is none, save this one as `key.txt` and check again. |
+| The same, Ctrl-D with nothing pasted | Records that there is no kit either. `squirrel key new` then works again; push to an empty root. |
 | A pipe gives nothing | Records nothing: the tool that feeds the pipe may have failed. |
 
 ---
@@ -670,8 +666,8 @@ nodes (0)
 ```
 
 With a key file or an encrypted destination, a `key file` section says `ok`, or
-warns that the file lies inside a volume, that other users can read it, that it
-can't be read as a key file, or that it is missing.
+warns that the file holds no key, can't be read or parsed, or can be read by
+other users.
 
 Nodes report their endpoint. Whether a peer answers is a sync-time question,
 not one a read-only check can settle — the same way a destination's remote
