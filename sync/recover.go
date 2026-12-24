@@ -172,7 +172,7 @@ func explainUnopened(ctx context.Context, tr transport, dir, name string, readEr
 	case len(older) > 0:
 		advice = "these older ones open with it, newest first, and --snapshot picks one: " + strings.Join(older, ", ")
 	}
-	return fmt.Errorf("the key file does not hold the key this index snapshot was written with, or the snapshot is damaged. A recovery kit can be older than the newest key; %s: %w", advice, readErr)
+	return fmt.Errorf("%w: the key file does not hold the key this index snapshot was written with, or the snapshot is damaged. A recovery kit can be older than the newest key; %s", readErr, advice)
 }
 
 func noKeyOpens(err error) bool {

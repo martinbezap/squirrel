@@ -242,7 +242,7 @@ func printCompletion(cmd *cobra.Command, plan recoverPlan) {
 	case !opens:
 		fmt.Fprintf(out, "\nrecovery complete as far as the key file reaches: no key in %s opens the newest index snapshot, %s. "+
 			"Files written with a newer key stay closed, and files added after the installed snapshot are missing from the index. "+
-			"Copy the newer key into the key file from a kit that holds it and run recover again.\n",
+			"Before you sync, copy the newer key into the key file from a kit that holds it and run recover again.\n",
 			plan.dest.KeyFile, newest.Name)
 		return
 	}

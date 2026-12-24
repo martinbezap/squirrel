@@ -85,7 +85,7 @@ func TestRecoverWithAnOlderKitSaysWhatStaysClosed(t *testing.T) {
 		"recover", "--from", "backup", "--snapshot", snaps[1].Name, "--execute", "--yes")
 
 	for _, want := range []string{"recovery complete as far as the key file reaches", snaps[0].Name,
-		"newer key stay closed", "run recover again"} {
+		"newer key stay closed", "Before you sync", "run recover again"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output does not say %q:\n%s", want, out)
 		}
