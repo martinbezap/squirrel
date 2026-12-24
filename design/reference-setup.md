@@ -81,24 +81,17 @@ Until the cloud transport the household has one offsite, cloudbox.
 s3archive joins these flows as the second one.
 
 Offload gates may name only targets that *produce durability evidence*.
-Three shapes do: content-addressed and packed destinations (presence+size,
-upgraded to content-verified by the scan-back fingerprint), a mirror squirrel
-writes itself on a local disk — usb — which reads every copy back through
-BLAKE3 before committing it and advances as `fingerprint-verified`, and peer
-nodes the offloading machine itself pushes to (`peer-blake3`). A kopia
-repository proves no file: kopia deletes old snapshots by its own rules, so a
-file that is gone from the disk disappears from the repository too. Every other
-**mirror** never yields evidence the gate accepts. The crypt mirror cloudbox is
-written by rclone: the overlay
-hides the content hash, so rclone compares by size+mtime (friction log F21),
-and a plain rclone mirror's `--checksum` compare runs under the first hash
-both backends support, never against the index's BLAKE3 (#211). A native sftp
-mirror reads nothing back, and squirrel never puts its paths — the volume's
-own file names — on a server command line. None of those keeps a fingerprint a
-verify pass could upgrade. Naming one in `offload_requires` is therefore
-rejected at config load as an unsatisfiable policy — fail-early, not the
-wait-forever gate the walk hit with the laptop gating on the crypt-mirror
-cloudbox.
+Three shapes do: a packed destination, content-verified once every object and
+pack has a fingerprint; a mirror squirrel writes on a local disk — usb — which
+reads every copy back through BLAKE3 before committing it and advances as
+`fingerprint-verified`; and a peer node the offloading machine itself pushes to
+(`peer-blake3`). A kopia repository proves no file: kopia deletes old snapshots
+by its own rules, so a file that is gone from the disk disappears from the
+repository too. An sftp **mirror** reads nothing back, and squirrel never puts
+its paths — the volume's own file names — on a server command line. Naming
+either in `offload_requires` is therefore rejected at config load as an
+unsatisfiable policy — fail-early, not the wait-forever gate the walk hit
+([F21](friction-log.md)).
 
 A receive-only node (htpc) cannot credit its *upstream* peer, so its gate
 rests on the offsite the hub pushes to, reached via the durability pull.

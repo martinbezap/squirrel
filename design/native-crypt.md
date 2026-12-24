@@ -1,8 +1,10 @@
 # Native encryption: one key, the age format, and no rclone
 
-*Proposed.* This is step 3 of replacing rclone with squirrel's own code, after
-#210, #211 and [native-mirror.md](native-mirror.md) (#217). It deletes rclone
-and encrypts packed destinations on `local` and `sftp` with squirrel's own code.
+*Built.* Where this document and the program differ, the program wins.
+
+This is step 3 of replacing rclone with squirrel's own code, after #210, #211
+and [native-mirror.md](native-mirror.md) (#217). It deletes rclone and encrypts
+packed destinations on `local` and `sftp` with squirrel's own code.
 
 ## Decisions
 
