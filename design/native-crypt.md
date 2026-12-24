@@ -280,8 +280,6 @@ object. Every restored file must hash to its BLAKE3, as today. `recover
 - **Encrypted mirrors and the content-addressed layout.** An encrypted mirror
   needs a tool to read any file and still shows every path and size.
   `pack_threshold = "1"` stores every non-empty file as an object.
-- **Password-only recovery.** The key is random and has to be stored. In
-  return it can't be guessed.
 - **Proof of who wrote a file.** age does not sign files. A server can also
   swap or replay segments, maps and snapshots under each other's names;
   content is safe from that, because it must hash to its BLAKE3.
@@ -347,20 +345,21 @@ also beside 3. Those pairs share no file.
 **1. Remove rclone, the content-addressed layout and the bucket code.**
 - *Goal:* three destination types (`local`, `sftp`, `kopia`) and two layouts,
   all written by squirrel's own transport or by kopia.
-- *Owns:* the whole tree. It deletes `sync/rclone.go`,
-  `sync/artifacts_rclone.go`, `sync/scanback.go`, `sync/s3reader*.go`,
-  `config/rclone_obscure.go`, the rclone mirror path in `sync/sync.go`, the
-  content-addressed handler, the s3, b2 and gcs schemas, the `crypt` block,
-  `--shallow`, `checkers`, `force_path_style`, `test/integration/`, the
-  SeaweedFS job in the pipeline, and the rclone and SeaweedFS lines in
-  `mise.toml`. It keeps the object code that the packed layout shares and
-  the keyed naming in `sync/naming.go`, renames `Report.RcloneResult`, moves
-  the shared test fixtures to packed destinations on the native transports,
-  and sets the default `pack_size`. The sftp contract tests keep the
-  in-process server. Every page, the README and `design/testbed.md` lose
-  rclone, buckets and the content-addressed layout. The testbed's `cloudbox`
-  becomes an OpenSSH `sshd` run by the current user on a loopback port,
-  which also runs `sha256sum` (tried on macOS).
+- *Owns:* the whole tree. It deletes the rclone wrapper and its config
+  rendering, the rclone mirror path in `sync/sync.go`, the content-addressed
+  handler, `sync/scanback.go`, `sync/s3reader*.go`, the s3, b2 and gcs
+  schemas, the `crypt` block, `--shallow`, `checkers`, `force_path_style`,
+  `test/integration/`, the rclone and SeaweedFS lines in `mise.toml`, and the
+  SeaweedFS job in the pipeline (pushing a workflow change needs a token with
+  the `workflow` scope). It keeps the object code that the packed layout
+  shares and the keyed naming in `sync/naming.go`, renames
+  `Report.RcloneResult`, moves the shared test fixtures to packed
+  destinations on the native transports, and sets the default `pack_size`.
+  The sftp contract tests keep the in-process server. Every page, the README
+  and `design/testbed.md` lose rclone, buckets and the content-addressed
+  layout. The testbed's `cloudbox` becomes an OpenSSH `sshd` run by the
+  current user on a loopback port, which also runs `sha256sum` (tried on
+  macOS).
 - *Accepted when:* no file outside `design/`, `SAFETY-AUDIT.md` and the
   migration history names rclone; `go.mod` has no minio and no scrypt; the
   tests pass with no rclone on `PATH`; and a real `squirrel sync` and
@@ -410,8 +409,7 @@ also beside 3. Those pairs share no file.
   `key check` and the status line were walked by hand in a terminal.
 
 **6. The recovery proof and the documents.** Depends on 3, 4 and 5.
-- *Goal:* the lost-machine test, and documents that describe squirrel as it
-  then is.
+- *Goal:* the lost-machine test, and documents that describe what was built.
 - *Owns:* the lost-machine test, and the last pass over every document:
   the syncing, verification, restore, recovery, offloading and agent guides,
   `layouts/mirror.md` and `kopia.md`, `configuration/config-file.md` and
