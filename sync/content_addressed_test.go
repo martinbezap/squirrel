@@ -34,7 +34,9 @@ import (
 // $RCLONE_FAKE_CAT_FAIL / $RCLONE_FAKE_STAT_FAIL inject a transient error
 // into cat / lsjson --stat; and $RCLONE_FAKE_BUCKET_ABSENCE models the
 // bucket backends' zero-exit empty/null reply for a missing object
-// (versus sftp's canonical not-found exit).
+// (versus sftp's canonical not-found exit). Like rclone, copyto skips a
+// destination file of the source's size and modification time unless
+// --ignore-times is given.
 const fakeRcloneScript = `#!/bin/sh
 {
   printf 'argv:'
@@ -59,13 +61,14 @@ resolve() {
   *) printf '%s' "$1" ;;
   esac
 }
-hashtypes="" includes="" stat=0 a1="" a2=""
+hashtypes="" includes="" stat=0 always=0 a1="" a2=""
 while [ $# -gt 0 ]; do
   case "$1" in
   --stat) stat=1 ;;
   --hash-type) shift; hashtypes="$hashtypes $1" ;;
   --include) shift; includes="$includes $1" ;;
   --checkers) shift ;;
+  --ignore-times) always=1 ;;
   -R) ;;
   --*) ;;
   *) if [ -z "$a1" ]; then a1="$1"; else a2="$1"; fi ;;
@@ -95,8 +98,11 @@ copyto)
   case "$a2" in
   ${RCLONE_FAKE_FAIL_GLOB:-//none//}) echo "fake copyto failure for $a2" >&2; exit 1 ;;
   esac
-  dst=$(resolve "$a2")
-  mkdir -p "$(dirname "$dst")" && cp "$(resolve "$a1")" "$dst"
+  src=$(resolve "$a1") dst=$(resolve "$a2")
+  if [ "$always" = 0 ] && [ -f "$dst" ] &&
+    [ "$(wc -c < "$src")" = "$(wc -c < "$dst")" ] &&
+    [ "$(date -r "$src" +%s)" = "$(date -r "$dst" +%s)" ]; then exit 0; fi
+  mkdir -p "$(dirname "$dst")" && cp -p "$src" "$dst"
   ;;
 cat)
   if [ -n "$RCLONE_FAKE_CAT_FAIL" ]; then echo "$RCLONE_FAKE_CAT_FAIL" >&2; exit 1; fi

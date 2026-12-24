@@ -397,6 +397,57 @@ func TestNativeContentRefusesOtherBytesAtAnArtifactName(t *testing.T) {
 	}
 }
 
+// TestPackedResetRefusesADamagedObject: an object damaged without a change of
+// size or modification time is never recorded as sound. The sync after a reset
+// fails on it by name, and once it is removed the next sync lands the source
+// bytes again.
+func TestPackedResetRefusesADamagedObject(t *testing.T) {
+	for _, b := range contentBackends {
+		t.Run(b.name, func(t *testing.T) {
+			f := setupNativeContentFixture(t, b, "16B")
+			content := strings.Repeat("B", 64)
+			f.write(t, "big.bin", content)
+			f.index(t)
+			f.mustPush(t)
+			damageInPlace(t, f.objectPath(content))
+			if _, _, err := f.store.ResetDestination(context.Background(), "vault"); err != nil {
+				t.Fatalf("ResetDestination: %v", err)
+			}
+
+			rep, err := f.push(t, Options{})
+			if err == nil || len(rep.Transfer.FailedFiles) != 1 || !strings.Contains(rep.Transfer.FailedFiles[0].Message, errReadBackMismatch.Error()) {
+				t.Fatalf("push: err=%v failed=%+v, want the damaged object refused", err, rep.Transfer.FailedFiles)
+			}
+			if _, ok := f.remoteObject(t, content); ok || len(f.vector(t)) != 0 {
+				t.Fatalf("the damaged object was recorded: record=%t vector=%+v", ok, f.vector(t))
+			}
+			if err := os.Remove(f.objectPath(content)); err != nil {
+				t.Fatal(err)
+			}
+			f.mustPush(t)
+			if got, err := os.ReadFile(f.objectPath(content)); err != nil || string(got) != content {
+				t.Fatalf("object after the sync = %q, %v; want the source bytes", got, err)
+			}
+		})
+	}
+}
+
+// damageInPlace overwrites the file at path with other bytes of the same
+// size, keeping its modification time.
+func damageInPlace(t *testing.T, path string) {
+	t.Helper()
+	landed, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(strings.Repeat("x", int(landed.Size()))), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, landed.ModTime(), landed.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestNativeContentMarkerGate: a native content destination is gated on
 // its volume marker, as a native mirror is, and --init writes it through
 // the transport. On a local disk --init also creates a missing root.

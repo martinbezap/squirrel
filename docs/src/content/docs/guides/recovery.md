@@ -54,6 +54,8 @@ The **remote bytes are not touched** — reset only clears squirrel's *record*.
 If you want the destination genuinely empty, wipe or repoint the remote root
 separately. Once the configured root is empty on the remote, the layout guard
 recognises the fresh start on its own and the next sync re-uploads from scratch.
+A [packed](/squirrel/layouts/packed/#what-a-push-sends) destination needs no
+empty root: the next sync records every present file again on the root as it is.
 
 :::note[Stop the agent first]
 A running agent may kick a sync on its cadence mid-reset. Nothing is lost — a
