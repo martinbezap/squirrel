@@ -43,7 +43,7 @@ push of one new small photo makes a pack that shows about how large it is.
 3. Run `squirrel sync <volume> --to <destination> --init`.
 
 The key file has to lie outside every volume, or the volume would copy it to its
-destinations.
+destinations. Every push looks first and refuses a volume that holds it.
 
 A root holds either clear or encrypted files. Squirrel refuses a root that holds
 clear files for an encrypted destination, and an encrypted root for a destination
@@ -88,6 +88,7 @@ it.
 | What it says | What happened | What to do |
 |---|---|---|
 | there is no key file | A new or rebuilt machine. | Save your kit as `key.txt` beside the config file, readable only by you. |
+| the key file lies in a volume | The `key.txt` beside the config holds a key, and a push of that volume would copy it. | Move the config and the key file out of every volume and name the config with `--config` or `SQUIRREL_CONFIG`; if the key file is a link, move the file it points to. If the volume was synced meanwhile, delete those copies, make a new key and start a new root. |
 | no key in `key.txt` opens `.squirrel-naming` | The key file belongs to another destination, or that file in the root is damaged. | Put the right key file in place. When it is the right one, restore, recover and verify still work; to push again, move `.squirrel-naming` away, keeping it, and run `squirrel sync <volume> --to <destination> --init`. |
 | the key file does not hold the key this index snapshot was written with | `recover` with a kit saved before the newest key was added, or a damaged snapshot. | Use the newest kit. Without one, install an older snapshot the message names, with `--snapshot`; files written with the newest key stay closed. |
 | `.squirrel-naming` could not be read | That file in the root can't be read, or the destination stopped answering. | Restore, recover and verify still work. If the file is damaged, move it away, keeping it, and sync with `--init`. |

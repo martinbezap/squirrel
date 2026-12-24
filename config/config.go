@@ -76,6 +76,8 @@ type Volume struct {
 	Name   string
 	Path   string   // absolute, ~ expanded
 	SyncTo []string // destination names declared on this volume
+	// KeyFile is where the key file lies, beside the config.
+	KeyFile string
 	// OffloadRequires is the volume's offload policy: the target names
 	// (destinations or peer nodes, the same flat namespace sync_to and
 	// runs.destination use) whose recorded durability must each cover a
@@ -230,8 +232,7 @@ const (
 // quoting rules; intersecting them avoids surprises.
 var nameRE = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]*$`)
 
-// Load reads and validates the TOML config at path. It refuses a config whose
-// key file a volume would copy. ErrNoConfig is returned
+// Load reads and validates the TOML config at path. ErrNoConfig is returned
 // when the file does not exist so callers can render a helpful "create your
 // config" message rather than treating it as a generic IO failure.
 func Load(path string) (*Config, error) {
@@ -250,9 +251,6 @@ func Load(path string) (*Config, error) {
 	}
 	cfg, err := raw.resolve(path)
 	if err != nil {
-		return nil, fmt.Errorf("invalid config %s: %w", path, err)
-	}
-	if err := cfg.refuseKeyInVolume(); err != nil {
 		return nil, fmt.Errorf("invalid config %s: %w", path, err)
 	}
 	// Hash the exact bytes that produced this Config, so the agent's later

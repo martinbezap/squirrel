@@ -1,7 +1,6 @@
 package config
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -46,28 +45,6 @@ func TestLoadGivesAClearDestinationNoKeyFile(t *testing.T) {
 	}
 	if d := cfg.Destinations["d"]; d.Encrypted || d.KeyFile != "" {
 		t.Fatalf("Encrypted = %v, KeyFile = %q", d.Encrypted, d.KeyFile)
-	}
-}
-
-// A volume that holds the place of an encrypted destination's key file would
-// copy the key once it is written.
-func TestLoadRefusesTheKeyFilePlaceInAVolume(t *testing.T) {
-	path := writeConfig(t, "")
-	body := "[destinations.d]\n" + encryptedLocal + packedLayout + "encrypted = true\n" + volumeAt(filepath.Dir(path))
-	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	_, err := Load(path)
-	if err == nil {
-		t.Fatal("Load accepted it")
-	}
-	for _, want := range []string{"lies in volume", "SQUIRREL_CONFIG"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Fatalf("err = %v, want it to say %q", err, want)
-		}
-	}
-	if strings.Contains(err.Error(), "was synced") {
-		t.Fatalf("err = %v, want no word about a copied key: there is none", err)
 	}
 }
 

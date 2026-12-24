@@ -234,6 +234,9 @@ type Report struct {
 // diagnostic from alreadyRunningErr. Stale 'running' rows from crashed
 // runs keep blocking here until cleared by `squirrel runs fail` (#37).
 func RunPair(ctx context.Context, s *store.Store, kopia *Kopia, p Pair, opts Options) (Report, error) {
+	if p.Volume != nil && p.Volume.HoldsKeyFile() {
+		return refuseKeyInVolume(ctx, s, p, opts)
+	}
 	h, err := HandlerFor(s, kopia, p)
 	if err != nil {
 		rep := Report{Destination: p.TargetName()}

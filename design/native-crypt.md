@@ -46,11 +46,18 @@ The key file is always `key.txt` beside the config file. Config load refuses:
   and defaults to `false`. On `kopia`, which encrypts itself, it is refused;
 - `encrypted = true` on any layout but `packed`, naming that layout;
 - `type = "s3"`, `"b2"` or `"gcs"`, naming the cloud transport they wait for;
-- `layout = "content-addressed"`, `crypt`, `checkers` and `force_path_style`;
-- a key file that lies inside a volume's path once symlinks are resolved, if it
-  holds a key or an encrypted destination needs it there: the volume would copy
-  it everywhere. `--config` or `SQUIRREL_CONFIG` moves the config, and the key
-  file with it.
+- `layout = "content-addressed"`, `crypt`, `checkers` and `force_path_style`.
+
+**Every push looks for the key file first.** When the `key.txt` beside the
+config holds a key and lies inside the pushed volume, once symlinks are
+resolved, the push is refused and recorded as a refused run: the volume would
+copy the key to the target, a `local`, `sftp` or `kopia` destination or another
+machine. It looks at each push, so a kit saved into a synced folder stops the
+next one while the agent runs. A volume around an inner one that holds the key
+file is refused too. `--config` or `SQUIRREL_CONFIG` moves the config, and the
+key file with it. If the volume was synced while the key lay in it, the old key
+opens what is there: delete those copies, make a new key and start a new root.
+Every other command works in that state, `restore` and `recover` included.
 
 The key file is read each time an encrypted destination is opened, so the
 agent uses a new key at its next push. Without a key file, a push, restore or

@@ -4,28 +4,10 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"testing"
 )
 
 const keyText = "# squirrel key file\nAGE-SECRET-KEY-PQ-1EXAMPLE\n"
-
-func wantKeyRefusal(t *testing.T, configPath string) {
-	t.Helper()
-	_, err := Load(configPath)
-	if err == nil {
-		t.Fatalf("Load succeeded with the key file in a volume")
-	}
-	for _, want := range []string{`lies in volume "home"`, "--config or SQUIRREL_CONFIG",
-		"move the file it points to", "delete the copy at its destinations", "`squirrel key new`"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("missing %q in: %v", want, err)
-		}
-	}
-	if strings.Contains(err.Error(), "AGE-SECRET-KEY") {
-		t.Errorf("key text in: %v", err)
-	}
-}
 
 func volumeAt(path string) string {
 	return "[volumes.home]\npath = " + strconv.Quote(path) + "\n"
@@ -38,70 +20,59 @@ func writeKeyText(t *testing.T, path, content string) {
 	}
 }
 
-func TestLoadRefusesAKeyFileInAVolume(t *testing.T) {
+func loadHome(t *testing.T, path string) *Volume {
+	t.Helper()
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	return cfg.Volumes["home"]
+}
+
+// A volume around the config holds the key file once the file holds anything
+// that starts like a secret key.
+func TestVolumeHoldsKeyFile(t *testing.T) {
 	utf16 := "\xff\xfe"
 	for _, c := range keyText {
 		utf16 += string([]byte{byte(c), 0})
 	}
-	for name, content := range map[string]string{
-		"a key file":       keyText,
-		"a damaged one":    "AGE-SECRET-KEY-PQ-1",
-		"a UTF-16 one":     utf16,
-		"a quoted one":     `"AGE-SECRET-KEY-PQ-1EXAMPLE"`,
-		"a key in comment": "# AGE-SECRET-KEY-PQ-1EXAMPLE\n",
+	for name, tc := range map[string]struct {
+		content string
+		holds   bool
+	}{
+		"a key file":           {keyText, true},
+		"a damaged one":        {"AGE-SECRET-KEY-PQ-1", true},
+		"a UTF-16 one":         {utf16, true},
+		"a quoted one":         {`"AGE-SECRET-KEY-PQ-1EXAMPLE"`, true},
+		"a key in a comment":   {"# AGE-SECRET-KEY-PQ-1EXAMPLE\n", true},
+		"an unrelated key.txt": {"the key is under the mat\n", false},
+		"no key file":          {"", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := writeConfig(t, "")
 			writeKeyText(t, p, volumeAt(filepath.Dir(p)))
-			writeKeyText(t, filepath.Join(filepath.Dir(p), "key.txt"), content)
-			wantKeyRefusal(t, p)
+			if tc.content != "" {
+				writeKeyText(t, filepath.Join(filepath.Dir(p), "key.txt"), tc.content)
+			}
+			if got := loadHome(t, p).HoldsKeyFile(); got != tc.holds {
+				t.Fatalf("HoldsKeyFile = %v, want %v", got, tc.holds)
+			}
 		})
 	}
 }
 
-// The key usually exists before the volume that holds it is declared.
-func TestLoadRefusesAVolumeAddedAroundAKeyFile(t *testing.T) {
-	p := writeConfig(t, "")
-	writeKeyText(t, filepath.Join(filepath.Dir(p), "key.txt"), keyText)
-	if _, err := Load(p); err != nil {
-		t.Fatalf("Load without a volume: %v", err)
-	}
-	writeKeyText(t, p, volumeAt(filepath.Dir(p)))
-	wantKeyRefusal(t, p)
-}
-
-func TestLoadRefusesAKeyFileLinkedIntoAVolume(t *testing.T) {
+// What counts is where the key lies once links are followed.
+func TestVolumeHoldsAKeyFileLinkedIntoIt(t *testing.T) {
 	volume := t.TempDir()
 	p := writeConfig(t, volumeAt(volume))
 	writeKeyText(t, filepath.Join(volume, "key.txt"), keyText)
+	if loadHome(t, p).HoldsKeyFile() {
+		t.Fatal("a volume beside the config holds no key file")
+	}
 	if err := os.Symlink(filepath.Join(volume, "key.txt"), filepath.Join(filepath.Dir(p), "key.txt")); err != nil {
 		t.Fatalf("symlink: %v", err)
 	}
-	wantKeyRefusal(t, p)
-}
-
-func TestLoadTakesAVolumeWithoutASecretKey(t *testing.T) {
-	for name, content := range map[string]string{
-		"no key file":          "",
-		"an unrelated key.txt": "the key is under the mat\n",
-	} {
-		t.Run(name, func(t *testing.T) {
-			p := writeConfig(t, "")
-			writeKeyText(t, p, volumeAt(filepath.Dir(p)))
-			if content != "" {
-				writeKeyText(t, filepath.Join(filepath.Dir(p), "key.txt"), content)
-			}
-			if _, err := Load(p); err != nil {
-				t.Fatalf("Load: %v", err)
-			}
-		})
-	}
-}
-
-func TestLoadTakesAKeyFileOutsideEveryVolume(t *testing.T) {
-	p := writeConfig(t, volumeAt(t.TempDir()))
-	writeKeyText(t, filepath.Join(filepath.Dir(p), "key.txt"), keyText)
-	if _, err := Load(p); err != nil {
-		t.Fatalf("Load: %v", err)
+	if !loadHome(t, p).HoldsKeyFile() {
+		t.Fatal("the link leads into the volume")
 	}
 }
