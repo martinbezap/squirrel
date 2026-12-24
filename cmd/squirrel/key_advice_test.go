@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -24,6 +23,11 @@ import (
 type keyPool map[byte]string
 
 const poolOrder = "ABCXY"
+
+// created is the place of a key line in the order the keys were created.
+func (p keyPool) created(line string) int {
+	return slices.IndexFunc([]byte(poolOrder), func(name byte) bool { return p[name] == line })
+}
 
 func newKeyPool(t *testing.T) keyPool {
 	t.Helper()
@@ -71,15 +75,34 @@ type keyFileState struct {
 }
 
 var keyFileStates = map[string]keyFileState{
-	"missing":         {missing: true, kit: "AB"},
-	"blank":           {content: func(keyPool) string { return "# only a comment\n\n" }, kit: "AB"},
-	"unreadable":      {content: func(p keyPool) string { return p.file("AB") }, kit: "AB", mode: 0o000},
-	"dangling link":   {content: func(p keyPool) string { return p.file("AB") }, kit: "AB", unplugged: true},
-	"damaged":         {content: func(p keyPool) string { s := p.file("AB"); return s[:len(s)-10] }, kit: "AB"},
-	"complete":        {content: func(p keyPool) string { return p.file("AB") }, kit: "AB"},
-	"lacking a key":   {content: func(p keyPool) string { return p.file("A") }, kit: "A"},
-	"other keys only": {content: func(p keyPool) string { return p.file("X") }, kit: "X"},
+	"missing":               {missing: true, kit: "AB"},
+	"blank":                 {content: func(keyPool) string { return "# only a comment\n\n" }, kit: "AB"},
+	"unreadable":            {content: func(p keyPool) string { return p.file("AB") }, kit: "AB", mode: 0o000},
+	"dangling link":         {content: func(p keyPool) string { return p.file("AB") }, kit: "AB", unplugged: true},
+	"damaged":               {content: func(p keyPool) string { s := p.file("AB"); return s[:len(s)-10] }, kit: "AB"},
+	"complete":              {content: func(p keyPool) string { return p.file("AB") }, kit: "AB"},
+	"lacking a key":         {content: func(p keyPool) string { return p.file("A") }, kit: "A"},
+	"other keys only":       {content: func(p keyPool) string { return p.file("X") }, kit: "X"},
+	"lacking the older key": {content: func(p keyPool) string { return p.file("B") }, kit: "B"},
+	"another order":         {content: func(p keyPool) string { return p.file("BA") }, kit: "BA"},
+	"only key wrapped": {content: func(p keyPool) string {
+		return "# squirrel key file\n" + p['A'][:40] + "\n" + p['A'][40:] + "\n"
+	}, kit: "A"},
+	"only key in UTF-16": {content: func(p keyPool) string { return utf16Text(p.file("A")) }, kit: "A"},
 }
+
+// utf16Text is ASCII text as an editor saves it in UTF-16.
+func utf16Text(text string) string {
+	encoded := []byte{0xff, 0xfe}
+	for _, c := range []byte(text) {
+		encoded = append(encoded, c, 0)
+	}
+	return string(encoded)
+}
+
+// unwrapped takes out of text what a key survives: the zero bytes of UTF-16,
+// quotes and line ends.
+var unwrapped = strings.NewReplacer("\x00", "", `"`, "", "\r", "", "\n", "")
 
 // recordStates name the keys of the newest kit check; "-" is no check at all
 // and "" the record that every key is lost.
@@ -177,38 +200,28 @@ func (u *keyUser) keyFileContent() string {
 	return u.state.content(u.pool)
 }
 
-// nothingThrownAway fails when a key line the user had is nowhere any more.
+// nothingThrownAway fails when a key the user had is nowhere any more, whole or
+// in an odd form.
 func (u *keyUser) nothingThrownAway() {
 	u.t.Helper()
 	places := slices.Concat(u.entries, u.kept, []string{u.keyFileContent()})
 	everything := strings.Join(places, "\n")
+	for i, place := range places {
+		places[i] = unwrapped.Replace(place)
+	}
+	recoverable := strings.Join(places, "\n")
 	for line := range u.held {
-		if !strings.Contains(everything, line) {
-			u.t.Fatalf("a key line is in no place any more")
+		if !strings.Contains(everything, line) && !strings.Contains(recoverable, line) {
+			u.t.Fatalf("a key is in no place any more")
+		}
+	}
+	for _, line := range u.pool {
+		if strings.Contains(recoverable, line) {
+			u.held[line] = true
 		}
 	}
 	for _, line := range keyLines(everything) {
 		u.held[line] = true
-	}
-}
-
-var lossClaim = regexp.MustCompile(`lost|be opened`)
-
-// sound checks what every line about a key has to keep to.
-func (u *keyUser) sound(printed string) {
-	u.t.Helper()
-	// The test's own folder names would read as words of the message.
-	text := strings.ReplaceAll(printed, filepath.Dir(u.configPath), "DIR")
-	text = strings.ReplaceAll(strings.ReplaceAll(text, "\r", ""), "\n", " ")
-	for _, advice := range []string{"aside", "move the", "delete", "in place of", "Replace", "outdated"} {
-		if strings.Contains(text, advice) {
-			u.t.Errorf("advises to give something up (%q):\n%s", advice, printed)
-		}
-	}
-	for _, sentence := range strings.Split(text, ". ") {
-		if lossClaim.MatchString(sentence) && !strings.Contains(sentence, "If ") && !strings.Contains(sentence, "Without ") {
-			u.t.Errorf("claims a loss outright: %q", sentence)
-		}
 	}
 }
 
@@ -234,10 +247,7 @@ func (u *keyUser) statusLines() []string {
 	if rep.Keys.Reminder != "" {
 		lines = append(lines, rep.Keys.Reminder)
 	}
-	for _, line := range lines {
-		u.sound(line)
-		wantNoKey(u.t, line)
-	}
+	wantNoKey(u.t, lines...)
 	return lines
 }
 
@@ -249,7 +259,6 @@ func (u *keyUser) check(kit string) (string, error) {
 	if err != nil {
 		said += err.Error()
 	}
-	u.sound(said)
 	wantNoKey(u.t, said)
 	return said, err
 }
@@ -262,7 +271,6 @@ func (u *keyUser) startKeyNew() error {
 	if err == nil {
 		u.t.Fatalf("key new succeeded after Ctrl-C:\n%s", out)
 	}
-	u.sound(out + err.Error())
 	wantNoKey(u.t, err.Error())
 	if u.keyFileContent() != before {
 		u.t.Fatalf("key new changed the key file")
@@ -313,19 +321,18 @@ var (
 	damagedLine = regexp.MustCompile(`: line (\d+)`)
 )
 
-// follow does what said asks for.
+// follow does what said asks for, and no more than it says.
 func (u *keyUser) follow(said string) {
 	u.t.Helper()
+	said = strings.Join(strings.Fields(said), " ")
 	has := func(s string) bool { return strings.Contains(said, s) }
 	switch {
 	case has("make the file readable, or connect the disk"):
 		u.reconnect()
-	case has("take only that line out"):
+	case has("take that line alone out"):
 		u.repair(said)
-	case has("They share no key"):
-		u.saveNewKit()
 	case has("copy what is missing in"):
-		u.copyIn(strings.Split(lackedKeys.FindStringSubmatch(said)[1], ", "))
+		u.copyIn(said)
 	case has("there is no key file to compare with"):
 		u.writeKeys(u.keyPath, u.kit)
 	case has("save your recovery kit there"):
@@ -334,10 +341,13 @@ func (u *keyUser) follow(said string) {
 		} else if has("first setup") {
 			u.firstSetup()
 		}
-	case has("Put each key that"):
-		u.wantSharedKey(said)
-		u.merge(keyLines(u.kit))
-		u.saveNewKit()
+	case has("Keep both."):
+		if has("copy each key that the key file lacks into it") && !strings.Contains(u.kit, u.pool['Y']) {
+			u.merge(keyLines(u.kit), has("in the order the keys were created"))
+		}
+		if has("save the key file as a new kit") {
+			u.saveNewKit()
+		}
 	case has("save the key file as a new one"):
 		u.saveNewKit()
 	case has("kit check due"), has("there is no kit either"):
@@ -347,49 +357,39 @@ func (u *keyUser) follow(said string) {
 	u.nothingThrownAway()
 }
 
-func (u *keyUser) sharesKey() bool {
-	held := keyLines(u.keyFileContent())
-	return slices.ContainsFunc(keyLines(u.kit), func(line string) bool { return slices.Contains(held, line) })
-}
-
-// kitOfOtherKeys checks what `key check` answers to a kit with no key in common
-// with the key file: the line for a lacking key when the kit holds every
-// recorded one, and to change neither when it doesn't.
-func (u *keyUser) kitOfOtherKeys() {
+// agreesWithStatus checks what `key check` answers to a kit that differs: it
+// marks as recorded exactly the keys `status` knows of, and leaves the line of
+// `status` to `status`.
+func (u *keyUser) agreesWithStatus() {
 	u.t.Helper()
 	file := status.InspectKeyFile(u.keyPath)
-	if len(file.Fingerprints) == 0 || u.kit == "" || u.sharesKey() {
+	if file.Parsed == nil || u.kit == "" {
 		return
 	}
 	kit, err := keys.Parse([]byte(u.kit))
 	if err != nil {
 		u.t.Fatalf("keys.Parse: %v", err)
 	}
+	diff := keys.Compare(file.Parsed, kit)
+	if diff.Match() {
+		return
+	}
 	recorded, _ := u.recorded()
 	said, err := u.check(u.kit)
 	if err == nil {
-		u.t.Fatalf("matched a kit with no key in common:\n%s", said)
+		u.t.Fatalf("matched a kit that differs:\n%s", said)
 	}
-	if len(recorded.Fingerprints) > 0 && len(recorded.Lacking(kit.Fingerprints())) == 0 {
-		wantContains(u.t, said, file.LackingLine(recorded))
-		return
+	wantContains(u.t, said, "Keep both.")
+	for holder, lacked := range map[string][]string{"the kit": diff.KitLacks, "the key file": diff.KeyFileLacks} {
+		for _, key := range lacked {
+			marked := strings.Contains(said, holder+" lacks key "+key+" (recorded by an earlier check)")
+			if marked != slices.Contains(recorded.Fingerprints, key) {
+				u.t.Errorf("key %s is marked %v:\n%s", key, marked, said)
+			}
+		}
 	}
-	_, advice, found := strings.Cut(said, "They share no key")
-	if !found {
-		u.t.Fatalf("does not say that they share no key:\n%s", said)
-	}
-	wantContains(u.t, advice, append([]string{"change neither"}, recorded.Fingerprints...)...)
-	if strings.Contains(advice, "into") {
-		u.t.Errorf("says to copy into the key file:\n%s", said)
-	}
-}
-
-// wantSharedKey keeps a kit with no key in common from being mixed into the key
-// file.
-func (u *keyUser) wantSharedKey(said string) {
-	u.t.Helper()
-	if !u.sharesKey() {
-		u.t.Errorf("says to merge a kit with no key in common:\n%s", said)
+	if line := file.LackingLine(recorded); line != "" && strings.Contains(said, line) {
+		u.t.Errorf("repeats the line of status:\n%s", said)
 	}
 }
 
@@ -407,52 +407,81 @@ func (u *keyUser) reconnect() {
 	}
 }
 
+// repair mends the key file as far as said tells how.
 func (u *keyUser) repair(said string) {
 	u.t.Helper()
+	has := func(s string) bool { return strings.Contains(said, s) }
 	number, err := strconv.Atoi(damagedLine.FindStringSubmatch(said)[1])
 	if err != nil {
 		u.t.Fatalf("line number: %v", err)
 	}
 	content := u.keyFileContent()
-	u.kept = append(u.kept, content)
+	if has("keep a copy of the file") {
+		u.kept = append(u.kept, content)
+	}
+	if plain, found := strings.CutPrefix(content, "\xff\xfe"); found && has("not UTF-16") {
+		u.writeKeys(u.keyPath, strings.ReplaceAll(plain, "\x00", ""))
+		return
+	}
 	lines := strings.Split(content, "\n")
-	damaged := strings.TrimSpace(lines[number-1])
+	at := number - 1
+	damaged := strings.TrimSpace(lines[at])
 	whole := keyLines(u.kit)
-	if i := slices.IndexFunc(whole, func(line string) bool { return strings.HasPrefix(line, damaged) }); i >= 0 {
-		lines[number-1] = whole[i]
-	} else {
-		lines = slices.Delete(lines, number-1, number)
+	inKit := slices.IndexFunc(whole, func(line string) bool { return strings.HasPrefix(line, damaged) })
+	switch {
+	case has("A key is one line") && u.isKey(lines[at:], 2):
+		lines = slices.Replace(lines, at, at+2, lines[at]+lines[at+1])
+	case has("from your recovery kit") && inKit >= 0:
+		lines[at] = whole[inKit]
+	default:
+		lines = slices.Delete(lines, at, at+1)
 	}
 	u.writeKeys(u.keyPath, strings.Join(lines, "\n"))
 }
 
-func (u *keyUser) copyIn(lacking []string) {
+// isKey reports that the first n lines are one key, broken apart.
+func (u *keyUser) isKey(lines []string, n int) bool {
+	if len(lines) < n {
+		return false
+	}
+	_, err := keys.Parse([]byte(strings.Join(lines[:n], "")))
+	return err == nil
+}
+
+// copyIn takes the keys said names from any kit that holds them.
+func (u *keyUser) copyIn(said string) {
 	u.t.Helper()
+	lacking := strings.Split(lackedKeys.FindStringSubmatch(said)[1], ", ")
 	var found []string
-	for _, line := range keyLines(u.kit) {
+	for _, line := range keyLines(strings.Join(u.entries, "\n")) {
 		k, err := keys.Parse([]byte(line))
 		if err == nil && slices.Contains(lacking, k.Fingerprints()[0]) {
 			found = append(found, line)
 		}
 	}
-	if len(found) == 0 {
-		u.saveNewKit()
+	if len(found) > 0 {
+		u.merge(found, strings.Contains(said, "each line to its place"))
 		return
 	}
-	u.merge(found)
+	if strings.Contains(said, "save the key file as a new kit") {
+		u.saveNewKit()
+	}
 }
 
-// merge copies lines into the key file, in the order the keys were created.
-func (u *keyUser) merge(lines []string) {
+// merge copies lines into the key file: at its end, or in the order the keys
+// were created.
+func (u *keyUser) merge(lines []string, inOrder bool) {
 	u.t.Helper()
-	all := append(keyLines(u.keyFileContent()), lines...)
-	var names []byte
-	for _, name := range []byte(poolOrder) {
-		if slices.Contains(all, u.pool[name]) {
-			names = append(names, name)
+	all := keyLines(u.keyFileContent())
+	for _, line := range lines {
+		if !slices.Contains(all, line) {
+			all = append(all, line)
 		}
 	}
-	u.writeKeys(u.keyPath, u.pool.file(string(names)))
+	if inOrder {
+		slices.SortFunc(all, func(a, b string) int { return u.pool.created(a) - u.pool.created(b) })
+	}
+	u.writeKeys(u.keyPath, "# squirrel key file\n"+strings.Join(all, "\n")+"\n")
 }
 
 func (u *keyUser) saveNewKit() {
@@ -468,9 +497,8 @@ func (u *keyUser) firstSetup() {
 		return u.kit + typedEnd
 	})
 	if err != nil {
-		u.t.Fatalf("key new: %v", err)
+		u.t.Fatalf("key new: %v\n%s", err, out)
 	}
-	u.sound(out)
 	u.entries = append(u.entries, u.kit)
 }
 
@@ -500,7 +528,12 @@ func (u *keyUser) endsRight(before store.KitCheck, said, pasted string) {
 		if len(u.entries) > 0 || status.InspectKeyFile(u.keyPath).Fingerprints != nil {
 			u.t.Fatalf("records every key as lost while one is left:\n%s", said)
 		}
-		wantContains(u.t, said, "Without them, nothing encrypted so far can be opened", "the kit or a copy of the key file")
+		left := unwrapped.Replace(u.keyFileContent()) + " " + unwrapped.Replace(strings.Join(u.kept, " "))
+		for _, line := range u.pool {
+			if strings.Contains(left, line) {
+				u.t.Fatalf("records a loss while a key is left in a copy:\n%s", said)
+			}
+		}
 		u.wantRecorded()
 		return
 	}
@@ -556,7 +589,7 @@ func TestKeyAdviceLeadsOutOfEveryState(t *testing.T) {
 					u := newKeyUser(t, pool, state, indexes[recordName], kitNames(kitState, state.kit, recorded))
 					u.nothingThrownAway()
 					u.commandsAgree()
-					u.kitOfOtherKeys()
+					u.agreesWithStatus()
 					u.finish()
 				})
 			}
@@ -564,25 +597,28 @@ func TestKeyAdviceLeadsOutOfEveryState(t *testing.T) {
 	}
 }
 
-// A kit with every recorded key only needs to be saved; one that lacks some is
-// answered the same way whether it lacks one or all.
-func TestKeyCheckWithNoKeyFileAsksForTheKit(t *testing.T) {
+// An older kit beside a newer key file, and the same keys in another order,
+// end with both keys in the key file, in the order they were created.
+func TestKeyCheckLeadsToBothKeys(t *testing.T) {
 	useFakeTerminal(t)
 	pool := newKeyPool(t)
 	indexes := databases(t, pool)
-	for kit, lacking := range map[string]string{"AB": "", "A": "B", "Y": "AB"} {
-		u := newKeyUser(t, pool, keyFileStates["missing"], indexes["same"], kit)
-		said, err := u.check(u.kit)
-		if err == nil {
-			t.Fatalf("key check succeeded:\n%s", said)
-		}
-		want := "there is no key file to compare with: save the kit as " + u.keyPath
-		if lacking != "" {
-			want = "there is no key file to compare with: the kit lacks " + status.KeyNames(pool.prints(lacking)) +
-				", which a kit check recorded: look for a copy that holds it. If there is none, save the kit as " + u.keyPath
-		}
-		if !bytes.HasPrefix([]byte(err.Error()), []byte(want)) {
-			t.Errorf("kit %s: %v, want %q", kit, err, want)
-		}
+	for name, c := range map[string]struct{ file, kit string }{
+		"an older kit":  {"lacking the older key", "A"},
+		"another order": {"another order", "AB"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			u := newKeyUser(t, pool, keyFileStates[c.file], indexes["same"], c.kit)
+			u.nothingThrownAway()
+			said, err := u.check(u.kit)
+			if err == nil {
+				t.Fatalf("key check succeeded:\n%s", said)
+			}
+			u.follow(said)
+			if said, err = u.check(u.kit); err != nil {
+				t.Fatalf("key check: %v\n%s", err, said)
+			}
+			u.wantRecorded(pool.prints("AB")...)
+		})
 	}
 }

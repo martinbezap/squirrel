@@ -2,6 +2,7 @@ package status
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -84,32 +85,38 @@ func (f *keysFixture) wantReminder(after time.Duration, want string) {
 	if len(k.Warnings) != 0 {
 		f.t.Fatalf("warnings = %v", k.Warnings)
 	}
-	if want == "" && k.Reminder != "" || !strings.Contains(k.Reminder, want) {
+	if want = f.fill(want); k.Reminder != want {
 		f.t.Fatalf("reminder = %q, want %q", k.Reminder, want)
 	}
 }
 
-func (f *keysFixture) wantWarning(wants ...string) {
+func (f *keysFixture) wantWarning(want string) {
 	f.t.Helper()
 	k := f.keys(0)
-	if len(k.Warnings) != 1 {
-		f.t.Fatalf("warnings = %v, want one", k.Warnings)
-	}
-	for _, want := range wants {
-		if !strings.Contains(k.Warnings[0], want) {
-			f.t.Fatalf("warning = %q, want %q", k.Warnings[0], want)
-		}
-	}
-	if strings.Contains(k.Warnings[0], "AGE-SECRET-KEY-PQ-1") {
-		f.t.Fatalf("key material in %q", k.Warnings[0])
+	if want = f.fill(want); len(k.Warnings) != 1 || k.Warnings[0] != want {
+		f.t.Fatalf("warnings = %q, want %q", k.Warnings, want)
 	}
 }
+
+// fill puts the key file's path and its two keys into a message.
+func (f *keysFixture) fill(message string) string {
+	return strings.NewReplacer("{path}", f.keyPath, "{1}", f.prints[0], "{2}", f.prints[1]).Replace(message)
+}
+
+// Every line about the key file and the kit is written out whole, once.
+const (
+	noKeyYet     = "there is no key at {path}: save your recovery kit there, or for a first setup run `squirrel key new`"
+	noKeyFile    = "there is no key at {path}, and a kit check recorded keys {1}, {2}: save your recovery kit there, then run `squirrel key check`"
+	lackingOne   = "the key file {path} lacks key {2}, which a kit check recorded: copy what is missing in from a kit that holds it, each line to its place. If no copy holds it, save the key file as a new kit and run `squirrel key check`, which records it as lost"
+	howToRepair  = ": keep a copy of the file outside every volume. A key is one line, without quotes, in a plain text file (not UTF-16): correct the named line, from your recovery kit if you have it, and take that line alone out only if it can't be corrected. Then run `squirrel key check`"
+	makeReadable = ": make the file readable, or connect the disk it lies on"
+)
 
 const day = 24 * time.Hour
 
 func TestKitCheckReminderAppearsAndClears(t *testing.T) {
 	f := newKeysFixture(t)
-	f.wantReminder(0, "squirrel key new")
+	f.wantReminder(0, noKeyYet)
 
 	f.writeKeyFile(f.content, 0o600)
 	f.wantReminder(0, "kit check due (last: never): run `squirrel key check`")
@@ -129,23 +136,23 @@ func TestKitCheckReminderForAKeyNoCheckSaw(t *testing.T) {
 	f := newKeysFixture(t)
 	f.writeKeyFile(f.content, 0o600)
 	f.record(f.prints[0])
-	f.wantReminder(0, "a key no check has seen")
+	f.wantReminder(0, "kit check due (the key file holds a key no check has seen): run `squirrel key check`")
 }
 
 func TestKeyWarnings(t *testing.T) {
 	f := newKeysFixture(t)
 	f.record(f.prints...)
-	f.wantWarning("there is no key at", f.prints[0], f.prints[1], "save your recovery kit")
+	f.wantWarning(noKeyFile)
 
 	second := strings.Index(string(f.content), "# key 2")
 	f.writeKeyFile(f.content[:second], 0o600)
-	f.wantWarning("lacks key "+f.prints[1], "copy what is missing in")
+	f.wantWarning(lackingOne)
 
 	f.writeKeyFile(f.content[:len(f.content)-10], 0o600)
-	f.wantWarning("line 5", "keep a copy of the file")
+	f.wantWarning("key file {path}: line 5: a hybrid key that is cut off or mistyped" + howToRepair)
 
 	f.writeKeyFile(f.content, 0o640)
-	f.wantWarning("other users can read", "chmod 600")
+	f.wantWarning("other users can read the key file {path}: run `chmod 600` on it")
 
 	f.writeKeyFile(f.content, 0o600)
 	f.wantReminder(0, "")
@@ -199,9 +206,10 @@ func TestKeyFileThatDoesNotParseGetsOneLine(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f.writeKeyFile([]byte(content), 0o600)
 			file := InspectKeyFile(f.keyPath)
-			want := ": keep a copy of the file, correct that line from your recovery kit or take only that line out, then run `squirrel key check`"
-			if got := file.Trouble(); !strings.HasSuffix(got, want) || strings.Contains(got, "AGE-SECRET-KEY-PQ-1") {
-				t.Errorf("trouble = %q", got)
+			_, parseErr := keys.Parse([]byte(content))
+			want := fmt.Sprintf("key file %s: %v%s", f.keyPath, parseErr, howToRepair)
+			if got := file.Trouble(); got != want {
+				t.Errorf("trouble = %q, want %q", got, want)
 			}
 			if file.NoKey() {
 				t.Errorf("counts as no key file")
@@ -219,17 +227,17 @@ func TestKeyFileLinkedToNothingAsksForTheDisk(t *testing.T) {
 	if err := os.Symlink(target, f.keyPath); err != nil {
 		t.Fatalf("symlink: %v", err)
 	}
-	f.wantWarning("links to "+target+", which is not there", "make the file readable, or connect the disk")
+	f.wantWarning("key file {path}: it links to " + target + ", which is not there" + makeReadable)
 }
 
 func TestBlankKeyFileCountsAsNone(t *testing.T) {
 	f := newKeysFixture(t)
 	for _, content := range []string{"", "# a comment\n\n"} {
 		f.writeKeyFile([]byte(content), 0o600)
-		f.wantReminder(0, "there is no key at "+f.keyPath+": save your recovery kit there, or for a first setup")
+		f.wantReminder(0, noKeyYet)
 	}
 	f.record(f.prints...)
-	f.wantWarning("there is no key at", f.prints[0], "save your recovery kit there")
+	f.wantWarning(noKeyFile)
 }
 
 func TestKeyFileThatCannotBeReadOnlyNeedsToBeReadable(t *testing.T) {
@@ -239,12 +247,7 @@ func TestKeyFileThatCannotBeReadOnlyNeedsToBeReadable(t *testing.T) {
 	if _, err := os.ReadFile(f.keyPath); err == nil {
 		t.Skip("this user reads a file without permission to")
 	}
-	f.wantWarning("permission denied: make the file readable")
-	for _, advice := range []string{"recovery kit", "aside"} {
-		if w := f.keys(0).Warnings[0]; strings.Contains(w, advice) {
-			t.Errorf("warning says %q: %q", advice, w)
-		}
-	}
+	f.wantWarning("key file {path}: open {path}: permission denied" + makeReadable)
 }
 
 func TestNoKeyLinesWithoutEncryptionAndKeyFile(t *testing.T) {
@@ -257,7 +260,7 @@ func TestNoKeyLinesWithoutEncryptionAndKeyFile(t *testing.T) {
 
 	// With a key file the warnings show, and the reminder stays away.
 	f.writeKeyFile(f.content[:strings.Index(string(f.content), "# key 2")], 0o600)
-	f.wantWarning("lacks key " + f.prints[1])
+	f.wantWarning(lackingOne)
 	f.writeKeyFile(f.content, 0o600)
 	f.wantReminder(40*day, "")
 }

@@ -283,9 +283,9 @@ func TestAFailedFlushSaysTheNewKeyFileIsInPlace(t *testing.T) {
 	flushFolder = func(*os.File) error { return refused }
 	err := Write(path, second)
 
-	const want = "the new key file is in place and the new kit is the right one"
-	if !errors.Is(err, refused) || !strings.Contains(err.Error(), want) {
-		t.Errorf("Write = %v, want it to say %q", err, want)
+	want := "write key file " + path + ": the new key file is in place and the new kit is the right one, but its folder could not be flushed: flush refused"
+	if !errors.Is(err, refused) || err.Error() != want {
+		t.Errorf("Write = %v, want %q", err, want)
 	}
 	assertContent(t, path, second)
 }

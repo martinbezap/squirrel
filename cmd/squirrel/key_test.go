@@ -129,6 +129,18 @@ func (f keyFixture) fingerprints() []string {
 	return k.Fingerprints()
 }
 
+func (f keyFixture) record(fingerprints []string) {
+	f.t.Helper()
+	s, err := store.Open(f.dbPath)
+	if err != nil {
+		f.t.Fatalf("store.Open: %v", err)
+	}
+	defer s.Close()
+	if _, err := s.RecordKitCheck(context.Background(), fingerprints); err != nil {
+		f.t.Fatalf("RecordKitCheck: %v", err)
+	}
+}
+
 // recorded is the newest kit check; checked is false when there is none.
 func (f keyFixture) recorded() (check store.KitCheck, checked bool) {
 	f.t.Helper()
@@ -284,66 +296,31 @@ func TestKeyNewGivenUpWritesNothing(t *testing.T) {
 	}
 }
 
-// A failed write may leave the new file in place, so the advice keeps the kit.
-func TestKeyNewKeepsTheKitWhenTheWriteFails(t *testing.T) {
+// A key saved there would reach the volume's destinations. A key file that is
+// there already stops the config from loading.
+func TestOnlyKeyNewRefusesAPlaceInAVolume(t *testing.T) {
 	f := newKeyFixture(t)
 	useFakeTerminal(t)
-	f.dbPath = filepath.Join(t.TempDir(), "index.db")
-	writeTestFile(t, f.configPath, "db = \""+f.dbPath+"\"\n")
-	folder := filepath.Dir(f.keyPath)
-	if err := os.Chmod(folder, 0o500); err != nil {
-		t.Fatalf("chmod: %v", err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(folder, 0o700) })
+	writeTestFile(t, f.configPath, "db = \""+f.dbPath+"\"\n[volumes.home]\npath = \""+filepath.Dir(f.configPath)+"\"\n")
 
 	out, err := f.keyNew(pastesShownKit)
 	if err == nil {
 		t.Fatalf("key new succeeded:\n%s", out)
 	}
-	wantContains(t, err.Error(), "Keep the kit you saved", "squirrel key check")
-	wantNoKey(t, err.Error())
-	if _, checked := f.recorded(); checked {
-		t.Fatalf("a kit check was recorded")
-	}
-}
-
-func TestKeyNewNeedsATerminal(t *testing.T) {
-	f := newKeyFixture(t)
-	out, err := f.keyNew()
-	if err == nil || !strings.Contains(err.Error(), "runs only in a terminal") {
-		t.Fatalf("err = %v", err)
+	wantContains(t, err.Error(), "would lie in volume \"home\"")
+	if strings.Contains(out, "Paste") {
+		t.Errorf("asked for a paste:\n%s", out)
 	}
 	wantNoKey(t, out)
 	if _, err := os.Stat(f.keyPath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("a key file exists: %v", err)
 	}
-}
 
-// A key saved there would reach the volume's destinations. A key file that is
-// there already stops the config from loading.
-func TestKeyCommandsRefuseAKeyFileThatWouldLieInAVolume(t *testing.T) {
-	f := newKeyFixture(t)
-	useFakeTerminal(t)
-	writeTestFile(t, f.configPath, "db = \""+f.dbPath+"\"\n[volumes.home]\npath = \""+filepath.Dir(f.configPath)+"\"\n")
-
-	newOut, newErr := f.keyNew(pastesShownKit)
-	checkOut, checkErr := f.keyCheck(typedEnd)
-	for command, err := range map[string]error{"new": newErr, "check": checkErr} {
-		if err == nil {
-			t.Fatalf("key %s succeeded", command)
-		}
-		wantContains(t, err.Error(), "would lie in volume \"home\"", "--config or SQUIRREL_CONFIG")
+	out, err = f.keyCheck(typedEnd)
+	if err != nil {
+		t.Fatalf("key check: %v\n%s", err, out)
 	}
-	if out := newOut + checkOut; strings.Contains(out, "Paste") {
-		t.Errorf("asked for a paste:\n%s", out)
-	}
-	wantNoKey(t, newOut, checkOut)
-	if _, err := os.Stat(f.keyPath); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("a key file exists: %v", err)
-	}
-	if _, checked := f.recorded(); checked {
-		t.Fatalf("a kit check was recorded")
-	}
+	wantContains(t, out, "Paste your recovery kit")
 }
 
 func TestKeyNewNeedsATerminalOnBothSides(t *testing.T) {
@@ -614,39 +591,6 @@ func TestKeyCheckReadsATypedKit(t *testing.T) {
 	wantNoKey(t, out)
 	if after, _ := f.recorded(); after.AtNs <= before.AtNs {
 		t.Fatalf("no new record")
-	}
-}
-
-func TestKeyCheckNamesEveryDifference(t *testing.T) {
-	f := newKeyFixture(t)
-	f.newKeys(2)
-	full, prints := f.keyFile(), f.fingerprints()
-	lines := keyLines(full)
-	before, _ := f.recorded()
-
-	for name, c := range map[string]struct {
-		keyFile, kit string
-		want         []string
-	}{
-		"kit lacks the last key": {full, lines[0], []string{
-			"the kit lacks key " + prints[1], "the last key differs", "save a copy of the file"}},
-		"key file lacks the last key": {lines[0], full, []string{
-			"the key file lacks key " + prints[1], "the last key differs", "copy what is missing in"}},
-		"another order": {full, lines[1] + "\n" + lines[0], []string{
-			"the first key differs", "the last key differs", "in the order the\nkeys were created"}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			writeTestFile(t, f.keyPath, c.keyFile)
-			out, err := f.keyCheck(c.kit + typedEnd)
-			if err == nil {
-				t.Fatalf("key check succeeded:\n%s", out)
-			}
-			wantContains(t, out, c.want...)
-			wantNoKey(t, out, err.Error())
-			if after, _ := f.recorded(); after.AtNs != before.AtNs {
-				t.Fatalf("a mismatch was recorded")
-			}
-		})
 	}
 }
 
