@@ -471,9 +471,8 @@ func validateOffloadRequires(names []string) error {
 
 // rejectUnsatisfiableOffloadRequires fails config load when offload_requires
 // names a locally-configured destination that can never contribute a
-// durability component the offload gate accepts — the structural case being
-// an sftp mirror, which reads nothing back and records no fingerprint
-// (Destination.CanEverGateOffload). offload_requires is a
+// durability component the offload gate accepts — an sftp mirror or a kopia
+// repository (Destination.CanEverGateOffload). offload_requires is a
 // conjunction, so a single such target makes every file undeletable
 // forever: a policy error, not a pending state. Catching it here is fail-early — before, it was found
 // only at the first offload (#121's pre-check) or never (friction log F21).
@@ -491,7 +490,7 @@ func rejectUnsatisfiableOffloadRequires(names []string, dests map[string]*Destin
 			continue
 		}
 		if capable, reason := d.CanEverGateOffload(); !capable {
-			return fmt.Errorf("offload_requires names %q, which can never satisfy the durability gate (%s); require a local mirror, a packed destination, a kopia repository, or a peer node instead", n, reason)
+			return fmt.Errorf("offload_requires names %q, which can never satisfy the durability gate (%s); take the name out of offload_requires, or name a destination that can prove files: a local mirror, a packed destination, or a peer node", n, reason)
 		}
 	}
 	return nil

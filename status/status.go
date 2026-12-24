@@ -418,7 +418,8 @@ type Durability struct {
 	LocalContent bool
 	// Covered is true when the target's durability vector covers this
 	// node's highest local origin run — every locally-originated present
-	// content is recorded durable there.
+	// content is recorded durable there. A kopia-verify component leaves an
+	// offload-required target uncovered.
 	Covered bool
 	// Method is the verify method behind the covering component (blake3,
 	// peer-blake3, kopia-verify, presence+size, size+mtime), or "" when

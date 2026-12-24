@@ -344,7 +344,7 @@ func (g *gate) freshnessFailure(ctx context.Context, target string, row store.Fi
 // methodVerified reports whether the target's component for this row
 // rests on genuine content verification.
 //
-// A peer-blake3 or kopia-verify component passes directly. A presence+size
+// A peer-blake3 component passes directly. A presence+size
 // component, and a fingerprint-verified one this node advanced itself, pass
 // for a row only while a verified fingerprint backs that row's content on
 // the target: a remote_objects row, a remote_packs row for the content's
@@ -355,8 +355,8 @@ func (g *gate) freshnessFailure(ctx context.Context, target string, row store.Fi
 // was decided at pull time, where that method survives only when the peer
 // relayed a positive verify cadence for the destination.
 //
-// Any other method (a size+mtime push or an unknown/pre-v19 component)
-// does not gate.
+// Any other method (a kopia-verify or size+mtime push, or an unknown/pre-v19
+// component) does not gate.
 func (g *gate) methodVerified(ctx context.Context, target string, comp component, row store.FileRow) (bool, error) {
 	switch comp.method {
 	case store.VerifyMethodFingerprint:

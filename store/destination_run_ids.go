@@ -55,14 +55,10 @@ const (
 //
 // VerifyMethodFingerprint is excluded: the offload gate decides it by the
 // component's provenance, reading each file's own fingerprint for a
-// component this node advanced.
+// component this node advanced. VerifyMethodKopia is excluded: it speaks for
+// one snapshot, which kopia expires by its own rules.
 func ContentVerifiedMethod(method string) bool {
-	switch method {
-	case VerifyMethodPeer, VerifyMethodKopia:
-		return true
-	default:
-		return false
-	}
+	return method == VerifyMethodPeer
 }
 
 // KnownVerifyMethod reports whether method is one of the defined
