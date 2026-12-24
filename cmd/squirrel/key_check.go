@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -54,27 +53,12 @@ func runKeyCheck(cmd *cobra.Command) error {
 	if err != nil {
 		return err
 	}
-	if !noKey && len(bytes.TrimSpace(kit)) == 0 {
-		return c.nothingPasted()
-	}
-	return c.checkAfterPaste(kit, typed)
+	return c.checkAfterPaste(kit, typed, noKey)
 }
 
-// nothingPasted answers an empty paste over a key file that was there when
-// the command asked for it.
-func (c keyCheck) nothingPasted() error {
-	check, err := c.s.LatestKitCheck(c.cmd.Context())
-	if err != nil {
-		return err
-	}
-	file := status.InspectKeyFile(c.path)
-	if line := cmp.Or(file.Trouble(), file.LackingLine(check)); line != "" {
-		return errors.New(line)
-	}
-	return fmt.Errorf("the kit: %w; nothing is recorded. With no kit left, save the key file as a new one and check that", keys.ErrNoKey)
-}
-
-func (c keyCheck) checkAfterPaste(kit []byte, typed bool) error {
+// checkAfterPaste reads the key file and the record as they are now. noKey is
+// what the prompt was asked for.
+func (c keyCheck) checkAfterPaste(kit []byte, typed, noKey bool) error {
 	file := status.InspectKeyFile(c.path)
 	if trouble := file.Trouble(); trouble != "" {
 		return errors.New(trouble)
@@ -83,7 +67,13 @@ func (c keyCheck) checkAfterPaste(kit []byte, typed bool) error {
 	if err != nil {
 		return err
 	}
-	if file.NoKey() {
+	switch {
+	case !noKey && len(bytes.TrimSpace(kit)) == 0:
+		if lacking := file.LackingLine(check); lacking != "" {
+			return errors.New(lacking)
+		}
+		return fmt.Errorf("the kit: %w; nothing is recorded. With no kit left, save the key file as a new one and check that", keys.ErrNoKey)
+	case file.NoKey():
 		return c.withoutKeyFile(check, kit, typed)
 	}
 	return c.compare(file, check, kit)
