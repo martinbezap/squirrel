@@ -59,7 +59,7 @@ func (f *heldFixture) unheld(dests ...string) []string {
 		d.Name, d.Type = name, cmp.Or(d.Type, "local")
 		configured[name] = &d
 	}
-	rows, err := Unheld(context.Background(), f.s, f.vol.ID, configured, "gone")
+	rows, err := Unheld(context.Background(), f.s, UnheldOptions{VolumeID: f.vol.ID, Destinations: configured, Without: "gone"})
 	if err != nil {
 		f.t.Fatalf("Unheld: %v", err)
 	}

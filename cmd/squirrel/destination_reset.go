@@ -1,9 +1,11 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"slices"
 	"strconv"
@@ -12,7 +14,9 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/keys"
 	"github.com/mbertschler/squirrel/offload"
+	"github.com/mbertschler/squirrel/status"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/volmark"
 )
@@ -172,7 +176,7 @@ func printResetCounts(out io.Writer, c store.DestinationResetCounts) {
 // would forget while nothing else is proven to hold them.
 type offloadedOnly struct {
 	volume store.Volume
-	files  []store.FileRow
+	files  []offload.UnheldFile
 }
 
 // findOffloadedOnlyOn walks every volume of the index, in the config or not,
@@ -184,8 +188,12 @@ func findOffloadedOnlyOn(ctx context.Context, s *store.Store, cfg *config.Config
 	if err != nil {
 		return nil, 0, err
 	}
+	keyRefusal, err := status.KeyRefusal(ctx, s, keys.Path(cfg.Path))
+	if err != nil {
+		return nil, 0, err
+	}
 	for _, v := range volumes {
-		unheld, err := offload.Unheld(ctx, s, v.ID, cfg.Destinations, name)
+		unheld, err := offload.Unheld(ctx, s, offload.UnheldOptions{VolumeID: v.ID, Destinations: cfg.Destinations, Without: name, KeyRefusal: keyRefusal})
 		if err != nil {
 			return nil, 0, fmt.Errorf("check the offloaded files of volume %q: %w", v.Name, err)
 		}
@@ -251,6 +259,26 @@ func printOffloadedOnly(out io.Writer, name string, forgotten []offloadedOnly, l
 		if more := len(l.files) - limit; more > 0 {
 			fmt.Fprintf(out, "    … and %d more%s\n", more, cut)
 		}
+	}
+	printKeyRefused(out, forgotten)
+}
+
+// printKeyRefused says, per destination and reason, for how many of the listed
+// files keys keep a verified record from counting.
+func printKeyRefused(out io.Writer, forgotten []offloadedOnly) {
+	files := map[offload.KeyRefused]int{}
+	for _, l := range forgotten {
+		for _, f := range l.files {
+			for _, refused := range f.KeyRefused {
+				files[refused]++
+			}
+		}
+	}
+	byDestination := func(a, b offload.KeyRefused) int {
+		return cmp.Or(cmp.Compare(a.Destination, b.Destination), cmp.Compare(a.Summary, b.Summary))
+	}
+	for _, r := range slices.SortedFunc(maps.Keys(files), byDestination) {
+		fmt.Fprintf(out, "%q doesn't count for %d of them: the stored copy %s; %s\n", r.Destination, files[r], r.Summary, r.Advice)
 	}
 }
 
