@@ -77,8 +77,6 @@ func replace(path string, content []byte, next *File) error {
 	return syncDir(filepath.Dir(target))
 }
 
-// stage writes content to a new file beside target with mode 0600, flushes it
-// and returns its name.
 func stage(target string, content []byte) (string, error) {
 	f, err := os.CreateTemp(filepath.Dir(target), "."+filepath.Base(target)+"-*")
 	if err != nil {
@@ -98,11 +96,10 @@ func stage(target string, content []byte) (string, error) {
 	return f.Name(), nil
 }
 
-// publish gives staged the name target. Where target is free it links, which
-// fails if a file has appeared there since.
 func publish(staged, target string, next *File) error {
 	current, err := os.ReadFile(target)
 	if errors.Is(err, fs.ErrNotExist) {
+		// Unlike a rename, a link fails if a file has appeared since.
 		return os.Link(staged, target)
 	}
 	if err != nil {
@@ -114,7 +111,6 @@ func publish(staged, target string, next *File) error {
 	return os.Rename(staged, target)
 }
 
-// checkKeeps refuses next unless it starts with every key of current.
 func checkKeeps(next *File, current []byte) error {
 	old, err := Parse(current)
 	if errors.Is(err, ErrNoKey) {
@@ -123,10 +119,10 @@ func checkKeeps(next *File, current []byte) error {
 	if err != nil {
 		return fmt.Errorf("the file there now can't be read as a key file: %w", err)
 	}
-	prints := next.Fingerprints()
-	for i, print := range old.Fingerprints() {
-		if i >= len(prints) || prints[i] != print {
-			return fmt.Errorf("the new content lacks key %s of the file there now, or moves it", print)
+	kept := next.Fingerprints()
+	for i, want := range old.Fingerprints() {
+		if i >= len(kept) || kept[i] != want {
+			return fmt.Errorf("the new content lacks key %s of the file there now, or moves it", want)
 		}
 	}
 	return nil

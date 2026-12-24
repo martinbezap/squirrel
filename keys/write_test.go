@@ -271,20 +271,20 @@ func decrypt(sealed []byte, identities []age.Identity) (string, error) {
 
 func TestFilesFromBeforeAndAfterANewKeyOpen(t *testing.T) {
 	first := mustAddKey(t, nil)
-	old := mustParse(t, string(first))
-	new := mustParse(t, string(mustAddKey(t, first)))
-	before := encrypt(t, old.Recipient(), "before")
-	after := encrypt(t, new.Recipient(), "after")
+	oneKey := mustParse(t, string(first))
+	twoKeys := mustParse(t, string(mustAddKey(t, first)))
+	before := encrypt(t, oneKey.Recipient(), "before")
+	after := encrypt(t, twoKeys.Recipient(), "after")
 
 	for want, sealed := range map[string][]byte{"before": before, "after": after} {
-		if got, err := decrypt(sealed, new.Identities()); err != nil || got != want {
+		if got, err := decrypt(sealed, twoKeys.Identities()); err != nil || got != want {
 			t.Errorf("decrypt %s = %q, %v", want, got, err)
 		}
 	}
-	if _, err := decrypt(after, old.Identities()); err == nil {
+	if _, err := decrypt(after, oneKey.Identities()); err == nil {
 		t.Error("the old key opens a file written after the new one")
 	}
-	if old.NamingKey() != new.NamingKey() {
+	if oneKey.NamingKey() != twoKeys.NamingKey() {
 		t.Error("adding a key changed the naming key")
 	}
 }

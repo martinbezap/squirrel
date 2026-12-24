@@ -1,7 +1,7 @@
 // Package keys reads, creates and extends squirrel's key file: the hybrid
 // post-quantum age identities that open an encrypted destination, oldest
-// first. A copy of the file is the recovery kit, and stock age reads it as an
-// identity file.
+// first. A copy of the file is the recovery kit. What AddKey renders is an
+// age identity file, so stock age reads it.
 //
 // No error of this package holds any part of a line it was given.
 package keys

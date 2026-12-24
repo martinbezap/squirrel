@@ -25,14 +25,14 @@ func TestCompare(t *testing.T) {
 		"the same":                 {string(two), string(two), Comparison{}},
 		"comments and blank lines": {string(two), keyA + "\r\n\r\n# mine\r\n" + keyB, Comparison{}},
 		"kit lacks a key":          {string(two), string(one), Comparison{KitLacks: []string{b}}},
-		"file lacks a key":         {string(one), string(two), Comparison{FileLacks: []string{b}}},
+		"file lacks a key":         {string(one), string(two), Comparison{KeyFileLacks: []string{b}}},
 		"another first key": {
 			string(two), keyB + "\n" + keyA,
-			Comparison{FileFirst: a, KitFirst: b},
+			Comparison{KeyFileFirst: a, KitFirst: b},
 		},
 		"nothing in common": {
 			string(one), testKey,
-			Comparison{KitLacks: []string{a}, FileLacks: []string{testKeyTag}, FileFirst: a, KitFirst: testKeyTag},
+			Comparison{KitLacks: []string{a}, KeyFileLacks: []string{testKeyTag}, KeyFileFirst: a, KitFirst: testKeyTag},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
