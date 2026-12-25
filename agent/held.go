@@ -66,6 +66,8 @@ func heldDigests(files []syncproto.HeldFile) ([][]byte, error) {
 
 // heldAnswers looks for an open offload of the volume before it reads the index
 // and the disk: a run that ends between the two has then left its mark on both.
+// A run that an agent's start has ended leaves no mark, and its offload stops
+// before its next file.
 func (r *peerSyncRouter) heldAnswers(ctx context.Context, body syncproto.HeldRequest, digests [][]byte, root *os.Root) ([]syncproto.HeldAnswer, error) {
 	v, err := r.srv.store.GetVolumeByName(ctx, body.Volume)
 	if err != nil {
