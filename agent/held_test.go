@@ -46,7 +46,7 @@ func touch(t *testing.T, path string) {
 
 // heldServer indexes one file per case and then changes the disk under the
 // index.
-func heldServer(t *testing.T) (*Server, string) {
+func heldServer(t *testing.T) *Server {
 	t.Helper()
 	ctx := context.Background()
 	root := t.TempDir()
@@ -90,7 +90,7 @@ func heldServer(t *testing.T) (*Server, string) {
 	if err := os.Symlink(outside, filepath.Join(root, "linked")); err != nil {
 		t.Fatal(err)
 	}
-	return srv, root
+	return srv
 }
 
 func markFreed(t *testing.T, srv *Server, rel string) {
@@ -114,7 +114,7 @@ func markFreed(t *testing.T, srv *Server, rel string) {
 }
 
 func TestHeldAnswers(t *testing.T) {
-	srv, _ := heldServer(t)
+	srv := heldServer(t)
 	const changed = "the file on its disk changed since it was indexed"
 	cases := []struct {
 		file syncproto.HeldFile
@@ -163,7 +163,7 @@ func TestHeldAnswers(t *testing.T) {
 }
 
 func TestHeldRefusesBadRequests(t *testing.T) {
-	srv, _ := heldServer(t)
+	srv := heldServer(t)
 	cases := []struct {
 		volume string
 		file   syncproto.HeldFile

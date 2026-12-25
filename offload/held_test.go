@@ -44,7 +44,7 @@ func (f *heldFixture) write(name, content string) {
 func (f *heldFixture) offload() {
 	f.t.Helper()
 	seedVector(f.t, f.s, f.vol.ID, "gone", selfNode(f.t, f.s).ID, indexVolume(f.t, f.s, f.root).RunID)
-	rep, err := Offload(context.Background(), f.s, f.root, Options{Name: volName, Paths: []string{"a.txt"}, Require: []string{"gone"}})
+	rep, err := Offload(context.Background(), f.s, f.root, Options{Name: volName, Paths: []string{"a.txt"}, Require: []string{"gone"}, Machines: holdsAll("gone")})
 	if err != nil {
 		f.t.Fatalf("Offload: %v", err)
 	}

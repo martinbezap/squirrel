@@ -1,11 +1,12 @@
 // Package offload deletes local file bytes whose content is provably
 // durable on every target the volume's offload policy requires. It is
 // the only place squirrel ever deletes user data: the gate is evaluated
-// entirely offline against the local index (the durability version
-// vectors in destination_run_ids that this node recorded itself), every
-// candidate is re-verified against the on-disk bytes
-// immediately before the unlink, and the operation is recorded as a
-// kind='offload' run with each touched row flipped present → offloaded.
+// against the local index (the durability version vectors in
+// destination_run_ids that this node recorded itself), each required
+// machine is asked which of the files it still has right before they go,
+// every candidate is re-verified against the on-disk bytes immediately
+// before the unlink, and the operation is recorded as a kind='offload'
+// run with each touched row flipped present → offloaded.
 package offload
 
 import (
@@ -15,6 +16,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -44,6 +46,7 @@ type Options struct {
 	Require []string
 	// RequireDests carries the resolved destination config for each
 	// required target that is configured locally, keyed by target name.
+	// Entries for other names are ignored.
 	// Offload consults it up front to fail fast when a required target is
 	// structurally incapable of ever satisfying the durability gate (see
 	// checkTargetsCanGate), and the gate reads a target in it as a
@@ -54,6 +57,10 @@ type Options struct {
 	// KeyRefusal judges the keys an upload record names. Without it, no file
 	// that needs a key is deleted.
 	KeyRefusal KeyRefusal
+	// Machines asks a required target that is a peer node which of the files
+	// it still has, keyed by target name. A required target that is in
+	// neither RequireDests nor Machines frees nothing.
+	Machines map[string]AskHeld
 	// MaxEvidenceAge, when positive, refuses any required target whose
 	// durability evidence was last re-verified longer ago than this in
 	// wall-clock time (issue #131). Zero disables the time-based
@@ -61,9 +68,9 @@ type Options struct {
 	// behaves exactly as before.
 	MaxEvidenceAge time.Duration
 	// DryRun evaluates and reports the per-file gate decisions from the
-	// index alone: no runs row, no file reads, no deletions, no status
-	// flips. Disk-drift checks only happen on a real run, immediately
-	// before each unlink.
+	// index and the required machines' answers: no runs row, no file reads
+	// here, no deletions, no status flips. Disk-drift checks only happen on
+	// a real run, immediately before each unlink.
 	DryRun bool
 }
 
@@ -176,9 +183,10 @@ func Offload(ctx context.Context, s *store.Store, root string, opts Options) (re
 	}
 	candidates, misses := selectCandidates(rows, selectors, opts.OlderThan, now)
 	report.SelectorMisses = misses
+	a := &asker{gate: g, volume: opts.Name, machines: opts.Machines, silent: map[string]Failure{}}
 
 	if opts.DryRun {
-		err := evaluateOnly(ctx, g, candidates, &report)
+		err := evaluateOnly(ctx, a, candidates, &report)
 		report.summarise(opts.Require)
 		return report, err
 	}
@@ -188,9 +196,9 @@ func Offload(ctx context.Context, s *store.Store, root string, opts Options) (re
 		return report, err
 	}
 	report.RunID = runID
-	defer func() { finishRun(ctx, s, runID, &report, err) }()
+	defer func() { finishRun(context.WithoutCancel(ctx), s, runID, &report, err) }()
 
-	err = offloadFiles(ctx, s, g, root, vol.ID, runID, candidates, &report)
+	err = offloadFiles(ctx, s, a, root, vol.ID, runID, candidates, &report)
 	report.summarise(opts.Require)
 	return report, err
 }
@@ -334,22 +342,20 @@ func matchSelector(p string, selectors []string) (string, bool) {
 	return "", false
 }
 
-// evaluateOnly is the dry-run body: gate decisions straight from the
-// index.
-func evaluateOnly(ctx context.Context, g *gate, candidates []store.FileRow, report *Report) error {
-	for _, row := range candidates {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		failures, err := g.check(ctx, row)
+// evaluateOnly is the dry-run body: the decisions a real run would take now.
+func evaluateOnly(ctx context.Context, a *asker, candidates []store.FileRow, report *Report) error {
+	for batch := range slices.Chunk(candidates, heldBatchFiles) {
+		failures, err := a.refusals(ctx, batch)
 		if err != nil {
 			return err
 		}
-		if len(failures) > 0 {
-			report.record(FileResult{Path: row.Path, Outcome: OutcomeNotDurable, Failures: failures})
-			continue
+		for i, row := range batch {
+			if len(failures[i]) > 0 {
+				report.record(FileResult{Path: row.Path, Outcome: OutcomeNotDurable, Failures: failures[i]})
+				continue
+			}
+			report.record(FileResult{Path: row.Path, Outcome: OutcomeOffloaded})
 		}
-		report.record(FileResult{Path: row.Path, Outcome: OutcomeOffloaded})
 	}
 	return nil
 }
@@ -389,16 +395,9 @@ func finishRun(ctx context.Context, s *store.Store, runID int64, report *Report,
 	}
 }
 
-// offloadFiles is the real-run body. Each candidate independently
-// passes the gate, survives the pre-unlink verification, is unlinked,
-// and only then has its row flipped present → offloaded with
-// last_seen_run_id = the offload run. The unlink-then-flip order means
-// an 'offloaded' row is always the record of a deletion that actually
-// happened; a crash in the window between the two leaves a 'present'
-// row whose file is gone, which the next index run surfaces as
-// 'missing' — a loud, truthful drift signal for an unrecorded but
-// durability-gated deletion.
-func offloadFiles(ctx context.Context, s *store.Store, g *gate, root string, volumeID, runID int64, candidates []store.FileRow, report *Report) error {
+// offloadFiles is the real-run body. Each batch is judged and its machines
+// asked right before its files go.
+func offloadFiles(ctx context.Context, s *store.Store, a *asker, root string, volumeID, runID int64, candidates []store.FileRow, report *Report) error {
 	dir, err := os.OpenRoot(root)
 	if err != nil {
 		return fmt.Errorf("open volume root: %w", err)
@@ -406,34 +405,43 @@ func offloadFiles(ctx context.Context, s *store.Store, g *gate, root string, vol
 	defer func() { _ = dir.Close() }()
 
 	buf := make([]byte, hashReadBufferSize)
-	for _, row := range candidates {
-		if err := ctx.Err(); err != nil {
+	for batch := range slices.Chunk(candidates, heldBatchFiles) {
+		failures, err := a.refusals(ctx, batch)
+		if err != nil {
 			return err
 		}
-		failures, err := g.check(ctx, row)
-		if err != nil {
-			return fmt.Errorf("gate %s: %w", row.Path, err)
+		for i, row := range batch {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if len(failures[i]) > 0 {
+				report.record(FileResult{Path: row.Path, Outcome: OutcomeNotDurable, Failures: failures[i]})
+				continue
+			}
+			report.record(offloadFile(ctx, s, dir, volumeID, runID, row, buf))
 		}
-		if len(failures) > 0 {
-			report.record(FileResult{Path: row.Path, Outcome: OutcomeNotDurable, Failures: failures})
-			continue
-		}
-		drift, opErr := verifyAndRemove(dir, row, buf)
-		switch {
-		case opErr != nil:
-			report.record(FileResult{Path: row.Path, Outcome: OutcomeError, Detail: opErr.Error()})
-			continue
-		case drift != "":
-			report.record(FileResult{Path: row.Path, Outcome: OutcomeDrift, Detail: drift})
-			continue
-		}
-		if err := s.MarkOffloaded(ctx, volumeID, row.Path, row.ContentID, runID); err != nil {
-			report.record(FileResult{Path: row.Path, Outcome: OutcomeError, Detail: fmt.Sprintf(
-				"bytes removed but the status flip failed — the next index run will report the path as missing: %v", err),
-			})
-			continue
-		}
-		report.record(FileResult{Path: row.Path, Outcome: OutcomeOffloaded})
 	}
 	return nil
+}
+
+// offloadFile takes a file that passed: it survives the pre-unlink
+// verification, is unlinked, and only then has its row flipped present →
+// offloaded with last_seen_run_id = the offload run. The unlink-then-flip
+// order means an 'offloaded' row is always the record of a deletion that
+// actually happened; a crash in the window between the two leaves a 'present'
+// row whose file is gone, which the next index run surfaces as 'missing' — a
+// loud, truthful drift signal for an unrecorded but durability-gated deletion.
+func offloadFile(ctx context.Context, s *store.Store, dir *os.Root, volumeID, runID int64, row store.FileRow, buf []byte) FileResult {
+	drift, err := verifyAndRemove(dir, row, buf)
+	switch {
+	case err != nil:
+		return FileResult{Path: row.Path, Outcome: OutcomeError, Detail: err.Error()}
+	case drift != "":
+		return FileResult{Path: row.Path, Outcome: OutcomeDrift, Detail: drift}
+	}
+	if err := s.MarkOffloaded(ctx, volumeID, row.Path, row.ContentID, runID); err != nil {
+		return FileResult{Path: row.Path, Outcome: OutcomeError, Detail: fmt.Sprintf(
+			"bytes removed but the status flip failed — the next index run will report the path as missing: %v", err)}
+	}
+	return FileResult{Path: row.Path, Outcome: OutcomeOffloaded}
 }

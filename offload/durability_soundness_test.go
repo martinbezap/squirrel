@@ -169,7 +169,7 @@ func TestOffloadFreshnessRefusesReacquiredFile(t *testing.T) {
 	}
 
 	rep, err := Offload(ctx, s, root, Options{
-		Name: volName, Paths: []string{"."}, Require: []string{"t1"},
+		Name: volName, Paths: []string{"."}, Require: []string{"t1"}, Machines: holdsAll("t1"),
 	})
 	if err != nil {
 		t.Fatalf("Offload: %v", err)
@@ -184,7 +184,7 @@ func TestOffloadFreshnessRefusesReacquiredFile(t *testing.T) {
 	// A fresh whole-volume push now covers the re-acquired path.
 	recordPush(t, s, v.ID, "t1")
 	rep, err = Offload(ctx, s, root, Options{
-		Name: volName, Paths: []string{"."}, Require: []string{"t1"},
+		Name: volName, Paths: []string{"."}, Require: []string{"t1"}, Machines: holdsAll("t1"),
 	})
 	if err != nil {
 		t.Fatalf("Offload after fresh push: %v", err)
@@ -204,7 +204,7 @@ func TestOffloadFreshnessRefusesUnpushedTarget(t *testing.T) {
 	seedVerifiedComponent(t, s, v.ID, "t1", selfNode(t, s).ID, idx.RunID)
 
 	rep, err := Offload(context.Background(), s, root, Options{
-		Name: volName, Paths: []string{"."}, Require: []string{"t1"},
+		Name: volName, Paths: []string{"."}, Require: []string{"t1"}, Machines: holdsAll("t1"),
 	})
 	if err != nil {
 		t.Fatalf("Offload: %v", err)
@@ -268,7 +268,7 @@ func TestOffloadPresenceSizeUnverifiedFingerprintHeldOut(t *testing.T) {
 	}
 
 	rep, err := Offload(ctx, s, root, Options{
-		Name: volName, Paths: []string{"."}, Require: []string{"offsite"},
+		Name: volName, Paths: []string{"."}, Require: []string{"offsite"}, Machines: holdsAll("offsite"),
 	})
 	if err != nil {
 		t.Fatalf("Offload: %v", err)
@@ -288,7 +288,7 @@ func TestOffloadPeerComponentGates(t *testing.T) {
 	seedVector(t, s, v.ID, "t1", selfNode(t, s).ID, idx.RunID)
 
 	rep, err := Offload(context.Background(), s, root, Options{
-		Name: volName, Paths: []string{"."}, Require: []string{"t1"},
+		Name: volName, Paths: []string{"."}, Require: []string{"t1"}, Machines: holdsAll("t1"),
 	})
 	if err != nil {
 		t.Fatalf("Offload: %v", err)
@@ -369,7 +369,7 @@ func TestOffloadDurableFileStillPasses(t *testing.T) {
 	seedVector(t, s, v.ID, "t2", self.ID, idx.RunID)
 
 	rep, err := Offload(ctx, s, root, Options{
-		Name: volName, Paths: []string{"."}, Require: []string{"t1", "t2"},
+		Name: volName, Paths: []string{"."}, Require: []string{"t1", "t2"}, Machines: holdsAll("t1", "t2"),
 	})
 	if err != nil {
 		t.Fatalf("Offload: %v", err)
@@ -399,7 +399,7 @@ func TestOffloadIgnoresPulledRecords(t *testing.T) {
 	}
 	recordPush(t, s, v.ID, "t1")
 
-	rep, err := Offload(ctx, s, root, Options{Name: volName, Paths: []string{"."}, Require: []string{"t1"}})
+	rep, err := Offload(ctx, s, root, Options{Name: volName, Paths: []string{"."}, Require: []string{"t1"}, Machines: holdsAll("t1")})
 	if err != nil {
 		t.Fatalf("Offload: %v", err)
 	}

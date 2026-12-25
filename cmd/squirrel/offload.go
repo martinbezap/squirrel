@@ -12,6 +12,7 @@ import (
 	"github.com/mbertschler/squirrel/keys"
 	"github.com/mbertschler/squirrel/offload"
 	"github.com/mbertschler/squirrel/status"
+	"github.com/mbertschler/squirrel/sync"
 )
 
 // newOffloadCmd returns the `squirrel offload <volume> [path...]` cobra
@@ -73,7 +74,8 @@ func runOffload(cmd *cobra.Command, volumeName string, paths []string, olderThan
 		Paths:          paths,
 		OlderThan:      olderThan,
 		Require:        vol.OffloadRequires,
-		RequireDests:   requiredDestinations(cfg, vol.OffloadRequires),
+		RequireDests:   cfg.Destinations,
+		Machines:       machineAskers(cfg),
 		KeyRefusal:     keyRefusal,
 		MaxEvidenceAge: vol.OffloadMaxEvidenceAge,
 		DryRun:         dryRun,
@@ -88,15 +90,12 @@ func runOffload(cmd *cobra.Command, volumeName string, paths []string, olderThan
 	return nil
 }
 
-// requiredDestinations resolves the volume's offload_requires target names
-// to their local destination configs, for the offload capability pre-check.
-// Names with no local destination are omitted.
-func requiredDestinations(cfg *config.Config, require []string) map[string]*config.Destination {
-	out := make(map[string]*config.Destination, len(require))
-	for _, name := range require {
-		if d, ok := cfg.Destinations[name]; ok {
-			out[name] = d
-		}
+// machineAskers returns, per declared node, the way offload asks it which
+// files it still has.
+func machineAskers(cfg *config.Config) map[string]offload.AskHeld {
+	out := make(map[string]offload.AskHeld, len(cfg.Nodes))
+	for name, node := range cfg.Nodes {
+		out[name] = sync.HeldAsker(node)
 	}
 	return out
 }

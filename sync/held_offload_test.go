@@ -1,0 +1,230 @@
+package sync
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/offload"
+	"github.com/mbertschler/squirrel/store"
+)
+
+// requiringNas is a laptop that requires nas before it frees a file, asks it
+// for real, and has sent it a.txt.
+func requiringNas(t *testing.T) *peerWord {
+	t.Helper()
+	p := setupPeerWord(t)
+	p.lapVol.OffloadRequires = []string{"nas"}
+	p.machines = map[string]offload.AskHeld{"nas": HeldAsker(p.nasNode)}
+	p.lapAdds(t, "a.txt", "a photo")
+	return p
+}
+
+// requireRefusal offloads a.txt and requires it kept by one refusal of this
+// kind.
+func (p *peerWord) requireRefusal(t *testing.T, kind offload.FailureKind) offload.Failure {
+	t.Helper()
+	const rel = "a.txt"
+	res := p.offload(t, rel)
+	if _, err := os.Lstat(filepath.Join(p.lapVol.Path, rel)); err != nil {
+		t.Fatalf("offload deleted %s: %v", rel, err)
+	}
+	if res.Outcome != offload.OutcomeNotDurable || len(res.Failures) != 1 || res.Failures[0].Kind != kind {
+		t.Fatalf("offload %s = %+v, want one %s refusal", rel, res, kind)
+	}
+	return res.Failures[0]
+}
+
+func nasRemoves(t *testing.T, p *peerWord) {
+	t.Helper()
+	if err := os.Remove(filepath.Join(p.nasVol.Path, "a.txt")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func nasRewrites(t *testing.T, p *peerWord) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(p.nasVol.Path, "a.txt"), []byte("edited on the nas"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func nasMoves(t *testing.T, p *peerWord) {
+	t.Helper()
+	if err := os.Rename(filepath.Join(p.nasVol.Path, "a.txt"), filepath.Join(p.nasVol.Path, "moved.txt")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func thenIndexed(lose func(*testing.T, *peerWord)) func(*testing.T, *peerWord) {
+	return func(t *testing.T, p *peerWord) {
+		t.Helper()
+		lose(t, p)
+		indexPics(t, p.nas, p.nasVol)
+	}
+}
+
+// nasFrees has nas offload a.txt on the proof of its own push to offsite.
+func nasFrees(t *testing.T, p *peerWord) {
+	t.Helper()
+	p.nasPushes(t)
+	rep, err := offload.Offload(context.Background(), p.nas, p.nasVol.Path, offload.Options{
+		Name: "pics", Paths: []string{"a.txt"}, Require: []string{"offsite"}, RequireDests: declared(p.offsite),
+	})
+	if err != nil || rep.Offloaded != 1 {
+		t.Fatalf("offload on nas: results=%+v err=%v", rep.Results, err)
+	}
+}
+
+// TestOffloadKeepsFileUntilThePeerHasItAgain: each way nas can lose a.txt keeps
+// it on the laptop, and what the refusal advises brings it back: nas indexes and
+// the laptop syncs.
+func TestOffloadKeepsFileUntilThePeerHasItAgain(t *testing.T) {
+	const (
+		gone    = "the file is gone from its disk"
+		missing = "its index marks the file missing"
+	)
+	cases := []struct {
+		name string
+		lose func(*testing.T, *peerWord)
+		why  string
+	}{
+		{"deleted", nasRemoves, gone},
+		{"deleted and indexed", thenIndexed(nasRemoves), missing},
+		{"changed", nasRewrites, "the file on its disk changed since it was indexed"},
+		{"changed and indexed", thenIndexed(nasRewrites), "it has other content at this path"},
+		{"moved", nasMoves, gone},
+		{"moved and indexed", thenIndexed(nasMoves), missing},
+		{"freed by nas", nasFrees, "it freed the file itself"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			p := requiringNas(t)
+			c.lose(t, p)
+			if f := p.requireRefusal(t, offload.FailureNotHeld); f.Detail != c.why {
+				t.Errorf("why = %q, want %q", f.Detail, c.why)
+			}
+
+			indexPics(t, p.nas, p.nasVol)
+			rep, err := SyncNode(context.Background(), p.lap, p.lapVol, p.nasNode, Options{})
+			if err != nil || rep.Status != store.RunStatusSuccess {
+				t.Fatalf("sync to nas: status=%q err=%v warnings=%v", rep.Status, err, rep.Warnings)
+			}
+			if res := p.offload(t, "a.txt"); res.Outcome != offload.OutcomeOffloaded {
+				t.Fatalf("offload after the sync = %+v, want it offloaded", res)
+			}
+			if got, err := os.ReadFile(filepath.Join(p.nasVol.Path, "a.txt")); err != nil || string(got) != "a photo" {
+				t.Fatalf("nas holds %q, %v; want the photo", got, err)
+			}
+		})
+	}
+}
+
+// TestOffloadKeepsFileGoneFromThePeersDisk: nas has not indexed since the file
+// was deleted, so another sync sends nothing and the file stays.
+func TestOffloadKeepsFileGoneFromThePeersDisk(t *testing.T) {
+	p := requiringNas(t)
+	nasRemoves(t, p)
+	p.lapAdds(t, "b.txt", "another photo")
+
+	p.requireRefusal(t, offload.FailureNotHeld)
+}
+
+// TestOffloadKeepsFileAnotherMachineReplaced: desk sends its own a.txt to nas,
+// which freezes the path, so the laptop's next sync says why it can't send.
+func TestOffloadKeepsFileAnotherMachineReplaced(t *testing.T) {
+	p := requiringNas(t)
+	ctx := context.Background()
+	desk := openStoreWithName(t, filepath.Join(t.TempDir(), "desk.db"), "desk")
+	deskVol := &config.Volume{Name: "pics", Path: t.TempDir(), SyncTo: []string{"nas"}}
+	if err := os.WriteFile(filepath.Join(deskVol.Path, "a.txt"), []byte("the desk photo"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	indexPics(t, desk, deskVol)
+	if _, err := SyncNode(ctx, desk, deskVol, p.nasNode, Options{}); err != nil {
+		t.Fatalf("sync desk to nas: %v", err)
+	}
+	p.requireRefusal(t, offload.FailureNotHeld)
+
+	indexPics(t, p.nas, p.nasVol)
+	rep, err := SyncNode(ctx, p.lap, p.lapVol, p.nasNode, Options{})
+	if err != nil || rep.Status != store.RunStatusPartial || len(rep.NodeContested) != 1 {
+		t.Fatalf("sync to nas: status=%q contested=%+v err=%v, want one refusal", rep.Status, rep.NodeContested, err)
+	}
+	p.requireRefusal(t, offload.FailureNotHeld)
+}
+
+// TestOffloadFreesFileThePeerOnlyTouched: the same bytes under a new time are
+// held, so a time alone never refuses a file for good.
+func TestOffloadFreesFileThePeerOnlyTouched(t *testing.T) {
+	p := requiringNas(t)
+	later := time.Now().Add(time.Hour)
+	if err := os.Chtimes(filepath.Join(p.nasVol.Path, "a.txt"), later, later); err != nil {
+		t.Fatal(err)
+	}
+
+	if res := p.offload(t, "a.txt"); res.Outcome != offload.OutcomeOffloaded {
+		t.Fatalf("offload a.txt = %+v, want it offloaded", res)
+	}
+}
+
+// TestOffloadKeepsFileWhenThePeerGivesNoAnswer: a machine that is down, and one
+// that runs without the request.
+func TestOffloadKeepsFileWhenThePeerGivesNoAnswer(t *testing.T) {
+	down := httptest.NewServer(nil)
+	down.Close()
+	older := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(older.Close)
+	cases := []struct{ name, endpoint, summary, detail string }{
+		{"down", down.URL, "nas can't be reached, so nothing is freed on its proof", "connect"},
+		{"older", older.URL, "nas gave no answer about the files it still has", "/v1/sync/held: status 404"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			p := requiringNas(t)
+			endpoint, err := url.Parse(c.endpoint)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p.machines["nas"] = HeldAsker(&config.Node{Name: "nas", Endpoint: endpoint, Token: "test-token"})
+
+			f := p.requireRefusal(t, offload.FailureNoAnswer)
+			if !strings.Contains(f.Summary, c.summary) || !strings.Contains(f.Detail, c.detail) {
+				t.Errorf("refusal = %q (%q), want %q (%q)", f.Summary, f.Detail, c.summary, c.detail)
+			}
+		})
+	}
+}
+
+// TestOffloadDryRunAsksAndWritesNothing: a dry run refuses what a real run
+// would, and neither machine gains a run.
+func TestOffloadDryRunAsksAndWritesNothing(t *testing.T) {
+	p := requiringNas(t)
+	nasRemoves(t, p)
+	ctx := context.Background()
+	runs := func(s *store.Store) int {
+		list, err := s.ListRuns(ctx, store.ListRunsOpts{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(list)
+	}
+	lapRuns, nasRuns := runs(p.lap), runs(p.nas)
+
+	rep, err := offload.Offload(ctx, p.lap, p.lapVol.Path, offload.Options{
+		Name: "pics", Paths: []string{"."}, Require: p.lapVol.OffloadRequires, Machines: p.machines, DryRun: true,
+	})
+	if err != nil || rep.NotDurable != 1 || rep.Offloaded != 0 {
+		t.Fatalf("dry run: %+v, %v; want one refusal", rep.Results, err)
+	}
+	if runs(p.lap) != lapRuns || runs(p.nas) != nasRuns {
+		t.Errorf("a dry run recorded a run")
+	}
+}
