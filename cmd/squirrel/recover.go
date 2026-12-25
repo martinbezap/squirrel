@@ -195,8 +195,31 @@ func printRecoveryPlan(out io.Writer, cfg *config.Config, plan recoverPlan, opts
 		}
 		fmt.Fprintf(out, "  squirrel prints the commands; pairing needs both machines, so it does not run them.\n")
 	}
+	printProofToRenew(out, cfg, plan.dest.Name)
 	if opts.Snapshot == "" && len(plan.snapshots) > 1 {
 		fmt.Fprintf(out, "\n(--snapshot <name> installs a different one; the newest is the default.)\n")
+	}
+}
+
+// printProofToRenew names each target beside from that the volumes push to and
+// whose proof can free a file, with the commands that renew what the recovered
+// index no longer counts.
+func printProofToRenew(out io.Writer, cfg *config.Config, from string) {
+	var lines []string
+	for _, name := range sortedKeys(cfg.Nodes) {
+		if len(volumesSyncingTo(cfg, name)) > 0 {
+			lines = append(lines, fmt.Sprintf("  %s: `squirrel sync --to %s`\n", name, name))
+		}
+	}
+	for _, name := range sortedKeys(cfg.Destinations) {
+		gates, _ := cfg.Destinations[name].CanEverGateOffload()
+		if gates && name != from && len(volumesSyncingTo(cfg, name)) > 0 {
+			lines = append(lines, fmt.Sprintf("  %s: `squirrel verify %s`, then `squirrel sync --to %s`\n", name, name, name))
+		}
+	}
+	if len(lines) > 0 {
+		fmt.Fprintf(out, "\nthe recovered index counts nothing it records about these, so offload frees no file that needs one of them.\n"+
+			"Once every volume is restored, renew each:\n%s", strings.Join(lines, ""))
 	}
 }
 
@@ -258,6 +281,7 @@ func executeRecovery(cmd *cobra.Command, cfg *config.Config, plan recoverPlan, o
 	if err != nil || !proceeded {
 		return err
 	}
+	defer printProofToRenew(out, cfg, plan.dest.Name)
 	proceeded, err = recoverVolumesPhase(cmd, cfg, plan, opts)
 	if err != nil || !proceeded {
 		return err
@@ -320,7 +344,10 @@ func recoverIndexPhase(cmd *cobra.Command, cfg *config.Config, plan recoverPlan,
 	// DB another process holds open, and preserves the outgoing one. Calling
 	// it rather than reimplementing is the point of the verb: the guided
 	// flow sequences the mechanisms, it does not fork them.
-	if err := runDBRestore(cmd, staged, opts.Force); err != nil {
+	withdraw := func(snapshot string) error {
+		return store.WithdrawSnapshotProof(cmd.Context(), snapshot, plan.dest.Name)
+	}
+	if err := runDBRestore(cmd, staged, opts.Force, withdraw); err != nil {
 		return false, fmt.Errorf("install recovered index: %w", err)
 	}
 	recordRecovery(cmd, plan)
@@ -356,7 +383,7 @@ func recordRecovery(cmd *cobra.Command, plan recoverPlan) {
 	if !plan.chosen.TakenAt.IsZero() {
 		takenAt = plan.chosen.TakenAt.UTC().Format(time.RFC3339)
 	}
-	note := fmt.Sprintf("snapshot=%s taken_at=%s volume=%s destination=%s",
+	note := fmt.Sprintf("snapshot=%s taken_at=%s volume=%s destination=%s proof_of_other_targets=withdrawn",
 		plan.chosen.Name, takenAt, plan.chosen.Volume, plan.dest.Name)
 	if err := s.AppendRunAudit(ctx, store.RunAuditEntry{
 		RunID: runID, Transition: store.TransitionRecoverIndex, Note: note,

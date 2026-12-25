@@ -70,7 +70,7 @@ func newDBRestoreCmd() *cobra.Command {
 		Short: "Replace the live index database with a previously taken snapshot",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runDBRestore(cmd, args[0], force)
+			return runDBRestore(cmd, args[0], force, nil)
 		},
 	}
 	cmd.Flags().BoolVar(&force, "force", false, "skip the running-agent check; required when another process legitimately holds the DB open")
@@ -130,7 +130,10 @@ func runDBCheck(cmd *cobra.Command) error {
 	return fmt.Errorf("integrity_check reported %d issue(s); restore from a backup or run SQLite's RECOVER", len(rows))
 }
 
-func runDBRestore(cmd *cobra.Command, snapshotPath string, force bool) error {
+// runDBRestore makes the snapshot the live index. prepare, when set, changes
+// the snapshot once it is known to be one this binary can install; its error
+// leaves the live index as it is.
+func runDBRestore(cmd *cobra.Command, snapshotPath string, force bool, prepare func(snapshotPath string) error) error {
 	cfg, _ := tryLoadConfig(cmd)
 	livePath, err := resolveDBPath(cmd, cfg)
 	if err != nil {
@@ -153,6 +156,11 @@ func runDBRestore(cmd *cobra.Command, snapshotPath string, force bool) error {
 	}
 	if snapshotVer != store.SchemaVersion {
 		return fmt.Errorf("snapshot is at schema v%d, binary expects v%d; downgrade the binary or migrate the snapshot first", snapshotVer, store.SchemaVersion)
+	}
+	if prepare != nil {
+		if err := prepare(snapshotAbs); err != nil {
+			return err
+		}
 	}
 
 	if !force {
