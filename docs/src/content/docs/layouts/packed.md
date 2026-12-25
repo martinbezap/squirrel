@@ -78,7 +78,9 @@ Before a push leaves a file out because the destination records it, squirrel
 lists `objects/` and `packs/` at the root and looks for every recorded object and
 pack, at the size it has there, which on an encrypted destination is that of the
 encrypted file. Each one the root lacks loses its verified mark, so
-[`offload`](/squirrel/guides/offloading/) no longer deletes a file on its word.
+[`offload`](/squirrel/guides/offloading/) no longer deletes a file on its word,
+and taking that mark
+[raises the destination's alarm](/squirrel/guides/verification/#a-mismatch-latches-an-alarm).
 If a present file of the volume needs one, the push is also refused before it
 sends anything. `--dry-run` is refused the same way, and writes nothing.
 [Repairing a lost object or pack](/squirrel/guides/verification/#repairing-a-lost-object-or-pack)

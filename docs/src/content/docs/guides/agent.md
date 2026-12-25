@@ -25,7 +25,9 @@ The agent requires an `[agent]` block in config.
   `verify_every` cadence (per-destination, or
   an `[agent]` default) — the same pass as
   [`squirrel verify`](/squirrel/guides/verification/), recorded as an `audit`
-  run. Offsite bitrot detection stops depending on anyone typing it.
+  run. Offsite bitrot detection stops depending on anyone typing it. A check
+  that finds [another one of the destination running](/squirrel/guides/verification/#one-check-of-a-destination-at-a-time)
+  is logged as `scheduler.skipped` and stays due for the next tick.
 - **Scheduled durability pull** — refreshes what a peer reports about its
   destinations on its `pull_durability_every` cadence, independent of any sync,
   so [`status`](/squirrel/reference/cli/#squirrel-status) on a receive-only node

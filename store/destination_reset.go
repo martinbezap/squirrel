@@ -31,10 +31,8 @@ func (c DestinationResetCounts) Total() int64 {
 // an empty run.
 func (c DestinationResetCounts) Empty() bool { return c.Total() == 0 }
 
-// rowQuerier is the subset of *sql.DB and *sql.Tx that
-// countDestinationRecordedState needs, so the same count runs read-only on
-// the DB (the dry-run preview) and inside the reset transaction (the note
-// the run records).
+// rowQuerier is the single-row read of *sql.DB and *sql.Tx, for a query
+// that runs both on its own and inside a transaction.
 type rowQuerier interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
