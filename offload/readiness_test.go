@@ -177,7 +177,7 @@ func TestBulkReadsRefuseWhatPerFileReadsRefuse(t *testing.T) {
 			t.Fatal(err)
 		}
 		if bulk {
-			if err := g.readInBulk(ctx); err != nil {
+			if err := g.readInBulk(ctx, presentContents(rows)); err != nil {
 				t.Fatal(err)
 			}
 		}

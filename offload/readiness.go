@@ -73,7 +73,7 @@ func Readiness(ctx context.Context, s *store.Store, opts ReadinessOptions) (Read
 	if err != nil {
 		return ReadinessReport{}, err
 	}
-	if err := g.readInBulk(ctx); err != nil {
+	if err := g.readInBulk(ctx, presentContents(rows)); err != nil {
 		return ReadinessReport{}, err
 	}
 	rep := ReadinessReport{Applicable: true, RefusedFiles: map[string]int{}}
@@ -101,11 +101,20 @@ func Readiness(ctx context.Context, s *store.Store, opts ReadinessOptions) (Read
 	return rep, nil
 }
 
-// readInBulk reads the introduction runs of the volume and the verified records
-// of each required destination at once, for a gate that only counts. Rows
-// loaded before the call have their run among them.
-func (g *gate) readInBulk(ctx context.Context) error {
-	runs, err := g.store.ContentIntroductionRunIDs(ctx, g.volumeID)
+func presentContents(rows map[string]store.FileRow) []int64 {
+	ids := make([]int64, 0, len(rows))
+	for _, row := range rows {
+		if row.Status == store.StatusPresent {
+			ids = append(ids, row.ContentID)
+		}
+	}
+	return ids
+}
+
+// readInBulk reads the introduction runs and the verified records on each
+// required destination of contentIDs at once, for a gate that only counts.
+func (g *gate) readInBulk(ctx context.Context, contentIDs []int64) error {
+	runs, err := g.store.ContentIntroductionRunIDs(ctx, g.volumeID, contentIDs)
 	if err != nil {
 		return err
 	}
@@ -114,7 +123,7 @@ func (g *gate) readInBulk(ctx context.Context) error {
 		if g.dests[target] == nil {
 			continue
 		}
-		if proofs[target], err = g.store.ContentProofKeysOn(ctx, target); err != nil {
+		if proofs[target], err = g.store.ContentProofKeysOn(ctx, target, contentIDs); err != nil {
 			return err
 		}
 	}

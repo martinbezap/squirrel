@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 )
 
@@ -102,21 +103,29 @@ func (s *Store) ContentProofKeys(ctx context.Context, contentID int64, destinati
 	return proofs, nil
 }
 
-// ContentProofKeysOn is ContentProofKeys for every content the destination has
-// a verified fingerprint of, keyed by content id.
-func (s *Store) ContentProofKeysOn(ctx context.Context, destination string) (map[int64][][]string, error) {
+// ContentProofKeysOn is ContentProofKeys for each of contentIDs, keyed by
+// content id.
+func (s *Store) ContentProofKeysOn(ctx context.Context, destination string, contentIDs []int64) (map[int64][][]string, error) {
+	ids, err := json.Marshal(contentIDs)
+	if err != nil {
+		return nil, fmt.Errorf("encode content ids: %w", err)
+	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT content_id, COALESCE(key_fingerprints, '') FROM remote_objects
-		WHERE destination = ?1 AND checksum IS NOT NULL AND verified_at_ns IS NOT NULL
+		WITH named AS MATERIALIZED (SELECT DISTINCT value AS content_id FROM json_each(?2))
+		SELECT o.content_id, COALESCE(o.key_fingerprints, '') FROM named
+		CROSS JOIN remote_objects o ON o.content_id = named.content_id
+		WHERE o.destination = ?1 AND o.checksum IS NOT NULL AND o.verified_at_ns IS NOT NULL
 		UNION ALL
-		SELECT pm.content_id, COALESCE(rp.key_fingerprints, '') FROM remote_packs rp
-		JOIN pack_members pm ON pm.pack_id = rp.pack_id
+		SELECT pm.content_id, COALESCE(rp.key_fingerprints, '') FROM named
+		CROSS JOIN pack_members pm ON pm.content_id = named.content_id
+		JOIN remote_packs rp ON rp.pack_id = pm.pack_id
 		WHERE rp.destination = ?1 AND rp.checksum IS NOT NULL AND rp.verified_at_ns IS NOT NULL
 		UNION ALL
-		SELECT DISTINCT content_id, '' FROM remote_paths
-		WHERE destination = ?1 AND state IN ('live', 'displaced')
-		  AND checksum IS NOT NULL AND verified_at_ns IS NOT NULL
-	`, destination)
+		SELECT DISTINCT p.content_id, '' FROM named
+		CROSS JOIN remote_paths p ON p.content_id = named.content_id
+		WHERE p.destination = ?1 AND p.state IN ('live', 'displaced')
+		  AND p.checksum IS NOT NULL AND p.verified_at_ns IS NOT NULL
+	`, destination, string(ids))
 	if err != nil {
 		return nil, fmt.Errorf("lookup content fingerprints on %q: %w", destination, err)
 	}

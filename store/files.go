@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"iter"
@@ -316,15 +317,21 @@ func (s *Store) ContentIntroductionRunID(ctx context.Context, volumeID, contentI
 	return run.Int64, nil
 }
 
-// ContentIntroductionRunIDs is ContentIntroductionRunID for every content of
-// the volume, keyed by content id.
-func (s *Store) ContentIntroductionRunIDs(ctx context.Context, volumeID int64) (map[int64]int64, error) {
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT f.content_id, MIN(f.first_seen_run_id) FROM files f
-		 JOIN folders fo ON fo.id = f.folder_id
-		 WHERE fo.volume_id = ?
-		 GROUP BY f.content_id`,
-		volumeID)
+// ContentIntroductionRunIDs is ContentIntroductionRunID for each of
+// contentIDs, keyed by content id.
+func (s *Store) ContentIntroductionRunIDs(ctx context.Context, volumeID int64, contentIDs []int64) (map[int64]int64, error) {
+	ids, err := json.Marshal(contentIDs)
+	if err != nil {
+		return nil, fmt.Errorf("encode content ids: %w", err)
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		WITH named AS MATERIALIZED (SELECT DISTINCT value AS content_id FROM json_each(?2))
+		SELECT f.content_id, MIN(f.first_seen_run_id) FROM named
+		CROSS JOIN files f ON f.content_id = named.content_id
+		JOIN folders fo ON fo.id = f.folder_id
+		WHERE fo.volume_id = ?1
+		GROUP BY f.content_id`,
+		volumeID, string(ids))
 	if err != nil {
 		return nil, fmt.Errorf("content introduction runs: %w", err)
 	}
