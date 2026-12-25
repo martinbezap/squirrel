@@ -244,8 +244,10 @@ A problem in phase 1, or a folder that cannot be claimed, stops the sequence
 and says why. A volume whose restore fails does not hold up the others:
 `recover` goes on with the remaining volumes, then names the ones that failed and
 skips phase 3. Fix the cause and run `recover` again: it finishes the restore.
-A volume the installed index
-[doesn't know](#two-machines-on-one-root) is named the same way.
+A volume that gets nothing back is
+named the same way when the installed index
+[doesn't know it](#two-machines-on-one-root) or records its files as deleted, and
+the error offers another index copy of it.
 Interrupting `recover` stops it at once, except at a `[y/N]` prompt, where it
 stops only after you press Enter.
 
@@ -264,22 +266,25 @@ each time. Nothing is overwritten.
 ### Offloaded files the new index would forget
 
 A file [offloaded](/squirrel/guides/offloading/) since the fetched index copy was
-taken is gone from disk, and the current index may be the only one that knows it.
-So before phase 1 replaces an index, it compares the two. An offloaded file is
-safe when the new index records it as offloaded too. It is also safe when this
-recovery brings it back: the new index records it as present, in a volume being
-restored, and as uploaded to the destination you recover from. For any other,
-`recover` changes nothing and ends with an error that names the volumes, the first
-files and the commands that bring them back:
+taken may be known only to the current index. So before phase 1 replaces an
+index, it compares the two. An offloaded file is safe when one of these is true:
+
+- it is on disk again at its path, with the size and modification time the index
+  recorded, or with the same content;
+- the new index records it as offloaded too;
+- this recovery brings it back: the new index records it as present, in a volume
+  being restored, and as uploaded to the destination you recover from.
+
+For any other, `recover` changes nothing and ends with an error that names the
+volumes, the first files and the command that brings them back:
 
 ```sh
-squirrel index photos
 squirrel restore photos --from cloudbox --in-place
-squirrel index photos
 ```
 
-Then run `recover` again. For files that can't be restored, or don't fit on the
-disk, add `--force`: it lists them, keeps the replaced index beside the new one,
+The restore replaces a file edited since the last index, and keeps the edited one
+under `.squirrel-restore-history/`. Then run `recover` again. For files that
+can't be restored, or don't fit on the disk, add `--force`: it lists them, keeps the replaced index beside the new one,
 and asks once more (`--yes` answers that too). `--force` also replaces an index
 that can't be read, and says that its offloaded files weren't checked.
 
@@ -299,9 +304,7 @@ A root per machine is simpler. With a shared one:
   that got nothing back, and that the copy records no successful sync of, is named
   in an error, with the command that installs that folder's own newest index copy.
   That second `recover` restores it, and names the first machine's folder: its
-  files stay on disk from the first run. If that first folder had offloaded files,
-  the second `recover` asks you to
-  [bring them back](#offloaded-files-the-new-index-would-forget) before it starts.
+  files stay on disk from the first run.
 - On a mirror both folders come back at once, because a restore reads the mirrored
   files when the index has no record of them.
 - Afterwards this machine can't push both folders to the shared root: a sync of
