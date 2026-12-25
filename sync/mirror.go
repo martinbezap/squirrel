@@ -111,7 +111,7 @@ func treeEmpty(ctx context.Context, tr transport, dir string, skip ...string) (b
 
 // checkRecords passes a mirror: `squirrel verify` is what looks at its
 // recorded copies.
-func (h *mirrorHandler) checkRecords(context.Context, int64, bool) error { return nil }
+func (h *mirrorHandler) checkRecords(context.Context, *Report, int64, int64) error { return nil }
 
 // firstPush refuses to start a volume's mirror over a volume directory
 // that already holds files squirrel has no record of writing — a tree

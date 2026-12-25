@@ -120,12 +120,11 @@ func (s *Store) RevertRemotePathsLive(ctx context.Context, ids ...int64) error {
 		WHERE id = ? AND state = 'displacing'`)
 }
 
-// MarkRemotePathsLost records that the rows' bytes are no longer where the
-// rows say: other bytes are there, or nothing. A withdrawn commit ends
-// here too, because its version never reached its path.
-func (s *Store) MarkRemotePathsLost(ctx context.Context, ids ...int64) error {
-	return s.transitionRemotePaths(ctx, ids, RemotePathLost, `
-		UPDATE remote_paths SET state = 'lost' WHERE id = ? AND state != 'lost'`)
+// WithdrawRemotePathCommits deletes committing rows whose versions never
+// reached their paths, so the destination never held those copies.
+func (s *Store) WithdrawRemotePathCommits(ctx context.Context, ids ...int64) error {
+	return s.transitionRemotePaths(ctx, ids, "withdrawn", `
+		DELETE FROM remote_paths WHERE id = ? AND state = 'committing'`)
 }
 
 // transitionRemotePaths applies one state transition to every id in one

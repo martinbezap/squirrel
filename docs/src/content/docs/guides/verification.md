@@ -15,6 +15,24 @@ With no argument, `verify` covers every [packed](/squirrel/layouts/packed/)
 destination and every [mirror](/squirrel/layouts/mirror/) in config.
 [Kopia](/squirrel/layouts/kopia/) destinations check themselves during sync.
 
+## One check of a destination at a time
+
+While you or the [agent](/squirrel/guides/agent/) check a destination, a second
+check of it does not start. It says
+`another check of this destination is running` and exits non-zero, and it records
+no run, raises no alarm and changes nothing in `status`. Run it again once the
+first one has ended. On a mirror a pass re-reads only part of the copies, so your
+run may not read the ones the first one did. `verify` with no argument still
+checks the other destinations, and the agent tries a check it had to skip again
+on its next tick.
+
+A check that was killed, or that a power cut ended, holds nothing back: the
+operating system drops its lock, so the next check starts at once. The killed one
+can show as `running` in [`squirrel runs`](/squirrel/concepts/runs/) until the
+agent next starts or you close it with `squirrel runs fail <id>`. The lock is an
+empty `….verify-….lock` file next to the index database, one per destination.
+Leave these files in place.
+
 ## What a pass can tell you
 
 | Destination | A pass checks |
@@ -129,6 +147,10 @@ or changed, then fails and renews no evidence. It stops at once, changing nothin
 more, when a volume's marker can't be read any more: the disk or the server is
 gone.
 
+A pass also counts a file as `unchecked`, on any destination, when its record
+changed while the pass ran, for example because a refused sync took away its
+verified mark. The file is left to a later pass.
+
 A pass first reads each volume's `.squirrel-volume` marker and stops, checking
 nothing, when one is missing: an unmounted disk must not read as every copy
 gone. Each pass is recorded as an `audit` run, with the destination and counters
@@ -155,9 +177,9 @@ A push refuses when the destination no longer shows the last successful sync: a
 example because an older copy of the root is in its place, or the layout was
 switched. The root may lack files of any volume, so the refusal takes the
 verified mark off every copy recorded on the destination, in every volume, and
-[offload](/squirrel/guides/offloading/) frees nothing on their strength. It
-records no copy as lost and raises no alarm. A `--dry-run` refuses too and
-changes nothing, so offload goes on trusting the records until a sync has
+[offload](/squirrel/guides/offloading/) frees nothing on their strength. On a
+mirror it records no copy as lost and raises no alarm. A `--dry-run` refuses too
+and changes nothing, so offload goes on trusting the records until a sync has
 refused.
 
 Put the right root and layout back and run `squirrel verify <destination>` once.
@@ -167,14 +189,16 @@ recorded hash, because it lost the command or `hash_algo` changed since the
 upload, confirms nothing: restore the command or set `hash_algo` back, then run
 `verify` again.
 
-A `verify` that ran while the wrong root was in place has recorded the copies
-missing there as lost. With the right root back, `verify` names the sync that
-writes them again; run it, then `verify` once more.
+On a mirror, a `verify` that ran while the wrong root was in place has recorded
+the copies missing there as lost. With the right root back, `verify` names the
+sync that writes them again; run it, then `verify` once more.
 
 ### A mirror copy is gone or changed
 
 The next sync writes it again if the file is unchanged here and its volume
-still syncs there. Once every lost copy is back, a pass clears the alarm:
+still syncs there. A sync that finds the loss itself can
+[raise the alarm](#a-mismatch-latches-an-alarm) too. Once every lost copy is
+back, a pass clears the alarm:
 
 ```sh
 squirrel sync <volume> --to <destination>
@@ -251,11 +275,12 @@ of that volume is refused. Two ways lead back:
 
 - **Put the right bytes back**, from a snapshot of the disk or the server, say,
   and run `squirrel verify <destination>`. The pass restores the verified mark
-  and the volume's evidence. This keeps every record. A file that only could not
-  be read needs no more than that pass, once it reads. For an object whose file
-  is still on this machine, a copy is enough: the object's name is the file's
-  BLAKE3, so `squirrel query <name>` shows the path, and you copy that file to
-  `objects/<name>` under the destination root.
+  and the volume's evidence, and a clean one clears the
+  [alarm](#a-mismatch-latches-an-alarm). This keeps every record. A file that
+  only could not be read needs no more than that pass, once it reads. For an
+  object whose file is still on this machine, a copy is enough: the object's name
+  is the file's BLAKE3, so `squirrel query <name>` shows the path, and you copy
+  that file to `objects/<name>` under the destination root.
 - **Send it again** from this machine:
   1. **Restore the offloaded files first.** Run `squirrel index <volume>`, so
      that the restore doesn't replace a file edited since the last index. Then
@@ -297,6 +322,37 @@ and in [`squirrel status`](/squirrel/reference/cli/#squirrel-status) until it is
 dealt with, so a corruption finding cannot scroll away in the runs list while
 later syncs push on as if nothing happened.
 
+A sync of a [mirror](#mirrors) raises it too. It looks at the paths it writes or
+confirms, and at what stands in their way, and a recorded copy it finds gone or
+changed there stops counting for its file. It raises the alarm when the volume
+holds that content in no file here. Otherwise it warns and writes the copy again,
+so in an emptied mirror folder it raises no alarm for files that are on this
+machine. It does for the old version of a file that was edited since its last
+sync, because that version is then nowhere. A sync doesn't look at files that
+are unchanged since the last one: `verify` finds those gone and raises the
+alarm, and the next sync writes them again.
+
+If a sync finds a loss while the file is still here, but fails before it writes
+the copy again, there is no alarm yet. Should you then delete or change the file,
+the alarm comes with the first sync after an
+[`index`](/squirrel/guides/indexing/) that records it. A `verify ack` covers
+every loss of a file that an `offload` had freed, or an `index` had recorded gone
+or changed, by then, and no later sync raises it again. That includes a loss no
+sync has raised yet, so before you acknowledge, read what a clean `verify` says
+the mirror still lacks. An acknowledged loss comes back once if you had deleted
+the file and a new one takes its path, if the file was restored and offloaded
+again before a sync wrote it to the mirror, or if its `offload` was killed and
+the run was closed only after the `ack`.
+
+A sync of a [packed](/squirrel/layouts/packed/) destination raises it when the
+root lacks a verified object or pack, also while a file here still holds the
+content, because no sync sends a recorded object or pack again. It names one
+affected file, also when it refuses the push. Deleting that file and syncing
+again leaves the alarm standing. After a `verify ack`, a later sync doesn't
+raise it for that object or pack again. On a
+[server without a hash command](#servers-without-a-hash-command) nothing is
+verified, and only `verify` raises it.
+
 Clear it either way:
 
 ```sh
@@ -307,6 +363,9 @@ squirrel verify ack archive          # or acknowledge it explicitly
 A clean pass leaves the alarm standing, and says why, when:
 
 - it counted files as `unchecked`;
+- an object or pack recorded there has lost its verified mark, for example
+  because a sync found it gone after the pass had checked it. The next
+  `verify` checks it again;
 - [`squirrel destination reset`](/squirrel/guides/recovery/#resetting-a-wrecked-destination)
   has since forgotten what was found;
 - a mirror lost a copy that no sync has written again, unless it holds the

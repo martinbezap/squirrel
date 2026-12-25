@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 )
 
@@ -56,11 +57,15 @@ func (s *Store) storedRemotePaths(ctx context.Context, where string, args ...any
 // lowercase hex, at atNs, and reports whether it did. A row that already
 // records a checksum must record this one — a read never replaces the
 // fingerprint it re-confirms — and a row a push moved since is left alone.
-func (s *Store) RecordRemotePathVerified(ctx context.Context, id int64, checksum string, atNs int64) (bool, error) {
+// wasVerified is whether the row held a proof when the pass listed it: such a
+// row is stamped only while it still holds one, so a proof withdrawn since
+// stays withdrawn.
+func (s *Store) RecordRemotePathVerified(ctx context.Context, id int64, checksum string, atNs int64, wasVerified bool) (bool, error) {
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE remote_paths SET checksum_algo = ?, checksum = ?, verified_at_ns = ?
 		WHERE id = ? AND state IN ('live', 'displaced') AND (checksum IS NULL OR checksum = ?)
-	`, ChecksumAlgoBlake3, checksum, atNs, id, checksum)
+		  AND (NOT ? OR verified_at_ns IS NOT NULL)
+	`, ChecksumAlgoBlake3, checksum, atNs, id, checksum, wasVerified)
 	if err != nil {
 		return false, fmt.Errorf("record verification of remote path %d: %w", id, err)
 	}
@@ -88,14 +93,39 @@ func (s *Store) WithdrawRemotePathVerification(ctx context.Context, id int64) er
 // pass's finding describes a version that is no longer there. raised is
 // RaiseDestinationAlarm's.
 func (s *Store) LoseStoredRemotePath(ctx context.Context, id int64, state string, alarm DestinationAlarm) (moved, raised bool, err error) {
+	return s.loseRemotePath(ctx, id, state, alarm, nil)
+}
+
+// LosePushedRemotePath is LoseStoredRemotePath for a row of the volume that a
+// push found missing or changed. It latches alarm only when the volume holds
+// the row's content in no present file, which gone reports: a push can write
+// any other content again.
+func (s *Store) LosePushedRemotePath(ctx context.Context, volumeID int64, row RemotePath, alarm DestinationAlarm) (gone, raised bool, err error) {
+	_, raised, err = s.loseRemotePath(ctx, row.ID, row.State, alarm, func(tx *sql.Tx) (bool, error) {
+		held, err := volumeHoldsContent(ctx, tx, volumeID, row.ContentID)
+		gone = !held
+		return gone, err
+	})
+	return gone, raised, err
+}
+
+// loseRemotePath moves a row still in state to lost and, in the same
+// transaction, latches alarm if latches is nil or says so.
+func (s *Store) loseRemotePath(ctx context.Context, id int64, state string, alarm DestinationAlarm, latches func(*sql.Tx) (bool, error)) (moved, raised bool, err error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, false, fmt.Errorf("begin losing remote path %d: %w", id, err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	latch := true
+	if latches != nil {
+		if latch, err = latches(tx); err != nil {
+			return false, false, err
+		}
+	}
 	res, err := tx.ExecContext(ctx, `
-		UPDATE remote_paths SET state = 'lost' WHERE id = ? AND state = ? AND state IN ('live', 'displaced')
+		UPDATE remote_paths SET state = 'lost' WHERE id = ? AND state = ? AND state IN ('live', 'displacing', 'displaced')
 	`, id, state)
 	if err != nil {
 		return false, false, fmt.Errorf("mark remote path %d lost: %w", id, err)
@@ -107,8 +137,10 @@ func (s *Store) LoseStoredRemotePath(ctx context.Context, id int64, state string
 	if n != 1 {
 		return false, false, nil
 	}
-	if raised, err = raiseDestinationAlarmTx(ctx, tx, alarm); err != nil {
-		return false, false, err
+	if latch {
+		if raised, err = raiseDestinationAlarmTx(ctx, tx, alarm); err != nil {
+			return false, false, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return false, false, fmt.Errorf("commit losing remote path %d: %w", id, err)
@@ -116,15 +148,51 @@ func (s *Store) LoseStoredRemotePath(ctx context.Context, id int64, state string
 	return true, raised, nil
 }
 
-// ListUnheldLostPaths returns the destination's lost rows whose content no
-// live or displaced row on it holds: the copies it lost and has not got back.
-func (s *Store) ListUnheldLostPaths(ctx context.Context, destination string) ([]StoredRemotePath, error) {
-	return s.storedRemotePaths(ctx, `rp.destination = ? AND rp.state = 'lost'
+// unheldLostFilter selects the lost rows (alias rp) of destination ?1 whose
+// content no live or displaced row on it holds.
+const unheldLostFilter = `rp.destination = ?1 AND rp.state = 'lost'
 		AND NOT EXISTS (
 			SELECT 1 FROM remote_paths held
 			WHERE held.content_id = rp.content_id AND held.destination = rp.destination
 			  AND held.state IN ('live', 'displaced')
-		)`, destination)
+		)`
+
+// ListUnheldLostPaths returns the destination's lost rows whose content no
+// live or displaced row on it holds: the copies it lost and has not got back.
+func (s *Store) ListUnheldLostPaths(ctx context.Context, destination string) ([]StoredRemotePath, error) {
+	return s.storedRemotePaths(ctx, unheldLostFilter, destination)
+}
+
+// ListUnacknowledgedLosses returns the volume's unheld lost rows on the
+// destination whose content no present file of the volume holds, and left the
+// volume after an operator last acknowledged the destination's alarm: losses
+// no push can write again and no acknowledgement covers.
+//
+// Content left in the run that last changed the status of one of its files
+// rows, and an offloaded row left in its offload run also once another file
+// takes its path. A run that had not ended at the acknowledgement counts as
+// after it.
+func (s *Store) ListUnacknowledgedLosses(ctx context.Context, destination string, volumeID int64) ([]StoredRemotePath, error) {
+	return s.storedRemotePaths(ctx, unheldLostFilter+` AND v.id = ?2
+		AND NOT EXISTS (
+			SELECT 1 FROM files f JOIN folders fo ON fo.id = f.folder_id
+			WHERE f.content_id = rp.content_id AND fo.volume_id = ?2 AND f.status = 'present'
+			  AND `+reservedSubtreeFilter+`
+		)
+		AND EXISTS (
+			SELECT 1 FROM files f
+			JOIN folders fo ON fo.id = f.folder_id
+			JOIN runs seen ON seen.id = f.last_seen_run_id
+			JOIN runs departed ON departed.id = CASE seen.kind
+				WHEN 'offload' THEN seen.id
+				ELSE COALESCE(f.status_changed_run_id, f.first_seen_run_id) END
+			WHERE f.content_id = rp.content_id AND fo.volume_id = ?2
+			  AND `+reservedSubtreeFilter+`
+			  AND COALESCE(departed.ended_at_ns > (
+				SELECT COALESCE(MAX(at_ns), 0) FROM runs_audit
+				WHERE transition = ?3 AND operator IS NOT NULL AND note = 'destination=' || ?1
+			  ), 1)
+		)`, destination, volumeID, TransitionAlarmClear)
 }
 
 // ListRemotePathRepairs returns the volume's present paths the destination

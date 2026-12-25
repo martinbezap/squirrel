@@ -244,8 +244,8 @@ func mirrorCopy(lost bool) historyStep {
 			t.Fatalf("ConfirmRemotePathsLive: %v", err)
 		}
 		if lost {
-			if err := s.MarkRemotePathsLost(ctx, id); err != nil {
-				t.Fatalf("MarkRemotePathsLost: %v", err)
+			if moved, _, err := s.LoseStoredRemotePath(ctx, id, RemotePathLive, DestinationAlarm{Destination: "disk", RaisedRunID: runID}); err != nil || !moved {
+				t.Fatalf("LoseStoredRemotePath: moved=%v err=%v", moved, err)
 			}
 		}
 	}

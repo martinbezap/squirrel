@@ -40,11 +40,12 @@ type RemoteVerifyReport struct {
 	// StoredAs maps the hash of a missing or mismatched object or pack to
 	// its file's name under the destination root, where the two differ.
 	StoredAs map[string]string
-	// Unchecked counts recorded objects and packs that are present but
-	// that this pass could not hash: an sftp server without the hash
-	// command or one recorded under another hash_algo, which keeps its
-	// proof, or a read that failed, which withdraws it. Neither is a
-	// finding.
+	// Unchecked counts recorded objects, packs and mirror copies that are
+	// present but that this pass could not vouch for: an sftp server without
+	// the hash command or one recorded under another hash_algo, which keeps
+	// its proof, a read that failed, which withdraws it, or a record that
+	// changed while the pass ran: a proof withdrawn by then stays withdrawn.
+	// None is a finding.
 	Unchecked int
 	// LackingKey counts the recorded objects and packs that name a key the key
 	// file lacks, whatever else the pass finds of them; LackedKeys names
@@ -138,11 +139,20 @@ func (r RemoteVerifyReport) failures() int {
 // checked out, partial when objects mismatched or went missing, failed
 // when the pass itself aborted. A 'verify-destination' runs_audit entry
 // carries the destination name and counters.
+//
+// One pass per destination runs at a time, and a second one is refused with
+// store.ErrVerifyRunning before it reads or records anything: a pass stamps
+// proof from what it read earlier, which would undo what a later read found.
 func VerifyRemote(ctx context.Context, s *store.Store, dest *config.Destination) (RemoteVerifyReport, error) {
 	rep := RemoteVerifyReport{Destination: dest.Name}
 	if !dest.Verifiable() {
 		return rep, fmt.Errorf("destination %q is a kopia repository, which squirrel keeps no records of to re-check: kopia verifies it on every sync", dest.Name)
 	}
+	lock, err := s.LockVerify(dest.Name)
+	if err != nil {
+		return rep, err
+	}
+	defer func() { _ = lock.Close() }()
 	if dest.Layout == config.LayoutMirror {
 		return rep, verifyMirror(ctx, s, dest, &rep)
 	}
@@ -412,6 +422,16 @@ func countUnchecked(rep *RemoteVerifyReport, fingerprinted bool, pending *int) {
 	*pending++
 }
 
+// countStamp counts a matching artifact or copy as verified, or as unchecked
+// when its record changed while the pass ran and took no stamp.
+func countStamp(rep *RemoteVerifyReport, stamped bool, verified *int) {
+	if stamped {
+		*verified++
+		return
+	}
+	rep.Unchecked++
+}
+
 // contentMismatch is the finding when a destination reports the BLAKE3 of an
 // artifact whose name says what its BLAKE3 must be (an object's content hash,
 // a pack's key) and the two differ. An encrypted destination stores other
@@ -468,10 +488,11 @@ func (p *packedPass) verifyObjects(ctx context.Context, src transportChecksums, 
 		}
 		actual := hashes[row.ChecksumAlgo.String]
 		if actual == row.Checksum.String {
-			if err := s.MarkRemoteObjectVerified(ctx, row.ContentID, dest.Name, store.NowNs()); err != nil {
+			stamped, err := s.MarkRemoteObjectVerified(ctx, row.ContentID, dest.Name, store.NowNs(), row.VerifiedAtNs.Valid)
+			if err != nil {
 				return fmt.Errorf("stamp verification of %s: %w", hash, err)
 			}
-			rep.Verified++
+			countStamp(rep, stamped, &rep.Verified)
 			continue
 		}
 		rep.Mismatched = append(rep.Mismatched, RemoteObjectMismatch{
@@ -532,10 +553,11 @@ func (p *packedPass) verifyPacks(ctx context.Context, src transportChecksums, pa
 		}
 		actual := hashes[row.ChecksumAlgo.String]
 		if actual == row.Checksum.String {
-			if err := s.MarkRemotePackVerified(ctx, row.PackID, dest.Name, store.NowNs()); err != nil {
+			stamped, err := s.MarkRemotePackVerified(ctx, row.PackID, dest.Name, store.NowNs(), row.VerifiedAtNs.Valid)
+			if err != nil {
 				return fmt.Errorf("stamp verification of pack %s: %w", key, err)
 			}
-			rep.PacksVerified++
+			countStamp(rep, stamped, &rep.PacksVerified)
 			continue
 		}
 		rep.PackMismatched = append(rep.PackMismatched, RemoteObjectMismatch{
@@ -619,7 +641,8 @@ func applyVerifyAlarm(ctx context.Context, s *store.Store, rep *RemoteVerifyRepo
 
 // autoClearAlarm clears a standing alarm after a clean pass, recording the
 // clear against that run, unless judgeStandingAlarm finds a reason to keep
-// it.
+// it. A proof withdrawn since that judgement keeps the alarm too, which is
+// then judged again for the reason.
 func autoClearAlarm(ctx context.Context, s *store.Store, rep *RemoteVerifyReport) error {
 	standing, err := judgeStandingAlarm(ctx, s, rep)
 	if err != nil || !standing || rep.AlarmKept != "" {
@@ -630,14 +653,20 @@ func autoClearAlarm(ctx context.Context, s *store.Store, rep *RemoteVerifyReport
 		return fmt.Errorf("auto-clear standing alarm for %q: %w", rep.Destination, err)
 	}
 	rep.AlarmCleared = cleared
-	return nil
+	if !cleared {
+		_, err = judgeStandingAlarm(ctx, s, rep)
+	}
+	return err
 }
 
 // judgeStandingAlarm reports whether the destination is in alarm, and sets
 // rep.AlarmKept when a clean pass must leave that alarm standing: the pass
-// could not hash an artifact, a destination reset has since dropped the
-// records of what was found, or the destination has not got back a copy it
-// lost.
+// left something unchecked, a destination reset has since dropped the
+// records of what was found, a recorded object or pack is without its
+// verification, or the destination has not got back a copy it lost.
+//
+// A push withdraws the verification of what it finds gone, which may be an
+// artifact this pass had already stamped.
 func judgeStandingAlarm(ctx context.Context, s *store.Store, rep *RemoteVerifyReport) (bool, error) {
 	alarm, err := s.GetDestinationAlarm(ctx, rep.Destination)
 	if store.IsNotFound(err) {
@@ -648,6 +677,14 @@ func judgeStandingAlarm(ctx context.Context, s *store.Store, rep *RemoteVerifyRe
 	}
 	if rep.Unchecked > 0 || alarm.Kind == store.AlarmKindVerifyMismatchBeforeReset {
 		rep.AlarmKept = "this pass did not check everything it may be about"
+		return true, nil
+	}
+	withdrawn, err := s.HasWithdrawnUploads(ctx, rep.Destination)
+	if err != nil {
+		return true, err
+	}
+	if withdrawn {
+		rep.AlarmKept = fmt.Sprintf("it records an object or pack without a standing verification: run `squirrel verify %s` again, which verifies it or reports what is wrong with it", rep.Destination)
 		return true, nil
 	}
 	lost, err := s.ListUnheldLostPaths(ctx, rep.Destination)

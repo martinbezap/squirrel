@@ -38,7 +38,7 @@ func (h *mirrorHandler) reconcile(ctx context.Context, rep *Report, volumeID, ru
 		}
 	}
 	for i, r := range rows {
-		if err := h.recordSettlement(ctx, r, settlements[i]); err != nil {
+		if err := h.recordSettlement(ctx, rep, volumeID, runID, r, settlements[i]); err != nil {
 			return fmt.Errorf("reconcile %s on %q: %w", r.Path, h.dest.Name, err)
 		}
 	}
@@ -72,6 +72,7 @@ const (
 	settleLive settlement = iota
 	settleDisplaced
 	settleLost
+	settleWithdrawn
 	settleNothing
 )
 
@@ -108,7 +109,7 @@ func settleCommitting(staged, atPath bool) settlement {
 	if !staged && atPath {
 		return settleLive
 	}
-	return settleLost
+	return settleWithdrawn
 }
 
 // settleDisplacing decides a displacing row: displaced once history holds
@@ -125,12 +126,18 @@ func settleDisplacing(inHistory, atPath bool) settlement {
 	}
 }
 
-func (h *mirrorHandler) recordSettlement(ctx context.Context, r store.RemotePath, s settlement) error {
+func (h *mirrorHandler) recordSettlement(ctx context.Context, rep *Report, volumeID, runID int64, r store.RemotePath, s settlement) error {
 	switch {
 	case s == settleNothing:
 		return nil
+	case s == settleWithdrawn:
+		return h.store.WithdrawRemotePathCommits(ctx, r.ID)
 	case s == settleLost:
-		return h.store.MarkRemotePathsLost(ctx, r.ID)
+		warning, err := h.markLost(ctx, volumeID, runID, r, "is neither at its path nor in history")
+		if err == nil {
+			rep.Warnings = append(rep.Warnings, warning)
+		}
+		return err
 	case r.State == store.RemotePathCommitting:
 		return h.store.ConfirmRemotePathsLive(ctx, r.ID)
 	case s == settleDisplaced:

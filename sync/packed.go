@@ -216,14 +216,14 @@ func (h *packedHandler) translate(ctx context.Context, p pushPlan) (*packedOps, 
 // destination, at the size the record gives it there (see rootFile). A root
 // that lacks one the volume relies on is another root, or was wiped or
 // damaged.
-func (h *packedHandler) checkRecords(ctx context.Context, volumeID int64, withdraw bool) error {
+func (h *packedHandler) checkRecords(ctx context.Context, rep *Report, volumeID, runID int64) error {
 	lacking, odd, err := h.lackingUploads(ctx, volumeID)
 	if err != nil {
 		return err
 	}
 	var withdrawErr error
-	if withdraw {
-		withdrawErr = h.withdrawProof(ctx, lacking)
+	if runID != 0 {
+		withdrawErr = h.withdrawUnderAlarm(ctx, rep, runID, lacking)
 	}
 	return errors.Join(h.refuseLacking(lacking, odd), withdrawErr)
 }
@@ -272,6 +272,49 @@ func (h *packedHandler) rootFile(r store.RecordedUpload) (string, int64) {
 		return name, sealedSize(size)
 	}
 	return name, sealedSize(paddedSize(size))
+}
+
+// withdrawUnderAlarm withdraws the proofs of the lacking records with the
+// alarm latched. It raises first, so that a push that dies in between leaves
+// the alarm, and again afterwards, for a verify pass that found no proof
+// withdrawn yet and cleared it.
+func (h *packedHandler) withdrawUnderAlarm(ctx context.Context, rep *Report, runID int64, lacking []store.RecordedUpload) error {
+	if err := h.alarmForLost(ctx, rep, runID, lacking); err != nil {
+		return err
+	}
+	return errors.Join(h.withdrawProof(ctx, lacking), h.alarmForLost(ctx, &Report{}, runID, lacking))
+}
+
+// alarmForLost latches the alarm for every verified object or pack the root
+// lacks, and names one affected file. withdrawProof takes that verification
+// next and a push counts a recorded artifact as sent, so the alarm stays until
+// a clean verify or an acknowledgement.
+func (h *packedHandler) alarmForLost(ctx context.Context, rep *Report, runID int64, lacking []store.RecordedUpload) error {
+	lost := slices.DeleteFunc(slices.Clone(lacking), func(r store.RecordedUpload) bool {
+		return !r.Verified
+	})
+	if len(lost) == 0 {
+		return nil
+	}
+	raised, err := h.store.RaiseDestinationAlarm(ctx, h.dest.Name, store.AlarmKindVerifyMismatch, "recorded objects or packs missing or changed", runID)
+	if err != nil {
+		return err
+	}
+	rows, err := h.store.GetByBlake3(ctx, lost[0].Blake3)
+	if err != nil {
+		return err
+	}
+	name, _ := h.rootFile(lost[0])
+	if len(rows) > 0 {
+		row := rows[max(slices.IndexFunc(rows, func(f store.FileWithVolume) bool { return f.Volume.Name == h.vol.Name }), 0)]
+		name = path.Join(row.Volume.Name, row.File.Path)
+	}
+	msg := fmt.Sprintf("destination %q lost its copy of %d content(s), such as %q: gone from the root or changed there", h.dest.Name, len(lost), name)
+	if raised {
+		msg += "; " + nowInAlarm(h.dest.Name)
+	}
+	rep.Warnings = append(rep.Warnings, msg)
+	return nil
 }
 
 // withdrawProof does for the lacking records what a verify pass does for the

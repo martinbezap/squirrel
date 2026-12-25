@@ -331,6 +331,10 @@ squirrel keeps no records of what kopia stored, and kopia verifies its repositor
 on every sync. No flags. See
 [Offsite verification](/squirrel/guides/verification/).
 
+Only
+[one check of a destination](/squirrel/guides/verification/#one-check-of-a-destination-at-a-time)
+runs at a time.
+
 An object or pack gets its fingerprint when it lands, where squirrel compares it
 with the bytes it sent. A pass records none afterwards: an artifact without one
 stays pending and never counts for [`offload`](#squirrel-offload). A file the
@@ -351,6 +355,8 @@ pack found gone or changed stops counting for [`offload`](#squirrel-offload), an
 its volumes' evidence drops to `presence+size`. A mirror's next push writes the
 lost copy again; a lost object or pack
 [takes a repair](/squirrel/guides/verification/#repairing-a-lost-object-or-pack).
+A [`sync`](#squirrel-sync) latches the same alarm when it
+[finds a copy lost that it can't write again](/squirrel/guides/verification/#a-mismatch-latches-an-alarm).
 
 ### squirrel verify ack
 
@@ -361,12 +367,14 @@ squirrel verify ack <destination>
 ```
 
 Exactly one positional — the destination name. No flags. Clears the latch raised
-by a verify mismatch so the destination stops showing red; the raise and the
-clear both survive in the audit trail with the operator recorded. What the pass
-found stays in force: acknowledging proves nothing about the bytes. A subsequent
+by a verify mismatch, or by a sync that found lost content, so the
+destination stops showing red; the raise and the clear both survive in the audit
+trail with the operator recorded. What was found stays in force: acknowledging
+proves nothing about the bytes. A subsequent
 clean verify pass also clears the alarm on its own, unless it counted files as
-`unchecked`, the destination was reset after the alarm was raised, or a mirror
-still lacks a copy it lost, which a sync has to write again. See
+`unchecked`, the destination was reset after the alarm was raised, an object or
+pack recorded there has lost its verified mark, or a mirror still lacks a copy
+it lost, which a sync has to write again. See
 [A mismatch latches an alarm](/squirrel/guides/verification/#a-mismatch-latches-an-alarm).
 
 ---
