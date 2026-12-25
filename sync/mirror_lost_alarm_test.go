@@ -431,15 +431,15 @@ func TestALossThatASyncRepairsLaterRaisesNoAlarm(t *testing.T) {
 	}
 }
 
-// ack is `squirrel verify ack usb`.
-func (f *mirrorFixture) ack(t *testing.T) {
+// ackAlarm is `squirrel verify ack <destination>`.
+func ackAlarm(t *testing.T, s *store.Store, destination string) {
 	t.Helper()
 	ctx := context.Background()
-	alarm, err := f.store.GetDestinationAlarm(ctx, "usb")
+	alarm, err := s.GetDestinationAlarm(ctx, destination)
 	if err != nil {
 		t.Fatalf("no alarm to acknowledge: %v", err)
 	}
-	if _, err := f.store.ClearDestinationAlarm(ctx, "usb", alarm.RaisedRunID, "tester"); err != nil {
+	if _, err := s.ClearDestinationAlarm(ctx, destination, alarm.RaisedRunID, "tester"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -471,7 +471,7 @@ func TestAnAcknowledgedLossStaysAcknowledged(t *testing.T) {
 			f := offloadedMirror(t)
 			f.loseOnlyCopy(t)
 			f.verify(t)
-			f.ack(t)
+			ackAlarm(t, f.store, "usb")
 
 			sync(t, f)
 
@@ -487,7 +487,7 @@ func TestAQuietLossAfterAnAcknowledgementStillAlarms(t *testing.T) {
 	f := halfSyncedMirror(t)
 	f.remove(t, f.dest("sub/b.txt"))
 	f.verify(t)
-	f.ack(t)
+	ackAlarm(t, f.store, "usb")
 	f.remove(t, f.dest("a.txt"))
 	if _, err := f.pushCrashing(t, func(call transportCall) bool {
 		return call.op == "rename" && call.to == "pics/a.txt"
@@ -534,7 +534,7 @@ func TestAFileThatLeftWhileTheAckRanRaisesTheAlarm(t *testing.T) {
 	if _, err := f.store.RaiseDestinationAlarm(ctx, "usb", store.AlarmKindVerifyMismatch, "another loss", run); err != nil {
 		t.Fatal(err)
 	}
-	f.ack(t)
+	ackAlarm(t, f.store, "usb")
 	if err := f.store.FinishRun(ctx, run, store.RunStatusSuccess, "", 3); err != nil {
 		t.Fatal(err)
 	}

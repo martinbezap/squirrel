@@ -345,6 +345,10 @@ equal it.
   destination the size is that of the age file holding the pack or the padded
   object: 1,643 bytes of header and nonce for one recipient, the bytes, and 16
   more for each 64 KiB chunk, of which there is at least one (tested).
+- **A push says what it found gone.** Content that no present file of the
+  volume holds, and whose verified mark the push is about to take, raises the
+  destination's alarm first, whether or not the push is refused. The mark is
+  gone after that push, so `verify ack` holds (tested).
 
 ## 5. Restore and recovery
 

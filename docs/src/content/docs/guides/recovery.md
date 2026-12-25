@@ -108,7 +108,7 @@ the old root then, because it may hold the only copy of a file: move it away or
 use a new root. `--dry-run` lists every one of the files without changing
 anything.
 
-No sync sends a recorded object or pack again, so a `verify` alarm over a damaged
+No sync sends a recorded object or pack again, so an alarm over a damaged
 or missing one takes a reset. Its steps, which restore the offloaded files first,
 are in
 [Repairing a lost object or pack](/squirrel/guides/verification/#repairing-a-lost-object-or-pack).

@@ -48,9 +48,11 @@ type layout[O operations] interface {
 	// in flight on the destination, so translate reads settled records.
 	reconcile(ctx context.Context, rep *Report, volumeID, runID int64) error
 	// checkRecords refuses a destination that lacks what a push of the
-	// volume would leave out on the strength of a record. With withdraw set,
-	// what it finds missing loses the proof it gave.
-	checkRecords(ctx context.Context, volumeID int64, withdraw bool) error
+	// volume would leave out on the strength of a record. What it finds
+	// missing loses the proof it gave, and raises the destination's alarm
+	// when no file of the volume can send it again. A dry run passes runID 0
+	// and changes nothing.
+	checkRecords(ctx context.Context, rep *Report, volumeID, runID int64) error
 	// translate turns the plan into this layout's operations. It writes
 	// nothing.
 	translate(ctx context.Context, p pushPlan) (O, error)
@@ -125,7 +127,7 @@ func pushThrough[O operations](ctx context.Context, t pushTarget, l layout[O], o
 // then reports the translation's preview. The watermark rule still reads
 // the destination, so a dry run refuses exactly what a push would.
 func previewPush[O operations](ctx context.Context, t pushTarget, l layout[O], rep *Report, volID int64) error {
-	if err := l.checkRecords(ctx, volID, false); err != nil {
+	if err := l.checkRecords(ctx, rep, volID, 0); err != nil {
 		return err
 	}
 	p, err := planPush(ctx, t, l, volID, false)
@@ -151,7 +153,7 @@ func landPush[O operations](ctx context.Context, t pushTarget, l layout[O], rep 
 	if err := l.reconcile(ctx, rep, volID, runID); err != nil {
 		return err
 	}
-	if err := l.checkRecords(ctx, volID, true); err != nil {
+	if err := l.checkRecords(ctx, rep, volID, runID); err != nil {
 		return err
 	}
 	p, err := planPush(ctx, t, l, volID, true)

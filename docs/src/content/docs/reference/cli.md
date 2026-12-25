@@ -305,8 +305,8 @@ pack found gone or changed stops counting for [`offload`](#squirrel-offload), an
 its volumes' evidence drops to `presence+size`. A mirror's next push writes the
 lost copy again; a lost object or pack
 [takes a repair](/squirrel/guides/verification/#repairing-a-lost-object-or-pack).
-A [`sync`](#squirrel-sync) to a mirror latches the same alarm when it finds a
-copy lost whose content the volume holds in no file any more.
+A [`sync`](#squirrel-sync) latches the same alarm when it finds content
+[lost that the volume holds in no file any more](/squirrel/guides/verification/#a-mismatch-latches-an-alarm).
 
 ### squirrel verify ack
 
@@ -317,7 +317,7 @@ squirrel verify ack <destination>
 ```
 
 Exactly one positional — the destination name. No flags. Clears the latch raised
-by a verify mismatch, or by a sync that found a lost mirror copy, so the
+by a verify mismatch, or by a sync that found lost content, so the
 destination stops showing red; the raise and the clear both survive in the audit
 trail with the operator recorded. What was found stays in force: acknowledging
 proves nothing about the bytes. A subsequent

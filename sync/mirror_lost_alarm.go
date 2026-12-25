@@ -27,7 +27,7 @@ func (h *mirrorHandler) markLost(ctx context.Context, volumeID, runID int64, row
 	case !gone:
 		return msg + ", and a push writes it again while the index holds it", nil
 	case raised:
-		return msg + ", and no file here holds its content; " + h.nowInAlarm(), nil
+		return msg + ", and no file here holds its content; " + nowInAlarm(h.dest.Name), nil
 	default:
 		return msg + ", and no file here holds its content", nil
 	}
@@ -48,13 +48,13 @@ func (h *mirrorHandler) alarmForUnacknowledgedLosses(ctx context.Context, rep *R
 	raised, err := h.store.RaiseDestinationAlarm(ctx, h.dest.Name, store.AlarmKindVerifyMismatch, lostAlarmDetail, runID)
 	if raised {
 		rep.Warnings = append(rep.Warnings, fmt.Sprintf("destination %q lost %s, and no file here holds its content any more; %s",
-			h.dest.Name, storedCopyName(lost[0]), h.nowInAlarm()))
+			h.dest.Name, storedCopyName(lost[0]), nowInAlarm(h.dest.Name)))
 	}
 	return err
 }
 
 // nowInAlarm tells that this push put the destination into alarm, and the
 // way out.
-func (h *mirrorHandler) nowInAlarm() string {
-	return fmt.Sprintf("the destination is now in alarm: run `squirrel verify %s` for what it lacks, and `squirrel verify ack %s` once you have dealt with it", h.dest.Name, h.dest.Name)
+func nowInAlarm(destination string) string {
+	return fmt.Sprintf("the destination is now in alarm: run `squirrel verify %s` for what it lacks, and `squirrel verify ack %s` once you have dealt with it", destination, destination)
 }

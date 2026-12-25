@@ -78,7 +78,9 @@ pack, at the size it has there, which on an encrypted destination is that of the
 encrypted file. Each one the root lacks loses its verified mark, so
 [`offload`](/squirrel/guides/offloading/) no longer deletes a file on its word.
 If a present file of the volume needs one, the push is also refused before it
-sends anything. `--dry-run` is refused the same way, and writes nothing.
+sends anything. `--dry-run` is refused the same way, and writes nothing. Content
+that no present file of the volume has
+[raises the destination's alarm](/squirrel/guides/verification/#a-mismatch-latches-an-alarm).
 [Repairing a lost object or pack](/squirrel/guides/verification/#repairing-a-lost-object-or-pack)
 has the ways back, and what to restore before you reset the destination.
 
