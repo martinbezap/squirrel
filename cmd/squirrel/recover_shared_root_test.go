@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -77,7 +78,7 @@ func TestRecoverNamesAFolderTheIndexDoesNotKnow(t *testing.T) {
 
 	m.checkRestored(t, "docs")
 	m.checkRestored(t, "photos")
-	wantContains(t, err.Error(), "restore photos", "If an earlier recover already restored photos, its files are still there")
+	wantContains(t, err.Error(), "restore photos", "If an earlier recover already restored photos, its files are still on disk, and `squirrel index photos` records them")
 	if strings.Contains(err.Error(), "restore docs") {
 		t.Errorf("the second recovery names the folder it restored:\n%v", err)
 	}
@@ -145,10 +146,59 @@ func TestRecoverOffersTheFoldersNewestOtherCopy(t *testing.T) {
 		{Volume: "docs", Name: "older"},
 	}
 
-	got := whatToTry("docs", plan)
+	got := whatToTry("docs", plan, "other", plan.snapshots)
 
 	wantContains(t, got, "--snapshot newer --execute")
 	if strings.Count(got, "--snapshot") != 1 {
 		t.Errorf("offered more than one copy:\n%s", got)
 	}
+}
+
+// TestRecoverNamesAFolderRecordedAsDeleted: a recovery that couldn't read the
+// packs, then two rounds of index and sync, leave index copies that record every
+// file as missing. Recovering with one brings nothing back and says so, and the
+// copies offered lead back to one that restores the files.
+func TestRecoverNamesAFolderRecordedAsDeleted(t *testing.T) {
+	m := loseMachineAfter(t, "layout = \"packed\"\n", nil, "docs")
+	putBack := holdBack(t, m.dest, "packs")
+	_, err := runCLIExpectErr(t, m.recoverArgs()...)
+	wantContains(t, err.Error(), "restore did not complete cleanly")
+	putBack()
+	for range 2 {
+		runCLI(t, m.args("index", "docs")...)
+		if _, err := runAnyway(m.args("sync")); err != nil {
+			runCLI(t, m.args("sync")...)
+		}
+	}
+
+	out, err := runCLIExpectErr(t, m.recoverArgs()...)
+
+	wantContains(t, err.Error(), "restore docs", "records its 2 file(s) as deleted", "If you deleted them yourself, nothing is missing")
+	if strings.Contains(out, "recovery complete") {
+		t.Errorf("recovery complete with no file back:\n%s", out)
+	}
+	_, err = runCLIExpectErr(t, m.args(suggestion(t, err)...)...)
+	runCLI(t, m.args(suggestion(t, err)...)...)
+	m.checkRestored(t, "docs")
+}
+
+// holdBack moves the paths under root out of reach, until the returned
+// function puts them back.
+func holdBack(t *testing.T, root string, paths ...string) (putBack func()) {
+	t.Helper()
+	held := t.TempDir()
+	move := func(from, to string) {
+		for i, p := range paths {
+			name := strconv.Itoa(i)
+			src, dst := filepath.Join(from, name), filepath.Join(to, filepath.FromSlash(p))
+			if from == root {
+				src, dst = filepath.Join(from, filepath.FromSlash(p)), filepath.Join(to, name)
+			}
+			if err := os.Rename(src, dst); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	move(root, held)
+	return func() { move(held, root) }
 }
