@@ -429,6 +429,39 @@ func TestPackedResetRefusesADamagedObject(t *testing.T) {
 	}
 }
 
+// TestPackedKeptRootIsRecordedAndVerifiedAfterAReset: the first sync after a
+// reset that left the root as it was records every present file again, and
+// verify checks every record.
+func TestPackedKeptRootIsRecordedAndVerifiedAfterAReset(t *testing.T) {
+	for _, encrypted := range []bool{false, true} {
+		for _, b := range contentBackends {
+			t.Run(fmt.Sprintf("%s/encrypted=%t", b.name, encrypted), func(t *testing.T) {
+				f := setupNativeContentFixture(t, b, encryptedThreshold)
+				if encrypted {
+					f.encrypt(t)
+				}
+				writeEncryptedContent(t, f)
+				f.mustInit(t)
+				if _, _, err := f.store.ResetDestination(context.Background(), "vault"); err != nil {
+					t.Fatalf("ResetDestination: %v", err)
+				}
+				f.write(t, "new.txt", "new since the reset")
+				f.index(t)
+				f.mustPush(t)
+
+				missing, err := f.store.ListContentMissingOnDestination(context.Background(), f.volumeID(t), "vault")
+				if err != nil || len(missing) != 0 {
+					t.Fatalf("files without a record: %+v, %v", missing, err)
+				}
+				rep := f.verify(t)
+				if !rep.Clean() || rep.Objects != 1 || rep.Verified != 1 || rep.Packs != 1 || rep.PacksVerified != 1 {
+					t.Fatalf("verify = %+v, want the object and the pack checked", rep)
+				}
+			})
+		}
+	}
+}
+
 // damageInPlace overwrites the file at path with other bytes of the same
 // size, keeping its modification time.
 func damageInPlace(t *testing.T, path string) {
