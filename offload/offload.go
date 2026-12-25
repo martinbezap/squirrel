@@ -2,8 +2,8 @@
 // durable on every target the volume's offload policy requires. It is
 // the only place squirrel ever deletes user data: the gate is evaluated
 // entirely offline against the local index (the durability version
-// vectors in destination_run_ids, including components pulled from
-// peers), every candidate is re-verified against the on-disk bytes
+// vectors in destination_run_ids that this node recorded itself), every
+// candidate is re-verified against the on-disk bytes
 // immediately before the unlink, and the operation is recorded as a
 // kind='offload' run with each touched row flipped present → offloaded.
 package offload
@@ -44,28 +44,16 @@ type Options struct {
 	Require []string
 	// RequireDests carries the resolved destination config for each
 	// required target that is configured locally, keyed by target name.
-	// Offload consults it once up front to fail fast when a required
-	// target is structurally incapable of ever satisfying the durability
-	// gate (see checkTargetsCanGate). A required target absent from the
-	// map — a peer-relayed target this node has no local destination for —
-	// is assessed against RelayedCaps instead; a nil map skips the
-	// local half of the pre-check. On an encrypted one, only upload records
-	// that name their keys count.
+	// Offload consults it up front to fail fast when a required target is
+	// structurally incapable of ever satisfying the durability gate (see
+	// checkTargetsCanGate), and the gate reads a target in it as a
+	// destination and any other as a peer node (see
+	// store.DestinationRunID.CountsAsProof). On an encrypted one, only upload
+	// records that name their keys count.
 	RequireDests map[string]*config.Destination
 	// KeyRefusal judges the keys an upload record names. Without it, no file
 	// that needs a key is deleted.
 	KeyRefusal KeyRefusal
-	// RelayedCaps carries the owning peers' advertised gating capability
-	// for peer-relayed required targets — the ones with no local
-	// destination config — gathered by the caller from the durability
-	// exchange (#145). It lets the same up-front pre-check fail fast on a
-	// relayed target that can never gate, naming the owning peer. Strictly
-	// best-effort: a relayed target with no entry (peer unreachable, or
-	// predating the capability field) falls through to the per-file gate,
-	// so absent or stale capability info never turns a genuinely-pending
-	// state into an abort. A nil slice skips the relayed half of the
-	// pre-check.
-	RelayedCaps []RelayedTargetCapability
 	// MaxEvidenceAge, when positive, refuses any required target whose
 	// durability evidence was last re-verified longer ago than this in
 	// wall-clock time (issue #131). Zero disables the time-based
@@ -170,7 +158,7 @@ func Offload(ctx context.Context, s *store.Store, root string, opts Options) (re
 	if err != nil {
 		return Report{}, err
 	}
-	if err := checkTargetsCanGate(opts.Require, opts.RequireDests, opts.RelayedCaps); err != nil {
+	if err := checkTargetsCanGate(opts.Require, opts.RequireDests); err != nil {
 		return Report{}, err
 	}
 	vol, err := resolveVolume(ctx, s, opts.Name, root)
@@ -269,7 +257,7 @@ func resolveVolume(ctx context.Context, s *store.Store, name, root string) (stor
 	return v, nil
 }
 
-// reservedSubtrees are the squirrel-owned preservation directories.
+// reservedSubtrees are the squirrel-owned directories.
 // They are excluded from sync transfers and from
 // AdvanceDestinationVector's present set, so a row under them can carry
 // an origin coordinate the vectors cover through *other* paths' content
@@ -281,6 +269,7 @@ var reservedSubtrees = []string{
 	".squirrel-conflicts",
 	".squirrel-restore-history",
 	".squirrel-index",
+	".squirrel-staging",
 }
 
 func underReservedSubtree(p string) bool {

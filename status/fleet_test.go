@@ -34,7 +34,7 @@ func TestFleetSameWhenCovered(t *testing.T) {
 	if err := s.UpsertDestinationRunIDVerified(ctx, v.ID, "nas", self.ID, idx.RunID, store.VerifyMethodPeer, false); err != nil {
 		t.Fatalf("seed vector: %v", err)
 	}
-	recordSuccessfulSync(t, s, v.ID, "nas")
+	recordPeerSync(t, s, v.ID, "nas")
 
 	rep, err := Build(ctx, s, cfgFor("photos", root, []string{"nas"}, nil, nil, []string{"nas"}))
 	if err != nil {
@@ -75,7 +75,7 @@ func TestFleetBehindCountsFiles(t *testing.T) {
 	if err := s.UpsertDestinationRunIDVerified(ctx, v.ID, "nas", self.ID, idx.RunID-1, store.VerifyMethodPeer, false); err != nil {
 		t.Fatalf("seed vector: %v", err)
 	}
-	recordSuccessfulSync(t, s, v.ID, "nas")
+	recordPeerSync(t, s, v.ID, "nas")
 
 	rep, err := Build(ctx, s, cfgFor("photos", root, []string{"nas"}, nil, nil, []string{"nas"}))
 	if err != nil {

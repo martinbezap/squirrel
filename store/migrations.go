@@ -1835,27 +1835,16 @@ func migrateV18ToV19(ctx context.Context, db *sql.DB) error {
 
 // migrateV19ToV20 adds destination_push_freshness: the per-origin-node
 // maxima of the present set captured at a destination's most recent
-// successful whole-volume push, in origin-space coordinates. The offload
-// gate's freshness condition reads it for a target the local node does
-// not push to directly (a peer-relayed offsite, named in offload_requires
-// but absent from the local sync_to). The local-run-space watermark
-// LastSuccessfulWholeVolumePushRunID is always 0 for such a target, so the
-// freshness condition would refuse every file forever; this table lets a
-// pulled-evidence target satisfy freshness from the pushing node's own
-// determination, expressed in the origin coordinates the gate already
-// holds for the gated content.
+// successful whole-volume push, in origin-space coordinates. A durability
+// pull carries them to peers. The offload gate takes freshness from this
+// machine's own push runs (LastSuccessfulWholeVolumePushRunID).
 //
 // origin_run_id is the snapshot maxima of the *latest* push — overwritten
 // per push (non-monotonic), distinct from destination_run_ids.origin_run_id
-// which is the monotonic durability vector. A push removing content from
-// the pushing node's present set lowers the freshness maxima even though
-// the append-only target still holds the bytes (the monotonic vector keeps
-// covering them), so a relayed file above the freshness watermark is held
-// out — the safe direction.
+// which is the monotonic durability vector.
 //
 // The table is empty after migration: only a successful whole-volume push
-// writes a row. A target with no row yields no freshness evidence, which
-// the gate reads as "refuse" for a relayed target.
+// writes a row.
 func migrateV19ToV20(ctx context.Context, db *sql.DB) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -1945,13 +1934,14 @@ func contentsImmutableTriggers() []string {
 // class — the value AdvanceDestinationVectorTo writes when a destination
 // handler or peer-sync initiator confirms a transfer it observed itself; a
 // non-NULL value names the asserting peer the durability pull resolved.
-// Existing components carry over NULL, reading as locally-verified, which
-// is the safe inherited interpretation: a pull re-stamps a component it
-// asserts on the next pull, while a genuinely local row stays NULL forever.
+// Existing components carry over NULL, reading as locally-verified, though
+// one may have come from a pull. None carries a verification time, so none
+// counts as proof (DestinationRunID.CountsAsProof) until this node's next
+// push or verify pass writes it.
 //
 // No index: source_node_id is low-cardinality (a handful of peers).
-// RevokeDestinationRunIDsFromSource deletes by source_node_id alone,
-// across every volume, so it is a deliberate full-table scan of a tiny
+// Revoking a peer deleted by source_node_id alone,
+// across every volume, so it was a deliberate full-table scan of a tiny
 // table — an index on so few distinct values would not be used and would
 // violate the repo's low-cardinality-index guidance.
 func migrateV21ToV22(ctx context.Context, db *sql.DB) error {

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"sort"
 
 	"github.com/spf13/cobra"
@@ -147,29 +148,33 @@ func checkOffloadPolicies(cfg *config.Config, out io.Writer, tally *checkTally) 
 	fmt.Fprintf(out, "offload policies (%d)\n", len(names))
 	for _, name := range names {
 		for _, target := range cfg.Volumes[name].OffloadRequires {
-			status, detail := offloadTargetStatus(cfg, target)
+			status, detail := offloadTargetStatus(cfg, cfg.Volumes[name], target)
 			tally.add(status)
 			printCheckLine(out, status, name+" → "+target, detail)
 		}
 	}
 }
 
-// offloadTargetStatus classifies one offload_requires target. A destination
-// that can never yield offload-grade evidence (an sftp mirror, F21) is a fatal misconfiguration — the gate would wait
-// forever. A peer node yields peer-blake3 evidence directly. A name that is
-// neither is an external target whose evidence must arrive relayed via a
-// peer; that is legitimate, so it is reported without alarm.
-func offloadTargetStatus(cfg *config.Config, target string) (status, detail string) {
-	if d, ok := cfg.Destinations[target]; ok {
+// offloadTargetStatus classifies one offload_requires target of vol. A
+// destination that can never yield offload-grade evidence (an sftp mirror, F21)
+// is a fatal misconfiguration — the gate would wait forever. A target outside
+// the volume's sync_to gets a warning, since no sync of this machine reaches
+// it.
+func offloadTargetStatus(cfg *config.Config, vol *config.Volume, target string) (status, detail string) {
+	d, isDestination := cfg.Destinations[target]
+	if isDestination {
 		if capable, reason := d.CanEverGateOffload(); !capable {
 			return statusFail, "never yields offload evidence: " + reason
 		}
+	}
+	if !slices.Contains(vol.SyncTo, target) {
+		return statusWarn, "this machine doesn't sync the volume there, so offload frees nothing new on it; " +
+			"add it to sync_to or take it out of offload_requires"
+	}
+	if isDestination {
 		return statusOK, "destination"
 	}
-	if _, ok := cfg.Nodes[target]; ok {
-		return statusOK, "peer node (peer-blake3 evidence)"
-	}
-	return statusOK, "external target — evidence must arrive relayed via a peer"
+	return statusOK, "peer node (peer-blake3 evidence)"
 }
 
 func printSummary(out io.Writer, cfg *config.Config, tally checkTally) error {

@@ -72,8 +72,7 @@ A fingerprint is recorded only as a file lands, where the server's hash is
 compared with what was sent. A file that landed without one stays `pending` for
 good, and the evidence of a volume that holds such a file, or held it once, stays
 `presence+size`, also after you delete or offload it. This machine still offloads
-the files that have their own fingerprint. A peer can't check single files, so it
-offloads none on this machine's evidence.
+the files that have their own fingerprint.
 
 :::caution[Set up the hash command before the first push]
 A sync alone never sends those files again. If the server gets a hash command
@@ -108,9 +107,8 @@ For such a finding squirrel leaves the destination as it is and keeps the
 recorded fingerprint, for inspection and for the next comparison. The object or
 pack loses its verified mark, and every volume with a file in it drops to
 `presence+size`: [offload](/squirrel/guides/offloading/) refuses the files in
-that object or pack, and peers offload nothing of the volume on this machine's
-evidence. A peer learns of it at its next durability pull. Acknowledging the
-alarm changes none of this.
+that object or pack. A peer's `status` learns of it at its next durability pull.
+Acknowledging the alarm changes none of this.
 
 A **lacking key** is a finding too, on an
 [encrypted](/squirrel/layouts/encrypted/) destination: a recorded file needs a
@@ -256,8 +254,6 @@ which counts for
 [evidence staleness](/squirrel/guides/offloading/#evidence-staleness-opt-in). A
 pass that counted a file as `unchecked` confirms nothing again, so the evidence
 keeps ageing.
-Peers accept the evidence while the destination has a `verify_every` cadence on
-the machine that relays it.
 
 ## A mismatch latches an alarm
 
@@ -305,8 +301,8 @@ checks those, the live ones and those in `.squirrel-history`:
 
 A copy found gone or changed prints one loud line, latches the
 [alarm](#a-mismatch-latches-an-alarm), and stops counting as evidence for its
-file, and the volume's evidence drops to `presence+size`, which peers no longer
-take as proof, until the next push writes the lost copy again. That push writes
+file, and the volume's evidence drops to `presence+size` until the next push
+writes the lost copy again. That push writes
 it again as long as the index still holds that file there, with a warning; the
 copy that was found keeps its place in history if the push has to move it aside.
 Before a pass records a copy as gone, it reads the volume's marker again: when

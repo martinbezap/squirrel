@@ -444,7 +444,7 @@ func (f *resetFixture) seedPeerPush(peer string) {
 	if err != nil {
 		f.t.Fatalf("GetSelfNode: %v", err)
 	}
-	run, blocker, err := s.BeginSyncRunIfClear(ctx, store.SyncRunSpec{VolumeID: v.ID, Destination: peer})
+	run, blocker, err := s.BeginSyncRunIfClear(ctx, peerRunSpec(f.t, s, v.ID, peer))
 	if err != nil || blocker != nil {
 		f.t.Fatalf("BeginSyncRunIfClear: err=%v blocker=%+v", err, blocker)
 	}

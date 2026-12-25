@@ -399,3 +399,15 @@ func TestOffloadFreesFromAClearDestinationWithoutAKeyFile(t *testing.T) {
 
 	f.wantOffload(true)
 }
+
+// Records of a destination from before the config declared it encrypted name no
+// key, and free nothing.
+func TestOffloadKeepsWhatWasStoredBeforeTheDestinationWasEncrypted(t *testing.T) {
+	f := newOffloadFixture(t, `"vault"`)
+	f.newKeys(1)
+	f.configure(false)
+	f.push("one")
+	f.configure(true)
+
+	wantContains(t, f.wantOffload(false), "not content-verified: nothing proves vault holds this file's bytes")
+}

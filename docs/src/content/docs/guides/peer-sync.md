@@ -11,10 +11,11 @@ subcommands.
 squirrel peer-sync
 ```
 
-Peer sync lets multiple squirrel nodes share durability evidence about
-destinations, so a node can trust that content is durable on a target that only
-a *peer* pushes to. This feeds the [offload](/squirrel/guides/offloading/)
-durability gate.
+Peer sync sends a volume's files to another squirrel node, which counts for
+[offload](/squirrel/guides/offloading/) as a target of its own. The nodes also
+share durability evidence about destinations, so
+[`squirrel status`](/squirrel/reference/cli/#squirrel-status) shows what a target
+only a *peer* pushes to holds.
 
 ## How the bytes travel
 
@@ -68,37 +69,31 @@ squirrel peer-sync pull-durability <volume> <peer>
 ```
 
 Fetches a peer's destination **durability vectors** for a volume into the local
-index. This is how evidence about targets only a peer pushes to reaches this node
-— a name in `offload_requires` with no locally recorded evidence keeps the
-offload gate closed until a pull brings that evidence in. A machine that only
-relies on a peer's evidence about an
-[encrypted](/squirrel/layouts/encrypted/) destination needs no key file.
+index, for every destination the peer reports except one that has this machine's
+own name. This is how [`squirrel status`](/squirrel/reference/cli/#squirrel-status)
+shows what a destination only the peer pushes to holds. It frees nothing:
+[offload](/squirrel/guides/offloading/#only-this-machines-own-proof-counts)
+counts what this machine recorded itself.
 
-For a target this machine itself has a completed whole-volume sync to, a pull
-takes no vector component: this machine's own syncs and verify passes are the
-evidence there, so what a verify pass withdrew cannot come back from a peer that
-still holds it.
+A component this machine recorded itself stays as it is, whatever the peer
+reports. For a target this machine has a completed whole-volume sync to, a pull
+takes no vector component at all.
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--allow-rewind` | off | Accept peer components below the locally recorded value (a recovery override). |
+| `--allow-rewind` | off | Accept peer components below what an earlier pull recorded (a recovery override). |
 
-By default a pull never lowers a locally recorded durability component — evidence
-only moves forward. `--allow-rewind` overrides that for recovery scenarios where
-the local index is known to be ahead of reality.
+By default a pull never lowers a component an earlier pull recorded.
+`--allow-rewind` overrides that for recovery scenarios where the local index is
+known to be ahead of reality.
 
-:::note[Effect on offload staleness]
-A durability pull re-stamps evidence only to the *responding peer's own* last
-verification instant, relayed over the wire and capped at now — it cannot make
-evidence look fresher than the peer actually holds it. See
-[offload evidence staleness](/squirrel/guides/offloading/#evidence-staleness-opt-in).
-:::
+A pull records the peer's own verification instant, capped at now, so `status`
+shows no fresher evidence than the peer holds.
 
 Give the pull [its own cadence](/squirrel/guides/agent/) with
 `pull_durability_every` rather than relying on it riding along with a sync. A
 receive-only node never initiates a sync, and any node stops refreshing when
-nothing changes — which is exactly when `offload_max_evidence_age` starts
-counting against it.
+nothing changes.
 
 ## Conflicts and the contested freeze
 
@@ -112,6 +107,13 @@ forever, one conflict copy per tick. So the first conflict also raises a
 any peer is refused rather than applied, and the flip-flopping stops at the first
 conflict, preserved once.
 
+A sync that carries a refused path ends **partial** on the sending machine, so
+`squirrel sync` exits non-zero and `status` shows the target amber. The other
+files are delivered, but the run records nothing for
+[`offload`](/squirrel/guides/offloading/): files added or changed since the last
+successful sync stay on disk until you resolve the conflict on the receiving
+machine and sync once more.
+
 ```sh
 squirrel conflicts                              # what is frozen
 squirrel conflicts resolve <volume> <path>      # unfreeze it
@@ -121,7 +123,8 @@ The freeze is not just the hub's business — each node mirrors it into its own
 index, so the losing edge machine sees a contested badge on its own dashboard
 instead of green 0-file syncs while its local file quietly differs from the
 hub's copy. Conflict and contested counts also land on the initiators' run
-rows.
+rows. The sending machine keeps its own freeze after you resolved on the
+receiving one, so with syncs in both directions, resolve the path on both.
 
 Resolving **clears the latch; it does not pick a winner.** The version that is
 live stays live. Adopting the preserved copy instead is a deliberate

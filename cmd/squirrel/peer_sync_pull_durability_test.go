@@ -121,7 +121,7 @@ func TestCLIPeerSyncPullDurability(t *testing.T) {
 	// Raise the local floor above the peer's value, then close so the
 	// CLI invocations below see the row (the store serialises on one
 	// connection).
-	if err := s.UpsertDestinationRunID(ctx, v.ID, "offsite-a", origin.ID, 20, false); err != nil {
+	if err := s.UpsertDestinationRunIDPulled(ctx, v.ID, "offsite-a", origin.ID, 20, "", origin.ID, 0, false); err != nil {
 		t.Fatalf("raise local floor: %v", err)
 	}
 	if err := s.Close(); err != nil {

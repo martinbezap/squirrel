@@ -127,8 +127,7 @@ and so does every earlier one the destination still records an upload of.
 One fingerprint per pack covers all the files inside it.
 
 While a file has none, the evidence is recorded as `presence+size`: this machine
-offloads only the files with a fingerprint of their own, and peers offload none
-on the strength of it. An sftp server that runs no hash command takes every file
+offloads only the files with a fingerprint of their own. An sftp server that runs no hash command takes every file
 all the same, but fingerprints nothing. The run succeeds with a warning, and the
 destination cannot free space through [offload](/squirrel/guides/offloading/). A
 hash command added later does not fingerprint those files. See

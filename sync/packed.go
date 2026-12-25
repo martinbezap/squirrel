@@ -431,7 +431,7 @@ func (h *packedHandler) advanceMethod(ctx context.Context, rep *Report, p pushPl
 	if err := h.store.DemoteFingerprintVerifiedVector(ctx, p.volumeID, h.dest.Name); err != nil {
 		return "", err
 	}
-	rep.Warnings = append(rep.Warnings, fmt.Sprintf("destination %q: %d content(s) have no confirmed fingerprint, deleted and offloaded files counted; the durability evidence advanced as presence+size, so offload here frees only files with a fingerprint of their own, and peers free none", h.dest.Name, pending))
+	rep.Warnings = append(rep.Warnings, fmt.Sprintf("destination %q: %d content(s) have no confirmed fingerprint, deleted and offloaded files counted; the durability evidence advanced as presence+size, so offload here frees only files with a fingerprint of their own", h.dest.Name, pending))
 	return store.VerifyMethodPresenceSize, nil
 }
 

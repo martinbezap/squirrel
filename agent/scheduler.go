@@ -450,7 +450,8 @@ func (s *scheduler) dispatchableSyncDests(ctx context.Context, vol *config.Volum
 // destination) pair. A volume with no finished sync to this destination
 // yet is always due.
 func (s *scheduler) syncDue(ctx context.Context, volumeID int64, destination string, cadence time.Duration) (bool, error) {
-	r, err := s.store.LatestFinishedRun(ctx, store.RunKindSync, volumeID, destination)
+	to := store.PushKindFor(s.loaded.Nodes[destination] == nil)
+	r, err := s.store.LatestFinishedPush(ctx, volumeID, destination, to)
 	if err != nil {
 		if store.IsNotFound(err) {
 			return true, nil
@@ -465,7 +466,7 @@ func (s *scheduler) syncDue(ctx context.Context, volumeID int64, destination str
 // naturally satisfies the standalone-index cadence without any
 // special-casing in the decision logic.
 func (s *scheduler) indexDue(ctx context.Context, volumeID int64, cadence time.Duration) (bool, error) {
-	r, err := s.store.LatestFinishedRun(ctx, store.RunKindIndex, volumeID, "")
+	r, err := s.store.LatestFinishedRun(ctx, store.RunKindIndex, volumeID)
 	if err != nil {
 		if store.IsNotFound(err) {
 			return true, nil
@@ -725,8 +726,8 @@ func (s *scheduler) runVerify(ctx context.Context, destName string) {
 }
 
 // evaluateDurabilityPulls walks every peer with a pull_durability_every
-// cadence (F33) and, for each locally-configured volume with a stake in the
-// peer's evidence, kicks a durability pull when due. A nil durabilityPull
+// cadence (F33) and, for each locally-configured volume, kicks a durability
+// pull when due. A nil durabilityPull
 // disables the phase. Peers and volumes are visited in name order so the log
 // is deterministic.
 func (s *scheduler) evaluateDurabilityPulls(ctx context.Context) {
@@ -739,26 +740,12 @@ func (s *scheduler) evaluateDurabilityPulls(ctx context.Context) {
 				return
 			}
 			vol := s.volumes[volName]
-			if !volumeHasDurabilityStake(vol) {
-				continue
-			}
 			if !s.pullDue(volName, peer) {
 				continue
 			}
 			s.runDurabilityPull(ctx, vol, peer)
 		}
 	}
-}
-
-// volumeHasDurabilityStake reports whether a durability pull could advance
-// anything for this volume. The merge keeps only components for destinations
-// the volume references (offload_requires ∪ sync_to — see
-// sync.acceptedDestinations), so a volume naming neither has nothing to gain
-// and is skipped. This is what lets the reference htpc pull its media
-// volume's relayed s3archive evidence while skipping the photos volume it
-// merely plays back.
-func volumeHasDurabilityStake(v *config.Volume) bool {
-	return len(v.OffloadRequires) > 0 || len(v.SyncTo) > 0
 }
 
 // pullDue reports whether `now - last_pull >= cadence` for the (volume,
@@ -788,7 +775,7 @@ func (s *scheduler) runDurabilityPull(ctx context.Context, vol *config.Volume, p
 	s.logger.Info("scheduler.finished",
 		"kind", "pull-durability", "volume", vol.Name, "peer", peer,
 		"run_id", rep.RunID, "status", status,
-		"fetched", rep.Fetched, "applied", rep.Applied, "dropped", rep.Dropped,
+		"fetched", rep.Fetched, "applied", rep.Applied,
 		"rewinds", rep.Rewinds,
 		"duration_ms", duration.Milliseconds())
 	if rep.Err != nil {

@@ -231,12 +231,12 @@ func buildTarget(ctx context.Context, s *store.Store, cfg *config.Config, self s
 	}
 	var lastTerminal *store.Run
 	if indexed {
-		lastSync, err := latestSuccessfulSync(ctx, s, volID, name)
+		lastSync, err := latestSuccessfulSync(ctx, s, volID, name, ts.Kind)
 		if err != nil {
 			return TargetStatus{}, err
 		}
 		ts.LastSyncAgo = ageOf(lastSync, now)
-		if lastTerminal, err = latestTerminalSync(ctx, s, volID, name); err != nil {
+		if lastTerminal, err = latestTerminalSync(ctx, s, volID, name, ts.Kind); err != nil {
 			return TargetStatus{}, err
 		}
 		if lastTerminal != nil {
@@ -251,7 +251,7 @@ func buildTarget(ctx context.Context, s *store.Store, cfg *config.Config, self s
 	}
 	ts.SyncLevel = syncLevel(ts, lastTerminal)
 	if indexed {
-		dur, err := buildDurability(ctx, s, volID, self, selfMax, vol, name, now)
+		dur, err := buildDurability(ctx, s, volID, self, selfMax, vol, name, ts.Kind, now)
 		if err != nil {
 			return TargetStatus{}, err
 		}

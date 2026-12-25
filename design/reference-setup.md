@@ -4,7 +4,7 @@ The canonical household squirrel is designed for. It is deliberately
 expansive: five machines, three volumes, and every supported target
 type in play — four peer nodes, `local`, `sftp`, and `kopia`
 destinations, mirrored and packed layouts, an encrypted destination,
-offload with relayed evidence. If the UX works here, the two-machine starter setup falls out
+offload on a machine's own proof. If the UX works here, the two-machine starter setup falls out
 for free.
 
 This is the yardstick for feature design, not just for the current UX
@@ -19,8 +19,8 @@ what happens to it at each lifecycle checkpoint below.
 | **nas** | Synology/QNAP, always on, runs squirrel in a container | 8 TB | **Hub node.** Master copy of everything; receives peer-syncs; the only machine that talks to the offsites; runs the drift scans |
 | **laptop** | Daily driver, roaming, often asleep or away | 512 GB | Edge node. Originates photos and docs; pushes to nas; offloads old photo years to reclaim space |
 | **homepc** | Desktop at home, GUI, regularly on | 2 TB | Edge node. Originates photos and docs; pushes to nas; also mirrors to a USB disk (`local` destination) |
-| **htpc** | Home theater PC on the TV, no GUI, always at home | 1 TB | Edge node, receive-only. Holds the media + photos it plays back; nas pushes to it; offloads what it no longer needs locally |
-| **cloudbox** | Rented storage box: **SFTP access and `sha256sum`, no other programs** (Hetzner-Storage-Box-like) | 5 TB | `sftp` **destination** only — no agent, no index. Packed and encrypted: the offsite copy, and the one offload gates rest on |
+| **htpc** | Home theater PC on the TV, no GUI, always at home | 1 TB | Edge node, receive-only. Holds the media + photos it plays back; nas pushes to it; offload frees nothing here |
+| **cloudbox** | Rented storage box: **SFTP access and `sha256sum`, no other programs** (Hetzner-Storage-Box-like) | 5 TB | `sftp` **destination** only — no agent, no index. Packed and encrypted: the offsite copy |
 | *(bucket)* **s3archive** | S3 bucket on an archive-ish tier | ∞ | **Waiting for squirrel's own cloud transport**: the cold, cheap, append-only second offsite. An `s3` destination is refused until then |
 
 `cloudbox` holds nothing its operator can read. The nas encrypts every file
@@ -43,7 +43,8 @@ file: `key.txt` beside its config, outside every volume. A copy of that file in
 the household's password manager is the **recovery kit**. Beside it go what a
 replacement nas needs to reach cloudbox: the nas config, the cloudbox login,
 its host key line and every `{ env = … }` secret. The other machines need no
-key: they rely on the evidence the nas relays, and restore from the nas.
+key: they send nothing to an encrypted destination, and they restore from the
+nas.
 
 Whether the kit is still there only a human can tell, so once the last
 `squirrel key check` is 30 days old, the nas's `status` and TUI ask for one.
@@ -56,7 +57,7 @@ Whether the kit is still there only a human can tell, so once the last
                        │     │ ──kopia───▶ kopia-mirror (2nd NAS volume)
  htpc  ◀──peer-sync──  └─────┘
    ▲                      │
-   └──── durability evidence flows back out to the edges ────┘
+   └───── what the offsites hold is reported to the edges ────┘
 
  homepc ──native──▶ usb (local mirror, .squirrel-volume marker)
 ```
@@ -73,9 +74,9 @@ so nothing ever tries.
 
 | Volume | Lives on | Flow | Offload |
 |---|---|---|---|
-| **photos** | laptop, homepc, htpc, nas (master) | laptop/homepc → nas → cloudbox + kopia-mirror; nas → htpc for TV slideshows | laptop offloads old years once nas + cloudbox hold them |
+| **photos** | laptop, homepc, htpc, nas (master) | laptop/homepc → nas → cloudbox + kopia-mirror; nas → htpc for TV slideshows | laptop offloads old years once it has sent them to nas |
 | **docs** | laptop, homepc, nas (master) | laptop/homepc → nas → cloudbox + kopia-mirror; homepc also → usb | never — small enough to keep everywhere |
-| **media** | nas (master), htpc | nas → htpc; nas → cloudbox | htpc offloads watched items once cloudbox holds them |
+| **media** | nas (master), htpc | nas → htpc; nas → cloudbox | never — htpc is receive-only, so nothing it holds has proof of its own |
 
 Until the cloud transport the household has one offsite, cloudbox.
 s3archive joins these flows as the second one.
@@ -93,18 +94,21 @@ either in `offload_requires` is therefore rejected at config load as an
 unsatisfiable policy — fail-early, not the wait-forever gate the walk hit
 ([F21](friction-log.md)).
 
-A receive-only node (htpc) cannot credit its *upstream* peer, so its gate
-rests on the offsite the hub pushes to, reached via the durability pull.
-Media therefore also rides to cloudbox: an offloadable volume must live on
-at least one evidence-producing target.
+A machine frees a file only on proof it recorded itself: its own pushes and
+its own verify passes. The laptop therefore requires `nas`, the one target it
+sends files to. What nas's offsite holds reaches the laptop over the peer API
+and shows in `squirrel status`, so the owner can see that a year is on
+cloudbox before freeing it, and the report frees nothing. A report can be older
+than the loss it should show, and a push of the hub covers only the files the
+hub still has; content origin coordinates survive the hop, so the laptop's
+photos stay attributed to `(laptop, run)` when nas forwards them.
 
-The offload story is the crown jewel and the reason this topology is
-worth its complexity: the laptop never talks to cloudbox,
-yet its offload gate requires it. The evidence arrives relayed —
-nas pushes, records durability vectors, and the laptop pulls them over
-the peer API. Content origin coordinates survive the hop (the laptop's
-photos stay attributed to `(laptop, run)` even when nas forwards them),
-which is exactly what the version-vector gate needs.
+A receive-only node (htpc) pushes nowhere, so it frees nothing by offload, and
+it can have no `offload_requires` today. If it names cloudbox or nas anyway,
+`squirrel offload` refuses every file with "this machine has never pushed the
+volume to cloudbox itself" (or "to nas itself"), whatever nas reported about
+it, and `squirrel status` stays amber until the name is out or the machine
+pushes there. To free files there, give it a target of its own to push to.
 
 ## The kopia leg: implementation independence
 
@@ -218,7 +222,7 @@ node_name = "laptop"
 path                     = "~/Pictures"
 sync_to                  = ["nas"]
 sync_every               = "1h"
-offload_requires         = ["nas", "cloudbox"]
+offload_requires         = ["nas"]
 offload_max_evidence_age = "720h"
 
 [volumes.docs]
@@ -266,23 +270,10 @@ token = { env = "SQUIRREL_AGENT_TOKEN" }
 bearer = { env = "SQUIRREL_PEER_NAS" }
 
 [volumes.media]
-path                     = "/data/media"
-offload_requires         = ["cloudbox"]
-offload_max_evidence_age = "720h"
+path = "/data/media"
 
 [volumes.photos]
 path = "/data/photos"
-
-[nodes.nas]                            # not in any sync_to: exists so the
-endpoint              = "https://nas.home:8443"  # htpc can *pull durability*
-pull_durability_every = "24h"          # from nas on its own clock (F33), so the
-                                       # media offload gate's relayed
-                                       # cloudbox evidence stays fresh with
-                                       # zero typed commands
-[nodes.nas.auth]
-bearer = { env = "SQUIRREL_PEER_HTPC" }
-[nodes.nas.tls]
-cert_fingerprint = "sha256:…"
 ```
 
 ## Steady state: what runs untyped
@@ -297,7 +288,6 @@ bootstrap the household should run itself. Today's coverage:
 | Index snapshots local + ride-along | ✅ on every successful sync |
 | Durability pull after node sync | ✅ initiator side only |
 | Offsite fingerprint re-check (`verify_every`) | ✅ agent, per-destination or an `[agent]` default (F32) |
-| Durability refresh on a *receive-only* node (htpc) | ✅ agent, per-node `pull_durability_every` (F33) |
 | Applying a config edit | ✅ agent reloads it in place; an edit to the listener, credentials or scan loop latches the restart it still needs ([F9](friction-log.md)) |
 | Offload | ❌ manual by design; readiness shows on `status` and the TUI ([F17](friction-log.md)) |
 | Checking the recovery kit | ❌ only a human can; the hub's `status` and TUI ask every 30 days |
@@ -319,14 +309,13 @@ The moments the testbed walk has to cover, in rough story order:
    2 000 new photos; catch-up sync, evidence staleness
    (`offload_max_evidence_age`) recovery.
 5. **Offload day** — laptop is full; old photo years go. Gate refusals
-   must be legible; the relayed-evidence path must be visible, not
-   mystical.
+   must be legible, and what the offsites hold must be visible before the
+   owner frees anything.
 6. **Conflict** — the same document edited on laptop and homepc between
    syncs; `.squirrel-conflicts/` must be discoverable and resolvable.
 7. **Scary moments** — a verify mismatch on cloudbox; cloudbox dark
-   for a month (evidence ages out, offloads freeze — correctly, but
-   how does the operator find out *why*?); the USB disk left unplugged
-   (marker refusal).
+   for a month (the nas's evidence ages — does anyone away from the nas
+   find out?); the USB disk left unplugged (marker refusal).
 8. **Restore day** — the laptop dies; new laptop, restore docs + photos
    from nas. Separately: the nas dies; a replacement with the config, the
    login, the host key line, the secrets and the recovery kit brings back

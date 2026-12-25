@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/volmark"
 )
 
@@ -31,7 +32,7 @@ func (h *destinationRoot) gateOnMarker(ctx context.Context, rep *Report, volumeI
 	if merr == nil {
 		return nil
 	}
-	_, err := recordSyncRefusal(ctx, h.store, volumeID, h.dest.Name, rep, merr)
+	_, err := recordSyncRefusal(ctx, h.store, store.SyncRunSpec{VolumeID: volumeID, Destination: h.dest.Name}, rep, merr)
 	return err
 }
 
@@ -108,7 +109,7 @@ func (h *destinationRoot) volumeSyncedBefore(ctx context.Context) bool {
 	if err != nil {
 		return false
 	}
-	last, err := h.store.LatestSuccessfulSyncRun(ctx, v.ID, h.dest.Name)
+	last, err := h.store.LatestSuccessfulSyncRun(ctx, v.ID, h.dest.Name, store.PushToDestination)
 	if err != nil {
 		return false
 	}

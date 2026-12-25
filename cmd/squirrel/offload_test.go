@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -42,12 +43,21 @@ func writeOffloadConfig(t *testing.T, requires []string) (configFixture, string)
 	return configFixture{configPath: configPath, dbPath: dbPath}, volumeDir
 }
 
+// peerRunSpec is the run of a push to the peer node name.
+func peerRunSpec(t *testing.T, s *store.Store, volumeID int64, name string) store.SyncRunSpec {
+	t.Helper()
+	peer, err := s.GetOrCreateOriginNode(context.Background(), name)
+	if err != nil {
+		t.Fatalf("GetOrCreateOriginNode(%s): %v", name, err)
+	}
+	return store.SyncRunSpec{VolumeID: volumeID, Destination: name, PeerNodeID: sql.NullInt64{Int64: peer.ID, Valid: true}}
+}
+
 // seedOffloadEvidence opens the fixture DB directly and records the
-// durability a verified whole-volume push leaves: a content-verified
+// durability a verified whole-volume push to a peer leaves: a content-verified
 // (peer-blake3) vector component for the self node at the file's introduction
 // run, plus a successful kind='sync' run that advances the freshness
-// watermark past the file's became-present run — the same evidence the
-// destination handlers leave behind.
+// watermark past the file's became-present run.
 func seedOffloadEvidence(t *testing.T, dbPath string, targets []string) {
 	t.Helper()
 	ctx := context.Background()
@@ -72,7 +82,7 @@ func seedOffloadEvidence(t *testing.T, dbPath string, targets []string) {
 		if err := s.UpsertDestinationRunIDVerified(ctx, v.ID, target, self.ID, row.FirstSeenRunID, store.VerifyMethodPeer, false); err != nil {
 			t.Fatalf("UpsertDestinationRunID(%s): %v", target, err)
 		}
-		id, blocker, err := s.BeginSyncRunIfClear(ctx, store.SyncRunSpec{VolumeID: v.ID, Destination: target})
+		id, blocker, err := s.BeginSyncRunIfClear(ctx, peerRunSpec(t, s, v.ID, target))
 		if err != nil || blocker != nil {
 			t.Fatalf("BeginSyncRunIfClear(%s): err=%v blocker=%+v", target, err, blocker)
 		}
@@ -139,9 +149,9 @@ func TestCLIOffloadReportsGateFailures(t *testing.T) {
 	out := runCLI(t, "--config", f.configPath, "offload", "pics", ".")
 	for _, want := range []string{
 		"1 file blocked by the durability gate (of 1 selected)",
-		"second: 1 file — no durability evidence yet",
-		"next: ",
-		"coordinates (a.txt): durability vector has no component for origin",
+		"second: 1 file — this machine has never pushed the volume to second itself",
+		"next: sync it there from this machine, or take second out of offload_requires",
+		"coordinates (a.txt): no successful whole-volume push",
 		"vault", "satisfied for 1 of 1",
 		"second", "satisfied for 0 of 1", "blocks 1 file",
 		"offloaded=0 not_durable=1",
@@ -172,7 +182,7 @@ func TestCLIOffloadPerFileListsEveryBlockedPath(t *testing.T) {
 	for _, want := range []string{
 		"skipped a.txt: not durable",
 		"skipped b.txt: not durable",
-		"second: no durability evidence yet",
+		"second: this machine has never pushed the volume to second itself",
 		"2 files blocked by the durability gate",
 	} {
 		if !strings.Contains(out, want) {

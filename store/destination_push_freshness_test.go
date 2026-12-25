@@ -26,9 +26,9 @@ func TestUpsertDestinationPushFreshnessOverwrites(t *testing.T) {
 	if err := s.UpsertDestinationPushFreshness(ctx, vID, "offsite", self.ID, 4); err != nil {
 		t.Fatalf("upsert 4: %v", err)
 	}
-	fresh, err := s.ListDestinationPushFreshness(ctx, vID, "offsite")
+	fresh, err := s.ListVolumeDestinationPushFreshness(ctx, vID)
 	if err != nil {
-		t.Fatalf("ListDestinationPushFreshness: %v", err)
+		t.Fatalf("ListVolumeDestinationPushFreshness: %v", err)
 	}
 	if len(fresh) != 1 || fresh[0].OriginRunID != 4 {
 		t.Fatalf("freshness = %+v, want one coordinate at 4 (overwrite, not max)", fresh)
@@ -57,9 +57,9 @@ func TestMergeDestinationPushFreshnessMonotonic(t *testing.T) {
 	if err := s.MergeDestinationPushFreshness(ctx, vID, "offsite", self.ID, 12); err != nil {
 		t.Fatalf("merge 12: %v", err)
 	}
-	fresh, err := s.ListDestinationPushFreshness(ctx, vID, "offsite")
+	fresh, err := s.ListVolumeDestinationPushFreshness(ctx, vID)
 	if err != nil {
-		t.Fatalf("ListDestinationPushFreshness: %v", err)
+		t.Fatalf("ListVolumeDestinationPushFreshness: %v", err)
 	}
 	if len(fresh) != 1 || fresh[0].OriginRunID != 12 {
 		t.Fatalf("freshness = %+v, want one coordinate at 12 (monotonic max)", fresh)
@@ -90,9 +90,9 @@ func TestAdvanceDestinationVectorRecordsFreshness(t *testing.T) {
 	if err := s.AdvanceDestinationVectorTo(ctx, vID, "offsite", VerifyMethodKopia, components); err != nil {
 		t.Fatalf("AdvanceDestinationVectorTo: %v", err)
 	}
-	fresh, err := s.ListDestinationPushFreshness(ctx, vID, "offsite")
+	fresh, err := s.ListVolumeDestinationPushFreshness(ctx, vID)
 	if err != nil {
-		t.Fatalf("ListDestinationPushFreshness: %v", err)
+		t.Fatalf("ListVolumeDestinationPushFreshness: %v", err)
 	}
 	byNode := map[int64]int64{}
 	for _, f := range fresh {

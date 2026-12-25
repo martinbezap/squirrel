@@ -81,7 +81,7 @@ func TestSchedulerAnyScheduledWork(t *testing.T) {
 // TestScheduledWorkInConfig is the config-side half of the same gate, which
 // the CLI uses to refuse a do-nothing listener-less agent (F35). It must
 // agree with anyScheduledWork on every cadence — in particular a
-// receive-only machine (the reference htpc: no volume cadence, no scan, no
+// receive-only machine (no volume cadence, no scan, no
 // listener) whose sole work is a peer pull_durability_every, or a
 // verify-only machine, since refusing either would keep exactly the nodes
 // F32/F33 exist to serve from ever starting.
@@ -217,8 +217,8 @@ func TestSchedulerVerifyErrorConsumesCadence(t *testing.T) {
 	}
 }
 
-// TestSchedulerDurabilityPullCadence walks the pull cadence for a volume
-// with a durability stake: first tick pulls, within-cadence skips,
+// TestSchedulerDurabilityPullCadence walks the pull cadence for a volume:
+// first tick pulls, within-cadence skips,
 // past-cadence re-fires. Counts ride into the finished log line.
 func TestSchedulerDurabilityPullCadence(t *testing.T) {
 	f := newSchedulerFixture(t, &config.Volume{
@@ -258,11 +258,9 @@ func TestSchedulerDurabilityPullCadence(t *testing.T) {
 	}
 }
 
-// TestSchedulerDurabilitySkipsVolumeWithoutStake: a volume that names
-// neither offload_requires nor sync_to has no evidence to gain from a pull
-// (every component would be dropped), so it is skipped — the reference
-// htpc's playback-only photos volume, versus its offloadable media volume.
-func TestSchedulerDurabilitySkipsVolumeWithoutStake(t *testing.T) {
+// TestSchedulerDurabilityPullsVolumeThatNamesNoTarget: a receive-only machine
+// names neither offload_requires nor sync_to and still pulls.
+func TestSchedulerDurabilityPullsVolumeThatNamesNoTarget(t *testing.T) {
 	f := newSchedulerFixture(t, &config.Volume{Name: "photos"})
 	sch := f.scheduler()
 	var calls int
@@ -273,8 +271,8 @@ func TestSchedulerDurabilitySkipsVolumeWithoutStake(t *testing.T) {
 	sch.pullEvery = map[string]time.Duration{"nas": time.Hour}
 
 	sch.tick(context.Background())
-	if calls != 0 {
-		t.Fatalf("pull invoked %d times for a stakeless volume; want 0", calls)
+	if calls != 1 {
+		t.Fatalf("pull invoked %d times; want 1", calls)
 	}
 }
 

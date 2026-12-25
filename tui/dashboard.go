@@ -366,7 +366,13 @@ func renderVolumeTargets(targets []status.TargetStatus) string {
 			status.DurableLabel(t), status.MethodLabel(t), status.EvidenceLabel(t),
 		})
 	}
-	return renderTableColoured(rows, nil, coverageCellColour(targets))
+	lines := []string{renderTableColoured(rows, nil, coverageCellColour(targets))}
+	for _, t := range targets {
+		if line := status.NeverPushedLabel(t); line != "" {
+			lines = append(lines, "  "+line)
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 // renderVolumeFleet renders the volume's fleet block — where else this

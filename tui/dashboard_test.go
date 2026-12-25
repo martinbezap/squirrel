@@ -149,6 +149,16 @@ func TestRenderVolumeCoverageKeepsFleetWithoutTargets(t *testing.T) {
 	}
 }
 
+// TestRenderVolumeTargetsNamesATargetNeverPushed: the dashboard prints the
+// same line under the grid as `squirrel status`.
+func TestRenderVolumeTargetsNamesATargetNeverPushed(t *testing.T) {
+	got := renderVolumeTargets([]status.TargetStatus{{Name: "s3archive", Required: true}})
+	want := status.NeverPushedLabel(status.TargetStatus{Name: "s3archive", Required: true})
+	if want == "" || !strings.Contains(got, want) {
+		t.Errorf("block = %q, want the line %q", got, want)
+	}
+}
+
 // TestRenderVolumeCoverageShowsVerifyFailures: the dashboard prints the same
 // lines under the grid as `squirrel status`, also for a destination that has
 // no target row.

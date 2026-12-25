@@ -39,10 +39,9 @@ const (
 	// as they landed). A push and `squirrel verify` both mint it (see
 	// UpgradeDestinationVectorToFingerprintVerified). On the node that
 	// advanced it, the offload gate still asks for each file's own
-	// fingerprint. A durability pull relays it to a node that cannot read
-	// those fingerprints, which accepts it only while the responder's verify
-	// cadence keeps the evidence fresh — hence it is absent from
-	// ContentVerifiedMethod.
+	// fingerprint — hence it is absent from ContentVerifiedMethod. A
+	// durability pull carries it on only while the responder's verify cadence
+	// re-confirms it.
 	VerifyMethodFingerprint = "fingerprint-verified"
 )
 
@@ -53,10 +52,9 @@ const (
 // an empty method (a pre-v19 component, or one whose provenance is unknown)
 // is treated as unverified so the gate refuses rather than over-claims.
 //
-// VerifyMethodFingerprint is excluded: the offload gate decides it by the
-// component's provenance, reading each file's own fingerprint for a
-// component this node advanced. VerifyMethodKopia is excluded: it speaks for
-// one snapshot, which kopia expires by its own rules.
+// VerifyMethodFingerprint is excluded: the offload gate reads each file's own
+// fingerprint for it. VerifyMethodKopia is excluded: it speaks for one
+// snapshot, which kopia expires by its own rules.
 func ContentVerifiedMethod(method string) bool {
 	return method == VerifyMethodPeer
 }
@@ -64,8 +62,7 @@ func ContentVerifiedMethod(method string) bool {
 // KnownVerifyMethod reports whether method is one of the defined
 // verification-method identifiers above. It exists for the wire
 // boundary: a pulled durability component carries its origin's
-// VerifyMethod verbatim, and the offload gate later switches on it
-// (ContentVerifiedMethod), so an unrecognised non-empty method should be
+// VerifyMethod verbatim, so an unrecognised non-empty method should be
 // refused on receipt rather than stored and silently ignored. The empty
 // method (a pre-v19 row, or one whose provenance is unknown) is a
 // legitimate "unverified" state and is deliberately excluded here;
@@ -89,22 +86,20 @@ func KnownVerifyMethod(method string) bool {
 // the vector's component for N is ≥ r. VerifyMethod names the comparison
 // that last advanced the component (empty for a pre-v19 row).
 //
-// SourceNodeID is the provenance class: NULL when the component was
-// advanced by a transfer this node observed itself (the locally-verified
-// class, via AdvanceDestinationVectorTo), and the asserting peer's node
-// id when a durability pull last advanced it. The offload gate weighs a
-// peer-asserted component as a distinct, revocable class.
+// SourceNodeID is the provenance class: NULL when the component is this
+// node's own record (a transfer or verify pass it observed itself, via
+// AdvanceDestinationVectorTo), and the asserting peer's node id when it was
+// taken from a durability pull. The offload gate reads own records alone; a
+// pulled one is what status shows about a destination.
 //
 // Provenance is single-hop: the durability responder serves its whole
 // vector, including components it itself pulled from a third node, so on a
 // multi-hop relay SourceNodeID names the peer this node pulled from — the
-// last relay — not the original asserter. Trust is therefore hop-by-hop:
-// each node vouches for what it relays, and revoking a peer drops
-// everything that peer asserted regardless of where it first originated.
+// last relay — not the original asserter.
 //
 // UpdatedAtNs is the wall-clock of the last applied write — bumped even
 // by an equal-value re-confirmation. VerifiedAtNs is the narrower
-// freshness signal the offload gate's time-based staleness policy reads:
+// freshness signal the time-based staleness policy reads:
 // it advances only on a write that carries a recorded verify method or
 // strictly advances the run, so a methodless no-op touch never makes
 // evidence look freshly checked. The method need not be content-verified —
@@ -112,11 +107,10 @@ func KnownVerifyMethod(method string) bool {
 // independently requires a content-verified method before offload; the
 // freshness and the content-verification conditions are orthogonal. NULL
 // means the verification time is unknown (a pre-v23 row, or a methodless
-// advance that never carried verification) — the gate treats that as
-// infinitely stale and refuses when a max age is configured. For a
-// peer-asserted component it records the responder's own verification
-// instant, relayed on the pull and capped at now, so the puller is never
-// fresher than the evidence the peer actually holds.
+// advance that never carried verification) — that reads as infinitely stale
+// when a max age is configured. For a pulled component it records the
+// responder's own verification instant, capped at now, so the puller shows
+// no fresher evidence than the peer holds.
 type DestinationRunID struct {
 	VolumeID     int64
 	Destination  string
@@ -252,7 +246,7 @@ func (s *Store) AdvanceDestinationVectorTo(ctx context.Context, volumeID int64, 
 // destination-global) from minting a vector component for a volume whose
 // path→hash manifest never landed there.
 func (s *Store) UpgradeDestinationVectorToFingerprintVerified(ctx context.Context, volumeID int64, destination string, selfNodeID int64) (bool, error) {
-	if _, err := s.LatestSuccessfulSyncRun(ctx, volumeID, destination); err != nil {
+	if _, err := s.LatestSuccessfulSyncRun(ctx, volumeID, destination, PushToDestination); err != nil {
 		if IsNotFound(err) {
 			return false, nil
 		}
@@ -308,8 +302,8 @@ func (s *Store) DemoteFingerprintVerifiedVector(ctx context.Context, volumeID in
 // to exactly the supplied snapshot — the per-origin-node maxima of the
 // present set this push enumerated. Distinct from the monotonic vector
 // advance above: freshness reflects only the latest push, so a push that
-// dropped content from the present set lowers the maxima. The offload
-// gate reads it as origin-space freshness for a relayed target.
+// dropped content from the present set lowers the maxima. A durability
+// pull carries it to peers.
 //
 // A node absent from the snapshot keeps its prior freshness row: the push
 // enumerated no present content for that origin, which says nothing about
@@ -376,6 +370,22 @@ func scanOriginComponent(s rowScanner) (OriginComponent, error) {
 	return c, err
 }
 
+// CountsAsProof reports whether the component is one offload and status rely
+// on: this node's own record, with the time it was verified, earned by what the
+// target is now. A record from an upgraded index has no such time until this
+// node's next push or verify pass writes it, and until then may be one a pull
+// brought in.
+func (c DestinationRunID) CountsAsProof(isDestination bool) bool {
+	return !c.SourceNodeID.Valid && c.VerifiedAtNs.Valid && c.FitsTarget(isDestination)
+}
+
+// FitsTarget reports whether a target configured this way can have earned the
+// component's method: a peer sync records peer-blake3, and a destination's
+// pushes and verify passes record the others.
+func (c DestinationRunID) FitsTarget(isDestination bool) bool {
+	return (c.VerifyMethod == VerifyMethodPeer) != isDestination
+}
+
 // UpsertDestinationRunID advances one component of a destination's
 // durability vector to originRunID, recording no verification method
 // (the component reads as unverified to the offload gate until a typed
@@ -405,30 +415,26 @@ func (s *Store) UpsertDestinationRunID(ctx context.Context, volumeID int64, dest
 }
 
 // UpsertDestinationRunIDVerified advances a component this node verified
-// itself, recording verifyMethod and leaving source_node_id NULL (the
-// locally-verified provenance class). The durability pull does not use
-// it — peer-asserted advances go through UpsertDestinationRunIDPulled so
-// the two classes stay distinguishable and a peer's assertions revocable.
+// itself, recording verifyMethod and leaving source_node_id NULL (this
+// node's own record). A durability pull goes through
+// UpsertDestinationRunIDPulled, so the two classes stay apart.
 func (s *Store) UpsertDestinationRunIDVerified(ctx context.Context, volumeID int64, destination string, originNodeID, originRunID int64, verifyMethod string, allowRewind bool) error {
 	return s.upsertDestinationRunID(ctx, volumeID, destination, originNodeID, originRunID, verifyMethod, sql.NullInt64{}, nil, allowRewind)
 }
 
 // UpsertDestinationRunIDPulled records a peer-pulled advance: it carries
-// the origin's reported verify method verbatim (so the puller's offload
-// gate weighs the component exactly as the responder did) and tags the
-// component with sourceNodeID, the asserting peer. This is the only
-// entry point that stamps non-local provenance; every locally-verified
-// path leaves source_node_id NULL, so revocation can drop a peer's
-// assertions without touching evidence this node observed itself.
+// the reported verify method and tags the component with sourceNodeID, the
+// asserting peer. This is the only entry point that stamps a source; every
+// other path leaves source_node_id NULL. A component this node recorded
+// itself stays as it is, without an error.
 //
 // relayedVerifiedAtNs is the responder's own verified_at_ns for the
 // component (zero when unknown). The pulled component's recorded
 // verified_at_ns is bounded by it — capped at now for clock skew — so the
 // puller's freshness is never greater than the evidence the responder
 // actually holds: a destination gone dead behind a still-answering peer
-// ages out on the puller under the time-based staleness policy, not only
-// when the peer itself falls silent. A zero relay records NULL, which the
-// gate reads as never-verified (fail-closed).
+// ages on the puller too, not only when the peer itself falls silent. A
+// zero relay records NULL, which reads as never verified.
 func (s *Store) UpsertDestinationRunIDPulled(ctx context.Context, volumeID int64, destination string, originNodeID, originRunID int64, verifyMethod string, sourceNodeID int64, relayedVerifiedAtNs int64, allowRewind bool) error {
 	verifiedAt := sql.NullInt64{} // NULL: responder's verification time unknown
 	if relayedVerifiedAtNs > 0 {
@@ -438,33 +444,26 @@ func (s *Store) UpsertDestinationRunIDPulled(ctx context.Context, volumeID int64
 }
 
 // upsertDestinationRunID is the shared advance. sourceNodeID carries
-// provenance: an invalid (NULL) value is the locally-verified class, a
-// valid value the asserting peer. source_node_id tracks the writer of the
-// verify_method the row ends up recording, so the (method, provenance)
-// pair always describes a single write — a peer's verification can never
-// come to rest under local provenance, nor a local one under a peer:
+// provenance: an invalid (NULL) value is this node's own record, a valid one
+// the peer a durability pull took it from. This node's own record outranks a
+// pulled one:
 //
-//   - a strict run advance adopts the incoming provenance: new coverage
-//     belongs to whoever proved it;
-//   - an equal-run write that changes the recorded method adopts the
-//     incoming provenance with it, so a peer upgrading the method (e.g.
-//     presence+size → blake3) is tagged, and revocable, as that peer;
-//   - a local (NULL-source) write carrying a method reclaims the component
-//     to local, so a verified push takes back evidence a peer had asserted;
-//   - otherwise provenance is preserved: a peer merely re-confirming the
-//     method this node already holds never steals ownership of
-//     locally-verified evidence (which would make it revocable), and a
-//     methodless touch changes nothing.
+//   - an own write carrying a method takes over, at any run, a record that does
+//     not count as proof: a pulled one, one without a verification time, or one
+//     from when the name was the other kind of target;
+//   - a pull leaves an own record as it is, whatever run it reports.
+//
+// Between writes of one kind the run is monotonic unless allowRewind is set,
+// and a methodless write leaves a pulled record pulled unless it advances it.
 //
 // updated_at_ns is set to now on every applied write. verified_at_ns —
 // the offload gate's time-based freshness signal — takes this write's
 // verified-at value (now for a locally-observed write; the responder's
 // relayed instant capped at now for a pull, see UpsertDestinationRunIDPulled)
-// only when the write strictly advances the run (new coverage proven) or
-// carries a non-empty verify method. A methodless re-confirmation at the
-// recorded run (a no-op touch, or a pull from a pre-v19 peer) preserves
-// the prior verified_at_ns, so a stale component cannot be made to look
-// freshly checked without a fresh write behind it.
+// only when the write carries a verify method or changes the run. A
+// methodless re-confirmation at the recorded run preserves the prior
+// verified_at_ns, so a stale component cannot be made to look freshly checked
+// without a fresh write behind it.
 func (s *Store) upsertDestinationRunID(ctx context.Context, volumeID int64, destination string, originNodeID, originRunID int64, verifyMethod string, sourceNodeID sql.NullInt64, verifiedAtOverride *sql.NullInt64, allowRewind bool) error {
 	if destination == "" {
 		return fmt.Errorf("UpsertDestinationRunID: destination must be non-empty")
@@ -498,18 +497,20 @@ func (s *Store) upsertDestinationRunID(ctx context.Context, volumeID int64, dest
 				ELSE destination_run_ids.verify_method
 			END,
 			source_node_id = CASE
+				WHEN excluded.verify_method IS NOT NULL THEN excluded.source_node_id
 				WHEN excluded.origin_run_id > destination_run_ids.origin_run_id THEN excluded.source_node_id
-				WHEN excluded.verify_method IS NOT NULL
-				     AND excluded.verify_method IS NOT destination_run_ids.verify_method THEN excluded.source_node_id
-				WHEN excluded.source_node_id IS NULL AND excluded.verify_method IS NOT NULL THEN NULL
 				ELSE destination_run_ids.source_node_id
 			END,
 			verified_at_ns = CASE
-				WHEN excluded.origin_run_id > destination_run_ids.origin_run_id THEN excluded.verified_at_ns
 				WHEN excluded.verify_method IS NOT NULL THEN excluded.verified_at_ns
+				WHEN excluded.origin_run_id > destination_run_ids.origin_run_id THEN excluded.verified_at_ns
 				ELSE destination_run_ids.verified_at_ns
 			END
-		WHERE excluded.origin_run_id >= destination_run_ids.origin_run_id OR ?
+		WHERE (excluded.source_node_id IS NULL OR destination_run_ids.source_node_id IS NOT NULL)
+		  AND (excluded.origin_run_id >= destination_run_ids.origin_run_id OR ?
+		       OR (excluded.source_node_id IS NULL AND excluded.verify_method IS NOT NULL
+		           AND (destination_run_ids.source_node_id IS NOT NULL OR destination_run_ids.verified_at_ns IS NULL
+		                OR (destination_run_ids.verify_method = 'peer-blake3') <> (excluded.verify_method = 'peer-blake3'))))
 	`, volumeID, destination, originNodeID, originRunID, atNs, method, sourceNodeID, verifiedAt, allowRewind)
 	if err != nil {
 		return fmt.Errorf("upsert destination_run_ids: %w", err)
@@ -519,10 +520,7 @@ func (s *Store) upsertDestinationRunID(ctx context.Context, volumeID int64, dest
 		return fmt.Errorf("upsert destination_run_ids rows: %w", err)
 	}
 	if n == 0 {
-		if err := guardDestinationMonotonicTx(ctx, tx, volumeID, destination, originNodeID, originRunID); err != nil {
-			return err
-		}
-		return fmt.Errorf("upsert destination_run_ids: conditional update applied no row for (%d, %q, %d)", volumeID, destination, originNodeID)
+		return refusedAdvanceTx(ctx, tx, volumeID, destination, originNodeID, originRunID, sourceNodeID.Valid)
 	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO destination_run_ids_history
@@ -543,21 +541,21 @@ func nullableString(s string) sql.NullString {
 	return sql.NullString{String: s, Valid: s != ""}
 }
 
-// guardDestinationMonotonicTx reads the current vector component inside
-// tx and returns a *DestinationRewindError when attempted is strictly
-// below it. No row imposes no floor. Called after the conditional
-// upsert applied nothing, to turn the refusal into a precise error.
-func guardDestinationMonotonicTx(ctx context.Context, tx *sql.Tx, volumeID int64, destination string, originNodeID, attempted int64) error {
+// refusedAdvanceTx explains, inside tx, why the conditional upsert applied
+// nothing: a pull onto this node's own record is no error, and a run below
+// the recorded one is a *DestinationRewindError.
+func refusedAdvanceTx(ctx context.Context, tx *sql.Tx, volumeID int64, destination string, originNodeID, attempted int64, pulled bool) error {
 	var current int64
+	var source sql.NullInt64
 	err := tx.QueryRowContext(ctx,
-		`SELECT origin_run_id FROM destination_run_ids
+		`SELECT origin_run_id, source_node_id FROM destination_run_ids
 		 WHERE volume_id = ? AND destination = ? AND origin_node_id = ?`,
-		volumeID, destination, originNodeID).Scan(&current)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		return nil
-	case err != nil:
+		volumeID, destination, originNodeID).Scan(&current, &source)
+	if err != nil {
 		return fmt.Errorf("read current destination run id: %w", err)
+	}
+	if pulled && !source.Valid {
+		return nil
 	}
 	if attempted < current {
 		return &DestinationRewindError{
@@ -568,7 +566,7 @@ func guardDestinationMonotonicTx(ctx context.Context, tx *sql.Tx, volumeID int64
 			Attempted:    attempted,
 		}
 	}
-	return nil
+	return fmt.Errorf("upsert destination_run_ids: conditional update applied no row for (%d, %q, %d)", volumeID, destination, originNodeID)
 }
 
 // ListDestinationRunIDHistory returns every advance recorded for the
@@ -590,27 +588,4 @@ func scanDestinationRunIDHistory(s rowScanner) (DestinationRunIDHistory, error) 
 	err := s.Scan(&h.ID, &h.VolumeID, &h.Destination, &h.OriginNodeID, &h.OriginRunID, &h.AtNs, &method, &h.SourceNodeID)
 	h.VerifyMethod = method.String
 	return h, err
-}
-
-// RevokeDestinationRunIDsFromSource removes the live durability-vector
-// components a single peer asserted, returning how many it deleted. It is
-// the operator's recovery path for a compromised or mistaken peer: pulled
-// evidence (source_node_id = sourceNodeID) is dropped while
-// locally-verified components (source_node_id NULL) and other peers'
-// assertions stay, so the live verified vector is never rewound. The
-// append-only destination_run_ids_history is untouched — the assertions
-// remain in the audit trail, so revocation is a forward act, not a
-// rewrite of history. A revoked component reverts to "no row" (no floor);
-// a later legitimate pull or verified push re-advances it.
-func (s *Store) RevokeDestinationRunIDsFromSource(ctx context.Context, sourceNodeID int64) (int64, error) {
-	res, err := s.db.ExecContext(ctx,
-		`DELETE FROM destination_run_ids WHERE source_node_id = ?`, sourceNodeID)
-	if err != nil {
-		return 0, fmt.Errorf("revoke destination_run_ids from source %d: %w", sourceNodeID, err)
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return 0, fmt.Errorf("revoke destination_run_ids rows: %w", err)
-	}
-	return n, nil
 }

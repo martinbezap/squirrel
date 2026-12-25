@@ -11,14 +11,23 @@ import (
 // buildDurability computes the local-content durability of a volume on one
 // target. Durability is tracked when the target is offload-required or when
 // a vector component for it already exists; a non-required target with no
-// recorded evidence returns nil (nothing to report). A kopia-verify component
-// leaves a required target uncovered, as the offload gate refuses it.
-func buildDurability(ctx context.Context, s *store.Store, volID int64, self store.Node, selfMax int64, vol *config.Volume, name string, now time.Time) (*Durability, error) {
+// recorded evidence returns nil (nothing to report). A target counts what
+// counts as proof for the offload gate, and on a required target a
+// kopia-verify component leaves it uncovered.
+func buildDurability(ctx context.Context, s *store.Store, volID int64, self store.Node, selfMax int64, vol *config.Volume, name string, kind TargetKind, now time.Time) (*Durability, error) {
+	unpushed, err := canNeverFree(ctx, s, volID, vol, name, kind)
+	if err != nil {
+		return nil, err
+	}
+	if unpushed {
+		return neverPushedDurability(), nil
+	}
 	comp, hasComp, err := selfComponent(ctx, s, volID, name, self.ID)
 	if err != nil {
 		return nil, err
 	}
 	required := contains(vol.OffloadRequires, name)
+	hasComp = hasComp && comp.CountsAsProof(kind == KindDestination)
 	if !required && !hasComp {
 		return nil, nil
 	}
@@ -38,9 +47,8 @@ func buildDurability(ctx context.Context, s *store.Store, volID int64, self stor
 }
 
 // evidenceStale reports whether a max-evidence-age policy is set and the
-// covering component's verification is older than it. It is fail-closed:
-// an unknown evidence age (no component, or one that never carried a
-// verification instant) counts as stale.
+// covering component's verification is older than it. It is fail-closed: no
+// component, and so no evidence age, counts as stale.
 func evidenceStale(d *Durability) bool {
 	if d.MaxEvidenceAge <= 0 {
 		return false

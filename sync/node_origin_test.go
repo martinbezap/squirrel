@@ -366,9 +366,9 @@ func TestNodeSyncPeerAdvanceSnapshotPinned(t *testing.T) {
 		t.Fatalf("verify method = %q, want %q", vector[0].VerifyMethod, store.VerifyMethodPeer)
 	}
 
-	fresh, err := f.initStore.ListDestinationPushFreshness(ctx, v.ID, f.node.Name)
+	fresh, err := f.initStore.ListVolumeDestinationPushFreshness(ctx, v.ID)
 	if err != nil {
-		t.Fatalf("ListDestinationPushFreshness: %v", err)
+		t.Fatalf("ListVolumeDestinationPushFreshness: %v", err)
 	}
 	if len(fresh) != 1 || fresh[0].OriginNodeID != snapshot[0].OriginNodeID || fresh[0].OriginRunID != snapshot[0].OriginRunID {
 		t.Fatalf("push freshness = %+v, want it to match the captured snapshot %+v", fresh, snapshot)

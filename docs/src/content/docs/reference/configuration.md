@@ -25,7 +25,7 @@ table resolved at load time.
 | `sync_to` | no | List of destination names to push to. |
 | `sync_every` | no | Duration; the [agent](/squirrel/guides/agent/) syncs this volume to every target in `sync_to` on this cadence. Absent = no scheduled sync. |
 | `index_every` | no | Duration; cadence for *standalone* index passes between syncs (a sync indexes first anyway). Absent = no extra indexing. |
-| `offload_requires` | no | List of targets whose durability must cover a file before its local bytes may be [offloaded](/squirrel/guides/offloading/). A volume without this key refuses to offload. Naming an sftp mirror or a kopia destination is a config error: neither can produce evidence the gate accepts. A `local` mirror can. |
+| `offload_requires` | no | List of targets whose durability must cover a file before its local bytes may be [offloaded](/squirrel/guides/offloading/). A volume without this key refuses to offload. Name targets this machine syncs to: only its own syncs and verify passes free a file, so a target it has never pushed the volume to refuses every file. Naming an sftp mirror or a kopia destination is a config error: neither can produce evidence the gate accepts. A `local` mirror can. |
 | `offload_max_evidence_age` | no | Duration; a target whose durability evidence was last re-verified longer ago than this refuses the offload. Default disabled. |
 
 ### `[volumes.<name>.hook]`
@@ -61,7 +61,7 @@ See [Hooks](/squirrel/guides/hooks/).
 | Key | Meaning |
 |---|---|
 | `host` | Server hostname. |
-| `port` | SSH port (optional; `22` when omitted). |
+| `port` | SSH port as text, such as `"2222"` (optional; `"22"` when omitted). |
 | `user` | SSH user. |
 | `password` | Secret (literal or `{ env }`). |
 | `key_file` | Path to a private key file, as an alternative to `password` (optional; a leading `~/` is expanded). A passphrase-protected key goes through ssh-agent instead. |
@@ -153,7 +153,7 @@ A peer that runs its own agent. See [Peer sync](/squirrel/guides/peer-sync/).
 | `auth.bearer` | yes | Bearer token this node presents to the peer. |
 | `tls.cert_fingerprint` | no | `sha256:<hex>` pin for the peer's self-signed cert. |
 | `dedup_strategy` | no | `copy` (default) or `off`. |
-| `pull_durability_every` | no | Cadence for the agent to pull this peer's durability vectors (the same merge as [`squirrel peer-sync pull-durability`](/squirrel/guides/peer-sync/)), giving evidence freshness its own clock. Lets a **receive-only** node (one this machine never syncs *to*) keep its offload-gate evidence fresh unattended. The agent never rewinds a watermark. Off when absent. |
+| `pull_durability_every` | no | Cadence for the agent to pull this peer's durability vectors (the same merge as [`squirrel peer-sync pull-durability`](/squirrel/guides/peer-sync/)), so that what `status` shows about the peer's destinations has its own clock. Lets a **receive-only** node (one this machine never syncs *to*) keep that current unattended. The agent never rewinds a watermark. Off when absent. |
 
 ### One address, one trust anchor
 

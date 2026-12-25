@@ -30,10 +30,34 @@ offload_max_evidence_age = "720h"   # optional; default disabled
 `offload_requires` is the explicit per-volume policy: every named target's
 recorded durability must cover a file's content before its bytes may go. **A
 volume without the key refuses to offload entirely.** The names share the flat
-destination/node namespace that `sync_to` uses; they may also name targets only a
-*peer* pushes to (evidence arrives through the
-[peer durability pull](/squirrel/guides/peer-sync/)), and a name whose evidence
-has not arrived yet simply keeps the gate closed.
+destination/node namespace that `sync_to` uses.
+
+## Only this machine's own proof counts
+
+A file is freed on proof this machine recorded itself: its own syncs to a target
+and its own verify passes over it. So name targets that this machine syncs to,
+either a destination or a peer node that received the files from here. The proof
+also has to fit what the name is in the config now: a destination passes only on
+records of its own uploads and any other name only on a peer sync, so a name that
+changes from one to the other refuses until the next sync to it.
+
+For a peer node, what counts is that this machine sent it the file. A file
+deleted on the peer afterwards is still freed here until the next sync, and that
+sync notices the deletion only once the peer has indexed. So index on the peer
+and sync from here right before you offload.
+
+Each record carries the time it was verified. An index upgraded from an earlier
+version holds records without one, and those count for nothing: nothing says
+whether this machine wrote them or a pull brought them in. The next sync to the
+target writes the record again. So does a `squirrel verify` of a destination
+that checks everything and finds every file of the volume fingerprinted.
+
+What a peer reports about its destinations arrives with the
+[peer durability pull](/squirrel/guides/peer-sync/#pull-durability), shows in
+[`squirrel status`](/squirrel/reference/cli/#squirrel-status), and frees
+nothing. A target this machine has never synced the volume to refuses every
+file, and `status` shows it amber. Sync the volume there from this machine, or
+take the name out of `offload_requires`.
 
 :::caution[An unsatisfiable requirement is a config error, not a closed gate]
 A target that can *never* produce evidence the gate accepts is rejected when the
@@ -43,8 +67,7 @@ hashes your file names on the server, so its copies are never fingerprinted. It
 is also every [kopia destination](/squirrel/layouts/kopia/). To get the config
 loading again, take the name out of `offload_requires`, or name a destination
 that can prove files: a mirror on a `local` disk, a
-[packed](/squirrel/layouts/packed/) destination or a peer node. The check covers
-targets only a peer pushes to as well, using the capabilities that peer reports.
+[packed](/squirrel/layouts/packed/) destination or a peer node.
 
 A refusal you see therefore means **not yet**. The one exception is a packed
 destination holding files that landed without a fingerprint, because its sftp
@@ -62,18 +85,16 @@ says why.
 ## The durability gate
 
 The gate is evaluated **per file, entirely offline**, against the durability
-version vectors in the local index. A file passes for a target only when all
-three of these hold, for **every** required target:
+version vectors in the local index. A file passes for a target only when this
+machine has synced the volume there and all three of these hold, for **every**
+required target:
 
 1. **Coverage** — content with origin `(node, run)` needs the target's recorded
    vector component for that node to be ≥ `run`.
-2. **Proof of the bytes** — for a destination this machine pushes to, the file's
-   content needs its own verified
-   [fingerprint](/squirrel/guides/verification/#fingerprints) there (a peer node
-   vouches for what it received instead). A destination that is merely holding
-   something of the right size proves nothing. Evidence pulled from a peer is
-   taken for the component as a whole, because the fingerprints behind it are on
-   the peer.
+2. **Proof of the bytes** — on a destination, the file's content needs its own
+   verified [fingerprint](/squirrel/guides/verification/#fingerprints) there (a
+   peer node vouches for what it received instead). A destination that is merely
+   holding something of the right size proves nothing.
 3. **Freshness** — if [`offload_max_evidence_age`](#evidence-staleness-opt-in)
    is set, the evidence must have been re-verified within it.
 
@@ -82,9 +103,7 @@ while the keys it needs are both in `key.txt` and in the last
 [kit check](/squirrel/reference/cli/#squirrel-key-check): the first key, which
 names the stored file, and the key that opens it. Run `squirrel key check` when
 offload asks for it; the age of a check holds nothing back. A lost key costs the
-files that need it, and the others are still freed. Evidence that another machine
-reported never counts for a destination that this machine's config declares
-encrypted.
+files that need it, and the others are still freed.
 
 Files failing the gate are skipped and reported per target — see
 [Reading a refusal](#reading-a-refusal).
@@ -95,12 +114,10 @@ A packed push advances its component as `fingerprint-verified` when every object
 and pack behind the volume has a verified
 [fingerprint](/squirrel/guides/verification/#fingerprints): always on a local
 disk, on sftp when the server runs its hash command. While one has none, the
-component is recorded as `presence+size`: this machine still offloads the files
-that have a fingerprint of their own, and a peer, which can't check single files,
-offloads none on this machine's evidence. A fingerprint is recorded only as the
-file lands, so a file that landed without one stays without, also after you
-delete or offload it here. Evidence a hub relays can open an edge machine's gate,
-as long as the hub has a `verify_every` cadence for that destination.
+component is recorded as `presence+size`, and offload still frees the files that
+have a fingerprint of their own. A fingerprint is recorded only as the file
+lands, so a file that landed without one stays without, also after you delete or
+offload it here.
 
 A `squirrel verify` that finds an object or pack gone or changed does the same
 to every volume with a file in it, until a later pass finds the right bytes
@@ -111,12 +128,6 @@ disk, then read back through BLAKE3 before it is committed, so once every file o
 the volume has such a copy, the push itself advances the component as
 `fingerprint-verified`. A copy a verify pass later finds gone or changed stops
 counting for its file until the next push writes it again.
-
-:::note[One file without a fingerprint stops the peers]
-A peer takes evidence for a volume as a whole. One file without a fingerprint, or
-one lost object or pack, therefore stops peers from offloading any file of that
-volume on this machine's evidence. This machine refuses only the files concerned.
-:::
 
 ## Reading a refusal
 
@@ -130,19 +141,17 @@ away" reads differently from "nothing is durable anywhere".
 $ squirrel offload photos . --dry-run
 
 26 files blocked by the durability gate (of 26 selected):
-  cloudbox: 26 files — no durability evidence yet: cloudbox has never reported
-      holding content that originated on laptop
-      next: no completed push to cloudbox is recorded on this node, so a
-      whole-volume sync must happen where cloudbox is reachable — here, or on
-      the peer that pushes there, whose evidence arrives with the next
-      durability pull
-      coordinates (e.g. 2019/p1.jpg): durability vector has no component for
-      origin laptop; it must cover origin run 1
+  cloudbox: 26 files — this machine has never pushed the volume to cloudbox
+      itself
+      next: sync it there from this machine, or take cloudbox out of
+      offload_requires
+      coordinates (all 26 files): no successful whole-volume push of this volume
+      is on record here
   usbdisk: 1 file — evidence is behind: usbdisk's coverage of content from
       laptop stops short of this file
       next: a whole-volume sync to usbdisk records the evidence here
       coordinates (2020/odd.jpg): component covers origin laptop through run 1,
-      this content needs run 3 (locally verified)
+      this content needs run 3
   (--per-file lists every blocked path with its own reasons)
 
 durability requirements (26 files checked):
@@ -163,7 +172,8 @@ The causes, in the order the gate applies them:
 
 | Cause | Means |
 |---|---|
-| **no durability evidence yet** | The target has never reported holding content from that origin node — nothing recorded at all. |
+| **never pushed the volume there** | No successful sync of this volume from this machine to the target is on record. |
+| **no durability evidence yet** | Nothing this machine recorded and verified says that the target holds content from that origin node. |
 | **evidence is behind** | The target's coverage of that origin stops at an earlier run than this file's. |
 | **evidence is too old** | Coverage is sound but was last re-verified outside [`offload_max_evidence_age`](#evidence-staleness-opt-in). |
 | **not pushed since this file appeared** | No completed whole-volume sync covers the run in which the path became present (re-acquisition). |
@@ -179,20 +189,10 @@ its version-vector coverage is sound. This stops the gate from trusting a
 destination that has been dead or unreachable for months on the strength of a
 claim never since re-confirmed.
 
-It is **fail-closed**: evidence with an unknown verification time (a row migrated
-from before the column existed, or one only ever touched without re-verification)
-is refused too.
+A fresh push or a clean verify pass re-stamps the evidence to now and clears the
+staleness. A write that carries no verification never refreshes the clock.
 
-- A local re-verification (a fresh push) re-stamps the evidence to now and clears
-  the staleness.
-- A durability pull re-stamps only to the *responding peer's own* last
-  verification instant, relayed over the wire and capped at now — so a
-  destination gone dead behind a peer that keeps answering ages out here too, and
-  the pull cannot make evidence look fresher than the peer actually holds it.
-
-The default is **disabled** (no maximum age), so existing configs are unaffected.
-Only an equal-value re-confirmation that carries no verification never refreshes
-the clock, so the age tracks genuine checks rather than no-op touches.
+The default is **disabled** (no maximum age).
 
 ## The unlink is re-checked
 

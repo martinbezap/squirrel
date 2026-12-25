@@ -734,6 +734,9 @@ func (d *nodeSyncDriver) phaseVerify() error {
 // skips them on commit — they'll be picked up by the next sync's
 // /plan when their on-disk content reappears.
 //
+// A run whose plan refused a frozen path ends partial once the receiver
+// has the close: this node's version of that path is not on the peer.
+//
 // On a verified successful close (status success acknowledged by the
 // receiver; never dry-run) the initiator records the durability
 // consequence: the peer is a destination in the flat target namespace,
@@ -755,7 +758,13 @@ func (d *nodeSyncDriver) phaseClose() error {
 	if err != nil {
 		return err
 	}
-	if d.report.Status != store.RunStatusSuccess || d.opts.DryRun {
+	if d.opts.DryRun {
+		return nil
+	}
+	if len(d.report.NodeContested) > 0 {
+		d.report.Status = store.RunStatusPartial
+	}
+	if d.report.Status != store.RunStatusSuccess {
 		return nil
 	}
 	if err := d.store.AdvanceDestinationVectorTo(d.ctx, d.volID, d.node.Name, store.VerifyMethodPeer, d.durabilityAdvance); err != nil {
@@ -766,13 +775,12 @@ func (d *nodeSyncDriver) phaseClose() error {
 }
 
 // pullPeerDurability fetches the peer's destination vectors and merges
-// them into the local store. Failures, refused rewinds, and components
-// dropped for unconfigured destinations surface as report warnings
-// rather than failing the run: the sync itself succeeded, and the pull
+// them into the local store. Failures and refused rewinds surface as report
+// warnings rather than failing the run: the sync itself succeeded, and the pull
 // can be retried any time via the standalone `peer-sync pull-durability`
 // command.
 func (d *nodeSyncDriver) pullPeerDurability() {
-	rep, err := pullDurability(d.ctx, d.store, d.client, d.vol.Name, d.volID, d.node.Name, acceptedDestinations(d.vol), false)
+	rep, err := pullDurability(d.ctx, d.store, d.client, d.vol.Name, d.volID, d.node.Name, false)
 	d.report.DurabilityPull = rep
 	if err != nil {
 		d.report.Warnings = append(d.report.Warnings,
@@ -783,33 +791,6 @@ func (d *nodeSyncDriver) pullPeerDurability() {
 		d.report.Warnings = append(d.report.Warnings,
 			fmt.Sprintf("durability pull from %s refused rewind: %s", d.node.Name, rw))
 	}
-	if rep.Dropped > 0 {
-		d.report.Warnings = append(d.report.Warnings,
-			fmt.Sprintf("durability pull from %s dropped %d entr%s for unconfigured destinations (e.g. %s)",
-				d.node.Name, rep.Dropped, plural(rep.Dropped, "y", "ies"), dropSample(rep.Drops)))
-	}
-}
-
-func plural(n int, one, many string) string {
-	if n == 1 {
-		return one
-	}
-	return many
-}
-
-// dropSample renders the sampled destinations from a drop list as a
-// compact, deduplicated, comma-separated string for one summary line.
-func dropSample(drops []DurabilityDrop) string {
-	seen := make(map[string]struct{}, len(drops))
-	var names []string
-	for _, d := range drops {
-		if _, ok := seen[d.Destination]; ok {
-			continue
-		}
-		seen[d.Destination] = struct{}{}
-		names = append(names, d.Destination)
-	}
-	return strings.Join(names, ", ")
 }
 
 // abortWithError fails the run and tells the receiver, so it commits what

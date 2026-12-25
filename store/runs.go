@@ -66,6 +66,39 @@ func isTerminalStatus(status string) bool {
 	return false
 }
 
+// ownPushFilter keeps the runs of this node's own pushes among the sync runs.
+// A push to a peer and one from it both name the peer as destination, and only
+// the side that pushed sets shallow. A peer's row without it was received, or
+// is too old to tell, and stays out. Rows with no peer pass.
+const ownPushFilter = `(peer_node_id IS NULL OR shallow IS NOT NULL)`
+
+// PushKind is what a push went to. A config can move a name from one kind to
+// the other, and a push counts only for the kind it went to.
+type PushKind int
+
+const (
+	// PushToDestination is a push to a configured destination.
+	PushToDestination PushKind = iota + 1
+	// PushToPeer is a push to a peer node.
+	PushToPeer
+)
+
+// PushKindFor is the kind of push a target takes.
+func PushKindFor(isDestination bool) PushKind {
+	if isDestination {
+		return PushToDestination
+	}
+	return PushToPeer
+}
+
+// runFilter keeps this node's own pushes of the kind among the sync runs.
+func (k PushKind) runFilter() string {
+	if k == PushToPeer {
+		return `peer_node_id IS NOT NULL AND shallow IS NOT NULL`
+	}
+	return `peer_node_id IS NULL`
+}
+
 // Run is one entry in the runs table. VolumeID uses sql.NullInt64 because the
 // column is nullable (cross-volume sync runs in the future); EndedAtNs and
 // Error are likewise nullable while a run is still in-flight or finished
@@ -712,7 +745,25 @@ func (s *Store) BeginSyncRunIfClear(ctx context.Context, spec SyncRunSpec) (int6
 		return 0, nil, fmt.Errorf("check running sync: %w", scanErr)
 	}
 
-	res, err := tx.ExecContext(ctx, `
+	id, err := insertSyncRun(ctx, tx.ExecContext, spec)
+	if err != nil {
+		return 0, nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, nil, fmt.Errorf("commit sync run: %w", err)
+	}
+	return id, nil, nil
+}
+
+// BeginRefusedSyncRun inserts the row BeginSyncRunIfClear would, past its
+// concurrency gate, for a push refused before it transfers anything. The
+// caller finishes it at once.
+func (s *Store) BeginRefusedSyncRun(ctx context.Context, spec SyncRunSpec) (int64, error) {
+	return insertSyncRun(ctx, s.db.ExecContext, spec)
+}
+
+func insertSyncRun(ctx context.Context, exec func(context.Context, string, ...any) (sql.Result, error), spec SyncRunSpec) (int64, error) {
+	res, err := exec(ctx, `
 		INSERT INTO runs (
 			kind, volume_id, destination, started_at_ns, status, file_count,
 			peer_node_id, correlated_run_id, shallow
@@ -720,16 +771,13 @@ func (s *Store) BeginSyncRunIfClear(ctx context.Context, spec SyncRunSpec) (int6
 	`, spec.VolumeID, spec.Destination, NowNs(), spec.PeerNodeID, spec.CorrelatedRunID,
 		sql.NullBool{Valid: spec.PeerNodeID.Valid})
 	if err != nil {
-		return 0, nil, fmt.Errorf("insert sync run: %w", err)
+		return 0, fmt.Errorf("insert sync run: %w", err)
 	}
 	id, err := res.LastInsertId()
 	if err != nil {
-		return 0, nil, fmt.Errorf("sync run last insert id: %w", err)
+		return 0, fmt.Errorf("sync run last insert id: %w", err)
 	}
-	if err := tx.Commit(); err != nil {
-		return 0, nil, fmt.Errorf("commit sync run: %w", err)
-	}
-	return id, nil, nil
+	return id, nil
 }
 
 // BeginIndexRunIfClear atomically inserts a 'running' kind='index' or
@@ -865,80 +913,77 @@ func (s *Store) LatestSuccessfulIndexRun(ctx context.Context, volumeID int64) (R
 	return scanRun(row.Scan)
 }
 
-// LatestFinishedRun returns the most recent terminal-status run of the
-// given kind for (volumeID, destination). destination must be "" for
-// index/audit kinds (the schema CHECK ensures those carry no destination)
-// and the destination or peer node name for sync/restore kinds.
-// Returns sql.ErrNoRows when no matching run exists.
-//
-// The scheduler (#39) computes `now - last_finished` from this row to
-// decide whether a cadence-driven run is due. success, partial, failed,
-// and refused all count: per the issue's failure-policy (no special
-// retry, the next tick re-evaluates), each consumes the cadence window
-// like any other — a 'refused' run in particular backs the scheduler off
-// a dead destination (a missing marker, an un-bootstrapped repository)
-// instead of re-minting an identical refusal every tick. 'aborted' is
-// deliberately excluded: a run reaped mid-flight never completed, so the
-// cadence should re-attempt rather than treat the crash as a finished
-// window.
-func (s *Store) LatestFinishedRun(ctx context.Context, kind string, volumeID int64, destination string) (Run, error) {
-	var row *sql.Row
-	if destination == "" {
-		row = s.db.QueryRowContext(ctx,
-			`SELECT `+runColumns+`
-			 FROM runs
-			 WHERE kind = ? AND volume_id = ? AND destination IS NULL
-			   AND status IN ('success','partial','failed','refused')
-			 ORDER BY id DESC LIMIT 1`,
-			kind, volumeID)
-	} else {
-		row = s.db.QueryRowContext(ctx,
-			`SELECT `+runColumns+`
-			 FROM runs
-			 WHERE kind = ? AND volume_id = ? AND destination = ?
-			   AND status IN ('success','partial','failed','refused')
-			 ORDER BY id DESC LIMIT 1`,
-			kind, volumeID, destination)
-	}
+// finishedStatuses are the statuses that consume a cadence window. The
+// scheduler (#39) computes `now - last_finished` to decide whether a
+// cadence-driven run is due: per the issue's failure-policy (no special retry,
+// the next tick re-evaluates), a 'refused' run counts like any other — it backs
+// the scheduler off a dead destination (a missing marker, an un-bootstrapped
+// repository) instead of re-minting an identical refusal every tick. 'aborted'
+// is deliberately excluded: a run reaped mid-flight never completed, so the
+// cadence should re-attempt rather than treat the crash as a finished window.
+const finishedStatuses = `status IN ('success','partial','failed','refused')`
+
+// LatestFinishedRun returns the most recent terminal-status run of a kind that
+// names no destination (index, audit) on the volume, or sql.ErrNoRows.
+func (s *Store) LatestFinishedRun(ctx context.Context, kind string, volumeID int64) (Run, error) {
+	row := s.db.QueryRowContext(ctx,
+		`SELECT `+runColumns+`
+		 FROM runs
+		 WHERE kind = ? AND volume_id = ? AND destination IS NULL AND `+finishedStatuses+`
+		 ORDER BY id DESC LIMIT 1`,
+		kind, volumeID)
 	return scanRun(row.Scan)
 }
 
-// LatestSuccessfulSyncRun returns the most recent kind='sync' run for
-// the (volume, destination) pair that finished in status 'success'.
-// The packed push uses it as the destination's manifest
-// watermark: a success means that run's objects and segment were
-// confirmed landed, so the next delta starts after it; failed and
-// partial runs left no segment and must stay covered by the next delta.
+// LatestFinishedPush returns the most recent terminal-status push this node
+// made of the volume to destination, a target of kind to, or sql.ErrNoRows.
+func (s *Store) LatestFinishedPush(ctx context.Context, volumeID int64, destination string, to PushKind) (Run, error) {
+	row := s.db.QueryRowContext(ctx,
+		`SELECT `+runColumns+`
+		 FROM runs
+		 WHERE kind = 'sync' AND volume_id = ? AND destination = ?
+		   AND `+finishedStatuses+` AND `+to.runFilter()+`
+		 ORDER BY id DESC LIMIT 1`,
+		volumeID, destination)
+	return scanRun(row.Scan)
+}
+
+// LatestSuccessfulSyncRun returns the most recent push this node made of
+// the volume to destination, a target of kind to, that finished in status
+// 'success'. The packed push uses it as the destination's manifest watermark:
+// a success means that run's objects and segment were confirmed landed, so the
+// next delta starts after it; failed and partial runs left no segment and must
+// stay covered by the next delta.
 // Returns sql.ErrNoRows when the destination has no successful sync of
 // the volume yet.
-func (s *Store) LatestSuccessfulSyncRun(ctx context.Context, volumeID int64, destination string) (Run, error) {
+func (s *Store) LatestSuccessfulSyncRun(ctx context.Context, volumeID int64, destination string, to PushKind) (Run, error) {
 	row := s.db.QueryRowContext(ctx, `
 		SELECT `+runColumns+`
 		FROM runs
 		WHERE kind = 'sync' AND volume_id = ? AND destination = ?
-		  AND status = 'success'
+		  AND status = 'success' AND `+to.runFilter()+`
 		ORDER BY id DESC LIMIT 1
 	`, volumeID, destination)
 	return scanRun(row.Scan)
 }
 
 // LastSuccessfulWholeVolumePushRunID returns the highest local run id of
-// a successful whole-volume push of the volume to destination, or 0 when
-// the destination has no such push yet. Every curated push (mirror,
-// packed, kopia, and the peer handshake) records a
-// kind='sync' run whose status reaches 'success' only on a fully landed,
-// verified transfer of the volume's present set, so the max successful
+// a successful whole-volume push this node made of the volume to
+// destination, a target of kind to, or 0 when the destination has no such
+// push yet. Every curated push (mirror, packed, kopia, and the peer handshake)
+// records a kind='sync' run whose status reaches 'success' only on a fully
+// landed, verified transfer of the volume's present set, so the max successful
 // sync id is the freshness watermark in local run space: a path that
 // became present after this run has not been pushed to destination since
 // it last changed. The offload gate requires this watermark to be at or
 // beyond a gated path's files.status_changed_run_id before it deletes
 // the local copy.
-func (s *Store) LastSuccessfulWholeVolumePushRunID(ctx context.Context, volumeID int64, destination string) (int64, error) {
+func (s *Store) LastSuccessfulWholeVolumePushRunID(ctx context.Context, volumeID int64, destination string, to PushKind) (int64, error) {
 	var id sql.NullInt64
 	err := s.db.QueryRowContext(ctx, `
 		SELECT MAX(id) FROM runs
 		WHERE kind = 'sync' AND status = 'success'
-		  AND volume_id = ? AND destination = ?
+		  AND volume_id = ? AND destination = ? AND `+to.runFilter()+`
 	`, volumeID, destination).Scan(&id)
 	if err != nil {
 		return 0, fmt.Errorf("last successful whole-volume push to %q: %w", destination, err)
@@ -957,8 +1002,8 @@ func (s *Store) LastSuccessfulWholeVolumePushRunID(ctx context.Context, volumeID
 // Runs with NULL volume_id (today's cross-volume sync placeholder) are
 // excluded; cross-volume runs don't belong to any single volume row.
 // Sync runs are de-duplicated across destinations: a volume's "last sync"
-// is the latest successful sync to any of its destinations, which is
-// what dashboards generally mean by the term.
+// is this node's latest successful push to any of its targets (see
+// ownPushFilter).
 func (s *Store) LatestSuccessfulRunsByVolumeAndKind(ctx context.Context) (map[int64]map[string]Run, error) {
 	// Correlated subquery picks the max id per (volume_id, kind) among
 	// success/partial rows. SQLite handles the NULL semantics correctly:
@@ -974,8 +1019,9 @@ func (s *Store) LatestSuccessfulRunsByVolumeAndKind(ctx context.Context) (map[in
 		    WHERE r2.volume_id = r1.volume_id
 		      AND r2.kind = r1.kind
 		      AND r2.status IN ('success','partial')
+		      AND (r2.kind <> ? OR `+ownPushFilter+`)
 		  )
-	`)
+	`, RunKindSync)
 	if err != nil {
 		return nil, fmt.Errorf("latest successful runs: %w", err)
 	}

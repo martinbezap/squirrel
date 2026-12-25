@@ -93,12 +93,12 @@ func TestLatestFinishedRunStatusScope(t *testing.T) {
 	if err := s.FinishRun(ctx, refused, RunStatusRefused, "no marker", 0); err != nil {
 		t.Fatalf("FinishRun refused: %v", err)
 	}
-	got, err := s.LatestFinishedRun(ctx, RunKindSync, vol.ID, "dead")
+	got, err := s.LatestFinishedPush(ctx, vol.ID, "dead", PushToDestination)
 	if err != nil {
 		t.Fatalf("refused run should be a finished run: %v", err)
 	}
 	if got.ID != refused || got.Status != RunStatusRefused {
-		t.Fatalf("LatestFinishedRun = %+v, want the refused run", got)
+		t.Fatalf("LatestFinishedPush = %+v, want the refused run", got)
 	}
 
 	if _, err := s.BeginRun(ctx, RunKindSync, vol.ID, "crashed"); err != nil {
@@ -107,7 +107,7 @@ func TestLatestFinishedRunStatusScope(t *testing.T) {
 	if _, err := s.AbortRunningRuns(ctx, "killed"); err != nil {
 		t.Fatalf("AbortRunningRuns: %v", err)
 	}
-	if _, err := s.LatestFinishedRun(ctx, RunKindSync, vol.ID, "crashed"); !IsNotFound(err) {
+	if _, err := s.LatestFinishedPush(ctx, vol.ID, "crashed", PushToDestination); !IsNotFound(err) {
 		t.Fatalf("aborted run must not count as a finished run, got %v", err)
 	}
 }

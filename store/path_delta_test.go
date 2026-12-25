@@ -196,7 +196,7 @@ func TestLatestSuccessfulSyncRun(t *testing.T) {
 	ctx := context.Background()
 	vID := makeVolume(t, s, "/v")
 
-	if _, err := s.LatestSuccessfulSyncRun(ctx, vID, "offsite"); !errors.Is(err, sql.ErrNoRows) {
+	if _, err := s.LatestSuccessfulSyncRun(ctx, vID, "offsite", PushToDestination); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("err = %v, want sql.ErrNoRows before any sync", err)
 	}
 
@@ -217,7 +217,7 @@ func TestLatestSuccessfulSyncRun(t *testing.T) {
 	finish("offsite", RunStatusPartial)
 	finish("other", RunStatusSuccess)
 
-	got, err := s.LatestSuccessfulSyncRun(ctx, vID, "offsite")
+	got, err := s.LatestSuccessfulSyncRun(ctx, vID, "offsite", PushToDestination)
 	if err != nil {
 		t.Fatalf("LatestSuccessfulSyncRun: %v", err)
 	}

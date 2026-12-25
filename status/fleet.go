@@ -2,6 +2,7 @@ package status
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"time"
 
@@ -145,7 +146,7 @@ func fleetRefs(cfg *config.Config, targets []TargetStatus, ev fleetEvidence) []f
 // buildFleetPlace assembles one row: what the place is missing, whether it
 // holds anything this node has not seen, the three ages, and the severity.
 func buildFleetPlace(ctx context.Context, s *store.Store, vol *config.Volume, volID int64, ref fleetRef, ev fleetEvidence, now time.Time) (FleetPlace, error) {
-	comps := ev.comps[ref.name]
+	comps := fleetComponents(ev.comps[ref.name], ref.kind)
 	p := FleetPlace{
 		Name:         ref.name,
 		Kind:         ref.kind,
@@ -171,6 +172,14 @@ func buildFleetPlace(ctx context.Context, s *store.Store, vol *config.Volume, vo
 	return p, nil
 }
 
+// fleetComponents leaves out this node's own records from before a configured
+// peer became a destination, or a destination a peer.
+func fleetComponents(comps []store.DestinationRunID, kind TargetKind) []store.DestinationRunID {
+	return slices.DeleteFunc(slices.Clone(comps), func(c store.DestinationRunID) bool {
+		return kind != KindRelayed && !c.SourceNodeID.Valid && !c.FitsTarget(kind == KindDestination)
+	})
+}
+
 // fleetLastSync is the age of this node's last successful push to the
 // place. A place with a target row already carries it; one without needs
 // the lookup, which is why the extra places are the rare ones.
@@ -178,7 +187,7 @@ func fleetLastSync(ctx context.Context, s *store.Store, volID int64, ref fleetRe
 	if ref.target != nil {
 		return ref.target.LastSyncAgo, nil
 	}
-	run, err := latestSuccessfulSync(ctx, s, volID, ref.name)
+	run, err := latestSuccessfulSync(ctx, s, volID, ref.name, ref.kind)
 	if err != nil {
 		return nil, err
 	}

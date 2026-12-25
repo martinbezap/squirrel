@@ -11,42 +11,33 @@ import (
 	"github.com/mbertschler/squirrel/store"
 )
 
-// component is one loaded durability-vector entry: the highest origin
-// run covered for an origin node, the verification method that advanced
-// it, and the provenance of that advance. The method and the provenance
-// decide whether the gate reads each file's own fingerprint. source is the
-// asserting peer's node id when the component was last advanced by a
-// durability pull, and invalid (NULL) for the locally-verified class — so
-// the gate's decision names which peer's evidence backed it. verifiedAt is the wall-clock of the last write that
-// carried a verify method or advanced the run — for a pulled component the
-// responder's own instant, capped at now (NULL when unknown) — the basis
-// for the time-based staleness policy.
+// component is one durability-vector entry this node recorded itself: the
+// highest origin run covered for an origin node, the verification method that
+// advanced it, and the wall-clock of the last write that carried a verify
+// method or advanced the run (NULL when unknown), which the time-based
+// staleness policy reads.
 type component struct {
 	coveredRun int64
 	method     string
-	source     sql.NullInt64
 	verifiedAt sql.NullInt64
 }
 
 // gate is the offline durability evidence for one invocation: the self
-// node (the coordinate content with NULL origin counts under) and one
-// durability vector per required target, loaded once up front, plus two
-// freshness sources per target — the last-successful-whole-volume-push
-// watermark in local run space (for a target this node pushes to
-// directly) and the pulled origin-space push-freshness coordinates (for a
-// relayed target this node never pushes to). These locally stored rows —
-// including evidence pulled from peers about targets only they can reach
-// — are the entire evidence base; the gate makes no network calls.
+// node (the coordinate content with NULL origin counts under) and, per
+// required target, the durability vector and the last successful
+// whole-volume push of this node, loaded once up front. All of it comes from
+// this node's own pushes and verify passes; the gate makes no network calls.
 type gate struct {
 	store     *store.Store
 	volumeID  int64
 	self      store.Node
 	require   []string
 	vectors   map[string]map[int64]component // target → origin node id → component
-	lastPush  map[string]int64               // target → last whole-volume push run (local space)
-	freshness map[string]map[int64]int64     // target → origin node id → pulled push-freshness origin run
+	lastPush  map[string]int64               // target → last whole-volume push run
 	nodeNames map[int64]string
-	// encrypted names the required targets the config declares encrypted.
+	// dests are the destinations the config declares; any other target is a
+	// peer node. encrypted names the required ones it declares encrypted.
+	dests      map[string]*config.Destination
 	encrypted  map[string]bool
 	keyRefusal KeyRefusal
 	// nowNs is the invocation's wall-clock, captured once so every
@@ -54,7 +45,7 @@ type gate struct {
 	// inject a fixed time.
 	nowNs int64
 	// maxEvidenceAge, when positive, refuses a component whose
-	// verified_at_ns is older than nowNs − maxEvidenceAge (or unknown).
+	// verified_at_ns is older than nowNs − maxEvidenceAge.
 	// Zero disables the time-based policy — the opt-in default, so the
 	// version-vector gate behaves exactly as before.
 	maxEvidenceAge time.Duration
@@ -70,9 +61,9 @@ func loadGate(ctx context.Context, s *store.Store, volumeID int64, require []str
 		volumeID:       volumeID,
 		self:           self,
 		require:        require,
+		dests:          dests,
 		vectors:        make(map[string]map[int64]component, len(require)),
 		lastPush:       make(map[string]int64, len(require)),
-		freshness:      make(map[string]map[int64]int64, len(require)),
 		nodeNames:      map[int64]string{self.ID: self.Name},
 		encrypted:      make(map[string]bool, len(require)),
 		keyRefusal:     orNoKeys(refusal),
@@ -87,43 +78,34 @@ func loadGate(ctx context.Context, s *store.Store, volumeID int64, require []str
 		}
 		vector := make(map[int64]component, len(components))
 		for _, c := range components {
-			vector[c.OriginNodeID] = component{coveredRun: c.OriginRunID, method: c.VerifyMethod, source: c.SourceNodeID, verifiedAt: c.VerifiedAtNs}
+			if !c.CountsAsProof(dests[target] != nil) {
+				continue
+			}
+			vector[c.OriginNodeID] = component{coveredRun: c.OriginRunID, method: c.VerifyMethod, verifiedAt: c.VerifiedAtNs}
 		}
 		g.vectors[target] = vector
 
-		push, err := s.LastSuccessfulWholeVolumePushRunID(ctx, volumeID, target)
+		push, err := s.LastSuccessfulWholeVolumePushRunID(ctx, volumeID, target, store.PushKindFor(dests[target] != nil))
 		if err != nil {
 			return nil, fmt.Errorf("load last push watermark for %q: %w", target, err)
 		}
 		g.lastPush[target] = push
-
-		fresh, err := s.ListDestinationPushFreshness(ctx, volumeID, target)
-		if err != nil {
-			return nil, fmt.Errorf("load push freshness for %q: %w", target, err)
-		}
-		coords := make(map[int64]int64, len(fresh))
-		for _, f := range fresh {
-			coords[f.OriginNodeID] = f.OriginRunID
-		}
-		g.freshness[target] = coords
 	}
 	return g, nil
 }
 
-// check evaluates the gate for one present row. Content with origin
-// (N, r) is durable on a target only when all four conditions hold:
+// check evaluates the gate for one present row. A target counts only when
+// this node has pushed the volume there itself. Content with origin (N, r) is
+// then durable on it when all four conditions hold:
 //
 //   - origin vector: the target's component for N covers r;
 //   - evidence age: when a max evidence age is configured, the
 //     component's verified_at_ns is within it — defence-in-depth against
 //     a destination that was once durable but has not had its coverage
 //     re-confirmed in wall-clock time;
-//   - freshness: a successful whole-volume push covers the run in which
-//     the path last became present, so a path re-acquired after the last
-//     push is held until a fresh push covers it. For a target this node
-//     pushes to directly the watermark is the last push in local run
-//     space; for a relayed target it never pushes to, the watermark is
-//     the pulled origin-space push-freshness coordinate for N;
+//   - freshness: a successful whole-volume push of this node covers the run
+//     in which the path last became present, so a path re-acquired after the
+//     last push is held until a fresh push covers it;
 //   - method: that component is content-verified, or a verified fingerprint
 //     backs the gated content (see methodVerified).
 //
@@ -141,6 +123,10 @@ func (g *gate) check(ctx context.Context, row store.FileRow) ([]Failure, error) 
 	}
 	var failures []Failure
 	for _, target := range g.require {
+		if g.lastPush[target] == 0 {
+			failures = append(failures, neverPushedFailure(target))
+			continue
+		}
 		comp, ok := g.vectors[target][originNode]
 		switch {
 		case !ok:
@@ -150,17 +136,17 @@ func (g *gate) check(ctx context.Context, row store.FileRow) ([]Failure, error) 
 			failures = append(failures, g.behindFailure(ctx, target, comp, originNode, originRun))
 			continue
 		}
-		if f, refused := g.staleEvidenceFailure(ctx, target, comp); refused {
+		if f, refused := g.staleEvidenceFailure(target, comp); refused {
 			failures = append(failures, f)
 			continue
 		}
-		if f, refused := g.freshnessFailure(ctx, target, row, originNode, originRun); refused {
+		if f, refused := g.freshnessFailure(target, row); refused {
 			failures = append(failures, f)
 			continue
 		}
-		proofs, err := g.store.ContentProofKeys(ctx, row.ContentID, target)
+		proofs, err := g.proofKeys(ctx, row.ContentID, target)
 		if err != nil {
-			return nil, fmt.Errorf("load fingerprint for content %d on %q: %w", row.ContentID, target, err)
+			return nil, err
 		}
 		records := judgeRecords(proofs, g.encrypted[target], g.keyRefusal)
 		if f, refused := keyFailure(target, records); refused {
@@ -174,40 +160,41 @@ func (g *gate) check(ctx context.Context, row store.FileRow) ([]Failure, error) 
 	return failures, nil
 }
 
-// refuse assembles one target's refusal: what is wrong (summary), where
-// the missing evidence has to come from (advice, derived from this
-// node's own push record — see route), and the vector coordinates behind
-// the decision (detail).
+// refuse assembles one target's refusal: what is wrong (summary), what
+// clears it (advice), and the vector coordinates behind the decision (detail).
 func (g *gate) refuse(target string, kind FailureKind, summary, detail string) Failure {
 	return Failure{
 		Target:  target,
 		Kind:    kind,
 		Summary: summary,
-		Advice:  g.route(target, kind),
+		Advice:  localRoute(target, kind),
 		Detail:  detail,
 	}
 }
 
-// route names the act that would clear the refusal and the machine it has
-// to happen on. Which machine that is is read off the recorded state
-// rather than guessed: a target this node holds a completed whole-volume
-// push for is one it pushes to itself, so the act belongs here. With no
-// such push on record the target may be one only a peer reaches — the
-// relayed-evidence half of the household — so the advice names both
-// places and how the evidence gets back.
-func (g *gate) route(target string, kind FailureKind) string {
-	if g.lastPush[target] > 0 {
-		return localRoute(target, kind)
+// NeverPushed words the case of a required target that this node has no
+// successful whole-volume push to: what is wrong, and what to do about it.
+func NeverPushed(target string) (summary, advice string) {
+	return fmt.Sprintf("this machine has never pushed the volume to %s itself", target),
+		fmt.Sprintf("sync it there from this machine, or take %s out of offload_requires", target)
+}
+
+func neverPushedFailure(target string) Failure {
+	summary, advice := NeverPushed(target)
+	return Failure{
+		Target:  target,
+		Kind:    FailureNotPushed,
+		Summary: summary,
+		Advice:  advice,
+		Detail:  "no successful whole-volume push of this volume is on record here",
 	}
-	return fmt.Sprintf("no completed push to %s is recorded on this node, so %s must happen where %s is reachable — here, or on the peer that pushes there, whose evidence arrives with the next durability pull",
-		target, pendingAct(kind), target)
 }
 
 // notVerifiedSection is where the verification guide lists each way a file
 // can lack proof, with its repair.
 const notVerifiedSection = `"When nothing verified proves a file" in the verification guide`
 
-// localRoute phrases the fix for a target this node pushes to itself.
+// localRoute phrases the fix for a refusal over a target this node pushes to.
 func localRoute(target string, kind FailureKind) string {
 	switch kind {
 	case FailureNotVerified:
@@ -221,21 +208,6 @@ func localRoute(target string, kind FailureKind) string {
 	}
 }
 
-// pendingAct names the act still owed for a target with no completed push
-// on this node, in a form that reads the same wherever it happens.
-func pendingAct(kind FailureKind) string {
-	switch kind {
-	case FailureNotPushed:
-		return "a whole-volume sync"
-	case FailureEvidenceStale:
-		return "a verify pass"
-	case FailureNotVerified:
-		return "the repair in " + notVerifiedSection
-	default:
-		return "a whole-volume sync"
-	}
-}
-
 // noEvidenceFailure refuses a target whose durability vector says nothing
 // at all about the content's origin node — the commonest refusal, and the
 // one the internal vocabulary rendered as "missing component for origin X
@@ -243,7 +215,7 @@ func pendingAct(kind FailureKind) string {
 func (g *gate) noEvidenceFailure(ctx context.Context, target string, originNode, originRun int64) Failure {
 	origin := g.nodeName(ctx, originNode)
 	return g.refuse(target, FailureNoEvidence,
-		fmt.Sprintf("no durability evidence yet: %s has never reported holding content that originated on %s", target, origin),
+		fmt.Sprintf("no durability evidence yet: nothing records that %s holds content that originated on %s", target, origin),
 		fmt.Sprintf("durability vector has no component for origin %s; it must cover origin run %d", origin, originRun))
 }
 
@@ -253,8 +225,8 @@ func (g *gate) behindFailure(ctx context.Context, target string, comp component,
 	origin := g.nodeName(ctx, originNode)
 	return g.refuse(target, FailureEvidenceBehind,
 		fmt.Sprintf("evidence is behind: %s's coverage of content from %s stops short of this file", target, origin),
-		fmt.Sprintf("component covers origin %s through run %d, this content needs run %d (%s)",
-			origin, comp.coveredRun, originRun, g.provenance(ctx, comp)))
+		fmt.Sprintf("component covers origin %s through run %d, this content needs run %d",
+			origin, comp.coveredRun, originRun))
 }
 
 // notVerifiedFailure refuses a file whose bytes nothing proves the target
@@ -262,8 +234,8 @@ func (g *gate) behindFailure(ctx context.Context, target string, comp component,
 // not vouch for it by itself.
 func (g *gate) notVerifiedFailure(ctx context.Context, target string, comp component, originNode int64) Failure {
 	return g.refuse(target, FailureNotVerified,
-		fmt.Sprintf("not content-verified: nothing proves %s holds this file's bytes (evidence %q, %s)",
-			target, displayMethod(comp.method), g.provenance(ctx, comp)),
+		fmt.Sprintf("not content-verified: nothing proves %s holds this file's bytes (evidence %q)",
+			target, displayMethod(comp.method)),
 		fmt.Sprintf("component for origin %s covers run %d with method %q; a verified fingerprint must back this content before offload",
 			g.nodeName(ctx, originNode), comp.coveredRun, displayMethod(comp.method)))
 }
@@ -271,89 +243,54 @@ func (g *gate) notVerifiedFailure(ctx context.Context, target string, comp compo
 // staleEvidenceFailure refuses the target when a max evidence age is
 // configured and the component's verification is older than that age in
 // wall-clock time — the time-based staleness policy (issue #131), a
-// complement to the version-vector coverage check above. It is
-// fail-closed: a component whose verified_at_ns is unknown (NULL — a
-// pre-v23 row, or one only ever advanced methodlessly at its recorded
-// run) is treated as infinitely stale and refused, since the gate cannot
-// show the coverage was recently re-confirmed.
-//
-// For a peer-asserted component (a durability pull tagged it) the
-// verified_at_ns this node holds is the responder's own verification
-// instant, relayed on the pull and capped at now — so the policy bounds
-// freshness by when the peer last genuinely re-verified, not merely when
-// this node last heard from it. A destination gone dead behind a peer
-// that keeps answering ages out here too, and a peer that falls silent
-// still ages out because no newer assertion arrives to refresh it. A zero
-// maxEvidenceAge disables the policy entirely. The bool reports whether
-// the target was refused.
-func (g *gate) staleEvidenceFailure(ctx context.Context, target string, comp component) (Failure, bool) {
+// complement to the version-vector coverage check above. loadGate keeps only
+// components that carry a verification time. A zero maxEvidenceAge disables
+// the policy entirely. The bool reports whether the target was refused.
+func (g *gate) staleEvidenceFailure(target string, comp component) (Failure, bool) {
 	if g.maxEvidenceAge <= 0 {
 		return Failure{}, false
-	}
-	if !comp.verifiedAt.Valid {
-		return g.refuse(target, FailureEvidenceStale,
-			fmt.Sprintf("evidence age unknown: nothing records when %s's coverage was last re-verified, and this volume accepts evidence only up to %s old", target, g.maxEvidenceAge),
-			fmt.Sprintf("component carries no verification timestamp (%s); offload_max_evidence_age is %s", g.provenance(ctx, comp), g.maxEvidenceAge)), true
 	}
 	if comp.verifiedAt.Int64 < g.nowNs-int64(g.maxEvidenceAge) {
 		age := time.Duration(g.nowNs - comp.verifiedAt.Int64)
 		return g.refuse(target, FailureEvidenceStale,
 			fmt.Sprintf("evidence is too old: %s's coverage has not been re-verified within this volume's %s limit", target, g.maxEvidenceAge),
-			fmt.Sprintf("last verified %s ago, limit %s (%s)", age.Round(time.Second), g.maxEvidenceAge, g.provenance(ctx, comp))), true
+			fmt.Sprintf("last verified %s ago, limit %s", age.Round(time.Second), g.maxEvidenceAge)), true
 	}
 	return Failure{}, false
 }
 
-// freshnessFailure refuses the target when no successful whole-volume
-// push covers the run in which the path last became present, closing the
+// freshnessFailure refuses the target when no successful whole-volume push
+// covers the run in which the path last became present, closing the
 // re-acquisition hole: a path deleted, re-introduced, and re-indexed must
 // not be claimed durable on the strength of an origin-vector component
-// alone.
-//
-// Two coordinate spaces, by whether this node pushes to the target
-// directly:
-//
-//   - Local push (lastPush > 0): the watermark is the last successful
-//     whole-volume push in local run space, compared against the path's
-//     status_changed_run_id. A row with no recorded status_changed_run_id
-//     (a pre-v18 row never re-stamped) is treated as "became present at
-//     first_seen" — the conservative floor.
-//   - Relayed target (no local push): the watermark is the pulled
-//     origin-space push-freshness coordinate for the content's origin
-//     node, compared against the content's origin run. The pushing node
-//     determines freshness in its own run space and reports the maxima of
-//     its latest whole-volume push per origin; the gate compares the
-//     gated content's origin run against it. Absence of freshness
-//     evidence refuses — a relayed target with no recorded push never
-//     gates.
-//
+// alone. A row with no recorded status_changed_run_id (a pre-v18 row never
+// re-stamped) counts as present since first_seen, the conservative floor.
 // The bool reports whether the target was refused.
-func (g *gate) freshnessFailure(ctx context.Context, target string, row store.FileRow, originNode, originRun int64) (Failure, bool) {
-	if g.lastPush[target] > 0 {
-		changed := row.FirstSeenRunID
-		if row.StatusChangedRunID.Valid {
-			changed = row.StatusChangedRunID.Int64
-		}
-		if g.lastPush[target] < changed {
-			return g.refuse(target, FailureNotPushed,
-				fmt.Sprintf("not pushed since this file appeared: the last whole-volume sync to %s predates the file's current presence here", target),
-				fmt.Sprintf("last whole-volume push run %d is below the became-present run %d", g.lastPush[target], changed)), true
-		}
+func (g *gate) freshnessFailure(target string, row store.FileRow) (Failure, bool) {
+	changed := row.FirstSeenRunID
+	if row.StatusChangedRunID.Valid {
+		changed = row.StatusChangedRunID.Int64
+	}
+	if g.lastPush[target] >= changed {
 		return Failure{}, false
 	}
-	origin := g.nodeName(ctx, originNode)
-	fresh, ok := g.freshness[target][originNode]
-	if !ok {
-		return g.refuse(target, FailureNotPushed,
-			fmt.Sprintf("no whole-volume push to %s has been reported for content from %s", target, origin),
-			fmt.Sprintf("no push-freshness coordinate for origin %s; one covering run %d is needed", origin, originRun)), true
+	return g.refuse(target, FailureNotPushed,
+		fmt.Sprintf("not pushed since this file appeared: the last whole-volume sync to %s predates the file's current presence here", target),
+		fmt.Sprintf("last whole-volume push run %d is below the became-present run %d", g.lastPush[target], changed)), true
+}
+
+// proofKeys returns the keys of each verified fingerprint of the content on the
+// target. Upload records belong to a destination; on a peer node, records under
+// its name are those of a destination that had the name before.
+func (g *gate) proofKeys(ctx context.Context, contentID int64, target string) ([][]string, error) {
+	if g.dests[target] == nil {
+		return nil, nil
 	}
-	if fresh < originRun {
-		return g.refuse(target, FailureNotPushed,
-			fmt.Sprintf("the last whole-volume push to %s reported for content from %s predates this file", target, origin),
-			fmt.Sprintf("reported push freshness covers origin %s through run %d, this content needs run %d", origin, fresh, originRun)), true
+	proofs, err := g.store.ContentProofKeys(ctx, contentID, target)
+	if err != nil {
+		return nil, fmt.Errorf("load fingerprint for content %d on %q: %w", contentID, target, err)
 	}
-	return Failure{}, false
+	return proofs, nil
 }
 
 // methodVerified reports whether the target's component for this row
@@ -362,29 +299,18 @@ func (g *gate) freshnessFailure(ctx context.Context, target string, row store.Fi
 //
 // On a target the config declares encrypted, only such a record counts.
 //
-// A peer-blake3 component passes directly. A presence+size
-// component, and a fingerprint-verified one this node advanced itself, pass
-// for a row only while a verified fingerprint backs that row's content on
-// the target: a remote_objects row, a remote_packs row for the content's
-// pack, or a mirror copy's remote_paths row.
-//
-// A fingerprint-verified component a durability pull relayed passes
-// directly, because the fingerprints behind it are the peer's. Acceptance
-// was decided at pull time, where that method survives only when the peer
-// relayed a positive verify cadence for the destination.
-//
-// Any other method (a kopia-verify or size+mtime push, or an unknown/pre-v19
-// component) does not gate.
+// A peer-blake3 component passes directly. A presence+size or
+// fingerprint-verified one passes for a row only while a verified fingerprint
+// backs that row's content on the target: a remote_objects row, a remote_packs
+// row for the content's pack, or a mirror copy's remote_paths row. Any other
+// method (a kopia-verify or size+mtime push, or an unknown/pre-v19 component)
+// does not gate.
 func (g *gate) methodVerified(target string, comp component, recordCounts bool) bool {
 	if g.encrypted[target] {
 		return recordCounts
 	}
 	switch comp.method {
-	case store.VerifyMethodFingerprint:
-		if comp.source.Valid {
-			return true
-		}
-	case store.VerifyMethodPresenceSize:
+	case store.VerifyMethodFingerprint, store.VerifyMethodPresenceSize:
 	default:
 		return store.ContentVerifiedMethod(comp.method)
 	}
@@ -415,19 +341,6 @@ func (g *gate) origin(ctx context.Context, row store.FileRow) (int64, int64, err
 		return 0, 0, fmt.Errorf("introduction run for content %d: %w", row.ContentID, err)
 	}
 	return g.self.ID, intro, nil
-}
-
-// provenance renders a component's evidence class for a gate decision:
-// "locally verified" for a component this node advanced itself, or
-// "asserted by peer <name>" for one a durability pull tagged. The audit
-// trail thus names which peer's evidence gated (or failed to gate) an
-// offload, and a peer whose assertions later prove untrustworthy is
-// identifiable per decision.
-func (g *gate) provenance(ctx context.Context, comp component) string {
-	if !comp.source.Valid {
-		return "locally verified"
-	}
-	return fmt.Sprintf("asserted by peer %s", g.nodeName(ctx, comp.source.Int64))
 }
 
 // nodeName resolves an origin node id to its name for the failure

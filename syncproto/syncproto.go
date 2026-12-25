@@ -440,26 +440,12 @@ type DurabilityRequest struct {
 // DurabilityResponse carries every vector component the receiver has
 // recorded for the volume, across all of its destinations, plus the
 // freshness coordinates of each destination's most recent whole-volume
-// push, plus the offload-gating capability of the destinations the
-// receiver owns for this volume. Empty when the receiver has never
-// advanced a vector for the volume (Capabilities can still be populated:
-// capability is a structural property of the config, independent of
-// whether any evidence has been recorded yet).
+// push. Empty when the receiver has never advanced a vector for the volume.
+// The puller shows it in status; its offload gate reads its own records
+// alone.
 type DurabilityResponse struct {
 	Components []DurabilityComponent `json:"components,omitempty"`
 	Freshness  []DurabilityFreshness `json:"freshness,omitempty"`
-	// Capabilities advertises, per destination the responder owns and
-	// syncs this volume to, whether that destination can ever contribute a
-	// durability component the offload gate accepts. A puller that gates
-	// offload on a peer-relayed required target (a target it has no local
-	// config for) consults this to fail fast up front when the owning
-	// peer's destination is structurally incapable — closing the
-	// peer-relayed subset of the offload fail-fast (#145). Absent from a
-	// responder that predates the field; a puller that finds no capability
-	// entry for a relayed target falls back to the per-file gate, so stale
-	// or missing capability info never turns a genuinely-pending state into
-	// an abort.
-	Capabilities []DestinationCapability `json:"capabilities,omitempty"`
 }
 
 // DurabilityComponent is one destination-vector component: the highest
@@ -469,29 +455,19 @@ type DurabilityResponse struct {
 // name (the cross-node identity), and OriginRun is in that node's run
 // space. UpdatedAtNs is when the responding node last advanced or
 // re-confirmed the component. VerifyMethod names the comparison that
-// advanced it on the responding node, carried verbatim so the puller's
-// offload gate weighs a pulled component exactly as the responder did
-// (empty for a pre-v19 responder, which the gate reads as unverified).
+// advanced it on the responding node (empty for a pre-v19 responder).
 //
 // VerifiedAtNs is when the responding node last backed this component
-// with genuine re-verification (its own verified_at_ns), relayed so the
-// puller can bound its freshness by the responder's — a destination gone
-// dead behind a still-answering peer ages out on the puller too, not just
-// when the peer itself falls silent. Zero means the responder's
-// verification time is unknown (a pre-v23 responder, or evidence never
-// re-verified); the puller treats that as fail-closed. The responder's
-// own verification instant, never fresher than this hop's pull.
+// with genuine re-verification (its own verified_at_ns), so the age the
+// puller shows is the responder's: a destination gone dead behind a
+// still-answering peer ages there too. Zero means the responder's
+// verification time is unknown.
 //
 // VerifyEveryNs is the responder's effective verify cadence (in
 // nanoseconds) for Destination — a per-destination verify_every or the
-// [agent] default — relayed so the puller can hold the cadence coupling
-// the offload gate requires of a fingerprint-verified component: that
-// evidence counts as content-verified only while it keeps being
-// re-confirmed. The puller keeps a relayed VerifyMethodFingerprint
-// component content-verified only when this is positive; a zero (an older
-// responder that never sends it, or a destination the responder configures
-// with no cadence) fails the coupling closed. Mirrors VerifiedAtNs: relayed
-// verbatim, absence is the safe direction. Immaterial for any other method.
+// [agent] default. The puller keeps a VerifyMethodFingerprint component
+// under that method only when this is positive, and records presence+size
+// otherwise.
 type DurabilityComponent struct {
 	Destination   string `json:"destination"`
 	OriginNode    string `json:"origin_node"`
@@ -505,35 +481,12 @@ type DurabilityComponent struct {
 // DurabilityFreshness is one origin-space freshness coordinate: the
 // highest origin run of OriginNode's content the responding node held
 // present when it last completed a successful whole-volume push to
-// Destination. It travels alongside the monotonic vector components so a
-// puller that never pushes to Destination directly (a peer-relayed
-// offsite) can satisfy its offload gate's freshness condition from the
-// pushing node's own determination — the local-run-space push watermark
-// is always zero for such a target. Coordinates are in OriginNode's run
-// space, the same coordinates the gated content carries. Absent from an
-// older responder's reply; a puller that finds no freshness for a
-// relayed target refuses to offload (the safe direction).
+// Destination. Coordinates are in OriginNode's run space.
 type DurabilityFreshness struct {
 	Destination string `json:"destination"`
 	OriginNode  string `json:"origin_node"`
 	OriginRun   int64  `json:"origin_run"`
 	UpdatedAtNs int64  `json:"updated_at_ns"`
-}
-
-// DestinationCapability advertises one destination the responding node
-// owns and whether it can ever gate offload. Destination is in the flat
-// target namespace shared by destinations and peers. CanGate is the responder's
-// own config.Destination.CanEverGateOffload verdict: false marks a
-// structurally-incapable shape (today, an sftp mirror, which reads nothing
-// back and records no fingerprint), and Reason names that gap verbatim for the puller's abort message.
-// The puller runs no predicate of its own on a relayed target — it has no
-// config for it — so it trusts the owning peer's verdict, exactly as it
-// trusts that peer's durability assertions (SAFETY-AUDIT.md D1). Reason is
-// empty when CanGate is true.
-type DestinationCapability struct {
-	Destination string `json:"destination"`
-	CanGate     bool   `json:"can_gate"`
-	Reason      string `json:"reason,omitempty"`
 }
 
 // ErrorResponse is the uniform error body. Mirrors agent's

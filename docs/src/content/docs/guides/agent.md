@@ -26,10 +26,10 @@ The agent requires an `[agent]` block in config.
   an `[agent]` default) — the same pass as
   [`squirrel verify`](/squirrel/guides/verification/), recorded as an `audit`
   run. Offsite bitrot detection stops depending on anyone typing it.
-- **Scheduled durability pull** — refreshes a peer's relayed durability
-  evidence on its `pull_durability_every` cadence, independent of any sync. A
-  receive-only node keeps its [offload](/squirrel/guides/offloading/) gate
-  evidence fresh unattended.
+- **Scheduled durability pull** — refreshes what a peer reports about its
+  destinations on its `pull_durability_every` cadence, independent of any sync,
+  so [`status`](/squirrel/reference/cli/#squirrel-status) on a receive-only node
+  stays current unattended.
 - **Hook firing** — fires per-volume [hooks](/squirrel/guides/hooks/) on change
   (after each successful index run) and on their `interval`.
 - **HTTP server** — exposes a health endpoint, serves peer syncs, and drives

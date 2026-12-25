@@ -127,8 +127,8 @@ func buildSchedulerDurabilityPuller(live *config.Live, s *store.Store) agent.Dur
 // already-set pull error.
 func finishDurabilityPullRun(ctx context.Context, s *store.Store, runID int64, volume, peer string, rep sync.DurabilityPullReport, pullErr error) agent.DurabilityPullReport {
 	status, errMsg := durabilityPullStatus(rep, pullErr)
-	note := fmt.Sprintf("volume=%s peer=%s fetched=%d applied=%d dropped=%d rewinds=%d",
-		volume, peer, rep.Fetched, rep.Applied, rep.Dropped, len(rep.Rewinds))
+	note := fmt.Sprintf("volume=%s peer=%s fetched=%d applied=%d rewinds=%d",
+		volume, peer, rep.Fetched, rep.Applied, len(rep.Rewinds))
 	auditErr := s.AppendRunAudit(ctx, store.RunAuditEntry{RunID: runID, Transition: store.TransitionPullDurability, Note: note})
 	// Applied is both counts: a pull that merged no durability rows changed
 	// nothing locally, so it folds out of the steady-state noise (#182).
@@ -137,7 +137,7 @@ func finishDurabilityPullRun(ctx context.Context, s *store.Store, runID int64, v
 		RunID:   runID,
 		Status:  status,
 		Err:     errors.Join(pullErr, auditErr, finErr),
-		Fetched: rep.Fetched, Applied: rep.Applied, Dropped: rep.Dropped, Rewinds: len(rep.Rewinds),
+		Fetched: rep.Fetched, Applied: rep.Applied, Rewinds: len(rep.Rewinds),
 	}
 }
 

@@ -150,13 +150,8 @@ func printSyncReport(w io.Writer, rep sync.Report, runErr error, reverse bool) {
 			fmt.Fprintf(w, "    mismatched %s: expected %s, actual %s\n", m.Path, m.ExpectedHex, m.ActualHex)
 		}
 		if rep.DurabilityPull.Fetched > 0 {
-			fmt.Fprintf(w, "  durability: applied %d/%d peer entries",
+			fmt.Fprintf(w, "  durability: applied %d/%d peer entries\n",
 				rep.DurabilityPull.Applied, rep.DurabilityPull.Fetched)
-			if rep.DurabilityPull.Dropped > 0 {
-				fmt.Fprintf(w, " (dropped %d for unconfigured destinations)",
-					rep.DurabilityPull.Dropped)
-			}
-			fmt.Fprintln(w)
 		}
 	}
 	for _, c := range rep.NodeConflicts {
@@ -175,7 +170,7 @@ func printSyncReport(w io.Writer, rep sync.Report, runErr error, reverse bool) {
 		// Quote the args: a contested path may contain whitespace
 		// (validateRelPath allows it), which would otherwise split into
 		// several shell words when the operator copy-pastes the hint.
-		fmt.Fprintf(w, "    resolve with: squirrel conflicts resolve %q %q\n", rep.Volume, c.Path)
+		fmt.Fprintf(w, "    resolve on %s with: squirrel conflicts resolve %q %q, then sync again here\n", rep.Destination, rep.Volume, c.Path)
 	}
 	for _, ff := range r.FailedFiles {
 		// Some errors belong to the whole transfer and have no Object.

@@ -302,13 +302,13 @@ func captureDurabilityAdvance(ctx context.Context, s *store.Store, volumeID int6
 // state for a preflight gate that declined before the transfer began, so
 // the refusal is visible in `squirrel runs` and the TUI instead of living
 // only in the returned error (#157, F26). The run is allocated ungated
-// (BeginRun, not the concurrency gate) — a refusal transfers nothing and
+// (BeginRefusedSyncRun, not the concurrency gate) — a refusal transfers nothing and
 // need not contend with an in-flight sync — and finished immediately with
 // refErr as the row's error. refErr is returned unchanged so callers
 // surface the same message; a failure to even record the refusal is folded
 // into the returned error rather than masking the original refusal.
-func recordSyncRefusal(ctx context.Context, s *store.Store, volID int64, destName string, rep *Report, refErr error) (Report, error) {
-	id, err := s.BeginRun(ctx, store.RunKindSync, volID, destName)
+func recordSyncRefusal(ctx context.Context, s *store.Store, spec store.SyncRunSpec, rep *Report, refErr error) (Report, error) {
+	id, err := s.BeginRefusedSyncRun(ctx, spec)
 	if err != nil {
 		return *rep, fmt.Errorf("%w (also failed to record the refusal as a run: %w)", refErr, err)
 	}

@@ -1559,6 +1559,14 @@ components are tagged with their asserting peer, making revocation possible
 The bucket push and the crypt overlay named above are gone with rclone
 ([design/native-crypt.md](design/native-crypt.md)).
 
+**Superseded:** the maintainer withdrew the acceptance above. `offload` frees a
+file only on proof this node recorded itself: the gate skips every pulled
+component, so what a peer reports shows in `status` and frees nothing. A report
+could cover content the peer had lost, or never held. The pull stores every
+destination a peer reports apart from one with this node's own name, a pull
+leaves this node's own record as it is, and `source_node_id` keeps the two
+classes apart.
+
 **Issue:** `durability: document the relayed-evidence trust boundary; add verify-method allow-list and origin-node cap as defence-in-depth`
 → shipped in [#128](https://github.com/mbertschler/squirrel/pull/128)
 

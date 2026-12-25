@@ -378,6 +378,40 @@ func TestPackedRetryMapsContentTheChangesNeverNamed(t *testing.T) {
 	f.requireEveryMemberMapped(t)
 }
 
+// TestPackedMapListsAFailedPushsPackAfterAPushToAMachine: a successful push to
+// a machine named like the destination leaves the failed push's pack to be
+// mapped.
+func TestPackedMapListsAFailedPushsPackAfterAPushToAMachine(t *testing.T) {
+	ctx := context.Background()
+	f, _ := pushed(t, "1MiB", map[string]string{"a.txt": "alpha"})
+	f.write(t, "late.txt", "late")
+	f.index(t)
+	if _, err := f.pushVia(t, refusingRename(func(to string) bool { return path.Base(path.Dir(to)) == ManifestDirName })()); err == nil {
+		t.Fatal("push succeeded, want a failure at the segment")
+	}
+	machine, err := f.store.GetOrCreateOriginNode(ctx, "vault")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _, err := f.store.BeginSyncRunIfClear(ctx, store.SyncRunSpec{
+		VolumeID: f.volumeID(t), Destination: "vault", PeerNodeID: sql.NullInt64{Int64: machine.ID, Valid: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.FinishRun(ctx, id, store.RunStatusSuccess, "", 2); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.Remove(filepath.Join(f.src, "late.txt")); err != nil {
+		t.Fatal(err)
+	}
+	f.write(t, "next.txt", "next")
+	f.index(t)
+	f.mustPush(t)
+	f.requireEveryMemberMapped(t)
+}
+
 // TestPackedRecordedMembersAreMappedAfterAReset: a push of a reset
 // destination that dies with packs landed leaves none without a line, with a
 // wiped root or a kept one, for two volumes.

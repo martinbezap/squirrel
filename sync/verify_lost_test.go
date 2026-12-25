@@ -80,9 +80,9 @@ func readArtifact(t *testing.T, path string) []byte {
 }
 
 // TestVerifyFindingWithdrawsProof: once a pass finds an artifact gone or
-// changed, neither this node nor a peer that already held the evidence takes
-// its file as safe, acknowledging the alarm changes nothing, and a later
-// pass that finds the right bytes again restores both.
+// changed, this node takes its file as unsafe and a peer that already held
+// the evidence holds it as presence+size, acknowledging the alarm changes
+// nothing, and a later pass that finds the right bytes again restores both.
 func TestVerifyFindingWithdrawsProof(t *testing.T) {
 	for _, b := range contentBackends {
 		for _, shape := range pendingShapes {
@@ -94,8 +94,9 @@ func TestVerifyFindingWithdrawsProof(t *testing.T) {
 					f.index(t)
 					f.mustPush(t)
 					peer := f.newPeer(t, "a.txt")
-					if here, there := f.eligible(t), peer.eligible(t); here != 1 || there != 1 {
-						t.Fatalf("safe before the damage: here %d, peer %d; want 1 and 1", here, there)
+					proven := []string{store.VerifyMethodFingerprint}
+					if here, got := f.eligible(t), peer.methods(t); here != 1 || !slices.Equal(got, proven) {
+						t.Fatalf("before the damage: %d safe here and the peer holds %v, want 1 and %v", here, got, proven)
 					}
 					checksum, _ := f.recordedProof(t)
 					artifact := f.artifactOf(t, shape.first)
@@ -115,9 +116,6 @@ func TestVerifyFindingWithdrawsProof(t *testing.T) {
 					}
 					if advice := f.advice(t); !strings.Contains(advice, `"When nothing verified proves a file"`) {
 						t.Errorf("advice = %q, want the guide's section named", advice)
-					}
-					if n := peer.eligible(t); n != 0 {
-						t.Errorf("the peer's offload preview counts %d file(s) as safe, want none", n)
 					}
 					if got := peer.methods(t); !slices.Equal(got, []string{store.VerifyMethodPresenceSize}) {
 						t.Errorf("the peer holds %v, want presence+size", got)
@@ -139,8 +137,8 @@ func TestVerifyFindingWithdrawsProof(t *testing.T) {
 					if rep := f.verify(t); !rep.Clean() {
 						t.Fatalf("rep = %+v, want a clean pass over the right bytes", rep)
 					}
-					if here, there := f.eligible(t), peer.eligible(t); here != 1 || there != 1 {
-						t.Errorf("safe after the repair: here %d, peer %d; want 1 and 1", here, there)
+					if here, got := f.eligible(t), peer.methods(t); here != 1 || !slices.Equal(got, proven) {
+						t.Errorf("after the repair: %d safe here and the peer holds %v, want 1 and %v", here, got, proven)
 					}
 				})
 			}
@@ -222,8 +220,9 @@ func TestVerifyThatCannotCheckKeepsTheProof(t *testing.T) {
 			if _, stamp := f.recordedProof(t); !stamp.Valid {
 				t.Error("the stamp was withdrawn without a finding")
 			}
-			if n := f.newPeer(t, "a.txt").eligible(t); n != 1 {
-				t.Errorf("the peer's offload preview counts %d file(s) as safe, want a.txt", n)
+			proven := []string{store.VerifyMethodFingerprint}
+			if got := f.newPeer(t, "a.txt").methods(t); !slices.Equal(got, proven) {
+				t.Errorf("the peer holds %v, want %v", got, proven)
 			}
 		})
 	}
@@ -243,8 +242,9 @@ func unreadable(t *testing.T, path string) {
 }
 
 // TestVerifyThatFailsToReadWithdrawsProof: a pass that cannot read an
-// artifact fails without an alarm, and neither this node nor a peer takes its
-// file as safe until a later pass reads the right bytes.
+// artifact fails without an alarm, and until a later pass reads the right
+// bytes this node takes its file as unsafe and a peer holds it as
+// presence+size.
 func TestVerifyThatFailsToReadWithdrawsProof(t *testing.T) {
 	for _, b := range contentBackends {
 		for _, shape := range pendingShapes {
@@ -265,8 +265,8 @@ func TestVerifyThatFailsToReadWithdrawsProof(t *testing.T) {
 				if after, stamp := f.recordedProof(t); after != checksum || stamp.Valid {
 					t.Errorf("proof = %v verified %v, want the checksum kept and the stamp withdrawn", after, stamp)
 				}
-				if here, there := f.eligible(t), peer.eligible(t); here != 0 || there != 0 {
-					t.Errorf("safe after the failed read: here %d, peer %d; want none", here, there)
+				if n := f.eligible(t); n != 0 {
+					t.Errorf("safe after the failed read: %d, want none", n)
 				}
 				if got := peer.methods(t); !slices.Equal(got, []string{store.VerifyMethodPresenceSize}) {
 					t.Errorf("the peer holds %v, want presence+size", got)
@@ -276,8 +276,9 @@ func TestVerifyThatFailsToReadWithdrawsProof(t *testing.T) {
 					t.Fatal(err)
 				}
 				f.verify(t)
-				if here, there := f.eligible(t), peer.eligible(t); here != 1 || there != 1 {
-					t.Errorf("safe after reading it again: here %d, peer %d; want 1 and 1", here, there)
+				proven := []string{store.VerifyMethodFingerprint}
+				if here, got := f.eligible(t), peer.methods(t); here != 1 || !slices.Equal(got, proven) {
+					t.Errorf("after reading it again: %d safe here and the peer holds %v, want 1 and %v", here, got, proven)
 				}
 			})
 		}
@@ -329,8 +330,9 @@ func TestVerifyThatAbortsKeepsItsFindings(t *testing.T) {
 	if n := f.eligible(t); n != 0 {
 		t.Errorf("offload preview counts %d file(s) as safe, want none", n)
 	}
-	if n := peer.eligible(t); n != 0 {
-		t.Errorf("the peer's offload preview counts %d file(s) as safe, want none", n)
+	demoted := []string{store.VerifyMethodPresenceSize}
+	if got := peer.methods(t); !slices.Equal(got, demoted) {
+		t.Errorf("the peer holds %v, want %v", got, demoted)
 	}
 }
 
@@ -397,7 +399,7 @@ func TestVerifyReportsAMissingPack(t *testing.T) {
 func (f *nativeContentFixture) advice(t *testing.T) string {
 	t.Helper()
 	rep, err := offload.Offload(context.Background(), f.store, f.src, offload.Options{
-		Name: "pics", Paths: []string{"."}, Require: []string{"vault"}, DryRun: true,
+		Name: "pics", Paths: []string{"."}, Require: []string{"vault"}, RequireDests: declared(f.pair.Destination), DryRun: true,
 	})
 	if err != nil {
 		t.Fatalf("offload: %v", err)

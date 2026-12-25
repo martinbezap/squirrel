@@ -3,6 +3,7 @@ package sync
 import (
 	"context"
 	"errors"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -107,12 +108,32 @@ func TestPushRefusesAVolumeThatHoldsTheKeyFile(t *testing.T) {
 		k.wantRefused(t, cfg, volume)
 	}
 	for _, pair := range []Pair{
-		{Volume: cfg.Volumes["inner"], Node: &config.Node{Name: "hub"}},
+		{Volume: cfg.Volumes["inner"], Node: &config.Node{Name: "hub", Endpoint: &url.URL{Scheme: "https", Host: "hub.invalid"}}},
 		{Volume: cfg.Volumes["inner"], Destination: &config.Destination{Name: "repo", Type: "kopia"}},
 	} {
 		if rep, err := RunPair(context.Background(), k.store, nil, pair, Options{}); !errors.Is(err, ErrRefused) || rep.Status != store.RunStatusRefused {
 			t.Fatalf("push to %s: status=%q err=%v, want a recorded refusal", pair.TargetName(), rep.Status, err)
 		}
+	}
+}
+
+func TestPushRecordsARefusalForAMachineWhoseEndpointChanged(t *testing.T) {
+	ctx := context.Background()
+	k := setupKeyVolumes(t)
+	cfg := k.load(t, map[string]string{"inner": "outer/inner"})
+	k.saveKey(t)
+	peer, err := k.store.GetOrCreatePeerNode(ctx, "hub", "https://old.invalid", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub := &config.Node{Name: "hub", Endpoint: &url.URL{Scheme: "https", Host: "new.invalid"}}
+	rep, err := RunPair(ctx, k.store, nil, Pair{Volume: cfg.Volumes["inner"], Node: hub}, Options{})
+	if !errors.Is(err, ErrRefused) || rep.Status != store.RunStatusRefused {
+		t.Fatalf("push: status=%q err=%v, want a recorded refusal", rep.Status, err)
+	}
+	run, err := k.store.GetRun(ctx, rep.RunID)
+	if err != nil || run.PeerNodeID.Int64 != peer.ID {
+		t.Fatalf("run %d = %+v, %v; want it recorded for node %d", rep.RunID, run, err, peer.ID)
 	}
 }
 

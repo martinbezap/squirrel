@@ -529,7 +529,7 @@ func TestSchedulerSkipsWhenVolumeLockHeld(t *testing.T) {
 // TestSchedulerCadenceUsesLastFinished walks through the multi-tick
 // scenario: a sync completes, the next tick is within the cadence
 // window and skips, and a later tick past the cadence re-fires. This
-// is the integration of syncDue + LatestFinishedRun against real DB
+// is the integration of syncDue + LatestFinishedPush against real DB
 // state across ticks.
 func TestSchedulerCadenceUsesLastFinished(t *testing.T) {
 	f := newSchedulerFixture(t, &config.Volume{

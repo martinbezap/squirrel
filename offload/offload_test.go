@@ -2,6 +2,7 @@ package offload
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -84,20 +85,35 @@ func seedVector(t *testing.T, s *store.Store, volumeID int64, target string, nod
 	recordPush(t, s, volumeID, target)
 }
 
-// recordPush records a successful whole-volume push run for (volume,
+// recordPush records a successful whole-volume push run for (volume, peer
 // target), advancing the freshness watermark the gate reads to "now"
 // (the latest run id), past every present row's status_changed_run_id.
-func recordPush(t *testing.T, s *store.Store, volumeID int64, target string) int64 {
+func recordPush(t *testing.T, s *store.Store, volumeID int64, target string) {
 	t.Helper()
-	id, blocker, err := s.BeginSyncRunIfClear(context.Background(), store.SyncRunSpec{
-		VolumeID:    volumeID,
-		Destination: target,
+	peer, err := s.GetOrCreateOriginNode(context.Background(), target)
+	if err != nil {
+		t.Fatalf("GetOrCreateOriginNode(%s): %v", target, err)
+	}
+	recordPushRun(t, s, store.SyncRunSpec{
+		VolumeID: volumeID, Destination: target,
+		PeerNodeID: sql.NullInt64{Int64: peer.ID, Valid: true},
 	})
+}
+
+// recordDestinationPush is recordPush for a target that is a destination.
+func recordDestinationPush(t *testing.T, s *store.Store, volumeID int64, target string) int64 {
+	t.Helper()
+	return recordPushRun(t, s, store.SyncRunSpec{VolumeID: volumeID, Destination: target})
+}
+
+func recordPushRun(t *testing.T, s *store.Store, spec store.SyncRunSpec) int64 {
+	t.Helper()
+	id, blocker, err := s.BeginSyncRunIfClear(context.Background(), spec)
 	if err != nil || blocker != nil {
-		t.Fatalf("BeginSyncRunIfClear(%s): err=%v blocker=%+v", target, err, blocker)
+		t.Fatalf("BeginSyncRunIfClear(%s): err=%v blocker=%+v", spec.Destination, err, blocker)
 	}
 	if err := s.FinishRun(context.Background(), id, store.RunStatusSuccess, "", 0); err != nil {
-		t.Fatalf("FinishRun(%s): %v", target, err)
+		t.Fatalf("FinishRun(%s): %v", spec.Destination, err)
 	}
 	return id
 }
@@ -229,6 +245,7 @@ func TestOffloadGateMissingComponent(t *testing.T) {
 	v := testVolume(t, s)
 	self := selfNode(t, s)
 	seedVector(t, s, v.ID, "t1", self.ID, idx.RunID)
+	recordPush(t, s, v.ID, "t2")
 
 	rep, err := Offload(context.Background(), s, root, Options{
 		Name: volName, Paths: []string{"."}, Require: []string{"t1", "t2"},
@@ -342,36 +359,11 @@ func TestOffloadPeerOriginContent(t *testing.T) {
 	res := oneResult(t, rep, "ahead.txt", OutcomeNotDurable)
 	f := oneFailure(t, res, "t1", FailureEvidenceBehind)
 	if !strings.Contains(f.Summary, "coverage of content from peer1") ||
-		!strings.Contains(f.Detail, "covers origin peer1 through run 7, this content needs run 9 (locally verified)") {
-		t.Fatalf("failure = %+v, want a behind refusal naming origin peer1 and local provenance", f)
+		!strings.Contains(f.Detail, "covers origin peer1 through run 7, this content needs run 9") {
+		t.Fatalf("failure = %+v, want a behind refusal naming origin peer1", f)
 	}
 	mustBeGone(t, filepath.Join(root, "covered.txt"))
 	mustExist(t, filepath.Join(root, "ahead.txt"))
-}
-
-// TestOffloadPeerPulledEvidenceTarget: the policy may require a target
-// whose vector component arrives via the peer durability pull, landing
-// in destination_run_ids under the target name. The gate consumes those
-// rows like any other — here the target was also pushed to locally
-// (seedVector records the push), so its freshness watermark is current.
-// The peer-relayed-only case (no local push, gated on pulled freshness)
-// is covered by TestOffloadPeerRelayedTargetGatesOnPulledFreshness.
-func TestOffloadPeerPulledEvidenceTarget(t *testing.T) {
-	root := t.TempDir()
-	writeFile(t, filepath.Join(root, "a.txt"), "alpha")
-	s := setupStore(t)
-	idx := indexVolume(t, s, root)
-	v := testVolume(t, s)
-	seedVector(t, s, v.ID, "remote-archive", selfNode(t, s).ID, idx.RunID)
-
-	rep, err := Offload(context.Background(), s, root, Options{
-		Name: volName, Paths: []string{"a.txt"}, Require: []string{"remote-archive"},
-	})
-	if err != nil {
-		t.Fatalf("Offload: %v", err)
-	}
-	oneResult(t, rep, "a.txt", OutcomeOffloaded)
-	mustBeGone(t, filepath.Join(root, "a.txt"))
 }
 
 // TestOffloadEmptyPolicyRefused: without an explicit offload policy the

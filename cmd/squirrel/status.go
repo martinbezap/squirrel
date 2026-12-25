@@ -140,6 +140,11 @@ func renderStatusTargets(w io.Writer, targets []status.TargetStatus) {
 			status.DurableLabel(t), status.MethodLabel(t), status.EvidenceLabel(t))
 	}
 	_ = tw.Flush()
+	for _, t := range targets {
+		if line := status.NeverPushedLabel(t); line != "" {
+			fmt.Fprintf(w, "  %s\n", line)
+		}
+	}
 }
 
 // renderStatusFleet prints the fleet block: where else the volume lives and

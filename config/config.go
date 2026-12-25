@@ -84,10 +84,10 @@ type Volume struct {
 	// file's content before `squirrel offload` may delete its local
 	// bytes. An empty list means offload is refused for the volume —
 	// the policy is an explicit opt-in, there is no default target set.
-	// Entries may name targets beyond this config's destinations and
-	// nodes because durability evidence can arrive via a peer's
-	// durability pull about targets only that peer reaches; a name with
-	// no recorded evidence keeps the gate closed.
+	// An entry may name a target beyond this config's destinations and
+	// nodes, such as one only a peer pushes to. The gate counts what this
+	// node recorded itself, so a target it has never pushed the volume to
+	// refuses every file.
 	OffloadRequires []string
 	// OffloadMaxEvidenceAge bounds how old a required target's durability
 	// evidence may be (in wall-clock time since it was last re-verified)
@@ -478,11 +478,8 @@ func validateOffloadRequires(names []string) error {
 // only at the first offload (#121's pre-check) or never (friction log F21).
 //
 // Only names with a resolved local destination are judged here at config
-// load. A name absent from dests is a peer-relayed target this node cannot
-// see as a destination; its evidence (and, since #145, its gating capability)
-// arrives from the owning peer over sync, so it stays permitted at load and
-// is assessed at offload time by the best-effort peer pre-check — falling
-// back to the per-file gate when no peer can be reached.
+// load. A name absent from dests stays permitted at load, and the per-file
+// gate judges it by the pushes of this node.
 func rejectUnsatisfiableOffloadRequires(names []string, dests map[string]*Destination) error {
 	for _, n := range names {
 		d, ok := dests[n]

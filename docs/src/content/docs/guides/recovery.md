@@ -55,8 +55,7 @@ Preserved (the audit trail):
 - the **runs** table — every past sync, verify, and audit stays; the reset is
   itself recorded as a new audit run.
 - the append-only **durability advance log** — the record of what was ever
-  asserted durable survives, exactly as [revoking a peer](/squirrel/guides/peer-sync/)
-  leaves its history intact.
+  asserted durable survives.
 - the **content and files** rows — squirrel never loses track of content.
 
 The **stored bytes are not touched** — reset only clears squirrel's *record*.
@@ -258,6 +257,11 @@ If a file can't be brought back at all, restore the rest and then run
 After installing an older snapshot, a `sync` can fail on a file that is at its
 name already, until its run numbers pass those on the destination; run it again
 each time. Nothing is overwritten.
+
+Before you offload after a recovery, run `squirrel verify` and sync each volume
+to its other destinations and machines, because the recovered index holds old
+proof about them; `verify` alone is enough only for a packed destination on a
+local disk or with a hash command, which it reads in full.
 
 Two things it deliberately will not do. It **refuses a peer node as `--from`**:
 recovering a dead *edge* machine is a reverse peer push from the surviving hub

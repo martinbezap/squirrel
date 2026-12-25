@@ -466,6 +466,13 @@ F21 (mirrors earn evidence) and F13 (the pending gate) closed alongside
 it, the offload endgame is reachable end-to-end for the first time.
 Still unwalked on real backends (#129).
 
+*Revised: proof from the machine itself.* The maintainer ruled that a machine no
+longer frees files on another machine's word: a hub's report can be older than
+the loss it should show, and covers content the hub no longer sends. An edge
+machine frees on the destinations and peers it pushes to itself, what a peer
+reports shows in `squirrel status` and frees nothing, and a receive-only machine
+frees nothing by offload. The peer capability exchange of #173 is gone with it.
+
 ## Checkpoint 8 — restore day
 
 **F28 · S2 — ~~a dead edge machine has no supported restore path.~~ (reverse-peer-push runbook + restore signpost, #176)** The

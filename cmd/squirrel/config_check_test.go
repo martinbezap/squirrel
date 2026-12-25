@@ -110,6 +110,45 @@ func TestCLIConfigCheckOffloadSFTPMirror(t *testing.T) {
 	}
 }
 
+// TestCLIConfigCheckOffloadTargetOutsideSyncToWarns: a required name the
+// volume doesn't sync to is a warning, declared or not, and the check still
+// passes.
+func TestCLIConfigCheckOffloadTargetOutsideSyncToWarns(t *testing.T) {
+	want := "this machine doesn't sync the volume there, so offload frees nothing new on it; add it to sync_to or take it out of offload_requires"
+	for name, declared := range map[string]string{
+		"undeclared":  "",
+		"destination": "[destinations.elsewhere]\ntype = \"local\"\nroot = \"/tmp\"\n",
+		"node":        "node_name = \"here\"\n[nodes.elsewhere]\nendpoint = \"https://elsewhere:8443\"\n[nodes.elsewhere.auth]\nbearer = \"tok\"\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			docs := t.TempDir()
+			writeTestFile(t, filepath.Join(docs, "d.txt"), "x")
+			volume := "[volumes.docs]\npath = \"" + docs + "\"\noffload_requires = [\"elsewhere\"]\n"
+			head, tables := "", declared
+			if rest, ok := strings.CutPrefix(declared, "node_name = \"here\"\n"); ok {
+				head, tables = "node_name = \"here\"\n", rest
+			}
+			out := runCLI(t, "--config", writeCheckConfig(t, head+volume+tables), "config", "check")
+			if !strings.Contains(out, "warn  docs → elsewhere  "+want) || !strings.Contains(out, "resolvable, 1 warning") {
+				t.Fatalf("expected one warning on elsewhere:\n%s", out)
+			}
+		})
+	}
+}
+
+// TestCLIConfigCheckOffloadTargetInSyncToIsOK: the volume syncs to the target
+// it requires.
+func TestCLIConfigCheckOffloadTargetInSyncToIsOK(t *testing.T) {
+	docs := t.TempDir()
+	writeTestFile(t, filepath.Join(docs, "d.txt"), "x")
+	body := "[volumes.docs]\npath = \"" + docs + "\"\nsync_to = [\"usb\"]\noffload_requires = [\"usb\"]\n" +
+		"[destinations.usb]\ntype = \"local\"\nroot = \"" + t.TempDir() + "\"\n"
+	out := runCLI(t, "--config", writeCheckConfig(t, body), "config", "check")
+	if !strings.Contains(out, "ok    docs → usb") || !strings.Contains(out, "all resolvable") {
+		t.Fatalf("expected usb ok:\n%s", out)
+	}
+}
+
 // TestCLIConfigCheckReadOnly guards principle 2: `config check` must not
 // mutate anything. The config declares a db path that must never be
 // created by a check.
