@@ -289,7 +289,11 @@ again, renew them.
 What the index records about the destination you recover from keeps counting,
 although a `verify` after the snapshot may have found a loss there, and the
 restore doesn't read a file that is already in place. So run `squirrel verify
-<destination>` for that one too before you offload.
+<destination>` for that one too before you offload. One pass finds a missing
+file. On a local [mirror](/squirrel/guides/verification/#mirrors) it reads back
+only a tenth of what is stored, so damage inside a file that kept its size and
+modification time can take about ten passes to show, and until then `offload`
+counts that file.
 
 Two things it deliberately will not do. It **refuses a peer node as `--from`**:
 recovering a dead *edge* machine is a reverse peer push from the surviving hub
@@ -321,7 +325,8 @@ answer immediately against the recovered catalog.
 
 `db restore` installs the snapshot as it is, with the proof it held when it was
 taken. Run `squirrel verify` for every destination and sync to every machine
-before you offload.
+before you offload. One `verify` pass over a local mirror
+[can miss damage](#renew-the-proof-before-you-offload).
 
 A file [offloaded](/squirrel/guides/offloading/) after that snapshot was taken is
 `present` in it and gone from disk. Bring it back with
