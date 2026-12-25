@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -154,18 +155,11 @@ func runDBRestore(cmd *cobra.Command, snapshotPath string, force bool) error {
 	if snapshotAbs == liveAbs {
 		return fmt.Errorf("snapshot path equals live db path; refusing")
 	}
-	snapshotVer, err := store.PreflightCheckSnapshot(cmd.Context(), snapshotAbs)
+	staged, err := stageSnapshot(cmd.Context(), snapshotAbs, liveAbs)
 	if err != nil {
-		return fmt.Errorf("snapshot validation: %w", err)
-	}
-	if snapshotVer != store.SchemaVersion {
-		return fmt.Errorf("snapshot is at schema v%d, binary expects v%d; downgrade the binary or migrate the snapshot first", snapshotVer, store.SchemaVersion)
-	}
-	staged := fmt.Sprintf("%s.incoming-%d", liveAbs, time.Now().UnixNano())
-	defer func() { _ = os.Remove(staged) }()
-	if err := store.WithdrawSnapshotProof(cmd.Context(), snapshotAbs, staged); err != nil {
 		return err
 	}
+	defer func() { _ = os.Remove(staged) }()
 
 	if !force {
 		// Try to open the live DB exclusively to detect a running
@@ -204,6 +198,24 @@ func runDBRestore(cmd *cobra.Command, snapshotPath string, force bool) error {
 		fmt.Fprintf(cmd.OutOrStdout(), "preserved prior live DB at %s\n", preRestore)
 	}
 	return nil
+}
+
+// stageSnapshot checks that this binary can install the snapshot and writes it,
+// with its proof withdrawn, to a new file beside liveAbs, which it returns.
+func stageSnapshot(ctx context.Context, snapshotAbs, liveAbs string) (string, error) {
+	snapshotVer, err := store.PreflightCheckSnapshot(ctx, snapshotAbs)
+	if err != nil {
+		return "", fmt.Errorf("snapshot validation: %w", err)
+	}
+	if snapshotVer != store.SchemaVersion {
+		return "", fmt.Errorf("snapshot is at schema v%d, binary expects v%d; downgrade the binary or migrate the snapshot first", snapshotVer, store.SchemaVersion)
+	}
+	staged := fmt.Sprintf("%s.incoming-%d", liveAbs, time.Now().UnixNano())
+	if err := store.WithdrawSnapshotProof(ctx, snapshotAbs, staged); err != nil {
+		_ = os.Remove(staged)
+		return "", err
+	}
+	return staged, nil
 }
 
 // dbSidecarSuffixes are SQLite's WAL-mode side files. A stale one left
