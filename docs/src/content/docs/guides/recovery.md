@@ -261,43 +261,6 @@ After installing an older snapshot, a `sync` can fail on a file that is at its
 name already, until its run numbers pass those on the destination; run it again
 each time. Nothing is overwritten.
 
-### Renew the proof before you offload
-
-The installed index is as old as the snapshot, so what it records about every
-other destination and machine may no longer be true. Before it installs the
-index, `recover` removes the verification time from all of those records. The
-records and their checksums stay, but [`offload`](/squirrel/guides/offloading/)
-frees no file that needs one of those targets, and `status` doesn't read them as
-durable. The plan and the end of the run name each one. Once every volume is
-restored, renew them:
-
-| Target | Run |
-|---|---|
-| a machine under `[nodes]` | `squirrel sync --to <name>` |
-| a packed destination or a local mirror | `squirrel verify <name>`, then `squirrel sync --to <name>` |
-| a kopia repository or an sftp mirror | nothing: neither [proves a file](/squirrel/guides/verification/#when-nothing-verified-proves-a-file) |
-
-`verify` checks what the index records on the destination. The `sync` after
-it sends what is missing there and records the volume as held. As always, a sync
-to a machine notices a file deleted there only once that machine has indexed, so
-index there first.
-
-`verify` renews an sftp destination only while the server still runs the hash
-command of the recorded `hash_algo`. Without it the files are `unchecked` and
-stay unproven, also after a sync: give the server the command back and run
-`verify` again. If `hash_algo` changed for good, only a
-[reset](#resetting-a-wrecked-destination) and a sync, which send everything
-again, renew them.
-
-What the index records about the destination you recover from keeps counting,
-although a `verify` after the snapshot may have found a loss there, and the
-restore doesn't read a file that is already in place. So run `squirrel verify
-<destination>` for that one too before you offload. One pass finds a missing
-file. On a local [mirror](/squirrel/guides/verification/#mirrors) it reads back
-only a tenth of what is stored, so damage inside a file that kept its size and
-modification time can take about ten passes to show, and until then `offload`
-counts that file.
-
 ### Offloaded files the new index would forget
 
 A file [offloaded](/squirrel/guides/offloading/) since the fetched index copy was
@@ -335,6 +298,43 @@ A root per machine is simpler. With a shared one:
 - On a mirror both folders come back at once, because a restore reads the mirrored
   files when the index has no record of them. The installed index still records
   one machine's folders, and a sync of the others to that mirror is refused.
+
+### Renew the proof before you offload
+
+The installed index is as old as the snapshot, so what it records about every
+other destination and machine may no longer be true. Before it installs the
+index, `recover` removes the verification time from all of those records. The
+records and their checksums stay, but [`offload`](/squirrel/guides/offloading/)
+frees no file that needs one of those targets, and `status` doesn't read them as
+durable. The plan and the end of the run name each one. Once every volume is
+restored, renew them:
+
+| Target | Run |
+|---|---|
+| a machine under `[nodes]` | `squirrel sync --to <name>` |
+| a packed destination or a local mirror | `squirrel verify <name>`, then `squirrel sync --to <name>` |
+| a kopia repository or an sftp mirror | nothing: neither [proves a file](/squirrel/guides/verification/#when-nothing-verified-proves-a-file) |
+
+`verify` checks what the index records on the destination. The `sync` after
+it sends what is missing there and records the volume as held. As always, a sync
+to a machine notices a file deleted there only once that machine has indexed, so
+index there first.
+
+`verify` renews an sftp destination only while the server still runs the hash
+command of the recorded `hash_algo`. Without it the files are `unchecked` and
+stay unproven, also after a sync: give the server the command back and run
+`verify` again. If `hash_algo` changed for good, only a
+[reset](#resetting-a-wrecked-destination) and a sync, which send everything
+again, renew them.
+
+What the index records about the destination you recover from keeps counting,
+although a `verify` after the snapshot may have found a loss there, and the
+restore doesn't read a file that is already in place. So run `squirrel verify
+<destination>` for that one too before you offload. One pass finds a missing
+file. On a local [mirror](/squirrel/guides/verification/#mirrors) it reads back
+only a tenth of what is stored, so damage inside a file that kept its size and
+modification time can take about ten passes to show, and until then `offload`
+counts that file.
 
 Two things it deliberately will not do. It **refuses a peer node as `--from`**:
 recovering a dead *edge* machine is a reverse peer push from the surviving hub
