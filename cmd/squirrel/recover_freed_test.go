@@ -130,7 +130,8 @@ func TestRecoverAsksBeforeReplacingAFreedFile(t *testing.T) {
 
 			declined := m.answering(t, nil, "y\n", "n\n")
 
-			wantContains(t, declined, "a.txt", "puts that version in place", ".squirrel-restore-history/", "stopped")
+			wantContains(t, declined, "asks before it replaces one that is on disk", "a.txt", "puts that version in place",
+				".squirrel-restore-history/", "stopped")
 			holds(freed, "docs alpha, edited")
 			holds(m.newDB, string(live))
 

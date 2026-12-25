@@ -175,7 +175,7 @@ func printRecoveryPlan(out io.Writer, cfg *config.Config, plan recoverPlan, opts
 	fmt.Fprintf(out, "\nphase 1 — install the index\n")
 	fmt.Fprintf(out, "  fetch %s (%s) and make it the live index.\n", plan.chosen.Name, snapshotAge(plan.chosen, now))
 	fmt.Fprintf(out, "  any existing index is preserved beside it, not deleted.\n")
-	fmt.Fprintf(out, "  refuses when the new index would forget offloaded files.\n")
+	fmt.Fprintf(out, "  refuses when the new index would forget offloaded files, and asks before it replaces one that is on disk.\n")
 
 	fmt.Fprintf(out, "\nphase 2 — restore the volumes (%d)\n", len(plan.volumes))
 	for _, v := range plan.volumes {
