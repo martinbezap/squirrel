@@ -198,6 +198,30 @@ func TestBuildResetForgetsEarlierSyncs(t *testing.T) {
 	}
 }
 
+// TestBuildResetKeepsARequiredTargetsSync: a target only in offload_requires
+// keeps its last sync after a reset, so it doesn't read as never pushed.
+func TestBuildResetKeepsARequiredTargetsSync(t *testing.T) {
+	s := setupStore(t)
+	ctx := context.Background()
+	root, _ := indexTree(t, s, "photos")
+	v, err := s.GetVolumeByName(ctx, "photos")
+	if err != nil {
+		t.Fatalf("GetVolumeByName: %v", err)
+	}
+	recordSuccessfulSync(t, s, v.ID, "dest")
+	if _, _, err := s.ResetDestination(ctx, "dest"); err != nil {
+		t.Fatalf("ResetDestination: %v", err)
+	}
+
+	rep, err := Build(ctx, s, cfgFor("photos", root, nil, []string{"dest"}, []string{"dest"}, nil))
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	if tg := rep.Volumes[0].Targets[0]; tg.LastSyncAgo == nil || NeverPushedLabel(tg) != "" {
+		t.Fatalf("after the reset: %+v, %q; want its last sync kept", tg, NeverPushedLabel(tg))
+	}
+}
+
 // TestBuildNeedsBootstrap: a refused sync whose reason names --init, with
 // no prior success, is the amber one-time-bootstrap state — not red.
 func TestBuildNeedsBootstrap(t *testing.T) {
