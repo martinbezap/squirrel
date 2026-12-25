@@ -30,6 +30,9 @@ the path itself.
 
 ### Replaying segments
 
+A path can come back in a later segment without having changed, when the push
+before may have missed it.
+
 Process segments in **ascending run id**; each line with status `present`,
 `missing`, or `offloaded` sets that path's current `(content, status)` — last
 write wins per path.
