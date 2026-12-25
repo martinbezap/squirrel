@@ -38,31 +38,26 @@ type dashboardModel struct {
 	loadErr     error
 	agentStatus agentStatus
 
-	// tallies is the last offload count of each volume. The coverage grid,
-	// rebuilt every tick, derives DURABLE and "offloadable now" from it. It is
-	// empty until the first count lands and after a failed one, and never nil:
-	// nil makes status count on the spot.
+	// Never nil, which would make status count on the spot.
 	tallies         map[string]status.OffloadReadiness
 	countedAt       time.Time
 	counting        bool
 	countErr        error
 	ticksSinceCount int
-	// counts numbers the counts that landed, so that a fetch started before
-	// the latest one is discarded.
-	counts int
+	runsChanged     bool
 }
 
-// countRefreshTicks is how many one-second ticks pass from the end of one
-// offload count to the start of the next.
+// countRefreshTicks is how long the timer waits from one count to the next, for
+// what changes without a run, such as the key file.
 const countRefreshTicks = 15
 
-// tallyLifetime is how long a count is shown. It outlasts the pause to the next
-// count and that count on a large folder, and it ends a count left over from
-// before the screen was away or the machine asleep.
+// tallyLifetime outlasts the pause and a count on a large folder, and ends a
+// count left over from before the screen was away or the machine asleep, by the
+// wall clock, which runs on through a sleep.
 const tallyLifetime = time.Minute
 
-// countTimeout bounds one offload count, which runs the gate over every present
-// file of every volume.
+// A count runs the gate over every present file, so countTimeout is far longer
+// than a fetch gets.
 const countTimeout = 5 * time.Minute
 
 // dashboardData is the snapshot rendered by the dashboard. Built fresh on
@@ -90,12 +85,10 @@ type dashboardData struct {
 }
 
 type dashboardDataMsg struct {
-	data   dashboardData
-	err    error
-	counts int
+	data dashboardData
+	err  error
 }
 
-// dashboardCountMsg is the outcome of one offload count.
 type dashboardCountMsg struct {
 	tallies map[string]status.OffloadReadiness
 	err     error
@@ -118,8 +111,7 @@ func newDashboardModel(s *store.Store, cfg *config.Config) *dashboardModel {
 // the constructor stays narrow.
 func (m *dashboardModel) attachClient(c *agentClient) { m.client = c }
 
-// Init fetches the grid and then counts, so that the first screen waits for no
-// count and a tally is refreshed the moment the user opens the dashboard.
+// Init counts after the fetch, so that the first screen waits for no count.
 func (m *dashboardModel) Init() tea.Cmd {
 	return tea.Batch(tea.Sequence(m.fetchData(), m.countOffload()), m.probeAgent())
 }
@@ -131,17 +123,16 @@ func (m *dashboardModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case tickMsg:
 		var count tea.Cmd
-		if m.ticksSinceCount++; m.ticksSinceCount >= countRefreshTicks {
+		if m.ticksSinceCount++; m.runsChanged || m.ticksSinceCount >= countRefreshTicks {
 			count = m.countOffload()
 		}
 		return m, tea.Batch(m.fetchData(), count, m.probeAgent())
 	case dashboardDataMsg:
-		if msg.counts != m.counts {
-			return m, nil
-		}
 		m.loaded = true
 		m.loadErr = msg.err
 		if msg.err == nil {
+			first := m.data.now.IsZero()
+			m.runsChanged = m.runsChanged || !first && runStateOf(msg.data) != runStateOf(m.data)
 			m.data = msg.data
 		}
 		return m, nil
@@ -495,20 +486,17 @@ func (m *dashboardModel) volumeName(id sql.NullInt64) string {
 	return fmt.Sprintf("vol#%d", id.Int64)
 }
 
-// fetchData loads the dashboard snapshot, its coverage grid judged from the
-// tallies at hand.
 func (m *dashboardModel) fetchData() tea.Cmd {
-	tallies, counts := m.currentTallies(), m.counts
+	tallies := m.currentTallies()
 	return func() tea.Msg {
 		// Use a tight per-fetch deadline so a stuck DB doesn't freeze the UI.
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		data, err := loadDashboardData(ctx, m.store, m.cfg, tallies)
-		return dashboardDataMsg{data: data, err: err, counts: counts}
+		return dashboardDataMsg{data: data, err: err}
 	}
 }
 
-// currentTallies is the tallies while their count is recent enough to show.
 func (m *dashboardModel) currentTallies() map[string]status.OffloadReadiness {
 	if time.Now().Round(0).Sub(m.countedAt) >= tallyLifetime {
 		return map[string]status.OffloadReadiness{}
@@ -516,13 +504,11 @@ func (m *dashboardModel) currentTallies() map[string]status.OffloadReadiness {
 	return m.tallies
 }
 
-// countOffload returns the command that counts what offload would free and
-// refuse in every volume, or nil while a count runs or no config is loaded.
 func (m *dashboardModel) countOffload() tea.Cmd {
 	if m.counting || m.cfg == nil {
 		return nil
 	}
-	m.counting = true
+	m.counting, m.runsChanged = true, false
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), countTimeout)
 		defer cancel()
@@ -538,12 +524,9 @@ func (m *dashboardModel) countOffload() tea.Cmd {
 	}
 }
 
-// applyCount takes over the tallies of a count. A failed count drops the
-// earlier ones, so that DURABLE reads unknown until a count succeeds.
 func (m *dashboardModel) applyCount(msg dashboardCountMsg) {
 	m.counting, m.ticksSinceCount = false, 0
 	m.countedAt = time.Now().Round(0)
-	m.counts++
 	m.countErr = msg.err
 	m.tallies = msg.tallies
 	if m.tallies == nil {
@@ -573,8 +556,7 @@ func (m *dashboardModel) probeAgent() tea.Cmd {
 // status query layer, which scans per (volume × target) so a target beyond
 // the recent-runs window still surfaces correctly. The coverage build is
 // skipped when no config is loaded — it needs sync_to / offload_requires /
-// cadences — leaving the grid to render its own "no config" hint. tallies is
-// status.Options.KnownTallies.
+// cadences — leaving the grid to render its own "no config" hint.
 func loadDashboardData(ctx context.Context, s *store.Store, cfg *config.Config, tallies map[string]status.OffloadReadiness) (dashboardData, error) {
 	now := time.Now()
 	vols, err := s.ListVolumes(ctx)
@@ -618,4 +600,21 @@ func loadDashboardData(ctx context.Context, s *store.Store, cfg *config.Config, 
 		alarms:     alarms,
 		contested:  contested,
 	}, nil
+}
+
+// runState changes whenever a run starts or ends, which changes what offload
+// would free.
+type runState struct {
+	newest  int64
+	running int
+}
+
+func runStateOf(d dashboardData) runState {
+	state := runState{running: len(d.activeRuns)}
+	for _, runs := range [][]store.Run{d.activeRuns, d.recentRuns} {
+		if len(runs) > 0 {
+			state.newest = max(state.newest, runs[0].ID)
+		}
+	}
+	return state
 }

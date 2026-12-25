@@ -50,12 +50,11 @@ routine state, so a healthy fleet is a short screen.
   severity. This is the per-(volume × destination) grid: a target that has been
   failing for a week cannot hide behind a fresh ✓ earned by a different one.
   Each volume's header line carries its index freshness and offload readiness.
-  Readiness is counted in the background, again some seconds after each count
-  ends, and
+  Readiness is counted in the background: as soon as a run has started or
+  ended, and otherwise some seconds after the last count.
   [`DURABLE`](/squirrel/reference/cli/#squirrel-status) on a required target
-  follows it, so a change shows with the next count. Without a count from the
-  last minute, and after a failed one, the cell reads `unknown` and the volume's
-  dot is not green.
+  follows it. Without a count from the last minute, and after a failed one, the
+  cell reads `unknown` and the volume's dot is not green.
 - **Fleet** — under each volume's grid, one row per *other* place it lives: the
   other machines as well as the destinations. Whether each is behind or ahead of
   this machine, how many files have not reached it, when it last changed, and

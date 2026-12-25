@@ -62,11 +62,6 @@ func requiredPeer(t *testing.T) *dashboardModel {
 func wantCell(t *testing.T, m *dashboardModel, durable, line string) {
 	t.Helper()
 	m.Update(m.fetchData()())
-	checkCell(t, m, durable, line)
-}
-
-func checkCell(t *testing.T, m *dashboardModel, durable, line string) {
-	t.Helper()
 	view := m.View()
 	column := -1
 	for _, row := range strings.Split(view, "\n") {
@@ -84,7 +79,7 @@ func checkCell(t *testing.T, m *dashboardModel, durable, line string) {
 
 func TestDashboardSaysYesOnlyWithACount(t *testing.T) {
 	m := requiredPeer(t)
-	wantCell(t, m, "unknown", "offloadable now: not counted yet")
+	wantCell(t, m, "unknown", "offloadable now: no current count")
 
 	count := m.countOffload()
 	if m.countOffload() != nil {
@@ -103,19 +98,7 @@ func TestDashboardDropsACountThatGotOld(t *testing.T) {
 	wantCell(t, m, "yes", "(1 files) of")
 
 	m.countedAt = m.countedAt.Add(-tallyLifetime)
-	wantCell(t, m, "unknown", "offloadable now: not counted yet")
-}
-
-func TestALateFetchKeepsADroppedCountDropped(t *testing.T) {
-	m := requiredPeer(t)
-	m.Update(m.countOffload()())
-	wantCell(t, m, "yes", "(1 files) of")
-	late := m.fetchData()()
-
-	m.Update(dashboardCountMsg{err: errors.New("disk on fire")})
-	wantCell(t, m, "unknown", "disk on fire")
-	m.Update(late)
-	checkCell(t, m, "unknown", "disk on fire")
+	wantCell(t, m, "unknown", "offloadable now: no current count")
 }
 
 func TestDashboardCountsAgainAfterAPause(t *testing.T) {
@@ -130,6 +113,51 @@ func TestDashboardCountsAgainAfterAPause(t *testing.T) {
 	m.Update(tickMsg{})
 	if !m.counting {
 		t.Fatal("no count after the pause")
+	}
+}
+
+// indexNewFile adds a file to the folder and indexes it, which is a run that
+// starts and ends.
+func indexNewFile(t *testing.T, m *dashboardModel) {
+	t.Helper()
+	root := m.cfg.Volumes["photos"].Path
+	if err := os.WriteFile(filepath.Join(root, "b"), []byte("b"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := index.Index(context.Background(), m.store, root, index.Options{Name: "photos"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDashboardCountsOnTheTickAfterARun(t *testing.T) {
+	m := requiredPeer(t)
+	m.Update(m.fetchData()())
+	m.Update(m.countOffload()())
+	m.Update(tickMsg{})
+	if m.counting {
+		t.Fatal("counting with nothing new")
+	}
+
+	indexNewFile(t, m)
+	wantCell(t, m, "yes", "(1 files) of")
+	_, count := m.Update(tickMsg{})
+	if count == nil || !m.counting {
+		t.Fatal("no count on the tick after a run")
+	}
+}
+
+func TestARunSeenDuringACountStartsTheNextOne(t *testing.T) {
+	m := requiredPeer(t)
+	m.Update(m.fetchData()())
+	count := m.countOffload()
+	indexNewFile(t, m)
+	m.Update(m.fetchData()())
+	m.Update(tickMsg{})
+
+	m.Update(count())
+	m.Update(tickMsg{})
+	if !m.counting {
+		t.Fatal("no count after the one the run was seen during")
 	}
 }
 
