@@ -111,10 +111,10 @@ alone.
 
 A receive-only node (htpc) pushes nowhere, so it frees nothing by offload, and
 it can have no `offload_requires` today. If it names cloudbox or nas anyway,
-`squirrel offload` refuses every file with "the config names no machine
-cloudbox to ask" (or "nas"), since its config declares neither, whatever nas
-reported about it. `squirrel status` stays amber until the name is out or the
-machine pushes there. To free files there, give it a target of its own to push to.
+`squirrel offload` refuses every file with "this machine has never pushed the
+volume to cloudbox itself" (or "to nas itself"), whatever nas reported about
+it, and `squirrel status` stays amber until the name is out or the machine
+pushes there. To free files there, give it a target of its own to push to.
 
 ## The kopia leg: implementation independence
 

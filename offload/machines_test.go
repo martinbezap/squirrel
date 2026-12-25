@@ -39,23 +39,19 @@ func requireT1(machines map[string]AskHeld) Options {
 }
 
 // TestTargetWithoutAWayToAskFreesNothing: a name the config declares neither as
-// a destination nor as a node refuses every file, also one the records refuse.
+// a destination nor as a node refuses a file that its records pass.
 func TestTargetWithoutAWayToAskFreesNothing(t *testing.T) {
 	s, root := pushedToT1(t, "a.txt")
-	writeFile(t, filepath.Join(root, "new.txt"), "added after the push")
-	indexVolume(t, s, root)
 
 	rep, err := Offload(context.Background(), s, root, requireT1(nil))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"a.txt", "new.txt"} {
-		f := oneFailure(t, oneResult(t, rep, name, OutcomeNotDurable), "t1", FailureNoAnswer)
-		if !strings.Contains(f.Summary, "the config names no machine t1 to ask") {
-			t.Errorf("summary = %q", f.Summary)
-		}
-		mustExist(t, filepath.Join(root, name))
+	f := oneFailure(t, oneResult(t, rep, "a.txt", OutcomeNotDurable), "t1", FailureNoAnswer)
+	if !strings.Contains(f.Summary, "the config names no machine t1 to ask") {
+		t.Errorf("summary = %q", f.Summary)
 	}
+	mustExist(t, filepath.Join(root, "a.txt"))
 }
 
 func TestMachineWithoutAnAnswerIsAskedOnce(t *testing.T) {

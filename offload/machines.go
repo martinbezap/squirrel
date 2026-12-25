@@ -63,17 +63,10 @@ func (a *asker) refusals(ctx context.Context, rows []store.FileRow) ([][]Failure
 	return out, nil
 }
 
-// confirm adds target's refusal to every row it can't be counted on for. A
-// target the config names no machine for refuses every row. A machine is asked
-// about the rows its records pass.
+// confirm asks target about the rows its records pass, and adds its refusal to
+// each of those it can't be counted on for.
 func (a *asker) confirm(ctx context.Context, target string, rows []store.FileRow, out [][]Failure) error {
 	ofTarget := func(f Failure) bool { return f.Target == target }
-	if a.machines[target] == nil {
-		for i := range out {
-			out[i] = append(slices.DeleteFunc(out[i], ofTarget), noMachineFailure(target))
-		}
-		return nil
-	}
 	var asked []int
 	req := syncproto.HeldRequest{Volume: a.volume}
 	for i, row := range rows {
@@ -101,8 +94,12 @@ func (a *asker) confirm(ctx context.Context, target string, rows []store.FileRow
 }
 
 // ask returns the machine's answers, or the refusal that stands for all of
-// them when it gives none. A cancelled command returns the error.
+// them when there are none. A cancelled command returns the error.
 func (a *asker) ask(ctx context.Context, target string, req syncproto.HeldRequest) ([]syncproto.HeldAnswer, *Failure, error) {
+	if a.machines[target] == nil {
+		f := noMachineFailure(target)
+		return nil, &f, nil
+	}
 	if f, ok := a.silent[target]; ok {
 		return nil, &f, nil
 	}
