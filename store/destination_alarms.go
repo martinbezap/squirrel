@@ -96,12 +96,30 @@ func raiseDestinationAlarmTx(ctx context.Context, tx *sql.Tx, a DestinationAlarm
 	return true, nil
 }
 
+// withdrawnUploads is true while an object or pack recorded on the
+// destination ?1 has a fingerprint and no standing verification.
+const withdrawnUploads = `(
+	EXISTS (SELECT 1 FROM remote_objects WHERE destination = ?1 AND checksum IS NOT NULL AND verified_at_ns IS NULL)
+	OR EXISTS (SELECT 1 FROM remote_packs WHERE destination = ?1 AND checksum IS NOT NULL AND verified_at_ns IS NULL))`
+
+// HasWithdrawnUploads reports whether an object or pack recorded on the
+// destination has a fingerprint and no standing verification.
+func (s *Store) HasWithdrawnUploads(ctx context.Context, destination string) (bool, error) {
+	var has bool
+	err := s.db.QueryRowContext(ctx, `SELECT `+withdrawnUploads, destination).Scan(&has)
+	if err != nil {
+		return false, fmt.Errorf("look up withdrawn uploads on %q: %w", destination, err)
+	}
+	return has, nil
+}
+
 // ClearDestinationAlarm clears the active alarm on destination, if any,
 // and appends an 'alarm-clear' runs_audit entry against auditRunID.
 // operator is "" for an automatic clear by a clean verify pass (the
 // clearing run is that pass) and the operator name for an explicit ack
-// (the clearing run is the one that raised the alarm). Returns whether an
-// alarm was active. Deleting the latch loses no history: the raise and
+// (the clearing run is the one that raised the alarm). An automatic clear
+// leaves the alarm while HasWithdrawnUploads, judged in the statement that
+// clears. Returns whether it cleared an alarm. Deleting the latch loses no history: the raise and
 // this clear both survive in runs_audit, and every verify run that
 // touched the destination survives in runs.
 func (s *Store) ClearDestinationAlarm(ctx context.Context, destination string, auditRunID int64, operator string) (bool, error) {
@@ -111,7 +129,9 @@ func (s *Store) ClearDestinationAlarm(ctx context.Context, destination string, a
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	res, err := tx.ExecContext(ctx, `DELETE FROM destination_alarms WHERE destination = ?`, destination)
+	res, err := tx.ExecContext(ctx,
+		`DELETE FROM destination_alarms WHERE destination = ?1 AND (?2 <> '' OR NOT `+withdrawnUploads+`)`,
+		destination, operator)
 	if err != nil {
 		return false, fmt.Errorf("clear alarm %q: %w", destination, err)
 	}

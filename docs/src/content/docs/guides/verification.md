@@ -295,6 +295,9 @@ squirrel verify ack archive          # or acknowledge it explicitly
 A clean pass leaves the alarm standing, and says why, when:
 
 - it counted files as `unchecked`;
+- an object or pack recorded there is without a verified mark, for example
+  because a sync found it gone after the pass had checked it. The next
+  `verify` checks it again;
 - [`squirrel destination reset`](/squirrel/guides/recovery/#resetting-a-wrecked-destination)
   has since forgotten what was found;
 - a mirror lost a copy that no sync has written again, unless it holds the

@@ -619,7 +619,8 @@ func applyVerifyAlarm(ctx context.Context, s *store.Store, rep *RemoteVerifyRepo
 
 // autoClearAlarm clears a standing alarm after a clean pass, recording the
 // clear against that run, unless judgeStandingAlarm finds a reason to keep
-// it.
+// it. A proof withdrawn since that judgement keeps the alarm too, which is
+// then judged again for the reason.
 func autoClearAlarm(ctx context.Context, s *store.Store, rep *RemoteVerifyReport) error {
 	standing, err := judgeStandingAlarm(ctx, s, rep)
 	if err != nil || !standing || rep.AlarmKept != "" {
@@ -630,14 +631,20 @@ func autoClearAlarm(ctx context.Context, s *store.Store, rep *RemoteVerifyReport
 		return fmt.Errorf("auto-clear standing alarm for %q: %w", rep.Destination, err)
 	}
 	rep.AlarmCleared = cleared
-	return nil
+	if !cleared {
+		_, err = judgeStandingAlarm(ctx, s, rep)
+	}
+	return err
 }
 
 // judgeStandingAlarm reports whether the destination is in alarm, and sets
 // rep.AlarmKept when a clean pass must leave that alarm standing: the pass
 // could not hash an artifact, a destination reset has since dropped the
-// records of what was found, or the destination has not got back a copy it
-// lost.
+// records of what was found, a recorded object or pack is without its
+// verification, or the destination has not got back a copy it lost.
+//
+// A push withdraws the verification of what it finds gone, which may be an
+// artifact this pass had already stamped.
 func judgeStandingAlarm(ctx context.Context, s *store.Store, rep *RemoteVerifyReport) (bool, error) {
 	alarm, err := s.GetDestinationAlarm(ctx, rep.Destination)
 	if store.IsNotFound(err) {
@@ -648,6 +655,14 @@ func judgeStandingAlarm(ctx context.Context, s *store.Store, rep *RemoteVerifyRe
 	}
 	if rep.Unchecked > 0 || alarm.Kind == store.AlarmKindVerifyMismatchBeforeReset {
 		rep.AlarmKept = "this pass did not check everything it may be about"
+		return true, nil
+	}
+	withdrawn, err := s.HasWithdrawnUploads(ctx, rep.Destination)
+	if err != nil {
+		return true, err
+	}
+	if withdrawn {
+		rep.AlarmKept = fmt.Sprintf("it records an object or pack without a standing verification: run `squirrel verify %s` again, which verifies it or reports what is wrong with it", rep.Destination)
 		return true, nil
 	}
 	lost, err := s.ListUnheldLostPaths(ctx, rep.Destination)

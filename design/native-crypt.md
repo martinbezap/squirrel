@@ -351,6 +351,10 @@ equal it.
   pack as sent, so once that file is deleted a later push succeeds, and only the
   alarm keeps the destination red (tested). The mark is gone after the push that
   raised it, so `verify ack` holds (tested).
+- **A clean pass keeps the alarm over a withdrawn mark.** A pass may stamp an
+  object before a push finds it gone, so it clears no alarm while a record with
+  a fingerprint has no verified mark. The statement that clears judges that
+  (tested).
 
 ## 5. Restore and recovery
 

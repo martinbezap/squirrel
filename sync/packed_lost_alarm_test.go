@@ -7,6 +7,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
+	gosync "sync"
 	"testing"
 
 	"github.com/mbertschler/squirrel/config"
@@ -221,4 +224,70 @@ func TestTheAlarmIsRaisedBeforeTheProofIsWithdrawn(t *testing.T) {
 	}
 
 	f.wantAlarm(t, true)
+}
+
+// atPackSweep runs during once, when the pass that carries it starts to read
+// the packs, with every object checked and stamped.
+type atPackSweep struct {
+	context.Context
+	once   gosync.Once
+	during func()
+}
+
+func (c *atPackSweep) Err() error {
+	pcs := make([]uintptr, 16)
+	frames := runtime.CallersFrames(pcs[:runtime.Callers(2, pcs)])
+	for more := true; more; {
+		var frame runtime.Frame
+		frame, more = frames.Next()
+		if strings.HasSuffix(frame.Function, ".verifyPacks") {
+			c.once.Do(c.during)
+			break
+		}
+	}
+	return c.Context.Err()
+}
+
+// TestAVerifyPassKeepsTheAlarmOverWhatASyncFoundGoneMeanwhile: an object goes
+// after the pass stamped it, and a sync finds that before the pass ends. The
+// pass leaves the alarm, whether that sync raised it or it stood before, and a
+// later pass ends it once the object is back.
+func TestAVerifyPassKeepsTheAlarmOverWhatASyncFoundGoneMeanwhile(t *testing.T) {
+	const large = "more than eight bytes"
+	for name, stoodBefore := range map[string]bool{"raised during the pass": false, "standing before it": true} {
+		t.Run(name, func(t *testing.T) {
+			f, _ := pushed(t, "8B", map[string]string{"large.txt": large, "small.txt": "beta"})
+			offloadFile(t, f.store, f.volumeID(t), f.src, "large.txt")
+			object, aside := f.objectPath(large), filepath.Join(t.TempDir(), "object")
+			move := func(from, to string) {
+				if err := os.Rename(from, to); err != nil {
+					t.Fatal(err)
+				}
+			}
+			lose := func() {
+				move(object, aside)
+				f.mustPush(t)
+				f.wantAlarm(t, true)
+			}
+			if stoodBefore {
+				lose()
+				move(aside, object)
+			}
+
+			rep, err := VerifyRemote(&atPackSweep{Context: context.Background(), during: lose}, f.store, f.pair.Destination)
+
+			if err != nil || !rep.Clean() || rep.Unchecked != 0 {
+				t.Fatalf("verify = %+v, %v; want a clean pass that checked everything", rep, err)
+			}
+			if rep.AlarmCleared || !strings.Contains(rep.AlarmKept, "`squirrel verify vault`") {
+				t.Errorf("cleared = %t, kept = %q; want the alarm kept and what to run", rep.AlarmCleared, rep.AlarmKept)
+			}
+			f.mustPush(t)
+			f.wantAlarm(t, true)
+			move(aside, object)
+			if rep := f.verify(t); !rep.Clean() || !rep.AlarmCleared {
+				t.Fatalf("next verify = %+v, want a clean pass that ends the alarm", rep)
+			}
+		})
+	}
 }

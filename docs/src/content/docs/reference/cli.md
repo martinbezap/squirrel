@@ -322,8 +322,9 @@ destination stops showing red; the raise and the clear both survive in the audit
 trail with the operator recorded. What was found stays in force: acknowledging
 proves nothing about the bytes. A subsequent
 clean verify pass also clears the alarm on its own, unless it counted files as
-`unchecked`, the destination was reset after the alarm was raised, or a mirror
-still lacks a copy it lost, which a sync has to write again. See
+`unchecked`, the destination was reset after the alarm was raised, an object or
+pack recorded there is without a verified mark, or a mirror still lacks a copy
+it lost, which a sync has to write again. See
 [A mismatch latches an alarm](/squirrel/guides/verification/#a-mismatch-latches-an-alarm).
 
 ---
