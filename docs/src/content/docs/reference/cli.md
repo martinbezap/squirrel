@@ -156,7 +156,7 @@ that target goes:
 
 | `DURABLE` | On a target in `offload_requires` |
 |---|---|
-| `yes` | `offload` refuses no file there. |
+| `yes` | `offload` refuses no file there, as far as this machine's records go. |
 | `no` | `offload` refuses at least one file there, and the row is amber, or red where something worse stands. A target that `sync_to` doesn't name and this machine never synced the folder to reads `no` even while the folder is empty. |
 | `n/a` | The folder holds no file on this machine. |
 | `unknown` | The [TUI](/squirrel/guides/tui/) has no current count of the files. |
@@ -166,10 +166,12 @@ refused because it has not been synced yet, a `verify` pass or a
 [refused sync](/squirrel/guides/verification/#a-sync-refused-a-destination)
 withdrew its proof, `key.txt` or the last [kit check](#squirrel-key-check) lacks
 a key it needs, the evidence is older than `offload_max_evidence_age`, or the
-server never proved it. `squirrel offload <volume> . --dry-run` names the reason and deletes
-nothing. A `yes` on one target frees nothing by itself: a file goes only when
-every required target passes it. `METHOD` and `EVIDENCE` describe only the files
-that first appeared on this machine.
+server never proved it. A name that the config declares neither as a destination
+nor as a node refuses every file: `offload` stops with an error.
+`squirrel offload <volume> . --dry-run` names the reason and deletes nothing. A
+`yes` on one target frees nothing by itself: a file goes only when every required
+target passes it. `METHOD` and `EVIDENCE` describe only the files that first
+appeared on this machine.
 
 On a target that `offload_requires` doesn't name, `DURABLE` says whether the
 recorded coverage reaches every file that first appeared on this machine, and a

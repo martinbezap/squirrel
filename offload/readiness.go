@@ -23,6 +23,9 @@ type ReadinessOptions struct {
 	// RequireDests and KeyRefusal are as in Options.
 	RequireDests map[string]*config.Destination
 	KeyRefusal   KeyRefusal
+	// Nodes is the config's node table. A required name that is in neither
+	// RequireDests nor Nodes refuses every file.
+	Nodes map[string]*config.Node
 	// MaxEvidenceAge is the volume's offload_max_evidence_age; it feeds the
 	// same time-based staleness gate an offload would apply. Zero disables
 	// the staleness policy.
@@ -57,8 +60,9 @@ type ReadinessReport struct {
 // read-only introspection surface at any time.
 //
 // The gate is Offload's own — same loadGate, same present-and-not-reserved
-// candidate predicate, same per-file check. Offload also asks each required
-// machine what it still has, so the totals are an upper limit there.
+// candidate predicate, same per-file check, and the same refusal of a name
+// declared nowhere. Offload also asks each required machine what it still has,
+// so the totals are an upper limit there.
 // Totals are order-independent, so this walks the index map in a single
 // pass rather than building and sorting an intermediate candidate slice.
 func Readiness(ctx context.Context, s *store.Store, opts ReadinessOptions) (ReadinessReport, error) {
@@ -99,7 +103,17 @@ func Readiness(ctx context.Context, s *store.Store, opts ReadinessOptions) (Read
 			rep.OffloadableBytes += row.SizeBytes
 		}
 	}
+	rep.refuseDeclaredNowhere(opts)
 	return rep, nil
+}
+
+func (rep *ReadinessReport) refuseDeclaredNowhere(opts ReadinessOptions) {
+	for _, name := range opts.Require {
+		if declaredNowhere(name, opts.RequireDests, opts.Nodes) {
+			rep.RefusedFiles[name] = rep.PresentFiles
+			rep.OffloadableFiles, rep.OffloadableBytes = 0, 0
+		}
+	}
 }
 
 func presentContents(rows map[string]store.FileRow) []int64 {

@@ -10,6 +10,7 @@ import (
 
 	"github.com/zeebo/blake3"
 
+	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -197,7 +198,7 @@ func TestBulkReadsRefuseWhatPerFileReadsRefuse(t *testing.T) {
 		}
 	}
 
-	rep, err := Readiness(ctx, m.s, ReadinessOptions{VolumeID: m.volume.ID, Require: require, RequireDests: dests, KeyRefusal: refusal})
+	rep, err := Readiness(ctx, m.s, ReadinessOptions{VolumeID: m.volume.ID, Require: require, RequireDests: dests, Nodes: map[string]*config.Node{"nas": {}}, KeyRefusal: refusal})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -182,6 +182,7 @@ func offloadTally(ctx context.Context, s *store.Store, cfg *config.Config, vol *
 		VolumeID:       volID,
 		Require:        vol.OffloadRequires,
 		RequireDests:   cfg.Destinations,
+		Nodes:          cfg.Nodes,
 		KeyRefusal:     refusal,
 		MaxEvidenceAge: vol.OffloadMaxEvidenceAge,
 	})

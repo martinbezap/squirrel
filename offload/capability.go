@@ -23,7 +23,7 @@ func checkTargetsCanGate(require []string, dests map[string]*config.Destination,
 				refusals = append(refusals,
 					fmt.Sprintf("offload_requires target %q can never satisfy the durability gate (%s)", name, reason))
 			}
-		case machines[name] == nil:
+		case declaredNowhere(name, dests, machines):
 			refusals = append(refusals,
 				fmt.Sprintf("offload_requires target %q is declared neither as a destination nor as a node, so nothing is freed; declare it, or take it out of offload_requires", name))
 		}
@@ -32,4 +32,11 @@ func checkTargetsCanGate(require []string, dests map[string]*config.Destination,
 		return nil
 	}
 	return errors.New(strings.Join(refusals, "; "))
+}
+
+// declaredNowhere reports whether the config has name neither among its
+// destinations nor among its nodes.
+func declaredNowhere[N any](name string, dests map[string]*config.Destination, nodes map[string]N) bool {
+	_, isNode := nodes[name]
+	return dests[name] == nil && !isNode
 }

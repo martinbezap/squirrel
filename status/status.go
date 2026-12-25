@@ -471,9 +471,10 @@ type Durability struct {
 	// volume.
 	LocalContent bool
 	// Durable answers, on an offload-required target, whether offload would
-	// free every present file of the volume as far as that target goes, files
-	// from other machines included. On any other target it answers whether the
-	// durability vector covers this node's highest local origin run.
+	// free every present file of the volume as far as that target and this
+	// node's records go, files from other machines included. On any other
+	// target it answers whether the durability vector covers this node's
+	// highest local origin run.
 	Durable Durable
 	// Method is the verify method behind the covering component (blake3,
 	// peer-blake3, kopia-verify, presence+size, size+mtime), or "" when
