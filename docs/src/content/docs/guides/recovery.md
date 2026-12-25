@@ -210,7 +210,8 @@ Each phase asks before it acts:
    `--snapshot`) and makes it the live index. Any existing index is preserved
    beside it, never deleted. The recovery is recorded as an `audit` run *in the
    recovered database* — the one it replaced has stopped being the trail anyone
-   reads, so that is the only place the record survives.
+   reads, so that is the only place the record survives. It
+   [refuses to forget offloaded files](#offloaded-files-the-new-index-would-forget).
 2. **Restore the volumes.** Every file the recovered index records as present
    or offloaded comes back. First every volume's folder is claimed: a missing
    one is created, and an empty one gets its `.squirrel-volume` marker. A folder
@@ -243,6 +244,8 @@ A problem in phase 1, or a folder that cannot be claimed, stops the sequence
 and says why. A volume whose restore fails does not hold up the others:
 `recover` goes on with the remaining volumes, then names the ones that failed and
 skips phase 3. Fix the cause and run `recover` again: it finishes the restore.
+A volume the installed index
+[doesn't know](#two-machines-on-one-root) is named the same way.
 Interrupting `recover` stops it at once, except at a `[y/N]` prompt, where it
 stops only after you press Enter.
 
@@ -262,6 +265,44 @@ Before you offload after a recovery, run `squirrel verify` and sync each volume
 to its other destinations and machines, because the recovered index holds old
 proof about them; `verify` alone is enough only for a packed destination on a
 local disk or with a hash command, which it reads in full.
+
+### Offloaded files the new index would forget
+
+A file [offloaded](/squirrel/guides/offloading/) since the fetched index copy was
+taken is gone from disk, and the current index may be the only one that knows it.
+So before phase 1 replaces an index, it compares the two. An offloaded file is
+safe when the new index records it as offloaded too, or records it as present in a
+volume this recovery restores. For any other, `recover` changes nothing and ends
+with an error that names the volumes, the first files and the commands that bring
+them back:
+
+```sh
+squirrel index photos
+squirrel restore photos --from cloudbox --in-place
+squirrel index photos
+```
+
+Then run `recover` again. For files that can't be restored, or don't fit on the
+disk, add `--force`: it lists them, keeps the replaced index beside the new one,
+and asks once more (`--yes` answers that too). `--force` also replaces an index
+that can't be read, and says that its offloaded files weren't checked.
+
+### Two machines on one root
+
+Two machines can push to one destination `root` when each pushes its own folders.
+A root per machine is simpler. With a shared one:
+
+- Both count their runs from 1, so a packed push can fail on a placement map the
+  other machine wrote. Run it again until a number is free.
+- One index copy knows one machine's folders. With both machines' folders in the
+  config, `recover` installs the newest copy and restores what it knows. A folder
+  that got nothing back, and that the copy records no successful sync of, is named
+  in an error, with the other index copies to pass to `--snapshot`. That second
+  `recover` restores it, and names the first machine's folder: its files stay on
+  disk from the first run.
+- On a mirror both folders come back at once, because a restore reads the mirrored
+  files when the index has no record of them. The installed index still records
+  one machine's folders, and a sync of the others to that mirror is refused.
 
 Two things it deliberately will not do. It **refuses a peer node as `--from`**:
 recovering a dead *edge* machine is a reverse peer push from the surviving hub

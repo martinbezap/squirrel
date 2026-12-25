@@ -146,12 +146,18 @@ A machine that replaces the old one
 `squirrel recover --from <destination>`, which keeps the node name, and pushes
 on. That takes an [index snapshot](/squirrel/configuration/index-snapshots/) at
 the destination. There is none with `[backups] cloud = false`, or when no sync
-there has succeeded. Then, and for any other machine, the way out is a
-destination `root` of its own, which gets everything uploaded again.
+there has succeeded. Then, and for any other machine that should push the same
+volume, the way out is a destination `root` of its own, which gets everything
+uploaded again.
 
 An index takes its node name from
 [`node_name`](/squirrel/reference/configuration/) when it is created. Changing the
 setting later does not rename it.
+
+Two machines can share a `root` when each pushes its own volumes, though a root
+per machine is simpler. See
+[Two machines on one root](/squirrel/guides/recovery/#two-machines-on-one-root)
+for what that changes.
 
 ## Using it
 
