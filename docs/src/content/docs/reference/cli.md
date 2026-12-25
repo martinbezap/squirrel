@@ -591,21 +591,30 @@ run purely to find out what is recoverable.
 | `--snapshot` | newest found | Index snapshot filename to install. Run without it to list what is there. |
 | `--execute` | `false` | Carry out the plan instead of only describing it. |
 | `--yes` | `false` | Answer every phase confirmation with yes, for a rehearsed recovery. Without it a non-interactive stdin stops rather than proceeding. |
-| `--force` | `false` | Skip the running-agent check when installing the index. |
+| `--force` | `false` | Install the index although an agent holds the current one open, or although [phase 1 would refuse it](#squirrel-recover). |
 
 Phase 1 installs the index and is the only destructive step; it preserves any
 existing index beside the new one rather than deleting it, and records the
 recovery as an `audit` run **in the recovered database** — the one it replaced
-is no longer the trail anyone reads. Phase 2 creates missing folders, marks empty
-ones, and refuses a folder that holds files without a marker or has another
-volume's marker, before any volume is restored. It then runs an in-place
+is no longer the trail anyone reads. It refuses, and leaves the index as it is,
+when the current one can't be read, or when the new one would
+[forget offloaded files](/squirrel/guides/recovery/#offloaded-files-the-new-index-would-forget)
+that aren't on disk; with `--force` it lists those and asks once more. It also
+asks first when a restore would put another version in place of an offloaded file
+that is on disk again. Phase 2 creates missing folders, marks empty ones, and refuses
+a folder that holds files without a marker or has another volume's marker, before
+any volume is restored. It then runs an in-place
 [`restore`](#squirrel-restore) per volume, offloaded files included, each with
 its own run row. If one fails, the remaining volumes are still restored, the
 command ends with an error naming those that failed, and phase 3 is skipped; fix
 the cause and run `recover` again (see the
-[recovery guide](/squirrel/guides/recovery/)). Phase 3 prints
-the [`agent cert`](#squirrel-agent) and [`node pair`](#squirrel-node) commands;
-pairing needs both machines, so squirrel names them rather than running them.
+[recovery guide](/squirrel/guides/recovery/)). A volume that gets nothing back
+ends the command the same way, unless the installed index records a successful
+sync of it and no file of it. The error offers another index copy, as when
+[two machines share a root](/squirrel/guides/recovery/#two-machines-on-one-root).
+Phase 3 prints the [`agent cert`](#squirrel-agent) and
+[`node pair`](#squirrel-node) commands; pairing needs both machines, so squirrel
+names them rather than running them.
 
 Before phase 1 installs the index, it removes the verification time from what
 the index records about every destination and machine, the one recovered from

@@ -229,6 +229,13 @@ without a node name passes. Two machines would mix their run numbers in one
 volume and rotate each other's index snapshots away. A recovered index keeps
 its node name, so a rebuilt machine pushes on.
 
+Two machines that each push their own volumes may share a root; a root per
+machine is simpler. Both count runs from 1, so a push can meet the other's
+placement map and passes once its number is free. One index knows one machine's
+volumes, so `recover` ends with an error that names each volume the installed
+index got nothing back for, unless it records a successful sync of the volume
+and no file of it. The error offers another of that volume's own index copies.
+
 An index takes `node_name` when it is created, and a later change renames
 nothing. A new index under the old name passes the check and is no way out:
 its run numbers start again, so a push fails on an old map until they pass

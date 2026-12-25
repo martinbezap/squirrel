@@ -342,6 +342,18 @@ func syncedMachines(cfg *config.Config, volume string) []string {
 // writeRestore writes the commands that bring the volume's files back from the
 // destination, after what the config and the folder need first.
 func writeRestore(b *strings.Builder, cfg *config.Config, name string, v store.Volume) {
+	writeRestoreConfig(b, cfg, name, v)
+	if volmark.Validate(v.Path, v.Name) != nil {
+		writeFolderAway(b, v, name)
+	}
+	fmt.Fprintf(b, "  squirrel index %s\n", v.Name)
+	fmt.Fprintf(b, "  squirrel restore %s --from %s --in-place\n", v.Name, name)
+	fmt.Fprintf(b, "  squirrel index %s\n", v.Name)
+}
+
+// writeRestoreConfig writes what the config needs before the volume can be
+// restored from the destination.
+func writeRestoreConfig(b *strings.Builder, cfg *config.Config, name string, v store.Volume) {
 	declared, ok := cfg.Volumes[v.Name]
 	switch {
 	case !ok:
@@ -349,10 +361,4 @@ func writeRestore(b *strings.Builder, cfg *config.Config, name string, v store.V
 	case !slices.Contains(declared.SyncTo, name):
 		fmt.Fprintf(b, "  add %q to sync_to of volume %q in %s, then:\n", name, v.Name, cfg.Path)
 	}
-	if volmark.Validate(v.Path, v.Name) != nil {
-		writeFolderAway(b, v, name)
-	}
-	fmt.Fprintf(b, "  squirrel index %s\n", v.Name)
-	fmt.Fprintf(b, "  squirrel restore %s --from %s --in-place\n", v.Name, name)
-	fmt.Fprintf(b, "  squirrel index %s\n", v.Name)
 }
