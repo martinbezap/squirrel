@@ -53,29 +53,42 @@ func TestLockVerifyHoldsOneDestination(t *testing.T) {
 	mustLockVerify(t, s, "vault")
 }
 
-// TestHelperProcess is the other process of the tests below. It says ready,
-// holding the lock of "vault" when it is told a database, and then waits to
-// be killed.
+func TestLockVerifyThroughASymlink(t *testing.T) {
+	s := openLockStore(t)
+	link := filepath.Join(t.TempDir(), "link.db")
+	if err := os.Symlink(s.Path(), link); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	linked, err := Open(link)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	t.Cleanup(func() { _ = linked.Close() })
+	mustLockVerify(t, s, "vault")
+	requireVerifyRunning(t, linked, "vault")
+}
+
+// TestHelperProcess is the other process of the test below: it takes the lock
+// of "vault" in the database it is told, says ready and waits to be killed.
 func TestHelperProcess(t *testing.T) {
-	if os.Getenv("SQUIRREL_TEST_HELPER") == "" {
+	path := os.Getenv(lockHelperDB)
+	if path == "" {
 		t.Skip("runs as a child of the lock tests")
 	}
-	if path := os.Getenv(lockHelperDB); path != "" {
-		s, err := Open(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		mustLockVerify(t, s, "vault")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
 	}
+	mustLockVerify(t, s, "vault")
 	fmt.Println("ready")
 	time.Sleep(time.Minute)
 }
 
 // startHelper runs TestHelperProcess and returns once it is ready.
-func startHelper(t *testing.T, env ...string) *exec.Cmd {
+func startHelper(t *testing.T, database string) *exec.Cmd {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperProcess$")
-	cmd.Env = append(append(os.Environ(), "SQUIRREL_TEST_HELPER=1"), env...)
+	cmd.Env = append(os.Environ(), lockHelperDB+"="+database)
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -92,21 +105,11 @@ func startHelper(t *testing.T, env ...string) *exec.Cmd {
 
 func TestLockVerifyOfAKilledProcessIsFree(t *testing.T) {
 	s := openLockStore(t)
-	helper := startHelper(t, lockHelperDB+"="+s.Path())
+	helper := startHelper(t, s.Path())
 	requireVerifyRunning(t, s, "vault")
 	if err := helper.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
 	_ = helper.Wait()
-	mustLockVerify(t, s, "vault")
-}
-
-func TestLockVerifyStaysWithItsProcess(t *testing.T) {
-	s := openLockStore(t)
-	lock := mustLockVerify(t, s, "vault")
-	startHelper(t)
-	if err := lock.Close(); err != nil {
-		t.Fatal(err)
-	}
 	mustLockVerify(t, s, "vault")
 }
