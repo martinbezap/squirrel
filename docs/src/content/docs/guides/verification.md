@@ -147,20 +147,25 @@ that instead, and the refusal names the key.
 
 See [Repairing a lost object or pack](#repairing-a-lost-object-or-pack).
 
-### A sync refused a mirror
+### A sync refused a destination
 
-A [mirror](/squirrel/layouts/mirror/) push that finds no receipt of the last
-successful sync refuses, for example because an older copy of the root is in its
-place. The older copy may lack files of any volume, so the refusal takes the
+A push refuses when the destination no longer shows the last successful sync: a
+[mirror](/squirrel/layouts/mirror/)'s receipt or a
+[packed](/squirrel/layouts/packed/) destination's placement map is not there, for
+example because an older copy of the root is in its place, or the layout was
+switched. The root may lack files of any volume, so the refusal takes the
 verified mark off every copy recorded on the destination, in every volume, and
 [offload](/squirrel/guides/offloading/) frees nothing on their strength. It
-records no copy as lost and raises no alarm, because it has looked at none of
-them. A `--dry-run` refuses too and changes nothing, so offload goes on trusting
-the records until a sync has refused.
+records no copy as lost and raises no alarm. A `--dry-run` refuses too and
+changes nothing, so offload goes on trusting the records until a sync has
+refused.
 
-Put the right root back and run `squirrel verify <destination>` once. A pass
-reads every copy without a verified mark, so that one reads everything the
-destination holds again, and takes as long as that takes.
+Put the right root and layout back and run `squirrel verify <destination>` once.
+A pass checks every copy without a verified mark, so on a `local` disk that one
+reads everything the destination holds. An sftp server that can't compute the
+recorded hash, because it lost the command or `hash_algo` changed since the
+upload, confirms nothing: restore the command or set `hash_algo` back, then run
+`verify` again.
 
 ### A mirror copy is gone or changed
 

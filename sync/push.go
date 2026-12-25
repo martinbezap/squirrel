@@ -2,6 +2,7 @@ package sync
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/mbertschler/squirrel/config"
@@ -38,10 +39,8 @@ type layout[O operations] interface {
 	// squirrel's markers.
 	rootEmpty(ctx context.Context) (bool, error)
 	// foreignHistory is the refusal for a last success at runID that left
-	// no landing evidence on a destination that is no fresh start. With
-	// withdraw set, a mirror's records lose their proof; a packed root's
-	// were looked at by checkRecords.
-	foreignHistory(ctx context.Context, runID int64, withdraw bool) error
+	// no landing evidence on a destination that is no fresh start.
+	foreignHistory(runID int64) error
 	// firstPush gates a push of a volume that has not synced to the
 	// destination since its last reset, from watermark 0, on what the
 	// destination already holds: nil, or the refusal.
@@ -217,7 +216,8 @@ func planPush[O operations](ctx context.Context, t pushTarget, l layout[O], volI
 //  3. the evidence is absent but the destination is a fresh start
 //     (freshStart): 0;
 //  4. otherwise refuse, because a delta computed against a history this
-//     destination no longer shows would silently skip content.
+//     destination no longer shows would silently skip content; with
+//     withdraw set, the destination's records lose their proof.
 func pushWatermark[O operations](ctx context.Context, t pushTarget, l layout[O], volID int64, withdraw bool) (int64, error) {
 	last, err := t.store.LatestSuccessfulSyncRun(ctx, volID, t.dest.Name, store.PushToDestination)
 	if store.IsNotFound(err) {
@@ -247,7 +247,19 @@ func pushWatermark[O operations](ctx context.Context, t pushTarget, l layout[O],
 	if fresh {
 		return 0, nil
 	}
-	return 0, l.foreignHistory(ctx, last.ID, withdraw)
+	return 0, withdrawOnRefusal(ctx, t, l.foreignHistory(last.ID), withdraw)
+}
+
+// withdrawOnRefusal adds to refusal what became of the destination's proof.
+// A root without one volume's history may lack any copy, of any volume.
+func withdrawOnRefusal(ctx context.Context, t pushTarget, refusal error, withdraw bool) error {
+	if !withdraw {
+		return refusal
+	}
+	if err := t.store.WithdrawDestinationProof(ctx, t.dest.Name); err != nil {
+		return errors.Join(refusal, err)
+	}
+	return errors.Join(refusal, fmt.Errorf("`offload` frees nothing on the strength of the copies recorded on %q until `squirrel verify %s` has confirmed them again", t.dest.Name, t.dest.Name))
 }
 
 // freshStart reports whether a destination whose last success left no
