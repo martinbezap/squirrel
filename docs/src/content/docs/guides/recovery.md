@@ -299,10 +299,13 @@ A root per machine is simpler. With a shared one:
   that got nothing back, and that the copy records no successful sync of, is named
   in an error, with the command that installs that folder's own newest index copy.
   That second `recover` restores it, and names the first machine's folder: its
-  files stay on disk from the first run.
+  files stay on disk from the first run. If that first folder had offloaded files,
+  the second `recover` asks you to
+  [bring them back](#offloaded-files-the-new-index-would-forget) before it starts.
 - On a mirror both folders come back at once, because a restore reads the mirrored
-  files when the index has no record of them. The installed index still records
-  one machine's folders, and a sync of the others to that mirror is refused.
+  files when the index has no record of them.
+- Afterwards this machine can't push both folders to the shared root: a sync of
+  one of them is refused. Give that folder a destination with a root of its own.
 
 ### Renew the proof before you offload
 
