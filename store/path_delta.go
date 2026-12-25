@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"fmt"
 )
 
 // PathDelta is one path-level state change, as exported into a
@@ -31,6 +32,34 @@ const reservedSubtreeFilter = `fo.path != '.squirrel-history'         AND fo.pat
 		  AND fo.path != '.squirrel-index'           AND fo.path NOT LIKE '.squirrel-index/%'
 		  AND fo.path != '.squirrel-staging'         AND fo.path NOT LIKE '.squirrel-staging/%'`
 
+// runsUnendedAtStart selects the volume's runs before a given one that had not
+// ended when it started, and so could commit rows it never saw. Its parameters
+// are the id of that run and the volume id.
+const runsUnendedAtStart = `
+	SELECT r.id FROM runs r JOIN runs since ON since.id = ?
+	WHERE r.volume_id = ? AND r.id < since.id
+	  AND (r.ended_at_ns IS NULL OR r.ended_at_ns >= since.started_at_ns)`
+
+// ListRunsUnendedAtStart returns the ids of the volume's earlier runs that had
+// not ended when run runID started; none for runID 0.
+func (s *Store) ListRunsUnendedAtStart(ctx context.Context, volumeID, runID int64) (map[int64]bool, error) {
+	ids, err := queryRows(ctx, s.db, runsUnendedAtStart, scanRunID, runID, volumeID)
+	if err != nil {
+		return nil, fmt.Errorf("list runs unended at the start of run %d: %w", runID, err)
+	}
+	unended := make(map[int64]bool, len(ids))
+	for _, id := range ids {
+		unended[id] = true
+	}
+	return unended, nil
+}
+
+func scanRunID(s rowScanner) (int64, error) {
+	var id int64
+	err := s.Scan(&id)
+	return id, err
+}
+
 // ListPathDeltaSince returns every row in the volume whose status a push that
 // started with run sinceRunID may not have seen: it last changed in a later
 // run, or in an earlier one that had not ended when sinceRunID started and so
@@ -48,11 +77,7 @@ func (s *Store) ListPathDeltaSince(ctx context.Context, volumeID, sinceRunID int
 		FROM `+fileFromJoin+`
 		WHERE fo.volume_id = ?
 		  AND (COALESCE(f.status_changed_run_id, f.first_seen_run_id) > ?
-		    OR COALESCE(f.status_changed_run_id, f.first_seen_run_id) IN (
-		      SELECT r.id FROM runs r JOIN runs since ON since.id = ?
-		      WHERE r.volume_id = ? AND r.id < since.id
-		        AND (r.ended_at_ns IS NULL OR r.ended_at_ns >= since.started_at_ns)
-		    ))
+		    OR COALESCE(f.status_changed_run_id, f.first_seen_run_id) IN (`+runsUnendedAtStart+`))
 		  AND `+reservedSubtreeFilter+`
 		ORDER BY `+pathFromFolderAndName+`, f.status
 	`, scanPathDelta, volumeID, sinceRunID, sinceRunID, volumeID)

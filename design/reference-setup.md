@@ -97,9 +97,9 @@ unsatisfiable policy — fail-early, not the wait-forever gate the walk hit
 A machine frees a file only on proof it recorded itself: its own pushes and
 its own verify passes. The laptop therefore requires `nas`, the one target it
 sends files to. The proof also has to be newer than the file: one that arrives
-from another machine while a push runs stays until the next push, and no push
-waits for another machine. What nas's offsite holds reaches the laptop over the
-peer API and shows in `squirrel status`, so the owner can see that a year is on
+from another machine while a push runs stays until the next push. What nas's
+offsite holds reaches the laptop over the peer API and shows in
+`squirrel status`, so the owner can see that a year is on
 cloudbox before freeing it, and the report frees nothing. A report can be older
 than the loss it should show, and a push of the hub covers only the files the
 hub still has; content origin coordinates survive the hop, so the laptop's

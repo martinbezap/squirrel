@@ -28,16 +28,14 @@ type component struct {
 // whole-volume push of this node, loaded once up front. All of it comes from
 // this node's own pushes and verify passes; the gate makes no network calls.
 type gate struct {
-	store    *store.Store
-	volumeID int64
-	self     store.Node
-	require  []string
-	vectors  map[string]map[int64]component // target → origin node id → component
-	lastPush map[string]store.Run           // target → last whole-volume push run
-	// recentEnds holds the end, unset while there is none, of every run that
-	// had not ended before the oldest of those pushes started.
-	recentEnds map[int64]sql.NullInt64
-	nodeNames  map[int64]string
+	store     *store.Store
+	volumeID  int64
+	self      store.Node
+	require   []string
+	vectors   map[string]map[int64]component // target → origin node id → component
+	lastPush  map[string]int64               // target → last whole-volume push run
+	unended   map[string]map[int64]bool      // target → runs not ended when that push started
+	nodeNames map[int64]string
 	// dests are the destinations the config declares; any other target is a
 	// peer node. encrypted names the required ones it declares encrypted.
 	dests      map[string]*config.Destination
@@ -70,7 +68,8 @@ func loadGate(ctx context.Context, s *store.Store, volumeID int64, require []str
 		require:        require,
 		dests:          dests,
 		vectors:        make(map[string]map[int64]component, len(require)),
-		lastPush:       make(map[string]store.Run, len(require)),
+		lastPush:       make(map[string]int64, len(require)),
+		unended:        make(map[string]map[int64]bool, len(require)),
 		nodeNames:      map[int64]string{self.ID: self.Name},
 		encrypted:      make(map[string]bool, len(require)),
 		keyRefusal:     orNoKeys(refusal),
@@ -96,28 +95,16 @@ func loadGate(ctx context.Context, s *store.Store, volumeID int64, require []str
 		}
 		g.vectors[target] = vector
 
-		push, err := s.LatestSuccessfulSyncRun(ctx, volumeID, target, store.PushKindFor(dests[target] != nil))
-		if err != nil && !store.IsNotFound(err) {
-			return nil, fmt.Errorf("load last push to %q: %w", target, err)
+		push, err := s.LastSuccessfulWholeVolumePushRunID(ctx, volumeID, target, store.PushKindFor(dests[target] != nil))
+		if err != nil {
+			return nil, fmt.Errorf("load last push watermark for %q: %w", target, err)
 		}
 		g.lastPush[target] = push
-	}
-	return g, g.loadRecentEnds(ctx)
-}
-
-func (g *gate) loadRecentEnds(ctx context.Context) error {
-	oldest := g.nowNs
-	for _, push := range g.lastPush {
-		if push.ID != 0 {
-			oldest = min(oldest, push.StartedAtNs)
+		if g.unended[target], err = s.ListRunsUnendedAtStart(ctx, volumeID, push); err != nil {
+			return nil, fmt.Errorf("load runs unended at the last push to %q: %w", target, err)
 		}
 	}
-	ends, err := g.store.ListRunEndsSince(ctx, oldest)
-	if err != nil {
-		return fmt.Errorf("load recent run ends: %w", err)
-	}
-	g.recentEnds = ends
-	return nil
+	return g, nil
 }
 
 // check evaluates the gate for one present row. A target counts only when
@@ -150,7 +137,7 @@ func (g *gate) check(ctx context.Context, row store.FileRow) ([]Failure, error) 
 	}
 	var failures []Failure
 	for _, target := range g.require {
-		if g.lastPush[target].ID == 0 {
+		if g.lastPush[target] == 0 {
 			failures = append(failures, neverPushedFailure(target))
 			continue
 		}
@@ -297,35 +284,26 @@ func (g *gate) staleEvidenceFailure(target string, comp component) (Failure, boo
 // alone. The bool reports whether the target was refused.
 func (g *gate) freshnessFailure(target string, row store.FileRow) (Failure, bool) {
 	changed := becamePresentRunID(row)
-	if g.lastPush[target].ID >= changed {
+	if g.lastPush[target] >= changed {
 		return Failure{}, false
 	}
 	return g.refuse(target, FailureNotPushed,
 		fmt.Sprintf("not pushed since this file appeared: the last whole-volume sync to %s predates the file's current presence here", target),
-		fmt.Sprintf("last whole-volume push run %d is below the became-present run %d", g.lastPush[target].ID, changed)), true
+		fmt.Sprintf("last whole-volume push run %d is below the became-present run %d", g.lastPush[target], changed)), true
 }
 
-// overlapFailure refuses the target unless the run in which the path last
-// became present ended before the last push to the target started. A run
-// commits its files any time before it ends, so a push that started earlier
-// can have listed what to send without this one. The bool reports whether the
-// target was refused.
+// overlapFailure refuses the target when the run in which the path last became
+// present had not ended when the last push to the target started. A run commits
+// its files any time before it ends, so that push can have listed what to send
+// without this one. The bool reports whether the target was refused.
 func (g *gate) overlapFailure(target string, row store.FileRow) (Failure, bool) {
-	push, changed := g.lastPush[target], becamePresentRunID(row)
-	ended, recent := g.recentEnds[changed]
-	switch {
-	case !recent || ended.Valid && ended.Int64 < push.StartedAtNs:
+	changed := becamePresentRunID(row)
+	if !g.unended[target][changed] {
 		return Failure{}, false
-	case !ended.Valid:
-		f := g.refuse(target, FailureNotPushed,
-			"not pushed since this file appeared: the run that brought it here has not ended",
-			fmt.Sprintf("run %d has not ended", changed))
-		f.Advice = fmt.Sprintf("once that run has ended, the next whole-volume sync to %s covers it", target)
-		return f, true
 	}
 	return g.refuse(target, FailureNotPushed,
 		fmt.Sprintf("not pushed since this file appeared: the last whole-volume sync to %s started before the run that brought it here had ended", target),
-		fmt.Sprintf("last whole-volume push run %d started before run %d ended", push.ID, changed)), true
+		fmt.Sprintf("last whole-volume push run %d started before run %d ended", g.lastPush[target], changed)), true
 }
 
 // becamePresentRunID is the run in which the path last became present. A row
