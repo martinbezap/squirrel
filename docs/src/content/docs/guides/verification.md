@@ -167,6 +167,10 @@ recorded hash, because it lost the command or `hash_algo` changed since the
 upload, confirms nothing: restore the command or set `hash_algo` back, then run
 `verify` again.
 
+A `verify` that ran while the wrong root was in place has recorded the copies
+missing there as lost. With the right root back, `verify` names the sync that
+writes them again; run it, then `verify` once more.
+
 ### A mirror copy is gone or changed
 
 The next sync writes it again if the file is unchanged here and its volume
