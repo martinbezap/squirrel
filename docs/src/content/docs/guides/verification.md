@@ -15,6 +15,24 @@ With no argument, `verify` covers every [packed](/squirrel/layouts/packed/)
 destination and every [mirror](/squirrel/layouts/mirror/) in config.
 [Kopia](/squirrel/layouts/kopia/) destinations check themselves during sync.
 
+## One check of a destination at a time
+
+While you or the [agent](/squirrel/guides/agent/) check a destination, a second
+check of it does not start. It says
+`another check of this destination is running` and exits non-zero, and it records
+no run, raises no alarm and changes nothing in `status`. Run it again once the
+first one has ended. On a mirror a pass re-reads only part of the copies, so your
+run may not read the ones the first one did. `verify` with no argument still
+checks the other destinations, and the agent tries a check it had to skip again
+on its next tick.
+
+A check that was killed, or that a power cut ended, holds nothing back: the
+operating system drops its lock, so the next check starts at once. The killed one
+can show as `running` in [`squirrel runs`](/squirrel/concepts/runs/) until the
+agent next starts or you close it with `squirrel runs fail <id>`. The lock is an
+empty `….verify-….lock` file next to the index database, one per destination.
+Leave these files in place.
+
 ## What a pass can tell you
 
 | Destination | A pass checks |
@@ -128,6 +146,10 @@ It doesn't stop the pass: the pass checks all the others, records what is missin
 or changed, then fails and renews no evidence. It stops at once, changing nothing
 more, when a volume's marker can't be read any more: the disk or the server is
 gone.
+
+A pass also counts a file as `unchecked`, on any destination, when its record
+changed while the pass ran, for example because a refused sync took away its
+verified mark. The file is left to a later pass.
 
 A pass first reads each volume's `.squirrel-volume` marker and stops, checking
 nothing, when one is missing: an unmounted disk must not read as every copy

@@ -54,7 +54,7 @@ func verifyMirror(ctx context.Context, s *store.Store, dest *config.Destination,
 	if err := recordVerifyOutcome(ctx, s, rep, verifyErr); err != nil {
 		return err
 	}
-	if verifyErr == nil && rep.Clean() {
+	if verifyErr == nil && rep.Clean() && rep.Unchecked == 0 {
 		return upgradeFingerprintVectors(ctx, s, dest.Name)
 	}
 	return verifyErr
@@ -203,8 +203,8 @@ func rereadSlice(copies []mirrorCopy) []mirrorCopy {
 // rereadCopies hashes each copy as the disk returns it and compares it with
 // the fingerprint its row records, or with its content's BLAKE3 while it
 // records none: a match re-stamps the fingerprint, other bytes are a
-// finding. A copy a push moved since the pass read its row is left to the
-// next pass.
+// finding. A copy whose row changed since the pass read it counts as
+// unchecked and is left to the next pass.
 func (p *mirrorPass) rereadCopies(ctx context.Context, tr transport, copies []mirrorCopy) error {
 	for _, c := range copies {
 		sum, err := readBack(ctx, tr, c.name)
@@ -230,13 +230,11 @@ func (p *mirrorPass) rereadCopies(ctx context.Context, tr transport, copies []mi
 			}
 			continue
 		}
-		stamped, err := p.s.RecordRemotePathVerified(ctx, c.ID, want, store.NowNs())
+		stamped, err := p.s.RecordRemotePathVerified(ctx, c.ID, want, store.NowNs(), c.Verified)
 		if err != nil {
 			return err
 		}
-		if stamped {
-			p.rep.PathsReread++
-		}
+		countStamp(p.rep, stamped, &p.rep.PathsReread)
 	}
 	return nil
 }
