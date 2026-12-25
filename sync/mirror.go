@@ -117,7 +117,8 @@ func (h *mirrorHandler) checkRecords(context.Context, int64, bool) error { retur
 // that already holds files squirrel has no record of writing — a tree
 // another layout's, a mirror whose index is gone, or one kept across a
 // reset: a native mirror adopts no tree. A first push that crashed left
-// records, so its retry passes.
+// records, so its retry passes. Only a reset brings a volume that synced
+// there before back to this gate.
 func (h *mirrorHandler) firstPush(ctx context.Context, volumeID int64) error {
 	recorded, err := h.store.VolumeHasRemotePaths(ctx, h.dest.Name, volumeID)
 	if err != nil || recorded {
@@ -134,13 +135,13 @@ func (h *mirrorHandler) firstPush(ctx context.Context, volumeID int64) error {
 	if err != nil {
 		return fmt.Errorf("destination %q: check whether %s/ is empty: %w", h.dest.Name, h.vol.Name, err)
 	}
-	reset, err := h.store.LatestDestinationResetRunID(ctx, h.dest.Name)
-	if err != nil {
-		return err
-	}
-	if reset > 0 {
+	_, err = h.store.LatestSuccessfulSyncRun(ctx, volumeID, h.dest.Name, store.PushToDestination)
+	switch {
+	case err == nil:
 		return fmt.Errorf("destination %q was reset, so squirrel no longer knows the files in %s/: move everything there except %s, hidden folders too, to another place, then run `squirrel sync %s --to %s` again: %w",
 			h.dest.Name, h.where(h.volumeDir()), volmark.MarkerName, h.vol.Name, h.dest.Name, ErrRefused)
+	case !store.IsNotFound(err):
+		return err
 	}
 	return fmt.Errorf("destination %q: %s/ already holds files, but squirrel has no record of syncing volume %q there; a native mirror does not adopt a tree it did not record writing: if squirrel wrote it, recover this index from it with `squirrel recover --from %s`; otherwise point the destination at a fresh root, or move everything in %s/ except its %s away: %w",
 		h.dest.Name, h.vol.Name, h.vol.Name, h.dest.Name, h.vol.Name, volmark.MarkerName, ErrRefused)

@@ -18,7 +18,8 @@ import (
 // TestMirrorRefusesATreeItHasNoRecordOf: a volume's first push to a native
 // mirror refuses a volume directory that already holds files squirrel has
 // no record of writing — a tree another tool wrote, or a mirror whose
-// index is gone — and a dry run refuses the same. Nothing moves. Another
+// index is gone — and a dry run refuses the same, also after a reset of the
+// destination, as the volume never synced there. Nothing moves. Another
 // volume on the same root still starts fresh, and so does one whose
 // directory holds only its marker and staging.
 func TestMirrorRefusesATreeItHasNoRecordOf(t *testing.T) {
@@ -35,6 +36,12 @@ func TestMirrorRefusesATreeItHasNoRecordOf(t *testing.T) {
 				if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "squirrel recover --from usb") {
 					t.Fatalf("push (dry run %v) = %v, want a refusal pointing at recover", dryRun, err)
 				}
+			}
+			if _, _, err := f.store.ResetDestination(t.Context(), "usb"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.push(t, Options{}); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "squirrel recover --from usb") {
+				t.Fatalf("push after a reset = %v, want the same refusal", err)
 			}
 			if f.readDest(t, "a.txt") != "written by another tool" {
 				t.Fatal("the refused push moved the tree it found")
