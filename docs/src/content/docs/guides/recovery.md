@@ -266,10 +266,11 @@ each time. Nothing is overwritten.
 A file [offloaded](/squirrel/guides/offloading/) since the fetched index copy was
 taken is gone from disk, and the current index may be the only one that knows it.
 So before phase 1 replaces an index, it compares the two. An offloaded file is
-safe when the new index records it as offloaded too, or records it as present in a
-volume this recovery restores. For any other, `recover` changes nothing and ends
-with an error that names the volumes, the first files and the commands that bring
-them back:
+safe when the new index records it as offloaded too. It is also safe when this
+recovery brings it back: the new index records it as present, in a volume being
+restored, and as uploaded to the destination you recover from. For any other,
+`recover` changes nothing and ends with an error that names the volumes, the first
+files and the commands that bring them back:
 
 ```sh
 squirrel index photos
@@ -281,6 +282,10 @@ Then run `recover` again. For files that can't be restored, or don't fit on the
 disk, add `--force`: it lists them, keeps the replaced index beside the new one,
 and asks once more (`--yes` answers that too). `--force` also replaces an index
 that can't be read, and says that its offloaded files weren't checked.
+
+A freed file whose path got a new file afterwards isn't part of this check, like
+other old versions: `restore` can't bring it back, and the replaced index kept
+beside the new one still records it.
 
 ### Two machines on one root
 

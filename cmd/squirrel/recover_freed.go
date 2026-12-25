@@ -20,7 +20,7 @@ var errInstallDeclined = errors.New("install declined")
 // naming them and asking.
 func guardFreedFiles(cmd *cobra.Command, cfg *config.Config, plan recoverPlan, opts recoverOptions, live, next string) error {
 	out := cmd.OutOrStdout()
-	files, err := store.ForgottenFreedFiles(cmd.Context(), live, next, plan.volumes)
+	files, err := store.ForgottenFreedFiles(cmd.Context(), live, next, plan.volumes, plan.dest.Name)
 	switch {
 	case err != nil && opts.Force:
 		fmt.Fprintf(out, "the offloaded files of %s could not be checked: %v\n", live, err)

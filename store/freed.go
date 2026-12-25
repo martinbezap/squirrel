@@ -19,8 +19,9 @@ type FreedFile struct {
 }
 
 // forgottenFreedFiles lists the offloaded files of main that next keeps no
-// track of. Its parameter is the JSON array of the volumes about to be restored.
-const forgottenFreedFiles = `
+// track of. Its parameters are the JSON array of the volumes about to be
+// restored and the destination they come from.
+var forgottenFreedFiles = `
 	SELECT v.name, v.path, ` + pathFromFolderAndName + `
 	FROM main.files f
 	JOIN main.folders fo ON fo.id = f.folder_id
@@ -33,15 +34,17 @@ const forgottenFreedFiles = `
 		JOIN next.contents nc ON nc.id = nf.content_id
 		WHERE nv.name = v.name AND nfo.path = fo.path AND nf.name = f.name AND nc.blake3 = c.blake3
 		  AND (nf.status = 'offloaded'
-		       OR nf.status = 'present' AND v.name IN (SELECT value FROM json_each(?))))
+		       OR nf.status = 'present' AND v.name IN (SELECT value FROM json_each(?1))
+		          AND ` + uploadRecorded("next", "nf.content_id", "?2") + `))
 	ORDER BY v.name, fo.path, f.name`
 
 // ForgottenFreedFiles returns the files the index at live records as offloaded
 // that would be lost track of with the index at next in its place. next keeps
-// track of one it records as offloaded too, and of one it records as present in
-// a volume of restored, whose files are about to be brought back. A missing
-// live index records none. Both indexes are only read.
-func ForgottenFreedFiles(ctx context.Context, live, next string, restored []string) ([]FreedFile, error) {
+// track of one it records as offloaded too. It also does so for one that is
+// about to be brought back: present in a volume of restored, and with an upload
+// to from, where those volumes are restored from. A missing live index records
+// none. Both indexes are only read.
+func ForgottenFreedFiles(ctx context.Context, live, next string, restored []string, from string) ([]FreedFile, error) {
 	if _, err := os.Stat(live); errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
@@ -69,7 +72,7 @@ func ForgottenFreedFiles(ctx context.Context, live, next string, restored []stri
 		err = row.Scan(&f.Volume, &f.VolumePath, &f.Path)
 		return f, err
 	}
-	return queryRows(ctx, db, forgottenFreedFiles, scan, string(restoredJSON))
+	return queryRows(ctx, db, forgottenFreedFiles, scan, string(restoredJSON), from)
 }
 
 func readOnlyDSN(path string) (string, error) {

@@ -156,24 +156,69 @@ func TestForcedRecoverReplacesABrokenIndex(t *testing.T) {
 // through with files offloaded before the loss, and with one offloaded since
 // whose push uploaded a newer index copy.
 func TestRecoverAgainAfterOffload(t *testing.T) {
-	m := loseMachineAfter(t, "layout = \"packed\"\n", func(m lostMachine) {
-		runCLI(t, "--config", m.cfgPath, "offload", "docs", "a.txt")
-		runCLI(t, "--config", m.cfgPath, "sync")
-	}, "docs")
-	runCLI(t, m.recoverArgs()...)
-	runCLI(t, m.recoverArgs()...)
+	for _, layout := range []string{"mirror", "packed"} {
+		t.Run(layout, func(t *testing.T) {
+			m := loseMachineAfter(t, "layout = \""+layout+"\"\n", func(m lostMachine) {
+				runCLI(t, "--config", m.cfgPath, "offload", "docs", "a.txt")
+				runCLI(t, "--config", m.cfgPath, "sync")
+			}, "docs")
+			runCLI(t, m.recoverArgs()...)
+			runCLI(t, m.recoverArgs()...)
 
-	writeTestFile(t, filepath.Join(m.path("docs"), "since.txt"), "added after the recovery")
-	runCLI(t, m.args("index", "docs")...)
-	if _, err := runAnyway(m.args("sync")); err != nil {
-		runCLI(t, m.args("sync")...)
+			writeTestFile(t, filepath.Join(m.path("docs"), "since.txt"), "added after the recovery")
+			runCLI(t, m.args("index", "docs")...)
+			if _, err := runAnyway(m.args("sync")); err != nil {
+				runCLI(t, m.args("sync")...)
+			}
+			runCLI(t, m.args("offload", "docs", "since.txt")...)
+			if _, err := os.Stat(filepath.Join(m.path("docs"), "since.txt")); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("since.txt was not offloaded (err=%v)", err)
+			}
+			runCLI(t, m.recoverArgs()...)
+
+			m.checkRestored(t, "docs")
+			if got, err := os.ReadFile(filepath.Join(m.path("docs"), "since.txt")); err != nil || string(got) != "added after the recovery" {
+				t.Errorf("since.txt = %q, %v", got, err)
+			}
+		})
 	}
-	runCLI(t, m.args("offload", "docs", "since.txt")...)
-	runCLI(t, m.recoverArgs()...)
+}
 
-	m.checkRestored(t, "docs")
-	if got, err := os.ReadFile(filepath.Join(m.path("docs"), "since.txt")); err != nil || string(got) != "added after the recovery" {
-		t.Errorf("since.txt = %q, %v", got, err)
+// TestRecoverNeedsTheFreedFileOnTheDestinationItRestoresFrom: the index copy on
+// backup lists the freed file as present, uploaded by another volume's push, and
+// the file itself only ever went to other.
+func TestRecoverNeedsTheFreedFileOnTheDestinationItRestoresFrom(t *testing.T) {
+	m := newMachine(t, "layout = \"packed\"\n", "docs", "photos")
+	body, err := os.ReadFile(m.cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(m.root, "other")
+	if err := os.MkdirAll(other, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const backupOnly = "sync_to = [\"backup\"]\noffload_requires = [\"backup\"]\n"
+	docsToBoth := strings.Replace(string(body), backupOnly, "sync_to = [\"backup\", \"other\"]\noffload_requires = [\"other\"]\n", 1)
+	writeTestFile(t, m.cfgPath, docsToBoth+"\n[destinations.other]\n"+localVault(nil, other)+"layout = \"packed\"\n")
+	m.indexAndSync(t, "--init")
+	here := func(args ...string) []string { return append([]string{"--config", m.cfgPath}, args...) }
+	late := filepath.Join(m.path("docs"), "late.jpg")
+	writeTestFile(t, late, "only on other")
+	runCLI(t, here("index", "docs")...)
+	runCLI(t, here("sync", "photos", "--to", "backup")...)
+	runCLI(t, here("sync", "docs", "--to", "other")...)
+	runCLI(t, here("offload", "docs", "late.jpg")...)
+	recoverHere := here("recover", "--from", "backup", "--execute", "--yes")
+
+	_, err = runCLIExpectErr(t, recoverHere...)
+
+	wantContains(t, err.Error(), "late.jpg", "squirrel restore docs --from other --in-place")
+	for _, command := range printedCommands(t, err.Error()) {
+		runCLI(t, here(command...)...)
+	}
+	runCLI(t, recoverHere...)
+	if got, err := os.ReadFile(late); err != nil || string(got) != "only on other" {
+		t.Errorf("late.jpg = %q, %v", got, err)
 	}
 }
 
