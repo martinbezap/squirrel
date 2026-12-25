@@ -28,10 +28,11 @@ type ReadinessOptions struct {
 	MaxEvidenceAge time.Duration
 }
 
-// ReadinessReport totals what an offload of the whole volume would move
-// right now. OffloadableFiles/Bytes are the subset of the present set that
-// passes the durability gate; PresentFiles/Bytes are the whole gated
-// candidate set, so a UI can render "N of M".
+// ReadinessReport totals what this machine's records let an offload of the
+// whole volume move right now. OffloadableFiles/Bytes are the subset of the
+// present set that passes the durability gate, an upper limit for what an
+// offload frees when a machine is required; PresentFiles/Bytes are the whole
+// gated candidate set, so a UI can render "N of M".
 type ReadinessReport struct {
 	// Applicable is false when the volume declares no offload policy — the
 	// caller can then distinguish "nothing offloadable" from "offload not
@@ -51,9 +52,9 @@ type ReadinessReport struct {
 // volume marker, and deletes nothing, so it is safe to call from a
 // read-only introspection surface at any time.
 //
-// The gate is evaluated exactly as Offload's dry-run path evaluates it —
-// same loadGate, same present-and-not-reserved candidate predicate, same
-// per-file check — so the totals match what an offload would actually move.
+// The gate is Offload's own — same loadGate, same present-and-not-reserved
+// candidate predicate, same per-file check. Offload also asks each required
+// machine what it still has, so the totals are an upper limit there.
 // Totals are order-independent, so this walks the index map in a single
 // pass rather than building and sorting an intermediate candidate slice.
 func Readiness(ctx context.Context, s *store.Store, opts ReadinessOptions) (ReadinessReport, error) {
