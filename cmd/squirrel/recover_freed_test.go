@@ -50,6 +50,9 @@ func TestRecoverKeepsTheOnlyRecordOfAFreedFile(t *testing.T) {
 	_, err = runCLIExpectErr(t, m.recoverFromOther("--yes")...)
 
 	wantContains(t, err.Error(), "1 file(s)", "volume docs", "new.jpg", "--force")
+	if strings.Contains(err.Error(), "mount its disk") {
+		t.Errorf("the folder is in place:\n%v", err)
+	}
 	if strings.Contains(err.Error(), "squirrel index") {
 		t.Errorf("an index before the restore would record a file as missing:\n%v", err)
 	}
@@ -262,7 +265,8 @@ func TestForgottenFilesAreListedByVolume(t *testing.T) {
 	list, commands := describeForgotten(cfg, "near", files)
 
 	wantContains(t, list, "forget 8 file(s)", "volume docs: 7 file(s)", "    d4\n    … and 2 more", "volume photos: 1 file(s)\n    p0")
-	wantContains(t, commands, "squirrel restore docs --from far --in-place", "volume photos syncs to nothing")
+	wantContains(t, commands, "mount its disk or put the folder back first.\n  squirrel restore docs --from far --in-place",
+		"volume photos syncs to nothing")
 }
 
 // TestRecoverAfterAFailedRestoreKeepsEveryFile: a freed and a never freed file

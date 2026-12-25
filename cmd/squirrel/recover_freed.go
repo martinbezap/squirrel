@@ -12,6 +12,7 @@ import (
 	"github.com/mbertschler/squirrel/offload"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/sync"
+	"github.com/mbertschler/squirrel/volmark"
 )
 
 // guardFreedFiles reports whether to go on installing the index at next in
@@ -88,6 +89,9 @@ func describeForgotten(cfg *config.Config, from string, files []store.FileWithVo
 			fmt.Fprintf(&l, "    … and %d more\n", more)
 		}
 		if source := restoreSource(cfg, volume.Name, from); source != "" {
+			if volmark.Validate(volume.Path, volume.Name) != nil {
+				fmt.Fprintf(&c, "  %s is not in place: mount its disk or put the folder back first.\n", volume.Path)
+			}
 			writeRestoreConfig(&c, cfg, source, volume)
 			fmt.Fprintf(&c, "  squirrel restore %s --from %s --in-place\n", volume.Name, source)
 		} else {
