@@ -344,15 +344,18 @@ func TestPackedMapNamesItsOwnDestinationsPack(t *testing.T) {
 	}
 }
 
-// TestPackedRetryMapsContentTheChangesNeverNamed: rows a run with a lower id
-// commits after a push planned are in no later run's changes, and the
-// destination's missing records put them in the plan. A push of them that
-// fails leaves a pack the retry still lists.
+// TestPackedRetryMapsContentTheChangesNeverNamed: a row that no push's changes
+// name, as one under a run whose end reads earlier than the push before it
+// after the clock stepped back, is planned from the destination's missing
+// records. A push of it that fails leaves a pack the retry still lists.
 func TestPackedRetryMapsContentTheChangesNeverNamed(t *testing.T) {
 	ctx := context.Background()
 	f, _ := pushed(t, "1MiB", map[string]string{"a.txt": "alpha"})
 	received, err := f.store.BeginRun(ctx, store.RunKindSync, f.volumeID(t), "peer")
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.FinishRun(ctx, received, store.RunStatusSuccess, "", 0); err != nil {
 		t.Fatal(err)
 	}
 	f.mustPush(t)

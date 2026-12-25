@@ -34,12 +34,17 @@ type gate struct {
 	require   []string
 	vectors   map[string]map[int64]component // target → origin node id → component
 	lastPush  map[string]int64               // target → last whole-volume push run
+	unended   map[string]map[int64]bool      // target → runs not ended when that push started
 	nodeNames map[int64]string
 	// dests are the destinations the config declares; any other target is a
 	// peer node. encrypted names the required ones it declares encrypted.
 	dests      map[string]*config.Destination
 	encrypted  map[string]bool
 	keyRefusal KeyRefusal
+	// offload reads these per content, right before it deletes; a count reads
+	// them in bulk beforehand.
+	introductionRun func(ctx context.Context, contentID int64) (int64, error)
+	readProofKeys   func(ctx context.Context, contentID int64, target string) ([][]string, error)
 	// nowNs is the invocation's wall-clock, captured once so every
 	// candidate's staleness is judged against one instant and tests can
 	// inject a fixed time.
@@ -64,11 +69,16 @@ func loadGate(ctx context.Context, s *store.Store, volumeID int64, require []str
 		dests:          dests,
 		vectors:        make(map[string]map[int64]component, len(require)),
 		lastPush:       make(map[string]int64, len(require)),
+		unended:        make(map[string]map[int64]bool, len(require)),
 		nodeNames:      map[int64]string{self.ID: self.Name},
 		encrypted:      make(map[string]bool, len(require)),
 		keyRefusal:     orNoKeys(refusal),
+		readProofKeys:  s.ContentProofKeys,
 		nowNs:          nowNs,
 		maxEvidenceAge: maxEvidenceAge,
+	}
+	g.introductionRun = func(ctx context.Context, contentID int64) (int64, error) {
+		return s.ContentIntroductionRunID(ctx, volumeID, contentID)
 	}
 	for _, target := range require {
 		g.encrypted[target] = dests[target] != nil && dests[target].Encrypted
@@ -90,6 +100,9 @@ func loadGate(ctx context.Context, s *store.Store, volumeID int64, require []str
 			return nil, fmt.Errorf("load last push watermark for %q: %w", target, err)
 		}
 		g.lastPush[target] = push
+		if g.unended[target], err = s.ListRunsUnendedAtStart(ctx, volumeID, push); err != nil {
+			return nil, fmt.Errorf("load runs unended at the last push to %q: %w", target, err)
+		}
 	}
 	return g, nil
 }
@@ -104,8 +117,9 @@ func loadGate(ctx context.Context, s *store.Store, volumeID int64, require []str
 //     a destination that was once durable but has not had its coverage
 //     re-confirmed in wall-clock time;
 //   - freshness: a successful whole-volume push of this node covers the run
-//     in which the path last became present, so a path re-acquired after the
-//     last push is held until a fresh push covers it;
+//     in which the path last became present, and started after that run
+//     ended, so a path re-acquired after the last push, or while it ran, is
+//     held until a fresh push covers it;
 //   - method: that component is content-verified, or a verified fingerprint
 //     backs the gated content (see methodVerified).
 //
@@ -141,6 +155,10 @@ func (g *gate) check(ctx context.Context, row store.FileRow) ([]Failure, error) 
 			continue
 		}
 		if f, refused := g.freshnessFailure(target, row); refused {
+			failures = append(failures, f)
+			continue
+		}
+		if f, refused := g.overlapFailure(target, row); refused {
 			failures = append(failures, f)
 			continue
 		}
@@ -263,20 +281,39 @@ func (g *gate) staleEvidenceFailure(target string, comp component) (Failure, boo
 // covers the run in which the path last became present, closing the
 // re-acquisition hole: a path deleted, re-introduced, and re-indexed must
 // not be claimed durable on the strength of an origin-vector component
-// alone. A row with no recorded status_changed_run_id (a pre-v18 row never
-// re-stamped) counts as present since first_seen, the conservative floor.
-// The bool reports whether the target was refused.
+// alone. The bool reports whether the target was refused.
 func (g *gate) freshnessFailure(target string, row store.FileRow) (Failure, bool) {
-	changed := row.FirstSeenRunID
-	if row.StatusChangedRunID.Valid {
-		changed = row.StatusChangedRunID.Int64
-	}
+	changed := becamePresentRunID(row)
 	if g.lastPush[target] >= changed {
 		return Failure{}, false
 	}
 	return g.refuse(target, FailureNotPushed,
 		fmt.Sprintf("not pushed since this file appeared: the last whole-volume sync to %s predates the file's current presence here", target),
 		fmt.Sprintf("last whole-volume push run %d is below the became-present run %d", g.lastPush[target], changed)), true
+}
+
+// overlapFailure refuses the target when the run in which the path last became
+// present had not ended when the last push to the target started. A run commits
+// its files any time before it ends, so that push can have listed what to send
+// without this one. The bool reports whether the target was refused.
+func (g *gate) overlapFailure(target string, row store.FileRow) (Failure, bool) {
+	changed := becamePresentRunID(row)
+	if !g.unended[target][changed] {
+		return Failure{}, false
+	}
+	return g.refuse(target, FailureNotPushed,
+		fmt.Sprintf("not pushed since this file appeared: the last whole-volume sync to %s started before the run that brought it here had ended", target),
+		fmt.Sprintf("last whole-volume push run %d started before run %d ended", g.lastPush[target], changed)), true
+}
+
+// becamePresentRunID is the run in which the path last became present. A row
+// with no recorded status_changed_run_id (a pre-v18 row never re-stamped)
+// counts as present since first_seen, the conservative floor.
+func becamePresentRunID(row store.FileRow) int64 {
+	if row.StatusChangedRunID.Valid {
+		return row.StatusChangedRunID.Int64
+	}
+	return row.FirstSeenRunID
 }
 
 // proofKeys returns the keys of each verified fingerprint of the content on the
@@ -286,7 +323,7 @@ func (g *gate) proofKeys(ctx context.Context, contentID int64, target string) ([
 	if g.dests[target] == nil {
 		return nil, nil
 	}
-	proofs, err := g.store.ContentProofKeys(ctx, contentID, target)
+	proofs, err := g.readProofKeys(ctx, contentID, target)
 	if err != nil {
 		return nil, fmt.Errorf("load fingerprint for content %d on %q: %w", contentID, target, err)
 	}
@@ -336,7 +373,7 @@ func (g *gate) origin(ctx context.Context, row store.FileRow) (int64, int64, err
 	if row.OriginNodeID.Valid && row.OriginRunID.Valid {
 		return row.OriginNodeID.Int64, row.OriginRunID.Int64, nil
 	}
-	intro, err := g.store.ContentIntroductionRunID(ctx, g.volumeID, row.ContentID)
+	intro, err := g.introductionRun(ctx, row.ContentID)
 	if err != nil {
 		return 0, 0, fmt.Errorf("introduction run for content %d: %w", row.ContentID, err)
 	}

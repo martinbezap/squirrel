@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"iter"
@@ -316,6 +317,36 @@ func (s *Store) ContentIntroductionRunID(ctx context.Context, volumeID, contentI
 	return run.Int64, nil
 }
 
+// ContentIntroductionRunIDs is ContentIntroductionRunID for each of
+// contentIDs, keyed by content id.
+func (s *Store) ContentIntroductionRunIDs(ctx context.Context, volumeID int64, contentIDs []int64) (map[int64]int64, error) {
+	ids, err := json.Marshal(contentIDs)
+	if err != nil {
+		return nil, fmt.Errorf("encode content ids: %w", err)
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		WITH named AS MATERIALIZED (SELECT DISTINCT value AS content_id FROM json_each(?2))
+		SELECT f.content_id, MIN(f.first_seen_run_id) FROM named
+		CROSS JOIN files f ON f.content_id = named.content_id
+		JOIN folders fo ON fo.id = f.folder_id
+		WHERE fo.volume_id = ?1
+		GROUP BY f.content_id`,
+		volumeID, string(ids))
+	if err != nil {
+		return nil, fmt.Errorf("content introduction runs: %w", err)
+	}
+	defer rows.Close()
+	out := make(map[int64]int64)
+	for rows.Next() {
+		var contentID, run int64
+		if err := rows.Scan(&contentID, &run); err != nil {
+			return nil, fmt.Errorf("scan content introduction run: %w", err)
+		}
+		out[contentID] = run
+	}
+	return out, rows.Err()
+}
+
 // GetByBlake3 returns all rows matching the given BLAKE3 digest (raw 32 bytes),
 // joined with their volume.
 func (s *Store) GetByBlake3(ctx context.Context, digest []byte) ([]FileWithVolume, error) {
@@ -327,9 +358,10 @@ func (s *Store) GetByBlake3(ctx context.Context, digest []byte) ([]FileWithVolum
 	`, scanFileWithVolume, digest)
 }
 
-// Upsert records an observation of content at a path. It is the only
-// supported write path for the files table because it enforces the
-// "never overwrite a hash" rule: a row's content_id is immutable.
+// Upsert records an observation of content at a path, in a transaction of its
+// own. It keeps the "never overwrite a hash" rule: a row's content_id is
+// immutable. ApplyIndexBatch is the write that checks that the run has not
+// ended.
 //
 // The row's Blake3 + SizeBytes are first resolved to a contents row,
 // creating one when the hash has never been seen (with prov as its
@@ -368,6 +400,22 @@ func (s *Store) Upsert(ctx context.Context, r FileRow, prov *Provenance) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// requireRunNotEndedTx refuses to write files for a run that has ended, with
+// ErrAlreadyFinished. Every file a run records is thereby committed before its
+// ended_at_ns, which offload and ListPathDeltaSince rely on. Someone else can
+// end the run of a live process: `squirrel runs fail`, or the reap at agent
+// start.
+func requireRunNotEndedTx(ctx context.Context, tx *sql.Tx, runID int64) error {
+	var ended sql.NullInt64
+	if err := tx.QueryRowContext(ctx, `SELECT ended_at_ns FROM runs WHERE id = ?`, runID).Scan(&ended); err != nil {
+		return fmt.Errorf("read run %d: %w", runID, err)
+	}
+	if ended.Valid {
+		return fmt.Errorf("run %d has ended and takes no more files: %w", runID, ErrAlreadyFinished)
+	}
+	return nil
 }
 
 // upsertInTx is the body of Upsert without its own transaction. Returns the
@@ -723,6 +771,9 @@ type IndexBatchEntry struct {
 // derived the same shallow/deep values from the same final-state files
 // and child-folders rows.
 //
+// The run must not have ended: a batch for one that has is refused with
+// ErrAlreadyFinished.
+//
 // Errors abort the batch: the transaction rolls back, so partial writes are
 // never visible. The returned error names the index of the failing entry to
 // aid debugging.
@@ -736,6 +787,9 @@ func (s *Store) ApplyIndexBatch(ctx context.Context, runID int64, entries []Inde
 	}
 	defer tx.Rollback()
 
+	if err := requireRunNotEndedTx(ctx, tx, runID); err != nil {
+		return err
+	}
 	leafFolders := make(map[int64]struct{})
 	for i, e := range entries {
 		var folderID int64

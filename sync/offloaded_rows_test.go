@@ -43,6 +43,7 @@ func TestNoMirrorPushPlansAnOffloadedFile(t *testing.T) {
 	if _, _, err := f.store.ResetDestination(context.Background(), "usb"); err != nil {
 		t.Fatal(err)
 	}
+	f.moveAwayAllButTheMarker(t)
 
 	if rep := f.mustPush(t); rep.Transfer.Transferred != 0 {
 		t.Fatalf("transferred %d, want the offloaded file left out", rep.Transfer.Transferred)

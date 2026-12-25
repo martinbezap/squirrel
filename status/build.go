@@ -25,20 +25,15 @@ const lateFactor = 3
 
 // Options tunes Build.
 type Options struct {
-	// SkipOffloadReadiness omits the per-volume offload-readiness tally.
-	// offload.Readiness loads the whole volume index and runs the gate over
-	// every present file, so on large volumes it is the report's dominant
-	// cost. The TUI dashboard sets it on its one-second tick (and refreshes
-	// the tally on a slower cadence into its own cache) so the coverage and
-	// durability grid stays responsive; the CLI `squirrel status` leaves it
-	// off so the "N offloadable now" figure is always current. When set, a
-	// volume's Offload still reports Applicable from its config policy, just
-	// with zero counts.
-	SkipOffloadReadiness bool
+	// KnownTallies, when not nil, stands in for the offload count of every
+	// volume: a volume it names reads that tally, and any other reads as having
+	// no current count. Nil counts each volume now, which loads its whole index
+	// and runs the offload gate over every present file.
+	KnownTallies map[string]OffloadReadiness
 }
 
-// Build produces the status Report for this node with readiness computed —
-// the CLI's view and the default. See BuildWithOptions for the tunable
+// Build produces the status Report for this node with every volume counted
+// now — the CLI's view and the default. See BuildWithOptions for the tunable
 // form the TUI uses.
 func Build(ctx context.Context, s *store.Store, cfg *config.Config) (Report, error) {
 	return BuildWithOptions(ctx, s, cfg, Options{})
@@ -132,14 +127,14 @@ func sortedVolumeNames(cfg *config.Config) []string {
 // grid shows the configured coverage rather than a blank line.
 func buildVolume(ctx context.Context, s *store.Store, cfg *config.Config, self store.Node, alarmByDest map[string]store.DestinationAlarm, vol *config.Volume, refusal offload.KeyRefusal, now time.Time, opts Options) (VolumeStatus, error) {
 	vs := VolumeStatus{Name: vol.Name, Path: vol.Path}
-	// Applicable reflects the config policy, not whether a tally ran, so a
-	// never-indexed or skip-readiness volume still reports "has a policy".
+	// Applicable reflects the config policy, so a never-indexed volume still
+	// reports "has a policy".
 	vs.Offload.Applicable = len(vol.OffloadRequires) > 0
 	_, statErr := os.Stat(vol.Path)
 	vs.FolderMissing = errors.Is(statErr, fs.ErrNotExist)
 	dbVol, err := s.GetVolumeByName(ctx, vol.Name)
 	if store.IsNotFound(err) {
-		vs.Targets, err = buildTargets(ctx, s, cfg, self, alarmByDest, vol, 0, false, 0, now)
+		vs.Targets, err = buildTargets(ctx, s, cfg, alarmByDest, vol, nil, now)
 		return vs, err
 	}
 	if err != nil {
@@ -155,44 +150,69 @@ func buildVolume(ctx context.Context, s *store.Store, cfg *config.Config, self s
 	if mismatch, ok := errors.AsType[*volmark.ErrMismatch](markerErr); ok {
 		vs.MarkerVolume = mismatch.Found
 	}
-	selfMax, err := selfOriginMax(ctx, s, dbVol.ID, self.ID)
+	ev, err := readFleetEvidence(ctx, s, dbVol.ID, self.ID)
 	if err != nil {
 		return VolumeStatus{}, err
 	}
-	vs.Targets, err = buildTargets(ctx, s, cfg, self, alarmByDest, vol, dbVol.ID, true, selfMax, now)
-	if err != nil {
+	if vs.Offload, err = offloadTally(ctx, s, cfg, vol, dbVol.ID, refusal, opts); err != nil {
+		return VolumeStatus{}, err
+	}
+	in := &indexedVolume{id: dbVol.ID, selfID: self.ID, selfMax: ev.selfOriginMax(self.ID), offload: vs.Offload}
+	if vs.Targets, err = buildTargets(ctx, s, cfg, alarmByDest, vol, in, now); err != nil {
 		return VolumeStatus{}, err
 	}
 	// The fleet rows are built from the targets, so the places the config
 	// declares carry the freshness the grid already read rather than
 	// re-querying it (#187).
-	if vs.Fleet, err = buildFleet(ctx, s, cfg, vol, dbVol.ID, self.ID, vs.Targets, now); err != nil {
+	if vs.Fleet, err = buildFleet(ctx, s, cfg, vol, dbVol.ID, ev, vs.Targets, now); err != nil {
 		return VolumeStatus{}, err
 	}
-	if opts.SkipOffloadReadiness {
-		return vs, nil
+	return vs, nil
+}
+
+func offloadTally(ctx context.Context, s *store.Store, cfg *config.Config, vol *config.Volume, volID int64, refusal offload.KeyRefusal, opts Options) (OffloadReadiness, error) {
+	applicable := len(vol.OffloadRequires) > 0
+	if opts.KnownTallies != nil {
+		if known, ok := opts.KnownTallies[vol.Name]; ok {
+			return known, nil
+		}
+		return OffloadReadiness{Applicable: applicable, Pending: applicable}, nil
 	}
-	readiness, err := offload.Readiness(ctx, s, offload.ReadinessOptions{
-		VolumeID:       dbVol.ID,
+	r, err := offload.Readiness(ctx, s, offload.ReadinessOptions{
+		VolumeID:       volID,
 		Require:        vol.OffloadRequires,
 		RequireDests:   cfg.Destinations,
 		KeyRefusal:     refusal,
 		MaxEvidenceAge: vol.OffloadMaxEvidenceAge,
 	})
 	if err != nil {
-		return VolumeStatus{}, fmt.Errorf("offload readiness for %q: %w", vol.Name, err)
+		return OffloadReadiness{}, fmt.Errorf("offload readiness for %q: %w", vol.Name, err)
 	}
-	vs.Offload = OffloadReadiness(readiness)
-	return vs, nil
+	return OffloadReadiness{
+		Applicable:       r.Applicable,
+		OffloadableFiles: r.OffloadableFiles,
+		OffloadableBytes: r.OffloadableBytes,
+		PresentFiles:     r.PresentFiles,
+		PresentBytes:     r.PresentBytes,
+		RefusedFiles:     r.RefusedFiles,
+	}, nil
+}
+
+type indexedVolume struct {
+	id      int64
+	selfID  int64
+	selfMax int64
+	offload OffloadReadiness
 }
 
 // buildTargets builds a TargetStatus for every target in the union of the
 // volume's sync_to and offload_requires, sync targets first in config
-// order then relayed offload targets, deduplicated.
-func buildTargets(ctx context.Context, s *store.Store, cfg *config.Config, self store.Node, alarmByDest map[string]store.DestinationAlarm, vol *config.Volume, volID int64, indexed bool, selfMax int64, now time.Time) ([]TargetStatus, error) {
+// order then relayed offload targets, deduplicated. in is nil for a volume
+// that was never indexed.
+func buildTargets(ctx context.Context, s *store.Store, cfg *config.Config, alarmByDest map[string]store.DestinationAlarm, vol *config.Volume, in *indexedVolume, now time.Time) ([]TargetStatus, error) {
 	var out []TargetStatus
 	for _, name := range orderedTargets(vol) {
-		ts, err := buildTarget(ctx, s, cfg, self, alarmByDest, vol, name, volID, indexed, selfMax, now)
+		ts, err := buildTarget(ctx, s, cfg, alarmByDest, vol, name, in, now)
 		if err != nil {
 			return nil, err
 		}
@@ -221,7 +241,7 @@ func orderedTargets(vol *config.Volume) []string {
 
 // buildTarget assembles one (volume × target) cell: coverage freshness,
 // standing state, and durability.
-func buildTarget(ctx context.Context, s *store.Store, cfg *config.Config, self store.Node, alarmByDest map[string]store.DestinationAlarm, vol *config.Volume, name string, volID int64, indexed bool, selfMax int64, now time.Time) (TargetStatus, error) {
+func buildTarget(ctx context.Context, s *store.Store, cfg *config.Config, alarmByDest map[string]store.DestinationAlarm, vol *config.Volume, name string, in *indexedVolume, now time.Time) (TargetStatus, error) {
 	ts := TargetStatus{
 		Name:       name,
 		Kind:       targetKind(cfg, name),
@@ -229,14 +249,16 @@ func buildTarget(ctx context.Context, s *store.Store, cfg *config.Config, self s
 		Required:   contains(vol.OffloadRequires, name),
 		Cadence:    vol.SyncEvery,
 	}
-	var lastTerminal *store.Run
-	if indexed {
-		lastSync, err := latestSuccessfulSync(ctx, s, volID, name, ts.Kind)
-		if err != nil {
+	var lastSync, lastTerminal *store.Run
+	if in != nil {
+		var err error
+		if lastSync, err = latestSuccessfulSync(ctx, s, in.id, name, ts.Kind); err != nil {
 			return TargetStatus{}, err
 		}
-		ts.LastSyncAgo = ageOf(lastSync, now)
-		if lastTerminal, err = latestTerminalSync(ctx, s, volID, name, ts.Kind); err != nil {
+		if ts.LastSyncAgo, err = coverageAge(ctx, s, ts, lastSync, now); err != nil {
+			return TargetStatus{}, err
+		}
+		if lastTerminal, err = latestTerminalSync(ctx, s, in.id, name, ts.Kind); err != nil {
 			return TargetStatus{}, err
 		}
 		if lastTerminal != nil {
@@ -247,11 +269,11 @@ func buildTarget(ctx context.Context, s *store.Store, cfg *config.Config, self s
 		ts.Standing = StandingAlarm
 		ts.StandingDetail = alarm.Detail
 	} else {
-		ts.Standing = classifyStanding(lastTerminal, ts.LastSyncAgo != nil)
+		ts.Standing = classifyStanding(lastTerminal, lastSync != nil)
 	}
 	ts.SyncLevel = syncLevel(ts, lastTerminal)
-	if indexed {
-		dur, err := buildDurability(ctx, s, volID, self, selfMax, vol, name, ts.Kind, now)
+	if in != nil {
+		dur, err := buildDurability(ctx, s, *in, vol, name, ts.Kind, now)
 		if err != nil {
 			return TargetStatus{}, err
 		}

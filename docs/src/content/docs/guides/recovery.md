@@ -63,10 +63,16 @@ If you want the destination genuinely empty, reset first, because the reset name
 the offloaded files that exist only there, and only then move the files at its
 root away or point at a new one. The layout guard then recognises the fresh start
 on its own and the next sync re-uploads from scratch. A
-[mirror](/squirrel/layouts/mirror/) needs that before the next sync: a root left
-in place gets only the changes after a reset, and the rest stays without a
-record. A [packed](/squirrel/layouts/packed/#what-a-push-sends) destination needs
-no new root: the next sync records every present file again on the root as it is.
+[packed](/squirrel/layouts/packed/#what-a-push-sends) destination needs no new
+root: the next sync records every present file again on the root as it is.
+
+A [mirror](/squirrel/layouts/mirror/) does need it. After a reset, squirrel no
+longer knows the files there, so a volume's sync is refused while its folder
+still holds any, and moves and writes none of them. Move everything in the folder
+except `.squirrel-volume` away, hidden folders too, and sync again.
+`squirrel status` doesn't show a volume green until it has synced again: it reads
+`never-synced`, unless an alarm or the last sync has a word of its own, such as
+`refused` or `failed`.
 
 A sync sends only files that are on this machine, so a reset would forget the
 [offloaded](/squirrel/guides/offloading/) ones: no sync would send them again,
@@ -386,8 +392,8 @@ ride-along snapshot and swap it in as the live index with
 answer immediately against the recovered catalog.
 
 `db restore` installs a copy of the snapshot with its proof withdrawn and the
-install recorded as a run, as `recover` does, so `status` stays amber until each
-destination is verified. It leaves your file as it is.
+install recorded as a run, as `recover` does, so `status` reads the same
+afterwards. It leaves your file as it is.
 [Renew the proof](#renew-the-proof-before-you-offload) before you offload.
 
 A file [offloaded](/squirrel/guides/offloading/) after that snapshot was taken is
