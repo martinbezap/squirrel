@@ -318,3 +318,49 @@ func TestAPushRaisesAgainAnAlarmClearedBeforeItsWithdrawal(t *testing.T) {
 		})
 	}
 }
+
+// TestTheRightRootAndOnePassEndTheAlarmOfAnOlderOne: a push onto an older copy
+// of the root raises the alarm and is then refused for the missing history,
+// which withdraws every proof. One pass over the right root gives them all
+// back.
+func TestTheRightRootAndOnePassEndTheAlarmOfAnOlderOne(t *testing.T) {
+	for name, encrypted := range map[string]bool{"packed": false, "encrypted": true} {
+		t.Run(name, func(t *testing.T) {
+			f := setupNativeContentFixture(t, localContent, "8B")
+			if encrypted {
+				f.encrypt(t)
+			}
+			f.write(t, "a.txt", "alpha")
+			f.index(t)
+			f.mustInit(t)
+			older, right := t.TempDir(), filepath.Join(t.TempDir(), "root")
+			if err := os.CopyFS(older, os.DirFS(f.dst)); err != nil {
+				t.Fatal(err)
+			}
+			f.write(t, "b.txt", "beta")
+			f.index(t)
+			f.mustPush(t)
+			offloadFile(t, f.store, f.volumeID(t), f.src, "b.txt")
+			move := func(from, to string) {
+				if err := os.Rename(from, to); err != nil {
+					t.Fatal(err)
+				}
+			}
+			move(f.dst, right)
+			move(older, f.dst)
+			if _, err := f.push(t, Options{}); !errors.Is(err, ErrRefused) {
+				t.Fatalf("push = %v, want it refused", err)
+			}
+			f.wantAlarm(t, true)
+
+			move(f.dst, older)
+			move(right, f.dst)
+
+			if rep := f.verify(t); !rep.Clean() || !rep.AlarmCleared {
+				t.Fatalf("verify = %+v, want a clean pass that ends the alarm", rep)
+			}
+			f.mustPush(t)
+			f.wantAlarm(t, false)
+		})
+	}
+}
