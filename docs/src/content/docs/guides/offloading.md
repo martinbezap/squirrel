@@ -108,6 +108,15 @@ files that need it, and the others are still freed.
 Files failing the gate are skipped and reported per target — see
 [Reading a refusal](#reading-a-refusal).
 
+### Files that arrive while a push runs
+
+The sync to a target also has to be newer than the file. A sync from another
+machine can bring files here while this one pushes, and the push may have listed
+what to send before they were recorded. So `offload` keeps a file until a sync
+to the target has started after the run that recorded the file here had ended,
+and succeeded. Pushes never wait for another machine, and the next one sends the
+file.
+
 ### How a component becomes content-verified
 
 A packed push advances its component as `fingerprint-verified` when every object
@@ -176,7 +185,7 @@ The causes, in the order the gate applies them:
 | **no durability evidence yet** | Nothing this machine recorded and verified says that the target holds content from that origin node. |
 | **evidence is behind** | The target's coverage of that origin stops at an earlier run than this file's. |
 | **evidence is too old** | Coverage is sound but was last re-verified outside [`offload_max_evidence_age`](#evidence-staleness-opt-in). |
-| **not pushed since this file appeared** | No completed whole-volume sync covers the run in which the path became present (re-acquisition). |
+| **not pushed since this file appeared** | No completed whole-volume sync covers the file: it became present after the last one (re-acquisition), or the run that recorded it [had not ended when that sync started](#files-that-arrive-while-a-push-runs). The next sync covers it. Where the run has not ended at all, let it finish, or end a dead one with [`squirrel runs fail`](/squirrel/reference/cli/#squirrel-runs-fail) first. |
 | **needs a key that `key.txt` or the last kit check lacks** | An [encrypted](/squirrel/layouts/encrypted/) destination only. The refusal names the key, and the `next:` line says what to do. |
 | **not content-verified** | Nothing proves the target holds this file's bytes: no verified fingerprint backs its content, because it landed without one, or a verify pass found its copy, object or pack gone or changed, or could not read it. [When nothing verified proves a file](/squirrel/guides/verification/#when-nothing-verified-proves-a-file) has the repair for each case. |
 

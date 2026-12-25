@@ -130,15 +130,62 @@ func (o *overlap) arriveDuringPush(t *testing.T, rel, body string) {
 	o.finishSend(t)
 }
 
-// requireFreedAfterNextPush requires rel to stay until the next push, and the
-// push to free it.
+// requireFreedAfterNextPush requires first.jpg, which one push covered, to be
+// freed, and rel to stay until the next push frees it.
 func (o *overlap) requireFreedAfterNextPush(t *testing.T, rel string) {
 	t.Helper()
+	o.requireFreed(t, "first.jpg")
 	o.requireKept(t, rel)
 	o.push(t)
+	o.requireFreed(t, rel)
+}
+
+func (o *overlap) requireFreed(t *testing.T, rel string) {
+	t.Helper()
 	if res := o.offload(t, rel); res.Outcome != offload.OutcomeOffloaded {
-		t.Fatalf("offload %s after the next push = %+v, want it offloaded", rel, res)
+		t.Fatalf("offload %s = %+v, want it offloaded", rel, res)
 	}
+}
+
+// overlapToDisk has the laptop push to offsite, a destination of its own with
+// the given layout.
+func overlapToDisk(t *testing.T, layout string) *overlap {
+	t.Helper()
+	root := filepath.Join(t.TempDir(), "offsite")
+	o := setupOverlap(t, "offsite", func(t *testing.T, o *overlap) {
+		rep, err := RunPair(context.Background(), o.lap, nil, Pair{Volume: o.lapVol, Destination: o.offsite}, Options{Init: true})
+		if err != nil || rep.Status != store.RunStatusSuccess {
+			t.Fatalf("push to offsite: status=%q err=%v warnings=%v", rep.Status, err, rep.Warnings)
+		}
+	})
+	_, o.offsite = loadOffsiteAs(t, o.lapVol.Path, root, layout)
+	return o
+}
+
+const (
+	mirrorLayout = "layout = \"mirror\"\n"
+	packedLayout = "layout = \"packed\"\npack_threshold = \"1B\"\n"
+)
+
+// requireInManifest requires a segment of the volume to name rel as present.
+func requireInManifest(t *testing.T, dest *config.Destination, rel string) {
+	t.Helper()
+	dir := ManifestDirName
+	if dest.Layout == config.LayoutMirror {
+		dir = IndexDirName
+	}
+	segments, err := filepath.Glob(filepath.Join(dest.Root, "pics", dir, "run-*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, segment := range segments {
+		for _, entry := range readJSONLines[ManifestEntry](t, segment) {
+			if entry.Path == rel && entry.Status == store.StatusPresent {
+				return
+			}
+		}
+	}
+	t.Fatalf("no manifest segment of %d names %s", len(segments), rel)
 }
 
 func overlapToNode(t *testing.T) (*overlap, string) {
@@ -170,4 +217,82 @@ func TestOffloadKeepsFileThatArrivedDuringANodePush(t *testing.T) {
 	if got, err := os.ReadFile(filepath.Join(nas2Dir, "late.jpg")); err != nil || string(got) != "late photo" {
 		t.Fatalf("nas2 holds %q, %v; want the late photo", got, err)
 	}
+}
+
+func TestOffloadKeepsFileThatArrivedDuringAMirrorPush(t *testing.T) {
+	o := overlapToDisk(t, mirrorLayout)
+	o.push(t)
+	o.arriveDuringPush(t, "late.jpg", "late photo")
+
+	o.requireFreedAfterNextPush(t, "late.jpg")
+	if got, err := os.ReadFile(filepath.Join(o.offsite.Root, "pics", "late.jpg")); err != nil || string(got) != "late photo" {
+		t.Fatalf("the mirror holds %q, %v; want the late photo", got, err)
+	}
+}
+
+func TestOffloadKeepsFileThatArrivedDuringAPackedPush(t *testing.T) {
+	o := overlapToDisk(t, packedLayout)
+	o.push(t)
+	o.arriveDuringPush(t, "late.jpg", "late photo")
+
+	o.requireFreedAfterNextPush(t, "late.jpg")
+	requireInManifest(t, o.offsite, "late.jpg")
+	if _, err := os.Stat(objectIn(o.offsite, "late photo")); err != nil {
+		t.Fatalf("offsite object of the late photo: %v", err)
+	}
+}
+
+// TestOffloadKeepsAPathWhoseContentTheTargetHoldsElsewhere: the target has the
+// content under another path, so the record of that copy proves the bytes, and
+// only the next push brings the path.
+func TestOffloadKeepsAPathWhoseContentTheTargetHoldsElsewhere(t *testing.T) {
+	for name, layout := range map[string]string{"mirror": mirrorLayout, "packed": packedLayout} {
+		t.Run(name, func(t *testing.T) {
+			o := overlapToDisk(t, layout)
+			o.lapWrites(t, "copy.jpg", "late photo")
+			o.push(t)
+			o.arriveDuringPush(t, "late.jpg", "late photo")
+
+			o.requireFreedAfterNextPush(t, "late.jpg")
+			requireInManifest(t, o.offsite, "late.jpg")
+		})
+	}
+}
+
+// TestOffloadKeepsFileCommittedAfterItsRunWasFailed: `squirrel runs fail` ends
+// the receiving run while its session is alive, the laptop pushes, and the
+// session then closes.
+func TestOffloadKeepsFileCommittedAfterItsRunWasFailed(t *testing.T) {
+	o, _ := overlapToNode(t)
+	o.nasWrites(t, "late.jpg", "late photo")
+	o.startSend(t)
+	o.failReceivingRun(t)
+	o.push(t)
+	o.release <- struct{}{}
+
+	if err := <-o.sent; err == nil {
+		t.Error("the close of a failed run succeeded")
+	}
+	indexPics(t, o.lap, o.lapVol)
+	o.requireFreedAfterNextPush(t, "late.jpg")
+}
+
+// failReceivingRun does to the laptop's one running run what `squirrel runs
+// fail` does.
+func (o *overlap) failReceivingRun(t *testing.T) {
+	t.Helper()
+	ctx := context.Background()
+	runs, err := o.lap.ListRuns(ctx, store.ListRunsOpts{Descending: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range runs {
+		if r.Status == store.RunStatusRunning {
+			if err := o.lap.FinishRun(ctx, r.ID, store.RunStatusFailed, "marked failed manually", 0); err != nil {
+				t.Fatal(err)
+			}
+			return
+		}
+	}
+	t.Fatal("no running run on the laptop")
 }

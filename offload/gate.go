@@ -310,7 +310,7 @@ func (g *gate) overlapFailure(target string, row store.FileRow) (Failure, bool) 
 	push, arrival := g.runs[g.lastPush[target]], g.runs[becamePresentRunID(row)]
 	if !arrival.EndedAtNs.Valid {
 		f := g.refuse(target, FailureNotPushed,
-			"not pushed since this file arrived: the run that brought it here has not ended",
+			"not pushed since this file appeared: the run that brought it here has not ended",
 			fmt.Sprintf("run %d has not ended", becamePresentRunID(row)))
 		f.Advice = fmt.Sprintf("once that run has ended, the next whole-volume sync to %s covers it", target)
 		return f, true
@@ -319,7 +319,7 @@ func (g *gate) overlapFailure(target string, row store.FileRow) (Failure, bool) 
 		return Failure{}, false
 	}
 	return g.refuse(target, FailureNotPushed,
-		fmt.Sprintf("not pushed since this file arrived: the last whole-volume sync to %s started before the run that brought it here had ended", target),
+		fmt.Sprintf("not pushed since this file appeared: the last whole-volume sync to %s started before the run that brought it here had ended", target),
 		fmt.Sprintf("last whole-volume push run %d started before run %d ended", push.ID, becamePresentRunID(row))), true
 }
 
