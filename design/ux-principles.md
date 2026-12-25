@@ -88,8 +88,12 @@ do about it.
 This now holds. The coverage grid answers per (volume × destination)
 rather than per volume, so a target that has been failing for a week
 can no longer hide behind a fresh ✓ earned by another one, and the
-durability panel carries vector coverage, verify method, and evidence
-age — the same answers `squirrel status` gives on a headless box.
+durability panel carries, for each target `offload` requires, whether it
+would free every file there, beside the verify method and evidence age of
+the files that first appeared on this machine — the same answers
+`squirrel status` gives on a headless box. The answer comes from
+`offload`'s own gate. On a dashboard without a current count the cell says
+`unknown`, and the folder's dot is not green.
 
 It holds at household scale too: the fleet block answers, for a volume,
 where else it lives — the other machines as well as the destinations —

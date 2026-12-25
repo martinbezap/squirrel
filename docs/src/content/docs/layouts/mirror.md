@@ -45,10 +45,13 @@ push leaves a **receipt** at `.squirrel-index/run-<id>`: the run's changes in th
 [manifest segment format](/squirrel/reference/formats/#manifest-segment-format),
 so the mirror can be checked without the index. A push that finds no receipt for
 the last success it recorded refuses, unless the root is empty and squirrel holds
-no records for it. A volume's first push refuses too when its directory already
-holds files squirrel has no record of writing. So a mirror starts on a fresh
-root, or one whose files you moved away: squirrel does not adopt a tree some other
-tool wrote. Where squirrel still records uploads there,
+no records for it. That refusal
+[takes the proof](/squirrel/guides/verification/#a-sync-refused-a-destination)
+from every copy recorded there, so offload frees nothing on their strength until
+`squirrel verify` has confirmed them again. A volume's first push refuses too when
+its directory already holds files squirrel has no record of writing. So a mirror
+starts on a fresh root, or one whose files you moved away: squirrel does not adopt
+a tree some other tool wrote. Where squirrel still records uploads there,
 [reset the destination](/squirrel/guides/recovery/#resetting-a-wrecked-destination)
 first, because the reset names the offloaded files that exist only there, and only
 then move the files at its root away or point at a new one. If the tree

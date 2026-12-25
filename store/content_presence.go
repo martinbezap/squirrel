@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 )
 
@@ -102,6 +103,45 @@ func (s *Store) ContentProofKeys(ctx context.Context, contentID int64, destinati
 	return proofs, nil
 }
 
+// ContentProofKeysOn is ContentProofKeys for each of contentIDs, keyed by
+// content id.
+func (s *Store) ContentProofKeysOn(ctx context.Context, destination string, contentIDs []int64) (map[int64][][]string, error) {
+	ids, err := json.Marshal(contentIDs)
+	if err != nil {
+		return nil, fmt.Errorf("encode content ids: %w", err)
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		WITH named AS MATERIALIZED (SELECT DISTINCT value AS content_id FROM json_each(?2))
+		SELECT o.content_id, COALESCE(o.key_fingerprints, '') FROM named
+		CROSS JOIN remote_objects o ON o.content_id = named.content_id
+		WHERE o.destination = ?1 AND o.checksum IS NOT NULL AND o.verified_at_ns IS NOT NULL
+		UNION ALL
+		SELECT pm.content_id, COALESCE(rp.key_fingerprints, '') FROM named
+		CROSS JOIN pack_members pm ON pm.content_id = named.content_id
+		JOIN remote_packs rp ON rp.pack_id = pm.pack_id
+		WHERE rp.destination = ?1 AND rp.checksum IS NOT NULL AND rp.verified_at_ns IS NOT NULL
+		UNION ALL
+		SELECT DISTINCT p.content_id, '' FROM named
+		CROSS JOIN remote_paths p ON p.content_id = named.content_id
+		WHERE p.destination = ?1 AND p.state IN ('live', 'displaced')
+		  AND p.checksum IS NOT NULL AND p.verified_at_ns IS NOT NULL
+	`, destination, string(ids))
+	if err != nil {
+		return nil, fmt.Errorf("lookup content fingerprints on %q: %w", destination, err)
+	}
+	defer rows.Close()
+	out := make(map[int64][][]string)
+	for rows.Next() {
+		var contentID int64
+		var encoded string
+		if err := rows.Scan(&contentID, &encoded); err != nil {
+			return nil, fmt.Errorf("scan content fingerprint on %q: %w", destination, err)
+		}
+		out[contentID] = append(out[contentID], decodeFingerprints(encoded))
+	}
+	return out, rows.Err()
+}
+
 func scanFingerprints(s rowScanner) ([]string, error) {
 	var encoded string
 	err := s.Scan(&encoded)
@@ -157,6 +197,28 @@ func (s *Store) DestinationHasUploadRecords(ctx context.Context, destination str
 		return false, fmt.Errorf("lookup upload records on %q: %w", destination, err)
 	}
 	return has != 0, nil
+}
+
+// WithdrawDestinationProof clears verified_at_ns on every object, pack and
+// mirror copy recorded on the destination and demotes every volume's vector
+// there, so none proves its content until a verify pass confirms it again.
+// The checksums stay for that comparison.
+func (s *Store) WithdrawDestinationProof(ctx context.Context, destination string) error {
+	for _, table := range []string{"remote_paths", "remote_objects", "remote_packs"} {
+		if _, err := s.db.ExecContext(ctx, `UPDATE `+table+` SET verified_at_ns = NULL WHERE destination = ?`, destination); err != nil {
+			return fmt.Errorf("withdraw verifications of %s on %q: %w", table, destination, err)
+		}
+	}
+	volumes, err := s.ListVolumes(ctx)
+	if err != nil {
+		return err
+	}
+	for _, v := range volumes {
+		if err := s.DemoteFingerprintVerifiedVector(ctx, v.ID, destination); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // RecordedUpload is a content the index records on a destination, as an

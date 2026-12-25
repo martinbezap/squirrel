@@ -58,6 +58,10 @@ nothing. A target this machine has never synced the volume to refuses every
 file, and `status` shows it amber. Sync the volume there from this machine, or
 take the name out of `offload_requires`.
 
+`status` judges a required target by the same gate as `offload`: its
+[`DURABLE`](/squirrel/reference/cli/#squirrel-status) column reads `no` while
+`offload` would refuse a file of the folder there.
+
 :::caution[An unsatisfiable requirement is a config error, not a closed gate]
 A target that can *never* produce evidence the gate accepts is rejected when the
 config loads, rather than leaving a gate that silently never opens. That is every
