@@ -52,8 +52,8 @@ advance log are untouched, so the audit trail survives; the reset is itself
 recorded as an audit run. The remote bytes are not deleted. To start over, reset
 first, because the reset names the offloaded files that exist only there, and
 only then move the files at the root away or point at a new one. A mirror needs
-that before the next sync: a root left in place gets only the changes, and the
-rest stays without a record.
+that before the next sync, which is refused while a volume's folder there still
+holds files.
 
 A sync sends only files that are on this machine. The reset therefore refuses,
 with --yes too, while the destination has offloaded files that nothing else is
@@ -164,7 +164,7 @@ func printResetResult(out io.Writer, name string, c store.DestinationResetCounts
 	if gaveUpFiles {
 		fmt.Fprint(out, " The old root may hold the only copy of the files given up, so keep it.")
 	}
-	fmt.Fprintln(out, " For a mirror layout, before that sync move the files at its root away or point it at a new one: a root left in place gets only the changes, and the rest stays without a record.")
+	fmt.Fprintln(out, " For a mirror layout, before that sync move the files at its root away or point it at a new one: a sync over files left in place is refused.")
 }
 
 func printResetCounts(out io.Writer, c store.DestinationResetCounts) {

@@ -25,6 +25,12 @@ func sftpVault(t *testing.T, root string) string {
 	return sftpVaultHashingWhile(t, root, func() bool { return true })
 }
 
+// sftpVaultWithoutHashCommand is sftpVault on a server that serves files only.
+func sftpVaultWithoutHashCommand(t *testing.T, root string) string {
+	t.Helper()
+	return sftpVaultHashingWhile(t, root, func() bool { return false })
+}
+
 // sftpVaultHashingWhile is sftpVault on a server that runs sha256sum only
 // while hashes reports true.
 func sftpVaultHashingWhile(t *testing.T, root string, hashes func() bool) string {

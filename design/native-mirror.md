@@ -150,8 +150,9 @@ closed as success; it now closes as failed, like content-addressed.
 
 This rule is shared by all three layouts:
 
-1. If there is no successful sync of this (volume, destination), the
-   watermark is 0, once the layout's first-push gate passes. The content
+1. If there is no successful sync of this (volume, destination) since the
+   destination's last `squirrel destination reset`, the watermark is 0, once
+   the layout's first-push gate passes. The content
    layouts pass it always: an artifact already at its name is confirmed and
    adopted. A mirror refuses when squirrel holds no `remote_paths` row of the
    volume there and the volume's directory holds files outside
@@ -161,7 +162,10 @@ This rule is shared by all three layouts:
    the whole existing tree into history and wrote it again, doubling what
    the disk holds. A first push that crashed left rows, so its retry passes,
    and the check covers the volume's directory only, so a second volume
-   starts fresh beside the first.
+   starts fresh beside the first. A reset drops the rows, so a tree left in
+   place is refused too: planned from the last receipt, it got only the
+   changes, and the rest stayed without a record. A packed push after a reset
+   therefore lists the whole volume in its segment.
 2. If the last success left its landing evidence at the destination, the
    watermark is that run's id.
 3. The watermark is also 0 (a fresh start) when all three of these hold:
@@ -170,6 +174,14 @@ This rule is shared by all three layouts:
    - squirrel holds **no upload records** for the destination.
 4. In every other case, refuse with `ErrRefused`. The message points at a
    fresh root or `squirrel destination reset`.
+
+   A real push that refuses here, in any layout, also clears `verified_at_ns`
+   on every upload record of the destination and demotes every volume's
+   components there. A root without one volume's history may lack any copy, and
+   after a layout switch the records of the old layout are ones the new layout
+   never looks for. The checksums stay, so one verify pass over the right root
+   confirms the copies again: read back on a `local` disk, hashed by the
+   server's command on a packed sftp destination.
 
 A probe that fails, for the evidence or for the root's emptiness, fails the run
 with its error instead: it can't tell either way, so it neither refuses nor

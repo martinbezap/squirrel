@@ -36,8 +36,8 @@ const (
 	// durable and freshly verified. "You may close the laptop."
 	LevelOK
 	// LevelWarn is amber: not caught up yet, needs a one-time bootstrap,
-	// local content not yet durable on a required target, evidence aged
-	// past the policy. Recoverable and expected, not a failure.
+	// a file offload would refuse on a required target, evidence aged past
+	// the policy. Recoverable and expected, not a failure.
 	LevelWarn
 	// LevelCritical is red: a latched alarm, a refused sync that regressed
 	// from a prior success, a failed transfer, or a pair far past its
@@ -262,7 +262,8 @@ type VolumeStatus struct {
 
 // Level is the worst level across the volume's targets and fleet places,
 // escalated to amber when the volume has never been indexed, its folder is
-// not the one that was indexed, or a verify failure stands.
+// not the one that was indexed, or a verify failure stands. A volume whose
+// offload count is pending is never green.
 func (v VolumeStatus) Level() Level {
 	l := LevelNeutral
 	if !v.Indexed || v.folderLost() || len(v.VerifyFailures) > 0 {
@@ -274,6 +275,9 @@ func (v VolumeStatus) Level() Level {
 	for _, p := range v.Fleet {
 		l = worst(l, p.Level)
 	}
+	if v.Offload.Pending && l == LevelOK {
+		return LevelNeutral
+	}
 	return l
 }
 
@@ -284,7 +288,7 @@ func (v VolumeStatus) folderLost() bool {
 }
 
 // TargetStatus is one (volume × target) cell: is this target caught up,
-// and is the volume's local content durable on it?
+// and are the volume's files durable on it?
 type TargetStatus struct {
 	Name string
 	Kind TargetKind
@@ -300,7 +304,8 @@ type TargetStatus struct {
 	Cadence time.Duration
 	// LastSyncAgo is the age of the most recent successful sync to this
 	// target, or nil when this node has never successfully synced it (or
-	// never pushes to it — a relayed target).
+	// never pushes to it — a relayed target). For a SyncTarget, a sync from
+	// before the destination's last reset counts as none.
 	LastSyncAgo *time.Duration
 	// Standing is the target's standing state (alarm / refused /
 	// needs-bootstrap / none).
@@ -321,9 +326,9 @@ type TargetStatus struct {
 	// VerifyFailed or Unverified is set when the volume's VerifyFailures name
 	// this target: Unverified for a Recovered one, VerifyFailed otherwise.
 	VerifyFailed, Unverified bool
-	// Durability is the local-content durability on this target, or nil when
-	// durability is not tracked for the pair (a non-required target with no
-	// recorded vector).
+	// Durability is how safe the volume's files are on this target, or nil
+	// when durability is not tracked for the pair (a non-required target with
+	// no recorded vector).
 	Durability *Durability
 }
 
@@ -448,18 +453,28 @@ type FleetPlace struct {
 	Level Level
 }
 
-// Durability is the local-content durability of a volume on one target.
+// Durable is what the DURABLE column reads for a target.
+type Durable string
+
+const (
+	DurableYes Durable = "yes"
+	DurableNo  Durable = "no"
+	// DurableNotApplicable is a volume with no file to answer for.
+	DurableNotApplicable Durable = "n/a"
+	// DurableUnknown is an offload-required target without a current count.
+	DurableUnknown Durable = "unknown"
+)
+
+// Durability is how safe the files of a volume are on one target.
 type Durability struct {
 	// LocalContent is true when this node originates present content in the
-	// volume. When false, "is my local content durable here" is vacuously
-	// satisfied and Level is neutral — the hub, whose photos originate on
-	// the edges, sees this for its inbound volumes.
+	// volume.
 	LocalContent bool
-	// Covered is true when the target's durability vector covers this
-	// node's highest local origin run — every locally-originated present
-	// content is recorded durable there. A kopia-verify component leaves an
-	// offload-required target uncovered.
-	Covered bool
+	// Durable answers, on an offload-required target, whether offload would
+	// free every present file of the volume as far as that target goes, files
+	// from other machines included. On any other target it answers whether the
+	// durability vector covers this node's highest local origin run.
+	Durable Durable
 	// Method is the verify method behind the covering component (blake3,
 	// peer-blake3, kopia-verify, presence+size, size+mtime), or "" when
 	// there is no component.
@@ -484,4 +499,21 @@ type OffloadReadiness struct {
 	OffloadableBytes int64
 	PresentFiles     int
 	PresentBytes     int64
+	// RefusedFiles counts, per offload-required target, the present files
+	// offload refuses there.
+	RefusedFiles map[string]int
+	// Pending is true without a current count of the volume.
+	Pending bool
+}
+
+func (o OffloadReadiness) durableOn(target string) Durable {
+	switch {
+	case o.Pending:
+		return DurableUnknown
+	case o.PresentFiles == 0:
+		return DurableNotApplicable
+	case o.RefusedFiles[target] > 0:
+		return DurableNo
+	}
+	return DurableYes
 }

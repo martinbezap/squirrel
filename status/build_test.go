@@ -135,7 +135,7 @@ func TestBuildFullyDurable(t *testing.T) {
 	if tg.Standing != StandingNone || tg.SyncLevel != LevelOK {
 		t.Errorf("target coverage = standing %v level %v, want none/ok", tg.Standing, tg.SyncLevel)
 	}
-	if tg.Durability == nil || !tg.Durability.LocalContent || !tg.Durability.Covered || tg.Durability.Method != store.VerifyMethodPeer {
+	if tg.Durability == nil || !tg.Durability.LocalContent || tg.Durability.Durable != DurableYes || tg.Durability.Method != store.VerifyMethodPeer {
 		t.Errorf("durability wrong: %+v", tg.Durability)
 	}
 	if !vs.Offload.Applicable || vs.Offload.OffloadableFiles != 3 || vs.Offload.PresentFiles != 3 {
@@ -146,6 +146,79 @@ func TestBuildFullyDurable(t *testing.T) {
 	}
 	if rep.Level() != LevelOK {
 		t.Errorf("report level = %v, want ok", rep.Level())
+	}
+}
+
+// TestBuildResetForgetsEarlierSyncs: a sync from before the destination's
+// last reset leaves the target never synced, and a push refused after it is
+// red even when its reason names --init.
+func TestBuildResetForgetsEarlierSyncs(t *testing.T) {
+	s := setupStore(t)
+	ctx := context.Background()
+	root, _ := indexTree(t, s, "photos")
+	v, err := s.GetVolumeByName(ctx, "photos")
+	if err != nil {
+		t.Fatalf("GetVolumeByName: %v", err)
+	}
+	cfg := cfgFor("photos", root, []string{"dest"}, nil, []string{"dest"}, nil)
+	target := func() TargetStatus {
+		t.Helper()
+		rep, err := Build(ctx, s, cfg)
+		if err != nil {
+			t.Fatalf("Build: %v", err)
+		}
+		return rep.Volumes[0].Targets[0]
+	}
+	recordSuccessfulSync(t, s, v.ID, "dest")
+	if tg := target(); tg.Level() != LevelOK {
+		t.Fatalf("before the reset: %+v, want green", tg)
+	}
+
+	if _, _, err := s.ResetDestination(ctx, "dest"); err != nil {
+		t.Fatalf("ResetDestination: %v", err)
+	}
+	if tg := target(); tg.Level() != LevelWarn || StateLabel(tg) != "never-synced" || LastSyncLabel(tg) != "never" {
+		t.Fatalf("after the reset: %+v, want amber never-synced", tg)
+	}
+
+	id, _, err := s.BeginSyncRunIfClear(ctx, store.SyncRunSpec{VolumeID: v.ID, Destination: "dest"})
+	if err != nil {
+		t.Fatalf("BeginSyncRunIfClear: %v", err)
+	}
+	if err := s.FinishRun(ctx, id, store.RunStatusRefused, "sync with `--init`: refused", 0); err != nil {
+		t.Fatalf("FinishRun: %v", err)
+	}
+	if tg := target(); tg.Level() != LevelCritical || StateLabel(tg) != "refused" {
+		t.Fatalf("after the refused push: %+v, want red refused", tg)
+	}
+
+	recordSuccessfulSync(t, s, v.ID, "dest")
+	if tg := target(); tg.Level() != LevelOK {
+		t.Fatalf("after the next sync: %+v, want green", tg)
+	}
+}
+
+// TestBuildResetKeepsARequiredTargetsSync: a target only in offload_requires
+// keeps its last sync after a reset, so it doesn't read as never pushed.
+func TestBuildResetKeepsARequiredTargetsSync(t *testing.T) {
+	s := setupStore(t)
+	ctx := context.Background()
+	root, _ := indexTree(t, s, "photos")
+	v, err := s.GetVolumeByName(ctx, "photos")
+	if err != nil {
+		t.Fatalf("GetVolumeByName: %v", err)
+	}
+	recordSuccessfulSync(t, s, v.ID, "dest")
+	if _, _, err := s.ResetDestination(ctx, "dest"); err != nil {
+		t.Fatalf("ResetDestination: %v", err)
+	}
+
+	rep, err := Build(ctx, s, cfgFor("photos", root, nil, []string{"dest"}, []string{"dest"}, nil))
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	if tg := rep.Volumes[0].Targets[0]; tg.LastSyncAgo == nil || NeverPushedLabel(tg) != "" {
+		t.Fatalf("after the reset: %+v, %q; want its last sync kept", tg, NeverPushedLabel(tg))
 	}
 }
 
@@ -295,10 +368,9 @@ func TestBuildNeverIndexedReportsPolicy(t *testing.T) {
 	}
 }
 
-// TestBuildSkipOffloadReadiness: the TUI tick path skips the whole-index
-// gate pass but still reports the policy flag; the CLI path computes the
-// counts. Both see the same coverage/durability grid.
-func TestBuildSkipOffloadReadiness(t *testing.T) {
+// TestBuildKnownTallies: handed an earlier count, Build derives the offload
+// line and DURABLE from it, and without one for a volume it says neither.
+func TestBuildKnownTallies(t *testing.T) {
 	s := setupStore(t)
 	ctx := context.Background()
 	root, idx := indexTree(t, s, "photos")
@@ -309,26 +381,42 @@ func TestBuildSkipOffloadReadiness(t *testing.T) {
 	}
 	recordPeerSync(t, s, v.ID, "dest")
 	cfg := cfgFor("photos", root, []string{"dest"}, []string{"dest"}, nil, []string{"dest"})
+	counted, err := Build(ctx, s, cfg)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	refused := counted.Volumes[0].Offload
+	refused.RefusedFiles = map[string]int{"dest": 1}
 
-	skipped, err := BuildWithOptions(ctx, s, cfg, Options{SkipOffloadReadiness: true})
-	if err != nil {
-		t.Fatalf("BuildWithOptions(skip): %v", err)
-	}
-	so := skipped.Volumes[0].Offload
-	if !so.Applicable || so.OffloadableFiles != 0 || so.PresentFiles != 0 {
-		t.Errorf("skip-readiness offload = %+v, want applicable with zero counts", so)
-	}
-	full, err := Build(ctx, s, cfg)
-	if err != nil {
-		t.Fatalf("Build(full): %v", err)
-	}
-	fo := full.Volumes[0].Offload
-	if !fo.Applicable || fo.OffloadableFiles != 3 || fo.PresentFiles != 3 {
-		t.Errorf("full offload = %+v, want 3 offloadable of 3 present", fo)
-	}
-	// The coverage grid is identical regardless of the readiness option.
-	if len(skipped.Volumes[0].Targets) != len(full.Volumes[0].Targets) {
-		t.Errorf("target count differs between skip and full builds")
+	for name, c := range map[string]struct {
+		known   map[string]OffloadReadiness
+		durable Durable
+		level   Level
+		volume  Level
+		line    string
+	}{
+		"no tally yet":    {map[string]OffloadReadiness{}, DurableUnknown, LevelNeutral, LevelNeutral, "offloadable now: no current count"},
+		"a counted one":   {map[string]OffloadReadiness{"photos": counted.Volumes[0].Offload}, DurableYes, LevelOK, LevelOK, "(3 files) of"},
+		"with a refusal":  {map[string]OffloadReadiness{"photos": refused}, DurableNo, LevelWarn, LevelWarn, "(3 files) of"},
+		"an empty folder": {map[string]OffloadReadiness{"photos": {Applicable: true}}, DurableNotApplicable, LevelNeutral, LevelOK, "(0 files) of"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rep, err := BuildWithOptions(ctx, s, cfg, Options{KnownTallies: c.known})
+			if err != nil {
+				t.Fatalf("BuildWithOptions: %v", err)
+			}
+			vs := rep.Volumes[0]
+			dur := vs.Targets[0].Durability
+			if dur.Durable != c.durable || dur.Level != c.level {
+				t.Errorf("DURABLE = %s at %v, want %s at %v", dur.Durable, dur.Level, c.durable, c.level)
+			}
+			if vs.Level() != c.volume {
+				t.Errorf("volume level = %v, want %v", vs.Level(), c.volume)
+			}
+			if got := OffloadLabel(vs.Offload); !strings.Contains(got, c.line) {
+				t.Errorf("offload line = %q, want %q in it", got, c.line)
+			}
+		})
 	}
 }
 
@@ -359,7 +447,7 @@ func TestBuildRelayedRequiredTarget(t *testing.T) {
 	if relayed.SyncLevel != LevelNeutral {
 		t.Errorf("relayed sync level = %v, want neutral", relayed.SyncLevel)
 	}
-	if relayed.Durability == nil || relayed.Durability.Covered {
+	if relayed.Durability == nil || relayed.Durability.Durable != DurableNo {
 		t.Errorf("relayed durability should be uncovered: %+v", relayed.Durability)
 	}
 	if relayed.Level() != LevelWarn {

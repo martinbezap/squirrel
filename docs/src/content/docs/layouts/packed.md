@@ -64,8 +64,10 @@ The volume's `.squirrel-volume` marker and its
 
 A push sends what changed since the last successful sync, and every present file
 whose content the index records neither as an object nor in a pack on this
-destination. So files the destination is missing from those records arrive with
-the next `squirrel sync`, also when nothing changed locally. A file that landed without a
+destination. A change also counts when the run that recorded it, such as a sync
+from another machine, had not ended when that sync started. So files the
+destination is missing from those records arrive with the next `squirrel sync`,
+also when nothing changed locally. A file that landed without a
 [fingerprint](/squirrel/guides/verification/#fingerprints) is recorded, and isn't
 sent again. The run counts as
 changed in the [run history](/squirrel/concepts/runs/), `--dry-run` reports
@@ -158,7 +160,8 @@ setting later does not rename it.
 - **Choose the layout when the destination is first used.** A mirrored
   destination can't be switched to packed, or back, in place: declare a new
   destination with a root of its own, or reset this one first and only then point
-  it at a fresh root. A push that finds the other layout's history refuses.
+  it at a fresh root. A push that finds the other layout's history
+  [refuses](/squirrel/guides/verification/#a-sync-refused-a-destination).
 - **`--dry-run` previews the push:** the objects it would upload and their bytes,
   and how many files it would bundle into about how many packs. It writes
   nothing.

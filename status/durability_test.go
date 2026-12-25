@@ -43,7 +43,7 @@ func TestBuildKopiaComponent(t *testing.T) {
 			}
 			vs := rep.Volumes[0]
 			dur := vs.Targets[0].Durability
-			if dur == nil || dur.Covered != c.covered || dur.Method != store.VerifyMethodKopia {
+			if dur == nil || (dur.Durable == DurableYes) != c.covered || dur.Method != store.VerifyMethodKopia {
 				t.Fatalf("durability = %+v, want covered %v with the kopia method", dur, c.covered)
 			}
 			if vs.Level() != c.level {

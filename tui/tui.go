@@ -142,6 +142,10 @@ func (m *rootModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// fetch the moment the user does switch.
 		return m, tea.Batch(tick(), forwardTick(m.activeScreen(), msg))
 
+	case dashboardCountMsg:
+		_, cmd := m.dashboard.Update(msg)
+		return m, cmd
+
 	case errMsg:
 		m.status = msg.err.Error()
 		m.statusSetTick = 5
