@@ -707,6 +707,10 @@ type SyncRunSpec struct {
 // sync side. Syncs to *different* destinations stay free to overlap —
 // they touch disjoint vectors.
 //
+// A sync another machine sends here blocks only a push to that machine. A
+// push to another target can start while it runs, and offload keeps what it
+// commits until a later push.
+//
 // An in-flight offload also blocks: offload unlinks on-disk bytes the sync
 // is enumerating, and offload itself blocks on every kind, so the sync and
 // index gates name it too to keep the exclusion symmetric.

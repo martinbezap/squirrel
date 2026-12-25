@@ -13,8 +13,8 @@ import (
 
 // newStatusCmd returns the `squirrel status [volume]` cobra command: a
 // read-only "am I safe?" grid answering, per (volume × target), whether
-// every configured target is caught up and whether the volume's local
-// content is durable where its offload policy needs it (friction-log F16,
+// every configured target is caught up and whether the volume's files are
+// durable where its offload policy needs them (friction-log F16,
 // F17, F23). It mutates nothing. The process exit code reflects the worst
 // state — 0 green, 1 amber, 2 red — so the same command scripts a health
 // check without parsing the grid.
@@ -129,8 +129,8 @@ func renderStatusVolume(w io.Writer, v status.VolumeStatus) {
 }
 
 // renderStatusTargets prints the per-(volume × target) coverage and
-// durability grid: is each configured target caught up, and is this
-// machine's content durable there.
+// durability grid: is each configured target caught up, and are the volume's
+// files durable there.
 func renderStatusTargets(w io.Writer, targets []status.TargetStatus) {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "  TARGET\tROLE\tLAST SYNC\tSTATE\tDURABLE\tMETHOD\tEVIDENCE")

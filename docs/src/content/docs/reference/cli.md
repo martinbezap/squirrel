@@ -131,7 +131,12 @@ Optional single positional; omitted = every declared volume. No flags. The
 read-only "am I safe?" answer: per volume, when it was last indexed, then one
 row per configured target with its role, last sync, state, durability coverage,
 verify method, and evidence age — then the fleet block below, and the volume's
-offload readiness. A volume whose folder doesn't exist reads amber, with
+offload readiness. A sync from before a
+[`destination reset`](#squirrel-destination-reset) of its target no longer
+counts, so the row of a target in `sync_to` isn't green until the next sync
+lands: it reads `never-synced`, unless an alarm or the last sync has a word of
+its own, such as `refused` or `failed`. A volume whose folder doesn't exist
+reads amber, with
 `index: folder missing`, and so does an indexed one whose folder has no
 `.squirrel-volume` marker, with `index: folder has no marker`. A folder whose
 marker names another volume is amber too.
@@ -144,6 +149,34 @@ docs  /home/you/Documents  [amber]
   offload: no policy
 overall: amber
 ```
+
+`DURABLE` says, for a target in `offload_requires`, whether
+[`offload`](#squirrel-offload) would free every file of the folder as far as
+that target goes:
+
+| `DURABLE` | On a target in `offload_requires` |
+|---|---|
+| `yes` | `offload` refuses no file there. |
+| `no` | `offload` refuses at least one file there, and the row is amber, or red where something worse stands. A target that `sync_to` doesn't name and this machine never synced the folder to reads `no` even while the folder is empty. |
+| `n/a` | The folder holds no file on this machine. |
+| `unknown` | The [TUI](/squirrel/guides/tui/) has no current count of the files. |
+
+Every file counts, also one that another machine sent here. A file can be
+refused because it has not been synced yet, a `verify` pass or a
+[refused sync](/squirrel/guides/verification/#a-sync-refused-a-destination)
+withdrew its proof, `key.txt` or the last [kit check](#squirrel-key-check) lacks
+a key it needs, the evidence is older than `offload_max_evidence_age`, or the
+server never proved it. `squirrel offload <volume> . --dry-run` names the reason and deletes
+nothing. A `yes` on one target frees nothing by itself: a file goes only when
+every required target passes it. `METHOD` and `EVIDENCE` describe only the files
+that first appeared on this machine.
+
+On a target that `offload_requires` doesn't name, `DURABLE` says whether the
+recorded coverage reaches every file that first appeared on this machine, and a
+`no` leaves the light as it is.
+
+The column speaks from this machine's own records: `status` contacts no
+destination and no peer.
 
 A destination whose last [`verify`](#squirrel-verify) did not succeed holds the
 volume at amber, or red where something worse stands. Its row reads
@@ -195,8 +228,10 @@ the key file /home/you/.squirrel/key.txt lacks key 3f9a0c2b51d7e846, which a kit
 
 With an encrypted destination, a reminder asks for a
 [kit check](#squirrel-key-check) once the last match is more than 30 days old,
-when there is none, or when the key file holds a key no check has seen. It only
-reminds: the traffic light and the exit code stay as they are.
+when there is none, or when the key file holds a key no check has seen. The
+reminder changes neither the traffic light nor the exit code. A file sealed with
+a key that no check has seen is another matter: `offload` refuses it, so a
+required destination reads `DURABLE no` and amber until you run the check.
 
 ```
 kit check due (last: 34 days ago): run `squirrel key check`
@@ -260,7 +295,7 @@ check without parsing the grid:
 | Exit | Level | Meaning |
 |---|---|---|
 | `0` | green / neutral | Caught up within cadence and durable where policy requires; nothing to report. |
-| `1` | amber | Not caught up yet, needs a one-time bootstrap, evidence aged past policy, the agent's config has drifted from the file on disk, the key file needs attention, a destination's last `verify` did not succeed, or a volume was never indexed or its folder is missing or not the one indexed. Recoverable and expected. |
+| `1` | amber | Not caught up yet, needs a one-time bootstrap, `offload` would refuse a file on a required target, the agent's config has drifted from the file on disk, the key file needs attention, a destination's last `verify` did not succeed, or a volume was never indexed or its folder is missing or not the one indexed. Recoverable and expected. |
 | `2` | red | A latched alarm, a failed or regressed sync, or a pair far past its cadence. |
 
 Passing a volume name scopes both the grid and the exit code to that volume, so
@@ -586,6 +621,10 @@ One positional — the destination name. Clears the
 destination, so the next sync treats it as fresh and re-uploads. The runs table
 and the append-only durability advance log are preserved, and the reset is
 recorded as an audit run; the remote bytes are untouched.
+
+On a [mirror](/squirrel/layouts/mirror/), a volume's next sync is refused while
+its folder there still holds files, with `--dry-run` too, because the index no
+longer records them. The refusal says how to go on.
 
 While the destination holds [offloaded](/squirrel/guides/offloading/) files that
 nothing else is proven to hold, the reset refuses, with `--yes` too, and names

@@ -332,10 +332,11 @@ equal it.
   deleted or changed before the retry, and when the failed push sent it beyond
   the changes: a row committed under a lower run id than a finished push, as a
   peer's push can do, is in no later run's changes. No table changes.
-- **A reset destination with a wiped root starts over,** on both layouts. A
-  volume's last success from before the destination's last reset counts as
-  none once its map or receipt is gone. Without this, every volume but the
-  first is refused, and so is the retry of a first push that died (tested).
+- **A reset destination starts over,** on both layouts. A volume's last
+  success from before the destination's last reset counts as none. Without
+  this, every volume but the first is refused over a wiped root, so is the
+  retry of a first push that died, and a mirror tree left in place gets only
+  the changes (all tested).
 - **A push relies only on what the root holds.** Before a packed push leaves
   a content out, it looks for every recorded object and pack, by name and
   size. Each one the root lacks loses its verified mark, so offload stops

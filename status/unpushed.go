@@ -28,8 +28,8 @@ func canNeverFree(ctx context.Context, s *store.Store, volID int64, vol *config.
 	return pushed == 0, err
 }
 
-// neverPushedDurability is the durability of such a target. LocalContent is
-// set whatever the volume holds, so that DURABLE reads no.
+// neverPushedDurability is the durability of such a target, the same whatever
+// the volume holds.
 func neverPushedDurability() *Durability {
-	return &Durability{LocalContent: true, Level: LevelWarn}
+	return &Durability{LocalContent: true, Durable: DurableNo, Level: LevelWarn}
 }
