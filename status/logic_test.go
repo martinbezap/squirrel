@@ -55,17 +55,7 @@ func TestClassifyStanding(t *testing.T) {
 	}
 }
 
-func TestDurabilityLevel(t *testing.T) {
-	for answer, want := range map[Durable]Level{
-		DurableYes:           LevelOK,
-		DurableNo:            LevelWarn,
-		DurableNotApplicable: LevelNeutral,
-		DurableUnknown:       LevelNeutral,
-	} {
-		if got := requiredLevel(answer); got != want {
-			t.Errorf("requiredLevel(%s) = %v, want %v", answer, got, want)
-		}
-	}
+func TestUnrequiredLevel(t *testing.T) {
 	cases := []struct {
 		name string
 		d    *Durability

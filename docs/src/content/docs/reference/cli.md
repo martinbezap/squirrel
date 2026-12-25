@@ -152,9 +152,9 @@ that target goes:
 | `DURABLE` | On a target in `offload_requires` |
 |---|---|
 | `yes` | `offload` refuses no file there. |
-| `no` | `offload` refuses at least one file there, and the row is amber. |
+| `no` | `offload` refuses at least one file there, and the row is amber. A target this machine never synced the folder to reads `no` even while the folder is empty. |
 | `n/a` | The folder holds no file on this machine. |
-| `unknown` | The [TUI](/squirrel/guides/tui/) has not counted the files yet. |
+| `unknown` | The [TUI](/squirrel/guides/tui/) has no current count of the files. |
 
 Every file counts, also one that another machine sent here. A file can be
 refused because it has not been synced yet, a `verify` pass withdrew its proof,
@@ -162,7 +162,8 @@ refused because it has not been synced yet, a `verify` pass withdrew its proof,
 evidence is older than `offload_max_evidence_age`, or the server never proved
 it. `squirrel offload <volume> . --dry-run` names the reason and deletes
 nothing. A `yes` on one target frees nothing by itself: a file goes only when
-every required target passes it.
+every required target passes it. `METHOD` and `EVIDENCE` describe only the files
+that first appeared on this machine.
 
 On a target that `offload_requires` doesn't name, `DURABLE` says whether the
 recorded coverage reaches every file that first appeared on this machine, and a

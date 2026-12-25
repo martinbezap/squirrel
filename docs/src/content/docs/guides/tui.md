@@ -53,7 +53,9 @@ routine state, so a healthy fleet is a short screen.
   Readiness is counted in the background, again some seconds after each count
   ends, and
   [`DURABLE`](/squirrel/reference/cli/#squirrel-status) on a required target
-  follows it. Until the first count is done the cell reads `unknown`.
+  follows it, so a change shows with the next count. Without a count from the
+  last minute, and after a failed one, the cell reads `unknown` and the volume's
+  dot is not green.
 - **Fleet** — under each volume's grid, one row per *other* place it lives: the
   other machines as well as the destinations. Whether each is behind or ahead of
   this machine, how many files have not reached it, when it last changed, and
