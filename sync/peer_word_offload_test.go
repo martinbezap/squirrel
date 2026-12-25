@@ -234,8 +234,8 @@ func (p *peerWord) offload(t *testing.T, rel string) offload.FileResult {
 }
 
 // requireKept offloads rel and requires it to stay on disk, refused over the
-// target the laptop requires.
-func (p *peerWord) requireKept(t *testing.T, rel string) {
+// target the laptop requires, and returns that refusal.
+func (p *peerWord) requireKept(t *testing.T, rel string) offload.Failure {
 	t.Helper()
 	res := p.offload(t, rel)
 	if _, err := os.Lstat(filepath.Join(p.lapVol.Path, rel)); err != nil {
@@ -244,6 +244,7 @@ func (p *peerWord) requireKept(t *testing.T, rel string) {
 	if res.Outcome != offload.OutcomeNotDurable || len(res.Failures) != 1 || res.Failures[0].Target != p.lapVol.OffloadRequires[0] {
 		t.Fatalf("offload %s = %+v, want a refusal over %s", rel, res, p.lapVol.OffloadRequires[0])
 	}
+	return res.Failures[0]
 }
 
 // TestOffloadKeepsFileThePeerNeverPushed: nas loses a file before its first
