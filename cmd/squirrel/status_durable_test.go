@@ -129,7 +129,8 @@ func TestCLIDurableNoOnceAProofIsWithdrawn(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	runCLIExpectErr(t, "--config", m.config, "sync", "pics")
+	refusal, _ := runCLIExpectErr(t, "--config", m.config, "sync", "pics")
+	wantContains(t, refusal, "status=refused")
 
 	out, err := runCLIExpectErr(t, "--config", m.config, "status", "docs")
 	var level exitCodeError
