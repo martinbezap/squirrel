@@ -118,10 +118,13 @@ func TestBatchIsAskedRightBeforeItsFilesGo(t *testing.T) {
 }
 
 // TestOnlyMachinesAreAsked: a destination is judged by its records. A machine is
-// asked also about a file that a destination refuses, so that the report never
-// counts it for a file it was not asked about.
+// asked about the files its own records pass, also one that a destination
+// refuses, so that the report never counts it for a file it was not asked about.
 func TestOnlyMachinesAreAsked(t *testing.T) {
 	s, root := pushedToT1(t, "a.txt")
+	writeFile(t, filepath.Join(root, "new.txt"), "added after the push")
+	indexVolume(t, s, root)
+	var asked []syncproto.HeldFile
 	rep, err := Offload(context.Background(), s, root, Options{
 		Name: volName, Paths: []string{"."}, Require: []string{"t1", "usb"}, RequireDests: destinationsNamed("usb"),
 		Machines: map[string]AskHeld{
@@ -129,13 +132,17 @@ func TestOnlyMachinesAreAsked(t *testing.T) {
 				t.Error("a destination was asked")
 				return nil, nil
 			},
-			"t1": func(context.Context, syncproto.HeldRequest) ([]syncproto.HeldAnswer, error) {
+			"t1": func(_ context.Context, req syncproto.HeldRequest) ([]syncproto.HeldAnswer, error) {
+				asked = append(asked, req.Files...)
 				return []syncproto.HeldAnswer{{Why: "gone"}}, nil
 			},
 		},
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(asked) != 1 || asked[0].Path != "a.txt" {
+		t.Errorf("t1 was asked about %+v, want only the file its records pass", asked)
 	}
 	var refused []string
 	for _, f := range oneResult(t, rep, "a.txt", OutcomeNotDurable).Failures {
