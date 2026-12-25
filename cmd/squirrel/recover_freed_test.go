@@ -288,8 +288,7 @@ func TestForgottenFilesAreListedByVolume(t *testing.T) {
 // are on backup alone, and the restore from it fails. Recovering from other is
 // refused, and the one command named brings back both before it goes through.
 func TestRecoverAfterAFailedRestoreKeepsEveryFile(t *testing.T) {
-	m := newMachine(t, "layout = \"packed\"\n", "docs")
-	alsoToOther(t, m)
+	m := newMachineWithOther(t, "packed", otherDestination("layout = \"packed\"\n"), `["backup"]`)
 	m.indexAndSync(t, "--init")
 	here := func(args ...string) []string { return append([]string{"--config", m.cfgPath}, args...) }
 	first := storedPacks(t, m.dest)
@@ -319,22 +318,6 @@ func TestRecoverAfterAFailedRestoreKeepsEveryFile(t *testing.T) {
 			t.Errorf("%s = %q, %v", name, got, err)
 		}
 	}
-}
-
-// alsoToOther adds the destination other to the config, packed like backup, and
-// has docs push to it too.
-func alsoToOther(t *testing.T, m lostMachine) {
-	t.Helper()
-	body, err := os.ReadFile(m.cfgPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	other := filepath.Join(m.root, "other")
-	if err := os.MkdirAll(other, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	both := strings.Replace(string(body), `sync_to = ["backup"]`, `sync_to = ["backup", "other"]`, 1)
-	writeTestFile(t, m.cfgPath, both+"\n[destinations.other]\n"+localVault(nil, other)+"layout = \"packed\"\n")
 }
 
 // storedPacks are the pack files of the destination at root, as slash paths
