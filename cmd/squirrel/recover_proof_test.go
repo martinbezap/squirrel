@@ -109,20 +109,20 @@ func (m lostMachine) onDisk(t *testing.T, volume string) []string {
 	return out
 }
 
-// statusRows returns the fields of the target's rows in `status`, the grid's
+// otherStatusRows returns the fields of other's rows in `status`, the grid's
 // and then the fleet's, the whole output and the command's error.
-func (m lostMachine) statusRows(t *testing.T, target string) ([][]string, string, error) {
+func (m lostMachine) otherStatusRows(t *testing.T) ([][]string, string, error) {
 	t.Helper()
 	isolateConfig(t)
 	out, err := runAnyway(m.args("status"))
 	var rows [][]string
 	for line := range strings.SplitSeq(out, "\n") {
-		if fields := strings.Fields(line); len(fields) > 3 && fields[0] == target {
+		if fields := strings.Fields(line); len(fields) > 3 && fields[0] == "other" {
 			rows = append(rows, fields)
 		}
 	}
 	if len(rows) != 2 {
-		t.Fatalf("status has %d rows of %s:\n%s", len(rows), target, out)
+		t.Fatalf("status has %d rows of other:\n%s", len(rows), out)
 	}
 	return rows, out, err
 }
@@ -184,7 +184,7 @@ func TestOffloadAfterRecoverWaitsForTheOtherTarget(t *testing.T) {
 			}
 			wantContains(t, out, "backup  satisfied for 2 of 2", "other   satisfied for 0 of 2")
 
-			rows, status, err := m.statusRows(t, "other")
+			rows, status, err := m.otherStatusRows(t)
 			if err == nil || !slices.Contains(rows[0], "no") || rows[1][2] != "unknown" {
 				t.Errorf("status before the renewal (%v):\n%s", err, status)
 			}
@@ -193,7 +193,7 @@ func TestOffloadAfterRecoverWaitsForTheOtherTarget(t *testing.T) {
 			for _, command := range renewalCommands(t, recovered, "other") {
 				runCLI(t, m.args(command...)...)
 			}
-			rows, status, err = m.statusRows(t, "other")
+			rows, status, err = m.otherStatusRows(t)
 			if err != nil || !slices.Contains(rows[0], "yes") || rows[1][2] != "same" {
 				t.Errorf("status after the renewal (%v):\n%s", err, status)
 			}
@@ -213,7 +213,7 @@ func TestStatusAfterRecoverClaimsNothingOnATargetItOnlySyncsTo(t *testing.T) {
 		t.Run(kind.name, func(t *testing.T) {
 			m, recovered := recoverWithOther(t, kind.other, `["backup"]`, kind.encrypted)
 
-			rows, status, err := m.statusRows(t, "other")
+			rows, status, err := m.otherStatusRows(t)
 			if err != nil || slices.Contains(rows[0], "yes") || rows[1][2] != "unknown" {
 				t.Errorf("status before the renewal (%v):\n%s", err, status)
 			}
@@ -222,7 +222,7 @@ func TestStatusAfterRecoverClaimsNothingOnATargetItOnlySyncsTo(t *testing.T) {
 			for _, command := range renewalCommands(t, recovered, "other") {
 				runCLI(t, m.args(command...)...)
 			}
-			rows, status, err = m.statusRows(t, "other")
+			rows, status, err = m.otherStatusRows(t)
 			if err != nil || !slices.Contains(rows[0], "yes") || rows[1][2] != "same" {
 				t.Errorf("status after the renewal (%v):\n%s", err, status)
 			}
@@ -258,7 +258,7 @@ func TestRecoverKeepsNoProofOfALossFoundAfterThePush(t *testing.T) {
 			m := newMachineWithOther(t, otherDestination("layout = \""+layout+"\"\n"), `["other"]`)
 			m.indexAndSync(t, "--init")
 			m.loseCopyOfA(t)
-			runCLIExpectErr(t, "--config", m.cfgPath, "verify", "other")
+			_, _ = runCLIExpectErr(t, "--config", m.cfgPath, "verify", "other")
 			m.lose(t)
 
 			runCLI(t, m.recoverArgs()...)
