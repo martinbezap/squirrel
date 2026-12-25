@@ -89,7 +89,7 @@ the audit trail is erased.
 
 A run that has ended records no more files. Should its process still be alive,
 an index run stops with an error, and a sync from another machine fails when it
-closes. Index this volume and sync again.
+closes. Run it again.
 
 ## Durability version vectors
 
