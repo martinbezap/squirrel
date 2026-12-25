@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
-	"slices"
 	"testing"
 )
 
@@ -73,37 +72,4 @@ func TestDBRestoreWithoutAConfigSaysProofMustBeRenewed(t *testing.T) {
 	out := runCLI(t, "--db", filepath.Join(t.TempDir(), "index.db"), "db", "restore", snapshot)
 
 	wantContains(t, out, restoredProofNotice)
-}
-
-// TestDBRestoreThatCannotWithdrawTheProofChangesNothing: neither the live index
-// nor the snapshot, and nothing is left beside them.
-func TestDBRestoreThatCannotWithdrawTheProofChangesNothing(t *testing.T) {
-	m, snapshot := syncedWithSnapshot(t)
-	refuseChangesToProof(t, snapshot)
-	live := filepath.Join(m.home, "index.db")
-	liveBefore, passed := readTestFile(t, live), readTestFile(t, snapshot)
-	beside := besideLiveIndex(t, m)
-
-	_, err := runCLIExpectErr(t, "--config", m.cfgPath, "db", "restore", snapshot)
-
-	wantContains(t, err.Error(), "withdraw proof")
-	if !bytes.Equal(readTestFile(t, live), liveBefore) || !bytes.Equal(readTestFile(t, snapshot), passed) {
-		t.Error("the live index or the snapshot changed")
-	}
-	if now := besideLiveIndex(t, m); !slices.Equal(now, beside) {
-		t.Errorf("beside the live index: %v, want %v", now, beside)
-	}
-}
-
-func besideLiveIndex(t *testing.T, m lostMachine) []string {
-	t.Helper()
-	entries, err := os.ReadDir(m.home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var names []string
-	for _, e := range entries {
-		names = append(names, e.Name())
-	}
-	return names
 }

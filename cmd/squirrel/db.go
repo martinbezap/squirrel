@@ -155,14 +155,11 @@ func runDBRestore(cmd *cobra.Command, snapshotPath string, force bool) error {
 	if snapshotAbs == liveAbs {
 		return fmt.Errorf("snapshot path equals live db path; refusing")
 	}
-	if err := checkInstallable(cmd.Context(), snapshotAbs); err != nil {
+	staged, err := stageSnapshot(cmd.Context(), snapshotAbs, liveAbs)
+	if err != nil {
 		return err
 	}
-	staged := fmt.Sprintf("%s.incoming-%d", liveAbs, time.Now().UnixNano())
 	defer func() { _ = os.Remove(staged) }()
-	if err := store.WithdrawSnapshotProof(cmd.Context(), snapshotAbs, staged); err != nil {
-		return err
-	}
 
 	if !force {
 		// Try to open the live DB exclusively to detect a running
@@ -213,6 +210,20 @@ func checkInstallable(ctx context.Context, snapshot string) error {
 		return fmt.Errorf("snapshot is at schema v%d, binary expects v%d; downgrade the binary or migrate the snapshot first", version, store.SchemaVersion)
 	}
 	return nil
+}
+
+// stageSnapshot checks that this binary can install the snapshot and writes it,
+// with its proof withdrawn, to a new file beside liveAbs, which it returns.
+func stageSnapshot(ctx context.Context, snapshotAbs, liveAbs string) (string, error) {
+	if err := checkInstallable(ctx, snapshotAbs); err != nil {
+		return "", err
+	}
+	staged := fmt.Sprintf("%s.incoming-%d", liveAbs, time.Now().UnixNano())
+	if err := store.WithdrawSnapshotProof(ctx, snapshotAbs, staged); err != nil {
+		_ = os.Remove(staged)
+		return "", err
+	}
+	return staged, nil
 }
 
 // dbSidecarSuffixes are SQLite's WAL-mode side files. A stale one left

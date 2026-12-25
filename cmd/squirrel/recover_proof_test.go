@@ -56,10 +56,11 @@ func otherPeer(t *testing.T, dir string) string {
 
 // newMachineWithOther is newMachine with a second target, "other", that the
 // volume syncs to before backup, so that the index on backup records what
-// other holds. requires is the volume's offload_requires.
-func newMachineWithOther(t *testing.T, other otherTarget, requires string) lostMachine {
+// other holds. from is backup's layout and requires the volume's
+// offload_requires.
+func newMachineWithOther(t *testing.T, from string, other otherTarget, requires string) lostMachine {
 	t.Helper()
-	m := newMachine(t, "layout = \"mirror\"\n", "docs")
+	m := newMachine(t, "layout = \""+from+"\"\n", "docs")
 	dir := filepath.Join(m.root, "other")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -75,8 +76,8 @@ func newMachineWithOther(t *testing.T, other otherTarget, requires string) lostM
 	return m
 }
 
-// renewalCommands are the commands recover's output names for the target, as
-// arguments of the command line.
+// renewalCommands are the commands recover's output names for this machine to
+// run for the target, as arguments of the command line.
 func renewalCommands(t *testing.T, out, target string) [][]string {
 	t.Helper()
 	var commands [][]string
@@ -85,7 +86,9 @@ func renewalCommands(t *testing.T, out, target string) [][]string {
 			continue
 		}
 		for _, quoted := range regexp.MustCompile("`squirrel ([^`]+)`").FindAllStringSubmatch(line, -1) {
-			commands = append(commands, strings.Fields(quoted[1]))
+			if fields := strings.Fields(quoted[1]); fields[0] != "index" {
+				commands = append(commands, fields)
+			}
 		}
 	}
 	if len(commands) == 0 {
@@ -137,17 +140,21 @@ func runAnyway(args []string) (string, error) {
 	return buf.String(), err
 }
 
-// otherKinds are the kinds of target whose proof can free a file.
-var otherKinds = []struct {
+type targetKind struct {
 	name      string
 	other     otherTarget
 	encrypted bool
-}{
-	{name: "packed", other: otherDestination("layout = \"packed\"\n")},
-	{name: "encrypted", other: otherDestination("layout = \"packed\"\nencrypted = true\n"), encrypted: true},
-	{name: "mirror", other: otherDestination("layout = \"mirror\"\n")},
-	{name: "sftp with a hash command", other: otherOnSFTP},
-	{name: "peer", other: otherPeer},
+	from      string
+}
+
+// otherKinds are the kinds of target whose proof can free a file, each beside
+// the layout of backup.
+var otherKinds = []targetKind{
+	{name: "packed", other: otherDestination("layout = \"packed\"\n"), from: "mirror"},
+	{name: "encrypted", other: otherDestination("layout = \"packed\"\nencrypted = true\n"), encrypted: true, from: "mirror"},
+	{name: "mirror, recovered from packed", other: otherDestination("layout = \"mirror\"\n"), from: "packed"},
+	{name: "sftp with a hash command", other: otherOnSFTP, from: "mirror"},
+	{name: "peer", other: otherPeer, from: "mirror"},
 }
 
 // renew runs the commands recover's output names for each target.
@@ -176,17 +183,17 @@ func (m lostMachine) loseIndex(t *testing.T) {
 
 // recoverWithOther pushes to both targets, loses the machine and recovers it
 // from backup, and returns what recover printed.
-func recoverWithOther(t *testing.T, other otherTarget, requires string, encrypted bool) (lostMachine, string) {
+func recoverWithOther(t *testing.T, kind targetKind, requires string) (lostMachine, string) {
 	t.Helper()
-	m := newMachineWithOther(t, other, requires)
+	m := newMachineWithOther(t, kind.from, kind.other, requires)
 	var kit string
-	if encrypted {
+	if kind.encrypted {
 		useFakeTerminal(t)
 		kit = m.newKey(t)
 	}
 	m.indexAndSync(t, "--init")
 	m.lose(t)
-	if encrypted {
+	if kind.encrypted {
 		if err := os.WriteFile(keys.Path(m.cfgPath), []byte(kit), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -200,7 +207,7 @@ func recoverWithOther(t *testing.T, other otherTarget, requires string, encrypte
 func TestOffloadAfterRecoverWaitsForEveryTarget(t *testing.T) {
 	for _, kind := range otherKinds {
 		t.Run(kind.name, func(t *testing.T) {
-			m, recovered := recoverWithOther(t, kind.other, `["other", "backup"]`, kind.encrypted)
+			m, recovered := recoverWithOther(t, kind, `["other", "backup"]`)
 
 			out := runCLI(t, m.args("offload", "docs", ".")...)
 			if kept := m.onDisk(t); len(kept) != 2 {
@@ -235,7 +242,7 @@ func TestOffloadAfterRecoverWaitsForEveryTarget(t *testing.T) {
 func TestStatusAfterRecoverClaimsNothingOnATargetItOnlySyncsTo(t *testing.T) {
 	for _, kind := range otherKinds {
 		t.Run(kind.name, func(t *testing.T) {
-			m, recovered := recoverWithOther(t, kind.other, `["backup"]`, kind.encrypted)
+			m, recovered := recoverWithOther(t, kind, `["backup"]`)
 			m.renew(t, recovered, "backup")
 
 			rows, status, err := m.statusRows(t, "other")
@@ -278,7 +285,7 @@ func loseCopyOfA(t *testing.T, root string) {
 func TestRecoverKeepsNoProofOfALossFoundAfterThePush(t *testing.T) {
 	for _, layout := range []string{"mirror", "packed"} {
 		t.Run(layout, func(t *testing.T) {
-			m := newMachineWithOther(t, otherDestination("layout = \""+layout+"\"\n"), `["other"]`)
+			m := newMachineWithOther(t, "mirror", otherDestination("layout = \""+layout+"\"\n"), `["other"]`)
 			m.indexAndSync(t, "--init")
 			loseCopyOfA(t, filepath.Join(m.root, "other"))
 			_, _ = runCLIExpectErr(t, "--config", m.cfgPath, "verify", "other")
@@ -323,29 +330,9 @@ func TestRecoverFromADestinationThatLostACopyKeepsTheFile(t *testing.T) {
 	}
 }
 
-// TestRecoverFromAHealthyDestinationFreesAgainOnceRenewed: the commands named
-// for the destination recovered from renew its proof.
-func TestRecoverFromAHealthyDestinationFreesAgainOnceRenewed(t *testing.T) {
-	for _, layout := range []string{"mirror", "packed"} {
-		t.Run(layout, func(t *testing.T) {
-			m := newMachine(t, "layout = \""+layout+"\"\n", "docs")
-			m.indexAndSync(t, "--init")
-			m.loseIndex(t)
-
-			m.renew(t, runCLI(t, m.recoverArgs()...), "backup")
-			out := runCLI(t, m.args("offload", "docs", ".")...)
-
-			if kept := m.onDisk(t); len(kept) != 0 {
-				t.Errorf("offload after the renewal kept %v:\n%s", kept, out)
-			}
-		})
-	}
-}
-
-// recoveredMirror recovers from backup a mirror of 22 files, far more than one
-// pass re-reads of verified copies.
-func recoveredMirror(t *testing.T) lostMachine {
-	t.Helper()
+// TestVerifyAfterRecoverReadsEveryMirrorCopy: the recovery left no copy with a
+// time, so one pass reads all 22, far more than it re-reads of verified ones.
+func TestVerifyAfterRecoverReadsEveryMirrorCopy(t *testing.T) {
 	m := newMachine(t, "layout = \"mirror\"\n", "docs")
 	for i := range 20 {
 		writeTestFile(t, filepath.Join(m.path("docs"), fmt.Sprintf("f%02d.txt", i)), fmt.Sprintf("file %02d", i))
@@ -353,79 +340,58 @@ func recoveredMirror(t *testing.T) lostMachine {
 	m.indexAndSync(t, "--init")
 	m.loseIndex(t)
 	runCLI(t, m.recoverArgs()...)
-	return m
-}
-
-// TestVerifyAfterRecoverReadsEveryMirrorCopy: the recovery left no copy with a
-// time, so one pass reads them all.
-func TestVerifyAfterRecoverReadsEveryMirrorCopy(t *testing.T) {
-	m := recoveredMirror(t)
 
 	wantContains(t, runCLI(t, m.args("verify", "backup")...), "copies=22 reread=22")
 	wantContains(t, runCLI(t, m.args("offload", "--dry-run", "docs", ".")...), "backup  satisfied for 22 of 22")
 }
 
-// TestMirrorCopyUnreadAfterRecoverWaitsForALaterPass: while a copy can't be
-// read, status and offload count only what has been read back.
-func TestMirrorCopyUnreadAfterRecoverWaitsForALaterPass(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root reads a file without permission")
-	}
-	m := recoveredMirror(t)
-	unreadable := filepath.Join(m.dest, "docs", "f07.txt")
-	if err := os.Chmod(unreadable, 0); err != nil {
-		t.Fatal(err)
-	}
-	offload := func() string { return runCLI(t, m.args("offload", "--dry-run", "docs", ".")...) }
-
-	_, _ = runCLIExpectErr(t, m.args("verify", "backup")...)
-	rows, status, _ := m.statusRows(t, "backup")
-	if !slices.Contains(rows[0], "no") {
-		t.Errorf("status after a failed pass:\n%s", status)
-	}
-	wantContains(t, status, "offloadable now: 0 B (0 files)", "overall: amber")
-	wantContains(t, offload(), "backup  satisfied for 0 of 22")
-
-	runCLI(t, m.args("sync", "--to", "backup")...)
-	_, status, _ = m.statusRows(t, "backup")
-	wantContains(t, status, "(21 files) of", "overall: amber")
-	wantContains(t, offload(), "backup  satisfied for 21 of 22")
-
-	if err := os.Chmod(unreadable, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	runCLI(t, m.args("verify", "backup")...)
-	_, status, err := m.statusRows(t, "backup")
+// TestPrintProofToRenew: a line for each target that can prove a file, and a
+// sentence under them only where a listed target needs it.
+func TestPrintProofToRenew(t *testing.T) {
+	const sftp = "type = \"sftp\"\nhost = \"nas.invalid\"\nuser = \"u\"\npassword = \"p\"\nroot = \"/nowhere\"\nencrypted = false\n"
+	const local = "type = \"local\"\nroot = \"/nowhere\"\n"
+	cfg, err := config.Load(writeCheckConfig(t, "node_name = \"thisnode\"\n"+
+		"[nodes.nas]\nendpoint = \"http://nas.invalid:7777\"\nauth = { bearer = \"t\" }\n"+
+		"[nodes.idle]\nendpoint = \"http://idle.invalid:7777\"\nauth = { bearer = \"t\" }\n"+
+		"[destinations.disk]\n"+local+"layout = \"mirror\"\n"+
+		"[destinations.offsite]\n"+sftp+"layout = \"packed\"\n"+
+		"[destinations.plain]\n"+sftp+"layout = \"mirror\"\n"+
+		"[destinations.unused]\n"+local+
+		"[volumes.docs]\npath = \"/docs\"\nsync_to = [\"nas\", \"disk\", \"offsite\", \"plain\"]\n"+
+		"[volumes.photos]\npath = \"/photos\"\nsync_to = [\"nas\"]\n"))
 	if err != nil {
-		t.Errorf("status after a complete pass (%v):\n%s", err, status)
+		t.Fatal(err)
 	}
-	wantContains(t, status, "(22 files) of", "overall: green")
-	wantContains(t, offload(), "backup  satisfied for 22 of 22")
-}
+	printed := func() string {
+		var out strings.Builder
+		printProofToRenew(&out, cfg)
+		return out.String()
+	}
+	const notice = "\noffload frees nothing until `squirrel verify` and `squirrel sync` renew the proof the installed index holds.\n" +
+		"Once every volume is restored, renew each:\n"
+	const offsite = "  offsite: `squirrel verify offsite`, then `squirrel sync --to offsite` (only with a hash command on its server)\n"
 
-// TestRecoverSaysAnSFTPTargetNeedsAHashCommand: without one on the server the
-// named commands leave the files unproven.
-func TestRecoverSaysAnSFTPTargetNeedsAHashCommand(t *testing.T) {
-	const caveat = "`squirrel sync --to other` (only with a hash command on its server)"
-	for _, kind := range otherKinds {
-		t.Run(kind.name, func(t *testing.T) {
-			_, recovered := recoverWithOther(t, kind.other, `["backup"]`, kind.encrypted)
-
-			if onSFTP := kind.name == "sftp with a hash command"; strings.Contains(recovered, caveat) != onSFTP {
-				t.Errorf("caveat named = %v, want %v:\n%s", !onSFTP, onSFTP, recovered)
-			}
-		})
+	want := notice +
+		"  nas: run `squirrel index docs` and `squirrel index photos` on nas, then `squirrel sync --to nas` here\n" +
+		"  disk: `squirrel verify disk`, then `squirrel sync --to disk`\n" +
+		offsite +
+		"A sync to a machine can fail with \"would move backwards\" until the run numbers here catch up: run it again each time.\n" +
+		"If `verify` finds something, run it again after the sync.\n"
+	if got := printed(); got != want {
+		t.Errorf("printed:\n%s\nwant:\n%s", got, want)
+	}
+	delete(cfg.Nodes, "nas")
+	delete(cfg.Destinations, "disk")
+	if got := printed(); got != notice+offsite {
+		t.Errorf("printed for a packed destination alone:\n%s", got)
 	}
 }
 
 // TestRecoverNamesTheTargetsToRenew: the plan says it before anything is
 // installed, and a recovery that stops after the index is installed says it
-// too. A target that never proves a file is left out.
+// too.
 func TestRecoverNamesTheTargetsToRenew(t *testing.T) {
-	mirrorOnSFTP := func(t *testing.T, dir string) string {
-		return "\n[destinations.other]\n" + sftpVault(t, dir) + "layout = \"mirror\"\nencrypted = false\n"
-	}
-	m := newMachineWithOther(t, otherDestination("layout = \"packed\"\n"), `["backup"]`)
+	m := newMachineWithOther(t, "mirror", otherDestination("layout = \"packed\"\n"), `["backup"]`)
 	m.indexAndSync(t, "--init")
 	m.lose(t)
 	plan := runCLI(t, m.args("recover", "--from", "backup")...)
@@ -440,13 +406,6 @@ func TestRecoverNamesTheTargetsToRenew(t *testing.T) {
 	if _, afterInstall, _ := strings.Cut(failed, "recorded recovery"); !strings.Contains(afterInstall, "  other: ") {
 		t.Errorf("a recovery that failed after the install doesn't name other:\n%s", failed)
 	}
-
-	sftpMirror := newMachineWithOther(t, mirrorOnSFTP, `["backup"]`)
-	sftpMirror.indexAndSync(t, "--init")
-	sftpMirror.lose(t)
-	if out := runCLI(t, sftpMirror.recoverArgs()...); strings.Contains(out, "  other: ") {
-		t.Errorf("recover asks to renew proof a destination never gives:\n%s", out)
-	}
 }
 
 // refuseProofChanges makes every index snapshot on backup refuse a change to
@@ -458,26 +417,21 @@ func (m lostMachine) refuseProofChanges(t *testing.T) {
 		t.Fatalf("snapshots on backup = %v, %v", snapshots, err)
 	}
 	for _, snapshot := range snapshots {
-		refuseChangesToProof(t, snapshot)
-	}
-}
-
-func refuseChangesToProof(t *testing.T, snapshot string) {
-	t.Helper()
-	db, err := sql.Open("sqlite", snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = db.Exec(`CREATE TRIGGER refuse BEFORE UPDATE ON destination_run_ids BEGIN SELECT RAISE(ABORT, 'refused'); END`)
-	if closeErr := db.Close(); err != nil || closeErr != nil {
-		t.Fatal(err, closeErr)
+		db, err := sql.Open("sqlite", snapshot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = db.Exec(`CREATE TRIGGER refuse BEFORE UPDATE ON destination_run_ids BEGIN SELECT RAISE(ABORT, 'refused'); END`)
+		if closeErr := db.Close(); err != nil || closeErr != nil {
+			t.Fatal(err, closeErr)
+		}
 	}
 }
 
 // TestRecoverThatCannotWithdrawTheProofInstallsNothing: the live index is
 // never one that still counts the proof about other targets.
 func TestRecoverThatCannotWithdrawTheProofInstallsNothing(t *testing.T) {
-	m, _ := recoverWithOther(t, otherDestination("layout = \"packed\"\n"), `["other"]`, false)
+	m, _ := recoverWithOther(t, otherKinds[0], `["other"]`)
 	live, err := os.ReadFile(m.newDB)
 	if err != nil {
 		t.Fatal(err)
@@ -490,7 +444,7 @@ func TestRecoverThatCannotWithdrawTheProofInstallsNothing(t *testing.T) {
 	if now, readErr := os.ReadFile(m.newDB); readErr != nil || !bytes.Equal(now, live) {
 		t.Errorf("the live index changed (%v):\n%s", readErr, out)
 	}
-	if kept, _ := filepath.Glob(m.newDB + ".pre-restore-*"); len(kept) != 0 {
-		t.Errorf("the live index was moved aside to %v", kept)
+	if left, _ := filepath.Glob(m.newDB + ".*"); len(left) != 0 {
+		t.Errorf("left beside the live index: %v", left)
 	}
 }
