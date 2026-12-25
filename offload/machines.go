@@ -122,13 +122,18 @@ func (a *asker) ask(ctx context.Context, target string, req syncproto.HeldReques
 }
 
 func notHeldFailure(target, why string) Failure {
-	return Failure{
+	f := Failure{
 		Target:  target,
 		Kind:    FailureNotHeld,
 		Summary: fmt.Sprintf("%s no longer has this file as this machine sent it", target),
 		Advice:  fmt.Sprintf("once %s has indexed, the next sync from this machine puts the file there again, or reports why it can't", target),
 		Detail:  why,
 	}
+	if why == syncproto.HeldWhyFreeing {
+		f.Summary = fmt.Sprintf("%s says it is freeing files of this volume, so nothing is freed on its proof", target)
+		f.Advice = fmt.Sprintf(`run offload again when that has ended; if %s runs none, its endpoint leads to this machine, or a stopped run is open there (see "squirrel runs fail")`, target)
+	}
+	return f
 }
 
 // noAnswerFailure tells a machine that can't be reached from one that answers

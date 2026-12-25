@@ -343,7 +343,8 @@ target's satisfied count — see
 Right before it frees files, offload
 [asks each required node](/squirrel/guides/offloading/#a-required-node-is-asked)
 which of them it still has, and frees nothing on the proof of a node it can't
-reach. A volume that requires only destinations offloads without the network.
+reach, or of one that has an offload of the volume open itself. A volume that
+requires only destinations offloads without the network.
 
 A file on an encrypted destination counts only while the keys it needs are in the
 key file and in the last [kit check](#squirrel-key-check); a refusal names the

@@ -516,6 +516,10 @@ type HeldAnswer struct {
 	Why  string `json:"why,omitempty"`
 }
 
+// HeldWhyFreeing is the Why of every file while the receiver has an offload of
+// the volume open.
+const HeldWhyFreeing = "it is freeing files of this volume itself"
+
 // ErrorResponse is the uniform error body. Mirrors agent's
 // errorResponse type but is exported so client-side decoding can name it.
 type ErrorResponse struct {

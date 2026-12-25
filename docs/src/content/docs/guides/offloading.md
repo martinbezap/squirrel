@@ -143,6 +143,14 @@ file that the node has only under another path, or has offloaded itself, counts
 as gone. The answer covers the node's own disk and holds for the moment it is
 given.
 
+While the node has an offload of the volume open, it confirms no file, so two
+machines that require each other keep a copy when both offload at once. The
+node answers the same when its `endpoint` leads to the asking machine itself,
+and while a stopped offload is still open there, which its agent ends at its
+next start and [`squirrel runs fail`](/squirrel/reference/cli/#squirrel-runs-fail)
+ends by hand. A `--dry-run` opens no run, so an endpoint that leads back shows
+only in the real run.
+
 A node that can't be reached, or gives no answer, frees nothing. So does a name
 in `offload_requires` that the config declares neither as a destination nor as a
 node: it still loads, and offload refuses every file. A destination is never
@@ -206,6 +214,7 @@ The causes, in the order the gate applies them, and then those of
 | **needs a key that `key.txt` or the last kit check lacks** | An [encrypted](/squirrel/layouts/encrypted/) destination only. The refusal names the key, and the `next:` line says what to do. |
 | **not content-verified** | Nothing proves the target holds this file's bytes: no verified fingerprint backs its content, because it landed without one, or a verify pass found its copy, object or pack gone or changed, or could not read it. [When nothing verified proves a file](/squirrel/guides/verification/#when-nothing-verified-proves-a-file) has the repair for each case. |
 | **the node no longer has the file** | The node's answer. The coordinates line says what it found, such as `the file is gone from its disk` or `it has other content at this path`. Once the node has indexed, the next sync from this machine puts the file there again, or reports why it can't. |
+| **the node is freeing files of this volume** | The node has an offload of the volume open. Run offload again when it has ended. [A required node is asked](#a-required-node-is-asked) lists what else reads like this. |
 | **can't be reached** | No connection to the node. |
 | **gave no answer** | The node answered with an error, which the coordinates line shows. `status 404` means that it runs an older squirrel. |
 | **the config names no machine to ask** | A name in `offload_requires` that is neither a destination nor a node here. |

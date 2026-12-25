@@ -14,6 +14,7 @@ import (
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/offload"
 	"github.com/mbertschler/squirrel/store"
+	"github.com/mbertschler/squirrel/syncproto"
 )
 
 // requiringNas is a laptop that requires nas before it frees a file, asks it
@@ -159,6 +160,58 @@ func TestOffloadKeepsFileAnotherMachineReplaced(t *testing.T) {
 		t.Fatalf("sync to nas: status=%q contested=%+v err=%v, want one refusal", rep.Status, rep.NodeContested, err)
 	}
 	p.requireRefusal(t, offload.FailureNotHeld)
+}
+
+// serveLap serves the laptop's own agent, as another machine dials it.
+func (p *peerWord) serveLap(t *testing.T) *config.Node {
+	t.Helper()
+	return serveNode(t, "lap", p.lap, &config.Config{Volumes: map[string]*config.Volume{"pics": p.lapVol}})
+}
+
+// TestOffloadKeepsACopyWhenTwoMachinesRequireEachOther: nas offloads the same
+// file after it has answered the laptop and before the laptop deletes.
+func TestOffloadKeepsACopyWhenTwoMachinesRequireEachOther(t *testing.T) {
+	p := requiringNas(t)
+	ctx := context.Background()
+	lapNode := p.serveLap(t)
+	indexPics(t, p.nas, p.nasVol)
+	if _, err := SyncNode(ctx, p.nas, p.nasVol, lapNode, Options{}); err != nil {
+		t.Fatalf("sync nas to lap: %v", err)
+	}
+	var onNas offload.Report
+	p.machines["nas"] = func(ctx context.Context, req syncproto.HeldRequest) ([]syncproto.HeldAnswer, error) {
+		answers, err := HeldAsker(p.nasNode)(ctx, req)
+		if err != nil {
+			return nil, err
+		}
+		onNas, err = offload.Offload(ctx, p.nas, p.nasVol.Path, offload.Options{
+			Name: "pics", Paths: []string{"a.txt"}, Require: []string{"lap"},
+			Machines: map[string]offload.AskHeld{"lap": HeldAsker(lapNode)},
+		})
+		return answers, err
+	}
+
+	p.offload(t, "a.txt")
+
+	_, onLapErr := os.Lstat(filepath.Join(p.lapVol.Path, "a.txt"))
+	_, onNasErr := os.Lstat(filepath.Join(p.nasVol.Path, "a.txt"))
+	if onLapErr != nil && onNasErr != nil {
+		t.Fatalf("both machines freed a.txt: %v; %v", onLapErr, onNasErr)
+	}
+	if len(onNas.Results) != 1 || len(onNas.Results[0].Failures) != 1 || onNas.Results[0].Failures[0].Detail != syncproto.HeldWhyFreeing {
+		t.Errorf("offload on nas = %+v, want it refused while the laptop frees", onNas.Results)
+	}
+}
+
+// TestOffloadFreesNothingWhenTheAddressLeadsBackHere: the address of nas reaches
+// the laptop's own agent, which has every file the laptop asks about.
+func TestOffloadFreesNothingWhenTheAddressLeadsBackHere(t *testing.T) {
+	p := requiringNas(t)
+	p.machines["nas"] = HeldAsker(p.serveLap(t))
+
+	if f := p.requireRefusal(t, offload.FailureNotHeld); f.Detail != syncproto.HeldWhyFreeing {
+		t.Errorf("why = %q, want %q", f.Detail, syncproto.HeldWhyFreeing)
+	}
 }
 
 // TestOffloadFreesFileThePeerOnlyTouched: the same bytes under a new time are

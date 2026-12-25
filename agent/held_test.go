@@ -14,6 +14,7 @@ import (
 
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/index"
+	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
 )
 
@@ -104,13 +105,27 @@ func markFreed(t *testing.T, srv *Server, rel string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runID, _, err := srv.store.BeginOffloadRunIfClear(ctx, v.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	runID := beginOffload(t, srv)
 	if err := srv.store.MarkOffloaded(ctx, v.ID, rel, row.ContentID, runID); err != nil {
 		t.Fatal(err)
 	}
+	if err := srv.store.FinishRun(ctx, runID, store.RunStatusSuccess, "", 1); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func beginOffload(t *testing.T, srv *Server) int64 {
+	t.Helper()
+	ctx := context.Background()
+	v, err := srv.store.GetVolumeByName(ctx, "pics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runID, blocker, err := srv.store.BeginOffloadRunIfClear(ctx, v.ID)
+	if err != nil || blocker != nil {
+		t.Fatalf("begin offload: blocker %+v, %v", blocker, err)
+	}
+	return runID
 }
 
 func TestHeldAnswers(t *testing.T) {
@@ -151,6 +166,14 @@ func TestHeldAnswers(t *testing.T) {
 	}
 	if got := resp.Answers[len(cases)]; got.Held {
 		t.Errorf("a file behind a link out of the volume reads held: %+v", got)
+	}
+
+	beginOffload(t, srv)
+	var freeing syncproto.HeldResponse
+	req = syncproto.HeldRequest{Volume: "pics", Files: []syncproto.HeldFile{heldFileOf("kept", "bytes of kept")}}
+	postJSON(t, srv, "/v1/sync/held", "test-token", req, &freeing)
+	if want := []syncproto.HeldAnswer{{Why: syncproto.HeldWhyFreeing}}; !slices.Equal(freeing.Answers, want) {
+		t.Errorf("during an offload: answers %+v, want %+v", freeing.Answers, want)
 	}
 
 	var unindexed syncproto.HeldResponse

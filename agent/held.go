@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
@@ -63,19 +64,34 @@ func heldDigests(files []syncproto.HeldFile) ([][]byte, error) {
 	return digests, nil
 }
 
+// heldAnswers looks for an open offload of the volume before it reads the index
+// and the disk: a run that ends between the two has then left its mark on both.
 func (r *peerSyncRouter) heldAnswers(ctx context.Context, body syncproto.HeldRequest, digests [][]byte, root *os.Root) ([]syncproto.HeldAnswer, error) {
 	v, err := r.srv.store.GetVolumeByName(ctx, body.Volume)
-	indexed := err == nil
-	if err != nil && !store.IsNotFound(err) {
+	if store.IsNotFound(err) {
+		return noneHeld(len(body.Files), "it has no index of this volume"), nil
+	}
+	if err != nil {
 		return nil, fmt.Errorf("lookup volume: %w", err)
 	}
-	answers := make([]syncproto.HeldAnswer, len(body.Files))
-	for i, f := range body.Files {
-		if !indexed {
-			answers[i] = notHeld("it has no index of this volume")
-			continue
-		}
-		row, err := r.srv.store.GetByPath(ctx, v.ID, f.Path)
+	freeing, err := r.srv.store.HasRunningRun(ctx, store.RunKindOffload, v.ID, "")
+	if err != nil {
+		return nil, err
+	}
+	if freeing {
+		return noneHeld(len(body.Files), syncproto.HeldWhyFreeing), nil
+	}
+	return r.heldByIndex(ctx, v.ID, body.Files, digests, root)
+}
+
+func noneHeld(files int, why string) []syncproto.HeldAnswer {
+	return slices.Repeat([]syncproto.HeldAnswer{notHeld(why)}, files)
+}
+
+func (r *peerSyncRouter) heldByIndex(ctx context.Context, volumeID int64, files []syncproto.HeldFile, digests [][]byte, root *os.Root) ([]syncproto.HeldAnswer, error) {
+	answers := make([]syncproto.HeldAnswer, len(files))
+	for i, f := range files {
+		row, err := r.srv.store.GetByPath(ctx, volumeID, f.Path)
 		switch {
 		case store.IsNotFound(err):
 			answers[i] = notHeld("its index has no file at this path")
