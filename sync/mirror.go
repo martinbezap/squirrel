@@ -138,8 +138,35 @@ func (h *mirrorHandler) firstPush(ctx context.Context, volumeID int64) error {
 		h.dest.Name, h.vol.Name, h.vol.Name, h.dest.Name, h.vol.Name, volmark.MarkerName, ErrRefused)
 }
 
-func (h *mirrorHandler) foreignHistory(runID int64) error {
-	return fmt.Errorf("destination %q: the last successful sync (run %d) left no receipt at %s, so the root holds a tree this mirror did not write or was emptied while squirrel still records uploads to it; a mirror does not adopt an existing tree. Put the right root or the missing files back, then run `squirrel verify %s`. Otherwise run `squirrel destination reset %s`, which names the offloaded files to restore first, with the commands; then point the destination at a fresh root or move the files at its root away, and sync each volume with `--init`: %w", h.dest.Name, runID, h.receiptName(runID), h.dest.Name, h.dest.Name, ErrRefused)
+func (h *mirrorHandler) foreignHistory(ctx context.Context, runID int64, withdraw bool) error {
+	var withdrawErr error
+	var proof string
+	if withdraw {
+		withdrawErr = h.withdrawProof(ctx)
+		if withdrawErr == nil && readsBack(h.dest) {
+			proof = " once: that pass reads every copy again, and until then `offload` frees nothing on the strength of the copies recorded there"
+		}
+	}
+	refusal := fmt.Errorf("destination %q: the last successful sync (run %d) left no receipt at %s, so the root holds a tree this mirror did not write or was emptied while squirrel still records uploads to it; a mirror does not adopt an existing tree. Put the right root or the missing files back, then run `squirrel verify %s`%s. Otherwise run `squirrel destination reset %s`, which names the offloaded files to restore first, with the commands; then point the destination at a fresh root or move the files at its root away, and sync each volume with `--init`: %w", h.dest.Name, runID, h.receiptName(runID), h.dest.Name, proof, h.dest.Name, ErrRefused)
+	return errors.Join(refusal, withdrawErr)
+}
+
+// withdrawProof withdraws the proof of every record on the destination, in
+// every volume: a root without one volume's history may lack any copy.
+func (h *mirrorHandler) withdrawProof(ctx context.Context) error {
+	if err := h.store.WithdrawDestinationVerifications(ctx, h.dest.Name); err != nil {
+		return err
+	}
+	volumes, err := h.store.ListVolumes(ctx)
+	if err != nil {
+		return err
+	}
+	for _, v := range volumes {
+		if err := h.store.DemoteFingerprintVerifiedVector(ctx, v.ID, h.dest.Name); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // seal writes the run's receipt, the manifest segment of its delta,

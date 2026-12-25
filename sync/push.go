@@ -38,8 +38,10 @@ type layout[O operations] interface {
 	// squirrel's markers.
 	rootEmpty(ctx context.Context) (bool, error)
 	// foreignHistory is the refusal for a last success at runID that left
-	// no landing evidence on a destination that is no fresh start.
-	foreignHistory(runID int64) error
+	// no landing evidence on a destination that is no fresh start. With
+	// withdraw set, a mirror's records lose their proof; a packed root's
+	// were looked at by checkRecords.
+	foreignHistory(ctx context.Context, runID int64, withdraw bool) error
 	// firstPush gates a push of a volume that never synced to the
 	// destination, from watermark 0, on what the destination already
 	// holds: nil, or the refusal.
@@ -191,7 +193,7 @@ func landPush[O operations](ctx context.Context, t pushTarget, l layout[O], rep 
 // captures the durability advance, before the delta, so a row committed
 // mid-push is never folded into it.
 func planPush[O operations](ctx context.Context, t pushTarget, l layout[O], volID int64, captureAdvance bool) (pushPlan, error) {
-	watermark, err := pushWatermark(ctx, t, l, volID)
+	watermark, err := pushWatermark(ctx, t, l, volID, captureAdvance)
 	if err != nil {
 		return pushPlan{}, err
 	}
@@ -218,7 +220,7 @@ func planPush[O operations](ctx context.Context, t pushTarget, l layout[O], volI
 //     (freshStart): 0;
 //  5. otherwise refuse, because a delta computed against a history this
 //     destination no longer shows would silently skip content.
-func pushWatermark[O operations](ctx context.Context, t pushTarget, l layout[O], volID int64) (int64, error) {
+func pushWatermark[O operations](ctx context.Context, t pushTarget, l layout[O], volID int64, withdraw bool) (int64, error) {
 	last, err := t.store.LatestSuccessfulSyncRun(ctx, volID, t.dest.Name, store.PushToDestination)
 	if store.IsNotFound(err) {
 		return 0, l.firstPush(ctx, volID)
@@ -247,7 +249,7 @@ func pushWatermark[O operations](ctx context.Context, t pushTarget, l layout[O],
 	if fresh {
 		return 0, nil
 	}
-	return 0, l.foreignHistory(last.ID)
+	return 0, l.foreignHistory(ctx, last.ID, withdraw)
 }
 
 // freshStart reports whether a destination whose last success left no
