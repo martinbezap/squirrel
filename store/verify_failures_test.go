@@ -237,16 +237,15 @@ func pushedToAPeer(t *testing.T, s *Store, volumeID int64) {
 }
 
 func recovered(t *testing.T, s *Store, _ int64) {
-	ctx := context.Background()
-	runID, err := s.BeginRecoveryRun(ctx)
+	tx, err := s.db.Begin()
 	if err != nil {
 		t.Fatalf("begin recovery: %v", err)
 	}
-	if err := s.AppendRunAudit(ctx, RunAuditEntry{RunID: runID, Transition: TransitionRecoverIndex, Note: "snapshot=x.db"}); err != nil {
-		t.Fatalf("audit: %v", err)
+	if _, err := recordAuditRunTx(context.Background(), tx, TransitionRecoverIndex, "snapshot=x.db"); err != nil {
+		t.Fatalf("record recovery: %v", err)
 	}
-	if err := s.FinishRun(ctx, runID, RunStatusSuccess, "", 0); err != nil {
-		t.Fatalf("finish recovery: %v", err)
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("commit recovery: %v", err)
 	}
 }
 

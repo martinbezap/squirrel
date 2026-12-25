@@ -203,7 +203,7 @@ and `squirrel db restore` stop the index they install counting what it records
 about any target. Run `squirrel verify <destination>` and then
 `squirrel sync --to <destination>`. If `verify` finds something, run it again
 after the sync. For a machine under `[nodes]`, run `squirrel index <volume>` there
-and then `squirrel sync --to <name>` here. After `recover`,
+and then `squirrel sync --to <name>` here. After either,
 [`status`](/squirrel/reference/cli/#squirrel-status) reads each destination
 pushed to before as `unverified` until a `verify` of it has finished.
 

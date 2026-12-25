@@ -404,7 +404,7 @@ func TestRecoverNamesTheTargetsToRenew(t *testing.T) {
 	}
 	writeTestFile(t, filepath.Join(m.path("docs"), "stray.txt"), "no marker beside it")
 	failed, _ := runCLIExpectErr(t, m.recoverArgs()...)
-	if _, afterInstall, _ := strings.Cut(failed, "recorded recovery"); !strings.Contains(afterInstall, "  other: ") {
+	if _, afterInstall, _ := strings.Cut(failed, "recorded the installed index"); !strings.Contains(afterInstall, "  other: ") {
 		t.Errorf("a recovery that failed after the install doesn't name other:\n%s", failed)
 	}
 }
