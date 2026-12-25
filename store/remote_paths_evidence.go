@@ -144,15 +144,51 @@ func (s *Store) loseRemotePath(ctx context.Context, id int64, state string, alar
 	return true, raised, nil
 }
 
-// ListUnheldLostPaths returns the destination's lost rows whose content no
-// live or displaced row on it holds: the copies it lost and has not got back.
-func (s *Store) ListUnheldLostPaths(ctx context.Context, destination string) ([]StoredRemotePath, error) {
-	return s.storedRemotePaths(ctx, `rp.destination = ? AND rp.state = 'lost'
+// unheldLostFilter selects the lost rows (alias rp) of destination ?1 whose
+// content no live or displaced row on it holds.
+const unheldLostFilter = `rp.destination = ?1 AND rp.state = 'lost'
 		AND NOT EXISTS (
 			SELECT 1 FROM remote_paths held
 			WHERE held.content_id = rp.content_id AND held.destination = rp.destination
 			  AND held.state IN ('live', 'displaced')
-		)`, destination)
+		)`
+
+// ListUnheldLostPaths returns the destination's lost rows whose content no
+// live or displaced row on it holds: the copies it lost and has not got back.
+func (s *Store) ListUnheldLostPaths(ctx context.Context, destination string) ([]StoredRemotePath, error) {
+	return s.storedRemotePaths(ctx, unheldLostFilter, destination)
+}
+
+// ListUnacknowledgedLosses returns the volume's unheld lost rows on the
+// destination whose content no present file of the volume holds, and left the
+// volume after an operator last acknowledged the destination's alarm: losses
+// no push can write again and no acknowledgement covers.
+//
+// Content left in the run that last changed the status of one of its files
+// rows, and an offloaded row left in its offload run also once another file
+// takes its path. A run that had not ended at the acknowledgement counts as
+// after it.
+func (s *Store) ListUnacknowledgedLosses(ctx context.Context, destination string, volumeID int64) ([]StoredRemotePath, error) {
+	return s.storedRemotePaths(ctx, unheldLostFilter+` AND v.id = ?2
+		AND NOT EXISTS (
+			SELECT 1 FROM files f JOIN folders fo ON fo.id = f.folder_id
+			WHERE f.content_id = rp.content_id AND fo.volume_id = ?2 AND f.status = 'present'
+			  AND `+reservedSubtreeFilter+`
+		)
+		AND EXISTS (
+			SELECT 1 FROM files f
+			JOIN folders fo ON fo.id = f.folder_id
+			JOIN runs seen ON seen.id = f.last_seen_run_id
+			JOIN runs departed ON departed.id = CASE seen.kind
+				WHEN 'offload' THEN seen.id
+				ELSE COALESCE(f.status_changed_run_id, f.first_seen_run_id) END
+			WHERE f.content_id = rp.content_id AND fo.volume_id = ?2
+			  AND `+reservedSubtreeFilter+`
+			  AND COALESCE(departed.ended_at_ns > (
+				SELECT COALESCE(MAX(at_ns), 0) FROM runs_audit
+				WHERE transition = ?3 AND operator IS NOT NULL AND note = 'destination=' || ?1
+			  ), 1)
+		)`, destination, volumeID, TransitionAlarmClear)
 }
 
 // ListRemotePathRepairs returns the volume's present paths the destination

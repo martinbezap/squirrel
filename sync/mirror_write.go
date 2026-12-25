@@ -59,7 +59,7 @@ type mirrorWriter struct {
 // that lands now is recorded and saves work on the retry — but any failure
 // fails the run before its receipt is written, so the watermark holds.
 func (h *mirrorHandler) execute(ctx context.Context, rep *Report, runID int64, ops *mirrorOps) error {
-	if err := h.alarmForDropped(ctx, rep, runID, ops); err != nil {
+	if err := h.alarmForUnacknowledgedLosses(ctx, rep, ops.volumeID, runID); err != nil {
 		return err
 	}
 	tr, err := h.root(ctx, runID)

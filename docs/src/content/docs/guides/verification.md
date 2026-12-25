@@ -272,7 +272,8 @@ or changed and the volume holds that content in no file here. If the file is
 still here when the sync finds the loss, but the sync fails before it writes the
 copy again, there is no alarm yet. Should you then delete or change the file, the
 alarm comes with the first sync after an [`index`](/squirrel/guides/indexing/)
-that records it.
+that records it. A `verify ack` covers every loss of a file that had left the
+machine by then, and no later sync raises it again.
 
 Clear it either way:
 

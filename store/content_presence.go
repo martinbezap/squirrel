@@ -69,12 +69,8 @@ func (s *Store) CountVolumeContentsPendingFingerprint(ctx context.Context, volum
 	return pending, nil
 }
 
-// VolumeHoldsContent reports whether a present file of the volume holds the
+// volumeHoldsContent reports whether a present file of the volume holds the
 // content at a path a push sends, outside the reserved sync subtrees.
-func (s *Store) VolumeHoldsContent(ctx context.Context, volumeID, contentID int64) (bool, error) {
-	return volumeHoldsContent(ctx, s.db, volumeID, contentID)
-}
-
 func volumeHoldsContent(ctx context.Context, q rowQuerier, volumeID, contentID int64) (bool, error) {
 	var holds bool
 	err := q.QueryRowContext(ctx, `

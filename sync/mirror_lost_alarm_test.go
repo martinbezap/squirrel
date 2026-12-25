@@ -9,8 +9,10 @@ import (
 	"testing"
 
 	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/index"
 	"github.com/mbertschler/squirrel/status"
 	"github.com/mbertschler/squirrel/store"
+	"github.com/mbertschler/squirrel/volmark"
 )
 
 func (f *mirrorFixture) wantAlarm(t *testing.T, want bool) {
@@ -427,6 +429,164 @@ func TestALossThatASyncRepairsLaterRaisesNoAlarm(t *testing.T) {
 			}
 		})
 	}
+}
+
+// ack is `squirrel verify ack usb`.
+func (f *mirrorFixture) ack(t *testing.T) {
+	t.Helper()
+	ctx := context.Background()
+	alarm, err := f.store.GetDestinationAlarm(ctx, "usb")
+	if err != nil {
+		t.Fatalf("no alarm to acknowledge: %v", err)
+	}
+	if _, err := f.store.ClearDestinationAlarm(ctx, "usb", alarm.RaisedRunID, "tester"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestAnAcknowledgedLossStaysAcknowledged: once `verify ack` covered a lost
+// copy, no later sync raises it again.
+func TestAnAcknowledgedLossStaysAcknowledged(t *testing.T) {
+	cases := map[string]func(t *testing.T, f *mirrorFixture){
+		"syncs that succeed": func(t *testing.T, f *mirrorFixture) {
+			f.mustPush(t)
+			f.mustPush(t)
+		},
+		"syncs that keep failing": func(t *testing.T, f *mirrorFixture) {
+			f.write(t, "c.txt", "gamma")
+			f.index(t)
+			unreadable(t, f.source("c.txt"))
+			f.failedPush(t)
+			f.wantAlarm(t, false)
+			f.failedPush(t)
+		},
+		"another file at the offloaded path": func(t *testing.T, f *mirrorFixture) {
+			f.write(t, "a.txt", "different")
+			f.index(t)
+			f.mustPush(t)
+		},
+	}
+	for name, sync := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := offloadedMirror(t)
+			f.loseOnlyCopy(t)
+			f.verify(t)
+			f.ack(t)
+
+			sync(t, f)
+
+			f.wantAlarm(t, false)
+		})
+	}
+}
+
+// TestAQuietLossAfterAnAcknowledgementStillAlarms: an acknowledgement covers
+// what the volume had stopped holding by then. A file that leaves it later
+// raises the alarm, also while no sync has succeeded since.
+func TestAQuietLossAfterAnAcknowledgementStillAlarms(t *testing.T) {
+	f := halfSyncedMirror(t)
+	f.remove(t, f.dest("sub/b.txt"))
+	f.verify(t)
+	f.ack(t)
+	f.remove(t, f.dest("a.txt"))
+	if _, err := f.pushCrashing(t, func(call transportCall) bool {
+		return call.op == "rename" && call.to == "pics/a.txt"
+	}, crashBefore); err == nil {
+		t.Fatal("push survived the crash")
+	}
+	f.wantAlarm(t, false)
+	f.remove(t, f.source("a.txt"))
+	f.index(t)
+
+	rep := f.mustPush(t)
+
+	f.wantAlarm(t, true)
+	if !warned(rep, "pics/a.txt") {
+		t.Errorf("warnings = %q, want the lost copy named", rep.Warnings)
+	}
+}
+
+// TestAFileThatLeftWhileTheAckRanRaisesTheAlarm: an index run that was still
+// running at the acknowledgement may have recorded the file gone after it, so
+// the alarm is raised.
+func TestAFileThatLeftWhileTheAckRanRaisesTheAlarm(t *testing.T) {
+	f := halfSyncedMirror(t)
+	ctx := context.Background()
+	f.remove(t, f.dest("a.txt"))
+	if _, err := f.pushCrashing(t, func(call transportCall) bool {
+		return call.op == "rename" && call.to == "pics/a.txt"
+	}, crashBefore); err == nil {
+		t.Fatal("push survived the crash")
+	}
+	f.remove(t, f.source("a.txt"))
+	run, err := f.store.BeginIndexRun(ctx, store.RunKindIndex, f.volumeID(t), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range []string{"sub/b.txt", "c.txt"} {
+		if err := f.store.TouchSeen(ctx, f.volumeID(t), rel, run); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.store.MarkMissing(ctx, f.volumeID(t), run); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.RaiseDestinationAlarm(ctx, "usb", store.AlarmKindVerifyMismatch, "another loss", run); err != nil {
+		t.Fatal(err)
+	}
+	f.ack(t)
+	if err := f.store.FinishRun(ctx, run, store.RunStatusSuccess, "", 3); err != nil {
+		t.Fatal(err)
+	}
+
+	f.mustPush(t)
+
+	f.wantAlarm(t, true)
+}
+
+// otherVolume is a second volume, syncing to the same destination.
+func (f *mirrorFixture) otherVolume(t *testing.T, name string) *mirrorFixture {
+	t.Helper()
+	other := *f
+	other.src = filepath.Join(filepath.Dir(f.src), name)
+	for _, d := range []string{other.src, filepath.Join(f.dst, name)} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := volmark.Write(filepath.Join(f.dst, name), volmark.Marker{Volume: name}); err != nil {
+		t.Fatal(err)
+	}
+	vol := *f.pair.Volume
+	vol.Name, vol.Path = name, other.src
+	other.pair.Volume = &vol
+	return &other
+}
+
+// TestAnotherVolumesSyncRaisesNoAlarmForAFileStillHere: a push judges the
+// lost copies of its own volume alone, whatever the others drop.
+func TestAnotherVolumesSyncRaisesNoAlarmForAFileStillHere(t *testing.T) {
+	f := halfSyncedMirror(t)
+	f.remove(t, f.dest("a.txt"))
+	if _, err := f.pushCrashing(t, func(call transportCall) bool {
+		return call.op == "rename" && call.to == "pics/a.txt"
+	}, crashBefore); err == nil {
+		t.Fatal("push survived the crash")
+	}
+	docs := f.otherVolume(t, "docs")
+	indexDocs := func() {
+		if _, err := index.Index(context.Background(), f.store, docs.src, index.Options{Name: "docs"}); err != nil {
+			t.Fatalf("index docs: %v", err)
+		}
+	}
+	docs.write(t, "copy-of-a.txt", "first")
+	indexDocs()
+	f.remove(t, docs.source("copy-of-a.txt"))
+	indexDocs()
+
+	docs.mustPush(t)
+
+	f.wantAlarm(t, false)
 }
 
 // statHook runs hook once, before the first Stat of name.

@@ -492,14 +492,17 @@ subtrees (`LosePushedRemotePath`). That covers a `displacing` row that settles
 as `lost`. Content the volume still holds, at any path, raises nothing: a push
 can write it again, so emptying a mirror folder on purpose stays quiet.
 
-A push can mark a row quietly and fail before it writes the content again. The
-file may then be deleted or changed here, and no push can supply it. The first
-push after an index run records that sees it in its delta: a row that is
-`missing`, `offloaded` or `superseded`, whose content the destination lost, has
-not got back, and the volume no longer holds, latches the alarm
-(`alarmForDropped`). Until that index run the failed push is what shows. An
-acknowledged alarm can come back this way until a push succeeds and moves the
-watermark past the row.
+A push can mark a row quietly and fail, or be killed, before it writes the
+content again, and the file may then be deleted or changed here, so that no
+push can supply it. Every push therefore looks at the volume's `lost` rows
+(`ListUnacknowledgedLosses`) and latches the alarm for one whose content the
+destination has not got back, no `present` file of the volume holds, and left
+the volume after an operator last acknowledged this destination's alarm.
+Content left in the run that last changed the status of one of its files rows.
+An offloaded row left in its offload run, also once another file takes its
+path, and a run that had not ended at the acknowledgement counts as after it.
+Until an index run records the file gone or changed, only the failed push
+shows the loss, and `status` shows nothing of a killed one.
 
 ### Writing one path
 
