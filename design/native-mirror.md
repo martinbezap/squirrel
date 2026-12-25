@@ -213,8 +213,7 @@ then plans the record's content again, even though the index didn't change:
     work = delta since watermark ∪ records marked lost
 
 The mirror's translate reads them (`ListRemotePathRepairs`): present paths
-where a `lost` row holds the current content and no live row does. A
-withdrawn commit is one too, but its path is still in the delta. A push
+where a `lost` row holds the current content and no live row does. A push
 that writes repairs counts them as changed, so the runs fold shows it.
 
 The content layouts keep only raising the alarm. Their records have no
@@ -450,18 +449,16 @@ CREATE INDEX idx_remote_paths_unsettled ON remote_paths (destination)
 - **Directory moves keep that rule true.** When a directory is displaced
   because a file replaced it, every live row under the directory moves with it
   and gets the same `displaced_run_id`.
-- **Rows are never deleted.** The one exception is `squirrel destination
-  reset`, which clears `remote_paths` the same way it clears
-  `remote_objects`.
+- **The record of a version the destination held is never deleted.**
+  `squirrel destination reset` is the one exception: it clears `remote_paths`
+  the same way it clears `remote_objects`. A `committing` row whose version
+  never reached its path records no copy, and reconcile deletes it.
 - **Foreign files are preserved but not recorded.** Bytes squirrel didn't
   write have no content id. When squirrel displaces them, they are kept in
   history, reported as a run warning, and listed in a runs_audit note.
 - **A row is `lost` when its bytes are no longer where it says.** A push or a
   verify pass found other bytes there, or nothing. The row keeps its history
-  but stops vouching for its content. A withdrawn commit ends as `lost` too.
-  Its version was never confirmed at its path, so the row's `mtime_ns` takes a
-  marker value (`mtimeNeverConfirmed`), and it counts as no lost copy: it
-  raises no alarm and holds none.
+  but stops vouching for its content.
 - **The upload-once check leaves mirror copies out.** The plan was for it to
   gain `remote_paths` rows in the `live` and `displaced` states as a third
   source. Its only users are the content layouts, and a mirror copy isn't at
@@ -638,7 +635,7 @@ like any other foreign entry.
 | staging write | partial file in staging | removed with the finished run's staging |
 | `displacing` recorded | old version still at the path | size matches the record, so the row goes back to `live` |
 | displace rename | old version in history | history entry present, so the row becomes `displaced` |
-| `committing` recorded | new version in staging, path empty | the intent is withdrawn (the row becomes `lost`: its version never reached the path), the staging file removed, and the path planned again (no seal, so it's still in the delta) |
+| `committing` recorded | new version in staging, path empty | the intent is withdrawn (the row is deleted: its version never reached the path), the staging file removed, and the path planned again (no seal, so it's still in the delta) |
 | commit rename | new version at the path | staging gone and path present, so the row becomes `live` |
 | every write, before the seal | tree complete, no receipt | the watermark holds, and the next push translates every path to "already correct" |
 

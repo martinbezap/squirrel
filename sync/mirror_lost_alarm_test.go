@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	gosync "sync"
 	"testing"
 
@@ -269,9 +270,9 @@ func TestReconcileRaisesTheAlarmForADisplacementThatLostItsCopy(t *testing.T) {
 	}
 }
 
-// TestAVersionThatNeverLandedRaisesNoAlarm: a committing row that settles as
-// lost was never confirmed at its path, so neither the edit that follows nor a
-// later verify pass counts it as a lost copy.
+// TestAVersionThatNeverLandedRaisesNoAlarm: a commit that never happened
+// leaves no record, so neither the edit that follows nor a later verify pass
+// counts it as a lost copy.
 func TestAVersionThatNeverLandedRaisesNoAlarm(t *testing.T) {
 	f := setupMirrorFixture(t)
 	f.oneAtATime()
@@ -291,8 +292,8 @@ func TestAVersionThatNeverLandedRaisesNoAlarm(t *testing.T) {
 	f.mustPush(t)
 
 	f.wantAlarm(t, false)
-	if got := f.rowsAt(t, "b.txt"); len(got) != 2 || got[0] != store.RemotePathLost {
-		t.Fatalf("b.txt rows = %v, want lost then live", got)
+	if got := f.rowsAt(t, "b.txt"); !slices.Equal(got, []string{store.RemotePathLive}) {
+		t.Fatalf("b.txt rows = %v, want the edited version's alone", got)
 	}
 	f.remove(t, f.dest("a.txt"))
 	f.verify(t)
@@ -302,6 +303,37 @@ func TestAVersionThatNeverLandedRaisesNoAlarm(t *testing.T) {
 	f.mustPush(t)
 	if rep := f.verify(t); !rep.AlarmCleared {
 		t.Errorf("verify = %+v, want the alarm cleared", rep)
+	}
+}
+
+// TestAWithdrawnCommitLeavesTheEvidenceAtFingerprint: a version that never
+// reached its path holds no content back from fingerprint-verified evidence.
+func TestAWithdrawnCommitLeavesTheEvidenceAtFingerprint(t *testing.T) {
+	f := setupMirrorFixture(t)
+	f.oneAtATime()
+	f.write(t, "a.txt", "alpha")
+	f.index(t)
+	f.mustPush(t)
+	f.write(t, "b.txt", "never landed")
+	f.index(t)
+	if _, err := f.pushCrashing(t, func(call transportCall) bool {
+		return call.op == "rename" && call.to == "pics/b.txt"
+	}, crashBefore); err == nil {
+		t.Fatal("push survived the crash")
+	}
+	f.remove(t, f.source("b.txt"))
+	f.index(t)
+
+	f.mustPush(t)
+
+	vector, err := f.store.ListDestinationRunIDs(context.Background(), f.volumeID(t), "usb")
+	if err != nil || len(vector) == 0 {
+		t.Fatalf("vector = %+v, %v", vector, err)
+	}
+	for _, v := range vector {
+		if v.VerifyMethod != store.VerifyMethodFingerprint {
+			t.Errorf("evidence = %q, want %q", v.VerifyMethod, store.VerifyMethodFingerprint)
+		}
 	}
 }
 

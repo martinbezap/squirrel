@@ -146,14 +146,13 @@ func (s *Store) loseRemotePath(ctx context.Context, id int64, state string, alar
 
 // ListUnheldLostPaths returns the destination's lost rows whose content no
 // live or displaced row on it holds: the copies it lost and has not got back.
-// A version that was never confirmed at its path is none of them.
 func (s *Store) ListUnheldLostPaths(ctx context.Context, destination string) ([]StoredRemotePath, error) {
-	return s.storedRemotePaths(ctx, `rp.destination = ? AND rp.state = 'lost' AND rp.mtime_ns != ?
+	return s.storedRemotePaths(ctx, `rp.destination = ? AND rp.state = 'lost'
 		AND NOT EXISTS (
 			SELECT 1 FROM remote_paths held
 			WHERE held.content_id = rp.content_id AND held.destination = rp.destination
 			  AND held.state IN ('live', 'displaced')
-		)`, destination, mtimeNeverConfirmed)
+		)`, destination)
 }
 
 // ListRemotePathRepairs returns the volume's present paths the destination

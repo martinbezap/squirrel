@@ -84,13 +84,7 @@ func TestVolumeHasRemotePaths(t *testing.T) {
 	if has, err := s.VolumeHasRemotePaths(ctx, "usb", vID); err != nil || has {
 		t.Fatalf("before any write = %v, %v; want none", has, err)
 	}
-	id, err := s.BeginRemotePathCommit(ctx, commitWrite(d, runID))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.MarkRemotePathsLost(ctx, id); err != nil {
-		t.Fatal(err)
-	}
+	loseRow(t, s, liveRemotePath(t, s, d, runID, ""), RemotePathLive, runID)
 	if has, err := s.VolumeHasRemotePaths(ctx, "usb", vID); err != nil || !has {
 		t.Fatalf("with a lost row = %v, %v; want records", has, err)
 	}
@@ -128,11 +122,15 @@ func TestRemotePathTransitionsNeedTheirSourceState(t *testing.T) {
 		t.Fatalf("a failed batch changed the row: %+v", rows)
 	}
 
-	if err := s.MarkRemotePathsLost(ctx, id); err != nil {
-		t.Fatalf("MarkRemotePathsLost: %v", err)
+	if err := s.WithdrawRemotePathCommits(ctx, id); err != nil {
+		t.Fatalf("WithdrawRemotePathCommits: %v", err)
 	}
-	if err := s.MarkRemotePathsLost(ctx, id); err == nil {
-		t.Fatal("a lost row was marked lost twice")
+	if rows, err := s.ListRemotePaths(ctx, "usb", vID); err != nil || len(rows) != 0 {
+		t.Fatalf("rows after the withdrawal = %+v, %v; want none", rows, err)
+	}
+	live := liveRemotePath(t, s, d, runID, "")
+	if err := s.WithdrawRemotePathCommits(ctx, live); err == nil {
+		t.Fatal("a live row was withdrawn")
 	}
 }
 
@@ -244,6 +242,16 @@ func liveRemotePath(t *testing.T, s *Store, d PathDelta, runID int64, checksum s
 	return id
 }
 
+// loseRow marks a row in state lost, as a verify pass does.
+func loseRow(t *testing.T, s *Store, id int64, state string, runID int64) {
+	t.Helper()
+	moved, _, err := s.LoseStoredRemotePath(context.Background(), id, state,
+		DestinationAlarm{Destination: "usb", Kind: AlarmKindVerifyMismatch, Detail: "lost", RaisedRunID: runID})
+	if err != nil || !moved {
+		t.Fatalf("LoseStoredRemotePath = %v, %v; want the row moved", moved, err)
+	}
+}
+
 // TestMirrorFingerprintsGateOnlyWhileStored: a live or displaced mirror copy
 // whose read-back recorded its BLAKE3 counts as fingerprint-verified; one
 // without a checksum, or a lost one, does not.
@@ -272,9 +280,7 @@ func TestMirrorFingerprintsGateOnlyWhileStored(t *testing.T) {
 	if verified() {
 		t.Fatal("a mirror copy without a checksum counts as verified")
 	}
-	if err := s.MarkRemotePathsLost(ctx, unhashed); err != nil {
-		t.Fatal(err)
-	}
+	loseRow(t, s, unhashed, RemotePathLive, runID)
 	id := liveRemotePath(t, s, d, runID, "abc")
 	if !verified() {
 		t.Fatal("a live mirror copy with a read-back checksum does not count as verified")
@@ -291,9 +297,7 @@ func TestMirrorFingerprintsGateOnlyWhileStored(t *testing.T) {
 	if !verified() {
 		t.Fatal("a displaced copy with a read-back checksum does not count as verified")
 	}
-	if err := s.MarkRemotePathsLost(ctx, id); err != nil {
-		t.Fatal(err)
-	}
+	loseRow(t, s, id, RemotePathDisplaced, runID)
 	if verified() {
 		t.Fatal("a lost copy counts as verified")
 	}
@@ -361,9 +365,7 @@ func TestListRemotePathRepairs(t *testing.T) {
 	if got := repairs(); len(got) != 0 {
 		t.Fatalf("repairs with a live copy = %+v", got)
 	}
-	if err := s.MarkRemotePathsLost(ctx, id); err != nil {
-		t.Fatal(err)
-	}
+	loseRow(t, s, id, RemotePathLive, runID)
 	got := repairs()
 	if len(got) != 1 || got[0].Path != d.Path || got[0].ContentID != d.ContentID || got[0].Status != StatusPresent {
 		t.Fatalf("repairs after the copy was lost = %+v, want %s", got, d.Path)

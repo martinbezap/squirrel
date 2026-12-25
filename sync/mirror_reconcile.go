@@ -72,6 +72,7 @@ const (
 	settleLive settlement = iota
 	settleDisplaced
 	settleLost
+	settleWithdrawn
 	settleNothing
 )
 
@@ -108,7 +109,7 @@ func settleCommitting(staged, atPath bool) settlement {
 	if !staged && atPath {
 		return settleLive
 	}
-	return settleLost
+	return settleWithdrawn
 }
 
 // settleDisplacing decides a displacing row: displaced once history holds
@@ -129,14 +130,14 @@ func (h *mirrorHandler) recordSettlement(ctx context.Context, rep *Report, volum
 	switch {
 	case s == settleNothing:
 		return nil
-	case s == settleLost && r.State == store.RemotePathDisplacing:
+	case s == settleWithdrawn:
+		return h.store.WithdrawRemotePathCommits(ctx, r.ID)
+	case s == settleLost:
 		warning, err := h.markLost(ctx, volumeID, runID, r, "is neither at its path nor in history")
 		if err == nil {
 			rep.Warnings = append(rep.Warnings, warning)
 		}
 		return err
-	case s == settleLost:
-		return h.store.MarkRemotePathsLost(ctx, r.ID)
 	case r.State == store.RemotePathCommitting:
 		return h.store.ConfirmRemotePathsLive(ctx, r.ID)
 	case s == settleDisplaced:
