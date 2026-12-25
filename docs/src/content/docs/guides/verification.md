@@ -277,7 +277,7 @@ machine by then, and no later sync raises it again.
 
 A sync of a [packed](/squirrel/layouts/packed/) destination raises it when the
 root lacks a verified object or pack with content that no file of the volume has
-here, and names the file, also when it refuses the push. After a `verify ack`, a
+here, and names one such file, also when it refuses the push. After a `verify ack`, a
 later sync doesn't raise it for that object or pack again. On a
 [server without a hash command](#servers-without-a-hash-command) nothing is
 verified, and only `verify` raises it.

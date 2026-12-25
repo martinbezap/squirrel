@@ -49,9 +49,8 @@ type layout[O operations] interface {
 	reconcile(ctx context.Context, rep *Report, volumeID, runID int64) error
 	// checkRecords refuses a destination that lacks what a push of the
 	// volume would leave out on the strength of a record. What it finds
-	// missing loses the proof it gave, and raises the destination's alarm
-	// when no file of the volume can send it again. A dry run passes runID 0
-	// and changes nothing.
+	// missing loses the proof it gave and may raise the destination's alarm.
+	// A dry run passes runID 0 and changes nothing.
 	checkRecords(ctx context.Context, rep *Report, volumeID, runID int64) error
 	// translate turns the plan into this layout's operations. It writes
 	// nothing.

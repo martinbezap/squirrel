@@ -16,7 +16,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/klauspost/compress/zstd"
@@ -277,13 +276,9 @@ func (h *packedHandler) rootFile(r store.RecordedUpload) (string, int64) {
 	return name, sealedSize(paddedSize(size))
 }
 
-// lackingAlarmDetail is the alarm's detail for recorded content a push found
-// lost.
-const lackingAlarmDetail = "recorded objects or packs missing or changed"
-
 // alarmForLost latches the alarm for content that no present file of the
-// volume holds and whose verified object or pack the root lacks. The push
-// withdraws that verification next, so it finds the content once and an
+// volume holds and whose verified object or pack the root lacks, and names
+// one such file. withdrawProof takes that verification next, so an
 // acknowledgement holds.
 func (h *packedHandler) alarmForLost(ctx context.Context, rep *Report, runID int64, lacking []store.RecordedUpload) error {
 	lost := slices.DeleteFunc(slices.Clone(lacking), func(r store.RecordedUpload) bool {
@@ -292,42 +287,25 @@ func (h *packedHandler) alarmForLost(ctx context.Context, rep *Report, runID int
 	if len(lost) == 0 {
 		return nil
 	}
-	raised, err := h.store.RaiseDestinationAlarm(ctx, h.dest.Name, store.AlarmKindVerifyMismatch, lackingAlarmDetail, runID)
+	raised, err := h.store.RaiseDestinationAlarm(ctx, h.dest.Name, store.AlarmKindVerifyMismatch, "recorded objects or packs missing or changed", runID)
 	if err != nil {
 		return err
 	}
-	names, err := h.lostNames(ctx, lost)
+	rows, err := h.store.GetByBlake3(ctx, lost[0].Blake3)
 	if err != nil {
 		return err
 	}
-	msg := fmt.Sprintf("destination %q lost %s: gone from the root or changed there, and no present file of volume %q has the content", h.dest.Name, names, h.vol.Name)
+	name, _ := h.rootFile(lost[0])
+	if len(rows) > 0 {
+		row := rows[max(slices.IndexFunc(rows, func(f store.FileWithVolume) bool { return f.Volume.Name == h.vol.Name }), 0)]
+		name = path.Join(row.Volume.Name, row.File.Path)
+	}
+	msg := fmt.Sprintf("destination %q lost %d content(s) that no present file of volume %q has, such as %q: gone from the root or changed there", h.dest.Name, len(lost), h.vol.Name, name)
 	if raised {
 		msg += "; " + nowInAlarm(h.dest.Name)
 	}
 	rep.Warnings = append(rep.Warnings, msg)
 	return nil
-}
-
-// lostNames lists a file for each lost content, one of the pushed volume where
-// it has one.
-func (h *packedHandler) lostNames(ctx context.Context, lost []store.RecordedUpload) (string, error) {
-	var names []string
-	for _, r := range lost[:min(len(lost), maxLostCopiesNamed)] {
-		rows, err := h.store.GetByBlake3(ctx, r.Blake3)
-		if err != nil {
-			return "", err
-		}
-		name, _ := h.rootFile(r)
-		if len(rows) > 0 {
-			i := max(slices.IndexFunc(rows, func(f store.FileWithVolume) bool { return f.Volume.Name == h.vol.Name }), 0)
-			name = path.Join(rows[i].Volume.Name, rows[i].File.Path)
-		}
-		names = append(names, strconv.Quote(name))
-	}
-	if more := len(lost) - len(names); more > 0 {
-		names = append(names, fmt.Sprintf("and %d more", more))
-	}
-	return strings.Join(names, ", "), nil
 }
 
 // withdrawProof does for the lacking records what a verify pass does for the
