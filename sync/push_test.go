@@ -579,20 +579,27 @@ func TestPushKeepsTheProofWhenAListingFails(t *testing.T) {
 }
 
 func TestRefusedPushReportsAFailedWithdrawal(t *testing.T) {
-	v := setupTwoVolumes(t, config.LayoutPacked)
-	v.mustPush(t, "pics")
-	db, err := sql.Open("sqlite", v.store.Path())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { db.Close() })
-	if _, err := db.Exec(`CREATE TRIGGER no_withdrawal BEFORE UPDATE OF verified_at_ns ON remote_packs BEGIN SELECT RAISE(ABORT, 'no room'); END`); err != nil {
-		t.Fatal(err)
-	}
-	rootLosses[len(rootLosses)-1].lose(t, v)
-	rep, err := v.push(t, "pics", nil)
-	if !errors.Is(err, ErrRefused) || rep.Status != store.RunStatusRefused || !strings.Contains(err.Error(), "no room") {
-		t.Fatalf("push = status=%q err=%v, want a refusal that names the failed withdrawal", rep.Status, err)
+	for layout, table := range map[string]string{config.LayoutPacked: "remote_packs", config.LayoutMirror: "remote_paths"} {
+		t.Run(layout, func(t *testing.T) {
+			v := setupTwoVolumes(t, layout)
+			v.mustPush(t, "pics")
+			db, err := sql.Open("sqlite", v.store.Path())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { db.Close() })
+			if _, err := db.Exec(`CREATE TRIGGER no_withdrawal BEFORE UPDATE OF verified_at_ns ON ` + table + ` BEGIN SELECT RAISE(ABORT, 'no room'); END`); err != nil {
+				t.Fatal(err)
+			}
+			rootLosses[len(rootLosses)-1].lose(t, v)
+			rep, err := v.push(t, "pics", nil)
+			if !errors.Is(err, ErrRefused) || rep.Status != store.RunStatusRefused || !strings.Contains(err.Error(), "no room") {
+				t.Fatalf("push = status=%q err=%v, want a refusal that names the failed withdrawal", rep.Status, err)
+			}
+			if strings.Contains(err.Error(), proofIsGone) {
+				t.Fatalf("refusal = %q, want no claim that the proof is gone", err)
+			}
+		})
 	}
 }
 

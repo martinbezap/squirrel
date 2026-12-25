@@ -177,6 +177,28 @@ func (s *Store) DestinationHasUploadRecords(ctx context.Context, destination str
 	return has != 0, nil
 }
 
+// WithdrawDestinationProof clears verified_at_ns on every object, pack and
+// mirror copy recorded on the destination and demotes every volume's vector
+// there, so none proves its content until a verify pass confirms it again.
+// The checksums stay for that comparison.
+func (s *Store) WithdrawDestinationProof(ctx context.Context, destination string) error {
+	for _, table := range []string{"remote_paths", "remote_objects", "remote_packs"} {
+		if _, err := s.db.ExecContext(ctx, `UPDATE `+table+` SET verified_at_ns = NULL WHERE destination = ?`, destination); err != nil {
+			return fmt.Errorf("withdraw verifications of %s on %q: %w", table, destination, err)
+		}
+	}
+	volumes, err := s.ListVolumes(ctx)
+	if err != nil {
+		return err
+	}
+	for _, v := range volumes {
+		if err := s.DemoteFingerprintVerifiedVector(ctx, v.ID, destination); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // RecordedUpload is a content the index records on a destination, as an
 // object of its own or as a member of a pack.
 type RecordedUpload struct {
