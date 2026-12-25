@@ -39,9 +39,17 @@ func TestListPathDeltaSince(t *testing.T) {
 		}
 	}
 
+	finish := func(runID int64) {
+		t.Helper()
+		if err := s.FinishRun(ctx, runID, RunStatusSuccess, "", 0); err != nil {
+			t.Fatalf("FinishRun %d: %v", runID, err)
+		}
+	}
+
 	r1 := makeRun(t, s, vID)
 	upsert(r1, "a.txt", 0xaa)
 	upsert(r1, "c.txt", 0xcc)
+	finish(r1)
 
 	full, err := s.ListPathDeltaSince(ctx, vID, 0)
 	if err != nil {
@@ -61,6 +69,7 @@ func TestListPathDeltaSince(t *testing.T) {
 	if _, err := s.MarkMissing(ctx, vID, r2); err != nil {
 		t.Fatalf("MarkMissing: %v", err)
 	}
+	finish(r2)
 
 	delta, err := s.ListPathDeltaSince(ctx, vID, r1)
 	if err != nil {

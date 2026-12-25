@@ -22,8 +22,9 @@ destination without a `layout` key.
 
 ## How a mirror is written
 
-A push plans from the index: it sends the changes recorded since the
-destination's last confirmed run, not what a fresh walk of the disk finds. It
+A push plans from the index, not from a fresh walk of the disk. It sends the
+changes recorded since the destination's last confirmed run, and those of a run
+that had not ended when that one started, such as a sync from another machine. It
 writes the changed paths in batches of up to 64 files, several at once
 ([`concurrency`](/squirrel/reference/configuration/#common-keys)). For each
 batch it:

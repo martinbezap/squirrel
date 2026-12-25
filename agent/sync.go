@@ -1644,7 +1644,8 @@ func (r *peerSyncRouter) closeSession(ctx context.Context, sess *peerSession, st
 			LastSeenRunID:  sess.receiverRunID,
 			IndexedAtNs:    store.NowNs(),
 		}
-		if err := r.srv.store.Upsert(ctx, row, prov); err != nil {
+		batch := []store.IndexBatchEntry{{Kind: store.BatchOpUpsert, Row: row, Prov: prov}}
+		if err := r.srv.store.ApplyIndexBatch(ctx, sess.receiverRunID, batch); err != nil {
 			return committed, fmt.Errorf("upsert %s: %w", path, err)
 		}
 		committed++

@@ -72,8 +72,13 @@ func setupPeerWord(t *testing.T) *peerWord {
 // packed one on the disk at root, and of the volume it pushes there.
 func loadOffsite(t *testing.T, volDir, root string) (*config.Volume, *config.Destination) {
 	t.Helper()
-	body := fmt.Sprintf("[destinations.offsite]\ntype = \"local\"\nroot = %q\nlayout = \"packed\"\npack_threshold = \"1B\"\n"+
-		"[volumes.pics]\npath = %q\nsync_to = [\"offsite\"]\n", root, volDir)
+	return loadOffsiteAs(t, volDir, root, "layout = \"packed\"\npack_threshold = \"1B\"\n")
+}
+
+func loadOffsiteAs(t *testing.T, volDir, root, layout string) (*config.Volume, *config.Destination) {
+	t.Helper()
+	body := fmt.Sprintf("[destinations.offsite]\ntype = \"local\"\nroot = %q\n%s"+
+		"[volumes.pics]\npath = %q\nsync_to = [\"offsite\"]\n", root, layout, volDir)
 	cfgPath := filepath.Join(t.TempDir(), "config.toml")
 	if err := os.WriteFile(cfgPath, []byte(body), 0o600); err != nil {
 		t.Fatal(err)

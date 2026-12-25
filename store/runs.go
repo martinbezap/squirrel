@@ -707,6 +707,10 @@ type SyncRunSpec struct {
 // sync side. Syncs to *different* destinations stay free to overlap —
 // they touch disjoint vectors.
 //
+// A sync another machine sends here blocks only a push to that machine. A
+// push to another target can start while it runs, and offload keeps what it
+// commits until a later push.
+//
 // An in-flight offload also blocks: offload unlinks on-disk bytes the sync
 // is enumerating, and offload itself blocks on every kind, so the sync and
 // index gates name it too to keep the exclusion symmetric.
@@ -975,9 +979,7 @@ func (s *Store) LatestSuccessfulSyncRun(ctx context.Context, volumeID int64, des
 // landed, verified transfer of the volume's present set, so the max successful
 // sync id is the freshness watermark in local run space: a path that
 // became present after this run has not been pushed to destination since
-// it last changed. The offload gate requires this watermark to be at or
-// beyond a gated path's files.status_changed_run_id before it deletes
-// the local copy.
+// it last changed.
 func (s *Store) LastSuccessfulWholeVolumePushRunID(ctx context.Context, volumeID int64, destination string, to PushKind) (int64, error) {
 	var id sql.NullInt64
 	err := s.db.QueryRowContext(ctx, `
@@ -989,6 +991,27 @@ func (s *Store) LastSuccessfulWholeVolumePushRunID(ctx context.Context, volumeID
 		return 0, fmt.Errorf("last successful whole-volume push to %q: %w", destination, err)
 	}
 	return id.Int64, nil
+}
+
+// ListRunEndsSince returns, by run id, the ended_at_ns of every run that had
+// not ended before atNs. It is unset for a run that has not ended.
+func (s *Store) ListRunEndsSince(ctx context.Context, atNs int64) (map[int64]sql.NullInt64, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT id, ended_at_ns FROM runs WHERE ended_at_ns IS NULL OR ended_at_ns >= ?`, atNs)
+	if err != nil {
+		return nil, fmt.Errorf("list run ends: %w", err)
+	}
+	defer rows.Close()
+	ends := map[int64]sql.NullInt64{}
+	for rows.Next() {
+		var id int64
+		var ended sql.NullInt64
+		if err := rows.Scan(&id, &ended); err != nil {
+			return nil, fmt.Errorf("scan run end: %w", err)
+		}
+		ends[id] = ended
+	}
+	return ends, rows.Err()
 }
 
 // LatestSuccessfulRunsByVolumeAndKind returns the most recent success or

@@ -32,7 +32,8 @@ the path itself.
 
 Process segments in **ascending run id**; each line with status `present`,
 `missing`, or `offloaded` sets that path's current `(content, status)` — last
-write wins per path.
+write wins per path. A path can come back in a later segment without having
+changed, when the push before may have missed it.
 
 - `superseded` lines are **history only** (the outgoing content of a path that
   changed) and update no mapping.
