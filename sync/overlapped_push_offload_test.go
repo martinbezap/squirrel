@@ -258,3 +258,41 @@ func TestOffloadKeepsAPathWhoseContentTheTargetHoldsElsewhere(t *testing.T) {
 		})
 	}
 }
+
+// TestOffloadKeepsFileCommittedAfterItsRunWasFailed: `squirrel runs fail` ends
+// the receiving run while its session is alive, the laptop pushes, and the
+// session then closes.
+func TestOffloadKeepsFileCommittedAfterItsRunWasFailed(t *testing.T) {
+	o, _ := overlapToNode(t)
+	o.nasWrites(t, "late.jpg", "late photo")
+	o.startSend(t)
+	o.failReceivingRun(t)
+	o.push(t)
+	o.release <- struct{}{}
+
+	if err := <-o.sent; err == nil {
+		t.Error("the close of a failed run succeeded")
+	}
+	indexPics(t, o.lap, o.lapVol)
+	o.requireFreedAfterNextPush(t, "late.jpg")
+}
+
+// failReceivingRun does to the laptop's one running run what `squirrel runs
+// fail` does.
+func (o *overlap) failReceivingRun(t *testing.T) {
+	t.Helper()
+	ctx := context.Background()
+	runs, err := o.lap.ListRuns(ctx, store.ListRunsOpts{Descending: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range runs {
+		if r.Status == store.RunStatusRunning {
+			if err := o.lap.FinishRun(ctx, r.ID, store.RunStatusFailed, "marked failed manually", 0); err != nil {
+				t.Fatal(err)
+			}
+			return
+		}
+	}
+	t.Fatal("no running run on the laptop")
+}
