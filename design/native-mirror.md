@@ -485,19 +485,24 @@ is treated as changed behind squirrel's back: its row becomes `lost` and the pat
 ### A loss a push finds
 
 A push that marks a recorded version `lost` may be the only one to see the
-loss: later verify passes skip a `lost` row. So it latches the destination's
-alarm, the one a verify finding latches, in the transaction of the mark, when
-the volume holds that content in no `present` file outside the reserved
-subtrees (`LosePushedRemotePath`). That covers a `displacing` row that settles
-as `lost`. Content the volume still holds, at any path, raises nothing: a push
-can write it again, so emptying a mirror folder on purpose stays quiet.
+loss: later verify passes skip a `lost` row. So a `lost` version whose content no
+`present` file of the volume outside the reserved subtrees holds, and no push can
+therefore write again, latches the destination's alarm, the one a verify finding
+latches. Content the volume still holds, at any path, raises nothing, so emptying
+a mirror folder on purpose stays quiet, except for the old version of a file
+edited since its last sync.
 
-A push can mark a row quietly and fail, or be killed, before it writes the
-content again, and the file may then be deleted or changed here, so that no
-push can supply it. Every push therefore looks at the volume's `lost` rows
-(`ListUnacknowledgedLosses`) and latches the alarm for one whose content the
-destination has not got back, no `present` file of the volume holds, and left
-the volume after an operator last acknowledged this destination's alarm.
+The alarm is latched at two moments:
+
+- in the transaction of the mark (`LosePushedRemotePath`), which covers a
+  `displacing` row that settles as `lost`;
+- by every push, which looks at the volume's `lost` rows
+  (`ListUnacknowledgedLosses`). A push can mark a row while the file is still
+  here and then fail or be killed, and the file may be deleted or changed later.
+  Such a row raises the alarm when the destination has not got the content back
+  and it left the volume after an operator last acknowledged this destination's
+  alarm.
+
 Content left in the run that last changed the status of one of its files rows.
 An offloaded row left in its offload run, also once another file takes its
 path, and a run that had not ended at the acknowledgement counts as after it.
