@@ -286,23 +286,17 @@ func TestRemoteObjectFKsEnforced(t *testing.T) {
 	}
 }
 
-// TestMarkRemoteObjectVerifiedUnknownPair: verifying an unrecorded
-// upload errors.
-func TestMarkRemoteObjectVerifiedUnknownPair(t *testing.T) {
-	s := openTestStore(t)
-	ctx := context.Background()
-	if _, err := s.MarkRemoteObjectVerified(ctx, 1, "bucket-a", 1, false); err == nil {
-		t.Fatalf("verify of unrecorded upload succeeded, want error")
-	}
-}
-
 // TestGetRemoteObjectNotFound: the missing pair surfaces as
-// sql.ErrNoRows so callers share the store's IsNotFound convention.
+// sql.ErrNoRows so callers share the store's IsNotFound convention, and
+// takes no verification stamp.
 func TestGetRemoteObjectNotFound(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()
 	_, err := s.GetRemoteObject(ctx, 1, "bucket-a")
 	if !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("err = %v, want sql.ErrNoRows", err)
+	}
+	if stamped, err := s.MarkRemoteObjectVerified(ctx, 1, "bucket-a", 1, false); err != nil || stamped {
+		t.Fatalf("MarkRemoteObjectVerified of a missing pair = %v, %v, want no stamp", stamped, err)
 	}
 }

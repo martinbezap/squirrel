@@ -147,9 +147,9 @@ or changed, then fails and renews no evidence. It stops at once, changing nothin
 more, when a volume's marker can't be read any more: the disk or the server is
 gone.
 
-A pass also counts a file as `unchecked`, on any destination, when something
-else took away its verified mark while the pass ran. The mark stays off until a
-later pass checks the file.
+A pass also counts a file as `unchecked`, on any destination, when its record
+changed while the pass ran, for example because a refused sync took away its
+verified mark. The file is left to a later pass.
 
 A pass first reads each volume's `.squirrel-volume` marker and stops, checking
 nothing, when one is missing: an unmounted disk must not read as every copy

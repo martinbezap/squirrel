@@ -111,8 +111,6 @@ func scanPackPlacement(s rowScanner) (PackPlacement, error) {
 // wasVerified is whether the record held a proof when the pass listed it:
 // such a record is stamped only while it still holds one, so a proof
 // withdrawn since stays withdrawn, and stamped reports whether it was.
-// Returns an error when a record listed without a proof does not exist —
-// verifying an unrecorded upload is a caller bug.
 func (s *Store) MarkRemotePackVerified(ctx context.Context, packID int64, destination string, atNs int64, wasVerified bool) (stamped bool, err error) {
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE remote_packs SET verified_at_ns = ?
@@ -124,9 +122,6 @@ func (s *Store) MarkRemotePackVerified(ctx context.Context, packID int64, destin
 	n, err := res.RowsAffected()
 	if err != nil {
 		return false, fmt.Errorf("mark remote pack verified rows: %w", err)
-	}
-	if n == 0 && !wasVerified {
-		return false, fmt.Errorf("mark remote pack verified: no remote pack for pack %d on %q", packID, destination)
 	}
 	return n > 0, nil
 }
