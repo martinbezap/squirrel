@@ -43,8 +43,6 @@ func onAnOlderCopy(t *testing.T, v twoVolumes) (restore func()) {
 
 func TestRefusedMirrorPushWithdrawsTheProofOfEveryVolume(t *testing.T) {
 	v := setupTwoVolumes(t, config.LayoutMirror)
-	v.addFiles(t, "pics", 30)
-	v.addFiles(t, "docs", 30)
 	restore := onAnOlderCopy(t, v)
 	pics, docs := len(v.files["pics"]), len(v.files["docs"])
 
