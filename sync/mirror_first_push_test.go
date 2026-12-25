@@ -233,22 +233,64 @@ func TestMarkerRefusalOfADestinationSyncedBefore(t *testing.T) {
 }
 
 // TestMirrorRefusesATreeKeptAcrossAReset: a reset drops the records of a
-// mirror's tree, so a push over the kept tree, its last receipt gone, adopts
-// nothing.
+// mirror's tree, so a push over the kept tree, receipts and all, refuses and
+// adopts nothing. Once the tree is moved away, the push writes every file,
+// also when it dies midway and is run again.
 func TestMirrorRefusesATreeKeptAcrossAReset(t *testing.T) {
-	f := setupMirrorFixture(t)
-	f.write(t, "a.txt", "alpha")
-	f.index(t)
-	f.mustPush(t)
-	if _, _, err := f.store.ResetDestination(context.Background(), "usb"); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.RemoveAll(f.dest(IndexDirName)); err != nil {
-		t.Fatal(err)
-	}
+	for _, b := range mirrorBackends {
+		t.Run(b.name, func(t *testing.T) {
+			f := setupMirrorFixtureOn(t, b)
+			f.oneAtATime()
+			f.write(t, "a.txt", "alpha")
+			f.index(t)
+			f.mustPush(t)
+			if _, _, err := f.store.ResetDestination(context.Background(), "usb"); err != nil {
+				t.Fatal(err)
+			}
+			f.write(t, "b.txt", "beta")
+			f.index(t)
 
-	if _, err := f.push(t, Options{}); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "does not adopt") {
-		t.Fatalf("push over the kept tree = %v, want a refusal", err)
+			for _, dryRun := range []bool{true, false} {
+				_, err := f.push(t, Options{DryRun: dryRun})
+				if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "was reset") || strings.Contains(err.Error(), "squirrel recover") {
+					t.Fatalf("push over the kept tree (dry run %v) = %v, want the reset's refusal", dryRun, err)
+				}
+			}
+			if _, err := os.Stat(f.dest("b.txt")); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("the refused push wrote b.txt: %v", err)
+			}
+			if len(f.rows(t)) != 0 {
+				t.Fatalf("the refused push recorded %+v", f.rows(t))
+			}
+
+			f.moveAwayAllButTheMarker(t)
+			if rep, err := f.pushCrashing(t, func(c transportCall) bool {
+				return c.op == "rename" && strings.Contains(c.name, StagingDirName+"/run-")
+			}, crashAfter); !crashedOn(rep, err) {
+				t.Fatalf("crashing push = %v, want the injected crash", err)
+			}
+			f.mustPush(t)
+			f.checkInvariants(t, nil)
+		})
+	}
+}
+
+// moveAwayAllButTheMarker empties the volume's directory on the destination
+// into a directory beside the root.
+func (f *mirrorFixture) moveAwayAllButTheMarker(t *testing.T) {
+	t.Helper()
+	entries, err := os.ReadDir(f.dest(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	away := t.TempDir()
+	for _, e := range entries {
+		if e.Name() == volmark.MarkerName {
+			continue
+		}
+		if err := os.Rename(f.dest(e.Name()), filepath.Join(away, e.Name())); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
