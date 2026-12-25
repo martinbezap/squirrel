@@ -35,7 +35,9 @@ func onAnOlderCopy(t *testing.T, v twoVolumes) (restore func()) {
 	t.Helper()
 	v.mustPush(t, "pics")
 	v.mustPush(t, "docs")
-	return lostRoots[len(lostRoots)-1].lose(t, v)
+	restore = lostRoots[len(lostRoots)-1].lose(t, v)
+	v.files["docs"]["c.bin"] = v.files["pics"]["c.bin"]
+	return restore
 }
 
 func TestRefusedMirrorPushWithdrawsTheProofOfEveryVolume(t *testing.T) {
@@ -43,7 +45,7 @@ func TestRefusedMirrorPushWithdrawsTheProofOfEveryVolume(t *testing.T) {
 	v.addFiles(t, "pics", 30)
 	v.addFiles(t, "docs", 30)
 	restore := onAnOlderCopy(t, v)
-	pics, docs := len(v.files["pics"]), len(v.files["docs"])+1
+	pics, docs := len(v.files["pics"]), len(v.files["docs"])
 
 	_, err := v.dryRun(t, "pics")
 	if !errors.Is(err, ErrRefused) || strings.Contains(err.Error(), proofIsGone) {
@@ -102,4 +104,14 @@ func TestRefusedMirrorPushWithdrawsTheProofOfPackedRecords(t *testing.T) {
 	}
 	v.requireFreeable(t, "pics", 0)
 	v.requireFreeable(t, "docs", 0)
+}
+
+func TestRefusedSftpMirrorPromisesNoProof(t *testing.T) {
+	v := setupTwoVolumes(t, config.LayoutMirror)
+	v.dest.Type = "sftp"
+	h := &mirrorHandler{destinationRoot: newDestinationRoot(v.store, v.dest, "pics"), vol: v.vols["pics"]}
+	err := h.foreignHistory(context.Background(), 1, true)
+	if !errors.Is(err, ErrRefused) || strings.Contains(err.Error(), proofIsGone) {
+		t.Fatalf("refusal = %v, want one without a word about the proof", err)
+	}
 }
