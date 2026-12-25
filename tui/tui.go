@@ -142,8 +142,6 @@ func (m *rootModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// fetch the moment the user does switch.
 		return m, tea.Batch(tick(), forwardTick(m.activeScreen(), msg))
 
-	// A count can land while another screen is up, and the dashboard starts no
-	// next one before it has.
 	case dashboardCountMsg:
 		_, cmd := m.dashboard.Update(msg)
 		return m, cmd

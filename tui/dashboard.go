@@ -517,8 +517,8 @@ func (m *dashboardModel) countOffload() tea.Cmd {
 	}
 }
 
-// applyCount takes over the tallies of a count. A failed one drops the earlier
-// tallies, so DURABLE reads unknown rather than what was true before.
+// applyCount takes over the tallies of a count. A failed count drops the
+// earlier ones, so that DURABLE reads unknown until a count succeeds.
 func (m *dashboardModel) applyCount(msg dashboardCountMsg) {
 	m.counting, m.ticksSinceCount = false, 0
 	m.countErr = msg.err

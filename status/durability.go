@@ -62,8 +62,6 @@ func evidenceStale(d *Durability) bool {
 	return *d.EvidenceAge > d.MaxEvidenceAge
 }
 
-// requiredLevel scores an offload-required target: amber while offload would
-// refuse a file there.
 func requiredLevel(answer Durable) Level {
 	switch answer {
 	case DurableYes:
@@ -84,8 +82,8 @@ func coveredAnswer(localContent, covered bool) Durable {
 	return DurableNo
 }
 
-// unrequiredLevel scores a target offload does not gate on: green when healthy
-// and neutral otherwise, so it never escalates "am I safe?".
+// unrequiredLevel is green or neutral: offload never asks such a target, so it
+// never escalates "am I safe?".
 func unrequiredLevel(d *Durability) Level {
 	if d.Durable == DurableYes && !d.Stale {
 		return LevelOK

@@ -127,8 +127,8 @@ func sortedVolumeNames(cfg *config.Config) []string {
 // grid shows the configured coverage rather than a blank line.
 func buildVolume(ctx context.Context, s *store.Store, cfg *config.Config, self store.Node, alarmByDest map[string]store.DestinationAlarm, vol *config.Volume, refusal offload.KeyRefusal, now time.Time, opts Options) (VolumeStatus, error) {
 	vs := VolumeStatus{Name: vol.Name, Path: vol.Path}
-	// Applicable reflects the config policy, not whether a tally ran, so a
-	// never-indexed volume still reports "has a policy".
+	// Applicable reflects the config policy, so a never-indexed volume still
+	// reports "has a policy".
 	vs.Offload.Applicable = len(vol.OffloadRequires) > 0
 	_, statErr := os.Stat(vol.Path)
 	vs.FolderMissing = errors.Is(statErr, fs.ErrNotExist)
@@ -170,8 +170,6 @@ func buildVolume(ctx context.Context, s *store.Store, cfg *config.Config, self s
 	return vs, nil
 }
 
-// offloadTally is the volume's offload tally: the known one when opts carries
-// tallies, else a count made now.
 func offloadTally(ctx context.Context, s *store.Store, cfg *config.Config, vol *config.Volume, volID int64, refusal offload.KeyRefusal, opts Options) (OffloadReadiness, error) {
 	applicable := len(vol.OffloadRequires) > 0
 	if opts.KnownTallies != nil {

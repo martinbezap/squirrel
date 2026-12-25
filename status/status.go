@@ -501,7 +501,6 @@ type OffloadReadiness struct {
 	Pending bool
 }
 
-// durableOn is the DURABLE cell of an offload-required target by this tally.
 func (o OffloadReadiness) durableOn(target string) Durable {
 	switch {
 	case o.Pending:
