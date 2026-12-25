@@ -176,6 +176,7 @@ func printRecoveryPlan(out io.Writer, cfg *config.Config, plan recoverPlan, opts
 	fmt.Fprintf(out, "\nphase 1 — install the index\n")
 	fmt.Fprintf(out, "  fetch %s (%s) and make it the live index.\n", plan.chosen.Name, snapshotAge(plan.chosen, now))
 	fmt.Fprintf(out, "  any existing index is preserved beside it, not deleted.\n")
+	fmt.Fprintf(out, "  refuses when the new index would forget offloaded files.\n")
 
 	fmt.Fprintf(out, "\nphase 2 — restore the volumes (%d)\n", len(plan.volumes))
 	for _, v := range plan.volumes {
@@ -454,7 +455,7 @@ func restorePlannedVolumes(cmd *cobra.Command, cfg *config.Config, plan recoverP
 	}
 	unknown, err := unknownVolumes(cmd, cfg, plan, empty)
 	if err != nil {
-		return err
+		return errors.Join(append(failed, err)...)
 	}
 	advice := ""
 	if len(failed) > 0 {
