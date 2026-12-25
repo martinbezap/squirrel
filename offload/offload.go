@@ -383,7 +383,7 @@ func requireRunOpen(ctx context.Context, s *store.Store, runID int64) error {
 		return fmt.Errorf("%w: read offload run %d: %w", errRunNotOpen, runID, err)
 	}
 	if run.Status != store.RunStatusRunning {
-		return fmt.Errorf("%w: offload run %d was ended while offload was working and is now %s; run offload again",
+		return fmt.Errorf("%w: run %d was ended from outside and is now %s; run offload again",
 			errRunNotOpen, runID, run.Status)
 	}
 	return nil

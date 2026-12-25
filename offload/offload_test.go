@@ -723,7 +723,7 @@ func TestOffloadStopsWhenItsRunWasEnded(t *testing.T) {
 	}
 
 	rep, err := Offload(context.Background(), s, root, requireT1(holdsAll("t1")))
-	if err == nil || !strings.Contains(err.Error(), "was ended while offload was working") {
+	if err == nil || !strings.Contains(err.Error(), "was ended from outside") {
 		t.Errorf("err = %v, want it to say that the run was ended", err)
 	}
 	if len(rep.Results) != 1 || rep.Offloaded != 1 {
