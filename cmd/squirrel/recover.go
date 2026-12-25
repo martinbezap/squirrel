@@ -54,7 +54,7 @@ func newRecoverCmd() *cobra.Command {
 	cmd.Flags().StringVar(&snapshot, "snapshot", "", "index snapshot filename to install (default: the newest found)")
 	cmd.Flags().BoolVar(&execute, "execute", false, "carry out the plan instead of only describing it")
 	cmd.Flags().BoolVar(&assumeOK, "yes", false, "answer every phase confirmation with yes (for a rehearsed, unattended recovery)")
-	cmd.Flags().BoolVar(&force, "force", false, "skip the running-agent check when installing the index")
+	cmd.Flags().BoolVar(&force, "force", false, "install the index although an agent holds the current one open, or the new one forgets files it records as offloaded")
 	return cmd
 }
 
@@ -344,10 +344,16 @@ func recoverIndexPhase(cmd *cobra.Command, cfg *config.Config, plan recoverPlan,
 	// DB another process holds open, and preserves the outgoing one. Calling
 	// it rather than reimplementing is the point of the verb: the guided
 	// flow sequences the mechanisms, it does not fork them.
-	withdraw := func(snapshot string) error {
+	prepare := func(snapshot string) error {
+		if err := guardFreedFiles(cmd, cfg, plan, opts, dbPath, snapshot); err != nil {
+			return err
+		}
 		return store.WithdrawSnapshotProof(cmd.Context(), snapshot, plan.dest.Name)
 	}
-	if err := runDBRestore(cmd, staged, opts.Force, withdraw); err != nil {
+	switch err := runDBRestore(cmd, staged, opts.Force, prepare); {
+	case errors.Is(err, errInstallDeclined):
+		return false, nil
+	case err != nil:
 		return false, fmt.Errorf("install recovered index: %w", err)
 	}
 	recordRecovery(cmd, plan)
