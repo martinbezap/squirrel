@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
@@ -38,18 +39,33 @@ func requireT1(machines map[string]AskHeld) Options {
 	return Options{Name: volName, Paths: []string{"."}, Require: []string{"t1"}, Machines: machines}
 }
 
-// TestTargetWithoutAWayToAskFreesNothing: a name the config declares neither as
-// a destination nor as a node refuses a file that its records pass.
-func TestTargetWithoutAWayToAskFreesNothing(t *testing.T) {
+// TestNameDeclaredNowhereRefusesTheWholeOffload: a required name that is neither
+// a destination nor a node refuses before a run opens and before a machine is
+// asked, whatever the records hold.
+func TestNameDeclaredNowhereRefusesTheWholeOffload(t *testing.T) {
 	s, root := pushedToT1(t, "a.txt")
-
-	rep, err := Offload(context.Background(), s, root, requireT1(nil))
-	if err != nil {
-		t.Fatal(err)
+	recordDestinationPush(t, s, testVolume(t, s).ID, "usb")
+	asked := func(context.Context, syncproto.HeldRequest) ([]syncproto.HeldAnswer, error) {
+		t.Error("a machine was asked")
+		return nil, errors.New("asked")
 	}
-	f := oneFailure(t, oneResult(t, rep, "a.txt", OutcomeNotDurable), "t1", FailureNoAnswer)
-	if !strings.Contains(f.Summary, "the config names no machine t1 to ask") {
-		t.Errorf("summary = %q", f.Summary)
+	cases := map[string]Options{
+		"fresh proof":                {},
+		"proof older than the limit": {MaxEvidenceAge: time.Nanosecond},
+		"dry run":                    {DryRun: true},
+	}
+	runs := countRuns(t, s)
+	for name, opts := range cases {
+		opts.Name, opts.Paths, opts.Require = volName, []string{"."}, []string{"t1", "usb"}
+		opts.Machines = map[string]AskHeld{"t1": asked}
+		rep, err := Offload(context.Background(), s, root, opts)
+		want := `offload_requires target "usb" is declared neither as a destination nor as a node, so nothing is freed`
+		if err == nil || !strings.Contains(err.Error(), want) || len(rep.Results) != 0 || rep.RunID != 0 {
+			t.Errorf("%s: report = %+v, err = %v; want the refusal and no verdict", name, rep, err)
+		}
+	}
+	if got := countRuns(t, s); got != runs {
+		t.Errorf("runs = %d, want %d", got, runs)
 	}
 	mustExist(t, filepath.Join(root, "a.txt"))
 }

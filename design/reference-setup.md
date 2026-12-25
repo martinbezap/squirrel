@@ -112,11 +112,12 @@ connection to nas, the laptop frees nothing. `status` counts from the records
 alone.
 
 A receive-only node (htpc) pushes nowhere, so it frees nothing by offload, and
-it can have no `offload_requires` today. If it names cloudbox or nas anyway,
-`squirrel offload` refuses every file with "this machine has never pushed the
-volume to cloudbox itself" (or "to nas itself"), whatever nas reported about
-it, and `squirrel status` stays amber until the name is out or the machine
-pushes there. To free files there, give it a target of its own to push to.
+it can have no `offload_requires` today. Its config declares neither cloudbox
+nor nas, so if it names one anyway, `squirrel offload` stops and says so. Even
+with a `[nodes.nas]` entry it would refuse every file with "this machine has
+never pushed the volume to nas itself", whatever nas reported about it.
+`squirrel status` stays amber until the name is out or the machine pushes there.
+To free files there, give it a target of its own to push to.
 
 ## The kopia leg: implementation independence
 

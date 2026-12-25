@@ -68,10 +68,13 @@ loading again, take the name out of `offload_requires`, or name a destination
 that can prove files: a mirror on a `local` disk, a
 [packed](/squirrel/layouts/packed/) destination or a peer node.
 
-A refusal you see therefore means **not yet**, with two exceptions. A name that
-the config declares neither as a destination nor as a node refuses until you
-declare it or take it out of `offload_requires`. A packed destination can hold
-files that landed without a fingerprint, because its sftp server
+A name that the config declares neither as a destination nor as a node also
+loads. `offload` then stops with an error that says so, until you declare the name
+or take it out of `offload_requires`.
+
+A refusal you see therefore means **not yet**, with one exception. A packed
+destination can hold files that landed without a fingerprint, because its sftp
+server
 [ran no hash command](/squirrel/guides/verification/#servers-without-a-hash-command):
 squirrel only finds that out when it pushes there.
 :::
@@ -162,11 +165,9 @@ next start and [`squirrel runs fail`](/squirrel/reference/cli/#squirrel-runs-fai
 ends by hand. A `--dry-run` opens no run, so an endpoint that leads back shows
 only in the real run.
 
-A node that can't be reached, or gives no answer, frees nothing. So does a name
-in `offload_requires` that the config declares neither as a destination nor as a
-node: it still loads, and offload refuses every file. A destination is never
-asked. Its records alone decide, so a volume that requires only destinations
-offloads without the network.
+A node that can't be reached, or gives no answer, frees nothing. A destination is
+never asked. Its records alone decide, so a volume that requires only
+destinations offloads without the network.
 
 The question only reads. `--dry-run` asks it in the same way and writes nothing
 on either machine. [`squirrel status`](/squirrel/reference/cli/#squirrel-status)
@@ -228,7 +229,6 @@ The causes, in the order the gate applies them, and then those of
 | **the node is freeing files of this volume** | The node has an offload of the volume open. Run offload again when it has ended. [A required node is asked](#a-required-node-is-asked) lists what else reads like this. |
 | **can't be reached** | No connection to the node. |
 | **gave no answer** | The node answered with an error, which the coordinates line shows. `status 404` means that it runs an older squirrel. |
-| **the config names no machine to ask** | A name in `offload_requires` that is neither a destination nor a node here. |
 
 ## Evidence staleness (opt-in)
 

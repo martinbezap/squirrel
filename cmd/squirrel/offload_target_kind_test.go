@@ -288,20 +288,40 @@ func TestCLIRestoreFromADestinationThatWasAPeer(t *testing.T) {
 	}
 }
 
-// TestCLIOffloadRefusesAMachineGoneFromTheConfig: the node and its sync_to are
-// taken out, and its name stays in offload_requires.
-func TestCLIOffloadRefusesAMachineGoneFromTheConfig(t *testing.T) {
-	f := newRetargetFixture(t)
-	f.asPeer(f.peerURL)
-	f.addAndSync("pics", f.volume, "a.txt")
-
-	f.gone()
-	out := f.run("offload", "pics", "a.txt")
-	if _, err := os.Stat(filepath.Join(f.volume, "a.txt")); err != nil {
-		t.Fatalf("offload freed a file on the proof of a machine the config doesn't name:\n%s", out)
+// TestCLIOffloadRefusesANameGoneFromTheConfig: the target and its sync_to are
+// taken out, and its name stays in offload_requires. The whole offload is
+// refused, whether the name was a node or a disk.
+func TestCLIOffloadRefusesANameGoneFromTheConfig(t *testing.T) {
+	before := map[string]func(retargetFixture){
+		"a node": func(f retargetFixture) {
+			f.asPeer(f.peerURL)
+			f.addAndSync("pics", f.volume, "a.txt")
+		},
+		"a disk": func(f retargetFixture) {
+			f.asDestination()
+			f.addAndSync("pics", f.volume, "a.txt", "--init")
+		},
 	}
-	if !strings.Contains(out, "the config names no machine hub to ask, so nothing is freed on its proof") {
-		t.Errorf("refusal doesn't say the config names no machine:\n%s", out)
+	for was, sendThere := range before {
+		t.Run(was, func(t *testing.T) {
+			f := newRetargetFixture(t)
+			sendThere(f)
+
+			f.gone()
+			for _, args := range [][]string{{"a.txt"}, {"a.txt", "--dry-run"}} {
+				out, err := runCLIExpectErr(t, append([]string{"--config", f.configPath, "offload", "pics"}, args...)...)
+				want := `offload_requires target "hub" is declared neither as a destination nor as a node, so nothing is freed`
+				if err == nil || !strings.Contains(err.Error(), want) {
+					t.Errorf("offload %v: %v\n%s", args, err, out)
+				}
+			}
+			if _, err := os.Stat(filepath.Join(f.volume, "a.txt")); err != nil {
+				t.Errorf("offload freed a file on the proof of a name the config doesn't declare: %v", err)
+			}
+			if runs := f.run("runs"); strings.Contains(runs, "offload") {
+				t.Errorf("a refused offload opened a run:\n%s", runs)
+			}
+		})
 	}
 }
 

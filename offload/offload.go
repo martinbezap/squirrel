@@ -58,8 +58,8 @@ type Options struct {
 	// that needs a key is deleted.
 	KeyRefusal KeyRefusal
 	// Machines holds, per peer node name, the way to ask that node which of
-	// the files it still has. A required target that is in neither
-	// RequireDests nor Machines frees nothing.
+	// the files it still has. Offload refuses to run while a required target is
+	// in neither RequireDests nor Machines.
 	Machines map[string]AskHeld
 	// MaxEvidenceAge, when positive, refuses any required target whose
 	// durability evidence was last re-verified longer ago than this in
@@ -165,7 +165,7 @@ func Offload(ctx context.Context, s *store.Store, root string, opts Options) (re
 	if err != nil {
 		return Report{}, err
 	}
-	if err := checkTargetsCanGate(opts.Require, opts.RequireDests); err != nil {
+	if err := checkTargetsCanGate(opts.Require, opts.RequireDests, opts.Machines); err != nil {
 		return Report{}, err
 	}
 	vol, err := resolveVolume(ctx, s, opts.Name, root)

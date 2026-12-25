@@ -89,10 +89,6 @@ func (a *asker) confirm(ctx context.Context, target string, rows []store.FileRow
 // ask returns the machine's answers, or the refusal that stands for all of
 // them when there are none. A cancelled command returns the error.
 func (a *asker) ask(ctx context.Context, target string, req syncproto.HeldRequest) ([]syncproto.HeldAnswer, *Failure, error) {
-	if a.machines[target] == nil {
-		f := noMachineFailure(target)
-		return nil, &f, nil
-	}
 	if f, ok := a.silent[target]; ok {
 		return nil, &f, nil
 	}
@@ -138,14 +134,4 @@ func noAnswerFailure(target string, err error) Failure {
 	f.Summary = fmt.Sprintf("%s gave no answer about the files it still has, so nothing is freed on its proof", target)
 	f.Advice = fmt.Sprintf(`fix what %s reports below; "status 404" means that it runs an older squirrel and needs the update`, target)
 	return f
-}
-
-func noMachineFailure(target string) Failure {
-	return Failure{
-		Target:  target,
-		Kind:    FailureNoAnswer,
-		Summary: fmt.Sprintf("the config names no machine %s to ask, so nothing is freed on its proof", target),
-		Advice:  fmt.Sprintf("declare %s under [nodes], or take it out of offload_requires", target),
-		Detail:  fmt.Sprintf("the config declares neither [nodes.%s] nor [destinations.%s]", target, target),
-	}
 }
