@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"sort"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/status"
+	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/sync"
 )
 
@@ -53,16 +55,22 @@ func runVerify(cmd *cobra.Command, destName string) error {
 	defer s.Close()
 
 	out := cmd.OutOrStdout()
-	var anyFailed bool
+	var anyFailed, anyRefused bool
 	for _, name := range names {
 		rep, err := sync.VerifyRemote(cmd.Context(), s, cfg.Destinations[name])
 		printVerifyReport(out, cmd.ErrOrStderr(), rep, err)
-		if err != nil || !rep.Clean() {
+		switch {
+		case errors.Is(err, store.ErrVerifyRunning):
+			anyRefused = true
+		case err != nil || !rep.Clean():
 			anyFailed = true
 		}
 	}
-	if anyFailed {
+	switch {
+	case anyFailed:
 		return fmt.Errorf("one or more destinations failed verification")
+	case anyRefused:
+		return fmt.Errorf("one or more destinations were not checked")
 	}
 	return nil
 }
@@ -108,8 +116,8 @@ func printVerifyReport(out, errOut io.Writer, rep sync.RemoteVerifyReport, runEr
 		return
 	}
 	if rep.Paths > 0 {
-		fmt.Fprintf(out, "verify %s: run=%d copies=%d reread=%d changed=%d missing=%d\n",
-			rep.Destination, rep.RunID, rep.Paths, rep.PathsReread, len(rep.PathsChanged), len(rep.PathsMissing))
+		fmt.Fprintf(out, "verify %s: run=%d copies=%d reread=%d changed=%d missing=%d unchecked=%d\n",
+			rep.Destination, rep.RunID, rep.Paths, rep.PathsReread, len(rep.PathsChanged), len(rep.PathsMissing), rep.Unchecked)
 		printVerifyAlarmTransition(out, errOut, rep)
 		return
 	}

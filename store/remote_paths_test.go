@@ -332,13 +332,13 @@ func TestListStoredRemotePathsRotatesByVerification(t *testing.T) {
 	if got := ids(); len(got) != 2 || got[0] != second || got[1] != first {
 		t.Fatalf("order = %v, want the never-verified %d before %d", got, second, first)
 	}
-	if stamped, err := s.RecordRemotePathVerified(ctx, second, "abc", 9); err != nil || !stamped {
+	if stamped, err := s.RecordRemotePathVerified(ctx, second, "abc", 9, false); err != nil || !stamped {
 		t.Fatalf("RecordRemotePathVerified = %t, %v", stamped, err)
 	}
 	if got := ids(); got[0] != first || got[1] != second {
 		t.Fatalf("order after re-reading %d = %v", second, got)
 	}
-	if stamped, err := s.RecordRemotePathVerified(ctx, second, "def", 10); err != nil || stamped {
+	if stamped, err := s.RecordRemotePathVerified(ctx, second, "def", 10, false); err != nil || stamped {
 		t.Fatalf("a read replaced the checksum it should re-confirm: %t, %v", stamped, err)
 	}
 }
