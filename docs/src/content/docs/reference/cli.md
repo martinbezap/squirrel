@@ -236,7 +236,8 @@ this machine has never pushed the volume to s3archive itself: sync it there from
 **unknown**. A `MISSING` of `—` is not zero: it means nothing here records what
 that place holds, which is the normal reading for a machine that pushes *to* this
 one, and for a destination that has recorded no durability for this volume yet,
-or whose record [`recover`](#squirrel-recover) stopped counting.
+or whose record [`recover`](#squirrel-recover) or
+[`db restore`](#squirrel-db-restore) stopped counting.
 
 `LAST CHANGE` is when content there last moved as far as this machine knows.
 `LAST VERIFIED` is the age of the *oldest* verification behind that place's
@@ -863,6 +864,12 @@ squirrel db restore <snapshot>
 Exactly one positional — the snapshot path. Refuses if the snapshot path equals
 the live DB path, or if the snapshot schema version differs from the binary's
 schema version.
+
+It installs a copy of the snapshot with the verification time removed from
+everything it records about destinations and machines, as
+[`recover`](#squirrel-recover) does, so `offload` frees nothing until
+`squirrel verify` and `squirrel sync` renew them. The file you pass stays as it
+is.
 
 | Flag | Default | Meaning |
 |---|---|---|

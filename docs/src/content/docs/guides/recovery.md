@@ -313,10 +313,9 @@ ride-along snapshot and swap it in as the live index with
 [`squirrel db restore`](/squirrel/reference/cli/#squirrel-db). `runs` and `query`
 answer immediately against the recovered catalog.
 
-`db restore` installs the snapshot as it is, with the proof it held when it was
-taken. Run `squirrel verify` for every destination and sync to every machine
-before you offload. One pass over a local mirror reads back only a tenth of what
-is stored, so it can miss damage.
+`db restore` installs a copy of the snapshot with its proof withdrawn, as
+`recover` does, and leaves your file as it is.
+[Renew the proof](#renew-the-proof-before-you-offload) before you offload.
 
 A file [offloaded](/squirrel/guides/offloading/) after that snapshot was taken is
 `present` in it and gone from disk. Bring it back with

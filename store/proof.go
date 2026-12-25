@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 )
 
 // withdrawProof clears the times that make records count: the offload gate and
@@ -14,16 +15,23 @@ var withdrawProof = []string{
 	`UPDATE remote_paths SET verified_at_ns = NULL`,
 }
 
-// WithdrawSnapshotProof withdraws, in the index snapshot at path, the proof
-// about every target, in all volumes. The records, their checksums
-// and the runs stay. A push to a peer or a verify pass over a destination
-// sets the times again. The change applies whole or not at all, and is written
-// into the file at path itself.
-func WithdrawSnapshotProof(ctx context.Context, path string) error {
+// WithdrawSnapshotProof writes the index snapshot at snapshot to path, a new
+// file, and withdraws there the proof about every target, in all volumes. The
+// records, their checksums and the runs stay. A push to a peer or a verify pass
+// over a destination sets the times again.
+func WithdrawSnapshotProof(ctx context.Context, snapshot, path string) error {
 	if err := validateDBPath(path); err != nil {
 		return err
 	}
-	db, err := openSQLite(path + "?_txlock=immediate")
+	source, err := openSQLite("file:" + filepath.ToSlash(snapshot) + "?mode=ro")
+	if err != nil {
+		return err
+	}
+	defer source.Close()
+	if _, err := source.ExecContext(ctx, `VACUUM INTO ?`, path); err != nil {
+		return fmt.Errorf("copy snapshot %s: %w", snapshot, err)
+	}
+	db, err := openSQLite(path)
 	if err != nil {
 		return err
 	}

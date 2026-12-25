@@ -458,14 +458,19 @@ func (m lostMachine) refuseProofChanges(t *testing.T) {
 		t.Fatalf("snapshots on backup = %v, %v", snapshots, err)
 	}
 	for _, snapshot := range snapshots {
-		db, err := sql.Open("sqlite", snapshot)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, err = db.Exec(`CREATE TRIGGER refuse BEFORE UPDATE ON destination_run_ids BEGIN SELECT RAISE(ABORT, 'refused'); END`)
-		if closeErr := db.Close(); err != nil || closeErr != nil {
-			t.Fatal(err, closeErr)
-		}
+		refuseChangesToProof(t, snapshot)
+	}
+}
+
+func refuseChangesToProof(t *testing.T, snapshot string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`CREATE TRIGGER refuse BEFORE UPDATE ON destination_run_ids BEGIN SELECT RAISE(ABORT, 'refused'); END`)
+	if closeErr := db.Close(); err != nil || closeErr != nil {
+		t.Fatal(err, closeErr)
 	}
 }
 
