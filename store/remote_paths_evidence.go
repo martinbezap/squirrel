@@ -56,11 +56,15 @@ func (s *Store) storedRemotePaths(ctx context.Context, where string, args ...any
 // lowercase hex, at atNs, and reports whether it did. A row that already
 // records a checksum must record this one — a read never replaces the
 // fingerprint it re-confirms — and a row a push moved since is left alone.
-func (s *Store) RecordRemotePathVerified(ctx context.Context, id int64, checksum string, atNs int64) (bool, error) {
+// wasVerified is whether the row held a proof when the pass listed it: such a
+// row is stamped only while it still holds one, so a proof withdrawn since
+// stays withdrawn.
+func (s *Store) RecordRemotePathVerified(ctx context.Context, id int64, checksum string, atNs int64, wasVerified bool) (bool, error) {
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE remote_paths SET checksum_algo = ?, checksum = ?, verified_at_ns = ?
 		WHERE id = ? AND state IN ('live', 'displaced') AND (checksum IS NULL OR checksum = ?)
-	`, ChecksumAlgoBlake3, checksum, atNs, id, checksum)
+		  AND (NOT ? OR verified_at_ns IS NOT NULL)
+	`, ChecksumAlgoBlake3, checksum, atNs, id, checksum, wasVerified)
 	if err != nil {
 		return false, fmt.Errorf("record verification of remote path %d: %w", id, err)
 	}

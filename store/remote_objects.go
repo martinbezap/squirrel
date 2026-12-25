@@ -111,24 +111,27 @@ func (s *Store) GetRemoteObject(ctx context.Context, contentID int64, destinatio
 
 // MarkRemoteObjectVerified stamps verified_at_ns after a verification
 // pass re-read the server checksum and found it equal to the recorded
-// one. Returns an error when no record exists for the pair — verifying
-// an unrecorded upload is a caller bug.
-func (s *Store) MarkRemoteObjectVerified(ctx context.Context, contentID int64, destination string, atNs int64) error {
+// one. wasVerified is whether the record held a proof when the pass listed
+// it: such a record is stamped only while it still holds one, so a proof
+// withdrawn since stays withdrawn, and stamped reports whether it was.
+// Returns an error when a record listed without a proof does not exist —
+// verifying an unrecorded upload is a caller bug.
+func (s *Store) MarkRemoteObjectVerified(ctx context.Context, contentID int64, destination string, atNs int64, wasVerified bool) (stamped bool, err error) {
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE remote_objects SET verified_at_ns = ?
-		WHERE content_id = ? AND destination = ?
-	`, atNs, contentID, destination)
+		WHERE content_id = ? AND destination = ? AND (NOT ? OR verified_at_ns IS NOT NULL)
+	`, atNs, contentID, destination, wasVerified)
 	if err != nil {
-		return fmt.Errorf("mark remote object verified: %w", err)
+		return false, fmt.Errorf("mark remote object verified: %w", err)
 	}
 	n, err := res.RowsAffected()
 	if err != nil {
-		return fmt.Errorf("mark remote object verified rows: %w", err)
+		return false, fmt.Errorf("mark remote object verified rows: %w", err)
 	}
-	if n == 0 {
-		return fmt.Errorf("mark remote object verified: no remote object for content %d on %q", contentID, destination)
+	if n == 0 && !wasVerified {
+		return false, fmt.Errorf("mark remote object verified: no remote object for content %d on %q", contentID, destination)
 	}
-	return nil
+	return n > 0, nil
 }
 
 // WithdrawRemoteObjectVerification clears verified_at_ns after a

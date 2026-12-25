@@ -70,7 +70,7 @@ func offloadKeeps(t *testing.T, s *store.Store, src, rel string, dest *config.De
 		t.Fatalf("offload: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(src, rel)); err != nil {
-		t.Errorf("offload removed %s although a check could not read its copy: %+v", rel, rep.Results)
+		t.Errorf("offload removed %s, whose copy has no proof: %+v", rel, rep.Results)
 	}
 }
 
