@@ -284,8 +284,9 @@ squirrel restore photos --from cloudbox --in-place
 
 The restore replaces a file edited since the last index, and keeps the edited one
 under `.squirrel-restore-history/`. Then run `recover` again. For files that
-can't be restored, or don't fit on the disk, add `--force`: it lists them, keeps the replaced index beside the new one,
-and asks once more (`--yes` answers that too). `--force` also replaces an index
+can't be restored, or don't fit on the disk, add `--force`: it lists them, keeps
+the replaced index beside the new one, and asks once more (`--yes` answers that
+too). `--force` also replaces an index
 that can't be read, and says that its offloaded files weren't checked.
 
 A freed file whose path got a new file afterwards isn't part of this check, like
