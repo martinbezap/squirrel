@@ -41,9 +41,9 @@ type layout[O operations] interface {
 	// foreignHistory is the refusal for a last success at runID that left
 	// no landing evidence on a destination that is no fresh start.
 	foreignHistory(runID int64) error
-	// firstPush gates a push of a volume that never synced to the
-	// destination, from watermark 0, on what the destination already
-	// holds: nil, or the refusal.
+	// firstPush gates a push of a volume that has not synced to the
+	// destination since its last reset, from watermark 0, on what the
+	// destination already holds: nil, or the refusal.
 	firstPush(ctx context.Context, volumeID int64) error
 	// reconcile settles, once at push start, whatever an earlier push left
 	// in flight on the destination, so translate reads settled records.
@@ -210,14 +210,12 @@ func planPush[O operations](ctx context.Context, t pushTarget, l layout[O], volI
 
 // pushWatermark applies the watermark rule every layout shares:
 //
-//  1. no successful sync of this (volume, destination): 0, once the
-//     layout's firstPush gate passes;
+//  1. no successful sync of this (volume, destination) since the
+//     destination's last reset: 0, once the layout's firstPush gate passes;
 //  2. the last success left its landing evidence: that run's id;
-//  3. the evidence is absent and the destination was reset since that run:
-//     as with no successful sync;
-//  4. the evidence is absent but the destination is a fresh start
+//  3. the evidence is absent but the destination is a fresh start
 //     (freshStart): 0;
-//  5. otherwise refuse, because a delta computed against a history this
+//  4. otherwise refuse, because a delta computed against a history this
 //     destination no longer shows would silently skip content; with
 //     withdraw set, the destination's records lose their proof.
 func pushWatermark[O operations](ctx context.Context, t pushTarget, l layout[O], volID int64, withdraw bool) (int64, error) {
@@ -228,19 +226,19 @@ func pushWatermark[O operations](ctx context.Context, t pushTarget, l layout[O],
 	if err != nil {
 		return 0, fmt.Errorf("lookup last successful sync of %s: %w", t.dest.Name, err)
 	}
-	landed, err := l.landed(ctx, last.ID)
-	if err != nil {
-		return 0, fmt.Errorf("destination %q: look up the landing evidence of run %d: %w", t.dest.Name, last.ID, err)
-	}
-	if landed {
-		return last.ID, nil
-	}
 	reset, err := t.store.LatestDestinationResetRunID(ctx, t.dest.Name)
 	if err != nil {
 		return 0, err
 	}
 	if reset > last.ID {
 		return 0, l.firstPush(ctx, volID)
+	}
+	landed, err := l.landed(ctx, last.ID)
+	if err != nil {
+		return 0, fmt.Errorf("destination %q: look up the landing evidence of run %d: %w", t.dest.Name, last.ID, err)
+	}
+	if landed {
+		return last.ID, nil
 	}
 	fresh, err := freshStart(ctx, t, l)
 	if err != nil {

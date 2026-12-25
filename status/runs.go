@@ -54,6 +54,20 @@ func newestPush(kind TargetKind, find func(store.PushKind) (store.Run, error)) (
 	return newest, nil
 }
 
+// coverageAge is the age of lastSync, or nil when there is none. For a target
+// this node syncs to, a sync from before the destination's last reset counts
+// as none.
+func coverageAge(ctx context.Context, s *store.Store, t TargetStatus, lastSync *store.Run, now time.Time) (*time.Duration, error) {
+	if lastSync == nil || !t.SyncTarget {
+		return ageOf(lastSync, now), nil
+	}
+	reset, err := s.LatestDestinationResetRunID(ctx, t.Name)
+	if err != nil || reset > lastSync.ID {
+		return nil, err
+	}
+	return ageOf(lastSync, now), nil
+}
+
 // lastIndexAge returns the age of the volume's most recent successful (or
 // partial) index run, or nil when it has never been indexed.
 func lastIndexAge(ctx context.Context, s *store.Store, volID int64, now time.Time) (*time.Duration, error) {

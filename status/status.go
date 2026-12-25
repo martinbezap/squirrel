@@ -300,7 +300,8 @@ type TargetStatus struct {
 	Cadence time.Duration
 	// LastSyncAgo is the age of the most recent successful sync to this
 	// target, or nil when this node has never successfully synced it (or
-	// never pushes to it — a relayed target).
+	// never pushes to it — a relayed target). For a SyncTarget, a sync from
+	// before the destination's last reset counts as none.
 	LastSyncAgo *time.Duration
 	// Standing is the target's standing state (alarm / refused /
 	// needs-bootstrap / none).
