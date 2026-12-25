@@ -273,6 +273,21 @@ func TestRecoverKeepsNoProofOfALossFoundAfterThePush(t *testing.T) {
 	}
 }
 
+// TestRecoverSaysAnSFTPTargetNeedsAHashCommand: without one on the server the
+// named commands leave the files unproven.
+func TestRecoverSaysAnSFTPTargetNeedsAHashCommand(t *testing.T) {
+	const caveat = "`squirrel sync --to other` (only with a hash command on its server)"
+	for _, kind := range otherKinds {
+		t.Run(kind.name, func(t *testing.T) {
+			_, recovered := recoverWithOther(t, kind.other, `["backup"]`, kind.encrypted)
+
+			if onSFTP := kind.name == "sftp with a hash command"; strings.Contains(recovered, caveat) != onSFTP {
+				t.Errorf("caveat named = %v, want %v:\n%s", !onSFTP, onSFTP, recovered)
+			}
+		})
+	}
+}
+
 // TestRecoverNamesTheTargetsToRenew: the plan says it before anything is
 // installed, and a recovery that stops after the index is installed says it
 // too. A target that never proves a file is left out.

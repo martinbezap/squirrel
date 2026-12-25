@@ -214,7 +214,11 @@ func printProofToRenew(out io.Writer, cfg *config.Config, from string) {
 	for _, name := range sortedKeys(cfg.Destinations) {
 		gates, _ := cfg.Destinations[name].CanEverGateOffload()
 		if gates && name != from && len(volumesSyncingTo(cfg, name)) > 0 {
-			lines = append(lines, fmt.Sprintf("  %s: `squirrel verify %s`, then `squirrel sync --to %s`\n", name, name, name))
+			var needs string
+			if cfg.Destinations[name].Type == "sftp" {
+				needs = " (only with a hash command on its server)"
+			}
+			lines = append(lines, fmt.Sprintf("  %s: `squirrel verify %s`, then `squirrel sync --to %s`%s\n", name, name, name, needs))
 		}
 	}
 	if len(lines) > 0 {
