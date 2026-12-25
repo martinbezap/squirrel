@@ -327,9 +327,10 @@ func (s *Store) GetByBlake3(ctx context.Context, digest []byte) ([]FileWithVolum
 	`, scanFileWithVolume, digest)
 }
 
-// Upsert records an observation of content at a path. It is the only
-// supported write path for the files table because it enforces the
-// "never overwrite a hash" rule: a row's content_id is immutable.
+// Upsert records an observation of content at a path, in a transaction of its
+// own. It keeps the "never overwrite a hash" rule: a row's content_id is
+// immutable. ApplyIndexBatch is the write that checks that the run has not
+// ended.
 //
 // The row's Blake3 + SizeBytes are first resolved to a contents row,
 // creating one when the hash has never been seen (with prov as its

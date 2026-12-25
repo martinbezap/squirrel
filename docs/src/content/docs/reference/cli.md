@@ -417,8 +417,7 @@ squirrel runs fail <id>
 
 Exactly one positional — a run id. Only runs currently in status `running` may be
 failed; it writes a `manual-fail` audit row and preserves the running row's
-file count. A failed run records no more files, also when its process is still
-alive. No flags.
+file count. No flags.
 
 ---
 
