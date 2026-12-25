@@ -2,14 +2,13 @@ package store
 
 import (
 	"context"
-	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
 )
 
 // FreedFile is a file an index records as offloaded.
@@ -19,20 +18,22 @@ type FreedFile struct {
 	Path       string
 }
 
-// forgottenFreedFiles lists the offloaded files of main, each with the status
-// next has for the same volume name, path and content, "" for none.
+// forgottenFreedFiles lists the offloaded files of main that next keeps no
+// track of. Its parameter is the JSON array of the volumes about to be restored.
 const forgottenFreedFiles = `
-	SELECT v.name, v.path, ` + pathFromFolderAndName + `, COALESCE((
-		SELECT nf.status FROM next.files nf
-		JOIN next.folders nfo ON nfo.id = nf.folder_id
-		JOIN next.volumes nv ON nv.id = nfo.volume_id
-		JOIN next.contents nc ON nc.id = nf.content_id
-		WHERE nv.name = v.name AND nfo.path = fo.path AND nf.name = f.name AND nc.blake3 = c.blake3), '')
+	SELECT v.name, v.path, ` + pathFromFolderAndName + `
 	FROM main.files f
 	JOIN main.folders fo ON fo.id = f.folder_id
 	JOIN main.volumes v ON v.id = fo.volume_id
 	JOIN main.contents c ON c.id = f.content_id
-	WHERE f.status = 'offloaded'
+	WHERE f.status = 'offloaded' AND NOT EXISTS (
+		SELECT 1 FROM next.files nf
+		JOIN next.folders nfo ON nfo.id = nf.folder_id
+		JOIN next.volumes nv ON nv.id = nfo.volume_id
+		JOIN next.contents nc ON nc.id = nf.content_id
+		WHERE nv.name = v.name AND nfo.path = fo.path AND nf.name = f.name AND nc.blake3 = c.blake3
+		  AND (nf.status = 'offloaded'
+		       OR nf.status = 'present' AND v.name IN (SELECT value FROM json_each(?))))
 	ORDER BY v.name, fo.path, f.name`
 
 // ForgottenFreedFiles returns the files the index at live records as offloaded
@@ -52,6 +53,10 @@ func ForgottenFreedFiles(ctx context.Context, live, next string, restored []stri
 	if err != nil {
 		return nil, err
 	}
+	restoredJSON, err := json.Marshal(restored)
+	if err != nil {
+		return nil, fmt.Errorf("encode the restored volumes: %w", err)
+	}
 	db, err := openSQLite(liveDSN)
 	if err != nil {
 		return nil, err
@@ -60,28 +65,11 @@ func ForgottenFreedFiles(ctx context.Context, live, next string, restored []stri
 	if _, err := db.ExecContext(ctx, `ATTACH DATABASE ? AS next`, nextDSN); err != nil {
 		return nil, fmt.Errorf("attach %s: %w", next, err)
 	}
-	return queryForgotten(ctx, db, restored)
-}
-
-func queryForgotten(ctx context.Context, db *sql.DB, restored []string) ([]FreedFile, error) {
-	rows, err := db.QueryContext(ctx, forgottenFreedFiles)
-	if err != nil {
-		return nil, fmt.Errorf("list offloaded files: %w", err)
+	scan := func(row rowScanner) (f FreedFile, err error) {
+		err = row.Scan(&f.Volume, &f.VolumePath, &f.Path)
+		return f, err
 	}
-	defer rows.Close()
-	var out []FreedFile
-	for rows.Next() {
-		var f FreedFile
-		var nextStatus string
-		if err := rows.Scan(&f.Volume, &f.VolumePath, &f.Path, &nextStatus); err != nil {
-			return nil, fmt.Errorf("scan offloaded file: %w", err)
-		}
-		comesBack := nextStatus == StatusPresent && slices.Contains(restored, f.Volume)
-		if nextStatus != StatusOffloaded && !comesBack {
-			out = append(out, f)
-		}
-	}
-	return out, rows.Err()
+	return queryRows(ctx, db, forgottenFreedFiles, scan, string(restoredJSON))
 }
 
 func readOnlyDSN(path string) (string, error) {
