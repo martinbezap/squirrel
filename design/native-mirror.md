@@ -171,6 +171,13 @@ This rule is shared by all three layouts:
 4. In every other case, refuse with `ErrRefused`. The message points at a
    fresh root or `squirrel destination reset`.
 
+   A real push to a mirror that refuses here also clears `verified_at_ns` on
+   every upload record of the destination and demotes every volume's components
+   there, because a root without one volume's history may lack any copy. The
+   checksums stay, so one verify pass over the right `local` root reads every
+   copy again. A packed push has by then looked for every recorded object and
+   pack (`checkRecords`).
+
 A probe that fails, for the evidence or for the root's emptiness, fails the run
 with its error instead: it can't tell either way, so it neither refuses nor
 starts fresh.

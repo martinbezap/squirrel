@@ -147,6 +147,21 @@ that instead, and the refusal names the key.
 
 See [Repairing a lost object or pack](#repairing-a-lost-object-or-pack).
 
+### A sync refused a mirror
+
+A [mirror](/squirrel/layouts/mirror/) push that finds no receipt of the last
+successful sync refuses, for example because an older copy of the root is in its
+place. The older copy may lack files of any volume, so the refusal takes the
+verified mark off every copy recorded on the destination, in every volume, and
+[offload](/squirrel/guides/offloading/) frees nothing on their strength. It
+records no copy as lost and raises no alarm, because it has looked at none of
+them. A `--dry-run` refuses too and changes nothing, so offload goes on trusting
+the records until a sync has refused.
+
+Put the right root back and run `squirrel verify <destination>` once. A pass
+reads every copy without a verified mark, so that one reads everything the
+destination holds again, and takes as long as that takes.
+
 ### A mirror copy is gone or changed
 
 The next sync writes it again if the file is unchanged here and its volume
