@@ -202,3 +202,142 @@ func TestStandingVerifyFailuresKeepsDestinationsApart(t *testing.T) {
 	recordVerifyPass(t, s, "disk2", recordedPass{status: resetStep})
 	wantStanding(t, s, "reason failed")
 }
+
+type historyStep func(t *testing.T, s *Store, volumeID int64)
+
+func verified(p recordedPass) historyStep {
+	return func(t *testing.T, s *Store, _ int64) { recordVerifyPass(t, s, "disk", p) }
+}
+
+func pushed(status string) historyStep {
+	return func(t *testing.T, s *Store, volumeID int64) {
+		runID, err := s.BeginRun(context.Background(), RunKindSync, volumeID, "disk")
+		if err != nil {
+			t.Fatalf("begin push: %v", err)
+		}
+		if err := s.FinishRun(context.Background(), runID, status, "", 1); err != nil {
+			t.Fatalf("finish push: %v", err)
+		}
+	}
+}
+
+func storedObject(t *testing.T, s *Store, volumeID int64) {
+	runID := makeRun(t, s, volumeID)
+	if err := s.InsertRemoteObject(context.Background(), RemoteObject{
+		ContentID: packContentFixture(t, s, volumeID, runID, "object", 0x10), Destination: "disk", UploadedRunID: runID,
+	}); err != nil {
+		t.Fatalf("InsertRemoteObject: %v", err)
+	}
+}
+
+func mirrorCopy(lost bool) historyStep {
+	return func(t *testing.T, s *Store, _ int64) {
+		ctx := context.Background()
+		delta, _, runID := remotePathFixture(t, s)
+		write := commitWrite(delta, runID)
+		write.Destination = "disk"
+		id, err := s.BeginRemotePathCommit(ctx, write)
+		if err != nil {
+			t.Fatalf("BeginRemotePathCommit: %v", err)
+		}
+		if err := s.ConfirmRemotePathsLive(ctx, id); err != nil {
+			t.Fatalf("ConfirmRemotePathsLive: %v", err)
+		}
+		if lost {
+			if moved, _, err := s.LoseStoredRemotePath(ctx, id, RemotePathLive, DestinationAlarm{Destination: "disk", RaisedRunID: runID}); err != nil || !moved {
+				t.Fatalf("LoseStoredRemotePath: moved=%v err=%v", moved, err)
+			}
+		}
+	}
+}
+
+func pushedToAPeer(t *testing.T, s *Store, volumeID int64) {
+	ctx := context.Background()
+	peer, err := s.CreateNode(ctx, "disk", "https://disk.example")
+	if err != nil {
+		t.Fatalf("CreateNode: %v", err)
+	}
+	runID, err := s.BeginPeerSyncRun(ctx, volumeID, peer.ID, 1, "disk")
+	if err != nil {
+		t.Fatalf("begin peer push: %v", err)
+	}
+	if err := s.FinishRun(ctx, runID, RunStatusSuccess, "", 1); err != nil {
+		t.Fatalf("finish peer push: %v", err)
+	}
+}
+
+func recovered(t *testing.T, s *Store, _ int64) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		t.Fatalf("begin recovery: %v", err)
+	}
+	if _, err := recordAuditRunTx(context.Background(), tx, TransitionRecoverIndex, "snapshot=x.db"); err != nil {
+		t.Fatalf("record recovery: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("commit recovery: %v", err)
+	}
+}
+
+// The run an installed snapshot records stands against every destination this
+// node had pushed to and records a copy on, until a later pass succeeds.
+func TestStandingVerifyFailuresAfterARecovery(t *testing.T) {
+	clean := verified(recordedPass{fullPass, RunStatusSuccess})
+	skipped := verified(recordedPass{partialRead, RunStatusSuccess})
+	outage := verified(recordedPass{fullPass, RunStatusFailed})
+	findings := verified(recordedPass{lostObject, RunStatusPartial})
+	success := pushed(RunStatusSuccess)
+	const notChecked = "not checked"
+	cases := []struct {
+		name string
+		// record is what the index holds of disk before the history.
+		record  historyStep
+		history []historyStep
+		// standing is notChecked, the reason of the failure that stands, or "".
+		standing string
+	}{
+		{"pushed", storedObject, []historyStep{success, recovered}, notChecked},
+		{"a mirror copy", mirrorCopy(false), []historyStep{success, recovered}, notChecked},
+		{"a mirror copy already lost", mirrorCopy(true), []historyStep{success, recovered}, ""},
+		{"a push that left no record", nil, []historyStep{success, recovered}, ""},
+		{"a clean pass before the recovery", storedObject, []historyStep{success, clean, recovered}, notChecked},
+		{"nothing pushed", storedObject, []historyStep{recovered}, ""},
+		{"first pushed after the recovery", storedObject, []historyStep{recovered, success}, ""},
+		{"a push that failed", storedObject, []historyStep{pushed(RunStatusFailed), recovered}, ""},
+		{"a push to a machine of that name", storedObject, []historyStep{pushedToAPeer, recovered}, ""},
+		{"pushed again", storedObject, []historyStep{success, recovered, success}, notChecked},
+		{"a pass that leaves files unchecked", storedObject, []historyStep{success, recovered, skipped}, ""},
+		{"a pass that fails", storedObject, []historyStep{success, recovered, outage}, "reason failed"},
+		{"a loss found before stays", storedObject, []historyStep{success, findings, recovered}, "reason partial"},
+		{"and needs a full pass", storedObject, []historyStep{success, findings, recovered, skipped}, "reason partial"},
+		{"reset after the recovery", storedObject, []historyStep{success, recovered, verified(recordedPass{status: resetStep})}, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := openTestStore(t)
+			volume, err := s.CreateVolume(context.Background(), "docs", "/docs")
+			if err != nil {
+				t.Fatalf("CreateVolume: %v", err)
+			}
+			if tc.record != nil {
+				tc.record(t, s, volume.ID)
+			}
+			for _, step := range tc.history {
+				step(t, s, volume.ID)
+			}
+			if tc.standing != notChecked {
+				if f := wantStanding(t, s, tc.standing); f.Recovered {
+					t.Errorf("failure = %+v, want the pass's own", f)
+				}
+				return
+			}
+			got, err := s.StandingVerifyFailures(context.Background())
+			if err != nil {
+				t.Fatalf("StandingVerifyFailures: %v", err)
+			}
+			if f := got["disk"]; len(got) != 1 || !f.Recovered || f.Reason != "" || f.RecordedAtNs == 0 {
+				t.Errorf("failures = %+v, want disk not checked", got)
+			}
+		})
+	}
+}

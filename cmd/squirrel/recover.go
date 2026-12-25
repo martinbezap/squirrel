@@ -15,7 +15,6 @@ import (
 
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/status"
-	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/sync"
 	"github.com/mbertschler/squirrel/volmark"
 )
@@ -195,9 +194,61 @@ func printRecoveryPlan(out io.Writer, cfg *config.Config, plan recoverPlan, opts
 		}
 		fmt.Fprintf(out, "  squirrel prints the commands; pairing needs both machines, so it does not run them.\n")
 	}
+	printProofToRenew(out, cfg)
 	if opts.Snapshot == "" && len(plan.snapshots) > 1 {
 		fmt.Fprintf(out, "\n(--snapshot <name> installs a different one; the newest is the default.)\n")
 	}
+}
+
+// printProofToRenew says that offload waits for the installed index's proof to
+// be renewed, and names each target of cfg, which may be nil, that the volumes
+// push to and whose proof can free a file, with what renews it.
+func printProofToRenew(out io.Writer, cfg *config.Config) {
+	fmt.Fprint(out, "\noffload frees nothing until `squirrel verify` and `squirrel sync` renew the proof the installed index holds.\n")
+	if cfg == nil {
+		return
+	}
+	machines := machineRenewals(cfg)
+	destinations, mirrored := destinationRenewals(cfg)
+	if len(machines)+len(destinations) == 0 {
+		return
+	}
+	fmt.Fprintf(out, "Once every volume is restored, renew each:\n%s", strings.Join(append(machines, destinations...), ""))
+	if len(machines) > 0 {
+		fmt.Fprintln(out, `A sync to a machine can fail with "would move backwards" until the run numbers here catch up: run it again each time.`)
+	}
+	if mirrored {
+		fmt.Fprintln(out, "If `verify` finds something, run it again after the sync.")
+	}
+}
+
+// machineRenewals has a line for each machine the volumes push to.
+func machineRenewals(cfg *config.Config) []string {
+	var lines []string
+	for _, name := range sortedKeys(cfg.Nodes) {
+		if len(volumesSyncingTo(cfg, name)) > 0 {
+			lines = append(lines, fmt.Sprintf("  %s: `squirrel sync --to %s`\n", name, name))
+		}
+	}
+	return lines
+}
+
+// destinationRenewals has a line for each destination the volumes push to
+// whose proof can free a file, and reports whether one of them is a mirror.
+func destinationRenewals(cfg *config.Config) (lines []string, mirrored bool) {
+	for _, name := range sortedKeys(cfg.Destinations) {
+		dest := cfg.Destinations[name]
+		if gates, _ := dest.CanEverGateOffload(); !gates || len(volumesSyncingTo(cfg, name)) == 0 {
+			continue
+		}
+		var needs string
+		if dest.Type == "sftp" {
+			needs = " (only with a hash command on its server)"
+		}
+		mirrored = mirrored || dest.Layout == config.LayoutMirror
+		lines = append(lines, fmt.Sprintf("  %s: `squirrel verify %s`, then `squirrel sync --to %s`%s\n", name, name, name, needs))
+	}
+	return lines, mirrored
 }
 
 // printLeftOutVolumes names each configured volume the recovery leaves alone
@@ -258,6 +309,7 @@ func executeRecovery(cmd *cobra.Command, cfg *config.Config, plan recoverPlan, o
 	if err != nil || !proceeded {
 		return err
 	}
+	defer printProofToRenew(out, cfg)
 	proceeded, err = recoverVolumesPhase(cmd, cfg, plan, opts)
 	if err != nil || !proceeded {
 		return err
@@ -288,8 +340,7 @@ func printCompletion(cmd *cobra.Command, plan recoverPlan) {
 }
 
 // recoverIndexPhase fetches the chosen snapshot and installs it as the live
-// index, then records the recovery in the database that has just become the
-// live one.
+// index.
 func recoverIndexPhase(cmd *cobra.Command, cfg *config.Config, plan recoverPlan, opts recoverOptions) (bool, error) {
 	out := cmd.OutOrStdout()
 	if !confirmPhase(cmd, opts, fmt.Sprintf(
@@ -301,7 +352,7 @@ func recoverIndexPhase(cmd *cobra.Command, cfg *config.Config, plan recoverPlan,
 	if err != nil {
 		return false, err
 	}
-	// Staged beside the live index, installing it is a rename within one filesystem.
+	// Fetched beside the live index, on the disk that has to hold it.
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
 		return false, fmt.Errorf("create db directory: %w", err)
 	}
@@ -316,58 +367,26 @@ func recoverIndexPhase(cmd *cobra.Command, cfg *config.Config, plan recoverPlan,
 	if err := sync.FetchIndexSnapshot(cmd.Context(), plan.dest, plan.chosen, staged); err != nil {
 		return false, err
 	}
-	// runDBRestore preflights the schema version, refuses to clobber a live
-	// DB another process holds open, and preserves the outgoing one. Calling
-	// it rather than reimplementing is the point of the verb: the guided
+	// runDBRestore preflights the schema version, withdraws the snapshot's
+	// proof, records the recovery in the index it installs, refuses to clobber a
+	// live DB another process holds open, and preserves the outgoing one.
+	// Calling it rather than reimplementing is the point of the verb: the guided
 	// flow sequences the mechanisms, it does not fork them.
-	if err := runDBRestore(cmd, staged, opts.Force); err != nil {
+	if err := runDBRestore(cmd, staged, opts.Force, recoveryNote(plan)); err != nil {
 		return false, fmt.Errorf("install recovered index: %w", err)
 	}
-	recordRecovery(cmd, plan)
 	return true, nil
 }
 
-// recordRecovery writes the audit run for the install. A failure here is
-// reported but never fails the phase: the index is already in place, and
-// refusing to continue a disaster recovery over a missing bookkeeping row
-// would be the wrong trade.
-func recordRecovery(cmd *cobra.Command, plan recoverPlan) {
-	out := cmd.OutOrStdout()
-	cfg, _ := tryLoadConfig(cmd)
-	s, err := openStore(cmd, cfg)
-	if err != nil {
-		fmt.Fprintf(cmd.ErrOrStderr(), "warning: recovered index installed but could not be opened to record the recovery: %v\n", err)
-		return
-	}
-	defer s.Close()
-
-	ctx := cmd.Context()
-	runID, err := s.BeginRecoveryRun(ctx)
-	if err != nil {
-		fmt.Fprintf(cmd.ErrOrStderr(), "warning: could not record the recovery run: %v\n", err)
-		return
-	}
-	// taken_at is recorded alongside the name because it is the question a
-	// forensic reader actually asks of a recovery — how old was the catalog
-	// this index was rebuilt from — and the name alone only answers it for
-	// snapshots that follow the naming convention. "unknown" when the
-	// filename carried no parseable timestamp, never a fabricated zero time.
+// recoveryNote names the snapshot a recovery installs, where it came from and
+// when it was taken: "unknown" when its name carries no time.
+func recoveryNote(plan recoverPlan) string {
 	takenAt := "unknown"
 	if !plan.chosen.TakenAt.IsZero() {
 		takenAt = plan.chosen.TakenAt.UTC().Format(time.RFC3339)
 	}
-	note := fmt.Sprintf("snapshot=%s taken_at=%s volume=%s destination=%s",
+	return fmt.Sprintf("snapshot=%s taken_at=%s volume=%s destination=%s",
 		plan.chosen.Name, takenAt, plan.chosen.Volume, plan.dest.Name)
-	if err := s.AppendRunAudit(ctx, store.RunAuditEntry{
-		RunID: runID, Transition: store.TransitionRecoverIndex, Note: note,
-	}); err != nil {
-		fmt.Fprintf(cmd.ErrOrStderr(), "warning: could not record the recovery note: %v\n", err)
-	}
-	if err := s.FinishRun(ctx, runID, store.RunStatusSuccess, "", 0); err != nil {
-		fmt.Fprintf(cmd.ErrOrStderr(), "warning: could not finish the recovery run: %v\n", err)
-		return
-	}
-	fmt.Fprintf(out, "recorded recovery as run %d\n", runID)
 }
 
 // recoverVolumesPhase restores each volume the destination carries, one

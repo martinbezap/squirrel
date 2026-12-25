@@ -247,28 +247,38 @@ func (s *Store) RecordKitCheck(ctx context.Context, fingerprints []string) (int6
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	runID, err := recordAuditRunTx(ctx, tx, TransitionKitCheck, kitCheckKeys+strings.Join(fingerprints, ","))
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("commit kit check: %w", err)
+	}
+	return runID, nil
+}
+
+// recordAuditRunTx writes a finished kind='audit' run that names no volume, with
+// the runs_audit entry that says what it was, and returns the run id.
+func recordAuditRunTx(ctx context.Context, tx *sql.Tx, transition, note string) (int64, error) {
 	atNs := NowNs()
 	res, err := tx.ExecContext(ctx, `
 		INSERT INTO runs (kind, volume_id, destination, started_at_ns, ended_at_ns, status, file_count)
 		VALUES ('audit', NULL, NULL, ?, ?, 'success', 0)
 	`, atNs, atNs)
 	if err != nil {
-		return 0, fmt.Errorf("insert kit check run: %w", err)
+		return 0, fmt.Errorf("insert %s run: %w", transition, err)
 	}
 	runID, err := res.LastInsertId()
 	if err != nil {
-		return 0, fmt.Errorf("kit check run last insert id: %w", err)
+		return 0, fmt.Errorf("%s run last insert id: %w", transition, err)
 	}
 	for _, entry := range []RunAuditEntry{
-		{RunID: runID, Transition: TransitionKitCheck, Note: kitCheckKeys + strings.Join(fingerprints, ",")},
+		{RunID: runID, Transition: transition, Note: note},
 		{RunID: runID, Transition: TransitionFinish, Note: RunStatusSuccess},
 	} {
 		if err := appendRunAuditTx(ctx, tx, entry, atNs); err != nil {
 			return 0, err
 		}
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf("commit kit check: %w", err)
 	}
 	return runID, nil
 }
@@ -288,19 +298,6 @@ func (s *Store) BeginDurabilityPullRun(ctx context.Context) (int64, error) {
 	// (TransitionPullDurability) and the scheduler's log kind, so the run,
 	// its note, and the scheduler line all correlate under one name.
 	return s.beginVolumelessAuditRun(ctx, "pull-durability")
-}
-
-// BeginRecoveryRun records the index-installation phase of a guided
-// recovery as a kind='audit' run; the snapshot and its source destination
-// land in the run's 'recover-index' runs_audit note. See
-// beginVolumelessAuditRun.
-//
-// It is called against the freshly installed index, so the run is the first
-// thing the recovered database records about its own recovery — the
-// database it replaced cannot hold the record, having stopped being the
-// live index at that moment.
-func (s *Store) BeginRecoveryRun(ctx context.Context) (int64, error) {
-	return s.beginVolumelessAuditRun(ctx, "recover-index")
 }
 
 // BeginPeerSyncRun is BeginRun's sibling for kind='sync' rows tied to a

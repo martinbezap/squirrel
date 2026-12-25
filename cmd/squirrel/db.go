@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -70,7 +71,12 @@ func newDBRestoreCmd() *cobra.Command {
 		Short: "Replace the live index database with a previously taken snapshot",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runDBRestore(cmd, args[0], force)
+			if err := runDBRestore(cmd, args[0], force, "snapshot="+filepath.Base(args[0])); err != nil {
+				return err
+			}
+			cfg, _ := tryLoadConfig(cmd)
+			printProofToRenew(cmd.OutOrStdout(), cfg)
+			return nil
 		},
 	}
 	cmd.Flags().BoolVar(&force, "force", false, "skip the running-agent check; required when another process legitimately holds the DB open")
@@ -130,7 +136,10 @@ func runDBCheck(cmd *cobra.Command) error {
 	return fmt.Errorf("integrity_check reported %d issue(s); restore from a backup or run SQLite's RECOVER", len(rows))
 }
 
-func runDBRestore(cmd *cobra.Command, snapshotPath string, force bool) error {
+// runDBRestore makes a copy of the snapshot the live index, with its proof
+// withdrawn and note recorded as the run of the install. The snapshot file stays
+// as it is, and so does the live index on error.
+func runDBRestore(cmd *cobra.Command, snapshotPath string, force bool, note string) error {
 	cfg, _ := tryLoadConfig(cmd)
 	livePath, err := resolveDBPath(cmd, cfg)
 	if err != nil {
@@ -147,13 +156,11 @@ func runDBRestore(cmd *cobra.Command, snapshotPath string, force bool) error {
 	if snapshotAbs == liveAbs {
 		return fmt.Errorf("snapshot path equals live db path; refusing")
 	}
-	snapshotVer, err := store.PreflightCheckSnapshot(cmd.Context(), snapshotAbs)
+	staged, runID, err := stageSnapshot(cmd.Context(), snapshotAbs, liveAbs, note)
 	if err != nil {
-		return fmt.Errorf("snapshot validation: %w", err)
+		return err
 	}
-	if snapshotVer != store.SchemaVersion {
-		return fmt.Errorf("snapshot is at schema v%d, binary expects v%d; downgrade the binary or migrate the snapshot first", snapshotVer, store.SchemaVersion)
-	}
+	defer func() { _ = os.Remove(staged) }()
 
 	if !force {
 		// Try to open the live DB exclusively to detect a running
@@ -176,13 +183,12 @@ func runDBRestore(cmd *cobra.Command, snapshotPath string, force bool) error {
 		return err
 	}
 
-	// os.Rename is atomic within one filesystem; if the snapshot and the
-	// live DB are on different filesystems the rename fails and the user
-	// can copy first. preserveLiveDB has already moved the live DB and its
-	// sidecars aside, so no stale -wal can attach to the incoming snapshot.
+	// The staged copy is beside the live DB, so the rename is atomic.
+	// preserveLiveDB has already moved the live DB and its sidecars aside,
+	// so no stale -wal can attach to the incoming snapshot.
 	// On failure, move the preserved DB back so the command doesn't strand
 	// the install with a missing live DB.
-	if err := os.Rename(snapshotAbs, liveAbs); err != nil {
+	if err := os.Rename(staged, liveAbs); err != nil {
 		if preRestore != "" {
 			rollbackLiveDB(preRestore, liveAbs)
 		}
@@ -192,7 +198,28 @@ func runDBRestore(cmd *cobra.Command, snapshotPath string, force bool) error {
 	if preRestore != "" {
 		fmt.Fprintf(cmd.OutOrStdout(), "preserved prior live DB at %s\n", preRestore)
 	}
+	fmt.Fprintf(cmd.OutOrStdout(), "recorded the installed index as run %d\n", runID)
 	return nil
+}
+
+// stageSnapshot checks that this binary can install the snapshot and prepares a
+// new file beside liveAbs to take its place, which it returns with the id of the
+// run that records note there.
+func stageSnapshot(ctx context.Context, snapshotAbs, liveAbs, note string) (string, int64, error) {
+	snapshotVer, err := store.PreflightCheckSnapshot(ctx, snapshotAbs)
+	if err != nil {
+		return "", 0, fmt.Errorf("snapshot validation: %w", err)
+	}
+	if snapshotVer != store.SchemaVersion {
+		return "", 0, fmt.Errorf("snapshot is at schema v%d, binary expects v%d; downgrade the binary or migrate the snapshot first", snapshotVer, store.SchemaVersion)
+	}
+	staged := fmt.Sprintf("%s.incoming-%d", liveAbs, time.Now().UnixNano())
+	runID, err := store.PrepareSnapshotInstall(ctx, snapshotAbs, staged, note)
+	if err != nil {
+		_ = os.Remove(staged)
+		return "", 0, err
+	}
+	return staged, runID, nil
 }
 
 // dbSidecarSuffixes are SQLite's WAL-mode side files. A stale one left
