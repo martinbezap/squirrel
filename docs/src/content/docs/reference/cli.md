@@ -305,8 +305,8 @@ pack found gone or changed stops counting for [`offload`](#squirrel-offload), an
 its volumes' evidence drops to `presence+size`. A mirror's next push writes the
 lost copy again; a lost object or pack
 [takes a repair](/squirrel/guides/verification/#repairing-a-lost-object-or-pack).
-A [`sync`](#squirrel-sync) latches the same alarm when it finds content
-[lost that the volume holds in no file any more](/squirrel/guides/verification/#a-mismatch-latches-an-alarm).
+A [`sync`](#squirrel-sync) latches the same alarm when it
+[finds a copy lost that it can't write again](/squirrel/guides/verification/#a-mismatch-latches-an-alarm).
 
 ### squirrel verify ack
 

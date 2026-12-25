@@ -276,13 +276,13 @@ func (h *packedHandler) rootFile(r store.RecordedUpload) (string, int64) {
 	return name, sealedSize(paddedSize(size))
 }
 
-// alarmForLost latches the alarm for content that no present file of the
-// volume holds and whose verified object or pack the root lacks, and names
-// one such file. withdrawProof takes that verification next, so an
-// acknowledgement holds.
+// alarmForLost latches the alarm for every verified object or pack the root
+// lacks, and names one affected file. withdrawProof takes that verification
+// next and a push counts a recorded artifact as sent, so the alarm stays until
+// a clean verify or an acknowledgement.
 func (h *packedHandler) alarmForLost(ctx context.Context, rep *Report, runID int64, lacking []store.RecordedUpload) error {
 	lost := slices.DeleteFunc(slices.Clone(lacking), func(r store.RecordedUpload) bool {
-		return r.Files > 0 || !r.Verified
+		return !r.Verified
 	})
 	if len(lost) == 0 {
 		return nil
@@ -300,7 +300,7 @@ func (h *packedHandler) alarmForLost(ctx context.Context, rep *Report, runID int
 		row := rows[max(slices.IndexFunc(rows, func(f store.FileWithVolume) bool { return f.Volume.Name == h.vol.Name }), 0)]
 		name = path.Join(row.Volume.Name, row.File.Path)
 	}
-	msg := fmt.Sprintf("destination %q lost %d content(s) that no present file of volume %q has, such as %q: gone from the root or changed there", h.dest.Name, len(lost), h.vol.Name, name)
+	msg := fmt.Sprintf("destination %q lost its copy of %d content(s), such as %q: gone from the root or changed there", h.dest.Name, len(lost), name)
 	if raised {
 		msg += "; " + nowInAlarm(h.dest.Name)
 	}

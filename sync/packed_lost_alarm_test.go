@@ -4,12 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/mbertschler/squirrel/config"
-	"github.com/mbertschler/squirrel/index"
 	"github.com/mbertschler/squirrel/status"
 	"github.com/mbertschler/squirrel/store"
 )
@@ -23,16 +23,32 @@ func offloadedPacked(t *testing.T, threshold string) *nativeContentFixture {
 	return f
 }
 
-// loseArtifacts removes every object and pack at the root, and leaves the
-// placement maps.
-func (f *nativeContentFixture) loseArtifacts(t *testing.T) {
+// loseArtifacts moves every object and pack off the root, leaving the
+// placement maps, and returns how to put them back.
+func (f *nativeContentFixture) loseArtifacts(t *testing.T) (putBack func()) {
 	t.Helper()
-	if err := os.RemoveAll(f.atDestination(ObjectsDirName)); err != nil {
+	var names []string
+	for _, name := range f.packFiles(t) {
+		names = append(names, filepath.Join(PacksDirName, name))
+	}
+	objects, err := os.ReadDir(f.atDestination(ObjectsDirName))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		t.Fatal(err)
 	}
-	for _, name := range f.packFiles(t) {
-		if err := os.Remove(f.atDestination(PacksDirName, name)); err != nil {
+	for _, e := range objects {
+		names = append(names, filepath.Join(ObjectsDirName, e.Name()))
+	}
+	aside := t.TempDir()
+	for _, name := range names {
+		if err := os.Rename(f.atDestination(name), filepath.Join(aside, filepath.Base(name))); err != nil {
 			t.Fatal(err)
+		}
+	}
+	return func() {
+		for _, name := range names {
+			if err := os.Rename(filepath.Join(aside, filepath.Base(name)), f.atDestination(name)); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 }
@@ -86,8 +102,8 @@ func TestSyncRaisesTheAlarmForALostPackedContent(t *testing.T) {
 }
 
 // TestARefusedPackedSyncStillRaisesTheAlarm: a push refused for a present
-// file withdraws the proofs of the offloaded ones too, so it raises their
-// alarm, once.
+// file withdraws the proofs of the offloaded ones too. It counts both in one
+// alarm, raised once.
 func TestARefusedPackedSyncStillRaisesTheAlarm(t *testing.T) {
 	for name, threshold := range packedShapes {
 		t.Run(name, func(t *testing.T) {
@@ -103,14 +119,69 @@ func TestARefusedPackedSyncStillRaisesTheAlarm(t *testing.T) {
 				t.Fatalf("push = %v, want it refused", err)
 			}
 			f.wantAlarm(t, true)
-			if !warned(rep, "pics/a.txt") {
-				t.Errorf("warnings = %q, want the lost file", rep.Warnings)
+			if !warned(rep, "lost its copy of 2 content(s)") {
+				t.Errorf("warnings = %q, want both lost contents counted", rep.Warnings)
 			}
 			ackAlarm(t, f.store, "vault")
 			if _, err := f.push(t, Options{}); !errors.Is(err, ErrRefused) {
 				t.Fatalf("second push = %v, want it refused", err)
 			}
 			f.wantAlarm(t, false)
+		})
+	}
+}
+
+// TestARefusedPackedSyncAlarmsForAFileStillHere: the push takes the proof of
+// a present file's lost object too, and sends the object to the root no more,
+// so the alarm stands after the file is deleted and a sync succeeds.
+func TestARefusedPackedSyncAlarmsForAFileStillHere(t *testing.T) {
+	for name, threshold := range packedShapes {
+		t.Run(name, func(t *testing.T) {
+			f, _ := pushed(t, threshold, map[string]string{"a.txt": "alpha"})
+			f.loseArtifacts(t)
+
+			rep, err := f.push(t, Options{})
+
+			if !errors.Is(err, ErrRefused) || !warned(rep, "pics/a.txt") {
+				t.Fatalf("push = %v, warnings %q; want it refused and the file named", err, rep.Warnings)
+			}
+			f.wantAlarm(t, true)
+			f.remove(t, "a.txt")
+			f.index(t)
+			f.mustPush(t)
+			f.wantAlarm(t, true)
+			if level := f.statusLevel(t); level != status.LevelCritical {
+				t.Errorf("status = %v, want red", level)
+			}
+			ackAlarm(t, f.store, "vault")
+			f.mustPush(t)
+			f.wantAlarm(t, false)
+		})
+	}
+}
+
+// TestAVerifyPassEndsTheAlarmOnceTheArtifactIsBack: the right root put back,
+// a clean pass ends the alarm a refused push raised.
+func TestAVerifyPassEndsTheAlarmOnceTheArtifactIsBack(t *testing.T) {
+	for name, threshold := range packedShapes {
+		t.Run(name, func(t *testing.T) {
+			f, _ := pushed(t, threshold, map[string]string{"a.txt": "alpha"})
+			putBack := f.loseArtifacts(t)
+			if _, err := f.push(t, Options{}); !errors.Is(err, ErrRefused) {
+				t.Fatalf("push = %v, want it refused", err)
+			}
+			f.wantAlarm(t, true)
+			putBack()
+
+			if rep := f.verify(t); !rep.Clean() || !rep.AlarmCleared {
+				t.Fatalf("verify = %+v, want a clean pass that ends the alarm", rep)
+			}
+
+			f.mustPush(t)
+			f.wantAlarm(t, false)
+			if level := f.statusLevel(t); level == status.LevelCritical {
+				t.Error("status is still red")
+			}
 		})
 	}
 }
@@ -148,25 +219,6 @@ func TestTheAlarmIsRaisedBeforeTheProofIsWithdrawn(t *testing.T) {
 	if _, err := f.push(t, Options{}); err == nil {
 		t.Fatal("push succeeded, want the withdrawal to fail")
 	}
-
-	f.wantAlarm(t, true)
-}
-
-// TestSyncAlarmsForALostContentAnotherVolumeStillHolds: the alarm is about
-// what the destination lost of what the pushed volume can't send again, so a
-// copy of the content in another volume leaves it standing.
-func TestSyncAlarmsForALostContentAnotherVolumeStillHolds(t *testing.T) {
-	f := offloadedPacked(t, "1B")
-	docs := t.TempDir()
-	if err := os.WriteFile(filepath.Join(docs, "copy.txt"), []byte("alpha"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := index.Index(context.Background(), f.store, docs, index.Options{Name: "docs"}); err != nil {
-		t.Fatalf("index docs: %v", err)
-	}
-	f.loseArtifacts(t)
-
-	f.mustPush(t)
 
 	f.wantAlarm(t, true)
 }

@@ -9,7 +9,7 @@ import (
 // AlarmKindVerifyMismatch is the destination_alarms.kind for a standing
 // alarm raised when `squirrel verify` finds a recorded object, pack or
 // mirror copy gone or changed, or a key lacking (#157, F30), and when a push
-// finds content lost that the volume no longer holds. It is
+// finds a copy lost that it can't write again. It is
 // the only alarm kind today; the column is free text so a future standing
 // condition can share the table without a migration.
 const AlarmKindVerifyMismatch = "verify-mismatch"

@@ -109,8 +109,8 @@ use a new root. `--dry-run` lists every one of the files without changing
 anything.
 
 No sync sends a recorded object or pack again, so an alarm over a damaged
-or missing one takes a reset. Its steps, which restore the offloaded files first,
-are in
+or missing one takes the right bytes put back, or a reset. Both ways, and what to
+restore before a reset, are in
 [Repairing a lost object or pack](/squirrel/guides/verification/#repairing-a-lost-object-or-pack).
 
 :::note[Stop the agent first]

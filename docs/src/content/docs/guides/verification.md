@@ -221,11 +221,12 @@ of that volume is refused. Two ways lead back:
 
 - **Put the right bytes back**, from a snapshot of the disk or the server, say,
   and run `squirrel verify <destination>`. The pass restores the verified mark
-  and the volume's evidence. This keeps every record. A file that only could not
-  be read needs no more than that pass, once it reads. For an object whose file
-  is still on this machine, a copy is enough: the object's name is the file's
-  BLAKE3, so `squirrel query <name>` shows the path, and you copy that file to
-  `objects/<name>` under the destination root.
+  and the volume's evidence, and a clean one clears the
+  [alarm](#a-mismatch-latches-an-alarm). This keeps every record. A file that
+  only could not be read needs no more than that pass, once it reads. For an
+  object whose file is still on this machine, a copy is enough: the object's name
+  is the file's BLAKE3, so `squirrel query <name>` shows the path, and you copy
+  that file to `objects/<name>` under the destination root.
 - **Send it again** from this machine:
   1. **Restore the offloaded files first.** Run `squirrel index <volume>`, so
      that the restore doesn't replace a file edited since the last index. Then
@@ -276,9 +277,11 @@ that records it. A `verify ack` covers every loss of a file that had left the
 machine by then, and no later sync raises it again.
 
 A sync of a [packed](/squirrel/layouts/packed/) destination raises it when the
-root lacks a verified object or pack with content that no file of the volume has
-here, and names one such file, also when it refuses the push. After a `verify ack`, a
-later sync doesn't raise it for that object or pack again. On a
+root lacks a verified object or pack, also while a file here still holds the
+content, because no sync sends a recorded object or pack again. It names one
+affected file, also when it refuses the push. Deleting that file and syncing
+again leaves the alarm standing. After a `verify ack`, a later sync doesn't
+raise it for that object or pack again. On a
 [server without a hash command](#servers-without-a-hash-command) nothing is
 verified, and only `verify` raises it.
 
