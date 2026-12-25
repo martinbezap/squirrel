@@ -133,8 +133,10 @@ row per configured target with its role, last sync, state, durability coverage,
 verify method, and evidence age — then the fleet block below, and the volume's
 offload readiness. A sync from before a
 [`destination reset`](#squirrel-destination-reset) of its target no longer
-counts, so the row reads `never-synced` until the next sync lands. A volume
-whose folder doesn't exist reads amber, with
+counts, so the row of a target in `sync_to` isn't green until the next sync
+lands: it reads `never-synced`, unless an alarm or the last sync has a word of
+its own, such as `refused` or `failed`. A volume whose folder doesn't exist
+reads amber, with
 `index: folder missing`, and so does an indexed one whose folder has no
 `.squirrel-volume` marker, with `index: folder has no marker`. A folder whose
 marker names another volume is amber too.
