@@ -22,6 +22,17 @@ import (
 // serves this machine's files over sftp and runs sha256sum.
 func sftpVault(t *testing.T, root string) string {
 	t.Helper()
+	return sftpVaultOn(t, root, true)
+}
+
+// sftpVaultWithoutHashCommand is sftpVault on a server that serves files only.
+func sftpVaultWithoutHashCommand(t *testing.T, root string) string {
+	t.Helper()
+	return sftpVaultOn(t, root, false)
+}
+
+func sftpVaultOn(t *testing.T, root string, runsCommands bool) string {
+	t.Helper()
 	_, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -48,7 +59,7 @@ func sftpVault(t *testing.T, root string) string {
 			if err != nil {
 				return
 			}
-			go serveSFTPConn(conn, cfg)
+			go serveSFTPConn(conn, cfg, runsCommands)
 		}
 	}()
 
@@ -60,7 +71,7 @@ func sftpVault(t *testing.T, root string) string {
 		root, host, port, knownHosts)
 }
 
-func serveSFTPConn(conn net.Conn, cfg *ssh.ServerConfig) {
+func serveSFTPConn(conn net.Conn, cfg *ssh.ServerConfig, runsCommands bool) {
 	defer func() { _ = conn.Close() }()
 	_, channels, requests, err := ssh.NewServerConn(conn, cfg)
 	if err != nil {
@@ -78,7 +89,7 @@ func serveSFTPConn(conn net.Conn, cfg *ssh.ServerConfig) {
 				case r.Type == "subsystem":
 					_ = r.Reply(true, nil)
 					go serveSFTPSubsystem(channel)
-				case r.Type == "exec" && len(r.Payload) > 4:
+				case r.Type == "exec" && len(r.Payload) > 4 && runsCommands:
 					_ = r.Reply(true, nil)
 					go serveSHA256Sum(channel, strings.Fields(string(r.Payload[4:])))
 				default:

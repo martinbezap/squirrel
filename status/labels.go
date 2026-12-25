@@ -147,20 +147,13 @@ func printableOrSpace(r rune) rune {
 	return ' '
 }
 
-// DurableLabel answers "is my local content durable here": yes/no for a
-// tracked target, n/a when this node originates no content in the volume,
-// and — when nothing is tracked at all.
+// DurableLabel renders what the target's Durability answers, and — when
+// nothing is tracked at all.
 func DurableLabel(t TargetStatus) string {
 	if t.Durability == nil {
 		return "—"
 	}
-	if !t.Durability.LocalContent {
-		return "n/a"
-	}
-	if t.Durability.Covered {
-		return "yes"
-	}
-	return "no"
+	return string(t.Durability.Durable)
 }
 
 // MethodLabel renders the verify method behind the covering component.
@@ -255,6 +248,9 @@ func agoLabel(d *time.Duration, absent string) string {
 func OffloadLabel(o OffloadReadiness) string {
 	if !o.Applicable {
 		return "offload: no policy"
+	}
+	if o.Pending {
+		return "offloadable now: no current count"
 	}
 	return fmt.Sprintf("offloadable now: %s (%d files) of %s present (%d files)",
 		HumanBytes(o.OffloadableBytes), o.OffloadableFiles,

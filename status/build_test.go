@@ -135,7 +135,7 @@ func TestBuildFullyDurable(t *testing.T) {
 	if tg.Standing != StandingNone || tg.SyncLevel != LevelOK {
 		t.Errorf("target coverage = standing %v level %v, want none/ok", tg.Standing, tg.SyncLevel)
 	}
-	if tg.Durability == nil || !tg.Durability.LocalContent || !tg.Durability.Covered || tg.Durability.Method != store.VerifyMethodPeer {
+	if tg.Durability == nil || !tg.Durability.LocalContent || tg.Durability.Durable != DurableYes || tg.Durability.Method != store.VerifyMethodPeer {
 		t.Errorf("durability wrong: %+v", tg.Durability)
 	}
 	if !vs.Offload.Applicable || vs.Offload.OffloadableFiles != 3 || vs.Offload.PresentFiles != 3 {
@@ -368,10 +368,9 @@ func TestBuildNeverIndexedReportsPolicy(t *testing.T) {
 	}
 }
 
-// TestBuildSkipOffloadReadiness: the TUI tick path skips the whole-index
-// gate pass but still reports the policy flag; the CLI path computes the
-// counts. Both see the same coverage/durability grid.
-func TestBuildSkipOffloadReadiness(t *testing.T) {
+// TestBuildKnownTallies: handed an earlier count, Build derives the offload
+// line and DURABLE from it, and without one for a volume it says neither.
+func TestBuildKnownTallies(t *testing.T) {
 	s := setupStore(t)
 	ctx := context.Background()
 	root, idx := indexTree(t, s, "photos")
@@ -382,26 +381,42 @@ func TestBuildSkipOffloadReadiness(t *testing.T) {
 	}
 	recordPeerSync(t, s, v.ID, "dest")
 	cfg := cfgFor("photos", root, []string{"dest"}, []string{"dest"}, nil, []string{"dest"})
+	counted, err := Build(ctx, s, cfg)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	refused := counted.Volumes[0].Offload
+	refused.RefusedFiles = map[string]int{"dest": 1}
 
-	skipped, err := BuildWithOptions(ctx, s, cfg, Options{SkipOffloadReadiness: true})
-	if err != nil {
-		t.Fatalf("BuildWithOptions(skip): %v", err)
-	}
-	so := skipped.Volumes[0].Offload
-	if !so.Applicable || so.OffloadableFiles != 0 || so.PresentFiles != 0 {
-		t.Errorf("skip-readiness offload = %+v, want applicable with zero counts", so)
-	}
-	full, err := Build(ctx, s, cfg)
-	if err != nil {
-		t.Fatalf("Build(full): %v", err)
-	}
-	fo := full.Volumes[0].Offload
-	if !fo.Applicable || fo.OffloadableFiles != 3 || fo.PresentFiles != 3 {
-		t.Errorf("full offload = %+v, want 3 offloadable of 3 present", fo)
-	}
-	// The coverage grid is identical regardless of the readiness option.
-	if len(skipped.Volumes[0].Targets) != len(full.Volumes[0].Targets) {
-		t.Errorf("target count differs between skip and full builds")
+	for name, c := range map[string]struct {
+		known   map[string]OffloadReadiness
+		durable Durable
+		level   Level
+		volume  Level
+		line    string
+	}{
+		"no tally yet":    {map[string]OffloadReadiness{}, DurableUnknown, LevelNeutral, LevelNeutral, "offloadable now: no current count"},
+		"a counted one":   {map[string]OffloadReadiness{"photos": counted.Volumes[0].Offload}, DurableYes, LevelOK, LevelOK, "(3 files) of"},
+		"with a refusal":  {map[string]OffloadReadiness{"photos": refused}, DurableNo, LevelWarn, LevelWarn, "(3 files) of"},
+		"an empty folder": {map[string]OffloadReadiness{"photos": {Applicable: true}}, DurableNotApplicable, LevelNeutral, LevelOK, "(0 files) of"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rep, err := BuildWithOptions(ctx, s, cfg, Options{KnownTallies: c.known})
+			if err != nil {
+				t.Fatalf("BuildWithOptions: %v", err)
+			}
+			vs := rep.Volumes[0]
+			dur := vs.Targets[0].Durability
+			if dur.Durable != c.durable || dur.Level != c.level {
+				t.Errorf("DURABLE = %s at %v, want %s at %v", dur.Durable, dur.Level, c.durable, c.level)
+			}
+			if vs.Level() != c.volume {
+				t.Errorf("volume level = %v, want %v", vs.Level(), c.volume)
+			}
+			if got := OffloadLabel(vs.Offload); !strings.Contains(got, c.line) {
+				t.Errorf("offload line = %q, want %q in it", got, c.line)
+			}
+		})
 	}
 }
 
@@ -432,7 +447,7 @@ func TestBuildRelayedRequiredTarget(t *testing.T) {
 	if relayed.SyncLevel != LevelNeutral {
 		t.Errorf("relayed sync level = %v, want neutral", relayed.SyncLevel)
 	}
-	if relayed.Durability == nil || relayed.Durability.Covered {
+	if relayed.Durability == nil || relayed.Durability.Durable != DurableNo {
 		t.Errorf("relayed durability should be uncovered: %+v", relayed.Durability)
 	}
 	if relayed.Level() != LevelWarn {
