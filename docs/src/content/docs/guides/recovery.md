@@ -211,7 +211,8 @@ Each phase asks before it acts:
    beside it, never deleted. The recovery is recorded as an `audit` run *in the
    recovered database* — the one it replaced has stopped being the trail anyone
    reads, so that is the only place the record survives. It
-   [refuses to forget offloaded files](#offloaded-files-the-new-index-would-forget).
+   [refuses to forget offloaded files](#offloaded-files-the-new-index-would-forget),
+   and asks before it replaces one that is on disk.
 2. **Restore the volumes.** Every file the recovered index records as present
    or offloaded comes back. First every volume's folder is claimed: a missing
    one is created, and an empty one gets its `.squirrel-volume` marker. A folder
@@ -291,10 +292,10 @@ the replaced index beside the new one, and asks once more (`--yes` answers that
 too). `--force` also replaces an index that can't be read, and says that its
 offloaded files weren't checked.
 
-When a file is on disk and the new index has another version of it, in a volume
-being restored, `recover` lists it and asks before changing anything, with or
-without `--force`. On yes, that version takes its place and the one on disk moves
-to `.squirrel-restore-history/`.
+When an offloaded file is on disk again and the new index has another version of
+it, in a volume being restored, `recover` lists it and asks before changing
+anything, with or without `--force`. On yes, that version takes its place and the
+one on disk moves to `.squirrel-restore-history/`.
 
 A freed file whose path got a new file afterwards isn't part of this check, like
 other old versions: `restore` can't bring it back, and the replaced index kept
