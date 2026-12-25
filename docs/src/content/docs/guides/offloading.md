@@ -253,7 +253,9 @@ The default is **disabled** (no maximum age).
 Immediately before each unlink, squirrel re-verifies the on-disk bytes against
 the indexed row — size, mtime, and BLAKE3, with symlink-refusing traversal — and
 skips loudly on any difference: the disk is newer than the index, and unindexed
-bytes are never deleted.
+bytes are never deleted. The [durability gate](#the-durability-gate) is asked once
+more for the file at the same point, so a proof that `squirrel verify` withdraws
+while offload runs keeps the file.
 
 Offloaded files flip `present → offloaded` in the index under one `kind='offload'`
 run. The indexer treats an offloaded row's on-disk absence as expected (it never

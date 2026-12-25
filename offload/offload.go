@@ -4,9 +4,9 @@
 // against the local index (the durability version vectors in
 // destination_run_ids that this node recorded itself), each required
 // machine is asked which of the files it still has right before they go,
-// every candidate is re-verified against the on-disk bytes immediately
-// before the unlink, and the operation is recorded as a kind='offload'
-// run with each touched row flipped present → offloaded.
+// every candidate is re-verified against the on-disk bytes and judged by the
+// gate once more immediately before the unlink, and the operation is recorded
+// as a kind='offload' run with each touched row flipped present → offloaded.
 package offload
 
 import (
@@ -373,18 +373,37 @@ func beginRun(ctx context.Context, s *store.Store, volumeID int64, volumeName st
 	return runID, nil
 }
 
-// errRunNotOpen stops an offload whose run can't be seen to be open: other
-// machines are told that files are being freed only while it is.
-var errRunNotOpen = errors.New("offload stopped")
+// errStopped ends a whole offload at a file's unlink: the gate or the run can't
+// be read, or the run can't be seen to be open. Other machines are told that
+// files are being freed only while it is.
+var errStopped = errors.New("offload stopped")
+
+// gateRefusal keeps a file that the gate refuses after it passed with its batch.
+type gateRefusal []Failure
+
+func (gateRefusal) Error() string { return "the gate refuses the file" }
+
+// mayUnlink is asked once a file is hashed, about what can have changed since
+// its batch was judged: the proof of the file and the run.
+func mayUnlink(ctx context.Context, g *gate, runID int64, row store.FileRow) error {
+	failures, err := g.check(ctx, row)
+	if err != nil {
+		return fmt.Errorf("%w: gate %s: %w", errStopped, row.Path, err)
+	}
+	if len(failures) > 0 {
+		return gateRefusal(failures)
+	}
+	return requireRunOpen(ctx, g.store, runID)
+}
 
 func requireRunOpen(ctx context.Context, s *store.Store, runID int64) error {
 	run, err := s.GetRun(ctx, runID)
 	if err != nil {
-		return fmt.Errorf("%w: read offload run %d: %w", errRunNotOpen, runID, err)
+		return fmt.Errorf("%w: read offload run %d: %w", errStopped, runID, err)
 	}
 	if run.Status != store.RunStatusRunning {
 		return fmt.Errorf("%w: run %d was ended from outside and is now %s; run offload again",
-			errRunNotOpen, runID, run.Status)
+			errStopped, runID, run.Status)
 	}
 	return nil
 }
@@ -412,8 +431,8 @@ func finishRun(ctx context.Context, s *store.Store, runID int64, report *Report,
 }
 
 // offloadFiles is the real-run body. Each batch is judged, and its machines
-// asked, right before its files go. A file that passed survives the pre-unlink
-// verification, is unlinked, and only then has its row flipped present →
+// asked, before its files go. A file that passed is verified on disk and judged
+// once more, is unlinked, and only then has its row flipped present →
 // offloaded with last_seen_run_id = the offload run. The unlink-then-flip order
 // means an 'offloaded' row is always the record of a deletion that actually
 // happened; a crash in the window between the two leaves a 'present' row whose
@@ -440,9 +459,13 @@ func offloadFiles(ctx context.Context, s *store.Store, a *asker, root string, vo
 				report.record(FileResult{Path: row.Path, Outcome: OutcomeNotDurable, Failures: failures[i]})
 				continue
 			}
-			drift, opErr := verifyAndRemove(dir, row, buf, func() error { return requireRunOpen(ctx, s, runID) })
+			drift, opErr := verifyAndRemove(dir, row, buf, func() error { return mayUnlink(ctx, a.gate, runID, row) })
+			var refused gateRefusal
 			switch {
-			case errors.Is(opErr, errRunNotOpen):
+			case errors.As(opErr, &refused):
+				report.record(FileResult{Path: row.Path, Outcome: OutcomeNotDurable, Failures: refused})
+				continue
+			case errors.Is(opErr, errStopped):
 				return opErr
 			case opErr != nil:
 				report.record(FileResult{Path: row.Path, Outcome: OutcomeError, Detail: opErr.Error()})

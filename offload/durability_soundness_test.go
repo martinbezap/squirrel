@@ -10,6 +10,7 @@ import (
 
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/store"
+	"github.com/mbertschler/squirrel/syncproto"
 )
 
 // landedChecksum is the checksum pair and verification stamp an upload
@@ -91,6 +92,41 @@ func seedPresenceSize(t *testing.T, upload func(s *store.Store, contentID, runID
 	recordDestinationPush(t, s, v.ID, "offsite")
 	upload(s, rowAt(t, s, v.ID, "a.txt").ContentID, idx.RunID)
 	return s, root
+}
+
+// TestOffloadKeepsFileWhoseProofIsWithdrawnAfterItsBatchWasJudged: the record
+// of c on the destination stops proving it, as when a verify pass finds the copy
+// gone, while the machine is asked about the batch.
+func TestOffloadKeepsFileWhoseProofIsWithdrawnAfterItsBatchWasJudged(t *testing.T) {
+	ctx := context.Background()
+	s, root := pushedToT1(t, "a", "b", "c")
+	v := testVolume(t, s)
+	indexed := rowAt(t, s, v.ID, "a").FirstSeenRunID
+	if err := s.UpsertDestinationRunIDVerified(ctx, v.ID, "offsite", selfNode(t, s).ID, indexed, store.VerifyMethodPresenceSize, false); err != nil {
+		t.Fatal(err)
+	}
+	recordDestinationPush(t, s, v.ID, "offsite")
+	for _, f := range []string{"a", "b", "c"} {
+		insertObject(t, s, rowAt(t, s, v.ID, f).ContentID, indexed, "offsite", true)
+	}
+	withdraws := func(ctx context.Context, req syncproto.HeldRequest) ([]syncproto.HeldAnswer, error) {
+		if err := s.WithdrawRemoteObjectVerification(ctx, rowAt(t, s, v.ID, "c").ContentID, "offsite"); err != nil {
+			return nil, err
+		}
+		return holdsAll("t1")["t1"](ctx, req)
+	}
+
+	rep, err := Offload(ctx, s, root, Options{
+		Name: volName, Paths: []string{"."}, Require: []string{"offsite", "t1"},
+		RequireDests: destinationsNamed("offsite"), Machines: map[string]AskHeld{"t1": withdraws},
+	})
+	if err != nil || rep.Offloaded != 2 {
+		t.Fatalf("report = %+v, err = %v; want a and b offloaded", rep.Results, err)
+	}
+	oneFailure(t, oneResult(t, rep, "c", OutcomeNotDurable), "offsite", FailureNotVerified)
+	mustExist(t, filepath.Join(root, "c"))
+	mustBeGone(t, filepath.Join(root, "a"))
+	mustBeGone(t, filepath.Join(root, "b"))
 }
 
 // destinationsNamed declares the targets as destinations of this machine.
