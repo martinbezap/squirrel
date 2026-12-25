@@ -547,9 +547,11 @@ recovery as an `audit` run **in the recovered database** — the one it replaced
 is no longer the trail anyone reads. It refuses, and leaves the index as it is,
 when the current one can't be read, or when the new one would
 [forget offloaded files](/squirrel/guides/recovery/#offloaded-files-the-new-index-would-forget)
-that aren't on disk; with `--force` it lists those and asks once more. Phase 2
-creates missing folders, marks empty ones, and refuses a folder that holds files without a marker or has another
-volume's marker, before any volume is restored. It then runs an in-place
+that aren't on disk; with `--force` it lists those and asks once more. It also
+asks before a restore would put another version in place of an offloaded file
+that is on disk. Phase 2 creates missing folders, marks empty ones, and refuses
+a folder that holds files without a marker or has another volume's marker, before
+any volume is restored. It then runs an in-place
 [`restore`](#squirrel-restore) per volume, offloaded files included, each with
 its own run row. If one fails, the remaining volumes are still restored, the
 command ends with an error naming those that failed, and phase 3 is skipped; fix

@@ -244,8 +244,7 @@ A problem in phase 1, or a folder that cannot be claimed, stops the sequence
 and says why. A volume whose restore fails does not hold up the others:
 `recover` goes on with the remaining volumes, then names the ones that failed and
 skips phase 3. Fix the cause and run `recover` again: it finishes the restore.
-A volume that gets nothing back is
-named the same way when the installed index
+A volume that gets nothing back is named the same way when the installed index
 [doesn't know it](#two-machines-on-one-root) or records its files as deleted, and
 the error offers another index copy of it.
 Interrupting `recover` stops it at once, except at a `[y/N]` prompt, where it
@@ -270,24 +269,32 @@ taken may be known only to the current index. So before phase 1 replaces an
 index, it compares the two. An offloaded file is safe when one of these is true:
 
 - it is on disk again at its path, with the size and modification time the index
-  recorded, or with the same content;
+  recorded, or with the same content, and this recovery puts no other version of
+  it in place;
 - the new index records it as offloaded too;
 - this recovery brings it back: the new index records it as present, in a volume
   being restored, and as uploaded to the destination you recover from.
 
-For any other, `recover` changes nothing and ends with an error that names the
-volumes, the first files and the command that brings them back:
+For a file that is none of these and isn't on disk, `recover` changes nothing and
+ends with an error that names the volumes, the first files and the command that
+brings them back:
 
 ```sh
 squirrel restore photos --from cloudbox --in-place
 ```
 
+If a volume's folder isn't in place, mount its disk or put the folder back first.
 The restore replaces a file edited since the last index, and keeps the edited one
 under `.squirrel-restore-history/`. Then run `recover` again. For files that
 can't be restored, or don't fit on the disk, add `--force`: it lists them, keeps
 the replaced index beside the new one, and asks once more (`--yes` answers that
-too). `--force` also replaces an index
-that can't be read, and says that its offloaded files weren't checked.
+too). `--force` also replaces an index that can't be read, and says that its
+offloaded files weren't checked.
+
+When a file is on disk and the new index has another version of it, in a volume
+being restored, `recover` lists it and asks before changing anything, with or
+without `--force`. On yes, that version takes its place and the one on disk moves
+to `.squirrel-restore-history/`.
 
 A freed file whose path got a new file afterwards isn't part of this check, like
 other old versions: `restore` can't bring it back, and the replaced index kept
