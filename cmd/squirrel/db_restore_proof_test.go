@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -72,4 +73,26 @@ func TestDBRestoreWithoutAConfigSaysProofMustBeRenewed(t *testing.T) {
 	out := runCLI(t, "--db", filepath.Join(t.TempDir(), "index.db"), "db", "restore", snapshot)
 
 	wantContains(t, out, restoredProofNotice)
+}
+
+// TestStatusAfterDBRestoreStaysAmberUntilVerified: the restored index records
+// the restore as a run of its own, which counts as no sync and no failure.
+func TestStatusAfterDBRestoreStaysAmberUntilVerified(t *testing.T) {
+	m, snapshot := syncedWithSnapshot(t)
+	restored := runCLI(t, "--config", m.cfgPath, "db", "restore", snapshot)
+	wantContains(t, restored, "recorded the installed index as run ")
+
+	isolateConfig(t)
+	out, err := runAnyway([]string{"--config", m.cfgPath, "status"})
+	if err == nil {
+		t.Errorf("status is green before a verify:\n%s", out)
+	}
+	wantContains(t, out, "backup: not checked since the index was restored", "unverified")
+	wantContains(t, runCLI(t, "--config", m.cfgPath, "runs"), " audit ")
+	if failed := runCLI(t, "--config", m.cfgPath, "runs", "--failed"); strings.Contains(failed, " audit ") {
+		t.Errorf("the run of the restore is listed as failed:\n%s", failed)
+	}
+
+	runCLI(t, "--config", m.cfgPath, "verify", "backup")
+	wantContains(t, runCLI(t, "--config", m.cfgPath, "status"), "overall: green")
 }

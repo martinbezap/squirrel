@@ -78,10 +78,11 @@ func openCopy(t *testing.T, path string) *Store {
 	return s
 }
 
-// TestWithdrawSnapshotProof: in the copy, every target loses the times that make
-// its records count, in all volumes, while the records stay. The snapshot stays
-// byte for byte, also when a statement is refused on the way.
-func TestWithdrawSnapshotProof(t *testing.T) {
+// TestPrepareSnapshotInstall: in the copy, every target loses the times that make
+// its records count, in all volumes, while the records stay, and the install is
+// a run. The snapshot stays byte for byte, also when a statement is refused on
+// the way.
+func TestPrepareSnapshotInstall(t *testing.T) {
 	ctx := context.Background()
 	snapshot := filepath.Join(t.TempDir(), "snapshot.db")
 	s, err := Open(snapshot)
@@ -100,11 +101,20 @@ func TestWithdrawSnapshotProof(t *testing.T) {
 	}
 
 	installed := filepath.Join(t.TempDir(), "withdrawn.db")
-	if err := WithdrawSnapshotProof(ctx, snapshot, installed); err != nil {
+	runID, err := PrepareSnapshotInstall(ctx, snapshot, installed, "snapshot=snapshot.db")
+	if err != nil {
 		t.Fatal(err)
 	}
 
 	s = openCopy(t, installed)
+	run, err := s.GetRun(ctx, runID)
+	if err != nil || run.Kind != RunKindAudit || run.Status != RunStatusSuccess || run.VolumeID.Valid {
+		t.Errorf("run of the install = %+v, %v", run, err)
+	}
+	audit, err := s.ListRunAudit(ctx, runID)
+	if err != nil || len(audit) == 0 || audit[0].Transition != TransitionRecoverIndex || audit[0].Note.String != "snapshot=snapshot.db" {
+		t.Errorf("audit of the install = %+v, %v", audit, err)
+	}
 	for _, target := range targets {
 		if verified, all := verifiedRows(t, s, target); verified != 0 || all != 6 {
 			t.Errorf("%d of %d rows of %s are verified, want 0 of 6", verified, all, target)
@@ -113,14 +123,14 @@ func TestWithdrawSnapshotProof(t *testing.T) {
 	if now, err := os.ReadFile(snapshot); err != nil || !bytes.Equal(now, passed) {
 		t.Errorf("the snapshot changed (%v)", err)
 	}
-	if err := WithdrawSnapshotProof(ctx, snapshot, installed); err == nil {
+	if _, err := PrepareSnapshotInstall(ctx, snapshot, installed, ""); err == nil {
 		t.Error("no error although the file to write is there already")
 	}
 	s = openCopy(t, snapshot)
 	if _, err := s.db.ExecContext(ctx, `CREATE TRIGGER refuse BEFORE UPDATE ON remote_packs BEGIN SELECT RAISE(ABORT, 'refused'); END`); err != nil {
 		t.Fatal(err)
 	}
-	if err := WithdrawSnapshotProof(ctx, s.Path(), filepath.Join(t.TempDir(), "refused.db")); err == nil {
+	if _, err := PrepareSnapshotInstall(ctx, s.Path(), filepath.Join(t.TempDir(), "refused.db"), ""); err == nil {
 		t.Error("no error although a statement was refused")
 	}
 }

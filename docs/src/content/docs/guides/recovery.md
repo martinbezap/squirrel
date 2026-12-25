@@ -330,14 +330,17 @@ every volume is restored, renew them:
 
 | Target | Run |
 |---|---|
-| a machine under `[nodes]` | `squirrel index <volume>` on that machine, then `squirrel sync --to <name>` here |
+| a machine under `[nodes]` | `squirrel sync --to <name>` |
 | a packed destination or a local mirror | `squirrel verify <name>`, then `squirrel sync --to <name>` |
 | a kopia repository or an sftp mirror | nothing: neither [proves a file](/squirrel/guides/verification/#when-nothing-verified-proves-a-file) |
 
-Index on a machine first: a sync to it notices a file deleted there only once
-that machine has indexed. Such a sync can fail with `would move backwards` until
-the run numbers here catch up with those the machine has seen; run it again each
-time.
+`status` also stays amber until a `squirrel verify <name>` has finished for each
+destination the installed index had a push to, sftp mirrors included, even for a
+folder whose files are all freed. A `sync` doesn't end that. A kopia repository
+has no `verify`, so none is asked for.
+
+A sync to a machine can fail with `would move backwards` until the run numbers
+here catch up with those the machine has seen; run it again each time.
 
 `verify` checks everything the index records on the destination, and reads copies
 on a local disk back in full. The `sync` after it sends the files the index has
@@ -381,8 +384,9 @@ ride-along snapshot and swap it in as the live index with
 [`squirrel db restore`](/squirrel/reference/cli/#squirrel-db). `runs` and `query`
 answer immediately against the recovered catalog.
 
-`db restore` installs a copy of the snapshot with its proof withdrawn, as
-`recover` does, and leaves your file as it is.
+`db restore` installs a copy of the snapshot with its proof withdrawn and the
+install recorded as a run, as `recover` does, so `status` stays amber until each
+destination is verified. It leaves your file as it is.
 [Renew the proof](#renew-the-proof-before-you-offload) before you offload.
 
 A file [offloaded](/squirrel/guides/offloading/) after that snapshot was taken is

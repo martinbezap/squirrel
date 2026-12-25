@@ -15,7 +15,6 @@ import (
 
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/status"
-	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/sync"
 	"github.com/mbertschler/squirrel/volmark"
 )
@@ -228,13 +227,8 @@ func printProofToRenew(out io.Writer, cfg *config.Config) {
 func machineRenewals(cfg *config.Config) []string {
 	var lines []string
 	for _, name := range sortedKeys(cfg.Nodes) {
-		var indexing []string
-		for _, volume := range volumesSyncingTo(cfg, name) {
-			indexing = append(indexing, fmt.Sprintf("`squirrel index %s`", volume))
-		}
-		if len(indexing) > 0 {
-			lines = append(lines, fmt.Sprintf("  %s: run %s on %s, then `squirrel sync --to %s` here\n",
-				name, strings.Join(indexing, " and "), name, name))
+		if len(volumesSyncingTo(cfg, name)) > 0 {
+			lines = append(lines, fmt.Sprintf("  %s: `squirrel sync --to %s`\n", name, name))
 		}
 	}
 	return lines
@@ -347,8 +341,7 @@ func printCompletion(cmd *cobra.Command, plan recoverPlan) {
 }
 
 // recoverIndexPhase fetches the chosen snapshot and installs it as the live
-// index, then records the recovery in the database that has just become the
-// live one.
+// index.
 func recoverIndexPhase(cmd *cobra.Command, cfg *config.Config, plan recoverPlan, opts recoverOptions) (bool, error) {
 	out := cmd.OutOrStdout()
 	if !confirmPhase(cmd, opts, fmt.Sprintf(
@@ -383,58 +376,25 @@ func recoverIndexPhase(cmd *cobra.Command, cfg *config.Config, plan recoverPlan,
 		return false, nil
 	}
 	// runDBRestore preflights the schema version, withdraws the snapshot's
-	// proof, refuses to clobber a live DB another process holds open, and
-	// preserves the outgoing one. Calling it rather than reimplementing is the
-	// point of the verb: the guided flow sequences the mechanisms, it does not
-	// fork them.
-	if err := runDBRestore(cmd, staged, opts.Force); err != nil {
+	// proof, records the recovery in the index it installs, refuses to clobber a
+	// live DB another process holds open, and preserves the outgoing one.
+	// Calling it rather than reimplementing is the point of the verb: the guided
+	// flow sequences the mechanisms, it does not fork them.
+	if err := runDBRestore(cmd, staged, opts.Force, recoveryNote(plan)); err != nil {
 		return false, fmt.Errorf("install recovered index: %w", err)
 	}
-	recordRecovery(cmd, plan)
 	return true, nil
 }
 
-// recordRecovery writes the audit run for the install. A failure here is
-// reported but never fails the phase: the index is already in place, and
-// refusing to continue a disaster recovery over a missing bookkeeping row
-// would be the wrong trade.
-func recordRecovery(cmd *cobra.Command, plan recoverPlan) {
-	out := cmd.OutOrStdout()
-	cfg, _ := tryLoadConfig(cmd)
-	s, err := openStore(cmd, cfg)
-	if err != nil {
-		fmt.Fprintf(cmd.ErrOrStderr(), "warning: recovered index installed but could not be opened to record the recovery: %v\n", err)
-		return
-	}
-	defer s.Close()
-
-	ctx := cmd.Context()
-	runID, err := s.BeginRecoveryRun(ctx)
-	if err != nil {
-		fmt.Fprintf(cmd.ErrOrStderr(), "warning: could not record the recovery run: %v\n", err)
-		return
-	}
-	// taken_at is recorded alongside the name because it is the question a
-	// forensic reader actually asks of a recovery — how old was the catalog
-	// this index was rebuilt from — and the name alone only answers it for
-	// snapshots that follow the naming convention. "unknown" when the
-	// filename carried no parseable timestamp, never a fabricated zero time.
+// recoveryNote names the snapshot a recovery installs, where it came from and
+// when it was taken: "unknown" when its name carries no time.
+func recoveryNote(plan recoverPlan) string {
 	takenAt := "unknown"
 	if !plan.chosen.TakenAt.IsZero() {
 		takenAt = plan.chosen.TakenAt.UTC().Format(time.RFC3339)
 	}
-	note := fmt.Sprintf("snapshot=%s taken_at=%s volume=%s destination=%s",
+	return fmt.Sprintf("snapshot=%s taken_at=%s volume=%s destination=%s",
 		plan.chosen.Name, takenAt, plan.chosen.Volume, plan.dest.Name)
-	if err := s.AppendRunAudit(ctx, store.RunAuditEntry{
-		RunID: runID, Transition: store.TransitionRecoverIndex, Note: note,
-	}); err != nil {
-		fmt.Fprintf(cmd.ErrOrStderr(), "warning: could not record the recovery note: %v\n", err)
-	}
-	if err := s.FinishRun(ctx, runID, store.RunStatusSuccess, "", 0); err != nil {
-		fmt.Fprintf(cmd.ErrOrStderr(), "warning: could not finish the recovery run: %v\n", err)
-		return
-	}
-	fmt.Fprintf(out, "recorded recovery as run %d\n", runID)
 }
 
 // recoverVolumesPhase restores each volume the destination carries, one

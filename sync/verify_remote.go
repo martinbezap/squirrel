@@ -157,8 +157,7 @@ func VerifyRemote(ctx context.Context, s *store.Store, dest *config.Destination)
 	}
 	rep.Packs = len(packs)
 	if len(rows) == 0 && len(packs) == 0 {
-		_, err := judgeStandingAlarm(ctx, s, &rep)
-		return rep, err
+		return rep, verifyNothing(ctx, s, &rep)
 	}
 	runID, err := s.BeginRemoteVerifyRun(ctx)
 	if err != nil {
@@ -181,6 +180,24 @@ func VerifyRemote(ctx context.Context, s *store.Store, dest *config.Destination)
 		}
 	}
 	return rep, verifyErr
+}
+
+// verifyNothing ends a pass over a destination with no record to check. It is
+// recorded when something stands against the destination, which only a recorded
+// success ends.
+func verifyNothing(ctx context.Context, s *store.Store, rep *RemoteVerifyReport) error {
+	standing, err := s.StandingVerifyFailures(ctx)
+	if err != nil {
+		return fmt.Errorf("verify %q: standing failures: %w", rep.Destination, err)
+	}
+	if _, ok := standing[rep.Destination]; !ok {
+		_, err := judgeStandingAlarm(ctx, s, rep)
+		return err
+	}
+	if rep.RunID, err = s.BeginRemoteVerifyRun(ctx); err != nil {
+		return fmt.Errorf("record verify run: %w", err)
+	}
+	return recordVerifyOutcome(ctx, s, rep, nil)
 }
 
 // countLackedKeys reports the recorded objects and packs whose keys the key

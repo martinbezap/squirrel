@@ -76,8 +76,8 @@ func newMachineWithOther(t *testing.T, from string, other otherTarget, requires 
 	return m
 }
 
-// renewalCommands are the commands recover's output names for this machine to
-// run for the target, as arguments of the command line.
+// renewalCommands are the commands recover's output names for the target, as
+// arguments of the command line.
 func renewalCommands(t *testing.T, out, target string) [][]string {
 	t.Helper()
 	var commands [][]string
@@ -86,9 +86,7 @@ func renewalCommands(t *testing.T, out, target string) [][]string {
 			continue
 		}
 		for _, quoted := range regexp.MustCompile("`squirrel ([^`]+)`").FindAllStringSubmatch(line, -1) {
-			if fields := strings.Fields(quoted[1]); fields[0] != "index" {
-				commands = append(commands, fields)
-			}
+			commands = append(commands, strings.Fields(quoted[1]))
 		}
 	}
 	if len(commands) == 0 {
@@ -238,7 +236,8 @@ func TestOffloadAfterRecoverWaitsForEveryTarget(t *testing.T) {
 
 // TestStatusAfterRecoverClaimsNothingOnATargetItOnlySyncsTo: a target outside
 // offload_requires reads neither durable nor level with this machine until the
-// proof about it is renewed, and holds no file back.
+// proof about it is renewed, and holds no file back. A destination holds status
+// at amber until then; another machine has no verify to ask for.
 func TestStatusAfterRecoverClaimsNothingOnATargetItOnlySyncsTo(t *testing.T) {
 	for _, kind := range otherKinds {
 		t.Run(kind.name, func(t *testing.T) {
@@ -246,7 +245,7 @@ func TestStatusAfterRecoverClaimsNothingOnATargetItOnlySyncsTo(t *testing.T) {
 			m.renew(t, recovered, "backup")
 
 			rows, status, err := m.statusRows(t, "other")
-			if err != nil || slices.Contains(rows[0], "yes") || rows[1][2] != "unknown" {
+			if (err != nil) != (kind.name != "peer") || slices.Contains(rows[0], "yes") || rows[1][2] != "unknown" {
 				t.Errorf("status before the renewal (%v):\n%s", err, status)
 			}
 			wantContains(t, status, "offloadable now: 19 B (2 files)")
@@ -372,7 +371,7 @@ func TestPrintProofToRenew(t *testing.T) {
 	const offsite = "  offsite: `squirrel verify offsite`, then `squirrel sync --to offsite` (only with a hash command on its server)\n"
 
 	want := notice +
-		"  nas: run `squirrel index docs` and `squirrel index photos` on nas, then `squirrel sync --to nas` here\n" +
+		"  nas: `squirrel sync --to nas`\n" +
 		"  disk: `squirrel verify disk`, then `squirrel sync --to disk`\n" +
 		offsite +
 		"A sync to a machine can fail with \"would move backwards\" until the run numbers here catch up: run it again each time.\n" +
@@ -403,7 +402,7 @@ func TestRecoverNamesTheTargetsToRenew(t *testing.T) {
 	}
 	writeTestFile(t, filepath.Join(m.path("docs"), "stray.txt"), "no marker beside it")
 	failed, _ := runCLIExpectErr(t, m.recoverArgs()...)
-	if _, afterInstall, _ := strings.Cut(failed, "recorded recovery"); !strings.Contains(afterInstall, "  other: ") {
+	if _, afterInstall, _ := strings.Cut(failed, "recorded the installed index"); !strings.Contains(afterInstall, "  other: ") {
 		t.Errorf("a recovery that failed after the install doesn't name other:\n%s", failed)
 	}
 }

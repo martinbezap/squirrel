@@ -15,11 +15,42 @@ var withdrawProof = []string{
 	`UPDATE remote_paths SET verified_at_ns = NULL`,
 }
 
-// WithdrawSnapshotProof writes the index snapshot at snapshot to path, a new
-// file, and withdraws there the proof about every target, in all volumes. The
-// records, their checksums and the runs stay. A push to a peer or a verify pass
-// over a destination sets the times again.
-func WithdrawSnapshotProof(ctx context.Context, snapshot, path string) error {
+// PrepareSnapshotInstall writes the index snapshot at snapshot to path, a new
+// file, and readies it to be the live index: the proof about every target is
+// withdrawn in all volumes, and note is recorded as the run of a recovery, whose
+// id it returns. The records, their checksums and the earlier runs stay. A push
+// to a peer or a verify pass over a destination sets the times again.
+func PrepareSnapshotInstall(ctx context.Context, snapshot, path, note string) (int64, error) {
+	if err := copySnapshot(ctx, snapshot, path); err != nil {
+		return 0, err
+	}
+	db, err := openSQLite(path)
+	if err != nil {
+		return 0, err
+	}
+	defer db.Close()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("begin preparing the index: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, statement := range withdrawProof {
+		if _, err := tx.ExecContext(ctx, statement); err != nil {
+			return 0, fmt.Errorf("withdraw proof: %w", err)
+		}
+	}
+	runID, err := recordAuditRunTx(ctx, tx, TransitionRecoverIndex, note)
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("commit preparing the index: %w", err)
+	}
+	return runID, nil
+}
+
+// copySnapshot writes the index snapshot at snapshot to path, a new file.
+func copySnapshot(ctx context.Context, snapshot, path string) error {
 	if err := validateDBPath(path); err != nil {
 		return err
 	}
@@ -30,24 +61,6 @@ func WithdrawSnapshotProof(ctx context.Context, snapshot, path string) error {
 	defer source.Close()
 	if _, err := source.ExecContext(ctx, `VACUUM INTO ?`, path); err != nil {
 		return fmt.Errorf("copy snapshot %s: %w", snapshot, err)
-	}
-	db, err := openSQLite(path)
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("begin withdrawing proof: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	for _, statement := range withdrawProof {
-		if _, err := tx.ExecContext(ctx, statement); err != nil {
-			return fmt.Errorf("withdraw proof: %w", err)
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit withdrawing proof: %w", err)
 	}
 	return nil
 }

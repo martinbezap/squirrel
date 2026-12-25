@@ -159,6 +159,14 @@ names it for that volume, has no row but still gets the line. Where something
 was found missing or changed, the line also names the section of the
 [verification guide](/squirrel/guides/verification/) with the repair.
 
+After [`recover`](#squirrel-recover) or [`db restore`](#squirrel-db-restore),
+each destination the installed index had a push to, kopia repositories aside,
+reads `unverified`, and amber, until a `verify` of it has finished:
+
+```
+  usb: not checked since the index was restored from a snapshot 2h ago: run `squirrel verify usb`
+```
+
 It lasts until a later pass succeeds, or a
 [`destination reset`](#squirrel-destination-reset) drops the records. After a
 loss or anything `unchecked`, that pass must count nothing `unchecked`.
@@ -877,8 +885,9 @@ schema version.
 It installs a copy of the snapshot with the verification time removed from
 everything it records about destinations and machines, as
 [`recover`](#squirrel-recover) does, so `offload` frees nothing until
-`squirrel verify` and `squirrel sync` renew them. The file you pass stays as it
-is.
+`squirrel verify` and `squirrel sync` renew them. It records an audit run in the
+index it installs, so [`status`](#squirrel-status) stays amber until each
+destination pushed to before is verified. The file you pass stays as it is.
 
 | Flag | Default | Meaning |
 |---|---|---|
