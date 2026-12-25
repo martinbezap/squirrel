@@ -340,6 +340,11 @@ are reported in aggregate — grouped by target and cause, with each required
 target's satisfied count — see
 [Reading a refusal](/squirrel/guides/offloading/#reading-a-refusal).
 
+Right before it frees files, offload
+[asks each required node](/squirrel/guides/offloading/#a-required-node-is-asked)
+which of them it still has, and frees nothing on the proof of a node it can't
+reach. A volume that requires only destinations offloads without the network.
+
 A file on an encrypted destination counts only while the keys it needs are in the
 key file and in the last [kit check](#squirrel-key-check); a refusal names the
 key that is missing. See
@@ -348,7 +353,7 @@ key that is missing. See
 | Flag | Default | Meaning |
 |---|---|---|
 | `--older-than` | — | Only files whose indexed mtime is older than this duration (Go durations like `720h`, or whole days like `90d`). |
-| `--dry-run` | `false` | Report the durability gate decisions without deleting anything. |
+| `--dry-run` | `false` | Report what would be freed now, asking each required node, without deleting anything. |
 | `--per-file` | `false` | Also list every blocked file with its own gate reasons; refusals are aggregated by target and cause otherwise. |
 
 ---
