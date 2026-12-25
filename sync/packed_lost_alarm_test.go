@@ -291,3 +291,30 @@ func TestAVerifyPassKeepsTheAlarmOverWhatASyncFoundGoneMeanwhile(t *testing.T) {
 		})
 	}
 }
+
+// TestAPushRaisesAgainAnAlarmClearedBeforeItsWithdrawal: a verify pass that
+// ends between the raise and the withdrawal finds no proof withdrawn and
+// clears the alarm. Triggers clear it at that moment.
+func TestAPushRaisesAgainAnAlarmClearedBeforeItsWithdrawal(t *testing.T) {
+	for name, threshold := range packedShapes {
+		t.Run(name, func(t *testing.T) {
+			f := offloadedPacked(t, threshold)
+			f.loseArtifacts(t)
+			db, err := sql.Open("sqlite", f.store.Path())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			for _, table := range []string{"remote_objects", "remote_packs"} {
+				if _, err := db.Exec(`CREATE TRIGGER pass_ends_` + table + ` BEFORE UPDATE ON ` + table + `
+					BEGIN DELETE FROM destination_alarms; END`); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			f.mustPush(t)
+
+			f.wantAlarm(t, true)
+		})
+	}
+}

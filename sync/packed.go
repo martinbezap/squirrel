@@ -223,9 +223,7 @@ func (h *packedHandler) checkRecords(ctx context.Context, rep *Report, volumeID,
 	}
 	var withdrawErr error
 	if runID != 0 {
-		if withdrawErr = h.alarmForLost(ctx, rep, runID, lacking); withdrawErr == nil {
-			withdrawErr = h.withdrawProof(ctx, lacking)
-		}
+		withdrawErr = h.withdrawUnderAlarm(ctx, rep, runID, lacking)
 	}
 	return errors.Join(h.refuseLacking(lacking, odd), withdrawErr)
 }
@@ -274,6 +272,17 @@ func (h *packedHandler) rootFile(r store.RecordedUpload) (string, int64) {
 		return name, sealedSize(size)
 	}
 	return name, sealedSize(paddedSize(size))
+}
+
+// withdrawUnderAlarm withdraws the proofs of the lacking records with the
+// alarm latched. It raises first, so that a push that dies in between leaves
+// the alarm, and again afterwards, for a verify pass that found no proof
+// withdrawn yet and cleared it.
+func (h *packedHandler) withdrawUnderAlarm(ctx context.Context, rep *Report, runID int64, lacking []store.RecordedUpload) error {
+	if err := h.alarmForLost(ctx, rep, runID, lacking); err != nil {
+		return err
+	}
+	return errors.Join(h.withdrawProof(ctx, lacking), h.alarmForLost(ctx, &Report{}, runID, lacking))
 }
 
 // alarmForLost latches the alarm for every verified object or pack the root
