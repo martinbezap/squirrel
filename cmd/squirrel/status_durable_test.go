@@ -200,6 +200,37 @@ func TestCLIDurableNoForAFileThatIsNotSyncedYet(t *testing.T) {
 	}
 }
 
+// A file that was gone at the only push, and came back, is covered by the runs
+// both targets hold and has reached neither.
+func TestCLIDurableNoForAFileThatCameBackSinceThePush(t *testing.T) {
+	f := plainOnly(t)
+	dir := filepath.Dir(f.configPath)
+	usb, late := filepath.Join(dir, "usb"), filepath.Join(dir, "docs", "late")
+	if err := os.Mkdir(usb, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	f.writeConfig(`"plain", "usb"`, `"plain", "usb"`,
+		fmt.Sprintf("[destinations.usb]\ntype = \"local\"\nroot = %q\nlayout = \"mirror\"\n", usb))
+	writeTestFile(t, late, "content of late")
+	f.squirrel("index", "docs")
+	if err := os.Remove(late); err != nil {
+		t.Fatal(err)
+	}
+	f.squirrel("index", "docs")
+	f.push("one")
+
+	writeTestFile(t, late, "content of late")
+	f.squirrel("index", "docs")
+
+	f.wantRefused("plain", "not pushed since this file appeared")
+	f.wantRefused("usb", "not pushed since this file appeared")
+
+	f.squirrel("sync")
+	out := f.status()
+	wantDurable(t, out, "plain", "yes")
+	wantDurable(t, out, "usb", "yes")
+}
+
 func TestCLIDurableNothingOnceEveryFileIsOffloaded(t *testing.T) {
 	f := plainOnly(t)
 	f.push("one")

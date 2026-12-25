@@ -46,3 +46,25 @@ func TestDurableCountsFilesFromAnotherMachine(t *testing.T) {
 		t.Errorf("with a file that arrived since DURABLE = %q, want no", got)
 	}
 }
+
+// TestDurableSaysNoForAFileThatArrivedDuringAPush: the push covers the run the
+// file came from and started before the file was here.
+func TestDurableSaysNoForAFileThatArrivedDuringAPush(t *testing.T) {
+	o := overlapToDisk(t, mirrorLayout)
+	cfg := &config.Config{
+		Path:         filepath.Join(t.TempDir(), "config.toml"),
+		Volumes:      map[string]*config.Volume{"pics": o.lapVol},
+		Destinations: map[string]*config.Destination{"offsite": o.offsite},
+	}
+	o.lapWrites(t, "own.jpg", "own photo")
+	o.push(t)
+	o.arriveDuringPush(t)
+	if got := durableOn(t, o.lap, cfg); got != "no" {
+		t.Errorf("after the push the file arrived during DURABLE = %q, want no", got)
+	}
+
+	o.push(t)
+	if got := durableOn(t, o.lap, cfg); got != "yes" {
+		t.Errorf("after the next push DURABLE = %q, want yes", got)
+	}
+}
