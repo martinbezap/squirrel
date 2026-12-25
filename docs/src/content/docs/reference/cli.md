@@ -555,9 +555,9 @@ the [`agent cert`](#squirrel-agent) and [`node pair`](#squirrel-node) commands;
 pairing needs both machines, so squirrel names them rather than running them.
 
 Before phase 1 installs the index, it removes the verification time from what
-the index records about every other destination and machine, so `offload` frees
-nothing on that proof. The plan and the end of the run name each of those
-targets that can prove a file, with the commands that
+the index records about every destination and machine, the one recovered from
+included, so `offload` frees nothing on that proof. The plan and the end of the
+run name each target that can prove a file, with the commands that
 [renew it](/squirrel/guides/recovery/#renew-the-proof-before-you-offload).
 
 The plan and the end of the run list each volume that doesn't sync to the

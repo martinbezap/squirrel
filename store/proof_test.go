@@ -86,9 +86,9 @@ func copyMainFile(t *testing.T, path string) *Store {
 	return s
 }
 
-// TestWithdrawSnapshotProof: every target but the kept one loses the times
-// that make its records count, in all volumes, while the records stay. A
-// failure on the way changes nothing.
+// TestWithdrawSnapshotProof: every target loses the times that make its records
+// count, in all volumes, while the records stay. A failure on the way changes
+// nothing.
 func TestWithdrawSnapshotProof(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "snapshot.db")
@@ -96,8 +96,9 @@ func TestWithdrawSnapshotProof(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	seedProof(t, s, "/v", 0x10, "kept", "no-longer-configured")
-	seedProof(t, s, "/w", 0x20, "kept", "no-longer-configured")
+	targets := []string{"configured", "no-longer-configured"}
+	seedProof(t, s, "/v", 0x10, targets...)
+	seedProof(t, s, "/w", 0x20, targets...)
 	if _, err := s.db.ExecContext(ctx, `CREATE TRIGGER refuse BEFORE UPDATE ON remote_packs BEGIN SELECT RAISE(ABORT, 'refused'); END`); err != nil {
 		t.Fatal(err)
 	}
@@ -105,31 +106,32 @@ func TestWithdrawSnapshotProof(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := WithdrawSnapshotProof(ctx, path, "kept"); err == nil {
+	if err := WithdrawSnapshotProof(ctx, path); err == nil {
 		t.Fatal("no error although a statement was refused")
 	}
 	s = copyMainFile(t, path)
-	if verified, all := verifiedRows(t, s, "no-longer-configured"); verified != all || all != 6 {
-		t.Errorf("after a refused withdrawal %d of %d rows are verified, want 6 of 6", verified, all)
+	for _, target := range targets {
+		if verified, all := verifiedRows(t, s, target); verified != 6 || all != 6 {
+			t.Errorf("after a refused withdrawal %d of %d rows of %s are verified, want 6 of 6", verified, all, target)
+		}
 	}
 	if _, err := s.db.ExecContext(ctx, `DROP TRIGGER refuse`); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := WithdrawSnapshotProof(ctx, s.Path(), "kept"); err == nil {
+	if err := WithdrawSnapshotProof(ctx, s.Path()); err == nil {
 		t.Error("no error although the database is open elsewhere")
 	}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := WithdrawSnapshotProof(ctx, s.Path(), "kept"); err != nil {
+	if err := WithdrawSnapshotProof(ctx, s.Path()); err != nil {
 		t.Fatal(err)
 	}
 	s = copyMainFile(t, s.Path())
-	if verified, all := verifiedRows(t, s, "no-longer-configured"); verified != 0 || all != 6 {
-		t.Errorf("%d of %d rows of the other target are verified, want 0 of 6", verified, all)
-	}
-	if verified, all := verifiedRows(t, s, "kept"); verified != 6 || all != 6 {
-		t.Errorf("%d of %d rows of the kept target are verified, want 6 of 6", verified, all)
+	for _, target := range targets {
+		if verified, all := verifiedRows(t, s, target); verified != 0 || all != 6 {
+			t.Errorf("%d of %d rows of %s are verified, want 0 of 6", verified, all, target)
+		}
 	}
 }

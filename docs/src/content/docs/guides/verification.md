@@ -199,7 +199,7 @@ returns to a place outside the volume, and leave the original where it is.
 ### The index was recovered
 
 [`squirrel recover`](/squirrel/guides/recovery/#renew-the-proof-before-you-offload)
-stops the recovered index counting what it records about the other targets. Run
+stops the recovered index counting what it records about any target. Run
 `squirrel verify <destination>` and then `squirrel sync --to <destination>`, or
 only the sync for a machine under `[nodes]`.
 

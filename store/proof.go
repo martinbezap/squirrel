@@ -5,22 +5,21 @@ import (
 	"fmt"
 )
 
-// withdrawProof clears, for every target but one, the times that make its
-// records count: the offload gate and status take neither a durability
-// component nor an upload record without one.
+// withdrawProof clears the times that make records count: the offload gate and
+// status take neither a durability component nor an upload record without one.
 var withdrawProof = []string{
-	`UPDATE destination_run_ids SET verified_at_ns = NULL WHERE destination <> ?`,
-	`UPDATE remote_objects SET verified_at_ns = NULL WHERE destination <> ?`,
-	`UPDATE remote_packs SET verified_at_ns = NULL WHERE destination <> ?`,
-	`UPDATE remote_paths SET verified_at_ns = NULL WHERE destination <> ?`,
+	`UPDATE destination_run_ids SET verified_at_ns = NULL`,
+	`UPDATE remote_objects SET verified_at_ns = NULL`,
+	`UPDATE remote_packs SET verified_at_ns = NULL`,
+	`UPDATE remote_paths SET verified_at_ns = NULL`,
 }
 
 // WithdrawSnapshotProof withdraws, in the index snapshot at path, the proof
-// about every target but keep, in all volumes. The records, their checksums
+// about every target, in all volumes. The records, their checksums
 // and the runs stay. A push to a peer or a verify pass over a destination
 // sets the times again. The change applies whole or not at all, and is written
 // into the file at path itself.
-func WithdrawSnapshotProof(ctx context.Context, path, keep string) error {
+func WithdrawSnapshotProof(ctx context.Context, path string) error {
 	if err := validateDBPath(path); err != nil {
 		return err
 	}
@@ -39,7 +38,7 @@ func WithdrawSnapshotProof(ctx context.Context, path, keep string) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 	for _, statement := range withdrawProof {
-		if _, err := tx.ExecContext(ctx, statement, keep); err != nil {
+		if _, err := tx.ExecContext(ctx, statement); err != nil {
 			return fmt.Errorf("withdraw proof: %w", err)
 		}
 	}

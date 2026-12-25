@@ -260,13 +260,13 @@ each time. Nothing is overwritten.
 
 ### Renew the proof before you offload
 
-The installed index is as old as the snapshot, so what it records about every
-other destination and machine may no longer be true. Before it installs the
-index, `recover` removes the verification time from all of those records. The
-records and their checksums stay, but [`offload`](/squirrel/guides/offloading/)
-frees no file that needs one of those targets, and `status` doesn't read them as
-durable. The plan and the end of the run name each one. Once every volume is
-restored, renew them:
+The installed index is as old as the snapshot, so what it records about a
+destination or a machine may no longer be true, the destination you recover from
+included. Before it installs the index, `recover` removes the verification time
+from all of those records. The records and their checksums stay, but until you
+renew them [`offload`](/squirrel/guides/offloading/) frees no file and `status`
+reads no target as durable. The plan and the end of the run name each one. Once
+every volume is restored, renew them:
 
 | Target | Run |
 |---|---|
@@ -274,26 +274,16 @@ restored, renew them:
 | a packed destination or a local mirror | `squirrel verify <name>`, then `squirrel sync --to <name>` |
 | a kopia repository or an sftp mirror | nothing: neither [proves a file](/squirrel/guides/verification/#when-nothing-verified-proves-a-file) |
 
-`verify` checks what the index records on the destination. The `sync` after
-it sends what is missing there and records the volume as held. As always, a sync
-to a machine notices a file deleted there only once that machine has indexed, so
-index there first.
+`verify` then checks everything the index records on the destination, and reads
+copies on a local disk back in full. The `sync` after it sends what is missing
+there and records the volume as held. A sync to a machine notices a file deleted
+there only once that machine has indexed, so index there first.
 
-`verify` renews an sftp destination only while the server still runs the hash
-command of the recorded `hash_algo`. Without it the files are `unchecked` and
-stay unproven, also after a sync: give the server the command back and run
-`verify` again. If `hash_algo` changed for good, only a
-[reset](#resetting-a-wrecked-destination) and a sync, which send everything
-again, renew them.
-
-What the index records about the destination you recover from keeps counting,
-although a `verify` after the snapshot may have found a loss there, and the
-restore doesn't read a file that is already in place. So run `squirrel verify
-<destination>` for that one too before you offload. One pass finds a missing
-file. On a local [mirror](/squirrel/guides/verification/#mirrors) it reads back
-only a tenth of what is stored, so damage inside a file that kept its size and
-modification time can take about ten passes to show, and until then `offload`
-counts that file.
+An sftp destination needs a server that runs the hash command of its
+`hash_algo`. Without it the files are `unchecked` and stay unproven, also after a
+sync: give the server the command back and run `verify` again. If `hash_algo`
+changed for good, only a [reset](#resetting-a-wrecked-destination) and a sync,
+which send everything again, renew them.
 
 Two things it deliberately will not do. It **refuses a peer node as `--from`**:
 recovering a dead *edge* machine is a reverse peer push from the surviving hub
@@ -325,8 +315,8 @@ answer immediately against the recovered catalog.
 
 `db restore` installs the snapshot as it is, with the proof it held when it was
 taken. Run `squirrel verify` for every destination and sync to every machine
-before you offload. One `verify` pass over a local mirror
-[can miss damage](#renew-the-proof-before-you-offload).
+before you offload. One pass over a local mirror reads back only a tenth of what
+is stored, so it can miss damage.
 
 A file [offloaded](/squirrel/guides/offloading/) after that snapshot was taken is
 `present` in it and gone from disk. Bring it back with

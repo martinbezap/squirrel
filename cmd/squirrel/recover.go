@@ -195,16 +195,16 @@ func printRecoveryPlan(out io.Writer, cfg *config.Config, plan recoverPlan, opts
 		}
 		fmt.Fprintf(out, "  squirrel prints the commands; pairing needs both machines, so it does not run them.\n")
 	}
-	printProofToRenew(out, cfg, plan.dest.Name)
+	printProofToRenew(out, cfg)
 	if opts.Snapshot == "" && len(plan.snapshots) > 1 {
 		fmt.Fprintf(out, "\n(--snapshot <name> installs a different one; the newest is the default.)\n")
 	}
 }
 
-// printProofToRenew names each target beside from that the volumes push to and
-// whose proof can free a file, with the commands that renew what the recovered
-// index no longer counts.
-func printProofToRenew(out io.Writer, cfg *config.Config, from string) {
+// printProofToRenew names each target that the volumes push to and whose proof
+// can free a file, with the commands that renew what the recovered index no
+// longer counts.
+func printProofToRenew(out io.Writer, cfg *config.Config) {
 	var lines []string
 	for _, name := range sortedKeys(cfg.Nodes) {
 		if len(volumesSyncingTo(cfg, name)) > 0 {
@@ -213,7 +213,7 @@ func printProofToRenew(out io.Writer, cfg *config.Config, from string) {
 	}
 	for _, name := range sortedKeys(cfg.Destinations) {
 		gates, _ := cfg.Destinations[name].CanEverGateOffload()
-		if gates && name != from && len(volumesSyncingTo(cfg, name)) > 0 {
+		if gates && len(volumesSyncingTo(cfg, name)) > 0 {
 			var needs string
 			if cfg.Destinations[name].Type == "sftp" {
 				needs = " (only with a hash command on its server)"
@@ -285,7 +285,7 @@ func executeRecovery(cmd *cobra.Command, cfg *config.Config, plan recoverPlan, o
 	if err != nil || !proceeded {
 		return err
 	}
-	defer printProofToRenew(out, cfg, plan.dest.Name)
+	defer printProofToRenew(out, cfg)
 	proceeded, err = recoverVolumesPhase(cmd, cfg, plan, opts)
 	if err != nil || !proceeded {
 		return err
@@ -349,7 +349,7 @@ func recoverIndexPhase(cmd *cobra.Command, cfg *config.Config, plan recoverPlan,
 	// it rather than reimplementing is the point of the verb: the guided
 	// flow sequences the mechanisms, it does not fork them.
 	withdraw := func(snapshot string) error {
-		return store.WithdrawSnapshotProof(cmd.Context(), snapshot, plan.dest.Name)
+		return store.WithdrawSnapshotProof(cmd.Context(), snapshot)
 	}
 	if err := runDBRestore(cmd, staged, opts.Force, withdraw); err != nil {
 		return false, fmt.Errorf("install recovered index: %w", err)
@@ -387,7 +387,7 @@ func recordRecovery(cmd *cobra.Command, plan recoverPlan) {
 	if !plan.chosen.TakenAt.IsZero() {
 		takenAt = plan.chosen.TakenAt.UTC().Format(time.RFC3339)
 	}
-	note := fmt.Sprintf("snapshot=%s taken_at=%s volume=%s destination=%s proof_of_other_targets=withdrawn",
+	note := fmt.Sprintf("snapshot=%s taken_at=%s volume=%s destination=%s proof=withdrawn",
 		plan.chosen.Name, takenAt, plan.chosen.Volume, plan.dest.Name)
 	if err := s.AppendRunAudit(ctx, store.RunAuditEntry{
 		RunID: runID, Transition: store.TransitionRecoverIndex, Note: note,

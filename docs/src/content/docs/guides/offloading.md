@@ -53,8 +53,8 @@ target writes the record again. So does a `squirrel verify` of a destination
 that checks everything and finds every file of the volume fingerprinted.
 
 [`squirrel recover`](/squirrel/guides/recovery/#renew-the-proof-before-you-offload)
-removes that time from the records of every target but the one recovered from,
-so renew them before you offload.
+removes that time from every record in the index it installs, so renew them
+before you offload.
 
 What a peer reports about its destinations arrives with the
 [peer durability pull](/squirrel/guides/peer-sync/#pull-durability), shows in
