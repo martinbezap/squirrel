@@ -34,6 +34,7 @@ type gate struct {
 	require   []string
 	vectors   map[string]map[int64]component // target → origin node id → component
 	lastPush  map[string]int64               // target → last whole-volume push run
+	runs      map[int64]store.Run            // every run of the volume, by id
 	nodeNames map[int64]string
 	// dests are the destinations the config declares; any other target is a
 	// peer node. encrypted names the required ones it declares encrypted.
@@ -91,7 +92,19 @@ func loadGate(ctx context.Context, s *store.Store, volumeID int64, require []str
 		}
 		g.lastPush[target] = push
 	}
-	return g, nil
+	return g, g.loadRuns(ctx)
+}
+
+func (g *gate) loadRuns(ctx context.Context) error {
+	runs, err := g.store.ListRuns(ctx, store.ListRunsOpts{VolumeID: &g.volumeID})
+	if err != nil {
+		return fmt.Errorf("load runs of the volume: %w", err)
+	}
+	g.runs = make(map[int64]store.Run, len(runs))
+	for _, r := range runs {
+		g.runs[r.ID] = r
+	}
+	return nil
 }
 
 // check evaluates the gate for one present row. A target counts only when
@@ -104,8 +117,9 @@ func loadGate(ctx context.Context, s *store.Store, volumeID int64, require []str
 //     a destination that was once durable but has not had its coverage
 //     re-confirmed in wall-clock time;
 //   - freshness: a successful whole-volume push of this node covers the run
-//     in which the path last became present, so a path re-acquired after the
-//     last push is held until a fresh push covers it;
+//     in which the path last became present, and started after that run
+//     ended, so a path re-acquired after the last push, or while it ran, is
+//     held until a fresh push covers it;
 //   - method: that component is content-verified, or a verified fingerprint
 //     backs the gated content (see methodVerified).
 //
@@ -141,6 +155,10 @@ func (g *gate) check(ctx context.Context, row store.FileRow) ([]Failure, error) 
 			continue
 		}
 		if f, refused := g.freshnessFailure(target, row); refused {
+			failures = append(failures, f)
+			continue
+		}
+		if f, refused := g.overlapFailure(target, row); refused {
 			failures = append(failures, f)
 			continue
 		}
@@ -263,20 +281,47 @@ func (g *gate) staleEvidenceFailure(target string, comp component) (Failure, boo
 // covers the run in which the path last became present, closing the
 // re-acquisition hole: a path deleted, re-introduced, and re-indexed must
 // not be claimed durable on the strength of an origin-vector component
-// alone. A row with no recorded status_changed_run_id (a pre-v18 row never
-// re-stamped) counts as present since first_seen, the conservative floor.
-// The bool reports whether the target was refused.
+// alone. The bool reports whether the target was refused.
 func (g *gate) freshnessFailure(target string, row store.FileRow) (Failure, bool) {
-	changed := row.FirstSeenRunID
-	if row.StatusChangedRunID.Valid {
-		changed = row.StatusChangedRunID.Int64
-	}
+	changed := becamePresentRunID(row)
 	if g.lastPush[target] >= changed {
 		return Failure{}, false
 	}
 	return g.refuse(target, FailureNotPushed,
 		fmt.Sprintf("not pushed since this file appeared: the last whole-volume sync to %s predates the file's current presence here", target),
 		fmt.Sprintf("last whole-volume push run %d is below the became-present run %d", g.lastPush[target], changed)), true
+}
+
+// overlapFailure refuses the target unless the run in which the path last
+// became present ended before the last push to the target started. A run
+// commits its files any time before it ends, so a push that started earlier
+// can have listed what to send without this one. The bool reports whether the
+// target was refused.
+func (g *gate) overlapFailure(target string, row store.FileRow) (Failure, bool) {
+	push, arrival := g.runs[g.lastPush[target]], g.runs[becamePresentRunID(row)]
+	if !arrival.EndedAtNs.Valid {
+		f := g.refuse(target, FailureNotPushed,
+			"not pushed since this file arrived: the run that brought it here has not ended",
+			fmt.Sprintf("run %d has not ended", becamePresentRunID(row)))
+		f.Advice = fmt.Sprintf("once that run has ended, the next whole-volume sync to %s covers it", target)
+		return f, true
+	}
+	if arrival.EndedAtNs.Int64 < push.StartedAtNs {
+		return Failure{}, false
+	}
+	return g.refuse(target, FailureNotPushed,
+		fmt.Sprintf("not pushed since this file arrived: the last whole-volume sync to %s started before the run that brought it here had ended", target),
+		fmt.Sprintf("last whole-volume push run %d started before run %d ended", push.ID, becamePresentRunID(row))), true
+}
+
+// becamePresentRunID is the run in which the path last became present. A row
+// with no recorded status_changed_run_id (a pre-v18 row never re-stamped)
+// counts as present since first_seen, the conservative floor.
+func becamePresentRunID(row store.FileRow) int64 {
+	if row.StatusChangedRunID.Valid {
+		return row.StatusChangedRunID.Int64
+	}
+	return row.FirstSeenRunID
 }
 
 // proofKeys returns the keys of each verified fingerprint of the content on the
