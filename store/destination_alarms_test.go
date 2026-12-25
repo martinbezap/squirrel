@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"testing"
 )
 
@@ -104,6 +105,30 @@ func TestDestinationAlarmLifecycle(t *testing.T) {
 	}
 	if cleared {
 		t.Fatal("second clear reported an active alarm")
+	}
+}
+
+// TestAnAutomaticClearLeavesTheAlarmOverAWithdrawnUpload: while an upload with
+// a fingerprint has no verification, the clear a pass makes leaves the alarm
+// and an operator's clears it.
+func TestAnAutomaticClearLeavesTheAlarmOverAWithdrawnUpload(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	contentID, runID := remoteObjectFixture(t, s)
+	fingerprint := sql.NullString{String: "aa", Valid: true}
+	if err := s.InsertRemoteObject(ctx, RemoteObject{ContentID: contentID, Destination: "offsite", UploadedRunID: runID,
+		ChecksumAlgo: fingerprint, Checksum: fingerprint}); err != nil {
+		t.Fatalf("InsertRemoteObject: %v", err)
+	}
+	if _, err := s.RaiseDestinationAlarm(ctx, "offsite", AlarmKindVerifyMismatch, "gone", runID); err != nil {
+		t.Fatalf("RaiseDestinationAlarm: %v", err)
+	}
+
+	if cleared, err := s.ClearDestinationAlarm(ctx, "offsite", runID, ""); err != nil || cleared {
+		t.Fatalf("automatic clear = %t, %v; want the alarm left", cleared, err)
+	}
+	if cleared, err := s.ClearDestinationAlarm(ctx, "offsite", runID, "alice"); err != nil || !cleared {
+		t.Fatalf("ack = %t, %v; want the alarm cleared", cleared, err)
 	}
 }
 

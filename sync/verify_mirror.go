@@ -260,7 +260,7 @@ func (p *mirrorPass) loseCopy(ctx context.Context, c mirrorCopy, finding *[]stri
 	}
 	moved, raised, err := p.s.LoseStoredRemotePath(ctx, c.ID, c.State, store.DestinationAlarm{
 		Destination: p.dest.Name, Kind: store.AlarmKindVerifyMismatch,
-		Detail: "mirror copies changed or missing", RaisedRunID: p.rep.RunID,
+		Detail: lostAlarmDetail, RaisedRunID: p.rep.RunID,
 	})
 	if err != nil || !moved {
 		return err

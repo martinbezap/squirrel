@@ -70,6 +70,24 @@ func (s *Store) CountVolumeContentsPendingFingerprint(ctx context.Context, volum
 	return pending, nil
 }
 
+// volumeHoldsContent reports whether a present file of the volume holds the
+// content at a path a push sends, outside the reserved sync subtrees.
+func volumeHoldsContent(ctx context.Context, q rowQuerier, volumeID, contentID int64) (bool, error) {
+	var holds bool
+	err := q.QueryRowContext(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM files f
+			JOIN folders fo ON fo.id = f.folder_id
+			WHERE f.content_id = ? AND f.status = 'present' AND fo.volume_id = ?
+			  AND `+reservedSubtreeFilter+`
+		)
+	`, contentID, volumeID).Scan(&holds)
+	if err != nil {
+		return false, fmt.Errorf("look up content %d in volume %d: %w", contentID, volumeID, err)
+	}
+	return holds, nil
+}
+
 // ContentProofKeys returns, for each verified fingerprint that backs the
 // content on the destination in any layout, the keys its stored file needs,
 // none for a plain one. A verified fingerprint is a remote_objects row
@@ -229,6 +247,8 @@ type RecordedUpload struct {
 	Files     int64  // the volume's present files with the content
 	Key       []byte // the object's content hash, or the pack's key
 	Size      int64  // the object's or pack's size on the destination
+	Blake3    []byte // the content's hash
+	Verified  bool   // whether the object or pack records a standing verification
 }
 
 // ListRecordedUploads returns every object and pack member recorded on
@@ -243,16 +263,19 @@ func (s *Store) ListRecordedUploads(ctx context.Context, volumeID int64, destina
 			WHERE fo.volume_id = ?1 AND f.status = 'present' AND `+reservedSubtreeFilter+`
 			GROUP BY f.content_id
 		)
-		SELECT c.id, 0 AS pack_id, COALESCE(w.files, 0), c.blake3 AS key, c.size_bytes
+		SELECT c.id, 0 AS pack_id, COALESCE(w.files, 0), c.blake3 AS key, c.size_bytes,
+		       c.blake3, ro.verified_at_ns IS NOT NULL
 		FROM remote_objects ro
 		JOIN contents c ON c.id = ro.content_id
 		LEFT JOIN wanted w ON w.content_id = ro.content_id
 		WHERE ro.destination = ?2
 		UNION ALL
-		SELECT pm.content_id, p.id, COALESCE(w.files, 0), p.pack_key, p.size_bytes
+		SELECT pm.content_id, p.id, COALESCE(w.files, 0), p.pack_key, p.size_bytes,
+		       c.blake3, rp.verified_at_ns IS NOT NULL
 		FROM remote_packs rp
 		JOIN packs p ON p.id = rp.pack_id
 		JOIN pack_members pm ON pm.pack_id = rp.pack_id
+		JOIN contents c ON c.id = pm.content_id
 		LEFT JOIN wanted w ON w.content_id = pm.content_id
 		WHERE rp.destination = ?2
 		ORDER BY pack_id, key
@@ -261,6 +284,6 @@ func (s *Store) ListRecordedUploads(ctx context.Context, volumeID int64, destina
 
 func scanRecordedUpload(s rowScanner) (RecordedUpload, error) {
 	var r RecordedUpload
-	err := s.Scan(&r.ContentID, &r.PackID, &r.Files, &r.Key, &r.Size)
+	err := s.Scan(&r.ContentID, &r.PackID, &r.Files, &r.Key, &r.Size, &r.Blake3, &r.Verified)
 	return r, err
 }
