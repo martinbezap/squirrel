@@ -114,9 +114,9 @@ the old root then, because it may hold the only copy of a file: move it away or
 use a new root. `--dry-run` lists every one of the files without changing
 anything.
 
-No sync sends a recorded object or pack again, so a `verify` alarm over a damaged
-or missing one takes a reset. Its steps, which restore the offloaded files first,
-are in
+No sync sends a recorded object or pack again, so an alarm over a damaged
+or missing one takes the right bytes put back, or a reset. Both ways, and what to
+restore before a reset, are in
 [Repairing a lost object or pack](/squirrel/guides/verification/#repairing-a-lost-object-or-pack).
 
 :::note[Stop the agent first]
@@ -216,7 +216,9 @@ Each phase asks before it acts:
    `--snapshot`) and makes it the live index. Any existing index is preserved
    beside it, never deleted. The recovery is recorded as an `audit` run *in the
    recovered database* — the one it replaced has stopped being the trail anyone
-   reads, so that is the only place the record survives.
+   reads, so that is the only place the record survives. It
+   [refuses to forget offloaded files](#offloaded-files-the-new-index-would-forget),
+   and asks before it replaces one that is on disk.
 2. **Restore the volumes.** Every file the recovered index records as present
    or offloaded comes back. First every volume's folder is claimed: a missing
    one is created, and an empty one gets its `.squirrel-volume` marker. A folder
@@ -249,6 +251,9 @@ A problem in phase 1, or a folder that cannot be claimed, stops the sequence
 and says why. A volume whose restore fails does not hold up the others:
 `recover` goes on with the remaining volumes, then names the ones that failed and
 skips phase 3. Fix the cause and run `recover` again: it finishes the restore.
+A volume that gets nothing back is named the same way when the installed index
+[doesn't know it](#two-machines-on-one-root) or records its files as deleted, and
+the error offers another index copy of it.
 Interrupting `recover` stops it at once, except at a `[y/N]` prompt, where it
 stops only after you press Enter.
 
@@ -264,10 +269,99 @@ After installing an older snapshot, a `sync` can fail on a file that is at its
 name already, until its run numbers pass those on the destination; run it again
 each time. Nothing is overwritten.
 
-Before you offload after a recovery, run `squirrel verify` and sync each volume
-to its other destinations and machines, because the recovered index holds old
-proof about them; `verify` alone is enough only for a packed destination on a
-local disk or with a hash command, which it reads in full.
+### Offloaded files the new index would forget
+
+A file [offloaded](/squirrel/guides/offloading/) since the fetched index copy was
+taken may be known only to the current index. So before phase 1 replaces an
+index, it compares the two. An offloaded file is safe when one of these is true:
+
+- it is on disk again at its path, with the size and modification time the index
+  recorded, or with the same content, and this recovery puts no other version of
+  it in place;
+- the new index records it as offloaded too;
+- this recovery brings it back: the new index records it as present, in a volume
+  being restored, and as uploaded to the destination you recover from.
+
+For a file that is none of these and isn't on disk, `recover` changes nothing and
+ends with an error that names the volumes, the first files and the command that
+brings them back:
+
+```sh
+squirrel restore photos --from cloudbox --in-place
+```
+
+If a volume's folder isn't in place, mount its disk or put the folder back first.
+The restore replaces a file edited since the last index, and keeps the edited one
+under `.squirrel-restore-history/`. Then run `recover` again. For files that
+can't be restored, or don't fit on the disk, add `--force`: it lists them, keeps
+the replaced index beside the new one, and asks once more (`--yes` answers that
+too). `--force` also replaces an index that can't be read, and says that its
+offloaded files weren't checked.
+
+When an offloaded file is on disk again and the new index has another version of
+it, in a volume being restored, `recover` lists it and asks before changing
+anything, with or without `--force`. On yes, that version takes its place and the
+one on disk moves to `.squirrel-restore-history/`.
+
+A freed file whose path got a new file afterwards isn't part of this check, like
+other old versions: `restore` can't bring it back, and the replaced index kept
+beside the new one still records it.
+
+### Two machines on one root
+
+Two machines can push to one destination `root` when each pushes its own folders.
+A root per machine is simpler. With a shared one:
+
+- Both count their runs from 1, so a packed push can fail on a placement map the
+  other machine wrote. Run it again until a number is free.
+- One index copy knows one machine's folders. With both machines' folders in the
+  config, `recover` installs the newest copy and restores what it knows. A folder
+  that got nothing back, and that the copy records no successful sync of, is named
+  in an error, with the command that installs that folder's own newest index copy.
+  That second `recover` restores it, and names the first machine's folder: its
+  files stay on disk from the first run.
+- On a mirror both folders come back at once, because a restore reads the mirrored
+  files when the index has no record of them.
+- Afterwards this machine can't push both folders to the shared root: a sync of
+  one of them is refused. Give that folder a destination with a root of its own.
+
+### Renew the proof before you offload
+
+The installed index is as old as the snapshot, so what it records about a
+destination or a machine may no longer be true, the destination you recover from
+included. Before it installs the index, `recover` removes the verification time
+from all of those records. The records and their checksums stay, but until you
+renew them [`offload`](/squirrel/guides/offloading/) frees no file and `status`
+reads no target as durable. The plan and the end of the run name each one. Once
+every volume is restored, renew them:
+
+| Target | Run |
+|---|---|
+| a machine under `[nodes]` | `squirrel sync --to <name>` |
+| a packed destination or a local mirror | `squirrel verify <name>`, then `squirrel sync --to <name>` |
+| a kopia repository or an sftp mirror | nothing: neither [proves a file](/squirrel/guides/verification/#when-nothing-verified-proves-a-file) |
+
+`status` also stays amber until a `squirrel verify <name>` has finished for each
+destination the installed index had a push to and records a copy on, sftp
+mirrors included, even for a folder whose files are all freed. A `sync` doesn't
+end that.
+
+A sync to a machine can fail with `would move backwards` until the run numbers
+here catch up with those the machine has seen; run it again each time.
+
+`verify` checks everything the index records on the destination, and reads copies
+on a local disk back in full. The `sync` after it sends the files the index has
+no record of there, writes again a mirror copy that `verify` found gone or
+changed, and records the volume as held. A packed destination that lost an object or a pack refuses that
+sync: put the files back, or
+[reset the destination](#resetting-a-wrecked-destination). If `verify` finds
+something, run it again after the sync.
+
+An sftp destination needs a server that runs the hash command of its
+`hash_algo`. Without it the files are `unchecked` and stay unproven, also after a
+sync: give the server the command back and run `verify` again. If `hash_algo`
+changed for good, only a [reset](#resetting-a-wrecked-destination) and a sync,
+which send everything again, renew them.
 
 Two things it deliberately will not do. It **refuses a peer node as `--from`**:
 recovering a dead *edge* machine is a reverse peer push from the surviving hub
@@ -296,6 +390,11 @@ a destination holds the data *and* the index that explains it — fetch the
 ride-along snapshot and swap it in as the live index with
 [`squirrel db restore`](/squirrel/reference/cli/#squirrel-db). `runs` and `query`
 answer immediately against the recovered catalog.
+
+`db restore` installs a copy of the snapshot with its proof withdrawn and the
+install recorded as a run, as `recover` does, so `status` reads the same
+afterwards. It leaves your file as it is.
+[Renew the proof](#renew-the-proof-before-you-offload) before you offload.
 
 A file [offloaded](/squirrel/guides/offloading/) after that snapshot was taken is
 `present` in it and gone from disk. Bring it back with

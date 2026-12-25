@@ -82,7 +82,7 @@ func LastSyncLabel(t TargetStatus) string {
 
 // StateLabel names the coverage state, most-specific first: standing states
 // outrank the latest terminal outcome (a failed or partial run — both more
-// recent than any success), which outranks a failed verify and then
+// recent than any success), which outranks a failed or missing verify and then
 // freshness.
 func StateLabel(t TargetStatus) string {
 	switch t.Standing {
@@ -101,6 +101,9 @@ func StateLabel(t TargetStatus) string {
 	}
 	if t.VerifyFailed && t.SyncLevel < LevelCritical {
 		return "verify-failed"
+	}
+	if t.Unverified && t.SyncLevel < LevelCritical {
+		return "unverified"
 	}
 	if !t.SyncTarget {
 		return "—"
@@ -122,6 +125,10 @@ func StateLabel(t TargetStatus) string {
 // destination, since when, why, and the way out. The reason can quote a file
 // name, so whatever a terminal would act on is blanked.
 func VerifyFailureLabel(f VerifyFailure) string {
+	if f.Recovered {
+		return fmt.Sprintf("%s: not checked since the index was restored from a snapshot %s ago: run `squirrel verify %s`",
+			f.Destination, HumanAge(f.Ago), f.Destination)
+	}
 	next := fmt.Sprintf("run `squirrel verify %s`", f.Destination)
 	switch {
 	case f.FoundLoss && f.Mirror:

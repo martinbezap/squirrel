@@ -218,15 +218,14 @@ repeat the same mistake.
 
 ### Repairs: the mirror's second input
 
-This input arrives with the evidence step. A verify pass that finds a
-recorded copy missing or changed marks that record `lost`. The next push
+This input arrives with the evidence step. A verify pass or a push that finds
+a recorded copy missing or changed marks that record `lost`. The next push
 then plans the record's content again, even though the index didn't change:
 
     work = delta since watermark ∪ records marked lost
 
 The mirror's translate reads them (`ListRemotePathRepairs`): present paths
-where a `lost` row holds the current content and no live row does. A
-withdrawn commit is one too, but its path is still in the delta. A push
+where a `lost` row holds the current content and no live row does. A push
 that writes repairs counts them as changed, so the runs fold shows it.
 
 The content layouts keep only raising the alarm. Their records have no
@@ -462,9 +461,10 @@ CREATE INDEX idx_remote_paths_unsettled ON remote_paths (destination)
 - **Directory moves keep that rule true.** When a directory is displaced
   because a file replaced it, every live row under the directory moves with it
   and gets the same `displaced_run_id`.
-- **Rows are never deleted.** The one exception is `squirrel destination
-  reset`, which clears `remote_paths` the same way it clears
-  `remote_objects`.
+- **The record of a version the destination held is never deleted.**
+  `squirrel destination reset` is the one exception: it clears `remote_paths`
+  the same way it clears `remote_objects`. A `committing` row whose version
+  never reached its path records no copy, and reconcile deletes it.
 - **Foreign files are preserved but not recorded.** Bytes squirrel didn't
   write have no content id. When squirrel displaces them, they are kept in
   history, reported as a run warning, and listed in a runs_audit note.
@@ -493,6 +493,33 @@ CREATE INDEX idx_remote_paths_unsettled ON remote_paths (destination)
 Execute confirms each planned path with a single `Lstat`, never a listing. If
 an "already correct" path's size or mtime disagrees with its record, the path
 is treated as changed behind squirrel's back: its row becomes `lost` and the path is written again, with a warning.
+
+### A loss a push finds
+
+A push that marks a recorded version `lost` may be the only one to see the
+loss: later verify passes skip a `lost` row. So a `lost` version whose content no
+`present` file of the volume outside the reserved subtrees holds, and no push can
+therefore write again, latches the destination's alarm, the one a verify finding
+latches. Content the volume still holds, at any path, raises nothing, so emptying
+a mirror folder on purpose stays quiet, except for the old version of a file
+edited since its last sync.
+
+The alarm is latched at two moments:
+
+- in the transaction of the mark (`LosePushedRemotePath`), which covers a
+  `displacing` row that settles as `lost`;
+- by every push, which looks at the volume's `lost` rows
+  (`ListUnacknowledgedLosses`). A push can mark a row while the file is still
+  here and then fail or be killed, and the file may be deleted or changed later.
+  Such a row raises the alarm when the destination has not got the content back
+  and it left the volume after an operator last acknowledged this destination's
+  alarm.
+
+Content left in the run that last changed the status of one of its files rows.
+An offloaded row left in its offload run, also once another file takes its
+path, and a run that had not ended at the acknowledgement counts as after it.
+Until an index run records the file gone or changed, only the failed push
+shows the loss, and `status` shows nothing of a killed one.
 
 ### Writing one path
 
@@ -628,7 +655,7 @@ like any other foreign entry.
 | staging write | partial file in staging | removed with the finished run's staging |
 | `displacing` recorded | old version still at the path | size matches the record, so the row goes back to `live` |
 | displace rename | old version in history | history entry present, so the row becomes `displaced` |
-| `committing` recorded | new version in staging, path empty | the intent is withdrawn (the row becomes `lost`: its version never reached the path), the staging file removed, and the path planned again (no seal, so it's still in the delta) |
+| `committing` recorded | new version in staging, path empty | the intent is withdrawn (the row is deleted: its version never reached the path), the staging file removed, and the path planned again (no seal, so it's still in the delta) |
 | commit rename | new version at the path | staging gone and path present, so the row becomes `live` |
 | every write, before the seal | tree complete, no receipt | the watermark holds, and the next push translates every path to "already correct" |
 
@@ -783,7 +810,8 @@ for local mirrors.
   A copy is marked `lost` and the alarm raised in one transaction, since later
   passes skip a `lost` row. A clean pass keeps the alarm while a `lost` row's
   content is in no `live` or `displaced` row on the destination: a push has to
-  write it again, or `verify ack` clears the alarm.
+  write it again, or `verify ack` clears the alarm. A push raises the same alarm
+  for a loss it finds itself ("A loss a push finds", section 4).
 
   Findings latch the existing destination alarm, also when the pass aborts
   after recording them, and mark the affected rows `lost` — only while the row

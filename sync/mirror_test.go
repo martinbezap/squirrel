@@ -472,7 +472,9 @@ func TestMirrorTranslationRules(t *testing.T) {
 	f.mustPush(t)
 	for _, r := range f.rows(t) {
 		if r.Path == "lost.txt" {
-			if err := f.store.MarkRemotePathsLost(context.Background(), r.ID); err != nil {
+			if _, _, err := f.store.LoseStoredRemotePath(context.Background(), r.ID, r.State, store.DestinationAlarm{
+				Destination: "usb", Kind: store.AlarmKindVerifyMismatch, Detail: "lost", RaisedRunID: r.WrittenRunID,
+			}); err != nil {
 				t.Fatal(err)
 			}
 		}

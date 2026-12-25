@@ -320,12 +320,12 @@ type TargetStatus struct {
 	// a failed transfer precisely, distinct from an aged-out success.
 	LastOutcome string
 	// SyncLevel is the severity of the coverage dimension alone (freshness,
-	// standing state and VerifyFailed); durability is scored separately in
-	// Durability.
+	// standing state, VerifyFailed and Unverified); durability is scored
+	// separately in Durability.
 	SyncLevel Level
-	// VerifyFailed is true when the volume's VerifyFailures name this
-	// target.
-	VerifyFailed bool
+	// VerifyFailed or Unverified is set when the volume's VerifyFailures name
+	// this target: Unverified for a Recovered one, VerifyFailed otherwise.
+	VerifyFailed, Unverified bool
 	// Durability is how safe the volume's files are on this target, or nil
 	// when durability is not tracked for the pair (a non-required target with
 	// no recorded vector).

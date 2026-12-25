@@ -31,10 +31,8 @@ func (c DestinationResetCounts) Total() int64 {
 // an empty run.
 func (c DestinationResetCounts) Empty() bool { return c.Total() == 0 }
 
-// rowQuerier is the subset of *sql.DB and *sql.Tx that
-// countDestinationRecordedState needs, so the same count runs read-only on
-// the DB (the dry-run preview) and inside the reset transaction (the note
-// the run records).
+// rowQuerier is the single-row read of *sql.DB and *sql.Tx, for a query
+// that runs both on its own and inside a transaction.
 type rowQuerier interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
@@ -69,21 +67,27 @@ func countDestinationRecordedState(ctx context.Context, q rowQuerier, destinatio
 	return c, nil
 }
 
+// uploadRecorded is DestinationRecordsContent as an SQL condition on the index
+// attached as schema. contentID and destination are SQL expressions.
+func uploadRecorded(schema, contentID, destination string) string {
+	return fmt.Sprintf(`(
+		EXISTS (SELECT 1 FROM %[1]s.remote_objects WHERE content_id = %[2]s AND destination = %[3]s)
+		OR EXISTS (
+			SELECT 1 FROM %[1]s.pack_members pm
+			JOIN %[1]s.remote_packs rp ON rp.pack_id = pm.pack_id
+			WHERE pm.content_id = %[2]s AND rp.destination = %[3]s
+		)
+		OR EXISTS (SELECT 1 FROM %[1]s.remote_paths WHERE content_id = %[2]s AND destination = %[3]s)
+	)`, schema, contentID, destination)
+}
+
 // DestinationRecordsContent reports whether the index records an upload of the
 // content to destination, verified or not: a per-hash object, a pack it is a
 // member of, or a mirror path in any state.
 func (s *Store) DestinationRecordsContent(ctx context.Context, contentID int64, destination string) (bool, error) {
 	var has bool
-	err := s.db.QueryRowContext(ctx, `
-		SELECT
-			EXISTS (SELECT 1 FROM remote_objects WHERE content_id = ?1 AND destination = ?2)
-			OR EXISTS (
-				SELECT 1 FROM pack_members pm
-				JOIN remote_packs rp ON rp.pack_id = pm.pack_id
-				WHERE pm.content_id = ?1 AND rp.destination = ?2
-			)
-			OR EXISTS (SELECT 1 FROM remote_paths WHERE content_id = ?1 AND destination = ?2)
-	`, contentID, destination).Scan(&has)
+	err := s.db.QueryRowContext(ctx, `SELECT `+uploadRecorded("main", "?1", "?2"),
+		contentID, destination).Scan(&has)
 	if err != nil {
 		return false, fmt.Errorf("lookup upload records of content %d on %q: %w", contentID, destination, err)
 	}

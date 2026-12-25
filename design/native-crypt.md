@@ -127,7 +127,7 @@ machine still has it:
 | The machine is lost | On a new machine: restore the config, the server login and the host key line, and set every `env` secret. Save the kit as `key.txt` beside the config, readable only by you. Then `squirrel recover --from <destination> --execute`. |
 | The key file and the kit are both lost | Nothing written so far opens. There is no back door. `squirrel key check` in a terminal, with no key file and nothing pasted, records an empty key list. Then `squirrel key new` works again, for an empty root. A pipe that gives nothing records nothing, since the tool that feeds it may have failed. |
 | The wrong key file is in place | Every push, restore and verify of that destination is refused before it reads or writes a file (section 2). |
-| A pack or an object on the destination is damaged or gone | `verify` raises the alarm, but no push sends it again. Cure on a packed destination: index, restore the offloaded files and index again, so that no later edit is replaced; then `squirrel destination reset <destination> --yes`, which refuses while such files are only there, and a sync, which sends every present file again. On `local` and `sftp`, move a damaged file away first and keep it, since a damaged pack may hold a file that did not restore; a sync fails by name on a damaged file it would write again. |
+| A pack or an object on the destination is damaged or gone | `verify` raises the alarm, as does a push that finds a verified one gone or at another size, but no push sends it again. Cure on a packed destination: index, restore the offloaded files and index again, so that no later edit is replaced; then `squirrel destination reset <destination> --yes`, which refuses while such files are only there, and a sync, which sends every present file again. On `local` and `sftp`, move a damaged file away first and keep it, since a damaged pack may hold a file that did not restore; a sync fails by name on a damaged file it would write again. |
 
 **Keep beside the kit** what that row needs: the config file, the server login
 (the SSH key or password), the host key line and the value of every `{ env = …
@@ -228,6 +228,13 @@ way out: recover the index, or give this one a root of its own. A marker
 without a node name passes. Two machines would mix their run numbers in one
 volume and rotate each other's index snapshots away. A recovered index keeps
 its node name, so a rebuilt machine pushes on.
+
+Two machines that each push their own volumes may share a root; a root per
+machine is simpler. Both count runs from 1, so a push can meet the other's
+placement map and passes once its number is free. One index knows one machine's
+volumes, so `recover` ends with an error that names each volume the installed
+index got nothing back for, unless it records a successful sync of the volume
+and no file of it. The error offers another of that volume's own index copies.
 
 An index takes `node_name` when it is created, and a later change renames
 nothing. A new index under the old name passes the check and is no way out:
@@ -346,6 +353,16 @@ equal it.
   destination the size is that of the age file holding the pack or the padded
   object: 1,643 bytes of header and nonce for one recipient, the bytes, and 16
   more for each 64 KiB chunk, of which there is at least one (tested).
+- **A push says what it found gone.** A verified mark the push is about to take
+  raises the destination's alarm first, whether or not the push is refused, and
+  also while a file here holds the content. A push counts a recorded object or
+  pack as sent, so once that file is deleted a later push succeeds, and only the
+  alarm keeps the destination red (tested). The mark is gone after the push that
+  raised it, so `verify ack` holds (tested).
+- **A clean pass keeps the alarm over a withdrawn mark.** A pass may stamp an
+  object before a push finds it gone, so it clears no alarm while a record with
+  a fingerprint has no verified mark. The statement that clears judges that
+  (tested).
 
 ## 5. Restore and recovery
 

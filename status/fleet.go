@@ -177,11 +177,13 @@ func buildFleetPlace(ctx context.Context, s *store.Store, vol *config.Volume, vo
 	return p, nil
 }
 
-// fleetComponents leaves out this node's own records from before a configured
-// peer became a destination, or a destination a peer.
+// fleetComponents leaves out this node's own records that carry no
+// verification time, and those from before a configured peer became a
+// destination, or a destination a peer.
 func fleetComponents(comps []store.DestinationRunID, kind TargetKind) []store.DestinationRunID {
 	return slices.DeleteFunc(slices.Clone(comps), func(c store.DestinationRunID) bool {
-		return kind != KindRelayed && !c.SourceNodeID.Valid && !c.FitsTarget(kind == KindDestination)
+		otherKind := kind != KindRelayed && !c.FitsTarget(kind == KindDestination)
+		return !c.SourceNodeID.Valid && (!c.VerifiedAtNs.Valid || otherKind)
 	})
 }
 
