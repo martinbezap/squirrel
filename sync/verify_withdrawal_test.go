@@ -74,7 +74,7 @@ func TestVerifyLeavesAWithdrawnPackedProofWithdrawn(t *testing.T) {
 			if n := f.eligible(t); n != 0 {
 				t.Errorf("%d file(s) are safe after the check, want 0", n)
 			}
-			offloadKeeps(t, f.store, f.src, "a.txt", f.pair.Destination)
+			offloadKeeps(t, f.store, f.src, f.pair.Destination)
 		})
 	}
 }
@@ -96,5 +96,5 @@ func TestVerifyLeavesAWithdrawnMirrorProofWithdrawn(t *testing.T) {
 	if err != nil || len(after) != 1 || after[0].Verified {
 		t.Errorf("copies = %+v, %v; want one without a proof", after, err)
 	}
-	offloadKeeps(t, f.store, f.src, "a.txt", f.pair.Destination)
+	offloadKeeps(t, f.store, f.src, f.pair.Destination)
 }

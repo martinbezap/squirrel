@@ -60,8 +60,8 @@ func overlapChecks(t *testing.T, s *store.Store, dest *config.Destination, store
 	}
 }
 
-// offloadKeeps offloads the whole volume and fails when rel left the disk.
-func offloadKeeps(t *testing.T, s *store.Store, src, rel string, dest *config.Destination) {
+// offloadKeeps offloads the whole volume and fails when a.txt left the disk.
+func offloadKeeps(t *testing.T, s *store.Store, src string, dest *config.Destination) {
 	t.Helper()
 	rep, err := offload.Offload(context.Background(), s, src, offload.Options{
 		Name: "pics", Paths: []string{"."}, Require: []string{dest.Name}, RequireDests: declared(dest),
@@ -69,8 +69,8 @@ func offloadKeeps(t *testing.T, s *store.Store, src, rel string, dest *config.De
 	if err != nil {
 		t.Fatalf("offload: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(src, rel)); err != nil {
-		t.Errorf("offload removed %s, whose copy has no proof: %+v", rel, rep.Results)
+	if _, err := os.Stat(filepath.Join(src, "a.txt")); err != nil {
+		t.Errorf("offload removed a.txt, whose copy has no proof: %+v", rep.Results)
 	}
 }
 
@@ -85,7 +85,7 @@ func TestOverlappingChecksKeepAnUnreadablePackedFile(t *testing.T) {
 				t.Fatalf("before the checks %d file(s) are safe, want 1", n)
 			}
 			overlapChecks(t, f.store, f.pair.Destination, f.artifactOf(t, shape.first))
-			offloadKeeps(t, f.store, f.src, "a.txt", f.pair.Destination)
+			offloadKeeps(t, f.store, f.src, f.pair.Destination)
 		})
 	}
 }
@@ -96,5 +96,5 @@ func TestOverlappingChecksKeepAnUnreadableMirrorFile(t *testing.T) {
 	f.index(t)
 	f.mustPush(t)
 	overlapChecks(t, f.store, f.pair.Destination, f.dest("a.txt"))
-	offloadKeeps(t, f.store, f.src, "a.txt", f.pair.Destination)
+	offloadKeeps(t, f.store, f.src, f.pair.Destination)
 }
