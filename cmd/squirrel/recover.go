@@ -195,16 +195,20 @@ func printRecoveryPlan(out io.Writer, cfg *config.Config, plan recoverPlan, opts
 		}
 		fmt.Fprintf(out, "  squirrel prints the commands; pairing needs both machines, so it does not run them.\n")
 	}
-	printProofToRenew(out, cfg, plan.dest.Name)
+	printProofToRenew(out, cfg)
 	if opts.Snapshot == "" && len(plan.snapshots) > 1 {
 		fmt.Fprintf(out, "\n(--snapshot <name> installs a different one; the newest is the default.)\n")
 	}
 }
 
-// printProofToRenew names each target beside from that the volumes push to and
-// whose proof can free a file, with the commands that renew what the recovered
-// index no longer counts.
-func printProofToRenew(out io.Writer, cfg *config.Config, from string) {
+// printProofToRenew says that offload waits for the installed index's proof to
+// be renewed, and names each target of cfg, which may be nil, that the volumes
+// push to and whose proof can free a file, with the commands that renew it.
+func printProofToRenew(out io.Writer, cfg *config.Config) {
+	fmt.Fprint(out, "\noffload frees nothing until `squirrel verify` and `squirrel sync` renew the proof the installed index holds.\n")
+	if cfg == nil {
+		return
+	}
 	var lines []string
 	for _, name := range sortedKeys(cfg.Nodes) {
 		if len(volumesSyncingTo(cfg, name)) > 0 {
@@ -213,13 +217,16 @@ func printProofToRenew(out io.Writer, cfg *config.Config, from string) {
 	}
 	for _, name := range sortedKeys(cfg.Destinations) {
 		gates, _ := cfg.Destinations[name].CanEverGateOffload()
-		if gates && name != from && len(volumesSyncingTo(cfg, name)) > 0 {
-			lines = append(lines, fmt.Sprintf("  %s: `squirrel verify %s`, then `squirrel sync --to %s`\n", name, name, name))
+		if gates && len(volumesSyncingTo(cfg, name)) > 0 {
+			var needs string
+			if cfg.Destinations[name].Type == "sftp" {
+				needs = " (only with a hash command on its server)"
+			}
+			lines = append(lines, fmt.Sprintf("  %s: `squirrel verify %s`, then `squirrel sync --to %s`%s\n", name, name, name, needs))
 		}
 	}
 	if len(lines) > 0 {
-		fmt.Fprintf(out, "\nthe recovered index counts nothing it records about these, so offload frees no file that needs one of them.\n"+
-			"Once every volume is restored, renew each:\n%s", strings.Join(lines, ""))
+		fmt.Fprintf(out, "Once every volume is restored, renew each:\n%s", strings.Join(lines, ""))
 	}
 }
 
@@ -281,7 +288,7 @@ func executeRecovery(cmd *cobra.Command, cfg *config.Config, plan recoverPlan, o
 	if err != nil || !proceeded {
 		return err
 	}
-	defer printProofToRenew(out, cfg, plan.dest.Name)
+	defer printProofToRenew(out, cfg)
 	proceeded, err = recoverVolumesPhase(cmd, cfg, plan, opts)
 	if err != nil || !proceeded {
 		return err
@@ -325,7 +332,7 @@ func recoverIndexPhase(cmd *cobra.Command, cfg *config.Config, plan recoverPlan,
 	if err != nil {
 		return false, err
 	}
-	// Staged beside the live index, installing it is a rename within one filesystem.
+	// Fetched beside the live index, on the disk that has to hold it.
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
 		return false, fmt.Errorf("create db directory: %w", err)
 	}
@@ -340,20 +347,19 @@ func recoverIndexPhase(cmd *cobra.Command, cfg *config.Config, plan recoverPlan,
 	if err := sync.FetchIndexSnapshot(cmd.Context(), plan.dest, plan.chosen, staged); err != nil {
 		return false, err
 	}
-	// runDBRestore preflights the schema version, refuses to clobber a live
-	// DB another process holds open, and preserves the outgoing one. Calling
-	// it rather than reimplementing is the point of the verb: the guided
-	// flow sequences the mechanisms, it does not fork them.
-	prepare := func(snapshot string) error {
-		if err := guardFreedFiles(cmd, cfg, plan, opts, dbPath, snapshot); err != nil {
-			return err
-		}
-		return store.WithdrawSnapshotProof(cmd.Context(), snapshot, plan.dest.Name)
+	proceed, err := guardFreedFiles(cmd, cfg, plan, opts, dbPath, staged)
+	if err != nil {
+		return false, fmt.Errorf("install recovered index: %w", err)
 	}
-	switch err := runDBRestore(cmd, staged, opts.Force, prepare); {
-	case errors.Is(err, errInstallDeclined):
+	if !proceed {
 		return false, nil
-	case err != nil:
+	}
+	// runDBRestore preflights the schema version, withdraws the snapshot's
+	// proof, refuses to clobber a live DB another process holds open, and
+	// preserves the outgoing one. Calling it rather than reimplementing is the
+	// point of the verb: the guided flow sequences the mechanisms, it does not
+	// fork them.
+	if err := runDBRestore(cmd, staged, opts.Force); err != nil {
 		return false, fmt.Errorf("install recovered index: %w", err)
 	}
 	recordRecovery(cmd, plan)
@@ -389,7 +395,7 @@ func recordRecovery(cmd *cobra.Command, plan recoverPlan) {
 	if !plan.chosen.TakenAt.IsZero() {
 		takenAt = plan.chosen.TakenAt.UTC().Format(time.RFC3339)
 	}
-	note := fmt.Sprintf("snapshot=%s taken_at=%s volume=%s destination=%s proof_of_other_targets=withdrawn",
+	note := fmt.Sprintf("snapshot=%s taken_at=%s volume=%s destination=%s proof=withdrawn",
 		plan.chosen.Name, takenAt, plan.chosen.Volume, plan.dest.Name)
 	if err := s.AppendRunAudit(ctx, store.RunAuditEntry{
 		RunID: runID, Transition: store.TransitionRecoverIndex, Note: note,

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -12,34 +11,31 @@ import (
 	"github.com/mbertschler/squirrel/store"
 )
 
-// errInstallDeclined ends phase 1 when the operator keeps the live index.
-var errInstallDeclined = errors.New("install declined")
-
-// guardFreedFiles stops the install of the index at next when the one at live
-// records offloaded files that next would lose track of. --force goes on after
-// naming them and asking.
-func guardFreedFiles(cmd *cobra.Command, cfg *config.Config, plan recoverPlan, opts recoverOptions, live, next string) error {
+// guardFreedFiles reports whether to go on installing the index at next in
+// place of the one at live. It fails when live records offloaded files that next
+// would lose track of; --force names them and asks instead.
+func guardFreedFiles(cmd *cobra.Command, cfg *config.Config, plan recoverPlan, opts recoverOptions, live, next string) (bool, error) {
+	if err := checkInstallable(cmd.Context(), next); err != nil {
+		return false, err
+	}
 	out := cmd.OutOrStdout()
 	files, err := store.ForgottenFreedFiles(cmd.Context(), live, next, plan.volumes, plan.dest.Name)
 	switch {
 	case err != nil && opts.Force:
 		fmt.Fprintf(out, "the offloaded files of %s could not be checked: %v\n", live, err)
-		return nil
+		return true, nil
 	case err != nil:
-		return fmt.Errorf("could not check which offloaded files %s records, and --force replaces it without the check: %w", live, err)
+		return false, fmt.Errorf("could not check which offloaded files %s records, and --force replaces it without the check: %w", live, err)
 	case len(files) == 0:
-		return nil
+		return true, nil
 	}
 	list, commands := describeForgotten(cfg, opts.From, files)
 	if !opts.Force {
-		return fmt.Errorf("%sBring them back first, then run recover again:\n%s"+
+		return false, fmt.Errorf("%sBring them back first, then run recover again:\n%s"+
 			"For files that can't be restored or don't fit on this disk, --force replaces the index all the same", list, commands)
 	}
 	fmt.Fprintf(out, "%sThe replaced index is kept beside the new one.\n", list)
-	if !confirmPhase(cmd, opts, "replace the index with one that forgets these files?") {
-		return errInstallDeclined
-	}
-	return nil
+	return confirmPhase(cmd, opts, "replace the index with one that forgets these files?"), nil
 }
 
 // describeForgotten lists the files by volume, and writes the commands that

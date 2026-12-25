@@ -131,7 +131,10 @@ squirrel recover --from offsite --execute   # brings back the index and the file
 ```
 
 This brings back the volumes that sync to `offsite`, and lists every other volume
-with the command that brings it back. Run those commands before anything else. See
+with the command that brings it back. Run those commands before anything else.
+The run ends with the commands that
+[renew the proof](/squirrel/guides/recovery/#renew-the-proof-before-you-offload)
+about each destination. Until you run them, `squirrel offload` frees nothing. See
 [Recovery](/squirrel/guides/recovery/).
 
 ## Sync a volume to its destinations

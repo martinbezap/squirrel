@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -70,7 +71,12 @@ func newDBRestoreCmd() *cobra.Command {
 		Short: "Replace the live index database with a previously taken snapshot",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runDBRestore(cmd, args[0], force, nil)
+			if err := runDBRestore(cmd, args[0], force); err != nil {
+				return err
+			}
+			cfg, _ := tryLoadConfig(cmd)
+			printProofToRenew(cmd.OutOrStdout(), cfg)
+			return nil
 		},
 	}
 	cmd.Flags().BoolVar(&force, "force", false, "skip the running-agent check; required when another process legitimately holds the DB open")
@@ -130,10 +136,9 @@ func runDBCheck(cmd *cobra.Command) error {
 	return fmt.Errorf("integrity_check reported %d issue(s); restore from a backup or run SQLite's RECOVER", len(rows))
 }
 
-// runDBRestore makes the snapshot the live index. prepare, when set, changes
-// the snapshot once it is known to be one this binary can install; its error
-// leaves the live index as it is.
-func runDBRestore(cmd *cobra.Command, snapshotPath string, force bool, prepare func(snapshotPath string) error) error {
+// runDBRestore makes a copy of the snapshot, with its proof withdrawn, the live
+// index. The snapshot file stays as it is, and so does the live index on error.
+func runDBRestore(cmd *cobra.Command, snapshotPath string, force bool) error {
 	cfg, _ := tryLoadConfig(cmd)
 	livePath, err := resolveDBPath(cmd, cfg)
 	if err != nil {
@@ -150,17 +155,13 @@ func runDBRestore(cmd *cobra.Command, snapshotPath string, force bool, prepare f
 	if snapshotAbs == liveAbs {
 		return fmt.Errorf("snapshot path equals live db path; refusing")
 	}
-	snapshotVer, err := store.PreflightCheckSnapshot(cmd.Context(), snapshotAbs)
-	if err != nil {
-		return fmt.Errorf("snapshot validation: %w", err)
+	if err := checkInstallable(cmd.Context(), snapshotAbs); err != nil {
+		return err
 	}
-	if snapshotVer != store.SchemaVersion {
-		return fmt.Errorf("snapshot is at schema v%d, binary expects v%d; downgrade the binary or migrate the snapshot first", snapshotVer, store.SchemaVersion)
-	}
-	if prepare != nil {
-		if err := prepare(snapshotAbs); err != nil {
-			return err
-		}
+	staged := fmt.Sprintf("%s.incoming-%d", liveAbs, time.Now().UnixNano())
+	defer func() { _ = os.Remove(staged) }()
+	if err := store.WithdrawSnapshotProof(cmd.Context(), snapshotAbs, staged); err != nil {
+		return err
 	}
 
 	if !force {
@@ -184,13 +185,12 @@ func runDBRestore(cmd *cobra.Command, snapshotPath string, force bool, prepare f
 		return err
 	}
 
-	// os.Rename is atomic within one filesystem; if the snapshot and the
-	// live DB are on different filesystems the rename fails and the user
-	// can copy first. preserveLiveDB has already moved the live DB and its
-	// sidecars aside, so no stale -wal can attach to the incoming snapshot.
+	// The staged copy is beside the live DB, so the rename is atomic.
+	// preserveLiveDB has already moved the live DB and its sidecars aside,
+	// so no stale -wal can attach to the incoming snapshot.
 	// On failure, move the preserved DB back so the command doesn't strand
 	// the install with a missing live DB.
-	if err := os.Rename(snapshotAbs, liveAbs); err != nil {
+	if err := os.Rename(staged, liveAbs); err != nil {
 		if preRestore != "" {
 			rollbackLiveDB(preRestore, liveAbs)
 		}
@@ -199,6 +199,18 @@ func runDBRestore(cmd *cobra.Command, snapshotPath string, force bool, prepare f
 	fmt.Fprintf(cmd.OutOrStdout(), "restored %s from %s\n", liveAbs, snapshotAbs)
 	if preRestore != "" {
 		fmt.Fprintf(cmd.OutOrStdout(), "preserved prior live DB at %s\n", preRestore)
+	}
+	return nil
+}
+
+// checkInstallable refuses a snapshot this binary can't make the live index.
+func checkInstallable(ctx context.Context, snapshot string) error {
+	version, err := store.PreflightCheckSnapshot(ctx, snapshot)
+	if err != nil {
+		return fmt.Errorf("snapshot validation: %w", err)
+	}
+	if version != store.SchemaVersion {
+		return fmt.Errorf("snapshot is at schema v%d, binary expects v%d; downgrade the binary or migrate the snapshot first", version, store.SchemaVersion)
 	}
 	return nil
 }

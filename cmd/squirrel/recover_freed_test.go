@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -130,6 +131,37 @@ func TestForcedRecoverAsksBeforeForgettingFreedFiles(t *testing.T) {
 
 	if kept, _ := filepath.Glob(m.newDB + ".pre-restore-*[0-9]"); len(kept) != 1 {
 		t.Errorf("replaced indexes kept = %v, want one", kept)
+	}
+}
+
+// TestRecoverOfAnotherSchemaNamesTheSchema: an index copy this binary can't
+// install is refused for its schema version, before any freed file is compared.
+func TestRecoverOfAnotherSchemaNamesTheSchema(t *testing.T) {
+	m := twoRoots(t)
+	copies, err := filepath.Glob(filepath.Join(m.root, "other", "photos", ".squirrel-index", "index-*.db"))
+	if err != nil || len(copies) == 0 {
+		t.Fatalf("index copies on other = %v, %v", copies, err)
+	}
+	for _, path := range copies {
+		db, err := sql.Open("sqlite", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(`INSERT INTO schema_version (version) VALUES (?)`, store.SchemaVersion+1); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, flags := range [][]string{{"--yes"}, {"--yes", "--force"}} {
+		out, err := runCLIExpectErr(t, m.recoverFromOther(flags...)...)
+
+		wantContains(t, err.Error(), "snapshot is at schema v")
+		if strings.Contains(out+err.Error(), "offloaded") {
+			t.Errorf("%v: error = %v; output:\n%s", flags, err, out)
+		}
 	}
 }
 
