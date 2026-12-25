@@ -979,9 +979,7 @@ func (s *Store) LatestSuccessfulSyncRun(ctx context.Context, volumeID int64, des
 // landed, verified transfer of the volume's present set, so the max successful
 // sync id is the freshness watermark in local run space: a path that
 // became present after this run has not been pushed to destination since
-// it last changed. The offload gate requires this watermark to be at or
-// beyond a gated path's files.status_changed_run_id, and the push to have
-// started after that run ended, before it deletes the local copy.
+// it last changed.
 func (s *Store) LastSuccessfulWholeVolumePushRunID(ctx context.Context, volumeID int64, destination string, to PushKind) (int64, error) {
 	var id sql.NullInt64
 	err := s.db.QueryRowContext(ctx, `
