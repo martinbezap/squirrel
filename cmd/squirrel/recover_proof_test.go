@@ -345,18 +345,45 @@ func TestVerifyAfterRecoverReadsEveryMirrorCopy(t *testing.T) {
 	wantContains(t, runCLI(t, m.args("offload", "--dry-run", "docs", ".")...), "backup  satisfied for 22 of 22")
 }
 
-// TestRecoverSaysAnSFTPTargetNeedsAHashCommand: without one on the server the
-// named commands leave the files unproven.
-func TestRecoverSaysAnSFTPTargetNeedsAHashCommand(t *testing.T) {
-	const caveat = "`squirrel sync --to other` (only with a hash command on its server)"
-	for _, kind := range otherKinds {
-		t.Run(kind.name, func(t *testing.T) {
-			_, recovered := recoverWithOther(t, kind, `["backup"]`)
+// TestPrintProofToRenew: a line for each target that can prove a file, and a
+// sentence under them only where a listed target needs it.
+func TestPrintProofToRenew(t *testing.T) {
+	const sftp = "type = \"sftp\"\nhost = \"nas.invalid\"\nuser = \"u\"\npassword = \"p\"\nroot = \"/nowhere\"\nencrypted = false\n"
+	const local = "type = \"local\"\nroot = \"/nowhere\"\n"
+	cfg, err := config.Load(writeCheckConfig(t, "node_name = \"thisnode\"\n"+
+		"[nodes.nas]\nendpoint = \"http://nas.invalid:7777\"\nauth = { bearer = \"t\" }\n"+
+		"[nodes.idle]\nendpoint = \"http://idle.invalid:7777\"\nauth = { bearer = \"t\" }\n"+
+		"[destinations.disk]\n"+local+"layout = \"mirror\"\n"+
+		"[destinations.offsite]\n"+sftp+"layout = \"packed\"\n"+
+		"[destinations.plain]\n"+sftp+"layout = \"mirror\"\n"+
+		"[destinations.unused]\n"+local+
+		"[volumes.docs]\npath = \"/docs\"\nsync_to = [\"nas\", \"disk\", \"offsite\", \"plain\"]\n"+
+		"[volumes.photos]\npath = \"/photos\"\nsync_to = [\"nas\"]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	printed := func() string {
+		var out strings.Builder
+		printProofToRenew(&out, cfg)
+		return out.String()
+	}
+	const notice = "\noffload frees nothing until `squirrel verify` and `squirrel sync` renew the proof the installed index holds.\n" +
+		"Once every volume is restored, renew each:\n"
+	const offsite = "  offsite: `squirrel verify offsite`, then `squirrel sync --to offsite` (only with a hash command on its server)\n"
 
-			if onSFTP := kind.name == "sftp with a hash command"; strings.Contains(recovered, caveat) != onSFTP {
-				t.Errorf("caveat named = %v, want %v:\n%s", !onSFTP, onSFTP, recovered)
-			}
-		})
+	want := notice +
+		"  nas: run `squirrel index docs` and `squirrel index photos` on nas, then `squirrel sync --to nas` here\n" +
+		"  disk: `squirrel verify disk`, then `squirrel sync --to disk`\n" +
+		offsite +
+		"A sync to a machine can fail with \"would move backwards\" until the run numbers here catch up: run it again each time.\n" +
+		"If `verify` finds something, run it again after the sync.\n"
+	if got := printed(); got != want {
+		t.Errorf("printed:\n%s\nwant:\n%s", got, want)
+	}
+	delete(cfg.Nodes, "nas")
+	delete(cfg.Destinations, "disk")
+	if got := printed(); got != notice+offsite {
+		t.Errorf("printed for a packed destination alone:\n%s", got)
 	}
 }
 
@@ -364,9 +391,6 @@ func TestRecoverSaysAnSFTPTargetNeedsAHashCommand(t *testing.T) {
 // installed, and a recovery that stops after the index is installed says it
 // too.
 func TestRecoverNamesTheTargetsToRenew(t *testing.T) {
-	mirrorOnSFTP := func(t *testing.T, dir string) string {
-		return "\n[destinations.other]\n" + sftpVault(t, dir) + "layout = \"mirror\"\nencrypted = false\n"
-	}
 	m := newMachineWithOther(t, "mirror", otherDestination("layout = \"packed\"\n"), `["backup"]`)
 	m.indexAndSync(t, "--init")
 	m.lose(t)
@@ -381,13 +405,6 @@ func TestRecoverNamesTheTargetsToRenew(t *testing.T) {
 	failed, _ := runCLIExpectErr(t, m.recoverArgs()...)
 	if _, afterInstall, _ := strings.Cut(failed, "recorded recovery"); !strings.Contains(afterInstall, "  other: ") {
 		t.Errorf("a recovery that failed after the install doesn't name other:\n%s", failed)
-	}
-
-	sftpMirror := newMachineWithOther(t, "mirror", mirrorOnSFTP, `["backup"]`)
-	sftpMirror.indexAndSync(t, "--init")
-	sftpMirror.lose(t)
-	if out := runCLI(t, sftpMirror.recoverArgs()...); strings.Contains(out, "  other: ") {
-		t.Errorf("recover asks to renew proof a destination never gives:\n%s", out)
 	}
 }
 

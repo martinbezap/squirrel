@@ -201,8 +201,9 @@ returns to a place outside the volume, and leave the original where it is.
 [`squirrel recover`](/squirrel/guides/recovery/#renew-the-proof-before-you-offload)
 and `squirrel db restore` stop the index they install counting what it records
 about any target. Run `squirrel verify <destination>` and then
-`squirrel sync --to <destination>`, or only the sync for a machine under
-`[nodes]`.
+`squirrel sync --to <destination>`. If `verify` finds something, run it again
+after the sync. For a machine under `[nodes]`, run `squirrel index <volume>` there
+and then `squirrel sync --to <name>` here.
 
 ### A file on a server without a hash command
 

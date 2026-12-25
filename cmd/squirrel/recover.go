@@ -203,31 +203,58 @@ func printRecoveryPlan(out io.Writer, cfg *config.Config, plan recoverPlan, opts
 
 // printProofToRenew says that offload waits for the installed index's proof to
 // be renewed, and names each target of cfg, which may be nil, that the volumes
-// push to and whose proof can free a file, with the commands that renew it.
+// push to and whose proof can free a file, with what renews it.
 func printProofToRenew(out io.Writer, cfg *config.Config) {
 	fmt.Fprint(out, "\noffload frees nothing until `squirrel verify` and `squirrel sync` renew the proof the installed index holds.\n")
 	if cfg == nil {
 		return
 	}
+	machines := machineRenewals(cfg)
+	destinations, mirrored := destinationRenewals(cfg)
+	if len(machines)+len(destinations) == 0 {
+		return
+	}
+	fmt.Fprintf(out, "Once every volume is restored, renew each:\n%s", strings.Join(append(machines, destinations...), ""))
+	if len(machines) > 0 {
+		fmt.Fprintln(out, `A sync to a machine can fail with "would move backwards" until the run numbers here catch up: run it again each time.`)
+	}
+	if mirrored {
+		fmt.Fprintln(out, "If `verify` finds something, run it again after the sync.")
+	}
+}
+
+// machineRenewals has a line for each machine the volumes push to.
+func machineRenewals(cfg *config.Config) []string {
 	var lines []string
 	for _, name := range sortedKeys(cfg.Nodes) {
-		if len(volumesSyncingTo(cfg, name)) > 0 {
-			lines = append(lines, fmt.Sprintf("  %s: `squirrel sync --to %s`\n", name, name))
+		var indexing []string
+		for _, volume := range volumesSyncingTo(cfg, name) {
+			indexing = append(indexing, fmt.Sprintf("`squirrel index %s`", volume))
+		}
+		if len(indexing) > 0 {
+			lines = append(lines, fmt.Sprintf("  %s: run %s on %s, then `squirrel sync --to %s` here\n",
+				name, strings.Join(indexing, " and "), name, name))
 		}
 	}
+	return lines
+}
+
+// destinationRenewals has a line for each destination the volumes push to
+// whose proof can free a file, and reports whether one of them is a mirror.
+func destinationRenewals(cfg *config.Config) (lines []string, mirrored bool) {
 	for _, name := range sortedKeys(cfg.Destinations) {
-		gates, _ := cfg.Destinations[name].CanEverGateOffload()
-		if gates && len(volumesSyncingTo(cfg, name)) > 0 {
-			var needs string
-			if cfg.Destinations[name].Type == "sftp" {
-				needs = " (only with a hash command on its server)"
-			}
-			lines = append(lines, fmt.Sprintf("  %s: `squirrel verify %s`, then `squirrel sync --to %s`%s\n", name, name, name, needs))
+		dest := cfg.Destinations[name]
+		if gates, _ := dest.CanEverGateOffload(); !gates || len(volumesSyncingTo(cfg, name)) == 0 {
+			continue
 		}
+		var needs string
+		if dest.Type == "sftp" {
+			needs = " (only with a hash command on its server)"
+		}
+		mirrored = mirrored || dest.Layout == config.LayoutMirror
+		lines = append(lines, fmt.Sprintf("  %s: `squirrel verify %s`, then `squirrel sync --to %s`%s\n", name, name, name, needs))
 	}
-	if len(lines) > 0 {
-		fmt.Fprintf(out, "Once every volume is restored, renew each:\n%s", strings.Join(lines, ""))
-	}
+	return lines, mirrored
 }
 
 // printLeftOutVolumes names each configured volume the recovery leaves alone
