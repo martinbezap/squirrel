@@ -101,8 +101,8 @@ type FileResult struct {
 	Path    string
 	Outcome Outcome
 	// Failures carries the per-target gate refusals for
-	// OutcomeNotDurable — one entry per failing required target, in
-	// policy order. Empty for every other outcome.
+	// OutcomeNotDurable — one entry per failing required target. Empty for
+	// every other outcome.
 	Failures []Failure
 	// Detail carries the single drift or operational-error explanation
 	// for OutcomeDrift and OutcomeError. Empty otherwise.

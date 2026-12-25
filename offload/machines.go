@@ -1,7 +1,6 @@
 package offload
 
 import (
-	"cmp"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -32,9 +31,9 @@ type asker struct {
 	silent map[string]Failure
 }
 
-// refusals returns each row's refusals, one per refusing target in policy
-// order. A required target that the config declares as a destination is judged
-// by the records alone.
+// refusals returns each row's refusals, one per refusing target. A required
+// target that the config declares as a destination is judged by the records
+// alone.
 func (a *asker) refusals(ctx context.Context, rows []store.FileRow) ([][]Failure, error) {
 	out := make([][]Failure, len(rows))
 	for i, row := range rows {
@@ -46,19 +45,13 @@ func (a *asker) refusals(ctx context.Context, rows []store.FileRow) ([][]Failure
 			return nil, fmt.Errorf("gate %s: %w", row.Path, err)
 		}
 	}
-	require := a.gate.require
-	for _, target := range require {
+	for _, target := range a.gate.require {
 		if a.gate.dests[target] != nil {
 			continue
 		}
 		if err := a.confirm(ctx, target, rows, out); err != nil {
 			return nil, err
 		}
-	}
-	for _, failures := range out {
-		slices.SortStableFunc(failures, func(x, y Failure) int {
-			return cmp.Compare(slices.Index(require, x.Target), slices.Index(require, y.Target))
-		})
 	}
 	return out, nil
 }

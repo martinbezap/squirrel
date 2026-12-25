@@ -141,6 +141,7 @@ func TestOnlyMachinesAreAsked(t *testing.T) {
 	for _, f := range oneResult(t, rep, "a.txt", OutcomeNotDurable).Failures {
 		refused = append(refused, f.Target+" "+string(f.Kind))
 	}
+	slices.Sort(refused)
 	if want := []string{"t1 not-held", "usb not-pushed"}; !slices.Equal(refused, want) {
 		t.Errorf("refusals = %v, want %v", refused, want)
 	}

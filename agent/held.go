@@ -68,11 +68,8 @@ func heldDigests(files []syncproto.HeldFile) ([][]byte, error) {
 // and the disk: a run that ends between the two has then left its mark on both.
 func (r *peerSyncRouter) heldAnswers(ctx context.Context, body syncproto.HeldRequest, digests [][]byte, root *os.Root) ([]syncproto.HeldAnswer, error) {
 	v, err := r.srv.store.GetVolumeByName(ctx, body.Volume)
-	if store.IsNotFound(err) {
-		return noneHeld(len(body.Files), "it has no index of this volume"), nil
-	}
 	if err != nil {
-		return nil, fmt.Errorf("lookup volume: %w", err)
+		return nil, fmt.Errorf("index of volume %q: %w", body.Volume, err)
 	}
 	freeing, err := r.srv.store.HasRunningRun(ctx, store.RunKindOffload, v.ID, "")
 	if err != nil {

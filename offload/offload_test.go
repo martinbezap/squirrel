@@ -411,7 +411,7 @@ func TestOffloadEmptyPolicyRefused(t *testing.T) {
 func TestOffloadRequiresSelector(t *testing.T) {
 	s := setupStore(t)
 	_, err := Offload(context.Background(), s, t.TempDir(), Options{
-		Name: volName, Require: []string{"t1"}, Machines: holdsAll("t1"),
+		Name: volName, Require: []string{"t1"},
 	})
 	if err == nil || !strings.Contains(err.Error(), "needs a selector") {
 		t.Fatalf("err = %v, want selector refusal", err)
@@ -491,7 +491,7 @@ func TestOffloadOlderThanSelector(t *testing.T) {
 	mustExist(t, filepath.Join(root, "sub", "new.txt"))
 
 	if _, err := Offload(context.Background(), s, root, Options{
-		Name: volName, Paths: []string{"sub"}, OlderThan: -time.Hour, Require: []string{"t1"}, Machines: holdsAll("t1"),
+		Name: volName, Paths: []string{"sub"}, OlderThan: -time.Hour, Require: []string{"t1"},
 	}); err == nil || !strings.Contains(err.Error(), "negative") {
 		t.Fatalf("negative --older-than err = %v, want refusal naming the negative duration", err)
 	}
@@ -699,7 +699,7 @@ func TestOffloadRefusedWhileRunInFlight(t *testing.T) {
 	}
 
 	_, err := Offload(ctx, s, root, Options{
-		Name: volName, Paths: []string{"."}, Require: []string{"t1"}, Machines: holdsAll("t1"),
+		Name: volName, Paths: []string{"."}, Require: []string{"t1"},
 	})
 	if err == nil || !strings.Contains(err.Error(), "already running") {
 		t.Fatalf("err = %v, want already-running refusal", err)
@@ -716,7 +716,7 @@ func TestOffloadIdentityMismatchRefused(t *testing.T) {
 	indexVolume(t, s, root)
 
 	_, err := Offload(context.Background(), s, t.TempDir(), Options{
-		Name: volName, Paths: []string{"."}, Require: []string{"t1"}, Machines: holdsAll("t1"),
+		Name: volName, Paths: []string{"."}, Require: []string{"t1"},
 	})
 	if err == nil || !strings.Contains(err.Error(), "resolve the conflict") {
 		t.Fatalf("err = %v, want DB/config path mismatch refusal", err)
@@ -726,7 +726,7 @@ func TestOffloadIdentityMismatchRefused(t *testing.T) {
 		t.Fatalf("tamper marker: %v", err)
 	}
 	_, err = Offload(context.Background(), s, root, Options{
-		Name: volName, Paths: []string{"."}, Require: []string{"t1"}, Machines: holdsAll("t1"),
+		Name: volName, Paths: []string{"."}, Require: []string{"t1"},
 	})
 	if err == nil || !strings.Contains(err.Error(), "volume marker") {
 		t.Fatalf("err = %v, want marker refusal", err)
@@ -739,7 +739,7 @@ func TestOffloadIdentityMismatchRefused(t *testing.T) {
 func TestOffloadUnindexedVolumeRefused(t *testing.T) {
 	s := setupStore(t)
 	_, err := Offload(context.Background(), s, t.TempDir(), Options{
-		Name: volName, Paths: []string{"."}, Require: []string{"t1"}, Machines: holdsAll("t1"),
+		Name: volName, Paths: []string{"."}, Require: []string{"t1"},
 	})
 	if err == nil || !strings.Contains(err.Error(), "no index rows") {
 		t.Fatalf("err = %v, want unindexed refusal", err)

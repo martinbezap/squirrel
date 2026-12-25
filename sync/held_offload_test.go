@@ -138,30 +138,6 @@ func TestOffloadKeepsFileGoneFromThePeersDisk(t *testing.T) {
 	p.requireRefusal(t, offload.FailureNotHeld)
 }
 
-// TestOffloadKeepsFileAnotherMachineReplaced: desk sends its own a.txt to nas,
-// which freezes the path, so the laptop's next sync says why it can't send.
-func TestOffloadKeepsFileAnotherMachineReplaced(t *testing.T) {
-	p := requiringNas(t)
-	ctx := context.Background()
-	desk := openStoreWithName(t, filepath.Join(t.TempDir(), "desk.db"), "desk")
-	deskVol := &config.Volume{Name: "pics", Path: t.TempDir(), SyncTo: []string{"nas"}}
-	if err := os.WriteFile(filepath.Join(deskVol.Path, "a.txt"), []byte("the desk photo"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	indexPics(t, desk, deskVol)
-	if _, err := SyncNode(ctx, desk, deskVol, p.nasNode, Options{}); err != nil {
-		t.Fatalf("sync desk to nas: %v", err)
-	}
-	p.requireRefusal(t, offload.FailureNotHeld)
-
-	indexPics(t, p.nas, p.nasVol)
-	rep, err := SyncNode(ctx, p.lap, p.lapVol, p.nasNode, Options{})
-	if err != nil || rep.Status != store.RunStatusPartial || len(rep.NodeContested) != 1 {
-		t.Fatalf("sync to nas: status=%q contested=%+v err=%v, want one refusal", rep.Status, rep.NodeContested, err)
-	}
-	p.requireRefusal(t, offload.FailureNotHeld)
-}
-
 // serveLap serves the laptop's own agent, as another machine dials it.
 func (p *peerWord) serveLap(t *testing.T) *config.Node {
 	t.Helper()

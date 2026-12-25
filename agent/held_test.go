@@ -175,14 +175,6 @@ func TestHeldAnswers(t *testing.T) {
 	if want := []syncproto.HeldAnswer{{Why: syncproto.HeldWhyFreeing}}; !slices.Equal(freeing.Answers, want) {
 		t.Errorf("during an offload: answers %+v, want %+v", freeing.Answers, want)
 	}
-
-	var unindexed syncproto.HeldResponse
-	req = syncproto.HeldRequest{Volume: "empty", Files: []syncproto.HeldFile{heldFileOf("a", "a")}}
-	postJSON(t, srv, "/v1/sync/held", "test-token", req, &unindexed)
-	want := []syncproto.HeldAnswer{{Why: "it has no index of this volume"}}
-	if !slices.Equal(unindexed.Answers, want) {
-		t.Errorf("unindexed volume: answers %+v, want %+v", unindexed.Answers, want)
-	}
 }
 
 func TestHeldRefusesBadRequests(t *testing.T) {
@@ -196,6 +188,7 @@ func TestHeldRefusesBadRequests(t *testing.T) {
 		{"pics", heldFileOf(HistoryDirName+"/x", "x"), http.StatusBadRequest},
 		{"pics", syncproto.HeldFile{Path: "kept", Blake3Hex: "abc"}, http.StatusBadRequest},
 		{"unknown", heldFileOf("kept", "bytes of kept"), http.StatusNotFound},
+		{"empty", heldFileOf("a", "a"), http.StatusInternalServerError},
 	}
 	for _, c := range cases {
 		req := syncproto.HeldRequest{Volume: c.volume, Files: []syncproto.HeldFile{c.file}}
