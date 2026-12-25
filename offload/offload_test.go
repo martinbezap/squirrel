@@ -707,6 +707,35 @@ func TestOffloadRefusedWhileRunInFlight(t *testing.T) {
 	mustExist(t, filepath.Join(root, "a.txt"))
 }
 
+// TestOffloadStopsWhenItsRunWasEnded: another connection ends the run as the
+// first file is recorded, as an agent that starts does. No file goes after that,
+// and the one that went stays recorded.
+func TestOffloadStopsWhenItsRunWasEnded(t *testing.T) {
+	s, root := pushedToT1(t, "a", "b", "c")
+	db, err := sql.Open("sqlite", s.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if _, err := db.Exec(`CREATE TRIGGER end_the_run AFTER UPDATE OF status ON files WHEN new.status = 'offloaded'
+		BEGIN UPDATE runs SET status = 'aborted', ended_at_ns = 1 WHERE status = 'running'; END`); err != nil {
+		t.Fatal(err)
+	}
+
+	rep, err := Offload(context.Background(), s, root, requireT1(holdsAll("t1")))
+	if err == nil || !strings.Contains(err.Error(), "was ended while offload was working") {
+		t.Errorf("err = %v, want it to say that the run was ended", err)
+	}
+	if len(rep.Results) != 1 || rep.Offloaded != 1 {
+		t.Errorf("report = %+v, want only a offloaded", rep.Results)
+	}
+	mustExist(t, filepath.Join(root, "b"))
+	mustExist(t, filepath.Join(root, "c"))
+	if row := rowAt(t, s, testVolume(t, s).ID, "a"); row.Status != store.StatusOffloaded {
+		t.Errorf("a is %q, want offloaded", row.Status)
+	}
+}
+
 // TestOffloadIdentityMismatchRefused: a DB/config path disagreement or
 // a volume marker naming another volume aborts before any deletion.
 func TestOffloadIdentityMismatchRefused(t *testing.T) {

@@ -158,8 +158,8 @@ func (r *Report) record(res FileResult) {
 // on the Report and never abort the run; per-file operational errors
 // are likewise reported and counted, leaving the runs row 'partial'. A
 // returned error is fatal — preconditions failed or the run had to stop
-// — and finalises the runs row as 'failed' with whatever per-file
-// progress the Report carries.
+// — and finalises the runs row as 'failed', unless somebody else has ended
+// it, with whatever per-file progress the Report carries.
 func Offload(ctx context.Context, s *store.Store, root string, opts Options) (report Report, err error) {
 	selectors, err := validateOptions(opts)
 	if err != nil {
@@ -373,6 +373,22 @@ func beginRun(ctx context.Context, s *store.Store, volumeID int64, volumeName st
 	return runID, nil
 }
 
+// errRunNotOpen stops an offload whose run can't be seen to be open: other
+// machines are told that files are being freed only while it is.
+var errRunNotOpen = errors.New("offload stopped")
+
+func requireRunOpen(ctx context.Context, s *store.Store, runID int64) error {
+	run, err := s.GetRun(ctx, runID)
+	if err != nil {
+		return fmt.Errorf("%w: read offload run %d: %w", errRunNotOpen, runID, err)
+	}
+	if run.Status != store.RunStatusRunning {
+		return fmt.Errorf("%w: offload run %d was ended while offload was working and is now %s; run offload again",
+			errRunNotOpen, runID, run.Status)
+	}
+	return nil
+}
+
 // finishRun finalises the kind='offload' runs row: 'failed' carrying
 // the fatal error, 'partial' when any per-file operation errored, and
 // 'success' otherwise (skipped files are decisions, so a run that only
@@ -424,8 +440,10 @@ func offloadFiles(ctx context.Context, s *store.Store, a *asker, root string, vo
 				report.record(FileResult{Path: row.Path, Outcome: OutcomeNotDurable, Failures: failures[i]})
 				continue
 			}
-			drift, opErr := verifyAndRemove(dir, row, buf)
+			drift, opErr := verifyAndRemove(dir, row, buf, func() error { return requireRunOpen(ctx, s, runID) })
 			switch {
+			case errors.Is(opErr, errRunNotOpen):
+				return opErr
 			case opErr != nil:
 				report.record(FileResult{Path: row.Path, Outcome: OutcomeError, Detail: opErr.Error()})
 				continue
