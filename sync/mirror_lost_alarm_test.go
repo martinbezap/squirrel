@@ -143,23 +143,35 @@ func TestSyncIntoAnEmptiedMirrorFolderRaisesNoAlarm(t *testing.T) {
 	}
 }
 
-// TestSyncRaisesNoAlarmForAContentThatMoved: the lost copy's content is
-// present at another path, which the sync writes.
-func TestSyncRaisesNoAlarmForAContentThatMoved(t *testing.T) {
-	f := setupMirrorFixture(t)
-	f.write(t, "a.txt", "first")
-	f.index(t)
-	f.mustPush(t)
-	f.rename(t, "a.txt", "moved.txt")
-	f.write(t, "a.txt", "different")
-	f.index(t)
-	f.remove(t, f.dest("a.txt"))
+// TestSyncAlarmsForAMovedContentOnlyWhereNoPushSendsIt: a lost copy whose
+// content is at another path is quiet, since the push writes it there, unless
+// that path is one a push leaves out.
+func TestSyncAlarmsForAMovedContentOnlyWhereNoPushSendsIt(t *testing.T) {
+	cases := map[string]struct {
+		movedTo   string
+		wantAlarm bool
+	}{
+		"a path the push writes":   {movedTo: "moved.txt"},
+		"a path a push leaves out": {movedTo: RestoreHistoryDirName + "/a.txt", wantAlarm: true},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := setupMirrorFixture(t)
+			f.write(t, "a.txt", "first")
+			f.index(t)
+			f.mustPush(t)
+			f.write(t, c.movedTo, "first")
+			f.write(t, "a.txt", "different")
+			f.index(t)
+			f.remove(t, f.dest("a.txt"))
 
-	f.mustPush(t)
+			f.mustPush(t)
 
-	f.wantAlarm(t, false)
-	if got := f.lostPaths(t); len(got) != 1 {
-		t.Errorf("lost = %v, want a.txt", got)
+			f.wantAlarm(t, c.wantAlarm)
+			if got := f.lostPaths(t); len(got) != 1 {
+				t.Errorf("lost = %v, want a.txt", got)
+			}
+		})
 	}
 }
 
