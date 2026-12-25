@@ -92,8 +92,8 @@ durability panel carries, for each target `offload` requires, whether it
 would free every file there, beside the verify method and evidence age of
 the files that first appeared on this machine — the same answers
 `squirrel status` gives on a headless box. The answer comes from
-`offload`'s own gate. A dashboard without a current count says `unknown`
-and shows no green.
+`offload`'s own gate. On a dashboard without a current count the cell says
+`unknown`, and the folder's dot is not green.
 
 It holds at household scale too: the fleet block answers, for a volume,
 where else it lives — the other machines as well as the destinations —

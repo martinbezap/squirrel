@@ -95,8 +95,6 @@ func readFleetEvidence(ctx context.Context, s *store.Store, volID, selfID int64)
 	return ev, nil
 }
 
-// selfOriginMax returns the highest origin run this node contributes to the
-// volume's present files, or zero when it originates none of them.
 func (ev fleetEvidence) selfOriginMax(selfID int64) int64 {
 	var highest int64
 	for _, bucket := range ev.present {

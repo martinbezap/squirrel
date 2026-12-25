@@ -152,7 +152,7 @@ that target goes:
 | `DURABLE` | On a target in `offload_requires` |
 |---|---|
 | `yes` | `offload` refuses no file there. |
-| `no` | `offload` refuses at least one file there, and the row is amber. A target this machine never synced the folder to reads `no` even while the folder is empty. |
+| `no` | `offload` refuses at least one file there, and the row is amber. A target that `sync_to` doesn't name and this machine never synced the folder to reads `no` even while the folder is empty. |
 | `n/a` | The folder holds no file on this machine. |
 | `unknown` | The [TUI](/squirrel/guides/tui/) has no current count of the files. |
 

@@ -26,9 +26,9 @@ const lateFactor = 3
 // Options tunes Build.
 type Options struct {
 	// KnownTallies, when not nil, stands in for the offload count of every
-	// volume: a volume it names reads that tally, and any other reads as not
-	// counted yet. Nil counts each volume now, which loads its whole index and
-	// runs the offload gate over every present file.
+	// volume: a volume it names reads that tally, and any other reads as having
+	// no current count. Nil counts each volume now, which loads its whole index
+	// and runs the offload gate over every present file.
 	KnownTallies map[string]OffloadReadiness
 }
 
@@ -198,7 +198,6 @@ func offloadTally(ctx context.Context, s *store.Store, cfg *config.Config, vol *
 	}, nil
 }
 
-// indexedVolume is what the target rows of an indexed volume are judged from.
 type indexedVolume struct {
 	id      int64
 	selfID  int64

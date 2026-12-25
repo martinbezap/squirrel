@@ -11,8 +11,7 @@ import (
 // buildDurability computes the durability of a volume on one target.
 // Durability is tracked when the target is offload-required or when a vector
 // component for it already exists; a non-required target with no recorded
-// evidence returns nil (nothing to report). A required target reads the offload
-// count, any other the run its component covers.
+// evidence returns nil (nothing to report).
 func buildDurability(ctx context.Context, s *store.Store, in indexedVolume, vol *config.Volume, name string, kind TargetKind, now time.Time) (*Durability, error) {
 	unpushed, err := canNeverFree(ctx, s, in.id, vol, name, kind)
 	if err != nil {
@@ -82,8 +81,7 @@ func coveredAnswer(localContent, covered bool) Durable {
 	return DurableNo
 }
 
-// unrequiredLevel is green or neutral: offload never asks such a target, so it
-// never escalates "am I safe?".
+// offload never asks an unrequired target, so it never turns amber.
 func unrequiredLevel(d *Durability) Level {
 	if d.Durable == DurableYes && !d.Stale {
 		return LevelOK

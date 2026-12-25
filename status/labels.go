@@ -250,7 +250,7 @@ func OffloadLabel(o OffloadReadiness) string {
 		return "offload: no policy"
 	}
 	if o.Pending {
-		return "offloadable now: not counted yet"
+		return "offloadable now: no current count"
 	}
 	return fmt.Sprintf("offloadable now: %s (%d files) of %s present (%d files)",
 		HumanBytes(o.OffloadableBytes), o.OffloadableFiles,

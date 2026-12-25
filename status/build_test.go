@@ -322,7 +322,7 @@ func TestBuildKnownTallies(t *testing.T) {
 		volume  Level
 		line    string
 	}{
-		"no tally yet":    {map[string]OffloadReadiness{}, DurableUnknown, LevelNeutral, LevelNeutral, "offloadable now: not counted yet"},
+		"no tally yet":    {map[string]OffloadReadiness{}, DurableUnknown, LevelNeutral, LevelNeutral, "offloadable now: no current count"},
 		"a counted one":   {map[string]OffloadReadiness{"photos": counted.Volumes[0].Offload}, DurableYes, LevelOK, LevelOK, "(3 files) of"},
 		"with a refusal":  {map[string]OffloadReadiness{"photos": refused}, DurableNo, LevelWarn, LevelWarn, "(3 files) of"},
 		"an empty folder": {map[string]OffloadReadiness{"photos": {Applicable: true}}, DurableNotApplicable, LevelNeutral, LevelOK, "(0 files) of"},

@@ -111,8 +111,6 @@ func presentContents(rows map[string]store.FileRow) []int64 {
 	return ids
 }
 
-// readInBulk reads the introduction runs and the verified records on each
-// required destination of contentIDs at once, for a gate that only counts.
 func (g *gate) readInBulk(ctx context.Context, contentIDs []int64) error {
 	runs, err := g.store.ContentIntroductionRunIDs(ctx, g.volumeID, contentIDs)
 	if err != nil {

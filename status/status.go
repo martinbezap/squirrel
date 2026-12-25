@@ -501,7 +501,7 @@ type OffloadReadiness struct {
 	// RefusedFiles counts, per offload-required target, the present files
 	// offload refuses there.
 	RefusedFiles map[string]int
-	// Pending is true while the first count of the volume is still to come.
+	// Pending is true without a current count of the volume.
 	Pending bool
 }
 
