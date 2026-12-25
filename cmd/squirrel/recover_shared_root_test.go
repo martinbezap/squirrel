@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -48,17 +47,16 @@ func newSharedRoot(t *testing.T, layout string) lostMachine {
 	return m
 }
 
-var suggestedRecover = regexp.MustCompile("squirrel (recover --from [^ ]+ --snapshot [^ ]+ --execute)[^\n]*\\(([^,]+), ")
+var suggestedRecover = regexp.MustCompile(`squirrel (recover --from \S+ --snapshot \S+ --execute)`)
 
-// suggestion is the first recover command the error offers, and the folder
-// whose index copy it names.
-func suggestion(t *testing.T, err error) (args []string, volume string) {
+// suggestion is the recover command the error offers.
+func suggestion(t *testing.T, err error) []string {
 	t.Helper()
 	match := suggestedRecover.FindStringSubmatch(err.Error())
 	if match == nil {
 		t.Fatalf("no index copy offered:\n%v", err)
 	}
-	return append(strings.Fields(match[1]), "--yes"), match[2]
+	return append(strings.Fields(match[1]), "--yes")
 }
 
 // TestRecoverNamesAFolderTheIndexDoesNotKnow: the newest index copy on a root
@@ -74,18 +72,14 @@ func TestRecoverNamesAFolderTheIndexDoesNotKnow(t *testing.T) {
 	if strings.Contains(out, "recovery complete") || strings.Contains(err.Error(), "restore photos") {
 		t.Errorf("error = %v; output:\n%s", err, out)
 	}
-	second, volume := suggestion(t, err)
-	if volume != "docs" {
-		t.Errorf("offered first a copy of %s, want one of docs:\n%v", volume, err)
-	}
 
-	_, err = runCLIExpectErr(t, m.args(second...)...)
+	_, err = runCLIExpectErr(t, m.args(suggestion(t, err)...)...)
 
 	m.checkRestored(t, "docs")
 	m.checkRestored(t, "photos")
-	wantContains(t, err.Error(), "restore photos", "already holds files, which stay")
-	if strings.Contains(err.Error(), "--snapshot") || strings.Contains(err.Error(), "restore docs") {
-		t.Errorf("the second recovery sends back to where the first one was:\n%v", err)
+	wantContains(t, err.Error(), "restore photos", "If an earlier recover already restored photos, its files are still there")
+	if strings.Contains(err.Error(), "restore docs") {
+		t.Errorf("the second recovery names the folder it restored:\n%v", err)
 	}
 }
 
@@ -134,30 +128,27 @@ func TestRecoverOfAFolderNeverSyncedFails(t *testing.T) {
 	out, err := runCLIExpectErr(t, m.recoverArgs()...)
 
 	m.checkRestored(t, "docs")
-	wantContains(t, err.Error(), "restore art", "holds no index copy of it")
+	wantContains(t, err.Error(), "restore art", "holds no other index copy of art")
 	if strings.Contains(out, "recovery complete") || strings.Contains(err.Error(), "--snapshot") {
 		t.Errorf("error = %v; output:\n%s", err, out)
 	}
 }
 
-// TestRecoverOffersFewCopiesTheFoldersOwnFirst: the copy just installed is left
-// out, the folder's own come first and the rest is counted.
-func TestRecoverOffersFewCopiesTheFoldersOwnFirst(t *testing.T) {
-	plan := recoverPlan{dest: &config.Destination{Name: "backup"}, chosen: sync.IndexSnapshot{Volume: "photos", Name: "installed"}}
-	plan.snapshots = []sync.IndexSnapshot{plan.chosen}
-	for i := range 3 {
-		plan.snapshots = append(plan.snapshots, sync.IndexSnapshot{Volume: "photos", Name: fmt.Sprintf("other-%d", i)})
+// TestRecoverOffersTheFoldersNewestOtherCopy: neither the installed copy nor
+// another folder's is offered.
+func TestRecoverOffersTheFoldersNewestOtherCopy(t *testing.T) {
+	plan := recoverPlan{dest: &config.Destination{Name: "backup"}, chosen: sync.IndexSnapshot{Volume: "docs", Name: "installed"}}
+	plan.snapshots = []sync.IndexSnapshot{
+		plan.chosen,
+		{Volume: "photos", Name: "of-photos"},
+		{Volume: "docs", Name: "newer"},
+		{Volume: "docs", Name: "older"},
 	}
-	plan.snapshots = append(plan.snapshots, sync.IndexSnapshot{Volume: "docs", Name: "own"})
 
-	got := whatToTry(&config.Volume{Name: "docs", Path: filepath.Join(t.TempDir(), "docs")}, plan)
+	got := whatToTry("docs", plan)
 
-	var offered []string
-	for _, match := range regexp.MustCompile(`--snapshot (\S+)`).FindAllStringSubmatch(got, -1) {
-		offered = append(offered, match[1])
+	wantContains(t, got, "--snapshot newer --execute")
+	if strings.Count(got, "--snapshot") != 1 {
+		t.Errorf("offered more than one copy:\n%s", got)
 	}
-	if strings.Join(offered, " ") != "own other-0 other-1" {
-		t.Errorf("offered %v:\n%s", offered, got)
-	}
-	wantContains(t, got, "and 1 more")
 }

@@ -554,7 +554,7 @@ command ends with an error naming those that failed, and phase 3 is skipped; fix
 the cause and run `recover` again (see the
 [recovery guide](/squirrel/guides/recovery/)). A volume that gets nothing back
 because the installed index records no successful sync of it ends the command the
-same way, with the other index copies to try, as when
+same way, with a command that installs another index copy, as when
 [two machines share a root](/squirrel/guides/recovery/#two-machines-on-one-root).
 Phase 3 prints
 the [`agent cert`](#squirrel-agent) and [`node pair`](#squirrel-node) commands;

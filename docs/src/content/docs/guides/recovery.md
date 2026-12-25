@@ -292,9 +292,9 @@ A root per machine is simpler. With a shared one:
 - One index copy knows one machine's folders. With both machines' folders in the
   config, `recover` installs the newest copy and restores what it knows. A folder
   that got nothing back, and that the copy records no successful sync of, is named
-  in an error, with the other index copies to pass to `--snapshot`. That second
-  `recover` restores it, and names the first machine's folder: its files stay on
-  disk from the first run.
+  in an error, with the command that installs that folder's own newest index copy.
+  That second `recover` restores it, and names the first machine's folder: its
+  files stay on disk from the first run.
 - On a mirror both folders come back at once, because a restore reads the mirrored
   files when the index has no record of them. The installed index still records
   one machine's folders, and a sync of the others to that mirror is refused.
