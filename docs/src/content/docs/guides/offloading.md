@@ -152,7 +152,8 @@ other file, so damage that keeps size and time is for
 [`squirrel audit`](/squirrel/reference/cli/#squirrel-audit) there to find. A
 file that the node has only under another path, or has offloaded itself, counts
 as gone. The answer covers the node's own disk and holds for the moment it is
-given.
+given. A node that doesn't require this machine can start its own offload right
+after, and free the same file on the proof of its own targets.
 
 While the node has an offload of the volume open, it confirms no file, so two
 machines that require each other keep a copy when both offload at once. The
