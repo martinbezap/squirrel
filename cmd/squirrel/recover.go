@@ -420,30 +420,42 @@ func recoverVolumesPhase(cmd *cobra.Command, cfg *config.Config, plan recoverPla
 	}
 	// The config was read before the index was replaced; volumes are keyed
 	// by name in both, so the list stays valid across the install.
-	if err := restorePlannedVolumes(cmd, plan); err != nil {
+	if err := restorePlannedVolumes(cmd, cfg, plan); err != nil {
 		return false, err
 	}
 	return true, nil
 }
 
-// restorePlannedVolumes restores every volume it can and reports the ones that
-// failed together. A cancelled command stops it at once.
-func restorePlannedVolumes(cmd *cobra.Command, plan recoverPlan) error {
+// restorePlannedVolumes restores every volume it can and reports together the
+// ones that failed and the ones the installed index doesn't know. A cancelled
+// command stops it at once.
+func restorePlannedVolumes(cmd *cobra.Command, cfg *config.Config, plan recoverPlan) error {
 	var failed []error
+	var empty []string
 	for _, name := range plan.volumes {
 		fmt.Fprintf(cmd.OutOrStdout(), "\nrestoring %s …\n", name)
-		_, err := runRestore(cmd, name, plan.dest.Name, sync.RestoreOptions{InPlace: true})
+		rep, err := runRestore(cmd, name, plan.dest.Name, sync.RestoreOptions{InPlace: true})
 		if cancelled := cmd.Context().Err(); cancelled != nil {
 			return fmt.Errorf("restore %s: %w — recovery stopped here; the index is installed. "+
 				"Run recover again. %s", name, cancelled, unfinishedRestoreWarning)
 		}
-		if err != nil {
+		switch {
+		case err != nil:
 			failed = append(failed, fmt.Errorf("restore %s: %w", name, err))
+		case rep.Transfer.Transferred+rep.Transfer.Checked == 0:
+			empty = append(empty, name)
 		}
 	}
+	unknown, err := unknownVolumes(cmd, cfg, plan, empty)
+	if err != nil {
+		return err
+	}
+	advice := ""
 	if len(failed) > 0 {
-		return fmt.Errorf("%w\nevery other volume of the plan is restored; the index is installed. "+
-			"Fix the cause, then run recover again. %s", errors.Join(failed...), unfinishedRestoreWarning)
+		advice = " Fix the cause, then run recover again. " + unfinishedRestoreWarning
+	}
+	if all := append(failed, unknown...); len(all) > 0 {
+		return fmt.Errorf("%w\nevery other volume of the plan is restored; the index is installed.%s", errors.Join(all...), advice)
 	}
 	return nil
 }
