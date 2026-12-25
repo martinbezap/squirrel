@@ -11,18 +11,11 @@ import (
 	"path/filepath"
 )
 
-// FreedFile is a file an index records as offloaded.
-type FreedFile struct {
-	Volume     string
-	VolumePath string
-	Path       string
-}
-
 // forgottenFreedFiles lists the offloaded files of main that next keeps no
 // track of. Its parameters are the JSON array of the volumes about to be
 // restored and the destination they come from.
 var forgottenFreedFiles = `
-	SELECT v.name, v.path, ` + pathFromFolderAndName + `
+	SELECT ` + joinedColumns + `
 	FROM main.files f
 	JOIN main.folders fo ON fo.id = f.folder_id
 	JOIN main.volumes v ON v.id = fo.volume_id
@@ -44,7 +37,7 @@ var forgottenFreedFiles = `
 // about to be brought back: present in a volume of restored, and with an upload
 // to from, where those volumes are restored from. A missing live index records
 // none. Both indexes are only read.
-func ForgottenFreedFiles(ctx context.Context, live, next string, restored []string, from string) ([]FreedFile, error) {
+func ForgottenFreedFiles(ctx context.Context, live, next string, restored []string, from string) ([]FileWithVolume, error) {
 	if _, err := os.Stat(live); errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
@@ -68,11 +61,7 @@ func ForgottenFreedFiles(ctx context.Context, live, next string, restored []stri
 	if _, err := db.ExecContext(ctx, `ATTACH DATABASE ? AS next`, nextDSN); err != nil {
 		return nil, fmt.Errorf("attach %s: %w", next, err)
 	}
-	scan := func(row rowScanner) (f FreedFile, err error) {
-		err = row.Scan(&f.Volume, &f.VolumePath, &f.Path)
-		return f, err
-	}
-	return queryRows(ctx, db, forgottenFreedFiles, scan, string(restoredJSON), from)
+	return queryRows(ctx, db, forgottenFreedFiles, scanFileWithVolume, string(restoredJSON), from)
 }
 
 func readOnlyDSN(path string) (string, error) {

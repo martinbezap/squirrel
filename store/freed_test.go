@@ -98,14 +98,13 @@ func TestForgottenFreedFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	want := []FreedFile{
-		{Volume: "docs", VolumePath: "/docs", Path: "only-elsewhere"},
-		{Volume: "docs", VolumePath: "/docs", Path: "unknown-there"},
-		{Volume: "docs", VolumePath: "/docs", Path: "sub/other-content"},
-		{Volume: "photos", VolumePath: "/photos", Path: "outside"},
+	var paths []string
+	for _, f := range got {
+		paths = append(paths, f.Volume.Path+"/"+f.File.Path)
 	}
-	if !slices.Equal(got, want) {
-		t.Errorf("forgotten = %+v, want %+v", got, want)
+	want := []string{"/docs/only-elsewhere", "/docs/unknown-there", "/docs/sub/other-content", "/photos/outside"}
+	if !slices.Equal(paths, want) {
+		t.Errorf("forgotten = %v, want %v", paths, want)
 	}
 	missing, err := ForgottenFreedFiles(context.Background(), filepath.Join(t.TempDir(), "none.db"), next, nil, "backup")
 	if err != nil || len(missing) != 0 {

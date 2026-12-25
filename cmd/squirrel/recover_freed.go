@@ -2,24 +2,29 @@ package main
 
 import (
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/offload"
 	"github.com/mbertschler/squirrel/store"
+	"github.com/mbertschler/squirrel/sync"
 )
 
 // guardFreedFiles reports whether to go on installing the index at next in
 // place of the one at live. It fails when live records offloaded files that next
-// would lose track of; --force names them and asks instead.
+// would lose track of and that aren't on disk; --force names them and asks
+// instead.
 func guardFreedFiles(cmd *cobra.Command, cfg *config.Config, plan recoverPlan, opts recoverOptions, live, next string) (bool, error) {
 	if err := checkInstallable(cmd.Context(), next); err != nil {
 		return false, err
 	}
 	out := cmd.OutOrStdout()
 	files, err := store.ForgottenFreedFiles(cmd.Context(), live, next, plan.volumes, plan.dest.Name)
+	files = slices.DeleteFunc(files, backOnDisk)
 	switch {
 	case err != nil && opts.Force:
 		fmt.Fprintf(out, "the offloaded files of %s could not be checked: %v\n", live, err)
@@ -32,32 +37,41 @@ func guardFreedFiles(cmd *cobra.Command, cfg *config.Config, plan recoverPlan, o
 	list, commands := describeForgotten(cfg, opts.From, files)
 	if !opts.Force {
 		return false, fmt.Errorf("%sBring them back first, then run recover again:\n%s"+
-			"For files that can't be restored or don't fit on this disk, --force replaces the index all the same", list, commands)
+			"A restore replaces a file edited since the last index, and keeps the edited one under %s/.\n"+
+			"For files that can't be restored or don't fit on this disk, --force replaces the index all the same",
+			list, commands, sync.RestoreHistoryDirName)
 	}
 	fmt.Fprintf(out, "%sThe replaced index is kept beside the new one.\n", list)
 	return confirmPhase(cmd, opts, "replace the index with one that forgets these files?"), nil
 }
 
+// backOnDisk reports whether the freed file is at its path again: as the index
+// recorded it, or else with its content.
+func backOnDisk(f store.FileWithVolume) bool {
+	return offload.OnDisk(f) || sync.HoldsContent(filepath.Join(f.Volume.Path, f.File.Path), f.File.SizeBytes, f.File.Blake3)
+}
+
 // describeForgotten lists the files by volume, and writes the commands that
 // bring each volume's files back.
-func describeForgotten(cfg *config.Config, from string, files []store.FreedFile) (list, commands string) {
+func describeForgotten(cfg *config.Config, from string, files []store.FileWithVolume) (list, commands string) {
 	var l, c strings.Builder
 	fmt.Fprintf(&l, "the new index would forget %d file(s) that the current one records as offloaded:\n", len(files))
 	for len(files) > 0 {
-		volume := store.Volume{Name: files[0].Volume, Path: files[0].VolumePath}
-		n := slices.IndexFunc(files, func(f store.FreedFile) bool { return f.Volume != volume.Name })
+		volume := files[0].Volume
+		n := slices.IndexFunc(files, func(f store.FileWithVolume) bool { return f.Volume.Name != volume.Name })
 		if n < 0 {
 			n = len(files)
 		}
 		fmt.Fprintf(&l, "  volume %s: %d file(s)\n", volume.Name, n)
 		for _, f := range files[:min(n, offloadedPathsShown)] {
-			fmt.Fprintf(&l, "    %s\n", f.Path)
+			fmt.Fprintf(&l, "    %s\n", f.File.Path)
 		}
 		if more := n - offloadedPathsShown; more > 0 {
 			fmt.Fprintf(&l, "    … and %d more\n", more)
 		}
 		if source := restoreSource(cfg, volume.Name, from); source != "" {
-			writeRestore(&c, cfg, source, volume)
+			writeRestoreConfig(&c, cfg, source, volume)
+			fmt.Fprintf(&c, "  squirrel restore %s --from %s --in-place\n", volume.Name, source)
 		} else {
 			fmt.Fprintf(&c, "  volume %s syncs to nothing `restore` can read: the recovery guide says how to push it back from another machine.\n", volume.Name)
 		}

@@ -79,7 +79,7 @@ func findHolder(ctx context.Context, s *store.Store, opts UnheldOptions, destina
 		return false, nil, err
 	}
 	for _, o := range observations {
-		if o.File.Status == store.StatusPresent && onDisk(o) {
+		if o.File.Status == store.StatusPresent && OnDisk(o) {
 			return true, nil, nil
 		}
 	}
@@ -100,9 +100,9 @@ func findHolder(ctx context.Context, s *store.Store, opts UnheldOptions, destina
 	return false, refused, nil
 }
 
-// onDisk reports whether a regular file with the row's size and modification
+// OnDisk reports whether a regular file with the row's size and modification
 // time is at the row's path.
-func onDisk(o store.FileWithVolume) bool {
+func OnDisk(o store.FileWithVolume) bool {
 	fi, err := os.Lstat(filepath.Join(o.Volume.Path, o.File.Path))
 	return err == nil && fi.Mode().IsRegular() &&
 		fi.Size() == o.File.SizeBytes && fi.ModTime().UnixNano() == o.File.MtimeNs

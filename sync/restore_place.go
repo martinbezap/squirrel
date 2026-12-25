@@ -124,16 +124,21 @@ func (pl *restorePlacer) clearLeftovers(dir string) error {
 	return err
 }
 
-// holds reports whether rel already holds size bytes hashing to want, so
-// a restore can leave it as it is.
-func (pl restorePlacer) holds(rel string, size int64, want []byte) bool {
-	dst := pl.path(rel)
-	fi, err := os.Lstat(dst)
+// HoldsContent reports whether the regular file at path has size bytes hashing
+// to want.
+func HoldsContent(path string, size int64, want []byte) bool {
+	fi, err := os.Lstat(path)
 	if err != nil || !fi.Mode().IsRegular() || fi.Size() != size {
 		return false
 	}
-	digest, err := hashLocalFile(dst)
-	held := err == nil && bytes.Equal(digest, want)
+	digest, err := hashLocalFile(path)
+	return err == nil && bytes.Equal(digest, want)
+}
+
+// holds reports whether rel already holds size bytes hashing to want, so
+// a restore can leave it as it is.
+func (pl restorePlacer) holds(rel string, size int64, want []byte) bool {
+	held := HoldsContent(pl.path(rel), size, want)
 	if held {
 		pl.land(rel)
 	}
