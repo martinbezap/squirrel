@@ -20,6 +20,10 @@ type mirrorOps struct {
 	// repairs counts the paths planned because the destination lost their
 	// current content, beyond the delta.
 	repairs int64
+	// dropped is the content ids of the delta's rows that are missing,
+	// offloaded or superseded: what paths stopped holding since the last
+	// successful sync.
+	dropped map[int64]bool
 }
 
 // mirrorPath is one planned path. When the live record already holds the
@@ -35,8 +39,8 @@ type mirrorPath struct {
 // the repairs: present paths whose current content the destination lost
 // (a push or a verify pass found other bytes there, or none), written
 // again although the index did not change. Rows that are missing,
-// offloaded or superseded produce nothing: a destination keeps content the
-// source no longer has.
+// offloaded or superseded produce no operation: a destination keeps content
+// the source no longer has.
 //
 //	present, live record holds C       → confirm (already correct)
 //	present, live record holds other   → write C, displacing the recorded version
@@ -51,13 +55,14 @@ func (h *mirrorHandler) translate(ctx context.Context, p pushPlan) (*mirrorOps, 
 	if err != nil {
 		return nil, err
 	}
-	ops := &mirrorOps{volumeID: p.volumeID, live: make(map[string]store.RemotePath, len(rows)), inSync: inSync}
+	ops := &mirrorOps{volumeID: p.volumeID, live: make(map[string]store.RemotePath, len(rows)), inSync: inSync, dropped: map[int64]bool{}}
 	for _, r := range rows {
 		ops.live[r.Path] = r
 	}
 	planned := make(map[string]bool, len(p.delta))
 	for _, d := range p.delta {
 		if d.Status != store.StatusPresent {
+			ops.dropped[d.ContentID] = true
 			continue
 		}
 		planned[d.Path] = true

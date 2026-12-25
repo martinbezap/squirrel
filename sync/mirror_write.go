@@ -59,6 +59,9 @@ type mirrorWriter struct {
 // that lands now is recorded and saves work on the retry — but any failure
 // fails the run before its receipt is written, so the watermark holds.
 func (h *mirrorHandler) execute(ctx context.Context, rep *Report, runID int64, ops *mirrorOps) error {
+	if err := h.alarmForDropped(ctx, rep, runID, ops); err != nil {
+		return err
+	}
 	tr, err := h.root(ctx, runID)
 	if err != nil {
 		return err
@@ -603,13 +606,14 @@ func (w *mirrorWriter) loseRecordAt(ctx context.Context, rel, why string) error 
 }
 
 func (w *mirrorWriter) loseRecord(ctx context.Context, live store.RemotePath, why string) error {
-	if err := w.h.store.MarkRemotePathsLost(ctx, live.ID); err != nil {
+	warning, err := w.h.markLost(ctx, w.volumeID, w.runID, live, why)
+	if err != nil {
 		return err
 	}
 	w.mu.Lock()
 	w.live.remove(live.Path)
 	w.mu.Unlock()
-	w.warn(fmt.Sprintf("destination %q: %s %s — it was changed behind squirrel's back, so its record no longer counts as a copy, and a push writes it again while the index holds it", w.h.dest.Name, live.Path, why))
+	w.warn(warning)
 	return nil
 }
 
