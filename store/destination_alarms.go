@@ -7,11 +7,11 @@ import (
 )
 
 // AlarmKindVerifyMismatch is the destination_alarms.kind for a standing
-// alarm raised when `squirrel verify` finds a recorded object or pack whose
-// server checksum no longer matches its upload fingerprint, or that has
-// gone missing from the remote (#157, F30). It is the only alarm kind
-// today; the column is free text so a future standing condition can share
-// the table without a migration.
+// alarm raised when `squirrel verify` finds a recorded object, pack or
+// mirror copy gone or changed, or a key lacking (#157, F30), and when a push
+// finds a mirror copy lost whose content the volume no longer holds. It is
+// the only alarm kind today; the column is free text so a future standing
+// condition can share the table without a migration.
 const AlarmKindVerifyMismatch = "verify-mismatch"
 
 // AlarmKindVerifyMismatchBeforeReset marks a verify-mismatch alarm that was
@@ -24,10 +24,10 @@ const AlarmKindVerifyMismatchBeforeReset = "verify-mismatch-before-reset"
 // clean check auto-clears it or an operator acks it. It is derived standing
 // state — the permanent forensic record of every raise and clear lives in
 // the runs and runs_audit tables — so the live latch can be cleared in
-// place without losing history. RaisedRunID references the run that first
-// detected the condition; RaisedAtNs is when that first detection landed
-// (stable across repeated detections, so the surface can show "in alarm
-// since").
+// place without losing history. RaisedRunID references the verify or sync
+// run that first detected the condition; RaisedAtNs is when that first
+// detection landed (stable across repeated detections, so the surface can
+// show "in alarm since").
 type DestinationAlarm struct {
 	Destination string
 	Kind        string

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 )
 
@@ -88,14 +89,39 @@ func (s *Store) WithdrawRemotePathVerification(ctx context.Context, id int64) er
 // pass's finding describes a version that is no longer there. raised is
 // RaiseDestinationAlarm's.
 func (s *Store) LoseStoredRemotePath(ctx context.Context, id int64, state string, alarm DestinationAlarm) (moved, raised bool, err error) {
+	return s.loseRemotePath(ctx, id, state, alarm, nil)
+}
+
+// LosePushedRemotePath is LoseStoredRemotePath for a row of the volume that a
+// push found missing or changed. It latches alarm only when the volume holds
+// the row's content in no present file, which gone reports: a push can write
+// any other content again.
+func (s *Store) LosePushedRemotePath(ctx context.Context, volumeID int64, row RemotePath, alarm DestinationAlarm) (gone, raised bool, err error) {
+	_, raised, err = s.loseRemotePath(ctx, row.ID, row.State, alarm, func(tx *sql.Tx) (bool, error) {
+		held, err := volumeHoldsContent(ctx, tx, volumeID, row.ContentID)
+		gone = !held
+		return gone, err
+	})
+	return gone, raised, err
+}
+
+// loseRemotePath moves a row still in state to lost and, in the same
+// transaction, latches alarm if latches is nil or says so.
+func (s *Store) loseRemotePath(ctx context.Context, id int64, state string, alarm DestinationAlarm, latches func(*sql.Tx) (bool, error)) (moved, raised bool, err error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, false, fmt.Errorf("begin losing remote path %d: %w", id, err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	latch := true
+	if latches != nil {
+		if latch, err = latches(tx); err != nil {
+			return false, false, err
+		}
+	}
 	res, err := tx.ExecContext(ctx, `
-		UPDATE remote_paths SET state = 'lost' WHERE id = ? AND state = ? AND state IN ('live', 'displaced')
+		UPDATE remote_paths SET state = 'lost' WHERE id = ? AND state = ? AND state IN ('live', 'displacing', 'displaced')
 	`, id, state)
 	if err != nil {
 		return false, false, fmt.Errorf("mark remote path %d lost: %w", id, err)
@@ -107,8 +133,10 @@ func (s *Store) LoseStoredRemotePath(ctx context.Context, id int64, state string
 	if n != 1 {
 		return false, false, nil
 	}
-	if raised, err = raiseDestinationAlarmTx(ctx, tx, alarm); err != nil {
-		return false, false, err
+	if latch {
+		if raised, err = raiseDestinationAlarmTx(ctx, tx, alarm); err != nil {
+			return false, false, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return false, false, fmt.Errorf("commit losing remote path %d: %w", id, err)
@@ -118,13 +146,14 @@ func (s *Store) LoseStoredRemotePath(ctx context.Context, id int64, state string
 
 // ListUnheldLostPaths returns the destination's lost rows whose content no
 // live or displaced row on it holds: the copies it lost and has not got back.
+// A version that was never confirmed at its path is none of them.
 func (s *Store) ListUnheldLostPaths(ctx context.Context, destination string) ([]StoredRemotePath, error) {
-	return s.storedRemotePaths(ctx, `rp.destination = ? AND rp.state = 'lost'
+	return s.storedRemotePaths(ctx, `rp.destination = ? AND rp.state = 'lost' AND rp.mtime_ns != ?
 		AND NOT EXISTS (
 			SELECT 1 FROM remote_paths held
 			WHERE held.content_id = rp.content_id AND held.destination = rp.destination
 			  AND held.state IN ('live', 'displaced')
-		)`, destination)
+		)`, destination, mtimeNeverConfirmed)
 }
 
 // ListRemotePathRepairs returns the volume's present paths the destination

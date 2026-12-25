@@ -69,6 +69,28 @@ func (s *Store) CountVolumeContentsPendingFingerprint(ctx context.Context, volum
 	return pending, nil
 }
 
+// VolumeHoldsContent reports whether a present file of the volume holds the
+// content at a path a push sends, outside the reserved sync subtrees.
+func (s *Store) VolumeHoldsContent(ctx context.Context, volumeID, contentID int64) (bool, error) {
+	return volumeHoldsContent(ctx, s.db, volumeID, contentID)
+}
+
+func volumeHoldsContent(ctx context.Context, q rowQuerier, volumeID, contentID int64) (bool, error) {
+	var holds bool
+	err := q.QueryRowContext(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM files f
+			JOIN folders fo ON fo.id = f.folder_id
+			WHERE f.content_id = ? AND f.status = 'present' AND fo.volume_id = ?
+			  AND `+reservedSubtreeFilter+`
+		)
+	`, contentID, volumeID).Scan(&holds)
+	if err != nil {
+		return false, fmt.Errorf("look up content %d in volume %d: %w", contentID, volumeID, err)
+	}
+	return holds, nil
+}
+
 // ContentProofKeys returns, for each verified fingerprint that backs the
 // content on the destination in any layout, the keys its stored file needs,
 // none for a plain one. A verified fingerprint is a remote_objects row

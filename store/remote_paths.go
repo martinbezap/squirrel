@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"math"
 )
 
 // The states of a remote_paths row. Each move on the destination is
@@ -120,12 +121,19 @@ func (s *Store) RevertRemotePathsLive(ctx context.Context, ids ...int64) error {
 		WHERE id = ? AND state = 'displacing'`)
 }
 
+// mtimeNeverConfirmed is the mtime_ns of a lost row whose version was never
+// confirmed at its path, a withdrawn commit: the destination never held that
+// copy, so ListUnheldLostPaths leaves it out.
+const mtimeNeverConfirmed int64 = math.MinInt64
+
 // MarkRemotePathsLost records that the rows' bytes are no longer where the
 // rows say: other bytes are there, or nothing. A withdrawn commit ends
-// here too, because its version never reached its path.
+// here too, and its row takes mtimeNeverConfirmed.
 func (s *Store) MarkRemotePathsLost(ctx context.Context, ids ...int64) error {
 	return s.transitionRemotePaths(ctx, ids, RemotePathLost, `
-		UPDATE remote_paths SET state = 'lost' WHERE id = ? AND state != 'lost'`)
+		UPDATE remote_paths SET state = 'lost',
+		    mtime_ns = CASE state WHEN 'committing' THEN ? ELSE mtime_ns END
+		WHERE id = ? AND state != 'lost'`, mtimeNeverConfirmed)
 }
 
 // transitionRemotePaths applies one state transition to every id in one
