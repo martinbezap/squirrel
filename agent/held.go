@@ -76,13 +76,9 @@ func (r *peerSyncRouter) heldAnswers(ctx context.Context, body syncproto.HeldReq
 		return nil, err
 	}
 	if freeing {
-		return noneHeld(len(body.Files), syncproto.HeldWhyFreeing), nil
+		return slices.Repeat([]syncproto.HeldAnswer{notHeld(syncproto.HeldWhyFreeing)}, len(body.Files)), nil
 	}
 	return r.heldByIndex(ctx, v.ID, body.Files, digests, root)
-}
-
-func noneHeld(files int, why string) []syncproto.HeldAnswer {
-	return slices.Repeat([]syncproto.HeldAnswer{notHeld(why)}, files)
 }
 
 func (r *peerSyncRouter) heldByIndex(ctx context.Context, volumeID int64, files []syncproto.HeldFile, digests [][]byte, root *os.Root) ([]syncproto.HeldAnswer, error) {

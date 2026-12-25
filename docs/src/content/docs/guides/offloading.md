@@ -154,16 +154,16 @@ other file, so damage that keeps size and time is for
 [`squirrel audit`](/squirrel/reference/cli/#squirrel-audit) there to find. A
 file that the node has only under another path, or has offloaded itself, counts
 as gone. The answer covers the node's own disk and holds for the moment it is
-given. A node that doesn't require this machine can start its own offload right
-after, and free the same file on the proof of its own targets.
+given. A node that doesn't require this machine can start its own offload at any
+time afterwards, and free the same file on the proof of its own targets.
 
 While the node has an offload of the volume open, it confirms no file, so two
 machines that require each other keep a copy when both offload at once. The
-node answers the same when its `endpoint` leads to the asking machine itself,
-and while a stopped offload is still open there, which its agent ends at its
-next start and [`squirrel runs fail`](/squirrel/reference/cli/#squirrel-runs-fail)
-ends by hand. A `--dry-run` opens no run, so an endpoint that leads back shows
-only in the real run.
+node answers the same while a stopped offload is still open there, which its
+agent ends at its next start and
+[`squirrel runs fail`](/squirrel/reference/cli/#squirrel-runs-fail) ends by hand.
+A real run also gets that answer when the node's `endpoint` leads to the asking
+machine itself.
 
 A node that can't be reached, or gives no answer, frees nothing. A destination is
 never asked. Its records alone decide, so a volume that requires only

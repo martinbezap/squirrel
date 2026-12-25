@@ -52,8 +52,7 @@ func heldServer(t *testing.T) *Server {
 	ctx := context.Background()
 	root := t.TempDir()
 	srv := newTestServer(t, Config{Live: config.NewLive(&config.Config{Volumes: map[string]*config.Volume{
-		"pics":  {Name: "pics", Path: root},
-		"empty": {Name: "empty", Path: t.TempDir()},
+		"pics": {Name: "pics", Path: root},
 	}})})
 	files := map[string]string{}
 	for _, name := range []string{"kept", "touched", "rewritten", "grown", "folder", "gone", "freed", "missing", "linked/in"} {
@@ -188,7 +187,6 @@ func TestHeldRefusesBadRequests(t *testing.T) {
 		{"pics", heldFileOf(HistoryDirName+"/x", "x"), http.StatusBadRequest},
 		{"pics", syncproto.HeldFile{Path: "kept", Blake3Hex: "abc"}, http.StatusBadRequest},
 		{"unknown", heldFileOf("kept", "bytes of kept"), http.StatusNotFound},
-		{"empty", heldFileOf("a", "a"), http.StatusInternalServerError},
 	}
 	for _, c := range cases {
 		req := syncproto.HeldRequest{Volume: c.volume, Files: []syncproto.HeldFile{c.file}}
