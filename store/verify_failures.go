@@ -33,9 +33,9 @@ type verifyRecord struct {
 // StandingVerifyFailures returns the standing verify failure of each
 // destination that has one, keyed by destination name. A pass that did not
 // succeed sets it, and so does a recovery of the index for each destination
-// pushed to before. A reset of the destination drops it. A successful pass
-// drops it when it started after the failure was recorded, and left nothing
-// unchecked if the failure is about files.
+// pushed to before that has a copy on record. A reset of the destination drops
+// it. A successful pass drops it when it started after the failure was
+// recorded, and left nothing unchecked if the failure is about files.
 func (s *Store) StandingVerifyFailures(ctx context.Context) (map[string]VerifyFailure, error) {
 	records, err := s.verifyAndResetRecords(ctx)
 	if err != nil {
@@ -65,6 +65,9 @@ func (s *Store) StandingVerifyFailures(ctx context.Context) (map[string]VerifyFa
 			delete(standing, destination)
 		}
 	}
+	if err := s.dropRecoveredWithoutCopies(ctx, standing); err != nil {
+		return nil, err
+	}
 	return standing, nil
 }
 
@@ -84,6 +87,31 @@ func (s *Store) addRecovered(ctx context.Context, standing map[string]VerifyFail
 	for _, destination := range pushed {
 		if _, ok := standing[destination]; !ok {
 			standing[destination] = VerifyFailure{RecordedAtNs: r.recordedAtNs, Recovered: true}
+		}
+	}
+	return nil
+}
+
+// dropRecoveredWithoutCopies takes out each entry of a recovery whose
+// destination has no copy on record that a verify would check, so that no pass
+// could end it. The records of every layout count, whatever the config says the
+// destination is. One query per destination keeps the cost from growing with the
+// number of runs.
+func (s *Store) dropRecoveredWithoutCopies(ctx context.Context, standing map[string]VerifyFailure) error {
+	for destination, failure := range standing {
+		if !failure.Recovered {
+			continue
+		}
+		var recorded bool
+		if err := s.db.QueryRowContext(ctx, `
+			SELECT EXISTS (SELECT 1 FROM remote_objects WHERE destination = ?1)
+			    OR EXISTS (SELECT 1 FROM remote_packs WHERE destination = ?1)
+			    OR EXISTS (SELECT 1 FROM remote_paths WHERE destination = ?1 AND state IN ('live', 'displaced'))
+		`, destination).Scan(&recorded); err != nil {
+			return fmt.Errorf("look up the copies recorded on %q: %w", destination, err)
+		}
+		if !recorded {
+			delete(standing, destination)
 		}
 	}
 	return nil
