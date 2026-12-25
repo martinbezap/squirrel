@@ -36,10 +36,6 @@ func WithdrawSnapshotProof(ctx context.Context, snapshot, path string) error {
 		return err
 	}
 	defer db.Close()
-	var mode string
-	if err := db.QueryRowContext(ctx, `PRAGMA journal_mode = DELETE`).Scan(&mode); err != nil || mode != "delete" {
-		return fmt.Errorf("set journal mode of %s to delete (is %q): %w", path, mode, err)
-	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin withdrawing proof: %w", err)
