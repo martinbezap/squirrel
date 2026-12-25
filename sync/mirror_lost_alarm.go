@@ -7,7 +7,7 @@ import (
 	"github.com/mbertschler/squirrel/store"
 )
 
-// lostAlarmDetail is the alarm's detail for a mirror copy a push found lost.
+// lostAlarmDetail is the alarm's detail for a mirror copy found lost.
 const lostAlarmDetail = "mirror copies changed or missing"
 
 // markLost records that the recorded version a push looked at is gone or
