@@ -131,7 +131,12 @@ Optional single positional; omitted = every declared volume. No flags. The
 read-only "am I safe?" answer: per volume, when it was last indexed, then one
 row per configured target with its role, last sync, state, durability coverage,
 verify method, and evidence age — then the fleet block below, and the volume's
-offload readiness. A volume whose folder doesn't exist reads amber, with
+offload readiness. A sync from before a
+[`destination reset`](#squirrel-destination-reset) of its target no longer
+counts, so the row of a target in `sync_to` isn't green until the next sync
+lands: it reads `never-synced`, unless an alarm or the last sync has a word of
+its own, such as `refused` or `failed`. A volume whose folder doesn't exist
+reads amber, with
 `index: folder missing`, and so does an indexed one whose folder has no
 `.squirrel-volume` marker, with `index: folder has no marker`. A folder whose
 marker names another volume is amber too.
@@ -611,6 +616,10 @@ One positional — the destination name. Clears the
 destination, so the next sync treats it as fresh and re-uploads. The runs table
 and the append-only durability advance log are preserved, and the reset is
 recorded as an audit run; the remote bytes are untouched.
+
+On a [mirror](/squirrel/layouts/mirror/), a volume's next sync is refused while
+its folder there still holds files, with `--dry-run` too, because the index no
+longer records them. The refusal says how to go on.
 
 While the destination holds [offloaded](/squirrel/guides/offloading/) files that
 nothing else is proven to hold, the reset refuses, with `--yes` too, and names

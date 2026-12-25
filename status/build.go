@@ -249,13 +249,15 @@ func buildTarget(ctx context.Context, s *store.Store, cfg *config.Config, alarmB
 		Required:   contains(vol.OffloadRequires, name),
 		Cadence:    vol.SyncEvery,
 	}
-	var lastTerminal *store.Run
+	var lastSync, lastTerminal *store.Run
 	if in != nil {
-		lastSync, err := latestSuccessfulSync(ctx, s, in.id, name, ts.Kind)
-		if err != nil {
+		var err error
+		if lastSync, err = latestSuccessfulSync(ctx, s, in.id, name, ts.Kind); err != nil {
 			return TargetStatus{}, err
 		}
-		ts.LastSyncAgo = ageOf(lastSync, now)
+		if ts.LastSyncAgo, err = coverageAge(ctx, s, ts, lastSync, now); err != nil {
+			return TargetStatus{}, err
+		}
 		if lastTerminal, err = latestTerminalSync(ctx, s, in.id, name, ts.Kind); err != nil {
 			return TargetStatus{}, err
 		}
@@ -267,7 +269,7 @@ func buildTarget(ctx context.Context, s *store.Store, cfg *config.Config, alarmB
 		ts.Standing = StandingAlarm
 		ts.StandingDetail = alarm.Detail
 	} else {
-		ts.Standing = classifyStanding(lastTerminal, ts.LastSyncAgo != nil)
+		ts.Standing = classifyStanding(lastTerminal, lastSync != nil)
 	}
 	ts.SyncLevel = syncLevel(ts, lastTerminal)
 	if in != nil {
