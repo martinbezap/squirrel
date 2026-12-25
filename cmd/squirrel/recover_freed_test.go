@@ -16,41 +16,6 @@ import (
 	"github.com/mbertschler/squirrel/store"
 )
 
-// twoRoots is a machine whose folder docs pushes to the destination backup and
-// photos to the destination other, lost and recovered from backup, with a photo
-// then added to docs, pushed and freed.
-func twoRoots(t *testing.T) lostMachine {
-	t.Helper()
-	m := newMachine(t, "layout = \"packed\"\n", "docs", "photos")
-	body, err := os.ReadFile(m.cfgPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	docs, photos, ok := strings.Cut(string(body), "\n[volumes.photos]")
-	if !ok {
-		t.Fatalf("config has no photos volume:\n%s", body)
-	}
-	photos = strings.ReplaceAll(photos, `["backup"]`, `["other"]`)
-	other := filepath.Join(m.root, "other")
-	if err := os.MkdirAll(other, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	writeTestFile(t, m.cfgPath, docs+"\n[volumes.photos]"+photos+
-		"\n[destinations.other]\n"+localVault(nil, other)+"layout = \"packed\"\n")
-	m.indexAndSync(t, "--init")
-	m.lose(t)
-
-	runCLI(t, m.recoverArgs()...)
-	writeTestFile(t, filepath.Join(m.path("docs"), "new.jpg"), "a new photo")
-	runCLI(t, m.args("index", "docs")...)
-	runCLI(t, m.args("sync", "--to", "backup", "--init")...)
-	runCLI(t, m.args("offload", "docs", "new.jpg")...)
-	if _, err := os.Stat(filepath.Join(m.path("docs"), "new.jpg")); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("new.jpg was not offloaded (err=%v)", err)
-	}
-	return m
-}
-
 func (m lostMachine) recoverFromOther(flags ...string) []string {
 	return m.args(append([]string{"recover", "--from", "other", "--execute"}, flags...)...)
 }
@@ -75,7 +40,8 @@ func printedCommands(t *testing.T, message string) [][]string {
 // destination doesn't know the freed photo, so it isn't installed. The commands
 // named bring the photo back, after which it is.
 func TestRecoverKeepsTheOnlyRecordOfAFreedFile(t *testing.T) {
-	m := twoRoots(t)
+	m := freedBeforeTheLoss(t, "packed", `["backup"]`, "")
+	m.freeNewPhoto(t)
 	live, err := os.ReadFile(m.newDB)
 	if err != nil {
 		t.Fatal(err)
@@ -103,38 +69,85 @@ func TestRecoverKeepsTheOnlyRecordOfAFreedFile(t *testing.T) {
 	wantContains(t, runCLI(t, m.args("query", photo)...), "new.jpg")
 }
 
-// TestForcedRecoverAsksBeforeForgettingFreedFiles: --force lists them and asks
-// once more.
+// TestForcedRecoverAsksBeforeForgettingFreedFiles: --force lists the files that
+// would be lost and those that would be replaced, and asks once about both.
 func TestForcedRecoverAsksBeforeForgettingFreedFiles(t *testing.T) {
-	m := twoRoots(t)
+	m := freedBeforeTheLoss(t, "packed", `["backup", "other"]`, "docs alpha, edited")
+	freed, aside := filepath.Join(m.path("docs"), "a.txt"), filepath.Join(m.root, "aside")
+	move := func(from, to string) {
+		t.Helper()
+		if err := os.Rename(from, to); err != nil {
+			t.Fatal(err)
+		}
+	}
+	move(freed, aside)
+	m.freeNewPhoto(t)
+	move(aside, freed)
 	live, err := os.ReadFile(m.newDB)
 	if err != nil {
 		t.Fatal(err)
 	}
-	run := func(answers ...string) string {
-		var out bytes.Buffer
-		root := newRootCmd()
-		root.SetOut(&out)
-		root.SetErr(&out)
-		root.SetIn(&answerReader{answers: answers})
-		root.SetArgs(m.recoverFromOther("--force"))
-		if err := root.Execute(); err != nil {
-			t.Fatalf("recover --force: %v\n%s", err, out.String())
-		}
-		return out.String()
+
+	declined := m.answering(t, []string{"--force"}, "y\n", "n\n")
+
+	wantContains(t, declined, "forget 2 file(s)", "a.txt", "new.jpg", "puts that version in place",
+		"kept beside the new one", "stopped")
+	if asked := strings.Count(declined, "[y/N]"); asked != 2 {
+		t.Errorf("questions = %d, want phase 1 and one more:\n%s", asked, declined)
 	}
-
-	declined := run("y\n", "n\n")
-
-	wantContains(t, declined, "new.jpg", "kept beside the new one", "stopped")
 	if now, readErr := os.ReadFile(m.newDB); readErr != nil || !bytes.Equal(now, live) {
 		t.Errorf("the declined recovery changed the live index (%v)", readErr)
 	}
 
-	run("y\n", "y\n", "y\n")
+	m.answering(t, []string{"--force"}, "y\n", "y\n", "y\n")
 
 	if kept, _ := filepath.Glob(m.newDB + ".pre-restore-*[0-9]"); len(kept) != 1 {
 		t.Errorf("replaced indexes kept = %v, want one", kept)
+	}
+}
+
+// TestRecoverAsksBeforeReplacingAFreedFile: a.txt was edited and freed after its
+// last push to other, so restoring from other puts the older version in its
+// place. Recover asks first, also after a refusal and the restore it names.
+func TestRecoverAsksBeforeReplacingAFreedFile(t *testing.T) {
+	for _, layout := range []string{"mirror", "packed"} {
+		t.Run(layout, func(t *testing.T) {
+			m := freedBeforeTheLoss(t, layout, `["backup", "other"]`, "docs alpha, edited")
+			freed := filepath.Join(m.path("docs"), "a.txt")
+			holds := func(path, want string) {
+				t.Helper()
+				if got, err := os.ReadFile(path); err != nil || string(got) != want {
+					t.Errorf("%s = %q, %v; want %q", path, got, err, want)
+				}
+			}
+			live, err := os.ReadFile(m.newDB)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			declined := m.answering(t, nil, "y\n", "n\n")
+
+			wantContains(t, declined, "a.txt", "puts that version in place", ".squirrel-restore-history/", "stopped")
+			holds(freed, "docs alpha, edited")
+			holds(m.newDB, string(live))
+
+			if err := os.Remove(freed); err != nil {
+				t.Fatal(err)
+			}
+			_, err = runCLIExpectErr(t, m.recoverFromOther("--yes")...)
+			for _, command := range printedCommands(t, err.Error()) {
+				runCLI(t, m.args(command...)...)
+			}
+			out := runCLI(t, m.recoverFromOther("--yes")...)
+
+			wantContains(t, out, "forgets these files? yes (--yes)", "recovery complete")
+			holds(freed, "docs alpha")
+			kept, err := filepath.Glob(filepath.Join(m.path("docs"), ".squirrel-restore-history", "*", "a.txt"))
+			if err != nil || len(kept) != 1 {
+				t.Fatalf("restore history of a.txt = %v, %v", kept, err)
+			}
+			holds(kept[0], "docs alpha, edited")
+		})
 	}
 }
 
@@ -307,10 +320,11 @@ func storedPacks(t *testing.T, root string) []string {
 	return packs
 }
 
-// freedBeforeTheLoss is a machine whose folder docs pushes to backup and photos
-// to other, lost with a.txt of docs freed and recovered from backup. The index
-// copy on other is from before a.txt was freed.
-func freedBeforeTheLoss(t *testing.T, layout string) lostMachine {
+// freedBeforeTheLoss is a machine whose folder docs pushes to the destinations
+// of docsSyncTo and requires backup, and whose folder photos pushes to other.
+// a.txt of docs was then freed, with edit as its content if set, and pushed to
+// backup. The machine was lost and recovered from backup.
+func freedBeforeTheLoss(t *testing.T, layout, docsSyncTo, edit string) lostMachine {
 	t.Helper()
 	m := newMachine(t, "layout = \""+layout+"\"\n", "docs", "photos")
 	body, err := os.ReadFile(m.cfgPath)
@@ -325,14 +339,51 @@ func freedBeforeTheLoss(t *testing.T, layout string) lostMachine {
 	if err := os.MkdirAll(other, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	writeTestFile(t, m.cfgPath, docs+"\n[volumes.photos]"+strings.ReplaceAll(photos, `["backup"]`, `["other"]`)+
+	writeTestFile(t, m.cfgPath, strings.Replace(docs, `sync_to = ["backup"]`, "sync_to = "+docsSyncTo, 1)+
+		"\n[volumes.photos]"+strings.ReplaceAll(photos, `["backup"]`, `["other"]`)+
 		"\n[destinations.other]\n"+localVault(nil, other)+"layout = \""+layout+"\"\n")
 	m.indexAndSync(t, "--init")
-	runCLI(t, "--config", m.cfgPath, "offload", "docs", "a.txt")
-	runCLI(t, "--config", m.cfgPath, "sync", "docs")
+	if edit != "" {
+		writeTestFile(t, filepath.Join(m.path("docs"), "a.txt"), edit)
+	}
+	here := func(args ...string) []string { return append([]string{"--config", m.cfgPath}, args...) }
+	runCLI(t, here("index", "docs")...)
+	runCLI(t, here("sync", "docs", "--to", "backup")...)
+	if out := runCLI(t, here("offload", "docs", "a.txt")...); !strings.Contains(out, "offloaded=1") {
+		t.Fatalf("a.txt was not offloaded:\n%s", out)
+	}
+	runCLI(t, here("sync", "docs", "--to", "backup")...)
 	m.lose(t)
 	runCLI(t, m.recoverArgs()...)
 	return m
+}
+
+// freeNewPhoto adds a photo to docs, pushes it to backup and frees it.
+func (m lostMachine) freeNewPhoto(t *testing.T) {
+	t.Helper()
+	photo := filepath.Join(m.path("docs"), "new.jpg")
+	writeTestFile(t, photo, "a new photo")
+	runCLI(t, m.args("index", "docs")...)
+	runCLI(t, m.args("sync", "--to", "backup", "--init")...)
+	runCLI(t, m.args("offload", "docs", "new.jpg")...)
+	if _, err := os.Stat(photo); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("new.jpg was not offloaded (err=%v)", err)
+	}
+}
+
+// answering runs recover from other with one typed answer per question.
+func (m lostMachine) answering(t *testing.T, flags []string, answers ...string) string {
+	t.Helper()
+	var out bytes.Buffer
+	root := newRootCmd()
+	root.SetOut(&out)
+	root.SetErr(&out)
+	root.SetIn(&answerReader{answers: answers})
+	root.SetArgs(m.recoverFromOther(flags...))
+	if err := root.Execute(); err != nil {
+		t.Fatalf("recover %v: %v\n%s", flags, err, out.String())
+	}
+	return out.String()
 }
 
 // TestRecoverFromTheOtherDestinationAfterARestore: the freed file is on disk
@@ -341,7 +392,7 @@ func freedBeforeTheLoss(t *testing.T, layout string) lostMachine {
 func TestRecoverFromTheOtherDestinationAfterARestore(t *testing.T) {
 	for _, layout := range []string{"mirror", "packed"} {
 		t.Run(layout, func(t *testing.T) {
-			m := freedBeforeTheLoss(t, layout)
+			m := freedBeforeTheLoss(t, layout, `["backup"]`, "")
 
 			runCLI(t, m.recoverFromOther("--yes")...)
 
@@ -355,7 +406,7 @@ func TestRecoverFromTheOtherDestinationAfterARestore(t *testing.T) {
 // path doesn't stand in for it, and its content counts under any modification
 // time.
 func TestRecoverCountsOnlyTheFreedContentAsBack(t *testing.T) {
-	m := freedBeforeTheLoss(t, "packed")
+	m := freedBeforeTheLoss(t, "packed", `["backup"]`, "")
 	freed := filepath.Join(m.path("docs"), "a.txt")
 	for _, content := range []string{"docs omega", "something longer than the freed file"} {
 		writeTestFile(t, freed, content)

@@ -69,7 +69,9 @@ func uploadTo(t *testing.T, s *Store, row FileRow, destination, as string) {
 
 // TestForgottenFreedFiles: an offloaded file is kept track of by an offloaded
 // record of the same volume, path and content, and by a present one only in a
-// volume about to be restored from a destination the next index has it on.
+// volume about to be restored from a destination the next index has it on. It
+// is replaced when the next index records other content at its path in a volume
+// about to be restored.
 func TestForgottenFreedFiles(t *testing.T) {
 	live := freedIndex(t, func(s *Store, add func(string, string, byte, bool) FileRow) {
 		add("docs", "both-offloaded", 1, true)
@@ -81,6 +83,8 @@ func TestForgottenFreedFiles(t *testing.T) {
 		add("docs", "present-here", 7, false)
 		uploadTo(t, s, add("docs", "only-elsewhere", 8, true), "backup", "object")
 		add("photos", "outside", 10, true)
+		add("docs", "freed-again", 11, true)
+		add("photos", "edited-outside", 12, true)
 	})
 	next := freedIndex(t, func(s *Store, add func(string, string, byte, bool) FileRow) {
 		add("docs", "both-offloaded", 1, true)
@@ -91,6 +95,8 @@ func TestForgottenFreedFiles(t *testing.T) {
 		uploadTo(t, s, add("docs", "only-elsewhere", 8, false), "other", "object")
 		uploadTo(t, s, add("photos", "outside", 10, false), "backup", "object")
 		add("photos", "unknown-there", 6, false)
+		add("docs", "freed-again", 13, true)
+		add("photos", "edited-outside", 14, false)
 	})
 
 	got, err := ForgottenFreedFiles(context.Background(), live, next, []string{"docs"}, "backup")
@@ -98,13 +104,20 @@ func TestForgottenFreedFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var paths []string
+	var paths, replaced []string
 	for _, f := range got {
 		paths = append(paths, f.Volume.Path+"/"+f.File.Path)
+		if f.Replaced {
+			replaced = append(replaced, f.Volume.Path+"/"+f.File.Path)
+		}
 	}
-	want := []string{"/docs/only-elsewhere", "/docs/unknown-there", "/docs/sub/other-content", "/photos/outside"}
+	want := []string{"/docs/freed-again", "/docs/only-elsewhere", "/docs/unknown-there", "/docs/sub/other-content",
+		"/photos/edited-outside", "/photos/outside"}
 	if !slices.Equal(paths, want) {
 		t.Errorf("forgotten = %v, want %v", paths, want)
+	}
+	if want := []string{"/docs/freed-again", "/docs/sub/other-content"}; !slices.Equal(replaced, want) {
+		t.Errorf("replaced = %v, want %v", replaced, want)
 	}
 	missing, err := ForgottenFreedFiles(context.Background(), filepath.Join(t.TempDir(), "none.db"), next, nil, "backup")
 	if err != nil || len(missing) != 0 {

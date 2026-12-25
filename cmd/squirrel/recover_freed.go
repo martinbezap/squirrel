@@ -17,29 +17,50 @@ import (
 // guardFreedFiles reports whether to go on installing the index at next in
 // place of the one at live. It fails when live records offloaded files that next
 // would lose track of and that aren't on disk; --force names them and asks
-// instead.
+// instead. It also asks about those on disk that restoring from next would put
+// another version in place of.
 func guardFreedFiles(cmd *cobra.Command, cfg *config.Config, plan recoverPlan, opts recoverOptions, live, next string) (bool, error) {
 	out := cmd.OutOrStdout()
-	files, err := store.ForgottenFreedFiles(cmd.Context(), live, next, plan.volumes, plan.dest.Name)
-	files = slices.DeleteFunc(files, backOnDisk)
+	freed, err := store.ForgottenFreedFiles(cmd.Context(), live, next, plan.volumes, plan.dest.Name)
+	gone, atRisk, replaces := sortFreed(freed)
 	switch {
 	case err != nil && opts.Force:
 		fmt.Fprintf(out, "the offloaded files of %s could not be checked: %v\n", live, err)
 		return true, nil
 	case err != nil:
 		return false, fmt.Errorf("could not check which offloaded files %s records, and --force replaces it without the check: %w", live, err)
-	case len(files) == 0:
-		return true, nil
-	}
-	list, commands := describeForgotten(cfg, opts.From, files)
-	if !opts.Force {
+	case len(gone) > 0 && !opts.Force:
+		list, commands := describeForgotten(cfg, opts.From, gone)
 		return false, fmt.Errorf("%sBring them back first, then run recover again:\n%s"+
 			"A restore replaces a file edited since the last index, and keeps the edited one under %s/.\n"+
 			"For files that can't be restored or don't fit on this disk, --force replaces the index all the same",
 			list, commands, sync.RestoreHistoryDirName)
+	case len(atRisk) == 0:
+		return true, nil
+	}
+	list, _ := describeForgotten(cfg, opts.From, atRisk)
+	if replaces {
+		list += "Where the new index has another version, this recovery puts that version in place, " +
+			"and the one on disk moves to " + sync.RestoreHistoryDirName + "/.\n"
 	}
 	fmt.Fprintf(out, "%sThe replaced index is kept beside the new one.\n", list)
 	return confirmPhase(cmd, opts, "replace the index with one that forgets these files?"), nil
+}
+
+// sortFreed picks the files at risk: gone aren't on disk, atRisk adds those this
+// recovery puts another version in place of, and replaces says if there are any.
+func sortFreed(freed []store.FreedFile) (gone, atRisk []store.FileWithVolume, replaces bool) {
+	for _, f := range freed {
+		back := backOnDisk(f.FileWithVolume)
+		if !back {
+			gone = append(gone, f.FileWithVolume)
+		}
+		if !back || f.Replaced {
+			atRisk = append(atRisk, f.FileWithVolume)
+			replaces = replaces || f.Replaced
+		}
+	}
+	return gone, atRisk, replaces
 }
 
 // backOnDisk reports whether the freed file is at its path again: as the index
