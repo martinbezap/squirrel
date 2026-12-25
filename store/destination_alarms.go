@@ -119,9 +119,9 @@ func (s *Store) HasWithdrawnUploads(ctx context.Context, destination string) (bo
 // clearing run is that pass) and the operator name for an explicit ack
 // (the clearing run is the one that raised the alarm). An automatic clear
 // leaves the alarm while HasWithdrawnUploads, judged in the statement that
-// clears. Returns whether it cleared an alarm. Deleting the latch loses no history: the raise and
-// this clear both survive in runs_audit, and every verify run that
-// touched the destination survives in runs.
+// clears. Returns whether it cleared an alarm. Deleting the latch loses no
+// history: the raise and this clear both survive in runs_audit, and every
+// verify run that touched the destination survives in runs.
 func (s *Store) ClearDestinationAlarm(ctx context.Context, destination string, auditRunID int64, operator string) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {

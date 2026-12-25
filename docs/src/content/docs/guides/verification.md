@@ -294,9 +294,11 @@ A sync of a [mirror](#mirrors) raises it too. It looks at the paths it writes or
 confirms, and at what stands in their way, and a recorded copy it finds gone or
 changed there stops counting for its file. It raises the alarm when the volume
 holds that content in no file here. Otherwise it warns and writes the copy again,
-so emptying a mirror folder raises no alarm for files that are on this machine.
-Emptying it does raise the alarm for the old version of a file that was edited
-since its last sync, because that version is then nowhere.
+so in an emptied mirror folder it raises no alarm for files that are on this
+machine. It does for the old version of a file that was edited since its last
+sync, because that version is then nowhere. A sync doesn't look at files that
+are unchanged since the last one: `verify` finds those gone and raises the
+alarm, and the next sync writes them again.
 
 If a sync finds a loss while the file is still here, but fails before it writes
 the copy again, there is no alarm yet. Should you then delete or change the file,
@@ -305,9 +307,10 @@ the alarm comes with the first sync after an
 every loss of a file that an `offload` had freed, or an `index` had recorded gone
 or changed, by then, and no later sync raises it again. That includes a loss no
 sync has raised yet, so before you acknowledge, read what a clean `verify` says
-the mirror still lacks. An acknowledged loss comes back once if the file was
-restored and offloaded again before a sync wrote it to the mirror, or if its
-`offload` was killed and the run was closed only after the `ack`.
+the mirror still lacks. An acknowledged loss comes back once if you had deleted
+the file and a new one takes its path, if the file was restored and offloaded
+again before a sync wrote it to the mirror, or if its `offload` was killed and
+the run was closed only after the `ack`.
 
 A sync of a [packed](/squirrel/layouts/packed/) destination raises it when the
 root lacks a verified object or pack, also while a file here still holds the
