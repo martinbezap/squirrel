@@ -18,8 +18,8 @@ var withdrawProof = []string{
 // WithdrawSnapshotProof withdraws, in the index snapshot at path, the proof
 // about every target but keep, in all volumes. The records, their checksums
 // and the runs stay. A push to a peer or a verify pass over a destination
-// sets the times again. The change applies whole or not at all, and is in the
-// file at path itself, with no sidecar.
+// sets the times again. The change applies whole or not at all, and is written
+// into the file at path itself.
 func WithdrawSnapshotProof(ctx context.Context, path, keep string) error {
 	if err := validateDBPath(path); err != nil {
 		return err
