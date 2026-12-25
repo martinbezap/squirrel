@@ -17,6 +17,7 @@ import (
 	"github.com/mbertschler/squirrel/index"
 	"github.com/mbertschler/squirrel/offload"
 	"github.com/mbertschler/squirrel/store"
+	"github.com/mbertschler/squirrel/syncproto"
 )
 
 // peerWord is a laptop that syncs a volume to nas, and a nas that pushes it
@@ -27,6 +28,18 @@ type peerWord struct {
 	nasVol   *config.Volume
 	nasNode  *config.Node
 	offsite  *config.Destination
+	// machines answer the laptop's offload. They hold every file, so that its
+	// records alone decide, unless a test serves a real one.
+	machines map[string]offload.AskHeld
+}
+
+// holdsAll stands for a machine that has every file it is asked about.
+func holdsAll(_ context.Context, req syncproto.HeldRequest) ([]syncproto.HeldAnswer, error) {
+	answers := make([]syncproto.HeldAnswer, len(req.Files))
+	for i := range answers {
+		answers[i].Held = true
+	}
+	return answers, nil
 }
 
 func setupPeerWord(t *testing.T) *peerWord {
@@ -40,11 +53,12 @@ func setupPeerWord(t *testing.T) *peerWord {
 	}
 	nasVol, offsite := loadOffsite(t, nasDir, filepath.Join(root, "offsite"))
 	p := &peerWord{
-		lap:     openStoreWithName(t, filepath.Join(root, "lap.db"), "lap"),
-		nas:     openStoreWithName(t, filepath.Join(root, "nas.db"), "nas"),
-		lapVol:  &config.Volume{Name: "pics", Path: lapDir, SyncTo: []string{"nas"}, OffloadRequires: []string{"offsite"}},
-		nasVol:  nasVol,
-		offsite: offsite,
+		lap:      openStoreWithName(t, filepath.Join(root, "lap.db"), "lap"),
+		nas:      openStoreWithName(t, filepath.Join(root, "nas.db"), "nas"),
+		lapVol:   &config.Volume{Name: "pics", Path: lapDir, SyncTo: []string{"nas"}, OffloadRequires: []string{"offsite"}},
+		nasVol:   nasVol,
+		offsite:  offsite,
+		machines: map[string]offload.AskHeld{"nas": holdsAll, "offsite": holdsAll},
 	}
 	p.nasNode = serveNode(t, "nas", p.nas, &config.Config{
 		Volumes:      map[string]*config.Volume{"pics": p.nasVol},
@@ -211,6 +225,7 @@ func (p *peerWord) offload(t *testing.T, rel string) offload.FileResult {
 	}
 	rep, err := offload.Offload(context.Background(), p.lap, p.lapVol.Path, offload.Options{
 		Name: "pics", Paths: []string{rel}, Require: p.lapVol.OffloadRequires, RequireDests: p.lapDestinations(),
+		Machines: p.machines,
 	})
 	if err != nil || len(rep.Results) != 1 {
 		t.Fatalf("offload %s: results=%+v err=%v", rel, rep.Results, err)
@@ -219,8 +234,8 @@ func (p *peerWord) offload(t *testing.T, rel string) offload.FileResult {
 }
 
 // requireKept offloads rel and requires it to stay on disk, refused over the
-// target the laptop requires.
-func (p *peerWord) requireKept(t *testing.T, rel string) {
+// target the laptop requires, and returns that refusal.
+func (p *peerWord) requireKept(t *testing.T, rel string) offload.Failure {
 	t.Helper()
 	res := p.offload(t, rel)
 	if _, err := os.Lstat(filepath.Join(p.lapVol.Path, rel)); err != nil {
@@ -229,6 +244,7 @@ func (p *peerWord) requireKept(t *testing.T, rel string) {
 	if res.Outcome != offload.OutcomeNotDurable || len(res.Failures) != 1 || res.Failures[0].Target != p.lapVol.OffloadRequires[0] {
 		t.Fatalf("offload %s = %+v, want a refusal over %s", rel, res, p.lapVol.OffloadRequires[0])
 	}
+	return res.Failures[0]
 }
 
 // TestOffloadKeepsFileThePeerNeverPushed: nas loses a file before its first
@@ -515,7 +531,7 @@ func TestOffloadKeepsWhatNoPushSends(t *testing.T) {
 	p.lapAdds(t, "sent.txt", "a photo")
 
 	rep, err := offload.Offload(context.Background(), p.lap, p.lapVol.Path, offload.Options{
-		Name: "pics", Paths: []string{"."}, Require: p.lapVol.OffloadRequires,
+		Name: "pics", Paths: []string{"."}, Require: p.lapVol.OffloadRequires, Machines: p.machines,
 	})
 	if err != nil {
 		t.Fatal(err)

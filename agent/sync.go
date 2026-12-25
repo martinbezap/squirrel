@@ -186,6 +186,7 @@ func (r *peerSyncRouter) register(mux *http.ServeMux) {
 	mux.Handle("POST /v1/sync/verify", r.srv.requireBearer(http.HandlerFunc(r.handleVerify)))
 	mux.Handle("POST /v1/sync/close", r.srv.requireBearer(http.HandlerFunc(r.handleClose)))
 	mux.Handle("POST /v1/sync/durability", r.srv.requireBearer(http.HandlerFunc(r.handleDurability)))
+	mux.Handle("POST /v1/sync/held", r.srv.requireBearer(http.HandlerFunc(r.handleHeld)))
 }
 
 // acquireVolumeLock takes the per-volume lock or returns false. The

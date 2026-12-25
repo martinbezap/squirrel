@@ -26,6 +26,12 @@ const (
 	// FailureKeyMissing: the stored file needs a key that the key file or the
 	// last kit check lacks.
 	FailureKeyMissing FailureKind = "key-missing"
+	// FailureNotHeld: the required machine does not confirm that it has the
+	// file now.
+	FailureNotHeld FailureKind = "not-held"
+	// FailureNoAnswer: the required machine could not be asked, or gave no
+	// usable answer.
+	FailureNoAnswer FailureKind = "no-answer"
 )
 
 // Failure is one required target's refusal of one file. The three text

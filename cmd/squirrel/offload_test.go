@@ -15,8 +15,9 @@ import (
 
 // writeOffloadConfig builds a config with one `pics` volume whose
 // offload policy requires the listed targets, returning the fixture
-// paths plus the volume directory.
-func writeOffloadConfig(t *testing.T, requires []string) (configFixture, string) {
+// paths plus the volume directory. Each vault is a packed destination on a
+// local disk that the volume syncs to.
+func writeOffloadConfig(t *testing.T, requires []string, vaults ...string) (configFixture, string) {
 	t.Helper()
 	dir := t.TempDir()
 	volumeDir := filepath.Join(dir, "pics")
@@ -37,6 +38,15 @@ func writeOffloadConfig(t *testing.T, requires []string) (configFixture, string)
 		}
 		fmt.Fprintln(&body, "]")
 	}
+	if len(vaults) != 0 {
+		fmt.Fprintf(&body, "sync_to = [\"%s\"]\n", strings.Join(vaults, "\", \""))
+	}
+	for _, v := range vaults {
+		fmt.Fprintf(&body, "[destinations.%s]\ntype = \"local\"\nlayout = \"packed\"\nroot = %q\n", v, filepath.Join(dir, v))
+		if err := os.MkdirAll(filepath.Join(dir, v), 0o755); err != nil {
+			t.Fatalf("mkdir vault: %v", err)
+		}
+	}
 	if err := os.WriteFile(configPath, []byte(body.String()), 0o600); err != nil {
 		t.Fatalf("write config: %v", err)
 	}
@@ -51,45 +61,6 @@ func peerRunSpec(t *testing.T, s *store.Store, volumeID int64, name string) stor
 		t.Fatalf("GetOrCreateOriginNode(%s): %v", name, err)
 	}
 	return store.SyncRunSpec{VolumeID: volumeID, Destination: name, PeerNodeID: sql.NullInt64{Int64: peer.ID, Valid: true}}
-}
-
-// seedOffloadEvidence opens the fixture DB directly and records the
-// durability a verified whole-volume push to a peer leaves: a content-verified
-// (peer-blake3) vector component for the self node at the file's introduction
-// run, plus a successful kind='sync' run that advances the freshness
-// watermark past the file's became-present run.
-func seedOffloadEvidence(t *testing.T, dbPath string, targets []string) {
-	t.Helper()
-	ctx := context.Background()
-	s, err := store.Open(dbPath)
-	if err != nil {
-		t.Fatalf("store.Open: %v", err)
-	}
-	defer s.Close()
-	v, err := s.GetVolumeByName(ctx, "pics")
-	if err != nil {
-		t.Fatalf("GetVolumeByName: %v", err)
-	}
-	row, err := s.GetByPath(ctx, v.ID, "a.txt")
-	if err != nil {
-		t.Fatalf("GetByPath: %v", err)
-	}
-	self, err := s.GetSelfNode(ctx)
-	if err != nil {
-		t.Fatalf("GetSelfNode: %v", err)
-	}
-	for _, target := range targets {
-		if err := s.UpsertDestinationRunIDVerified(ctx, v.ID, target, self.ID, row.FirstSeenRunID, store.VerifyMethodPeer, false); err != nil {
-			t.Fatalf("UpsertDestinationRunID(%s): %v", target, err)
-		}
-		id, blocker, err := s.BeginSyncRunIfClear(ctx, peerRunSpec(t, s, v.ID, target))
-		if err != nil || blocker != nil {
-			t.Fatalf("BeginSyncRunIfClear(%s): err=%v blocker=%+v", target, err, blocker)
-		}
-		if err := s.FinishRun(ctx, id, store.RunStatusSuccess, "", 0); err != nil {
-			t.Fatalf("FinishRun(%s): %v", target, err)
-		}
-	}
 }
 
 func TestCLIOffloadRefusesWithoutPolicy(t *testing.T) {
@@ -107,10 +78,10 @@ func TestCLIOffloadRefusesWithoutPolicy(t *testing.T) {
 }
 
 func TestCLIOffloadHappyPath(t *testing.T) {
-	f, volumeDir := writeOffloadConfig(t, []string{"vault"})
+	f, volumeDir := writeOffloadConfig(t, []string{"vault"}, "vault")
 	writeTestFile(t, filepath.Join(volumeDir, "a.txt"), "alpha")
 	runCLI(t, "--config", f.configPath, "index", "pics")
-	seedOffloadEvidence(t, f.dbPath, []string{"vault"})
+	runCLI(t, "--config", f.configPath, "sync", "pics", "--init")
 
 	out := runCLI(t, "--config", f.configPath, "offload", "pics", ".")
 	if !strings.Contains(out, "offloaded a.txt") || !strings.Contains(out, "offloaded=1 not_durable=0 drift=0 errors=0") {
@@ -122,10 +93,10 @@ func TestCLIOffloadHappyPath(t *testing.T) {
 }
 
 func TestCLIOffloadDryRun(t *testing.T) {
-	f, volumeDir := writeOffloadConfig(t, []string{"vault"})
+	f, volumeDir := writeOffloadConfig(t, []string{"vault"}, "vault")
 	writeTestFile(t, filepath.Join(volumeDir, "a.txt"), "alpha")
 	runCLI(t, "--config", f.configPath, "index", "pics")
-	seedOffloadEvidence(t, f.dbPath, []string{"vault"})
+	runCLI(t, "--config", f.configPath, "sync", "pics", "--init")
 
 	out := runCLI(t, "--config", f.configPath, "offload", "pics", ".", "--dry-run")
 	if !strings.Contains(out, "would offload a.txt") || !strings.Contains(out, "(dry-run) offloaded=1") {
@@ -141,10 +112,10 @@ func TestCLIOffloadDryRun(t *testing.T) {
 // clear it — with the vector coordinates one line below, and with the
 // satisfied requirement named so "one target away" is legible.
 func TestCLIOffloadReportsGateFailures(t *testing.T) {
-	f, volumeDir := writeOffloadConfig(t, []string{"vault", "second"})
+	f, volumeDir := writeOffloadConfig(t, []string{"vault", "second"}, "vault", "second")
 	writeTestFile(t, filepath.Join(volumeDir, "a.txt"), "alpha")
 	runCLI(t, "--config", f.configPath, "index", "pics")
-	seedOffloadEvidence(t, f.dbPath, []string{"vault"})
+	runCLI(t, "--config", f.configPath, "sync", "pics", "--to", "vault", "--init")
 
 	out := runCLI(t, "--config", f.configPath, "offload", "pics", ".")
 	for _, want := range []string{
@@ -172,11 +143,11 @@ func TestCLIOffloadReportsGateFailures(t *testing.T) {
 // default, but the per-file listing (with each file's exact coordinates)
 // stays one flag away.
 func TestCLIOffloadPerFileListsEveryBlockedPath(t *testing.T) {
-	f, volumeDir := writeOffloadConfig(t, []string{"vault", "second"})
+	f, volumeDir := writeOffloadConfig(t, []string{"vault", "second"}, "vault", "second")
 	writeTestFile(t, filepath.Join(volumeDir, "a.txt"), "alpha")
 	writeTestFile(t, filepath.Join(volumeDir, "b.txt"), "bravo")
 	runCLI(t, "--config", f.configPath, "index", "pics")
-	seedOffloadEvidence(t, f.dbPath, []string{"vault"})
+	runCLI(t, "--config", f.configPath, "sync", "pics", "--to", "vault", "--init")
 
 	out := runCLI(t, "--config", f.configPath, "offload", "pics", ".", "--dry-run", "--per-file")
 	for _, want := range []string{

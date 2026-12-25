@@ -30,8 +30,9 @@ const hashReadBufferSize = 1 << 20
 // opened handle is then bound to the Lstat'ed inode with os.SameFile —
 // the O_NOFOLLOW-equivalent check — the size, mtime, and BLAKE3 are
 // verified from that handle, and a final Lstat+SameFile narrows the
-// verify→unlink race window to the Remove call itself.
-func verifyAndRemove(dir *os.Root, row store.FileRow, buf []byte) (drift string, err error) {
+// verify→unlink race window to the Remove call itself. mayUnlink is asked once
+// the file is hashed, and its error keeps the file.
+func verifyAndRemove(dir *os.Root, row store.FileRow, buf []byte, mayUnlink func() error) (drift string, err error) {
 	if drift, err := checkParents(dir, row.Path); drift != "" || err != nil {
 		return drift, err
 	}
@@ -56,6 +57,9 @@ func verifyAndRemove(dir *os.Root, row store.FileRow, buf []byte) (drift string,
 	defer f.Close()
 	if drift, err := verifyHandle(f, fi, row, buf); drift != "" || err != nil {
 		return drift, err
+	}
+	if err := mayUnlink(); err != nil {
+		return "", err
 	}
 
 	post, err := dir.Lstat(row.Path)

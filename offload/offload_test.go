@@ -14,6 +14,7 @@ import (
 
 	"github.com/mbertschler/squirrel/index"
 	"github.com/mbertschler/squirrel/store"
+	"github.com/mbertschler/squirrel/syncproto"
 	"github.com/mbertschler/squirrel/volmark"
 )
 
@@ -181,6 +182,22 @@ func oneFailure(t *testing.T, res FileResult, target string, kind FailureKind) F
 	return f
 }
 
+// holdsAll stands for machines that have every file they are asked about.
+func holdsAll(targets ...string) map[string]AskHeld {
+	held := func(_ context.Context, req syncproto.HeldRequest) ([]syncproto.HeldAnswer, error) {
+		answers := make([]syncproto.HeldAnswer, len(req.Files))
+		for i := range answers {
+			answers[i].Held = true
+		}
+		return answers, nil
+	}
+	machines := make(map[string]AskHeld, len(targets))
+	for _, target := range targets {
+		machines[target] = held
+	}
+	return machines
+}
+
 // TestOffloadHappyPath: with every required target's vector covering
 // the volume's content, all selected files are unlinked and their rows
 // flipped present → offloaded with last_seen_run_id stamped to the one
@@ -198,7 +215,7 @@ func TestOffloadHappyPath(t *testing.T) {
 	seedVector(t, s, v.ID, "t2", self.ID, idx.RunID)
 
 	rep, err := Offload(ctx, s, root, Options{
-		Name: volName, Paths: []string{"."}, Require: []string{"t1", "t2"},
+		Name: volName, Paths: []string{"."}, Require: []string{"t1", "t2"}, Machines: holdsAll("t1", "t2"),
 	})
 	if err != nil {
 		t.Fatalf("Offload: %v", err)
@@ -248,7 +265,7 @@ func TestOffloadGateMissingComponent(t *testing.T) {
 	recordPush(t, s, v.ID, "t2")
 
 	rep, err := Offload(context.Background(), s, root, Options{
-		Name: volName, Paths: []string{"."}, Require: []string{"t1", "t2"},
+		Name: volName, Paths: []string{"."}, Require: []string{"t1", "t2"}, Machines: holdsAll("t1", "t2"),
 	})
 	if err != nil {
 		t.Fatalf("Offload: %v", err)
@@ -292,7 +309,7 @@ func TestOffloadGateStaleComponent(t *testing.T) {
 	second := indexVolume(t, s, root)
 
 	rep, err := Offload(context.Background(), s, root, Options{
-		Name: volName, Paths: []string{"."}, Require: []string{"t1"},
+		Name: volName, Paths: []string{"."}, Require: []string{"t1"}, Machines: holdsAll("t1"),
 	})
 	if err != nil {
 		t.Fatalf("Offload: %v", err)
@@ -350,7 +367,7 @@ func TestOffloadPeerOriginContent(t *testing.T) {
 	seedVector(t, s, v.ID, "t1", peer.ID, 7)
 
 	rep, err := Offload(ctx, s, root, Options{
-		Name: volName, Paths: []string{"covered.txt", "ahead.txt"}, Require: []string{"t1"},
+		Name: volName, Paths: []string{"covered.txt", "ahead.txt"}, Require: []string{"t1"}, Machines: holdsAll("t1"),
 	})
 	if err != nil {
 		t.Fatalf("Offload: %v", err)
@@ -414,7 +431,7 @@ func TestOffloadSelectorSemantics(t *testing.T) {
 	idx := indexVolume(t, s, root)
 	v := testVolume(t, s)
 	seedVector(t, s, v.ID, "t1", selfNode(t, s).ID, idx.RunID)
-	opts := Options{Name: volName, Require: []string{"t1"}}
+	opts := Options{Name: volName, Require: []string{"t1"}, Machines: holdsAll("t1")}
 
 	opts.Paths = []string{"Photos/2019", "docs/d.txt"}
 	rep, err := Offload(context.Background(), s, root, opts)
@@ -449,7 +466,7 @@ func TestOffloadOlderThanSelector(t *testing.T) {
 	seedVector(t, s, v.ID, "t1", selfNode(t, s).ID, idx.RunID)
 
 	rep, err := Offload(context.Background(), s, root, Options{
-		Name: volName, Paths: []string{"sub"}, OlderThan: 24 * time.Hour, Require: []string{"t1"},
+		Name: volName, Paths: []string{"sub"}, OlderThan: 24 * time.Hour, Require: []string{"t1"}, Machines: holdsAll("t1"),
 	})
 	if err != nil {
 		t.Fatalf("Offload: %v", err)
@@ -462,7 +479,7 @@ func TestOffloadOlderThanSelector(t *testing.T) {
 	mustExist(t, filepath.Join(root, "top-old.txt"))
 
 	rep, err = Offload(context.Background(), s, root, Options{
-		Name: volName, OlderThan: 24 * time.Hour, Require: []string{"t1"},
+		Name: volName, OlderThan: 24 * time.Hour, Require: []string{"t1"}, Machines: holdsAll("t1"),
 	})
 	if err != nil {
 		t.Fatalf("Offload age-only: %v", err)
@@ -489,7 +506,7 @@ func TestOffloadSelectorMissReported(t *testing.T) {
 	indexVolume(t, s, root)
 
 	rep, err := Offload(context.Background(), s, root, Options{
-		Name: volName, Paths: []string{"nope"}, Require: []string{"t1"},
+		Name: volName, Paths: []string{"nope"}, Require: []string{"t1"}, Machines: holdsAll("t1"),
 	})
 	if err != nil {
 		t.Fatalf("Offload: %v", err)
@@ -517,7 +534,7 @@ func TestOffloadDryRunTouchesNothing(t *testing.T) {
 	runsBefore := countRuns(t, s)
 
 	rep, err := Offload(context.Background(), s, root, Options{
-		Name: volName, Paths: []string{"."}, Require: []string{"t1"}, DryRun: true,
+		Name: volName, Paths: []string{"."}, Require: []string{"t1"}, Machines: holdsAll("t1"), DryRun: true,
 	})
 	if err != nil {
 		t.Fatalf("Offload dry-run: %v", err)
@@ -553,7 +570,7 @@ func TestOffloadIndexerIntegration(t *testing.T) {
 	seedVector(t, s, v.ID, "t1", selfNode(t, s).ID, idx.RunID)
 
 	rep, err := Offload(ctx, s, root, Options{
-		Name: volName, Paths: []string{"a.txt"}, Require: []string{"t1"},
+		Name: volName, Paths: []string{"a.txt"}, Require: []string{"t1"}, Machines: holdsAll("t1"),
 	})
 	if err != nil || rep.Offloaded != 1 {
 		t.Fatalf("Offload: %v, report %+v", err, rep)
@@ -594,7 +611,7 @@ func TestOffloadMissingRowsNeverConsidered(t *testing.T) {
 	seedVector(t, s, v.ID, "t1", selfNode(t, s).ID, second.RunID)
 
 	rep, err := Offload(context.Background(), s, root, Options{
-		Name: volName, Paths: []string{"."}, Require: []string{"t1"},
+		Name: volName, Paths: []string{"."}, Require: []string{"t1"}, Machines: holdsAll("t1"),
 	})
 	if err != nil {
 		t.Fatalf("Offload: %v", err)
@@ -625,7 +642,7 @@ func TestOffloadSupersededContentNeverGates(t *testing.T) {
 	indexVolume(t, s, root)
 
 	rep, err := Offload(context.Background(), s, root, Options{
-		Name: volName, Paths: []string{"a.txt"}, Require: []string{"t1"},
+		Name: volName, Paths: []string{"a.txt"}, Require: []string{"t1"}, Machines: holdsAll("t1"),
 	})
 	if err != nil {
 		t.Fatalf("Offload: %v", err)
@@ -655,7 +672,7 @@ func TestOffloadReservedSubtreesExcluded(t *testing.T) {
 	seedVector(t, s, v.ID, "t1", selfNode(t, s).ID, idx.RunID)
 
 	rep, err := Offload(context.Background(), s, root, Options{
-		Name: volName, Paths: []string{"."}, Require: []string{"t1"},
+		Name: volName, Paths: []string{"."}, Require: []string{"t1"}, Machines: holdsAll("t1"),
 	})
 	if err != nil {
 		t.Fatalf("Offload: %v", err)
@@ -682,12 +699,41 @@ func TestOffloadRefusedWhileRunInFlight(t *testing.T) {
 	}
 
 	_, err := Offload(ctx, s, root, Options{
-		Name: volName, Paths: []string{"."}, Require: []string{"t1"},
+		Name: volName, Paths: []string{"."}, Require: []string{"t1"}, Machines: holdsAll("t1"),
 	})
 	if err == nil || !strings.Contains(err.Error(), "already running") {
 		t.Fatalf("err = %v, want already-running refusal", err)
 	}
 	mustExist(t, filepath.Join(root, "a.txt"))
+}
+
+// TestOffloadStopsWhenItsRunWasEnded: another connection ends the run as the
+// first file is recorded, as an agent that starts does. No file goes after that,
+// and the one that went stays recorded.
+func TestOffloadStopsWhenItsRunWasEnded(t *testing.T) {
+	s, root := pushedToT1(t, "a", "b", "c")
+	db, err := sql.Open("sqlite", s.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if _, err := db.Exec(`CREATE TRIGGER end_the_run AFTER UPDATE OF status ON files WHEN new.status = 'offloaded'
+		BEGIN UPDATE runs SET status = 'aborted', ended_at_ns = 1 WHERE status = 'running'; END`); err != nil {
+		t.Fatal(err)
+	}
+
+	rep, err := Offload(context.Background(), s, root, requireT1(holdsAll("t1")))
+	if err == nil || !strings.Contains(err.Error(), "was ended from outside") {
+		t.Errorf("err = %v, want it to say that the run was ended", err)
+	}
+	if len(rep.Results) != 1 || rep.Offloaded != 1 {
+		t.Errorf("report = %+v, want only a offloaded", rep.Results)
+	}
+	mustExist(t, filepath.Join(root, "b"))
+	mustExist(t, filepath.Join(root, "c"))
+	if row := rowAt(t, s, testVolume(t, s).ID, "a"); row.Status != store.StatusOffloaded {
+		t.Errorf("a is %q, want offloaded", row.Status)
+	}
 }
 
 // TestOffloadIdentityMismatchRefused: a DB/config path disagreement or
@@ -699,7 +745,7 @@ func TestOffloadIdentityMismatchRefused(t *testing.T) {
 	indexVolume(t, s, root)
 
 	_, err := Offload(context.Background(), s, t.TempDir(), Options{
-		Name: volName, Paths: []string{"."}, Require: []string{"t1"},
+		Name: volName, Paths: []string{"."}, Require: []string{"t1"}, Machines: holdsAll("t1"),
 	})
 	if err == nil || !strings.Contains(err.Error(), "resolve the conflict") {
 		t.Fatalf("err = %v, want DB/config path mismatch refusal", err)
@@ -709,7 +755,7 @@ func TestOffloadIdentityMismatchRefused(t *testing.T) {
 		t.Fatalf("tamper marker: %v", err)
 	}
 	_, err = Offload(context.Background(), s, root, Options{
-		Name: volName, Paths: []string{"."}, Require: []string{"t1"},
+		Name: volName, Paths: []string{"."}, Require: []string{"t1"}, Machines: holdsAll("t1"),
 	})
 	if err == nil || !strings.Contains(err.Error(), "volume marker") {
 		t.Fatalf("err = %v, want marker refusal", err)
@@ -722,7 +768,7 @@ func TestOffloadIdentityMismatchRefused(t *testing.T) {
 func TestOffloadUnindexedVolumeRefused(t *testing.T) {
 	s := setupStore(t)
 	_, err := Offload(context.Background(), s, t.TempDir(), Options{
-		Name: volName, Paths: []string{"."}, Require: []string{"t1"},
+		Name: volName, Paths: []string{"."}, Require: []string{"t1"}, Machines: holdsAll("t1"),
 	})
 	if err == nil || !strings.Contains(err.Error(), "no index rows") {
 		t.Fatalf("err = %v, want unindexed refusal", err)

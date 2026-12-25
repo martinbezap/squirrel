@@ -48,11 +48,11 @@ func TestOffloadIncapableTargetAbortsUpFront(t *testing.T) {
 }
 
 // TestCheckTargetsCanGateSkipsNilAndAbsent: a nil value in the dests map
-// (a partially-constructed map) is treated like an absent key — skipped,
-// left to the per-file gate — never a preflight nil-dereference crash.
+// (a partially-constructed map) is treated like an absent key, a node that the
+// per-file gate judges, never a preflight nil-dereference crash.
 func TestCheckTargetsCanGateSkipsNilAndAbsent(t *testing.T) {
 	dests := map[string]*config.Destination{"backup": nil}
-	if err := checkTargetsCanGate([]string{"backup", "missing"}, dests); err != nil {
+	if err := checkTargetsCanGate([]string{"backup", "missing"}, dests, holdsAll("backup", "missing")); err != nil {
 		t.Fatalf("checkTargetsCanGate with nil/absent entries = %v, want nil (skipped)", err)
 	}
 }

@@ -132,6 +132,7 @@ func TestPulledRecordNeverCoversATarget(t *testing.T) {
 func TestRequiredTargetPushedBeforeItLeftSyncTo(t *testing.T) {
 	s := setupStore(t)
 	cfg, volID, run := pushedToNas(t, s, "s3archive")
+	cfg.Nodes["s3archive"] = &config.Node{Name: "s3archive"}
 	recordPeerSync(t, s, volID, "s3archive")
 	self, err := s.GetSelfNode(context.Background())
 	if err != nil {
@@ -144,6 +145,35 @@ func TestRequiredTargetPushedBeforeItLeftSyncTo(t *testing.T) {
 	_, ts := buildPhotos(t, s, cfg, "s3archive")
 	if DurableLabel(ts) != "yes" || NeverPushedLabel(ts) != "" {
 		t.Errorf("target = durable %q, line %q, want yes and no line", DurableLabel(ts), NeverPushedLabel(ts))
+	}
+}
+
+// TestRequiredNameDeclaredNowhereCountsNothingOffloadable: the records still
+// cover every file for nas after the config has lost it.
+func TestRequiredNameDeclaredNowhereCountsNothingOffloadable(t *testing.T) {
+	s := setupStore(t)
+	cfg, volID, run := pushedToNas(t, s, "nas")
+	self, err := s.GetSelfNode(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpsertDestinationRunIDVerified(context.Background(), volID, "nas", self.ID, run, store.VerifyMethodPeer, false); err != nil {
+		t.Fatal(err)
+	}
+	rep, ts := buildPhotos(t, s, cfg, "nas")
+	if tally := rep.Volumes[0].Offload; DurableLabel(ts) != "yes" || tally.OffloadableFiles != 3 {
+		t.Fatalf("with nas declared: durable %q, tally %+v, want yes and 3 files", DurableLabel(ts), tally)
+	}
+
+	delete(cfg.Nodes, "nas")
+	cfg.Volumes["photos"].SyncTo = nil
+
+	rep, ts = buildPhotos(t, s, cfg, "nas")
+	if ts.Level() != LevelWarn || DurableLabel(ts) != "no" {
+		t.Errorf("target = level %s, durable %q, want amber, no", ts.Level(), DurableLabel(ts))
+	}
+	if tally := rep.Volumes[0].Offload; tally.OffloadableFiles != 0 || tally.OffloadableBytes != 0 {
+		t.Errorf("tally = %+v, want nothing offloadable", tally)
 	}
 }
 

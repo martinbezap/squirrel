@@ -114,7 +114,10 @@ func TestCLIConfigCheckOffloadSFTPMirror(t *testing.T) {
 // volume doesn't sync to is a warning, declared or not, and the check still
 // passes.
 func TestCLIConfigCheckOffloadTargetOutsideSyncToWarns(t *testing.T) {
-	want := "this machine doesn't sync the volume there, so offload frees nothing new on it; add it to sync_to or take it out of offload_requires"
+	const (
+		unsynced   = "this machine doesn't sync the volume there, so offload frees nothing new on it; add it to sync_to or take it out of offload_requires"
+		undeclared = "this config declares no destination or node of that name, so offload frees nothing; declare it, or take it out of offload_requires"
+	)
 	for name, declared := range map[string]string{
 		"undeclared":  "",
 		"destination": "[destinations.elsewhere]\ntype = \"local\"\nroot = \"/tmp\"\n",
@@ -127,6 +130,10 @@ func TestCLIConfigCheckOffloadTargetOutsideSyncToWarns(t *testing.T) {
 			head, tables := "", declared
 			if rest, ok := strings.CutPrefix(declared, "node_name = \"here\"\n"); ok {
 				head, tables = "node_name = \"here\"\n", rest
+			}
+			want := unsynced
+			if declared == "" {
+				want = undeclared
 			}
 			out := runCLI(t, "--config", writeCheckConfig(t, head+volume+tables), "config", "check")
 			if !strings.Contains(out, "warn  docs → elsewhere  "+want) || !strings.Contains(out, "resolvable, 1 warning") {

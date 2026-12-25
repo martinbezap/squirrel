@@ -73,7 +73,7 @@ func TestOffloadKeepsFileOfARunThatDiedUnended(t *testing.T) {
 			v := testVolume(t, s)
 			receiveAndDie(t, s, root, "a.txt", "late.txt")
 			seedVector(t, s, v.ID, "t1", selfNode(t, s).ID, idx.RunID)
-			opts := Options{Name: volName, Paths: []string{"late.txt"}, Require: []string{"t1"}}
+			opts := Options{Name: volName, Paths: []string{"late.txt"}, Require: []string{"t1"}, Machines: holdsAll("t1")}
 			dry := opts
 			dry.DryRun = true
 			requireRefused := func() {

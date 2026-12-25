@@ -57,7 +57,7 @@ func TestOffloadDriftSkips(t *testing.T) {
 	restoreMtime(t, filepath.Join(root, "mtime.txt"), rowAt(t, s, v.ID, "mtime.txt").MtimeNs+1)
 
 	rep, err := Offload(ctx, s, root, Options{
-		Name: volName, Paths: []string{"."}, Require: []string{"t1"},
+		Name: volName, Paths: []string{"."}, Require: []string{"t1"}, Machines: holdsAll("t1"),
 	})
 	if err != nil {
 		t.Fatalf("Offload: %v", err)
@@ -95,7 +95,7 @@ func TestOffloadMissingOnDiskSkips(t *testing.T) {
 	}
 
 	rep, err := Offload(context.Background(), s, root, Options{
-		Name: volName, Paths: []string{"a.txt"}, Require: []string{"t1"},
+		Name: volName, Paths: []string{"a.txt"}, Require: []string{"t1"}, Machines: holdsAll("t1"),
 	})
 	if err != nil {
 		t.Fatalf("Offload: %v", err)
@@ -128,7 +128,7 @@ func TestOffloadSymlinkFileRefused(t *testing.T) {
 	}
 
 	rep, err := Offload(context.Background(), s, root, Options{
-		Name: volName, Paths: []string{"a.txt"}, Require: []string{"t1"},
+		Name: volName, Paths: []string{"a.txt"}, Require: []string{"t1"}, Machines: holdsAll("t1"),
 	})
 	if err != nil {
 		t.Fatalf("Offload: %v", err)
@@ -160,7 +160,7 @@ func TestOffloadSymlinkParentRefused(t *testing.T) {
 	}
 
 	rep, err := Offload(context.Background(), s, root, Options{
-		Name: volName, Paths: []string{"dir/c.txt"}, Require: []string{"t1"},
+		Name: volName, Paths: []string{"dir/c.txt"}, Require: []string{"t1"}, Machines: holdsAll("t1"),
 	})
 	if err != nil {
 		t.Fatalf("Offload: %v", err)
@@ -193,7 +193,7 @@ func TestOffloadPartialRun(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(roDir, 0o755) })
 
 	rep, err := Offload(ctx, s, root, Options{
-		Name: volName, Paths: []string{"."}, Require: []string{"t1"},
+		Name: volName, Paths: []string{"."}, Require: []string{"t1"}, Machines: holdsAll("t1"),
 	})
 	if err != nil {
 		t.Fatalf("Offload: %v", err)

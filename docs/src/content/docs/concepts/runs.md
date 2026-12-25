@@ -87,9 +87,10 @@ Only runs currently in status `running` may be failed. This writes a
 `manual-fail` audit row and preserves the running row's file count — nothing in
 the audit trail is erased.
 
-A run that has ended records no more files. Should its process still be alive,
-an index run stops with an error, and a sync from another machine fails when it
-closes. Run it again.
+A run that has ended records no more files, except that an offload still records
+a file it was deleting at that moment. Should its process still be alive, an
+index run stops with an error, an offload stops with an error before it deletes
+another file, and a sync from another machine fails when it closes. Run it again.
 
 ## Durability version vectors
 

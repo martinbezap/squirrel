@@ -403,10 +403,11 @@ func (s *Store) Upsert(ctx context.Context, r FileRow, prov *Provenance) error {
 }
 
 // requireRunNotEndedTx refuses to write files for a run that has ended, with
-// ErrAlreadyFinished. Every file a run records is thereby committed before its
-// ended_at_ns, which offload and ListPathDeltaSince rely on. Someone else can
-// end the run of a live process: `squirrel runs fail`, or the reap at agent
-// start.
+// ErrAlreadyFinished. Every file an index batch records is thereby committed
+// before its run's ended_at_ns, which offload and ListPathDeltaSince rely on.
+// Someone else can end the run of a live process: `squirrel runs fail`, or the
+// reap at agent start. An offload so ended still records the file it was
+// deleting.
 func requireRunNotEndedTx(ctx context.Context, tx *sql.Tx, runID int64) error {
 	var ended sql.NullInt64
 	if err := tx.QueryRowContext(ctx, `SELECT ended_at_ns FROM runs WHERE id = ?`, runID).Scan(&ended); err != nil {

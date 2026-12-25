@@ -71,7 +71,7 @@ func TestOffloadEndToEndFreshEvidencePasses(t *testing.T) {
 	seedVector(t, s, v.ID, "t1", self.ID, idx.RunID)
 
 	rep, err := Offload(context.Background(), s, root, Options{
-		Name: volName, Paths: []string{"."}, Require: []string{"t1"},
+		Name: volName, Paths: []string{"."}, Require: []string{"t1"}, Machines: holdsAll("t1"),
 		MaxEvidenceAge: maxAge,
 	})
 	if err != nil {

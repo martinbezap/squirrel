@@ -74,7 +74,7 @@ so nothing ever tries.
 
 | Volume | Lives on | Flow | Offload |
 |---|---|---|---|
-| **photos** | laptop, homepc, htpc, nas (master) | laptop/homepc → nas → cloudbox + kopia-mirror; nas → htpc for TV slideshows | laptop offloads old years once it has sent them to nas |
+| **photos** | laptop, homepc, htpc, nas (master) | laptop/homepc → nas → cloudbox + kopia-mirror; nas → htpc for TV slideshows | laptop offloads old years that it has sent to nas and nas still has |
 | **docs** | laptop, homepc, nas (master) | laptop/homepc → nas → cloudbox + kopia-mirror; homepc also → usb | never — small enough to keep everywhere |
 | **media** | nas (master), htpc | nas → htpc; nas → cloudbox | never — htpc is receive-only, so nothing it holds has proof of its own |
 
@@ -105,12 +105,19 @@ than the loss it should show, and a push of the hub covers only the files the
 hub still has; content origin coordinates survive the hop, so the laptop's
 photos stay attributed to `(laptop, run)` when nas forwards them.
 
+The laptop's records say that it once sent a file to nas. Right before it
+frees anything, `squirrel offload` asks nas which of the files it still has,
+so a file deleted on nas since then stays on the laptop. Away from a
+connection to nas, the laptop frees nothing. `status` counts from the records
+alone.
+
 A receive-only node (htpc) pushes nowhere, so it frees nothing by offload, and
-it can have no `offload_requires` today. If it names cloudbox or nas anyway,
-`squirrel offload` refuses every file with "this machine has never pushed the
-volume to cloudbox itself" (or "to nas itself"), whatever nas reported about
-it, and `squirrel status` stays amber until the name is out or the machine
-pushes there. To free files there, give it a target of its own to push to.
+it can have no `offload_requires` today. Its config declares neither cloudbox
+nor nas, so if it names one anyway, `squirrel offload` stops and says so. Even
+with a `[nodes.nas]` entry it would refuse every file with "this machine has
+never pushed the volume to nas itself", whatever nas reported about it.
+`squirrel status` stays amber until the name is out or the machine pushes there.
+To free files there, give it a target of its own to push to.
 
 ## The kopia leg: implementation independence
 

@@ -287,3 +287,68 @@ func TestCLIRestoreFromADestinationThatWasAPeer(t *testing.T) {
 		t.Fatalf("restore from hub: %v", err)
 	}
 }
+
+// TestCLIOffloadRefusesANameGoneFromTheConfig: the target and its sync_to are
+// taken out, and its name stays in offload_requires. The whole offload is
+// refused, whether the name was a node or a disk.
+func TestCLIOffloadRefusesANameGoneFromTheConfig(t *testing.T) {
+	before := map[string]func(retargetFixture){
+		"a node": func(f retargetFixture) {
+			f.asPeer(f.peerURL)
+			f.addAndSync("pics", f.volume, "a.txt")
+		},
+		"a disk": func(f retargetFixture) {
+			f.asDestination()
+			f.addAndSync("pics", f.volume, "a.txt", "--init")
+		},
+	}
+	for was, sendThere := range before {
+		t.Run(was, func(t *testing.T) {
+			f := newRetargetFixture(t)
+			sendThere(f)
+
+			f.gone()
+			for _, args := range [][]string{{"a.txt"}, {"a.txt", "--dry-run"}} {
+				out, err := runCLIExpectErr(t, append([]string{"--config", f.configPath, "offload", "pics"}, args...)...)
+				want := `offload_requires target "hub" is declared neither as a destination nor as a node, so nothing is freed`
+				if err == nil || !strings.Contains(err.Error(), want) {
+					t.Errorf("offload %v: %v\n%s", args, err, out)
+				}
+			}
+			if _, err := os.Stat(filepath.Join(f.volume, "a.txt")); err != nil {
+				t.Errorf("offload freed a file on the proof of a name the config doesn't declare: %v", err)
+			}
+			if runs := f.run("runs"); strings.Contains(runs, "offload") {
+				t.Errorf("a refused offload opened a run:\n%s", runs)
+			}
+		})
+	}
+}
+
+// gone declares the volume with hub still required and nothing else of it.
+func (f retargetFixture) gone() {
+	f.t.Helper()
+	body := fmt.Sprintf("db = %q\nnode_name = \"lap\"\n[volumes.pics]\npath = %q\noffload_requires = [\"hub\"]\n", f.db, f.volume)
+	if err := os.WriteFile(f.configPath, []byte(body), 0o600); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// TestCLIOffloadKeepsFileDeletedOnTheHub: the command asks the node it syncs to,
+// and keeps a file that is gone from the node's disk.
+func TestCLIOffloadKeepsFileDeletedOnTheHub(t *testing.T) {
+	f := newRetargetFixture(t)
+	f.asPeer(f.peerURL)
+	f.addAndSync("pics", f.volume, "a.txt")
+	if err := os.Remove(filepath.Join(filepath.Dir(f.volume), "received", "a.txt")); err != nil {
+		t.Fatal(err)
+	}
+
+	out := f.run("offload", "pics", "a.txt")
+	if _, err := os.Stat(filepath.Join(f.volume, "a.txt")); err != nil {
+		t.Fatalf("offload freed a file that hub no longer has:\n%s", out)
+	}
+	if !strings.Contains(out, "hub no longer has this file as this machine sent it") {
+		t.Errorf("refusal doesn't say hub lacks the file:\n%s", out)
+	}
+}

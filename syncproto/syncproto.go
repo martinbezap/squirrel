@@ -17,11 +17,13 @@
 //	POST /v1/sync/close   initiator finalises; receiver commits the
 //	                      index updates and advances the watermark
 //
-// One session-less metadata endpoint shares the namespace:
+// Two session-less endpoints share the namespace. Both read only:
 //
 //	POST /v1/sync/durability  returns the receiver's recorded
 //	                          destination durability vectors for a
-//	                          volume; reads only, writes nothing
+//	                          volume
+//	POST /v1/sync/held        returns which of the named files the
+//	                          receiver still has on its disk
 //
 // Wire-level invariants:
 //
@@ -488,6 +490,35 @@ type DurabilityFreshness struct {
 	OriginRun   int64  `json:"origin_run"`
 	UpdatedAtNs int64  `json:"updated_at_ns"`
 }
+
+// HeldRequest asks the receiver which of the named files it still has on its
+// disk, each at its path with its content.
+type HeldRequest struct {
+	Volume string     `json:"volume"`
+	Files  []HeldFile `json:"files"`
+}
+
+// HeldFile is one volume-relative path and the content the initiator has there.
+type HeldFile struct {
+	Path      string `json:"path"`
+	Blake3Hex string `json:"blake3"`
+}
+
+// HeldResponse carries one answer per requested file, in request order.
+type HeldResponse struct {
+	Answers []HeldAnswer `json:"answers"`
+}
+
+// HeldAnswer is whether the receiver has one file. Why says what it found
+// instead.
+type HeldAnswer struct {
+	Held bool   `json:"held"`
+	Why  string `json:"why,omitempty"`
+}
+
+// HeldWhyFreeing is the Why of every file while the receiver has an offload of
+// the volume open.
+const HeldWhyFreeing = "it is freeing files of this volume itself"
 
 // ErrorResponse is the uniform error body. Mirrors agent's
 // errorResponse type but is exported so client-side decoding can name it.

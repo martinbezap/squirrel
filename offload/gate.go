@@ -41,8 +41,8 @@ type gate struct {
 	dests      map[string]*config.Destination
 	encrypted  map[string]bool
 	keyRefusal KeyRefusal
-	// offload reads these per content, right before it deletes; a count reads
-	// them in bulk beforehand.
+	// offload reads these per content, with each batch and again right before it
+	// deletes; a count reads them in bulk beforehand.
 	introductionRun func(ctx context.Context, contentID int64) (int64, error)
 	readProofKeys   func(ctx context.Context, contentID int64, target string) ([][]string, error)
 	// nowNs is the invocation's wall-clock, captured once so every

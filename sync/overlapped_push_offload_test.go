@@ -131,11 +131,13 @@ func (o *overlap) arriveDuringPush(t *testing.T) {
 }
 
 // requireFreedAfterNextPush requires first.jpg, which one push covered, to be
-// freed, and late.jpg to stay until the next push frees it.
-func (o *overlap) requireFreedAfterNextPush(t *testing.T) {
+// freed, and late.jpg to stay, refused as kind, until the next push frees it.
+func (o *overlap) requireFreedAfterNextPush(t *testing.T, kind offload.FailureKind) {
 	t.Helper()
 	o.requireFreed(t, "first.jpg")
-	o.requireKept(t, "late.jpg")
+	if f := o.requireKept(t, "late.jpg"); f.Kind != kind {
+		t.Fatalf("late.jpg refused as %+v, want %s", f, kind)
+	}
 	o.push(t)
 	o.requireFreed(t, "late.jpg")
 }
@@ -205,6 +207,7 @@ func overlapToNode(t *testing.T) (*overlap, string) {
 			t.Fatalf("push to nas2: status=%q err=%v warnings=%v", rep.Status, err, rep.Warnings)
 		}
 	})
+	o.machines["nas2"] = holdsAll
 	o.push(t)
 	return o, dir
 }
@@ -213,7 +216,7 @@ func TestOffloadKeepsFileThatArrivedDuringANodePush(t *testing.T) {
 	o, nas2Dir := overlapToNode(t)
 	o.arriveDuringPush(t)
 
-	o.requireFreedAfterNextPush(t)
+	o.requireFreedAfterNextPush(t, offload.FailureNotPushed)
 	if got, err := os.ReadFile(filepath.Join(nas2Dir, "late.jpg")); err != nil || string(got) != "late photo" {
 		t.Fatalf("nas2 holds %q, %v; want the late photo", got, err)
 	}
@@ -224,7 +227,7 @@ func TestOffloadKeepsFileThatArrivedDuringAMirrorPush(t *testing.T) {
 	o.push(t)
 	o.arriveDuringPush(t)
 
-	o.requireFreedAfterNextPush(t)
+	o.requireFreedAfterNextPush(t, offload.FailureNotPushed)
 	if got, err := os.ReadFile(filepath.Join(o.offsite.Root, "pics", "late.jpg")); err != nil || string(got) != "late photo" {
 		t.Fatalf("the mirror holds %q, %v; want the late photo", got, err)
 	}
@@ -235,7 +238,7 @@ func TestOffloadKeepsFileThatArrivedDuringAPackedPush(t *testing.T) {
 	o.push(t)
 	o.arriveDuringPush(t)
 
-	o.requireFreedAfterNextPush(t)
+	o.requireFreedAfterNextPush(t, offload.FailureNotPushed)
 	requireInManifest(t, o.offsite, "late.jpg")
 	if _, err := os.Stat(objectIn(o.offsite, "late photo")); err != nil {
 		t.Fatalf("offsite object of the late photo: %v", err)
@@ -253,7 +256,7 @@ func TestOffloadKeepsAPathWhoseContentTheTargetHoldsElsewhere(t *testing.T) {
 			o.push(t)
 			o.arriveDuringPush(t)
 
-			o.requireFreedAfterNextPush(t)
+			o.requireFreedAfterNextPush(t, offload.FailureNotPushed)
 			requireInManifest(t, o.offsite, "late.jpg")
 		})
 	}
@@ -274,7 +277,7 @@ func TestOffloadKeepsFileCommittedAfterItsRunWasFailed(t *testing.T) {
 		t.Error("the close of a failed run succeeded")
 	}
 	indexPics(t, o.lap, o.lapVol)
-	o.requireFreedAfterNextPush(t)
+	o.requireFreedAfterNextPush(t, offload.FailureNoEvidence)
 }
 
 // failReceivingRun does to the laptop's one running run what `squirrel runs

@@ -23,16 +23,20 @@ type ReadinessOptions struct {
 	// RequireDests and KeyRefusal are as in Options.
 	RequireDests map[string]*config.Destination
 	KeyRefusal   KeyRefusal
+	// Nodes is the config's node table. A required name that is in neither
+	// RequireDests nor Nodes refuses every file.
+	Nodes map[string]*config.Node
 	// MaxEvidenceAge is the volume's offload_max_evidence_age; it feeds the
 	// same time-based staleness gate an offload would apply. Zero disables
 	// the staleness policy.
 	MaxEvidenceAge time.Duration
 }
 
-// ReadinessReport totals what an offload of the whole volume would move
-// right now. OffloadableFiles/Bytes are the subset of the present set that
-// passes the durability gate; PresentFiles/Bytes are the whole gated
-// candidate set, so a UI can render "N of M".
+// ReadinessReport totals what this machine's records let an offload of the
+// whole volume move right now. OffloadableFiles/Bytes are the subset of the
+// present set that passes the durability gate, an upper limit for what an
+// offload frees when a machine is required; PresentFiles/Bytes are the whole
+// gated candidate set, so a UI can render "N of M".
 type ReadinessReport struct {
 	// Applicable is false when the volume declares no offload policy — the
 	// caller can then distinguish "nothing offloadable" from "offload not
@@ -55,9 +59,10 @@ type ReadinessReport struct {
 // volume marker, and deletes nothing, so it is safe to call from a
 // read-only introspection surface at any time.
 //
-// The gate is evaluated exactly as Offload's dry-run path evaluates it —
-// same loadGate, same present-and-not-reserved candidate predicate, same
-// per-file check — so the totals match what an offload would actually move.
+// The gate is Offload's own — same loadGate, same present-and-not-reserved
+// candidate predicate, same per-file check, and the same refusal of a name
+// declared nowhere. Offload also asks each required machine what it still has,
+// so the totals are an upper limit there.
 // Totals are order-independent, so this walks the index map in a single
 // pass rather than building and sorting an intermediate candidate slice.
 func Readiness(ctx context.Context, s *store.Store, opts ReadinessOptions) (ReadinessReport, error) {
@@ -98,7 +103,17 @@ func Readiness(ctx context.Context, s *store.Store, opts ReadinessOptions) (Read
 			rep.OffloadableBytes += row.SizeBytes
 		}
 	}
+	rep.refuseDeclaredNowhere(opts)
 	return rep, nil
+}
+
+func (rep *ReadinessReport) refuseDeclaredNowhere(opts ReadinessOptions) {
+	for _, name := range opts.Require {
+		if declaredNowhere(name, opts.RequireDests, opts.Nodes) {
+			rep.RefusedFiles[name] = rep.PresentFiles
+			rep.OffloadableFiles, rep.OffloadableBytes = 0, 0
+		}
+	}
 }
 
 func presentContents(rows map[string]store.FileRow) []int64 {

@@ -8,30 +8,35 @@ import (
 	"github.com/mbertschler/squirrel/config"
 )
 
-// checkTargetsCanGate refuses the whole offload up front when any required
-// target is structurally incapable of ever contributing a durability
-// component the gate accepts. offload_requires is a conjunction — a file is
-// deletable only when every required target covers it — so a single target
-// that can never gate makes every file report not-durable forever. That is
-// a policy error, not a pending state, so it is surfaced once as a hard
-// abort (no run row opened, no candidates walked) rather than silently per
-// file. Every incapable target is named so the operator fixes the policy in
-// one pass. A required target with no destination config here is left to the
-// per-file gate, so nil dests assesses nothing.
-func checkTargetsCanGate(require []string, dests map[string]*config.Destination) error {
+// checkTargetsCanGate refuses the whole offload up front when a required target
+// can never satisfy the gate: a destination that gives no evidence the gate
+// accepts, or a name declared neither as a destination nor as a node.
+// offload_requires is a conjunction, so one such target keeps every file for
+// good. Each is named so the operator fixes the policy in one pass. No run row
+// is opened and no machine is asked.
+func checkTargetsCanGate(require []string, dests map[string]*config.Destination, machines map[string]AskHeld) error {
 	var refusals []string
 	for _, name := range require {
-		d, ok := dests[name]
-		if !ok || d == nil {
-			continue
-		}
-		if capable, reason := d.CanEverGateOffload(); !capable {
+		switch d := dests[name]; {
+		case d != nil:
+			if capable, reason := d.CanEverGateOffload(); !capable {
+				refusals = append(refusals,
+					fmt.Sprintf("offload_requires target %q can never satisfy the durability gate (%s)", name, reason))
+			}
+		case declaredNowhere(name, dests, machines):
 			refusals = append(refusals,
-				fmt.Sprintf("offload_requires target %q can never satisfy the durability gate (%s)", name, reason))
+				fmt.Sprintf("offload_requires target %q is declared neither as a destination nor as a node, so nothing is freed; declare it, or take it out of offload_requires", name))
 		}
 	}
 	if len(refusals) == 0 {
 		return nil
 	}
 	return errors.New(strings.Join(refusals, "; "))
+}
+
+// declaredNowhere reports whether the config has name neither among its
+// destinations nor among its nodes.
+func declaredNowhere[N any](name string, dests map[string]*config.Destination, nodes map[string]N) bool {
+	_, isNode := nodes[name]
+	return dests[name] == nil && !isNode
 }
