@@ -388,7 +388,7 @@ func recordRecovery(cmd *cobra.Command, plan recoverPlan) {
 	if !plan.chosen.TakenAt.IsZero() {
 		takenAt = plan.chosen.TakenAt.UTC().Format(time.RFC3339)
 	}
-	note := fmt.Sprintf("snapshot=%s taken_at=%s volume=%s destination=%s proof=withdrawn",
+	note := fmt.Sprintf("snapshot=%s taken_at=%s volume=%s destination=%s",
 		plan.chosen.Name, takenAt, plan.chosen.Volume, plan.dest.Name)
 	if err := s.AppendRunAudit(ctx, store.RunAuditEntry{
 		RunID: runID, Transition: store.TransitionRecoverIndex, Note: note,
