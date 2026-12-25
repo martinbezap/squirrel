@@ -196,6 +196,13 @@ for a file that is on this machine. If none does, remove what stops the read
 (a permission, a cable, the disk's connection), or copy what the disk still
 returns to a place outside the volume, and leave the original where it is.
 
+### The index was recovered
+
+[`squirrel recover`](/squirrel/guides/recovery/#renew-the-proof-before-you-offload)
+stops the recovered index counting what it records about the other targets. Run
+`squirrel verify <destination>` and then `squirrel sync --to <destination>`, or
+only the sync for a machine under `[nodes]`.
+
 ### A file on a server without a hash command
 
 See [Servers without a hash command](#servers-without-a-hash-command).
