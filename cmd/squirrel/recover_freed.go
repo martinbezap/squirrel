@@ -19,9 +19,6 @@ import (
 // would lose track of and that aren't on disk; --force names them and asks
 // instead.
 func guardFreedFiles(cmd *cobra.Command, cfg *config.Config, plan recoverPlan, opts recoverOptions, live, next string) (bool, error) {
-	if err := checkInstallable(cmd.Context(), next); err != nil {
-		return false, err
-	}
 	out := cmd.OutOrStdout()
 	files, err := store.ForgottenFreedFiles(cmd.Context(), live, next, plan.volumes, plan.dest.Name)
 	files = slices.DeleteFunc(files, backOnDisk)

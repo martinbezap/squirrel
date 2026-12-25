@@ -200,23 +200,15 @@ func runDBRestore(cmd *cobra.Command, snapshotPath string, force bool) error {
 	return nil
 }
 
-// checkInstallable refuses a snapshot this binary can't make the live index.
-func checkInstallable(ctx context.Context, snapshot string) error {
-	version, err := store.PreflightCheckSnapshot(ctx, snapshot)
-	if err != nil {
-		return fmt.Errorf("snapshot validation: %w", err)
-	}
-	if version != store.SchemaVersion {
-		return fmt.Errorf("snapshot is at schema v%d, binary expects v%d; downgrade the binary or migrate the snapshot first", version, store.SchemaVersion)
-	}
-	return nil
-}
-
 // stageSnapshot checks that this binary can install the snapshot and writes it,
 // with its proof withdrawn, to a new file beside liveAbs, which it returns.
 func stageSnapshot(ctx context.Context, snapshotAbs, liveAbs string) (string, error) {
-	if err := checkInstallable(ctx, snapshotAbs); err != nil {
-		return "", err
+	snapshotVer, err := store.PreflightCheckSnapshot(ctx, snapshotAbs)
+	if err != nil {
+		return "", fmt.Errorf("snapshot validation: %w", err)
+	}
+	if snapshotVer != store.SchemaVersion {
+		return "", fmt.Errorf("snapshot is at schema v%d, binary expects v%d; downgrade the binary or migrate the snapshot first", snapshotVer, store.SchemaVersion)
 	}
 	staged := fmt.Sprintf("%s.incoming-%d", liveAbs, time.Now().UnixNano())
 	if err := store.WithdrawSnapshotProof(ctx, snapshotAbs, staged); err != nil {
