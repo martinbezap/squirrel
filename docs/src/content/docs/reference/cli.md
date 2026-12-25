@@ -162,8 +162,9 @@ that target goes:
 | `unknown` | The [TUI](/squirrel/guides/tui/) has no current count of the files. |
 
 Every file counts, also one that another machine sent here. A file can be
-refused because it has not been synced yet, a `verify` pass or a
-[refused sync](/squirrel/guides/verification/#a-sync-refused-a-destination)
+refused because it has not been synced yet, a `verify` pass, a
+[refused sync](/squirrel/guides/verification/#a-sync-refused-a-destination) or
+[`recover` or `db restore`](/squirrel/guides/recovery/#renew-the-proof-before-you-offload)
 withdrew its proof, `key.txt` or the last [kit check](#squirrel-key-check) lacks
 a key it needs, the evidence is older than `offload_max_evidence_age`, or the
 server never proved it. `squirrel offload <volume> . --dry-run` names the reason and deletes
@@ -305,7 +306,7 @@ check without parsing the grid:
 | Exit | Level | Meaning |
 |---|---|---|
 | `0` | green / neutral | Caught up within cadence and durable where policy requires; nothing to report. |
-| `1` | amber | Not caught up yet, needs a one-time bootstrap, `offload` would refuse a file on a required target, the agent's config has drifted from the file on disk, the key file needs attention, a destination's last `verify` did not succeed, or a volume was never indexed or its folder is missing or not the one indexed. Recoverable and expected. |
+| `1` | amber | Not caught up yet, needs a one-time bootstrap, `offload` would refuse a file on a required target, the agent's config has drifted from the file on disk, the key file needs attention, a destination's last `verify` did not succeed, a destination has not been verified since `recover` or `db restore`, or a volume was never indexed or its folder is missing or not the one indexed. Recoverable and expected. |
 | `2` | red | A latched alarm, a failed or regressed sync, or a pair far past its cadence. |
 
 Passing a volume name scopes both the grid and the exit code to that volume, so
@@ -916,8 +917,8 @@ It installs a copy of the snapshot with the verification time removed from
 everything it records about destinations and machines, as
 [`recover`](#squirrel-recover) does, so `offload` frees nothing until
 `squirrel verify` and `squirrel sync` renew them. It records an audit run in the
-index it installs, so [`status`](#squirrel-status) stays amber until each
-destination pushed to before is verified. The file you pass stays as it is.
+index it installs, so [`status`](#squirrel-status) reads the same as after
+`recover`. The file you pass stays as it is.
 
 | Flag | Default | Meaning |
 |---|---|---|

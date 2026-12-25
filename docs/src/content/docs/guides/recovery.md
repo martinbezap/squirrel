@@ -331,8 +331,8 @@ ride-along snapshot and swap it in as the live index with
 answer immediately against the recovered catalog.
 
 `db restore` installs a copy of the snapshot with its proof withdrawn and the
-install recorded as a run, as `recover` does, so `status` stays amber until each
-destination is verified. It leaves your file as it is.
+install recorded as a run, as `recover` does, so `status` reads the same
+afterwards. It leaves your file as it is.
 [Renew the proof](#renew-the-proof-before-you-offload) before you offload.
 
 A file [offloaded](/squirrel/guides/offloading/) after that snapshot was taken is
