@@ -62,6 +62,11 @@ func requiredPeer(t *testing.T) *dashboardModel {
 func wantCell(t *testing.T, m *dashboardModel, durable, line string) {
 	t.Helper()
 	m.Update(m.fetchData()())
+	checkCell(t, m, durable, line)
+}
+
+func checkCell(t *testing.T, m *dashboardModel, durable, line string) {
+	t.Helper()
 	view := m.View()
 	column := -1
 	for _, row := range strings.Split(view, "\n") {
@@ -90,6 +95,27 @@ func TestDashboardSaysYesOnlyWithACount(t *testing.T) {
 
 	m.Update(dashboardCountMsg{err: errors.New("disk on fire")})
 	wantCell(t, m, "unknown", "counting what offload would free failed: disk on fire")
+}
+
+func TestDashboardDropsACountThatGotOld(t *testing.T) {
+	m := requiredPeer(t)
+	m.Update(m.countOffload()())
+	wantCell(t, m, "yes", "(1 files) of")
+
+	m.countedAt = m.countedAt.Add(-tallyLifetime)
+	wantCell(t, m, "unknown", "offloadable now: not counted yet")
+}
+
+func TestALateFetchKeepsADroppedCountDropped(t *testing.T) {
+	m := requiredPeer(t)
+	m.Update(m.countOffload()())
+	wantCell(t, m, "yes", "(1 files) of")
+	late := m.fetchData()()
+
+	m.Update(dashboardCountMsg{err: errors.New("disk on fire")})
+	wantCell(t, m, "unknown", "disk on fire")
+	m.Update(late)
+	checkCell(t, m, "unknown", "disk on fire")
 }
 
 func TestDashboardCountsAgainAfterAPause(t *testing.T) {

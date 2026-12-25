@@ -319,12 +319,13 @@ func TestBuildKnownTallies(t *testing.T) {
 		known   map[string]OffloadReadiness
 		durable Durable
 		level   Level
+		volume  Level
 		line    string
 	}{
-		"no tally yet":    {map[string]OffloadReadiness{}, DurableUnknown, LevelNeutral, "offloadable now: not counted yet"},
-		"a counted one":   {map[string]OffloadReadiness{"photos": counted.Volumes[0].Offload}, DurableYes, LevelOK, "(3 files) of"},
-		"with a refusal":  {map[string]OffloadReadiness{"photos": refused}, DurableNo, LevelWarn, "(3 files) of"},
-		"an empty folder": {map[string]OffloadReadiness{"photos": {Applicable: true}}, DurableNotApplicable, LevelNeutral, "(0 files) of"},
+		"no tally yet":    {map[string]OffloadReadiness{}, DurableUnknown, LevelNeutral, LevelNeutral, "offloadable now: not counted yet"},
+		"a counted one":   {map[string]OffloadReadiness{"photos": counted.Volumes[0].Offload}, DurableYes, LevelOK, LevelOK, "(3 files) of"},
+		"with a refusal":  {map[string]OffloadReadiness{"photos": refused}, DurableNo, LevelWarn, LevelWarn, "(3 files) of"},
+		"an empty folder": {map[string]OffloadReadiness{"photos": {Applicable: true}}, DurableNotApplicable, LevelNeutral, LevelOK, "(0 files) of"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			rep, err := BuildWithOptions(ctx, s, cfg, Options{KnownTallies: c.known})
@@ -335,6 +336,9 @@ func TestBuildKnownTallies(t *testing.T) {
 			dur := vs.Targets[0].Durability
 			if dur.Durable != c.durable || dur.Level != c.level {
 				t.Errorf("DURABLE = %s at %v, want %s at %v", dur.Durable, dur.Level, c.durable, c.level)
+			}
+			if vs.Level() != c.volume {
+				t.Errorf("volume level = %v, want %v", vs.Level(), c.volume)
 			}
 			if got := OffloadLabel(vs.Offload); !strings.Contains(got, c.line) {
 				t.Errorf("offload line = %q, want %q in it", got, c.line)

@@ -36,8 +36,8 @@ const (
 	// durable and freshly verified. "You may close the laptop."
 	LevelOK
 	// LevelWarn is amber: not caught up yet, needs a one-time bootstrap,
-	// local content not yet durable on a required target, evidence aged
-	// past the policy. Recoverable and expected, not a failure.
+	// a file offload would refuse on a required target, evidence aged past
+	// the policy. Recoverable and expected, not a failure.
 	LevelWarn
 	// LevelCritical is red: a latched alarm, a refused sync that regressed
 	// from a prior success, a failed transfer, or a pair far past its
@@ -262,7 +262,8 @@ type VolumeStatus struct {
 
 // Level is the worst level across the volume's targets and fleet places,
 // escalated to amber when the volume has never been indexed, its folder is
-// not the one that was indexed, or a verify failure stands.
+// not the one that was indexed, or a verify failure stands. A volume whose
+// offload count is pending is never green.
 func (v VolumeStatus) Level() Level {
 	l := LevelNeutral
 	if !v.Indexed || v.folderLost() || len(v.VerifyFailures) > 0 {
@@ -274,6 +275,9 @@ func (v VolumeStatus) Level() Level {
 	for _, p := range v.Fleet {
 		l = worst(l, p.Level)
 	}
+	if v.Offload.Pending && l == LevelOK {
+		return LevelNeutral
+	}
 	return l
 }
 
@@ -284,7 +288,7 @@ func (v VolumeStatus) folderLost() bool {
 }
 
 // TargetStatus is one (volume × target) cell: is this target caught up,
-// and is the volume's local content durable on it?
+// and are the volume's files durable on it?
 type TargetStatus struct {
 	Name string
 	Kind TargetKind
@@ -321,9 +325,9 @@ type TargetStatus struct {
 	// VerifyFailed is true when the volume's VerifyFailures name this
 	// target.
 	VerifyFailed bool
-	// Durability is the local-content durability on this target, or nil when
-	// durability is not tracked for the pair (a non-required target with no
-	// recorded vector).
+	// Durability is how safe the volume's files are on this target, or nil
+	// when durability is not tracked for the pair (a non-required target with
+	// no recorded vector).
 	Durability *Durability
 }
 
@@ -456,7 +460,7 @@ const (
 	DurableNo  Durable = "no"
 	// DurableNotApplicable is a volume with no file to answer for.
 	DurableNotApplicable Durable = "n/a"
-	// DurableUnknown is an offload-required target before the first count.
+	// DurableUnknown is an offload-required target without a current count.
 	DurableUnknown Durable = "unknown"
 )
 

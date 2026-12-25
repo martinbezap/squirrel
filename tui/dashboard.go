@@ -43,14 +43,23 @@ type dashboardModel struct {
 	// empty until the first count lands and after a failed one, and never nil:
 	// nil makes status count on the spot.
 	tallies         map[string]status.OffloadReadiness
+	countedAt       time.Time
 	counting        bool
 	countErr        error
 	ticksSinceCount int
+	// counts numbers the counts that landed, so that a fetch started before
+	// the latest one is discarded.
+	counts int
 }
 
 // countRefreshTicks is how many one-second ticks pass from the end of one
 // offload count to the start of the next.
 const countRefreshTicks = 15
+
+// tallyLifetime is how long a count is shown. It outlasts the pause to the next
+// count and that count on a large folder, and it ends a count left over from
+// before the screen was away or the machine asleep.
+const tallyLifetime = time.Minute
 
 // countTimeout bounds one offload count, which runs the gate over every present
 // file of every volume.
@@ -81,8 +90,9 @@ type dashboardData struct {
 }
 
 type dashboardDataMsg struct {
-	data dashboardData
-	err  error
+	data   dashboardData
+	err    error
+	counts int
 }
 
 // dashboardCountMsg is the outcome of one offload count.
@@ -126,6 +136,9 @@ func (m *dashboardModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, tea.Batch(m.fetchData(), count, m.probeAgent())
 	case dashboardDataMsg:
+		if msg.counts != m.counts {
+			return m, nil
+		}
 		m.loaded = true
 		m.loadErr = msg.err
 		if msg.err == nil {
@@ -485,14 +498,22 @@ func (m *dashboardModel) volumeName(id sql.NullInt64) string {
 // fetchData loads the dashboard snapshot, its coverage grid judged from the
 // tallies at hand.
 func (m *dashboardModel) fetchData() tea.Cmd {
-	tallies := m.tallies
+	tallies, counts := m.currentTallies(), m.counts
 	return func() tea.Msg {
 		// Use a tight per-fetch deadline so a stuck DB doesn't freeze the UI.
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		data, err := loadDashboardData(ctx, m.store, m.cfg, tallies)
-		return dashboardDataMsg{data: data, err: err}
+		return dashboardDataMsg{data: data, err: err, counts: counts}
 	}
+}
+
+// currentTallies is the tallies while their count is recent enough to show.
+func (m *dashboardModel) currentTallies() map[string]status.OffloadReadiness {
+	if time.Now().Round(0).Sub(m.countedAt) >= tallyLifetime {
+		return map[string]status.OffloadReadiness{}
+	}
+	return m.tallies
 }
 
 // countOffload returns the command that counts what offload would free and
@@ -521,6 +542,8 @@ func (m *dashboardModel) countOffload() tea.Cmd {
 // earlier ones, so that DURABLE reads unknown until a count succeeds.
 func (m *dashboardModel) applyCount(msg dashboardCountMsg) {
 	m.counting, m.ticksSinceCount = false, 0
+	m.countedAt = time.Now().Round(0)
+	m.counts++
 	m.countErr = msg.err
 	m.tallies = msg.tallies
 	if m.tallies == nil {
