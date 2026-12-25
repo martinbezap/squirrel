@@ -395,8 +395,14 @@ func finishRun(ctx context.Context, s *store.Store, runID int64, report *Report,
 	}
 }
 
-// offloadFiles is the real-run body. Each batch is judged and its machines
-// asked right before its files go.
+// offloadFiles is the real-run body. Each batch is judged, and its machines
+// asked, right before its files go. A file that passed survives the pre-unlink
+// verification, is unlinked, and only then has its row flipped present →
+// offloaded with last_seen_run_id = the offload run. The unlink-then-flip order
+// means an 'offloaded' row is always the record of a deletion that actually
+// happened; a crash in the window between the two leaves a 'present' row whose
+// file is gone, which the next index run surfaces as 'missing' — a loud,
+// truthful drift signal for an unrecorded but durability-gated deletion.
 func offloadFiles(ctx context.Context, s *store.Store, a *asker, root string, volumeID, runID int64, candidates []store.FileRow, report *Report) error {
 	dir, err := os.OpenRoot(root)
 	if err != nil {
@@ -418,30 +424,23 @@ func offloadFiles(ctx context.Context, s *store.Store, a *asker, root string, vo
 				report.record(FileResult{Path: row.Path, Outcome: OutcomeNotDurable, Failures: failures[i]})
 				continue
 			}
-			report.record(offloadFile(ctx, s, dir, volumeID, runID, row, buf))
+			drift, opErr := verifyAndRemove(dir, row, buf)
+			switch {
+			case opErr != nil:
+				report.record(FileResult{Path: row.Path, Outcome: OutcomeError, Detail: opErr.Error()})
+				continue
+			case drift != "":
+				report.record(FileResult{Path: row.Path, Outcome: OutcomeDrift, Detail: drift})
+				continue
+			}
+			if err := s.MarkOffloaded(ctx, volumeID, row.Path, row.ContentID, runID); err != nil {
+				report.record(FileResult{Path: row.Path, Outcome: OutcomeError, Detail: fmt.Sprintf(
+					"bytes removed but the status flip failed — the next index run will report the path as missing: %v", err),
+				})
+				continue
+			}
+			report.record(FileResult{Path: row.Path, Outcome: OutcomeOffloaded})
 		}
 	}
 	return nil
-}
-
-// offloadFile takes a file that passed: it survives the pre-unlink
-// verification, is unlinked, and only then has its row flipped present →
-// offloaded with last_seen_run_id = the offload run. The unlink-then-flip
-// order means an 'offloaded' row is always the record of a deletion that
-// actually happened; a crash in the window between the two leaves a 'present'
-// row whose file is gone, which the next index run surfaces as 'missing' — a
-// loud, truthful drift signal for an unrecorded but durability-gated deletion.
-func offloadFile(ctx context.Context, s *store.Store, dir *os.Root, volumeID, runID int64, row store.FileRow, buf []byte) FileResult {
-	drift, err := verifyAndRemove(dir, row, buf)
-	switch {
-	case err != nil:
-		return FileResult{Path: row.Path, Outcome: OutcomeError, Detail: err.Error()}
-	case drift != "":
-		return FileResult{Path: row.Path, Outcome: OutcomeDrift, Detail: drift}
-	}
-	if err := s.MarkOffloaded(ctx, volumeID, row.Path, row.ContentID, runID); err != nil {
-		return FileResult{Path: row.Path, Outcome: OutcomeError, Detail: fmt.Sprintf(
-			"bytes removed but the status flip failed — the next index run will report the path as missing: %v", err)}
-	}
-	return FileResult{Path: row.Path, Outcome: OutcomeOffloaded}
 }

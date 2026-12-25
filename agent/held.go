@@ -6,12 +6,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"net/http"
 	"os"
-
-	"github.com/zeebo/blake3"
+	"path/filepath"
 
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
@@ -115,7 +113,7 @@ func heldOnDisk(root *os.Root, row store.FileRow) syncproto.HeldAnswer {
 	case fi.ModTime().UnixNano() == row.MtimeNs:
 		return syncproto.HeldAnswer{Held: true}
 	}
-	digest, err := hashInRoot(root, row.Path)
+	digest, err := hashOnDisk(filepath.Join(root.Name(), row.Path))
 	switch {
 	case err != nil:
 		return notHeld("it can't read the file: " + err.Error())
@@ -123,17 +121,4 @@ func heldOnDisk(root *os.Root, row store.FileRow) syncproto.HeldAnswer {
 		return notHeld(changed)
 	}
 	return syncproto.HeldAnswer{Held: true}
-}
-
-func hashInRoot(root *os.Root, path string) ([]byte, error) {
-	f, err := root.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = f.Close() }()
-	h := blake3.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return nil, err
-	}
-	return h.Sum(nil), nil
 }
