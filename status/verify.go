@@ -16,7 +16,7 @@ type VerifyFailure struct {
 	// FoundLoss is set when the pass counted something missing or changed,
 	// and Mirror when the destination's layout is a mirror.
 	FoundLoss, Mirror bool
-	// Recovered is set when nothing has checked the destination since the
+	// Recovered is set when all that stands against the destination is that the
 	// index was installed from a snapshot.
 	Recovered bool
 }

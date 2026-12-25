@@ -12,8 +12,8 @@ import (
 type VerifyFailure struct {
 	Reason       string
 	RecordedAtNs int64
-	// Recovered is set when the index was installed from a snapshot and no pass
-	// over the destination has ended since.
+	// Recovered is set when all that stands against the destination is that the
+	// index was installed from a snapshot.
 	Recovered bool
 	// FoundLoss is set when the pass counted something missing or changed.
 	FoundLoss bool

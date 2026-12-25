@@ -160,7 +160,8 @@ was found missing or changed, the line also names the section of the
 [verification guide](/squirrel/guides/verification/) with the repair.
 
 After [`recover`](#squirrel-recover) or [`db restore`](#squirrel-db-restore),
-each destination the installed index had a push to reads `unverified`, and amber, until a `verify` of it has finished:
+each destination the installed index had a push to, kopia repositories aside,
+reads `unverified`, and amber, until a `verify` of it has finished:
 
 ```
   usb: not checked since the index was restored from a snapshot 2h ago: run `squirrel verify usb`
