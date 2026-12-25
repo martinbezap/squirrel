@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -9,8 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/mbertschler/squirrel/store"
 )
 
 // durableCell is the DURABLE cell of target's row in the output of status.
@@ -116,37 +113,23 @@ func (m mirrorCLI) addVolume(t *testing.T, name string) {
 	m.run(t, "sync", name, "--init")
 }
 
-// withdrawProofs withdraws the proof of every record a folder has on usb, and
-// leaves no failed run or alarm behind.
-func (m mirrorCLI) withdrawProofs(t *testing.T, volume string) {
-	t.Helper()
-	ctx := context.Background()
-	s, err := store.Open(filepath.Join(filepath.Dir(m.config), "index.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	v, err := s.GetVolumeByName(ctx, volume)
-	if err != nil {
-		t.Fatal(err)
-	}
-	records, err := s.ListRemotePaths(ctx, "usb", v.ID)
-	if err != nil || len(records) == 0 {
-		t.Fatalf("%d records of %s: %v", len(records), volume, err)
-	}
-	for _, r := range records {
-		if err := s.WithdrawRemotePathVerification(ctx, r.ID); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
-
+// A refused sync of one folder takes the proof of every folder on the mirror.
+// The other folder has no failed run of its own, and reads no and amber.
 func TestCLIDurableNoOnceAProofIsWithdrawn(t *testing.T) {
 	m := setupMirrorCLI(t, map[string]string{"a.txt": "hello"})
 	m.addVolume(t, "docs")
 	wantDurable(t, m.run(t, "status", "docs"), "usb", "yes")
 
-	m.withdrawProofs(t, "docs")
+	receipts, err := filepath.Glob(filepath.Join(m.mirror, "pics", ".squirrel-index", "run-*"))
+	if err != nil || len(receipts) == 0 {
+		t.Fatalf("receipts of pics: %v, %v", receipts, err)
+	}
+	for _, receipt := range receipts {
+		if err := os.Remove(receipt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runCLIExpectErr(t, "--config", m.config, "sync", "pics")
 
 	out, err := runCLIExpectErr(t, "--config", m.config, "status", "docs")
 	var level exitCodeError
@@ -156,7 +139,6 @@ func TestCLIDurableNoOnceAProofIsWithdrawn(t *testing.T) {
 	wantDurable(t, out, "usb", "no")
 	wantContains(t, out, "[amber]", "offloadable now: 0 B (0 files)")
 	wantContains(t, m.run(t, "offload", "docs", ".", "--dry-run"), "usb: ", "not content-verified")
-	wantDurable(t, m.run(t, "status", "pics"), "usb", "yes")
 }
 
 func TestCLIDurableNoOnAServerThatRunsNoHashCommand(t *testing.T) {
