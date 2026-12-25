@@ -85,9 +85,10 @@ type Volume struct {
 	// bytes. An empty list means offload is refused for the volume —
 	// the policy is an explicit opt-in, there is no default target set.
 	// An entry may name a target beyond this config's destinations and
-	// nodes, such as one only a peer pushes to. The gate counts what this
-	// node recorded itself, so a target it has never pushed the volume to
-	// refuses every file.
+	// nodes, such as one only a peer pushes to. Offload frees nothing while
+	// the list holds such a name. The gate counts what this node recorded
+	// itself, so a target it has never pushed the volume to refuses every
+	// file.
 	OffloadRequires []string
 	// OffloadMaxEvidenceAge bounds how old a required target's durability
 	// evidence may be (in wall-clock time since it was last re-verified)
@@ -453,8 +454,8 @@ func parseOffloadMaxEvidenceAge(raw string) (time.Duration, error) {
 // syntactically: each must be a well-formed target name and appear
 // once. Membership in this config's destinations/nodes is deliberately
 // looser than sync_to's (see Volume.OffloadRequires): a typo'd name is
-// still fail-safe because a target without recorded durability evidence
-// can never let the gate pass.
+// still fail-safe because offload frees nothing on a name that is neither
+// a destination nor a node.
 func validateOffloadRequires(names []string) error {
 	seen := make(map[string]struct{}, len(names))
 	for _, n := range names {
@@ -478,8 +479,8 @@ func validateOffloadRequires(names []string) error {
 // only at the first offload (#121's pre-check) or never (friction log F21).
 //
 // Only names with a resolved local destination are judged here at config
-// load. A name absent from dests stays permitted at load, and the per-file
-// gate judges it by the pushes of this node.
+// load. A name absent from dests stays permitted at load, and offload
+// judges it.
 func rejectUnsatisfiableOffloadRequires(names []string, dests map[string]*Destination) error {
 	for _, n := range names {
 		d, ok := dests[n]

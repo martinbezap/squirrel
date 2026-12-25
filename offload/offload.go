@@ -57,9 +57,9 @@ type Options struct {
 	// KeyRefusal judges the keys an upload record names. Without it, no file
 	// that needs a key is deleted.
 	KeyRefusal KeyRefusal
-	// Machines asks a required target that is a peer node which of the files
-	// it still has, keyed by target name. A required target that is in
-	// neither RequireDests nor Machines frees nothing.
+	// Machines holds, per peer node name, the way to ask that node which of
+	// the files it still has. A required target that is in neither
+	// RequireDests nor Machines frees nothing.
 	Machines map[string]AskHeld
 	// MaxEvidenceAge, when positive, refuses any required target whose
 	// durability evidence was last re-verified longer ago than this in
