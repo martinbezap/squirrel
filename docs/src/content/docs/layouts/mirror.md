@@ -45,7 +45,7 @@ push leaves a **receipt** at `.squirrel-index/run-<id>`: the run's changes in th
 so the mirror can be checked without the index. A push that finds no receipt for
 the last success it recorded refuses, unless the root is empty and squirrel holds
 no records for it. That refusal
-[takes the proof](/squirrel/guides/verification/#a-sync-refused-a-mirror) from
+[takes the proof](/squirrel/guides/verification/#a-sync-refused-a-destination) from
 every copy recorded there, so offload frees nothing on their strength until a
 `squirrel verify` has read them again. A volume's first push refuses too when its directory already
 holds files squirrel has no record of writing. So a mirror starts on a fresh

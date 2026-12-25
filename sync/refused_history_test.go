@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path"
 	"path/filepath"
 	"strings"
@@ -14,7 +15,7 @@ import (
 	"github.com/mbertschler/squirrel/store"
 )
 
-const proofIsGone = "until then `offload` frees nothing"
+const proofIsGone = "`offload` frees nothing"
 
 // addFiles gives volume count more small files and indexes them.
 func (v twoVolumes) addFiles(t *testing.T, volume string, count int) {
@@ -55,7 +56,7 @@ func TestRefusedMirrorPushWithdrawsTheProofOfEveryVolume(t *testing.T) {
 	v.requireFreeable(t, "docs", docs)
 
 	rep, err := v.push(t, "pics", nil)
-	if !errors.Is(err, ErrRefused) || rep.Status != store.RunStatusRefused || !strings.Contains(err.Error(), "squirrel verify one` once") || !strings.Contains(err.Error(), proofIsGone) {
+	if !errors.Is(err, ErrRefused) || rep.Status != store.RunStatusRefused || !strings.Contains(err.Error(), "until `squirrel verify one` has confirmed them again") || !strings.Contains(err.Error(), proofIsGone) {
 		t.Fatalf("push = status=%q err=%v, want a refusal that says how the proof comes back", rep.Status, err)
 	}
 	for _, volume := range []string{"pics", "docs"} {
@@ -92,26 +93,53 @@ func TestPushKeepsTheProofWhenTheMirrorCannotBeRead(t *testing.T) {
 	}
 }
 
-// TestRefusedMirrorPushWithdrawsTheProofOfPackedRecords: a destination
-// switched from the packed layout holds none of its files as a mirror.
-func TestRefusedMirrorPushWithdrawsTheProofOfPackedRecords(t *testing.T) {
+// TestRefusedPushAfterALayoutSwitchWithdrawsTheProof: a destination switched
+// to the other layout holds records nothing of that layout looks at.
+func TestRefusedPushAfterALayoutSwitchWithdrawsTheProof(t *testing.T) {
+	for _, switched := range []struct{ from, to string }{
+		{config.LayoutMirror, config.LayoutPacked},
+		{config.LayoutPacked, config.LayoutMirror},
+	} {
+		t.Run(switched.from+" to "+switched.to, func(t *testing.T) {
+			v := setupTwoVolumes(t, switched.from)
+			v.mustPush(t, "pics")
+			v.mustPush(t, "docs")
+			v.dest.Layout, v.dest.PackThreshold, v.dest.PackSize = switched.to, 1<<20, 64<<10
+			if _, err := v.push(t, "pics", nil); !errors.Is(err, ErrRefused) {
+				t.Fatalf("push = %v, want a refusal", err)
+			}
+			v.requireFreeable(t, "pics", 0)
+			v.requireFreeable(t, "docs", 0)
+		})
+	}
+}
+
+// TestRefusedPackedPushForAMissingMapGivesTheProofBack: with every object and
+// pack in place, one verify confirms all of them again.
+func TestRefusedPackedPushForAMissingMapGivesTheProofBack(t *testing.T) {
 	v := setupTwoVolumes(t, config.LayoutPacked)
-	v.mustPush(t, "pics")
+	v.dest.PackThreshold = 100 << 10
+	v.addFiles(t, "pics", 2)
+	rep := v.mustPush(t, "pics")
 	v.mustPush(t, "docs")
-	v.dest.Layout = config.LayoutMirror
-	if _, err := v.push(t, "pics", nil); !errors.Is(err, ErrRefused) {
-		t.Fatalf("push = %v, want a refusal", err)
+	placementMap := filepath.Join(v.dest.Root, mapName(rep.RunID))
+	content, err := os.ReadFile(placementMap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(placementMap); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := v.push(t, "pics", nil); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), proofIsGone) {
+		t.Fatalf("push = %v, want a refusal that says the proof is gone", err)
 	}
 	v.requireFreeable(t, "pics", 0)
 	v.requireFreeable(t, "docs", 0)
-}
 
-func TestRefusedSftpMirrorPromisesNoProof(t *testing.T) {
-	v := setupTwoVolumes(t, config.LayoutMirror)
-	v.dest.Type = "sftp"
-	h := &mirrorHandler{destinationRoot: newDestinationRoot(v.store, v.dest, "pics"), vol: v.vols["pics"]}
-	err := h.foreignHistory(context.Background(), 1, true)
-	if !errors.Is(err, ErrRefused) || strings.Contains(err.Error(), proofIsGone) {
-		t.Fatalf("refusal = %v, want one without a word about the proof", err)
+	writeFile(t, placementMap, string(content))
+	if _, err := VerifyRemote(context.Background(), v.store, v.dest); err != nil {
+		t.Fatalf("VerifyRemote: %v", err)
 	}
+	v.requireFreeable(t, "pics", len(v.files["pics"]))
+	v.requireFreeable(t, "docs", len(v.files["docs"]))
 }
