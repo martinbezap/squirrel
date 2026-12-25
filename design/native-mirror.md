@@ -206,8 +206,8 @@ repeat the same mistake.
 
 ### Repairs: the mirror's second input
 
-This input arrives with the evidence step. A verify pass that finds a
-recorded copy missing or changed marks that record `lost`. The next push
+This input arrives with the evidence step. A verify pass or a push that finds
+a recorded copy missing or changed marks that record `lost`. The next push
 then plans the record's content again, even though the index didn't change:
 
     work = delta since watermark ∪ records marked lost
@@ -458,7 +458,10 @@ CREATE INDEX idx_remote_paths_unsettled ON remote_paths (destination)
   history, reported as a run warning, and listed in a runs_audit note.
 - **A row is `lost` when its bytes are no longer where it says.** A push or a
   verify pass found other bytes there, or nothing. The row keeps its history
-  but stops vouching for its content.
+  but stops vouching for its content. A withdrawn commit ends as `lost` too.
+  Its version was never confirmed at its path, so the row's `mtime_ns` takes a
+  marker value (`mtimeNeverConfirmed`), and it counts as no lost copy: it
+  raises no alarm and holds none.
 - **The upload-once check leaves mirror copies out.** The plan was for it to
   gain `remote_paths` rows in the `live` and `displaced` states as a third
   source. Its only users are the content layouts, and a mirror copy isn't at
@@ -481,6 +484,25 @@ CREATE INDEX idx_remote_paths_unsettled ON remote_paths (destination)
 Execute confirms each planned path with a single `Lstat`, never a listing. If
 an "already correct" path's size or mtime disagrees with its record, the path
 is treated as changed behind squirrel's back: its row becomes `lost` and the path is written again, with a warning.
+
+### A loss a push finds
+
+A push that marks a recorded version `lost` may be the only one to see the
+loss: later verify passes skip a `lost` row. So it latches the destination's
+alarm, the one a verify finding latches, in the transaction of the mark, when
+the volume holds that content in no `present` file outside the reserved
+subtrees (`LosePushedRemotePath`). That covers a `displacing` row that settles
+as `lost`. Content the volume still holds, at any path, raises nothing: a push
+can write it again, so emptying a mirror folder on purpose stays quiet.
+
+A push can mark a row quietly and fail before it writes the content again. The
+file may then be deleted or changed here, and no push can supply it. The first
+push after an index run records that sees it in its delta: a row that is
+`missing`, `offloaded` or `superseded`, whose content the destination lost, has
+not got back, and the volume no longer holds, latches the alarm
+(`alarmForDropped`). Until that index run the failed push is what shows. An
+acknowledged alarm can come back this way until a push succeeds and moves the
+watermark past the row.
 
 ### Writing one path
 
@@ -771,7 +793,8 @@ for local mirrors.
   A copy is marked `lost` and the alarm raised in one transaction, since later
   passes skip a `lost` row. A clean pass keeps the alarm while a `lost` row's
   content is in no `live` or `displaced` row on the destination: a push has to
-  write it again, or `verify ack` clears the alarm.
+  write it again, or `verify ack` clears the alarm. A push raises the same alarm
+  for a loss it finds itself ("A loss a push finds", section 4).
 
   Findings latch the existing destination alarm, also when the pass aborts
   after recording them, and mark the affected rows `lost` — only while the row

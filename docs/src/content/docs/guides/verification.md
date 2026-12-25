@@ -150,7 +150,11 @@ See [Repairing a lost object or pack](#repairing-a-lost-object-or-pack).
 ### A mirror copy is gone or changed
 
 The next sync writes it again if the file is unchanged here and its volume
-still syncs there. Once every lost copy is back, a pass clears the alarm:
+still syncs there. A sync can also be the one that finds the loss. While a file
+of the volume still holds the content here, it only warns, so emptying a mirror
+folder raises no alarm for files that are on this machine. Otherwise it raises
+the same [alarm](#a-mismatch-latches-an-alarm) as `verify`. Once every lost copy
+is back, a pass clears the alarm:
 
 ```sh
 squirrel sync <volume> --to <destination>
@@ -263,6 +267,13 @@ and in [`squirrel status`](/squirrel/reference/cli/#squirrel-status) until it is
 dealt with, so a corruption finding cannot scroll away in the runs list while
 later syncs push on as if nothing happened.
 
+A sync of a [mirror](#mirrors) raises it too, when it finds a recorded copy gone
+or changed and the volume holds that content in no file here. If the file is
+still here when the sync finds the loss, but the sync fails before it writes the
+copy again, there is no alarm yet. Should you then delete or change the file, the
+alarm comes with the first sync after an [`index`](/squirrel/guides/indexing/)
+that records it.
+
 Clear it either way:
 
 ```sh
@@ -307,6 +318,11 @@ it again as long as the index still holds that file there, with a warning; the
 copy that was found keeps its place in history if the push has to move it aside.
 Before a pass records a copy as gone, it reads the volume's marker again: when
 that is gone too, the pass ends there and records nothing more.
+
+A push looks at the paths it writes or confirms, and at what stands in their
+way. A recorded copy it finds gone or changed there stops counting for its file
+at once. It raises the alarm when the volume holds that content in no file any
+more; otherwise the file is here, and a push writes it again.
 
 A local mirror earns its fingerprints at push time: every copy is flushed to the
 disk, then read back through BLAKE3 before it is committed. An sftp mirror is

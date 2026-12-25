@@ -36,7 +36,8 @@ routine state, so a healthy fleet is a short screen.
   last one is 30 days old, there is none, or the file holds a key no check has
   seen. The reminder changes no colour.
 - **Alarms** — standing per-destination alarms raised by a
-  [verify](/squirrel/guides/verification/) mismatch. An alarm latches: it
+  [verify](/squirrel/guides/verification/) mismatch, or by a sync that finds a
+  mirror copy lost whose content is in no file here. An alarm latches: it
   outlives the run that found it and stays until a clean pass or an explicit
   [`squirrel verify ack`](/squirrel/reference/cli/#squirrel-verify-ack) clears
   it. A destination in alarm does not quietly go back to green on the next sync.
