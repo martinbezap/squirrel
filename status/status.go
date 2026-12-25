@@ -318,9 +318,9 @@ type TargetStatus struct {
 	// standing state and VerifyFailed); durability is scored separately in
 	// Durability.
 	SyncLevel Level
-	// VerifyFailed is true when the volume's VerifyFailures name this
-	// target.
-	VerifyFailed bool
+	// VerifyFailed or Unverified is set when the volume's VerifyFailures name
+	// this target: Unverified for a Recovered one, VerifyFailed otherwise.
+	VerifyFailed, Unverified bool
 	// Durability is the local-content durability on this target, or nil when
 	// durability is not tracked for the pair (a non-required target with no
 	// recorded vector).

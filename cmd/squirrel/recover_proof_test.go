@@ -238,7 +238,8 @@ func TestOffloadAfterRecoverWaitsForEveryTarget(t *testing.T) {
 
 // TestStatusAfterRecoverClaimsNothingOnATargetItOnlySyncsTo: a target outside
 // offload_requires reads neither durable nor level with this machine until the
-// proof about it is renewed, and holds no file back.
+// proof about it is renewed, and holds no file back. A destination holds status
+// at amber until then; another machine has no verify to ask for.
 func TestStatusAfterRecoverClaimsNothingOnATargetItOnlySyncsTo(t *testing.T) {
 	for _, kind := range otherKinds {
 		t.Run(kind.name, func(t *testing.T) {
@@ -246,7 +247,7 @@ func TestStatusAfterRecoverClaimsNothingOnATargetItOnlySyncsTo(t *testing.T) {
 			m.renew(t, recovered, "backup")
 
 			rows, status, err := m.statusRows(t, "other")
-			if err != nil || slices.Contains(rows[0], "yes") || rows[1][2] != "unknown" {
+			if (err != nil) != (kind.name != "peer") || slices.Contains(rows[0], "yes") || rows[1][2] != "unknown" {
 				t.Errorf("status before the renewal (%v):\n%s", err, status)
 			}
 			wantContains(t, status, "offloadable now: 19 B (2 files)")

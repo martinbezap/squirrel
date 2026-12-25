@@ -274,6 +274,10 @@ every volume is restored, renew them:
 | a packed destination or a local mirror | `squirrel verify <name>`, then `squirrel sync --to <name>` |
 | a kopia repository or an sftp mirror | nothing: neither [proves a file](/squirrel/guides/verification/#when-nothing-verified-proves-a-file) |
 
+`status` also stays amber until a `squirrel verify <name>` has finished for each
+destination the installed index had a push to, an sftp mirror and a folder whose
+files are all freed included. A `sync` doesn't end that.
+
 Index on a machine first: a sync to it notices a file deleted there only once
 that machine has indexed. Such a sync can fail with `would move backwards` until
 the run numbers here catch up with those the machine has seen; run it again each

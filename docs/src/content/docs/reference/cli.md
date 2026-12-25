@@ -159,6 +159,13 @@ names it for that volume, has no row but still gets the line. Where something
 was found missing or changed, the line also names the section of the
 [verification guide](/squirrel/guides/verification/) with the repair.
 
+After [`recover`](#squirrel-recover), each destination the installed index had a
+push to reads `unverified`, and amber, until a `verify` of it has finished:
+
+```
+  usb: not checked since the index was restored from a snapshot 2h ago: run `squirrel verify usb`
+```
+
 It lasts until a later pass succeeds, or a
 [`destination reset`](#squirrel-destination-reset) drops the records. After a
 loss or anything `unchecked`, that pass must count nothing `unchecked`.

@@ -65,26 +65,14 @@ func TestCLISyncUnknownDestinationFlag(t *testing.T) {
 	}
 }
 
-// TestCLISyncKopiaDestination drives `squirrel sync` against a
-// kopia-typed destination through a fake kopia binary on PATH, pinning
-// the wiring end to end: PairsFor accepts the destination as a sync_to
-// target, the handler runs connect → snapshot create → verify, and the
-// per-pair output line renders the snapshot's own numbers.
-func TestCLISyncKopiaDestination(t *testing.T) {
+// fakeKopia puts a kopia on PATH that connects, takes a snapshot of one file
+// and verifies it.
+func fakeKopia(t *testing.T) {
+	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("fake kopia shim is a POSIX shell script")
 	}
-	root := t.TempDir()
-	volumeDir := filepath.Join(root, "pics")
-	if err := os.MkdirAll(volumeDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	writeTestFile(t, filepath.Join(volumeDir, "a.txt"), "alpha")
-
-	binDir := filepath.Join(root, "bin")
-	if err := os.MkdirAll(binDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	binDir := t.TempDir()
 	shim := "#!/bin/sh\n" + `case "$1 $2" in
 "repository connect"|"snapshot verify") exit 0 ;;
 "snapshot create") echo '{"id":"snap123","rootEntry":{"summ":{"size":5,"files":1}}}' ;;
@@ -96,6 +84,22 @@ esac
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// TestCLISyncKopiaDestination drives `squirrel sync` against a
+// kopia-typed destination through a fake kopia binary on PATH, pinning
+// the wiring end to end: PairsFor accepts the destination as a sync_to
+// target, the handler runs connect → snapshot create → verify, and the
+// per-pair output line renders the snapshot's own numbers.
+func TestCLISyncKopiaDestination(t *testing.T) {
+	root := t.TempDir()
+	volumeDir := filepath.Join(root, "pics")
+	if err := os.MkdirAll(volumeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(volumeDir, "a.txt"), "alpha")
+
+	fakeKopia(t)
 
 	configPath := filepath.Join(root, "config.toml")
 	writeTestFile(t, configPath, `
