@@ -149,6 +149,55 @@ func TestBuildFullyDurable(t *testing.T) {
 	}
 }
 
+// TestBuildResetForgetsEarlierSyncs: a sync from before the destination's
+// last reset leaves the target never synced, and a push refused after it is
+// red even when its reason names --init.
+func TestBuildResetForgetsEarlierSyncs(t *testing.T) {
+	s := setupStore(t)
+	ctx := context.Background()
+	root, _ := indexTree(t, s, "photos")
+	v, err := s.GetVolumeByName(ctx, "photos")
+	if err != nil {
+		t.Fatalf("GetVolumeByName: %v", err)
+	}
+	cfg := cfgFor("photos", root, []string{"dest"}, nil, []string{"dest"}, nil)
+	target := func() TargetStatus {
+		t.Helper()
+		rep, err := Build(ctx, s, cfg)
+		if err != nil {
+			t.Fatalf("Build: %v", err)
+		}
+		return rep.Volumes[0].Targets[0]
+	}
+	recordSuccessfulSync(t, s, v.ID, "dest")
+	if tg := target(); tg.Level() != LevelOK {
+		t.Fatalf("before the reset: %+v, want green", tg)
+	}
+
+	if _, _, err := s.ResetDestination(ctx, "dest"); err != nil {
+		t.Fatalf("ResetDestination: %v", err)
+	}
+	if tg := target(); tg.Level() != LevelWarn || StateLabel(tg) != "never-synced" || LastSyncLabel(tg) != "never" {
+		t.Fatalf("after the reset: %+v, want amber never-synced", tg)
+	}
+
+	id, _, err := s.BeginSyncRunIfClear(ctx, store.SyncRunSpec{VolumeID: v.ID, Destination: "dest"})
+	if err != nil {
+		t.Fatalf("BeginSyncRunIfClear: %v", err)
+	}
+	if err := s.FinishRun(ctx, id, store.RunStatusRefused, "sync with `--init`: refused", 0); err != nil {
+		t.Fatalf("FinishRun: %v", err)
+	}
+	if tg := target(); tg.Level() != LevelCritical || StateLabel(tg) != "refused" {
+		t.Fatalf("after the refused push: %+v, want red refused", tg)
+	}
+
+	recordSuccessfulSync(t, s, v.ID, "dest")
+	if tg := target(); tg.Level() != LevelOK {
+		t.Fatalf("after the next sync: %+v, want green", tg)
+	}
+}
+
 // TestBuildNeedsBootstrap: a refused sync whose reason names --init, with
 // no prior success, is the amber one-time-bootstrap state — not red.
 func TestBuildNeedsBootstrap(t *testing.T) {
