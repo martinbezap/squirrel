@@ -13,17 +13,15 @@ import (
 
 // TestCLIMirrorAfterAReset follows the reset's refusal on a mirror word for
 // word, for two volumes: status is green again only for what was sent since
-// the reset, and a fresh root works with --init.
+// the reset.
 func TestCLIMirrorAfterAReset(t *testing.T) {
 	dir := t.TempDir()
 	config := filepath.Join(dir, "config.toml")
-	writeConfig := func(root string) {
-		body := fmt.Sprintf("db = %q\n\n[destinations.arch]\ntype = \"local\"\nroot = %q\n", filepath.Join(dir, "index.db"), filepath.Join(dir, root))
-		for _, volume := range []string{"docs", "pics"} {
-			body += fmt.Sprintf("\n[volumes.%s]\npath = %q\nsync_to = [\"arch\"]\n", volume, filepath.Join(dir, volume))
-		}
-		writeTestFile(t, config, body)
+	body := fmt.Sprintf("db = %q\n\n[destinations.arch]\ntype = \"local\"\nroot = %q\n", filepath.Join(dir, "index.db"), filepath.Join(dir, "usb"))
+	for _, volume := range []string{"docs", "pics"} {
+		body += fmt.Sprintf("\n[volumes.%s]\npath = %q\nsync_to = [\"arch\"]\n", volume, filepath.Join(dir, volume))
 	}
+	writeTestFile(t, config, body)
 	run := func(args ...string) string {
 		t.Helper()
 		return runCLI(t, append([]string{"--config", config}, args...)...)
@@ -33,7 +31,6 @@ func TestCLIMirrorAfterAReset(t *testing.T) {
 		out, _ := runCLIExpectErr(t, append([]string{"--config", config}, args...)...)
 		return out
 	}
-	writeConfig("usb")
 	for _, volume := range []string{"docs", "pics"} {
 		if err := os.Mkdir(filepath.Join(dir, volume), 0o755); err != nil {
 			t.Fatal(err)
@@ -86,13 +83,6 @@ func TestCLIMirrorAfterAReset(t *testing.T) {
 	follow("docs", fails("sync", "docs", "--to", "arch"))
 	if out := run("verify", "arch"); !strings.Contains(out, "copies=3 ") || !strings.Contains(out, "changed=0 missing=0") {
 		t.Fatalf("verify:\n%s", out)
-	}
-	run("status")
-
-	run("destination", "reset", "arch", "--yes")
-	writeConfig("fresh")
-	for _, volume := range []string{"docs", "pics"} {
-		run("sync", volume, "--to", "arch", "--init")
 	}
 	run("status")
 }

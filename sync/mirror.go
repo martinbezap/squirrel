@@ -139,7 +139,7 @@ func (h *mirrorHandler) firstPush(ctx context.Context, volumeID int64) error {
 		return err
 	}
 	if reset > 0 {
-		return fmt.Errorf("destination %q was reset, so squirrel no longer knows the files in %s/: move everything there except %s, hidden folders too, to another place, then run `squirrel sync %s --to %s` again. While no volume has synced to it since the reset, you can instead point the destination at a fresh root and sync each volume with `--init`: %w",
+		return fmt.Errorf("destination %q was reset, so squirrel no longer knows the files in %s/: move everything there except %s, hidden folders too, to another place, then run `squirrel sync %s --to %s` again: %w",
 			h.dest.Name, h.where(h.volumeDir()), volmark.MarkerName, h.vol.Name, h.dest.Name, ErrRefused)
 	}
 	return fmt.Errorf("destination %q: %s/ already holds files, but squirrel has no record of syncing volume %q there; a native mirror does not adopt a tree it did not record writing: if squirrel wrote it, recover this index from it with `squirrel recover --from %s`; otherwise point the destination at a fresh root, or move everything in %s/ except its %s away: %w",

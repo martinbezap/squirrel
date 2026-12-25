@@ -69,10 +69,8 @@ root: the next sync records every present file again on the root as it is.
 A [mirror](/squirrel/layouts/mirror/) does need it. After a reset, squirrel no
 longer knows the files there, so a volume's sync is refused while its folder
 still holds any, and moves and writes none of them. Move everything in the folder
-except `.squirrel-volume` away, hidden folders too, and sync again. While no
-volume has synced since the reset, you can instead point the destination at a
-fresh root and sync each volume with `--init`. Until a volume has synced again,
-`squirrel status` shows it as `never-synced`.
+except `.squirrel-volume` away, hidden folders too, and sync again. Until a
+volume has synced again, `squirrel status` shows it as `never-synced`.
 
 A sync sends only files that are on this machine, so a reset would forget the
 [offloaded](/squirrel/guides/offloading/) ones: no sync would send them again,
