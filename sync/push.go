@@ -2,6 +2,7 @@ package sync
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/mbertschler/squirrel/config"
@@ -191,7 +192,7 @@ func landPush[O operations](ctx context.Context, t pushTarget, l layout[O], rep 
 // captures the durability advance, before the delta, so a row committed
 // mid-push is never folded into it.
 func planPush[O operations](ctx context.Context, t pushTarget, l layout[O], volID int64, captureAdvance bool) (pushPlan, error) {
-	watermark, err := pushWatermark(ctx, t, l, volID)
+	watermark, err := pushWatermark(ctx, t, l, volID, captureAdvance)
 	if err != nil {
 		return pushPlan{}, err
 	}
@@ -217,8 +218,9 @@ func planPush[O operations](ctx context.Context, t pushTarget, l layout[O], volI
 //  4. the evidence is absent but the destination is a fresh start
 //     (freshStart): 0;
 //  5. otherwise refuse, because a delta computed against a history this
-//     destination no longer shows would silently skip content.
-func pushWatermark[O operations](ctx context.Context, t pushTarget, l layout[O], volID int64) (int64, error) {
+//     destination no longer shows would silently skip content; with
+//     withdraw set, the destination's records lose their proof.
+func pushWatermark[O operations](ctx context.Context, t pushTarget, l layout[O], volID int64, withdraw bool) (int64, error) {
 	last, err := t.store.LatestSuccessfulSyncRun(ctx, volID, t.dest.Name, store.PushToDestination)
 	if store.IsNotFound(err) {
 		return 0, l.firstPush(ctx, volID)
@@ -247,7 +249,19 @@ func pushWatermark[O operations](ctx context.Context, t pushTarget, l layout[O],
 	if fresh {
 		return 0, nil
 	}
-	return 0, l.foreignHistory(last.ID)
+	return 0, withdrawOnRefusal(ctx, t, l.foreignHistory(last.ID), withdraw)
+}
+
+// withdrawOnRefusal adds to refusal what became of the destination's proof.
+// A root without one volume's history may lack any copy, of any volume.
+func withdrawOnRefusal(ctx context.Context, t pushTarget, refusal error, withdraw bool) error {
+	if !withdraw {
+		return refusal
+	}
+	if err := t.store.WithdrawDestinationProof(ctx, t.dest.Name); err != nil {
+		return errors.Join(refusal, err)
+	}
+	return errors.Join(refusal, fmt.Errorf("`offload` frees nothing on the strength of the copies recorded on %q until `squirrel verify %s` has confirmed them again", t.dest.Name, t.dest.Name))
 }
 
 // freshStart reports whether a destination whose last success left no
