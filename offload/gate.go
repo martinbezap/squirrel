@@ -41,6 +41,11 @@ type gate struct {
 	dests      map[string]*config.Destination
 	encrypted  map[string]bool
 	keyRefusal KeyRefusal
+	// introductionRun and readProofKeys read what check needs of one content:
+	// from the store, so offload sees it right before it deletes, or from the
+	// bulk read of readInBulk.
+	introductionRun func(ctx context.Context, contentID int64) (int64, error)
+	readProofKeys   func(ctx context.Context, contentID int64, target string) ([][]string, error)
 	// nowNs is the invocation's wall-clock, captured once so every
 	// candidate's staleness is judged against one instant and tests can
 	// inject a fixed time.
@@ -68,8 +73,12 @@ func loadGate(ctx context.Context, s *store.Store, volumeID int64, require []str
 		nodeNames:      map[int64]string{self.ID: self.Name},
 		encrypted:      make(map[string]bool, len(require)),
 		keyRefusal:     orNoKeys(refusal),
+		readProofKeys:  s.ContentProofKeys,
 		nowNs:          nowNs,
 		maxEvidenceAge: maxEvidenceAge,
+	}
+	g.introductionRun = func(ctx context.Context, contentID int64) (int64, error) {
+		return s.ContentIntroductionRunID(ctx, volumeID, contentID)
 	}
 	for _, target := range require {
 		g.encrypted[target] = dests[target] != nil && dests[target].Encrypted
@@ -331,7 +340,7 @@ func (g *gate) proofKeys(ctx context.Context, contentID int64, target string) ([
 	if g.dests[target] == nil {
 		return nil, nil
 	}
-	proofs, err := g.store.ContentProofKeys(ctx, contentID, target)
+	proofs, err := g.readProofKeys(ctx, contentID, target)
 	if err != nil {
 		return nil, fmt.Errorf("load fingerprint for content %d on %q: %w", contentID, target, err)
 	}
@@ -381,7 +390,7 @@ func (g *gate) origin(ctx context.Context, row store.FileRow) (int64, int64, err
 	if row.OriginNodeID.Valid && row.OriginRunID.Valid {
 		return row.OriginNodeID.Int64, row.OriginRunID.Int64, nil
 	}
-	intro, err := g.store.ContentIntroductionRunID(ctx, g.volumeID, row.ContentID)
+	intro, err := g.introductionRun(ctx, row.ContentID)
 	if err != nil {
 		return 0, 0, fmt.Errorf("introduction run for content %d: %w", row.ContentID, err)
 	}

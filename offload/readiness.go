@@ -2,6 +2,7 @@ package offload
 
 import (
 	"context"
+	"database/sql"
 	"time"
 
 	"github.com/mbertschler/squirrel/config"
@@ -41,6 +42,9 @@ type ReadinessReport struct {
 	OffloadableBytes int64
 	PresentFiles     int
 	PresentBytes     int64
+	// RefusedFiles counts, per required target, the present files the gate
+	// refuses there.
+	RefusedFiles map[string]int
 }
 
 // Readiness reports how many present files, and how many bytes, currently
@@ -69,7 +73,10 @@ func Readiness(ctx context.Context, s *store.Store, opts ReadinessOptions) (Read
 	if err != nil {
 		return ReadinessReport{}, err
 	}
-	rep := ReadinessReport{Applicable: true}
+	if err := g.readInBulk(ctx); err != nil {
+		return ReadinessReport{}, err
+	}
+	rep := ReadinessReport{Applicable: true, RefusedFiles: map[string]int{}}
 	for p, row := range rows {
 		if err := ctx.Err(); err != nil {
 			return ReadinessReport{}, err
@@ -83,10 +90,43 @@ func Readiness(ctx context.Context, s *store.Store, opts ReadinessOptions) (Read
 		if err != nil {
 			return ReadinessReport{}, err
 		}
+		for _, f := range failures {
+			rep.RefusedFiles[f.Target]++
+		}
 		if len(failures) == 0 {
 			rep.OffloadableFiles++
 			rep.OffloadableBytes += row.SizeBytes
 		}
 	}
 	return rep, nil
+}
+
+// readInBulk reads the introduction runs of the volume and the verified records
+// of each required destination at once, for a gate that only counts. Rows
+// loaded before the call have their run among them.
+func (g *gate) readInBulk(ctx context.Context) error {
+	runs, err := g.store.ContentIntroductionRunIDs(ctx, g.volumeID)
+	if err != nil {
+		return err
+	}
+	proofs := make(map[string]map[int64][][]string, len(g.require))
+	for _, target := range g.require {
+		if g.dests[target] == nil {
+			continue
+		}
+		if proofs[target], err = g.store.ContentProofKeysOn(ctx, target); err != nil {
+			return err
+		}
+	}
+	g.introductionRun = func(_ context.Context, contentID int64) (int64, error) {
+		run, ok := runs[contentID]
+		if !ok {
+			return 0, sql.ErrNoRows
+		}
+		return run, nil
+	}
+	g.readProofKeys = func(_ context.Context, contentID int64, target string) ([][]string, error) {
+		return proofs[target][contentID], nil
+	}
+	return nil
 }

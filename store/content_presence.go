@@ -102,6 +102,37 @@ func (s *Store) ContentProofKeys(ctx context.Context, contentID int64, destinati
 	return proofs, nil
 }
 
+// ContentProofKeysOn is ContentProofKeys for every content the destination has
+// a verified fingerprint of, keyed by content id.
+func (s *Store) ContentProofKeysOn(ctx context.Context, destination string) (map[int64][][]string, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT content_id, COALESCE(key_fingerprints, '') FROM remote_objects
+		WHERE destination = ?1 AND checksum IS NOT NULL AND verified_at_ns IS NOT NULL
+		UNION ALL
+		SELECT pm.content_id, COALESCE(rp.key_fingerprints, '') FROM remote_packs rp
+		JOIN pack_members pm ON pm.pack_id = rp.pack_id
+		WHERE rp.destination = ?1 AND rp.checksum IS NOT NULL AND rp.verified_at_ns IS NOT NULL
+		UNION ALL
+		SELECT DISTINCT content_id, '' FROM remote_paths
+		WHERE destination = ?1 AND state IN ('live', 'displaced')
+		  AND checksum IS NOT NULL AND verified_at_ns IS NOT NULL
+	`, destination)
+	if err != nil {
+		return nil, fmt.Errorf("lookup content fingerprints on %q: %w", destination, err)
+	}
+	defer rows.Close()
+	out := make(map[int64][][]string)
+	for rows.Next() {
+		var contentID int64
+		var encoded string
+		if err := rows.Scan(&contentID, &encoded); err != nil {
+			return nil, fmt.Errorf("scan content fingerprint on %q: %w", destination, err)
+		}
+		out[contentID] = append(out[contentID], decodeFingerprints(encoded))
+	}
+	return out, rows.Err()
+}
+
 func scanFingerprints(s rowScanner) ([]string, error) {
 	var encoded string
 	err := s.Scan(&encoded)

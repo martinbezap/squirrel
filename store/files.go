@@ -316,6 +316,30 @@ func (s *Store) ContentIntroductionRunID(ctx context.Context, volumeID, contentI
 	return run.Int64, nil
 }
 
+// ContentIntroductionRunIDs is ContentIntroductionRunID for every content of
+// the volume, keyed by content id.
+func (s *Store) ContentIntroductionRunIDs(ctx context.Context, volumeID int64) (map[int64]int64, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT f.content_id, MIN(f.first_seen_run_id) FROM files f
+		 JOIN folders fo ON fo.id = f.folder_id
+		 WHERE fo.volume_id = ?
+		 GROUP BY f.content_id`,
+		volumeID)
+	if err != nil {
+		return nil, fmt.Errorf("content introduction runs: %w", err)
+	}
+	defer rows.Close()
+	out := make(map[int64]int64)
+	for rows.Next() {
+		var contentID, run int64
+		if err := rows.Scan(&contentID, &run); err != nil {
+			return nil, fmt.Errorf("scan content introduction run: %w", err)
+		}
+		out[contentID] = run
+	}
+	return out, rows.Err()
+}
+
 // GetByBlake3 returns all rows matching the given BLAKE3 digest (raw 32 bytes),
 // joined with their volume.
 func (s *Store) GetByBlake3(ctx context.Context, digest []byte) ([]FileWithVolume, error) {
