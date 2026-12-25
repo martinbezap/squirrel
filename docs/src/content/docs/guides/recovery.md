@@ -270,7 +270,7 @@ every volume is restored, renew them:
 
 | Target | Run |
 |---|---|
-| a machine under `[nodes]` | `squirrel index <volume>` on that machine, then `squirrel sync --to <name>` here |
+| a machine under `[nodes]` | `squirrel sync --to <name>` |
 | a packed destination or a local mirror | `squirrel verify <name>`, then `squirrel sync --to <name>` |
 | a kopia repository or an sftp mirror | nothing: neither [proves a file](/squirrel/guides/verification/#when-nothing-verified-proves-a-file) |
 
@@ -278,10 +278,8 @@ every volume is restored, renew them:
 destination the installed index had a push to, an sftp mirror and a folder whose
 files are all freed included. A `sync` doesn't end that.
 
-Index on a machine first: a sync to it notices a file deleted there only once
-that machine has indexed. Such a sync can fail with `would move backwards` until
-the run numbers here catch up with those the machine has seen; run it again each
-time.
+A sync to a machine can fail with `would move backwards` until the run numbers
+here catch up with those the machine has seen; run it again each time.
 
 `verify` checks everything the index records on the destination, and reads copies
 on a local disk back in full. The `sync` after it sends the files the index has

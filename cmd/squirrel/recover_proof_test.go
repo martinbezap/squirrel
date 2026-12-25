@@ -76,8 +76,8 @@ func newMachineWithOther(t *testing.T, from string, other otherTarget, requires 
 	return m
 }
 
-// renewalCommands are the commands recover's output names for this machine to
-// run for the target, as arguments of the command line.
+// renewalCommands are the commands recover's output names for the target, as
+// arguments of the command line.
 func renewalCommands(t *testing.T, out, target string) [][]string {
 	t.Helper()
 	var commands [][]string
@@ -86,9 +86,7 @@ func renewalCommands(t *testing.T, out, target string) [][]string {
 			continue
 		}
 		for _, quoted := range regexp.MustCompile("`squirrel ([^`]+)`").FindAllStringSubmatch(line, -1) {
-			if fields := strings.Fields(quoted[1]); fields[0] != "index" {
-				commands = append(commands, fields)
-			}
+			commands = append(commands, strings.Fields(quoted[1]))
 		}
 	}
 	if len(commands) == 0 {
@@ -373,7 +371,7 @@ func TestPrintProofToRenew(t *testing.T) {
 	const offsite = "  offsite: `squirrel verify offsite`, then `squirrel sync --to offsite` (only with a hash command on its server)\n"
 
 	want := notice +
-		"  nas: run `squirrel index docs` and `squirrel index photos` on nas, then `squirrel sync --to nas` here\n" +
+		"  nas: `squirrel sync --to nas`\n" +
 		"  disk: `squirrel verify disk`, then `squirrel sync --to disk`\n" +
 		offsite +
 		"A sync to a machine can fail with \"would move backwards\" until the run numbers here catch up: run it again each time.\n" +

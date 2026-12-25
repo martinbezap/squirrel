@@ -226,13 +226,8 @@ func printProofToRenew(out io.Writer, cfg *config.Config) {
 func machineRenewals(cfg *config.Config) []string {
 	var lines []string
 	for _, name := range sortedKeys(cfg.Nodes) {
-		var indexing []string
-		for _, volume := range volumesSyncingTo(cfg, name) {
-			indexing = append(indexing, fmt.Sprintf("`squirrel index %s`", volume))
-		}
-		if len(indexing) > 0 {
-			lines = append(lines, fmt.Sprintf("  %s: run %s on %s, then `squirrel sync --to %s` here\n",
-				name, strings.Join(indexing, " and "), name, name))
+		if len(volumesSyncingTo(cfg, name)) > 0 {
+			lines = append(lines, fmt.Sprintf("  %s: `squirrel sync --to %s`\n", name, name))
 		}
 	}
 	return lines
