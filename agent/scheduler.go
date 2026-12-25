@@ -696,16 +696,24 @@ func (s *scheduler) verifyDue(destName string) bool {
 }
 
 // runVerify kicks one destination's verify pass and emits the
-// kicked/finished/error log triple. The in-memory watermark is advanced up
-// front so a failed or empty pass consumes the cadence window exactly like
-// the volume cadences (no special retry — the next window re-evaluates). It
-// need not persist: verify is read-only and idempotent, so re-running once
-// after an agent restart is harmless and, for evidence freshness, desirable.
+// kicked/finished/error log triple. A failed or empty pass moves the
+// in-memory watermark to its start and so consumes the cadence window like
+// the volume cadences (no special retry — the next window re-evaluates). A
+// pass refused because another check of the destination is running leaves the
+// watermark, so the next tick tries again. The watermark need not persist:
+// verify is read-only and idempotent, so re-running once after an agent
+// restart is harmless and, for evidence freshness, desirable.
 func (s *scheduler) runVerify(ctx context.Context, destName string) {
-	s.lastVerify[destName] = s.now()
 	s.logger.Info("scheduler.kicked", "kind", "verify", "destination", destName)
 	start := s.now()
 	rep := s.verifyRun(ctx, destName)
+	if errors.Is(rep.Err, store.ErrVerifyRunning) {
+		s.logger.Info("scheduler.skipped",
+			"kind", "verify", "destination", destName,
+			"reason", "in-flight verify")
+		return
+	}
+	s.lastVerify[destName] = start
 	duration := s.now().Sub(start)
 	status := rep.Status
 	if status == "" {

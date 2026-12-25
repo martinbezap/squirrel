@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -214,6 +215,37 @@ func TestSchedulerVerifyErrorConsumesCadence(t *testing.T) {
 	sch.tick(ctx)
 	if calls.Load() != 1 {
 		t.Fatalf("within-cadence tick after failure verify calls = %d; want 1 (no retry)", calls.Load())
+	}
+}
+
+// TestSchedulerVerifyRefusedStaysDue: a pass turned away by a running check
+// of the destination is logged as skipped and tried again on the next tick.
+func TestSchedulerVerifyRefusedStaysDue(t *testing.T) {
+	f := newSchedulerFixture(t, &config.Volume{Name: "idle"})
+	sch := f.scheduler()
+	var calls atomic.Int32
+	sch.verifyRun = func(context.Context, string) VerifyRunReport {
+		if calls.Add(1) == 1 {
+			return VerifyRunReport{Status: store.RunStatusFailed, Err: fmt.Errorf("%w; wait", store.ErrVerifyRunning)}
+		}
+		return VerifyRunReport{RunID: 7, Status: store.RunStatusSuccess}
+	}
+	sch.verifyEvery = map[string]time.Duration{"s3archive": time.Hour}
+	ctx := context.Background()
+
+	sch.tick(ctx)
+	if !f.containsLogLine("scheduler.skipped", "kind=verify", "destination=s3archive") {
+		t.Fatalf("missing verify skipped log:\n%s", f.logBuf.String())
+	}
+	if f.containsLogLine("scheduler.error", "kind=verify") || f.containsLogLine("scheduler.finished", "kind=verify") {
+		t.Fatalf("a refusal is neither a finished nor a failed pass:\n%s", f.logBuf.String())
+	}
+	f.clock.Add(DefaultSchedulerTick)
+	sch.tick(ctx)
+	f.clock.Add(DefaultSchedulerTick)
+	sch.tick(ctx)
+	if calls.Load() != 2 {
+		t.Fatalf("verify calls = %d; want the refused pass tried once more, then the cadence kept", calls.Load())
 	}
 }
 

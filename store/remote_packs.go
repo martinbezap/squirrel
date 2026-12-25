@@ -108,24 +108,22 @@ func scanPackPlacement(s rowScanner) (PackPlacement, error) {
 
 // MarkRemotePackVerified stamps verified_at_ns after a verification pass
 // re-read the server checksum and found it equal to the recorded one.
-// Returns an error when no record exists for the pair — verifying an
-// unrecorded upload is a caller bug.
-func (s *Store) MarkRemotePackVerified(ctx context.Context, packID int64, destination string, atNs int64) error {
+// wasVerified is whether the record held a proof when the pass listed it:
+// such a record is stamped only while it still holds one, so a proof
+// withdrawn since stays withdrawn, and stamped reports whether it was.
+func (s *Store) MarkRemotePackVerified(ctx context.Context, packID int64, destination string, atNs int64, wasVerified bool) (stamped bool, err error) {
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE remote_packs SET verified_at_ns = ?
-		WHERE pack_id = ? AND destination = ?
-	`, atNs, packID, destination)
+		WHERE pack_id = ? AND destination = ? AND (NOT ? OR verified_at_ns IS NOT NULL)
+	`, atNs, packID, destination, wasVerified)
 	if err != nil {
-		return fmt.Errorf("mark remote pack verified: %w", err)
+		return false, fmt.Errorf("mark remote pack verified: %w", err)
 	}
 	n, err := res.RowsAffected()
 	if err != nil {
-		return fmt.Errorf("mark remote pack verified rows: %w", err)
+		return false, fmt.Errorf("mark remote pack verified rows: %w", err)
 	}
-	if n == 0 {
-		return fmt.Errorf("mark remote pack verified: no remote pack for pack %d on %q", packID, destination)
-	}
-	return nil
+	return n > 0, nil
 }
 
 // WithdrawRemotePackVerification is WithdrawRemoteObjectVerification for a
