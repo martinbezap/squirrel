@@ -448,18 +448,28 @@ type FleetPlace struct {
 	Level Level
 }
 
-// Durability is the local-content durability of a volume on one target.
+// Durable is what the DURABLE column reads for a target.
+type Durable string
+
+const (
+	DurableYes Durable = "yes"
+	DurableNo  Durable = "no"
+	// DurableNotApplicable is a volume with no file to answer for.
+	DurableNotApplicable Durable = "n/a"
+	// DurableUnknown is an offload-required target before the first count.
+	DurableUnknown Durable = "unknown"
+)
+
+// Durability is how safe the files of a volume are on one target.
 type Durability struct {
 	// LocalContent is true when this node originates present content in the
-	// volume. When false, "is my local content durable here" is vacuously
-	// satisfied and Level is neutral — the hub, whose photos originate on
-	// the edges, sees this for its inbound volumes.
+	// volume.
 	LocalContent bool
-	// Covered is true when the target's durability vector covers this
-	// node's highest local origin run — every locally-originated present
-	// content is recorded durable there. A kopia-verify component leaves an
-	// offload-required target uncovered.
-	Covered bool
+	// Durable answers, on an offload-required target, whether offload would
+	// free every present file of the volume as far as that target goes, files
+	// from other machines included. On any other target it answers whether the
+	// durability vector covers this node's highest local origin run.
+	Durable Durable
 	// Method is the verify method behind the covering component (blake3,
 	// peer-blake3, kopia-verify, presence+size, size+mtime), or "" when
 	// there is no component.
@@ -484,4 +494,22 @@ type OffloadReadiness struct {
 	OffloadableBytes int64
 	PresentFiles     int
 	PresentBytes     int64
+	// RefusedFiles counts, per offload-required target, the present files
+	// offload refuses there.
+	RefusedFiles map[string]int
+	// Pending is true while the first count of the volume is still to come.
+	Pending bool
+}
+
+// durableOn is the DURABLE cell of an offload-required target by this tally.
+func (o OffloadReadiness) durableOn(target string) Durable {
+	switch {
+	case o.Pending:
+		return DurableUnknown
+	case o.PresentFiles == 0:
+		return DurableNotApplicable
+	case o.RefusedFiles[target] > 0:
+		return DurableNo
+	}
+	return DurableYes
 }

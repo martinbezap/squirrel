@@ -56,25 +56,29 @@ func TestClassifyStanding(t *testing.T) {
 }
 
 func TestDurabilityLevel(t *testing.T) {
-	dur := func(local, covered, stale bool) *Durability {
-		return &Durability{LocalContent: local, Covered: covered, Stale: stale}
+	for answer, want := range map[Durable]Level{
+		DurableYes:           LevelOK,
+		DurableNo:            LevelWarn,
+		DurableNotApplicable: LevelNeutral,
+		DurableUnknown:       LevelNeutral,
+	} {
+		if got := requiredLevel(answer); got != want {
+			t.Errorf("requiredLevel(%s) = %v, want %v", answer, got, want)
+		}
 	}
 	cases := []struct {
-		name     string
-		d        *Durability
-		required bool
-		want     Level
+		name string
+		d    *Durability
+		want Level
 	}{
-		{"no local content", dur(false, false, false), true, LevelNeutral},
-		{"required covered fresh", dur(true, true, false), true, LevelOK},
-		{"required uncovered", dur(true, false, false), true, LevelWarn},
-		{"required covered stale", dur(true, true, true), true, LevelWarn},
-		{"non-required covered", dur(true, true, false), false, LevelOK},
-		{"non-required uncovered", dur(true, false, false), false, LevelNeutral},
+		{"covered", &Durability{Durable: DurableYes}, LevelOK},
+		{"covered stale", &Durability{Durable: DurableYes, Stale: true}, LevelNeutral},
+		{"uncovered", &Durability{Durable: DurableNo}, LevelNeutral},
+		{"no local content", &Durability{Durable: DurableNotApplicable}, LevelNeutral},
 	}
 	for _, c := range cases {
-		if got := durabilityLevel(c.d, c.required); got != c.want {
-			t.Errorf("%s: durabilityLevel = %v, want %v", c.name, got, c.want)
+		if got := unrequiredLevel(c.d); got != c.want {
+			t.Errorf("%s: unrequiredLevel = %v, want %v", c.name, got, c.want)
 		}
 	}
 }

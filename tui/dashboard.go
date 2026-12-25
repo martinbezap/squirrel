@@ -38,20 +38,23 @@ type dashboardModel struct {
 	loadErr     error
 	agentStatus agentStatus
 
-	// readinessByVol caches the last computed offload-readiness tally per
-	// volume name. The coverage/durability grid rebuilds every one-second
-	// tick with readiness skipped (its dominant cost — a whole-index gate
-	// pass); the tally is refreshed on the slower readinessRefreshTicks
-	// cadence and overlaid onto the grid at render time, so "N offloadable
-	// now" stays visible without paying for it every tick.
-	readinessByVol      map[string]status.OffloadReadiness
-	ticksSinceReadiness int
+	// tallies is the last offload count of each volume. The coverage grid,
+	// rebuilt every tick, derives DURABLE and "offloadable now" from it. It is
+	// empty until the first count lands and after a failed one, and never nil:
+	// nil makes status count on the spot.
+	tallies         map[string]status.OffloadReadiness
+	counting        bool
+	countErr        error
+	ticksSinceCount int
 }
 
-// readinessRefreshTicks is how many one-second ticks pass between
-// offload-readiness recomputations. Coverage and durability still refresh
-// every tick; only the expensive gate-pass tally is throttled.
-const readinessRefreshTicks = 15
+// countRefreshTicks is how many one-second ticks pass from the end of one
+// offload count to the start of the next.
+const countRefreshTicks = 15
+
+// countTimeout bounds one offload count, which runs the gate over every present
+// file of every volume.
+const countTimeout = 5 * time.Minute
 
 // dashboardData is the snapshot rendered by the dashboard. Built fresh on
 // each tick — there is no incremental update path, since the queries are
@@ -80,10 +83,12 @@ type dashboardData struct {
 type dashboardDataMsg struct {
 	data dashboardData
 	err  error
-	// readinessFresh is true when this fetch recomputed the offload tally
-	// (a slow-cadence tick), so the receiver should refresh its cache from
-	// data.coverage; a fast tick leaves it false and the cache stands.
-	readinessFresh bool
+}
+
+// dashboardCountMsg is the outcome of one offload count.
+type dashboardCountMsg struct {
+	tallies map[string]status.OffloadReadiness
+	err     error
 }
 
 type agentStatus struct {
@@ -95,7 +100,7 @@ type agentStatus struct {
 type agentStatusMsg agentStatus
 
 func newDashboardModel(s *store.Store, cfg *config.Config) *dashboardModel {
-	return &dashboardModel{store: s, cfg: cfg}
+	return &dashboardModel{store: s, cfg: cfg, tallies: map[string]status.OffloadReadiness{}}
 }
 
 // attachClient is called by the root model after construction so the
@@ -103,11 +108,10 @@ func newDashboardModel(s *store.Store, cfg *config.Config) *dashboardModel {
 // the constructor stays narrow.
 func (m *dashboardModel) attachClient(c *agentClient) { m.client = c }
 
+// Init fetches the grid and then counts, so that the first screen waits for no
+// count and a tally is refreshed the moment the user opens the dashboard.
 func (m *dashboardModel) Init() tea.Cmd {
-	// Recompute readiness on (re)activation so the tally is current the
-	// moment the user opens the dashboard, then throttle on the tick path.
-	m.ticksSinceReadiness = 0
-	return tea.Batch(m.fetchData(true), m.probeAgent())
+	return tea.Batch(tea.Sequence(m.fetchData(), m.countOffload()), m.probeAgent())
 }
 
 func (m *dashboardModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -116,21 +120,20 @@ func (m *dashboardModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = msg.Width, msg.Height
 		return m, nil
 	case tickMsg:
-		m.ticksSinceReadiness++
-		refresh := m.ticksSinceReadiness >= readinessRefreshTicks
-		if refresh {
-			m.ticksSinceReadiness = 0
+		var count tea.Cmd
+		if m.ticksSinceCount++; m.ticksSinceCount >= countRefreshTicks {
+			count = m.countOffload()
 		}
-		return m, tea.Batch(m.fetchData(refresh), m.probeAgent())
+		return m, tea.Batch(m.fetchData(), count, m.probeAgent())
 	case dashboardDataMsg:
 		m.loaded = true
 		m.loadErr = msg.err
 		if msg.err == nil {
 			m.data = msg.data
-			if msg.readinessFresh {
-				m.cacheReadiness(msg.data.coverage)
-			}
 		}
+		return m, nil
+	case dashboardCountMsg:
+		m.applyCount(msg)
 		return m, nil
 	case agentStatusMsg:
 		m.agentStatus = agentStatus(msg)
@@ -320,6 +323,9 @@ func (m *dashboardModel) renderCoverage() string {
 		return header + "\n" + styleMuted.Render(hint)
 	}
 	blocks := []string{header}
+	if m.countErr != nil {
+		blocks = append(blocks, styleErr.Render(fmt.Sprintf("counting what offload would free failed: %v", m.countErr)))
+	}
 	for _, v := range vols {
 		blocks = append(blocks, m.renderVolumeCoverage(v))
 	}
@@ -327,19 +333,12 @@ func (m *dashboardModel) renderCoverage() string {
 }
 
 // renderVolumeCoverage renders one volume's coverage block: its target grid
-// and, under it, its fleet block. The offload-readiness figure comes from
-// the throttled cache (the grid itself rebuilds every tick with readiness
-// skipped), falling back to the volume's own tally when the cache has no
-// entry yet.
+// and, under it, its fleet block.
 func (m *dashboardModel) renderVolumeCoverage(v status.VolumeStatus) string {
 	dot := lipgloss.NewStyle().Foreground(levelColour(v.Level())).Render("●")
 	title := fmt.Sprintf("%s %s  %s", dot, v.Name, styleMuted.Render(v.Path))
-	offload := v.Offload
-	if cached, ok := m.readinessByVol[v.Name]; ok {
-		offload = cached
-	}
 	meta := styleMuted.Render(fmt.Sprintf("index %s · %s",
-		status.IndexLabel(v), status.OffloadLabel(offload)))
+		status.IndexLabel(v), status.OffloadLabel(v.Offload)))
 	blocks := []string{title, meta, renderVolumeTargets(v.Targets)}
 	for _, f := range v.VerifyFailures {
 		blocks = append(blocks, styleWarn.Render(status.VerifyFailureLabel(f)))
@@ -483,29 +482,50 @@ func (m *dashboardModel) volumeName(id sql.NullInt64) string {
 	return fmt.Sprintf("vol#%d", id.Int64)
 }
 
-// fetchData loads the dashboard snapshot. withReadiness selects whether the
-// coverage build pays for the offload-readiness tally: false on the
-// one-second tick (the grid still refreshes; the cached tally is overlaid
-// at render), true on the slow cadence and on activation.
-func (m *dashboardModel) fetchData(withReadiness bool) tea.Cmd {
+// fetchData loads the dashboard snapshot, its coverage grid judged from the
+// tallies at hand.
+func (m *dashboardModel) fetchData() tea.Cmd {
+	tallies := m.tallies
 	return func() tea.Msg {
 		// Use a tight per-fetch deadline so a stuck DB doesn't freeze the UI.
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		data, err := loadDashboardData(ctx, m.store, m.cfg, !withReadiness)
-		return dashboardDataMsg{data: data, err: err, readinessFresh: withReadiness && err == nil}
+		data, err := loadDashboardData(ctx, m.store, m.cfg, tallies)
+		return dashboardDataMsg{data: data, err: err}
 	}
 }
 
-// cacheReadiness refreshes the per-volume offload tally from a report that
-// was built with readiness computed. Fast-tick reports carry only the
-// policy flag (zero counts) and must not overwrite this cache.
-func (m *dashboardModel) cacheReadiness(rep status.Report) {
-	cache := make(map[string]status.OffloadReadiness, len(rep.Volumes))
-	for _, v := range rep.Volumes {
-		cache[v.Name] = v.Offload
+// countOffload returns the command that counts what offload would free and
+// refuse in every volume, or nil while a count runs or no config is loaded.
+func (m *dashboardModel) countOffload() tea.Cmd {
+	if m.counting || m.cfg == nil {
+		return nil
 	}
-	m.readinessByVol = cache
+	m.counting = true
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), countTimeout)
+		defer cancel()
+		report, err := status.Build(ctx, m.store, m.cfg)
+		if err != nil {
+			return dashboardCountMsg{err: err}
+		}
+		tallies := make(map[string]status.OffloadReadiness, len(report.Volumes))
+		for _, v := range report.Volumes {
+			tallies[v.Name] = v.Offload
+		}
+		return dashboardCountMsg{tallies: tallies}
+	}
+}
+
+// applyCount takes over the tallies of a count. A failed one drops the earlier
+// tallies, so DURABLE reads unknown rather than what was true before.
+func (m *dashboardModel) applyCount(msg dashboardCountMsg) {
+	m.counting, m.ticksSinceCount = false, 0
+	m.countErr = msg.err
+	m.tallies = msg.tallies
+	if m.tallies == nil {
+		m.tallies = map[string]status.OffloadReadiness{}
+	}
 }
 
 func (m *dashboardModel) probeAgent() tea.Cmd {
@@ -530,10 +550,9 @@ func (m *dashboardModel) probeAgent() tea.Cmd {
 // status query layer, which scans per (volume × target) so a target beyond
 // the recent-runs window still surfaces correctly. The coverage build is
 // skipped when no config is loaded — it needs sync_to / offload_requires /
-// cadences — leaving the grid to render its own "no config" hint.
-// skipReadiness omits the expensive offload-readiness tally (see fetchData
-// and readinessRefreshTicks).
-func loadDashboardData(ctx context.Context, s *store.Store, cfg *config.Config, skipReadiness bool) (dashboardData, error) {
+// cadences — leaving the grid to render its own "no config" hint. tallies is
+// status.Options.KnownTallies.
+func loadDashboardData(ctx context.Context, s *store.Store, cfg *config.Config, tallies map[string]status.OffloadReadiness) (dashboardData, error) {
 	now := time.Now()
 	vols, err := s.ListVolumes(ctx)
 	if err != nil {
@@ -553,7 +572,7 @@ func loadDashboardData(ctx context.Context, s *store.Store, cfg *config.Config, 
 	}
 	var coverage status.Report
 	if cfg != nil {
-		if coverage, err = status.BuildWithOptions(ctx, s, cfg, status.Options{SkipOffloadReadiness: skipReadiness}); err != nil {
+		if coverage, err = status.BuildWithOptions(ctx, s, cfg, status.Options{KnownTallies: tallies}); err != nil {
 			return dashboardData{}, fmt.Errorf("build coverage: %w", err)
 		}
 	}

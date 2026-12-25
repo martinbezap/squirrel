@@ -8,21 +8,20 @@ import (
 	"github.com/mbertschler/squirrel/store"
 )
 
-// buildDurability computes the local-content durability of a volume on one
-// target. Durability is tracked when the target is offload-required or when
-// a vector component for it already exists; a non-required target with no
-// recorded evidence returns nil (nothing to report). A target counts what
-// counts as proof for the offload gate, and on a required target a
-// kopia-verify component leaves it uncovered.
-func buildDurability(ctx context.Context, s *store.Store, volID int64, self store.Node, selfMax int64, vol *config.Volume, name string, kind TargetKind, now time.Time) (*Durability, error) {
-	unpushed, err := canNeverFree(ctx, s, volID, vol, name, kind)
+// buildDurability computes the durability of a volume on one target.
+// Durability is tracked when the target is offload-required or when a vector
+// component for it already exists; a non-required target with no recorded
+// evidence returns nil (nothing to report). A required target reads the offload
+// count, any other the run its component covers.
+func buildDurability(ctx context.Context, s *store.Store, in indexedVolume, vol *config.Volume, name string, kind TargetKind, now time.Time) (*Durability, error) {
+	unpushed, err := canNeverFree(ctx, s, in.id, vol, name, kind)
 	if err != nil {
 		return nil, err
 	}
 	if unpushed {
 		return neverPushedDurability(), nil
 	}
-	comp, hasComp, err := selfComponent(ctx, s, volID, name, self.ID)
+	comp, hasComp, err := selfComponent(ctx, s, in.id, name, in.selfID)
 	if err != nil {
 		return nil, err
 	}
@@ -32,17 +31,21 @@ func buildDurability(ctx context.Context, s *store.Store, volID int64, self stor
 		return nil, nil
 	}
 	d := &Durability{
-		LocalContent:   selfMax > 0,
+		LocalContent:   in.selfMax > 0,
 		MaxEvidenceAge: vol.OffloadMaxEvidenceAge,
 	}
 	if hasComp {
 		d.Method = comp.VerifyMethod
-		refused := required && comp.VerifyMethod == store.VerifyMethodKopia
-		d.Covered = !refused && comp.OriginRunID >= selfMax
 		d.EvidenceAge = evidenceAge(comp.VerifiedAtNs, now)
 	}
 	d.Stale = d.LocalContent && evidenceStale(d)
-	d.Level = durabilityLevel(d, required)
+	if required {
+		d.Durable = in.offload.durableOn(name)
+		d.Level = requiredLevel(d.Durable)
+	} else {
+		d.Durable = coveredAnswer(d.LocalContent, comp.OriginRunID >= in.selfMax)
+		d.Level = unrequiredLevel(d)
+	}
 	return d, nil
 }
 
@@ -59,32 +62,40 @@ func evidenceStale(d *Durability) bool {
 	return *d.EvidenceAge > d.MaxEvidenceAge
 }
 
-// durabilityLevel scores the durability dimension. Content that does not
-// originate locally is vacuously safe (neutral). A required target
-// escalates to amber when local content is not yet covered or the evidence
-// has aged out; a non-required target never escalates "am I safe?" — it
-// shows green when healthy and neutral otherwise, since offload does not
-// gate on it.
-func durabilityLevel(d *Durability, required bool) Level {
-	if !d.LocalContent {
-		return LevelNeutral
-	}
-	if !required {
-		if d.Covered && !d.Stale {
-			return LevelOK
-		}
-		return LevelNeutral
-	}
-	if !d.Covered || d.Stale {
+// requiredLevel scores an offload-required target: amber while offload would
+// refuse a file there.
+func requiredLevel(answer Durable) Level {
+	switch answer {
+	case DurableYes:
+		return LevelOK
+	case DurableNo:
 		return LevelWarn
 	}
-	return LevelOK
+	return LevelNeutral
+}
+
+func coveredAnswer(localContent, covered bool) Durable {
+	switch {
+	case !localContent:
+		return DurableNotApplicable
+	case covered:
+		return DurableYes
+	}
+	return DurableNo
+}
+
+// unrequiredLevel scores a target offload does not gate on: green when healthy
+// and neutral otherwise, so it never escalates "am I safe?".
+func unrequiredLevel(d *Durability) Level {
+	if d.Durable == DurableYes && !d.Stale {
+		return LevelOK
+	}
+	return LevelNeutral
 }
 
 // selfComponent returns the target's durability-vector component for this
-// node's own origin — the coverage of locally-introduced content, which is
-// what the offload gate checks on an edge machine. The bool is false when
-// the target has no component for the self node.
+// node's own origin — the coverage of locally-introduced content. The bool is
+// false when the target has no component for the self node.
 func selfComponent(ctx context.Context, s *store.Store, volID int64, name string, selfID int64) (store.DestinationRunID, bool, error) {
 	comps, err := s.ListDestinationRunIDs(ctx, volID, name)
 	if err != nil {
@@ -96,21 +107,4 @@ func selfComponent(ctx context.Context, s *store.Store, volID int64, name string
 		}
 	}
 	return store.DestinationRunID{}, false, nil
-}
-
-// selfOriginMax returns the highest origin run this node contributes to the
-// volume's present set — the coverage floor the durability vector must
-// reach for local content to count as durable. Zero means this node
-// originates no present content in the volume.
-func selfOriginMax(ctx context.Context, s *store.Store, volID, selfID int64) (int64, error) {
-	comps, err := s.PresentOriginMaxima(ctx, volID, selfID)
-	if err != nil {
-		return 0, err
-	}
-	for _, c := range comps {
-		if c.OriginNodeID == selfID {
-			return c.OriginRunID, nil
-		}
-	}
-	return 0, nil
 }

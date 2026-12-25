@@ -34,11 +34,7 @@ import (
 // any place the index knows about that the config no longer names. Only
 // called for a volume with an index row — a volume that has never been
 // indexed lives nowhere yet, and its targets already say so.
-func buildFleet(ctx context.Context, s *store.Store, cfg *config.Config, vol *config.Volume, volID, selfID int64, targets []TargetStatus, now time.Time) ([]FleetPlace, error) {
-	ev, err := readFleetEvidence(ctx, s, volID, selfID)
-	if err != nil {
-		return nil, err
-	}
+func buildFleet(ctx context.Context, s *store.Store, cfg *config.Config, vol *config.Volume, volID int64, ev fleetEvidence, targets []TargetStatus, now time.Time) ([]FleetPlace, error) {
 	var out []FleetPlace
 	for _, ref := range fleetRefs(cfg, targets, ev) {
 		place, err := buildFleetPlace(ctx, s, vol, volID, ref, ev, now)
@@ -77,9 +73,8 @@ func readFleetEvidence(ctx context.Context, s *store.Store, volID, selfID int64)
 		ev.comps[c.Destination] = append(ev.comps[c.Destination], c)
 	}
 	// The same present set PresentOriginMaxima reduces to per-origin
-	// maxima for the durability gate, bucketed instead of reduced: the
-	// fleet needs how many files sit above a watermark, not just whether
-	// any do.
+	// maxima for a push, bucketed instead of reduced: the fleet needs how
+	// many files sit above a watermark, not just whether any do.
 	if ev.present, err = s.PresentFilesByOrigin(ctx, volID, selfID); err != nil {
 		return fleetEvidence{}, err
 	}
@@ -98,6 +93,18 @@ func readFleetEvidence(ctx context.Context, s *store.Store, volID, selfID int64)
 		ev.peers[p.PeerName] = p
 	}
 	return ev, nil
+}
+
+// selfOriginMax returns the highest origin run this node contributes to the
+// volume's present files, or zero when it originates none of them.
+func (ev fleetEvidence) selfOriginMax(selfID int64) int64 {
+	var highest int64
+	for _, bucket := range ev.present {
+		if bucket.OriginNodeID == selfID {
+			highest = max(highest, bucket.OriginRunID)
+		}
+	}
+	return highest
 }
 
 // fleetRef names one place to build a row for, carrying its target row when
