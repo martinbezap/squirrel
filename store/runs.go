@@ -995,6 +995,27 @@ func (s *Store) LastSuccessfulWholeVolumePushRunID(ctx context.Context, volumeID
 	return id.Int64, nil
 }
 
+// ListRunEndsSince returns, by run id, the ended_at_ns of every run that had
+// not ended before atNs. It is unset for a run that has not ended.
+func (s *Store) ListRunEndsSince(ctx context.Context, atNs int64) (map[int64]sql.NullInt64, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT id, ended_at_ns FROM runs WHERE ended_at_ns IS NULL OR ended_at_ns >= ?`, atNs)
+	if err != nil {
+		return nil, fmt.Errorf("list run ends: %w", err)
+	}
+	defer rows.Close()
+	ends := map[int64]sql.NullInt64{}
+	for rows.Next() {
+		var id int64
+		var ended sql.NullInt64
+		if err := rows.Scan(&id, &ended); err != nil {
+			return nil, fmt.Errorf("scan run end: %w", err)
+		}
+		ends[id] = ended
+	}
+	return ends, rows.Err()
+}
+
 // LatestSuccessfulRunsByVolumeAndKind returns the most recent success or
 // partial run for each (volume_id, kind) pair in one SQL pass, as a
 // nested map keyed first by volume id and then by run kind. Used by the
