@@ -21,8 +21,10 @@ While you or the [agent](/squirrel/guides/agent/) check a destination, a second
 check of it does not start. It says
 `another check of this destination is running` and exits non-zero, and it records
 no run, raises no alarm and changes nothing in `status`. Run it again once the
-first one has ended. `verify` with no argument still checks the other
-destinations, and the agent tries a check it had to skip again on its next tick.
+first one has ended. On a mirror a pass re-reads only part of the copies, so your
+run may not read the ones the first one did. `verify` with no argument still
+checks the other destinations, and the agent tries a check it had to skip again
+on its next tick.
 
 A check that was killed, or that a power cut ended, holds nothing back: the
 operating system drops its lock, so the next check starts at once. The killed one

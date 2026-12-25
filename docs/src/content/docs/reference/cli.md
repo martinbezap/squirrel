@@ -285,10 +285,9 @@ squirrel keeps no records of what kopia stored, and kopia verifies its repositor
 on every sync. No flags. See
 [Offsite verification](/squirrel/guides/verification/).
 
-A destination that is
-[being checked already](/squirrel/guides/verification/#one-check-of-a-destination-at-a-time),
-by the agent or another `verify`, is not checked: the command says so, goes on
-with the other destinations and exits non-zero.
+Only
+[one check of a destination](/squirrel/guides/verification/#one-check-of-a-destination-at-a-time)
+runs at a time.
 
 An object or pack gets its fingerprint when it lands, where squirrel compares it
 with the bytes it sent. A pass records none afterwards: an artifact without one
