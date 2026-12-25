@@ -184,15 +184,18 @@ func TestVerifyOverSFTPEndsTheAmberAfterRecover(t *testing.T) {
 }
 
 // TestVerifyAfterRecoverThatFindsALoss: the finding stands as it does without a
-// recovery, and once it is acknowledged another pass ends it, also where the
-// lost copy was the only one the index recorded there.
+// recovery. Once it is acknowledged, a pass over the copies left ends it, and
+// where the lost copy was the only one there is no pass to end it.
 func TestVerifyAfterRecoverThatFindsALoss(t *testing.T) {
-	for name, files := range map[string][]string{
-		"one copy of two": {"a.txt", "sub/b.txt"},
-		"the only copy":   {"a.txt"},
+	for name, tc := range map[string]struct {
+		files  []string
+		colour string
+	}{
+		"one copy of two": {[]string{"a.txt", "sub/b.txt"}, "green"},
+		"the only copy":   {[]string{"a.txt"}, "amber"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			m := newMachineWithFreedFolder(t, "mirror", files...)
+			m := newMachineWithFreedFolder(t, "mirror", tc.files...)
 			m.loseIndex(t)
 			runCLI(t, m.recoverArgs()...)
 			runCLI(t, m.args("verify", "backup")...)
@@ -206,6 +209,55 @@ func TestVerifyAfterRecoverThatFindsALoss(t *testing.T) {
 			m.checkFreedFolder(t, "amber", "verify-failed", "other: verify failed")
 
 			runCLI(t, m.args("verify", "other")...)
+			m.checkFreedFolder(t, tc.colour)
+		})
+	}
+}
+
+// leaveOutOtherLayout removes the layout line of "other" from the config, which
+// reads it as a mirror, and returns what puts the line back.
+func (m lostMachine) leaveOutOtherLayout(t *testing.T) (putBack func()) {
+	t.Helper()
+	body := string(readTestFile(t, m.cfgPath))
+	head, other, _ := strings.Cut(body, "[destinations.other]")
+	writeTestFile(t, m.cfgPath, head+"[destinations.other]"+strings.Replace(other, "layout = \"packed\"\n", "", 1))
+	return func() { writeTestFile(t, m.cfgPath, body) }
+}
+
+// TestAWrongLayoutLineEndsNeitherTheAmberNorTheAlarm: read as a mirror, a
+// packed destination has nothing recorded that verify would check, so the pass
+// says nothing about what is there.
+func TestAWrongLayoutLineEndsNeitherTheAmberNorTheAlarm(t *testing.T) {
+	m := newMachineWithFreedFolder(t, "packed", "a.txt", "sub/b.txt")
+	m.loseIndex(t)
+	runCLI(t, m.recoverArgs()...)
+	runCLI(t, m.args("verify", "backup")...)
+
+	putBack := m.leaveOutOtherLayout(t)
+	wantContains(t, runCLI(t, m.args("verify", "other")...), "nothing recorded to verify")
+	m.checkNotChecked(t, "other")
+	putBack()
+	m.checkNotChecked(t, "other")
+
+	loseCopyOfA(t, filepath.Join(m.root, "other"))
+	_, _ = runCLIExpectErr(t, m.args("verify", "other")...)
+	putBack = m.leaveOutOtherLayout(t)
+	wantContains(t, runCLI(t, m.args("verify", "other")...), "nothing recorded to verify")
+	m.checkFreedFolder(t, "red", "alarm")
+	putBack()
+	m.checkFreedFolder(t, "red", "alarm")
+}
+
+// TestStatusAfterRecoverAsksNoVerifyOfAnEmptyDestination: a push of an empty
+// folder records no copy, so there is nothing a verify could check.
+func TestStatusAfterRecoverAsksNoVerifyOfAnEmptyDestination(t *testing.T) {
+	for _, layout := range []string{"packed", "mirror"} {
+		t.Run(layout, func(t *testing.T) {
+			m := newMachineWithFreedFolder(t, layout)
+			m.loseIndex(t)
+			runCLI(t, m.recoverArgs()...)
+
+			m.checkNotChecked(t, "backup")
 			m.checkFreedFolder(t, "green")
 		})
 	}

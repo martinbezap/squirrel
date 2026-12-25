@@ -275,9 +275,9 @@ every volume is restored, renew them:
 | a kopia repository or an sftp mirror | nothing: neither [proves a file](/squirrel/guides/verification/#when-nothing-verified-proves-a-file) |
 
 `status` also stays amber until a `squirrel verify <name>` has finished for each
-destination the installed index had a push to, sftp mirrors included, even for a
-folder whose files are all freed. A `sync` doesn't end that. A kopia repository
-has no `verify`, so none is asked for.
+destination the installed index had a push to and records a copy on, sftp
+mirrors included, even for a folder whose files are all freed. A `sync` doesn't
+end that.
 
 A sync to a machine can fail with `would move backwards` until the run numbers
 here catch up with those the machine has seen; run it again each time.

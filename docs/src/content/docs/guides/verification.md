@@ -201,8 +201,8 @@ returns to a place outside the volume, and leave the original where it is.
 [`squirrel recover`](/squirrel/guides/recovery/#renew-the-proof-before-you-offload)
 and `squirrel db restore` stop the index they install counting what it records
 about any target, and [`status`](/squirrel/reference/cli/#squirrel-status) reads
-each destination pushed to before as `unverified` until a `verify` of it has
-finished. Run `squirrel verify <destination>` and then
+each destination with a copy on record as `unverified` until a `verify` of it
+has finished. Run `squirrel verify <destination>` and then
 `squirrel sync --to <destination>`. If `verify` finds something, run it again
 after the sync. For a machine under `[nodes]`, run `squirrel sync --to <name>`.
 
