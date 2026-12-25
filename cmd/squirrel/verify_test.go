@@ -1,11 +1,15 @@
 package main
 
 import (
+	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/sync"
 )
 
@@ -85,5 +89,50 @@ func TestPrintVerifyReportShowsAKeptAlarmWithNothingRecorded(t *testing.T) {
 	printVerifyReport(&out, &errOut, sync.RemoteVerifyReport{Destination: "offsite", AlarmKept: "because"}, nil)
 	if !strings.Contains(out.String(), "standing alarm stays: because") {
 		t.Fatalf("stdout = %q, want the kept alarm", out.String())
+	}
+}
+
+// TestVerifyRefusedByARunningCheck: a destination that is being checked is
+// left alone with a plain sentence, the others are still checked, and nothing
+// is recorded against it.
+func TestVerifyRefusedByARunningCheck(t *testing.T) {
+	fx := writeSyncFixture(t)
+	body, err := os.ReadFile(fx.configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, fx.configPath, string(body)+"\n[destinations.spare]\ntype = \"local\"\nroot = \""+t.TempDir()+"\"\n")
+	writeTestFile(t, filepath.Join(fx.volumeDir, "a.txt"), "alpha")
+	runCLI(t, "index", "pics", "--config", fx.configPath)
+	runCLI(t, "sync", "pics", "--to", "scratch", "--config", fx.configPath)
+
+	s, err := store.Open(fx.dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	lock, err := s.LockVerify("scratch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lock.Close() }()
+	before, err := s.ListRuns(context.Background(), store.ListRunsOpts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := runCLIExpectErr(t, "verify", "--config", fx.configPath)
+	if want := "verify scratch: another check of this destination is running; wait until it has ended, then run `squirrel verify scratch` again\n"; !strings.Contains(out, want) {
+		t.Errorf("output = %q, want %q", out, want)
+	}
+	if !strings.Contains(out, "verify spare: nothing recorded to verify") || strings.Contains(out, "ALARM") {
+		t.Errorf("output = %q, want spare checked and no alarm", out)
+	}
+	if err.Error() != "one or more destinations were not checked" {
+		t.Errorf("err = %v", err)
+	}
+	after, err := s.ListRuns(context.Background(), store.ListRunsOpts{})
+	if err != nil || len(after) != len(before) {
+		t.Errorf("runs went from %d to %d (%v), want no run for a refusal", len(before), len(after), err)
 	}
 }
