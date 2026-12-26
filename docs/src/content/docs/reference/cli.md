@@ -11,7 +11,9 @@ Every command inherits two persistent flags from the root command:
 | `--db` | from config, else `~/.squirrel/index.db` | SQLite database path; overrides `db` in config. |
 
 Resolution precedence for the database path is `--db` > config `db` field >
-`$HOME/.squirrel/index.db`.
+`$HOME/.squirrel/index.db`. A config named with `--config` or `SQUIRREL_CONFIG`
+has no default: when it sets no `db` and `--db` isn't given, every command that
+needs the index stops.
 
 ## Command summary
 
@@ -357,6 +359,11 @@ pack found gone or changed stops counting for [`offload`](#squirrel-offload), an
 its volumes' evidence drops to `presence+size`. A mirror's next push writes the
 lost copy again; a lost object or pack
 [takes a repair](/squirrel/guides/verification/#repairing-a-lost-object-or-pack).
+A lost mirror copy that is
+[back where it was](/squirrel/guides/verification/#a-lost-mirror-copy-that-is-back)
+counts again after a pass: on a local disk once its content matches, over sftp by
+its size and mtime unless it was ever read on a local disk. A mirror that holds
+no copy at all records no run unless a lost one is back.
 A [`sync`](#squirrel-sync) latches the same alarm when it
 [finds a copy lost that it can't write again](/squirrel/guides/verification/#a-mismatch-latches-an-alarm).
 
@@ -376,7 +383,7 @@ proves nothing about the bytes. A subsequent
 clean verify pass also clears the alarm on its own, unless it counted files as
 `unchecked`, the destination was reset after the alarm was raised, an object or
 pack recorded there has lost its verified mark, or a mirror still lacks a copy
-it lost, which a sync has to write again. See
+it lost, which a sync has to write again or a pass has to find back. See
 [A mismatch latches an alarm](/squirrel/guides/verification/#a-mismatch-latches-an-alarm).
 
 ---
@@ -801,7 +808,8 @@ Takes no arguments and has no flags. The first command to run after writing or
 editing a config: it reads the *config file*, not the database, so a declared
 but never-indexed volume still shows up. Each volume, destination, and node is
 stated with its resolved path and an `ok` or a flagged problem, and the summary
-line affirms what was found.
+line affirms what was found. It fails for a config named with `--config` or
+`SQUIRREL_CONFIG` that sets no `db`, unless `--db` is given.
 
 ```
 config: ~/.squirrel/config.toml
@@ -907,6 +915,10 @@ component: this machine's own evidence stands.
 Parent command; prints help with no subcommand. See
 [Index snapshots](/squirrel/configuration/index-snapshots/).
 
+Each subcommand stops on a config file it can't read: one that doesn't parse, or
+a missing one that `--config` or `SQUIRREL_CONFIG` names. On a machine without
+any config they work on the default index.
+
 ### squirrel db backup
 
 **Write a consistent online snapshot of the index database.**
@@ -942,6 +954,10 @@ squirrel db restore <snapshot>
 Exactly one positional — the snapshot path. Refuses if the snapshot path equals
 the live DB path, or if the snapshot schema version differs from the binary's
 schema version.
+
+It is a repair command: with `--db` naming the index, it goes on when the config
+can't be read, and says so on stderr. Without `--db` it stops and changes
+nothing.
 
 It installs a copy of the snapshot with the verification time removed from
 everything it records about destinations and machines, as

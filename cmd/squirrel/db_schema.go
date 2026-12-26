@@ -25,7 +25,10 @@ func newDBSchemaCmd() *cobra.Command {
 }
 
 func runDBSchema(cmd *cobra.Command) error {
-	cfg, _ := tryLoadConfig(cmd) // cfg may be nil; openStore handles that.
+	cfg, err := tryLoadConfig(cmd)
+	if err != nil {
+		return err
+	}
 	s, err := openStore(cmd, cfg)
 	if err != nil {
 		return err

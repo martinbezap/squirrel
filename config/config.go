@@ -334,6 +334,9 @@ func (r *rawConfig) resolve(path string) (*Config, error) {
 		}
 		cfg.Destinations[name] = dest
 	}
+	if err := rejectSharedFolders(cfg.Destinations); err != nil {
+		return nil, err
+	}
 	for name, raw := range r.Nodes {
 		if _, clash := cfg.Destinations[name]; clash {
 			return nil, fmt.Errorf("nodes.%s: name also declared as a destination — names must be unique across both kinds", name)

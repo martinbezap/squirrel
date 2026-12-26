@@ -68,8 +68,9 @@ func TestLockVerifyThroughASymlink(t *testing.T) {
 	requireVerifyRunning(t, linked, "vault")
 }
 
-// TestHelperProcess is the other process of the test below: it takes the lock
-// of "vault" in the database it is told, says ready and waits to be killed.
+// TestHelperProcess is the other process of the test below: it takes a check
+// lock and a sync lock in the database it is told, says ready and waits to be
+// killed.
 func TestHelperProcess(t *testing.T) {
 	path := os.Getenv(lockHelperDB)
 	if path == "" {
@@ -80,6 +81,7 @@ func TestHelperProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustLockVerify(t, s, "vault")
+	mustLockSync(t, s, "pics", "usb")
 	fmt.Println("ready")
 	time.Sleep(time.Minute)
 }
@@ -103,13 +105,15 @@ func startHelper(t *testing.T, database string) *exec.Cmd {
 	return cmd
 }
 
-func TestLockVerifyOfAKilledProcessIsFree(t *testing.T) {
+func TestLocksOfAKilledProcessAreFree(t *testing.T) {
 	s := openLockStore(t)
 	helper := startHelper(t, s.Path())
 	requireVerifyRunning(t, s, "vault")
+	wantSyncLocked(t, s, "pics", "usb")
 	if err := helper.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
 	_ = helper.Wait()
 	mustLockVerify(t, s, "vault")
+	mustLockSync(t, s, "pics", "usb")
 }

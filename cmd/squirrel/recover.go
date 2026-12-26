@@ -87,6 +87,9 @@ func runRecover(cmd *cobra.Command, opts recoverOptions) error {
 	if err != nil {
 		return err
 	}
+	if _, err := resolveDBPath(cmd, cfg); err != nil {
+		return err
+	}
 	if opts.From == "" {
 		return fmt.Errorf("--from is required: name the destination that holds this machine's index snapshots (one of %s)",
 			strings.Join(destinationNames(cfg), ", "))
@@ -380,7 +383,7 @@ func recoverIndexPhase(cmd *cobra.Command, cfg *config.Config, plan recoverPlan,
 	// live DB another process holds open, and preserves the outgoing one.
 	// Calling it rather than reimplementing is the point of the verb: the guided
 	// flow sequences the mechanisms, it does not fork them.
-	if err := runDBRestore(cmd, staged, opts.Force, recoveryNote(plan)); err != nil {
+	if err := runDBRestore(cmd, cfg, staged, opts.Force, recoveryNote(plan)); err != nil {
 		return false, fmt.Errorf("install recovered index: %w", err)
 	}
 	return true, nil
