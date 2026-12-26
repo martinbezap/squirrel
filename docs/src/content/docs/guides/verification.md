@@ -158,6 +158,12 @@ it, folder and all: while other volumes have copies there, a pass without such a
 volume's marker leaves it out and checks the rest. Each pass is recorded as an
 `audit` run, with the destination and counters in the run's audit trail.
 
+A mirror that holds no copy at all is the exception. There is nothing to check,
+so a pass that finds none of the lost copies back records no run and says how
+many are recorded as lost. `status` stays amber from the pass that found the
+loss, until a copy is back, written by a sync or put there, and a `verify` has
+passed over it.
+
 ## When nothing verified proves a file
 
 [`offload`](/squirrel/guides/offloading/) frees a file only while something
@@ -242,11 +248,15 @@ mtime:
 
 The pass then prints how many copies are back, checks them from then on like any
 other copy, and ends the alarm once nothing else is lost. A copy that is still
-lost prints nothing and raises no alarm. A copy stays lost while a newer one
-holds its place, and while a sync of its volume to that destination runs: the
-next pass takes it. A sync that was killed and still stands as running keeps
-copies lost too, until
-[`squirrel runs fail`](/squirrel/reference/cli/#squirrel-runs-fail) ends it.
+lost prints nothing and raises no alarm.
+
+A copy stays lost while a newer one holds its place, and while a sync of its
+volume to that destination is at work: the next pass takes it. A sync holds a
+lock for as long as its process works, so a killed one holds nothing back, and a
+run ended with [`squirrel runs fail`](/squirrel/reference/cli/#squirrel-runs-fail)
+or by the agent's start doesn't count as a stopped sync. The lock is an empty
+`….sync-….lock` file next to the index database, one per volume and destination.
+Leave these files in place.
 
 ### A mirror copy can't be read
 

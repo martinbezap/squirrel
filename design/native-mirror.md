@@ -339,8 +339,8 @@ type transport interface {
     USB disks), and on every other platform, squirrel checks with `Lstat` and
     then renames. A concurrent
     writer from outside squirrel could still slip in between the check and
-    the rename. Squirrel can't collide with itself here, because the run guard
-    and the volume marker already exclude a second squirrel writer.
+    the rename. Squirrel can't collide with itself here, because one sync at a
+    time works on a volume's tree (section 4).
 - `Flush` makes the remembered files and directories durable in one go:
   - **macOS:** each file is `fsync`ed as its `Put` ends and each directory at
     the flush, then one `F_FULLFSYNC` flushes the drive's cache. The `fcntl`
@@ -523,6 +523,23 @@ An offloaded row left in its offload run, also once another file takes its
 path, and a run that had not ended at the acknowledgement counts as after it.
 Until an index run records the file gone or changed, only the failed push
 shows the loss, and `status` shows nothing of a killed one.
+
+### One sync at a time
+
+A sync holds the operating system's lock for its volume and destination
+(`Store.LockSync`, the helper behind the check lock) from the start of reconcile
+until the push returns, after a failure too. Everything it plans from the records
+or finds at the destination is read under that lock. The lock ends with the
+process, however it ends, and with nothing else.
+
+The run guard alone is not enough: an agent's start and `squirrel runs fail` end
+a run without knowing whether its process lives. So a sync that finds the lock
+held waits a few seconds, which outlasts a verify pass taking a copy back, and
+then refuses as already running. A sync that gets the lock after its own run was
+ended does nothing: another sync may have run since, and an index or an offload
+may be running.
+
+A dry run changes nothing and takes no lock. The packed layout has no such lock.
 
 ### Writing one path
 
@@ -836,16 +853,27 @@ for local mirrors.
 
   A copy that is gone, different or unreadable stays `lost`, which is neither a
   finding nor a failure, so `verify ack` stays quiet about it. A root or a
-  connection that is gone ends the pass, as for any copy. A row stays `lost` while
-  a committing, live, displacing or displaced row is or may be at its place, and
-  while a sync of its volume to the destination runs or has run since the pass
-  looked at the copy: that sync planned from the row as `lost`. The take-back
-  statement checks committing, live and displacing rows through their partial
-  indexes. A `displaced` row in history is checked when the pass lists the `lost`
-  rows: a place in history gets no new version once its run is over, so only the
-  pass can still fill it, and it takes back one row per place, the newer first.
-  The take-back happens before the pass judges a standing alarm. A mirror that
-  lost every copy still gets a recorded pass.
+  connection that is gone ends the pass, as for any copy.
+
+  A pass looks at a copy and reads it without the volume's lock. It takes the row
+  back under that lock (section 4), without waiting for it, and after one more
+  look at size and mtime: a sync may have moved the copy since the read. While a
+  sync holds the lock, the copy stays `lost` until the next pass. A sync that
+  came and went in between either wrote the path again, and its row is in the
+  way, or left the place empty or different, which the second look finds.
+
+  A row stays `lost` while a committing, live, displacing or displaced row is or
+  may be at its place. The take-back statement checks committing, live and
+  displacing rows through their partial indexes. A `displaced` row in history is
+  checked when the pass lists the `lost` rows: one sync writes a place in history,
+  once, so only the pass can still fill it, and it takes back one row per place,
+  the newer first. The take-back happens before the pass judges a standing alarm.
+
+  A mirror with no `live` or `displaced` row is looked at before a run is
+  recorded. A pass that finds no copy proves nothing, so it records none and
+  only judges the standing alarm: a successful run would end the failure of the
+  pass that found the loss. It is recorded when a copy is back, or when the look
+  fails.
 
   Findings latch the existing destination alarm, also when the pass aborts
   after recording them, and mark the affected rows `lost` — only while the row
