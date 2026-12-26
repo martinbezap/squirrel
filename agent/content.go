@@ -147,8 +147,9 @@ func (sess *peerSession) unmarkLanded(rel string) {
 // commits reports whether /close records a live row for path. A failed
 // close comes from an initiator that gave up mid-flight and cannot say
 // what landed, so it commits only the paths an upload materialised with
-// verified bytes; any other close commits every path expecting bytes and
-// relies on failedPaths for the ones that did not verify.
+// verified bytes and the folder still holds; any other close commits every
+// path expecting bytes and relies on failedPaths for the ones that did not
+// verify.
 func (sess *peerSession) commits(path string, entry *sessionEntry, status string) bool {
 	if !materializesAtPath(entry.disposition) {
 		return false
@@ -158,8 +159,23 @@ func (sess *peerSession) commits(path string, entry *sessionEntry, status string
 	}
 	sess.landedMu.Lock()
 	defer sess.landedMu.Unlock()
-	_, ok := sess.landed[path]
-	return ok
+	_, landed := sess.landed[path]
+	return landed && stillHolds(filepath.Join(sess.volume.Path, path), entry)
+}
+
+// stillHolds reports whether abs is still the file entry describes. A time
+// other than the declared one, as where the file system rounds it or the
+// initiator declared none, leaves the answer to the content.
+func stillHolds(abs string, entry *sessionEntry) bool {
+	info, err := os.Lstat(abs)
+	if err != nil || !info.Mode().IsRegular() || info.Size() != entry.size {
+		return false
+	}
+	if entry.mtimeNs != 0 && info.ModTime().UnixNano() == entry.mtimeNs {
+		return true
+	}
+	digest, err := hashOnDisk(abs)
+	return err == nil && bytesEqual(digest, entry.blake3)
 }
 
 // errRejected marks a failure the *caller's bytes* caused — a body that is

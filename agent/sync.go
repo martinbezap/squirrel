@@ -132,7 +132,8 @@ type peerSession struct {
 	// endReason is the run's error text when the receiver ends the session.
 	endReason string
 	// landedMu guards landed: the paths an upload materialised with bytes
-	// that hashed to their digest. A failed close commits exactly these.
+	// that hashed to their digest. A failed close commits those of them
+	// that the folder still holds.
 	landedMu sync.Mutex
 	landed   map[string]struct{}
 }
