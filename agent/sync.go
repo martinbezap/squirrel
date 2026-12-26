@@ -1317,41 +1317,49 @@ func (r *peerSyncRouter) preStageConflicts(ctx context.Context, sess *peerSessio
 	for _, path := range sess.conflictOrder {
 		entry := sess.dispositions[path]
 		preservedRel := filepath.ToSlash(filepath.Join(confSubdir, path))
-		srcAbs := filepath.Join(sess.volume.Path, path)
-		dstAbs := filepath.Join(sess.volume.Path, preservedRel)
 		// Re-hash the still-live bytes before moving them. classify (or
 		// the supersede downgrade) recorded priorRow.Blake3 from the
 		// index; if the on-disk bytes drifted out-of-band the preserved
 		// row must describe what is actually moved, not the stale digest.
-		conflictRow, err := r.conflictRowForPreStage(sess, path, srcAbs, preservedRel, entry)
+		conflictRow, err := r.conflictRowForPreStage(sess, path, filepath.Join(sess.volume.Path, path), preservedRel, entry)
 		if err != nil {
 			return err
 		}
-		if err := os.MkdirAll(filepath.Dir(dstAbs), 0o755); err != nil {
-			return fmt.Errorf("mkdir conflicts for %s: %w", path, err)
-		}
-		// The freeze makes the next cadence tick refuse a divergent
-		// re-assertion instead of minting another `.squirrel-conflicts/`
-		// copy (#158, F27). The winner is the initiator's bytes (landing
-		// live on /close); the loser is the prior row. Idempotent: a path
-		// already frozen keeps its original latch.
-		if err := r.srv.store.RaiseContested(ctx, store.ContestedPath{
-			VolumeID:        sess.volumeID,
-			Path:            path,
-			LiveBlake3:      entry.blake3,
-			PreservedBlake3: entry.priorRow.Blake3,
-			PeerNodeID:      sess.peerNodeID,
-			RaisedRunID:     sess.receiverRunID,
-		}); err != nil {
-			return fmt.Errorf("raise contested for %s: %w", path, err)
-		}
-		if err := r.unlistAndMove(ctx, sess, path, dstAbs); err != nil {
+		if err := r.keepAsConflict(ctx, sess, path, entry.blake3, conflictRow, priorProvenance(entry.priorRow)); err != nil {
 			return err
 		}
-		if err := r.srv.store.RecordConflictPreStage(ctx, path, conflictRow, priorProvenance(entry.priorRow)); err != nil {
-			return fmt.Errorf("record conflict pre-stage for %s: %w", path, err)
-		}
 		entry.preservedAtPath = preservedRel
+	}
+	return nil
+}
+
+// keepAsConflict freezes path, moves its file to row.Path and records row for
+// it. winner is the sender's version, prov the origin of the one kept.
+func (r *peerSyncRouter) keepAsConflict(ctx context.Context, sess *peerSession, path string, winner []byte, row store.FileRow, prov *store.Provenance) error {
+	dstAbs := filepath.Join(sess.volume.Path, row.Path)
+	if err := os.MkdirAll(filepath.Dir(dstAbs), 0o755); err != nil {
+		return fmt.Errorf("mkdir conflicts for %s: %w", path, err)
+	}
+	// The freeze makes the next cadence tick refuse a divergent
+	// re-assertion instead of minting another `.squirrel-conflicts/`
+	// copy (#158, F27). The winner is the initiator's bytes (landing
+	// live on /close). Idempotent: a path already frozen keeps its
+	// original latch.
+	if err := r.srv.store.RaiseContested(ctx, store.ContestedPath{
+		VolumeID:        sess.volumeID,
+		Path:            path,
+		LiveBlake3:      winner,
+		PreservedBlake3: row.Blake3,
+		PeerNodeID:      sess.peerNodeID,
+		RaisedRunID:     sess.receiverRunID,
+	}); err != nil {
+		return fmt.Errorf("raise contested for %s: %w", path, err)
+	}
+	if err := r.unlistAndMove(ctx, sess, path, dstAbs); err != nil {
+		return err
+	}
+	if err := r.srv.store.RecordConflictPreStage(ctx, path, row, prov); err != nil {
+		return fmt.Errorf("record conflict pre-stage for %s: %w", path, err)
 	}
 	return nil
 }
