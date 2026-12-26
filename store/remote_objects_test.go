@@ -62,8 +62,8 @@ func TestRemoteObjectRoundTrip(t *testing.T) {
 		t.Fatalf("fresh upload already verified: %+v", got.VerifiedAtNs)
 	}
 
-	if _, err := s.MarkRemoteObjectVerified(ctx, contentID, "bucket-a", 12345, false); err != nil {
-		t.Fatalf("MarkRemoteObjectVerified: %v", err)
+	if _, err := s.MarkUploadVerified(ctx, ListedUpload{Kind: ObjectUpload, ID: contentID, Destination: "bucket-a"}, 12345); err != nil {
+		t.Fatalf("MarkUploadVerified: %v", err)
 	}
 	got, err = s.GetRemoteObject(ctx, contentID, "bucket-a")
 	if err != nil {
@@ -296,7 +296,7 @@ func TestGetRemoteObjectNotFound(t *testing.T) {
 	if !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("err = %v, want sql.ErrNoRows", err)
 	}
-	if stamped, err := s.MarkRemoteObjectVerified(ctx, 1, "bucket-a", 1, false); err != nil || stamped {
-		t.Fatalf("MarkRemoteObjectVerified of a missing pair = %v, %v, want no stamp", stamped, err)
+	if stamped, err := s.MarkUploadVerified(ctx, ListedUpload{Kind: ObjectUpload, ID: 1, Destination: "bucket-a"}, 1); err != nil || stamped {
+		t.Fatalf("MarkUploadVerified of a missing pair = %v, %v, want no stamp", stamped, err)
 	}
 }

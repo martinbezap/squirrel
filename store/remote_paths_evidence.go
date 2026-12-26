@@ -17,6 +17,9 @@ type StoredRemotePath struct {
 	Volume   string
 	// Verified is whether the row records a standing verification.
 	Verified bool
+	// Superseded is set on a lost row whose path a later row took with other
+	// content.
+	Superseded bool
 }
 
 // ListStoredRemotePaths returns every live and displaced row on the
@@ -34,11 +37,21 @@ func (s *Store) ListStoredContentCopies(ctx context.Context, destination string,
 }
 
 func (s *Store) storedRemotePaths(ctx context.Context, where string, args ...any) ([]StoredRemotePath, error) {
-	return queryRows(ctx, s.db, `
+	return queryStoredRemotePaths(ctx, s.db, where, args...)
+}
+
+func queryStoredRemotePaths(ctx context.Context, db rowsQuerier, where string, args ...any) ([]StoredRemotePath, error) {
+	return queryRows(ctx, db, `
 		SELECT rp.id, rp.content_id, rp.written_run_id,
 		       rp.state, rp.displaced_run_id, rp.mtime_ns, rp.checksum,
 		       CASE fo.path WHEN '' THEN rp.name ELSE fo.path || '/' || rp.name END,
-		       c.size_bytes, c.blake3, v.id, v.name, rp.verified_at_ns IS NOT NULL
+		       c.size_bytes, c.blake3, v.id, v.name, rp.verified_at_ns IS NOT NULL,
+		       CASE WHEN rp.state = 'lost' AND rp.displaced_run_id IS NULL THEN EXISTS (
+		           SELECT 1 FROM files other CROSS JOIN remote_paths later ON later.content_id = other.content_id
+		           WHERE other.folder_id = rp.folder_id AND other.name = rp.name AND other.content_id <> rp.content_id
+		             AND later.folder_id = rp.folder_id AND later.name = rp.name
+		             AND later.destination = rp.destination AND later.id > rp.id
+		       ) ELSE 0 END
 		FROM remote_paths rp
 		JOIN folders fo ON fo.id = rp.folder_id
 		JOIN volumes v ON v.id = fo.volume_id
@@ -49,7 +62,7 @@ func (s *Store) storedRemotePaths(ctx context.Context, where string, args ...any
 		var r StoredRemotePath
 		err := sc.Scan(&r.ID, &r.ContentID, &r.WrittenRunID,
 			&r.State, &r.DisplacedRunID, &r.MtimeNs, &r.Checksum,
-			&r.Path, &r.SizeBytes, &r.Blake3, &r.VolumeID, &r.Volume, &r.Verified)
+			&r.Path, &r.SizeBytes, &r.Blake3, &r.VolumeID, &r.Volume, &r.Verified, &r.Superseded)
 		return r, err
 	}, args...)
 }
@@ -114,6 +127,14 @@ func (s *Store) ListLostRemotePaths(ctx context.Context, destination string) ([]
 	return rows, err
 }
 
+// ListLostRemotePathsAt returns the lost rows of the versions that stood at rel
+// in the volume's mirrored tree.
+func (s *Store) ListLostRemotePathsAt(ctx context.Context, destination string, volumeID int64, rel string) ([]StoredRemotePath, error) {
+	folder, name := splitFilePath(rel)
+	return s.storedRemotePaths(ctx, `rp.destination = ? AND rp.state = 'lost' AND rp.displaced_run_id IS NULL
+		AND v.id = ? AND fo.path = ? AND rp.name = ?`, destination, volumeID, folder, name)
+}
+
 // TakeBackRemotePath returns a lost row whose version is at its place again to
 // live, or to displaced for one in history, and reports whether it did.
 // checksum is the BLAKE3 a read of the copy just confirmed; empty, where nothing
@@ -137,7 +158,7 @@ func (s *Store) TakeBackRemotePath(ctx context.Context, id int64, checksum strin
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE remote_paths AS rp
 		SET state = CASE WHEN displaced_run_id IS NULL THEN 'live' ELSE 'displaced' END,
-		    checksum_algo = COALESCE(checksum_algo, ?), checksum = COALESCE(checksum, ?), verified_at_ns = ?
+		    checksum_algo = COALESCE(checksum_algo, ?), checksum = COALESCE(checksum, ?), verified_at_ns = ?, lost_run_id = NULL
 		WHERE id = ? AND state = 'lost' AND (? IS NOT NULL OR checksum IS NULL) AND `+lostPlaceFree,
 		algo, sum, verified, id, sum)
 	if err != nil {
@@ -189,8 +210,8 @@ func (s *Store) loseRemotePath(ctx context.Context, id int64, state string, alar
 		}
 	}
 	res, err := tx.ExecContext(ctx, `
-		UPDATE remote_paths SET state = 'lost' WHERE id = ? AND state = ? AND state IN ('live', 'displacing', 'displaced')
-	`, id, state)
+		UPDATE remote_paths SET state = 'lost', lost_run_id = ? WHERE id = ? AND state = ? AND state IN ('live', 'displacing', 'displaced')
+	`, alarm.RaisedRunID, id, state)
 	if err != nil {
 		return false, false, fmt.Errorf("mark remote path %d lost: %w", id, err)
 	}
@@ -226,6 +247,37 @@ const unheldLostFilter = `rp.destination = ?1 AND rp.state = 'lost'
 // live or displaced row on it holds: the copies it lost and has not got back.
 func (s *Store) ListUnheldLostPaths(ctx context.Context, destination string) ([]StoredRemotePath, error) {
 	return s.storedRemotePaths(ctx, unheldLostFilter, destination)
+}
+
+// unshownLostFilter selects the unheld lost rows of destination ?1 whose loss no
+// finished verify pass reported. A row lost before rows recorded their run is
+// none of them.
+const unshownLostFilter = unheldLostFilter + ` AND rp.lost_run_id IS NOT NULL AND NOT ` + lossReported
+
+// uncoveredLostFilter selects the unheld lost rows of destination ?1 that no
+// operator's clear of its alarm covered: none came after the first verify pass
+// to report the loss.
+const uncoveredLostFilter = unheldLostFilter + ` AND NOT EXISTS (
+		SELECT 1 FROM runs_audit cleared
+		WHERE cleared.transition = '` + TransitionAlarmClear + `' AND cleared.operator IS NOT NULL
+		  AND cleared.note = 'destination=' || ?1
+		  AND cleared.at_ns >= COALESCE((SELECT MIN(at_ns) FROM runs_audit
+		      WHERE run_id = rp.lost_run_id AND transition = '` + TransitionVerifyDestination + `'), 0)
+	)`
+
+// ListUnshownLostPaths returns the destination's unheld lost rows whose loss no
+// finished verify pass reported, those of the pass runID aside.
+func (s *Store) ListUnshownLostPaths(ctx context.Context, destination string, runID int64) ([]StoredRemotePath, error) {
+	return s.storedRemotePaths(ctx, unshownLostFilter+` AND rp.lost_run_id <> ?2`, destination, runID)
+}
+
+// SetRemotePathLostRun puts runID, of a verify pass about to name it, on a lost
+// row.
+func (s *Store) SetRemotePathLostRun(ctx context.Context, id, runID int64) error {
+	if _, err := s.db.ExecContext(ctx, `UPDATE remote_paths SET lost_run_id = ? WHERE id = ? AND state = 'lost'`, runID, id); err != nil {
+		return fmt.Errorf("put run %d on lost remote path %d: %w", runID, id, err)
+	}
+	return nil
 }
 
 // ListUnacknowledgedLosses returns the volume's unheld lost rows on the

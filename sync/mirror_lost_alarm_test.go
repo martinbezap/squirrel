@@ -55,8 +55,8 @@ func (f *mirrorFixture) failedPush(t *testing.T) {
 }
 
 // TestSyncRaisesTheAlarmForALostLastCopy: a sync that finds the only copy of
-// an offloaded file gone latches the alarm, which a clean verify pass keeps
-// and `verify ack` ends.
+// an offloaded file gone latches the alarm, which a verify pass names and
+// `verify ack` then ends.
 func TestSyncRaisesTheAlarmForALostLastCopy(t *testing.T) {
 	f := offloadedMirror(t)
 	f.loseOnlyCopy(t)
@@ -72,13 +72,10 @@ func TestSyncRaisesTheAlarmForALostLastCopy(t *testing.T) {
 	if level := f.statusLevel(t); level != status.LevelCritical {
 		t.Errorf("status = %v, want red", level)
 	}
-	found := f.verify(t)
-	if !found.Clean() || found.AlarmCleared || found.AlarmKept == "" {
-		t.Errorf("verify = %+v, want a clean pass that keeps the alarm", found)
-	}
+	f.verifyNames(t, "pics/a.txt")
 	f.wantAlarm(t, true)
 
-	if _, err := f.store.ClearDestinationAlarm(context.Background(), "usb", found.RunID, "tester"); err != nil {
+	if _, err := f.store.AcknowledgeDestinationAlarm(context.Background(), "usb", "tester"); err != nil {
 		t.Fatalf("verify ack: %v", err)
 	}
 	f.mustPush(t)
@@ -386,9 +383,8 @@ func TestALossThatASyncCouldNotRepairRaisesTheAlarmOnceTheFileIsGone(t *testing.
 			if level := f.statusLevel(t); level != status.LevelCritical {
 				t.Errorf("status = %v, want red", level)
 			}
-			if rep := f.verify(t); rep.AlarmCleared || rep.AlarmKept == "" {
-				t.Errorf("verify = %+v, want the alarm kept", rep)
-			}
+			f.verifyNames(t, "pics/a.txt")
+			f.wantAlarm(t, true)
 		})
 	}
 }
@@ -434,13 +430,8 @@ func TestALossThatASyncRepairsLaterRaisesNoAlarm(t *testing.T) {
 // ackAlarm is `squirrel verify ack <destination>`.
 func ackAlarm(t *testing.T, s *store.Store, destination string) {
 	t.Helper()
-	ctx := context.Background()
-	alarm, err := s.GetDestinationAlarm(ctx, destination)
-	if err != nil {
-		t.Fatalf("no alarm to acknowledge: %v", err)
-	}
-	if _, err := s.ClearDestinationAlarm(ctx, destination, alarm.RaisedRunID, "tester"); err != nil {
-		t.Fatal(err)
+	if _, err := s.AcknowledgeDestinationAlarm(context.Background(), destination, "tester"); err != nil {
+		t.Fatalf("verify ack: %v", err)
 	}
 }
 
@@ -518,6 +509,7 @@ func TestAFileThatLeftWhileTheAckRanRaisesTheAlarm(t *testing.T) {
 	}, crashBefore); err == nil {
 		t.Fatal("push survived the crash")
 	}
+	f.verifyNames(t, "pics/a.txt")
 	f.remove(t, f.source("a.txt"))
 	run, err := f.store.BeginIndexRun(ctx, store.RunKindIndex, f.volumeID(t), false)
 	if err != nil {
@@ -529,9 +521,6 @@ func TestAFileThatLeftWhileTheAckRanRaisesTheAlarm(t *testing.T) {
 		}
 	}
 	if _, err := f.store.MarkMissing(ctx, f.volumeID(t), run); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.store.RaiseDestinationAlarm(ctx, "usb", store.AlarmKindVerifyMismatch, "another loss", run); err != nil {
 		t.Fatal(err)
 	}
 	ackAlarm(t, f.store, "usb")

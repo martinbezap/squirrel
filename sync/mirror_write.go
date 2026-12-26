@@ -466,6 +466,9 @@ func (w *mirrorWriter) displace(ctx context.Context, rel string) error {
 			return err
 		}
 	}
+	if err := w.takeBackLost(ctx, rel, e); err != nil {
+		return err
+	}
 	if live, ok := w.liveAt(rel); ok {
 		if matchesRecord(e, live) {
 			return w.moveRecorded(ctx, rel, []int64{live.ID})

@@ -500,7 +500,8 @@ func (f *mirrorFixture) passUpToItsOutcome(t *testing.T) RemoteVerifyReport {
 
 // TestVerifyMirrorLossStandsWithoutARecordedOutcome: a pass interrupted after
 // it marked a copy, with nothing recorded at its end, leaves the alarm, the
-// demoted evidence and a red status, and the next pass keeps all three.
+// demoted evidence and a red status, and the next pass names the copy and keeps
+// all three.
 func TestVerifyMirrorLossStandsWithoutARecordedOutcome(t *testing.T) {
 	ctx := context.Background()
 	f := offloadedMirror(t)
@@ -522,8 +523,8 @@ func TestVerifyMirrorLossStandsWithoutARecordedOutcome(t *testing.T) {
 		}
 	}
 	wantRed()
-	if rep := f.verify(t); !rep.Clean() || rep.AlarmCleared {
-		t.Errorf("next pass = %+v, want a clean one that keeps the alarm", rep)
+	if rep := f.verifyNames(t, "pics/a.txt"); rep.AlarmCleared {
+		t.Errorf("next pass = %+v, want the alarm kept", rep)
 	}
 	wantRed()
 }
@@ -594,7 +595,7 @@ func TestVerifyMirrorAcknowledgedLossStaysQuiet(t *testing.T) {
 	if !found.AlarmRaised {
 		t.Fatalf("rep = %+v, want the alarm raised", found)
 	}
-	if _, err := f.store.ClearDestinationAlarm(ctx, "usb", found.RunID, "tester"); err != nil {
+	if _, err := f.store.AcknowledgeDestinationAlarm(ctx, "usb", "tester"); err != nil {
 		t.Fatalf("verify ack: %v", err)
 	}
 

@@ -194,6 +194,25 @@ func TestStandingVerifyFailuresReportsALoss(t *testing.T) {
 	}
 }
 
+// A pass in which every object and pack is an acknowledged loss confirms
+// nothing: what stands stays, and it dates no check.
+func TestVerifyHistoryOfAPassWithOnlyAcknowledgedLosses(t *testing.T) {
+	s := openTestStore(t)
+	recordVerifyPass(t, s, "disk", recordedPass{lostObject, RunStatusPartial})
+	recordVerifyPass(t, s, "disk", recordedPass{
+		"objects=1 verified=0 packs=1 unchecked=0 paths=0 acknowledged=2", RunStatusSuccess})
+
+	wantStanding(t, s, "reason partial")
+	history, err := s.VerifyHistory(context.Background())
+	if err != nil || len(history.Checked) != 0 {
+		t.Fatalf("checked = %v, %v; want no successful check", history.Checked, err)
+	}
+
+	recordVerifyPass(t, s, "disk", recordedPass{
+		"objects=2 verified=1 packs=1 unchecked=0 paths=0 acknowledged=2", RunStatusSuccess})
+	wantStanding(t, s, "")
+}
+
 // Destinations whose names share a prefix answer only for themselves.
 func TestStandingVerifyFailuresKeepsDestinationsApart(t *testing.T) {
 	s := openTestStore(t)

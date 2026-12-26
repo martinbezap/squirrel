@@ -71,12 +71,8 @@ func TestDestinationAlarmLifecycle(t *testing.T) {
 	}
 
 	// Clear via ack: recorded against the raising run, tagged operator.
-	cleared, err := s.ClearDestinationAlarm(ctx, "offsite", first, "alice")
-	if err != nil {
-		t.Fatalf("ClearDestinationAlarm: %v", err)
-	}
-	if !cleared {
-		t.Fatal("ClearDestinationAlarm reported no active alarm")
+	if _, err := s.AcknowledgeDestinationAlarm(ctx, "offsite", "alice"); err != nil {
+		t.Fatalf("AcknowledgeDestinationAlarm: %v", err)
 	}
 	if _, err := s.GetDestinationAlarm(ctx, "offsite"); !IsNotFound(err) {
 		t.Fatalf("alarm still present after clear: %v", err)
@@ -98,19 +94,14 @@ func TestDestinationAlarmLifecycle(t *testing.T) {
 		t.Fatal("no alarm-clear audit row against the raising run")
 	}
 
-	// Clearing an already-clear destination reports false and writes nothing.
-	cleared, err = s.ClearDestinationAlarm(ctx, "offsite", first, "alice")
-	if err != nil {
-		t.Fatalf("second clear: %v", err)
-	}
-	if cleared {
-		t.Fatal("second clear reported an active alarm")
+	if _, err := s.AcknowledgeDestinationAlarm(ctx, "offsite", "alice"); !IsNotFound(err) {
+		t.Fatalf("second acknowledgement = %v, want not found", err)
 	}
 }
 
 // TestAnAutomaticClearLeavesTheAlarmOverAWithdrawnUpload: while an upload with
 // a fingerprint has no verification, the clear a pass makes leaves the alarm
-// and an operator's clears it.
+// and an operator's acknowledgement clears it.
 func TestAnAutomaticClearLeavesTheAlarmOverAWithdrawnUpload(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()
@@ -124,11 +115,11 @@ func TestAnAutomaticClearLeavesTheAlarmOverAWithdrawnUpload(t *testing.T) {
 		t.Fatalf("RaiseDestinationAlarm: %v", err)
 	}
 
-	if cleared, err := s.ClearDestinationAlarm(ctx, "offsite", runID, ""); err != nil || cleared {
+	if cleared, err := s.ClearDestinationAlarm(ctx, "offsite", runID); err != nil || cleared {
 		t.Fatalf("automatic clear = %t, %v; want the alarm left", cleared, err)
 	}
-	if cleared, err := s.ClearDestinationAlarm(ctx, "offsite", runID, "alice"); err != nil || !cleared {
-		t.Fatalf("ack = %t, %v; want the alarm cleared", cleared, err)
+	if _, err := s.AcknowledgeDestinationAlarm(ctx, "offsite", "alice"); err != nil {
+		t.Fatalf("ack = %v; want the alarm cleared", err)
 	}
 }
 

@@ -500,7 +500,7 @@ is treated as changed behind squirrel's back: its row becomes `lost` and the pat
 ### A loss a push finds
 
 A push that marks a recorded version `lost` may be the only one to see the
-loss: later verify passes report nothing for a `lost` row. So a `lost` version
+loss, and the next `verify` reports it ("Verify", section 6). A `lost` version
 whose content no `present` file of the volume outside the reserved subtrees
 holds, and no push can therefore write again, latches the destination's alarm,
 the one a verify finding latches. Content the volume still holds, at any path,
@@ -581,6 +581,11 @@ out of the batch, and the others go on.
         runs_audit note report.
 
      A record never claims history holds bytes it doesn't.
+   - **No live row, and a `lost` row's size and mtime match the file:** the
+     push reads the file, over sftp too. When its BLAKE3 is the lost row's,
+     the row is taken back as `live` and the entry moves as that record. So a
+     lost copy that is back stays on record when a new file takes its path.
+     Other bytes, and a file that can't be read, move as unrecorded bytes.
    - **It is a directory** a file replaced: every live row under it becomes
      `displacing`, the directory moves, and they become `displaced` after the
      flush; a row whose bytes changed becomes `lost` first.
@@ -829,8 +834,8 @@ for local mirrors.
   can't be read any more, the pass stops at once. A copy that reads as missing
   is recorded as such only once its volume's marker has been read again.
 
-  A copy is marked `lost` and the alarm raised in one transaction, since later
-  passes report nothing for a `lost` row. A clean pass keeps the alarm while a
+  A copy is marked `lost` and the alarm raised in one transaction, so no loss
+  is on record without it. A clean pass keeps the alarm while a
   `lost` row's content is in no `live` or `displaced` row on the destination: a
   push has to write it again, a pass has to find the copy back, or `verify ack`
   clears the alarm. A push raises the same alarm for a loss it finds itself ("A
@@ -855,8 +860,25 @@ for local mirrors.
     have found damage behind the same size and mtime.
 
   A copy that is gone, different or unreadable stays `lost`, which is neither a
-  finding nor a failure, so `verify ack` stays quiet about it. A root or a
-  connection that is gone ends the pass, as for any copy.
+  finding nor a failure once a finished pass has reported it, so `verify ack`
+  stays quiet about it. A root or a connection that is gone ends the pass, as for
+  any copy.
+
+  **`verify ack` covers what a finished pass reported.** A `lost` row carries
+  `lost_run_id`, the run that marked it. A pass writes its audit entry after its
+  findings, so a loss a push found, or one a pass recorded before it was killed,
+  has no report. Every pass lists such a row as missing while no `live` or
+  `displaced` row holds its content, puts its own run on it and raises the alarm,
+  and `verify ack` changes nothing while one exists (tested). A row lost before
+  rows carried a run blocks nothing.
+
+  `verify ack` names each unheld `lost` row that no earlier operator's clear came
+  after the report of (tested). A lost row whose place a later row took with
+  other content reads as an earlier version of the path, one line per path with
+  their number, so a good file at the path does not look like the finding
+  (tested). Installing a snapshot puts the recovery's run on every `lost` row:
+  the snapshot's reports and acknowledgements may be out of date, so the next
+  pass lists each row again (tested).
 
   A pass looks at a copy and reads it without the volume's lock. It takes the row
   back under that lock (section 4), without waiting for it, and after one more
@@ -875,8 +897,8 @@ for local mirrors.
   A mirror with no `live` or `displaced` row is looked at before a run is
   recorded. A pass that finds no copy proves nothing, so it records none and
   only judges the standing alarm: a successful run would end the failure of the
-  pass that found the loss. It is recorded when a copy is back, or when the look
-  fails.
+  pass that found the loss. It is recorded when a copy is back, when a loss is
+  still to report, or when the look fails.
 
   Findings latch the existing destination alarm, also when the pass aborts
   after recording them, and mark the affected rows `lost` — only while the row

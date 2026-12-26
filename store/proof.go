@@ -2,8 +2,10 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"path/filepath"
+	"slices"
 )
 
 // withdrawProof clears the times that make records count: the offload gate and
@@ -13,6 +15,13 @@ var withdrawProof = []string{
 	`UPDATE remote_objects SET verified_at_ns = NULL`,
 	`UPDATE remote_packs SET verified_at_ns = NULL`,
 	`UPDATE remote_paths SET verified_at_ns = NULL`,
+}
+
+// withdrawAcknowledgements clears every acknowledgement of a loss: a copy can
+// have come back and been lost again after the snapshot.
+var withdrawAcknowledgements = []string{
+	`UPDATE remote_objects SET loss_acknowledged_at_ns = NULL`,
+	`UPDATE remote_packs SET loss_acknowledged_at_ns = NULL`,
 }
 
 // PrepareSnapshotInstall writes the index snapshot at snapshot to path, a new
@@ -34,13 +43,11 @@ func PrepareSnapshotInstall(ctx context.Context, snapshot, path, note string) (i
 		return 0, fmt.Errorf("begin preparing the index: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	for _, statement := range withdrawProof {
-		if _, err := tx.ExecContext(ctx, statement); err != nil {
-			return 0, fmt.Errorf("withdraw proof: %w", err)
-		}
-	}
 	runID, err := recordAuditRunTx(ctx, tx, TransitionRecoverIndex, note)
 	if err != nil {
+		return 0, err
+	}
+	if err := withdrawForInstall(ctx, tx, runID); err != nil {
 		return 0, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -61,6 +68,30 @@ func copySnapshot(ctx context.Context, snapshot, path string) error {
 	defer source.Close()
 	if _, err := source.ExecContext(ctx, `VACUUM INTO ?`, path); err != nil {
 		return fmt.Errorf("copy snapshot %s: %w", snapshot, err)
+	}
+	return nil
+}
+
+// withdrawForInstall runs the statements the snapshot's schema version takes:
+// one from before version 36 records no losses. Losses stay, their
+// acknowledgements go, and lost mirror rows take the recovery's run, so the next
+// verify names them.
+func withdrawForInstall(ctx context.Context, tx *sql.Tx, runID int64) error {
+	var recordsLosses bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pragma_table_info('remote_objects') WHERE name = 'loss_acknowledged_at_ns')`).Scan(&recordsLosses); err != nil {
+		return fmt.Errorf("look for recorded losses: %w", err)
+	}
+	statements := withdrawProof
+	if recordsLosses {
+		statements = slices.Concat(withdrawProof, withdrawAcknowledgements)
+		if _, err := tx.ExecContext(ctx, `UPDATE remote_paths SET lost_run_id = ? WHERE state = 'lost'`, runID); err != nil {
+			return fmt.Errorf("put the recovery's run on lost mirror copies: %w", err)
+		}
+	}
+	for _, statement := range statements {
+		if _, err := tx.ExecContext(ctx, statement); err != nil {
+			return fmt.Errorf("withdraw proof: %w", err)
+		}
 	}
 	return nil
 }

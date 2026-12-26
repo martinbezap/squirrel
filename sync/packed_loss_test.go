@@ -1,0 +1,466 @@
+package sync
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/mbertschler/squirrel/status"
+	"github.com/mbertschler/squirrel/store"
+)
+
+// verifyLost runs one verify pass that is expected to find something wrong, or
+// to be clean.
+func (f *nativeContentFixture) verifyLost(t *testing.T, clean bool) RemoteVerifyReport {
+	t.Helper()
+	rep := f.verify(t)
+	if rep.Clean() != clean {
+		t.Fatalf("verify = %+v, want clean = %t", rep, clean)
+	}
+	return rep
+}
+
+// ack acknowledges the alarm of vault and returns how many losses it covered.
+func (f *nativeContentFixture) ack(t *testing.T) int {
+	t.Helper()
+	losses, err := f.store.AcknowledgeDestinationAlarm(context.Background(), "vault", "tester")
+	if err != nil {
+		t.Fatalf("verify ack: %v", err)
+	}
+	return len(losses)
+}
+
+// ackRefused checks that an acknowledgement changes nothing while vault has a
+// loss no finished verify reported.
+func (f *nativeContentFixture) ackRefused(t *testing.T) {
+	t.Helper()
+	if _, err := f.store.AcknowledgeDestinationAlarm(context.Background(), "vault", "tester"); !errors.Is(err, store.ErrUnreportedLoss) {
+		t.Fatalf("verify ack = %v, want ErrUnreportedLoss", err)
+	}
+	f.wantAlarm(t, true)
+}
+
+func known(rep RemoteVerifyReport) int { return len(rep.Acknowledged) + len(rep.PacksAcknowledged) }
+
+// freed is a packed destination holding the only copy of a.txt, in each way it
+// can.
+func freed(t *testing.T, threshold string, encrypted bool) *nativeContentFixture {
+	t.Helper()
+	f := setupNativeContentFixture(t, localContent, threshold)
+	if encrypted {
+		f.encrypt(t)
+	}
+	f.write(t, "a.txt", "alpha")
+	f.index(t)
+	f.mustInit(t)
+	offloadFile(t, f.store, f.volumeID(t), f.src, "a.txt")
+	return f
+}
+
+// TestAnAcknowledgedPackedLossRaisesNoMoreAlarms: after `verify ack`, further
+// passes and syncs raise nothing, a pass still names the loss and is clean, and
+// the lost copy counts nowhere.
+func TestAnAcknowledgedPackedLossRaisesNoMoreAlarms(t *testing.T) {
+	for name, threshold := range packedShapes {
+		for layout, encrypted := range map[string]bool{"packed": false, "encrypted": true} {
+			t.Run(layout+"/"+name, func(t *testing.T) {
+				f := freed(t, threshold, encrypted)
+				f.loseArtifacts(t)
+				f.verifyLost(t, false)
+				f.wantAlarm(t, true)
+				if n := f.ack(t); n != 1 {
+					t.Fatalf("acknowledged %d losses, want 1", n)
+				}
+
+				for range 2 {
+					f.mustPush(t)
+					rep := f.verifyLost(t, true)
+					if known(rep) != 1 || rep.AlarmRaised || rep.Unchecked != 0 {
+						t.Fatalf("verify = %+v, want the loss named and nothing else", rep)
+					}
+					f.wantAlarm(t, false)
+				}
+
+				for _, c := range f.vector(t) {
+					if c.VerifyMethod != store.VerifyMethodPresenceSize {
+						t.Errorf("evidence = %+v, want it demoted by the loss", c)
+					}
+				}
+				if level := f.statusLevel(t); level != status.LevelWarn {
+					t.Errorf("status = %v, want amber: nothing on the destination is confirmed", level)
+				}
+				f.write(t, "a.txt", "alpha")
+				f.index(t)
+				if n := f.eligible(t); n != 0 {
+					t.Errorf("offload counts %d file(s) as safe on the lost copy, want none", n)
+				}
+			})
+		}
+	}
+}
+
+// TestAnAcknowledgedUnreadableCopyRaisesNoAlarm: a lost copy that is there
+// again but can't be read fails the pass, as any unreadable file does, and
+// stays known.
+func TestAnAcknowledgedUnreadableCopyRaisesNoAlarm(t *testing.T) {
+	f := freed(t, "1B", false)
+	putBack := f.loseArtifacts(t)
+	f.verifyLost(t, false)
+	f.ack(t)
+	putBack()
+	unreadable(t, f.objectPath("alpha"))
+
+	rep, err := VerifyRemote(context.Background(), f.store, f.pair.Destination)
+
+	if err == nil || !rep.Clean() || known(rep) != 1 {
+		t.Errorf("verify = %+v, %v; want the pass failed and the loss named", rep, err)
+	}
+	f.wantAlarm(t, false)
+}
+
+// twoLosable pushes a.txt and b.txt in two pushes and frees both, so that each
+// can be lost alone. lose moves the artifact of one aside.
+func twoLosable(t *testing.T, threshold string) (f *nativeContentFixture, lose func(name string) (putBack func())) {
+	t.Helper()
+	f, _ = pushed(t, threshold, map[string]string{"a.txt": "alpha"})
+	f.write(t, "b.txt", "beta")
+	f.index(t)
+	f.mustPush(t)
+	artifacts := map[string]string{}
+	for _, name := range []string{"a.txt", "b.txt"} {
+		row := f.row(t, name)
+		offloadFile(t, f.store, f.volumeID(t), f.src, name)
+		if threshold == "1B" {
+			artifacts[name] = f.objectPath(map[string]string{"a.txt": "alpha", "b.txt": "beta"}[name])
+			continue
+		}
+		member, err := f.store.GetPackMember(context.Background(), row.ContentID, "vault")
+		if err != nil {
+			t.Fatal(err)
+		}
+		pack, err := f.store.GetPack(context.Background(), member.PackID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		artifacts[name] = f.atDestination(PacksDirName, hex.EncodeToString(pack.PackKey))
+	}
+	return f, func(name string) func() {
+		aside := filepath.Join(t.TempDir(), "aside")
+		if err := os.Rename(artifacts[name], aside); err != nil {
+			t.Fatal(err)
+		}
+		return func() {
+			if err := os.Rename(aside, artifacts[name]); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
+// TestAnotherPackedLossRaisesTheAlarmAgain: an acknowledgement covers the
+// losses a finished verify reported, and no other one.
+func TestAnotherPackedLossRaisesTheAlarmAgain(t *testing.T) {
+	for name, threshold := range packedShapes {
+		t.Run(name+"/after the acknowledgement", func(t *testing.T) {
+			f, lose := twoLosable(t, threshold)
+			lose("a.txt")
+			f.verifyLost(t, false)
+			f.ack(t)
+
+			lose("b.txt")
+			if rep := f.verifyLost(t, false); !rep.AlarmRaised || known(rep) != 1 {
+				t.Fatalf("verify = %+v, want the new loss raised and the old one known", rep)
+			}
+			if n := f.ack(t); n != 1 {
+				t.Errorf("acknowledged %d losses, want the new one", n)
+			}
+		})
+		t.Run(name+"/found by a sync before the acknowledgement", func(t *testing.T) {
+			f, lose := twoLosable(t, threshold)
+			lose("a.txt")
+			f.verifyLost(t, false)
+
+			lose("b.txt")
+			f.mustPush(t)
+
+			f.ackRefused(t)
+			f.verifyLost(t, false)
+			if n := f.ack(t); n != 2 {
+				t.Errorf("acknowledged %d losses, want both", n)
+			}
+		})
+		t.Run(name+"/found by nobody at the acknowledgement", func(t *testing.T) {
+			f, lose := twoLosable(t, threshold)
+			lose("a.txt")
+			f.verifyLost(t, false)
+			lose("b.txt")
+
+			if n := f.ack(t); n != 1 {
+				t.Fatalf("acknowledged %d losses, want the reported one", n)
+			}
+			f.wantAlarm(t, false)
+			f.mustPush(t)
+			f.wantAlarm(t, true)
+		})
+	}
+}
+
+// TestAnAcknowledgedCopyThatComesBackIsWatchedAgain: once a pass has seen the
+// copy, losing it again is a new loss.
+func TestAnAcknowledgedCopyThatComesBackIsWatchedAgain(t *testing.T) {
+	finds := map[string]func(t *testing.T, f *nativeContentFixture){
+		"a verify": func(t *testing.T, f *nativeContentFixture) { f.verifyLost(t, false) },
+		"a sync":   func(t *testing.T, f *nativeContentFixture) { f.mustPush(t) },
+	}
+	for name, threshold := range packedShapes {
+		for who, find := range finds {
+			t.Run(name+"/lost again, found by "+who, func(t *testing.T) {
+				f := freed(t, threshold, false)
+				putBack := f.loseArtifacts(t)
+				f.verifyLost(t, false)
+				f.ack(t)
+				putBack()
+				if rep := f.verifyLost(t, true); known(rep) != 0 || rep.Verified+rep.PacksVerified != 1 {
+					t.Fatalf("verify = %+v, want the copy verified again", rep)
+				}
+				if n := f.eligible(t); n != 0 {
+					t.Fatalf("an offloaded file is counted: %d", n)
+				}
+
+				f.loseArtifacts(t)
+				find(t, f)
+
+				f.wantAlarm(t, true)
+			})
+		}
+	}
+}
+
+// TestASlowVerifyStampsNoCopyThatWentAgain: a lost copy is back, a pass reads
+// it, and before the pass stamps what it read the copy goes again and a sync
+// sees that. The loss stands, so the content keeps no proof.
+func TestASlowVerifyStampsNoCopyThatWentAgain(t *testing.T) {
+	cases := map[string]bool{"acknowledged": true, "open": false}
+	for name, threshold := range packedShapes {
+		for how, acknowledged := range cases {
+			t.Run(name+"/"+how, func(t *testing.T) {
+				f := freed(t, threshold, false)
+				putBack := f.loseArtifacts(t)
+				f.verifyLost(t, false)
+				if acknowledged {
+					f.ack(t)
+				}
+				putBack()
+
+				rep, err := VerifyRemote(&atFirstRead{Context: context.Background(), during: func() {
+					f.loseArtifacts(t)
+					f.mustPush(t)
+				}}, f.store, f.pair.Destination)
+
+				if err != nil || rep.Verified+rep.PacksVerified != 0 || rep.Clean() != acknowledged || (known(rep) == 1) != acknowledged {
+					t.Fatalf("verify = %+v, %v; want the loss to stand", rep, err)
+				}
+				proofs, err := f.store.ContentProofKeysOn(context.Background(), "vault", []int64{f.row(t, "a.txt").ContentID})
+				if err != nil || len(proofs) != 0 {
+					t.Errorf("proofs = %v, %v; want none", proofs, err)
+				}
+				f.wantAlarm(t, !acknowledged)
+			})
+		}
+	}
+}
+
+// TestAHeldOrKilledVerifyLeavesNoLossSilent: a pass records a new loss and is
+// held, or dies, before it has said so. No acknowledgement of an older alarm
+// covers it.
+func TestAHeldOrKilledVerifyLeavesNoLossSilent(t *testing.T) {
+	const large = "more than eight bytes"
+	setup := func(t *testing.T) *nativeContentFixture {
+		f, _ := pushed(t, "8B", map[string]string{"large.txt": large, "small.txt": "beta"})
+		f.write(t, "other.txt", "gamma")
+		f.index(t)
+		f.mustPush(t)
+		for _, name := range []string{"large.txt", "small.txt", "other.txt"} {
+			offloadFile(t, f.store, f.volumeID(t), f.src, name)
+		}
+		return f
+	}
+	losePack := func(t *testing.T, f *nativeContentFixture) {
+		t.Helper()
+		if err := os.Remove(f.atDestination(PacksDirName, f.packFiles(t)[0])); err != nil {
+			t.Fatal(err)
+		}
+	}
+	loseObject := func(t *testing.T, f *nativeContentFixture) {
+		t.Helper()
+		if err := os.Remove(f.objectPath(large)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, older := range map[string]bool{"over an older alarm": true, "as the first": false} {
+		t.Run("held "+name, func(t *testing.T) {
+			f := setup(t)
+			if older {
+				losePack(t, f)
+				f.verifyLost(t, false)
+			}
+			loseObject(t, f)
+			held := false
+
+			_, err := VerifyRemote(&atPackSweep{Context: context.Background(), during: func() {
+				held = true
+				f.wantAlarm(t, true)
+				f.ackRefused(t)
+				if _, err := f.store.AbortRunningRuns(context.Background(), "ended from outside"); err != nil {
+					t.Fatal(err)
+				}
+				f.mustPush(t)
+				f.ackRefused(t)
+			}}, f.store, f.pair.Destination)
+
+			if !held || !errors.Is(err, store.ErrAlreadyFinished) {
+				t.Fatalf("held = %t, verify = %v; want a pass whose run had ended", held, err)
+			}
+			f.wantAlarm(t, true)
+		})
+		t.Run("killed "+name, func(t *testing.T) {
+			f := setup(t)
+			if older {
+				losePack(t, f)
+				f.verifyLost(t, false)
+			}
+			loseObject(t, f)
+			ctx, kill := context.WithCancel(context.Background())
+			defer kill()
+
+			if _, err := VerifyRemote(&atPackSweep{Context: ctx, during: kill}, f.store, f.pair.Destination); err == nil {
+				t.Fatal("verify survived")
+			}
+
+			f.wantAlarm(t, true)
+			f.mustPush(t)
+			f.ackRefused(t)
+			f.verifyLost(t, false)
+			want := 1
+			if older {
+				want = 2
+			}
+			if n := f.ack(t); n != want {
+				t.Errorf("acknowledged %d losses, want %d", n, want)
+			}
+		})
+	}
+}
+
+// TestASyncDuringAVerifyLeavesItsLossToThatVerify: a pass records a loss and
+// then reads the packs for a long time, and syncs find the same loss meanwhile.
+// The pass is the one that names it, so `verify ack` covers it.
+func TestASyncDuringAVerifyLeavesItsLossToThatVerify(t *testing.T) {
+	const large = "more than eight bytes"
+	f, _ := pushed(t, "8B", map[string]string{"large.txt": large, "small.txt": "beta"})
+	offloadFile(t, f.store, f.volumeID(t), f.src, "large.txt")
+	if err := os.Remove(f.objectPath(large)); err != nil {
+		t.Fatal(err)
+	}
+	synced := 0
+
+	rep, err := VerifyRemote(&atPackSweep{Context: context.Background(), during: func() {
+		for range 2 {
+			f.mustPush(t)
+			synced++
+		}
+	}}, f.store, f.pair.Destination)
+
+	if err != nil || len(rep.Missing) != 1 || synced != 2 {
+		t.Fatalf("verify = %+v, %v after %d syncs; want the object missing", rep, err, synced)
+	}
+	if n := f.ack(t); n != 1 {
+		t.Errorf("acknowledged %d losses, want the one the pass named", n)
+	}
+}
+
+// TestALostCopyWithoutAFingerprintStaysLost: on a server that hashes nothing,
+// no pass can confirm a lost file that is there again, so it is a finding until
+// `verify ack` and known as acknowledged after that.
+func TestALostCopyWithoutAFingerprintStaysLost(t *testing.T) {
+	for name, threshold := range packedShapes {
+		t.Run(name, func(t *testing.T) {
+			f := setupNativeContentFixture(t, sftpContentNoPrograms, threshold)
+			f.write(t, "a.txt", "alpha")
+			f.index(t)
+			f.mustPush(t)
+			offloadFile(t, f.store, f.volumeID(t), f.src, "a.txt")
+			putBack := f.loseArtifacts(t)
+			f.verifyLost(t, false)
+			putBack()
+
+			if rep := f.verifyLost(t, false); len(rep.Mismatched)+len(rep.PackMismatched) != 1 {
+				t.Errorf("verify = %+v, want the copy unconfirmed", rep)
+			}
+			f.ack(t)
+
+			if rep := f.verifyLost(t, true); known(rep) != 1 || rep.Pending+rep.PacksPending != 0 {
+				t.Errorf("verify = %+v, want the loss known", rep)
+			}
+			f.wantAlarm(t, false)
+		})
+	}
+}
+
+// TestALossNoPassCanRecheckCanBeAcknowledged: a sync finds a file gone, and it
+// is back before a pass that can't hash it. Every pass reports the loss, until
+// `verify ack` ends the alarm.
+func TestALossNoPassCanRecheckCanBeAcknowledged(t *testing.T) {
+	f := setupNativeContentFixture(t, sftpContent, "1B")
+	f.write(t, "a.txt", "alpha")
+	f.index(t)
+	f.mustPush(t)
+	offloadFile(t, f.store, f.volumeID(t), f.src, "a.txt")
+	putBack := f.loseArtifacts(t)
+	f.mustPush(t)
+	putBack()
+	f.pair.Destination.HashAlgo = "sha1"
+
+	for range 2 {
+		if rep := f.verifyLost(t, false); len(rep.Mismatched) != 1 || rep.Mismatched[0].Algo != "" {
+			t.Errorf("verify = %+v, want the loss reported as unconfirmed", rep)
+		}
+	}
+
+	f.ack(t)
+	if rep := f.verifyLost(t, true); known(rep) != 1 || rep.Unchecked != 0 {
+		t.Errorf("verify = %+v, want the loss known", rep)
+	}
+}
+
+// TestAnEmptiedPackedDestinationStaysAmber: with every object and pack an
+// acknowledged loss a clean pass leaves status amber, until a copy is back.
+func TestAnEmptiedPackedDestinationStaysAmber(t *testing.T) {
+	for name, threshold := range packedShapes {
+		t.Run(name, func(t *testing.T) {
+			f := freed(t, threshold, false)
+			wantLevel := func(want status.Level) {
+				t.Helper()
+				if got := f.statusLevel(t); got != want {
+					t.Fatalf("status = %v, want %v", got, want)
+				}
+			}
+			putBack := f.loseArtifacts(t)
+			f.verifyLost(t, false)
+			f.ack(t)
+			f.verifyLost(t, true)
+			wantLevel(status.LevelWarn)
+
+			putBack()
+			f.verifyLost(t, true)
+			wantLevel(status.LevelOK)
+
+			f.loseArtifacts(t)
+			f.verifyLost(t, false)
+			wantLevel(status.LevelCritical)
+		})
+	}
+}

@@ -92,6 +92,35 @@ func TestPrintVerifyReportShowsAKeptAlarmWithNothingRecorded(t *testing.T) {
 	}
 }
 
+// TestPrintVerifyReportCountsAMirrorWithNoStoredCopy: a pass that names lost
+// copies on a mirror that stores none prints them and their count.
+func TestPrintVerifyReportCountsAMirrorWithNoStoredCopy(t *testing.T) {
+	var out, errOut strings.Builder
+	printVerifyReport(&out, &errOut, sync.RemoteVerifyReport{Destination: "usb", RunID: 5, PathsMissing: []string{"pics/a.txt"}}, nil)
+	if !strings.Contains(out.String(), "run=5 copies=0 reread=0 changed=0 missing=1") {
+		t.Errorf("stdout = %q, want the counts of the pass", out.String())
+	}
+	if !strings.Contains(errOut.String(), "copy pics/a.txt") {
+		t.Errorf("stderr = %q, want the lost copy named", errOut.String())
+	}
+}
+
+// TestPrintVerifyReportNamesEachLostPathOnce: one line for the copy at a path,
+// and one that counts its lost earlier versions.
+func TestPrintVerifyReportNamesEachLostPathOnce(t *testing.T) {
+	var out, errOut strings.Builder
+	printVerifyReport(&out, &errOut, sync.RemoteVerifyReport{
+		Destination: "usb", RunID: 5,
+		PathsMissing: []string{"pics/b.txt", "pics/b.txt", "pics/b.txt", "pics/b.txt"},
+		PathsEarlier: map[string]int{"pics/b.txt": 2},
+	}, nil)
+	const want = "error: copy pics/b.txt on \"usb\": recorded as stored but absent\n" +
+		"error: 2 earlier versions of pics/b.txt on \"usb\" are lost\n"
+	if errOut.String() != want {
+		t.Errorf("stderr = %q, want %q", errOut.String(), want)
+	}
+}
+
 // TestVerifyRefusedByARunningCheck: a destination that is being checked is
 // left alone with a plain sentence, the others are still checked, and nothing
 // is recorded against it.

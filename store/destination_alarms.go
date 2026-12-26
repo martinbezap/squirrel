@@ -96,14 +96,20 @@ func raiseDestinationAlarmTx(ctx context.Context, tx *sql.Tx, a DestinationAlarm
 	return true, nil
 }
 
+// unprovenUpload is true for a record that keeps its destination in alarm: one
+// without an acknowledgement that is lost, or has a fingerprint and no standing
+// verification.
+const unprovenUpload = `loss_acknowledged_at_ns IS NULL AND (lost_run_id IS NOT NULL OR checksum IS NOT NULL AND verified_at_ns IS NULL)`
+
 // withdrawnUploads is true while an object or pack recorded on the
-// destination ?1 has a fingerprint and no standing verification.
+// destination ?1 is an unprovenUpload.
 const withdrawnUploads = `(
-	EXISTS (SELECT 1 FROM remote_objects WHERE destination = ?1 AND checksum IS NOT NULL AND verified_at_ns IS NULL)
-	OR EXISTS (SELECT 1 FROM remote_packs WHERE destination = ?1 AND checksum IS NOT NULL AND verified_at_ns IS NULL))`
+	EXISTS (SELECT 1 FROM remote_objects WHERE destination = ?1 AND ` + unprovenUpload + `)
+	OR EXISTS (SELECT 1 FROM remote_packs WHERE destination = ?1 AND ` + unprovenUpload + `))`
 
 // HasWithdrawnUploads reports whether an object or pack recorded on the
-// destination has a fingerprint and no standing verification.
+// destination is an unprovenUpload: lost, or fingerprinted and unverified, with
+// no acknowledgement.
 func (s *Store) HasWithdrawnUploads(ctx context.Context, destination string) (bool, error) {
 	var has bool
 	err := s.db.QueryRowContext(ctx, `SELECT `+withdrawnUploads, destination).Scan(&has)
@@ -113,16 +119,13 @@ func (s *Store) HasWithdrawnUploads(ctx context.Context, destination string) (bo
 	return has, nil
 }
 
-// ClearDestinationAlarm clears the active alarm on destination, if any,
-// and appends an 'alarm-clear' runs_audit entry against auditRunID.
-// operator is "" for an automatic clear by a clean verify pass (the
-// clearing run is that pass) and the operator name for an explicit ack
-// (the clearing run is the one that raised the alarm). An automatic clear
-// leaves the alarm while HasWithdrawnUploads, judged in the statement that
+// ClearDestinationAlarm clears the active alarm on destination after a clean
+// verify pass, runID, and appends an 'alarm-clear' runs_audit entry against it.
+// It leaves the alarm while HasWithdrawnUploads, judged in the statement that
 // clears. Returns whether it cleared an alarm. Deleting the latch loses no
 // history: the raise and this clear both survive in runs_audit, and every
 // verify run that touched the destination survives in runs.
-func (s *Store) ClearDestinationAlarm(ctx context.Context, destination string, auditRunID int64, operator string) (bool, error) {
+func (s *Store) ClearDestinationAlarm(ctx context.Context, destination string, runID int64) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, fmt.Errorf("begin clear alarm %q: %w", destination, err)
@@ -130,8 +133,7 @@ func (s *Store) ClearDestinationAlarm(ctx context.Context, destination string, a
 	defer func() { _ = tx.Rollback() }()
 
 	res, err := tx.ExecContext(ctx,
-		`DELETE FROM destination_alarms WHERE destination = ?1 AND (?2 <> '' OR NOT `+withdrawnUploads+`)`,
-		destination, operator)
+		`DELETE FROM destination_alarms WHERE destination = ?1 AND NOT `+withdrawnUploads, destination)
 	if err != nil {
 		return false, fmt.Errorf("clear alarm %q: %w", destination, err)
 	}
@@ -142,16 +144,51 @@ func (s *Store) ClearDestinationAlarm(ctx context.Context, destination string, a
 	if deleted == 0 {
 		return false, tx.Commit()
 	}
-	if err := appendRunAuditTx(ctx, tx, RunAuditEntry{
-		RunID: auditRunID, Transition: TransitionAlarmClear, Operator: operator,
-		Note: "destination=" + destination,
-	}, NowNs()); err != nil {
+	if err := appendAlarmClearTx(ctx, tx, destination, runID, ""); err != nil {
 		return false, err
 	}
 	if err := tx.Commit(); err != nil {
 		return false, fmt.Errorf("commit clear alarm %q: %w", destination, err)
 	}
 	return true, nil
+}
+
+// AcknowledgeDestinationAlarm clears the active alarm on destination for
+// operator and acknowledges its open losses, which it returns, in one
+// transaction. The 'alarm-clear' runs_audit entry goes against the run that
+// raised the alarm. It returns sql.ErrNoRows (IsNotFound) when the destination
+// is not in alarm, and ErrUnreportedLoss, changing nothing, while one of its
+// losses was reported by no finished verify pass.
+func (s *Store) AcknowledgeDestinationAlarm(ctx context.Context, destination, operator string) ([]AcknowledgedLoss, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("begin acknowledge alarm %q: %w", destination, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var raisedRunID int64
+	if err := tx.QueryRowContext(ctx,
+		`DELETE FROM destination_alarms WHERE destination = ? RETURNING raised_run_id`, destination).Scan(&raisedRunID); err != nil {
+		return nil, fmt.Errorf("clear alarm %q: %w", destination, err)
+	}
+	losses, err := acknowledgeLossesTx(ctx, tx, destination)
+	if err != nil {
+		return nil, err
+	}
+	if err := appendAlarmClearTx(ctx, tx, destination, raisedRunID, operator); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit acknowledge alarm %q: %w", destination, err)
+	}
+	return losses, nil
+}
+
+func appendAlarmClearTx(ctx context.Context, tx *sql.Tx, destination string, runID int64, operator string) error {
+	return appendRunAuditTx(ctx, tx, RunAuditEntry{
+		RunID: runID, Transition: TransitionAlarmClear, Operator: operator,
+		Note: "destination=" + destination,
+	}, NowNs())
 }
 
 // GetDestinationAlarm returns the active alarm on destination, or
