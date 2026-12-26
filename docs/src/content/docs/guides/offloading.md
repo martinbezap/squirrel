@@ -239,9 +239,10 @@ offload keeps the files that rest on them.
 time, which goes on while a laptop sleeps. When more has passed before the next
 file goes, for example after a big file was hashed, offload looks and asks again.
 
-A look costs one request for each object, pack or copy that a batch of files
-rests on. Over sftp each batch also opens a new connection, so on a slow link a
-destination with many small objects of their own takes the longest.
+A look asks once about each object, pack or copy that a batch of files rests on.
+Over sftp each such question takes two round trips and each batch opens a new
+connection, so on a slow link a destination with many objects of their own takes
+the longest.
 
 ## A required node is asked
 
