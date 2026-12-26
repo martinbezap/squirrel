@@ -288,6 +288,9 @@ func (s *scheduler) evaluateVolume(ctx context.Context, vol *config.Volume) {
 	if err != nil {
 		s.logger.Error("scheduler.error",
 			"volume", vol.Name, "err", err.Error())
+		if errors.Is(err, errVolumeMoved) {
+			s.dispatchMovedSyncs(ctx, vol, v.ID)
+		}
 		return
 	}
 	syncFired := s.maybeRunSync(ctx, vol, v.ID)
@@ -339,16 +342,33 @@ func (s *scheduler) intervalHookDue(ctx context.Context, volumeID int64, cadence
 	return s.waitedOut(time.Unix(0, ts), cadence), nil
 }
 
+// dispatchMovedSyncs hands the due syncs of a moved volume straight to the
+// dispatcher. Each push refuses to start, and its refused run holds the
+// cadence.
+func (s *scheduler) dispatchMovedSyncs(ctx context.Context, vol *config.Volume, volumeID int64) {
+	if vol.SyncEvery == 0 {
+		return
+	}
+	due := s.dueSyncDests(ctx, vol, volumeID)
+	for _, destName := range s.dispatchableSyncDests(ctx, vol, volumeID, due) {
+		s.dispatch.dispatch(ctx, vol, destName)
+	}
+}
+
+// errVolumeMoved reports a volume whose config names another path than the
+// index holds for it.
+var errVolumeMoved = errors.New("moved")
+
 // resolveVolume looks up (or creates) the volume row by name. Mirrors
 // the audit-scan loop's behaviour so a fresh agent starts producing
 // runs without requiring a prior `squirrel index`. A name match with a
-// different path is a config drift we surface rather than silently
-// proceed against the wrong row.
+// different path is a config drift we surface: the row comes with
+// errVolumeMoved.
 func (s *scheduler) resolveVolume(ctx context.Context, name, absPath string) (store.Volume, error) {
 	v, err := s.store.GetVolumeByName(ctx, name)
 	if err == nil {
 		if v.Path != absPath {
-			return store.Volume{}, fmt.Errorf("volume %q is at %q in the DB but config says %q", name, v.Path, absPath)
+			return v, fmt.Errorf("volume %q %w: it is at %q in the DB but config says %q", name, errVolumeMoved, v.Path, absPath)
 		}
 		return v, nil
 	}
