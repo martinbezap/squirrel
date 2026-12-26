@@ -491,7 +491,11 @@ func TestMirrorTranslationRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.store.MarkOffloaded(ctx, volID, "offloaded.txt", off.ContentID, off.LastSeenRunID); err != nil {
+	offloadRun, err := f.store.BeginRun(ctx, store.RunKindOffload, volID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.MarkOffloaded(ctx, volID, "offloaded.txt", off.ContentID, offloadRun); err != nil {
 		t.Fatalf("MarkOffloaded: %v", err)
 	}
 	full, err := f.store.ListPathDeltaSince(ctx, volID, 0)

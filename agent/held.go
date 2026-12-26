@@ -65,9 +65,10 @@ func heldDigests(files []syncproto.HeldFile) ([][]byte, error) {
 }
 
 // heldAnswers looks for an open offload of the volume before it reads the index
-// and the disk: a run that ends between the two has then left its mark on both.
-// A run that an agent's start has ended leaves no mark, and its offload stops
-// before its next file.
+// and the disk. An offload records a file offloaded before it deletes it, and
+// only while its run is open. So once the run has ended, also by the reap at an
+// agent's start, every file it still deletes reads as freed here, until an
+// index run records that file present again.
 func (r *peerSyncRouter) heldAnswers(ctx context.Context, body syncproto.HeldRequest, digests [][]byte, root *os.Root) ([]syncproto.HeldAnswer, error) {
 	v, err := r.srv.store.GetVolumeByName(ctx, body.Volume)
 	if err != nil {
