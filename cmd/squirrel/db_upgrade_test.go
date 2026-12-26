@@ -16,8 +16,8 @@ import (
 )
 
 // writeOlderIndex writes at path the index a schema-21 version left: the volume
-// name at volumeDir with each file recorded with status.
-func writeOlderIndex(t *testing.T, path, name, volumeDir, status string, files map[string]string) {
+// "pics" at volumeDir with each file recorded with status.
+func writeOlderIndex(t *testing.T, path, volumeDir, status string, files map[string]string) {
 	t.Helper()
 	schema, err := os.ReadFile(filepath.Join("testdata", "index-v21.sql"))
 	if err != nil {
@@ -37,7 +37,7 @@ func writeOlderIndex(t *testing.T, path, name, volumeDir, status string, files m
 	exec(string(schema))
 	exec(`INSERT INTO schema_version (version) VALUES (21)`)
 	exec(`INSERT INTO nodes (id, name) VALUES (1, 'thisnode')`)
-	exec(`INSERT INTO volumes (id, name, path) VALUES (1, ?, ?)`, name, volumeDir)
+	exec(`INSERT INTO volumes (id, name, path) VALUES (1, 'pics', ?)`, volumeDir)
 	exec(`INSERT INTO runs (id, kind, volume_id, started_at_ns, ended_at_ns, status) VALUES (1, 'index', 1, 1, 2, 'success')`)
 	exec(`INSERT INTO folders (id, volume_id, path) VALUES (1, 1, '')`)
 	id := 0
@@ -112,7 +112,7 @@ func TestDBRestoreTakesAnOlderIndex(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(older), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	writeOlderIndex(t, older, "pics", m.volumeDir, store.StatusPresent, olderFiles)
+	writeOlderIndex(t, older, m.volumeDir, store.StatusPresent, olderFiles)
 	before := readTestFile(t, older)
 
 	runCLI(t, m.args("db", "restore", older)...)
@@ -142,7 +142,7 @@ func TestDBRestoreOfAFailedUpgradeKeepsTheLiveIndex(t *testing.T) {
 	live := readTestFile(t, m.dbPath)
 	beside := filesIn(t, filepath.Dir(m.dbPath))
 	broken := filepath.Join(m.root, "broken.db")
-	writeOlderIndex(t, broken, "pics", m.volumeDir, store.StatusPresent, olderFiles)
+	writeOlderIndex(t, broken, m.volumeDir, store.StatusPresent, olderFiles)
 	execSQL(t, broken, `DROP TABLE destination_run_ids`)
 
 	_, err := runCLIExpectErr(t, m.args("db", "restore", broken)...)
@@ -160,7 +160,7 @@ func TestDBRestoreOfAFailedUpgradeKeepsTheLiveIndex(t *testing.T) {
 func TestDBRestoreOfANewerIndexSaysToUpgrade(t *testing.T) {
 	m := newUpgradeMachine(t)
 	newer := filepath.Join(m.root, "newer.db")
-	writeOlderIndex(t, newer, "pics", m.volumeDir, store.StatusPresent, olderFiles)
+	writeOlderIndex(t, newer, m.volumeDir, store.StatusPresent, olderFiles)
 	execSQL(t, newer, fmt.Sprintf(`INSERT INTO schema_version (version) VALUES (%d)`, store.SchemaVersion+1))
 
 	_, err := runCLIExpectErr(t, m.args("db", "restore", newer)...)
@@ -198,7 +198,7 @@ func (m upgradeMachine) olderMirror(t *testing.T) string {
 		t.Fatal(err)
 	}
 	snapshot := filepath.Join(snapshots, "index-20260616T090000.000Z-run-1.db")
-	writeOlderIndex(t, snapshot, "pics", m.volumeDir, store.StatusPresent, olderFiles)
+	writeOlderIndex(t, snapshot, m.volumeDir, store.StatusPresent, olderFiles)
 	return snapshot
 }
 
@@ -237,7 +237,7 @@ func TestRecoverKeepsTheFreedFilesOfAnOlderLiveIndex(t *testing.T) {
 	if err := os.MkdirAll(m.volumeDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	writeOlderIndex(t, m.dbPath, "pics", m.volumeDir, store.StatusOffloaded, map[string]string{"freed.txt": "a freed file"})
+	writeOlderIndex(t, m.dbPath, m.volumeDir, store.StatusOffloaded, map[string]string{"freed.txt": "a freed file"})
 	live := readTestFile(t, m.dbPath)
 
 	_, err := runCLIExpectErr(t, m.args("recover", "--from", "arch", "--execute", "--yes")...)
