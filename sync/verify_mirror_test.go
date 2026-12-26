@@ -594,7 +594,7 @@ func TestVerifyMirrorAcknowledgedLossStaysQuiet(t *testing.T) {
 	if !found.AlarmRaised {
 		t.Fatalf("rep = %+v, want the alarm raised", found)
 	}
-	if _, err := f.store.ClearDestinationAlarm(ctx, "usb", found.RunID, "tester"); err != nil {
+	if _, err := f.store.AcknowledgeDestinationAlarm(ctx, "usb", "tester"); err != nil {
 		t.Fatalf("verify ack: %v", err)
 	}
 

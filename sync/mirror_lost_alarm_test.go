@@ -78,7 +78,7 @@ func TestSyncRaisesTheAlarmForALostLastCopy(t *testing.T) {
 	}
 	f.wantAlarm(t, true)
 
-	if _, err := f.store.ClearDestinationAlarm(context.Background(), "usb", found.RunID, "tester"); err != nil {
+	if _, err := f.store.AcknowledgeDestinationAlarm(context.Background(), "usb", "tester"); err != nil {
 		t.Fatalf("verify ack: %v", err)
 	}
 	f.mustPush(t)
@@ -434,13 +434,8 @@ func TestALossThatASyncRepairsLaterRaisesNoAlarm(t *testing.T) {
 // ackAlarm is `squirrel verify ack <destination>`.
 func ackAlarm(t *testing.T, s *store.Store, destination string) {
 	t.Helper()
-	ctx := context.Background()
-	alarm, err := s.GetDestinationAlarm(ctx, destination)
-	if err != nil {
-		t.Fatalf("no alarm to acknowledge: %v", err)
-	}
-	if _, err := s.ClearDestinationAlarm(ctx, destination, alarm.RaisedRunID, "tester"); err != nil {
-		t.Fatal(err)
+	if _, err := s.AcknowledgeDestinationAlarm(context.Background(), destination, "tester"); err != nil {
+		t.Fatalf("verify ack: %v", err)
 	}
 }
 

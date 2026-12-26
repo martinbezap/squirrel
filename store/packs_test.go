@@ -156,7 +156,7 @@ func TestGetPackMemberPrefersAVerifiedPack(t *testing.T) {
 		if err != nil || m.PackID != want {
 			t.Fatalf("GetPackMember = %+v (err %v), want pack %d", m, err, want)
 		}
-		if _, err := s.MarkRemotePackVerified(ctx, older, "one", NowNs(), false); err != nil {
+		if _, err := s.MarkRemotePackVerified(ctx, RemotePack{PackID: older, Destination: "one"}, NowNs()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -183,14 +183,14 @@ func TestGetPackMemberYieldsToAVerifiedObject(t *testing.T) {
 	}
 	requirePack("while neither is verified")
 
-	if _, err := s.MarkRemoteObjectVerified(ctx, c1, "one", NowNs(), false); err != nil {
+	if _, err := s.MarkRemoteObjectVerified(ctx, RemoteObject{ContentID: c1, Destination: "one"}, NowNs()); err != nil {
 		t.Fatal(err)
 	}
 	if m, err := s.GetPackMember(ctx, c1, "one"); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("GetPackMember beside a verified object = %+v (err %v), want ErrNoRows", m, err)
 	}
 
-	if _, err := s.MarkRemotePackVerified(ctx, pack, "one", NowNs(), false); err != nil {
+	if _, err := s.MarkRemotePackVerified(ctx, RemotePack{PackID: pack, Destination: "one"}, NowNs()); err != nil {
 		t.Fatal(err)
 	}
 	requirePack("once both are verified")
@@ -225,7 +225,7 @@ func TestGetPackMemberPrefersARecordWhoseKeysAreHeld(t *testing.T) {
 	requirePack(newer, "aa", "bb")
 	requirePack(older, "aa")
 	requirePack(newer)
-	if _, err := s.MarkRemotePackVerified(ctx, newer, "one", NowNs(), false); err != nil {
+	if _, err := s.MarkRemotePackVerified(ctx, RemotePack{PackID: newer, Destination: "one"}, NowNs()); err != nil {
 		t.Fatal(err)
 	}
 	requirePack(older, "aa")

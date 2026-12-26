@@ -88,7 +88,6 @@ func TestVerifyFindingWithdrawsProof(t *testing.T) {
 		for _, shape := range pendingShapes {
 			for _, d := range artifactDamages {
 				t.Run(b.name+"/"+shape.name+"/"+d.name, func(t *testing.T) {
-					ctx := context.Background()
 					f := setupNativeContentFixture(t, b, "8B")
 					f.write(t, "a.txt", shape.first)
 					f.index(t)
@@ -120,13 +119,7 @@ func TestVerifyFindingWithdrawsProof(t *testing.T) {
 					if got := peer.methods(t); !slices.Equal(got, []string{store.VerifyMethodPresenceSize}) {
 						t.Errorf("the peer holds %v, want presence+size", got)
 					}
-					alarm, err := f.store.GetDestinationAlarm(ctx, "vault")
-					if err != nil {
-						t.Fatal(err)
-					}
-					if cleared, err := f.store.ClearDestinationAlarm(ctx, "vault", alarm.RaisedRunID, "operator"); err != nil || !cleared {
-						t.Fatalf("acknowledge: cleared=%t err=%v", cleared, err)
-					}
+					ackAlarm(t, f.store, "vault")
 					if n := f.eligible(t); n != 0 {
 						t.Errorf("after acknowledging the alarm, %d file(s) count as safe, want none", n)
 					}

@@ -74,4 +74,7 @@ func TestMigrateV35ToV36AddsTheLossColumns(t *testing.T) {
 	if _, err := s.GetDestinationAlarm(ctx, "vault"); err != nil {
 		t.Errorf("alarm after the upgrade: %v", err)
 	}
+	if losses, err := s.AcknowledgeDestinationAlarm(ctx, "vault", "tester"); err != nil || len(losses) != 0 {
+		t.Errorf("acknowledgement after the upgrade = %v, %v; want the alarm cleared", losses, err)
+	}
 }

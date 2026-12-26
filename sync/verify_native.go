@@ -51,7 +51,7 @@ func (c transportChecksums) packs(ctx context.Context, packs []store.RemotePackR
 // not exist holds nothing. A file that can't be read counts as unchecked,
 // is listed in failed and noted in unread.
 func (c transportChecksums) read(ctx context.Context, dir string, want map[string]string) (artifactChecksums, error) {
-	out := artifactChecksums{byName: map[string]map[string]string{}, unchecked: map[string]bool{}, failed: map[string]bool{}}
+	out := artifactChecksums{byName: map[string]map[string]string{}, sizes: map[string]int64{}, unchecked: map[string]bool{}, failed: map[string]bool{}}
 	entries, err := c.tr.List(ctx, dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return out, nil
@@ -63,6 +63,7 @@ func (c transportChecksums) read(ctx context.Context, dir string, want map[strin
 		if e.kind != kindFile {
 			continue
 		}
+		out.sizes[e.name] = e.size
 		recorded, ok := want[e.name]
 		if !ok {
 			out.byName[e.name] = nil

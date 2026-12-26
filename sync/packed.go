@@ -265,40 +265,61 @@ func (h *packedHandler) rootFile(r store.RecordedUpload) (string, int64) {
 	if r.PackID != 0 {
 		name = packName(h.art.names, r.Key)
 	}
+	return name, storedSize(h.dest, r.PackID != 0, size)
+}
+
+// storedSize is the size the file of an object or pack has on dest, given the
+// size of the object's content or of the pack.
+func storedSize(dest *config.Destination, pack bool, size int64) int64 {
 	switch {
-	case !h.dest.Encrypted:
-		return name, size
-	case r.PackID != 0:
-		return name, sealedSize(size)
+	case !dest.Encrypted:
+		return size
+	case pack:
+		return sealedSize(size)
 	}
-	return name, sealedSize(paddedSize(size))
+	return sealedSize(paddedSize(size))
 }
 
-// withdrawUnderAlarm withdraws the proofs of the lacking records with the
-// alarm latched. It raises first, so that a push that dies in between leaves
-// the alarm, and again afterwards, for a verify pass that found no proof
-// withdrawn yet and cleared it.
+// withdrawUnderAlarm records each lacking object and pack as lost, which
+// withdraws its proof and latches the alarm in one step, unless an operator
+// acknowledged that loss. A push counts a recorded artifact as sent, so the
+// alarm stays until a clean verify or an acknowledgement.
 func (h *packedHandler) withdrawUnderAlarm(ctx context.Context, rep *Report, runID int64, lacking []store.RecordedUpload) error {
-	if err := h.alarmForLost(ctx, rep, runID, lacking); err != nil {
-		return err
+	pass := &packedPass{s: h.store, dest: h.dest, alarm: lossAlarm(h.dest.Name, runID), lostIn: map[int64]bool{}}
+	acknowledged := map[string]bool{}
+	var lost []store.RecordedUpload
+	var err error
+	for _, r := range lacking {
+		name, _ := h.rootFile(r)
+		known, done := acknowledged[name]
+		if !done {
+			loss, loseErr := pass.loseRecorded(ctx, r)
+			if err = loseErr; err != nil {
+				break
+			}
+			known = loss.Acknowledged
+			acknowledged[name] = known
+		}
+		if !known {
+			lost = append(lost, r)
+		}
 	}
-	return errors.Join(h.withdrawProof(ctx, lacking), h.alarmForLost(ctx, &Report{}, runID, lacking))
+	return errors.Join(err, h.warnLost(ctx, rep, lost, pass.raised), demoteVolumes(ctx, h.store, h.dest.Name, pass.lostIn))
 }
 
-// alarmForLost latches the alarm for every verified object or pack the root
-// lacks, and names one affected file. withdrawProof takes that verification
-// next and a push counts a recorded artifact as sent, so the alarm stays until
-// a clean verify or an acknowledgement.
-func (h *packedHandler) alarmForLost(ctx context.Context, rep *Report, runID int64, lacking []store.RecordedUpload) error {
-	lost := slices.DeleteFunc(slices.Clone(lacking), func(r store.RecordedUpload) bool {
-		return !r.Verified
-	})
+// loseRecorded is loseObject or losePack for what r records.
+func (p *packedPass) loseRecorded(ctx context.Context, r store.RecordedUpload) (store.Loss, error) {
+	if r.PackID != 0 {
+		return p.losePack(ctx, store.RemotePackRecord{RemotePack: store.RemotePack{PackID: r.PackID}})
+	}
+	return p.loseObject(ctx, store.RemoteObjectRecord{RemoteObject: store.RemoteObject{ContentID: r.ContentID}})
+}
+
+// warnLost says how many contents the destination lost, and names one affected
+// file.
+func (h *packedHandler) warnLost(ctx context.Context, rep *Report, lost []store.RecordedUpload, raised bool) error {
 	if len(lost) == 0 {
 		return nil
-	}
-	raised, err := h.store.RaiseDestinationAlarm(ctx, h.dest.Name, store.AlarmKindVerifyMismatch, "recorded objects or packs missing or changed", runID)
-	if err != nil {
-		return err
 	}
 	rows, err := h.store.GetByBlake3(ctx, lost[0].Blake3)
 	if err != nil {
@@ -315,30 +336,6 @@ func (h *packedHandler) alarmForLost(ctx context.Context, rep *Report, runID int
 	}
 	rep.Warnings = append(rep.Warnings, msg)
 	return nil
-}
-
-// withdrawProof does for the lacking records what a verify pass does for the
-// artifacts it finds missing, through a pass that reports nothing.
-func (h *packedHandler) withdrawProof(ctx context.Context, lacking []store.RecordedUpload) error {
-	pass := &packedPass{s: h.store, dest: h.dest, lostIn: map[int64]bool{}}
-	done := map[string]bool{}
-	var err error
-	for _, r := range lacking {
-		name, _ := h.rootFile(r)
-		if done[name] {
-			continue
-		}
-		done[name] = true
-		if r.PackID != 0 {
-			err = pass.losePack(ctx, store.RemotePackRecord{RemotePack: store.RemotePack{PackID: r.PackID}})
-		} else {
-			err = pass.loseObject(ctx, store.RemoteObjectRecord{RemoteObject: store.RemoteObject{ContentID: r.ContentID}})
-		}
-		if err != nil {
-			break
-		}
-	}
-	return errors.Join(err, demoteVolumes(ctx, h.store, h.dest.Name, pass.lostIn))
 }
 
 func (h *packedHandler) refuseLacking(lacking []store.RecordedUpload, odd string) error {

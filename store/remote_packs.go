@@ -17,8 +17,8 @@ import (
 // the pack holds, so a verified remote_packs row certifies all its members
 // offsite. UploadedRunID references the local run that performed the
 // upload; VerifiedAtNs is NULL when the pack carries no fingerprint, or a
-// verify pass found it gone or different. KeyFingerprints is as in
-// RemoteObject.
+// verify pass found it gone or different. LostRunID and KeyFingerprints are as
+// in RemoteObject.
 type RemotePack struct {
 	PackID        int64
 	Destination   string
@@ -26,6 +26,7 @@ type RemotePack struct {
 	ChecksumAlgo  sql.NullString
 	Checksum      sql.NullString
 	VerifiedAtNs  sql.NullInt64
+	LostRunID     sql.NullInt64
 
 	KeyFingerprints []string
 }
@@ -106,24 +107,9 @@ func scanPackPlacement(s rowScanner) (PackPlacement, error) {
 	return p, err
 }
 
-// MarkRemotePackVerified stamps verified_at_ns after a verification pass
-// re-read the server checksum and found it equal to the recorded one.
-// wasVerified is whether the record held a proof when the pass listed it:
-// such a record is stamped only while it still holds one, so a proof
-// withdrawn since stays withdrawn, and stamped reports whether it was.
-func (s *Store) MarkRemotePackVerified(ctx context.Context, packID int64, destination string, atNs int64, wasVerified bool) (stamped bool, err error) {
-	res, err := s.db.ExecContext(ctx, `
-		UPDATE remote_packs SET verified_at_ns = ?
-		WHERE pack_id = ? AND destination = ? AND (NOT ? OR verified_at_ns IS NOT NULL)
-	`, atNs, packID, destination, wasVerified)
-	if err != nil {
-		return false, fmt.Errorf("mark remote pack verified: %w", err)
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return false, fmt.Errorf("mark remote pack verified rows: %w", err)
-	}
-	return n > 0, nil
+// MarkRemotePackVerified is MarkRemoteObjectVerified for a pack.
+func (s *Store) MarkRemotePackVerified(ctx context.Context, listed RemotePack, atNs int64) (stamped bool, err error) {
+	return s.markUploadVerified(ctx, packRecords, listed.PackID, listed.Destination, atNs, listed.VerifiedAtNs, listed.LostRunID)
 }
 
 // WithdrawRemotePackVerification is WithdrawRemoteObjectVerification for a
@@ -145,20 +131,21 @@ func (s *Store) GetRemotePack(ctx context.Context, packID int64, destination str
 	var p RemotePack
 	var fingerprints string
 	err := s.db.QueryRowContext(ctx, `
-		SELECT pack_id, destination, uploaded_run_id, checksum_algo, checksum, verified_at_ns, COALESCE(key_fingerprints, '')
+		SELECT pack_id, destination, uploaded_run_id, checksum_algo, checksum, verified_at_ns, lost_run_id, COALESCE(key_fingerprints, '')
 		FROM remote_packs
 		WHERE pack_id = ? AND destination = ?
 	`, packID, destination).
-		Scan(&p.PackID, &p.Destination, &p.UploadedRunID, &p.ChecksumAlgo, &p.Checksum, &p.VerifiedAtNs, &fingerprints)
+		Scan(&p.PackID, &p.Destination, &p.UploadedRunID, &p.ChecksumAlgo, &p.Checksum, &p.VerifiedAtNs, &p.LostRunID, &fingerprints)
 	p.KeyFingerprints = decodeFingerprints(fingerprints)
 	return p, err
 }
 
-// RemotePackRecord pairs an upload record with its pack key; the
+// RemotePackRecord pairs an upload record with its pack's key and size; the
 // destination-side pack file is named by the lowercase hex of PackKey.
 type RemotePackRecord struct {
 	RemotePack
-	PackKey []byte
+	PackKey   []byte
+	SizeBytes int64
 }
 
 // ListRemotePacks returns every upload record for the destination with the
@@ -167,7 +154,8 @@ type RemotePackRecord struct {
 func (s *Store) ListRemotePacks(ctx context.Context, destination string) ([]RemotePackRecord, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT r.pack_id, r.destination, r.uploaded_run_id,
-		       r.checksum_algo, r.checksum, r.verified_at_ns, COALESCE(r.key_fingerprints, ''), p.pack_key
+		       r.checksum_algo, r.checksum, r.verified_at_ns, r.lost_run_id, COALESCE(r.key_fingerprints, ''),
+		       p.pack_key, p.size_bytes
 		FROM remote_packs r
 		JOIN packs p ON p.id = r.pack_id
 		WHERE r.destination = ?
@@ -182,7 +170,7 @@ func (s *Store) ListRemotePacks(ctx context.Context, destination string) ([]Remo
 		var r RemotePackRecord
 		var fingerprints string
 		if err := rows.Scan(&r.PackID, &r.Destination, &r.UploadedRunID,
-			&r.ChecksumAlgo, &r.Checksum, &r.VerifiedAtNs, &fingerprints, &r.PackKey); err != nil {
+			&r.ChecksumAlgo, &r.Checksum, &r.VerifiedAtNs, &r.LostRunID, &fingerprints, &r.PackKey, &r.SizeBytes); err != nil {
 			return nil, fmt.Errorf("scan remote pack row: %w", err)
 		}
 		r.KeyFingerprints = decodeFingerprints(fingerprints)
