@@ -67,9 +67,9 @@ func (f freedFixture) holdsObject(dest string) {
 	}
 }
 
-func (f freedFixture) synced(dest string, ago time.Duration) {
+func (f freedFixture) synced(ago time.Duration) {
 	f.t.Helper()
-	f.syncRun(f.volID, dest, store.RunStatusSuccess, ago)
+	f.syncRun(f.volID, "disk", store.RunStatusSuccess, ago)
 }
 
 func (f freedFixture) syncRun(volID int64, dest, status string, ago time.Duration) {
@@ -87,7 +87,7 @@ func (f freedFixture) syncRun(volID int64, dest, status string, ago time.Duratio
 
 // verifyPass records a verify pass that ran ago, left running when status is
 // empty.
-func (f freedFixture) verifyPass(dest, status, counts string, ago time.Duration) {
+func (f freedFixture) verifyPass(status, counts string, ago time.Duration) {
 	f.t.Helper()
 	ctx := context.Background()
 	id, err := f.s.BeginRemoteVerifyRun(ctx)
@@ -95,7 +95,7 @@ func (f freedFixture) verifyPass(dest, status, counts string, ago time.Duration)
 		f.t.Fatalf("BeginRemoteVerifyRun: %v", err)
 	}
 	if err := f.s.AppendRunAudit(ctx, store.RunAuditEntry{
-		RunID: id, Transition: store.TransitionVerifyDestination, Note: "destination=" + dest + " " + counts,
+		RunID: id, Transition: store.TransitionVerifyDestination, Note: "destination=disk " + counts,
 	}); err != nil {
 		f.t.Fatalf("AppendRunAudit: %v", err)
 	}
@@ -107,9 +107,9 @@ func (f freedFixture) verifyPass(dest, status, counts string, ago time.Duration)
 	f.backdate(id, ago)
 }
 
-func (f freedFixture) checked(dest string, ago time.Duration) {
+func (f freedFixture) checked(ago time.Duration) {
 	f.t.Helper()
-	f.verifyPass(dest, store.RunStatusSuccess, completeCheck, ago)
+	f.verifyPass(store.RunStatusSuccess, completeCheck, ago)
 }
 
 func (f freedFixture) backdate(runID int64, ago time.Duration) {
@@ -161,61 +161,61 @@ func TestBuildOverdueCheck(t *testing.T) {
 		make func(f freedFixture)
 		want string
 	}{
-		{"never checked, 31 days after the first sync", func(f freedFixture) { f.synced("disk", 31*day) }, neverLine},
-		{"never checked, 29 days after the first sync", func(f freedFixture) { f.synced("disk", 29*day) }, ""},
+		{"never checked, 31 days after the first sync", func(f freedFixture) { f.synced(31 * day) }, neverLine},
+		{"never checked, 29 days after the first sync", func(f freedFixture) { f.synced(29 * day) }, ""},
 		{"checked 31 days ago", func(f freedFixture) {
-			f.synced("disk", 100*day)
-			f.checked("disk", 31*day)
+			f.synced(100 * day)
+			f.checked(31 * day)
 		}, line31Days},
 		{"checked 29 days ago", func(f freedFixture) {
-			f.synced("disk", 100*day)
-			f.checked("disk", 29*day)
+			f.synced(100 * day)
+			f.checked(29 * day)
 		}, ""},
 		{"first sync newer than the check, within the limit", func(f freedFixture) {
-			f.checked("disk", 100*day)
-			f.synced("disk", 29*day)
+			f.checked(100 * day)
+			f.synced(29 * day)
 		}, ""},
 		{"first sync newer than the check, over the limit", func(f freedFixture) {
-			f.checked("disk", 100*day)
-			f.synced("disk", 31*day)
+			f.checked(100 * day)
+			f.synced(31 * day)
 		}, "disk: holds freed files, last checked in full 100d ago: run `squirrel verify disk`"},
 		{"a later sync leaves the first one counting", func(f freedFixture) {
-			f.synced("disk", 31*day)
-			f.synced("disk", day)
+			f.synced(31 * day)
+			f.synced(day)
 		}, neverLine},
 		{"no successful sync", func(f freedFixture) {
 			f.syncRun(f.volID, "disk", store.RunStatusFailed, 31*day)
 		}, ""},
 		{"a running pass", func(f freedFixture) {
-			f.synced("disk", 31*day)
-			f.verifyPass("disk", "", completeCheck, day)
+			f.synced(31 * day)
+			f.verifyPass("", completeCheck, day)
 		}, neverLine},
 		{"a pass that left something unchecked", func(f freedFixture) {
-			f.synced("disk", 31*day)
-			f.verifyPass("disk", store.RunStatusSuccess, "objects=2 verified=1 unchecked=1", day)
+			f.synced(31 * day)
+			f.verifyPass(store.RunStatusSuccess, "objects=2 verified=1 unchecked=1", day)
 		}, neverLine},
 		{"a complete pass before an incomplete one", func(f freedFixture) {
-			f.synced("disk", 100*day)
-			f.checked("disk", 31*day)
-			f.verifyPass("disk", store.RunStatusSuccess, "objects=2 verified=1 unchecked=1", day)
+			f.synced(100 * day)
+			f.checked(31 * day)
+			f.verifyPass(store.RunStatusSuccess, "objects=2 verified=1 unchecked=1", day)
 		}, line31Days},
 		{"a check before the reset, no sync since", func(f freedFixture) {
-			f.synced("disk", 100*day)
-			f.checked("disk", 50*day)
-			f.reset("disk")
+			f.synced(100 * day)
+			f.checked(50 * day)
+			f.reset()
 		}, ""},
 		{"a check before the reset, synced since", func(f freedFixture) {
-			f.synced("disk", 100*day)
-			f.checked("disk", 50*day)
-			f.reset("disk")
+			f.synced(100 * day)
+			f.checked(50 * day)
+			f.reset()
 			f.holdsObject("disk")
-			f.synced("disk", 31*day)
+			f.synced(31 * day)
 		}, neverLine},
 		{"a sync before the reset", func(f freedFixture) {
-			f.synced("disk", 100*day)
-			f.reset("disk")
+			f.synced(100 * day)
+			f.reset()
 			f.holdsObject("disk")
-			f.synced("disk", 29*day)
+			f.synced(29 * day)
 		}, ""},
 	}
 	for _, tc := range cases {
@@ -238,9 +238,9 @@ func TestBuildOverdueCheck(t *testing.T) {
 	}
 }
 
-func (f freedFixture) reset(dest string) {
+func (f freedFixture) reset() {
 	f.t.Helper()
-	if _, _, err := f.s.ResetDestination(context.Background(), dest); err != nil {
+	if _, _, err := f.s.ResetDestination(context.Background(), "disk"); err != nil {
 		f.t.Fatalf("ResetDestination: %v", err)
 	}
 }
@@ -249,8 +249,8 @@ func (f freedFixture) reset(dest string) {
 func TestBuildOverdueLeavesAStandingFailureItsLine(t *testing.T) {
 	f := newFreedFixture(t)
 	f.holdsObject("disk")
-	f.synced("disk", 100*day)
-	f.verifyPass("disk", store.RunStatusFailed, "unchecked=1", 40*day)
+	f.synced(100 * day)
+	f.verifyPass(store.RunStatusFailed, "unchecked=1", 40*day)
 	v := f.report(f.cfg()).Volumes[0]
 	if len(v.VerifyFailures) != 1 || !strings.Contains(failureLines(v), "verify failed") {
 		t.Fatalf("failures = %+v, want the failed pass alone", v.VerifyFailures)
@@ -319,7 +319,7 @@ func TestBuildOverdueNeedsAFreedFileThere(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFreedFixture(t)
 			tc.holds(f)
-			f.synced("disk", 31*day)
+			f.synced(31 * day)
 			got := failureLines(f.report(f.cfg()).Volumes[0])
 			if (got == neverLine) != tc.want || (!tc.want && got != "") {
 				t.Errorf("lines = %q, want the line %v", got, tc.want)
@@ -336,7 +336,7 @@ func TestBuildOverdueNeedsAFreedFileInTheFolder(t *testing.T) {
 		t.Fatalf("GetVolumeByName: %v", err)
 	}
 	f := freedFixture{t: t, s: s, root: root, volID: v.ID, indexed: idx.RunID}
-	f.synced("disk", 31*day)
+	f.synced(31 * day)
 	rows, err := s.LoadVolumeIndex(context.Background(), v.ID)
 	if err != nil {
 		t.Fatalf("LoadVolumeIndex: %v", err)
@@ -361,7 +361,7 @@ func TestBuildOverdueNeedsAFreedFileInTheFolder(t *testing.T) {
 func TestBuildOverdueOfTwoFoldersOnOneDestination(t *testing.T) {
 	f := newFreedFixture(t)
 	f.holdsObject("disk")
-	f.synced("disk", 31*day)
+	f.synced(31 * day)
 	recentRoot, _ := indexTree(t, f.s, "recent")
 	recent, err := f.s.GetVolumeByName(context.Background(), "recent")
 	if err != nil {
@@ -396,7 +396,7 @@ func TestBuildOverdueLimit(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFreedFixture(t)
 			f.holdsObject("disk")
-			f.synced("disk", tc.synced)
+			f.synced(tc.synced)
 			cfg := f.cfg()
 			cfg.Destinations["disk"].VerifyWarnAfter = tc.own
 			if !tc.noAgent {
@@ -423,7 +423,7 @@ func TestBuildOverdueNeedsAVerifiableDestination(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newFreedFixture(t)
 			f.holdsObject("disk")
-			f.synced("disk", 31*day)
+			f.synced(31 * day)
 			cfg := f.cfg()
 			change(cfg)
 			if got := failureLines(f.report(cfg).Volumes[0]); got != "" {
@@ -437,7 +437,7 @@ func TestBuildOverdueNeedsAVerifiableDestination(t *testing.T) {
 func TestBuildOverdueWithoutATargetRow(t *testing.T) {
 	f := newFreedFixture(t)
 	f.holdsObject("disk")
-	f.synced("disk", 31*day)
+	f.synced(31 * day)
 	self, err := f.s.GetSelfNode(context.Background())
 	if err != nil {
 		t.Fatalf("GetSelfNode: %v", err)
@@ -460,14 +460,14 @@ func TestFleetLastVerifiedIsTheLastCheck(t *testing.T) {
 		change func(f freedFixture, cfg *config.Config)
 		want   string
 	}{
-		{"checked", func(f freedFixture, _ *config.Config) { f.checked("disk", 5*day) }, "5d ago"},
+		{"checked", func(f freedFixture, _ *config.Config) { f.checked(5 * day) }, "5d ago"},
 		{"never checked", func(freedFixture, *config.Config) {}, "never"},
 		{"an incomplete check", func(f freedFixture, _ *config.Config) {
-			f.verifyPass("disk", store.RunStatusSuccess, "unchecked=1", day)
+			f.verifyPass(store.RunStatusSuccess, "unchecked=1", day)
 		}, "never"},
 		{"a check before the reset", func(f freedFixture, _ *config.Config) {
-			f.checked("disk", 5*day)
-			f.reset("disk")
+			f.checked(5 * day)
+			f.reset()
 		}, "never"},
 		{"relayed", func(_ freedFixture, cfg *config.Config) { delete(cfg.Destinations, "disk") }, "unknown"},
 		{"a machine", func(_ freedFixture, cfg *config.Config) {
