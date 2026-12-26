@@ -325,8 +325,9 @@ has finished. Run `squirrel verify <destination>` and then
 after the sync. For a machine under `[nodes]`, run `squirrel sync --to <name>`.
 Both commands also drop every
 [acknowledgement of a lost object or pack](#acknowledging-a-lost-object-or-pack),
-and of a lost mirror copy: one still gone raises the alarm again, and one more
-`squirrel verify ack <destination>` ends it.
+and of a lost mirror copy, and set aside what earlier checks reported lost: a
+copy still gone raises the alarm again, and `squirrel verify ack <destination>`
+ends it once a `verify` has named the copy again.
 
 ### A file on a server without a hash command
 

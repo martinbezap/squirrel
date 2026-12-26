@@ -347,8 +347,8 @@ mirrors included, even for a folder whose files are all freed. A `sync` doesn't
 end that.
 
 An acknowledged loss, of an object, a pack or a mirror copy, counts as
-unacknowledged again: one that is still gone raises the alarm, and it takes one
-more `squirrel verify ack <name>`.
+unacknowledged again: one that is still gone raises the alarm. `squirrel verify
+ack <name>` ends it once the `verify` above has named it again.
 
 A sync to a machine can fail with `would move backwards` until the run numbers
 here catch up with those the machine has seen; run it again each time.
