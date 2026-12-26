@@ -132,8 +132,8 @@ type peerSession struct {
 	// endReason is the run's error text when the receiver ends the session.
 	endReason string
 	// landedMu guards landed: the paths an upload materialised with bytes
-	// that hashed to their digest. A failed close commits those of them
-	// that the folder still holds.
+	// that hashed to their digest, and those the plan copied. A failed close
+	// records what the folder holds at each of them.
 	landedMu sync.Mutex
 	landed   map[string]struct{}
 }
@@ -1011,15 +1011,16 @@ func (r *peerSyncRouter) classifyMissingPath(ctx context.Context, sess *peerSess
 //     local index/audit run on the receiver → conflict.
 //   - delivery run's peer != this initiator → another peer delivered
 //     it → conflict.
-//   - delivered by this initiator → supersede, provided the delivery
-//     run's correlated initiator run-id is ≤ the per-(volume, peer)
-//     watermark (the two run columns are in different id spaces —
-//     receiver-local vs. initiator-local).
-//   - delivered by this initiator past the watermark, by a sync whose end
-//     it never heard → supersede when replacesOwnDelivery knows the
-//     incoming bytes as a later version of that delivery, else conflict.
+//   - delivered by this initiator, by a sync which finished → supersede. It
+//     finished when the delivery run's correlated initiator run-id is ≤ the
+//     per-(volume, peer) watermark (the two run columns are in different id
+//     spaces — receiver-local vs. initiator-local).
+//   - delivered by this initiator, by a sync whose end it never heard → past
+//     the watermark, or before any sync finished → supersede when
+//     replacesOwnDelivery knows the incoming bytes as a later version of that
+//     delivery, else conflict.
 //
-// All three branches can fire in the multi-writer flow: the
+// Each of these can fire in the multi-writer flow: the
 // receiver may have local writes (a NAS web app dropped a file in,
 // or `squirrel index` ran on the receiver host between syncs), or
 // it may carry rows from a different peer that haven't synced
@@ -1039,16 +1040,11 @@ func (r *peerSyncRouter) dispositionForExisting(ctx context.Context, sess *peerS
 	if err != nil && !store.IsNotFound(err) {
 		return syncproto.DispositionConflict, fmt.Sprintf("peer_sync_state lookup error: %v", err)
 	}
-	// No watermark yet (first sync with this peer): the only way a
-	// peer-delivered row materialised is via a prior /close, so trust
-	// it and treat as supersede.
-	if !state.LastSharedRunID.Valid {
-		return syncproto.DispositionSupersede, ""
-	}
 	if !deliveryRun.CorrelatedRunID.Valid {
 		return syncproto.DispositionConflict, "delivery run has no correlated initiator id"
 	}
-	if deliveryRun.CorrelatedRunID.Int64 > state.LastSharedRunID.Int64 && !r.replacesOwnDelivery(ctx, sess, existing, entry) {
+	finished := state.LastSharedRunID.Valid && deliveryRun.CorrelatedRunID.Int64 <= state.LastSharedRunID.Int64
+	if !finished && !r.replacesOwnDelivery(ctx, sess, existing, entry) {
 		return syncproto.DispositionConflict, "peer delivery newer than the last shared watermark"
 	}
 	return syncproto.DispositionSupersede, ""
@@ -1157,6 +1153,7 @@ func (r *peerSyncRouter) preStageCopyFromExisting(sess *peerSession) error {
 			return fmt.Errorf("copy %s → %s: %w", entry.copyFromPath, relPath, err)
 		}
 		materialised = append(materialised, dstAbs)
+		sess.markLanded(relPath)
 	}
 	return nil
 }
@@ -1649,9 +1646,9 @@ func (r *peerSyncRouter) finalizeFailedClose(ctx context.Context, runID int64, c
 		"run_id", runID, "err", err.Error(), "cause", cause.Error())
 }
 
-// closeSession records the files the session commits, advances the watermark
-// on success, and finalises the receiver-side runs row. It returns the number
-// of file rows written, which is below the plan size where paths were dropped.
+// closeSession records the files of the session, advances the watermark on
+// success, and finalises the receiver-side runs row. It returns the number of
+// arrived files recorded, which is below the plan size where paths were dropped.
 func (r *peerSyncRouter) closeSession(ctx context.Context, sess *peerSession, status string, failedPaths []string) (int, error) {
 	committed, err := r.commitFiles(ctx, sess, status, failedPaths)
 	if err != nil {

@@ -55,18 +55,19 @@ func remove(t *testing.T, abs string) {
 	}
 }
 
-// TestFailedCloseRecordsOnlyWhatIsStillThere pins that a failed close records a
-// file that arrived only while the folder still holds what was sent.
-func TestFailedCloseRecordsOnlyWhatIsStillThere(t *testing.T) {
+// TestFailedCloseRecordsWhatIsThere pins what a failed close records for a file
+// that arrived: the file as sent while the folder holds it, the content which
+// stands there once it has changed, and nothing where no file is left.
+func TestFailedCloseRecordsWhatIsThere(t *testing.T) {
 	const exact = plannedMtimeNs + 123456789
 	const rounded = plannedMtimeNs
 	cases := []struct {
 		name     string
 		mtimeNs  int64
 		change   func(t *testing.T, abs string)
-		recorded bool
+		recorded string
 	}{
-		{name: "untouched", mtimeNs: exact, recorded: true},
+		{name: "untouched", mtimeNs: exact, recorded: sentBytes},
 		{name: "deleted", mtimeNs: exact, change: remove},
 		{name: "replaced by a folder", mtimeNs: exact, change: func(t *testing.T, abs string) {
 			remove(t, abs)
@@ -80,20 +81,20 @@ func TestFailedCloseRecordsOnlyWhatIsStillThere(t *testing.T) {
 				t.Fatal(err)
 			}
 		}},
-		{name: "another size", mtimeNs: exact, change: func(t *testing.T, abs string) {
+		{name: "another size", mtimeNs: exact, recorded: sentBytes + " and more", change: func(t *testing.T, abs string) {
 			rewrite(t, abs, sentBytes+" and more", exact)
 		}},
-		{name: "edited", mtimeNs: exact, change: func(t *testing.T, abs string) {
+		{name: "edited", mtimeNs: exact, recorded: editBytes, change: func(t *testing.T, abs string) {
 			rewrite(t, abs, editBytes, exact+int64(time.Minute))
 		}},
-		{name: "time rounded", mtimeNs: exact, recorded: true, change: func(t *testing.T, abs string) {
+		{name: "time rounded", mtimeNs: exact, recorded: sentBytes, change: func(t *testing.T, abs string) {
 			rewrite(t, abs, sentBytes, rounded)
 		}},
-		{name: "time rounded and edited", mtimeNs: exact, change: func(t *testing.T, abs string) {
+		{name: "time rounded and edited", mtimeNs: exact, recorded: editBytes, change: func(t *testing.T, abs string) {
 			rewrite(t, abs, editBytes, rounded)
 		}},
-		{name: "no time declared", recorded: true},
-		{name: "no time declared and edited", change: func(t *testing.T, abs string) {
+		{name: "no time declared", recorded: sentBytes},
+		{name: "no time declared and edited", recorded: editBytes, change: func(t *testing.T, abs string) {
 			rewrite(t, abs, editBytes, exact)
 		}},
 	}
@@ -110,9 +111,13 @@ func TestFailedCloseRecordsOnlyWhatIsStillThere(t *testing.T) {
 				t.Fatalf("close = %d (%s)", code, body)
 			}
 
-			_, err := f.store.GetByPath(context.Background(), f.volID, landedPath)
-			if recorded := err == nil; recorded != tc.recorded {
-				t.Errorf("recorded = %v (%v), want %v", recorded, err, tc.recorded)
+			want := ""
+			if tc.recorded != "" {
+				want = blakeHex([]byte(tc.recorded))
+			}
+			row, err := f.store.GetByPath(context.Background(), f.volID, landedPath)
+			if got := hex.EncodeToString(row.Blake3); got != want || (err == nil) != (want != "") {
+				t.Errorf("recorded = (%q, %v), want %q", got, err, tc.recorded)
 			}
 		})
 	}

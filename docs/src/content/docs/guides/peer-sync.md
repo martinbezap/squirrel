@@ -64,9 +64,10 @@ sender never ends it. Without a new sync, the agent ends the old one after an
 hour without a call.
 
 Either way the run on the receiver is recorded `failed` with the reason, and the
-volume is free. The files that arrived stay. Those still as they were sent are
-recorded in the index, and the next index run there picks up the rest. A sender
-that returns to an ended sync is refused and records its own run as `failed`.
+volume is free. The files that arrived stay, and the receiver records each in its
+index as it then stands: as sent, or as changed there since. The next index run
+there picks up the rest. A sender that returns to an ended sync is refused and
+records its own run as `failed`.
 
 The sender may edit one of the files that arrived before it syncs again. The
 receiver takes that edit as an ordinary replacement, and keeps the version in
@@ -76,14 +77,21 @@ is unchanged since. Without that knowledge the edit is a
 
 - the file was edited on the receiver, or removed and brought back there;
 - another machine put that version there, or wrote those bytes first;
-- the receiving agent was killed, and an index run there recorded the file, which
-  then counts as written on the receiver;
+- an index run on the receiver recorded the file before the sync was ended, as one
+  started by hand can, or one after the receiving agent was killed. The file then
+  counts as written on the receiver;
 - the new content is one the sender had before the version that arrived, as after
   an undo, a copy of an older file, or a restore of the sender from a backup.
 
-A file which changed on the receiver before the receiver had recorded it, as can
-happen after a sender that was killed, has no listed version to conflict with. The
-new version replaces it, and the changed file is kept under `.squirrel-history/`.
+A sender that was restored from a backup and edits the file again can replace the
+newer version, once its run numbers have passed those of the sync that brought
+it. The newer version stays in the receiver's history.
+
+When the receiving agent was killed, or the sync was ended with
+`squirrel runs fail`, the files that arrived are not listed yet. A change to one
+of them on the receiver is then kept under `.squirrel-history/` when the next sync
+replaces the file, without a conflict, unless an index run recorded it first. The
+same holds for a file the receiver found changed while it was verifying the sync.
 
 Where a sync replaces a file, the receiver stops listing the old version in its
 index before it moves it to `.squirrel-history/run-<id>/`. A sync that stops

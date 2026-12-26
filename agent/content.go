@@ -146,10 +146,9 @@ func (sess *peerSession) unmarkLanded(rel string) {
 
 // commits reports whether /close records a live row for path. A failed
 // close comes from an initiator that gave up mid-flight and cannot say
-// what landed, so it commits only the paths an upload materialised with
-// verified bytes and the folder still holds; any other close commits every
-// path expecting bytes and relies on failedPaths for the ones that did not
-// verify.
+// what landed, so it commits only the landed paths the folder still holds as
+// sent; any other close commits every path expecting bytes and relies on
+// failedPaths for the ones that did not verify.
 func (sess *peerSession) commits(path string, entry *sessionEntry, status string) bool {
 	if !materializesAtPath(entry.disposition) {
 		return false
