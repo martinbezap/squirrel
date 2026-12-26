@@ -77,11 +77,14 @@ func verifyAndRemove(dir *os.Root, row store.FileRow, buf []byte, mark, unmark f
 }
 
 // removeVerified unlinks relPath while it is still the file that verified
-// describes.
+// describes, at the same size and time.
 func removeVerified(dir *os.Root, relPath string, verified os.FileInfo) (drift string, err error) {
 	now, err := dir.Lstat(relPath)
 	if err != nil || !os.SameFile(verified, now) {
 		return "file replaced during verification", nil
+	}
+	if now.Size() != verified.Size() || !now.ModTime().Equal(verified.ModTime()) {
+		return "file changed during verification", nil
 	}
 	if err := dir.Remove(relPath); err != nil {
 		return "", fmt.Errorf("remove: %w", err)

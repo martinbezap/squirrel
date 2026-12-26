@@ -213,6 +213,12 @@ func TestOffloadTakesTheRecordBack(t *testing.T) {
 			},
 			outcome: OutcomeDrift,
 		},
+		"rewritten in place": {
+			change: func(t *testing.T, root string) {
+				writeFile(t, filepath.Join(root, "dir", "a"), "new work at the same inode")
+			},
+			outcome: OutcomeDrift,
+		},
 		"can't be deleted": {
 			change: func(t *testing.T, root string) {
 				skipIfRoot(t)
