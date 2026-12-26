@@ -219,3 +219,16 @@ func TestSchedulerVerifyCountsACheckByHand(t *testing.T) {
 		})
 	}
 }
+
+// Go's monotonic clock can stop while a machine sleeps, so the agent keeps the
+// time of a check without that reading and counts the cadence on the calendar.
+func TestSchedulerVerifyCountsTheTimeAsleep(t *testing.T) {
+	f, checks := requiredDestinationFixture(t)
+	sch := restarted(f, checks)
+	ctx := context.Background()
+	tickAndCheck(ctx, sch)
+	sch.tick(ctx)
+	if at := sch.lastVerify["disk"].at; at.IsZero() || at != at.Round(0) {
+		t.Errorf("the check is timed at %v, want a time without a monotonic reading", at)
+	}
+}

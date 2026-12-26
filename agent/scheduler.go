@@ -773,7 +773,7 @@ func (s *scheduler) recordedCheck(ctx context.Context, destName string) (time.Ti
 
 func (s *scheduler) startVerify(ctx context.Context, destName string) {
 	s.logger.Info("scheduler.kicked", "kind", "verify", "destination", destName)
-	check := &runningCheck{destination: destName, attempt: verifyAttempt{at: s.now()}, done: make(chan struct{})}
+	check := &runningCheck{destination: destName, attempt: verifyAttempt{at: s.now().Round(0)}, done: make(chan struct{})}
 	s.check = check
 	go func() {
 		defer close(check.done)
