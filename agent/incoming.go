@@ -45,17 +45,19 @@ func publishTemp(tmpPath, dstAbs string, mtimeNs int64, place placement) error {
 	if isCrossDevice(err) {
 		err = copyFileToPath(tmpPath, dstAbs, filepath.Dir(dstAbs), mtimeNs, nil, place)
 	}
-	if err == nil {
-		err = os.Remove(tmpPath)
-	}
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err != nil {
 		return fmt.Errorf("rename temp: %w", err)
+	}
+	// The temporary file is still there if it was copied over or place had no
+	// use for it.
+	if err := os.Remove(tmpPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove temp: %w", err)
 	}
 	return nil
 }
 
-// placeAt puts the sender's version of rel into its place. A file there with
-// other content is an edit on this machine and is kept as a conflict first.
+// placeAt is how the sender's version of rel is put into its place: a file there
+// with other content is an edit on this machine and is kept as a conflict first.
 func (r *peerSyncRouter) placeAt(ctx context.Context, sess *peerSession, rel string) placement {
 	ctx = context.WithoutCancel(ctx)
 	abs, entry := filepath.Join(sess.volume.Path, rel), sess.dispositions[rel]

@@ -216,8 +216,8 @@ func (r *peerSyncRouter) materializeContent(ctx context.Context, sess *peerSessi
 
 // streamToPath writes body to a temp file in the incoming folder, verifies the
 // bytes hash to want and are exactly size long, and only then renames the
-// temp into place, as place allows. A body that is short, long, or hashes differently
-// leaves the destination untouched — the refuse-over-wrong-write
+// temp into place, as place allows. A body that is short, long, or hashes
+// differently leaves the destination untouched — the refuse-over-wrong-write
 // invariant, applied to the one place a peer's bytes enter the volume.
 //
 // The durability discipline (chmod and fsync on the open fd, mtime after

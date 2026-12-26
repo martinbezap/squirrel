@@ -331,3 +331,16 @@ func TestPublishTempAcrossDevices(t *testing.T) {
 		t.Errorf("temporary file is left (stat: %v)", err)
 	}
 }
+
+// TestPublishTempReportsARenameIntoAFolderWhichIsGone pins that a publish which
+// puts nothing in place fails.
+func TestPublishTempReportsARenameIntoAFolderWhichIsGone(t *testing.T) {
+	tmp := filepath.Join(t.TempDir(), "part")
+	if err := os.WriteFile(tmp, []byte("whole file"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(t.TempDir(), "gone", "a.bin")
+	if err := publishTemp(tmp, dst, 0, func(rename func() error) error { return rename() }); err == nil {
+		t.Error("the publish reports success")
+	}
+}
