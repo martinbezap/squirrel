@@ -528,14 +528,16 @@ shows the loss, and `status` shows nothing of a killed one.
 
 A sync holds the operating system's lock for its volume and destination
 (`Store.LockSync`, the helper behind the check lock) from the start of reconcile
-until the push returns, after a failure too. Everything it plans from the records
-or finds at the destination is read under that lock. The lock ends with the
-process, however it ends, and with nothing else.
+until the push returns, after a failure too. The volume's marker is checked
+before the lock, and a missing one written there under `--init`; a sync leaves a
+marker that is there as it is. Everything the push plans from, the records and
+what the destination holds at the paths, is read under the lock. The lock ends
+with the process, however it ends, and with nothing else.
 
 The run guard alone is not enough: an agent's start and `squirrel runs fail` end
 a run without knowing whether its process lives. So a sync that finds the lock
 held waits a few seconds, which outlasts a verify pass taking a copy back, and
-then refuses as already running. A sync that gets the lock after its own run was
+then refuses: another process still works there. A sync that gets the lock after its own run was
 ended does nothing: another sync may have run since, and an index or an offload
 may be running.
 
@@ -838,10 +840,11 @@ for local mirrors.
   record copies as lost that the right one still holds, and `offload` may have
   left such a copy as the only one. So each pass also looks for the `lost` rows'
   copies where they were. A pass requires the markers of the volumes that have
-  `live` or `displaced` rows, or of the volumes of the `lost` rows when there are
-  none. A volume with `lost` rows alone may have left the mirror with its folder,
-  so without its marker its copies stay `lost` and unread. A copy with its
-  recorded size and mtime is taken back as `live`, or `displaced` in history:
+  `live` or `displaced` rows, or, when there are none, the marker of at least one
+  volume with `lost` rows. A volume with `lost` rows alone may have left the
+  mirror with its folder, so without its marker its copies stay `lost` and
+  unread. A copy with its recorded size and mtime is taken back as `live`, or
+  `displaced` in history:
 
   - a local mirror reads it in the same pass, outside the rotating tenth, and
     takes it only when its BLAKE3 matches, with a fresh `verified_at_ns`;
