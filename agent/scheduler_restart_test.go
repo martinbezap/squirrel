@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/index"
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -50,6 +51,51 @@ func recordVerify(t *testing.T, s *store.Store, status, counts string) {
 	}
 }
 
+// recordRecovery records a push of the fixture's volume to "disk", a copy
+// there, and then an install of the index from a snapshot.
+func recordRecovery(t *testing.T, s *store.Store) {
+	t.Helper()
+	ctx := context.Background()
+	root := t.TempDir()
+	writeAll(t, root, map[string]string{"a.txt": "alpha"})
+	indexed, err := index.Index(ctx, s, root, index.Options{Name: "docs"})
+	if err != nil {
+		t.Fatalf("Index: %v", err)
+	}
+	volume, err := s.GetVolumeByName(ctx, "docs")
+	if err != nil {
+		t.Fatalf("GetVolumeByName: %v", err)
+	}
+	rows, err := s.LoadVolumeIndex(ctx, volume.ID)
+	if err != nil {
+		t.Fatalf("LoadVolumeIndex: %v", err)
+	}
+	if err := s.InsertRemoteObject(ctx, store.RemoteObject{
+		ContentID: rows["a.txt"].ContentID, Destination: "disk", UploadedRunID: indexed.RunID,
+	}); err != nil {
+		t.Fatalf("InsertRemoteObject: %v", err)
+	}
+	push, err := s.BeginRun(ctx, store.RunKindSync, volume.ID, "disk")
+	if err != nil {
+		t.Fatalf("BeginRun: %v", err)
+	}
+	if err := s.FinishRun(ctx, push, store.RunStatusSuccess, "", 1); err != nil {
+		t.Fatalf("FinishRun: %v", err)
+	}
+	install, err := s.BeginRemoteVerifyRun(ctx)
+	if err != nil {
+		t.Fatalf("BeginRemoteVerifyRun: %v", err)
+	}
+	if err := s.AppendRunAudit(ctx, store.RunAuditEntry{
+		RunID: install, Transition: store.TransitionRecoverIndex, Note: "snapshot=x.db",
+	}); err != nil {
+		t.Fatalf("AppendRunAudit: %v", err)
+	}
+	if err := s.FinishRun(ctx, install, store.RunStatusSuccess, "", 0); err != nil {
+		t.Fatalf("FinishRun: %v", err)
+	}
+}
+
 const everything = "objects=1 verified=1 unchecked=0 paths=0"
 
 func TestSchedulerVerifiesARequiredDestinationWeekly(t *testing.T) {
@@ -87,6 +133,10 @@ func TestSchedulerVerifyAfterARestart(t *testing.T) {
 		}, time.Hour, 1},
 		{"an incomplete check", func(t *testing.T, s *store.Store) {
 			recordVerify(t, s, store.RunStatusSuccess, "objects=2 verified=1 unchecked=1")
+		}, time.Hour, 1},
+		{"index recovered since the check", func(t *testing.T, s *store.Store) {
+			clean(t, s)
+			recordRecovery(t, s)
 		}, time.Hour, 1},
 		{"reset since the check", func(t *testing.T, s *store.Store) {
 			clean(t, s)
