@@ -91,8 +91,9 @@ func readOnlyDSN(path string) (string, error) {
 }
 
 // DestinationHoldsFreedFile reports whether the destination records the content
-// of a file offloaded from the volume: as an object, a member of a pack, or a
-// live or displaced mirror copy. It stops at the first such file. Offload runs
+// of a file offloaded from the volume: as an object or a member of a pack
+// without a loss on record, or a live or displaced mirror copy. It stops at the
+// first such file. Offload runs
 // alone free files, so a volume without one is answered without reading its
 // files.
 func (s *Store) DestinationHoldsFreedFile(ctx context.Context, volumeID int64, destination string) (bool, error) {
@@ -103,9 +104,9 @@ func (s *Store) DestinationHoldsFreedFile(ctx context.Context, volumeID int64, d
 			JOIN files f ON f.folder_id = fo.id
 			WHERE fo.volume_id = ?1 AND f.status = 'offloaded' AND (
 				EXISTS (SELECT 1 FROM remote_objects ro
-					WHERE ro.content_id = f.content_id AND ro.destination = ?2)
+					WHERE ro.content_id = f.content_id AND ro.destination = ?2 AND ro.lost_run_id IS NULL)
 				OR EXISTS (SELECT 1 FROM pack_members pm JOIN remote_packs rp ON rp.pack_id = pm.pack_id
-					WHERE pm.content_id = f.content_id AND rp.destination = ?2)
+					WHERE pm.content_id = f.content_id AND rp.destination = ?2 AND rp.lost_run_id IS NULL)
 				OR EXISTS (SELECT 1 FROM remote_paths rpa
 					WHERE rpa.content_id = f.content_id AND rpa.destination = ?2 AND rpa.state IN ('live', 'displaced'))
 			)
