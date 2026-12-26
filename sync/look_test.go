@@ -201,3 +201,21 @@ func TestDestinationLookRefusesWhenItCannotPlaceTheSource(t *testing.T) {
 		t.Errorf("look = %v, %v; want %v", unseen, err, fs.ErrNotExist)
 	}
 }
+
+// TestRequireOutsideFollowsARelativeRootPhysically: the working directory is a
+// symlink into the source folder, and the root is named from there.
+func TestRequireOutsideFollowsARelativeRootPhysically(t *testing.T) {
+	dir := t.TempDir()
+	source := filepath.Join(dir, "pics")
+	if err := os.MkdirAll(filepath.Join(source, "sub", "usb"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(source, "sub"), filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(filepath.Join(dir, "link"))
+
+	if err := requireOutside(source, "usb", "."); !errors.Is(err, store.ErrInsideSource) {
+		t.Errorf("requireOutside = %v, want %v", err, store.ErrInsideSource)
+	}
+}
