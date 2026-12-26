@@ -58,9 +58,10 @@ one meanwhile. A sender can go away in the middle: the laptop's lid closes, the
 network drops, the process is killed.
 
 When that sender starts a new sync of the volume, the receiving agent ends the
-old one at once and goes on with the new one. It waits for that while a call of
-the old sync is still in progress, and it never does it for another sender.
-Without a new sync, the agent ends the old one after an hour without a call.
+old one at once and goes on with the new one. While a call of the old sync is
+still being worked on, the new one is refused instead. A new sync from another
+sender never ends it. Without a new sync, the agent ends the old one after an
+hour without a call.
 
 Either way the run on the receiver is recorded `failed` with the reason, and the
 volume is free. The files that arrived stay. Those still as they were sent are

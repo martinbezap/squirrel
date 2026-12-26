@@ -347,12 +347,12 @@ func (r *peerSyncRouter) beginSession(ctx context.Context, body syncproto.BeginR
 	if err != nil {
 		return syncproto.BeginResponse{}, http.StatusInternalServerError, err
 	}
-	left, ok := r.claimVolume(v.ID, body.InitiatorNodeName)
+	stale, ok := r.claimVolume(v.ID, body.InitiatorNodeName)
 	if !ok {
 		return syncproto.BeginResponse{}, http.StatusConflict, fmt.Errorf("volume %q already has an in-flight sync", body.Volume)
 	}
-	if left != nil {
-		r.endSession(context.WithoutCancel(ctx), left, body.InitiatorNodeName+" started a new sync")
+	if stale != nil {
+		r.endSession(context.WithoutCancel(ctx), stale, body.InitiatorNodeName+" started a new sync")
 	}
 	resp, status, err := r.finishBegin(ctx, body, vol, v, strategy)
 	if err != nil {

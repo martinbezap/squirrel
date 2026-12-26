@@ -88,10 +88,9 @@ func (r *peerSyncRouter) takeIfStillIdle(idle idleSession) bool {
 
 // claimVolume takes the volume's lock for a session initiator is about to
 // open. A sender runs one sync of a folder at a time, so a session of its own
-// without a call in progress is one it has left: that session is taken out for
-// the caller to end, and the lock passes on. ok is false when the volume stays
-// busy.
-func (r *peerSyncRouter) claimVolume(volumeID int64, initiator string) (left *peerSession, ok bool) {
+// without a call in progress is stale: it is taken out for the caller to end,
+// and the lock passes on. ok is false when the volume stays busy.
+func (r *peerSyncRouter) claimVolume(volumeID int64, initiator string) (stale *peerSession, ok bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if !r.locks[volumeID] {

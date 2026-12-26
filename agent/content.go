@@ -157,10 +157,14 @@ func (sess *peerSession) commits(path string, entry *sessionEntry, status string
 	if status != store.RunStatusFailed {
 		return true
 	}
+	return sess.hasLanded(path) && stillHolds(filepath.Join(sess.volume.Path, path), entry)
+}
+
+func (sess *peerSession) hasLanded(rel string) bool {
 	sess.landedMu.Lock()
 	defer sess.landedMu.Unlock()
-	_, landed := sess.landed[path]
-	return landed && stillHolds(filepath.Join(sess.volume.Path, path), entry)
+	_, ok := sess.landed[rel]
+	return ok
 }
 
 // stillHolds reports whether abs is still the file entry describes. A time
