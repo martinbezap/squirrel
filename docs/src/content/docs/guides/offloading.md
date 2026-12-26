@@ -408,6 +408,10 @@ The run stays open as long as the offload's process works, and keeps
 `index`, `audit` and `sync` out of the folder. A starting agent leaves it alone,
 and [`squirrel runs fail`](/squirrel/reference/cli/#squirrel-runs-fail) refuses
 to end it. So to stop an offload that hangs, end its process.
+[`destination reset`](/squirrel/reference/cli/#squirrel-destination-reset),
+[`db restore`](/squirrel/reference/cli/#squirrel-db-restore) and
+[`recover`](/squirrel/reference/cli/#squirrel-recover) refuse as well until it
+ends, with `--force` too, so that no file it deletes drops out of the index.
 
 A killed offload can leave one file on disk that is already recorded
 `offloaded`. Its run stays open until the agent's next start or
