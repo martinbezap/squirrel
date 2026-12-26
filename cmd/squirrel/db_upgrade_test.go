@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/zeebo/blake3"
@@ -104,6 +105,11 @@ func (m upgradeMachine) args(args ...string) []string {
 
 var olderFiles = map[string]string{"one.txt": "first fake file"}
 
+const (
+	goOnWithTheGuide = "go on with the upgrading guide"
+	renewEach        = "renew each"
+)
+
 // TestDBRestoreTakesAnOlderIndex: on a machine without an index folder the
 // copy is upgraded and installed, and the file given stays as it was.
 func TestDBRestoreTakesAnOlderIndex(t *testing.T) {
@@ -115,8 +121,12 @@ func TestDBRestoreTakesAnOlderIndex(t *testing.T) {
 	writeOlderIndex(t, older, m.volumeDir, store.StatusPresent, olderFiles)
 	before := readTestFile(t, older)
 
-	runCLI(t, m.args("db", "restore", older)...)
+	out := runCLI(t, m.args("db", "restore", older)...)
 
+	wantContains(t, out, goOnWithTheGuide)
+	if strings.Contains(out, renewEach) {
+		t.Errorf("db restore of an older index asks to renew proof its mirrors refuse:\n%s", out)
+	}
 	if got := schemaVersionOf(t, m.dbPath); got != store.SchemaVersion {
 		t.Errorf("installed index is at v%d, want v%d", got, store.SchemaVersion)
 	}
@@ -171,6 +181,20 @@ func TestDBRestoreOfANewerIndexSaysToUpgrade(t *testing.T) {
 	}
 }
 
+// TestPrintAfterInstallByIndexVersion: an index from before squirrel wrote
+// mirrors itself leads to the upgrading guide, a later one to the renewal.
+func TestPrintAfterInstallByIndexVersion(t *testing.T) {
+	for version, want := range map[int]string{
+		32:                  goOnWithTheGuide,
+		33:                  "renew the proof",
+		store.SchemaVersion: "renew the proof",
+	} {
+		var out strings.Builder
+		printAfterInstall(&out, nil, version)
+		wantContains(t, out.String(), want)
+	}
+}
+
 func execSQL(t *testing.T, path, query string) {
 	t.Helper()
 	db, err := sql.Open("sqlite", path)
@@ -211,7 +235,10 @@ func TestRecoverFromAnOlderIndexCopy(t *testing.T) {
 
 	out := runCLI(t, m.args("recover", "--from", "arch", "--execute", "--yes")...)
 
-	wantContains(t, out, "recovery complete")
+	wantContains(t, out, "recovery complete", goOnWithTheGuide)
+	if strings.Count(out, renewEach) != 1 {
+		t.Errorf("want the renewal in the plan alone:\n%s", out)
+	}
 	if got := string(readTestFile(t, filepath.Join(m.volumeDir, "one.txt"))); got != olderFiles["one.txt"] {
 		t.Errorf("one.txt = %q", got)
 	}

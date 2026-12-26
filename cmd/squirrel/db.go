@@ -76,10 +76,11 @@ func newDBRestoreCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := runDBRestore(cmd, cfg, args[0], force, "snapshot="+filepath.Base(args[0])); err != nil {
+			written, err := runDBRestore(cmd, cfg, args[0], force, "snapshot="+filepath.Base(args[0]))
+			if err != nil {
 				return err
 			}
-			printProofToRenew(cmd.OutOrStdout(), cfg)
+			printAfterInstall(cmd.OutOrStdout(), cfg, written)
 			return nil
 		},
 	}
@@ -166,26 +167,27 @@ func runDBCheck(cmd *cobra.Command) error {
 
 // runDBRestore makes a copy of the snapshot the live index, with its proof
 // withdrawn and note recorded as the run of the install. The snapshot file stays
-// as it is, and so does the live index on error.
-func runDBRestore(cmd *cobra.Command, cfg *config.Config, snapshotPath string, force bool, note string) error {
+// as it is, and so does the live index on error. It returns the index version the
+// snapshot was written at.
+func runDBRestore(cmd *cobra.Command, cfg *config.Config, snapshotPath string, force bool, note string) (int, error) {
 	livePath, err := resolveDBPath(cmd, cfg)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	snapshotAbs, err := filepath.Abs(snapshotPath)
 	if err != nil {
-		return fmt.Errorf("resolve snapshot path: %w", err)
+		return 0, fmt.Errorf("resolve snapshot path: %w", err)
 	}
 	liveAbs, err := filepath.Abs(livePath)
 	if err != nil {
-		return fmt.Errorf("resolve live db path: %w", err)
+		return 0, fmt.Errorf("resolve live db path: %w", err)
 	}
 	if snapshotAbs == liveAbs {
-		return fmt.Errorf("snapshot path equals live db path; refusing")
+		return 0, fmt.Errorf("snapshot path equals live db path; refusing")
 	}
-	staged, runID, err := stageSnapshot(cmd.Context(), snapshotAbs, liveAbs, note)
+	staged, runID, written, err := stageSnapshot(cmd.Context(), snapshotAbs, liveAbs, note)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer func() { _ = os.Remove(staged) }()
 
@@ -198,16 +200,16 @@ func runDBRestore(cmd *cobra.Command, cfg *config.Config, snapshotPath string, f
 		// "in use" hint isn't slapped on diagnostics it doesn't fit.
 		err := store.ProbeLiveDBExclusive(cmd.Context(), liveAbs)
 		if errors.Is(err, store.ErrLiveDBInUse) {
-			return fmt.Errorf("%w (pass --force to skip this check after confirming nothing else holds the DB open)", err)
+			return 0, fmt.Errorf("%w (pass --force to skip this check after confirming nothing else holds the DB open)", err)
 		}
 		if err != nil {
-			return fmt.Errorf("probe live db: %w", err)
+			return 0, fmt.Errorf("probe live db: %w", err)
 		}
 	}
 
 	preRestore, err := preserveLiveDB(liveAbs)
 	if err != nil {
-		return err
+		return 0, err
 	}
 
 	// The staged copy is beside the live DB, so the rename is atomic.
@@ -219,37 +221,37 @@ func runDBRestore(cmd *cobra.Command, cfg *config.Config, snapshotPath string, f
 		if preRestore != "" {
 			rollbackLiveDB(preRestore, liveAbs)
 		}
-		return fmt.Errorf("replace live DB with snapshot: %w", err)
+		return 0, fmt.Errorf("replace live DB with snapshot: %w", err)
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "restored %s from %s\n", liveAbs, snapshotAbs)
 	if preRestore != "" {
 		fmt.Fprintf(cmd.OutOrStdout(), "preserved prior live DB at %s\n", preRestore)
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "recorded the installed index as run %d\n", runID)
-	return nil
+	return written, nil
 }
 
 // stageSnapshot checks that this binary can install the snapshot and prepares a
-// new file beside liveAbs to take its place, which it returns with the id of the
-// run that records note there.
-func stageSnapshot(ctx context.Context, snapshotAbs, liveAbs, note string) (string, int64, error) {
+// new file beside liveAbs to take its place. It returns that file, the id of the
+// run that records note there, and the version the snapshot was written at.
+func stageSnapshot(ctx context.Context, snapshotAbs, liveAbs, note string) (string, int64, int, error) {
 	snapshotVer, err := store.PreflightCheckSnapshot(ctx, snapshotAbs)
 	if err != nil {
-		return "", 0, fmt.Errorf("snapshot validation: %w", err)
+		return "", 0, 0, fmt.Errorf("snapshot validation: %w", err)
 	}
 	if snapshotVer > store.SchemaVersion {
-		return "", 0, fmt.Errorf("snapshot is at schema v%d, binary expects v%d; upgrade the binary", snapshotVer, store.SchemaVersion)
+		return "", 0, 0, fmt.Errorf("snapshot is at schema v%d, binary expects v%d; upgrade the binary", snapshotVer, store.SchemaVersion)
 	}
 	if err := os.MkdirAll(filepath.Dir(liveAbs), 0o755); err != nil {
-		return "", 0, fmt.Errorf("create db directory: %w", err)
+		return "", 0, 0, fmt.Errorf("create db directory: %w", err)
 	}
 	staged := fmt.Sprintf("%s.incoming-%d", liveAbs, time.Now().UnixNano())
 	runID, err := store.PrepareSnapshotInstall(ctx, snapshotAbs, staged, note)
 	if err != nil {
 		removeIndexCopy(staged)
-		return "", 0, err
+		return "", 0, 0, err
 	}
-	return staged, runID, nil
+	return staged, runID, snapshotVer, nil
 }
 
 func removeIndexCopy(path string) {
