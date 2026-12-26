@@ -842,7 +842,8 @@ or take it out of `offload_requires`. A name that the config declares neither as
 destination nor as a node can't go into `sync_to`: declare it, or take it out. A
 warning leaves the exit code at zero.
 
-In a config with an `[agent]` block, a destination also gets a warning when its
+In a config with an `[agent]` block and a folder with `offload_requires`, a
+destination also gets a warning when its
 [`verify_warn_after`](/squirrel/reference/configuration/#packed-knobs) is shorter
 than the time between two checks, so that `status` would turn amber before the
 next check is due.

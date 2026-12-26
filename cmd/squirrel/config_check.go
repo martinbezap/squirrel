@@ -115,15 +115,25 @@ func checkDestinations(cfg *config.Config, out io.Writer, tally *checkTally) {
 }
 
 // amberBeforeNextCheck warns of a verify_warn_after shorter than every, the
-// time between two checks of the destination. An agent runs that cadence, so a
-// config without an [agent] block has none.
+// time between two checks of the destination. An agent runs that cadence, and
+// `status` turns amber for freed files alone, so it takes both an [agent] block
+// and a folder with offload_requires.
 func amberBeforeNextCheck(cfg *config.Config, destination string, every time.Duration) string {
 	warnAfter := cfg.VerifyWarnAfter(destination)
-	if cfg.Agent == nil || warnAfter >= every {
+	if cfg.Agent == nil || !anyFolderOffloads(cfg) || warnAfter >= every {
 		return ""
 	}
 	return fmt.Sprintf("verify_warn_after (%s) is shorter than the %s between two checks, "+
 		"so status can turn amber before the next check is due; raise verify_warn_after or lower verify_every", warnAfter, every)
+}
+
+func anyFolderOffloads(cfg *config.Config) bool {
+	for _, v := range cfg.Volumes {
+		if len(v.OffloadRequires) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func checkNodes(cfg *config.Config, out io.Writer) {
