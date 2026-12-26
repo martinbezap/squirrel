@@ -102,7 +102,7 @@ func TestLoadRefusesRemovedSettings(t *testing.T) {
 		"s3":                {"type = \"s3\"\nbucket = \"b\"\nroot = \"/\"\n", "cloud transport"},
 		"b2":                {"type = \"b2\"\nbucket = \"b\"\nroot = \"/\"\n", "cloud transport"},
 		"gcs":               {"type = \"gcs\"\nbucket = \"b\"\nroot = \"/\"\n", "cloud transport"},
-		"content-addressed": {encryptedLocal + "layout = \"content-addressed\"\n", `unknown layout "content-addressed"`},
+		"content-addressed": {encryptedLocal + "layout = \"content-addressed\"\n", "see the upgrading guide"},
 		"checkers":          {encryptedLocal + "checkers = 4\n", `unknown field "checkers"`},
 		"force_path_style":  {encryptedLocal + "force_path_style = true\n", `unknown field "force_path_style"`},
 	} {

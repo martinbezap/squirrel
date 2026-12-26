@@ -96,8 +96,11 @@ func (h *destinationRoot) ensureLocalRoot(ctx context.Context, init bool) error 
 func (h *destinationRoot) bootstrapHint(ctx context.Context) string {
 	if h.volumeSyncedBefore(ctx) {
 		hint := fmt.Sprintf("volume %q has synced to it before, so the disk is most likely not mounted or the root moved; mount it and sync again (--init is only for a new, empty destination)", h.volume)
-		if h.dest.Encrypted {
+		switch {
+		case h.dest.Encrypted:
 			hint += ". " + encryptedIsNewAdvice
+		case h.dest.Type == "sftp":
+			hint += fmt.Sprintf(". If an older squirrel wrote it, run `squirrel destination reset %s` — see the upgrading guide", h.dest.Name)
 		}
 		return hint
 	}

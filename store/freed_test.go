@@ -124,3 +124,40 @@ func TestForgottenFreedFiles(t *testing.T) {
 		t.Errorf("with no live index: %+v, %v", missing, err)
 	}
 }
+
+// TestForgottenFreedFilesWantsARecordOfTheFile: evidence that a whole volume
+// was pushed brings no file back, so a present file without a record of its own
+// stays forgotten, although a reset of the destination counts it.
+func TestForgottenFreedFilesWantsARecordOfTheFile(t *testing.T) {
+	ctx := context.Background()
+	live := freedIndex(t, func(_ *Store, add func(string, string, byte, bool) FileRow) {
+		add("docs", "freed", 1, true)
+	})
+	next := freedIndex(t, func(s *Store, add func(string, string, byte, bool) FileRow) {
+		row := add("docs", "freed", 1, false)
+		if err := s.FinishRun(ctx, row.FirstSeenRunID, RunStatusSuccess, "", 1); err != nil {
+			t.Fatal(err)
+		}
+		run, blocker, err := s.BeginSyncRunIfClear(ctx, SyncRunSpec{VolumeID: row.VolumeID, Destination: "backup"})
+		if err != nil || blocker != nil {
+			t.Fatalf("begin sync run: %v, %+v", err, blocker)
+		}
+		if err := s.FinishRun(ctx, run, RunStatusSuccess, "", 0); err != nil {
+			t.Fatal(err)
+		}
+		self, err := s.GetSelfNode(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.UpsertDestinationRunIDVerified(ctx, row.VolumeID, "backup", self.ID, run, VerifyMethodChecksum, false); err != nil {
+			t.Fatal(err)
+		}
+		if may, err := s.DestinationMayHoldUnrecorded(ctx, row.VolumeID, "backup"); err != nil || !may {
+			t.Fatalf("may hold = %v, %v; the fixture should be what a reset counts", may, err)
+		}
+	})
+	got, err := ForgottenFreedFiles(ctx, live, next, []string{"docs"}, "backup")
+	if err != nil || len(got) != 1 {
+		t.Fatalf("forgotten = %+v, %v; want the freed file", got, err)
+	}
+}

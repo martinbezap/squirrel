@@ -44,8 +44,9 @@ root, or an existing destination name pointed at a fresh root, where the layout
 guard would otherwise refuse on name-keyed run history alone. When the right
 root or the missing files can be put back, do that and run "squirrel verify"
 instead: it keeps every record. Otherwise run this reset, which names the
-offloaded files to restore first, with the commands, and then sync each volume
-with --init.
+offloaded files to restore first, and how, and then sync each volume with
+--init. An older version's mirror and a kopia repository keep no record per
+file, so the reset counts every offloaded file of a volume pushed there.
 
 This clears derived state only. The runs table and the append-only durability
 advance log are untouched, so the audit trail survives; the reset is itself
@@ -97,14 +98,14 @@ func runDestinationReset(cmd *cobra.Command, name string, flags resetFlags) erro
 	if err != nil {
 		return err
 	}
-	out := cmd.OutOrStdout()
-	if counts.Empty() {
-		fmt.Fprintf(out, "destination %q has no recorded state — nothing to reset\n", name)
-		return nil
-	}
 	forgotten, unrecorded, err := findOffloadedOnlyOn(cmd.Context(), s, cfg, name)
 	if err != nil {
 		return err
+	}
+	out := cmd.OutOrStdout()
+	if counts.Empty() && len(forgotten) == 0 {
+		fmt.Fprintf(out, "destination %q has no recorded state — nothing to reset\n", name)
+		return nil
 	}
 	refused := len(forgotten) > 0 && !flags.forgetOffloaded
 	if flags.dryRun || refused || !flags.yes {
@@ -182,8 +183,7 @@ type offloadedOnly struct {
 
 // findOffloadedOnlyOn walks every volume of the index, in the config or not,
 // for offloaded files nothing but the destination is proven to hold. It returns
-// those the destination holds by the index, and counts those it has no record
-// of.
+// those the destination holds, or may hold, by the index, and counts the rest.
 func findOffloadedOnlyOn(ctx context.Context, s *store.Store, cfg *config.Config, name string) (recorded []offloadedOnly, unrecorded int, err error) {
 	volumes, err := s.ListVolumes(ctx)
 	if err != nil {
@@ -198,11 +198,17 @@ func findOffloadedOnlyOn(ctx context.Context, s *store.Store, cfg *config.Config
 		if err != nil {
 			return nil, 0, fmt.Errorf("check the offloaded files of volume %q: %w", v.Name, err)
 		}
+		mayHold, err := s.DestinationMayHoldUnrecorded(ctx, v.ID, name)
+		if err != nil {
+			return nil, 0, err
+		}
 		found := offloadedOnly{volume: v}
 		for _, row := range unheld {
-			holds, err := s.DestinationRecordsContent(ctx, row.ContentID, name)
-			if err != nil {
-				return nil, 0, err
+			holds := mayHold
+			if !holds {
+				if holds, err = s.DestinationRecordsContent(ctx, row.ContentID, name); err != nil {
+					return nil, 0, err
+				}
 			}
 			if holds {
 				found.files = append(found.files, row)
@@ -251,7 +257,7 @@ func printOffloadedOnly(out io.Writer, name string, forgotten []offloadedOnly, l
 			bytes += f.SizeBytes
 		}
 	}
-	fmt.Fprintf(out, "%d offloaded file(s), %s, are on %q and nothing else is proven to hold them:\n", countOffloaded(forgotten), humanBytes(bytes), name)
+	fmt.Fprintf(out, "%d offloaded file(s), %s, may be on %q, and nothing else is proven to hold them:\n", countOffloaded(forgotten), humanBytes(bytes), name)
 	for _, l := range forgotten {
 		fmt.Fprintf(out, "  volume %s: %d file(s)\n", l.volume.Name, len(l.files))
 		for _, f := range l.files[:min(len(l.files), limit)] {
@@ -309,7 +315,11 @@ func writeFolderAway(b *strings.Builder, v store.Volume, destination string) {
 // and when to give them up.
 func offloadedWayOut(cfg *config.Config, name string, forgotten []offloadedOnly) string {
 	var b strings.Builder
-	b.WriteString("Restore them first, with the config naming the type, root and layout that hold them:\n")
+	if cfg.Destinations[name].Type == "kopia" {
+		b.WriteString("Bring them back first with kopia itself, because `squirrel restore` can't read a kopia repository (see the kopia layout page):\n")
+	} else {
+		b.WriteString("Restore them first, with the config naming the type, root and layout that hold them:\n")
+	}
 	closing := "Then run the reset again. Only when they can't be restored, add --forget-offloaded.\n"
 	for _, l := range forgotten {
 		if machines := syncedMachines(cfg, l.volume.Name); len(machines) > 0 {
@@ -339,9 +349,13 @@ func syncedMachines(cfg *config.Config, volume string) []string {
 	return out
 }
 
-// writeRestore writes the commands that bring the volume's files back from the
+// writeRestore writes how to bring the volume's files back from the
 // destination, after what the config and the folder need first.
 func writeRestore(b *strings.Builder, cfg *config.Config, name string, v store.Volume) {
+	if cfg.Destinations[name].Type == "kopia" {
+		fmt.Fprintf(b, "  put them back into %s from a snapshot that still has them, then run `squirrel index %s`\n", v.Path, v.Name)
+		return
+	}
 	writeRestoreConfig(b, cfg, name, v)
 	if volmark.Validate(v.Path, v.Name) != nil {
 		writeFolderAway(b, v, name)

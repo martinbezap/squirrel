@@ -59,6 +59,30 @@ repository too. That includes a file you offload on the strength of your other
 destinations: over time, the repository loses it. For a file that is no longer
 on your disk, rely on the destinations in `offload_requires`.
 
+## Bringing files back
+
+Squirrel keeps a kopia config file per destination next to its own config. With
+the repository password in the environment, `kopia` reads the repository through
+it:
+
+```sh
+export KOPIA_PASSWORD='…'        # the destination's password
+kopia --config-file ~/.squirrel/kopia-mirror.config snapshot list --all
+kopia --config-file ~/.squirrel/kopia-mirror.config ls <snapshot id>
+kopia --config-file ~/.squirrel/kopia-mirror.config snapshot restore <snapshot id>/<file> <where to put it>
+```
+
+The snapshot id is the value starting with `k` in the list. A file you
+offloaded is only in snapshots taken before you did, so pick one of those, and
+do it soon: kopia removes old snapshots by its own rules. Then run
+`squirrel index <volume>`.
+
+On a machine without that config file, connect first:
+
+```sh
+kopia --config-file <new file> repository connect filesystem --path <root> --no-persist-credentials
+```
+
 ## When to use kopia
 
 Use a kopia destination when you want a backup in a **different tool's format**

@@ -15,6 +15,7 @@ import (
 
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/status"
+	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/sync"
 	"github.com/mbertschler/squirrel/volmark"
 )
@@ -204,6 +205,21 @@ func printRecoveryPlan(out io.Writer, cfg *config.Config, plan recoverPlan, opts
 	}
 }
 
+// firstSchemaWithNativeMirrors is the first index version of a squirrel that
+// writes mirrors itself. It refuses what an older one wrote until a reset.
+const firstSchemaWithNativeMirrors = 33
+
+// printAfterInstall says how to go on once an index written at version written
+// is installed.
+func printAfterInstall(out io.Writer, cfg *config.Config, written int) {
+	if written < firstSchemaWithNativeMirrors {
+		fmt.Fprint(out, "\noffload frees nothing until every destination is copied to again. An older squirrel wrote this index: "+
+			"instead of `squirrel verify` and `squirrel sync`, go on with the upgrading guide, from its step that resets each destination.\n")
+		return
+	}
+	printProofToRenew(out, cfg)
+}
+
 // printProofToRenew says that offload waits for the installed index's proof to
 // be renewed, and names each target of cfg, which may be nil, that the volumes
 // push to and whose proof can free a file, with what renews it.
@@ -309,11 +325,11 @@ func snapshotAge(s sync.IndexSnapshot, now time.Time) string {
 // the command still exits 0.
 func executeRecovery(cmd *cobra.Command, cfg *config.Config, plan recoverPlan, opts recoverOptions) error {
 	out := cmd.OutOrStdout()
-	proceeded, err := recoverIndexPhase(cmd, cfg, plan, opts)
+	written, proceeded, err := recoverIndexPhase(cmd, cfg, plan, opts)
 	if err != nil || !proceeded {
 		return err
 	}
-	defer printProofToRenew(out, cfg)
+	defer printAfterInstall(out, cfg, written)
 	proceeded, err = recoverVolumesPhase(cmd, cfg, plan, opts)
 	if err != nil || !proceeded {
 		return err
@@ -344,49 +360,65 @@ func printCompletion(cmd *cobra.Command, plan recoverPlan) {
 }
 
 // recoverIndexPhase fetches the chosen snapshot and installs it as the live
-// index.
-func recoverIndexPhase(cmd *cobra.Command, cfg *config.Config, plan recoverPlan, opts recoverOptions) (bool, error) {
-	out := cmd.OutOrStdout()
+// index. It returns the index version the snapshot was written at.
+func recoverIndexPhase(cmd *cobra.Command, cfg *config.Config, plan recoverPlan, opts recoverOptions) (int, bool, error) {
 	if !confirmPhase(cmd, opts, fmt.Sprintf(
 		"phase 1: fetch %s and make it this machine's index?", plan.chosen.Name)) {
-		return false, nil
+		return 0, false, nil
 	}
 
 	dbPath, err := resolveDBPath(cmd, cfg)
 	if err != nil {
-		return false, err
+		return 0, false, err
 	}
 	// Fetched beside the live index, on the disk that has to hold it.
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
-		return false, fmt.Errorf("create db directory: %w", err)
+		return 0, false, fmt.Errorf("create db directory: %w", err)
 	}
 	dir, err := os.MkdirTemp(filepath.Dir(dbPath), "squirrel-recover-")
 	if err != nil {
-		return false, fmt.Errorf("create staging directory: %w", err)
+		return 0, false, fmt.Errorf("create staging directory: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 	staged := filepath.Join(dir, plan.chosen.Name)
 
-	fmt.Fprintf(out, "fetching %s …\n", plan.chosen.Name)
-	if err := sync.FetchIndexSnapshot(cmd.Context(), plan.dest, plan.chosen, staged); err != nil {
-		return false, err
+	written, err := fetchIndexCopy(cmd, plan, staged)
+	if err != nil {
+		return 0, false, err
 	}
 	proceed, err := guardFreedFiles(cmd, cfg, plan, opts, dbPath, staged)
 	if err != nil {
-		return false, fmt.Errorf("install recovered index: %w", err)
+		return 0, false, fmt.Errorf("install recovered index: %w", err)
 	}
 	if !proceed {
-		return false, nil
+		return 0, false, nil
 	}
 	// runDBRestore preflights the schema version, withdraws the snapshot's
 	// proof, records the recovery in the index it installs, refuses to clobber a
 	// live DB another process holds open, and preserves the outgoing one.
 	// Calling it rather than reimplementing is the point of the verb: the guided
 	// flow sequences the mechanisms, it does not fork them.
-	if err := runDBRestore(cmd, cfg, staged, opts.Force, recoveryNote(plan)); err != nil {
-		return false, fmt.Errorf("install recovered index: %w", err)
+	if _, err := runDBRestore(cmd, cfg, staged, opts.Force, recoveryNote(plan)); err != nil {
+		return 0, false, fmt.Errorf("install recovered index: %w", err)
 	}
-	return true, nil
+	return written, true, nil
+}
+
+// fetchIndexCopy writes the chosen snapshot to path, brought up to date, and
+// returns the index version it was written at.
+func fetchIndexCopy(cmd *cobra.Command, plan recoverPlan, path string) (int, error) {
+	fmt.Fprintf(cmd.OutOrStdout(), "fetching %s …\n", plan.chosen.Name)
+	if err := sync.FetchIndexSnapshot(cmd.Context(), plan.dest, plan.chosen, path); err != nil {
+		return 0, err
+	}
+	written, err := store.PreflightCheckSnapshot(cmd.Context(), path)
+	if err == nil {
+		err = store.UpgradeIndexCopy(path)
+	}
+	if err != nil {
+		return 0, fmt.Errorf("install recovered index: %w", err)
+	}
+	return written, nil
 }
 
 // recoveryNote names the snapshot a recovery installs, where it came from and
