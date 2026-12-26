@@ -698,7 +698,7 @@ func (s *scheduler) verifyDue(ctx context.Context, destName string) bool {
 	return s.now().Sub(last.at) >= wait
 }
 
-// recordedCheck returns when the destination's last complete successful check
+// recordedCheck returns when the destination's last successful check
 // started. It reports none while a failed check or a recovery of the index
 // stands against the destination.
 func (s *scheduler) recordedCheck(ctx context.Context, destName string) (time.Time, bool, error) {

@@ -151,8 +151,8 @@ func failureLines(v VolumeStatus) string {
 }
 
 const (
-	neverLine  = "disk: holds freed files and was never checked in full: run `squirrel verify disk`"
-	line31Days = "disk: holds freed files, last checked in full 31d ago: run `squirrel verify disk`"
+	neverLine  = "disk: holds freed files and has had no successful check yet: run `squirrel verify disk`"
+	line31Days = "disk: holds freed files, last successful check 31d ago: run `squirrel verify disk`"
 )
 
 func TestBuildOverdueCheck(t *testing.T) {
@@ -178,7 +178,7 @@ func TestBuildOverdueCheck(t *testing.T) {
 		{"first sync newer than the check, over the limit", func(f freedFixture) {
 			f.checked(100 * day)
 			f.synced(31 * day)
-		}, "disk: holds freed files, last checked in full 100d ago: run `squirrel verify disk`"},
+		}, "disk: holds freed files, last successful check 100d ago: run `squirrel verify disk`"},
 		{"a later sync leaves the first one counting", func(f freedFixture) {
 			f.synced(31 * day)
 			f.synced(day)

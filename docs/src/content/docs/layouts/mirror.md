@@ -118,8 +118,7 @@ path's size and mtime. What else backs it depends on where the mirror lives:
   [packed](/squirrel/layouts/packed/) sftp destination for that.
 
 [`squirrel verify`](/squirrel/guides/verification/#mirrors) re-checks a mirror,
-on demand or on the agent's `verify_every` cadence, weekly for a mirror in
-`offload_requires`.
+on demand or on the agent's `verify_every` cadence.
 
 ## Index snapshots
 

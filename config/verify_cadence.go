@@ -34,8 +34,8 @@ func (c *Config) VerifyCadences() map[string]time.Duration {
 	return out
 }
 
-// VerifyWarnAfter is how long the destination may go without a complete
-// successful check before `status` turns amber: its own verify_warn_after,
+// VerifyWarnAfter is how long the destination may go without a successful
+// check before `status` turns amber: its own verify_warn_after,
 // else the [agent] one, else 30 days.
 func (c *Config) VerifyWarnAfter(destination string) time.Duration {
 	var own time.Duration

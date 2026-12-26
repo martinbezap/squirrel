@@ -35,8 +35,8 @@ type verifyRecord struct {
 type VerifyHistory struct {
 	// Standing holds the failure of each destination that has one.
 	Standing map[string]VerifyFailure
-	// Checked is when, in nanoseconds, the last complete successful pass
-	// started: one that succeeded and left nothing unchecked.
+	// Checked is when, in nanoseconds, the last successful pass started. A
+	// pass that left something unchecked doesn't count as one.
 	Checked map[string]int64
 	// Reset is the run of the last reset. Passes before it count in neither of
 	// the other two.

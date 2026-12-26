@@ -144,9 +144,9 @@ func VerifyFailureLabel(f VerifyFailure) string {
 }
 
 func overdueLabel(f VerifyFailure) string {
-	last := " and was never checked in full"
+	last := " and has had no successful check yet"
 	if !f.NeverChecked {
-		last = fmt.Sprintf(", last checked in full %s ago", HumanAge(f.Ago))
+		last = fmt.Sprintf(", last successful check %s ago", HumanAge(f.Ago))
 	}
 	return fmt.Sprintf("%s: holds freed files%s: run `squirrel verify %s`", f.Destination, last, f.Destination)
 }

@@ -21,7 +21,7 @@ type VerifyFailure struct {
 	// index was installed from a snapshot.
 	Recovered bool
 	// Overdue is set when the destination holds freed files of the volume and
-	// no complete check succeeded within verify_warn_after. Ago is then the age
+	// no check succeeded within verify_warn_after. Ago is then the age
 	// of the last one, unless NeverChecked.
 	Overdue, NeverChecked bool
 }
@@ -88,7 +88,7 @@ func (j verifyJudge) against(ctx context.Context, name string, volumeID int64) (
 }
 
 // overdue reports whether the destination holds a freed file of the volume and
-// verify_warn_after has passed since the last complete check, or since the
+// verify_warn_after has passed since the last successful check, or since the
 // volume's first sync there where that is later, and fills line accordingly.
 // The search for a freed file comes last: it alone grows with the volume.
 func (j verifyJudge) overdue(ctx context.Context, line *VerifyFailure, volumeID int64) (bool, error) {
@@ -115,7 +115,7 @@ func (j verifyJudge) overdue(ctx context.Context, line *VerifyFailure, volumeID 
 }
 
 // dateFleet sets LAST VERIFIED of the fleet places. A destination `verify` runs
-// on reads its last complete successful check. A machine and a relayed
+// on reads its last successful check. A machine and a relayed
 // destination read none, since the time recorded there is that of a push. A
 // kopia repository checks itself on every push and keeps that time.
 func (j verifyJudge) dateFleet(places []FleetPlace) {

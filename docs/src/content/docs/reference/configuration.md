@@ -104,7 +104,7 @@ For `layout = "packed"` destinations, apart from `hash_algo`, `verify_every` and
 | `pack_size` | packed | `128MiB` | Target size of one pack before it is closed. |
 | `zstd_level` | packed | `3` | zstd compression level, `1` fastest … `4` best. |
 | `verify_every` | packed, mirror | `168h` in `offload_requires`, else off | Cadence for the agent to re-check what squirrel recorded storing on this destination — objects and packs against their upload fingerprints, a mirror's copies by size, mtime and (on a local disk) BLAKE3 — the same pass as [`squirrel verify`](/squirrel/guides/verification/), recorded as an `audit` run. Falls back to `[agent] verify_every`, and then to a week for a destination that a folder names in [`offload_requires`](/squirrel/guides/offloading/#the-copies-of-freed-files-are-checked). Read-only; the agent never writes to the destination. Rejected on `kopia`, where squirrel keeps no records of what was stored. |
-| `verify_warn_after` | packed, mirror | `720h` | How long the destination may hold [freed files](/squirrel/guides/offloading/#the-copies-of-freed-files-are-checked) without a complete successful check before [`status`](/squirrel/reference/cli/#squirrel-status) turns amber. Falls back to `[agent] verify_warn_after`. Rejected on `kopia`. |
+| `verify_warn_after` | packed, mirror | `720h` | How long the destination may hold [freed files](/squirrel/guides/offloading/#the-copies-of-freed-files-are-checked) without a successful check before [`status`](/squirrel/reference/cli/#squirrel-status) turns amber. Falls back to `[agent] verify_warn_after`. Rejected on `kopia`. |
 
 ## `[backups]`
 

@@ -97,11 +97,11 @@ shows only when something checks it. So, without any setting, the
 [`squirrel verify`](/squirrel/guides/verification/) every **168 hours** (a week)
 on each destination that a folder names in `offload_requires`. And
 [`squirrel status`](/squirrel/reference/cli/#squirrel-status) turns amber when a
-destination that holds freed files of a folder has had no complete successful
-check for **720 hours** (30 days):
+destination that holds freed files of a folder has had no successful check for
+**720 hours** (30 days):
 
 ```
-  usb: holds freed files, last checked in full 34d ago: run `squirrel verify usb`
+  usb: holds freed files, last successful check 34d ago: run `squirrel verify usb`
 ```
 
 Two settings change the times, for one destination or in `[agent]` for every
@@ -112,7 +112,7 @@ destination:
 type              = "local"
 root              = "/media/usb-backup"
 verify_every      = "72h"   # time between two checks
-verify_warn_after = "336h"  # amber after this long without a complete one
+verify_warn_after = "336h"  # amber after this long without a successful one
 ```
 
 A destination's own value wins over the one in `[agent]`, and both win over the
@@ -120,8 +120,15 @@ default. A `verify_every` in `[agent]` covers the destinations outside
 `offload_requires` too. [`config check`](/squirrel/reference/cli/#squirrel-config-check)
 warns when a destination turns amber sooner than its next check is due.
 
-A complete check is a pass that succeeded and left nothing `unchecked`. The time
-counts from the last one, or from the folder's first successful sync to the
+A check is successful when the pass succeeded and left nothing `unchecked`. That
+doesn't mean every byte was read. A pass over a
+[mirror](/squirrel/guides/verification/#mirrors) compares every copy's size and
+modification time, and on a local disk reads about a tenth of the bytes, so
+damage that keeps size and time can take about ten checks to show. On sftp, a
+mirror's bytes are not read again. A packed destination is hashed in full, where the server
+can hash.
+
+The time counts from the last successful check, or from the folder's first successful sync to the
 destination where that is later, so a new destination has the full time before
 anything turns amber. The line shows with or without the agent. Without it,
 `squirrel verify <destination>` is the check.

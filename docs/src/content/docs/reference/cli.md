@@ -209,13 +209,13 @@ each destination the installed index had a push to and records a copy on reads
 ```
 
 A destination that holds [freed files](/squirrel/guides/offloading/#the-copies-of-freed-files-are-checked)
-of the volume reads `unverified`, and amber, once it has had no complete
-successful check for `verify_warn_after` (30 days by default), counted from the
-volume's first sync there where that is later:
+of the volume reads `unverified`, and amber, once it has had no successful check
+for `verify_warn_after` (30 days by default), counted from the volume's first
+sync there where that is later:
 
 ```
-  usb: holds freed files, last checked in full 34d ago: run `squirrel verify usb`
-  archive: holds freed files and was never checked in full: run `squirrel verify archive`
+  usb: holds freed files, last successful check 34d ago: run `squirrel verify usb`
+  archive: holds freed files and has had no successful check yet: run `squirrel verify archive`
 ```
 
 A destination with a standing
@@ -298,8 +298,8 @@ or whose record [`recover`](#squirrel-recover) or
 
 `LAST CHANGE` is when content there last moved as far as this machine knows.
 `LAST VERIFIED` is when the copies there were last checked. For a destination
-that `verify` runs on it is the age of the last complete successful check, and
-`never` without one. A push doesn't renew it. For a machine and for a relayed
+that `verify` runs on it is the age of the last successful check, and `never`
+without one. A push doesn't renew it. For a machine and for a relayed
 destination it reads `unknown`: this machine has only the time of a push there. A
 [kopia repository](/squirrel/layouts/kopia/) checks each new snapshot during
 sync, and reads the age of the *oldest* such verification behind its coverage.
@@ -323,7 +323,7 @@ check without parsing the grid:
 | Exit | Level | Meaning |
 |---|---|---|
 | `0` | green / neutral | Caught up within cadence and durable where policy requires; nothing to report. |
-| `1` | amber | Not caught up yet, needs a one-time bootstrap, `offload` would refuse a file on a required target, the agent's config has drifted from the file on disk, the key file needs attention, a destination's last `verify` did not succeed, a destination has not been verified since `recover` or `db restore`, a destination that holds freed files has had no complete check for `verify_warn_after`, or a volume was never indexed or its folder is missing or not the one indexed. Recoverable and expected. |
+| `1` | amber | Not caught up yet, needs a one-time bootstrap, `offload` would refuse a file on a required target, the agent's config has drifted from the file on disk, the key file needs attention, a destination's last `verify` did not succeed, a destination has not been verified since `recover` or `db restore`, a destination that holds freed files has had no successful check for `verify_warn_after`, or a volume was never indexed or its folder is missing or not the one indexed. Recoverable and expected. |
 | `2` | red | A latched alarm, a failed or regressed sync, or a pair far past its cadence. |
 
 Passing a volume name scopes both the grid and the exit code to that volume, so

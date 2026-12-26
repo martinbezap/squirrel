@@ -114,8 +114,7 @@ func TestSchedulerVerifiesARequiredDestinationWeekly(t *testing.T) {
 	}
 }
 
-// An agent that starts takes the last complete successful check from the
-// index, unless something stands against the destination.
+// An agent that starts takes the last successful check from the index, unless something stands against the destination.
 func TestSchedulerVerifyAfterARestart(t *testing.T) {
 	clean := func(t *testing.T, s *store.Store) { recordVerify(t, s, store.RunStatusSuccess, everything) }
 	cases := []struct {

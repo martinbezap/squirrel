@@ -28,7 +28,7 @@ The agent requires an `[agent]` block in config.
   run. A destination that a folder names in
   [`offload_requires`](/squirrel/guides/offloading/#the-copies-of-freed-files-are-checked)
   is checked once a week without any setting. After a restart the agent waits out
-  the rest of the cadence since the last complete successful check in the index,
+  the rest of the cadence since the last successful check in the index,
   unless a check failed or the index was recovered since. A check of the
   agent's that fails, on a disk not plugged in say, is tried again after 24
   hours, or after the cadence where that is shorter. Offsite bitrot
