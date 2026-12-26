@@ -66,6 +66,19 @@ destination from occupying its own worker forever:
 A pair that is already syncing when its cadence comes round again is skipped and
 logged, not queued up behind itself.
 
+A sync that can't start, because the volume has no successful index run or
+`kopia` is not installed, say, is recorded as a
+[`refused`](/squirrel/concepts/runs/#run-statuses) run.
+[`status`](/squirrel/reference/cli/#squirrel-status) shows it, and the agent
+tries again after the cadence.
+
+## A clock that was ahead
+
+A run recorded while the computer's clock was ahead is dated in the future once
+the clock is right again. The agent counts such a date as waited out: the index,
+sync, interval hook, check or durability pull runs once more, and the cadence
+counts from that run.
+
 ## Config edits apply themselves
 
 Edit the config file and save it. Within a minute the running agent is using it

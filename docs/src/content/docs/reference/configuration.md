@@ -151,7 +151,7 @@ A peer that runs its own agent. See [Peer sync](/squirrel/guides/peer-sync/).
 
 | Key | Required | Meaning |
 |---|---|---|
-| `endpoint` | yes | Peer's sync-API URL, e.g. `https://nas.home:8443`. |
+| `endpoint` | yes | Peer's sync-API URL, e.g. `https://nas.home:8443`. When the machine [gets a new address](/squirrel/guides/peer-sync/#a-new-address-or-a-new-machine), change it here. |
 | `auth.bearer` | yes | Bearer token this node presents to the peer. |
 | `tls.cert_fingerprint` | no | `sha256:<hex>` pin for the peer's self-signed cert. |
 | `dedup_strategy` | no | `copy` (default) or `off`. |

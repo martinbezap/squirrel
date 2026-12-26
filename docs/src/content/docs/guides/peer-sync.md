@@ -51,6 +51,28 @@ picks up where this one stopped rather than starting over.
 Both ends must speak peer-sync protocol v4 or later. An older peer is refused
 with an upgrade instruction rather than silently degraded.
 
+## A new address, or a new machine
+
+When a machine gets a new address, change `endpoint` in its `[nodes.<name>]`
+block. The next sync goes there, and nothing else needs doing. The token and the
+certificate pin in the block are checked on every connection, as before.
+
+Squirrel tells machines apart by their names. When a different machine takes over
+a name, such as a reinstalled NAS with an empty index, put its `endpoint`, token
+and certificate pin in the same block:
+
+- The next sync sends it every file this machine holds that it lacks.
+- [`offload`](/squirrel/guides/offloading/) asks a machine which files it has
+  right before it frees them, so it frees only what the new machine holds.
+- Until that first sync, [`status`](/squirrel/reference/cli/#squirrel-status)
+  still shows what the old machine got, as caught up and durable.
+- A file freed earlier is not on this machine, so no sync sends it, and `status`
+  does not list it. Move the old machine's files to the new one before you give
+  the old one up.
+
+A machine in `[nodes]` needs a name other than this machine's `node_name`. A sync
+to one with the same name is refused.
+
 ## When a sync stops halfway
 
 The receiving machine holds a volume for one sync at a time and refuses a second
