@@ -329,6 +329,63 @@ func TestStoppedPlanStillReportsAnEditOnTheHub(t *testing.T) {
 	}
 }
 
+// TestStoppedConflictStaysFrozen pins what a conflict leaves when the plan
+// stops after the freeze: the path is contested, no file that is gone is listed
+// as live, and a sender that went back to the old version is told the truth.
+func TestStoppedConflictStaysFrozen(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		name            string
+		stop            func(t *testing.T, f *preStageFixture, preserved string)
+		goneBack, again string
+	}{{
+		name: "before the row is taken out",
+		stop: func(t *testing.T, f *preStageFixture, _ string) {
+			if err := f.store.FinishRun(ctx, f.recvRun, store.RunStatusFailed, "ended by hand", 0); err != nil {
+				t.Fatal(err)
+			}
+		},
+		goneBack: syncproto.DispositionAlreadyCorrect, again: syncproto.DispositionConflict,
+	}, {
+		name: "before the move",
+		stop: func(t *testing.T, f *preStageFixture, preserved string) {
+			blockMove(t, filepath.Join(f.vol.Path, preserved))
+		},
+		goneBack: syncproto.DispositionContested, again: syncproto.DispositionTransfer,
+	}, {
+		name: "before the record",
+		stop: func(t *testing.T, f *preStageFixture, preserved string) {
+			f.seedLocalWrite(t, ctx, preserved, []byte("a row in the way"))
+		},
+		goneBack: syncproto.DispositionContested, again: syncproto.DispositionTransfer,
+	}}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newPreStageFixture(t)
+			f.seedLocalWrite(t, ctx, "doc.md", []byte(secondVersion))
+			tc.stop(t, f, ConflictsDirName+"/run-"+strconv.FormatInt(f.recvRun, 10)+"/doc.md")
+			if _, err := f.planOne(f.newSession(), "doc.md", "third version"); err == nil {
+				t.Fatal("the plan went through")
+			}
+
+			if _, err := f.store.GetContestedPath(ctx, f.volID, "doc.md"); err != nil {
+				t.Errorf("doc.md is not contested: %v", err)
+			}
+			_, statErr := os.Stat(filepath.Join(f.vol.Path, "doc.md"))
+			if _, err := f.store.GetByPath(ctx, f.volID, "doc.md"); errors.Is(statErr, os.ErrNotExist) && !store.IsNotFound(err) {
+				t.Errorf("doc.md is gone and still listed (%v)", err)
+			}
+			// The old version goes first: its plan moves nothing.
+			for _, next := range [][2]string{{secondVersion, tc.goneBack}, {"third version", tc.again}} {
+				plan, err := f.planOne(f.freshSession(t, syncproto.ProtocolVersionContested), "doc.md", next[0])
+				if err != nil || plan.Dispositions[0].Disposition != next[1] {
+					t.Errorf("%q = (%+v, %v), want %s", next[0], plan.Dispositions, err, next[1])
+				}
+			}
+		})
+	}
+}
+
 // TestDriftedSupersedeStillRecordsTheConflict pins that a file which changed on
 // the hub after it was indexed still ends as a recorded, contested conflict once
 // its old row has left the live set.
@@ -361,8 +418,8 @@ func TestDriftedSupersedeStillRecordsTheConflict(t *testing.T) {
 		t.Errorf("the edited bytes carry the origin of the indexed ones: %+v", row.OriginNodeID)
 	}
 	latch, err := f.store.GetContestedPath(ctx, f.volID, "doc.md")
-	if err != nil || latch.PreservedAtPath != preserved {
-		t.Errorf("contested mark = (%+v, %v), want it on %s", latch, err, preserved)
+	if err != nil || latch.PreservedAtPath != preserved || !bytesEqual(latch.PreservedBlake3, sum[:]) {
+		t.Errorf("contested mark = (%+v, %v), want the edited bytes at %s", latch, err, preserved)
 	}
 }
 

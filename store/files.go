@@ -583,11 +583,10 @@ func supersedeLiveRow(ctx context.Context, tx *sql.Tx, folderID int64, name stri
 //
 // The on-disk rename that moves the bytes from originalPath to
 // conflictRow.Path is NOT part of this transaction (the filesystem
-// doesn't share the DB's journal). The contract the caller honours
-// is "mv first, then record": a crash before this returns leaves
-// the bytes at the conflict path with both index rows still in their
-// pre-call state, so the next sync re-plans, sees the same conflict,
-// and pre-stages again — content is preserved through re-runs.
+// doesn't share the DB's journal). The caller moves first and then
+// records, so that the conflict row names bytes which are there. A
+// caller which stops in between leaves a preserved file without a row,
+// and the next index run records it.
 //
 // Folder hashes on both the original and conflict paths' folders (and
 // every ancestor they share) are recomputed inside the same transaction

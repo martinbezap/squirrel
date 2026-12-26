@@ -1284,20 +1284,15 @@ func downgradeToConflict(entry *sessionEntry) {
 }
 
 // preStageConflicts handles every conflict-disposition path before
-// the initiator uploads:
+// the initiator uploads, also when the sender has disconnected:
 //
-//  1. Move the prior bytes from <path> to
+//  1. Freeze the path, so that a sync which stops later leaves it frozen.
+//  2. Move the prior bytes from <path> to
 //     .squirrel-conflicts/run-<receiverRunID>/<path>. This frees the
 //     original path for the initiator's bytes.
-//  2. Atomically supersede the original-path row and insert the
-//     conflict-path row carrying the prior blake3 + prior provenance,
-//     so the losing version stays reachable by hash and by path.
-//
-// Disk-mv runs first; the DB mutations run together in one transaction
-// via the store helper, and they follow their move even when the sender
-// has disconnected. An agent killed between the two leaves the index listing
-// the file at the original path while it lies at the conflict path, so a sync
-// of that content counts as already correct until an index run there.
+//  3. Insert the conflict-path row carrying the prior blake3 + prior
+//     provenance, so the losing version stays reachable by hash and by
+//     path.
 func (r *peerSyncRouter) preStageConflicts(ctx context.Context, sess *peerSession) error {
 	ctx = context.WithoutCancel(ctx)
 	confSubdir := filepath.Join(ConflictsDirName, "run-"+strconv.FormatInt(sess.receiverRunID, 10))
@@ -1317,23 +1312,11 @@ func (r *peerSyncRouter) preStageConflicts(ctx context.Context, sess *peerSessio
 		if err := os.MkdirAll(filepath.Dir(dstAbs), 0o755); err != nil {
 			return fmt.Errorf("mkdir conflicts for %s: %w", path, err)
 		}
-		if err := os.Rename(srcAbs, dstAbs); err != nil && !errors.Is(err, os.ErrNotExist) {
-			// On ErrNotExist the prior bytes are unrecoverable, but
-			// the index update below still records the loser's
-			// identity so a future query for the prior blake3
-			// surfaces the conflict path. The next index run on the
-			// receiver will mark it missing if no bytes materialise.
-			return fmt.Errorf("rename %s → %s: %w", srcAbs, dstAbs, err)
-		}
-		if err := r.srv.store.RecordConflictPreStage(ctx, sess.volumeID, path, conflictRow, priorProvenance(entry.priorRow)); err != nil {
-			return fmt.Errorf("record conflict pre-stage for %s: %w", path, err)
-		}
-		entry.preservedAtPath = preservedRel
-		// Freeze the path so the next cadence tick refuses a divergent
+		// The freeze makes the next cadence tick refuse a divergent
 		// re-assertion instead of minting another `.squirrel-conflicts/`
 		// copy (#158, F27). The winner is the initiator's bytes (landing
-		// live on /close); the loser is the just-preserved prior row.
-		// Idempotent: a path already frozen keeps its original latch.
+		// live on /close); the loser is the prior row. Idempotent: a path
+		// already frozen keeps its original latch.
 		if err := r.srv.store.RaiseContested(ctx, store.ContestedPath{
 			VolumeID:        sess.volumeID,
 			Path:            path,
@@ -1345,6 +1328,13 @@ func (r *peerSyncRouter) preStageConflicts(ctx context.Context, sess *peerSessio
 		}); err != nil {
 			return fmt.Errorf("raise contested for %s: %w", path, err)
 		}
+		if err := r.unlistAndMove(ctx, sess, path, dstAbs); err != nil {
+			return err
+		}
+		if err := r.srv.store.RecordConflictPreStage(ctx, sess.volumeID, path, conflictRow, priorProvenance(entry.priorRow)); err != nil {
+			return fmt.Errorf("record conflict pre-stage for %s: %w", path, err)
+		}
+		entry.preservedAtPath = preservedRel
 	}
 	return nil
 }
