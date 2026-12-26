@@ -55,11 +55,17 @@ with an upgrade instruction rather than silently degraded.
 
 The receiving machine holds a volume for one sync at a time and refuses a second
 one meanwhile. A sender can go away in the middle: the laptop's lid closes, the
-network drops, the process is killed. The receiving agent ends such a sync after
-an hour without a call from the sender. The run there is recorded `failed` with
-the reason, the files that arrived stay, and the volume is free for the next
-push. A sender that comes back late is refused and records its own run as
-`failed`.
+network drops, the process is killed.
+
+When that sender starts a new sync of the volume, the receiving agent ends the
+old one at once and goes on with the new one. It waits for that while a call of
+the old sync is still in progress, and it never does it for another sender.
+Without a new sync, the agent ends the old one after an hour without a call.
+
+Either way the run on the receiver is recorded `failed` with the reason, and the
+volume is free. The files that arrived stay. Those still as they were sent are
+recorded in the index, and the next index run there picks up the rest. A sender
+that returns to an ended sync is refused and records its own run as `failed`.
 
 A slow sync carries on. A call the receiver is working on keeps the sync open
 however long it takes, and so does an upload that is still receiving bytes. An
@@ -70,6 +76,10 @@ To free the volume sooner, run
 [`squirrel runs fail <id>`](/squirrel/reference/cli/#squirrel-runs-fail) on the
 receiving machine with the id of its running sync. The agent ends the session
 within a minute, once no call of the sender is in progress.
+
+A `squirrel sync` that was killed also leaves its run `running` on the sender,
+which refuses a new sync until that run is ended: by the sender's agent at its
+next start, or by `squirrel runs fail` there.
 
 ## Watermark history
 

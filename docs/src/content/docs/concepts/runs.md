@@ -93,10 +93,8 @@ index run stops with an error, an offload stops with an error before it deletes
 another file, and a sync from another machine fails. Run it again.
 
 A sync received from another machine also holds its volume on the receiving
-agent. Failing that run there frees the volume within a minute, once no call of
-the sender is in progress. The agent
-[ends such a sync itself](/squirrel/guides/peer-sync/#when-a-sync-stops-halfway)
-when its sender is gone.
+agent. [When a sync stops halfway](/squirrel/guides/peer-sync/#when-a-sync-stops-halfway)
+says how it comes free.
 
 ## Durability version vectors
 
