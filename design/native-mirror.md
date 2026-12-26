@@ -581,6 +581,11 @@ out of the batch, and the others go on.
         runs_audit note report.
 
      A record never claims history holds bytes it doesn't.
+   - **No live row, and a `lost` row's size and mtime match the file:** the
+     push reads the file, over sftp too. When its BLAKE3 is the lost row's,
+     the row is taken back as `live` and the entry moves as that record. So a
+     lost copy that is back stays on record when a new file takes its path.
+     Other bytes, and a file that can't be read, move as unrecorded bytes.
    - **It is a directory** a file replaced: every live row under it becomes
      `displacing`, the directory moves, and they become `displaced` after the
      flush; a row whose bytes changed becomes `lost` first.

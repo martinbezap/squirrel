@@ -254,6 +254,12 @@ The pass then prints how many copies are back, checks them from then on like any
 other copy, and ends the alarm once nothing else is lost. A copy that is still
 lost prints nothing and raises no alarm.
 
+A sync can come first: a new file took the path on this machine, and the lost
+copy is where it was again. The sync reads that copy, on an sftp server too, and
+when its BLAKE3 matches the record it moves it into `.squirrel-history` as the
+version it is. The next pass counts it there. Other bytes move into
+`.squirrel-history` with a warning, and the loss stays.
+
 A copy stays lost while a newer one holds its place, and while a sync of its
 volume to that destination is at work: the next pass takes it. A sync holds a
 lock for as long as its process works, so a killed one holds nothing back, and a

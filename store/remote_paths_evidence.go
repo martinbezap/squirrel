@@ -114,6 +114,14 @@ func (s *Store) ListLostRemotePaths(ctx context.Context, destination string) ([]
 	return rows, err
 }
 
+// ListLostRemotePathsAt returns the lost rows of the versions that stood at rel
+// in the volume's mirrored tree.
+func (s *Store) ListLostRemotePathsAt(ctx context.Context, destination string, volumeID int64, rel string) ([]StoredRemotePath, error) {
+	folder, name := splitFilePath(rel)
+	return s.storedRemotePaths(ctx, `rp.destination = ? AND rp.state = 'lost' AND rp.displaced_run_id IS NULL
+		AND v.id = ? AND fo.path = ? AND rp.name = ?`, destination, volumeID, folder, name)
+}
+
 // TakeBackRemotePath returns a lost row whose version is at its place again to
 // live, or to displaced for one in history, and reports whether it did.
 // checksum is the BLAKE3 a read of the copy just confirmed; empty, where nothing
