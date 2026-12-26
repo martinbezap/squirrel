@@ -41,7 +41,7 @@ func (r *peerSyncRouter) handlePutContent(w http.ResponseWriter, req *http.Reque
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	sess, ok, err := r.enterUpload(runID, callerNodeName(req))
+	sess, ok, err := r.enterSession(runID, callerNodeName(req))
 	if err != nil {
 		writeError(w, http.StatusForbidden, err.Error())
 		return
@@ -50,14 +50,15 @@ func (r *peerSyncRouter) handlePutContent(w http.ResponseWriter, req *http.Reque
 		writeError(w, http.StatusNotFound, "no session for receiver_run_id")
 		return
 	}
-	defer sess.uploads.Done()
+	defer r.leaveSession(sess)
 	targets, size := pathsAwaitingContent(sess, digest)
 	if len(targets) == 0 {
 		writeError(w, http.StatusConflict,
 			fmt.Sprintf("no path in this session awaits content %s", hex.EncodeToString(digest)))
 		return
 	}
-	body := http.MaxBytesReader(w, req.Body, size)
+	stalls := stallReader{ReadCloser: req.Body, conn: http.NewResponseController(w), limit: r.silenceLimit}
+	body := http.MaxBytesReader(w, stalls, size)
 	if err := r.materializeContent(sess, digest, targets, size, body); err != nil {
 		writeError(w, contentErrorStatus(err), err.Error())
 		return
@@ -107,22 +108,23 @@ func pathsAwaitingContent(sess *peerSession, digest []byte) (paths []string, siz
 	return paths, sess.dispositions[paths[0]].size
 }
 
-// enterUpload resolves the session for an upload and counts the upload
-// in flight under the same lock takeSession removes the session with, so
-// /close either sees the upload and waits for it, or the upload finds no
-// session. The caller must call sess.uploads.Done.
-func (r *peerSyncRouter) enterUpload(receiverRunID int64, callerNode string) (sess *peerSession, ok bool, err error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	sess, ok = r.sessions[receiverRunID]
-	if !ok {
-		return nil, false, nil
+// stallReader gives up a read of an upload's body that gets no byte for limit,
+// which would otherwise keep its session alive for as long as the connection
+// stands. The deadline is lifted with the last byte: the fsync and the copies
+// that follow may take their time.
+type stallReader struct {
+	io.ReadCloser
+	conn  *http.ResponseController
+	limit time.Duration
+}
+
+func (s stallReader) Read(p []byte) (int, error) {
+	_ = s.conn.SetReadDeadline(time.Now().Add(s.limit))
+	n, err := s.ReadCloser.Read(p)
+	if errors.Is(err, io.EOF) {
+		_ = s.conn.SetReadDeadline(time.Time{})
 	}
-	if callerNode != "" && callerNode != sess.initiatorNodeName {
-		return nil, true, errSessionCallerMismatch
-	}
-	sess.uploads.Add(1)
-	return sess, true, nil
+	return n, err
 }
 
 func (sess *peerSession) markLanded(rel string) {

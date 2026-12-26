@@ -632,14 +632,14 @@ func TestSessionBoundToCaller(t *testing.T) {
 		dispositions:      make(map[string]*sessionEntry),
 	})
 
-	if _, _, err := r.lookupSession(f.recvRun, "intruder"); err == nil {
-		t.Fatalf("lookupSession bound to a foreign caller, want %v", errSessionCallerMismatch)
+	if _, _, err := r.enterSession(f.recvRun, "intruder"); err == nil {
+		t.Fatalf("enterSession bound to a foreign caller, want %v", errSessionCallerMismatch)
 	}
-	if sess, ok, err := r.lookupSession(f.recvRun, "owner"); err != nil || !ok || sess == nil {
-		t.Fatalf("lookupSession for the owning caller = (%v, %v, %v), want the session", sess, ok, err)
+	if sess, ok, err := r.enterSession(f.recvRun, "owner"); err != nil || !ok || sess == nil {
+		t.Fatalf("enterSession for the owning caller = (%v, %v, %v), want the session", sess, ok, err)
 	}
-	if sess, ok, err := r.lookupSession(f.recvRun, ""); err != nil || !ok || sess == nil {
-		t.Fatalf("lookupSession with no caller identity = (%v, %v, %v), want the session (pre-#110d)", sess, ok, err)
+	if sess, ok, err := r.enterSession(f.recvRun, ""); err != nil || !ok || sess == nil {
+		t.Fatalf("enterSession with no caller identity = (%v, %v, %v), want the session (pre-#110d)", sess, ok, err)
 	}
 	// A foreign caller must not be able to take (and thereby abort) the
 	// session: it stays in place for the legitimate owner.

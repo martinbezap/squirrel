@@ -78,6 +78,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	s.startScanLoop(loopCtx, &loopWG, s.scanLogger())
 	s.startSchedulerLoop(loopCtx, &loopWG)
 	s.startConfigDriftLoop(loopCtx, &loopWG)
+	s.startSessionSweepLoop(loopCtx, &loopWG)
 
 	select {
 	case <-ctx.Done():

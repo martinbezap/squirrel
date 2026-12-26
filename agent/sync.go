@@ -78,10 +78,12 @@ var maxPlanEntries = 1 << 20
 // in-flight session's lock must outlive any reload — and a session captures
 // its *config.Volume at /begin, so one sync run always sees one policy.
 type peerSyncRouter struct {
-	srv      *Server
-	mu       sync.Mutex
-	locks    map[int64]bool         // volume_id → busy
-	sessions map[int64]*peerSession // receiver_run_id → state
+	srv *Server
+	// silenceLimit is silentSessionLimit, shortened by tests.
+	silenceLimit time.Duration
+	mu           sync.Mutex
+	locks        map[int64]bool         // volume_id → busy
+	sessions     map[int64]*peerSession // receiver_run_id → state
 }
 
 // peerSession captures everything one in-flight sync run carries
@@ -95,7 +97,7 @@ type peerSession struct {
 	peerNodeID    int64
 	// initiatorNodeName is the caller identity declared at /begin,
 	// recorded so a later phase call is bound back to the node that
-	// opened the session. lookupSession compares it against the caller's
+	// opened the session. enterSession compares it against the caller's
 	// authenticated identity when per-peer tokens make one recoverable
 	// (#110a); a shared-token caller carries no identity (#110d) and the
 	// comparison is skipped.
@@ -120,9 +122,15 @@ type peerSession struct {
 	// (and the CLI rendering downstream) is deterministic instead of
 	// reflecting the map iteration order.
 	conflictOrder []string
-	// uploads counts content uploads in flight. /close waits on it, so
-	// no upload lands after the session has committed.
-	uploads sync.WaitGroup
+	// calls counts the requests at work on the session. /close waits on it,
+	// so none of them writes after the session has committed.
+	calls sync.WaitGroup
+	// active is the same count, and idleSince when it last fell to zero, both
+	// guarded by peerSyncRouter.mu for the abandoned-session check.
+	active    int
+	idleSince time.Time
+	// endReason is the run's error text when the receiver ends the session.
+	endReason string
 	// landedMu guards landed: the paths an upload materialised with bytes
 	// that hashed to their digest. A failed close commits exactly these.
 	landedMu sync.Mutex
@@ -170,9 +178,10 @@ type sessionEntry struct {
 
 func newPeerSyncRouter(srv *Server) *peerSyncRouter {
 	return &peerSyncRouter{
-		srv:      srv,
-		locks:    make(map[int64]bool),
-		sessions: make(map[int64]*peerSession),
+		srv:          srv,
+		silenceLimit: silentSessionLimit,
+		locks:        make(map[int64]bool),
+		sessions:     make(map[int64]*peerSession),
 	}
 }
 
@@ -211,11 +220,12 @@ func (r *peerSyncRouter) releaseVolumeLock(volumeID int64) {
 func (r *peerSyncRouter) storeSession(s *peerSession) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	s.idleSince = time.Now()
 	r.sessions[s.receiverRunID] = s
 }
 
 // takeSession resolves and removes the session for receiverRunID,
-// binding it to the caller the same way lookupSession does: a non-empty
+// binding it to the caller the same way enterSession does: a non-empty
 // callerNode that doesn't match the begin-recorded initiator leaves the
 // session in place and returns errSessionCallerMismatch, so a foreign
 // token-holder cannot /close (and thereby abort) another node's session.
@@ -238,15 +248,19 @@ func (r *peerSyncRouter) takeSession(receiverRunID int64, callerNode string) (se
 // caller identity that differs from the node that opened the session.
 var errSessionCallerMismatch = errors.New("caller node does not own this session")
 
-// lookupSession resolves the session for receiverRunID and binds it to
-// the caller. A non-empty callerNode must equal the initiator name
+// enterSession resolves the session for receiverRunID, binds it to the caller
+// and counts a call at work on it, under the same lock the session is removed
+// with: /close waits for the call, the abandoned-session check leaves the session
+// alone, or the call finds no session. The caller must call leaveSession.
+//
+// A non-empty callerNode must equal the initiator name
 // recorded at /begin, so a node authenticated as one identity cannot
 // drive another node's in-flight session (#110a). callerNode is "" for a
 // shared-token caller (no recoverable identity, #110d); the comparison
 // then yields verbatim, leaving the session unbound for that caller. This
 // is the single place the binding is enforced. ok is false when no
 // session exists; err is non-nil only on a caller mismatch.
-func (r *peerSyncRouter) lookupSession(receiverRunID int64, callerNode string) (sess *peerSession, ok bool, err error) {
+func (r *peerSyncRouter) enterSession(receiverRunID int64, callerNode string) (sess *peerSession, ok bool, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	sess, ok = r.sessions[receiverRunID]
@@ -256,7 +270,18 @@ func (r *peerSyncRouter) lookupSession(receiverRunID int64, callerNode string) (
 	if callerNode != "" && callerNode != sess.initiatorNodeName {
 		return nil, true, errSessionCallerMismatch
 	}
+	sess.active++
+	sess.calls.Add(1)
 	return sess, true, nil
+}
+
+// leaveSession ends a call enterSession counted.
+func (r *peerSyncRouter) leaveSession(sess *peerSession) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	sess.active--
+	sess.idleSince = time.Now()
+	sess.calls.Done()
 }
 
 // callerNodeContextKey types the request-context slot requireBearer
@@ -274,7 +299,7 @@ func withCallerNode(req *http.Request, node string) *http.Request {
 // callerNodeName returns the authenticated initiator identity requireBearer
 // stamped on the request, or "" when none is recoverable. A per-peer token
 // resolves to its node name; the single shared token authenticates without
-// an identity (#110d), so this returns "" and lookupSession leaves the
+// an identity (#110d), so this returns "" and enterSession leaves the
 // session unbound for that caller.
 func callerNodeName(req *http.Request) string {
 	node, _ := req.Context().Value(callerNodeContextKey{}).(string)
@@ -491,7 +516,7 @@ func (r *peerSyncRouter) handlePlan(w http.ResponseWriter, req *http.Request) {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("plan carries %d entries, exceeding the %d cap", len(body.Entries), maxPlanEntries))
 		return
 	}
-	sess, ok, err := r.lookupSession(body.ReceiverRunID, callerNodeName(req))
+	sess, ok, err := r.enterSession(body.ReceiverRunID, callerNodeName(req))
 	if err != nil {
 		writeError(w, http.StatusForbidden, err.Error())
 		return
@@ -500,6 +525,7 @@ func (r *peerSyncRouter) handlePlan(w http.ResponseWriter, req *http.Request) {
 		writeError(w, http.StatusNotFound, "no session for receiver_run_id")
 		return
 	}
+	defer r.leaveSession(sess)
 	ctx := req.Context()
 	resp, err := r.planSession(ctx, sess, body.Entries)
 	if err != nil {
@@ -680,7 +706,7 @@ func (r *peerSyncRouter) handlePlanFolders(w http.ResponseWriter, req *http.Requ
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	sess, ok, err := r.lookupSession(body.ReceiverRunID, callerNodeName(req))
+	sess, ok, err := r.enterSession(body.ReceiverRunID, callerNodeName(req))
 	if err != nil {
 		writeError(w, http.StatusForbidden, err.Error())
 		return
@@ -689,6 +715,7 @@ func (r *peerSyncRouter) handlePlanFolders(w http.ResponseWriter, req *http.Requ
 		writeError(w, http.StatusNotFound, "no session for receiver_run_id")
 		return
 	}
+	defer r.leaveSession(sess)
 	if sess.protocolVersion < syncproto.ProtocolVersionMerkleWalk {
 		writeError(w, http.StatusBadRequest, "session negotiated a flat plan; /plan-folders requires protocol_version >= 2")
 		return
@@ -1423,7 +1450,7 @@ func (r *peerSyncRouter) handleVerify(w http.ResponseWriter, req *http.Request) 
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	sess, ok, err := r.lookupSession(body.ReceiverRunID, callerNodeName(req))
+	sess, ok, err := r.enterSession(body.ReceiverRunID, callerNodeName(req))
 	if err != nil {
 		writeError(w, http.StatusForbidden, err.Error())
 		return
@@ -1432,6 +1459,7 @@ func (r *peerSyncRouter) handleVerify(w http.ResponseWriter, req *http.Request) 
 		writeError(w, http.StatusNotFound, "no session for receiver_run_id")
 		return
 	}
+	defer r.leaveSession(sess)
 	resp, err := r.verifySession(sess, body.Paths)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -1566,7 +1594,7 @@ func (r *peerSyncRouter) handleClose(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	defer r.release(sess)
-	sess.uploads.Wait()
+	sess.calls.Wait()
 
 	ctx := context.WithoutCancel(req.Context())
 	committed, err := r.closeSession(ctx, sess, body.Status, body.FailedPaths)
@@ -1663,7 +1691,7 @@ func (r *peerSyncRouter) closeSession(ctx context.Context, sess *peerSession, st
 	// committed is both counts on the receiver side: every row written
 	// here is a path whose content this session changed locally, so a
 	// session that committed nothing reads as the no-op it is (#182).
-	if err := r.srv.store.FinishRunChanged(ctx, sess.receiverRunID, finishStatus, "", int64(committed), int64(committed)); err != nil {
+	if err := r.srv.store.FinishRunChanged(ctx, sess.receiverRunID, finishStatus, sess.endReason, int64(committed), int64(committed)); err != nil {
 		return committed, fmt.Errorf("finish run: %w", err)
 	}
 	return committed, nil
