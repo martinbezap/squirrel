@@ -379,7 +379,7 @@ equal it.
     since a copy can have come back and been lost again after the snapshot
     (tested).
   - A pass looks at the file of a record with a loss once more right before it
-    stamps it, and stamps one that is there at the same size, so a copy that
+    stamps it, and stamps one that is still there, so a copy that
     went since the pass read it stays lost (tested). It also stamps a record
     only while it carries the loss it carried when the pass listed it, so a
     first loss recorded meanwhile stands (tested).

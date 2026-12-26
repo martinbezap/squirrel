@@ -267,12 +267,11 @@ func upgradeFingerprintVectors(ctx context.Context, s *store.Store, destination 
 
 // artifactChecksums is what a pass read of a destination's artifacts: the
 // checksums of each stored one, keyed by basename then hash name (none for
-// one nobody recorded), its size, and the recorded ones present but not hashed
+// one nobody recorded), and the recorded ones present but not hashed
 // this pass, which count neither as verified nor as a finding. failed are the
 // ones among those that could not be read, and unread counts them.
 type artifactChecksums struct {
 	byName    map[string]map[string]string
-	sizes     map[string]int64
 	unchecked map[string]bool
 	failed    map[string]bool
 	unread    unreadFiles
@@ -514,15 +513,15 @@ func (p *packedPass) judge(ctx context.Context, src transportChecksums, got arti
 	case hashes[a.algo.String] != a.checksum.String:
 		return p.mismatch(ctx, a, a.differs(hashes[a.algo.String]))
 	}
-	return p.stamp(ctx, src, got.sizes[a.name], a)
+	return p.stamp(ctx, src, a)
 }
 
 // stamp records that this pass confirmed a. A copy with a loss on record is
 // looked at once more first: a push may have found it gone since the pass read
 // it, and leaves such a record as it is.
-func (p *packedPass) stamp(ctx context.Context, src transportChecksums, size int64, a artifact) error {
+func (p *packedPass) stamp(ctx context.Context, src transportChecksums, a artifact) error {
 	if a.record.LostRunID.Valid {
-		there, err := src.stillThere(ctx, path.Join(a.dir, a.name), size)
+		there, err := src.stillThere(ctx, path.Join(a.dir, a.name))
 		if err != nil {
 			return err
 		}

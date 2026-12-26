@@ -51,7 +51,7 @@ func (c transportChecksums) packs(ctx context.Context, packs []store.RemotePackR
 // not exist holds nothing. A file that can't be read counts as unchecked,
 // is listed in failed and noted in unread.
 func (c transportChecksums) read(ctx context.Context, dir string, want map[string]string) (artifactChecksums, error) {
-	out := artifactChecksums{byName: map[string]map[string]string{}, sizes: map[string]int64{}, unchecked: map[string]bool{}, failed: map[string]bool{}}
+	out := artifactChecksums{byName: map[string]map[string]string{}, unchecked: map[string]bool{}, failed: map[string]bool{}}
 	entries, err := c.tr.List(ctx, dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return out, nil
@@ -63,7 +63,6 @@ func (c transportChecksums) read(ctx context.Context, dir string, want map[strin
 		if e.kind != kindFile {
 			continue
 		}
-		out.sizes[e.name] = e.size
 		recorded, ok := want[e.name]
 		if !ok {
 			out.byName[e.name] = nil
@@ -82,8 +81,8 @@ func (c transportChecksums) read(ctx context.Context, dir string, want map[strin
 	return out, nil
 }
 
-// stillThere reports whether the file at name is there at size bytes.
-func (c transportChecksums) stillThere(ctx context.Context, name string, size int64) (bool, error) {
+// stillThere reports whether the file at name is there.
+func (c transportChecksums) stillThere(ctx context.Context, name string) (bool, error) {
 	e, err := c.tr.Stat(ctx, name)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
@@ -91,7 +90,7 @@ func (c transportChecksums) stillThere(ctx context.Context, name string, size in
 	if err != nil {
 		return false, fmt.Errorf("look again at %s: %w", name, err)
 	}
-	return e.kind == kindFile && e.size == size, nil
+	return e.kind == kindFile, nil
 }
 
 // hash is the checksums of the file at name: its BLAKE3, and the hash its
