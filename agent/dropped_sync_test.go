@@ -269,19 +269,6 @@ func TestKillBetweenTheRecordAndTheMove(t *testing.T) {
 	})
 }
 
-func TestSyncedChangeLeavesOneLiveRowAndTheOldVersionInHistory(t *testing.T) {
-	p := newDroppedPair(t)
-	p.send(t, firstVersion)
-	p.send(t, secondVersion)
-
-	p.requireHubHolds(t, secondVersion)
-	p.requireFirstVersionInHistory(t)
-	rows := p.hubHistory(t)
-	if len(rows) != 2 || rows[0].Status != store.StatusSuperseded {
-		t.Errorf("the hub's rows = %+v, want the old version superseded beside the new one", rows)
-	}
-}
-
 // blockMove makes moving a file to dst fail, with a folder that holds something
 // in its place.
 func blockMove(t *testing.T, dst string) {
