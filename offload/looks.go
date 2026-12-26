@@ -152,8 +152,9 @@ func notThereFailure(target, layout string, unseen error) Failure {
 		f.Summary = fmt.Sprintf("%s could not show this file, so it stays", target)
 		f.Advice = "fix what is reported below and run offload again"
 	case layout == config.LayoutPacked:
-		f.Advice = fmt.Sprintf("run `squirrel verify %s`, which records the loss; then put the missing files back, "+
-			"or start over with `squirrel destination reset %s` — a sync refuses until one of the two", target, target)
+		f.Advice = fmt.Sprintf("run `squirrel verify %s`, which records the loss; then put the missing files back and "+
+			"run `squirrel verify %s` again, or start over with `squirrel destination reset %s` — a sync refuses until "+
+			"one of the two", target, target, target)
 	}
 	return f
 }

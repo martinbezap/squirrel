@@ -232,6 +232,8 @@ refusal says what to do, which is usually `squirrel verify <destination>`. On a
 mirror the next sync then sends the file again. A packed destination refuses that
 sync until you have put the missing files back, or started it over with
 [`squirrel destination reset`](/squirrel/reference/cli/#squirrel-destination-reset).
+Once the files are back, run `squirrel verify` again: until it has read them,
+offload keeps the files that rest on them.
 
 `--dry-run` looks in the same way. An answer is used for one minute of wall-clock
 time, which goes on while a laptop sleeps. When more has passed before the next

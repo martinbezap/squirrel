@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -94,10 +95,11 @@ func (f *lookFixture) requireFreed(volume string, files map[string]string, out s
 	}
 }
 
-// loseStoredFiles deletes every copy, object and pack at the destination.
-// Squirrel's markers, maps and receipts stay.
-func (f *lookFixture) loseStoredFiles() {
+// takeStoredFiles moves every copy, object and pack off the destination, and
+// returns what brings them back. Squirrel's markers, maps and receipts stay.
+func (f *lookFixture) takeStoredFiles() (back func()) {
 	f.t.Helper()
+	aside, taken := f.t.TempDir(), []string{}
 	err := filepath.WalkDir(f.root, func(path string, d fs.DirEntry, err error) error {
 		switch {
 		case err != nil:
@@ -107,10 +109,16 @@ func (f *lookFixture) loseStoredFiles() {
 		case d.IsDir() || strings.HasPrefix(d.Name(), ".squirrel-") || strings.HasPrefix(d.Name(), "map-") || strings.HasPrefix(d.Name(), "run-"):
 			return nil
 		}
-		return os.Remove(path)
+		taken = append(taken, path)
+		return os.Rename(path, filepath.Join(aside, strconv.Itoa(len(taken))))
 	})
 	if err != nil {
 		f.t.Fatal(err)
+	}
+	return func() {
+		for i, path := range taken {
+			f.move(filepath.Join(aside, strconv.Itoa(i+1)), path)
+		}
 	}
 }
 
@@ -164,7 +172,7 @@ func forEachLookLayout(t *testing.T, test func(t *testing.T, f *lookFixture)) {
 
 func TestCLIOffloadKeepsFilesDeletedAtTheDestination(t *testing.T) {
 	forEachLookLayout(t, func(t *testing.T, f *lookFixture) {
-		f.loseStoredFiles()
+		f.takeStoredFiles()
 
 		out := f.run("offload", "pics", ".")
 		f.requireKept("pics", lookFiles, out)
@@ -172,6 +180,24 @@ func TestCLIOffloadKeepsFilesDeletedAtTheDestination(t *testing.T) {
 			t.Errorf("the refusal names no verify:\n%s", out)
 		}
 	})
+}
+
+// TestCLIOffloadFreesAfterTheAdviceForLostPackedFiles does what the refusal
+// says, in its order: verify, put the files back, verify again.
+func TestCLIOffloadFreesAfterTheAdviceForLostPackedFiles(t *testing.T) {
+	f := newLookFixture(t, "packed", "pics")
+	f.backUp("pics", lookFiles)
+	f.run("verify", "usb")
+	back := f.takeStoredFiles()
+	if out := f.run("offload", "pics", "."); !strings.Contains(out, "run `squirrel verify usb` again") {
+		t.Errorf("the refusal says no second verify:\n%s", out)
+	}
+	f.fails("verify", "usb")
+	back()
+	f.run("verify", "usb")
+
+	out := f.run("offload", "pics", ".")
+	f.requireFreed("pics", lookFiles, out)
 }
 
 func TestCLIOffloadKeepsFilesWithoutTheRightDisk(t *testing.T) {
@@ -268,7 +294,7 @@ func mirrorLostBeforeASync(t *testing.T) (*lookFixture, map[string]string) {
 	f.run("offload", "pics", "freed.txt")
 	others := map[string]string{"a.txt": "alpha", "b.txt": "beta"}
 	f.backUp("pics", others)
-	f.loseStoredFiles()
+	f.takeStoredFiles()
 	if out := f.run("sync", "pics"); !strings.Contains(out, "already_correct=") {
 		t.Fatalf("sync looked at the files:\n%s", out)
 	}
