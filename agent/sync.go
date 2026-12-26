@@ -275,7 +275,6 @@ func (r *peerSyncRouter) enterSession(receiverRunID int64, callerNode string) (s
 	return sess, true, nil
 }
 
-// leaveSession ends a call enterSession counted.
 func (r *peerSyncRouter) leaveSession(sess *peerSession) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

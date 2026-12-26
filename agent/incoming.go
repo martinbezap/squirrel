@@ -11,7 +11,6 @@ import (
 	"github.com/mbertschler/squirrel/store"
 )
 
-// incomingDir holds the temporary files of what the session receives.
 func (sess *peerSession) incomingDir() string {
 	return index.IncomingDir(sess.volume.Path, sess.receiverRunID)
 }
@@ -62,8 +61,6 @@ func removeIncoming(dir string) error {
 	return nil
 }
 
-// release removes what the session left in its incoming folder and frees its
-// volume.
 func (r *peerSyncRouter) release(sess *peerSession) {
 	if err := removeIncoming(sess.incomingDir()); err != nil {
 		r.srv.cfg.Logger.Warn("sync.incoming.remove_failed", "run_id", sess.receiverRunID, "err", err.Error())

@@ -54,7 +54,6 @@ func (r *peerSyncRouter) endAbandonedSessions(ctx context.Context) {
 	}
 }
 
-// idleSession is a session seen without a call in progress.
 type idleSession struct {
 	sess  *peerSession
 	since time.Time
