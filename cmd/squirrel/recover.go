@@ -87,6 +87,9 @@ func runRecover(cmd *cobra.Command, opts recoverOptions) error {
 	if err != nil {
 		return err
 	}
+	if _, err := resolveDBPath(cmd, cfg); err != nil {
+		return err
+	}
 	if opts.From == "" {
 		return fmt.Errorf("--from is required: name the destination that holds this machine's index snapshots (one of %s)",
 			strings.Join(destinationNames(cfg), ", "))

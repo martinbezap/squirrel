@@ -32,7 +32,7 @@ func recoverConfig(t *testing.T) (cfgPath, destRoot string) {
 		"[destinations.scratch]\ntype = \"local\"\nroot = \"" + dest + "\"\n\n" +
 		"[nodes.peer]\nendpoint = \"https://peer.home:8443\"\n" +
 		"[nodes.peer.auth]\nbearer = \"tok\"\n"
-	return writeCheckConfig(t, body), dest
+	return writeCheckConfig(t, dbLine(t)+body), dest
 }
 
 // seedSnapshots plants ride-along snapshot files where the destination's

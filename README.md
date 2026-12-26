@@ -53,7 +53,7 @@ Nothing else is needed: squirrel writes `local` and `sftp` destinations and talk
 
 ## Configuration
 
-Squirrel is configured via a TOML file at `~/.squirrel/config.toml` (override with `--config <path>` or `$SQUIRREL_CONFIG`). Every volume and destination squirrel touches must be declared there — there is no implicit "just point at a directory" mode.
+Squirrel is configured via a TOML file at `~/.squirrel/config.toml` (override with `--config <path>` or `$SQUIRREL_CONFIG`). Every volume and destination squirrel touches must be declared there — there is no implicit "just point at a directory" mode. A config named with `--config` also has to say where the index lies, with a `db` line, unless `--db` does.
 
 ```toml
 db = "~/.squirrel/index.db"

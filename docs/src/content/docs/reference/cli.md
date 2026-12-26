@@ -11,7 +11,8 @@ Every command inherits two persistent flags from the root command:
 | `--db` | from config, else `~/.squirrel/index.db` | SQLite database path; overrides `db` in config. |
 
 Resolution precedence for the database path is `--db` > config `db` field >
-`$HOME/.squirrel/index.db`.
+`$HOME/.squirrel/index.db`. A config named with `--config` has no default: when it
+has no `db` line and `--db` isn't given, every command that needs the index stops.
 
 ## Command summary
 
@@ -794,9 +795,10 @@ On its own it prints help.
 squirrel config check
 ```
 
-Takes no arguments and has no flags. The first command to run after writing or
-editing a config: it reads the *config file*, not the database, so a declared
-but never-indexed volume still shows up. Each volume, destination, and node is
+Takes no arguments and has no flags. It fails for a config named with `--config`
+that has no `db` line, unless `--db` is given. The first command to run after
+writing or editing a config: it reads the *config file*, not the database, so a
+declared but never-indexed volume still shows up. Each volume, destination, and node is
 stated with its resolved path and an `ok` or a flagged problem, and the summary
 line affirms what was found.
 

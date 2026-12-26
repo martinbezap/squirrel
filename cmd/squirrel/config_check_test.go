@@ -3,12 +3,20 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/mbertschler/squirrel/keys"
 )
+
+// dbLine is the `db` line a config named with --config needs, naming an index
+// of this test's own.
+func dbLine(t *testing.T) string {
+	t.Helper()
+	return "db = " + strconv.Quote(filepath.Join(t.TempDir(), "index.db")) + "\n"
+}
 
 // writeCheckConfig writes body to a config.toml in a fresh temp dir and
 // returns its path.
@@ -39,7 +47,7 @@ func TestCLIConfigCheckAffirmative(t *testing.T) {
 		"[destinations.scratch]\ntype = \"local\"\nroot = \"" + dest + "\"\n\n" +
 		"[nodes.peer]\nendpoint = \"https://peer.home:8443\"\n" +
 		"[nodes.peer.auth]\nbearer = \"tok\"\n"
-	cfgPath := writeCheckConfig(t, body)
+	cfgPath := writeCheckConfig(t, dbLine(t)+body)
 
 	out := runCLI(t, "--config", cfgPath, "config", "check")
 	if !strings.Contains(out, "1 volumes, 1 destinations, 1 nodes — all resolvable") {
@@ -54,7 +62,7 @@ func TestCLIConfigCheckEmptyVolumeWarns(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := "[volumes.photos]\npath = \"" + photos + "\"\n"
-	cfgPath := writeCheckConfig(t, body)
+	cfgPath := writeCheckConfig(t, dbLine(t)+body)
 
 	out := runCLI(t, "--config", cfgPath, "config", "check")
 	if !strings.Contains(out, "warn") || !strings.Contains(out, "empty") {
@@ -69,7 +77,7 @@ func TestCLIConfigCheckMissingVolumeFails(t *testing.T) {
 	dir := t.TempDir()
 	missing := filepath.Join(dir, "not-there")
 	body := "[volumes.photos]\npath = \"" + missing + "\"\n"
-	cfgPath := writeCheckConfig(t, body)
+	cfgPath := writeCheckConfig(t, dbLine(t)+body)
 
 	out, err := runCLIExpectErr(t, "--config", cfgPath, "config", "check")
 	if !strings.Contains(out, "does not exist") {
@@ -135,7 +143,7 @@ func TestCLIConfigCheckOffloadTargetOutsideSyncToWarns(t *testing.T) {
 			if declared == "" {
 				want = undeclared
 			}
-			out := runCLI(t, "--config", writeCheckConfig(t, head+volume+tables), "config", "check")
+			out := runCLI(t, "--config", writeCheckConfig(t, dbLine(t)+head+volume+tables), "config", "check")
 			if !strings.Contains(out, "warn  docs → elsewhere  "+want) || !strings.Contains(out, "resolvable, 1 warning") {
 				t.Fatalf("expected one warning on elsewhere:\n%s", out)
 			}
@@ -150,7 +158,7 @@ func TestCLIConfigCheckOffloadTargetInSyncToIsOK(t *testing.T) {
 	writeTestFile(t, filepath.Join(docs, "d.txt"), "x")
 	body := "[volumes.docs]\npath = \"" + docs + "\"\nsync_to = [\"usb\"]\noffload_requires = [\"usb\"]\n" +
 		"[destinations.usb]\ntype = \"local\"\nroot = \"" + t.TempDir() + "\"\n"
-	out := runCLI(t, "--config", writeCheckConfig(t, body), "config", "check")
+	out := runCLI(t, "--config", writeCheckConfig(t, dbLine(t)+body), "config", "check")
 	if !strings.Contains(out, "ok    docs → usb") || !strings.Contains(out, "all resolvable") {
 		t.Fatalf("expected usb ok:\n%s", out)
 	}
@@ -177,7 +185,7 @@ func TestCLIConfigCheckReadOnly(t *testing.T) {
 }
 
 func TestCLIConfigCheckReportsTheKeyFile(t *testing.T) {
-	configPath := writeCheckConfig(t, "")
+	configPath := writeCheckConfig(t, dbLine(t))
 	keyPath := filepath.Join(filepath.Dir(configPath), "key.txt")
 	if out := runCLI(t, "--config", configPath, "config", "check"); strings.Contains(out, "key file") {
 		t.Fatalf("no key file and no encryption should add no section:\n%s", out)

@@ -33,7 +33,7 @@ func newRootCmd() *cobra.Command {
 	}
 
 	// --db default is left empty: the resolved value comes from (in order)
-	// the flag, the config file's db field, and finally defaultDBPath().
+	// the flag, the config file's db field, and finally fallbackDBPath().
 	// Leaving it empty here lets us tell "the user passed --db" apart from
 	// "use the built-in default."
 	root.PersistentFlags().String("db", "", "SQLite database path (overrides config and default)")
@@ -66,13 +66,16 @@ func newRootCmd() *cobra.Command {
 	return root
 }
 
-// defaultDBPath returns the built-in default location for the index
-// database, $HOME/.squirrel/index.db, used when neither --db nor config.DB
-// supplies one. The parent directory is created lazily by openStore.
-func defaultDBPath() (string, error) {
+// fallbackDBPath returns the index path to use when neither --db nor the config
+// supplies one: $HOME/.squirrel/index.db. A config the user named has to supply
+// it, so for such a config this is an error.
+func fallbackDBPath(cmd *cobra.Command, cfg *config.Config) (string, error) {
+	if cfg != nil && cmd.Flags().Changed("config") {
+		return "", fmt.Errorf("%s has no `db` line: add one that names its index, or name the index with --db", cfg.Path)
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("resolve default db path: %w", err)
 	}
 	return filepath.Join(home, ".squirrel", "index.db"), nil
 }
@@ -173,9 +176,5 @@ func resolveDBPath(cmd *cobra.Command, cfg *config.Config) (string, error) {
 	if cfg != nil && cfg.DB != "" {
 		return cfg.DB, nil
 	}
-	def, err := defaultDBPath()
-	if err != nil {
-		return "", fmt.Errorf("resolve default db path: %w", err)
-	}
-	return def, nil
+	return fallbackDBPath(cmd, cfg)
 }

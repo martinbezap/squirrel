@@ -188,7 +188,8 @@ When run as the agent, the database path resolves as:
 1. the `--db` flag,
 2. `cfg.Agent.DB`,
 3. `cfg.DB`,
-4. the built-in default.
+4. the built-in default, only under the default config file: an agent started
+   with `--config` needs one of the first three.
 
 ## The agent never bootstraps
 
