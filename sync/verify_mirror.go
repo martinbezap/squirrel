@@ -83,16 +83,20 @@ type mirrorCopy struct {
 	name string // where the copy is, relative to the destination root
 }
 
-// run checks every volume's marker before any of its copies, so a disk
-// that is not mounted, or a share emptied from under its root, fails the
-// pass instead of reading as every copy gone.
+// run checks the marker of every volume with stored copies before any of
+// them, so a disk that is not mounted, or a share emptied from under its
+// root, fails the pass instead of reading as every copy gone. A mirror with
+// lost copies alone needs the markers of their volumes.
 func (p *mirrorPass) run(ctx context.Context, rows, lost []store.StoredRemotePath) error {
 	tr, _, err := openReadOnly(ctx, p.dest)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tr.Close() }()
-	p.volumes = storedVolumes(slices.Concat(rows, lost))
+	p.volumes = storedVolumes(rows)
+	if len(rows) == 0 {
+		p.volumes = storedVolumes(lost)
+	}
 	if err := requireVolumeMarkers(ctx, tr, p.dest, namer{}, p.volumes); err != nil {
 		return fmt.Errorf("%w; nothing was checked", err)
 	}
@@ -256,28 +260,43 @@ func recordedSum(c mirrorCopy) string {
 // stays lost with nothing to report, unless the pass is cancelled or the root or
 // the connection is gone, which ends it.
 func (p *mirrorPass) takeBackCopies(ctx context.Context, tr transport, lost []store.StoredRemotePath) error {
-	var absent bool
+	marked, err := p.volumesWithMarker(ctx, tr, storedVolumes(lost))
+	if err != nil {
+		return err
+	}
 	for _, r := range lost {
 		c := mirrorCopy{StoredRemotePath: r, name: storedCopyName(r)}
+		if !marked[c.Volume] {
+			continue
+		}
 		since := store.NowNs()
 		checksum, back, err := p.lookForCopy(ctx, tr, c)
-		switch {
-		case errors.Is(err, fs.ErrNotExist) || errors.Is(err, errParentNotDir):
-			absent = true
-		case err != nil:
-			if ctx.Err() != nil || requireVolumeMarkers(ctx, tr, p.dest, namer{}, []string{c.Volume}) != nil {
-				return fmt.Errorf("look for the lost copy %s: %w", c.name, err)
-			}
-		case back:
+		absent := errors.Is(err, fs.ErrNotExist) || errors.Is(err, errParentNotDir)
+		if err != nil && !absent && (ctx.Err() != nil || requireVolumeMarkers(ctx, tr, p.dest, namer{}, []string{c.Volume}) != nil) {
+			return fmt.Errorf("look for the lost copy %s: %w", c.name, err)
+		}
+		if back {
 			if err := p.takeBack(ctx, c, checksum, since); err != nil {
 				return err
 			}
 		}
 	}
-	if absent {
-		return requireVolumeMarkers(ctx, tr, p.dest, namer{}, p.volumes)
+	return ctx.Err()
+}
+
+// volumesWithMarker reports which of volumes the root holds the marker of. A
+// volume may have left the mirror, folder and all, so one without its marker
+// fails the pass only when the markers the pass began with are gone too.
+func (p *mirrorPass) volumesWithMarker(ctx context.Context, tr transport, volumes []string) (map[string]bool, error) {
+	marked := map[string]bool{}
+	for _, v := range volumes {
+		if requireVolumeMarkers(ctx, tr, p.dest, namer{}, []string{v}) == nil {
+			marked[v] = true
+		} else if err := requireVolumeMarkers(ctx, tr, p.dest, namer{}, p.volumes); err != nil {
+			return nil, err
+		}
 	}
-	return nil
+	return marked, nil
 }
 
 // lookForCopy reports whether a lost copy is at its place as its record

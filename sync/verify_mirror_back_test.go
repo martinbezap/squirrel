@@ -4,10 +4,12 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	gosync "sync"
 	"testing"
 	"time"
 
+	"github.com/mbertschler/squirrel/index"
 	"github.com/mbertschler/squirrel/status"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/volmark"
@@ -415,11 +417,6 @@ func TestVerifyMirrorOverSFTPKeepsTheAlarmForTheOtherLoss(t *testing.T) {
 func TestVerifyMirrorEndsThePassWhenTheRootGoesAtALostCopy(t *testing.T) {
 	ctx := context.Background()
 	cases := map[string]func(t *testing.T, volumeDir string){
-		"the volume folder is gone": func(t *testing.T, volumeDir string) {
-			if err := os.Rename(volumeDir, volumeDir+".away"); err != nil {
-				t.Fatal(err)
-			}
-		},
 		"the volume folder stops answering": func(t *testing.T, volumeDir string) {
 			if err := os.Chmod(volumeDir, 0); err != nil {
 				t.Fatal(err)
@@ -464,5 +461,87 @@ func TestVerifyMirrorEndsThePassWhenTheRootGoesAtALostCopy(t *testing.T) {
 				t.Fatalf("takeBackCopies = %v with %d back, want the pass ended", err, rep.PathsBack)
 			}
 		})
+	}
+}
+
+// TestVerifyMirrorEndsThePassWhenTheRootIsGoneAtALostVolume: a root that went
+// away after the pass began fails it, also when the next look is at the marker
+// of a lost copy's volume.
+func TestVerifyMirrorEndsThePassWhenTheRootIsGoneAtALostVolume(t *testing.T) {
+	ctx := context.Background()
+	f := offloadedMirror(t)
+	f.setAside(t, f.dest("a.txt"))
+	f.verify(t)
+	lost, err := f.store.ListLostRemotePaths(ctx, "usb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr, _, err := openReadOnly(ctx, f.pair.Destination)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tr.Close() }()
+	if err := os.RemoveAll(f.dst); err != nil {
+		t.Fatal(err)
+	}
+	rep := RemoteVerifyReport{Destination: "usb"}
+	pass := &mirrorPass{s: f.store, dest: f.pair.Destination, rep: &rep, lostIn: map[int64]bool{}, volumes: []string{"pics"}}
+
+	if err := pass.takeBackCopies(ctx, tr, lost); err == nil {
+		t.Fatal("takeBackCopies succeeded without the root")
+	}
+}
+
+// TestVerifyMirrorLeavesOutALostVolumeWithoutItsMarker: a volume that has only
+// lost copies and lacks its marker keeps them lost and unread, and the pass
+// still checks the other volumes.
+func TestVerifyMirrorLeavesOutALostVolumeWithoutItsMarker(t *testing.T) {
+	cases := map[string]struct {
+		leave func(t *testing.T, volumeDir string)
+		back  int
+	}{
+		"its marker is in place": {func(*testing.T, string) {}, 1},
+		"its folder is gone": {func(t *testing.T, volumeDir string) {
+			if err := os.RemoveAll(volumeDir); err != nil {
+				t.Fatal(err)
+			}
+		}, 0},
+		"its marker is gone": {func(t *testing.T, volumeDir string) {
+			if err := os.Remove(filepath.Join(volumeDir, volmark.MarkerName)); err != nil {
+				t.Fatal(err)
+			}
+		}, 0},
+		"its marker names another volume": {func(t *testing.T, volumeDir string) {
+			overwrite(t, filepath.Join(volumeDir, volmark.MarkerName), `{"volume":"music"}`)
+		}, 0},
+	}
+	for name, c := range cases {
+		for _, b := range mirrorBackends {
+			t.Run(name+"/"+b.name, func(t *testing.T) {
+				f := setupMirrorFixtureOn(t, b)
+				f.write(t, "a.txt", "first")
+				f.index(t)
+				f.mustPush(t)
+				docs := f.otherVolume(t, "docs")
+				docs.write(t, "d.txt", "kept")
+				if _, err := index.Index(context.Background(), f.store, docs.src, index.Options{Name: "docs"}); err != nil {
+					t.Fatal(err)
+				}
+				docs.mustPush(t)
+				putBack := f.setAside(t, f.dest("a.txt"))
+				f.verify(t)
+				ackAlarm(t, f.store, "usb")
+				putBack()
+				c.leave(t, filepath.Join(f.dst, "pics"))
+				f.remove(t, filepath.Join(f.dst, "docs", "d.txt"))
+
+				rep := f.verify(t)
+
+				if rep.PathsBack != c.back || !slices.Equal(rep.PathsMissing, []string{"docs/d.txt"}) || !rep.AlarmRaised {
+					t.Fatalf("rep = %+v, want %d back and the loss in docs reported", rep, c.back)
+				}
+				f.wantLost(t, 1-c.back)
+			})
+		}
 	}
 }
