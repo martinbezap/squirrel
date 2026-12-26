@@ -1,3 +1,5 @@
+//go:build unix
+
 package agent
 
 import (
@@ -274,6 +276,9 @@ func slowUpload(t *testing.T, f *preStageFixture, ts *httptest.Server, content [
 		return 0, err
 	}
 	_ = resp.Body.Close()
+	if ts.TLS != nil && resp.ProtoMajor != 2 {
+		t.Errorf("over TLS the sender speaks %s, want HTTP/2", resp.Proto)
+	}
 	return resp.StatusCode, nil
 }
 

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"syscall"
 
 	"github.com/mbertschler/squirrel/index"
 	"github.com/mbertschler/squirrel/store"
@@ -34,24 +33,12 @@ func createTemp(incoming, dstDir, pattern string) (*os.File, error) {
 	return os.CreateTemp(incoming, pattern)
 }
 
-func sameDevice(a, b string) (bool, error) {
-	first, err := os.Stat(a)
-	if err != nil {
-		return false, err
-	}
-	second, err := os.Stat(b)
-	if err != nil {
-		return false, err
-	}
-	return first.Sys().(*syscall.Stat_t).Dev == second.Sys().(*syscall.Stat_t).Dev, nil
-}
-
 // publishTemp renames the finished temporary file onto dstAbs. Two mounts of one
 // device refuse that rename too, and the file is then copied over, through a
 // temporary file beside dstAbs.
 func publishTemp(tmpPath, dstAbs string, mtimeNs int64) error {
 	err := os.Rename(tmpPath, dstAbs)
-	if errors.Is(err, syscall.EXDEV) {
+	if isCrossDevice(err) {
 		if err = copyFileToPath(tmpPath, dstAbs, filepath.Dir(dstAbs), mtimeNs); err == nil {
 			err = os.Remove(tmpPath)
 		}
