@@ -13,7 +13,8 @@ import (
 
 // DestinationLook returns how offload looks at dest right before it deletes, as
 // an offload.Look. It opens the root anew for each batch, for reading alone, and
-// looks at what each record names until one of a file's records holds.
+// looks at what each record names until one of a file's records holds. It
+// returns as soon as its context is cancelled, also while a call hangs.
 func DestinationLook(dest *config.Destination) func(context.Context, string, [][]store.Proof) ([]error, error) {
 	return destinationLook{dest: dest, open: openReadOnly, timeout: DefaultStallTimeout}.look
 }
@@ -26,6 +27,24 @@ type destinationLook struct {
 }
 
 func (l destinationLook) look(ctx context.Context, volume string, files [][]store.Proof) ([]error, error) {
+	type answer struct {
+		unseen []error
+		err    error
+	}
+	done := make(chan answer, 1)
+	go func() {
+		unseen, err := l.lookOnRoot(ctx, volume, files)
+		done <- answer{unseen, err}
+	}()
+	select {
+	case a := <-done:
+		return a.unseen, a.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (l destinationLook) lookOnRoot(ctx context.Context, volume string, files [][]store.Proof) ([]error, error) {
 	tr, names, err := l.openRoot(ctx, volume)
 	if err != nil {
 		return nil, err

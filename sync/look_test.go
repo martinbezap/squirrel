@@ -142,6 +142,23 @@ func TestDestinationLookKeepsOnlyTheFileItCannotStat(t *testing.T) {
 	}
 }
 
+func TestDestinationLookEndsWhenInterrupted(t *testing.T) {
+	f, _ := pushed(t, "1B", map[string]string{"a.txt": "alpha"})
+	files := proofsAt(t, f.store, f.volumeID(t), "vault", "a.txt")
+	release := make(chan struct{})
+	defer close(release)
+	ctx, interrupt := context.WithCancel(context.Background())
+	l := lookThrough(f.pair.Destination, func(tr transport) transport {
+		time.AfterFunc(20*time.Millisecond, interrupt)
+		return blockingTransport{tr, release}
+	})
+
+	unseen, err := l.look(ctx, "pics", files)
+	if !errors.Is(err, context.Canceled) || unseen != nil {
+		t.Errorf("look = %v, %v; want %v", unseen, err, context.Canceled)
+	}
+}
+
 func TestDestinationLookGivesUpOnAHungDisk(t *testing.T) {
 	f, _ := pushed(t, "1B", map[string]string{"a.txt": "alpha", "b.txt": "bravo"})
 	files := proofsAt(t, f.store, f.volumeID(t), "vault", "a.txt", "b.txt")

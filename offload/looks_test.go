@@ -77,6 +77,40 @@ func TestOffloadLooksAgainOnceTheLookIsOld(t *testing.T) {
 	}
 }
 
+// TestOffloadInterruptEndsARepeatedLook: Ctrl-C lands while the look that
+// follows a long hash hangs. The file in hand stays and the offload stops.
+func TestOffloadInterruptEndsARepeatedLook(t *testing.T) {
+	m := newMirrored(t)
+	ctx, interrupt := context.WithCancel(context.Background())
+	defer interrupt()
+	fakeClock(t, 40*time.Second)
+	asked := 0
+	m.opts.Looks = map[string]Look{"usb": func(ctx context.Context, _ string, files [][]store.Proof) ([]error, error) {
+		if asked++; asked == 1 {
+			return make([]error, len(files)), nil
+		}
+		interrupt()
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(5 * time.Second):
+			t.Error("the interrupt did not reach the look")
+			return make([]error, len(files)), nil
+		}
+	}}
+
+	rep, err := Offload(ctx, m.s, m.root, m.opts)
+	if !errors.Is(err, context.Canceled) || rep.Offloaded != 0 {
+		t.Fatalf("offloaded %d, err = %v; want none and the interrupt", rep.Offloaded, err)
+	}
+	for _, name := range []string{"a", "b", "c"} {
+		mustExist(t, filepath.Join(m.root, name))
+		if got := m.status(t, name); got != store.StatusPresent {
+			t.Errorf("%s is %q, want present", name, got)
+		}
+	}
+}
+
 // TestOffloadAsksAboutFewerFilesAfterASlowLook: a look that itself takes more
 // than a minute would be old for every file of the batch.
 func TestOffloadAsksAboutFewerFilesAfterASlowLook(t *testing.T) {

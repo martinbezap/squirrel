@@ -414,12 +414,14 @@ func (gateRefusal) Error() string { return "the gate refuses the file" }
 // markForUnlink is asked once rows[i] of a batch is hashed. It judges the file
 // again: its records, which can have changed since its batch was judged, and,
 // once that is too long ago, what the destinations and the machines say. Then
-// it records the file offloaded.
+// it records the file offloaded. Cancelling ctx ends a repeated look, which can
+// hang, and the file stays; the records are read and written through a cancel.
 func markForUnlink(ctx context.Context, a *asker, judged *judgement, i int, runID int64) error {
 	row := judged.rows[i]
 	failures, err := judged.of(ctx, a, i)
+	inHand := context.WithoutCancel(ctx)
 	if err == nil && len(failures) == 0 {
-		failures, err = a.gate.check(ctx, row)
+		failures, err = a.gate.check(inHand, row)
 	}
 	if err != nil {
 		return fmt.Errorf("%w: gate %s: %w", errStopped, row.Path, err)
@@ -427,7 +429,7 @@ func markForUnlink(ctx context.Context, a *asker, judged *judgement, i int, runI
 	if len(failures) > 0 {
 		return gateRefusal(failures)
 	}
-	err = a.gate.store.MarkOffloaded(ctx, a.gate.volumeID, row.Path, row.ContentID, runID)
+	err = a.gate.store.MarkOffloaded(inHand, a.gate.volumeID, row.Path, row.ContentID, runID)
 	switch {
 	case errors.Is(err, store.ErrAlreadyFinished):
 		return fmt.Errorf("%w: run %d was ended from outside; run offload again", errStopped, runID)
@@ -466,7 +468,8 @@ func finishRun(ctx context.Context, s *store.Store, runID int64, report *Report,
 // the unlink, so that whatever stops this process, the file is on disk or
 // recorded offloaded. A process that dies between the two leaves an 'offloaded'
 // row whose file is on disk, which the next index run records 'present' again.
-// Ctrl-C finishes the file in hand and stops the offload before the next.
+// Ctrl-C finishes the file in hand, unless it has to be looked at again, and
+// stops the offload before the next.
 func offloadFiles(ctx context.Context, s *store.Store, a *asker, root string, runID int64, candidates []store.FileRow, report *Report) error {
 	dir, err := os.OpenRoot(root)
 	if err != nil {
@@ -491,7 +494,7 @@ func offloadFiles(ctx context.Context, s *store.Store, a *asker, root string, ru
 				continue
 			}
 			drift, opErr := verifyAndRemove(dir, row, buf,
-				func() error { return markForUnlink(inHand, a, judged, i, runID) },
+				func() error { return markForUnlink(ctx, a, judged, i, runID) },
 				func() error { return s.UnmarkOffloaded(inHand, row, runID) })
 			var refused gateRefusal
 			switch {
