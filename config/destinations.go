@@ -279,6 +279,8 @@ func resolveLayout(raw map[string]any, typ string) (string, error) {
 			return "", fmt.Errorf(`layout %q does not apply to type "kopia": kopia repositories have kopia's own format`, v)
 		}
 		return v, nil
+	case "content-addressed":
+		return "", fmt.Errorf("unknown layout %q (supported: %q, %q) — see the upgrading guide", v, LayoutMirror, LayoutPacked)
 	default:
 		return "", fmt.Errorf("unknown layout %q (supported: %q, %q)", v, LayoutMirror, LayoutPacked)
 	}
