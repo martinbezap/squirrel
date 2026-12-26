@@ -121,10 +121,12 @@ func (s *Store) HasWithdrawnUploads(ctx context.Context, destination string) (bo
 
 // ClearDestinationAlarm clears the active alarm on destination after a clean
 // verify pass, runID, and appends an 'alarm-clear' runs_audit entry against it.
-// It leaves the alarm while HasWithdrawnUploads, judged in the statement that
-// clears. Returns whether it cleared an alarm. Deleting the latch loses no
-// history: the raise and this clear both survive in runs_audit, and every
-// verify run that touched the destination survives in runs.
+// It leaves the alarm of before a reset, and the alarm while
+// HasWithdrawnUploads or while no finished verify reported a lost mirror copy,
+// each judged in the statement that clears. Returns whether it cleared an alarm.
+// Deleting the latch loses no history: the raise and this clear both survive in
+// runs_audit, and every verify run that touched the destination survives in
+// runs.
 func (s *Store) ClearDestinationAlarm(ctx context.Context, destination string, runID int64) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -133,7 +135,9 @@ func (s *Store) ClearDestinationAlarm(ctx context.Context, destination string, r
 	defer func() { _ = tx.Rollback() }()
 
 	res, err := tx.ExecContext(ctx,
-		`DELETE FROM destination_alarms WHERE destination = ?1 AND NOT `+withdrawnUploads, destination)
+		`DELETE FROM destination_alarms WHERE destination = ?1 AND kind <> ?2 AND NOT `+withdrawnUploads+`
+		AND NOT EXISTS (SELECT 1 FROM remote_paths rp WHERE `+unshownLostFilter+`)`,
+		destination, AlarmKindVerifyMismatchBeforeReset)
 	if err != nil {
 		return false, fmt.Errorf("clear alarm %q: %w", destination, err)
 	}

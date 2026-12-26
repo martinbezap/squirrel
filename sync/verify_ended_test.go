@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"slices"
+	"strings"
 	gosync "sync"
 	"testing"
 
@@ -150,5 +151,78 @@ func TestAPushWhoseRunEndedTakesNoCopyBack(t *testing.T) {
 		t.Fatalf("ended = %t, push = %v, %q; want the copy moved aside", ended, err, rep.Warnings)
 	}
 	f.wantLost(t, 1)
+	f.wantAlarm(t, true)
+}
+
+// beforeClearing runs during once, when the pass that carries it has judged a
+// standing alarm and begins to clear it. database/sql holds a lock of the
+// pass's handle there, so during works through a handle of its own.
+type beforeClearing struct {
+	context.Context
+	once   gosync.Once
+	during func()
+}
+
+func (c *beforeClearing) Done() <-chan struct{} {
+	if calledFrom(".ClearDestinationAlarm") {
+		c.once.Do(c.during)
+	}
+	return c.Context.Done()
+}
+
+// beside is f through a second handle on its index, as another command has.
+func (f *mirrorFixture) beside(t *testing.T) *mirrorFixture {
+	t.Helper()
+	s, err := store.Open(f.store.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	other := *f
+	other.store = s
+	return &other
+}
+
+// TestAMirrorAlarmStaysForACopyLostWhileItIsCleared: a sync finds a copy gone
+// after a clean pass judged the alarm and before it cleared it.
+func TestAMirrorAlarmStaysForACopyLostWhileItIsCleared(t *testing.T) {
+	f := offloadedMirror(t)
+	putBack := f.setAside(t, f.dest("a.txt"))
+	f.verifyNames(t, "pics/a.txt")
+	putBack()
+	other, synced := f.beside(t), false
+
+	rep, err := VerifyRemote(&beforeClearing{Context: context.Background(), during: func() {
+		synced = true
+		other.remove(t, other.dest("b.txt"))
+		other.write(t, "b.txt", "edited")
+		other.index(t)
+		other.mustPush(t)
+	}}, f.store, f.pair.Destination)
+
+	if err != nil || !synced || rep.AlarmCleared || !strings.Contains(rep.AlarmKept, `"pics/b.txt"`) {
+		t.Errorf("synced = %t, verify = %+v, %v; want the alarm kept for b.txt", synced, rep, err)
+	}
+	f.wantAlarm(t, true)
+}
+
+// TestAResetKeepsItsAlarmWhileAPassIsAboutToClearIt: the alarm a reset leaves
+// behind is the operator's to end.
+func TestAResetKeepsItsAlarmWhileAPassIsAboutToClearIt(t *testing.T) {
+	f := offloadedMirror(t)
+	putBack := f.setAside(t, f.dest("a.txt"))
+	f.verifyNames(t, "pics/a.txt")
+	putBack()
+	other := f.beside(t)
+
+	rep, err := VerifyRemote(&beforeClearing{Context: context.Background(), during: func() {
+		if _, _, err := other.store.ResetDestination(context.Background(), "usb"); err != nil {
+			t.Error(err)
+		}
+	}}, f.store, f.pair.Destination)
+
+	if err != nil || rep.AlarmCleared {
+		t.Errorf("verify = %+v, %v; want the alarm kept", rep, err)
+	}
 	f.wantAlarm(t, true)
 }
