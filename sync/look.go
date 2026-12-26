@@ -28,8 +28,14 @@ type destinationLook struct {
 	dest   *config.Destination
 	source string
 	open   func(context.Context, *config.Destination, ...string) (transport, namer, error)
-	// timeout bounds the open; the calls on the open root have their own.
+	// timeout bounds the open and the check of where a file lies; the calls on
+	// the open root have their own.
 	timeout time.Duration
+}
+
+// limit bounds by progress what a look does beside the calls on the open root.
+func (l destinationLook) limit() stallTransport {
+	return stallTransport{timeout: l.timeout, stalled: stalledCounter(l.dest.Name)}
 }
 
 func (l destinationLook) look(ctx context.Context, volume string, files [][]store.Proof) ([]error, error) {
@@ -57,7 +63,7 @@ func (l destinationLook) lookOnRoot(ctx context.Context, volume string, files []
 	}
 	defer func() { _ = tr.Close() }()
 	s := &sighting{
-		dest: l.dest, source: l.source, tr: tr, names: names,
+		dest: l.dest, source: l.source, tr: tr, names: names, limit: l.limit(),
 		marked: map[string]error{}, seen: map[string]error{}, apart: map[string]bool{},
 	}
 	if err := s.underMarker(ctx, volume); err != nil {
@@ -79,8 +85,7 @@ func (l destinationLook) openRoot(ctx context.Context, volume string) (transport
 		tr    transport
 		names namer
 	}
-	limit := stallTransport{timeout: l.timeout, stalled: stalledCounter(l.dest.Name)}
-	r, err := bounded(ctx, limit, "open the root", func(ctx context.Context, _ func(time.Duration)) (root, error) {
+	r, err := bounded(ctx, l.limit(), "open the root", func(ctx context.Context, _ func(time.Duration)) (root, error) {
 		tr, names, err := l.open(ctx, l.dest, volume)
 		return root{tr, names}, err
 	})
@@ -94,6 +99,7 @@ type sighting struct {
 	source string
 	tr     transport
 	names  namer
+	limit  stallTransport
 	marked map[string]error
 	seen   map[string]error
 	// apart holds the directories on the root that are outside source.
@@ -148,7 +154,7 @@ func (s *sighting) stat(ctx context.Context, name string, asRecorded func(entry)
 			return nil, err
 		}
 	default:
-		if err := s.outsideSource(path.Dir(name)); err != nil {
+		if err := s.outsideSource(ctx, path.Dir(name)); err != nil {
 			return nil, err
 		}
 	}
@@ -158,16 +164,22 @@ func (s *sighting) stat(ctx context.Context, name string, asRecorded func(entry)
 
 // outsideSource fails when the directory dir on a local root is the source
 // folder or lies below it, or when that can't be told.
-func (s *sighting) outsideSource(dir string) error {
+func (s *sighting) outsideSource(ctx context.Context, dir string) error {
 	if s.dest.Type != "local" || s.apart[dir] {
 		return nil
 	}
-	if err := requireOutside(s.source, s.dest.Root, filepath.FromSlash(dir)); err != nil {
+	_, err := bounded(ctx, s.limit, "find where "+dir+" lies", func(context.Context, func(time.Duration)) (struct{}, error) {
+		return struct{}{}, checkOutside(s.source, s.dest.Root, filepath.FromSlash(dir))
+	})
+	if err != nil {
 		return fmt.Errorf("destination %q: %s: %w", s.dest.Name, (&destinationRoot{dest: s.dest}).where(dir), err)
 	}
 	s.apart[dir] = true
 	return nil
 }
+
+// checkOutside is requireOutside as a look runs it.
+var checkOutside = requireOutside
 
 // requireOutside goes up from dir under root to the top of the filesystem and
 // fails on the way at the directory that source is.

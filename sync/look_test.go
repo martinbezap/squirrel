@@ -165,13 +165,17 @@ func TestDestinationLookEndsWhenInterrupted(t *testing.T) {
 func TestDestinationLookGivesUpOnAHungDisk(t *testing.T) {
 	f, _ := pushed(t, "1B", map[string]string{"a.txt": "alpha", "b.txt": "bravo"})
 	files := proofsAt(t, f.store, f.volumeID(t), "vault", "a.txt", "b.txt")
-	release := make(chan struct{})
+	release, check := make(chan struct{}), checkOutside
 	t.Cleanup(func() {
 		close(release)
 		for stalledCounter("vault").Load() > 0 {
 			time.Sleep(time.Millisecond)
 		}
+		checkOutside = check
 	})
+	checkOutside = func(string, string, string) error { <-release; return nil }
+	hungCheck := lookThrough(t, f.pair.Destination, func(tr transport) transport { return tr })
+	hungCheck.timeout = 500 * time.Millisecond
 
 	hungStat := lookThrough(t, f.pair.Destination, func(tr transport) transport {
 		return stallTransport{transport: blockingTransport{tr, release}, timeout: 50 * time.Millisecond, stalled: stalledCounter("vault")}
@@ -181,7 +185,7 @@ func TestDestinationLookGivesUpOnAHungDisk(t *testing.T) {
 			<-release
 			return nil, namer{}, errors.New("released")
 		}}
-	for name, l := range map[string]destinationLook{"a file": hungStat, "the root": hungOpen} {
+	for name, l := range map[string]destinationLook{"a file": hungStat, "the root": hungOpen, "where a file lies": hungCheck} {
 		unseen, err := l.look(context.Background(), "pics", files)
 		if !errors.Is(err, errTransportStalled) || unseen != nil {
 			t.Errorf("hang on %s: look = %v, %v; want %v", name, unseen, err, errTransportStalled)
