@@ -168,6 +168,31 @@ func TestDefaultConfigWithoutDBUsesTheDefaultIndex(t *testing.T) {
 	}
 }
 
+// TestConfigFromTheEnvironmentIsNamed: a file named with SQUIRREL_CONFIG is held
+// to what a file named with --config is.
+func TestConfigFromTheEnvironmentIsNamed(t *testing.T) {
+	configs := map[string]struct{ path, want string }{
+		"no db line": {writeConfigWithoutDB(t), "has no `db` line"},
+		"no file":    {filepath.Join(t.TempDir(), "missing.toml"), "no config at"},
+	}
+	for name, named := range configs {
+		for _, command := range [][]string{{"volumes"}, {"runs"}, {"status"}, {"config", "check"}} {
+			t.Run(name+" "+strings.Join(command, " "), func(t *testing.T) {
+				home := isolateHome(t)
+				t.Setenv("SQUIRREL_CONFIG", named.path)
+
+				out, err := runFor(time.Minute, "", command...)
+
+				if err == nil {
+					t.Fatalf("succeeded:\n%s", out)
+				}
+				wantContains(t, err.Error(), named.path, named.want)
+				wantNoDefaultIndex(t, home)
+			})
+		}
+	}
+}
+
 func TestRecoverRefusesAConfigWithoutDBBeforeItAsks(t *testing.T) {
 	f := writeSyncFixture(t)
 	writeTestFile(t, filepath.Join(f.volumeDir, "a.txt"), "alpha")

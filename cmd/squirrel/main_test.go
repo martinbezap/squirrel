@@ -70,14 +70,12 @@ func writeSyncFixture(t *testing.T) syncFixturePaths {
 	}
 }
 
-// isolateConfig points SQUIRREL_CONFIG at a path inside t.TempDir that
-// will never exist. Without this, runCLI would inherit the developer's
-// real ~/.squirrel/config.toml when a test doesn't pass --config, which
-// would silently leak host state (volumes, destinations, db path) into
-// tests. t.Setenv ensures the variable is reverted at test end.
+// isolateConfig keeps the developer's real ~/.squirrel/config.toml out of a
+// command that names no config: runCLI would otherwise read it, which would
+// leak host state (volumes, destinations, db path) into tests.
 func isolateConfig(t *testing.T) {
 	t.Helper()
-	t.Setenv("SQUIRREL_CONFIG", filepath.Join(t.TempDir(), "no-config.toml"))
+	isolateHome(t)
 }
 
 // runCLI executes the cobra root with the given args and returns combined

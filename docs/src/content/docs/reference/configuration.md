@@ -14,7 +14,7 @@ table resolved at load time.
 
 | Key | Required | Meaning |
 |---|---|---|
-| `db` | with `--config` | Path to the SQLite index database. Default `~/.squirrel/index.db`. A config named with `--config` has to set it unless `--db` names the index. |
+| `db` | in a named config | Path to the SQLite index database. Default `~/.squirrel/index.db`. A config named with `--config` or `$SQUIRREL_CONFIG` has to set it unless `--db` names the index. |
 | `node_name` | no | This host's identity for [peer sync](/squirrel/guides/peer-sync/), and the origin recorded on content it indexes. Defaults to the machine's hostname. |
 
 ## `[volumes.<name>]`

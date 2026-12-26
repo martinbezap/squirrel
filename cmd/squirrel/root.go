@@ -70,7 +70,7 @@ func newRootCmd() *cobra.Command {
 // supplies one: $HOME/.squirrel/index.db. A config the user named has to supply
 // it, so for such a config this is an error.
 func fallbackDBPath(cmd *cobra.Command, cfg *config.Config) (string, error) {
-	if cfg != nil && cmd.Flags().Changed("config") {
+	if cfg != nil && configNamed(cmd) {
 		return "", fmt.Errorf("%s has no `db` line: add one that names its index, or name the index with --db", cfg.Path)
 	}
 	home, err := os.UserHomeDir()
@@ -99,11 +99,17 @@ func requireConfig(cmd *cobra.Command) (*config.Config, error) {
 	return nil, err
 }
 
+// configNamed reports whether the user named the config file, with --config or
+// SQUIRREL_CONFIG.
+func configNamed(cmd *cobra.Command) bool {
+	return cmd.Flags().Changed("config") || os.Getenv(config.EnvVar) != ""
+}
+
 // tryLoadConfig returns the parsed Config or nil if the file does not
-// exist *and* --config was left at its default. When the user passed
-// --config explicitly, a missing file is an error: silent degradation on
-// a typo'd flag would hide the user's intent. Real parse failures
-// (syntactically invalid TOML, unknown fields) always propagate.
+// exist *and* the user named none. For a file the user named, a missing
+// one is an error: silent degradation on a typo'd path would hide the
+// user's intent. Real parse failures (syntactically invalid TOML, unknown
+// fields) always propagate.
 // Subcommands that operate on the DB without needing config — query,
 // runs, volumes — call this so they pick up config.DB if a config exists
 // without making the config mandatory.
@@ -114,7 +120,7 @@ func tryLoadConfig(cmd *cobra.Command) (*config.Config, error) {
 	}
 	cfg, err := config.Load(path)
 	if err != nil {
-		if config.IsMissing(err) && !cmd.Flags().Changed("config") {
+		if config.IsMissing(err) && !configNamed(cmd) {
 			return nil, nil
 		}
 		return nil, err
