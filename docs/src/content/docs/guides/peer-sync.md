@@ -70,9 +70,6 @@ and certificate pin in the same block:
   sends it, and `status` does not list it as missing. Copy such files from the
   old machine, or from another destination, before you give the old one up.
 
-A machine in `[nodes]` needs a name other than this machine's `node_name`. A sync
-to one with the same name is refused.
-
 ## When a sync stops halfway
 
 The receiving machine holds a volume for one sync at a time and refuses a second
