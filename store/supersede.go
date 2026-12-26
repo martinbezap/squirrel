@@ -6,7 +6,8 @@ import (
 )
 
 // SupersedeLivePath takes the live row at relPath out of the volume's live set
-// and keeps it as history. It refuses a run that has ended with
+// and keeps it as history. The digests which counted the row stay unknown until
+// FillUnknownFolderHashes. It refuses a run that has ended with
 // ErrAlreadyFinished.
 func (s *Store) SupersedeLivePath(ctx context.Context, volumeID, runID int64, relPath string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -26,7 +27,7 @@ func (s *Store) SupersedeLivePath(ctx context.Context, volumeID, runID int64, re
 	if err := supersedeLiveRow(ctx, tx, folderID, name, runID); err != nil {
 		return err
 	}
-	if err := recomputeFolderAndAncestors(ctx, tx, folderID, runID); err != nil {
+	if err := forgetFolderHashesTx(ctx, tx, folderID); err != nil {
 		return err
 	}
 	return tx.Commit()

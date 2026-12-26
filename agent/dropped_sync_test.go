@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -35,24 +36,25 @@ type droppedPair struct {
 	live              *config.Live
 	node              *config.Node
 	agent             *Server
-	dropAtPlan, lost  atomic.Bool
+	lost              atomic.Bool
+	// The connection goes with the reply to /plan or to an upload, or loses the
+	// one call to /verify.
+	dropAtPlan, dropAfterUpload, loseVerify atomic.Bool
 }
 
 func newDroppedPair(t *testing.T) *droppedPair {
 	t.Helper()
-	open := func(name string) *store.Store {
-		s, err := store.OpenWithOptions(filepath.Join(t.TempDir(), name+".db"), store.OpenOptions{NodeName: name})
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = s.Close() })
-		return s
-	}
+	return newPairFrom(t, openNamedStore(t, "laptop"), &config.Volume{Name: "pics", Path: t.TempDir()}, "hub")
+}
+
+// newPairFrom is a sender that syncs its folder to a new agent named receiver.
+func newPairFrom(t *testing.T, sender *store.Store, vol *config.Volume, receiver string) *droppedPair {
+	t.Helper()
 	p := &droppedPair{
-		hub:       open("hub"),
-		laptop:    open("laptop"),
-		hubVol:    &config.Volume{Name: "pics", Path: t.TempDir()},
-		laptopVol: &config.Volume{Name: "pics", Path: t.TempDir()},
+		hub:       openNamedStore(t, receiver),
+		laptop:    sender,
+		hubVol:    &config.Volume{Name: vol.Name, Path: t.TempDir()},
+		laptopVol: vol,
 	}
 	p.live = config.NewLive(&config.Config{Volumes: map[string]*config.Volume{"pics": p.hubVol}})
 	p.startAgent(t)
@@ -62,8 +64,18 @@ func newDroppedPair(t *testing.T) *droppedPair {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p.node = &config.Node{Name: "hub", Endpoint: endpoint, Token: "test-token"}
+	p.node = &config.Node{Name: receiver, Endpoint: endpoint, Token: "test-token"}
 	return p
+}
+
+func openNamedStore(t *testing.T, name string) *store.Store {
+	t.Helper()
+	s, err := store.OpenWithOptions(filepath.Join(t.TempDir(), name+".db"), store.OpenOptions{NodeName: name})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	return s
 }
 
 func (p *droppedPair) ServeHTTP(w http.ResponseWriter, req *http.Request) {
@@ -71,7 +83,12 @@ func (p *droppedPair) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "connection lost", http.StatusBadGateway)
 		return
 	}
-	if p.dropAtPlan.Load() && req.URL.Path == "/v1/sync/plan" {
+	if req.URL.Path == "/v1/sync/verify" && p.loseVerify.CompareAndSwap(true, false) {
+		http.Error(w, "connection lost", http.StatusBadGateway)
+		return
+	}
+	if p.dropAtPlan.Load() && req.URL.Path == "/v1/sync/plan" ||
+		p.dropAfterUpload.Load() && strings.HasPrefix(req.URL.Path, "/v1/sync/content/") {
 		p.lost.Store(true)
 	}
 	p.agent.Handler().ServeHTTP(w, req)
@@ -121,6 +138,11 @@ func (p *droppedPair) push() (squirrelsync.Report, error) {
 func (p *droppedPair) send(t *testing.T, content string) squirrelsync.Report {
 	t.Helper()
 	p.edit(t, content)
+	return p.pushOK(t)
+}
+
+func (p *droppedPair) pushOK(t *testing.T) squirrelsync.Report {
+	t.Helper()
 	rep, err := p.push()
 	if err != nil || rep.Status != store.RunStatusSuccess {
 		t.Fatalf("sync = (%q, %v)", rep.Status, err)
@@ -178,20 +200,19 @@ func (p *droppedPair) requireHubHolds(t *testing.T, content string) {
 	}
 }
 
-// requireFirstVersionInHistory asserts that some run moved the first version
-// into the hub's history.
-func (p *droppedPair) requireFirstVersionInHistory(t *testing.T) {
+// requireInHistory asserts that some run moved content into the hub's history.
+func (p *droppedPair) requireInHistory(t *testing.T, content string) {
 	t.Helper()
 	moved, err := filepath.Glob(filepath.Join(p.hubVol.Path, HistoryDirName, "run-*", droppedPath))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, abs := range moved {
-		if got, err := os.ReadFile(abs); err == nil && string(got) == firstVersion {
+		if got, err := os.ReadFile(abs); err == nil && string(got) == content {
 			return
 		}
 	}
-	t.Errorf("%q is in none of %v", firstVersion, moved)
+	t.Errorf("%q is in none of %v", content, moved)
 }
 
 // TestKilledSenderGoingBackSendsTheOldVersionAgain pins that a sync which dies
@@ -201,7 +222,7 @@ func TestKilledSenderGoingBackSendsTheOldVersionAgain(t *testing.T) {
 	p := newDroppedPair(t)
 	p.send(t, firstVersion)
 	p.sendAndDrop(t, secondVersion)
-	p.requireFirstVersionInHistory(t)
+	p.requireInHistory(t, firstVersion)
 
 	p.send(t, firstVersion)
 	p.requireHubHolds(t, firstVersion)
@@ -214,7 +235,7 @@ func TestKilledHubAgentLeavesNoRecordOfTheMovedVersion(t *testing.T) {
 	p.send(t, firstVersion)
 	p.sendAndDrop(t, secondVersion)
 	p.restartAgent(t)
-	p.requireFirstVersionInHistory(t)
+	p.requireInHistory(t, firstVersion)
 
 	p.send(t, firstVersion)
 	p.requireHubHolds(t, firstVersion)
@@ -248,13 +269,13 @@ func TestKillBetweenTheRecordAndTheMove(t *testing.T) {
 		p := stopped(t)
 		p.send(t, firstVersion)
 		p.requireHubHolds(t, firstVersion)
-		p.requireFirstVersionInHistory(t)
+		p.requireInHistory(t, firstVersion)
 	})
 	t.Run("the laptop sends the change again", func(t *testing.T) {
 		p := stopped(t)
 		p.send(t, secondVersion)
 		p.requireHubHolds(t, secondVersion)
-		p.requireFirstVersionInHistory(t)
+		p.requireInHistory(t, firstVersion)
 	})
 	t.Run("the hub indexes", func(t *testing.T) {
 		p := stopped(t)
@@ -355,8 +376,14 @@ func TestStoppedConflictStaysFrozen(t *testing.T) {
 				t.Fatal("the plan went through")
 			}
 
-			if _, err := f.store.GetContestedPath(ctx, f.volID, "doc.md"); err != nil {
+			latch, err := f.store.GetContestedPath(ctx, f.volID, "doc.md")
+			if err != nil {
 				t.Errorf("doc.md is not contested: %v", err)
+			}
+			if at := latch.PreservedAtPath; at != "" {
+				if got, err := os.ReadFile(filepath.Join(f.vol.Path, at)); string(got) != secondVersion {
+					t.Errorf("the conflict names %q for the old version, which holds (%q, %v)", at, got, err)
+				}
 			}
 			_, statErr := os.Stat(filepath.Join(f.vol.Path, "doc.md"))
 			if _, err := f.store.GetByPath(ctx, f.volID, "doc.md"); errors.Is(statErr, os.ErrNotExist) && !store.IsNotFound(err) {

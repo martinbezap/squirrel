@@ -571,61 +571,40 @@ func supersedeLiveRow(ctx context.Context, tx *sql.Tx, folderID int64, name stri
 	return nil
 }
 
-// RecordConflictPreStage atomically supersedes the live row at
-// originalPath and inserts a new 'present' row at conflictRow.Path
-// carrying the prior content. prov becomes the content's origin only
-// when the conflict carries bytes never seen before (an out-of-band
-// drift); known content keeps its recorded origin. The two updates run
-// inside one transaction so an agent crash between them rolls both back
-// rather than leaving the receiver in a state where the prior content
-// is reachable only by path or only by hash.
-//
-// The on-disk rename that moves the bytes from originalPath to
-// conflictRow.Path is NOT part of this transaction (the filesystem
-// doesn't share the DB's journal). The caller moves first and then
-// records, so that the conflict row names bytes which are there. A
-// caller which stops in between leaves a preserved file without a row,
-// and the next index run records it.
-//
-// Folder hashes on both the original and conflict paths' folders (and
-// every ancestor they share) are recomputed inside the same transaction
-// so the Merkle stays consistent with the new live set.
-func (s *Store) RecordConflictPreStage(ctx context.Context, volumeID int64, originalPath string, conflictRow FileRow, prov *Provenance) error {
+// RecordConflictPreStage records the copy a conflict has preserved: it inserts
+// conflictRow for it, and names its path in the contested mark on originalPath
+// which holds this version, whichever run raised it.
+// The caller has taken originalPath out of the live set and moved the file to
+// conflictRow.Path. prov becomes the content's origin only when the conflict
+// carries bytes never seen before (an out-of-band drift); known content keeps
+// its recorded origin. The digests of the copy's folder and its ancestors stay
+// unknown until FillUnknownFolderHashes.
+func (s *Store) RecordConflictPreStage(ctx context.Context, originalPath string, conflictRow FileRow, prov *Provenance) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin conflict pre-stage: %w", err)
 	}
 	defer tx.Rollback()
 
-	origFolderPath, origName := splitFilePath(originalPath)
-	origFolderID, err := getOrCreateFolderTx(ctx, tx, volumeID, origFolderPath)
+	folderPath, name := splitFilePath(conflictRow.Path)
+	folderID, err := getOrCreateFolderTx(ctx, tx, conflictRow.VolumeID, folderPath)
 	if err != nil {
 		return err
 	}
-	if err := supersedeLiveRow(ctx, tx, origFolderID, origName, conflictRow.LastSeenRunID); err != nil {
-		return err
-	}
-
-	conflictFolderPath, conflictName := splitFilePath(conflictRow.Path)
-	conflictFolderID, err := getOrCreateFolderTx(ctx, tx, conflictRow.VolumeID, conflictFolderPath)
+	contentID, err := getOrCreateContentTx(ctx, tx, conflictRow.Blake3, conflictRow.SizeBytes, prov)
 	if err != nil {
 		return err
 	}
-	conflictContentID, err := getOrCreateContentTx(ctx, tx, conflictRow.Blake3, conflictRow.SizeBytes, prov)
-	if err != nil {
+	if err := insertNewRow(ctx, tx, folderID, name, contentID, conflictRow); err != nil {
 		return err
 	}
-	if err := insertNewRow(ctx, tx, conflictFolderID, conflictName, conflictContentID, conflictRow); err != nil {
-		return err
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE contested_paths SET preserved_at_path = ? WHERE volume_id = ? AND path = ? AND preserved_blake3 = ?`,
+		conflictRow.Path, conflictRow.VolumeID, originalPath, conflictRow.Blake3); err != nil {
+		return fmt.Errorf("name the preserved copy of %q: %w", originalPath, err)
 	}
-
-	if err := recomputeFolderAndAncestors(ctx, tx, origFolderID, conflictRow.LastSeenRunID); err != nil {
+	if err := forgetFolderHashesTx(ctx, tx, folderID); err != nil {
 		return err
-	}
-	if conflictFolderID != origFolderID {
-		if err := recomputeFolderAndAncestors(ctx, tx, conflictFolderID, conflictRow.LastSeenRunID); err != nil {
-			return err
-		}
 	}
 	return tx.Commit()
 }

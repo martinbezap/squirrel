@@ -42,6 +42,12 @@ work on, the other the copies.
 diverge, without touching the disk at all — a fast integrity check of the index's
 own internal consistency.
 
+A [peer sync](/squirrel/guides/peer-sync/) that replaces files leaves the hashes
+of their folders, and of the folders above them, unknown until it has moved the
+old versions. When the receiving agent is stopped in between, they stay unknown
+until the next sync of the volume calculates them. The check passes over an
+unknown hash.
+
 ## Audit runs
 
 An audit is recorded as an `audit`-kind run, visible in
