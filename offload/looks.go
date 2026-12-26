@@ -95,8 +95,8 @@ func tooSlow(require []string) []Failure {
 		out[i] = Failure{
 			Target:  target,
 			Kind:    FailureTooSlow,
-			Summary: "the answers took too long to delete on them, so the file stays",
-			Advice:  "run offload again; a file that no required target can answer about within a minute is not freed",
+			Summary: "the answers took too long, so nothing is deleted on them",
+			Advice:  "run offload again; a file that the required targets take more than a minute to answer about stays",
 			Detail:  fmt.Sprintf("an answer is used for %s after the question, and not once the clock is set back", judgementLimit),
 		}
 	}
