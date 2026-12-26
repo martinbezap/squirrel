@@ -872,6 +872,14 @@ for local mirrors.
   and `verify ack` changes nothing while one exists (tested). A row lost before
   rows carried a run blocks nothing.
 
+  `verify ack` names each unheld `lost` row that no earlier operator's clear came
+  after the report of (tested). A lost row whose place a later row took with
+  other content reads as an earlier version of the path, one line per path with
+  their number, so a good file at the path does not look like the finding
+  (tested). Installing a snapshot puts the recovery's run on every `lost` row:
+  the snapshot's reports and acknowledgements may be out of date, so the next
+  pass lists each row again (tested).
+
   A pass looks at a copy and reads it without the volume's lock. It takes the row
   back under that lock (section 4), without waiting for it, and after one more
   look at size and mtime: a sync may have moved the copy since the read. While a

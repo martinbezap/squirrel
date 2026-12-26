@@ -332,10 +332,8 @@ destination or a machine may no longer be true, the destination you recover from
 included. Before it installs the index, `recover` removes the verification time
 from all of those records. The records and their checksums stay, but until you
 renew them [`offload`](/squirrel/guides/offloading/) frees no file and `status`
-reads no target as durable. The plan and the end of the run name each one. An
-[acknowledged loss](/squirrel/guides/verification/#acknowledging-a-lost-object-or-pack)
-on a packed destination counts as unacknowledged again, so it takes one more
-`squirrel verify ack <name>`. Once every volume is restored, renew them:
+reads no target as durable. The plan and the end of the run name each one. Once
+every volume is restored, renew them:
 
 | Target | Run |
 |---|---|
@@ -347,6 +345,10 @@ on a packed destination counts as unacknowledged again, so it takes one more
 destination the installed index had a push to and records a copy on, sftp
 mirrors included, even for a folder whose files are all freed. A `sync` doesn't
 end that.
+
+An acknowledged loss, of an object, a pack or a mirror copy, counts as
+unacknowledged again: one that is still gone raises the alarm, and it takes one
+more `squirrel verify ack <name>`.
 
 A sync to a machine can fail with `would move backwards` until the run numbers
 here catch up with those the machine has seen; run it again each time.

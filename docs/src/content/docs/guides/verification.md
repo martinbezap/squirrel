@@ -250,7 +250,11 @@ later passes go on looking for them.
 It covers only what a finished `verify` has reported. Where a sync, or a
 `verify` that was stopped, found a loss that no pass has named yet, the command
 changes nothing and says so. Run `squirrel verify <destination>`, which lists
-those copies as missing, then `squirrel verify ack <destination>` again.
+those copies as missing, then `squirrel verify ack <destination>` again. It
+prints each copy it covers that no earlier `verify ack` did.
+
+Both commands write `an earlier version of <path>` for a lost copy whose path a
+later version took: the file you find there is the newer one.
 
 ### A lost mirror copy that is back
 
@@ -317,9 +321,9 @@ has finished. Run `squirrel verify <destination>` and then
 `squirrel sync --to <destination>`. If `verify` finds something, run it again
 after the sync. For a machine under `[nodes]`, run `squirrel sync --to <name>`.
 Both commands also drop every
-[acknowledgement of a lost object or pack](#acknowledging-a-lost-object-or-pack):
-one still gone raises the alarm again, and one more `squirrel verify ack
-<destination>` ends it.
+[acknowledgement of a lost object or pack](#acknowledging-a-lost-object-or-pack),
+and of a lost mirror copy: one still gone raises the alarm again, and one more
+`squirrel verify ack <destination>` ends it.
 
 ### A file on a server without a hash command
 
@@ -408,11 +412,10 @@ the alarm comes with the first sync after an
 [`index`](/squirrel/guides/indexing/) that records it. A `verify ack` covers
 every loss a finished `verify` has reported, of a file that an `offload` had
 freed, or an `index` had recorded gone or changed, by then, and no later sync
-raises it again. While a loss stands that no finished `verify` has reported,
-`verify ack` changes nothing. An acknowledged loss comes back once if you had
-deleted the file and a new one takes its path, if the file was restored and
-offloaded again before a sync wrote it to the mirror, or if its `offload` was
-killed and the run was closed only after the `ack`.
+raises it again. An acknowledged loss comes back once if you had deleted the
+file and a new one takes its path, if the file was restored and offloaded again
+before a sync wrote it to the mirror, or if its `offload` was killed and the run
+was closed only after the `ack`.
 
 A sync of a [packed](/squirrel/layouts/packed/) destination raises it when the
 root lacks an object or pack the index records there, also while a file here
