@@ -5,6 +5,11 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+
+	"github.com/zeebo/blake3"
+
+	"github.com/mbertschler/squirrel/store"
+	"github.com/mbertschler/squirrel/syncproto"
 )
 
 // requireDigestsKnown asserts that the volume has every folder digest, and each
@@ -49,5 +54,30 @@ func TestNewSessionFillsWhatAKilledAgentLeft(t *testing.T) {
 
 	f.begin(t)
 
+	f.requireDigestsKnown(t)
+}
+
+// TestCloseLosesOnlyTheRefusedFileOfAGroup pins that a file the index refuses
+// costs no other file of the group it is written in.
+func TestCloseLosesOnlyTheRefusedFileOfAGroup(t *testing.T) {
+	ctx := context.Background()
+	f := newPreStageFixture(t)
+	taken := f.seedIndexedFile(t, ctx, "taken.bin", []byte("twelve bytes"))
+	sess := f.newSession()
+	for _, path := range []string{"a.txt", "b.txt", "c.txt"} {
+		sum := blake3.Sum256([]byte(path))
+		sess.dispositions[path] = &sessionEntry{disposition: syncproto.DispositionTransfer, blake3: sum[:], size: int64(len(path))}
+	}
+	sess.dispositions["refused.bin"] = &sessionEntry{disposition: syncproto.DispositionTransfer, blake3: taken, size: 999}
+
+	committed, err := f.router.closeSession(ctx, sess, store.RunStatusSuccess, nil)
+	if err == nil || committed != 3 {
+		t.Errorf("close = (%d, %v), want three files and the refusal", committed, err)
+	}
+	for _, path := range []string{"a.txt", "b.txt", "c.txt"} {
+		if _, err := f.store.GetByPath(ctx, f.volID, path); err != nil {
+			t.Errorf("%s has no row: %v", path, err)
+		}
+	}
 	f.requireDigestsKnown(t)
 }

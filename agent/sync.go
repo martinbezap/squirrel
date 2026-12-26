@@ -1649,51 +1649,13 @@ func (r *peerSyncRouter) finalizeFailedClose(ctx context.Context, runID int64, c
 		"run_id", runID, "err", err.Error(), "cause", cause.Error())
 }
 
-// closeSession persists the new file rows for every path the session
-// commits (see peerSession.commits) that did not appear in failedPaths,
-// advances the watermark on success, and finalises the receiver-side
-// runs row.
-// Returns the number of file rows the function wrote, distinct from
-// the original plan size when some paths were dropped due to verify
-// mismatch.
-//
-// Each committed row carries its entry's declared content origin —
-// the wire-carried (node name, origin-space run) pair mapped to a
-// local nodes row — so a forwarded origin survives every hop verbatim.
+// closeSession records the files the session commits, advances the watermark
+// on success, and finalises the receiver-side runs row. It returns the number
+// of file rows written, which is below the plan size where paths were dropped.
 func (r *peerSyncRouter) closeSession(ctx context.Context, sess *peerSession, status string, failedPaths []string) (int, error) {
-	skip := make(map[string]struct{}, len(failedPaths))
-	for _, p := range failedPaths {
-		skip[p] = struct{}{}
-	}
-	origins := newOriginResolver(r.srv.store, sess)
-	committed := 0
-	for path, entry := range sess.dispositions {
-		if !sess.commits(path, entry, status) {
-			continue
-		}
-		if _, dropped := skip[path]; dropped {
-			continue
-		}
-		prov, err := origins.provenance(ctx, entry)
-		if err != nil {
-			return committed, fmt.Errorf("resolve origin for %s: %w", path, err)
-		}
-		row := store.FileRow{
-			VolumeID:       sess.volumeID,
-			Path:           path,
-			Blake3:         entry.blake3,
-			SizeBytes:      entry.size,
-			MtimeNs:        entry.mtimeNs,
-			Status:         store.StatusPresent,
-			FirstSeenRunID: sess.receiverRunID,
-			LastSeenRunID:  sess.receiverRunID,
-			IndexedAtNs:    store.NowNs(),
-		}
-		batch := []store.IndexBatchEntry{{Kind: store.BatchOpUpsert, Row: row, Prov: prov}}
-		if err := r.srv.store.ApplyIndexBatch(ctx, sess.receiverRunID, batch); err != nil {
-			return committed, fmt.Errorf("upsert %s: %w", path, err)
-		}
-		committed++
+	committed, err := r.commitFiles(ctx, sess, status, failedPaths)
+	if err != nil {
+		return committed, err
 	}
 	if status == store.RunStatusSuccess {
 		if err := r.srv.store.UpsertPeerSyncState(ctx, sess.volumeID, sess.peerNodeID, sess.correlatedRunID, false); err != nil {
