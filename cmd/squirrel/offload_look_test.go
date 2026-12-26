@@ -1,6 +1,7 @@
 package main
 
 import (
+	"database/sql"
 	"fmt"
 	"io/fs"
 	"os"
@@ -8,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mbertschler/squirrel/volmark"
 )
@@ -86,11 +88,12 @@ func (f *lookFixture) requireKept(volume string, files map[string]string, out st
 	}
 }
 
-func (f *lookFixture) requireFreed(volume string, files map[string]string, out string) {
+// requireFreed fails unless every one of the files of pics is gone.
+func (f *lookFixture) requireFreed(files map[string]string, out string) {
 	f.t.Helper()
 	for name := range files {
-		if _, err := os.Stat(filepath.Join(f.dir, volume, name)); err == nil {
-			f.t.Errorf("offload kept %s/%s\n%s", volume, name, out)
+		if _, err := os.Stat(filepath.Join(f.dir, "pics", name)); err == nil {
+			f.t.Errorf("offload kept pics/%s\n%s", name, out)
 		}
 	}
 }
@@ -197,7 +200,45 @@ func TestCLIOffloadFreesAfterTheAdviceForLostPackedFiles(t *testing.T) {
 	f.run("verify", "usb")
 
 	out := f.run("offload", "pics", ".")
-	f.requireFreed("pics", lookFiles, out)
+	f.requireFreed(lookFiles, out)
+}
+
+// dateProofsAhead puts the verification time of every destination vector a year
+// into the future, as a clock that ran ahead would have written it.
+func (f *lookFixture) dateProofsAhead() {
+	f.t.Helper()
+	db, err := sql.Open("sqlite", filepath.Join(f.dir, "index.db"))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	ahead := time.Now().AddDate(1, 0, 0).UnixNano()
+	if _, err := db.Exec(`UPDATE destination_run_ids SET verified_at_ns = ?`, ahead); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// TestCLIOffloadKeepsFilesProvenAheadOfTheClock: under an age limit, a proof
+// dated in the future frees nothing, and the verify the refusal names writes the
+// present time over it.
+func TestCLIOffloadKeepsFilesProvenAheadOfTheClock(t *testing.T) {
+	forEachLookLayout(t, func(t *testing.T, f *lookFixture) {
+		config, err := os.ReadFile(f.config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeTestFile(t, f.config, string(config)+"offload_max_evidence_age = \"720h\"\n")
+		f.dateProofsAhead()
+
+		out := f.run("offload", "pics", ".")
+		f.requireKept("pics", lookFiles, out)
+		if !strings.Contains(out, "ahead of this machine's clock") || !strings.Contains(out, "a verify pass over usb") {
+			t.Errorf("the refusal names no clock or no verify:\n%s", out)
+		}
+
+		f.run("verify", "usb")
+		f.requireFreed(lookFiles, f.run("offload", "pics", "."))
+	})
 }
 
 func TestCLIOffloadKeepsFilesWithoutTheRightDisk(t *testing.T) {
@@ -233,7 +274,7 @@ func TestCLIOffloadFreesAtOnceWithTheRightDiskBack(t *testing.T) {
 		f.requireKept("pics", lookFiles, out)
 		back()
 
-		f.requireFreed("pics", lookFiles, f.run("offload", "pics", "."))
+		f.requireFreed(lookFiles, f.run("offload", "pics", "."))
 	})
 }
 
@@ -337,6 +378,6 @@ func TestCLIOffloadTrustsTheLastSyncWhenTold(t *testing.T) {
 				t.Errorf("want the warning before the files and after them:\n%s", out)
 			}
 		}
-		f.requireFreed("pics", lookFiles, "")
+		f.requireFreed(lookFiles, "")
 	})
 }

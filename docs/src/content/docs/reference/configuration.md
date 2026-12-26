@@ -26,7 +26,7 @@ table resolved at load time.
 | `sync_every` | no | Duration; the [agent](/squirrel/guides/agent/) syncs this volume to every target in `sync_to` on this cadence. Absent = no scheduled sync. |
 | `index_every` | no | Duration; cadence for *standalone* index passes between syncs (a sync indexes first anyway). Absent = no extra indexing. |
 | `offload_requires` | no | List of targets whose durability must cover a file before its local bytes may be [offloaded](/squirrel/guides/offloading/). A volume without this key refuses to offload. `offload` looks at each named destination and asks each named node right before it deletes, so they have to be there. Name targets this machine syncs to: only its own syncs and verify passes free a file, so a target it has never pushed the volume to refuses every file. A node is also [asked](/squirrel/guides/offloading/#a-required-node-is-asked) right before files are freed. While the list holds a name declared neither as a destination nor as a node, `offload` stops with an error. Naming an sftp mirror or a kopia destination is a config error: neither can produce evidence the gate accepts. A `local` mirror can. |
-| `offload_max_evidence_age` | no | Duration; a target whose durability evidence was last re-verified longer ago than this refuses the offload. Default disabled. |
+| `offload_max_evidence_age` | no | Duration; a target whose durability evidence was last re-verified longer ago than this, or is dated ahead of this machine's clock, refuses the offload. Default disabled. |
 
 ### `[volumes.<name>.hook]`
 

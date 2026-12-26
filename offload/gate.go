@@ -261,20 +261,23 @@ func (g *gate) notVerifiedFailure(ctx context.Context, target string, comp compo
 // staleEvidenceFailure refuses the target when a max evidence age is
 // configured and the component's verification is older than that age in
 // wall-clock time — the time-based staleness policy (issue #131), a
-// complement to the version-vector coverage check above. loadGate keeps only
-// components that carry a verification time. A zero maxEvidenceAge disables
-// the policy entirely. The bool reports whether the target was refused.
+// complement to the version-vector coverage check above. A verification dated
+// ahead of this machine's clock has no age and is refused too. loadGate keeps
+// only components that carry a verification time. A zero maxEvidenceAge
+// disables the policy entirely. The bool reports whether the target was refused.
 func (g *gate) staleEvidenceFailure(target string, comp component) (Failure, bool) {
-	if g.maxEvidenceAge <= 0 {
+	age := time.Duration(g.nowNs - comp.verifiedAt.Int64)
+	if g.maxEvidenceAge <= 0 || (age >= 0 && age <= g.maxEvidenceAge) {
 		return Failure{}, false
 	}
-	if comp.verifiedAt.Int64 < g.nowNs-int64(g.maxEvidenceAge) {
-		age := time.Duration(g.nowNs - comp.verifiedAt.Int64)
-		return g.refuse(target, FailureEvidenceStale,
-			fmt.Sprintf("evidence is too old: %s's coverage has not been re-verified within this volume's %s limit", target, g.maxEvidenceAge),
-			fmt.Sprintf("last verified %s ago, limit %s", age.Round(time.Second), g.maxEvidenceAge)), true
+	summary := fmt.Sprintf("evidence is too old: %s's coverage has not been re-verified within this volume's %s limit", target, g.maxEvidenceAge)
+	detail := fmt.Sprintf("last verified %s ago, limit %s", age.Round(time.Second), g.maxEvidenceAge)
+	if age < 0 {
+		summary = fmt.Sprintf("evidence is too old: %s's coverage is dated ahead of this machine's clock, so its age is unknown", target)
+		detail = fmt.Sprintf("last verified at %s, later than this machine's clock, limit %s",
+			time.Unix(0, comp.verifiedAt.Int64).Format(time.RFC3339), g.maxEvidenceAge)
 	}
-	return Failure{}, false
+	return g.refuse(target, FailureEvidenceStale, summary, detail), true
 }
 
 // freshnessFailure refuses the target when no successful whole-volume push

@@ -336,7 +336,7 @@ The causes, in the order the gate applies them, then those of
 | **never pushed the volume there** | No successful sync of this volume from this machine to the target is on record. |
 | **no durability evidence yet** | Nothing this machine recorded and verified says that the target holds content from that origin node. |
 | **evidence is behind** | The target's coverage of that origin stops at an earlier run than this file's. |
-| **evidence is too old** | Coverage is sound but was last re-verified outside [`offload_max_evidence_age`](#evidence-staleness-opt-in). |
+| **evidence is too old** | Coverage is sound but was last re-verified outside [`offload_max_evidence_age`](#evidence-staleness-opt-in), or is dated ahead of this machine's clock. |
 | **not pushed since this file appeared** | No completed whole-volume sync covers the file: it became present after the last one (re-acquisition), or the run that recorded it [had not ended when that sync started](#files-that-arrive-while-a-push-runs). The next sync covers it. |
 | **needs a key that `key.txt` or the last kit check lacks** | An [encrypted](/squirrel/layouts/encrypted/) destination only. The refusal names the key, and the `next:` line says what to do. |
 | **not content-verified** | Nothing proves the target holds this file's bytes: no verified fingerprint backs its content, because it landed without one, or a verify pass found its copy, object or pack gone or changed, or could not read it. [When nothing verified proves a file](/squirrel/guides/verification/#when-nothing-verified-proves-a-file) has the repair for each case. |
@@ -355,7 +355,8 @@ set, a target whose durability evidence was last *re-verified* longer ago than
 this (in wall-clock time) is treated as stale and refuses the offload, even when
 its version-vector coverage is sound. This stops the gate from trusting a
 destination that has been dead or unreachable for months on the strength of a
-claim never since re-confirmed.
+claim never since re-confirmed. A verification time later than this machine's
+clock, written while the clock ran ahead, has no age and counts as too old.
 
 A fresh push or a clean verify pass re-stamps the evidence to now and clears the
 staleness. A write that carries no verification never refreshes the clock.
