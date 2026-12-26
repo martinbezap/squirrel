@@ -247,9 +247,9 @@ offload keeps the files that rest on them.
 
 A real run deletes on an answer for one minute after the question. It counts
 wall-clock time, which goes on while a laptop sleeps, and treats an answer as old
-once the clock is set back. When a file's turn comes later than that, or its hash
-takes that long, offload looks and asks again about that file alone. The age is
-checked once more right before the file is deleted. A file stays when the
+once the clock is set back. When the hash of a file ends later than that, because
+of its size or of the files before it, offload looks and asks again about that
+file alone. The age is checked once more right before the file is deleted. A file stays when the
 question about it takes more than a minute, or when the answer got old just
 before the deletion, as after the process was stopped.
 

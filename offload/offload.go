@@ -444,13 +444,10 @@ func (a *asker) markForUnlink(ctx context.Context, row store.FileRow, v verdict,
 	return v, nil
 }
 
-// offloadFile deletes the file of row when v, renewed once it expires, and the
-// disk allow it. An error ends the whole offload.
+// offloadFile deletes the file of row when v, the verdict of its batch, has
+// nothing against it, and the disk and markForUnlink allow it. An error ends the
+// whole offload.
 func (a *asker) offloadFile(ctx context.Context, dir *os.Root, buf []byte, row store.FileRow, v verdict, runID int64) (FileResult, error) {
-	v, err := a.renew(ctx, row, v)
-	if err != nil {
-		return FileResult{}, err
-	}
 	if len(v.failures) > 0 {
 		return FileResult{Path: row.Path, Outcome: OutcomeNotDurable, Failures: v.failures}, nil
 	}

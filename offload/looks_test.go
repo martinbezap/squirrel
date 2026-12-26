@@ -66,7 +66,7 @@ func TestOffloadLooksOncePerBatch(t *testing.T) {
 func TestOffloadLooksAgainOnceTheLookIsOld(t *testing.T) {
 	m := newMirrored(t)
 	var asked []int
-	m.opts.Looks = map[string]Look{"usb": sees(3, &asked, fakeClock(t, 40*time.Second), 0)}
+	m.opts.Looks = map[string]Look{"usb": sees(3, &asked, fakeClock(t, 70*time.Second), 0)}
 
 	rep := m.offload(t)
 	if rep.Offloaded != 0 || len(asked) < 2 {
@@ -83,7 +83,7 @@ func TestOffloadInterruptEndsARepeatedLook(t *testing.T) {
 	m := newMirrored(t)
 	ctx, interrupt := context.WithCancel(context.Background())
 	defer interrupt()
-	fakeClock(t, 40*time.Second)
+	fakeClock(t, 70*time.Second)
 	asked := 0
 	m.opts.Looks = map[string]Look{"usb": func(ctx context.Context, _ string, files [][]store.Proof) ([]error, error) {
 		if asked++; asked == 1 {
