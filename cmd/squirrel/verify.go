@@ -110,19 +110,22 @@ func printVerifyReport(out, errOut io.Writer, rep sync.RemoteVerifyReport, runEr
 	printVerifyFailures(errOut, "pack", rep, rep.PacksMissing, rep.PackMismatched)
 	printMirrorFailures(errOut, rep)
 	printLackedKeys(errOut, rep)
+	if rep.PathsBack > 0 {
+		fmt.Fprintf(out, "verify %s: copies recorded as lost that are back: %d\n", rep.Destination, rep.PathsBack)
+	}
 	if runErr != nil {
 		fmt.Fprintf(errOut, "verify %s: %v\n", rep.Destination, runErr)
 		printVerifyAlarmTransition(out, errOut, rep)
 		return
 	}
-	if rep.Paths > 0 {
-		fmt.Fprintf(out, "verify %s: run=%d copies=%d reread=%d changed=%d missing=%d unchecked=%d\n",
-			rep.Destination, rep.RunID, rep.Paths, rep.PathsReread, len(rep.PathsChanged), len(rep.PathsMissing), rep.Unchecked)
+	if rep.RunID == 0 {
+		fmt.Fprintf(out, "verify %s: nothing recorded to verify\n", rep.Destination)
 		printVerifyAlarmTransition(out, errOut, rep)
 		return
 	}
 	if rep.Objects == 0 && rep.Packs == 0 {
-		fmt.Fprintf(out, "verify %s: nothing recorded to verify\n", rep.Destination)
+		fmt.Fprintf(out, "verify %s: run=%d copies=%d reread=%d changed=%d missing=%d unchecked=%d\n",
+			rep.Destination, rep.RunID, rep.Paths, rep.PathsReread, len(rep.PathsChanged), len(rep.PathsMissing), rep.Unchecked)
 		printVerifyAlarmTransition(out, errOut, rep)
 		return
 	}

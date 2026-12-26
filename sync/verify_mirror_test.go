@@ -453,7 +453,7 @@ func TestVerifyMirrorSaysWhyTheAlarmStaysWithNothingLeftToCheck(t *testing.T) {
 	}
 
 	if rep := f.verify(t); rep.Paths != 0 || rep.AlarmKept == "" {
-		t.Errorf("rep = %+v, want nothing to check and the alarm kept", rep)
+		t.Errorf("rep = %+v, want no recorded copy and the alarm kept", rep)
 	}
 }
 
@@ -492,7 +492,7 @@ func (f *mirrorFixture) passUpToItsOutcome(t *testing.T) RemoteVerifyReport {
 	}
 	rep := RemoteVerifyReport{Destination: "usb", RunID: runID}
 	pass := &mirrorPass{s: f.store, dest: f.pair.Destination, rep: &rep, lostIn: map[int64]bool{}}
-	if err := pass.run(ctx, rows); err != nil {
+	if err := pass.run(ctx, rows, nil); err != nil {
 		t.Fatal(err)
 	}
 	return rep
