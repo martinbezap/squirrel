@@ -14,52 +14,51 @@ import (
 // as the indexer does.
 const closeBatchSize = 256
 
-// commitFiles writes the rows of a close, and returns how many of them record a
-// file which arrived.
+// commitFiles writes the rows of a close and returns how many it wrote.
 func (r *peerSyncRouter) commitFiles(ctx context.Context, sess *peerSession, status string, failedPaths []string) (int, error) {
-	rows, arrived, err := r.closeRows(ctx, sess, status, failedPaths)
+	rows, err := r.closeRows(ctx, sess, status, failedPaths)
 	if err != nil {
 		return 0, err
 	}
 	written := 0
 	for batch := range slices.Chunk(rows, closeBatchSize) {
 		if err := r.srv.store.ApplyIndexBatch(ctx, sess.receiverRunID, batch); err != nil {
-			return min(written, arrived), fmt.Errorf("record %d files from %s: %w", len(batch), batch[0].Row.Path, err)
+			return written, fmt.Errorf("record %d files from %s: %w", len(batch), batch[0].Row.Path, err)
 		}
 		written += len(batch)
 	}
-	return arrived, nil
+	return written, nil
 }
 
-// closeRows is one row per file the close records, the arrived ones first (see
-// peerSession.commits), and how many those are. None of failedPaths has a row.
-// An arrived file carries its entry's declared content origin — the
+// closeRows is one row per file the close records: as sent (see
+// peerSession.commits), or as changed since it arrived. None of failedPaths has
+// one. A file recorded as sent carries its entry's declared content origin — the
 // wire-carried (node name, origin-space run) pair mapped to a local nodes row —
 // so a forwarded origin survives every hop verbatim.
-func (r *peerSyncRouter) closeRows(ctx context.Context, sess *peerSession, status string, failedPaths []string) ([]store.IndexBatchEntry, int, error) {
+func (r *peerSyncRouter) closeRows(ctx context.Context, sess *peerSession, status string, failedPaths []string) ([]store.IndexBatchEntry, error) {
 	skip := make(map[string]struct{}, len(failedPaths))
 	for _, p := range failedPaths {
 		skip[p] = struct{}{}
 	}
 	origins := newOriginResolver(r.srv.store, sess)
-	var rows, changed []store.IndexBatchEntry
+	var rows []store.IndexBatchEntry
 	for path, entry := range sess.dispositions {
 		if _, dropped := skip[path]; dropped {
 			continue
 		}
 		if !sess.commits(path, entry, status) {
 			if row, ok := sess.changedRow(path, entry); ok {
-				changed = append(changed, store.IndexBatchEntry{Kind: store.BatchOpUpsert, Row: row})
+				rows = append(rows, store.IndexBatchEntry{Kind: store.BatchOpUpsert, Row: row})
 			}
 			continue
 		}
 		prov, err := origins.provenance(ctx, entry)
 		if err != nil {
-			return nil, 0, fmt.Errorf("resolve origin for %s: %w", path, err)
+			return nil, fmt.Errorf("resolve origin for %s: %w", path, err)
 		}
 		rows = append(rows, store.IndexBatchEntry{Kind: store.BatchOpUpsert, Row: sess.row(path, entry), Prov: prov})
 	}
-	return append(rows, changed...), len(rows), nil
+	return rows, nil
 }
 
 // changedRow is the row for a file which arrived and has other content by now:

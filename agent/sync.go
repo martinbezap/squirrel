@@ -1648,7 +1648,7 @@ func (r *peerSyncRouter) finalizeFailedClose(ctx context.Context, runID int64, c
 
 // closeSession records the files of the session, advances the watermark on
 // success, and finalises the receiver-side runs row. It returns the number of
-// arrived files recorded, which is below the plan size where paths were dropped.
+// file rows written, which is below the plan size where paths were dropped.
 func (r *peerSyncRouter) closeSession(ctx context.Context, sess *peerSession, status string, failedPaths []string) (int, error) {
 	committed, err := r.commitFiles(ctx, sess, status, failedPaths)
 	if err != nil {
