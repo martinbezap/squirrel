@@ -399,7 +399,7 @@ func TestVerifyReportsAMissingPack(t *testing.T) {
 func (f *nativeContentFixture) advice(t *testing.T) string {
 	t.Helper()
 	rep, err := offload.Offload(context.Background(), f.store, f.src, offload.Options{
-		Name: "pics", Paths: []string{"."}, Require: []string{"vault"}, RequireDests: declared(f.pair.Destination), DryRun: true,
+		Name: "pics", Paths: []string{"."}, Require: []string{"vault"}, RequireDests: declared(f.pair.Destination), Looks: looking(declared(f.pair.Destination)), DryRun: true,
 	})
 	if err != nil {
 		t.Fatalf("offload: %v", err)

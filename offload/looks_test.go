@@ -1,0 +1,149 @@
+package offload
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/mbertschler/squirrel/store"
+)
+
+// sees is a look that finds the first seen files of all it is ever asked about,
+// notes the size of each question in asked, and passes time by perFile for
+// each file of it.
+func sees(seen int, asked *[]int, passes func(time.Duration), perFile time.Duration) Look {
+	return func(_ context.Context, _ string, files [][]store.Proof) ([]error, error) {
+		*asked = append(*asked, len(files))
+		passes(time.Duration(len(files)) * perFile)
+		unseen := make([]error, len(files))
+		for i := range unseen {
+			if seen <= 0 {
+				unseen[i] = store.ErrNotAsRecorded
+			}
+			seen--
+		}
+		return unseen, nil
+	}
+}
+
+// fakeClock replaces the wall clock for the length of the test. Each reading of
+// it is step later than the one before, and the function returned passes time.
+func fakeClock(t *testing.T, step time.Duration) (passes func(time.Duration)) {
+	t.Helper()
+	now, was := time.Now(), wallNow
+	wallNow = func() time.Time { now = now.Add(step); return now }
+	t.Cleanup(func() { wallNow = was })
+	return func(d time.Duration) { now = now.Add(d) }
+}
+
+func (m mirrored) offload(t *testing.T) Report {
+	t.Helper()
+	rep, err := Offload(context.Background(), m.s, m.root, m.opts)
+	if err != nil {
+		t.Fatalf("Offload: %v", err)
+	}
+	return rep
+}
+
+func TestOffloadLooksOncePerBatch(t *testing.T) {
+	batchesOf(t, 2)
+	m := newMirrored(t)
+	var asked []int
+	m.opts.Looks = map[string]Look{"usb": sees(3, &asked, fakeClock(t, 0), 0)}
+
+	rep := m.offload(t)
+	if rep.Offloaded != 3 || !slices.Equal(asked, []int{2, 1}) {
+		t.Fatalf("offloaded %d with questions about %v files, want 3 and [2 1]", rep.Offloaded, asked)
+	}
+}
+
+// TestOffloadLooksAgainOnceTheLookIsOld: a machine that slept, or a big file
+// being hashed, lets more than a minute pass between the look and the deletion.
+func TestOffloadLooksAgainOnceTheLookIsOld(t *testing.T) {
+	m := newMirrored(t)
+	var asked []int
+	m.opts.Looks = map[string]Look{"usb": sees(3, &asked, fakeClock(t, 40*time.Second), 0)}
+
+	rep := m.offload(t)
+	if rep.Offloaded != 0 || len(asked) < 2 {
+		t.Fatalf("offloaded %d after %d look(s), want none: the second look finds nothing", rep.Offloaded, len(asked))
+	}
+	for _, name := range []string{"a", "b", "c"} {
+		mustExist(t, filepath.Join(m.root, name))
+	}
+}
+
+// TestOffloadAsksAboutFewerFilesAfterASlowLook: a look that itself takes more
+// than a minute would be old for every file of the batch.
+func TestOffloadAsksAboutFewerFilesAfterASlowLook(t *testing.T) {
+	m := newMirrored(t)
+	var asked []int
+	m.opts.Looks = map[string]Look{"usb": sees(99, &asked, fakeClock(t, 0), 40*time.Second)}
+
+	rep := m.offload(t)
+	if rep.Offloaded != 3 || !slices.Equal(asked, []int{3, 1, 1, 1}) {
+		t.Fatalf("offloaded %d with questions about %v files, want 3 and [3 1 1 1]", rep.Offloaded, asked)
+	}
+}
+
+func TestOffloadAsksADestinationThatFailedNoMore(t *testing.T) {
+	batchesOf(t, 1)
+	m := newMirrored(t)
+	asked := 0
+	m.opts.Looks = map[string]Look{"usb": func(context.Context, string, [][]store.Proof) ([]error, error) {
+		asked++
+		return nil, errors.New("the disk hangs")
+	}}
+
+	rep := m.offload(t)
+	if asked != 1 || rep.NotDurable != 3 {
+		t.Fatalf("asked %d time(s), %d refused; want 1 and 3", asked, rep.NotDurable)
+	}
+	for _, result := range rep.Results {
+		oneFailure(t, result, "usb", FailureNoLook)
+	}
+}
+
+func TestOffloadFreesNothingWithoutALook(t *testing.T) {
+	m := newMirrored(t)
+	m.opts.Looks = nil
+
+	rep := m.offload(t)
+	if rep.Offloaded != 0 || rep.NotDurable != 3 {
+		t.Fatalf("report = %+v, want every file refused", rep.Results)
+	}
+	oneFailure(t, oneResult(t, rep, "a", OutcomeNotDurable), "usb", FailureNoLook)
+}
+
+// TestLookIsGivenOnlyTheRecordsThatCount: a look holds a file as soon as one of
+// the records it gets is there.
+func TestLookIsGivenOnlyTheRecordsThatCount(t *testing.T) {
+	m := setupMixedRecords(t)
+	m.object("two-keys", "sealed", true, "lost")
+	m.pack("two-keys", "sealed", "held")
+	m.object("withdrawn", "sealed", false, "held")
+	dests := destinationsNamed("sealed")
+	dests["sealed"].Encrypted = true
+	refusal := func(needed []string) (string, string) {
+		if needed[0] == "held" {
+			return "", ""
+		}
+		return "needs " + needed[0], "bring it back"
+	}
+	g, err := loadGate(context.Background(), m.s, m.volume.ID, []string{"sealed"}, dests, refusal, store.NowNs(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	proofs, err := g.countingProofs(context.Background(), m.content("two-keys"), "sealed")
+	if err != nil || len(proofs) != 1 || !proofs[0].Pack || proofs[0].Size != 1 {
+		t.Errorf("two-keys = %+v, %v; want the pack under the held key alone", proofs, err)
+	}
+	proofs, err = g.countingProofs(context.Background(), m.content("withdrawn"), "sealed")
+	if err != nil || len(proofs) != 0 {
+		t.Errorf("withdrawn = %+v, %v; want no record", proofs, err)
+	}
+}

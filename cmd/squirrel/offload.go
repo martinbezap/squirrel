@@ -23,26 +23,29 @@ import (
 // two selectors is required, and a volume without an offload_requires
 // policy is refused outright.
 func newOffloadCmd() *cobra.Command {
-	var (
-		olderThan string
-		dryRun    bool
-		perFile   bool
-	)
+	var flags offloadFlags
 	cmd := &cobra.Command{
 		Use:   "offload <volume> [path...]",
 		Short: "Delete local bytes whose content is durable on every required target",
 		Args:  cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runOffload(cmd, args[0], args[1:], olderThan, dryRun, perFile)
+			return runOffload(cmd, args[0], args[1:], flags)
 		},
 	}
-	cmd.Flags().StringVar(&olderThan, "older-than", "", "only files whose indexed mtime is older than this duration (Go durations like 720h, or whole days like 90d)")
-	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "report the durability gate decisions without deleting anything")
-	cmd.Flags().BoolVar(&perFile, "per-file", false, "also list every blocked file with its own gate reasons (refusals are aggregated by target and cause otherwise)")
+	cmd.Flags().StringVar(&flags.olderThan, "older-than", "", "only files whose indexed mtime is older than this duration (Go durations like 720h, or whole days like 90d)")
+	cmd.Flags().BoolVar(&flags.dryRun, "dry-run", false, "report the durability gate decisions without deleting anything")
+	cmd.Flags().BoolVar(&flags.perFile, "per-file", false, "also list every blocked file with its own gate reasons (refusals are aggregated by target and cause otherwise)")
 	return cmd
 }
 
-func runOffload(cmd *cobra.Command, volumeName string, paths []string, olderThanStr string, dryRun, perFile bool) error {
+// offloadFlags are the flags of one offload invocation.
+type offloadFlags struct {
+	olderThan string
+	dryRun    bool
+	perFile   bool
+}
+
+func runOffload(cmd *cobra.Command, volumeName string, paths []string, flags offloadFlags) error {
 	cfg, err := requireConfig(cmd)
 	if err != nil {
 		return err
@@ -54,7 +57,7 @@ func runOffload(cmd *cobra.Command, volumeName string, paths []string, olderThan
 	if len(vol.OffloadRequires) == 0 {
 		return fmt.Errorf("volume %q has no offload_requires policy in %s; offload refuses to delete without an explicit list of required targets", volumeName, cfg.Path)
 	}
-	olderThan, err := parseOlderThan(olderThanStr)
+	olderThan, err := parseOlderThan(flags.olderThan)
 	if err != nil {
 		return err
 	}
@@ -69,18 +72,20 @@ func runOffload(cmd *cobra.Command, volumeName string, paths []string, olderThan
 	if err != nil {
 		return err
 	}
-	rep, err := offload.Offload(cmd.Context(), s, vol.Path, offload.Options{
+	opts := offload.Options{
 		Name:           volumeName,
 		Paths:          paths,
 		OlderThan:      olderThan,
 		Require:        vol.OffloadRequires,
 		RequireDests:   cfg.Destinations,
 		Machines:       machineAskers(cfg),
+		Looks:          destinationLooks(cfg),
 		KeyRefusal:     keyRefusal,
 		MaxEvidenceAge: vol.OffloadMaxEvidenceAge,
-		DryRun:         dryRun,
-	})
-	printOffloadReport(cmd.OutOrStdout(), cmd.ErrOrStderr(), rep, dryRun, perFile)
+		DryRun:         flags.dryRun,
+	}
+	rep, err := offload.Offload(cmd.Context(), s, vol.Path, opts)
+	printOffloadReport(cmd.OutOrStdout(), cmd.ErrOrStderr(), rep, flags.dryRun, flags.perFile)
 	if err != nil {
 		return err
 	}
@@ -88,6 +93,16 @@ func runOffload(cmd *cobra.Command, volumeName string, paths []string, olderThan
 		return fmt.Errorf("%d file(s) failed during offload", rep.Errors)
 	}
 	return nil
+}
+
+// destinationLooks returns, per declared destination, the way offload looks at
+// it.
+func destinationLooks(cfg *config.Config) map[string]offload.Look {
+	out := make(map[string]offload.Look, len(cfg.Destinations))
+	for name, dest := range cfg.Destinations {
+		out[name] = sync.DestinationLook(dest)
+	}
+	return out
 }
 
 // machineAskers returns, per declared node, the way offload asks it which

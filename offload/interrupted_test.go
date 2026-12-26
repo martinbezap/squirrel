@@ -57,7 +57,7 @@ func newMirrored(t *testing.T) mirrored {
 	indexVolume(t, m.s, m.root)
 	m.dest = pushNativeMirror(t, m.s, m.root, t.TempDir())
 	m.opts = Options{Name: volName, Paths: []string{"."}, Require: []string{"usb"},
-		RequireDests: map[string]*config.Destination{"usb": m.dest}}
+		RequireDests: map[string]*config.Destination{"usb": m.dest}, Looks: lookingAt(m.dest)}
 	return m
 }
 

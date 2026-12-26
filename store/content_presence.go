@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 )
 
@@ -158,6 +159,60 @@ func (s *Store) ContentProofKeysOn(ctx context.Context, destination string, cont
 		out[contentID] = append(out[contentID], decodeFingerprints(encoded))
 	}
 	return out, rows.Err()
+}
+
+// ErrNotAsRecorded marks a place on a destination that does not hold what the
+// record of it says.
+var ErrNotAsRecorded = errors.New("not there as recorded")
+
+// Proof is one of the records ContentProofKeys returns the keys of, with what it
+// says the destination holds: a mirror copy, or an object or a pack.
+type Proof struct {
+	Keys []string
+	// Copy is the mirror copy, nil for an object or a pack.
+	Copy *StoredRemotePath
+	// Pack tells a pack from an object. Key is its content hash or pack key,
+	// and Size its size before any encryption.
+	Pack bool
+	Key  []byte
+	Size int64
+}
+
+// ContentProofs returns each verified record of the content on the
+// destination, every mirror copy of it included.
+func (s *Store) ContentProofs(ctx context.Context, contentID int64, destination string) ([]Proof, error) {
+	proofs, err := queryRows(ctx, s.db, `
+		SELECT 0, c.blake3, c.size_bytes, COALESCE(ro.key_fingerprints, '') FROM remote_objects ro
+		JOIN contents c ON c.id = ro.content_id
+		WHERE ro.content_id = ?1 AND ro.destination = ?2
+		  AND ro.checksum IS NOT NULL AND ro.verified_at_ns IS NOT NULL
+		UNION ALL
+		SELECT 1, p.pack_key, p.size_bytes, COALESCE(rp.key_fingerprints, '') FROM pack_members pm
+		JOIN remote_packs rp ON rp.pack_id = pm.pack_id
+		JOIN packs p ON p.id = pm.pack_id
+		WHERE pm.content_id = ?1 AND rp.destination = ?2
+		  AND rp.checksum IS NOT NULL AND rp.verified_at_ns IS NOT NULL
+	`, scanUploadProof, contentID, destination)
+	if err != nil {
+		return nil, fmt.Errorf("lookup the records of content %d on %q: %w", contentID, destination, err)
+	}
+	copies, err := s.storedRemotePaths(ctx, `rp.destination = ? AND rp.content_id = ? AND rp.state IN ('live', 'displaced')
+		AND rp.checksum IS NOT NULL AND rp.verified_at_ns IS NOT NULL`, destination, contentID)
+	if err != nil {
+		return nil, fmt.Errorf("lookup the copies of content %d on %q: %w", contentID, destination, err)
+	}
+	for _, c := range copies {
+		proofs = append(proofs, Proof{Copy: &c})
+	}
+	return proofs, nil
+}
+
+func scanUploadProof(s rowScanner) (Proof, error) {
+	var p Proof
+	var keys string
+	err := s.Scan(&p.Pack, &p.Key, &p.Size, &keys)
+	p.Keys = decodeFingerprints(keys)
+	return p, err
 }
 
 func scanFingerprints(s rowScanner) ([]string, error) {

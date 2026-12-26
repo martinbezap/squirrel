@@ -21,19 +21,19 @@ type AskHeld func(ctx context.Context, req syncproto.HeldRequest) ([]syncproto.H
 // deletion that rests on it.
 var heldBatchFiles = 200
 
-// asker adds to the gate what each required machine says it has now.
+// asker adds to the gate what each required destination shows and each required
+// machine says it has now.
 type asker struct {
 	gate     *gate
 	volume   string
 	machines map[string]AskHeld
-	// silent holds the refusal of each machine that gave no answer, which is
+	looks    map[string]Look
+	// silent holds the refusal of each target that gave no answer, which is
 	// then asked no more.
 	silent map[string]Failure
 }
 
-// refusals returns each row's refusals, one per refusing target. A required
-// target that the config declares as a destination is judged by the records
-// alone.
+// refusals returns each row's refusals, one per refusing target.
 func (a *asker) refusals(ctx context.Context, rows []store.FileRow) ([][]Failure, error) {
 	out := make([][]Failure, len(rows))
 	for i, row := range rows {
@@ -46,32 +46,43 @@ func (a *asker) refusals(ctx context.Context, rows []store.FileRow) ([][]Failure
 		}
 	}
 	for _, target := range a.gate.require {
+		ask := a.confirm
 		if a.gate.dests[target] != nil {
-			continue
+			ask = a.look
 		}
-		if err := a.confirm(ctx, target, rows, out); err != nil {
+		if err := ask(ctx, target, rows, out); err != nil {
 			return nil, err
 		}
 	}
 	return out, nil
 }
 
+// unrefused returns the indexes of the files that target has not refused.
+func unrefused(target string, failures [][]Failure) []int {
+	ofTarget := func(f Failure) bool { return f.Target == target }
+	var out []int
+	for i := range failures {
+		if !slices.ContainsFunc(failures[i], ofTarget) {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
 // confirm asks target about the rows its records pass, and adds its refusal to
 // each of those it can't be counted on for.
 func (a *asker) confirm(ctx context.Context, target string, rows []store.FileRow, out [][]Failure) error {
-	ofTarget := func(f Failure) bool { return f.Target == target }
-	var asked []int
-	req := syncproto.HeldRequest{Volume: a.volume}
-	for i, row := range rows {
-		if !slices.ContainsFunc(out[i], ofTarget) {
-			asked = append(asked, i)
-			req.Files = append(req.Files, syncproto.HeldFile{Path: row.Path, Blake3Hex: hex.EncodeToString(row.Blake3)})
-		}
-	}
+	asked := unrefused(target, out)
 	if len(asked) == 0 {
 		return nil
 	}
-	answers, silent, err := a.ask(ctx, target, req)
+	req := syncproto.HeldRequest{Volume: a.volume}
+	for _, i := range asked {
+		req.Files = append(req.Files, syncproto.HeldFile{Path: rows[i].Path, Blake3Hex: hex.EncodeToString(rows[i].Blake3)})
+	}
+	answers, silent, err := heard(ctx, a, target, len(req.Files), noAnswerFailure, func() ([]syncproto.HeldAnswer, error) {
+		return a.machines[target](ctx, req)
+	})
 	if err != nil {
 		return err
 	}
@@ -86,15 +97,16 @@ func (a *asker) confirm(ctx context.Context, target string, rows []store.FileRow
 	return nil
 }
 
-// ask returns the machine's answers, or the refusal that stands for all of
-// them when there are none. A cancelled command returns the error.
-func (a *asker) ask(ctx context.Context, target string, req syncproto.HeldRequest) ([]syncproto.HeldAnswer, *Failure, error) {
+// heard returns what target answered about files of them, or the refusal that
+// stands for all of them when there is no answer. A cancelled command returns
+// the error.
+func heard[T any](ctx context.Context, a *asker, target string, files int, refusal func(string, error) Failure, ask func() ([]T, error)) ([]T, *Failure, error) {
 	if f, ok := a.silent[target]; ok {
 		return nil, &f, nil
 	}
-	answers, err := a.machines[target](ctx, req)
-	if err == nil && len(answers) != len(req.Files) {
-		err = fmt.Errorf("%d answers for %d files", len(answers), len(req.Files))
+	answers, err := ask()
+	if err == nil && len(answers) != files {
+		err = fmt.Errorf("%d answers for %d files", len(answers), files)
 	}
 	if err == nil {
 		return answers, nil, nil
@@ -102,7 +114,7 @@ func (a *asker) ask(ctx context.Context, target string, req syncproto.HeldReques
 	if ctx.Err() != nil {
 		return nil, nil, fmt.Errorf("ask %s which files it has: %w", target, err)
 	}
-	f := noAnswerFailure(target, err)
+	f := refusal(target, err)
 	a.silent[target] = f
 	return nil, &f, nil
 }

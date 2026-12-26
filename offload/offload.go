@@ -2,11 +2,12 @@
 // durable on every target the volume's offload policy requires. It is
 // the only place squirrel ever deletes user data: the gate is evaluated
 // against the local index (the durability version vectors in
-// destination_run_ids that this node recorded itself), each required
-// machine is asked which of the files it still has right before they go,
-// every candidate is re-verified against the on-disk bytes and judged by the
-// gate once more immediately before the unlink, and the operation is recorded
-// as a kind='offload' run with each touched row flipped present → offloaded.
+// destination_run_ids that this node recorded itself), right before the files go
+// each required destination is looked at and each required machine is asked
+// which of them it still has, every candidate is re-verified against the on-disk
+// bytes and judged by the gate once more immediately before the unlink, and the
+// operation is recorded as a kind='offload' run with each touched row flipped
+// present → offloaded.
 package offload
 
 import (
@@ -61,14 +62,17 @@ type Options struct {
 	// the files it still has. Offload refuses to run while a required target is
 	// in neither RequireDests nor Machines.
 	Machines map[string]AskHeld
+	// Looks holds, per destination name, the way to look at it. Nothing is freed
+	// on a required destination without one.
+	Looks map[string]Look
 	// MaxEvidenceAge, when positive, refuses any required target whose
 	// durability evidence was last re-verified longer ago than this in
 	// wall-clock time (issue #131). Zero disables the time-based
 	// staleness policy — the opt-in default, so the version-vector gate
 	// behaves exactly as before.
 	MaxEvidenceAge time.Duration
-	// DryRun evaluates and reports the per-file gate decisions from the
-	// index and the required machines' answers: no runs row, no file reads
+	// DryRun evaluates and reports the per-file gate decisions, with the looks
+	// and the machines' answers: no runs row, no file reads
 	// here, no deletions, no status flips. Disk-drift checks only happen on
 	// a real run, immediately before each unlink.
 	DryRun bool
@@ -183,7 +187,7 @@ func Offload(ctx context.Context, s *store.Store, root string, opts Options) (re
 	}
 	candidates, misses := selectCandidates(rows, selectors, opts.OlderThan, now)
 	report.SelectorMisses = misses
-	a := &asker{gate: g, volume: opts.Name, machines: opts.Machines, silent: map[string]Failure{}}
+	a := &asker{gate: g, volume: opts.Name, machines: opts.Machines, looks: opts.Looks, silent: map[string]Failure{}}
 
 	if opts.DryRun {
 		err := evaluateOnly(ctx, a, candidates, &report)
@@ -382,18 +386,23 @@ type gateRefusal []Failure
 
 func (gateRefusal) Error() string { return "the gate refuses the file" }
 
-// markForUnlink is asked once a file is hashed. It judges the proof of the file
-// again, which can have changed since its batch was judged, and records the
-// file offloaded.
-func markForUnlink(ctx context.Context, g *gate, runID int64, row store.FileRow) error {
-	failures, err := g.check(ctx, row)
+// markForUnlink is asked once rows[i] of a batch is hashed. It judges the file
+// again: its records, which can have changed since its batch was judged, and,
+// once that is too long ago, what the destinations and the machines say. Then
+// it records the file offloaded.
+func markForUnlink(ctx context.Context, a *asker, judged *judgement, i int, runID int64) error {
+	row := judged.rows[i]
+	failures, err := judged.of(ctx, a, i)
+	if err == nil && len(failures) == 0 {
+		failures, err = a.gate.check(ctx, row)
+	}
 	if err != nil {
 		return fmt.Errorf("%w: gate %s: %w", errStopped, row.Path, err)
 	}
 	if len(failures) > 0 {
 		return gateRefusal(failures)
 	}
-	err = g.store.MarkOffloaded(ctx, g.volumeID, row.Path, row.ContentID, runID)
+	err = a.gate.store.MarkOffloaded(ctx, a.gate.volumeID, row.Path, row.ContentID, runID)
 	switch {
 	case errors.Is(err, store.ErrAlreadyFinished):
 		return fmt.Errorf("%w: run %d was ended from outside; run offload again", errStopped, runID)
@@ -425,14 +434,14 @@ func finishRun(ctx context.Context, s *store.Store, runID int64, report *Report,
 	}
 }
 
-// offloadFiles is the real-run body. Each batch is judged, and its machines
-// asked, before its files go. A file that passed is verified on disk, judged
-// once more, flipped present → offloaded with last_seen_run_id = the offload
-// run, and then unlinked. The record comes before the unlink, so that whatever
-// stops this process, the file is on disk or recorded offloaded. A process that
-// dies between the two leaves an 'offloaded' row whose file is on disk, which
-// the next index run records 'present' again. Ctrl-C finishes the file in hand
-// and stops the offload before the next.
+// offloadFiles is the real-run body. Each batch is judged, its destinations
+// looked at and its machines asked, before its files go. A file that passed is
+// verified on disk, judged once more, flipped present → offloaded with
+// last_seen_run_id = the offload run, and then unlinked. The record comes before
+// the unlink, so that whatever stops this process, the file is on disk or
+// recorded offloaded. A process that dies between the two leaves an 'offloaded'
+// row whose file is on disk, which the next index run records 'present' again.
+// Ctrl-C finishes the file in hand and stops the offload before the next.
 func offloadFiles(ctx context.Context, s *store.Store, a *asker, root string, runID int64, candidates []store.FileRow, report *Report) error {
 	dir, err := os.OpenRoot(root)
 	if err != nil {
@@ -443,20 +452,21 @@ func offloadFiles(ctx context.Context, s *store.Store, a *asker, root string, ru
 	buf := make([]byte, hashReadBufferSize)
 	inHand := context.WithoutCancel(ctx)
 	for batch := range slices.Chunk(candidates, heldBatchFiles) {
-		failures, err := a.refusals(ctx, batch)
-		if err != nil {
-			return err
-		}
+		judged := &judgement{rows: batch, size: len(batch)}
 		for i, row := range batch {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if len(failures[i]) > 0 {
-				report.record(FileResult{Path: row.Path, Outcome: OutcomeNotDurable, Failures: failures[i]})
+			failures, err := judged.of(ctx, a, i)
+			if err != nil {
+				return err
+			}
+			if len(failures) > 0 {
+				report.record(FileResult{Path: row.Path, Outcome: OutcomeNotDurable, Failures: failures})
 				continue
 			}
 			drift, opErr := verifyAndRemove(dir, row, buf,
-				func() error { return markForUnlink(inHand, a.gate, runID, row) },
+				func() error { return markForUnlink(inHand, a, judged, i, runID) },
 				func() error { return s.UnmarkOffloaded(inHand, row, runID) })
 			var refused gateRefusal
 			switch {

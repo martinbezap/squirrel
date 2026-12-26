@@ -112,6 +112,14 @@ func TestOffloadOnAnUpgradedIndexWaitsForTheNextPush(t *testing.T) {
 	}
 }
 
+func looksAt(cfg *config.Config) map[string]offload.Look {
+	looks := map[string]offload.Look{}
+	for name, dest := range cfg.Destinations {
+		looks[name] = sync.DestinationLook(dest)
+	}
+	return looks
+}
+
 func v21Config(t *testing.T, root, volDir string) *config.Config {
 	t.Helper()
 	body := fmt.Sprintf("[volumes.pics]\npath = %q\nsync_to = [\"usb\", \"offsite\"]\noffload_requires = [\"usb\", \"offsite\"]\n", volDir)
@@ -132,7 +140,7 @@ func v21Config(t *testing.T, root, volDir string) *config.Config {
 func offloadPhoto(t *testing.T, s *store.Store, cfg *config.Config, volDir string) offload.FileResult {
 	t.Helper()
 	rep, err := offload.Offload(context.Background(), s, volDir, offload.Options{
-		Name: "pics", Paths: []string{"a.txt"}, Require: []string{"usb", "offsite"}, RequireDests: cfg.Destinations,
+		Name: "pics", Paths: []string{"a.txt"}, Require: []string{"usb", "offsite"}, RequireDests: cfg.Destinations, Looks: looksAt(cfg),
 	})
 	if err != nil || len(rep.Results) != 1 {
 		t.Fatalf("offload: %+v, %v", rep.Results, err)

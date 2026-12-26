@@ -1,0 +1,299 @@
+package main
+
+import (
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/mbertschler/squirrel/volmark"
+)
+
+// lookLayouts are the destination layouts on a local disk that offload frees on.
+var lookLayouts = []string{"mirror", "packed"}
+
+// lookFiles are one file that a packed destination bundles into a pack and one
+// that it stores as an object of its own.
+var lookFiles = map[string]string{"a.txt": "alpha", "big.txt": "a file above the pack threshold"}
+
+// lookFixture is a set of folders that sync to one destination on a local disk,
+// which each of them requires before offload.
+type lookFixture struct {
+	t                        *testing.T
+	dir, config, root, table string
+	volumes                  []string
+	rootsPutAside            int
+}
+
+func newLookFixture(t *testing.T, layout string, volumes ...string) *lookFixture {
+	t.Helper()
+	dir := t.TempDir()
+	f := &lookFixture{t: t, dir: dir, config: filepath.Join(dir, "config.toml"), volumes: volumes}
+	f.table = `type = "local"`
+	if layout == "packed" {
+		f.table += "\nlayout = \"packed\"\npack_threshold = \"16B\""
+	}
+	for _, v := range volumes {
+		if err := os.Mkdir(filepath.Join(dir, v), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.pointAt(filepath.Join(dir, "usb"))
+	return f
+}
+
+// pointAt writes the config with the destination's root at root.
+func (f *lookFixture) pointAt(root string) {
+	f.t.Helper()
+	f.root = root
+	body := fmt.Sprintf("db = %q\n\n[destinations.usb]\n%s\nroot = %q\n", filepath.Join(f.dir, "index.db"), f.table, root)
+	for _, v := range f.volumes {
+		body += fmt.Sprintf("\n[volumes.%s]\npath = %q\nsync_to = [\"usb\"]\noffload_requires = [\"usb\"]\n", v, filepath.Join(f.dir, v))
+	}
+	writeTestFile(f.t, f.config, body)
+}
+
+func (f *lookFixture) run(args ...string) string {
+	f.t.Helper()
+	return runCLI(f.t, append([]string{"--config", f.config}, args...)...)
+}
+
+func (f *lookFixture) fails(args ...string) string {
+	f.t.Helper()
+	out, _ := runCLIExpectErr(f.t, append([]string{"--config", f.config}, args...)...)
+	return out
+}
+
+// backUp writes files into the folder and syncs them to the destination.
+func (f *lookFixture) backUp(volume string, files map[string]string) {
+	f.t.Helper()
+	for name, body := range files {
+		writeTestFile(f.t, filepath.Join(f.dir, volume, name), body)
+	}
+	f.run("index", volume)
+	f.run("sync", volume, "--init")
+}
+
+func (f *lookFixture) requireKept(volume string, files map[string]string, out string) {
+	f.t.Helper()
+	for name := range files {
+		if _, err := os.Stat(filepath.Join(f.dir, volume, name)); err != nil {
+			f.t.Errorf("offload freed %s/%s: %v\n%s", volume, name, err, out)
+		}
+	}
+}
+
+func (f *lookFixture) requireFreed(volume string, files map[string]string, out string) {
+	f.t.Helper()
+	for name := range files {
+		if _, err := os.Stat(filepath.Join(f.dir, volume, name)); err == nil {
+			f.t.Errorf("offload kept %s/%s\n%s", volume, name, out)
+		}
+	}
+}
+
+// loseStoredFiles deletes every copy, object and pack at the destination.
+// Squirrel's markers, maps and receipts stay.
+func (f *lookFixture) loseStoredFiles() {
+	f.t.Helper()
+	err := filepath.WalkDir(f.root, func(path string, d fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return err
+		case strings.HasPrefix(d.Name(), ".squirrel-") && d.IsDir():
+			return filepath.SkipDir
+		case d.IsDir() || strings.HasPrefix(d.Name(), ".squirrel-") || strings.HasPrefix(d.Name(), "map-") || strings.HasPrefix(d.Name(), "run-"):
+			return nil
+		}
+		return os.Remove(path)
+	})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// putAside moves the destination's root away, leaves an empty folder in its
+// place, and returns what brings it back.
+func (f *lookFixture) putAside() (back func()) {
+	f.t.Helper()
+	f.rootsPutAside++
+	away := fmt.Sprintf("%s.away-%d", f.root, f.rootsPutAside)
+	f.move(f.root, away)
+	if err := os.Mkdir(f.root, 0o755); err != nil {
+		f.t.Fatal(err)
+	}
+	return func() {
+		if err := os.RemoveAll(f.root); err != nil {
+			f.t.Fatal(err)
+		}
+		f.move(away, f.root)
+	}
+}
+
+func (f *lookFixture) move(from, to string) {
+	f.t.Helper()
+	if err := os.Rename(from, to); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func (f *lookFixture) markAs(volume, named string) {
+	f.t.Helper()
+	dir := filepath.Join(f.root, volume)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		f.t.Fatal(err)
+	}
+	if err := volmark.Write(dir, volmark.Marker{Volume: named}); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func forEachLookLayout(t *testing.T, test func(t *testing.T, f *lookFixture)) {
+	t.Helper()
+	for _, layout := range lookLayouts {
+		t.Run(layout, func(t *testing.T) {
+			f := newLookFixture(t, layout, "pics")
+			f.backUp("pics", lookFiles)
+			f.run("verify", "usb")
+			test(t, f)
+		})
+	}
+}
+
+func TestCLIOffloadKeepsFilesDeletedAtTheDestination(t *testing.T) {
+	forEachLookLayout(t, func(t *testing.T, f *lookFixture) {
+		f.loseStoredFiles()
+
+		out := f.run("offload", "pics", ".")
+		f.requireKept("pics", lookFiles, out)
+		if !strings.Contains(out, "squirrel verify usb") {
+			t.Errorf("the refusal names no verify:\n%s", out)
+		}
+	})
+}
+
+func TestCLIOffloadKeepsFilesWithoutTheRightDisk(t *testing.T) {
+	for name, replace := range map[string]func(*lookFixture){
+		"erased": func(f *lookFixture) { f.putAside() },
+		"no root": func(f *lookFixture) {
+			f.move(f.root, f.root+".away")
+		},
+		"another folder": func(f *lookFixture) {
+			f.putAside()
+			f.markAs("pics", "music")
+		},
+		"marker missing": func(f *lookFixture) {
+			f.move(filepath.Join(f.root, "pics", volmark.MarkerName), filepath.Join(f.dir, "marker"))
+		},
+		"marker of another folder": func(f *lookFixture) { f.markAs("pics", "music") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			forEachLookLayout(t, func(t *testing.T, f *lookFixture) {
+				replace(f)
+
+				out := f.run("offload", "pics", ".")
+				f.requireKept("pics", lookFiles, out)
+			})
+		})
+	}
+}
+
+func TestCLIOffloadFreesAtOnceWithTheRightDiskBack(t *testing.T) {
+	forEachLookLayout(t, func(t *testing.T, f *lookFixture) {
+		back := f.putAside()
+		out := f.run("offload", "pics", ".")
+		f.requireKept("pics", lookFiles, out)
+		back()
+
+		f.requireFreed("pics", lookFiles, f.run("offload", "pics", "."))
+	})
+}
+
+// TestCLIOffloadKeepsFilesANewRootNeverHeld: the destination keeps its name and
+// gets a new, empty root, also once a sync with --init was refused on it.
+func TestCLIOffloadKeepsFilesANewRootNeverHeld(t *testing.T) {
+	forEachLookLayout(t, func(t *testing.T, f *lookFixture) {
+		fresh := filepath.Join(f.dir, "new-disk")
+		if err := os.Mkdir(fresh, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		f.pointAt(fresh)
+		f.requireKept("pics", lookFiles, f.run("offload", "pics", "."))
+
+		f.fails("sync", "pics", "--init")
+		f.requireKept("pics", lookFiles, f.run("offload", "pics", "."))
+	})
+}
+
+// TestCLIOffloadKeepsFilesOfAFolderAfterAnotherStartedTheRootOver: two folders
+// share a root, which is replaced by an empty one, and the other folder syncs
+// there first.
+func TestCLIOffloadKeepsFilesOfAFolderAfterAnotherStartedTheRootOver(t *testing.T) {
+	docs := map[string]string{"notes.txt": "only on the old disk"}
+	pics := map[string]string{"cat.txt": "a cat"}
+	for _, layout := range lookLayouts {
+		t.Run("new folder/"+layout, func(t *testing.T) {
+			f := newLookFixture(t, layout, "docs", "pics")
+			f.backUp("docs", docs)
+			f.run("verify", "usb")
+			f.putAside()
+			f.backUp("pics", pics)
+
+			f.requireKept("docs", docs, f.run("offload", "docs", "."))
+		})
+		t.Run("after a reset/"+layout, func(t *testing.T) {
+			f := newLookFixture(t, layout, "docs", "pics")
+			f.backUp("docs", docs)
+			f.backUp("pics", pics)
+			f.run("destination", "reset", "usb", "--yes")
+			f.putAside()
+			f.run("sync", "docs", "--init")
+			f.putAside()
+			f.run("sync", "pics", "--init")
+
+			f.requireKept("docs", docs, f.run("offload", "docs", "."))
+		})
+	}
+}
+
+// mirrorLostBeforeASync is a mirror that lost every copy, followed by a sync
+// that finds everything already correct. One file was freed before, so its copy
+// was the only one.
+func mirrorLostBeforeASync(t *testing.T) (*lookFixture, map[string]string) {
+	t.Helper()
+	f := newLookFixture(t, "mirror", "pics")
+	f.backUp("pics", map[string]string{"freed.txt": "the only copy"})
+	f.run("offload", "pics", "freed.txt")
+	others := map[string]string{"a.txt": "alpha", "b.txt": "beta"}
+	f.backUp("pics", others)
+	f.loseStoredFiles()
+	if out := f.run("sync", "pics"); !strings.Contains(out, "already_correct=") {
+		t.Fatalf("sync looked at the files:\n%s", out)
+	}
+	return f, others
+}
+
+func TestCLIOffloadKeepsFilesAMirrorLostBeforeASync(t *testing.T) {
+	f, others := mirrorLostBeforeASync(t)
+
+	f.requireKept("pics", others, f.run("offload", "pics", "."))
+}
+
+// TestCLIVerifyAfterASyncThatLookedAtNoFile: the next verify raises the alarm
+// for the only copy, and a sync sends the others again.
+func TestCLIVerifyAfterASyncThatLookedAtNoFile(t *testing.T) {
+	f, others := mirrorLostBeforeASync(t)
+
+	f.fails("verify", "usb")
+	if out := f.fails("status"); !strings.Contains(out, "[red]") {
+		t.Errorf("status after the verify:\n%s", out)
+	}
+	f.run("sync", "pics")
+	for name := range others {
+		if _, err := os.Stat(filepath.Join(f.root, "pics", name)); err != nil {
+			t.Errorf("%s was not sent again: %v", name, err)
+		}
+	}
+}
