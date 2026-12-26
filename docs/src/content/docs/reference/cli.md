@@ -377,13 +377,16 @@ lost copy again; a lost object or pack
 A lost mirror copy that is
 [back where it was](/squirrel/guides/verification/#a-lost-mirror-copy-that-is-back)
 counts again after a pass: on a local disk once its content matches, over sftp by
-its size and mtime unless it was ever read on a local disk. A mirror that holds
-no copy at all records no run unless a lost one is back.
+its size and mtime unless it was ever read on a local disk. A pass lists as
+missing each lost mirror copy that no finished pass has reported. A mirror that
+holds no copy at all records no run unless a lost one is back or one is still to
+report.
 A [`sync`](#squirrel-sync) latches the same alarm when it
 [finds a copy lost that it can't write again](/squirrel/guides/verification/#a-mismatch-latches-an-alarm).
 A lost object or pack whose loss [`verify ack`](#squirrel-verify-ack)
 acknowledged is named on each pass and counted as `acknowledged`, without
-failing it.
+failing it. While that is every object and pack recorded there,
+[`status`](#squirrel-status) stays amber.
 
 ### squirrel verify ack
 
@@ -399,9 +402,9 @@ destination stops showing red; the raise and the clear both survive in the audit
 trail with the operator recorded.
 
 On a packed destination it also
-[acknowledges each lost object and pack](/squirrel/guides/verification/#acknowledging-a-lost-object-or-pack),
-and exits non-zero, changing nothing, where the destination lost more than a
-finished `verify` reported.
+[acknowledges each lost object and pack](/squirrel/guides/verification/#acknowledging-a-lost-object-or-pack).
+On every destination it exits non-zero, changing nothing, where the destination
+lost more than a finished `verify` reported.
 
 What was found stays in force: acknowledging proves nothing about the bytes. A
 subsequent clean verify pass also clears the alarm on its own, unless it counted

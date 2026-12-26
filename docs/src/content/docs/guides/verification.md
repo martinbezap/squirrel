@@ -173,10 +173,10 @@ of these volumes has its marker. Each pass is recorded as an `audit` run, with
 the destination and counters in the run's audit trail.
 
 A mirror that holds no copy at all is the exception. There is nothing to check,
-so a pass that finds none of the lost copies back records no run and says how
-many are recorded as lost. `status` stays amber from the pass that found the
-loss, until a copy is back, written by a sync or put there, and a `verify` has
-passed over it.
+so a pass that finds none of the lost copies back, and has no loss left to
+report, records no run and says how many are recorded as lost. `status` stays
+amber from the pass that found the loss, until a copy is back, written by a sync
+or put there, and a `verify` has passed over it.
 
 ## When nothing verified proves a file
 
@@ -247,6 +247,11 @@ in `.squirrel-history`. Once every other copy is back, note which they were and
 run `squirrel verify ack <destination>`. It ends the alarm for all of them, and
 later passes go on looking for them.
 
+It covers only what a finished `verify` has reported. Where a sync, or a
+`verify` that was stopped, found a loss that no pass has named yet, the command
+changes nothing and says so. Run `squirrel verify <destination>`, which lists
+those copies as missing, then `squirrel verify ack <destination>` again.
+
 ### A lost mirror copy that is back
 
 A disk that was swapped for another or for an older copy of itself can hold the
@@ -262,7 +267,9 @@ mtime:
 
 The pass then prints how many copies are back, checks them from then on like any
 other copy, and ends the alarm once nothing else is lost. A copy that is still
-lost prints nothing and raises no alarm.
+lost prints nothing and raises no alarm, once a finished pass has reported it.
+Until then the pass lists it as missing and raises the alarm, unless the mirror
+holds its content at another path or in its history.
 
 A sync can come first: a new file took the path on this machine, and the lost
 copy is where it was again. The sync reads that copy, on an sftp server too, and
@@ -399,13 +406,13 @@ If a sync finds a loss while the file is still here, but fails before it writes
 the copy again, there is no alarm yet. Should you then delete or change the file,
 the alarm comes with the first sync after an
 [`index`](/squirrel/guides/indexing/) that records it. A `verify ack` covers
-every loss of a file that an `offload` had freed, or an `index` had recorded gone
-or changed, by then, and no later sync raises it again. That includes a loss no
-sync has raised yet, so before you acknowledge, read what a clean `verify` says
-the mirror still lacks. An acknowledged loss comes back once if you had deleted
-the file and a new one takes its path, if the file was restored and offloaded
-again before a sync wrote it to the mirror, or if its `offload` was killed and
-the run was closed only after the `ack`.
+every loss a finished `verify` has reported, of a file that an `offload` had
+freed, or an `index` had recorded gone or changed, by then, and no later sync
+raises it again. While a loss stands that no finished `verify` has reported,
+`verify ack` changes nothing. An acknowledged loss comes back once if you had
+deleted the file and a new one takes its path, if the file was restored and
+offloaded again before a sync wrote it to the mirror, or if its `offload` was
+killed and the run was closed only after the `ack`.
 
 A sync of a [packed](/squirrel/layouts/packed/) destination raises it when the
 root lacks an object or pack the index records there, also while a file here
@@ -460,6 +467,11 @@ It acknowledges only what a finished `verify` has reported. Where the destinatio
 lost more since then, for example because a sync found a loss after you read the
 output, it changes nothing and says so. Run `squirrel verify <destination>`,
 read what it names, then `squirrel verify ack <destination>` again.
+
+While every object and pack recorded on the destination is an acknowledged loss,
+a `verify` passes but confirms nothing, and `status` stays amber. It turns green
+once a pass confirms something there again: a copy that is back, or one that a
+sync has written since.
 
 A volume that holds a lost content, or held it once, keeps its evidence on that
 destination at `presence+size`, and its syncs go on saying how many contents have

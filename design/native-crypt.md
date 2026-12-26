@@ -383,6 +383,9 @@ equal it.
     went since the pass read it stays lost (tested). It also stamps a record
     only while it carries the loss it carried when the pass listed it, so a
     first loss recorded meanwhile stands (tested).
+- **A destination holding only acknowledged losses is not checked.** A pass in
+  which every recorded object and pack is one ends no standing failure and dates
+  no check, so `status` stays amber until a pass confirms something (tested).
 - **A clean pass keeps the alarm over an unconfirmed copy.** It clears no alarm
   while a record nobody acknowledged is lost, or has a fingerprint and no
   verified mark. The statement that clears judges that (tested).
