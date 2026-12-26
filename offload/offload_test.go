@@ -708,8 +708,8 @@ func TestOffloadRefusedWhileRunInFlight(t *testing.T) {
 }
 
 // TestOffloadStopsWhenItsRunWasEnded: another connection ends the run as the
-// first file is recorded, as an agent that starts does. No file goes after that,
-// and the one that went stays recorded.
+// first file is recorded, as an agent that starts does. That file goes and stays
+// recorded, and no file goes after it.
 func TestOffloadStopsWhenItsRunWasEnded(t *testing.T) {
 	s, root := pushedToT1(t, "a", "b", "c")
 	db, err := sql.Open("sqlite", s.Path())
