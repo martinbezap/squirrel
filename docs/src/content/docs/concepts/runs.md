@@ -52,7 +52,7 @@ folded — their change count is unknown, and squirrel does not guess.
 | `success` | Completed, no errors. |
 | `partial` | Completed with some per-file errors. |
 | `failed` | A mid-flight failure. The error is recorded on the row — including for kopia destinations, whose stderr tail is preserved. |
-| `refused` | A preflight refusal: a missing `.squirrel-volume` marker, an un-bootstrapped kopia repository, a layout guard, or anything else that stops a sync before it starts, such as a missing `kopia` program. The run row exists so the refusal is visible in the audit trail, `squirrel status` and the TUI, not only on the agent's stderr. A dry run records none, and neither does a sync that another run blocks, or one of a volume that was never indexed. |
+| `refused` | A preflight refusal: a missing `.squirrel-volume` marker, an un-bootstrapped kopia repository, a layout guard, or anything else that stops a sync before it starts, such as a missing `kopia` program. The run row exists so the refusal is visible in the audit trail, `squirrel status` and the TUI, not only on the agent's stderr. A dry run records none, and neither does a sync that another run blocks, or one of a volume that no index run has seen yet. |
 | `aborted` | A run stopped before it completed: a `squirrel index` or `squirrel audit` that was cancelled, as by Ctrl-C or by stopping the agent, or a `running` row reaped because the process that owned it died mid-run. A cancelled `squirrel verify` stays `running` until the agent next starts. The agent reaps its own orphans at startup, so a killed agent no longer leaves a phantom run ticking on the dashboard. |
 
 A `refused` run consumes its cadence window like any other terminal status, which

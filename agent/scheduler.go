@@ -446,8 +446,8 @@ func (s *scheduler) dispatchableSyncDests(ctx context.Context, vol *config.Volum
 }
 
 // syncDue reports whether the cadence is waited out since the last finished
-// sync of the (volume, destination) pair. A volume with no finished sync to this destination
-// yet is always due.
+// sync of the (volume, destination) pair. A pair with no finished sync yet is
+// always due.
 func (s *scheduler) syncDue(ctx context.Context, volumeID int64, destination string, cadence time.Duration) (bool, error) {
 	to := store.PushKindFor(s.loaded.Nodes[destination] == nil)
 	r, err := s.store.LatestFinishedPush(ctx, volumeID, destination, to)

@@ -66,9 +66,9 @@ and certificate pin in the same block:
   right before it frees them, so it frees only what the new machine holds.
 - Until that first sync, [`status`](/squirrel/reference/cli/#squirrel-status)
   still shows what the old machine got, as caught up and durable.
-- A file freed earlier is not on this machine, so no sync sends it, and `status`
-  does not list it. Move the old machine's files to the new one before you give
-  the old one up.
+- A file that `offload` freed earlier is no longer on this machine, so no sync
+  sends it, and `status` does not list it as missing. Copy such files from the
+  old machine, or from another destination, before you give the old one up.
 
 A machine in `[nodes]` needs a name other than this machine's `node_name`. A sync
 to one with the same name is refused.
