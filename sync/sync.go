@@ -225,7 +225,8 @@ type Report struct {
 // RunPair is the single entry point for one sync invocation. It
 // resolves the curated Handler for the pair's target type and runs its
 // Push. CLI callers use it directly so the per-Pair printing loop is a
-// one-liner.
+// one-liner. A push that fails before it has a runs row gets a refused one
+// (see RecordUnstarted), unless it is a dry run.
 //
 // A verified successful kopia push advances the destination's durability
 // vector here; mirror and packed pushes advance it themselves, and peer
@@ -239,20 +240,23 @@ type Report struct {
 // diagnostic from alreadyRunningErr. Stale 'running' rows from crashed
 // runs keep blocking here until cleared by `squirrel runs fail` (#37).
 func RunPair(ctx context.Context, s *store.Store, kopia *Kopia, p Pair, opts Options) (Report, error) {
-	if p.Volume != nil {
-		if rep, err := gateOnKeyFile(ctx, s, p, opts); err != nil {
-			return rep, err
-		}
+	rep, err := pushPair(ctx, s, kopia, p, opts)
+	if err != nil && rep.RunID == 0 && !opts.DryRun {
+		return RecordUnstarted(ctx, s, p, rep, err)
+	}
+	return rep, err
+}
+
+func pushPair(ctx context.Context, s *store.Store, kopia *Kopia, p Pair, opts Options) (Report, error) {
+	rep := Report{Volume: p.Volume.Name, Destination: p.TargetName()}
+	if err := gateOnKeyFile(ctx, s, p); err != nil {
+		return rep, err
 	}
 	h, err := HandlerFor(s, kopia, p)
 	if err != nil {
-		rep := Report{Destination: p.TargetName()}
-		if p.Volume != nil {
-			rep.Volume = p.Volume.Name
-		}
 		return rep, err
 	}
-	rep, err := h.Push(ctx, opts)
+	rep, err = h.Push(ctx, opts)
 	if err != nil || opts.DryRun || p.IsNode() || rep.FinishErr != nil ||
 		rep.Status != store.RunStatusSuccess || !rep.Verification.Verified() {
 		return rep, err
@@ -276,8 +280,8 @@ func RunPair(ctx context.Context, s *store.Store, kopia *Kopia, p Pair, opts Opt
 // refused because another run of the same (volume, target) is still in
 // flight. Centralised so every push surfaces identical wording.
 func alreadyRunningErr(volName, target string, blocker *store.Run) error {
-	return fmt.Errorf("sync of %s → %s already running (run=%d, started %s)",
-		volName, target, blocker.ID,
+	return fmt.Errorf("sync of %s → %s %w (run=%d, started %s)",
+		volName, target, errAlreadyRunning, blocker.ID,
 		time.Unix(0, blocker.StartedAtNs).UTC().Format(time.RFC3339))
 }
 
@@ -301,7 +305,7 @@ func captureDurabilityAdvance(ctx context.Context, s *store.Store, volumeID int6
 }
 
 // recordSyncRefusal mints a terminal kind='sync' run in the 'refused'
-// state for a preflight gate that declined before the transfer began, so
+// state for a push stopped before the transfer began, so
 // the refusal is visible in `squirrel runs` and the TUI instead of living
 // only in the returned error (#157, F26). The run is allocated ungated
 // (BeginRefusedSyncRun, not the concurrency gate) — a refusal transfers nothing and

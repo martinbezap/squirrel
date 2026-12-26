@@ -90,3 +90,38 @@ func TestSchedulerCountsOnlyPushesOfTheTargetsKind(t *testing.T) {
 		t.Fatalf("sync calls = %+v; want one for the destination", calls)
 	}
 }
+
+// A push to a machine that can't start, here because the machine has this node's
+// own name, is tried once per interval.
+func TestSchedulerTriesAPushThatCannotStartOncePerInterval(t *testing.T) {
+	vol := &config.Volume{Name: "home", SyncEvery: time.Hour}
+	f := newSchedulerFixture(t, vol)
+	ctx := context.Background()
+	self, err := f.store.GetSelfNode(ctx)
+	if err != nil {
+		t.Fatalf("GetSelfNode: %v", err)
+	}
+	vol.SyncTo = []string{self.Name}
+	node := &config.Node{Name: self.Name, Endpoint: &url.URL{Scheme: "https", Host: "hub.invalid"}}
+	f.srv.live.Get().Nodes = map[string]*config.Node{self.Name: node}
+	f.syncLog.runFn = func(ctx context.Context, vol *config.Volume, _ string) SyncRunReport {
+		rep, err := squirrelsync.RunPair(ctx, f.store, nil, squirrelsync.Pair{Volume: vol, Node: node}, squirrelsync.Options{})
+		return SyncRunReport{RunID: rep.RunID, Status: rep.Status, Err: err}
+	}
+	sch := f.scheduler()
+
+	for _, step := range []struct {
+		later time.Duration
+		want  int
+	}{{0, 1}, {time.Minute, 1}, {time.Minute, 1}, {time.Hour, 2}} {
+		f.clock.Add(step.later)
+		sch.tick(ctx)
+		sch.dispatch.wait()
+		if got := len(f.syncLog.Calls()); got != step.want {
+			t.Fatalf("after %s more: %d attempts, want %d", step.later, got, step.want)
+		}
+		if got := countRuns(t, f.store, store.RunKindSync); got != step.want {
+			t.Fatalf("after %s more: %d sync runs, want %d", step.later, got, step.want)
+		}
+	}
+}

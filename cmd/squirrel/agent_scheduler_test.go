@@ -101,3 +101,42 @@ func TestScheduledSyncRefusesAKeyFileThatAppears(t *testing.T) {
 		t.Fatalf("the destination holds %v, %v", held, err)
 	}
 }
+
+// A scheduled sync that fails before it reaches sync.RunPair, here because no
+// kopia program is installed, records a refused run.
+func TestScheduledSyncRecordsARefusalWithoutKopia(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "config.toml")
+	body := "[destinations.vault]\ntype = \"kopia\"\nroot = " + strconv.Quote(filepath.Join(root, "repo")) +
+		"\npassword = \"throwaway\"\n[volumes.home]\npath = " + strconv.Quote(home) + "\nsync_to = [\"vault\"]\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := store.Open(filepath.Join(root, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	if _, err := index.Index(context.Background(), s, home, index.Options{Name: "home"}); err != nil {
+		t.Fatal(err)
+	}
+
+	rep := buildSchedulerSyncRunner(config.NewLive(cfg), s)(context.Background(), cfg.Volumes["home"], "vault")
+
+	if rep.Err == nil || rep.Status != store.RunStatusRefused {
+		t.Fatalf("scheduled sync = status=%q err=%v, want a refusal", rep.Status, rep.Err)
+	}
+	run, err := s.GetRun(context.Background(), rep.RunID)
+	if err != nil || run.Status != store.RunStatusRefused || run.Destination.String != "vault" {
+		t.Fatalf("run %d = %+v, %v; want it recorded as refused for vault", rep.RunID, run, err)
+	}
+}
