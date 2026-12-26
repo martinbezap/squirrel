@@ -1220,10 +1220,6 @@ func copyFileToPath(srcAbs, dstAbs, incoming string, mtimeNs int64) error {
 // the receiver owns the move, and the move happens up front so verify
 // re-hashes a clean tree.
 //
-// The index stops listing those paths before the first move. A sync that ends
-// halfway then leaves no row for a file that is gone, which would make a later
-// sync of the same content look already correct.
-//
 // classify chose Supersede by reading the index, so the bytes on disk
 // are re-hashed here before they are moved: if they drifted out-of-band
 // since the last index, moving them into history would mislabel content
@@ -1233,21 +1229,13 @@ func copyFileToPath(srcAbs, dstAbs, incoming string, mtimeNs int64) error {
 // matching them, and the initiator's bytes still land live.
 func (r *peerSyncRouter) preMoveSupersedes(ctx context.Context, sess *peerSession) error {
 	histRoot := filepath.Join(sess.volume.Path, HistoryDirName, "run-"+strconv.FormatInt(sess.receiverRunID, 10))
-	paths := sess.pathsWithDisposition(syncproto.DispositionSupersede)
-	if err := r.srv.store.SupersedeLivePaths(ctx, sess.volumeID, sess.receiverRunID, paths); err != nil {
-		return fmt.Errorf("take the old versions out of the index: %w", err)
-	}
-	for _, path := range paths {
-		entry := sess.dispositions[path]
-		srcAbs := filepath.Join(sess.volume.Path, path)
-		state, err := rehashSource(srcAbs, entry.priorRow.Blake3)
+	for path, entry := range sess.dispositions {
+		if entry.disposition != syncproto.DispositionSupersede {
+			continue
+		}
+		state, err := rehashSource(filepath.Join(sess.volume.Path, path), entry.priorRow.Blake3)
 		if err != nil {
 			return fmt.Errorf("re-hash %s: %w", path, err)
-		}
-		if state.missing {
-			// The file left the disk since it was indexed, so there is
-			// nothing to move.
-			continue
 		}
 		if state.drifted {
 			// Out-of-band write since the index observation. Hand the path
@@ -1261,27 +1249,26 @@ func (r *peerSyncRouter) preMoveSupersedes(ctx context.Context, sess *peerSessio
 		if err := os.MkdirAll(filepath.Dir(dstAbs), 0o755); err != nil {
 			return fmt.Errorf("mkdir history for %s: %w", path, err)
 		}
-		if err := os.Rename(srcAbs, dstAbs); err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				// Raced with a concurrent unlink between the re-hash and the
-				// rename; the bytes we meant to preserve are gone. Treat as
-				// already moved.
-				continue
-			}
-			return fmt.Errorf("rename %s → %s: %w", srcAbs, dstAbs, err)
+		if err := r.unlistAndMove(ctx, sess, path, dstAbs); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-func (sess *peerSession) pathsWithDisposition(disposition string) []string {
-	var paths []string
-	for path, entry := range sess.dispositions {
-		if entry.disposition == disposition {
-			paths = append(paths, path)
-		}
+// unlistAndMove takes path out of the index's live set and then moves its file
+// to dstAbs; a file that has left the disk counts as moved. The index goes
+// first so that, however a sync ends, it lists no file that is gone: a later
+// sync of the same content would take such a row as already correct.
+func (r *peerSyncRouter) unlistAndMove(ctx context.Context, sess *peerSession, path, dstAbs string) error {
+	if err := r.srv.store.SupersedeLivePath(ctx, sess.volumeID, sess.receiverRunID, path); err != nil {
+		return fmt.Errorf("take %s out of the index: %w", path, err)
 	}
-	return paths
+	srcAbs := filepath.Join(sess.volume.Path, path)
+	if err := os.Rename(srcAbs, dstAbs); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("rename %s → %s: %w", srcAbs, dstAbs, err)
+	}
+	return nil
 }
 
 // downgradeToConflict reclassifies a supersede path as a conflict after

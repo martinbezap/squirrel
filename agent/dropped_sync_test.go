@@ -228,13 +228,15 @@ func TestKillBetweenTheRecordAndTheMove(t *testing.T) {
 		t.Helper()
 		p := newDroppedPair(t)
 		p.send(t, firstVersion)
-		inTheWay := filepath.Join(p.hubVol.Path, HistoryDirName)
-		if err := os.WriteFile(inTheWay, nil, 0o644); err != nil {
+		latest, err := p.hub.ListRuns(context.Background(), store.ListRunsOpts{Descending: true, Limit: 1})
+		if err != nil {
 			t.Fatal(err)
 		}
+		dst := filepath.Join(p.hubVol.Path, HistoryDirName, "run-"+strconv.FormatInt(latest[0].ID+1, 10), droppedPath)
+		blockMove(t, dst)
 		p.sendAndDrop(t, secondVersion)
 		p.restartAgent(t)
-		if err := os.Remove(inTheWay); err != nil {
+		if err := os.RemoveAll(dst); err != nil {
 			t.Fatal(err)
 		}
 		if live := p.liveOnHub(t); len(live) != 0 {
@@ -277,6 +279,53 @@ func TestSyncedChangeLeavesOneLiveRowAndTheOldVersionInHistory(t *testing.T) {
 	rows := p.hubHistory(t)
 	if len(rows) != 2 || rows[0].Status != store.StatusSuperseded {
 		t.Errorf("the hub's rows = %+v, want the old version superseded beside the new one", rows)
+	}
+}
+
+// blockMove makes moving a file to dst fail, with a folder that holds something
+// in its place.
+func blockMove(t *testing.T, dst string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(dst, "in the way"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// planOne plans one file with the given content for sess.
+func (f *preStageFixture) planOne(sess *peerSession, path, content string) (syncproto.PlanResponse, error) {
+	return f.router.planSession(context.Background(), sess, []syncproto.IndexEntry{planEntry(path, content)})
+}
+
+func planEntry(path, content string) syncproto.IndexEntry {
+	return syncproto.IndexEntry{Path: path, Blake3Hex: blakeHex([]byte(content)), SizeBytes: int64(len(content))}
+}
+
+// TestStoppedPlanStillReportsAnEditOnTheHub pins that a plan which stops while
+// it works through the replaced files leaves an edit on the hub, not indexed
+// yet, to be reported by the next one.
+func TestStoppedPlanStillReportsAnEditOnTheHub(t *testing.T) {
+	ctx := context.Background()
+	f := newPreStageFixture(t)
+	f.seedIndexedFile(t, ctx, "doc.md", []byte(firstVersion))
+	f.seedIndexedFile(t, ctx, "video.bin", []byte(firstVersion))
+	if err := os.WriteFile(filepath.Join(f.vol.Path, "doc.md"), []byte("edited on the hub"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	unreadable := filepath.Join(f.vol.Path, "video.bin")
+	if err := errors.Join(os.Remove(unreadable), os.Mkdir(unreadable, 0o755)); err != nil {
+		t.Fatal(err)
+	}
+	entries := []syncproto.IndexEntry{planEntry("doc.md", secondVersion), planEntry("video.bin", secondVersion)}
+	if _, err := f.router.planSession(ctx, f.newSession(), entries); err == nil {
+		t.Fatal("the plan went past a file it cannot read")
+	}
+	if err := errors.Join(os.Remove(unreadable), os.WriteFile(unreadable, []byte(firstVersion), 0o644)); err != nil {
+		t.Fatal(err)
+	}
+
+	plan, err := f.router.planSession(ctx, f.freshSession(t, syncproto.ProtocolVersionContested), entries)
+	if err != nil || len(plan.Conflicts) != 1 || plan.Conflicts[0].Path != "doc.md" {
+		t.Errorf("conflicts = (%+v, %v), want the edited doc.md", plan.Conflicts, err)
 	}
 }
 
