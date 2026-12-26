@@ -15,6 +15,15 @@ With no argument, `verify` covers every [packed](/squirrel/layouts/packed/)
 destination and every [mirror](/squirrel/layouts/mirror/) in config.
 [Kopia](/squirrel/layouts/kopia/) destinations check themselves during sync.
 
+## Checks that run by themselves
+
+The [agent](/squirrel/guides/agent/) checks a destination on its `verify_every`
+cadence, and every destination in `offload_requires` once a week without one.
+`status` turns amber when a destination that holds freed files has had no
+complete successful check for `verify_warn_after`, 30 days by default.
+[The offloading guide](/squirrel/guides/offloading/#the-copies-of-freed-files-are-checked)
+has both settings.
+
 ## One check of a destination at a time
 
 While you or the [agent](/squirrel/guides/agent/) check a destination, a second
@@ -82,7 +91,8 @@ with a warning, and every fingerprint stays **pending**:
   [offload](/squirrel/guides/offloading/) never frees a file that has no
   fingerprint;
 - `verify` counts the files as `pending`, and notices only the ones that are
-  gone;
+  gone. `status` still takes such a pass as a complete check, though it read
+  nothing;
 - [`squirrel restore`](/squirrel/guides/restore/) still checks every file it
   brings back against its BLAKE3.
 

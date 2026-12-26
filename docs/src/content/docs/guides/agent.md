@@ -25,7 +25,12 @@ The agent requires an `[agent]` block in config.
   `verify_every` cadence (per-destination, or
   an `[agent]` default) — the same pass as
   [`squirrel verify`](/squirrel/guides/verification/), recorded as an `audit`
-  run. Offsite bitrot detection stops depending on anyone typing it. A check
+  run. A destination that a folder names in
+  [`offload_requires`](/squirrel/guides/offloading/#the-copies-of-freed-files-are-checked)
+  is checked once a week without any setting. After a restart the agent waits out
+  the rest of the cadence since the last complete successful check in the index,
+  unless a check failed or the index was recovered since. Offsite bitrot
+  detection stops depending on anyone typing it. A check
   that finds [another one of the destination running](/squirrel/guides/verification/#one-check-of-a-destination-at-a-time)
   is logged as `scheduler.skipped` and stays due for the next tick.
 - **Scheduled durability pull** — refreshes what a peer reports about its
@@ -85,7 +90,7 @@ The line is between what the agent *does* and what the agent *is*.
 | `[destinations.*]` | Added, removed, retuned |
 | `[nodes.*]` | Added, removed, re-addressed; a new `pull_durability_every` arms on the next tick |
 | `[backups]` | Applies to the next snapshot-on-sync |
-| `[agent] verify_every` | The fleet-wide default cadence is re-resolved per tick |
+| `[agent] verify_every`, `verify_warn_after` | The fleet-wide default cadence is re-resolved per tick; `status` reads the limit from the file itself |
 
 **Restart required** — the shape of the process itself, which cannot change
 under a running listener or an armed loop:

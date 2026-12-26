@@ -98,7 +98,9 @@ the files that first appeared on this machine — the same answers
 It holds at household scale too: the fleet block answers, for a volume,
 where else it lives — the other machines as well as the destinations —
 how many files have not reached each place, whether any of them holds
-content this machine has never seen, and when each was last verified.
+content this machine has never seen, and when each destination's copies were
+last checked. A push is no check, and where this machine can't tell, as for
+another machine, the column says `unknown`.
 The household has one squirrel database per machine; the human has one
 question, and can ask it from whichever machine they happen to be
 sitting at. One asymmetry survives: the *behind* direction is counted
@@ -122,7 +124,9 @@ must never cascade into data loss on its own. Silent degradation is
 worse than failure: a cadence that stops firing, evidence going stale,
 a hook that has been failing for a month, an agent still running the
 config its operator edited last week must all surface in the TUI
-without being asked.
+without being asked. The copies of freed files are checked weekly by default,
+and a destination that holds them turns amber after 30 days without a
+successful check.
 
 Walking these paths produced a repeatable shape: **latch, then require
 an acknowledgement.** An abnormal state raises a standing latch that
