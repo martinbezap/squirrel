@@ -115,7 +115,7 @@ type mirrorCopy struct {
 // run checks the marker of every volume with stored copies before any of
 // them, so a disk that is not mounted, or a share emptied from under its
 // root, fails the pass instead of reading as every copy gone. A mirror with
-// lost copies alone needs the markers of their volumes.
+// lost copies alone needs the marker of one of their volumes.
 func (p *mirrorPass) run(ctx context.Context, rows, lost []store.StoredRemotePath) error {
 	tr, _, err := openReadOnly(ctx, p.dest)
 	if err != nil {
@@ -124,9 +124,11 @@ func (p *mirrorPass) run(ctx context.Context, rows, lost []store.StoredRemotePat
 	defer func() { _ = tr.Close() }()
 	p.volumes = storedVolumes(rows)
 	if len(rows) == 0 {
-		p.volumes = storedVolumes(lost)
+		p.volumes, err = p.volumesLeft(ctx, tr, storedVolumes(lost))
+	} else {
+		err = requireVolumeMarkers(ctx, tr, p.dest, namer{}, p.volumes)
 	}
-	if err := requireVolumeMarkers(ctx, tr, p.dest, namer{}, p.volumes); err != nil {
+	if err != nil {
 		return fmt.Errorf("%w; nothing was checked", err)
 	}
 	var intact []mirrorCopy
@@ -312,6 +314,27 @@ func (p *mirrorPass) takeBackCopies(ctx context.Context, tr transport, lost []st
 		}
 	}
 	return ctx.Err()
+}
+
+// volumesLeft is which of volumes, on a mirror that stores no copy, the root
+// holds the marker of: a volume may have left, folder and all. None at all reads
+// as a disk that is not mounted or the wrong one, and fails.
+func (p *mirrorPass) volumesLeft(ctx context.Context, tr transport, volumes []string) ([]string, error) {
+	var left []string
+	var lacking error
+	for _, v := range volumes {
+		err := requireVolumeMarkers(ctx, tr, p.dest, namer{}, []string{v})
+		switch {
+		case err == nil:
+			left = append(left, v)
+		case lacking == nil:
+			lacking = err
+		}
+	}
+	if len(left) == 0 {
+		return nil, lacking
+	}
+	return left, nil
 }
 
 // volumesWithMarker reports which of volumes the root holds the marker of. A

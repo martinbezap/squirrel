@@ -502,6 +502,45 @@ func TestVerifyMirrorOverSFTPKeepsTheAlarmForTheOtherLoss(t *testing.T) {
 	}
 }
 
+// TestVerifyMirrorWithoutAStoredCopyNeedsOneMarker: one volume may have left the
+// mirror, folder and all, and the pass still looks for the others' lost copies.
+// No marker at all reads as a disk that is not mounted.
+func TestVerifyMirrorWithoutAStoredCopyNeedsOneMarker(t *testing.T) {
+	for _, b := range mirrorBackends {
+		t.Run(b.name, func(t *testing.T) {
+			f := setupMirrorFixtureOn(t, b)
+			f.write(t, "a.txt", "first")
+			f.index(t)
+			f.mustPush(t)
+			docs := f.otherVolume(t, "docs")
+			docs.write(t, "d.txt", "kept")
+			if _, err := index.Index(context.Background(), f.store, docs.src, index.Options{Name: "docs"}); err != nil {
+				t.Fatal(err)
+			}
+			docs.mustPush(t)
+			f.setAside(t, f.dest("a.txt"))
+			putBack := f.setAside(t, filepath.Join(f.dst, "docs", "d.txt"))
+			f.verify(t)
+			if err := os.RemoveAll(filepath.Join(f.dst, "pics")); err != nil {
+				t.Fatal(err)
+			}
+			putBack()
+			putMarker := f.setAside(t, filepath.Join(f.dst, "docs", volmark.MarkerName))
+
+			rep, err := VerifyRemote(context.Background(), f.store, f.pair.Destination)
+			if err == nil || rep.PathsBack != 0 || rep.AlarmCleared {
+				t.Fatalf("VerifyRemote = %+v, %v; want the pass refused without any marker", rep, err)
+			}
+
+			putMarker()
+			if rep := f.verify(t); rep.PathsBack != 1 || rep.RunID == 0 {
+				t.Fatalf("rep = %+v, want the copy in docs back", rep)
+			}
+			f.wantLost(t, 1)
+		})
+	}
+}
+
 // TestVerifyMirrorEndsThePassWhenTheRootGoesAtALostCopy: a disk that goes away
 // while the pass looks for a lost copy, or a cancel, fails the pass, as it does
 // at any other copy.

@@ -154,9 +154,10 @@ verified mark. The file is left to a later pass.
 A pass first reads each volume's `.squirrel-volume` marker and stops, checking
 nothing, when one is missing: an unmounted disk must not read as every copy
 gone. A volume whose copies on a mirror are all recorded as lost may have left
-it, folder and all: while other volumes have copies there, a pass without such a
-volume's marker leaves it out and checks the rest. Each pass is recorded as an
-`audit` run, with the destination and counters in the run's audit trail.
+it, folder and all: a pass without such a volume's marker leaves it out and
+checks the rest. On a mirror that holds no copy at all, the pass stops when none
+of these volumes has its marker. Each pass is recorded as an `audit` run, with
+the destination and counters in the run's audit trail.
 
 A mirror that holds no copy at all is the exception. There is nothing to check,
 so a pass that finds none of the lost copies back records no run and says how
