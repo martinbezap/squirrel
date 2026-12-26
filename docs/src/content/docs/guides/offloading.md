@@ -5,7 +5,8 @@ description: Delete local bytes only after proving the content is durable on eve
 
 `squirrel offload` deletes the **local** copy of files whose content is provably
 stored on every target the volume's offload policy requires — never a blind
-delete. It is the **only** squirrel command that deletes user data.
+delete. Right before it deletes, it looks at those targets. It is the **only**
+squirrel command that deletes user data.
 
 ```sh
 squirrel offload pictures 2019/             # a subtree
@@ -41,9 +42,10 @@ also has to fit what the name is in the config now: a destination passes only on
 records of its own uploads and any other name only on a peer sync, so a name that
 changes from one to the other refuses until the next sync to it.
 
-For a peer node, the record says that this machine sent it the file once. The
-file may be gone there since, so offload also
-[asks the node](#a-required-node-is-asked) right before it frees anything.
+The record says that the target held the file once. The file may be gone there
+since, so right before it frees anything offload also
+[looks at each required destination](#a-required-destination-is-looked-at) and
+[asks each required node](#a-required-node-is-asked).
 
 Each record carries the time it was verified. An index upgraded from an earlier
 version holds records without one, and those count for nothing: nothing says
@@ -66,7 +68,7 @@ take the name out of `offload_requires`.
 machine's records go: its
 [`DURABLE`](/squirrel/reference/cli/#squirrel-status) column reads `no` while
 those records have `offload` refuse a file of the folder there. Only `offload`
-asks a machine what it still has.
+looks at a destination and asks a machine what it still has.
 
 :::caution[An unsatisfiable requirement is a config error, not a closed gate]
 A target that can *never* produce evidence the gate accepts is rejected when the
@@ -152,9 +154,8 @@ says why.
 ## The durability gate
 
 The gate is evaluated **per file**, against the durability version vectors in
-the local index, without the network. A file passes for a target only when this
-machine has synced the volume there and all three of these hold, for **every**
-required target:
+the local index. A file passes for a target only when this machine has synced the
+volume there and all three of these hold, for **every** required target:
 
 1. **Coverage** — content with origin `(node, run)` needs the target's recorded
    vector component for that node to be ≥ `run`.
@@ -204,11 +205,47 @@ the volume has such a copy, the push itself advances the component as
 `fingerprint-verified`. A copy a verify pass later finds gone or changed stops
 counting for its file until the next push writes it again.
 
+## A required destination is looked at
+
+Right before offload frees files, it opens each required destination and looks
+for what this machine's records say is there, about 200 files at a time:
+
+- for a [mirror](/squirrel/layouts/mirror/) copy, a file at the recorded place
+  with the recorded size and modification time;
+- for an object or a pack on a [packed](/squirrel/layouts/packed/) destination, a
+  file at its name with the size it has there;
+- in both, the folder's `.squirrel-volume`
+  [marker](/squirrel/guides/syncing/#first-use-and-the-squirrel-volume-marker) on the destination.
+
+A file is freed only when one record that counts is there. So the disk has to be
+mounted, or the server reachable. A destination that offload can't look at frees
+nothing and is not asked again in that run: the root is missing, a marker is
+missing or names another folder, a request fails, or one makes no progress for
+ten minutes. An error on a single file, such as a permission, keeps that file.
+Ctrl-C ends a look that hangs.
+
+**A look finds a missing file, not damage inside one.** It reads no content.
+[`squirrel verify`](/squirrel/guides/verification/) is what reads the bytes.
+
+The look only reads: it changes nothing in the index and raises no alarm. The
+refusal says what to do, which is usually `squirrel verify <destination>`. On a
+mirror the next sync then sends the file again. A packed destination refuses that
+sync until you have put the missing files back, or started it over with
+[`squirrel destination reset`](/squirrel/reference/cli/#squirrel-destination-reset).
+
+`--dry-run` looks in the same way. An answer is used for one minute of wall-clock
+time, which goes on while a laptop sleeps. When more has passed before the next
+file goes, for example after a big file was hashed, offload looks and asks again.
+
+A look costs one request for each object, pack or copy that a batch of files
+rests on. Over sftp each batch also opens a new connection, so on a slow link a
+destination with many small objects of their own takes the longest.
+
 ## A required node is asked
 
-Right before offload frees files that this machine's records pass for a peer
-node, it asks the node which of them it still has. It asks about 200 files at a
-time and frees those before it asks about the next.
+A peer node is asked in the same place: right before offload frees files that
+this machine's records pass for it, it asks the node which of them it still has.
+It asks about 200 files at a time and frees those before it asks about the next.
 
 The node answers from its index and its disk. It has a file when its index lists
 that content at that path and a file of the same size and time is there. When
@@ -222,20 +259,31 @@ time afterwards, and free the same file on the proof of its own targets.
 
 While the node has an offload of the volume open, it confirms no file, so two
 machines that require each other keep a copy when both offload at once. The
-node answers the same while a stopped offload is still open there, which its
-agent ends at its next start and
+node answers the same while the run of a killed offload is still open there,
+which its agent ends at its next start and
 [`squirrel runs fail`](/squirrel/reference/cli/#squirrel-runs-fail) ends by hand.
 A real run also gets that answer when the node's `endpoint` leads to the asking
 machine itself.
 
-A node that can't be reached, or gives no answer, frees nothing. A destination is
-never asked. Its records alone decide, so a volume that requires only
-destinations offloads without the network.
+A node that can't be reached, or gives no answer, frees nothing.
 
 The question only reads. `--dry-run` asks it in the same way and writes nothing
 on either machine. [`squirrel status`](/squirrel/reference/cli/#squirrel-status)
 counts what is offloadable from this machine's records, so offload can free less
 than it shows.
+
+## Trusting the last sync
+
+```sh
+squirrel offload pictures . --dangerously-trust-last-sync
+```
+
+The flag skips the look and the question to the nodes. The records still have to
+pass every file through [the gate](#the-durability-gate). **A loss at a target
+since the last sync to it then deletes the last copy.** Use it when a target is
+away and you accept that risk. The output names every required target that nobody
+looked at, with the age of its last sync, before the first file goes and again at
+the end. It works with `--dry-run`, and no setting in the config turns it on.
 
 ## Reading a refusal
 
@@ -276,7 +324,8 @@ version-vector numbers reachable — it names the file it came from, and says `a
 N files` when every member of the group shares them. `--per-file` additionally
 lists every blocked path with its own reasons.
 
-The causes, in the order the gate applies them, and then those of
+The causes, in the order the gate applies them, then those of
+[a destination that is looked at](#a-required-destination-is-looked-at) and of
 [a node that is asked](#a-required-node-is-asked):
 
 | Cause | Means |
@@ -288,6 +337,9 @@ The causes, in the order the gate applies them, and then those of
 | **not pushed since this file appeared** | No completed whole-volume sync covers the file: it became present after the last one (re-acquisition), or the run that recorded it [had not ended when that sync started](#files-that-arrive-while-a-push-runs). The next sync covers it. |
 | **needs a key that `key.txt` or the last kit check lacks** | An [encrypted](/squirrel/layouts/encrypted/) destination only. The refusal names the key, and the `next:` line says what to do. |
 | **not content-verified** | Nothing proves the target holds this file's bytes: no verified fingerprint backs its content, because it landed without one, or a verify pass found its copy, object or pack gone or changed, or could not read it. [When nothing verified proves a file](/squirrel/guides/verification/#when-nothing-verified-proves-a-file) has the repair for each case. |
+| **no longer holds this file as this machine recorded it** | The look found the copy, object or pack gone, or with another size or time. The coordinates line names it. |
+| **could not show this file** | The look at this one file failed, for example on a permission. The coordinates line says why. |
+| **can't look at** | The destination couldn't be looked at: it is not mounted or reachable, a marker is missing or wrong, or it hangs. The coordinates line says which. |
 | **the node no longer has the file** | The node's answer. The coordinates line says what it found, such as `the file is gone from its disk` or `it has other content at this path`. Once the node has indexed, the next sync from this machine puts the file there again, or reports why it can't. |
 | **the node is freeing files of this volume** | The node has an offload of the volume open. Run offload again when it has ended. [A required node is asked](#a-required-node-is-asked) lists what else reads like this. |
 | **can't be reached** | No connection to the node. |
@@ -314,14 +366,20 @@ the indexed row — size, mtime, and BLAKE3, with symlink-refusing traversal —
 skips loudly on any difference: the disk is newer than the index, and unindexed
 bytes are never deleted. The [durability gate](#the-durability-gate) is asked once
 more for the file at the same point, so a proof that `squirrel verify` withdraws
-while offload runs keeps the file.
+while offload runs keeps the file. The look and the question to the nodes are
+repeated there once they are more than a minute old.
 
 Offloaded files flip `present → offloaded` in the index under one `kind='offload'`
 run. Each file is recorded first and deleted after that, and a file that stays
 gets its record back as it was. Ctrl-C finishes the file in hand and stops before
-the next. So after Ctrl-C, or when the process is killed, every file is on disk
-or recorded `offloaded`, and [`restore`](/squirrel/guides/restore/) brings the
-deleted ones back.
+the next; a file whose look has to be repeated stays. So after Ctrl-C, or when
+the process is killed, every file is on disk or recorded `offloaded`, and
+[`restore`](/squirrel/guides/restore/) brings the deleted ones back.
+
+The run stays open as long as the offload's process works, and keeps
+`index`, `audit` and `sync` out of the folder. A starting agent leaves it alone,
+and [`squirrel runs fail`](/squirrel/reference/cli/#squirrel-runs-fail) refuses
+to end it. So to stop an offload that hangs, end its process.
 
 A killed offload can leave one file on disk that is already recorded
 `offloaded`. Its run stays open until the agent's next start or

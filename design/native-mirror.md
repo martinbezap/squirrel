@@ -528,14 +528,16 @@ shows the loss, and `status` shows nothing of a killed one.
 
 A sync holds the operating system's lock for its volume and destination
 (`Store.LockSync`, the helper behind the check lock) from the start of reconcile
-until the push returns, after a failure too. The volume's marker is checked
+until the push returns, after a failure too. A call the push gave up on can
+still be in the kernel and move what is there later, so the lock is held on until
+each of those has returned. The volume's marker is checked
 before the lock, and a missing one written there under `--init`; a sync leaves a
 marker that is there as it is. Everything the push plans from, the records and
 what the destination holds at the paths, is read under the lock. The lock ends
-with the process, however it ends, and with nothing else.
+with the process too, however it ends.
 
 The run guard alone is not enough: an agent's start and `squirrel runs fail` end
-a run without knowing whether its process lives. So a sync that finds the lock
+a sync's run without knowing whether its process lives. So a sync that finds the lock
 held waits a few seconds, which outlasts a verify pass taking a copy back, and
 then refuses: another process still works there. A sync that gets the lock after its own run was
 ended does nothing: another sync may have run since, and an index or an offload

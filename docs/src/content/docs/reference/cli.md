@@ -425,6 +425,9 @@ for what it is about to rely on, and
 which of the files it still has. It frees nothing on the proof of a destination
 it can't look at or a node it can't reach, or of a node that has an offload of the
 volume open itself. So a destination has to be mounted or reachable for offload.
+Its run stays open while its process works: neither a starting
+[agent](/squirrel/guides/agent/#orphaned-runs-are-reaped-at-startup) nor
+[`squirrel runs fail`](#squirrel-runs-fail) ends it.
 
 A file on an encrypted destination counts only while the keys it needs are in the
 key file and in the last [kit check](#squirrel-key-check); a refusal names the
@@ -499,6 +502,9 @@ squirrel runs fail <id>
 Exactly one positional — a run id. Only runs currently in status `running` may be
 failed; it writes a `manual-fail` audit row and preserves the running row's
 file count. No flags.
+
+It refuses the run of an offload whose process still works, which only that
+process may end. To stop one that hangs, end the process first.
 
 For a sync received from another machine, see [when a sync stops
 halfway](/squirrel/guides/peer-sync/#when-a-sync-stops-halfway).

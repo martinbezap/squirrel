@@ -191,8 +191,9 @@ switched. The root may lack files of any volume, so the refusal takes the
 verified mark off every copy recorded on the destination, in every volume, and
 [offload](/squirrel/guides/offloading/) frees nothing on their strength. On a
 mirror it records no copy as lost and raises no alarm. A `--dry-run` refuses too
-and changes nothing, so offload goes on trusting the records until a sync has
-refused.
+and changes nothing, so the records stay until a sync has refused. Until then
+offload counts them for every file that it still
+[finds there](/squirrel/guides/offloading/#a-required-destination-is-looked-at).
 
 Put the right root and layout back and run `squirrel verify <destination>` once.
 A pass checks every copy without a verified mark, so on a `local` disk that one
