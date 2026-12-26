@@ -381,6 +381,9 @@ func (i *indexer) visit(path string, d os.DirEntry, walkErr error) error {
 	if !d.IsDir() && (d.Name() == volmark.MarkerName || d.Name() == volmark.TempName) && filepath.Dir(path) == i.absRoot {
 		return nil
 	}
+	if d.IsDir() {
+		return i.enterDir(path)
+	}
 	if !shouldIndex(d) {
 		return nil
 	}
@@ -400,6 +403,20 @@ func (i *indexer) visit(path string, d os.DirEntry, walkErr error) error {
 		sizeBytes: fi.Size(),
 		mtimeNs:   fi.ModTime().UnixNano(),
 	})
+}
+
+// enterDir keeps the walk out of the folders that hold what the agent is
+// receiving, or was receiving when it was killed.
+func (i *indexer) enterDir(path string) error {
+	_, received, err := ReceivedRun(i.ctx, i.store, i.volumeID, i.absRoot, path)
+	if err != nil {
+		i.sendErr(fmt.Errorf("look up the run of %s: %w", path, err))
+		return filepath.SkipDir
+	}
+	if received {
+		return filepath.SkipDir
+	}
+	return nil
 }
 
 // shouldIndex reports whether the entry is a regular file (not a directory,

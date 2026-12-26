@@ -61,6 +61,7 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 // config file the config-drift monitor (#191) runs in a third. Cancelling
 // ctx stops all of them.
 func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
+	s.removeLeftoverIncoming(ctx)
 	httpSrv := &http.Server{
 		Handler:           s.handler,
 		ReadHeaderTimeout: readHeaderTimeout,

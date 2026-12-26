@@ -19,6 +19,7 @@ import (
 	"github.com/zeebo/blake3"
 
 	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/index"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
 )
@@ -39,9 +40,9 @@ const ConflictsDirName = ".squirrel-conflicts"
 
 // RestoreHistoryDirName, IndexDirName and StagingDirName mirror their sync
 // package namesakes at the agent side (duplicated for the same reason as
-// HistoryDirName). The receiver never writes into any of them itself, but
-// a peer's wire path can name them; the path validators reject them so the
-// initiator-side reserved filter (sync.isReservedSyncPath /
+// HistoryDirName). Of these the receiver writes into the staging directory
+// alone, but a peer's wire path can name any of them; the path validators
+// reject them so the initiator-side reserved filter (sync.isReservedSyncPath /
 // isReservedFolderPath) and the receiver allow-list cover the same five
 // names. A wire path under
 // .squirrel-restore-history could otherwise overwrite the receiver's
@@ -49,7 +50,7 @@ const ConflictsDirName = ".squirrel-conflicts"
 const (
 	RestoreHistoryDirName = ".squirrel-restore-history"
 	IndexDirName          = ".squirrel-index"
-	StagingDirName        = ".squirrel-staging"
+	StagingDirName        = index.StagingDirName
 )
 
 // maxPlanBodyBytes caps a decoded request body. decodeJSON applies it to
@@ -1095,7 +1096,7 @@ func (r *peerSyncRouter) preStageCopyFromExisting(sess *peerSession) error {
 			rollback()
 			return fmt.Errorf("stat dst %s: %w", relPath, err)
 		}
-		if err := copyFileToPath(srcAbs, dstAbs, entry.mtimeNs); err != nil {
+		if err := copyFileToPath(srcAbs, dstAbs, sess.incomingDir(), entry.mtimeNs); err != nil {
 			if errors.Is(err, os.ErrNotExist) {
 				entry.disposition = syncproto.DispositionTransfer
 				entry.copyFromPath = ""
@@ -1109,8 +1110,8 @@ func (r *peerSyncRouter) preStageCopyFromExisting(sess *peerSession) error {
 	return nil
 }
 
-// copyFileToPath copies srcAbs to dstAbs via a sibling tempfile +
-// atomic rename. The destination inherits the source's file mode so a
+// copyFileToPath copies srcAbs to dstAbs via a tempfile in the incoming
+// folder + atomic rename. The destination inherits the source's file mode so a
 // dedup'd file isn't surprisingly less readable than the original
 // (os.CreateTemp produces 0o600, which would silently downgrade a
 // 0o644 user file). The mtime is set to mtimeNs (the initiator's
@@ -1118,7 +1119,7 @@ func (r *peerSyncRouter) preStageCopyFromExisting(sess *peerSession) error {
 // run on the receiver doesn't trip its mtime heuristic and rehash the
 // file for no reason. Returns os.ErrNotExist when srcAbs is missing
 // so the caller can downgrade the disposition to Transfer.
-func copyFileToPath(srcAbs, dstAbs string, mtimeNs int64) error {
+func copyFileToPath(srcAbs, dstAbs, incoming string, mtimeNs int64) error {
 	src, err := os.Open(srcAbs)
 	if err != nil {
 		return err
@@ -1131,7 +1132,7 @@ func copyFileToPath(srcAbs, dstAbs string, mtimeNs int64) error {
 	if err := os.MkdirAll(filepath.Dir(dstAbs), 0o755); err != nil {
 		return fmt.Errorf("mkdir dest dir: %w", err)
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(dstAbs), ".squirrel-copy-*")
+	tmp, err := createTemp(incoming, filepath.Dir(dstAbs), ".squirrel-copy-*")
 	if err != nil {
 		return fmt.Errorf("create temp: %w", err)
 	}
@@ -1175,9 +1176,9 @@ func copyFileToPath(srcAbs, dstAbs string, mtimeNs int64) error {
 			return fmt.Errorf("set mtime: %w", err)
 		}
 	}
-	if err := os.Rename(tmpPath, dstAbs); err != nil {
+	if err := publishTemp(tmpPath, dstAbs, mtimeNs); err != nil {
 		cleanup()
-		return fmt.Errorf("rename temp: %w", err)
+		return err
 	}
 	return nil
 }
@@ -1564,7 +1565,7 @@ func (r *peerSyncRouter) handleClose(w http.ResponseWriter, req *http.Request) {
 		writeError(w, http.StatusNotFound, "no session for receiver_run_id")
 		return
 	}
-	defer r.releaseVolumeLock(sess.volumeID)
+	defer r.release(sess)
 	sess.uploads.Wait()
 
 	ctx := context.WithoutCancel(req.Context())

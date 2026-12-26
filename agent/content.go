@@ -183,13 +183,13 @@ func contentErrorStatus(err error) int {
 // the disk rather than a later re-read of them.
 func (r *peerSyncRouter) materializeContent(sess *peerSession, digest []byte, targets []string, size int64, body io.Reader) error {
 	primary := filepath.Join(sess.volume.Path, targets[0])
-	if err := streamToPath(primary, body, digest, size, sess.dispositions[targets[0]].mtimeNs); err != nil {
+	if err := streamToPath(primary, sess.incomingDir(), body, digest, size, sess.dispositions[targets[0]].mtimeNs); err != nil {
 		return fmt.Errorf("receive %s: %w", targets[0], err)
 	}
 	sess.markLanded(targets[0])
 	for _, rel := range targets[1:] {
 		dst := filepath.Join(sess.volume.Path, rel)
-		if err := copyFileToPath(primary, dst, sess.dispositions[rel].mtimeNs); err != nil {
+		if err := copyFileToPath(primary, dst, sess.incomingDir(), sess.dispositions[rel].mtimeNs); err != nil {
 			return fmt.Errorf("materialise %s from %s: %w", rel, targets[0], err)
 		}
 		sess.markLanded(rel)
@@ -197,7 +197,7 @@ func (r *peerSyncRouter) materializeContent(sess *peerSession, digest []byte, ta
 	return nil
 }
 
-// streamToPath writes body to a temp file beside dstAbs, verifies the
+// streamToPath writes body to a temp file in the incoming folder, verifies the
 // bytes hash to want and are exactly size long, and only then renames the
 // temp into place. A body that is short, long, or hashes differently
 // leaves the destination untouched — the refuse-over-wrong-write
@@ -206,11 +206,11 @@ func (r *peerSyncRouter) materializeContent(sess *peerSession, digest []byte, ta
 // The durability discipline (chmod and fsync on the open fd, mtime after
 // close, rename last) mirrors copyFileToPath, for the same reasons
 // documented there.
-func streamToPath(dstAbs string, body io.Reader, want []byte, size, mtimeNs int64) error {
+func streamToPath(dstAbs, incoming string, body io.Reader, want []byte, size, mtimeNs int64) error {
 	if err := os.MkdirAll(filepath.Dir(dstAbs), 0o755); err != nil {
 		return fmt.Errorf("mkdir dest dir: %w", err)
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(dstAbs), ".squirrel-incoming-*")
+	tmp, err := createTemp(incoming, filepath.Dir(dstAbs), ".squirrel-incoming-*")
 	if err != nil {
 		return fmt.Errorf("create temp: %w", err)
 	}
@@ -274,8 +274,5 @@ func finalizeTemp(tmp *os.File, tmpPath, dstAbs string, mtimeNs int64) error {
 			return fmt.Errorf("set mtime: %w", err)
 		}
 	}
-	if err := os.Rename(tmpPath, dstAbs); err != nil {
-		return fmt.Errorf("rename temp: %w", err)
-	}
-	return nil
+	return publishTemp(tmpPath, dstAbs, mtimeNs)
 }
