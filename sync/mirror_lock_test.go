@@ -45,7 +45,8 @@ func TestMirrorPushKeepsItsTreeWhileItsRunIsEnded(t *testing.T) {
 	if abortErr != nil || verifyErr != nil || meanwhile.PathsBack != 0 || !meanwhile.Clean() {
 		t.Errorf("abort = %v; verify = %+v, %v; want nothing taken back and no finding", abortErr, meanwhile, verifyErr)
 	}
-	if !errors.Is(secondErr, ErrRefused) || !strings.Contains(secondErr.Error(), "another squirrel process still works in the folder \"pics\" on destination \"usb\"") || second.Status != store.RunStatusRefused {
+	if !errors.Is(secondErr, ErrRefused) || !strings.Contains(secondErr.Error(), "another squirrel process still works in the folder \"pics\" on destination \"usb\"") ||
+		!strings.Contains(secondErr.Error(), "restart the agent") || second.Status != store.RunStatusRefused {
 		t.Errorf("second push: status=%q err=%v; want it refused while the first one works", second.Status, secondErr)
 	}
 	if dryErr != nil {

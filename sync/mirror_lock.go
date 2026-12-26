@@ -35,7 +35,8 @@ func (h *mirrorHandler) lockTree(ctx context.Context, runID int64) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-giveUp:
-			return fmt.Errorf("another squirrel process still works in the folder %q on destination %q; run `squirrel sync %s --to %s` again once it has ended: %w",
+			return fmt.Errorf("another squirrel process still works in the folder %q on destination %q; run `squirrel sync %s --to %s` again once it has ended. "+
+				"If it is the agent and the disk hung, restart the agent to free the folder: %w",
 				h.vol.Name, h.dest.Name, h.vol.Name, h.dest.Name, ErrRefused)
 		case <-time.After(mirrorLockRetry):
 		}
