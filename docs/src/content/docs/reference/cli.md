@@ -436,6 +436,7 @@ key that is missing. See
 | `--older-than` | — | Only files whose indexed mtime is older than this duration (Go durations like `720h`, or whole days like `90d`). |
 | `--dry-run` | `false` | Report what would be freed now, looking at each required destination and asking each required node, without deleting anything. |
 | `--per-file` | `false` | Also list every blocked file with its own gate reasons; refusals are aggregated by target and cause otherwise. |
+| `--dangerously-trust-last-sync` | `false` | Look at no destination and ask no node: go by the records alone. A loss there since the last sync then deletes the last copy. The output names every target nobody looked at and the age of its last sync, before the first file goes and again at the end. |
 
 ---
 

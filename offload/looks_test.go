@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/mbertschler/squirrel/store"
+	"github.com/mbertschler/squirrel/syncproto"
 )
 
 // sees is a look that finds the first seen files of all it is ever asked about,
@@ -116,6 +117,49 @@ func TestOffloadFreesNothingWithoutALook(t *testing.T) {
 		t.Fatalf("report = %+v, want every file refused", rep.Results)
 	}
 	oneFailure(t, oneResult(t, rep, "a", OutcomeNotDurable), "usb", FailureNoLook)
+}
+
+func TestTrustingOffloadLooksAtNothing(t *testing.T) {
+	m := newMirrored(t)
+	m.opts.Looks = map[string]Look{"usb": func(context.Context, string, [][]store.Proof) ([]error, error) {
+		t.Error("a destination was looked at")
+		return nil, errors.New("looked")
+	}}
+	var told []Unlooked
+	m.opts.TrustLastSync = func(targets []Unlooked) {
+		told = targets
+		mustExist(t, filepath.Join(m.root, "a"))
+	}
+
+	rep := m.offload(t)
+	if rep.Offloaded != 3 {
+		t.Fatalf("report = %+v, want every file freed", rep.Results)
+	}
+	if len(told) != 1 || told[0].Target != "usb" || time.Since(told[0].LastSync) > time.Minute {
+		t.Errorf("told of %+v, want usb and its sync just now", told)
+	}
+}
+
+// TestTrustingOffloadAsksNoMachine: the records still have to prove each file,
+// so a target without any keeps them.
+func TestTrustingOffloadAsksNoMachine(t *testing.T) {
+	s, root := pushedToT1(t, "a.txt")
+	opts := requireT1(map[string]AskHeld{"t1": func(context.Context, syncproto.HeldRequest) ([]syncproto.HeldAnswer, error) {
+		t.Error("a machine was asked")
+		return nil, errors.New("asked")
+	}})
+	var told []Unlooked
+	opts.TrustLastSync = func(targets []Unlooked) { told = targets }
+	opts.Require, opts.RequireDests, opts.DryRun = []string{"t1", "usb"}, destinationsNamed("usb"), true
+
+	rep, err := Offload(context.Background(), s, root, opts)
+	if err != nil {
+		t.Fatalf("Offload: %v", err)
+	}
+	oneFailure(t, oneResult(t, rep, "a.txt", OutcomeNotDurable), "usb", FailureNotPushed)
+	if len(told) != 2 || !told[1].LastSync.IsZero() {
+		t.Errorf("told of %+v, want both targets, usb never synced", told)
+	}
 }
 
 // TestLookIsGivenOnlyTheRecordsThatCount: a look holds a file as soon as one of

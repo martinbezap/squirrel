@@ -297,3 +297,20 @@ func TestCLIVerifyAfterASyncThatLookedAtNoFile(t *testing.T) {
 		}
 	}
 }
+
+// TestCLIOffloadTrustsTheLastSyncWhenTold: the flag frees without the disk, and
+// names what nobody looked at before the first file goes and again at the end.
+func TestCLIOffloadTrustsTheLastSyncWhenTold(t *testing.T) {
+	forEachLookLayout(t, func(t *testing.T, f *lookFixture) {
+		f.move(f.root, f.root+".away")
+
+		for _, args := range [][]string{{"--dry-run"}, nil} {
+			out := f.run(append([]string{"offload", "pics", ".", "--dangerously-trust-last-sync"}, args...)...)
+			warned, freed := strings.Index(out, "usb: last synced "), strings.Index(out, "a.txt")
+			if warned < 0 || freed < warned || strings.Count(out, "deletes the last copy") != 2 {
+				t.Errorf("want the warning before the files and after them:\n%s", out)
+			}
+		}
+		f.requireFreed("pics", lookFiles, "")
+	})
+}

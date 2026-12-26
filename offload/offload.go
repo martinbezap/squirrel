@@ -65,6 +65,10 @@ type Options struct {
 	// Looks holds, per destination name, the way to look at it. Nothing is freed
 	// on a required destination without one.
 	Looks map[string]Look
+	// TrustLastSync, when set, leaves the records to decide alone: no
+	// destination is looked at and no machine asked. It is told which required
+	// targets that is before the first file goes.
+	TrustLastSync func([]Unlooked)
 	// MaxEvidenceAge, when positive, refuses any required target whose
 	// durability evidence was last re-verified longer ago than this in
 	// wall-clock time (issue #131). Zero disables the time-based
@@ -187,7 +191,10 @@ func Offload(ctx context.Context, s *store.Store, root string, opts Options) (re
 	}
 	candidates, misses := selectCandidates(rows, selectors, opts.OlderThan, now)
 	report.SelectorMisses = misses
-	a := &asker{gate: g, volume: opts.Name, machines: opts.Machines, looks: opts.Looks, silent: map[string]Failure{}}
+	a, err := newAsker(ctx, g, opts)
+	if err != nil {
+		return Report{}, err
+	}
 
 	if opts.DryRun {
 		err := evaluateOnly(ctx, a, candidates, &report)
@@ -205,6 +212,24 @@ func Offload(ctx context.Context, s *store.Store, root string, opts Options) (re
 	err = offloadFiles(ctx, s, a, root, runID, candidates, &report)
 	report.summarise(opts.Require)
 	return report, err
+}
+
+// newAsker is the asker opts asks for. A trusting one first tells which targets
+// it leaves alone.
+func newAsker(ctx context.Context, g *gate, opts Options) (*asker, error) {
+	a := &asker{
+		gate: g, volume: opts.Name, machines: opts.Machines, looks: opts.Looks,
+		trusting: opts.TrustLastSync != nil, silent: map[string]Failure{},
+	}
+	if !a.trusting {
+		return a, nil
+	}
+	unlooked, err := g.unlooked(ctx)
+	if err != nil {
+		return nil, err
+	}
+	opts.TrustLastSync(unlooked)
+	return a, nil
 }
 
 // validateOptions enforces the two invocation preconditions — an

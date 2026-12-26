@@ -91,11 +91,13 @@ func TestOffloadRefusesNativeSFTPMirrorUpFront(t *testing.T) {
 	s := setupStore(t)
 	indexVolume(t, s, root)
 	dests := map[string]*config.Destination{"box": {Name: "box", Type: "sftp", Layout: config.LayoutMirror}}
-	_, err := Offload(context.Background(), s, root, Options{
-		Name: volName, Paths: []string{"."}, Require: []string{"box"}, RequireDests: dests,
-	})
-	if err == nil || !strings.Contains(err.Error(), "reads nothing back") {
-		t.Fatalf("err = %v, want an up-front refusal naming the reason", err)
+	for _, trust := range []func([]Unlooked){nil, func([]Unlooked) {}} {
+		_, err := Offload(context.Background(), s, root, Options{
+			Name: volName, Paths: []string{"."}, Require: []string{"box"}, RequireDests: dests, TrustLastSync: trust,
+		})
+		if err == nil || !strings.Contains(err.Error(), "reads nothing back") {
+			t.Fatalf("err = %v, want an up-front refusal naming the reason", err)
+		}
 	}
 	mustExist(t, filepath.Join(root, "a.txt"))
 }

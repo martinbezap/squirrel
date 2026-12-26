@@ -35,14 +35,16 @@ func newOffloadCmd() *cobra.Command {
 	cmd.Flags().StringVar(&flags.olderThan, "older-than", "", "only files whose indexed mtime is older than this duration (Go durations like 720h, or whole days like 90d)")
 	cmd.Flags().BoolVar(&flags.dryRun, "dry-run", false, "report the durability gate decisions without deleting anything")
 	cmd.Flags().BoolVar(&flags.perFile, "per-file", false, "also list every blocked file with its own gate reasons (refusals are aggregated by target and cause otherwise)")
+	cmd.Flags().BoolVar(&flags.trustLastSync, "dangerously-trust-last-sync", false, "look at no destination and ask no machine: trust what the last sync recorded, so that a loss there since then deletes the last copy")
 	return cmd
 }
 
 // offloadFlags are the flags of one offload invocation.
 type offloadFlags struct {
-	olderThan string
-	dryRun    bool
-	perFile   bool
+	olderThan     string
+	dryRun        bool
+	perFile       bool
+	trustLastSync bool
 }
 
 func runOffload(cmd *cobra.Command, volumeName string, paths []string, flags offloadFlags) error {
@@ -84,8 +86,18 @@ func runOffload(cmd *cobra.Command, volumeName string, paths []string, flags off
 		MaxEvidenceAge: vol.OffloadMaxEvidenceAge,
 		DryRun:         flags.dryRun,
 	}
+	var unlooked []offload.Unlooked
+	if flags.trustLastSync {
+		opts.TrustLastSync = func(targets []offload.Unlooked) {
+			unlooked = targets
+			printTrustWarning(cmd.ErrOrStderr(), targets)
+		}
+	}
 	rep, err := offload.Offload(cmd.Context(), s, vol.Path, opts)
 	printOffloadReport(cmd.OutOrStdout(), cmd.ErrOrStderr(), rep, flags.dryRun, flags.perFile)
+	if unlooked != nil {
+		printTrustWarning(cmd.ErrOrStderr(), unlooked)
+	}
 	if err != nil {
 		return err
 	}

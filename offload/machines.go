@@ -28,6 +28,8 @@ type asker struct {
 	volume   string
 	machines map[string]AskHeld
 	looks    map[string]Look
+	// trusting leaves the records to decide alone.
+	trusting bool
 	// silent holds the refusal of each target that gave no answer, which is
 	// then asked no more.
 	silent map[string]Failure
@@ -44,6 +46,9 @@ func (a *asker) refusals(ctx context.Context, rows []store.FileRow) ([][]Failure
 		if out[i], err = a.gate.check(ctx, row); err != nil {
 			return nil, fmt.Errorf("gate %s: %w", row.Path, err)
 		}
+	}
+	if a.trusting {
+		return out, nil
 	}
 	for _, target := range a.gate.require {
 		ask := a.confirm

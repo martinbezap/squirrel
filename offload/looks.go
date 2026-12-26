@@ -18,6 +18,15 @@ import (
 // that the destination can't be looked at.
 type Look func(ctx context.Context, volume string, files [][]store.Proof) (unseen []error, err error)
 
+// Unlooked is a required target that a trusting offload neither looks at nor
+// asks.
+type Unlooked struct {
+	Target string
+	// LastSync is when the last successful sync of the volume to it ended, zero
+	// when there is none.
+	LastSync time.Time
+}
+
 // judgementLimit is how long what the gate, the destinations and the machines
 // said is acted on, by the wall clock, which goes on while a machine sleeps.
 var judgementLimit = time.Minute
@@ -100,6 +109,23 @@ func (g *gate) countingProofs(ctx context.Context, contentID int64, target strin
 	return slices.DeleteFunc(proofs, func(p store.Proof) bool {
 		return !judgeRecords([][]string{p.Keys}, g.encrypted[target], g.keyRefusal).counts
 	}), nil
+}
+
+// unlooked lists the required targets with their last successful syncs.
+func (g *gate) unlooked(ctx context.Context) ([]Unlooked, error) {
+	out := make([]Unlooked, len(g.require))
+	for i, target := range g.require {
+		out[i].Target = target
+		if g.lastPush[target] == 0 {
+			continue
+		}
+		run, err := g.store.GetRun(ctx, g.lastPush[target])
+		if err != nil {
+			return nil, fmt.Errorf("look up the last sync to %q: %w", target, err)
+		}
+		out[i].LastSync = time.Unix(0, run.EndedAtNs.Int64)
+	}
+	return out, nil
 }
 
 func noLookFailure(target string, err error) Failure {
