@@ -541,11 +541,11 @@ func (r *peerSyncRouter) handlePlan(w http.ResponseWriter, req *http.Request) {
 
 // planSession computes the per-path verdict for the given entries and
 // performs pre-stages for the buckets that need them (copy-from-existing,
-// supersede, conflict). Errors here roll the session back to a clean
-// state (no partial pre-moves on failure). The response is assembled
-// after pre-stage so a copy-from-existing entry that downgrades to
-// Transfer (source missing on disk) surfaces with the corrected
-// disposition.
+// supersede, conflict). A failed copy-from-existing pre-stage undoes its
+// copies; what the later pre-stages have moved stays preserved where they
+// put it. The response is assembled after pre-stage so a copy-from-existing
+// entry that downgrades to Transfer (source missing on disk) surfaces with
+// the corrected disposition.
 //
 // Pre-stage order: copy-from-existing runs first so a source path
 // being simultaneously superseded or made into a conflict is read
@@ -585,7 +585,7 @@ func (r *peerSyncRouter) planSession(ctx context.Context, sess *peerSession, ent
 	if err := r.preStageCopyFromExisting(sess); err != nil {
 		return syncproto.PlanResponse{}, fmt.Errorf("pre-stage copy-from-existing: %w", err)
 	}
-	if err := r.preMoveSupersedes(sess); err != nil {
+	if err := r.preMoveSupersedes(ctx, sess); err != nil {
 		return syncproto.PlanResponse{}, fmt.Errorf("pre-move supersedes: %w", err)
 	}
 	// Build conflictOrder after the supersede pre-move so it captures
@@ -1214,11 +1214,15 @@ func copyFileToPath(srcAbs, dstAbs, incoming string, mtimeNs int64) error {
 	return nil
 }
 
-// preMoveSupersedes copies prior bytes for every supersede-bucket
+// preMoveSupersedes moves the prior bytes of every supersede-bucket
 // path into .squirrel-history/run-<receiverRunID>/ before /verify
 // runs. This is the receiver's counterpart of the mirror's history moves:
 // the receiver owns the move, and the move happens up front so verify
 // re-hashes a clean tree.
+//
+// The index stops listing those paths before the first move. A sync that ends
+// halfway then leaves no row for a file that is gone, which would make a later
+// sync of the same content look already correct.
 //
 // classify chose Supersede by reading the index, so the bytes on disk
 // are re-hashed here before they are moved: if they drifted out-of-band
@@ -1227,21 +1231,22 @@ func copyFileToPath(srcAbs, dstAbs, incoming string, mtimeNs int64) error {
 // different blake3). On a drift the path is downgraded to Conflict so
 // the actual bytes are preserved under .squirrel-conflicts/ with a row
 // matching them, and the initiator's bytes still land live.
-func (r *peerSyncRouter) preMoveSupersedes(sess *peerSession) error {
+func (r *peerSyncRouter) preMoveSupersedes(ctx context.Context, sess *peerSession) error {
 	histRoot := filepath.Join(sess.volume.Path, HistoryDirName, "run-"+strconv.FormatInt(sess.receiverRunID, 10))
-	for path, entry := range sess.dispositions {
-		if entry.disposition != syncproto.DispositionSupersede {
-			continue
-		}
+	paths := sess.pathsWithDisposition(syncproto.DispositionSupersede)
+	if err := r.srv.store.SupersedeLivePaths(ctx, sess.volumeID, sess.receiverRunID, paths); err != nil {
+		return fmt.Errorf("take the old versions out of the index: %w", err)
+	}
+	for _, path := range paths {
+		entry := sess.dispositions[path]
 		srcAbs := filepath.Join(sess.volume.Path, path)
 		state, err := rehashSource(srcAbs, entry.priorRow.Blake3)
 		if err != nil {
 			return fmt.Errorf("re-hash %s: %w", path, err)
 		}
 		if state.missing {
-			// Prior row claims a file that isn't on disk anymore. Treat
-			// as already moved (e.g. by a prior aborted sync); record
-			// and proceed.
+			// The file left the disk since it was indexed, so there is
+			// nothing to move.
 			continue
 		}
 		if state.drifted {
@@ -1267,6 +1272,16 @@ func (r *peerSyncRouter) preMoveSupersedes(sess *peerSession) error {
 		}
 	}
 	return nil
+}
+
+func (sess *peerSession) pathsWithDisposition(disposition string) []string {
+	var paths []string
+	for path, entry := range sess.dispositions {
+		if entry.disposition == disposition {
+			paths = append(paths, path)
+		}
+	}
+	return paths
 }
 
 // downgradeToConflict reclassifies a supersede path as a conflict after
