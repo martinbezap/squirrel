@@ -68,6 +68,12 @@ volume is free. The files that arrived stay. Those still as they were sent are
 recorded in the index, and the next index run there picks up the rest. A sender
 that returns to an ended sync is refused and records its own run as `failed`.
 
+Where a sync replaces a file, the receiver stops listing the old version in its
+index before it moves it to `.squirrel-history/run-<id>/`. A sync that stops
+before the new version arrives therefore leaves no record of a file that is
+gone, and the next sync sends the file, in whichever version the sender holds by
+then.
+
 A slow sync carries on. A call the receiver is working on keeps the sync open
 however long it takes, and so does an upload that is still receiving bytes. An
 upload that receives none for an hour is broken off, so a sender that hangs with
