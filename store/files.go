@@ -577,7 +577,8 @@ func supersedeLiveRow(ctx context.Context, tx *sql.Tx, folderID int64, name stri
 // The caller has taken originalPath out of the live set and moved the file to
 // conflictRow.Path. prov becomes the content's origin only when the conflict
 // carries bytes never seen before (an out-of-band drift); known content keeps
-// its recorded origin.
+// its recorded origin. The digests of the copy's folder and its ancestors stay
+// unknown until FillUnknownFolderHashes.
 func (s *Store) RecordConflictPreStage(ctx context.Context, originalPath string, conflictRow FileRow, prov *Provenance) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -602,7 +603,7 @@ func (s *Store) RecordConflictPreStage(ctx context.Context, originalPath string,
 		conflictRow.Path, conflictRow.VolumeID, originalPath, conflictRow.LastSeenRunID); err != nil {
 		return fmt.Errorf("name the preserved copy of %q: %w", originalPath, err)
 	}
-	if err := recomputeFolderAndAncestors(ctx, tx, folderID, conflictRow.LastSeenRunID); err != nil {
+	if err := forgetFolderHashesTx(ctx, tx, folderID); err != nil {
 		return err
 	}
 	return tx.Commit()

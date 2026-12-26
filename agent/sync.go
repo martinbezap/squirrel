@@ -412,6 +412,7 @@ func (r *peerSyncRouter) finishBegin(ctx context.Context, body syncproto.BeginRe
 	if err != nil {
 		return syncproto.BeginResponse{}, http.StatusInternalServerError, fmt.Errorf("begin run: %w", err)
 	}
+	r.fillFolderHashes(ctx, v.ID, runID)
 	warnings, err := r.collectDriftWarnings(ctx, body.Volume, v.ID, peer.ID)
 	if err != nil {
 		return syncproto.BeginResponse{}, http.StatusInternalServerError, fmt.Errorf("collect drift warnings: %w", err)
@@ -585,6 +586,7 @@ func (r *peerSyncRouter) planSession(ctx context.Context, sess *peerSession, ent
 	if err := r.preStageCopyFromExisting(sess); err != nil {
 		return syncproto.PlanResponse{}, fmt.Errorf("pre-stage copy-from-existing: %w", err)
 	}
+	defer r.fillFolderHashes(ctx, sess.volumeID, sess.receiverRunID)
 	if err := r.preMoveSupersedes(ctx, sess); err != nil {
 		return syncproto.PlanResponse{}, fmt.Errorf("pre-move supersedes: %w", err)
 	}
