@@ -406,8 +406,7 @@ func (s *Store) Upsert(ctx context.Context, r FileRow, prov *Provenance) error {
 // ErrAlreadyFinished. Every file an index batch records is thereby committed
 // before its run's ended_at_ns, which offload and ListPathDeltaSince rely on.
 // Someone else can end the run of a live process: `squirrel runs fail`, or the
-// reap at agent start. An offload so ended still records the file it was
-// deleting.
+// reap at agent start.
 func requireRunNotEndedTx(ctx context.Context, tx *sql.Tx, runID int64) error {
 	var ended sql.NullInt64
 	if err := tx.QueryRowContext(ctx, `SELECT ended_at_ns FROM runs WHERE id = ?`, runID).Scan(&ended); err != nil {
@@ -899,14 +898,14 @@ func (s *Store) MarkMissing(ctx context.Context, volumeID int64, currentRunID in
 
 // MarkOffloaded flips the live 'present' row at (volumeID, relPath)
 // carrying contentID to status='offloaded', stamping last_seen_run_id
-// with the offload run that removed the bytes. Matching on the exact
-// content id is part of the offload safety contract: the caller
-// verified the on-disk bytes against this content immediately before
-// unlinking, so a row whose content or status changed underfoot matches
-// nothing here and surfaces as an error instead of mislabelling a
-// different observation. The folder Merkle and ancestor chain are
-// recomputed in the same transaction because the flip removes the file
-// from the live set, mirroring MarkMissing.
+// with the offload run that is about to remove the bytes. It refuses with
+// ErrAlreadyFinished once that run has ended, in the transaction of the flip.
+// Matching on the exact content id is part of the offload safety contract: the
+// caller verified the on-disk bytes against this content, so a row whose
+// content or status changed underfoot matches nothing here and surfaces as an
+// error instead of mislabelling a different observation. The folder Merkle and
+// ancestor chain are recomputed in the same transaction because the flip
+// removes the file from the live set, mirroring MarkMissing.
 func (s *Store) MarkOffloaded(ctx context.Context, volumeID int64, relPath string, contentID, runID int64) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -914,6 +913,9 @@ func (s *Store) MarkOffloaded(ctx context.Context, volumeID int64, relPath strin
 	}
 	defer tx.Rollback()
 
+	if err := requireRunNotEndedTx(ctx, tx, runID); err != nil {
+		return fmt.Errorf("mark offloaded %s: %w", relPath, err)
+	}
 	folderPath, name := splitFilePath(relPath)
 	var folderID int64
 	if err := tx.QueryRowContext(ctx,
@@ -934,6 +936,37 @@ func (s *Store) MarkOffloaded(ctx context.Context, volumeID int64, relPath strin
 	}
 	if n != 1 {
 		return fmt.Errorf("mark offloaded %s: no live 'present' row with content id %d", relPath, contentID)
+	}
+	if err := recomputeFolderAndAncestors(ctx, tx, folderID, runID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// UnmarkOffloaded gives the row that MarkOffloaded flipped for runID, and whose
+// file stayed, the state it has in before. A row written since, as by an index
+// run that found the file, stays as it is.
+func (s *Store) UnmarkOffloaded(ctx context.Context, before FileRow, runID int64) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin unmark offloaded: %w", err)
+	}
+	defer tx.Rollback()
+
+	folderPath, name := splitFilePath(before.Path)
+	var folderID int64
+	err = tx.QueryRowContext(ctx, `
+		UPDATE files SET status = 'present', last_seen_run_id = ?, status_changed_run_id = ?
+		WHERE folder_id = (SELECT id FROM folders WHERE volume_id = ? AND path = ?)
+		  AND name = ? AND content_id = ? AND status = 'offloaded' AND status_changed_run_id = ?
+		RETURNING folder_id
+	`, before.LastSeenRunID, before.StatusChangedRunID, before.VolumeID, folderPath,
+		name, before.ContentID, runID).Scan(&folderID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("unmark offloaded %s: %w", before.Path, err)
 	}
 	if err := recomputeFolderAndAncestors(ctx, tx, folderID, runID); err != nil {
 		return err

@@ -33,10 +33,11 @@ const (
 // began — a missing/mismatched volume marker, a kopia connect that found no
 // repository without --init, a layout guard — so the refusal reaches the
 // audit trail instead of living only in a caller's error (#157, F26). It is
-// distinct from 'failed', which is a mid-flight failure. 'aborted' means a
-// 'running' row was reaped because the process that owned it died mid-run
-// (the agent reaps its own orphans at startup — #157, F14); it is terminal
-// but records that the run never completed, not that it failed.
+// distinct from 'failed', which is a mid-flight failure. 'aborted' is terminal
+// and records that the run was stopped before it completed: an index run whose
+// context was cancelled, or a 'running' row reaped because the process that
+// owned it died mid-run (the agent reaps its own orphans at startup — #157,
+// F14).
 const (
 	RunStatusRunning = "running"
 	RunStatusSuccess = "success"
@@ -920,8 +921,8 @@ func (s *Store) LatestSuccessfulIndexRun(ctx context.Context, volumeID int64) (R
 // the next tick re-evaluates), a 'refused' run counts like any other — it backs
 // the scheduler off a dead destination (a missing marker, an un-bootstrapped
 // repository) instead of re-minting an identical refusal every tick. 'aborted'
-// is deliberately excluded: a run reaped mid-flight never completed, so the
-// cadence should re-attempt rather than treat the crash as a finished window.
+// is deliberately excluded: a run stopped mid-flight never completed, so the
+// cadence should re-attempt rather than treat it as a finished window.
 const finishedStatuses = `status IN ('success','partial','failed','refused')`
 
 // LatestFinishedRun returns the most recent terminal-status run of a kind that
