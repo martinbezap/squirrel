@@ -30,6 +30,14 @@ encrypted = false
 layout    = "packed"
 ```
 
+Each destination needs a folder of its own. Two of one `type` with the same
+`root`, on `sftp` also with the same `host`, `port` and `user`, are refused when
+the config is loaded, whatever their layout or encryption: what both hold is one
+copy, which would count as two. A folder inside another one is fine, and so is
+the same path on another host or for another user. Squirrel compares the config
+as written, so keep two destinations from reaching one disk by different paths,
+such as through a symlink.
+
 ## Supported types
 
 | Type | What it is | Notes |
