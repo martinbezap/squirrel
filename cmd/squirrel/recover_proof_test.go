@@ -443,7 +443,8 @@ func TestRecoverThatCannotWithdrawTheProofInstallsNothing(t *testing.T) {
 	if now, readErr := os.ReadFile(m.newDB); readErr != nil || !bytes.Equal(now, live) {
 		t.Errorf("the live index changed (%v):\n%s", readErr, out)
 	}
-	if left, _ := filepath.Glob(m.newDB + ".*"); len(left) != 0 {
+	left, _ := filepath.Glob(m.newDB + ".*")
+	if left = slices.DeleteFunc(left, isLockFile); len(left) != 0 {
 		t.Errorf("left beside the live index: %v", left)
 	}
 }

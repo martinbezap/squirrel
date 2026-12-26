@@ -22,7 +22,7 @@ import (
 
 const offloadStillWorks = "an offload still works on this index; wait until it has ended, or end its process, then run the command again"
 
-// heldOffload is an offload of a whole folder that stops at its first look at a
+// heldOffload is an offload of the whole folder docs that stops at its first look at a
 // destination, with its locks taken and nothing freed yet.
 type heldOffload struct {
 	letGo  func()
@@ -31,8 +31,9 @@ type heldOffload struct {
 	err    error
 }
 
-func holdOffload(t *testing.T, cfgPath, dbPath, volume string) *heldOffload {
+func holdOffload(t *testing.T, cfgPath, dbPath string) *heldOffload {
 	t.Helper()
+	const volume = "docs"
 	ctx := context.Background()
 	cfg, err := config.Load(cfgPath)
 	if err != nil {
@@ -105,7 +106,7 @@ func readFile(t *testing.T, path string) []byte {
 
 func TestCommandsRefuseBesideAWorkingOffload(t *testing.T) {
 	m, db, snapshot := syncedMachine(t)
-	held := holdOffload(t, m.cfgPath, db, "docs")
+	held := holdOffload(t, m.cfgPath, db)
 	config := []string{"--config", m.cfgPath}
 	commands := [][]string{
 		{"destination", "reset", "backup", "--yes"},
@@ -146,7 +147,7 @@ func TestRestoreThroughASymlinkRefusesBesideAWorkingOffload(t *testing.T) {
 	if err := os.Symlink(db, link); err != nil {
 		t.Skipf("no symlinks here: %v", err)
 	}
-	held := holdOffload(t, m.cfgPath, link, "docs")
+	held := holdOffload(t, m.cfgPath, link)
 
 	for _, path := range []string{link, db} {
 		out, err := runAnyway([]string{"--config", m.cfgPath, "--db", path, "db", "restore", snapshot, "--force"})
@@ -210,10 +211,13 @@ func TestOpenedBeforeAnInstallRefuses(t *testing.T) {
 
 func TestOffloadsOfTwoFoldersWorkAtOnce(t *testing.T) {
 	m, db, _ := syncedMachine(t)
-	held := holdOffload(t, m.cfgPath, db, "docs")
+	held := holdOffload(t, m.cfgPath, db)
 	runCLI(t, "--config", m.cfgPath, "offload", "photos", ".")
 	held.finish(t, 2)
 }
+
+// isLockFile picks the lock files, which stay beside an index.
+func isLockFile(path string) bool { return strings.HasSuffix(path, ".lock") }
 
 const heldOffloadOf = "SQUIRREL_TEST_HELD_OFFLOAD"
 
@@ -224,7 +228,7 @@ func TestHeldOffloadProcess(t *testing.T) {
 	if !ok {
 		t.Skip("runs as a child of the index lock tests")
 	}
-	holdOffload(t, cfgPath, db, "docs")
+	holdOffload(t, cfgPath, db)
 	fmt.Println("ready")
 	time.Sleep(time.Minute)
 }
