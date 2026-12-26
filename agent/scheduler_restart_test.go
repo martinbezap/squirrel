@@ -2,6 +2,8 @@ package agent
 
 import (
 	"context"
+	"database/sql"
+	"fmt"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -230,5 +232,55 @@ func TestSchedulerVerifyCountsTheTimeAsleep(t *testing.T) {
 	sch.tick(ctx)
 	if at := sch.lastVerify["disk"].at; at.IsZero() || at != at.Round(0) {
 		t.Errorf("the check is timed at %v, want a time without a monotonic reading", at)
+	}
+}
+
+// A clock that was ahead leaves a check in the future, in the index and in
+// memory. The agent runs one check then, and counts the week from that one.
+func TestSchedulerVerifyAfterTheClockWasAhead(t *testing.T) {
+	for _, ahead := range []time.Duration{time.Hour, 30 * 24 * time.Hour, 730 * 24 * time.Hour} {
+		for _, restart := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s ahead, restarted %t", ahead, restart), func(t *testing.T) {
+				f, checks := requiredDestinationFixture(t)
+				ctx := context.Background()
+				sch := restarted(f, checks)
+				sch.verifyRun = func(context.Context, string) VerifyRunReport {
+					checks.Add(1)
+					recordVerify(t, f.store, store.RunStatusSuccess, everything)
+					dateLastRun(t, f.store, f.clock.Now())
+					return VerifyRunReport{RunID: 1, Status: store.RunStatusSuccess}
+				}
+				f.clock.Add(ahead)
+				tickAndCheck(ctx, sch)
+				f.clock.Add(-ahead)
+				if restart {
+					run := sch.verifyRun
+					sch = restarted(f, checks)
+					sch.verifyRun = run
+				}
+				for _, step := range []struct {
+					later time.Duration
+					want  int32
+				}{{time.Minute, 2}, {time.Minute, 2}, {week - time.Hour, 2}, {2 * time.Hour, 3}} {
+					f.clock.Add(step.later)
+					tickAndCheck(ctx, sch)
+					if got := checks.Load(); got != step.want {
+						t.Fatalf("after %s more: %d checks, want %d", step.later, got, step.want)
+					}
+				}
+			})
+		}
+	}
+}
+
+func dateLastRun(t *testing.T, s *store.Store, at time.Time) {
+	t.Helper()
+	db, err := sql.Open("sqlite", s.Path())
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`UPDATE runs SET started_at_ns = ?1, ended_at_ns = ?1 WHERE id = (SELECT MAX(id) FROM runs)`, at.UnixNano()); err != nil {
+		t.Fatalf("date the last run: %v", err)
 	}
 }

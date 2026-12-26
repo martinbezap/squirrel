@@ -750,12 +750,15 @@ func (s *scheduler) verifyDue(ctx context.Context, destName string) bool {
 	return s.waitedOut(destName, last)
 }
 
+// waitedOut takes a check from the future, left by a clock that was ahead, as
+// one waited out.
 func (s *scheduler) waitedOut(destName string, last verifyAttempt) bool {
 	wait := s.verifyEvery[destName]
 	if last.failed {
 		wait = min(wait, verifyRetryAfter)
 	}
-	return s.now().Sub(last.at) >= wait
+	elapsed := s.now().Sub(last.at)
+	return elapsed < 0 || elapsed >= wait
 }
 
 // recordedCheck returns when the destination's last successful check
