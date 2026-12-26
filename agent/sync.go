@@ -948,7 +948,7 @@ func (r *peerSyncRouter) classify(ctx context.Context, sess *peerSession, relPat
 	// (Supersede / Conflict). Content at a path takes precedence over
 	// a cross-path dedup — we don't let dedup paper over a divergence
 	// the provenance check would otherwise surface.
-	disp, reason := r.dispositionForExisting(ctx, sess, existing)
+	disp, reason := r.dispositionForExisting(ctx, sess, existing, entry)
 	entry.priorRow = &existing
 	if disp == syncproto.DispositionConflict {
 		entry.conflictReason = reason
@@ -1014,13 +1014,16 @@ func (r *peerSyncRouter) classifyMissingPath(ctx context.Context, sess *peerSess
 //     run's correlated initiator run-id is ≤ the per-(volume, peer)
 //     watermark (the two run columns are in different id spaces —
 //     receiver-local vs. initiator-local).
+//   - delivered by this initiator past the watermark, by a sync whose end
+//     it never heard → supersede when replacesOwnDelivery knows the
+//     incoming bytes as a later version of that delivery, else conflict.
 //
 // All three branches can fire in the multi-writer flow: the
 // receiver may have local writes (a NAS web app dropped a file in,
 // or `squirrel index` ran on the receiver host between syncs), or
 // it may carry rows from a different peer that haven't synced
 // through us yet.
-func (r *peerSyncRouter) dispositionForExisting(ctx context.Context, sess *peerSession, existing store.FileRow) (string, string) {
+func (r *peerSyncRouter) dispositionForExisting(ctx context.Context, sess *peerSession, existing store.FileRow, entry *sessionEntry) (string, string) {
 	deliveryRun, err := r.srv.store.GetRun(ctx, existing.FirstSeenRunID)
 	if err != nil {
 		return syncproto.DispositionConflict, fmt.Sprintf("delivery run lookup error: %v", err)
@@ -1044,10 +1047,26 @@ func (r *peerSyncRouter) dispositionForExisting(ctx context.Context, sess *peerS
 	if !deliveryRun.CorrelatedRunID.Valid {
 		return syncproto.DispositionConflict, "delivery run has no correlated initiator id"
 	}
-	if deliveryRun.CorrelatedRunID.Int64 > state.LastSharedRunID.Int64 {
+	if deliveryRun.CorrelatedRunID.Int64 > state.LastSharedRunID.Int64 && !r.replacesOwnDelivery(ctx, sess, existing, entry) {
 		return syncproto.DispositionConflict, "peer delivery newer than the last shared watermark"
 	}
 	return syncproto.DispositionSupersede, ""
+}
+
+// replacesOwnDelivery reports whether entry is a later version of what this
+// initiator itself put at the path: the origin of both versions names it, the
+// incoming one was introduced later, and the run which last made the row
+// present is an earlier sync of its own. That run differs from the row's first
+// delivery when a version came back, which anyone can cause.
+func (r *peerSyncRouter) replacesOwnDelivery(ctx context.Context, sess *peerSession, existing store.FileRow, entry *sessionEntry) bool {
+	if entry.originNode != sess.initiatorNodeName ||
+		existing.OriginNodeID.Int64 != sess.peerNodeID ||
+		entry.originRun <= existing.OriginRunID.Int64 {
+		return false
+	}
+	placed, err := r.srv.store.GetRun(ctx, existing.StatusChangedRunID.Int64)
+	return err == nil && placed.PeerNodeID.Int64 == sess.peerNodeID &&
+		placed.CorrelatedRunID.Valid && placed.CorrelatedRunID.Int64 < sess.correlatedRunID
 }
 
 // preStageCopyFromExisting materialises every CopyFromExisting path

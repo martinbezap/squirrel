@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -35,22 +36,17 @@ type droppedPair struct {
 	live              *config.Live
 	node              *config.Node
 	agent             *Server
-	dropAtPlan, lost  atomic.Bool
+	lost              atomic.Bool
+	// The connection goes with the reply to /plan or to an upload, or loses the
+	// one call to /verify.
+	dropAtPlan, dropAfterUpload, loseVerify atomic.Bool
 }
 
 func newDroppedPair(t *testing.T) *droppedPair {
 	t.Helper()
-	open := func(name string) *store.Store {
-		s, err := store.OpenWithOptions(filepath.Join(t.TempDir(), name+".db"), store.OpenOptions{NodeName: name})
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = s.Close() })
-		return s
-	}
 	p := &droppedPair{
-		hub:       open("hub"),
-		laptop:    open("laptop"),
+		hub:       openNamedStore(t, "hub"),
+		laptop:    openNamedStore(t, "laptop"),
 		hubVol:    &config.Volume{Name: "pics", Path: t.TempDir()},
 		laptopVol: &config.Volume{Name: "pics", Path: t.TempDir()},
 	}
@@ -66,12 +62,27 @@ func newDroppedPair(t *testing.T) *droppedPair {
 	return p
 }
 
+func openNamedStore(t *testing.T, name string) *store.Store {
+	t.Helper()
+	s, err := store.OpenWithOptions(filepath.Join(t.TempDir(), name+".db"), store.OpenOptions{NodeName: name})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	return s
+}
+
 func (p *droppedPair) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	if p.lost.Load() {
 		http.Error(w, "connection lost", http.StatusBadGateway)
 		return
 	}
-	if p.dropAtPlan.Load() && req.URL.Path == "/v1/sync/plan" {
+	if req.URL.Path == "/v1/sync/verify" && p.loseVerify.CompareAndSwap(true, false) {
+		http.Error(w, "connection lost", http.StatusBadGateway)
+		return
+	}
+	if p.dropAtPlan.Load() && req.URL.Path == "/v1/sync/plan" ||
+		p.dropAfterUpload.Load() && strings.HasPrefix(req.URL.Path, "/v1/sync/content/") {
 		p.lost.Store(true)
 	}
 	p.agent.Handler().ServeHTTP(w, req)
@@ -178,20 +189,19 @@ func (p *droppedPair) requireHubHolds(t *testing.T, content string) {
 	}
 }
 
-// requireFirstVersionInHistory asserts that some run moved the first version
-// into the hub's history.
-func (p *droppedPair) requireFirstVersionInHistory(t *testing.T) {
+// requireInHistory asserts that some run moved content into the hub's history.
+func (p *droppedPair) requireInHistory(t *testing.T, content string) {
 	t.Helper()
 	moved, err := filepath.Glob(filepath.Join(p.hubVol.Path, HistoryDirName, "run-*", droppedPath))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, abs := range moved {
-		if got, err := os.ReadFile(abs); err == nil && string(got) == firstVersion {
+		if got, err := os.ReadFile(abs); err == nil && string(got) == content {
 			return
 		}
 	}
-	t.Errorf("%q is in none of %v", firstVersion, moved)
+	t.Errorf("%q is in none of %v", content, moved)
 }
 
 // TestKilledSenderGoingBackSendsTheOldVersionAgain pins that a sync which dies
@@ -201,7 +211,7 @@ func TestKilledSenderGoingBackSendsTheOldVersionAgain(t *testing.T) {
 	p := newDroppedPair(t)
 	p.send(t, firstVersion)
 	p.sendAndDrop(t, secondVersion)
-	p.requireFirstVersionInHistory(t)
+	p.requireInHistory(t, firstVersion)
 
 	p.send(t, firstVersion)
 	p.requireHubHolds(t, firstVersion)
@@ -214,7 +224,7 @@ func TestKilledHubAgentLeavesNoRecordOfTheMovedVersion(t *testing.T) {
 	p.send(t, firstVersion)
 	p.sendAndDrop(t, secondVersion)
 	p.restartAgent(t)
-	p.requireFirstVersionInHistory(t)
+	p.requireInHistory(t, firstVersion)
 
 	p.send(t, firstVersion)
 	p.requireHubHolds(t, firstVersion)
@@ -248,13 +258,13 @@ func TestKillBetweenTheRecordAndTheMove(t *testing.T) {
 		p := stopped(t)
 		p.send(t, firstVersion)
 		p.requireHubHolds(t, firstVersion)
-		p.requireFirstVersionInHistory(t)
+		p.requireInHistory(t, firstVersion)
 	})
 	t.Run("the laptop sends the change again", func(t *testing.T) {
 		p := stopped(t)
 		p.send(t, secondVersion)
 		p.requireHubHolds(t, secondVersion)
-		p.requireFirstVersionInHistory(t)
+		p.requireInHistory(t, firstVersion)
 	})
 	t.Run("the hub indexes", func(t *testing.T) {
 		p := stopped(t)

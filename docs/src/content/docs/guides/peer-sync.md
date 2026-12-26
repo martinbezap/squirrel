@@ -68,6 +68,19 @@ volume is free. The files that arrived stay. Those still as they were sent are
 recorded in the index, and the next index run there picks up the rest. A sender
 that returns to an ended sync is refused and records its own run as `failed`.
 
+The sender may edit one of the files that arrived before it syncs again. The
+receiver takes that edit as an ordinary replacement, and keeps the version in
+between in its history, when it knows that its version came from this sender and
+is unchanged since. Without that knowledge the edit is a
+[conflict](#conflicts-and-the-contested-freeze):
+
+- the file was edited on the receiver, or removed and brought back there;
+- another machine put that version there, or wrote those bytes first;
+- the receiving agent was killed, and an index run there recorded the file, which
+  then counts as written on the receiver;
+- the new content is one the sender had before the version that arrived, as after
+  an undo, a copy of an older file, or a restore of the sender from a backup.
+
 Where a sync replaces a file, the receiver stops listing the old version in its
 index before it moves it to `.squirrel-history/run-<id>/`. A sync that stops
 before the new version arrives therefore leaves no record of a file that is
