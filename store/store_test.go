@@ -2378,8 +2378,9 @@ func TestFileRowScanInsertRoundTrip(t *testing.T) {
 
 // TestRecordConflictPreStage pins what the receiver records once a conflict's
 // old version lies at its preserved path: a present row there, beside the
-// superseded one at the original path, and that place on the contested mark the
-// same run raised. A mark of an earlier run keeps the place it has.
+// superseded one at the original path, and that place on the contested mark
+// which holds this version, also one a later run records. A copy of another
+// version leaves the mark's place alone.
 func TestRecordConflictPreStage(t *testing.T) {
 	s, err := Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
@@ -2400,7 +2401,9 @@ func TestRecordConflictPreStage(t *testing.T) {
 	if err := s.Upsert(ctx, row, nil); err != nil {
 		t.Fatalf("seed live row: %v", err)
 	}
-	if err := s.RaiseContested(ctx, ContestedPath{VolumeID: volID, Path: "doc.md", RaisedRunID: runID}); err != nil {
+	if err := s.RaiseContested(ctx, ContestedPath{
+		VolumeID: volID, Path: "doc.md", PreservedBlake3: priorBlake3, RaisedRunID: runID,
+	}); err != nil {
 		t.Fatalf("RaiseContested: %v", err)
 	}
 	if err := s.SupersedeLivePath(ctx, volID, runID, "doc.md"); err != nil {
@@ -2417,6 +2420,11 @@ func TestRecordConflictPreStage(t *testing.T) {
 	if err := s.RecordConflictPreStage(ctx, "doc.md", again, nil); err != nil {
 		t.Fatalf("RecordConflictPreStage of a later run: %v", err)
 	}
+	other := again
+	other.Path, other.Blake3 = ".squirrel-conflicts/run-11/doc.md", digest(0x02)
+	if err := s.RecordConflictPreStage(ctx, "doc.md", other, nil); err != nil {
+		t.Fatalf("RecordConflictPreStage of another version: %v", err)
+	}
 
 	history, err := s.ListHistoryByPath(ctx, volID, "doc.md")
 	if err != nil || len(history) != 1 || history[0].Status != StatusSuperseded {
@@ -2427,8 +2435,8 @@ func TestRecordConflictPreStage(t *testing.T) {
 		t.Fatalf("row of the preserved copy = (%+v, %v)", got, err)
 	}
 	mark, err := s.GetContestedPath(ctx, volID, "doc.md")
-	if err != nil || mark.PreservedAtPath != kept.Path {
-		t.Fatalf("contested mark = (%+v, %v), want the first copy's place", mark, err)
+	if err != nil || mark.PreservedAtPath != again.Path {
+		t.Fatalf("contested mark = (%+v, %v), want the later copy's place", mark, err)
 	}
 }
 

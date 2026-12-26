@@ -677,7 +677,7 @@ func (r *peerSyncRouter) collectContested(ctx context.Context, sess *peerSession
 			Path:               e.Path,
 			LiveBlake3Hex:      hexOrEmpty(latch.LiveBlake3),
 			PreservedBlake3Hex: hexOrEmpty(latch.PreservedBlake3),
-			PreservedAtPath:    latch.PreservedAtPath,
+			PreservedAtPath:    r.srv.store.PreservedPlace(ctx, latch),
 		})
 	}
 	return out, nil
@@ -1312,7 +1312,7 @@ func downgradeToConflict(entry *sessionEntry) {
 //     original path for the initiator's bytes.
 //  3. Insert the conflict-path row carrying the prior blake3 + prior
 //     provenance, so the losing version stays reachable by hash and by
-//     path, and name that path in the freeze.
+//     path, and name that path in a freeze an earlier plan raised.
 func (r *peerSyncRouter) preStageConflicts(ctx context.Context, sess *peerSession) error {
 	ctx = context.WithoutCancel(ctx)
 	confSubdir := filepath.Join(ConflictsDirName, "run-"+strconv.FormatInt(sess.receiverRunID, 10))
@@ -1342,6 +1342,7 @@ func (r *peerSyncRouter) preStageConflicts(ctx context.Context, sess *peerSessio
 			Path:            path,
 			LiveBlake3:      entry.blake3,
 			PreservedBlake3: entry.priorRow.Blake3,
+			PreservedAtPath: preservedRel,
 			PeerNodeID:      sess.peerNodeID,
 			RaisedRunID:     sess.receiverRunID,
 		}); err != nil {

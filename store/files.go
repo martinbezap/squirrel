@@ -572,8 +572,8 @@ func supersedeLiveRow(ctx context.Context, tx *sql.Tx, folderID int64, name stri
 }
 
 // RecordConflictPreStage records the copy a conflict has preserved: it inserts
-// conflictRow for it, and names its path in the contested mark the same run
-// raised on originalPath, so that the mark names a place once the copy is there.
+// conflictRow for it, and names its path in the contested mark on originalPath
+// which holds this version, whichever run raised it.
 // The caller has taken originalPath out of the live set and moved the file to
 // conflictRow.Path. prov becomes the content's origin only when the conflict
 // carries bytes never seen before (an out-of-band drift); known content keeps
@@ -599,8 +599,8 @@ func (s *Store) RecordConflictPreStage(ctx context.Context, originalPath string,
 		return err
 	}
 	if _, err := tx.ExecContext(ctx,
-		`UPDATE contested_paths SET preserved_at_path = ? WHERE volume_id = ? AND path = ? AND raised_run_id = ?`,
-		conflictRow.Path, conflictRow.VolumeID, originalPath, conflictRow.LastSeenRunID); err != nil {
+		`UPDATE contested_paths SET preserved_at_path = ? WHERE volume_id = ? AND path = ? AND preserved_blake3 = ?`,
+		conflictRow.Path, conflictRow.VolumeID, originalPath, conflictRow.Blake3); err != nil {
 		return fmt.Errorf("name the preserved copy of %q: %w", originalPath, err)
 	}
 	if err := forgetFolderHashesTx(ctx, tx, folderID); err != nil {

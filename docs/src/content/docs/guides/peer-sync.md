@@ -92,8 +92,9 @@ gone, and the next sync sends the file, in whichever version the sender holds by
 then. Where the new version conflicts with the old one, the receiver
 [freezes the path](#conflicts-and-the-contested-freeze) before it moves
 anything, so a sync that stops there leaves a conflict for you to resolve.
-`squirrel conflicts` names where the old version is preserved once the receiver
-has recorded it there. When a sync stopped before that, the column is empty, and
+`squirrel conflicts` on the receiver names where the old version is preserved
+once it is there. When a sync stopped before it moved the old version, the column
+shows `—`, and
 [`squirrel query <file> --history`](/squirrel/reference/cli/#squirrel-query) on
 the receiver lists the versions the path has had.
 
