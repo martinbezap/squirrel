@@ -224,7 +224,7 @@ CREATE TABLE remote_paths (
 		mtime_ns         INTEGER NOT NULL,
 		checksum_algo    TEXT,
 		checksum         TEXT,
-		verified_at_ns   INTEGER,
+		verified_at_ns   INTEGER, lost_run_id INTEGER REFERENCES runs(id),
 		FOREIGN KEY (folder_id, name, content_id) REFERENCES files (folder_id, name, content_id),
 		CHECK (state NOT IN ('committing', 'live') OR displaced_run_id IS NULL),
 		CHECK (state NOT IN ('displacing', 'displaced') OR displaced_run_id IS NOT NULL),

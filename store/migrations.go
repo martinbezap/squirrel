@@ -2598,9 +2598,10 @@ func migrateV34ToV35(ctx context.Context, db *sql.DB) error {
 
 // --- v35 → v36 ---
 
-// migrateV35ToV36 gives each upload record lost_run_id, the run that found its
-// copy gone or changed, and loss_acknowledged_at_ns, when an operator
-// acknowledged that loss. Both are NULL while no loss is known.
+// migrateV35ToV36 gives each upload record and mirror row lost_run_id, the run
+// that found its copy gone or changed, and each upload record
+// loss_acknowledged_at_ns, when an operator acknowledged that loss. Both are
+// NULL while no loss is known, and on a mirror row lost before this version.
 func migrateV35ToV36(ctx context.Context, db *sql.DB) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -2608,21 +2609,22 @@ func migrateV35ToV36(ctx context.Context, db *sql.DB) error {
 	}
 	defer tx.Rollback()
 
-	for _, table := range []string{"remote_objects", "remote_packs"} {
-		present, err := tableExists(ctx, tx, table)
+	const lostRun = `lost_run_id INTEGER REFERENCES runs(id)`
+	const acknowledged = `loss_acknowledged_at_ns INTEGER CHECK (loss_acknowledged_at_ns IS NULL OR lost_run_id IS NOT NULL)`
+	for _, add := range []struct{ table, column string }{
+		{"remote_objects", lostRun}, {"remote_objects", acknowledged},
+		{"remote_packs", lostRun}, {"remote_packs", acknowledged},
+		{"remote_paths", lostRun},
+	} {
+		present, err := tableExists(ctx, tx, add.table)
 		if err != nil {
 			return err
 		}
 		if !present {
 			continue
 		}
-		for _, column := range []string{
-			`lost_run_id INTEGER REFERENCES runs(id)`,
-			`loss_acknowledged_at_ns INTEGER CHECK (loss_acknowledged_at_ns IS NULL OR lost_run_id IS NOT NULL)`,
-		} {
-			if _, err := tx.ExecContext(ctx, `ALTER TABLE `+table+` ADD COLUMN `+column); err != nil {
-				return fmt.Errorf("migrate to schema v36: %w", err)
-			}
+		if _, err := tx.ExecContext(ctx, `ALTER TABLE `+add.table+` ADD COLUMN `+add.column); err != nil {
+			return fmt.Errorf("migrate to schema v36: %w", err)
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO schema_version (version) VALUES (36)`); err != nil {
