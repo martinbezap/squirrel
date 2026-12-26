@@ -92,6 +92,10 @@ index run stops with an error, a sync from another machine fails when it closes,
 and an offload stops with an error and deletes at most the file it was on. Run it
 again.
 
+A sync received from another machine also holds its volume on the receiving
+agent. [When a sync stops halfway](/squirrel/guides/peer-sync/#when-a-sync-stops-halfway)
+says how it comes free.
+
 ## Durability version vectors
 
 Each destination's durability is tracked as a **version vector** — per origin

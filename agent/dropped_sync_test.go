@@ -1,0 +1,467 @@
+package agent
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"sync/atomic"
+	"testing"
+
+	"github.com/zeebo/blake3"
+
+	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/index"
+	"github.com/mbertschler/squirrel/store"
+	squirrelsync "github.com/mbertschler/squirrel/sync"
+	"github.com/mbertschler/squirrel/syncproto"
+)
+
+const (
+	droppedPath   = "docs/report.txt"
+	firstVersion  = "first version"
+	secondVersion = "second version, longer"
+)
+
+// droppedPair is a laptop that syncs one folder to a hub agent over HTTP,
+// through a connection a test can lose once the hub has been asked to plan.
+type droppedPair struct {
+	hub, laptop       *store.Store
+	hubVol, laptopVol *config.Volume
+	live              *config.Live
+	node              *config.Node
+	agent             *Server
+	dropAtPlan, lost  atomic.Bool
+}
+
+func newDroppedPair(t *testing.T) *droppedPair {
+	t.Helper()
+	open := func(name string) *store.Store {
+		s, err := store.OpenWithOptions(filepath.Join(t.TempDir(), name+".db"), store.OpenOptions{NodeName: name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = s.Close() })
+		return s
+	}
+	p := &droppedPair{
+		hub:       open("hub"),
+		laptop:    open("laptop"),
+		hubVol:    &config.Volume{Name: "pics", Path: t.TempDir()},
+		laptopVol: &config.Volume{Name: "pics", Path: t.TempDir()},
+	}
+	p.live = config.NewLive(&config.Config{Volumes: map[string]*config.Volume{"pics": p.hubVol}})
+	p.startAgent(t)
+	ts := httptest.NewServer(p)
+	t.Cleanup(ts.Close)
+	endpoint, err := url.Parse(ts.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.node = &config.Node{Name: "hub", Endpoint: endpoint, Token: "test-token"}
+	return p
+}
+
+func (p *droppedPair) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	if p.lost.Load() {
+		http.Error(w, "connection lost", http.StatusBadGateway)
+		return
+	}
+	if p.dropAtPlan.Load() && req.URL.Path == "/v1/sync/plan" {
+		p.lost.Store(true)
+	}
+	p.agent.Handler().ServeHTTP(w, req)
+}
+
+func (p *droppedPair) startAgent(t *testing.T) {
+	t.Helper()
+	agent, err := New(Config{Listen: "127.0.0.1:0", Token: "test-token", Version: "test", Live: p.live}, p.hub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.agent = agent
+}
+
+// restartAgent leaves what a killed hub agent leaves to the next one, which
+// ends the orphaned run and removes its incoming folder as it starts.
+func (p *droppedPair) restartAgent(t *testing.T) {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := p.hub.AbortRunningRuns(ctx, "killed"); err != nil {
+		t.Fatal(err)
+	}
+	p.startAgent(t)
+	p.agent.removeLeftoverIncoming(ctx)
+}
+
+// edit gives the laptop's file new content and indexes it.
+func (p *droppedPair) edit(t *testing.T, content string) {
+	t.Helper()
+	abs := filepath.Join(p.laptopVol.Path, droppedPath)
+	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(abs, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := index.Index(context.Background(), p.laptop, p.laptopVol.Path, index.Options{Name: p.laptopVol.Name})
+	if err != nil || rep.Errors != 0 {
+		t.Fatalf("index = (%+v, %v)", rep, err)
+	}
+}
+
+func (p *droppedPair) push() (squirrelsync.Report, error) {
+	return squirrelsync.SyncNode(context.Background(), p.laptop, p.laptopVol, p.node, squirrelsync.Options{})
+}
+
+func (p *droppedPair) send(t *testing.T, content string) squirrelsync.Report {
+	t.Helper()
+	p.edit(t, content)
+	rep, err := p.push()
+	if err != nil || rep.Status != store.RunStatusSuccess {
+		t.Fatalf("sync = (%q, %v)", rep.Status, err)
+	}
+	return rep
+}
+
+// sendAndDrop syncs content over a connection that is lost with the reply to
+// /plan, so the hub hears nothing more of this sync.
+func (p *droppedPair) sendAndDrop(t *testing.T, content string) {
+	t.Helper()
+	p.edit(t, content)
+	p.dropAtPlan.Store(true)
+	if _, err := p.push(); err == nil {
+		t.Fatal("the sync went through a lost connection")
+	}
+	p.dropAtPlan.Store(false)
+	p.lost.Store(false)
+}
+
+func (p *droppedPair) hubHistory(t *testing.T) []store.FileRow {
+	t.Helper()
+	ctx := context.Background()
+	v, err := p.hub.GetVolumeByName(ctx, p.hubVol.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := p.hub.ListHistoryByPath(ctx, v.ID, droppedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rows
+}
+
+// liveOnHub returns the contents of the hub's live rows at the path.
+func (p *droppedPair) liveOnHub(t *testing.T) (live [][]byte) {
+	t.Helper()
+	for _, row := range p.hubHistory(t) {
+		if row.Status != store.StatusSuperseded {
+			live = append(live, row.Blake3)
+		}
+	}
+	return live
+}
+
+func (p *droppedPair) requireHubHolds(t *testing.T, content string) {
+	t.Helper()
+	got, err := os.ReadFile(filepath.Join(p.hubVol.Path, droppedPath))
+	if err != nil || string(got) != content {
+		t.Errorf("the hub's file = (%q, %v), want %q", got, err, content)
+	}
+	sum := blake3.Sum256([]byte(content))
+	if live := p.liveOnHub(t); len(live) != 1 || !bytesEqual(live[0], sum[:]) {
+		t.Errorf("the hub lists %x as live, want the one version %x", live, sum)
+	}
+}
+
+// requireFirstVersionInHistory asserts that some run moved the first version
+// into the hub's history.
+func (p *droppedPair) requireFirstVersionInHistory(t *testing.T) {
+	t.Helper()
+	moved, err := filepath.Glob(filepath.Join(p.hubVol.Path, HistoryDirName, "run-*", droppedPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, abs := range moved {
+		if got, err := os.ReadFile(abs); err == nil && string(got) == firstVersion {
+			return
+		}
+	}
+	t.Errorf("%q is in none of %v", firstVersion, moved)
+}
+
+// TestKilledSenderGoingBackSendsTheOldVersionAgain pins that a sync which dies
+// after the hub moved the old version away leaves no record of it, so that a
+// later sync of the old version puts the file back.
+func TestKilledSenderGoingBackSendsTheOldVersionAgain(t *testing.T) {
+	p := newDroppedPair(t)
+	p.send(t, firstVersion)
+	p.sendAndDrop(t, secondVersion)
+	p.requireFirstVersionInHistory(t)
+
+	p.send(t, firstVersion)
+	p.requireHubHolds(t, firstVersion)
+}
+
+// TestKilledHubAgentLeavesNoRecordOfTheMovedVersion is the same for a hub agent
+// killed between /plan and the upload.
+func TestKilledHubAgentLeavesNoRecordOfTheMovedVersion(t *testing.T) {
+	p := newDroppedPair(t)
+	p.send(t, firstVersion)
+	p.sendAndDrop(t, secondVersion)
+	p.restartAgent(t)
+	p.requireFirstVersionInHistory(t)
+
+	p.send(t, firstVersion)
+	p.requireHubHolds(t, firstVersion)
+}
+
+// TestKillBetweenTheRecordAndTheMove pins that a hub stopped with the old
+// version still at its path, and no longer listed, keeps its bytes whatever
+// comes next.
+func TestKillBetweenTheRecordAndTheMove(t *testing.T) {
+	stopped := func(t *testing.T) *droppedPair {
+		t.Helper()
+		p := newDroppedPair(t)
+		p.send(t, firstVersion)
+		latest, err := p.hub.ListRuns(context.Background(), store.ListRunsOpts{Descending: true, Limit: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		dst := filepath.Join(p.hubVol.Path, HistoryDirName, "run-"+strconv.FormatInt(latest[0].ID+1, 10), droppedPath)
+		blockMove(t, dst)
+		p.sendAndDrop(t, secondVersion)
+		p.restartAgent(t)
+		if err := os.RemoveAll(dst); err != nil {
+			t.Fatal(err)
+		}
+		if live := p.liveOnHub(t); len(live) != 0 {
+			t.Fatalf("the hub lists %x as live before the move", live)
+		}
+		return p
+	}
+	t.Run("the laptop goes back", func(t *testing.T) {
+		p := stopped(t)
+		p.send(t, firstVersion)
+		p.requireHubHolds(t, firstVersion)
+		p.requireFirstVersionInHistory(t)
+	})
+	t.Run("the laptop sends the change again", func(t *testing.T) {
+		p := stopped(t)
+		p.send(t, secondVersion)
+		p.requireHubHolds(t, secondVersion)
+		p.requireFirstVersionInHistory(t)
+	})
+	t.Run("the hub indexes", func(t *testing.T) {
+		p := stopped(t)
+		if _, err := index.Index(context.Background(), p.hub, p.hubVol.Path, index.Options{Name: p.hubVol.Name}); err != nil {
+			t.Fatal(err)
+		}
+		p.requireHubHolds(t, firstVersion)
+		if rep := p.send(t, secondVersion); len(rep.NodeConflicts) != 0 {
+			t.Errorf("the revived version conflicts: %+v", rep.NodeConflicts)
+		}
+		p.requireHubHolds(t, secondVersion)
+	})
+}
+
+// blockMove makes moving a file to dst fail, with a folder that holds something
+// in its place.
+func blockMove(t *testing.T, dst string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(dst, "in the way"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// planOne plans one file with the given content for sess.
+func (f *preStageFixture) planOne(sess *peerSession, path, content string) (syncproto.PlanResponse, error) {
+	return f.router.planSession(context.Background(), sess, []syncproto.IndexEntry{planEntry(path, content)})
+}
+
+func planEntry(path, content string) syncproto.IndexEntry {
+	return syncproto.IndexEntry{Path: path, Blake3Hex: blakeHex([]byte(content)), SizeBytes: int64(len(content))}
+}
+
+// TestStoppedPlanStillReportsAnEditOnTheHub pins that a plan which stops while
+// it works through the replaced files leaves an edit on the hub, not indexed
+// yet, to be reported by the next one.
+func TestStoppedPlanStillReportsAnEditOnTheHub(t *testing.T) {
+	ctx := context.Background()
+	f := newPreStageFixture(t)
+	f.seedIndexedFile(t, ctx, "doc.md", []byte(firstVersion))
+	f.seedIndexedFile(t, ctx, "video.bin", []byte(firstVersion))
+	if err := os.WriteFile(filepath.Join(f.vol.Path, "doc.md"), []byte("edited on the hub"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	unreadable := filepath.Join(f.vol.Path, "video.bin")
+	if err := errors.Join(os.Remove(unreadable), os.Mkdir(unreadable, 0o755)); err != nil {
+		t.Fatal(err)
+	}
+	entries := []syncproto.IndexEntry{planEntry("doc.md", secondVersion), planEntry("video.bin", secondVersion)}
+	if _, err := f.router.planSession(ctx, f.newSession(), entries); err == nil {
+		t.Fatal("the plan went past a file it cannot read")
+	}
+	if err := errors.Join(os.Remove(unreadable), os.WriteFile(unreadable, []byte(firstVersion), 0o644)); err != nil {
+		t.Fatal(err)
+	}
+
+	plan, err := f.router.planSession(ctx, f.freshSession(t, syncproto.ProtocolVersionContested), entries)
+	if err != nil || len(plan.Conflicts) != 1 || plan.Conflicts[0].Path != "doc.md" {
+		t.Errorf("conflicts = (%+v, %v), want the edited doc.md", plan.Conflicts, err)
+	}
+}
+
+// TestStoppedConflictStaysFrozen pins what a conflict leaves when the plan
+// stops after the freeze: the path is contested, no file that is gone is listed
+// as live, and a sender that went back to the old version is told the truth.
+func TestStoppedConflictStaysFrozen(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		name            string
+		stop            func(t *testing.T, f *preStageFixture, preserved string)
+		goneBack, again string
+	}{{
+		name: "before the row is taken out",
+		stop: func(t *testing.T, f *preStageFixture, _ string) {
+			if err := f.store.FinishRun(ctx, f.recvRun, store.RunStatusFailed, "ended by hand", 0); err != nil {
+				t.Fatal(err)
+			}
+		},
+		goneBack: syncproto.DispositionAlreadyCorrect, again: syncproto.DispositionConflict,
+	}, {
+		name: "before the move",
+		stop: func(t *testing.T, f *preStageFixture, preserved string) {
+			blockMove(t, filepath.Join(f.vol.Path, preserved))
+		},
+		goneBack: syncproto.DispositionContested, again: syncproto.DispositionTransfer,
+	}, {
+		name: "before the record",
+		stop: func(t *testing.T, f *preStageFixture, preserved string) {
+			f.seedLocalWrite(t, ctx, preserved, []byte("a row in the way"))
+		},
+		goneBack: syncproto.DispositionContested, again: syncproto.DispositionTransfer,
+	}}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newPreStageFixture(t)
+			f.seedLocalWrite(t, ctx, "doc.md", []byte(secondVersion))
+			tc.stop(t, f, ConflictsDirName+"/run-"+strconv.FormatInt(f.recvRun, 10)+"/doc.md")
+			if _, err := f.planOne(f.newSession(), "doc.md", "third version"); err == nil {
+				t.Fatal("the plan went through")
+			}
+
+			if _, err := f.store.GetContestedPath(ctx, f.volID, "doc.md"); err != nil {
+				t.Errorf("doc.md is not contested: %v", err)
+			}
+			_, statErr := os.Stat(filepath.Join(f.vol.Path, "doc.md"))
+			if _, err := f.store.GetByPath(ctx, f.volID, "doc.md"); errors.Is(statErr, os.ErrNotExist) && !store.IsNotFound(err) {
+				t.Errorf("doc.md is gone and still listed (%v)", err)
+			}
+			// The old version goes first: its plan moves nothing.
+			for _, next := range [][2]string{{secondVersion, tc.goneBack}, {"third version", tc.again}} {
+				plan, err := f.planOne(f.freshSession(t, syncproto.ProtocolVersionContested), "doc.md", next[0])
+				if err != nil || plan.Dispositions[0].Disposition != next[1] {
+					t.Errorf("%q = (%+v, %v), want %s", next[0], plan.Dispositions, err, next[1])
+				}
+			}
+		})
+	}
+}
+
+// TestDriftedSupersedeStillRecordsTheConflict pins that a file which changed on
+// the hub after it was indexed still ends as a recorded, contested conflict once
+// its old row has left the live set.
+func TestDriftedSupersedeStillRecordsTheConflict(t *testing.T) {
+	ctx := context.Background()
+	f := newPreStageFixture(t)
+	indexed, edited, incoming := []byte("as indexed"), []byte("edited on the hub"), []byte("from the laptop")
+	f.seedIndexedFile(t, ctx, "doc.md", indexed)
+	if err := os.WriteFile(filepath.Join(f.vol.Path, "doc.md"), edited, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	plan, err := f.router.planSession(ctx, f.newSession(), []syncproto.IndexEntry{
+		{Path: "doc.md", Blake3Hex: blakeHex(incoming), SizeBytes: int64(len(incoming))},
+	})
+	if err != nil || len(plan.Conflicts) != 1 {
+		t.Fatalf("plan = (%+v, %v), want one conflict", plan.Conflicts, err)
+	}
+
+	if _, err := f.store.GetByPath(ctx, f.volID, "doc.md"); !store.IsNotFound(err) {
+		t.Errorf("doc.md still has a live row (%v)", err)
+	}
+	preserved := plan.Conflicts[0].PreservedAtPath
+	row, err := f.store.GetByPath(ctx, f.volID, preserved)
+	sum := blake3.Sum256(edited)
+	if err != nil || row.Status != store.StatusPresent || !bytesEqual(row.Blake3, sum[:]) {
+		t.Fatalf("row of the preserved copy = (%+v, %v), want the edited bytes", row, err)
+	}
+	if row.OriginNodeID.Valid {
+		t.Errorf("the edited bytes carry the origin of the indexed ones: %+v", row.OriginNodeID)
+	}
+	latch, err := f.store.GetContestedPath(ctx, f.volID, "doc.md")
+	if err != nil || latch.PreservedAtPath != preserved || !bytesEqual(latch.PreservedBlake3, sum[:]) {
+		t.Errorf("contested mark = (%+v, %v), want the edited bytes at %s", latch, err, preserved)
+	}
+}
+
+// TestConflictIsRecordedAfterTheSenderLeaves pins that a file the hub has moved
+// aside is recorded there although its sender has disconnected.
+func TestConflictIsRecordedAfterTheSenderLeaves(t *testing.T) {
+	ctx := context.Background()
+	f := newPreStageFixture(t)
+	local := []byte("written on the hub")
+	f.seedLocalWrite(t, ctx, "doc.md", local)
+	sess := f.newSession()
+	entry := &sessionEntry{blake3: make([]byte, 32), disposition: syncproto.DispositionConflict}
+	existing, err := f.store.GetByPath(ctx, f.volID, "doc.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry.priorRow = &existing
+	sess.dispositions["doc.md"] = entry
+	sess.conflictOrder = []string{"doc.md"}
+	gone, leave := context.WithCancel(ctx)
+	leave()
+
+	if err := f.router.preStageConflicts(gone, sess); err != nil {
+		t.Fatalf("preStageConflicts: %v", err)
+	}
+
+	if _, err := f.store.GetByPath(ctx, f.volID, "doc.md"); !store.IsNotFound(err) {
+		t.Errorf("doc.md still has a live row (%v)", err)
+	}
+	preserved := ConflictsDirName + "/run-" + strconv.FormatInt(f.recvRun, 10) + "/doc.md"
+	if _, err := f.store.GetByPath(ctx, f.volID, preserved); err != nil {
+		t.Errorf("no row for the preserved copy: %v", err)
+	}
+}
+
+// TestEndedRunMovesNothing pins that /plan leaves the old version at its path
+// for a run that has ended, as `squirrel runs fail` ends one.
+func TestEndedRunMovesNothing(t *testing.T) {
+	ctx := context.Background()
+	f := newPreStageFixture(t)
+	f.seedIndexedFile(t, ctx, "doc.md", []byte(firstVersion))
+	if err := f.store.FinishRun(ctx, f.recvRun, store.RunStatusFailed, "ended by hand", 0); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := f.router.planSession(ctx, f.newSession(), []syncproto.IndexEntry{
+		{Path: "doc.md", Blake3Hex: blakeHex([]byte(secondVersion)), SizeBytes: int64(len(secondVersion))},
+	})
+	if !errors.Is(err, store.ErrAlreadyFinished) {
+		t.Errorf("planSession = %v, want ErrAlreadyFinished", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(f.vol.Path, "doc.md")); err != nil || string(got) != firstVersion {
+		t.Errorf("doc.md = (%q, %v), want it untouched", got, err)
+	}
+	if _, err := f.store.GetByPath(ctx, f.volID, "doc.md"); err != nil {
+		t.Errorf("doc.md lost its row: %v", err)
+	}
+}

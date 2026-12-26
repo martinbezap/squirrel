@@ -482,6 +482,9 @@ Exactly one positional — a run id. Only runs currently in status `running` may
 failed; it writes a `manual-fail` audit row and preserves the running row's
 file count. No flags.
 
+For a sync received from another machine, see [when a sync stops
+halfway](/squirrel/guides/peer-sync/#when-a-sync-stops-halfway).
+
 ---
 
 ## squirrel hooks

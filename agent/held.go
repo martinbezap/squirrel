@@ -108,27 +108,35 @@ func notHeld(why string) syncproto.HeldAnswer {
 	return syncproto.HeldAnswer{Why: why}
 }
 
-// heldOnDisk compares the file on disk with its index row. The content is read
-// only when the size matches and the time differs.
+// heldOnDisk compares the file on disk with its index row.
 func heldOnDisk(root *os.Root, row store.FileRow) syncproto.HeldAnswer {
-	const changed = "the file on its disk changed since it was indexed"
 	fi, err := root.Lstat(row.Path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return notHeld("the file is gone from its disk")
 	case err != nil:
 		return notHeld("it can't look at the file: " + err.Error())
-	case !fi.Mode().IsRegular() || fi.Size() != row.SizeBytes:
-		return notHeld(changed)
-	case fi.ModTime().UnixNano() == row.MtimeNs:
-		return syncproto.HeldAnswer{Held: true}
 	}
-	digest, err := hashOnDisk(filepath.Join(root.Name(), row.Path))
+	same, err := sameContent(fi, filepath.Join(root.Name(), row.Path), row.SizeBytes, row.MtimeNs, row.Blake3)
 	switch {
 	case err != nil:
 		return notHeld("it can't read the file: " + err.Error())
-	case !bytes.Equal(digest, row.Blake3):
-		return notHeld(changed)
+	case !same:
+		return notHeld("the file on its disk changed since it was indexed")
 	}
 	return syncproto.HeldAnswer{Held: true}
+}
+
+// sameContent reports whether abs, described by fi, is a regular file that still
+// holds the recorded content. The content is read only when the size matches and
+// the time differs, or none is recorded.
+func sameContent(fi fs.FileInfo, abs string, size, mtimeNs int64, digest []byte) (bool, error) {
+	if !fi.Mode().IsRegular() || fi.Size() != size {
+		return false, nil
+	}
+	if mtimeNs != 0 && fi.ModTime().UnixNano() == mtimeNs {
+		return true, nil
+	}
+	actual, err := hashOnDisk(abs)
+	return err == nil && bytes.Equal(actual, digest), err
 }

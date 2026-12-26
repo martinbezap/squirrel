@@ -752,7 +752,7 @@ func TestVerifyReportsMismatch(t *testing.T) {
 	}
 }
 
-// TestVolumeLockSerializesInFlightSyncs proves a second /begin
+// TestVolumeLockSerializesInFlightSyncs proves another sender's /begin
 // against the same volume while one is open returns 409, preventing
 // concurrent index commits that would race the per-volume invariant.
 func TestVolumeLockSerializesInFlightSyncs(t *testing.T) {
@@ -778,7 +778,7 @@ func TestVolumeLockSerializesInFlightSyncs(t *testing.T) {
 
 	_, err = client.begin(ctx, syncproto.BeginRequest{
 		Volume:            f.recvVol.Name,
-		InitiatorNodeName: initSelf.Name,
+		InitiatorNodeName: "another-sender",
 		InitiatorRunID:    2,
 	})
 	if err == nil {
