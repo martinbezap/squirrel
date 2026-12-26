@@ -132,6 +132,11 @@ func TestARestoredLaptopStaysAConflict(t *testing.T) {
 func (p *droppedPair) sendAndKill(t *testing.T, content string) {
 	t.Helper()
 	p.edit(t, content)
+	p.pushAndKill(t)
+}
+
+func (p *droppedPair) pushAndKill(t *testing.T) {
+	t.Helper()
 	p.dropAfterUpload.Store(true)
 	if _, err := p.push(); err == nil {
 		t.Fatal("the sync went through a lost connection")
@@ -229,7 +234,8 @@ func (p *droppedPair) requireConflict(t *testing.T, rep squirrelsync.Report, liv
 
 // TestOwnUnfinishedDeliveryNeedsItsOrigin pins what the hub asks of an edit
 // before it replaces a version delivered by a sync that never finished: the
-// sender's later run, and on both versions an origin that names the sender.
+// sender's later run, and a later version from the machine that introduced the
+// delivered one.
 func TestOwnUnfinishedDeliveryNeedsItsOrigin(t *testing.T) {
 	const arrivedRun, arrivedOrigin = 6, 3
 	cases := []struct {
@@ -252,7 +258,7 @@ func TestOwnUnfinishedDeliveryNeedsItsOrigin(t *testing.T) {
 			f := newPreStageFixture(t)
 			f.seedUnfinishedDelivery(t, ctx, "doc.md", []byte(firstVersion), arrivedRun, arrivedOrigin)
 			sess := f.newSession()
-			sess.initiatorNodeName, sess.correlatedRunID = "peerA", tc.session
+			sess.correlatedRunID = tc.session
 			entry := planEntry("doc.md", secondVersion)
 			entry.OriginNode, entry.OriginRun = tc.originNode, tc.originRun
 

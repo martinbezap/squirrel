@@ -44,11 +44,17 @@ type droppedPair struct {
 
 func newDroppedPair(t *testing.T) *droppedPair {
 	t.Helper()
+	return newPairFrom(t, openNamedStore(t, "laptop"), &config.Volume{Name: "pics", Path: t.TempDir()}, "hub")
+}
+
+// newPairFrom is a sender that syncs its folder to a new agent named receiver.
+func newPairFrom(t *testing.T, sender *store.Store, vol *config.Volume, receiver string) *droppedPair {
+	t.Helper()
 	p := &droppedPair{
-		hub:       openNamedStore(t, "hub"),
-		laptop:    openNamedStore(t, "laptop"),
-		hubVol:    &config.Volume{Name: "pics", Path: t.TempDir()},
-		laptopVol: &config.Volume{Name: "pics", Path: t.TempDir()},
+		hub:       openNamedStore(t, receiver),
+		laptop:    sender,
+		hubVol:    &config.Volume{Name: vol.Name, Path: t.TempDir()},
+		laptopVol: vol,
 	}
 	p.live = config.NewLive(&config.Config{Volumes: map[string]*config.Volume{"pics": p.hubVol}})
 	p.startAgent(t)
@@ -58,7 +64,7 @@ func newDroppedPair(t *testing.T) *droppedPair {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p.node = &config.Node{Name: "hub", Endpoint: endpoint, Token: "test-token"}
+	p.node = &config.Node{Name: receiver, Endpoint: endpoint, Token: "test-token"}
 	return p
 }
 
@@ -132,6 +138,11 @@ func (p *droppedPair) push() (squirrelsync.Report, error) {
 func (p *droppedPair) send(t *testing.T, content string) squirrelsync.Report {
 	t.Helper()
 	p.edit(t, content)
+	return p.pushOK(t)
+}
+
+func (p *droppedPair) pushOK(t *testing.T) squirrelsync.Report {
+	t.Helper()
 	rep, err := p.push()
 	if err != nil || rep.Status != store.RunStatusSuccess {
 		t.Fatalf("sync = (%q, %v)", rep.Status, err)

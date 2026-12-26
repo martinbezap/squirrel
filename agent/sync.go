@@ -1051,14 +1051,16 @@ func (r *peerSyncRouter) dispositionForExisting(ctx context.Context, sess *peerS
 }
 
 // replacesOwnDelivery reports whether entry is a later version of what this
-// initiator itself put at the path: the origin of both versions names it, the
-// incoming one was introduced later, and the run which last made the row
-// present is an earlier sync of its own. That run differs from the row's first
+// initiator itself put at the path: both versions were introduced on the same
+// node, the incoming one later, and the run which last made the row present is
+// an earlier sync of the initiator's. That run differs from the row's first
 // delivery when a version came back, which anyone can cause.
 func (r *peerSyncRouter) replacesOwnDelivery(ctx context.Context, sess *peerSession, existing store.FileRow, entry *sessionEntry) bool {
-	if entry.originNode != sess.initiatorNodeName ||
-		existing.OriginNodeID.Int64 != sess.peerNodeID ||
-		entry.originRun <= existing.OriginRunID.Int64 {
+	if !existing.OriginNodeID.Valid || entry.originRun <= existing.OriginRunID.Int64 {
+		return false
+	}
+	origin, err := r.srv.store.GetNodeByID(ctx, existing.OriginNodeID.Int64)
+	if err != nil || origin.Name != entry.originNode {
 		return false
 	}
 	placed, err := r.srv.store.GetRun(ctx, existing.StatusChangedRunID.Int64)
