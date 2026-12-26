@@ -51,6 +51,26 @@ picks up where this one stopped rather than starting over.
 Both ends must speak peer-sync protocol v4 or later. An older peer is refused
 with an upgrade instruction rather than silently degraded.
 
+## When a sync stops halfway
+
+The receiving machine holds a volume for one sync at a time and refuses a second
+one meanwhile. A sender can go away in the middle: the laptop's lid closes, the
+network drops, the process is killed. The receiving agent ends such a sync after
+an hour without a call from the sender. The run there is recorded `failed` with
+the reason, the files that arrived stay, and the volume is free for the next
+push. A sender that comes back late is refused and records its own run as
+`failed`.
+
+A slow sync carries on. A call the receiver is working on keeps the sync open
+however long it takes, and so does an upload that is still receiving bytes. An
+upload that receives none for an hour is broken off, so a sender that hangs with
+its connection open can hold the volume for two hours.
+
+To free the volume sooner, run
+[`squirrel runs fail <id>`](/squirrel/reference/cli/#squirrel-runs-fail) on the
+receiving machine with the id of its running sync. The agent ends the session
+within a minute, once no call of the sender is in progress.
+
 ## Watermark history
 
 ```sh

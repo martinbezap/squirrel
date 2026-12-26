@@ -296,6 +296,7 @@ bootstrap the household should run itself. Today's coverage:
 | Drift detection (`scan_interval`) | ✅ agent, hub |
 | Index snapshots local + ride-along | ✅ on every successful sync |
 | Durability pull after node sync | ✅ initiator side only |
+| Ending a peer push whose sender is gone | ✅ receiving agent, after an hour without a call |
 | Offsite fingerprint re-check (`verify_every`) | ✅ agent, per-destination or an `[agent]` default (F32) |
 | Applying a config edit | ✅ agent reloads it in place; an edit to the listener, credentials or scan loop latches the restart it still needs ([F9](friction-log.md)) |
 | Offload | ❌ manual by design; readiness shows on `status` and the TUI ([F17](friction-log.md)) |

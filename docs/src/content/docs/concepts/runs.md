@@ -90,7 +90,13 @@ the audit trail is erased.
 A run that has ended records no more files, except that an offload still records
 a file it was deleting at that moment. Should its process still be alive, an
 index run stops with an error, an offload stops with an error before it deletes
-another file, and a sync from another machine fails when it closes. Run it again.
+another file, and a sync from another machine fails. Run it again.
+
+A sync received from another machine also holds its volume on the receiving
+agent. Failing that run there frees the volume within a minute, once no call of
+the sender is in progress. The agent
+[ends such a sync itself](/squirrel/guides/peer-sync/#when-a-sync-stops-halfway)
+when its sender is gone.
 
 ## Durability version vectors
 

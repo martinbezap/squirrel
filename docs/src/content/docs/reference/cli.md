@@ -475,6 +475,11 @@ Exactly one positional — a run id. Only runs currently in status `running` may
 failed; it writes a `manual-fail` audit row and preserves the running row's
 file count. No flags.
 
+On the receiving side of a [peer
+sync](/squirrel/guides/peer-sync/#when-a-sync-stops-halfway), failing the
+running sync also frees its volume: the agent ends the session within a minute,
+once no call of the sender is in progress.
+
 ---
 
 ## squirrel hooks
