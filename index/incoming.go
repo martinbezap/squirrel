@@ -21,13 +21,20 @@ func IncomingDir(root string, runID int64) string {
 	return filepath.Join(root, StagingDirName, incomingPrefix+strconv.FormatInt(runID, 10))
 }
 
+// IncomingRunID returns the run whose IncomingDir is named name. ok is false for
+// any other name.
+func IncomingRunID(name string) (runID int64, ok bool) {
+	digits, found := strings.CutPrefix(name, incomingPrefix)
+	id, err := strconv.ParseUint(digits, 10, 63)
+	return int64(id), found && err == nil
+}
+
 // ReceivedRun returns the run whose IncomingDir path is, when the index knows it
 // as a peer-sync run that received into the volume. ok is false for every other
 // path.
 func ReceivedRun(ctx context.Context, s *store.Store, volumeID int64, root, path string) (run store.Run, ok bool, err error) {
-	digits, _ := strings.CutPrefix(filepath.Base(path), incomingPrefix)
-	runID, parseErr := strconv.ParseInt(digits, 10, 64)
-	if parseErr != nil || path != IncomingDir(root, runID) {
+	runID, named := IncomingRunID(filepath.Base(path))
+	if !named || path != IncomingDir(root, runID) {
 		return store.Run{}, false, nil
 	}
 	run, err = s.GetRun(ctx, runID)
