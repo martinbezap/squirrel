@@ -81,6 +81,10 @@ is unchanged since. Without that knowledge the edit is a
 - the new content is one the sender had before the version that arrived, as after
   an undo, a copy of an older file, or a restore of the sender from a backup.
 
+A file which changed on the receiver before the receiver had recorded it, as can
+happen after a sender that was killed, has no listed version to conflict with. The
+new version replaces it, and the changed file is kept under `.squirrel-history/`.
+
 Where a sync replaces a file, the receiver stops listing the old version in its
 index before it moves it to `.squirrel-history/run-<id>/`. A sync that stops
 before the new version arrives therefore leaves no record of a file that is
@@ -88,8 +92,8 @@ gone, and the next sync sends the file, in whichever version the sender holds by
 then. Where the new version conflicts with the old one, the receiver
 [freezes the path](#conflicts-and-the-contested-freeze) before it moves
 anything, so a sync that stops there leaves a conflict for you to resolve.
-`squirrel conflicts` names where the old version is preserved once it is there.
-When a sync stopped before that, the column is empty, and
+`squirrel conflicts` names where the old version is preserved once the receiver
+has recorded it there. When a sync stopped before that, the column is empty, and
 [`squirrel query <file> --history`](/squirrel/reference/cli/#squirrel-query) on
 the receiver lists the versions the path has had.
 
