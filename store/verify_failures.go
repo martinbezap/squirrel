@@ -48,7 +48,9 @@ type VerifyHistory struct {
 // destination pushed to before that has a copy on record. A reset of the
 // destination drops it. A successful pass drops it when it started after the
 // failure was recorded, and left nothing unchecked if the failure is about
-// files.
+// files. The records come in the order they were written, so a failure dated
+// later than a pass after it was recorded carries the time of a clock that was
+// ahead, and that pass counts as started after it.
 func (s *Store) VerifyHistory(ctx context.Context) (VerifyHistory, error) {
 	records, err := s.verifyAndResetRecords(ctx)
 	if err != nil {
@@ -89,7 +91,8 @@ func (h VerifyHistory) add(r verifyRecord) {
 		if !unchecked {
 			h.Checked[destination] = r.startedAtNs
 		}
-		if r.startedAtNs > before.RecordedAtNs && (!before.aboutFiles || !unchecked) {
+		after := r.startedAtNs > before.RecordedAtNs || before.RecordedAtNs > r.recordedAtNs
+		if after && (!before.aboutFiles || !unchecked) {
 			delete(h.Standing, destination)
 		}
 	}
