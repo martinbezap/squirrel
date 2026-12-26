@@ -75,65 +75,6 @@ func TestCLIConflictsListAndResolve(t *testing.T) {
 	}
 }
 
-// TestCLIConflictsNamesAPlaceWhileItIsThere: a mark raised for a sender names a
-// file of this machine, shown only while it is there. A mark copied from a
-// destination names a file over there and is shown as recorded.
-func TestCLIConflictsNamesAPlaceWhileItIsThere(t *testing.T) {
-	src := t.TempDir()
-	writeTestFile(t, filepath.Join(src, "a.txt"), "hello")
-	f := writeConfigFor(t, map[string]string{"src": src})
-	runCLI(t, "--config", f.configPath, "index", "src")
-	raiseTestContested(t, f.dbPath, "src", "a.txt")
-	raiseContestedFromDestination(t, f.dbPath, "src", "b.txt")
-	const here, there = ".squirrel-conflicts/run-a.txt", ".squirrel-conflicts/run-b.txt"
-
-	out := runCLI(t, "--config", f.configPath, "conflicts")
-	if strings.Contains(out, here) || !strings.Contains(out, there) {
-		t.Fatalf("listing = %q, want only the place on the destination", out)
-	}
-
-	if err := os.MkdirAll(filepath.Join(src, ".squirrel-conflicts"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	writeTestFile(t, filepath.Join(src, here), "the old version")
-	if out := runCLI(t, "--config", f.configPath, "conflicts"); !strings.Contains(out, here) {
-		t.Fatalf("listing = %q, want the place of the file", out)
-	}
-	if out := runCLI(t, "--config", f.configPath, "conflicts", "resolve", "src", "a.txt"); !strings.Contains(out, here) {
-		t.Fatalf("resolve output = %q, want the place of the file", out)
-	}
-}
-
-// raiseContestedFromDestination freezes one path the way a push does, which
-// mirrors the mark of the destination it pushes to.
-func raiseContestedFromDestination(t *testing.T, dbPath, volumeName, relPath string) {
-	t.Helper()
-	s, err := store.OpenWithOptions(dbPath, store.OpenOptions{})
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	defer s.Close()
-	ctx := context.Background()
-	vol, err := s.GetVolumeByName(ctx, volumeName)
-	if err != nil {
-		t.Fatalf("GetVolumeByName %q: %v", volumeName, err)
-	}
-	hub, err := s.GetOrCreatePeerNode(ctx, "hub", "http://hub.invalid:8000", true)
-	if err != nil {
-		t.Fatalf("GetOrCreatePeerNode: %v", err)
-	}
-	run, err := s.BeginIndexRun(ctx, store.RunKindIndex, vol.ID, false)
-	if err != nil {
-		t.Fatalf("BeginIndexRun: %v", err)
-	}
-	if err := s.RaiseContested(ctx, store.ContestedPath{
-		VolumeID: vol.ID, Path: relPath, PreservedAtPath: ".squirrel-conflicts/run-" + relPath,
-		PeerNodeID: hub.ID, RaisedRunID: run,
-	}); err != nil {
-		t.Fatalf("RaiseContested: %v", err)
-	}
-}
-
 // TestCLIRunsContestedReminder covers the reminder beneath `squirrel runs`:
 // it names volumes (never the internal id) and, under --volume, scopes to
 // that volume rather than listing freezes on unrelated ones.

@@ -4,8 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 )
 
@@ -219,32 +217,6 @@ func scanContestedPath(scan func(...any) error) (ContestedPath, error) {
 	c.PreservedAtPath = prsvd.String
 	c.PeerNodeID = peerID.Int64
 	return c, nil
-}
-
-// PreservedPlace is where the version a freeze preserved can be found, or ""
-// while it can't. A mark raised for a sender into this machine names a file
-// here, so it counts while that file is there. A mark copied from a destination
-// names a file on that machine and counts as recorded.
-func (s *Store) PreservedPlace(ctx context.Context, c ContestedPath) string {
-	if c.PreservedAtPath == "" || s.isDestination(ctx, c.PeerNodeID) {
-		return c.PreservedAtPath
-	}
-	volume, err := s.GetVolumeByID(ctx, c.VolumeID)
-	if err != nil {
-		return ""
-	}
-	info, err := os.Lstat(filepath.Join(volume.Path, filepath.FromSlash(c.PreservedAtPath)))
-	if err != nil || !info.Mode().IsRegular() {
-		return ""
-	}
-	return c.PreservedAtPath
-}
-
-// isDestination reports whether this machine pushes to the node, which its
-// endpoint says: a node which only sends here is recorded under a placeholder.
-func (s *Store) isDestination(ctx context.Context, nodeID int64) bool {
-	node, err := s.GetNodeByID(ctx, nodeID)
-	return err == nil && node.Endpoint.Valid && node.Endpoint.String != placeholderEndpoint(node.Name)
 }
 
 // nullBlob renders a digest for an INSERT bind: an empty slice becomes a

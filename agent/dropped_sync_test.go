@@ -380,7 +380,7 @@ func TestStoppedConflictStaysFrozen(t *testing.T) {
 			if err != nil {
 				t.Errorf("doc.md is not contested: %v", err)
 			}
-			if at := f.store.PreservedPlace(ctx, latch); at != "" {
+			if at := latch.PreservedAtPath; at != "" {
 				if got, err := os.ReadFile(filepath.Join(f.vol.Path, at)); string(got) != secondVersion {
 					t.Errorf("the conflict names %q for the old version, which holds (%q, %v)", at, got, err)
 				}

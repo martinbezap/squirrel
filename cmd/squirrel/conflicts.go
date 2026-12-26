@@ -58,9 +58,6 @@ func runConflicts(cmd *cobra.Command) error {
 		return err
 	}
 	nodes := loadContestedNodeNames(cmd, s, contested)
-	for i := range contested {
-		contested[i].PreservedAtPath = s.PreservedPlace(cmd.Context(), contested[i])
-	}
 	return printContested(out, contested, volumes, nodes)
 }
 

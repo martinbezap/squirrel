@@ -575,9 +575,6 @@ func loadDashboardData(ctx context.Context, s *store.Store, cfg *config.Config, 
 	if err != nil {
 		return dashboardData{}, fmt.Errorf("list contested paths: %w", err)
 	}
-	for i := range contested {
-		contested[i].PreservedAtPath = s.PreservedPlace(ctx, contested[i])
-	}
 	var coverage status.Report
 	if cfg != nil {
 		if coverage, err = status.BuildWithOptions(ctx, s, cfg, status.Options{KnownTallies: tallies}); err != nil {

@@ -69,7 +69,6 @@ func runConflictsResolve(cmd *cobra.Command, volumeName, relPath string) error {
 		// freeze is gone either way, the outcome the operator asked for.
 		return fmt.Errorf("path %q in volume %q is not contested", relPath, volumeName)
 	}
-	latch.PreservedAtPath = s.PreservedPlace(cmd.Context(), latch)
 	printResolved(cmd, volumeName, relPath, latch)
 	return nil
 }

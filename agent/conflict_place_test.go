@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"strconv"
 	"testing"
 
 	"github.com/mbertschler/squirrel/store"
@@ -22,25 +21,6 @@ func (f *preStageFixture) requireMarkNames(t *testing.T, place string) {
 	if got, err := os.ReadFile(filepath.Join(f.vol.Path, place)); string(got) != secondVersion {
 		t.Errorf("%q holds (%q, %v), want the version from the hub", place, got, err)
 	}
-}
-
-func (f *preStageFixture) preservedPlace() string {
-	return ConflictsDirName + "/run-" + strconv.FormatInt(f.recvRun, 10) + "/doc.md"
-}
-
-// TestMarkNamesACopyWhichWasNeverRecorded pins the place of a conflict whose
-// agent stopped between the move and the record.
-func TestMarkNamesACopyWhichWasNeverRecorded(t *testing.T) {
-	ctx := context.Background()
-	f := newPreStageFixture(t)
-	f.seedLocalWrite(t, ctx, "doc.md", []byte(secondVersion))
-	f.seedLocalWrite(t, ctx, f.preservedPlace(), []byte("a row in the way"))
-
-	if _, err := f.planOne(f.newSession(), "doc.md", "third version"); err == nil {
-		t.Fatal("the plan went through")
-	}
-
-	f.requireMarkNames(t, f.preservedPlace())
 }
 
 // TestMarkFollowsACopyWhichALaterSyncMoved pins the place of a conflict whose
