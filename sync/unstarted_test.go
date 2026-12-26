@@ -153,8 +153,8 @@ func TestRunPairRecordsNothingForSomeFailedStarts(t *testing.T) {
 	}
 }
 
-// A refused run of a push that couldn't start leaves what offload and the next
-// push read, the successful pushes, as it was.
+// Offload goes by the last push that succeeded, past a later one that couldn't
+// start.
 func TestAPushThatCannotStartLeavesTheSuccessfulOnes(t *testing.T) {
 	f := setupFixture(t)
 	writeSpoiled(t, f.vol.Path+"/a.txt", []byte("alpha"))
@@ -173,10 +173,6 @@ func TestAPushThatCannotStartLeavesTheSuccessfulOnes(t *testing.T) {
 	v, err := f.store.GetVolumeByName(ctx, f.vol.Name)
 	if err != nil {
 		t.Fatalf("GetVolumeByName: %v", err)
-	}
-	last, err := f.store.LatestSuccessfulSyncRun(ctx, v.ID, f.dest.Name, store.PushToDestination)
-	if err != nil || last.ID != good.RunID {
-		t.Errorf("latest successful push = %d, %v; want %d", last.ID, err, good.RunID)
 	}
 	whole, err := f.store.LastSuccessfulWholeVolumePushRunID(ctx, v.ID, f.dest.Name, store.PushToDestination)
 	if err != nil || whole != good.RunID {

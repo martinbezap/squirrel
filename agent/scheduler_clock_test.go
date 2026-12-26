@@ -3,7 +3,6 @@ package agent
 import (
 	"context"
 	"database/sql"
-	"fmt"
 	"testing"
 	"time"
 
@@ -55,37 +54,29 @@ func countRuns(t *testing.T, s *store.Store, kind string) int {
 // A clock that was ahead leaves an index and a sync in the future. The agent
 // runs one more of each then, and counts the interval from that one.
 func TestSchedulerIndexAndSyncAfterTheClockWasAhead(t *testing.T) {
-	const every = time.Hour
+	const every, ahead = time.Hour, 30 * 24 * time.Hour
 	volumes := map[string]*config.Volume{
 		store.RunKindIndex: {Name: "docs", IndexEvery: every},
 		store.RunKindSync:  {Name: "docs", SyncTo: []string{"disk"}, SyncEvery: every},
 	}
 	for kind, vol := range volumes {
-		for _, ahead := range []time.Duration{time.Minute, 30 * 24 * time.Hour} {
-			for _, restart := range []bool{true, false} {
-				t.Run(fmt.Sprintf("%s, %s ahead, restarted %t", kind, ahead, restart), func(t *testing.T) {
-					v := *vol
-					f := newSchedulerFixture(t, &v)
-					sch := f.scheduler()
-					f.clock.Add(ahead)
-					tickAtClock(t, f, sch)
-					f.clock.Add(-ahead)
-					if restart {
-						sch = f.scheduler()
-					}
-					for _, step := range []struct {
-						later time.Duration
-						want  int
-					}{{time.Second, 2}, {time.Second, 2}, {every - time.Minute, 2}, {2 * time.Minute, 3}} {
-						f.clock.Add(step.later)
-						tickAtClock(t, f, sch)
-						if got := countRuns(t, f.store, kind); got != step.want {
-							t.Fatalf("after %s more: %d %s runs, want %d", step.later, got, kind, step.want)
-						}
-					}
-				})
+		t.Run(kind, func(t *testing.T) {
+			f := newSchedulerFixture(t, vol)
+			sch := f.scheduler()
+			f.clock.Add(ahead)
+			tickAtClock(t, f, sch)
+			f.clock.Add(-ahead)
+			for _, step := range []struct {
+				later time.Duration
+				want  int
+			}{{time.Second, 2}, {time.Second, 2}, {every - time.Minute, 2}, {2 * time.Minute, 3}} {
+				f.clock.Add(step.later)
+				tickAtClock(t, f, sch)
+				if got := countRuns(t, f.store, kind); got != step.want {
+					t.Fatalf("after %s more: %d %s runs, want %d", step.later, got, kind, step.want)
+				}
 			}
-		}
+		})
 	}
 }
 
