@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"path"
 	"slices"
@@ -31,6 +32,7 @@ type mirrorHandler struct {
 	*destinationRoot
 	vol      *config.Volume
 	progress func(runevents.Progress) // this push's Options.Progress
+	lock     io.Closer                // the volume's tree, held from reconcile until Push returns
 }
 
 func (h *mirrorHandler) TargetName() string { return h.dest.Name }
@@ -44,6 +46,7 @@ func (h *mirrorHandler) Push(ctx context.Context, opts Options) (Report, error) 
 		return rep, fmt.Errorf("destination %q: %d transport call(s) an earlier push gave up on have not returned — the disk or server may be hung; wait, or restart squirrel once it is reachable again", h.dest.Name, n)
 	}
 	h.progress = opts.Progress
+	defer h.unlockTree()
 	defer h.close()
 	return pushThrough(ctx, pushTarget{store: h.store, vol: h.vol, dest: h.dest}, h, opts)
 }

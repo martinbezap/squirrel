@@ -51,6 +51,45 @@ picks up where this one stopped rather than starting over.
 Both ends must speak peer-sync protocol v4 or later. An older peer is refused
 with an upgrade instruction rather than silently degraded.
 
+## When a sync stops halfway
+
+The receiving machine holds a volume for one sync at a time and refuses a second
+one meanwhile. A sender can go away in the middle: the laptop's lid closes, the
+network drops, the process is killed.
+
+When that sender starts a new sync of the volume, the receiving agent ends the
+old one at once and goes on with the new one. While a call of the old sync is
+still being worked on, the new one is refused instead. A new sync from another
+sender never ends it. Without a new sync, the agent ends the old one after an
+hour without a call.
+
+Either way the run on the receiver is recorded `failed` with the reason, and the
+volume is free. The files that arrived stay. Those still as they were sent are
+recorded in the index, and the next index run there picks up the rest. A sender
+that returns to an ended sync is refused and records its own run as `failed`.
+
+Where a sync replaces a file, the receiver stops listing the old version in its
+index before it moves it to `.squirrel-history/run-<id>/`. A sync that stops
+before the new version arrives therefore leaves no record of a file that is
+gone, and the next sync sends the file, in whichever version the sender holds by
+then. Where the new version conflicts with the old one, the receiver
+[freezes the path](#conflicts-and-the-contested-freeze) before it moves
+anything, so a sync that stops there leaves a conflict for you to resolve.
+
+A slow sync carries on. A call the receiver is working on keeps the sync open
+however long it takes, and so does an upload that is still receiving bytes. An
+upload that receives none for an hour is broken off, so a sender that hangs with
+its connection open can hold the volume for two hours.
+
+To free the volume sooner, run
+[`squirrel runs fail <id>`](/squirrel/reference/cli/#squirrel-runs-fail) on the
+receiving machine with the id of its running sync. The agent ends the session
+within a minute, once no call of the sender is in progress.
+
+A `squirrel sync` that was killed also leaves its run `running` on the sender,
+which refuses a new sync until that run is ended: by the sender's agent at its
+next start, or by `squirrel runs fail` there.
+
 ## Watermark history
 
 ```sh

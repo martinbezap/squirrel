@@ -295,22 +295,29 @@ func (i *indexer) beginRun() error {
 // DryRun mode. The terminal status is derived from the fatal error (if any)
 // and the per-file error count: a fatal failure yields 'failed', per-file
 // errors with a clean walk yield 'partial', and an entirely clean run yields
-// 'success'.
+// 'success'. A fatal failure of a cancelled run yields 'aborted', which leaves
+// its cadence window open.
 //
 // file_count is everything the walk considered; changed_count narrows that
 // to the observations this run actually recorded — a new path, a path whose
 // content was superseded, or a path that went missing. An all-unchanged
 // re-index therefore reads as the no-op it is, instead of reporting the
 // whole volume (#182).
+//
+// The row is written also after Ctrl-C has cancelled the run's context: a run
+// left 'running' holds back later runs on the volume.
 func (i *indexer) finishRun(report *Report, fatalErr error) {
 	report.RunID = i.runID
 	if i.opts.DryRun || i.runID == 0 {
 		return
 	}
 	status, errMsg := runStatus(report, fatalErr)
+	if fatalErr != nil && i.ctx.Err() != nil {
+		status = store.RunStatusAborted
+	}
 	fileCount := int64(report.Added + report.Modified + report.Unchanged)
 	changed := int64(report.Added + report.Modified + report.Missing)
-	if err := i.store.FinishRunChanged(i.ctx, i.runID, status, errMsg, fileCount, changed); err != nil {
+	if err := i.store.FinishRunChanged(context.WithoutCancel(i.ctx), i.runID, status, errMsg, fileCount, changed); err != nil {
 		// Surface as a per-run error rather than swallowing silently. The
 		// outer caller has already accepted a report and a fatal error (if
 		// any); we can only append.
@@ -381,6 +388,9 @@ func (i *indexer) visit(path string, d os.DirEntry, walkErr error) error {
 	if !d.IsDir() && (d.Name() == volmark.MarkerName || d.Name() == volmark.TempName) && filepath.Dir(path) == i.absRoot {
 		return nil
 	}
+	if d.IsDir() {
+		return i.enterDir(path)
+	}
 	if !shouldIndex(d) {
 		return nil
 	}
@@ -400,6 +410,20 @@ func (i *indexer) visit(path string, d os.DirEntry, walkErr error) error {
 		sizeBytes: fi.Size(),
 		mtimeNs:   fi.ModTime().UnixNano(),
 	})
+}
+
+// enterDir keeps the walk out of the folders that hold what the agent is
+// receiving, or was receiving when it was killed.
+func (i *indexer) enterDir(path string) error {
+	_, received, err := ReceivedRun(i.ctx, i.store, i.volumeID, i.absRoot, path)
+	if err != nil {
+		i.sendErr(fmt.Errorf("look up the run of %s: %w", path, err))
+		return filepath.SkipDir
+	}
+	if received {
+		return filepath.SkipDir
+	}
+	return nil
 }
 
 // shouldIndex reports whether the entry is a regular file (not a directory,

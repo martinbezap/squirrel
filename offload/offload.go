@@ -90,8 +90,8 @@ const (
 	// newer than the index, so the file was skipped. Re-index, re-sync,
 	// and re-run to offload it.
 	OutcomeDrift
-	// OutcomeError: an operational failure (open, unlink, or the status
-	// flip) left this file unprocessed; details in Detail.
+	// OutcomeError: an operational failure, such as a failed open or unlink,
+	// kept the file from being offloaded; details in Detail.
 	OutcomeError
 )
 
@@ -198,7 +198,7 @@ func Offload(ctx context.Context, s *store.Store, root string, opts Options) (re
 	report.RunID = runID
 	defer func() { finishRun(context.WithoutCancel(ctx), s, runID, &report, err) }()
 
-	err = offloadFiles(ctx, s, a, root, vol.ID, runID, candidates, &report)
+	err = offloadFiles(ctx, s, a, root, runID, candidates, &report)
 	report.summarise(opts.Require)
 	return report, err
 }
@@ -373,9 +373,8 @@ func beginRun(ctx context.Context, s *store.Store, volumeID int64, volumeName st
 	return runID, nil
 }
 
-// errStopped ends a whole offload at a file's unlink: the gate or the run can't
-// be read, or the run can't be seen to be open. Other machines are told that
-// files are being freed only while it is.
+// errStopped ends a whole offload at a file's unlink: the gate can't be read,
+// or the file can't be recorded offloaded, which takes an open run.
 var errStopped = errors.New("offload stopped")
 
 // gateRefusal keeps a file that the gate refuses after it passed with its batch.
@@ -383,9 +382,10 @@ type gateRefusal []Failure
 
 func (gateRefusal) Error() string { return "the gate refuses the file" }
 
-// mayUnlink is asked once a file is hashed, about what can have changed since
-// its batch was judged: the proof of the file and the run.
-func mayUnlink(ctx context.Context, g *gate, runID int64, row store.FileRow) error {
+// markForUnlink is asked once a file is hashed. It judges the proof of the file
+// again, which can have changed since its batch was judged, and records the
+// file offloaded.
+func markForUnlink(ctx context.Context, g *gate, runID int64, row store.FileRow) error {
 	failures, err := g.check(ctx, row)
 	if err != nil {
 		return fmt.Errorf("%w: gate %s: %w", errStopped, row.Path, err)
@@ -393,17 +393,12 @@ func mayUnlink(ctx context.Context, g *gate, runID int64, row store.FileRow) err
 	if len(failures) > 0 {
 		return gateRefusal(failures)
 	}
-	return requireRunOpen(ctx, g.store, runID)
-}
-
-func requireRunOpen(ctx context.Context, s *store.Store, runID int64) error {
-	run, err := s.GetRun(ctx, runID)
-	if err != nil {
-		return fmt.Errorf("%w: read offload run %d: %w", errStopped, runID, err)
-	}
-	if run.Status != store.RunStatusRunning {
-		return fmt.Errorf("%w: run %d was ended from outside and is now %s; run offload again",
-			errStopped, runID, run.Status)
+	err = g.store.MarkOffloaded(ctx, g.volumeID, row.Path, row.ContentID, runID)
+	switch {
+	case errors.Is(err, store.ErrAlreadyFinished):
+		return fmt.Errorf("%w: run %d was ended from outside; run offload again", errStopped, runID)
+	case err != nil:
+		return fmt.Errorf("%w: %w", errStopped, err)
 	}
 	return nil
 }
@@ -431,14 +426,14 @@ func finishRun(ctx context.Context, s *store.Store, runID int64, report *Report,
 }
 
 // offloadFiles is the real-run body. Each batch is judged, and its machines
-// asked, before its files go. A file that passed is verified on disk and judged
-// once more, is unlinked, and only then has its row flipped present →
-// offloaded with last_seen_run_id = the offload run. The unlink-then-flip order
-// means an 'offloaded' row is always the record of a deletion that actually
-// happened; a crash in the window between the two leaves a 'present' row whose
-// file is gone, which the next index run surfaces as 'missing' — a loud,
-// truthful drift signal for an unrecorded but durability-gated deletion.
-func offloadFiles(ctx context.Context, s *store.Store, a *asker, root string, volumeID, runID int64, candidates []store.FileRow, report *Report) error {
+// asked, before its files go. A file that passed is verified on disk, judged
+// once more, flipped present → offloaded with last_seen_run_id = the offload
+// run, and then unlinked. The record comes before the unlink, so that whatever
+// stops this process, the file is on disk or recorded offloaded. A process that
+// dies between the two leaves an 'offloaded' row whose file is on disk, which
+// the next index run records 'present' again. Ctrl-C finishes the file in hand
+// and stops the offload before the next.
+func offloadFiles(ctx context.Context, s *store.Store, a *asker, root string, runID int64, candidates []store.FileRow, report *Report) error {
 	dir, err := os.OpenRoot(root)
 	if err != nil {
 		return fmt.Errorf("open volume root: %w", err)
@@ -446,6 +441,7 @@ func offloadFiles(ctx context.Context, s *store.Store, a *asker, root string, vo
 	defer func() { _ = dir.Close() }()
 
 	buf := make([]byte, hashReadBufferSize)
+	inHand := context.WithoutCancel(ctx)
 	for batch := range slices.Chunk(candidates, heldBatchFiles) {
 		failures, err := a.refusals(ctx, batch)
 		if err != nil {
@@ -459,7 +455,9 @@ func offloadFiles(ctx context.Context, s *store.Store, a *asker, root string, vo
 				report.record(FileResult{Path: row.Path, Outcome: OutcomeNotDurable, Failures: failures[i]})
 				continue
 			}
-			drift, opErr := verifyAndRemove(dir, row, buf, func() error { return mayUnlink(ctx, a.gate, runID, row) })
+			drift, opErr := verifyAndRemove(dir, row, buf,
+				func() error { return markForUnlink(inHand, a.gate, runID, row) },
+				func() error { return s.UnmarkOffloaded(inHand, row, runID) })
 			var refused gateRefusal
 			switch {
 			case errors.As(opErr, &refused):
@@ -472,12 +470,6 @@ func offloadFiles(ctx context.Context, s *store.Store, a *asker, root string, vo
 				continue
 			case drift != "":
 				report.record(FileResult{Path: row.Path, Outcome: OutcomeDrift, Detail: drift})
-				continue
-			}
-			if err := s.MarkOffloaded(ctx, volumeID, row.Path, row.ContentID, runID); err != nil {
-				report.record(FileResult{Path: row.Path, Outcome: OutcomeError, Detail: fmt.Sprintf(
-					"bytes removed but the status flip failed — the next index run will report the path as missing: %v", err),
-				})
 				continue
 			}
 			report.record(FileResult{Path: row.Path, Outcome: OutcomeOffloaded})

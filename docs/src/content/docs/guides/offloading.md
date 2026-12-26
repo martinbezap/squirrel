@@ -317,7 +317,19 @@ more for the file at the same point, so a proof that `squirrel verify` withdraws
 while offload runs keeps the file.
 
 Offloaded files flip `present → offloaded` in the index under one `kind='offload'`
-run. The indexer treats an offloaded row's on-disk absence as expected (it never
+run. Each file is recorded first and deleted after that, and a file that stays
+gets its record back as it was. Ctrl-C finishes the file in hand and stops before
+the next. So after Ctrl-C, or when the process is killed, every file is on disk
+or recorded `offloaded`, and [`restore`](/squirrel/guides/restore/) brings the
+deleted ones back.
+
+A killed offload can leave one file on disk that is already recorded
+`offloaded`. Its run stays open until the agent's next start or
+[`squirrel runs fail`](/squirrel/reference/cli/#squirrel-runs-fail) ends it. The
+next [`index`](/squirrel/guides/indexing/) then records the file `present`, and
+after the next sync offload can free it.
+
+The indexer treats an offloaded row's on-disk absence as expected (it never
 becomes `missing`), and re-acquiring the bytes
 ([restore](/squirrel/guides/restore/), or copy-back) flips the row back to
 `present` at the next index.

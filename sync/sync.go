@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/index"
 	"github.com/mbertschler/squirrel/runevents"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
@@ -433,15 +435,29 @@ func finishRunRow(ctx context.Context, s *store.Store, runID int64, status, errM
 // volume already contains a literal .squirrel-history or .squirrel-staging
 // directory. A push leaves them out so they can't pollute the destination
 // tree, but the user should know that some local content
-// is being silently skipped under a reserved name.
+// is being silently skipped under a reserved name. A staging directory with
+// nothing but what the agent is receiving is squirrel's own.
 func historyDirInSourceWarning(vol *config.Volume) string {
 	for _, dir := range []string{HistoryDirName, StagingDirName} {
-		if _, err := os.Stat(filepath.Join(vol.Path, dir)); err == nil {
-			return fmt.Sprintf("volume %q contains a reserved %s/ directory in its source tree — its contents will not be uploaded; rename or move the directory if you want it synced",
-				vol.Name, dir)
+		path := filepath.Join(vol.Path, dir)
+		if _, err := os.Stat(path); err != nil {
+			continue
 		}
+		if dir == StagingDirName && holdsOnlyIncoming(path) {
+			continue
+		}
+		return fmt.Sprintf("volume %q contains a reserved %s/ directory in its source tree — its contents will not be uploaded; rename or move the directory if you want it synced",
+			vol.Name, dir)
 	}
 	return ""
+}
+
+func holdsOnlyIncoming(staging string) bool {
+	entries, err := os.ReadDir(staging)
+	return err == nil && !slices.ContainsFunc(entries, func(e os.DirEntry) bool {
+		_, incoming := index.IncomingRunID(e.Name())
+		return !incoming || !e.IsDir()
+	})
 }
 
 // firstLocalVolumeEntry returns the name of the first entry in volPath

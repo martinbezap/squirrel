@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -171,14 +170,7 @@ func resolveAgentDBPath(cmd *cobra.Command, cfg *config.Config) (string, error) 
 	if cfg.DB != "" {
 		return cfg.DB, nil
 	}
-	def, err := defaultDBPath()
-	if err != nil {
-		return "", fmt.Errorf("resolve default db path: %w", err)
-	}
-	if def == "" {
-		return "", errors.New("no agent db path configured and no default available")
-	}
-	return def, nil
+	return fallbackDBPath(cmd, cfg)
 }
 
 // logAgentStartup emits a single structured startup line via slog so a

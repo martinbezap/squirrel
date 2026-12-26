@@ -52,6 +52,14 @@ migrated forward on every open. Resolution precedence for the database path is:
 2. the `db` field in config,
 3. the built-in default `$HOME/.squirrel/index.db`.
 
+The default is for the default config file and for a machine without one. A
+config you name with `--config` or `SQUIRREL_CONFIG` has to exist and to carry
+the `db` line: without the line and without `--db`, every command that needs the
+index stops, and
+[`config check`](/squirrel/reference/cli/#squirrel-config-check) fails. The
+[agent](/squirrel/guides/agent/#database-path-precedence) also takes
+`[agent] db`.
+
 Storage is SQLite via the pure-Go `modernc.org/sqlite`; WAL mode is enabled at
 open.
 

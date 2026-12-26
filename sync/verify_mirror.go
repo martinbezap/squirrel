@@ -30,32 +30,65 @@ const mirrorRereadShare = 10
 // presence+size, and makes the next push write the path again if the index
 // still holds that content there. A copy that can't be read loses its
 // verification and demotes the evidence alike, without an alarm, until a
-// pass reads it.
+// pass reads it. A lost copy that is back at its place counts again.
 func verifyMirror(ctx context.Context, s *store.Store, dest *config.Destination, rep *RemoteVerifyReport) error {
 	rows, err := s.ListStoredRemotePaths(ctx, dest.Name)
 	if err != nil {
 		return fmt.Errorf("list recorded mirror copies for %q: %w", dest.Name, err)
 	}
+	lost, err := s.ListLostRemotePaths(ctx, dest.Name)
+	if err != nil {
+		return fmt.Errorf("list lost mirror copies for %q: %w", dest.Name, err)
+	}
 	rep.Paths = len(rows)
+	pass := &mirrorPass{s: s, dest: dest, rep: rep, lostIn: map[int64]bool{}}
 	if len(rows) == 0 {
-		_, err := judgeStandingAlarm(ctx, s, rep)
+		return pass.lookForLostAlone(ctx, lost)
+	}
+	if err := pass.begin(ctx); err != nil {
 		return err
 	}
-	runID, err := s.BeginRemoteVerifyRun(ctx)
+	return pass.record(ctx, pass.run(ctx, rows, lost))
+}
+
+// lookForLostAlone is the pass over a mirror that stores no copy. Finding none
+// of the lost ones proves nothing: no run is recorded, so an earlier failure
+// stands, and the standing alarm is judged. The pass is recorded when a copy is
+// back or the look fails.
+func (p *mirrorPass) lookForLostAlone(ctx context.Context, lost []store.StoredRemotePath) error {
+	var lookErr error
+	if len(lost) > 0 {
+		lookErr = p.run(ctx, nil, lost)
+	}
+	if lookErr == nil && p.rep.PathsBack == 0 {
+		p.rep.PathsLost = len(lost)
+		_, err := judgeStandingAlarm(ctx, p.s, p.rep)
+		return err
+	}
+	if err := p.begin(ctx); err != nil {
+		return err
+	}
+	return p.record(ctx, lookErr)
+}
+
+func (p *mirrorPass) begin(ctx context.Context) error {
+	runID, err := p.s.BeginRemoteVerifyRun(ctx)
 	if err != nil {
 		return fmt.Errorf("record verify run: %w", err)
 	}
-	rep.RunID = runID
-	pass := &mirrorPass{s: s, dest: dest, rep: rep, lostIn: map[int64]bool{}}
-	verifyErr := pass.run(ctx, rows)
-	if err := demoteVolumes(ctx, s, dest.Name, pass.lostIn); err != nil && verifyErr == nil {
+	p.rep.RunID = runID
+	return nil
+}
+
+func (p *mirrorPass) record(ctx context.Context, verifyErr error) error {
+	if err := demoteVolumes(ctx, p.s, p.dest.Name, p.lostIn); err != nil && verifyErr == nil {
 		verifyErr = err
 	}
-	if err := recordVerifyOutcome(ctx, s, rep, verifyErr); err != nil {
+	if err := recordVerifyOutcome(ctx, p.s, p.rep, verifyErr); err != nil {
 		return err
 	}
-	if verifyErr == nil && rep.Clean() && rep.Unchecked == 0 {
-		return upgradeFingerprintVectors(ctx, s, dest.Name)
+	if verifyErr == nil && p.rep.Clean() && p.rep.Unchecked == 0 {
+		return upgradeFingerprintVectors(ctx, p.s, p.dest.Name)
 	}
 	return verifyErr
 }
@@ -79,17 +112,23 @@ type mirrorCopy struct {
 	name string // where the copy is, relative to the destination root
 }
 
-// run checks every volume's marker before any of its copies, so a disk
-// that is not mounted, or a share emptied from under its root, fails the
-// pass instead of reading as every copy gone.
-func (p *mirrorPass) run(ctx context.Context, rows []store.StoredRemotePath) error {
+// run checks the marker of every volume with stored copies before any of
+// them, so a disk that is not mounted, or a share emptied from under its
+// root, fails the pass instead of reading as every copy gone. A mirror with
+// lost copies alone needs the marker of one of their volumes.
+func (p *mirrorPass) run(ctx context.Context, rows, lost []store.StoredRemotePath) error {
 	tr, _, err := openReadOnly(ctx, p.dest)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tr.Close() }()
 	p.volumes = storedVolumes(rows)
-	if err := requireVolumeMarkers(ctx, tr, p.dest, namer{}, p.volumes); err != nil {
+	if len(rows) == 0 {
+		p.volumes, err = p.volumesLeft(ctx, tr, storedVolumes(lost))
+	} else {
+		err = requireVolumeMarkers(ctx, tr, p.dest, namer{}, p.volumes)
+	}
+	if err != nil {
 		return fmt.Errorf("%w; nothing was checked", err)
 	}
 	var intact []mirrorCopy
@@ -107,6 +146,9 @@ func (p *mirrorPass) run(ctx context.Context, rows []store.StoredRemotePath) err
 		if err := p.rereadCopies(ctx, tr, rereadSlice(intact)); err != nil {
 			return err
 		}
+	}
+	if err := p.takeBackCopies(ctx, tr, lost); err != nil {
+		return err
 	}
 	return p.unread.err()
 }
@@ -220,10 +262,7 @@ func (p *mirrorPass) rereadCopies(ctx context.Context, tr transport, copies []mi
 			}
 			continue
 		}
-		want := hex.EncodeToString(c.Blake3)
-		if c.Checksum.Valid {
-			want = c.Checksum.String
-		}
+		want := recordedSum(c)
 		if got := hex.EncodeToString(sum); got != want {
 			if err := p.loseCopy(ctx, c, &p.rep.PathsChanged); err != nil {
 				return err
@@ -239,6 +278,138 @@ func (p *mirrorPass) rereadCopies(ctx context.Context, tr transport, copies []mi
 	return nil
 }
 
+// recordedSum is the BLAKE3 a read of the copy must give: the fingerprint its
+// row records, or its content's while it records none.
+func recordedSum(c mirrorCopy) string {
+	if c.Checksum.Valid {
+		return c.Checksum.String
+	}
+	return hex.EncodeToString(c.Blake3)
+}
+
+// takeBackCopies takes back each lost copy that is at its place again. Any other
+// stays lost with nothing to report, unless the pass is cancelled or the root or
+// the connection is gone, which ends it. A volume a sync is working on is left
+// to the next pass.
+func (p *mirrorPass) takeBackCopies(ctx context.Context, tr transport, lost []store.StoredRemotePath) error {
+	look, err := p.volumesWithMarker(ctx, tr, storedVolumes(lost))
+	if err != nil {
+		return err
+	}
+	filled := map[string]bool{}
+	for _, r := range lost {
+		c := mirrorCopy{StoredRemotePath: r, name: storedCopyName(r)}
+		if !look[c.Volume] || filled[c.name] {
+			continue
+		}
+		checksum, back, err := p.lookForCopy(ctx, tr, c)
+		if back {
+			filled[c.name], err = p.takeBack(ctx, tr, c, checksum)
+		}
+		switch {
+		case errors.Is(err, store.ErrSyncLocked):
+			look[c.Volume] = false
+		case err != nil:
+			return err
+		}
+	}
+	return ctx.Err()
+}
+
+// volumesLeft is which of volumes, on a mirror that stores no copy, the root
+// holds the marker of: a volume may have left, folder and all. None at all reads
+// as a disk that is not mounted or the wrong one, and fails.
+func (p *mirrorPass) volumesLeft(ctx context.Context, tr transport, volumes []string) ([]string, error) {
+	var left []string
+	var lacking error
+	for _, v := range volumes {
+		err := requireVolumeMarkers(ctx, tr, p.dest, namer{}, []string{v})
+		switch {
+		case err == nil:
+			left = append(left, v)
+		case lacking == nil:
+			lacking = err
+		}
+	}
+	if len(left) == 0 {
+		return nil, lacking
+	}
+	return left, nil
+}
+
+// volumesWithMarker reports which of volumes the root holds the marker of. A
+// volume may have left the mirror, folder and all, so one without its marker
+// fails the pass only when the markers the pass began with are gone too.
+func (p *mirrorPass) volumesWithMarker(ctx context.Context, tr transport, volumes []string) (map[string]bool, error) {
+	marked := map[string]bool{}
+	for _, v := range volumes {
+		if requireVolumeMarkers(ctx, tr, p.dest, namer{}, []string{v}) == nil {
+			marked[v] = true
+		} else if err := requireVolumeMarkers(ctx, tr, p.dest, namer{}, p.volumes); err != nil {
+			return nil, err
+		}
+	}
+	return marked, nil
+}
+
+// lookForCopy reports whether a lost copy is at its place as its record
+// describes it: by size and mtime, and on a disk squirrel reads back also by
+// its BLAKE3, which it returns.
+func (p *mirrorPass) lookForCopy(ctx context.Context, tr transport, c mirrorCopy) (string, bool, error) {
+	there, err := p.statLost(ctx, tr, c)
+	if !there || !readsBack(p.dest) {
+		return "", there, err
+	}
+	sum, err := readBack(ctx, tr, c.name)
+	if err != nil {
+		return "", false, p.lookFailed(ctx, tr, c, err)
+	}
+	checksum := hex.EncodeToString(sum)
+	return checksum, checksum == recordedSum(c), nil
+}
+
+func (p *mirrorPass) statLost(ctx context.Context, tr transport, c mirrorCopy) (bool, error) {
+	e, err := tr.Stat(ctx, c.name)
+	if err != nil {
+		return false, p.lookFailed(ctx, tr, c, err)
+	}
+	return matchesRecord(e, c.RemotePath), nil
+}
+
+// lookFailed is nil where a failed look at a lost copy just leaves it lost, and
+// the error that ends the pass where it is cancelled or the root or the volume's
+// marker is gone.
+func (p *mirrorPass) lookFailed(ctx context.Context, tr transport, c mirrorCopy, lookErr error) error {
+	absent := errors.Is(lookErr, fs.ErrNotExist) || errors.Is(lookErr, errParentNotDir)
+	if absent || ctx.Err() == nil && requireVolumeMarkers(ctx, tr, p.dest, namer{}, []string{c.Volume}) == nil {
+		return nil
+	}
+	return fmt.Errorf("look for the lost copy %s: %w", c.name, lookErr)
+}
+
+// takeBack takes c back under its volume's lock and reports whether it did. It
+// looks once more there: a sync may have moved the copy since the pass read it.
+func (p *mirrorPass) takeBack(ctx context.Context, tr transport, c mirrorCopy, checksum string) (bool, error) {
+	lock, err := p.s.LockSync(c.Volume, p.dest.Name)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = lock.Close() }()
+	if there, err := p.statLost(ctx, tr, c); !there {
+		return false, err
+	}
+	taken, err := p.s.TakeBackRemotePath(ctx, c.ID, checksum)
+	if err != nil || !taken {
+		return false, err
+	}
+	p.rep.Paths++
+	p.rep.PathsBack++
+	if checksum != "" {
+		p.rep.PathsReread++
+	}
+	return true, nil
+}
+
 // loseMissing is loseCopy for a copy the destination does not show, once its
 // volume's marker says the root is still there: without it the pass ends.
 func (p *mirrorPass) loseMissing(ctx context.Context, tr transport, c mirrorCopy) error {
@@ -251,9 +422,10 @@ func (p *mirrorPass) loseMissing(ctx context.Context, tr transport, c mirrorCopy
 // loseCopy demotes the volume's evidence and then marks a copy lost, which
 // raises the destination's alarm, and lists its name under the finding, unless
 // a push moved its row since the pass read it. The demotion comes first:
-// later passes skip a lost row, so an interruption after the mark would leave
-// the evidence standing for a peer to pull. Through lostIn the pass demotes
-// once more at its end, after a push that judged the volume before the mark.
+// later passes report nothing for a lost row, so an interruption after the
+// mark would leave the evidence standing for a peer to pull. Through lostIn the
+// pass demotes once more at its end, after a push that judged the volume before
+// the mark.
 func (p *mirrorPass) loseCopy(ctx context.Context, c mirrorCopy, finding *[]string) error {
 	if err := p.s.DemoteFingerprintVerifiedVector(ctx, c.VolumeID, p.dest.Name); err != nil {
 		return err
@@ -275,8 +447,8 @@ func (p *mirrorPass) loseCopy(ctx context.Context, c mirrorCopy, finding *[]stri
 const maxLostCopiesNamed = 10
 
 // lostCopiesReason names what the destination has not got back, a path's
-// current version before an old one, the push that writes the first again, and
-// where the other ways out are.
+// current version before an old one, the ways it comes back, and where the other
+// ways out are.
 func lostCopiesReason(destination string, lost []store.StoredRemotePath) string {
 	slices.SortFunc(lost, func(a, b store.StoredRemotePath) int {
 		return cmp.Or(cmp.Compare(a.DisplacedRunID.Int64, b.DisplacedRunID.Int64), cmp.Compare(storedCopyName(a), storedCopyName(b)))
@@ -289,8 +461,8 @@ func lostCopiesReason(destination string, lost []store.StoredRemotePath) string 
 	if more := len(names) - maxLostCopiesNamed; more > 0 {
 		names = append(names[:maxLostCopiesNamed], fmt.Sprintf("and %d more", more))
 	}
-	return fmt.Sprintf("it still lacks %s: run `squirrel sync %s --to %s` and verify again; if it stays, see \"A mirror copy is gone or changed\" in the verification guide",
-		strings.Join(names, ", "), lost[0].Volume, destination)
+	return fmt.Sprintf("it still lacks %s: `squirrel sync %s --to %s` writes a file that is on this machine again, and a copy that is back in its place with its old size and time counts again after `squirrel verify %s`; see \"A mirror copy is gone or changed\" in the verification guide",
+		strings.Join(names, ", "), lost[0].Volume, destination, destination)
 }
 
 // failToRead notes that the copy could not be read and withdraws its

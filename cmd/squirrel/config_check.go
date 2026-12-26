@@ -66,6 +66,9 @@ func runConfigCheck(cmd *cobra.Command) error {
 	if err != nil {
 		return err
 	}
+	if _, err := resolveDBPath(cmd, cfg); err != nil {
+		return err
+	}
 	out := cmd.OutOrStdout()
 	fmt.Fprintf(out, "config: %s\n\n", cfg.Path)
 

@@ -1,11 +1,17 @@
 package config
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
+	"net"
 	"os"
+	"path"
+	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/dustin/go-humanize"
@@ -493,6 +499,35 @@ func resolveSecret(raw map[string]any, key string) (string, error) {
 	default:
 		return "", fmt.Errorf("%s must be a string or { env = \"VAR\" }", key)
 	}
+}
+
+// SFTPAddress is the host:port the server of an sftp destination listens on.
+func (d *Destination) SFTPAddress() string {
+	return net.JoinHostPort(d.Params["host"], cmp.Or(d.Params["port"], "22"))
+}
+
+// folder names the directory d stores in, and for sftp the server and the login
+// it is reached with. Destinations of one type with equal folders share it.
+func (d *Destination) folder() string {
+	root := path.Clean(d.Root)
+	if d.Type != "sftp" {
+		return root
+	}
+	return fmt.Sprintf("%s on %s@%s", root, d.Params["user"], strings.ToLower(d.SFTPAddress()))
+}
+
+// rejectSharedFolders refuses two destinations of one type with one folder,
+// which `status` and `offload` would count as two places.
+func rejectSharedFolders(dests map[string]*Destination) error {
+	first := make(map[[2]string]string, len(dests))
+	for _, name := range slices.Sorted(maps.Keys(dests)) {
+		key := [2]string{dests[name].Type, dests[name].folder()}
+		if other, taken := first[key]; taken {
+			return fmt.Errorf("destinations.%s and destinations.%s share the folder %s, which would count as two places: remove the one added last, because the older one has the records of files freed before. For a second copy, declare a destination under a new name with a folder of its own", other, name, key[1])
+		}
+		first[key] = name
+	}
+	return nil
 }
 
 // Verifiable reports whether `squirrel verify` re-checks this destination:

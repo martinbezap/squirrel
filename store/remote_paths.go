@@ -21,7 +21,8 @@ const (
 	// .squirrel-history/run-<DisplacedRunID>/<path>.
 	RemotePathDisplaced = "displaced"
 	// RemotePathLost: the bytes are no longer where the row says. The row
-	// keeps its history but stops vouching for its content.
+	// keeps its history but stops vouching for its content, until a verify
+	// pass finds them there again.
 	RemotePathLost = "lost"
 )
 

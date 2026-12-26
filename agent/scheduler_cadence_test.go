@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/index"
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -331,5 +332,29 @@ func TestSchedulerNilCadenceRunners(t *testing.T) {
 	sch.tick(context.Background())
 	if f.containsLogLine("kind=verify") || f.containsLogLine("kind=pull-durability") {
 		t.Fatalf("nil runners produced cadence activity:\n%s", f.logBuf.String())
+	}
+}
+
+// TestSchedulerRunsAnInterruptedIndexAgain: an index cancelled mid-run, as when
+// the agent stops, leaves its cadence window open.
+func TestSchedulerRunsAnInterruptedIndexAgain(t *testing.T) {
+	f := newSchedulerFixture(t, &config.Volume{Name: "pics", IndexEvery: time.Hour})
+	f.seedFile()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	root := f.srv.live.Get().Volumes["pics"].Path
+	_, err := index.Index(ctx, f.store, root, index.Options{Name: "pics", OnRunID: func(int64) { cancel() }})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Index = %v, want the interrupt", err)
+	}
+
+	f.scheduler().tick(context.Background())
+
+	runs, err := f.store.ListRuns(context.Background(), store.ListRunsOpts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(runs) != 2 || runs[1].Status != store.RunStatusSuccess {
+		t.Fatalf("runs = %+v, want the index run again at once", runs)
 	}
 }

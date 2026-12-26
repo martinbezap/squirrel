@@ -19,6 +19,7 @@ import (
 	"github.com/zeebo/blake3"
 
 	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/index"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
 )
@@ -39,9 +40,9 @@ const ConflictsDirName = ".squirrel-conflicts"
 
 // RestoreHistoryDirName, IndexDirName and StagingDirName mirror their sync
 // package namesakes at the agent side (duplicated for the same reason as
-// HistoryDirName). The receiver never writes into any of them itself, but
-// a peer's wire path can name them; the path validators reject them so the
-// initiator-side reserved filter (sync.isReservedSyncPath /
+// HistoryDirName). Of these the receiver writes into the staging directory
+// alone, but a peer's wire path can name any of them; the path validators
+// reject them so the initiator-side reserved filter (sync.isReservedSyncPath /
 // isReservedFolderPath) and the receiver allow-list cover the same five
 // names. A wire path under
 // .squirrel-restore-history could otherwise overwrite the receiver's
@@ -49,7 +50,7 @@ const ConflictsDirName = ".squirrel-conflicts"
 const (
 	RestoreHistoryDirName = ".squirrel-restore-history"
 	IndexDirName          = ".squirrel-index"
-	StagingDirName        = ".squirrel-staging"
+	StagingDirName        = index.StagingDirName
 )
 
 // maxPlanBodyBytes caps a decoded request body. decodeJSON applies it to
@@ -77,10 +78,12 @@ var maxPlanEntries = 1 << 20
 // in-flight session's lock must outlive any reload — and a session captures
 // its *config.Volume at /begin, so one sync run always sees one policy.
 type peerSyncRouter struct {
-	srv      *Server
-	mu       sync.Mutex
-	locks    map[int64]bool         // volume_id → busy
-	sessions map[int64]*peerSession // receiver_run_id → state
+	srv *Server
+	// silenceLimit is silentSessionLimit, shortened by tests.
+	silenceLimit time.Duration
+	mu           sync.Mutex
+	locks        map[int64]bool         // volume_id → busy
+	sessions     map[int64]*peerSession // receiver_run_id → state
 }
 
 // peerSession captures everything one in-flight sync run carries
@@ -94,7 +97,7 @@ type peerSession struct {
 	peerNodeID    int64
 	// initiatorNodeName is the caller identity declared at /begin,
 	// recorded so a later phase call is bound back to the node that
-	// opened the session. lookupSession compares it against the caller's
+	// opened the session. enterSession compares it against the caller's
 	// authenticated identity when per-peer tokens make one recoverable
 	// (#110a); a shared-token caller carries no identity (#110d) and the
 	// comparison is skipped.
@@ -119,11 +122,18 @@ type peerSession struct {
 	// (and the CLI rendering downstream) is deterministic instead of
 	// reflecting the map iteration order.
 	conflictOrder []string
-	// uploads counts content uploads in flight. /close waits on it, so
-	// no upload lands after the session has committed.
-	uploads sync.WaitGroup
+	// calls counts the requests at work on the session. /close waits on it,
+	// so none of them writes after the session has committed.
+	calls sync.WaitGroup
+	// active is the same count, and idleSince when it last fell to zero, both
+	// guarded by peerSyncRouter.mu for the abandoned-session check.
+	active    int
+	idleSince time.Time
+	// endReason is the run's error text when the receiver ends the session.
+	endReason string
 	// landedMu guards landed: the paths an upload materialised with bytes
-	// that hashed to their digest. A failed close commits exactly these.
+	// that hashed to their digest. A failed close commits those of them
+	// that the folder still holds.
 	landedMu sync.Mutex
 	landed   map[string]struct{}
 }
@@ -169,9 +179,10 @@ type sessionEntry struct {
 
 func newPeerSyncRouter(srv *Server) *peerSyncRouter {
 	return &peerSyncRouter{
-		srv:      srv,
-		locks:    make(map[int64]bool),
-		sessions: make(map[int64]*peerSession),
+		srv:          srv,
+		silenceLimit: silentSessionLimit,
+		locks:        make(map[int64]bool),
+		sessions:     make(map[int64]*peerSession),
 	}
 }
 
@@ -210,11 +221,12 @@ func (r *peerSyncRouter) releaseVolumeLock(volumeID int64) {
 func (r *peerSyncRouter) storeSession(s *peerSession) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	s.idleSince = time.Now()
 	r.sessions[s.receiverRunID] = s
 }
 
 // takeSession resolves and removes the session for receiverRunID,
-// binding it to the caller the same way lookupSession does: a non-empty
+// binding it to the caller the same way enterSession does: a non-empty
 // callerNode that doesn't match the begin-recorded initiator leaves the
 // session in place and returns errSessionCallerMismatch, so a foreign
 // token-holder cannot /close (and thereby abort) another node's session.
@@ -237,15 +249,19 @@ func (r *peerSyncRouter) takeSession(receiverRunID int64, callerNode string) (se
 // caller identity that differs from the node that opened the session.
 var errSessionCallerMismatch = errors.New("caller node does not own this session")
 
-// lookupSession resolves the session for receiverRunID and binds it to
-// the caller. A non-empty callerNode must equal the initiator name
+// enterSession resolves the session for receiverRunID, binds it to the caller
+// and counts a call at work on it, under the same lock the session is removed
+// with: /close waits for the call, the abandoned-session check leaves the session
+// alone, or the call finds no session. The caller must call leaveSession.
+//
+// A non-empty callerNode must equal the initiator name
 // recorded at /begin, so a node authenticated as one identity cannot
 // drive another node's in-flight session (#110a). callerNode is "" for a
 // shared-token caller (no recoverable identity, #110d); the comparison
 // then yields verbatim, leaving the session unbound for that caller. This
 // is the single place the binding is enforced. ok is false when no
 // session exists; err is non-nil only on a caller mismatch.
-func (r *peerSyncRouter) lookupSession(receiverRunID int64, callerNode string) (sess *peerSession, ok bool, err error) {
+func (r *peerSyncRouter) enterSession(receiverRunID int64, callerNode string) (sess *peerSession, ok bool, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	sess, ok = r.sessions[receiverRunID]
@@ -255,7 +271,17 @@ func (r *peerSyncRouter) lookupSession(receiverRunID int64, callerNode string) (
 	if callerNode != "" && callerNode != sess.initiatorNodeName {
 		return nil, true, errSessionCallerMismatch
 	}
+	sess.active++
+	sess.calls.Add(1)
 	return sess, true, nil
+}
+
+func (r *peerSyncRouter) leaveSession(sess *peerSession) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	sess.active--
+	sess.idleSince = time.Now()
+	sess.calls.Done()
 }
 
 // callerNodeContextKey types the request-context slot requireBearer
@@ -273,7 +299,7 @@ func withCallerNode(req *http.Request, node string) *http.Request {
 // callerNodeName returns the authenticated initiator identity requireBearer
 // stamped on the request, or "" when none is recoverable. A per-peer token
 // resolves to its node name; the single shared token authenticates without
-// an identity (#110d), so this returns "" and lookupSession leaves the
+// an identity (#110d), so this returns "" and enterSession leaves the
 // session unbound for that caller.
 func callerNodeName(req *http.Request) string {
 	node, _ := req.Context().Value(callerNodeContextKey{}).(string)
@@ -321,8 +347,12 @@ func (r *peerSyncRouter) beginSession(ctx context.Context, body syncproto.BeginR
 	if err != nil {
 		return syncproto.BeginResponse{}, http.StatusInternalServerError, err
 	}
-	if !r.acquireVolumeLock(v.ID) {
+	stale, ok := r.claimVolume(v.ID, body.InitiatorNodeName)
+	if !ok {
 		return syncproto.BeginResponse{}, http.StatusConflict, fmt.Errorf("volume %q already has an in-flight sync", body.Volume)
+	}
+	if stale != nil {
+		r.endSession(context.WithoutCancel(ctx), stale, body.InitiatorNodeName+" started a new sync")
 	}
 	resp, status, err := r.finishBegin(ctx, body, vol, v, strategy)
 	if err != nil {
@@ -490,7 +520,7 @@ func (r *peerSyncRouter) handlePlan(w http.ResponseWriter, req *http.Request) {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("plan carries %d entries, exceeding the %d cap", len(body.Entries), maxPlanEntries))
 		return
 	}
-	sess, ok, err := r.lookupSession(body.ReceiverRunID, callerNodeName(req))
+	sess, ok, err := r.enterSession(body.ReceiverRunID, callerNodeName(req))
 	if err != nil {
 		writeError(w, http.StatusForbidden, err.Error())
 		return
@@ -499,6 +529,7 @@ func (r *peerSyncRouter) handlePlan(w http.ResponseWriter, req *http.Request) {
 		writeError(w, http.StatusNotFound, "no session for receiver_run_id")
 		return
 	}
+	defer r.leaveSession(sess)
 	ctx := req.Context()
 	resp, err := r.planSession(ctx, sess, body.Entries)
 	if err != nil {
@@ -510,11 +541,11 @@ func (r *peerSyncRouter) handlePlan(w http.ResponseWriter, req *http.Request) {
 
 // planSession computes the per-path verdict for the given entries and
 // performs pre-stages for the buckets that need them (copy-from-existing,
-// supersede, conflict). Errors here roll the session back to a clean
-// state (no partial pre-moves on failure). The response is assembled
-// after pre-stage so a copy-from-existing entry that downgrades to
-// Transfer (source missing on disk) surfaces with the corrected
-// disposition.
+// supersede, conflict). A failed copy-from-existing pre-stage undoes its
+// copies; what the later pre-stages have moved stays preserved where they
+// put it. The response is assembled after pre-stage so a copy-from-existing
+// entry that downgrades to Transfer (source missing on disk) surfaces with
+// the corrected disposition.
 //
 // Pre-stage order: copy-from-existing runs first so a source path
 // being simultaneously superseded or made into a conflict is read
@@ -554,7 +585,7 @@ func (r *peerSyncRouter) planSession(ctx context.Context, sess *peerSession, ent
 	if err := r.preStageCopyFromExisting(sess); err != nil {
 		return syncproto.PlanResponse{}, fmt.Errorf("pre-stage copy-from-existing: %w", err)
 	}
-	if err := r.preMoveSupersedes(sess); err != nil {
+	if err := r.preMoveSupersedes(ctx, sess); err != nil {
 		return syncproto.PlanResponse{}, fmt.Errorf("pre-move supersedes: %w", err)
 	}
 	// Build conflictOrder after the supersede pre-move so it captures
@@ -679,7 +710,7 @@ func (r *peerSyncRouter) handlePlanFolders(w http.ResponseWriter, req *http.Requ
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	sess, ok, err := r.lookupSession(body.ReceiverRunID, callerNodeName(req))
+	sess, ok, err := r.enterSession(body.ReceiverRunID, callerNodeName(req))
 	if err != nil {
 		writeError(w, http.StatusForbidden, err.Error())
 		return
@@ -688,6 +719,7 @@ func (r *peerSyncRouter) handlePlanFolders(w http.ResponseWriter, req *http.Requ
 		writeError(w, http.StatusNotFound, "no session for receiver_run_id")
 		return
 	}
+	defer r.leaveSession(sess)
 	if sess.protocolVersion < syncproto.ProtocolVersionMerkleWalk {
 		writeError(w, http.StatusBadRequest, "session negotiated a flat plan; /plan-folders requires protocol_version >= 2")
 		return
@@ -1095,7 +1127,7 @@ func (r *peerSyncRouter) preStageCopyFromExisting(sess *peerSession) error {
 			rollback()
 			return fmt.Errorf("stat dst %s: %w", relPath, err)
 		}
-		if err := copyFileToPath(srcAbs, dstAbs, entry.mtimeNs); err != nil {
+		if err := copyFileToPath(srcAbs, dstAbs, sess.incomingDir(), entry.mtimeNs); err != nil {
 			if errors.Is(err, os.ErrNotExist) {
 				entry.disposition = syncproto.DispositionTransfer
 				entry.copyFromPath = ""
@@ -1109,8 +1141,8 @@ func (r *peerSyncRouter) preStageCopyFromExisting(sess *peerSession) error {
 	return nil
 }
 
-// copyFileToPath copies srcAbs to dstAbs via a sibling tempfile +
-// atomic rename. The destination inherits the source's file mode so a
+// copyFileToPath copies srcAbs to dstAbs via a tempfile in the incoming
+// folder + atomic rename. The destination inherits the source's file mode so a
 // dedup'd file isn't surprisingly less readable than the original
 // (os.CreateTemp produces 0o600, which would silently downgrade a
 // 0o644 user file). The mtime is set to mtimeNs (the initiator's
@@ -1118,7 +1150,7 @@ func (r *peerSyncRouter) preStageCopyFromExisting(sess *peerSession) error {
 // run on the receiver doesn't trip its mtime heuristic and rehash the
 // file for no reason. Returns os.ErrNotExist when srcAbs is missing
 // so the caller can downgrade the disposition to Transfer.
-func copyFileToPath(srcAbs, dstAbs string, mtimeNs int64) error {
+func copyFileToPath(srcAbs, dstAbs, incoming string, mtimeNs int64) error {
 	src, err := os.Open(srcAbs)
 	if err != nil {
 		return err
@@ -1131,7 +1163,7 @@ func copyFileToPath(srcAbs, dstAbs string, mtimeNs int64) error {
 	if err := os.MkdirAll(filepath.Dir(dstAbs), 0o755); err != nil {
 		return fmt.Errorf("mkdir dest dir: %w", err)
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(dstAbs), ".squirrel-copy-*")
+	tmp, err := createTemp(incoming, filepath.Dir(dstAbs), ".squirrel-copy-*")
 	if err != nil {
 		return fmt.Errorf("create temp: %w", err)
 	}
@@ -1175,14 +1207,14 @@ func copyFileToPath(srcAbs, dstAbs string, mtimeNs int64) error {
 			return fmt.Errorf("set mtime: %w", err)
 		}
 	}
-	if err := os.Rename(tmpPath, dstAbs); err != nil {
+	if err := publishTemp(tmpPath, dstAbs, mtimeNs); err != nil {
 		cleanup()
-		return fmt.Errorf("rename temp: %w", err)
+		return err
 	}
 	return nil
 }
 
-// preMoveSupersedes copies prior bytes for every supersede-bucket
+// preMoveSupersedes moves the prior bytes of every supersede-bucket
 // path into .squirrel-history/run-<receiverRunID>/ before /verify
 // runs. This is the receiver's counterpart of the mirror's history moves:
 // the receiver owns the move, and the move happens up front so verify
@@ -1195,22 +1227,15 @@ func copyFileToPath(srcAbs, dstAbs string, mtimeNs int64) error {
 // different blake3). On a drift the path is downgraded to Conflict so
 // the actual bytes are preserved under .squirrel-conflicts/ with a row
 // matching them, and the initiator's bytes still land live.
-func (r *peerSyncRouter) preMoveSupersedes(sess *peerSession) error {
+func (r *peerSyncRouter) preMoveSupersedes(ctx context.Context, sess *peerSession) error {
 	histRoot := filepath.Join(sess.volume.Path, HistoryDirName, "run-"+strconv.FormatInt(sess.receiverRunID, 10))
 	for path, entry := range sess.dispositions {
 		if entry.disposition != syncproto.DispositionSupersede {
 			continue
 		}
-		srcAbs := filepath.Join(sess.volume.Path, path)
-		state, err := rehashSource(srcAbs, entry.priorRow.Blake3)
+		state, err := rehashSource(filepath.Join(sess.volume.Path, path), entry.priorRow.Blake3)
 		if err != nil {
 			return fmt.Errorf("re-hash %s: %w", path, err)
-		}
-		if state.missing {
-			// Prior row claims a file that isn't on disk anymore. Treat
-			// as already moved (e.g. by a prior aborted sync); record
-			// and proceed.
-			continue
 		}
 		if state.drifted {
 			// Out-of-band write since the index observation. Hand the path
@@ -1224,15 +1249,24 @@ func (r *peerSyncRouter) preMoveSupersedes(sess *peerSession) error {
 		if err := os.MkdirAll(filepath.Dir(dstAbs), 0o755); err != nil {
 			return fmt.Errorf("mkdir history for %s: %w", path, err)
 		}
-		if err := os.Rename(srcAbs, dstAbs); err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				// Raced with a concurrent unlink between the re-hash and the
-				// rename; the bytes we meant to preserve are gone. Treat as
-				// already moved.
-				continue
-			}
-			return fmt.Errorf("rename %s → %s: %w", srcAbs, dstAbs, err)
+		if err := r.unlistAndMove(ctx, sess, path, dstAbs); err != nil {
+			return err
 		}
+	}
+	return nil
+}
+
+// unlistAndMove takes path out of the index's live set and then moves its file
+// to dstAbs; a file that has left the disk counts as moved. The index goes
+// first so that, however a sync ends, it lists no file that is gone: a later
+// sync of the same content would take such a row as already correct.
+func (r *peerSyncRouter) unlistAndMove(ctx context.Context, sess *peerSession, path, dstAbs string) error {
+	if err := r.srv.store.SupersedeLivePath(ctx, sess.volumeID, sess.receiverRunID, path); err != nil {
+		return fmt.Errorf("take %s out of the index: %w", path, err)
+	}
+	srcAbs := filepath.Join(sess.volume.Path, path)
+	if err := os.Rename(srcAbs, dstAbs); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("rename %s → %s: %w", srcAbs, dstAbs, err)
 	}
 	return nil
 }
@@ -1250,22 +1284,17 @@ func downgradeToConflict(entry *sessionEntry) {
 }
 
 // preStageConflicts handles every conflict-disposition path before
-// the initiator uploads:
+// the initiator uploads, also when the sender has disconnected:
 //
-//  1. Move the prior bytes from <path> to
+//  1. Freeze the path, so that a sync which stops later leaves it frozen.
+//  2. Move the prior bytes from <path> to
 //     .squirrel-conflicts/run-<receiverRunID>/<path>. This frees the
 //     original path for the initiator's bytes.
-//  2. Atomically supersede the original-path row and insert the
-//     conflict-path row carrying the prior blake3 + prior provenance,
-//     so the losing version stays reachable by hash and by path.
-//
-// Disk-mv runs first; the DB mutations run together in one transaction
-// via the store helper. The window between the mv and the DB commit
-// is the only crash-unsafe step — an agent restart there leaves the
-// file at the conflict path with both index rows in pre-call state,
-// and the next /plan replans the same conflict, which is the correct
-// recovery path: content stays preserved through retries.
+//  3. Insert the conflict-path row carrying the prior blake3 + prior
+//     provenance, so the losing version stays reachable by hash and by
+//     path.
 func (r *peerSyncRouter) preStageConflicts(ctx context.Context, sess *peerSession) error {
+	ctx = context.WithoutCancel(ctx)
 	confSubdir := filepath.Join(ConflictsDirName, "run-"+strconv.FormatInt(sess.receiverRunID, 10))
 	for _, path := range sess.conflictOrder {
 		entry := sess.dispositions[path]
@@ -1283,23 +1312,11 @@ func (r *peerSyncRouter) preStageConflicts(ctx context.Context, sess *peerSessio
 		if err := os.MkdirAll(filepath.Dir(dstAbs), 0o755); err != nil {
 			return fmt.Errorf("mkdir conflicts for %s: %w", path, err)
 		}
-		if err := os.Rename(srcAbs, dstAbs); err != nil && !errors.Is(err, os.ErrNotExist) {
-			// On ErrNotExist the prior bytes are unrecoverable, but
-			// the index update below still records the loser's
-			// identity so a future query for the prior blake3
-			// surfaces the conflict path. The next index run on the
-			// receiver will mark it missing if no bytes materialise.
-			return fmt.Errorf("rename %s → %s: %w", srcAbs, dstAbs, err)
-		}
-		if err := r.srv.store.RecordConflictPreStage(ctx, sess.volumeID, path, conflictRow, priorProvenance(entry.priorRow)); err != nil {
-			return fmt.Errorf("record conflict pre-stage for %s: %w", path, err)
-		}
-		entry.preservedAtPath = preservedRel
-		// Freeze the path so the next cadence tick refuses a divergent
+		// The freeze makes the next cadence tick refuse a divergent
 		// re-assertion instead of minting another `.squirrel-conflicts/`
 		// copy (#158, F27). The winner is the initiator's bytes (landing
-		// live on /close); the loser is the just-preserved prior row.
-		// Idempotent: a path already frozen keeps its original latch.
+		// live on /close); the loser is the prior row. Idempotent: a path
+		// already frozen keeps its original latch.
 		if err := r.srv.store.RaiseContested(ctx, store.ContestedPath{
 			VolumeID:        sess.volumeID,
 			Path:            path,
@@ -1311,6 +1328,13 @@ func (r *peerSyncRouter) preStageConflicts(ctx context.Context, sess *peerSessio
 		}); err != nil {
 			return fmt.Errorf("raise contested for %s: %w", path, err)
 		}
+		if err := r.unlistAndMove(ctx, sess, path, dstAbs); err != nil {
+			return err
+		}
+		if err := r.srv.store.RecordConflictPreStage(ctx, sess.volumeID, path, conflictRow, priorProvenance(entry.priorRow)); err != nil {
+			return fmt.Errorf("record conflict pre-stage for %s: %w", path, err)
+		}
+		entry.preservedAtPath = preservedRel
 	}
 	return nil
 }
@@ -1422,7 +1446,7 @@ func (r *peerSyncRouter) handleVerify(w http.ResponseWriter, req *http.Request) 
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	sess, ok, err := r.lookupSession(body.ReceiverRunID, callerNodeName(req))
+	sess, ok, err := r.enterSession(body.ReceiverRunID, callerNodeName(req))
 	if err != nil {
 		writeError(w, http.StatusForbidden, err.Error())
 		return
@@ -1431,6 +1455,7 @@ func (r *peerSyncRouter) handleVerify(w http.ResponseWriter, req *http.Request) 
 		writeError(w, http.StatusNotFound, "no session for receiver_run_id")
 		return
 	}
+	defer r.leaveSession(sess)
 	resp, err := r.verifySession(sess, body.Paths)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -1564,8 +1589,8 @@ func (r *peerSyncRouter) handleClose(w http.ResponseWriter, req *http.Request) {
 		writeError(w, http.StatusNotFound, "no session for receiver_run_id")
 		return
 	}
-	defer r.releaseVolumeLock(sess.volumeID)
-	sess.uploads.Wait()
+	defer r.release(sess)
+	sess.calls.Wait()
 
 	ctx := context.WithoutCancel(req.Context())
 	committed, err := r.closeSession(ctx, sess, body.Status, body.FailedPaths)
@@ -1662,7 +1687,7 @@ func (r *peerSyncRouter) closeSession(ctx context.Context, sess *peerSession, st
 	// committed is both counts on the receiver side: every row written
 	// here is a path whose content this session changed locally, so a
 	// session that committed nothing reads as the no-op it is (#182).
-	if err := r.srv.store.FinishRunChanged(ctx, sess.receiverRunID, finishStatus, "", int64(committed), int64(committed)); err != nil {
+	if err := r.srv.store.FinishRunChanged(ctx, sess.receiverRunID, finishStatus, sess.endReason, int64(committed), int64(committed)); err != nil {
 		return committed, fmt.Errorf("finish run: %w", err)
 	}
 	return committed, nil

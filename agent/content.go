@@ -41,7 +41,7 @@ func (r *peerSyncRouter) handlePutContent(w http.ResponseWriter, req *http.Reque
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	sess, ok, err := r.enterUpload(runID, callerNodeName(req))
+	sess, ok, err := r.enterSession(runID, callerNodeName(req))
 	if err != nil {
 		writeError(w, http.StatusForbidden, err.Error())
 		return
@@ -50,14 +50,15 @@ func (r *peerSyncRouter) handlePutContent(w http.ResponseWriter, req *http.Reque
 		writeError(w, http.StatusNotFound, "no session for receiver_run_id")
 		return
 	}
-	defer sess.uploads.Done()
+	defer r.leaveSession(sess)
 	targets, size := pathsAwaitingContent(sess, digest)
 	if len(targets) == 0 {
 		writeError(w, http.StatusConflict,
 			fmt.Sprintf("no path in this session awaits content %s", hex.EncodeToString(digest)))
 		return
 	}
-	body := http.MaxBytesReader(w, req.Body, size)
+	stalls := stallReader{ReadCloser: req.Body, conn: http.NewResponseController(w), limit: r.silenceLimit}
+	body := http.MaxBytesReader(w, stalls, size)
 	if err := r.materializeContent(sess, digest, targets, size, body); err != nil {
 		writeError(w, contentErrorStatus(err), err.Error())
 		return
@@ -107,22 +108,23 @@ func pathsAwaitingContent(sess *peerSession, digest []byte) (paths []string, siz
 	return paths, sess.dispositions[paths[0]].size
 }
 
-// enterUpload resolves the session for an upload and counts the upload
-// in flight under the same lock takeSession removes the session with, so
-// /close either sees the upload and waits for it, or the upload finds no
-// session. The caller must call sess.uploads.Done.
-func (r *peerSyncRouter) enterUpload(receiverRunID int64, callerNode string) (sess *peerSession, ok bool, err error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	sess, ok = r.sessions[receiverRunID]
-	if !ok {
-		return nil, false, nil
+// stallReader gives up a read of an upload's body that gets no byte for limit,
+// which would otherwise keep its session alive for as long as the connection
+// stands. The deadline is lifted with the last byte: the fsync and the copies
+// that follow may take their time.
+type stallReader struct {
+	io.ReadCloser
+	conn  *http.ResponseController
+	limit time.Duration
+}
+
+func (s stallReader) Read(p []byte) (int, error) {
+	_ = s.conn.SetReadDeadline(time.Now().Add(s.limit))
+	n, err := s.ReadCloser.Read(p)
+	if errors.Is(err, io.EOF) {
+		_ = s.conn.SetReadDeadline(time.Time{})
 	}
-	if callerNode != "" && callerNode != sess.initiatorNodeName {
-		return nil, true, errSessionCallerMismatch
-	}
-	sess.uploads.Add(1)
-	return sess, true, nil
+	return n, err
 }
 
 func (sess *peerSession) markLanded(rel string) {
@@ -145,8 +147,9 @@ func (sess *peerSession) unmarkLanded(rel string) {
 // commits reports whether /close records a live row for path. A failed
 // close comes from an initiator that gave up mid-flight and cannot say
 // what landed, so it commits only the paths an upload materialised with
-// verified bytes; any other close commits every path expecting bytes and
-// relies on failedPaths for the ones that did not verify.
+// verified bytes and the folder still holds; any other close commits every
+// path expecting bytes and relies on failedPaths for the ones that did not
+// verify.
 func (sess *peerSession) commits(path string, entry *sessionEntry, status string) bool {
 	if !materializesAtPath(entry.disposition) {
 		return false
@@ -154,10 +157,24 @@ func (sess *peerSession) commits(path string, entry *sessionEntry, status string
 	if status != store.RunStatusFailed {
 		return true
 	}
+	return sess.hasLanded(path) && stillHolds(filepath.Join(sess.volume.Path, path), entry)
+}
+
+func (sess *peerSession) hasLanded(rel string) bool {
 	sess.landedMu.Lock()
 	defer sess.landedMu.Unlock()
-	_, ok := sess.landed[path]
+	_, ok := sess.landed[rel]
 	return ok
+}
+
+// stillHolds reports whether abs is still the file entry describes.
+func stillHolds(abs string, entry *sessionEntry) bool {
+	fi, err := os.Lstat(abs)
+	if err != nil {
+		return false
+	}
+	same, err := sameContent(fi, abs, entry.size, entry.mtimeNs, entry.blake3)
+	return err == nil && same
 }
 
 // errRejected marks a failure the *caller's bytes* caused — a body that is
@@ -183,13 +200,13 @@ func contentErrorStatus(err error) int {
 // the disk rather than a later re-read of them.
 func (r *peerSyncRouter) materializeContent(sess *peerSession, digest []byte, targets []string, size int64, body io.Reader) error {
 	primary := filepath.Join(sess.volume.Path, targets[0])
-	if err := streamToPath(primary, body, digest, size, sess.dispositions[targets[0]].mtimeNs); err != nil {
+	if err := streamToPath(primary, sess.incomingDir(), body, digest, size, sess.dispositions[targets[0]].mtimeNs); err != nil {
 		return fmt.Errorf("receive %s: %w", targets[0], err)
 	}
 	sess.markLanded(targets[0])
 	for _, rel := range targets[1:] {
 		dst := filepath.Join(sess.volume.Path, rel)
-		if err := copyFileToPath(primary, dst, sess.dispositions[rel].mtimeNs); err != nil {
+		if err := copyFileToPath(primary, dst, sess.incomingDir(), sess.dispositions[rel].mtimeNs); err != nil {
 			return fmt.Errorf("materialise %s from %s: %w", rel, targets[0], err)
 		}
 		sess.markLanded(rel)
@@ -197,7 +214,7 @@ func (r *peerSyncRouter) materializeContent(sess *peerSession, digest []byte, ta
 	return nil
 }
 
-// streamToPath writes body to a temp file beside dstAbs, verifies the
+// streamToPath writes body to a temp file in the incoming folder, verifies the
 // bytes hash to want and are exactly size long, and only then renames the
 // temp into place. A body that is short, long, or hashes differently
 // leaves the destination untouched — the refuse-over-wrong-write
@@ -206,11 +223,11 @@ func (r *peerSyncRouter) materializeContent(sess *peerSession, digest []byte, ta
 // The durability discipline (chmod and fsync on the open fd, mtime after
 // close, rename last) mirrors copyFileToPath, for the same reasons
 // documented there.
-func streamToPath(dstAbs string, body io.Reader, want []byte, size, mtimeNs int64) error {
+func streamToPath(dstAbs, incoming string, body io.Reader, want []byte, size, mtimeNs int64) error {
 	if err := os.MkdirAll(filepath.Dir(dstAbs), 0o755); err != nil {
 		return fmt.Errorf("mkdir dest dir: %w", err)
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(dstAbs), ".squirrel-incoming-*")
+	tmp, err := createTemp(incoming, filepath.Dir(dstAbs), ".squirrel-incoming-*")
 	if err != nil {
 		return fmt.Errorf("create temp: %w", err)
 	}
@@ -274,8 +291,5 @@ func finalizeTemp(tmp *os.File, tmpPath, dstAbs string, mtimeNs int64) error {
 			return fmt.Errorf("set mtime: %w", err)
 		}
 	}
-	if err := os.Rename(tmpPath, dstAbs); err != nil {
-		return fmt.Errorf("rename temp: %w", err)
-	}
-	return nil
+	return publishTemp(tmpPath, dstAbs, mtimeNs)
 }

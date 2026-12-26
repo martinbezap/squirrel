@@ -43,7 +43,7 @@ func (h *Runs) ServeEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	setSSEHeaders(w)
-	if isTerminal(run.Status) {
+	if run.Status != store.RunStatusRunning {
 		_ = writeStatusFrame(r.Context(), w, h.runRow(r.Context(), run), runevents.Progress{Stage: runevents.StageDone})
 		flusher.Flush()
 		return
@@ -115,18 +115,6 @@ func writeStatusFrame(ctx context.Context, w http.ResponseWriter, row templates.
 		return err
 	}
 	return writeSSEEvent(w, html)
-}
-
-// isTerminal reports whether the run status is a final one — i.e. no
-// further progress events will arrive. Mirrors runDone() in the
-// templates package; duplicated to avoid the templates package
-// depending on store directly.
-func isTerminal(status string) bool {
-	switch status {
-	case store.RunStatusSuccess, store.RunStatusFailed, store.RunStatusPartial:
-		return true
-	}
-	return false
 }
 
 // renderTemplToString renders a templ.Component into a string. Used to

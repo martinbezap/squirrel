@@ -14,7 +14,7 @@ table resolved at load time.
 
 | Key | Required | Meaning |
 |---|---|---|
-| `db` | no | Path to the SQLite index database. Default `~/.squirrel/index.db`. |
+| `db` | in a named config | Path to the SQLite index database. Default `~/.squirrel/index.db`. A config named with `--config` or `$SQUIRREL_CONFIG` has to set it unless `--db` names the index. |
 | `node_name` | no | This host's identity for [peer sync](/squirrel/guides/peer-sync/), and the origin recorded on content it indexes. Defaults to the machine's hostname. |
 
 ## `[volumes.<name>]`
@@ -45,7 +45,7 @@ See [Hooks](/squirrel/guides/hooks/).
 | Key | Applies to | Meaning |
 |---|---|---|
 | `type` | all | `local`, `sftp`, or `kopia`. The cloud types `s3`, `b2` and `gcs` are refused: they wait for squirrel's own cloud transport. |
-| `root` | all | Base path at the destination. |
+| `root` | all | Base path at the destination. Two destinations of one `type` can't have the same one; on `sftp` that means on the same `host`, `port` and `user`. |
 | `encrypted` | `local`, `sftp` | Required on `sftp`, optional on `local` (default `false`), refused on `kopia`, whose repositories kopia encrypts itself. `true` needs `layout = "packed"` and [encrypts](/squirrel/layouts/encrypted/) every file squirrel writes there with the key file, `key.txt` beside the config file. With `false`, whoever can read the destination can read your files. |
 | `layout` | `local`, `sftp` | `mirror` (default) or `packed`. |
 | `concurrency` | `local`, `sftp` | How many files a push writes at once (optional; a positive integer). The default is `4` on `local` and `8` on `sftp`, where every file in flight shares one SSH connection; lower it for a slow disk or USB bridge, or a server that answers one request at a time. |

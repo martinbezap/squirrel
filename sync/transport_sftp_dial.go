@@ -41,7 +41,7 @@ func dialSFTP(ctx context.Context, dest *config.Destination) (*sftpTransport, er
 	if algos := dest.Params["host_key_algorithms"]; algos != "" {
 		cfg.HostKeyAlgorithms = strings.Fields(algos)
 	}
-	tr, err := dialSession(ctx, sftpAddress(dest), cfg, keys)
+	tr, err := dialSession(ctx, dest.SFTPAddress(), cfg, keys)
 	release()
 	if err != nil {
 		return nil, fmt.Errorf("destination %q: %w", dest.Name, err)
@@ -49,15 +49,6 @@ func dialSFTP(ctx context.Context, dest *config.Destination) (*sftpTransport, er
 	tr.root = dest.Root
 	tr.hashAlgo = dest.HashAlgo
 	return tr, nil
-}
-
-// sftpAddress is the host:port dest's server listens on.
-func sftpAddress(dest *config.Destination) string {
-	port := dest.Params["port"]
-	if port == "" {
-		port = "22"
-	}
-	return net.JoinHostPort(dest.Params["host"], port)
 }
 
 // dialSession connects to addr, completes the ssh handshake and starts

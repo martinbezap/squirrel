@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -71,10 +72,13 @@ func newDBRestoreCmd() *cobra.Command {
 		Short: "Replace the live index database with a previously taken snapshot",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := runDBRestore(cmd, args[0], force, "snapshot="+filepath.Base(args[0])); err != nil {
+			cfg, err := loadRestoreConfig(cmd)
+			if err != nil {
 				return err
 			}
-			cfg, _ := tryLoadConfig(cmd)
+			if err := runDBRestore(cmd, cfg, args[0], force, "snapshot="+filepath.Base(args[0])); err != nil {
+				return err
+			}
 			printProofToRenew(cmd.OutOrStdout(), cfg)
 			return nil
 		},
@@ -83,8 +87,29 @@ func newDBRestoreCmd() *cobra.Command {
 	return cmd
 }
 
+// loadRestoreConfig is tryLoadConfig for `db restore`, a repair command: with
+// --db naming the index it goes on without a config it can't read, and says so.
+func loadRestoreConfig(cmd *cobra.Command) (*config.Config, error) {
+	cfg, loadErr := tryLoadConfig(cmd)
+	if loadErr == nil {
+		return cfg, nil
+	}
+	index, err := cmd.Flags().GetString("db")
+	if err != nil {
+		return nil, err
+	}
+	if index == "" {
+		return nil, fmt.Errorf("%w (to restore without this config, name the index with --db)", loadErr)
+	}
+	fmt.Fprintf(cmd.ErrOrStderr(), "warning: the config was not read: %v\n", loadErr)
+	return nil, nil
+}
+
 func runDBBackup(cmd *cobra.Command, to string, keep int) error {
-	cfg, _ := tryLoadConfig(cmd) // cfg may be nil; openStore handles that.
+	cfg, err := tryLoadConfig(cmd)
+	if err != nil {
+		return err
+	}
 	s, err := openStore(cmd, cfg)
 	if err != nil {
 		return err
@@ -114,7 +139,10 @@ func runDBBackup(cmd *cobra.Command, to string, keep int) error {
 }
 
 func runDBCheck(cmd *cobra.Command) error {
-	cfg, _ := tryLoadConfig(cmd)
+	cfg, err := tryLoadConfig(cmd)
+	if err != nil {
+		return err
+	}
 	s, err := openStore(cmd, cfg)
 	if err != nil {
 		return err
@@ -139,8 +167,7 @@ func runDBCheck(cmd *cobra.Command) error {
 // runDBRestore makes a copy of the snapshot the live index, with its proof
 // withdrawn and note recorded as the run of the install. The snapshot file stays
 // as it is, and so does the live index on error.
-func runDBRestore(cmd *cobra.Command, snapshotPath string, force bool, note string) error {
-	cfg, _ := tryLoadConfig(cmd)
+func runDBRestore(cmd *cobra.Command, cfg *config.Config, snapshotPath string, force bool, note string) error {
 	livePath, err := resolveDBPath(cmd, cfg)
 	if err != nil {
 		return err

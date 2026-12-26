@@ -15,7 +15,12 @@ import (
 // actually are, then removes the staging finished runs left behind. The
 // earlier push may have stopped before flushing its moves, so the
 // directories they touched are flushed before any settlement is recorded.
+// It takes the volume's tree first: the rest of the push reads the records and
+// the destination under that lock.
 func (h *mirrorHandler) reconcile(ctx context.Context, rep *Report, volumeID, runID int64) error {
+	if err := h.lockTree(ctx, runID); err != nil {
+		return err
+	}
 	tr, err := h.root(ctx, runID)
 	if err != nil {
 		return err
