@@ -167,19 +167,14 @@ func (sess *peerSession) hasLanded(rel string) bool {
 	return ok
 }
 
-// stillHolds reports whether abs is still the file entry describes. A time
-// other than the declared one, as where the file system rounds it or the
-// initiator declared none, leaves the answer to the content.
+// stillHolds reports whether abs is still the file entry describes.
 func stillHolds(abs string, entry *sessionEntry) bool {
-	info, err := os.Lstat(abs)
-	if err != nil || !info.Mode().IsRegular() || info.Size() != entry.size {
+	fi, err := os.Lstat(abs)
+	if err != nil {
 		return false
 	}
-	if entry.mtimeNs != 0 && info.ModTime().UnixNano() == entry.mtimeNs {
-		return true
-	}
-	digest, err := hashOnDisk(abs)
-	return err == nil && bytesEqual(digest, entry.blake3)
+	same, err := sameContent(fi, abs, entry.size, entry.mtimeNs, entry.blake3)
+	return err == nil && same
 }
 
 // errRejected marks a failure the *caller's bytes* caused — a body that is
