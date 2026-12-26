@@ -44,11 +44,11 @@ func PrepareSnapshotInstall(ctx context.Context, snapshot, path, note string) (i
 		return 0, fmt.Errorf("begin preparing the index: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := withdrawForInstall(ctx, tx); err != nil {
-		return 0, err
-	}
 	runID, err := recordAuditRunTx(ctx, tx, TransitionRecoverIndex, note)
 	if err != nil {
+		return 0, err
+	}
+	if err := withdrawForInstall(ctx, tx, runID); err != nil {
 		return 0, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -58,8 +58,10 @@ func PrepareSnapshotInstall(ctx context.Context, snapshot, path, note string) (i
 }
 
 // withdrawForInstall runs the statements the snapshot's schema version takes:
-// one from before version 36 records no losses.
-func withdrawForInstall(ctx context.Context, tx *sql.Tx) error {
+// one from before version 36 records no losses. Lost mirror rows take the
+// recovery's run, so the next verify names them: such a copy too can have come
+// back and been lost again.
+func withdrawForInstall(ctx context.Context, tx *sql.Tx, runID int64) error {
 	var recordsLosses bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pragma_table_info('remote_objects') WHERE name = 'loss_acknowledged_at_ns')`).Scan(&recordsLosses); err != nil {
 		return fmt.Errorf("look for recorded losses: %w", err)
@@ -67,6 +69,9 @@ func withdrawForInstall(ctx context.Context, tx *sql.Tx) error {
 	statements := withdrawProof
 	if recordsLosses {
 		statements = slices.Concat(withdrawProof, withdrawAcknowledgements)
+		if _, err := tx.ExecContext(ctx, `UPDATE remote_paths SET lost_run_id = ? WHERE state = 'lost'`, runID); err != nil {
+			return fmt.Errorf("put the recovery's run on lost mirror copies: %w", err)
+		}
 	}
 	for _, statement := range statements {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {

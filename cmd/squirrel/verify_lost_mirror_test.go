@@ -59,3 +59,29 @@ func TestVerifyAckNamesTheMirrorCopiesItCovers(t *testing.T) {
 		t.Errorf("the acknowledgement names a copy an earlier one covered:\n%s", acked)
 	}
 }
+
+// TestAnOldSnapshotHidesNoMirrorLoss: a snapshot holds an acknowledged loss,
+// the copy comes back and is lost again, and the snapshot is installed. The
+// next verify names it, and one more `verify ack` ends the alarm.
+func TestAnOldSnapshotHidesNoMirrorLoss(t *testing.T) {
+	m := freedMirror(t)
+	run := func(args ...string) string { return runCLI(t, append([]string{"--config", m.cfgPath}, args...)...) }
+	verifyFails := func() string {
+		out, _ := runCLIExpectErr(t, "--config", m.cfgPath, "verify", "backup")
+		return out
+	}
+	putBack := m.moveCopyAside(t, "a.txt")
+	verifyFails()
+	run("verify", "ack", "backup")
+	snapshot := filepath.Join(m.root, "snapshot.db")
+	run("db", "backup", "--to", snapshot)
+	putBack()
+	run("verify", "backup")
+	m.moveCopyAside(t, "a.txt")
+
+	run("db", "restore", snapshot)
+	run("sync")
+
+	wantContains(t, verifyFails(), `error: copy docs/a.txt on "backup": recorded as stored but absent`)
+	wantContains(t, run("verify", "ack", "backup"), "copy docs/a.txt: lost, and now acknowledged")
+}
