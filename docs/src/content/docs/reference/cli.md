@@ -653,7 +653,9 @@ Before phase 1 installs the index, it removes the verification time from what
 the index records about every destination and machine, the one recovered from
 included, so `offload` frees nothing on that proof. The plan and the end of the
 run name each target that can prove a file, with the commands that
-[renew it](/squirrel/guides/recovery/#renew-the-proof-before-you-offload).
+[renew it](/squirrel/guides/recovery/#renew-the-proof-before-you-offload). After
+an index copy from before 26 September 2026, the run ends by pointing to the
+[upgrading guide](/squirrel/guides/upgrading/) instead.
 
 The plan and the end of the run list each volume that doesn't sync to the
 destination and isn't on this machine, with the command that
@@ -987,9 +989,11 @@ nothing.
 It installs a copy of the snapshot with the verification time removed from
 everything it records about destinations and machines, as
 [`recover`](#squirrel-recover) does, so `offload` frees nothing until
-`squirrel verify` and `squirrel sync` renew them. It records an audit run in the
-index it installs, so [`status`](#squirrel-status) reads the same as after
-`recover`. The file you pass stays as it is.
+`squirrel verify` and `squirrel sync` renew them. For a snapshot from before 26
+September 2026, it points to the [upgrading guide](/squirrel/guides/upgrading/)
+instead. It records an audit run in the index it installs, so
+[`status`](#squirrel-status) reads the same as after `recover`. The file you pass
+stays as it is.
 
 | Flag | Default | Meaning |
 |---|---|---|

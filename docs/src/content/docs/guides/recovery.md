@@ -342,7 +342,9 @@ destination or a machine may no longer be true, the destination you recover from
 included. Before it installs the index, `recover` removes the verification time
 from all of those records. The records and their checksums stay, but until you
 renew them [`offload`](/squirrel/guides/offloading/) frees no file and `status`
-reads no target as durable. The plan and the end of the run name each one. Once
+reads no target as durable. The plan and the end of the run name each one. After
+an index copy from before 26 September 2026, the run ends by pointing to the
+[upgrading guide](/squirrel/guides/upgrading/) instead: follow that. Once
 every volume is restored, renew them:
 
 | Target | Run |
