@@ -12,6 +12,7 @@ import (
 	"github.com/mbertschler/squirrel/keys"
 	"github.com/mbertschler/squirrel/offload"
 	"github.com/mbertschler/squirrel/status"
+	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/sync"
 )
 
@@ -86,6 +87,10 @@ func runOffload(cmd *cobra.Command, volumeName string, paths []string, flags off
 		MaxEvidenceAge: vol.OffloadMaxEvidenceAge,
 		DryRun:         flags.dryRun,
 	}
+	return offloadAndReport(cmd, s, vol.Path, opts, flags)
+}
+
+func offloadAndReport(cmd *cobra.Command, s *store.Store, root string, opts offload.Options, flags offloadFlags) error {
 	var unlooked []offload.Unlooked
 	if flags.trustLastSync {
 		opts.TrustLastSync = func(targets []offload.Unlooked) {
@@ -93,7 +98,7 @@ func runOffload(cmd *cobra.Command, volumeName string, paths []string, flags off
 			printTrustWarning(cmd.ErrOrStderr(), targets)
 		}
 	}
-	rep, err := offload.Offload(cmd.Context(), s, vol.Path, opts)
+	rep, err := offload.Offload(cmd.Context(), s, root, opts)
 	printOffloadReport(cmd.OutOrStdout(), cmd.ErrOrStderr(), rep, flags.dryRun, flags.perFile)
 	if unlooked != nil {
 		printTrustWarning(cmd.ErrOrStderr(), unlooked)
