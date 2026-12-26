@@ -18,7 +18,7 @@ import (
 // RemoteVerifyReport summarises one verification pass over a
 // destination's recorded objects and packs, or a native
 // mirror's recorded copies. Every recorded object lands in exactly one of
-// Verified, Pending, Missing, Mismatched, or Unchecked.
+// Verified, Pending, Missing, Mismatched, Unchecked, or Acknowledged.
 type RemoteVerifyReport struct {
 	Destination string
 	RunID       int64
