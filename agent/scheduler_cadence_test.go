@@ -164,31 +164,46 @@ func TestSchedulerVerifyNoOp(t *testing.T) {
 	}
 }
 
-// TestSchedulerVerifyErrorConsumesCadence: a failed verify logs an error but
-// still advances the watermark, so the next within-cadence tick does not
-// re-fire (no special retry — same failure policy as the volume cadences).
-func TestSchedulerVerifyErrorConsumesCadence(t *testing.T) {
-	f := newSchedulerFixture(t, &config.Volume{Name: "idle"})
-	sch := f.scheduler()
-	var calls atomic.Int32
-	sch.verifyRun = func(context.Context, string) VerifyRunReport {
-		calls.Add(1)
-		return VerifyRunReport{RunID: 9, Status: store.RunStatusFailed, Err: errors.New("boom")}
+// TestSchedulerVerifyAfterAPass walks one destination past a first pass: a
+// failed one is tried again after a day, or after the cadence where that is
+// shorter, and any other keeps the cadence.
+func TestSchedulerVerifyAfterAPass(t *testing.T) {
+	failed := VerifyRunReport{RunID: 9, Status: store.RunStatusFailed, Err: errors.New("boom")}
+	cases := []struct {
+		name           string
+		report         VerifyRunReport
+		cadence, again time.Duration
+	}{
+		{"failed", failed, week, 24 * time.Hour},
+		{"an error without a run", VerifyRunReport{Err: errors.New("boom")}, week, 24 * time.Hour},
+		{"failed on an hourly cadence", failed, time.Hour, time.Hour},
+		{"partial", VerifyRunReport{RunID: 9, Status: store.RunStatusPartial}, week, week},
+		{"succeeded", VerifyRunReport{RunID: 9, Status: store.RunStatusSuccess}, week, week},
 	}
-	sch.verifyEvery = map[string]time.Duration{"s3archive": time.Hour}
-	ctx := context.Background()
-
-	sch.tick(ctx)
-	if calls.Load() != 1 {
-		t.Fatalf("tick 1 verify calls = %d; want 1", calls.Load())
-	}
-	if !f.containsLogLine("scheduler.error", "kind=verify", "destination=s3archive", "boom") {
-		t.Fatalf("missing verify error log:\n%s", f.logBuf.String())
-	}
-	f.clock.Add(10 * time.Minute)
-	sch.tick(ctx)
-	if calls.Load() != 1 {
-		t.Fatalf("within-cadence tick after failure verify calls = %d; want 1 (no retry)", calls.Load())
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newSchedulerFixture(t, &config.Volume{Name: "idle"})
+			sch := f.scheduler()
+			var calls atomic.Int32
+			sch.verifyRun = func(context.Context, string) VerifyRunReport {
+				calls.Add(1)
+				return tc.report
+			}
+			sch.verifyEvery = map[string]time.Duration{"s3archive": tc.cadence}
+			for _, step := range []struct {
+				later time.Duration
+				want  int32
+			}{{0, 1}, {tc.again - time.Minute, 1}, {2 * time.Minute, 2}} {
+				f.clock.Add(step.later)
+				sch.tick(context.Background())
+				if got := calls.Load(); got != step.want {
+					t.Fatalf("after %s more: %d passes, want %d", step.later, got, step.want)
+				}
+			}
+			if tc.report.Err != nil && !f.containsLogLine("scheduler.error", "kind=verify", "destination=s3archive", "boom") {
+				t.Fatalf("missing verify error log:\n%s", f.logBuf.String())
+			}
+		})
 	}
 }
 

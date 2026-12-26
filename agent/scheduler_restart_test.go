@@ -159,7 +159,7 @@ func TestSchedulerVerifyAfterARestart(t *testing.T) {
 }
 
 // A check the index records as recent runs again a week after it ran, and
-// what happens to the records in between waits for that.
+// what other passes record in between waits for that.
 func TestSchedulerVerifyKeepsTheRecordedWeek(t *testing.T) {
 	f, checks := requiredDestinationFixture(t)
 	recordVerify(t, f.store, store.RunStatusSuccess, everything)

@@ -29,7 +29,9 @@ The agent requires an `[agent]` block in config.
   [`offload_requires`](/squirrel/guides/offloading/#the-copies-of-freed-files-are-checked)
   is checked once a week without any setting. After a restart the agent waits out
   the rest of the cadence since the last complete successful check in the index,
-  unless a check failed or the index was recovered since. Offsite bitrot
+  unless a check failed or the index was recovered since. A check of the
+  agent's that fails, on a disk not plugged in say, is tried again after 24
+  hours, or after the cadence where that is shorter. Offsite bitrot
   detection stops depending on anyone typing it. A check
   that finds [another one of the destination running](/squirrel/guides/verification/#one-check-of-a-destination-at-a-time)
   is logged as `scheduler.skipped` and stays due for the next tick.

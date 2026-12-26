@@ -19,6 +19,16 @@ import (
 // keeping the runs-table chatter bounded.
 const DefaultSchedulerTick = 30 * time.Second
 
+// verifyRetryAfter is how long a failed check waits for its next try, where the
+// cadence is longer. A failure is often passing, such as a disk not plugged in.
+const verifyRetryAfter = 24 * time.Hour
+
+// verifyAttempt is the last check of a destination the scheduler knows of.
+type verifyAttempt struct {
+	at     time.Time
+	failed bool
+}
+
 // scheduler drives automatic index and sync runs on the cadences each
 // volume declares (sync_every, index_every) in config. One scheduler
 // per agent server; started by Serve when at least one volume opts in.
@@ -57,7 +67,7 @@ type scheduler struct {
 	durabilityPull DurabilityPuller
 	verifyEvery    map[string]time.Duration
 	pullEvery      map[string]time.Duration
-	lastVerify     map[string]time.Time
+	lastVerify     map[string]verifyAttempt
 	lastPull       map[string]time.Time
 }
 
@@ -88,7 +98,7 @@ func newScheduler(srv *Server, tickEvery time.Duration, now func() time.Time) *s
 		hooks:          newHookRunner(srv.store, srv.cfg.Logger),
 		verifyRun:      srv.cfg.VerifyRunner,
 		durabilityPull: srv.cfg.DurabilityPuller,
-		lastVerify:     map[string]time.Time{},
+		lastVerify:     map[string]verifyAttempt{},
 		lastPull:       map[string]time.Time{},
 	}
 	s.refresh()
@@ -662,24 +672,30 @@ func (s *scheduler) evaluateVerify(ctx context.Context) {
 }
 
 // verifyDue reports whether `now - last_verify >= cadence` for the
-// destination. The first look of an agent takes last_verify from the index, and
+// destination, or >= verifyRetryAfter after a failed check where that is
+// shorter. The first look of an agent takes last_verify from the index, and
 // a destination it records none for is due. An index that can't be read leaves
 // the destination for the next tick.
 func (s *scheduler) verifyDue(ctx context.Context, destName string) bool {
 	last, ok := s.lastVerify[destName]
 	if !ok {
-		var err error
-		if last, ok, err = s.recordedCheck(ctx, destName); err != nil {
+		at, checked, err := s.recordedCheck(ctx, destName)
+		if err != nil {
 			s.logger.Error("scheduler.error",
 				"kind", "verify", "destination", destName, "err", err.Error())
 			return false
 		}
-		if !ok {
+		if !checked {
 			return true
 		}
+		last = verifyAttempt{at: at}
 		s.lastVerify[destName] = last
 	}
-	return s.now().Sub(last) >= s.verifyEvery[destName]
+	wait := s.verifyEvery[destName]
+	if last.failed {
+		wait = min(wait, verifyRetryAfter)
+	}
+	return s.now().Sub(last.at) >= wait
 }
 
 // recordedCheck returns when the destination's last complete successful check
@@ -696,11 +712,10 @@ func (s *scheduler) recordedCheck(ctx context.Context, destName string) (time.Ti
 }
 
 // runVerify kicks one destination's verify pass and emits the
-// kicked/finished/error log triple. A failed or empty pass moves the
-// in-memory watermark to its start and so consumes the cadence window like
-// the volume cadences (no special retry — the next window re-evaluates). A
-// pass refused because another check of the destination is running leaves the
-// watermark, so the next tick tries again.
+// kicked/finished/error log triple. The pass moves the in-memory watermark to
+// its start, and verifyDue reads from it when the next one is. A pass refused
+// because another check of the destination is running leaves the watermark, so
+// the next tick tries again.
 func (s *scheduler) runVerify(ctx context.Context, destName string) {
 	s.logger.Info("scheduler.kicked", "kind", "verify", "destination", destName)
 	start := s.now()
@@ -711,7 +726,8 @@ func (s *scheduler) runVerify(ctx context.Context, destName string) {
 			"reason", "in-flight verify")
 		return
 	}
-	s.lastVerify[destName] = start
+	failed := rep.Status == store.RunStatusFailed || rep.Err != nil && rep.RunID == 0
+	s.lastVerify[destName] = verifyAttempt{at: start, failed: failed}
 	duration := s.now().Sub(start)
 	status := rep.Status
 	if status == "" {
