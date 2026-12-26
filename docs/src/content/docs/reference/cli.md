@@ -621,7 +621,7 @@ run purely to find out what is recoverable.
 | Flag | Default | Meaning |
 |---|---|---|
 | `--from` | — | Destination name to recover from. Required. A peer node is rejected: recovering a dead *edge* machine is a reverse peer push from the surviving hub, not a recover run. |
-| `--snapshot` | newest found | Index snapshot filename to install. Run without it to list what is there. |
+| `--snapshot` | newest found | Index snapshot filename to install, also one an older version wrote. Run without it to list what is there. |
 | `--execute` | `false` | Carry out the plan instead of only describing it. |
 | `--yes` | `false` | Answer every phase confirmation with yes, for a rehearsed recovery. Without it a non-interactive stdin stops rather than proceeding. |
 | `--force` | `false` | Install the index although an agent holds the current one open, or although [phase 1 would refuse it](#squirrel-recover). |
@@ -689,12 +689,16 @@ On a [mirror](/squirrel/layouts/mirror/), a volume's next sync is refused while
 its folder there still holds files, with `--dry-run` too, because the index no
 longer records them. The refusal says how to go on.
 
-While the destination holds [offloaded](/squirrel/guides/offloading/) files that
-nothing else is proven to hold, the reset refuses, with `--yes` too, and names
-them and the commands that restore them. A copy on another machine doesn't count;
-for a volume that syncs to one, the reset names the machine. A record on another
-destination counts only where `offload` would accept it, keys included, and the
-reset says when keys are why one doesn't. It also counts, without refusing, the offloaded files that the destination has no record of and
+While the destination holds, or may hold,
+[offloaded](/squirrel/guides/offloading/) files that nothing else is proven to
+hold, the reset refuses, with `--yes` too, and names them and how to bring them
+back. A kopia repository and a mirror written by an
+[older version](/squirrel/guides/upgrading/) keep no record per file, so every
+offloaded file of a folder pushed there counts. A copy on another machine
+doesn't count; for a volume that syncs to one, the reset names the machine. A
+record on another destination counts only where `offload` would accept it, keys
+included, and the reset says when keys are why one doesn't. It also counts,
+without refusing, the offloaded files that the destination has no record of and
 no other destination is proven to hold.
 
 | Flag | Default | Meaning |
@@ -973,8 +977,8 @@ squirrel db restore <snapshot>
 ```
 
 Exactly one positional — the snapshot path. Refuses if the snapshot path equals
-the live DB path, or if the snapshot schema version differs from the binary's
-schema version.
+the live DB path, or if a newer version of squirrel wrote the snapshot. A
+snapshot of an older version is brought up to date in the installed copy.
 
 It is a repair command: with `--db` naming the index, it goes on when the config
 can't be read, and says so on stderr. Without `--db` it stops and changes

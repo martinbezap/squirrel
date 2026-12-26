@@ -103,6 +103,12 @@ refusing, the offloaded files that this destination has no record of and no othe
 destination is proven to hold, such as those recorded under the name it had
 before a rename. It changes nothing for them.
 
+A kopia repository and a mirror written by an
+[older version](/squirrel/guides/upgrading/) keep no record per file. There,
+every offloaded file of a folder pushed to the destination may be on it, so the
+reset refuses over those too. `squirrel restore` can't read kopia:
+[bring those back with kopia](/squirrel/layouts/kopia/#bringing-files-back).
+
 To keep the files, run `squirrel index` on the volume first, so that the restore
 doesn't replace a file edited since the last index. Then restore them, index
 again, and run the reset again. The restore needs the config to name the type,
@@ -192,6 +198,10 @@ open, if the destination still keeps one, for you to pass with `--snapshot`.
 Files written with the newer key stay closed, and later pushes use the old key.
 Without squirrel, see
 [Getting files back without squirrel](/squirrel/layouts/encrypted/#getting-files-back-without-squirrel).
+
+An index copy that an older version left is brought up to date as it is
+installed. [Upgrading](/squirrel/guides/upgrading/#if-this-computer-is-lost-on-the-way)
+says how to go on from there.
 
 Point `recover` at a destination that carried this machine's syncs:
 
