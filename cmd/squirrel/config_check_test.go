@@ -215,7 +215,8 @@ func TestCLIConfigCheckWarnAfterShorterThanTheCadence(t *testing.T) {
 	}
 	writeTestFile(t, filepath.Join(docs, "a.txt"), "x")
 	config := func(requires, keys, agent string) string {
-		return "[volumes.docs]\npath = \"" + docs + "\"\nsync_to = [\"usb\"]\n" + requires + "\n" +
+		return "db = \"" + filepath.Join(dir, "index.db") + "\"\n\n" +
+			"[volumes.docs]\npath = \"" + docs + "\"\nsync_to = [\"usb\"]\n" + requires + "\n" +
 			"[destinations.usb]\ntype = \"local\"\nroot = \"" + filepath.Join(dir, "usb") + "\"\n" + keys + agent
 	}
 	const offloads = "offload_requires = [\"usb\"]\n"
