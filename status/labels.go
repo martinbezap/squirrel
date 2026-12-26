@@ -18,8 +18,10 @@ import (
 // write to any stream, keeping the library free of I/O.
 
 // HumanAge renders a duration in the largest useful whole unit (5s, 3m,
-// 2h, 4d), the compact form both the CLI grid and the TUI use for ages.
+// 2h, 4d), the compact form both the CLI grid and the TUI use for ages. An age
+// of a time that a clock ahead dated in the future is 0s.
 func HumanAge(d time.Duration) string {
+	d = max(d, 0)
 	switch {
 	case d < time.Minute:
 		return fmt.Sprintf("%ds", int(d.Seconds()))

@@ -454,3 +454,32 @@ func TestBuildRelayedRequiredTarget(t *testing.T) {
 		t.Errorf("relayed target level = %v, want amber (evidence not yet arrived)", relayed.Level())
 	}
 }
+
+// A sync dated ahead counts by how far ahead it is: past the cadence it reads
+// late or stalled, and a small clock error changes nothing.
+func TestBuildJudgesASyncDatedAhead(t *testing.T) {
+	for _, tc := range []struct {
+		ahead time.Duration
+		want  Level
+	}{{time.Minute, LevelOK}, {2 * time.Hour, LevelWarn}, {30 * 24 * time.Hour, LevelCritical}} {
+		s := setupStore(t)
+		root, _ := indexTree(t, s, "photos")
+		v, err := s.GetVolumeByName(context.Background(), "photos")
+		if err != nil {
+			t.Fatalf("GetVolumeByName: %v", err)
+		}
+		freedFixture{t: t, s: s, volID: v.ID}.synced(-tc.ahead)
+
+		rep, disk := buildPhotos(t, s, cfgFor("photos", root, []string{"disk"}, nil, []string{"disk"}, nil), "disk")
+		place := rep.Volumes[0].Fleet[0]
+		if disk.SyncLevel != tc.want || place.Level != tc.want || rep.Volumes[0].Level() != tc.want {
+			t.Errorf("%s ahead: target %s, fleet %s, volume %s, want %s",
+				tc.ahead, disk.SyncLevel, place.Level, rep.Volumes[0].Level(), tc.want)
+		}
+		for _, label := range []string{LastSyncLabel(disk), FleetChangeLabel(place), FleetAsOfLabel(place)} {
+			if label != "0s ago" {
+				t.Errorf("%s ahead: age %q, want 0s ago", tc.ahead, label)
+			}
+		}
+	}
+}

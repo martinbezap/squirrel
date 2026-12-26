@@ -342,10 +342,12 @@ func syncLevel(ts TargetStatus, lastTerminal *store.Run) Level {
 // cadenceLevel colours a successful sync's age against the pair's cadence:
 // within cadence is green, up to lateFactor cadences amber, beyond red. A
 // zero cadence (no scheduled sync) cannot be late, so any success is green.
+// An age dated ahead counts by how far it lies from now.
 func cadenceLevel(age, cadence time.Duration) Level {
 	if cadence <= 0 {
 		return LevelOK
 	}
+	age = age.Abs()
 	switch {
 	case age <= cadence:
 		return LevelOK

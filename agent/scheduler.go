@@ -288,6 +288,9 @@ func (s *scheduler) evaluateVolume(ctx context.Context, vol *config.Volume) {
 	if err != nil {
 		s.logger.Error("scheduler.error",
 			"volume", vol.Name, "err", err.Error())
+		if errors.Is(err, errVolumeMoved) {
+			s.dispatchMovedSyncs(ctx, vol, v.ID)
+		}
 		return
 	}
 	syncFired := s.maybeRunSync(ctx, vol, v.ID)
@@ -320,13 +323,12 @@ func (s *scheduler) maybeFireIntervalHook(ctx context.Context, vol *config.Volum
 	s.hooks.fire(ctx, vol, volumeID, store.HookTriggerInterval, 0, false)
 }
 
-// intervalHookDue reports whether `now - last_interval_hook >= cadence`
-// for the volume. A volume with no interval hook run yet is always due.
-// The last run's end timestamp anchors the cadence (falling back to its
-// start, mirroring elapsedSince); a still-running hook is handled by the
-// don't-stack guard inside fire, not here.
+// intervalHookDue reports whether the volume's cadence is waited out since the
+// last interval hook that started by now. A volume with none is always due.
+// The run's end timestamp anchors the cadence, falling back to its start; a
+// still-running hook is handled by the don't-stack guard inside fire.
 func (s *scheduler) intervalHookDue(ctx context.Context, volumeID int64, cadence time.Duration) (bool, error) {
-	r, err := s.store.LatestHookRun(ctx, volumeID, store.HookTriggerInterval)
+	r, err := s.store.LatestHookRun(ctx, volumeID, store.HookTriggerInterval, s.now().UnixNano())
 	if err != nil {
 		if store.IsNotFound(err) {
 			return true, nil
@@ -337,19 +339,36 @@ func (s *scheduler) intervalHookDue(ctx context.Context, volumeID int64, cadence
 	if r.EndedAtNs.Valid {
 		ts = r.EndedAtNs.Int64
 	}
-	return s.now().Sub(time.Unix(0, ts)) >= cadence, nil
+	return s.waitedOut(time.Unix(0, ts), cadence), nil
 }
+
+// dispatchMovedSyncs hands the due syncs of a moved volume straight to the
+// dispatcher. Each push refuses to start, and its refused run holds the
+// cadence.
+func (s *scheduler) dispatchMovedSyncs(ctx context.Context, vol *config.Volume, volumeID int64) {
+	if vol.SyncEvery == 0 {
+		return
+	}
+	due := s.dueSyncDests(ctx, vol, volumeID)
+	for _, destName := range s.dispatchableSyncDests(ctx, vol, volumeID, due) {
+		s.dispatch.dispatch(ctx, vol, destName)
+	}
+}
+
+// errVolumeMoved reports a volume whose config names another path than the
+// index holds for it.
+var errVolumeMoved = errors.New("moved")
 
 // resolveVolume looks up (or creates) the volume row by name. Mirrors
 // the audit-scan loop's behaviour so a fresh agent starts producing
 // runs without requiring a prior `squirrel index`. A name match with a
-// different path is a config drift we surface rather than silently
-// proceed against the wrong row.
+// different path is a config drift we surface: the row comes with
+// errVolumeMoved.
 func (s *scheduler) resolveVolume(ctx context.Context, name, absPath string) (store.Volume, error) {
 	v, err := s.store.GetVolumeByName(ctx, name)
 	if err == nil {
 		if v.Path != absPath {
-			return store.Volume{}, fmt.Errorf("volume %q is at %q in the DB but config says %q", name, v.Path, absPath)
+			return v, fmt.Errorf("volume %q %w: it is at %q in the DB but config says %q", name, errVolumeMoved, v.Path, absPath)
 		}
 		return v, nil
 	}
@@ -446,9 +465,9 @@ func (s *scheduler) dispatchableSyncDests(ctx context.Context, vol *config.Volum
 	return dispatchable
 }
 
-// syncDue computes (now - last_finished) ≥ cadence for the (volume,
-// destination) pair. A volume with no finished sync to this destination
-// yet is always due.
+// syncDue reports whether the cadence is waited out since the last finished
+// sync of the (volume, destination) pair. A pair with no finished sync yet is
+// always due.
 func (s *scheduler) syncDue(ctx context.Context, volumeID int64, destination string, cadence time.Duration) (bool, error) {
 	to := store.PushKindFor(s.loaded.Nodes[destination] == nil)
 	r, err := s.store.LatestFinishedPush(ctx, volumeID, destination, to)
@@ -458,7 +477,7 @@ func (s *scheduler) syncDue(ctx context.Context, volumeID int64, destination str
 		}
 		return false, fmt.Errorf("lookup last sync: %w", err)
 	}
-	return s.elapsedSince(r) >= cadence, nil
+	return s.waitedOut(endOf(r), cadence), nil
 }
 
 // indexDue mirrors syncDue for kind='index' runs. Pre-sync and
@@ -473,19 +492,23 @@ func (s *scheduler) indexDue(ctx context.Context, volumeID int64, cadence time.D
 		}
 		return false, fmt.Errorf("lookup last index: %w", err)
 	}
-	return s.elapsedSince(r) >= cadence, nil
+	return s.waitedOut(endOf(r), cadence), nil
 }
 
-// elapsedSince is time-since-the-run-completed, falling back to the
-// start timestamp if ended_at_ns is unset (which the schema disallows
-// for terminal-status rows but defensively handle so a future schema
-// change doesn't silently break cadence math).
-func (s *scheduler) elapsedSince(r store.Run) time.Duration {
-	ts := r.StartedAtNs
+// endOf is when the run completed, or when it started where ended_at_ns is
+// unset, which the schema disallows for terminal-status rows.
+func endOf(r store.Run) time.Time {
 	if r.EndedAtNs.Valid {
-		ts = r.EndedAtNs.Int64
+		return time.Unix(0, r.EndedAtNs.Int64)
 	}
-	return s.now().Sub(time.Unix(0, ts))
+	return time.Unix(0, r.StartedAtNs)
+}
+
+// waitedOut reports whether wait has passed since last. A last later than now,
+// left by a clock that was ahead, counts as waited out.
+func (s *scheduler) waitedOut(last time.Time, wait time.Duration) bool {
+	elapsed := s.now().Sub(last)
+	return elapsed < 0 || elapsed >= wait
 }
 
 // maybeRunIndex kicks an index pass when one is due. cadence==0 is the
@@ -733,7 +756,7 @@ func namesAfter(names []string, previous string) []string {
 // due, and an index that can't be read leaves it for the next tick.
 func (s *scheduler) verifyDue(ctx context.Context, destName string) bool {
 	last, known := s.lastVerify[destName]
-	if known && !s.waitedOut(destName, last) {
+	if known && !s.checkWaitedOut(destName, last) {
 		return false
 	}
 	at, checked, err := s.recordedCheck(ctx, destName)
@@ -747,18 +770,17 @@ func (s *scheduler) verifyDue(ctx context.Context, destName string) bool {
 	}
 	last = verifyAttempt{at: at}
 	s.lastVerify[destName] = last
-	return s.waitedOut(destName, last)
+	return s.checkWaitedOut(destName, last)
 }
 
-// waitedOut takes a check from the future, left by a clock that was ahead, as
-// one waited out.
-func (s *scheduler) waitedOut(destName string, last verifyAttempt) bool {
+// checkWaitedOut reports whether the destination is due for a check after the
+// last one, which a failed check brings forward.
+func (s *scheduler) checkWaitedOut(destName string, last verifyAttempt) bool {
 	wait := s.verifyEvery[destName]
 	if last.failed {
 		wait = min(wait, verifyRetryAfter)
 	}
-	elapsed := s.now().Sub(last.at)
-	return elapsed < 0 || elapsed >= wait
+	return s.waitedOut(last.at, wait)
 }
 
 // recordedCheck returns when the destination's last successful check
@@ -840,14 +862,14 @@ func (s *scheduler) evaluateDurabilityPulls(ctx context.Context) {
 	}
 }
 
-// pullDue reports whether `now - last_pull >= cadence` for the (volume,
-// peer) pair. A pair not yet pulled this process lifetime is due.
+// pullDue reports whether the cadence is waited out since the last pull of the
+// (volume, peer) pair. A pair not yet pulled this process lifetime is due.
 func (s *scheduler) pullDue(volume, peer string) bool {
 	last, ok := s.lastPull[pullKey(volume, peer)]
 	if !ok {
 		return true
 	}
-	return s.now().Sub(last) >= s.pullEvery[peer]
+	return s.waitedOut(last, s.pullEvery[peer])
 }
 
 // runDurabilityPull kicks one (volume, peer) durability pull and emits the
@@ -855,7 +877,7 @@ func (s *scheduler) pullDue(volume, peer string) bool {
 // kept in memory: a pull after an agent restart is cheap. The injected puller
 // never rewinds a watermark — the agent does not escalate.
 func (s *scheduler) runDurabilityPull(ctx context.Context, vol *config.Volume, peer string) {
-	s.lastPull[pullKey(vol.Name, peer)] = s.now()
+	s.lastPull[pullKey(vol.Name, peer)] = s.now().Round(0)
 	s.logger.Info("scheduler.kicked", "kind", "pull-durability", "volume", vol.Name, "peer", peer)
 	start := s.now()
 	rep := s.durabilityPull(ctx, vol, peer)

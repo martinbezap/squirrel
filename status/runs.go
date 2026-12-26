@@ -82,22 +82,19 @@ func lastIndexAge(ctx context.Context, s *store.Store, volID int64, now time.Tim
 }
 
 // ageOf returns how long ago a run ended, or nil for a nil run or one that
-// never recorded an end. Negative ages (clock skew) clamp to zero so a
-// surface never renders "-3s ago".
+// never recorded an end. It is negative for an end that a clock ahead dated in
+// the future.
 func ageOf(run *store.Run, now time.Time) *time.Duration {
 	if run == nil || !run.EndedAtNs.Valid {
 		return nil
 	}
 	d := now.Sub(time.Unix(0, run.EndedAtNs.Int64))
-	if d < 0 {
-		d = 0
-	}
 	return &d
 }
 
 // evidenceAge returns how long ago a durability component was last
 // verified, or nil when the instant is unknown (NULL verified_at_ns).
-// Clamped at zero for clock skew, matching ageOf.
+// Clamped at zero for clock skew.
 func evidenceAge(verifiedAtNs sql.NullInt64, now time.Time) *time.Duration {
 	if !verifiedAtNs.Valid {
 		return nil
@@ -106,7 +103,7 @@ func evidenceAge(verifiedAtNs sql.NullInt64, now time.Time) *time.Duration {
 }
 
 // ageSince returns how long ago an ns-timestamp was, clamped at zero for
-// clock skew like ageOf. Never nil — the caller has an instant.
+// clock skew. Never nil — the caller has an instant.
 func ageSince(ns int64, now time.Time) *time.Duration {
 	d := now.Sub(time.Unix(0, ns))
 	if d < 0 {

@@ -92,12 +92,11 @@ func ValidNodeName(name string) bool {
 
 // GetOrCreateOriginNode resolves a node *name* — the cross-node
 // identity content origins travel under — to a local nodes row,
-// creating one on first contact. Unlike GetOrCreatePeerNode it matches
-// purely by name: a forwarded origin may name the self-row, a known
-// peer, or a node this host has never peered with. Created rows carry
-// the same "peer://<name>" placeholder endpoint the peer-sync handshake
-// records for initiators that expose no URL, so a later real handshake
-// under the same name finds a row it agrees with.
+// creating one on first contact. It matches purely by name: a forwarded
+// origin may name the self-row, a known peer, or a node this host has
+// never peered with. Created rows carry the same "peer://<name>"
+// placeholder endpoint the peer-sync handshake records for initiators
+// that expose no URL.
 func (s *Store) GetOrCreateOriginNode(ctx context.Context, name string) (Node, error) {
 	existing, err := s.GetNodeByName(ctx, name)
 	if err == nil {
@@ -109,59 +108,37 @@ func (s *Store) GetOrCreateOriginNode(ctx context.Context, name string) (Node, e
 	return s.CreateNode(ctx, name, placeholderEndpoint(name))
 }
 
-// GetOrCreatePeerNode looks up a peer node by name. If absent, a new
-// row is inserted with the supplied endpoint. If present, the
-// endpoint must agree with the stored value: a name re-used across
-// peers with different endpoints is a configuration drift we'd
-// rather refuse than silently accept (the bearer token is per-peer,
-// so a name collision with a real peer would also be an auth
-// boundary issue).
+// GetOrCreatePeerNode returns the row of the peer called name, creating it
+// with endpoint when there is none. fromConfig says that endpoint is the address
+// this node's config names for the peer: it then replaces the stored one.
+// Otherwise the address comes from the peer's own, unauthenticated request, and
+// only a new row takes it.
 //
-// allowEndpointUpgrade gates the one mutating case: the name-derived
-// "peer://<name>" placeholder (written for initiators that expose no
-// URL, and for nodes first met as a forwarded origin) is replaced by
-// the presented endpoint on first real contact. Only an
-// operator-configured caller (the initiator dialling its own
-// config-declared peer) passes true; the receiver-side /begin path
-// passes false because its endpoint derives from unauthenticated wire
-// input, so a peer must not be able to bind an arbitrary dial-back URL
-// to a placeholder. With it false an existing row is returned verbatim
-// and the presented endpoint is used only to create an absent row.
-//
-// The self-row is intentionally NOT returned by this function — its
-// endpoint is NULL, and a peer claiming the self-name would be
-// caught here by the "different endpoint" comparison (NULL vs.
-// non-empty) and rejected.
-func (s *Store) GetOrCreatePeerNode(ctx context.Context, name, endpoint string, allowEndpointUpgrade bool) (Node, error) {
+// The self-row, whose endpoint is NULL, is never returned: a peer under this
+// node's own name is refused.
+func (s *Store) GetOrCreatePeerNode(ctx context.Context, name, endpoint string, fromConfig bool) (Node, error) {
 	if endpoint == "" {
 		return Node{}, errors.New("peer endpoint must not be empty")
 	}
 	existing, err := s.GetNodeByName(ctx, name)
-	if err == nil {
-		if !existing.Endpoint.Valid {
-			return Node{}, fmt.Errorf("node %q is the local self-row; refusing to overwrite with peer endpoint %q", name, endpoint)
-		}
-		if existing.Endpoint.String == endpoint {
-			return existing, nil
-		}
-		if !allowEndpointUpgrade {
-			return existing, nil
-		}
-		if existing.Endpoint.String == placeholderEndpoint(name) {
-			if _, err := s.db.ExecContext(ctx,
-				`UPDATE nodes SET endpoint = ? WHERE id = ?`, endpoint, existing.ID); err != nil {
-				return Node{}, fmt.Errorf("upgrade placeholder endpoint for %q: %w", name, err)
-			}
-			existing.Endpoint = sql.NullString{String: endpoint, Valid: true}
-			return existing, nil
-		}
-		return Node{}, fmt.Errorf("node %q already has endpoint %q in the local index; peer presented %q — resolve the collision before continuing",
-			name, existing.Endpoint.String, endpoint)
+	if errors.Is(err, sql.ErrNoRows) {
+		return s.CreateNode(ctx, name, endpoint)
 	}
-	if !errors.Is(err, sql.ErrNoRows) {
+	if err != nil {
 		return Node{}, fmt.Errorf("lookup peer node: %w", err)
 	}
-	return s.CreateNode(ctx, name, endpoint)
+	if !existing.Endpoint.Valid {
+		return Node{}, fmt.Errorf("node name %q is this machine's own (the self-row) — a peer needs another name", name)
+	}
+	if !fromConfig || existing.Endpoint.String == endpoint {
+		return existing, nil
+	}
+	if _, err := s.db.ExecContext(ctx,
+		`UPDATE nodes SET endpoint = ? WHERE id = ?`, endpoint, existing.ID); err != nil {
+		return Node{}, fmt.Errorf("record the new endpoint of %q: %w", name, err)
+	}
+	existing.Endpoint = sql.NullString{String: endpoint, Valid: true}
+	return existing, nil
 }
 
 // placeholderEndpoint is the synthetic endpoint stored for nodes known
