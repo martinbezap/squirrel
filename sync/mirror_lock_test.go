@@ -3,11 +3,14 @@ package sync
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	gosync "sync"
 	"testing"
 	"time"
 
+	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -158,4 +161,65 @@ func TestMirrorPushEndsItsWaitWhenCancelled(t *testing.T) {
 	if !errors.Is(err, context.Canceled) || time.Since(started) > 2*time.Second {
 		t.Fatalf("push = %v after %v, want it cancelled at once", err, time.Since(started))
 	}
+}
+
+// hungRename holds the rename of from until release is closed, as a call that is
+// already inside the kernel does: it lands on the disk whatever the push has
+// closed meanwhile. landed carries its result.
+type hungRename struct {
+	transport
+	root, from string
+	release    chan struct{}
+	landed     chan error
+}
+
+func (h hungRename) Rename(ctx context.Context, from, to string) error {
+	if from != h.from {
+		return h.transport.Rename(ctx, from, to)
+	}
+	target := filepath.Join(h.root, filepath.FromSlash(to))
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		return err
+	}
+	<-h.release
+	err := os.Rename(filepath.Join(h.root, filepath.FromSlash(from)), target)
+	h.landed <- err
+	return err
+}
+
+// TestMirrorKeepsItsTreeWhileAGivenUpRenameCanStillLand: a push gives up on the
+// rename that moves a version into the history. Another process has no count of
+// that call, and may not sync the folder until it has returned, or the late
+// rename moves the version that process wrote there without a record.
+func TestMirrorKeepsItsTreeWhileAGivenUpRenameCanStillLand(t *testing.T) {
+	f := setupMirrorFixture(t)
+	f.write(t, "a.txt", "alpha")
+	f.index(t)
+	f.mustPush(t)
+	f.write(t, "a.txt", "alpha two")
+	f.index(t)
+	release, landed := make(chan struct{}), make(chan error, 1)
+	h := f.handler(t)
+	h.stallTimeout = 50 * time.Millisecond
+	h.openTransport = func(ctx context.Context, d *config.Destination) (transport, error) {
+		raw, err := openDestinationTransport(ctx, d)
+		return hungRename{transport: raw, root: f.dst, from: "pics/a.txt", release: release, landed: landed}, err
+	}
+	if _, err := h.Push(context.Background(), Options{}); err == nil || stalledCounter("usb").Load() != 1 {
+		t.Fatalf("push over a hung rename = %v, want it to give up on one call", err)
+	}
+
+	stalledCalls.Delete("usb")
+	if _, err := f.push(t, Options{}); err == nil || !strings.Contains(err.Error(), "still works in the folder") {
+		t.Errorf("push of another process while the rename is pending = %v, want a refusal", err)
+	}
+	close(release)
+	if err := <-landed; err != nil {
+		t.Fatalf("the given-up rename: %v", err)
+	}
+	f.mustPush(t)
+	if got := f.readDest(t, "a.txt"); got != "alpha two" {
+		t.Errorf("a.txt on the mirror = %q, want the new version", got)
+	}
+	f.checkInvariants(t, nil)
 }
