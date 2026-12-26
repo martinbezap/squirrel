@@ -181,7 +181,7 @@ func TestVerifyMirrorGoesOnPastACopyItCannotRead(t *testing.T) {
 func (f *mirrorFixture) adviceFor(t *testing.T, rel string) string {
 	t.Helper()
 	res, err := offload.Offload(context.Background(), f.store, f.src, offload.Options{
-		Name: "pics", Paths: []string{rel}, Require: []string{"usb"}, RequireDests: declared(f.pair.Destination), Looks: looking(declared(f.pair.Destination)), DryRun: true,
+		Name: "pics", Paths: []string{rel}, Require: []string{"usb"}, RequireDests: declared(f.pair.Destination), Looks: looking(declared(f.pair.Destination), f.src), DryRun: true,
 	})
 	if err != nil || len(res.Results) != 1 || len(res.Results[0].Failures) != 1 {
 		t.Fatalf("offload = %+v, %v; want %s refused once", res, err, rel)

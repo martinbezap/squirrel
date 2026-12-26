@@ -48,11 +48,12 @@ func declared(d *config.Destination) map[string]*config.Destination {
 	return map[string]*config.Destination{d.Name: d}
 }
 
-// looking is the look at each destination that the command hands to offload.
-func looking(dests map[string]*config.Destination) map[string]offload.Look {
+// looking is the look at each destination that the command hands to offload for
+// the folder at source.
+func looking(dests map[string]*config.Destination, source string) map[string]offload.Look {
 	looks := map[string]offload.Look{}
 	for name, d := range dests {
-		looks[name] = DestinationLook(d)
+		looks[name] = DestinationLook(d, source)
 	}
 	return looks
 }

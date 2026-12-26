@@ -112,10 +112,10 @@ func TestOffloadOnAnUpgradedIndexWaitsForTheNextPush(t *testing.T) {
 	}
 }
 
-func looksAt(cfg *config.Config) map[string]offload.Look {
+func looksAt(cfg *config.Config, source string) map[string]offload.Look {
 	looks := map[string]offload.Look{}
 	for name, dest := range cfg.Destinations {
-		looks[name] = sync.DestinationLook(dest)
+		looks[name] = sync.DestinationLook(dest, source)
 	}
 	return looks
 }
@@ -140,7 +140,7 @@ func v21Config(t *testing.T, root, volDir string) *config.Config {
 func offloadPhoto(t *testing.T, s *store.Store, cfg *config.Config, volDir string) offload.FileResult {
 	t.Helper()
 	rep, err := offload.Offload(context.Background(), s, volDir, offload.Options{
-		Name: "pics", Paths: []string{"a.txt"}, Require: []string{"usb", "offsite"}, RequireDests: cfg.Destinations, Looks: looksAt(cfg),
+		Name: "pics", Paths: []string{"a.txt"}, Require: []string{"usb", "offsite"}, RequireDests: cfg.Destinations, Looks: looksAt(cfg, volDir),
 	})
 	if err != nil || len(rep.Results) != 1 {
 		t.Fatalf("offload: %+v, %v", rep.Results, err)

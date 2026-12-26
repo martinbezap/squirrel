@@ -33,9 +33,10 @@ func pushNativeMirror(t *testing.T, s *store.Store, root, dst string) *config.De
 	return dest
 }
 
-// lookingAt is the look at dest that the command hands to offload.
-func lookingAt(dest *config.Destination) map[string]Look {
-	return map[string]Look{dest.Name: sync.DestinationLook(dest)}
+// lookingAt is the look at dest that the command hands to offload for the folder
+// at source.
+func lookingAt(dest *config.Destination, source string) map[string]Look {
+	return map[string]Look{dest.Name: sync.DestinationLook(dest, source)}
 }
 
 // TestOffloadGatesOnNativeLocalMirror: a native local mirror reads every
@@ -60,7 +61,7 @@ func TestOffloadGatesOnNativeLocalMirror(t *testing.T) {
 
 	opts := Options{
 		Name: volName, Paths: []string{"."}, Require: []string{"usb"},
-		RequireDests: map[string]*config.Destination{"usb": dest}, Looks: lookingAt(dest),
+		RequireDests: map[string]*config.Destination{"usb": dest}, Looks: lookingAt(dest, root),
 	}
 	rep, err := Offload(ctx, s, root, opts)
 	if err != nil {

@@ -26,8 +26,14 @@ var lookFiles = map[string]string{"a.txt": "alpha", "big.txt": "a file above the
 type lookFixture struct {
 	t                        *testing.T
 	dir, config, root, table string
-	volumes                  []string
-	rootsPutAside            int
+	// below is the directory under dir that holds the folders.
+	below         string
+	volumes       []string
+	rootsPutAside int
+}
+
+func (f *lookFixture) folder(volume string) string {
+	return filepath.Join(f.dir, f.below, volume)
 }
 
 func newLookFixture(t *testing.T, layout string, volumes ...string) *lookFixture {
@@ -39,7 +45,7 @@ func newLookFixture(t *testing.T, layout string, volumes ...string) *lookFixture
 		f.table += "\nlayout = \"packed\"\npack_threshold = \"16B\""
 	}
 	for _, v := range volumes {
-		if err := os.Mkdir(filepath.Join(dir, v), 0o755); err != nil {
+		if err := os.Mkdir(f.folder(v), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -53,7 +59,7 @@ func (f *lookFixture) pointAt(root string) {
 	f.root = root
 	body := fmt.Sprintf("db = %q\n\n[destinations.usb]\n%s\nroot = %q\n", filepath.Join(f.dir, "index.db"), f.table, root)
 	for _, v := range f.volumes {
-		body += fmt.Sprintf("\n[volumes.%s]\npath = %q\nsync_to = [\"usb\"]\noffload_requires = [\"usb\"]\n", v, filepath.Join(f.dir, v))
+		body += fmt.Sprintf("\n[volumes.%s]\npath = %q\nsync_to = [\"usb\"]\noffload_requires = [\"usb\"]\n", v, f.folder(v))
 	}
 	writeTestFile(f.t, f.config, body)
 }
@@ -73,7 +79,7 @@ func (f *lookFixture) fails(args ...string) string {
 func (f *lookFixture) backUp(volume string, files map[string]string) {
 	f.t.Helper()
 	for name, body := range files {
-		writeTestFile(f.t, filepath.Join(f.dir, volume, name), body)
+		writeTestFile(f.t, filepath.Join(f.folder(volume), name), body)
 	}
 	f.run("index", volume)
 	f.run("sync", volume, "--init")
@@ -82,7 +88,7 @@ func (f *lookFixture) backUp(volume string, files map[string]string) {
 func (f *lookFixture) requireKept(volume string, files map[string]string, out string) {
 	f.t.Helper()
 	for name := range files {
-		if _, err := os.Stat(filepath.Join(f.dir, volume, name)); err != nil {
+		if _, err := os.Stat(filepath.Join(f.folder(volume), name)); err != nil {
 			f.t.Errorf("offload freed %s/%s: %v\n%s", volume, name, err, out)
 		}
 	}
@@ -92,7 +98,7 @@ func (f *lookFixture) requireKept(volume string, files map[string]string, out st
 func (f *lookFixture) requireFreed(files map[string]string, out string) {
 	f.t.Helper()
 	for name := range files {
-		if _, err := os.Stat(filepath.Join(f.dir, "pics", name)); err == nil {
+		if _, err := os.Stat(filepath.Join(f.folder("pics"), name)); err == nil {
 			f.t.Errorf("offload kept pics/%s\n%s", name, out)
 		}
 	}
@@ -321,6 +327,102 @@ func TestCLIOffloadKeepsFilesOfAFolderAfterAnotherStartedTheRootOver(t *testing.
 			f.run("sync", "pics", "--init")
 
 			f.requireKept("docs", docs, f.run("offload", "docs", "."))
+		})
+	}
+}
+
+// requireNoSecondCopy runs offload and fails unless it keeps the files of pics
+// and says that the destination is no second copy.
+func (f *lookFixture) requireNoSecondCopy(files map[string]string) {
+	f.t.Helper()
+	out := f.run("offload", "pics", ".")
+	f.requireKept("pics", files, out)
+	if !strings.Contains(out, "no second copy") {
+		f.t.Errorf("the refusal does not say why:\n%s", out)
+	}
+}
+
+// TestCLIOffloadKeepsFilesOfAMirrorThatIsTheFolder: the root now lies where the
+// mirror's directory is the folder itself, with its marker and its files.
+func TestCLIOffloadKeepsFilesOfAMirrorThatIsTheFolder(t *testing.T) {
+	for name, move := range map[string]func(*lookFixture){
+		"root changed": func(f *lookFixture) { f.pointAt(f.dir) },
+		"root is a symlink": func(f *lookFixture) {
+			f.move(f.root, f.root+".away")
+			if err := os.Symlink(f.dir, f.root); err != nil {
+				f.t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newLookFixture(t, "mirror", "pics")
+			f.backUp("pics", lookFiles)
+			f.run("verify", "usb")
+			move(f)
+
+			f.requireNoSecondCopy(lookFiles)
+		})
+	}
+}
+
+func TestCLIOffloadKeepsFilesOfADestinationInsideTheFolder(t *testing.T) {
+	for _, layout := range lookLayouts {
+		t.Run(layout, func(t *testing.T) {
+			f := newLookFixture(t, layout, "pics")
+			f.pointAt(filepath.Join(f.folder("pics"), "backup"))
+			f.backUp("pics", lookFiles)
+			f.run("verify", "usb")
+
+			f.requireNoSecondCopy(lookFiles)
+		})
+	}
+}
+
+// TestCLIOffloadKeepsAFileThatIsTheCopyOfAnotherFolder: pics lies inside the
+// mirror of docs, so a copy that docs has there is the very file of pics.
+func TestCLIOffloadKeepsAFileThatIsTheCopyOfAnotherFolder(t *testing.T) {
+	f := newLookFixture(t, "mirror", "docs", "pics")
+	if err := os.Mkdir(filepath.Join(f.folder("docs"), "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f.backUp("docs", map[string]string{"sub/x.txt": "one content in two folders"})
+	inside := filepath.Join(f.root, "docs", "sub")
+	config, err := os.ReadFile(f.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, f.config, strings.Replace(string(config), strconv.Quote(f.folder("pics")), strconv.Quote(inside), 1))
+	f.run("index", "pics")
+	f.run("sync", "pics", "--init")
+	f.run("verify", "usb")
+	if err := os.Remove(filepath.Join(f.root, "pics", "x.txt")); err != nil {
+		t.Fatal(err)
+	}
+
+	out := f.run("offload", "pics", ".")
+	if _, err := os.Stat(filepath.Join(inside, "x.txt")); err != nil {
+		t.Errorf("offload freed the copy that docs has: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "no second copy") {
+		t.Errorf("the refusal does not say why:\n%s", out)
+	}
+}
+
+// TestCLIOffloadFreesAFolderBelowTheRoot: the folder lies under the root of the
+// destination, beside what the destination holds for it.
+func TestCLIOffloadFreesAFolderBelowTheRoot(t *testing.T) {
+	for _, layout := range lookLayouts {
+		t.Run(layout, func(t *testing.T) {
+			f := newLookFixture(t, layout, "pics")
+			f.below = "deep"
+			if err := os.MkdirAll(f.folder("pics"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			f.pointAt(f.dir)
+			f.backUp("pics", lookFiles)
+			f.run("verify", "usb")
+
+			f.requireFreed(lookFiles, f.run("offload", "pics", "."))
 		})
 	}
 }

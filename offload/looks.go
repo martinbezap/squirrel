@@ -129,7 +129,7 @@ func (g *gate) unlooked(ctx context.Context) ([]Unlooked, error) {
 }
 
 func noLookFailure(target string, err error) Failure {
-	return Failure{
+	f := Failure{
 		Target:  target,
 		Kind:    FailureNoLook,
 		Summary: fmt.Sprintf("can't look at %s, so nothing is freed on it", target),
@@ -137,6 +137,11 @@ func noLookFailure(target string, err error) Failure {
 			"if they are gone for good, `squirrel destination reset %s` starts it over and first names what to restore", target, target),
 		Detail: err.Error(),
 	}
+	if errors.Is(err, store.ErrInsideSource) {
+		f.Summary = fmt.Sprintf("%s is the folder itself or lies inside it, so it is no second copy and nothing is freed on it", target)
+		f.Advice = fmt.Sprintf("give %s a root outside the folder, then run offload again", target)
+	}
+	return f
 }
 
 func notThereFailure(target, layout string, unseen error) Failure {

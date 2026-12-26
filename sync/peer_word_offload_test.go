@@ -224,7 +224,7 @@ func (p *peerWord) offload(t *testing.T, rel string) offload.FileResult {
 		t.Logf("lap holds for %s: origin=%d run=%d method=%q from_peer=%v", target, c.OriginNodeID, c.OriginRunID, c.VerifyMethod, c.SourceNodeID.Valid)
 	}
 	rep, err := offload.Offload(context.Background(), p.lap, p.lapVol.Path, offload.Options{
-		Name: "pics", Paths: []string{rel}, Require: p.lapVol.OffloadRequires, RequireDests: p.lapDestinations(), Looks: looking(p.lapDestinations()),
+		Name: "pics", Paths: []string{rel}, Require: p.lapVol.OffloadRequires, RequireDests: p.lapDestinations(), Looks: looking(p.lapDestinations(), p.lapVol.Path),
 		Machines: p.machines,
 	})
 	if err != nil || len(rep.Results) != 1 {

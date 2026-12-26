@@ -165,6 +165,10 @@ func (s *Store) ContentProofKeysOn(ctx context.Context, destination string, cont
 // record of it says.
 var ErrNotAsRecorded = errors.New("not there as recorded")
 
+// ErrInsideSource marks a destination that keeps files inside the folder they
+// are a copy of.
+var ErrInsideSource = errors.New("is the folder itself or lies inside it, so it is no second copy")
+
 // Proof is one of the records ContentProofKeys returns the keys of, with what it
 // says the destination holds: a mirror copy, or an object or a pack.
 type Proof struct {

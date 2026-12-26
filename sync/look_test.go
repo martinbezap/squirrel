@@ -3,7 +3,9 @@ package sync
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -28,9 +30,10 @@ func proofsAt(t *testing.T, s *store.Store, volumeID int64, dest string, paths .
 	return files
 }
 
-// lookThrough is the look at dest with its open root wrapped.
-func lookThrough(dest *config.Destination, wrap func(transport) transport) destinationLook {
-	return destinationLook{dest: dest, timeout: DefaultStallTimeout,
+// lookThrough is the look at dest with its open root wrapped, for a source
+// folder outside it.
+func lookThrough(t *testing.T, dest *config.Destination, wrap func(transport) transport) destinationLook {
+	return destinationLook{dest: dest, source: t.TempDir(), timeout: DefaultStallTimeout,
 		open: func(ctx context.Context, d *config.Destination, volumes ...string) (transport, namer, error) {
 			tr, names, err := openReadOnly(ctx, d, volumes...)
 			if err != nil {
@@ -68,7 +71,7 @@ func TestDestinationLookStatsEachObjectAndPackOnce(t *testing.T) {
 	f, _ := pushed(t, "8B", map[string]string{"a.txt": "one", "b.txt": "two", "twin.txt": "one", "big.txt": big, "copy.txt": big})
 	files := proofsAt(t, f.store, f.volumeID(t), "vault", "a.txt", "b.txt", "twin.txt", "big.txt", "copy.txt")
 	stats := map[string]int{}
-	l := lookThrough(f.pair.Destination, func(tr transport) transport { return countedStats{tr, stats} })
+	l := lookThrough(t, f.pair.Destination, func(tr transport) transport { return countedStats{tr, stats} })
 
 	unseen, err := l.look(context.Background(), "pics", files)
 	requireAllSeen(t, unseen, err)
@@ -93,7 +96,7 @@ func TestDestinationLookAcceptsAnyOneRecordThatHolds(t *testing.T) {
 	f.mustPush(t)
 	look := func() error {
 		t.Helper()
-		unseen, err := DestinationLook(f.pair.Destination)(context.Background(), "pics",
+		unseen, err := DestinationLook(f.pair.Destination, f.src)(context.Background(), "pics",
 			proofsAt(t, f.store, f.volumeID(t), "usb", "b.txt"))
 		if err != nil {
 			t.Fatalf("look: %v", err)
@@ -133,7 +136,7 @@ func TestDestinationLookKeepsOnlyTheFileItCannotStat(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(f.dest("locked"), 0o755) })
 
-	unseen, err := DestinationLook(f.pair.Destination)(context.Background(), "pics", files)
+	unseen, err := DestinationLook(f.pair.Destination, f.src)(context.Background(), "pics", files)
 	if err != nil || unseen[0] != nil {
 		t.Fatalf("look = %v, %v; want a.txt seen", unseen, err)
 	}
@@ -148,7 +151,7 @@ func TestDestinationLookEndsWhenInterrupted(t *testing.T) {
 	release := make(chan struct{})
 	defer close(release)
 	ctx, interrupt := context.WithCancel(context.Background())
-	l := lookThrough(f.pair.Destination, func(tr transport) transport {
+	l := lookThrough(t, f.pair.Destination, func(tr transport) transport {
 		time.AfterFunc(20*time.Millisecond, interrupt)
 		return blockingTransport{tr, release}
 	})
@@ -170,7 +173,7 @@ func TestDestinationLookGivesUpOnAHungDisk(t *testing.T) {
 		}
 	})
 
-	hungStat := lookThrough(f.pair.Destination, func(tr transport) transport {
+	hungStat := lookThrough(t, f.pair.Destination, func(tr transport) transport {
 		return stallTransport{transport: blockingTransport{tr, release}, timeout: 50 * time.Millisecond, stalled: stalledCounter("vault")}
 	})
 	hungOpen := destinationLook{dest: f.pair.Destination, timeout: 50 * time.Millisecond,
@@ -183,5 +186,18 @@ func TestDestinationLookGivesUpOnAHungDisk(t *testing.T) {
 		if !errors.Is(err, errTransportStalled) || unseen != nil {
 			t.Errorf("hang on %s: look = %v, %v; want %v", name, unseen, err, errTransportStalled)
 		}
+	}
+}
+
+func TestDestinationLookRefusesWhenItCannotPlaceTheSource(t *testing.T) {
+	f := setupMirrorFixture(t)
+	f.write(t, "a.txt", "alpha")
+	f.index(t)
+	f.mustPush(t)
+	files := proofsAt(t, f.store, f.volumeID(t), "usb", "a.txt")
+
+	unseen, err := DestinationLook(f.pair.Destination, filepath.Join(f.src, "gone"))(context.Background(), "pics", files)
+	if !errors.Is(err, fs.ErrNotExist) || unseen != nil {
+		t.Errorf("look = %v, %v; want %v", unseen, err, fs.ErrNotExist)
 	}
 }

@@ -82,7 +82,7 @@ func runOffload(cmd *cobra.Command, volumeName string, paths []string, flags off
 		Require:        vol.OffloadRequires,
 		RequireDests:   cfg.Destinations,
 		Machines:       machineAskers(cfg),
-		Looks:          destinationLooks(cfg),
+		Looks:          destinationLooks(cfg, vol.Path),
 		KeyRefusal:     keyRefusal,
 		MaxEvidenceAge: vol.OffloadMaxEvidenceAge,
 		DryRun:         flags.dryRun,
@@ -113,11 +113,11 @@ func offloadAndReport(cmd *cobra.Command, s *store.Store, root string, opts offl
 }
 
 // destinationLooks returns, per declared destination, the way offload looks at
-// it.
-func destinationLooks(cfg *config.Config) map[string]offload.Look {
+// it before it frees files of the folder at source.
+func destinationLooks(cfg *config.Config, source string) map[string]offload.Look {
 	out := make(map[string]offload.Look, len(cfg.Destinations))
 	for name, dest := range cfg.Destinations {
-		out[name] = sync.DestinationLook(dest)
+		out[name] = sync.DestinationLook(dest, source)
 	}
 	return out
 }

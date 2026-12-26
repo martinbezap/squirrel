@@ -5,23 +5,29 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
 	"time"
 
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/store"
 )
 
-// DestinationLook returns how offload looks at dest right before it deletes, as
-// an offload.Look. It opens the root anew for each batch, for reading alone, and
-// looks at what each record names until one of a file's records holds. It
-// returns as soon as its context is cancelled, also while a call hangs.
-func DestinationLook(dest *config.Destination) func(context.Context, string, [][]store.Proof) ([]error, error) {
-	return destinationLook{dest: dest, open: openReadOnly, timeout: DefaultStallTimeout}.look
+// DestinationLook returns how offload looks at dest right before it deletes
+// files of the folder at source, as an offload.Look. It opens the root anew for
+// each question, for reading alone, and looks at what each record names until
+// one of a file's records holds. A record that holds inside source on a local
+// disk fails the look with store.ErrInsideSource. It returns as soon as its
+// context is cancelled, also while a call hangs.
+func DestinationLook(dest *config.Destination, source string) func(context.Context, string, [][]store.Proof) ([]error, error) {
+	return destinationLook{dest: dest, source: source, open: openReadOnly, timeout: DefaultStallTimeout}.look
 }
 
 type destinationLook struct {
-	dest *config.Destination
-	open func(context.Context, *config.Destination, ...string) (transport, namer, error)
+	dest   *config.Destination
+	source string
+	open   func(context.Context, *config.Destination, ...string) (transport, namer, error)
 	// timeout bounds the open; the calls on the open root have their own.
 	timeout time.Duration
 }
@@ -50,7 +56,10 @@ func (l destinationLook) lookOnRoot(ctx context.Context, volume string, files []
 		return nil, err
 	}
 	defer func() { _ = tr.Close() }()
-	s := &sighting{dest: l.dest, tr: tr, names: names, marked: map[string]error{}, seen: map[string]error{}}
+	s := &sighting{
+		dest: l.dest, source: l.source, tr: tr, names: names,
+		marked: map[string]error{}, seen: map[string]error{}, apart: map[string]bool{},
+	}
 	if err := s.underMarker(ctx, volume); err != nil {
 		return nil, err
 	}
@@ -82,10 +91,13 @@ func (l destinationLook) openRoot(ctx context.Context, volume string) (transport
 // once.
 type sighting struct {
 	dest   *config.Destination
+	source string
 	tr     transport
 	names  namer
 	marked map[string]error
 	seen   map[string]error
+	// apart holds the directories on the root that are outside source.
+	apart map[string]bool
 }
 
 // anyOf is nil when one of the records holds, and else what stands in the way
@@ -135,9 +147,62 @@ func (s *sighting) stat(ctx context.Context, name string, asRecorded func(entry)
 		if unseen, err = s.failed(ctx, err); err != nil {
 			return nil, err
 		}
+	default:
+		if err := s.outsideSource(path.Dir(name)); err != nil {
+			return nil, err
+		}
 	}
 	s.seen[name] = unseen
 	return unseen, nil
+}
+
+// outsideSource fails when the directory dir on a local root is the source
+// folder or lies below it, or when that can't be told.
+func (s *sighting) outsideSource(dir string) error {
+	if s.dest.Type != "local" || s.apart[dir] {
+		return nil
+	}
+	if err := requireOutside(s.source, s.dest.Root, filepath.FromSlash(dir)); err != nil {
+		return fmt.Errorf("destination %q: %s: %w", s.dest.Name, (&destinationRoot{dest: s.dest}).where(dir), err)
+	}
+	s.apart[dir] = true
+	return nil
+}
+
+// requireOutside goes up from dir under root to the top of the filesystem and
+// fails on the way at the directory that source is.
+func requireOutside(source, root, dir string) error {
+	folder, err := os.Stat(source)
+	if err != nil {
+		return err
+	}
+	if root, err = physicalPath(root); err != nil {
+		return err
+	}
+	for at := filepath.Join(root, dir); ; at = filepath.Dir(at) {
+		info, err := os.Stat(at)
+		switch {
+		case err != nil:
+			return err
+		case os.SameFile(folder, info):
+			return store.ErrInsideSource
+		case filepath.Dir(at) == at:
+			return nil
+		}
+	}
+}
+
+// physicalPath is the absolute path of dir with every symlink resolved, the way
+// the system follows it.
+func physicalPath(dir string) (string, error) {
+	dir, err := filepath.EvalSymlinks(dir)
+	if err != nil || filepath.IsAbs(dir) {
+		return dir, err
+	}
+	if dir, err = filepath.Abs(dir); err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(dir)
 }
 
 // failed is what stands in the way after a call that failed with callErr, or the
