@@ -219,12 +219,13 @@ func (s *Store) loseRemotePath(ctx context.Context, id int64, state string, alar
 }
 
 // unheldLostFilter selects the lost rows (alias rp) of destination ?1 whose
-// content no live or displaced row on it holds.
+// content no live or displaced row on it holds. The held contents are looked up
+// once per statement, however many lost rows share one.
 const unheldLostFilter = `rp.destination = ?1 AND rp.state = 'lost'
-		AND NOT EXISTS (
-			SELECT 1 FROM remote_paths held
-			WHERE held.content_id = rp.content_id AND held.destination = rp.destination
-			  AND held.state IN ('live', 'displaced')
+		AND rp.content_id NOT IN (
+			SELECT held.content_id FROM remote_paths held
+			WHERE held.content_id IN (SELECT content_id FROM remote_paths WHERE destination = ?1 AND state = 'lost')
+			  AND held.destination = ?1 AND held.state IN ('live', 'displaced')
 		)`
 
 // ListUnheldLostPaths returns the destination's lost rows whose content no
