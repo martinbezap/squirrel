@@ -532,7 +532,7 @@ func (p *packedPass) stamp(ctx context.Context, src transportChecksums, a artifa
 			return p.unconfirmed(ctx, a)
 		}
 	}
-	stamped, err := p.s.MarkUploadVerified(ctx, a.record, store.NowNs())
+	stamped, err := p.s.MarkUploadVerified(ctx, a.record, store.NowNs(), p.rep.RunID)
 	if err != nil {
 		return err
 	}

@@ -28,7 +28,7 @@ func TestAStampLeavesALossRecordedSinceItsRecordWasListed(t *testing.T) {
 	}
 
 	stamped, err := s.MarkUploadVerified(ctx, ListedUpload{Kind: ObjectUpload, ID: contentID, Destination: "offsite",
-		VerifiedAtNs: listed.VerifiedAtNs, LostRunID: listed.LostRunID}, NowNs())
+		VerifiedAtNs: listed.VerifiedAtNs, LostRunID: listed.LostRunID}, NowNs(), 0)
 
 	got, getErr := s.GetRemoteObject(ctx, contentID, "offsite")
 	if err != nil || getErr != nil || stamped || got.VerifiedAtNs.Valid || got.LostRunID.Int64 != runID {

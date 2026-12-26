@@ -859,6 +859,10 @@ for local mirrors.
     fingerprint stays `lost` there: a local read earned it, and a later read may
     have found damage behind the same size and mtime.
 
+  A pass or a push whose run has ended takes nothing back (tested). Such a push
+  moves a returned copy it is about to overwrite into history as bytes it did
+  not write, and the loss stays on record.
+
   A copy that is gone, different or unreadable stays `lost`, which is neither a
   finding nor a failure once a finished pass has reported it, so `verify ack`
   stays quiet about it. A root or a connection that is gone ends the pass, as for

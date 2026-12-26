@@ -375,20 +375,26 @@ equal it.
     (tested). A loss takes the run that finds it. A pass also puts its run on a
     loss no finished pass reported, since it is about to name it; a push leaves
     that loss with the pass that may still be running (tested).
-  - `recover` and `db restore` keep every loss and drop every acknowledgement,
-    since a copy can have come back and been lost again after the snapshot
-    (tested).
+  - `recover` and `db restore` keep every loss, drop every acknowledgement and
+    put their own run on each, so `ack` waits for a `verify` to report it again:
+    a copy can have come back and been lost again after the snapshot (tested).
   - A pass looks at the file of a record with a loss once more right before it
     stamps it, and stamps one that is still there, so a copy that
     went since the pass read it stays lost (tested). It also stamps a record
     only while it carries the loss it carried when the pass listed it, so a
     first loss recorded meanwhile stands (tested).
+  - A pass whose run has ended, by `runs fail` or an agent's start, may have
+    read its files long ago. The statements that stamp take its run and change
+    nothing then, so no loss ends. What it finds wrong still takes the proof
+    away and raises the alarm (tested).
 - **A destination holding only acknowledged losses is not checked.** A pass in
   which every recorded object and pack is one ends no standing failure and dates
   no check, so `status` stays amber until a pass confirms something (tested).
 - **A clean pass keeps the alarm over an unconfirmed copy.** It clears no alarm
   while a record nobody acknowledged is lost, or has a fingerprint and no
-  verified mark. The statement that clears judges that (tested).
+  verified mark, or while no finished pass reported a lost mirror copy. It
+  leaves the alarm of before a reset. The statement that clears judges all
+  three (tested).
 
 ## 5. Restore and recovery
 

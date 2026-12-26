@@ -32,7 +32,7 @@ func (w *mirrorWriter) takeBackLost(ctx context.Context, rel string, e entry) er
 	if i < 0 {
 		return nil
 	}
-	taken, err := w.h.store.TakeBackRemotePath(ctx, lost[i].ID, got)
+	taken, err := w.h.store.TakeBackRemotePath(ctx, lost[i].ID, got, w.runID)
 	if !taken {
 		return err
 	}

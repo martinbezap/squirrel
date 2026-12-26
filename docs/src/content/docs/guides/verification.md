@@ -31,7 +31,10 @@ on its next tick.
 A check that was killed, or that a power cut ended, holds nothing back: the
 operating system drops its lock, so the next check starts at once. The killed one
 can show as `running` in [`squirrel runs`](/squirrel/concepts/runs/) until the
-agent next starts or you close it with `squirrel runs fail <id>`. The lock is an
+agent next starts or you close it with `squirrel runs fail <id>`. A check that is
+still at work when its run is closed that way vouches for nothing from then on:
+it verifies no copy, takes no lost one back and ends no alarm, and it still
+records what it finds wrong. The lock is an
 empty `….verify-….lock` file next to the index database, one per destination.
 Leave these files in place.
 

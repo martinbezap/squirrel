@@ -274,7 +274,7 @@ func (p *mirrorPass) rereadCopies(ctx context.Context, tr transport, copies []mi
 			}
 			continue
 		}
-		stamped, err := p.s.RecordRemotePathVerified(ctx, c.ID, want, store.NowNs(), c.Verified)
+		stamped, err := p.s.RecordRemotePathVerified(ctx, c.ID, want, store.NowNs(), c.Verified, p.rep.RunID)
 		if err != nil {
 			return err
 		}
@@ -403,7 +403,7 @@ func (p *mirrorPass) takeBack(ctx context.Context, tr transport, c mirrorCopy, c
 	if there, err := p.statLost(ctx, tr, c); !there {
 		return false, err
 	}
-	taken, err := p.s.TakeBackRemotePath(ctx, c.ID, checksum)
+	taken, err := p.s.TakeBackRemotePath(ctx, c.ID, checksum, p.rep.RunID)
 	if err != nil || !taken {
 		return false, err
 	}

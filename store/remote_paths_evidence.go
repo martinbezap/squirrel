@@ -74,13 +74,14 @@ func queryStoredRemotePaths(ctx context.Context, db rowsQuerier, where string, a
 // fingerprint it re-confirms — and a row a push moved since is left alone.
 // wasVerified is whether the row held a proof when the pass listed it: such a
 // row is stamped only while it still holds one, so a proof withdrawn since
-// stays withdrawn.
-func (s *Store) RecordRemotePathVerified(ctx context.Context, id int64, checksum string, atNs int64, wasVerified bool) (bool, error) {
+// stays withdrawn. runID is the pass's run, which records nothing once it has
+// ended.
+func (s *Store) RecordRemotePathVerified(ctx context.Context, id int64, checksum string, atNs int64, wasVerified bool, runID int64) (bool, error) {
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE remote_paths SET checksum_algo = ?, checksum = ?, verified_at_ns = ?
 		WHERE id = ? AND state IN ('live', 'displaced') AND (checksum IS NULL OR checksum = ?)
-		  AND (NOT ? OR verified_at_ns IS NOT NULL)
-	`, ChecksumAlgoBlake3, checksum, atNs, id, checksum, wasVerified)
+		  AND (NOT ? OR verified_at_ns IS NOT NULL) AND `+runNotEnded,
+		ChecksumAlgoBlake3, checksum, atNs, id, checksum, wasVerified, runID)
 	if err != nil {
 		return false, fmt.Errorf("record verification of remote path %d: %w", id, err)
 	}
@@ -146,8 +147,9 @@ func (s *Store) ListLostRemotePathsAt(ctx context.Context, destination string, v
 // place under it, so no sync moves what is there. The row also stays lost while
 // a row is live at, or moving out of, its place. Only one sync writes a place in
 // history, once, so ListLostRemotePaths alone looks for a displaced row there,
-// and the caller takes back one row per place.
-func (s *Store) TakeBackRemotePath(ctx context.Context, id int64, checksum string) (bool, error) {
+// and the caller takes back one row per place. runID is the caller's run, which
+// takes nothing back once it has ended.
+func (s *Store) TakeBackRemotePath(ctx context.Context, id int64, checksum string, runID int64) (bool, error) {
 	var algo, sum sql.NullString
 	var verified sql.NullInt64
 	if checksum != "" {
@@ -159,8 +161,8 @@ func (s *Store) TakeBackRemotePath(ctx context.Context, id int64, checksum strin
 		UPDATE remote_paths AS rp
 		SET state = CASE WHEN displaced_run_id IS NULL THEN 'live' ELSE 'displaced' END,
 		    checksum_algo = COALESCE(checksum_algo, ?), checksum = COALESCE(checksum, ?), verified_at_ns = ?, lost_run_id = NULL
-		WHERE id = ? AND state = 'lost' AND (? IS NOT NULL OR checksum IS NULL) AND `+lostPlaceFree,
-		algo, sum, verified, id, sum)
+		WHERE id = ? AND state = 'lost' AND (? IS NOT NULL OR checksum IS NULL) AND `+runNotEnded+` AND `+lostPlaceFree,
+		algo, sum, verified, id, sum, runID)
 	if err != nil {
 		return false, fmt.Errorf("take back remote path %d: %w", id, err)
 	}

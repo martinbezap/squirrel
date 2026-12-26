@@ -82,13 +82,14 @@ func (s *Store) LoseUpload(ctx context.Context, kind UploadKind, id int64, alarm
 // the checksum and found it equal to the recorded one, which ends a loss. listed
 // is the record as the pass read it: one that held a proof is stamped only while
 // it still holds one, and a loss recorded since stays, so a proof withdrawn
-// meanwhile stays withdrawn. stamped reports whether it was.
-func (s *Store) MarkUploadVerified(ctx context.Context, listed ListedUpload, atNs int64) (stamped bool, err error) {
+// meanwhile stays withdrawn. runID is the pass's run, which stamps nothing once
+// it has ended. stamped reports whether it did.
+func (s *Store) MarkUploadVerified(ctx context.Context, listed ListedUpload, atNs, runID int64) (stamped bool, err error) {
 	kind := listed.Kind
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE `+kind.table+` SET verified_at_ns = ?, lost_run_id = NULL, loss_acknowledged_at_ns = NULL
-		WHERE `+kind.uploaded+` = ? AND destination = ? AND (NOT ? OR verified_at_ns IS NOT NULL) AND lost_run_id IS ?
-	`, atNs, listed.ID, listed.Destination, listed.VerifiedAtNs.Valid, listed.LostRunID)
+		WHERE `+kind.uploaded+` = ? AND destination = ? AND (NOT ? OR verified_at_ns IS NOT NULL) AND lost_run_id IS ? AND `+runNotEnded,
+		atNs, listed.ID, listed.Destination, listed.VerifiedAtNs.Valid, listed.LostRunID, runID)
 	if err != nil {
 		return false, fmt.Errorf("mark %s %d on %q verified: %w", kind.table, listed.ID, listed.Destination, err)
 	}
