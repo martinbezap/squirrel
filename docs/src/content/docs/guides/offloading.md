@@ -265,9 +265,10 @@ while offload runs keeps the file.
 
 Offloaded files flip `present → offloaded` in the index under one `kind='offload'`
 run. Each file is recorded first and deleted after that, and a file that stays
-gets its record back as it was. So after Ctrl-C, or when the process is killed,
-every file is on disk or recorded `offloaded`, and
-[`restore`](/squirrel/guides/restore/) brings the deleted ones back.
+gets its record back as it was. Ctrl-C finishes the file in hand and stops before
+the next. So after Ctrl-C, or when the process is killed, every file is on disk
+or recorded `offloaded`, and [`restore`](/squirrel/guides/restore/) brings the
+deleted ones back.
 
 A killed offload can leave one file on disk that is already recorded
 `offloaded`. Its run stays open until the agent's next start or

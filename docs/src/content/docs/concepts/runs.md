@@ -89,9 +89,8 @@ the audit trail is erased.
 
 A run that has ended records no more files. Should its process still be alive, an
 index run stops with an error, a sync from another machine fails when it closes,
-and an offload stops with an error. An offload records a file `offloaded` before
-it deletes it, so it then deletes at most the one file it had recorded when the
-run ended. Run it again.
+and an offload stops with an error and deletes at most the file it was on. Run it
+again.
 
 ## Durability version vectors
 

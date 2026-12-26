@@ -3,10 +3,10 @@
 // the only place squirrel ever deletes user data: the gate is evaluated
 // against the local index (the durability version vectors in
 // destination_run_ids that this node recorded itself), each required
-// machine is asked which of the files it still has right before they go, and
+// machine is asked which of the files it still has right before they go,
 // every candidate is re-verified against the on-disk bytes and judged by the
-// gate once more. Its row is then flipped present → offloaded, and after that
-// the file is unlinked. The operation is recorded as a kind='offload' run.
+// gate once more immediately before the unlink, and the operation is recorded
+// as a kind='offload' run with each touched row flipped present → offloaded.
 package offload
 
 import (
@@ -374,8 +374,7 @@ func beginRun(ctx context.Context, s *store.Store, volumeID int64, volumeName st
 }
 
 // errStopped ends a whole offload at a file's unlink: the gate can't be read,
-// or the file can't be recorded offloaded. That takes an open run, as other
-// machines are told that this one is freeing files only while it is.
+// or the file can't be recorded offloaded, which takes an open run.
 var errStopped = errors.New("offload stopped")
 
 // gateRefusal keeps a file that the gate refuses after it passed with its batch.
