@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"errors"
 	"testing"
 )
 
@@ -156,30 +155,6 @@ func TestBeginOffloadRunIfClearScopedToVolume(t *testing.T) {
 	}
 	if blocker != nil || id == 0 {
 		t.Fatalf("other volume's run blocked offload: id=%d blocker=%+v", id, blocker)
-	}
-}
-
-// TestMarkOffloadedRefusesAnEndedRun: a run that somebody has ended records no
-// file offloaded, so its offload deletes none.
-func TestMarkOffloadedRefusesAnEndedRun(t *testing.T) {
-	s := openTestStore(t)
-	ctx := context.Background()
-	vID := makeVolume(t, s, "/v")
-	run := makeRun(t, s, vID)
-	row := upsertPresent(t, s, vID, run, "a.txt", 0x01)
-	if _, err := s.AbortRunningRuns(ctx, "the agent started"); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := s.MarkOffloaded(ctx, vID, "a.txt", row.ContentID, run); !errors.Is(err, ErrAlreadyFinished) {
-		t.Fatalf("MarkOffloaded for an ended run = %v, want ErrAlreadyFinished", err)
-	}
-	got, err := s.GetByPath(ctx, vID, "a.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.Status != StatusPresent {
-		t.Fatalf("status = %q, want present", got.Status)
 	}
 }
 

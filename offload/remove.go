@@ -63,15 +63,11 @@ func verifyAndRemove(dir *os.Root, row store.FileRow, buf []byte, mark, unmark f
 		return "", err
 	}
 
-	drift, err = removeVerified(dir, row.Path, fi)
-	if drift == "" && err == nil {
+	if drift, err = removeVerified(dir, row.Path, fi); drift == "" && err == nil {
 		return "", nil
 	}
 	if unmarkErr := unmark(); unmarkErr != nil {
-		if err == nil {
-			err = errors.New(drift)
-		}
-		return "", fmt.Errorf("%w; the index still records it offloaded: %w", err, unmarkErr)
+		return "", fmt.Errorf("the index still records it offloaded: %w", unmarkErr)
 	}
 	return drift, err
 }

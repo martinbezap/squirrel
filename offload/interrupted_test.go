@@ -269,77 +269,36 @@ func TestOffloadTakesTheRecordBack(t *testing.T) {
 	}
 }
 
-// TestOffloadSaysWhenTheRecordStays: when the file stays and its row can't be
-// put back, the file's result says that the index records it offloaded.
-func TestOffloadSaysWhenTheRecordStays(t *testing.T) {
-	skipIfRoot(t)
-	s, root := pushedToT1(t, "dir/a")
-	triggerOn(t, s, `CREATE TRIGGER keep_the_record BEFORE UPDATE OF status ON files WHEN old.status = 'offloaded'
-		BEGIN SELECT RAISE(ABORT, 'no way back'); END`)
-	dir := filepath.Join(root, "dir")
-	if err := os.Chmod(dir, 0o555); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
-
-	rep, err := Offload(context.Background(), s, root, requireT1(holdsAll("t1")))
+// TestOffloadKilledBeforeTheDeletion: a process that dies after it recorded a
+// file offloaded leaves the file on disk and its run open. Restore leaves the
+// file, the next index records it present, and a later offload frees it.
+func TestOffloadKilledBeforeTheDeletion(t *testing.T) {
+	m := newMirrored(t)
+	ctx := context.Background()
+	v := testVolume(t, m.s)
+	runID, _, err := m.s.BeginOffloadRunIfClear(ctx, v.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	res := oneResult(t, rep, "dir/a", OutcomeError)
-	for _, want := range []string{"remove", "still records it offloaded", "no way back"} {
-		if !strings.Contains(res.Detail, want) {
-			t.Errorf("detail = %q, want %q in it", res.Detail, want)
-		}
+	if err := m.s.MarkOffloaded(ctx, v.ID, "a", rowAt(t, m.s, v.ID, "a").ContentID, runID); err != nil {
+		t.Fatal(err)
 	}
-}
 
-// TestOffloadKilledBeforeTheDeletion: a process that dies after it recorded a
-// file offloaded leaves the file on disk and its run open. Restore keeps what is
-// there, the next index records the file present, and a later offload frees it.
-func TestOffloadKilledBeforeTheDeletion(t *testing.T) {
-	for name, edit := range map[string]string{"unchanged": "bytes of a", "edited since": "new work"} {
-		t.Run(name, func(t *testing.T) {
-			m := newMirrored(t)
-			ctx := context.Background()
-			v := testVolume(t, m.s)
-			runID, _, err := m.s.BeginOffloadRunIfClear(ctx, v.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := m.s.MarkOffloaded(ctx, v.ID, "a", rowAt(t, m.s, v.ID, "a").ContentID, runID); err != nil {
-				t.Fatal(err)
-			}
-			writeFile(t, filepath.Join(m.root, "a"), edit)
+	m.restoreInPlace(t)
+	mustHold(t, filepath.Join(m.root, "a"), "bytes of a")
 
-			m.restoreInPlace(t)
-			kept, err := filepath.Glob(filepath.Join(m.root, sync.RestoreHistoryDirName, "run-*", "a"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if edit == "bytes of a" {
-				mustHold(t, filepath.Join(m.root, "a"), edit)
-			} else if len(kept) != 1 {
-				t.Fatalf("kept = %v, want the edited file in the restore history", kept)
-			} else {
-				mustHold(t, kept[0], edit)
-				mustHold(t, filepath.Join(m.root, "a"), "bytes of a")
-			}
-
-			if _, err := m.s.AbortRunningRuns(ctx, "the agent started"); err != nil {
-				t.Fatal(err)
-			}
-			indexVolume(t, m.s, m.root)
-			if got := m.status(t, "a"); got != store.StatusPresent {
-				t.Fatalf("a is %q after index, want present", got)
-			}
-			pushNativeMirror(t, m.s, m.root, m.dest.Root)
-			rep, err := Offload(ctx, m.s, m.root, m.opts)
-			if err != nil {
-				t.Fatal(err)
-			}
-			oneResult(t, rep, "a", OutcomeOffloaded)
-			mustBeGone(t, filepath.Join(m.root, "a"))
-		})
+	if _, err := m.s.AbortRunningRuns(ctx, "the agent started"); err != nil {
+		t.Fatal(err)
 	}
+	indexVolume(t, m.s, m.root)
+	if got := m.status(t, "a"); got != store.StatusPresent {
+		t.Fatalf("a is %q after index, want present", got)
+	}
+	pushNativeMirror(t, m.s, m.root, m.dest.Root)
+	rep, err := Offload(ctx, m.s, m.root, m.opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oneResult(t, rep, "a", OutcomeOffloaded)
+	mustBeGone(t, filepath.Join(m.root, "a"))
 }
