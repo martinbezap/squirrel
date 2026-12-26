@@ -83,8 +83,10 @@ is unchanged since. Without that knowledge the edit is a
 - the new content is one the sender had before the version that arrived, as after
   an undo, a copy of an older file, or a restore of the sender from a backup.
 
-Putting back on the receiver a version which the sender had sent earlier is no
-such edit: the sender's next version replaces it, and it stays in the history.
+One exception is a version which the sender had sent earlier, put back on the
+receiver: once an index run there has recorded it, or when it is put back before
+a dropped sync has been ended, the sender's next version replaces it, and it
+stays in the history.
 
 A sender that was restored from a backup and edits the file again can replace the
 newer version, once its run numbers have passed those of the sync that brought
