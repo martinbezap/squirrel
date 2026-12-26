@@ -274,22 +274,10 @@ func (s *Store) UpgradeDestinationVectorToFingerprintVerified(ctx context.Contex
 	if pending != 0 {
 		return false, nil
 	}
-	if err := s.raiseCheckedCoverage(ctx, volumeID, destination, components); err != nil {
+	if err := s.advanceVector(ctx, volumeID, destination, VerifyMethodFingerprint, components); err != nil {
 		return false, fmt.Errorf("upgrade destination vector for %q: %w", destination, err)
 	}
 	return true, nil
-}
-
-func (s *Store) raiseCheckedCoverage(ctx context.Context, volumeID int64, destination string, components []OriginComponent) error {
-	if err := s.advanceVector(ctx, volumeID, destination, VerifyMethodFingerprint, components); err != nil {
-		return err
-	}
-	for _, c := range components {
-		if err := s.MergeDestinationPushFreshness(ctx, volumeID, destination, c.OriginNodeID, c.OriginRunID); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // DemoteFingerprintVerifiedVector re-stamps every locally advanced

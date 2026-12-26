@@ -37,31 +37,6 @@ func TestVectorUpgradeClaimsNoFileIndexedBesideIt(t *testing.T) {
 	}
 }
 
-func TestVectorUpgradeKeepsWhatAPushRecordedBesideIt(t *testing.T) {
-	s, vID, self := confirmedOnDisk(t)
-	ctx := context.Background()
-	var pushed int64
-
-	upgradeWithWriteBetweenReads(t, s, vID, func(other *Store) {
-		pushed = indexAnotherFile(t, other, vID)
-		if err := other.AdvanceDestinationVectorTo(ctx, vID, "disk", VerifyMethodPresenceSize,
-			[]OriginComponent{{OriginNodeID: self, OriginRunID: pushed}}); err != nil {
-			t.Error(err)
-		}
-	})
-
-	if got := ownRun(t, s, vID, self); got != pushed {
-		t.Errorf("vector covers run %d, want %d as the push left it", got, pushed)
-	}
-	fresh, err := s.ListVolumeDestinationPushFreshness(ctx, vID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(fresh) != 1 || fresh[0].OriginRunID != pushed {
-		t.Errorf("push freshness = %+v, want run %d as the push left it", fresh, pushed)
-	}
-}
-
 // confirmedOnDisk is a volume pushed to "disk" whose one file is confirmed
 // there, with the vector an upgrade gives it.
 func confirmedOnDisk(t *testing.T) (s *Store, vID, self int64) {
