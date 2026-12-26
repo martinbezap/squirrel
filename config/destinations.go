@@ -130,6 +130,13 @@ func resolveDestination(name string, raw map[string]any) (*Destination, error) {
 	}, nil
 }
 
+// How an error over a setting of an older version ends. A new config can raise
+// those that end with olderConfigAdvice too.
+const (
+	seeUpgradingGuide = " — see the upgrading guide"
+	olderConfigAdvice = " — for a config from an older version, see the upgrading guide"
+)
+
 // refuseCrypt stops at a `crypt` block before any other check can ask for an
 // edit: the block may hold the only copy of the passwords that open the files
 // stored with it.
@@ -137,7 +144,7 @@ func refuseCrypt(raw map[string]any) error {
 	if _, ok := raw["crypt"]; !ok {
 		return nil
 	}
-	return errors.New("crypt is refused: this encryption no longer exists in squirrel. Before you remove the block, save its passwords, and the values of any environment variables it names, somewhere safe: the files stored with it open only with them. `encrypted = false` would store new files readable to whoever can read the destination")
+	return errors.New("crypt is refused: this encryption no longer exists in squirrel. Before you remove the block, save its passwords, and the values of any environment variables it names, somewhere safe: the files stored with it open only with them. `encrypted = false` would store new files readable to whoever can read the destination" + seeUpgradingGuide)
 }
 
 // resolveDestinationType reads the required `type` key and the schema it
@@ -148,7 +155,7 @@ func resolveDestinationType(raw map[string]any) (string, destSchema, error) {
 		return "", destSchema{}, errors.New("type is required")
 	}
 	if cloudTypes[typ] {
-		return "", destSchema{}, fmt.Errorf("type %q waits for squirrel's own cloud transport, which is not built yet (supported: %v)", typ, SupportedTypes())
+		return "", destSchema{}, fmt.Errorf("type %q waits for squirrel's own cloud transport, which is not built yet (supported: %v)%s", typ, SupportedTypes(), olderConfigAdvice)
 	}
 	schema, ok := destSchemas[typ]
 	if !ok {
@@ -176,7 +183,7 @@ func resolveEncrypted(raw map[string]any, typ, layout string) (bool, error) {
 	v, ok := raw["encrypted"]
 	switch {
 	case !ok && typ == "sftp":
-		return false, errors.New("encrypted is required on an sftp destination: `encrypted = true` encrypts every file and needs layout = \"packed\", `encrypted = false` leaves the files readable to whoever can read the server")
+		return false, errors.New("encrypted is required on an sftp destination: `encrypted = true` encrypts every file and needs layout = \"packed\", `encrypted = false` leaves the files readable to whoever can read the server" + olderConfigAdvice)
 	case !ok:
 		return false, nil
 	case typ == "kopia":
@@ -229,7 +236,7 @@ func resolveHashAlgo(raw map[string]any, typ, layout string) (string, error) {
 	case typ != "sftp":
 		return "", fmt.Errorf(`hash_algo is only supported on type "sftp" destinations, not %q`, typ)
 	case layout != LayoutPacked:
-		return "", errors.New("hash_algo names the hash command run on the sftp server, and a mirror runs none: squirrel hashes every file as it sends it")
+		return "", errors.New("hash_algo names the hash command run on the sftp server, and a mirror runs none: squirrel hashes every file as it sends it" + olderConfigAdvice)
 	case !sftpHashAlgos[v]:
 		return "", fmt.Errorf("unknown hash_algo %q (supported: %v)", v, sortedKeys(sftpHashAlgos))
 	}
@@ -280,7 +287,7 @@ func resolveLayout(raw map[string]any, typ string) (string, error) {
 		}
 		return v, nil
 	case "content-addressed":
-		return "", fmt.Errorf("unknown layout %q (supported: %q, %q) — see the upgrading guide", v, LayoutMirror, LayoutPacked)
+		return "", fmt.Errorf("unknown layout %q (supported: %q, %q)%s", v, LayoutMirror, LayoutPacked, seeUpgradingGuide)
 	default:
 		return "", fmt.Errorf("unknown layout %q (supported: %q, %q)", v, LayoutMirror, LayoutPacked)
 	}

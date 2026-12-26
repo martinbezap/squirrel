@@ -103,7 +103,7 @@ func resolveNode(name string, r *rawNode) (*Node, error) {
 		return nil, fmt.Errorf("invalid node name (must match %s)", nameRE)
 	}
 	if r.Path != nil {
-		return nil, errors.New("path is obsolete: peer syncs now stream bytes over the node's endpoint, so there is no separate byte-path to configure — delete the line")
+		return nil, errors.New("path is obsolete: peer syncs now stream bytes over the node's endpoint, so there is no separate byte-path to configure — delete the line" + olderConfigAdvice)
 	}
 	if r.Endpoint == "" {
 		return nil, errors.New("endpoint is required")
