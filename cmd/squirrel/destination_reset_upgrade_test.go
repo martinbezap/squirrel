@@ -13,7 +13,8 @@ import (
 
 // asAnOlderVersionLeftIt leaves arch the way an older version recorded a push
 // of its mirror or kopia repository: a successful sync and evidence for the
-// whole volume by method, and no record per file.
+// whole volume by method, and no record per file. A shallow push has no method
+// and left no evidence.
 func (f *resetFixture) asAnOlderVersionLeftIt(method string) {
 	f.t.Helper()
 	ctx := context.Background()
@@ -35,6 +36,9 @@ func (f *resetFixture) asAnOlderVersionLeftIt(method string) {
 	}
 	if err := s.FinishRun(ctx, run, store.RunStatusSuccess, "", 0); err != nil {
 		f.t.Fatalf("FinishRun: %v", err)
+	}
+	if method == "" {
+		return
 	}
 	if err := s.UpsertDestinationRunIDVerified(ctx, v.ID, "arch", self.ID, run, method, false); err != nil {
 		f.t.Fatalf("UpsertDestinationRunIDVerified: %v", err)
@@ -59,6 +63,27 @@ func TestCLIDestinationResetKeepsAnOlderMirrorsOffloadedFiles(t *testing.T) {
 	f.run("restore", "pics", "--from", "arch", "--in-place")
 	f.run("index", "pics")
 	f.run("destination", "reset", "arch", "--yes")
+}
+
+// TestCLIDestinationResetAfterOnlyShallowPushes: an older version's shallow
+// push recorded nothing to clear, the reset names the files anyway, and giving
+// them up records the reset.
+func TestCLIDestinationResetAfterOnlyShallowPushes(t *testing.T) {
+	f := newResetFixture(t, "mirror")
+	f.asAnOlderVersionLeftIt("")
+
+	out := f.refused("--yes")
+	for _, want := range []string{"one.txt", "two.txt", "squirrel restore pics --from arch --in-place"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("refusal lacks %q:\n%s", want, out)
+		}
+	}
+	if out := f.run("destination", "reset", "arch", "--yes", "--forget-offloaded"); !strings.Contains(out, `reset destination "arch" (run `) {
+		t.Fatalf("giving the files up recorded no reset:\n%s", out)
+	}
+	if out := f.run("destination", "reset", "arch", "--yes"); !strings.Contains(out, "nothing to reset") {
+		t.Fatalf("a second reset:\n%s", out)
+	}
 }
 
 // TestCLIDestinationResetAfterAPushToAnEmptyRoot: a mirror synced into an

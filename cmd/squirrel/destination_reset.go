@@ -98,14 +98,14 @@ func runDestinationReset(cmd *cobra.Command, name string, flags resetFlags) erro
 	if err != nil {
 		return err
 	}
-	out := cmd.OutOrStdout()
-	if counts.Empty() {
-		fmt.Fprintf(out, "destination %q has no recorded state — nothing to reset\n", name)
-		return nil
-	}
 	forgotten, unrecorded, err := findOffloadedOnlyOn(cmd.Context(), s, cfg, name)
 	if err != nil {
 		return err
+	}
+	out := cmd.OutOrStdout()
+	if counts.Empty() && len(forgotten) == 0 {
+		fmt.Fprintf(out, "destination %q has no recorded state — nothing to reset\n", name)
+		return nil
 	}
 	refused := len(forgotten) > 0 && !flags.forgetOffloaded
 	if flags.dryRun || refused || !flags.yes {

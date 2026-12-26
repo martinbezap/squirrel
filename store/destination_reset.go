@@ -26,9 +26,7 @@ func (c DestinationResetCounts) Total() int64 {
 	return c.RemoteObjects + c.RemotePacks + c.RemotePaths + c.VectorComponents + c.FreshnessRows
 }
 
-// Empty reports whether the destination has no recorded state at all — the
-// "nothing to reset" case the CLI reports affirmatively rather than minting
-// an empty run.
+// Empty reports whether the destination has no recorded state at all.
 func (c DestinationResetCounts) Empty() bool { return c.Total() == 0 }
 
 // rowQuerier is the single-row read of *sql.DB and *sql.Tx, for a query
