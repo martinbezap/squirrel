@@ -56,23 +56,27 @@ type Agent struct {
 	// verifiable destination on when the destination itself
 	// declares no `verify_every` — the offsite fingerprint re-check that
 	// otherwise happens only when `squirrel verify` is typed. Zero (the
-	// default) means no fleet-wide verify cadence; a per-destination
-	// verify_every still applies. Verify is read-only, so the agent never
+	// default) leaves the destinations in offload_requires at a week and the
+	// others without a cadence. Verify is read-only, so the agent never
 	// escalates or bootstraps a destination on this cadence.
 	VerifyEvery time.Duration
+	// VerifyWarnAfter is the default verify_warn_after of every destination
+	// that declares none.
+	VerifyWarnAfter time.Duration
 }
 
 // rawAgent mirrors the `[agent]` TOML block. We use typed sub-structs
 // (rather than map[string]any) so DisallowUnknownFields catches typos like
 // `cret` or `lisetn` at load time instead of silently dropping them.
 type rawAgent struct {
-	Listen       string   `toml:"listen"`
-	DB           string   `toml:"db"`
-	TLS          *rawTLS  `toml:"tls"`
-	Auth         *rawAuth `toml:"auth"`
-	ScanInterval string   `toml:"scan_interval"`
-	ScanStrategy string   `toml:"scan_strategy"`
-	VerifyEvery  string   `toml:"verify_every"`
+	Listen          string   `toml:"listen"`
+	DB              string   `toml:"db"`
+	TLS             *rawTLS  `toml:"tls"`
+	Auth            *rawAuth `toml:"auth"`
+	ScanInterval    string   `toml:"scan_interval"`
+	ScanStrategy    string   `toml:"scan_strategy"`
+	VerifyEvery     string   `toml:"verify_every"`
+	VerifyWarnAfter string   `toml:"verify_warn_after"`
 }
 
 type rawTLS struct {
@@ -115,12 +119,12 @@ func resolveAgent(r *rawAgent) (*Agent, error) {
 	if err := resolveAgentScan(r, a); err != nil {
 		return nil, err
 	}
-	if r.VerifyEvery != "" {
-		dur, err := parseVolumeCadence("verify_every", r.VerifyEvery)
-		if err != nil {
-			return nil, err
-		}
-		a.VerifyEvery = dur
+	var err error
+	if a.VerifyEvery, err = parseVolumeCadence("verify_every", r.VerifyEvery); err != nil {
+		return nil, err
+	}
+	if a.VerifyWarnAfter, err = parseVolumeCadence("verify_warn_after", r.VerifyWarnAfter); err != nil {
+		return nil, err
 	}
 	return a, nil
 }

@@ -94,8 +94,8 @@ A `kopia` destination rejects `--dry-run`. See
 
 ## Packed knobs
 
-For `layout = "packed"` destinations, apart from `hash_algo` and `verify_every`
-as noted. See [Packed](/squirrel/layouts/packed/).
+For `layout = "packed"` destinations, apart from `hash_algo`, `verify_every` and
+`verify_warn_after` as noted. See [Packed](/squirrel/layouts/packed/).
 
 | Key | Applies to | Default | Meaning |
 |---|---|---|---|
@@ -103,7 +103,8 @@ as noted. See [Packed](/squirrel/layouts/packed/).
 | `pack_threshold` | packed | — | Files smaller than this are packed; at/above land as objects (e.g. `1MiB`). `1B` stores every non-empty file as an object. |
 | `pack_size` | packed | `128MiB` | Target size of one pack before it is closed. |
 | `zstd_level` | packed | `3` | zstd compression level, `1` fastest … `4` best. |
-| `verify_every` | packed, mirror | off | Cadence for the agent to re-check what squirrel recorded storing on this destination — objects and packs against their upload fingerprints, a mirror's copies by size, mtime and (on a local disk) BLAKE3 — the same pass as [`squirrel verify`](/squirrel/guides/verification/), recorded as an `audit` run. Falls back to `[agent] verify_every`. Read-only; the agent never writes to the destination. Rejected on `kopia`, where squirrel keeps no records of what was stored. |
+| `verify_every` | packed, mirror | `168h` in `offload_requires`, else off | Cadence for the agent to re-check what squirrel recorded storing on this destination — objects and packs against their upload fingerprints, a mirror's copies by size, mtime and (on a local disk) BLAKE3 — the same pass as [`squirrel verify`](/squirrel/guides/verification/), recorded as an `audit` run. Falls back to `[agent] verify_every`, and then to a week for a destination that a folder names in [`offload_requires`](/squirrel/guides/offloading/#the-copies-of-freed-files-are-checked). Read-only; the agent never writes to the destination. Rejected on `kopia`, where squirrel keeps no records of what was stored. |
+| `verify_warn_after` | packed, mirror | `720h` | How long the destination may hold [freed files](/squirrel/guides/offloading/#the-copies-of-freed-files-are-checked) without a complete successful check before [`status`](/squirrel/reference/cli/#squirrel-status) turns amber. Falls back to `[agent] verify_warn_after`. Rejected on `kopia`. |
 
 ## `[backups]`
 
@@ -141,7 +142,8 @@ optional. See [The agent](/squirrel/guides/agent/#listener-less-cadence-only-mac
 | `auth.peers.<name>.bearer` | no | Per-peer bearer token this agent accepts from node `<name>`. Must equal that node's `[nodes.<this node>].auth.bearer`; [`squirrel node pair`](/squirrel/guides/peer-sync/) emits both halves so they match by construction. |
 | `scan_interval` | no | Drift-scan cadence over every hosted volume. Off when absent. |
 | `scan_strategy` | no | `shallow` (default) or `deep` (re-hash everything — bit-rot detection). |
-| `verify_every` | no | Fleet-wide default verify cadence applied to every packed or mirror destination that declares no `verify_every` of its own. Off when absent. |
+| `verify_every` | no | Fleet-wide default verify cadence applied to every packed or mirror destination that declares no `verify_every` of its own. When absent, the destinations in [`offload_requires`](/squirrel/guides/offloading/#the-copies-of-freed-files-are-checked) are checked every `168h` and the others never. |
+| `verify_warn_after` | no | Default `verify_warn_after` of every packed or mirror destination that declares none of its own. `720h` when absent. `status` reads it with or without a running agent. |
 
 ## `[nodes.<name>]`
 
