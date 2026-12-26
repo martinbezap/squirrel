@@ -39,7 +39,7 @@ func TestLoadRefusesTwoDestinationsWithOneFolder(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := writeConfig(t, twoDestinations(c.first, c.second))
-			want := "destinations.alpha and destinations.zeta both store in " + c.folder + ","
+			want := "destinations.alpha and destinations.zeta share the folder " + c.folder + ","
 			for range 8 {
 				_, err := Load(path)
 				if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "under a new name") {

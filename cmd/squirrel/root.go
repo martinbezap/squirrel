@@ -71,7 +71,7 @@ func newRootCmd() *cobra.Command {
 // it, so for such a config this is an error.
 func fallbackDBPath(cmd *cobra.Command, cfg *config.Config) (string, error) {
 	if cfg != nil && configNamed(cmd) {
-		return "", fmt.Errorf("%s has no `db` line: add one that names its index, or name the index with --db", cfg.Path)
+		return "", fmt.Errorf("%s sets no `db`: set it to the path of its index, or name the index with --db", cfg.Path)
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {

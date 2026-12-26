@@ -109,7 +109,7 @@ func TestNamedConfigWithoutDBIsRefused(t *testing.T) {
 			if err == nil {
 				t.Fatalf("succeeded:\n%s", out)
 			}
-			wantContains(t, err.Error(), config, "has no `db` line", "--db")
+			wantContains(t, err.Error(), config, "sets no `db`", "--db")
 			wantNoDefaultIndex(t, home)
 		})
 	}
@@ -172,7 +172,7 @@ func TestDefaultConfigWithoutDBUsesTheDefaultIndex(t *testing.T) {
 // to what a file named with --config is.
 func TestConfigFromTheEnvironmentIsNamed(t *testing.T) {
 	configs := map[string]struct{ path, want string }{
-		"no db line": {writeConfigWithoutDB(t), "has no `db` line"},
+		"no db line": {writeConfigWithoutDB(t), "sets no `db`"},
 		"no file":    {filepath.Join(t.TempDir(), "missing.toml"), "no config at"},
 	}
 	for name, named := range configs {
@@ -208,7 +208,7 @@ func TestRecoverRefusesAConfigWithoutDBBeforeItAsks(t *testing.T) {
 
 	out, err := runFor(time.Minute, "y\ny\n", "--config", f.configPath, "recover", "--from", "scratch", "--execute")
 
-	if err == nil || !strings.Contains(err.Error(), "has no `db` line") {
+	if err == nil || !strings.Contains(err.Error(), "sets no `db`") {
 		t.Fatalf("err = %v\n%s", err, out)
 	}
 	for _, early := range []string{"index snapshots found", "[y/N]", "fetching"} {

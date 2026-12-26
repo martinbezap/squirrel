@@ -53,7 +53,7 @@ Nothing else is needed: squirrel writes `local` and `sftp` destinations and talk
 
 ## Configuration
 
-Squirrel is configured via a TOML file at `~/.squirrel/config.toml` (override with `--config <path>` or `$SQUIRREL_CONFIG`). Every volume and destination squirrel touches must be declared there — there is no implicit "just point at a directory" mode. A config named with `--config` or `$SQUIRREL_CONFIG` also has to say where the index lies, with a `db` line, unless `--db` does.
+Squirrel is configured via a TOML file at `~/.squirrel/config.toml` (override with `--config <path>` or `$SQUIRREL_CONFIG`). Every volume and destination squirrel touches must be declared there — there is no implicit "just point at a directory" mode.
 
 ```toml
 db = "~/.squirrel/index.db"
@@ -84,7 +84,7 @@ encrypted = true                 # needs a key: see Encryption below
 layout    = "packed"
 ```
 
-Supported destination types: `local`, `sftp`, and `kopia` (see [kopia destinations](#kopia-destinations)). Two destinations of one type with one folder are refused, since what both hold is one copy. Cloud object storage (`s3`, `b2`, `gcs`) is refused until squirrel has its own cloud transport. Secrets accept either a literal string or an inline `{ env = "VAR_NAME" }` table that is resolved at load time. Unknown fields, missing required fields, and unset env vars are rejected immediately — squirrel will not start a transfer to a misconfigured destination.
+Supported destination types: `local`, `sftp`, and `kopia` (see [kopia destinations](#kopia-destinations)). Cloud object storage (`s3`, `b2`, `gcs`) is refused until squirrel has its own cloud transport. Secrets accept either a literal string or an inline `{ env = "VAR_NAME" }` table that is resolved at load time. Unknown fields, missing required fields, and unset env vars are rejected immediately — squirrel will not start a transfer to a misconfigured destination.
 
 squirrel checks the host key of every sftp server against `known_hosts_file`, or `~/.ssh/known_hosts` when unset, and refuses a server the file does not hold. It logs in with `key_file`, `password`, or the keys in your `ssh-agent`. See [Destinations & secrets](https://mbertschler.github.io/squirrel/configuration/destinations/).
 
