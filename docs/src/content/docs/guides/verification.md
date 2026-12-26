@@ -305,6 +305,10 @@ each destination with a copy on record as `unverified` until a `verify` of it
 has finished. Run `squirrel verify <destination>` and then
 `squirrel sync --to <destination>`. If `verify` finds something, run it again
 after the sync. For a machine under `[nodes]`, run `squirrel sync --to <name>`.
+Both commands also drop every
+[acknowledgement of a lost object or pack](#acknowledging-a-lost-object-or-pack):
+one still gone raises the alarm again, and one more `squirrel verify ack
+<destination>` ends it.
 
 ### A file on a server without a hash command
 

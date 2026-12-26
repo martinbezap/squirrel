@@ -142,3 +142,31 @@ func TestVerifyAckNamesWhatItAcknowledged(t *testing.T) {
 		})
 	}
 }
+
+// TestAnOldSnapshotsAcknowledgementHidesNoLoss: a snapshot holds an
+// acknowledged loss, the copy comes back and is lost again, and the snapshot is
+// installed. A sync raises the alarm, which one more `verify ack` ends.
+func TestAnOldSnapshotsAcknowledgementHidesNoLoss(t *testing.T) {
+	m, _ := freedMachine(t, packedShapes[0])
+	run := func(args ...string) string { return runCLI(t, append([]string{"--config", m.cfgPath}, args...)...) }
+	whole := readTree(t, m.dest)
+	m.loseObjectsAndPacks(t)
+	run("sync")
+	_, _ = runCLIExpectErr(t, "--config", m.cfgPath, "verify", "backup")
+	run("verify", "ack", "backup")
+	snapshot := filepath.Join(m.root, "snapshot.db")
+	run("db", "backup", "--to", snapshot)
+	for name, content := range whole {
+		if strings.HasPrefix(name, "objects/") && !strings.HasSuffix(name, "/") {
+			writeTestFile(t, filepath.Join(m.dest, name), content)
+		}
+	}
+	run("verify", "backup")
+	m.loseObjectsAndPacks(t)
+
+	run("db", "restore", snapshot)
+	synced := run("sync")
+
+	wantContains(t, synced, "lost its copy of 2 content(s)", "the destination is now in alarm")
+	wantContains(t, run("verify", "ack", "backup"), "lost, and now acknowledged")
+}

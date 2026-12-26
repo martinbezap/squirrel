@@ -370,8 +370,12 @@ equal it.
     when a finished `verify` reported each one. A pass writes its audit entry
     after its findings, so a loss that a push found, or a pass that hangs or
     was killed, makes `ack` change nothing until a later pass has named it
-    (tested). Whoever meets a loss no finished pass reported puts its own run
-    on it.
+    (tested). A loss takes the run that finds it. A pass also puts its run on a
+    loss no finished pass reported, since it is about to name it; a push leaves
+    that loss with the pass that may still be running (tested).
+  - `recover` and `db restore` keep every loss and drop every acknowledgement,
+    since a copy can have come back and been lost again after the snapshot
+    (tested).
   - A pass looks at the file of a record with a loss once more right before it
     stamps it, and stamps one that is there at the same size, so a copy that
     went since the pass read it stays lost (tested). It also stamps a record

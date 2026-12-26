@@ -332,8 +332,10 @@ destination or a machine may no longer be true, the destination you recover from
 included. Before it installs the index, `recover` removes the verification time
 from all of those records. The records and their checksums stay, but until you
 renew them [`offload`](/squirrel/guides/offloading/) frees no file and `status`
-reads no target as durable. The plan and the end of the run name each one. Once
-every volume is restored, renew them:
+reads no target as durable. The plan and the end of the run name each one. An
+[acknowledged loss](/squirrel/guides/verification/#acknowledging-a-lost-object-or-pack)
+on a packed destination counts as unacknowledged again, so it takes one more
+`squirrel verify ack <name>`. Once every volume is restored, renew them:
 
 | Target | Run |
 |---|---|

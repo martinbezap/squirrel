@@ -134,3 +134,74 @@ func TestPrepareSnapshotInstall(t *testing.T) {
 		t.Error("no error although a statement was refused")
 	}
 }
+
+// TestPrepareSnapshotInstallDropsAcknowledgements: in the copy each loss stays
+// and none is acknowledged, since a copy may have come back and been lost again
+// after the snapshot.
+func TestPrepareSnapshotInstallDropsAcknowledgements(t *testing.T) {
+	ctx := context.Background()
+	snapshot := filepath.Join(t.TempDir(), "snapshot.db")
+	s, err := Open(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedProof(t, s, "/v", 0x10, "vault")
+	for _, table := range []string{"remote_objects", "remote_packs"} {
+		if _, err := s.db.ExecContext(ctx, `UPDATE `+table+` SET lost_run_id = uploaded_run_id, loss_acknowledged_at_ns = 1`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	installed := filepath.Join(t.TempDir(), "installed.db")
+	if _, err := PrepareSnapshotInstall(ctx, snapshot, installed, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	s = openCopy(t, installed)
+	for _, table := range []string{"remote_objects", "remote_packs"} {
+		var lost, acknowledged int
+		if err := s.db.QueryRowContext(ctx, `SELECT COUNT(lost_run_id), COUNT(loss_acknowledged_at_ns) FROM `+table).Scan(&lost, &acknowledged); err != nil {
+			t.Fatal(err)
+		}
+		if lost != 1 || acknowledged != 0 {
+			t.Errorf("%s: %d loss(es), %d acknowledged; want the loss alone", table, lost, acknowledged)
+		}
+	}
+}
+
+// TestPrepareSnapshotInstallTakesASnapshotFromBeforeLosses: a snapshot of
+// version 35, whose records have no columns for a loss, installs and migrates.
+func TestPrepareSnapshotInstallTakesASnapshotFromBeforeLosses(t *testing.T) {
+	ctx := context.Background()
+	snapshot := filepath.Join(t.TempDir(), "snapshot.db")
+	old := openAtSchemaVersion(t, snapshot, 35)
+	for _, q := range []string{
+		`INSERT INTO runs (kind, started_at_ns, status) VALUES ('audit', 1, 'success')`,
+		`INSERT INTO contents (blake3, size_bytes) VALUES (zeroblob(32), 5)`,
+		`INSERT INTO remote_objects (content_id, destination, uploaded_run_id, checksum_algo, checksum, verified_at_ns) SELECT id, 'vault', 1, 'sha256', 'aa', 2 FROM contents`,
+	} {
+		if _, err := old.db.ExecContext(ctx, q); err != nil {
+			t.Fatalf("seed %q: %v", q, err)
+		}
+	}
+	if err := old.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	installed := filepath.Join(t.TempDir(), "installed.db")
+	if _, err := PrepareSnapshotInstall(ctx, snapshot, installed, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	s := openCopy(t, installed)
+	var records, verified int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*), COUNT(verified_at_ns) FROM remote_objects`).Scan(&records, &verified); err != nil {
+		t.Fatal(err)
+	}
+	if records != 1 || verified != 0 {
+		t.Errorf("%d record(s), %d verified; want the record without its proof", records, verified)
+	}
+}

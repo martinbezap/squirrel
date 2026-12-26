@@ -2,8 +2,10 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"path/filepath"
+	"slices"
 )
 
 // withdrawProof clears the times that make records count: the offload gate and
@@ -15,11 +17,19 @@ var withdrawProof = []string{
 	`UPDATE remote_paths SET verified_at_ns = NULL`,
 }
 
+// withdrawAcknowledgements clears every acknowledgement of a loss: a copy can
+// have come back and been lost again after the snapshot.
+var withdrawAcknowledgements = []string{
+	`UPDATE remote_objects SET loss_acknowledged_at_ns = NULL`,
+	`UPDATE remote_packs SET loss_acknowledged_at_ns = NULL`,
+}
+
 // PrepareSnapshotInstall writes the index snapshot at snapshot to path, a new
-// file, and readies it to be the live index: the proof about every target is
-// withdrawn in all volumes, and note is recorded as the run of a recovery, whose
-// id it returns. The records, their checksums and the earlier runs stay. A push
-// to a peer or a verify pass over a destination sets the times again.
+// file, and readies it to be the live index: the proof about every target and
+// every acknowledgement of a loss are withdrawn in all volumes, and note is
+// recorded as the run of a recovery, whose id it returns. The records, their
+// checksums, their losses and the earlier runs stay. A push to a peer or a
+// verify pass over a destination sets the times again.
 func PrepareSnapshotInstall(ctx context.Context, snapshot, path, note string) (int64, error) {
 	if err := copySnapshot(ctx, snapshot, path); err != nil {
 		return 0, err
@@ -34,10 +44,8 @@ func PrepareSnapshotInstall(ctx context.Context, snapshot, path, note string) (i
 		return 0, fmt.Errorf("begin preparing the index: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	for _, statement := range withdrawProof {
-		if _, err := tx.ExecContext(ctx, statement); err != nil {
-			return 0, fmt.Errorf("withdraw proof: %w", err)
-		}
+	if err := withdrawForInstall(ctx, tx); err != nil {
+		return 0, err
 	}
 	runID, err := recordAuditRunTx(ctx, tx, TransitionRecoverIndex, note)
 	if err != nil {
@@ -47,6 +55,25 @@ func PrepareSnapshotInstall(ctx context.Context, snapshot, path, note string) (i
 		return 0, fmt.Errorf("commit preparing the index: %w", err)
 	}
 	return runID, nil
+}
+
+// withdrawForInstall runs the statements the snapshot's schema version takes:
+// one from before version 36 records no losses.
+func withdrawForInstall(ctx context.Context, tx *sql.Tx) error {
+	var recordsLosses bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pragma_table_info('remote_objects') WHERE name = 'loss_acknowledged_at_ns')`).Scan(&recordsLosses); err != nil {
+		return fmt.Errorf("look for recorded losses: %w", err)
+	}
+	statements := withdrawProof
+	if recordsLosses {
+		statements = slices.Concat(withdrawProof, withdrawAcknowledgements)
+	}
+	for _, statement := range statements {
+		if _, err := tx.ExecContext(ctx, statement); err != nil {
+			return fmt.Errorf("withdraw proof: %w", err)
+		}
+	}
+	return nil
 }
 
 // copySnapshot writes the index snapshot at snapshot to path, a new file.
