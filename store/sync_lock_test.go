@@ -3,6 +3,7 @@ package store
 import (
 	"errors"
 	"io"
+	"strings"
 	"testing"
 )
 
@@ -35,4 +36,16 @@ func TestLockSyncHoldsOneVolumeAtOneDestination(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustLockSync(t, s, "pics", "usb")
+}
+
+// TestLockSyncTakesLongNames: the lock file's name has one length whatever the
+// names are, and tells pairs apart that would read alike run together.
+func TestLockSyncTakesLongNames(t *testing.T) {
+	s := openTestStore(t)
+	long := strings.Repeat("v", 200)
+	mustLockSync(t, s, long, long)
+	wantSyncLocked(t, s, long, long)
+	mustLockSync(t, s, long, long+"x")
+	mustLockSync(t, s, "ab", "c")
+	mustLockSync(t, s, "a", "bc")
 }
