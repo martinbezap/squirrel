@@ -226,7 +226,9 @@ then plans the record's content again, even though the index didn't change:
 
 The mirror's translate reads them (`ListRemotePathRepairs`): present paths
 where a `lost` row holds the current content and no live row does. A push
-that writes repairs counts them as changed, so the runs fold shows it.
+that writes repairs counts them as changed, so the runs fold shows it. A
+record also stops being `lost` when a verify pass finds its copy back
+(section 5).
 
 The content layouts keep only raising the alarm. Their records have no
 `lost` state, and a changed object can't be healed in place: nothing
@@ -470,7 +472,8 @@ CREATE INDEX idx_remote_paths_unsettled ON remote_paths (destination)
   history, reported as a run warning, and listed in a runs_audit note.
 - **A row is `lost` when its bytes are no longer where it says.** A push or a
   verify pass found other bytes there, or nothing. The row keeps its history
-  but stops vouching for its content.
+  but stops vouching for its content, until a verify pass finds them there
+  again (section 5).
 - **The upload-once check leaves mirror copies out.** The plan was for it to
   gain `remote_paths` rows in the `live` and `displaced` states as a third
   source. Its only users are the content layouts, and a mirror copy isn't at
@@ -497,12 +500,12 @@ is treated as changed behind squirrel's back: its row becomes `lost` and the pat
 ### A loss a push finds
 
 A push that marks a recorded version `lost` may be the only one to see the
-loss: later verify passes skip a `lost` row. So a `lost` version whose content no
-`present` file of the volume outside the reserved subtrees holds, and no push can
-therefore write again, latches the destination's alarm, the one a verify finding
-latches. Content the volume still holds, at any path, raises nothing, so emptying
-a mirror folder on purpose stays quiet, except for the old version of a file
-edited since its last sync.
+loss: later verify passes report nothing for a `lost` row. So a `lost` version
+whose content no `present` file of the volume outside the reserved subtrees
+holds, and no push can therefore write again, latches the destination's alarm,
+the one a verify finding latches. Content the volume still holds, at any path,
+raises nothing, so emptying a mirror folder on purpose stays quiet, except for
+the old version of a file edited since its last sync.
 
 The alarm is latched at two moments:
 
@@ -785,7 +788,7 @@ for local mirrors.
   on the testbed's exFAT image, a tenth of what a push per file cost before
   flushes were batched (section 8).
 - **Verify pass for mirrors.** `verify_every` becomes valid on native mirrors.
-  Each pass does two things:
+  Each pass checks the stored copies in two ways:
   - It checks the size and mtime of every `live` and `displaced` row with
     `Lstat`. Both states count as stored content, so both are checked. This is
     cheap and catches deletion, truncation and replacement.
@@ -808,10 +811,33 @@ for local mirrors.
   is recorded as such only once its volume's marker has been read again.
 
   A copy is marked `lost` and the alarm raised in one transaction, since later
-  passes skip a `lost` row. A clean pass keeps the alarm while a `lost` row's
-  content is in no `live` or `displaced` row on the destination: a push has to
-  write it again, or `verify ack` clears the alarm. A push raises the same alarm
-  for a loss it finds itself ("A loss a push finds", section 4).
+  passes report nothing for a `lost` row. A clean pass keeps the alarm while a
+  `lost` row's content is in no `live` or `displaced` row on the destination: a
+  push has to write it again, a pass has to find the copy back, or `verify ack`
+  clears the alarm. A push raises the same alarm for a loss it finds itself ("A
+  loss a push finds", section 4).
+
+  **A lost copy that is back counts again.** A wrong or older disk makes a pass
+  record copies as lost that the right one still holds, and `offload` may have
+  left such a copy as the only one. So each pass also looks for the `lost` rows'
+  copies where they were, once the volume markers are read. A copy with its
+  recorded size and mtime is taken back as `live`, or `displaced` in history:
+
+  - a local mirror reads it in the same pass, outside the rotating tenth, and
+    takes it only when its BLAKE3 matches, with a fresh `verified_at_ns`;
+  - an sftp mirror takes it by size and mtime, without a `verified_at_ns`. It
+    never gates offload, and size and mtime are all a pass checks there, so the
+    copy counts for as much as before its loss.
+
+  A copy that is gone, different or unreadable stays `lost`, which is neither a
+  finding nor a failure, so `verify ack` stays quiet about it. A root or a
+  connection that is gone ends the pass, as for any copy. A row stays `lost` while
+  a committing, live, displacing or displaced row is or may be at its place, and
+  while a sync of its volume to the destination runs or has run since the pass
+  looked at the copy: that sync planned from the row as `lost`. Of two `lost`
+  rows describing one place, the newer is looked at first. The take-back happens
+  before the pass judges a standing alarm. A mirror that lost every copy still
+  gets a recorded pass.
 
   Findings latch the existing destination alarm, also when the pass aborts
   after recording them, and mark the affected rows `lost` — only while the row

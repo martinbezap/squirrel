@@ -190,13 +190,15 @@ upload, confirms nothing: restore the command or set `hash_algo` back, then run
 `verify` again.
 
 On a mirror, a `verify` that ran while the wrong root was in place has recorded
-the copies missing there as lost. With the right root back, `verify` names the
-sync that writes them again; run it, then `verify` once more.
+the copies missing there as lost. With the right root back, `verify`
+[finds them again](#a-lost-mirror-copy-that-is-back).
 
 ### A mirror copy is gone or changed
 
-The next sync writes it again if the file is unchanged here and its volume
-still syncs there. A sync that finds the loss itself can
+If the copy [is back where it was](#a-lost-mirror-copy-that-is-back), one
+`squirrel verify <destination>` is enough. Otherwise the next sync writes it
+again if the file is unchanged here and its volume still syncs there. A sync
+that finds the loss itself can
 [raise the alarm](#a-mismatch-latches-an-alarm) too. Once every lost copy is
 back, a pass clears the alarm:
 
@@ -220,7 +222,26 @@ squirrel index <volume>
 Some copies don't come back this way: the file is lost, you changed or deleted
 it here since, its volume no longer syncs there, or the copy was an old version
 in `.squirrel-history`. Once every other copy is back, note which they were and
-run `squirrel verify ack <destination>`. It ends the alarm for all of them.
+run `squirrel verify ack <destination>`. It ends the alarm for all of them, and
+later passes go on looking for them.
+
+### A lost mirror copy that is back
+
+A disk that was swapped for another or for an older copy of itself can hold the
+right files again later. So each pass also looks for the copies recorded as lost,
+where they were, and counts one again when it is there with its recorded size and
+mtime:
+
+- on a `local` disk only after it has read the copy and its BLAKE3 matches the
+  record;
+- on an sftp server, where nothing is read, a copy that is back is recognised by
+  size and time only.
+
+The pass then prints how many copies are back, checks them from then on like any
+other copy, and ends the alarm once nothing else is lost. A copy that is still
+lost prints nothing and raises no alarm. A copy stays lost while a newer one
+holds its place, and while a sync of its volume to that destination runs: the
+next pass takes it.
 
 ### A mirror copy can't be read
 
@@ -368,14 +389,15 @@ A clean pass leaves the alarm standing, and says why, when:
   `verify` checks it again;
 - [`squirrel destination reset`](/squirrel/guides/recovery/#resetting-a-wrecked-destination)
   has since forgotten what was found;
-- a mirror lost a copy that no sync has written again, unless it holds the
-  content elsewhere.
+- a mirror lost a copy that no sync has written again and no pass has
+  [found back](#a-lost-mirror-copy-that-is-back), unless it holds the content
+  elsewhere.
 
 `verify ack` clears the alarm, and
 [`status`](/squirrel/reference/cli/#squirrel-status) stays amber while a failed
 `verify` still stands. The record of a lost copy stays after that, so a later
 alarm on the same mirror needs a `verify ack` too, unless a sync has written it
-again.
+again or a pass has found it back.
 
 The raise and the clear are both recorded, with the operator's name on an
 explicit ack — "someone decided this was fine" stays as auditable as the failure
@@ -384,7 +406,8 @@ that raised it.
 ## Mirrors
 
 A [mirror](/squirrel/layouts/mirror/) records every copy it stored, and verify
-checks those, the live ones and those in `.squirrel-history`:
+checks those, the live ones and those in `.squirrel-history`, and looks for the
+ones [recorded as lost](#a-lost-mirror-copy-that-is-back):
 
 - by size and mtime, one `lstat` each;
 - on a `local` disk, also by re-reading through BLAKE3 every copy without a
