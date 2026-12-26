@@ -18,7 +18,7 @@ import (
 // It takes the volume's tree first: the rest of the push reads the records and
 // the destination under that lock.
 func (h *mirrorHandler) reconcile(ctx context.Context, rep *Report, volumeID, runID int64) error {
-	if err := h.lockTree(ctx, volumeID, runID); err != nil {
+	if err := h.lockTree(ctx, runID); err != nil {
 		return err
 	}
 	tr, err := h.root(ctx, runID)

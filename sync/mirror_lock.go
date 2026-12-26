@@ -9,8 +9,8 @@ import (
 	"github.com/mbertschler/squirrel/store"
 )
 
-// A verify pass holds a volume's tree for one copy at a time, so a holder that
-// outlasts mirrorLockWait is another push.
+// mirrorLockWait outlasts a verify pass, which holds a volume's tree for one
+// copy at a time while it takes copies back.
 const (
 	mirrorLockWait  = 5 * time.Second
 	mirrorLockRetry = 10 * time.Millisecond
@@ -20,7 +20,7 @@ const (
 // this push alone moves what is there, and what it plans from the records
 // stays true. It is the operating system's lock, so it lasts as long as the
 // process.
-func (h *mirrorHandler) lockTree(ctx context.Context, volumeID, runID int64) error {
+func (h *mirrorHandler) lockTree(ctx context.Context, runID int64) error {
 	giveUp := time.After(mirrorLockWait)
 	for {
 		lock, err := h.store.LockSync(h.vol.Name, h.dest.Name)
@@ -35,7 +35,8 @@ func (h *mirrorHandler) lockTree(ctx context.Context, volumeID, runID int64) err
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-giveUp:
-			return h.stillWorking(ctx, volumeID, runID, err)
+			return fmt.Errorf("another squirrel process still works in the folder %q on destination %q; run `squirrel sync %s --to %s` again once it has ended: %w",
+				h.vol.Name, h.dest.Name, h.vol.Name, h.dest.Name, ErrRefused)
 		case <-time.After(mirrorLockRetry):
 		}
 	}
@@ -60,20 +61,4 @@ func (h *mirrorHandler) requireRunning(ctx context.Context, runID int64) error {
 			h.vol.Name, h.dest.Name, runID, h.vol.Name, h.dest.Name, ErrRefused)
 	}
 	return nil
-}
-
-// stillWorking refuses a push that found the tree held although its run could
-// begin: the holder is an earlier push whose run has ended.
-func (h *mirrorHandler) stillWorking(ctx context.Context, volumeID, runID int64, held error) error {
-	runs, err := h.store.ListRuns(ctx, store.ListRunsOpts{VolumeID: &volumeID, Descending: true})
-	if err != nil {
-		return err
-	}
-	for _, r := range runs {
-		if r.ID < runID && r.Kind == store.RunKindSync && r.Destination.String == h.dest.Name && r.Status != store.RunStatusRefused {
-			return fmt.Errorf("%w; that run has ended, but its process still works on the destination: %w",
-				alreadyRunningErr(h.vol.Name, h.dest.Name, &r), ErrRefused)
-		}
-	}
-	return fmt.Errorf("%w: %w", held, ErrRefused)
 }
