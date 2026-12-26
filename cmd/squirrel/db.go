@@ -246,10 +246,17 @@ func stageSnapshot(ctx context.Context, snapshotAbs, liveAbs, note string) (stri
 	staged := fmt.Sprintf("%s.incoming-%d", liveAbs, time.Now().UnixNano())
 	runID, err := store.PrepareSnapshotInstall(ctx, snapshotAbs, staged, note)
 	if err != nil {
-		_ = os.Remove(staged)
+		removeIndexCopy(staged)
 		return "", 0, err
 	}
 	return staged, runID, nil
+}
+
+func removeIndexCopy(path string) {
+	_ = os.Remove(path)
+	for _, suffix := range dbSidecarSuffixes {
+		_ = os.Remove(path + suffix)
+	}
 }
 
 // dbSidecarSuffixes are SQLite's WAL-mode side files. A stale one left
