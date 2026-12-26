@@ -29,9 +29,8 @@ type ListedUpload struct {
 }
 
 // lossReported is true for a record whose loss a finished verify pass reported:
-// a pass writes its audit entry after all its findings. ?1 is
-// TransitionVerifyDestination.
-const lossReported = `EXISTS (SELECT 1 FROM runs_audit a WHERE a.run_id = lost_run_id AND a.transition = ?1)`
+// a pass writes its audit entry after all its findings.
+const lossReported = `EXISTS (SELECT 1 FROM runs_audit a WHERE a.run_id = lost_run_id AND a.transition = '` + TransitionVerifyDestination + `')`
 
 // Loss says what recording a loss met. Neither field is set where no such
 // record is left.
@@ -57,11 +56,11 @@ func (s *Store) LoseUpload(ctx context.Context, kind UploadKind, id int64, alarm
 	err = tx.QueryRowContext(ctx, `
 		UPDATE `+kind.table+` SET verified_at_ns = NULL,
 		    lost_run_id = CASE WHEN lost_run_id IS NULL
-		        OR ?5 AND loss_acknowledged_at_ns IS NULL AND NOT `+lossReported+`
-		      THEN ?2 ELSE lost_run_id END
-		WHERE `+kind.uploaded+` = ?3 AND destination = ?4
+		        OR ?4 AND loss_acknowledged_at_ns IS NULL AND NOT `+lossReported+`
+		      THEN ?1 ELSE lost_run_id END
+		WHERE `+kind.uploaded+` = ?2 AND destination = ?3
 		RETURNING loss_acknowledged_at_ns IS NOT NULL
-	`, TransitionVerifyDestination, alarm.RaisedRunID, id, alarm.Destination, byVerify).Scan(&loss.Acknowledged)
+	`, alarm.RaisedRunID, id, alarm.Destination, byVerify).Scan(&loss.Acknowledged)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Loss{}, nil
 	}
@@ -114,21 +113,21 @@ type AcknowledgedLoss struct {
 // openLoss is true for a record with a loss nobody acknowledged.
 const openLoss = `lost_run_id IS NOT NULL AND loss_acknowledged_at_ns IS NULL`
 
-// openLosses lists the open losses of destination ?2, each with whether it was
+// openLosses lists the open losses of destination ?1, each with whether it was
 // reported.
 const openLosses = `
 	SELECT 0 AS pack, c.blake3 AS hash, ` + lossReported + `
 	FROM remote_objects JOIN contents c ON c.id = content_id
-	WHERE destination = ?2 AND ` + openLoss + `
+	WHERE destination = ?1 AND ` + openLoss + `
 	UNION ALL
 	SELECT 1, p.pack_key, ` + lossReported + `
 	FROM remote_packs JOIN packs p ON p.id = pack_id
-	WHERE destination = ?2 AND ` + openLoss + `
+	WHERE destination = ?1 AND ` + openLoss + `
 	ORDER BY pack, hash`
 
 // acknowledgeLossesTx marks every open loss of the destination acknowledged and
 // returns them. It refuses with ErrUnreportedLoss, changing nothing, while one
-// of them was not reported.
+// of them, or a lost mirror row nothing else replaces, was not reported.
 func acknowledgeLossesTx(ctx context.Context, tx *sql.Tx, destination string) ([]AcknowledgedLoss, error) {
 	unreported := false
 	losses, err := queryRows(ctx, tx, openLosses, func(sc rowScanner) (l AcknowledgedLoss, err error) {
@@ -136,11 +135,15 @@ func acknowledgeLossesTx(ctx context.Context, tx *sql.Tx, destination string) ([
 		err = sc.Scan(&l.Pack, &l.Hash, &reported)
 		unreported = unreported || !reported
 		return l, err
-	}, TransitionVerifyDestination, destination)
+	}, destination)
 	if err != nil {
 		return nil, fmt.Errorf("list the losses of %q: %w", destination, err)
 	}
-	if unreported {
+	var unshown bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM remote_paths rp WHERE `+unshownLostFilter+`)`, destination).Scan(&unshown); err != nil {
+		return nil, fmt.Errorf("look up the lost mirror copies of %q: %w", destination, err)
+	}
+	if unreported || unshown {
 		return nil, ErrUnreportedLoss
 	}
 	atNs := NowNs()

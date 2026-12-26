@@ -92,6 +92,19 @@ func TestPrintVerifyReportShowsAKeptAlarmWithNothingRecorded(t *testing.T) {
 	}
 }
 
+// TestPrintVerifyReportCountsAMirrorWithNoStoredCopy: a pass that names lost
+// copies on a mirror that stores none prints them and their count.
+func TestPrintVerifyReportCountsAMirrorWithNoStoredCopy(t *testing.T) {
+	var out, errOut strings.Builder
+	printVerifyReport(&out, &errOut, sync.RemoteVerifyReport{Destination: "usb", RunID: 5, PathsMissing: []string{"pics/a.txt"}}, nil)
+	if !strings.Contains(out.String(), "run=5 copies=0 reread=0 changed=0 missing=1") {
+		t.Errorf("stdout = %q, want the counts of the pass", out.String())
+	}
+	if !strings.Contains(errOut.String(), "copy pics/a.txt") {
+		t.Errorf("stderr = %q, want the lost copy named", errOut.String())
+	}
+}
+
 // TestVerifyRefusedByARunningCheck: a destination that is being checked is
 // left alone with a plain sentence, the others are still checked, and nothing
 // is recorded against it.

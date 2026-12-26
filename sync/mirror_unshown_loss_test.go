@@ -1,0 +1,166 @@
+package sync
+
+import (
+	"context"
+	"errors"
+	"slices"
+	gosync "sync"
+	"testing"
+
+	"github.com/mbertschler/squirrel/status"
+	"github.com/mbertschler/squirrel/store"
+)
+
+// atTakeBack runs during once, when the pass that carries it turns to the
+// copies lost before, with every stored one looked at.
+type atTakeBack struct {
+	context.Context
+	once   gosync.Once
+	during func()
+}
+
+func (c *atTakeBack) Err() error {
+	if calledFrom(".takeBackCopies") {
+		c.once.Do(c.during)
+	}
+	return c.Context.Err()
+}
+
+// killedVerify runs a verify pass that is killed after it recorded what it
+// found.
+func (f *mirrorFixture) killedVerify(t *testing.T) {
+	t.Helper()
+	ctx, kill := context.WithCancel(context.Background())
+	defer kill()
+	if rep, err := VerifyRemote(&atTakeBack{Context: ctx, during: kill}, f.store, f.pair.Destination); err == nil {
+		t.Fatalf("verify = %+v, want it killed", rep)
+	}
+}
+
+func (f *mirrorFixture) ackRefused(t *testing.T) {
+	t.Helper()
+	if _, err := f.store.AcknowledgeDestinationAlarm(context.Background(), "usb", "tester"); !errors.Is(err, store.ErrUnreportedLoss) {
+		t.Fatalf("verify ack = %v, want ErrUnreportedLoss", err)
+	}
+	f.wantAlarm(t, true)
+}
+
+// verifyNames runs one pass and checks which copies it names as missing.
+func (f *mirrorFixture) verifyNames(t *testing.T, want ...string) RemoteVerifyReport {
+	t.Helper()
+	rep := f.verify(t)
+	if got := slices.Sorted(slices.Values(rep.PathsMissing)); !slices.Equal(got, want) {
+		t.Fatalf("verify names %q, want %q", got, want)
+	}
+	return rep
+}
+
+// TestAMirrorAckWaitsForAVerifyToNameWhatASyncFound: a sync finds a second
+// copy gone after `verify` reported the first. `verify ack` changes nothing
+// until a pass has named it.
+func TestAMirrorAckWaitsForAVerifyToNameWhatASyncFound(t *testing.T) {
+	f := offloadedMirror(t)
+	f.loseOnlyCopy(t)
+	f.verifyNames(t, "pics/a.txt")
+	f.remove(t, f.dest("b.txt"))
+	f.write(t, "b.txt", "edited")
+	f.index(t)
+	f.mustPush(t)
+
+	f.ackRefused(t)
+
+	f.verifyNames(t, "pics/b.txt")
+	ackAlarm(t, f.store, "usb")
+	f.verifyNames(t)
+	f.wantAlarm(t, false)
+}
+
+// TestAMirrorAckWaitsAfterAKilledVerify: a pass killed after it recorded a
+// loss named nothing, so the next one does.
+func TestAMirrorAckWaitsAfterAKilledVerify(t *testing.T) {
+	for name, older := range map[string]bool{"over an older alarm": true, "as the first loss": false} {
+		t.Run(name, func(t *testing.T) {
+			f := offloadedMirror(t)
+			f.offload(t, "b.txt")
+			if older {
+				f.loseOnlyCopy(t)
+				f.verifyNames(t, "pics/a.txt")
+			}
+			f.remove(t, f.dest("b.txt"))
+			f.killedVerify(t)
+
+			f.ackRefused(t)
+
+			if level := f.statusLevel(t); level != status.LevelCritical {
+				t.Errorf("status = %v, want red", level)
+			}
+			f.verifyNames(t, "pics/b.txt")
+			ackAlarm(t, f.store, "usb")
+			f.verifyNames(t)
+			f.wantAlarm(t, false)
+		})
+	}
+}
+
+// TestAVerifyNamesTheLossesOfAMirrorThatLostEverything: with no stored copy
+// left a pass still names what none has, and once it has, later ones record no
+// run.
+func TestAVerifyNamesTheLossesOfAMirrorThatLostEverything(t *testing.T) {
+	f := offloadedMirror(t)
+	f.offload(t, "b.txt")
+	f.loseOnlyCopy(t)
+	f.remove(t, f.dest("b.txt"))
+	f.killedVerify(t)
+	f.ackRefused(t)
+
+	rep := f.verifyNames(t, "pics/a.txt", "pics/b.txt")
+
+	if rep.RunID == 0 || rep.Clean() {
+		t.Errorf("verify = %+v, want a recorded pass with findings", rep)
+	}
+	ackAlarm(t, f.store, "usb")
+	if rep := f.verifyNames(t); rep.RunID != 0 || rep.PathsLost != 2 {
+		t.Errorf("verify = %+v, want no run and two copies on record as lost", rep)
+	}
+	f.wantAlarm(t, false)
+}
+
+// TestAPushThatWritesALostCopyAgainEndsTheWait: a copy that is back on the
+// mirror blocks no acknowledgement.
+func TestAPushThatWritesALostCopyAgainEndsTheWait(t *testing.T) {
+	f := offloadedMirror(t)
+	f.remove(t, f.dest("b.txt"))
+	f.killedVerify(t)
+	f.ackRefused(t)
+
+	f.mustPush(t)
+
+	ackAlarm(t, f.store, "usb")
+}
+
+// TestAHeldMirrorVerifyLeavesNoLossSilent: a pass held after it recorded a
+// loss, its run ended from outside, blocks `verify ack` until it has named the
+// loss.
+func TestAHeldMirrorVerifyLeavesNoLossSilent(t *testing.T) {
+	f := offloadedMirror(t)
+	f.offload(t, "b.txt")
+	f.loseOnlyCopy(t)
+	f.verifyNames(t, "pics/a.txt")
+	f.remove(t, f.dest("b.txt"))
+	held := false
+
+	rep, err := VerifyRemote(&atTakeBack{Context: context.Background(), during: func() {
+		held = true
+		f.ackRefused(t)
+		if _, err := f.store.AbortRunningRuns(context.Background(), "ended from outside"); err != nil {
+			t.Fatal(err)
+		}
+		f.mustPush(t)
+		f.ackRefused(t)
+	}}, f.store, f.pair.Destination)
+
+	if !held || !errors.Is(err, store.ErrAlreadyFinished) || !slices.Equal(rep.PathsMissing, []string{"pics/b.txt"}) {
+		t.Fatalf("held = %t, verify = %+v, %v; want the loss named by a pass whose run had ended", held, rep, err)
+	}
+	ackAlarm(t, f.store, "usb")
+}

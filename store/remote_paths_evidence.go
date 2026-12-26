@@ -145,7 +145,7 @@ func (s *Store) TakeBackRemotePath(ctx context.Context, id int64, checksum strin
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE remote_paths AS rp
 		SET state = CASE WHEN displaced_run_id IS NULL THEN 'live' ELSE 'displaced' END,
-		    checksum_algo = COALESCE(checksum_algo, ?), checksum = COALESCE(checksum, ?), verified_at_ns = ?
+		    checksum_algo = COALESCE(checksum_algo, ?), checksum = COALESCE(checksum, ?), verified_at_ns = ?, lost_run_id = NULL
 		WHERE id = ? AND state = 'lost' AND (? IS NOT NULL OR checksum IS NULL) AND `+lostPlaceFree,
 		algo, sum, verified, id, sum)
 	if err != nil {
@@ -197,8 +197,8 @@ func (s *Store) loseRemotePath(ctx context.Context, id int64, state string, alar
 		}
 	}
 	res, err := tx.ExecContext(ctx, `
-		UPDATE remote_paths SET state = 'lost' WHERE id = ? AND state = ? AND state IN ('live', 'displacing', 'displaced')
-	`, id, state)
+		UPDATE remote_paths SET state = 'lost', lost_run_id = ? WHERE id = ? AND state = ? AND state IN ('live', 'displacing', 'displaced')
+	`, alarm.RaisedRunID, id, state)
 	if err != nil {
 		return false, false, fmt.Errorf("mark remote path %d lost: %w", id, err)
 	}
@@ -234,6 +234,26 @@ const unheldLostFilter = `rp.destination = ?1 AND rp.state = 'lost'
 // live or displaced row on it holds: the copies it lost and has not got back.
 func (s *Store) ListUnheldLostPaths(ctx context.Context, destination string) ([]StoredRemotePath, error) {
 	return s.storedRemotePaths(ctx, unheldLostFilter, destination)
+}
+
+// unshownLostFilter selects the unheld lost rows of destination ?1 whose loss no
+// finished verify pass reported. A row lost before rows recorded their run is
+// none of them.
+const unshownLostFilter = unheldLostFilter + ` AND rp.lost_run_id IS NOT NULL AND NOT ` + lossReported
+
+// ListUnshownLostPaths returns the destination's unheld lost rows whose loss no
+// finished verify pass reported, those of the pass runID aside.
+func (s *Store) ListUnshownLostPaths(ctx context.Context, destination string, runID int64) ([]StoredRemotePath, error) {
+	return s.storedRemotePaths(ctx, unshownLostFilter+` AND rp.lost_run_id <> ?2`, destination, runID)
+}
+
+// SetRemotePathLostRun puts runID, of a verify pass about to name it, on a lost
+// row.
+func (s *Store) SetRemotePathLostRun(ctx context.Context, id, runID int64) error {
+	if _, err := s.db.ExecContext(ctx, `UPDATE remote_paths SET lost_run_id = ? WHERE id = ? AND state = 'lost'`, runID, id); err != nil {
+		return fmt.Errorf("put run %d on lost remote path %d: %w", runID, id, err)
+	}
+	return nil
 }
 
 // ListUnacknowledgedLosses returns the volume's unheld lost rows on the

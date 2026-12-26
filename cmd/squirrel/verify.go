@@ -126,7 +126,7 @@ func printVerifyReport(out, errOut io.Writer, rep sync.RemoteVerifyReport, runEr
 		printVerifyAlarmTransition(out, errOut, rep)
 		return
 	}
-	if rep.Paths > 0 {
+	if rep.Paths > 0 || len(rep.PathsMissing) > 0 {
 		fmt.Fprintf(out, "verify %s: run=%d copies=%d reread=%d changed=%d missing=%d unchecked=%d\n",
 			rep.Destination, rep.RunID, rep.Paths, rep.PathsReread, len(rep.PathsChanged), len(rep.PathsMissing), rep.Unchecked)
 		printVerifyAlarmTransition(out, errOut, rep)

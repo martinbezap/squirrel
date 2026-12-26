@@ -30,7 +30,8 @@ const mirrorRereadShare = 10
 // presence+size, and makes the next push write the path again if the index
 // still holds that content there. A copy that can't be read loses its
 // verification and demotes the evidence alike, without an alarm, until a
-// pass reads it. A lost copy that is back at its place counts again.
+// pass reads it. A lost copy that is back at its place counts again, and one
+// that no finished pass has reported is this pass's finding.
 func verifyMirror(ctx context.Context, s *store.Store, dest *config.Destination, rep *RemoteVerifyReport) error {
 	rows, err := s.ListStoredRemotePaths(ctx, dest.Name)
 	if err != nil {
@@ -54,13 +55,17 @@ func verifyMirror(ctx context.Context, s *store.Store, dest *config.Destination,
 // lookForLostAlone is the pass over a mirror that stores no copy. Finding none
 // of the lost ones proves nothing: no run is recorded, so an earlier failure
 // stands, and the standing alarm is judged. The pass is recorded when a copy is
-// back or the look fails.
+// back, a loss is still to be reported or the look fails.
 func (p *mirrorPass) lookForLostAlone(ctx context.Context, lost []store.StoredRemotePath) error {
 	var lookErr error
 	if len(lost) > 0 {
 		lookErr = p.run(ctx, nil, lost)
 	}
-	if lookErr == nil && p.rep.PathsBack == 0 {
+	unshown, err := p.s.ListUnshownLostPaths(ctx, p.dest.Name, 0)
+	if err != nil {
+		return err
+	}
+	if lookErr == nil && p.rep.PathsBack == 0 && len(unshown) == 0 {
 		p.rep.PathsLost = len(lost)
 		_, err := judgeStandingAlarm(ctx, p.s, p.rep)
 		return err
@@ -81,6 +86,9 @@ func (p *mirrorPass) begin(ctx context.Context) error {
 }
 
 func (p *mirrorPass) record(ctx context.Context, verifyErr error) error {
+	if verifyErr == nil {
+		verifyErr = cmp.Or(p.reportUnshownLosses(ctx), p.unread.err())
+	}
 	if err := demoteVolumes(ctx, p.s, p.dest.Name, p.lostIn); err != nil && verifyErr == nil {
 		verifyErr = err
 	}
@@ -147,10 +155,7 @@ func (p *mirrorPass) run(ctx context.Context, rows, lost []store.StoredRemotePat
 			return err
 		}
 	}
-	if err := p.takeBackCopies(ctx, tr, lost); err != nil {
-		return err
-	}
-	return p.unread.err()
+	return p.takeBackCopies(ctx, tr, lost)
 }
 
 func storedVolumes(rows []store.StoredRemotePath) []string {

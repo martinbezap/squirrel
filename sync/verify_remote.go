@@ -91,7 +91,8 @@ type RemoteVerifyReport struct {
 	PathsReread int
 	// PathsMissing and PathsChanged name, relative to the destination root,
 	// the copies found gone and the ones found with another size, mtime or
-	// BLAKE3. Their records are marked lost.
+	// BLAKE3. Their records are marked lost. PathsMissing also names the lost
+	// copies that are still gone and no finished pass had reported.
 	PathsMissing []string
 	PathsChanged []string
 
