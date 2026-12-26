@@ -1308,10 +1308,9 @@ func downgradeToConflict(entry *sessionEntry) {
 //
 // Disk-mv runs first; the DB mutations run together in one transaction
 // via the store helper, and they follow their move even when the sender
-// has disconnected. An agent killed between the two leaves the file at the
-// conflict path with the index still listing it at the original one, until
-// the next index run there; until then a sync of that same content counts
-// as already correct.
+// has disconnected. An agent killed between the two leaves the index listing
+// the file at the original path while it lies at the conflict path, so a sync
+// of that content counts as already correct until an index run there.
 func (r *peerSyncRouter) preStageConflicts(ctx context.Context, sess *peerSession) error {
 	ctx = context.WithoutCancel(ctx)
 	confSubdir := filepath.Join(ConflictsDirName, "run-"+strconv.FormatInt(sess.receiverRunID, 10))

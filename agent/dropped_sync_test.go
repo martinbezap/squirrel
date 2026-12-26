@@ -178,19 +178,20 @@ func (p *droppedPair) requireHubHolds(t *testing.T, content string) {
 	}
 }
 
-// requireInHistory asserts that some run moved content into the hub's history.
-func (p *droppedPair) requireInHistory(t *testing.T, content string) {
+// requireFirstVersionInHistory asserts that some run moved the first version
+// into the hub's history.
+func (p *droppedPair) requireFirstVersionInHistory(t *testing.T) {
 	t.Helper()
 	moved, err := filepath.Glob(filepath.Join(p.hubVol.Path, HistoryDirName, "run-*", droppedPath))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, abs := range moved {
-		if got, err := os.ReadFile(abs); err == nil && string(got) == content {
+		if got, err := os.ReadFile(abs); err == nil && string(got) == firstVersion {
 			return
 		}
 	}
-	t.Errorf("%q is in none of %v", content, moved)
+	t.Errorf("%q is in none of %v", firstVersion, moved)
 }
 
 // TestKilledSenderGoingBackSendsTheOldVersionAgain pins that a sync which dies
@@ -200,7 +201,7 @@ func TestKilledSenderGoingBackSendsTheOldVersionAgain(t *testing.T) {
 	p := newDroppedPair(t)
 	p.send(t, firstVersion)
 	p.sendAndDrop(t, secondVersion)
-	p.requireInHistory(t, firstVersion)
+	p.requireFirstVersionInHistory(t)
 
 	p.send(t, firstVersion)
 	p.requireHubHolds(t, firstVersion)
@@ -213,7 +214,7 @@ func TestKilledHubAgentLeavesNoRecordOfTheMovedVersion(t *testing.T) {
 	p.send(t, firstVersion)
 	p.sendAndDrop(t, secondVersion)
 	p.restartAgent(t)
-	p.requireInHistory(t, firstVersion)
+	p.requireFirstVersionInHistory(t)
 
 	p.send(t, firstVersion)
 	p.requireHubHolds(t, firstVersion)
@@ -245,13 +246,13 @@ func TestKillBetweenTheRecordAndTheMove(t *testing.T) {
 		p := stopped(t)
 		p.send(t, firstVersion)
 		p.requireHubHolds(t, firstVersion)
-		p.requireInHistory(t, firstVersion)
+		p.requireFirstVersionInHistory(t)
 	})
 	t.Run("the laptop sends the change again", func(t *testing.T) {
 		p := stopped(t)
 		p.send(t, secondVersion)
 		p.requireHubHolds(t, secondVersion)
-		p.requireInHistory(t, firstVersion)
+		p.requireFirstVersionInHistory(t)
 	})
 	t.Run("the hub indexes", func(t *testing.T) {
 		p := stopped(t)
@@ -272,7 +273,7 @@ func TestSyncedChangeLeavesOneLiveRowAndTheOldVersionInHistory(t *testing.T) {
 	p.send(t, secondVersion)
 
 	p.requireHubHolds(t, secondVersion)
-	p.requireInHistory(t, firstVersion)
+	p.requireFirstVersionInHistory(t)
 	rows := p.hubHistory(t)
 	if len(rows) != 2 || rows[0].Status != store.StatusSuperseded {
 		t.Errorf("the hub's rows = %+v, want the old version superseded beside the new one", rows)
