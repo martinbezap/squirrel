@@ -46,8 +46,6 @@ func (c *Config) VerifyWarnAfter(destination string) time.Duration {
 	return cmp.Or(own, agentWarnAfter, defaultVerifyWarnAfter)
 }
 
-// agentVerify returns verify_every and verify_warn_after of the [agent] block,
-// zero for a config without one.
 func (c *Config) agentVerify() (every, warnAfter time.Duration) {
 	if c.Agent == nil {
 		return 0, 0

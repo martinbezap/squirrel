@@ -62,33 +62,37 @@ func (s *Store) VerifyHistory(ctx context.Context) (VerifyHistory, error) {
 			}
 			continue
 		}
-		destination := noteDestination(r.note)
-		before := h.Standing[destination]
-		unchecked := !strings.Contains(r.note, " unchecked=0 ")
-		foundLoss := lossCounted.MatchString(r.note)
-		switch {
-		case r.transition == TransitionResetDestination:
-			delete(h.Standing, destination)
-			delete(h.Checked, destination)
-			h.Reset[destination] = r.runID
-		case r.status != RunStatusSuccess:
-			h.Standing[destination] = VerifyFailure{
-				Reason: r.reason, RecordedAtNs: r.recordedAtNs, FoundLoss: foundLoss,
-				aboutFiles: before.aboutFiles || foundLoss || unchecked,
-			}
-		default:
-			if !unchecked {
-				h.Checked[destination] = r.startedAtNs
-			}
-			if r.startedAtNs > before.RecordedAtNs && (!before.aboutFiles || !unchecked) {
-				delete(h.Standing, destination)
-			}
-		}
+		h.add(r)
 	}
 	if err := s.dropRecoveredWithoutCopies(ctx, h.Standing); err != nil {
 		return VerifyHistory{}, err
 	}
 	return h, nil
+}
+
+func (h VerifyHistory) add(r verifyRecord) {
+	destination := noteDestination(r.note)
+	before := h.Standing[destination]
+	unchecked := !strings.Contains(r.note, " unchecked=0 ")
+	foundLoss := lossCounted.MatchString(r.note)
+	switch {
+	case r.transition == TransitionResetDestination:
+		delete(h.Standing, destination)
+		delete(h.Checked, destination)
+		h.Reset[destination] = r.runID
+	case r.status != RunStatusSuccess:
+		h.Standing[destination] = VerifyFailure{
+			Reason: r.reason, RecordedAtNs: r.recordedAtNs, FoundLoss: foundLoss,
+			aboutFiles: before.aboutFiles || foundLoss || unchecked,
+		}
+	default:
+		if !unchecked {
+			h.Checked[destination] = r.startedAtNs
+		}
+		if r.startedAtNs > before.RecordedAtNs && (!before.aboutFiles || !unchecked) {
+			delete(h.Standing, destination)
+		}
+	}
 }
 
 // addRecovered enters each destination this node had pushed to before the
