@@ -104,7 +104,10 @@ receiving agent was killed, or the sync was ended with `squirrel runs fail`, non
 of the files that arrived are listed yet. A change on the receiver to a file that
 is not listed is kept under `.squirrel-history/` when the next sync replaces it,
 without a conflict, unless an index run recorded it first. The same holds for a
-file the receiver found changed while it was verifying the sync.
+file the receiver found changed while it was verifying the sync, where the sync
+stopped before the sender had sent it again.
+[While a sync goes on](#an-edit-on-the-receiver-during-a-sync), such a file is
+a conflict.
 
 Where a sync replaces a file, the receiver stops listing the old version in its
 index before it moves it to `.squirrel-history/run-<id>/`. A sync that stops
@@ -208,6 +211,20 @@ instead of green 0-file syncs while its local file quietly differs from the
 hub's copy. Conflict and contested counts also land on the initiators' run
 rows. The sending machine keeps its own freeze after you resolved on the
 receiving one, so with syncs in both directions, resolve the path on both.
+
+### An edit on the receiver during a sync
+
+Right before the receiver puts a file in place, it looks at what stands there. A
+file with other content than the sender's was written on the receiver during the
+sync: an edit of a file which had already arrived, which the sender is asked to
+send again, or a file saved there before its upload came. The receiver keeps it
+as a conflict, and the sender's version is live.
+
+The sender's run succeeds and reports nothing of it. `squirrel conflicts` on the
+receiver names the path and the preserved copy, and the sender hears of the
+freeze once a later version of the path is refused. Where the run already holds
+a copy of the path, each further one is kept beside it, as `<path>~2`,
+`<path>~3` and so on; `squirrel conflicts` names the first.
 
 Resolving **clears the latch; it does not pick a winner.** The version that is
 live stays live. Adopting the preserved copy instead is a deliberate
