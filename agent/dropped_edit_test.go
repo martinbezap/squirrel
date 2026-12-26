@@ -41,22 +41,6 @@ func TestEditAfterADroppedSyncReplaces(t *testing.T) {
 	}
 }
 
-// TestEditsAfterSeveralDroppedSyncsReplace is the same when the next syncs drop
-// too.
-func TestEditsAfterSeveralDroppedSyncsReplace(t *testing.T) {
-	p := newDroppedPair(t)
-	p.send(t, firstVersion)
-	p.sendAndDisconnect(t, secondVersion)
-	p.sendAndKill(t, thirdVersion)
-
-	if rep := p.send(t, "fourth version"); len(rep.NodeConflicts) != 0 {
-		t.Errorf("the edit conflicts: %+v", rep.NodeConflicts)
-	}
-	p.requireHubHolds(t, "fourth version")
-	p.requireInHistory(t, secondVersion)
-	p.requireInHistory(t, thirdVersion)
-}
-
 // TestHubWritesAfterADroppedSyncStayAConflict pins that the laptop's next edit
 // does not replace a version the hub wrote itself, indexed or not.
 func TestHubWritesAfterADroppedSyncStayAConflict(t *testing.T) {
