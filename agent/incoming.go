@@ -62,10 +62,14 @@ func removeIncoming(dir string) error {
 }
 
 func (r *peerSyncRouter) release(sess *peerSession) {
+	r.discardIncoming(sess)
+	r.releaseVolumeLock(sess.volumeID)
+}
+
+func (r *peerSyncRouter) discardIncoming(sess *peerSession) {
 	if err := removeIncoming(sess.incomingDir()); err != nil {
 		r.srv.cfg.Logger.Warn("sync.incoming.remove_failed", "run_id", sess.receiverRunID, "err", err.Error())
 	}
-	r.releaseVolumeLock(sess.volumeID)
 }
 
 // removeLeftoverIncoming removes the incoming folders of the runs a killed agent

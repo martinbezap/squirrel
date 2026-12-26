@@ -49,7 +49,9 @@ func (r *peerSyncRouter) endAbandonedSessions(ctx context.Context) {
 			continue
 		}
 		if r.takeIfStillIdle(idle) {
-			r.endSession(context.WithoutCancel(ctx), idle.sess)
+			r.endSession(context.WithoutCancel(ctx), idle.sess,
+				fmt.Sprintf("no call from %s for %s", idle.sess.initiatorNodeName, r.silenceLimit))
+			r.releaseVolumeLock(idle.sess.volumeID)
 		}
 	}
 }
@@ -84,6 +86,27 @@ func (r *peerSyncRouter) takeIfStillIdle(idle idleSession) bool {
 	return true
 }
 
+// claimVolume takes the volume's lock for a session initiator is about to
+// open. A sender runs one sync of a folder at a time, so a session of its own
+// without a call in progress is one it has left: that session is taken out for
+// the caller to end, and the lock passes on. ok is false when the volume stays
+// busy.
+func (r *peerSyncRouter) claimVolume(volumeID int64, initiator string) (left *peerSession, ok bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.locks[volumeID] {
+		r.locks[volumeID] = true
+		return nil, true
+	}
+	for id, sess := range r.sessions {
+		if sess.volumeID == volumeID && sess.initiatorNodeName == initiator && sess.active == 0 {
+			delete(r.sessions, id)
+			return sess, true
+		}
+	}
+	return nil, false
+}
+
 func (r *peerSyncRouter) runEnded(ctx context.Context, sess *peerSession) bool {
 	run, err := r.srv.store.GetRun(ctx, sess.receiverRunID)
 	if err != nil {
@@ -95,11 +118,11 @@ func (r *peerSyncRouter) runEnded(ctx context.Context, sess *peerSession) bool {
 
 // endSession closes a taken session as for a sender that gives up, so the run
 // fails and keeps the files that arrived. A run that has ended already takes no
-// more files and keeps its record.
-func (r *peerSyncRouter) endSession(ctx context.Context, sess *peerSession) {
-	defer r.release(sess)
-	sess.endReason = fmt.Sprintf("ended by the receiving agent: no call from %s for %s",
-		sess.initiatorNodeName, r.silenceLimit)
+// more files and keeps its record. The volume stays locked, for the caller to
+// release or pass on.
+func (r *peerSyncRouter) endSession(ctx context.Context, sess *peerSession, why string) {
+	defer r.discardIncoming(sess)
+	sess.endReason = "ended by the receiving agent: " + why
 	r.srv.cfg.Logger.Warn("sync.session.ended", "run_id", sess.receiverRunID, "peer", sess.initiatorNodeName)
 	committed, err := r.closeSession(ctx, sess, store.RunStatusFailed, nil)
 	if err != nil {
