@@ -10,7 +10,7 @@ import (
 )
 
 // SchemaVersion is the schema version this binary writes and reads.
-const SchemaVersion = 35
+const SchemaVersion = 36
 
 // freshSchemaBaseline is the version applied to a brand-new database. The
 // chain in `migrations` continues from here. v1 is no longer reachable from
@@ -78,6 +78,7 @@ func buildMigrations(mctx migrationCtx) []migration {
 		{version: 33, up: migrateV32ToV33},
 		{version: 34, up: migrateV33ToV34},
 		{version: 35, up: migrateV34ToV35},
+		{version: 36, up: migrateV35ToV36},
 	}
 }
 
@@ -2591,6 +2592,41 @@ func migrateV34ToV35(ctx context.Context, db *sql.DB) error {
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO schema_version (version) VALUES (35)`); err != nil {
 		return fmt.Errorf("record schema v35: %w", err)
+	}
+	return tx.Commit()
+}
+
+// --- v35 → v36 ---
+
+// migrateV35ToV36 gives each upload record lost_run_id, the run that found its
+// copy gone or changed, and loss_acknowledged_at_ns, when an operator
+// acknowledged that loss. Both are NULL while no loss is known.
+func migrateV35ToV36(ctx context.Context, db *sql.DB) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	for _, table := range []string{"remote_objects", "remote_packs"} {
+		present, err := tableExists(ctx, tx, table)
+		if err != nil {
+			return err
+		}
+		if !present {
+			continue
+		}
+		for _, column := range []string{
+			`lost_run_id INTEGER REFERENCES runs(id)`,
+			`loss_acknowledged_at_ns INTEGER CHECK (loss_acknowledged_at_ns IS NULL OR lost_run_id IS NOT NULL)`,
+		} {
+			if _, err := tx.ExecContext(ctx, `ALTER TABLE `+table+` ADD COLUMN `+column); err != nil {
+				return fmt.Errorf("migrate to schema v36: %w", err)
+			}
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO schema_version (version) VALUES (36)`); err != nil {
+		return fmt.Errorf("record schema v36: %w", err)
 	}
 	return tx.Commit()
 }
