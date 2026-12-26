@@ -59,8 +59,7 @@ func (r *peerSyncRouter) durabilityResponse(ctx context.Context, volumeName stri
 	}
 	// The effective verify cadence per destination, relayed with each
 	// component (see DurabilityComponent).
-	live := r.srv.live.Get()
-	cadences := resolveVerifyCadences(live.Destinations, live.AgentVerifyEvery())
+	cadences := r.srv.live.Get().VerifyCadences()
 	names := make(map[int64]string, 4)
 	resolve := func(nodeID int64) (string, error) {
 		if name, ok := names[nodeID]; ok {

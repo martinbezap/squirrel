@@ -12,37 +12,6 @@ import (
 	"github.com/mbertschler/squirrel/store"
 )
 
-// TestResolveVerifyCadences pins the per-destination-vs-agent-default
-// resolution and the verifiable-destination filter the scheduler relies
-// on.
-func TestResolveVerifyCadences(t *testing.T) {
-	dests := map[string]*config.Destination{
-		"usb":    {Name: "usb", Type: "local", Layout: config.LayoutMirror, VerifyEvery: time.Hour},
-		"packed": {Name: "packed", Layout: config.LayoutPacked}, // no own cadence → default
-		"vault":  {Name: "vault", Type: "kopia"},                // never verifiable
-	}
-	got := resolveVerifyCadences(dests, 6*time.Hour)
-	if got["usb"] != time.Hour {
-		t.Errorf("usb cadence = %s; want its own 1h", got["usb"])
-	}
-	if got["packed"] != 6*time.Hour {
-		t.Errorf("packed cadence = %s; want the 6h agent default", got["packed"])
-	}
-	if _, ok := got["vault"]; ok {
-		t.Errorf("a kopia repository must never carry a verify cadence, got %s", got["vault"])
-	}
-
-	// With no agent default, a verifiable destination without its own
-	// cadence is omitted entirely.
-	noDefault := resolveVerifyCadences(dests, 0)
-	if _, ok := noDefault["packed"]; ok {
-		t.Errorf("packed should be omitted when neither its own nor the agent default is set")
-	}
-	if noDefault["usb"] != time.Hour {
-		t.Errorf("usb should still carry its own 1h with no agent default")
-	}
-}
-
 // TestResolvePullCadences pins that only nodes declaring
 // pull_durability_every carry a cadence.
 func TestResolvePullCadences(t *testing.T) {
@@ -116,6 +85,11 @@ func TestScheduledWorkInConfig(t *testing.T) {
 			Volumes:      idleVol,
 			Destinations: map[string]*config.Destination{"vault": {Name: "vault", Type: "kopia"}},
 		}, false},
+		{"offload_requires on a destination", &config.Config{
+			Agent:        &config.Agent{},
+			Volumes:      map[string]*config.Volume{"docs": {Name: "docs", OffloadRequires: []string{"usb"}}},
+			Destinations: map[string]*config.Destination{"usb": {Name: "usb", Type: "local", Layout: config.LayoutMirror}},
+		}, true},
 		{"receive-only pull cadence", &config.Config{
 			Agent:   &config.Agent{},
 			Volumes: idleVol,

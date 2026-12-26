@@ -1,0 +1,130 @@
+package agent
+
+import (
+	"context"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/store"
+)
+
+const week = 7 * 24 * time.Hour
+
+// requiredDestinationFixture is a volume that requires "disk" for offload,
+// with no verify_every anywhere, and a scheduler that counts its checks.
+func requiredDestinationFixture(t *testing.T) (*schedulerFixture, *atomic.Int32) {
+	t.Helper()
+	f := newSchedulerFixture(t, &config.Volume{Name: "docs", OffloadRequires: []string{"disk"}})
+	next := *f.srv.live.Get()
+	next.Destinations = map[string]*config.Destination{"disk": {Name: "disk", Type: "local", Layout: config.LayoutMirror}}
+	f.srv.live.Store(&next)
+	return f, &atomic.Int32{}
+}
+
+// restarted is a scheduler as an agent that just started has it.
+func restarted(f *schedulerFixture, checks *atomic.Int32) *scheduler {
+	sch := f.scheduler()
+	sch.verifyRun = func(context.Context, string) VerifyRunReport {
+		checks.Add(1)
+		return VerifyRunReport{RunID: 1, Status: store.RunStatusSuccess}
+	}
+	return sch
+}
+
+func recordVerify(t *testing.T, s *store.Store, status, counts string) {
+	t.Helper()
+	ctx := context.Background()
+	id, err := s.BeginRemoteVerifyRun(ctx)
+	if err != nil {
+		t.Fatalf("BeginRemoteVerifyRun: %v", err)
+	}
+	if err := s.AppendRunAudit(ctx, store.RunAuditEntry{
+		RunID: id, Transition: store.TransitionVerifyDestination, Note: "destination=disk " + counts,
+	}); err != nil {
+		t.Fatalf("AppendRunAudit: %v", err)
+	}
+	if err := s.FinishRun(ctx, id, status, "boom", 1); err != nil {
+		t.Fatalf("FinishRun: %v", err)
+	}
+}
+
+const everything = "objects=1 verified=1 unchecked=0 paths=0"
+
+func TestSchedulerVerifiesARequiredDestinationWeekly(t *testing.T) {
+	f, checks := requiredDestinationFixture(t)
+	sch := restarted(f, checks)
+	ctx := context.Background()
+	for _, step := range []struct {
+		later time.Duration
+		want  int32
+	}{{0, 1}, {week - time.Hour, 1}, {2 * time.Hour, 2}} {
+		f.clock.Add(step.later)
+		sch.tick(ctx)
+		if got := checks.Load(); got != step.want {
+			t.Fatalf("after %s more: %d checks, want %d", step.later, got, step.want)
+		}
+	}
+}
+
+// An agent that starts takes the last complete successful check from the
+// index, unless something stands against the destination.
+func TestSchedulerVerifyAfterARestart(t *testing.T) {
+	clean := func(t *testing.T, s *store.Store) { recordVerify(t, s, store.RunStatusSuccess, everything) }
+	cases := []struct {
+		name  string
+		make  func(t *testing.T, s *store.Store)
+		since time.Duration
+		want  int32
+	}{
+		{"checked a day ago", clean, 24 * time.Hour, 0},
+		{"checked eight days ago", clean, 8 * 24 * time.Hour, 1},
+		{"never checked", func(*testing.T, *store.Store) {}, 0, 1},
+		{"failed since the check", func(t *testing.T, s *store.Store) {
+			clean(t, s)
+			recordVerify(t, s, store.RunStatusFailed, "unchecked=1")
+		}, time.Hour, 1},
+		{"an incomplete check", func(t *testing.T, s *store.Store) {
+			recordVerify(t, s, store.RunStatusSuccess, "objects=2 verified=1 unchecked=1")
+		}, time.Hour, 1},
+		{"reset since the check", func(t *testing.T, s *store.Store) {
+			clean(t, s)
+			if _, _, err := s.ResetDestination(context.Background(), "disk"); err != nil {
+				t.Fatalf("ResetDestination: %v", err)
+			}
+		}, time.Hour, 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f, checks := requiredDestinationFixture(t)
+			tc.make(t, f.store)
+			f.clock.Add(tc.since)
+			restarted(f, checks).tick(context.Background())
+			if got := checks.Load(); got != tc.want {
+				t.Errorf("checks = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+// A check the index records as recent runs again a week after it ran, and
+// what happens to the records in between waits for that.
+func TestSchedulerVerifyKeepsTheRecordedWeek(t *testing.T) {
+	f, checks := requiredDestinationFixture(t)
+	recordVerify(t, f.store, store.RunStatusSuccess, everything)
+	f.clock.Add(6 * 24 * time.Hour)
+	sch := restarted(f, checks)
+	ctx := context.Background()
+	sch.tick(ctx)
+	recordVerify(t, f.store, store.RunStatusFailed, "unchecked=1")
+	sch.tick(ctx)
+	if got := checks.Load(); got != 0 {
+		t.Fatalf("checks = %d within the week, want 0", got)
+	}
+	f.clock.Add(25 * time.Hour)
+	sch.tick(ctx)
+	if got := checks.Load(); got != 1 {
+		t.Fatalf("checks = %d after the week, want 1", got)
+	}
+}

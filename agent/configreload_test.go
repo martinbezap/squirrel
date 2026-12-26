@@ -270,6 +270,8 @@ func TestConfigChangesClassifiesEveryKey(t *testing.T) {
 		{"backups", func(c *config.Config) { c.Backups.Keep = 30 }, []string{keyBackups}, nil},
 		{"verify default", func(c *config.Config) { c.Agent.VerifyEvery = time.Hour },
 			[]string{keyAgentVerify}, nil},
+		{"verify warn default", func(c *config.Config) { c.Agent.VerifyWarnAfter = time.Hour },
+			[]string{keyAgentVerifyWarn}, nil},
 		{"db", func(c *config.Config) { c.DB = "/other.db" }, nil, []string{keyDB}},
 		{"node name", func(c *config.Config) { c.NodeName = "nas" }, nil, []string{keyNodeName}},
 		{"listen", func(c *config.Config) { c.Agent.Listen = ":9000" }, nil, []string{keyAgentListen}},
