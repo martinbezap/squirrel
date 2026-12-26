@@ -76,6 +76,9 @@ type RemoteVerifyReport struct {
 	// PathsBack counts the copies recorded as lost that the pass found back at
 	// their place. Paths counts them too.
 	PathsBack int
+	// PathsLost counts, on a mirror that stores no copy, the lost ones a pass
+	// found none of.
+	PathsLost int
 	// PathsReread counts the copies a re-read through BLAKE3 confirmed:
 	// on a local disk, the least recently verified share of them.
 	PathsReread int

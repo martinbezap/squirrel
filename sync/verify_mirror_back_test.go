@@ -332,26 +332,45 @@ func TestVerifyMirrorLooksAgainUnderTheLock(t *testing.T) {
 	}
 }
 
-// TestVerifyMirrorRunsOverLostCopiesAlone: a mirror that lost every copy still
-// gets a recorded pass, which ends a failed pass that stood against it.
-func TestVerifyMirrorRunsOverLostCopiesAlone(t *testing.T) {
+// TestVerifyMirrorThatFindsNoCopyRecordsNoPass: finding none of the lost copies
+// proves nothing, so the failure that found them stands, also once the alarm is
+// acknowledged. A pass that finds one back is recorded.
+func TestVerifyMirrorThatFindsNoCopyRecordsNoPass(t *testing.T) {
 	ctx := context.Background()
 	f := setupMirrorFixture(t)
 	f.write(t, "a.txt", "alone")
 	f.index(t)
 	f.mustPush(t)
 	f.offload(t, "a.txt")
-	f.remove(t, f.dest("a.txt"))
+	putBack := f.setAside(t, f.dest("a.txt"))
 	f.verify(t)
-
-	rep := f.verify(t)
-	if rep.RunID == 0 || rep.Paths != 0 || rep.AlarmKept == "" {
-		t.Fatalf("rep = %+v, want a recorded pass that keeps the alarm", rep)
+	found, err := f.store.StandingVerifyFailures(ctx)
+	if err != nil || len(found) != 1 {
+		t.Fatalf("standing failures = %+v, %v; want the loss", found, err)
 	}
+
+	passOverNothing := func(alarmKept bool) {
+		t.Helper()
+		rep := f.verify(t)
+		if rep.RunID != 0 || rep.PathsLost != 1 || (rep.AlarmKept != "") != alarmKept {
+			t.Fatalf("rep = %+v, want no run recorded, alarm kept = %t", rep, alarmKept)
+		}
+		failures, err := f.store.StandingVerifyFailures(ctx)
+		if err != nil || failures["usb"] != found["usb"] {
+			t.Fatalf("standing failures = %+v, %v; want %+v to stand", failures, err, found)
+		}
+	}
+	passOverNothing(true)
 	ackAlarm(t, f.store, "usb")
-	run, err := f.store.GetRun(ctx, f.verify(t).RunID)
-	if err != nil || run.Status != store.RunStatusSuccess {
-		t.Fatalf("run = %+v, %v; want a successful pass", run, err)
+	passOverNothing(false)
+	f.mustPush(t)
+	passOverNothing(false)
+
+	putBack()
+	rep := f.verify(t)
+	run, err := f.store.GetRun(ctx, rep.RunID)
+	if err != nil || run.Status != store.RunStatusSuccess || rep.PathsBack != 1 {
+		t.Fatalf("rep = %+v, run = %+v, %v; want a successful pass with the copy back", rep, run, err)
 	}
 	failures, err := f.store.StandingVerifyFailures(ctx)
 	if err != nil || len(failures) != 0 {

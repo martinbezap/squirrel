@@ -184,15 +184,18 @@ func TestVerifyOverSFTPEndsTheAmberAfterRecover(t *testing.T) {
 }
 
 // TestVerifyAfterRecoverThatFindsALoss: the finding stands as it does without a
-// recovery. Once it is acknowledged, the next pass that succeeds ends it, also
-// where the lost copy was the only one.
+// recovery. Once it is acknowledged, a pass over the copies left ends it, and
+// where the lost copy was the only one there is no pass to end it.
 func TestVerifyAfterRecoverThatFindsALoss(t *testing.T) {
-	for name, files := range map[string][]string{
-		"one copy of two": {"a.txt", "sub/b.txt"},
-		"the only copy":   {"a.txt"},
+	for name, tc := range map[string]struct {
+		files  []string
+		colour string
+	}{
+		"one copy of two": {[]string{"a.txt", "sub/b.txt"}, "green"},
+		"the only copy":   {[]string{"a.txt"}, "amber"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			m := newMachineWithFreedFolder(t, "mirror", files...)
+			m := newMachineWithFreedFolder(t, "mirror", tc.files...)
 			m.loseIndex(t)
 			runCLI(t, m.recoverArgs()...)
 			runCLI(t, m.args("verify", "backup")...)
@@ -206,7 +209,7 @@ func TestVerifyAfterRecoverThatFindsALoss(t *testing.T) {
 			m.checkFreedFolder(t, "amber", "verify-failed", "other: verify failed")
 
 			runCLI(t, m.args("verify", "other")...)
-			m.checkFreedFolder(t, "green")
+			m.checkFreedFolder(t, tc.colour)
 		})
 	}
 }

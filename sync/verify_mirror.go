@@ -41,25 +41,55 @@ func verifyMirror(ctx context.Context, s *store.Store, dest *config.Destination,
 		return fmt.Errorf("list lost mirror copies for %q: %w", dest.Name, err)
 	}
 	rep.Paths = len(rows)
-	if len(rows) == 0 && len(lost) == 0 {
-		_, err := judgeStandingAlarm(ctx, s, rep)
+	pass := &mirrorPass{s: s, dest: dest, rep: rep, lostIn: map[int64]bool{}}
+	if len(rows) == 0 {
+		return pass.lookForLostAlone(ctx, lost)
+	}
+	if err := pass.begin(ctx); err != nil {
 		return err
 	}
-	runID, err := s.BeginRemoteVerifyRun(ctx)
+	return pass.record(ctx, pass.run(ctx, rows, lost))
+}
+
+// lookForLostAlone is the pass over a mirror that stores no copy. Finding none
+// of the lost ones proves nothing: no run is recorded, so an earlier failure
+// stands, and the standing alarm is judged. The pass is recorded when a copy is
+// back or the look fails.
+func (p *mirrorPass) lookForLostAlone(ctx context.Context, lost []store.StoredRemotePath) error {
+	var lookErr error
+	if len(lost) > 0 {
+		lookErr = p.run(ctx, nil, lost)
+	}
+	if lookErr == nil && p.rep.PathsBack == 0 {
+		p.rep.PathsLost = len(lost)
+		_, err := judgeStandingAlarm(ctx, p.s, p.rep)
+		return err
+	}
+	if err := p.begin(ctx); err != nil {
+		return err
+	}
+	return p.record(ctx, lookErr)
+}
+
+func (p *mirrorPass) begin(ctx context.Context) error {
+	runID, err := p.s.BeginRemoteVerifyRun(ctx)
 	if err != nil {
 		return fmt.Errorf("record verify run: %w", err)
 	}
-	rep.RunID = runID
-	pass := &mirrorPass{s: s, dest: dest, rep: rep, lostIn: map[int64]bool{}}
-	verifyErr := pass.run(ctx, rows, lost)
-	if err := demoteVolumes(ctx, s, dest.Name, pass.lostIn); err != nil && verifyErr == nil {
+	p.rep.RunID = runID
+	return nil
+}
+
+// record closes the pass's run with its outcome.
+func (p *mirrorPass) record(ctx context.Context, verifyErr error) error {
+	if err := demoteVolumes(ctx, p.s, p.dest.Name, p.lostIn); err != nil && verifyErr == nil {
 		verifyErr = err
 	}
-	if err := recordVerifyOutcome(ctx, s, rep, verifyErr); err != nil {
+	if err := recordVerifyOutcome(ctx, p.s, p.rep, verifyErr); err != nil {
 		return err
 	}
-	if verifyErr == nil && rep.Clean() && rep.Unchecked == 0 {
-		return upgradeFingerprintVectors(ctx, s, dest.Name)
+	if verifyErr == nil && p.rep.Clean() && p.rep.Unchecked == 0 {
+		return upgradeFingerprintVectors(ctx, p.s, p.dest.Name)
 	}
 	return verifyErr
 }

@@ -118,14 +118,19 @@ func printVerifyReport(out, errOut io.Writer, rep sync.RemoteVerifyReport, runEr
 		printVerifyAlarmTransition(out, errOut, rep)
 		return
 	}
-	if rep.RunID == 0 {
-		fmt.Fprintf(out, "verify %s: nothing recorded to verify\n", rep.Destination)
+	if rep.PathsLost > 0 {
+		fmt.Fprintf(out, "verify %s: no stored copy to verify; copies recorded as lost: %d\n", rep.Destination, rep.PathsLost)
+		printVerifyAlarmTransition(out, errOut, rep)
+		return
+	}
+	if rep.Paths > 0 {
+		fmt.Fprintf(out, "verify %s: run=%d copies=%d reread=%d changed=%d missing=%d unchecked=%d\n",
+			rep.Destination, rep.RunID, rep.Paths, rep.PathsReread, len(rep.PathsChanged), len(rep.PathsMissing), rep.Unchecked)
 		printVerifyAlarmTransition(out, errOut, rep)
 		return
 	}
 	if rep.Objects == 0 && rep.Packs == 0 {
-		fmt.Fprintf(out, "verify %s: run=%d copies=%d reread=%d changed=%d missing=%d unchecked=%d\n",
-			rep.Destination, rep.RunID, rep.Paths, rep.PathsReread, len(rep.PathsChanged), len(rep.PathsMissing), rep.Unchecked)
+		fmt.Fprintf(out, "verify %s: nothing recorded to verify\n", rep.Destination)
 		printVerifyAlarmTransition(out, errOut, rep)
 		return
 	}
