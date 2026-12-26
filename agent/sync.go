@@ -412,7 +412,6 @@ func (r *peerSyncRouter) finishBegin(ctx context.Context, body syncproto.BeginRe
 	if err != nil {
 		return syncproto.BeginResponse{}, http.StatusInternalServerError, fmt.Errorf("begin run: %w", err)
 	}
-	r.fillFolderHashes(ctx, v.ID, runID)
 	warnings, err := r.collectDriftWarnings(ctx, body.Volume, v.ID, peer.ID)
 	if err != nil {
 		return syncproto.BeginResponse{}, http.StatusInternalServerError, fmt.Errorf("collect drift warnings: %w", err)

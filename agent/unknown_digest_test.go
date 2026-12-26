@@ -37,9 +37,9 @@ func TestStoppedPlanFillsTheDigests(t *testing.T) {
 	f.requireDigestsKnown(t)
 }
 
-// TestNewSessionFillsWhatAKilledAgentLeft pins that the next sync of a folder
-// calculates the digests which a killed agent left unknown.
-func TestNewSessionFillsWhatAKilledAgentLeft(t *testing.T) {
+// TestNextSyncFillsWhatAKilledAgentLeft pins that the sync after a killed agent
+// leaves no digest unknown, also when its plan has nothing to send.
+func TestNextSyncFillsWhatAKilledAgentLeft(t *testing.T) {
 	ctx := context.Background()
 	f := newPreStageFixture(t)
 	f.seedIndexedFile(t, ctx, "big/doc.md", []byte(firstVersion))
@@ -47,7 +47,9 @@ func TestNewSessionFillsWhatAKilledAgentLeft(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	f.begin(t)
+	if _, err := f.router.planSession(ctx, f.newSession(), nil); err != nil {
+		t.Fatal(err)
+	}
 
 	f.requireDigestsKnown(t)
 }
