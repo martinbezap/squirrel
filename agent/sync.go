@@ -132,8 +132,8 @@ type peerSession struct {
 	// endReason is the run's error text when the receiver ends the session.
 	endReason string
 	// landedMu guards landed: the paths an upload materialised with bytes
-	// that hashed to their digest, and those the plan copied. A failed close
-	// records what the folder holds at each of them.
+	// that hashed to their digest. A failed close records what the folder
+	// holds at each of them.
 	landedMu sync.Mutex
 	landed   map[string]struct{}
 }
@@ -1153,7 +1153,6 @@ func (r *peerSyncRouter) preStageCopyFromExisting(sess *peerSession) error {
 			return fmt.Errorf("copy %s → %s: %w", entry.copyFromPath, relPath, err)
 		}
 		materialised = append(materialised, dstAbs)
-		sess.markLanded(relPath)
 	}
 	return nil
 }
