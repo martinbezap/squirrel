@@ -32,7 +32,9 @@ The agent requires an `[agent]` block in config.
   unless a check failed or the index was recovered since. A check of the
   agent's that fails, on a disk not plugged in say, is tried again after 24
   hours, or after the cadence where that is shorter. Offsite bitrot
-  detection stops depending on anyone typing it. A check
+  detection stops depending on anyone typing it. One check runs at a time,
+  beside the indexes, syncs and pulls, so a check of a large disk holds none of
+  them up, and the next destination that is due follows when it ends. A check
   that finds [another one of the destination running](/squirrel/guides/verification/#one-check-of-a-destination-at-a-time)
   is logged as `scheduler.skipped` and stays due for the next tick.
 - **Scheduled durability pull** — refreshes what a peer reports about its

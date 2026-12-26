@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"time"
 
@@ -27,6 +28,15 @@ const verifyRetryAfter = 24 * time.Hour
 type verifyAttempt struct {
 	at     time.Time
 	failed bool
+}
+
+// runningCheck is a verify pass running beside the loop. Its goroutine writes
+// attempt.failed and refused, and the loop reads them once done is closed.
+type runningCheck struct {
+	destination string
+	attempt     verifyAttempt
+	refused     bool
+	done        chan struct{}
 }
 
 // scheduler drives automatic index and sync runs on the cadences each
@@ -62,13 +72,15 @@ type scheduler struct {
 	// config.VerifyCadences); pullEvery maps a peer name to its
 	// pull_durability_every. lastVerify and lastPull are in-memory watermarks
 	// (destination name, and volume+peer key, → last attempt). lastVerify
-	// starts from the checks the index records (see verifyDue).
+	// starts from the checks the index records (see verifyDue). check is the
+	// verify pass running beside the loop, or ended and not yet taken in.
 	verifyRun      VerifyRunner
 	durabilityPull DurabilityPuller
 	verifyEvery    map[string]time.Duration
 	pullEvery      map[string]time.Duration
 	lastVerify     map[string]verifyAttempt
 	lastPull       map[string]time.Time
+	check          *runningCheck
 }
 
 // lockHolder is the subset of the peer-sync router the scheduler uses
@@ -203,12 +215,13 @@ func (s *scheduler) run(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
-			// Drain in-flight hooks and per-destination sync workers before
-			// returning so Serve's shutdown wait doesn't race a goroutine
-			// writing its outcome. ctx is already cancelled, so the workers
-			// return promptly.
+			// Drain in-flight hooks, per-destination sync workers and the
+			// verify pass before returning so Serve's shutdown wait doesn't
+			// race a goroutine writing its outcome. ctx is already cancelled,
+			// so they return promptly.
 			s.hooks.wait()
 			s.dispatch.wait()
+			s.waitForCheck()
 			return
 		case <-t.C:
 			s.tick(ctx)
@@ -239,11 +252,12 @@ func (s *scheduler) tick(ctx context.Context) {
 	// The verify and durability-pull cadences key on destinations and peer
 	// nodes rather than volumes, so they run after the per-volume loop as
 	// their own phases. Both only read the destination and take no volume
-	// lock: verify updates only squirrel's records of what the destination
-	// holds, a mirror copy's only while its row is still where the pass
-	// read it, and a durability pull only merges peer-supplied vectors — so
-	// neither is confused by the per-volume index/sync/audit work the loop
-	// above coordinates.
+	// lock. A verify pass runs beside the loop, and so beside any index, sync
+	// or pull, as `squirrel verify` on the command line does: it updates only
+	// squirrel's records of what the destination holds, a mirror copy's only
+	// while its row is still where the pass read it, and the durability vector
+	// only up to files it then counts as confirmed. A durability pull only
+	// merges peer-supplied vectors.
 	s.evaluateVerify(ctx)
 	s.evaluateDurabilityPulls(ctx)
 }
@@ -650,25 +664,66 @@ func (s *scheduler) syncInFlight(ctx context.Context, vol *config.Volume, volume
 	return running
 }
 
-// evaluateVerify walks every destination with a resolved verify cadence
-// (F32) and kicks its verify pass when due, in name order for deterministic
-// logs. A nil verifyRun
-// disables the phase. The pass is the same one `squirrel verify` runs and
-// records its own kind='audit' run; the agent never bootstraps or writes to
-// the destination, so the marker/init boundary is respected.
+// evaluateVerify starts the verify pass of a destination that is due (F32).
+// One pass runs at a time, beside the loop, so a long one holds up no index,
+// sync or durability pull. A nil verifyRun disables the phase. The pass is the
+// same one `squirrel verify` runs and records its own kind='audit' run; the
+// agent never bootstraps or writes to the destination, so the marker/init
+// boundary is respected.
+//
+// Destinations are looked at in name order, beginning after the one whose pass
+// just ended, so one that keeps being refused lets the others have their turn.
 func (s *scheduler) evaluateVerify(ctx context.Context) {
 	if s.verifyRun == nil {
 		return
 	}
-	for _, destName := range sortedCadenceNames(s.verifyEvery) {
+	previous, idle := s.takeInCheck()
+	if !idle {
+		return
+	}
+	for _, destName := range namesAfter(sortedCadenceNames(s.verifyEvery), previous) {
 		if ctx.Err() != nil {
 			return
 		}
-		if !s.verifyDue(ctx, destName) {
-			continue
+		if s.verifyDue(ctx, destName) {
+			s.startVerify(ctx, destName)
+			return
 		}
-		s.runVerify(ctx, destName)
 	}
+}
+
+// takeInCheck moves the watermark of a pass that has ended and returns its
+// destination. It reports false while a pass is still running.
+func (s *scheduler) takeInCheck() (destination string, idle bool) {
+	check := s.check
+	if check == nil {
+		return "", true
+	}
+	select {
+	case <-check.done:
+	default:
+		return "", false
+	}
+	s.check = nil
+	if !check.refused {
+		s.lastVerify[check.destination] = check.attempt
+	}
+	return check.destination, true
+}
+
+func (s *scheduler) waitForCheck() {
+	if s.check != nil {
+		<-s.check.done
+	}
+}
+
+// namesAfter rotates sorted names so that previous, if among them, comes last.
+func namesAfter(names []string, previous string) []string {
+	i, found := slices.BinarySearch(names, previous)
+	if found {
+		i++
+	}
+	return slices.Concat(names[i:], names[:i])
 }
 
 // verifyDue reports whether `now - last_verify >= cadence` for the
@@ -711,23 +766,29 @@ func (s *scheduler) recordedCheck(ctx context.Context, destName string) (time.Ti
 	return time.Unix(0, at), checked && !standing, nil
 }
 
-// runVerify kicks one destination's verify pass and emits the
-// kicked/finished/error log triple. The pass moves the in-memory watermark to
-// its start, and verifyDue reads from it when the next one is. A pass refused
-// because another check of the destination is running leaves the watermark, so
-// the next tick tries again.
-func (s *scheduler) runVerify(ctx context.Context, destName string) {
+func (s *scheduler) startVerify(ctx context.Context, destName string) {
 	s.logger.Info("scheduler.kicked", "kind", "verify", "destination", destName)
-	start := s.now()
+	check := &runningCheck{destination: destName, attempt: verifyAttempt{at: s.now()}, done: make(chan struct{})}
+	s.check = check
+	go func() {
+		defer close(check.done)
+		check.attempt.failed, check.refused = s.runVerify(ctx, destName, check.attempt.at)
+	}()
+}
+
+// runVerify runs one destination's verify pass and logs how it ended. The
+// watermark of a pass is its start, and verifyDue reads from it when the next
+// one is. A pass refused because another check of the destination is running
+// leaves the watermark, so the destination stays due.
+func (s *scheduler) runVerify(ctx context.Context, destName string, start time.Time) (failed, refused bool) {
 	rep := s.verifyRun(ctx, destName)
 	if errors.Is(rep.Err, store.ErrVerifyRunning) {
 		s.logger.Info("scheduler.skipped",
 			"kind", "verify", "destination", destName,
 			"reason", "in-flight verify")
-		return
+		return false, true
 	}
-	failed := rep.Status == store.RunStatusFailed || rep.Err != nil && rep.RunID == 0
-	s.lastVerify[destName] = verifyAttempt{at: start, failed: failed}
+	failed = rep.Status == store.RunStatusFailed || rep.Err != nil && rep.RunID == 0
 	duration := s.now().Sub(start)
 	status := rep.Status
 	if status == "" {
@@ -745,6 +806,7 @@ func (s *scheduler) runVerify(ctx context.Context, destName string) {
 			"kind", "verify", "destination", destName,
 			"run_id", rep.RunID, "err", rep.Err.Error())
 	}
+	return failed, false
 }
 
 // evaluateDurabilityPulls walks every peer with a pull_durability_every

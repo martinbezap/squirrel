@@ -107,7 +107,7 @@ func TestSchedulerVerifiesARequiredDestinationWeekly(t *testing.T) {
 		want  int32
 	}{{0, 1}, {week - time.Hour, 1}, {2 * time.Hour, 2}} {
 		f.clock.Add(step.later)
-		sch.tick(ctx)
+		tickAndCheck(ctx, sch)
 		if got := checks.Load(); got != step.want {
 			t.Fatalf("after %s more: %d checks, want %d", step.later, got, step.want)
 		}
@@ -149,7 +149,7 @@ func TestSchedulerVerifyAfterARestart(t *testing.T) {
 			f, checks := requiredDestinationFixture(t)
 			tc.make(t, f.store)
 			f.clock.Add(tc.since)
-			restarted(f, checks).tick(context.Background())
+			tickAndCheck(context.Background(), restarted(f, checks))
 			if got := checks.Load(); got != tc.want {
 				t.Errorf("checks = %d, want %d", got, tc.want)
 			}
@@ -165,14 +165,14 @@ func TestSchedulerVerifyKeepsTheRecordedWeek(t *testing.T) {
 	f.clock.Add(6 * 24 * time.Hour)
 	sch := restarted(f, checks)
 	ctx := context.Background()
-	sch.tick(ctx)
+	tickAndCheck(ctx, sch)
 	recordVerify(t, f.store, store.RunStatusFailed, "unchecked=1")
-	sch.tick(ctx)
+	tickAndCheck(ctx, sch)
 	if got := checks.Load(); got != 0 {
 		t.Fatalf("checks = %d within the week, want 0", got)
 	}
 	f.clock.Add(25 * time.Hour)
-	sch.tick(ctx)
+	tickAndCheck(ctx, sch)
 	if got := checks.Load(); got != 1 {
 		t.Fatalf("checks = %d after the week, want 1", got)
 	}

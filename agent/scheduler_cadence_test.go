@@ -123,7 +123,7 @@ func TestSchedulerVerifyCadence(t *testing.T) {
 	sch.verifyEvery = map[string]time.Duration{"s3archive": time.Hour}
 	ctx := context.Background()
 
-	sch.tick(ctx)
+	tickAndCheck(ctx, sch)
 	if calls.Load() != 1 {
 		t.Fatalf("tick 1 verify calls = %d; want 1", calls.Load())
 	}
@@ -135,13 +135,13 @@ func TestSchedulerVerifyCadence(t *testing.T) {
 	}
 
 	f.clock.Add(30 * time.Minute)
-	sch.tick(ctx)
+	tickAndCheck(ctx, sch)
 	if calls.Load() != 1 {
 		t.Fatalf("within-cadence tick verify calls = %d; want 1", calls.Load())
 	}
 
 	f.clock.Add(time.Hour)
-	sch.tick(ctx)
+	tickAndCheck(ctx, sch)
 	if calls.Load() != 2 {
 		t.Fatalf("past-cadence tick verify calls = %d; want 2", calls.Load())
 	}
@@ -158,7 +158,7 @@ func TestSchedulerVerifyNoOp(t *testing.T) {
 	}
 	sch.verifyEvery = map[string]time.Duration{"s3archive": time.Hour}
 
-	sch.tick(context.Background())
+	tickAndCheck(context.Background(), sch)
 	if !f.containsLogLine("scheduler.finished", "kind=verify", "status=no-op", "run_id=0") {
 		t.Fatalf("missing no-op verify finished log:\n%s", f.logBuf.String())
 	}
@@ -195,7 +195,7 @@ func TestSchedulerVerifyAfterAPass(t *testing.T) {
 				want  int32
 			}{{0, 1}, {tc.again - time.Minute, 1}, {2 * time.Minute, 2}} {
 				f.clock.Add(step.later)
-				sch.tick(context.Background())
+				tickAndCheck(context.Background(), sch)
 				if got := calls.Load(); got != step.want {
 					t.Fatalf("after %s more: %d passes, want %d", step.later, got, step.want)
 				}
@@ -222,7 +222,7 @@ func TestSchedulerVerifyRefusedStaysDue(t *testing.T) {
 	sch.verifyEvery = map[string]time.Duration{"s3archive": time.Hour}
 	ctx := context.Background()
 
-	sch.tick(ctx)
+	tickAndCheck(ctx, sch)
 	if !f.containsLogLine("scheduler.skipped", "kind=verify", "destination=s3archive") {
 		t.Fatalf("missing verify skipped log:\n%s", f.logBuf.String())
 	}
@@ -230,9 +230,9 @@ func TestSchedulerVerifyRefusedStaysDue(t *testing.T) {
 		t.Fatalf("a refusal is neither a finished nor a failed pass:\n%s", f.logBuf.String())
 	}
 	f.clock.Add(DefaultSchedulerTick)
-	sch.tick(ctx)
+	tickAndCheck(ctx, sch)
 	f.clock.Add(DefaultSchedulerTick)
-	sch.tick(ctx)
+	tickAndCheck(ctx, sch)
 	if calls.Load() != 2 {
 		t.Fatalf("verify calls = %d; want the refused pass tried once more, then the cadence kept", calls.Load())
 	}
