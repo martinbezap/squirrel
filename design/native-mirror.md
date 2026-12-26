@@ -820,24 +820,32 @@ for local mirrors.
   **A lost copy that is back counts again.** A wrong or older disk makes a pass
   record copies as lost that the right one still holds, and `offload` may have
   left such a copy as the only one. So each pass also looks for the `lost` rows'
-  copies where they were, once the volume markers are read. A copy with its
+  copies where they were. A pass requires the markers of the volumes that have
+  `live` or `displaced` rows, or of the volumes of the `lost` rows when there are
+  none. A volume with `lost` rows alone may have left the mirror with its folder,
+  so without its marker its copies stay `lost` and unread. A copy with its
   recorded size and mtime is taken back as `live`, or `displaced` in history:
 
   - a local mirror reads it in the same pass, outside the rotating tenth, and
     takes it only when its BLAKE3 matches, with a fresh `verified_at_ns`;
   - an sftp mirror takes it by size and mtime, without a `verified_at_ns`. It
     never gates offload, and size and mtime are all a pass checks there, so the
-    copy counts for as much as before its loss.
+    copy counts for as much as before its loss. A row with a recorded
+    fingerprint stays `lost` there: a local read earned it, and a later read may
+    have found damage behind the same size and mtime.
 
   A copy that is gone, different or unreadable stays `lost`, which is neither a
   finding nor a failure, so `verify ack` stays quiet about it. A root or a
   connection that is gone ends the pass, as for any copy. A row stays `lost` while
   a committing, live, displacing or displaced row is or may be at its place, and
   while a sync of its volume to the destination runs or has run since the pass
-  looked at the copy: that sync planned from the row as `lost`. Of two `lost`
-  rows describing one place, the newer is looked at first. The take-back happens
-  before the pass judges a standing alarm. A mirror that lost every copy still
-  gets a recorded pass.
+  looked at the copy: that sync planned from the row as `lost`. The take-back
+  statement checks committing, live and displacing rows through their partial
+  indexes. A `displaced` row in history is checked when the pass lists the `lost`
+  rows: a place in history gets no new version once its run is over, so only the
+  pass can still fill it, and it takes back one row per place, the newer first.
+  The take-back happens before the pass judges a standing alarm. A mirror that
+  lost every copy still gets a recorded pass.
 
   Findings latch the existing destination alarm, also when the pass aborts
   after recording them, and mark the affected rows `lost` — only while the row

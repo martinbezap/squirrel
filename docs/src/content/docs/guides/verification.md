@@ -153,8 +153,10 @@ verified mark. The file is left to a later pass.
 
 A pass first reads each volume's `.squirrel-volume` marker and stops, checking
 nothing, when one is missing: an unmounted disk must not read as every copy
-gone. Each pass is recorded as an `audit` run, with the destination and counters
-in the run's audit trail.
+gone. A volume whose copies on a mirror are all recorded as lost may have left
+it, folder and all: while other volumes have copies there, a pass without such a
+volume's marker leaves it out and checks the rest. Each pass is recorded as an
+`audit` run, with the destination and counters in the run's audit trail.
 
 ## When nothing verified proves a file
 
@@ -235,13 +237,16 @@ mtime:
 - on a `local` disk only after it has read the copy and its BLAKE3 matches the
   record;
 - on an sftp server, where nothing is read, a copy that is back is recognised by
-  size and time only.
+  size and time only. A copy that squirrel ever read on a `local` disk stays lost
+  there, since that read may have found damage that size and time don't show.
 
 The pass then prints how many copies are back, checks them from then on like any
 other copy, and ends the alarm once nothing else is lost. A copy that is still
 lost prints nothing and raises no alarm. A copy stays lost while a newer one
 holds its place, and while a sync of its volume to that destination runs: the
-next pass takes it.
+next pass takes it. A sync that was killed and still stands as running keeps
+copies lost too, until
+[`squirrel runs fail`](/squirrel/reference/cli/#squirrel-runs-fail) ends it.
 
 ### A mirror copy can't be read
 

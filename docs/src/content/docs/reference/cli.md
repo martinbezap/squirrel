@@ -360,7 +360,7 @@ lost copy again; a lost object or pack
 A lost mirror copy that is
 [back where it was](/squirrel/guides/verification/#a-lost-mirror-copy-that-is-back)
 counts again after a pass: on a local disk once its content matches, over sftp by
-its size and mtime.
+its size and mtime unless it was ever read on a local disk.
 A [`sync`](#squirrel-sync) latches the same alarm when it
 [finds a copy lost that it can't write again](/squirrel/guides/verification/#a-mismatch-latches-an-alarm).
 
