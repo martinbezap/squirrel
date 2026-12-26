@@ -530,7 +530,9 @@ A sync holds the operating system's lock for its volume and destination
 (`Store.LockSync`, the helper behind the check lock) from the start of reconcile
 until the push returns, after a failure too. A call the push gave up on can
 still be in the kernel and move what is there later, so the lock is held on until
-each of those has returned. The volume's marker is checked
+each of those has returned. That holds on a local disk: over sftp the push closes
+the connection first, so such a call returns at once while the server can still
+finish the move. The volume's marker is checked
 before the lock, and a missing one written there under `--init`; a sync leaves a
 marker that is there as it is. Everything the push plans from, the records and
 what the destination holds at the paths, is read under the lock. The lock ends
