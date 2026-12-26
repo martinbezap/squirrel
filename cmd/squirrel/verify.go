@@ -110,8 +110,16 @@ func printVerifyReport(out, errOut io.Writer, rep sync.RemoteVerifyReport, runEr
 	printVerifyFailures(errOut, "pack", rep, rep.PacksMissing, rep.PackMismatched)
 	printMirrorFailures(errOut, rep)
 	printLackedKeys(errOut, rep)
+	if rep.PathsBack > 0 {
+		fmt.Fprintf(out, "verify %s: copies recorded as lost that are back: %d\n", rep.Destination, rep.PathsBack)
+	}
 	if runErr != nil {
 		fmt.Fprintf(errOut, "verify %s: %v\n", rep.Destination, runErr)
+		printVerifyAlarmTransition(out, errOut, rep)
+		return
+	}
+	if rep.PathsLost > 0 {
+		fmt.Fprintf(out, "verify %s: no stored copy to verify; copies recorded as lost: %d\n", rep.Destination, rep.PathsLost)
 		printVerifyAlarmTransition(out, errOut, rep)
 		return
 	}

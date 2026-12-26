@@ -1,0 +1,185 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"testing"
+)
+
+// lostRows are the ids ListLostRemotePaths returns for "usb".
+func lostRows(t *testing.T, s *Store) []int64 {
+	t.Helper()
+	rows, err := s.ListLostRemotePaths(context.Background(), "usb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []int64
+	for _, r := range rows {
+		out = append(out, r.ID)
+	}
+	return out
+}
+
+func takeBack(t *testing.T, s *Store, id int64, checksum string) bool {
+	t.Helper()
+	taken, err := s.TakeBackRemotePath(context.Background(), id, checksum)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return taken
+}
+
+func displacedRemotePath(t *testing.T, s *Store, d PathDelta, writtenRun, displacedRun int64) int64 {
+	t.Helper()
+	ctx := context.Background()
+	id := liveRemotePath(t, s, d, writtenRun, "")
+	if err := s.BeginRemotePathsDisplace(ctx, displacedRun, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ConfirmRemotePathsDisplaced(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// TestTakeBackRemotePath: a lost row returns to the state its place says, with
+// a verification only for a copy that was read, and only a lost row moves.
+func TestTakeBackRemotePath(t *testing.T) {
+	ctx := context.Background()
+	cases := map[string]struct {
+		displaced bool
+		checksum  string
+		want      string
+	}{
+		"live, read":          {false, "abc", RemotePathLive},
+		"live, not read":      {false, "", RemotePathLive},
+		"displaced, read":     {true, "abc", RemotePathDisplaced},
+		"displaced, not read": {true, "", RemotePathDisplaced},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			s := openTestStore(t)
+			d, vID, runID := remotePathFixture(t, s)
+			var id int64
+			if c.displaced {
+				id = displacedRemotePath(t, s, d, runID, runID)
+			} else {
+				id = liveRemotePath(t, s, d, runID, "")
+			}
+			if takeBack(t, s, id, c.checksum) {
+				t.Fatal("a row that isn't lost was taken back")
+			}
+			loseRow(t, s, id, c.want, runID)
+			if _, err := s.db.ExecContext(ctx, `UPDATE remote_paths SET verified_at_ns = 1`); err != nil {
+				t.Fatal(err)
+			}
+
+			if !takeBack(t, s, id, c.checksum) {
+				t.Fatal("want the row taken back")
+			}
+
+			rows, err := s.ListRemotePaths(ctx, "usb", vID)
+			if err != nil || len(rows) != 1 || rows[0].State != c.want || rows[0].Checksum.String != c.checksum {
+				t.Fatalf("rows = %+v, %v; want %s with checksum %q", rows, err, c.want, c.checksum)
+			}
+			var verified sql.NullInt64
+			if err := s.db.QueryRowContext(ctx, `SELECT verified_at_ns FROM remote_paths`).Scan(&verified); err != nil {
+				t.Fatal(err)
+			}
+			if verified.Valid != (c.checksum != "") || verified.Int64 == 1 {
+				t.Errorf("verified_at_ns = %v, want a fresh stamp for a read copy and none otherwise", verified)
+			}
+		})
+	}
+}
+
+// TestTakeBackRemotePathNeedsAReadForAFingerprint: a row that records a
+// fingerprint comes back only after a read, which alone can show damage behind
+// an unchanged size and mtime.
+func TestTakeBackRemotePathNeedsAReadForAFingerprint(t *testing.T) {
+	s := openTestStore(t)
+	d, _, run := remotePathFixture(t, s)
+	id := liveRemotePath(t, s, d, run, "abc")
+	loseRow(t, s, id, RemotePathLive, run)
+
+	if takeBack(t, s, id, "") {
+		t.Fatal("taken back without a read")
+	}
+	if !takeBack(t, s, id, "abc") {
+		t.Fatal("want the row taken back after a read")
+	}
+}
+
+// TestLostRemotePathWaitsForAFreePlace: a lost row is neither listed nor taken
+// back while another row is, or may be, where it was. A displaced row in history
+// keeps it off the list.
+func TestLostRemotePathWaitsForAFreePlace(t *testing.T) {
+	ctx := context.Background()
+	type fixture struct {
+		s                        *Store
+		d                        PathDelta
+		run, historyRun, another int64
+	}
+	liveSpot := func(t *testing.T, f fixture) int64 {
+		id := liveRemotePath(t, f.s, f.d, f.run, "")
+		loseRow(t, f.s, id, RemotePathLive, f.run)
+		return id
+	}
+	historySpot := func(t *testing.T, f fixture) int64 {
+		id := displacedRemotePath(t, f.s, f.d, f.run, f.historyRun)
+		loseRow(t, f.s, id, RemotePathDisplaced, f.run)
+		return id
+	}
+	displacing := func(t *testing.T, f fixture, run int64) {
+		id := liveRemotePath(t, f.s, f.d, f.run, "")
+		if err := f.s.BeginRemotePathsDisplace(ctx, run, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cases := map[string]struct {
+		lose          func(t *testing.T, f fixture) int64
+		other         func(t *testing.T, f fixture)
+		listed, taken bool
+	}{
+		"live at the path": {liveSpot, func(t *testing.T, f fixture) {
+			liveRemotePath(t, f.s, f.d, f.run, "")
+		}, false, false},
+		"committing at the path": {liveSpot, func(t *testing.T, f fixture) {
+			if _, err := f.s.BeginRemotePathCommit(ctx, commitWrite(f.d, f.run)); err != nil {
+				t.Fatal(err)
+			}
+		}, false, false},
+		"leaving the path": {liveSpot, func(t *testing.T, f fixture) { displacing(t, f, f.historyRun) }, false, false},
+		"moved into history": {liveSpot, func(t *testing.T, f fixture) {
+			displacedRemotePath(t, f.s, f.d, f.run, f.historyRun)
+		}, true, true},
+		"history, a live version at the path": {historySpot, func(t *testing.T, f fixture) {
+			liveRemotePath(t, f.s, f.d, f.run, "")
+		}, true, true},
+		"history, one on its way there": {historySpot, func(t *testing.T, f fixture) {
+			displacing(t, f, f.historyRun)
+		}, false, false},
+		"history, one there": {historySpot, func(t *testing.T, f fixture) {
+			displacedRemotePath(t, f.s, f.d, f.run, f.historyRun)
+		}, false, true},
+		"history of another run": {historySpot, func(t *testing.T, f fixture) {
+			displacedRemotePath(t, f.s, f.d, f.run, f.another)
+		}, true, true},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			s := openTestStore(t)
+			d, vID, run := remotePathFixture(t, s)
+			f := fixture{s: s, d: d, run: run, historyRun: makeRun(t, s, vID), another: makeRun(t, s, vID)}
+			id := c.lose(t, f)
+			c.other(t, f)
+
+			if listed := len(lostRows(t, s)) == 1; listed != c.listed {
+				t.Errorf("listed = %t, want %t", listed, c.listed)
+			}
+			if taken := takeBack(t, s, id, ""); taken != c.taken {
+				t.Errorf("taken back = %t, want %t", taken, c.taken)
+			}
+		})
+	}
+}

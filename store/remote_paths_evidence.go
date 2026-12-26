@@ -1,9 +1,11 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 )
 
 // StoredRemotePath is a live or displaced remote_paths row with the volume
@@ -18,9 +20,9 @@ type StoredRemotePath struct {
 }
 
 // ListStoredRemotePaths returns every live and displaced row on the
-// destination, in every volume: what a verify pass checks. They come least
-// recently verified first, never-verified ones before all others, so a pass
-// that re-reads only a slice of them rotates through the whole set.
+// destination, in every volume: the copies a verify pass checks. They come
+// least recently verified first, never-verified ones before all others, so a
+// pass that re-reads only a slice of them rotates through the whole set.
 func (s *Store) ListStoredRemotePaths(ctx context.Context, destination string) ([]StoredRemotePath, error) {
 	return s.storedRemotePaths(ctx, "rp.destination = ? AND rp.state IN ('live', 'displaced')", destination)
 }
@@ -86,11 +88,73 @@ func (s *Store) WithdrawRemotePathVerification(ctx context.Context, id int64) er
 	return nil
 }
 
+// lostPlaceFree selects whether no row is live at, or on its way out of, the
+// place the lost row rp describes. Each half is answered by a partial index, at
+// the same cost however many rows share the content.
+const lostPlaceFree = `NOT EXISTS (
+		SELECT 1 FROM remote_paths other
+		WHERE rp.displaced_run_id IS NULL AND other.destination = rp.destination
+		  AND other.folder_id = rp.folder_id AND other.name = rp.name AND other.state IN ('committing', 'live')
+	) AND NOT EXISTS (
+		SELECT 1 FROM remote_paths other
+		WHERE other.destination = rp.destination AND other.folder_id = rp.folder_id AND other.name = rp.name
+		  AND other.state IN ('committing', 'displacing') AND other.state = 'displacing'
+		  AND (rp.displaced_run_id IS NULL OR other.displaced_run_id = rp.displaced_run_id)
+	)`
+
+// ListLostRemotePaths returns the destination's lost rows whose place is free,
+// the newest first: the copies a verify pass looks for again. A place in history
+// is also taken while a displaced row holds it.
+func (s *Store) ListLostRemotePaths(ctx context.Context, destination string) ([]StoredRemotePath, error) {
+	rows, err := s.storedRemotePaths(ctx, `rp.destination = ? AND rp.state = 'lost' AND `+lostPlaceFree+`
+		AND (rp.displaced_run_id IS NULL OR (rp.folder_id, rp.name, rp.displaced_run_id) NOT IN (
+			SELECT folder_id, name, displaced_run_id FROM remote_paths
+			WHERE destination = ? AND state = 'displaced'))`, destination, destination)
+	slices.SortFunc(rows, func(a, b StoredRemotePath) int { return cmp.Compare(b.ID, a.ID) })
+	return rows, err
+}
+
+// TakeBackRemotePath returns a lost row whose version is at its place again to
+// live, or to displaced for one in history, and reports whether it did.
+// checksum is the BLAKE3 a read of the copy just confirmed; empty, where nothing
+// was read, leaves the row without a verification, and moves only a row that
+// records no fingerprint: a read may have found damage behind an unchanged size
+// and mtime.
+//
+// The caller holds the volume's tree (LockSync) and has seen the copy at its
+// place under it, so no sync moves what is there. The row also stays lost while
+// a row is live at, or moving out of, its place. Only one sync writes a place in
+// history, once, so ListLostRemotePaths alone looks for a displaced row there,
+// and the caller takes back one row per place.
+func (s *Store) TakeBackRemotePath(ctx context.Context, id int64, checksum string) (bool, error) {
+	var algo, sum sql.NullString
+	var verified sql.NullInt64
+	if checksum != "" {
+		algo = sql.NullString{String: ChecksumAlgoBlake3, Valid: true}
+		sum = sql.NullString{String: checksum, Valid: true}
+		verified = sql.NullInt64{Int64: NowNs(), Valid: true}
+	}
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE remote_paths AS rp
+		SET state = CASE WHEN displaced_run_id IS NULL THEN 'live' ELSE 'displaced' END,
+		    checksum_algo = COALESCE(checksum_algo, ?), checksum = COALESCE(checksum, ?), verified_at_ns = ?
+		WHERE id = ? AND state = 'lost' AND (? IS NOT NULL OR checksum IS NULL) AND `+lostPlaceFree,
+		algo, sum, verified, id, sum)
+	if err != nil {
+		return false, fmt.Errorf("take back remote path %d: %w", id, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("take back remote path %d: %w", id, err)
+	}
+	return n == 1, nil
+}
+
 // LoseStoredRemotePath marks a row lost that a verify pass found missing or
 // changed, provided it is still in state, the state the pass read it in, and
-// latches alarm in the same transaction: later passes skip a lost row. moved
-// reports whether the row moved: a push may have moved it since, and then the
-// pass's finding describes a version that is no longer there. raised is
+// latches alarm in the same transaction: later passes report nothing for a lost
+// row. moved reports whether the row moved: a push may have moved it since, and
+// then the pass's finding describes a version that is no longer there. raised is
 // RaiseDestinationAlarm's.
 func (s *Store) LoseStoredRemotePath(ctx context.Context, id int64, state string, alarm DestinationAlarm) (moved, raised bool, err error) {
 	return s.loseRemotePath(ctx, id, state, alarm, nil)
@@ -149,12 +213,13 @@ func (s *Store) loseRemotePath(ctx context.Context, id int64, state string, alar
 }
 
 // unheldLostFilter selects the lost rows (alias rp) of destination ?1 whose
-// content no live or displaced row on it holds.
+// content no live or displaced row on it holds. The held contents are looked up
+// once per statement, however many lost rows share one.
 const unheldLostFilter = `rp.destination = ?1 AND rp.state = 'lost'
-		AND NOT EXISTS (
-			SELECT 1 FROM remote_paths held
-			WHERE held.content_id = rp.content_id AND held.destination = rp.destination
-			  AND held.state IN ('live', 'displaced')
+		AND rp.content_id NOT IN (
+			SELECT held.content_id FROM remote_paths held
+			WHERE held.content_id IN (SELECT content_id FROM remote_paths WHERE destination = ?1 AND state = 'lost')
+			  AND held.destination = ?1 AND held.state IN ('live', 'displaced')
 		)`
 
 // ListUnheldLostPaths returns the destination's lost rows whose content no

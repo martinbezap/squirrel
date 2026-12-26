@@ -359,6 +359,11 @@ pack found gone or changed stops counting for [`offload`](#squirrel-offload), an
 its volumes' evidence drops to `presence+size`. A mirror's next push writes the
 lost copy again; a lost object or pack
 [takes a repair](/squirrel/guides/verification/#repairing-a-lost-object-or-pack).
+A lost mirror copy that is
+[back where it was](/squirrel/guides/verification/#a-lost-mirror-copy-that-is-back)
+counts again after a pass: on a local disk once its content matches, over sftp by
+its size and mtime unless it was ever read on a local disk. A mirror that holds
+no copy at all records no run unless a lost one is back.
 A [`sync`](#squirrel-sync) latches the same alarm when it
 [finds a copy lost that it can't write again](/squirrel/guides/verification/#a-mismatch-latches-an-alarm).
 
@@ -378,7 +383,7 @@ proves nothing about the bytes. A subsequent
 clean verify pass also clears the alarm on its own, unless it counted files as
 `unchecked`, the destination was reset after the alarm was raised, an object or
 pack recorded there has lost its verified mark, or a mirror still lacks a copy
-it lost, which a sync has to write again. See
+it lost, which a sync has to write again or a pass has to find back. See
 [A mismatch latches an alarm](/squirrel/guides/verification/#a-mismatch-latches-an-alarm).
 
 ---
