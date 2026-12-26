@@ -364,8 +364,8 @@ equal it.
   upload record names the run that found the copy gone or changed,
   `loss_acknowledged_at_ns` when an operator acknowledged that. An acknowledged
   loss raises no alarm, is no finding of a pass and never counts as a copy.
-  Only stamping a verification ends both, so losing the copy again is a new loss
-  (tested). A file a pass can't check against a loss on record is a finding, or
+  Only stamping a verification ends a loss, so losing the copy again is a new
+  one (tested). A file a pass can't check against a loss on record is a finding, or
   named as acknowledged; a record without a fingerprint takes no stamp, so its
   loss stays (tested).
   - `verify ack` acknowledges every loss of the destination at once, and only
