@@ -398,12 +398,10 @@ by a verify mismatch, or by a sync that found lost content, so the
 destination stops showing red; the raise and the clear both survive in the audit
 trail with the operator recorded.
 
-On a packed destination it also records each lost object and pack as
-acknowledged and prints one line for each, and
-[those losses raise no alarm again](/squirrel/guides/verification/#acknowledging-a-lost-object-or-pack).
-It acknowledges only what a finished verify has reported. Where the destination
-lost more since then, it changes nothing, exits non-zero and says to run
-`squirrel verify <destination>` first.
+On a packed destination it also
+[acknowledges each lost object and pack](/squirrel/guides/verification/#acknowledging-a-lost-object-or-pack),
+and exits non-zero, changing nothing, where the destination lost more than a
+finished `verify` reported.
 
 What was found stays in force: acknowledging proves nothing about the bytes. A
 subsequent clean verify pass also clears the alarm on its own, unless it counted

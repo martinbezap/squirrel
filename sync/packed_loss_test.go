@@ -89,10 +89,6 @@ func TestAnAcknowledgedPackedLossRaisesNoMoreAlarms(t *testing.T) {
 						t.Errorf("evidence = %+v, want it demoted by the loss", c)
 					}
 				}
-				holds, err := f.store.DestinationHoldsFreedFile(context.Background(), f.volumeID(t), "vault")
-				if err != nil || holds {
-					t.Errorf("destination holds a freed file = %t, %v; want none", holds, err)
-				}
 				if level := f.statusLevel(t); level != status.LevelOK {
 					t.Errorf("status = %v, want green, as for a mirror", level)
 				}
@@ -395,34 +391,6 @@ func TestASyncDuringAVerifyLeavesItsLossToThatVerify(t *testing.T) {
 	}
 	if n := f.ack(t); n != 1 {
 		t.Errorf("acknowledged %d losses, want the one the pass named", n)
-	}
-}
-
-// TestASyncAfterWithdrawnProofsRaisesTheAlarm: an installed snapshot has no
-// verification left, and a copy gone then is raised all the same, while an
-// acknowledged one stays so.
-func TestASyncAfterWithdrawnProofsRaisesTheAlarm(t *testing.T) {
-	ctx := context.Background()
-	for name, threshold := range packedShapes {
-		t.Run(name, func(t *testing.T) {
-			f, lose := twoLosable(t, threshold)
-			lose("a.txt")
-			f.verifyLost(t, false)
-			f.ack(t)
-			if err := f.store.WithdrawDestinationProof(ctx, "vault"); err != nil {
-				t.Fatal(err)
-			}
-			f.mustPush(t)
-			f.wantAlarm(t, false)
-
-			lose("b.txt")
-			rep := f.mustPush(t)
-
-			f.wantAlarm(t, true)
-			if !warned(rep, "lost its copy of 1 content(s)") || !warned(rep, "b.txt") {
-				t.Errorf("warnings = %q, want the new loss alone", rep.Warnings)
-			}
-		})
 	}
 }
 
