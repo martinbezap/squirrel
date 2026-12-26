@@ -1307,12 +1307,13 @@ func downgradeToConflict(entry *sessionEntry) {
 //     so the losing version stays reachable by hash and by path.
 //
 // Disk-mv runs first; the DB mutations run together in one transaction
-// via the store helper. The window between the mv and the DB commit
-// is the only crash-unsafe step — an agent restart there leaves the
-// file at the conflict path with both index rows in pre-call state,
-// and the next /plan replans the same conflict, which is the correct
-// recovery path: content stays preserved through retries.
+// via the store helper, and they follow their move even when the sender
+// has disconnected. An agent killed between the two leaves the file at the
+// conflict path with the index still listing it at the original one, until
+// the next index run there; until then a sync of that same content counts
+// as already correct.
 func (r *peerSyncRouter) preStageConflicts(ctx context.Context, sess *peerSession) error {
+	ctx = context.WithoutCancel(ctx)
 	confSubdir := filepath.Join(ConflictsDirName, "run-"+strconv.FormatInt(sess.receiverRunID, 10))
 	for _, path := range sess.conflictOrder {
 		entry := sess.dispositions[path]

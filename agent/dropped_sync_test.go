@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync/atomic"
 	"testing"
 
@@ -312,6 +313,38 @@ func TestDriftedSupersedeStillRecordsTheConflict(t *testing.T) {
 	latch, err := f.store.GetContestedPath(ctx, f.volID, "doc.md")
 	if err != nil || latch.PreservedAtPath != preserved {
 		t.Errorf("contested mark = (%+v, %v), want it on %s", latch, err, preserved)
+	}
+}
+
+// TestConflictIsRecordedAfterTheSenderLeaves pins that a file the hub has moved
+// aside is recorded there although its sender has disconnected.
+func TestConflictIsRecordedAfterTheSenderLeaves(t *testing.T) {
+	ctx := context.Background()
+	f := newPreStageFixture(t)
+	local := []byte("written on the hub")
+	f.seedLocalWrite(t, ctx, "doc.md", local)
+	sess := f.newSession()
+	entry := &sessionEntry{blake3: make([]byte, 32), disposition: syncproto.DispositionConflict}
+	existing, err := f.store.GetByPath(ctx, f.volID, "doc.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry.priorRow = &existing
+	sess.dispositions["doc.md"] = entry
+	sess.conflictOrder = []string{"doc.md"}
+	gone, leave := context.WithCancel(ctx)
+	leave()
+
+	if err := f.router.preStageConflicts(gone, sess); err != nil {
+		t.Fatalf("preStageConflicts: %v", err)
+	}
+
+	if _, err := f.store.GetByPath(ctx, f.volID, "doc.md"); !store.IsNotFound(err) {
+		t.Errorf("doc.md still has a live row (%v)", err)
+	}
+	preserved := ConflictsDirName + "/run-" + strconv.FormatInt(f.recvRun, 10) + "/doc.md"
+	if _, err := f.store.GetByPath(ctx, f.volID, preserved); err != nil {
+		t.Errorf("no row for the preserved copy: %v", err)
 	}
 }
 
