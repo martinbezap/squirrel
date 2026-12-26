@@ -1,9 +1,11 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 )
 
 // StoredRemotePath is a live or displaced remote_paths row with the volume
@@ -18,9 +20,9 @@ type StoredRemotePath struct {
 }
 
 // ListStoredRemotePaths returns every live and displaced row on the
-// destination, in every volume: what a verify pass checks. They come least
-// recently verified first, never-verified ones before all others, so a pass
-// that re-reads only a slice of them rotates through the whole set.
+// destination, in every volume: the copies a verify pass checks. They come
+// least recently verified first, never-verified ones before all others, so a
+// pass that re-reads only a slice of them rotates through the whole set.
 func (s *Store) ListStoredRemotePaths(ctx context.Context, destination string) ([]StoredRemotePath, error) {
 	return s.storedRemotePaths(ctx, "rp.destination = ? AND rp.state IN ('live', 'displaced')", destination)
 }
@@ -86,11 +88,69 @@ func (s *Store) WithdrawRemotePathVerification(ctx context.Context, id int64) er
 	return nil
 }
 
+// lostPlaceFree selects whether no other row of the destination is, or may be,
+// at the place the lost row rp describes. Every remote_paths row has the files
+// row of its folder, name and content, which leads to the rows of one name
+// through an index.
+const lostPlaceFree = `NOT EXISTS (
+		SELECT 1 FROM files version
+		JOIN remote_paths other ON other.content_id = version.content_id
+		WHERE version.folder_id = rp.folder_id AND version.name = rp.name
+		  AND other.destination = rp.destination AND other.folder_id = rp.folder_id AND other.name = rp.name
+		  AND (other.state IN ('committing', 'live') AND rp.displaced_run_id IS NULL
+		    OR other.state = 'displacing' AND (rp.displaced_run_id IS NULL OR other.displaced_run_id = rp.displaced_run_id)
+		    OR other.state = 'displaced' AND other.displaced_run_id = rp.displaced_run_id)
+	)`
+
+// ListLostRemotePaths returns the destination's lost rows whose place is free,
+// the newest first: the copies a verify pass looks for again.
+func (s *Store) ListLostRemotePaths(ctx context.Context, destination string) ([]StoredRemotePath, error) {
+	rows, err := s.storedRemotePaths(ctx, "rp.destination = ? AND rp.state = 'lost' AND "+lostPlaceFree, destination)
+	slices.SortFunc(rows, func(a, b StoredRemotePath) int { return cmp.Compare(b.ID, a.ID) })
+	return rows, err
+}
+
+// TakeBackRemotePath returns a lost row whose version is at its place again to
+// live, or to displaced for one in history, and reports whether it did.
+// checksum is the BLAKE3 a read of the copy just confirmed; empty, where nothing
+// was read, leaves the row without a verification. The row stays lost while its
+// place is taken, and when a sync of its volume to the destination ran at any
+// time since sinceNs, before the copy was looked at: such a sync planned from
+// the row as lost, and may have moved what was there.
+func (s *Store) TakeBackRemotePath(ctx context.Context, id int64, checksum string, sinceNs int64) (bool, error) {
+	var algo, sum sql.NullString
+	var verified sql.NullInt64
+	if checksum != "" {
+		algo = sql.NullString{String: ChecksumAlgoBlake3, Valid: true}
+		sum = sql.NullString{String: checksum, Valid: true}
+		verified = sql.NullInt64{Int64: NowNs(), Valid: true}
+	}
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE remote_paths AS rp
+		SET state = CASE WHEN displaced_run_id IS NULL THEN 'live' ELSE 'displaced' END,
+		    checksum_algo = COALESCE(checksum_algo, ?), checksum = COALESCE(checksum, ?), verified_at_ns = ?
+		WHERE id = ? AND state = 'lost' AND `+lostPlaceFree+`
+		  AND NOT EXISTS (
+			SELECT 1 FROM folders fo JOIN runs r ON r.volume_id = fo.volume_id
+			WHERE fo.id = rp.folder_id AND r.kind = 'sync' AND r.destination = rp.destination
+			  AND (r.status = 'running' OR r.ended_at_ns >= ?)
+		  )
+	`, algo, sum, verified, id, sinceNs)
+	if err != nil {
+		return false, fmt.Errorf("take back remote path %d: %w", id, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("take back remote path %d: %w", id, err)
+	}
+	return n == 1, nil
+}
+
 // LoseStoredRemotePath marks a row lost that a verify pass found missing or
 // changed, provided it is still in state, the state the pass read it in, and
-// latches alarm in the same transaction: later passes skip a lost row. moved
-// reports whether the row moved: a push may have moved it since, and then the
-// pass's finding describes a version that is no longer there. raised is
+// latches alarm in the same transaction: later passes report nothing for a lost
+// row. moved reports whether the row moved: a push may have moved it since, and
+// then the pass's finding describes a version that is no longer there. raised is
 // RaiseDestinationAlarm's.
 func (s *Store) LoseStoredRemotePath(ctx context.Context, id int64, state string, alarm DestinationAlarm) (moved, raised bool, err error) {
 	return s.loseRemotePath(ctx, id, state, alarm, nil)
