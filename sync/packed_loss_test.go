@@ -89,8 +89,8 @@ func TestAnAcknowledgedPackedLossRaisesNoMoreAlarms(t *testing.T) {
 						t.Errorf("evidence = %+v, want it demoted by the loss", c)
 					}
 				}
-				if level := f.statusLevel(t); level != status.LevelOK {
-					t.Errorf("status = %v, want green, as for a mirror", level)
+				if level := f.statusLevel(t); level != status.LevelWarn {
+					t.Errorf("status = %v, want amber: nothing on the destination is confirmed", level)
 				}
 				f.write(t, "a.txt", "alpha")
 				f.index(t)
@@ -445,5 +445,34 @@ func TestALossNoPassCanRecheckCanBeAcknowledged(t *testing.T) {
 	f.ack(t)
 	if rep := f.verifyLost(t, true); known(rep) != 1 || rep.Unchecked != 0 {
 		t.Errorf("verify = %+v, want the loss known", rep)
+	}
+}
+
+// TestAnEmptiedPackedDestinationStaysAmber: with every object and pack an
+// acknowledged loss a clean pass leaves status amber, until a copy is back.
+func TestAnEmptiedPackedDestinationStaysAmber(t *testing.T) {
+	for name, threshold := range packedShapes {
+		t.Run(name, func(t *testing.T) {
+			f := freed(t, threshold, false)
+			wantLevel := func(want status.Level) {
+				t.Helper()
+				if got := f.statusLevel(t); got != want {
+					t.Fatalf("status = %v, want %v", got, want)
+				}
+			}
+			putBack := f.loseArtifacts(t)
+			f.verifyLost(t, false)
+			f.ack(t)
+			f.verifyLost(t, true)
+			wantLevel(status.LevelWarn)
+
+			putBack()
+			f.verifyLost(t, true)
+			wantLevel(status.LevelOK)
+
+			f.loseArtifacts(t)
+			f.verifyLost(t, false)
+			wantLevel(status.LevelCritical)
+		})
 	}
 }
