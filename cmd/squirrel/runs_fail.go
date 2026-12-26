@@ -17,7 +17,8 @@ import (
 // would refuse to start a new run on the same pair until the operator
 // did SQL surgery.
 //
-// No heuristics, no bulk variants. The operator names the exact run id.
+// No heuristics, no bulk variants. The operator names the exact run id. The run
+// of an offload whose process still works is refused.
 // The row is moved to 'failed' via store.FinishRun, but — unlike a real
 // process failure — a 'manual-fail' runs_audit row is also written so a
 // forensic reader can tell an operator recovery from a genuine failure
@@ -58,6 +59,13 @@ func runRunsFail(cmd *cobra.Command, runID int64) error {
 	}
 	if r.Status != store.RunStatusRunning {
 		return fmt.Errorf("run %d is already %s, refusing to overwrite", runID, r.Status)
+	}
+	works, err := s.StillOffloading(r)
+	if err != nil {
+		return err
+	}
+	if works {
+		return fmt.Errorf("run %d belongs to an offload that still works; end its process first, then run `squirrel runs fail %d` again", runID, runID)
 	}
 
 	errMsg := fmt.Sprintf("marked failed manually at %s", time.Now().UTC().Format(time.RFC3339))

@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"testing"
 )
 
@@ -32,11 +34,11 @@ func TestAbortRunningRuns(t *testing.T) {
 		t.Fatalf("FinishRun done: %v", err)
 	}
 
-	ids, err := s.AbortRunningRuns(ctx, "killed")
+	reaped, err := s.AbortRunningRuns(ctx, "killed")
 	if err != nil {
 		t.Fatalf("AbortRunningRuns: %v", err)
 	}
-	if len(ids) != 2 || ids[0] != idx || ids[1] != syncing {
+	if ids := reaped.Aborted; len(ids) != 2 || ids[0] != idx || ids[1] != syncing {
 		t.Fatalf("reaped ids = %v, want [%d %d]", ids, idx, syncing)
 	}
 
@@ -69,8 +71,42 @@ func TestAbortRunningRuns(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second AbortRunningRuns: %v", err)
 	}
-	if len(again) != 0 {
+	if len(again.Aborted) != 0 {
 		t.Fatalf("second reap returned %v, want none", again)
+	}
+}
+
+// TestAbortRunningRunsLeavesAWorkingOffload: an offload's record stays open
+// while its process holds the folder's lock, and ends once that is gone.
+func TestAbortRunningRunsLeavesAWorkingOffload(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	vol, err := s.CreateVolume(ctx, "v", "/v")
+	if err != nil {
+		t.Fatalf("CreateVolume: %v", err)
+	}
+	lock, err := s.LockOffload(vol.ID)
+	if err != nil {
+		t.Fatalf("LockOffload: %v", err)
+	}
+	if _, err := s.LockOffload(vol.ID); !errors.Is(err, ErrOffloadRunning) {
+		t.Fatalf("a second lock = %v, want %v", err, ErrOffloadRunning)
+	}
+	offload, _, err := s.BeginOffloadRunIfClear(ctx, vol.ID)
+	if err != nil {
+		t.Fatalf("BeginOffloadRunIfClear: %v", err)
+	}
+
+	reaped, err := s.AbortRunningRuns(ctx, "an agent started")
+	if err != nil || len(reaped.Aborted) != 0 || !slices.Equal(reaped.Offloading, []int64{offload}) {
+		t.Fatalf("while it works: %+v, %v; want run %d left alone", reaped, err, offload)
+	}
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reaped, err = s.AbortRunningRuns(ctx, "an agent started")
+	if err != nil || !slices.Equal(reaped.Aborted, []int64{offload}) || len(reaped.Offloading) != 0 {
+		t.Fatalf("once its process is gone: %+v, %v; want run %d aborted", reaped, err, offload)
 	}
 }
 

@@ -202,6 +202,11 @@ func Offload(ctx context.Context, s *store.Store, root string, opts Options) (re
 		return report, err
 	}
 
+	lock, err := s.LockOffload(vol.ID)
+	if err != nil {
+		return report, fmt.Errorf("offload of %s refused: %w", opts.Name, err)
+	}
+	defer func() { _ = lock.Close() }()
 	runID, err := beginRun(ctx, s, vol.ID, opts.Name)
 	if err != nil {
 		return report, err

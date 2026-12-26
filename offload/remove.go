@@ -17,6 +17,10 @@ import (
 // readahead engage on the multi-MB files offload typically targets.
 const hashReadBufferSize = 1 << 20
 
+// beforeUnlink runs between the record that a file is offloaded and its
+// deletion.
+var beforeUnlink = func() {}
+
 // verifyAndRemove re-verifies that the on-disk bytes at row.Path are
 // exactly the bytes the indexed row describes, then unlinks the file —
 // and only the file. Every disagreement between disk and index is a
@@ -62,6 +66,7 @@ func verifyAndRemove(dir *os.Root, row store.FileRow, buf []byte, mark, unmark f
 	if err := mark(); err != nil {
 		return "", err
 	}
+	beforeUnlink()
 
 	if drift, err = removeVerified(dir, row.Path, fi); drift == "" && err == nil {
 		return "", nil
