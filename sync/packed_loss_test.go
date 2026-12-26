@@ -286,6 +286,7 @@ func TestAHeldOrKilledVerifyLeavesNoLossSilent(t *testing.T) {
 				if _, err := f.store.AbortRunningRuns(context.Background(), "ended from outside"); err != nil {
 					t.Fatal(err)
 				}
+				f.mustPush(t)
 				f.ackRefused(t)
 			}}, f.store, f.pair.Destination)
 
@@ -309,6 +310,7 @@ func TestAHeldOrKilledVerifyLeavesNoLossSilent(t *testing.T) {
 			}
 
 			f.wantAlarm(t, true)
+			f.mustPush(t)
 			f.ackRefused(t)
 			f.verifyLost(t, false)
 			want := 1
@@ -319,6 +321,33 @@ func TestAHeldOrKilledVerifyLeavesNoLossSilent(t *testing.T) {
 				t.Errorf("acknowledged %d losses, want %d", n, want)
 			}
 		})
+	}
+}
+
+// TestASyncDuringAVerifyLeavesItsLossToThatVerify: a pass records a loss and
+// then reads the packs for a long time, and syncs find the same loss meanwhile.
+// The pass is the one that names it, so `verify ack` covers it.
+func TestASyncDuringAVerifyLeavesItsLossToThatVerify(t *testing.T) {
+	const large = "more than eight bytes"
+	f, _ := pushed(t, "8B", map[string]string{"large.txt": large, "small.txt": "beta"})
+	offloadFile(t, f.store, f.volumeID(t), f.src, "large.txt")
+	if err := os.Remove(f.objectPath(large)); err != nil {
+		t.Fatal(err)
+	}
+	synced := 0
+
+	rep, err := VerifyRemote(&atPackSweep{Context: context.Background(), during: func() {
+		for range 2 {
+			f.mustPush(t)
+			synced++
+		}
+	}}, f.store, f.pair.Destination)
+
+	if err != nil || len(rep.Missing) != 1 || synced != 2 {
+		t.Fatalf("verify = %+v, %v after %d syncs; want the object missing", rep, err, synced)
+	}
+	if n := f.ack(t); n != 1 {
+		t.Errorf("acknowledged %d losses, want the one the pass named", n)
 	}
 }
 

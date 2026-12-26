@@ -406,7 +406,7 @@ func (p *packedPass) run(ctx context.Context, src transportChecksums, rows []sto
 // latches the alarm.
 func (p *packedPass) loseObject(ctx context.Context, row store.RemoteObjectRecord) (store.Loss, error) {
 	p.noteStoredAs(row.Blake3, objectName(p.names, row.Blake3))
-	loss, err := p.s.LoseRemoteObject(ctx, row.ContentID, p.alarm)
+	loss, err := p.s.LoseRemoteObject(ctx, row.ContentID, p.alarm, p.rep != nil)
 	if err != nil {
 		return store.Loss{}, err
 	}
@@ -417,7 +417,7 @@ func (p *packedPass) loseObject(ctx context.Context, row store.RemoteObjectRecor
 // losePack is loseObject for a pack and every content it holds.
 func (p *packedPass) losePack(ctx context.Context, row store.RemotePackRecord) (store.Loss, error) {
 	p.noteStoredAs(row.PackKey, packName(p.names, row.PackKey))
-	loss, err := p.s.LoseRemotePack(ctx, row.PackID, p.alarm)
+	loss, err := p.s.LoseRemotePack(ctx, row.PackID, p.alarm, p.rep != nil)
 	if err != nil {
 		return store.Loss{}, err
 	}

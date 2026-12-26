@@ -38,18 +38,19 @@ type Loss struct {
 
 // LoseRemoteObject records that the run of alarm found the destination's copy
 // of an object gone or changed: it withdraws the verification and, unless an
-// operator acknowledged the loss, latches alarm in the same transaction. A loss
-// a finished verify pass reported keeps its run.
-func (s *Store) LoseRemoteObject(ctx context.Context, contentID int64, alarm DestinationAlarm) (Loss, error) {
-	return s.loseUpload(ctx, objectRecords, contentID, alarm)
+// operator acknowledged the loss, latches alarm in the same transaction. The
+// loss takes that run where it has none. A verify pass, byVerify, also puts its
+// run on a loss no finished verify pass reported, since it is about to name it.
+func (s *Store) LoseRemoteObject(ctx context.Context, contentID int64, alarm DestinationAlarm, byVerify bool) (Loss, error) {
+	return s.loseUpload(ctx, objectRecords, contentID, alarm, byVerify)
 }
 
 // LoseRemotePack is LoseRemoteObject for a pack.
-func (s *Store) LoseRemotePack(ctx context.Context, packID int64, alarm DestinationAlarm) (Loss, error) {
-	return s.loseUpload(ctx, packRecords, packID, alarm)
+func (s *Store) LoseRemotePack(ctx context.Context, packID int64, alarm DestinationAlarm, byVerify bool) (Loss, error) {
+	return s.loseUpload(ctx, packRecords, packID, alarm, byVerify)
 }
 
-func (s *Store) loseUpload(ctx context.Context, t uploadTable, id int64, alarm DestinationAlarm) (loss Loss, err error) {
+func (s *Store) loseUpload(ctx context.Context, t uploadTable, id int64, alarm DestinationAlarm, byVerify bool) (loss Loss, err error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Loss{}, fmt.Errorf("begin losing %s %d: %w", t.name, id, err)
@@ -58,10 +59,12 @@ func (s *Store) loseUpload(ctx context.Context, t uploadTable, id int64, alarm D
 
 	err = tx.QueryRowContext(ctx, `
 		UPDATE `+t.name+` SET verified_at_ns = NULL,
-		    lost_run_id = CASE WHEN loss_acknowledged_at_ns IS NOT NULL OR `+lossReported+` THEN lost_run_id ELSE ?2 END
+		    lost_run_id = CASE WHEN lost_run_id IS NULL
+		        OR ?5 AND loss_acknowledged_at_ns IS NULL AND NOT `+lossReported+`
+		      THEN ?2 ELSE lost_run_id END
 		WHERE `+t.uploaded+` = ?3 AND destination = ?4
-		RETURNING loss_acknowledged_at_ns IS NOT NULL, lost_run_id <> ?2
-	`, TransitionVerifyDestination, alarm.RaisedRunID, id, alarm.Destination).Scan(&loss.Acknowledged, &loss.Reported)
+		RETURNING loss_acknowledged_at_ns IS NOT NULL, `+lossReported+`
+	`, TransitionVerifyDestination, alarm.RaisedRunID, id, alarm.Destination, byVerify).Scan(&loss.Acknowledged, &loss.Reported)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Loss{}, nil
 	}
