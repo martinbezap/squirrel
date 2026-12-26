@@ -237,8 +237,11 @@ func stageSnapshot(ctx context.Context, snapshotAbs, liveAbs, note string) (stri
 	if err != nil {
 		return "", 0, fmt.Errorf("snapshot validation: %w", err)
 	}
-	if snapshotVer != store.SchemaVersion {
-		return "", 0, fmt.Errorf("snapshot is at schema v%d, binary expects v%d; downgrade the binary or migrate the snapshot first", snapshotVer, store.SchemaVersion)
+	if snapshotVer > store.SchemaVersion {
+		return "", 0, fmt.Errorf("snapshot is at schema v%d, binary expects v%d; upgrade the binary", snapshotVer, store.SchemaVersion)
+	}
+	if err := os.MkdirAll(filepath.Dir(liveAbs), 0o755); err != nil {
+		return "", 0, fmt.Errorf("create db directory: %w", err)
 	}
 	staged := fmt.Sprintf("%s.incoming-%d", liveAbs, time.Now().UnixNano())
 	runID, err := store.PrepareSnapshotInstall(ctx, snapshotAbs, staged, note)

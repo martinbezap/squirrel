@@ -15,6 +15,7 @@ import (
 
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/status"
+	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/sync"
 	"github.com/mbertschler/squirrel/volmark"
 )
@@ -370,6 +371,9 @@ func recoverIndexPhase(cmd *cobra.Command, cfg *config.Config, plan recoverPlan,
 	fmt.Fprintf(out, "fetching %s …\n", plan.chosen.Name)
 	if err := sync.FetchIndexSnapshot(cmd.Context(), plan.dest, plan.chosen, staged); err != nil {
 		return false, err
+	}
+	if err := store.UpgradeIndexCopy(staged); err != nil {
+		return false, fmt.Errorf("install recovered index: %w", err)
 	}
 	proceed, err := guardFreedFiles(cmd, cfg, plan, opts, dbPath, staged)
 	if err != nil {

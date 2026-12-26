@@ -16,12 +16,15 @@ var withdrawProof = []string{
 }
 
 // PrepareSnapshotInstall writes the index snapshot at snapshot to path, a new
-// file, and readies it to be the live index: the proof about every target is
-// withdrawn in all volumes, and note is recorded as the run of a recovery, whose
+// file, and readies it to be the live index: the copy is brought up to
+// SchemaVersion, the proof about every target is withdrawn in all volumes, and note is recorded as the run of a recovery, whose
 // id it returns. The records, their checksums and the earlier runs stay. A push
 // to a peer or a verify pass over a destination sets the times again.
 func PrepareSnapshotInstall(ctx context.Context, snapshot, path, note string) (int64, error) {
 	if err := copySnapshot(ctx, snapshot, path); err != nil {
+		return 0, err
+	}
+	if err := UpgradeIndexCopy(path); err != nil {
 		return 0, err
 	}
 	db, err := openSQLite(path)
@@ -47,6 +50,19 @@ func PrepareSnapshotInstall(ctx context.Context, snapshot, path, note string) (i
 		return 0, fmt.Errorf("commit preparing the index: %w", err)
 	}
 	return runID, nil
+}
+
+// UpgradeIndexCopy brings the index at path, a copy nothing else has open, up
+// to SchemaVersion in place and leaves it as one file.
+func UpgradeIndexCopy(path string) error {
+	s, err := OpenWithOptions(path, OpenOptions{DisablePreMigrationBackup: true})
+	if err != nil {
+		return fmt.Errorf("upgrade the index copy: %w", err)
+	}
+	if err := s.Close(); err != nil {
+		return fmt.Errorf("close the upgraded index copy: %w", err)
+	}
+	return nil
 }
 
 // copySnapshot writes the index snapshot at snapshot to path, a new file.
