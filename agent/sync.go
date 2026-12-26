@@ -136,6 +136,15 @@ type peerSession struct {
 	// holds at each of them.
 	landedMu sync.Mutex
 	landed   map[string]struct{}
+	// placeMu makes the look at a destination, what is kept of it and the
+	// rename onto it one step among the uploads of the session.
+	placeMu sync.Mutex
+}
+
+// conflictPath is where this run preserves the version of path which lost.
+func (sess *peerSession) conflictPath(path string) string {
+	run := "run-" + strconv.FormatInt(sess.receiverRunID, 10)
+	return filepath.ToSlash(filepath.Join(ConflictsDirName, run, path))
 }
 
 // sessionEntry is one path's state across the session: the
@@ -582,7 +591,7 @@ func (r *peerSyncRouter) planSession(ctx context.Context, sess *peerSession, ent
 		entry.disposition = disp
 		sess.dispositions[e.Path] = entry
 	}
-	if err := r.preStageCopyFromExisting(sess); err != nil {
+	if err := r.preStageCopyFromExisting(ctx, sess); err != nil {
 		return syncproto.PlanResponse{}, fmt.Errorf("pre-stage copy-from-existing: %w", err)
 	}
 	defer r.fillFolderHashes(ctx, sess.volumeID, sess.receiverRunID)
@@ -1081,8 +1090,8 @@ func (r *peerSyncRouter) replacesOwnDelivery(ctx context.Context, sess *peerSess
 // price of preserving the index's "paths are independent observations
 // of content" invariant.
 //
-// When the source path is gone from disk (drift between the index
-// observation and the sync) the entry is silently downgraded to
+// When the source path is gone from disk or has other content (drift between the
+// index observation and the sync) the entry is silently downgraded to
 // Transfer: the response builder later picks up the corrected
 // disposition, and the initiator uploads the bytes in the same
 // /plan→/verify cycle. Any other I/O error aborts the plan
@@ -1090,7 +1099,7 @@ func (r *peerSyncRouter) replacesOwnDelivery(ctx context.Context, sess *peerSess
 // materialised — partial mutation of the receiver volume is worse
 // than no mutation when /plan is going to fail, and rolling back
 // only the bytes this pre-stage actually wrote is bounded and safe.
-func (r *peerSyncRouter) preStageCopyFromExisting(sess *peerSession) error {
+func (r *peerSyncRouter) preStageCopyFromExisting(ctx context.Context, sess *peerSession) error {
 	histRoot := filepath.Join(sess.volume.Path, HistoryDirName, "run-"+strconv.FormatInt(sess.receiverRunID, 10))
 	var materialised []string
 	// preserved tracks out-of-band files we moved to history so that a
@@ -1145,8 +1154,8 @@ func (r *peerSyncRouter) preStageCopyFromExisting(sess *peerSession) error {
 			rollback()
 			return fmt.Errorf("stat dst %s: %w", relPath, err)
 		}
-		if err := copyFileToPath(srcAbs, dstAbs, sess.incomingDir(), entry.mtimeNs); err != nil {
-			if errors.Is(err, os.ErrNotExist) {
+		if err := copyFileToPath(srcAbs, dstAbs, sess.incomingDir(), entry.mtimeNs, entry.blake3, r.placeAt(ctx, sess, relPath)); err != nil {
+			if errors.Is(err, os.ErrNotExist) || errors.Is(err, errSourceChanged) {
 				entry.disposition = syncproto.DispositionTransfer
 				entry.copyFromPath = ""
 				continue
@@ -1159,6 +1168,9 @@ func (r *peerSyncRouter) preStageCopyFromExisting(sess *peerSession) error {
 	return nil
 }
 
+// errSourceChanged marks a copy whose source has other content than asked for.
+var errSourceChanged = errors.New("the source has other content by now")
+
 // copyFileToPath copies srcAbs to dstAbs via a tempfile in the incoming
 // folder + atomic rename. The destination inherits the source's file mode so a
 // dedup'd file isn't surprisingly less readable than the original
@@ -1167,8 +1179,9 @@ func (r *peerSyncRouter) preStageCopyFromExisting(sess *peerSession) error {
 // claim, zero means "don't touch") so a subsequent `squirrel index`
 // run on the receiver doesn't trip its mtime heuristic and rehash the
 // file for no reason. Returns os.ErrNotExist when srcAbs is missing
-// so the caller can downgrade the disposition to Transfer.
-func copyFileToPath(srcAbs, dstAbs, incoming string, mtimeNs int64) error {
+// so the caller can downgrade the disposition to Transfer, and errSourceChanged
+// when the bytes read differ from a given want.
+func copyFileToPath(srcAbs, dstAbs, incoming string, mtimeNs int64, want []byte, place placement) error {
 	src, err := os.Open(srcAbs)
 	if err != nil {
 		return err
@@ -1187,10 +1200,16 @@ func copyFileToPath(srcAbs, dstAbs, incoming string, mtimeNs int64) error {
 	}
 	tmpPath := tmp.Name()
 	cleanup := func() { _ = os.Remove(tmpPath) }
-	if _, err := io.Copy(tmp, src); err != nil {
+	hasher := blake3.New()
+	if _, err := io.Copy(io.MultiWriter(tmp, hasher), src); err != nil {
 		_ = tmp.Close()
 		cleanup()
 		return fmt.Errorf("copy bytes: %w", err)
+	}
+	if want != nil && !bytesEqual(hasher.Sum(nil), want) {
+		_ = tmp.Close()
+		cleanup()
+		return errSourceChanged
 	}
 	// Apply mode bits on the open fd before fsync so the inode-metadata
 	// flush picks them up. chmod-after-close would persist a value the
@@ -1225,7 +1244,7 @@ func copyFileToPath(srcAbs, dstAbs, incoming string, mtimeNs int64) error {
 			return fmt.Errorf("set mtime: %w", err)
 		}
 	}
-	if err := publishTemp(tmpPath, dstAbs, mtimeNs); err != nil {
+	if err := publishTemp(tmpPath, dstAbs, mtimeNs, place); err != nil {
 		cleanup()
 		return err
 	}
@@ -1313,10 +1332,9 @@ func downgradeToConflict(entry *sessionEntry) {
 //     path, and name that path in the freeze.
 func (r *peerSyncRouter) preStageConflicts(ctx context.Context, sess *peerSession) error {
 	ctx = context.WithoutCancel(ctx)
-	confSubdir := filepath.Join(ConflictsDirName, "run-"+strconv.FormatInt(sess.receiverRunID, 10))
 	for _, path := range sess.conflictOrder {
 		entry := sess.dispositions[path]
-		preservedRel := filepath.ToSlash(filepath.Join(confSubdir, path))
+		preservedRel := sess.conflictPath(path)
 		// Re-hash the still-live bytes before moving them. classify (or
 		// the supersede downgrade) recorded priorRow.Blake3 from the
 		// index; if the on-disk bytes drifted out-of-band the preserved
@@ -1658,6 +1676,7 @@ func (r *peerSyncRouter) finalizeFailedClose(ctx context.Context, runID int64, c
 // success, and finalises the receiver-side runs row. It returns the number of
 // file rows written, which is below the plan size where paths were dropped.
 func (r *peerSyncRouter) closeSession(ctx context.Context, sess *peerSession, status string, failedPaths []string) (int, error) {
+	defer r.fillFolderHashes(ctx, sess.volumeID, sess.receiverRunID)
 	committed, err := r.commitFiles(ctx, sess, status, failedPaths)
 	if err != nil {
 		return committed, err

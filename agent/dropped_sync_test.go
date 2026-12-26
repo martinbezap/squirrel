@@ -40,6 +40,9 @@ type droppedPair struct {
 	// The connection goes with the reply to /plan or to an upload, or loses the
 	// one call to /verify.
 	dropAtPlan, dropAfterUpload, loseVerify atomic.Bool
+	// before holds, per path of a call, what happens on the hub ahead of the
+	// next such calls, one entry each.
+	before map[string][]func()
 }
 
 func newDroppedPair(t *testing.T) *droppedPair {
@@ -79,6 +82,12 @@ func openNamedStore(t *testing.T, name string) *store.Store {
 }
 
 func (p *droppedPair) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	for prefix, queue := range p.before {
+		if len(queue) > 0 && strings.HasPrefix(req.URL.Path, prefix) {
+			p.before[prefix] = queue[1:]
+			queue[0]()
+		}
+	}
 	if p.lost.Load() {
 		http.Error(w, "connection lost", http.StatusBadGateway)
 		return

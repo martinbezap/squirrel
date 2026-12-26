@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -59,7 +60,7 @@ func (r *peerSyncRouter) handlePutContent(w http.ResponseWriter, req *http.Reque
 	}
 	stalls := stallReader{ReadCloser: req.Body, conn: http.NewResponseController(w), limit: r.silenceLimit}
 	body := http.MaxBytesReader(w, stalls, size)
-	if err := r.materializeContent(sess, digest, targets, size, body); err != nil {
+	if err := r.materializeContent(req.Context(), sess, digest, targets, size, body); err != nil {
 		writeError(w, contentErrorStatus(err), err.Error())
 		return
 	}
@@ -197,15 +198,15 @@ func contentErrorStatus(err error) int {
 // copies it to any remaining ones. The stream is written once and hashed
 // in the same pass, so the digest covers exactly the bytes that reached
 // the disk rather than a later re-read of them.
-func (r *peerSyncRouter) materializeContent(sess *peerSession, digest []byte, targets []string, size int64, body io.Reader) error {
+func (r *peerSyncRouter) materializeContent(ctx context.Context, sess *peerSession, digest []byte, targets []string, size int64, body io.Reader) error {
 	primary := filepath.Join(sess.volume.Path, targets[0])
-	if err := streamToPath(primary, sess.incomingDir(), body, digest, size, sess.dispositions[targets[0]].mtimeNs); err != nil {
+	if err := streamToPath(primary, sess.incomingDir(), body, digest, size, sess.dispositions[targets[0]].mtimeNs, r.placeAt(ctx, sess, targets[0])); err != nil {
 		return fmt.Errorf("receive %s: %w", targets[0], err)
 	}
 	sess.markLanded(targets[0])
 	for _, rel := range targets[1:] {
 		dst := filepath.Join(sess.volume.Path, rel)
-		if err := copyFileToPath(primary, dst, sess.incomingDir(), sess.dispositions[rel].mtimeNs); err != nil {
+		if err := copyFileToPath(primary, dst, sess.incomingDir(), sess.dispositions[rel].mtimeNs, digest, r.placeAt(ctx, sess, rel)); err != nil {
 			return fmt.Errorf("materialise %s from %s: %w", rel, targets[0], err)
 		}
 		sess.markLanded(rel)
@@ -215,14 +216,14 @@ func (r *peerSyncRouter) materializeContent(sess *peerSession, digest []byte, ta
 
 // streamToPath writes body to a temp file in the incoming folder, verifies the
 // bytes hash to want and are exactly size long, and only then renames the
-// temp into place. A body that is short, long, or hashes differently
+// temp into place, as place allows. A body that is short, long, or hashes differently
 // leaves the destination untouched — the refuse-over-wrong-write
 // invariant, applied to the one place a peer's bytes enter the volume.
 //
 // The durability discipline (chmod and fsync on the open fd, mtime after
 // close, rename last) mirrors copyFileToPath, for the same reasons
 // documented there.
-func streamToPath(dstAbs, incoming string, body io.Reader, want []byte, size, mtimeNs int64) error {
+func streamToPath(dstAbs, incoming string, body io.Reader, want []byte, size, mtimeNs int64, place placement) error {
 	if err := os.MkdirAll(filepath.Dir(dstAbs), 0o755); err != nil {
 		return fmt.Errorf("mkdir dest dir: %w", err)
 	}
@@ -248,7 +249,7 @@ func streamToPath(dstAbs, incoming string, body io.Reader, want []byte, size, mt
 		cleanup()
 		return err
 	}
-	if err := finalizeTemp(tmp, tmpPath, dstAbs, mtimeNs); err != nil {
+	if err := finalizeTemp(tmp, tmpPath, dstAbs, mtimeNs, place); err != nil {
 		cleanup()
 		return err
 	}
@@ -272,7 +273,7 @@ func verifyReceived(got, want []byte, written, size int64) error {
 // finalizeTemp applies mode, flushes, stamps mtime, and renames the temp
 // file over its destination. It takes ownership of closing tmp; the
 // caller removes tmpPath on any returned error.
-func finalizeTemp(tmp *os.File, tmpPath, dstAbs string, mtimeNs int64) error {
+func finalizeTemp(tmp *os.File, tmpPath, dstAbs string, mtimeNs int64, place placement) error {
 	if err := tmp.Chmod(receivedFileMode); err != nil {
 		_ = tmp.Close()
 		return fmt.Errorf("chmod temp: %w", err)
@@ -290,5 +291,5 @@ func finalizeTemp(tmp *os.File, tmpPath, dstAbs string, mtimeNs int64) error {
 			return fmt.Errorf("set mtime: %w", err)
 		}
 	}
-	return publishTemp(tmpPath, dstAbs, mtimeNs)
+	return publishTemp(tmpPath, dstAbs, mtimeNs, place)
 }

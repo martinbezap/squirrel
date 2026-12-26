@@ -313,7 +313,7 @@ func TestPublishTempAcrossDevices(t *testing.T) {
 	}
 	there := otherDevice(t, filepath.Dir(tmp))
 	dst := filepath.Join(there, "a.bin")
-	if err := publishTemp(tmp, dst, plannedMtimeNs); err != nil {
+	if err := publishTemp(tmp, dst, plannedMtimeNs, func(rename func() error) error { return rename() }); err != nil {
 		t.Fatal(err)
 	}
 	info, err := os.Stat(dst)
