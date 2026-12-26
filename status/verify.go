@@ -100,7 +100,8 @@ func (j verifyJudge) overdue(ctx context.Context, line *VerifyFailure, volumeID 
 		return false, err
 	}
 	checked, ever := j.history.Checked[line.Destination]
-	if j.now.Sub(time.Unix(0, max(synced, checked))) <= j.cfg.VerifyWarnAfter(line.Destination) {
+	limit := j.cfg.VerifyWarnAfter(line.Destination)
+	if j.within(limit, synced) || j.within(limit, checked) {
 		return false, nil
 	}
 	holds, err := j.store.DestinationHoldsFreedFile(ctx, volumeID, line.Destination)
@@ -112,6 +113,13 @@ func (j verifyJudge) overdue(ctx context.Context, line *VerifyFailure, volumeID 
 		line.Ago = *ageSince(checked, j.now)
 	}
 	return true, nil
+}
+
+// within reports whether atNs is at most limit away from now. A clock that was
+// ahead leaves times in the future, and one far off says nothing about when the
+// check or sync ran.
+func (j verifyJudge) within(limit time.Duration, atNs int64) bool {
+	return j.now.Sub(time.Unix(0, atNs)).Abs() <= limit
 }
 
 // dateFleet sets LAST VERIFIED of the fleet places. A destination `verify` runs

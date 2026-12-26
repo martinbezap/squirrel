@@ -183,6 +183,20 @@ func TestBuildOverdueCheck(t *testing.T) {
 			f.synced(31 * day)
 			f.synced(day)
 		}, neverLine},
+		{"checked while the clock was two years ahead", func(f freedFixture) {
+			f.synced(100 * day)
+			f.checked(-730 * day)
+		}, "disk: holds freed files, last successful check 0s ago: run `squirrel verify disk`"},
+		{"synced while the clock was two years ahead", func(f freedFixture) { f.synced(-730 * day) }, neverLine},
+		{"checked again since the clock was ahead", func(f freedFixture) {
+			f.synced(-730 * day)
+			f.checked(-730 * day)
+			f.checked(0)
+		}, ""},
+		{"checked while the clock was minutes ahead", func(f freedFixture) {
+			f.synced(100 * day)
+			f.checked(-10 * time.Minute)
+		}, ""},
 		{"no successful sync", func(f freedFixture) {
 			f.syncRun(f.volID, "disk", store.RunStatusFailed, 31*day)
 		}, ""},
