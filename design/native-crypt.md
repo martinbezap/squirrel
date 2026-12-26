@@ -364,8 +364,10 @@ equal it.
   upload record names the run that found the copy gone or changed,
   `loss_acknowledged_at_ns` when an operator acknowledged that. An acknowledged
   loss raises no alarm, is no finding of a pass and never counts as a copy.
-  Stamping a verification ends both, so losing the copy again is a new loss
-  (tested).
+  Only stamping a verification ends both, so losing the copy again is a new loss
+  (tested). A file a pass can't check against a loss on record is a finding, or
+  named as acknowledged; a record without a fingerprint takes no stamp, so its
+  loss stays (tested).
   - `verify ack` acknowledges every loss of the destination at once, and only
     when a finished `verify` reported each one. A pass writes its audit entry
     after its findings, so a loss that a push found, or a pass that hangs or
@@ -381,8 +383,6 @@ equal it.
     went since the pass read it stays lost (tested). It also stamps a record
     only while it carries the loss it carried when the pass listed it, so a
     first loss recorded meanwhile stands (tested).
-  - A record without a fingerprint takes no stamp, so a pass that finds its
-    file at the recorded size forgets the loss (tested).
 - **A clean pass keeps the alarm over an unconfirmed copy.** It clears no alarm
   while a record nobody acknowledged is lost, or has a fingerprint and no
   verified mark. The statement that clears judges that (tested).

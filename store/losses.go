@@ -25,13 +25,10 @@ var (
 const lossReported = `EXISTS (SELECT 1 FROM runs_audit a WHERE a.run_id = lost_run_id AND a.transition = ?1)`
 
 // Loss says what recording a loss met. Neither field is set where no such
-// record is left, or where the loss is one no finished verify pass reported.
+// record is left.
 type Loss struct {
 	// Acknowledged is set when an operator acknowledged the loss.
 	Acknowledged bool
-	// Reported is set when a finished verify pass had reported the loss before,
-	// which an acknowledged one was too.
-	Reported bool
 	// Raised is set when this call latched the alarm.
 	Raised bool
 }
@@ -63,8 +60,8 @@ func (s *Store) loseUpload(ctx context.Context, t uploadTable, id int64, alarm D
 		        OR ?5 AND loss_acknowledged_at_ns IS NULL AND NOT `+lossReported+`
 		      THEN ?2 ELSE lost_run_id END
 		WHERE `+t.uploaded+` = ?3 AND destination = ?4
-		RETURNING loss_acknowledged_at_ns IS NOT NULL, `+lossReported+`
-	`, TransitionVerifyDestination, alarm.RaisedRunID, id, alarm.Destination, byVerify).Scan(&loss.Acknowledged, &loss.Reported)
+		RETURNING loss_acknowledged_at_ns IS NOT NULL
+	`, TransitionVerifyDestination, alarm.RaisedRunID, id, alarm.Destination, byVerify).Scan(&loss.Acknowledged)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Loss{}, nil
 	}
@@ -80,28 +77,6 @@ func (s *Store) loseUpload(ctx context.Context, t uploadTable, id int64, alarm D
 		return Loss{}, fmt.Errorf("commit losing %s %d: %w", t.name, id, err)
 	}
 	return loss, nil
-}
-
-// ForgetRemoteObjectLoss ends the loss of a record without a fingerprint whose
-// file a verify pass found at its place again. listed is the record as the pass
-// read it: a loss recorded since then stays.
-func (s *Store) ForgetRemoteObjectLoss(ctx context.Context, listed RemoteObject) error {
-	return s.forgetUploadLoss(ctx, objectRecords, listed.ContentID, listed.Destination, listed.LostRunID)
-}
-
-// ForgetRemotePackLoss is ForgetRemoteObjectLoss for a pack.
-func (s *Store) ForgetRemotePackLoss(ctx context.Context, listed RemotePack) error {
-	return s.forgetUploadLoss(ctx, packRecords, listed.PackID, listed.Destination, listed.LostRunID)
-}
-
-func (s *Store) forgetUploadLoss(ctx context.Context, t uploadTable, id int64, destination string, listedLoss sql.NullInt64) error {
-	if _, err := s.db.ExecContext(ctx, `
-		UPDATE `+t.name+` SET lost_run_id = NULL, loss_acknowledged_at_ns = NULL
-		WHERE `+t.uploaded+` = ? AND destination = ? AND lost_run_id IS ?
-	`, id, destination, listedLoss); err != nil {
-		return fmt.Errorf("forget loss of %s %d on %q: %w", t.name, id, destination, err)
-	}
-	return nil
 }
 
 // markUploadVerified stamps a record and ends its loss. It leaves a record

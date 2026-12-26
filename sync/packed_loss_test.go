@@ -106,9 +106,10 @@ func TestAnAcknowledgedPackedLossRaisesNoMoreAlarms(t *testing.T) {
 	}
 }
 
-// TestAnAcknowledgedUnreadableCopyFailsNoPass: a lost copy that is there again
-// but can't be read stays known.
-func TestAnAcknowledgedUnreadableCopyFailsNoPass(t *testing.T) {
+// TestAnAcknowledgedUnreadableCopyRaisesNoAlarm: a lost copy that is there
+// again but can't be read fails the pass, as any unreadable file does, and
+// stays known.
+func TestAnAcknowledgedUnreadableCopyRaisesNoAlarm(t *testing.T) {
 	f := freed(t, "1B", false)
 	putBack := f.loseArtifacts(t)
 	f.verifyLost(t, false)
@@ -116,10 +117,10 @@ func TestAnAcknowledgedUnreadableCopyFailsNoPass(t *testing.T) {
 	putBack()
 	unreadable(t, f.objectPath("alpha"))
 
-	rep := f.verifyLost(t, true)
+	rep, err := VerifyRemote(context.Background(), f.store, f.pair.Destination)
 
-	if known(rep) != 1 {
-		t.Errorf("verify = %+v, want the loss named", rep)
+	if err == nil || !rep.Clean() || known(rep) != 1 {
+		t.Errorf("verify = %+v, %v; want the pass failed and the loss named", rep, err)
 	}
 	f.wantAlarm(t, false)
 }
@@ -425,10 +426,10 @@ func TestASyncAfterWithdrawnProofsRaisesTheAlarm(t *testing.T) {
 	}
 }
 
-// TestALostCopyWithoutAFingerprintComesBack: on a server that hashes nothing, a
-// lost file that is there again at its recorded size is back, so that losing it
-// once more is a new loss. At another size it is changed.
-func TestALostCopyWithoutAFingerprintComesBack(t *testing.T) {
+// TestALostCopyWithoutAFingerprintStaysLost: on a server that hashes nothing,
+// no pass can confirm a lost file that is there again, so it is a finding until
+// `verify ack` and known as acknowledged after that.
+func TestALostCopyWithoutAFingerprintStaysLost(t *testing.T) {
 	for name, threshold := range packedShapes {
 		t.Run(name, func(t *testing.T) {
 			f := setupNativeContentFixture(t, sftpContentNoPrograms, threshold)
@@ -438,45 +439,24 @@ func TestALostCopyWithoutAFingerprintComesBack(t *testing.T) {
 			offloadFile(t, f.store, f.volumeID(t), f.src, "a.txt")
 			putBack := f.loseArtifacts(t)
 			f.verifyLost(t, false)
-			f.ack(t)
 			putBack()
 
-			if rep := f.verifyLost(t, true); known(rep) != 0 || rep.Pending+rep.PacksPending != 1 {
-				t.Fatalf("verify = %+v, want the file back and pending", rep)
+			if rep := f.verifyLost(t, false); len(rep.Mismatched)+len(rep.PackMismatched) != 1 {
+				t.Errorf("verify = %+v, want the copy unconfirmed", rep)
 			}
-			f.loseArtifacts(t)
-			if rep := f.verifyLost(t, false); !rep.AlarmRaised {
-				t.Fatalf("verify = %+v, want the new loss raised", rep)
+			f.ack(t)
+
+			if rep := f.verifyLost(t, true); known(rep) != 1 || rep.Pending+rep.PacksPending != 0 {
+				t.Errorf("verify = %+v, want the loss known", rep)
 			}
+			f.wantAlarm(t, false)
 		})
 	}
-	t.Run("at another size", func(t *testing.T) {
-		f := setupNativeContentFixture(t, sftpContentNoPrograms, "1B")
-		f.write(t, "a.txt", "alpha")
-		f.index(t)
-		f.mustPush(t)
-		offloadFile(t, f.store, f.volumeID(t), f.src, "a.txt")
-		if err := os.Chmod(f.objectPath("alpha"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(f.objectPath("alpha"), []byte("alp"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		f.mustPush(t)
-		f.ackRefused(t)
-
-		rep := f.verifyLost(t, false)
-
-		if len(rep.Mismatched) != 1 || rep.Mismatched[0].Algo != "size" {
-			t.Errorf("verify = %+v, want the size named", rep)
-		}
-		f.ack(t)
-	})
 }
 
 // TestALossNoPassCanRecheckCanBeAcknowledged: a sync finds a file gone, and it
-// is back before a pass that can't hash it. The pass reports the loss once, so
-// that `verify ack` can end the alarm.
+// is back before a pass that can't hash it. Every pass reports the loss, until
+// `verify ack` ends the alarm.
 func TestALossNoPassCanRecheckCanBeAcknowledged(t *testing.T) {
 	f := setupNativeContentFixture(t, sftpContent, "1B")
 	f.write(t, "a.txt", "alpha")
@@ -488,13 +468,12 @@ func TestALossNoPassCanRecheckCanBeAcknowledged(t *testing.T) {
 	putBack()
 	f.pair.Destination.HashAlgo = "sha1"
 
-	if rep := f.verifyLost(t, false); len(rep.Mismatched) != 1 || rep.Mismatched[0].Algo != "" {
-		t.Errorf("verify = %+v, want the loss reported as unconfirmed", rep)
+	for range 2 {
+		if rep := f.verifyLost(t, false); len(rep.Mismatched) != 1 || rep.Mismatched[0].Algo != "" {
+			t.Errorf("verify = %+v, want the loss reported as unconfirmed", rep)
+		}
 	}
 
-	if rep := f.verifyLost(t, true); rep.Unchecked != 1 || rep.AlarmKept == "" {
-		t.Errorf("verify = %+v, want the reported loss unchecked and the alarm kept", rep)
-	}
 	f.ack(t)
 	if rep := f.verifyLost(t, true); known(rep) != 1 || rep.Unchecked != 0 {
 		t.Errorf("verify = %+v, want the loss known", rep)

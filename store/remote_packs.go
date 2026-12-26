@@ -140,12 +140,11 @@ func (s *Store) GetRemotePack(ctx context.Context, packID int64, destination str
 	return p, err
 }
 
-// RemotePackRecord pairs an upload record with its pack's key and size; the
+// RemotePackRecord pairs an upload record with its pack key; the
 // destination-side pack file is named by the lowercase hex of PackKey.
 type RemotePackRecord struct {
 	RemotePack
-	PackKey   []byte
-	SizeBytes int64
+	PackKey []byte
 }
 
 // ListRemotePacks returns every upload record for the destination with the
@@ -154,8 +153,7 @@ type RemotePackRecord struct {
 func (s *Store) ListRemotePacks(ctx context.Context, destination string) ([]RemotePackRecord, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT r.pack_id, r.destination, r.uploaded_run_id,
-		       r.checksum_algo, r.checksum, r.verified_at_ns, r.lost_run_id, COALESCE(r.key_fingerprints, ''),
-		       p.pack_key, p.size_bytes
+		       r.checksum_algo, r.checksum, r.verified_at_ns, r.lost_run_id, COALESCE(r.key_fingerprints, ''), p.pack_key
 		FROM remote_packs r
 		JOIN packs p ON p.id = r.pack_id
 		WHERE r.destination = ?
@@ -170,7 +168,7 @@ func (s *Store) ListRemotePacks(ctx context.Context, destination string) ([]Remo
 		var r RemotePackRecord
 		var fingerprints string
 		if err := rows.Scan(&r.PackID, &r.Destination, &r.UploadedRunID,
-			&r.ChecksumAlgo, &r.Checksum, &r.VerifiedAtNs, &r.LostRunID, &fingerprints, &r.PackKey, &r.SizeBytes); err != nil {
+			&r.ChecksumAlgo, &r.Checksum, &r.VerifiedAtNs, &r.LostRunID, &fingerprints, &r.PackKey); err != nil {
 			return nil, fmt.Errorf("scan remote pack row: %w", err)
 		}
 		r.KeyFingerprints = decodeFingerprints(fingerprints)

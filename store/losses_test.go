@@ -23,7 +23,7 @@ func TestAStampLeavesALossRecordedSinceItsRecordWasListed(t *testing.T) {
 		t.Fatal(err)
 	}
 	alarm := DestinationAlarm{Destination: "offsite", Kind: AlarmKindVerifyMismatch, Detail: "gone", RaisedRunID: runID}
-	if loss, err := s.LoseRemoteObject(ctx, contentID, alarm, false); err != nil || !loss.Raised || loss.Reported {
+	if loss, err := s.LoseRemoteObject(ctx, contentID, alarm, false); err != nil || !loss.Raised {
 		t.Fatalf("LoseRemoteObject = %+v, %v; want a new loss that raises", loss, err)
 	}
 

@@ -86,6 +86,8 @@ with a warning, and every fingerprint stays **pending**:
 - `verify` counts the files as `pending`, and notices only the ones that are
   gone. `status` still takes such a pass as a successful check, though it read
   nothing;
+- a lost object or pack that returns there stays lost, since no pass can confirm
+  it, and `squirrel verify ack <destination>` ends the alarm;
 - [`squirrel restore`](/squirrel/guides/restore/) still checks every file it
   brings back against its BLAKE3.
 
@@ -120,14 +122,16 @@ Per recorded object or pack:
   that it is there;
 - one an sftp server **cannot hash this pass** — its hash command is gone, or the
   file was fingerprinted under another `hash_algo` — is counted as `unchecked`:
-  neither re-confirmed nor a finding. Where a sync found it gone and no pass has
-  reported that yet, it is a finding: `recorded as lost, and this pass could not
-  confirm that it is back`;
-- one still gone or changed whose loss you
-  [acknowledged](#acknowledging-a-lost-object-or-pack) is named as such and
-  counted as `acknowledged`, not as a finding;
+  neither re-confirmed nor a finding;
 - a **mismatch or missing file** prints one loud line and exits non-zero — that
   is potential corruption or tampering.
+
+An object or pack found gone or changed stays **lost** until a `verify` confirms
+it by its fingerprint. Until then every pass that finds a file it can't check
+against the fingerprint reports it, as `recorded as lost, and this pass could not
+confirm that it is back`. Once you
+[acknowledged](#acknowledging-a-lost-object-or-pack) the loss, a pass names it
+and counts it as `acknowledged`, not as a finding.
 
 For such a finding squirrel leaves the destination as it is and keeps the
 recorded fingerprint, for inspection and for the next comparison. The object or
@@ -449,8 +453,8 @@ of every object and pack it covers, and prints one line for each. From then on:
   does not fail because of them;
 - they raise no alarm again, and they never count for
   [`offload`](/squirrel/guides/offloading/);
-- a copy that is back counts again from the next `verify`, and losing it once
-  more raises the alarm.
+- a copy that a `verify` confirms by its fingerprint counts again, and losing it
+  once more raises the alarm.
 
 It acknowledges only what a finished `verify` has reported. Where the destination
 lost more since then, for example because a sync found a loss after you read the

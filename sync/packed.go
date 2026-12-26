@@ -265,19 +265,13 @@ func (h *packedHandler) rootFile(r store.RecordedUpload) (string, int64) {
 	if r.PackID != 0 {
 		name = packName(h.art.names, r.Key)
 	}
-	return name, storedSize(h.dest, r.PackID != 0, size)
-}
-
-// storedSize is the size the file of an object or pack has on dest, given the
-// size of the object's content or of the pack.
-func storedSize(dest *config.Destination, pack bool, size int64) int64 {
 	switch {
-	case !dest.Encrypted:
-		return size
-	case pack:
-		return sealedSize(size)
+	case !h.dest.Encrypted:
+		return name, size
+	case r.PackID != 0:
+		return name, sealedSize(size)
 	}
-	return sealedSize(paddedSize(size))
+	return name, sealedSize(paddedSize(size))
 }
 
 // withdrawUnderAlarm records each lacking object and pack as lost, which

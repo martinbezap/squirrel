@@ -58,12 +58,11 @@ func (s *Store) InsertRemoteObject(ctx context.Context, o RemoteObject) error {
 	return nil
 }
 
-// RemoteObjectRecord pairs an upload record with its content's hash and size;
-// the destination-side object key is the lowercase hex of Blake3.
+// RemoteObjectRecord pairs an upload record with its content hash; the
+// destination-side object key is the lowercase hex of Blake3.
 type RemoteObjectRecord struct {
 	RemoteObject
-	Blake3    []byte
-	SizeBytes int64
+	Blake3 []byte
 }
 
 // ListRemoteObjects returns every upload record for the destination with
@@ -72,8 +71,7 @@ type RemoteObjectRecord struct {
 func (s *Store) ListRemoteObjects(ctx context.Context, destination string) ([]RemoteObjectRecord, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT r.content_id, r.destination, r.uploaded_run_id,
-		       r.checksum_algo, r.checksum, r.verified_at_ns, r.lost_run_id, COALESCE(r.key_fingerprints, ''),
-		       c.blake3, c.size_bytes
+		       r.checksum_algo, r.checksum, r.verified_at_ns, r.lost_run_id, COALESCE(r.key_fingerprints, ''), c.blake3
 		FROM remote_objects r
 		JOIN contents c ON c.id = r.content_id
 		WHERE r.destination = ?
@@ -88,7 +86,7 @@ func (s *Store) ListRemoteObjects(ctx context.Context, destination string) ([]Re
 		var r RemoteObjectRecord
 		var fingerprints string
 		if err := rows.Scan(&r.ContentID, &r.Destination, &r.UploadedRunID,
-			&r.ChecksumAlgo, &r.Checksum, &r.VerifiedAtNs, &r.LostRunID, &fingerprints, &r.Blake3, &r.SizeBytes); err != nil {
+			&r.ChecksumAlgo, &r.Checksum, &r.VerifiedAtNs, &r.LostRunID, &fingerprints, &r.Blake3); err != nil {
 			return nil, fmt.Errorf("scan remote object row: %w", err)
 		}
 		r.KeyFingerprints = decodeFingerprints(fingerprints)

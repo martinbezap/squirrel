@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"path"
 	"slices"
-	"strconv"
 
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/keys"
@@ -468,7 +467,6 @@ type artifact struct {
 	key            []byte
 	dir, name      string // of its file under the root
 	algo, checksum sql.NullString
-	storedSize     int64
 	lossOnRecord   bool // when the pass listed it
 
 	missing           *[]string
@@ -479,51 +477,49 @@ type artifact struct {
 	lose     func(context.Context) (store.Loss, error)
 	withdraw func(context.Context) error
 	stamp    func(context.Context) (bool, error)
-	forget   func(context.Context) error
 }
 
 func (p *packedPass) objectArtifact(row store.RemoteObjectRecord) artifact {
 	return artifact{
 		key: row.Blake3, dir: ObjectsDirName, name: p.names.object(row.Blake3), algo: row.ChecksumAlgo, checksum: row.Checksum,
-		storedSize: storedSize(p.dest, false, row.SizeBytes), lossOnRecord: row.LostRunID.Valid,
-		missing: &p.rep.Missing, mismatched: &p.rep.Mismatched, acknowledged: &p.rep.Acknowledged,
+		lossOnRecord: row.LostRunID.Valid,
+		missing:      &p.rep.Missing, mismatched: &p.rep.Mismatched, acknowledged: &p.rep.Acknowledged,
 		pending: &p.rep.Pending, verified: &p.rep.Verified,
 		lose:     func(ctx context.Context) (store.Loss, error) { return p.loseObject(ctx, row) },
 		withdraw: func(ctx context.Context) error { return p.withdrawObject(ctx, row) },
 		stamp: func(ctx context.Context) (bool, error) {
 			return p.s.MarkRemoteObjectVerified(ctx, row.RemoteObject, store.NowNs())
 		},
-		forget: func(ctx context.Context) error { return p.s.ForgetRemoteObjectLoss(ctx, row.RemoteObject) },
 	}
 }
 
 func (p *packedPass) packArtifact(row store.RemotePackRecord) artifact {
 	return artifact{
 		key: row.PackKey, dir: PacksDirName, name: p.names.pack(row.PackKey), algo: row.ChecksumAlgo, checksum: row.Checksum,
-		storedSize: storedSize(p.dest, true, row.SizeBytes), lossOnRecord: row.LostRunID.Valid,
-		missing: &p.rep.PacksMissing, mismatched: &p.rep.PackMismatched, acknowledged: &p.rep.PacksAcknowledged,
+		lossOnRecord: row.LostRunID.Valid,
+		missing:      &p.rep.PacksMissing, mismatched: &p.rep.PackMismatched, acknowledged: &p.rep.PacksAcknowledged,
 		pending: &p.rep.PacksPending, verified: &p.rep.PacksVerified,
 		lose:     func(ctx context.Context) (store.Loss, error) { return p.losePack(ctx, row) },
 		withdraw: func(ctx context.Context) error { return p.withdrawPack(ctx, row) },
 		stamp: func(ctx context.Context) (bool, error) {
 			return p.s.MarkRemotePackVerified(ctx, row.RemotePack, store.NowNs())
 		},
-		forget: func(ctx context.Context) error { return p.s.ForgetRemotePackLoss(ctx, row.RemotePack) },
 	}
 }
 
 // judge applies what the destination holds of an artifact to its record and
-// the report. One with a loss on record is back once this pass confirms it, and
-// is lost, or known as acknowledged, until then.
+// the report. A loss on record ends once this pass confirms the copy by its
+// checksum, and is a finding, or known as acknowledged, until then.
 func (p *packedPass) judge(ctx context.Context, src transportChecksums, got artifactChecksums, a artifact) error {
 	hashes, found := got.byName[a.name]
 	switch {
 	case !found:
 		return p.finding(ctx, a, func() { *a.missing = append(*a.missing, hex.EncodeToString(a.key)) })
-	case got.failed[a.name]:
-		return p.judgeUnread(ctx, a)
 	case got.unchecked[a.name] && a.lossOnRecord:
-		return p.judgeUnhashed(ctx, got.sizes[a.name], a)
+		return p.unconfirmed(ctx, a)
+	case got.failed[a.name]:
+		countUnchecked(p.rep, a.algo.Valid, a.pending)
+		return a.withdraw(ctx)
 	case got.unchecked[a.name]:
 		countUnchecked(p.rep, a.algo.Valid, a.pending)
 		return nil
@@ -533,7 +529,7 @@ func (p *packedPass) judge(ctx context.Context, src transportChecksums, got arti
 	}
 	switch {
 	case !a.algo.Valid && a.lossOnRecord:
-		return p.judgeUnhashed(ctx, got.sizes[a.name], a)
+		return p.unconfirmed(ctx, a)
 	case !a.algo.Valid:
 		*a.pending++
 		return nil
@@ -553,7 +549,7 @@ func (p *packedPass) stamp(ctx context.Context, src transportChecksums, size int
 			return err
 		}
 		if !there {
-			return p.mismatch(ctx, a, RemoteObjectMismatch{Hash: hex.EncodeToString(a.key)})
+			return p.unconfirmed(ctx, a)
 		}
 	}
 	stamped, err := a.stamp(ctx)
@@ -572,73 +568,27 @@ func (p *packedPass) finding(ctx context.Context, a artifact, report func()) err
 	case err != nil:
 		return err
 	case loss.Acknowledged:
-		p.acknowledged(a)
+		*a.acknowledged = append(*a.acknowledged, hex.EncodeToString(a.key))
 	default:
 		report()
 	}
 	return nil
 }
 
-func (p *packedPass) acknowledged(a artifact) {
-	*a.acknowledged = append(*a.acknowledged, hex.EncodeToString(a.key))
-}
-
 func (p *packedPass) mismatch(ctx context.Context, a artifact, m RemoteObjectMismatch) error {
 	return p.finding(ctx, a, func() { *a.mismatched = append(*a.mismatched, m) })
+}
+
+// unconfirmed is the finding that this pass can't confirm a copy with a loss on
+// record.
+func (p *packedPass) unconfirmed(ctx context.Context, a artifact) error {
+	return p.mismatch(ctx, a, RemoteObjectMismatch{Hash: hex.EncodeToString(a.key)})
 }
 
 // differs is the finding that the destination reports actual for a's recorded
 // fingerprint, empty when it can't tell.
 func (a artifact) differs(actual string) RemoteObjectMismatch {
 	return RemoteObjectMismatch{Hash: hex.EncodeToString(a.key), Algo: a.algo.String, Recorded: a.checksum.String, Actual: actual}
-}
-
-// unconfirmed takes a loss on record whose file this pass can neither confirm
-// nor find wrong. One no pass has reported is this pass's finding, so that an
-// acknowledgement can cover it, and one reported before leaves a unchecked.
-func (p *packedPass) unconfirmed(ctx context.Context, a artifact) (store.Loss, error) {
-	loss, err := a.lose(ctx)
-	switch {
-	case err != nil:
-	case loss.Acknowledged:
-		p.acknowledged(a)
-	case loss.Reported:
-		p.rep.Unchecked++
-	default:
-		*a.mismatched = append(*a.mismatched, RemoteObjectMismatch{Hash: hex.EncodeToString(a.key)})
-	}
-	return loss, err
-}
-
-// judgeUnread judges a file the pass could not read. An acknowledged loss
-// leaves the pass as it was, and every other record loses its proof.
-func (p *packedPass) judgeUnread(ctx context.Context, a artifact) error {
-	if !a.lossOnRecord {
-		countUnchecked(p.rep, a.algo.Valid, a.pending)
-		return a.withdraw(ctx)
-	}
-	loss, err := p.unconfirmed(ctx, a)
-	if loss.Acknowledged {
-		p.unread.count--
-	}
-	return err
-}
-
-// judgeUnhashed judges a file at the place of a loss on record that no checksum
-// can confirm. A record without a fingerprint never vouched for more than the
-// file's size, so a file of that size is back. One with a fingerprint stays
-// lost.
-func (p *packedPass) judgeUnhashed(ctx context.Context, size int64, a artifact) error {
-	switch {
-	case a.algo.Valid:
-		_, err := p.unconfirmed(ctx, a)
-		return err
-	case size != a.storedSize:
-		return p.mismatch(ctx, a, RemoteObjectMismatch{Hash: hex.EncodeToString(a.key), Algo: "size",
-			Recorded: strconv.FormatInt(a.storedSize, 10), Actual: strconv.FormatInt(size, 10)})
-	}
-	*a.pending++
-	return a.forget(ctx)
 }
 
 // countUnchecked counts an artifact the destination could not hash this

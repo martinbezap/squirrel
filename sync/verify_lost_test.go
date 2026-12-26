@@ -438,23 +438,24 @@ func TestRefusalOfAnUnfingerprintedFileNamesItsGuide(t *testing.T) {
 	}
 }
 
-// TestVerifyKeepsAnAlarmItCannotRecheck: a clean pass leaves the alarm
-// standing when the damaged artifact is still there but the pass did not
-// check it: after a destination reset dropped its record, or without the
-// hash it was recorded under.
+// TestVerifyKeepsAnAlarmItCannotRecheck: the alarm stands when the damaged
+// artifact is still there but the pass did not check it. After a destination
+// reset dropped its record the pass is clean, and without the hash it was
+// recorded under it reports the loss again.
 func TestVerifyKeepsAnAlarmItCannotRecheck(t *testing.T) {
-	blind := map[string]func(t *testing.T, f *nativeContentFixture){
-		"reset": func(t *testing.T, f *nativeContentFixture) {
-			if _, _, err := f.store.ResetDestination(context.Background(), "vault"); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := f.push(t, Options{}); err == nil {
-				t.Fatal("a push over a changed pack succeeded")
-			}
-		},
-		"no hash": func(_ *testing.T, f *nativeContentFixture) { f.pair.Destination.HashAlgo = "sha1" },
+	reset := func(t *testing.T, f *nativeContentFixture) {
+		if _, _, err := f.store.ResetDestination(context.Background(), "vault"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.push(t, Options{}); err == nil {
+			t.Fatal("a push over a changed pack succeeded")
+		}
 	}
-	for name, loseSight := range blind {
+	noHash := func(_ *testing.T, f *nativeContentFixture) { f.pair.Destination.HashAlgo = "sha1" }
+	for name, blind := range map[string]struct {
+		loseSight func(t *testing.T, f *nativeContentFixture)
+		clean     bool
+	}{"reset": {reset, true}, "no hash": {noHash, false}} {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
 			f := setupNativeContentFixture(t, sftpContent, "8B")
@@ -471,11 +472,11 @@ func TestVerifyKeepsAnAlarmItCannotRecheck(t *testing.T) {
 			if rep := f.verify(t); !rep.AlarmRaised {
 				t.Fatalf("rep = %+v, want the alarm raised", rep)
 			}
-			loseSight(t, f)
+			blind.loseSight(t, f)
 
 			rep := f.verify(t)
-			if !rep.Clean() || rep.AlarmCleared || rep.AlarmKept == "" {
-				t.Errorf("rep = %+v, want a clean pass that keeps the alarm", rep)
+			if rep.Clean() != blind.clean || rep.AlarmCleared || (rep.AlarmKept != "") != blind.clean {
+				t.Errorf("rep = %+v, want clean = %t and the alarm standing", rep, blind.clean)
 			}
 			if _, err := f.store.GetDestinationAlarm(ctx, "vault"); err != nil {
 				t.Errorf("standing alarm: %v", err)
