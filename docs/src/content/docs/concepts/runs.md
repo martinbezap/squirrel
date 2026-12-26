@@ -87,10 +87,6 @@ Only runs currently in status `running` may be failed. This writes a
 `manual-fail` audit row and preserves the running row's file count — nothing in
 the audit trail is erased.
 
-Ending a run doesn't stop its process. A sync to a
-[mirror](/squirrel/layouts/mirror/#how-a-mirror-is-written) that is still at work
-keeps a second sync of the volume out until it ends.
-
 A run that has ended records no more files, except that an offload still records
 a file it was deleting at that moment. Should its process still be alive, an
 index run stops with an error, an offload stops with an error before it deletes
