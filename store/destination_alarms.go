@@ -96,9 +96,9 @@ func raiseDestinationAlarmTx(ctx context.Context, tx *sql.Tx, a DestinationAlarm
 	return true, nil
 }
 
-// unprovenUpload is true for a record that keeps its destination in alarm: an
-// open loss, or a fingerprint and no standing verification. An acknowledged
-// loss is neither.
+// unprovenUpload is true for a record that keeps its destination in alarm: one
+// without an acknowledgement that is lost, or has a fingerprint and no standing
+// verification.
 const unprovenUpload = `loss_acknowledged_at_ns IS NULL AND (lost_run_id IS NOT NULL OR checksum IS NOT NULL AND verified_at_ns IS NULL)`
 
 // withdrawnUploads is true while an object or pack recorded on the
@@ -108,7 +108,8 @@ const withdrawnUploads = `(
 	OR EXISTS (SELECT 1 FROM remote_packs WHERE destination = ?1 AND ` + unprovenUpload + `))`
 
 // HasWithdrawnUploads reports whether an object or pack recorded on the
-// destination has an open loss, or a fingerprint and no standing verification.
+// destination is an unprovenUpload: lost, or fingerprinted and unverified, with
+// no acknowledgement.
 func (s *Store) HasWithdrawnUploads(ctx context.Context, destination string) (bool, error) {
 	var has bool
 	err := s.db.QueryRowContext(ctx, `SELECT `+withdrawnUploads, destination).Scan(&has)

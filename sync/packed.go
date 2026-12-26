@@ -293,8 +293,8 @@ func (h *packedHandler) withdrawUnderAlarm(ctx context.Context, rep *Report, run
 		name, _ := h.rootFile(r)
 		known, done := acknowledged[name]
 		if !done {
-			loss, loseErr := pass.loseRecorded(ctx, r)
-			if err = loseErr; err != nil {
+			var loss store.Loss
+			if loss, err = pass.loseRecorded(ctx, r); err != nil {
 				break
 			}
 			known = loss.Acknowledged
