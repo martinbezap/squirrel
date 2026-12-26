@@ -27,9 +27,10 @@ The agent requires an `[agent]` block in config.
   [`squirrel verify`](/squirrel/guides/verification/), recorded as an `audit`
   run. A destination that a folder names in
   [`offload_requires`](/squirrel/guides/offloading/#the-copies-of-freed-files-are-checked)
-  is checked once a week without any setting. After a restart the agent waits out
-  the rest of the cadence since the last successful check in the index,
-  unless a check failed or the index was recovered since. A check of the
+  is checked once a week without any setting. The cadence counts from the last
+  successful check, whether the agent ran it or you did with `squirrel verify`,
+  and it carries over a restart. An agent that starts checks right away where a
+  check has failed or the index was recovered since that one. A check of the
   agent's that fails, on a disk not plugged in say, is tried again after 24
   hours, or after the cadence where that is shorter. Offsite bitrot
   detection stops depending on anyone typing it. One check runs at a time,

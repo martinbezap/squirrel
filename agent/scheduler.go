@@ -72,7 +72,7 @@ type scheduler struct {
 	// config.VerifyCadences); pullEvery maps a peer name to its
 	// pull_durability_every. lastVerify and lastPull are in-memory watermarks
 	// (destination name, and volume+peer key, → last attempt). lastVerify
-	// starts from the checks the index records (see verifyDue). check is the
+	// also takes up the checks the index records (see verifyDue). check is the
 	// verify pass running beside the loop, or ended and not yet taken in.
 	verifyRun      VerifyRunner
 	durabilityPull DurabilityPuller
@@ -726,26 +726,31 @@ func namesAfter(names []string, previous string) []string {
 	return slices.Concat(names[i:], names[:i])
 }
 
-// verifyDue reports whether `now - last_verify >= cadence` for the
-// destination, or >= verifyRetryAfter after a failed check where that is
-// shorter. The first look of an agent takes last_verify from the index, and
-// a destination it records none for is due. An index that can't be read leaves
-// the destination for the next tick.
+// verifyDue reports whether the destination's cadence has passed since its
+// last check, or verifyRetryAfter since a failed one where that is shorter. A
+// destination that comes due takes up a newer successful check from the index,
+// such as one by hand, and counts from that. One the index records none for is
+// due, and an index that can't be read leaves it for the next tick.
 func (s *scheduler) verifyDue(ctx context.Context, destName string) bool {
-	last, ok := s.lastVerify[destName]
-	if !ok {
-		at, checked, err := s.recordedCheck(ctx, destName)
-		if err != nil {
-			s.logger.Error("scheduler.error",
-				"kind", "verify", "destination", destName, "err", err.Error())
-			return false
-		}
-		if !checked {
-			return true
-		}
-		last = verifyAttempt{at: at}
-		s.lastVerify[destName] = last
+	last, known := s.lastVerify[destName]
+	if known && !s.waitedOut(destName, last) {
+		return false
 	}
+	at, checked, err := s.recordedCheck(ctx, destName)
+	if err != nil {
+		s.logger.Error("scheduler.error",
+			"kind", "verify", "destination", destName, "err", err.Error())
+		return false
+	}
+	if !checked || !at.After(last.at) {
+		return true
+	}
+	last = verifyAttempt{at: at}
+	s.lastVerify[destName] = last
+	return s.waitedOut(destName, last)
+}
+
+func (s *scheduler) waitedOut(destName string, last verifyAttempt) bool {
 	wait := s.verifyEvery[destName]
 	if last.failed {
 		wait = min(wait, verifyRetryAfter)

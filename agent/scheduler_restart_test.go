@@ -177,3 +177,45 @@ func TestSchedulerVerifyKeepsTheRecordedWeek(t *testing.T) {
 		t.Fatalf("checks = %d after the week, want 1", got)
 	}
 }
+
+// A successful check by hand counts too: the next one of the agent's is a week
+// after it.
+func TestSchedulerVerifyCountsACheckByHand(t *testing.T) {
+	cases := []struct {
+		name   string
+		status string        // of the agent's own check
+		before time.Duration // how long before the check by hand it ran
+		again  time.Duration // what the agent waits after it
+	}{
+		{"after a failed check of the agent's", store.RunStatusFailed, time.Hour, 24 * time.Hour},
+		{"the day before the weekly one", store.RunStatusSuccess, 6 * 24 * time.Hour, week},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f, checks := requiredDestinationFixture(t)
+			sch := restarted(f, checks)
+			sch.verifyRun = func(context.Context, string) VerifyRunReport {
+				checks.Add(1)
+				return VerifyRunReport{RunID: 1, Status: tc.status}
+			}
+			ctx := context.Background()
+			f.clock.Add(-tc.before)
+			tickAndCheck(ctx, sch)
+			if tc.status == store.RunStatusFailed {
+				recordVerify(t, f.store, tc.status, "unchecked=1")
+			}
+			recordVerify(t, f.store, store.RunStatusSuccess, everything)
+
+			for _, step := range []struct {
+				later time.Duration
+				want  int32
+			}{{tc.again + time.Minute, 1}, {week - tc.again + tc.before, 2}} {
+				f.clock.Add(step.later)
+				tickAndCheck(ctx, sch)
+				if got := checks.Load(); got != step.want {
+					t.Fatalf("after %s more: %d checks of the agent's, want %d", step.later, got, step.want)
+				}
+			}
+		})
+	}
+}
