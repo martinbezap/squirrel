@@ -467,8 +467,26 @@ func TestCLIVerifyAfterASyncThatLookedAtNoFile(t *testing.T) {
 	}
 }
 
+// TestCLIOffloadWritesAMissingMarkerAsTold: the files are there and the marker
+// is gone, and the sync that the refusal names makes offload free them.
+func TestCLIOffloadWritesAMissingMarkerAsTold(t *testing.T) {
+	forEachLookLayout(t, func(t *testing.T, f *lookFixture) {
+		if err := os.Remove(filepath.Join(f.root, "pics", volmark.MarkerName)); err != nil {
+			t.Fatal(err)
+		}
+		out := f.run("offload", "pics", ".")
+		f.requireKept("pics", lookFiles, out)
+		if !strings.Contains(out, "`squirrel sync pics --to usb --init` writes it again") {
+			t.Fatalf("the refusal names no sync:\n%s", out)
+		}
+		f.run("sync", "pics", "--to", "usb", "--init")
+
+		f.requireFreed(lookFiles, f.run("offload", "pics", "."))
+	})
+}
+
 // TestCLIOffloadTrustsTheLastSyncWhenTold: the flag frees without the disk, and
-// names what nobody looked at before the first file goes and again at the end.
+// names what nobody looked at before the first file goes.
 func TestCLIOffloadTrustsTheLastSyncWhenTold(t *testing.T) {
 	forEachLookLayout(t, func(t *testing.T, f *lookFixture) {
 		f.move(f.root, f.root+".away")
@@ -476,8 +494,8 @@ func TestCLIOffloadTrustsTheLastSyncWhenTold(t *testing.T) {
 		for _, args := range [][]string{{"--dry-run"}, nil} {
 			out := f.run(append([]string{"offload", "pics", ".", "--dangerously-trust-last-sync"}, args...)...)
 			warned, freed := strings.Index(out, "usb: last synced "), strings.Index(out, "a.txt")
-			if warned < 0 || freed < warned || strings.Count(out, "deletes the last copy") != 2 {
-				t.Errorf("want the warning before the files and after them:\n%s", out)
+			if warned < 0 || freed < warned || strings.Count(out, "deletes the last copy") != 1 {
+				t.Errorf("want the warning once, before the files:\n%s", out)
 			}
 		}
 		f.requireFreed(lookFiles, "")

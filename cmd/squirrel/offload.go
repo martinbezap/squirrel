@@ -91,18 +91,11 @@ func runOffload(cmd *cobra.Command, volumeName string, paths []string, flags off
 }
 
 func offloadAndReport(cmd *cobra.Command, s *store.Store, root string, opts offload.Options, flags offloadFlags) error {
-	var unlooked []offload.Unlooked
 	if flags.trustLastSync {
-		opts.TrustLastSync = func(targets []offload.Unlooked) {
-			unlooked = targets
-			printTrustWarning(cmd.ErrOrStderr(), targets)
-		}
+		opts.TrustLastSync = func(targets []offload.Unlooked) { printTrustWarning(cmd.ErrOrStderr(), targets) }
 	}
 	rep, err := offload.Offload(cmd.Context(), s, root, opts)
 	printOffloadReport(cmd.OutOrStdout(), cmd.ErrOrStderr(), rep, flags.dryRun, flags.perFile)
-	if unlooked != nil {
-		printTrustWarning(cmd.ErrOrStderr(), unlooked)
-	}
 	if err != nil {
 		return err
 	}

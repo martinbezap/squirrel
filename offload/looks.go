@@ -117,7 +117,7 @@ func (a *asker) look(ctx context.Context, target string, rows []store.FileRow, o
 			return err
 		}
 	}
-	unseen, silent, err := heard(ctx, a, target, len(files), noLookFailure, func() ([]error, error) {
+	unseen, silent, err := heard(ctx, a, target, len(files), a.noLookFailure, func() ([]error, error) {
 		if a.looks[target] == nil {
 			return nil, errors.New("there is no way to look at it")
 		}
@@ -166,13 +166,15 @@ func (g *gate) unlooked(ctx context.Context) ([]Unlooked, error) {
 	return out, nil
 }
 
-func noLookFailure(target string, err error) Failure {
+func (a *asker) noLookFailure(target string, err error) Failure {
 	f := Failure{
 		Target:  target,
 		Kind:    FailureNoLook,
 		Summary: fmt.Sprintf("can't look at %s, so nothing is freed on it", target),
-		Advice: fmt.Sprintf("have %s mounted or reachable with its files and markers in place, and run offload again; "+
-			"if they are gone for good, `squirrel destination reset %s` starts it over and first names what to restore", target, target),
+		Advice: fmt.Sprintf("have %[1]s mounted or reachable with its files and markers in place, and run offload again. "+
+			"Only if it is the right disk or server with the files still on it, and just a marker is missing, "+
+			"`squirrel sync %[2]s --to %[1]s --init` writes it again. If the files are gone for good, "+
+			"`squirrel destination reset %[1]s` starts it over and first names what to restore", target, a.volume),
 		Detail: err.Error(),
 	}
 	if errors.Is(err, store.ErrInsideSource) {
