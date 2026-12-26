@@ -468,7 +468,7 @@ func TestBuildJudgesASyncDatedAhead(t *testing.T) {
 		if err != nil {
 			t.Fatalf("GetVolumeByName: %v", err)
 		}
-		freedFixture{t: t, s: s}.syncRun(v.ID, "disk", store.RunStatusSuccess, -tc.ahead)
+		freedFixture{t: t, s: s, volID: v.ID}.synced(-tc.ahead)
 
 		rep, disk := buildPhotos(t, s, cfgFor("photos", root, []string{"disk"}, nil, []string{"disk"}, nil), "disk")
 		place := rep.Volumes[0].Fleet[0]
