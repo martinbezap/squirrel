@@ -1311,7 +1311,7 @@ func downgradeToConflict(entry *sessionEntry) {
 //     original path for the initiator's bytes.
 //  3. Insert the conflict-path row carrying the prior blake3 + prior
 //     provenance, so the losing version stays reachable by hash and by
-//     path.
+//     path, and name that path in the freeze.
 func (r *peerSyncRouter) preStageConflicts(ctx context.Context, sess *peerSession) error {
 	ctx = context.WithoutCancel(ctx)
 	confSubdir := filepath.Join(ConflictsDirName, "run-"+strconv.FormatInt(sess.receiverRunID, 10))
@@ -1341,7 +1341,6 @@ func (r *peerSyncRouter) preStageConflicts(ctx context.Context, sess *peerSessio
 			Path:            path,
 			LiveBlake3:      entry.blake3,
 			PreservedBlake3: entry.priorRow.Blake3,
-			PreservedAtPath: preservedRel,
 			PeerNodeID:      sess.peerNodeID,
 			RaisedRunID:     sess.receiverRunID,
 		}); err != nil {
@@ -1350,7 +1349,7 @@ func (r *peerSyncRouter) preStageConflicts(ctx context.Context, sess *peerSessio
 		if err := r.unlistAndMove(ctx, sess, path, dstAbs); err != nil {
 			return err
 		}
-		if err := r.srv.store.RecordConflictPreStage(ctx, sess.volumeID, path, conflictRow, priorProvenance(entry.priorRow)); err != nil {
+		if err := r.srv.store.RecordConflictPreStage(ctx, path, conflictRow, priorProvenance(entry.priorRow)); err != nil {
 			return fmt.Errorf("record conflict pre-stage for %s: %w", path, err)
 		}
 		entry.preservedAtPath = preservedRel

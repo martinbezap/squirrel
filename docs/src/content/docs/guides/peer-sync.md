@@ -88,6 +88,10 @@ gone, and the next sync sends the file, in whichever version the sender holds by
 then. Where the new version conflicts with the old one, the receiver
 [freezes the path](#conflicts-and-the-contested-freeze) before it moves
 anything, so a sync that stops there leaves a conflict for you to resolve.
+`squirrel conflicts` names where the old version is preserved once it is there.
+When a sync stopped before that, the column is empty, and
+[`squirrel query <file> --history`](/squirrel/reference/cli/#squirrel-query) on
+the receiver lists the versions the path has had.
 
 A slow sync carries on. A call the receiver is working on keeps the sync open
 however long it takes, and so does an upload that is still receiving bytes. An

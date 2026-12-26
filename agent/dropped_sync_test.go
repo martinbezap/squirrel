@@ -365,8 +365,14 @@ func TestStoppedConflictStaysFrozen(t *testing.T) {
 				t.Fatal("the plan went through")
 			}
 
-			if _, err := f.store.GetContestedPath(ctx, f.volID, "doc.md"); err != nil {
+			latch, err := f.store.GetContestedPath(ctx, f.volID, "doc.md")
+			if err != nil {
 				t.Errorf("doc.md is not contested: %v", err)
+			}
+			if at := latch.PreservedAtPath; at != "" {
+				if got, err := os.ReadFile(filepath.Join(f.vol.Path, at)); string(got) != secondVersion {
+					t.Errorf("the conflict names %q for the old version, which holds (%q, %v)", at, got, err)
+				}
 			}
 			_, statErr := os.Stat(filepath.Join(f.vol.Path, "doc.md"))
 			if _, err := f.store.GetByPath(ctx, f.volID, "doc.md"); errors.Is(statErr, os.ErrNotExist) && !store.IsNotFound(err) {
