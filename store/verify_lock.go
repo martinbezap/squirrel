@@ -13,25 +13,35 @@ import (
 var ErrVerifyRunning = errors.New("another check of this destination is running")
 
 // LockVerify reserves the destination for one verify pass until the returned
-// lock is closed or the process ends, however it ends. It is the operating
-// system's lock on a file next to the database, and that file stays: removing
-// it would let a second check lock a new one beside a holder of the old.
+// lock is closed or the process ends, however it ends.
 func (s *Store) LockVerify(destination string) (io.Closer, error) {
-	database, err := filepath.EvalSymlinks(s.path)
-	if err != nil {
-		return nil, fmt.Errorf("resolve the database path for the check lock of %q: %w", destination, err)
-	}
-	f, err := os.OpenFile(fmt.Sprintf("%s.verify-%x.lock", database, destination), os.O_CREATE|os.O_RDWR, 0o644)
-	if err != nil {
-		return nil, fmt.Errorf("open the check lock of %q: %w", destination, err)
-	}
-	held, err := tryLockFile(f)
-	if err == nil && !held {
-		return f, nil
-	}
-	_ = f.Close()
+	lock, held, err := s.lockBeside(fmt.Sprintf("verify-%x", destination))
 	if err != nil {
 		return nil, fmt.Errorf("take the check lock of %q: %w", destination, err)
 	}
-	return nil, fmt.Errorf("%w; wait until it has ended, then run `squirrel verify %s` again", ErrVerifyRunning, destination)
+	if held {
+		return nil, fmt.Errorf("%w; wait until it has ended, then run `squirrel verify %s` again", ErrVerifyRunning, destination)
+	}
+	return lock, nil
+}
+
+// lockBeside takes the operating system's lock on the file
+// <database>.<name>.lock without waiting, and reports whether another open file
+// holds it. That file stays: removing it would let a second holder lock a new
+// one beside a holder of the old.
+func (s *Store) lockBeside(name string) (lock io.Closer, held bool, err error) {
+	database, err := filepath.EvalSymlinks(s.path)
+	if err != nil {
+		return nil, false, fmt.Errorf("resolve the database path: %w", err)
+	}
+	f, err := os.OpenFile(database+"."+name+".lock", os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return nil, false, err
+	}
+	held, err = tryLockFile(f)
+	if err == nil && !held {
+		return f, false, nil
+	}
+	_ = f.Close()
+	return nil, held, err
 }
