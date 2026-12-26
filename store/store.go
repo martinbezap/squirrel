@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -27,6 +28,8 @@ type Store struct {
 	// on an exotic platform), so callers using Path() in production
 	// can safely treat it as absolute.
 	path string
+	// file identifies the database file that was opened.
+	file fs.FileInfo
 }
 
 // Path returns the absolute filesystem path of the live database file
@@ -78,6 +81,7 @@ func OpenWithOptions(path string, opts OpenOptions) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	file := fileAt(path)
 	db, err := openSQLite(buildDSN(path))
 	if err != nil {
 		return nil, err
@@ -90,10 +94,13 @@ func OpenWithOptions(path string, opts OpenOptions) (*Store, error) {
 		// the field may be relative on such platforms.
 		absPath = path
 	}
-	s := &Store{db: db, path: absPath}
+	s := &Store{db: db, path: absPath, file: file}
 	if err := s.migrate(context.Background(), nodeName, opts); err != nil {
 		db.Close()
 		return nil, err
+	}
+	if s.file == nil {
+		s.file = fileAt(path)
 	}
 	return s, nil
 }
