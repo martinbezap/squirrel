@@ -2,82 +2,55 @@ package agent
 
 import (
 	"context"
-	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/mbertschler/squirrel/store"
 )
 
-// closeGroupSize is how many files a close writes in one transaction, as many
+// closeBatchSize is how many files a close writes in one transaction, as many
 // as the indexer does.
-const closeGroupSize = 256
-
-// closeGroups collects the rows of one close and writes them in groups.
-type closeGroups struct {
-	store   *store.Store
-	runID   int64
-	pending []store.IndexBatchEntry
-	written int
-}
-
-func (g *closeGroups) add(ctx context.Context, row store.FileRow, prov *store.Provenance) error {
-	g.pending = append(g.pending, store.IndexBatchEntry{Kind: store.BatchOpUpsert, Row: row, Prov: prov})
-	if len(g.pending) < closeGroupSize {
-		return nil
-	}
-	return g.flush(ctx)
-}
-
-// flush writes the pending files. A group the index refuses is written again
-// file by file, so that each file which can be recorded is, and the first
-// refusal is returned.
-func (g *closeGroups) flush(ctx context.Context) error {
-	group := g.pending
-	g.pending = nil
-	if g.store.ApplyIndexBatch(ctx, g.runID, group) == nil {
-		g.written += len(group)
-		return nil
-	}
-	var refusal error
-	for _, e := range group {
-		err := g.store.ApplyIndexBatch(ctx, g.runID, []store.IndexBatchEntry{e})
-		switch {
-		case err == nil:
-			g.written++
-		case refusal == nil:
-			refusal = fmt.Errorf("upsert %s: %w", e.Row.Path, err)
-		}
-	}
-	return refusal
-}
+const closeBatchSize = 256
 
 // commitFiles records every file the close commits (see peerSession.commits)
-// which is not in failedPaths, and returns how many it wrote. Each row carries
-// its entry's declared content origin — the wire-carried (node name,
-// origin-space run) pair mapped to a local nodes row — so a forwarded origin
-// survives every hop verbatim.
+// which is not in failedPaths, and returns how many it wrote.
 func (r *peerSyncRouter) commitFiles(ctx context.Context, sess *peerSession, status string, failedPaths []string) (int, error) {
+	rows, err := r.closeRows(ctx, sess, status, failedPaths)
+	if err != nil {
+		return 0, err
+	}
+	written := 0
+	for batch := range slices.Chunk(rows, closeBatchSize) {
+		if err := r.srv.store.ApplyIndexBatch(ctx, sess.receiverRunID, batch); err != nil {
+			return written, fmt.Errorf("record %d files from %s: %w", len(batch), batch[0].Row.Path, err)
+		}
+		written += len(batch)
+	}
+	return written, nil
+}
+
+// closeRows is one row per file the close records. Each carries its entry's
+// declared content origin — the wire-carried (node name, origin-space run) pair
+// mapped to a local nodes row — so a forwarded origin survives every hop
+// verbatim.
+func (r *peerSyncRouter) closeRows(ctx context.Context, sess *peerSession, status string, failedPaths []string) ([]store.IndexBatchEntry, error) {
 	skip := make(map[string]struct{}, len(failedPaths))
 	for _, p := range failedPaths {
 		skip[p] = struct{}{}
 	}
 	origins := newOriginResolver(r.srv.store, sess)
-	groups := &closeGroups{store: r.srv.store, runID: sess.receiverRunID}
+	var rows []store.IndexBatchEntry
 	for path, entry := range sess.dispositions {
 		if _, dropped := skip[path]; dropped || !sess.commits(path, entry, status) {
 			continue
 		}
 		prov, err := origins.provenance(ctx, entry)
 		if err != nil {
-			flushErr := groups.flush(ctx)
-			return groups.written, errors.Join(fmt.Errorf("resolve origin for %s: %w", path, err), flushErr)
+			return nil, fmt.Errorf("resolve origin for %s: %w", path, err)
 		}
-		if err := groups.add(ctx, sess.row(path, entry), prov); err != nil {
-			return groups.written, err
-		}
+		rows = append(rows, store.IndexBatchEntry{Kind: store.BatchOpUpsert, Row: sess.row(path, entry), Prov: prov})
 	}
-	err := groups.flush(ctx)
-	return groups.written, err
+	return rows, nil
 }
 
 // row is the live row a close records for path.
