@@ -71,9 +71,9 @@ func (h *mirrorHandler) stillWorking(ctx context.Context, volumeID, runID int64,
 	}
 	for _, r := range runs {
 		if r.ID < runID && r.Kind == store.RunKindSync && r.Destination.String == h.dest.Name && r.Status != store.RunStatusRefused {
-			return fmt.Errorf("%w: %w; that run has ended, but its process still works on the destination",
-				ErrRefused, alreadyRunningErr(h.vol.Name, h.dest.Name, &r))
+			return fmt.Errorf("%w; that run has ended, but its process still works on the destination: %w",
+				alreadyRunningErr(h.vol.Name, h.dest.Name, &r), ErrRefused)
 		}
 	}
-	return fmt.Errorf("%w: %w", ErrRefused, held)
+	return fmt.Errorf("%w: %w", held, ErrRefused)
 }
