@@ -252,18 +252,19 @@ func (s *Store) UpgradeDestinationVectorToFingerprintVerified(ctx context.Contex
 		}
 		return false, fmt.Errorf("lookup last successful sync of %q: %w", destination, err)
 	}
-	pending, err := s.CountVolumeContentsPendingFingerprint(ctx, volumeID, destination)
-	if err != nil {
-		return false, err
-	}
-	if pending != 0 {
-		return false, nil
-	}
+	// The maxima are read first, so the count judges every file they cover.
 	components, err := s.PresentOriginMaxima(ctx, volumeID, selfNodeID)
 	if err != nil {
 		return false, err
 	}
 	if len(components) == 0 {
+		return false, nil
+	}
+	pending, err := s.CountVolumeContentsPendingFingerprint(ctx, volumeID, destination)
+	if err != nil {
+		return false, err
+	}
+	if pending != 0 {
 		return false, nil
 	}
 	if err := s.AdvanceDestinationVectorTo(ctx, volumeID, destination, VerifyMethodFingerprint, components); err != nil {
