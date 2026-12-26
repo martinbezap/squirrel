@@ -120,7 +120,12 @@ Per recorded object or pack:
   that it is there;
 - one an sftp server **cannot hash this pass** — its hash command is gone, or the
   file was fingerprinted under another `hash_algo` — is counted as `unchecked`:
-  neither re-confirmed nor a finding;
+  neither re-confirmed nor a finding. Where a sync found it gone and no pass has
+  reported that yet, it is a finding: `recorded as lost, and this pass could not
+  confirm that it is back`;
+- one still gone or changed whose loss you
+  [acknowledged](#acknowledging-a-lost-object-or-pack) is named as such and
+  counted as `acknowledged`, not as a finding;
 - a **mismatch or missing file** prints one loud line and exits non-zero — that
   is potential corruption or tampering.
 
@@ -140,7 +145,8 @@ exits non-zero, and withdraws no verified mark for them. Copy the key into
 `key.txt` from a kit that holds it and run
 `squirrel verify <destination>` again. If no kit holds it, declare a new
 destination under a new name with a new, empty root, sync to it with `--init`,
-and restore offloaded files before you remove the old one.
+and restore offloaded files before you remove the old one. `verify ack` clears
+this alarm too, and the next `verify` raises it again until the key is back.
 
 A pass that cannot check a file (`unchecked`) withdraws nothing for it. A file
 it fails to read loses its verified mark, without an alarm, and every volume with
@@ -317,7 +323,10 @@ and put the new name in `offload_requires`.
 
 Nothing sends it again by itself, because the index still records it. While an
 object or pack that a volume's present files need is missing or cut short, a push
-of that volume is refused. Two ways lead back:
+of that volume is refused. Where the bytes are lost for good and no file on this
+machine needs them, there is nothing to repair:
+[acknowledge the loss](#acknowledging-a-lost-object-or-pack). Otherwise two ways
+lead back:
 
 - **Put the right bytes back**, from a snapshot of the disk or the server, say,
   and run `squirrel verify <destination>`. The pass restores the verified mark
@@ -391,13 +400,12 @@ again before a sync wrote it to the mirror, or if its `offload` was killed and
 the run was closed only after the `ack`.
 
 A sync of a [packed](/squirrel/layouts/packed/) destination raises it when the
-root lacks a verified object or pack, also while a file here still holds the
-content, because no sync sends a recorded object or pack again. It names one
-affected file, also when it refuses the push. Deleting that file and syncing
-again leaves the alarm standing. After a `verify ack`, a later sync doesn't
-raise it for that object or pack again. On a
-[server without a hash command](#servers-without-a-hash-command) nothing is
-verified, and only `verify` raises it.
+root lacks an object or pack the index records there, also while a file here
+still holds the content, because no sync sends a recorded object or pack again.
+It does so after [`recover` or `db restore`](#the-index-was-recovered-or-restored)
+too. It names one affected file, also when it refuses the push. Deleting that
+file and syncing again leaves the alarm standing. A loss you
+[acknowledged](#acknowledging-a-lost-object-or-pack) raises it no more.
 
 Clear it either way:
 
@@ -409,9 +417,9 @@ squirrel verify ack archive          # or acknowledge it explicitly
 A clean pass leaves the alarm standing, and says why, when:
 
 - it counted files as `unchecked`;
-- an object or pack recorded there has lost its verified mark, for example
-  because a sync found it gone after the pass had checked it. The next
-  `verify` checks it again;
+- an object or pack recorded there has lost its verified mark or was found
+  gone, and nobody acknowledged that loss, for example because a sync found it
+  gone after the pass had checked it. The next `verify` checks it again;
 - [`squirrel destination reset`](/squirrel/guides/recovery/#resetting-a-wrecked-destination)
   has since forgotten what was found;
 - a mirror lost a copy that no sync has written again and no pass has
@@ -427,6 +435,31 @@ again or a pass has found it back.
 The raise and the clear are both recorded, with the operator's name on an
 explicit ack — "someone decided this was fine" stays as auditable as the failure
 that raised it.
+
+### Acknowledging a lost object or pack
+
+On a packed destination `squirrel verify ack <destination>` also records the loss
+of every object and pack it covers, and prints one line for each. From then on:
+
+- each `verify` still names them, as `lost, and the loss is acknowledged`, and
+  does not fail because of them;
+- they raise no alarm again, and they never count for
+  [`offload`](/squirrel/guides/offloading/);
+- a copy that is back counts again from the next `verify`, and losing it once
+  more raises the alarm.
+
+It acknowledges only what a finished `verify` has reported. Where the destination
+lost more since then, for example because a sync found a loss after you read the
+output, it changes nothing and says so. Run `squirrel verify <destination>`,
+read what it names, then `squirrel verify ack <destination>` again.
+
+A volume that holds a lost content, or held it once, keeps its evidence on that
+destination at `presence+size`, and its syncs go on saying how many contents have
+no fingerprint. This machine still offloads the files that have their own.
+Acknowledging ends the alarm, not the repair: while a file on this machine has no
+copy there but the lost one, a sync of its volume still refuses, and
+[Repairing a lost object or pack](#repairing-a-lost-object-or-pack) has the way
+out.
 
 ## Mirrors
 
