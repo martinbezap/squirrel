@@ -20,9 +20,9 @@ func lostRows(t *testing.T, s *Store) []int64 {
 	return out
 }
 
-func takeBack(t *testing.T, s *Store, id int64, checksum string, sinceNs int64) bool {
+func takeBack(t *testing.T, s *Store, id int64, checksum string) bool {
 	t.Helper()
-	taken, err := s.TakeBackRemotePath(context.Background(), id, checksum, sinceNs)
+	taken, err := s.TakeBackRemotePath(context.Background(), id, checksum)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ func TestTakeBackRemotePath(t *testing.T) {
 			} else {
 				id = liveRemotePath(t, s, d, runID, "")
 			}
-			if takeBack(t, s, id, c.checksum, NowNs()) {
+			if takeBack(t, s, id, c.checksum) {
 				t.Fatal("a row that isn't lost was taken back")
 			}
 			loseRow(t, s, id, c.want, runID)
@@ -74,7 +74,7 @@ func TestTakeBackRemotePath(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			if !takeBack(t, s, id, c.checksum, NowNs()) {
+			if !takeBack(t, s, id, c.checksum) {
 				t.Fatal("want the row taken back")
 			}
 
@@ -102,10 +102,10 @@ func TestTakeBackRemotePathNeedsAReadForAFingerprint(t *testing.T) {
 	id := liveRemotePath(t, s, d, run, "abc")
 	loseRow(t, s, id, RemotePathLive, run)
 
-	if takeBack(t, s, id, "", NowNs()) {
+	if takeBack(t, s, id, "") {
 		t.Fatal("taken back without a read")
 	}
-	if !takeBack(t, s, id, "abc", NowNs()) {
+	if !takeBack(t, s, id, "abc") {
 		t.Fatal("want the row taken back after a read")
 	}
 }
@@ -177,50 +177,9 @@ func TestLostRemotePathWaitsForAFreePlace(t *testing.T) {
 			if listed := len(lostRows(t, s)) == 1; listed != c.listed {
 				t.Errorf("listed = %t, want %t", listed, c.listed)
 			}
-			if taken := takeBack(t, s, id, "", NowNs()); taken != c.taken {
+			if taken := takeBack(t, s, id, ""); taken != c.taken {
 				t.Errorf("taken back = %t, want %t", taken, c.taken)
 			}
 		})
-	}
-}
-
-// TestTakeBackRemotePathWaitsForSyncs: a sync of the row's volume to the
-// destination planned from the row as lost, so the row stays lost while one
-// runs, and after one ran since the copy was looked at.
-func TestTakeBackRemotePathWaitsForSyncs(t *testing.T) {
-	ctx := context.Background()
-	s := openTestStore(t)
-	d, vID, run := remotePathFixture(t, s)
-	id := liveRemotePath(t, s, d, run, "")
-	loseRow(t, s, id, RemotePathLive, run)
-	begin := func(volumeID int64, destination string) int64 {
-		t.Helper()
-		sync, err := s.BeginRefusedSyncRun(ctx, SyncRunSpec{VolumeID: volumeID, Destination: destination})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return sync
-	}
-	finish := func(sync int64) {
-		t.Helper()
-		if err := s.FinishRun(ctx, sync, RunStatusSuccess, "", 0); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	running := begin(vID, "usb")
-	if takeBack(t, s, id, "", NowNs()) {
-		t.Fatal("taken back while a sync runs")
-	}
-	before := NowNs()
-	finish(running)
-	if takeBack(t, s, id, "", before) {
-		t.Fatal("taken back although a sync ran since the copy was looked at")
-	}
-
-	begin(vID, "other")
-	begin(makeVolume(t, s, "/w"), "usb")
-	if !takeBack(t, s, id, "", NowNs()) {
-		t.Fatal("want syncs elsewhere, and ended ones, left out")
 	}
 }

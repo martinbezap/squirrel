@@ -258,28 +258,28 @@ func recordedSum(c mirrorCopy) string {
 
 // takeBackCopies takes back each lost copy that is at its place again. Any other
 // stays lost with nothing to report, unless the pass is cancelled or the root or
-// the connection is gone, which ends it.
+// the connection is gone, which ends it. A volume a sync is working on is left
+// to the next pass.
 func (p *mirrorPass) takeBackCopies(ctx context.Context, tr transport, lost []store.StoredRemotePath) error {
-	marked, err := p.volumesWithMarker(ctx, tr, storedVolumes(lost))
+	look, err := p.volumesWithMarker(ctx, tr, storedVolumes(lost))
 	if err != nil {
 		return err
 	}
 	filled := map[string]bool{}
 	for _, r := range lost {
 		c := mirrorCopy{StoredRemotePath: r, name: storedCopyName(r)}
-		if !marked[c.Volume] || filled[c.name] {
+		if !look[c.Volume] || filled[c.name] {
 			continue
 		}
-		since := store.NowNs()
 		checksum, back, err := p.lookForCopy(ctx, tr, c)
-		absent := errors.Is(err, fs.ErrNotExist) || errors.Is(err, errParentNotDir)
-		if err != nil && !absent && (ctx.Err() != nil || requireVolumeMarkers(ctx, tr, p.dest, namer{}, []string{c.Volume}) != nil) {
-			return fmt.Errorf("look for the lost copy %s: %w", c.name, err)
-		}
 		if back {
-			if filled[c.name], err = p.takeBack(ctx, c, checksum, since); err != nil {
-				return err
-			}
+			filled[c.name], err = p.takeBack(ctx, tr, c, checksum)
+		}
+		switch {
+		case errors.Is(err, store.ErrSyncLocked):
+			look[c.Volume] = false
+		case err != nil:
+			return err
 		}
 	}
 	return ctx.Err()
@@ -304,25 +304,52 @@ func (p *mirrorPass) volumesWithMarker(ctx context.Context, tr transport, volume
 // describes it: by size and mtime, and on a disk squirrel reads back also by
 // its BLAKE3, which it returns.
 func (p *mirrorPass) lookForCopy(ctx context.Context, tr transport, c mirrorCopy) (string, bool, error) {
-	e, err := tr.Stat(ctx, c.name)
-	if err != nil || !matchesRecord(e, c.RemotePath) {
-		return "", false, err
-	}
-	if !readsBack(p.dest) {
-		return "", true, nil
+	there, err := p.statLost(ctx, tr, c)
+	if !there || !readsBack(p.dest) {
+		return "", there, err
 	}
 	sum, err := readBack(ctx, tr, c.name)
 	if err != nil {
-		return "", false, err
+		return "", false, p.lookFailed(ctx, tr, c, err)
 	}
 	checksum := hex.EncodeToString(sum)
 	return checksum, checksum == recordedSum(c), nil
 }
 
-// takeBack counts a copy that is back and reports that, unless the store finds
-// its record must stay lost.
-func (p *mirrorPass) takeBack(ctx context.Context, c mirrorCopy, checksum string, sinceNs int64) (bool, error) {
-	taken, err := p.s.TakeBackRemotePath(ctx, c.ID, checksum, sinceNs)
+// statLost reports whether a lost copy's place holds a file of its size and
+// mtime.
+func (p *mirrorPass) statLost(ctx context.Context, tr transport, c mirrorCopy) (bool, error) {
+	e, err := tr.Stat(ctx, c.name)
+	if err != nil {
+		return false, p.lookFailed(ctx, tr, c, err)
+	}
+	return matchesRecord(e, c.RemotePath), nil
+}
+
+// lookFailed is nil where a failed look at a lost copy just leaves it lost, and
+// the error that ends the pass where it is cancelled or the root or the volume's
+// marker is gone.
+func (p *mirrorPass) lookFailed(ctx context.Context, tr transport, c mirrorCopy, lookErr error) error {
+	absent := errors.Is(lookErr, fs.ErrNotExist) || errors.Is(lookErr, errParentNotDir)
+	if absent || ctx.Err() == nil && requireVolumeMarkers(ctx, tr, p.dest, namer{}, []string{c.Volume}) == nil {
+		return nil
+	}
+	return fmt.Errorf("look for the lost copy %s: %w", c.name, lookErr)
+}
+
+// takeBack takes c back while this pass holds its volume's tree, so no sync
+// moves anything there, after one more look: a sync may have since the pass
+// read the copy. It reports whether the copy counts as back.
+func (p *mirrorPass) takeBack(ctx context.Context, tr transport, c mirrorCopy, checksum string) (bool, error) {
+	lock, err := p.s.LockSync(c.Volume, p.dest.Name)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = lock.Close() }()
+	if there, err := p.statLost(ctx, tr, c); !there {
+		return false, err
+	}
+	taken, err := p.s.TakeBackRemotePath(ctx, c.ID, checksum)
 	if err != nil || !taken {
 		return false, err
 	}

@@ -2,6 +2,7 @@ package sync
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -249,12 +250,11 @@ func (f *mirrorFixture) wantLive(t *testing.T, id int64) {
 	}
 }
 
-// TestVerifyMirrorTakesNothingBackDuringASync: a running sync planned from the
-// records as they were, so its volume's copies stay lost until it ended.
-func TestVerifyMirrorTakesNothingBackDuringASync(t *testing.T) {
+// TestVerifyMirrorTakesNothingBackWhileASyncWorks: the copy stays lost while
+// the volume's tree is held, without a finding, and the next pass takes it.
+func TestVerifyMirrorTakesNothingBackWhileASyncWorks(t *testing.T) {
 	for _, b := range mirrorBackends {
 		t.Run(b.name, func(t *testing.T) {
-			ctx := context.Background()
 			f := setupMirrorFixtureOn(t, b)
 			f.write(t, "a.txt", "first")
 			f.index(t)
@@ -262,23 +262,73 @@ func TestVerifyMirrorTakesNothingBackDuringASync(t *testing.T) {
 			putBack := f.setAside(t, f.dest("a.txt"))
 			f.verify(t)
 			putBack()
-			running, blocker, err := f.store.BeginSyncRunIfClear(ctx, store.SyncRunSpec{VolumeID: f.volumeID(t), Destination: "usb"})
-			if err != nil || blocker != nil {
-				t.Fatalf("BeginSyncRunIfClear = %v, %v", blocker, err)
+			lock, err := f.store.LockSync("pics", "usb")
+			if err != nil {
+				t.Fatal(err)
 			}
 
 			if rep := f.verify(t); !rep.Clean() || rep.PathsBack != 0 {
-				t.Fatalf("rep = %+v, want nothing taken back during the sync", rep)
+				t.Fatalf("rep = %+v, want nothing taken back while the tree is held", rep)
 			}
 			f.wantLost(t, 1)
 
-			if err := f.store.FinishRun(ctx, running, store.RunStatusSuccess, "", 0); err != nil {
+			if err := lock.Close(); err != nil {
 				t.Fatal(err)
 			}
 			if rep := f.verify(t); rep.PathsBack != 1 {
 				t.Fatalf("rep = %+v, want the copy back", rep)
 			}
 		})
+	}
+}
+
+// secondLook runs hook before the second Stat of name.
+type secondLook struct {
+	transport
+	name  string
+	looks *int
+	hook  func()
+}
+
+func (s secondLook) Stat(ctx context.Context, name string) (entry, error) {
+	if name == s.name {
+		if *s.looks++; *s.looks == 2 {
+			s.hook()
+		}
+	}
+	return s.transport.Stat(ctx, name)
+}
+
+// TestVerifyMirrorLooksAgainUnderTheLock: a sync may move a copy away after the
+// pass read it and be gone before the pass holds the tree.
+func TestVerifyMirrorLooksAgainUnderTheLock(t *testing.T) {
+	ctx := context.Background()
+	f := offloadedMirror(t)
+	putBack := f.setAside(t, f.dest("a.txt"))
+	f.verify(t)
+	putBack()
+	lost, err := f.store.ListLostRemotePaths(ctx, "usb")
+	if err != nil || len(lost) != 1 {
+		t.Fatalf("lost rows = %+v, %v; want one", lost, err)
+	}
+	tr, _, err := openReadOnly(ctx, f.pair.Destination)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tr.Close() }()
+	var held error
+	hooked := secondLook{transport: tr, name: "pics/a.txt", looks: new(int), hook: func() {
+		_, held = f.store.LockSync("pics", "usb")
+		f.remove(t, f.dest("a.txt"))
+	}}
+	rep := RemoteVerifyReport{Destination: "usb"}
+	pass := &mirrorPass{s: f.store, dest: f.pair.Destination, rep: &rep, lostIn: map[int64]bool{}, volumes: []string{"pics"}}
+
+	if err := pass.takeBackCopies(ctx, hooked, lost); err != nil || rep.PathsBack != 0 {
+		t.Fatalf("takeBackCopies = %v with %d back, want the copy left lost", err, rep.PathsBack)
+	}
+	if !errors.Is(held, store.ErrSyncLocked) {
+		t.Fatalf("LockSync at the second look = %v, want the pass to hold the tree", held)
 	}
 }
 

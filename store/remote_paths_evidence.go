@@ -121,13 +121,12 @@ func (s *Store) ListLostRemotePaths(ctx context.Context, destination string) ([]
 // records no fingerprint: a read may have found damage behind an unchanged size
 // and mtime.
 //
-// The row also stays lost while a row is live at, or moving out of, its place,
-// and when a sync of its volume to the destination ran at any time since
-// sinceNs, before the copy was looked at: such a sync planned from the row as
-// lost, and may have moved what was there. A place in history gets no new
-// version once its run is over, so ListLostRemotePaths alone looks for a
-// displaced row there, and the caller takes back one row per place.
-func (s *Store) TakeBackRemotePath(ctx context.Context, id int64, checksum string, sinceNs int64) (bool, error) {
+// The caller holds the volume's tree (LockSync) and has seen the copy at its
+// place under it, so no sync moves what is there. The row also stays lost while
+// a row is live at, or moving out of, its place. Only one sync writes a place in
+// history, once, so ListLostRemotePaths alone looks for a displaced row there,
+// and the caller takes back one row per place.
+func (s *Store) TakeBackRemotePath(ctx context.Context, id int64, checksum string) (bool, error) {
 	var algo, sum sql.NullString
 	var verified sql.NullInt64
 	if checksum != "" {
@@ -139,13 +138,8 @@ func (s *Store) TakeBackRemotePath(ctx context.Context, id int64, checksum strin
 		UPDATE remote_paths AS rp
 		SET state = CASE WHEN displaced_run_id IS NULL THEN 'live' ELSE 'displaced' END,
 		    checksum_algo = COALESCE(checksum_algo, ?), checksum = COALESCE(checksum, ?), verified_at_ns = ?
-		WHERE id = ? AND state = 'lost' AND (? IS NOT NULL OR checksum IS NULL) AND `+lostPlaceFree+`
-		  AND NOT EXISTS (
-			SELECT 1 FROM folders fo JOIN runs r ON r.volume_id = fo.volume_id
-			WHERE fo.id = rp.folder_id AND r.kind = 'sync' AND r.destination = rp.destination
-			  AND (r.status = 'running' OR r.ended_at_ns >= ?)
-		  )
-	`, algo, sum, verified, id, sum, sinceNs)
+		WHERE id = ? AND state = 'lost' AND (? IS NOT NULL OR checksum IS NULL) AND `+lostPlaceFree,
+		algo, sum, verified, id, sum)
 	if err != nil {
 		return false, fmt.Errorf("take back remote path %d: %w", id, err)
 	}
