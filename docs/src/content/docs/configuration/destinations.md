@@ -38,6 +38,12 @@ the same path on another host or for another user. Squirrel compares the config
 as written, so keep two destinations from reaching one disk by different paths,
 such as through a symlink.
 
+When two of yours are refused, remove one. For a second copy, declare a
+destination under a **new name** with a folder of its own, put that name in
+`sync_to` and `offload_requires`, and sync to it with `--init`. The index records
+what it stored by destination name: an old name pointed at a new folder keeps its
+records, and `offload` would count files that the folder doesn't hold.
+
 ## Supported types
 
 | Type | What it is | Notes |

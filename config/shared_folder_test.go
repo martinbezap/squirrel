@@ -41,8 +41,9 @@ func TestLoadRefusesTwoDestinationsWithOneFolder(t *testing.T) {
 			path := writeConfig(t, twoDestinations(c.first, c.second))
 			want := "destinations.alpha and destinations.zeta both store in " + c.folder + ","
 			for range 8 {
-				if _, err := Load(path); err == nil || !strings.Contains(err.Error(), want) {
-					t.Fatalf("Load error = %v, want %q", err, want)
+				_, err := Load(path)
+				if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "under a new name") {
+					t.Fatalf("Load error = %v, want %q and the advice for a second copy", err, want)
 				}
 			}
 		})

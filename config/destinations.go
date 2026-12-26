@@ -525,7 +525,7 @@ func rejectSharedFolders(dests map[string]*Destination) error {
 	for _, name := range slices.Sorted(maps.Keys(dests)) {
 		key := [2]string{dests[name].Type, dests[name].folder()}
 		if other, taken := first[key]; taken {
-			return fmt.Errorf("destinations.%s and destinations.%s both store in %s, so they hold one copy that would count as two: give one of them a folder of its own, or remove it", other, name, key[1])
+			return fmt.Errorf("destinations.%s and destinations.%s both store in %s, so they hold one copy that would count as two: remove one of them. For a second copy, declare a destination under a new name with a folder of its own: a new folder under an old name would still count the files recorded for that name", other, name, key[1])
 		}
 		first[key] = name
 	}
