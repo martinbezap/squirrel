@@ -347,15 +347,15 @@ func TestVerifyAfterRecoverReadsEveryMirrorCopy(t *testing.T) {
 // TestPrintProofToRenew: a line for each target that can prove a file, and a
 // sentence under them only where a listed target needs it.
 func TestPrintProofToRenew(t *testing.T) {
-	const sftp = "type = \"sftp\"\nhost = \"nas.invalid\"\nuser = \"u\"\npassword = \"p\"\nroot = \"/nowhere\"\nencrypted = false\n"
-	const local = "type = \"local\"\nroot = \"/nowhere\"\n"
+	const sftp = "type = \"sftp\"\nhost = \"nas.invalid\"\nuser = \"u\"\npassword = \"p\"\nencrypted = false\n"
+	const local = "type = \"local\"\n"
 	cfg, err := config.Load(writeCheckConfig(t, "node_name = \"thisnode\"\n"+
 		"[nodes.nas]\nendpoint = \"http://nas.invalid:7777\"\nauth = { bearer = \"t\" }\n"+
 		"[nodes.idle]\nendpoint = \"http://idle.invalid:7777\"\nauth = { bearer = \"t\" }\n"+
-		"[destinations.disk]\n"+local+"layout = \"mirror\"\n"+
-		"[destinations.offsite]\n"+sftp+"layout = \"packed\"\n"+
-		"[destinations.plain]\n"+sftp+"layout = \"mirror\"\n"+
-		"[destinations.unused]\n"+local+
+		"[destinations.disk]\n"+local+"root = \"/nowhere/disk\"\nlayout = \"mirror\"\n"+
+		"[destinations.offsite]\n"+sftp+"root = \"/nowhere/offsite\"\nlayout = \"packed\"\n"+
+		"[destinations.plain]\n"+sftp+"root = \"/nowhere/plain\"\nlayout = \"mirror\"\n"+
+		"[destinations.unused]\n"+local+"root = \"/nowhere/unused\"\n"+
 		"[volumes.docs]\npath = \"/docs\"\nsync_to = [\"nas\", \"disk\", \"offsite\", \"plain\"]\n"+
 		"[volumes.photos]\npath = \"/photos\"\nsync_to = [\"nas\"]\n"))
 	if err != nil {

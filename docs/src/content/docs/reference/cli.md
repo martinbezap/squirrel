@@ -11,7 +11,9 @@ Every command inherits two persistent flags from the root command:
 | `--db` | from config, else `~/.squirrel/index.db` | SQLite database path; overrides `db` in config. |
 
 Resolution precedence for the database path is `--db` > config `db` field >
-`$HOME/.squirrel/index.db`.
+`$HOME/.squirrel/index.db`. A config named with `--config` or `SQUIRREL_CONFIG`
+has no default: when it sets no `db` and `--db` isn't given, every command that
+needs the index stops.
 
 ## Command summary
 
@@ -798,7 +800,8 @@ Takes no arguments and has no flags. The first command to run after writing or
 editing a config: it reads the *config file*, not the database, so a declared
 but never-indexed volume still shows up. Each volume, destination, and node is
 stated with its resolved path and an `ok` or a flagged problem, and the summary
-line affirms what was found.
+line affirms what was found. It fails for a config named with `--config` or
+`SQUIRREL_CONFIG` that sets no `db`, unless `--db` is given.
 
 ```
 config: ~/.squirrel/config.toml
@@ -904,6 +907,10 @@ component: this machine's own evidence stands.
 Parent command; prints help with no subcommand. See
 [Index snapshots](/squirrel/configuration/index-snapshots/).
 
+Each subcommand stops on a config file it can't read: one that doesn't parse, or
+a missing one that `--config` or `SQUIRREL_CONFIG` names. On a machine without
+any config they work on the default index.
+
 ### squirrel db backup
 
 **Write a consistent online snapshot of the index database.**
@@ -939,6 +946,10 @@ squirrel db restore <snapshot>
 Exactly one positional — the snapshot path. Refuses if the snapshot path equals
 the live DB path, or if the snapshot schema version differs from the binary's
 schema version.
+
+It is a repair command: with `--db` naming the index, it goes on when the config
+can't be read, and says so on stderr. Without `--db` it stops and changes
+nothing.
 
 It installs a copy of the snapshot with the verification time removed from
 everything it records about destinations and machines, as
