@@ -18,8 +18,8 @@ const (
 
 // lockTree reserves the volume's tree on the destination until Push returns:
 // this push alone moves what is there, and what it plans from the records
-// stays true. It is the operating system's lock, so it holds as long as the
-// process lives, whatever the run records say.
+// stays true. It is the operating system's lock, so it lasts as long as the
+// process.
 func (h *mirrorHandler) lockTree(ctx context.Context, volumeID, runID int64) error {
 	giveUp := time.After(mirrorLockWait)
 	for {

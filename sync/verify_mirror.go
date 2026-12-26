@@ -80,7 +80,6 @@ func (p *mirrorPass) begin(ctx context.Context) error {
 	return nil
 }
 
-// record closes the pass's run with its outcome.
 func (p *mirrorPass) record(ctx context.Context, verifyErr error) error {
 	if err := demoteVolumes(ctx, p.s, p.dest.Name, p.lostIn); err != nil && verifyErr == nil {
 		verifyErr = err
@@ -346,8 +345,6 @@ func (p *mirrorPass) lookForCopy(ctx context.Context, tr transport, c mirrorCopy
 	return checksum, checksum == recordedSum(c), nil
 }
 
-// statLost reports whether a lost copy's place holds a file of its size and
-// mtime.
 func (p *mirrorPass) statLost(ctx context.Context, tr transport, c mirrorCopy) (bool, error) {
 	e, err := tr.Stat(ctx, c.name)
 	if err != nil {
@@ -367,9 +364,8 @@ func (p *mirrorPass) lookFailed(ctx context.Context, tr transport, c mirrorCopy,
 	return fmt.Errorf("look for the lost copy %s: %w", c.name, lookErr)
 }
 
-// takeBack takes c back while this pass holds its volume's tree, so no sync
-// moves anything there, after one more look: a sync may have since the pass
-// read the copy. It reports whether the copy counts as back.
+// takeBack takes c back under its volume's lock and reports whether it did. It
+// looks once more there: a sync may have moved the copy since the pass read it.
 func (p *mirrorPass) takeBack(ctx context.Context, tr transport, c mirrorCopy, checksum string) (bool, error) {
 	lock, err := p.s.LockSync(c.Volume, p.dest.Name)
 	if err != nil {
