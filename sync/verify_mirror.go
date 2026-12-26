@@ -384,7 +384,7 @@ func lostCopiesReason(destination string, lost []store.StoredRemotePath) string 
 	if more := len(names) - maxLostCopiesNamed; more > 0 {
 		names = append(names[:maxLostCopiesNamed], fmt.Sprintf("and %d more", more))
 	}
-	return fmt.Sprintf("it still lacks %s: `squirrel sync %s --to %s` writes a file that is on this machine again, and a copy that is back in its place counts again after `squirrel verify %s`; see \"A mirror copy is gone or changed\" in the verification guide",
+	return fmt.Sprintf("it still lacks %s: `squirrel sync %s --to %s` writes a file that is on this machine again, and a copy that is back in its place with its old size and time counts again after `squirrel verify %s`; see \"A mirror copy is gone or changed\" in the verification guide",
 		strings.Join(names, ", "), lost[0].Volume, destination, destination)
 }
 

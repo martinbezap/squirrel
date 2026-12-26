@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/index"
 	"github.com/mbertschler/squirrel/status"
 	"github.com/mbertschler/squirrel/store"
@@ -352,7 +353,7 @@ func TestVerifyMirrorOverSFTPTakesBackByStat(t *testing.T) {
 	f.offload(t, "a.txt")
 	putBack := f.setAside(t, f.dest("a.txt"))
 	f.verify(t)
-	f.execIndex(t, `UPDATE remote_paths SET checksum_algo = 'blake3', checksum = 'stale', verified_at_ns = 1 WHERE state = 'lost'`)
+	f.execIndex(t, `UPDATE remote_paths SET verified_at_ns = 1 WHERE state = 'lost'`)
 	putBack()
 
 	rep := f.verify(t)
@@ -544,4 +545,46 @@ func TestVerifyMirrorLeavesOutALostVolumeWithoutItsMarker(t *testing.T) {
 			})
 		}
 	}
+}
+
+// reachOverSFTP points the destination's name at the same root over sftp.
+func (f *mirrorFixture) reachOverSFTP(t *testing.T) {
+	t.Helper()
+	cfgPath := filepath.Join(t.TempDir(), "config.toml")
+	body := "[destinations.usb]\n" + sftpSettings(t, f.dst, nil)
+	if err := os.WriteFile(cfgPath, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.pair.Destination = cfg.Destinations["usb"]
+}
+
+// TestVerifyMirrorOverSFTPLeavesAReadCopyLost: a copy once read back on a local
+// disk stays lost over sftp, where size and mtime can't show the damage a read
+// found.
+func TestVerifyMirrorOverSFTPLeavesAReadCopyLost(t *testing.T) {
+	f := setupMirrorFixture(t)
+	f.write(t, "a.txt", "alone")
+	wholeSeconds := time.Unix(1_700_000_000, 0) // the precision sftp reports
+	if err := os.Chtimes(f.source("a.txt"), wholeSeconds, wholeSeconds); err != nil {
+		t.Fatal(err)
+	}
+	f.index(t)
+	f.mustPush(t)
+	f.damageQuietly(t, "a.txt")
+	if rep := f.verify(t); !rep.AlarmRaised {
+		t.Fatalf("rep = %+v, want the damage found", rep)
+	}
+	f.reachOverSFTP(t)
+
+	rep := f.verify(t)
+
+	if rep.PathsBack != 0 || rep.AlarmCleared || rep.AlarmKept == "" {
+		t.Fatalf("rep = %+v, want nothing back and the alarm kept", rep)
+	}
+	f.wantLost(t, 1)
+	f.wantAlarm(t, true)
 }

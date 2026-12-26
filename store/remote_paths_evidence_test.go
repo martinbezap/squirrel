@@ -93,6 +93,23 @@ func TestTakeBackRemotePath(t *testing.T) {
 	}
 }
 
+// TestTakeBackRemotePathNeedsAReadForAFingerprint: a row that records a
+// fingerprint comes back only after a read, which alone can show damage behind
+// an unchanged size and mtime.
+func TestTakeBackRemotePathNeedsAReadForAFingerprint(t *testing.T) {
+	s := openTestStore(t)
+	d, _, run := remotePathFixture(t, s)
+	id := liveRemotePath(t, s, d, run, "abc")
+	loseRow(t, s, id, RemotePathLive, run)
+
+	if takeBack(t, s, id, "", NowNs()) {
+		t.Fatal("taken back without a read")
+	}
+	if !takeBack(t, s, id, "abc", NowNs()) {
+		t.Fatal("want the row taken back after a read")
+	}
+}
+
 // TestLostRemotePathWaitsForAFreePlace: a lost row is neither listed nor taken
 // back while another row is, or may be, where it was.
 func TestLostRemotePathWaitsForAFreePlace(t *testing.T) {
