@@ -49,6 +49,7 @@ func (s *Store) UpsertDestinationPushFreshness(ctx context.Context, volumeID int
 // the recorded value, leaving a higher recorded value in place. The
 // durability pull uses it to accumulate what peers report about a
 // destination, so a stale pull reporting a lower value never rewinds it.
+// A clean check uses it too, and so keeps what a push wrote beside it.
 func (s *Store) MergeDestinationPushFreshness(ctx context.Context, volumeID int64, destination string, originNodeID, originRunID int64) error {
 	if destination == "" {
 		return fmt.Errorf("MergeDestinationPushFreshness: destination must be non-empty")
