@@ -1360,3 +1360,29 @@ func TestReindexStableBytesNoSizeMismatch(t *testing.T) {
 		t.Fatalf("re-index unchanged = %d, want 1", rep.Unchanged)
 	}
 }
+
+// TestInterruptedIndexEndsItsRun: a cancelled context, as after Ctrl-C, still
+// closes the run, which would otherwise hold back later syncs.
+func TestInterruptedIndexEndsItsRun(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "a.txt"), "alpha")
+	s := setupStore(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var runID int64
+	_, err := Index(ctx, s, root, Options{Name: "vol", OnRunID: func(id int64) {
+		runID = id
+		cancel()
+	}})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Index = %v, want the interrupt", err)
+	}
+	run, err := s.GetRun(context.Background(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.Status != store.RunStatusFailed {
+		t.Fatalf("run is %q, want failed", run.Status)
+	}
+}
