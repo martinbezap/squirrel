@@ -968,6 +968,20 @@ func (s *Store) LatestSuccessfulSyncRun(ctx context.Context, volumeID int64, des
 	return scanRun(row.Scan)
 }
 
+// FirstSyncEndedAfter returns when, in nanoseconds, the volume's first
+// successful sync to the destination later than the run afterRunID ended, or
+// sql.ErrNoRows.
+func (s *Store) FirstSyncEndedAfter(ctx context.Context, volumeID int64, destination string, afterRunID int64) (int64, error) {
+	var endedAtNs int64
+	err := s.db.QueryRowContext(ctx, `
+		SELECT ended_at_ns FROM runs
+		WHERE kind = 'sync' AND status = 'success'
+		  AND volume_id = ? AND destination = ? AND id > ? AND `+PushToDestination.runFilter()+`
+		ORDER BY id LIMIT 1
+	`, volumeID, destination, afterRunID).Scan(&endedAtNs)
+	return endedAtNs, err
+}
+
 // LastSuccessfulWholeVolumePushRunID returns the highest local run id of
 // a successful whole-volume push this node made of the volume to
 // destination, a target of kind to, or 0 when the destination has no such

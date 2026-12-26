@@ -61,6 +61,8 @@ type fleetEvidence struct {
 	// peers is the peers this volume has exchanged with, keyed by name. On
 	// a hub this is the only trace of an edge machine that pushes to it.
 	peers map[string]store.VolumePeerSync
+	// anyOffloaded is set when a file of the volume is offloaded.
+	anyOffloaded bool
 }
 
 func readFleetEvidence(ctx context.Context, s *store.Store, volID, selfID int64) (fleetEvidence, error) {
@@ -78,10 +80,11 @@ func readFleetEvidence(ctx context.Context, s *store.Store, volID, selfID int64)
 	if ev.present, err = s.PresentFilesByOrigin(ctx, volID, selfID); err != nil {
 		return fleetEvidence{}, err
 	}
-	maxima, err := s.KnownOriginMaxima(ctx, volID, selfID)
+	maxima, anyOffloaded, err := s.KnownOriginMaxima(ctx, volID, selfID)
 	if err != nil {
 		return fleetEvidence{}, err
 	}
+	ev.anyOffloaded = anyOffloaded
 	for _, m := range maxima {
 		ev.known[m.OriginNodeID] = m.OriginRunID
 	}
@@ -266,7 +269,8 @@ func fleetState(p FleetPlace) FleetState {
 // arriving from a peer refreshes what this node knows without anything
 // moving there. LastVerified is the *oldest* verification among the
 // components, and unknown as soon as one carries none: a place must not
-// read freshly checked because one of its components was.
+// read freshly checked because one of its components was. It stands for a
+// kopia repository; dateFleet replaces it for every other place.
 func fleetTimes(comps []store.DestinationRunID, lastSync *time.Duration, hasPeer bool, peerSyncedAtNs int64, now time.Time) (lastChange, lastVerified, asOf *time.Duration) {
 	lastChange = lastSync
 	if hasPeer {

@@ -30,45 +30,65 @@ type verifyRecord struct {
 	runID, startedAtNs, recordedAtNs int64
 }
 
-// StandingVerifyFailures returns the standing verify failure of each
-// destination that has one, keyed by destination name. A pass that did not
-// succeed sets it, and so does a recovery of the index for each destination
-// pushed to before that has a copy on record. A reset of the destination drops
-// it. A successful pass drops it when it started after the failure was
-// recorded, and left nothing unchecked if the failure is about files.
-func (s *Store) StandingVerifyFailures(ctx context.Context) (map[string]VerifyFailure, error) {
+// VerifyHistory is what the recorded verify passes, destination resets and
+// recoveries say of each destination, keyed by destination name.
+type VerifyHistory struct {
+	// Standing holds the failure of each destination that has one.
+	Standing map[string]VerifyFailure
+	// Checked is when, in nanoseconds, the last complete successful pass
+	// started: one that succeeded and left nothing unchecked.
+	Checked map[string]int64
+	// Reset is the run of the last reset. Passes before it count in neither of
+	// the other two.
+	Reset map[string]int64
+}
+
+// VerifyHistory reads the history of every destination. A pass that did not
+// succeed sets a standing failure, and so does a recovery of the index for each
+// destination pushed to before that has a copy on record. A reset of the
+// destination drops it. A successful pass drops it when it started after the
+// failure was recorded, and left nothing unchecked if the failure is about
+// files.
+func (s *Store) VerifyHistory(ctx context.Context) (VerifyHistory, error) {
 	records, err := s.verifyAndResetRecords(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("list verify passes: %w", err)
+		return VerifyHistory{}, fmt.Errorf("list verify passes: %w", err)
 	}
-	standing := map[string]VerifyFailure{}
+	h := VerifyHistory{Standing: map[string]VerifyFailure{}, Checked: map[string]int64{}, Reset: map[string]int64{}}
 	for _, r := range records {
 		if r.transition == TransitionRecoverIndex {
-			if err := s.addRecovered(ctx, standing, r); err != nil {
-				return nil, err
+			if err := s.addRecovered(ctx, h.Standing, r); err != nil {
+				return VerifyHistory{}, err
 			}
 			continue
 		}
 		destination := noteDestination(r.note)
-		before := standing[destination]
+		before := h.Standing[destination]
 		unchecked := !strings.Contains(r.note, " unchecked=0 ")
 		foundLoss := lossCounted.MatchString(r.note)
 		switch {
 		case r.transition == TransitionResetDestination:
-			delete(standing, destination)
+			delete(h.Standing, destination)
+			delete(h.Checked, destination)
+			h.Reset[destination] = r.runID
 		case r.status != RunStatusSuccess:
-			standing[destination] = VerifyFailure{
+			h.Standing[destination] = VerifyFailure{
 				Reason: r.reason, RecordedAtNs: r.recordedAtNs, FoundLoss: foundLoss,
 				aboutFiles: before.aboutFiles || foundLoss || unchecked,
 			}
-		case r.startedAtNs > before.RecordedAtNs && (!before.aboutFiles || !unchecked):
-			delete(standing, destination)
+		default:
+			if !unchecked {
+				h.Checked[destination] = r.startedAtNs
+			}
+			if r.startedAtNs > before.RecordedAtNs && (!before.aboutFiles || !unchecked) {
+				delete(h.Standing, destination)
+			}
 		}
 	}
-	if err := s.dropRecoveredWithoutCopies(ctx, standing); err != nil {
-		return nil, err
+	if err := s.dropRecoveredWithoutCopies(ctx, h.Standing); err != nil {
+		return VerifyHistory{}, err
 	}
-	return standing, nil
+	return h, nil
 }
 
 // addRecovered enters each destination this node had pushed to before the

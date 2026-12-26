@@ -75,15 +75,26 @@ func scanOriginFileCount(s rowScanner) (OriginFileCount, error) {
 // offloaded, or deleted, has still been *seen*; scoring it as never-seen
 // would make every offloading edge machine look permanently behind its
 // peers.
-func (s *Store) KnownOriginMaxima(ctx context.Context, volumeID, selfNodeID int64) ([]OriginComponent, error) {
-	return queryRows(ctx, s.db, `
+//
+// anyOffloaded reports whether a file of the volume is offloaded, which this
+// walk over every row reads in passing.
+func (s *Store) KnownOriginMaxima(ctx context.Context, volumeID, selfNodeID int64) (maxima []OriginComponent, anyOffloaded bool, err error) {
+	scan := func(row rowScanner) (c OriginComponent, err error) {
+		var offloaded bool
+		err = row.Scan(&c.OriginNodeID, &c.OriginRunID, &offloaded)
+		anyOffloaded = anyOffloaded || offloaded
+		return c, err
+	}
+	maxima, err = queryRows(ctx, s.db, `
 		WITH known_contents AS (
-			SELECT DISTINCT f.content_id, c.origin_node_id, c.origin_run_id
+			SELECT f.content_id, c.origin_node_id, c.origin_run_id,
+			       MAX(f.status = 'offloaded') AS offloaded
 			FROM files f
 			JOIN folders fo ON fo.id = f.folder_id
 			JOIN contents c ON c.id = f.content_id
 			WHERE fo.volume_id = ?
 			  AND `+reservedSubtreeFilter+`
+			GROUP BY f.content_id
 		)
 		SELECT
 			CASE WHEN kc.origin_node_id IS NULL OR kc.origin_run_id IS NULL
@@ -93,9 +104,11 @@ func (s *Store) KnownOriginMaxima(ctx context.Context, volumeID, selfNodeID int6
 			           FROM files f2
 			           JOIN folders fo2 ON fo2.id = f2.folder_id
 			           WHERE fo2.volume_id = ? AND f2.content_id = kc.content_id)
-			     ELSE kc.origin_run_id END) AS origin_run
+			     ELSE kc.origin_run_id END) AS origin_run,
+			MAX(kc.offloaded)
 		FROM known_contents kc
 		GROUP BY origin_node
 		ORDER BY origin_node
-	`, scanOriginComponent, volumeID, selfNodeID, volumeID)
+	`, scan, volumeID, selfNodeID, volumeID)
+	return maxima, anyOffloaded, err
 }

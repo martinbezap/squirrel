@@ -1,6 +1,7 @@
 package status
 
 import (
+	"context"
 	"time"
 
 	"github.com/mbertschler/squirrel/config"
@@ -19,39 +20,129 @@ type VerifyFailure struct {
 	// Recovered is set when all that stands against the destination is that the
 	// index was installed from a snapshot.
 	Recovered bool
+	// Overdue is set when the destination holds freed files of the volume and
+	// no complete check succeeded within verify_warn_after. Ago is then the age
+	// of the last one, unless NeverChecked.
+	Overdue, NeverChecked bool
 }
 
-// applyVerifyFailures lists on the volume each standing verify failure of a
-// destination among its targets and fleet places, and raises such a target
-// to at least amber. It takes the destinations this config can run `verify`
-// on, so the command the surfaces name always works.
-func applyVerifyFailures(vs *VolumeStatus, cfg *config.Config, failures map[string]store.VerifyFailure, now time.Time) {
-	add := func(name string) bool {
-		failure, failed := failures[name]
-		destination := cfg.Destinations[name]
-		if !failed || destination == nil || !destination.Verifiable() {
-			return false
-		}
-		vs.VerifyFailures = append(vs.VerifyFailures, VerifyFailure{
-			Destination: name,
-			Ago:         now.Sub(time.Unix(0, failure.RecordedAtNs)),
-			Reason:      failure.Reason,
-			FoundLoss:   failure.FoundLoss,
-			Mirror:      destination.Layout == config.LayoutMirror,
-			Recovered:   failure.Recovered,
-		})
-		return true
-	}
+// verifyJudge holds what every volume's destinations are judged against.
+type verifyJudge struct {
+	store   *store.Store
+	cfg     *config.Config
+	history store.VerifyHistory
+	now     time.Time
+}
+
+// freedFiles says which volume to search for offloaded files, and whether it
+// has any.
+type freedFiles struct {
+	volumeID int64
+	any      bool
+}
+
+// apply lists on the volume what stands against each destination among its
+// targets and fleet places, raises such a target to at least amber, and dates
+// the last check of the fleet places.
+func (j verifyJudge) apply(ctx context.Context, vs *VolumeStatus, freed freedFiles) error {
 	for i := range vs.Targets {
-		if t := &vs.Targets[i]; add(t.Name) {
-			t.Unverified = failures[t.Name].Recovered
-			t.VerifyFailed = !t.Unverified
-			t.SyncLevel = worst(t.SyncLevel, LevelWarn)
+		t := &vs.Targets[i]
+		failure, found, err := j.against(ctx, t.Name, freed)
+		if err != nil {
+			return err
 		}
+		if !found {
+			continue
+		}
+		vs.VerifyFailures = append(vs.VerifyFailures, failure)
+		t.Unverified = failure.Recovered || failure.Overdue
+		t.VerifyFailed = !t.Unverified
+		t.SyncLevel = worst(t.SyncLevel, LevelWarn)
 	}
 	for _, p := range vs.Fleet {
-		if !p.SyncTarget && !p.Required {
-			add(p.Name)
+		if p.SyncTarget || p.Required {
+			continue
 		}
+		failure, found, err := j.against(ctx, p.Name, freed)
+		if err != nil {
+			return err
+		}
+		if found {
+			vs.VerifyFailures = append(vs.VerifyFailures, failure)
+		}
+	}
+	j.dateFleet(vs.Fleet)
+	return nil
+}
+
+// against returns what stands against the destination for the volume: a
+// standing failure, or else a check overdue. It takes the destinations this
+// config can run `verify` on, so the command the surfaces name always works.
+func (j verifyJudge) against(ctx context.Context, name string, freed freedFiles) (VerifyFailure, bool, error) {
+	destination := j.cfg.Destinations[name]
+	if destination == nil || !destination.Verifiable() {
+		return VerifyFailure{}, false, nil
+	}
+	line := VerifyFailure{Destination: name, Mirror: destination.Layout == config.LayoutMirror}
+	failure, failed := j.history.Standing[name]
+	if !failed {
+		overdue, err := j.overdue(ctx, &line, freed)
+		return line, overdue, err
+	}
+	line.Ago = j.now.Sub(time.Unix(0, failure.RecordedAtNs))
+	line.Reason, line.FoundLoss, line.Recovered = failure.Reason, failure.FoundLoss, failure.Recovered
+	return line, true, nil
+}
+
+// overdue reports whether the destination holds a freed file of the volume and
+// verify_warn_after has passed since the last complete check, or since the
+// volume's first sync there where that is later, and fills line accordingly.
+// The search for a freed file comes last: it alone grows with the volume.
+func (j verifyJudge) overdue(ctx context.Context, line *VerifyFailure, freed freedFiles) (bool, error) {
+	if !freed.any {
+		return false, nil
+	}
+	synced, err := j.store.FirstSyncEndedAfter(ctx, freed.volumeID, line.Destination, j.history.Reset[line.Destination])
+	if store.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	checked, ever := j.history.Checked[line.Destination]
+	if j.now.Sub(time.Unix(0, max(synced, checked))) <= j.cfg.VerifyWarnAfter(line.Destination) {
+		return false, nil
+	}
+	holds, err := j.store.DestinationHoldsFreedFile(ctx, freed.volumeID, line.Destination)
+	if err != nil || !holds {
+		return false, err
+	}
+	line.Overdue, line.NeverChecked = true, !ever
+	if ever {
+		line.Ago = *ageSince(checked, j.now)
+	}
+	return true, nil
+}
+
+// dateFleet sets LAST VERIFIED of the fleet places. A destination `verify` runs
+// on reads its last complete successful check. A machine and a relayed
+// destination read none, since the time recorded there is that of a push. A
+// kopia repository checks itself on every push and keeps that time.
+func (j verifyJudge) dateFleet(places []FleetPlace) {
+	for i := range places {
+		p := &places[i]
+		if p.Kind != KindDestination {
+			p.LastVerifiedAgo = nil
+			continue
+		}
+		if !j.cfg.Destinations[p.Name].Verifiable() {
+			continue
+		}
+		p.LastVerifiedAgo = nil
+		at, checked := j.history.Checked[p.Name]
+		if checked {
+			p.LastVerifiedAgo = ageSince(at, j.now)
+		}
+		p.NeverVerified = !checked
 	}
 }

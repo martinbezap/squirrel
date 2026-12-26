@@ -97,12 +97,15 @@ func TestKnownOriginMaximaSpansEveryStatus(t *testing.T) {
 	if len(present) != 1 || present[0].OriginNodeID != ext.ID || present[0].OriginRunID != 10 {
 		t.Fatalf("present maxima = %+v, want ext→10 (the offloaded row is not present)", present)
 	}
-	known, err := s.KnownOriginMaxima(ctx, vID, self.ID)
+	known, anyOffloaded, err := s.KnownOriginMaxima(ctx, vID, self.ID)
 	if err != nil {
 		t.Fatalf("KnownOriginMaxima: %v", err)
 	}
 	if len(known) != 1 || known[0].OriginNodeID != ext.ID || known[0].OriginRunID != 40 {
 		t.Fatalf("known maxima = %+v, want ext→40 (the offloaded row was still seen)", known)
+	}
+	if !anyOffloaded {
+		t.Error("anyOffloaded = false, want the offloaded row reported")
 	}
 }
 

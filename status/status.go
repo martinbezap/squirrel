@@ -251,8 +251,8 @@ type VolumeStatus struct {
 	// pushes", Fleet answers "where else does this volume live, and how
 	// far behind is each copy", including places this node never pushes to.
 	Fleet []FleetPlace
-	// VerifyFailures are the standing `verify` failures of the destinations
-	// among Targets and Fleet.
+	// VerifyFailures are what stands against the destinations among Targets
+	// and Fleet until `verify` succeeds over them.
 	VerifyFailures []VerifyFailure
 	// Offload is the volume's offload-readiness tally ("N GB offloadable
 	// now"). Offload.Applicable is false for a volume with no offload
@@ -324,7 +324,8 @@ type TargetStatus struct {
 	// separately in Durability.
 	SyncLevel Level
 	// VerifyFailed or Unverified is set when the volume's VerifyFailures name
-	// this target: Unverified for a Recovered one, VerifyFailed otherwise.
+	// this target: Unverified for a Recovered or an Overdue one, VerifyFailed
+	// otherwise.
 	VerifyFailed, Unverified bool
 	// Durability is how safe the volume's files are on this target, or nil
 	// when durability is not tracked for the pair (a non-required target with
@@ -432,12 +433,15 @@ type FleetPlace struct {
 	// the place and, for a peer, the last exchange the peer initiated. Nil
 	// when no exchange has ever landed.
 	LastChangeAgo *time.Duration
-	// LastVerifiedAgo is the age of the *oldest* verification among the
-	// place's durability components — the weakest link, so a place cannot
-	// read freshly checked on the strength of one recent component while
-	// another has not been looked at in months. Nil when unknown, which
-	// includes a component that carries no verification instant at all.
+	// LastVerifiedAgo is, on a destination `verify` runs on, the age of the
+	// last complete successful check. On a kopia repository, which checks
+	// itself on every push, it is the age of the *oldest* verification among
+	// the place's durability components. Nil on a machine and a relayed
+	// destination, and where there is no such check.
 	LastVerifiedAgo *time.Duration
+	// NeverVerified is set on a destination `verify` runs on that has no
+	// complete successful check on record.
+	NeverVerified bool
 	// AsOfAgo is how long ago this node last learned anything about the
 	// place: its last successful push, its last exchange, or the last
 	// durability component that landed for it. Nil when this node has
