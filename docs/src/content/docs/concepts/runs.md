@@ -53,11 +53,11 @@ folded — their change count is unknown, and squirrel does not guess.
 | `partial` | Completed with some per-file errors. |
 | `failed` | A mid-flight failure. The error is recorded on the row — including for kopia destinations, whose stderr tail is preserved. |
 | `refused` | A preflight refusal: a missing `.squirrel-volume` marker, an un-bootstrapped kopia repository, a layout guard. The run row exists so the refusal is visible in the audit trail and the TUI, not only on the agent's stderr. |
-| `aborted` | A `running` row reaped because the process that owned it died mid-run. The agent reaps its own orphans at startup, so a killed agent no longer leaves a phantom run ticking on the dashboard. |
+| `aborted` | A run stopped before it completed: an `index` or `audit` run that was cancelled, as by Ctrl-C or by stopping the agent, or a `running` row reaped because the process that owned it died mid-run. The agent reaps its own orphans at startup, so a killed agent no longer leaves a phantom run ticking on the dashboard. |
 
 A `refused` run consumes its cadence window like any other terminal status, which
 is what backs the scheduler off a dead destination instead of re-minting an
-identical refusal every tick. `aborted` is deliberately excluded: a run reaped
+identical refusal every tick. `aborted` is deliberately excluded: a run stopped
 mid-flight never completed, so the cadence re-attempts it.
 
 ## Run kinds

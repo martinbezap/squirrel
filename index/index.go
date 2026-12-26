@@ -295,7 +295,8 @@ func (i *indexer) beginRun() error {
 // DryRun mode. The terminal status is derived from the fatal error (if any)
 // and the per-file error count: a fatal failure yields 'failed', per-file
 // errors with a clean walk yield 'partial', and an entirely clean run yields
-// 'success'.
+// 'success'. A fatal failure of a cancelled run yields 'aborted', which leaves
+// its cadence window open.
 //
 // file_count is everything the walk considered; changed_count narrows that
 // to the observations this run actually recorded — a new path, a path whose
@@ -311,6 +312,9 @@ func (i *indexer) finishRun(report *Report, fatalErr error) {
 		return
 	}
 	status, errMsg := runStatus(report, fatalErr)
+	if fatalErr != nil && i.ctx.Err() != nil {
+		status = store.RunStatusAborted
+	}
 	fileCount := int64(report.Added + report.Modified + report.Unchanged)
 	changed := int64(report.Added + report.Modified + report.Missing)
 	if err := i.store.FinishRunChanged(context.WithoutCancel(i.ctx), i.runID, status, errMsg, fileCount, changed); err != nil {

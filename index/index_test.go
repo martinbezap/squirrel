@@ -1362,7 +1362,7 @@ func TestReindexStableBytesNoSizeMismatch(t *testing.T) {
 }
 
 // TestInterruptedIndexEndsItsRun: a cancelled context, as after Ctrl-C, still
-// closes the run, which would otherwise hold back later syncs.
+// closes the run, which would otherwise hold back later syncs, as 'aborted'.
 func TestInterruptedIndexEndsItsRun(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "a.txt"), "alpha")
@@ -1382,7 +1382,7 @@ func TestInterruptedIndexEndsItsRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if run.Status != store.RunStatusFailed {
-		t.Fatalf("run is %q, want failed", run.Status)
+	if run.Status != store.RunStatusAborted {
+		t.Fatalf("run is %q, want aborted", run.Status)
 	}
 }
