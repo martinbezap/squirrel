@@ -111,16 +111,6 @@ func (s *Store) GetRemoteObject(ctx context.Context, contentID int64, destinatio
 	return o, err
 }
 
-// MarkRemoteObjectVerified stamps verified_at_ns after a verification
-// pass re-read the server checksum and found it equal to the recorded
-// one, which ends a loss. listed is the record as the pass read it: one that
-// held a proof is stamped only while it still holds one, and a loss recorded
-// since stays, so a proof withdrawn meanwhile stays withdrawn. stamped
-// reports whether it was.
-func (s *Store) MarkRemoteObjectVerified(ctx context.Context, listed RemoteObject, atNs int64) (stamped bool, err error) {
-	return s.markUploadVerified(ctx, objectRecords, listed.ContentID, listed.Destination, atNs, listed.VerifiedAtNs, listed.LostRunID)
-}
-
 // WithdrawRemoteObjectVerification clears verified_at_ns after a
 // verification pass could not read the object, so the record stops proving the
 // content is at the destination. The recorded checksum stays for inspection and

@@ -301,12 +301,12 @@ func (h *packedHandler) withdrawUnderAlarm(ctx context.Context, rep *Report, run
 	return errors.Join(err, h.warnLost(ctx, rep, lost, pass.raised), demoteVolumes(ctx, h.store, h.dest.Name, pass.lostIn))
 }
 
-// loseRecorded is loseObject or losePack for what r records.
+// loseRecorded is lose for what r records.
 func (p *packedPass) loseRecorded(ctx context.Context, r store.RecordedUpload) (store.Loss, error) {
 	if r.PackID != 0 {
-		return p.losePack(ctx, store.RemotePackRecord{RemotePack: store.RemotePack{PackID: r.PackID}})
+		return p.lose(ctx, store.PackUpload, r.PackID)
 	}
-	return p.loseObject(ctx, store.RemoteObjectRecord{RemoteObject: store.RemoteObject{ContentID: r.ContentID}})
+	return p.lose(ctx, store.ObjectUpload, r.ContentID)
 }
 
 // warnLost says how many contents the destination lost, and names one affected

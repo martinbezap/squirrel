@@ -107,11 +107,6 @@ func scanPackPlacement(s rowScanner) (PackPlacement, error) {
 	return p, err
 }
 
-// MarkRemotePackVerified is MarkRemoteObjectVerified for a pack.
-func (s *Store) MarkRemotePackVerified(ctx context.Context, listed RemotePack, atNs int64) (stamped bool, err error) {
-	return s.markUploadVerified(ctx, packRecords, listed.PackID, listed.Destination, atNs, listed.VerifiedAtNs, listed.LostRunID)
-}
-
 // WithdrawRemotePackVerification is WithdrawRemoteObjectVerification for a
 // pack: its record stops proving any of its members.
 func (s *Store) WithdrawRemotePackVerification(ctx context.Context, packID int64, destination string) error {

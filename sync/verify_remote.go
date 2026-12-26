@@ -400,44 +400,45 @@ func (p *packedPass) run(ctx context.Context, src transportChecksums, rows []sto
 	return p.unread.err()
 }
 
-// loseObject records that a recorded object is gone or different, which
+// lose records that the object or pack id is gone or different, which
 // withdraws the proof it gave and, unless an operator acknowledged the loss,
 // latches the alarm.
-func (p *packedPass) loseObject(ctx context.Context, row store.RemoteObjectRecord) (store.Loss, error) {
-	p.noteStoredAs(row.Blake3, objectName(p.names, row.Blake3))
-	loss, err := p.s.LoseRemoteObject(ctx, row.ContentID, p.alarm, p.rep != nil)
+func (p *packedPass) lose(ctx context.Context, kind store.UploadKind, id int64) (store.Loss, error) {
+	loss, err := p.s.LoseUpload(ctx, kind, id, p.alarm, p.rep != nil)
 	if err != nil {
 		return store.Loss{}, err
 	}
 	p.raised = p.raised || loss.Raised
-	return loss, p.noteLost(p.s.ListVolumesHoldingContent(ctx, row.ContentID))
+	return loss, p.noteVolumes(ctx, kind, id)
 }
 
-// losePack is loseObject for a pack and every content it holds.
-func (p *packedPass) losePack(ctx context.Context, row store.RemotePackRecord) (store.Loss, error) {
-	p.noteStoredAs(row.PackKey, packName(p.names, row.PackKey))
-	loss, err := p.s.LoseRemotePack(ctx, row.PackID, p.alarm, p.rep != nil)
+// withdraw withdraws the proof of an object or pack the pass could not read.
+func (p *packedPass) withdraw(ctx context.Context, record store.ListedUpload) error {
+	withdraw := p.s.WithdrawRemoteObjectVerification
+	if record.Kind == store.PackUpload {
+		withdraw = p.s.WithdrawRemotePackVerification
+	}
+	if err := withdraw(ctx, record.ID, record.Destination); err != nil {
+		return err
+	}
+	return p.noteVolumes(ctx, record.Kind, record.ID)
+}
+
+// noteVolumes marks the volumes holding a file of an artifact that lost its
+// proof.
+func (p *packedPass) noteVolumes(ctx context.Context, kind store.UploadKind, id int64) error {
+	holding := p.s.ListVolumesHoldingContent
+	if kind == store.PackUpload {
+		holding = p.s.ListVolumesHoldingPack
+	}
+	volumeIDs, err := holding(ctx, id)
 	if err != nil {
-		return store.Loss{}, err
+		return fmt.Errorf("list volumes holding a lost artifact on %q: %w", p.dest.Name, err)
 	}
-	p.raised = p.raised || loss.Raised
-	return loss, p.noteLost(p.s.ListVolumesHoldingPack(ctx, row.PackID))
-}
-
-// withdrawObject withdraws the proof of an object the pass could not read.
-func (p *packedPass) withdrawObject(ctx context.Context, row store.RemoteObjectRecord) error {
-	if err := p.s.WithdrawRemoteObjectVerification(ctx, row.ContentID, p.dest.Name); err != nil {
-		return err
+	for _, id := range volumeIDs {
+		p.lostIn[id] = true
 	}
-	return p.noteLost(p.s.ListVolumesHoldingContent(ctx, row.ContentID))
-}
-
-// withdrawPack is withdrawObject for a pack.
-func (p *packedPass) withdrawPack(ctx context.Context, row store.RemotePackRecord) error {
-	if err := p.s.WithdrawRemotePackVerification(ctx, row.PackID, p.dest.Name); err != nil {
-		return err
-	}
-	return p.noteLost(p.s.ListVolumesHoldingPack(ctx, row.PackID))
+	return nil
 }
 
 func (p *packedPass) noteStoredAs(hash []byte, name string) {
@@ -451,59 +452,35 @@ func (p *packedPass) noteStoredAs(hash []byte, name string) {
 	p.rep.StoredAs[key] = name
 }
 
-func (p *packedPass) noteLost(volumeIDs []int64, err error) error {
-	if err != nil {
-		return fmt.Errorf("list volumes holding a lost artifact on %q: %w", p.dest.Name, err)
-	}
-	for _, id := range volumeIDs {
-		p.lostIn[id] = true
-	}
-	return nil
-}
-
 // artifact is one recorded object or pack as a verify pass judges it: the
-// record, where the report counts it, and what the pass can do to the record.
+// record as the pass listed it, and where the report counts it.
 type artifact struct {
+	record         store.ListedUpload
 	key            []byte
 	dir, name      string // of its file under the root
 	algo, checksum sql.NullString
-	lossOnRecord   bool // when the pass listed it
 
 	missing           *[]string
 	mismatched        *[]RemoteObjectMismatch
 	acknowledged      *[]string
 	pending, verified *int
-
-	lose     func(context.Context) (store.Loss, error)
-	withdraw func(context.Context) error
-	stamp    func(context.Context) (bool, error)
 }
 
 func (p *packedPass) objectArtifact(row store.RemoteObjectRecord) artifact {
 	return artifact{
-		key: row.Blake3, dir: ObjectsDirName, name: p.names.object(row.Blake3), algo: row.ChecksumAlgo, checksum: row.Checksum,
-		lossOnRecord: row.LostRunID.Valid,
-		missing:      &p.rep.Missing, mismatched: &p.rep.Mismatched, acknowledged: &p.rep.Acknowledged,
+		record: store.ListedUpload{Kind: store.ObjectUpload, ID: row.ContentID, Destination: row.Destination, VerifiedAtNs: row.VerifiedAtNs, LostRunID: row.LostRunID},
+		key:    row.Blake3, dir: ObjectsDirName, name: p.names.object(row.Blake3), algo: row.ChecksumAlgo, checksum: row.Checksum,
+		missing: &p.rep.Missing, mismatched: &p.rep.Mismatched, acknowledged: &p.rep.Acknowledged,
 		pending: &p.rep.Pending, verified: &p.rep.Verified,
-		lose:     func(ctx context.Context) (store.Loss, error) { return p.loseObject(ctx, row) },
-		withdraw: func(ctx context.Context) error { return p.withdrawObject(ctx, row) },
-		stamp: func(ctx context.Context) (bool, error) {
-			return p.s.MarkRemoteObjectVerified(ctx, row.RemoteObject, store.NowNs())
-		},
 	}
 }
 
 func (p *packedPass) packArtifact(row store.RemotePackRecord) artifact {
 	return artifact{
-		key: row.PackKey, dir: PacksDirName, name: p.names.pack(row.PackKey), algo: row.ChecksumAlgo, checksum: row.Checksum,
-		lossOnRecord: row.LostRunID.Valid,
-		missing:      &p.rep.PacksMissing, mismatched: &p.rep.PackMismatched, acknowledged: &p.rep.PacksAcknowledged,
+		record: store.ListedUpload{Kind: store.PackUpload, ID: row.PackID, Destination: row.Destination, VerifiedAtNs: row.VerifiedAtNs, LostRunID: row.LostRunID},
+		key:    row.PackKey, dir: PacksDirName, name: p.names.pack(row.PackKey), algo: row.ChecksumAlgo, checksum: row.Checksum,
+		missing: &p.rep.PacksMissing, mismatched: &p.rep.PackMismatched, acknowledged: &p.rep.PacksAcknowledged,
 		pending: &p.rep.PacksPending, verified: &p.rep.PacksVerified,
-		lose:     func(ctx context.Context) (store.Loss, error) { return p.losePack(ctx, row) },
-		withdraw: func(ctx context.Context) error { return p.withdrawPack(ctx, row) },
-		stamp: func(ctx context.Context) (bool, error) {
-			return p.s.MarkRemotePackVerified(ctx, row.RemotePack, store.NowNs())
-		},
 	}
 }
 
@@ -515,11 +492,11 @@ func (p *packedPass) judge(ctx context.Context, src transportChecksums, got arti
 	switch {
 	case !found:
 		return p.finding(ctx, a, func() { *a.missing = append(*a.missing, hex.EncodeToString(a.key)) })
-	case got.unchecked[a.name] && a.lossOnRecord:
+	case got.unchecked[a.name] && a.record.LostRunID.Valid:
 		return p.unconfirmed(ctx, a)
 	case got.failed[a.name]:
 		countUnchecked(p.rep, a.algo.Valid, a.pending)
-		return a.withdraw(ctx)
+		return p.withdraw(ctx, a.record)
 	case got.unchecked[a.name]:
 		countUnchecked(p.rep, a.algo.Valid, a.pending)
 		return nil
@@ -528,7 +505,7 @@ func (p *packedPass) judge(ctx context.Context, src transportChecksums, got arti
 		return p.mismatch(ctx, a, m)
 	}
 	switch {
-	case !a.algo.Valid && a.lossOnRecord:
+	case !a.algo.Valid && a.record.LostRunID.Valid:
 		return p.unconfirmed(ctx, a)
 	case !a.algo.Valid:
 		*a.pending++
@@ -543,7 +520,7 @@ func (p *packedPass) judge(ctx context.Context, src transportChecksums, got arti
 // looked at once more first: a push may have found it gone since the pass read
 // it, and leaves such a record as it is.
 func (p *packedPass) stamp(ctx context.Context, src transportChecksums, size int64, a artifact) error {
-	if a.lossOnRecord {
+	if a.record.LostRunID.Valid {
 		there, err := src.stillThere(ctx, path.Join(a.dir, a.name), size)
 		if err != nil {
 			return err
@@ -552,7 +529,7 @@ func (p *packedPass) stamp(ctx context.Context, src transportChecksums, size int
 			return p.unconfirmed(ctx, a)
 		}
 	}
-	stamped, err := a.stamp(ctx)
+	stamped, err := p.s.MarkUploadVerified(ctx, a.record, store.NowNs())
 	if err != nil {
 		return err
 	}
@@ -563,7 +540,8 @@ func (p *packedPass) stamp(ctx context.Context, src transportChecksums, size int
 // finding records the loss of a, which report lists unless an operator
 // acknowledged it before.
 func (p *packedPass) finding(ctx context.Context, a artifact, report func()) error {
-	loss, err := a.lose(ctx)
+	p.noteStoredAs(a.key, path.Join(a.dir, a.name))
+	loss, err := p.lose(ctx, a.record.Kind, a.record.ID)
 	switch {
 	case err != nil:
 		return err

@@ -10,14 +10,23 @@ import (
 // An object or pack record carries a loss while lost_run_id names the run that
 // found its copy gone or changed. It ends when the copy is confirmed again.
 
-// uploadTable is the table of one kind of upload record, and its column naming
-// what was uploaded.
-type uploadTable struct{ name, uploaded string }
+// UploadKind is what an upload record names: a loose object, by its content, or
+// a pack.
+type UploadKind struct{ table, uploaded string }
 
 var (
-	objectRecords = uploadTable{name: "remote_objects", uploaded: "content_id"}
-	packRecords   = uploadTable{name: "remote_packs", uploaded: "pack_id"}
+	ObjectUpload = UploadKind{table: "remote_objects", uploaded: "content_id"}
+	PackUpload   = UploadKind{table: "remote_packs", uploaded: "pack_id"}
 )
+
+// ListedUpload is an upload record as a verify pass listed it.
+type ListedUpload struct {
+	Kind         UploadKind
+	ID           int64
+	Destination  string
+	VerifiedAtNs sql.NullInt64
+	LostRunID    sql.NullInt64
+}
 
 // lossReported is true for a record whose loss a finished verify pass reported:
 // a pass writes its audit entry after all its findings. ?1 is
@@ -33,40 +42,31 @@ type Loss struct {
 	Raised bool
 }
 
-// LoseRemoteObject records that the run of alarm found the destination's copy
-// of an object gone or changed: it withdraws the verification and, unless an
+// LoseUpload records that the run of alarm found the destination's copy of an
+// object or pack gone or changed: it withdraws the verification and, unless an
 // operator acknowledged the loss, latches alarm in the same transaction. The
 // loss takes that run where it has none. A verify pass, byVerify, also puts its
 // run on a loss no finished verify pass reported, since it is about to name it.
-func (s *Store) LoseRemoteObject(ctx context.Context, contentID int64, alarm DestinationAlarm, byVerify bool) (Loss, error) {
-	return s.loseUpload(ctx, objectRecords, contentID, alarm, byVerify)
-}
-
-// LoseRemotePack is LoseRemoteObject for a pack.
-func (s *Store) LoseRemotePack(ctx context.Context, packID int64, alarm DestinationAlarm, byVerify bool) (Loss, error) {
-	return s.loseUpload(ctx, packRecords, packID, alarm, byVerify)
-}
-
-func (s *Store) loseUpload(ctx context.Context, t uploadTable, id int64, alarm DestinationAlarm, byVerify bool) (loss Loss, err error) {
+func (s *Store) LoseUpload(ctx context.Context, kind UploadKind, id int64, alarm DestinationAlarm, byVerify bool) (loss Loss, err error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return Loss{}, fmt.Errorf("begin losing %s %d: %w", t.name, id, err)
+		return Loss{}, fmt.Errorf("begin losing %s %d: %w", kind.table, id, err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
 	err = tx.QueryRowContext(ctx, `
-		UPDATE `+t.name+` SET verified_at_ns = NULL,
+		UPDATE `+kind.table+` SET verified_at_ns = NULL,
 		    lost_run_id = CASE WHEN lost_run_id IS NULL
 		        OR ?5 AND loss_acknowledged_at_ns IS NULL AND NOT `+lossReported+`
 		      THEN ?2 ELSE lost_run_id END
-		WHERE `+t.uploaded+` = ?3 AND destination = ?4
+		WHERE `+kind.uploaded+` = ?3 AND destination = ?4
 		RETURNING loss_acknowledged_at_ns IS NOT NULL
 	`, TransitionVerifyDestination, alarm.RaisedRunID, id, alarm.Destination, byVerify).Scan(&loss.Acknowledged)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Loss{}, nil
 	}
 	if err != nil {
-		return Loss{}, fmt.Errorf("record loss of %s %d on %q: %w", t.name, id, alarm.Destination, err)
+		return Loss{}, fmt.Errorf("record loss of %s %d on %q: %w", kind.table, id, alarm.Destination, err)
 	}
 	if !loss.Acknowledged {
 		if loss.Raised, err = raiseDestinationAlarmTx(ctx, tx, alarm); err != nil {
@@ -74,25 +74,28 @@ func (s *Store) loseUpload(ctx context.Context, t uploadTable, id int64, alarm D
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return Loss{}, fmt.Errorf("commit losing %s %d: %w", t.name, id, err)
+		return Loss{}, fmt.Errorf("commit losing %s %d: %w", kind.table, id, err)
 	}
 	return loss, nil
 }
 
-// markUploadVerified stamps a record and ends its loss. It leaves a record
-// whose loss changed since it was listed, and one that lost a proof it held
-// then.
-func (s *Store) markUploadVerified(ctx context.Context, t uploadTable, id int64, destination string, atNs int64, listedProof, listedLoss sql.NullInt64) (bool, error) {
+// MarkUploadVerified stamps verified_at_ns after a verification pass re-read
+// the checksum and found it equal to the recorded one, which ends a loss. listed
+// is the record as the pass read it: one that held a proof is stamped only while
+// it still holds one, and a loss recorded since stays, so a proof withdrawn
+// meanwhile stays withdrawn. stamped reports whether it was.
+func (s *Store) MarkUploadVerified(ctx context.Context, listed ListedUpload, atNs int64) (stamped bool, err error) {
+	kind := listed.Kind
 	res, err := s.db.ExecContext(ctx, `
-		UPDATE `+t.name+` SET verified_at_ns = ?, lost_run_id = NULL, loss_acknowledged_at_ns = NULL
-		WHERE `+t.uploaded+` = ? AND destination = ? AND (NOT ? OR verified_at_ns IS NOT NULL) AND lost_run_id IS ?
-	`, atNs, id, destination, listedProof.Valid, listedLoss)
+		UPDATE `+kind.table+` SET verified_at_ns = ?, lost_run_id = NULL, loss_acknowledged_at_ns = NULL
+		WHERE `+kind.uploaded+` = ? AND destination = ? AND (NOT ? OR verified_at_ns IS NOT NULL) AND lost_run_id IS ?
+	`, atNs, listed.ID, listed.Destination, listed.VerifiedAtNs.Valid, listed.LostRunID)
 	if err != nil {
-		return false, fmt.Errorf("mark %s %d on %q verified: %w", t.name, id, destination, err)
+		return false, fmt.Errorf("mark %s %d on %q verified: %w", kind.table, listed.ID, listed.Destination, err)
 	}
 	n, err := res.RowsAffected()
 	if err != nil {
-		return false, fmt.Errorf("mark %s %d on %q verified: %w", t.name, id, destination, err)
+		return false, fmt.Errorf("mark %s %d on %q verified: %w", kind.table, listed.ID, listed.Destination, err)
 	}
 	return n > 0, nil
 }
@@ -141,9 +144,9 @@ func acknowledgeLossesTx(ctx context.Context, tx *sql.Tx, destination string) ([
 		return nil, ErrUnreportedLoss
 	}
 	atNs := NowNs()
-	for _, t := range []uploadTable{objectRecords, packRecords} {
+	for _, kind := range []UploadKind{ObjectUpload, PackUpload} {
 		if _, err := tx.ExecContext(ctx, `
-			UPDATE `+t.name+` SET loss_acknowledged_at_ns = ?
+			UPDATE `+kind.table+` SET loss_acknowledged_at_ns = ?
 			WHERE destination = ? AND `+openLoss+`
 		`, atNs, destination); err != nil {
 			return nil, fmt.Errorf("acknowledge the losses of %q: %w", destination, err)

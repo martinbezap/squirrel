@@ -23,11 +23,12 @@ func TestAStampLeavesALossRecordedSinceItsRecordWasListed(t *testing.T) {
 		t.Fatal(err)
 	}
 	alarm := DestinationAlarm{Destination: "offsite", Kind: AlarmKindVerifyMismatch, Detail: "gone", RaisedRunID: runID}
-	if loss, err := s.LoseRemoteObject(ctx, contentID, alarm, false); err != nil || !loss.Raised {
-		t.Fatalf("LoseRemoteObject = %+v, %v; want a new loss that raises", loss, err)
+	if loss, err := s.LoseUpload(ctx, ObjectUpload, contentID, alarm, false); err != nil || !loss.Raised {
+		t.Fatalf("LoseUpload = %+v, %v; want a new loss that raises", loss, err)
 	}
 
-	stamped, err := s.MarkRemoteObjectVerified(ctx, listed, NowNs())
+	stamped, err := s.MarkUploadVerified(ctx, ListedUpload{Kind: ObjectUpload, ID: contentID, Destination: "offsite",
+		VerifiedAtNs: listed.VerifiedAtNs, LostRunID: listed.LostRunID}, NowNs())
 
 	got, getErr := s.GetRemoteObject(ctx, contentID, "offsite")
 	if err != nil || getErr != nil || stamped || got.VerifiedAtNs.Valid || got.LostRunID.Int64 != runID {
