@@ -89,7 +89,7 @@ func newDBRestoreCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&force, "force", false, "skip the running-agent check; required when another process legitimately holds the DB open (a working offload still refuses the restore: wait for it, or end its process)")
+	cmd.Flags().BoolVar(&force, "force", false, "skip the running-agent check; required when another process legitimately holds the DB open (an offload or another command that holds the index still refuses the restore: wait for it, or end its process)")
 	return cmd
 }
 

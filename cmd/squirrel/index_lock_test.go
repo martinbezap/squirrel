@@ -20,7 +20,7 @@ import (
 	"github.com/mbertschler/squirrel/store"
 )
 
-const offloadStillWorks = "an offload still works on this index; wait until it has ended, or end its process, then run the command again"
+const indexInUse = "another command works on this index: an offload, a destination reset, a db restore or a recover; wait until it has ended, or end its process, then run this command again"
 
 // heldOffload is an offload of the whole folder docs that stops at its first look at a
 // destination, with its locks taken and nothing freed yet.
@@ -120,7 +120,7 @@ func TestCommandsRefuseBesideAWorkingOffload(t *testing.T) {
 
 	for _, command := range commands {
 		out, err := runAnyway(append(config, command...))
-		if err == nil || !strings.HasSuffix(err.Error(), offloadStillWorks) {
+		if err == nil || !strings.HasSuffix(err.Error(), indexInUse) {
 			t.Errorf("%v = %v\n%s", command, err, out)
 		}
 	}
@@ -151,11 +151,34 @@ func TestRestoreThroughASymlinkRefusesBesideAWorkingOffload(t *testing.T) {
 
 	for _, path := range []string{link, db} {
 		out, err := runAnyway([]string{"--config", m.cfgPath, "--db", path, "db", "restore", snapshot, "--force"})
-		if err == nil || !strings.HasSuffix(err.Error(), offloadStillWorks) {
+		if err == nil || !strings.HasSuffix(err.Error(), indexInUse) {
 			t.Errorf("db restore --db %s = %v\n%s", path, err, out)
 		}
 	}
 	held.finish(t, 2)
+}
+
+// TestCommandsRefuseBesideACommandThatHoldsTheIndex holds the lock as db
+// restore does.
+func TestCommandsRefuseBesideACommandThatHoldsTheIndex(t *testing.T) {
+	m, db, snapshot := syncedMachine(t)
+	install, err := store.LockIndex(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = install.Close() }()
+
+	for _, command := range [][]string{
+		{"offload", "docs", "."},
+		{"destination", "reset", "backup", "--yes"},
+		{"db", "restore", snapshot},
+	} {
+		out, err := runAnyway(append([]string{"--config", m.cfgPath}, command...))
+		if err == nil || !strings.HasSuffix(err.Error(), indexInUse) {
+			t.Errorf("%v = %v\n%s", command, err, out)
+		}
+	}
+	runCLI(t, "--config", m.cfgPath, "offload", "docs", ".", "--dry-run")
 }
 
 // onFirstWrite runs do before it keeps the first bytes written to it.
@@ -249,7 +272,7 @@ func TestAKilledOffloadBlocksNothing(t *testing.T) {
 		t.Fatalf("helper said %q, %v", lines.Text(), lines.Err())
 	}
 	restore := []string{"--config", m.cfgPath, "db", "restore", snapshot}
-	if _, err := runCLIExpectErr(t, restore...); !strings.HasSuffix(err.Error(), offloadStillWorks) {
+	if _, err := runCLIExpectErr(t, restore...); !strings.HasSuffix(err.Error(), indexInUse) {
 		t.Fatalf("db restore beside the process = %v", err)
 	}
 

@@ -53,7 +53,7 @@ func newRecoverCmd() *cobra.Command {
 	cmd.Flags().StringVar(&snapshot, "snapshot", "", "index snapshot filename to install (default: the newest found)")
 	cmd.Flags().BoolVar(&execute, "execute", false, "carry out the plan instead of only describing it")
 	cmd.Flags().BoolVar(&assumeOK, "yes", false, "answer every phase confirmation with yes (for a rehearsed, unattended recovery)")
-	cmd.Flags().BoolVar(&force, "force", false, "install the index although an agent holds the current one open, or the new one forgets files it records as offloaded (never while an offload works on it: wait for it, or end its process)")
+	cmd.Flags().BoolVar(&force, "force", false, "install the index although an agent holds the current one open, or the new one forgets files it records as offloaded (never while an offload or another command holds the index: wait for it, or end its process)")
 	return cmd
 }
 

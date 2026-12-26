@@ -72,12 +72,12 @@ func TestIndexLocksRefuseAStoreOfAReplacedIndex(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantIndexLocks(t, before, ErrIndexHeld)
+	wantIndexLocks(t, before, ErrIndexInUse)
 	moveIndexAside(t, path)
 	inBetween := openIndex(t, path)
 	putIndexThere(t, path)
 	after := openIndex(t, path)
-	wantIndexLocks(t, after, ErrIndexHeld)
+	wantIndexLocks(t, after, ErrIndexInUse)
 	if err := install.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func TestIndexLockIsSharedOrAlone(t *testing.T) {
 		shared = append(shared, lock)
 	}
 	for _, lock := range shared {
-		if _, err := LockIndex(s.Path()); !errors.Is(err, ErrOffloadsWorking) {
+		if _, err := LockIndex(s.Path()); !errors.Is(err, ErrIndexInUse) {
 			t.Errorf("LockIndex beside a shared holder = %v", err)
 		}
 		if err := lock.Close(); err != nil {
@@ -117,7 +117,7 @@ func TestIndexLockIsSharedOrAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = alone.Close() }()
-	if _, err := LockIndex(s.Path()); !errors.Is(err, ErrIndexHeld) {
+	if _, err := LockIndex(s.Path()); !errors.Is(err, ErrIndexInUse) {
 		t.Errorf("LockIndex beside a lone holder = %v", err)
 	}
 }
