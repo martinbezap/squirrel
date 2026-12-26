@@ -276,6 +276,10 @@ as gone. The answer covers the node's own disk and holds for the moment it is
 given. A node that doesn't require this machine can start its own offload at any
 time afterwards, and free the same file on the proof of its own targets.
 
+The node needs files of its own. When its folder is the one on this machine,
+reached over a network mount, it answers for the very file that offload is about
+to delete, and offload can't notice that.
+
 While the node has an offload of the volume open, it confirms no file, so two
 machines that require each other keep a copy when both offload at once. The
 node answers the same while the run of a killed offload is still open there,
