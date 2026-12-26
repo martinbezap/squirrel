@@ -234,6 +234,8 @@ type VolumeStatus struct {
 	// configured machine reports nothing" gap, surfaced as amber rather than
 	// a blank screen.
 	Indexed bool
+	// volumeID is the volume's row in the index, zero until it is indexed.
+	volumeID int64
 	// FolderMissing is true when nothing is at Path.
 	FolderMissing bool
 	// MarkerMissing is true when an indexed volume's folder has no marker.

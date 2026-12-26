@@ -45,8 +45,15 @@ func (f freedFixture) free(volID int64, path string) int64 {
 	if err != nil {
 		f.t.Fatalf("LoadVolumeIndex: %v", err)
 	}
-	if err := f.s.MarkOffloaded(ctx, volID, path, rows[path].ContentID, f.indexed); err != nil {
+	run, _, err := f.s.BeginOffloadRunIfClear(ctx, volID)
+	if err != nil {
+		f.t.Fatalf("BeginOffloadRunIfClear: %v", err)
+	}
+	if err := f.s.MarkOffloaded(ctx, volID, path, rows[path].ContentID, run); err != nil {
 		f.t.Fatalf("MarkOffloaded: %v", err)
+	}
+	if err := f.s.FinishRun(ctx, run, store.RunStatusSuccess, "", 1); err != nil {
+		f.t.Fatalf("FinishRun: %v", err)
 	}
 	return rows[path].ContentID
 }
@@ -330,8 +337,23 @@ func TestBuildOverdueNeedsAFreedFileInTheFolder(t *testing.T) {
 	}
 	f := freedFixture{t: t, s: s, root: root, volID: v.ID, indexed: idx.RunID}
 	f.synced("disk", 31*day)
+	rows, err := s.LoadVolumeIndex(context.Background(), v.ID)
+	if err != nil {
+		t.Fatalf("LoadVolumeIndex: %v", err)
+	}
+	if err := s.InsertRemoteObject(context.Background(), store.RemoteObject{
+		ContentID: rows["a.txt"].ContentID, Destination: "disk", UploadedRunID: idx.RunID,
+	}); err != nil {
+		t.Fatalf("InsertRemoteObject: %v", err)
+	}
 	if got := failureLines(f.report(f.cfg()).Volumes[0]); got != "" {
-		t.Errorf("lines = %q, want none without a freed file", got)
+		t.Errorf("lines = %q, want none before any offload", got)
+	}
+	if _, _, err := s.BeginOffloadRunIfClear(context.Background(), v.ID); err != nil {
+		t.Fatalf("BeginOffloadRunIfClear: %v", err)
+	}
+	if got := failureLines(f.report(f.cfg()).Volumes[0]); got != "" {
+		t.Errorf("lines = %q, want none after an offload that freed nothing", got)
 	}
 }
 

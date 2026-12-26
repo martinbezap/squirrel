@@ -70,11 +70,11 @@ func BuildWithOptions(ctx context.Context, s *store.Store, cfg *config.Config, o
 	}
 	judge := verifyJudge{store: s, cfg: cfg, history: history, now: rep.Now}
 	for _, name := range sortedVolumeNames(cfg) {
-		vs, freed, err := buildVolume(ctx, s, cfg, self, alarmByDest, cfg.Volumes[name], refusal, rep.Now, opts)
+		vs, err := buildVolume(ctx, s, cfg, self, alarmByDest, cfg.Volumes[name], refusal, rep.Now, opts)
 		if err != nil {
 			return Report{}, err
 		}
-		if err := judge.apply(ctx, &vs, freed); err != nil {
+		if err := judge.apply(ctx, &vs); err != nil {
 			return Report{}, fmt.Errorf("check state of the destinations of %q: %w", name, err)
 		}
 		rep.Volumes = append(rep.Volumes, vs)
@@ -128,7 +128,7 @@ func sortedVolumeNames(cfg *config.Config) []string {
 // buildVolume assembles one volume's status. A volume with no index row
 // (declared but never indexed) still lists its planned targets so the
 // grid shows the configured coverage rather than a blank line.
-func buildVolume(ctx context.Context, s *store.Store, cfg *config.Config, self store.Node, alarmByDest map[string]store.DestinationAlarm, vol *config.Volume, refusal offload.KeyRefusal, now time.Time, opts Options) (VolumeStatus, freedFiles, error) {
+func buildVolume(ctx context.Context, s *store.Store, cfg *config.Config, self store.Node, alarmByDest map[string]store.DestinationAlarm, vol *config.Volume, refusal offload.KeyRefusal, now time.Time, opts Options) (VolumeStatus, error) {
 	vs := VolumeStatus{Name: vol.Name, Path: vol.Path}
 	// Applicable reflects the config policy, so a never-indexed volume still
 	// reports "has a policy".
@@ -138,15 +138,15 @@ func buildVolume(ctx context.Context, s *store.Store, cfg *config.Config, self s
 	dbVol, err := s.GetVolumeByName(ctx, vol.Name)
 	if store.IsNotFound(err) {
 		vs.Targets, err = buildTargets(ctx, s, cfg, alarmByDest, vol, nil, now)
-		return vs, freedFiles{}, err
+		return vs, err
 	}
 	if err != nil {
-		return VolumeStatus{}, freedFiles{}, fmt.Errorf("look up volume %q: %w", vol.Name, err)
+		return VolumeStatus{}, fmt.Errorf("look up volume %q: %w", vol.Name, err)
 	}
-	vs.Indexed = true
+	vs.Indexed, vs.volumeID = true, dbVol.ID
 	vs.LastIndexAgo, err = lastIndexAge(ctx, s, dbVol.ID, now)
 	if err != nil {
-		return VolumeStatus{}, freedFiles{}, err
+		return VolumeStatus{}, err
 	}
 	markerErr := volmark.Validate(vol.Path, vol.Name)
 	vs.MarkerMissing = vs.LastIndexAgo != nil && errors.Is(markerErr, volmark.ErrMissing)
@@ -155,22 +155,22 @@ func buildVolume(ctx context.Context, s *store.Store, cfg *config.Config, self s
 	}
 	ev, err := readFleetEvidence(ctx, s, dbVol.ID, self.ID)
 	if err != nil {
-		return VolumeStatus{}, freedFiles{}, err
+		return VolumeStatus{}, err
 	}
 	if vs.Offload, err = offloadTally(ctx, s, cfg, vol, dbVol.ID, refusal, opts); err != nil {
-		return VolumeStatus{}, freedFiles{}, err
+		return VolumeStatus{}, err
 	}
 	in := &indexedVolume{id: dbVol.ID, selfID: self.ID, selfMax: ev.selfOriginMax(self.ID), offload: vs.Offload}
 	if vs.Targets, err = buildTargets(ctx, s, cfg, alarmByDest, vol, in, now); err != nil {
-		return VolumeStatus{}, freedFiles{}, err
+		return VolumeStatus{}, err
 	}
 	// The fleet rows are built from the targets, so the places the config
 	// declares carry the freshness the grid already read rather than
 	// re-querying it (#187).
 	if vs.Fleet, err = buildFleet(ctx, s, cfg, vol, dbVol.ID, ev, vs.Targets, now); err != nil {
-		return VolumeStatus{}, freedFiles{}, err
+		return VolumeStatus{}, err
 	}
-	return vs, freedFiles{volumeID: dbVol.ID, any: ev.anyOffloaded}, nil
+	return vs, nil
 }
 
 func offloadTally(ctx context.Context, s *store.Store, cfg *config.Config, vol *config.Volume, volID int64, refusal offload.KeyRefusal, opts Options) (OffloadReadiness, error) {

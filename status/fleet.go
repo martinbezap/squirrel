@@ -61,8 +61,6 @@ type fleetEvidence struct {
 	// peers is the peers this volume has exchanged with, keyed by name. On
 	// a hub this is the only trace of an edge machine that pushes to it.
 	peers map[string]store.VolumePeerSync
-	// anyOffloaded is set when a file of the volume is offloaded.
-	anyOffloaded bool
 }
 
 func readFleetEvidence(ctx context.Context, s *store.Store, volID, selfID int64) (fleetEvidence, error) {
@@ -80,11 +78,10 @@ func readFleetEvidence(ctx context.Context, s *store.Store, volID, selfID int64)
 	if ev.present, err = s.PresentFilesByOrigin(ctx, volID, selfID); err != nil {
 		return fleetEvidence{}, err
 	}
-	maxima, anyOffloaded, err := s.KnownOriginMaxima(ctx, volID, selfID)
+	maxima, err := s.KnownOriginMaxima(ctx, volID, selfID)
 	if err != nil {
 		return fleetEvidence{}, err
 	}
-	ev.anyOffloaded = anyOffloaded
 	for _, m := range maxima {
 		ev.known[m.OriginNodeID] = m.OriginRunID
 	}
