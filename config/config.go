@@ -207,9 +207,14 @@ type Destination struct {
 	// verify`, recorded as an `audit` run. Rejected at load on kopia, where
 	// squirrel keeps no such records. Zero means "no per-destination verify
 	// cadence"; an
-	// [agent] verify_every default may still apply. Verify is read-only —
-	// the agent never writes to or bootstraps the destination.
+	// [agent] verify_every default may still apply, and a destination in
+	// offload_requires is checked weekly without either (see VerifyCadences).
+	// Verify is read-only — the agent never writes to or bootstraps the
+	// destination.
 	VerifyEvery time.Duration
+	// VerifyWarnAfter is this destination's own verify_warn_after. Zero leaves
+	// it to the [agent] one and the default (see Config.VerifyWarnAfter).
+	VerifyWarnAfter time.Duration
 }
 
 // Destination layout values. The layout shapes what sync writes under

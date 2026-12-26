@@ -4,7 +4,9 @@ description: squirrel verify re-checks what squirrel stored — packed objects a
 ---
 
 A copy that was good when it landed can rot, be changed or disappear.
-`squirrel verify` checks a destination again, long after the push.
+`squirrel verify` checks a destination again, long after the push. The agent also
+runs it by itself: see
+[how the copies of freed files are checked](/squirrel/guides/offloading/#the-copies-of-freed-files-are-checked).
 
 ```sh
 squirrel verify archive
@@ -82,7 +84,8 @@ with a warning, and every fingerprint stays **pending**:
   [offload](/squirrel/guides/offloading/) never frees a file that has no
   fingerprint;
 - `verify` counts the files as `pending`, and notices only the ones that are
-  gone;
+  gone. `status` still takes such a pass as a successful check, though it read
+  nothing;
 - [`squirrel restore`](/squirrel/guides/restore/) still checks every file it
   brings back against its BLAKE3.
 

@@ -110,7 +110,11 @@ func resolveDestination(name string, raw map[string]any) (*Destination, error) {
 	if err != nil {
 		return nil, err
 	}
-	verifyEvery, err := resolveVerifyEvery(raw, typ != "kopia")
+	verifyEvery, err := resolveVerifyDuration(raw, "verify_every", typ)
+	if err != nil {
+		return nil, err
+	}
+	verifyWarnAfter, err := resolveVerifyDuration(raw, "verify_warn_after", typ)
 	if err != nil {
 		return nil, err
 	}
@@ -122,7 +126,7 @@ func resolveDestination(name string, raw map[string]any) (*Destination, error) {
 		Name: name, Type: typ, Root: root, Layout: layout, Params: params,
 		HashAlgo: hashAlgo, Concurrency: concurrency, Encrypted: encrypted,
 		PackThreshold: pack.threshold, PackSize: pack.size, ZstdLevel: pack.zstdLevel,
-		VerifyEvery: verifyEvery,
+		VerifyEvery: verifyEvery, VerifyWarnAfter: verifyWarnAfter,
 	}, nil
 }
 
@@ -188,24 +192,19 @@ func resolveEncrypted(raw map[string]any, typ, layout string) (bool, error) {
 	}
 }
 
-// resolveVerifyEvery validates the optional per-destination `verify_every`
-// cadence that drives the agent's scheduled re-check of this destination's
-// records (the same pass as `squirrel verify`). It is meaningful only where
-// squirrel records what it stored, which a kopia repository is not. Empty
-// stays zero: no per-destination cadence, an [agent] verify_every default may
-// still apply.
-func resolveVerifyEvery(raw map[string]any, verifiable bool) (time.Duration, error) {
-	v, err := optionalString(raw, "verify_every")
+// resolveVerifyDuration validates the optional per-destination `verify_every`
+// or `verify_warn_after`. Both concern `squirrel verify`, which is meaningful
+// only where squirrel records what it stored, which a kopia repository is not.
+// Empty stays zero: the [agent] value and the default may still apply.
+func resolveVerifyDuration(raw map[string]any, key, typ string) (time.Duration, error) {
+	v, err := optionalString(raw, key)
 	if err != nil {
 		return 0, err
 	}
-	if v == "" {
-		return 0, nil
+	if v != "" && typ == "kopia" {
+		return 0, fmt.Errorf(`%s does not apply to type "kopia": squirrel keeps no records of what kopia stored to re-check`, key)
 	}
-	if !verifiable {
-		return 0, errors.New(`verify_every does not apply to type "kopia": squirrel keeps no records of what kopia stored to re-check`)
-	}
-	return parseVolumeCadence("verify_every", v)
+	return parseVolumeCadence(key, v)
 }
 
 // sftpHashAlgos are the valid values for `hash_algo`: the hashes whose
@@ -385,7 +384,7 @@ var universalDestKeys = []string{
 	"type", "root", "encrypted", "layout",
 	"hash_algo", "concurrency",
 	"pack_threshold", "pack_size", "zstd_level",
-	"verify_every",
+	"verify_every", "verify_warn_after",
 }
 
 // validateAndResolveParams walks the schema, pulling each declared field

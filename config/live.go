@@ -1,9 +1,6 @@
 package config
 
-import (
-	"sync/atomic"
-	"time"
-)
+import "sync/atomic"
 
 // Live is the configuration a long-running process is currently running,
 // held so it can be replaced without a restart (F9). Readers take a whole
@@ -40,15 +37,3 @@ func (l *Live) Get() *Config { return l.cur.Load() }
 // Callers must have fully loaded and validated cfg first — this is the
 // point of no return, and it cannot fail.
 func (l *Live) Store(cfg *Config) { l.cur.Store(cfg) }
-
-// AgentVerifyEvery returns the `[agent] verify_every` fleet-wide default, or
-// zero when the config declares no `[agent]` block at all. Readers of the
-// verify cadence want the number, not the block, and a config without an
-// agent block is a perfectly ordinary one (every non-agent command loads
-// it), so the nil check belongs here rather than at each call site.
-func (c *Config) AgentVerifyEvery() time.Duration {
-	if c == nil || c.Agent == nil {
-		return 0
-	}
-	return c.Agent.VerifyEvery
-}

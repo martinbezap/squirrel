@@ -266,7 +266,8 @@ func fleetState(p FleetPlace) FleetState {
 // arriving from a peer refreshes what this node knows without anything
 // moving there. LastVerified is the *oldest* verification among the
 // components, and unknown as soon as one carries none: a place must not
-// read freshly checked because one of its components was.
+// read freshly checked because one of its components was. It stands for a
+// kopia repository; dateFleet replaces it for every other place.
 func fleetTimes(comps []store.DestinationRunID, lastSync *time.Duration, hasPeer bool, peerSyncedAtNs int64, now time.Time) (lastChange, lastVerified, asOf *time.Duration) {
 	lastChange = lastSync
 	if hasPeer {

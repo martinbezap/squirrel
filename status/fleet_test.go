@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -47,8 +48,8 @@ func TestFleetSameWhenCovered(t *testing.T) {
 	if p.Kind != KindNode || !p.SyncTarget {
 		t.Errorf("place role wrong: %+v", p)
 	}
-	if p.LastChangeAgo == nil || p.LastVerifiedAgo == nil || p.AsOfAgo == nil {
-		t.Errorf("a caught-up place must answer all three ages: %+v", p)
+	if p.LastChangeAgo == nil || p.AsOfAgo == nil {
+		t.Errorf("a caught-up place must answer both ages: %+v", p)
 	}
 	if p.Stale || p.Level != LevelOK {
 		t.Errorf("level = %v stale = %v, want ok and current", p.Level, p.Stale)
@@ -298,9 +299,9 @@ func TestFleetAbsentWithoutAnIndex(t *testing.T) {
 	}
 }
 
-// TestFleetVerifiedIsTheWeakestLink: a place with one freshly verified
-// component and one that has not been checked in a long time reports the
-// old one. A place must not read freshly checked because part of it was.
+// TestFleetVerifiedIsTheWeakestLink: a kopia repository with one freshly
+// verified component and one that has not been checked in a long time reports
+// the old one. A place must not read freshly checked because part of it was.
 func TestFleetVerifiedIsTheWeakestLink(t *testing.T) {
 	s := setupStore(t)
 	ctx := context.Background()
@@ -323,7 +324,9 @@ func TestFleetVerifiedIsTheWeakestLink(t *testing.T) {
 		t.Fatalf("seed stale component: %v", err)
 	}
 
-	rep, err := Build(ctx, s, cfgFor("photos", root, nil, []string{"s3archive"}, nil, nil))
+	cfg := cfgFor("photos", root, nil, []string{"s3archive"}, nil, nil)
+	cfg.Destinations["s3archive"] = &config.Destination{Name: "s3archive", Type: "kopia"}
+	rep, err := Build(ctx, s, cfg)
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -350,19 +353,21 @@ func TestFleetVerifiedUnknownWhenAComponentCarriesNone(t *testing.T) {
 	self, _ := s.GetSelfNode(ctx)
 	hub, _ := s.GetOrCreateOriginNode(ctx, "hub")
 	homepc, _ := s.GetOrCreateOriginNode(ctx, "homepc")
-	if err := s.UpsertDestinationRunIDVerified(ctx, v.ID, "nas", self.ID, idx.RunID, store.VerifyMethodPeer, false); err != nil {
+	if err := s.UpsertDestinationRunIDVerified(ctx, v.ID, "cold", self.ID, idx.RunID, store.VerifyMethodKopia, false); err != nil {
 		t.Fatalf("seed verified component: %v", err)
 	}
-	if err := s.UpsertDestinationRunIDPulled(ctx, v.ID, "nas", homepc.ID, 5, store.VerifyMethodKopia, hub.ID, 0, false); err != nil {
+	if err := s.UpsertDestinationRunIDPulled(ctx, v.ID, "cold", homepc.ID, 5, store.VerifyMethodKopia, hub.ID, 0, false); err != nil {
 		t.Fatalf("seed undated component: %v", err)
 	}
-	recordSuccessfulSync(t, s, v.ID, "nas")
+	recordSuccessfulSync(t, s, v.ID, "cold")
 
-	rep, err := Build(ctx, s, cfgFor("photos", root, []string{"nas"}, nil, nil, []string{"nas"}))
+	cfg := cfgFor("photos", root, []string{"cold"}, nil, nil, nil)
+	cfg.Destinations["cold"] = &config.Destination{Name: "cold", Type: "kopia"}
+	rep, err := Build(ctx, s, cfg)
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
-	p := fleetPlace(t, rep, "nas")
+	p := fleetPlace(t, rep, "cold")
 	if p.LastVerifiedAgo != nil || FleetVerifiedLabel(p) != "unknown" {
 		t.Errorf("place = %+v, want an unknown verification", p)
 	}

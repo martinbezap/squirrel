@@ -25,7 +25,17 @@ The agent requires an `[agent]` block in config.
   `verify_every` cadence (per-destination, or
   an `[agent]` default) — the same pass as
   [`squirrel verify`](/squirrel/guides/verification/), recorded as an `audit`
-  run. Offsite bitrot detection stops depending on anyone typing it. A check
+  run. A destination that a folder names in
+  [`offload_requires`](/squirrel/guides/offloading/#the-copies-of-freed-files-are-checked)
+  is checked once a week without any setting. The cadence counts from the last
+  successful check, whether the agent ran it or you did with `squirrel verify`,
+  and it carries over a restart. A newly started agent checks a destination right
+  away if a check of it has failed, or the index was recovered, since its last
+  successful check. A check of the agent's that fails, on a disk not plugged in say, is tried again after 24
+  hours, or after the cadence where that is shorter. Offsite bitrot
+  detection stops depending on anyone typing it. One check runs at a time,
+  beside the indexes, syncs and pulls, so a check of a large disk holds none of
+  them up, and the next destination that is due follows when it ends. A check
   that finds [another one of the destination running](/squirrel/guides/verification/#one-check-of-a-destination-at-a-time)
   is logged as `scheduler.skipped` and stays due for the next tick.
 - **Scheduled durability pull** — refreshes what a peer reports about its
@@ -85,7 +95,7 @@ The line is between what the agent *does* and what the agent *is*.
 | `[destinations.*]` | Added, removed, retuned |
 | `[nodes.*]` | Added, removed, re-addressed; a new `pull_durability_every` arms on the next tick |
 | `[backups]` | Applies to the next snapshot-on-sync |
-| `[agent] verify_every` | The fleet-wide default cadence is re-resolved per tick |
+| `[agent] verify_every`, `verify_warn_after` | The fleet-wide default cadence is re-resolved per tick; `status` reads the limit from the file itself |
 
 **Restart required** — the shape of the process itself, which cannot change
 under a running listener or an armed loop:

@@ -218,6 +218,13 @@ func scanDestinationRunID(s rowScanner) (DestinationRunID, error) {
 // advancement path the destination handlers and the peer-sync initiator
 // use rather than writing components directly.
 func (s *Store) AdvanceDestinationVectorTo(ctx context.Context, volumeID int64, destination, verifyMethod string, components []OriginComponent) error {
+	if err := s.advanceVector(ctx, volumeID, destination, verifyMethod, components); err != nil {
+		return err
+	}
+	return s.recordPushFreshness(ctx, volumeID, destination, components)
+}
+
+func (s *Store) advanceVector(ctx context.Context, volumeID int64, destination, verifyMethod string, components []OriginComponent) error {
 	for _, c := range components {
 		err := s.upsertDestinationRunID(ctx, volumeID, destination, c.OriginNodeID, c.OriginRunID, verifyMethod, sql.NullInt64{}, nil, false)
 		if errors.Is(err, ErrWatermarkRewind) {
@@ -227,7 +234,7 @@ func (s *Store) AdvanceDestinationVectorTo(ctx context.Context, volumeID int64, 
 			return err
 		}
 	}
-	return s.recordPushFreshness(ctx, volumeID, destination, components)
+	return nil
 }
 
 // UpgradeDestinationVectorToFingerprintVerified re-stamps the destination's
@@ -252,13 +259,7 @@ func (s *Store) UpgradeDestinationVectorToFingerprintVerified(ctx context.Contex
 		}
 		return false, fmt.Errorf("lookup last successful sync of %q: %w", destination, err)
 	}
-	pending, err := s.CountVolumeContentsPendingFingerprint(ctx, volumeID, destination)
-	if err != nil {
-		return false, err
-	}
-	if pending != 0 {
-		return false, nil
-	}
+	// The maxima are read first, so the count judges every file they cover.
 	components, err := s.PresentOriginMaxima(ctx, volumeID, selfNodeID)
 	if err != nil {
 		return false, err
@@ -266,7 +267,14 @@ func (s *Store) UpgradeDestinationVectorToFingerprintVerified(ctx context.Contex
 	if len(components) == 0 {
 		return false, nil
 	}
-	if err := s.AdvanceDestinationVectorTo(ctx, volumeID, destination, VerifyMethodFingerprint, components); err != nil {
+	pending, err := s.CountVolumeContentsPendingFingerprint(ctx, volumeID, destination)
+	if err != nil {
+		return false, err
+	}
+	if pending != 0 {
+		return false, nil
+	}
+	if err := s.advanceVector(ctx, volumeID, destination, VerifyMethodFingerprint, components); err != nil {
 		return false, fmt.Errorf("upgrade destination vector for %q: %w", destination, err)
 	}
 	return true, nil

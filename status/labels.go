@@ -125,6 +125,9 @@ func StateLabel(t TargetStatus) string {
 // destination, since when, why, and the way out. The reason can quote a file
 // name, so whatever a terminal would act on is blanked.
 func VerifyFailureLabel(f VerifyFailure) string {
+	if f.Overdue {
+		return overdueLabel(f)
+	}
 	if f.Recovered {
 		return fmt.Sprintf("%s: not checked since the index was restored from a snapshot %s ago: run `squirrel verify %s`",
 			f.Destination, HumanAge(f.Ago), f.Destination)
@@ -138,6 +141,14 @@ func VerifyFailureLabel(f VerifyFailure) string {
 	}
 	return fmt.Sprintf("%s: verify failed %s ago: %s; %s",
 		f.Destination, HumanAge(f.Ago), strings.Map(printableOrSpace, f.Reason), next)
+}
+
+func overdueLabel(f VerifyFailure) string {
+	last := " and has had no successful check yet"
+	if !f.NeverChecked {
+		last = fmt.Sprintf(", last successful check %s ago", HumanAge(f.Ago))
+	}
+	return fmt.Sprintf("%s: holds freed files%s: run `squirrel verify %s`", f.Destination, last, f.Destination)
 }
 
 // UntargetedAlarmLabel is the node-wide line for one of the report's
@@ -227,11 +238,15 @@ func FleetChangeLabel(p FleetPlace) string {
 	return agoLabel(p.LastChangeAgo, absent)
 }
 
-// FleetVerifiedLabel renders the age of the oldest verification behind the
-// place's coverage — "unknown" when any component carries none, which the
-// offload gate treats as infinitely stale.
+// FleetVerifiedLabel renders when the copies at the place were last checked:
+// "never" for a destination `verify` can check and has not, "unknown" where
+// this node can't tell.
 func FleetVerifiedLabel(p FleetPlace) string {
-	return agoLabel(p.LastVerifiedAgo, "unknown")
+	absent := "unknown"
+	if p.NeverVerified {
+		absent = "never"
+	}
+	return agoLabel(p.LastVerifiedAgo, absent)
 }
 
 // FleetAsOfLabel renders how long ago this node last learned anything about

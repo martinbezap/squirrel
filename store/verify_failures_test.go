@@ -58,10 +58,11 @@ func recordVerifyPass(t *testing.T, s *Store, destination string, p recordedPass
 // or nothing for an empty reason.
 func wantStanding(t *testing.T, s *Store, reason string) VerifyFailure {
 	t.Helper()
-	got, err := s.StandingVerifyFailures(context.Background())
+	history, err := s.VerifyHistory(context.Background())
 	if err != nil {
-		t.Fatalf("StandingVerifyFailures: %v", err)
+		t.Fatalf("VerifyHistory: %v", err)
 	}
+	got := history.Standing
 	f, ok := got["disk"]
 	switch {
 	case reason == "" && len(got) != 0:
@@ -331,10 +332,11 @@ func TestStandingVerifyFailuresAfterARecovery(t *testing.T) {
 				}
 				return
 			}
-			got, err := s.StandingVerifyFailures(context.Background())
+			history, err := s.VerifyHistory(context.Background())
 			if err != nil {
-				t.Fatalf("StandingVerifyFailures: %v", err)
+				t.Fatalf("VerifyHistory: %v", err)
 			}
+			got := history.Standing
 			if f := got["disk"]; len(got) != 1 || !f.Recovered || f.Reason != "" || f.RecordedAtNs == 0 {
 				t.Errorf("failures = %+v, want disk not checked", got)
 			}

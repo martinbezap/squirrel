@@ -7,6 +7,7 @@ import (
 	"os"
 	"slices"
 	"sort"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -73,7 +74,7 @@ func runConfigCheck(cmd *cobra.Command) error {
 
 	var tally checkTally
 	checkVolumes(cfg, out, &tally)
-	checkDestinations(cfg, out)
+	checkDestinations(cfg, out, &tally)
 	checkNodes(cfg, out)
 	checkKeyFile(cfg, out, &tally)
 	checkOffloadPolicies(cfg, out, &tally)
@@ -100,15 +101,42 @@ func checkVolumes(cfg *config.Config, out io.Writer, tally *checkTally) {
 	}
 }
 
-func checkDestinations(cfg *config.Config, out io.Writer) {
+// checkDestinations lists the destinations. Each one resolved, and whether it
+// is reachable is a sync-time concern, so the one warning is about its checks.
+func checkDestinations(cfg *config.Config, out io.Writer, tally *checkTally) {
 	fmt.Fprintf(out, "destinations (%d)\n", len(cfg.Destinations))
+	cadences := cfg.VerifyCadences()
 	for _, name := range sortedKeys(cfg.Destinations) {
 		d := cfg.Destinations[name]
-		// Destinations resolved (Load succeeded), so they are all ok here;
-		// their remote reachability is a sync-time concern, not something a
-		// read-only check probes.
-		printCheckLine(out, statusOK, name, d.Type+" "+d.Layout)
+		status, detail := statusOK, d.Type+" "+d.Layout
+		if warning := amberBeforeNextCheck(cfg, name, cadences[name]); warning != "" {
+			status, detail = statusWarn, joinDetail(detail, warning)
+		}
+		tally.add(status)
+		printCheckLine(out, status, name, detail)
 	}
+}
+
+// amberBeforeNextCheck warns of a verify_warn_after shorter than every, the
+// time between two checks of the destination. An agent runs that cadence, and
+// `status` turns amber for freed files alone, so it takes both an [agent] block
+// and a folder with offload_requires.
+func amberBeforeNextCheck(cfg *config.Config, destination string, every time.Duration) string {
+	warnAfter := cfg.VerifyWarnAfter(destination)
+	if cfg.Agent == nil || !anyFolderOffloads(cfg) || warnAfter >= every {
+		return ""
+	}
+	return fmt.Sprintf("verify_warn_after (%s) is shorter than the %s between two checks, "+
+		"so status can turn amber before the next check is due; raise verify_warn_after or lower verify_every", warnAfter, every)
+}
+
+func anyFolderOffloads(cfg *config.Config) bool {
+	for _, v := range cfg.Volumes {
+		if len(v.OffloadRequires) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func checkNodes(cfg *config.Config, out io.Writer) {

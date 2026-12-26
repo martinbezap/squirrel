@@ -64,16 +64,19 @@ func BuildWithOptions(ctx context.Context, s *store.Store, cfg *config.Config, o
 	if rep.Keys, refusal, err = buildKeys(ctx, s, cfg, rep.Now); err != nil {
 		return Report{}, err
 	}
-	verifyFailures, err := s.StandingVerifyFailures(ctx)
+	history, err := s.VerifyHistory(ctx)
 	if err != nil {
 		return Report{}, err
 	}
+	judge := verifyJudge{store: s, cfg: cfg, history: history, now: rep.Now}
 	for _, name := range sortedVolumeNames(cfg) {
 		vs, err := buildVolume(ctx, s, cfg, self, alarmByDest, cfg.Volumes[name], refusal, rep.Now, opts)
 		if err != nil {
 			return Report{}, err
 		}
-		applyVerifyFailures(&vs, cfg, verifyFailures, rep.Now)
+		if err := judge.apply(ctx, &vs); err != nil {
+			return Report{}, fmt.Errorf("check state of the destinations of %q: %w", name, err)
+		}
 		rep.Volumes = append(rep.Volumes, vs)
 	}
 	return rep, nil
@@ -140,7 +143,7 @@ func buildVolume(ctx context.Context, s *store.Store, cfg *config.Config, self s
 	if err != nil {
 		return VolumeStatus{}, fmt.Errorf("look up volume %q: %w", vol.Name, err)
 	}
-	vs.Indexed = true
+	vs.Indexed, vs.volumeID = true, dbVol.ID
 	vs.LastIndexAgo, err = lastIndexAge(ctx, s, dbVol.ID, now)
 	if err != nil {
 		return VolumeStatus{}, err

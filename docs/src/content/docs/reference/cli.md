@@ -210,6 +210,16 @@ each destination the installed index had a push to and records a copy on reads
   usb: not checked since the index was restored from a snapshot 2h ago: run `squirrel verify usb`
 ```
 
+A destination that holds [freed files](/squirrel/guides/offloading/#the-copies-of-freed-files-are-checked)
+of the volume reads `unverified`, and amber, once it has had no successful check
+for `verify_warn_after` (30 days by default), counted from the volume's first
+sync there where that is later:
+
+```
+  usb: holds freed files, last successful check 34d ago: run `squirrel verify usb`
+  archive: holds freed files and has had no successful check yet: run `squirrel verify archive`
+```
+
 A destination with a standing
 [alarm](/squirrel/guides/verification/#a-mismatch-latches-an-alarm) that no
 volume names in `sync_to` or `offload_requires` has no row, so a line above the
@@ -256,10 +266,11 @@ relative to this one:
 
 ```
   FLEET      KIND         STATE     MISSING  LAST CHANGE  LAST VERIFIED  AS OF
-  nas        node         same      0        4m ago       2h ago         4m ago
-  htpc       node         behind    12       6d ago       6d ago         5m ago
-  usb        destination  same      0        1h ago       1h ago         1h ago
-  s3archive  relayed      ahead     0        unknown      9h ago         1h ago
+  nas        node         same      0        4m ago       unknown        4m ago
+  htpc       node         behind    12       6d ago       unknown        5m ago
+  usb        destination  same      0        1h ago       2d ago         1h ago
+  archive    destination  same      0        1h ago       never          1h ago
+  s3archive  relayed      ahead     0        unknown      unknown        1h ago
   laptop     node         unknown   —        20m ago      unknown        20m ago
 ```
 
@@ -288,8 +299,12 @@ or whose record [`recover`](#squirrel-recover) or
 [`db restore`](#squirrel-db-restore) stopped counting.
 
 `LAST CHANGE` is when content there last moved as far as this machine knows.
-`LAST VERIFIED` is the age of the *oldest* verification behind that place's
-coverage, so one freshly checked component cannot make the rest look checked.
+`LAST VERIFIED` is when the copies there were last checked. For a destination
+that `verify` runs on it is the age of the last successful check, and `never`
+without one. A push doesn't renew it. For a machine and for a relayed
+destination it reads `unknown`: this machine has only the time of a push there. A
+[kopia repository](/squirrel/layouts/kopia/) checks each new snapshot during
+sync, and reads the age of the *oldest* such verification behind its coverage.
 `AS OF` is when this machine last heard from that place at all — every other cell
 in the row is a fact as of that moment and no later. A place that has gone dark
 past its cadence keeps its last known figures and its `STATE` reverts to
@@ -310,7 +325,7 @@ check without parsing the grid:
 | Exit | Level | Meaning |
 |---|---|---|
 | `0` | green / neutral | Caught up within cadence and durable where policy requires; nothing to report. |
-| `1` | amber | Not caught up yet, needs a one-time bootstrap, `offload` would refuse a file on a required target, the agent's config has drifted from the file on disk, the key file needs attention, a destination's last `verify` did not succeed, a destination has not been verified since `recover` or `db restore`, or a volume was never indexed or its folder is missing or not the one indexed. Recoverable and expected. |
+| `1` | amber | Not caught up yet, needs a one-time bootstrap, `offload` would refuse a file on a required target, the agent's config has drifted from the file on disk, the key file needs attention, a destination's last `verify` did not succeed, a destination has not been verified since `recover` or `db restore`, a destination that holds freed files has had no successful check for `verify_warn_after`, or a volume was never indexed or its folder is missing or not the one indexed. Recoverable and expected. |
 | `2` | red | A latched alarm, a failed or regressed sync, or a pair far past its cadence. |
 
 Passing a volume name scopes both the grid and the exit code to that volume, so
@@ -837,6 +852,12 @@ volume's `sync_to` is a warning: this machine doesn't sync the volume there, so
 or take it out of `offload_requires`. A name that the config declares neither as a
 destination nor as a node can't go into `sync_to`: declare it, or take it out. A
 warning leaves the exit code at zero.
+
+In a config with an `[agent]` block and a folder with `offload_requires`, a
+destination also gets a warning when its
+[`verify_warn_after`](/squirrel/reference/configuration/#packed-knobs) is shorter
+than the time between two checks, so that `status` would turn amber before the
+next check is due.
 
 ---
 

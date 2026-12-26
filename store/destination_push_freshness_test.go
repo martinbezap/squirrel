@@ -8,9 +8,7 @@ import (
 // TestUpsertDestinationPushFreshnessOverwrites: the push-side upsert
 // overwrites the coordinate to the latest push's value, including
 // lowering it when a later push covered less (content removed from the
-// pushing node's present set). The non-monotonic overwrite is what lets
-// the offload gate refuse a relayed file the most recent push no longer
-// covers.
+// pushing node's present set).
 func TestUpsertDestinationPushFreshnessOverwrites(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()

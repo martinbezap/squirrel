@@ -344,9 +344,9 @@ func TestVerifyMirrorThatFindsNoCopyRecordsNoPass(t *testing.T) {
 	f.offload(t, "a.txt")
 	putBack := f.setAside(t, f.dest("a.txt"))
 	f.verify(t)
-	found, err := f.store.StandingVerifyFailures(ctx)
-	if err != nil || len(found) != 1 {
-		t.Fatalf("standing failures = %+v, %v; want the loss", found, err)
+	found, err := f.store.VerifyHistory(ctx)
+	if err != nil || len(found.Standing) != 1 {
+		t.Fatalf("standing failures = %+v, %v; want the loss", found.Standing, err)
 	}
 
 	passOverNothing := func(alarmKept bool) {
@@ -355,9 +355,9 @@ func TestVerifyMirrorThatFindsNoCopyRecordsNoPass(t *testing.T) {
 		if rep.RunID != 0 || rep.PathsLost != 1 || (rep.AlarmKept != "") != alarmKept {
 			t.Fatalf("rep = %+v, want no run recorded, alarm kept = %t", rep, alarmKept)
 		}
-		failures, err := f.store.StandingVerifyFailures(ctx)
-		if err != nil || failures["usb"] != found["usb"] {
-			t.Fatalf("standing failures = %+v, %v; want %+v to stand", failures, err, found)
+		history, err := f.store.VerifyHistory(ctx)
+		if err != nil || history.Standing["usb"] != found.Standing["usb"] {
+			t.Fatalf("standing failures = %+v, %v; want %+v to stand", history.Standing, err, found.Standing)
 		}
 	}
 	passOverNothing(true)
@@ -372,9 +372,9 @@ func TestVerifyMirrorThatFindsNoCopyRecordsNoPass(t *testing.T) {
 	if err != nil || run.Status != store.RunStatusSuccess || rep.PathsBack != 1 {
 		t.Fatalf("rep = %+v, run = %+v, %v; want a successful pass with the copy back", rep, run, err)
 	}
-	failures, err := f.store.StandingVerifyFailures(ctx)
-	if err != nil || len(failures) != 0 {
-		t.Fatalf("standing failures = %+v, %v; want none", failures, err)
+	history, err := f.store.VerifyHistory(ctx)
+	if err != nil || len(history.Standing) != 0 {
+		t.Fatalf("standing failures = %+v, %v; want none", history.Standing, err)
 	}
 }
 

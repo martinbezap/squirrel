@@ -93,7 +93,7 @@ const (
 	// by `squirrel recover` or `squirrel db restore`, against its kind='audit'
 	// run: which snapshot, and for a recovery from which destination and how
 	// old. It is written into the index being installed, the database whose
-	// audit trail is read from then on. StandingVerifyFailures reads it too.
+	// audit trail is read from then on. VerifyHistory reads it too.
 	TransitionRecoverIndex = "recover-index"
 	// TransitionDisplaceUnrecorded records bytes a native mirror push found
 	// at a path it was about to write and moved into history although

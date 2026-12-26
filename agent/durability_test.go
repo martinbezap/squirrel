@@ -96,20 +96,21 @@ func TestDurabilityEndpointListsComponents(t *testing.T) {
 }
 
 // TestDurabilityEndpointRelaysVerifyCadence: the responder relays its
-// effective verify cadence per destination (a per-destination verify_every
-// or the [agent] default) so a puller can apply the fingerprint-verified
+// effective verify cadence per destination (a per-destination verify_every,
+// the [agent] one, or the weekly one of offload_requires) so a puller can apply the fingerprint-verified
 // cadence coupling against the responder's own re-confirmation schedule. A
 // destination with no cadence (a mirror, or one that declares none) relays
 // zero, which the puller reads as fail-closed (issue #155).
 func TestDurabilityEndpointRelaysVerifyCadence(t *testing.T) {
 	ctx := context.Background()
-	vol := &config.Volume{Name: "pics", Path: t.TempDir()}
+	vol := &config.Volume{Name: "pics", Path: t.TempDir(), OffloadRequires: []string{"required"}}
 	srv := newTestServer(t, Config{
 		Live: config.NewLive(&config.Config{
 			Volumes: map[string]*config.Volume{vol.Name: vol},
 			Destinations: map[string]*config.Destination{
-				"s3archive": {Layout: config.LayoutPacked, VerifyEvery: 168 * time.Hour},
+				"s3archive": {Layout: config.LayoutPacked, VerifyEvery: 24 * time.Hour},
 				"mirror":    {Layout: config.LayoutMirror},
+				"required":  {Layout: config.LayoutPacked},
 			},
 		}),
 	})
@@ -128,6 +129,9 @@ func TestDurabilityEndpointRelaysVerifyCadence(t *testing.T) {
 	if err := srv.store.UpsertDestinationRunIDVerified(ctx, v.ID, "mirror", self.ID, 3, store.VerifyMethodKopia, false); err != nil {
 		t.Fatalf("seed mirror: %v", err)
 	}
+	if err := srv.store.UpsertDestinationRunIDVerified(ctx, v.ID, "required", self.ID, 5, store.VerifyMethodFingerprint, false); err != nil {
+		t.Fatalf("seed required: %v", err)
+	}
 
 	var resp syncproto.DurabilityResponse
 	if code := postDurability(t, srv, syncproto.DurabilityRequest{Volume: "pics"}, &resp); code != http.StatusOK {
@@ -137,8 +141,11 @@ func TestDurabilityEndpointRelaysVerifyCadence(t *testing.T) {
 	for _, c := range resp.Components {
 		got[c.Destination] = c.VerifyEveryNs
 	}
-	if got["s3archive"] != int64(168*time.Hour) {
-		t.Fatalf("s3archive verify_every_ns = %d, want %d", got["s3archive"], int64(168*time.Hour))
+	if got["s3archive"] != int64(24*time.Hour) {
+		t.Fatalf("s3archive verify_every_ns = %d, want %d", got["s3archive"], int64(24*time.Hour))
+	}
+	if got["required"] != int64(168*time.Hour) {
+		t.Fatalf("required verify_every_ns = %d, want %d", got["required"], int64(168*time.Hour))
 	}
 	if got["mirror"] != 0 {
 		t.Fatalf("mirror verify_every_ns = %d, want 0 (no cadence)", got["mirror"])

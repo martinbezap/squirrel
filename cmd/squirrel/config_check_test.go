@@ -212,3 +212,43 @@ func TestCLIConfigCheckReportsTheKeyFile(t *testing.T) {
 	wantContains(t, runCLI(t, "--config", configPath, "config", "check"), "warn  key file "+keyPath+": line 1")
 
 }
+
+// A verify_warn_after shorter than the time between two checks warns where an
+// agent runs them.
+func TestCLIConfigCheckWarnAfterShorterThanTheCadence(t *testing.T) {
+	dir := t.TempDir()
+	docs := filepath.Join(dir, "docs")
+	if err := os.MkdirAll(docs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(docs, "a.txt"), "x")
+	config := func(requires, keys, agent string) string {
+		return "db = \"" + filepath.Join(dir, "index.db") + "\"\n\n" +
+			"[volumes.docs]\npath = \"" + docs + "\"\nsync_to = [\"usb\"]\n" + requires + "\n" +
+			"[destinations.usb]\ntype = \"local\"\nroot = \"" + filepath.Join(dir, "usb") + "\"\n" + keys + agent
+	}
+	const offloads = "offload_requires = [\"usb\"]\n"
+	const warning = "warn  usb  local mirror  verify_warn_after (48h0m0s) is shorter than the 168h0m0s between two checks, " +
+		"so status can turn amber before the next check is due; raise verify_warn_after or lower verify_every"
+	cases := []struct {
+		name, requires, keys, agent string
+		warns                       bool
+	}{
+		{"shorter than the weekly default", offloads, "verify_warn_after = \"48h\"\n", "[agent]\n", true},
+		{"without an [agent] block", offloads, "verify_warn_after = \"48h\"\n", "", false},
+		{"as long as the cadence", offloads, "verify_warn_after = \"168h\"\n", "[agent]\n", false},
+		{"a shorter cadence", offloads, "verify_warn_after = \"48h\"\nverify_every = \"24h\"\n", "[agent]\n", false},
+		{"no folder offloads", "", "verify_warn_after = \"48h\"\nverify_every = \"168h\"\n", "[agent]\n", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out := runCLI(t, "--config", writeCheckConfig(t, config(tc.requires, tc.keys, tc.agent)), "config", "check")
+			if got := strings.Contains(out, warning); got != tc.warns {
+				t.Errorf("warns = %v, want %v:\n%s", got, tc.warns, out)
+			}
+			if tc.warns {
+				wantContains(t, out, "resolvable, 1 warning")
+			}
+		})
+	}
+}

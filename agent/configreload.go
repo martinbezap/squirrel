@@ -29,6 +29,7 @@ const (
 	keyDB              = "db"
 	keyNodeName        = "node_name"
 	keyAgentVerify     = "agent.verify_every"
+	keyAgentVerifyWarn = "agent.verify_warn_after"
 	keyAgentListen     = "agent.listen"
 	keyAgentDB         = "agent.db"
 	keyAgentTLS        = "agent.tls"
@@ -70,6 +71,9 @@ func configChanges(running, booted, next *config.Config) (applied, pending []str
 	}
 	if agentBlock(running).VerifyEvery != agentBlock(next).VerifyEvery {
 		applied = append(applied, keyAgentVerify)
+	}
+	if agentBlock(running).VerifyWarnAfter != agentBlock(next).VerifyWarnAfter {
+		applied = append(applied, keyAgentVerifyWarn)
 	}
 	if booted.DB != next.DB {
 		pending = append(pending, keyDB)

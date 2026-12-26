@@ -89,3 +89,30 @@ func readOnlyDSN(path string) (string, error) {
 	uri := url.URL{Scheme: "file", Path: filepath.ToSlash(abs), RawQuery: "mode=ro"}
 	return uri.String(), nil
 }
+
+// DestinationHoldsFreedFile reports whether the destination records the content
+// of a file offloaded from the volume: as an object, a member of a pack, or a
+// live or displaced mirror copy. It stops at the first such file. Offload runs
+// alone free files, so a volume without one is answered without reading its
+// files.
+func (s *Store) DestinationHoldsFreedFile(ctx context.Context, volumeID int64, destination string) (bool, error) {
+	var holds bool
+	err := s.db.QueryRowContext(ctx, `
+		SELECT CASE WHEN EXISTS (SELECT 1 FROM runs WHERE volume_id = ?1 AND kind = ?3) THEN EXISTS (
+			SELECT 1 FROM folders fo
+			JOIN files f ON f.folder_id = fo.id
+			WHERE fo.volume_id = ?1 AND f.status = 'offloaded' AND (
+				EXISTS (SELECT 1 FROM remote_objects ro
+					WHERE ro.content_id = f.content_id AND ro.destination = ?2)
+				OR EXISTS (SELECT 1 FROM pack_members pm JOIN remote_packs rp ON rp.pack_id = pm.pack_id
+					WHERE pm.content_id = f.content_id AND rp.destination = ?2)
+				OR EXISTS (SELECT 1 FROM remote_paths rpa
+					WHERE rpa.content_id = f.content_id AND rpa.destination = ?2 AND rpa.state IN ('live', 'displaced'))
+			)
+		) ELSE 0 END
+	`, volumeID, destination, RunKindOffload).Scan(&holds)
+	if err != nil {
+		return false, fmt.Errorf("look for freed files of volume %d on %q: %w", volumeID, destination, err)
+	}
+	return holds, nil
+}

@@ -95,7 +95,7 @@ func serveAgent(cmd *cobra.Command, cfg *config.Config, srv *agent.Server, logge
 	// degradation, not a valid config.
 	if cfg.Agent.Listen == "" {
 		if !agent.ScheduledWorkInConfig(cfg) {
-			return fmt.Errorf("listener-less agent has nothing to run: set [agent] listen to receive peer syncs, or configure a cadence (a volume's sync_every, index_every, or hook.interval, a destination's verify_every, a node's pull_durability_every, or [agent] scan_interval or verify_every) in %s", cfg.Path)
+			return fmt.Errorf("listener-less agent has nothing to run: set [agent] listen to receive peer syncs, or configure a cadence (a volume's sync_every, index_every, or hook.interval, a destination's verify_every, a folder's offload_requires naming a destination, a node's pull_durability_every, or [agent] scan_interval or verify_every) in %s", cfg.Path)
 		}
 		logSchedulerOnlyStartup(logger)
 		return srv.RunSchedulers(cmd.Context())

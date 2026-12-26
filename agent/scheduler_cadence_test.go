@@ -13,37 +13,6 @@ import (
 	"github.com/mbertschler/squirrel/store"
 )
 
-// TestResolveVerifyCadences pins the per-destination-vs-agent-default
-// resolution and the verifiable-destination filter the scheduler relies
-// on.
-func TestResolveVerifyCadences(t *testing.T) {
-	dests := map[string]*config.Destination{
-		"usb":    {Name: "usb", Type: "local", Layout: config.LayoutMirror, VerifyEvery: time.Hour},
-		"packed": {Name: "packed", Layout: config.LayoutPacked}, // no own cadence → default
-		"vault":  {Name: "vault", Type: "kopia"},                // never verifiable
-	}
-	got := resolveVerifyCadences(dests, 6*time.Hour)
-	if got["usb"] != time.Hour {
-		t.Errorf("usb cadence = %s; want its own 1h", got["usb"])
-	}
-	if got["packed"] != 6*time.Hour {
-		t.Errorf("packed cadence = %s; want the 6h agent default", got["packed"])
-	}
-	if _, ok := got["vault"]; ok {
-		t.Errorf("a kopia repository must never carry a verify cadence, got %s", got["vault"])
-	}
-
-	// With no agent default, a verifiable destination without its own
-	// cadence is omitted entirely.
-	noDefault := resolveVerifyCadences(dests, 0)
-	if _, ok := noDefault["packed"]; ok {
-		t.Errorf("packed should be omitted when neither its own nor the agent default is set")
-	}
-	if noDefault["usb"] != time.Hour {
-		t.Errorf("usb should still carry its own 1h with no agent default")
-	}
-}
-
 // TestResolvePullCadences pins that only nodes declaring
 // pull_durability_every carry a cadence.
 func TestResolvePullCadences(t *testing.T) {
@@ -117,6 +86,11 @@ func TestScheduledWorkInConfig(t *testing.T) {
 			Volumes:      idleVol,
 			Destinations: map[string]*config.Destination{"vault": {Name: "vault", Type: "kopia"}},
 		}, false},
+		{"offload_requires on a destination", &config.Config{
+			Agent:        &config.Agent{},
+			Volumes:      map[string]*config.Volume{"docs": {Name: "docs", OffloadRequires: []string{"usb"}}},
+			Destinations: map[string]*config.Destination{"usb": {Name: "usb", Type: "local", Layout: config.LayoutMirror}},
+		}, true},
 		{"receive-only pull cadence", &config.Config{
 			Agent:   &config.Agent{},
 			Volumes: idleVol,
@@ -150,7 +124,7 @@ func TestSchedulerVerifyCadence(t *testing.T) {
 	sch.verifyEvery = map[string]time.Duration{"s3archive": time.Hour}
 	ctx := context.Background()
 
-	sch.tick(ctx)
+	tickAndCheck(ctx, sch)
 	if calls.Load() != 1 {
 		t.Fatalf("tick 1 verify calls = %d; want 1", calls.Load())
 	}
@@ -162,13 +136,13 @@ func TestSchedulerVerifyCadence(t *testing.T) {
 	}
 
 	f.clock.Add(30 * time.Minute)
-	sch.tick(ctx)
+	tickAndCheck(ctx, sch)
 	if calls.Load() != 1 {
 		t.Fatalf("within-cadence tick verify calls = %d; want 1", calls.Load())
 	}
 
 	f.clock.Add(time.Hour)
-	sch.tick(ctx)
+	tickAndCheck(ctx, sch)
 	if calls.Load() != 2 {
 		t.Fatalf("past-cadence tick verify calls = %d; want 2", calls.Load())
 	}
@@ -185,37 +159,52 @@ func TestSchedulerVerifyNoOp(t *testing.T) {
 	}
 	sch.verifyEvery = map[string]time.Duration{"s3archive": time.Hour}
 
-	sch.tick(context.Background())
+	tickAndCheck(context.Background(), sch)
 	if !f.containsLogLine("scheduler.finished", "kind=verify", "status=no-op", "run_id=0") {
 		t.Fatalf("missing no-op verify finished log:\n%s", f.logBuf.String())
 	}
 }
 
-// TestSchedulerVerifyErrorConsumesCadence: a failed verify logs an error but
-// still advances the watermark, so the next within-cadence tick does not
-// re-fire (no special retry — same failure policy as the volume cadences).
-func TestSchedulerVerifyErrorConsumesCadence(t *testing.T) {
-	f := newSchedulerFixture(t, &config.Volume{Name: "idle"})
-	sch := f.scheduler()
-	var calls atomic.Int32
-	sch.verifyRun = func(context.Context, string) VerifyRunReport {
-		calls.Add(1)
-		return VerifyRunReport{RunID: 9, Status: store.RunStatusFailed, Err: errors.New("boom")}
+// TestSchedulerVerifyAfterAPass walks one destination past a first pass: a
+// failed one is tried again after a day, or after the cadence where that is
+// shorter, and any other keeps the cadence.
+func TestSchedulerVerifyAfterAPass(t *testing.T) {
+	failed := VerifyRunReport{RunID: 9, Status: store.RunStatusFailed, Err: errors.New("boom")}
+	cases := []struct {
+		name           string
+		report         VerifyRunReport
+		cadence, again time.Duration
+	}{
+		{"failed", failed, week, 24 * time.Hour},
+		{"an error without a run", VerifyRunReport{Err: errors.New("boom")}, week, 24 * time.Hour},
+		{"failed on an hourly cadence", failed, time.Hour, time.Hour},
+		{"partial", VerifyRunReport{RunID: 9, Status: store.RunStatusPartial}, week, week},
+		{"succeeded", VerifyRunReport{RunID: 9, Status: store.RunStatusSuccess}, week, week},
 	}
-	sch.verifyEvery = map[string]time.Duration{"s3archive": time.Hour}
-	ctx := context.Background()
-
-	sch.tick(ctx)
-	if calls.Load() != 1 {
-		t.Fatalf("tick 1 verify calls = %d; want 1", calls.Load())
-	}
-	if !f.containsLogLine("scheduler.error", "kind=verify", "destination=s3archive", "boom") {
-		t.Fatalf("missing verify error log:\n%s", f.logBuf.String())
-	}
-	f.clock.Add(10 * time.Minute)
-	sch.tick(ctx)
-	if calls.Load() != 1 {
-		t.Fatalf("within-cadence tick after failure verify calls = %d; want 1 (no retry)", calls.Load())
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newSchedulerFixture(t, &config.Volume{Name: "idle"})
+			sch := f.scheduler()
+			var calls atomic.Int32
+			sch.verifyRun = func(context.Context, string) VerifyRunReport {
+				calls.Add(1)
+				return tc.report
+			}
+			sch.verifyEvery = map[string]time.Duration{"s3archive": tc.cadence}
+			for _, step := range []struct {
+				later time.Duration
+				want  int32
+			}{{0, 1}, {tc.again - time.Minute, 1}, {2 * time.Minute, 2}} {
+				f.clock.Add(step.later)
+				tickAndCheck(context.Background(), sch)
+				if got := calls.Load(); got != step.want {
+					t.Fatalf("after %s more: %d passes, want %d", step.later, got, step.want)
+				}
+			}
+			if tc.report.Err != nil && !f.containsLogLine("scheduler.error", "kind=verify", "destination=s3archive", "boom") {
+				t.Fatalf("missing verify error log:\n%s", f.logBuf.String())
+			}
+		})
 	}
 }
 
@@ -234,7 +223,7 @@ func TestSchedulerVerifyRefusedStaysDue(t *testing.T) {
 	sch.verifyEvery = map[string]time.Duration{"s3archive": time.Hour}
 	ctx := context.Background()
 
-	sch.tick(ctx)
+	tickAndCheck(ctx, sch)
 	if !f.containsLogLine("scheduler.skipped", "kind=verify", "destination=s3archive") {
 		t.Fatalf("missing verify skipped log:\n%s", f.logBuf.String())
 	}
@@ -242,9 +231,9 @@ func TestSchedulerVerifyRefusedStaysDue(t *testing.T) {
 		t.Fatalf("a refusal is neither a finished nor a failed pass:\n%s", f.logBuf.String())
 	}
 	f.clock.Add(DefaultSchedulerTick)
-	sch.tick(ctx)
+	tickAndCheck(ctx, sch)
 	f.clock.Add(DefaultSchedulerTick)
-	sch.tick(ctx)
+	tickAndCheck(ctx, sch)
 	if calls.Load() != 2 {
 		t.Fatalf("verify calls = %d; want the refused pass tried once more, then the cadence kept", calls.Load())
 	}
