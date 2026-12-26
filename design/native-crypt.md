@@ -372,9 +372,11 @@ equal it.
     was killed, makes `ack` change nothing until a later pass has named it
     (tested). Whoever meets a loss no finished pass reported puts its own run
     on it.
-  - A pass stamps a record only while it carries the loss it carried when the
-    pass listed it, so a pass that read a copy before it went leaves the loss
-    standing (tested).
+  - A pass looks at the file of a record with a loss once more right before it
+    stamps it, and stamps one that is there at the same size, so a copy that
+    went since the pass read it stays lost (tested). It also stamps a record
+    only while it carries the loss it carried when the pass listed it, so a
+    first loss recorded meanwhile stands (tested).
   - A record without a fingerprint takes no stamp, so a pass that finds its
     file at the recorded size forgets the loss (tested).
 - **A clean pass keeps the alarm over an unconfirmed copy.** It clears no alarm

@@ -242,6 +242,52 @@ func TestAnAcknowledgedCopyThatComesBackIsWatchedAgain(t *testing.T) {
 	}
 }
 
+// TestASlowVerifyStampsNoCopyThatWentAgain: a lost copy is back, a pass reads
+// it, and before the pass stamps what it read the copy goes again and a sync
+// sees that. The loss stands, so the content keeps no proof.
+func TestASlowVerifyStampsNoCopyThatWentAgain(t *testing.T) {
+	cases := map[string]struct{ acknowledged, cutShort bool }{
+		"acknowledged, gone": {acknowledged: true}, "open, gone": {},
+		"acknowledged, cut short": {acknowledged: true, cutShort: true},
+	}
+	for name, threshold := range packedShapes {
+		for how, c := range cases {
+			t.Run(name+"/"+how, func(t *testing.T) {
+				f := freed(t, threshold, false)
+				artifact := f.objectPath("alpha")
+				if threshold != "1B" {
+					artifact = f.atDestination(PacksDirName, f.packFiles(t)[0])
+				}
+				putBack := f.loseArtifacts(t)
+				f.verifyLost(t, false)
+				if c.acknowledged {
+					f.ack(t)
+				}
+				putBack()
+
+				rep, err := VerifyRemote(&atFirstRead{Context: context.Background(), during: func() {
+					f.loseArtifacts(t)
+					if c.cutShort {
+						if err := os.WriteFile(artifact, []byte("x"), 0o600); err != nil {
+							t.Fatal(err)
+						}
+					}
+					f.mustPush(t)
+				}}, f.store, f.pair.Destination)
+
+				if err != nil || rep.Verified+rep.PacksVerified != 0 || rep.Clean() != c.acknowledged || (known(rep) == 1) != c.acknowledged {
+					t.Fatalf("verify = %+v, %v; want the loss to stand", rep, err)
+				}
+				proofs, err := f.store.ContentProofKeysOn(context.Background(), "vault", []int64{f.row(t, "a.txt").ContentID})
+				if err != nil || len(proofs) != 0 {
+					t.Errorf("proofs = %v, %v; want none", proofs, err)
+				}
+				f.wantAlarm(t, !c.acknowledged)
+			})
+		}
+	}
+}
+
 // TestAHeldOrKilledVerifyLeavesNoLossSilent: a pass records a new loss and is
 // held, or dies, before it has said so. No acknowledgement of an older alarm
 // covers it.

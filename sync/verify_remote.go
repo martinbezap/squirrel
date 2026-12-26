@@ -466,7 +466,7 @@ func (p *packedPass) noteLost(volumeIDs []int64, err error) error {
 // record, where the report counts it, and what the pass can do to the record.
 type artifact struct {
 	key            []byte
-	name           string // the basename of its file
+	dir, name      string // of its file under the root
 	algo, checksum sql.NullString
 	storedSize     int64
 	lossOnRecord   bool // when the pass listed it
@@ -484,7 +484,7 @@ type artifact struct {
 
 func (p *packedPass) objectArtifact(row store.RemoteObjectRecord) artifact {
 	return artifact{
-		key: row.Blake3, name: p.names.object(row.Blake3), algo: row.ChecksumAlgo, checksum: row.Checksum,
+		key: row.Blake3, dir: ObjectsDirName, name: p.names.object(row.Blake3), algo: row.ChecksumAlgo, checksum: row.Checksum,
 		storedSize: storedSize(p.dest, false, row.SizeBytes), lossOnRecord: row.LostRunID.Valid,
 		missing: &p.rep.Missing, mismatched: &p.rep.Mismatched, acknowledged: &p.rep.Acknowledged,
 		pending: &p.rep.Pending, verified: &p.rep.Verified,
@@ -499,7 +499,7 @@ func (p *packedPass) objectArtifact(row store.RemoteObjectRecord) artifact {
 
 func (p *packedPass) packArtifact(row store.RemotePackRecord) artifact {
 	return artifact{
-		key: row.PackKey, name: p.names.pack(row.PackKey), algo: row.ChecksumAlgo, checksum: row.Checksum,
+		key: row.PackKey, dir: PacksDirName, name: p.names.pack(row.PackKey), algo: row.ChecksumAlgo, checksum: row.Checksum,
 		storedSize: storedSize(p.dest, true, row.SizeBytes), lossOnRecord: row.LostRunID.Valid,
 		missing: &p.rep.PacksMissing, mismatched: &p.rep.PackMismatched, acknowledged: &p.rep.PacksAcknowledged,
 		pending: &p.rep.PacksPending, verified: &p.rep.PacksVerified,
@@ -515,7 +515,7 @@ func (p *packedPass) packArtifact(row store.RemotePackRecord) artifact {
 // judge applies what the destination holds of an artifact to its record and
 // the report. One with a loss on record is back once this pass confirms it, and
 // is lost, or known as acknowledged, until then.
-func (p *packedPass) judge(ctx context.Context, got artifactChecksums, a artifact) error {
+func (p *packedPass) judge(ctx context.Context, src transportChecksums, got artifactChecksums, a artifact) error {
 	hashes, found := got.byName[a.name]
 	switch {
 	case !found:
@@ -539,6 +539,22 @@ func (p *packedPass) judge(ctx context.Context, got artifactChecksums, a artifac
 		return nil
 	case hashes[a.algo.String] != a.checksum.String:
 		return p.mismatch(ctx, a, a.differs(hashes[a.algo.String]))
+	}
+	return p.stamp(ctx, src, got.sizes[a.name], a)
+}
+
+// stamp records that this pass confirmed a. A copy with a loss on record is
+// looked at once more first: a push may have found it gone since the pass read
+// it, and leaves such a record as it is.
+func (p *packedPass) stamp(ctx context.Context, src transportChecksums, size int64, a artifact) error {
+	if a.lossOnRecord {
+		there, err := src.stillThere(ctx, path.Join(a.dir, a.name), size)
+		if err != nil {
+			return err
+		}
+		if !there {
+			return p.mismatch(ctx, a, RemoteObjectMismatch{Hash: hex.EncodeToString(a.key)})
+		}
 	}
 	stamped, err := a.stamp(ctx)
 	if err != nil {
@@ -672,7 +688,7 @@ func (p *packedPass) verifyObjects(ctx context.Context, src transportChecksums, 
 		if _, ok := got.byName[a.name]; ok {
 			matched++
 		}
-		if err := p.judge(ctx, got, a); err != nil {
+		if err := p.judge(ctx, src, got, a); err != nil {
 			return err
 		}
 	}
@@ -691,7 +707,7 @@ func (p *packedPass) verifyPacks(ctx context.Context, src transportChecksums, pa
 	}
 	p.unread.add(got.unread)
 	for _, row := range packs {
-		if err := p.judge(ctx, got, p.packArtifact(row)); err != nil {
+		if err := p.judge(ctx, src, got, p.packArtifact(row)); err != nil {
 			return err
 		}
 	}

@@ -247,17 +247,40 @@ type atPackSweep struct {
 }
 
 func (c *atPackSweep) Err() error {
+	if calledFrom(".verifyPacks") {
+		c.once.Do(c.during)
+	}
+	return c.Context.Err()
+}
+
+// atFirstRead runs during once, when the pass that carries it has a recorded
+// file open and starts to read it.
+type atFirstRead struct {
+	context.Context
+	once   gosync.Once
+	during func()
+}
+
+func (c *atFirstRead) Err() error {
+	if calledFrom(".transportChecksums.hash") && calledFrom(".ctxReader.Read") {
+		c.once.Do(c.during)
+	}
+	return c.Context.Err()
+}
+
+// calledFrom reports whether a function whose name ends in suffix is on the
+// stack.
+func calledFrom(suffix string) bool {
 	pcs := make([]uintptr, 16)
 	frames := runtime.CallersFrames(pcs[:runtime.Callers(2, pcs)])
 	for more := true; more; {
 		var frame runtime.Frame
 		frame, more = frames.Next()
-		if strings.HasSuffix(frame.Function, ".verifyPacks") {
-			c.once.Do(c.during)
-			break
+		if strings.HasSuffix(frame.Function, suffix) {
+			return true
 		}
 	}
-	return c.Context.Err()
+	return false
 }
 
 // TestAVerifyPassKeepsTheAlarmOverWhatASyncFoundGoneMeanwhile: an object goes

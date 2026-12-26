@@ -82,6 +82,18 @@ func (c transportChecksums) read(ctx context.Context, dir string, want map[strin
 	return out, nil
 }
 
+// stillThere reports whether the file at name is there at size bytes.
+func (c transportChecksums) stillThere(ctx context.Context, name string, size int64) (bool, error) {
+	e, err := c.tr.Stat(ctx, name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("look again at %s: %w", name, err)
+	}
+	return e.kind == kindFile && e.size == size, nil
+}
+
 // hash is the checksums of the file at name: its BLAKE3, and the hash its
 // row recorded when this machine computes that one too, read back from a
 // local disk; the server's hash command's answer on sftp. It is nil when
