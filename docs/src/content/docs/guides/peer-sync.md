@@ -64,39 +64,47 @@ sender never ends it. Without a new sync, the agent ends the old one after an
 hour without a call.
 
 Either way the run on the receiver is recorded `failed` with the reason, and the
-volume is free. The files that arrived stay, and the receiver records each in its
-index as it then stands: as sent, or as changed there since. The next index run
-there picks up the rest. A sender that returns to an ended sync is refused and
-records its own run as `failed`.
+volume is free. The files that arrived stay, and the receiver records each one
+the sender uploaded as it then stands: as sent, or as changed there since. The
+next index run there picks up the rest. A sender that returns to an ended sync is
+refused and records its own run as `failed`.
 
 The sender may edit one of the files that arrived before it syncs again. The
 receiver takes that edit as an ordinary replacement, and keeps the version in
-between in its history, when it knows that its version came from this sender and
-is unchanged since. Without that knowledge the edit is a
+between in its history, when this sender put that version there, it is unchanged
+since, and the new content was first written after it, on the same machine. The
+same goes for the files of a sync which ended `partial`. Otherwise the edit is a
 [conflict](#conflicts-and-the-contested-freeze):
 
 - the file was edited on the receiver, or removed and brought back there;
-- another machine put that version there, or wrote those bytes first;
+- another machine put that version there;
 - an index run on the receiver recorded the file before the sync was ended, as one
   started by hand can, or one after the receiving agent was killed. The file then
   counts as written on the receiver;
-- the new content is one the sender had before the version that arrived, as after
-  an undo, a copy of an older file, or a restore of the sender from a backup.
+- the new content was first written on another machine, or before the version
+  that arrived, as after an undo, a copy of an older file, or a restore of the
+  sender from a backup.
 
 One exception is a version which the sender had sent earlier, put back on the
 receiver: once an index run there has recorded it, or when it is put back before
 a dropped sync has been ended, the sender's next version replaces it, and it
 stays in the history.
 
+Another is an edit which the receiver recorded as it ended a dropped sync. When
+the sender deletes the file, syncs, and creates it again, the new file replaces
+that edit without a conflict; the edit stays in the history.
+
 A sender that was restored from a backup and edits the file again can replace the
 newer version, once its run numbers have passed those of the sync that brought
 it. The newer version stays in the receiver's history.
 
-When the receiving agent was killed, or the sync was ended with
-`squirrel runs fail`, the files that arrived are not listed yet. A change to one
-of them on the receiver is then kept under `.squirrel-history/` when the next sync
-replaces the file, without a conflict, unless an index run recorded it first. The
-same holds for a file the receiver found changed while it was verifying the sync.
+A file which the receiver copied from content it already held is not listed after
+a sync which ended `failed`, and the next sync brings it again. When the
+receiving agent was killed, or the sync was ended with `squirrel runs fail`, none
+of the files that arrived are listed yet. A change on the receiver to a file that
+is not listed is kept under `.squirrel-history/` when the next sync replaces it,
+without a conflict, unless an index run recorded it first. The same holds for a
+file the receiver found changed while it was verifying the sync.
 
 Where a sync replaces a file, the receiver stops listing the old version in its
 index before it moves it to `.squirrel-history/run-<id>/`. A sync that stops
@@ -105,11 +113,12 @@ gone, and the next sync sends the file, in whichever version the sender holds by
 then. Where the new version conflicts with the old one, the receiver
 [freezes the path](#conflicts-and-the-contested-freeze) before it moves
 anything, so a sync that stops there leaves a conflict for you to resolve.
-`squirrel conflicts` on the receiver names where the old version is preserved
-once it is there. When a sync stopped before it moved the old version, the column
-shows `—`, and
+`squirrel conflicts` names where the old version is preserved once the receiver
+has recorded it there. Until then the column shows `—`, and
 [`squirrel query <file> --history`](/squirrel/reference/cli/#squirrel-query) on
-the receiver lists the versions the path has had.
+the receiver lists the versions the path has had. It stays that way when a sync
+was killed after the move and before the record; the file is then under
+`.squirrel-conflicts/`.
 
 A slow sync carries on. A call the receiver is working on keeps the sync open
 however long it takes, and so does an upload that is still receiving bytes. An
