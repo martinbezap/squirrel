@@ -95,12 +95,10 @@ func triggerOn(t *testing.T, s *store.Store, statement string) {
 	}
 }
 
-// offloadWithLastCheck offloads every file of root, which t1 covers, and calls
-// lastCheck while the gate judges a file for the last time, right before that
-// file is recorded and deleted.
-func offloadWithLastCheck(t *testing.T, s *store.Store, root string, lastCheck func(rel string)) (Report, error) {
+// offloadWithLastCheck offloads every file of root, which t1 covers, under ctx,
+// and calls lastCheck while the gate judges a file for the last time.
+func offloadWithLastCheck(ctx context.Context, t *testing.T, s *store.Store, root string, lastCheck func(rel string)) (Report, error) {
 	t.Helper()
-	ctx := context.Background()
 	v := testVolume(t, s)
 	g, err := loadGate(ctx, s, v.ID, []string{"t1"}, nil, nil, time.Now().UnixNano(), 0)
 	if err != nil {
@@ -159,6 +157,27 @@ func TestInterruptedOffloadRecordsEveryFileItDeleted(t *testing.T) {
 	mustHold(t, filepath.Join(m.root, "a"), "bytes of a")
 }
 
+// TestInterruptedOffloadFinishesTheFileInHand: Ctrl-C lands while a file is
+// judged for the last time. That file is deleted and recorded, and the offload
+// stops before the next.
+func TestInterruptedOffloadFinishesTheFileInHand(t *testing.T) {
+	s, root := pushedToT1(t, "a", "b")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	rep, err := offloadWithLastCheck(ctx, t, s, root, func(string) { cancel() })
+	if !errors.Is(err, context.Canceled) || errors.Is(err, errStopped) {
+		t.Errorf("err = %v, want the interrupt alone", err)
+	}
+	oneResult(t, rep, "a", OutcomeOffloaded)
+	mustBeGone(t, filepath.Join(root, "a"))
+	mustExist(t, filepath.Join(root, "b"))
+	v := testVolume(t, s)
+	if a, b := rowAt(t, s, v.ID, "a").Status, rowAt(t, s, v.ID, "b").Status; a != store.StatusOffloaded || b != store.StatusPresent {
+		t.Errorf("a is %q and b is %q, want offloaded and present", a, b)
+	}
+}
+
 // TestOffloadKeepsFileItCannotRecord: a file stays when the database refuses to
 // record it offloaded, and the offload stops.
 func TestOffloadKeepsFileItCannotRecord(t *testing.T) {
@@ -182,7 +201,7 @@ func TestOffloadKeepsFileItCannotRecord(t *testing.T) {
 func TestOffloadKeepsFileOfARunEndedRightBeforeTheDeletion(t *testing.T) {
 	s, root := pushedToT1(t, "a", "b")
 
-	rep, err := offloadWithLastCheck(t, s, root, func(string) {
+	rep, err := offloadWithLastCheck(context.Background(), t, s, root, func(string) {
 		if _, err := s.AbortRunningRuns(context.Background(), "the agent started"); err != nil {
 			t.Fatal(err)
 		}
@@ -236,7 +255,7 @@ func TestOffloadTakesTheRecordBack(t *testing.T) {
 			s, root := pushedToT1(t, "dir/a")
 			before := rowAt(t, s, testVolume(t, s).ID, "dir/a")
 
-			rep, err := offloadWithLastCheck(t, s, root, func(string) { c.change(t, root) })
+			rep, err := offloadWithLastCheck(context.Background(), t, s, root, func(string) { c.change(t, root) })
 			if err != nil {
 				t.Fatal(err)
 			}

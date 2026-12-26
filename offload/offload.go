@@ -385,8 +385,7 @@ func (gateRefusal) Error() string { return "the gate refuses the file" }
 
 // markForUnlink is asked once a file is hashed. It judges the proof of the file
 // again, which can have changed since its batch was judged, and records the
-// file offloaded. The record comes before the unlink, so that whatever stops
-// this process, the file is on disk or recorded offloaded.
+// file offloaded.
 func markForUnlink(ctx context.Context, g *gate, runID int64, row store.FileRow) error {
 	failures, err := g.check(ctx, row)
 	if err != nil {
@@ -430,10 +429,11 @@ func finishRun(ctx context.Context, s *store.Store, runID int64, report *Report,
 // offloadFiles is the real-run body. Each batch is judged, and its machines
 // asked, before its files go. A file that passed is verified on disk, judged
 // once more, flipped present → offloaded with last_seen_run_id = the offload
-// run, and then unlinked. A process that dies between the flip and the unlink
-// leaves an 'offloaded' row whose file is on disk, which the next index run
-// records 'present' again. Ctrl-C stops the offload before a file's flip; after
-// the flip, the unlink or the take-back of the flip runs to its end.
+// run, and then unlinked. The record comes before the unlink, so that whatever
+// stops this process, the file is on disk or recorded offloaded. A process that
+// dies between the two leaves an 'offloaded' row whose file is on disk, which
+// the next index run records 'present' again. Ctrl-C finishes the file in hand
+// and stops the offload before the next.
 func offloadFiles(ctx context.Context, s *store.Store, a *asker, root string, runID int64, candidates []store.FileRow, report *Report) error {
 	dir, err := os.OpenRoot(root)
 	if err != nil {
@@ -442,6 +442,7 @@ func offloadFiles(ctx context.Context, s *store.Store, a *asker, root string, ru
 	defer func() { _ = dir.Close() }()
 
 	buf := make([]byte, hashReadBufferSize)
+	inHand := context.WithoutCancel(ctx)
 	for batch := range slices.Chunk(candidates, heldBatchFiles) {
 		failures, err := a.refusals(ctx, batch)
 		if err != nil {
@@ -456,8 +457,8 @@ func offloadFiles(ctx context.Context, s *store.Store, a *asker, root string, ru
 				continue
 			}
 			drift, opErr := verifyAndRemove(dir, row, buf,
-				func() error { return markForUnlink(ctx, a.gate, runID, row) },
-				func() error { return s.UnmarkOffloaded(context.WithoutCancel(ctx), row, runID) })
+				func() error { return markForUnlink(inHand, a.gate, runID, row) },
+				func() error { return s.UnmarkOffloaded(inHand, row, runID) })
 			var refused gateRefusal
 			switch {
 			case errors.As(opErr, &refused):
