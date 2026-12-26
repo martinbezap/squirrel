@@ -37,6 +37,9 @@ const (
 	FailureNotThere FailureKind = "not-there"
 	// FailureNoLook: the required destination can't be looked at.
 	FailureNoLook FailureKind = "no-look"
+	// FailureTooSlow: what the required targets said about the file got too old
+	// to act on.
+	FailureTooSlow FailureKind = "too-slow"
 )
 
 // Failure is one required target's refusal of one file. The three text

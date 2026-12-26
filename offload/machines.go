@@ -17,8 +17,7 @@ import (
 type AskHeld func(ctx context.Context, req syncproto.HeldRequest) ([]syncproto.HeldAnswer, error)
 
 // heldBatchFiles is how many files are judged, asked about and freed at a
-// time. Hashing one batch is what lies between a machine's answer and the last
-// deletion that rests on it.
+// time.
 var heldBatchFiles = 200
 
 // asker adds to the gate what each required destination shows and each required

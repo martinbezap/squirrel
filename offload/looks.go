@@ -27,42 +27,80 @@ type Unlooked struct {
 	LastSync time.Time
 }
 
-// judgementLimit is how long what the gate, the destinations and the machines
-// said is acted on, by the wall clock, which goes on while a machine sleeps.
+// judgementLimit is how long after a question its answer is acted on.
 var judgementLimit = time.Minute
 
 var wallNow = func() time.Time { return time.Now().Round(0) }
 
-// judgement is what was said last about the files of one batch: the refusals of
-// rows[from:from+len(failures)], asked for at the time at.
-type judgement struct {
-	rows     []store.FileRow
-	size     int // how many files the next question covers
-	from     int
-	at       time.Time
-	failures [][]Failure
+// moment is a reading of both clocks an answer is aged by: the wall clock, which
+// goes on while a machine sleeps, and the monotonic one, which goes on while the
+// wall clock is set back.
+type moment struct{ wall, monotonic time.Time }
+
+func present() moment { return moment{wall: wallNow(), monotonic: time.Now()} }
+
+// tooOld reports whether what was asked at m is older than judgementLimit. A
+// time ahead of the wall clock has no age and counts as too old.
+func (m moment) tooOld() bool {
+	age := wallNow().Sub(m.wall)
+	return age < 0 || age > judgementLimit || time.Since(m.monotonic) > judgementLimit
 }
 
-// of returns the refusals of rows[i], asked for no longer than judgementLimit
-// ago. A question that itself takes longer is asked again for half as many
-// files, down to one.
-func (j *judgement) of(ctx context.Context, a *asker, i int) ([]Failure, error) {
-	if i-j.from < len(j.failures) && wallNow().Sub(j.at) <= judgementLimit {
-		return j.failures[i-j.from], nil
+// verdict is what stands against one file, in answer to a question put at asked.
+type verdict struct {
+	asked    moment
+	failures []Failure
+}
+
+// judge asks about rows and returns the verdict on each.
+func (a *asker) judge(ctx context.Context, rows []store.FileRow) ([]verdict, error) {
+	asked := present()
+	failures, err := a.refusals(ctx, rows)
+	if err != nil {
+		return nil, err
 	}
-	for {
-		size := min(j.size, len(j.rows)-i)
-		at := wallNow()
-		failures, err := a.refusals(ctx, j.rows[i:i+size])
-		if err != nil {
-			return nil, err
-		}
-		if size == 1 || wallNow().Sub(at) <= judgementLimit {
-			j.from, j.at, j.failures = i, at, failures
-			return failures[0], nil
-		}
-		j.size = size / 2
+	out := make([]verdict, len(rows))
+	for i := range out {
+		out[i] = verdict{asked: asked, failures: failures[i]}
 	}
+	return out, nil
+}
+
+// expired reports whether v rests on answers too old to delete on. A trusting
+// offload goes by its records, which have no age here.
+func (a *asker) expired(v verdict) bool { return !a.trusting && v.asked.tooOld() }
+
+// renew returns v while it may be acted on, and else asks about row alone. When
+// that answer is itself too old once it is there, row stays.
+func (a *asker) renew(ctx context.Context, row store.FileRow, v verdict) (verdict, error) {
+	if !a.expired(v) {
+		return v, nil
+	}
+	alone, err := a.judge(ctx, []store.FileRow{row})
+	if err != nil {
+		return verdict{}, err
+	}
+	v = alone[0]
+	if len(v.failures) == 0 && a.expired(v) {
+		v.failures = tooSlow(a.gate.require)
+	}
+	return v, nil
+}
+
+// tooSlow is the refusal of every required target when what they said got too
+// old to delete on.
+func tooSlow(require []string) []Failure {
+	out := make([]Failure, len(require))
+	for i, target := range require {
+		out[i] = Failure{
+			Target:  target,
+			Kind:    FailureTooSlow,
+			Summary: "the answers took too long to delete on them, so the file stays",
+			Advice:  "run offload again; a file that no required target can answer about within a minute is not freed",
+			Detail:  fmt.Sprintf("an answer is used for %s after the question, and not once the clock is set back", judgementLimit),
+		}
+	}
+	return out
 }
 
 // look looks at the destination target for the rows its records pass, and adds

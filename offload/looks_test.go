@@ -111,9 +111,102 @@ func TestOffloadInterruptEndsARepeatedLook(t *testing.T) {
 	}
 }
 
-// TestOffloadAsksAboutFewerFilesAfterASlowLook: a look that itself takes more
-// than a minute would be old for every file of the batch.
-func TestOffloadAsksAboutFewerFilesAfterASlowLook(t *testing.T) {
+// TestOffloadKeepsAFileWhoseAnswerGotOldBeforeTheDeletion: the process hangs
+// after its last check of the file and the backup is gone when it goes on.
+func TestOffloadKeepsAFileWhoseAnswerGotOldBeforeTheDeletion(t *testing.T) {
+	m := newMirrored(t)
+	passes := fakeClock(t, 0)
+	heldBeforeUnlink(t, func() { passes(2 * time.Minute) })
+
+	rep := m.offload(t)
+	oneFailure(t, oneResult(t, rep, "a", OutcomeNotDurable), "usb", FailureTooSlow)
+	mustExist(t, filepath.Join(m.root, "a"))
+	if got := m.status(t, "a"); got != store.StatusPresent {
+		t.Errorf("a is %q, want present", got)
+	}
+	if rep.Offloaded != 2 {
+		t.Errorf("offloaded %d, want the other two", rep.Offloaded)
+	}
+}
+
+// TestOffloadLooksAgainAfterTheClockIsSetBack: the look is dated ahead of the
+// clock, so its age is unknown.
+func TestOffloadLooksAgainAfterTheClockIsSetBack(t *testing.T) {
+	m := newMirrored(t)
+	var asked []int
+	passes := fakeClock(t, 0)
+	look := sees(3, &asked, passes, 0)
+	m.opts.Looks = map[string]Look{"usb": func(ctx context.Context, volume string, files [][]store.Proof) ([]error, error) {
+		unseen, err := look(ctx, volume, files)
+		if len(asked) == 1 {
+			passes(-time.Hour)
+		}
+		return unseen, err
+	}}
+
+	rep := m.offload(t)
+	if rep.Offloaded != 0 || len(asked) < 2 {
+		t.Fatalf("offloaded %d after %d look(s), want none: the second look finds nothing", rep.Offloaded, len(asked))
+	}
+}
+
+// TestOffloadLooksAgainWhileTheClockStandsStill: the clock is set back by as
+// much as has passed, and the time the process was awake still counts.
+func TestOffloadLooksAgainWhileTheClockStandsStill(t *testing.T) {
+	m := newMirrored(t)
+	limit, was := judgementLimit, wallNow
+	t.Cleanup(func() { judgementLimit, wallNow = limit, was })
+	judgementLimit = 20 * time.Millisecond
+	stopped := was()
+	wallNow = func() time.Time { return stopped }
+	var asked []int
+	look := sees(3, &asked, func(time.Duration) {}, 0)
+	m.opts.Looks = map[string]Look{"usb": func(ctx context.Context, volume string, files [][]store.Proof) ([]error, error) {
+		if len(asked) == 0 {
+			time.Sleep(2 * judgementLimit)
+		}
+		return look(ctx, volume, files)
+	}}
+
+	rep := m.offload(t)
+	if rep.Offloaded != 0 || len(asked) < 2 {
+		t.Fatalf("offloaded %d after %d look(s), want none: the second look finds nothing", rep.Offloaded, len(asked))
+	}
+}
+
+// TestOffloadKeepsAFileWhoseOwnLookTakesTooLong: no answer about it can be
+// acted on.
+func TestOffloadKeepsAFileWhoseOwnLookTakesTooLong(t *testing.T) {
+	m := newMirrored(t)
+	var asked []int
+	m.opts.Looks = map[string]Look{"usb": sees(99, &asked, fakeClock(t, 0), 70*time.Second)}
+
+	rep := m.offload(t)
+	if rep.Offloaded != 0 || !slices.Equal(asked, []int{3, 1, 1, 1}) {
+		t.Fatalf("offloaded %d with questions about %v files, want none and [3 1 1 1]", rep.Offloaded, asked)
+	}
+	for _, name := range []string{"a", "b", "c"} {
+		oneFailure(t, oneResult(t, rep, name, OutcomeNotDurable), "usb", FailureTooSlow)
+		mustExist(t, filepath.Join(m.root, name))
+	}
+}
+
+// TestTrustingOffloadActsOnItsRecordsAtAnyAge: nothing was asked, so there is no
+// answer to get old.
+func TestTrustingOffloadActsOnItsRecordsAtAnyAge(t *testing.T) {
+	m := newMirrored(t)
+	passes := fakeClock(t, 2*time.Minute)
+	heldBeforeUnlink(t, func() { passes(time.Hour) })
+	m.opts.TrustLastSync = func([]Unlooked) {}
+
+	if rep := m.offload(t); rep.Offloaded != 3 {
+		t.Fatalf("report = %+v, want every file freed", rep.Results)
+	}
+}
+
+// TestOffloadAsksAboutEachFileAloneAfterASlowLook: a look that itself takes more
+// than a minute is old for every file of the batch.
+func TestOffloadAsksAboutEachFileAloneAfterASlowLook(t *testing.T) {
 	m := newMirrored(t)
 	var asked []int
 	m.opts.Looks = map[string]Look{"usb": sees(99, &asked, fakeClock(t, 0), 40*time.Second)}

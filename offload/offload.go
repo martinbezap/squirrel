@@ -214,7 +214,7 @@ func Offload(ctx context.Context, s *store.Store, root string, opts Options) (re
 	report.RunID = runID
 	defer func() { finishRun(context.WithoutCancel(ctx), s, runID, &report, err) }()
 
-	err = offloadFiles(ctx, s, a, root, runID, candidates, &report)
+	err = offloadFiles(ctx, a, root, runID, candidates, &report)
 	report.summarise(opts.Require)
 	return report, err
 }
@@ -416,32 +416,66 @@ type gateRefusal []Failure
 
 func (gateRefusal) Error() string { return "the gate refuses the file" }
 
-// markForUnlink is asked once rows[i] of a batch is hashed. It judges the file
-// again: its records, which can have changed since its batch was judged, and,
-// once that is too long ago, what the destinations and the machines say. Then
-// it records the file offloaded. Cancelling ctx ends a repeated look, which can
+// markForUnlink is asked once row is hashed. It judges the file again: by the
+// destinations and the machines when v has expired, and by its records, which
+// can have changed since. Then it records the file offloaded and returns the
+// verdict the deletion rests on. Cancelling ctx ends a repeated look, which can
 // hang, and the file stays; the records are read and written through a cancel.
-func markForUnlink(ctx context.Context, a *asker, judged *judgement, i int, runID int64) error {
-	row := judged.rows[i]
-	failures, err := judged.of(ctx, a, i)
+func (a *asker) markForUnlink(ctx context.Context, row store.FileRow, v verdict, runID int64) (verdict, error) {
+	v, err := a.renew(ctx, row, v)
 	inHand := context.WithoutCancel(ctx)
+	failures := v.failures
 	if err == nil && len(failures) == 0 {
 		failures, err = a.gate.check(inHand, row)
 	}
 	if err != nil {
-		return fmt.Errorf("%w: gate %s: %w", errStopped, row.Path, err)
+		return v, fmt.Errorf("%w: gate %s: %w", errStopped, row.Path, err)
 	}
 	if len(failures) > 0 {
-		return gateRefusal(failures)
+		return v, gateRefusal(failures)
 	}
 	err = a.gate.store.MarkOffloaded(inHand, a.gate.volumeID, row.Path, row.ContentID, runID)
 	switch {
 	case errors.Is(err, store.ErrAlreadyFinished):
-		return fmt.Errorf("%w: run %d was ended from outside; run offload again", errStopped, runID)
+		return v, fmt.Errorf("%w: run %d was ended from outside; run offload again", errStopped, runID)
 	case err != nil:
-		return fmt.Errorf("%w: %w", errStopped, err)
+		return v, fmt.Errorf("%w: %w", errStopped, err)
 	}
-	return nil
+	return v, nil
+}
+
+// offloadFile deletes the file of row when v, renewed once it expires, and the
+// disk allow it. An error ends the whole offload.
+func (a *asker) offloadFile(ctx context.Context, dir *os.Root, buf []byte, row store.FileRow, v verdict, runID int64) (FileResult, error) {
+	v, err := a.renew(ctx, row, v)
+	if err != nil {
+		return FileResult{}, err
+	}
+	if len(v.failures) > 0 {
+		return FileResult{Path: row.Path, Outcome: OutcomeNotDurable, Failures: v.failures}, nil
+	}
+	inHand := context.WithoutCancel(ctx)
+	drift, err := verifyAndRemove(dir, row, buf,
+		func() (err error) { v, err = a.markForUnlink(ctx, row, v, runID); return err },
+		func() error {
+			if a.expired(v) {
+				return gateRefusal(tooSlow(a.gate.require))
+			}
+			return nil
+		},
+		func() error { return a.gate.store.UnmarkOffloaded(inHand, row, runID) })
+	var refused gateRefusal
+	switch {
+	case errors.As(err, &refused):
+		return FileResult{Path: row.Path, Outcome: OutcomeNotDurable, Failures: refused}, nil
+	case errors.Is(err, errStopped):
+		return FileResult{}, err
+	case err != nil:
+		return FileResult{Path: row.Path, Outcome: OutcomeError, Detail: err.Error()}, nil
+	case drift != "":
+		return FileResult{Path: row.Path, Outcome: OutcomeDrift, Detail: drift}, nil
+	}
+	return FileResult{Path: row.Path, Outcome: OutcomeOffloaded}, nil
 }
 
 // finishRun finalises the kind='offload' runs row: 'failed' carrying
@@ -475,7 +509,7 @@ func finishRun(ctx context.Context, s *store.Store, runID int64, report *Report,
 // row whose file is on disk, which the next index run records 'present' again.
 // Ctrl-C finishes the file in hand, unless it has to be looked at again, and
 // stops the offload before the next.
-func offloadFiles(ctx context.Context, s *store.Store, a *asker, root string, runID int64, candidates []store.FileRow, report *Report) error {
+func offloadFiles(ctx context.Context, a *asker, root string, runID int64, candidates []store.FileRow, report *Report) error {
 	dir, err := os.OpenRoot(root)
 	if err != nil {
 		return fmt.Errorf("open volume root: %w", err)
@@ -483,39 +517,20 @@ func offloadFiles(ctx context.Context, s *store.Store, a *asker, root string, ru
 	defer func() { _ = dir.Close() }()
 
 	buf := make([]byte, hashReadBufferSize)
-	inHand := context.WithoutCancel(ctx)
 	for batch := range slices.Chunk(candidates, heldBatchFiles) {
-		judged := &judgement{rows: batch, size: len(batch)}
+		verdicts, err := a.judge(ctx, batch)
+		if err != nil {
+			return err
+		}
 		for i, row := range batch {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			failures, err := judged.of(ctx, a, i)
+			result, err := a.offloadFile(ctx, dir, buf, row, verdicts[i], runID)
 			if err != nil {
 				return err
 			}
-			if len(failures) > 0 {
-				report.record(FileResult{Path: row.Path, Outcome: OutcomeNotDurable, Failures: failures})
-				continue
-			}
-			drift, opErr := verifyAndRemove(dir, row, buf,
-				func() error { return markForUnlink(ctx, a, judged, i, runID) },
-				func() error { return s.UnmarkOffloaded(inHand, row, runID) })
-			var refused gateRefusal
-			switch {
-			case errors.As(opErr, &refused):
-				report.record(FileResult{Path: row.Path, Outcome: OutcomeNotDurable, Failures: refused})
-				continue
-			case errors.Is(opErr, errStopped):
-				return opErr
-			case opErr != nil:
-				report.record(FileResult{Path: row.Path, Outcome: OutcomeError, Detail: opErr.Error()})
-				continue
-			case drift != "":
-				report.record(FileResult{Path: row.Path, Outcome: OutcomeDrift, Detail: drift})
-				continue
-			}
-			report.record(FileResult{Path: row.Path, Outcome: OutcomeOffloaded})
+			report.record(result)
 		}
 	}
 	return nil
