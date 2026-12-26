@@ -264,9 +264,10 @@ func (p *mirrorPass) takeBackCopies(ctx context.Context, tr transport, lost []st
 	if err != nil {
 		return err
 	}
+	filled := map[string]bool{}
 	for _, r := range lost {
 		c := mirrorCopy{StoredRemotePath: r, name: storedCopyName(r)}
-		if !marked[c.Volume] {
+		if !marked[c.Volume] || filled[c.name] {
 			continue
 		}
 		since := store.NowNs()
@@ -276,7 +277,7 @@ func (p *mirrorPass) takeBackCopies(ctx context.Context, tr transport, lost []st
 			return fmt.Errorf("look for the lost copy %s: %w", c.name, err)
 		}
 		if back {
-			if err := p.takeBack(ctx, c, checksum, since); err != nil {
+			if filled[c.name], err = p.takeBack(ctx, c, checksum, since); err != nil {
 				return err
 			}
 		}
@@ -318,19 +319,19 @@ func (p *mirrorPass) lookForCopy(ctx context.Context, tr transport, c mirrorCopy
 	return checksum, checksum == recordedSum(c), nil
 }
 
-// takeBack counts a copy that is back, unless the store finds its record must
-// stay lost.
-func (p *mirrorPass) takeBack(ctx context.Context, c mirrorCopy, checksum string, sinceNs int64) error {
+// takeBack counts a copy that is back and reports that, unless the store finds
+// its record must stay lost.
+func (p *mirrorPass) takeBack(ctx context.Context, c mirrorCopy, checksum string, sinceNs int64) (bool, error) {
 	taken, err := p.s.TakeBackRemotePath(ctx, c.ID, checksum, sinceNs)
 	if err != nil || !taken {
-		return err
+		return false, err
 	}
 	p.rep.Paths++
 	p.rep.PathsBack++
 	if checksum != "" {
 		p.rep.PathsReread++
 	}
-	return nil
+	return true, nil
 }
 
 // loseMissing is loseCopy for a copy the destination does not show, once its

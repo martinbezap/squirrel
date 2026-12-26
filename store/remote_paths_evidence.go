@@ -88,24 +88,28 @@ func (s *Store) WithdrawRemotePathVerification(ctx context.Context, id int64) er
 	return nil
 }
 
-// lostPlaceFree selects whether no other row of the destination is, or may be,
-// at the place the lost row rp describes. Every remote_paths row has the files
-// row of its folder, name and content, which leads to the rows of one name
-// through an index.
+// lostPlaceFree selects whether no row is live at, or on its way out of, the
+// place the lost row rp describes. Each half is answered by a partial index, at
+// the same cost however many rows share the content.
 const lostPlaceFree = `NOT EXISTS (
-		SELECT 1 FROM files version
-		JOIN remote_paths other ON other.content_id = version.content_id
-		WHERE version.folder_id = rp.folder_id AND version.name = rp.name
-		  AND other.destination = rp.destination AND other.folder_id = rp.folder_id AND other.name = rp.name
-		  AND (other.state IN ('committing', 'live') AND rp.displaced_run_id IS NULL
-		    OR other.state = 'displacing' AND (rp.displaced_run_id IS NULL OR other.displaced_run_id = rp.displaced_run_id)
-		    OR other.state = 'displaced' AND other.displaced_run_id = rp.displaced_run_id)
+		SELECT 1 FROM remote_paths other
+		WHERE rp.displaced_run_id IS NULL AND other.destination = rp.destination
+		  AND other.folder_id = rp.folder_id AND other.name = rp.name AND other.state IN ('committing', 'live')
+	) AND NOT EXISTS (
+		SELECT 1 FROM remote_paths other
+		WHERE other.destination = rp.destination AND other.folder_id = rp.folder_id AND other.name = rp.name
+		  AND other.state IN ('committing', 'displacing') AND other.state = 'displacing'
+		  AND (rp.displaced_run_id IS NULL OR other.displaced_run_id = rp.displaced_run_id)
 	)`
 
 // ListLostRemotePaths returns the destination's lost rows whose place is free,
-// the newest first: the copies a verify pass looks for again.
+// the newest first: the copies a verify pass looks for again. A place in history
+// is also taken while a displaced row holds it.
 func (s *Store) ListLostRemotePaths(ctx context.Context, destination string) ([]StoredRemotePath, error) {
-	rows, err := s.storedRemotePaths(ctx, "rp.destination = ? AND rp.state = 'lost' AND "+lostPlaceFree, destination)
+	rows, err := s.storedRemotePaths(ctx, `rp.destination = ? AND rp.state = 'lost' AND `+lostPlaceFree+`
+		AND (rp.displaced_run_id IS NULL OR (rp.folder_id, rp.name, rp.displaced_run_id) NOT IN (
+			SELECT folder_id, name, displaced_run_id FROM remote_paths
+			WHERE destination = ? AND state = 'displaced'))`, destination, destination)
 	slices.SortFunc(rows, func(a, b StoredRemotePath) int { return cmp.Compare(b.ID, a.ID) })
 	return rows, err
 }
@@ -117,10 +121,12 @@ func (s *Store) ListLostRemotePaths(ctx context.Context, destination string) ([]
 // records no fingerprint: a read may have found damage behind an unchanged size
 // and mtime.
 //
-// The row also stays lost while its place is taken, and when a sync of its
-// volume to the destination ran at any time since sinceNs, before the copy was
-// looked at: such a sync planned from the row as lost, and may have moved what
-// was there.
+// The row also stays lost while a row is live at, or moving out of, its place,
+// and when a sync of its volume to the destination ran at any time since
+// sinceNs, before the copy was looked at: such a sync planned from the row as
+// lost, and may have moved what was there. A place in history gets no new
+// version once its run is over, so ListLostRemotePaths alone looks for a
+// displaced row there, and the caller takes back one row per place.
 func (s *Store) TakeBackRemotePath(ctx context.Context, id int64, checksum string, sinceNs int64) (bool, error) {
 	var algo, sum sql.NullString
 	var verified sql.NullInt64

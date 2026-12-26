@@ -128,6 +128,27 @@ func TestVerifyMirrorTakesBackADisplacedCopy(t *testing.T) {
 	}
 }
 
+// TestVerifyMirrorTakesOneCopyBackPerPlaceInHistory: two lost records of one
+// place in history describe one file, which counts once.
+func TestVerifyMirrorTakesOneCopyBackPerPlaceInHistory(t *testing.T) {
+	f := setupMirrorFixture(t)
+	f.write(t, "a.txt", "first")
+	f.index(t)
+	f.mustPush(t)
+	f.write(t, "a.txt", "second")
+	f.index(t)
+	displacing := f.mustPush(t)
+	putBack := f.setAside(t, f.onDisk(historyName("pics", displacing.RunID, "a.txt")))
+	f.verify(t)
+	const columns = "destination, folder_id, name, content_id, written_run_id, state, displaced_run_id, mtime_ns"
+	f.execIndex(t, "INSERT INTO remote_paths ("+columns+") SELECT "+columns+" FROM remote_paths WHERE state = 'lost'")
+	putBack()
+
+	if rep := f.verify(t); rep.PathsBack != 1 {
+		t.Fatalf("rep = %+v, want one copy back", rep)
+	}
+}
+
 // TestVerifyMirrorLeavesACopyThatIsNotBackLost: a lost copy that is gone,
 // changed or unreadable stays lost, and that is no finding, fails no pass and
 // raises no alarm.

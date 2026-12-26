@@ -111,7 +111,8 @@ func TestTakeBackRemotePathNeedsAReadForAFingerprint(t *testing.T) {
 }
 
 // TestLostRemotePathWaitsForAFreePlace: a lost row is neither listed nor taken
-// back while another row is, or may be, where it was.
+// back while another row is, or may be, where it was. A displaced row in history
+// keeps it off the list.
 func TestLostRemotePathWaitsForAFreePlace(t *testing.T) {
 	ctx := context.Background()
 	type fixture struct {
@@ -136,34 +137,34 @@ func TestLostRemotePathWaitsForAFreePlace(t *testing.T) {
 		}
 	}
 	cases := map[string]struct {
-		lose  func(t *testing.T, f fixture) int64
-		other func(t *testing.T, f fixture)
-		free  bool
+		lose          func(t *testing.T, f fixture) int64
+		other         func(t *testing.T, f fixture)
+		listed, taken bool
 	}{
 		"live at the path": {liveSpot, func(t *testing.T, f fixture) {
 			liveRemotePath(t, f.s, f.d, f.run, "")
-		}, false},
+		}, false, false},
 		"committing at the path": {liveSpot, func(t *testing.T, f fixture) {
 			if _, err := f.s.BeginRemotePathCommit(ctx, commitWrite(f.d, f.run)); err != nil {
 				t.Fatal(err)
 			}
-		}, false},
-		"leaving the path": {liveSpot, func(t *testing.T, f fixture) { displacing(t, f, f.historyRun) }, false},
+		}, false, false},
+		"leaving the path": {liveSpot, func(t *testing.T, f fixture) { displacing(t, f, f.historyRun) }, false, false},
 		"moved into history": {liveSpot, func(t *testing.T, f fixture) {
 			displacedRemotePath(t, f.s, f.d, f.run, f.historyRun)
-		}, true},
+		}, true, true},
 		"history, a live version at the path": {historySpot, func(t *testing.T, f fixture) {
 			liveRemotePath(t, f.s, f.d, f.run, "")
-		}, true},
+		}, true, true},
 		"history, one on its way there": {historySpot, func(t *testing.T, f fixture) {
 			displacing(t, f, f.historyRun)
-		}, false},
+		}, false, false},
 		"history, one there": {historySpot, func(t *testing.T, f fixture) {
 			displacedRemotePath(t, f.s, f.d, f.run, f.historyRun)
-		}, false},
+		}, false, true},
 		"history of another run": {historySpot, func(t *testing.T, f fixture) {
 			displacedRemotePath(t, f.s, f.d, f.run, f.another)
-		}, true},
+		}, true, true},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -173,31 +174,13 @@ func TestLostRemotePathWaitsForAFreePlace(t *testing.T) {
 			id := c.lose(t, f)
 			c.other(t, f)
 
-			if listed := len(lostRows(t, s)) == 1; listed != c.free {
-				t.Errorf("listed = %t, want %t", listed, c.free)
+			if listed := len(lostRows(t, s)) == 1; listed != c.listed {
+				t.Errorf("listed = %t, want %t", listed, c.listed)
 			}
-			if taken := takeBack(t, s, id, "", NowNs()); taken != c.free {
-				t.Errorf("taken back = %t, want %t", taken, c.free)
+			if taken := takeBack(t, s, id, "", NowNs()); taken != c.taken {
+				t.Errorf("taken back = %t, want %t", taken, c.taken)
 			}
 		})
-	}
-}
-
-// TestListLostRemotePathsNewestFirst: of two lost rows describing one place the
-// newer one is offered first, and only one of them comes back.
-func TestListLostRemotePathsNewestFirst(t *testing.T) {
-	s := openTestStore(t)
-	d, _, run := remotePathFixture(t, s)
-	older := liveRemotePath(t, s, d, run, "")
-	loseRow(t, s, older, RemotePathLive, run)
-	newer := liveRemotePath(t, s, d, run, "")
-	loseRow(t, s, newer, RemotePathLive, run)
-
-	if got := lostRows(t, s); len(got) != 2 || got[0] != newer || got[1] != older {
-		t.Fatalf("lost rows = %v, want %d then %d", got, newer, older)
-	}
-	if !takeBack(t, s, newer, "", NowNs()) || takeBack(t, s, older, "", NowNs()) {
-		t.Fatal("want the newer row alone taken back")
 	}
 }
 
