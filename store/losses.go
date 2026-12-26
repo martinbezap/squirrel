@@ -103,11 +103,12 @@ func (s *Store) MarkUploadVerified(ctx context.Context, listed ListedUpload, atN
 // loss that no finished verify pass reported.
 var ErrUnreportedLoss = errors.New("the destination lost more since the last finished verify")
 
-// AcknowledgedLoss names an object, by its content hash, or a pack, by its
-// key, whose loss an operator acknowledged.
+// AcknowledgedLoss names what an operator acknowledged the loss of: an object,
+// by its content hash, a pack, by its key, or a mirror Copy.
 type AcknowledgedLoss struct {
 	Pack bool
 	Hash []byte
+	Copy *StoredRemotePath
 }
 
 // openLoss is true for a record with a loss nobody acknowledged.
@@ -126,8 +127,9 @@ const openLosses = `
 	ORDER BY pack, hash`
 
 // acknowledgeLossesTx marks every open loss of the destination acknowledged and
-// returns them. It refuses with ErrUnreportedLoss, changing nothing, while one
-// of them, or a lost mirror row nothing else replaces, was not reported.
+// returns them, with the lost mirror copies no earlier clear covered. It refuses
+// with ErrUnreportedLoss, changing nothing, while one of them, or a lost mirror
+// row nothing else replaces, was not reported.
 func acknowledgeLossesTx(ctx context.Context, tx *sql.Tx, destination string) ([]AcknowledgedLoss, error) {
 	unreported := false
 	losses, err := queryRows(ctx, tx, openLosses, func(sc rowScanner) (l AcknowledgedLoss, err error) {
@@ -145,6 +147,13 @@ func acknowledgeLossesTx(ctx context.Context, tx *sql.Tx, destination string) ([
 	}
 	if unreported || unshown {
 		return nil, ErrUnreportedLoss
+	}
+	copies, err := queryStoredRemotePaths(ctx, tx, uncoveredLostFilter, destination)
+	if err != nil {
+		return nil, fmt.Errorf("list the lost mirror copies of %q: %w", destination, err)
+	}
+	for i := range copies {
+		losses = append(losses, AcknowledgedLoss{Copy: &copies[i]})
 	}
 	atNs := NowNs()
 	for _, kind := range []UploadKind{ObjectUpload, PackUpload} {

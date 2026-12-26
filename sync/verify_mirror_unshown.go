@@ -3,6 +3,8 @@ package sync
 import (
 	"context"
 	"fmt"
+
+	"github.com/mbertschler/squirrel/store"
 )
 
 // reportUnshownLosses names, as missing, each copy the mirror lost and has not
@@ -17,8 +19,24 @@ func (p *mirrorPass) reportUnshownLosses(ctx context.Context) error {
 		if err := p.s.SetRemotePathLostRun(ctx, r.ID, p.rep.RunID); err != nil {
 			return err
 		}
-		p.rep.PathsMissing = append(p.rep.PathsMissing, storedCopyName(r))
 		p.lostIn[r.VolumeID] = true
 	}
+	names, earlier := NameLostCopies(lost)
+	p.rep.PathsMissing = append(p.rep.PathsMissing, names...)
+	p.rep.PathsEarlier = earlier
 	return nil
+}
+
+// NameLostCopies names each lost copy, and counts by name those that are earlier
+// versions of what was written at their path since.
+func NameLostCopies(lost []store.StoredRemotePath) (names []string, earlier map[string]int) {
+	earlier = map[string]int{}
+	for _, r := range lost {
+		name := storedCopyName(r)
+		names = append(names, name)
+		if r.Superseded {
+			earlier[name]++
+		}
+	}
+	return names, earlier
 }

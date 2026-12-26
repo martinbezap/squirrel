@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 	"sort"
 
 	"github.com/spf13/cobra"
@@ -178,11 +180,39 @@ func printLackedKeys(errOut io.Writer, rep sync.RemoteVerifyReport) {
 // gone or changed; the next push writes each one again that the index still
 // holds.
 func printMirrorFailures(errOut io.Writer, rep sync.RemoteVerifyReport) {
-	for _, name := range rep.PathsMissing {
+	forEachLostCopy(rep.PathsMissing, rep.PathsEarlier, func(name string) {
 		fmt.Fprintf(errOut, "error: copy %s on %q: recorded as stored but absent\n", name, rep.Destination)
-	}
+	}, func(versions, verb string) {
+		fmt.Fprintf(errOut, "error: %s on %q %s lost\n", versions, rep.Destination, verb)
+	})
 	for _, name := range rep.PathsChanged {
 		fmt.Fprintf(errOut, "error: copy %s on %q: its size, mtime or BLAKE3 no longer matches what squirrel stored — possible corruption or tampering\n", name, rep.Destination)
+	}
+}
+
+// forEachLostCopy calls current once for each name among names that stands for
+// more than the earlier versions counted in earlier, and then versions once for
+// those of each path.
+func forEachLostCopy(names []string, earlier map[string]int, current func(name string), versions func(label, verb string)) {
+	left := maps.Clone(earlier)
+	var copies []string
+	for _, name := range names {
+		if left[name] > 0 {
+			left[name]--
+		} else {
+			copies = append(copies, name)
+		}
+	}
+	slices.Sort(copies)
+	for _, name := range slices.Compact(copies) {
+		current(name)
+	}
+	for _, name := range slices.Sorted(maps.Keys(earlier)) {
+		if n := earlier[name]; n == 1 {
+			versions("an earlier version of "+name, "is")
+		} else {
+			versions(fmt.Sprintf("%d earlier versions of %s", n, name), "are")
+		}
 	}
 }
 

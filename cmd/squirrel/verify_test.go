@@ -105,6 +105,22 @@ func TestPrintVerifyReportCountsAMirrorWithNoStoredCopy(t *testing.T) {
 	}
 }
 
+// TestPrintVerifyReportNamesEachLostPathOnce: one line for the copy at a path,
+// and one that counts its lost earlier versions.
+func TestPrintVerifyReportNamesEachLostPathOnce(t *testing.T) {
+	var out, errOut strings.Builder
+	printVerifyReport(&out, &errOut, sync.RemoteVerifyReport{
+		Destination: "usb", RunID: 5,
+		PathsMissing: []string{"pics/b.txt", "pics/b.txt", "pics/b.txt", "pics/b.txt"},
+		PathsEarlier: map[string]int{"pics/b.txt": 2},
+	}, nil)
+	const want = "error: copy pics/b.txt on \"usb\": recorded as stored but absent\n" +
+		"error: 2 earlier versions of pics/b.txt on \"usb\" are lost\n"
+	if errOut.String() != want {
+		t.Errorf("stderr = %q, want %q", errOut.String(), want)
+	}
+}
+
 // TestVerifyRefusedByARunningCheck: a destination that is being checked is
 // left alone with a plain sentence, the others are still checked, and nothing
 // is recorded against it.

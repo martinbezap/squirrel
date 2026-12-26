@@ -455,12 +455,18 @@ const maxLostCopiesNamed = 10
 // current version before an old one, the ways it comes back, and where the other
 // ways out are.
 func lostCopiesReason(destination string, lost []store.StoredRemotePath) string {
+	label := func(r store.StoredRemotePath) string {
+		if r.Superseded {
+			return "an earlier version of " + strconv.Quote(storedCopyName(r))
+		}
+		return strconv.Quote(storedCopyName(r))
+	}
 	slices.SortFunc(lost, func(a, b store.StoredRemotePath) int {
-		return cmp.Or(cmp.Compare(a.DisplacedRunID.Int64, b.DisplacedRunID.Int64), cmp.Compare(storedCopyName(a), storedCopyName(b)))
+		return cmp.Or(cmp.Compare(a.DisplacedRunID.Int64, b.DisplacedRunID.Int64), cmp.Compare(label(a), label(b)))
 	})
 	var names []string
 	for _, r := range lost {
-		names = append(names, strconv.Quote(storedCopyName(r)))
+		names = append(names, label(r))
 	}
 	names = slices.Compact(names)
 	if more := len(names) - maxLostCopiesNamed; more > 0 {

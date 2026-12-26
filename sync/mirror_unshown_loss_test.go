@@ -3,6 +3,8 @@ package sync
 import (
 	"context"
 	"errors"
+	"maps"
+	"os"
 	"slices"
 	gosync "sync"
 	"testing"
@@ -123,6 +125,28 @@ func TestAVerifyNamesTheLossesOfAMirrorThatLostEverything(t *testing.T) {
 		t.Errorf("verify = %+v, want no run and two copies on record as lost", rep)
 	}
 	f.wantAlarm(t, false)
+}
+
+// TestVerifyCountsLostEarlierVersions: two versions of a path are lost, each
+// replaced by a later one, and the copy at the path is damaged.
+func TestVerifyCountsLostEarlierVersions(t *testing.T) {
+	f := offloadedMirror(t)
+	for _, body := range []string{"second", "third"} {
+		f.remove(t, f.dest("b.txt"))
+		f.write(t, "b.txt", body)
+		f.index(t)
+		f.mustPush(t)
+	}
+	if err := os.WriteFile(f.dest("b.txt"), []byte("damaged"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	rep := f.verify(t)
+
+	if !slices.Equal(rep.PathsChanged, []string{"pics/b.txt"}) || len(rep.PathsMissing) != 2 ||
+		!maps.Equal(rep.PathsEarlier, map[string]int{"pics/b.txt": 2}) {
+		t.Errorf("verify = %+v, want the copy changed and two earlier versions missing", rep)
+	}
 }
 
 // TestAPushThatWritesALostCopyAgainEndsTheWait: a copy that is back on the

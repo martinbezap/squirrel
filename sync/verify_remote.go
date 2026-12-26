@@ -94,6 +94,9 @@ type RemoteVerifyReport struct {
 	// BLAKE3. Their records are marked lost. PathsMissing also names the lost
 	// copies that are still gone and no finished pass had reported.
 	PathsMissing []string
+	// PathsEarlier counts, by name, the entries of PathsMissing that are earlier
+	// versions of what was written at their path since.
+	PathsEarlier map[string]int
 	PathsChanged []string
 
 	// AlarmRaised is true when this pass latched a new standing alarm on
