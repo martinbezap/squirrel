@@ -261,14 +261,20 @@ func (h *packedHandler) lackingUploads(ctx context.Context, volumeID int64) (lac
 // rootFile is the name under the root of the object or pack r records, and
 // the size it has there. It takes the names of the open root.
 func (h *packedHandler) rootFile(r store.RecordedUpload) (string, int64) {
-	name, size := objectName(h.art.names, r.Key), r.Size
-	if r.PackID != 0 {
-		name = packName(h.art.names, r.Key)
+	return rootFile(h.art.names, h.dest.Encrypted, r.PackID != 0, r.Key, r.Size)
+}
+
+// rootFile is the name under a root, and the size there, of the object or pack
+// that key names, size bytes before any encryption.
+func rootFile(names namer, encrypted, pack bool, key []byte, size int64) (string, int64) {
+	name := objectName(names, key)
+	if pack {
+		name = packName(names, key)
 	}
 	switch {
-	case !h.dest.Encrypted:
+	case !encrypted:
 		return name, size
-	case r.PackID != 0:
+	case pack:
 		return name, sealedSize(size)
 	}
 	return name, sealedSize(paddedSize(size))

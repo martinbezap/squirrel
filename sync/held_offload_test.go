@@ -77,7 +77,7 @@ func nasFrees(t *testing.T, p *peerWord) {
 	t.Helper()
 	p.nasPushes(t)
 	rep, err := offload.Offload(context.Background(), p.nas, p.nasVol.Path, offload.Options{
-		Name: "pics", Paths: []string{"a.txt"}, Require: []string{"offsite"}, RequireDests: declared(p.offsite),
+		Name: "pics", Paths: []string{"a.txt"}, Require: []string{"offsite"}, RequireDests: declared(p.offsite), Looks: looking(declared(p.offsite), p.nasVol.Path),
 	})
 	if err != nil || rep.Offloaded != 1 {
 		t.Fatalf("offload on nas: results=%+v err=%v", rep.Results, err)

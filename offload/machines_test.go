@@ -142,7 +142,7 @@ func TestOnlyMachinesAreAsked(t *testing.T) {
 	indexVolume(t, s, root)
 	var asked []syncproto.HeldFile
 	rep, err := Offload(context.Background(), s, root, Options{
-		Name: volName, Paths: []string{"."}, Require: []string{"t1", "usb"}, RequireDests: destinationsNamed("usb"),
+		Name: volName, Paths: []string{"."}, Require: []string{"t1", "usb"}, RequireDests: destinationsNamed("usb"), Looks: asRecorded("usb"),
 		Machines: map[string]AskHeld{
 			"usb": func(context.Context, syncproto.HeldRequest) ([]syncproto.HeldAnswer, error) {
 				t.Error("a destination was asked")

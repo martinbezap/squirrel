@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"io"
 	"text/tabwriter"
+	"time"
 
 	"github.com/mbertschler/squirrel/offload"
+	"github.com/mbertschler/squirrel/status"
 )
 
 // printOffloadReport renders one offload invocation. Decisions — what
@@ -28,6 +30,20 @@ func printOffloadReport(out, errOut io.Writer, rep offload.Report, dryRun, perFi
 		fmt.Fprintf(errOut, "warning: failed to record terminal run state: %v\n", rep.FinishErr)
 	}
 	printOffloadTotals(out, rep, dryRun)
+}
+
+// printTrustWarning names the targets a trusting offload leaves alone, and what
+// that risks.
+func printTrustWarning(errOut io.Writer, targets []offload.Unlooked) {
+	fmt.Fprintln(errOut, "warning: --dangerously-trust-last-sync: offload looks at none of these and asks none of them:")
+	for _, t := range targets {
+		last := "never synced"
+		if !t.LastSync.IsZero() {
+			last = "last synced " + status.HumanAge(time.Since(t.LastSync)) + " ago"
+		}
+		fmt.Fprintf(errOut, "  %s: %s\n", t.Target, last)
+	}
+	fmt.Fprintln(errOut, "A loss there since that sync deletes the last copy.")
 }
 
 // printOffloadFiles prints the per-file lines: everything that moved (or

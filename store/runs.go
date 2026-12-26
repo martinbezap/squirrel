@@ -1098,68 +1098,87 @@ func (s *Store) HasRunningRun(ctx context.Context, kind string, volumeID int64, 
 	return found, nil
 }
 
+// ReapedRuns is what AbortRunningRuns did with the runs it found running,
+// each list oldest first.
+type ReapedRuns struct {
+	Aborted []int64
+	// Offloading are left running: the process of each offload still works.
+	Offloading []int64
+}
+
 // AbortRunningRuns transitions every run currently in 'running' to
 // 'aborted', stamping ended_at_ns, recording reason as the row's error,
 // and appending an 'abort' runs_audit transition per reaped row so the
-// append-only trail records who moved the row and why. It returns the ids
-// reaped, oldest first, so the caller can log them.
+// append-only trail records who moved the row and why. The run of an offload
+// whose process still works stays running (see StillOffloading). It returns
+// the ids reaped and those left, so the caller can log them.
 //
 // Called once at agent startup to clear phantom 'running' rows left by a
 // prior agent that was killed mid-run (#157, F14): those rows otherwise
 // block BeginSyncRunIfClear/BeginIndexRunIfClear forever and render as a
 // live, elapsed-ticking banner in the TUI hours later. A freshly started
-// agent has kicked nothing yet, so at startup every 'running' row
+// agent has kicked nothing yet, so at startup every other 'running' row
 // necessarily predates it — the reap assumes the agent is the single
 // writer of runs on this node (the reference-setup model), and a
 // concurrent CLI run started against the same DB is out of scope.
-func (s *Store) AbortRunningRuns(ctx context.Context, reason string) ([]int64, error) {
+func (s *Store) AbortRunningRuns(ctx context.Context, reason string) (ReapedRuns, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return nil, fmt.Errorf("begin abort running runs: %w", err)
+		return ReapedRuns{}, fmt.Errorf("begin abort running runs: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	ids, err := runningRunIDsTx(ctx, tx)
+	running, err := runningRunsTx(ctx, tx)
 	if err != nil {
-		return nil, err
+		return ReapedRuns{}, err
 	}
-	if len(ids) == 0 {
-		return nil, nil
-	}
+	var reaped ReapedRuns
 	atNs := NowNs()
-	for _, id := range ids {
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE runs SET ended_at_ns = ?, status = ?, error = ?
-			WHERE id = ? AND status = 'running'
-		`, atNs, RunStatusAborted, reason, id); err != nil {
-			return nil, fmt.Errorf("abort run %d: %w", id, err)
+	for _, r := range running {
+		works, err := s.StillOffloading(r)
+		if err != nil {
+			return ReapedRuns{}, err
 		}
-		if err := appendRunAuditTx(ctx, tx,
-			RunAuditEntry{RunID: id, Transition: TransitionAbort, Note: reason}, atNs); err != nil {
-			return nil, err
+		if works {
+			reaped.Offloading = append(reaped.Offloading, r.ID)
+			continue
 		}
+		if err := abortRunTx(ctx, tx, r.ID, reason, atNs); err != nil {
+			return ReapedRuns{}, err
+		}
+		reaped.Aborted = append(reaped.Aborted, r.ID)
 	}
 	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("commit abort running runs: %w", err)
+		return ReapedRuns{}, fmt.Errorf("commit abort running runs: %w", err)
 	}
-	return ids, nil
+	return reaped, nil
 }
 
-// runningRunIDsTx returns the ids of every 'running' run inside tx,
-// ascending, so the reap order and the returned slice are deterministic.
-func runningRunIDsTx(ctx context.Context, tx *sql.Tx) ([]int64, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM runs WHERE status = 'running' ORDER BY id`)
+func abortRunTx(ctx context.Context, tx *sql.Tx, id int64, reason string, atNs int64) error {
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE runs SET ended_at_ns = ?, status = ?, error = ?
+		WHERE id = ? AND status = 'running'
+	`, atNs, RunStatusAborted, reason, id); err != nil {
+		return fmt.Errorf("abort run %d: %w", id, err)
+	}
+	return appendRunAuditTx(ctx, tx, RunAuditEntry{RunID: id, Transition: TransitionAbort, Note: reason}, atNs)
+}
+
+// runningRunsTx returns every 'running' run inside tx, oldest first, so the
+// reap order and the returned lists are deterministic.
+func runningRunsTx(ctx context.Context, tx *sql.Tx) ([]Run, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT `+runColumns+` FROM runs WHERE status = 'running' ORDER BY id`)
 	if err != nil {
 		return nil, fmt.Errorf("list running runs: %w", err)
 	}
 	defer rows.Close()
-	var ids []int64
+	var runs []Run
 	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("scan running run id: %w", err)
+		r, err := scanRunRow(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan running run: %w", err)
 		}
-		ids = append(ids, id)
+		runs = append(runs, r)
 	}
-	return ids, rows.Err()
+	return runs, rows.Err()
 }

@@ -17,6 +17,10 @@ import (
 // readahead engage on the multi-MB files offload typically targets.
 const hashReadBufferSize = 1 << 20
 
+// beforeUnlink runs between the record that a file is offloaded and its
+// deletion.
+var beforeUnlink = func() {}
+
 // verifyAndRemove re-verifies that the on-disk bytes at row.Path are
 // exactly the bytes the indexed row describes, then unlinks the file —
 // and only the file. Every disagreement between disk and index is a
@@ -32,8 +36,9 @@ const hashReadBufferSize = 1 << 20
 // verified from that handle, and a final Lstat+SameFile narrows the
 // verify→unlink race window to the Remove call itself. mark is called once the
 // file is hashed: it records the file offloaded, and its error keeps the file.
-// When the file then stays, unmark takes that record back.
-func verifyAndRemove(dir *os.Root, row store.FileRow, buf []byte, mark, unmark func() error) (drift string, err error) {
+// current is called right before the Remove call, and its error keeps the file
+// too. When the file stays after mark, unmark takes that record back.
+func verifyAndRemove(dir *os.Root, row store.FileRow, buf []byte, mark, current, unmark func() error) (drift string, err error) {
 	if drift, err := checkParents(dir, row.Path); drift != "" || err != nil {
 		return drift, err
 	}
@@ -62,8 +67,9 @@ func verifyAndRemove(dir *os.Root, row store.FileRow, buf []byte, mark, unmark f
 	if err := mark(); err != nil {
 		return "", err
 	}
+	beforeUnlink()
 
-	if drift, err = removeVerified(dir, row.Path, fi); drift == "" && err == nil {
+	if drift, err = removeVerified(dir, row.Path, fi, current); drift == "" && err == nil {
 		return "", nil
 	}
 	if unmarkErr := unmark(); unmarkErr != nil {
@@ -73,14 +79,17 @@ func verifyAndRemove(dir *os.Root, row store.FileRow, buf []byte, mark, unmark f
 }
 
 // removeVerified unlinks relPath while it is still the file that verified
-// describes, at the same size and time.
-func removeVerified(dir *os.Root, relPath string, verified os.FileInfo) (drift string, err error) {
+// describes, at the same size and time, and current has no objection.
+func removeVerified(dir *os.Root, relPath string, verified os.FileInfo, current func() error) (drift string, err error) {
 	now, err := dir.Lstat(relPath)
 	if err != nil || !os.SameFile(verified, now) {
 		return "file replaced during verification", nil
 	}
 	if now.Size() != verified.Size() || !now.ModTime().Equal(verified.ModTime()) {
 		return "file changed during verification", nil
+	}
+	if err := current(); err != nil {
+		return "", err
 	}
 	if err := dir.Remove(relPath); err != nil {
 		return "", fmt.Errorf("remove: %w", err)

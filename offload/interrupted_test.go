@@ -57,7 +57,7 @@ func newMirrored(t *testing.T) mirrored {
 	indexVolume(t, m.s, m.root)
 	m.dest = pushNativeMirror(t, m.s, m.root, t.TempDir())
 	m.opts = Options{Name: volName, Paths: []string{"."}, Require: []string{"usb"},
-		RequireDests: map[string]*config.Destination{"usb": m.dest}}
+		RequireDests: map[string]*config.Destination{"usb": m.dest}, Looks: lookingAt(m.dest, m.root)}
 	return m
 }
 
@@ -126,7 +126,7 @@ func offloadWithLastCheck(ctx context.Context, t *testing.T, s *store.Store, roo
 	}
 	var report Report
 	a := &asker{gate: g, volume: volName, machines: holdsAll("t1"), silent: map[string]Failure{}}
-	err = offloadFiles(ctx, s, a, root, runID, candidates, &report)
+	err = offloadFiles(ctx, a, root, runID, candidates, &report)
 	return report, err
 }
 

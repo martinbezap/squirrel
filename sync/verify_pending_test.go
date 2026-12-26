@@ -48,6 +48,28 @@ func declared(d *config.Destination) map[string]*config.Destination {
 	return map[string]*config.Destination{d.Name: d}
 }
 
+// looking is the look at each destination that the command hands to offload for
+// the folder at source.
+func looking(dests map[string]*config.Destination, source string) map[string]offload.Look {
+	looks := map[string]offload.Look{}
+	for name, d := range dests {
+		looks[name] = DestinationLook(d, source)
+	}
+	return looks
+}
+
+// takenAsRecorded is a look at each destination that finds every record true,
+// so that what a test sees is what the records alone allow.
+func takenAsRecorded(dests map[string]*config.Destination) map[string]offload.Look {
+	looks := map[string]offload.Look{}
+	for name := range dests {
+		looks[name] = func(_ context.Context, _ string, files [][]store.Proof) ([]error, error) {
+			return make([]error, len(files)), nil
+		}
+	}
+	return looks
+}
+
 // eligible is how many of the volume's files the offload gate would delete
 // on the strength of the fixture's destination, with every key in its key file
 // counted as checked.

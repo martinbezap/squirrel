@@ -419,10 +419,16 @@ target's satisfied count — see
 [Reading a refusal](/squirrel/guides/offloading/#reading-a-refusal).
 
 Right before it frees files, offload
+[looks at each required destination](/squirrel/guides/offloading/#a-required-destination-is-looked-at)
+for what it is about to rely on, and
 [asks each required node](/squirrel/guides/offloading/#a-required-node-is-asked)
-which of them it still has, and frees nothing on the proof of a node it can't
-reach, or of one that has an offload of the volume open itself. A volume that
-requires only destinations offloads without the network.
+which of the files it still has. It frees nothing on the proof of a destination
+it can't look at or one that lies inside the folder, of a node it can't reach, or
+of a node that has an offload of the volume open itself. So a destination has to
+be mounted or reachable for offload.
+Its run stays open while its process works: neither a starting
+[agent](/squirrel/guides/agent/#orphaned-runs-are-reaped-at-startup) nor
+[`squirrel runs fail`](#squirrel-runs-fail) ends it.
 
 A file on an encrypted destination counts only while the keys it needs are in the
 key file and in the last [kit check](#squirrel-key-check); a refusal names the
@@ -432,8 +438,9 @@ key that is missing. See
 | Flag | Default | Meaning |
 |---|---|---|
 | `--older-than` | — | Only files whose indexed mtime is older than this duration (Go durations like `720h`, or whole days like `90d`). |
-| `--dry-run` | `false` | Report what would be freed now, asking each required node, without deleting anything. |
+| `--dry-run` | `false` | Report what would be freed now, looking at each required destination and asking each required node, without deleting anything. |
 | `--per-file` | `false` | Also list every blocked file with its own gate reasons; refusals are aggregated by target and cause otherwise. |
+| `--dangerously-trust-last-sync` | `false` | Look at no destination and ask no node: go by the records alone. A loss there since the last sync then deletes the last copy. The output names every target nobody looked at and the age of its last sync, before the first file goes. |
 
 ---
 
@@ -496,6 +503,9 @@ squirrel runs fail <id>
 Exactly one positional — a run id. Only runs currently in status `running` may be
 failed; it writes a `manual-fail` audit row and preserves the running row's
 file count. No flags.
+
+It refuses the run of an offload whose process still works, which only that
+process may end. To stop one that hangs, end the process first.
 
 For a sync received from another machine, see [when a sync stops
 halfway](/squirrel/guides/peer-sync/#when-a-sync-stops-halfway).

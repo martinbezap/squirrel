@@ -53,7 +53,7 @@ func TestVerifyAfterABrokenFirstPushOfAFormerPeerFreesNothing(t *testing.T) {
 	}
 
 	freed, err := offload.Offload(context.Background(), f.store, f.src, offload.Options{
-		Name: "pics", Paths: []string{"a.txt"}, Require: []string{"usb"}, RequireDests: declared(f.pair.Destination),
+		Name: "pics", Paths: []string{"a.txt"}, Require: []string{"usb"}, RequireDests: declared(f.pair.Destination), Looks: takenAsRecorded(declared(f.pair.Destination)),
 	})
 	if err != nil {
 		t.Fatalf("offload: %v", err)

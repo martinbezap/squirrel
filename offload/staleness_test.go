@@ -38,6 +38,20 @@ func TestStaleEvidenceRefusesOffload(t *testing.T) {
 	}
 }
 
+// TestEvidenceDatedAheadOfTheClockIsRefused: a verification time later than now
+// comes from a clock that ran ahead, and says nothing about the proof's age.
+func TestEvidenceDatedAheadOfTheClockIsRefused(t *testing.T) {
+	g := staleGate(maxAge)
+	comp := component{coveredRun: 5, method: "blake3", verifiedAt: verifiedAt(fixedNow + int64(time.Hour))}
+	f, refused := g.staleEvidenceFailure("t1", comp)
+	if !refused || f.Kind != FailureEvidenceStale || !strings.Contains(f.Summary, "ahead of this machine's clock") {
+		t.Fatalf("failure = %+v (refused %v), want a refusal naming the clock", f, refused)
+	}
+	if strings.Contains(f.Detail, "ago") || strings.Contains(f.Detail, "-1h") {
+		t.Fatalf("detail = %q, want no age for a time that has not come", f.Detail)
+	}
+}
+
 // TestFreshEvidencePasses: a component verified within the max age clears
 // the policy, and the policy is a no-op when disabled (zero max age) even
 // for evidence verified far in the past.

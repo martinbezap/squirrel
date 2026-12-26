@@ -121,13 +121,16 @@ func serveAgent(cmd *cobra.Command, cfg *config.Config, srv *agent.Server, logge
 // later. The reap is loud — one info line naming the reaped ids — because
 // automatic recovery must never be invisible (ux-principle 5).
 func reapOrphanedRunsAtStartup(ctx context.Context, s *store.Store, logger *slog.Logger) error {
-	ids, err := s.AbortRunningRuns(ctx, "reaped at agent startup: the agent that owned this run was killed mid-run")
+	reaped, err := s.AbortRunningRuns(ctx, "reaped at agent startup: the agent that owned this run was killed mid-run")
 	if err != nil {
 		return fmt.Errorf("reap orphaned runs: %w", err)
 	}
-	if len(ids) > 0 {
+	if ids := reaped.Aborted; len(ids) > 0 {
 		logger.Warn("reaped orphaned runs",
 			"count", len(ids), "run_ids", ids, "status", store.RunStatusAborted)
+	}
+	if ids := reaped.Offloading; len(ids) > 0 {
+		logger.Info("left running offloads alone: their processes still work", "run_ids", ids)
 	}
 	return nil
 }

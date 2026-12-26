@@ -168,6 +168,10 @@ own orphans on startup, marking them
 unlike the others, does *not* consume the cadence window, so the work is
 re-attempted rather than treated as a finished pass.
 
+It leaves the run of a
+[`squirrel offload`](/squirrel/guides/offloading/) that still works, and logs
+that it did.
+
 ## Listener-less (cadence-only) machines
 
 A machine that only *originates* content — a roaming laptop that pushes to a

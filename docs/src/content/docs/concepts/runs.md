@@ -53,7 +53,7 @@ folded — their change count is unknown, and squirrel does not guess.
 | `partial` | Completed with some per-file errors. |
 | `failed` | A mid-flight failure. The error is recorded on the row — including for kopia destinations, whose stderr tail is preserved. |
 | `refused` | A preflight refusal: a missing `.squirrel-volume` marker, an un-bootstrapped kopia repository, a layout guard. The run row exists so the refusal is visible in the audit trail and the TUI, not only on the agent's stderr. |
-| `aborted` | A run stopped before it completed: a `squirrel index` or `squirrel audit` that was cancelled, as by Ctrl-C or by stopping the agent, or a `running` row reaped because the process that owned it died mid-run. A cancelled `squirrel verify` stays `running` until the agent next starts. The agent reaps its own orphans at startup, so a killed agent no longer leaves a phantom run ticking on the dashboard. |
+| `aborted` | A run stopped before it completed: a `squirrel index` or `squirrel audit` that was cancelled, as by Ctrl-C or by stopping the agent, or a `running` row reaped because the process that owned it died mid-run. A cancelled `squirrel verify` stays `running` until the agent next starts. The agent reaps its own orphans at startup, so a killed agent no longer leaves a phantom run ticking on the dashboard. It leaves the `running` row of an offload whose process still works. |
 
 A `refused` run consumes its cadence window like any other terminal status, which
 is what backs the scheduler off a dead destination instead of re-minting an
@@ -88,9 +88,11 @@ Only runs currently in status `running` may be failed. This writes a
 the audit trail is erased.
 
 A run that has ended records no more files. Should its process still be alive, an
-index run stops with an error, a sync from another machine fails when it closes,
-and an offload stops with an error and deletes at most the file it was on. Run it
-again.
+index run stops with an error and a sync from another machine fails when it
+closes. Run it again.
+
+The run of an offload can't be failed while its process works: the process holds
+a lock of the operating system for the folder. End the process first.
 
 A sync received from another machine also holds its volume on the receiving
 agent. [When a sync stops halfway](/squirrel/guides/peer-sync/#when-a-sync-stops-halfway)
