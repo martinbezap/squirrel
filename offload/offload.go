@@ -180,6 +180,13 @@ func Offload(ctx context.Context, s *store.Store, root string, opts Options) (re
 	if err != nil {
 		return Report{}, err
 	}
+	if !opts.DryRun {
+		release, err := lockOffload(s, vol.ID)
+		if err != nil {
+			return Report{}, fmt.Errorf("offload of %s refused: %w", opts.Name, err)
+		}
+		defer release()
+	}
 	now := time.Now()
 	g, err := loadGate(ctx, s, vol.ID, opts.Require, opts.RequireDests, opts.KeyRefusal, now.UnixNano(), opts.MaxEvidenceAge)
 	if err != nil {
@@ -202,11 +209,6 @@ func Offload(ctx context.Context, s *store.Store, root string, opts Options) (re
 		return report, err
 	}
 
-	lock, err := s.LockOffload(vol.ID)
-	if err != nil {
-		return report, fmt.Errorf("offload of %s refused: %w", opts.Name, err)
-	}
-	defer func() { _ = lock.Close() }()
 	runID, err := beginRun(ctx, s, vol.ID, opts.Name)
 	if err != nil {
 		return report, err
@@ -217,6 +219,21 @@ func Offload(ctx context.Context, s *store.Store, root string, opts Options) (re
 	err = offloadFiles(ctx, a, root, runID, candidates, &report)
 	report.summarise(opts.Require)
 	return report, err
+}
+
+// lockOffload keeps the index in place with its records, and the folder from a
+// second offload, until release.
+func lockOffload(s *store.Store, volumeID int64) (release func(), err error) {
+	index, err := s.ShareIndex()
+	if err != nil {
+		return nil, err
+	}
+	folder, err := s.LockOffload(volumeID)
+	if err != nil {
+		_ = index.Close()
+		return nil, err
+	}
+	return func() { _, _ = folder.Close(), index.Close() }, nil
 }
 
 // newAsker is the asker opts asks for. A trusting one first tells which targets

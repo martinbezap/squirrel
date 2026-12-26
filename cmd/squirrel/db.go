@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -76,6 +77,11 @@ func newDBRestoreCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			lock, err := lockLiveIndex(cmd, cfg)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = lock.Close() }()
 			if err := runDBRestore(cmd, cfg, args[0], force, "snapshot="+filepath.Base(args[0])); err != nil {
 				return err
 			}
@@ -83,8 +89,20 @@ func newDBRestoreCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&force, "force", false, "skip the running-agent check; required when another process legitimately holds the DB open")
+	cmd.Flags().BoolVar(&force, "force", false, "skip the running-agent check; required when another process legitimately holds the DB open (a working offload still refuses the restore: wait for it, or end its process)")
 	return cmd
+}
+
+// lockLiveIndex holds the live index alone, for a command that installs another.
+func lockLiveIndex(cmd *cobra.Command, cfg *config.Config) (io.Closer, error) {
+	path, err := resolveDBPath(cmd, cfg)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return nil, fmt.Errorf("create db directory: %w", err)
+	}
+	return store.LockIndex(path)
 }
 
 // loadRestoreConfig is tryLoadConfig for `db restore`, a repair command: with

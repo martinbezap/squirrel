@@ -92,6 +92,13 @@ func runDestinationReset(cmd *cobra.Command, name string, flags resetFlags) erro
 		return err
 	}
 	defer s.Close()
+	if flags.yes && !flags.dryRun {
+		lock, err := s.LockIndex()
+		if err != nil {
+			return fmt.Errorf("refusing to reset %q: %w", name, err)
+		}
+		defer func() { _ = lock.Close() }()
+	}
 
 	counts, err := s.CountDestinationRecordedState(cmd.Context(), name)
 	if err != nil {
