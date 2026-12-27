@@ -17,13 +17,18 @@
 //	POST /v1/sync/close   initiator finalises; receiver commits the
 //	                      index updates and advances the watermark
 //
-// Two session-less endpoints share the namespace. Both read only:
+// Four session-less endpoints share the namespace. All read only:
 //
 //	POST /v1/sync/durability  returns the receiver's recorded
 //	                          destination durability vectors for a
 //	                          volume
 //	POST /v1/sync/held        returns which of the named files the
 //	                          receiver still has on its disk
+//	POST /v1/sync/files       returns the files the receiver holds of a
+//	                          volume, for a node restoring from it
+//	POST /v1/sync/fetch       returns the bytes of one content of a
+//	                          volume, or 410 where the receiver has no
+//	                          good copy of it
 //
 // Wire-level invariants:
 //
@@ -544,4 +549,35 @@ func ContentPath(receiverRunID int64, blake3Hex string) string {
 // authoritative check remains /verify, which re-reads what is on disk.
 type ContentResponse struct {
 	Paths []string `json:"paths"`
+}
+
+// FilesRequest asks the receiver which files it holds of Volume. Node is the
+// asking node's name; where the bearer token names the caller, that name counts.
+type FilesRequest struct {
+	Volume string `json:"volume"`
+	Node   string `json:"node"`
+}
+
+// FilesResponse lists the receiver's present and offloaded files of a volume,
+// the offloaded ones first, and counts the ones its index marks missing.
+type FilesResponse struct {
+	Files   []FileEntry `json:"files"`
+	Missing int64       `json:"missing"`
+}
+
+// FileEntry is one file of a FilesResponse.
+type FileEntry struct {
+	Path      string `json:"path"`
+	Blake3Hex string `json:"blake3"`
+	SizeBytes int64  `json:"size"`
+	MtimeNs   int64  `json:"mtime_ns"`
+	// Delivered reports that a sync from the asking node first recorded the
+	// file on the receiver.
+	Delivered bool `json:"delivered,omitempty"`
+}
+
+// FetchRequest names one content of a volume by its BLAKE3.
+type FetchRequest struct {
+	Volume    string `json:"volume"`
+	Blake3Hex string `json:"blake3"`
 }

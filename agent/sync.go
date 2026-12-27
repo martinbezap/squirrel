@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/hex"
@@ -207,6 +208,8 @@ func (r *peerSyncRouter) register(mux *http.ServeMux) {
 	mux.Handle("POST /v1/sync/close", r.srv.requireBearer(http.HandlerFunc(r.handleClose)))
 	mux.Handle("POST /v1/sync/durability", r.srv.requireBearer(http.HandlerFunc(r.handleDurability)))
 	mux.Handle("POST /v1/sync/held", r.srv.requireBearer(http.HandlerFunc(r.handleHeld)))
+	mux.Handle("POST /v1/sync/files", r.srv.requireBearer(http.HandlerFunc(r.handleFiles)))
+	mux.Handle("POST /v1/sync/fetch", r.srv.requireBearer(http.HandlerFunc(r.handleFetch)))
 }
 
 // acquireVolumeLock takes the per-volume lock or returns false. The
@@ -356,6 +359,9 @@ func (r *peerSyncRouter) beginSession(ctx context.Context, body syncproto.BeginR
 	if err != nil {
 		return syncproto.BeginResponse{}, http.StatusInternalServerError, err
 	}
+	if err := r.refuseUsedRunNumber(ctx, v.ID, body.InitiatorNodeName, body.InitiatorRunID); err != nil {
+		return syncproto.BeginResponse{}, http.StatusConflict, err
+	}
 	stale, ok := r.claimVolume(v.ID, body.InitiatorNodeName)
 	if !ok {
 		return syncproto.BeginResponse{}, http.StatusConflict, fmt.Errorf("volume %q already has an in-flight sync", body.Volume)
@@ -368,6 +374,23 @@ func (r *peerSyncRouter) beginSession(ctx context.Context, body syncproto.BeginR
 		r.releaseVolumeLock(v.ID)
 	}
 	return resp, status, err
+}
+
+// refuseUsedRunNumber fails for a sender whose run number isn't above the last
+// one shared with it: its files would be recorded under numbers used before.
+func (r *peerSyncRouter) refuseUsedRunNumber(ctx context.Context, volumeID int64, node string, runID int64) error {
+	peer, err := r.srv.store.GetNodeByName(ctx, node)
+	if err != nil && !store.IsNotFound(err) {
+		return err
+	}
+	state, err := r.srv.store.GetPeerSyncState(ctx, volumeID, peer.ID)
+	if store.IsNotFound(err) || err == nil && runID > state.LastSharedRunID.Int64 {
+		return nil
+	}
+	return cmp.Or(err, fmt.Errorf("run %d is not above run %d, the last one shared with node name %q. Either the index "+
+		"on the sender was replaced by an older one: run `squirrel db backup --to <file>` and `squirrel db restore <file>` "+
+		"there (on a rebuilt machine, `squirrel restore` the folder first). Or two machines use this node name",
+		runID, state.LastSharedRunID.Int64, node))
 }
 
 // normalizeDedupStrategy resolves the wire field to a canonical value
