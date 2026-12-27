@@ -120,8 +120,7 @@ verify_warn_after = "336h"  # amber after this long without a successful one
 A destination's own value wins over the one in `[agent]`, and both win over the
 default. A `verify_every` in `[agent]` covers the destinations outside
 `offload_requires` too. [`config check`](/squirrel/reference/cli/#squirrel-config-check)
-warns when a destination or machine would turn amber sooner than its next check
-is due.
+warns when a destination would turn amber sooner than its next check is due.
 
 A machine takes both times from `[agent]` or the defaults. Its check
 [asks it for each file freed on its word](/squirrel/guides/verification/#a-machine-lost-a-freed-file),
