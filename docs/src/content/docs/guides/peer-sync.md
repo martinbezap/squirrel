@@ -217,6 +217,12 @@ hub's copy. Conflict and contested counts also land on the initiators' run
 rows. The sending machine keeps its own freeze after you resolved on the
 receiving one, so with syncs in both directions, resolve the path on both.
 
+Resolving **clears the latch; it does not pick a winner.** The version that is
+live stays live. Adopting the preserved copy instead is a deliberate
+[`restore`](/squirrel/guides/restore/) — never something `resolve` does silently.
+Squirrel never resolves a conflict on its own; the latch exists precisely because
+that call is yours.
+
 ### An edit on the receiver during a sync
 
 Right before the receiver puts a file in place, it looks at what stands there. A
@@ -235,9 +241,3 @@ In a folder which lies on another disk than the volume, the receiver cannot move
 the edited file to `.squirrel-conflicts/`. The file stays where it is. The sync
 during which it was edited ends `partial`, and the sender's later syncs of the
 volume fail until someone moves the file away.
-
-Resolving **clears the latch; it does not pick a winner.** The version that is
-live stays live. Adopting the preserved copy instead is a deliberate
-[`restore`](/squirrel/guides/restore/) — never something `resolve` does silently.
-Squirrel never resolves a conflict on its own; the latch exists precisely because
-that call is yours.
