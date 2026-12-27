@@ -289,7 +289,8 @@ delete it.
 Offload can't notice it with
 [`--dangerously-trust-last-sync`](#trusting-the-last-sync) or with an older
 squirrel on the node, and not where a file sync service passes deletions on
-between the two machines' folders. Keep each machine's folder outside the other's
+between the two machines' folders. A network drive that shows the node an old
+list of a folder can hide it too. Keep each machine's folder outside the other's
 too: a folder inside the other one isn't always noticed.
 
 While the node has an offload of the volume open, it confirms no file, so two
@@ -300,12 +301,13 @@ which its agent ends at its next start and
 A real run also gets that answer when the node's `endpoint` leads to the asking
 machine itself.
 
-A node that can't be reached, or gives no answer, frees nothing. The same holds
-when this machine can't make one of the empty folders, for example on a full
-disk, and the refusal's `coordinates` line says so.
+A node that can't be reached, or gives no answer, frees nothing. The files of a
+folder in which this machine can't make the empty folder stay too, for example
+in a read-only folder or on a full disk.
 
 On the node the question only reads. `--dry-run` asks it in the same way: it makes
-and removes the empty folders too, and writes nothing else on either machine.
+and removes the empty folders too, which sets the modification date of the folders
+around them, and writes nothing else on either machine.
 [`squirrel status`](/squirrel/reference/cli/#squirrel-status) counts what is
 offloadable from this machine's records, so offload can free less than it shows.
 

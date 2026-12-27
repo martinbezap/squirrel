@@ -9,9 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path"
-	"path/filepath"
 	"slices"
-	"syscall"
 
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
@@ -33,7 +31,7 @@ type asker struct {
 	volume   string
 	machines map[string]AskHeld
 	looks    map[string]Look
-	dir      string
+	dir      *os.Root
 	// trusting leaves the records to decide alone.
 	trusting bool
 	// silent holds the refusal of each target that gave no answer, which is
@@ -84,33 +82,31 @@ func unrefused(target string, failures [][]Failure) []int {
 // each of those it can't be counted on for. It also asks about an empty folder
 // put into each of their folders: a target that sees one looks at that folder.
 func (a *asker) confirm(ctx context.Context, target string, rows []store.FileRow, out [][]Failure) error {
+	probe, probes := volmark.ProbePrefix+rand.Text(), map[string]int{}
+	for _, i := range unrefused(target, out) {
+		empty := path.Join(path.Dir(rows[i].Path), probe)
+		if err := a.dir.Mkdir(empty, 0o700); err == nil {
+			defer func() { _ = a.dir.Remove(empty) }()
+			probes[empty] = 0
+		} else if !errors.Is(err, os.ErrExist) {
+			out[i] = append(out[i], Failure{Target: target, Kind: FailureNoAnswer, Detail: err.Error(),
+				Summary: fmt.Sprintf("this machine can't make an empty folder beside the file, which %s has to be asked about", target),
+				Advice:  "let this machine write to the folder, or free space on its disk, then run offload again"})
+		}
+	}
 	asked := unrefused(target, out)
 	if len(asked) == 0 {
 		return nil
 	}
-	probe := volmark.ProbePrefix + rand.Text()
 	req := syncproto.HeldRequest{Volume: a.volume}
 	for _, i := range asked {
 		req.Files = append(req.Files, syncproto.HeldFile{Path: rows[i].Path, Blake3Hex: hex.EncodeToString(rows[i].Blake3)})
 	}
-	probes := map[string]int{}
-	for _, i := range asked {
-		folder := path.Dir(rows[i].Path)
-		if _, listed := probes[folder]; !listed {
-			probes[folder] = len(req.Files)
-			req.Files = append(req.Files, syncproto.HeldFile{Path: path.Join(folder, probe), Blake3Hex: hex.EncodeToString(make([]byte, 32))})
-		}
+	for empty := range probes {
+		probes[empty] = len(req.Files)
+		req.Files = append(req.Files, syncproto.HeldFile{Path: empty, Blake3Hex: hex.EncodeToString(make([]byte, 32))})
 	}
 	answers, silent, err := heard(ctx, a, target, len(req.Files), noAnswerFailure, func() ([]syncproto.HeldAnswer, error) {
-		for _, entry := range req.Files[len(asked):] {
-			folder := filepath.Join(a.dir, entry.Path)
-			if err := os.Mkdir(folder, 0o700); err == nil {
-				defer func() { _ = os.Remove(folder) }()
-			} else if !errors.Is(err, os.ErrExist) && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) &&
-				!errors.Is(err, os.ErrPermission) && !errors.Is(err, syscall.EROFS) {
-				return nil, fmt.Errorf("this machine can't make an empty folder beside the file: %w", err)
-			}
-		}
 		return a.machines[target](ctx, req)
 	})
 	if err != nil {
@@ -120,7 +116,7 @@ func (a *asker) confirm(ctx context.Context, target string, rows []store.FileRow
 		switch {
 		case silent != nil:
 			out[i] = append(out[i], *silent)
-		case answers[probes[path.Dir(rows[i].Path)]].Why == syncproto.HeldWhyFolder:
+		case answers[probes[path.Join(path.Dir(rows[i].Path), probe)]].Why == syncproto.HeldWhyFolder:
 			out[i] = append(out[i], sameFolderFailure(target))
 		case !answers[n].Held:
 			out[i] = append(out[i], notHeldFailure(target, answers[n].Why))
@@ -169,7 +165,7 @@ func notHeldFailure(target, why string) Failure {
 func sameFolderFailure(target string) Failure {
 	return Failure{Target: target, Kind: FailureNotHeld, Detail: "it has the empty folder made next to the file",
 		Summary: fmt.Sprintf("%s looks at this very folder, so it is no second copy and nothing is freed on it", target),
-		Advice:  fmt.Sprintf("give %s or this machine a folder of its own", target)}
+		Advice:  fmt.Sprintf("give %[1]s or this machine a folder of its own; if the endpoint of %[1]s leads to this machine, correct that", target)}
 }
 
 // noAnswerFailure tells a machine that can't be reached from one that answers

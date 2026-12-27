@@ -194,3 +194,25 @@ func TestCancelledQuestionStopsTheRun(t *testing.T) {
 	}
 	mustExist(t, filepath.Join(root, "a.txt"))
 }
+
+// TestOffloadKeepsFilesBesideWhichNoEmptyFolderCanBeMade: without it nothing
+// shows whether t1 looks at this very folder. Files in other folders go.
+func TestOffloadKeepsFilesBesideWhichNoEmptyFolderCanBeMade(t *testing.T) {
+	skipIfRoot(t)
+	s, root := pushedToT1(t, "a.txt", "ro/b.txt")
+	closed := filepath.Join(root, "ro")
+	if err := os.Chmod(closed, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(closed, 0o755) })
+
+	rep, err := Offload(context.Background(), s, root, requireT1(holdsAll("t1")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	oneResult(t, rep, "a.txt", OutcomeOffloaded)
+	kept := oneResult(t, rep, "ro/b.txt", OutcomeNotDurable)
+	if len(kept.Failures) != 1 || !strings.Contains(kept.Failures[0].Summary, "this machine can't make an empty folder") {
+		t.Errorf("refusals = %+v, want the missing empty folder", kept.Failures)
+	}
+}

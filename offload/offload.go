@@ -207,7 +207,10 @@ func Offload(ctx context.Context, s *store.Store, root string, opts Options) (re
 	if err != nil {
 		return Report{}, err
 	}
-	a.dir = root
+	if a.dir, err = os.OpenRoot(root); err != nil {
+		return Report{}, fmt.Errorf("open volume root: %w", err)
+	}
+	defer func() { _ = a.dir.Close() }()
 
 	if opts.DryRun {
 		err := evaluateOnly(ctx, a, candidates, &report)
@@ -226,7 +229,7 @@ func Offload(ctx context.Context, s *store.Store, root string, opts Options) (re
 		return report, err
 	}
 
-	err = offloadFiles(ctx, a, root, runID, candidates, &report)
+	err = offloadFiles(ctx, a, runID, candidates, &report)
 	report.summarise(opts.Require)
 	return report, err
 }
@@ -520,13 +523,7 @@ func finishRun(ctx context.Context, s *store.Store, runID int64, report *Report,
 // row whose file is on disk, which the next index run records 'present' again.
 // Ctrl-C finishes the file in hand, unless it has to be looked at again, and
 // stops the offload before the next.
-func offloadFiles(ctx context.Context, a *asker, root string, runID int64, candidates []store.FileRow, report *Report) error {
-	dir, err := os.OpenRoot(root)
-	if err != nil {
-		return fmt.Errorf("open volume root: %w", err)
-	}
-	defer func() { _ = dir.Close() }()
-
+func offloadFiles(ctx context.Context, a *asker, runID int64, candidates []store.FileRow, report *Report) error {
 	buf := make([]byte, hashReadBufferSize)
 	for batch := range slices.Chunk(candidates, heldBatchFiles) {
 		verdicts, err := a.judge(ctx, batch)
@@ -537,7 +534,7 @@ func offloadFiles(ctx context.Context, a *asker, root string, runID int64, candi
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			result, err := a.offloadFile(ctx, dir, buf, row, verdicts[i], runID)
+			result, err := a.offloadFile(ctx, a.dir, buf, row, verdicts[i], runID)
 			if err != nil {
 				return err
 			}

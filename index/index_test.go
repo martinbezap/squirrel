@@ -379,11 +379,12 @@ func TestVolumeBehindASymlinkIsIndexedLikeTheFolder(t *testing.T) {
 	}
 }
 
-func TestFilesOfAnInterruptedRestoreSkipped(t *testing.T) {
+func TestLeftoversOfInterruptedCommandsSkipped(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, ".squirrel-restore-1234567"), "half a fi")
 	writeFile(t, filepath.Join(root, "sub", ".squirrel-restore-89"), "half anoth")
 	writeFile(t, filepath.Join(root, "sub", ".squirrel-restore-notes"), "mine")
+	writeFile(t, filepath.Join(root, "sub", volmark.ProbePrefix+"X", "a.txt"), "in the folder of an offload")
 
 	s := setupStore(t)
 	rep, err := Index(context.Background(), s, root, Options{})
@@ -391,7 +392,7 @@ func TestFilesOfAnInterruptedRestoreSkipped(t *testing.T) {
 		t.Fatalf("Index: %v", err)
 	}
 	if rep.Added != 1 {
-		t.Fatalf("Added = %d, want 1 (only the file that no restore wrote)", rep.Added)
+		t.Fatalf("Added = %d, want 1 (only the file that no command left)", rep.Added)
 	}
 }
 
