@@ -238,9 +238,29 @@ func TestCLIStatusRedWhileADestinationNoVolumeNamesIsInAlarm(t *testing.T) {
 	m.wantGreen(t)
 }
 
-// With no copy left, the kept alarm names what was lost and the guide, and
-// `verify ack` ends it.
-func TestCLIStatusGreenAfterAnAcknowledgedLoss(t *testing.T) {
+// wantAcceptedFile asserts that out names the one freed file whose loss was
+// accepted and is green, with no verify finding left.
+func wantAcceptedFile(t *testing.T, out, name string) {
+	t.Helper()
+	wantContains(t, out, "1 freed file is "+acceptedLine+" ("+name+")", "overall: green")
+	if strings.Contains(out, "verify failed") || strings.Contains(out, "no proven copy") {
+		t.Errorf("a verify finding or an amber line is left:\n%s", out)
+	}
+}
+
+// wantAmberForALostFile asserts that out holds at amber for the one freed file
+// without a copy, named first, with no verify finding left.
+func wantAmberForALostFile(t *testing.T, out, first string) {
+	t.Helper()
+	wantContains(t, out, "1 freed file has no proven copy at any configured destination or machine ("+first+"):", "overall: amber")
+	if strings.Contains(out, "verify failed") {
+		t.Errorf("a verify finding is left:\n%s", out)
+	}
+}
+
+// With no copy left, the kept alarm names what was lost and the guide. `verify
+// ack` ends it, and the folder is green with a line for the lost file.
+func TestCLIStatusAfterAnAcknowledgedLossOfTheOnlyCopy(t *testing.T) {
 	m := setupMirrorCLI(t, map[string]string{"a.txt": "hello", "b.txt": "other"})
 	m.offload(t, "a.txt")
 	m.loseCopy(t)
@@ -252,5 +272,5 @@ func TestCLIStatusGreenAfterAnAcknowledgedLoss(t *testing.T) {
 	}
 	m.run(t, "verify", "ack", "usb")
 	m.run(t, "verify", "usb")
-	m.wantGreen(t)
+	wantAcceptedFile(t, m.run(t, "status"), "a.txt")
 }

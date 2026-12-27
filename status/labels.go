@@ -39,6 +39,10 @@ func HumanAge(d time.Duration) string {
 // (friction-log F4 — a configured-but-unindexed volume must say so, not
 // render blank).
 func IndexLabel(v VolumeStatus) string {
+	if v.IndexedPath != "" {
+		return fmt.Sprintf("folder is at %q in the index but config says %q: index, sync and offload refuse it until `path` is %q again",
+			v.IndexedPath, v.Path, v.IndexedPath)
+	}
 	if v.FolderMissing {
 		return "folder missing"
 	}
@@ -82,23 +86,23 @@ func LastSyncLabel(t TargetStatus) string {
 	return HumanAge(*t.LastSyncAgo) + " ago"
 }
 
-// StateLabel names the coverage state, most-specific first: standing states
-// outrank the latest terminal outcome (a failed or partial run — both more
-// recent than any success), which outranks a failed or missing verify and then
-// freshness.
+// StateLabel names the coverage state, most-specific first: an alarm, a refusal
+// and a failed run, then an interrupted push, which is later than the runs
+// behind the words after it: the other standing state, a partial run, a failed
+// or missing verify and then freshness.
 func StateLabel(t TargetStatus) string {
-	switch t.Standing {
-	case StandingAlarm:
+	switch {
+	case t.Standing == StandingAlarm:
 		return "alarm"
-	case StandingRefused:
+	case t.Standing == StandingRefused:
 		return "refused"
-	case StandingNeedsBootstrap:
-		return "needs-init"
-	}
-	switch t.LastOutcome {
-	case "failed":
+	case t.LastOutcome == "failed":
 		return "failed"
-	case "partial":
+	case t.Interrupted:
+		return "interrupted"
+	case t.Standing == StandingNeedsBootstrap:
+		return "needs-init"
+	case t.LastOutcome == "partial":
 		return "partial"
 	}
 	if t.VerifyFailed && t.SyncLevel < LevelCritical {
@@ -121,6 +125,19 @@ func StateLabel(t TargetStatus) string {
 	default:
 		return "ok"
 	}
+}
+
+// InterruptedLabel is the line under the grid for a target whose push of volume
+// was cut off, and "" for any other.
+func InterruptedLabel(volume string, t TargetStatus) string {
+	if !t.Interrupted {
+		return ""
+	}
+	next := fmt.Sprintf("run `squirrel sync %s --to %s`", volume, t.Name)
+	if t.OpenRun != 0 {
+		next = fmt.Sprintf("run `squirrel runs fail %d`, then `squirrel sync %s --to %s`", t.OpenRun, volume, t.Name)
+	}
+	return fmt.Sprintf("%s: a sync was interrupted before it finished: %s", t.Name, next)
 }
 
 // VerifyFailureLabel is the line under the grid for a VerifyFailure: which
@@ -265,6 +282,35 @@ func agoLabel(d *time.Duration, absent string) string {
 		return absent
 	}
 	return HumanAge(*d) + " ago"
+}
+
+// UnheldLabel is the line for the volume's freed files that nothing is proven to
+// hold, and "" for a volume with none.
+func UnheldLabel(v VolumeStatus) string {
+	if v.Unheld == 0 {
+		return ""
+	}
+	subject, first, them := fmt.Sprintf("%d freed files have", v.Unheld), "first ", "them"
+	if v.Unheld == 1 {
+		subject, first, them = "1 freed file has", "", "it"
+	}
+	return fmt.Sprintf("%s no proven copy at any configured destination or machine (%s%s): "+
+		"run `squirrel verify` on the destination that should hold %s, bring back a destination, machine or key that left the config, or else copy %s back into the folder",
+		subject, first, strings.Map(printableOrSpace, v.UnheldFirst), them, them)
+}
+
+// AcceptedLabel is the line for the volume's freed files whose loss the operator
+// accepted, and "" for a volume with none.
+func AcceptedLabel(v VolumeStatus) string {
+	subject, first := fmt.Sprintf("%d freed files are", v.Accepted), "first "
+	switch v.Accepted {
+	case 0:
+		return ""
+	case 1:
+		subject, first = "1 freed file is", ""
+	}
+	return fmt.Sprintf("%s lost, which you accepted with `squirrel verify ack` (%s%s)",
+		subject, first, strings.Map(printableOrSpace, v.AcceptedFirst))
 }
 
 // OffloadLabel renders the "N offloadable now" decision-support line

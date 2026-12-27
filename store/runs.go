@@ -962,6 +962,17 @@ func (s *Store) LatestFinishedPush(ctx context.Context, volumeID int64, destinat
 	return scanRun(row.Scan)
 }
 
+// UnfinishedPushes returns the pushes this node made of the volume to
+// destination, a target of kind to, that are later than the run afterRunID and
+// read running or aborted.
+func (s *Store) UnfinishedPushes(ctx context.Context, volumeID int64, destination string, to PushKind, afterRunID int64) ([]Run, error) {
+	return queryRows(ctx, s.db,
+		`SELECT `+runColumns+` FROM runs
+		 WHERE kind = 'sync' AND volume_id = ? AND destination = ? AND id > ?
+		   AND status IN ('running','aborted') AND `+to.runFilter(),
+		scanRunRow, volumeID, destination, afterRunID)
+}
+
 // LatestSuccessfulSyncRun returns the most recent push this node made of
 // the volume to destination, a target of kind to, that finished in status
 // 'success'. The packed push uses it as the destination's manifest watermark:
@@ -1017,6 +1028,37 @@ func (s *Store) LastSuccessfulWholeVolumePushRunID(ctx context.Context, volumeID
 		return 0, fmt.Errorf("last successful whole-volume push to %q: %w", destination, err)
 	}
 	return id.Int64, nil
+}
+
+// PushedBetween reports whether a successful whole-volume push of the volume to
+// destination, a target of kind to, started after run appeared had ended, with
+// an id above since and below before.
+func (s *Store) PushedBetween(ctx context.Context, volumeID int64, destination string, to PushKind, appeared, since, before int64) (bool, error) {
+	var pushed bool
+	err := s.db.QueryRowContext(ctx, `
+		SELECT EXISTS (SELECT 1 FROM runs
+			WHERE kind = 'sync' AND status = 'success' AND volume_id = ? AND destination = ? AND `+to.runFilter()+`
+			  AND id > ? AND id < ? AND started_at_ns > (SELECT ended_at_ns FROM runs WHERE id = ?))
+	`, volumeID, destination, max(appeared, since), before, appeared).Scan(&pushed)
+	return pushed, err
+}
+
+// ListInboundRuns returns the ids of the runs in which peer pushed files of the
+// volume to this node.
+func (s *Store) ListInboundRuns(ctx context.Context, volumeID int64, peer string) (map[int64]bool, error) {
+	ids, err := queryRows(ctx, s.db, `
+		SELECT id FROM runs
+		WHERE volume_id = ? AND destination = ? AND kind = 'sync'
+		  AND peer_node_id IS NOT NULL AND shallow IS NULL
+	`, scanID, volumeID, peer)
+	if err != nil {
+		return nil, fmt.Errorf("list the pushes of %q to this node: %w", peer, err)
+	}
+	inbound := make(map[int64]bool, len(ids))
+	for _, id := range ids {
+		inbound[id] = true
+	}
+	return inbound, nil
 }
 
 // LatestSuccessfulRunsByVolumeAndKind returns the most recent success or

@@ -33,8 +33,7 @@ type gate struct {
 	self      store.Node
 	require   []string
 	vectors   map[string]map[int64]component // target → origin node id → component
-	lastPush  map[string]int64               // target → last whole-volume push run
-	unended   map[string]map[int64]bool      // target → runs not ended when that push started
+	lastPush  map[string]LastPush            // target → last whole-volume push
 	nodeNames map[int64]string
 	// dests are the destinations the config declares; any other target is a
 	// peer node. encrypted names the required ones it declares encrypted.
@@ -68,8 +67,7 @@ func loadGate(ctx context.Context, s *store.Store, volumeID int64, require []str
 		require:        require,
 		dests:          dests,
 		vectors:        make(map[string]map[int64]component, len(require)),
-		lastPush:       make(map[string]int64, len(require)),
-		unended:        make(map[string]map[int64]bool, len(require)),
+		lastPush:       make(map[string]LastPush, len(require)),
 		nodeNames:      map[int64]string{self.ID: self.Name},
 		encrypted:      make(map[string]bool, len(require)),
 		keyRefusal:     orNoKeys(refusal),
@@ -95,13 +93,8 @@ func loadGate(ctx context.Context, s *store.Store, volumeID int64, require []str
 		}
 		g.vectors[target] = vector
 
-		push, err := s.LastSuccessfulWholeVolumePushRunID(ctx, volumeID, target, store.PushKindFor(dests[target] != nil))
-		if err != nil {
-			return nil, fmt.Errorf("load last push watermark for %q: %w", target, err)
-		}
-		g.lastPush[target] = push
-		if g.unended[target], err = s.ListRunsUnendedAtStart(ctx, volumeID, push); err != nil {
-			return nil, fmt.Errorf("load runs unended at the last push to %q: %w", target, err)
+		if g.lastPush[target], err = LoadLastPush(ctx, s, volumeID, target, store.PushKindFor(dests[target] != nil)); err != nil {
+			return nil, err
 		}
 	}
 	return g, nil
@@ -137,7 +130,7 @@ func (g *gate) check(ctx context.Context, row store.FileRow) ([]Failure, error) 
 	}
 	var failures []Failure
 	for _, target := range g.require {
-		if g.lastPush[target] == 0 {
+		if g.lastPush[target].Run == 0 {
 			failures = append(failures, neverPushedFailure(target))
 			continue
 		}
@@ -286,27 +279,26 @@ func (g *gate) staleEvidenceFailure(target string, comp component) (Failure, boo
 // not be claimed durable on the strength of an origin-vector component
 // alone. The bool reports whether the target was refused.
 func (g *gate) freshnessFailure(target string, row store.FileRow) (Failure, bool) {
-	changed := becamePresentRunID(row)
-	if g.lastPush[target] >= changed {
+	push, changed := g.lastPush[target], becamePresentRunID(row)
+	if !push.predates(row) {
 		return Failure{}, false
 	}
 	return g.refuse(target, FailureNotPushed,
 		fmt.Sprintf("not pushed since this file appeared: the last whole-volume sync to %s predates the file's current presence here", target),
-		fmt.Sprintf("last whole-volume push run %d is below the became-present run %d", g.lastPush[target], changed)), true
+		fmt.Sprintf("last whole-volume push run %d is below the became-present run %d", push.Run, changed)), true
 }
 
 // overlapFailure refuses the target when the run in which the path last became
-// present had not ended when the last push to the target started. A run commits
-// its files any time before it ends, so that push can have listed what to send
-// without this one. The bool reports whether the target was refused.
+// present had not ended when the last push to the target started. The bool
+// reports whether the target was refused.
 func (g *gate) overlapFailure(target string, row store.FileRow) (Failure, bool) {
-	changed := becamePresentRunID(row)
-	if !g.unended[target][changed] {
+	push, changed := g.lastPush[target], becamePresentRunID(row)
+	if !push.overlapped(row) {
 		return Failure{}, false
 	}
 	return g.refuse(target, FailureNotPushed,
 		fmt.Sprintf("not pushed since this file appeared: the last whole-volume sync to %s started before the run that brought it here had ended", target),
-		fmt.Sprintf("last whole-volume push run %d started before run %d ended", g.lastPush[target], changed)), true
+		fmt.Sprintf("last whole-volume push run %d started before run %d ended", push.Run, changed)), true
 }
 
 // becamePresentRunID is the run in which the path last became present. A row

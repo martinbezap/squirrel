@@ -243,6 +243,9 @@ type VolumeStatus struct {
 	// MarkerVolume is the volume the folder's marker names, when that is
 	// another one.
 	MarkerVolume string
+	// IndexedPath is the path the index has for the volume, when the config
+	// names another one.
+	IndexedPath string
 	// LastIndexAgo is the age of the most recent successful index run, or
 	// nil when the volume has never been indexed.
 	LastIndexAgo *time.Duration
@@ -260,15 +263,27 @@ type VolumeStatus struct {
 	// now"). Offload.Applicable is false for a volume with no offload
 	// policy.
 	Offload OffloadReadiness
+	// Unheld counts the freed files that no configured destination or machine is
+	// proven to hold, and UnheldFirst is the first of them in path order.
+	Unheld      int
+	UnheldFirst string
+	// Accepted and AcceptedFirst are the same for the such files whose loss an
+	// operator accepted, which Unheld leaves out.
+	Accepted      int
+	AcceptedFirst string
+	// pending is set without a current count of the volume's files.
+	pending    bool
+	holdsFreed map[string]bool
 }
 
 // Level is the worst level across the volume's targets and fleet places,
-// escalated to amber when the volume has never been indexed, its folder is
-// not the one that was indexed, or a verify failure stands. A volume whose
-// offload count is pending is never green.
+// escalated to amber when the volume has never been indexed, its folder is not
+// the one that was indexed, a verify failure stands or a freed file has no
+// proven copy and no accepted loss. A volume without a current count of its
+// files is never green.
 func (v VolumeStatus) Level() Level {
 	l := LevelNeutral
-	if !v.Indexed || v.folderLost() || len(v.VerifyFailures) > 0 {
+	if !v.Indexed || v.folderLost() || len(v.VerifyFailures) > 0 || v.Unheld > 0 {
 		l = LevelWarn
 	}
 	for _, t := range v.Targets {
@@ -277,16 +292,16 @@ func (v VolumeStatus) Level() Level {
 	for _, p := range v.Fleet {
 		l = worst(l, p.Level)
 	}
-	if v.Offload.Pending && l == LevelOK {
+	if v.pending && l == LevelOK {
 		return LevelNeutral
 	}
 	return l
 }
 
-// folderLost reports a configured folder that is missing, unmarked or marked
-// as another volume.
+// folderLost reports a configured folder that is missing, unmarked, marked as
+// another volume or declared at another path than the indexed one.
 func (v VolumeStatus) folderLost() bool {
-	return v.FolderMissing || v.MarkerMissing || v.MarkerVolume != ""
+	return v.FolderMissing || v.MarkerMissing || v.MarkerVolume != "" || v.IndexedPath != ""
 }
 
 // TargetStatus is one (volume × target) cell: is this target caught up,
@@ -321,6 +336,11 @@ type TargetStatus struct {
 	// node has never run a sync against the target. It lets a surface name
 	// a failed transfer precisely, distinct from an aged-out success.
 	LastOutcome string
+	// Interrupted is set when a push to this target, later than the last one to
+	// end, was cut off. OpenRun is the id of its run while that still reads
+	// running, which keeps the next push from starting.
+	Interrupted bool
+	OpenRun     int64
 	// SyncLevel is the severity of the coverage dimension alone (freshness,
 	// standing state, VerifyFailed and Unverified); durability is scored
 	// separately in Durability.
@@ -416,11 +436,11 @@ type FleetPlace struct {
 	// carries that separately, and FleetStateLabel folds the two together
 	// so no surface can print a stale claim as a current one.
 	State FleetState
-	// Missing is the number of present files here that the place's
-	// recorded coverage does not reach. MissingKnown is false when this
-	// node holds no coverage evidence for the place at all, in which case
-	// Missing is zero because nothing is known, not because nothing is
-	// missing.
+	// Missing is the number of files the place lacks: present ones that its
+	// recorded coverage doesn't reach or the last push to it can't have carried,
+	// and freed ones it has no record of. MissingKnown is false when this node
+	// holds no coverage evidence for the place and knows of no freed file it
+	// lacks. Missing is zero then because nothing is known.
 	Missing      int
 	MissingKnown bool
 	// Ahead reports that the place asserts durability for content beyond
@@ -479,8 +499,8 @@ type Durability struct {
 	// Durable answers, on an offload-required target, whether offload would
 	// free every present file of the volume as far as that target and this
 	// node's records go, files from other machines included. On any other
-	// target it answers whether the durability vector covers this node's
-	// highest local origin run.
+	// target it answers whether the target lacks no present file and the
+	// durability vector covers this node's highest local origin run.
 	Durable Durable
 	// Method is the verify method behind the covering component (blake3,
 	// peer-blake3, kopia-verify, presence+size, size+mtime), or "" when

@@ -154,10 +154,10 @@ func (g *gate) unlooked(ctx context.Context) ([]Unlooked, error) {
 	out := make([]Unlooked, len(g.require))
 	for i, target := range g.require {
 		out[i].Target = target
-		if g.lastPush[target] == 0 {
+		if g.lastPush[target].Run == 0 {
 			continue
 		}
-		run, err := g.store.GetRun(ctx, g.lastPush[target])
+		run, err := g.store.GetRun(ctx, g.lastPush[target].Run)
 		if err != nil {
 			return nil, fmt.Errorf("look up the last sync to %q: %w", target, err)
 		}

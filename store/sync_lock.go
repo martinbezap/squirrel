@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
+	"time"
 
 	"github.com/zeebo/blake3"
 )
@@ -29,4 +31,48 @@ func (s *Store) LockSync(volume, destination string) (io.Closer, error) {
 		return nil, ErrSyncLocked
 	}
 	return lock, nil
+}
+
+// shareWait outlasts a probe, which holds the lock of working syncs alone for a
+// moment. probeWait does the same for a second probe.
+const (
+	shareWait    = time.Second
+	probeWait    = 20 * time.Millisecond
+	syncingRetry = 2 * time.Millisecond
+)
+
+// ShareSyncing marks that a sync works on this index, until the returned lock
+// is closed or the process ends, however it ends. Any number of syncs hold it
+// together.
+func (s *Store) ShareSyncing() (io.Closer, error) {
+	return s.lockSyncing(true, shareWait)
+}
+
+// NoSyncWorks reports that no sync of any process holds that mark. It reports
+// false where that can't be told.
+func (s *Store) NoSyncWorks() bool {
+	lock, err := s.lockSyncing(false, probeWait)
+	if err != nil {
+		return false
+	}
+	_ = lock.Close()
+	return true
+}
+
+func (s *Store) lockSyncing(shared bool, wait time.Duration) (io.Closer, error) {
+	database, err := filepath.EvalSymlinks(s.path)
+	if err != nil {
+		return nil, fmt.Errorf("resolve the database path: %w", err)
+	}
+	for giveUp := time.Now().Add(wait); ; time.Sleep(syncingRetry) {
+		lock, held, err := lockFile(database+".syncing.lock", shared)
+		switch {
+		case err != nil:
+			return nil, fmt.Errorf("take the lock of working syncs: %w", err)
+		case !held:
+			return lock, nil
+		case time.Now().After(giveUp):
+			return nil, errors.New("the lock of working syncs is held")
+		}
+	}
 }

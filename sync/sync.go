@@ -68,11 +68,14 @@ var ErrRefused = errors.New("refused")
 
 // terminalStatus resolves a run's terminal status from the derived status
 // and the operation error. A preflight refusal (errors.Is(err,
-// ErrRefused)) overrides to 'refused'; every other outcome keeps the
-// derived status.
-func terminalStatus(status string, runErr error) string {
+// ErrRefused)) overrides to 'refused', and a failure under a cancelled ctx to
+// 'aborted'; every other outcome keeps the derived status.
+func terminalStatus(ctx context.Context, status string, runErr error) string {
 	if runErr != nil && errors.Is(runErr, ErrRefused) {
 		return store.RunStatusRefused
+	}
+	if runErr != nil && ctx.Err() != nil {
+		return store.RunStatusAborted
 	}
 	return status
 }
@@ -232,6 +235,10 @@ type Report struct {
 // vector here; mirror and packed pushes advance it themselves, and peer
 // pushes inside the handshake's close phase.
 //
+// It holds store.ShareSyncing from before the push records its run until after
+// the run is finished, so that status can tell an abandoned run from a working
+// one. A push that can't take it runs all the same.
+//
 // Concurrency: every handler allocates the 'running' kind='sync' row
 // via store.BeginSyncRunIfClear, which does the check + insert
 // atomically inside a BEGIN IMMEDIATE transaction. Two concurrent
@@ -240,6 +247,9 @@ type Report struct {
 // diagnostic from alreadyRunningErr. Stale 'running' rows from crashed
 // runs keep blocking here until cleared by `squirrel runs fail` (#37).
 func RunPair(ctx context.Context, s *store.Store, kopia *Kopia, p Pair, opts Options) (Report, error) {
+	if working, err := s.ShareSyncing(); err == nil {
+		defer func() { _ = working.Close() }()
+	}
 	rep, err := pushPair(ctx, s, kopia, p, opts)
 	if err != nil && rep.RunID == 0 && !opts.DryRun {
 		return RecordUnstarted(ctx, s, p, rep, err)

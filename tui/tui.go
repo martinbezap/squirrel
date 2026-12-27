@@ -58,13 +58,21 @@ type errMsg struct{ err error }
 // agent to kick runs from the TUI" error to the user when they try an
 // action.
 func Run(ctx context.Context, s *store.Store, cfg *config.Config) error {
+	// The store has one connection. A count holds it for seconds, so it gets a
+	// second one and the ticks keep theirs.
+	counter, err := store.Open(s.Path())
+	if err != nil {
+		return fmt.Errorf("open the index to count its files: %w", err)
+	}
+	defer counter.Close()
 	root := newRootModel(s, cfg)
+	root.dashboard.counter = counter
 	prog := tea.NewProgram(
 		root,
 		tea.WithContext(ctx),
 		tea.WithAltScreen(),
 	)
-	_, err := prog.Run()
+	_, err = prog.Run()
 	return err
 }
 

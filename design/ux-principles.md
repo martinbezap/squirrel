@@ -93,18 +93,29 @@ would free every file there, beside the verify method and evidence age of
 the files that first appeared on this machine — the same answers
 `squirrel status` gives on a headless box. The answer comes from
 `offload`'s own gate. On a dashboard without a current count the cell says
-`unknown`, and the folder's dot is not green.
+`unknown`, the fleet block says `unknown` too, and the folder's dot is not
+green. A dashboard that can't refresh keeps the last answer under the error for
+a minute, then shows the error alone: nothing old looks current.
+
+A sync that was killed halfway is part of it too: its folder stays amber, with
+a line that names the way on, until a later sync of the pair has ended.
+
+Freed files are part of the answer. A freed file that no configured destination
+or machine is proven to hold turns its folder amber, with a line that says so
+and what to do. Once its loss is accepted with `verify ack`, the line says that
+and the amber ends: a light that nothing can turn off hides the next problem.
 
 It holds at household scale too: the fleet block answers, for a volume,
 where else it lives — the other machines as well as the destinations —
-how many files have not reached each place, whether any of them holds
+how many files each place lacks, freed ones included, whether any of them holds
 content this machine has never seen, and when each destination's copies were
 last checked. A push is no check, and where this machine can't tell, as for
 another machine, the column says `unknown`.
 The household has one squirrel database per machine; the human has one
 question, and can ask it from whichever machine they happen to be
 sitting at. One asymmetry survives: the *behind* direction is counted
-from watermarks this machine already holds, while the *ahead* direction
+from watermarks, pushes and upload records this machine already holds, while
+the *ahead* direction
 can only be pointed at, not counted — a watermark is not an inventory,
 and counting needs the folder Merkle work.
 

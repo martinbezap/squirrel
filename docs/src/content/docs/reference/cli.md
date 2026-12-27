@@ -141,7 +141,13 @@ its own, such as `refused` or `failed`. A volume whose folder doesn't exist
 reads amber, with
 `index: folder missing`, and so does an indexed one whose folder has no
 `.squirrel-volume` marker, with `index: folder has no marker`. A folder whose
-marker names another volume is amber too.
+marker names another volume is amber too. So is one whose `path` in the config
+differs from the path in the index, since `index`, `sync` and `offload` refuse
+it. The index line names both paths:
+
+```
+  index: folder is at "/home/you/Documents" in the index but config says "/mnt/disk/Documents": index, sync and offload refuse it until `path` is "/home/you/Documents" again
+```
 
 ```
 docs  /home/you/Documents  [amber]
@@ -151,6 +157,30 @@ docs  /home/you/Documents  [amber]
   offload: no policy
 overall: amber
 ```
+
+A sync that was interrupted, as by Ctrl-C, a power cut or `kill`, holds the
+row of its target at amber until a later sync of the folder to that target has
+succeeded or ended with a word of its own. The row reads `interrupted`, unless
+it has an alarm, a refusal or a failed sync to show. A line under the grid gives
+the way on:
+
+```
+  nas: a sync was interrupted before it finished: run `squirrel runs fail 42`, then `squirrel sync docs --to nas`
+```
+
+A sync stopped with Ctrl-C, or by stopping the agent, ends as `aborted`, and
+the line names the next sync alone.
+[`runs fail`](#squirrel-runs-fail) is named while the interrupted run still
+reads `running`, which keeps the next sync from starting. After it the row reads
+`failed`, and red, until that sync has run. The
+[agent](/squirrel/guides/agent/#orphaned-runs-are-reaped-at-startup) ends such
+runs as `aborted` when it starts, and the line then names the sync alone.
+
+A sync that still works changes nothing. `status` tells the two apart by a lock
+that every sync of this machine holds while it works, on the empty file
+`….syncing.lock` next to the index database. So while any sync works, or hangs,
+an interrupted one that still reads `running` isn't reported until that process
+has ended.
 
 `DURABLE` says, for a target in `offload_requires`, whether
 [`offload`](#squirrel-offload) would free every file of the folder as far as
@@ -176,9 +206,10 @@ nor as a node refuses every file: `offload` stops with an error.
 target passes it. `METHOD` and `EVIDENCE` describe only the files that first
 appeared on this machine.
 
-On a target that `offload_requires` doesn't name, `DURABLE` says whether the
-recorded coverage reaches every file that first appeared on this machine, and a
-`no` leaves the light as it is.
+On a target that `offload_requires` doesn't name, `DURABLE` reads `no` when a
+file in the folder is missing there, as the fleet block below
+counts it, or the recorded coverage doesn't reach every file that first appeared on this
+machine. That `no` leaves the light as it is.
 
 The column speaks from this machine's own records: `status` contacts no
 destination and no peer.
@@ -290,13 +321,65 @@ this machine has never pushed the volume to s3archive itself: sync it there from
 ```
 
 `STATE` compares that place's content with this machine's: **same**, **behind**
-(it has not received everything here — `MISSING` counts how many files), **ahead**
-(it holds content this machine has never seen), **diverged** (both), or
-**unknown**. A `MISSING` of `—` is not zero: it means nothing here records what
-that place holds, which is the normal reading for a machine that pushes *to* this
-one, and for a destination that has recorded no durability for this volume yet,
-or whose record [`recover`](#squirrel-recover) or
-[`db restore`](#squirrel-db-restore) stopped counting.
+(it lacks files — `MISSING` counts how many), **ahead** (it holds content this
+machine has never seen), **diverged** (both), or **unknown**. `MISSING` counts:
+
+- A file in the folder that the place's recorded coverage doesn't reach. For a
+  place this machine pushes to, also a file that the last successful sync of the
+  whole folder can't have carried: one that appeared after that sync, or came
+  back after it, or arrived in a run that had not ended when it started. A file
+  that the place sent here itself is not missing there.
+- A file in the folder whose every copy at a mirror or packed destination is
+  lost. The next sync of a mirror writes it again. A packed destination with a
+  lost pack refuses every sync, so the file stays counted there until `verify`
+  finds the copy back, or a [`destination reset`](#squirrel-destination-reset)
+  lets a sync upload it again.
+- A freed file that a destination in the config has no record of, or only a lost
+  one. A kopia repository and a machine keep no record per file. They hold a
+  freed file when their recorded coverage reaches it and a successful sync of the
+  whole folder there, from this machine, ran while the file was here: it started
+  after the run that brought the file had ended, and before the run that freed
+  it. A sync from before a [`destination reset`](#squirrel-destination-reset)
+  doesn't count. For a file that was freed, copied back and freed again, a sync
+  while it was away counts too, because the index keeps only its first
+  appearance and its last freeing. A file that a machine sent here is not missing
+  there. A
+  destination added after files were freed never gets them, so it reads `behind`
+  with their number. `behind` alone turns no light.
+
+A `MISSING` of `—` is not zero: it means nothing here records what that place
+holds, which is the normal reading for a machine that pushes *to* this one, and
+for a destination that has recorded no durability for this volume yet, or whose
+record [`recover`](#squirrel-recover) or [`db restore`](#squirrel-db-restore)
+stopped counting.
+
+A freed file that no configured destination or machine is proven to hold gets a
+line under the block, and holds the volume at amber:
+
+```
+  3 freed files have no proven copy at any configured destination or machine (first 2019/a.jpg): run `squirrel verify` on the destination that should hold them, bring back a destination, machine or key that left the config, or else copy them back into the folder
+```
+
+A destination holds a file when a verified record there counts for
+[`offload`](#squirrel-offload). A machine holds it when a sync of the whole
+folder there, from this machine, ran while the file was here, as above. That is
+this machine's record of the sync, so a file deleted on the other machine since
+then still counts. A file that the machine sent here takes such a sync too,
+because the machine may have freed it since. A file on this machine with the same content counts too.
+
+A freed file whose loss you accepted with [`verify ack`](#squirrel-verify-ack)
+gets a line of its own instead, which turns no light:
+
+```
+  2 freed files are lost, which you accepted with `squirrel verify ack` (first 2019/b.jpg)
+```
+
+It stays until the file is back in the folder, or somewhere that holds it counts
+again. The file moves to the amber line while any destination has another record
+of it: a loss that no `verify ack` covered, a copy that only lacks a check or a
+key, or a copy that came back and was lost again. A
+[`destination reset`](#squirrel-destination-reset) forgets what you accepted
+there, so the file can turn amber again.
 
 `LAST CHANGE` is when content there last moved as far as this machine knows.
 `LAST VERIFIED` is when the copies there were last checked. For a destination
@@ -325,7 +408,7 @@ check without parsing the grid:
 | Exit | Level | Meaning |
 |---|---|---|
 | `0` | green / neutral | Caught up within cadence and durable where policy requires; nothing to report. |
-| `1` | amber | Not caught up yet, needs a one-time bootstrap, `offload` would refuse a file on a required target, the agent's config has drifted from the file on disk, the key file needs attention, a destination's last `verify` did not succeed, a destination has not been verified since `recover` or `db restore`, a destination that holds freed files has had no successful check for `verify_warn_after`, or a volume was never indexed or its folder is missing or not the one indexed. Recoverable and expected. |
+| `1` | amber | Not caught up yet, needs a one-time bootstrap, a sync was interrupted, `offload` would refuse a file on a required target, the agent's config has drifted from the file on disk, the key file needs attention, a destination's last `verify` did not succeed, a destination has not been verified since `recover` or `db restore`, a destination that holds freed files has had no successful check for `verify_warn_after`, a freed file has no proven copy and no accepted loss, or a volume was never indexed, its folder is missing or not the one indexed, or its `path` differs from the index. Recoverable and expected. |
 | `2` | red | A latched alarm, a failed or regressed sync, or a pair far past its cadence. |
 
 Passing a volume name scopes both the grid and the exit code to that volume, so
@@ -407,7 +490,8 @@ On a packed destination it also
 On every destination it exits non-zero, changing nothing, where the destination
 lost more than a finished `verify` reported. It prints one line for each lost
 object and pack it covers, and for each lost mirror copy that no earlier
-`verify ack` covered.
+`verify ack` covered. A [freed file](#squirrel-status) that is lost everywhere
+then no longer holds `status` at amber.
 
 What was found stays in force: acknowledging proves nothing about the bytes. A
 subsequent clean verify pass also clears the alarm on its own, unless it counted

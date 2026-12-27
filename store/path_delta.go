@@ -43,7 +43,7 @@ const runsUnendedAtStart = `
 // ListRunsUnendedAtStart returns the ids of the volume's earlier runs that had
 // not ended when run runID started; none for runID 0.
 func (s *Store) ListRunsUnendedAtStart(ctx context.Context, volumeID, runID int64) (map[int64]bool, error) {
-	ids, err := queryRows(ctx, s.db, runsUnendedAtStart, scanRunID, runID, volumeID)
+	ids, err := queryRows(ctx, s.db, runsUnendedAtStart, scanID, runID, volumeID)
 	if err != nil {
 		return nil, fmt.Errorf("list runs unended at the start of run %d: %w", runID, err)
 	}
@@ -54,7 +54,7 @@ func (s *Store) ListRunsUnendedAtStart(ctx context.Context, volumeID, runID int6
 	return unended, nil
 }
 
-func scanRunID(s rowScanner) (int64, error) {
+func scanID(s rowScanner) (int64, error) {
 	var id int64
 	err := s.Scan(&id)
 	return id, err

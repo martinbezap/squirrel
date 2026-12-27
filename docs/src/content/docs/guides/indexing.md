@@ -42,6 +42,11 @@ mtime)` rather than re-reading and re-hashing file bytes. Use it for quick
 re-scans of large trees; use a full index (or [`squirrel audit --deep`](/squirrel/guides/auditing/))
 when you want to catch silent bit-rot.
 
+A file that got a new modification time and kept its content counts as
+unchanged. The index records the new time, since
+[`offload`](/squirrel/guides/offloading/) frees a file only while its time on disk
+matches the indexed one.
+
 ## Progress output
 
 `--progress` is auto-enabled when stdout is a TTY and off for pipes, cron, and

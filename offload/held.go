@@ -15,10 +15,15 @@ import (
 // UnheldOptions selects the volume Unheld walks and what may hold its files.
 type UnheldOptions struct {
 	VolumeID int64
+	// Index is the volume's rows when the caller has read them already.
+	Index *Index
 	// Destinations are the destinations configured on this machine.
 	Destinations map[string]*config.Destination
 	// Without names the destination whose copies don't count.
 	Without string
+	// Machines are the peer nodes that also count, by the coverage this machine
+	// recorded there.
+	Machines []string
 	// KeyRefusal is as in Options.
 	KeyRefusal KeyRefusal
 }
@@ -39,65 +44,136 @@ type KeyRefused struct {
 
 // Unheld returns the volume's offloaded files that nothing is proven to hold,
 // in path order. A file is held when a file on this machine has its content and
-// is on disk as indexed, or when one of the destinations other than Without
-// that can gate an offload has a verified record of it that counts for offload.
+// is on disk as indexed, when one of the destinations other than Without that
+// can gate an offload has a verified record of it that counts for offload, or
+// when one of the Machines covers it.
 func Unheld(ctx context.Context, s *store.Store, opts UnheldOptions) ([]UnheldFile, error) {
-	var holders []string
-	for name, d := range opts.Destinations {
-		if gates, _ := d.CanEverGateOffload(); gates && name != opts.Without {
-			holders = append(holders, name)
+	idx := opts.Index
+	if idx == nil {
+		var err error
+		if idx, err = LoadIndex(ctx, s, opts.VolumeID); err != nil {
+			return nil, err
 		}
 	}
-	slices.Sort(holders)
-	opts.KeyRefusal = orNoKeys(opts.KeyRefusal)
-	rows, err := s.LoadVolumeIndex(ctx, opts.VolumeID)
+	freed, contents := freedRows(idx)
+	if len(freed) == 0 {
+		return nil, nil
+	}
+	held, err := loadHolders(ctx, s, opts, freed, contents)
 	if err != nil {
 		return nil, err
 	}
 	var out []UnheldFile
-	for _, path := range slices.Sorted(maps.Keys(rows)) {
-		row := rows[path]
-		if row.Status != store.StatusOffloaded {
+	for _, row := range freed {
+		node, run := idx.Origin(row)
+		if held.machine(node, run, row) {
 			continue
 		}
-		held, refused, err := findHolder(ctx, s, opts, holders, row)
-		if err != nil {
-			return nil, fmt.Errorf("find a holder of %s: %w", row.Path, err)
-		}
-		if !held {
+		if holds, refused := held.destination(row.ContentID); !holds {
 			out = append(out, UnheldFile{FileRow: row, KeyRefused: refused})
 		}
 	}
-	return out, nil
+	return withoutCopiesOnDisk(ctx, s, out)
 }
 
-// findHolder reports whether something holds the row's content and, when
-// nothing does, which destinations keys keep from counting.
-func findHolder(ctx context.Context, s *store.Store, opts UnheldOptions, destinations []string, row store.FileRow) (bool, []KeyRefused, error) {
-	observations, err := s.GetByBlake3(ctx, row.Blake3)
-	if err != nil {
-		return false, nil, err
-	}
-	for _, o := range observations {
-		if o.File.Status == store.StatusPresent && OnDisk(o) {
-			return true, nil, nil
+// freedRows returns the offloaded rows in path order, and their contents.
+func freedRows(idx *Index) (rows []store.FileRow, contents []int64) {
+	for _, path := range slices.Sorted(maps.Keys(idx.Rows)) {
+		if row := idx.Rows[path]; row.Status == store.StatusOffloaded {
+			rows, contents = append(rows, row), append(contents, row.ContentID)
 		}
 	}
-	var refused []KeyRefused
-	for _, name := range destinations {
-		proofs, err := s.ContentProofKeys(ctx, row.ContentID, name)
+	return rows, contents
+}
+
+// holders is what may hold the freed files besides a folder of this machine.
+type holders struct {
+	opts         UnheldOptions
+	destinations []string
+	// proofs are the keys of the verified records, per destination and content.
+	proofs   map[string]map[int64][][]string
+	machines []Coverage
+}
+
+func loadHolders(ctx context.Context, s *store.Store, opts UnheldOptions, freed []store.FileRow, contents []int64) (holders, error) {
+	h := holders{opts: opts, proofs: map[string]map[int64][][]string{}}
+	h.opts.KeyRefusal = orNoKeys(opts.KeyRefusal)
+	for name, d := range opts.Destinations {
+		if gates, _ := d.CanEverGateOffload(); gates && name != opts.Without {
+			h.destinations = append(h.destinations, name)
+		}
+	}
+	slices.Sort(h.destinations)
+	for _, name := range h.destinations {
+		var err error
+		if h.proofs[name], err = s.ContentProofKeysOn(ctx, name, contents); err != nil {
+			return holders{}, err
+		}
+	}
+	for _, name := range opts.Machines {
+		coverage, err := machineCoverage(ctx, s, opts.VolumeID, name, freed)
 		if err != nil {
-			return false, nil, err
+			return holders{}, err
 		}
-		records := judgeRecords(proofs, opts.Destinations[name].Encrypted, opts.KeyRefusal)
+		h.machines = append(h.machines, coverage)
+	}
+	return h, nil
+}
+
+// machineCoverage is what this machine's own records say the peer node covers.
+func machineCoverage(ctx context.Context, s *store.Store, volumeID int64, name string, freed []store.FileRow) (Coverage, error) {
+	components, err := s.ListDestinationRunIDs(ctx, volumeID, name)
+	if err != nil {
+		return Coverage{}, fmt.Errorf("load durability vector for %q: %w", name, err)
+	}
+	coverage := Coverage{Runs: map[int64]int64{}}
+	for _, c := range components {
+		if c.CountsAsProof(false) {
+			coverage.Runs[c.OriginNodeID] = c.OriginRunID
+		}
+	}
+	err = coverage.LoadPushed(ctx, s, volumeID, name, store.PushToPeer, freed)
+	return coverage, err
+}
+
+func (h holders) machine(node, run int64, row store.FileRow) bool {
+	return slices.ContainsFunc(h.machines, func(c Coverage) bool { return c.HoldsFreed(node, run, row) })
+}
+
+// destination reports whether a destination holds the content and, when none
+// does, which ones keys keep from counting.
+func (h holders) destination(contentID int64) (bool, []KeyRefused) {
+	var refused []KeyRefused
+	for _, name := range h.destinations {
+		records := judgeRecords(h.proofs[name][contentID], h.opts.Destinations[name].Encrypted, h.opts.KeyRefusal)
 		if records.counts {
-			return true, nil, nil
+			return true, nil
 		}
 		if records.summary != "" {
 			refused = append(refused, KeyRefused{Destination: name, Summary: records.summary, Advice: records.advice})
 		}
 	}
-	return false, refused, nil
+	return false, refused
+}
+
+// withoutCopiesOnDisk drops the files whose content a folder of this machine
+// still has.
+func withoutCopiesOnDisk(ctx context.Context, s *store.Store, unheld []UnheldFile) ([]UnheldFile, error) {
+	contents := make([]int64, len(unheld))
+	for i, u := range unheld {
+		contents[i] = u.ContentID
+	}
+	copies, err := s.ListPresentByContents(ctx, contents)
+	if err != nil {
+		return nil, err
+	}
+	onDisk := map[int64]bool{}
+	for _, o := range copies {
+		if !onDisk[o.File.ContentID] && OnDisk(o) {
+			onDisk[o.File.ContentID] = true
+		}
+	}
+	return slices.DeleteFunc(unheld, func(u UnheldFile) bool { return onDisk[u.ContentID] }), nil
 }
 
 // OnDisk reports whether a regular file with the row's size and modification

@@ -201,3 +201,25 @@ func TestParseOlderThan(t *testing.T) {
 		}
 	}
 }
+
+// TestCLIOffloadFreesAFileThatOnlyGotANewTime: the next index records the time,
+// without counting the file as changed, and offload frees it.
+func TestCLIOffloadFreesAFileThatOnlyGotANewTime(t *testing.T) {
+	f, volumeDir := writeOffloadConfig(t, []string{"vault"}, "vault")
+	path := filepath.Join(volumeDir, "a.txt")
+	writeTestFile(t, path, "alpha")
+	runCLI(t, "--config", f.configPath, "index", "pics")
+	later := time.Now().Add(time.Hour)
+	if err := os.Chtimes(path, later, later); err != nil {
+		t.Fatal(err)
+	}
+
+	if out := runCLI(t, "--config", f.configPath, "index", "pics"); !strings.Contains(out, "modified=0 unchanged=1") {
+		t.Fatalf("index after a new time:\n%s", out)
+	}
+	runCLI(t, "--config", f.configPath, "sync", "pics", "--init")
+	out := runCLI(t, "--config", f.configPath, "offload", "pics", ".")
+	if !strings.Contains(out, "offloaded=1 not_durable=0 drift=0 errors=0") {
+		t.Fatalf("unexpected output:\n%s", out)
+	}
+}

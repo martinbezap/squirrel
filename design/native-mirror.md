@@ -522,7 +522,8 @@ Content left in the run that last changed the status of one of its files rows.
 An offloaded row left in its offload run, also once another file takes its
 path, and a run that had not ended at the acknowledgement counts as after it.
 Until an index run records the file gone or changed, only the failed push
-shows the loss, and `status` shows nothing of a killed one.
+shows the loss, and of a killed one `status` shows only that it was
+interrupted.
 
 ### One sync at a time
 

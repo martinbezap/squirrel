@@ -3,6 +3,7 @@ package status
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -368,9 +369,10 @@ func TestBuildNeverIndexedReportsPolicy(t *testing.T) {
 	}
 }
 
-// TestBuildKnownTallies: handed an earlier count, Build derives the offload
-// line and DURABLE from it, and without one for a volume it says neither.
-func TestBuildKnownTallies(t *testing.T) {
+// TestBuildKnownCounts: handed an earlier count, Build derives the offload line,
+// DURABLE and the fleet row from it, and without one for a volume it says
+// neither, nor that a place misses nothing.
+func TestBuildKnownCounts(t *testing.T) {
 	s := setupStore(t)
 	ctx := context.Background()
 	root, idx := indexTree(t, s, "photos")
@@ -381,27 +383,30 @@ func TestBuildKnownTallies(t *testing.T) {
 	}
 	recordPeerSync(t, s, v.ID, "dest")
 	cfg := cfgFor("photos", root, []string{"dest"}, []string{"dest"}, nil, []string{"dest"})
-	counted, err := Build(ctx, s, cfg)
+	counted, err := Count(ctx, s, cfg)
 	if err != nil {
-		t.Fatalf("Build: %v", err)
+		t.Fatalf("Count: %v", err)
 	}
-	refused := counted.Volumes[0].Offload
-	refused.RefusedFiles = map[string]int{"dest": 1}
+	refused := counted["photos"]
+	refused.offload.RefusedFiles = map[string]int{"dest": 1}
+	empty := counted["photos"]
+	empty.offload, empty.selfMax = OffloadReadiness{Applicable: true}, 0
 
 	for name, c := range map[string]struct {
-		known   map[string]OffloadReadiness
-		durable Durable
-		level   Level
-		volume  Level
-		line    string
+		known         map[string]Counts
+		durable       Durable
+		level         Level
+		volume        Level
+		line, missing string
+		state         string
 	}{
-		"no tally yet":    {map[string]OffloadReadiness{}, DurableUnknown, LevelNeutral, LevelNeutral, "offloadable now: no current count"},
-		"a counted one":   {map[string]OffloadReadiness{"photos": counted.Volumes[0].Offload}, DurableYes, LevelOK, LevelOK, "(3 files) of"},
-		"with a refusal":  {map[string]OffloadReadiness{"photos": refused}, DurableNo, LevelWarn, LevelWarn, "(3 files) of"},
-		"an empty folder": {map[string]OffloadReadiness{"photos": {Applicable: true}}, DurableNotApplicable, LevelNeutral, LevelOK, "(0 files) of"},
+		"no count yet":    {map[string]Counts{}, DurableUnknown, LevelNeutral, LevelNeutral, "offloadable now: no current count", "—", "unknown"},
+		"a counted one":   {counted, DurableYes, LevelOK, LevelOK, "(3 files) of", "0", "same"},
+		"with a refusal":  {map[string]Counts{"photos": refused}, DurableNo, LevelWarn, LevelWarn, "(3 files) of", "0", "same"},
+		"an empty folder": {map[string]Counts{"photos": empty}, DurableNotApplicable, LevelNeutral, LevelOK, "(0 files) of", "0", "same"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			rep, err := BuildWithOptions(ctx, s, cfg, Options{KnownTallies: c.known})
+			rep, err := BuildWithOptions(ctx, s, cfg, Options{Known: c.known})
 			if err != nil {
 				t.Fatalf("BuildWithOptions: %v", err)
 			}
@@ -416,7 +421,50 @@ func TestBuildKnownTallies(t *testing.T) {
 			if got := OffloadLabel(vs.Offload); !strings.Contains(got, c.line) {
 				t.Errorf("offload line = %q, want %q in it", got, c.line)
 			}
+			if p := vs.Fleet[0]; FleetStateLabel(p) != c.state || FleetMissingLabel(p) != c.missing || p.Ahead {
+				t.Errorf("fleet row = %s, %s missing, ahead %v; want %s, %s", FleetStateLabel(p), FleetMissingLabel(p), p.Ahead, c.state, c.missing)
+			}
 		})
+	}
+}
+
+// TestFleetHasSeenWhatItNoLongerHolds: content a volume holds no file of any
+// more has still been seen here, so a place that covers it isn't ahead.
+func TestFleetHasSeenWhatItNoLongerHolds(t *testing.T) {
+	s := setupStore(t)
+	ctx := context.Background()
+	root, idx := indexTree(t, s, "photos")
+	v, _ := s.GetVolumeByName(ctx, "photos")
+	self, _ := s.GetSelfNode(ctx)
+	if err := os.WriteFile(filepath.Join(root, "d.txt"), []byte("first"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	added, err := index.Index(ctx, s, root, index.Options{Name: "photos"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "d.txt"), []byte("another content"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(root, "a.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := index.Index(ctx, s, root, index.Options{Name: "photos"}); err != nil {
+		t.Fatal(err)
+	}
+	if added.RunID <= idx.RunID {
+		t.Fatalf("runs out of order: %d then %d", idx.RunID, added.RunID)
+	}
+	if err := s.UpsertDestinationRunIDVerified(ctx, v.ID, "nas", self.ID, added.RunID, store.VerifyMethodPeer, false); err != nil {
+		t.Fatalf("seed vector: %v", err)
+	}
+	cfg := cfgFor("photos", root, []string{"nas"}, nil, nil, []string{"nas"})
+	rep, err := Build(ctx, s, cfg)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	if p := fleetPlace(t, rep, "nas"); p.Ahead {
+		t.Errorf("place = %+v, want not ahead of content that only history holds", p)
 	}
 }
 
@@ -481,5 +529,30 @@ func TestBuildJudgesASyncDatedAhead(t *testing.T) {
 				t.Errorf("%s ahead: age %q, want 0s ago", tc.ahead, label)
 			}
 		}
+	}
+}
+
+// TestBuildChangedPathIsAmber: a folder that was moved, marker and all, and is
+// declared at its new path is one that index, sync and offload refuse.
+func TestBuildChangedPathIsAmber(t *testing.T) {
+	s := setupStore(t)
+	ctx := context.Background()
+	root, _ := indexTree(t, s, "photos")
+	v, err := s.GetVolumeByName(ctx, "photos")
+	if err != nil {
+		t.Fatalf("GetVolumeByName: %v", err)
+	}
+	recordSuccessfulSync(t, s, v.ID, "dest")
+	moved := root + "-moved"
+	if err := os.Rename(root, moved); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := Build(ctx, s, cfgFor("photos", moved, []string{"dest"}, nil, []string{"dest"}, nil))
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	label := IndexLabel(rep.Volumes[0])
+	if rep.Level() != LevelWarn || !strings.Contains(label, fmt.Sprintf("%q", root)) || !strings.Contains(label, fmt.Sprintf("%q", moved)) {
+		t.Errorf("level = %v, index %q; want amber, naming %s and %s", rep.Level(), label, root, moved)
 	}
 }

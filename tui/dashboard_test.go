@@ -179,6 +179,16 @@ func TestRenderVolumeCoverageShowsVerifyFailures(t *testing.T) {
 	}
 }
 
+func TestRenderVolumeCoverageNamesAnInterruptedSync(t *testing.T) {
+	target := status.TargetStatus{Name: "usb", SyncTarget: true, Interrupted: true, OpenRun: 7, SyncLevel: status.LevelWarn}
+	got := (&dashboardModel{}).renderVolumeCoverage(status.VolumeStatus{Name: "pics", Indexed: true, Targets: []status.TargetStatus{target}})
+	for _, want := range []string{"interrupted", status.InterruptedLabel("pics", target)} {
+		if !strings.Contains(got, want) {
+			t.Errorf("block missing %q:\n%s", want, got)
+		}
+	}
+}
+
 func TestDashboardShowsKeyFileLines(t *testing.T) {
 	m := newDashboardModel(openTestStore(t), nil)
 	m.loaded = true
