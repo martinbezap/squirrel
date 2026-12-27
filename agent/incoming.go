@@ -57,8 +57,9 @@ func publishTemp(tmpPath, dstAbs string, mtimeNs int64, place placement) error {
 	return nil
 }
 
-// placeAt is how the sender's version of rel is put into its place: a file there
-// with other content is an edit on this machine and is kept as a conflict first.
+// placeAt is how the sender's version of rel is put into its place and listed: a
+// file there with other content is an edit on this machine and is kept as a
+// conflict first.
 // One with the sender's content is replaced too, for the time the index records,
 // and looked at again if it was written to while it was hashed.
 func (r *peerSyncRouter) placeAt(ctx context.Context, sess *peerSession, rel string) placement {
@@ -70,7 +71,7 @@ func (r *peerSyncRouter) placeAt(ctx context.Context, sess *peerSession, rel str
 		for {
 			info, err := os.Lstat(abs)
 			if errors.Is(err, os.ErrNotExist) || err == nil && !info.Mode().IsRegular() {
-				return rename()
+				return r.land(ctx, sess, rel, rename)
 			}
 			if err != nil {
 				return err
@@ -83,7 +84,7 @@ func (r *peerSyncRouter) placeAt(ctx context.Context, sess *peerSession, rel str
 			case err != nil:
 				return err
 			case equal:
-				return rename()
+				return r.land(ctx, sess, rel, rename)
 			}
 			if same, err := sameDevice(filepath.Dir(abs), sess.volume.Path); err != nil || !same {
 				return cmp.Or(err, fmt.Errorf("%s was edited here and lies on another disk than %s: move it away and sync again", rel, ConflictsDirName))

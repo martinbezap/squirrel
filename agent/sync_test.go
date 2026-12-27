@@ -335,6 +335,15 @@ func TestPreStageSupersedeNoDriftStillBuckets(t *testing.T) {
 	}
 }
 
+// upload brings content to path in sess, as PUT /v1/sync/content does.
+func (f *preStageFixture) upload(t *testing.T, sess *peerSession, path string, content []byte) {
+	t.Helper()
+	err := f.router.materializeContent(context.Background(), sess, blakeSum(content), []string{path}, int64(len(content)), bytes.NewReader(content))
+	if err != nil {
+		t.Fatalf("upload %s: %v", path, err)
+	}
+}
+
 // TestCloseRecordsVerbatimOrigin: a /plan entry declaring a forwarded
 // origin lands on the contents row exactly as declared — the origin
 // node name is resolved (created) locally and the origin-space run id
@@ -352,6 +361,7 @@ func TestCloseRecordsVerbatimOrigin(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("planSession: %v", err)
 	}
+	f.upload(t, sess, "fwd.txt", content)
 	if _, err := f.router.closeSession(ctx, sess, store.RunStatusSuccess, nil); err != nil {
 		t.Fatalf("closeSession: %v", err)
 	}
@@ -388,6 +398,7 @@ func TestCloseFallbackAttributesToInitiator(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("planSession: %v", err)
 	}
+	f.upload(t, sess, "old.txt", content)
 	if _, err := f.router.closeSession(ctx, sess, store.RunStatusSuccess, nil); err != nil {
 		t.Fatalf("closeSession: %v", err)
 	}
@@ -517,6 +528,7 @@ func TestPlanRejectsSelfAttributedOrigin(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("planSession refused a legitimate third-party origin: %v", err)
 		}
+		f.upload(t, sess, "fwd.txt", content)
 		if _, err := f.router.closeSession(ctx, sess, store.RunStatusSuccess, nil); err != nil {
 			t.Fatalf("closeSession: %v", err)
 		}

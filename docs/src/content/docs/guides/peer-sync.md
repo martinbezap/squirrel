@@ -89,12 +89,12 @@ sender never ends it. Without a new sync, the agent ends the old one after an
 hour without a call.
 
 Either way the run on the receiver is recorded `failed` with the reason, and the
-volume is free. The files that arrived stay, and the receiver records each one
-the sender uploaded as it then stands: as sent, or as changed there since. The
-next index run there picks up the rest. A sender that returns to an ended sync is
-refused and records its own run as `failed`.
+volume is free. A sender that returns to an ended sync is refused and records its
+own run as `failed`.
 
-The sender may edit one of the files that arrived before it syncs again. The
+The receiver lists each file in its index as it puts it in place, so the files
+that arrived stay, and stay listed, also when the receiving agent was killed. The
+sender may edit one of them before it syncs again. The
 receiver takes that edit as an ordinary replacement, and keeps the version in
 between in its history, when this sender put that version there, it is unchanged
 since, and the new content was first written after it, on the same machine. The
@@ -103,9 +103,6 @@ same goes for the files of a sync which ended `partial`. Otherwise the edit is a
 
 - the file was edited on the receiver, or removed and brought back there;
 - another machine put that version there;
-- an index run on the receiver recorded the file before the sync was ended, as one
-  started by hand can, or one after the receiving agent was killed. The file then
-  counts as written on the receiver;
 - the new content was first written on another machine, or before the version
   that arrived, as after an undo, a copy of an older file, or a restore of the
   sender from a backup.
@@ -122,19 +119,6 @@ that edit without a conflict; the edit stays in the history.
 A sender that was restored from a backup and edits the file again can replace the
 newer version, once its run numbers have passed those of the sync that brought
 it. The newer version stays in the receiver's history.
-
-A file which the receiver copied from content it already held, as for a file the
-sender renamed or copied, is not listed after a sync which ended `failed`, and
-the next sync brings it again. Once an index run there has recorded it, it
-counts as written on the receiver, and the sender's next edit of it is a
-conflict. When the receiving agent was killed, or the sync was ended with
-`squirrel runs fail`, none of the files that arrived are listed yet. A change on
-the receiver to a file that is not listed is kept under `.squirrel-history/`
-when the next sync replaces it, without a conflict, unless an index run recorded
-it first. The same holds for a file the receiver found changed while it was
-verifying the sync, where the sync stopped before the sender had sent it again.
-[While a sync goes on](#an-edit-on-the-receiver-during-a-sync), such a file is
-a conflict.
 
 Where a sync replaces a file, the receiver stops listing the old version in its
 index before it moves it to `.squirrel-history/run-<id>/`. A sync that stops
@@ -260,7 +244,9 @@ The sender's run succeeds and reports nothing of it. `squirrel conflicts` on the
 receiver names the path and the preserved copy, and the sender hears of the
 freeze once a later version of the path is refused. Where the run already holds
 a copy of the path, each further one is kept beside it, as `<path>~2`,
-`<path>~3` and so on; `squirrel conflicts` names the first.
+`<path>~3` and so on; `squirrel conflicts` names the first. A file saved on the
+receiver in the instant between Squirrel's last look and its rename is
+overwritten.
 
 In a folder which lies on another disk than the volume, the receiver cannot move
 the edited file to `.squirrel-conflicts/`. The file stays where it is. The sync
