@@ -66,6 +66,7 @@ func runNodeSession(ctx context.Context, s *store.Store, vol *config.Volume, vol
 		// Re-derive on the way out: when we never made it past Begin we
 		// stay 'failed'; verifySession promotes 'success' / 'partial'.
 		if rep.RunID != 0 {
+			rep.Status = terminalStatus(ctx, rep.Status, err)
 			finishStatus := rep.Status
 			if finishStatus == "" {
 				finishStatus = store.RunStatusFailed
@@ -81,7 +82,7 @@ func runNodeSession(ctx context.Context, s *store.Store, vol *config.Volume, vol
 			// changed_count too states that explicitly rather than
 			// leaving the fold to infer it (#182).
 			fileCount := int64(len(rep.NodeVerify.Matched))
-			if finishErr := s.FinishRunChanged(ctx, rep.RunID, finishStatus, errMsg, fileCount, fileCount); finishErr != nil {
+			if finishErr := s.FinishRunChanged(context.WithoutCancel(ctx), rep.RunID, finishStatus, errMsg, fileCount, fileCount); finishErr != nil {
 				rep.FinishErr = finishErr
 			}
 		}

@@ -168,6 +168,8 @@ the way on:
   nas: a sync was interrupted before it finished: run `squirrel runs fail 42`, then `squirrel sync docs --to nas`
 ```
 
+A sync stopped with Ctrl-C, or by stopping the agent, ends as `aborted`, and
+the line names the next sync alone.
 [`runs fail`](#squirrel-runs-fail) is named while the interrupted run still
 reads `running`, which keeps the next sync from starting. After it the row reads
 `failed`, and red, until that sync has run. The

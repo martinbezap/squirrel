@@ -68,11 +68,14 @@ var ErrRefused = errors.New("refused")
 
 // terminalStatus resolves a run's terminal status from the derived status
 // and the operation error. A preflight refusal (errors.Is(err,
-// ErrRefused)) overrides to 'refused'; every other outcome keeps the
-// derived status.
-func terminalStatus(status string, runErr error) string {
+// ErrRefused)) overrides to 'refused', and a failure under a cancelled ctx to
+// 'aborted'; every other outcome keeps the derived status.
+func terminalStatus(ctx context.Context, status string, runErr error) string {
 	if runErr != nil && errors.Is(runErr, ErrRefused) {
 		return store.RunStatusRefused
+	}
+	if runErr != nil && ctx.Err() != nil {
+		return store.RunStatusAborted
 	}
 	return status
 }
