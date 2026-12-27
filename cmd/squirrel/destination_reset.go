@@ -249,9 +249,6 @@ func findOffloadedOnlyOn(ctx context.Context, s *store.Store, cfg *config.Config
 	}
 	for _, v := range volumes {
 		unheld, err := offload.Unheld(ctx, s, offload.UnheldOptions{VolumeID: v.ID, Destinations: cfg.Destinations, Without: name, KeyRefusal: keyRefusal})
-		if err == nil {
-			unheld, err = offload.DropTombstoned(ctx, s, v.ID, unheld)
-		}
 		if err != nil {
 			return nil, 0, fmt.Errorf("check the offloaded files of volume %q: %w", v.Name, err)
 		}
@@ -260,7 +257,7 @@ func findOffloadedOnlyOn(ctx context.Context, s *store.Store, cfg *config.Config
 			return nil, 0, err
 		}
 		found := offloadedOnly{volume: v}
-		for _, row := range unheld {
+		for _, row := range slices.DeleteFunc(unheld, tombstoned) {
 			holds := mayHold
 			if !holds {
 				if holds, err = s.DestinationRecordsContent(ctx, row.ContentID, name); err != nil {
@@ -279,6 +276,8 @@ func findOffloadedOnlyOn(ctx context.Context, s *store.Store, cfg *config.Config
 	}
 	return recorded, unrecorded, nil
 }
+
+func tombstoned(f offload.UnheldFile) bool { return f.TombstonedAtNs != 0 }
 
 func countOffloaded(forgotten []offloadedOnly) int {
 	var n int

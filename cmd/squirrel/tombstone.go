@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -19,35 +20,25 @@ import (
 	"github.com/mbertschler/squirrel/sync"
 )
 
-// newTombstoneCmd returns `squirrel tombstone <volume> [path...]`: it lists the
-// offloaded files without a proven copy, and with --yes records that the ones
-// without any copy are gone forever.
+// newTombstoneCmd returns `squirrel tombstone <volume> [path...]`: without
+// paths it lists the offloaded files without a proven copy, and with paths it
+// records that the named ones are gone forever.
 func newTombstoneCmd() *cobra.Command {
-	var yes bool
-	cmd := &cobra.Command{
+	return &cobra.Command{
 		Use:   "tombstone <volume> [path...]",
-		Short: "List offloaded files without a proven copy, and accept that lost ones are gone forever",
-		Long: `List the offloaded files of a volume that nothing is proven to hold, and say of
-each where a copy was lost or may still be. Without --yes nothing changes.
-
-With --yes each file with no copy that squirrel knows of gets a tombstone: the
-record that it is gone forever, which lets status turn green again. The file
-stays in the index, and nothing is deleted. A file that may still have a copy
-gets one only when you name it or its folder. A file that is safe never gets one.
-
-A tombstone ends the alarm of a place that is about nothing but tombstoned files.
-It stops counting when a check proves a copy again, when a copy is recorded lost
-again, or when the file is put back and offloaded again.`,
+		Short: "List offloaded files without a proven copy, and accept that they are gone forever",
+		Long: `Without a path, list the offloaded files without a proven copy and those that
+are gone forever. With paths, put a tombstone on each named one, or on every one
+below a named folder; "." names all of them. Nothing is deleted.`,
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runTombstone(cmd, args[0], args[1:], yes)
+			return runTombstone(cmd, args[0], args[1:])
 		},
 	}
-	cmd.Flags().BoolVar(&yes, "yes", false, "place the tombstones: on every file with no copy left, or also on the files at the given paths that may still have one")
-	return cmd
 }
 
-func runTombstone(cmd *cobra.Command, volumeName string, paths []string, yes bool) error {
+func runTombstone(cmd *cobra.Command, volumeName string, paths []string) error {
+	ctx, out := cmd.Context(), cmd.OutOrStdout()
 	cfg, err := requireConfig(cmd)
 	if err != nil {
 		return err
@@ -57,200 +48,111 @@ func runTombstone(cmd *cobra.Command, volumeName string, paths []string, yes boo
 		return err
 	}
 	defer s.Close()
-	volume, err := s.GetVolumeByName(cmd.Context(), volumeName)
+	volume, err := s.GetVolumeByName(ctx, volumeName)
 	if store.IsNotFound(err) {
 		return fmt.Errorf("volume %q has no index rows, so no file of it was offloaded", volumeName)
 	}
 	if err != nil {
 		return err
 	}
-	keyRefusal, err := status.KeyRefusal(cmd.Context(), s, keys.Path(cfg.Path))
+	keyRefusal, err := status.KeyRefusal(ctx, s, keys.Path(cfg.Path))
 	if err != nil {
 		return err
 	}
-	survey, err := offload.SurveyTombstones(cmd.Context(), s, volume, paths, offload.UnheldOptions{
-		Destinations: cfg.Destinations,
-		Machines:     slices.Sorted(maps.Keys(cfg.Nodes)),
-		KeyRefusal:   keyRefusal,
+	unheld, err := offload.Unheld(ctx, s, offload.UnheldOptions{
+		VolumeID: volume.ID, Destinations: cfg.Destinations,
+		Machines: slices.Sorted(maps.Keys(cfg.Nodes)), KeyRefusal: keyRefusal,
 	})
 	if err != nil {
 		return err
 	}
-	l := lostList{out: cmd.OutOrStdout(), cfg: cfg, volume: volume, survey: survey}
-	if yes {
-		return placeTombstones(cmd.Context(), s, l, len(paths) > 0)
+	gone := slices.DeleteFunc(slices.Clone(unheld), func(f offload.UnheldFile) bool { return !tombstoned(f) })
+	var open []store.FileRow
+	for _, f := range slices.DeleteFunc(unheld, tombstoned) {
+		open = append(open, f.FileRow)
 	}
-	return l.print(cmd.Context(), s)
+	if len(paths) > 0 {
+		return placeTombstones(ctx, out, s, volume, open, paths)
+	}
+	return listUnheld(ctx, out, s, cfg, volume.Name, open, gone)
 }
 
-// lostList writes what a survey of a volume's offloaded files found.
-type lostList struct {
-	out    io.Writer
-	cfg    *config.Config
-	volume store.Volume
-	survey offload.Survey
-}
-
-func (l lostList) print(ctx context.Context, s *store.Store) error {
-	var noCopy, unclear, gone []offload.Traced
-	for _, t := range l.survey.Unheld {
-		switch {
-		case t.Gone():
-			gone = append(gone, t)
-		case t.Unclear():
-			unclear = append(unclear, t)
-		default:
-			noCopy = append(noCopy, t)
-		}
-	}
-	for _, path := range l.survey.Safe {
-		fmt.Fprintf(l.out, "%s: a copy of it is safe by the last check\n", sync.Printable(path))
-	}
-	if len(noCopy)+len(unclear)+len(gone)+len(l.survey.Past) == 0 {
-		fmt.Fprintf(l.out, "No offloaded file of %s is lost or without a proven copy.\n", l.volume.Name)
-		return nil
-	}
-	offloaded := offloadDates{ctx: ctx, s: s, byRun: map[int64]string{}}
-	if err := l.printNoCopy(noCopy, offloaded); err != nil {
-		return err
-	}
-	if err := l.printUnclear(unclear, offloaded); err != nil {
-		return err
-	}
-	l.printTombstoned(gone)
-	return nil
-}
-
-func (l lostList) printNoCopy(files []offload.Traced, offloaded offloadDates) error {
-	if len(files) == 0 {
-		return nil
-	}
-	have, they := "have", "they are"
-	if len(files) == 1 {
-		have, they = "has", "it is"
-	}
-	fmt.Fprintf(l.out, "%s of %s %s no copy that Squirrel knows of:\n", offloadedCount(len(files)), l.volume.Name, have)
-	for _, t := range files {
-		where := "no record of a copy is left"
-		if len(t.LostAt) > 0 {
-			where = "lost at " + strings.Join(t.LostAt, ", ")
-		}
-		if err := l.printFile(t, offloaded, where); err != nil {
+func listUnheld(ctx context.Context, out io.Writer, s *store.Store, cfg *config.Config, volume string, open []store.FileRow, gone []offload.UnheldFile) error {
+	if len(open) > 0 {
+		places, err := s.ContentPlaces(ctx, open)
+		if err != nil {
 			return err
 		}
-	}
-	fmt.Fprintf(l.out, "If you have a copy, put it back into the folder and run `squirrel index %s`. This machine knows only the places in its own config, so look on your other machines first.\n", l.volume.Name)
-	fmt.Fprintf(l.out, "To accept that %s gone forever: `squirrel tombstone %s --yes`. It deletes nothing.\n", they, l.volume.Name)
-	return nil
-}
-
-func (l lostList) printUnclear(files []offload.Traced, offloaded offloadDates) error {
-	if len(files) == 0 {
-		return nil
-	}
-	have, them := "have", "these files"
-	if len(files) == 1 {
-		have, them = "has", "this file"
-	}
-	fmt.Fprintf(l.out, "\n%s of %s %s no proven copy, but may still have one:\n", offloadedCount(len(files)), l.volume.Name, have)
-	for _, t := range files {
-		if err := l.printFile(t, offloaded, "maybe at "+strings.Join(l.maybePlaces(t), ", ")); err != nil {
-			return err
+		fmt.Fprintln(out, offloadedFiles(len(open), volume, "has no proven copy:", "have no proven copy:"))
+		for _, f := range open {
+			fmt.Fprintf(out, "  %s  %s  %s\n", sync.Printable(f.Path), humanBytes(f.SizeBytes), lastKnown(cfg, places[f.ContentID]))
 		}
+		fmt.Fprintf(out, "Before you give one up, look on unplugged disks, on your other machines and on disks that left the config. A disk that is back in the config counts again after `squirrel verify`. If you find a file, put it back into the folder and run `squirrel index %s`.\n", volume)
+		fmt.Fprintf(out, "To accept that a file is gone forever, name it or its folder, such as `squirrel tombstone %s %s`. This deletes nothing.\n", volume, shellWord(open[0].Path))
 	}
-	fmt.Fprintln(l.out, "Connect the place, put it back into the config if it is missing there, and run `squirrel verify <place>`.")
-	fmt.Fprintf(l.out, "`--yes` leaves %s out. If you know that one is gone, name it: `squirrel tombstone %s %s --yes`\n",
-		them, l.volume.Name, shellWord(files[0].Path))
-	return nil
-}
-
-func (l lostList) printFile(t offload.Traced, offloaded offloadDates, where string) error {
-	date, err := offloaded.of(t.StatusChangedRunID.Int64)
-	if err != nil {
-		return err
-	}
-	fmt.Fprintf(l.out, "  %s  %s  offloaded %s, %s\n", sync.Printable(t.Path), humanBytes(t.SizeBytes), date, where)
-	return nil
-}
-
-// maybePlaces words every place that may still have the file.
-func (l lostList) maybePlaces(t offload.Traced) []string {
-	var out []string
-	for _, p := range t.MaybeAt {
-		destination, machine := l.cfg.Destinations[p.Name], l.cfg.Nodes[p.Name]
-		switch {
-		case p.ReportedBy != "":
-			out = append(out, fmt.Sprintf("%s (as %s reported)", p.Name, p.ReportedBy))
-		case destination == nil && machine == nil:
-			out = append(out, p.Name+" (not in the config)")
-		case destination != nil && !destination.Verifiable():
-			out = append(out, p.Name+" (a kopia repository, look in its snapshots)")
-		default:
-			out = append(out, p.Name)
-		}
-	}
-	for _, folder := range t.AwayIn {
-		out = append(out, "the folder of volume "+folder)
-	}
-	if t.InFolder {
-		out = append(out, fmt.Sprintf("this folder, where a file is at its path (run `squirrel index %s`)", l.volume.Name))
-	}
-	return out
-}
-
-func (l lostList) printTombstoned(gone []offload.Traced) {
 	if len(gone) > 0 {
-		are := "are"
-		if len(gone) == 1 {
-			are = "is"
+		if len(open) > 0 {
+			fmt.Fprintln(out)
 		}
-		fmt.Fprintf(l.out, "\n%s of %s %s gone forever:\n", offloadedCount(len(gone)), l.volume.Name, are)
-		for _, t := range gone {
-			l.printTombstone(t.Path, t.SizeBytes, t.TombstonedAtNs)
+		fmt.Fprintln(out, offloadedFiles(len(gone), volume, "is gone forever, which you accepted:", "are gone forever, which you accepted:"))
+	}
+	for _, f := range gone {
+		day := time.Unix(0, f.TombstonedAtNs).Format(time.DateOnly)
+		fmt.Fprintf(out, "  %s  %s  tombstone of %s\n", sync.Printable(f.Path), humanBytes(f.SizeBytes), day)
+	}
+	if len(open) == 0 && len(gone) == 0 {
+		fmt.Fprintf(out, "No offloaded file of %s is without a proven copy.\n", volume)
+	}
+	return nil
+}
+
+// lastKnown words where the index has a record of a copy. places is true where
+// the copy was found lost.
+func lastKnown(cfg *config.Config, places map[string]bool) string {
+	var out []string
+	for _, name := range slices.Sorted(maps.Keys(places)) {
+		where := "last known at " + name
+		if places[name] {
+			where = "lost at " + name
 		}
+		if cfg.Destinations[name] == nil && cfg.Nodes[name] == nil {
+			where += " (not in the config)"
+		}
+		out = append(out, where)
 	}
-	past := l.survey.Past
-	switch {
-	case len(past) == 1:
-		fmt.Fprintln(l.out, "1 earlier tombstone no longer counts, because the file came back or changed:")
-	case len(past) > 1:
-		fmt.Fprintf(l.out, "%d earlier tombstones no longer count, because the files came back or changed:\n", len(past))
-	}
-	for _, t := range past {
-		l.printTombstone(t.Path, t.SizeBytes, t.PlacedAtNs)
-	}
+	return cmp.Or(strings.Join(out, ", "), "no record of a copy is left")
 }
 
-func (l lostList) printTombstone(path string, size, placedAtNs int64) {
-	fmt.Fprintf(l.out, "  %s  %s  tombstone of %s\n", sync.Printable(path), humanBytes(size), day(placedAtNs))
-}
-
-// offloadDates reads on which day each offload run ran.
-type offloadDates struct {
-	ctx   context.Context
-	s     *store.Store
-	byRun map[int64]string
-}
-
-func (d offloadDates) of(runID int64) (string, error) {
-	if date, ok := d.byRun[runID]; ok {
-		return date, nil
-	}
-	run, err := d.s.GetRun(d.ctx, runID)
+func placeTombstones(ctx context.Context, out io.Writer, s *store.Store, volume store.Volume, open []store.FileRow, paths []string) error {
+	named, err := offload.Named(open, paths)
 	if err != nil {
-		return "", fmt.Errorf("look up offload run %d: %w", runID, err)
+		return err
 	}
-	d.byRun[runID] = day(run.StartedAtNs)
-	return d.byRun[runID], nil
+	if err := s.PlaceTombstones(ctx, volume, named, ackOperator()); err != nil {
+		return err
+	}
+	fmt.Fprintln(out, offloadedFiles(len(named), volume.Name, "has a tombstone now:", "have a tombstone now:"))
+	for _, f := range named {
+		fmt.Fprintf(out, "  %s  %s\n", sync.Printable(f.Path), humanBytes(f.SizeBytes))
+	}
+	places, err := s.ContentPlaces(ctx, named)
+	if err != nil {
+		return err
+	}
+	alarms, err := s.ListDestinationAlarms(ctx)
+	for _, a := range alarms {
+		if slices.ContainsFunc(named, func(f store.FileRow) bool { return places[f.ContentID][a.Destination] }) {
+			fmt.Fprintf(out, "%s is still in alarm. To end the alarm: `squirrel verify ack %s`\n", a.Destination, a.Destination)
+		}
+	}
+	return err
 }
 
-func day(atNs int64) string { return time.Unix(0, atNs).Format(time.DateOnly) }
-
-func offloadedCount(n int) string {
+func offloadedFiles(n int, volume, one, many string) string {
 	if n == 1 {
-		return "1 offloaded file"
+		return fmt.Sprintf("1 offloaded file of %s %s", volume, one)
 	}
-	return fmt.Sprintf("%d offloaded files", n)
+	return fmt.Sprintf("%d offloaded files of %s %s", n, volume, many)
 }
 
 // shellWord quotes a path where a shell would read it as more than one word.

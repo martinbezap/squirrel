@@ -151,13 +151,12 @@ func TestUnheldLeavesOutContentThatIsStillInAFolder(t *testing.T) {
 	p.wantUnheld(0, "")
 }
 
-// The line names the command that says where a copy may still be, and the line
-// for tombstoned files the command that lists them.
+// Both lines name the command that lists the files.
 func TestUnheldAndAcceptedLabels(t *testing.T) {
 	for count, want := range map[int][2]string{
-		1: {"1 offloaded file has no proven copy (a.jpg): `squirrel tombstone photos` says where a copy may still be and how to accept the loss. It changes nothing.",
+		1: {"1 offloaded file has no proven copy (a.jpg): `squirrel tombstone photos` lists it and says what to do. It changes nothing.",
 			"1 offloaded file is gone forever, which you accepted: `squirrel tombstone photos` lists it"},
-		3: {"3 offloaded files have no proven copy (first a.jpg): `squirrel tombstone photos` says where a copy may still be and how to accept the loss. It changes nothing.",
+		3: {"3 offloaded files have no proven copy (first a.jpg): `squirrel tombstone photos` lists them and says what to do. It changes nothing.",
 			"3 offloaded files are gone forever, which you accepted: `squirrel tombstone photos` lists them"},
 	} {
 		v := VolumeStatus{Name: "photos", Indexed: true, Unheld: count, UnheldFirst: "a.jpg", Accepted: count}

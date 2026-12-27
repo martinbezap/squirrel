@@ -276,7 +276,7 @@ func TestCLIStatusAfterAnAcknowledgedLossOfTheOnlyCopy(t *testing.T) {
 	m.run(t, "verify", "usb")
 	out, _ := runCLIExpectErr(t, "--config", m.config, "status")
 	wantAmberForALostFile(t, out, "a.txt")
-	wantContains(t, m.run(t, "tombstone", "pics", "--yes"), "1 offloaded file of pics has a tombstone now:", "a.txt")
+	wantContains(t, m.run(t, "tombstone", "pics", "a.txt"), "1 offloaded file of pics has a tombstone now:")
 	wantGoneFile(t, m.run(t, "status"))
-	wantContains(t, m.run(t, "tombstone", "pics"), "1 offloaded file of pics is gone forever:", "a.txt")
+	wantContains(t, m.run(t, "tombstone", "pics"), "1 offloaded file of pics is gone forever", "a.txt")
 }

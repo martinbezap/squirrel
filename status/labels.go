@@ -294,12 +294,12 @@ func UnheldLabel(v VolumeStatus) string {
 	if v.Unheld == 0 {
 		return ""
 	}
-	subject, first := fmt.Sprintf("%d offloaded files have", v.Unheld), "first "
+	subject, first, them := fmt.Sprintf("%d offloaded files have", v.Unheld), "first ", "them"
 	if v.Unheld == 1 {
-		subject, first = "1 offloaded file has", ""
+		subject, first, them = "1 offloaded file has", "", "it"
 	}
-	return fmt.Sprintf("%s no proven copy (%s%s): `squirrel tombstone %s` says where a copy may still be and how to accept the loss. It changes nothing.",
-		subject, first, strings.Map(printableOrSpace, v.UnheldFirst), v.Name)
+	return fmt.Sprintf("%s no proven copy (%s%s): `squirrel tombstone %s` lists %s and says what to do. It changes nothing.",
+		subject, first, strings.Map(printableOrSpace, v.UnheldFirst), v.Name, them)
 }
 
 // AcceptedLabel is the line for the volume's offloaded files with a tombstone,

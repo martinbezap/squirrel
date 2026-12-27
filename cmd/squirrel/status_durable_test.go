@@ -232,7 +232,7 @@ func TestCLIDurableYesAfterAnAcknowledgedLossOnAMirror(t *testing.T) {
 	m.loseCopy(t)
 	m.run(t, "verify", "ack", "usb")
 	m.run(t, "verify", "usb")
-	m.run(t, "tombstone", "pics", "--yes")
+	m.run(t, "tombstone", "pics", ".")
 
 	out := m.run(t, "status")
 
@@ -256,7 +256,7 @@ func TestCLIDurableYesAfterAnAcknowledgedLossOnAPackedDestination(t *testing.T) 
 		t.Fatalf("verify passed:\n%s", out)
 	}
 	f.squirrel("verify", "ack", "plain")
-	f.squirrel("tombstone", "docs", "--yes")
+	f.squirrel("tombstone", "docs", ".")
 
 	out := f.status()
 	wantDurable(t, out, "plain", "yes")

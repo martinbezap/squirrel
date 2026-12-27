@@ -34,9 +34,9 @@ type UnheldFile struct {
 	// KeyRefused are the destinations with a verified record of the file that
 	// keys keep from counting.
 	KeyRefused []KeyRefused
-	// AwayIn are the volumes of this machine whose folder has the content by the
-	// index but not on disk right now.
-	AwayIn []string
+	// TombstonedAtNs is when the latest tombstone that counts for the file was
+	// placed, and zero without one.
+	TombstonedAtNs int64
 }
 
 // KeyRefused is why the verified record a destination has of a file doesn't
@@ -76,7 +76,34 @@ func Unheld(ctx context.Context, s *store.Store, opts UnheldOptions) ([]UnheldFi
 			out = append(out, UnheldFile{FileRow: row, KeyRefused: refused})
 		}
 	}
-	return withoutCopiesOnDisk(ctx, s, out)
+	out, err = withoutCopiesOnDisk(ctx, s, out)
+	if err != nil || len(out) == 0 {
+		return out, err
+	}
+	tombstoned, err := s.ListTombstoned(ctx, opts.VolumeID)
+	for i := range out {
+		out[i].TombstonedAtNs = tombstoned[store.FreedKey{Path: out[i].Path, ContentID: out[i].ContentID}]
+	}
+	return out, err
+}
+
+// Named returns the files that paths select, which match as the paths of an
+// offload do. A path that selects none of files is an error.
+func Named(files []store.FileRow, paths []string) ([]store.FileRow, error) {
+	selectors, err := cleanSelectors(paths)
+	if err != nil {
+		return nil, err
+	}
+	selects := func(f store.FileRow, among []string) bool {
+		_, ok := matchSelector(f.Path, among)
+		return ok
+	}
+	for _, sel := range selectors {
+		if !slices.ContainsFunc(files, func(f store.FileRow) bool { return selects(f, []string{sel}) }) {
+			return nil, fmt.Errorf("no offloaded file without a proven copy is at %s, so nothing was changed", sel)
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(files), func(f store.FileRow) bool { return !selects(f, selectors) }), nil
 }
 
 // freedRows returns the offloaded rows in path order, and their contents.
@@ -160,7 +187,7 @@ func (h holders) destination(contentID int64) (bool, []KeyRefused) {
 }
 
 // withoutCopiesOnDisk drops the files whose content a folder of this machine
-// still has, and says of the others which folders had it.
+// still has.
 func withoutCopiesOnDisk(ctx context.Context, s *store.Store, unheld []UnheldFile) ([]UnheldFile, error) {
 	contents := make([]int64, len(unheld))
 	for i, u := range unheld {
@@ -170,18 +197,11 @@ func withoutCopiesOnDisk(ctx context.Context, s *store.Store, unheld []UnheldFil
 	if err != nil {
 		return nil, err
 	}
-	onDisk, away := map[int64]bool{}, map[int64][]string{}
+	onDisk := map[int64]bool{}
 	for _, o := range copies {
-		switch id := o.File.ContentID; {
-		case onDisk[id]:
-		case OnDisk(o):
-			onDisk[id] = true
-		case !slices.Contains(away[id], o.Volume.Name):
-			away[id] = append(away[id], o.Volume.Name)
+		if !onDisk[o.File.ContentID] && OnDisk(o) {
+			onDisk[o.File.ContentID] = true
 		}
-	}
-	for i := range unheld {
-		unheld[i].AwayIn = away[unheld[i].ContentID]
 	}
 	return slices.DeleteFunc(unheld, func(u UnheldFile) bool { return onDisk[u.ContentID] }), nil
 }

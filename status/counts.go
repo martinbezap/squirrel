@@ -237,13 +237,15 @@ func (c *Counts) countUnheld(ctx context.Context, s *store.Store, cfg *config.Co
 	if err != nil {
 		return fmt.Errorf("find the freed files nothing holds: %w", err)
 	}
-	amber, err := offload.DropTombstoned(ctx, s, volID, unheld)
-	if err != nil {
-		return err
-	}
-	c.unheld, c.accepted = len(amber), len(unheld)-len(amber)
-	if len(amber) > 0 {
-		c.unheldFirst = amber[0].Path
+	for _, u := range unheld {
+		if u.TombstonedAtNs != 0 {
+			c.accepted++
+			continue
+		}
+		if c.unheld == 0 {
+			c.unheldFirst = u.Path
+		}
+		c.unheld++
 	}
 	return nil
 }

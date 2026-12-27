@@ -172,32 +172,22 @@ func (s *Store) AcknowledgeDestinationAlarm(ctx context.Context, destination, op
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	losses, err := clearAlarmTx(ctx, tx, destination, operator)
-	if err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("commit acknowledge alarm %q: %w", destination, err)
-	}
-	return losses, nil
-}
-
-// clearAlarmTx is AcknowledgeDestinationAlarm within tx. It writes nothing when
-// it returns ErrUnreportedLoss.
-func clearAlarmTx(ctx context.Context, tx *sql.Tx, destination, operator string) ([]AcknowledgedLoss, error) {
 	var raisedRunID int64
 	if err := tx.QueryRowContext(ctx,
-		`SELECT raised_run_id FROM destination_alarms WHERE destination = ?`, destination).Scan(&raisedRunID); err != nil {
+		`DELETE FROM destination_alarms WHERE destination = ? RETURNING raised_run_id`, destination).Scan(&raisedRunID); err != nil {
 		return nil, fmt.Errorf("clear alarm %q: %w", destination, err)
 	}
 	losses, err := acknowledgeLossesTx(ctx, tx, destination)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM destination_alarms WHERE destination = ?`, destination); err != nil {
-		return nil, fmt.Errorf("clear alarm %q: %w", destination, err)
+	if err := appendAlarmClearTx(ctx, tx, destination, raisedRunID, operator); err != nil {
+		return nil, err
 	}
-	return losses, appendAlarmClearTx(ctx, tx, destination, raisedRunID, operator)
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit acknowledge alarm %q: %w", destination, err)
+	}
+	return losses, nil
 }
 
 func appendAlarmClearTx(ctx context.Context, tx *sql.Tx, destination string, runID int64, operator string) error {

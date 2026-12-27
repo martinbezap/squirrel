@@ -24,7 +24,7 @@ squirrel status  [<volume>]
 squirrel verify  [<destination or machine>]
 squirrel verify ack <destination or machine>
 squirrel offload <volume> [path...]  [--older-than DUR] [--dry-run] [--per-file]
-squirrel tombstone <volume> [path...] [--yes]
+squirrel tombstone <volume> [path...]
 squirrel query   [<hash-or-path>]    [--history] [--duplicates] [--missing] [--from NODE]
 squirrel runs                        [--volume NAME] [--limit N] [--failed] [--changes]
 squirrel runs fail <id>
@@ -56,11 +56,10 @@ squirrel version
 Commands split into two families ([UX principle 2](https://github.com/mbertschler/squirrel/blob/main/design/ux-principles.md)):
 **introspection** (`status`, `runs`, `query`, `volumes`, `hooks`, `conflicts`,
 `config check`, `peer-sync history`, `db schema`, `db check`, `tui`) is safe at
-any time and mutates nothing; **change** (`sync --init`, `offload`, `restore`,
+any time and mutates nothing, as does `tombstone` without a path; **change** (`sync --init`, `offload`, `restore`,
 `recover --execute`, `destination reset`, `conflicts resolve`, `verify ack`,
 `db restore`, `agent cert`, `node pair`, `key new`, `key check`,
-`tombstone --yes`) is deliberate
-and typed by hand on purpose. `recover` without `--execute` belongs to the introspection half: it
+`tombstone` with a path) is deliberate and typed by hand on purpose. `recover` without `--execute` belongs to the introspection half: it
 answers "what is recoverable here" and stops.
 
 [`verify`](#squirrel-verify) straddles the two on purpose, and is listed in
@@ -233,6 +232,13 @@ names it for that volume, has no row but still gets the line. Where something
 was found missing or changed, the line also names the section of the
 [verification guide](/squirrel/guides/verification/) with the repair.
 
+A check of a destination that could not finish ends the line with both ways on,
+because a disk that is broken for good looks like one that is only unplugged:
+
+```
+  usb: verify failed 3h ago: destination "usb" has no root at /Volumes/usb/squirrel — the disk may not be mounted, or the root is wrong: stat /Volumes/usb/squirrel: no such file or directory; connect it and run `squirrel verify usb`. If it is broken for good, `squirrel destination reset usb --dry-run` lists what would be given up.
+```
+
 It lasts until a later pass succeeds, or a
 [`destination reset`](#squirrel-destination-reset) drops the records. After a
 loss or anything `unchecked`, that pass must count nothing `unchecked`.
@@ -367,7 +373,7 @@ A freed file that no configured destination or machine is proven to hold gets a
 line under the block, and holds the volume at amber:
 
 ```
-  3 offloaded files have no proven copy (first 2019/a.jpg): `squirrel tombstone photos` says where a copy may still be and how to accept the loss. It changes nothing.
+  3 offloaded files have no proven copy (first 2019/a.jpg): `squirrel tombstone photos` lists them and says what to do. It changes nothing.
 ```
 
 A destination holds a file when a verified record there counts for
@@ -565,53 +571,67 @@ key that is missing. See
 
 ## squirrel tombstone
 
-**List offloaded files without a proven copy, and accept that lost ones are gone
+**List offloaded files without a proven copy, and accept that they are gone
 forever.**
 
 ```
-squirrel tombstone <volume> [path...] [--yes]
+squirrel tombstone <volume> [path...]
 ```
 
 The first positional is the volume. The others are volume-relative file or folder
-paths, matched as [`offload`](#squirrel-offload) matches them. Without `--yes`
-the command changes nothing. It lists:
+paths, matched as [`offload`](#squirrel-offload) matches them.
 
-- the offloaded files with no copy that squirrel knows of: every copy on record
-  was found lost, or a reset removed the records;
-- the files that may still have a copy: a record that no check found lost, in the
-  config or not; a kopia repository or another machine that got the file and was
-  not found without it; the folder of another volume that had it; or a file at
-  its path in the folder;
-- the files that are gone forever, and earlier tombstones that no longer count.
+Without a path the command changes nothing. It lists the offloaded files that
+nothing is proven to hold, then the files that are gone forever:
 
-A file is safe when a configured destination or machine is proven to hold it, or
-a folder of this machine has it on disk. A safe file never gets a tombstone, and
-naming only safe files is an error. A path that matches no offloaded file is an
-error too. This machine knows only the places in its own config, so look on your
-other machines first.
+```
+$ squirrel tombstone photos
+3 offloaded files of photos have no proven copy:
+  2019/a.jpg  3.0 MiB  lost at usb
+  2019/b.jpg  2.3 MiB  last known at old-disk (not in the config)
+  2019/c.jpg  1.0 MiB  no record of a copy is left
+Before you give one up, look on unplugged disks, on your other machines and on disks that left the config. A disk that is back in the config counts again after `squirrel verify`. If you find a file, put it back into the folder and run `squirrel index photos`.
+To accept that a file is gone forever, name it or its folder, such as `squirrel tombstone photos 2019/a.jpg`. This deletes nothing.
 
-With `--yes`, each file with no copy left gets a tombstone. A file that may still
-have a copy gets one only when you name it or its folder, and a file at its path
-in the folder gets none. A tombstone is one row in the index with the file, the
-runs, the time and who placed it, recorded as a `tombstone` audit run. Nothing
-is deleted, no run removes a tombstone, and `offload` does not read them.
+1 offloaded file of photos is gone forever, which you accepted:
+  2018/x.jpg  900.0 KiB  tombstone of 2026-12-27
+```
 
-A tombstone changes what `status`, the dashboard,
-[`destination reset`](#squirrel-destination-reset) and alarms say. It ends the
-alarm of a destination that is about nothing but tombstoned files, once a
-finished check has reported them. Another alarm stays, and the output says so.
+The list reads the upload records of the destinations and the losses that checks
+found on other machines. `lost at` names a place whose copy was found gone or
+changed, `last known at` one whose record no check found lost. A kopia
+repository, an older version's mirror and another machine keep no record per
+file, so a copy can be where the list names nothing.
+
+With paths, each named file without a proven copy gets a tombstone, and so does
+every such file below a named folder; `.` names all of them. Naming the file is
+the acceptance, and squirrel doesn't judge whether a copy may still be
+somewhere:
+
+```
+$ squirrel tombstone photos 2019/a.jpg
+1 offloaded file of photos has a tombstone now:
+  2019/a.jpg  3.0 MiB
+usb is still in alarm. To end the alarm: `squirrel verify ack usb`
+```
+
+A file with a proven copy gets none, which includes a file on a disk that is only
+unplugged, because its last good check still counts. A path without a file to
+tombstone is an error, and then nothing changes, also for the other paths.
+
+A tombstone is one row in the index with the file, the offload that removed it,
+the run that placed it, the time and who placed it, recorded as a `tombstone`
+audit run. Nothing is deleted, no run removes a tombstone, and `offload` does not
+read them. A tombstone changes what [`status`](#squirrel-status), the dashboard
+and [`destination reset`](#squirrel-destination-reset) say. It ends no alarm:
+that is [`verify ack`](#squirrel-verify-ack).
 
 A tombstone counts while the file is still offloaded by the same offload, no
 destination or machine has recorded a loss of its content in a later run, and no
 check has proven a copy since. Otherwise the file needs a new one, and `status`
 is amber again. After [`recover`](#squirrel-recover) or
 [`db restore`](#squirrel-db-restore) every recorded loss gets the run of that
-recovery, so those files need `squirrel tombstone <volume> <folder> --yes` once
-more.
-
-| Flag | Default | Meaning |
-|---|---|---|
-| `--yes` | `false` | Place the tombstones: on every file with no copy left, and also on the files at the given paths that may still have one. |
+recovery, so those files need a tombstone once more.
 
 ---
 

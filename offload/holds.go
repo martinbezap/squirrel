@@ -48,10 +48,9 @@ type Coverage struct {
 	// Lost is true for the contents whose every copy at the place is lost.
 	Lost map[int64]bool
 	// pushed has, per stay, whether a push to the place ran during it, and
-	// freedLost the freed files that the place, a machine, is recorded to have
-	// lost.
+	// freedLost the freed files that the place, a machine, lost.
 	pushed    map[stay]bool
-	freedLost map[store.FreedKey]bool
+	freedLost map[store.FreedKey]int64
 }
 
 // stay is the time a freed file was in the folder: from the run it first
@@ -71,18 +70,14 @@ func (c Coverage) Holds(node, run int64, row store.FileRow) bool {
 
 // HoldsFreed is Holds for a freed file: beside the coverage, a push to the place
 // has to have run while the file was in the folder, and no check since found the
-// file lost there. LoadPushed reads both.
+// file lost there.
 func (c Coverage) HoldsFreed(node, run int64, row store.FileRow) bool {
-	return !c.lostFreed(row) && (c.Sent[row.FirstSeenRunID] || c.Runs[node] >= run && c.pushed[stayOf(row)])
-}
-
-func (c Coverage) lostFreed(row store.FileRow) bool {
-	return c.freedLost[store.FreedKey{Path: row.Path, ContentID: row.ContentID}]
+	_, lost := c.freedLost[store.FreedKey{Path: row.Path, ContentID: row.ContentID}]
+	return !lost && (c.Sent[row.FirstSeenRunID] || c.Runs[node] >= run && c.pushed[stayOf(row)])
 }
 
 // LoadPushed reads, for each of the freed rows, whether a push to target ran
-// during its stay, since the last reset of target, and for a machine which of
-// them it lost.
+// during its stay, since the last reset of target, and what a machine lost.
 func (c *Coverage) LoadPushed(ctx context.Context, s *store.Store, volumeID int64, target string, to store.PushKind, freed []store.FileRow) error {
 	reset, err := s.LatestDestinationResetRunID(ctx, target)
 	if err != nil {

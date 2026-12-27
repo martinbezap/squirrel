@@ -2,39 +2,67 @@ package main
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
 
-// A loss on a drive says nothing about the copy a machine was given later, so
-// the file stays unclear for as long as that machine may hold it.
-func TestCLITombstoneUnclearWhileAMachineOutsideTheConfigMayHoldTheFile(t *testing.T) {
-	for _, drive := range []string{"retired", "kept"} {
-		t.Run(drive, func(t *testing.T) {
-			f := newHubFixture(t)
-			freeFromHubAfterALossOnADrive(t, f, drive == "kept")
+func TestCLITombstoneForTheOnlyCopyAMirrorLost(t *testing.T) {
+	m := setupMirrorCLI(t, map[string]string{"a.txt": "hello", "b.txt": "other"})
+	m.offload(t)
+	m.loseCopy(t)
+	out, _ := runCLIExpectErr(t, "--config", m.config, "status")
+	wantContains(t, out, "1 offloaded file has no proven copy (a.txt): `squirrel tombstone pics` lists it and says what to do. It changes nothing.")
+	wantContains(t, m.run(t, "tombstone", "pics"), "1 offloaded file of pics has no proven copy:\n  a.txt  5 B  lost at usb\n",
+		"such as `squirrel tombstone pics a.txt`. This deletes nothing.")
 
-			out := f.fails("status")
-			requireContains(t, out, "1 offloaded file has no proven copy (a.txt)", "overall: amber")
-			requireLacks(t, out, "accepted")
-			out = f.run("tombstone", "pics")
-			requireContains(t, out, "maybe at nas (not in the config)", "a.txt")
-			requireLacks(t, out, "gone forever")
-			requireContains(t, f.run("tombstone", "pics", "--yes"), "No file of pics got a tombstone.")
-			requireContains(t, f.fails("status"), "overall: amber")
+	wantContains(t, m.run(t, "tombstone", "pics", "a.txt"), "1 offloaded file of pics has a tombstone now:\n  a.txt  5 B\n"+
+		"usb is still in alarm. To end the alarm: `squirrel verify ack usb`\n")
+	m.run(t, "verify", "ack", "usb")
+	m.run(t, "verify", "usb")
 
-			requireContains(t, f.run("tombstone", "pics", "a.txt", "--yes"), "1 offloaded file of pics has a tombstone now:")
-			requireContains(t, f.run("tombstone", "pics"), "1 offloaded file of pics is gone forever:")
-		})
-	}
+	wantGoneFile(t, m.run(t, "status"))
+	wantContains(t, m.run(t, "tombstone", "pics"), "1 offloaded file of pics is gone forever, which you accepted:\n  a.txt  5 B  tombstone of ")
 }
 
-// freeFromHubAfterALossOnADrive loses the drive's copy of a.txt and accepts
-// that with `verify ack`, then frees the file at nas and takes nas out of the
-// config. The drive stays in the config only if keepDrive is set.
-func freeFromHubAfterALossOnADrive(t *testing.T, f *hubFixture, keepDrive bool) {
+func TestCLITombstoneForTheOnlyCopiesAPackedDestinationLost(t *testing.T) {
+	m, _ := freedMachine(t, packedShapes[1])
+	config := []string{"--config", m.cfgPath}
+	squirrel := func(args ...string) string { return runCLI(t, append(config, args...)...) }
+	m.loseObjectsAndPacks(t)
+	writeTestFile(t, filepath.Join(m.path("docs"), "c.txt"), "docs gamma")
+	m.indexAndSync(t)
+	_, _ = runCLIExpectErr(t, append(config, "verify", "backup")...)
+	out, _ := runCLIExpectErr(t, append(config, "status")...)
+	wantContains(t, out, "2 offloaded files have no proven copy (first a.txt)")
+
+	wantContains(t, squirrel("tombstone", "docs", "."), "2 offloaded files of docs have a tombstone now:", "backup is still in alarm")
+	squirrel("verify", "ack", "backup")
+	squirrel("verify", "backup")
+
+	wantContains(t, squirrel("status"), "2 offloaded files are gone forever, which you accepted", "overall: green")
+	wantContains(t, squirrel("tombstone", "docs"), "  a.txt  ", "  sub/b.txt  ")
+}
+
+// A loss on a drive says nothing about the copy a machine was given later: once
+// that machine leaves the config, only a tombstone accepts the loss.
+func TestCLIStatusAmberAfterTheLaterHolderOfALostFileLeft(t *testing.T) {
+	f := newHubFixture(t)
+	freeFromHubAfterALossOnADrive(t, f)
+
+	requireContains(t, f.fails("status"), "1 offloaded file has no proven copy (a.txt)", "overall: amber")
+	out := f.run("tombstone", "pics")
+	requireContains(t, out, "a.txt  16 B  lost at usb (not in the config)")
+	requireLacks(t, out, "which you accepted")
+}
+
+// freeFromHubAfterALossOnADrive loses a drive's copy of a.txt and ends the
+// alarm, retires the drive, frees the file at nas and takes nas out of the
+// config.
+func freeFromHubAfterALossOnADrive(t *testing.T, f *hubFixture) {
 	t.Helper()
 	withHub := string(readTestFile(t, f.configPath))
 	root := filepath.Join(t.TempDir(), "usb")
@@ -53,24 +81,145 @@ func freeFromHubAfterALossOnADrive(t *testing.T, f *hubFixture, keepDrive bool) 
 	f.fails("verify", "usb")
 	f.run("verify", "ack", "usb")
 
-	if keepDrive {
-		withHub += drive
-	}
 	writeTestFile(t, f.configPath, withHub)
 	f.run("sync", "pics")
 	f.run("offload", "pics", "a.txt")
-
-	gone := withoutNas(withHub)
-	if keepDrive {
-		gone += drive
-	}
-	writeTestFile(t, f.configPath, gone)
+	writeTestFile(t, f.configPath, withoutNas(withHub))
 }
 
 // withoutNas is a hubFixture config as it reads once nas has left it.
 func withoutNas(config string) string {
 	config, _, _ = strings.Cut(config, "[nodes.nas]")
 	return strings.Replace(config, "sync_to = [\"nas\"]\noffload_requires = [\"nas\"]\n", "", 1)
+}
+
+// withoutDestination is a config as it reads once its volumes and the
+// destination have parted.
+func withoutDestination(t *testing.T, configPath, name string) {
+	t.Helper()
+	config := string(readTestFile(t, configPath))
+	before, table, _ := strings.Cut(config, "[destinations."+name+"]")
+	_, volumes, found := strings.Cut(table, "[volumes.")
+	if !found {
+		t.Fatalf("no volume after destination %q:\n%s", name, config)
+	}
+	quoted := fmt.Sprintf("[%q]\n", name)
+	config = strings.NewReplacer("sync_to = "+quoted, "", "offload_requires = "+quoted, "").Replace(before + "[volumes." + volumes)
+	writeTestFile(t, configPath, config)
+}
+
+func TestCLITombstoneAfterTheDestinationForgotTheFile(t *testing.T) {
+	for name, forget := range map[string]func(t *testing.T, m lostMachine){
+		"reset": func(t *testing.T, m lostMachine) {
+			out := runCLI(t, "--config", m.cfgPath, "destination", "reset", "backup", "--yes", "--forget-offloaded")
+			wantContains(t, out, "To accept that these files are gone forever: `squirrel tombstone docs`\n")
+			m.indexAndSync(t, "--init")
+		},
+		"left the config": func(t *testing.T, m lostMachine) { withoutDestination(t, m.cfgPath, "backup") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newMachine(t, "layout = \"packed\"\nencrypted = false\n", "docs")
+			m.indexAndSync(t, "--init")
+			runCLI(t, "--config", m.cfgPath, "offload", "docs", "a.txt")
+			forget(t, m)
+			out, _ := runCLIExpectErr(t, "--config", m.cfgPath, "status")
+			wantContains(t, out, "1 offloaded file has no proven copy (a.txt)", "overall: amber")
+
+			runCLI(t, "--config", m.cfgPath, "tombstone", "docs", "a.txt")
+
+			wantContains(t, runCLI(t, "--config", m.cfgPath, "status"), "1 offloaded file is gone forever", "overall: green")
+		})
+	}
+}
+
+// A file whose last good check still counts is safe: naming it changes nothing,
+// and one wrong path keeps every other file from getting a tombstone.
+func TestCLITombstoneRefusesAPathWithoutALostFile(t *testing.T) {
+	m := setupMirrorCLI(t, map[string]string{"a.txt": "hello", "b.txt": "other"})
+	m.run(t, "offload", "pics", ".")
+	refused := func(named ...string) {
+		t.Helper()
+		_, err := runCLIExpectErr(t, append([]string{"--config", m.config, "tombstone", "pics"}, named...)...)
+		want := "no offloaded file without a proven copy is at " + named[len(named)-1] + ", so nothing was changed"
+		if err.Error() != want {
+			t.Errorf("tombstone %v = %q, want %q", named, err, want)
+		}
+	}
+	if err := os.Rename(m.mirror, m.mirror+"-unplugged"); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = runCLIExpectErr(t, "--config", m.config, "verify", "usb")
+	out, _ := runCLIExpectErr(t, "--config", m.config, "status")
+	wantContains(t, out, "connect it and run `squirrel verify usb`. If it is broken for good, `squirrel destination reset usb --dry-run` lists what would be given up.")
+	wantContains(t, m.run(t, "tombstone", "pics"), "No offloaded file of pics is without a proven copy.")
+	refused("a.txt")
+
+	if err := os.Rename(m.mirror+"-unplugged", m.mirror); err != nil {
+		t.Fatal(err)
+	}
+	m.loseCopy(t)
+	refused("b.txt")
+	refused("a.txt", "b.txt")
+	refused("a.txt", "c.txt")
+	requireLacks(t, m.run(t, "tombstone", "pics"), "which you accepted")
+}
+
+func TestCLITombstoneStopsCountingOnceTheCopyCameBack(t *testing.T) {
+	for name, after := range map[string]func(t *testing.T, m mirrorCLI, move func()){
+		"and was lost again": func(t *testing.T, m mirrorCLI, moveAside func()) {
+			moveAside()
+			_, _ = runCLIExpectErr(t, "--config", m.config, "verify", "usb")
+		},
+		"and the destination left the config": func(t *testing.T, m mirrorCLI, _ func()) {
+			withoutDestination(t, m.config, "usb")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := setupMirrorCLI(t, map[string]string{"a.txt": "hello", "b.txt": "other"})
+			m.offload(t)
+			stored, aside := filepath.Join(m.mirror, "pics", "a.txt"), filepath.Join(t.TempDir(), "a.txt")
+			move := func(from, to string) {
+				if err := os.Rename(from, to); err != nil {
+					t.Fatal(err)
+				}
+			}
+			move(stored, aside)
+			_, _ = runCLIExpectErr(t, "--config", m.config, "verify", "usb")
+			m.run(t, "tombstone", "pics", "a.txt")
+			move(aside, stored)
+			m.run(t, "verify", "usb")
+
+			after(t, m, func() { move(stored, aside) })
+
+			out, _ := runCLIExpectErr(t, "--config", m.config, "status")
+			wantContains(t, out, "1 offloaded file has no proven copy (a.txt)")
+			requireLacks(t, out, "which you accepted")
+		})
+	}
+}
+
+// A drive that was out of the config at the time still counts for a loss found
+// there afterwards.
+func TestCLITombstoneStopsCountingAfterALossFoundLater(t *testing.T) {
+	m := setupMirrorCLI(t, map[string]string{"a.txt": "hello", "b.txt": "other"}, "spare")
+	m.run(t, "verify", "spare")
+	m.offload(t)
+	both := string(readTestFile(t, m.config))
+	before, table, _ := strings.Cut(both, "[destinations.spare]")
+	_, volumes, _ := strings.Cut(table, "[volumes.")
+	writeTestFile(t, m.config, strings.Replace(before+"[volumes."+volumes, `, "spare"`, "", 1))
+	m.loseCopy(t)
+	m.run(t, "tombstone", "pics", "a.txt")
+
+	writeTestFile(t, m.config, both)
+	if err := os.Remove(filepath.Join(filepath.Dir(m.mirror), "spare", "pics", "a.txt")); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = runCLIExpectErr(t, "--config", m.config, "verify", "spare")
+
+	out, _ := runCLIExpectErr(t, "--config", m.config, "status")
+	wantContains(t, out, "1 offloaded file has no proven copy (a.txt)")
+	requireLacks(t, out, "which you accepted")
 }
 
 // The only copy lost stays named after its alarm ended, until it has a
@@ -81,7 +230,7 @@ func TestCLITombstoneCountsForTheOffloadItWasPlacedFor(t *testing.T) {
 	nasConfig := filepath.Join(dir, "nas.toml")
 	writeTestFile(t, nasConfig, fmt.Sprintf("db = %q\nnode_name = \"nas\"\n[volumes.pics]\npath = %q\n",
 		filepath.Join(dir, "nas.db"), f.hubs))
-	loseAndAck := func() {
+	loseAndEndTheAlarm := func() {
 		f.free("a.txt")
 		f.hubRemoves("a.txt")
 		runCLI(t, "--config", nasConfig, "index", "pics")
@@ -90,14 +239,15 @@ func TestCLITombstoneCountsForTheOffloadItWasPlacedFor(t *testing.T) {
 		f.run("verify", "nas")
 	}
 	wantAmber := func() {
+		t.Helper()
 		out := f.fails("status")
 		requireContains(t, out, "1 offloaded file has no proven copy (a.txt)", "overall: amber")
-		requireLacks(t, out, "accepted")
+		requireLacks(t, out, "which you accepted")
 	}
 
-	loseAndAck()
+	loseAndEndTheAlarm()
 	wantAmber()
-	requireContains(t, f.run("tombstone", "pics", "--yes"), "1 offloaded file of pics has a tombstone now:", "a.txt")
+	f.run("tombstone", "pics", "a.txt")
 	wantGoneFile(t, f.run("status"))
 
 	f.free("a.txt")
@@ -106,66 +256,55 @@ func TestCLITombstoneCountsForTheOffloadItWasPlacedFor(t *testing.T) {
 	wantAmber()
 	writeTestFile(t, f.configPath, config)
 
-	loseAndAck()
+	loseAndEndTheAlarm()
 	wantAmber()
-	requireContains(t, f.run("tombstone", "pics"), "no longer counts")
-	f.run("tombstone", "pics", "--yes")
+	f.run("tombstone", "pics", ".")
 	wantGoneFile(t, f.run("status"))
 }
 
-// A tombstone for the only copy a mirror lost ends the alarm, and the next
-// check turns status green.
-func TestCLITombstoneEndsAnAlarmAboutNothingElse(t *testing.T) {
+// A tombstone is about status alone: offload frees and refuses what it did
+// before, and no file goes anywhere.
+func TestCLITombstoneLeavesOffloadAndEveryFileAlone(t *testing.T) {
 	m := setupMirrorCLI(t, map[string]string{"a.txt": "hello", "b.txt": "other"})
 	m.offload(t)
 	m.loseCopy(t)
-
-	wantContains(t, m.run(t, "tombstone", "pics", "--yes"), "usb is no longer in alarm", "run `squirrel verify usb`")
-	m.run(t, "verify", "usb")
-	wantGoneFile(t, m.run(t, "status"))
-}
-
-// On a packed destination the alarm ends only where every file in the lost pack
-// has a tombstone.
-func TestCLITombstoneAndALostPack(t *testing.T) {
-	for name, tc := range map[string]struct{ offload, says string }{
-		"every file offloaded":     {".", "backup is no longer in alarm, but it has no copy left"},
-		"one file still on a disk": {"a.txt", "backup stays in alarm: it also lost copies of files without a tombstone"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			m := newMachine(t, "layout = \"packed\"\nencrypted = false\n", "docs")
-			m.indexAndSync(t, "--init")
-			runCLI(t, "--config", m.cfgPath, "offload", "docs", tc.offload)
-			m.loseObjectsAndPacks(t)
-			_, _ = runCLIExpectErr(t, "--config", m.cfgPath, "verify", "backup")
-
-			wantContains(t, runCLI(t, "--config", m.cfgPath, "tombstone", "docs", "--yes"), tc.says)
-		})
+	plan := func() string { return m.run(t, "offload", "pics", ".", "--dry-run", "--per-file") }
+	stored := func() (files []string) {
+		for _, root := range []string{m.volume, m.mirror} {
+			if err := filepath.WalkDir(root, func(path string, _ fs.DirEntry, err error) error {
+				files = append(files, path)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return files
 	}
+	wantPlan, wantFiles := plan(), stored()
+
+	m.run(t, "tombstone", "pics", "a.txt")
+
+	if got := plan(); got != wantPlan {
+		t.Errorf("offload plan changed:\n%s\nwas:\n%s", got, wantPlan)
+	}
+	if got := stored(); !slices.Equal(got, wantFiles) {
+		t.Errorf("files = %v, want %v", got, wantFiles)
+	}
+	writeTestFile(t, filepath.Join(m.volume, "copy.txt"), "hello")
+	m.run(t, "index", "pics")
+	wantContains(t, plan(), "copy.txt", "not_durable=1")
 }
 
-// A tombstone for the only copy a machine lost ends that machine's alarm, and
-// the next check turns status green.
-func TestCLITombstoneEndsTheAlarmOfAMachine(t *testing.T) {
-	f := newHubFixture(t)
-	f.free("a.txt")
-	f.hubRemoves("a.txt")
-	f.fails("verify", "nas")
-
-	requireContains(t, f.run("tombstone", "pics", "--yes"), "nas is no longer in alarm")
-	f.run("verify", "nas")
-	wantGoneFile(t, f.run("status"))
-}
-
-// A mirror that lost its only file has nothing a check could confirm, so the
-// output names the reset.
-func TestCLITombstoneOnAMirrorThatHasNoCopyLeft(t *testing.T) {
-	m := setupMirrorCLI(t, map[string]string{"a.txt": "hello"})
+func TestCLIDestinationResetLeavesOutATombstonedFile(t *testing.T) {
+	m := setupMirrorCLI(t, map[string]string{"a.txt": "hello", "b.txt": "other"})
 	m.offload(t)
 	m.loseCopy(t)
+	reset := []string{"--config", m.config, "destination", "reset", "usb", "--yes"}
+	if _, err := runCLIExpectErr(t, reset...); !strings.Contains(err.Error(), "it would forget 1 offloaded file(s)") {
+		t.Fatalf("reset before the tombstone = %v", err)
+	}
 
-	wantContains(t, m.run(t, "tombstone", "pics", "--yes"),
-		"usb is no longer in alarm, but it has no copy left. Run `squirrel destination reset usb --dry-run`")
-	m.run(t, "destination", "reset", "usb", "--yes")
-	wantContains(t, m.run(t, "tombstone", "pics"), "1 offloaded file of pics is gone forever:", "a.txt")
+	m.run(t, "tombstone", "pics", "a.txt")
+
+	requireLacks(t, runCLI(t, reset...), "may be on")
 }

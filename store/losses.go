@@ -151,15 +151,12 @@ func acknowledgeLossesTx(ctx context.Context, tx *sql.Tx, destination string) ([
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM remote_paths rp WHERE `+unshownLostFilter+`)`, destination).Scan(&unshown); err != nil {
 		return nil, fmt.Errorf("look up the lost mirror copies of %q: %w", destination, err)
 	}
-	if unreported || unshown {
-		return nil, ErrUnreportedLoss
-	}
 	atNs := NowNs()
 	freed, unreportedFreed, err := acknowledgeFreedLossesTx(ctx, tx, destination, atNs)
 	if err != nil {
 		return nil, err
 	}
-	if unreportedFreed {
+	if unreported || unshown || unreportedFreed {
 		return nil, ErrUnreportedLoss
 	}
 	copies, err := queryStoredRemotePaths(ctx, tx, uncoveredLostFilter, destination)

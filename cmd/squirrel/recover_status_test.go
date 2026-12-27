@@ -212,7 +212,7 @@ func TestVerifyAfterRecoverThatFindsALoss(t *testing.T) {
 
 			runCLI(t, m.args("verify", "other")...)
 			m.checkFreedFolder(t, "amber", "1 offloaded file has no proven copy (a.txt)")
-			wantContains(t, runCLI(t, m.args("tombstone", "w", "--yes")...), "1 offloaded file of w has a tombstone now:", "a.txt")
+			wantContains(t, runCLI(t, m.args("tombstone", "w", "a.txt")...), "1 offloaded file of w has a tombstone now:", "a.txt")
 			colour := "amber"
 			if tc.findingEnds {
 				colour = "green"

@@ -51,13 +51,13 @@ Every squirrel command belongs to one of two families:
 
 - **Change**: edit config, `sync --init`, `offload`, `restore`,
   `--allow-rewind`, `destination reset`, `db restore`, `agent cert`,
-  `node pair`, `key new`, `key check`. Deliberate, human-driven, often irreversible — these
+  `node pair`, `key new`, `key check`, `tombstone <volume> <path>`. Deliberate, human-driven, often irreversible — these
   *should* be explicit typed acts, and should feel weighty
   (confirmations, dry-runs, loud reporting).
 - **Introspection**: `tui`, `status`, `runs`, `query`, `volumes`,
   `hooks`, `conflicts`, `config check`, `peer-sync history`,
-  `db schema`, `db check`. Safe at any time, instant, and never mutate
-  anything.
+  `db schema`, `db check`, `tombstone <volume>`. Safe at any time, instant, and
+  never mutate anything.
 
 A command that is neither — a routine operation the agent should have
 run — indicates a missing cadence, not a missing habit.
