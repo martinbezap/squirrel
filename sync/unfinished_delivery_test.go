@@ -191,7 +191,7 @@ func (p *peerWord) lapSendsBlocked(t *testing.T) {
 
 // setupDropped has old.txt on nas, on the laptop and at offsite, and then a
 // sync which delivers small.txt and loses the connection before big.bin.
-func setupDropped(t *testing.T) (*peerWord, *losingNas) {
+func setupDropped(t *testing.T) *peerWord {
 	t.Helper()
 	p := setupPeerWord(t)
 	nas := p.loseNasAt(t, "a big film")
@@ -206,7 +206,7 @@ func setupDropped(t *testing.T) (*peerWord, *losingNas) {
 		t.Fatal("the sync went through a lost connection")
 	}
 	nas.lost.Store(false)
-	return p, nas
+	return p
 }
 
 func TestAPushClaimsNothingOfAPartialSync(t *testing.T) {
@@ -226,7 +226,7 @@ func TestAPushClaimsNothingOfAPartialSync(t *testing.T) {
 }
 
 func TestAPartialSyncAfterADroppedOneClaimsNeither(t *testing.T) {
-	p, _ := setupDropped(t)
+	p := setupDropped(t)
 	p.blockDocs(t)
 	p.lapHas(t, "next.txt", "next photo")
 	p.lapSendsBlocked(t)
@@ -234,7 +234,7 @@ func TestAPartialSyncAfterADroppedOneClaimsNeither(t *testing.T) {
 }
 
 func TestAMovedFileOfADroppedSyncStaysUnclaimed(t *testing.T) {
-	p, _ := setupDropped(t)
+	p := setupDropped(t)
 	p.blockDocs(t)
 	p.lapSendsBlocked(t)
 	if err := os.Rename(filepath.Join(p.nasVol.Path, "small.txt"), filepath.Join(p.nasVol.Path, "moved.txt")); err != nil {
