@@ -77,6 +77,21 @@ func withdrawProofOfCopy(ctx context.Context, path, note string) (int64, error) 
 	return runID, nil
 }
 
+// LeaveAsOneFile moves everything written to the index at path, which nothing
+// else has open, into its main file. An index it can't read keeps all its files
+// as they are.
+func LeaveAsOneFile(path string) error {
+	if _, err := PreflightCheckSnapshot(context.Background(), path); err != nil {
+		return err
+	}
+	db, err := openSQLite(path)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	return leaveAsOneFile(context.Background(), db)
+}
+
 // leaveAsOneFile moves everything written to the copy into its main file, the
 // only one that is installed. Closing a connection skips that without saying so
 // while another one has the file open.

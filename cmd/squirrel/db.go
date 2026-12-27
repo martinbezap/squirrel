@@ -251,7 +251,10 @@ func installIndex(staged, live string) (preRestore string, err error) {
 	if err = os.Rename(staged, live); err != nil {
 		err = fmt.Errorf("replace live DB with snapshot: %w", err)
 	} else if err = store.UpgradeIndexCopy(live); err != nil {
-		removeIndexCopy(live)
+		removeSideFiles(live)
+		if preRestore == "" {
+			_ = os.Remove(live)
+		}
 		err = fmt.Errorf("the installed index did not open: %w", err)
 	}
 	if err != nil {
@@ -285,6 +288,10 @@ func stageSnapshot(ctx context.Context, snapshotAbs, liveAbs, note string) (stri
 
 func removeIndexCopy(path string) {
 	_ = os.Remove(path)
+	removeSideFiles(path)
+}
+
+func removeSideFiles(path string) {
 	for _, suffix := range dbSidecarSuffixes {
 		_ = os.Remove(path + suffix)
 	}
@@ -294,15 +301,14 @@ func removeIndexCopy(path string) {
 // path would replay into whatever DB takes that path next.
 var dbSidecarSuffixes = []string{"-wal", "-shm", "-journal"}
 
-// preserveLiveDB clears the live database path before a restore overwrites
-// it. The main file (when present) is renamed aside to
-// "<liveAbs>.pre-restore-<unixnano>" so a wrong restore is recoverable,
-// and its sidecars move with it, keeping the preserved copy's
-// full state. Any sidecar without a main file (an orphan from a crash or
-// manual move) is removed instead — leaving it would let the incoming
-// snapshot replay a stale WAL. The timestamp follows how snapshot
-// filenames are stamped elsewhere. Returns the preserved main-file path,
-// or "" when no main live DB existed.
+// preserveLiveDB keeps the index at liveAbs under
+// "<liveAbs>.pre-restore-<unixnano>", so that a wrong restore is recoverable,
+// and returns that path, or "" where there was no index. It moves the index into
+// one file and keeps that file by a hard link, so it stays at liveAbs until the
+// new one is renamed over it. An index that can't be moved into one file, or a
+// disk without hard links, has the index and its side files renamed aside. A
+// side file without an index is removed, so the incoming snapshot can't replay
+// it. The timestamp follows how snapshot filenames are stamped elsewhere.
 //
 // Preserved copies are kept indefinitely — no rotation matches their
 // name — so an operator who restores repeatedly reaps them by hand.
@@ -323,6 +329,9 @@ func preserveLiveDB(liveAbs string) (string, error) {
 		return "", nil
 	}
 	preRestore := fmt.Sprintf("%s.pre-restore-%d", liveAbs, time.Now().UTC().UnixNano())
+	if store.LeaveAsOneFile(liveAbs) == nil && os.Link(liveAbs, preRestore) == nil {
+		return preRestore, nil
+	}
 	if err := os.Rename(liveAbs, preRestore); err != nil {
 		return "", fmt.Errorf("preserve live DB: %w", err)
 	}
@@ -337,7 +346,8 @@ func preserveLiveDB(liveAbs string) (string, error) {
 
 // rollbackLiveDB moves a preserved DB (and its sidecars) back to liveAbs after
 // a later step fails, so a failed restore leaves the live DB where it started.
-// preRestore is "" where there was none. Its error names where the old one is.
+// preRestore is "" where there was none. Where it is a second name of liveAbs,
+// that name is removed. Its error names where the old one is.
 func rollbackLiveDB(preRestore, liveAbs string) error {
 	if preRestore == "" {
 		return nil
@@ -347,6 +357,7 @@ func rollbackLiveDB(preRestore, liveAbs string) error {
 			return fmt.Errorf("the old index could not be put back: rename the files %s* to %s*: %w", preRestore, liveAbs, err)
 		}
 	}
+	_ = os.Remove(preRestore)
 	return nil
 }
 
