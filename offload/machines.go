@@ -132,7 +132,7 @@ func notHeldFailure(target, why string) Failure {
 		Detail:  why,
 	}
 	if why == syncproto.HeldWhyFreeing {
-		f.Summary = fmt.Sprintf("%s says it is freeing files of this volume, so nothing is freed on its proof", target)
+		f.Summary = fmt.Sprintf("%s says it is offloading files of this volume, so nothing is freed on its proof", target)
 		f.Advice = fmt.Sprintf(`run offload again when that has ended; if %s runs none, its endpoint leads to this machine, or a stopped run is open there (see "squirrel runs fail")`, target)
 	}
 	return f

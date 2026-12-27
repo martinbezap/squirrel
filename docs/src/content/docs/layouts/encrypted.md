@@ -52,8 +52,9 @@ A root holds either clear or encrypted files. Squirrel refuses a root that holds
 clear files for an encrypted destination, and an encrypted root for a destination
 without `encrypted = true`. To encrypt what a clear destination holds, declare a
 new destination under a new name, with a new root, and sync to it. Restore
-offloaded files before you remove the old destination: only it holds them. Do
-not change the old one in place, and do not reset it.
+offloaded files, removed here to free up space, before you remove the old
+destination: only it holds them. Do not change the old one in place, and do not
+reset it.
 
 ## The key file and the kit
 

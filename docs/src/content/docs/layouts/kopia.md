@@ -73,7 +73,7 @@ kopia --config-file ~/.squirrel/kopia-mirror.config snapshot restore <snapshot i
 ```
 
 The snapshot id is the value starting with `k` in the list. A file you
-offloaded is only in snapshots taken before you did, so pick one of those, and
+offloaded, removed here to free up space, is only in snapshots taken before you did, so pick one of those, and
 do it soon: kopia removes old snapshots by its own rules. Then run
 `squirrel index <volume>`.
 

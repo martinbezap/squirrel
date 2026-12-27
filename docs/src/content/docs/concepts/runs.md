@@ -18,8 +18,8 @@ retention is explicit and operator-driven only.
 This means the run history grows over time — that is intentional. It is the
 record of what squirrel did to your data, and it is the evidence behind the
 [offload durability gate](/squirrel/guides/offloading/): content with origin
-`(node, run)` is only offloaded once a target's recorded durability vector covers
-that run.
+`(node, run)` is only offloaded, that is removed here to free up space, once a
+target's recorded durability vector covers that run.
 
 ## Listing runs
 

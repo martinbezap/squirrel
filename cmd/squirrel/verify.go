@@ -30,7 +30,7 @@ import (
 func newVerifyCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "verify [<destination or machine>]",
-		Short: "Re-check recorded offsite copies, and the files freed on a machine's word",
+		Short: "Re-check recorded offsite copies, and the files offloaded on a machine's word",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			destName := ""

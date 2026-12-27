@@ -252,19 +252,19 @@ each destination the installed index had a push to and records a copy on reads
   usb: not checked since the index was restored from a snapshot 2h ago: run `squirrel verify usb`
 ```
 
-A destination that holds [freed files](/squirrel/guides/offloading/#the-copies-of-freed-files-are-checked)
-of the volume reads `unverified`, and amber, once it has had no successful check
-for `verify_warn_after` (30 days by default), counted from the volume's first
-sync there where that is later:
+A destination that holds [offloaded files](/squirrel/guides/offloading/#the-copies-of-offloaded-files-are-checked),
+removed here to free up space, of the volume reads `unverified`, and amber, once
+it has had no successful check for `verify_warn_after` (30 days by default),
+counted from the volume's first sync there where that is later:
 
 ```
-  usb: holds freed files, last successful check 34d ago: run `squirrel verify usb`
-  archive: holds freed files and has had no successful check yet: run `squirrel verify archive`
+  usb: holds offloaded files, last successful check 34d ago: run `squirrel verify usb`
+  archive: holds offloaded files and has had no successful check yet: run `squirrel verify archive`
 ```
 
-The same holds for a machine under `[nodes]` on whose word files were freed,
-counted from the first `offload` that freed one. A
-[freed file it lost](/squirrel/guides/verification/#a-machine-lost-a-freed-file)
+The same holds for a machine under `[nodes]` on whose word files were
+offloaded, counted from the first `offload` that offloaded one. An
+[offloaded file it lost](/squirrel/guides/verification/#a-machine-lost-an-offloaded-file)
 turns the volume red, and the line under the grid names the file.
 
 A destination or machine with a standing
@@ -350,17 +350,17 @@ machine has never seen), **diverged** (both), or **unknown**. `MISSING` counts:
   lost pack refuses every sync, so the file stays counted there until `verify`
   finds the copy back, or a [`destination reset`](#squirrel-destination-reset)
   lets a sync upload it again.
-- A freed file that a destination in the config has no record of, or only a lost
+- An offloaded file that a destination in the config has no record of, or only a lost
   one. A kopia repository and a machine keep no record per file. They hold a
-  freed file when their recorded coverage reaches it and a successful sync of the
+  offloaded file when their recorded coverage reaches it and a successful sync of the
   whole folder there, from this machine, ran while the file was here: it started
-  after the run that brought the file had ended, and before the run that freed
+  after the run that brought the file had ended, and before the run that offloaded
   it. A sync from before a [`destination reset`](#squirrel-destination-reset)
-  doesn't count. For a file that was freed, copied back and freed again, a sync
+  doesn't count. For a file that was offloaded, copied back and offloaded again, a sync
   while it was away counts too, because the index keeps only its first
-  appearance and its last freeing. A file that a machine sent here is not missing
+  appearance and its last offload. A file that a machine sent here is not missing
   there. A
-  destination added after files were freed never gets them, so it reads `behind`
+  destination added after files were offloaded never gets them, so it reads `behind`
   with their number. `behind` alone turns no light.
 
 A `MISSING` of `—` is not zero: it means nothing here records what that place
@@ -369,7 +369,7 @@ for a destination that has recorded no durability for this volume yet, or whose
 record [`recover`](#squirrel-recover) or [`db restore`](#squirrel-db-restore)
 stopped counting.
 
-A freed file that no configured destination or machine is proven to hold gets a
+An offloaded file that no configured destination or machine is proven to hold gets a
 line under the block, and holds the volume at amber:
 
 ```
@@ -381,7 +381,7 @@ A destination holds a file when a verified record there counts for
 folder there, from this machine, ran while the file was here, as above. That is
 this machine's record of the sync, so a file deleted on the other machine since
 then still counts. A file that the machine sent here takes such a sync too,
-because the machine may have freed it since. A machine that a check found
+because the machine may have offloaded it since. A machine that a check found
 without the file no longer counts. A file on this machine with the same content
 counts too.
 
@@ -419,7 +419,7 @@ check without parsing the grid:
 | Exit | Level | Meaning |
 |---|---|---|
 | `0` | green / neutral | Caught up within cadence and durable where policy requires; nothing to report. |
-| `1` | amber | Not caught up yet, needs a one-time bootstrap, a sync was interrupted, `offload` would refuse a file on a required target, the agent's config has drifted from the file on disk, the key file needs attention, a destination's or machine's last `verify` did not succeed, a destination has not been verified since `recover` or `db restore`, a destination or machine that holds freed files has had no successful check for `verify_warn_after`, a freed file has no proven copy and no accepted loss, or a volume was never indexed, its folder is missing or not the one indexed, or its `path` differs from the index. Recoverable and expected. |
+| `1` | amber | Not caught up yet, needs a one-time bootstrap, a sync was interrupted, `offload` would refuse a file on a required target, the agent's config has drifted from the file on disk, the key file needs attention, a destination's or machine's last `verify` did not succeed, a destination has not been verified since `recover` or `db restore`, a destination or machine that holds offloaded files has had no successful check for `verify_warn_after`, an offloaded file has no proven copy and no accepted loss, or a volume was never indexed, its folder is missing or not the one indexed, or its `path` differs from the index. Recoverable and expected. |
 | `2` | red | A latched alarm, a failed or regressed sync, or a pair far past its cadence. |
 
 Passing a volume name scopes both the grid and the exit code to that volume, so
@@ -432,7 +432,7 @@ facts from the same query layer — see [Terminal UI](/squirrel/guides/tui/).
 
 ## squirrel verify
 
-**Re-check what squirrel recorded storing on a destination: objects and packs against their upload fingerprints, a mirror's copies by size and mtime, and on a local disk the unverified ones and a rotating tenth of the rest by BLAKE3. For a machine, ask whether it still holds the files freed on its word.**
+**Re-check what squirrel recorded storing on a destination: objects and packs against their upload fingerprints, a mirror's copies by size and mtime, and on a local disk the unverified ones and a rotating tenth of the rest by BLAKE3. For a machine, ask whether it still holds the files offloaded on its word.**
 
 ```
 squirrel verify [<destination or machine>]
@@ -440,9 +440,9 @@ squirrel verify [<destination or machine>]
 
 Optional single positional. If omitted, verifies every `local` and `sftp`
 destination and every machine under `[nodes]` in config (sorted). A machine
-[is asked about the files freed on its word](/squirrel/guides/verification/#a-machine-lost-a-freed-file):
+[is asked about the files offloaded on its word](/squirrel/guides/verification/#a-machine-lost-an-offloaded-file):
 one that lacks any raises its alarm and fails the pass, and where no file was
-freed on its word the command says that there is nothing to check.
+offloaded on its word the command says that there is nothing to check.
 Naming a `kopia` destination is an error:
 squirrel keeps no records of what kopia stored, and kopia verifies its repository
 on every sync. No flags. See
@@ -572,7 +572,7 @@ key that is missing. See
 | Flag | Default | Meaning |
 |---|---|---|
 | `--older-than` | — | Only files whose indexed mtime is older than this duration (Go durations like `720h`, or whole days like `90d`). |
-| `--dry-run` | `false` | Report what would be freed now, looking at each required destination and asking each required node, without deleting anything. |
+| `--dry-run` | `false` | Report what would be offloaded now, looking at each required destination and asking each required node, without deleting anything. |
 | `--per-file` | `false` | Also list every blocked file with its own gate reasons; refusals are aggregated by target and cause otherwise. |
 | `--dangerously-trust-last-sync` | `false` | Look at no destination and ask no node: go by the records alone. A loss there since the last sync then deletes the last copy. The output names every target nobody looked at and the age of its last sync, before the first file goes. |
 

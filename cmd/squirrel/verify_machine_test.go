@@ -113,7 +113,7 @@ func TestCLIVerifyNoticesAFreedFileTheHubLost(t *testing.T) {
 	writeTestFile(t, filepath.Join(f.laptop, "kept.txt"), "stays on the laptop")
 	f.free("a.txt")
 	f.free("b.txt")
-	requireContains(t, f.run("verify", "nas"), "verify nas: run=", "freed=2 held=2 lost=0")
+	requireContains(t, f.run("verify", "nas"), "verify nas: run=", "offloaded=2 held=2 lost=0")
 
 	f.hubRemoves("a.txt")
 	out := f.fails("verify", "nas")

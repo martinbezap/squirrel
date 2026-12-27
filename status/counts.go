@@ -235,7 +235,7 @@ func (c *Counts) countUnheld(ctx context.Context, s *store.Store, cfg *config.Co
 		KeyRefusal:   refusal,
 	})
 	if err != nil {
-		return fmt.Errorf("find the freed files nothing holds: %w", err)
+		return fmt.Errorf("find the offloaded files nothing holds: %w", err)
 	}
 	for _, u := range unheld {
 		if u.TombstonedAtNs != 0 {

@@ -88,7 +88,7 @@ has the ways back, and what to restore before you reset the destination.
 
 After [`squirrel destination reset`](/squirrel/guides/recovery/#resetting-a-wrecked-destination)
 on a root that kept its files, the next sync therefore sends and records every
-present file again; offloaded files are not sent. Small files are bundled anew: a bundle identical to an earlier
+present file again; offloaded files, removed here to free up space, are not sent. Small files are bundled anew: a bundle identical to an earlier
 pack takes the same name, and any other lands as a new pack beside the old ones.
 After a damaged or missing object or pack, follow
 [Repairing a lost object or pack](/squirrel/guides/verification/#repairing-a-lost-object-or-pack).

@@ -112,7 +112,7 @@ func (r *peerSyncRouter) heldByIndex(ctx context.Context, volumeID int64, files 
 		case err != nil:
 			return nil, fmt.Errorf("lookup %s: %w", f.Path, err)
 		case row.Status == store.StatusOffloaded:
-			answers[i] = notHeld("it freed the file itself")
+			answers[i] = notHeld("it offloaded the file itself")
 		case row.Status != store.StatusPresent:
 			answers[i] = notHeld("its index marks the file missing")
 		case !bytes.Equal(row.Blake3, digests[i]):

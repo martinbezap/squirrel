@@ -1,13 +1,14 @@
 ---
 title: Offsite verification
-description: squirrel verify re-checks what squirrel stored — packed objects and packs by their fingerprint, a mirror's copies by size and mtime, and on a local disk by BLAKE3, and asks a machine whether it still holds the files freed on its word.
+description: squirrel verify re-checks what squirrel stored — packed objects and packs by their fingerprint, a mirror's copies by size and mtime, and on a local disk by BLAKE3, and asks a machine whether it still holds the files offloaded on its word.
 ---
 
 A copy that was good when it landed can rot, be changed or disappear.
 `squirrel verify` checks a destination again, long after the push, and
-[asks a machine](#a-machine-lost-a-freed-file) whether it still holds what you
-freed because it had it. The agent also runs it by itself: see
-[how the copies of freed files are checked](/squirrel/guides/offloading/#the-copies-of-freed-files-are-checked).
+[asks a machine](#a-machine-lost-an-offloaded-file) whether it still holds your
+offloaded files: the ones removed here to free up space because it had them. The
+agent also runs it by itself: see
+[how the copies of offloaded files are checked](/squirrel/guides/offloading/#the-copies-of-offloaded-files-are-checked).
 
 ```sh
 squirrel verify archive
@@ -49,7 +50,7 @@ Leave these files in place.
 | Packed, `sftp` without one | only that every recorded file is still listed, **not what it holds** |
 | Mirror, `local` | every copy's size and mtime, every unverified copy read back, and a tenth of the stored bytes besides |
 | Mirror, `sftp` | every copy's size and mtime |
-| Machine | that it still holds each file freed on its word, by its index and the size and mtime on its disk |
+| Machine | that it still holds each file offloaded on its word, by its index and the size and mtime on its disk |
 
 ## Fingerprints
 
@@ -333,7 +334,7 @@ after the sync. For a machine under `[nodes]`, run `squirrel sync --to <name>`.
 Both commands also undo every `verify clear-alarm` of a
 [lost object or pack](#clearing-the-alarm-of-a-lost-object-or-pack), of a lost
 mirror copy and of a
-[freed file a machine lost](#a-machine-lost-a-freed-file), and set aside what
+[offloaded file a machine lost](#a-machine-lost-an-offloaded-file), and set aside what
 earlier checks reported lost: a copy still gone raises the alarm again, and
 `squirrel verify clear-alarm <destination>` ends it once a `verify` has named the
 copy again.
@@ -408,7 +409,7 @@ on the destination that outlives the run. The alarm shows on the TUI dashboard
 and in [`squirrel status`](/squirrel/reference/cli/#squirrel-status) until it is
 dealt with, so a corruption finding cannot scroll away in the runs list while
 later syncs push on as if nothing happened. A
-[freed file that a machine lost](#a-machine-lost-a-freed-file) raises one on the
+[offloaded file that a machine lost](#a-machine-lost-an-offloaded-file) raises one on the
 machine.
 
 A sync of a [mirror](#mirrors) raises it too. It looks at the paths it writes or
@@ -426,7 +427,7 @@ the copy again, there is no alarm yet. Should you then delete or change the file
 the alarm comes with the first sync after an
 [`index`](/squirrel/guides/indexing/) that records it. A `verify clear-alarm` covers
 every loss a finished `verify` has reported, of a file that an `offload` had
-freed, or an `index` had recorded gone or changed, by then, and no later sync
+offloaded, or an `index` had recorded gone or changed, by then, and no later sync
 raises it again. A loss it covered comes back once if you had deleted the
 file and a new one takes its path, if the file was restored and offloaded again
 before a sync wrote it to the mirror, or if its `offload` was killed and the run
@@ -462,7 +463,7 @@ A clean pass leaves the alarm standing, and says why, when:
 
 `verify clear-alarm` ends the alarm, and
 [`status`](/squirrel/reference/cli/#squirrel-status) stays amber while a failed
-`verify` still stands. A freed file that is lost everywhere keeps the folder
+`verify` still stands. An offloaded file that is lost everywhere keeps the folder
 amber until you accept that with
 [`squirrel tombstone`](/squirrel/reference/cli/#squirrel-tombstone). The record
 of a lost copy stays after that, so a later alarm on the same mirror needs a
@@ -528,9 +529,9 @@ A local mirror earns its fingerprints at push time: every copy is flushed to the
 disk, then read back through BLAKE3 before it is committed. An sftp mirror is
 checked by size and mtime alone, and never gates offload.
 
-## A machine lost a freed file
+## A machine lost an offloaded file
 
-[`offload`](/squirrel/guides/offloading/) may have freed a file here because a
+[`offload`](/squirrel/guides/offloading/) may have offloaded a file here because a
 machine under `[nodes]` in `offload_requires` had it. `squirrel verify <machine>`
 asks that machine about every such file, and the
 [agent](/squirrel/guides/agent/) does it once a week, or as `[agent]
@@ -541,7 +542,7 @@ The machine holds a file when its index lists it and it is on the disk there wit
 the recorded size and mtime, at its path or moved to another one of the folder.
 The content is not read, so damage that keeps size and mtime shows once a
 [deep audit](/squirrel/guides/auditing/) on that machine has found it. Where
-another machine edits a freed file, or a file and a folder take each other's
+another machine edits an offloaded file, or a file and a folder take each other's
 place, the machine moves the old version under `.squirrel-history/`, or as a
 conflict under `.squirrel-conflicts/`, and still holds it there. Where that move
 was interrupted, or the disk there ignores case and the new name differs in case
@@ -551,7 +552,7 @@ there.
 A file it no longer holds is printed with the reason, also one that the machine
 offloaded itself. The pass exits non-zero and raises the
 [alarm](#a-mismatch-latches-an-alarm), and `status` names a lost file. A pass
-that can't reach the machine, finds it freeing files, or finds the folder there
+that can't reach the machine, finds it offloading files, or finds the folder there
 without its `.squirrel-volume` marker, fails and raises and ends no alarm. On a
 machine that only receives and never ran an index, the folder has no marker yet,
 so an unmounted disk there looks like lost files; `squirrel index <volume>`
@@ -569,7 +570,7 @@ squirrel sync <volume> --to <machine>
 squirrel verify <machine>
 ```
 
-The restore brings back every file you freed from the folder, so offload again
+The restore brings back every file you offloaded from the folder, so offload again
 afterwards. A damaged file comes back as a
 [conflict](/squirrel/guides/peer-sync/#conflicts-and-the-contested-freeze): the
 machine keeps the damaged bytes under `.squirrel-conflicts/`, and

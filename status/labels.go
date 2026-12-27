@@ -154,7 +154,7 @@ func VerifyFailureLabel(f VerifyFailure) string {
 	next := fmt.Sprintf("run `squirrel verify %s`", f.Destination)
 	switch {
 	case f.FoundLoss && f.Machine:
-		next += `, which names what is lost, and see "A machine lost a freed file" in the verification guide`
+		next += `, which names what is lost, and see "A machine lost an offloaded file" in the verification guide`
 	case f.FoundLoss && f.Mirror:
 		next = `see "A mirror copy is gone or changed" in the verification guide`
 	case f.FoundLoss:
@@ -171,7 +171,7 @@ func overdueLabel(f VerifyFailure) string {
 	if !f.NeverChecked {
 		last = fmt.Sprintf(", last successful check %s ago", HumanAge(f.Ago))
 	}
-	return fmt.Sprintf("%s: holds freed files%s: run `squirrel verify %s`", f.Destination, last, f.Destination)
+	return fmt.Sprintf("%s: holds offloaded files%s: run `squirrel verify %s`", f.Destination, last, f.Destination)
 }
 
 // UntargetedAlarmLabel is the node-wide line for one of the report's

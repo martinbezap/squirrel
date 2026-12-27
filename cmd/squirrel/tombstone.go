@@ -27,9 +27,9 @@ func newTombstoneCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "tombstone <volume> [path...]",
 		Short: "List offloaded files without a proven copy, and accept that they are gone forever",
-		Long: `Without a path, list the offloaded files without a proven copy and those that
-are gone forever. With paths, put a tombstone on each named one, or on every one
-below a named folder; "." names all of them. Nothing is deleted.`,
+		Long: `Without a path, list the offloaded files (removed here to free up space) without
+a proven copy and those gone forever. With paths, put a tombstone on each named
+one, or on every one below a named folder; "." names all. Nothing is deleted.`,
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runTombstone(cmd, args[0], args[1:])

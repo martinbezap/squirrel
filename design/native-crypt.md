@@ -305,7 +305,7 @@ names keys counts only when each of them is in the key file as it is now and in
 the last kit check, also when the config no longer calls the destination
 encrypted; a missing or damaged key file holds none. On a destination the
 config calls encrypted, a record without keys counts for nothing. So a file
-whose keys are there is freed while another's key is lost, and a key that comes
+whose keys are there is offloaded while another's key is lost, and a key that comes
 back counts again once `key check` has recorded it. Another machine's report of
 a destination frees nothing, so it needs no keys, and a machine that takes the
 name of an old encrypted destination is judged as a peer. `status` says how many

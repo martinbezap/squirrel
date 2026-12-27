@@ -151,8 +151,8 @@ func failureLines(v VolumeStatus) string {
 }
 
 const (
-	neverLine  = "disk: holds freed files and has had no successful check yet: run `squirrel verify disk`"
-	line31Days = "disk: holds freed files, last successful check 31d ago: run `squirrel verify disk`"
+	neverLine  = "disk: holds offloaded files and has had no successful check yet: run `squirrel verify disk`"
+	line31Days = "disk: holds offloaded files, last successful check 31d ago: run `squirrel verify disk`"
 )
 
 func TestBuildOverdueCheck(t *testing.T) {
@@ -178,7 +178,7 @@ func TestBuildOverdueCheck(t *testing.T) {
 		{"first sync newer than the check, over the limit", func(f freedFixture) {
 			f.checked(100 * day)
 			f.synced(31 * day)
-		}, "disk: holds freed files, last successful check 100d ago: run `squirrel verify disk`"},
+		}, "disk: holds offloaded files, last successful check 100d ago: run `squirrel verify disk`"},
 		{"a later sync leaves the first one counting", func(f freedFixture) {
 			f.synced(31 * day)
 			f.synced(day)
@@ -186,7 +186,7 @@ func TestBuildOverdueCheck(t *testing.T) {
 		{"checked while the clock was two years ahead", func(f freedFixture) {
 			f.synced(100 * day)
 			f.checked(-730 * day)
-		}, "disk: holds freed files, last successful check 0s ago: run `squirrel verify disk`"},
+		}, "disk: holds offloaded files, last successful check 0s ago: run `squirrel verify disk`"},
 		{"synced while the clock was two years ahead", func(f freedFixture) { f.synced(-730 * day) }, neverLine},
 		{"checked again since the clock was ahead", func(f freedFixture) {
 			f.synced(-730 * day)
@@ -271,7 +271,7 @@ func TestBuildOverdueLeavesAStandingFailureItsLine(t *testing.T) {
 	}
 }
 
-// An amber "disk holds freed files" needs a freed file that "disk" records.
+// An amber "disk holds offloaded files" needs a freed file that "disk" records.
 func TestBuildOverdueNeedsAFreedFileThere(t *testing.T) {
 	ctx := context.Background()
 	mirrorCopy := func(f freedFixture, lost bool, displace bool) {

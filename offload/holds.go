@@ -95,7 +95,7 @@ func (c *Coverage) LoadPushed(ctx context.Context, s *store.Store, volumeID int6
 			continue
 		}
 		if c.pushed[key], err = s.PushedBetween(ctx, volumeID, target, to, key.appeared, reset, key.freed); err != nil {
-			return fmt.Errorf("look for a push of freed files to %q: %w", target, err)
+			return fmt.Errorf("look for a push of offloaded files to %q: %w", target, err)
 		}
 	}
 	return nil

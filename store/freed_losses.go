@@ -75,7 +75,7 @@ func (s *Store) ListFilesFreedOn(ctx context.Context, machine string) ([]FreedOn
 		return f, err
 	}, runs)
 	if err != nil {
-		return nil, fmt.Errorf("list the files freed on %q: %w", machine, err)
+		return nil, fmt.Errorf("list the files offloaded on the word of %q: %w", machine, err)
 	}
 	return files, nil
 }
@@ -108,7 +108,7 @@ func (s *Store) FreedOnWordSince(ctx context.Context, volumeID int64, machine st
 		))
 	`, volumeID, runs).Scan(&atNs)
 	if err != nil {
-		return 0, fmt.Errorf("look for files of volume %d freed on %q: %w", volumeID, machine, err)
+		return 0, fmt.Errorf("look for files of volume %d offloaded on the word of %q: %w", volumeID, machine, err)
 	}
 	if !atNs.Valid {
 		return 0, sql.ErrNoRows

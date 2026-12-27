@@ -29,7 +29,7 @@ renaming the destination across every machine's config.
 A reset gives the record up, so keep it when you can: put the right root or the
 missing files back and run `squirrel verify <destination>`. When that can't be
 done, run `squirrel destination reset <destination>`, which names the offloaded
-files to restore first, with the commands. Then sync each volume with `--init`.
+files, removed here to free up space, to restore first, with the commands. Then sync each volume with `--init`.
 
 ```sh
 squirrel destination reset offsite --dry-run   # preview what would clear
@@ -177,15 +177,16 @@ the same command again before you sync: it fetches what is still missing. Once
 the folder has synced, a repeated restore leaves the files of other machines out
 and warns about them. It brings back everything `nas` has for the folder:
 
-- the files that the old laptop freed, so the new disk needs room for them too;
+- the files that the old laptop offloaded, so the new disk needs room for them
+  too;
 - the files that other machines sent to `nas`, and the files that were deleted
   on `laptop` on purpose, because a sync to a machine never deletes there;
 - its version of a file that the new folder already holds under that name with
   other content. The one on disk moves to `.squirrel-restore-history/run-<id>/`.
 
 A file `nas` can't send, because it is gone or changed on its disk or `nas`
-freed it, is named, and the command doesn't end as a success. For a file that
-`nas` freed, restore the folder on `nas` from a destination, index it there, and
+offloaded it, is named, and the command doesn't end as a success. For a file that
+`nas` offloaded, restore the folder on `nas` from a destination, index it there, and
 run the command again. Files that the index of `nas` records as `missing` are
 only counted.
 
@@ -333,7 +334,7 @@ it, in a volume being restored, `recover` lists it and asks before changing
 anything, with or without `--force`. On yes, that version takes its place and the
 one on disk moves to `.squirrel-restore-history/`.
 
-A freed file whose path got a new file afterwards isn't part of this check, like
+An offloaded file whose path got a new file afterwards isn't part of this check, like
 other old versions: `restore` can't bring it back, and the replaced index kept
 beside the new one still records it.
 
@@ -375,7 +376,7 @@ every volume is restored, renew them:
 
 `status` also stays amber until a `squirrel verify <name>` has finished for each
 destination the installed index had a push to and records a copy on, sftp
-mirrors included, even for a folder whose files are all freed. A `sync` doesn't
+mirrors included, even for a folder whose files are all offloaded. A `sync` doesn't
 end that.
 
 A loss that a `verify clear-alarm` covered, of an object, a pack or a mirror copy,
