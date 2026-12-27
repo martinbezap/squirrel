@@ -154,6 +154,10 @@ func (p *mirrorPass) run(ctx context.Context, rows, lost []store.StoredRemotePat
 	if err != nil {
 		return fmt.Errorf("%w; nothing was checked", err)
 	}
+	// A pass that was interrupted leaves proof whose tombstones it didn't end.
+	if err := p.s.EndTombstones(ctx, p.dest.Name, p.rep.RunID); err != nil {
+		return err
+	}
 	var intact []mirrorCopy
 	for _, r := range rows {
 		c := mirrorCopy{StoredRemotePath: r, name: storedCopyName(r)}

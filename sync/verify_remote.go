@@ -381,6 +381,10 @@ func lossAlarm(destination string, runID int64) store.DestinationAlarm {
 // Either sweep can be empty. Once both are through, the pass ends the
 // tombstones of what is proven, and unread artifacts fail it.
 func (p *packedPass) run(ctx context.Context, src transportChecksums, rows []store.RemoteObjectRecord, packs []store.RemotePackRecord) error {
+	// A pass that was interrupted leaves proof whose tombstones it didn't end.
+	if err := p.s.EndTombstones(ctx, p.dest.Name, p.alarm.RaisedRunID); err != nil {
+		return err
+	}
 	if len(rows) > 0 {
 		if err := p.verifyObjects(ctx, src, rows); err != nil {
 			return err
