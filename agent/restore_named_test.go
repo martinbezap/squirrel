@@ -84,6 +84,21 @@ func TestRestoreFromAMachineTakesAFileNamedByItself(t *testing.T) {
 	}
 }
 
+func TestRestoreFromAMachineBringsBackAnIndexedDeletionNamedByItself(t *testing.T) {
+	p := newDroppedPair(t)
+	p.laptopHas(t, map[string]string{"a.txt": "alpha", "b.txt": "beta"})
+	p.pushOK(t)
+	remove(t, filepath.Join(p.laptopVol.Path, "a.txt"))
+	p.indexLaptop(t)
+
+	rep, err := p.restoreNamed("a.txt")
+
+	if err != nil || rep.Transfer.Transferred != 1 {
+		t.Fatalf("restore = (%+v, %v), want the deleted file back", rep.Transfer, err)
+	}
+	requireContent(t, filepath.Join(p.laptopVol.Path, "a.txt"), "alpha")
+}
+
 // A restore of named paths on a rebuilt machine leaves its run numbers low, so
 // its syncs stay refused until the whole folder is back.
 func TestRestoreOfNamedPathsOnARebuiltMachineKeepsItsSyncRefused(t *testing.T) {
