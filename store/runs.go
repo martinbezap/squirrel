@@ -259,13 +259,19 @@ func (s *Store) RecordKitCheck(ctx context.Context, fingerprints []string) (int6
 }
 
 // recordAuditRunTx writes a finished kind='audit' run that names no volume, with
-// the runs_audit entry that says what it was, and returns the run id.
+// the runs_audit entry that says what it was, and returns the run id. The run of
+// a recovery gets at least the current time in seconds as its id, so that the
+// installed index counts on above the runs made after it was copied.
 func recordAuditRunTx(ctx context.Context, tx *sql.Tx, transition, note string) (int64, error) {
 	atNs := NowNs()
+	floor := int64(0)
+	if transition == TransitionRecoverIndex {
+		floor = clockRunIDFloor()
+	}
 	res, err := tx.ExecContext(ctx, `
-		INSERT INTO runs (kind, volume_id, destination, started_at_ns, ended_at_ns, status, file_count)
-		VALUES ('audit', NULL, NULL, ?, ?, 'success', 0)
-	`, atNs, atNs)
+		INSERT INTO runs (id, kind, volume_id, destination, started_at_ns, ended_at_ns, status, file_count)
+		VALUES (`+runIDAtLeast+`, 'audit', NULL, NULL, ?, ?, 'success', 0)
+	`, floor, atNs, atNs)
 	if err != nil {
 		return 0, fmt.Errorf("insert %s run: %w", transition, err)
 	}

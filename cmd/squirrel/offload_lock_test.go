@@ -56,3 +56,48 @@ func TestCLILeavesAWorkingOffloadItsRecord(t *testing.T) {
 		t.Errorf("runs fail once the process is gone = %q", out)
 	}
 }
+
+// TestCLIRestoreIntoTheFolderWaitsForAnOffload: while an offload holds the
+// folder's lock, a restore into that folder is refused. A dry run and a restore
+// elsewhere go on.
+func TestCLIRestoreIntoTheFolderWaitsForAnOffload(t *testing.T) {
+	m, db, _ := syncedMachine(t)
+	held := holdOffload(t, m.cfgPath, db)
+	restore := []string{"--config", m.cfgPath, "restore", "docs"}
+
+	out, _ := runCLIExpectErr(t, append(restore, "--in-place")...)
+	if !strings.Contains(out, "an offload or a restore of this folder is already running") {
+		t.Errorf("restore into the folder beside an offload:\n%s", out)
+	}
+	runCLI(t, append(restore, "--in-place", "--dry-run")...)
+	runCLI(t, append(restore, "--to", filepath.Join(t.TempDir(), "elsewhere"))...)
+
+	held.finish(t, 2)
+	runCLI(t, append(restore, "--in-place")...)
+}
+
+// TestCLIOffloadWaitsForARestore holds the folder's lock as a restore into it
+// does.
+func TestCLIOffloadWaitsForARestore(t *testing.T) {
+	ctx := context.Background()
+	m, db, _ := syncedMachine(t)
+	s, err := store.Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	vol, err := s.GetVolumeByName(ctx, "docs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock, err := s.LockOffload(vol.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lock.Close() }()
+
+	out, err := runAnyway([]string{"--config", m.cfgPath, "offload", "docs", "."})
+	if err == nil || !strings.Contains(err.Error(), "an offload or a restore of this folder is already running") {
+		t.Errorf("offload beside a restore = %v\n%s", err, out)
+	}
+}
