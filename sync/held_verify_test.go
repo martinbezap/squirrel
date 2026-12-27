@@ -55,13 +55,12 @@ func (p *peerWord) requireLost(t *testing.T, why string) {
 	}
 }
 
-func (p *peerWord) requireHeld(t *testing.T) RemoteVerifyReport {
+func (p *peerWord) requireHeld(t *testing.T) {
 	t.Helper()
 	rep := p.verifyNas(t)
 	if len(rep.Lost) != 0 || !rep.Clean() || rep.Freed != 1 {
 		t.Fatalf("report = %+v, want the one freed file held", rep)
 	}
-	return rep
 }
 
 // alarmOfNas is the detail of the alarm standing against nas, "" without one.

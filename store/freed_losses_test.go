@@ -63,21 +63,21 @@ func TestListFilesFreedOnMatchesTheWholeName(t *testing.T) {
 	}
 }
 
-// loseFreed records, in a verify run of its own, that machine lost f, and ends
-// the run as a pass does when finished.
-func loseFreed(t *testing.T, s *Store, machine string, f FreedOnWord, finished bool) int64 {
+// loseFreed records, in a verify run of its own, that nas lost f, and ends the
+// run as a pass does when finished.
+func loseFreed(t *testing.T, s *Store, f FreedOnWord, finished bool) int64 {
 	t.Helper()
 	ctx := context.Background()
 	run, err := s.BeginRemoteVerifyRun(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, recorded, err := s.RecordFreedLoss(ctx, machine, f, run, "lost"); err != nil || !recorded {
+	if _, recorded, err := s.RecordFreedLoss(ctx, "nas", f, run, "lost"); err != nil || !recorded {
 		t.Fatalf("RecordFreedLoss: recorded=%v err=%v", recorded, err)
 	}
 	if finished {
 		for _, err := range []error{
-			s.AppendRunAudit(ctx, RunAuditEntry{RunID: run, Transition: TransitionVerifyDestination, Note: "destination=" + machine}),
+			s.AppendRunAudit(ctx, RunAuditEntry{RunID: run, Transition: TransitionVerifyDestination, Note: "destination=nas"}),
 			s.FinishRun(ctx, run, RunStatusPartial, "", 1),
 		} {
 			if err != nil {
@@ -105,7 +105,7 @@ func TestAcknowledgeFreedLossNeedsAFinishedPass(t *testing.T) {
 	v := makeVolume(t, s, "/v")
 	freeRequiring(t, s, v, "a.txt", "nas", 1)
 	f := freedOn(t, s, "nas")[0]
-	loseFreed(t, s, "nas", f, false)
+	loseFreed(t, s, f, false)
 
 	if _, err := s.AcknowledgeDestinationAlarm(ctx, "nas", "op"); !errors.Is(err, ErrUnreportedLoss) {
 		t.Fatalf("acknowledge an unreported loss: err = %v", err)
@@ -118,7 +118,7 @@ func TestAcknowledgeFreedLossNeedsAFinishedPass(t *testing.T) {
 		t.Fatalf("clear under an open loss: cleared=%v err=%v", cleared, err)
 	}
 
-	loseFreed(t, s, "nas", f, true)
+	loseFreed(t, s, f, true)
 	losses, err := s.AcknowledgeDestinationAlarm(ctx, "nas", "op")
 	if err != nil || len(losses) != 1 || *losses[0].Freed != (FreedName{Volume: filepath.Base("/v"), Path: "a.txt"}) {
 		t.Fatalf("acknowledged %+v, err %v; want a.txt", losses, err)
@@ -135,7 +135,7 @@ func TestEndedRunForgetsNoFreedLoss(t *testing.T) {
 	v := makeVolume(t, s, "/v")
 	freeRequiring(t, s, v, "a.txt", "nas", 1)
 	f := freedOn(t, s, "nas")[0]
-	ended := loseFreed(t, s, "nas", f, true)
+	ended := loseFreed(t, s, f, true)
 
 	if err := s.ForgetFreedLoss(ctx, "nas", f, ended); err != nil {
 		t.Fatal(err)
@@ -171,7 +171,7 @@ func TestPrepareSnapshotInstallReopensFreedLosses(t *testing.T) {
 	}
 	v := makeVolume(t, s, "/v")
 	freeRequiring(t, s, v, "a.txt", "nas", 1)
-	loseFreed(t, s, "nas", freedOn(t, s, "nas")[0], true)
+	loseFreed(t, s, freedOn(t, s, "nas")[0], true)
 	if _, err := s.AcknowledgeDestinationAlarm(ctx, "nas", "op"); err != nil {
 		t.Fatal(err)
 	}

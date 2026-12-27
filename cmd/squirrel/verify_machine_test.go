@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"fmt"
 	"net/http/httptest"
 	"os"
@@ -11,7 +10,6 @@ import (
 
 	"github.com/mbertschler/squirrel/agent"
 	"github.com/mbertschler/squirrel/config"
-	"github.com/mbertschler/squirrel/index"
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -84,13 +82,6 @@ func (f *hubFixture) free(names ...string) {
 func (f *hubFixture) hubRemoves(name string) {
 	f.t.Helper()
 	if err := os.Remove(filepath.Join(f.hubs, name)); err != nil {
-		f.t.Fatal(err)
-	}
-}
-
-func (f *hubFixture) hubIndexes() {
-	f.t.Helper()
-	if _, err := index.Index(context.Background(), f.hub, f.hubs, index.Options{Name: "pics"}); err != nil {
 		f.t.Fatal(err)
 	}
 }
