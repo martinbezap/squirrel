@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -207,9 +208,6 @@ func runDBRestore(cmd *cobra.Command, cfg *config.Config, snapshotPath, note str
 	if err != nil {
 		return 0, err
 	}
-	if err := store.UpgradeIndexCopy(live); err != nil {
-		fmt.Fprintf(cmd.ErrOrStderr(), "warning: the installed index did not open: %v\n", err)
-	}
 	fmt.Fprintf(cmd.OutOrStdout(), "restored %s from %s\n", live, snapshot)
 	if preRestore != "" {
 		fmt.Fprintf(cmd.OutOrStdout(), "preserved prior live DB at %s\n", preRestore)
@@ -241,19 +239,23 @@ func restorePaths(cmd *cobra.Command, cfg *config.Config, snapshotPath string) (
 	return live, snapshot, nil
 }
 
-// installIndex renames staged to live and keeps the index it replaces beside it,
-// at the returned path. When staged can't take the place, the old index goes
-// back. staged is on the same file system, so the rename is atomic.
+// installIndex renames staged to live, opens it there while the caller holds it
+// alone, and keeps the index it replaces beside it, at the returned path. When
+// staged can't take the place or doesn't open, the old index goes back. staged is
+// on the same file system, so the rename is atomic.
 func installIndex(staged, live string) (preRestore string, err error) {
 	preRestore, err = preserveLiveDB(live)
 	if err != nil {
 		return "", err
 	}
-	if err := os.Rename(staged, live); err != nil {
-		if preRestore != "" {
-			rollbackLiveDB(preRestore, live)
-		}
-		return "", fmt.Errorf("replace live DB with snapshot: %w", err)
+	if err = os.Rename(staged, live); err != nil {
+		err = fmt.Errorf("replace live DB with snapshot: %w", err)
+	} else if err = store.UpgradeIndexCopy(live); err != nil {
+		removeIndexCopy(live)
+		err = fmt.Errorf("the installed index did not open: %w", err)
+	}
+	if err != nil {
+		return "", errors.Join(err, rollbackLiveDB(preRestore, live))
 	}
 	return preRestore, nil
 }
@@ -288,14 +290,14 @@ func removeIndexCopy(path string) {
 	}
 }
 
-// dbSidecarSuffixes are SQLite's WAL-mode side files. A stale one left
-// beside the live path would replay into whatever DB takes that path next.
-var dbSidecarSuffixes = []string{"-wal", "-shm"}
+// dbSidecarSuffixes are SQLite's side files. A stale one left beside the live
+// path would replay into whatever DB takes that path next.
+var dbSidecarSuffixes = []string{"-wal", "-shm", "-journal"}
 
 // preserveLiveDB clears the live database path before a restore overwrites
 // it. The main file (when present) is renamed aside to
 // "<liveAbs>.pre-restore-<unixnano>" so a wrong restore is recoverable,
-// and its -wal/-shm sidecars move with it, keeping the preserved copy's
+// and its sidecars move with it, keeping the preserved copy's
 // full state. Any sidecar without a main file (an orphan from a crash or
 // manual move) is removed instead — leaving it would let the incoming
 // snapshot replay a stale WAL. The timestamp follows how snapshot
@@ -326,21 +328,26 @@ func preserveLiveDB(liveAbs string) (string, error) {
 	}
 	for _, suffix := range dbSidecarSuffixes {
 		if err := os.Rename(liveAbs+suffix, preRestore+suffix); err != nil && !os.IsNotExist(err) {
-			rollbackLiveDB(preRestore, liveAbs)
-			return "", fmt.Errorf("preserve live DB %s sidecar: %w", suffix, err)
+			err = fmt.Errorf("preserve live DB %s sidecar: %w", suffix, err)
+			return "", errors.Join(err, rollbackLiveDB(preRestore, liveAbs))
 		}
 	}
 	return preRestore, nil
 }
 
-// rollbackLiveDB best-effort moves a preserved DB (and its sidecars) back
-// to liveAbs after a later step fails, so a failed restore leaves the live
-// DB where it started rather than stranded at the pre-restore path.
-func rollbackLiveDB(preRestore, liveAbs string) {
-	_ = os.Rename(preRestore, liveAbs)
-	for _, suffix := range dbSidecarSuffixes {
-		_ = os.Rename(preRestore+suffix, liveAbs+suffix)
+// rollbackLiveDB moves a preserved DB (and its sidecars) back to liveAbs after
+// a later step fails, so a failed restore leaves the live DB where it started.
+// preRestore is "" where there was none. Its error names where the old one is.
+func rollbackLiveDB(preRestore, liveAbs string) error {
+	if preRestore == "" {
+		return nil
 	}
+	for _, suffix := range append([]string{""}, dbSidecarSuffixes...) {
+		if err := os.Rename(preRestore+suffix, liveAbs+suffix); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("the old index could not be put back: rename the files %s* to %s*: %w", preRestore, liveAbs, err)
+		}
+	}
+	return nil
 }
 
 // defaultBackupsDir returns the parent directory squirrel uses for its

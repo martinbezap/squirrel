@@ -171,7 +171,7 @@ func TestCLIDBRestoreClearsLiveSidecarsBeforeRename(t *testing.T) {
 func TestPreserveLiveDBRemovesOrphanSidecars(t *testing.T) {
 	dir := t.TempDir()
 	live := filepath.Join(dir, "index.db")
-	for _, suffix := range []string{"-wal", "-shm"} {
+	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
 		if err := os.WriteFile(live+suffix, []byte("stale"), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -183,7 +183,7 @@ func TestPreserveLiveDBRemovesOrphanSidecars(t *testing.T) {
 	if preRestore != "" {
 		t.Fatalf("preRestore = %q, want empty (no main DB to preserve)", preRestore)
 	}
-	for _, suffix := range []string{"-wal", "-shm"} {
+	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
 		if _, err := os.Stat(live + suffix); !os.IsNotExist(err) {
 			t.Fatalf("orphan %s sidecar not cleared (err=%v)", suffix, err)
 		}
@@ -203,7 +203,9 @@ func TestRollbackLiveDBRestoresPath(t *testing.T) {
 	if err := os.WriteFile(preRestore+"-wal", []byte("wal"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	rollbackLiveDB(preRestore, live)
+	if err := rollbackLiveDB(preRestore, live); err != nil {
+		t.Fatal(err)
+	}
 	if b, err := os.ReadFile(live); err != nil || string(b) != "main" {
 		t.Fatalf("live DB not restored: content=%q err=%v", b, err)
 	}
@@ -213,6 +215,20 @@ func TestRollbackLiveDBRestoresPath(t *testing.T) {
 	if _, err := os.Stat(preRestore); !os.IsNotExist(err) {
 		t.Fatalf("preserved main still present after rollback (err=%v)", err)
 	}
+}
+
+func TestRollbackLiveDBSaysWhereTheOldIndexIs(t *testing.T) {
+	dir := t.TempDir()
+	live := filepath.Join(dir, "index.db")
+	preRestore := live + ".pre-restore-1"
+	writeTestFile(t, preRestore, "main")
+	if err := os.MkdirAll(filepath.Join(live, "in-the-way"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	err := rollbackLiveDB(preRestore, live)
+
+	wantContains(t, fmt.Sprint(err), preRestore)
 }
 
 // parsePreservedPath extracts the path from the
@@ -286,29 +302,52 @@ func itoa(i int) string {
 // TestInstallIndexGoesBackWithEveryRecord: the live index here has its records
 // in the -wal alone, as after a killed agent.
 func TestInstallIndexGoesBackWithEveryRecord(t *testing.T) {
-	m, db, _ := syncedMachine(t)
-	open, err := store.Open(db)
-	if err != nil {
-		t.Fatal(err)
+	for name, fail := range map[string]struct{ staged, want string }{
+		"the new one can't take the place": {"", "replace live DB"},
+		"the new one does not open":        {"not a database", "the installed index did not open"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, db, _ := syncedMachine(t)
+			open, err := store.Open(db)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = open.Close() }()
+			if _, err := open.CreateVolume(t.Context(), "walonly", m.path("walonly")); err != nil {
+				t.Fatal(err)
+			}
+			dir := t.TempDir()
+			live, staged := filepath.Join(dir, "index.db"), filepath.Join(dir, "staged")
+			for _, suffix := range []string{"", "-wal"} {
+				writeTestFile(t, live+suffix, string(readFile(t, db+suffix)))
+			}
+			if fail.staged != "" {
+				writeTestFile(t, staged, fail.staged)
+			}
+
+			_, err = installIndex(staged, live)
+
+			wantContains(t, fmt.Sprint(err), fail.want)
+			if kept, _ := filepath.Glob(live + ".pre-restore-*"); len(kept) != 0 {
+				t.Errorf("the old index did not go back: %v", kept)
+			}
+			if listing := runCLI(t, "--config", m.cfgPath, "--db", live, "volumes"); !strings.Contains(listing, "walonly") {
+				t.Errorf("volumes after the failed install:\n%s", listing)
+			}
+		})
 	}
-	defer func() { _ = open.Close() }()
-	if _, err := open.CreateVolume(t.Context(), "walonly", m.path("walonly")); err != nil {
-		t.Fatal(err)
-	}
+}
+
+func TestInstallIndexLeavesNoneWhereThereWasNone(t *testing.T) {
 	dir := t.TempDir()
-	live := filepath.Join(dir, "index.db")
-	for _, suffix := range []string{"", "-wal"} {
-		writeTestFile(t, live+suffix, string(readFile(t, db+suffix)))
-	}
+	live, staged := filepath.Join(dir, "index.db"), filepath.Join(dir, "staged")
+	writeTestFile(t, staged, "not a database")
 
-	_, err = installIndex(filepath.Join(dir, "no-staged-copy"), live)
+	_, err := installIndex(staged, live)
 
-	wantContains(t, fmt.Sprint(err), "replace live DB")
-	if kept, _ := filepath.Glob(live + ".pre-restore-*"); len(kept) != 0 {
-		t.Errorf("the old index did not go back: %v", kept)
-	}
-	if listing := runCLI(t, "--config", m.cfgPath, "--db", live, "volumes"); !strings.Contains(listing, "walonly") {
-		t.Errorf("volumes after the failed install:\n%s", listing)
+	wantContains(t, fmt.Sprint(err), "the installed index did not open")
+	if left, _ := filepath.Glob(filepath.Join(dir, "*")); len(left) != 0 {
+		t.Errorf("left behind: %v", left)
 	}
 }
 
