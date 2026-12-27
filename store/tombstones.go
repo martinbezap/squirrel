@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -77,7 +78,7 @@ func (s *Store) PlaceTombstones(ctx context.Context, volume Volume, files []File
 			return fmt.Errorf("tombstone %s: %w", f.Path, err)
 		}
 		if n, err := res.RowsAffected(); err != nil || n != 1 {
-			return fmt.Errorf("%s changed just now, so nothing was changed", f.Path)
+			return cmp.Or(err, fmt.Errorf("%s changed just now, so nothing was changed", f.Path))
 		}
 	}
 	return tx.Commit()
