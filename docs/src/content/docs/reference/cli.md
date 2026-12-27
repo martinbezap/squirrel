@@ -32,7 +32,7 @@ squirrel hooks                       [--volume NAME] [--limit N]
 squirrel volumes
 squirrel conflicts
 squirrel conflicts resolve <volume> <path>
-squirrel restore <volume>            [--from NAME] [--to PATH] [--dry-run] [--in-place]
+squirrel restore <volume> [path...]  [--from NAME] [--to PATH] [--dry-run] [--in-place]
 squirrel recover --from NAME         [--snapshot NAME] [--execute] [--yes] [--force]
 squirrel destination reset <dest>    [--yes] [--dry-run] [--forget-offloaded]
 squirrel key new
@@ -804,11 +804,13 @@ winner live. Adopting the preserved version instead is a deliberate
 **Pull a volume back from one of its destinations, or from another machine.**
 
 ```
-squirrel restore <volume>
+squirrel restore <volume> [path...]
 ```
 
-Exactly one positional — the volume name. It brings back every path the index
-records as `present` or `offloaded`. See [Restoring](/squirrel/guides/restore/).
+Without a path it brings back every path the index records as `present` or
+`offloaded`. With paths it brings back [only those files and
+folders](/squirrel/guides/restore/#single-files-and-folders), and a path that
+matches nothing writes nothing. See [Restoring](/squirrel/guides/restore/).
 A [missing or empty folder](/squirrel/guides/restore/#a-missing-or-empty-folder)
 is created and claimed first; one that holds files without a `.squirrel-volume`
 marker is refused.

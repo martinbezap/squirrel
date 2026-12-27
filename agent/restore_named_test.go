@@ -1,0 +1,101 @@
+package agent
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	squirrelsync "github.com/mbertschler/squirrel/sync"
+)
+
+func (p *droppedPair) restoreNamed(paths ...string) (squirrelsync.Report, error) {
+	return squirrelsync.RestoreFromNode(context.Background(), p.laptop, p.laptopVol, p.node,
+		squirrelsync.RestoreOptions{InPlace: true, Paths: paths})
+}
+
+func requireAbsent(t *testing.T, abs string) {
+	t.Helper()
+	if _, err := os.Lstat(abs); !os.IsNotExist(err) {
+		t.Errorf("%s is there (%v), want it absent", filepath.Base(abs), err)
+	}
+}
+
+// desktopSends puts files on the hub which the laptop's index doesn't have.
+func (p *droppedPair) desktopSends(t *testing.T, files map[string]string) {
+	t.Helper()
+	desktop := p.anotherSender(t, "desktop")
+	desktop.laptopHas(t, files)
+	desktop.pushOK(t)
+}
+
+func TestRestoreOfNamedPathsFromAMachine(t *testing.T) {
+	p := newDroppedPair(t)
+	p.laptopHas(t, map[string]string{"a.txt": "alpha", "dir/b.txt": "beta", "other.txt": "gamma"})
+	p.pushOK(t)
+	remove(t, filepath.Join(p.laptopVol.Path, "a.txt"))
+	remove(t, filepath.Join(p.laptopVol.Path, "dir", "b.txt"))
+	remove(t, filepath.Join(p.laptopVol.Path, "other.txt"))
+
+	rep, err := p.restoreNamed("a.txt", "dir")
+
+	if err != nil || rep.Transfer.Transferred != 2 {
+		t.Fatalf("restore = (%+v, %v), want two files", rep.Transfer, err)
+	}
+	requireContent(t, filepath.Join(p.laptopVol.Path, "a.txt"), "alpha")
+	requireContent(t, filepath.Join(p.laptopVol.Path, "dir", "b.txt"), "beta")
+	requireAbsent(t, filepath.Join(p.laptopVol.Path, "other.txt"))
+}
+
+func TestRestoreFromAMachineOfAPathThatMatchesNothingWritesNothing(t *testing.T) {
+	p := newDroppedPair(t)
+	p.laptopHas(t, map[string]string{"a.txt": "alpha"})
+	p.pushOK(t)
+	remove(t, filepath.Join(p.laptopVol.Path, "a.txt"))
+
+	rep, err := p.restoreNamed("a.txt", "no/such")
+
+	if err == nil || len(rep.Transfer.FailedFiles) != 1 || !strings.Contains(rep.Transfer.FailedFiles[0].Message, `"no/such", so nothing was written`) {
+		t.Fatalf("restore = (%+v, %v), want it refused", rep.Transfer, err)
+	}
+	requireAbsent(t, filepath.Join(p.laptopVol.Path, "a.txt"))
+}
+
+// A file that the machine lists and this index doesn't have is taken where the
+// path names it, and left out below a named folder.
+func TestRestoreFromAMachineTakesAFileNamedByItself(t *testing.T) {
+	p := newDroppedPair(t)
+	p.laptopHas(t, map[string]string{"mine.txt": "mine"})
+	p.pushOK(t)
+	p.desktopSends(t, map[string]string{"theirs.txt": "theirs", "shared/of-theirs.txt": "more"})
+
+	rep, err := p.restoreNamed("theirs.txt", "shared")
+
+	if err != nil || rep.Transfer.Transferred != 1 {
+		t.Fatalf("restore = (%+v, %v), want the one file named by itself", rep.Transfer, err)
+	}
+	requireContent(t, filepath.Join(p.laptopVol.Path, "theirs.txt"), "theirs")
+	requireAbsent(t, filepath.Join(p.laptopVol.Path, "shared", "of-theirs.txt"))
+	warned := strings.Join(rep.Warnings, "\n")
+	if !strings.Contains(warned, `1 file(s)`) || !strings.Contains(warned, `"shared/of-theirs.txt"`) || strings.Contains(warned, `"theirs.txt"`) {
+		t.Errorf("warnings = %q, want the one file below the folder named", rep.Warnings)
+	}
+}
+
+// A restore of named paths on a rebuilt machine leaves its run numbers low, so
+// its syncs stay refused until the whole folder is back.
+func TestRestoreOfNamedPathsOnARebuiltMachineKeepsItsSyncRefused(t *testing.T) {
+	p := newDroppedPair(t)
+	p.indexAndPush(t, map[string]string{"a.txt": "alpha", "b.txt": "beta"})
+	p.laptop = openNamedStore(t, "laptop")
+	p.laptopVol.Path = t.TempDir()
+
+	rep, err := squirrelsync.RestoreFromNode(context.Background(), p.laptop, p.laptopVol, p.node,
+		squirrelsync.RestoreOptions{ToPath: t.TempDir(), Paths: []string{"a.txt"}})
+
+	if err != nil || rep.RunID >= time.Now().Unix() {
+		t.Fatalf("restore = (run %d, %v), want an ordinary run number", rep.RunID, err)
+	}
+}

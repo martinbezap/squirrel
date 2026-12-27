@@ -12,6 +12,7 @@ import (
 
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/index"
+	"github.com/mbertschler/squirrel/pathselect"
 	"github.com/mbertschler/squirrel/runevents"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
@@ -606,6 +607,9 @@ type RestoreOptions struct {
 	// scratch" workflows where the operator already accepted the
 	// target.
 	InPlace bool
+	// Paths, when set, brings back only these volume-relative files and
+	// folders, by the rules of package pathselect.
+	Paths []string
 }
 
 // Restore brings a volume back to the local filesystem, recording a
@@ -627,9 +631,9 @@ func Restore(ctx context.Context, s *store.Store, vol *config.Volume, dest *conf
 	err = restoreInto(ctx, s, vol, opts, &rep, nil, func(run restoreRun) error {
 		defer warnNothingRestored(ctx, s, run.volID, &rep)
 		if dest.Layout == config.LayoutPacked {
-			return restoreArchive(ctx, s, vol, dest, run.volID, run.id, run.inPlace, opts, &rep)
+			return restoreArchive(ctx, s, vol, dest, run, opts, &rep)
 		}
-		return restoreMirror(ctx, s, vol, dest, run.volID, run.id, run.inPlace, opts, &rep)
+		return restoreMirror(ctx, s, vol, dest, run, opts, &rep)
 	})
 	return rep, err
 }
@@ -642,6 +646,7 @@ type restoreRun struct {
 	inPlace bool
 	// newHere is store.NewHere for the volume.
 	newHere bool
+	named   pathselect.Selection
 }
 
 // restoreInto takes the steps every restore shares, whatever it reads from, and
@@ -654,6 +659,17 @@ func restoreInto(ctx context.Context, s *store.Store, vol *config.Volume, opts R
 	targetInPlace, claim, err := checkRestoreTarget(vol, opts)
 	if err != nil {
 		return err
+	}
+	paths, err := pathselect.Clean(opts.Paths)
+	if err != nil {
+		return err
+	}
+	if slices.Contains(paths, ".") {
+		paths = nil
+	}
+	if claim && len(paths) > 0 {
+		return fmt.Errorf("volume %q at %s is missing or empty, and after a restore of named paths `squirrel index` would record every other file as missing: "+
+			"restore the whole folder, or take the named files with --to <folder>", vol.Name, vol.Path)
 	}
 	// We deliberately don't require an existing index: a fresh machine
 	// may have no DB rows yet, and a mirror restores from its own tree
@@ -669,12 +685,12 @@ func restoreInto(ctx context.Context, s *store.Store, vol *config.Volume, opts R
 		}
 		defer func() { _ = lock.Close() }()
 	}
-	run := restoreRun{volID: v.ID, inPlace: targetInPlace}
+	run := restoreRun{volID: v.ID, inPlace: targetInPlace, named: pathselect.Select(paths)}
 	if run.newHere, err = s.NewHere(ctx, v.ID); err != nil {
 		return err
 	}
 	reached := reach == nil || reach()
-	if run.id, err = beginRestoreRun(context.WithoutCancel(ctx), s, opts.DryRun, v.ID, rep.Destination, run.newHere && reached); err != nil {
+	if run.id, err = beginRestoreRun(context.WithoutCancel(ctx), s, opts.DryRun, v.ID, rep.Destination, run.newHere && reached && len(paths) == 0); err != nil {
 		return err
 	}
 	rep.InPlace = targetInPlace && !opts.DryRun
@@ -685,6 +701,14 @@ func restoreInto(ctx context.Context, s *store.Store, vol *config.Volume, opts R
 		defer unclaimIfNothingLanded(vol, rep)
 	}
 	return pull(run)
+}
+
+// namedNothing fails a restore where one of its paths matched no file.
+func namedNothing(named pathselect.Selection) error {
+	if missed := named.Missed(); len(missed) > 0 {
+		return fmt.Errorf("no file to restore at %s, so nothing was written", firstNames(missed))
+	}
+	return nil
 }
 
 // warnNothingRestored says why a successful restore brought no file back, when

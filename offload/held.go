@@ -95,8 +95,12 @@ func Named(files []store.FileRow, paths []string) ([]store.FileRow, error) {
 	if err != nil {
 		return nil, err
 	}
-	named, missed := pathselect.Pick(selectors, files, func(f store.FileRow) string { return f.Path })
-	if len(missed) > 0 {
+	if len(selectors) == 0 {
+		return nil, nil
+	}
+	selection := pathselect.Select(selectors)
+	named := slices.DeleteFunc(slices.Clone(files), func(f store.FileRow) bool { return !selection.Takes(f.Path) })
+	if missed := selection.Missed(); len(missed) > 0 {
 		return nil, fmt.Errorf("no offloaded file without a proven copy is at %s, so nothing was changed", missed[0])
 	}
 	return named, nil

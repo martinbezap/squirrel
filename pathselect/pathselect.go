@@ -48,19 +48,36 @@ func (s Selectors) Match(p string) (string, bool) {
 	return "", false
 }
 
-// Pick returns the items whose path s names, and the selectors which name none
-// of them.
-func Pick[T any](s Selectors, items []T, pathOf func(T) string) (picked []T, missed Selectors) {
-	for _, item := range items {
-		if _, ok := s.Match(pathOf(item)); ok {
-			picked = append(picked, item)
+// Selection picks the files that selectors name and remembers which selectors
+// named one. The zero Selection takes every file.
+type Selection struct {
+	selectors Selectors
+	found     map[string]bool
+}
+
+// Select returns a Selection of what s names.
+func Select(s Selectors) Selection {
+	return Selection{selectors: s, found: map[string]bool{}}
+}
+
+// Takes reports whether the file at p belongs to the selection.
+func (s Selection) Takes(p string) bool {
+	takes := len(s.selectors) == 0
+	for _, sel := range s.selectors {
+		if _, ok := (Selectors{sel}).Match(p); ok {
+			s.found[sel], takes = true, true
 		}
 	}
-	for _, sel := range s {
-		one := Selectors{sel}
-		if !slices.ContainsFunc(picked, func(item T) bool { _, ok := one.Match(pathOf(item)); return ok }) {
-			missed = append(missed, sel)
-		}
-	}
-	return picked, missed
+	return takes
+}
+
+// Names reports whether a selector is exactly p.
+func (s Selection) Names(p string) bool { return slices.Contains(s.selectors, p) }
+
+// Narrowed reports whether the selection was given any selector.
+func (s Selection) Narrowed() bool { return len(s.selectors) > 0 }
+
+// Missed returns the selectors which have named none of the files so far.
+func (s Selection) Missed() []string {
+	return slices.DeleteFunc(slices.Clone(s.selectors), func(sel string) bool { return s.found[sel] })
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/zeebo/blake3"
 
 	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/pathselect"
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -38,6 +39,7 @@ type archiveRestore struct {
 	vol    *config.Volume
 	dest   *config.Destination
 	volID  int64
+	named  pathselect.Selection
 	placer restorePlacer
 	dryRun bool
 }
@@ -47,21 +49,21 @@ type archiveRestore struct {
 // terminal state. A fatal error (nothing counted as an individual failure)
 // is turned into a synthesised failed-file so the runs row carries the
 // reason. Read-only against the index and destination throughout.
-func restoreArchive(ctx context.Context, s *store.Store, vol *config.Volume, dest *config.Destination, volID, runID int64, targetInPlace bool, opts RestoreOptions, rep *Report) error {
-	rep.RunID = runID
+func restoreArchive(ctx context.Context, s *store.Store, vol *config.Volume, dest *config.Destination, run restoreRun, opts RestoreOptions, rep *Report) error {
+	rep.RunID = run.id
 	fetchTo, tr, names, release, err := archiveFetcher(ctx, dest, vol.Name, opts.DryRun)
 	if err != nil {
-		finishRestore(ctx, s, opts.DryRun, runID, rep, err)
+		finishRestore(ctx, s, opts.DryRun, run.id, rep, err)
 		return err
 	}
 	defer release()
 	ar := &archiveRestore{
-		store: s, fetchTo: fetchTo, tr: tr, names: names, vol: vol, dest: dest, volID: volID,
-		placer: newRestorePlacer(vol, runID, targetInPlace, opts), dryRun: opts.DryRun,
+		store: s, fetchTo: fetchTo, tr: tr, names: names, vol: vol, dest: dest, volID: run.volID, named: run.named,
+		placer: newRestorePlacer(vol, run.id, run.inPlace, opts), dryRun: opts.DryRun,
 	}
 	runErr := ar.run(ctx, rep)
 	ar.placer.warnReplaced(rep)
-	finishRestore(ctx, s, opts.DryRun, runID, rep, runErr)
+	finishRestore(ctx, s, opts.DryRun, run.id, rep, runErr)
 	return runErr
 }
 
@@ -200,6 +202,9 @@ func (ar *archiveRestore) resolveContents(ctx context.Context) ([]restoreContent
 	byContent := map[int64]int{} // content id -> index into out
 	var out []restoreContent
 	for _, r := range rows {
+		if !ar.named.Takes(r.Path) {
+			continue
+		}
 		if idx, ok := byContent[r.ContentID]; ok {
 			out[idx].paths = append(out[idx].paths, restorePath{rel: r.Path, mtimeNs: r.MtimeNs})
 			continue
@@ -207,7 +212,7 @@ func (ar *archiveRestore) resolveContents(ctx context.Context) ([]restoreContent
 		byContent[r.ContentID] = len(out)
 		out = append(out, restoreContent{contentID: r.ContentID, blake3: r.Blake3, size: r.SizeBytes, paths: []restorePath{{rel: r.Path, mtimeNs: r.MtimeNs}}})
 	}
-	return out, nil
+	return out, namedNothing(ar.named)
 }
 
 // leaveOutHeld drops each path that already holds its content, counting it as

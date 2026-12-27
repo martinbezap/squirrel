@@ -157,3 +157,27 @@ func TestCLIRestoreNeedsExplicitFromWhenAmbiguous(t *testing.T) {
 		t.Fatalf("expected multiple-destinations error, got %v", err)
 	}
 }
+
+// TestCLIRestoreOfNamedPathsFailsWithoutTheWholeFolderAdvice: the advice to stop
+// the agent is about a folder which a whole restore left unfinished.
+func TestCLIRestoreOfNamedPathsFailsWithoutTheWholeFolderAdvice(t *testing.T) {
+	f := writeSyncFixture(t)
+	writeTestFile(t, filepath.Join(f.volumeDir, "a.txt"), "alpha")
+	runCLI(t, "--config", f.configPath, "index", f.volumeName)
+	runCLI(t, "--config", f.configPath, "sync", "pics")
+	for _, gone := range []string{filepath.Join(f.destDir, "pics", "a.txt"), filepath.Join(f.volumeDir, "a.txt")} {
+		if err := os.Remove(gone); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	_, whole := runCLIExpectErr(t, "--config", f.configPath, "restore", "pics", "--in-place")
+	_, named := runCLIExpectErr(t, "--config", f.configPath, "restore", "pics", "a.txt", "--in-place")
+
+	if !strings.Contains(whole.Error(), "keep the agent stopped") {
+		t.Errorf("error of a whole restore = %q, want the advice", whole)
+	}
+	if strings.Contains(named.Error(), "keep the agent stopped") {
+		t.Errorf("error of a named restore = %q, want it without the advice", named)
+	}
+}

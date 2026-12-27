@@ -182,7 +182,7 @@ laptop:
 ```sh
 squirrel offload photos 2016/ --dry-run  # expect not_durable=0
 squirrel offload photos 2016/            # the files leave the laptop
-squirrel restore photos --from hub --in-place  # the way back
+squirrel restore photos --from hub --in-place  # the way back; add paths for single files
 squirrel index photos
 ```
 

@@ -29,16 +29,17 @@ func newRestoreCmd() *cobra.Command {
 		inPlace bool
 	)
 	cmd := &cobra.Command{
-		Use:   "restore <volume>",
-		Short: "Pull a volume back from one of its destinations or from another machine",
-		Args:  cobra.ExactArgs(1),
+		Use:   "restore <volume> [path...]",
+		Short: "Pull a volume, or named files and folders of it, back from a destination or another machine",
+		Args:  cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			rep, err := runRestore(cmd, args[0], from, sync.RestoreOptions{
 				ToPath:  to,
 				DryRun:  dryRun,
 				InPlace: inPlace,
+				Paths:   args[1:],
 			})
-			if err != nil && rep.InPlace {
+			if err != nil && rep.InPlace && len(args) == 1 {
 				return fmt.Errorf("%w — run it again with --in-place. %s", err, unfinishedRestoreWarning)
 			}
 			return err

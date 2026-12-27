@@ -55,7 +55,8 @@ and whose indexed version the last successful sync to that machine carried: a
 warning counts those and names a few, and the run can end as a success. After
 `recover` or `db restore`, this exception waits for the next successful sync.
 Run `squirrel index <folder>` when you changed or deleted a file on purpose, and
-`squirrel restore <folder> --from <machine> --in-place` when it should be there.
+`squirrel restore <folder> --from <machine> --in-place` when it should be there,
+with its path after it to bring back that file alone.
 A folder without its `.squirrel-volume` marker, or with another folder's, is
 refused before the run begins.
 

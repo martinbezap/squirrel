@@ -137,9 +137,11 @@ func (pr *peerRestore) selectFiles(ctx context.Context, rep *Report, listed []li
 	var wanted []peerFile
 	if pr.run.newHere {
 		for _, f := range listed {
-			wanted = append(wanted, f.peerFile)
+			if pr.run.named.Takes(f.rel) {
+				wanted = append(wanted, f.peerFile)
+			}
 		}
-		return wanted, nil
+		return wanted, namedNothing(pr.run.named)
 	}
 	rows, err := pr.store.ListRestorableContent(ctx, pr.run.volID)
 	if err != nil {
@@ -147,11 +149,17 @@ func (pr *peerRestore) selectFiles(ctx context.Context, rep *Report, listed []li
 	}
 	at := make(map[string]int, len(rows))
 	for _, r := range rows {
+		if !pr.run.named.Takes(r.Path) {
+			continue
+		}
 		at[r.Path] = len(wanted)
 		wanted = append(wanted, peerFile{rel: r.Path, digest: r.Blake3, size: r.SizeBytes, mtimeNs: r.MtimeNs})
 	}
 	var leftOut, otherContent []string
 	for _, f := range listed {
+		if !pr.run.named.Takes(f.rel) {
+			continue
+		}
 		known := true
 		if f.delivered {
 			if known, err = pr.store.HasContent(ctx, f.digest); err != nil {
@@ -164,6 +172,8 @@ func (pr *peerRestore) selectFiles(ctx context.Context, rep *Report, listed []li
 			wanted[i] = f.peerFile
 		case !known:
 			wanted = append(wanted, f.peerFile)
+		case !indexed && pr.run.named.Names(f.rel):
+			wanted = append(wanted, f.peerFile)
 		case !indexed:
 			leftOut = append(leftOut, f.rel)
 		case !bytes.Equal(f.digest, wanted[i].digest):
@@ -175,7 +185,7 @@ func (pr *peerRestore) selectFiles(ctx context.Context, rep *Report, listed []li
 		"they were deleted or renamed here, or came from another machine. They are left out; copy what you want from the disk of %[1]s")
 	warnFiles(rep, otherContent, "%s holds other content at %d path(s) of this folder, such as %s: "+
 		"this index's version was taken, and the other one is on the disk of %[1]s")
-	return wanted, nil
+	return wanted, namedNothing(pr.run.named)
 }
 
 // warnFiles adds a warning about rels, if there are any. format takes the

@@ -20,21 +20,23 @@ func TestClean(t *testing.T) {
 	}
 }
 
-func TestPick(t *testing.T) {
+func TestSelection(t *testing.T) {
 	files := []string{"a", "ab", "dir/x", "dir/sub/y", "direct"}
-	same := func(s string) string { return s }
 	for _, tc := range []struct {
-		selectors, picked, missed Selectors
+		selectors     Selectors
+		taken, missed []string
 	}{
-		{selectors: Selectors{"a"}, picked: Selectors{"a"}},
-		{selectors: Selectors{"dir"}, picked: Selectors{"dir/x", "dir/sub/y"}},
-		{selectors: Selectors{"dir/sub/y", "nope", "a/b"}, picked: Selectors{"dir/sub/y"}, missed: Selectors{"nope", "a/b"}},
-		{selectors: Selectors{"."}, picked: files},
-		{selectors: nil},
+		{selectors: Selectors{"a"}, taken: []string{"a"}},
+		{selectors: Selectors{"dir"}, taken: []string{"dir/x", "dir/sub/y"}},
+		{selectors: Selectors{"dir", "dir/x"}, taken: []string{"dir/x", "dir/sub/y"}},
+		{selectors: Selectors{"dir/sub/y", "nope", "a/b"}, taken: []string{"dir/sub/y"}, missed: []string{"nope", "a/b"}},
+		{selectors: Selectors{"."}, taken: files},
+		{taken: files},
 	} {
-		picked, missed := Pick(tc.selectors, files, same)
-		if !slices.Equal(picked, tc.picked) || !slices.Equal(missed, tc.missed) {
-			t.Errorf("Pick(%q) = (%q, %q), want (%q, %q)", tc.selectors, picked, missed, tc.picked, tc.missed)
+		s := Select(tc.selectors)
+		taken := slices.DeleteFunc(slices.Clone(files), func(f string) bool { return !s.Takes(f) })
+		if !slices.Equal(taken, tc.taken) || !slices.Equal(s.Missed(), tc.missed) {
+			t.Errorf("selection %q took %q and missed %q, want %q and %q", tc.selectors, taken, s.Missed(), tc.taken, tc.missed)
 		}
 	}
 }

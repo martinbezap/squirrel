@@ -2,6 +2,7 @@ package sync
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/pathselect"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/volmark"
 )
@@ -30,6 +32,7 @@ type mirrorRestore struct {
 	vol    *config.Volume
 	dest   *config.Destination
 	volID  int64
+	named  pathselect.Selection
 	tr     transport
 	placer restorePlacer
 	dryRun bool
@@ -37,21 +40,21 @@ type mirrorRestore struct {
 
 // restoreMirror runs one native mirror restore and writes the
 // kind='restore' runs row's terminal state.
-func restoreMirror(ctx context.Context, s *store.Store, vol *config.Volume, dest *config.Destination, volID, runID int64, targetInPlace bool, opts RestoreOptions, rep *Report) error {
-	rep.RunID = runID
+func restoreMirror(ctx context.Context, s *store.Store, vol *config.Volume, dest *config.Destination, run restoreRun, opts RestoreOptions, rep *Report) error {
+	rep.RunID = run.id
 	tr, _, err := openReadOnly(ctx, dest, vol.Name)
 	if err != nil {
-		finishRestore(ctx, s, opts.DryRun, runID, rep, err)
+		finishRestore(ctx, s, opts.DryRun, run.id, rep, err)
 		return err
 	}
 	defer func() { _ = tr.Close() }()
 	mr := &mirrorRestore{
-		store: s, vol: vol, dest: dest, volID: volID, tr: tr,
-		placer: newRestorePlacer(vol, runID, targetInPlace, opts), dryRun: opts.DryRun,
+		store: s, vol: vol, dest: dest, volID: run.volID, named: run.named, tr: tr,
+		placer: newRestorePlacer(vol, run.id, run.inPlace, opts), dryRun: opts.DryRun,
 	}
 	runErr := mr.run(ctx, rep)
 	mr.placer.warnReplaced(rep)
-	finishRestore(ctx, s, opts.DryRun, runID, rep, runErr)
+	finishRestore(ctx, s, opts.DryRun, run.id, rep, runErr)
 	return runErr
 }
 
@@ -61,6 +64,10 @@ func (mr *mirrorRestore) run(ctx context.Context, rep *Report) error {
 		return fmt.Errorf("list restorable content for %q: %w", mr.vol.Name, err)
 	}
 	if len(rows) > 0 {
+		rows = slices.DeleteFunc(rows, func(r store.PathDelta) bool { return !mr.named.Takes(r.Path) })
+		if err := namedNothing(mr.named); err != nil {
+			return err
+		}
 		mr.restoreIndexed(ctx, rep, rows)
 	} else if err := mr.restoreWalked(ctx, rep); err != nil {
 		return err
@@ -94,8 +101,17 @@ func (mr *mirrorRestore) restoreWalked(ctx context.Context, rep *Report) error {
 	if err != nil {
 		return err
 	}
+	if mr.named.Narrowed() {
+		err := mr.walk(ctx, &Report{}, "", func(rel string, _ entry, _ bool) { mr.named.Takes(rel) })
+		if err := cmp.Or(err, namedNothing(mr.named)); err != nil {
+			return err
+		}
+	}
 	unchecked, companions := 0, 0
 	err = mr.walk(ctx, rep, "", func(rel string, e entry, companion bool) {
+		if !mr.named.Takes(rel) {
+			return
+		}
 		want, ok := receipts[rel]
 		switch {
 		case !ok && companion:
