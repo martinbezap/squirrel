@@ -200,9 +200,6 @@ func VerifyRemote(ctx context.Context, s *store.Store, dest *config.Destination)
 
 	countLackedKeys(dest, rows, packs, &rep)
 	verifyErr := verifyThrough(ctx, s, dest, rows, packs, &rep)
-	if verifyErr == nil {
-		verifyErr = s.EndTombstones(ctx, dest.Name, runID)
-	}
 	if err := recordVerifyOutcome(ctx, s, &rep, verifyErr); err != nil {
 		return rep, err
 	}
@@ -381,8 +378,8 @@ func lossAlarm(destination string, runID int64) store.DestinationAlarm {
 
 // run sweeps the destination's recorded content objects and its recorded
 // packs — one fingerprint check per pack vouching for all its members.
-// Either sweep can be empty. A pass with unread artifacts fails once both
-// sweeps are through.
+// Either sweep can be empty. Once both are through, the pass ends the
+// tombstones of what is proven, and unread artifacts fail it.
 func (p *packedPass) run(ctx context.Context, src transportChecksums, rows []store.RemoteObjectRecord, packs []store.RemotePackRecord) error {
 	if len(rows) > 0 {
 		if err := p.verifyObjects(ctx, src, rows); err != nil {
@@ -394,7 +391,7 @@ func (p *packedPass) run(ctx context.Context, src transportChecksums, rows []sto
 			return err
 		}
 	}
-	return p.unread.err()
+	return cmp.Or(p.s.EndTombstones(ctx, p.dest.Name, p.alarm.RaisedRunID), p.unread.err())
 }
 
 // lose records that the object or pack id is gone or different, which

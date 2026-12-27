@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"io/fs"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"slices"
@@ -214,8 +215,8 @@ func tombstonedWhileAway(t *testing.T, layout string) (m lostMachine, back, away
 	t.Helper()
 	m = newMachine(t, "layout = \""+layout+"\"\nencrypted = false\n", "docs")
 	m.indexAndSync(t, "--init")
-	for _, name := range []string{"big1.bin", "big2.bin"} {
-		writeTestFile(t, filepath.Join(m.path("docs"), name), strings.Repeat(name, 1<<17))
+	for i, name := range []string{"big1.bin", "big2.bin"} {
+		writeTestFile(t, filepath.Join(m.path("docs"), name), incompressible(byte(i)))
 	}
 	m.indexAndSync(t)
 	runCLI(t, "--config", m.cfgPath, "verify", "backup")
@@ -226,6 +227,13 @@ func tombstonedWhileAway(t *testing.T, layout string) (m lostMachine, back, away
 	away()
 	runCLI(t, "--config", m.cfgPath, "tombstone", "docs", "a.txt")
 	return m, back, away
+}
+
+// incompressible is 1 MiB that stays that size in a compressed pack.
+func incompressible(seed byte) string {
+	b := make([]byte, 1<<20)
+	_, _ = rand.NewChaCha8([32]byte{seed}).Read(b)
+	return string(b)
 }
 
 // A destination that comes back and passes a check holds the file again, so the
@@ -244,7 +252,7 @@ func TestCLITombstoneEndsAtACleanVerify(t *testing.T) {
 	}
 }
 
-// A check that fails, such as on an unplugged disk, ends no tombstone.
+// A check of an unplugged disk ends no tombstone.
 func TestCLITombstoneStaysAfterAFailedVerify(t *testing.T) {
 	for _, layout := range []string{"mirror", "packed"} {
 		t.Run(layout, func(t *testing.T) {
@@ -260,6 +268,46 @@ func TestCLITombstoneStaysAfterAFailedVerify(t *testing.T) {
 			away()
 			wantContains(t, runCLI(t, "--config", m.cfgPath, "status"), "1 offloaded file is gone forever, which you accepted")
 		})
+	}
+}
+
+// A check that fails on stored files it can't read still ends the tombstone of a
+// file it has proof of.
+func TestCLITombstoneEndsAtAVerifyThatCannotReadOtherFiles(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a file whatever its mode")
+	}
+	for _, layout := range []string{"mirror", "packed"} {
+		t.Run(layout, func(t *testing.T) {
+			m, back, away := tombstonedWhileAway(t, layout)
+			makeBigFilesUnreadable(t, m.dest)
+			back()
+			out, _ := runCLIExpectErr(t, "--config", m.cfgPath, "verify", "backup")
+			wantContains(t, out, "could not be read")
+			away()
+			out, _ = runCLIExpectErr(t, "--config", m.cfgPath, "status")
+			wantContains(t, out, "1 offloaded file has no proven copy (a.txt)", "overall: amber")
+			requireLacks(t, out, "which you accepted")
+		})
+	}
+}
+
+// makeBigFilesUnreadable takes the read permission from what stores the two big
+// files of tombstonedWhileAway.
+func makeBigFilesUnreadable(t *testing.T, root string) {
+	t.Helper()
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil || info.Size() < 1<<19 {
+			return err
+		}
+		return os.Chmod(path, 0)
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 

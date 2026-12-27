@@ -638,9 +638,9 @@ that is [`verify clear-alarm`](#squirrel-verify-clear-alarm).
 A tombstone counts while the file is still offloaded by the same offload, until
 one of these ends it:
 
-- A [`verify`](#squirrel-verify) of a destination finishes without an error of
-  its own, and the destination has a verified record of the content. Findings
-  about other files don't matter.
+- A [`verify`](#squirrel-verify) of a destination gets through its checks, and
+  the destination has a verified record of the content. Findings about other
+  files don't matter, and neither do files that it can't read.
 - A [`sync`](#squirrel-sync) to a destination succeeds, and the destination has
   such a record.
 - A `verify` of a machine hears that the machine holds the file.
