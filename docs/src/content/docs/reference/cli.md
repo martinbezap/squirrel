@@ -540,11 +540,15 @@ squirrel conflicts
 ```
 
 Takes no arguments and has no flags. When the same path is edited on two
-machines between cadences, the receiver preserves the loser under
+machines between cadences, or on the receiver
+[while a sync is open](/squirrel/guides/peer-sync/#an-edit-on-the-receiver-during-a-sync),
+the receiver preserves the loser under
 `.squirrel-conflicts/` and raises a **contested freeze** on the path. While the
 freeze stands, a divergent re-assertion from any peer is refused instead of
 minting another conflict copy — the ping-pong stops at the first conflict. Both
-versions stay reachable: the winner is live, the loser is on disk.
+versions stay reachable: the winner is live, the loser is on disk. The
+`PRESERVED AT` column shows `—` where the receiver
+[has recorded no preserved copy](/squirrel/guides/peer-sync/#when-a-sync-stops-halfway).
 
 ```
 no contested paths — nothing frozen

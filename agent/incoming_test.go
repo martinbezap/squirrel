@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"io/fs"
 	"maps"
@@ -313,7 +314,7 @@ func TestPublishTempAcrossDevices(t *testing.T) {
 	}
 	there := otherDevice(t, filepath.Dir(tmp))
 	dst := filepath.Join(there, "a.bin")
-	if err := publishTemp(tmp, dst, plannedMtimeNs); err != nil {
+	if err := publishTemp(tmp, dst, plannedMtimeNs, func(rename func() error) error { return rename() }); err != nil {
 		t.Fatal(err)
 	}
 	info, err := os.Stat(dst)
@@ -329,5 +330,78 @@ func TestPublishTempAcrossDevices(t *testing.T) {
 	}
 	if _, err := os.Lstat(tmp); !os.IsNotExist(err) {
 		t.Errorf("temporary file is left (stat: %v)", err)
+	}
+}
+
+// TestPublishTempReportsARenameIntoAFolderWhichIsGone pins that a publish which
+// puts nothing in place fails.
+func TestPublishTempReportsARenameIntoAFolderWhichIsGone(t *testing.T) {
+	tmp := filepath.Join(t.TempDir(), "part")
+	if err := os.WriteFile(tmp, []byte("whole file"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(t.TempDir(), "gone", "a.bin")
+	if err := publishTemp(tmp, dst, 0, func(rename func() error) error { return rename() }); err == nil {
+		t.Error("the publish reports success")
+	}
+}
+
+// TestUploadOverAnEditOnAnotherDeviceFails pins that an edit which cannot be
+// moved to the conflicts folder ends the upload, and that the path, the folder
+// and the index stay as they were.
+func TestUploadOverAnEditOnAnotherDeviceFails(t *testing.T) {
+	ctx := context.Background()
+	f := newPreStageFixture(t)
+	disk := otherDevice(t, f.vol.Path)
+	if err := os.Symlink(disk, filepath.Join(f.vol.Path, "disk")); err != nil {
+		t.Fatal(err)
+	}
+	content := []byte(firstVersion)
+	sess := f.newSession()
+	f.awaitContent(sess, "disk/a.bin", content)
+	writeTree(t, disk, "a.bin", hubWork)
+	place, calls := f.router.placeAt(ctx, sess, "disk/a.bin"), 0
+	once := func(rename func() error) error {
+		if calls++; calls > 1 {
+			return errors.New("the upload copies its file over and tries again")
+		}
+		return place(rename)
+	}
+
+	err := streamToPath(filepath.Join(f.vol.Path, "disk/a.bin"), sess.incomingDir(), bytes.NewReader(content), blakeSum(content), int64(len(content)), 0, once)
+
+	if err == nil || calls != 1 {
+		t.Errorf("upload = %v after %d placements, want one which fails", err, calls)
+	}
+	if got, err := os.ReadFile(filepath.Join(disk, "a.bin")); err != nil || string(got) != hubWork {
+		t.Errorf("the file = (%q, %v), want the edit", got, err)
+	}
+	if left, err := os.ReadDir(disk); err != nil || len(left) != 1 {
+		t.Errorf("the folder holds %v (%v), want the file alone", left, err)
+	}
+	if frozen, err := f.store.ListContestedPaths(ctx); err != nil || len(frozen) != 0 {
+		t.Errorf("contested = (%+v, %v), want none", frozen, err)
+	}
+}
+
+// TestPublishTempCopiesOverOnlyForItsOwnRename pins that a placement which
+// cannot move the file it found across devices ends the publish.
+func TestPublishTempCopiesOverOnlyForItsOwnRename(t *testing.T) {
+	tmp := filepath.Join(t.TempDir(), "part")
+	if err := os.WriteFile(tmp, []byte("whole file"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	crossed := os.Rename(tmp, filepath.Join(otherDevice(t, filepath.Dir(tmp)), "a.bin"))
+	calls := 0
+
+	err := publishTemp(tmp, filepath.Join(filepath.Dir(tmp), "a.bin"), 0, func(func() error) error {
+		if calls++; calls > 1 {
+			return errors.New("the publish copies the file over and tries again")
+		}
+		return crossed
+	})
+
+	if !errors.Is(err, crossed) || calls != 1 {
+		t.Errorf("publish = %v after %d placements, want the one error", err, calls)
 	}
 }

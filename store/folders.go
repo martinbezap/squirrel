@@ -30,15 +30,17 @@ func init() {
 // Folder is a directory row. Path is the volume-relative folder path with no
 // trailing slash; the volume root is the empty string. ParentID is NULL only
 // for the root. ShallowBlake3 and DeepBlake3 are 32-byte keyed BLAKE3 digests
-// over canonical inputs (see ComputeShallowHash / ComputeDeepHash). They are
-// nullable in storage so the migration can seed rows in two passes, but in
-// steady state on a fully-seeded volume they are always non-NULL — the empty
-// folder hash is well-defined (keyed hash of the empty input).
+// over canonical inputs (see ComputeShallowHash / ComputeDeepHash). The empty
+// folder's hash is well-defined (keyed hash of the empty input). A digest is
+// NULL while it is unknown: from the moment a file leaves the list
+// (forgetFolderHashesTx) until it is calculated again, and a folder's deep
+// digest for as long as that of any folder below it is. A stored digest always
+// matches the listed files.
 //
 // FileCount and CumulativeSize are aggregates over the live (status='present')
-// file set within this folder and all of its descendants. They are maintained
-// in the same closure walk that updates the Merkle hashes; on a fully-seeded
-// volume they are always non-negative and consistent with the files table.
+// file set within this folder and all of its descendants. They are calculated
+// together with the Merkle hashes, and count the files which left the list
+// since for as long as a digest is unknown.
 type Folder struct {
 	ID               int64
 	VolumeID         int64
@@ -391,6 +393,66 @@ func recomputeFolderAndAncestors(ctx context.Context, tx *sql.Tx, folderID int64
 	return nil
 }
 
+// forgetFolderHashesTx marks as unknown the digests which a change to the files
+// of folderID makes stale: both of its own, and the deep one of every ancestor.
+// It costs the depth of the tree, where calculating them reads every file of
+// each of these folders.
+func forgetFolderHashesTx(ctx context.Context, tx *sql.Tx, folderID int64) error {
+	_, err := tx.ExecContext(ctx, `
+		WITH RECURSIVE chain(id) AS (
+			SELECT ?1
+			UNION ALL
+			SELECT fo.parent_id FROM folders fo JOIN chain ON fo.id = chain.id
+			WHERE fo.parent_id IS NOT NULL
+		)
+		UPDATE folders SET deep_blake3 = NULL,
+			shallow_blake3 = CASE id WHEN ?1 THEN NULL ELSE shallow_blake3 END
+		WHERE id IN (SELECT id FROM chain)`, folderID)
+	if err != nil {
+		return fmt.Errorf("forget digests of folder %d: %w", folderID, err)
+	}
+	return nil
+}
+
+// FillUnknownFolderHashes calculates the digests and totals of every folder of
+// the volume whose digests are unknown, each once. runID is stamped on them as
+// the run that changed them; it may have ended, as they derive from the files
+// already listed.
+func (s *Store) FillUnknownFolderHashes(ctx context.Context, volumeID, runID int64) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin filling folder digests: %w", err)
+	}
+	defer tx.Rollback()
+
+	unknown, err := unknownFoldersTx(ctx, tx, volumeID)
+	if err != nil {
+		return err
+	}
+	if err := recomputeFoldersClosure(ctx, tx, unknown, runID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func unknownFoldersTx(ctx context.Context, tx *sql.Tx, volumeID int64) (map[int64]struct{}, error) {
+	rows, err := tx.QueryContext(ctx,
+		`SELECT id FROM folders WHERE volume_id = ? AND deep_blake3 IS NULL`, volumeID)
+	if err != nil {
+		return nil, fmt.Errorf("list folders without digests: %w", err)
+	}
+	defer rows.Close()
+	out := make(map[int64]struct{})
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("scan folder without digests: %w", err)
+		}
+		out[id] = struct{}{}
+	}
+	return out, rows.Err()
+}
+
 // computeShallowAndDirectAggregatesTx reads the live direct file children
 // of one folder inside the open transaction and returns the canonical
 // shallow digest along with (count, sumSize) over the same rows. An
@@ -427,12 +489,8 @@ func computeShallowAndDirectAggregatesTx(ctx context.Context, tx *sql.Tx, folder
 
 // computeDeepAndChildAggregatesTx folds the shallow hash with the deep
 // hashes of direct child folders, and sums each child's already-stored
-// (file_count, cumulative_size). Children that still carry a NULL
-// deep_blake3 (uninitialised — e.g. a fresh ancestor row whose subtree
-// has no files yet) are folded with the empty-input keyed hash so the
-// hash input is always 32 bytes and the parent hash stays stable. The
-// child aggregates default to zero in the same case (NULLs cannot happen
-// after migration because the columns are NOT NULL DEFAULT 0).
+// (file_count, cumulative_size). The deep digest is nil, for unknown, when
+// that of a child is.
 func computeDeepAndChildAggregatesTx(ctx context.Context, tx *sql.Tx, folderID int64, shallow []byte) ([]byte, int64, int64, error) {
 	rows, err := tx.QueryContext(ctx,
 		`SELECT path, deep_blake3, file_count, cumulative_size FROM folders
@@ -445,7 +503,7 @@ func computeDeepAndChildAggregatesTx(ctx context.Context, tx *sql.Tx, folderID i
 	defer rows.Close()
 	var children []ChildFolder
 	var childFiles, childSize int64
-	emptyDeep := ComputeShallowHash(nil)
+	unknown := false
 	for rows.Next() {
 		var path string
 		var deep []byte
@@ -453,15 +511,16 @@ func computeDeepAndChildAggregatesTx(ctx context.Context, tx *sql.Tx, folderID i
 		if err := rows.Scan(&path, &deep, &fileCount, &cumSize); err != nil {
 			return nil, 0, 0, fmt.Errorf("scan child folders of %d: %w", folderID, err)
 		}
-		if deep == nil {
-			deep = emptyDeep
-		}
+		unknown = unknown || deep == nil
 		children = append(children, ChildFolder{Name: folderName(path), DeepBlake3: deep})
 		childFiles += fileCount
 		childSize += cumSize
 	}
 	if err := rows.Err(); err != nil {
 		return nil, 0, 0, err
+	}
+	if unknown {
+		return nil, childFiles, childSize, nil
 	}
 	return ComputeDeepHash(shallow, children), childFiles, childSize, nil
 }
