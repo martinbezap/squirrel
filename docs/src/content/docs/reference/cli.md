@@ -749,10 +749,13 @@ no other destination is proven to hold.
 
 A reset works while the agent, the dashboard or another command has the index
 open. While an [offload](#squirrel-offload) of any folder, another reset, a
-[`verify`](#squirrel-verify) of this destination or a [`sync`](#squirrel-sync) to
-it works, the agent's included, `--yes` refuses and changes nothing: wait until
-that command has ended, or end its process. `--dry-run`, and a run without
-`--yes`, work beside them.
+[`verify`](#squirrel-verify) of this destination or, on a
+[mirror](/squirrel/layouts/mirror/), a [`sync`](#squirrel-sync) to it works, the
+agent's included, `--yes` refuses and changes nothing: wait until that command
+has ended, or end its process. A sync to a
+[packed](/squirrel/layouts/packed/) destination or a kopia repository doesn't
+hold a reset back, so stop the agent first, or wait until such a sync has ended.
+`--dry-run`, and a run without `--yes`, work beside them.
 
 | Flag | Default | Meaning |
 |---|---|---|

@@ -126,9 +126,10 @@ restore before a reset, are in
 [Repairing a lost object or pack](/squirrel/guides/verification/#repairing-a-lost-object-or-pack).
 
 :::note[Stop the agent first]
-A running agent may start a sync right after the reset, and the reset refuses
-while one runs. Nothing is lost — a re-upload is idempotent — but pausing the
-agent keeps the recovery legible.
+A running agent may start a sync at any moment. On a mirror the reset refuses
+until that sync has ended. On a packed destination or a kopia repository the
+reset goes through beside it. Nothing is lost — a re-upload is idempotent — but
+pausing the agent keeps the recovery legible.
 :::
 
 ## Rebuilding a machine from its hub

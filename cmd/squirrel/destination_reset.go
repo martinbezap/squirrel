@@ -134,8 +134,8 @@ func runDestinationReset(cmd *cobra.Command, name string, flags resetFlags) erro
 	return nil
 }
 
-// holdDestination keeps checks of the destination, syncs to it and offloads,
-// which rely on its records, out until release.
+// holdDestination keeps checks of the destination, mirror syncs to it and
+// offloads, which rely on its records, out until release.
 func holdDestination(ctx context.Context, s *store.Store, name string) (release func(), err error) {
 	volumes, err := s.ListVolumes(ctx)
 	if err != nil {
