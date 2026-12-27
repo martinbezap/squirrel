@@ -19,7 +19,7 @@ import (
 // did SQL surgery.
 //
 // No heuristics, no bulk variants. The operator names the exact run id. The run
-// of an offload whose process still works is refused.
+// of an offload is refused while an offload or a restore of its folder works.
 // The row is moved to 'failed' via store.FinishRun, but — unlike a real
 // process failure — a 'manual-fail' runs_audit row is also written so a
 // forensic reader can tell an operator recovery from a genuine failure
@@ -95,7 +95,7 @@ func failableRun(ctx context.Context, s *store.Store, runID int64) (store.Run, e
 		return r, err
 	}
 	if works {
-		return r, fmt.Errorf("run %d belongs to an offload that still works; end its process first, then run `squirrel runs fail %d` again", runID, runID)
+		return r, fmt.Errorf("run %d is an offload's, and an offload or a restore of its folder still works; end that process first, then run `squirrel runs fail %d` again", runID, runID)
 	}
 	return r, nil
 }

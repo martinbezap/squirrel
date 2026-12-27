@@ -530,8 +530,9 @@ Exactly one positional — a run id. Only runs currently in status `running` may
 failed; it writes a `manual-fail` audit row and preserves the running row's
 file count. No flags.
 
-It refuses the run of an offload whose process still works, which only that
-process may end. To stop one that hangs, end the process first.
+It refuses the run of an offload while an offload or a restore of the same folder
+works, because only the offload's own process may end its run while it works. To
+stop one that hangs, end the process first.
 
 For a sync received from another machine, see [when a sync stops
 halfway](/squirrel/guides/peer-sync/#when-a-sync-stops-halfway).

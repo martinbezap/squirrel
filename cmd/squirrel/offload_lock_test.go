@@ -38,7 +38,7 @@ func TestCLILeavesAWorkingOffloadItsRecord(t *testing.T) {
 	fail := []string{"--db", db, "runs", "fail", strconv.FormatInt(runID, 10)}
 
 	_, err = runCLIExpectErr(t, fail...)
-	if !strings.Contains(err.Error(), "offload that still works; end its process first") {
+	if !strings.Contains(err.Error(), "an offload or a restore of its folder still works; end that process first") {
 		t.Errorf("runs fail = %v", err)
 	}
 	var log bytes.Buffer
