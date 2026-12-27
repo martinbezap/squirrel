@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
+	"github.com/mbertschler/squirrel/volmark"
 )
 
 // handleHeld implements POST /v1/sync/held: which of a peer's files this node
@@ -79,7 +81,25 @@ func (r *peerSyncRouter) heldAnswers(ctx context.Context, body syncproto.HeldReq
 	if freeing {
 		return slices.Repeat([]syncproto.HeldAnswer{notHeld(syncproto.HeldWhyFreeing)}, len(body.Files)), nil
 	}
+	if err := r.requireFolder(ctx, v, root.Name()); err != nil {
+		return nil, err
+	}
 	return r.heldByIndex(ctx, v.ID, body.Files, digests, root)
+}
+
+// requireFolder refuses to answer for a volume that has been indexed or scanned
+// and whose folder has no marker now, as the mount point of an unmounted disk.
+func (r *peerSyncRouter) requireFolder(ctx context.Context, v store.Volume, dir string) error {
+	err := volmark.Validate(dir, v.Name)
+	if !errors.Is(err, volmark.ErrMissing) {
+		return err
+	}
+	for _, kind := range []string{store.RunKindIndex, store.RunKindAudit} {
+		if _, err := r.srv.store.LatestFinishedRun(ctx, kind, v.ID); !store.IsNotFound(err) {
+			return cmp.Or(err, fmt.Errorf("the folder of volume %q has no %s marker; mount its disk, or, if it is mounted, run `squirrel index %s` on this machine", v.Name, volmark.MarkerName, v.Name))
+		}
+	}
+	return nil
 }
 
 func (r *peerSyncRouter) heldByIndex(ctx context.Context, volumeID int64, files []syncproto.HeldFile, digests [][]byte, root *os.Root) ([]syncproto.HeldAnswer, error) {
@@ -100,8 +120,33 @@ func (r *peerSyncRouter) heldByIndex(ctx context.Context, volumeID int64, files 
 		default:
 			answers[i] = heldOnDisk(root, row)
 		}
+		if !answers[i].Held {
+			moved, err := r.heldElsewhere(ctx, volumeID, f.Path, digests[i], root)
+			if err != nil {
+				return nil, fmt.Errorf("look for %s elsewhere: %w", f.Path, err)
+			}
+			if moved {
+				answers[i] = notHeld(syncproto.HeldWhyMoved)
+			}
+		}
 	}
 	return answers, nil
+}
+
+// heldElsewhere reports whether another path of the volume than except holds the
+// content, as indexed and on disk.
+func (r *peerSyncRouter) heldElsewhere(ctx context.Context, volumeID int64, except string, digest []byte, root *os.Root) (bool, error) {
+	observations, err := r.srv.store.GetByBlake3(ctx, digest)
+	if err != nil {
+		return false, err
+	}
+	for _, o := range observations {
+		row := o.File
+		if row.VolumeID == volumeID && row.Path != except && row.Status == store.StatusPresent && heldOnDisk(root, row).Held {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func notHeld(why string) syncproto.HeldAnswer {

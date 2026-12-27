@@ -520,6 +520,10 @@ type HeldAnswer struct {
 // the volume open.
 const HeldWhyFreeing = "it is freeing files of this volume itself"
 
+// HeldWhyMoved is the Why of a file that is no longer at its path while the
+// receiver has its content at another path of the volume.
+const HeldWhyMoved = "it has the file at another path of the volume"
+
 // ErrorResponse is the uniform error body. Mirrors agent's
 // errorResponse type but is exported so client-side decoding can name it.
 type ErrorResponse struct {
