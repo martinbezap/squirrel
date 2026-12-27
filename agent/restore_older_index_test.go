@@ -14,9 +14,8 @@ import (
 )
 
 // TestRestoreAfterAnOlderIndexNamesWhatTheMachineHoldsElse pins that a file
-// which went back to earlier content, and two swapped files, are wanted in the
-// index's version, and that the restore names them. The swapped files come back
-// that way; the machine can't send the undone one.
+// which went back to earlier content, and two swapped files, come back in the
+// index's version, and that the restore names them.
 func TestRestoreAfterAnOlderIndexNamesWhatTheMachineHoldsElse(t *testing.T) {
 	p := newDroppedPair(t)
 	p.indexAndPush(t, map[string]string{"text": "draft A"})
@@ -29,15 +28,13 @@ func TestRestoreAfterAnOlderIndexNamesWhatTheMachineHoldsElse(t *testing.T) {
 	}
 
 	rep, err := p.restoreFromHub()
-	if err == nil || rep.Transfer.Errors != 1 || rep.Transfer.FailedFiles[0].Object != "text" {
-		t.Fatalf("restore = (%+v, %v), want the undone file named as failed", rep.Transfer, err)
+	if err != nil || rep.Transfer.Errors != 0 {
+		t.Fatalf("restore = (%+v, %v), want all three files back", rep.Transfer, err)
 	}
 	requireOtherOnHubWarning(t, rep, `3 path(s)`, `"text", "x", "y"`)
 	requireContent(t, filepath.Join(p.laptopVol.Path, "x"), "content X")
 	requireContent(t, filepath.Join(p.laptopVol.Path, "y"), "content Y")
-	if got, err := os.ReadFile(filepath.Join(p.laptopVol.Path, "text")); err == nil {
-		t.Errorf("the restore put %q back, another version than the one indexed", got)
-	}
+	requireContent(t, filepath.Join(p.laptopVol.Path, "text"), "draft B, a mistake")
 }
 
 // TestRestoreKeepsTheVersionAnotherMachineReplaced pins that where the machine
