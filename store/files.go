@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"iter"
@@ -232,6 +233,24 @@ func (s *Store) ListSupersededFiles(ctx context.Context, volumeID int64) ([]File
 		`SELECT `+fileSelectColumns+` FROM `+fileFromJoin+`
 		 WHERE fo.volume_id = ? AND f.status = 'superseded'`,
 		scanFileRow, volumeID)
+}
+
+// ListPresentByContents returns the present files of any volume that have one of
+// contentIDs.
+func (s *Store) ListPresentByContents(ctx context.Context, contentIDs []int64) ([]FileWithVolume, error) {
+	ids, err := json.Marshal(contentIDs)
+	if err != nil {
+		return nil, fmt.Errorf("encode content ids: %w", err)
+	}
+	return queryRows(ctx, s.db, `
+		WITH named AS MATERIALIZED (SELECT DISTINCT value AS content_id FROM json_each(?1))
+		SELECT `+joinedColumns+`
+		FROM named
+		CROSS JOIN files f ON f.content_id = named.content_id AND f.status = 'present'
+		JOIN folders fo ON fo.id = f.folder_id
+		JOIN contents c ON c.id = f.content_id
+		JOIN volumes v ON v.id = fo.volume_id
+	`, scanFileWithVolume, string(ids))
 }
 
 // GetByAbsolutePath finds the file whose volume.path + '/' + file.path equals

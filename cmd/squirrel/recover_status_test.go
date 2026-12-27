@@ -69,11 +69,12 @@ func (m lostMachine) checkNotChecked(t *testing.T, destinations ...string) strin
 }
 
 // checkFreedFolder asserts the colour of the folder w's own status.
-func (m lostMachine) checkFreedFolder(t *testing.T, colour string, lines ...string) {
+func (m lostMachine) checkFreedFolder(t *testing.T, colour string, lines ...string) string {
 	t.Helper()
 	isolateConfig(t)
 	out, _ := runAnyway(m.args("status", "w"))
 	wantContains(t, out, append(lines, "["+colour+"]", "overall: "+colour)...)
+	return out
 }
 
 // TestStatusAfterRecoverStaysAmberUntilVerified: the folder w has every file
@@ -185,14 +186,15 @@ func TestVerifyOverSFTPEndsTheAmberAfterRecover(t *testing.T) {
 
 // TestVerifyAfterRecoverThatFindsALoss: the finding stands as it does without a
 // recovery. Once it is acknowledged, a pass over the copies left ends it, and
-// where the lost copy was the only one there is no pass to end it.
+// where the lost copy was the only one there is no pass to end it. The lost
+// file holds the folder at amber either way.
 func TestVerifyAfterRecoverThatFindsALoss(t *testing.T) {
 	for name, tc := range map[string]struct {
-		files  []string
-		colour string
+		files       []string
+		findingEnds bool
 	}{
-		"one copy of two": {[]string{"a.txt", "sub/b.txt"}, "green"},
-		"the only copy":   {[]string{"a.txt"}, "amber"},
+		"one copy of two": {[]string{"a.txt", "sub/b.txt"}, true},
+		"the only copy":   {[]string{"a.txt"}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := newMachineWithFreedFolder(t, "mirror", tc.files...)
@@ -209,7 +211,10 @@ func TestVerifyAfterRecoverThatFindsALoss(t *testing.T) {
 			m.checkFreedFolder(t, "amber", "verify-failed", "other: verify failed")
 
 			runCLI(t, m.args("verify", "other")...)
-			m.checkFreedFolder(t, tc.colour)
+			out := m.checkFreedFolder(t, "amber", "1 freed file has no proven copy")
+			if ended := !strings.Contains(out, "other: verify failed"); ended != tc.findingEnds {
+				t.Errorf("finding ended = %v, want %v:\n%s", ended, tc.findingEnds, out)
+			}
 		})
 	}
 }

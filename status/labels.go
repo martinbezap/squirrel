@@ -267,6 +267,21 @@ func agoLabel(d *time.Duration, absent string) string {
 	return HumanAge(*d) + " ago"
 }
 
+// UnheldLabel is the line for the volume's freed files that nothing is proven to
+// hold, and "" for a volume with none.
+func UnheldLabel(v VolumeStatus) string {
+	if v.Unheld == 0 {
+		return ""
+	}
+	subject, first, them := fmt.Sprintf("%d freed files have", v.Unheld), "first ", "them"
+	if v.Unheld == 1 {
+		subject, first, them = "1 freed file has", "", "it"
+	}
+	return fmt.Sprintf("%s no proven copy at any configured destination or machine (%s%s): "+
+		"copy %s back into the folder, or put a destination that holds %s back into the config and run `squirrel verify` on it",
+		subject, first, strings.Map(printableOrSpace, v.UnheldFirst), them, them)
+}
+
 // OffloadLabel renders the "N offloadable now" decision-support line
 // (friction-log F17) or a note that the volume has no offload policy.
 func OffloadLabel(o OffloadReadiness) string {

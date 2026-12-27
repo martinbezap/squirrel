@@ -161,6 +161,7 @@ func buildVolume(ctx context.Context, s *store.Store, cfg *config.Config, self s
 		return VolumeStatus{}, err
 	}
 	vs.Offload, vs.pending, vs.holdsFreed = counts.offload, counts.pending, counts.holdsFreed
+	vs.Unheld, vs.UnheldFirst = counts.unheld, counts.unheldFirst
 	in := &indexedVolume{id: dbVol.ID, selfID: self.ID, counts: counts}
 	if vs.Targets, err = buildTargets(ctx, s, cfg, alarmByDest, vol, in, now); err != nil {
 		return VolumeStatus{}, err

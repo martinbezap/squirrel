@@ -360,6 +360,9 @@ func (m *dashboardModel) renderVolumeCoverage(v status.VolumeStatus) string {
 	if fleet := renderVolumeFleet(v.Fleet); fleet != "" {
 		blocks = append(blocks, fleet)
 	}
+	if line := status.UnheldLabel(v); line != "" {
+		blocks = append(blocks, styleWarn.Render(line))
+	}
 	return strings.Join(blocks, "\n")
 }
 

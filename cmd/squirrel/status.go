@@ -125,6 +125,9 @@ func renderStatusVolume(w io.Writer, v status.VolumeStatus) {
 		fmt.Fprintf(w, "  %s\n", status.VerifyFailureLabel(f))
 	}
 	renderStatusFleet(w, v.Fleet)
+	if line := status.UnheldLabel(v); line != "" {
+		fmt.Fprintf(w, "  %s\n", line)
+	}
 	fmt.Fprintf(w, "  %s\n", status.OffloadLabel(v.Offload))
 }
 

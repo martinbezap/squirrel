@@ -117,6 +117,38 @@ func TestDashboardCountsAgainAfterAPause(t *testing.T) {
 	}
 }
 
+// A file freed after its push to a destination that has since left the config.
+func TestDashboardNamesAFreedFileWithoutACopy(t *testing.T) {
+	m := requiredPeer(t)
+	ctx := context.Background()
+	vol, err := m.store.GetVolumeByName(ctx, "photos")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := m.store.LoadVolumeIndex(ctx, vol.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, _, err := m.store.BeginOffloadRunIfClear(ctx, vol.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(vol.Path, "a")); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.store.MarkOffloaded(ctx, vol.ID, "a", rows["a"].ContentID, run); err != nil {
+		t.Fatal(err)
+	}
+	m.cfg.Nodes = nil
+
+	m.Update(m.countFiles()())
+	m.Update(m.fetchData()())
+
+	if view, want := m.View(), "1 freed file has no proven copy at any configured destination or machine (a)"; !strings.Contains(view, want) {
+		t.Fatalf("view lacks %q:\n%s", want, view)
+	}
+}
+
 // indexNewFile adds a file to the folder and indexes it, which is a run that
 // starts and ends.
 func indexNewFile(t *testing.T, m *dashboardModel) {

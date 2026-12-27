@@ -3,6 +3,8 @@ package status
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/mbertschler/squirrel/config"
@@ -25,6 +27,9 @@ type Counts struct {
 	missing, freed map[string]int
 	// holdsFreed is set for each destination with a check that has a freed file.
 	holdsFreed map[string]bool
+	// unheld and unheldFirst are as on VolumeStatus.
+	unheld      int
+	unheldFirst string
 	// pending is set without a current count.
 	pending bool
 }
@@ -80,6 +85,9 @@ func countVolume(ctx context.Context, s *store.Store, cfg *config.Config, vol *c
 	}
 	freed := c.countRows(idx, places, self.ID)
 	if err := c.countFreed(ctx, s, cfg, vol, idx, places, freed); err != nil {
+		return Counts{}, err
+	}
+	if err := c.countUnheld(ctx, s, cfg, volID, refusal, idx); err != nil {
 		return Counts{}, err
 	}
 	c.holdsFreed, err = destinationsWithFreedFiles(ctx, s, cfg, volID)
@@ -211,6 +219,26 @@ func (c *Counts) countFreed(ctx context.Context, s *store.Store, cfg *config.Con
 
 func (c *Counts) see(node, run int64) {
 	c.known[node] = max(c.known[node], run)
+}
+
+// countUnheld counts the freed files that no configured destination or machine
+// is proven to hold.
+func (c *Counts) countUnheld(ctx context.Context, s *store.Store, cfg *config.Config, volID int64, refusal offload.KeyRefusal, idx *offload.Index) error {
+	unheld, err := offload.Unheld(ctx, s, offload.UnheldOptions{
+		VolumeID:     volID,
+		Index:        idx,
+		Destinations: cfg.Destinations,
+		Machines:     slices.Sorted(maps.Keys(cfg.Nodes)),
+		KeyRefusal:   refusal,
+	})
+	if err != nil {
+		return fmt.Errorf("find the freed files nothing holds: %w", err)
+	}
+	c.unheld = len(unheld)
+	if c.unheld > 0 {
+		c.unheldFirst = unheld[0].Path
+	}
+	return nil
 }
 
 func countOffloadable(ctx context.Context, s *store.Store, cfg *config.Config, vol *config.Volume, volID int64, refusal offload.KeyRefusal, idx *offload.Index) (OffloadReadiness, error) {

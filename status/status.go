@@ -260,6 +260,10 @@ type VolumeStatus struct {
 	// now"). Offload.Applicable is false for a volume with no offload
 	// policy.
 	Offload OffloadReadiness
+	// Unheld counts the freed files that no configured destination or machine is
+	// proven to hold, and UnheldFirst is the first of them in path order.
+	Unheld      int
+	UnheldFirst string
 	// pending is set without a current count of the volume's files.
 	pending    bool
 	holdsFreed map[string]bool
@@ -267,11 +271,12 @@ type VolumeStatus struct {
 
 // Level is the worst level across the volume's targets and fleet places,
 // escalated to amber when the volume has never been indexed, its folder is
-// not the one that was indexed, or a verify failure stands. A volume without a
+// not the one that was indexed, a verify failure stands or a freed file has no
+// proven copy. A volume without a
 // current count of its files is never green.
 func (v VolumeStatus) Level() Level {
 	l := LevelNeutral
-	if !v.Indexed || v.folderLost() || len(v.VerifyFailures) > 0 {
+	if !v.Indexed || v.folderLost() || len(v.VerifyFailures) > 0 || v.Unheld > 0 {
 		l = LevelWarn
 	}
 	for _, t := range v.Targets {
