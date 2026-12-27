@@ -334,6 +334,40 @@ func TestCLIRestoreThroughALinkToTheFolder(t *testing.T) {
 	}
 }
 
+// TestCLISyncStaysRefusedAfterAFailedFirstRestore: a restore which never got the
+// hub's list leaves a rebuilt laptop's run numbers where they are.
+func TestCLISyncStaysRefusedAfterAFailedFirstRestore(t *testing.T) {
+	m := newLaptopAndHub(t)
+	writeTree(t, m.pics, map[string]string{"a.txt": "version one"})
+	m.lap("index", "pics")
+	m.lap("sync", "pics")
+	writeTree(t, m.pics, map[string]string{"a.txt": "version two"})
+	m.lap("index", "pics")
+	m.lap("sync", "pics")
+	m.loseTheLaptop()
+	writeTree(t, m.pics, map[string]string{"a.txt": "version one"})
+	m.lap("index", "pics")
+	m.onRequest(func(w http.ResponseWriter, _ *http.Request) bool {
+		http.Error(w, "down", http.StatusBadGateway)
+		return true
+	})
+
+	start := time.Now().Unix()
+	out, _ := m.lapErr("restore", "pics", "--from", "hub", "--in-place")
+	wantContains(t, out, "status=failed")
+	m.intercept.Store(nil)
+
+	wantContains(t, m.lap("runs"), "restore", "failed")
+	if runs := indexedRunIDs(t, m.lapDB); slices.Max(runs) >= start {
+		t.Errorf("run numbers %v after a restore that failed at %d", runs, start)
+	}
+	out, _ = m.lapErr("sync", "pics")
+	wantContains(t, out, "is not above run")
+	if got := readFiles(t, m.hubPics)["a.txt"]; got != "version two" {
+		t.Errorf("hub a.txt = %q", got)
+	}
+}
+
 // TestCLIRestoreFromAMachineThatRefuses: an older squirrel on the other machine
 // and a wrong token end the run before anything is written.
 func TestCLIRestoreFromAMachineThatRefuses(t *testing.T) {

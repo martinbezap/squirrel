@@ -83,7 +83,9 @@ give one out again. [`recover`](/squirrel/guides/recovery/) and
 index, and a [restore](/squirrel/guides/restore/) into a folder that is new to
 the index may be rebuilding a lost machine. Their runs take the current time in
 seconds since 1970 as their number, unless the index is already past it. Later
-runs count on from there, so a number such as `1798372800` is expected.
+runs count on from there, so a number such as `1798372800` is expected. A restore
+from another machine takes the time only once that machine's list has arrived, so
+one that gets no list leaves the numbers where they are.
 
 A machine refuses a sync whose run number isn't above the last one it saw from
 the sender, before it takes any file. That happens when the sender's index was

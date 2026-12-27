@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -304,5 +307,30 @@ func TestRestoreIntoTheFolderKeepsWhatItReplaces(t *testing.T) {
 	kept, err := os.ReadFile(filepath.Join(vol.Path, RestoreHistoryDirName, "run-7", "a.txt"))
 	if err != nil || string(kept) != "saved meanwhile" {
 		t.Fatalf("history = %q, %v", kept, err)
+	}
+}
+
+// TestInterruptedListIsRecordedAsFailed: an interrupt while the machine's list
+// is still to come ends the run as failed.
+func TestInterruptedListIsRecordedAsFailed(t *testing.T) {
+	s := openStoreWithName(t, filepath.Join(t.TempDir(), "index.db"), "lap")
+	ctx, interrupt := context.WithCancel(context.Background())
+	hub := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		interrupt()
+		<-r.Context().Done()
+	}))
+	defer hub.Close()
+	vol := &config.Volume{Name: "pics", Path: filepath.Join(t.TempDir(), "pics")}
+	endpoint, err := url.Parse(hub.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rep, err := RestoreFromNode(ctx, s, vol, &config.Node{Name: "hub", Endpoint: endpoint}, RestoreOptions{})
+
+	run, getErr := s.GetRun(context.Background(), rep.RunID)
+	if err == nil || getErr != nil || run.Status != store.RunStatusFailed {
+		t.Fatalf("restore = %v, run = %+v, %v", err, run, getErr)
 	}
 }

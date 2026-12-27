@@ -58,24 +58,27 @@ type listedFile struct {
 // fetches.
 func RestoreFromNode(ctx context.Context, s *store.Store, vol *config.Volume, node *config.Node, opts RestoreOptions) (rep Report, err error) {
 	rep = Report{Volume: vol.Name, Destination: node.Name}
-	err = restoreInto(ctx, s, vol, opts, &rep, func(run restoreRun) error {
-		rep.RunID = run.id
-		pr := &peerRestore{
-			store: s, vol: vol, client: newNodeClient(node), run: run, dryRun: opts.DryRun,
-			placer: newRestorePlacer(vol, run.id, run.inPlace, opts),
+	pr := &peerRestore{store: s, vol: vol, client: newNodeClient(node), dryRun: opts.DryRun}
+	var listed []listedFile
+	var missing int64
+	var listErr error
+	reach := func() bool {
+		listed, missing, listErr = pr.list(ctx)
+		return listErr == nil
+	}
+	err = restoreInto(ctx, s, vol, opts, &rep, reach, func(run restoreRun) error {
+		rep.RunID, pr.run, pr.placer = run.id, run, newRestorePlacer(vol, run.id, run.inPlace, opts)
+		runErr := listErr
+		if runErr == nil {
+			runErr = pr.restore(ctx, &rep, listed, missing)
 		}
-		runErr := pr.restore(ctx, &rep)
 		finishRestore(ctx, s, opts.DryRun, run.id, &rep, runErr)
 		return runErr
 	})
 	return rep, err
 }
 
-func (pr *peerRestore) restore(ctx context.Context, rep *Report) error {
-	listed, missing, err := pr.list(ctx)
-	if err != nil {
-		return err
-	}
+func (pr *peerRestore) restore(ctx context.Context, rep *Report, listed []listedFile, missing int64) error {
 	if missing > 0 {
 		rep.Warnings = append(rep.Warnings, fmt.Sprintf("%s marks %d file(s) of this folder as missing: "+
 			"they were deleted there or its disk lost them, and it can't send them", rep.Destination, missing))

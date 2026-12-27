@@ -614,7 +614,7 @@ func Restore(ctx context.Context, s *store.Store, vol *config.Volume, dest *conf
 	if dest.Type == "kopia" {
 		return rep, fmt.Errorf("destination %q is a kopia repository — restore from it with the kopia CLI (`kopia snapshot restore`)", dest.Name)
 	}
-	err = restoreInto(ctx, s, vol, opts, &rep, func(run restoreRun) error {
+	err = restoreInto(ctx, s, vol, opts, &rep, nil, func(run restoreRun) error {
 		defer warnNothingRestored(ctx, s, run.volID, &rep)
 		if dest.Layout == config.LayoutPacked {
 			return restoreArchive(ctx, s, vol, dest, run.volID, run.id, run.inPlace, opts, &rep)
@@ -637,8 +637,10 @@ type restoreRun struct {
 // restoreInto takes the steps every restore shares, whatever it reads from, and
 // calls pull to bring the files: it checks the target, keeps offload out of a
 // folder it writes into, records the run and claims the folder. rep.Destination
-// names what the restore reads from.
-func restoreInto(ctx context.Context, s *store.Store, vol *config.Volume, opts RestoreOptions, rep *Report, pull func(restoreRun) error) error {
+// names what the restore reads from. reach, when set, asks the source for its
+// list before the run is recorded and reports whether it arrived: the run of a
+// restore which got none has an ordinary number.
+func restoreInto(ctx context.Context, s *store.Store, vol *config.Volume, opts RestoreOptions, rep *Report, reach func() bool, pull func(restoreRun) error) error {
 	targetInPlace, claim, err := checkRestoreTarget(vol, opts)
 	if err != nil {
 		return err
@@ -661,11 +663,12 @@ func restoreInto(ctx context.Context, s *store.Store, vol *config.Volume, opts R
 	if run.newHere, err = s.NewHere(ctx, v.ID); err != nil {
 		return err
 	}
-	if run.id, err = beginRestoreRun(ctx, s, opts.DryRun, v.ID, rep.Destination, run.newHere); err != nil {
+	reached := reach == nil || reach()
+	if run.id, err = beginRestoreRun(context.WithoutCancel(ctx), s, opts.DryRun, v.ID, rep.Destination, run.newHere && reached); err != nil {
 		return err
 	}
 	rep.InPlace = targetInPlace && !opts.DryRun
-	if claim {
+	if claim && reached {
 		if err := claimFolder(ctx, s, vol); err != nil {
 			return fmt.Errorf("volume %q: %w", vol.Name, err)
 		}

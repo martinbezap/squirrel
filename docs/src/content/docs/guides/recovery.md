@@ -160,10 +160,14 @@ from the [reference setup](/squirrel/reference/configuration/):
    squirrel sync
    ```
 
-Keep that order. A sync before the restore is refused, because `nas` has seen
-higher run numbers from `laptop` than the new index holds. The restore gives its
-own run a number [from the clock](/squirrel/concepts/runs/#run-numbers), so the
-sync after it goes through.
+Keep that order. At first a sync is refused, because `nas` has seen higher run
+numbers from `laptop` than the new index holds. The first restore that reaches
+`nas` gives its run a number
+[from the clock](/squirrel/concepts/runs/#run-numbers), and from then on a sync
+of **every** folder goes through, also of a folder that isn't restored yet. So
+restore all folders completely before the first sync. Otherwise an older file on
+the new disk replaces the newer one on `nas`, where the newer one stays in
+`.squirrel-history`.
 
 [`restore --from`](/squirrel/guides/restore/#from-another-machine) checks every
 file against its BLAKE3 before it puts it in place. After an interruption, run
