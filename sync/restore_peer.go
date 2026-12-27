@@ -37,6 +37,9 @@ type peerRestore struct {
 	placer restorePlacer
 	run    restoreRun
 	dryRun bool
+	// installRun is the run of the newest install of the index from a backup,
+	// zero for an index never installed from one.
+	installRun int64
 }
 
 // peerFile is one file to bring back from a machine.
@@ -90,6 +93,11 @@ func (pr *peerRestore) restore(ctx context.Context, rep *Report, listed []listed
 		rep.Warnings = append(rep.Warnings, fmt.Sprintf("%s marks %d file(s) of this folder as missing: "+
 			"they were deleted there or its disk lost them, and it can't send them. `squirrel query --missing` on %[1]s names them", rep.Destination, missing))
 	}
+	install, err := pr.store.LatestIndexRestore(ctx)
+	if err != nil && !store.IsNotFound(err) {
+		return err
+	}
+	pr.installRun = install.RunID
 	wanted, err := pr.selectFiles(ctx, rep, listed)
 	if err != nil {
 		return err
@@ -186,11 +194,12 @@ func (pr *peerRestore) selectFiles(ctx context.Context, rep *Report, listed []li
 	return wanted, namedNothing(pr.run.named)
 }
 
-// lostByIndex reports whether a sync that the index doesn't have brought f,
-// later than the index's last change at the path. A recovery counts its runs on
-// from the clock, so a change indexed since is later than every lost sync.
+// lostByIndex reports whether a sync that the index lost brought f, later than
+// the index's last change at the path. An index installed from a backup lost the
+// runs below the run of the install which it doesn't have. It counts its own
+// runs on from the clock, so a change indexed since is later than all of them.
 func (pr *peerRestore) lostByIndex(ctx context.Context, f listedFile) (bool, error) {
-	if f.runID == 0 {
+	if f.runID == 0 || f.runID >= pr.installRun {
 		return false, nil
 	}
 	if _, err := pr.store.GetRun(ctx, f.runID); !store.IsNotFound(err) {

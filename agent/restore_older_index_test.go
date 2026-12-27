@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/store"
 	squirrelsync "github.com/mbertschler/squirrel/sync"
 )
@@ -57,6 +58,34 @@ func TestRestoreAfterAnOlderIndexKeepsAnEditIndexedSince(t *testing.T) {
 		t.Fatalf("restore = (%+v, %v)", rep.Transfer, err)
 	}
 	requireContent(t, text, "draft 0")
+	requireOtherOnHubWarning(t, rep, `1 path(s)`, `"text"`)
+}
+
+// TestRestoreWithAnIndexBuiltAnewKeepsAnEdit pins that an index which was never
+// installed from a backup has lost no sync, although the hub names runs which it
+// doesn't have.
+func TestRestoreWithAnIndexBuiltAnewKeepsAnEdit(t *testing.T) {
+	p := newDroppedPair(t)
+	for _, draft := range []string{"draft 0", "draft 1", "draft 2", "draft 3"} {
+		p.indexAndPush(t, map[string]string{"text": draft})
+	}
+	p.laptop = openNamedStore(t, "laptop")
+	p.indexLaptop(t)
+	drive := &config.Destination{Name: "drive", Type: "local", Root: t.TempDir(), Layout: config.LayoutMirror}
+	if _, err := squirrelsync.RunPair(context.Background(), p.laptop, nil,
+		squirrelsync.Pair{Volume: p.laptopVol, Destination: drive}, squirrelsync.Options{Init: true}); err != nil {
+		t.Fatalf("sync to the drive: %v", err)
+	}
+	text := filepath.Join(p.laptopVol.Path, "text")
+	writeFile(t, text, "draft 4, the newest")
+	p.indexLaptop(t)
+
+	rep, err := p.restoreFromHub()
+
+	if err != nil {
+		t.Fatalf("restore = (%+v, %v)", rep.Transfer, err)
+	}
+	requireContent(t, text, "draft 4, the newest")
 	requireOtherOnHubWarning(t, rep, `1 path(s)`, `"text"`)
 }
 
