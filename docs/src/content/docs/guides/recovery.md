@@ -408,7 +408,7 @@ For a machine, keep that order. It may hold newer versions than the installed
 index, and a sync without the restore and the index first can put older ones
 over them. The restore brings back the versions that syncs since the index copy
 took there, also after an undo, two swapped files, or an index run that recorded
-a file as `missing`. A file that you set back to exactly the installed index's
+a file gone from the disk as `missing`. A file that you set back to exactly the installed index's
 version before the restore looks unchanged to that index, so the machine's
 version replaces it and yours moves to `.squirrel-restore-history/`. Where
 another machine or the machine itself put other content at a path, the restore

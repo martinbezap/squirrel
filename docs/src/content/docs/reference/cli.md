@@ -855,8 +855,9 @@ marker is refused.
 [From a machine](/squirrel/guides/restore/#from-another-machine), a folder that
 is new to this index gets every file that the machine holds for it. After
 `recover` or `db restore` with an older copy of the index, the machine's version
-of a path is also taken where it came with a sync that the copy lost, unless
-other content was indexed there since. A restore into the volume's folder is
+of a path is also taken where it came with a sync that the copy lost, unless an
+index run has since recorded other content there, or has recorded the file as
+`missing` and it is on the disk again. A restore into the volume's folder is
 refused while an [`offload`](#squirrel-offload) or another restore works in it.
 It moves each file that it overwrites to `.squirrel-restore-history/run-<id>/`,
 and its report says how many. A `--to` that leads to that folder, also through a

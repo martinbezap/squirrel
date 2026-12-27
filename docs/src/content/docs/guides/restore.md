@@ -81,9 +81,9 @@ Which files it fetches depends on what this machine's index knows:
   from a destination. After `recover` or `db restore` with an older copy of the
   index, the other machine's version of a path is taken where it came with a sync
   of this machine that the copy doesn't have. It is the newer one, also of a file
-  that had gone back to earlier content or that an index run has since recorded
-  as `missing`. A file with other content indexed since keeps the index's
-  version.
+  that had gone back to earlier content, or of one that is still gone after an
+  index run recorded it as `missing`. A file with other content indexed since
+  keeps the index's version.
 
   Everywhere else the index's version is taken. A warning counts the paths where
   the other machine holds other content, and another the files the index doesn't
