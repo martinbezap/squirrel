@@ -89,6 +89,26 @@ func TestRestoreWithAnIndexBuiltAnewKeepsAnEdit(t *testing.T) {
 	requireOtherOnHubWarning(t, rep, `1 path(s)`, `"text"`)
 }
 
+// TestRestoreAfterAnOlderIndexBringsBackAFileIndexedAsMissing pins that an index
+// run which records the file as gone leaves the lost version wanted.
+func TestRestoreAfterAnOlderIndexBringsBackAFileIndexedAsMissing(t *testing.T) {
+	p := newDroppedPair(t)
+	p.indexAndPush(t, map[string]string{"text": "draft A", "keep": "kept"})
+	older := p.backUpIndex(t)
+	p.indexAndPush(t, map[string]string{"text": "draft B, the newest"})
+	p.installOlderIndex(t, older)
+	text := filepath.Join(p.laptopVol.Path, "text")
+	remove(t, text)
+	p.indexLaptop(t)
+
+	rep, err := p.restoreFromHub()
+
+	if err != nil || len(rep.Warnings) != 0 {
+		t.Fatalf("restore = (%+v, %q, %v), want the file back without a warning", rep.Transfer, rep.Warnings, err)
+	}
+	requireContent(t, text, "draft B, the newest")
+}
+
 // TestRestoreAfterAnOlderIndexWarnsAboutAVersionFromElsewhere pins that a
 // version which the hub's own index or another machine brought back is named,
 // and the index's version is taken.
