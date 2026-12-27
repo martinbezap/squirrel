@@ -8,11 +8,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"time"
 
 	"github.com/zeebo/blake3"
+
+	"github.com/mbertschler/squirrel/index"
 )
 
 // restorePlacer lands restored files in a target tree. Each file streams
@@ -33,9 +34,6 @@ type restorePlacer struct {
 	landed  map[string]string
 	cleared map[string]bool
 }
-
-// stagedName matches the names stageRestored gives its temporary files.
-var stagedName = regexp.MustCompile(`^\.squirrel-restore-[0-9]+$`)
 
 // place writes the bytes r yields to rel, stamped with mtime. want, when
 // set, is the BLAKE3 they must hash to; nil places them unchecked. It
@@ -115,7 +113,7 @@ func (pl *restorePlacer) clearLeftovers(dir string) error {
 	entries, err := os.ReadDir(dir)
 	for _, e := range entries {
 		file := filepath.Join(dir, e.Name())
-		if e.Type().IsRegular() && stagedName.MatchString(e.Name()) && !pl.hasLanded(file) {
+		if e.Type().IsRegular() && index.IsStagedRestore(e.Name()) && !pl.hasLanded(file) {
 			if rmErr := os.Remove(file); !errors.Is(rmErr, os.ErrNotExist) {
 				err = errors.Join(err, rmErr)
 			}
