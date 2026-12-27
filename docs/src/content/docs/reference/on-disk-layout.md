@@ -87,6 +87,11 @@ volume is on another disk than its root, the temporary file lies beside its
 destination as `.squirrel-incoming-*` or `.squirrel-copy-*`. A kill then leaves
 it there, and it is indexed like any other file.
 
+A [restore](/squirrel/guides/restore/) writes each file as
+`.squirrel-restore-<digits>` beside its path before it renames it into place.
+`squirrel index` skips that name, and the next restore into the folder removes
+what an interrupted one left.
+
 At the root of a volume tree, the `.squirrel-volume` marker is staged as
 `.squirrel-volume.tmp` before it is renamed into place. A killed write can leave
 that file behind: it is not indexed, and the next write of the marker replaces

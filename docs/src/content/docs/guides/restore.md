@@ -1,9 +1,10 @@
 ---
 title: Restoring
-description: Pull a volume back from one of its destinations, with every file checked against its BLAKE3 on the way down.
+description: Pull a volume back from a destination or another machine, with every file checked against its BLAKE3 on the way down.
 ---
 
-`squirrel restore` pulls a volume back from one of its destinations.
+`squirrel restore` pulls a volume back from one of its destinations, or from
+another machine that squirrel [syncs](/squirrel/guides/peer-sync/) it to.
 
 ```sh
 squirrel restore pictures --from nas
@@ -22,10 +23,43 @@ names it as failed and ends `partial`.
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--from <name>` | — | Destination name to pull from, **or** peer node name to filter by content origin (names are unique across both kinds). |
+| `--from <name>` | the volume's only `sync_to` entry | A destination, or a machine under `[nodes]`, to pull from. A machine needn't be in `sync_to`. |
 | `--to <path>` | volume's declared path | Local target path. |
 | `--dry-run` | off | Preview what the restore would fetch without transferring. |
 | `--in-place` | off | Permit restore against a non-empty live `vol.Path`; overwritten files are moved to `.squirrel-restore-history/run-<id>/`. |
+
+## From another machine
+
+With a machine under `[nodes]`, `--from` fetches the files from that machine's
+agent, over the connection a sync uses, so this machine needs no open port. Each
+file is checked and put in place as from a destination, and `--to`, `--in-place`
+and `--dry-run` mean the same. A dry run asks for the list and transfers
+nothing.
+
+```sh
+squirrel restore photos --from nas --in-place
+```
+
+Which files it fetches depends on what this machine's index knows:
+
+- **A folder new to the index**, one it has never synced anywhere and freed
+  nothing in: every file that the other machine holds for it. This
+  [rebuilds a lost machine](/squirrel/guides/recovery/#rebuilding-a-machine-from-its-hub).
+- **Any other folder:** the `present` and `offloaded` files of this index, as
+  from a destination. Also the files that this machine sent there with content
+  this index has never seen, in place of an older version too: after `recover`
+  from an older copy, those are the newer ones. A warning counts the other files
+  that the machine holds and names a few.
+
+The other machine finds each file by its content, so a file renamed there is
+still found. A file that it can't send is named, and the restore doesn't end as
+a success. Three failed transfers in a row, a refused token or a full disk end
+the run, and a transfer that gets no byte for ten minutes is broken off. Run the
+same command again to fetch what is still missing. A warning counts the files
+that the other machine's index records as `missing`.
+
+Both machines need a version of squirrel that knows this. Every machine with a
+token can list and read every folder of the machine it has the token for.
 
 ## A missing or empty folder
 
@@ -70,6 +104,10 @@ clobbering current data. `--in-place` permits it — and any file it would
 overwrite is first moved to `.squirrel-restore-history/run-<id>/`, mirroring the
 append-only [`.squirrel-history`](/squirrel/layouts/mirror/) behavior on the sync
 side. Nothing is destroyed.
+
+A restore into the volume's folder and an
+[offload](/squirrel/guides/offloading/) of it exclude each other: the second one
+to start is refused.
 
 When a restore into the volume's folder fails or is interrupted, run it again
 with `--in-place`. Until then keep the agent stopped and don't run

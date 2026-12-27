@@ -221,6 +221,10 @@ bearer = { env = "SQUIRREL_PEER_HTPC" }
 cert_fingerprint = "sha256:…"
 ```
 
+Every machine with a token can list and read every folder of the nas, which is
+what lets a laptop fetch its files back. When a laptop
+is stolen, its token comes out of this config and the agent is restarted.
+
 ### laptop — roaming edge
 
 ```toml
@@ -331,10 +335,12 @@ The moments the testbed walk has to cover, in rough story order:
 7. **Scary moments** — a verify mismatch on cloudbox; cloudbox dark
    for a month (the nas's evidence ages — does anyone away from the nas
    find out?); the USB disk left unplugged (marker refusal).
-8. **Restore day** — the laptop dies; new laptop, restore docs + photos
-   from nas. Separately: the nas dies; a replacement with the config, the
-   login, the host key line, the secrets and the recovery kit brings back
-   every volume *and the index* with `squirrel recover --from cloudbox`.
+8. **Restore day** — the laptop dies; new laptop under the old node name,
+   `squirrel restore <folder> --from nas --in-place`, then `index` and `sync`.
+   The same command brings freed files back to a living laptop. Separately:
+   the nas dies; a replacement with the config, the login, the host key line,
+   the secrets and the recovery kit brings back every volume *and the index*
+   with `squirrel recover --from cloudbox`.
 
 ## Deliberate scope cuts
 

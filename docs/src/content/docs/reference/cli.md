@@ -615,7 +615,7 @@ winner live. Adopting the preserved version instead is a deliberate
 
 ## squirrel restore
 
-**Pull a volume back from one of its destinations.**
+**Pull a volume back from one of its destinations, or from another machine.**
 
 ```
 squirrel restore <volume>
@@ -627,9 +627,14 @@ A [missing or empty folder](/squirrel/guides/restore/#a-missing-or-empty-folder)
 is created and claimed first; one that holds files without a `.squirrel-volume`
 marker is refused.
 
+[From a machine](/squirrel/guides/restore/#from-another-machine), a folder that
+is new to this index gets every file that the machine holds for it. A restore
+into the volume's folder is refused while an [`offload`](#squirrel-offload) or
+another restore works in it.
+
 | Flag | Default | Meaning |
 |---|---|---|
-| `--from` | — | Destination name to pull from, or peer node name to filter by content origin. |
+| `--from` | the volume's only `sync_to` entry | A destination, or a machine under `[nodes]`, to pull from. |
 | `--to` | volume's declared path | Local target path. |
 | `--dry-run` | `false` | Preview what the restore would fetch without transferring. |
 | `--in-place` | `false` | Permit restore against a non-empty live path; overwritten files move to `.squirrel-restore-history/run-<id>/`. |
@@ -660,7 +665,7 @@ run purely to find out what is recoverable.
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--from` | — | Destination name to recover from. Required. A peer node is rejected: recovering a dead *edge* machine is a reverse peer push from the surviving hub, not a recover run. |
+| `--from` | — | Destination name to recover from. Required. A peer node is rejected: bring a folder back from one with [`restore --from`](#squirrel-restore). |
 | `--snapshot` | newest found | Index snapshot filename to install, also one an older version wrote. Run without it to list what is there. |
 | `--execute` | `false` | Carry out the plan instead of only describing it. |
 | `--yes` | `false` | Answer every phase confirmation with yes, for a rehearsed recovery. Without it a non-interactive stdin stops rather than proceeding. |
@@ -1063,6 +1068,14 @@ then leaves it out. So before the next `squirrel index`, `squirrel sync` or agen
 start, run `squirrel restore <volume> --from <destination> --in-place` for each
 volume. It puts the snapshot's version of a file over a newer one, which it keeps
 under `.squirrel-restore-history/`.
+
+For a volume that syncs to a machine, also run
+`squirrel restore <volume> --from <machine> --in-place`, then
+`squirrel index <volume>`, before the next sync to that machine. Without that,
+the sync can put older versions over newer ones there. The audit run that
+`db restore` records takes its
+[number from the clock](/squirrel/concepts/runs/#run-numbers), so the next sync
+is accepted.
 
 ### squirrel db schema
 
