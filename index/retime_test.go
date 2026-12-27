@@ -38,6 +38,7 @@ func TestAFileWrittenAfterTheWalkIsReadAgain(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		defer in.unlock()
 		walked := walk()
 		setTime(2 * time.Hour)
 		got := in.process(walked, make([]byte, 16))
