@@ -47,7 +47,7 @@ func TestRunPairRecordsAPushThatCannotStart(t *testing.T) {
 		{"the volume is at another path", func(t *testing.T, f *syncFixture) Pair {
 			f.volumeRow(t, t.TempDir())
 			return f.machine("hub")
-		}, "resolve the conflict"},
+		}, "the index has its folder at"},
 		{"no kopia wrapper", func(t *testing.T, f *syncFixture) Pair {
 			f.runIndex(t)
 			return Pair{Volume: f.vol, Destination: &config.Destination{Name: "repo", Type: "kopia"}}

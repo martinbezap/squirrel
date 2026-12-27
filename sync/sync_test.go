@@ -115,7 +115,7 @@ func TestSyncRefusesOnVolumePathMismatch(t *testing.T) {
 		t.Fatalf("seed stale volume row: %v", err)
 	}
 	_, err := f.sync(Options{})
-	if err == nil || !strings.Contains(err.Error(), "resolve the conflict") {
+	if err == nil || !strings.Contains(err.Error(), "the index has its folder at") {
 		t.Fatalf("expected path-mismatch error, got %v", err)
 	}
 }
@@ -510,7 +510,7 @@ func TestRestoreRefusesOnVolumePathMismatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := f.restore(RestoreOptions{})
-	if err == nil || !strings.Contains(err.Error(), "resolve the conflict") {
+	if err == nil || !strings.Contains(err.Error(), "the index has its folder at") {
 		t.Fatalf("expected path-mismatch error, got %v", err)
 	}
 }

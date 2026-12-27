@@ -747,7 +747,7 @@ func TestOffloadIdentityMismatchRefused(t *testing.T) {
 	_, err := Offload(context.Background(), s, t.TempDir(), Options{
 		Name: volName, Paths: []string{"."}, Require: []string{"t1"}, Machines: holdsAll("t1"),
 	})
-	if err == nil || !strings.Contains(err.Error(), "resolve the conflict") {
+	if err == nil || !strings.Contains(err.Error(), "the index has its folder at") {
 		t.Fatalf("err = %v, want DB/config path mismatch refusal", err)
 	}
 

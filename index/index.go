@@ -779,7 +779,7 @@ func resolveNamedVolume(ctx context.Context, s *store.Store, name, absRoot strin
 	v, err := s.GetVolumeByName(ctx, name)
 	if err == nil {
 		if v.Path != absRoot {
-			return store.Volume{}, false, fmt.Errorf("volume %q is at %q in the DB but config says %q — resolve the conflict before re-indexing", name, v.Path, absRoot)
+			return store.Volume{}, false, volmark.MovedError(name, v.Path, absRoot)
 		}
 		return v, true, nil
 	}

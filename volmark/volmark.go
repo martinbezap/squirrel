@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // MarkerName is the reserved filename at the root of a squirrel
@@ -59,6 +60,18 @@ type ErrMismatch struct {
 
 func (e *ErrMismatch) Error() string {
 	return fmt.Sprintf("squirrel volume marker at %s names %q, want %q", e.Root, e.Found, e.Expected)
+}
+
+// MovedError refuses a volume whose config names another folder than the index
+// has for it, and says how to go on.
+func MovedError(volume, indexed, configured string) error {
+	return fmt.Errorf("volume %q: the index has its folder at %q, but the config says %q. Set `path` to %q again. "+
+		"If the folder has moved, also make the old path a link to the new one, once the new folder exists and nothing is left at the old path: `ln -s %s %s`",
+		volume, indexed, configured, indexed, shellQuote(configured), shellQuote(indexed))
+}
+
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // Path returns the absolute path of the marker file under root.

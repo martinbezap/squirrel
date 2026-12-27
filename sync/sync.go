@@ -375,7 +375,7 @@ func requireIndexedVolume(ctx context.Context, s *store.Store, vol *config.Volum
 		return 0, fmt.Errorf("lookup volume %q: %w", vol.Name, err)
 	}
 	if v.Path != vol.Path {
-		return 0, fmt.Errorf("volume %q is at %q in the DB but config says %q — resolve the conflict before syncing", vol.Name, v.Path, vol.Path)
+		return 0, volmark.MovedError(vol.Name, v.Path, vol.Path)
 	}
 	if _, err := s.LatestSuccessfulIndexRun(ctx, v.ID); err != nil {
 		if store.IsNotFound(err) {
@@ -773,7 +773,7 @@ func getOrCreateVolumeForRestore(ctx context.Context, s *store.Store, vol *confi
 		// when the drift was introduced. Surface it here at the moment
 		// of writing into the run row.
 		if v.Path != vol.Path {
-			return store.Volume{}, fmt.Errorf("volume %q is at %q in the DB but config says %q — resolve the conflict before restoring", vol.Name, v.Path, vol.Path)
+			return store.Volume{}, volmark.MovedError(vol.Name, v.Path, vol.Path)
 		}
 		return v, nil
 	} else if !store.IsNotFound(err) {

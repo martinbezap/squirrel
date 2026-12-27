@@ -302,7 +302,7 @@ func resolveVolume(ctx context.Context, s *store.Store, name, root string) (stor
 		return store.Volume{}, fmt.Errorf("lookup volume %q: %w", name, err)
 	}
 	if v.Path != root {
-		return store.Volume{}, fmt.Errorf("volume %q is at %q in the DB but config says %q — resolve the conflict before offloading", name, v.Path, root)
+		return store.Volume{}, volmark.MovedError(name, v.Path, root)
 	}
 	if err := volmark.Validate(root, name); err != nil {
 		return store.Volume{}, fmt.Errorf("volume marker at %s: %w", root, err)
