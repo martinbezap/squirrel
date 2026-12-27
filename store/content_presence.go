@@ -248,7 +248,6 @@ type RecordedUpload struct {
 	Key       []byte // the object's content hash, or the pack's key
 	Size      int64  // the object's or pack's size on the destination
 	Blake3    []byte // the content's hash
-	Verified  bool   // whether the object or pack records a standing verification
 }
 
 // ListRecordedUploads returns every object and pack member recorded on
@@ -264,14 +263,14 @@ func (s *Store) ListRecordedUploads(ctx context.Context, volumeID int64, destina
 			GROUP BY f.content_id
 		)
 		SELECT c.id, 0 AS pack_id, COALESCE(w.files, 0), c.blake3 AS key, c.size_bytes,
-		       c.blake3, ro.verified_at_ns IS NOT NULL
+		       c.blake3
 		FROM remote_objects ro
 		JOIN contents c ON c.id = ro.content_id
 		LEFT JOIN wanted w ON w.content_id = ro.content_id
 		WHERE ro.destination = ?2
 		UNION ALL
 		SELECT pm.content_id, p.id, COALESCE(w.files, 0), p.pack_key, p.size_bytes,
-		       c.blake3, rp.verified_at_ns IS NOT NULL
+		       c.blake3
 		FROM remote_packs rp
 		JOIN packs p ON p.id = rp.pack_id
 		JOIN pack_members pm ON pm.pack_id = rp.pack_id
@@ -284,6 +283,6 @@ func (s *Store) ListRecordedUploads(ctx context.Context, volumeID int64, destina
 
 func scanRecordedUpload(s rowScanner) (RecordedUpload, error) {
 	var r RecordedUpload
-	err := s.Scan(&r.ContentID, &r.PackID, &r.Files, &r.Key, &r.Size, &r.Blake3, &r.Verified)
+	err := s.Scan(&r.ContentID, &r.PackID, &r.Files, &r.Key, &r.Size, &r.Blake3)
 	return r, err
 }

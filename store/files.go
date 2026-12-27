@@ -125,6 +125,11 @@ func scanFileRow(s rowScanner) (FileRow, error) {
 	return r, err
 }
 
+// rowsQuerier is the multi-row read of *sql.DB and *sql.Tx.
+type rowsQuerier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
 // queryRows runs query with args and collects every row into a slice,
 // scanning each through scan. It centralises the
 // QueryContext/Next/Close/Err loop that every list-returning read would
@@ -132,7 +137,7 @@ func scanFileRow(s rowScanner) (FileRow, error) {
 // and returns one populated T. Errors are returned unwrapped — the SQL
 // error already names the failure, and callers that want more context
 // wrap the result.
-func queryRows[T any](ctx context.Context, db *sql.DB, query string, scan func(rowScanner) (T, error), args ...any) ([]T, error) {
+func queryRows[T any](ctx context.Context, db rowsQuerier, query string, scan func(rowScanner) (T, error), args ...any) ([]T, error) {
 	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err

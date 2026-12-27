@@ -16,12 +16,23 @@ var withdrawProof = []string{
 	`UPDATE remote_paths SET verified_at_ns = NULL`,
 }
 
+// reopenLosses puts the run of a recovery, which no verify pass reported, on
+// every loss on record and drops its acknowledgement: a copy can have come back
+// and been lost again after the snapshot.
+var reopenLosses = []string{
+	`UPDATE remote_objects SET lost_run_id = ?, loss_acknowledged_at_ns = NULL WHERE lost_run_id IS NOT NULL`,
+	`UPDATE remote_packs SET lost_run_id = ?, loss_acknowledged_at_ns = NULL WHERE lost_run_id IS NOT NULL`,
+	`UPDATE remote_paths SET lost_run_id = ? WHERE state = 'lost'`,
+}
+
 // PrepareSnapshotInstall writes the index snapshot at snapshot to path, a new
 // file, and readies it to be the live index: the copy is brought up to
-// SchemaVersion, the proof about every target is withdrawn in all volumes, and
-// note is recorded as the run of a recovery, whose id it returns. The records,
-// their checksums and the earlier runs stay. A push to a peer or a verify pass
-// over a destination sets the times again.
+// SchemaVersion, the proof about every target and every acknowledgement of a
+// loss are withdrawn in all volumes, and note is recorded as the run of a
+// recovery, whose id it returns. Every loss on record takes that run, so the next
+// verify names it. The records, their checksums, their losses and the earlier
+// runs stay. A push to a peer or a verify pass over a destination sets the times
+// again.
 func PrepareSnapshotInstall(ctx context.Context, snapshot, path, note string) (int64, error) {
 	if err := copySnapshot(ctx, snapshot, path); err != nil {
 		return 0, err
@@ -43,14 +54,19 @@ func withdrawProofOfCopy(ctx context.Context, path, note string) (int64, error) 
 		return 0, fmt.Errorf("begin preparing the index: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	runID, err := recordAuditRunTx(ctx, tx, TransitionRecoverIndex, note)
+	if err != nil {
+		return 0, err
+	}
 	for _, statement := range withdrawProof {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {
 			return 0, fmt.Errorf("withdraw proof: %w", err)
 		}
 	}
-	runID, err := recordAuditRunTx(ctx, tx, TransitionRecoverIndex, note)
-	if err != nil {
-		return 0, err
+	for _, statement := range reopenLosses {
+		if _, err := tx.ExecContext(ctx, statement, runID); err != nil {
+			return 0, fmt.Errorf("reopen recorded losses: %w", err)
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("commit preparing the index: %w", err)

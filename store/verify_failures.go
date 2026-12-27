@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -36,7 +37,8 @@ type VerifyHistory struct {
 	// Standing holds the failure of each destination that has one.
 	Standing map[string]VerifyFailure
 	// Checked is when, in nanoseconds, the last successful pass started. A
-	// pass that left something unchecked doesn't count as one.
+	// pass that left something unchecked, or found every object and pack an
+	// acknowledged loss, doesn't count as one.
 	Checked map[string]int64
 	// Reset is the run of the last reset. Passes before it count in neither of
 	// the other two.
@@ -50,7 +52,8 @@ type VerifyHistory struct {
 // failure was recorded, and left nothing unchecked if the failure is about
 // files. The records come in the order they were written, so a failure dated
 // later than a pass after it was recorded carries the time of a clock that was
-// ahead, and that pass counts as started after it.
+// ahead, and that pass counts as started after it. A pass that found every object
+// and pack an acknowledged loss drops nothing.
 func (s *Store) VerifyHistory(ctx context.Context) (VerifyHistory, error) {
 	records, err := s.verifyAndResetRecords(ctx)
 	if err != nil {
@@ -87,6 +90,7 @@ func (h VerifyHistory) add(r verifyRecord) {
 			Reason: r.reason, RecordedAtNs: r.recordedAtNs, FoundLoss: foundLoss,
 			aboutFiles: before.aboutFiles || foundLoss || unchecked,
 		}
+	case onlyAcknowledged(r.note):
 	default:
 		if !unchecked {
 			h.Checked[destination] = r.startedAtNs
@@ -96,6 +100,19 @@ func (h VerifyHistory) add(r verifyRecord) {
 			delete(h.Standing, destination)
 		}
 	}
+}
+
+// onlyAcknowledged reports whether every object and pack of the pass of note is
+// a loss an operator acknowledged.
+func onlyAcknowledged(note string) bool {
+	count := func(field string) int {
+		_, after, _ := strings.Cut(note, " "+field+"=")
+		value, _, _ := strings.Cut(after, " ")
+		n, _ := strconv.Atoi(value)
+		return n
+	}
+	acknowledged := count("acknowledged")
+	return acknowledged > 0 && acknowledged == count("objects")+count("packs")
 }
 
 // addRecovered enters each destination this node had pushed to before the

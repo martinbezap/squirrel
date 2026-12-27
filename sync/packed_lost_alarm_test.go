@@ -79,8 +79,8 @@ func (f *nativeContentFixture) statusLevel(t *testing.T) status.Level {
 var packedShapes = map[string]string{"an object": "1B", "a pack": "8B"}
 
 // TestSyncRaisesTheAlarmForALostPackedContent: a sync that finds the only
-// copy of an offloaded file gone latches the alarm and names the file, and
-// `verify ack` holds through the syncs that follow.
+// copy of an offloaded file gone latches the alarm and names the file, and a
+// `verify ack` after a verify pass holds through the syncs that follow.
 func TestSyncRaisesTheAlarmForALostPackedContent(t *testing.T) {
 	for name, threshold := range packedShapes {
 		t.Run(name, func(t *testing.T) {
@@ -96,6 +96,7 @@ func TestSyncRaisesTheAlarmForALostPackedContent(t *testing.T) {
 			if level := f.statusLevel(t); level != status.LevelCritical {
 				t.Errorf("status = %v, want red", level)
 			}
+			f.verify(t)
 			ackAlarm(t, f.store, "vault")
 			f.mustPush(t)
 			f.mustPush(t)
@@ -125,6 +126,7 @@ func TestARefusedPackedSyncStillRaisesTheAlarm(t *testing.T) {
 			if !warned(rep, "lost its copy of 2 content(s)") {
 				t.Errorf("warnings = %q, want both lost contents counted", rep.Warnings)
 			}
+			f.verify(t)
 			ackAlarm(t, f.store, "vault")
 			if _, err := f.push(t, Options{}); !errors.Is(err, ErrRefused) {
 				t.Fatalf("second push = %v, want it refused", err)
@@ -156,6 +158,7 @@ func TestARefusedPackedSyncAlarmsForAFileStillHere(t *testing.T) {
 			if level := f.statusLevel(t); level != status.LevelCritical {
 				t.Errorf("status = %v, want red", level)
 			}
+			f.verify(t)
 			ackAlarm(t, f.store, "vault")
 			f.mustPush(t)
 			f.wantAlarm(t, false)
@@ -204,9 +207,10 @@ func TestADryRunRaisesNoAlarm(t *testing.T) {
 	f.wantAlarm(t, true)
 }
 
-// TestTheAlarmIsRaisedBeforeTheProofIsWithdrawn: a push interrupted between
-// the two leaves the alarm standing. The withdrawal is made to fail.
-func TestTheAlarmIsRaisedBeforeTheProofIsWithdrawn(t *testing.T) {
+// TestALossAndItsAlarmAreOneWrite: a push interrupted while it records a loss
+// leaves neither the loss nor the alarm, so the next one finds both. The alarm
+// is made to fail.
+func TestALossAndItsAlarmAreOneWrite(t *testing.T) {
 	f := offloadedPacked(t, "1B")
 	f.loseArtifacts(t)
 	db, err := sql.Open("sqlite", f.store.Path())
@@ -214,15 +218,23 @@ func TestTheAlarmIsRaisedBeforeTheProofIsWithdrawn(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err := db.Exec(`CREATE TRIGGER keep_proof BEFORE UPDATE ON remote_objects
+	if _, err := db.Exec(`CREATE TRIGGER no_alarm BEFORE INSERT ON destination_alarms
 		BEGIN SELECT RAISE(ABORT, 'interrupted'); END`); err != nil {
 		t.Fatal(err)
 	}
 
 	if _, err := f.push(t, Options{}); err == nil {
-		t.Fatal("push succeeded, want the withdrawal to fail")
+		t.Fatal("push succeeded, want the alarm to fail")
+	}
+	var withdrawn int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM remote_objects WHERE verified_at_ns IS NULL OR lost_run_id IS NOT NULL`).Scan(&withdrawn); err != nil || withdrawn != 0 {
+		t.Errorf("records without their proof = %d, %v; want none without the alarm", withdrawn, err)
 	}
 
+	if _, err := db.Exec(`DROP TRIGGER no_alarm`); err != nil {
+		t.Fatal(err)
+	}
+	f.mustPush(t)
 	f.wantAlarm(t, true)
 }
 
@@ -235,17 +247,40 @@ type atPackSweep struct {
 }
 
 func (c *atPackSweep) Err() error {
+	if calledFrom(".verifyPacks") {
+		c.once.Do(c.during)
+	}
+	return c.Context.Err()
+}
+
+// atFirstRead runs during once, when the pass that carries it has a recorded
+// file open and starts to read it.
+type atFirstRead struct {
+	context.Context
+	once   gosync.Once
+	during func()
+}
+
+func (c *atFirstRead) Err() error {
+	if calledFrom(".transportChecksums.hash") && calledFrom(".ctxReader.Read") {
+		c.once.Do(c.during)
+	}
+	return c.Context.Err()
+}
+
+// calledFrom reports whether a function whose name ends in suffix is on the
+// stack.
+func calledFrom(suffix string) bool {
 	pcs := make([]uintptr, 16)
 	frames := runtime.CallersFrames(pcs[:runtime.Callers(2, pcs)])
 	for more := true; more; {
 		var frame runtime.Frame
 		frame, more = frames.Next()
-		if strings.HasSuffix(frame.Function, ".verifyPacks") {
-			c.once.Do(c.during)
-			break
+		if strings.HasSuffix(frame.Function, suffix) {
+			return true
 		}
 	}
-	return c.Context.Err()
+	return false
 }
 
 // TestAVerifyPassKeepsTheAlarmOverWhatASyncFoundGoneMeanwhile: an object goes
@@ -288,33 +323,6 @@ func TestAVerifyPassKeepsTheAlarmOverWhatASyncFoundGoneMeanwhile(t *testing.T) {
 			if rep := f.verify(t); !rep.Clean() || !rep.AlarmCleared {
 				t.Fatalf("next verify = %+v, want a clean pass that ends the alarm", rep)
 			}
-		})
-	}
-}
-
-// TestAPushRaisesAgainAnAlarmClearedBeforeItsWithdrawal: a verify pass that
-// ends between the raise and the withdrawal finds no proof withdrawn and
-// clears the alarm. Triggers clear it at that moment.
-func TestAPushRaisesAgainAnAlarmClearedBeforeItsWithdrawal(t *testing.T) {
-	for name, threshold := range packedShapes {
-		t.Run(name, func(t *testing.T) {
-			f := offloadedPacked(t, threshold)
-			f.loseArtifacts(t)
-			db, err := sql.Open("sqlite", f.store.Path())
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer db.Close()
-			for _, table := range []string{"remote_objects", "remote_packs"} {
-				if _, err := db.Exec(`CREATE TRIGGER pass_ends_` + table + ` BEFORE UPDATE ON ` + table + `
-					BEGIN DELETE FROM destination_alarms; END`); err != nil {
-					t.Fatal(err)
-				}
-			}
-
-			f.mustPush(t)
-
-			f.wantAlarm(t, true)
 		})
 	}
 }
