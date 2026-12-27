@@ -72,7 +72,8 @@ func TestCLIRestoreIntoTheFolderWaitsForAnOffload(t *testing.T) {
 	runCLI(t, append(restore, "--in-place", "--dry-run")...)
 	runCLI(t, append(restore, "--to", filepath.Join(t.TempDir(), "elsewhere"))...)
 
-	held.finish(t, 2)
+	held.letGo()
+	<-held.done
 	runCLI(t, append(restore, "--in-place")...)
 }
 

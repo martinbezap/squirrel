@@ -25,11 +25,11 @@ import (
 // laptopAndHub is a laptop which syncs the folder pics to its hub, and the
 // hub's agent.
 type laptopAndHub struct {
-	t                          *testing.T
-	root                       string
-	lapCfg, lapDB, pics        string
-	hubCfg, hubDB, hubPics     string
-	endpoint, lapConfigContent string
+	t                      *testing.T
+	root                   string
+	lapCfg, lapDB, pics    string
+	hubCfg, hubDB, hubPics string
+	endpoint               string
 	// intercept, when set, sees each request to the hub first and reports
 	// whether it has answered it.
 	intercept atomic.Pointer[func(http.ResponseWriter, *http.Request) bool]
@@ -105,9 +105,9 @@ func (m *laptopAndHub) lapErr(args ...string) (string, error) {
 	return out + err.Error(), err
 }
 
-func (m *laptopAndHub) hub(args ...string) string {
+func (m *laptopAndHub) hub(args ...string) {
 	m.t.Helper()
-	return runCLI(m.t, append([]string{"--config", m.hubCfg}, args...)...)
+	runCLI(m.t, append([]string{"--config", m.hubCfg}, args...)...)
 }
 
 // syncAndFree puts the files on the laptop, syncs them to the hub and frees
