@@ -42,7 +42,7 @@ func receiverRow(t *testing.T, f *nodeFixture, rel string) (store.FileRow, error
 	return f.recvStore.GetByPath(ctx, v.ID, rel)
 }
 
-// TestNodeSyncVanishedFileLeavesRestCommitted pins that one unreadable
+// TestNodeSyncVanishedFileLeavesRestCommitted pins that one vanished
 // source costs only its own path: the run ends partial, names the path,
 // and the receiver commits everything that did arrive.
 func TestNodeSyncVanishedFileLeavesRestCommitted(t *testing.T) {
@@ -62,8 +62,8 @@ func TestNodeSyncVanishedFileLeavesRestCommitted(t *testing.T) {
 		t.Fatalf("status = %q, want partial", rep.Status)
 	}
 	failed := rep.Transfer.FailedFiles
-	if len(failed) != 1 || failed[0].Object != "gone.txt" || !strings.Contains(failed[0].Message, "no such file") {
-		t.Fatalf("failed files = %+v, want gone.txt with the local read error", failed)
+	if len(failed) != 1 || failed[0].Object != "gone.txt" || !strings.Contains(failed[0].Message, "doesn't hold it as indexed") {
+		t.Fatalf("failed files = %+v, want gone.txt as not held by this disk", failed)
 	}
 	if _, err := receiverRow(t, f, "kept.txt"); err != nil {
 		t.Errorf("kept.txt was not committed on the receiver: %v", err)

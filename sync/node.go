@@ -11,13 +11,17 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"path"
+	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
+	"github.com/mbertschler/squirrel/volmark"
 )
 
 // nodeSyncRetries is the upper bound on per-run retry attempts after a
@@ -42,6 +46,9 @@ func SyncNode(ctx context.Context, s *store.Store, vol *config.Volume, node *con
 	volID, err := requireIndexedVolume(ctx, s, vol)
 	if err != nil {
 		return rep, err
+	}
+	if err := volmark.Validate(vol.Path, vol.Name); err != nil {
+		return rep, fmt.Errorf("volume marker at %s: %w — see that its disk is mounted; `squirrel index %s` writes a lost marker back", vol.Path, err, vol.Name)
 	}
 	err = runNodeSession(ctx, s, vol, volID, node, opts, &rep)
 	if !opts.DryRun {
@@ -344,7 +351,7 @@ func (d *nodeSyncDriver) recordAlreadyCorrect(plan syncproto.PlanResponse) {
 	if err != nil {
 		return
 	}
-	if ac := present - int64(actionable); ac > 0 {
+	if ac := present - int64(actionable) - d.report.Transfer.Errors; ac > 0 {
 		d.report.AlreadyCorrect = ac
 	}
 }
@@ -431,11 +438,30 @@ func (d *nodeSyncDriver) phasePlan() (syncproto.PlanResponse, error) {
 	if err != nil {
 		return syncproto.PlanResponse{}, fmt.Errorf("collect index entries: %w", err)
 	}
+	entries = slices.DeleteFunc(entries, d.leaveOut)
 	d.planned = plannedContentByPath(entries)
 	return d.client.plan(d.ctx, syncproto.PlanRequest{
 		ReceiverRunID: d.receiverRunID,
 		Entries:       entries,
 	})
+}
+
+// leaveOut reports whether this disk can't deliver e: no regular file there
+// has the indexed size and time, or starts with the indexed bytes. It names
+// such a file as failed, and the receiver keeps what it holds at the path.
+func (d *nodeSyncDriver) leaveOut(e syncproto.IndexEntry) bool {
+	abs := filepath.Join(d.vol.Path, e.Path)
+	if fi, err := os.Lstat(abs); err == nil && fi.Mode().IsRegular() {
+		if fi.Size() == e.SizeBytes && fi.ModTime().UnixNano() == e.MtimeNs {
+			return false
+		}
+		if digest, err := hashLocalPrefix(abs, e.SizeBytes); err == nil && hex.EncodeToString(digest) == e.Blake3Hex {
+			return false
+		}
+	}
+	recordRestoreFailure(d.report, e.Path, fmt.Errorf("not sent, this disk doesn't hold it as indexed: run `squirrel index %[1]s` if you changed or deleted it on purpose, "+
+		"or `squirrel restore %[1]s --from %[2]s --in-place` if it should be there", d.vol.Name, d.node.Name))
+	return true
 }
 
 // collectPlanEntries chooses between the v2 walk and the v1 flat
@@ -719,7 +745,7 @@ func (d *nodeSyncDriver) phaseVerify() error {
 		}
 		d.report.NodeVerify = resp
 	}
-	if verifyHasDelta(resp) {
+	if verifyHasDelta(resp) || d.report.Transfer.Errors > 0 {
 		if !d.opts.DryRun {
 			d.recordFailedPaths(resp)
 		}

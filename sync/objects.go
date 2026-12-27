@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path"
 	"path/filepath"
@@ -234,13 +235,19 @@ func (h *packedHandler) recordObject(ctx context.Context, runID int64, d store.P
 // hashLocalFile streams the file at path through BLAKE3 and returns the
 // raw 32-byte digest, the same hash the indexer binds content under.
 func hashLocalFile(path string) ([]byte, error) {
+	return hashLocalPrefix(path, math.MaxInt64)
+}
+
+// hashLocalPrefix is the BLAKE3 of the first size bytes of the file at path, or
+// of the whole of a shorter one.
+func hashLocalPrefix(path string, size int64) ([]byte, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
 	h := blake3.New()
-	if _, err := io.Copy(h, f); err != nil {
+	if _, err := io.Copy(h, io.LimitReader(f, size)); err != nil {
 		return nil, err
 	}
 	return h.Sum(nil), nil

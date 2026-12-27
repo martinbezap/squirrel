@@ -482,8 +482,8 @@ func (ar *archiveRestore) countContent(rep *Report, c restoreContent) {
 	rep.Transfer.Bytes += c.size * int64(len(c.paths))
 }
 
-// recordRestoreFailure counts one failed restore item and captures its
-// message (capped).
+// recordRestoreFailure counts one failed item of a restore or a peer sync and
+// captures its message (capped).
 func recordRestoreFailure(rep *Report, object string, err error) {
 	rep.Transfer.Errors++
 	if int64(len(rep.Transfer.FailedFiles)) < maxFailedFiles {
