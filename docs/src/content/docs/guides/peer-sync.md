@@ -115,9 +115,13 @@ Another is an edit which the receiver recorded as it ended a dropped sync. When
 the sender deletes the file, syncs, and creates it again, the new file replaces
 that edit without a conflict; the edit stays in the history.
 
-A sender that was restored from a backup and edits the file again can replace the
-newer version, once its run numbers have passed those of the sync that brought
-it. The newer version stays in the receiver's history.
+A sender whose files and index went back in time, after
+[`recover`](/squirrel/guides/recovery/) or
+[`db restore`](/squirrel/reference/cli/#squirrel-db-restore), replaces newer
+versions on the receiver with its older ones at its next sync. The newer
+versions stay in the receiver's history. To keep them, first run
+`squirrel restore <folder> --from <machine> --in-place` on the sender, then
+`squirrel index <folder>`.
 
 A file which the receiver copied from content it already held, as for a file the
 sender renamed or copied, is not listed after a sync which ended `failed`, and

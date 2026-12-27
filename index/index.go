@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sync"
 	"time"
@@ -391,7 +392,7 @@ func (i *indexer) visit(path string, d os.DirEntry, walkErr error) error {
 	if d.IsDir() {
 		return i.enterDir(path)
 	}
-	if !shouldIndex(d) {
+	if !shouldIndex(d) || IsStagedRestore(d.Name()) {
 		return nil
 	}
 	fi, err := d.Info()
@@ -424,6 +425,14 @@ func (i *indexer) enterDir(path string) error {
 		return filepath.SkipDir
 	}
 	return nil
+}
+
+var stagedRestoreName = regexp.MustCompile(`^\.squirrel-restore-[0-9]+$`)
+
+// IsStagedRestore reports whether name is one of the temporary files a restore
+// writes beside its target, which an interrupted restore leaves behind.
+func IsStagedRestore(name string) bool {
+	return stagedRestoreName.MatchString(name)
 }
 
 // shouldIndex reports whether the entry is a regular file (not a directory,

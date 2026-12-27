@@ -61,14 +61,14 @@ func TestRecoverRequiresDestination(t *testing.T) {
 	}
 }
 
-// TestRecoverRejectsPeerNode: `restore` refuses node destinations and so
-// does this, pointing at the reverse-push path instead of failing opaquely.
+// TestRecoverRejectsPeerNode: a machine holds no index copy to install, and
+// the refusal names the command that brings files back from one.
 func TestRecoverRejectsPeerNode(t *testing.T) {
 	cfgPath, _ := recoverConfig(t)
 	out, err := runCLIExpectErr(t, "--config", cfgPath, "recover", "--from", "peer")
 	joined := out + err.Error()
-	if !strings.Contains(joined, "peer node") || !strings.Contains(joined, "reverse peer push") {
-		t.Fatalf("error should redirect to the reverse-push path:\n%s", joined)
+	if !strings.Contains(joined, "is a machine") || !strings.Contains(joined, "squirrel restore <folder> --from peer") {
+		t.Fatalf("error should name the restore from the machine:\n%s", joined)
 	}
 }
 

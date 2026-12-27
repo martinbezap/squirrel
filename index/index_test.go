@@ -332,6 +332,22 @@ func TestSymlinksSkipped(t *testing.T) {
 	}
 }
 
+func TestFilesOfAnInterruptedRestoreSkipped(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, ".squirrel-restore-1234567"), "half a fi")
+	writeFile(t, filepath.Join(root, "sub", ".squirrel-restore-89"), "half anoth")
+	writeFile(t, filepath.Join(root, "sub", ".squirrel-restore-notes"), "mine")
+
+	s := setupStore(t)
+	rep, err := Index(context.Background(), s, root, Options{})
+	if err != nil {
+		t.Fatalf("Index: %v", err)
+	}
+	if rep.Added != 1 {
+		t.Fatalf("Added = %d, want 1 (only the file that no restore wrote)", rep.Added)
+	}
+}
+
 func TestFullReindexReportsUnchanged(t *testing.T) {
 	// Without --shallow we re-hash every file but the result should still
 	// classify as Unchanged when the content matches the stored digest.

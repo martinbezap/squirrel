@@ -74,6 +74,25 @@ These five are the whole set. `verify` in particular is **not** a kind of its
 own — a verify pass is recorded as an `audit` run carrying the destination and
 its counters.
 
+## Run numbers
+
+Runs are numbered from 1, and each index counts its own. Destinations and other
+machines remember these numbers, so an index that went back in time must not
+give one out again. [`recover`](/squirrel/guides/recovery/) and
+[`db restore`](/squirrel/reference/cli/#squirrel-db-restore) install an older
+index, and a [restore](/squirrel/guides/restore/) into a folder that is new to
+the index may be rebuilding a lost machine. Their runs take the current time in
+seconds since 1970 as their number, unless the index is already past it. Later
+runs count on from there, so a number such as `1798372800` is expected. A restore
+from another machine takes the time only once that machine's list has arrived, so
+one that gets no list leaves the numbers where they are.
+
+A machine refuses a sync whose run number isn't above the last one it saw from
+the sender, before it takes any file. That happens when the sender's index was
+replaced by hand, or when two machines use one `node_name`. For the first, run
+`squirrel db backup --to <file>` and then `squirrel db restore <file>` on the
+sender.
+
 ## Fixing a stuck run
 
 If a run is interrupted (a crash, a killed process) it can be left in status

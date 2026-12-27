@@ -371,10 +371,11 @@ func TestPrintProofToRenew(t *testing.T) {
 	const offsite = "  offsite: `squirrel verify offsite`, then `squirrel sync --to offsite` (only with a hash command on its server)\n"
 
 	want := notice +
-		"  nas: `squirrel sync --to nas`\n" +
+		"  nas: `squirrel restore docs --from nas --in-place`, `squirrel index docs`, " +
+		"`squirrel restore photos --from nas --in-place`, `squirrel index photos`, then `squirrel sync --to nas`\n" +
 		"  disk: `squirrel verify disk`, then `squirrel sync --to disk`\n" +
 		offsite +
-		"A sync to a machine can fail with \"would move backwards\" until the run numbers here catch up: run it again each time.\n" +
+		"For a machine, keep that order: without the restore and the index first, the sync can replace newer versions there with older ones.\n" +
 		"If `verify` finds something, run it again after the sync.\n"
 	if got := printed(); got != want {
 		t.Errorf("printed:\n%s\nwant:\n%s", got, want)

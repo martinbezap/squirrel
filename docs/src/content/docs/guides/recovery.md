@@ -132,46 +132,67 @@ re-upload is idempotent — but pausing the agent keeps the recovery legible.
 
 ## Rebuilding a machine from its hub
 
-When an edge machine dies (the most likely disaster), rebuild it from
-the hub with a **reverse peer push** — the same peer-sync mechanism the hub uses
-to feed a receive-only node every day. There is no separate restore verb for
-this: `squirrel restore` pulls from destinations, not from peer nodes,
-and the machinery to push a volume to a node already exists.
+When a machine that syncs to a hub dies, which is the most likely disaster, the
+hub gives its folders back. The replacement fetches them over the connection a
+sync uses, so it needs no open port. The steps, for `laptop` and its hub `nas`
+from the [reference setup](/squirrel/reference/configuration/):
 
-The story, using the [reference setup](/squirrel/reference/configuration/)
-(rebuilding `laptop` from `nas`):
-
-1. **Install and re-pair the replacement.** Install squirrel, generate its
-   agent cert, and re-establish the peer relationship with the hub. Use the
-   pairing helper so the token matrix is correct by construction:
-
-   ```sh
-   squirrel agent cert                 # on the replacement: new cert + pin
-   squirrel node pair nas              # emits matching config halves for both
-   ```
-
-   Paste each half into the named machine's config and fill any placeholders
-   (see [Peer sync](/squirrel/guides/peer-sync/)). The replacement runs an agent
-   that **listens** so the hub can dial it — the reverse of its normal
-   initiate-only role.
-
-2. **Point the hub at the replacement, temporarily.** On the hub, add the
-   replacement as a `[nodes.laptop]` entry and list it in the `sync_to` of the
-   volumes to restore. Then drive the push:
+1. **Install squirrel, and don't start the agent yet.**
+2. **Put the config back**, with its secrets. `node_name` has to be the old
+   name, `laptop`: a config without the key takes the computer's hostname. If
+   the token to the hub is lost, make a new one with
+   [`squirrel node pair nas`](/squirrel/reference/cli/#squirrel-node-pair), paste
+   each half where it says, and restart the agent on `nas`.
+3. **Index each folder that already holds files**, even only a `.DS_Store`, with
+   `squirrel index <folder>`. This claims the folder for squirrel.
+4. **Bring the files back**, folder by folder:
 
    ```sh
-   squirrel sync photos --to laptop
-   squirrel sync docs   --to laptop
+   squirrel restore photos --from nas --in-place
+   squirrel restore docs   --from nas --in-place
    ```
 
-   The hub enumerates its master copy and pushes; the replacement receives and
-   re-hashes every path (`peer-blake3`), so the restore is content-verified end
-   to end. Both sides record correlated runs — the recovery is in the audit
-   trail like any other sync.
+5. **Record them and sync**, then start the agent:
 
-3. **Return to steady state.** Once the replacement holds the volumes, remove
-   the temporary hub-side `sync_to`/`[nodes.laptop]` push config, and resume the
-   normal edge → hub direction (`laptop` initiating to `nas`).
+   ```sh
+   squirrel index photos
+   squirrel index docs
+   squirrel sync
+   ```
+
+Keep that order. At first a sync is refused, because `nas` has seen higher run
+numbers from `laptop` than the new index holds. The first restore that reaches
+`nas` gives its run a number
+[from the clock](/squirrel/concepts/runs/#run-numbers), and from then on a sync
+of **every** folder goes through, also of a folder that isn't restored yet. So
+restore all folders completely before the first sync. Otherwise an older file on
+the new disk replaces the newer one on `nas`, where the newer one stays in
+`.squirrel-history`.
+
+[`restore --from`](/squirrel/guides/restore/#from-another-machine) checks every
+file against its BLAKE3 before it puts it in place. After an interruption, run
+the same command again before you sync: it fetches what is still missing. Once
+the folder has synced, a repeated restore leaves the files of other machines out
+and warns about them. It brings back everything `nas` has for the folder:
+
+- the files that the old laptop freed, so the new disk needs room for them too;
+- the files that other machines sent to `nas`, and the files that were deleted
+  on `laptop` on purpose, because a sync to a machine never deletes there;
+- its version of a file that the new folder already holds under that name with
+  other content. The one on disk moves to `.squirrel-restore-history/run-<id>/`.
+
+A file `nas` can't send, because it is gone or changed on its disk or `nas`
+freed it, is named, and the command doesn't end as a success. For a file that
+`nas` freed, restore the folder on `nas` from a destination, index it there, and
+run the command again. Files that the index of `nas` records as `missing` are
+only counted.
+
+:::caution[A token reads every folder of the hub]
+Every machine with a token can list and read every folder of the hub. When a
+laptop is stolen, remove its token from the hub's config
+(`[agent.auth.peers.laptop]`, or change `agent.auth.token` if it used that one)
+and restart the hub's agent.
+:::
 
 ## When the hub dies: `squirrel recover`
 
@@ -275,10 +296,6 @@ while the destination still holds one.
 If a file can't be brought back at all, restore the rest and then run
 `squirrel index`, which records that file as missing.
 
-After installing an older snapshot, a `sync` can fail on a file that is at its
-name already, until its run numbers pass those on the destination; run it again
-each time. Nothing is overwritten.
-
 ### Offloaded files the new index would forget
 
 A file [offloaded](/squirrel/guides/offloading/) since the fetched index copy was
@@ -349,7 +366,7 @@ every volume is restored, renew them:
 
 | Target | Run |
 |---|---|
-| a machine under `[nodes]` | `squirrel sync --to <name>` |
+| a machine under `[nodes]` | `squirrel restore <folder> --from <name> --in-place`, `squirrel index <folder>`, then `squirrel sync --to <name>` |
 | a packed destination or a local mirror | `squirrel verify <name>`, then `squirrel sync --to <name>` |
 | a kopia repository or an sftp mirror | nothing: neither [proves a file](/squirrel/guides/verification/#when-nothing-verified-proves-a-file) |
 
@@ -362,8 +379,9 @@ An acknowledged loss, of an object, a pack or a mirror copy, counts as
 unacknowledged again: one that is still gone raises the alarm. `squirrel verify
 ack <name>` ends it once the `verify` above has named it again.
 
-A sync to a machine can fail with `would move backwards` until the run numbers
-here catch up with those the machine has seen; run it again each time.
+For a machine, keep that order. It may hold newer versions than the installed
+index, and a sync without the restore and the index first can put older ones
+over them.
 
 `verify` checks everything the index records on the destination, and reads copies
 on a local disk back in full. The `sync` after it sends the files the index has
@@ -380,10 +398,10 @@ changed for good, only a [reset](#resetting-a-wrecked-destination) and a sync,
 which send everything again, renew them.
 
 Two things it deliberately will not do. It **refuses a peer node as `--from`**:
-recovering a dead *edge* machine is a reverse peer push from the surviving hub
-(above), not a recover run. And it never runs unattended — `--yes` exists for a
-rehearsed recovery, but a non-interactive stdin without it stops rather than
-assuming consent.
+a machine that lost its folders gets them back from its hub with
+[`restore --from`](#rebuilding-a-machine-from-its-hub). And it never runs
+unattended — `--yes` exists for a rehearsed recovery, but a non-interactive
+stdin without it stops rather than assuming consent.
 
 ## The mechanisms underneath
 

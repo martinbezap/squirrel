@@ -7,11 +7,11 @@ import (
 )
 
 // ErrOffloadRunning reports that another holder has the folder's offload lock.
-var ErrOffloadRunning = errors.New("an offload of this folder is already running")
+var ErrOffloadRunning = errors.New("an offload or a restore of this folder is already running")
 
-// LockOffload reserves a volume's folder for one offload until the returned
-// lock is closed or the process ends, however it ends. It returns
-// ErrOffloadRunning at once where the folder is held.
+// LockOffload reserves a volume's folder for one offload, or one restore into
+// it, until the returned lock is closed or the process ends, however it ends. It
+// returns ErrOffloadRunning at once where the folder is held.
 func (s *Store) LockOffload(volumeID int64) (io.Closer, error) {
 	lock, held, err := s.lockBeside(fmt.Sprintf("offload-%d", volumeID))
 	if err != nil {

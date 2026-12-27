@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +15,7 @@ import (
 
 	"github.com/zeebo/blake3"
 
+	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -126,49 +130,26 @@ func TestRestoreReplacesItsLeftover(t *testing.T) {
 	onlyFiles(t, dir, RestoreHistoryDirName, ".squirrel-restore-notes.txt", "a.txt")
 }
 
-// TestRestoreKeepsAFileNamedLikeItsLeftovers: an indexed file with the name of
-// a staged file stays, whether the restore finds it right or places it before
-// the other files of its directory.
+// TestRestoreKeepsAFileNamedLikeItsLeftovers: a file the restore found right or
+// placed itself stays, though it has the name of a staged file.
 func TestRestoreKeepsAFileNamedLikeItsLeftovers(t *testing.T) {
-	const name = ".squirrel-restore-42"
-	restoreOver := func(t *testing.T, s *store.Store, pair Pair, missing ...string) {
-		t.Helper()
-		for _, rel := range missing {
-			if err := os.Remove(filepath.Join(pair.Volume.Path, rel)); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if _, err := Restore(context.Background(), s, pair.Volume, pair.Destination, RestoreOptions{InPlace: true}); err != nil {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".squirrel-restore-42"), []byte("kept"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	pl := restorePlacer{target: dir, landed: map[string]string{}}
+	if !pl.holds(".squirrel-restore-42", 4, blake3Of("kept")) {
+		t.Fatal("the file on disk was not found right")
+	}
+	for _, rel := range []string{".squirrel-restore-43", "a.txt"} {
+		if _, err := pl.place(rel, strings.NewReader("placed"), nil, time.Unix(1, 0)); err != nil {
 			t.Fatal(err)
 		}
-		for rel, want := range map[string]string{name: "kept", "a.txt": "alpha"} {
-			if got := readFile(t, filepath.Join(pair.Volume.Path, rel)); got != want {
-				t.Errorf("without %v: %s = %q, want %q", missing, rel, got, want)
-			}
-		}
+		pl.cleared = nil
 	}
-	check := func(t *testing.T, s *store.Store, pair Pair) {
-		restoreOver(t, s, pair, "a.txt")
-		restoreOver(t, s, pair, "a.txt", name)
-	}
-	t.Run("mirror", func(t *testing.T) {
-		f := setupMirrorFixtureOn(t, mirrorBackends[0])
-		f.write(t, name, "kept")
-		f.write(t, "a.txt", "alpha")
-		f.index(t)
-		f.mustPush(t)
-		check(t, f.store, f.pair)
-	})
-	for _, threshold := range contentThresholds {
-		t.Run("packed from "+threshold, func(t *testing.T) {
-			f := setupNativeContentFixture(t, localContent, threshold)
-			f.write(t, name, "kept")
-			f.write(t, "a.txt", "alpha")
-			f.index(t)
-			f.mustPush(t)
-			check(t, f.store, f.pair)
-		})
-	}
+
+	onlyFiles(t, dir, ".squirrel-restore-42", ".squirrel-restore-43", "a.txt")
 }
 
 // cancelledOnce is a context that cancels itself when it is asked about after
@@ -309,5 +290,47 @@ func TestCancelledRestoreComparesNothing(t *testing.T) {
 
 	if !errors.Is(err, context.Canceled) || rep.Transfer.Checked != 0 {
 		t.Errorf("leaveOutHeld = %v, checked=%d; want cancelled, 0", err, rep.Transfer.Checked)
+	}
+}
+
+// TestRestoreIntoTheFolderKeepsWhatItReplaces holds for a restore which needed
+// no --in-place, as into a folder that was empty at its start.
+func TestRestoreIntoTheFolderKeepsWhatItReplaces(t *testing.T) {
+	vol := &config.Volume{Name: "pics", Path: t.TempDir()}
+	writeFile(t, filepath.Join(vol.Path, "a.txt"), "saved meanwhile")
+	placer := newRestorePlacer(vol, 7, true, RestoreOptions{})
+
+	if _, err := placer.place("a.txt", strings.NewReader("restored"), nil, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	kept, err := os.ReadFile(filepath.Join(vol.Path, RestoreHistoryDirName, "run-7", "a.txt"))
+	if err != nil || string(kept) != "saved meanwhile" {
+		t.Fatalf("history = %q, %v", kept, err)
+	}
+}
+
+// TestInterruptedListIsRecordedAsFailed: an interrupt while the machine's list
+// is still to come ends the run as failed.
+func TestInterruptedListIsRecordedAsFailed(t *testing.T) {
+	s := openStoreWithName(t, filepath.Join(t.TempDir(), "index.db"), "lap")
+	ctx, interrupt := context.WithCancel(context.Background())
+	hub := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		interrupt()
+		<-r.Context().Done()
+	}))
+	defer hub.Close()
+	vol := &config.Volume{Name: "pics", Path: filepath.Join(t.TempDir(), "pics")}
+	endpoint, err := url.Parse(hub.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rep, err := RestoreFromNode(ctx, s, vol, &config.Node{Name: "hub", Endpoint: endpoint}, RestoreOptions{})
+
+	run, getErr := s.GetRun(context.Background(), rep.RunID)
+	if err == nil || getErr != nil || run.Status != store.RunStatusFailed {
+		t.Fatalf("restore = %v, run = %+v, %v", err, run, getErr)
 	}
 }
