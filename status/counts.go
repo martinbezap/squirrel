@@ -87,7 +87,8 @@ func countVolume(ctx context.Context, s *store.Store, cfg *config.Config, vol *c
 	if err := c.countFreed(ctx, s, cfg, vol, volID, idx, places, freed); err != nil {
 		return Counts{}, err
 	}
-	return c, c.countUnheld(ctx, s, cfg, volID, refusal, idx)
+	err = c.countUnheld(ctx, s, cfg, volID, refusal, idx)
+	return c, err
 }
 
 // countedPlaces is the coverage of every place a fleet row can describe.
