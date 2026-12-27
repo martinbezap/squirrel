@@ -433,9 +433,9 @@ Its run stays open while its process works: neither a starting
 Offloads of different folders work at once. While any of them does,
 [`destination reset`](#squirrel-destination-reset),
 [`db restore`](#squirrel-db-restore) and
-[`recover --execute`](#squirrel-recover) refuse, and offload refuses while one of
-those three works, so that no file it deletes drops out of the index. The one
-that refuses changes nothing: wait until the other has ended, or end its
+[`recover --execute`](#squirrel-recover) refuse, and offload refuses while a
+reset, a `db restore` or phase 1 of a recover works, so that no file it deletes
+drops out of the index. The one that refuses changes nothing: wait until the other has ended, or end its
 process, then run the command again. The lock ends with the process, however it
 ends. An offload that opened the index before another one took its place says
 that the index was replaced. A `--dry-run` works beside all of them.
