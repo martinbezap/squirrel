@@ -532,13 +532,19 @@ file that only destinations were required for is not asked about.
 The machine holds a file when its index lists it and it is on the disk there with
 the recorded size and mtime, at its path or moved to another one of the folder.
 The content is not read, so damage that keeps size and mtime shows once a
-[deep audit](/squirrel/guides/auditing/) on that machine has found it.
+[deep audit](/squirrel/guides/auditing/) on that machine has found it. A folder
+that takes the place of a freed file, or a file that takes the place of its
+folder, moves it under `.squirrel-history/` on the machine, and the pass calls
+it lost until that machine has run `squirrel index <volume>`.
 
 A file it no longer holds is printed with the reason, also one that the machine
 offloaded itself. The pass exits non-zero and raises the
 [alarm](#a-mismatch-latches-an-alarm), and `status` names a lost file. A pass
 that can't reach the machine, finds it freeing files, or finds the folder there
-without its `.squirrel-volume` marker, fails and raises and ends no alarm.
+without its `.squirrel-volume` marker, fails and raises and ends no alarm. On a
+machine that only receives and never ran an index, the folder has no marker yet,
+so an unmounted disk there looks like lost files; `squirrel index <volume>`
+there once ends that.
 
 To put the file on the machine again, first run `squirrel index <volume>` there:
 while its index still lists the file, a sync sends nothing. Then bring the file

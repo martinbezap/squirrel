@@ -98,8 +98,9 @@ also the ones it sends. `status` on either machine counts them as missing there
 until a later sync of that sender ends `success` and the receiver pushes again.
 
 The receiver lists each file in its index as it puts it in place, so the files
-that arrived stay, and stay listed, also when the receiving agent was killed. The
-sender may edit one of them before it syncs again. The
+that arrived stay, and stay listed, also when the receiving agent was killed;
+only the one file which was being put in place then can be missing from the
+index. The sender may edit one of them before it syncs again. The
 receiver takes that edit as an ordinary replacement, and keeps the version in
 between in its history, when this sender put that version there, it is unchanged
 since, and the new content was first written after it, on the same machine. The
@@ -275,7 +276,8 @@ freeze once a later version of the path is refused. Where the run already holds
 a copy of the path, each further one is kept beside it, as `<path>~2`,
 `<path>~3` and so on; `squirrel conflicts` names the first. A file saved on the
 receiver in the instant between Squirrel's last look and its rename is
-overwritten.
+overwritten; when the receiving agent hangs in that instant, it lasts as long as
+the hang.
 
 In a folder which lies on another disk than the volume, the receiver cannot move
 the edited file to `.squirrel-conflicts/`. The file stays where it is. The sync
