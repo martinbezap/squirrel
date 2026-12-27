@@ -92,26 +92,35 @@ func describeForgotten(cfg *config.Config, from string, files []store.FileWithVo
 			if volmark.Validate(volume.Path, volume.Name) != nil {
 				fmt.Fprintf(&c, "  %s is not in place: mount its disk or put the folder back first.\n", volume.Path)
 			}
-			writeRestoreConfig(&c, cfg, source, volume)
+			if _, machine := cfg.Nodes[source]; !machine {
+				writeRestoreConfig(&c, cfg, source, volume)
+			}
 			fmt.Fprintf(&c, "  squirrel restore %s --from %s --in-place\n", volume.Name, source)
 		} else {
-			fmt.Fprintf(&c, "  volume %s syncs to nothing `restore` can read: the recovery guide says how to push it back from another machine.\n", volume.Name)
+			fmt.Fprintf(&c, "  volume %s syncs to nothing `restore` can read — see the recovery guide.\n", volume.Name)
 		}
 		files = files[n:]
 	}
 	return l.String(), c.String()
 }
 
-// restoreSource is the destination to restore a volume's offloaded files from:
-// one that offload required to hold them, else one the volume syncs to. A volume
-// the config lacks gets from, and one with no readable destination gets "".
+// restoreSource is what to restore a volume's offloaded files from: a
+// destination that offload required to hold them, else one the volume syncs to,
+// else such a machine. A volume the config lacks gets from, and one with neither
+// gets "".
 func restoreSource(cfg *config.Config, volume, from string) string {
 	vol, ok := cfg.Volumes[volume]
 	if !ok {
 		return from
 	}
-	for _, name := range slices.Concat(vol.OffloadRequires, vol.SyncTo) {
+	names := slices.Concat(vol.OffloadRequires, vol.SyncTo)
+	for _, name := range names {
 		if dest, ok := cfg.Destinations[name]; ok && dest.Type != "kopia" {
+			return name
+		}
+	}
+	for _, name := range names {
+		if _, ok := cfg.Nodes[name]; ok {
 			return name
 		}
 	}

@@ -582,13 +582,9 @@ func (p Pair) IsNode() bool { return p.Node != nil }
 // target directory; when empty, the volume's declared path is used. The
 // override is for "pull a recovery copy somewhere else" — squirrel won't
 // silently clobber the live volume unless explicitly pointed at it.
-// IncludeFromFile, when non-empty, is a path to a newline-delimited listing
-// of volume-relative paths, taken verbatim: only those are restored. `restore
-// --from <node>` uses it to ship only that node's source-attributed paths.
 type RestoreOptions struct {
-	ToPath          string
-	DryRun          bool
-	IncludeFromFile string
+	ToPath string
+	DryRun bool
 	// InPlace authorises restore against a non-empty live vol.Path.
 	// Without it, restore refuses any default-target (ToPath unset)
 	// run against a volume directory that contains anything beyond

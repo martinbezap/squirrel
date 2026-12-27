@@ -1,15 +1,11 @@
 package main
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/zeebo/blake3"
-
-	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/volmark"
 )
 
@@ -124,145 +120,16 @@ func TestCLIRestoreInfersDestinationWhenUnambiguous(t *testing.T) {
 	}
 }
 
-// TestCLIRestoreFromNodeFiltersByAttribution covers the issue-#15
-// acceptance criterion: a receiver-side restore with --from <peer>
-// produces a tree containing only the paths whose content originates
-// at that peer, even when other peers / local writes share the volume.
-// The fixture indexes one local file, introduces two peer-origin files
-// via Upsert(prov) (origin is recorded on the contents row at first
-// introduction), and syncs the tree. Restoring with --from peer-a
-// should land only the from-a path in the target tree.
-func TestCLIRestoreFromNodeFiltersByAttribution(t *testing.T) {
-	f := writeSyncFixture(t)
-	writeTestFile(t, filepath.Join(f.volumeDir, "local.txt"), "local")
-
-	runCLI(t, "--config", f.configPath, "index", f.volumeName)
-
-	// Introduce the from-* files as peer-origin content before sync
-	// pushes the tree to the destination. The store handle is closed
-	// before the subsequent runCLI so there's exactly one process
-	// holding the SQLite file when the CLI runs.
-	writeTestFile(t, filepath.Join(f.volumeDir, "from-a.txt"), "alpha")
-	writeTestFile(t, filepath.Join(f.volumeDir, "from-b.txt"), "beta")
-	stampPeerProvenance(t, f.dbPath)
-
-	runCLI(t, "--config", f.configPath, "sync", "pics")
-
-	target := filepath.Join(t.TempDir(), "recovered")
-	out := runCLI(t, "--config", f.configPath, "restore", "pics", "--from", "peer-a", "--to", target)
-	if !strings.Contains(out, "status=success") {
-		t.Fatalf("restore did not succeed:\n%s", out)
-	}
-
-	if _, err := os.Stat(filepath.Join(target, "from-a.txt")); err != nil {
-		t.Fatalf("peer-a path missing from restore tree: %v", err)
-	}
-	for _, leaked := range []string{"from-b.txt", "local.txt"} {
-		if _, err := os.Stat(filepath.Join(target, leaked)); err == nil {
-			t.Fatalf("restore --from peer-a leaked %s into the target tree", leaked)
-		}
-	}
-}
-
-// stampPeerProvenance opens the index DB at dbPath, creates peer-a /
-// peer-b nodes plus a sync-kind run for each, then records the
-// on-disk from-{a,b}.txt files under the "pics" volume as content
-// introduced by the respective peer via Upsert(prov). The store
-// handle is closed before returning so the next CLI invocation has
-// no concurrent SQLite connection from this process.
-func stampPeerProvenance(t *testing.T, dbPath string) {
-	t.Helper()
-	s, err := store.OpenWithOptions(dbPath, store.OpenOptions{})
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	defer s.Close()
-	ctx := context.Background()
-
-	peerA, err := s.CreateNode(ctx, "peer-a", "https://a.example")
-	if err != nil {
-		t.Fatalf("CreateNode peer-a: %v", err)
-	}
-	peerB, err := s.CreateNode(ctx, "peer-b", "https://b.example")
-	if err != nil {
-		t.Fatalf("CreateNode peer-b: %v", err)
-	}
-	vol, err := s.GetVolumeByName(ctx, "pics")
-	if err != nil {
-		t.Fatalf("GetVolumeByName: %v", err)
-	}
-	runA, err := s.BeginPeerSyncRun(ctx, vol.ID, peerA.ID, 1, peerA.Name)
-	if err != nil {
-		t.Fatalf("BeginPeerSyncRun a: %v", err)
-	}
-	if err := s.FinishRun(ctx, runA, store.RunStatusSuccess, "", 1); err != nil {
-		t.Fatalf("FinishRun a: %v", err)
-	}
-	runB, err := s.BeginPeerSyncRun(ctx, vol.ID, peerB.ID, 1, peerB.Name)
-	if err != nil {
-		t.Fatalf("BeginPeerSyncRun b: %v", err)
-	}
-	if err := s.FinishRun(ctx, runB, store.RunStatusSuccess, "", 1); err != nil {
-		t.Fatalf("FinishRun b: %v", err)
-	}
-	for _, c := range []struct {
-		path  string
-		runID int64
-		prov  *store.Provenance
-	}{
-		{"from-a.txt", runA, &store.Provenance{NodeID: peerA.ID, RunID: runA}},
-		{"from-b.txt", runB, &store.Provenance{NodeID: peerB.ID, RunID: runB}},
-	} {
-		data, err := os.ReadFile(filepath.Join(vol.Path, c.path))
-		if err != nil {
-			t.Fatalf("read %s: %v", c.path, err)
-		}
-		digest := blake3.Sum256(data)
-		if err := s.Upsert(ctx, store.FileRow{
-			VolumeID: vol.ID, Path: c.path, Blake3: digest[:],
-			SizeBytes: int64(len(data)), MtimeNs: 1, Status: store.StatusPresent,
-			FirstSeenRunID: c.runID, LastSeenRunID: c.runID, IndexedAtNs: 1,
-		}, c.prov); err != nil {
-			t.Fatalf("Upsert %s: %v", c.path, err)
-		}
-	}
-}
-
 // TestCLIRestoreFromUnknownName rejects a name that is neither a
-// configured destination nor a known node. The error message must
+// configured destination nor a configured machine. The error message must
 // surface both possibilities so the user knows which namespace they
 // missed.
 func TestCLIRestoreFromUnknownName(t *testing.T) {
 	f := writeSyncFixture(t)
 	runCLI(t, "--config", f.configPath, "index", f.volumeName)
 	_, err := runCLIExpectErr(t, "--config", f.configPath, "restore", "pics", "--from", "nobody")
-	if !strings.Contains(err.Error(), "neither a configured destination nor a known node") {
+	if !strings.Contains(err.Error(), "neither a destination nor a machine under [nodes]") {
 		t.Fatalf("expected destination-or-node error, got %v", err)
-	}
-}
-
-// TestCLIRestoreFromNodeWithNoAttributedRows errors rather than restoring
-// with an empty path set, which would defeat the filter — so the CLI must
-// short-circuit.
-func TestCLIRestoreFromNodeWithNoAttributedRows(t *testing.T) {
-	f := writeSyncFixture(t)
-	writeTestFile(t, filepath.Join(f.volumeDir, "a.txt"), "alpha")
-	runCLI(t, "--config", f.configPath, "index", f.volumeName)
-
-	func() {
-		s, err := store.OpenWithOptions(f.dbPath, store.OpenOptions{})
-		if err != nil {
-			t.Fatalf("Open: %v", err)
-		}
-		defer s.Close()
-		if _, err := s.CreateNode(context.Background(), "stranger", "https://stranger.example"); err != nil {
-			t.Fatalf("CreateNode: %v", err)
-		}
-	}()
-
-	_, err := runCLIExpectErr(t, "--config", f.configPath, "restore", "pics", "--from", "stranger", "--to", filepath.Join(t.TempDir(), "x"))
-	if !strings.Contains(err.Error(), "no rows attributed") {
-		t.Fatalf("expected no-rows-attributed error, got %v", err)
 	}
 }
 
@@ -286,7 +153,7 @@ func TestCLIRestoreNeedsExplicitFromWhenAmbiguous(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := runCLIExpectErr(t, "--config", cfgPath, "restore", "pics")
-	if !strings.Contains(err.Error(), "multiple destinations") {
+	if !strings.Contains(err.Error(), "pick one by name via --from") {
 		t.Fatalf("expected multiple-destinations error, got %v", err)
 	}
 }

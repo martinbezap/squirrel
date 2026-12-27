@@ -1050,16 +1050,6 @@ func (s *Store) ListPresentFilesInFolder(ctx context.Context, folderID int64) ([
 // volumes don't materialise the whole row set in memory before the
 // caller starts consuming it.
 func (s *Store) ListPresentByOrigin(ctx context.Context, volumeID int64, nodeID sql.NullInt64) iter.Seq2[FileRow, error] {
-	return s.listByOrigin(ctx, `f.status = 'present'`, volumeID, nodeID)
-}
-
-// ListRestorableByOrigin is ListPresentByOrigin over the rows a restore
-// brings back, offloaded ones included.
-func (s *Store) ListRestorableByOrigin(ctx context.Context, volumeID int64, nodeID sql.NullInt64) iter.Seq2[FileRow, error] {
-	return s.listByOrigin(ctx, restorableStatusFilter, volumeID, nodeID)
-}
-
-func (s *Store) listByOrigin(ctx context.Context, statusFilter string, volumeID int64, nodeID sql.NullInt64) iter.Seq2[FileRow, error] {
 	return func(yield func(FileRow, error) bool) {
 		var (
 			rows *sql.Rows
@@ -1068,13 +1058,13 @@ func (s *Store) listByOrigin(ctx context.Context, statusFilter string, volumeID 
 		if nodeID.Valid {
 			rows, err = s.db.QueryContext(ctx,
 				`SELECT `+fileSelectColumns+` FROM `+fileFromJoin+`
-				 WHERE fo.volume_id = ? AND `+statusFilter+` AND c.origin_node_id = ?
+				 WHERE fo.volume_id = ? AND f.status = 'present' AND c.origin_node_id = ?
 				 ORDER BY `+pathFromFolderAndName,
 				volumeID, nodeID.Int64)
 		} else {
 			rows, err = s.db.QueryContext(ctx,
 				`SELECT `+fileSelectColumns+` FROM `+fileFromJoin+`
-				 WHERE fo.volume_id = ? AND `+statusFilter+` AND c.origin_node_id IS NULL
+				 WHERE fo.volume_id = ? AND f.status = 'present' AND c.origin_node_id IS NULL
 				 ORDER BY `+pathFromFolderAndName,
 				volumeID)
 		}

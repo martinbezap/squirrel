@@ -49,29 +49,20 @@ func restoreMirror(ctx context.Context, s *store.Store, vol *config.Volume, dest
 		store: s, vol: vol, dest: dest, volID: volID, tr: tr,
 		placer: newRestorePlacer(vol, runID, targetInPlace, opts), dryRun: opts.DryRun,
 	}
-	runErr := mr.run(ctx, rep, opts.IncludeFromFile)
+	runErr := mr.run(ctx, rep)
 	finishRestore(ctx, s, opts.DryRun, runID, rep, runErr)
 	return runErr
 }
 
-func (mr *mirrorRestore) run(ctx context.Context, rep *Report, includeFile string) error {
+func (mr *mirrorRestore) run(ctx context.Context, rep *Report) error {
 	rows, err := mr.store.ListRestorableContent(ctx, mr.volID)
 	if err != nil {
 		return fmt.Errorf("list restorable content for %q: %w", mr.vol.Name, err)
 	}
-	switch {
-	case includeFile != "":
-		include, err := loadIncludeSet(includeFile)
-		if err != nil {
-			return err
-		}
-		mr.restoreIndexed(ctx, rep, slices.DeleteFunc(rows, func(r store.PathDelta) bool { return !include[r.Path] }))
-	case len(rows) > 0:
+	if len(rows) > 0 {
 		mr.restoreIndexed(ctx, rep, rows)
-	default:
-		if err := mr.restoreWalked(ctx, rep); err != nil {
-			return err
-		}
+	} else if err := mr.restoreWalked(ctx, rep); err != nil {
+		return err
 	}
 	if err := ctx.Err(); err != nil {
 		return err

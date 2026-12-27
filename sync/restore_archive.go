@@ -1,7 +1,6 @@
 package sync
 
 import (
-	"bufio"
 	"bytes"
 	"cmp"
 	"context"
@@ -60,7 +59,7 @@ func restoreArchive(ctx context.Context, s *store.Store, vol *config.Volume, des
 		store: s, fetchTo: fetchTo, tr: tr, names: names, vol: vol, dest: dest, volID: volID,
 		placer: newRestorePlacer(vol, runID, targetInPlace, opts), dryRun: opts.DryRun,
 	}
-	runErr := ar.run(ctx, rep, opts.IncludeFromFile)
+	runErr := ar.run(ctx, rep)
 	finishRestore(ctx, s, opts.DryRun, runID, rep, runErr)
 	return runErr
 }
@@ -156,8 +155,8 @@ type packMemberRestore struct {
 // rep. It returns an error for a fatal problem (enumeration failure) or a
 // summary when individual contents failed; the caller derives the run's
 // terminal status from rep.Transfer.
-func (ar *archiveRestore) run(ctx context.Context, rep *Report, includeFile string) error {
-	contents, err := ar.resolveContents(ctx, includeFile)
+func (ar *archiveRestore) run(ctx context.Context, rep *Report) error {
+	contents, err := ar.resolveContents(ctx)
 	if err != nil {
 		return err
 	}
@@ -191,26 +190,15 @@ func (ar *archiveRestore) run(ctx context.Context, rep *Report, includeFile stri
 }
 
 // resolveContents lists the volume's restorable paths from the local index and
-// folds them into one restoreContent per hash (dedup). When includeFile is
-// set (a `--from <node>` origin filter the CLI materialised), only its paths
-// are restored.
-func (ar *archiveRestore) resolveContents(ctx context.Context, includeFile string) ([]restoreContent, error) {
+// folds them into one restoreContent per hash (dedup).
+func (ar *archiveRestore) resolveContents(ctx context.Context) ([]restoreContent, error) {
 	rows, err := ar.store.ListRestorableContent(ctx, ar.volID)
 	if err != nil {
 		return nil, fmt.Errorf("list restorable content for %q: %w", ar.vol.Name, err)
 	}
-	var include map[string]bool
-	if includeFile != "" {
-		if include, err = loadIncludeSet(includeFile); err != nil {
-			return nil, err
-		}
-	}
 	byContent := map[int64]int{} // content id -> index into out
 	var out []restoreContent
 	for _, r := range rows {
-		if include != nil && !include[r.Path] {
-			continue
-		}
 		if idx, ok := byContent[r.ContentID]; ok {
 			out[idx].paths = append(out[idx].paths, restorePath{rel: r.Path, mtimeNs: r.MtimeNs})
 			continue
@@ -509,27 +497,4 @@ func (ar *archiveRestore) failMembers(rep *Report, members []packMemberRestore, 
 	for _, m := range members {
 		recordRestoreFailure(rep, m.content.firstPath(), err)
 	}
-}
-
-// loadIncludeSet reads the newline-delimited path listing the CLI wrote for
-// a `--from <node>` restore into a set. Paths are passed verbatim (raw),
-// matching how writeRestorePathFilter emitted them.
-func loadIncludeSet(pathname string) (map[string]bool, error) {
-	f, err := os.Open(pathname)
-	if err != nil {
-		return nil, fmt.Errorf("open include list: %w", err)
-	}
-	defer func() { _ = f.Close() }()
-	set := map[string]bool{}
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-	for sc.Scan() {
-		if line := sc.Text(); line != "" {
-			set[line] = true
-		}
-	}
-	if err := sc.Err(); err != nil {
-		return nil, fmt.Errorf("read include list: %w", err)
-	}
-	return set, nil
 }
