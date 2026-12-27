@@ -126,8 +126,9 @@ restore before a reset, are in
 [Repairing a lost object or pack](/squirrel/guides/verification/#repairing-a-lost-object-or-pack).
 
 :::note[Stop the agent first]
-A running agent may kick a sync on its cadence mid-reset. Nothing is lost — a
-re-upload is idempotent — but pausing the agent keeps the recovery legible.
+A running agent may start a sync right after the reset, and the reset refuses
+while one runs. Nothing is lost — a re-upload is idempotent — but pausing the
+agent keeps the recovery legible.
 :::
 
 ## Rebuilding a machine from its hub
@@ -412,8 +413,10 @@ install recorded as a run, as `recover` does, so `status` reads the same
 afterwards. It leaves your file as it is.
 [Renew the proof](#renew-the-proof-before-you-offload) before you offload.
 
-A file [offloaded](/squirrel/guides/offloading/) after that snapshot was taken is
-`present` in it and gone from disk. Bring it back with
+`db restore` refuses a snapshot that forgets files
+[offloaded](/squirrel/guides/offloading/) after it was taken, and names the
+commands that bring them back. With `--force` it installs the snapshot all the
+same, and such a file is `present` in it and gone from disk. Bring it back with
 `squirrel restore <volume> --from <destination> --in-place` before the next
 `squirrel index`, `squirrel sync` or agent start, which would record it as
 `missing`, and the restore would then leave it out.

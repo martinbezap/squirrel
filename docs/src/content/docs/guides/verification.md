@@ -177,7 +177,10 @@ the destination and counters in the run's audit trail.
 
 A mirror that holds no copy at all is the exception. There is nothing to check,
 so a pass that finds none of the lost copies back, and has no loss left to
-report, records no run and says how many are recorded as lost. `status` stays
+report, counts as no check and says how many are recorded as lost. Its look for
+them is a run in [`squirrel runs`](/squirrel/concepts/runs/), so
+[`squirrel runs fail`](/squirrel/reference/cli/#squirrel-runs-fail) can end one
+that hangs. `status` stays
 amber from the pass that found the loss, until a copy is back, written by a sync
 or put there, and a `verify` has passed over it.
 

@@ -412,6 +412,7 @@ to end it. So to stop an offload that hangs, end its process.
 [`db restore`](/squirrel/reference/cli/#squirrel-db-restore) and
 [`recover`](/squirrel/reference/cli/#squirrel-recover) refuse as well until it
 ends, with `--force` too, so that no file it deletes drops out of the index.
+The last two refuse beside any other command that has the index open.
 
 A killed offload can leave one file on disk that is already recorded
 `offloaded`. Its run stays open until the agent's next start or
