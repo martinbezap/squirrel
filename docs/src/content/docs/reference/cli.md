@@ -727,6 +727,16 @@ destination pushes and index runs too, not just peer-sync no-ops. Runs recorded
 before that count existed are shown rather than silently folded — their change
 count is genuinely unknown.
 
+Once [`db restore`](#squirrel-db-restore) or [`recover --execute`](#squirrel-recover)
+has installed the index from a backup, a line under the list names the backup it
+was last installed from, whatever the flags above leave out: the day that backup
+was taken, in UTC, or else the name of its file, and after `recover` the
+destination it came from.
+
+```
+index restored from the backup of 21 December 2026, from nas (run 1798372800 on 27 December 2026)
+```
+
 ### squirrel runs fail
 
 **Mark a stuck running run as failed.**

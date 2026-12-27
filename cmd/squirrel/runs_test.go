@@ -6,7 +6,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
+
+	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/sync"
 )
 
 // TestTruncateErrorRuneAware guards against slicing a multibyte UTF-8 rune
@@ -147,4 +151,53 @@ func firstColumn(t *testing.T, line string) int64 {
 		n = n*10 + int64(c-'0')
 	}
 	return n
+}
+
+// TestRunsKeepsNamingTheBackupTheIndexCameFrom: the line stands under every
+// form of the listing, also once the restore has left it.
+func TestRunsKeepsNamingTheBackupTheIndexCameFrom(t *testing.T) {
+	m, snapshot := syncedWithSnapshot(t)
+	runs := func(flags ...string) string {
+		return runCLI(t, append([]string{"--config", m.cfgPath, "runs"}, flags...)...)
+	}
+	if out := runs(); strings.Contains(out, "index restored") {
+		t.Fatalf("runs names a restore that never happened:\n%s", out)
+	}
+
+	restored := runCLI(t, "--config", m.cfgPath, "db", "restore", snapshot)
+	_, after, _ := strings.Cut(restored, "recorded the installed index as run ")
+	id, _, _ := strings.Cut(after, "\n")
+	want := "index restored from the backup file snapshot.db (run " + id + " on "
+	runCLI(t, "--config", m.cfgPath, "sync", "docs")
+	runCLI(t, "--config", m.cfgPath, "verify", "backup")
+
+	for _, flags := range [][]string{nil, {"--limit", "1"}, {"--failed"}, {"--changes"}, {"--volume", "docs"}} {
+		wantContains(t, runs(flags...), want)
+	}
+}
+
+func TestBackupLabel(t *testing.T) {
+	recovered := func(snapshot string, takenAt time.Time) string {
+		return recoveryNote(recoverPlan{
+			chosen: sync.IndexSnapshot{Volume: "docs", Name: snapshot, TakenAt: takenAt},
+			dest:   &config.Destination{Name: "nas"},
+		})
+	}
+	taken := time.Date(2026, 12, 21, 23, 30, 0, 0, time.UTC)
+	for _, c := range []struct{ name, note, want string }{
+		{"recover", recovered("index-20261221T233000Z-run-7.db", taken),
+			"the backup of 21 December 2026, from nas"},
+		{"recover without a time", recovered("index-manual.db", time.Time{}),
+			"the backup file index-manual.db, from nas"},
+		{"db restore", "snapshot=squirrel-copy.db", "the backup file squirrel-copy.db"},
+		{"a file name with spaces", "snapshot=my copy taken_at=2026-12-21T00:00:00Z.db",
+			"the backup file my copy taken_at=2026-12-21T00:00:00Z.db"},
+		{"a file name that goes on like a recovery", "snapshot=copy taken_at=2026-12-21T00:00:00Z volume=a destination=b",
+			"the backup file copy taken_at=2026-12-21T00:00:00Z volume=a destination=b"},
+		{"a note of another shape", "copied by hand", "the backup file copied by hand"},
+	} {
+		if got := backupLabel(c.note); got != c.want {
+			t.Errorf("%s: backupLabel(%q) = %q, want %q", c.name, c.note, got, c.want)
+		}
+	}
 }
