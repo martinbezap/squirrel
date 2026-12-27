@@ -202,7 +202,7 @@ func TestRestoreOfAFolderWithOnlyDeletedFilesWritesNothing(t *testing.T) {
 			if err == nil || len(rep.Transfer.FailedFiles) != 1 {
 				t.Fatalf("restore = (%+v, %v), want it refused", rep.Transfer, err)
 			}
-			for _, want := range []string{`at "dir",`, "a deleted file comes back when you name the file itself"} {
+			for _, want := range []string{`at "dir",`, "if it is a folder whose files were deleted, name each file to bring it back"} {
 				if got := rep.Transfer.FailedFiles[0].Message; !strings.Contains(got, want) {
 					t.Errorf("message = %q, want %q in it", got, want)
 				}

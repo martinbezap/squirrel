@@ -110,7 +110,7 @@ func TestRestoreFromAMachineOfAFolderWithOnlyLeftOutFilesWritesNothing(t *testin
 
 	rep, err := p.restoreNamed("a.txt", "dir")
 
-	want := `at "dir", so nothing was written; a deleted file comes back when you name the file itself`
+	want := `at "dir", so nothing was written; if it is a folder whose files were deleted, name each file to bring it back`
 	if err == nil || len(rep.Transfer.FailedFiles) != 1 || !strings.Contains(rep.Transfer.FailedFiles[0].Message, want) {
 		t.Fatalf("restore = (%+v, %v), want it refused", rep.Transfer, err)
 	}

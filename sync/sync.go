@@ -733,7 +733,7 @@ func rowsToRestore(ctx context.Context, s *store.Store, volumeID int64, named pa
 // namedNothing fails a restore where one of its paths matched no file.
 func namedNothing(named pathselect.Selection) error {
 	if missed := named.Missed(); len(missed) > 0 {
-		return fmt.Errorf("no file to restore at %s, so nothing was written; a deleted file comes back when you name the file itself", firstNames(missed))
+		return fmt.Errorf("no file to restore at %s, so nothing was written; if it is a folder whose files were deleted, name each file to bring it back", firstNames(missed))
 	}
 	return nil
 }
