@@ -44,7 +44,7 @@ func verifyAcrossWithdrawal(t *testing.T, s *store.Store, dest *config.Destinati
 			t.Errorf("evidence = %+v, want it to stay demoted", c)
 		}
 	}
-	if _, err := s.ClearDestinationAlarm(ctx, dest.Name, runID, "tester"); err != nil {
+	if _, err := s.AcknowledgeDestinationAlarm(ctx, dest.Name, "tester"); err != nil {
 		t.Fatal(err)
 	}
 }

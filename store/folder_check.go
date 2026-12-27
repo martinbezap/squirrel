@@ -25,7 +25,8 @@ type FolderHashDivergence struct {
 
 // CheckFolderHashes re-derives every folder's shallow and deep BLAKE3 for
 // the given volume from the current file/child rows and compares each to
-// the stored shallow_blake3/deep_blake3, returning one
+// the stored shallow_blake3/deep_blake3, where one is stored: an unknown (NULL)
+// digest makes no claim about the files. It returns one
 // FolderHashDivergence per folder that disagrees (empty slice when the
 // volume is internally consistent).
 //
@@ -90,8 +91,9 @@ func listVolumeFolderHashesTx(ctx context.Context, tx *sql.Tx, volumeID int64) (
 }
 
 // checkOneFolderHash re-derives one folder's shallow and deep digests and
-// returns a *FolderHashDivergence when either differs from stored, or nil
-// when both match. Derivation reuses the steady-state recompute helpers.
+// returns a *FolderHashDivergence when either differs from the stored one, or
+// nil when each stored one matches. Derivation reuses the steady-state
+// recompute helpers.
 func checkOneFolderHash(ctx context.Context, tx *sql.Tx, f folderHashRow) (*FolderHashDivergence, error) {
 	shallow, _, _, err := computeShallowAndDirectAggregatesTx(ctx, tx, f.id)
 	if err != nil {
@@ -101,8 +103,8 @@ func checkOneFolderHash(ctx context.Context, tx *sql.Tx, f folderHashRow) (*Fold
 	if err != nil {
 		return nil, err
 	}
-	shallowDiverged := !bytes.Equal(shallow, f.shallow)
-	deepDiverged := !bytes.Equal(deep, f.deep)
+	shallowDiverged := f.shallow != nil && !bytes.Equal(shallow, f.shallow)
+	deepDiverged := f.deep != nil && !bytes.Equal(deep, f.deep)
 	if !shallowDiverged && !deepDiverged {
 		return nil, nil
 	}

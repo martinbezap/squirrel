@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"testing"
+	"time"
 )
 
 type recordedPass struct {
@@ -154,6 +155,25 @@ func TestStandingVerifyFailuresOfOverlappingPasses(t *testing.T) {
 	})
 }
 
+// A failure that a clock ahead dated later than the good pass recorded after it
+// is ended by that pass.
+func TestStandingVerifyFailuresDatedAhead(t *testing.T) {
+	s := openTestStore(t)
+	runID := beginVerifyPass(t, s)
+	endVerifyPass(t, s, runID, "disk", recordedPass{lostObject, RunStatusPartial})
+	if _, err := s.db.ExecContext(context.Background(), `UPDATE runs_audit SET at_ns = at_ns + ?1 WHERE run_id = ?2`,
+		int64(30*24*time.Hour), runID); err != nil {
+		t.Fatalf("date the failure ahead: %v", err)
+	}
+	wantStanding(t, s, "reason partial")
+
+	recordVerifyPass(t, s, "disk", recordedPass{partialRead, RunStatusSuccess})
+	wantStanding(t, s, "reason partial")
+
+	recordVerifyPass(t, s, "disk", recordedPass{fullPass, RunStatusSuccess})
+	wantStanding(t, s, "")
+}
+
 // The agent's start marks every running pass aborted, also one that goes on to
 // record a finding.
 func TestStandingVerifyFailuresOfAnAbortedPassWithAFinding(t *testing.T) {
@@ -192,6 +212,25 @@ func TestStandingVerifyFailuresReportsALoss(t *testing.T) {
 			t.Errorf("FoundLoss of %q = %v, want %v", note, f.FoundLoss, want)
 		}
 	}
+}
+
+// A pass in which every object and pack is an acknowledged loss confirms
+// nothing: what stands stays, and it dates no check.
+func TestVerifyHistoryOfAPassWithOnlyAcknowledgedLosses(t *testing.T) {
+	s := openTestStore(t)
+	recordVerifyPass(t, s, "disk", recordedPass{lostObject, RunStatusPartial})
+	recordVerifyPass(t, s, "disk", recordedPass{
+		"objects=1 verified=0 packs=1 unchecked=0 paths=0 acknowledged=2", RunStatusSuccess})
+
+	wantStanding(t, s, "reason partial")
+	history, err := s.VerifyHistory(context.Background())
+	if err != nil || len(history.Checked) != 0 {
+		t.Fatalf("checked = %v, %v; want no successful check", history.Checked, err)
+	}
+
+	recordVerifyPass(t, s, "disk", recordedPass{
+		"objects=2 verified=1 packs=1 unchecked=0 paths=0 acknowledged=2", RunStatusSuccess})
+	wantStanding(t, s, "")
 }
 
 // Destinations whose names share a prefix answer only for themselves.

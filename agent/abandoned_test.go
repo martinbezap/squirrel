@@ -384,10 +384,13 @@ func TestServingAgentEndsAbandonedSessions(t *testing.T) {
 		<-served
 	})
 	runID := f.begin(t)
-	for deadline := time.Now().Add(10 * testSilenceLimit); f.run(t, runID).Status == store.RunStatusRunning; time.Sleep(testSilenceLimit / 4) {
+	for deadline := time.Now().Add(10 * testSilenceLimit); !f.router.acquireVolumeLock(f.volID); time.Sleep(testSilenceLimit / 4) {
 		if time.Now().After(deadline) {
-			t.Fatal("the agent never ended the session")
+			t.Fatal("the agent never freed the folder")
 		}
 	}
-	f.requireFolderFree(t)
+	f.router.releaseVolumeLock(f.volID)
+	if status := f.run(t, runID).Status; status == store.RunStatusRunning {
+		t.Errorf("the folder is free and its run is %s", status)
+	}
 }

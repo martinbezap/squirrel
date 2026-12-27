@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 	"sort"
 
 	"github.com/spf13/cobra"
@@ -21,7 +23,8 @@ import (
 // mismatch or a missing artifact is potential corruption or tampering: it is
 // reported per artifact and fails the command. The artifact loses its verified
 // mark, while the destination and the recorded fingerprint stay as they are
-// for the operator to inspect.
+// for the operator to inspect. A loss `verify ack` covered is named and fails
+// nothing.
 func newVerifyCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "verify [<destination>]",
@@ -110,6 +113,8 @@ func printVerifyReport(out, errOut io.Writer, rep sync.RemoteVerifyReport, runEr
 	printVerifyFailures(errOut, "pack", rep, rep.PacksMissing, rep.PackMismatched)
 	printMirrorFailures(errOut, rep)
 	printLackedKeys(errOut, rep)
+	printAcknowledged(out, "object", rep, rep.Acknowledged)
+	printAcknowledged(out, "pack", rep, rep.PacksAcknowledged)
 	if rep.PathsBack > 0 {
 		fmt.Fprintf(out, "verify %s: copies recorded as lost that are back: %d\n", rep.Destination, rep.PathsBack)
 	}
@@ -123,7 +128,7 @@ func printVerifyReport(out, errOut io.Writer, rep sync.RemoteVerifyReport, runEr
 		printVerifyAlarmTransition(out, errOut, rep)
 		return
 	}
-	if rep.Paths > 0 {
+	if rep.Paths > 0 || len(rep.PathsMissing) > 0 {
 		fmt.Fprintf(out, "verify %s: run=%d copies=%d reread=%d changed=%d missing=%d unchecked=%d\n",
 			rep.Destination, rep.RunID, rep.Paths, rep.PathsReread, len(rep.PathsChanged), len(rep.PathsMissing), rep.Unchecked)
 		printVerifyAlarmTransition(out, errOut, rep)
@@ -134,11 +139,12 @@ func printVerifyReport(out, errOut io.Writer, rep sync.RemoteVerifyReport, runEr
 		printVerifyAlarmTransition(out, errOut, rep)
 		return
 	}
-	fmt.Fprintf(out, "verify %s: run=%d objects=%d verified=%d pending=%d mismatched=%d missing=%d unrecorded=%d packs=%d packs_verified=%d packs_pending=%d packs_mismatched=%d packs_missing=%d unchecked=%d lacking_key=%d\n",
+	fmt.Fprintf(out, "verify %s: run=%d objects=%d verified=%d pending=%d mismatched=%d missing=%d unrecorded=%d packs=%d packs_verified=%d packs_pending=%d packs_mismatched=%d packs_missing=%d unchecked=%d lacking_key=%d acknowledged=%d\n",
 		rep.Destination, rep.RunID, rep.Objects, rep.Verified, rep.Pending,
 		len(rep.Mismatched), len(rep.Missing), rep.Unrecorded,
 		rep.Packs, rep.PacksVerified, rep.PacksPending,
-		len(rep.PackMismatched), len(rep.PacksMissing), rep.Unchecked, rep.LackingKey)
+		len(rep.PackMismatched), len(rep.PacksMissing), rep.Unchecked, rep.LackingKey,
+		len(rep.Acknowledged)+len(rep.PacksAcknowledged))
 	printVerifyAlarmTransition(out, errOut, rep)
 }
 
@@ -174,11 +180,39 @@ func printLackedKeys(errOut io.Writer, rep sync.RemoteVerifyReport) {
 // gone or changed; the next push writes each one again that the index still
 // holds.
 func printMirrorFailures(errOut io.Writer, rep sync.RemoteVerifyReport) {
-	for _, name := range rep.PathsMissing {
+	forEachLostCopy(rep.PathsMissing, rep.PathsEarlier, func(name string) {
 		fmt.Fprintf(errOut, "error: copy %s on %q: recorded as stored but absent\n", name, rep.Destination)
-	}
+	}, func(versions, verb string) {
+		fmt.Fprintf(errOut, "error: %s on %q %s lost\n", versions, rep.Destination, verb)
+	})
 	for _, name := range rep.PathsChanged {
 		fmt.Fprintf(errOut, "error: copy %s on %q: its size, mtime or BLAKE3 no longer matches what squirrel stored — possible corruption or tampering\n", name, rep.Destination)
+	}
+}
+
+// forEachLostCopy calls current once for each name among names that stands for
+// more than the earlier versions counted in earlier, and then versions once for
+// those of each path.
+func forEachLostCopy(names []string, earlier map[string]int, current func(name string), versions func(label, verb string)) {
+	left := maps.Clone(earlier)
+	var copies []string
+	for _, name := range names {
+		if left[name] > 0 {
+			left[name]--
+		} else {
+			copies = append(copies, name)
+		}
+	}
+	slices.Sort(copies)
+	for _, name := range slices.Compact(copies) {
+		current(name)
+	}
+	for _, name := range slices.Sorted(maps.Keys(earlier)) {
+		if n := earlier[name]; n == 1 {
+			versions("an earlier version of "+name, "is")
+		} else {
+			versions(fmt.Sprintf("%d earlier versions of %s", n, name), "are")
+		}
 	}
 }
 
@@ -187,22 +221,37 @@ func printMirrorFailures(errOut io.Writer, rep sync.RemoteVerifyReport) {
 // failures stay distinguishable.
 func printVerifyFailures(errOut io.Writer, kind string, rep sync.RemoteVerifyReport, missing []string, mismatched []sync.RemoteObjectMismatch) {
 	dest := rep.Destination
-	label := func(hash string) string {
-		if name, ok := rep.StoredAs[hash]; ok {
-			return fmt.Sprintf("%s (%s under the root)", hash, name)
-		}
-		return hash
-	}
 	for _, hash := range missing {
-		fmt.Fprintf(errOut, "error: %s %s on %q: recorded as uploaded but absent from the remote\n", kind, label(hash), dest)
+		fmt.Fprintf(errOut, "error: %s %s on %q: recorded as uploaded but absent from the remote\n", kind, artifactLabel(rep, hash), dest)
 	}
 	for _, m := range mismatched {
+		if m.Algo == "" {
+			fmt.Fprintf(errOut, "error: %s %s on %q: recorded as lost, and this pass could not confirm that it is back\n", kind, artifactLabel(rep, m.Hash), dest)
+			continue
+		}
 		if m.Actual == "" {
 			fmt.Fprintf(errOut, "error: %s %s on %q: recorded %s %s, but the remote no longer exposes a %s checksum\n",
-				kind, label(m.Hash), dest, m.Algo, m.Recorded, m.Algo)
+				kind, artifactLabel(rep, m.Hash), dest, m.Algo, m.Recorded, m.Algo)
 			continue
 		}
 		fmt.Fprintf(errOut, "error: %s %s on %q: recorded %s %s, remote now reports %s — possible corruption or tampering\n",
-			kind, label(m.Hash), dest, m.Algo, m.Recorded, m.Actual)
+			kind, artifactLabel(rep, m.Hash), dest, m.Algo, m.Recorded, m.Actual)
+	}
+}
+
+// artifactLabel names an object or pack by its hash, and by its file under the
+// destination root where the two differ.
+func artifactLabel(rep sync.RemoteVerifyReport, hash string) string {
+	if name, ok := rep.StoredAs[hash]; ok {
+		return fmt.Sprintf("%s (%s under the root)", hash, name)
+	}
+	return hash
+}
+
+// printAcknowledged writes one line per lost object or pack whose loss an
+// operator acknowledged, which the pass did not find back.
+func printAcknowledged(out io.Writer, kind string, rep sync.RemoteVerifyReport, hashes []string) {
+	for _, hash := range hashes {
+		fmt.Fprintf(out, "verify %s: %s %s: lost, and the loss is acknowledged\n", rep.Destination, kind, artifactLabel(rep, hash))
 	}
 }

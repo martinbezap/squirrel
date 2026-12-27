@@ -395,6 +395,12 @@ func (s *Store) FinishRun(ctx context.Context, runID int64, status string, errMs
 	return s.finishRun(ctx, runID, status, errMsg, fileCount, sql.NullInt64{})
 }
 
+// runNotEnded holds while the run it takes as its parameter has not ended. A
+// statement by which a run vouches for something carries it, so a run ended
+// from outside vouches for nothing more. Run 0, of a pass that has recorded
+// none, holds it.
+const runNotEnded = `NOT EXISTS (SELECT 1 FROM runs WHERE id = ? AND ended_at_ns IS NOT NULL)`
+
 // FinishRunChanged is FinishRun for the drivers that know how many files
 // their run actually changed: the transferred count for a mirror push, the
 // manifest delta and anything sent beyond it for a packed push, the receiver-verified

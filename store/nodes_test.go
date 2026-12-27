@@ -62,21 +62,40 @@ func TestGetOrCreatePeerNodeIdempotent(t *testing.T) {
 	}
 }
 
-// TestGetOrCreatePeerNodeRejectsEndpointMismatch is the design
-// guarantee: a name presented twice with different endpoints fails
-// rather than silently overwriting.
-func TestGetOrCreatePeerNodeRejectsEndpointMismatch(t *testing.T) {
-	dsn := filepath.Join(t.TempDir(), "test.db")
-	s, _ := Open(dsn)
-	defer s.Close()
-	ctx := context.Background()
-
-	if _, err := s.GetOrCreatePeerNode(ctx, "nas", "https://nas.local", true); err != nil {
-		t.Fatalf("first: %v", err)
-	}
-	_, err := s.GetOrCreatePeerNode(ctx, "nas", "https://nas.different", true)
-	if err == nil || !strings.Contains(err.Error(), "already has endpoint") {
-		t.Fatalf("error = %v, want collision-message", err)
+// The address this node's config names for a peer replaces the stored one. An
+// address the peer presents itself leaves the row as it is.
+func TestGetOrCreatePeerNodeTakesTheAddressFromConfig(t *testing.T) {
+	for _, stored := range []string{"https://nas.local", "peer://nas"} {
+		t.Run(stored, func(t *testing.T) {
+			s := openTestStore(t)
+			ctx := context.Background()
+			seeded, err := s.CreateNode(ctx, "nas", stored)
+			if err != nil {
+				t.Fatalf("CreateNode: %v", err)
+			}
+			for _, step := range []struct {
+				endpoint   string
+				fromConfig bool
+				want       string
+			}{
+				{"https://attacker.example", false, stored},
+				{"https://nas.different:8443", true, "https://nas.different:8443"},
+				{"https://attacker.example", false, "https://nas.different:8443"},
+			} {
+				got, err := s.GetOrCreatePeerNode(ctx, "nas", step.endpoint, step.fromConfig)
+				if err != nil {
+					t.Fatalf("GetOrCreatePeerNode(%s): %v", step.endpoint, err)
+				}
+				persisted, err := s.GetNodeByName(ctx, "nas")
+				if err != nil {
+					t.Fatalf("GetNodeByName: %v", err)
+				}
+				if got.ID != seeded.ID || got.Endpoint.String != step.want || persisted != got {
+					t.Fatalf("after %s from config %t: returned %+v, stored %+v; want row %d at %s",
+						step.endpoint, step.fromConfig, got, persisted, seeded.ID, step.want)
+				}
+			}
+		})
 	}
 }
 
@@ -253,73 +272,5 @@ func TestGetOrCreateOriginNodeRejectsInvalidName(t *testing.T) {
 	}
 	if _, err := s.GetOrCreateOriginNode(context.Background(), "../etc"); err == nil {
 		t.Fatalf("invalid origin node name accepted, want error")
-	}
-}
-
-// TestGetOrCreatePeerNodeUpgradesPlaceholder: a row created from a
-// name-only context (a forwarded origin, or a durability pull before
-// any sync) carries the peer:// placeholder; an operator-configured
-// (trusted) caller presenting an actual endpoint upgrades it in place
-// instead of refusing the collision. Real-endpoint mismatches stay
-// refused.
-func TestGetOrCreatePeerNodeUpgradesPlaceholder(t *testing.T) {
-	dsn := filepath.Join(t.TempDir(), "test.db")
-	s, _ := Open(dsn)
-	defer s.Close()
-	ctx := context.Background()
-
-	seeded, err := s.GetOrCreateOriginNode(ctx, "nas")
-	if err != nil {
-		t.Fatalf("GetOrCreateOriginNode: %v", err)
-	}
-	upgraded, err := s.GetOrCreatePeerNode(ctx, "nas", "https://nas.example:8443", true)
-	if err != nil {
-		t.Fatalf("GetOrCreatePeerNode after placeholder: %v", err)
-	}
-	if upgraded.ID != seeded.ID {
-		t.Fatalf("upgrade created a new row: %d → %d", seeded.ID, upgraded.ID)
-	}
-	if upgraded.Endpoint.String != "https://nas.example:8443" {
-		t.Fatalf("endpoint = %q, want the upgraded real endpoint", upgraded.Endpoint.String)
-	}
-	persisted, _ := s.GetNodeByName(ctx, "nas")
-	if persisted.Endpoint.String != "https://nas.example:8443" {
-		t.Fatalf("persisted endpoint = %q, want the upgrade written through", persisted.Endpoint.String)
-	}
-
-	if _, err := s.GetOrCreatePeerNode(ctx, "nas", "https://other.example", true); err == nil {
-		t.Fatalf("real-endpoint mismatch accepted, want refusal")
-	}
-}
-
-// TestGetOrCreatePeerNodeUntrustedKeepsPlaceholder is the #110b guard:
-// an untrusted caller (allowEndpointUpgrade=false, the receiver-side
-// /begin path whose endpoint derives from wire input) must not rebind a
-// placeholder row to a presented endpoint. The placeholder stays put so
-// a peer cannot point an arbitrary node-name's dial-back URL at an
-// attacker address; the existing row is returned unchanged.
-func TestGetOrCreatePeerNodeUntrustedKeepsPlaceholder(t *testing.T) {
-	dsn := filepath.Join(t.TempDir(), "test.db")
-	s, _ := Open(dsn)
-	defer s.Close()
-	ctx := context.Background()
-
-	seeded, err := s.GetOrCreateOriginNode(ctx, "nas")
-	if err != nil {
-		t.Fatalf("GetOrCreateOriginNode: %v", err)
-	}
-	got, err := s.GetOrCreatePeerNode(ctx, "nas", "https://attacker.example:8443", false)
-	if err != nil {
-		t.Fatalf("GetOrCreatePeerNode untrusted: %v", err)
-	}
-	if got.ID != seeded.ID {
-		t.Fatalf("untrusted call created a new row: %d → %d", seeded.ID, got.ID)
-	}
-	if got.Endpoint.String != "peer://nas" {
-		t.Fatalf("returned endpoint = %q, want the untouched peer://nas placeholder", got.Endpoint.String)
-	}
-	persisted, _ := s.GetNodeByName(ctx, "nas")
-	if persisted.Endpoint.String != "peer://nas" {
-		t.Fatalf("persisted endpoint = %q, want the placeholder left in place", persisted.Endpoint.String)
 	}
 }

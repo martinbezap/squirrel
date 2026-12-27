@@ -22,7 +22,7 @@ func lostRows(t *testing.T, s *Store) []int64 {
 
 func takeBack(t *testing.T, s *Store, id int64, checksum string) bool {
 	t.Helper()
-	taken, err := s.TakeBackRemotePath(context.Background(), id, checksum)
+	taken, err := s.TakeBackRemotePath(context.Background(), id, checksum, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -377,10 +377,17 @@ lost copy again; a lost object or pack
 A lost mirror copy that is
 [back where it was](/squirrel/guides/verification/#a-lost-mirror-copy-that-is-back)
 counts again after a pass: on a local disk once its content matches, over sftp by
-its size and mtime unless it was ever read on a local disk. A mirror that holds
-no copy at all records no run unless a lost one is back.
+its size and mtime unless it was ever read on a local disk. A pass lists as
+missing each lost mirror copy that no finished pass has reported, as an earlier
+version where a later one took its path. A mirror that
+holds no copy at all records no run unless a lost one is back or one is still to
+report.
 A [`sync`](#squirrel-sync) latches the same alarm when it
 [finds a copy lost that it can't write again](/squirrel/guides/verification/#a-mismatch-latches-an-alarm).
+A lost object or pack whose loss [`verify ack`](#squirrel-verify-ack)
+acknowledged is named on each pass and counted as `acknowledged`, without
+failing it. While that is every object and pack recorded there,
+[`status`](#squirrel-status) stays amber.
 
 ### squirrel verify ack
 
@@ -393,12 +400,21 @@ squirrel verify ack <destination>
 Exactly one positional — the destination name. No flags. Clears the latch raised
 by a verify mismatch, or by a sync that found lost content, so the
 destination stops showing red; the raise and the clear both survive in the audit
-trail with the operator recorded. What was found stays in force: acknowledging
-proves nothing about the bytes. A subsequent
-clean verify pass also clears the alarm on its own, unless it counted files as
-`unchecked`, the destination was reset after the alarm was raised, an object or
-pack recorded there has lost its verified mark, or a mirror still lacks a copy
-it lost, which a sync has to write again or a pass has to find back. See
+trail with the operator recorded.
+
+On a packed destination it also
+[acknowledges each lost object and pack](/squirrel/guides/verification/#acknowledging-a-lost-object-or-pack).
+On every destination it exits non-zero, changing nothing, where the destination
+lost more than a finished `verify` reported. It prints one line for each lost
+object and pack it covers, and for each lost mirror copy that no earlier
+`verify ack` covered.
+
+What was found stays in force: acknowledging proves nothing about the bytes. A
+subsequent clean verify pass also clears the alarm on its own, unless it counted
+files as `unchecked`, the destination was reset after the alarm was raised, an
+object or pack recorded there has lost its verified mark or been found gone
+without an acknowledgement, or a mirror still lacks a copy it lost, which a sync
+has to write again or a pass has to find back. See
 [A mismatch latches an alarm](/squirrel/guides/verification/#a-mismatch-latches-an-alarm).
 
 ---
@@ -560,11 +576,15 @@ squirrel conflicts
 ```
 
 Takes no arguments and has no flags. When the same path is edited on two
-machines between cadences, the receiver preserves the loser under
+machines between cadences, or on the receiver
+[while a sync is open](/squirrel/guides/peer-sync/#an-edit-on-the-receiver-during-a-sync),
+the receiver preserves the loser under
 `.squirrel-conflicts/` and raises a **contested freeze** on the path. While the
 freeze stands, a divergent re-assertion from any peer is refused instead of
 minting another conflict copy — the ping-pong stops at the first conflict. Both
-versions stay reachable: the winner is live, the loser is on disk.
+versions stay reachable: the winner is live, the loser is on disk. The
+`PRESERVED AT` column shows `—` where the receiver
+[has recorded no preserved copy](/squirrel/guides/peer-sync/#when-a-sync-stops-halfway).
 
 ```
 no contested paths — nothing frozen
@@ -641,7 +661,7 @@ run purely to find out what is recoverable.
 | Flag | Default | Meaning |
 |---|---|---|
 | `--from` | — | Destination name to recover from. Required. A peer node is rejected: recovering a dead *edge* machine is a reverse peer push from the surviving hub, not a recover run. |
-| `--snapshot` | newest found | Index snapshot filename to install. Run without it to list what is there. |
+| `--snapshot` | newest found | Index snapshot filename to install, also one an older version wrote. Run without it to list what is there. |
 | `--execute` | `false` | Carry out the plan instead of only describing it. |
 | `--yes` | `false` | Answer every phase confirmation with yes, for a rehearsed recovery. Without it a non-interactive stdin stops rather than proceeding. |
 | `--force` | `false` | Install the index although an agent holds the current one open, or although [phase 1 would refuse it](#squirrel-recover). A working offload, reset or `db restore` still refuses it. |
@@ -678,7 +698,9 @@ Before phase 1 installs the index, it removes the verification time from what
 the index records about every destination and machine, the one recovered from
 included, so `offload` frees nothing on that proof. The plan and the end of the
 run name each target that can prove a file, with the commands that
-[renew it](/squirrel/guides/recovery/#renew-the-proof-before-you-offload).
+[renew it](/squirrel/guides/recovery/#renew-the-proof-before-you-offload). After
+an index copy from before 26 September 2026, the run ends by pointing to the
+[upgrading guide](/squirrel/guides/upgrading/) instead.
 
 The plan and the end of the run list each volume that doesn't sync to the
 destination and isn't on this machine, with the command that
@@ -714,12 +736,16 @@ On a [mirror](/squirrel/layouts/mirror/), a volume's next sync is refused while
 its folder there still holds files, with `--dry-run` too, because the index no
 longer records them. The refusal says how to go on.
 
-While the destination holds [offloaded](/squirrel/guides/offloading/) files that
-nothing else is proven to hold, the reset refuses, with `--yes` too, and names
-them and the commands that restore them. A copy on another machine doesn't count;
-for a volume that syncs to one, the reset names the machine. A record on another
-destination counts only where `offload` would accept it, keys included, and the
-reset says when keys are why one doesn't. It also counts, without refusing, the offloaded files that the destination has no record of and
+While the destination holds, or may hold,
+[offloaded](/squirrel/guides/offloading/) files that nothing else is proven to
+hold, the reset refuses, with `--yes` too, and names them and how to bring them
+back. A kopia repository and a mirror written by an
+[older version](/squirrel/guides/upgrading/) keep no record per file, so every
+offloaded file of a folder pushed there counts. A copy on another machine
+doesn't count; for a volume that syncs to one, the reset names the machine. A
+record on another destination counts only where `offload` would accept it, keys
+included, and the reset says when keys are why one doesn't. It also counts,
+without refusing, the offloaded files that the destination has no record of and
 no other destination is proven to hold.
 
 A reset that clears records needs the index to itself. While an
@@ -1006,8 +1032,8 @@ squirrel db restore <snapshot>
 ```
 
 Exactly one positional — the snapshot path. Refuses if the snapshot path equals
-the live DB path, or if the snapshot schema version differs from the binary's
-schema version.
+the live DB path, or if a newer version of squirrel wrote the snapshot. A
+snapshot of an older version is brought up to date in the installed copy.
 
 It refuses, with `--force` too, while an [offload](#squirrel-offload), a
 [`destination reset`](#squirrel-destination-reset), a
@@ -1021,9 +1047,11 @@ nothing.
 It installs a copy of the snapshot with the verification time removed from
 everything it records about destinations and machines, as
 [`recover`](#squirrel-recover) does, so `offload` frees nothing until
-`squirrel verify` and `squirrel sync` renew them. It records an audit run in the
-index it installs, so [`status`](#squirrel-status) reads the same as after
-`recover`. The file you pass stays as it is.
+`squirrel verify` and `squirrel sync` renew them. For a snapshot from before 26
+September 2026, it points to the [upgrading guide](/squirrel/guides/upgrading/)
+instead. It records an audit run in the index it installs, so
+[`status`](#squirrel-status) reads the same as after `recover`. The file you pass
+stays as it is.
 
 | Flag | Default | Meaning |
 |---|---|---|
