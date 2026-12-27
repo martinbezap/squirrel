@@ -290,9 +290,9 @@ func pushPair(ctx context.Context, s *store.Store, kopia *Kopia, p Pair, opts Op
 // refused because another run of the same (volume, target) is still in
 // flight. Centralised so every push surfaces identical wording.
 func alreadyRunningErr(volName, target string, blocker *store.Run) error {
-	return fmt.Errorf("sync of %s → %s %w (run=%d, started %s)",
+	return fmt.Errorf("sync of %s → %s %w (run=%d, started %s); if its process is gone, run `squirrel runs fail %d`",
 		volName, target, errAlreadyRunning, blocker.ID,
-		time.Unix(0, blocker.StartedAtNs).UTC().Format(time.RFC3339))
+		time.Unix(0, blocker.StartedAtNs).UTC().Format(time.RFC3339), blocker.ID)
 }
 
 // captureDurabilityAdvance snapshots the volume's present-set origin

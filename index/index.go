@@ -95,9 +95,9 @@ type ErrAlreadyRunning struct {
 }
 
 func (e *ErrAlreadyRunning) Error() string {
-	return fmt.Sprintf("%s of %s refused: %s already running (run=%d, started %s)",
+	return fmt.Sprintf("%s of %s refused: %s already running (run=%d, started %s); if its process is gone, run `squirrel runs fail %d`",
 		e.Kind, e.Volume, e.Blocker.Kind, e.Blocker.ID,
-		time.Unix(0, e.Blocker.StartedAtNs).UTC().Format(time.RFC3339))
+		time.Unix(0, e.Blocker.StartedAtNs).UTC().Format(time.RFC3339), e.Blocker.ID)
 }
 
 type changeKind int

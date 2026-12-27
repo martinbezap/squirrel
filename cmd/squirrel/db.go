@@ -50,7 +50,7 @@ func newDBBackupCmd() *cobra.Command {
 			return runDBBackup(cmd, to, keep)
 		},
 	}
-	cmd.Flags().StringVar(&to, "to", "", "snapshot destination path (default: ~/.squirrel/backups/index-<ISO8601>.db)")
+	cmd.Flags().StringVar(&to, "to", "", "snapshot destination path (default: backups/index-<ISO8601>.db beside the index)")
 	cmd.Flags().IntVar(&keep, "keep", 0, "after writing, rotate the backups directory to keep at most N snapshots (0 means no rotation)")
 	return cmd
 }

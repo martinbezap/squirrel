@@ -403,6 +403,9 @@ func TestRunPairRefusesWhenAnotherIsRunning(t *testing.T) {
 	if want := fmt.Sprintf("run=%d", stuckID); !strings.Contains(err.Error(), want) {
 		t.Fatalf("error = %v, want substring %q", err, want)
 	}
+	if want := fmt.Sprintf("`squirrel runs fail %d`", stuckID); !strings.Contains(err.Error(), want) {
+		t.Fatalf("error = %v, want substring %q", err, want)
+	}
 	afterRuns, _ := f.store.ListRuns(context.Background(), store.ListRunsOpts{})
 	if len(afterRuns) != len(beforeRuns) {
 		t.Fatalf("refused RunPair inserted %d new runs rows, want 0", len(afterRuns)-len(beforeRuns))

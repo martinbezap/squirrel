@@ -1108,6 +1108,10 @@ func TestConcurrentIndexCallsCannotOverlap(t *testing.T) {
 					other = append(other, fmt.Errorf("blocker id = %d, want %d", inFlight.Blocker.ID, parkedID))
 					return
 				}
+				if !strings.Contains(err.Error(), fmt.Sprintf("`squirrel runs fail %d`", parkedID)) {
+					other = append(other, fmt.Errorf("refusal without the way out: %w", err))
+					return
+				}
 				blocked++
 			default:
 				other = append(other, err)
