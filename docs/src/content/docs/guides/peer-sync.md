@@ -101,6 +101,15 @@ a later sync of that sender ends `success` and the receiver pushes again. So a
 path which keeps every sync `partial`, such as an unresolved conflict, keeps the
 newer files counted as missing.
 
+A sender which never comes back under its name, such as a machine set up again
+under a new one after a dropped sync, leaves the files which had arrived counted
+as missing at the destinations, although the pushes send them. `offload` on the
+receiver keeps them, also after you move them there. This ends once a sync from
+the old index, if you still have it, ends `success`. In a chain of machines, the
+next one does not hear that a sync to the one before it is unfinished, so files
+sent on from there meanwhile can make the next machine's destinations look
+complete too early.
+
 The receiver lists each file in its index as it puts it in place, so the files
 that arrived stay, and stay listed, also when the receiving agent was killed;
 only the one file which was being put in place then can be missing from the
