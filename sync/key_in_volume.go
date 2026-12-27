@@ -14,40 +14,13 @@ import (
 )
 
 // gateOnKeyFile refuses a push that would copy the key file to its target.
-// The refusal is recorded as a refused run; a dry run, and a volume that was
-// never indexed, record none.
-func gateOnKeyFile(ctx context.Context, s *store.Store, p Pair, opts Options) (Report, error) {
-	rep := Report{Volume: p.Volume.Name, Destination: p.TargetName()}
+func gateOnKeyFile(ctx context.Context, s *store.Store, p Pair) error {
 	found, wayOut, err := keyInVolume(ctx, s, p.Volume)
 	if err != nil || found == "" {
-		return rep, err
+		return err
 	}
-	refusal := fmt.Errorf("%s, and a push would copy it to %q: %s. If the volume was synced while the key lay in it, delete the copies at its destinations, make a new key with `squirrel key new` and start a new root, because the old key still opens what is there: %w",
+	return fmt.Errorf("%s, and a push would copy it to %q: %s. If the volume was synced while the key lay in it, delete the copies at its destinations, make a new key with `squirrel key new` and start a new root, because the old key still opens what is there: %w",
 		found, p.TargetName(), wayOut, ErrRefused)
-	vol, err := s.GetVolumeByName(ctx, p.Volume.Name)
-	if err != nil || opts.DryRun {
-		return rep, refusal
-	}
-	spec, err := refusedRunSpec(ctx, s, vol.ID, p)
-	if err != nil {
-		return rep, fmt.Errorf("%w (also failed to record the refusal as a run: %w)", refusal, err)
-	}
-	return recordSyncRefusal(ctx, s, spec, &rep, refusal)
-}
-
-// refusedRunSpec names the target of a refused push, with the peer's row for a
-// push to a machine.
-func refusedRunSpec(ctx context.Context, s *store.Store, volID int64, p Pair) (store.SyncRunSpec, error) {
-	spec := store.SyncRunSpec{VolumeID: volID, Destination: p.TargetName()}
-	if p.Node == nil {
-		return spec, nil
-	}
-	peer, err := s.GetOrCreatePeerNode(ctx, p.Node.Name, p.Node.Endpoint.String(), false)
-	if err != nil {
-		return spec, fmt.Errorf("record peer node: %w", err)
-	}
-	spec.PeerNodeID = sql.NullInt64{Int64: peer.ID, Valid: true}
-	return spec, nil
 }
 
 // keyInVolume says where a push of v would find the key, and the way out:

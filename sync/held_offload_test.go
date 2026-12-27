@@ -257,3 +257,38 @@ func TestOffloadDryRunAsksAndWritesNothing(t *testing.T) {
 		t.Errorf("a dry run recorded a run")
 	}
 }
+
+// A fresh machine under the name of the one synced to, at another address,
+// holds nothing: offload keeps what only the old one got, and the next sync
+// sends the new one every present file.
+func TestOffloadAsksTheMachineNowUnderTheName(t *testing.T) {
+	p := requiringNas(t)
+	p.lapAdds(t, "b.txt", "a second photo")
+	fresh := &config.Volume{Name: "pics", Path: t.TempDir()}
+	p.nasNode = serveNode(t, "nas", openStoreWithName(t, filepath.Join(t.TempDir(), "fresh.db"), "nas"),
+		&config.Config{Volumes: map[string]*config.Volume{"pics": fresh}})
+	p.machines = map[string]offload.AskHeld{"nas": HeldAsker(p.nasNode)}
+	p.requireKept(t, "a.txt")
+
+	rep, err := SyncNode(context.Background(), p.lap, p.lapVol, p.nasNode, Options{})
+	if err != nil || rep.Status != store.RunStatusSuccess {
+		t.Fatalf("sync to the fresh machine: status=%q err=%v", rep.Status, err)
+	}
+	for _, rel := range []string{"a.txt", "b.txt"} {
+		if _, err := os.Stat(filepath.Join(fresh.Path, rel)); err != nil {
+			t.Errorf("%s did not arrive: %v", rel, err)
+		}
+	}
+	nas, err := p.lap.GetNodeByName(context.Background(), "nas")
+	if err != nil || nas.Endpoint.String != p.nasNode.Endpoint.String() {
+		t.Errorf("stored address = %q, %v; want %s", nas.Endpoint.String, err, p.nasNode.Endpoint)
+	}
+
+	if err := os.Remove(filepath.Join(fresh.Path, "a.txt")); err != nil {
+		t.Fatal(err)
+	}
+	p.requireRefusal(t, offload.FailureNotHeld)
+	if res := p.offload(t, "b.txt"); res.Outcome != offload.OutcomeOffloaded {
+		t.Errorf("offload of the file the fresh machine holds = %+v, want it freed", res)
+	}
+}

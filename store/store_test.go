@@ -2376,14 +2376,12 @@ func TestFileRowScanInsertRoundTrip(t *testing.T) {
 	}
 }
 
-// TestRecordConflictPreStageAtomic exercises the supersede + insert
-// transaction used by the receiver's conflict pre-stage: the live row
-// at the original path goes 'superseded' and a new 'present' row
-// appears at the conflict path carrying the prior blake3 + the
-// supplied provenance. Both halves must be visible together — the
-// transaction guarantee is what protects against an agent crash
-// between the two updates.
-func TestRecordConflictPreStageAtomic(t *testing.T) {
+// TestRecordConflictPreStage pins what the receiver records once a conflict's
+// old version lies at its preserved path: a present row there, beside the
+// superseded one at the original path, and that place on the contested mark
+// which holds this version, also one a later run records. A copy of another
+// version leaves the mark's place alone.
+func TestRecordConflictPreStage(t *testing.T) {
 	s, err := Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
@@ -2392,59 +2390,53 @@ func TestRecordConflictPreStageAtomic(t *testing.T) {
 	ctx := context.Background()
 	volID := makeVolume(t, s, "/v")
 	runID := makeRun(t, s, volID)
+	laterRun := makeRun(t, s, volID)
 	priorBlake3 := digest(0x01)
 
-	if err := s.Upsert(ctx, FileRow{
+	row := FileRow{
 		VolumeID: volID, Path: "doc.md", Blake3: priorBlake3,
 		SizeBytes: 5, MtimeNs: 100, Status: StatusPresent,
 		FirstSeenRunID: runID, LastSeenRunID: runID, IndexedAtNs: 100,
-	}, nil); err != nil {
+	}
+	if err := s.Upsert(ctx, row, nil); err != nil {
 		t.Fatalf("seed live row: %v", err)
 	}
-
-	conflictRow := FileRow{
-		VolumeID: volID, Path: ".squirrel-conflicts/run-9/doc.md", Blake3: priorBlake3,
-		SizeBytes: 5, MtimeNs: 100, Status: StatusPresent,
-		FirstSeenRunID: runID, LastSeenRunID: runID, IndexedAtNs: 200,
+	if err := s.RaiseContested(ctx, ContestedPath{
+		VolumeID: volID, Path: "doc.md", PreservedBlake3: priorBlake3, RaisedRunID: runID,
+	}); err != nil {
+		t.Fatalf("RaiseContested: %v", err)
 	}
-	if err := s.RecordConflictPreStage(ctx, volID, "doc.md", conflictRow, nil); err != nil {
+	if err := s.SupersedeLivePath(ctx, volID, runID, "doc.md"); err != nil {
+		t.Fatalf("SupersedeLivePath: %v", err)
+	}
+
+	kept := row
+	kept.Path = ".squirrel-conflicts/run-9/doc.md"
+	if err := s.RecordConflictPreStage(ctx, "doc.md", kept, nil); err != nil {
 		t.Fatalf("RecordConflictPreStage: %v", err)
 	}
-
-	// Original path no longer has a live row.
-	if _, err := s.GetByPath(ctx, volID, "doc.md"); !IsNotFound(err) {
-		t.Fatalf("GetByPath(doc.md) after pre-stage = %v, want NotFound", err)
+	again := kept
+	again.Path, again.FirstSeenRunID, again.LastSeenRunID = ".squirrel-conflicts/run-10/doc.md", laterRun, laterRun
+	if err := s.RecordConflictPreStage(ctx, "doc.md", again, nil); err != nil {
+		t.Fatalf("RecordConflictPreStage of a later run: %v", err)
 	}
-	// Conflict path has a present row carrying the prior blake3.
-	got, err := s.GetByPath(ctx, volID, ".squirrel-conflicts/run-9/doc.md")
-	if err != nil {
-		t.Fatalf("GetByPath(conflict): %v", err)
-	}
-	if !bytes.Equal(got.Blake3, priorBlake3) {
-		t.Fatalf("conflict-path blake3 = %x, want %x", got.Blake3, priorBlake3)
-	}
-	if got.Status != StatusPresent {
-		t.Fatalf("conflict-path status = %q, want present", got.Status)
+	other := again
+	other.Path, other.Blake3 = ".squirrel-conflicts/run-11/doc.md", digest(0x02)
+	if err := s.RecordConflictPreStage(ctx, "doc.md", other, nil); err != nil {
+		t.Fatalf("RecordConflictPreStage of another version: %v", err)
 	}
 
-	// Prior blake3 is reachable by hash: GetByBlake3 returns both
-	// rows (one present at conflict path, one superseded at original
-	// path), which is the append-only history contract.
-	matches, err := s.GetByBlake3(ctx, priorBlake3)
-	if err != nil {
-		t.Fatalf("GetByBlake3: %v", err)
+	history, err := s.ListHistoryByPath(ctx, volID, "doc.md")
+	if err != nil || len(history) != 1 || history[0].Status != StatusSuperseded {
+		t.Fatalf("history of doc.md = (%+v, %v), want one superseded row", history, err)
 	}
-	byPath := make(map[string]string, len(matches))
-	for _, m := range matches {
-		byPath[m.File.Path] = m.File.Status
+	got, err := s.GetByPath(ctx, volID, kept.Path)
+	if err != nil || got.Status != StatusPresent || !bytes.Equal(got.Blake3, priorBlake3) {
+		t.Fatalf("row of the preserved copy = (%+v, %v)", got, err)
 	}
-	if byPath[".squirrel-conflicts/run-9/doc.md"] != StatusPresent {
-		t.Fatalf("conflict-path row status = %q, want present (matches=%+v)",
-			byPath[".squirrel-conflicts/run-9/doc.md"], byPath)
-	}
-	if byPath["doc.md"] != StatusSuperseded {
-		t.Fatalf("original-path row status = %q, want superseded (matches=%+v)",
-			byPath["doc.md"], byPath)
+	mark, err := s.GetContestedPath(ctx, volID, "doc.md")
+	if err != nil || mark.PreservedAtPath != again.Path {
+		t.Fatalf("contested mark = (%+v, %v), want the later copy's place", mark, err)
 	}
 }
 

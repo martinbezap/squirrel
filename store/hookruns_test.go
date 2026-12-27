@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"testing"
+	"time"
 )
 
 func TestHookRunLifecycle(t *testing.T) {
@@ -219,7 +220,7 @@ func TestLatestHookRun(t *testing.T) {
 		t.Fatalf("CreateVolume: %v", err)
 	}
 
-	if _, err := s.LatestHookRun(ctx, vol.ID, HookTriggerInterval); !errors.Is(err, sql.ErrNoRows) {
+	if _, err := s.LatestHookRun(ctx, vol.ID, HookTriggerInterval, NowNs()); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("LatestHookRun on empty = %v, want sql.ErrNoRows", err)
 	}
 
@@ -243,7 +244,7 @@ func TestLatestHookRun(t *testing.T) {
 	mustBegin(HookRunSpec{VolumeID: vol.ID, Trigger: HookTriggerChange, TriggeringRunID: runID})
 	latestInterval := mustBegin(HookRunSpec{VolumeID: vol.ID, Trigger: HookTriggerInterval})
 
-	got, err := s.LatestHookRun(ctx, vol.ID, HookTriggerInterval)
+	got, err := s.LatestHookRun(ctx, vol.ID, HookTriggerInterval, NowNs())
 	if err != nil {
 		t.Fatalf("LatestHookRun: %v", err)
 	}
@@ -252,6 +253,9 @@ func TestLatestHookRun(t *testing.T) {
 	}
 	if got.Trigger != HookTriggerInterval {
 		t.Fatalf("trigger = %q, want interval", got.Trigger)
+	}
+	if _, err := s.LatestHookRun(ctx, vol.ID, HookTriggerInterval, got.StartedAtNs-int64(time.Hour)); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("LatestHookRun by an hour earlier = %v, want sql.ErrNoRows", err)
 	}
 }
 

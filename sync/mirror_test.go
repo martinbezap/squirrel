@@ -87,7 +87,7 @@ func setupMirrorFixtureOn(t *testing.T, b mirrorBackend) *mirrorFixture {
 	if err := volmark.Write(filepath.Join(f.dst, "pics"), volmark.Marker{Volume: "pics"}); err != nil {
 		t.Fatalf("seed marker: %v", err)
 	}
-	s, err := store.Open(filepath.Join(root, "test.db"))
+	s, err := openFreshStore(filepath.Join(root, "test.db"))
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}

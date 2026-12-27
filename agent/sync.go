@@ -132,10 +132,19 @@ type peerSession struct {
 	// endReason is the run's error text when the receiver ends the session.
 	endReason string
 	// landedMu guards landed: the paths an upload materialised with bytes
-	// that hashed to their digest. A failed close commits those of them
-	// that the folder still holds.
+	// that hashed to their digest. A failed close records what the folder
+	// holds at each of them.
 	landedMu sync.Mutex
 	landed   map[string]struct{}
+	// placeMu makes the look at a destination, what is kept of it and the
+	// rename onto it one step among the uploads of the session.
+	placeMu sync.Mutex
+}
+
+// conflictPath is where this run preserves the version of path which lost.
+func (sess *peerSession) conflictPath(path string) string {
+	run := "run-" + strconv.FormatInt(sess.receiverRunID, 10)
+	return filepath.ToSlash(filepath.Join(ConflictsDirName, run, path))
 }
 
 // sessionEntry is one path's state across the session: the
@@ -582,9 +591,10 @@ func (r *peerSyncRouter) planSession(ctx context.Context, sess *peerSession, ent
 		entry.disposition = disp
 		sess.dispositions[e.Path] = entry
 	}
-	if err := r.preStageCopyFromExisting(sess); err != nil {
+	if err := r.preStageCopyFromExisting(ctx, sess); err != nil {
 		return syncproto.PlanResponse{}, fmt.Errorf("pre-stage copy-from-existing: %w", err)
 	}
+	defer r.fillFolderHashes(ctx, sess.volumeID, sess.receiverRunID)
 	if err := r.preMoveSupersedes(ctx, sess); err != nil {
 		return syncproto.PlanResponse{}, fmt.Errorf("pre-move supersedes: %w", err)
 	}
@@ -948,7 +958,7 @@ func (r *peerSyncRouter) classify(ctx context.Context, sess *peerSession, relPat
 	// (Supersede / Conflict). Content at a path takes precedence over
 	// a cross-path dedup — we don't let dedup paper over a divergence
 	// the provenance check would otherwise surface.
-	disp, reason := r.dispositionForExisting(ctx, sess, existing)
+	disp, reason := r.dispositionForExisting(ctx, sess, existing, entry)
 	entry.priorRow = &existing
 	if disp == syncproto.DispositionConflict {
 		entry.conflictReason = reason
@@ -1010,17 +1020,21 @@ func (r *peerSyncRouter) classifyMissingPath(ctx context.Context, sess *peerSess
 //     local index/audit run on the receiver → conflict.
 //   - delivery run's peer != this initiator → another peer delivered
 //     it → conflict.
-//   - delivered by this initiator → supersede, provided the delivery
-//     run's correlated initiator run-id is ≤ the per-(volume, peer)
-//     watermark (the two run columns are in different id spaces —
-//     receiver-local vs. initiator-local).
+//   - delivered by this initiator, by a sync which finished → supersede. It
+//     finished when the delivery run's correlated initiator run-id is ≤ the
+//     per-(volume, peer) watermark (the two run columns are in different id
+//     spaces — receiver-local vs. initiator-local).
+//   - delivered by this initiator, by a sync whose end it never heard → past
+//     the watermark, or before any sync finished → supersede when
+//     replacesOwnDelivery knows the incoming bytes as a later version of that
+//     delivery, else conflict.
 //
-// All three branches can fire in the multi-writer flow: the
+// Each of these can fire in the multi-writer flow: the
 // receiver may have local writes (a NAS web app dropped a file in,
 // or `squirrel index` ran on the receiver host between syncs), or
 // it may carry rows from a different peer that haven't synced
 // through us yet.
-func (r *peerSyncRouter) dispositionForExisting(ctx context.Context, sess *peerSession, existing store.FileRow) (string, string) {
+func (r *peerSyncRouter) dispositionForExisting(ctx context.Context, sess *peerSession, existing store.FileRow, entry *sessionEntry) (string, string) {
 	deliveryRun, err := r.srv.store.GetRun(ctx, existing.FirstSeenRunID)
 	if err != nil {
 		return syncproto.DispositionConflict, fmt.Sprintf("delivery run lookup error: %v", err)
@@ -1035,19 +1049,32 @@ func (r *peerSyncRouter) dispositionForExisting(ctx context.Context, sess *peerS
 	if err != nil && !store.IsNotFound(err) {
 		return syncproto.DispositionConflict, fmt.Sprintf("peer_sync_state lookup error: %v", err)
 	}
-	// No watermark yet (first sync with this peer): the only way a
-	// peer-delivered row materialised is via a prior /close, so trust
-	// it and treat as supersede.
-	if !state.LastSharedRunID.Valid {
-		return syncproto.DispositionSupersede, ""
-	}
 	if !deliveryRun.CorrelatedRunID.Valid {
 		return syncproto.DispositionConflict, "delivery run has no correlated initiator id"
 	}
-	if deliveryRun.CorrelatedRunID.Int64 > state.LastSharedRunID.Int64 {
+	finished := state.LastSharedRunID.Valid && deliveryRun.CorrelatedRunID.Int64 <= state.LastSharedRunID.Int64
+	if !finished && !r.replacesOwnDelivery(ctx, sess, existing, entry) {
 		return syncproto.DispositionConflict, "peer delivery newer than the last shared watermark"
 	}
 	return syncproto.DispositionSupersede, ""
+}
+
+// replacesOwnDelivery reports whether entry is a later version of what this
+// initiator itself put at the path: both versions were introduced on the same
+// node, the incoming one later, and the run which last made the row present is
+// an earlier sync of the initiator's. That run differs from the row's first
+// delivery when a version came back, which anyone can cause.
+func (r *peerSyncRouter) replacesOwnDelivery(ctx context.Context, sess *peerSession, existing store.FileRow, entry *sessionEntry) bool {
+	if !existing.OriginNodeID.Valid || entry.originRun <= existing.OriginRunID.Int64 {
+		return false
+	}
+	origin, err := r.srv.store.GetNodeByID(ctx, existing.OriginNodeID.Int64)
+	if err != nil || origin.Name != entry.originNode {
+		return false
+	}
+	placed, err := r.srv.store.GetRun(ctx, existing.StatusChangedRunID.Int64)
+	return err == nil && placed.PeerNodeID.Int64 == sess.peerNodeID &&
+		placed.CorrelatedRunID.Valid && placed.CorrelatedRunID.Int64 < sess.correlatedRunID
 }
 
 // preStageCopyFromExisting materialises every CopyFromExisting path
@@ -1063,8 +1090,8 @@ func (r *peerSyncRouter) dispositionForExisting(ctx context.Context, sess *peerS
 // price of preserving the index's "paths are independent observations
 // of content" invariant.
 //
-// When the source path is gone from disk (drift between the index
-// observation and the sync) the entry is silently downgraded to
+// When the source path is gone from disk or has other content (drift between the
+// index observation and the sync) the entry is silently downgraded to
 // Transfer: the response builder later picks up the corrected
 // disposition, and the initiator uploads the bytes in the same
 // /plan→/verify cycle. Any other I/O error aborts the plan
@@ -1072,7 +1099,7 @@ func (r *peerSyncRouter) dispositionForExisting(ctx context.Context, sess *peerS
 // materialised — partial mutation of the receiver volume is worse
 // than no mutation when /plan is going to fail, and rolling back
 // only the bytes this pre-stage actually wrote is bounded and safe.
-func (r *peerSyncRouter) preStageCopyFromExisting(sess *peerSession) error {
+func (r *peerSyncRouter) preStageCopyFromExisting(ctx context.Context, sess *peerSession) error {
 	histRoot := filepath.Join(sess.volume.Path, HistoryDirName, "run-"+strconv.FormatInt(sess.receiverRunID, 10))
 	var materialised []string
 	// preserved tracks out-of-band files we moved to history so that a
@@ -1127,8 +1154,8 @@ func (r *peerSyncRouter) preStageCopyFromExisting(sess *peerSession) error {
 			rollback()
 			return fmt.Errorf("stat dst %s: %w", relPath, err)
 		}
-		if err := copyFileToPath(srcAbs, dstAbs, sess.incomingDir(), entry.mtimeNs); err != nil {
-			if errors.Is(err, os.ErrNotExist) {
+		if err := copyFileToPath(srcAbs, dstAbs, sess.incomingDir(), entry.mtimeNs, entry.blake3, r.placeAt(ctx, sess, relPath)); err != nil {
+			if errors.Is(err, os.ErrNotExist) || errors.Is(err, errSourceChanged) {
 				entry.disposition = syncproto.DispositionTransfer
 				entry.copyFromPath = ""
 				continue
@@ -1141,6 +1168,9 @@ func (r *peerSyncRouter) preStageCopyFromExisting(sess *peerSession) error {
 	return nil
 }
 
+// errSourceChanged marks a copy whose source has other content than asked for.
+var errSourceChanged = errors.New("the source has other content by now")
+
 // copyFileToPath copies srcAbs to dstAbs via a tempfile in the incoming
 // folder + atomic rename. The destination inherits the source's file mode so a
 // dedup'd file isn't surprisingly less readable than the original
@@ -1149,8 +1179,9 @@ func (r *peerSyncRouter) preStageCopyFromExisting(sess *peerSession) error {
 // claim, zero means "don't touch") so a subsequent `squirrel index`
 // run on the receiver doesn't trip its mtime heuristic and rehash the
 // file for no reason. Returns os.ErrNotExist when srcAbs is missing
-// so the caller can downgrade the disposition to Transfer.
-func copyFileToPath(srcAbs, dstAbs, incoming string, mtimeNs int64) error {
+// so the caller can downgrade the disposition to Transfer, and errSourceChanged
+// when the bytes read differ from a given want.
+func copyFileToPath(srcAbs, dstAbs, incoming string, mtimeNs int64, want []byte, place placement) error {
 	src, err := os.Open(srcAbs)
 	if err != nil {
 		return err
@@ -1169,10 +1200,16 @@ func copyFileToPath(srcAbs, dstAbs, incoming string, mtimeNs int64) error {
 	}
 	tmpPath := tmp.Name()
 	cleanup := func() { _ = os.Remove(tmpPath) }
-	if _, err := io.Copy(tmp, src); err != nil {
+	hasher := blake3.New()
+	if _, err := io.Copy(io.MultiWriter(tmp, hasher), src); err != nil {
 		_ = tmp.Close()
 		cleanup()
 		return fmt.Errorf("copy bytes: %w", err)
+	}
+	if want != nil && !bytesEqual(hasher.Sum(nil), want) {
+		_ = tmp.Close()
+		cleanup()
+		return errSourceChanged
 	}
 	// Apply mode bits on the open fd before fsync so the inode-metadata
 	// flush picks them up. chmod-after-close would persist a value the
@@ -1207,7 +1244,7 @@ func copyFileToPath(srcAbs, dstAbs, incoming string, mtimeNs int64) error {
 			return fmt.Errorf("set mtime: %w", err)
 		}
 	}
-	if err := publishTemp(tmpPath, dstAbs, mtimeNs); err != nil {
+	if err := publishTemp(tmpPath, dstAbs, mtimeNs, place); err != nil {
 		cleanup()
 		return err
 	}
@@ -1292,49 +1329,55 @@ func downgradeToConflict(entry *sessionEntry) {
 //     original path for the initiator's bytes.
 //  3. Insert the conflict-path row carrying the prior blake3 + prior
 //     provenance, so the losing version stays reachable by hash and by
-//     path.
+//     path, and name that path in the freeze.
 func (r *peerSyncRouter) preStageConflicts(ctx context.Context, sess *peerSession) error {
 	ctx = context.WithoutCancel(ctx)
-	confSubdir := filepath.Join(ConflictsDirName, "run-"+strconv.FormatInt(sess.receiverRunID, 10))
 	for _, path := range sess.conflictOrder {
 		entry := sess.dispositions[path]
-		preservedRel := filepath.ToSlash(filepath.Join(confSubdir, path))
-		srcAbs := filepath.Join(sess.volume.Path, path)
-		dstAbs := filepath.Join(sess.volume.Path, preservedRel)
+		preservedRel := sess.conflictPath(path)
 		// Re-hash the still-live bytes before moving them. classify (or
 		// the supersede downgrade) recorded priorRow.Blake3 from the
 		// index; if the on-disk bytes drifted out-of-band the preserved
 		// row must describe what is actually moved, not the stale digest.
-		conflictRow, err := r.conflictRowForPreStage(sess, path, srcAbs, preservedRel, entry)
+		conflictRow, err := r.conflictRowForPreStage(sess, path, filepath.Join(sess.volume.Path, path), preservedRel, entry)
 		if err != nil {
 			return err
 		}
-		if err := os.MkdirAll(filepath.Dir(dstAbs), 0o755); err != nil {
-			return fmt.Errorf("mkdir conflicts for %s: %w", path, err)
-		}
-		// The freeze makes the next cadence tick refuse a divergent
-		// re-assertion instead of minting another `.squirrel-conflicts/`
-		// copy (#158, F27). The winner is the initiator's bytes (landing
-		// live on /close); the loser is the prior row. Idempotent: a path
-		// already frozen keeps its original latch.
-		if err := r.srv.store.RaiseContested(ctx, store.ContestedPath{
-			VolumeID:        sess.volumeID,
-			Path:            path,
-			LiveBlake3:      entry.blake3,
-			PreservedBlake3: entry.priorRow.Blake3,
-			PreservedAtPath: preservedRel,
-			PeerNodeID:      sess.peerNodeID,
-			RaisedRunID:     sess.receiverRunID,
-		}); err != nil {
-			return fmt.Errorf("raise contested for %s: %w", path, err)
-		}
-		if err := r.unlistAndMove(ctx, sess, path, dstAbs); err != nil {
+		if err := r.keepAsConflict(ctx, sess, path, entry.blake3, conflictRow, priorProvenance(entry.priorRow)); err != nil {
 			return err
 		}
-		if err := r.srv.store.RecordConflictPreStage(ctx, sess.volumeID, path, conflictRow, priorProvenance(entry.priorRow)); err != nil {
-			return fmt.Errorf("record conflict pre-stage for %s: %w", path, err)
-		}
 		entry.preservedAtPath = preservedRel
+	}
+	return nil
+}
+
+// keepAsConflict freezes path, moves its file to row.Path and records row for
+// it. winner is the sender's version, prov the origin of the one kept.
+func (r *peerSyncRouter) keepAsConflict(ctx context.Context, sess *peerSession, path string, winner []byte, row store.FileRow, prov *store.Provenance) error {
+	dstAbs := filepath.Join(sess.volume.Path, row.Path)
+	if err := os.MkdirAll(filepath.Dir(dstAbs), 0o755); err != nil {
+		return fmt.Errorf("mkdir conflicts for %s: %w", path, err)
+	}
+	// The freeze makes the next cadence tick refuse a divergent
+	// re-assertion instead of minting another `.squirrel-conflicts/`
+	// copy (#158, F27). The winner is the initiator's bytes (landing
+	// live on /close). Idempotent: a path already frozen keeps its
+	// original latch.
+	if err := r.srv.store.RaiseContested(ctx, store.ContestedPath{
+		VolumeID:        sess.volumeID,
+		Path:            path,
+		LiveBlake3:      winner,
+		PreservedBlake3: row.Blake3,
+		PeerNodeID:      sess.peerNodeID,
+		RaisedRunID:     sess.receiverRunID,
+	}); err != nil {
+		return fmt.Errorf("raise contested for %s: %w", path, err)
+	}
+	if err := r.unlistAndMove(ctx, sess, path, dstAbs); err != nil {
+		return err
+	}
+	if err := r.srv.store.RecordConflictPreStage(ctx, path, row, prov); err != nil {
+		return fmt.Errorf("record conflict pre-stage for %s: %w", path, err)
 	}
 	return nil
 }
@@ -1629,51 +1672,14 @@ func (r *peerSyncRouter) finalizeFailedClose(ctx context.Context, runID int64, c
 		"run_id", runID, "err", err.Error(), "cause", cause.Error())
 }
 
-// closeSession persists the new file rows for every path the session
-// commits (see peerSession.commits) that did not appear in failedPaths,
-// advances the watermark on success, and finalises the receiver-side
-// runs row.
-// Returns the number of file rows the function wrote, distinct from
-// the original plan size when some paths were dropped due to verify
-// mismatch.
-//
-// Each committed row carries its entry's declared content origin —
-// the wire-carried (node name, origin-space run) pair mapped to a
-// local nodes row — so a forwarded origin survives every hop verbatim.
+// closeSession records the files of the session, advances the watermark on
+// success, and finalises the receiver-side runs row. It returns the number of
+// file rows written, which is below the plan size where paths were dropped.
 func (r *peerSyncRouter) closeSession(ctx context.Context, sess *peerSession, status string, failedPaths []string) (int, error) {
-	skip := make(map[string]struct{}, len(failedPaths))
-	for _, p := range failedPaths {
-		skip[p] = struct{}{}
-	}
-	origins := newOriginResolver(r.srv.store, sess)
-	committed := 0
-	for path, entry := range sess.dispositions {
-		if !sess.commits(path, entry, status) {
-			continue
-		}
-		if _, dropped := skip[path]; dropped {
-			continue
-		}
-		prov, err := origins.provenance(ctx, entry)
-		if err != nil {
-			return committed, fmt.Errorf("resolve origin for %s: %w", path, err)
-		}
-		row := store.FileRow{
-			VolumeID:       sess.volumeID,
-			Path:           path,
-			Blake3:         entry.blake3,
-			SizeBytes:      entry.size,
-			MtimeNs:        entry.mtimeNs,
-			Status:         store.StatusPresent,
-			FirstSeenRunID: sess.receiverRunID,
-			LastSeenRunID:  sess.receiverRunID,
-			IndexedAtNs:    store.NowNs(),
-		}
-		batch := []store.IndexBatchEntry{{Kind: store.BatchOpUpsert, Row: row, Prov: prov}}
-		if err := r.srv.store.ApplyIndexBatch(ctx, sess.receiverRunID, batch); err != nil {
-			return committed, fmt.Errorf("upsert %s: %w", path, err)
-		}
-		committed++
+	committed, err := r.commitFiles(ctx, sess, status, failedPaths)
+	r.fillFolderHashes(ctx, sess.volumeID, sess.receiverRunID)
+	if err != nil {
+		return committed, err
 	}
 	if status == store.RunStatusSuccess {
 		if err := r.srv.store.UpsertPeerSyncState(ctx, sess.volumeID, sess.peerNodeID, sess.correlatedRunID, false); err != nil {

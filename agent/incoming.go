@@ -1,11 +1,13 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 
 	"github.com/mbertschler/squirrel/index"
 	"github.com/mbertschler/squirrel/store"
@@ -32,13 +34,20 @@ func createTemp(incoming, dstDir, pattern string) (*os.File, error) {
 	return os.CreateTemp(incoming, pattern)
 }
 
-// publishTemp renames the finished temporary file onto dstAbs. Two mounts of one
-// device refuse that rename too, and the file is then copied over, through a
-// temporary file beside dstAbs.
-func publishTemp(tmpPath, dstAbs string, mtimeNs int64) error {
-	err := os.Rename(tmpPath, dstAbs)
-	if isCrossDevice(err) {
-		if err = copyFileToPath(tmpPath, dstAbs, filepath.Dir(dstAbs), mtimeNs); err == nil {
+// placement calls rename once what stands at the destination may be replaced.
+type placement func(rename func() error) error
+
+// publishTemp renames the finished temporary file onto dstAbs as place allows.
+// Two mounts of one device refuse that rename too, and the file is then copied
+// over, through a temporary file beside dstAbs.
+func publishTemp(tmpPath, dstAbs string, mtimeNs int64, place placement) error {
+	var renamed error
+	err := place(func() error {
+		renamed = os.Rename(tmpPath, dstAbs)
+		return renamed
+	})
+	if isCrossDevice(renamed) {
+		if err = copyFileToPath(tmpPath, dstAbs, filepath.Dir(dstAbs), mtimeNs, nil, place); err == nil {
 			err = os.Remove(tmpPath)
 		}
 	}
@@ -46,6 +55,67 @@ func publishTemp(tmpPath, dstAbs string, mtimeNs int64) error {
 		return fmt.Errorf("rename temp: %w", err)
 	}
 	return nil
+}
+
+// placeAt is how the sender's version of rel is put into its place: a file there
+// with other content is an edit on this machine and is kept as a conflict first.
+// One with the sender's content is replaced too, for the time the index records,
+// and looked at again if it was written to while it was hashed.
+func (r *peerSyncRouter) placeAt(ctx context.Context, sess *peerSession, rel string) placement {
+	ctx = context.WithoutCancel(ctx)
+	abs, entry := filepath.Join(sess.volume.Path, rel), sess.dispositions[rel]
+	return func(rename func() error) error {
+		sess.placeMu.Lock()
+		defer sess.placeMu.Unlock()
+		for {
+			info, err := os.Lstat(abs)
+			if errors.Is(err, os.ErrNotExist) || err == nil && !info.Mode().IsRegular() {
+				return rename()
+			}
+			if err != nil {
+				return err
+			}
+			digest, size, err := rehashOnDisk(abs)
+			now, gone := os.Lstat(abs)
+			switch equal := bytesEqual(digest, entry.blake3); {
+			case gone != nil || equal && (now.Size() != info.Size() || !now.ModTime().Equal(info.ModTime())):
+				continue
+			case err != nil:
+				return err
+			case equal:
+				return rename()
+			}
+			if same, err := sameDevice(filepath.Dir(abs), sess.volume.Path); err != nil || !same {
+				return cmp.Or(err, fmt.Errorf("%s was edited here and lies on another disk than %s: move it away and sync again", rel, ConflictsDirName))
+			}
+			row := sess.row("", entry)
+			row.Blake3, row.SizeBytes, row.MtimeNs = digest, size, info.ModTime().UnixNano()
+			if row.Path, err = r.freeConflictPath(ctx, sess, rel); err != nil {
+				return err
+			}
+			if err := r.keepAsConflict(ctx, sess, rel, entry.blake3, row, nil); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+// freeConflictPath is conflictPath, numbered where an earlier copy of this run
+// has the name.
+func (r *peerSyncRouter) freeConflictPath(ctx context.Context, sess *peerSession, path string) (string, error) {
+	first := sess.conflictPath(path)
+	free := first
+	for n := 2; ; n++ {
+		_, onDisk := os.Lstat(filepath.Join(sess.volume.Path, free))
+		_, listed := r.srv.store.GetByPath(ctx, sess.volumeID, free)
+		if errors.Is(onDisk, os.ErrNotExist) && store.IsNotFound(listed) {
+			return free, nil
+		}
+		if onDisk != nil && listed != nil {
+			return "", errors.Join(onDisk, listed)
+		}
+		free = first + "~" + strconv.Itoa(n)
+	}
 }
 
 // removeIncoming removes an incoming folder, and the staging directory once it

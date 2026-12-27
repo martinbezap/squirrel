@@ -33,7 +33,8 @@ func buildSchedulerSyncRunner(live *config.Live, s *store.Store) agent.SyncRunne
 		// touches one runs fine without the binary installed.
 		kopia, err := sync.KopiaFor(cfg, []sync.Pair{pair})
 		if err != nil {
-			return agent.SyncRunReport{Err: err}
+			rep, err := sync.RecordUnstarted(ctx, s, pair, sync.Report{}, err)
+			return agent.SyncRunReport{RunID: rep.RunID, Status: rep.Status, Err: err}
 		}
 		// Snapshot-on-sync fires on each node's scheduled syncs too (#75):
 		// this is the operating cadence the catalog churns on.

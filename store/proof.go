@@ -26,14 +26,24 @@ var reopenLosses = []string{
 }
 
 // PrepareSnapshotInstall writes the index snapshot at snapshot to path, a new
-// file, and readies it to be the live index: the proof about every target is
-// withdrawn in all volumes, and note is recorded as the run of a recovery, whose
-// id it returns. The records, their checksums and the earlier runs stay. A push
-// to a peer or a verify pass over a destination sets the times again.
+// file, and readies it to be the live index: the copy is brought up to
+// SchemaVersion, the proof about every target and every acknowledgement of a
+// loss are withdrawn in all volumes, and note is recorded as the run of a
+// recovery, whose id it returns. Every loss on record takes that run, so the next
+// verify names it. The records, their checksums, their losses and the earlier
+// runs stay. A push to a peer or a verify pass over a destination sets the times
+// again.
 func PrepareSnapshotInstall(ctx context.Context, snapshot, path, note string) (int64, error) {
 	if err := copySnapshot(ctx, snapshot, path); err != nil {
 		return 0, err
 	}
+	if err := UpgradeIndexCopy(path); err != nil {
+		return 0, err
+	}
+	return withdrawProofOfCopy(ctx, path, note)
+}
+
+func withdrawProofOfCopy(ctx context.Context, path, note string) (int64, error) {
 	db, err := openSQLite(path)
 	if err != nil {
 		return 0, err
@@ -48,13 +58,50 @@ func PrepareSnapshotInstall(ctx context.Context, snapshot, path, note string) (i
 	if err != nil {
 		return 0, err
 	}
-	if err := withdrawForInstall(ctx, tx, runID); err != nil {
-		return 0, err
+	for _, statement := range withdrawProof {
+		if _, err := tx.ExecContext(ctx, statement); err != nil {
+			return 0, fmt.Errorf("withdraw proof: %w", err)
+		}
+	}
+	for _, statement := range reopenLosses {
+		if _, err := tx.ExecContext(ctx, statement, runID); err != nil {
+			return 0, fmt.Errorf("reopen recorded losses: %w", err)
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("commit preparing the index: %w", err)
 	}
+	if err := leaveAsOneFile(ctx, db); err != nil {
+		return 0, err
+	}
 	return runID, nil
+}
+
+// leaveAsOneFile moves everything written to the copy into its main file, the
+// only one that is installed. Closing a connection skips that without saying so
+// while another one has the file open.
+func leaveAsOneFile(ctx context.Context, db *sql.DB) error {
+	var mode string
+	if err := db.QueryRowContext(ctx, `PRAGMA journal_mode = DELETE`).Scan(&mode); err != nil {
+		return fmt.Errorf("finish the index copy, which another program may have open: %w", err)
+	}
+	if mode != "delete" {
+		return fmt.Errorf("finish the index copy, which another program may have open: its journal mode stays %q", mode)
+	}
+	return nil
+}
+
+// UpgradeIndexCopy brings the index at path, a copy nothing else has open, up
+// to SchemaVersion in place.
+func UpgradeIndexCopy(path string) error {
+	s, err := OpenWithOptions(path, OpenOptions{DisablePreMigrationBackup: true})
+	if err != nil {
+		return fmt.Errorf("upgrade the index copy: %w", err)
+	}
+	if err := s.Close(); err != nil {
+		return fmt.Errorf("close the upgraded index copy: %w", err)
+	}
+	return nil
 }
 
 // copySnapshot writes the index snapshot at snapshot to path, a new file.
@@ -69,30 +116,6 @@ func copySnapshot(ctx context.Context, snapshot, path string) error {
 	defer source.Close()
 	if _, err := source.ExecContext(ctx, `VACUUM INTO ?`, path); err != nil {
 		return fmt.Errorf("copy snapshot %s: %w", snapshot, err)
-	}
-	return nil
-}
-
-// withdrawForInstall runs the statements the snapshot's schema version takes:
-// one from before version 36 records no losses. Losses stay and are reopened, so
-// the next verify names them.
-func withdrawForInstall(ctx context.Context, tx *sql.Tx, runID int64) error {
-	for _, statement := range withdrawProof {
-		if _, err := tx.ExecContext(ctx, statement); err != nil {
-			return fmt.Errorf("withdraw proof: %w", err)
-		}
-	}
-	var recordsLosses bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pragma_table_info('remote_objects') WHERE name = 'loss_acknowledged_at_ns')`).Scan(&recordsLosses); err != nil {
-		return fmt.Errorf("look for recorded losses: %w", err)
-	}
-	if !recordsLosses {
-		return nil
-	}
-	for _, statement := range reopenLosses {
-		if _, err := tx.ExecContext(ctx, statement, runID); err != nil {
-			return fmt.Errorf("reopen recorded losses: %w", err)
-		}
 	}
 	return nil
 }
