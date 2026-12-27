@@ -39,8 +39,8 @@ type peerRestore struct {
 	placer restorePlacer
 	run    restoreRun
 	dryRun bool
-	// installRun is the run of the newest install of the index from a backup,
-	// zero for an index never installed from one.
+	// installRun is the run of the newest install of the index from a backup
+	// which already held a push of the folder to this machine, zero without one.
 	installRun int64
 }
 
@@ -95,11 +95,11 @@ func (pr *peerRestore) restore(ctx context.Context, rep *Report, listed []listed
 		rep.Warnings = append(rep.Warnings, fmt.Sprintf("%s marks %d file(s) of this folder as missing: "+
 			"they were deleted there or its disk lost them, and it can't send them. `squirrel query --missing` on %[1]s names them", rep.Destination, missing))
 	}
-	install, err := pr.store.LatestIndexRestore(ctx)
-	if err != nil && !store.IsNotFound(err) {
+	installRun, err := pr.store.LatestIndexRestoreAfterPush(ctx, pr.run.volID, pr.client.node.Name)
+	if err != nil {
 		return err
 	}
-	pr.installRun = install.RunID
+	pr.installRun = installRun
 	wanted, err := pr.selectFiles(ctx, rep, listed)
 	if err != nil {
 		return err

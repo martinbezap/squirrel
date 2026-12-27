@@ -551,6 +551,7 @@ func TestCLISyncAfterARecoveryFromAnOlderCopy(t *testing.T) {
 	for _, layout := range []string{"mirror", "packed"} {
 		t.Run(layout, func(t *testing.T) {
 			m := recoverable(t, layout)
+			m.lap("sync", "pics", "--to", "backup")
 			newer := map[string]string{"a.txt": "version two", "new.txt": "new since the copy"}
 			writeTree(t, m.pics, newer)
 			m.lap("index", "pics")
@@ -582,6 +583,24 @@ func TestCLISyncAfterARecoveryFromAnOlderCopy(t *testing.T) {
 			wantContains(t, m.lap("sync", "pics", "--to", "backup"), "status=success")
 		})
 	}
+}
+
+// TestCLIRestoreAfterARecoveryFromACopyMadeBeforeTheFirstSyncToTheHubWarns pins
+// that such a copy takes no version from the hub over its own: the restore names
+// what it leaves there.
+func TestCLIRestoreAfterARecoveryFromACopyMadeBeforeTheFirstSyncToTheHubWarns(t *testing.T) {
+	m := recoverable(t, "mirror")
+	writeTree(t, m.pics, map[string]string{"a.txt": "version two", "new.txt": "new since the copy"})
+	m.lap("index", "pics")
+	m.lap("sync", "pics", "--to", "hub")
+	m.loseTheLaptop()
+	m.lap("recover", "--from", "backup", "--execute", "--yes")
+
+	out := m.lap("restore", "pics", "--from", "hub", "--in-place")
+
+	wantContains(t, out, `hub holds other content at 1 path(s) of this folder, such as "a.txt"`,
+		`hub holds 1 file(s) of this folder that this index doesn't have, such as "new.txt"`)
+	wantTree(t, m.pics, map[string]string{"a.txt": "version one"})
 }
 
 func TestCLIPackedPushAfterAnOlderSnapshot(t *testing.T) {

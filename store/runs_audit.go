@@ -238,6 +238,17 @@ func (s *Store) LatestIndexRestore(ctx context.Context) (a RunAudit, err error) 
 	return a, err
 }
 
+// LatestIndexRestoreAfterPush returns the run of the newest
+// TransitionRecoverIndex entry that has a successful push of the volume to the
+// machine peer below it, or 0 without one.
+func (s *Store) LatestIndexRestoreAfterPush(ctx context.Context, volumeID int64, peer string) (run int64, err error) {
+	err = s.db.QueryRowContext(ctx, `
+		SELECT COALESCE(MAX(run_id), 0) FROM runs_audit WHERE transition = ? AND run_id > (SELECT MIN(id) FROM runs
+		 WHERE kind = 'sync' AND status = 'success' AND volume_id = ? AND destination = ? AND `+PushToPeer.runFilter()+`)
+	`, TransitionRecoverIndex, volumeID, peer).Scan(&run)
+	return run, err
+}
+
 // nullString maps "" to a NULL sql.NullString and any other value to a
 // valid one. Keeps the audit insert helpers from constructing the
 // struct inline at every call.
