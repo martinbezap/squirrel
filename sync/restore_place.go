@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -15,6 +16,10 @@ import (
 
 	"github.com/mbertschler/squirrel/index"
 )
+
+// placeAttempts is how often a restore moves a file saved at a path aside before
+// it fails that file.
+const placeAttempts = 3
 
 // restorePlacer lands restored files in a target tree. Each file streams
 // into a temporary file beside its path while it is hashed, is checked,
@@ -56,7 +61,7 @@ func (pl *restorePlacer) place(rel string, r io.Reader, want []byte, mtime time.
 	if err != nil {
 		return 0, fmt.Errorf("restore %s: %w", rel, err)
 	}
-	if err := pl.commit(rel, dst, tmp); err != nil {
+	if err := pl.commit(rel, dst, tmp, placeAttempts); err != nil {
 		_ = os.Remove(tmp)
 		return 0, err
 	}
@@ -176,15 +181,27 @@ func stageRestored(dst string, r io.Reader, want []byte, mtime time.Time) (strin
 	return f.Name(), n, nil
 }
 
-// commit renames the staged file over rel, first moving a file rel holds
-// aside when the restore preserves what it replaces.
-func (pl restorePlacer) commit(rel, dst, tmp string) error {
+// commit renames the staged file to rel. A restore which preserves what it
+// replaces first moves a file rel holds aside, and never renames over one saved
+// there since: it moves that one aside too.
+func (pl restorePlacer) commit(rel, dst, tmp string, attempts int) error {
+	root, err := os.OpenRoot(filepath.Dir(dst))
+	if err != nil {
+		return fmt.Errorf("place %s: %w", rel, err)
+	}
+	defer func() { _ = root.Close() }()
+	rename := (*os.Root).Rename
 	if pl.preserve {
 		if err := pl.backupExisting(rel, dst); err != nil {
 			return err
 		}
+		rename = renameNoReplace
 	}
-	if err := os.Rename(tmp, dst); err != nil {
+	err = rename(root, filepath.Base(tmp), filepath.Base(dst))
+	if errors.Is(err, fs.ErrExist) && attempts > 1 {
+		return pl.commit(rel, dst, tmp, attempts-1)
+	}
+	if err != nil {
 		return fmt.Errorf("place %s: %w", rel, err)
 	}
 	return syncLocalDir(filepath.Dir(dst))
