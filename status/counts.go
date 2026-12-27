@@ -87,11 +87,7 @@ func countVolume(ctx context.Context, s *store.Store, cfg *config.Config, vol *c
 	if err := c.countFreed(ctx, s, cfg, vol, volID, idx, places, freed); err != nil {
 		return Counts{}, err
 	}
-	if err := c.countUnheld(ctx, s, cfg, volID, refusal, idx); err != nil {
-		return Counts{}, err
-	}
-	c.holdsFreed, err = destinationsWithFreedFiles(ctx, s, cfg, volID)
-	return c, err
+	return c, c.countUnheld(ctx, s, cfg, volID, refusal, idx)
 }
 
 // countedPlaces is the coverage of every place a fleet row can describe.
@@ -184,7 +180,7 @@ func (c *Counts) countRows(idx *offload.Index, places map[string]offload.Coverag
 // destination that keeps a record per file answers by its records, any other
 // place by its coverage.
 func (c *Counts) countFreed(ctx context.Context, s *store.Store, cfg *config.Config, vol *config.Volume, volID int64, idx *offload.Index, places map[string]offload.Coverage, freed []store.FileRow) error {
-	c.freed = map[string]int{}
+	c.freed, c.holdsFreed = map[string]int{}, map[string]bool{}
 	if len(freed) == 0 {
 		return nil
 	}
@@ -218,6 +214,7 @@ func (c *Counts) countFreed(ctx context.Context, s *store.Store, cfg *config.Con
 				c.freed[name]++
 			}
 		}
+		c.holdsFreed[name] = byRecords && c.freed[name] < len(freed)
 	}
 	return nil
 }
@@ -267,19 +264,4 @@ func countOffloadable(ctx context.Context, s *store.Store, cfg *config.Config, v
 		PresentBytes:     r.PresentBytes,
 		RefusedFiles:     r.RefusedFiles,
 	}, nil
-}
-
-func destinationsWithFreedFiles(ctx context.Context, s *store.Store, cfg *config.Config, volID int64) (map[string]bool, error) {
-	out := map[string]bool{}
-	for name, d := range cfg.Destinations {
-		if !d.Verifiable() {
-			continue
-		}
-		holds, err := s.DestinationHoldsFreedFile(ctx, volID, name)
-		if err != nil {
-			return nil, err
-		}
-		out[name] = holds
-	}
-	return out, nil
 }
