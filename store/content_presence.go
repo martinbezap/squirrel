@@ -26,13 +26,16 @@ import (
 func (s *Store) CountVolumeContentsPendingFingerprint(ctx context.Context, volumeID int64, destination string) (int, error) {
 	var pending int
 	err := s.db.QueryRowContext(ctx, `
-		SELECT COUNT(DISTINCT f.content_id)
-		FROM files f
-		JOIN folders fo ON fo.id = f.folder_id
-		WHERE fo.volume_id = ?
-		  AND `+reservedSubtreeFilter+`
-		  AND (
-			f.status = 'present'
+		SELECT COUNT(*)
+		FROM (
+			SELECT f.content_id, MAX(f.status = 'present') AS present
+			FROM files f
+			JOIN folders fo ON fo.id = f.folder_id
+			WHERE fo.volume_id = ? AND `+reservedSubtreeFilter+`
+			GROUP BY f.content_id
+		) f
+		WHERE (
+			f.present
 			OR EXISTS (
 				SELECT 1 FROM remote_objects ro
 				WHERE ro.content_id = f.content_id AND ro.destination = ?
