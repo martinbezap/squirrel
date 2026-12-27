@@ -8,10 +8,10 @@ import (
 	"time"
 )
 
-// TestANewTimeIsTakenOnlyWhereTheFileHeldStill: the time read after hashing is
-// recorded only when the walk saw the same size and time, so that it never
-// describes bytes other than the hashed ones.
-func TestANewTimeIsTakenOnlyWhereTheFileHeldStill(t *testing.T) {
+// TestAFileWrittenAfterTheWalkIsReadAgain: a write between the walk and the end
+// of the hash leaves a recorded time that the disk no longer has, so a shallow
+// index reads the file again.
+func TestAFileWrittenAfterTheWalkIsReadAgain(t *testing.T) {
 	ctx := context.Background()
 	s := setupStore(t)
 	root := t.TempDir()
@@ -19,29 +19,40 @@ func TestANewTimeIsTakenOnlyWhereTheFileHeldStill(t *testing.T) {
 	if err := os.WriteFile(path, []byte("alpha"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	setTime := func(after time.Duration) {
+		at := time.Now().Add(after)
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	walk := func() workItem {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return workItem{relPath: "a.txt", absPath: path, sizeBytes: info.Size(), mtimeNs: info.ModTime().UnixNano()}
+	}
+	writtenDuringTheHash := func(want changeKind) {
+		t.Helper()
+		in, err := newIndexer(ctx, s, root, Options{Name: "pics"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		walked := walk()
+		setTime(2 * time.Hour)
+		got := in.process(walked, make([]byte, 16))
+		if got.kind != want || got.row.MtimeNs != walked.mtimeNs {
+			t.Errorf("kind %d at %d, want kind %d at the walk's time %d", got.kind, got.row.MtimeNs, want, walked.mtimeNs)
+		}
+		if metadataMatches(got.row, walk()) {
+			t.Error("the recorded time matches the disk, so a shallow index trusts it")
+		}
+	}
+
+	writtenDuringTheHash(kindAdded)
 	if _, err := Index(ctx, s, root, Options{Name: "pics"}); err != nil {
 		t.Fatal(err)
 	}
-	later := time.Now().Add(time.Hour)
-	if err := os.Chtimes(path, later, later); err != nil {
-		t.Fatal(err)
-	}
-	in, err := newIndexer(ctx, s, root, Options{Name: "pics"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	indexed := in.preloaded["a.txt"].MtimeNs
-
-	moved := workItem{relPath: "a.txt", absPath: path, sizeBytes: 5, mtimeNs: indexed}
-	if got := in.process(moved, make([]byte, 16)); got.row.MtimeNs != indexed {
-		t.Errorf("a file that changed since the walk got the time %d, want the indexed %d", got.row.MtimeNs, indexed)
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	still := workItem{relPath: "a.txt", absPath: path, sizeBytes: 5, mtimeNs: info.ModTime().UnixNano()}
-	if got := in.process(still, make([]byte, 16)); got.row.MtimeNs != still.mtimeNs {
-		t.Errorf("a file that held still got the time %d, want %d", got.row.MtimeNs, still.mtimeNs)
-	}
+	setTime(time.Hour)
+	writtenDuringTheHash(kindRetimed)
 }
