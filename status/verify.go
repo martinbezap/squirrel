@@ -68,7 +68,8 @@ func (j verifyJudge) apply(ctx context.Context, vs *VolumeStatus) error {
 			vs.VerifyFailures = append(vs.VerifyFailures, failure)
 		}
 	}
-	return j.dateFleet(ctx, vs.Fleet, vs.volumeID)
+	j.dateFleet(vs.Fleet)
+	return nil
 }
 
 // against returns what stands against the destination or machine for the
@@ -146,33 +147,24 @@ func (j verifyJudge) within(limit time.Duration, atNs int64) bool {
 }
 
 // dateFleet sets LAST VERIFIED of the fleet places. A destination `verify` runs
-// on reads its last successful check, and so does a machine on whose word files
-// of the volume were freed. Any other machine and a relayed destination read
-// none, since the time recorded there is that of a push. A kopia repository
-// checks itself on every push and keeps that time.
-func (j verifyJudge) dateFleet(ctx context.Context, places []FleetPlace, volumeID int64) error {
+// on reads its last successful check. A machine and a relayed
+// destination read none, since the time recorded there is that of a push. A
+// kopia repository checks itself on every push and keeps that time.
+func (j verifyJudge) dateFleet(places []FleetPlace) {
 	for i := range places {
 		p := &places[i]
-		if p.Kind == KindDestination && !j.cfg.Destinations[p.Name].Verifiable() {
+		if p.Kind != KindDestination {
+			p.LastVerifiedAgo = nil
+			continue
+		}
+		if !j.cfg.Destinations[p.Name].Verifiable() {
 			continue
 		}
 		p.LastVerifiedAgo = nil
-		if p.Kind == KindNode {
-			_, err := j.store.FreedOnWordSince(ctx, volumeID, p.Name)
-			if store.IsNotFound(err) {
-				continue
-			}
-			if err != nil {
-				return err
-			}
-		} else if p.Kind != KindDestination {
-			continue
-		}
 		at, checked := j.history.Checked[p.Name]
 		if checked {
 			p.LastVerifiedAgo = ageSince(at, j.now)
 		}
 		p.NeverVerified = !checked
 	}
-	return nil
 }

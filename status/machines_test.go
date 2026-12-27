@@ -114,35 +114,30 @@ func TestBuildMachineFailedCheck(t *testing.T) {
 	}
 }
 
-// TestBuildMachineLastVerified dates the fleet row of a machine that holds
-// freed files by its last successful check.
-func TestBuildMachineLastVerified(t *testing.T) {
-	for _, freed := range []bool{true, false} {
-		s, cfg := freedOnMachine(t, freed)
-		ctx := context.Background()
-		run, err := s.BeginRemoteVerifyRun(ctx)
+// TestBuildMachineCheckEndsOverdue: a successful check within
+// verify_warn_after leaves nothing standing against a machine.
+func TestBuildMachineCheckEndsOverdue(t *testing.T) {
+	s, cfg := freedOnMachine(t, true)
+	ctx := context.Background()
+	run, err := s.BeginRemoteVerifyRun(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, err := range []error{
+		s.AppendRunAudit(ctx, store.RunAuditEntry{RunID: run, Transition: store.TransitionVerifyDestination, Note: "destination=nas unchecked=0 "}),
+		s.FinishRun(ctx, run, store.RunStatusSuccess, "", 1),
+	} {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, err := range []error{
-			s.AppendRunAudit(ctx, store.RunAuditEntry{RunID: run, Transition: store.TransitionVerifyDestination, Note: "destination=nas unchecked=0 "}),
-			s.FinishRun(ctx, run, store.RunStatusSuccess, "", 1),
-		} {
-			if err != nil {
-				t.Fatal(err)
-			}
-		}
-		warnAtOnce(cfg)
-		cfg.Agent.VerifyWarnAfter = time.Hour
+	}
+	warnAtOnce(cfg)
+	cfg.Agent.VerifyWarnAfter = time.Hour
 
-		_, v := buildMachine(t, s, cfg)
+	_, v := buildMachine(t, s, cfg)
 
-		if len(v.Fleet) != 1 || (v.Fleet[0].LastVerifiedAgo != nil) != freed {
-			t.Errorf("freed=%v: fleet = %+v, want a date only for freed files", freed, v.Fleet)
-		}
-		if failureLines(v) != "" {
-			t.Errorf("freed=%v: failures = %q after a check", freed, failureLines(v))
-		}
+	if failureLines(v) != "" {
+		t.Errorf("failures = %q after a check", failureLines(v))
 	}
 }
 
