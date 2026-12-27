@@ -55,9 +55,10 @@ func (s *Store) BeginRestoreRun(ctx context.Context, volumeID int64, source stri
 // peer brought it.
 type RestorableFile struct {
 	PathDelta
-	// PeerRunID is the peer's own number of its sync which brought the version
-	// that is there now, and zero where anything else did. For a row offloaded
-	// here it is the sync which first recorded it, the earliest that can have.
+	// PeerRunID is the peer's own number of the later of its syncs which first
+	// recorded this version at the path and last changed its status, and zero
+	// where neither was a sync of the peer. The first is the earliest run that
+	// can have brought the version, whatever set the status since.
 	PeerRunID int64
 }
 
@@ -66,8 +67,8 @@ type RestorableFile struct {
 func (s *Store) ListRestorableFrom(ctx context.Context, volumeID, peerNodeID int64) ([]RestorableFile, error) {
 	return queryRows(ctx, s.db, `
 		SELECT `+pathFromFolderAndName+`, f.folder_id, f.content_id, c.blake3, c.size_bytes, f.mtime_ns, f.status,
-		       COALESCE((SELECT r.correlated_run_id FROM runs r WHERE r.peer_node_id = ?
-		                 AND r.id = CASE f.status WHEN 'offloaded' THEN f.first_seen_run_id ELSE f.status_changed_run_id END), 0)
+		       COALESCE((SELECT MAX(r.correlated_run_id) FROM runs r WHERE r.peer_node_id = ?
+		                 AND r.id IN (f.status_changed_run_id, f.first_seen_run_id)), 0)
 		`+restorableRows, func(row rowScanner) (RestorableFile, error) {
 		var f RestorableFile
 		err := row.Scan(&f.Path, &f.FolderID, &f.ContentID, &f.Blake3, &f.SizeBytes, &f.MtimeNs, &f.Status, &f.PeerRunID)

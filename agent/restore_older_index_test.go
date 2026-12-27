@@ -94,6 +94,29 @@ func TestRestoreAfterAnOlderIndexWarnsAboutAVersionFromElsewhere(t *testing.T) {
 	}
 }
 
+// TestRestoreAfterAnOlderIndexTakesAVersionTheHubSawGoAndReturn pins that the
+// lost sync which first recorded a version counts, whoever set its status last.
+func TestRestoreAfterAnOlderIndexTakesAVersionTheHubSawGoAndReturn(t *testing.T) {
+	p := newDroppedPair(t)
+	p.indexAndPush(t, map[string]string{"text": "draft A"})
+	older := p.backUpIndex(t)
+	p.indexAndPush(t, map[string]string{"text": "draft B, lost with the index"})
+	onHub := filepath.Join(p.hubVol.Path, "text")
+	remove(t, onHub)
+	p.indexHub(t)
+	writeFile(t, onHub, "draft B, lost with the index")
+	p.indexHub(t)
+	p.installOlderIndex(t, older)
+	remove(t, filepath.Join(p.laptopVol.Path, "text"))
+
+	rep, err := p.restoreFromHub()
+
+	if err != nil || len(rep.Warnings) != 0 {
+		t.Fatalf("restore = (%q, %v), want no warning", rep.Warnings, err)
+	}
+	requireContent(t, filepath.Join(p.laptopVol.Path, "text"), "draft B, lost with the index")
+}
+
 // TestRestoreKeepsTheVersionAnotherMachineReplaced pins that where the machine
 // holds an older version which another sender put there, the restore leaves the
 // newer one on disk and names the file.
