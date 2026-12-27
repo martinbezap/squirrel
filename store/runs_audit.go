@@ -107,6 +107,10 @@ const (
 	// fingerprint of every key, oldest first. The newest one is what squirrel
 	// expects a key file to hold (see LatestKitCheck).
 	TransitionKitCheck = "kit-check"
+	// TransitionOffloadRequire records, against an offload run before its first
+	// file goes, the targets it required, separated by spaces. The files that run
+	// freed were freed on their word (see ListFilesFreedOn).
+	TransitionOffloadRequire = "offload-require"
 )
 
 // RunAudit is one row of the insert-only runs_audit log: a single

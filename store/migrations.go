@@ -10,7 +10,7 @@ import (
 )
 
 // SchemaVersion is the schema version this binary writes and reads.
-const SchemaVersion = 36
+const SchemaVersion = 37
 
 // freshSchemaBaseline is the version applied to a brand-new database. The
 // chain in `migrations` continues from here. v1 is no longer reachable from
@@ -79,6 +79,7 @@ func buildMigrations(mctx migrationCtx) []migration {
 		{version: 34, up: migrateV33ToV34},
 		{version: 35, up: migrateV34ToV35},
 		{version: 36, up: migrateV35ToV36},
+		{version: 37, up: migrateV36ToV37},
 	}
 }
 
@@ -2629,6 +2630,37 @@ func migrateV35ToV36(ctx context.Context, db *sql.DB) error {
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO schema_version (version) VALUES (36)`); err != nil {
 		return fmt.Errorf("record schema v36: %w", err)
+	}
+	return tx.Commit()
+}
+
+// --- v36 → v37 ---
+
+// migrateV36ToV37 adds freed_losses: per machine, the freed files that machine
+// no longer holds, with the offload that freed each, the verify run that found
+// the loss, and when an operator acknowledged it.
+func migrateV36ToV37(ctx context.Context, db *sql.DB) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.ExecContext(ctx, `CREATE TABLE freed_losses (
+	machine                 TEXT    NOT NULL,
+	folder_id               INTEGER NOT NULL,
+	name                    TEXT    NOT NULL,
+	content_id              INTEGER NOT NULL,
+	freed_run_id            INTEGER NOT NULL REFERENCES runs(id),
+	lost_run_id             INTEGER NOT NULL REFERENCES runs(id),
+	loss_acknowledged_at_ns INTEGER,
+	PRIMARY KEY (machine, folder_id, name, content_id),
+	FOREIGN KEY (folder_id, name, content_id) REFERENCES files(folder_id, name, content_id)
+) STRICT`); err != nil {
+		return fmt.Errorf("migrate to schema v37: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO schema_version (version) VALUES (37)`); err != nil {
+		return fmt.Errorf("record schema v37: %w", err)
 	}
 	return tx.Commit()
 }
