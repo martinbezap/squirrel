@@ -176,9 +176,10 @@ nor as a node refuses every file: `offload` stops with an error.
 target passes it. `METHOD` and `EVIDENCE` describe only the files that first
 appeared on this machine.
 
-On a target that `offload_requires` doesn't name, `DURABLE` says whether the
-recorded coverage reaches every file that first appeared on this machine, and a
-`no` leaves the light as it is.
+On a target that `offload_requires` doesn't name, `DURABLE` reads `no` when a
+file in the folder is missing there, as the fleet block below
+counts it, or the recorded coverage doesn't reach every file that first appeared on this
+machine. That `no` leaves the light as it is.
 
 The column speaks from this machine's own records: `status` contacts no
 destination and no peer.
@@ -290,13 +291,40 @@ this machine has never pushed the volume to s3archive itself: sync it there from
 ```
 
 `STATE` compares that place's content with this machine's: **same**, **behind**
-(it has not received everything here — `MISSING` counts how many files), **ahead**
-(it holds content this machine has never seen), **diverged** (both), or
-**unknown**. A `MISSING` of `—` is not zero: it means nothing here records what
-that place holds, which is the normal reading for a machine that pushes *to* this
-one, and for a destination that has recorded no durability for this volume yet,
-or whose record [`recover`](#squirrel-recover) or
-[`db restore`](#squirrel-db-restore) stopped counting.
+(it lacks files — `MISSING` counts how many), **ahead** (it holds content this
+machine has never seen), **diverged** (both), or **unknown**. `MISSING` counts:
+
+- A file in the folder that the place's recorded coverage doesn't reach. For a
+  place this machine pushes to, also a file that the last successful sync of the
+  whole folder can't have carried: one that appeared after that sync, or came
+  back after it, or arrived in a run that had not ended when it started. A file
+  that the place sent here itself is not missing there.
+- A freed file that a destination in the config has no record of, or only a lost
+  one. A kopia repository and a machine keep no record per file, so their
+  coverage answers, as of when the file first appeared here. A destination added
+  after files were freed never gets them, so it reads `behind` with their number.
+  `behind` alone turns no light.
+
+A `MISSING` of `—` is not zero: it means nothing here records what that place
+holds, which is the normal reading for a machine that pushes *to* this one, and
+for a destination that has recorded no durability for this volume yet, or whose
+record [`recover`](#squirrel-recover) or [`db restore`](#squirrel-db-restore)
+stopped counting.
+
+A freed file that no configured destination or machine is proven to hold gets a
+line under the block, and holds the volume at amber:
+
+```
+  3 freed files have no proven copy at any configured destination or machine (first 2019/a.jpg): copy them back into the folder, or, where a destination still has them, give it back its config entry or key and run `squirrel verify` on it
+```
+
+A destination holds a file when a verified record there counts for
+[`offload`](#squirrel-offload). A machine holds it when a sync of the whole
+folder there, from this machine, covers it. That is this machine's record of the
+sync, so a file deleted on the other machine since then still counts. A file on
+this machine with the same content counts too. A copy that
+[`verify ack`](#squirrel-verify-ack) accepted as lost doesn't, so the line stays
+until the file is back in the folder, or somewhere that holds it counts again.
 
 `LAST CHANGE` is when content there last moved as far as this machine knows.
 `LAST VERIFIED` is when the copies there were last checked. For a destination
@@ -325,7 +353,7 @@ check without parsing the grid:
 | Exit | Level | Meaning |
 |---|---|---|
 | `0` | green / neutral | Caught up within cadence and durable where policy requires; nothing to report. |
-| `1` | amber | Not caught up yet, needs a one-time bootstrap, `offload` would refuse a file on a required target, the agent's config has drifted from the file on disk, the key file needs attention, a destination's last `verify` did not succeed, a destination has not been verified since `recover` or `db restore`, a destination that holds freed files has had no successful check for `verify_warn_after`, or a volume was never indexed or its folder is missing or not the one indexed. Recoverable and expected. |
+| `1` | amber | Not caught up yet, needs a one-time bootstrap, `offload` would refuse a file on a required target, the agent's config has drifted from the file on disk, the key file needs attention, a destination's last `verify` did not succeed, a destination has not been verified since `recover` or `db restore`, a destination that holds freed files has had no successful check for `verify_warn_after`, a freed file has no proven copy, or a volume was never indexed or its folder is missing or not the one indexed. Recoverable and expected. |
 | `2` | red | A latched alarm, a failed or regressed sync, or a pair far past its cadence. |
 
 Passing a volume name scopes both the grid and the exit code to that volume, so
