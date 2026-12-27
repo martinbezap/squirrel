@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -442,6 +443,26 @@ func recoveryNote(plan recoverPlan) string {
 	}
 	return fmt.Sprintf("snapshot=%s taken_at=%s volume=%s destination=%s",
 		plan.chosen.Name, takenAt, plan.chosen.Volume, plan.dest.Name)
+}
+
+const dayLayout = "2 January 2006"
+
+// recoveryNotePattern reads a recoveryNote. A snapshot found on a destination is
+// named index-*.db, and one of squirrel's own has no space in its name.
+var recoveryNotePattern = regexp.MustCompile(`^snapshot=(index-\S*\.db) taken_at=(\S+) volume=\S+ destination=(\S+)$`)
+
+// backupLabel says which backup the note of a TransitionRecoverIndex entry
+// names: its day or else its file, and the destination it came from. Any other
+// note is the file name `db restore` was given, shown whole.
+func backupLabel(note string) string {
+	m := recoveryNotePattern.FindStringSubmatch(note)
+	if m == nil {
+		return "the backup file " + strings.TrimPrefix(note, "snapshot=")
+	}
+	if takenAt, err := time.Parse(time.RFC3339, m[2]); err == nil {
+		return "the backup of " + takenAt.Format(dayLayout) + ", from " + m[3]
+	}
+	return "the backup file " + m[1] + ", from " + m[3]
 }
 
 // recoverVolumesPhase restores each volume the destination carries, one

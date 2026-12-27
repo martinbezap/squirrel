@@ -229,6 +229,15 @@ func (s *Store) LatestKitCheck(ctx context.Context) (KitCheck, error) {
 	return check, nil
 }
 
+// LatestIndexRestore returns the run, time and note of the newest
+// TransitionRecoverIndex entry. IsNotFound tells an index that has none.
+func (s *Store) LatestIndexRestore(ctx context.Context) (a RunAudit, err error) {
+	err = s.db.QueryRowContext(ctx, `
+		SELECT run_id, at_ns, note FROM runs_audit WHERE transition = ? ORDER BY id DESC LIMIT 1
+	`, TransitionRecoverIndex).Scan(&a.RunID, &a.AtNs, &a.Note)
+	return a, err
+}
+
 // nullString maps "" to a NULL sql.NullString and any other value to a
 // valid one. Keeps the audit insert helpers from constructing the
 // struct inline at every call.
