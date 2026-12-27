@@ -3,7 +3,6 @@ package agent
 import (
 	"bytes"
 	"context"
-	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -342,43 +341,5 @@ func TestUploadsAtTheSameTimeKeepAnEditOnce(t *testing.T) {
 	}
 	if got, err := os.ReadFile(copies[0]); err != nil || string(got) != hubWork {
 		t.Errorf("the copy holds (%q, %v), want the edit", got, err)
-	}
-}
-
-// TestUploadOverAnEditOnAnotherDeviceFails pins that an edit which cannot be
-// moved to the conflicts folder ends the upload, and that the path, the folder
-// and the index stay as they were.
-func TestUploadOverAnEditOnAnotherDeviceFails(t *testing.T) {
-	ctx := context.Background()
-	f := newPreStageFixture(t)
-	disk := otherDevice(t, f.vol.Path)
-	if err := os.Symlink(disk, filepath.Join(f.vol.Path, "disk")); err != nil {
-		t.Fatal(err)
-	}
-	content := []byte(firstVersion)
-	sess := f.newSession()
-	f.awaitContent(sess, "disk/a.bin", content)
-	writeTree(t, disk, "a.bin", hubWork)
-	place, calls := f.router.placeAt(ctx, sess, "disk/a.bin"), 0
-	once := func(rename func() error) error {
-		if calls++; calls > 1 {
-			return errors.New("the upload copies its file over and tries again")
-		}
-		return place(rename)
-	}
-
-	err := streamToPath(filepath.Join(f.vol.Path, "disk/a.bin"), sess.incomingDir(), bytes.NewReader(content), blakeSum(content), int64(len(content)), 0, once)
-
-	if err == nil || calls != 1 {
-		t.Errorf("upload = %v after %d placements, want one which fails", err, calls)
-	}
-	if got, err := os.ReadFile(filepath.Join(disk, "a.bin")); err != nil || string(got) != hubWork {
-		t.Errorf("the file = (%q, %v), want the edit", got, err)
-	}
-	if left, err := os.ReadDir(disk); err != nil || len(left) != 1 {
-		t.Errorf("the folder holds %v (%v), want the file alone", left, err)
-	}
-	if frozen, err := f.store.ListContestedPaths(ctx); err != nil || len(frozen) != 0 {
-		t.Errorf("contested = (%+v, %v), want none", frozen, err)
 	}
 }

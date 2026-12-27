@@ -232,8 +232,9 @@ a copy of the path, each further one is kept beside it, as `<path>~2`,
 `<path>~3` and so on; `squirrel conflicts` names the first.
 
 In a folder which lies on another disk than the volume, the receiver cannot move
-the edited file to `.squirrel-conflicts/`. The file stays where it is, and syncs
-of that path fail until someone moves it away.
+the edited file to `.squirrel-conflicts/`. The file stays where it is. The sync
+during which it was edited ends `partial`, and the sender's later syncs of the
+volume fail until someone moves the file away.
 
 Resolving **clears the latch; it does not pick a winner.** The version that is
 live stays live. Adopting the preserved copy instead is a deliberate
