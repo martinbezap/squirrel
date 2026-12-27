@@ -406,15 +406,17 @@ accepted as gone then needs its tombstone again.
 
 For a machine, keep that order. It may hold newer versions than the installed
 index, and a sync without the restore and the index first can put older ones
-over them. The restore brings back the versions that syncs since the index copy
-took there, also after an undo, two swapped files, or an index run that recorded
-a file gone from the disk as `missing`. A file that you set back to exactly the installed index's
+over them. Where the index copy holds a sync of the folder to that machine, the
+restore brings back the versions that syncs since the copy took there, also after
+an undo or two swapped files. A file that an index run has recorded as `missing`
+comes back only in content that index never held, and naming it brings back what
+the machine has. A file that you set back to exactly the installed index's
 version before the restore looks unchanged to that index, so the machine's
 version replaces it and yours moves to `.squirrel-restore-history/`. Where
-another machine or the machine itself put other content at a path, the restore
-takes the index's version and
-[warns](/squirrel/guides/restore/#from-another-machine): copy what you want from
-the machine's disk before you run `squirrel index`.
+another machine or the machine itself put other content at a path, or the copy was
+taken before the folder's first sync to the machine, the restore takes the index's
+version and [warns](/squirrel/guides/restore/#from-another-machine): copy what you
+want from the machine's disk before you run `squirrel index`.
 
 `verify` checks everything the index records on the destination, and reads copies
 on a local disk back in full. The `sync` after it sends the files the index has

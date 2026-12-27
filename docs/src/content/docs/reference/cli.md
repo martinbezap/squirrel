@@ -854,19 +854,22 @@ marker is refused.
 
 [From a machine](/squirrel/guides/restore/#from-another-machine), a folder that
 is new to this index gets every file that the machine holds for it. After
-`recover` or `db restore` with an older copy of the index, the machine's version
-of a path is also taken where it came with a sync that the copy lost, unless an
-index run has since recorded other content there, or has recorded the file as
-`missing` and it is on the disk again. A restore into the volume's folder is
-refused while an [`offload`](#squirrel-offload) or another restore works in it.
-It moves each file that it overwrites to `.squirrel-restore-history/run-<id>/`,
-and its report says how many. A `--to` that leads to that folder, also through a
-link, counts as the folder.
+`recover` or `db restore` with an older copy of the index that holds a sync of
+the folder to that machine, the machine's version of a path is also taken where it
+came with a sync that the copy lost, unless an index run has since recorded other
+content there. A file recorded as `missing` is taken only while it is still gone,
+in content the index has never seen, from a sync made after the index first saw
+the version it records. A restore into the volume's folder is refused while an
+[`offload`](#squirrel-offload) or another restore works in it. It moves each file
+that it overwrites to `.squirrel-restore-history/run-<id>/`, and its report says
+how many. A `--to` that leads to that folder, also through a link, counts as the
+folder. A restore into any other folder replaces no file: a path that holds other
+content is named as failed, also by `--dry-run`, and the restore ends `partial`.
 
 | Flag | Default | Meaning |
 |---|---|---|
 | `--from` | the volume's only `sync_to` entry | A destination, or a machine under `[nodes]`, to pull from. |
-| `--to` | volume's declared path | Local target path. |
+| `--to` | volume's declared path | Local target path. No file of another folder is replaced. |
 | `--dry-run` | `false` | Preview what the restore would fetch without transferring. |
 | `--in-place` | `false` | Permit restore against a non-empty live path. |
 

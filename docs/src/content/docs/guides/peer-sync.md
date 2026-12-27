@@ -161,7 +161,9 @@ A sender whose files and index went back in time, after
 versions on the receiver with its older ones at its next sync. The newer
 versions stay in the receiver's history. To keep them, first run
 `squirrel restore <folder> --from <machine> --in-place` on the sender, then
-`squirrel index <folder>`.
+`squirrel index <folder>`. An index copy taken before the folder's first sync to
+that machine takes none of them; the restore names them, and you copy them from
+the receiver's disk.
 
 Where a sync replaces a file, the receiver stops listing the old version in its
 index before it moves it to `.squirrel-history/run-<id>/`, and then lists it

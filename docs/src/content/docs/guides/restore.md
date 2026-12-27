@@ -49,14 +49,15 @@ except:
   mirror that this index has no record for is read as it is now.
 - On a disk that ignores case, a name that differs only in case is the same
   file. Naming the old spelling of a renamed file replaces the renamed one, which
-  moves to `.squirrel-restore-history/`.
+  moves to `.squirrel-restore-history/`. In another folder given with `--to`, it
+  stays and that path fails.
 
 ## Flags
 
 | Flag | Default | Meaning |
 |---|---|---|
 | `--from <name>` | the volume's only `sync_to` entry | A destination, or a machine under `[nodes]`, to pull from. A machine needn't be in `sync_to`. |
-| `--to <path>` | volume's declared path | Local target path. |
+| `--to <path>` | volume's declared path | Local target path. In a folder other than the volume's, no file is replaced: a path that holds other content is named as failed, also by `--dry-run`, and the restore ends `partial`. A path that already holds the right content counts as correct, so you can run the same restore again. |
 | `--dry-run` | off | Preview what the restore would fetch without transferring. |
 | `--in-place` | off | Permit restore against a non-empty live `vol.Path`. See [Restoring in place](#restoring-in-place). |
 
@@ -79,18 +80,21 @@ Which files it fetches depends on what this machine's index knows:
   [rebuilds a lost machine](/squirrel/guides/recovery/#rebuilding-a-machine-from-its-hub).
 - **Any other folder:** the `present` and `offloaded` files of this index, as
   from a destination. After `recover` or `db restore` with an older copy of the
-  index, the other machine's version of a path is taken where it came with a sync
-  of this machine that the copy doesn't have. It is the newer one, also of a file
-  that had gone back to earlier content, or of one that is still gone after an
-  index run recorded it as `missing`. A file with other content indexed since
-  keeps the index's version.
+  index that holds a sync of this folder to that machine, the machine's version of
+  a path is taken where it came with a sync of this machine that the copy doesn't
+  have. It is the newer one, also of a file that had gone back to earlier content.
+  A file with other content indexed since keeps the index's version. One that an
+  index run has recorded as `missing` comes back only while it is still gone, in
+  content the index has never seen, from a sync made after the index first saw
+  the version it records.
 
   Everywhere else the index's version is taken. A warning counts the paths where
   the other machine holds other content, and another the files the index doesn't
   have, and each names a few. The machine's version can still be the newer one,
-  when another machine or that machine itself put it there, or when this
-  machine's index was built anew since. It stays on its disk: copy what you want
-  from there before you sync to it again.
+  when another machine or that machine itself put it there, or when the index
+  copy, also of an index built anew, holds no sync of this folder to that
+  machine. It stays on its disk: copy what you want from there before you sync to
+  it again.
 
 The other machine finds each file by its content, so a file renamed there is
 still found. A file that it can't send is named, and the restore doesn't end as
@@ -133,8 +137,8 @@ not match. The exception is a mirror restored without an index, where a file tha
 no receipt names has nothing to be checked against (see [Mirrors](#mirrors)).
 
 Every restored file lands through a temporary file beside its path, which is
-flushed and then renamed over it, so a restore that stops halfway never leaves a
-truncated file behind. A restored file doesn't get its
+flushed and then renamed to it, never over a file, so a restore that stops
+halfway never leaves a truncated file behind. A restored file doesn't get its
 [old permissions](/squirrel/start/hub-and-laptop/#what-a-copy-doesnt-keep) back.
 
 Two names the target disk holds as one file, such as `Photo.jpg` and
