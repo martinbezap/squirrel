@@ -300,6 +300,10 @@ func TestResetKeepsOutAnOffloadOfAFolderAddedSinceItStarted(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer release()
+	second := "an offload or another destination reset is running; wait until it has ended, or end its process, then run this command again"
+	if _, err := holdDestination(t.Context(), s, "backup"); err == nil || err.Error() != second {
+		t.Errorf("a second reset = %v", err)
+	}
 	runCLI(t, "--config", m.cfgPath, "index", "late")
 	runCLI(t, "--config", m.cfgPath, "sync", "late", "--init")
 
@@ -373,7 +377,7 @@ func TestResetRefusesBesideARunningCheck(t *testing.T) {
 	reset := []string{"--config", m.cfgPath, "destination", "reset", "backup"}
 
 	out, err := runAnyway(append(reset, "--yes"))
-	want := `refusing to reset "backup": a check of this destination is running; wait until it has ended, or end its process, then run this command again`
+	want := `refusing to reset "backup": a check of this destination is running (if it is the agent and the disk hung, restart the agent); wait until it has ended, or end its process, then run this command again`
 	if err == nil || err.Error() != want {
 		t.Errorf("reset beside a check = %v\n%s", err, out)
 	}

@@ -156,16 +156,17 @@ func holdDestination(ctx context.Context, s *store.Store, name string) (release 
 		}
 		return err
 	}
-	check, err := s.LockVerify(name)
-	err = take("a check of this destination is running", store.ErrVerifyRunning, check, err)
+	const hungAgent = " (if it is the agent and the disk hung, restart the agent)"
+	offloads, err := s.LockOffloads(false)
+	err = take("an offload or another destination reset is running", store.ErrOffloadsHeld, offloads, err)
 	if err == nil {
-		offloads, lockErr := s.LockOffloads(false)
-		err = take("an offload or another destination reset is running", store.ErrOffloadsHeld, offloads, lockErr)
+		check, lockErr := s.LockVerify(name)
+		err = take("a check of this destination is running"+hungAgent, store.ErrVerifyRunning, check, lockErr)
 	}
 	for _, v := range volumes {
 		if err == nil {
 			tree, lockErr := s.LockSync(v.Name, name)
-			err = take(fmt.Sprintf("a sync of volume %q to it is running (if it is the agent and the disk hung, restart the agent)", v.Name), store.ErrSyncLocked, tree, lockErr)
+			err = take(fmt.Sprintf("a sync of volume %q to it is running", v.Name)+hungAgent, store.ErrSyncLocked, tree, lockErr)
 		}
 	}
 	if err != nil {
