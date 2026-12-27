@@ -26,9 +26,7 @@ func (c DestinationResetCounts) Total() int64 {
 	return c.RemoteObjects + c.RemotePacks + c.RemotePaths + c.VectorComponents + c.FreshnessRows
 }
 
-// Empty reports whether the destination has no recorded state at all — the
-// "nothing to reset" case the CLI reports affirmatively rather than minting
-// an empty run.
+// Empty reports whether the destination has no recorded state at all.
 func (c DestinationResetCounts) Empty() bool { return c.Total() == 0 }
 
 // rowQuerier is the single-row read of *sql.DB and *sql.Tx, for a query
@@ -92,6 +90,41 @@ func (s *Store) DestinationRecordsContent(ctx context.Context, contentID int64, 
 		return false, fmt.Errorf("lookup upload records of content %d on %q: %w", contentID, destination, err)
 	}
 	return has, nil
+}
+
+// DestinationMayHoldUnrecorded reports whether the destination can hold files
+// of the volume that the index records no upload of. An older version's mirror
+// and a kopia repository keep no record per file, so since the last reset of
+// the destination this holds when either
+//
+//   - a push by this node put evidence for the whole volume in the history,
+//     which a later push that records its files leaves true, or
+//   - a sync of the volume succeeded and none of its files has a record there.
+func (s *Store) DestinationMayHoldUnrecorded(ctx context.Context, volumeID int64, destination string) (bool, error) {
+	reset, err := s.LatestDestinationResetRunID(ctx, destination)
+	if err != nil {
+		return false, err
+	}
+	var may bool
+	err = s.db.QueryRowContext(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM destination_run_ids_history
+			WHERE volume_id = ?1 AND destination = ?2 AND source_node_id IS NULL
+			  AND COALESCE(verify_method, '') NOT IN (?4, ?5, ?6)
+			  AND at_ns > COALESCE((SELECT started_at_ns FROM runs WHERE id = ?3), 0)
+		) OR (
+			EXISTS (SELECT 1 FROM runs WHERE volume_id = ?1 AND destination = ?2 AND id > ?3
+				AND kind = 'sync' AND status = 'success' AND `+PushToDestination.runFilter()+`)
+			AND NOT EXISTS (
+				SELECT 1 FROM folders fo JOIN files f ON f.folder_id = fo.id
+				WHERE fo.volume_id = ?1 AND `+uploadRecorded("main", "f.content_id", "?2")+`
+			)
+		)
+	`, volumeID, destination, reset, VerifyMethodPresenceSize, VerifyMethodFingerprint, VerifyMethodPeer).Scan(&may)
+	if err != nil {
+		return false, fmt.Errorf("lookup unrecorded uploads of volume %d to %q: %w", volumeID, destination, err)
+	}
+	return may, nil
 }
 
 // ResetDestination forgets everything the index records about a destination's

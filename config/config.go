@@ -496,7 +496,7 @@ func rejectUnsatisfiableOffloadRequires(names []string, dests map[string]*Destin
 			continue
 		}
 		if capable, reason := d.CanEverGateOffload(); !capable {
-			return fmt.Errorf("offload_requires names %q, which can never satisfy the durability gate (%s); take the name out of offload_requires, or name a destination that can prove files: a local mirror, a packed destination, or a peer node", n, reason)
+			return fmt.Errorf("offload_requires names %q, which can never satisfy the durability gate (%s); take the name out of offload_requires, or name a destination that can prove files: a local mirror, a packed destination, or a peer node%s", n, reason, olderConfigAdvice)
 		}
 	}
 	return nil
