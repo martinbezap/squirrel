@@ -24,7 +24,7 @@ const newPath = "docs/new.txt"
 func TestSyncSucceedsForAGoneFileTheHubHas(t *testing.T) {
 	p := newDroppedPair(t)
 	p.send(t, firstVersion)
-	p.writeAndIndex(t, newPath, "new")
+	p.addFile(t)
 	remove(t, p.onLaptop(droppedPath))
 
 	rep, err := p.push()
@@ -72,7 +72,7 @@ func TestSyncSucceedsForAGoneFileAfterAPartialIndex(t *testing.T) {
 func TestOffloadKeepsANewFileThatWasAwayDuringASync(t *testing.T) {
 	p := newDroppedPair(t)
 	p.send(t, firstVersion)
-	p.writeAndIndex(t, newPath, "new")
+	p.addFile(t)
 	away := filepath.Join(t.TempDir(), "away")
 	if err := os.Rename(p.onLaptop(newPath), away); err != nil {
 		t.Fatal(err)
@@ -106,7 +106,7 @@ func TestOnlyASuccessfulSyncCarriesAFile(t *testing.T) {
 		t.Run(ended, func(t *testing.T) {
 			p := newDroppedPair(t)
 			p.send(t, firstVersion)
-			p.writeAndIndex(t, newPath, "new")
+			p.addFile(t)
 			p.recordSync(t, ended)
 			remove(t, p.onLaptop(newPath))
 
@@ -139,7 +139,7 @@ func TestSyncStaysPartialForAGoneFileThatChangedSince(t *testing.T) {
 			p := newDroppedPair(t)
 			p.send(t, firstVersion)
 			change(t, p)
-			p.writeAndIndex(t, newPath, "new")
+			p.addFile(t)
 			remove(t, p.onLaptop(droppedPath))
 
 			rep, err := p.push()
@@ -229,9 +229,10 @@ func (p *droppedPair) onLaptop(rel string) string {
 	return filepath.Join(p.laptopVol.Path, rel)
 }
 
-func (p *droppedPair) writeAndIndex(t *testing.T, rel, content string) {
+// addFile puts a new file beside the synced one and indexes it.
+func (p *droppedPair) addFile(t *testing.T) {
 	t.Helper()
-	writeFile(t, p.onLaptop(rel), content)
+	writeFile(t, p.onLaptop(newPath), "new")
 	p.indexLaptop(t)
 }
 
