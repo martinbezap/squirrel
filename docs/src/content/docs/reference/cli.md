@@ -112,11 +112,6 @@ Optional single positional. No arg = every `(volume, destination)` pair; one arg
 = every destination for that volume; `--to` narrows to one pair. See
 [Syncing & first use](/squirrel/guides/syncing/).
 
-A push to a machine under `[nodes]` leaves out each file that the disk doesn't
-hold as indexed and ends `partial`, and it is refused for a folder without its
-`.squirrel-volume` marker. See
-[Peer sync](/squirrel/guides/peer-sync/#how-the-bytes-travel).
-
 | Flag | Default | Meaning |
 |---|---|---|
 | `--to` | all | Limit to this destination name. |

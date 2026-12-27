@@ -434,7 +434,7 @@ func TestCLIRestoreFromAMachineRefusesAHostileList(t *testing.T) {
 	m := newLaptopAndHub(t)
 	digest := blake3.Sum256([]byte("x"))
 	for _, path := range []string{"../escaped", "/etc/escaped", "sub/../../escaped", "", ".", ".squirrel-history/x",
-		".squirrel-restore-history/run-1/x", ".squirrel-index", ".squirrel-volume", ".squirrel-volume.tmp"} {
+		".Squirrel-History/x", ".squirrel-restore-history/run-1/x", ".squirrel-index", ".squirrel-volume", ".squirrel-volume.tmp"} {
 		t.Run(path, func(t *testing.T) {
 			m.onRequest(func(w http.ResponseWriter, r *http.Request) bool {
 				if r.URL.Path == "/v1/sync/files" {
