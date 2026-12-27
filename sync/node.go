@@ -450,6 +450,9 @@ func (d *nodeSyncDriver) phasePlan() (syncproto.PlanResponse, error) {
 // has the indexed size and time, or starts with the indexed bytes. It names
 // such a file as failed, and the receiver keeps what it holds at the path.
 func (d *nodeSyncDriver) leaveOut(e syncproto.IndexEntry) bool {
+	if d.ctx.Err() != nil {
+		return true
+	}
 	abs := filepath.Join(d.vol.Path, e.Path)
 	if fi, err := os.Lstat(abs); err == nil && fi.Mode().IsRegular() {
 		if fi.Size() == e.SizeBytes && fi.ModTime().UnixNano() == e.MtimeNs {
