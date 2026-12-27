@@ -257,7 +257,9 @@ Some copies don't come back this way: the file is lost, you changed or deleted
 it here since, its volume no longer syncs there, or the copy was an old version
 in `.squirrel-history`. Once every other copy is back, note which they were and
 run `squirrel verify clear-alarm <destination>`. It ends the alarm for all of them, and
-later passes go on looking for them.
+later passes go on looking for them. Where all of them are offloaded files that
+you give up, their [tombstones](/squirrel/reference/cli/#squirrel-tombstone) end
+the alarm, and you need no `verify clear-alarm`.
 
 It covers only what a finished `verify` has reported. Where a sync, or a
 `verify` that was stopped, found a loss that no pass has named yet, the command
@@ -332,7 +334,8 @@ each destination with a copy on record as `unverified` until a `verify` of it
 has finished. Run `squirrel verify <destination>` and then
 `squirrel sync --to <destination>`. If `verify` finds something, run it again
 after the sync. For a machine under `[nodes]`, run `squirrel sync --to <name>`.
-Both commands also undo every `verify clear-alarm` of a
+Both commands also undo every `verify clear-alarm`, and every alarm that a
+tombstone ended, of a
 [lost object or pack](#clearing-the-alarm-of-a-lost-object-or-pack), of a lost
 mirror copy and of a
 [offloaded file a machine lost](#a-machine-lost-an-offloaded-file), and set aside what
@@ -454,8 +457,9 @@ A clean pass leaves the alarm standing, and says why, when:
 
 - it counted files as `unchecked`;
 - an object or pack recorded there has lost its verified mark or was found
-  gone, and no `verify clear-alarm` covered that loss, for example because a sync
-  found it gone after the pass had checked it. The next `verify` checks it again;
+  gone, and neither `verify clear-alarm` nor a tombstone covered that loss, for
+  example because a sync found it gone after the pass had checked it. The next
+  `verify` checks it again;
 - [`squirrel destination reset`](/squirrel/guides/recovery/#resetting-a-wrecked-destination)
   has since forgotten what was found;
 - a mirror lost a copy that no sync has written again and no pass has
@@ -466,14 +470,15 @@ A clean pass leaves the alarm standing, and says why, when:
 [`status`](/squirrel/reference/cli/#squirrel-status) stays amber while a failed
 `verify` still stands. An offloaded file that is lost everywhere keeps the folder
 amber until you accept that with
-[`squirrel tombstone`](/squirrel/reference/cli/#squirrel-tombstone). The record
-of a lost copy stays after that, so a later alarm on the same mirror needs a
-`verify clear-alarm` too, unless a sync has written it again or a pass has found it
-back.
+[`squirrel tombstone`](/squirrel/reference/cli/#squirrel-tombstone), which
+also ends an alarm that is about nothing but files you have accepted this way.
+The record of a lost copy stays after either, so a clean pass leaves a later
+alarm on the same mirror standing too, unless a sync has written that copy again
+or a pass has found it back.
 
 The raise and the clear are both recorded, with the operator's name on a
-`verify clear-alarm` — "someone decided this was fine" stays as auditable as the
-failure that raised it.
+`verify clear-alarm` or a tombstone — "someone decided this was fine" stays as
+auditable as the failure that raised it.
 
 ### Clearing the alarm of a lost object or pack
 
@@ -486,6 +491,9 @@ every lost object and pack it covers, and prints one line for each. From then on
   [`offload`](/squirrel/guides/offloading/);
 - a copy that a `verify` confirms by its fingerprint counts again, and losing it
   once more raises the alarm.
+
+An alarm that a [tombstone](/squirrel/reference/cli/#squirrel-tombstone) ends is
+recorded the same way.
 
 It covers only what a finished `verify` has reported. Where the destination
 lost more since then, for example because a sync found a loss after you read the
@@ -594,7 +602,8 @@ the laptop. After `recover`, also
 To leave it lost, run `squirrel verify clear-alarm <machine>`. It ends the alarm for exactly the
 files that a finished pass has reported, and later passes name them without
 failing. A file that is here or on the machine again starts over: losing it
-raises the alarm again.
+raises the alarm again. For offloaded files that are gone for good, their
+[tombstones](/squirrel/reference/cli/#squirrel-tombstone) end the alarm too.
 
 `status` doesn't see that the machine lost a file which is still on this one:
 `offload` asks about it and keeps it.

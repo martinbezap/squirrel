@@ -242,7 +242,8 @@ because a disk that is broken for good looks like one that is only unplugged:
 It lasts until a later pass succeeds, or a
 [`destination reset`](#squirrel-destination-reset) drops the records. After a
 loss or anything `unchecked`, that pass must count nothing `unchecked`.
-[`verify clear-alarm`](#squirrel-verify-clear-alarm) ends the alarm and leaves this.
+[`verify clear-alarm`](#squirrel-verify-clear-alarm) ends the alarm and leaves this,
+while a [tombstone](#squirrel-tombstone) that ends the alarm ends this too.
 
 After [`recover`](#squirrel-recover) or [`db restore`](#squirrel-db-restore),
 each destination the installed index had a push to and records a copy on reads
@@ -483,7 +484,8 @@ run counts as no check, unless a lost copy is back or one is still to report.
 A [`sync`](#squirrel-sync) latches the same alarm when it
 [finds a copy lost that it can't write again](/squirrel/guides/verification/#a-mismatch-latches-an-alarm).
 A lost object or pack whose alarm
-[`verify clear-alarm`](#squirrel-verify-clear-alarm) ended is named on each pass
+[`verify clear-alarm`](#squirrel-verify-clear-alarm) or a
+[tombstone](#squirrel-tombstone) ended is named on each pass
 and counted as `still_lost`, without failing it. While that is every object and pack recorded there,
 [`status`](#squirrel-status) stays amber.
 
@@ -501,6 +503,8 @@ copies that you don't need there because the file is safe elsewhere. The raise
 and the clear both survive in the audit trail with the operator recorded. It
 accepts no loss of a file: a file without any copy stays amber in
 [`status`](#squirrel-status) until it has a [tombstone](#squirrel-tombstone).
+Where the alarm is about nothing but such files, their tombstones end it, and you
+don't need this command.
 
 ```
 $ squirrel verify clear-alarm usb
@@ -621,7 +625,7 @@ somewhere:
 $ squirrel tombstone photos 2019/a.jpg
 1 offloaded file of photos has a tombstone now:
   2019/a.jpg  3.0 MiB
-usb is still in alarm. To end the alarm: `squirrel verify clear-alarm usb`
+usb is no longer in alarm: every file it lost has a tombstone.
 ```
 
 A file with a proven copy gets none, which includes a file on a disk that is only
@@ -632,8 +636,28 @@ A tombstone is one row in the index with the file, the offload that removed it,
 the run that placed it, the time and who placed it, recorded as a `tombstone`
 audit run. Nothing is deleted: a tombstone that has ended keeps its row, with the
 run that ended it. `offload` does not read tombstones. A tombstone changes what [`status`](#squirrel-status), the dashboard
-and [`destination reset`](#squirrel-destination-reset) say. It ends no alarm:
-that is [`verify clear-alarm`](#squirrel-verify-clear-alarm).
+and [`destination reset`](#squirrel-destination-reset) say.
+
+It also ends the [alarm](/squirrel/guides/verification/#a-mismatch-latches-an-alarm)
+of a destination or machine that lost a named file, where the alarm is about
+nothing else:
+
+- each loss there is accepted. A lost copy, object or file counts once a file
+  with that content has a tombstone and none with it, in any folder of any
+  volume, is on disk or offloaded without one. A lost pack counts once each file
+  in it does;
+- a finished `verify` has reported each of these losses;
+- the last `verify` of the place ran to its end, checked every file and lacked no
+  key;
+- no [`destination reset`](#squirrel-destination-reset) came after the alarm;
+- on a destination, a check has confirmed at least one copy that is still there,
+  and none has lost its proof for another reason.
+
+The alarm then ends as [`verify clear-alarm`](#squirrel-verify-clear-alarm) ends
+it, over the same losses and with an `alarm-clear` audit entry in your name, and
+`status` drops the failed `verify`. A tombstone is no check: a place without a
+successful `verify` for longer than `verify_warn_after` still reads amber for the
+offloaded files it holds until one. Otherwise the alarm stands, and the command names `verify clear-alarm`.
 
 A tombstone counts while the file is still offloaded by the same offload, until
 one of these ends it:

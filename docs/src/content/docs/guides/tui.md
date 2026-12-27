@@ -39,9 +39,10 @@ routine state, so a healthy fleet is a short screen.
 - **Alarms** — standing per-destination alarms raised by a
   [verify](/squirrel/guides/verification/) mismatch, or by a sync that finds
   a copy lost that it can't write again. An alarm latches: it
-  outlives the run that found it and stays until a clean pass or an explicit
-  [`squirrel verify clear-alarm`](/squirrel/reference/cli/#squirrel-verify-clear-alarm) clears
-  it. A destination in alarm does not quietly go back to green on the next sync.
+  outlives the run that found it and stays until a clean pass, an explicit
+  [`squirrel verify clear-alarm`](/squirrel/reference/cli/#squirrel-verify-clear-alarm) or a
+  [tombstone](/squirrel/reference/cli/#squirrel-tombstone) for everything it lost
+  clears it. A destination in alarm does not quietly go back to green on the next sync.
 - **Contested paths** — peer-sync conflicts frozen by the
   [contested freeze](/squirrel/guides/peer-sync/), with a hint at how to clear
   them. Every node mirrors the freeze, so a losing edge machine sees it too.
