@@ -49,10 +49,9 @@ func TestADroppedSyncListsNoCopyOfAChangedSource(t *testing.T) {
 	}
 }
 
-// TestAnEditOfACopyFromADroppedSyncConflicts pins that a file the hub copied
-// from content of its own, in a sync which dropped, meets the sender's edit as a
-// conflict which keeps both versions.
-func TestAnEditOfACopyFromADroppedSyncConflicts(t *testing.T) {
+// TestAnEditOfACopyFromADroppedSyncReplaces pins that a file the hub copied from
+// content of its own, in a sync which dropped, takes the sender's edit.
+func TestAnEditOfACopyFromADroppedSyncReplaces(t *testing.T) {
 	const imported = "import/own.txt"
 	p := newDroppedPair(t)
 	abs := filepath.Join(p.hubVol.Path, imported)
@@ -70,12 +69,8 @@ func TestAnEditOfACopyFromADroppedSyncConflicts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rep.NodeConflicts) != 1 {
-		t.Fatalf("conflicts = %+v, want one", rep.NodeConflicts)
+	if len(rep.NodeConflicts) != 0 {
+		t.Fatalf("conflicts = %+v, want none", rep.NodeConflicts)
 	}
 	p.requireHubHolds(t, secondVersion)
-	kept, err := os.ReadFile(filepath.Join(p.hubVol.Path, rep.NodeConflicts[0].PreservedAtPath))
-	if err != nil || string(kept) != firstVersion {
-		t.Errorf("preserved copy = %q, %v; want the version which arrived", kept, err)
-	}
 }
