@@ -104,6 +104,8 @@ const (
 	kindUnchanged changeKind = iota
 	kindAdded
 	kindModified
+	// kindRetimed is unchanged content under a new time.
+	kindRetimed
 )
 
 type workItem struct {
@@ -521,7 +523,7 @@ func (i *indexer) collect() (Report, error) {
 
 // batchEntry translates a resultItem into the store-level batch op shape.
 // Unchanged rows become TouchSeen with LastSeenRunID pinned to the current
-// run; added/modified rows become Upsert. The store-side helpers read the
+// run; added, modified and retimed rows become Upsert. The store-side helpers read the
 // fields each op needs and ignore the rest.
 func (i *indexer) batchEntry(r resultItem) store.IndexBatchEntry {
 	if r.kind == kindUnchanged {
@@ -538,7 +540,7 @@ func tally(report *Report, kind changeKind) {
 		report.Added++
 	case kindModified:
 		report.Modified++
-	case kindUnchanged:
+	case kindUnchanged, kindRetimed:
 		report.Unchanged++
 	}
 }
@@ -620,6 +622,10 @@ func (i *indexer) process(w workItem, buf []byte) resultItem {
 		return resultItem{row: row, kind: kindAdded}
 	}
 	if bytes.Equal(existing.Blake3, hashed.digest) && existing.Status == store.StatusPresent {
+		heldStill := hashed.mtimeNs == w.mtimeNs && hashed.sizeBytes == w.sizeBytes
+		if heldStill && hashed.mtimeNs != existing.MtimeNs {
+			return resultItem{row: row, kind: kindRetimed}
+		}
 		return resultItem{row: existing, kind: kindUnchanged}
 	}
 	return resultItem{row: row, kind: kindModified}
