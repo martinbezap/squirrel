@@ -3,6 +3,7 @@ package agent
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -267,6 +268,43 @@ func TestFileCopiedByHandAheadOfItsUploadGetsTheSendersTime(t *testing.T) {
 	}
 	p.requireKept(t)
 	p.requireNamed(t)
+}
+
+// TestEditDuringTheHashIsKept pins that a file with the sender's content which is
+// written to while the hub hashes it is not replaced for its old content.
+func TestEditDuringTheHashIsKept(t *testing.T) {
+	f := newPreStageFixture(t)
+	content := bytes.Repeat([]byte("x"), 64<<20)
+	sess := f.newSession()
+	f.awaitContent(sess, "big.bin", content)
+	abs, upload := filepath.Join(f.vol.Path, "big.bin"), filepath.Join(t.TempDir(), "upload")
+	for _, path := range []string{abs, upload} {
+		if err := os.WriteFile(path, content, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	edited := make(chan error, 1)
+	go func() {
+		time.Sleep(5 * time.Millisecond)
+		file, err := os.OpenFile(abs, os.O_WRONLY, 0)
+		if err == nil {
+			_, err = file.WriteAt([]byte(hubWork), 0)
+			err = errors.Join(err, file.Close())
+		}
+		edited <- err
+	}()
+
+	err := f.router.placeAt(context.Background(), sess, "big.bin")(func() error { return os.Rename(upload, abs) })
+	if err := errors.Join(err, <-edited); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, path := range []string{abs, filepath.Join(f.vol.Path, sess.conflictPath("big.bin"))} {
+		if got, err := os.ReadFile(path); err == nil && bytes.HasPrefix(got, []byte(hubWork)) {
+			return
+		}
+	}
+	t.Error("the edit is neither in place nor kept as a conflict")
 }
 
 // TestCopyFromAnEditedFileIsNoConflict pins that the hub publishes no copy of a
