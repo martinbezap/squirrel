@@ -41,6 +41,23 @@ mtime)` rather than re-reading and re-hashing file bytes. Use it for quick
 re-scans of large trees; use a full index (or [`squirrel audit --deep`](/squirrel/guides/auditing/))
 when you want to catch silent bit-rot.
 
+## Beside a sync from another machine
+
+An index or audit run and a sync which the agent receives write the same folder,
+so one waits for the other:
+
+- While a sync is being received, `squirrel index` and `squirrel audit` are
+  refused and record no run. Wait until the sync has ended, or end it with the
+  [`squirrel runs fail <id>`](/squirrel/reference/cli/#squirrel-runs-fail) which
+  the message names. The agent's own index and audit skip the volume and try
+  again later.
+- While an index or audit run works, a new sync is refused. The sender tries
+  again with its next one.
+
+`--dry-run` writes nothing and runs beside a sync. A process which is killed lets
+go of the folder. One which hangs keeps it until it is ended. The lock is an
+empty `….folder-….lock` file next to the index database, one per volume.
+
 ## Progress output
 
 `--progress` is auto-enabled when stdout is a TTY and off for pipes, cron, and

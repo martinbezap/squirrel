@@ -50,6 +50,10 @@ unknown hash.
 
 ## Audit runs
 
+An audit which walks the disk is refused while a sync from another machine is
+being received into the volume, and a new sync is refused while it works: see
+[indexing beside a sync](/squirrel/guides/indexing/#beside-a-sync-from-another-machine).
+
 An audit is recorded as an `audit`-kind run, visible in
 [`squirrel runs`](/squirrel/reference/cli/#squirrel-runs) and the TUI. Like all
 runs, audit rows are never auto-pruned — see

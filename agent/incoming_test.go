@@ -111,6 +111,7 @@ func (f *preStageFixture) indexedPaths(t *testing.T) []string {
 // returns once the new agent answers.
 func (f *preStageFixture) restart(t *testing.T) {
 	t.Helper()
+	f.srv.freeFolderLocks()
 	if _, err := f.store.AbortRunningRuns(context.Background(), "killed"); err != nil {
 		t.Fatal(err)
 	}

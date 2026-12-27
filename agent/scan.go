@@ -14,16 +14,13 @@ import (
 )
 
 // runScanLoop drives the periodic drift-detection scan described in
-// issue #17. One tick walks every configured volume; for each it
-// acquires the same per-volume lock the /v1/sync/* handlers use, then
-// runs an `audit`-kind index pass against the volume root.
+// issue #17. One tick walks every configured volume and runs an `audit`-kind
+// index pass against the volume root.
 //
-// Locking is try-lock on both sides: an audit tick arriving while a
-// sync is in flight logs a skip and retries on the next tick; a sync
-// /begin arriving mid-audit returns 409 (matching the pre-existing
-// sync-vs-sync behaviour) and the initiator retries from its end.
-// Audit and sync against the same volume therefore never run
-// concurrently.
+// The pass and a received sync take the same folder lock without waiting: an
+// audit tick arriving while a sync is in flight logs a skip and retries on the
+// next tick, and a sync /begin arriving mid-audit returns 409, which the
+// initiator retries from its end.
 //
 // The loop returns when ctx is cancelled. Tickers tick on the wall
 // clock, not on completion, so a long-running audit doesn't drag the
@@ -65,22 +62,14 @@ func (s *Server) runScanTick(ctx context.Context, logger io.Writer) {
 	}
 }
 
-// scanOneVolume runs one audit pass on a single volume. The
-// volume row is resolved (or created) up front so the per-volume
-// lock can key on the same int64 the sync handlers use. A try-lock
-// failure (sync in flight) is logged and skipped; release happens
-// on every other exit path.
+// scanOneVolume runs one audit pass on a single volume. The volume row is
+// resolved (or created) up front. A folder a sync is writing is logged and
+// skipped.
 func (s *Server) scanOneVolume(ctx context.Context, logger io.Writer, name string, vol *config.Volume) {
-	v, err := s.resolveScanVolume(ctx, name, vol.Path)
-	if err != nil {
+	if _, err := s.resolveScanVolume(ctx, name, vol.Path); err != nil {
 		fmt.Fprintf(logger, "audit %s: %v\n", name, err)
 		return
 	}
-	if !s.router.acquireVolumeLock(v.ID) {
-		fmt.Fprintf(logger, "audit %s: skipped — sync in flight on this volume\n", name)
-		return
-	}
-	defer s.router.releaseVolumeLock(v.ID)
 
 	rep, err := index.Index(ctx, s.store, vol.Path, index.Options{
 		Name:    vol.Name,
@@ -90,6 +79,10 @@ func (s *Server) scanOneVolume(ctx context.Context, logger io.Writer, name strin
 	if inFlight, ok := errors.AsType[*index.ErrAlreadyRunning](err); ok {
 		fmt.Fprintf(logger, "audit %s: skipped — %s in flight (run=%d)\n",
 			name, inFlight.Blocker.Kind, inFlight.Blocker.ID)
+		return
+	}
+	if errors.Is(err, store.ErrVolumeLocked) {
+		fmt.Fprintf(logger, "audit %s: skipped — sync in flight on this volume\n", name)
 		return
 	}
 	if err != nil {

@@ -69,7 +69,7 @@ var maxPlanBodyBytes int64 = 256 << 20
 var maxPlanEntries = 1 << 20
 
 // peerSyncRouter holds per-server state shared by all peer-sync
-// endpoints: the volume-level lock map (one in-flight session per
+// endpoints: the folder locks of the sessions (one in-flight session per
 // volume) and the session table (transient state between /begin and
 // /close, keyed by receiver_run_id).
 // The volume set is deliberately not a field: it is read from the server's
@@ -82,7 +82,7 @@ type peerSyncRouter struct {
 	// silenceLimit is silentSessionLimit, shortened by tests.
 	silenceLimit time.Duration
 	mu           sync.Mutex
-	locks        map[int64]bool         // volume_id → busy
+	locks        map[int64]io.Closer    // volume_id → folder lock
 	sessions     map[int64]*peerSession // receiver_run_id → state
 }
 
@@ -190,7 +190,7 @@ func newPeerSyncRouter(srv *Server) *peerSyncRouter {
 	return &peerSyncRouter{
 		srv:          srv,
 		silenceLimit: silentSessionLimit,
-		locks:        make(map[int64]bool),
+		locks:        make(map[int64]io.Closer),
 		sessions:     make(map[int64]*peerSession),
 	}
 }
@@ -209,22 +209,37 @@ func (r *peerSyncRouter) register(mux *http.ServeMux) {
 	mux.Handle("POST /v1/sync/held", r.srv.requireBearer(http.HandlerFunc(r.handleHeld)))
 }
 
-// acquireVolumeLock takes the per-volume lock or returns false. The
+// acquireVolumeLock takes the lock of the volume's folder or returns false. The
 // caller must release on every exit path (success and error).
 func (r *peerSyncRouter) acquireVolumeLock(volumeID int64) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.locks[volumeID] {
+	return r.lockFolderLocked(volumeID)
+}
+
+// lockFolderLocked is acquireVolumeLock for a caller that holds mu.
+func (r *peerSyncRouter) lockFolderLocked(volumeID int64) bool {
+	if r.locks[volumeID] != nil {
 		return false
 	}
-	r.locks[volumeID] = true
+	lock, err := r.srv.store.LockVolume(volumeID)
+	if err != nil {
+		if !errors.Is(err, store.ErrVolumeLocked) {
+			r.srv.cfg.Logger.Warn("sync.folder.lock_failed", "volume_id", volumeID, "err", err.Error())
+		}
+		return false
+	}
+	r.locks[volumeID] = lock
 	return true
 }
 
 func (r *peerSyncRouter) releaseVolumeLock(volumeID int64) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	delete(r.locks, volumeID)
+	if lock := r.locks[volumeID]; lock != nil {
+		_ = lock.Close()
+		delete(r.locks, volumeID)
+	}
 }
 
 func (r *peerSyncRouter) storeSession(s *peerSession) {
@@ -358,7 +373,7 @@ func (r *peerSyncRouter) beginSession(ctx context.Context, body syncproto.BeginR
 	}
 	stale, ok := r.claimVolume(v.ID, body.InitiatorNodeName)
 	if !ok {
-		return syncproto.BeginResponse{}, http.StatusConflict, fmt.Errorf("volume %q already has an in-flight sync", body.Volume)
+		return syncproto.BeginResponse{}, http.StatusConflict, fmt.Errorf("volume %q is busy: another sync or an index run is writing into it", body.Volume)
 	}
 	if stale != nil {
 		r.endSession(context.WithoutCancel(ctx), stale, body.InitiatorNodeName+" started a new sync")

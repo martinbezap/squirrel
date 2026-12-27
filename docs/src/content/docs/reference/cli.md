@@ -90,6 +90,9 @@ Indexing by raw path is not supported. See [Indexing](/squirrel/guides/indexing/
 A folder of an indexed volume that has no `.squirrel-volume` marker and holds none
 of its files is refused, and nothing is recorded as missing: see
 [a missing or empty folder](/squirrel/guides/restore/#a-missing-or-empty-folder).
+While a sync from another machine is being received into the volume, the command
+is refused: it exits non-zero, records no run and names the sync's run. See
+[indexing beside a sync](/squirrel/guides/indexing/#beside-a-sync-from-another-machine).
 
 | Flag | Default | Meaning |
 |---|---|---|
@@ -869,7 +872,9 @@ Optional single positional; omitted = every declared volume (sorted). See
 | `--deep` | `false` | Re-hash every file (bit-rot check) instead of the size+mtime shortcut. |
 | `--folders` | `false` | Re-derive folder Merkle hashes from the index and report divergence (no disk walk). |
 
-`--deep` and `--folders` are mutually exclusive.
+`--deep` and `--folders` are mutually exclusive. A walk of the disk is refused
+while a sync from another machine is being received into the volume, as
+[`squirrel index`](#squirrel-index) is.
 
 ---
 
