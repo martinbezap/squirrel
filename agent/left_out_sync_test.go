@@ -10,6 +10,7 @@ import (
 
 	"github.com/mbertschler/squirrel/offload"
 	"github.com/mbertschler/squirrel/store"
+	squirrelsync "github.com/mbertschler/squirrel/sync"
 	"github.com/mbertschler/squirrel/syncproto"
 	"github.com/mbertschler/squirrel/volmark"
 )
@@ -71,11 +72,7 @@ func TestSyncSendsOnlyWhatTheDiskHolds(t *testing.T) {
 			if rep.Transfer.Errors != 1 || len(rep.Transfer.FailedFiles) != 1 || rep.Transfer.FailedFiles[0].Object != droppedPath {
 				t.Fatalf("transfer = %+v, want the one file named", rep.Transfer)
 			}
-			for _, want := range []string{"`squirrel index pics`", "`squirrel restore pics --from hub --in-place`"} {
-				if got := rep.Transfer.FailedFiles[0].Message; !strings.Contains(got, want) {
-					t.Errorf("message %q lacks %s", got, want)
-				}
-			}
+			requireAdviceOnce(t, rep)
 			if got := p.durableOnHub(t); !slices.Equal(got, durable) {
 				t.Errorf("durable on the hub = %+v, want it unchanged at %+v", got, durable)
 			}
@@ -84,6 +81,41 @@ func TestSyncSendsOnlyWhatTheDiskHolds(t *testing.T) {
 				t.Errorf("the hub's run = (%q, %v), want partial", run.Status, err)
 			}
 		})
+	}
+}
+
+// TestSyncGivesTheAdviceOnce pins that the commands which deal with left-out
+// files come once per sync, however many files are left out.
+func TestSyncGivesTheAdviceOnce(t *testing.T) {
+	p := newDroppedPair(t)
+	p.send(t, firstVersion)
+	for _, rel := range []string{"one", "two"} {
+		writeFile(t, filepath.Join(p.laptopVol.Path, rel), "indexed, never sent")
+	}
+	p.indexLaptop(t)
+	for _, rel := range []string{"one", "two"} {
+		remove(t, filepath.Join(p.laptopVol.Path, rel))
+	}
+
+	rep, err := p.push()
+	if err != nil || rep.Transfer.Errors != 2 {
+		t.Fatalf("sync = (%+v, %v), want two files left out", rep.Transfer, err)
+	}
+	requireAdviceOnce(t, rep)
+	for _, f := range rep.Transfer.FailedFiles {
+		if strings.Contains(f.Message, "squirrel") {
+			t.Errorf("%s: message %q repeats the advice", f.Object, f.Message)
+		}
+	}
+}
+
+func requireAdviceOnce(t *testing.T, rep squirrelsync.Report) {
+	t.Helper()
+	all := strings.Join(rep.Warnings, "\n")
+	for _, want := range []string{"`squirrel index pics`", "`squirrel restore pics --from hub --in-place`"} {
+		if strings.Count(all, want) != 1 {
+			t.Errorf("warnings = %q, want %s once", rep.Warnings, want)
+		}
 	}
 }
 

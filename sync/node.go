@@ -439,11 +439,20 @@ func (d *nodeSyncDriver) phasePlan() (syncproto.PlanResponse, error) {
 		return syncproto.PlanResponse{}, fmt.Errorf("collect index entries: %w", err)
 	}
 	entries = slices.DeleteFunc(entries, d.leaveOut)
+	d.adviseOnLeftOut()
 	d.planned = plannedContentByPath(entries)
 	return d.client.plan(d.ctx, syncproto.PlanRequest{
 		ReceiverRunID: d.receiverRunID,
 		Entries:       entries,
 	})
+}
+
+// adviseOnLeftOut says once what to do about the files leaveOut named.
+func (d *nodeSyncDriver) adviseOnLeftOut() {
+	if n := d.report.Transfer.Errors; n > 0 {
+		d.report.Warnings = append(d.report.Warnings, fmt.Sprintf("%d file(s) were not sent to %[3]s: run `squirrel index %[2]s` if you changed or deleted them on purpose, "+
+			"or `squirrel restore %[2]s --from %[3]s --in-place` if they should be there", n, d.vol.Name, d.node.Name))
+	}
 }
 
 // leaveOut reports whether this disk can't deliver e: no regular file there
@@ -463,8 +472,7 @@ func (d *nodeSyncDriver) leaveOut(e syncproto.IndexEntry) bool {
 			return false
 		}
 	}
-	recordRestoreFailure(d.report, e.Path, fmt.Errorf("not sent, this disk doesn't hold it as indexed: run `squirrel index %[1]s` if you changed or deleted it on purpose, "+
-		"or `squirrel restore %[1]s --from %[2]s --in-place` if it should be there", d.vol.Name, d.node.Name))
+	recordRestoreFailure(d.report, e.Path, errors.New("not sent, this disk doesn't hold it as indexed"))
 	return true
 }
 
