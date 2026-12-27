@@ -197,7 +197,8 @@ func (c *Counts) countFreed(ctx context.Context, s *store.Store, cfg *config.Con
 			continue
 		}
 		var recorded map[int64]bool
-		if d != nil && d.Type != "kopia" {
+		byRecords := d != nil && d.Type != "kopia"
+		if byRecords {
 			var err error
 			if recorded, err = s.ContentsRecordedOn(ctx, name, contents); err != nil {
 				return err
@@ -205,7 +206,7 @@ func (c *Counts) countFreed(ctx context.Context, s *store.Store, cfg *config.Con
 		}
 		for _, row := range freed {
 			held := recorded[row.ContentID]
-			if recorded == nil {
+			if !byRecords {
 				node, run := idx.Origin(row)
 				held = coverage.HoldsFreed(node, run, row)
 			}
