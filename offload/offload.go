@@ -207,6 +207,7 @@ func Offload(ctx context.Context, s *store.Store, root string, opts Options) (re
 	if err != nil {
 		return Report{}, err
 	}
+	a.dir = root
 
 	if opts.DryRun {
 		err := evaluateOnly(ctx, a, candidates, &report)

@@ -109,6 +109,9 @@ func (r *peerSyncRouter) heldByIndex(ctx context.Context, volumeID int64, files 
 		switch {
 		case store.IsNotFound(err):
 			answers[i] = notHeld("its index has no file at this path")
+			if fi, err := root.Lstat(f.Path); err == nil && fi.IsDir() {
+				answers[i] = notHeld(syncproto.HeldWhyFolder)
+			}
 		case err != nil:
 			return nil, fmt.Errorf("lookup %s: %w", f.Path, err)
 		case row.Status == store.StatusOffloaded:

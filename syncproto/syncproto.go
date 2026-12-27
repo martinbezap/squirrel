@@ -529,6 +529,9 @@ const HeldWhyFreeing = "it is offloading files of this volume itself"
 // receiver has its content at another path of the volume.
 const HeldWhyMoved = "it has the file at another path of the volume"
 
+// HeldWhyFolder is the Why of a path at which the receiver has a folder.
+const HeldWhyFolder = "it has a folder at this path"
+
 // ErrorResponse is the uniform error body. Mirrors agent's
 // errorResponse type but is exported so client-side decoding can name it.
 type ErrorResponse struct {

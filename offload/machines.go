@@ -2,14 +2,20 @@ package offload
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
+	"path"
+	"path/filepath"
 	"slices"
+	"syscall"
 
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
+	"github.com/mbertschler/squirrel/volmark"
 )
 
 // AskHeld asks one machine which of the requested files it still has on its
@@ -27,6 +33,7 @@ type asker struct {
 	volume   string
 	machines map[string]AskHeld
 	looks    map[string]Look
+	dir      string
 	// trusting leaves the records to decide alone.
 	trusting bool
 	// silent holds the refusal of each target that gave no answer, which is
@@ -74,17 +81,36 @@ func unrefused(target string, failures [][]Failure) []int {
 }
 
 // confirm asks target about the rows its records pass, and adds its refusal to
-// each of those it can't be counted on for.
+// each of those it can't be counted on for. It also asks about an empty folder
+// put into each of their folders: a target that sees one looks at that folder.
 func (a *asker) confirm(ctx context.Context, target string, rows []store.FileRow, out [][]Failure) error {
 	asked := unrefused(target, out)
 	if len(asked) == 0 {
 		return nil
 	}
+	probe := volmark.ProbePrefix + rand.Text()
 	req := syncproto.HeldRequest{Volume: a.volume}
 	for _, i := range asked {
 		req.Files = append(req.Files, syncproto.HeldFile{Path: rows[i].Path, Blake3Hex: hex.EncodeToString(rows[i].Blake3)})
 	}
+	probes := map[string]int{}
+	for _, i := range asked {
+		folder := path.Dir(rows[i].Path)
+		if _, listed := probes[folder]; !listed {
+			probes[folder] = len(req.Files)
+			req.Files = append(req.Files, syncproto.HeldFile{Path: path.Join(folder, probe), Blake3Hex: hex.EncodeToString(make([]byte, 32))})
+		}
+	}
 	answers, silent, err := heard(ctx, a, target, len(req.Files), noAnswerFailure, func() ([]syncproto.HeldAnswer, error) {
+		for _, entry := range req.Files[len(asked):] {
+			folder := filepath.Join(a.dir, entry.Path)
+			if err := os.Mkdir(folder, 0o700); err == nil {
+				defer func() { _ = os.Remove(folder) }()
+			} else if !errors.Is(err, os.ErrExist) && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) &&
+				!errors.Is(err, os.ErrPermission) && !errors.Is(err, syscall.EROFS) {
+				return nil, fmt.Errorf("this machine can't make an empty folder beside the file: %w", err)
+			}
+		}
 		return a.machines[target](ctx, req)
 	})
 	if err != nil {
@@ -94,6 +120,8 @@ func (a *asker) confirm(ctx context.Context, target string, rows []store.FileRow
 		switch {
 		case silent != nil:
 			out[i] = append(out[i], *silent)
+		case answers[probes[path.Dir(rows[i].Path)]].Why == syncproto.HeldWhyFolder:
+			out[i] = append(out[i], sameFolderFailure(target))
 		case !answers[n].Held:
 			out[i] = append(out[i], notHeldFailure(target, answers[n].Why))
 		}
@@ -136,6 +164,12 @@ func notHeldFailure(target, why string) Failure {
 		f.Advice = fmt.Sprintf(`run offload again when that has ended; if %s runs none, its endpoint leads to this machine, or a stopped run is open there (see "squirrel runs fail")`, target)
 	}
 	return f
+}
+
+func sameFolderFailure(target string) Failure {
+	return Failure{Target: target, Kind: FailureNotHeld, Detail: "it has the empty folder made next to the file",
+		Summary: fmt.Sprintf("%s looks at this very folder, so it is no second copy and nothing is freed on it", target),
+		Advice:  fmt.Sprintf("give %s or this machine a folder of its own", target)}
 }
 
 // noAnswerFailure tells a machine that can't be reached from one that answers

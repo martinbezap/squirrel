@@ -12,6 +12,7 @@ import (
 
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
+	"github.com/mbertschler/squirrel/volmark"
 )
 
 // pushedToT1 indexes the files and records a verified push of them to the
@@ -114,7 +115,9 @@ func TestBatchIsAskedRightBeforeItsFilesGo(t *testing.T) {
 		"t1": func(ctx context.Context, req syncproto.HeldRequest) ([]syncproto.HeldAnswer, error) {
 			var batch, left string
 			for _, f := range req.Files {
-				batch += f.Path
+				if !strings.Contains(f.Path, volmark.ProbePrefix) {
+					batch += f.Path
+				}
 			}
 			for _, n := range names {
 				if _, err := os.Lstat(filepath.Join(root, n)); err == nil {
@@ -150,14 +153,14 @@ func TestOnlyMachinesAreAsked(t *testing.T) {
 			},
 			"t1": func(_ context.Context, req syncproto.HeldRequest) ([]syncproto.HeldAnswer, error) {
 				asked = append(asked, req.Files...)
-				return []syncproto.HeldAnswer{{Why: "gone"}}, nil
+				return []syncproto.HeldAnswer{{Why: "gone"}, {}}, nil
 			},
 		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(asked) != 1 || asked[0].Path != "a.txt" {
+	if len(asked) != 2 || asked[0].Path != "a.txt" || !strings.HasPrefix(asked[1].Path, volmark.ProbePrefix) {
 		t.Errorf("t1 was asked about %+v, want only the file its records pass", asked)
 	}
 	var refused []string

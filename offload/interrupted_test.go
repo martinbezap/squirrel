@@ -125,7 +125,7 @@ func offloadWithLastCheck(ctx context.Context, t *testing.T, s *store.Store, roo
 		t.Fatal(err)
 	}
 	var report Report
-	a := &asker{gate: g, volume: volName, machines: holdsAll("t1"), silent: map[string]Failure{}}
+	a := &asker{gate: g, volume: volName, machines: holdsAll("t1"), silent: map[string]Failure{}, dir: root}
 	err = offloadFiles(ctx, a, root, runID, candidates, &report)
 	return report, err
 }

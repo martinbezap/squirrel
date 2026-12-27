@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -448,7 +449,7 @@ func (i *indexer) enterDir(path string) error {
 		i.sendErr(fmt.Errorf("look up the run of %s: %w", path, err))
 		return filepath.SkipDir
 	}
-	if received {
+	if received || strings.HasPrefix(filepath.Base(path), volmark.ProbePrefix) {
 		return filepath.SkipDir
 	}
 	return nil

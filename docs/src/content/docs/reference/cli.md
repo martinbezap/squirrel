@@ -548,9 +548,9 @@ Right before it frees files, offload
 for what it is about to rely on, and
 [asks each required node](/squirrel/guides/offloading/#a-required-node-is-asked)
 which of the files it still has. It frees nothing on the proof of a destination
-it can't look at or one that lies inside the folder, of a node it can't reach, or
-of a node that has an offload of the volume open itself. So a destination has to
-be mounted or reachable for offload.
+it can't look at or one that lies inside the folder, of a node it can't reach or
+that looks at this very folder, or of a node that has an offload of the volume
+open itself. So a destination has to be mounted or reachable for offload.
 Its run stays open while its process works: neither a starting
 [agent](/squirrel/guides/agent/#orphaned-runs-are-reaped-at-startup) nor
 [`squirrel runs fail`](#squirrel-runs-fail) ends it.

@@ -15,6 +15,7 @@ import (
 	"github.com/mbertschler/squirrel/offload"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
+	"github.com/mbertschler/squirrel/volmark"
 )
 
 // requiringNas is a laptop that requires nas before it frees a file, asks it
@@ -187,6 +188,26 @@ func TestOffloadFreesNothingWhenTheAddressLeadsBackHere(t *testing.T) {
 
 	if f := p.requireRefusal(t, offload.FailureNotHeld); f.Detail != syncproto.HeldWhyFreeing {
 		t.Errorf("why = %q, want %q", f.Detail, syncproto.HeldWhyFreeing)
+	}
+}
+
+// TestOffloadKeepsFileWhenThePeersFolderIsThisOne: the folder of nas is a link
+// to the laptop's, so nas finds the very file that is about to go.
+func TestOffloadKeepsFileWhenThePeersFolderIsThisOne(t *testing.T) {
+	p := requiringNas(t)
+	link := &config.Volume{Name: "pics", Path: filepath.Join(t.TempDir(), "pics")}
+	if err := os.Symlink(p.lapVol.Path, link.Path); err != nil {
+		t.Fatal(err)
+	}
+	nas := openStoreWithName(t, filepath.Join(t.TempDir(), "same.db"), "nas")
+	indexPics(t, nas, link)
+	p.machines["nas"] = HeldAsker(serveNode(t, "nas", nas, &config.Config{Volumes: map[string]*config.Volume{"pics": link}}))
+
+	if f := p.requireRefusal(t, offload.FailureNotHeld); !strings.Contains(f.Summary, "looks at this very folder") {
+		t.Errorf("refusal = %q, want the same folder", f.Summary)
+	}
+	if left, err := filepath.Glob(filepath.Join(p.lapVol.Path, volmark.ProbePrefix+"*")); err != nil || len(left) != 0 {
+		t.Errorf("probe folders left: %v, %v", left, err)
 	}
 }
 

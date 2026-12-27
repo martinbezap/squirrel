@@ -27,7 +27,10 @@ new row inserted; the old hash is never rewritten in place. This is the
 
 A folder's `path` may itself be a symlink. Symlinks inside it are skipped, and so
 are files named `.squirrel-restore-<digits>`, the temporary files of an
-interrupted [restore](/squirrel/guides/restore/).
+interrupted [restore](/squirrel/guides/restore/). Folders whose name starts with
+`.squirrel-probe-` are skipped too:
+[offload](/squirrel/guides/offloading/#a-required-node-is-asked) makes them for
+the time of a question.
 
 ## Flags
 

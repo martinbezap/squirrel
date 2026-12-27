@@ -64,9 +64,9 @@ path    = "~/photos"
 sync_to = ["hub"]
 ```
 
-Give the laptop a folder of its own. Where its `~/photos` is the hub's folder,
-over a network share or through a link, `offload` deletes the hub's own files,
-because the hub finds the very file that is about to go.
+Give each machine a folder of its own, neither one inside the other. `offload`
+frees nothing where the hub looks at the laptop's own folder, over a network share
+or through a link, [with exceptions](/squirrel/guides/offloading/#a-required-node-is-asked).
 
 ## 3. Pair them, on the hub
 

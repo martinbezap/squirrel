@@ -12,7 +12,7 @@ removed here to free up space, and held by those targets.
 ```sh
 squirrel offload pictures 2019/             # a subtree
 squirrel offload pictures --older-than 90d  # by age (indexed mtime)
-squirrel offload pictures . --dry-run       # report the gate decisions, touch nothing
+squirrel offload pictures . --dry-run       # report the gate decisions, delete nothing
 ```
 
 Selectors are volume-relative paths/prefixes plus `--older-than` (combinable);
@@ -278,10 +278,19 @@ as gone. The answer covers the node's own disk and holds for the moment it is
 given. A node that doesn't require this machine can start its own offload at any
 time afterwards, and free the same file on the proof of its own targets.
 
-The node needs files of its own. When its folder is the one on this machine,
-reached over a network share or through a link, it answers for the very file that
-offload is about to delete. Offload can't notice that, so it deletes the node's
-own file.
+The node needs files of its own. Where its folder is the one on this machine,
+reached over a network share or through a link, it would answer for the very file
+that offload is about to delete. So while it asks, offload keeps an empty folder
+with a random name next to the files, and asks the node about that name too. A
+node that finds it looks at the same folder, and the files stay. A leftover
+`.squirrel-probe-…` folder comes from an offload that was killed, and you can
+delete it.
+
+Offload can't notice it with
+[`--dangerously-trust-last-sync`](#trusting-the-last-sync) or with an older
+squirrel on the node, and not where a file sync service passes deletions on
+between the two machines' folders. Keep each machine's folder outside the other's
+too: a folder inside the other one isn't always noticed.
 
 While the node has an offload of the volume open, it confirms no file, so two
 machines that require each other keep a copy when both offload at once. The
@@ -291,12 +300,14 @@ which its agent ends at its next start and
 A real run also gets that answer when the node's `endpoint` leads to the asking
 machine itself.
 
-A node that can't be reached, or gives no answer, frees nothing.
+A node that can't be reached, or gives no answer, frees nothing. The same holds
+when this machine can't make one of the empty folders, for example on a full
+disk, and the refusal's `coordinates` line says so.
 
-The question only reads. `--dry-run` asks it in the same way and writes nothing
-on either machine. [`squirrel status`](/squirrel/reference/cli/#squirrel-status)
-counts what is offloadable from this machine's records, so offload can free less
-than it shows.
+On the node the question only reads. `--dry-run` asks it in the same way: it makes
+and removes the empty folders too, and writes nothing else on either machine.
+[`squirrel status`](/squirrel/reference/cli/#squirrel-status) counts what is
+offloadable from this machine's records, so offload can free less than it shows.
 
 ## Trusting the last sync
 

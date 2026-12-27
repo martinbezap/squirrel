@@ -29,6 +29,9 @@ const MarkerName = ".squirrel-volume"
 // the marker, and the next Write replaces it.
 const TempName = MarkerName + ".tmp"
 
+// ProbePrefix starts the name of the empty folders an offload makes for a moment.
+const ProbePrefix = ".squirrel-probe-"
+
 // Marker is the parsed contents of a .squirrel-volume file. Volume
 // is the only field consulted for validation; Node and CreatedAt are
 // forensic metadata so an operator inspecting the marker later can
