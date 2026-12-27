@@ -358,10 +358,11 @@ line under the block, and holds the volume at amber:
 A destination holds a file when a verified record there counts for
 [`offload`](#squirrel-offload). A machine holds it when a sync of the whole
 folder there, from this machine, ran while the file was here, as above. That is
-this machine's record of the sync, so a file deleted on the other machine since then still counts. A file on
-this machine with the same content counts too. A copy that
-[`verify ack`](#squirrel-verify-ack) accepted as lost doesn't, so the line stays
-until the file is back in the folder, or somewhere that holds it counts again.
+this machine's record of the sync, so a file deleted on the other machine since
+then still counts. A file on this machine with the same content counts too. A
+copy that [`verify ack`](#squirrel-verify-ack) accepted as lost doesn't, so the
+line stays until the file is back in the folder, or somewhere that holds it
+counts again.
 
 `LAST CHANGE` is when content there last moved as far as this machine knows.
 `LAST VERIFIED` is when the copies there were last checked. For a destination
