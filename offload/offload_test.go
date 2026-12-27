@@ -775,18 +775,3 @@ func TestOffloadUnindexedVolumeRefused(t *testing.T) {
 		t.Fatalf("err = %v, want unindexed refusal", err)
 	}
 }
-
-func TestCleanSelectors(t *testing.T) {
-	got, err := cleanSelectors([]string{"a/b/", "./c", ".", "./"})
-	if err != nil {
-		t.Fatalf("cleanSelectors: %v", err)
-	}
-	if len(got) != 4 || got[0] != "a/b" || got[1] != "c" || got[2] != "." || got[3] != "." {
-		t.Fatalf("cleaned = %v, want [a/b c . .]", got)
-	}
-	for _, bad := range []string{"", "/abs/path", "../escape", "a/../../b", "a/..", "b/c/../.."} {
-		if _, err := cleanSelectors([]string{bad}); err == nil {
-			t.Fatalf("cleanSelectors(%q) succeeded, want refusal", bad)
-		}
-	}
-}

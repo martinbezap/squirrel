@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/pathselect"
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -90,20 +91,15 @@ func Unheld(ctx context.Context, s *store.Store, opts UnheldOptions) ([]UnheldFi
 // Named returns the files that paths select, which match as the paths of an
 // offload do. A path that selects none of files is an error.
 func Named(files []store.FileRow, paths []string) ([]store.FileRow, error) {
-	selectors, err := cleanSelectors(paths)
+	selectors, err := pathselect.Clean(paths)
 	if err != nil {
 		return nil, err
 	}
-	selects := func(f store.FileRow, among []string) bool {
-		_, ok := matchSelector(f.Path, among)
-		return ok
+	named, missed := pathselect.Pick(selectors, files, func(f store.FileRow) string { return f.Path })
+	if len(missed) > 0 {
+		return nil, fmt.Errorf("no offloaded file without a proven copy is at %s, so nothing was changed", missed[0])
 	}
-	for _, sel := range selectors {
-		if !slices.ContainsFunc(files, func(f store.FileRow) bool { return selects(f, []string{sel}) }) {
-			return nil, fmt.Errorf("no offloaded file without a proven copy is at %s, so nothing was changed", sel)
-		}
-	}
-	return slices.DeleteFunc(slices.Clone(files), func(f store.FileRow) bool { return !selects(f, selectors) }), nil
+	return named, nil
 }
 
 // freedRows returns the offloaded rows in path order, and their contents.
