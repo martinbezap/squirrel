@@ -181,6 +181,11 @@ func Offload(ctx context.Context, s *store.Store, root string, opts Options) (re
 		return Report{}, err
 	}
 	if !opts.DryRun {
+		offloads, err := s.LockOffloads(true)
+		if err != nil {
+			return Report{}, fmt.Errorf("offload of %s refused: %w", opts.Name, err)
+		}
+		defer func() { _ = offloads.Close() }()
 		folder, err := s.LockOffload(vol.ID)
 		if err != nil {
 			return Report{}, fmt.Errorf("offload of %s refused: %w", opts.Name, err)

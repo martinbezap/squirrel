@@ -21,7 +21,7 @@ var ErrSyncLocked = errors.New("a sync of this volume to this destination holds 
 // them, which neither can hold.
 func (s *Store) LockSync(volume, destination string) (io.Closer, error) {
 	pair := blake3.Sum256([]byte(volume + "/" + destination))
-	lock, held, err := s.lockBeside(fmt.Sprintf("sync-%x", pair[:8]))
+	lock, held, err := s.lockBeside(fmt.Sprintf("sync-%x", pair[:8]), false)
 	if err != nil {
 		return nil, fmt.Errorf("take the sync lock of %q at %q: %w", volume, destination, err)
 	}

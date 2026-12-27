@@ -134,8 +134,8 @@ func runDestinationReset(cmd *cobra.Command, name string, flags resetFlags) erro
 	return nil
 }
 
-// holdDestination keeps checks of the destination, mirror syncs to it and
-// offloads, which rely on its records, out until release.
+// holdDestination keeps every offload, which relies on a destination's records,
+// checks of this one and mirror syncs to it out until release.
 func holdDestination(ctx context.Context, s *store.Store, name string) (release func(), err error) {
 	volumes, err := s.ListVolumes(ctx)
 	if err != nil {
@@ -158,14 +158,14 @@ func holdDestination(ctx context.Context, s *store.Store, name string) (release 
 	}
 	check, err := s.LockVerify(name)
 	err = take("a check of this destination is running", store.ErrVerifyRunning, check, err)
+	if err == nil {
+		offloads, lockErr := s.LockOffloads(false)
+		err = take("an offload or another destination reset is running", store.ErrOffloadsHeld, offloads, lockErr)
+	}
 	for _, v := range volumes {
 		if err == nil {
-			folder, lockErr := s.LockOffload(v.ID)
-			err = take(fmt.Sprintf("an offload of volume %q is running, or another destination reset", v.Name), store.ErrOffloadRunning, folder, lockErr)
-		}
-		if err == nil {
 			tree, lockErr := s.LockSync(v.Name, name)
-			err = take(fmt.Sprintf("a sync of volume %q to it is running", v.Name), store.ErrSyncLocked, tree, lockErr)
+			err = take(fmt.Sprintf("a sync of volume %q to it is running (if it is the agent and the disk hung, restart the agent)", v.Name), store.ErrSyncLocked, tree, lockErr)
 		}
 	}
 	if err != nil {

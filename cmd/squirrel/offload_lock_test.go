@@ -56,3 +56,29 @@ func TestCLILeavesAWorkingOffloadItsRecord(t *testing.T) {
 		t.Errorf("runs fail once the process is gone = %q", out)
 	}
 }
+
+// TestAResetLetsTheRunOfADeadOffloadBeEnded: a reset holds the offloads out
+// without taking the lock that says a folder's offload still works.
+func TestAResetLetsTheRunOfADeadOffloadBeEnded(t *testing.T) {
+	db := filepath.Join(t.TempDir(), "index.db")
+	s, err := store.Open(db)
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	defer func() { _ = s.Close() }()
+	vol, err := s.CreateVolume(t.Context(), "pics", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	runID, _, err := s.BeginOffloadRunIfClear(t.Context(), vol.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release, err := holdDestination(t.Context(), s, "backup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+
+	runCLI(t, "--db", db, "runs", "fail", strconv.FormatInt(runID, 10))
+}

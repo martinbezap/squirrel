@@ -123,7 +123,7 @@ func TestCommandsRefuseBesideAWorkingOffload(t *testing.T) {
 	held := holdOffload(t, m.cfgPath, db)
 	config := []string{"--config", m.cfgPath}
 	refusals := map[string][][]string{
-		`refusing to reset "backup": an offload of volume "docs" is running, or another destination reset; wait until it has ended, or end its process, then run this command again`: {
+		`refusing to reset "backup": an offload or another destination reset is running; wait until it has ended, or end its process, then run this command again`: {
 			{"destination", "reset", "backup", "--yes"},
 			{"destination", "reset", "backup", "--yes", "--forget-offloaded"},
 		},
@@ -272,7 +272,7 @@ func TestResetRefusesBesideARunningSync(t *testing.T) {
 
 	out, err := runAnyway(reset)
 
-	want := `refusing to reset "backup": a sync of volume "photos" to it is running; wait until it has ended, or end its process, then run this command again`
+	want := `refusing to reset "backup": a sync of volume "photos" to it is running (if it is the agent and the disk hung, restart the agent); wait until it has ended, or end its process, then run this command again`
 	if err == nil || err.Error() != want {
 		t.Errorf("reset beside a sync = %v\n%s", err, out)
 	}
@@ -283,6 +283,32 @@ func TestResetRefusesBesideARunningSync(t *testing.T) {
 		t.Fatal(err)
 	}
 	runCLI(t, reset...)
+}
+
+// TestResetKeepsOutAnOffloadOfAFolderAddedSinceItStarted: the folder is not
+// among those the reset found, and the reset still clears its records.
+func TestResetKeepsOutAnOffloadOfAFolderAddedSinceItStarted(t *testing.T) {
+	m := newMachine(t, "layout = \"mirror\"\n", "docs", "late")
+	runCLI(t, "--config", m.cfgPath, "index", "docs")
+	s, err := store.Open(filepath.Join(m.home, "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	release, err := holdDestination(t.Context(), s, "backup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	runCLI(t, "--config", m.cfgPath, "index", "late")
+	runCLI(t, "--config", m.cfgPath, "sync", "late", "--init")
+
+	out, err := runAnyway([]string{"--config", m.cfgPath, "offload", "late", "."})
+
+	want := "offload of late refused: a destination reset is running; wait until it has ended, or end its process, then run this command again"
+	if err == nil || err.Error() != want {
+		t.Errorf("offload beside a reset = %v\n%s", err, out)
+	}
 }
 
 // TestRestoreThroughASymlinkRefusesBesideAWorkingOffload: the offload opened the

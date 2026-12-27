@@ -7,13 +7,28 @@ import (
 )
 
 // ErrOffloadRunning reports that another holder has the folder's offload lock.
-var ErrOffloadRunning = errors.New("an offload of this folder is already running, or a destination reset, which holds every folder")
+var ErrOffloadRunning = errors.New("an offload of this folder is already running")
+
+// ErrOffloadsHeld reports that the lock over all offloads is taken: for an
+// offload by a destination reset, for a reset by an offload or another reset.
+var ErrOffloadsHeld = errors.New("a destination reset is running; wait until it has ended, or end its process, then run this command again")
+
+// LockOffloads takes the lock over all offloads, which the working ones share
+// and a destination reset holds alone, until the returned lock is closed or the
+// process ends. It returns ErrOffloadsHeld at once where it can't.
+func (s *Store) LockOffloads(shared bool) (io.Closer, error) {
+	lock, held, err := s.lockBeside("offloads", shared)
+	if held {
+		return nil, ErrOffloadsHeld
+	}
+	return lock, err
+}
 
 // LockOffload reserves a volume's folder for one offload until the returned
 // lock is closed or the process ends, however it ends. It returns
 // ErrOffloadRunning at once where the folder is held.
 func (s *Store) LockOffload(volumeID int64) (io.Closer, error) {
-	lock, held, err := s.lockBeside(fmt.Sprintf("offload-%d", volumeID))
+	lock, held, err := s.lockBeside(fmt.Sprintf("offload-%d", volumeID), false)
 	if err != nil {
 		return nil, fmt.Errorf("take the offload lock: %w", err)
 	}

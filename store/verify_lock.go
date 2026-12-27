@@ -15,7 +15,7 @@ var ErrVerifyRunning = errors.New("another check of this destination is running"
 // LockVerify reserves the destination for one verify pass until the returned
 // lock is closed or the process ends, however it ends.
 func (s *Store) LockVerify(destination string) (io.Closer, error) {
-	lock, held, err := s.lockBeside(fmt.Sprintf("verify-%x", destination))
+	lock, held, err := s.lockBeside(fmt.Sprintf("verify-%x", destination), false)
 	if err != nil {
 		return nil, fmt.Errorf("take the check lock of %q: %w", destination, err)
 	}
@@ -29,12 +29,12 @@ func (s *Store) LockVerify(destination string) (io.Closer, error) {
 // <database>.<name>.lock without waiting, and reports whether another open file
 // holds it. That file stays: removing it would let a second holder lock a new
 // one beside a holder of the old.
-func (s *Store) lockBeside(name string) (lock io.Closer, held bool, err error) {
+func (s *Store) lockBeside(name string, shared bool) (lock io.Closer, held bool, err error) {
 	database, err := filepath.EvalSymlinks(s.path)
 	if err != nil {
 		return nil, false, fmt.Errorf("resolve the database path: %w", err)
 	}
-	return lockFile(database+"."+name+".lock", false)
+	return lockFile(database+"."+name+".lock", shared)
 }
 
 // lockFile is lockBeside for the lock file at path. A shared lock holds beside
