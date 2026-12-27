@@ -245,9 +245,8 @@ func failedObjects(rep squirrelsync.Report) []string {
 	return failed
 }
 
-// The two tests below meet a case-insensitive file system where the test runs on
-// one, as on macOS.
-
+// TestACaseOnlyRenameIsNothingInTheWay meets a case-insensitive file system
+// where the test runs on one, as on macOS.
 func TestACaseOnlyRenameIsNothingInTheWay(t *testing.T) {
 	p := newDroppedPair(t)
 	p.laptopHas(t, map[string]string{"Trip/Photo.txt": "a photo", "Trip/Other.txt": "another"})
@@ -262,31 +261,4 @@ func TestACaseOnlyRenameIsNothingInTheWay(t *testing.T) {
 	p.requireSenders(t, "trip/photo.txt", "a photo")
 	p.requireSenders(t, "trip/other.txt", "another, edited")
 	p.requireNothingToDo(t)
-}
-
-func TestASwapUnderAnotherSpellingUnlistsWhatItMoves(t *testing.T) {
-	for name, swap := range map[string]struct {
-		before, after map[string]string
-		gone          string
-	}{
-		"a folder for a file": {before: map[string]string{"Notes": "one file"}, after: map[string]string{"notes/x.txt": "file x"}, gone: "Notes"},
-		"a file for a folder": {before: map[string]string{"Notes/x.txt": "file x"}, after: map[string]string{"notes": "one file"}, gone: "Notes"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			p := newDroppedPair(t)
-			p.laptopHas(t, swap.before)
-			p.pushOK(t)
-			p.laptopSwaps(t, swap.gone, swap.after)
-
-			rep := p.pushOK(t)
-
-			if len(rep.NodeConflicts) != 0 {
-				t.Errorf("conflicts = %+v, want none", rep.NodeConflicts)
-			}
-			for rel, content := range swap.after {
-				p.requireSenders(t, rel, content)
-			}
-			p.requireRowsStandThere(t)
-		})
-	}
 }

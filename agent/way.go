@@ -71,12 +71,10 @@ func (r *peerSyncRouter) clearPath(ctx context.Context, sess *peerSession, rel s
 			return nil
 		case err != nil:
 			return err
-		case info.IsDir() && at == rel, info.Mode().IsRegular() && at != rel:
-			spelled, err := spelledOnDisk(sess.volume.Path, at)
-			if err != nil || info.IsDir() {
-				return cmp.Or(err, r.moveFolderAside(ctx, sess, spelled, entry))
-			}
-			return r.moveAside(ctx, sess, spelled, entry)
+		case info.IsDir() && at == rel:
+			return r.moveFolderAside(ctx, sess, at, entry)
+		case info.Mode().IsRegular() && at != rel:
+			return r.moveAside(ctx, sess, at, entry)
 		case !info.IsDir() && !info.Mode().IsRegular():
 			if target, err := os.Stat(abs); at == rel || err != nil || !target.IsDir() {
 				return &fs.PathError{Op: "clear", Path: at, Err: errors.New("neither a file nor a folder")}
@@ -145,23 +143,4 @@ func (r *peerSyncRouter) keepAside(ctx context.Context, sess *peerSession, rel s
 		return err
 	}
 	return r.keepAsConflict(ctx, sess, rel, nil, kept, priorProvenance(listed.priorRow))
-}
-
-// spelledOnDisk is rel as the folders spell it. A file system which ignores case
-// finds a file under other spellings too, which no row of it has.
-func spelledOnDisk(root, rel string) (string, error) {
-	spelled := ""
-	for part := range strings.SplitSeq(rel, "/") {
-		names, err := os.ReadDir(filepath.Join(root, spelled))
-		if err != nil {
-			return "", err
-		}
-		if !slices.ContainsFunc(names, func(e fs.DirEntry) bool { return e.Name() == part }) {
-			if i := slices.IndexFunc(names, func(e fs.DirEntry) bool { return strings.EqualFold(e.Name(), part) }); i >= 0 {
-				part = names[i].Name()
-			}
-		}
-		spelled = path.Join(spelled, part)
-	}
-	return spelled, nil
 }
