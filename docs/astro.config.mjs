@@ -6,7 +6,7 @@ import starlight from "@astrojs/starlight";
 export default defineConfig({
   // GitHub Pages project site. If you later serve the docs from a custom
   // domain or the repository root, set `site` to that origin and `base` to "/".
-  site: "https://mbertschler.github.io",
+  site: "https://martinbezap.github.io",
   base: "/squirrel",
   integrations: [
     starlight({
@@ -17,12 +17,12 @@ export default defineConfig({
         {
           icon: "github",
           label: "GitHub",
-          href: "https://github.com/mbertschler/squirrel",
+          href: "https://github.com/martinbezap/squirrel",
         },
       ],
       editLink: {
         baseUrl:
-          "https://github.com/mbertschler/squirrel/edit/main/docs/",
+          "https://github.com/martinbezap/squirrel/edit/main/docs/",
       },
       lastUpdated: true,
       tableOfContents: { minHeadingLevel: 2, maxHeadingLevel: 3 },
@@ -31,6 +31,7 @@ export default defineConfig({
           label: "Start Here",
           items: [
             { label: "Introduction", link: "/" },
+            { label: "How Squirrel works", link: "/start/how-it-works/" },
             { label: "The core principle", link: "/start/principle/" },
             { label: "Installation", link: "/start/install/" },
             { label: "Quickstart", link: "/start/quickstart/" },
