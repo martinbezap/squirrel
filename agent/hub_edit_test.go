@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/zeebo/blake3"
 
@@ -232,6 +233,40 @@ func TestResendOverAnUnchangedOrMissingFileKeepsNothing(t *testing.T) {
 	p.requireKept(t)
 	p.requireNamed(t)
 	p.requireHubDigests(t)
+}
+
+// TestFileCopiedByHandAheadOfItsUploadGetsTheSendersTime pins that a file which
+// holds the sender's content when its upload arrives ends with the time the hub
+// lists, at both paths which the one upload serves.
+func TestFileCopiedByHandAheadOfItsUploadGetsTheSendersTime(t *testing.T) {
+	p := newDroppedPair(t)
+	paths := []string{"a.txt", "b/b.txt"}
+	p.laptopHas(t, map[string]string{paths[0]: firstVersion, paths[1]: firstVersion})
+	p.onHub(atContent, func() {
+		for _, rel := range paths {
+			writeTree(t, p.hubVol.Path, rel, firstVersion)
+			earlier := time.Now().Add(-time.Hour)
+			if err := os.Chtimes(filepath.Join(p.hubVol.Path, rel), earlier, earlier); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+
+	p.pushOK(t)
+
+	for _, rel := range paths {
+		p.requireSenders(t, rel, firstVersion)
+		info, err := os.Stat(filepath.Join(p.hubVol.Path, rel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		row, err := p.hub.GetByPath(context.Background(), p.hubVolumeID(t), rel)
+		if err != nil || row.MtimeNs != info.ModTime().UnixNano() {
+			t.Errorf("%s has the time %d, the hub lists %d (%v)", rel, info.ModTime().UnixNano(), row.MtimeNs, err)
+		}
+	}
+	p.requireKept(t)
+	p.requireNamed(t)
 }
 
 // TestCopyFromAnEditedFileIsNoConflict pins that the hub publishes no copy of a

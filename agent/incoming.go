@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -33,8 +34,7 @@ func createTemp(incoming, dstDir, pattern string) (*os.File, error) {
 	return os.CreateTemp(incoming, pattern)
 }
 
-// placement calls rename once what stands at the destination may be replaced,
-// and skips it where the content is there already.
+// placement calls rename once what stands at the destination may be replaced.
 type placement func(rename func() error) error
 
 // publishTemp renames the finished temporary file onto dstAbs as place allows.
@@ -47,21 +47,20 @@ func publishTemp(tmpPath, dstAbs string, mtimeNs int64, place placement) error {
 		return renamed
 	})
 	if isCrossDevice(renamed) {
-		err = copyFileToPath(tmpPath, dstAbs, filepath.Dir(dstAbs), mtimeNs, nil, place)
+		if err = copyFileToPath(tmpPath, dstAbs, filepath.Dir(dstAbs), mtimeNs, nil, place); err == nil {
+			err = os.Remove(tmpPath)
+		}
 	}
 	if err != nil {
 		return fmt.Errorf("rename temp: %w", err)
-	}
-	// The temporary file is still there if it was copied over or place had no
-	// use for it.
-	if err := os.Remove(tmpPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("remove temp: %w", err)
 	}
 	return nil
 }
 
 // placeAt is how the sender's version of rel is put into its place: a file there
 // with other content is an edit on this machine and is kept as a conflict first.
+// One with the sender's content is replaced too, for the time the index records,
+// and looked at again if it was written to while it was hashed.
 func (r *peerSyncRouter) placeAt(ctx context.Context, sess *peerSession, rel string) placement {
 	ctx = context.WithoutCancel(ctx)
 	abs, entry := filepath.Join(sess.volume.Path, rel), sess.dispositions[rel]
@@ -77,18 +76,17 @@ func (r *peerSyncRouter) placeAt(ctx context.Context, sess *peerSession, rel str
 				return err
 			}
 			digest, size, err := rehashOnDisk(abs)
-			if errors.Is(err, os.ErrNotExist) {
+			now, gone := os.Lstat(abs)
+			switch equal := bytesEqual(digest, entry.blake3); {
+			case gone != nil || equal && (now.Size() != info.Size() || !now.ModTime().Equal(info.ModTime())):
 				continue
-			}
-			if err != nil || bytesEqual(digest, entry.blake3) {
+			case err != nil:
 				return err
+			case equal:
+				return rename()
 			}
-			same, err := sameDevice(filepath.Dir(abs), sess.volume.Path)
-			if err != nil {
-				return err
-			}
-			if !same {
-				return fmt.Errorf("%s was edited here and lies on another disk than %s: move it away and sync again", rel, ConflictsDirName)
+			if same, err := sameDevice(filepath.Dir(abs), sess.volume.Path); err != nil || !same {
+				return cmp.Or(err, fmt.Errorf("%s was edited here and lies on another disk than %s: move it away and sync again", rel, ConflictsDirName))
 			}
 			row := sess.row("", entry)
 			row.Blake3, row.SizeBytes, row.MtimeNs = digest, size, info.ModTime().UnixNano()
