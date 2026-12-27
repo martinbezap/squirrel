@@ -90,6 +90,11 @@ func resolveDestination(name string, raw map[string]any) (*Destination, error) {
 	if err != nil {
 		return nil, err
 	}
+	if typ != "sftp" && (root == "~" || strings.HasPrefix(root, "~/")) {
+		if root, err = expandPath(root); err != nil {
+			return nil, err
+		}
+	}
 	layout, err := resolveLayout(raw, typ)
 	if err != nil {
 		return nil, err

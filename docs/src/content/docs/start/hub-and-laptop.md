@@ -41,7 +41,7 @@ path    = "~/photos"
 sync_to = ["backup"]
 [destinations.backup]
 type = "local"
-root = "/mnt/backup/squirrel"   # a full path: ~ does not work here
+root = "/mnt/backup/squirrel"
 # nothing else checks it: no folder here has it in offload_requires
 verify_every = "168h"
 ```
