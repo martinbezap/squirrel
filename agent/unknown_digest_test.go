@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"strconv"
 	"testing"
 )
 
@@ -27,7 +26,7 @@ func TestStoppedPlanFillsTheDigests(t *testing.T) {
 	ctx := context.Background()
 	f := newPreStageFixture(t)
 	f.seedLocalWrite(t, ctx, "big/doc.md", []byte(firstVersion))
-	f.seedLocalWrite(t, ctx, ConflictsDirName+"/run-"+strconv.FormatInt(f.recvRun, 10)+"/big/doc.md", []byte("a row in the way"))
+	f.refuseNewRows(t)
 
 	if _, err := f.planOne(f.newSession(), "big/doc.md", secondVersion); err == nil {
 		t.Fatal("the plan went through")

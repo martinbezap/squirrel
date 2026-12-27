@@ -72,8 +72,8 @@ under any of them, since no push sends it:
 
 | Directory | Purpose |
 |---|---|
-| `.squirrel-history/run-<id>/` | Prior bytes of the files a sync run replaced on a [mirror](/squirrel/layouts/mirror/). |
-| `.squirrel-conflicts/run-<id>/` | The version a [peer sync](/squirrel/guides/peer-sync/#conflicts-and-the-contested-freeze) conflict preserved on the receiving machine. |
+| `.squirrel-history/run-<id>/` | Prior bytes of the files a sync run replaced on a [mirror](/squirrel/layouts/mirror/), or moved on a machine receiving a [peer sync](/squirrel/guides/peer-sync/). Where a receiving machine's `run-<id>/` already holds that path, as after its index was made anew, the file goes to `run-<id>-2/`, then `run-<id>-3/`. |
+| `.squirrel-conflicts/run-<id>/` | The version a [peer sync](/squirrel/guides/peer-sync/#conflicts-and-the-contested-freeze) conflict preserved on the receiving machine. A path already taken there gets `~2`, `~3` and so on. |
 | `.squirrel-index/` | Ride-along [index snapshots](/squirrel/configuration/index-snapshots/), and a mirror's receipts. |
 | `.squirrel-restore-history/run-<id>/` | Files displaced by an [`--in-place` restore](/squirrel/guides/restore/). Where `run-<id>/` already holds that path, the file goes to `run-<id>-2/`, then `run-<id>-3/`. |
 | `.squirrel-staging/` | In-flight writes, renamed onto their names once confirmed: `run-<id>/` on a destination, `incoming-<id>/` on a machine receiving a [peer sync](/squirrel/guides/peer-sync/). |

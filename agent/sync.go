@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/zeebo/blake3"
@@ -144,6 +145,30 @@ type peerSession struct {
 func (sess *peerSession) conflictPath(path string) string {
 	run := "run-" + strconv.FormatInt(sess.receiverRunID, 10)
 	return filepath.ToSlash(filepath.Join(ConflictsDirName, run, path))
+}
+
+// freeHistoryPath makes the folders for rel in this run's history and returns
+// where it goes: in run-<id>/, or the first of run-<id>-2/, run-<id>-3/ that
+// holds nothing there, as an index made anew counts its runs from 1 again.
+func (sess *peerSession) freeHistoryPath(rel string) (string, error) {
+	history := filepath.Join(sess.volume.Path, HistoryDirName)
+	if err := os.MkdirAll(history, 0o755); err != nil {
+		return "", err
+	}
+	run := filepath.Join(history, "run-"+strconv.FormatInt(sess.receiverRunID, 10))
+	for dir, n := run, 2; ; dir, n = run+"-"+strconv.Itoa(n), n+1 {
+		free := filepath.Join(dir, rel)
+		err := os.MkdirAll(filepath.Dir(free), 0o755)
+		if err == nil {
+			_, err = os.Lstat(free)
+		}
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			return free, nil
+		case err != nil && !errors.Is(err, syscall.ENOTDIR):
+			return "", err
+		}
+	}
 }
 
 // sessionEntry is one path's state across the session: the
@@ -1133,7 +1158,6 @@ func (r *peerSyncRouter) heldBefore(ctx context.Context, row store.FileRow) bool
 // disposition, and the initiator uploads the bytes in the same
 // /plan→/verify cycle.
 func (r *peerSyncRouter) preStageCopyFromExisting(ctx context.Context, sess *peerSession, entries map[string]*sessionEntry) error {
-	histRoot := filepath.Join(sess.volume.Path, HistoryDirName, "run-"+strconv.FormatInt(sess.receiverRunID, 10))
 	for relPath, entry := range entries {
 		if entry.disposition != syncproto.DispositionCopyFromExisting {
 			continue
@@ -1146,8 +1170,8 @@ func (r *peerSyncRouter) preStageCopyFromExisting(ctx context.Context, sess *pee
 		// the bytes silently. Mirrors preMoveSupersedes' contract: the
 		// receiver owns the history move.
 		if _, err := os.Lstat(dstAbs); err == nil {
-			histDst := filepath.Join(histRoot, relPath)
-			if err := os.MkdirAll(filepath.Dir(histDst), 0o755); err != nil {
+			histDst, err := sess.freeHistoryPath(relPath)
+			if err != nil {
 				return fmt.Errorf("mkdir history for %s: %w", relPath, err)
 			}
 			// A concurrent unlink of dstAbs between Lstat and Rename leaves
@@ -1267,7 +1291,6 @@ func copyFileToPath(srcAbs, dstAbs, incoming string, mtimeNs int64, want []byte,
 // the actual bytes are preserved under .squirrel-conflicts/ with a row
 // matching them, and the initiator's bytes still land live.
 func (r *peerSyncRouter) preMoveSupersedes(ctx context.Context, sess *peerSession, entries map[string]*sessionEntry) error {
-	histRoot := filepath.Join(sess.volume.Path, HistoryDirName, "run-"+strconv.FormatInt(sess.receiverRunID, 10))
 	for path, entry := range entries {
 		if entry.disposition != syncproto.DispositionSupersede {
 			continue
@@ -1284,8 +1307,8 @@ func (r *peerSyncRouter) preMoveSupersedes(ctx context.Context, sess *peerSessio
 			downgradeToConflict(entry)
 			continue
 		}
-		dstAbs := filepath.Join(histRoot, path)
-		if err := os.MkdirAll(filepath.Dir(dstAbs), 0o755); err != nil {
+		dstAbs, err := sess.freeHistoryPath(path)
+		if err != nil {
 			return fmt.Errorf("mkdir history for %s: %w", path, err)
 		}
 		if err := r.unlistAndMove(ctx, sess, path, dstAbs); err != nil {
@@ -1350,7 +1373,10 @@ func (r *peerSyncRouter) preStageConflicts(ctx context.Context, sess *peerSessio
 		if entry.disposition != syncproto.DispositionConflict {
 			continue
 		}
-		preservedRel := sess.conflictPath(path)
+		preservedRel, err := r.freeConflictPath(ctx, sess, path)
+		if err != nil {
+			return err
+		}
 		// Re-hash the still-live bytes before moving them. classify (or
 		// the supersede downgrade) recorded priorRow.Blake3 from the
 		// index; if the on-disk bytes drifted out-of-band the preserved
@@ -1463,7 +1489,6 @@ func priorProvenance(r *store.FileRow) *store.Provenance {
 // returns. Files already moved stay under run-<id>/, recoverable by the
 // operator.
 func (r *peerSyncRouter) preStageTransfers(_ context.Context, sess *peerSession, entries map[string]*sessionEntry) error {
-	histRoot := filepath.Join(sess.volume.Path, HistoryDirName, "run-"+strconv.FormatInt(sess.receiverRunID, 10))
 	for relPath, entry := range entries {
 		if entry.disposition != syncproto.DispositionTransfer {
 			continue
@@ -1479,8 +1504,8 @@ func (r *peerSyncRouter) preStageTransfers(_ context.Context, sess *peerSession,
 		if !info.Mode().IsRegular() {
 			continue
 		}
-		histDst := filepath.Join(histRoot, relPath)
-		if err := os.MkdirAll(filepath.Dir(histDst), 0o755); err != nil {
+		histDst, err := sess.freeHistoryPath(relPath)
+		if err != nil {
 			return fmt.Errorf("mkdir history for %s: %w", relPath, err)
 		}
 		if err := os.Rename(dstAbs, histDst); err != nil {

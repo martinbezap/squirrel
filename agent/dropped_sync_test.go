@@ -2,7 +2,9 @@ package agent
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -340,32 +342,45 @@ func TestStoppedPlanStillReportsAnEditOnTheHub(t *testing.T) {
 	}
 }
 
+// refuseNewRows has the store refuse every new file row of the fixture's run,
+// which stops a plan at the record of a conflict.
+func (f *preStageFixture) refuseNewRows(t *testing.T) {
+	t.Helper()
+	db, err := sql.Open("sqlite", f.store.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if _, err := db.Exec(fmt.Sprintf(`CREATE TRIGGER no_new_rows BEFORE INSERT ON files
+		WHEN NEW.first_seen_run_id = %d BEGIN SELECT RAISE(ABORT, 'no room'); END`, f.recvRun)); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestStoppedConflictStaysFrozen pins what a conflict leaves when the plan
 // stops after the freeze: the path is contested, no file that is gone is listed
 // as live, and a sender that went back to the old version is told the truth.
 func TestStoppedConflictStaysFrozen(t *testing.T) {
 	ctx := context.Background()
-	rowInTheWay := func(t *testing.T, f *preStageFixture, preserved string) {
-		f.seedLocalWrite(t, ctx, preserved, []byte("a row in the way"))
-	}
+	noRecord := func(t *testing.T, f *preStageFixture) { f.refuseNewRows(t) }
 	cases := []struct {
 		name            string
-		stop            func(t *testing.T, f *preStageFixture, preserved string)
+		stop            func(t *testing.T, f *preStageFixture)
 		killed          bool
 		goneBack, again string
 	}{{
 		name: "before the row is taken out",
-		stop: func(t *testing.T, f *preStageFixture, _ string) {
+		stop: func(t *testing.T, f *preStageFixture) {
 			if err := f.store.FinishRun(ctx, f.recvRun, store.RunStatusFailed, "ended by hand", 0); err != nil {
 				t.Fatal(err)
 			}
 		},
 		goneBack: syncproto.DispositionAlreadyCorrect, again: syncproto.DispositionConflict,
 	}, {
-		name: "before the move", stop: rowInTheWay, killed: true,
+		name: "before the move", stop: noRecord, killed: true,
 		goneBack: syncproto.DispositionContested, again: syncproto.DispositionTransfer,
 	}, {
-		name: "before the record", stop: rowInTheWay,
+		name: "before the record", stop: noRecord,
 		goneBack: syncproto.DispositionContested, again: syncproto.DispositionTransfer,
 	}}
 	for _, tc := range cases {
@@ -373,7 +388,7 @@ func TestStoppedConflictStaysFrozen(t *testing.T) {
 			f := newPreStageFixture(t)
 			f.seedLocalWrite(t, ctx, "doc.md", []byte(secondVersion))
 			preserved := ConflictsDirName + "/run-" + strconv.FormatInt(f.recvRun, 10) + "/doc.md"
-			tc.stop(t, f, preserved)
+			tc.stop(t, f)
 			if _, err := f.planOne(f.newSession(), "doc.md", "third version"); err == nil {
 				t.Fatal("the plan went through")
 			}

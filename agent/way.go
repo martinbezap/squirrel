@@ -10,7 +10,6 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/mbertschler/squirrel/store"
@@ -127,8 +126,8 @@ func (r *peerSyncRouter) moveAside(ctx context.Context, sess *peerSession, rel s
 			return r.keepAside(ctx, sess, rel, row)
 		}
 	}
-	history := filepath.Join(sess.volume.Path, HistoryDirName, "run-"+strconv.FormatInt(sess.receiverRunID, 10), rel)
-	if err := os.MkdirAll(filepath.Dir(history), 0o755); err != nil {
+	history, err := sess.freeHistoryPath(rel)
+	if err != nil {
 		return err
 	}
 	return r.unlistAndMove(ctx, sess, rel, history)
