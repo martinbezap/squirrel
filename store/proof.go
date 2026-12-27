@@ -55,7 +55,7 @@ func withdrawProofOfCopy(ctx context.Context, path, note string) (int64, error) 
 		return 0, fmt.Errorf("begin preparing the index: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	runID, err := recordAuditRunTx(ctx, tx, TransitionRecoverIndex, note)
+	runID, err := recordAuditRunTx(ctx, tx, TransitionRecoverIndex, "", note)
 	if err != nil {
 		return 0, err
 	}

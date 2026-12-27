@@ -311,7 +311,7 @@ func recovered(t *testing.T, s *Store, _ int64) {
 	if err != nil {
 		t.Fatalf("begin recovery: %v", err)
 	}
-	if _, err := recordAuditRunTx(context.Background(), tx, TransitionRecoverIndex, "snapshot=x.db"); err != nil {
+	if _, err := recordAuditRunTx(context.Background(), tx, TransitionRecoverIndex, "", "snapshot=x.db"); err != nil {
 		t.Fatalf("record recovery: %v", err)
 	}
 	if err := tx.Commit(); err != nil {

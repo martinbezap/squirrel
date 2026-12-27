@@ -16,8 +16,9 @@ type VerifyFailure struct {
 	// Recovered is set when all that stands against the destination is that the
 	// index was installed from a snapshot.
 	Recovered bool
-	// FoundLoss is set when the pass counted something missing or changed.
-	FoundLoss bool
+	// FoundLoss is set when the pass counted something missing or changed, and
+	// Unfinished when it ended before it had checked.
+	FoundLoss, Unfinished bool
 	// aboutFiles is set when only a pass with nothing unchecked can answer.
 	aboutFiles bool
 }
@@ -87,7 +88,7 @@ func (h VerifyHistory) add(r verifyRecord) {
 		h.Reset[destination] = r.runID
 	case r.status != RunStatusSuccess:
 		h.Standing[destination] = VerifyFailure{
-			Reason: r.reason, RecordedAtNs: r.recordedAtNs, FoundLoss: foundLoss,
+			Reason: r.reason, RecordedAtNs: r.recordedAtNs, FoundLoss: foundLoss, Unfinished: r.status == RunStatusFailed,
 			aboutFiles: before.aboutFiles || foundLoss || unchecked,
 		}
 	case onlyAcknowledged(r.note):

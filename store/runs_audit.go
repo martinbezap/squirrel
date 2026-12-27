@@ -59,6 +59,10 @@ const (
 	// against the run that raised it. The note carries the path. This is
 	// the deliberate human act that unfreezes the path.
 	TransitionContestedClear = "contested-clear"
+	// TransitionTombstone records an operator's tombstones for offloaded files
+	// against the kind='audit' run that placed them (operator set). The note
+	// carries the volume and how many files got one.
+	TransitionTombstone = "tombstone"
 	// TransitionPullDurability records an agent-scheduled durability pull
 	// against its kind='audit' run (see BeginDurabilityPullRun). The note
 	// carries the pulled volume, the peer, and the fetched/applied/dropped/
