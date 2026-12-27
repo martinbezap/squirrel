@@ -573,31 +573,24 @@ back here from a destination that holds it, index and sync:
 
 ```sh
 squirrel index <volume>
-squirrel restore <volume> --from <destination> --in-place
+squirrel restore <volume> <path> --from <destination> --in-place
 squirrel index <volume>
 squirrel sync <volume> --to <machine>
 squirrel verify <machine>
 ```
 
-The restore brings back every file you offloaded from the folder, so offload again
-afterwards. A damaged file comes back as a
+Offload the file again afterwards. A damaged file comes back as a
 [conflict](/squirrel/guides/peer-sync/#conflicts-and-the-contested-freeze): the
 machine keeps the damaged bytes under `.squirrel-conflicts/`, and
 `squirrel conflicts resolve <volume> <path>` ends it.
 
-A laptop behind a hub often has no destination of its own: bring the file back
-on the hub. `restore` there leaves out a file that the index records as
-`missing`, yet ends as a success. So from a mirror, copy it from
-`<root>/<volume>/` into the folder with its time (`cp -p`). From a packed
-destination, stop the agent and run
-`squirrel recover --from <destination> --snapshot <name> --execute`, with the
-newest snapshot from before the loss (without `--execute`, `recover` lists
-them). In every folder that syncs to it, a file changed since then gets its old
-content back, and the new one moves to `.squirrel-restore-history/`. Either way,
-then run `squirrel index <volume>` on the hub, which also records what arrived
-since, start the agent if you stopped it, and run `squirrel verify <machine>` on
-the laptop. After `recover`, also
-[renew the proof](/squirrel/guides/recovery/#renew-the-proof-before-you-offload).
+A laptop behind a hub often has no destination of its own. Bring the file back on
+the hub, then run `squirrel verify <machine>` on the laptop:
+
+```sh
+squirrel restore <volume> <path> --from <destination> --in-place
+squirrel index <volume>
+```
 
 To leave it lost, run `squirrel verify clear-alarm <machine>`. It ends the alarm for exactly the
 files that a finished pass has reported, and later passes name them without

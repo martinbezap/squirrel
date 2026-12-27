@@ -658,6 +658,8 @@ it, over the same losses and with an `alarm-clear` audit entry in your name, and
 `status` drops the failed `verify`. A tombstone is no check: a place without a
 successful `verify` for longer than `verify_warn_after` still reads amber for the
 offloaded files it holds until one. Otherwise the alarm stands, and the command names `verify clear-alarm`.
+Where only a loss that no `verify` has named yet keeps the alarm, it names that
+`verify` first.
 
 A tombstone counts while the file is still offloaded by the same offload, until
 one of these ends it:
@@ -851,11 +853,14 @@ is created and claimed first; one that holds files without a `.squirrel-volume`
 marker is refused.
 
 [From a machine](/squirrel/guides/restore/#from-another-machine), a folder that
-is new to this index gets every file that the machine holds for it. A restore
-into the volume's folder is refused while an [`offload`](#squirrel-offload) or
-another restore works in it. It moves each file that it overwrites to
-`.squirrel-restore-history/run-<id>/`, and its report says how many. A `--to`
-that leads to that folder, also through a link, counts as the folder.
+is new to this index gets every file that the machine holds for it. After
+`recover` or `db restore` with an older copy of the index, the machine's version
+of a path is also taken where it came with a sync that the copy lost, unless
+other content was indexed there since. A restore into the volume's folder is
+refused while an [`offload`](#squirrel-offload) or another restore works in it.
+It moves each file that it overwrites to `.squirrel-restore-history/run-<id>/`,
+and its report says how many. A `--to` that leads to that folder, also through a
+link, counts as the folder.
 
 | Flag | Default | Meaning |
 |---|---|---|

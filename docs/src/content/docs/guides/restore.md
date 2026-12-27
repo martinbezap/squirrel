@@ -19,9 +19,11 @@ A restore brings back every path the index records as `present` or `offloaded`,
 that is removed here to free up space.
 A path that is `missing` (it left the disk without squirrel deleting it) or
 `superseded` stays out, except a missing file that you
-[name](#single-files-and-folders). A file [offloaded](/squirrel/guides/offloading/) before
-the chosen destination ever received it can't come back from there: the restore
-names it as failed and ends `partial`.
+[name](#single-files-and-folders) or whose newer version a machine holds
+[after an older index](#from-another-machine). A file
+[offloaded](/squirrel/guides/offloading/) before the chosen destination ever
+received it can't come back from there: the restore names it as failed and ends
+`partial`.
 
 ## Single files and folders
 
@@ -35,8 +37,9 @@ except:
   run recorded it as `missing`. Naming its folder leaves it out.
 - A path with no file to restore fails the restore before it writes any file.
 - A missing or empty folder without a marker isn't started for named paths, since
-  `squirrel index` would then record all other files as deleted. Restore the
-  whole folder, or take the files with `--to <folder>`.
+  `squirrel index` would then record all other files as deleted. `--dry-run`
+  refuses this too. Restore the whole folder, or take the files with
+  `--to <folder>`.
 - A rebuilt machine's syncs to its hub stay refused until the whole folder was
   restored.
 - From a machine, a file that the machine holds and this index doesn't is taken
@@ -44,6 +47,9 @@ except:
   usual warning.
 - A mirror restores a file from its history too, once a sync moved it there. A
   mirror that this index has no record for is read as it is now.
+- On a disk that ignores case, a name that differs only in case is the same
+  file. Naming the old spelling of a renamed file replaces the renamed one, which
+  moves to `.squirrel-restore-history/`.
 
 ## Flags
 
@@ -72,17 +78,19 @@ Which files it fetches depends on what this machine's index knows:
   nothing in: every file that the other machine holds for it. This
   [rebuilds a lost machine](/squirrel/guides/recovery/#rebuilding-a-machine-from-its-hub).
 - **Any other folder:** the `present` and `offloaded` files of this index, as
-  from a destination. Where the other machine's version of a path came with a
-  sync of this machine that the index doesn't have, that version is taken: after
-  `recover` or `db restore` with an older copy, it is the newer one, also of a
-  file that had gone back to earlier content. A file the index has changed since
-  keeps the index's version.
+  from a destination. After `recover` or `db restore` with an older copy of the
+  index, the other machine's version of a path is taken where it came with a sync
+  of this machine that the copy doesn't have. It is the newer one, also of a file
+  that had gone back to earlier content or that an index run has since recorded
+  as `missing`. A file with other content indexed since keeps the index's
+  version.
 
   Everywhere else the index's version is taken. A warning counts the paths where
   the other machine holds other content, and another the files the index doesn't
   have, and each names a few. The machine's version can still be the newer one,
-  when another machine or that machine itself put it there. It stays on its
-  disk: copy what you want from there before you sync to it again.
+  when another machine or that machine itself put it there, or when this
+  machine's index was built anew since. It stays on its disk: copy what you want
+  from there before you sync to it again.
 
 The other machine finds each file by its content, so a file renamed there is
 still found. A file that it can't send is named, and the restore doesn't end as
