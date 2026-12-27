@@ -429,7 +429,7 @@ func TestCLIRestoreFromAMachineThatRefuses(t *testing.T) {
 }
 
 // TestCLIRestoreFromAMachineRefusesAHostileList: a path that leaves the folder
-// or lies in a reserved place ends the run with nothing placed.
+// or lies in a reserved place fails that one file, and nothing is written there.
 func TestCLIRestoreFromAMachineRefusesAHostileList(t *testing.T) {
 	m := newLaptopAndHub(t)
 	digest := blake3.Sum256([]byte("x"))
@@ -447,9 +447,10 @@ func TestCLIRestoreFromAMachineRefusesAHostileList(t *testing.T) {
 			})
 			target := filepath.Join(t.TempDir(), "into", "pics")
 			out, _ := m.lapErr("restore", "pics", "--to", target)
-			wantContains(t, out, "status=failed", "hub sent a path")
-			if got := readFiles(t, filepath.Dir(filepath.Dir(target))); len(got) != 0 {
-				t.Errorf("placed %v", got)
+			wantContains(t, out, "status=partial", "a restore must not write this path")
+			got := readFiles(t, filepath.Dir(filepath.Dir(target)))
+			if want := map[string]string{"into/pics/fine.txt": "x"}; !maps.Equal(got, want) {
+				t.Errorf("placed %v, want %v", got, want)
 			}
 		})
 	}

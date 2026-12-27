@@ -75,6 +75,7 @@ func RestoreFromNode(ctx context.Context, s *store.Store, vol *config.Volume, no
 		if runErr == nil {
 			runErr = pr.restore(ctx, &rep, listed, missing)
 		}
+		pr.placer.warnReplaced(&rep)
 		finishRestore(ctx, s, opts.DryRun, run.id, &rep, runErr)
 		return runErr
 	})

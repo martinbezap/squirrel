@@ -637,8 +637,8 @@ marker is refused.
 is new to this index gets every file that the machine holds for it. A restore
 into the volume's folder is refused while an [`offload`](#squirrel-offload) or
 another restore works in it. It moves each file that it overwrites to
-`.squirrel-restore-history/run-<id>/`. A `--to` that leads to that folder, also
-through a link, counts as the folder.
+`.squirrel-restore-history/run-<id>/`, and its report says how many. A `--to`
+that leads to that folder, also through a link, counts as the folder.
 
 | Flag | Default | Meaning |
 |---|---|---|
@@ -1080,7 +1080,9 @@ under `.squirrel-restore-history/`.
 For a volume that syncs to a machine, also run
 `squirrel restore <volume> --from <machine> --in-place`, then
 `squirrel index <volume>`, before the next sync to that machine. Without that,
-the sync can put older versions over newer ones there. The audit run that
+the sync can put older versions over newer ones there. That restore also
+replaces edits which no sync has carried yet, and keeps them under
+`.squirrel-restore-history/`. The audit run that
 `db restore` records takes its
 [number from the clock](/squirrel/concepts/runs/#run-numbers), so the next sync
 is accepted.

@@ -2,8 +2,10 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/mbertschler/squirrel/store"
@@ -28,6 +30,9 @@ func TestRestoreAfterAnOlderIndexBringsTheNewerVersions(t *testing.T) {
 	rep, err := p.restoreFromHub()
 	if err != nil || rep.Status != store.RunStatusSuccess {
 		t.Fatalf("restore = (%+v, %v)", rep, err)
+	}
+	if len(rep.Warnings) != 0 {
+		t.Errorf("warnings = %q, want none: no file was on disk", rep.Warnings)
 	}
 	for rel, want := range newest {
 		if got, err := os.ReadFile(filepath.Join(p.laptopVol.Path, rel)); err != nil || string(got) != want {
@@ -94,6 +99,22 @@ func TestRestoreKeepsAnOffloadedVersionTheMachineNeverGot(t *testing.T) {
 	}
 	if got, err := os.ReadFile(text); err == nil {
 		t.Errorf("the restore put %q back, an older version than the one indexed", got)
+	}
+}
+
+// TestRestoreFromAMachineSaysWhatItReplaced pins the count of replaced files
+// for a restore from a machine.
+func TestRestoreFromAMachineSaysWhatItReplaced(t *testing.T) {
+	p := newDroppedPair(t)
+	p.indexAndPush(t, map[string]string{"text": "draft A"})
+	text := filepath.Join(p.laptopVol.Path, "text")
+	writeFile(t, text, "an edit nobody synced")
+
+	rep, err := p.restoreFromHub()
+
+	want := fmt.Sprintf("replaced 1 file(s) on disk; the old ones are in %s/run-%d/", RestoreHistoryDirName, rep.RunID)
+	if err != nil || !slices.Contains(rep.Warnings, want) {
+		t.Fatalf("restore = (%q, %v), want %q", rep.Warnings, err, want)
 	}
 }
 

@@ -60,6 +60,7 @@ func restoreArchive(ctx context.Context, s *store.Store, vol *config.Volume, des
 		placer: newRestorePlacer(vol, runID, targetInPlace, opts), dryRun: opts.DryRun,
 	}
 	runErr := ar.run(ctx, rep)
+	ar.placer.warnReplaced(rep)
 	finishRestore(ctx, s, opts.DryRun, runID, rep, runErr)
 	return runErr
 }
@@ -97,7 +98,7 @@ func newRestorePlacer(vol *config.Volume, runID int64, targetInPlace bool, opts 
 	if opts.ToPath != "" {
 		target = opts.ToPath
 	}
-	return restorePlacer{target: target, runID: runID, preserve: targetInPlace, landed: map[string]string{}}
+	return restorePlacer{target: target, runID: runID, preserve: targetInPlace, landed: map[string]string{}, replaced: map[string]bool{}}
 }
 
 // finishRestore writes a restore run's terminal state. A fatal error

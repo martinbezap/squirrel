@@ -38,6 +38,8 @@ type restorePlacer struct {
 	// that path.
 	landed  map[string]string
 	cleared map[string]bool
+	// replaced holds each path whose file moved to the restore history.
+	replaced map[string]bool
 }
 
 // place writes the bytes r yields to rel, stamped with mtime. want, when
@@ -228,7 +230,16 @@ func (pl restorePlacer) backupExisting(rel, dst string) error {
 	if err := os.Rename(dst, backup); err != nil {
 		return fmt.Errorf("preserve overwritten %s: %w", rel, err)
 	}
+	pl.replaced[rel] = true
 	return nil
+}
+
+// warnReplaced says how many files on disk the restore replaced, and where the
+// old ones are.
+func (pl restorePlacer) warnReplaced(rep *Report) {
+	if len(pl.replaced) > 0 {
+		rep.Warnings = append(rep.Warnings, fmt.Sprintf("replaced %d file(s) on disk; the old ones are in %s/run-%d/", len(pl.replaced), RestoreHistoryDirName, pl.runID))
+	}
 }
 
 // freeHistoryPath returns the first of run-<id>/, run-<id>-2/, run-<id>-3/ in

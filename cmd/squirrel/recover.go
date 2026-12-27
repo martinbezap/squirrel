@@ -235,7 +235,7 @@ func printProofToRenew(out io.Writer, cfg *config.Config) {
 	}
 	fmt.Fprintf(out, "Once every volume is restored, renew each:\n%s", strings.Join(append(machines, destinations...), ""))
 	if len(machines) > 0 {
-		fmt.Fprintln(out, "For a machine, keep that order: without the restore and the index first, the sync can replace newer versions there with older ones.")
+		fmt.Fprintln(out, "For a machine, keep that order: without the restore and the index first, the sync can replace newer versions there with older ones. The restore also replaces edits which no sync has carried yet, and keeps them under "+sync.RestoreHistoryDirName+"/.")
 	}
 	if mirrored {
 		fmt.Fprintln(out, "If `verify` finds something, run it again after the sync.")
