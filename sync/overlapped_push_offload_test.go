@@ -131,12 +131,13 @@ func (o *overlap) arriveDuringPush(t *testing.T) {
 }
 
 // requireFreedAfterNextPush requires first.jpg, which one push covered, to be
-// freed, and late.jpg to stay, refused as kind, until the next push frees it.
-func (o *overlap) requireFreedAfterNextPush(t *testing.T, kind offload.FailureKind) {
+// freed, and late.jpg to stay, refused as not pushed, until the next push frees
+// it.
+func (o *overlap) requireFreedAfterNextPush(t *testing.T) {
 	t.Helper()
 	o.requireFreed(t, "first.jpg")
-	if f := o.requireKept(t, "late.jpg"); f.Kind != kind {
-		t.Fatalf("late.jpg refused as %+v, want %s", f, kind)
+	if f := o.requireKept(t, "late.jpg"); f.Kind != offload.FailureNotPushed {
+		t.Fatalf("late.jpg refused as %+v, want %s", f, offload.FailureNotPushed)
 	}
 	o.push(t)
 	o.requireFreed(t, "late.jpg")
@@ -216,7 +217,7 @@ func TestOffloadKeepsFileThatArrivedDuringANodePush(t *testing.T) {
 	o, nas2Dir := overlapToNode(t)
 	o.arriveDuringPush(t)
 
-	o.requireFreedAfterNextPush(t, offload.FailureNotPushed)
+	o.requireFreedAfterNextPush(t)
 	if got, err := os.ReadFile(filepath.Join(nas2Dir, "late.jpg")); err != nil || string(got) != "late photo" {
 		t.Fatalf("nas2 holds %q, %v; want the late photo", got, err)
 	}
@@ -227,7 +228,7 @@ func TestOffloadKeepsFileThatArrivedDuringAMirrorPush(t *testing.T) {
 	o.push(t)
 	o.arriveDuringPush(t)
 
-	o.requireFreedAfterNextPush(t, offload.FailureNotPushed)
+	o.requireFreedAfterNextPush(t)
 	if got, err := os.ReadFile(filepath.Join(o.offsite.Root, "pics", "late.jpg")); err != nil || string(got) != "late photo" {
 		t.Fatalf("the mirror holds %q, %v; want the late photo", got, err)
 	}
@@ -238,7 +239,7 @@ func TestOffloadKeepsFileThatArrivedDuringAPackedPush(t *testing.T) {
 	o.push(t)
 	o.arriveDuringPush(t)
 
-	o.requireFreedAfterNextPush(t, offload.FailureNotPushed)
+	o.requireFreedAfterNextPush(t)
 	requireInManifest(t, o.offsite, "late.jpg")
 	if _, err := os.Stat(objectIn(o.offsite, "late photo")); err != nil {
 		t.Fatalf("offsite object of the late photo: %v", err)
@@ -256,7 +257,7 @@ func TestOffloadKeepsAPathWhoseContentTheTargetHoldsElsewhere(t *testing.T) {
 			o.push(t)
 			o.arriveDuringPush(t)
 
-			o.requireFreedAfterNextPush(t, offload.FailureNotPushed)
+			o.requireFreedAfterNextPush(t)
 			requireInManifest(t, o.offsite, "late.jpg")
 		})
 	}
