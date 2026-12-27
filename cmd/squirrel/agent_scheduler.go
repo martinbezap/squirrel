@@ -64,18 +64,18 @@ func schedulerPairFor(cfg *config.Config, vol *config.Volume, destName string) (
 }
 
 // buildSchedulerVerifyRunner returns the closure the scheduler invokes to
-// verify one destination (F32). It runs sync.VerifyRemote — the same pass as
-// `squirrel verify <destination>`, recording its own kind='audit' run — so
+// verify one destination or machine (F32). It runs the same pass as
+// `squirrel verify <name>`, recording its own kind='audit' run — so
 // the two surfaces share one code path. The scheduler only calls it for
-// destinations that carry a resolved verify cadence, so a config with none
+// names that carry a resolved verify cadence, so a config with none
 // never reaches it.
 func buildSchedulerVerifyRunner(live *config.Live, s *store.Store) agent.VerifyRunner {
 	return func(ctx context.Context, destName string) agent.VerifyRunReport {
-		dest, ok := live.Get().Destinations[destName]
-		if !ok {
+		cfg := live.Get()
+		if cfg.Destinations[destName] == nil && cfg.Nodes[destName] == nil {
 			return agent.VerifyRunReport{Status: store.RunStatusFailed, Err: fmt.Errorf("destination %q is not declared in config", destName)}
 		}
-		rep, err := sync.VerifyRemote(ctx, s, dest)
+		rep, err := verifyByName(ctx, s, cfg, destName)
 		return agent.VerifyRunReport{RunID: rep.RunID, Status: verifyRunStatus(rep, err), Err: err}
 	}
 }

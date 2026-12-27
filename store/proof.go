@@ -23,6 +23,7 @@ var reopenLosses = []string{
 	`UPDATE remote_objects SET lost_run_id = ?, loss_acknowledged_at_ns = NULL WHERE lost_run_id IS NOT NULL`,
 	`UPDATE remote_packs SET lost_run_id = ?, loss_acknowledged_at_ns = NULL WHERE lost_run_id IS NOT NULL`,
 	`UPDATE remote_paths SET lost_run_id = ? WHERE state = 'lost'`,
+	`UPDATE freed_losses SET lost_run_id = ?, loss_acknowledged_at_ns = NULL`,
 }
 
 // PrepareSnapshotInstall writes the index snapshot at snapshot to path, a new

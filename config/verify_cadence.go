@@ -6,17 +6,19 @@ import (
 )
 
 const (
-	// requiredVerifyEvery is how often a destination that a volume names in
-	// offload_requires is checked when no verify_every is set.
+	// requiredVerifyEvery is how often a destination or machine that a volume
+	// names in offload_requires is checked when no verify_every is set.
 	requiredVerifyEvery = 168 * time.Hour
 	// defaultVerifyWarnAfter is verify_warn_after where none is set.
 	defaultVerifyWarnAfter = 720 * time.Hour
 )
 
-// VerifyCadences maps each destination the agent checks to the time between two
-// checks: its own verify_every, else the [agent] one, else a week when a volume
-// names it in offload_requires. Destinations with none of these, and those
-// `squirrel verify` can't check, are left out.
+// VerifyCadences maps each destination and machine the agent checks to the time
+// between two checks. A destination takes its own verify_every, else the [agent]
+// one, else a week when a volume names it in offload_requires. A machine that a
+// volume names there takes the [agent] one, else a week. Destinations with none
+// of these, those `squirrel verify` can't check, and every other machine are
+// left out.
 func (c *Config) VerifyCadences() map[string]time.Duration {
 	byDefault := map[string]time.Duration{}
 	for _, v := range c.Volumes {
@@ -29,6 +31,11 @@ func (c *Config) VerifyCadences() map[string]time.Duration {
 	for name, d := range c.Destinations {
 		if every := cmp.Or(d.VerifyEvery, agentEvery, byDefault[name]); every > 0 && d.Verifiable() {
 			out[name] = every
+		}
+	}
+	for name := range c.Nodes {
+		if byDefault[name] > 0 {
+			out[name] = cmp.Or(agentEvery, requiredVerifyEvery)
 		}
 	}
 	return out

@@ -2,6 +2,7 @@ package index
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -132,6 +133,7 @@ func Index(ctx context.Context, s *store.Store, root string, opts Options) (repo
 	if err != nil {
 		return Report{}, err
 	}
+	defer idx.unlock()
 	if err := idx.beginRun(); err != nil {
 		return Report{}, err
 	}
@@ -180,6 +182,9 @@ type indexer struct {
 	// rows that exist in the DB but were not encountered during the walk.
 	seen map[string]struct{}
 
+	// lock holds the folder for a run that writes.
+	lock io.Closer
+
 	// preloaded is the per-volume snapshot of live rows, loaded once at the
 	// start of the run. Workers consult it instead of calling GetByPath per
 	// file, which would funnel every lookup through the single shared sqlite
@@ -189,7 +194,7 @@ type indexer struct {
 	preloaded map[string]store.FileRow
 }
 
-func newIndexer(ctx context.Context, s *store.Store, root string, opts Options) (*indexer, error) {
+func newIndexer(ctx context.Context, s *store.Store, root string, opts Options) (_ *indexer, err error) {
 	absRoot, err := filepath.Abs(root)
 	if err != nil {
 		return nil, fmt.Errorf("resolve root: %w", err)
@@ -219,6 +224,17 @@ func newIndexer(ctx context.Context, s *store.Store, root string, opts Options) 
 	vol, exists, err := resolveVolume(ctx, s, opts.Name, absRoot, opts.DryRun)
 	if err != nil {
 		return nil, err
+	}
+	var lock io.Closer
+	if !opts.DryRun {
+		if lock, err = lockVolume(ctx, s, vol, opts.kind()); err != nil {
+			return nil, err
+		}
+		defer func() {
+			if err != nil {
+				_ = lock.Close()
+			}
+		}()
 	}
 
 	// Volume marker: identifies absRoot as the squirrel volume named
@@ -253,6 +269,7 @@ func newIndexer(ctx context.Context, s *store.Store, root string, opts Options) 
 		work:         make(chan workItem, queueDepth),
 		results:      make(chan resultItem, queueDepth),
 		walkErrCh:    make(chan error, 1),
+		lock:         lock,
 	}
 	if opts.DryRun {
 		idx.seen = make(map[string]struct{})
@@ -279,10 +296,7 @@ func (i *indexer) beginRun() error {
 	if i.opts.DryRun {
 		return nil
 	}
-	kind := i.opts.Kind
-	if kind == "" {
-		kind = store.RunKindIndex
-	}
+	kind := i.opts.kind()
 	id, blocker, err := i.store.BeginIndexRunIfClear(i.ctx, kind, i.volumeID, i.opts.Shallow)
 	if err != nil {
 		return fmt.Errorf("begin run: %w", err)
@@ -292,6 +306,16 @@ func (i *indexer) beginRun() error {
 	}
 	i.runID = id
 	return nil
+}
+
+func (o Options) kind() string {
+	return cmp.Or(o.Kind, store.RunKindIndex)
+}
+
+func (i *indexer) unlock() {
+	if i.lock != nil {
+		_ = i.lock.Close()
+	}
 }
 
 // finishRun closes out the runs row for this invocation. It is a no-op in

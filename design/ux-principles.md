@@ -136,7 +136,7 @@ worse than failure: a cadence that stops firing, evidence going stale,
 a hook that has been failing for a month, an agent still running the
 config its operator edited last week must all surface in the TUI
 without being asked. The copies of freed files are checked weekly by default,
-and a destination that holds them turns amber after 30 days without a
+and a destination or machine that holds them turns amber after 30 days without a
 successful check.
 
 Walking these paths produced a repeatable shape: **latch, then require

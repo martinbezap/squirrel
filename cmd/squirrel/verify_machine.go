@@ -1,0 +1,30 @@
+package main
+
+import (
+	"fmt"
+	"io"
+
+	"github.com/mbertschler/squirrel/sync"
+)
+
+// printMachineReport renders one machine's pass: a stderr line per freed file
+// the machine no longer holds, then the counters and the alarm transition.
+func printMachineReport(out, errOut io.Writer, rep sync.RemoteVerifyReport, runErr error) {
+	for _, f := range rep.Lost {
+		fmt.Fprintf(errOut, "error: %s: freed here, and %q no longer holds it: %s\n", f.Name, rep.Destination, f.Why)
+	}
+	for _, name := range rep.LostAcknowledged {
+		fmt.Fprintf(out, "verify %s: %s: lost, and the loss is acknowledged\n", rep.Destination, name)
+	}
+	switch {
+	case runErr != nil:
+		fmt.Fprintf(errOut, "verify %s: %s\n", rep.Destination, sync.Printable(runErr.Error()))
+	case rep.RunID == 0:
+		fmt.Fprintf(out, "verify %s: nothing to check: no file was freed on its word\n", rep.Destination)
+	default:
+		lost, acknowledged := len(rep.Lost), len(rep.LostAcknowledged)
+		fmt.Fprintf(out, "verify %s: run=%d freed=%d held=%d lost=%d acknowledged=%d\n",
+			rep.Destination, rep.RunID, rep.Freed, rep.Freed-lost-acknowledged, lost, acknowledged)
+	}
+	printVerifyAlarmTransition(out, errOut, rep)
+}

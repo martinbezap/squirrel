@@ -42,13 +42,16 @@ work on, the other the copies.
 diverge, without touching the disk at all — a fast integrity check of the index's
 own internal consistency.
 
-A [peer sync](/squirrel/guides/peer-sync/) that replaces files leaves the hashes
-of their folders, and of the folders above them, unknown until it has moved the
-old versions. When the receiving agent is stopped in between, they stay unknown
-until the next sync of the volume calculates them. The check passes over an
-unknown hash.
+A [peer sync](/squirrel/guides/peer-sync/) leaves the hashes of the folders it
+writes into, and of the folders above them, unknown until it ends. When the
+receiving agent is stopped before that, they stay unknown until the next sync of
+the volume calculates them. The check passes over an unknown hash.
 
 ## Audit runs
+
+An audit which walks the disk is refused while a sync from another machine is
+being received into the volume, and a new sync is refused while it works: see
+[indexing beside a sync](/squirrel/guides/indexing/#beside-a-sync-from-another-machine).
 
 An audit is recorded as an `audit`-kind run, visible in
 [`squirrel runs`](/squirrel/reference/cli/#squirrel-runs) and the TUI. Like all

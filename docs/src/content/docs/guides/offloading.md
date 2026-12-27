@@ -97,10 +97,10 @@ A freed file lives on the targets alone, and a copy that rots or disappears ther
 shows only when something checks it. So, without any setting, the
 [agent](/squirrel/guides/agent/) runs
 [`squirrel verify`](/squirrel/guides/verification/) every **168 hours** (a week)
-on each destination that a folder names in `offload_requires`. And
+on each destination and machine that a folder names in `offload_requires`. And
 [`squirrel status`](/squirrel/reference/cli/#squirrel-status) turns amber when a
-destination that holds freed files of a folder has had no successful check for
-**720 hours** (30 days):
+destination or machine that holds freed files of a folder has had no successful
+check for **720 hours** (30 days):
 
 ```
   usb: holds freed files, last successful check 34d ago: run `squirrel verify usb`
@@ -122,6 +122,11 @@ default. A `verify_every` in `[agent]` covers the destinations outside
 `offload_requires` too. [`config check`](/squirrel/reference/cli/#squirrel-config-check)
 warns when a destination would turn amber sooner than its next check is due.
 
+A machine takes both times from `[agent]` or the defaults. Its check
+[asks it for each file freed on its word](/squirrel/guides/verification/#a-machine-lost-a-freed-file),
+and its time counts from the last successful check, or from the first `offload`
+that freed one.
+
 A check is successful when the pass succeeded and left nothing `unchecked`. That
 doesn't mean every byte was read. A pass over a
 [mirror](/squirrel/guides/verification/#mirrors) compares every copy's size and
@@ -135,14 +140,10 @@ successful sync to the destination where that is later, so a new destination has
 the full time before anything turns amber. The line shows with or without the agent. Without it,
 `squirrel verify <destination>` is the check.
 
-`status` turns amber this way only for a destination that `verify` runs on here:
-
-- **A machine** can't be checked with `verify`. Offload
-  [asks it](#a-required-node-is-asked) what it still has before it frees anything.
-- **A destination that only another machine pushes to** is checked there. The
-  weekly default covers what that machine's own config names in
-  `offload_requires`, so set `verify_every` there for any other one, such as the
-  offsite behind a hub.
+`status` turns amber this way only for what `verify` runs on here. **A
+destination that only another machine pushes to** is checked there. The weekly
+default covers what that machine's own config names in `offload_requires`, so set
+`verify_every` there for any other one, such as the offsite behind a hub.
 
 ## Kopia destinations
 

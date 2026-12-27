@@ -12,8 +12,10 @@ squirrel peer-sync
 ```
 
 Peer sync sends a volume's files to another squirrel node, which counts for
-[offload](/squirrel/guides/offloading/) as a target of its own. The nodes also
-share durability evidence about destinations, so
+[offload](/squirrel/guides/offloading/) as a target of its own.
+[`squirrel verify <node>`](/squirrel/guides/verification/#a-machine-lost-a-freed-file)
+asks that node later whether it still holds the files freed on its word. The
+nodes also share durability evidence about destinations, so
 [`squirrel status`](/squirrel/reference/cli/#squirrel-status) shows what a target
 only a *peer* pushes to holds.
 
@@ -83,8 +85,10 @@ and certificate pin in the same block:
 - Until that first sync, [`status`](/squirrel/reference/cli/#squirrel-status)
   still shows what the old machine got, as caught up and durable.
 - A file that `offload` freed earlier is no longer on this machine, so no sync
-  sends it, and `status` does not list it as missing. Copy such files from the
-  old machine, or from another destination, before you give the old one up.
+  sends it. [`squirrel verify <name>`](/squirrel/guides/verification/#a-machine-lost-a-freed-file)
+  names each one freed on that name's word that the new machine lacks, and
+  `status` turns red. Copy such files from the old machine, or from another
+  destination, before you give the old one up.
 
 ## When a sync stops halfway
 
@@ -99,12 +103,31 @@ sender never ends it. Without a new sync, the agent ends the old one after an
 hour without a call.
 
 Either way the run on the receiver is recorded `failed` with the reason, and the
-volume is free. The files that arrived stay, and the receiver records each one
-the sender uploaded as it then stands: as sent, or as changed there since. The
-next index run there picks up the rest. A sender that returns to an ended sync is
-refused and records its own run as `failed`.
+volume is free. A sender that returns to an ended sync is refused and records its
+own run as `failed`.
 
-The sender may edit one of the files that arrived before it syncs again. The
+A push from the receiver to a destination records less evidence while a sync to
+the receiver is unfinished: still open, or ended `partial`, `failed` or
+`aborted`. It leaves out the files which that sync brought new to the folder, and
+every file which their machine first indexed in the same run or a later one, also
+the ones it sends. `status` on either machine counts them as missing there until
+a later sync of that sender ends `success` and the receiver pushes again. So a
+path which keeps every sync `partial`, such as an unresolved conflict, keeps the
+newer files counted as missing.
+
+A sender which never comes back under its name, such as a machine set up again
+under a new one after a dropped sync, leaves the files which had arrived counted
+as missing at the destinations, although the pushes send them. `offload` on the
+receiver keeps them, also after you move them there. This ends once a sync from
+the old index, if you still have it, ends `success`. In a chain of machines, the
+next one does not hear that a sync to the one before it is unfinished, so files
+sent on from there meanwhile can make the next machine's destinations look
+complete too early.
+
+The receiver lists each file in its index as it puts it in place, so the files
+that arrived stay, and stay listed, also when the receiving agent was killed;
+only the one file which was being put in place then can be missing from the
+index. The sender may edit one of them before it syncs again. The
 receiver takes that edit as an ordinary replacement, and keeps the version in
 between in its history, when this sender put that version there, it is unchanged
 since, and the new content was first written after it, on the same machine. The
@@ -113,9 +136,6 @@ same goes for the files of a sync which ended `partial`. Otherwise the edit is a
 
 - the file was edited on the receiver, or removed and brought back there;
 - another machine put that version there;
-- an index run on the receiver recorded the file before the sync was ended, as one
-  started by hand can, or one after the receiving agent was killed. The file then
-  counts as written on the receiver;
 - the new content was first written on another machine, or before the version
   that arrived, as after an undo, a copy of an older file, or a restore of the
   sender from a backup.
@@ -136,19 +156,6 @@ versions on the receiver with its older ones at its next sync. The newer
 versions stay in the receiver's history. To keep them, first run
 `squirrel restore <folder> --from <machine> --in-place` on the sender, then
 `squirrel index <folder>`.
-
-A file which the receiver copied from content it already held, as for a file the
-sender renamed or copied, is not listed after a sync which ended `failed`, and
-the next sync brings it again. Once an index run there has recorded it, it
-counts as written on the receiver, and the sender's next edit of it is a
-conflict. When the receiving agent was killed, or the sync was ended with
-`squirrel runs fail`, none of the files that arrived are listed yet. A change on
-the receiver to a file that is not listed is kept under `.squirrel-history/`
-when the next sync replaces it, without a conflict, unless an index run recorded
-it first. The same holds for a file the receiver found changed while it was
-verifying the sync, where the sync stopped before the sender had sent it again.
-[While a sync goes on](#an-edit-on-the-receiver-during-a-sync), such a file is
-a conflict.
 
 Where a sync replaces a file, the receiver stops listing the old version in its
 index before it moves it to `.squirrel-history/run-<id>/`. A sync that stops
@@ -225,6 +232,30 @@ Give the pull [its own cadence](/squirrel/guides/agent/) with
 receive-only node never initiates a sync, and any node stops refreshing when
 nothing changes.
 
+## A file and a folder of the same name
+
+Where a file on the sender has taken the place of a folder, or a folder that of a
+file, the receiver moves what stands there aside before it writes. A file which
+this sender delivered in a finished sync, unchanged since, goes to
+`.squirrel-history/run-<id>/`, as does a file the receiver's index does not list.
+A file edited or written on the receiver, or sent by another machine, is kept
+under `.squirrel-conflicts/` and freezes its path. The sender's run reports
+nothing of that; `squirrel conflicts` on the receiver does. Folders left empty
+are removed.
+
+A symlink or a special file in the way stays, as does a folder which still holds
+one. That one path [cannot be written](#a-path-the-receiver-cannot-write).
+
+## A path the receiver cannot write
+
+A path the receiver cannot write, such as one in a folder it has no permission
+for, fails alone: the run ends `partial` and names it with the reason, and the
+other files are delivered. A file which could not be moved aside stays where it
+is and stays listed. Where that file was edited on the receiver, its path is
+already [frozen](#conflicts-and-the-contested-freeze) as a conflict, and
+`squirrel conflicts` shows no preserved copy until a sync can move the edit
+aside.
+
 ## Conflicts and the contested freeze
 
 When the same path is edited on two machines between cadences, both pushes are
@@ -274,9 +305,12 @@ The sender's run succeeds and reports nothing of it. `squirrel conflicts` on the
 receiver names the path and the preserved copy, and the sender hears of the
 freeze once a later version of the path is refused. Where the run already holds
 a copy of the path, each further one is kept beside it, as `<path>~2`,
-`<path>~3` and so on; `squirrel conflicts` names the first.
+`<path>~3` and so on; `squirrel conflicts` names the first. A file saved on the
+receiver in the instant between Squirrel's last look and its rename is
+overwritten; when the receiving agent hangs in that instant, it lasts as long as
+the hang.
 
 In a folder which lies on another disk than the volume, the receiver cannot move
 the edited file to `.squirrel-conflicts/`. The file stays where it is. The sync
-during which it was edited ends `partial`, and the sender's later syncs of the
-volume fail until someone moves the file away.
+during which it was edited ends `partial`, and so do the sender's later ones,
+until someone moves the file away and resolves a freeze on the path.

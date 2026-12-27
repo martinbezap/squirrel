@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -16,8 +17,9 @@ import (
 	"github.com/mbertschler/squirrel/sync"
 )
 
-// newVerifyCmd returns the `squirrel verify [<destination>]` cobra
-// command: re-check what squirrel recorded storing on a destination, each
+// newVerifyCmd returns the `squirrel verify [<destination or machine>]` cobra
+// command: ask a machine about the files freed on its word, or
+// re-check what squirrel recorded storing on a destination, each
 // object and pack against the fingerprint captured when it landed. A match
 // stamps the artifact verified; one without a fingerprint stays pending. A
 // mismatch or a missing artifact is potential corruption or tampering: it is
@@ -27,8 +29,8 @@ import (
 // nothing.
 func newVerifyCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "verify [<destination>]",
-		Short: "Re-check recorded offsite objects and packs against their upload fingerprints",
+		Use:   "verify [<destination or machine>]",
+		Short: "Re-check recorded offsite copies, and the files freed on a machine's word",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			destName := ""
@@ -60,7 +62,7 @@ func runVerify(cmd *cobra.Command, destName string) error {
 	out := cmd.OutOrStdout()
 	var anyFailed, anyRefused bool
 	for _, name := range names {
-		rep, err := sync.VerifyRemote(cmd.Context(), s, cfg.Destinations[name])
+		rep, err := verifyByName(cmd.Context(), s, cfg, name)
 		printVerifyReport(out, cmd.ErrOrStderr(), rep, err)
 		switch {
 		case errors.Is(err, store.ErrVerifyRunning):
@@ -71,35 +73,46 @@ func runVerify(cmd *cobra.Command, destName string) error {
 	}
 	switch {
 	case anyFailed:
-		return fmt.Errorf("one or more destinations failed verification")
+		return fmt.Errorf("one or more destinations or machines failed verification")
 	case anyRefused:
-		return fmt.Errorf("one or more destinations were not checked")
+		return fmt.Errorf("one or more destinations or machines were not checked")
 	}
 	return nil
 }
 
+// verifyByName checks the destination or machine that cfg declares as name.
+func verifyByName(ctx context.Context, s *store.Store, cfg *config.Config, name string) (sync.RemoteVerifyReport, error) {
+	if node := cfg.Nodes[name]; node != nil {
+		return sync.VerifyMachine(ctx, s, node)
+	}
+	return sync.VerifyRemote(ctx, s, cfg.Destinations[name])
+}
+
 // verifyTargetNames resolves the verification subjects in deterministic
-// order: an explicit destination (validated to exist and be verifiable),
-// or every verifiable destination in config.
+// order: an explicit destination or machine (validated to exist and be
+// verifiable), or every verifiable destination and every machine in config.
 func verifyTargetNames(cfg *config.Config, destName string) ([]string, error) {
 	if destName != "" {
+		if _, ok := cfg.Nodes[destName]; ok {
+			return []string{destName}, nil
+		}
 		d, ok := cfg.Destinations[destName]
 		if !ok {
-			return nil, fmt.Errorf("unknown destination %q (declare it in %s)", destName, cfg.Path)
+			return nil, fmt.Errorf("unknown destination %q (declare it, or a machine under [nodes], in %s)", destName, cfg.Path)
 		}
 		if !d.Verifiable() {
 			return nil, fmt.Errorf("destination %q is a kopia repository, which squirrel keeps no records of to re-check: kopia verifies it on every sync", destName)
 		}
 		return []string{destName}, nil
 	}
-	var names []string
+	names := slices.Collect(maps.Keys(cfg.Nodes))
 	for name, d := range cfg.Destinations {
 		if d.Verifiable() {
 			names = append(names, name)
 		}
 	}
 	if len(names) == 0 {
-		return nil, fmt.Errorf("no verifiable destinations declared in %s: verify covers local and sftp destinations", cfg.Path)
+		return nil, fmt.Errorf("no verifiable destinations and no machines declared in %s: verify covers local and sftp destinations, and machines under [nodes]", cfg.Path)
 	}
 	sort.Strings(names)
 	return names, nil
@@ -109,6 +122,10 @@ func verifyTargetNames(cfg *config.Config, destName string) ([]string, error) {
 // per missing or mismatched object or pack, then the summary counters,
 // then the standing-alarm transition this pass caused (#157, F30).
 func printVerifyReport(out, errOut io.Writer, rep sync.RemoteVerifyReport, runErr error) {
+	if rep.Machine {
+		printMachineReport(out, errOut, rep, runErr)
+		return
+	}
 	printVerifyFailures(errOut, "object", rep, rep.Missing, rep.Mismatched)
 	printVerifyFailures(errOut, "pack", rep, rep.PacksMissing, rep.PackMismatched)
 	printMirrorFailures(errOut, rep)
@@ -154,8 +171,12 @@ func printVerifyReport(out, errOut io.Writer, rep sync.RemoteVerifyReport, runEr
 // pass leaves standing says how to acknowledge it.
 func printVerifyAlarmTransition(out, errOut io.Writer, rep sync.RemoteVerifyReport) {
 	if rep.AlarmRaised {
-		fmt.Fprintf(errOut, "ALARM %s: verification failed — this destination stays in alarm until the loss is repaired and a clean `squirrel verify %s` confirms it, or you run `squirrel verify ack %s`\n",
-			rep.Destination, rep.Destination, rep.Destination)
+		kind := "destination"
+		if rep.Machine {
+			kind = "machine"
+		}
+		fmt.Fprintf(errOut, "ALARM %s: verification failed — this %s stays in alarm until the loss is repaired and a clean `squirrel verify %s` confirms it, or you run `squirrel verify ack %s`\n",
+			rep.Destination, kind, rep.Destination, rep.Destination)
 	}
 	if rep.AlarmCleared {
 		fmt.Fprintf(out, "verify %s: standing alarm cleared by this clean pass\n", rep.Destination)

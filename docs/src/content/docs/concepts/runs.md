@@ -71,8 +71,8 @@ mid-flight never completed, so the cadence re-attempts it.
 | offload | `squirrel offload` (`kind='offload'`) |
 
 These five are the whole set. `verify` in particular is **not** a kind of its
-own — a verify pass is recorded as an `audit` run carrying the destination and
-its counters.
+own — a verify pass is recorded as an `audit` run carrying the destination or
+machine and its counters.
 
 ## Run numbers
 

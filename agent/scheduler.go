@@ -59,7 +59,6 @@ type scheduler struct {
 	volumes   map[string]*config.Volume
 	dispatch  *syncDispatcher
 	logger    *slog.Logger
-	locks     lockHolder
 	tickEvery time.Duration
 	now       func() time.Time
 	// hooks runs the per-volume external-tool hooks (#84). May be nil in
@@ -83,15 +82,6 @@ type scheduler struct {
 	check          *runningCheck
 }
 
-// lockHolder is the subset of the peer-sync router the scheduler uses
-// to coordinate with /v1/sync/* handlers (and the audit-scan loop) on
-// per-volume access. The router implements it; tests pass a stub when
-// no real peer-sync surface is wired up.
-type lockHolder interface {
-	acquireVolumeLock(volumeID int64) bool
-	releaseVolumeLock(volumeID int64)
-}
-
 func newScheduler(srv *Server, tickEvery time.Duration, now func() time.Time) *scheduler {
 	if tickEvery <= 0 {
 		tickEvery = DefaultSchedulerTick
@@ -104,7 +94,6 @@ func newScheduler(srv *Server, tickEvery time.Duration, now func() time.Time) *s
 		live:           srv.live,
 		dispatch:       newSyncDispatcher(srv.cfg.SyncRunner, srv.cfg.Logger, now, defaultMaxParallelSyncs),
 		logger:         srv.cfg.Logger,
-		locks:          srv.router,
 		tickEvery:      tickEvery,
 		now:            now,
 		hooks:          newHookRunner(srv.store, srv.cfg.Logger),
@@ -520,13 +509,6 @@ func (s *scheduler) maybeRunIndex(ctx context.Context, vol *config.Volume, volum
 	if !s.indexGatePassed(ctx, vol, volumeID, cadence) {
 		return false
 	}
-	if !s.locks.acquireVolumeLock(volumeID) {
-		s.logger.Info("scheduler.skipped",
-			"kind", "index", "volume", vol.Name,
-			"reason", "volume busy")
-		return false
-	}
-	defer s.locks.releaseVolumeLock(volumeID)
 	return s.executeIndex(ctx, vol, volumeID, reason)
 }
 
@@ -552,8 +534,8 @@ func (s *scheduler) indexGatePassed(ctx context.Context, vol *config.Volume, vol
 }
 
 // executeIndex runs the index pass and emits kicked/finished/error
-// logs. The caller owns the volume lock for the duration of the call.
-// Returns true on success/partial, false on fatal failure.
+// logs. A folder a received sync is writing is skipped. Returns true on
+// success/partial, false on a skip or a fatal failure.
 //
 // When index.Index fails before it can allocate a runs row (e.g. the
 // root path stat fails in newIndexer), the report carries RunID == 0
@@ -580,6 +562,12 @@ func (s *scheduler) executeIndex(ctx context.Context, vol *config.Volume, volume
 			"reason", fmt.Sprintf("in-flight %s run", inFlight.Blocker.Kind),
 			"blocker_run_id", inFlight.Blocker.ID,
 			"blocker_kind", inFlight.Blocker.Kind)
+		return false
+	}
+	if errors.Is(err, store.ErrVolumeLocked) {
+		s.logger.Info("scheduler.skipped",
+			"kind", "index", "volume", vol.Name,
+			"reason", "volume busy")
 		return false
 	}
 	duration := s.now().Sub(start)

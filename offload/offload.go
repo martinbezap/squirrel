@@ -220,6 +220,10 @@ func Offload(ctx context.Context, s *store.Store, root string, opts Options) (re
 	}
 	report.RunID = runID
 	defer func() { finishRun(context.WithoutCancel(ctx), s, runID, &report, err) }()
+	required := store.RunAuditEntry{RunID: runID, Transition: store.TransitionOffloadRequire, Note: strings.Join(opts.Require, " ")}
+	if err := s.AppendRunAudit(ctx, required); err != nil {
+		return report, err
+	}
 
 	err = offloadFiles(ctx, a, root, runID, candidates, &report)
 	report.summarise(opts.Require)

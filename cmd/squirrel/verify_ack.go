@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os/user"
+	"path"
 
 	"github.com/spf13/cobra"
 
@@ -12,18 +13,18 @@ import (
 	"github.com/mbertschler/squirrel/sync"
 )
 
-// newVerifyAckCmd returns `squirrel verify ack <destination>`: the explicit
+// newVerifyAckCmd returns `squirrel verify ack <destination or machine>`: the explicit
 // operator path to clear a standing verify alarm (#157, F30). It is the
 // deliberate counterpart to the automatic clear a clean `squirrel verify`
 // performs — for when the operator has inspected the destination and dealt
-// with it. It acknowledges the lost objects and packs a finished verify
-// reported, so that they raise no alarm again, and names the mirror copies it
-// covers. The clear is recorded against the run that raised the alarm and tagged
+// with it. It acknowledges the lost objects, packs and freed files a finished
+// verify reported, so that they raise no alarm again, and names the mirror copies
+// it covers. The clear is recorded against the run that raised the alarm and tagged
 // with the operator, so the audit trail shows who cleared it and when.
 func newVerifyAckCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "ack <destination>",
-		Short: "Acknowledge and clear a standing verify alarm on a destination",
+		Use:   "ack <destination or machine>",
+		Short: "Acknowledge and clear a standing verify alarm on a destination or machine",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runVerifyAck(cmd, args[0])
@@ -45,9 +46,9 @@ func runVerifyAck(cmd *cobra.Command, destName string) error {
 	losses, err := s.AcknowledgeDestinationAlarm(cmd.Context(), destName, ackOperator())
 	switch {
 	case store.IsNotFound(err):
-		return fmt.Errorf("destination %q has no standing alarm to acknowledge", destName)
+		return fmt.Errorf("%q has no standing alarm to acknowledge", destName)
 	case errors.Is(err, store.ErrUnreportedLoss):
-		return fmt.Errorf("destination %q lost more since the last finished verify, so nothing was acknowledged: run `squirrel verify %s`, then `squirrel verify ack %s` again", destName, destName, destName)
+		return fmt.Errorf("%q lost more since the last finished verify, so nothing was acknowledged: run `squirrel verify %s`, then `squirrel verify ack %s` again", destName, destName, destName)
 	case err != nil:
 		return err
 	}
@@ -55,6 +56,11 @@ func runVerifyAck(cmd *cobra.Command, destName string) error {
 	for _, loss := range losses {
 		if loss.Copy != nil {
 			copies = append(copies, *loss.Copy)
+			continue
+		}
+		if loss.Freed != nil {
+			fmt.Fprintf(cmd.OutOrStdout(), "verify %s: %s: lost, and now acknowledged\n",
+				destName, sync.Printable(path.Join(loss.Freed.Volume, loss.Freed.Path)))
 			continue
 		}
 		kind := "object"

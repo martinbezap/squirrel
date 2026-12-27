@@ -47,6 +47,25 @@ unchanged. The index records the new time, since
 [`offload`](/squirrel/guides/offloading/) frees a file only while its time on disk
 matches the indexed one.
 
+## Beside a sync from another machine
+
+An index or audit run and a sync which the agent receives write the same folder,
+so one waits for the other:
+
+- While a sync is being received, `squirrel index` and `squirrel audit` are
+  refused and record no run. Wait until the sync has ended, or end it with the
+  [`squirrel runs fail <id>`](/squirrel/reference/cli/#squirrel-runs-fail) which
+  the message names. The agent's own index and audit skip the volume and try
+  again later.
+- While an index or audit run works, a new sync is refused. The sender tries
+  again with its next one.
+
+`--dry-run` writes nothing and runs beside a sync. A process which is killed lets
+go of the folder, but its run stays `running`, so the next index is refused with
+`index already running` until `squirrel runs fail <id>` or a start of the agent
+has ended that run. One which hangs keeps it until it is ended. The lock is an
+empty `….folder-….lock` file next to the index database, one per volume.
+
 ## Progress output
 
 `--progress` is auto-enabled when stdout is a TTY and off for pipes, cron, and

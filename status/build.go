@@ -67,7 +67,7 @@ func BuildWithOptions(ctx context.Context, s *store.Store, cfg *config.Config, o
 	if err != nil {
 		return Report{}, err
 	}
-	judge := verifyJudge{store: s, cfg: cfg, history: history, now: rep.Now}
+	judge := verifyJudge{store: s, cfg: cfg, history: history, alarms: alarmByDest, now: rep.Now}
 	for _, name := range sortedVolumeNames(cfg) {
 		vs, err := buildVolume(ctx, s, cfg, self, alarmByDest, cfg.Volumes[name], refusal, rep.Now, opts)
 		if err != nil {
