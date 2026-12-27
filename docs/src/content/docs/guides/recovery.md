@@ -382,7 +382,11 @@ ack <name>` ends it once the `verify` above has named it again.
 
 For a machine, keep that order. It may hold newer versions than the installed
 index, and a sync without the restore and the index first can put older ones
-over them.
+over them. The restore brings back the newer versions whose content the index
+has never seen. Where the machine holds other content that it has seen, such as
+after an undo or two swapped files, the restore takes the index's version and
+[warns](/squirrel/guides/restore/#from-another-machine): copy the newer ones from
+the machine's disk before you run `squirrel index`.
 
 `verify` checks everything the index records on the destination, and reads copies
 on a local disk back in full. The `sync` after it sends the files the index has
