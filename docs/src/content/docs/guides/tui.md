@@ -63,8 +63,8 @@ routine state, so a healthy fleet is a short screen.
   up at all, since no target row mentions it.
 - **Freed files without a copy** — under the fleet rows, an amber line for the
   [freed files](/squirrel/reference/cli/#squirrel-status) that no configured
-  destination or machine is proven to hold, and a muted one for those whose loss
-  you accepted with `squirrel verify ack`.
+  destination or machine is proven to hold, and a muted one for those with a
+  [tombstone](/squirrel/reference/cli/#squirrel-tombstone).
 
 Whatever needs a look at every file is counted in the background: offload
 readiness, [`DURABLE`](/squirrel/reference/cli/#squirrel-status), the fleet

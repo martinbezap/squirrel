@@ -106,7 +106,8 @@ func requireLacks(t *testing.T, out string, parts ...string) {
 
 // TestCLIVerifyNoticesAFreedFileTheHubLost: verify names the file, status on
 // the laptop turns red and names it, an acknowledgement ends the alarm for
-// exactly that file, and the next loss raises it again.
+// exactly that file, a tombstone turns the laptop green, and the next loss
+// raises the alarm again.
 func TestCLIVerifyNoticesAFreedFileTheHubLost(t *testing.T) {
 	f := newHubFixture(t)
 	writeTestFile(t, filepath.Join(f.laptop, "kept.txt"), "stays on the laptop")
@@ -128,6 +129,8 @@ func TestCLIVerifyNoticesAFreedFileTheHubLost(t *testing.T) {
 	out = f.run("verify", "nas")
 	requireContains(t, out, "pics/a.txt: lost, and the loss is acknowledged")
 	requireLacks(t, out, "ALARM")
+	requireContains(t, f.fails("status"), "1 offloaded file has no proven copy (a.txt)", "overall: amber")
+	f.run("tombstone", "pics", "--yes")
 	requireContains(t, f.run("status"), "overall: green")
 
 	f.hubRemoves("b.txt")

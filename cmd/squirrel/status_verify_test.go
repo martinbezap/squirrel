@@ -117,9 +117,10 @@ func (m mirrorCLI) run(t *testing.T, args ...string) string {
 	return runCLI(t, append([]string{"--config", m.config}, args...)...)
 }
 
-func (m mirrorCLI) offload(t *testing.T, rel string) {
+// offload frees a.txt of pics.
+func (m mirrorCLI) offload(t *testing.T) {
 	t.Helper()
-	if out := m.run(t, "offload", "pics", rel); !strings.Contains(out, "offloaded=1 ") {
+	if out := m.run(t, "offload", "pics", "a.txt"); !strings.Contains(out, "offloaded=1 ") {
 		t.Fatalf("offload:\n%s", out)
 	}
 }
@@ -193,7 +194,7 @@ func TestCLIStatusGreenWhenTheMirrorHoldsALostCopyElsewhere(t *testing.T) {
 // and `index`, and then the sync the kept alarm names end in green.
 func TestCLIVerifyLeadsAnOffloadedLossBackToGreen(t *testing.T) {
 	m := setupMirrorCLI(t, map[string]string{"a.txt": "hello", "b.txt": "other"}, "spare")
-	m.offload(t, "a.txt")
+	m.offload(t)
 	m.loseCopy(t)
 	kept := m.run(t, "verify", "usb")
 	m.wantRed(t)
@@ -238,31 +239,32 @@ func TestCLIStatusRedWhileADestinationNoVolumeNamesIsInAlarm(t *testing.T) {
 	m.wantGreen(t)
 }
 
-// wantAcceptedFile asserts that out names the one freed file whose loss was
-// accepted and is green, with no verify finding left.
-func wantAcceptedFile(t *testing.T, out, name string) {
+// wantGoneFile asserts that out has the line for the one tombstoned file and is
+// green, with no verify finding left.
+func wantGoneFile(t *testing.T, out string) {
 	t.Helper()
-	wantContains(t, out, "1 freed file is "+acceptedLine+" ("+name+")", "overall: green")
+	wantContains(t, out, "1 offloaded file is gone forever, which you accepted", "overall: green")
 	if strings.Contains(out, "verify failed") || strings.Contains(out, "no proven copy") {
 		t.Errorf("a verify finding or an amber line is left:\n%s", out)
 	}
 }
 
-// wantAmberForALostFile asserts that out holds at amber for the one freed file
-// without a copy, named first, with no verify finding left.
+// wantAmberForALostFile asserts that out holds at amber for the one offloaded
+// file without a copy, named first, with no verify finding left.
 func wantAmberForALostFile(t *testing.T, out, first string) {
 	t.Helper()
-	wantContains(t, out, "1 freed file has no proven copy at any configured destination or machine ("+first+"):", "overall: amber")
+	wantContains(t, out, "1 offloaded file has no proven copy ("+first+"):", "overall: amber")
 	if strings.Contains(out, "verify failed") {
 		t.Errorf("a verify finding is left:\n%s", out)
 	}
 }
 
 // With no copy left, the kept alarm names what was lost and the guide. `verify
-// ack` ends it, and the folder is green with a line for the lost file.
+// ack` ends it and leaves the folder at amber, and a tombstone turns it green
+// with a line that lists the file.
 func TestCLIStatusAfterAnAcknowledgedLossOfTheOnlyCopy(t *testing.T) {
 	m := setupMirrorCLI(t, map[string]string{"a.txt": "hello", "b.txt": "other"})
-	m.offload(t, "a.txt")
+	m.offload(t)
 	m.loseCopy(t)
 	kept := m.run(t, "verify", "usb")
 	for _, want := range []string{`it still lacks "pics/a.txt": `, `"A mirror copy is gone or changed"`, "squirrel verify ack usb"} {
@@ -272,5 +274,9 @@ func TestCLIStatusAfterAnAcknowledgedLossOfTheOnlyCopy(t *testing.T) {
 	}
 	m.run(t, "verify", "ack", "usb")
 	m.run(t, "verify", "usb")
-	wantAcceptedFile(t, m.run(t, "status"), "a.txt")
+	out, _ := runCLIExpectErr(t, "--config", m.config, "status")
+	wantAmberForALostFile(t, out, "a.txt")
+	wantContains(t, m.run(t, "tombstone", "pics", "--yes"), "1 offloaded file of pics has a tombstone now:", "a.txt")
+	wantGoneFile(t, m.run(t, "status"))
+	wantContains(t, m.run(t, "tombstone", "pics"), "1 offloaded file of pics is gone forever:", "a.txt")
 }

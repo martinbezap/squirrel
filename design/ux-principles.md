@@ -102,8 +102,9 @@ a line that names the way on, until a later sync of the pair has ended.
 
 Freed files are part of the answer. A freed file that no configured destination
 or machine is proven to hold turns its folder amber, with a line that says so
-and what to do. Once its loss is accepted with `verify ack`, the line says that
-and the amber ends: a light that nothing can turn off hides the next problem.
+and what to do. Once a `tombstone` records that it is gone forever, the line says
+that and the amber ends: a light that nothing can turn off hides the next
+problem. The record stays.
 
 It holds at household scale too: the fleet block answers, for a volume,
 where else it lives — the other machines as well as the destinations —

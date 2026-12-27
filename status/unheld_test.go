@@ -44,7 +44,7 @@ func (p presence) wantUnheld(count int, first string) {
 		}
 		return
 	}
-	if vs.Unheld != count || !strings.Contains(line, first) || !strings.Contains(line, "no proven copy at any configured destination or machine") {
+	if vs.Unheld != count || !strings.Contains(line, first) || !strings.Contains(line, "no proven copy") {
 		p.t.Errorf("unheld = %d, line %q; want %d, naming %s", vs.Unheld, line, count, first)
 	}
 	if vs.Level() < LevelWarn {
@@ -151,17 +151,27 @@ func TestUnheldLeavesOutContentThatIsStillInAFolder(t *testing.T) {
 	p.wantUnheld(0, "")
 }
 
-// The advice starts with verify, which settles records that are only unproven,
-// and ends with the copying back.
-func TestUnheldLabelAdvisesVerifyFirst(t *testing.T) {
-	for count, want := range map[int]string{
-		1: "1 freed file has no proven copy at any configured destination or machine (a.jpg): " +
-			"run `squirrel verify` on the destination that should hold it, bring back a destination, machine or key that left the config, or else copy it back into the folder",
-		3: "3 freed files have no proven copy at any configured destination or machine (first a.jpg): " +
-			"run `squirrel verify` on the destination that should hold them, bring back a destination, machine or key that left the config, or else copy them back into the folder",
+// The line names the command that says where a copy may still be, and the line
+// for tombstoned files the command that lists them.
+func TestUnheldAndAcceptedLabels(t *testing.T) {
+	for count, want := range map[int][2]string{
+		1: {"1 offloaded file has no proven copy (a.jpg): `squirrel tombstone photos` says where a copy may still be and how to accept the loss. It changes nothing.",
+			"1 offloaded file is gone forever, which you accepted: `squirrel tombstone photos` lists it"},
+		3: {"3 offloaded files have no proven copy (first a.jpg): `squirrel tombstone photos` says where a copy may still be and how to accept the loss. It changes nothing.",
+			"3 offloaded files are gone forever, which you accepted: `squirrel tombstone photos` lists them"},
 	} {
-		if got := UnheldLabel(VolumeStatus{Unheld: count, UnheldFirst: "a.jpg"}); got != want {
-			t.Errorf("UnheldLabel of %d = %q, want %q", count, got, want)
+		v := VolumeStatus{Name: "photos", Indexed: true, Unheld: count, UnheldFirst: "a.jpg", Accepted: count}
+		if got := UnheldLabel(v); got != want[0] {
+			t.Errorf("UnheldLabel of %d = %q, want %q", count, got, want[0])
 		}
+		if got := AcceptedLabel(v); got != want[1] {
+			t.Errorf("AcceptedLabel of %d = %q, want %q", count, got, want[1])
+		}
+	}
+	if v := (VolumeStatus{Indexed: true, Accepted: 2}); v.Level() >= LevelWarn {
+		t.Errorf("level with only tombstoned files = %v, want below amber", v.Level())
+	}
+	if got := UnheldLabel(VolumeStatus{Unheld: 1, UnheldFirst: "a\x1bb"}); strings.ContainsRune(got, '\x1b') {
+		t.Errorf("line carries an escape: %q", got)
 	}
 }

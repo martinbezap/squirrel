@@ -24,6 +24,7 @@ squirrel status  [<volume>]
 squirrel verify  [<destination or machine>]
 squirrel verify ack <destination or machine>
 squirrel offload <volume> [path...]  [--older-than DUR] [--dry-run] [--per-file]
+squirrel tombstone <volume> [path...] [--yes]
 squirrel query   [<hash-or-path>]    [--history] [--duplicates] [--missing] [--from NODE]
 squirrel runs                        [--volume NAME] [--limit N] [--failed] [--changes]
 squirrel runs fail <id>
@@ -57,7 +58,8 @@ Commands split into two families ([UX principle 2](https://github.com/mbertschle
 `config check`, `peer-sync history`, `db schema`, `db check`, `tui`) is safe at
 any time and mutates nothing; **change** (`sync --init`, `offload`, `restore`,
 `recover --execute`, `destination reset`, `conflicts resolve`, `verify ack`,
-`db restore`, `agent cert`, `node pair`, `key new`, `key check`) is deliberate
+`db restore`, `agent cert`, `node pair`, `key new`, `key check`,
+`tombstone --yes`) is deliberate
 and typed by hand on purpose. `recover` without `--execute` belongs to the introspection half: it
 answers "what is recoverable here" and stops.
 
@@ -365,7 +367,7 @@ A freed file that no configured destination or machine is proven to hold gets a
 line under the block, and holds the volume at amber:
 
 ```
-  3 freed files have no proven copy at any configured destination or machine (first 2019/a.jpg): run `squirrel verify` on the destination that should hold them, bring back a destination, machine or key that left the config, or else copy them back into the folder
+  3 offloaded files have no proven copy (first 2019/a.jpg): `squirrel tombstone photos` says where a copy may still be and how to accept the loss. It changes nothing.
 ```
 
 A destination holds a file when a verified record there counts for
@@ -373,21 +375,16 @@ A destination holds a file when a verified record there counts for
 folder there, from this machine, ran while the file was here, as above. That is
 this machine's record of the sync, so a file deleted on the other machine since
 then still counts. A file that the machine sent here takes such a sync too,
-because the machine may have freed it since. A file on this machine with the same content counts too.
+because the machine may have freed it since. A machine that a check found
+without the file no longer counts. A file on this machine with the same content
+counts too.
 
-A freed file whose loss you accepted with [`verify ack`](#squirrel-verify-ack)
-gets a line of its own instead, which turns no light:
+A file with a [tombstone](#squirrel-tombstone) that counts gets a line of its
+own instead, which turns no light:
 
 ```
-  2 freed files are lost, which you accepted with `squirrel verify ack` (first 2019/b.jpg)
+  2 offloaded files are gone forever, which you accepted: `squirrel tombstone photos` lists them
 ```
-
-It stays until the file is back in the folder, or somewhere that holds it counts
-again. The file moves to the amber line while any destination has another record
-of it: a loss that no `verify ack` covered, a copy that only lacks a check or a
-key, or a copy that came back and was lost again. A
-[`destination reset`](#squirrel-destination-reset) forgets what you accepted
-there, so the file can turn amber again.
 
 `LAST CHANGE` is when content there last moved as far as this machine knows.
 `LAST VERIFIED` is when the copies there were last checked. For a destination
@@ -502,9 +499,9 @@ On a packed destination it also
 On every destination it exits non-zero, changing nothing, where the destination
 lost more than a finished `verify` reported. It prints one line for each lost
 object and pack it covers, for each lost mirror copy that no earlier
-`verify ack` covered, and for each freed file a machine lost. A
-[freed file](#squirrel-status) that is lost everywhere then no longer holds
-`status` at amber.
+`verify ack` covered, and for each freed file a machine lost. A file that is
+lost everywhere stays amber in [`status`](#squirrel-status) until it has a
+[tombstone](#squirrel-tombstone).
 
 What was found stays in force: acknowledging proves nothing about the bytes. A
 subsequent clean verify pass also clears the alarm on its own, unless it counted
@@ -563,6 +560,58 @@ key that is missing. See
 | `--dry-run` | `false` | Report what would be freed now, looking at each required destination and asking each required node, without deleting anything. |
 | `--per-file` | `false` | Also list every blocked file with its own gate reasons; refusals are aggregated by target and cause otherwise. |
 | `--dangerously-trust-last-sync` | `false` | Look at no destination and ask no node: go by the records alone. A loss there since the last sync then deletes the last copy. The output names every target nobody looked at and the age of its last sync, before the first file goes. |
+
+---
+
+## squirrel tombstone
+
+**List offloaded files without a proven copy, and accept that lost ones are gone
+forever.**
+
+```
+squirrel tombstone <volume> [path...] [--yes]
+```
+
+The first positional is the volume. The others are volume-relative file or folder
+paths, matched as [`offload`](#squirrel-offload) matches them. Without `--yes`
+the command changes nothing. It lists:
+
+- the offloaded files with no copy that squirrel knows of: every copy on record
+  was found lost, or a reset removed the records;
+- the files that may still have a copy: a record that no check found lost, in the
+  config or not; a kopia repository or another machine that got the file and was
+  not found without it; the folder of another volume that had it; or a file at
+  its path in the folder;
+- the files that are gone forever, and earlier tombstones that no longer count.
+
+A file is safe when a configured destination or machine is proven to hold it, or
+a folder of this machine has it on disk. A safe file never gets a tombstone, and
+naming only safe files is an error. A path that matches no offloaded file is an
+error too. This machine knows only the places in its own config, so look on your
+other machines first.
+
+With `--yes`, each file with no copy left gets a tombstone. A file that may still
+have a copy gets one only when you name it or its folder, and a file at its path
+in the folder gets none. A tombstone is one row in the index with the file, the
+runs, the time and who placed it, recorded as a `tombstone` audit run. Nothing
+is deleted, no run removes a tombstone, and `offload` does not read them.
+
+A tombstone changes what `status`, the dashboard,
+[`destination reset`](#squirrel-destination-reset) and alarms say. It ends the
+alarm of a destination that is about nothing but tombstoned files, once a
+finished check has reported them. Another alarm stays, and the output says so.
+
+A tombstone counts while the file is still offloaded by the same offload, no
+destination or machine has recorded a loss of its content in a later run, and no
+check has proven a copy since. Otherwise the file needs a new one, and `status`
+is amber again. After [`recover`](#squirrel-recover) or
+[`db restore`](#squirrel-db-restore) every recorded loss gets the run of that
+recovery, so those files need `squirrel tombstone <volume> <folder> --yes` once
+more.
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--yes` | `false` | Place the tombstones: on every file with no copy left, and also on the files at the given paths that may still have one. |
 
 ---
 
@@ -850,7 +899,10 @@ doesn't count; for a volume that syncs to one, the reset names the machine. A
 record on another destination counts only where `offload` would accept it, keys
 included, and the reset says when keys are why one doesn't. It also counts,
 without refusing, the offloaded files that the destination has no record of and
-no other destination is proven to hold.
+no other destination is proven to hold. A file with a
+[tombstone](#squirrel-tombstone) that counts is given up already and is not
+listed. After a reset with `--forget-offloaded`, the output names the
+`squirrel tombstone` command for the files it forgot.
 
 A reset works while the agent, the dashboard or another command has the index
 open. While an [offload](#squirrel-offload) of any folder, another reset, a

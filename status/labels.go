@@ -159,6 +159,8 @@ func VerifyFailureLabel(f VerifyFailure) string {
 		next = `see "A mirror copy is gone or changed" in the verification guide`
 	case f.FoundLoss:
 		next += `, which names what is lost, and see "Repairing a lost object or pack" in the verification guide`
+	case f.Unfinished && !f.Machine:
+		next = fmt.Sprintf("connect it and %s. If it is broken for good, `squirrel destination reset %s --dry-run` lists what would be given up.", next, f.Destination)
 	}
 	return fmt.Sprintf("%s: verify failed %s ago: %s; %s",
 		f.Destination, HumanAge(f.Ago), strings.Map(printableOrSpace, f.Reason), next)
@@ -286,33 +288,31 @@ func agoLabel(d *time.Duration, absent string) string {
 	return HumanAge(*d) + " ago"
 }
 
-// UnheldLabel is the line for the volume's freed files that nothing is proven to
-// hold, and "" for a volume with none.
+// UnheldLabel is the line for the volume's offloaded files that nothing is proven
+// to hold, and "" for a volume with none.
 func UnheldLabel(v VolumeStatus) string {
 	if v.Unheld == 0 {
 		return ""
 	}
-	subject, first, them := fmt.Sprintf("%d freed files have", v.Unheld), "first ", "them"
+	subject, first := fmt.Sprintf("%d offloaded files have", v.Unheld), "first "
 	if v.Unheld == 1 {
-		subject, first, them = "1 freed file has", "", "it"
+		subject, first = "1 offloaded file has", ""
 	}
-	return fmt.Sprintf("%s no proven copy at any configured destination or machine (%s%s): "+
-		"run `squirrel verify` on the destination that should hold %s, bring back a destination, machine or key that left the config, or else copy %s back into the folder",
-		subject, first, strings.Map(printableOrSpace, v.UnheldFirst), them, them)
+	return fmt.Sprintf("%s no proven copy (%s%s): `squirrel tombstone %s` says where a copy may still be and how to accept the loss. It changes nothing.",
+		subject, first, strings.Map(printableOrSpace, v.UnheldFirst), v.Name)
 }
 
-// AcceptedLabel is the line for the volume's freed files whose loss the operator
-// accepted, and "" for a volume with none.
+// AcceptedLabel is the line for the volume's offloaded files with a tombstone,
+// and "" for a volume with none.
 func AcceptedLabel(v VolumeStatus) string {
-	subject, first := fmt.Sprintf("%d freed files are", v.Accepted), "first "
+	subject, them := fmt.Sprintf("%d offloaded files are", v.Accepted), "them"
 	switch v.Accepted {
 	case 0:
 		return ""
 	case 1:
-		subject, first = "1 freed file is", ""
+		subject, them = "1 offloaded file is", "it"
 	}
-	return fmt.Sprintf("%s lost, which you accepted with `squirrel verify ack` (%s%s)",
-		subject, first, strings.Map(printableOrSpace, v.AcceptedFirst))
+	return fmt.Sprintf("%s gone forever, which you accepted: `squirrel tombstone %s` lists %s", subject, v.Name, them)
 }
 
 // OffloadLabel renders the "N offloadable now" decision-support line

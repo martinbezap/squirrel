@@ -34,6 +34,9 @@ type UnheldFile struct {
 	// KeyRefused are the destinations with a verified record of the file that
 	// keys keep from counting.
 	KeyRefused []KeyRefused
+	// AwayIn are the volumes of this machine whose folder has the content by the
+	// index but not on disk right now.
+	AwayIn []string
 }
 
 // KeyRefused is why the verified record a destination has of a file doesn't
@@ -157,7 +160,7 @@ func (h holders) destination(contentID int64) (bool, []KeyRefused) {
 }
 
 // withoutCopiesOnDisk drops the files whose content a folder of this machine
-// still has.
+// still has, and says of the others which folders had it.
 func withoutCopiesOnDisk(ctx context.Context, s *store.Store, unheld []UnheldFile) ([]UnheldFile, error) {
 	contents := make([]int64, len(unheld))
 	for i, u := range unheld {
@@ -167,11 +170,18 @@ func withoutCopiesOnDisk(ctx context.Context, s *store.Store, unheld []UnheldFil
 	if err != nil {
 		return nil, err
 	}
-	onDisk := map[int64]bool{}
+	onDisk, away := map[int64]bool{}, map[int64][]string{}
 	for _, o := range copies {
-		if !onDisk[o.File.ContentID] && OnDisk(o) {
-			onDisk[o.File.ContentID] = true
+		switch id := o.File.ContentID; {
+		case onDisk[id]:
+		case OnDisk(o):
+			onDisk[id] = true
+		case !slices.Contains(away[id], o.Volume.Name):
+			away[id] = append(away[id], o.Volume.Name)
 		}
+	}
+	for i := range unheld {
+		unheld[i].AwayIn = away[unheld[i].ContentID]
 	}
 	return slices.DeleteFunc(unheld, func(u UnheldFile) bool { return onDisk[u.ContentID] }), nil
 }

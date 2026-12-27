@@ -460,10 +460,12 @@ A clean pass leaves the alarm standing, and says why, when:
 
 `verify ack` clears the alarm, and
 [`status`](/squirrel/reference/cli/#squirrel-status) stays amber while a failed
-`verify` still stands. A freed file that is lost everywhere keeps a line there
-that says you accepted the loss. The record of a lost copy stays after that, so a later
-alarm on the same mirror needs a `verify ack` too, unless a sync has written it
-again or a pass has found it back.
+`verify` still stands. A freed file that is lost everywhere keeps the folder
+amber until you accept that with
+[`squirrel tombstone`](/squirrel/reference/cli/#squirrel-tombstone). The record
+of a lost copy stays after that, so a later alarm on the same mirror needs a
+`verify ack` too, unless a sync has written it again or a pass has found it
+back.
 
 The raise and the clear are both recorded, with the operator's name on an
 explicit ack — "someone decided this was fine" stays as auditable as the failure
