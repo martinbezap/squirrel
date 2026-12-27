@@ -3,6 +3,7 @@ package status
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -528,5 +529,30 @@ func TestBuildJudgesASyncDatedAhead(t *testing.T) {
 				t.Errorf("%s ahead: age %q, want 0s ago", tc.ahead, label)
 			}
 		}
+	}
+}
+
+// TestBuildChangedPathIsAmber: a folder that was moved, marker and all, and is
+// declared at its new path is one that index, sync and offload refuse.
+func TestBuildChangedPathIsAmber(t *testing.T) {
+	s := setupStore(t)
+	ctx := context.Background()
+	root, _ := indexTree(t, s, "photos")
+	v, err := s.GetVolumeByName(ctx, "photos")
+	if err != nil {
+		t.Fatalf("GetVolumeByName: %v", err)
+	}
+	recordSuccessfulSync(t, s, v.ID, "dest")
+	moved := root + "-moved"
+	if err := os.Rename(root, moved); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := Build(ctx, s, cfgFor("photos", moved, []string{"dest"}, nil, []string{"dest"}, nil))
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	label := IndexLabel(rep.Volumes[0])
+	if rep.Level() != LevelWarn || !strings.Contains(label, fmt.Sprintf("%q", root)) || !strings.Contains(label, fmt.Sprintf("%q", moved)) {
+		t.Errorf("level = %v, index %q; want amber, naming %s and %s", rep.Level(), label, root, moved)
 	}
 }

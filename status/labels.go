@@ -39,6 +39,10 @@ func HumanAge(d time.Duration) string {
 // (friction-log F4 — a configured-but-unindexed volume must say so, not
 // render blank).
 func IndexLabel(v VolumeStatus) string {
+	if v.IndexedPath != "" {
+		return fmt.Sprintf("folder is at %q in the index but config says %q: index, sync and offload refuse it until `path` is %q again",
+			v.IndexedPath, v.Path, v.IndexedPath)
+	}
 	if v.FolderMissing {
 		return "folder missing"
 	}

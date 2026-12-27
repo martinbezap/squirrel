@@ -243,6 +243,9 @@ type VolumeStatus struct {
 	// MarkerVolume is the volume the folder's marker names, when that is
 	// another one.
 	MarkerVolume string
+	// IndexedPath is the path the index has for the volume, when the config
+	// names another one.
+	IndexedPath string
 	// LastIndexAgo is the age of the most recent successful index run, or
 	// nil when the volume has never been indexed.
 	LastIndexAgo *time.Duration
@@ -291,10 +294,10 @@ func (v VolumeStatus) Level() Level {
 	return l
 }
 
-// folderLost reports a configured folder that is missing, unmarked or marked
-// as another volume.
+// folderLost reports a configured folder that is missing, unmarked, marked as
+// another volume or declared at another path than the indexed one.
 func (v VolumeStatus) folderLost() bool {
-	return v.FolderMissing || v.MarkerMissing || v.MarkerVolume != ""
+	return v.FolderMissing || v.MarkerMissing || v.MarkerVolume != "" || v.IndexedPath != ""
 }
 
 // TargetStatus is one (volume × target) cell: is this target caught up,

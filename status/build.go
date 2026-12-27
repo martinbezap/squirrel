@@ -143,6 +143,9 @@ func buildVolume(ctx context.Context, s *store.Store, cfg *config.Config, self s
 		return VolumeStatus{}, fmt.Errorf("look up volume %q: %w", vol.Name, err)
 	}
 	vs.Indexed, vs.volumeID = true, dbVol.ID
+	if dbVol.Path != vol.Path {
+		vs.IndexedPath = dbVol.Path
+	}
 	vs.LastIndexAgo, err = lastIndexAge(ctx, s, dbVol.ID, now)
 	if err != nil {
 		return VolumeStatus{}, err

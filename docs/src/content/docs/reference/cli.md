@@ -141,7 +141,13 @@ its own, such as `refused` or `failed`. A volume whose folder doesn't exist
 reads amber, with
 `index: folder missing`, and so does an indexed one whose folder has no
 `.squirrel-volume` marker, with `index: folder has no marker`. A folder whose
-marker names another volume is amber too.
+marker names another volume is amber too. So is one whose `path` in the config
+differs from the path in the index, since `index`, `sync` and `offload` refuse
+it. The index line names both paths:
+
+```
+  index: folder is at "/home/you/Documents" in the index but config says "/mnt/disk/Documents": index, sync and offload refuse it until `path` is "/home/you/Documents" again
+```
 
 ```
 docs  /home/you/Documents  [amber]
@@ -375,7 +381,7 @@ check without parsing the grid:
 | Exit | Level | Meaning |
 |---|---|---|
 | `0` | green / neutral | Caught up within cadence and durable where policy requires; nothing to report. |
-| `1` | amber | Not caught up yet, needs a one-time bootstrap, a sync was interrupted, `offload` would refuse a file on a required target, the agent's config has drifted from the file on disk, the key file needs attention, a destination's last `verify` did not succeed, a destination has not been verified since `recover` or `db restore`, a destination that holds freed files has had no successful check for `verify_warn_after`, a freed file has no proven copy, or a volume was never indexed or its folder is missing or not the one indexed. Recoverable and expected. |
+| `1` | amber | Not caught up yet, needs a one-time bootstrap, a sync was interrupted, `offload` would refuse a file on a required target, the agent's config has drifted from the file on disk, the key file needs attention, a destination's last `verify` did not succeed, a destination has not been verified since `recover` or `db restore`, a destination that holds freed files has had no successful check for `verify_warn_after`, a freed file has no proven copy, or a volume was never indexed, its folder is missing or not the one indexed, or its `path` differs from the index. Recoverable and expected. |
 | `2` | red | A latched alarm, a failed or regressed sync, or a pair far past its cadence. |
 
 Passing a volume name scopes both the grid and the exit code to that volume, so
