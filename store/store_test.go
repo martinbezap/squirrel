@@ -3661,43 +3661,6 @@ func TestPreflightCheckSnapshotRoundTrip(t *testing.T) {
 	}
 }
 
-// TestProbeLiveDBExclusiveDetectsActiveAgent: while a Store holds the
-// DB open, ProbeLiveDBExclusive must refuse to acquire the exclusive
-// lock. After the Store closes, the probe succeeds.
-func TestProbeLiveDBExclusiveDetectsActiveAgent(t *testing.T) {
-	dsn := filepath.Join(t.TempDir(), "test.db")
-	s, err := Open(dsn)
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	ctx := context.Background()
-	// Hold a real write open to be sure we're holding the lock.
-	if _, err := s.db.ExecContext(ctx, `CREATE TABLE probe (x INTEGER)`); err != nil {
-		t.Fatalf("seed write: %v", err)
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatalf("seed tx: %v", err)
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO probe VALUES (1)`); err != nil {
-		t.Fatalf("seed insert: %v", err)
-	}
-	defer tx.Rollback()
-
-	if err := ProbeLiveDBExclusive(ctx, dsn); err == nil {
-		t.Fatalf("probe should refuse while a writer is active")
-	}
-
-	// Release the in-flight tx and close the store, then probe again.
-	_ = tx.Rollback()
-	if err := s.Close(); err != nil {
-		t.Fatalf("Close: %v", err)
-	}
-	if err := ProbeLiveDBExclusive(ctx, dsn); err != nil {
-		t.Fatalf("probe on closed db: %v", err)
-	}
-}
-
 // TestMigratePreFlight verifies that opening an existing DB at an
 // older schema version produces a snapshot in the configured
 // backup directory before migrating forward.

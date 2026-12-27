@@ -77,6 +77,21 @@ func withdrawProofOfCopy(ctx context.Context, path, note string) (int64, error) 
 	return runID, nil
 }
 
+// LeaveAsOneFile moves everything written to the index at path, which nothing
+// else has open, into its main file. An index it can't read keeps all its files
+// as they are.
+func LeaveAsOneFile(path string) error {
+	if _, err := PreflightCheckSnapshot(context.Background(), path); err != nil {
+		return err
+	}
+	db, err := openSQLite(path)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	return leaveAsOneFile(context.Background(), db)
+}
+
 // leaveAsOneFile moves everything written to the copy into its main file, the
 // only one that is installed. Closing a connection skips that without saying so
 // while another one has the file open.
@@ -94,7 +109,7 @@ func leaveAsOneFile(ctx context.Context, db *sql.DB) error {
 // UpgradeIndexCopy brings the index at path, a copy nothing else has open, up
 // to SchemaVersion in place.
 func UpgradeIndexCopy(path string) error {
-	s, err := OpenWithOptions(path, OpenOptions{DisablePreMigrationBackup: true})
+	s, err := openUnlocked(path, OpenOptions{DisablePreMigrationBackup: true})
 	if err != nil {
 		return fmt.Errorf("upgrade the index copy: %w", err)
 	}

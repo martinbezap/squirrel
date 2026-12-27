@@ -380,8 +380,8 @@ counts again after a pass: on a local disk once its content matches, over sftp b
 its size and mtime unless it was ever read on a local disk. A pass lists as
 missing each lost mirror copy that no finished pass has reported, as an earlier
 version where a later one took its path. A mirror that
-holds no copy at all records no run unless a lost one is back or one is still to
-report.
+holds no copy at all still has a run while the pass looks for the lost ones. That
+run counts as no check, unless a lost copy is back or one is still to report.
 A [`sync`](#squirrel-sync) latches the same alarm when it
 [finds a copy lost that it can't write again](/squirrel/guides/verification/#a-mismatch-latches-an-alarm).
 A lost object or pack whose loss [`verify ack`](#squirrel-verify-ack)
@@ -449,12 +449,11 @@ Its run stays open while its process works: neither a starting
 Offloads of different folders work at once. While any of them does,
 [`destination reset`](#squirrel-destination-reset),
 [`db restore`](#squirrel-db-restore) and
-[`recover --execute`](#squirrel-recover) refuse, and offload refuses while a
-reset, a `db restore` or phase 1 of a recover works, so that no file it deletes
-drops out of the index. The one that refuses changes nothing: wait until the other has ended, or end its
-process, then run the command again. The lock ends with the process, however it
-ends. An offload that opened the index before another one took its place says
-that the index was replaced. A `--dry-run` works beside all of them.
+[`recover --execute`](#squirrel-recover) refuse, and offload refuses while one of
+them works, so that no file it deletes drops out of the index. The one that
+refuses changes nothing: wait until the other has ended, or end its process,
+then run the command again. The lock ends with the process, however it ends. A
+`--dry-run` works beside a reset.
 
 A file on an encrypted destination counts only while the keys it needs are in the
 key file and in the last [kit check](#squirrel-key-check); a refusal names the
@@ -672,12 +671,12 @@ run purely to find out what is recoverable.
 | `--snapshot` | newest found | Index snapshot filename to install, also one an older version wrote. Run without it to list what is there. |
 | `--execute` | `false` | Carry out the plan instead of only describing it. |
 | `--yes` | `false` | Answer every phase confirmation with yes, for a rehearsed recovery. Without it a non-interactive stdin stops rather than proceeding. |
-| `--force` | `false` | Install the index although an agent holds the current one open, or although [phase 1 would refuse it](#squirrel-recover). A working offload, reset or `db restore` still refuses it. |
+| `--force` | `false` | Install the index although the new one forgets files it records as offloaded, or although that can't be checked. Another process that has the index open still refuses it. |
 
-Phase 1 refuses, with `--force` too, while an [offload](#squirrel-offload), a
-[`destination reset`](#squirrel-destination-reset), a
-[`db restore`](#squirrel-db-restore) or another recover works on the index. Wait
-until that command has ended, or end its process, then run recover again.
+Phase 1 refuses, with `--force` too, while another squirrel process has the
+index open: the agent, the dashboard, the [terminal interface](#squirrel-tui) or
+any command. Stop or end them, then run recover again. While phase 1 installs the
+index, every other command refuses to open it and says why.
 
 Phase 1 installs the index and is the only destructive step; it preserves any
 existing index beside the new one rather than deleting it, and records the
@@ -756,13 +755,15 @@ included, and the reset says when keys are why one doesn't. It also counts,
 without refusing, the offloaded files that the destination has no record of and
 no other destination is proven to hold.
 
-A reset that clears records needs the index to itself. While an
-[offload](#squirrel-offload), another reset, a
-[`db restore`](#squirrel-db-restore) or a [`recover`](#squirrel-recover) works on
-it, `--yes` refuses and changes nothing: wait until that command has ended, or
-end its process. The same goes for a [`verify`](#squirrel-verify) of this
-destination, the agent's included. `--dry-run`, and a run without `--yes`, work
-beside them.
+A reset works while the agent, the dashboard or another command has the index
+open. While an [offload](#squirrel-offload) of any folder, another reset, a
+[`verify`](#squirrel-verify) of this destination or, on a
+[mirror](/squirrel/layouts/mirror/), a [`sync`](#squirrel-sync) to it works, the
+agent's included, `--yes` refuses and changes nothing: wait until that command
+has ended, or end its process. A sync to a
+[packed](/squirrel/layouts/packed/) destination or a kopia repository doesn't
+hold a reset back, so stop the agent first, or wait until such a sync has ended.
+`--dry-run`, and a run without `--yes`, work beside them.
 
 | Flag | Default | Meaning |
 |---|---|---|
@@ -1043,10 +1044,25 @@ Exactly one positional — the snapshot path. Refuses if the snapshot path equal
 the live DB path, or if a newer version of squirrel wrote the snapshot. A
 snapshot of an older version is brought up to date in the installed copy.
 
-It refuses, with `--force` too, while an [offload](#squirrel-offload), a
-[`destination reset`](#squirrel-destination-reset), a
-[`recover`](#squirrel-recover) or another `db restore` works on the index. Wait
-until that command has ended, or end its process, then run it again.
+It refuses, with `--force` too, while another squirrel process has the index
+open: the [agent](#squirrel-agent), the dashboard, the
+[terminal interface](#squirrel-tui) or any command. Stop or end them, then run it
+again. While it installs the snapshot, every other command refuses to open the
+index and says why. Where the index path is a symbolic link, it replaces the file
+the link points to and keeps the link.
+
+A restore or a `recover` that is killed leaves the old index or the new one at
+the index path. On a disk without hard links, or where the old index can't be
+read, it can leave none there. The next command would then start an empty one, so
+first rename the `.pre-restore-<number>` files with the highest number back to
+the index's own name. If a command already made an empty index, first move it
+out of the way, together with any `-wal` and `-shm` file beside it.
+
+It also refuses when the snapshot forgets
+[offloaded](#squirrel-offload) files that aren't on disk, as
+[`recover`](#squirrel-recover) does. It lists them with the commands that bring
+them back and changes nothing. It refuses too when the current index can't be
+read, since its offloaded files can't be checked then.
 
 It is a repair command: with `--db` naming the index, it goes on when the config
 can't be read, and says so on stderr. Without `--db` it stops and changes
@@ -1063,12 +1079,12 @@ stays as it is.
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--force` | `false` | Skip the running-agent check; required when another process legitimately holds the DB open. A working offload, reset or recover still refuses the restore. |
+| `--force` | `false` | Replace the index although the snapshot forgets offloaded files that aren't on disk, or although that can't be checked. It lists what it forgets. Another process that has the index open still refuses it. |
 
-A file [offloaded](#squirrel-offload) after the snapshot was taken is `present`
-in it and gone from disk. The next index records it as `missing`, and `restore`
-then leaves it out. So before the next `squirrel index`, `squirrel sync` or agent
-start, run `squirrel restore <volume> --from <destination> --in-place` for each
+After `--force`, a file [offloaded](#squirrel-offload) after the snapshot was
+taken is `present` in the installed index and gone from disk. The next index
+records it as `missing`, and `restore` then leaves it out. So before the next
+`squirrel index`, `squirrel sync` or agent start, run `squirrel restore <volume> --from <destination> --in-place` for each
 volume. It puts the snapshot's version of a file over a newer one, which it keeps
 under `.squirrel-restore-history/`.
 

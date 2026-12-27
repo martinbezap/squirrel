@@ -268,18 +268,6 @@ func upgradeFingerprintVectors(ctx context.Context, s *store.Store, destination 
 	return nil
 }
 
-// artifactChecksums is what a pass read of a destination's artifacts: the
-// checksums of each stored one, keyed by basename then hash name (none for
-// one nobody recorded), and the recorded ones present but not hashed
-// this pass, which count neither as verified nor as a finding. failed are the
-// ones among those that could not be read, and unread counts them.
-type artifactChecksums struct {
-	byName    map[string]map[string]string
-	unchecked map[string]bool
-	failed    map[string]bool
-	unread    unreadFiles
-}
-
 // verifyThrough runs the sweeps against dest through squirrel's own
 // transport, once its volume markers show the root is the right one, and
 // demotes the evidence of the volumes a sweep found an artifact lost in.
@@ -407,12 +395,15 @@ func (p *packedPass) run(ctx context.Context, src transportChecksums, rows []sto
 // withdraws the proof it gave and, unless an operator acknowledged the loss,
 // latches the alarm.
 func (p *packedPass) lose(ctx context.Context, kind store.UploadKind, id int64) (store.Loss, error) {
+	if err := p.demoteHolders(ctx, kind, id); err != nil {
+		return store.Loss{}, err
+	}
 	loss, err := p.s.LoseUpload(ctx, kind, id, p.alarm, p.rep != nil)
 	if err != nil {
 		return store.Loss{}, err
 	}
 	p.raised = p.raised || loss.Raised
-	return loss, p.noteVolumes(ctx, kind, id)
+	return loss, nil
 }
 
 // withdraw withdraws the proof of an object or pack the pass could not read.
@@ -421,15 +412,16 @@ func (p *packedPass) withdraw(ctx context.Context, record store.ListedUpload) er
 	if record.Kind == store.PackUpload {
 		withdraw = p.s.WithdrawRemotePackVerification
 	}
-	if err := withdraw(ctx, record.ID, record.Destination); err != nil {
+	if err := p.demoteHolders(ctx, record.Kind, record.ID); err != nil {
 		return err
 	}
-	return p.noteVolumes(ctx, record.Kind, record.ID)
+	return withdraw(ctx, record.ID, record.Destination)
 }
 
-// noteVolumes marks the volumes holding a file of an artifact that lost its
-// proof.
-func (p *packedPass) noteVolumes(ctx context.Context, kind store.UploadKind, id int64) error {
+// demoteHolders demotes the evidence of the volumes holding a file of an artifact
+// that is about to lose its proof, and notes them in lostIn. It comes first, so
+// that a pass killed in between leaves no evidence for a peer to pull.
+func (p *packedPass) demoteHolders(ctx context.Context, kind store.UploadKind, id int64) error {
 	holding := p.s.ListVolumesHoldingContent
 	if kind == store.PackUpload {
 		holding = p.s.ListVolumesHoldingPack
@@ -439,6 +431,12 @@ func (p *packedPass) noteVolumes(ctx context.Context, kind store.UploadKind, id 
 		return fmt.Errorf("list volumes holding a lost artifact on %q: %w", p.dest.Name, err)
 	}
 	for _, id := range volumeIDs {
+		if p.lostIn[id] {
+			continue
+		}
+		if err := p.s.DemoteFingerprintVerifiedVector(ctx, id, p.dest.Name); err != nil {
+			return err
+		}
 		p.lostIn[id] = true
 	}
 	return nil
@@ -487,20 +485,30 @@ func (p *packedPass) packArtifact(row store.RemotePackRecord) artifact {
 	}
 }
 
-// judge applies what the destination holds of an artifact to its record and
-// the report. A loss on record ends once this pass confirms the copy by its
-// checksum, and is a finding, or known as acknowledged, until then.
-func (p *packedPass) judge(ctx context.Context, src transportChecksums, got artifactChecksums, a artifact) error {
-	hashes, found := got.byName[a.name]
+// read hashes the file of a and judges it right away. A file that can't be read
+// is judged as unread, unless that ends the pass (see unreadFiles.note).
+func (p *packedPass) read(ctx context.Context, src transportChecksums, a artifact) error {
+	hashes, readErr := src.hash(ctx, path.Join(a.dir, a.name), a.algo.String)
+	if readErr != nil {
+		if err := p.unread.note(ctx, src.tr, p.dest, p.names, src.volumes, fmt.Errorf("hash %s: %w", a.name, readErr)); err != nil {
+			return fmt.Errorf("read checksums in %s/ on %q: %w", a.dir, p.dest.Name, err)
+		}
+	}
+	return p.judge(ctx, src, a, hashes, readErr != nil)
+}
+
+// judge applies what an artifact's file gave to its record and the report:
+// hashes are its checksums, nil where it was not hashed, and unread says that
+// reading it failed. A loss on record ends once this pass confirms the copy by
+// its checksum, and is a finding, or known as acknowledged, until then.
+func (p *packedPass) judge(ctx context.Context, src transportChecksums, a artifact, hashes map[string]string, unread bool) error {
 	switch {
-	case !found:
-		return p.finding(ctx, a, func() { *a.missing = append(*a.missing, hex.EncodeToString(a.key)) })
-	case got.unchecked[a.name] && a.record.LostRunID.Valid:
+	case hashes == nil && a.record.LostRunID.Valid:
 		return p.unconfirmed(ctx, a)
-	case got.failed[a.name]:
+	case unread:
 		countUnchecked(p.rep, a.algo.Valid, a.pending)
 		return p.withdraw(ctx, a.record)
-	case got.unchecked[a.name]:
+	case hashes == nil:
 		countUnchecked(p.rep, a.algo.Valid, a.pending)
 		return nil
 	}
@@ -605,40 +613,67 @@ func contentMismatch(dest *config.Destination, hashes map[string]string, want []
 	return RemoteObjectMismatch{Hash: hex.EncodeToString(want), Algo: store.ChecksumAlgoBlake3, Recorded: hex.EncodeToString(want), Actual: got}, true
 }
 
-// verifyObjects compares the remote listing against the recorded rows and
-// applies the per-object outcome to the store and the report.
+// verifyObjects judges the recorded objects and counts the files among them that
+// no record names.
 func (p *packedPass) verifyObjects(ctx context.Context, src transportChecksums, rows []store.RemoteObjectRecord) error {
-	got, err := src.objects(ctx, rows)
-	if err != nil {
-		return fmt.Errorf("read object checksums from %q: %w", p.dest.Name, err)
+	artifacts := make([]artifact, len(rows))
+	for i, row := range rows {
+		artifacts[i] = p.objectArtifact(row)
 	}
-	p.unread.add(got.unread)
-	matched := 0
-	for _, row := range rows {
-		a := p.objectArtifact(row)
-		if _, ok := got.byName[a.name]; ok {
-			matched++
-		}
-		if err := p.judge(ctx, src, got, a); err != nil {
-			return err
-		}
-	}
-	p.rep.Unrecorded = len(got.byName) - matched
-	return nil
+	unrecorded, err := p.sweep(ctx, src, ObjectsDirName, artifacts)
+	p.rep.Unrecorded = unrecorded
+	return err
 }
 
-// verifyPacks compares the remote packs/ listing against the recorded pack
-// rows and applies the per-pack outcome. One fingerprint check per pack
-// vouches for every content it holds, so a packed destination is swept per
-// pack rather than per member.
+// verifyPacks judges the recorded packs. One fingerprint check per pack vouches
+// for every content it holds, so a packed destination is swept per pack.
 func (p *packedPass) verifyPacks(ctx context.Context, src transportChecksums, packs []store.RemotePackRecord) error {
-	got, err := src.packs(ctx, packs)
-	if err != nil {
-		return fmt.Errorf("read pack checksums from %q: %w", p.dest.Name, err)
+	artifacts := make([]artifact, len(packs))
+	for i, row := range packs {
+		artifacts[i] = p.packArtifact(row)
 	}
-	p.unread.add(got.unread)
-	for _, row := range packs {
-		if err := p.judge(ctx, src, got, p.packArtifact(row)); err != nil {
+	_, err := p.sweep(ctx, src, PacksDirName, artifacts)
+	return err
+}
+
+// sweep judges the artifacts recorded in dir: at once those the listing lacks,
+// and each other one as soon as its file is read. unrecorded counts the files in
+// dir that none of them names.
+func (p *packedPass) sweep(ctx context.Context, src transportChecksums, dir string, artifacts []artifact) (unrecorded int, err error) {
+	there, err := src.list(ctx, dir)
+	if err != nil {
+		return 0, err
+	}
+	var present, absent []artifact
+	for _, a := range artifacts {
+		if there[a.name] {
+			present = append(present, a)
+		} else {
+			absent = append(absent, a)
+		}
+	}
+	if err := p.loseAbsent(ctx, src, absent); err != nil {
+		return 0, err
+	}
+	for _, a := range present {
+		if err := p.read(ctx, src, a); err != nil {
+			return 0, err
+		}
+	}
+	return len(there) - len(present), nil
+}
+
+// loseAbsent records the artifacts whose file the listing lacks as missing, once
+// the volume markers show again that the root is the right one.
+func (p *packedPass) loseAbsent(ctx context.Context, src transportChecksums, absent []artifact) error {
+	if len(absent) == 0 {
+		return nil
+	}
+	if err := requireVolumeMarkers(ctx, src.tr, p.dest, p.names, src.volumes); err != nil {
+		return fmt.Errorf("%w; nothing more was checked", err)
+	}
+	for _, a := range absent {
+		if err := p.finding(ctx, a, func() { *a.missing = append(*a.missing, hex.EncodeToString(a.key)) }); err != nil {
 			return err
 		}
 	}

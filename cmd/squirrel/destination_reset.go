@@ -95,19 +95,11 @@ func runDestinationReset(cmd *cobra.Command, name string, flags resetFlags) erro
 	}
 	defer s.Close()
 	if flags.yes && !flags.dryRun {
-		lock, err := s.LockIndex()
+		release, err := holdDestination(cmd.Context(), s, name)
 		if err != nil {
 			return fmt.Errorf("refusing to reset %q: %w", name, err)
 		}
-		defer func() { _ = lock.Close() }()
-		check, err := s.LockVerify(name)
-		if errors.Is(err, store.ErrVerifyRunning) {
-			return fmt.Errorf("refusing to reset %q: a check of this destination is running; wait until it has ended, or end its process, then run this command again", name)
-		}
-		if err != nil {
-			return fmt.Errorf("refusing to reset %q: %w", name, err)
-		}
-		defer func() { _ = check.Close() }()
+		defer release()
 	}
 
 	counts, err := s.CountDestinationRecordedState(cmd.Context(), name)
@@ -140,6 +132,48 @@ func runDestinationReset(cmd *cobra.Command, name string, flags resetFlags) erro
 	printUnrecorded(out, name, unrecorded, len(forgotten) > 0)
 	printResetResult(out, name, cleared, runID, len(forgotten) > 0)
 	return nil
+}
+
+// holdDestination keeps every offload, which relies on a destination's records,
+// checks of this one and mirror syncs to it out until release.
+func holdDestination(ctx context.Context, s *store.Store, name string) (release func(), err error) {
+	volumes, err := s.ListVolumes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var locks []io.Closer
+	release = func() {
+		for _, lock := range locks {
+			_ = lock.Close()
+		}
+	}
+	take := func(running string, heldBy error, lock io.Closer, err error) error {
+		switch {
+		case errors.Is(err, heldBy):
+			return fmt.Errorf("%s; wait until it has ended, or end its process, then run this command again", running)
+		case err == nil:
+			locks = append(locks, lock)
+		}
+		return err
+	}
+	const hungAgent = " (if it is the agent and the disk hung, restart the agent)"
+	offloads, err := s.LockOffloads(false)
+	err = take("an offload or another destination reset is running", store.ErrOffloadsHeld, offloads, err)
+	if err == nil {
+		check, lockErr := s.LockVerify(name)
+		err = take("a check of this destination is running"+hungAgent, store.ErrVerifyRunning, check, lockErr)
+	}
+	for _, v := range volumes {
+		if err == nil {
+			tree, lockErr := s.LockSync(v.Name, name)
+			err = take(fmt.Sprintf("a sync of volume %q to it is running", v.Name)+hungAgent, store.ErrSyncLocked, tree, lockErr)
+		}
+	}
+	if err != nil {
+		release()
+		return nil, err
+	}
+	return release, nil
 }
 
 // resetRefusal ends a reset that changes nothing: an error says why, and a

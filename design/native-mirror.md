@@ -902,11 +902,12 @@ for local mirrors.
   once, so only the pass can still fill it, and it takes back one row per place,
   the newer first. The take-back happens before the pass judges a standing alarm.
 
-  A mirror with no `live` or `displaced` row is looked at before a run is
-  recorded. A pass that finds no copy proves nothing, so it records none and
-  only judges the standing alarm: a successful run would end the failure of the
-  pass that found the loss. It is recorded when a copy is back, when a loss is
-  still to report, or when the look fails.
+  A mirror with no `live` or `displaced` row has a run while the pass looks for
+  its `lost` copies, so that the look can be ended from outside. A pass that
+  finds no copy proves nothing, so its run gets no `verify-destination` note and
+  counts as no check: a counted success would end the failure of the pass that
+  found the loss. It counts when a copy is back, when a loss is still to report,
+  or when the look fails.
 
   Findings latch the existing destination alarm, also when the pass aborts
   after recording them, and mark the affected rows `lost` — only while the row

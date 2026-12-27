@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -8,7 +9,6 @@ import (
 	"hash"
 	"io"
 	"io/fs"
-	"path"
 
 	"github.com/zeebo/blake3"
 
@@ -30,55 +30,19 @@ type transportChecksums struct {
 	volumes []string
 }
 
-func (c transportChecksums) objects(ctx context.Context, rows []store.RemoteObjectRecord) (artifactChecksums, error) {
-	want := make(map[string]string, len(rows))
-	for _, r := range rows {
-		want[c.names.object(r.Blake3)] = r.ChecksumAlgo.String
-	}
-	return c.read(ctx, ObjectsDirName, want)
-}
-
-func (c transportChecksums) packs(ctx context.Context, packs []store.RemotePackRecord) (artifactChecksums, error) {
-	want := make(map[string]string, len(packs))
-	for _, p := range packs {
-		want[c.names.pack(p.PackKey)] = p.ChecksumAlgo.String
-	}
-	return c.read(ctx, PacksDirName, want)
-}
-
-// read lists dir and hashes each file a row recorded; want maps a
-// basename to the algo its row recorded, "" while pending. A dir that does
-// not exist holds nothing. A file that can't be read counts as unchecked,
-// is listed in failed and noted in unread.
-func (c transportChecksums) read(ctx context.Context, dir string, want map[string]string) (artifactChecksums, error) {
-	out := artifactChecksums{byName: map[string]map[string]string{}, unchecked: map[string]bool{}, failed: map[string]bool{}}
+// list is the names of the files in dir. A dir that does not exist holds none.
+func (c transportChecksums) list(ctx context.Context, dir string) (map[string]bool, error) {
 	entries, err := c.tr.List(ctx, dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return out, nil
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("list %s/ on %q: %w", dir, c.dest.Name, err)
 	}
-	if err != nil {
-		return artifactChecksums{}, err
-	}
+	names := make(map[string]bool, len(entries))
 	for _, e := range entries {
-		if e.kind != kindFile {
-			continue
+		if e.kind == kindFile {
+			names[e.name] = true
 		}
-		recorded, ok := want[e.name]
-		if !ok {
-			out.byName[e.name] = nil
-			continue
-		}
-		hashes, err := c.hash(ctx, path.Join(dir, e.name), recorded)
-		if err != nil {
-			if err := out.unread.note(ctx, c.tr, c.dest, c.names, c.volumes, fmt.Errorf("hash %s: %w", e.name, err)); err != nil {
-				return artifactChecksums{}, err
-			}
-			out.failed[e.name] = true
-		}
-		out.byName[e.name] = hashes
-		out.unchecked[e.name] = hashes == nil
 	}
-	return out, nil
+	return names, nil
 }
 
 // stillThere reports whether the file at name is there.
@@ -145,15 +109,9 @@ func (u *unreadFiles) note(ctx context.Context, tr transport, dest *config.Desti
 	if ctx.Err() != nil || requireVolumeMarkers(ctx, tr, dest, names, volumes) != nil {
 		return readErr
 	}
-	u.add(unreadFiles{count: 1, first: readErr})
+	u.count++
+	u.first = cmp.Or(u.first, readErr)
 	return nil
-}
-
-func (u *unreadFiles) add(more unreadFiles) {
-	if u.first == nil {
-		u.first = more.first
-	}
-	u.count += more.count
 }
 
 // err is what fails a pass that left files unread, once it has checked the

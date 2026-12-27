@@ -72,6 +72,9 @@ func ForgottenFreedFiles(ctx context.Context, live, next string, restored []stri
 		return nil, err
 	}
 	defer db.Close()
+	if _, err := db.ExecContext(ctx, `SELECT 1 FROM main.sqlite_schema`); err != nil {
+		return nil, fmt.Errorf("read %s: %w", live, err)
+	}
 	if _, err := db.ExecContext(ctx, `ATTACH DATABASE ? AS next`, nextDSN); err != nil {
 		return nil, fmt.Errorf("attach %s: %w", next, err)
 	}

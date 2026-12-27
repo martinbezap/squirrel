@@ -54,7 +54,7 @@ func newRecoverCmd() *cobra.Command {
 	cmd.Flags().StringVar(&snapshot, "snapshot", "", "index snapshot filename to install (default: the newest found)")
 	cmd.Flags().BoolVar(&execute, "execute", false, "carry out the plan instead of only describing it")
 	cmd.Flags().BoolVar(&assumeOK, "yes", false, "answer every phase confirmation with yes (for a rehearsed, unattended recovery)")
-	cmd.Flags().BoolVar(&force, "force", false, "install the index although an agent holds the current one open, or the new one forgets files it records as offloaded (never while an offload or another command holds the index: wait for it, or end its process)")
+	cmd.Flags().BoolVar(&force, "force", false, "install the index although the new one forgets files it records as offloaded (never while another process has the index open)")
 	return cmd
 }
 
@@ -406,11 +406,11 @@ func recoverIndexPhase(cmd *cobra.Command, cfg *config.Config, plan recoverPlan,
 		return 0, false, nil
 	}
 	// runDBRestore preflights the schema version, withdraws the snapshot's
-	// proof, records the recovery in the index it installs, refuses to clobber a
-	// live DB another process holds open, and preserves the outgoing one.
+	// proof, records the recovery in the index it installs and preserves the
+	// outgoing one.
 	// Calling it rather than reimplementing is the point of the verb: the guided
 	// flow sequences the mechanisms, it does not fork them.
-	if _, err := runDBRestore(cmd, cfg, staged, opts.Force, recoveryNote(plan)); err != nil {
+	if _, err := runDBRestore(cmd, cfg, staged, recoveryNote(plan), nil); err != nil {
 		return 0, false, fmt.Errorf("install recovered index: %w", err)
 	}
 	return written, true, nil

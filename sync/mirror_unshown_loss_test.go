@@ -105,8 +105,8 @@ func TestAMirrorAckWaitsAfterAKilledVerify(t *testing.T) {
 }
 
 // TestAVerifyNamesTheLossesOfAMirrorThatLostEverything: with no stored copy
-// left a pass still names what none has, and once it has, later ones record no
-// run.
+// left a pass still names what none has, and once it has, later ones only look
+// for them.
 func TestAVerifyNamesTheLossesOfAMirrorThatLostEverything(t *testing.T) {
 	f := offloadedMirror(t)
 	f.offload(t, "b.txt")
@@ -121,8 +121,8 @@ func TestAVerifyNamesTheLossesOfAMirrorThatLostEverything(t *testing.T) {
 		t.Errorf("verify = %+v, want a recorded pass with findings", rep)
 	}
 	ackAlarm(t, f.store, "usb")
-	if rep := f.verifyNames(t); rep.RunID != 0 || rep.PathsLost != 2 {
-		t.Errorf("verify = %+v, want no run and two copies on record as lost", rep)
+	if rep := f.verifyNames(t); rep.PathsLost != 2 {
+		t.Errorf("verify = %+v, want two copies on record as lost and nothing named", rep)
 	}
 	f.wantAlarm(t, false)
 }
