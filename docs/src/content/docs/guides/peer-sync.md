@@ -98,14 +98,16 @@ A sender that was restored from a backup and edits the file again can replace th
 newer version, once its run numbers have passed those of the sync that brought
 it. The newer version stays in the receiver's history.
 
-A file which the receiver copied from content it already held is not listed after
-a sync which ended `failed`, and the next sync brings it again. When the
-receiving agent was killed, or the sync was ended with `squirrel runs fail`, none
-of the files that arrived are listed yet. A change on the receiver to a file that
-is not listed is kept under `.squirrel-history/` when the next sync replaces it,
-without a conflict, unless an index run recorded it first. The same holds for a
-file the receiver found changed while it was verifying the sync, where the sync
-stopped before the sender had sent it again.
+A file which the receiver copied from content it already held, as for a file the
+sender renamed or copied, is not listed after a sync which ended `failed`, and
+the next sync brings it again. Once an index run there has recorded it, it
+counts as written on the receiver, and the sender's next edit of it is a
+conflict. When the receiving agent was killed, or the sync was ended with
+`squirrel runs fail`, none of the files that arrived are listed yet. A change on
+the receiver to a file that is not listed is kept under `.squirrel-history/`
+when the next sync replaces it, without a conflict, unless an index run recorded
+it first. The same holds for a file the receiver found changed while it was
+verifying the sync, where the sync stopped before the sender had sent it again.
 [While a sync goes on](#an-edit-on-the-receiver-during-a-sync), such a file is
 a conflict.
 
@@ -131,7 +133,10 @@ its connection open can hold the volume for two hours.
 To free the volume sooner, run
 [`squirrel runs fail <id>`](/squirrel/reference/cli/#squirrel-runs-fail) on the
 receiving machine with the id of its running sync. The agent ends the session
-within a minute, once no call of the sender is in progress.
+within a minute, once no call of the sender is in progress. A sender which is
+still sending then can leave a file that was edited on the receiver frozen
+without a copy in `.squirrel-conflicts/`; the next sync moves the edit to
+`.squirrel-history/`.
 
 A `squirrel sync` that was killed also leaves its run `running` on the sender,
 which refuses a new sync until that run is ended: by the sender's agent at its
@@ -225,6 +230,10 @@ receiver names the path and the preserved copy, and the sender hears of the
 freeze once a later version of the path is refused. Where the run already holds
 a copy of the path, each further one is kept beside it, as `<path>~2`,
 `<path>~3` and so on; `squirrel conflicts` names the first.
+
+In a folder which lies on another disk than the volume, the receiver cannot move
+the edited file to `.squirrel-conflicts/`. The file stays where it is, and syncs
+of that path fail until someone moves it away.
 
 Resolving **clears the latch; it does not pick a winner.** The version that is
 live stays live. Adopting the preserved copy instead is a deliberate

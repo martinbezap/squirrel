@@ -547,9 +547,8 @@ the receiver preserves the loser under
 freeze stands, a divergent re-assertion from any peer is refused instead of
 minting another conflict copy — the ping-pong stops at the first conflict. Both
 versions stay reachable: the winner is live, the loser is on disk. The
-`PRESERVED AT` column is empty when the sync stopped before the receiver had
-recorded the preserved copy, and stays empty after a kill between the move and
-that record.
+`PRESERVED AT` column shows `—` where the receiver
+[has recorded no preserved copy](/squirrel/guides/peer-sync/#when-a-sync-stops-halfway).
 
 ```
 no contested paths — nothing frozen
