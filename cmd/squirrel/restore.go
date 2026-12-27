@@ -16,7 +16,7 @@ const unfinishedRestoreWarning = "Until then keep the agent stopped and don't ru
 	"`squirrel index` and then `squirrel sync`: that records the files not yet restored as missing, and they stay out. " +
 	"If a file can't be brought back at all, restore the rest and then run `squirrel index`, which records it as missing unless it is offloaded"
 
-// newRestoreCmd returns the `squirrel restore <volume>` cobra command. By
+// newRestoreCmd returns the `squirrel restore` cobra command. By
 // default it restores to the volume's declared path, overwriting whatever
 // is there on a hash mismatch. Use --to to point at a scratch directory.
 // --from names a destination or a machine under [nodes]; the two share one
