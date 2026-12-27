@@ -328,17 +328,20 @@ machine has never seen), **diverged** (both), or **unknown**. `MISSING` counts:
   back after it, or arrived in a run that had not ended when it started. A file
   that the place sent here itself is not missing there.
 - A file in the folder whose every copy at a mirror or packed destination is
-  lost. The next sync of a mirror writes it again. A sync writes no second copy
-  to a packed destination, so the file stays counted there until `verify` finds
-  the copy back, or a [`destination reset`](#squirrel-destination-reset) lets a
-  sync upload it again.
+  lost. The next sync of a mirror writes it again. A packed destination with a
+  lost pack refuses every sync, so the file stays counted there until `verify`
+  finds the copy back, or a [`destination reset`](#squirrel-destination-reset)
+  lets a sync upload it again.
 - A freed file that a destination in the config has no record of, or only a lost
   one. A kopia repository and a machine keep no record per file. They hold a
   freed file when their recorded coverage reaches it and a successful sync of the
   whole folder there, from this machine, ran while the file was here: it started
   after the run that brought the file had ended, and before the run that freed
   it. A sync from before a [`destination reset`](#squirrel-destination-reset)
-  doesn't count. A file that a machine sent here is not missing there. A
+  doesn't count. For a file that was freed, copied back and freed again, a sync
+  while it was away counts too, because the index keeps only its first
+  appearance and its last freeing. A file that a machine sent here is not missing
+  there. A
   destination added after files were freed never gets them, so it reads `behind`
   with their number. `behind` alone turns no light.
 
@@ -359,7 +362,8 @@ A destination holds a file when a verified record there counts for
 [`offload`](#squirrel-offload). A machine holds it when a sync of the whole
 folder there, from this machine, ran while the file was here, as above. That is
 this machine's record of the sync, so a file deleted on the other machine since
-then still counts. A file on this machine with the same content counts too. A
+then still counts. A file that the machine sent here takes such a sync too,
+because the machine may have freed it since. A file on this machine with the same content counts too. A
 copy that [`verify ack`](#squirrel-verify-ack) accepted as lost doesn't, so the
 line stays until the file is back in the folder, or somewhere that holds it
 counts again.

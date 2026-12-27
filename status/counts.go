@@ -124,10 +124,10 @@ func placeCoverage(ctx context.Context, s *store.Store, cfg *config.Config, vol 
 		c.Push = &push
 	}
 	var err error
-	switch kind {
-	case KindDestination:
+	switch {
+	case kind == KindDestination && cfg.Destinations[name].Type != "kopia":
 		c.Lost, err = s.ContentsLostOn(ctx, name)
-	case KindNode:
+	case kind == KindNode:
 		c.Sent, err = s.ListInboundRuns(ctx, volID, name)
 	}
 	return c, err
