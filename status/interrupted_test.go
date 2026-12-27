@@ -140,7 +140,7 @@ func TestARunningPushCountsAsWorkingWhereTheLockCantBeTaken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Mkdir(database+".syncing.lock", 0o755); err != nil {
+	if err := os.Symlink(filepath.Join(t.TempDir(), "missing", "lock"), database+".syncing.lock"); err != nil {
 		t.Fatal(err)
 	}
 	p.want(LevelOK, "ok", "")
