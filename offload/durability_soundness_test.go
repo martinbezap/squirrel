@@ -118,7 +118,7 @@ func TestOffloadKeepsFileWhoseProofIsWithdrawnAfterItsBatchWasJudged(t *testing.
 
 	rep, err := Offload(ctx, s, root, Options{
 		Name: volName, Paths: []string{"."}, Require: []string{"offsite", "t1"},
-		RequireDests: destinationsNamed("offsite"), Machines: map[string]AskHeld{"t1": withdraws},
+		RequireDests: destinationsNamed("offsite"), Looks: asRecorded("offsite"), Machines: map[string]AskHeld{"t1": withdraws},
 	})
 	if err != nil || rep.Offloaded != 2 {
 		t.Fatalf("report = %+v, err = %v; want a and b offloaded", rep.Results, err)
@@ -138,9 +138,21 @@ func destinationsNamed(names ...string) map[string]*config.Destination {
 	return dests
 }
 
+// asRecorded is a look for each named destination that finds every record true,
+// so that what a test sees is what the records alone allow.
+func asRecorded(names ...string) map[string]Look {
+	looks := map[string]Look{}
+	for _, name := range names {
+		looks[name] = func(_ context.Context, _ string, files [][]store.Proof) ([]error, error) {
+			return make([]error, len(files)), nil
+		}
+	}
+	return looks
+}
+
 func assertNotVerified(t *testing.T, s *store.Store, root string) {
 	t.Helper()
-	rep, err := Offload(context.Background(), s, root, Options{Name: volName, Paths: []string{"."}, Require: []string{"offsite"}, RequireDests: destinationsNamed("offsite")})
+	rep, err := Offload(context.Background(), s, root, Options{Name: volName, Paths: []string{"."}, Require: []string{"offsite"}, RequireDests: destinationsNamed("offsite"), Looks: asRecorded("offsite")})
 	if err != nil {
 		t.Fatalf("Offload: %v", err)
 	}
@@ -151,7 +163,7 @@ func assertNotVerified(t *testing.T, s *store.Store, root string) {
 
 func assertOffloaded(t *testing.T, s *store.Store, root string) {
 	t.Helper()
-	rep, err := Offload(context.Background(), s, root, Options{Name: volName, Paths: []string{"."}, Require: []string{"offsite"}, RequireDests: destinationsNamed("offsite")})
+	rep, err := Offload(context.Background(), s, root, Options{Name: volName, Paths: []string{"."}, Require: []string{"offsite"}, RequireDests: destinationsNamed("offsite"), Looks: asRecorded("offsite")})
 	if err != nil {
 		t.Fatalf("Offload: %v", err)
 	}
@@ -377,7 +389,7 @@ func TestOffloadOldEvidenceRefused(t *testing.T) {
 			}
 			recordDestinationPush(t, s, v.ID, "usb")
 
-			rep, err := Offload(ctx, s, root, Options{Name: volName, Paths: []string{"."}, Require: []string{"usb"}, RequireDests: destinationsNamed("usb")})
+			rep, err := Offload(ctx, s, root, Options{Name: volName, Paths: []string{"."}, Require: []string{"usb"}, RequireDests: destinationsNamed("usb"), Looks: asRecorded("usb")})
 			if err != nil {
 				t.Fatalf("Offload: %v", err)
 			}
@@ -466,7 +478,7 @@ func TestOffloadFingerprintVerifiedLocalNeedsItsOwnFingerprint(t *testing.T) {
 	t.Run("no fingerprint refuses", func(t *testing.T) {
 		s, root, _, _ := seed(t)
 		rep, err := Offload(context.Background(), s, root, Options{
-			Name: volName, Paths: []string{"."}, Require: []string{target}, RequireDests: destinationsNamed(target),
+			Name: volName, Paths: []string{"."}, Require: []string{target}, RequireDests: destinationsNamed(target), Looks: asRecorded(target),
 		})
 		if err != nil {
 			t.Fatalf("Offload: %v", err)
@@ -481,7 +493,7 @@ func TestOffloadFingerprintVerifiedLocalNeedsItsOwnFingerprint(t *testing.T) {
 		ctx := context.Background()
 		insertObject(t, s, row.ContentID, pushRun, target, true)
 		rep, err := Offload(ctx, s, root, Options{
-			Name: volName, Paths: []string{"."}, Require: []string{target}, RequireDests: destinationsNamed(target),
+			Name: volName, Paths: []string{"."}, Require: []string{target}, RequireDests: destinationsNamed(target), Looks: asRecorded(target),
 		})
 		if err != nil {
 			t.Fatalf("Offload: %v", err)

@@ -435,10 +435,26 @@ target's satisfied count — see
 [Reading a refusal](/squirrel/guides/offloading/#reading-a-refusal).
 
 Right before it frees files, offload
+[looks at each required destination](/squirrel/guides/offloading/#a-required-destination-is-looked-at)
+for what it is about to rely on, and
 [asks each required node](/squirrel/guides/offloading/#a-required-node-is-asked)
-which of them it still has, and frees nothing on the proof of a node it can't
-reach, or of one that has an offload of the volume open itself. A volume that
-requires only destinations offloads without the network.
+which of the files it still has. It frees nothing on the proof of a destination
+it can't look at or one that lies inside the folder, of a node it can't reach, or
+of a node that has an offload of the volume open itself. So a destination has to
+be mounted or reachable for offload.
+Its run stays open while its process works: neither a starting
+[agent](/squirrel/guides/agent/#orphaned-runs-are-reaped-at-startup) nor
+[`squirrel runs fail`](#squirrel-runs-fail) ends it.
+
+Offloads of different folders work at once. While any of them does,
+[`destination reset`](#squirrel-destination-reset),
+[`db restore`](#squirrel-db-restore) and
+[`recover --execute`](#squirrel-recover) refuse, and offload refuses while a
+reset, a `db restore` or phase 1 of a recover works, so that no file it deletes
+drops out of the index. The one that refuses changes nothing: wait until the other has ended, or end its
+process, then run the command again. The lock ends with the process, however it
+ends. An offload that opened the index before another one took its place says
+that the index was replaced. A `--dry-run` works beside all of them.
 
 A file on an encrypted destination counts only while the keys it needs are in the
 key file and in the last [kit check](#squirrel-key-check); a refusal names the
@@ -448,8 +464,9 @@ key that is missing. See
 | Flag | Default | Meaning |
 |---|---|---|
 | `--older-than` | — | Only files whose indexed mtime is older than this duration (Go durations like `720h`, or whole days like `90d`). |
-| `--dry-run` | `false` | Report what would be freed now, asking each required node, without deleting anything. |
+| `--dry-run` | `false` | Report what would be freed now, looking at each required destination and asking each required node, without deleting anything. |
 | `--per-file` | `false` | Also list every blocked file with its own gate reasons; refusals are aggregated by target and cause otherwise. |
+| `--dangerously-trust-last-sync` | `false` | Look at no destination and ask no node: go by the records alone. A loss there since the last sync then deletes the last copy. The output names every target nobody looked at and the age of its last sync, before the first file goes. |
 
 ---
 
@@ -512,6 +529,9 @@ squirrel runs fail <id>
 Exactly one positional — a run id. Only runs currently in status `running` may be
 failed; it writes a `manual-fail` audit row and preserves the running row's
 file count. No flags.
+
+It refuses the run of an offload whose process still works, which only that
+process may end. To stop one that hangs, end the process first.
 
 For a sync received from another machine, see [when a sync stops
 halfway](/squirrel/guides/peer-sync/#when-a-sync-stops-halfway).
@@ -644,7 +664,12 @@ run purely to find out what is recoverable.
 | `--snapshot` | newest found | Index snapshot filename to install, also one an older version wrote. Run without it to list what is there. |
 | `--execute` | `false` | Carry out the plan instead of only describing it. |
 | `--yes` | `false` | Answer every phase confirmation with yes, for a rehearsed recovery. Without it a non-interactive stdin stops rather than proceeding. |
-| `--force` | `false` | Install the index although an agent holds the current one open, or although [phase 1 would refuse it](#squirrel-recover). |
+| `--force` | `false` | Install the index although an agent holds the current one open, or although [phase 1 would refuse it](#squirrel-recover). A working offload, reset or `db restore` still refuses it. |
+
+Phase 1 refuses, with `--force` too, while an [offload](#squirrel-offload), a
+[`destination reset`](#squirrel-destination-reset), a
+[`db restore`](#squirrel-db-restore) or another recover works on the index. Wait
+until that command has ended, or end its process, then run recover again.
 
 Phase 1 installs the index and is the only destructive step; it preserves any
 existing index beside the new one rather than deleting it, and records the
@@ -722,6 +747,14 @@ record on another destination counts only where `offload` would accept it, keys
 included, and the reset says when keys are why one doesn't. It also counts,
 without refusing, the offloaded files that the destination has no record of and
 no other destination is proven to hold.
+
+A reset that clears records needs the index to itself. While an
+[offload](#squirrel-offload), another reset, a
+[`db restore`](#squirrel-db-restore) or a [`recover`](#squirrel-recover) works on
+it, `--yes` refuses and changes nothing: wait until that command has ended, or
+end its process. The same goes for a [`verify`](#squirrel-verify) of this
+destination, the agent's included. `--dry-run`, and a run without `--yes`, work
+beside them.
 
 | Flag | Default | Meaning |
 |---|---|---|
@@ -1002,6 +1035,11 @@ Exactly one positional — the snapshot path. Refuses if the snapshot path equal
 the live DB path, or if a newer version of squirrel wrote the snapshot. A
 snapshot of an older version is brought up to date in the installed copy.
 
+It refuses, with `--force` too, while an [offload](#squirrel-offload), a
+[`destination reset`](#squirrel-destination-reset), a
+[`recover`](#squirrel-recover) or another `db restore` works on the index. Wait
+until that command has ended, or end its process, then run it again.
+
 It is a repair command: with `--db` naming the index, it goes on when the config
 can't be read, and says so on stderr. Without `--db` it stops and changes
 nothing.
@@ -1017,7 +1055,7 @@ stays as it is.
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--force` | `false` | Skip the running-agent check; required when another process legitimately holds the DB open. |
+| `--force` | `false` | Skip the running-agent check; required when another process legitimately holds the DB open. A working offload, reset or recover still refuses the restore. |
 
 A file [offloaded](#squirrel-offload) after the snapshot was taken is `present`
 in it and gone from disk. The next index records it as `missing`, and `restore`

@@ -35,18 +35,33 @@ func (h *mirrorHandler) lockTree(ctx context.Context, runID int64) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-giveUp:
-			return fmt.Errorf("another squirrel process still works in the folder %q on destination %q; run `squirrel sync %s --to %s` again once it has ended: %w",
+			return fmt.Errorf("another squirrel process still works in the folder %q on destination %q; run `squirrel sync %s --to %s` again once it has ended. "+
+				"If it is the agent and the disk hung, restart the agent to free the folder: %w",
 				h.vol.Name, h.dest.Name, h.vol.Name, h.dest.Name, ErrRefused)
 		case <-time.After(mirrorLockRetry):
 		}
 	}
 }
 
+// unlockTree lets go of the volume's tree. While a call on the destination that
+// was given up on has not returned, the tree stays held, at the longest until
+// the process ends: such a call can still move what is there.
 func (h *mirrorHandler) unlockTree() {
-	if h.lock != nil {
-		_ = h.lock.Close()
-		h.lock = nil
+	lock, pending := h.lock, stalledCounter(h.dest.Name)
+	if lock == nil {
+		return
 	}
+	h.lock = nil
+	if pending.Load() == 0 {
+		_ = lock.Close()
+		return
+	}
+	go func() {
+		for pending.Load() > 0 {
+			time.Sleep(time.Second)
+		}
+		_ = lock.Close()
+	}()
 }
 
 // requireRunning refuses a push whose run was ended before it had the tree:

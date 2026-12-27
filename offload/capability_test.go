@@ -27,7 +27,7 @@ func TestOffloadIncapableTargetAbortsUpFront(t *testing.T) {
 		"backup": {Name: "backup", Type: "sftp", Layout: config.LayoutMirror},
 	}
 	rep, err := Offload(context.Background(), s, root, Options{
-		Name: volName, Paths: []string{"."}, Require: []string{"backup"}, RequireDests: dests,
+		Name: volName, Paths: []string{"."}, Require: []string{"backup"}, RequireDests: dests, Looks: asRecorded("backup"),
 	})
 	if err == nil {
 		t.Fatalf("Offload succeeded, want fail-fast; report = %+v", rep)
@@ -74,7 +74,7 @@ func TestOffloadCapableTargetPendingStillWalks(t *testing.T) {
 		"t1": {Name: "t1", Type: "sftp", Layout: config.LayoutPacked},
 	}
 	rep, err := Offload(context.Background(), s, root, Options{
-		Name: volName, Paths: []string{"."}, Require: []string{"t1"}, RequireDests: dests,
+		Name: volName, Paths: []string{"."}, Require: []string{"t1"}, RequireDests: dests, Looks: asRecorded("t1"),
 	})
 	if err != nil {
 		t.Fatalf("Offload: %v (a capable-but-pending target must walk, not fail fast)", err)

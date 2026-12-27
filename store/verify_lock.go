@@ -34,11 +34,17 @@ func (s *Store) lockBeside(name string) (lock io.Closer, held bool, err error) {
 	if err != nil {
 		return nil, false, fmt.Errorf("resolve the database path: %w", err)
 	}
-	f, err := os.OpenFile(database+"."+name+".lock", os.O_CREATE|os.O_RDWR, 0o644)
+	return lockFile(database+"."+name+".lock", false)
+}
+
+// lockFile is lockBeside for the lock file at path. A shared lock holds beside
+// other shared ones.
+func lockFile(path string, shared bool) (lock io.Closer, held bool, err error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
 		return nil, false, err
 	}
-	held, err = tryLockFile(f)
+	held, err = tryLockFile(f, shared)
 	if err == nil && !held {
 		return f, false, nil
 	}

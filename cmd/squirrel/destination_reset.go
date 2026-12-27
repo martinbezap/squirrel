@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -93,6 +94,21 @@ func runDestinationReset(cmd *cobra.Command, name string, flags resetFlags) erro
 		return err
 	}
 	defer s.Close()
+	if flags.yes && !flags.dryRun {
+		lock, err := s.LockIndex()
+		if err != nil {
+			return fmt.Errorf("refusing to reset %q: %w", name, err)
+		}
+		defer func() { _ = lock.Close() }()
+		check, err := s.LockVerify(name)
+		if errors.Is(err, store.ErrVerifyRunning) {
+			return fmt.Errorf("refusing to reset %q: a check of this destination is running; wait until it has ended, or end its process, then run this command again", name)
+		}
+		if err != nil {
+			return fmt.Errorf("refusing to reset %q: %w", name, err)
+		}
+		defer func() { _ = check.Close() }()
+	}
 
 	counts, err := s.CountDestinationRecordedState(cmd.Context(), name)
 	if err != nil {

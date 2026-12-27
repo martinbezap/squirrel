@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os/user"
 	"strconv"
@@ -17,7 +18,8 @@ import (
 // would refuse to start a new run on the same pair until the operator
 // did SQL surgery.
 //
-// No heuristics, no bulk variants. The operator names the exact run id.
+// No heuristics, no bulk variants. The operator names the exact run id. The run
+// of an offload whose process still works is refused.
 // The row is moved to 'failed' via store.FinishRun, but — unlike a real
 // process failure — a 'manual-fail' runs_audit row is also written so a
 // forensic reader can tell an operator recovery from a genuine failure
@@ -49,15 +51,9 @@ func runRunsFail(cmd *cobra.Command, runID int64) error {
 	}
 	defer s.Close()
 
-	r, err := s.GetRun(cmd.Context(), runID)
+	r, err := failableRun(cmd.Context(), s, runID)
 	if err != nil {
-		if store.IsNotFound(err) {
-			return fmt.Errorf("no run with id %d", runID)
-		}
-		return fmt.Errorf("lookup run %d: %w", runID, err)
-	}
-	if r.Status != store.RunStatusRunning {
-		return fmt.Errorf("run %d is already %s, refusing to overwrite", runID, r.Status)
+		return err
 	}
 
 	errMsg := fmt.Sprintf("marked failed manually at %s", time.Now().UTC().Format(time.RFC3339))
@@ -81,6 +77,27 @@ func runRunsFail(cmd *cobra.Command, runID int64) error {
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "marked run %d as failed\n", runID)
 	return nil
+}
+
+func failableRun(ctx context.Context, s *store.Store, runID int64) (store.Run, error) {
+	r, err := s.GetRun(ctx, runID)
+	if err != nil {
+		if store.IsNotFound(err) {
+			return r, fmt.Errorf("no run with id %d", runID)
+		}
+		return r, fmt.Errorf("lookup run %d: %w", runID, err)
+	}
+	if r.Status != store.RunStatusRunning {
+		return r, fmt.Errorf("run %d is already %s, refusing to overwrite", runID, r.Status)
+	}
+	works, err := s.StillOffloading(r)
+	if err != nil {
+		return r, err
+	}
+	if works {
+		return r, fmt.Errorf("run %d belongs to an offload that still works; end its process first, then run `squirrel runs fail %d` again", runID, runID)
+	}
+	return r, nil
 }
 
 // currentOperator returns the OS username running the command, or ""

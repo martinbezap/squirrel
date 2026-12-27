@@ -96,7 +96,12 @@ unsatisfiable policy — fail-early, not the wait-forever gate the walk hit
 
 A machine frees a file only on proof it recorded itself: its own pushes and
 its own verify passes. The laptop therefore requires `nas`, the one target it
-sends files to. The proof also has to be newer than the file: one that arrives
+sends files to. A record is not enough to delete: right before a file goes,
+offload looks at each required destination and asks each required machine, so a
+disk has to be plugged in and a server reachable.
+`--dangerously-trust-last-sync` skips that for one run, says which targets
+nobody looked at, and can't be set in the config. The proof also has to be newer
+than the file: one that arrives
 from another machine while a push runs stays until the next push. What nas's
 offsite holds reaches the laptop over the peer API and shows in
 `squirrel status`, so the owner can see that a year is on

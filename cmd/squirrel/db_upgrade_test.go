@@ -134,7 +134,7 @@ func TestDBRestoreTakesAnOlderIndex(t *testing.T) {
 		t.Error("db restore changed the index file it was given")
 	}
 	for _, dir := range []string{filepath.Dir(older), filepath.Dir(m.dbPath)} {
-		if got := filesIn(t, dir); len(got) != 1 {
+		if got := slices.DeleteFunc(filesIn(t, dir), isLockFile); len(got) != 1 {
 			t.Errorf("%s holds %v, want the index alone", dir, got)
 		}
 	}
@@ -161,12 +161,12 @@ func TestDBRestoreOfAFailedUpgradeKeepsTheLiveIndex(t *testing.T) {
 	if !bytes.Equal(readTestFile(t, m.dbPath), live) {
 		t.Error("the failed restore changed the live index")
 	}
-	if got := filesIn(t, filepath.Dir(m.dbPath)); !slices.Equal(got, beside) {
+	if got := slices.DeleteFunc(filesIn(t, filepath.Dir(m.dbPath)), isLockFile); !slices.Equal(got, beside) {
 		t.Errorf("beside the live index: %v, was %v", got, beside)
 	}
 }
 
-// TestDBRestoreOfANewerIndexSaysToUpgrade: nothing is created for it.
+// TestDBRestoreOfANewerIndexSaysToUpgrade: no index is created for it.
 func TestDBRestoreOfANewerIndexSaysToUpgrade(t *testing.T) {
 	m := newUpgradeMachine(t)
 	newer := filepath.Join(m.root, "newer.db")
@@ -176,8 +176,8 @@ func TestDBRestoreOfANewerIndexSaysToUpgrade(t *testing.T) {
 	_, err := runCLIExpectErr(t, m.args("db", "restore", newer)...)
 
 	wantContains(t, err.Error(), "upgrade the binary")
-	if _, err := os.Stat(filepath.Dir(m.dbPath)); !os.IsNotExist(err) {
-		t.Errorf("a refused restore made the index folder (%v)", err)
+	if got := slices.DeleteFunc(filesIn(t, filepath.Dir(m.dbPath)), isLockFile); len(got) != 0 {
+		t.Errorf("a refused restore left %v", got)
 	}
 }
 

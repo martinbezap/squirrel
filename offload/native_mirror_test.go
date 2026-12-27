@@ -33,6 +33,12 @@ func pushNativeMirror(t *testing.T, s *store.Store, root, dst string) *config.De
 	return dest
 }
 
+// lookingAt is the look at dest that the command hands to offload for the folder
+// at source.
+func lookingAt(dest *config.Destination, source string) map[string]Look {
+	return map[string]Look{dest.Name: sync.DestinationLook(dest, source)}
+}
+
 // TestOffloadGatesOnNativeLocalMirror: a native local mirror reads every
 // copy back through BLAKE3, so its push alone lets offload delete the local
 // bytes. Once a verify pass finds a copy gone, that copy stops vouching and
@@ -55,7 +61,7 @@ func TestOffloadGatesOnNativeLocalMirror(t *testing.T) {
 
 	opts := Options{
 		Name: volName, Paths: []string{"."}, Require: []string{"usb"},
-		RequireDests: map[string]*config.Destination{"usb": dest},
+		RequireDests: map[string]*config.Destination{"usb": dest}, Looks: lookingAt(dest, root),
 	}
 	rep, err := Offload(ctx, s, root, opts)
 	if err != nil {
@@ -86,11 +92,13 @@ func TestOffloadRefusesNativeSFTPMirrorUpFront(t *testing.T) {
 	s := setupStore(t)
 	indexVolume(t, s, root)
 	dests := map[string]*config.Destination{"box": {Name: "box", Type: "sftp", Layout: config.LayoutMirror}}
-	_, err := Offload(context.Background(), s, root, Options{
-		Name: volName, Paths: []string{"."}, Require: []string{"box"}, RequireDests: dests,
-	})
-	if err == nil || !strings.Contains(err.Error(), "reads nothing back") {
-		t.Fatalf("err = %v, want an up-front refusal naming the reason", err)
+	for _, trust := range []func([]Unlooked){nil, func([]Unlooked) {}} {
+		_, err := Offload(context.Background(), s, root, Options{
+			Name: volName, Paths: []string{"."}, Require: []string{"box"}, RequireDests: dests, TrustLastSync: trust,
+		})
+		if err == nil || !strings.Contains(err.Error(), "reads nothing back") {
+			t.Fatalf("err = %v, want an up-front refusal naming the reason", err)
+		}
 	}
 	mustExist(t, filepath.Join(root, "a.txt"))
 }

@@ -125,7 +125,7 @@ func TestPackedRestoreBringsBackOffloadedFiles(t *testing.T) {
 				ctx := context.Background()
 				f, _ := pushed(t, "8B", map[string]string{"cold.txt": shape.first})
 				res, err := offload.Offload(ctx, f.store, f.src, offload.Options{
-					Name: "pics", Paths: []string{"."}, Require: []string{"vault"}, RequireDests: declared(f.pair.Destination),
+					Name: "pics", Paths: []string{"."}, Require: []string{"vault"}, RequireDests: declared(f.pair.Destination), Looks: looking(declared(f.pair.Destination), f.src),
 				})
 				if err != nil || res.Offloaded != 1 {
 					t.Fatalf("offload = %+v, %v; want cold.txt offloaded", res, err)

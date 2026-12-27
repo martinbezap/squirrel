@@ -54,7 +54,7 @@ func newRecoverCmd() *cobra.Command {
 	cmd.Flags().StringVar(&snapshot, "snapshot", "", "index snapshot filename to install (default: the newest found)")
 	cmd.Flags().BoolVar(&execute, "execute", false, "carry out the plan instead of only describing it")
 	cmd.Flags().BoolVar(&assumeOK, "yes", false, "answer every phase confirmation with yes (for a rehearsed, unattended recovery)")
-	cmd.Flags().BoolVar(&force, "force", false, "install the index although an agent holds the current one open, or the new one forgets files it records as offloaded")
+	cmd.Flags().BoolVar(&force, "force", false, "install the index although an agent holds the current one open, or the new one forgets files it records as offloaded (never while an offload or another command holds the index: wait for it, or end its process)")
 	return cmd
 }
 
@@ -371,10 +371,12 @@ func recoverIndexPhase(cmd *cobra.Command, cfg *config.Config, plan recoverPlan,
 	if err != nil {
 		return 0, false, err
 	}
-	// Fetched beside the live index, on the disk that has to hold it.
-	if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
-		return 0, false, fmt.Errorf("create db directory: %w", err)
+	lock, err := lockLiveIndex(cmd, cfg)
+	if err != nil {
+		return 0, false, fmt.Errorf("install recovered index: %w", err)
 	}
+	defer func() { _ = lock.Close() }()
+	// Fetched beside the live index, on the disk that has to hold it.
 	dir, err := os.MkdirTemp(filepath.Dir(dbPath), "squirrel-recover-")
 	if err != nil {
 		return 0, false, fmt.Errorf("create staging directory: %w", err)

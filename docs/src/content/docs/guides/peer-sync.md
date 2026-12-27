@@ -63,7 +63,9 @@ and certificate pin in the same block:
 
 - The next sync sends it every file this machine holds that it lacks.
 - [`offload`](/squirrel/guides/offloading/) asks a machine which files it has
-  right before it frees them, so it frees only what the new machine holds.
+  right before it frees them, so it frees only what the new machine holds. With
+  `--dangerously-trust-last-sync` it asks no machine, and can free a file that
+  only the old one had.
 - Until that first sync, [`status`](/squirrel/reference/cli/#squirrel-status)
   still shows what the old machine got, as caught up and durable.
 - A file that `offload` freed earlier is no longer on this machine, so no sync

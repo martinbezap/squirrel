@@ -32,6 +32,14 @@ const (
 	// FailureNoAnswer: the required machine could not be asked, or gave no
 	// usable answer.
 	FailureNoAnswer FailureKind = "no-answer"
+	// FailureNotThere: the look at the required destination shows no record of
+	// the file holding.
+	FailureNotThere FailureKind = "not-there"
+	// FailureNoLook: the required destination can't be looked at.
+	FailureNoLook FailureKind = "no-look"
+	// FailureTooSlow: what the required targets said about the file got too old
+	// to act on.
+	FailureTooSlow FailureKind = "too-slow"
 )
 
 // Failure is one required target's refusal of one file. The three text
