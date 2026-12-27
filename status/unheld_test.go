@@ -149,3 +149,18 @@ func TestUnheldLeavesOutContentThatIsStillInAFolder(t *testing.T) {
 	p.free("a.txt")
 	p.wantUnheld(0, "")
 }
+
+// The advice starts with verify, which settles records that are only unproven,
+// and ends with the copying back.
+func TestUnheldLabelAdvisesVerifyFirst(t *testing.T) {
+	for count, want := range map[int]string{
+		1: "1 freed file has no proven copy at any configured destination or machine (a.jpg): " +
+			"run `squirrel verify` on the destination that should hold it, bring back a destination, machine or key that left the config, or else copy it back into the folder",
+		3: "3 freed files have no proven copy at any configured destination or machine (first a.jpg): " +
+			"run `squirrel verify` on the destination that should hold them, bring back a destination, machine or key that left the config, or else copy them back into the folder",
+	} {
+		if got := UnheldLabel(VolumeStatus{Unheld: count, UnheldFirst: "a.jpg"}); got != want {
+			t.Errorf("UnheldLabel of %d = %q, want %q", count, got, want)
+		}
+	}
+}

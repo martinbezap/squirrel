@@ -273,10 +273,9 @@ type VolumeStatus struct {
 }
 
 // Level is the worst level across the volume's targets and fleet places,
-// escalated to amber when the volume has never been indexed, its folder is
-// not the one that was indexed, a verify failure stands or a freed file has no
-// proven copy. A volume without a
-// current count of its files is never green.
+// escalated to amber when the volume has never been indexed, its folder is not
+// the one that was indexed, a verify failure stands or a freed file has no
+// proven copy. A volume without a current count of its files is never green.
 func (v VolumeStatus) Level() Level {
 	l := LevelNeutral
 	if !v.Indexed || v.folderLost() || len(v.VerifyFailures) > 0 || v.Unheld > 0 {

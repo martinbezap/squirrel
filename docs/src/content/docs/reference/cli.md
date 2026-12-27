@@ -343,7 +343,7 @@ A freed file that no configured destination or machine is proven to hold gets a
 line under the block, and holds the volume at amber:
 
 ```
-  3 freed files have no proven copy at any configured destination or machine (first 2019/a.jpg): copy them back into the folder, or, where a destination still has them, give it back its config entry or key and run `squirrel verify` on it
+  3 freed files have no proven copy at any configured destination or machine (first 2019/a.jpg): run `squirrel verify` on the destination that should hold them, bring back a destination, machine or key that left the config, or else copy them back into the folder
 ```
 
 A destination holds a file when a verified record there counts for

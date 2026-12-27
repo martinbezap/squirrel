@@ -295,7 +295,7 @@ func UnheldLabel(v VolumeStatus) string {
 		subject, first, them = "1 freed file has", "", "it"
 	}
 	return fmt.Sprintf("%s no proven copy at any configured destination or machine (%s%s): "+
-		"copy %s back into the folder, or, where a destination still has %s, give it back its config entry or key and run `squirrel verify` on it",
+		"run `squirrel verify` on the destination that should hold %s, bring back a destination, machine or key that left the config, or else copy %s back into the folder",
 		subject, first, strings.Map(printableOrSpace, v.UnheldFirst), them, them)
 }
 
