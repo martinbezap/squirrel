@@ -97,8 +97,7 @@ func (pr *peerRestore) restore(ctx context.Context, rep *Report, listed []listed
 	return pr.fetchAll(ctx, rep, wanted)
 }
 
-// list asks the machine what it holds of the volume. One path that a restore
-// must not write fails the whole list.
+// list asks the machine what it holds of the volume.
 func (pr *peerRestore) list(ctx context.Context) ([]listedFile, int64, error) {
 	self, err := pr.store.GetSelfNode(ctx)
 	if err != nil {
@@ -113,9 +112,6 @@ func (pr *peerRestore) list(ctx context.Context) ([]listedFile, int64, error) {
 		digest, err := hex.DecodeString(e.Blake3Hex)
 		if err != nil || len(digest) != 32 || e.SizeBytes < 0 {
 			return nil, 0, fmt.Errorf("%s sent no usable hash and size for %q", pr.client.node.Name, e.Path)
-		}
-		if !restorablePath(e.Path) {
-			return nil, 0, fmt.Errorf("%s sent a path that a restore must not write: %q", pr.client.node.Name, e.Path)
 		}
 		listed[i] = listedFile{peerFile: peerFile{rel: e.Path, digest: digest, size: e.SizeBytes, mtimeNs: e.MtimeNs}, delivered: e.Delivered}
 	}
@@ -210,6 +206,10 @@ func (pr *peerRestore) fetchAll(ctx context.Context, rep *Report, wanted []peerF
 	for _, f := range wanted {
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		if !restorablePath(f.rel) {
+			recordRestoreFailure(rep, f.rel, errors.New("a restore must not write this path"))
+			continue
 		}
 		if pr.placer.holds(f.rel, f.size, f.digest) {
 			rep.Transfer.Checked++
