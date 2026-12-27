@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -33,6 +34,8 @@ type restorePlacer struct {
 	// that path.
 	landed  map[string]string
 	cleared map[string]bool
+	// replaced holds each path whose file moved to the restore history.
+	replaced map[string]bool
 }
 
 // place writes the bytes r yields to rel, stamped with mtime. want, when
@@ -176,15 +179,27 @@ func stageRestored(dst string, r io.Reader, want []byte, mtime time.Time) (strin
 	return f.Name(), n, nil
 }
 
-// commit renames the staged file over rel, first moving a file rel holds
-// aside when the restore preserves what it replaces.
+// commit renames the staged file to rel. A restore which preserves what it
+// replaces first moves a file rel holds aside, and never renames over one saved
+// there since: that one stays and the file fails.
 func (pl restorePlacer) commit(rel, dst, tmp string) error {
+	root, err := os.OpenRoot(filepath.Dir(dst))
+	if err != nil {
+		return fmt.Errorf("place %s: %w", rel, err)
+	}
+	defer func() { _ = root.Close() }()
+	rename := (*os.Root).Rename
 	if pl.preserve {
 		if err := pl.backupExisting(rel, dst); err != nil {
 			return err
 		}
+		rename = renameNoReplace
 	}
-	if err := os.Rename(tmp, dst); err != nil {
+	err = rename(root, filepath.Base(tmp), filepath.Base(dst))
+	if errors.Is(err, fs.ErrExist) {
+		return fmt.Errorf("place %s: a file was saved there while the restore ran, and it stays; what the path held before is under %s/: %w", rel, RestoreHistoryDirName, err)
+	}
+	if err != nil {
 		return fmt.Errorf("place %s: %w", rel, err)
 	}
 	return syncLocalDir(filepath.Dir(dst))
@@ -211,7 +226,16 @@ func (pl restorePlacer) backupExisting(rel, dst string) error {
 	if err := os.Rename(dst, backup); err != nil {
 		return fmt.Errorf("preserve overwritten %s: %w", rel, err)
 	}
+	pl.replaced[rel] = true
 	return nil
+}
+
+// warnReplaced says how many files on disk the restore replaced, and where the
+// old ones are.
+func (pl restorePlacer) warnReplaced(rep *Report) {
+	if len(pl.replaced) > 0 {
+		rep.Warnings = append(rep.Warnings, fmt.Sprintf("replaced %d file(s) on disk; the old ones are in %s/run-%d/", len(pl.replaced), RestoreHistoryDirName, pl.runID))
+	}
 }
 
 // freeHistoryPath returns the first of run-<id>/, run-<id>-2/, run-<id>-3/ in

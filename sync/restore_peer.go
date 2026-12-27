@@ -20,9 +20,8 @@ import (
 	"github.com/mbertschler/squirrel/volmark"
 )
 
-// leftOutNamesShown is how many of the files a restore from a machine leaves
-// out its warning names.
-const leftOutNamesShown = 3
+// filesNamedInWarning is how many files a warning about several names.
+const filesNamedInWarning = 3
 
 // errNodeTransfer marks a request the other machine didn't answer in full.
 var errNodeTransfer = errors.New("transfer failed")
@@ -74,6 +73,7 @@ func RestoreFromNode(ctx context.Context, s *store.Store, vol *config.Volume, no
 		if runErr == nil {
 			runErr = pr.restore(ctx, &rep, listed, missing)
 		}
+		pr.placer.warnReplaced(&rep)
 		finishRestore(ctx, s, opts.DryRun, run.id, &rep, runErr)
 		return runErr
 	})
@@ -96,8 +96,7 @@ func (pr *peerRestore) restore(ctx context.Context, rep *Report, listed []listed
 	return pr.fetchAll(ctx, rep, wanted)
 }
 
-// list asks the machine what it holds of the volume. One path that a restore
-// must not write fails the whole list.
+// list asks the machine what it holds of the volume.
 func (pr *peerRestore) list(ctx context.Context) ([]listedFile, int64, error) {
 	self, err := pr.store.GetSelfNode(ctx)
 	if err != nil {
@@ -112,9 +111,6 @@ func (pr *peerRestore) list(ctx context.Context) ([]listedFile, int64, error) {
 		digest, err := hex.DecodeString(e.Blake3Hex)
 		if err != nil || len(digest) != 32 || e.SizeBytes < 0 {
 			return nil, 0, fmt.Errorf("%s sent no usable hash and size for %q", pr.client.node.Name, e.Path)
-		}
-		if !restorablePath(e.Path) {
-			return nil, 0, fmt.Errorf("%s sent a path that a restore must not write: %q", pr.client.node.Name, e.Path)
 		}
 		listed[i] = listedFile{peerFile: peerFile{rel: e.Path, digest: digest, size: e.SizeBytes, mtimeNs: e.MtimeNs}, delivered: e.Delivered}
 	}
@@ -135,7 +131,8 @@ func restorablePath(rel string) bool {
 // all of it. Any other takes what the index has as present or offloaded, and
 // the files this machine brought there whose content the index has never seen,
 // also in place of an older version: after a recovery from an older index those
-// are the newer ones. The rest of the list is named in a warning.
+// are the newer ones. Warnings name the rest of the list, and the paths where
+// the machine holds other content than the index's version which is taken.
 func (pr *peerRestore) selectFiles(ctx context.Context, rep *Report, listed []listedFile) ([]peerFile, error) {
 	var wanted []peerFile
 	if pr.run.newHere {
@@ -153,7 +150,7 @@ func (pr *peerRestore) selectFiles(ctx context.Context, rep *Report, listed []li
 		at[r.Path] = len(wanted)
 		wanted = append(wanted, peerFile{rel: r.Path, digest: r.Blake3, size: r.SizeBytes, mtimeNs: r.MtimeNs})
 	}
-	var leftOut []string
+	var leftOut, otherContent []string
 	for _, f := range listed {
 		known := true
 		if f.delivered {
@@ -171,23 +168,31 @@ func (pr *peerRestore) selectFiles(ctx context.Context, rep *Report, listed []li
 			leftOut = append(leftOut, f.rel)
 		case !bytes.Equal(f.digest, wanted[i].digest):
 			wanted[i].otherThere = true
+			otherContent = append(otherContent, f.rel)
 		}
 	}
-	warnLeftOut(rep, leftOut)
+	warnFiles(rep, leftOut, "%s holds %d file(s) of this folder that this index doesn't have, such as %s: "+
+		"they were deleted or renamed here, or came from another machine. They are left out; copy what you want from the disk of %[1]s")
+	warnFiles(rep, otherContent, "%s holds other content at %d path(s) of this folder, such as %s: "+
+		"this index's version was taken, and the other one is on the disk of %[1]s")
 	return wanted, nil
 }
 
-func warnLeftOut(rep *Report, leftOut []string) {
-	if len(leftOut) == 0 {
-		return
+// warnFiles adds a warning about rels, if there are any. format takes the
+// other side's name, their number and the first few of them.
+func warnFiles(rep *Report, rels []string, format string) {
+	if len(rels) > 0 {
+		rep.Warnings = append(rep.Warnings, fmt.Sprintf(format, rep.Destination, len(rels), firstNames(rels)))
 	}
+}
+
+// firstNames is the first few of rels, quoted.
+func firstNames(rels []string) string {
 	var names []string
-	for _, rel := range leftOut[:min(len(leftOut), leftOutNamesShown)] {
+	for _, rel := range rels[:min(len(rels), filesNamedInWarning)] {
 		names = append(names, fmt.Sprintf("%q", rel))
 	}
-	rep.Warnings = append(rep.Warnings, fmt.Sprintf("%s holds %d file(s) of this folder that this index doesn't have, such as %s: "+
-		"they were deleted or renamed here, or came from another machine. They are left out; copy what you want from the disk of %s",
-		rep.Destination, len(leftOut), strings.Join(names, ", "), rep.Destination))
+	return strings.Join(names, ", ")
 }
 
 // fetchAll places each wanted file that isn't on disk already. A failure costs
@@ -197,6 +202,10 @@ func (pr *peerRestore) fetchAll(ctx context.Context, rep *Report, wanted []peerF
 	for _, f := range wanted {
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		if !restorablePath(f.rel) {
+			recordRestoreFailure(rep, f.rel, errors.New("a restore must not write this path"))
+			continue
 		}
 		if pr.placer.holds(f.rel, f.size, f.digest) {
 			rep.Transfer.Checked++

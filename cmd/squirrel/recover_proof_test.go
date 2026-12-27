@@ -375,7 +375,8 @@ func TestPrintProofToRenew(t *testing.T) {
 		"`squirrel restore photos --from nas --in-place`, `squirrel index photos`, then `squirrel sync --to nas`\n" +
 		"  disk: `squirrel verify disk`, then `squirrel sync --to disk`\n" +
 		offsite +
-		"For a machine, keep that order: without the restore and the index first, the sync can replace newer versions there with older ones.\n" +
+		"For a machine, keep that order: without the restore and the index first, the sync can replace newer versions there with older ones. " +
+		"The restore also replaces edits which no sync has carried yet, and keeps them under .squirrel-restore-history/.\n" +
 		"If `verify` finds something, run it again after the sync.\n"
 	if got := printed(); got != want {
 		t.Errorf("printed:\n%s\nwant:\n%s", got, want)

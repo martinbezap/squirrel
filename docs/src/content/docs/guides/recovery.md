@@ -260,8 +260,9 @@ Each phase asks before it acts:
    `recover` again. Then each volume gets an
    [in-place `restore`](/squirrel/guides/restore/), verified against the index
    from phase 1, with its own run row. In a folder that already holds the
-   volume's files, files that differ are replaced, and the old versions move to
-   `.squirrel-restore-history/run-<id>/`.
+   volume's files, files that differ are replaced, also edits which no sync has
+   carried yet. The old versions move to `.squirrel-restore-history/run-<id>/`,
+   and each report says how many.
 3. **Re-pair the peers.** Squirrel prints the [`agent cert`](/squirrel/reference/cli/#squirrel-agent)
    and [`node pair`](/squirrel/reference/cli/#squirrel-node) commands for each
    peer. Pairing writes to *both* machines and needs the peer reachable and
@@ -383,7 +384,11 @@ ack <name>` ends it once the `verify` above has named it again.
 
 For a machine, keep that order. It may hold newer versions than the installed
 index, and a sync without the restore and the index first can put older ones
-over them.
+over them. The restore brings back the newer versions whose content the index
+has never seen. Where the machine holds other content that it has seen, such as
+after an undo or two swapped files, the restore takes the index's version and
+[warns](/squirrel/guides/restore/#from-another-machine): copy the newer ones from
+the machine's disk before you run `squirrel index`.
 
 `verify` checks everything the index records on the destination, and reads copies
 on a local disk back in full. The `sync` after it sends the files the index has

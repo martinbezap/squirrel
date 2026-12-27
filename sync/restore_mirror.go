@@ -50,6 +50,7 @@ func restoreMirror(ctx context.Context, s *store.Store, vol *config.Volume, dest
 		placer: newRestorePlacer(vol, runID, targetInPlace, opts), dryRun: opts.DryRun,
 	}
 	runErr := mr.run(ctx, rep)
+	mr.placer.warnReplaced(rep)
 	finishRestore(ctx, s, opts.DryRun, runID, rep, runErr)
 	return runErr
 }
@@ -116,7 +117,8 @@ func (mr *mirrorRestore) restoreWalked(ctx context.Context, rep *Report) error {
 
 // restoreOne fetches rel from the mirror and places it. A path that
 // already holds the wanted bytes is left as it is and counted as already
-// correct; a failure is recorded against rel and the restore goes on.
+// correct; a failure is recorded against rel and the restore goes on. A file
+// saved at rel meanwhile (fs.ErrExist) ends the search for another copy.
 // contentID is 0 for a path the index doesn't name.
 func (mr *mirrorRestore) restoreOne(ctx context.Context, rep *Report, rel string, contentID, size int64, want []byte, mtime time.Time) {
 	if want != nil && mr.placer.holds(rel, size, want) {
@@ -129,7 +131,7 @@ func (mr *mirrorRestore) restoreOne(ctx context.Context, rep *Report, rel string
 		return
 	}
 	n, err := mr.fetch(ctx, path.Join(mr.vol.Name, rel), rel, want, mtime)
-	if err != nil && contentID != 0 {
+	if err != nil && contentID != 0 && !errors.Is(err, fs.ErrExist) {
 		n, err = mr.fetchCopy(ctx, contentID, rel, want, mtime, err)
 	}
 	if err != nil {
@@ -160,8 +162,8 @@ func (mr *mirrorRestore) fetchCopy(ctx context.Context, contentID int64, rel str
 	}
 	for _, c := range copies {
 		n, err := mr.fetch(ctx, storedCopyName(c), rel, want, mtime)
-		if err == nil {
-			return n, nil
+		if err == nil || errors.Is(err, fs.ErrExist) {
+			return n, err
 		}
 		ownErr = err
 	}

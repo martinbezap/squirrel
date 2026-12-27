@@ -429,12 +429,12 @@ func TestCLIRestoreFromAMachineThatRefuses(t *testing.T) {
 }
 
 // TestCLIRestoreFromAMachineRefusesAHostileList: a path that leaves the folder
-// or lies in a reserved place ends the run with nothing placed.
+// or lies in a reserved place fails that one file, and nothing is written there.
 func TestCLIRestoreFromAMachineRefusesAHostileList(t *testing.T) {
 	m := newLaptopAndHub(t)
 	digest := blake3.Sum256([]byte("x"))
 	for _, path := range []string{"../escaped", "/etc/escaped", "sub/../../escaped", "", ".", ".squirrel-history/x",
-		".squirrel-restore-history/run-1/x", ".squirrel-index", ".squirrel-volume", ".squirrel-volume.tmp"} {
+		".Squirrel-History/x", ".squirrel-restore-history/run-1/x", ".squirrel-index", ".squirrel-volume", ".squirrel-volume.tmp"} {
 		t.Run(path, func(t *testing.T) {
 			m.onRequest(func(w http.ResponseWriter, r *http.Request) bool {
 				if r.URL.Path == "/v1/sync/files" {
@@ -447,9 +447,10 @@ func TestCLIRestoreFromAMachineRefusesAHostileList(t *testing.T) {
 			})
 			target := filepath.Join(t.TempDir(), "into", "pics")
 			out, _ := m.lapErr("restore", "pics", "--to", target)
-			wantContains(t, out, "status=failed", "hub sent a path")
-			if got := readFiles(t, filepath.Dir(filepath.Dir(target))); len(got) != 0 {
-				t.Errorf("placed %v", got)
+			wantContains(t, out, "status=partial", "a restore must not write this path")
+			got := readFiles(t, filepath.Dir(filepath.Dir(target)))
+			if want := map[string]string{"into/pics/fine.txt": "x"}; !maps.Equal(got, want) {
+				t.Errorf("placed %v, want %v", got, want)
 			}
 		})
 	}

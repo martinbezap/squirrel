@@ -60,6 +60,7 @@ func restoreArchive(ctx context.Context, s *store.Store, vol *config.Volume, des
 		placer: newRestorePlacer(vol, runID, targetInPlace, opts), dryRun: opts.DryRun,
 	}
 	runErr := ar.run(ctx, rep)
+	ar.placer.warnReplaced(rep)
 	finishRestore(ctx, s, opts.DryRun, runID, rep, runErr)
 	return runErr
 }
@@ -97,7 +98,7 @@ func newRestorePlacer(vol *config.Volume, runID int64, targetInPlace bool, opts 
 	if opts.ToPath != "" {
 		target = opts.ToPath
 	}
-	return restorePlacer{target: target, runID: runID, preserve: targetInPlace, landed: map[string]string{}}
+	return restorePlacer{target: target, runID: runID, preserve: targetInPlace, landed: map[string]string{}, replaced: map[string]bool{}}
 }
 
 // finishRestore writes a restore run's terminal state. A fatal error
@@ -482,8 +483,8 @@ func (ar *archiveRestore) countContent(rep *Report, c restoreContent) {
 	rep.Transfer.Bytes += c.size * int64(len(c.paths))
 }
 
-// recordRestoreFailure counts one failed restore item and captures its
-// message (capped).
+// recordRestoreFailure counts one failed item of a restore or a peer sync and
+// captures its message (capped).
 func recordRestoreFailure(rep *Report, object string, err error) {
 	rep.Transfer.Errors++
 	if int64(len(rep.Transfer.FailedFiles)) < maxFailedFiles {

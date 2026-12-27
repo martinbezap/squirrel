@@ -3,6 +3,8 @@ package sync
 import (
 	"context"
 	"errors"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -297,4 +299,46 @@ func TestMirrorRestoreKeepsTheOffloadedOfTwoNamesThatFoldTogether(t *testing.T) 
 			t.Fatalf("Photo.jpg = %q, want the offloaded bytes", got)
 		}
 	}
+}
+
+// TestMirrorRestoreLeavesAFileSavedWhileItPlaces pins that a restore doesn't
+// reach for another copy, which would move the save aside, once a file was saved
+// at the path it is about to fill.
+func TestMirrorRestoreLeavesAFileSavedWhileItPlaces(t *testing.T) {
+	ctx := context.Background()
+	f := setupMirrorFixtureOn(t, localBackend)
+	f.write(t, "a.txt", "alpha")
+	f.index(t)
+	f.mustPush(t)
+	v, err := f.store.GetVolumeByName(ctx, f.pair.Volume.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := f.store.ListRestorableContent(ctx, v.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	taken := &takenPath{}
+	mr := &mirrorRestore{store: f.store, vol: f.pair.Volume, dest: f.pair.Destination, volID: v.ID, tr: taken,
+		placer: newRestorePlacer(f.pair.Volume, 7, true, RestoreOptions{InPlace: true})}
+	f.write(t, "a.txt", "an edit")
+	var rep Report
+
+	mr.restoreIndexed(ctx, &rep, rows)
+
+	if taken.gets != 1 || rep.Transfer.Errors != 1 {
+		t.Fatalf("%d fetches and %d failed files, want one of each", taken.gets, rep.Transfer.Errors)
+	}
+}
+
+// takenPath is a transport whose every fetch ends as one does whose path was
+// taken meanwhile.
+type takenPath struct {
+	transport
+	gets int
+}
+
+func (p *takenPath) Get(context.Context, string) (io.ReadCloser, error) {
+	p.gets++
+	return nil, fs.ErrExist
 }

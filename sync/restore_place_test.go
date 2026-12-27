@@ -31,7 +31,7 @@ func placeFixture(t *testing.T, preserve bool) (restorePlacer, string) {
 	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("old"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	return restorePlacer{target: dir, runID: 7, preserve: preserve, landed: map[string]string{}}, dir
+	return restorePlacer{target: dir, runID: 7, preserve: preserve, landed: map[string]string{}, replaced: map[string]bool{}}, dir
 }
 
 // onlyFiles asserts dir holds exactly the named entries: no temporary
@@ -307,6 +307,59 @@ func TestRestoreIntoTheFolderKeepsWhatItReplaces(t *testing.T) {
 	kept, err := os.ReadFile(filepath.Join(vol.Path, RestoreHistoryDirName, "run-7", "a.txt"))
 	if err != nil || string(kept) != "saved meanwhile" {
 		t.Fatalf("history = %q, %v", kept, err)
+	}
+}
+
+// TestRestoreLeavesAFileSavedWhileItPlaces pins that a file saved at the path
+// while a restore replaces it stays there, that the old one is in the restore
+// history, and that the file fails. The saver creates the file only where none
+// is, so it gets in once the old version has moved aside.
+func TestRestoreLeavesAFileSavedWhileItPlaces(t *testing.T) {
+	vol := &config.Volume{Name: "pics", Path: t.TempDir()}
+	placer := newRestorePlacer(vol, 7, true, RestoreOptions{})
+	path := filepath.Join(vol.Path, "a.txt")
+	history := filepath.Join(vol.Path, RestoreHistoryDirName)
+	for range 2000 {
+		if err := errors.Join(os.RemoveAll(history), os.WriteFile(path, []byte("old"), 0o644)); err != nil {
+			t.Fatal(err)
+		}
+		stop, saved := make(chan struct{}), make(chan bool)
+		go saveOnceThePathIsFree(path, stop, saved)
+		_, err := placer.place("a.txt", strings.NewReader("restored"), nil, time.Now())
+		close(stop)
+		if !<-saved {
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), "saved there while the restore ran") {
+			t.Fatalf("place = %v, want the file named as failed", err)
+		}
+		if got := readFile(t, path); got != "saved" {
+			t.Errorf("the path holds %q, want the save", got)
+		}
+		if got := readFile(t, filepath.Join(history, "run-7", "a.txt")); got != "old" {
+			t.Errorf("the restore history holds %q, want the old version", got)
+		}
+		onlyFiles(t, vol.Path, RestoreHistoryDirName, "a.txt")
+		return
+	}
+	t.Fatal("no save landed while a restore ran")
+}
+
+func saveOnceThePathIsFree(path string, stop <-chan struct{}, saved chan<- bool) {
+	for {
+		select {
+		case <-stop:
+			saved <- false
+			return
+		default:
+		}
+		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if err != nil {
+			continue
+		}
+		_, err = f.WriteString("saved")
+		saved <- errors.Join(err, f.Close()) == nil
+		return
 	}
 }
 

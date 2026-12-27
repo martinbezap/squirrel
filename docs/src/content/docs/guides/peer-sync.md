@@ -38,15 +38,29 @@ by path:
   rather than stored under the wrong hash. The verify phase then re-reads
   what is on disk, and only a clean verify advances durability.
 
-A problem with one file costs only that file. If it was deleted or rewritten
-since it was indexed, or the receiver cannot take its bytes, the run ends
-**partial**: it names the path and why, and commits everything else. A
-receiver-side failure is retried within the run; a local file that changed
-waits for the next index. The run gives up on the peer as a whole only when
-the peer itself is unwell — several uploads in a row failing, or one it stops
-taking for ten minutes, as a hung disk behind a live agent would. Either way
-the receiver keeps every upload it verified on the way in, so the next run
-picks up where this one stopped rather than starting over.
+A sync to a machine sends a file only when this disk holds it as indexed: with
+the indexed size and time, or starting with the indexed content, which for a
+file indexed as empty means still empty. A file that is missing or changed, after
+a lost disk, an older index or an interrupted restore, is left out before
+anything is sent, so the receiver keeps what it holds. The
+run ends **partial** and names it, except for a file that is gone from the disk
+and whose indexed version the last successful sync to that machine carried: a
+warning counts those and names a few, and the run can end as a success. After
+`recover` or `db restore`, this exception waits for the next successful sync.
+Run `squirrel index <folder>` when you changed or deleted a file on purpose, and
+`squirrel restore <folder> --from <machine> --in-place` when it should be there.
+A folder without its `.squirrel-volume` marker, or with another folder's, is
+refused before the run begins.
+
+A problem with one file costs only that file. If it changes while the sync runs,
+or the receiver cannot take its bytes, the run ends **partial**: it names the
+path and why, and commits everything else. A receiver-side failure is retried
+within the run; a local file that changed waits for the next index. The run
+gives up on the peer as a whole only when the peer itself is unwell — several
+uploads in a row failing, or one it stops taking for ten minutes, as a hung
+disk behind a live agent would. Either way the receiver keeps every upload it
+verified on the way in, so the next run picks up where this one stopped rather
+than starting over.
 
 Both ends must speak peer-sync protocol v4 or later. An older peer is refused
 with an upgrade instruction rather than silently degraded.
