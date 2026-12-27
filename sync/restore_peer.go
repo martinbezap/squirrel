@@ -9,7 +9,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -198,7 +200,7 @@ func (pr *peerRestore) selectFiles(ctx context.Context, rep *Report, listed []li
 // the index's last change at the path. An index installed from a backup lost the
 // runs below the run of the install which it doesn't have. It counts its own
 // runs on from the clock, so a change indexed since is later than all of them.
-// A path recorded as missing holds no version to keep.
+// A path recorded as missing and gone from the disk holds no version to keep.
 func (pr *peerRestore) lostByIndex(ctx context.Context, f listedFile) (bool, error) {
 	if f.runID == 0 || f.runID >= pr.installRun {
 		return false, nil
@@ -207,7 +209,8 @@ func (pr *peerRestore) lostByIndex(ctx context.Context, f listedFile) (bool, err
 		return false, err
 	}
 	row, err := pr.store.GetByPath(ctx, pr.run.volID, f.rel)
-	if store.IsNotFound(err) || row.Status == store.StatusMissing {
+	_, onDisk := os.Lstat(pr.placer.path(f.rel))
+	if store.IsNotFound(err) || row.Status == store.StatusMissing && errors.Is(onDisk, fs.ErrNotExist) {
 		return true, nil
 	}
 	return f.runID > cmp.Or(row.StatusChangedRunID.Int64, row.FirstSeenRunID), err

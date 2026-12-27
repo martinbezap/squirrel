@@ -109,6 +109,27 @@ func TestRestoreAfterAnOlderIndexBringsBackAFileIndexedAsMissing(t *testing.T) {
 	requireContent(t, text, "draft B, the newest")
 }
 
+// TestRestoreAfterAnOlderIndexKeepsAFileWrittenAgain pins that a file which is
+// on the disk again after an index run recorded it as missing is left as it is.
+func TestRestoreAfterAnOlderIndexKeepsAFileWrittenAgain(t *testing.T) {
+	p := newDroppedPair(t)
+	p.indexAndPush(t, map[string]string{"text": "draft A", "keep": "kept"})
+	older := p.backUpIndex(t)
+	p.indexAndPush(t, map[string]string{"text": "draft B, lost with the index"})
+	p.installOlderIndex(t, older)
+	text := filepath.Join(p.laptopVol.Path, "text")
+	remove(t, text)
+	p.indexLaptop(t)
+	writeFile(t, text, "draft C, not indexed yet")
+
+	rep, err := p.restoreFromHub()
+
+	if err != nil {
+		t.Fatalf("restore = (%+v, %v)", rep.Transfer, err)
+	}
+	requireContent(t, text, "draft C, not indexed yet")
+}
+
 // TestRestoreAfterAnOlderIndexWarnsAboutAVersionFromElsewhere pins that a
 // version which the hub's own index or another machine brought back is named,
 // and the index's version is taken.
