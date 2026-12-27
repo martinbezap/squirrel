@@ -114,7 +114,9 @@ The laptop's records say that it once sent a file to nas. Right before it
 frees anything, `squirrel offload` asks nas which of the files it still has,
 so a file deleted on nas since then stays on the laptop. Away from a
 connection to nas, the laptop frees nothing. `status` counts from the records
-alone.
+alone. What the laptop did free on the word of nas, its agent asks nas about
+again every week with `squirrel verify nas`, and `status` turns red naming a file
+that nas has lost.
 
 A receive-only node (htpc) pushes nowhere, so it frees nothing by offload, and
 it can have no `offload_requires` today. Its config declares neither cloudbox
@@ -303,6 +305,7 @@ bootstrap the household should run itself. Today's coverage:
 | Durability pull after node sync | ✅ initiator side only |
 | Ending a peer push whose sender is gone | ✅ receiving agent: when that machine starts a new push, or after an hour without a call |
 | Offsite fingerprint re-check (`verify_every`) | ✅ agent, per-destination or an `[agent]` default (F32), and weekly for a destination in `offload_requires` |
+| Asking the hub about files freed on its word | ✅ agent, weekly for a machine in `offload_requires`, or on the `[agent] verify_every` default |
 | Applying a config edit | ✅ agent reloads it in place; an edit to the listener, credentials or scan loop latches the restart it still needs ([F9](friction-log.md)) |
 | Offload | ❌ manual by design; readiness shows on `status` and the TUI ([F17](friction-log.md)) |
 | Checking the recovery kit | ❌ only a human can; the hub's `status` and TUI ask every 30 days |

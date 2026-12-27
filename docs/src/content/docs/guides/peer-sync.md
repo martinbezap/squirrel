@@ -12,8 +12,10 @@ squirrel peer-sync
 ```
 
 Peer sync sends a volume's files to another squirrel node, which counts for
-[offload](/squirrel/guides/offloading/) as a target of its own. The nodes also
-share durability evidence about destinations, so
+[offload](/squirrel/guides/offloading/) as a target of its own.
+[`squirrel verify <node>`](/squirrel/guides/verification/#a-machine-lost-a-freed-file)
+asks that node later whether it still holds the files freed on its word. The
+nodes also share durability evidence about destinations, so
 [`squirrel status`](/squirrel/reference/cli/#squirrel-status) shows what a target
 only a *peer* pushes to holds.
 
@@ -69,8 +71,10 @@ and certificate pin in the same block:
 - Until that first sync, [`status`](/squirrel/reference/cli/#squirrel-status)
   still shows what the old machine got, as caught up and durable.
 - A file that `offload` freed earlier is no longer on this machine, so no sync
-  sends it, and `status` does not list it as missing. Copy such files from the
-  old machine, or from another destination, before you give the old one up.
+  sends it. [`squirrel verify <name>`](/squirrel/guides/verification/#a-machine-lost-a-freed-file)
+  names each one freed on that name's word that the new machine lacks, and
+  `status` turns red. Copy such files from the old machine, or from another
+  destination, before you give the old one up.
 
 ## When a sync stops halfway
 

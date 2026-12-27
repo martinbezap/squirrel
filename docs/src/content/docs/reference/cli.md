@@ -21,8 +21,8 @@ needs the index stops.
 squirrel index   <volume>            [--shallow] [--dry-run] [--workers N] [--progress]
 squirrel sync    [<volume>]          [--to DEST] [--dry-run] [--init] [--progress]
 squirrel status  [<volume>]
-squirrel verify  [<destination>]
-squirrel verify ack <destination>
+squirrel verify  [<destination or machine>]
+squirrel verify ack <destination or machine>
 squirrel offload <volume> [path...]  [--older-than DUR] [--dry-run] [--per-file]
 squirrel query   [<hash-or-path>]    [--history] [--duplicates] [--missing] [--from NODE]
 squirrel runs                        [--volume NAME] [--limit N] [--failed] [--changes]
@@ -183,8 +183,8 @@ recorded coverage reaches every file that first appeared on this machine, and a
 The column speaks from this machine's own records: `status` contacts no
 destination and no peer.
 
-A destination whose last [`verify`](#squirrel-verify) did not succeed holds the
-volume at amber, or red where something worse stands. Its row reads
+A destination or machine whose last [`verify`](#squirrel-verify) did not succeed
+holds the volume at amber, or red where something worse stands. Its row reads
 `verify-failed`, unless an alarm or the last sync has a word of its own. A line
 under the grid gives the reason and what to do:
 
@@ -220,10 +220,15 @@ sync there where that is later:
   archive: holds freed files and has had no successful check yet: run `squirrel verify archive`
 ```
 
-A destination with a standing
+The same holds for a machine under `[nodes]` on whose word files were freed,
+counted from the first `offload` that freed one. A
+[freed file it lost](/squirrel/guides/verification/#a-machine-lost-a-freed-file)
+turns the volume red, and the line under the grid names the file.
+
+A destination or machine with a standing
 [alarm](/squirrel/guides/verification/#a-mismatch-latches-an-alarm) that no
 volume names in `sync_to` or `offload_requires` has no row, so a line above the
-grid names it, since when, what was found and `squirrel verify <destination>`,
+grid names it, since when, what was found and `squirrel verify <name>`,
 and holds the report at red on every scope.
 
 The [agent](/squirrel/guides/agent/) applies a config edit itself, but part of
@@ -325,7 +330,7 @@ check without parsing the grid:
 | Exit | Level | Meaning |
 |---|---|---|
 | `0` | green / neutral | Caught up within cadence and durable where policy requires; nothing to report. |
-| `1` | amber | Not caught up yet, needs a one-time bootstrap, `offload` would refuse a file on a required target, the agent's config has drifted from the file on disk, the key file needs attention, a destination's last `verify` did not succeed, a destination has not been verified since `recover` or `db restore`, a destination that holds freed files has had no successful check for `verify_warn_after`, or a volume was never indexed or its folder is missing or not the one indexed. Recoverable and expected. |
+| `1` | amber | Not caught up yet, needs a one-time bootstrap, `offload` would refuse a file on a required target, the agent's config has drifted from the file on disk, the key file needs attention, a destination's or machine's last `verify` did not succeed, a destination has not been verified since `recover` or `db restore`, a destination or machine that holds freed files has had no successful check for `verify_warn_after`, or a volume was never indexed or its folder is missing or not the one indexed. Recoverable and expected. |
 | `2` | red | A latched alarm, a failed or regressed sync, or a pair far past its cadence. |
 
 Passing a volume name scopes both the grid and the exit code to that volume, so
@@ -338,14 +343,18 @@ facts from the same query layer — see [Terminal UI](/squirrel/guides/tui/).
 
 ## squirrel verify
 
-**Re-check what squirrel recorded storing on a destination: objects and packs against their upload fingerprints, a mirror's copies by size and mtime, and on a local disk the unverified ones and a rotating tenth of the rest by BLAKE3.**
+**Re-check what squirrel recorded storing on a destination: objects and packs against their upload fingerprints, a mirror's copies by size and mtime, and on a local disk the unverified ones and a rotating tenth of the rest by BLAKE3. For a machine, ask whether it still holds the files freed on its word.**
 
 ```
-squirrel verify [<destination>]
+squirrel verify [<destination or machine>]
 ```
 
 Optional single positional. If omitted, verifies every `local` and `sftp`
-destination in config (sorted). Naming a `kopia` destination is an error:
+destination and every machine under `[nodes]` in config (sorted). A machine
+[is asked about the files freed on its word](/squirrel/guides/verification/#a-machine-lost-a-freed-file):
+one that lacks any raises its alarm and fails the pass, and where no file was
+freed on its word the command says that there is nothing to check.
+Naming a `kopia` destination is an error:
 squirrel keeps no records of what kopia stored, and kopia verifies its repository
 on every sync. No flags. See
 [Offsite verification](/squirrel/guides/verification/).
@@ -391,13 +400,13 @@ failing it. While that is every object and pack recorded there,
 
 ### squirrel verify ack
 
-**Acknowledge and clear a standing verify alarm on a destination.**
+**Acknowledge and clear a standing verify alarm on a destination or machine.**
 
 ```
-squirrel verify ack <destination>
+squirrel verify ack <destination or machine>
 ```
 
-Exactly one positional — the destination name. No flags. Clears the latch raised
+Exactly one positional — the destination's or machine's name. No flags. Clears the latch raised
 by a verify mismatch, or by a sync that found lost content, so the
 destination stops showing red; the raise and the clear both survive in the audit
 trail with the operator recorded.
@@ -406,8 +415,8 @@ On a packed destination it also
 [acknowledges each lost object and pack](/squirrel/guides/verification/#acknowledging-a-lost-object-or-pack).
 On every destination it exits non-zero, changing nothing, where the destination
 lost more than a finished `verify` reported. It prints one line for each lost
-object and pack it covers, and for each lost mirror copy that no earlier
-`verify ack` covered.
+object and pack it covers, for each lost mirror copy that no earlier
+`verify ack` covered, and for each freed file a machine lost.
 
 What was found stays in force: acknowledging proves nothing about the bytes. A
 subsequent clean verify pass also clears the alarm on its own, unless it counted

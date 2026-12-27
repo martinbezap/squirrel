@@ -27,7 +27,10 @@ The agent requires an `[agent]` block in config.
   [`squirrel verify`](/squirrel/guides/verification/), recorded as an `audit`
   run. A destination that a folder names in
   [`offload_requires`](/squirrel/guides/offloading/#the-copies-of-freed-files-are-checked)
-  is checked once a week without any setting. The cadence counts from the last
+  is checked once a week without any setting. So is a machine under `[nodes]`
+  named there, which the agent
+  [asks about the files freed on its word](/squirrel/guides/verification/#a-machine-lost-a-freed-file).
+  The cadence counts from the last
   successful check, whether the agent ran it or you did with `squirrel verify`,
   and it carries over a restart. A newly started agent checks a destination right
   away if a check of it has failed, or the index was recovered, since its last

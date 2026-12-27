@@ -1,11 +1,12 @@
 ---
 title: Offsite verification
-description: squirrel verify re-checks what squirrel stored — packed objects and packs by their fingerprint, a mirror's copies by size and mtime, and on a local disk by BLAKE3.
+description: squirrel verify re-checks what squirrel stored — packed objects and packs by their fingerprint, a mirror's copies by size and mtime, and on a local disk by BLAKE3, and asks a machine whether it still holds the files freed on its word.
 ---
 
 A copy that was good when it landed can rot, be changed or disappear.
-`squirrel verify` checks a destination again, long after the push. The agent also
-runs it by itself: see
+`squirrel verify` checks a destination again, long after the push, and
+[asks a machine](#a-machine-lost-a-freed-file) whether it still holds what you
+freed because it had it. The agent also runs it by itself: see
 [how the copies of freed files are checked](/squirrel/guides/offloading/#the-copies-of-freed-files-are-checked).
 
 ```sh
@@ -14,7 +15,8 @@ squirrel verify
 ```
 
 With no argument, `verify` covers every [packed](/squirrel/layouts/packed/)
-destination and every [mirror](/squirrel/layouts/mirror/) in config.
+destination, every [mirror](/squirrel/layouts/mirror/) and every machine under
+`[nodes]` in config.
 [Kopia](/squirrel/layouts/kopia/) destinations check themselves during sync.
 
 ## One check of a destination at a time
@@ -23,7 +25,7 @@ While you or the [agent](/squirrel/guides/agent/) check a destination, a second
 check of it does not start. It says
 `another check of this destination is running` and exits non-zero, and it records
 no run, raises no alarm and changes nothing in `status`. Run it again once the
-first one has ended. On a mirror a pass re-reads only part of the copies, so your
+first one has ended. The same holds for a machine. On a mirror a pass re-reads only part of the copies, so your
 run may not read the ones the first one did. `verify` with no argument still
 checks the other destinations, and the agent tries a check it had to skip again
 on its next tick.
@@ -47,6 +49,7 @@ Leave these files in place.
 | Packed, `sftp` without one | only that every recorded file is still listed, **not what it holds** |
 | Mirror, `local` | every copy's size and mtime, every unverified copy read back, and a tenth of the stored bytes besides |
 | Mirror, `sftp` | every copy's size and mtime |
+| Machine | that it still holds each file freed on its word, by its index and the size and mtime on its disk |
 
 ## Fingerprints
 
@@ -326,8 +329,9 @@ has finished. Run `squirrel verify <destination>` and then
 after the sync. For a machine under `[nodes]`, run `squirrel sync --to <name>`.
 Both commands also drop every
 [acknowledgement of a lost object or pack](#acknowledging-a-lost-object-or-pack),
-and of a lost mirror copy, and set aside what earlier checks reported lost: a
-copy still gone raises the alarm again, and `squirrel verify ack <destination>`
+of a lost mirror copy and of a
+[freed file a machine lost](#a-machine-lost-a-freed-file), and set aside what
+earlier checks reported lost: a copy still gone raises the alarm again, and `squirrel verify ack <destination>`
 ends it once a `verify` has named the copy again.
 
 ### A file on a server without a hash command
@@ -399,7 +403,9 @@ A mismatch does not just print and exit non-zero — it raises a **standing alar
 on the destination that outlives the run. The alarm shows on the TUI dashboard
 and in [`squirrel status`](/squirrel/reference/cli/#squirrel-status) until it is
 dealt with, so a corruption finding cannot scroll away in the runs list while
-later syncs push on as if nothing happened.
+later syncs push on as if nothing happened. A
+[freed file that a machine lost](#a-machine-lost-a-freed-file) raises one on the
+machine.
 
 A sync of a [mirror](#mirrors) raises it too. It looks at the paths it writes or
 confirms, and at what stands in their way, and a recorded copy it finds gone or
@@ -513,3 +519,42 @@ that is gone too, the pass ends there and records nothing more.
 A local mirror earns its fingerprints at push time: every copy is flushed to the
 disk, then read back through BLAKE3 before it is committed. An sftp mirror is
 checked by size and mtime alone, and never gates offload.
+
+## A machine lost a freed file
+
+[`offload`](/squirrel/guides/offloading/) may have freed a file here because a
+machine under `[nodes]` in `offload_requires` had it. `squirrel verify <machine>`
+asks that machine about every such file, and the
+[agent](/squirrel/guides/agent/) does it once a week, or as `[agent]
+verify_every` says, while a folder names the machine in `offload_requires`. A
+file that only destinations were required for is not asked about.
+
+The machine holds a file when its index lists it and it is on the disk there with
+the recorded size and mtime, at its path or moved to another one of the folder.
+The content is not read, so damage that keeps size and mtime shows once a
+[deep audit](/squirrel/guides/auditing/) on that machine has found it.
+
+A file it no longer holds is printed with the reason, also one that the machine
+offloaded itself. The pass exits non-zero and raises the
+[alarm](#a-mismatch-latches-an-alarm), and `status` names a lost file. A pass
+that can't reach the machine, finds it freeing files, or finds the folder there
+without its `.squirrel-volume` marker, fails and raises and ends no alarm.
+
+To put the file on the machine again, bring it back here from a destination that
+holds it, index and sync:
+
+```sh
+squirrel index <volume>
+squirrel restore <volume> --from <destination> --in-place
+squirrel index <volume>
+squirrel sync <volume> --to <machine>
+squirrel verify <machine>
+```
+
+Otherwise run `squirrel verify ack <machine>`. It ends the alarm for exactly the
+files that a finished pass has reported, and later passes name them without
+failing. A file that is here or on the machine again starts over: losing it
+raises the alarm again.
+
+`status` doesn't see that the machine lost a file which is still on this one:
+`offload` asks about it and keeps it.
