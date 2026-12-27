@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/mbertschler/squirrel/store"
 )
 
 // oldRuns is more run folders than any sync of these tests reaches.
@@ -108,4 +110,38 @@ func TestOldConflictCopiesStay(t *testing.T) {
 	if err != nil || len(latches) != 1 || latches[0].PreservedAtPath != rep.NodeConflicts[0].PreservedAtPath {
 		t.Errorf("the freeze names %+v (%v), the reply %q", latches, err, rep.NodeConflicts[0].PreservedAtPath)
 	}
+}
+
+// TestAConflictGoesPastAnOldFileInTheWay pins that a conflict takes another run
+// folder where the one of this run has a file in the place of a folder.
+func TestAConflictGoesPastAnOldFileInTheWay(t *testing.T) {
+	p := newDroppedPair(t)
+	p.send(t, firstVersion)
+	p.writeOnHub(t, hubEdit)
+	p.indexHub(t)
+	p.oldCopies(t, ConflictsDirName, filepath.Dir(droppedPath))
+
+	rep := p.send(t, thirdVersion)
+
+	p.requireOldCopies(t, ConflictsDirName, filepath.Dir(droppedPath))
+	p.requireConflict(t, rep, thirdVersion, hubEdit)
+	p.requireNamed(t, droppedPath)
+}
+
+// TestAFileForTheConflictsFolderEndsTheSync pins that the search for a free
+// place ends where there is none.
+func TestAFileForTheConflictsFolderEndsTheSync(t *testing.T) {
+	p := newDroppedPair(t)
+	p.send(t, firstVersion)
+	p.writeOnHub(t, hubEdit)
+	p.indexHub(t)
+	writeTree(t, p.hubVol.Path, ConflictsDirName, "not a folder")
+	p.edit(t, thirdVersion)
+
+	rep, err := p.push()
+
+	if err == nil && rep.Status == store.RunStatusSuccess {
+		t.Error("the sync succeeded without a place for the conflict")
+	}
+	p.requireHubHolds(t, hubEdit)
 }

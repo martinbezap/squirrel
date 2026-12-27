@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"syscall"
 
 	"github.com/mbertschler/squirrel/index"
 	"github.com/mbertschler/squirrel/store"
@@ -102,7 +103,7 @@ func (r *peerSyncRouter) placeAt(ctx context.Context, sess *peerSession, rel str
 }
 
 // freeConflictPath is conflictPath, numbered where an earlier copy of this run
-// has the name.
+// has the name, and in another run folder where a file takes a folder's place.
 func (r *peerSyncRouter) freeConflictPath(ctx context.Context, sess *peerSession, path string) (string, error) {
 	first := sess.conflictPath(path)
 	free := first
@@ -112,7 +113,9 @@ func (r *peerSyncRouter) freeConflictPath(ctx context.Context, sess *peerSession
 		if errors.Is(onDisk, os.ErrNotExist) && store.IsNotFound(listed) {
 			return free, nil
 		}
-		if onDisk != nil && listed != nil {
+		if errors.Is(onDisk, syscall.ENOTDIR) && n < 100 {
+			first = fmt.Sprintf("%s/run-%d-%d/%s", ConflictsDirName, sess.receiverRunID, n, path)
+		} else if onDisk != nil && listed != nil {
 			return "", errors.Join(onDisk, listed)
 		}
 		free = first + "~" + strconv.Itoa(n)
