@@ -136,6 +136,8 @@ func VerifyFailureLabel(f VerifyFailure) string {
 	}
 	next := fmt.Sprintf("run `squirrel verify %s`", f.Destination)
 	switch {
+	case f.FoundLoss && f.Machine:
+		next += `, which names what is lost, and see "A machine lost a freed file" in the verification guide`
 	case f.FoundLoss && f.Mirror:
 		next = `see "A mirror copy is gone or changed" in the verification guide`
 	case f.FoundLoss:
