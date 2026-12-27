@@ -86,7 +86,7 @@ func TestVerifyMirrorTakesBackACopyThatIsBack(t *testing.T) {
 	}
 }
 
-// TestVerifyMirrorTakesBackAnAcknowledgedCopy: `verify ack` ends the alarm of
+// TestVerifyMirrorTakesBackAnAcknowledgedCopy: `verify clear-alarm` ends the alarm of
 // a loss without giving the copy up: once it is back it counts, and a new loss
 // of it raises the alarm.
 func TestVerifyMirrorTakesBackAnAcknowledgedCopy(t *testing.T) {
@@ -482,7 +482,7 @@ func TestVerifyMirrorOverSFTPTakesBackByStat(t *testing.T) {
 
 // TestVerifyMirrorOverSFTPKeepsTheAlarmForTheOtherLoss: a copy that is back
 // ends the alarm only when no other loss stands, and losing it again raises
-// the alarm again, also after `verify ack`.
+// the alarm again, also after `verify clear-alarm`.
 func TestVerifyMirrorOverSFTPKeepsTheAlarmForTheOtherLoss(t *testing.T) {
 	f := setupMirrorFixtureOn(t, sftpBackend)
 	f.write(t, "a.txt", "first")

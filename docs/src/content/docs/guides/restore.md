@@ -13,7 +13,8 @@ squirrel restore pictures --from nas --to /tmp/pictures-restore
 
 It takes exactly one positional argument — the **volume name**.
 
-A restore brings back every path the index records as `present` or `offloaded`.
+A restore brings back every path the index records as `present` or `offloaded`,
+that is removed here to free up space.
 A path that is `missing` (it left the disk without squirrel deleting it) or
 `superseded` stays out. A file [offloaded](/squirrel/guides/offloading/) before
 the chosen destination ever received it can't come back from there: the restore
@@ -42,7 +43,7 @@ squirrel restore photos --from nas --in-place
 
 Which files it fetches depends on what this machine's index knows:
 
-- **A folder new to the index**, one it has never synced anywhere and freed
+- **A folder new to the index**, one it has never synced anywhere and offloaded
   nothing in: every file that the other machine holds for it. This
   [rebuilds a lost machine](/squirrel/guides/recovery/#rebuilding-a-machine-from-its-hub).
 - **Any other folder:** the `present` and `offloaded` files of this index, as

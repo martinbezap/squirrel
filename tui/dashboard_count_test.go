@@ -144,7 +144,7 @@ func TestDashboardNamesAFreedFileWithoutACopy(t *testing.T) {
 	m.Update(m.countFiles()())
 	m.Update(m.fetchData()())
 
-	if view, want := m.View(), "1 freed file has no proven copy at any configured destination or machine (a)"; !strings.Contains(view, want) {
+	if view, want := m.View(), "1 offloaded file has no proven copy (a)"; !strings.Contains(view, want) {
 		t.Fatalf("view lacks %q:\n%s", want, view)
 	}
 }

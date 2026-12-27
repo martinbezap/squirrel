@@ -523,7 +523,7 @@ type HeldAnswer struct {
 
 // HeldWhyFreeing is the Why of every file while the receiver has an offload of
 // the volume open.
-const HeldWhyFreeing = "it is freeing files of this volume itself"
+const HeldWhyFreeing = "it is offloading files of this volume itself"
 
 // HeldWhyMoved is the Why of a file that is no longer at its path while the
 // receiver has its content at another path of the volume.

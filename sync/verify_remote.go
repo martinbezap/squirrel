@@ -378,8 +378,8 @@ func lossAlarm(destination string, runID int64) store.DestinationAlarm {
 
 // run sweeps the destination's recorded content objects and its recorded
 // packs — one fingerprint check per pack vouching for all its members.
-// Either sweep can be empty. A pass with unread artifacts fails once both
-// sweeps are through.
+// Either sweep can be empty. Once both are through, the pass ends the
+// tombstones of what is proven, and unread artifacts fail it.
 func (p *packedPass) run(ctx context.Context, src transportChecksums, rows []store.RemoteObjectRecord, packs []store.RemotePackRecord) error {
 	if len(rows) > 0 {
 		if err := p.verifyObjects(ctx, src, rows); err != nil {
@@ -391,7 +391,7 @@ func (p *packedPass) run(ctx context.Context, src transportChecksums, rows []sto
 			return err
 		}
 	}
-	return p.unread.err()
+	return cmp.Or(p.s.EndTombstones(ctx, p.dest.Name, p.alarm.RaisedRunID), p.unread.err())
 }
 
 // lose records that the object or pack id is gone or different, which
@@ -697,7 +697,7 @@ func recordVerifyOutcome(ctx context.Context, s *store.Store, rep *RemoteVerifyR
 		status = store.RunStatusPartial
 		errMsg = cmp.Or(rep.lostSummary(), fmt.Sprintf("%d object(s)/pack(s)/mirror copies failed verification on %q", rep.failures(), rep.Destination))
 	}
-	note := fmt.Sprintf("destination=%s objects=%d verified=%d pending=%d mismatched=%d missing=%d unrecorded=%d packs=%d packs_verified=%d packs_pending=%d packs_mismatched=%d packs_missing=%d unchecked=%d lacking_key=%d paths=%d paths_reread=%d paths_changed=%d paths_missing=%d paths_back=%d acknowledged=%d freed=%d freed_missing=%d",
+	note := fmt.Sprintf("destination=%s objects=%d verified=%d pending=%d mismatched=%d missing=%d unrecorded=%d packs=%d packs_verified=%d packs_pending=%d packs_mismatched=%d packs_missing=%d unchecked=%d lacking_key=%d paths=%d paths_reread=%d paths_changed=%d paths_missing=%d paths_back=%d still_lost=%d offloaded=%d offloaded_missing=%d",
 		rep.Destination, rep.Objects, rep.Verified, rep.Pending, len(rep.Mismatched), len(rep.Missing), rep.Unrecorded,
 		rep.Packs, rep.PacksVerified, rep.PacksPending, len(rep.PackMismatched), len(rep.PacksMissing),
 		rep.Unchecked, rep.LackingKey, rep.Paths, rep.PathsReread, len(rep.PathsChanged), len(rep.PathsMissing), rep.PathsBack,

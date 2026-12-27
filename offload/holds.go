@@ -47,8 +47,10 @@ type Coverage struct {
 	Sent map[int64]bool
 	// Lost is true for the contents whose every copy at the place is lost.
 	Lost map[int64]bool
-	// pushed has, per stay, whether a push to the place ran during it.
-	pushed map[stay]bool
+	// pushed has, per stay, whether a push to the place ran during it, and
+	// freedLost the freed files that the place, a machine, lost.
+	pushed    map[stay]bool
+	freedLost map[store.FreedKey]int64
 }
 
 // stay is the time a freed file was in the folder: from the run it first
@@ -67,17 +69,24 @@ func (c Coverage) Holds(node, run int64, row store.FileRow) bool {
 }
 
 // HoldsFreed is Holds for a freed file: beside the coverage, a push to the place
-// has to have run while the file was in the folder. LoadPushed reads which did.
+// has to have run while the file was in the folder, and no check since found the
+// file lost there.
 func (c Coverage) HoldsFreed(node, run int64, row store.FileRow) bool {
-	return c.Sent[row.FirstSeenRunID] || c.Runs[node] >= run && c.pushed[stayOf(row)]
+	_, lost := c.freedLost[store.FreedKey{Path: row.Path, ContentID: row.ContentID}]
+	return !lost && (c.Sent[row.FirstSeenRunID] || c.Runs[node] >= run && c.pushed[stayOf(row)])
 }
 
 // LoadPushed reads, for each of the freed rows, whether a push to target ran
-// during its stay, since the last reset of target.
+// during its stay, since the last reset of target, and what a machine lost.
 func (c *Coverage) LoadPushed(ctx context.Context, s *store.Store, volumeID int64, target string, to store.PushKind, freed []store.FileRow) error {
 	reset, err := s.LatestDestinationResetRunID(ctx, target)
 	if err != nil {
 		return err
+	}
+	if to == store.PushToPeer {
+		if c.freedLost, err = s.ListFreedLossKeys(ctx, volumeID, target); err != nil {
+			return err
+		}
 	}
 	c.pushed = map[stay]bool{}
 	for _, row := range freed {
@@ -86,7 +95,7 @@ func (c *Coverage) LoadPushed(ctx context.Context, s *store.Store, volumeID int6
 			continue
 		}
 		if c.pushed[key], err = s.PushedBetween(ctx, volumeID, target, to, key.appeared, reset, key.freed); err != nil {
-			return fmt.Errorf("look for a push of freed files to %q: %w", target, err)
+			return fmt.Errorf("look for a push of offloaded files to %q: %w", target, err)
 		}
 	}
 	return nil

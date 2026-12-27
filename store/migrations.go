@@ -10,7 +10,7 @@ import (
 )
 
 // SchemaVersion is the schema version this binary writes and reads.
-const SchemaVersion = 37
+const SchemaVersion = 38
 
 // freshSchemaBaseline is the version applied to a brand-new database. The
 // chain in `migrations` continues from here. v1 is no longer reachable from
@@ -80,6 +80,7 @@ func buildMigrations(mctx migrationCtx) []migration {
 		{version: 35, up: migrateV34ToV35},
 		{version: 36, up: migrateV35ToV36},
 		{version: 37, up: migrateV36ToV37},
+		{version: 38, up: migrateV37ToV38},
 	}
 }
 
@@ -2661,6 +2662,38 @@ func migrateV36ToV37(ctx context.Context, db *sql.DB) error {
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO schema_version (version) VALUES (37)`); err != nil {
 		return fmt.Errorf("record schema v37: %w", err)
+	}
+	return tx.Commit()
+}
+
+// --- v37 → v38 ---
+
+// migrateV37ToV38 adds tombstones: the offloaded files somebody accepted as gone
+// for good, each with the offload that removed it here, the run that placed the
+// tombstone, when, by whom, and the run that ended it. A row is never deleted.
+func migrateV37ToV38(ctx context.Context, db *sql.DB) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.ExecContext(ctx, `CREATE TABLE tombstones (
+	folder_id        INTEGER NOT NULL,
+	name             TEXT    NOT NULL,
+	content_id       INTEGER NOT NULL,
+	freed_run_id     INTEGER NOT NULL REFERENCES runs(id),
+	tombstone_run_id INTEGER NOT NULL REFERENCES runs(id),
+	placed_at_ns     INTEGER NOT NULL,
+	operator         TEXT    NOT NULL,
+	ended_run_id     INTEGER REFERENCES runs(id),
+	PRIMARY KEY (folder_id, name, content_id, tombstone_run_id),
+	FOREIGN KEY (folder_id, name, content_id) REFERENCES files(folder_id, name, content_id)
+) STRICT`); err != nil {
+		return fmt.Errorf("migrate to schema v38: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO schema_version (version) VALUES (38)`); err != nil {
+		return fmt.Errorf("record schema v38: %w", err)
 	}
 	return tx.Commit()
 }

@@ -42,7 +42,7 @@ func (f *mirrorFixture) killedVerify(t *testing.T) {
 func (f *mirrorFixture) ackRefused(t *testing.T) {
 	t.Helper()
 	if _, err := f.store.AcknowledgeDestinationAlarm(context.Background(), "usb", "tester"); !errors.Is(err, store.ErrUnreportedLoss) {
-		t.Fatalf("verify ack = %v, want ErrUnreportedLoss", err)
+		t.Fatalf("verify clear-alarm = %v, want ErrUnreportedLoss", err)
 	}
 	f.wantAlarm(t, true)
 }
@@ -58,7 +58,7 @@ func (f *mirrorFixture) verifyNames(t *testing.T, want ...string) RemoteVerifyRe
 }
 
 // TestAMirrorAckWaitsForAVerifyToNameWhatASyncFound: a sync finds a second
-// copy gone after `verify` reported the first. `verify ack` changes nothing
+// copy gone after `verify` reported the first. `verify clear-alarm` changes nothing
 // until a pass has named it.
 func TestAMirrorAckWaitsForAVerifyToNameWhatASyncFound(t *testing.T) {
 	f := offloadedMirror(t)
@@ -163,7 +163,7 @@ func TestAPushThatWritesALostCopyAgainEndsTheWait(t *testing.T) {
 }
 
 // TestAHeldMirrorVerifyLeavesNoLossSilent: a pass held after it recorded a
-// loss, its run ended from outside, blocks `verify ack` until it has named the
+// loss, its run ended from outside, blocks `verify clear-alarm` until it has named the
 // loss.
 func TestAHeldMirrorVerifyLeavesNoLossSilent(t *testing.T) {
 	f := offloadedMirror(t)

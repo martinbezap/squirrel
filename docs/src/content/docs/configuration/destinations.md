@@ -40,7 +40,8 @@ such as through a symlink, or by another spelling of the same name on a disk tha
 ignores upper and lower case, as on a Mac.
 
 When two of yours are refused, remove the one you added last: the older one has
-the records of files freed before. For a second copy, declare a destination under
+the records of files offloaded before, removed here to free up space. For a
+second copy, declare a destination under
 a **new name** with a folder of its own, put that name in `sync_to` and
 `offload_requires`, and sync to it with `--init`. The index records what it stored
 by destination name: an old name pointed at a new folder keeps its records, and

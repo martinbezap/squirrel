@@ -18,8 +18,8 @@ retention is explicit and operator-driven only.
 This means the run history grows over time — that is intentional. It is the
 record of what squirrel did to your data, and it is the evidence behind the
 [offload durability gate](/squirrel/guides/offloading/): content with origin
-`(node, run)` is only offloaded once a target's recorded durability vector covers
-that run.
+`(node, run)` is only offloaded, that is removed here to free up space, once a
+target's recorded durability vector covers that run.
 
 ## Listing runs
 
@@ -67,7 +67,7 @@ mid-flight never completed, so the cadence re-attempts it.
 | index | `squirrel index` (and the [agent](/squirrel/guides/agent/) on cadence) |
 | sync | `squirrel sync` |
 | restore | `squirrel restore` |
-| audit | `squirrel audit`, `squirrel verify`, `squirrel recover` and `squirrel db restore` (a `recover-index` audit row in the index they install), `squirrel runs fail` (a `manual-fail` audit row), a matching [recovery kit check](/squirrel/reference/cli/#squirrel-key-check) (a `kit-check` audit row), and the [agent](/squirrel/guides/agent/) [reloading its config](/squirrel/guides/agent/#config-edits-apply-themselves) or latching the part of an edit that still needs a restart |
+| audit | `squirrel audit`, `squirrel verify`, `squirrel recover` and `squirrel db restore` (a `recover-index` audit row in the index they install), `squirrel runs fail` (a `manual-fail` audit row), [`squirrel tombstone` with a path](/squirrel/reference/cli/#squirrel-tombstone) (a `tombstone` audit row), a matching [recovery kit check](/squirrel/reference/cli/#squirrel-key-check) (a `kit-check` audit row), and the [agent](/squirrel/guides/agent/) [reloading its config](/squirrel/guides/agent/#config-edits-apply-themselves) or latching the part of an edit that still needs a restart |
 | offload | `squirrel offload` (`kind='offload'`) |
 
 These five are the whole set. `verify` in particular is **not** a kind of its

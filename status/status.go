@@ -267,10 +267,9 @@ type VolumeStatus struct {
 	// proven to hold, and UnheldFirst is the first of them in path order.
 	Unheld      int
 	UnheldFirst string
-	// Accepted and AcceptedFirst are the same for the such files whose loss an
-	// operator accepted, which Unheld leaves out.
-	Accepted      int
-	AcceptedFirst string
+	// Accepted counts the such files that have a tombstone, which Unheld leaves
+	// out.
+	Accepted int
 	// pending is set without a current count of the volume's files.
 	pending    bool
 	holdsFreed map[string]bool
@@ -279,7 +278,7 @@ type VolumeStatus struct {
 // Level is the worst level across the volume's targets and fleet places,
 // escalated to amber when the volume has never been indexed, its folder is not
 // the one that was indexed, a verify failure stands or a freed file has no
-// proven copy and no accepted loss. A volume without a current count of its
+// proven copy and no tombstone. A volume without a current count of its
 // files is never green.
 func (v VolumeStatus) Level() Level {
 	l := LevelNeutral

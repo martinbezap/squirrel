@@ -64,7 +64,8 @@ to name the type, root and layout that hold them. A file is held elsewhere when
 this machine still has its content or another destination has a verified record
 of it that offload would accept; a copy on another machine doesn't count.
 --forget-offloaded gives the files up; keep the old root then, because it may
-hold their only copy.`,
+hold their only copy. Files with a tombstone are given up already and are not
+listed.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runDestinationReset(cmd, args[0], flags)
@@ -131,6 +132,9 @@ func runDestinationReset(cmd *cobra.Command, name string, flags resetFlags) erro
 	printOffloadedOnly(out, name, forgotten, offloadedPathsShown, "")
 	printUnrecorded(out, name, unrecorded, len(forgotten) > 0)
 	printResetResult(out, name, cleared, runID, len(forgotten) > 0)
+	for _, l := range forgotten {
+		fmt.Fprintf(out, "To accept that these files are gone forever: `squirrel tombstone %s`\n", l.volume.Name)
+	}
 	return nil
 }
 
@@ -253,7 +257,7 @@ func findOffloadedOnlyOn(ctx context.Context, s *store.Store, cfg *config.Config
 			return nil, 0, err
 		}
 		found := offloadedOnly{volume: v}
-		for _, row := range unheld {
+		for _, row := range slices.DeleteFunc(unheld, tombstoned) {
 			holds := mayHold
 			if !holds {
 				if holds, err = s.DestinationRecordsContent(ctx, row.ContentID, name); err != nil {
@@ -272,6 +276,8 @@ func findOffloadedOnlyOn(ctx context.Context, s *store.Store, cfg *config.Config
 	}
 	return recorded, unrecorded, nil
 }
+
+func tombstoned(f offload.UnheldFile) bool { return f.TombstonedAtNs != 0 }
 
 func countOffloaded(forgotten []offloadedOnly) int {
 	var n int

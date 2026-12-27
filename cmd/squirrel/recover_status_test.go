@@ -185,9 +185,9 @@ func TestVerifyOverSFTPEndsTheAmberAfterRecover(t *testing.T) {
 }
 
 // TestVerifyAfterRecoverThatFindsALoss: the finding stands as it does without a
-// recovery. Once it is acknowledged, a pass over the copies left ends it and the
-// folder is green, and where the lost copy was the only one there is no pass to
-// end it. The lost file has its line either way.
+// recovery. Once it is acknowledged, a pass over the copies left ends it, and a
+// tombstone for the lost file turns the folder green. Where the lost copy was
+// the only one there is no pass to end the finding.
 func TestVerifyAfterRecoverThatFindsALoss(t *testing.T) {
 	for name, tc := range map[string]struct {
 		files       []string
@@ -207,15 +207,17 @@ func TestVerifyAfterRecoverThatFindsALoss(t *testing.T) {
 
 			_, _ = runCLIExpectErr(t, m.args("verify", "other")...)
 			m.checkFreedFolder(t, "red", "other: verify failed")
-			runCLI(t, m.args("verify", "ack", "other")...)
+			runCLI(t, m.args("verify", "clear-alarm", "other")...)
 			m.checkFreedFolder(t, "amber", "verify-failed", "other: verify failed")
 
 			runCLI(t, m.args("verify", "other")...)
+			m.checkFreedFolder(t, "amber", "1 offloaded file has no proven copy (a.txt)")
+			wantContains(t, runCLI(t, m.args("tombstone", "w", "a.txt")...), "1 offloaded file of w has a tombstone now:", "a.txt")
 			colour := "amber"
 			if tc.findingEnds {
 				colour = "green"
 			}
-			out := m.checkFreedFolder(t, colour, "1 freed file is "+acceptedLine+" (a.txt)")
+			out := m.checkFreedFolder(t, colour, "1 offloaded file is gone forever, which you accepted")
 			if ended := !strings.Contains(out, "other: verify failed"); ended != tc.findingEnds {
 				t.Errorf("finding ended = %v, want %v:\n%s", ended, tc.findingEnds, out)
 			}

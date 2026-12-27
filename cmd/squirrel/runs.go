@@ -125,7 +125,7 @@ func printActiveAlarms(w io.Writer, alarms []store.DestinationAlarm) {
 	if len(alarms) == 0 {
 		return
 	}
-	fmt.Fprintf(w, "\n%d destination(s) in alarm — clear with a clean `squirrel verify` or `squirrel verify ack <dest>`:\n",
+	fmt.Fprintf(w, "\n%d destination(s) in alarm — clear with a clean `squirrel verify` or `squirrel verify clear-alarm <dest>`:\n",
 		len(alarms))
 	for _, a := range alarms {
 		fmt.Fprintf(w, "  ALARM %s (%s) since %s, run %d: %s\n",

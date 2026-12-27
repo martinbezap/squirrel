@@ -103,7 +103,7 @@ func TestOffloadKeepsFileUntilThePeerHasItAgain(t *testing.T) {
 		{"changed and indexed", thenIndexed(nasRewrites), "it has other content at this path"},
 		{"moved", nasMoves, gone},
 		{"moved and indexed", thenIndexed(nasMoves), syncproto.HeldWhyMoved},
-		{"freed by nas", nasFrees, "it freed the file itself"},
+		{"freed by nas", nasFrees, "it offloaded the file itself"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

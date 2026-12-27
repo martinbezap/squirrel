@@ -65,9 +65,9 @@ func freedLossDetail(volume, rel string, more int) string {
 
 func lostSentence(name string, more int) string {
 	if more > 0 {
-		return fmt.Sprintf("the freed file %s is lost, and %d more", name, more)
+		return fmt.Sprintf("the offloaded file %s is lost, and %d more", name, more)
 	}
-	return fmt.Sprintf("the freed file %s is lost", name)
+	return fmt.Sprintf("the offloaded file %s is lost", name)
 }
 
 // VerifyMachine asks node about every file this machine freed on its word and

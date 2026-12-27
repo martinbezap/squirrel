@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 )
@@ -173,63 +172,8 @@ func acknowledgeLossesTx(ctx context.Context, tx *sql.Tx, destination string) ([
 			UPDATE `+kind.table+` SET loss_acknowledged_at_ns = ?
 			WHERE destination = ? AND `+openLoss+`
 		`, atNs, destination); err != nil {
-			return nil, fmt.Errorf("acknowledge the losses of %q: %w", destination, err)
+			return nil, fmt.Errorf("clear the alarm for the losses of %q: %w", destination, err)
 		}
 	}
 	return losses, nil
-}
-
-// onlyLost lists the contents of ?1 whose every record, on any destination, is
-// an acknowledged object or pack or a lost mirror copy.
-const onlyLost = `
-	WITH named AS MATERIALIZED (SELECT DISTINCT value AS content_id FROM json_each(?1))
-	SELECT content_id FROM (
-		SELECT o.content_id, o.loss_acknowledged_at_ns IS NOT NULL AS gone FROM named
-		CROSS JOIN remote_objects o ON o.content_id = named.content_id
-		UNION ALL
-		SELECT pm.content_id, rp.loss_acknowledged_at_ns IS NOT NULL FROM named
-		CROSS JOIN pack_members pm ON pm.content_id = named.content_id
-		JOIN remote_packs rp ON rp.pack_id = pm.pack_id
-		UNION ALL
-		SELECT p.content_id, p.state = 'lost' FROM named
-		CROSS JOIN remote_paths p ON p.content_id = named.content_id
-	) GROUP BY content_id HAVING MIN(gone)`
-
-// openMirrorLosses lists the contents destination ?1 lost mirror copies of that
-// no acknowledgement covers.
-const openMirrorLosses = `
-	SELECT rp.content_id FROM remote_paths rp WHERE ` + unshownLostFilter + `
-	UNION SELECT rp.content_id FROM remote_paths rp WHERE ` + uncoveredLostFilter
-
-// ContentsAcceptedLost returns which of contentIDs an operator accepted the loss
-// of: each has records, and every one of them, on any destination, is a loss the
-// operator acknowledged.
-func (s *Store) ContentsAcceptedLost(ctx context.Context, contentIDs []int64) (map[int64]bool, error) {
-	ids, err := json.Marshal(contentIDs)
-	if err != nil {
-		return nil, fmt.Errorf("encode content ids: %w", err)
-	}
-	gone, err := queryRows(ctx, s.db, onlyLost, scanID, string(ids))
-	if err != nil || len(gone) == 0 {
-		return nil, err
-	}
-	accepted := make(map[int64]bool, len(gone))
-	for _, id := range gone {
-		accepted[id] = true
-	}
-	mirrors, err := queryRows(ctx, s.db, `SELECT DISTINCT destination FROM remote_paths WHERE state = 'lost'`,
-		func(sc rowScanner) (name string, err error) { err = sc.Scan(&name); return name, err })
-	if err != nil {
-		return nil, fmt.Errorf("list the mirrors with a loss: %w", err)
-	}
-	for _, destination := range mirrors {
-		open, err := queryRows(ctx, s.db, openMirrorLosses, scanID, destination)
-		if err != nil {
-			return nil, fmt.Errorf("look up the open losses of %q: %w", destination, err)
-		}
-		for _, id := range open {
-			delete(accepted, id)
-		}
-	}
-	return accepted, nil
 }

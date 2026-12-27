@@ -140,7 +140,7 @@ func TestHeldAnswers(t *testing.T) {
 		{heldFileOf("grown", "bytes of grown"), changed},
 		{heldFileOf("folder", "bytes of folder"), changed},
 		{heldFileOf("gone", "bytes of gone"), "the file is gone from its disk"},
-		{heldFileOf("freed", "bytes of freed"), "it freed the file itself"},
+		{heldFileOf("freed", "bytes of freed"), "it offloaded the file itself"},
 		{heldFileOf("missing", "bytes of missing"), "its index marks the file missing"},
 		{heldFileOf("kept", "other bytes"), "it has other content at this path"},
 		{heldFileOf("never", "bytes of never"), "its index has no file at this path"},

@@ -51,20 +51,20 @@ Every squirrel command belongs to one of two families:
 
 - **Change**: edit config, `sync --init`, `offload`, `restore`,
   `--allow-rewind`, `destination reset`, `db restore`, `agent cert`,
-  `node pair`, `key new`, `key check`. Deliberate, human-driven, often irreversible — these
+  `node pair`, `key new`, `key check`, `tombstone <volume> <path>`. Deliberate, human-driven, often irreversible — these
   *should* be explicit typed acts, and should feel weighty
   (confirmations, dry-runs, loud reporting).
 - **Introspection**: `tui`, `status`, `runs`, `query`, `volumes`,
   `hooks`, `conflicts`, `config check`, `peer-sync history`,
-  `db schema`, `db check`. Safe at any time, instant, and never mutate
-  anything.
+  `db schema`, `db check`, `tombstone <volume>`. Safe at any time, instant, and
+  never mutate anything.
 
 A command that is neither — a routine operation the agent should have
 run — indicates a missing cadence, not a missing habit.
 
 One shape inside the change family is worth naming, because failure
-paths keep producing it: the **acknowledgement** (`conflicts resolve`,
-`verify ack`) exists only to clear a latch the agent raised
+paths keep producing it: the **clearing command** (`conflicts resolve`,
+`verify clear-alarm`) exists only to clear a latch the agent raised
 (principle 4). It changes almost nothing and destroys nothing, yet it
 must stay typed — the latch is there precisely because squirrel will
 not decide for you.
@@ -100,14 +100,16 @@ a minute, then shows the error alone: nothing old looks current.
 A sync that was killed halfway is part of it too: its folder stays amber, with
 a line that names the way on, until a later sync of the pair has ended.
 
-Freed files are part of the answer. A freed file that no configured destination
+Offloaded files, removed here to free up space, are part of the answer. An
+offloaded file that no configured destination
 or machine is proven to hold turns its folder amber, with a line that says so
-and what to do. Once its loss is accepted with `verify ack`, the line says that
-and the amber ends: a light that nothing can turn off hides the next problem.
+and what to do. Once a `tombstone` records that it is gone forever, the line says
+that and the amber ends: a light that nothing can turn off hides the next
+problem. The record stays.
 
 It holds at household scale too: the fleet block answers, for a volume,
 where else it lives — the other machines as well as the destinations —
-how many files each place lacks, freed ones included, whether any of them holds
+how many files each place lacks, offloaded ones included, whether any of them holds
 content this machine has never seen, and when each destination's copies were
 last checked. A push is no check, and where this machine can't tell, as for
 another machine, the column says `unknown`.
@@ -135,15 +137,15 @@ must never cascade into data loss on its own. Silent degradation is
 worse than failure: a cadence that stops firing, evidence going stale,
 a hook that has been failing for a month, an agent still running the
 config its operator edited last week must all surface in the TUI
-without being asked. The copies of freed files are checked weekly by default,
+without being asked. The copies of offloaded files are checked weekly by default,
 and a destination or machine that holds them turns amber after 30 days without a
 successful check.
 
 Walking these paths produced a repeatable shape: **latch, then require
-an acknowledgement.** An abnormal state raises a standing latch that
+somebody to clear it.** An abnormal state raises a standing latch that
 outlives the run which found it, shows on every surface until it is
 dealt with, and clears only on an explicit human act (principle 2's
-acknowledgements). An alarm that lives only in a scrolled-away runs row
+clearing commands). An alarm that lives only in a scrolled-away runs row
 is not an alarm. A new failure path should reach for this shape rather
 than inventing a quieter one.
 
