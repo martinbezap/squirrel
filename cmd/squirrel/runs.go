@@ -92,7 +92,7 @@ func printIndexRestore(cmd *cobra.Command, s *store.Store) error {
 	entry, err := s.LatestIndexRestore(cmd.Context())
 	if err == nil {
 		fmt.Fprintf(cmd.OutOrStdout(), "\nindex restored from %s (run %d on %s)\n",
-			backupLabel(entry.Note.String), entry.RunID, time.Unix(0, entry.AtNs).UTC().Format(dayLayout))
+			sync.Printable(backupLabel(entry.Note.String)), entry.RunID, time.Unix(0, entry.AtNs).UTC().Format(dayLayout))
 	} else if !store.IsNotFound(err) {
 		return fmt.Errorf("look up the index restore: %w", err)
 	}

@@ -176,6 +176,19 @@ func TestRunsKeepsNamingTheBackupTheIndexCameFrom(t *testing.T) {
 	}
 }
 
+// TestRunsPrintsTheBackupNameWithoutControlCharacters: a colour code or a line
+// break in the name of a backup file stays out of the terminal.
+func TestRunsPrintsTheBackupNameWithoutControlCharacters(t *testing.T) {
+	m, snapshot := syncedWithSnapshot(t)
+	named := filepath.Join(filepath.Dir(snapshot), "copy\x1b[31m\n.db")
+	if err := os.Rename(snapshot, named); err != nil {
+		t.Fatal(err)
+	}
+	runCLI(t, "--config", m.cfgPath, "db", "restore", named)
+
+	wantContains(t, runCLI(t, "--config", m.cfgPath, "runs"), "index restored from the backup file copy [31m .db (run ")
+}
+
 func TestBackupLabel(t *testing.T) {
 	recovered := func(snapshot string, takenAt time.Time) string {
 		return recoveryNote(recoverPlan{
