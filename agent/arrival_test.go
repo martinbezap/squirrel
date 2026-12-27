@@ -145,9 +145,9 @@ func TestAHubEditAfterAVerifiedArrivalStaysTheHubs(t *testing.T) {
 	p.requireConflict(t, p.send(t, thirdVersion), thirdVersion, hubEdit)
 }
 
-// TestARunEndedBeforeTheRecordListsNothing pins that an upload whose run was
-// ended from outside fails and leaves the file unlisted.
-func TestARunEndedBeforeTheRecordListsNothing(t *testing.T) {
+// TestAnUploadAfterItsRunEndedStaysOut pins that an upload whose run was ended
+// from outside fails and leaves nothing at its path, listed or not.
+func TestAnUploadAfterItsRunEndedStaysOut(t *testing.T) {
 	ctx := context.Background()
 	f := newPreStageFixture(t)
 	runID := f.begin(t)
@@ -160,6 +160,9 @@ func TestARunEndedBeforeTheRecordListsNothing(t *testing.T) {
 
 	if code != http.StatusInternalServerError {
 		t.Errorf("upload = %d (%s), want 500", code, body)
+	}
+	if _, err := os.Lstat(filepath.Join(f.vol.Path, "late.txt")); !os.IsNotExist(err) {
+		t.Errorf("the upload was put in place: %v", err)
 	}
 	f.requireUnlisted(t, "late.txt")
 }

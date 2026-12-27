@@ -10,8 +10,12 @@ import (
 )
 
 // land puts the sender's file at rel into its place with rename and lists it, as
-// delivered by this run. The caller holds placeMu.
+// delivered by this run. A file of a run which has ended stays out, as it could
+// not be listed. The caller holds placeMu.
 func (r *peerSyncRouter) land(ctx context.Context, sess *peerSession, rel string, rename func() error) error {
+	if r.runEnded(ctx, sess) {
+		return fmt.Errorf("%s stays out: %w", rel, store.ErrAlreadyFinished)
+	}
 	if err := rename(); err != nil {
 		return err
 	}
