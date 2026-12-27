@@ -3,9 +3,7 @@ package sync
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
-	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -312,45 +310,46 @@ func TestRestoreIntoTheFolderKeepsWhatItReplaces(t *testing.T) {
 	}
 }
 
-// TestRestoreKeepsEverySaveMadeWhileItPlaces pins that no file saved at the
-// path while a restore replaces it is lost. The saver creates the file only
-// where none is, so each save lands after the old version moved aside.
-func TestRestoreKeepsEverySaveMadeWhileItPlaces(t *testing.T) {
+// TestRestoreLeavesAFileSavedWhileItPlaces pins that a file saved at the path
+// while a restore replaces it stays there, that the old one is in the restore
+// history, and that the file fails. The saver creates the file only where none
+// is, so it gets in once the old version has moved aside.
+func TestRestoreLeavesAFileSavedWhileItPlaces(t *testing.T) {
 	vol := &config.Volume{Name: "pics", Path: t.TempDir()}
 	placer := newRestorePlacer(vol, 7, true, RestoreOptions{})
-	stop, saves := make(chan struct{}), make(chan []string)
-	go saveWherePathIsFree(filepath.Join(vol.Path, "a.txt"), stop, saves)
-
-	for range 200 {
-		// A path saved on at every attempt fails that one file.
-		_, _ = placer.place("a.txt", strings.NewReader("restored"), nil, time.Now())
-	}
-	close(stop)
-
-	kept := map[string]bool{}
-	err := filepath.WalkDir(vol.Path, func(path string, d fs.DirEntry, err error) error {
-		if err == nil && !d.IsDir() {
-			kept[readFile(t, path)] = true
+	path := filepath.Join(vol.Path, "a.txt")
+	history := filepath.Join(vol.Path, RestoreHistoryDirName)
+	for range 2000 {
+		if err := errors.Join(os.RemoveAll(history), os.WriteFile(path, []byte("old"), 0o644)); err != nil {
+			t.Fatal(err)
 		}
-		return err
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	saved := <-saves
-	for _, content := range saved {
-		if !kept[content] {
-			t.Fatalf("%q was saved while a restore ran and is gone, of %d saves", content, len(saved))
+		stop, saved := make(chan struct{}), make(chan bool)
+		go saveOnceThePathIsFree(path, stop, saved)
+		_, err := placer.place("a.txt", strings.NewReader("restored"), nil, time.Now())
+		close(stop)
+		if !<-saved {
+			continue
 		}
+		if err == nil || !strings.Contains(err.Error(), "saved there while the restore ran") {
+			t.Fatalf("place = %v, want the file named as failed", err)
+		}
+		if got := readFile(t, path); got != "saved" {
+			t.Errorf("the path holds %q, want the save", got)
+		}
+		if got := readFile(t, filepath.Join(history, "run-7", "a.txt")); got != "old" {
+			t.Errorf("the restore history holds %q, want the old version", got)
+		}
+		onlyFiles(t, vol.Path, RestoreHistoryDirName, "a.txt")
+		return
 	}
+	t.Fatal("no save landed while a restore ran")
 }
 
-func saveWherePathIsFree(path string, stop <-chan struct{}, saves chan<- []string) {
-	var saved []string
+func saveOnceThePathIsFree(path string, stop <-chan struct{}, saved chan<- bool) {
 	for {
 		select {
 		case <-stop:
-			saves <- saved
+			saved <- false
 			return
 		default:
 		}
@@ -358,10 +357,9 @@ func saveWherePathIsFree(path string, stop <-chan struct{}, saves chan<- []strin
 		if err != nil {
 			continue
 		}
-		content := fmt.Sprintf("saved %d", len(saved))
-		if _, err := f.WriteString(content); err == nil && f.Close() == nil {
-			saved = append(saved, content)
-		}
+		_, err = f.WriteString("saved")
+		saved <- errors.Join(err, f.Close()) == nil
+		return
 	}
 }
 

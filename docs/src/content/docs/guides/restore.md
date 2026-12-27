@@ -118,10 +118,12 @@ clobbering current data. `--in-place` permits it.
 Every restore into the volume's folder, with or without the flag, first moves a
 file that it would overwrite to `.squirrel-restore-history/run-<id>/`, mirroring
 the append-only [`.squirrel-history`](/squirrel/layouts/mirror/) behavior on the
-sync side. That covers edits which no sync has carried yet, and a file saved
-while the restore runs. The report says how many files on disk were replaced and
-in which folder the old ones are. A `--to` that leads to the volume's folder,
-also through a link, is a restore into that folder.
+sync side. That covers edits which no sync has carried yet. A file saved at the
+very moment the restore replaces it stays at its path: the restore names it as
+failed, and the version from before the save is in that history. The report says
+how many files on disk were replaced and in which folder the old ones are. A
+`--to` that leads to the volume's folder, also through a link, is a restore into
+that folder.
 
 A restore into the volume's folder and an
 [offload](/squirrel/guides/offloading/) of it exclude each other: the second one
