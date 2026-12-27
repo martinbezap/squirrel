@@ -41,8 +41,12 @@ type placement func(rename func() error) error
 // Two mounts of one device refuse that rename too, and the file is then copied
 // over, through a temporary file beside dstAbs.
 func publishTemp(tmpPath, dstAbs string, mtimeNs int64, place placement) error {
-	err := place(func() error { return os.Rename(tmpPath, dstAbs) })
-	if isCrossDevice(err) {
+	var renamed error
+	err := place(func() error {
+		renamed = os.Rename(tmpPath, dstAbs)
+		return renamed
+	})
+	if isCrossDevice(renamed) {
 		err = copyFileToPath(tmpPath, dstAbs, filepath.Dir(dstAbs), mtimeNs, nil, place)
 	}
 	if err != nil {
@@ -78,6 +82,13 @@ func (r *peerSyncRouter) placeAt(ctx context.Context, sess *peerSession, rel str
 			}
 			if err != nil || bytesEqual(digest, entry.blake3) {
 				return err
+			}
+			same, err := sameDevice(filepath.Dir(abs), sess.volume.Path)
+			if err != nil {
+				return err
+			}
+			if !same {
+				return fmt.Errorf("%s was edited here and lies on another disk than %s: move it away and sync again", rel, ConflictsDirName)
 			}
 			row := sess.row("", entry)
 			row.Blake3, row.SizeBytes, row.MtimeNs = digest, size, info.ModTime().UnixNano()

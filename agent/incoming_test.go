@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"io/fs"
 	"maps"
@@ -342,5 +343,27 @@ func TestPublishTempReportsARenameIntoAFolderWhichIsGone(t *testing.T) {
 	dst := filepath.Join(t.TempDir(), "gone", "a.bin")
 	if err := publishTemp(tmp, dst, 0, func(rename func() error) error { return rename() }); err == nil {
 		t.Error("the publish reports success")
+	}
+}
+
+// TestPublishTempCopiesOverOnlyForItsOwnRename pins that a placement which
+// cannot move the file it found across devices ends the publish.
+func TestPublishTempCopiesOverOnlyForItsOwnRename(t *testing.T) {
+	tmp := filepath.Join(t.TempDir(), "part")
+	if err := os.WriteFile(tmp, []byte("whole file"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	crossed := os.Rename(tmp, filepath.Join(otherDevice(t, filepath.Dir(tmp)), "a.bin"))
+	calls := 0
+
+	err := publishTemp(tmp, filepath.Join(filepath.Dir(tmp), "a.bin"), 0, func(func() error) error {
+		if calls++; calls > 1 {
+			return errors.New("the publish copies the file over and tries again")
+		}
+		return crossed
+	})
+
+	if !errors.Is(err, crossed) || calls != 1 {
+		t.Errorf("publish = %v after %d placements, want the one error", err, calls)
 	}
 }
