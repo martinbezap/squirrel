@@ -233,7 +233,7 @@ func firstNames(rels []string) string {
 	return strings.Join(names, ", ")
 }
 
-// fetchAll places each wanted file that isn't on disk already. A failure costs
+// fetchAll places each wanted file whose path isn't settled. A failure costs
 // its own file, unless nothing after it can succeed.
 func (pr *peerRestore) fetchAll(ctx context.Context, rep *Report, wanted []peerFile) error {
 	inARow := 0
@@ -245,8 +245,7 @@ func (pr *peerRestore) fetchAll(ctx context.Context, rep *Report, wanted []peerF
 			recordRestoreFailure(rep, f.rel, errors.New("a restore must not write this path"))
 			continue
 		}
-		if pr.placer.holds(f.rel, f.size, f.digest) {
-			rep.Transfer.Checked++
+		if pr.placer.settled(rep, f.rel, f.size, f.digest) {
 			continue
 		}
 		n, err := f.size, error(nil)

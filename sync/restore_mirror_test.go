@@ -119,6 +119,32 @@ func TestMirrorRestoreOnAFreshMachine(t *testing.T) {
 	}
 }
 
+// TestMirrorRestoreToAFolderKeepsAFileOfUnknownContent: a file no receipt names
+// has no known hash, so whatever is at its path stays.
+func TestMirrorRestoreToAFolderKeepsAFileOfUnknownContent(t *testing.T) {
+	f := setupMirrorFixtureOn(t, localBackend)
+	f.write(t, "a.txt", "alpha")
+	f.index(t)
+	f.mustPush(t)
+	writeFile(t, f.dest("foreign.txt"), "not squirrel's")
+	fresh, err := store.Open(filepath.Join(t.TempDir(), "fresh.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = fresh.Close() })
+	scratch := t.TempDir()
+	writeFile(t, filepath.Join(scratch, "foreign.txt"), "my own notes")
+
+	rep, err := f.restore(t, fresh, RestoreOptions{ToPath: scratch})
+
+	if err == nil || rep.Transfer.Errors != 1 || rep.Transfer.FailedFiles[0].Object != "foreign.txt" {
+		t.Fatalf("restore = %v, failures %+v; want foreign.txt refused", err, rep.Transfer.FailedFiles)
+	}
+	if got := scratchFile(t, scratch, "foreign.txt"); got != "my own notes" {
+		t.Fatalf("foreign.txt = %q, want it left", got)
+	}
+}
+
 // TestMirrorRestoreInPlacePreservesWhatItReplaces: an in-place restore
 // moves every file it replaces into the run's restore history, and
 // leaves a file that already holds its indexed bytes where it is.

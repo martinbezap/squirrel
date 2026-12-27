@@ -132,3 +132,24 @@ func TestRestoreOfNamedPathsOnARebuiltMachineKeepsItsSyncRefused(t *testing.T) {
 		t.Fatalf("restore = (run %d, %v), want an ordinary run number", rep.RunID, err)
 	}
 }
+
+// TestRestoreFromAMachineToAFolderNeverReplacesAFile pins that --to fails the
+// path where another file is, in the dry run too, and restores the rest.
+func TestRestoreFromAMachineToAFolderNeverReplacesAFile(t *testing.T) {
+	p := newDroppedPair(t)
+	p.laptopHas(t, map[string]string{"a.txt": "alpha", "b.txt": "beta"})
+	p.pushOK(t)
+	target := t.TempDir()
+	writeFile(t, filepath.Join(target, "a.txt"), "newer notes")
+
+	for _, dryRun := range []bool{true, false} {
+		rep, err := squirrelsync.RestoreFromNode(context.Background(), p.laptop, p.laptopVol, p.node,
+			squirrelsync.RestoreOptions{ToPath: target, DryRun: dryRun})
+
+		if err == nil || rep.Transfer.Transferred != 1 || len(rep.Transfer.FailedFiles) != 1 || rep.Transfer.FailedFiles[0].Object != "a.txt" {
+			t.Fatalf("restore with dry run %v = (%+v, %v), want a.txt alone failed", dryRun, rep.Transfer, err)
+		}
+		requireContent(t, filepath.Join(target, "a.txt"), "newer notes")
+	}
+	requireContent(t, filepath.Join(target, "b.txt"), "beta")
+}

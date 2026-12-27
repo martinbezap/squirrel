@@ -127,14 +127,13 @@ func (mr *mirrorRestore) restoreWalked(ctx context.Context, rep *Report) error {
 	return err
 }
 
-// restoreOne fetches rel from the mirror and places it. A path that
-// already holds the wanted bytes is left as it is and counted as already
-// correct; a failure is recorded against rel and the restore goes on. A file
+// restoreOne fetches rel from the mirror and places it, unless the path is
+// settled (see restorePlacer.settled). A failure is recorded against rel and
+// the restore goes on. A file
 // saved at rel meanwhile (fs.ErrExist) ends the search for another copy.
 // contentID is 0 for a path the index doesn't name.
 func (mr *mirrorRestore) restoreOne(ctx context.Context, rep *Report, rel string, contentID, size int64, want []byte, mtime time.Time) {
-	if want != nil && mr.placer.holds(rel, size, want) {
-		rep.Transfer.Checked++
+	if mr.placer.settled(rep, rel, size, want) {
 		return
 	}
 	if mr.dryRun {

@@ -17,8 +17,8 @@ const unfinishedRestoreWarning = "Until then keep the agent stopped and don't ru
 	"If a file can't be brought back at all, restore the rest and then run `squirrel index`, which records it as missing unless it is offloaded"
 
 // newRestoreCmd returns the `squirrel restore` cobra command. By
-// default it restores to the volume's declared path, overwriting whatever
-// is there on a hash mismatch. Use --to to point at a scratch directory.
+// default it restores to the volume's declared path, keeping what it replaces
+// there. Use --to to restore into another directory, where no file is replaced.
 // --from names a destination or a machine under [nodes]; the two share one
 // namespace (config validation enforces uniqueness).
 func newRestoreCmd() *cobra.Command {

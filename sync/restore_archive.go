@@ -212,8 +212,8 @@ func (ar *archiveRestore) resolveContents(ctx context.Context) ([]restoreContent
 	return out, namedNothing(ar.named)
 }
 
-// leaveOutHeld drops each path that already holds its content, counting it as
-// already correct, and each content left with no path to restore.
+// leaveOutHeld drops each path that is settled (see restorePlacer.settled), and
+// each content left with no path to restore.
 func (ar *archiveRestore) leaveOutHeld(ctx context.Context, rep *Report, contents []restoreContent) ([]restoreContent, error) {
 	var out []restoreContent
 	for _, c := range contents {
@@ -222,8 +222,7 @@ func (ar *archiveRestore) leaveOutHeld(ctx context.Context, rep *Report, content
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			if ar.placer.holds(p.rel, c.size, c.blake3) {
-				rep.Transfer.Checked++
+			if ar.placer.settled(rep, p.rel, c.size, c.blake3) {
 				continue
 			}
 			wanted = append(wanted, p)

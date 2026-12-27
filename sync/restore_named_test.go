@@ -323,3 +323,40 @@ func TestRestoreOfNamedPathsTakesAnOrdinaryRunNumber(t *testing.T) {
 		t.Fatalf("restore = (run %d, %v), want an ordinary run number", rep.RunID, err)
 	}
 }
+
+// TestRestoreToAFolderNeverReplacesAFile pins that --to leaves a file with other
+// content where it is, fails that path by name and restores the rest, that the
+// dry run says so beforehand, and that a repeated restore finds the rest correct.
+func TestRestoreToAFolderNeverReplacesAFile(t *testing.T) {
+	for name, setup := range namedCases() {
+		for scope, paths := range map[string][]string{"named": {"a.txt", "dir"}, "whole": nil} {
+			t.Run(name+"/"+scope, func(t *testing.T) {
+				c := setup(t)
+				target := t.TempDir()
+				writeFile(t, filepath.Join(target, "a.txt"), "newer notes")
+				writeFile(t, filepath.Join(target, "dir", "b.txt"), "beta")
+				wanted := int64(len(namedSources))
+				if paths != nil {
+					wanted = int64(len(namedFiles))
+				}
+				for i, dryRun := range []bool{true, false, false} {
+					rep, err := c.restore(t, RestoreOptions{ToPath: target, Paths: paths, DryRun: dryRun})
+
+					already := int64(1)
+					if i == 2 {
+						already = wanted - 1
+					}
+					if err == nil || rep.Status != store.RunStatusPartial || len(rep.Transfer.FailedFiles) != 1 || rep.Transfer.FailedFiles[0].Object != "a.txt" {
+						t.Fatalf("restore %d = (%s, %+v, %v), want a.txt alone failed", i, rep.Status, rep.Transfer, err)
+					}
+					if rep.AlreadyCorrect != already || rep.Transfer.Transferred != wanted-1-already {
+						t.Errorf("restore %d wrote %d and found %d correct, want %d and %d", i, rep.Transfer.Transferred, rep.AlreadyCorrect, wanted-1-already, already)
+					}
+					if got := scratchFile(t, target, "a.txt"); got != "newer notes" {
+						t.Fatalf("restore %d left %q at a.txt", i, got)
+					}
+				}
+			})
+		}
+	}
+}

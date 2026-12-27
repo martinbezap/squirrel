@@ -23,7 +23,8 @@ import (
 // leaves a half-written file at a path, and bytes that fail their check
 // never reach one. With preserve, a file the path already held first moves
 // into .squirrel-restore-history/run-<id>/, or run-<id>-2/ and so on, without
-// replacing anything there. A file one restore left content at is never
+// replacing anything there; without it, that file stays and the restored one
+// fails. A file one restore left content at is never
 // replaced with other content under another spelling of its name, as a disk
 // that folds names would.
 type restorePlacer struct {
@@ -136,12 +137,18 @@ func HoldsContent(path string, size int64, want []byte) bool {
 	return err == nil && bytes.Equal(digest, want)
 }
 
-// holds reports whether rel already holds size bytes hashing to want, so
-// a restore can leave it as it is.
-func (pl restorePlacer) holds(rel string, size int64, want []byte) bool {
+// settled reports whether rel needs no fetch. A path which holds size bytes
+// hashing to want already counts as correct. Without preserve, a path which
+// holds anything else fails, unless this restore put it there under another
+// spelling, which place answers for.
+func (pl restorePlacer) settled(rep *Report, rel string, size int64, want []byte) bool {
 	held := HoldsContent(pl.path(rel), size, want)
 	if held {
 		pl.land(rel)
+		rep.Transfer.Checked++
+	} else if _, err := os.Lstat(pl.path(rel)); err == nil && !pl.preserve && !pl.hasLanded(pl.path(rel)) {
+		recordRestoreFailure(rep, rel, errors.New("something else is at this path, and it stays"))
+		return true
 	}
 	return held
 }
@@ -179,25 +186,22 @@ func stageRestored(dst string, r io.Reader, want []byte, mtime time.Time) (strin
 	return f.Name(), n, nil
 }
 
-// commit renames the staged file to rel. A restore which preserves what it
-// replaces first moves a file rel holds aside, and never renames over one saved
-// there since: that one stays and the file fails.
+// commit renames the staged file to rel, never over a file. A restore which
+// preserves what it replaces first moves a file rel holds aside.
 func (pl restorePlacer) commit(rel, dst, tmp string) error {
 	root, err := os.OpenRoot(filepath.Dir(dst))
 	if err != nil {
 		return fmt.Errorf("place %s: %w", rel, err)
 	}
 	defer func() { _ = root.Close() }()
-	rename := (*os.Root).Rename
 	if pl.preserve {
 		if err := pl.backupExisting(rel, dst); err != nil {
 			return err
 		}
-		rename = renameNoReplace
 	}
-	err = rename(root, filepath.Base(tmp), filepath.Base(dst))
+	err = renameNoReplace(root, filepath.Base(tmp), filepath.Base(dst))
 	if errors.Is(err, fs.ErrExist) {
-		return fmt.Errorf("place %s: a file was saved there while the restore ran, and it stays; what the path held before is under %s/: %w", rel, RestoreHistoryDirName, err)
+		return fmt.Errorf("place %s: another file is at this path, and it stays: %w", rel, err)
 	}
 	if err != nil {
 		return fmt.Errorf("place %s: %w", rel, err)
