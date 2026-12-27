@@ -540,8 +540,9 @@ offloaded itself. The pass exits non-zero and raises the
 that can't reach the machine, finds it freeing files, or finds the folder there
 without its `.squirrel-volume` marker, fails and raises and ends no alarm.
 
-To put the file on the machine again, bring it back here from a destination that
-holds it, index and sync:
+To put the file on the machine again, first run `squirrel index <volume>` there:
+while its index still lists the file, a sync sends nothing. Then bring the file
+back here from a destination that holds it, index and sync:
 
 ```sh
 squirrel index <volume>
@@ -550,6 +551,12 @@ squirrel index <volume>
 squirrel sync <volume> --to <machine>
 squirrel verify <machine>
 ```
+
+The restore brings back every file you freed from the folder, so offload again
+afterwards. A damaged file comes back as a
+[conflict](/squirrel/guides/peer-sync/#conflicts-and-the-contested-freeze): the
+machine keeps the damaged bytes under `.squirrel-conflicts/`, and
+`squirrel conflicts resolve <volume> <path>` ends it.
 
 Otherwise run `squirrel verify ack <machine>`. It ends the alarm for exactly the
 files that a finished pass has reported, and later passes name them without
