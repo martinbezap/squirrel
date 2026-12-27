@@ -132,7 +132,8 @@ func machineCoverage(ctx context.Context, s *store.Store, volumeID int64, name s
 			coverage.Runs[c.OriginNodeID] = c.OriginRunID
 		}
 	}
-	return coverage, coverage.LoadPushed(ctx, s, volumeID, name, store.PushToPeer, freed)
+	err = coverage.LoadPushed(ctx, s, volumeID, name, store.PushToPeer, freed)
+	return coverage, err
 }
 
 func (h holders) machine(node, run int64, row store.FileRow) bool {

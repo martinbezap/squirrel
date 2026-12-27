@@ -1027,12 +1027,14 @@ func (s *Store) LastSuccessfulWholeVolumePushRunID(ctx context.Context, volumeID
 // PushedBetween reports whether a successful whole-volume push of the volume to
 // destination, a target of kind to, started after run appeared had ended, with
 // an id above since and below before.
-func (s *Store) PushedBetween(ctx context.Context, volumeID int64, destination string, to PushKind, appeared, since, before int64) (pushed bool, err error) {
-	return pushed, s.db.QueryRowContext(ctx, `
+func (s *Store) PushedBetween(ctx context.Context, volumeID int64, destination string, to PushKind, appeared, since, before int64) (bool, error) {
+	var pushed bool
+	err := s.db.QueryRowContext(ctx, `
 		SELECT EXISTS (SELECT 1 FROM runs
 			WHERE kind = 'sync' AND status = 'success' AND volume_id = ? AND destination = ? AND `+to.runFilter()+`
 			  AND id > ? AND id < ? AND started_at_ns > (SELECT ended_at_ns FROM runs WHERE id = ?))
 	`, volumeID, destination, max(appeared, since), before, appeared).Scan(&pushed)
+	return pushed, err
 }
 
 // ListInboundRuns returns the ids of the runs in which peer pushed files of the
