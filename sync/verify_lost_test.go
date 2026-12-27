@@ -535,9 +535,10 @@ func TestVerifyStopsWhenTheRootIsGone(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := transportChecksums{tr: goneTransport{tr}, dest: f.pair.Destination, volumes: []string{"pics"}}
+	pass := &packedPass{s: f.store, dest: f.pair.Destination, rep: &RemoteVerifyReport{}, lostIn: map[int64]bool{}}
 
-	if got, err := src.objects(context.Background(), rows); !errors.Is(err, errInjectedCrash) {
-		t.Fatalf("objects = %+v, %v; want the sweep ended by the read error", got, err)
+	if err := pass.verifyObjects(context.Background(), src, rows); !errors.Is(err, errInjectedCrash) {
+		t.Fatalf("verifyObjects = %v, want the sweep ended by the read error", err)
 	}
 }
 
