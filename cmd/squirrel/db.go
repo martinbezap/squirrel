@@ -207,6 +207,9 @@ func runDBRestore(cmd *cobra.Command, cfg *config.Config, snapshotPath, note str
 	if err != nil {
 		return 0, err
 	}
+	if err := store.UpgradeIndexCopy(live); err != nil {
+		fmt.Fprintf(cmd.ErrOrStderr(), "warning: the installed index did not open: %v\n", err)
+	}
 	fmt.Fprintf(cmd.OutOrStdout(), "restored %s from %s\n", live, snapshot)
 	if preRestore != "" {
 		fmt.Fprintf(cmd.OutOrStdout(), "preserved prior live DB at %s\n", preRestore)

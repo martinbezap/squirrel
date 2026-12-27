@@ -311,3 +311,17 @@ func TestInstallIndexGoesBackWithEveryRecord(t *testing.T) {
 		t.Errorf("volumes after the failed install:\n%s", listing)
 	}
 }
+
+// TestDBRestoreLeavesTheIndexInWriteAheadMode: the first open switches an index
+// to that mode, and two that do it at once fail with "database is locked". The
+// restore does it while it holds the index alone.
+func TestDBRestoreLeavesTheIndexInWriteAheadMode(t *testing.T) {
+	_, db, snapshot := syncedMachine(t)
+
+	runCLI(t, "--db", db, "db", "restore", snapshot)
+
+	const readVersionAt, writeAheadLog = 19, 2
+	if got := readFile(t, db)[readVersionAt]; got != writeAheadLog {
+		t.Errorf("read version in the file header = %d, want %d", got, writeAheadLog)
+	}
+}
