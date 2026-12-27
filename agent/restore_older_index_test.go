@@ -119,24 +119,80 @@ func TestRestoreAfterAnOlderIndexBringsBackAFileIndexedAsMissing(t *testing.T) {
 }
 
 // TestRestoreAfterAnOlderIndexKeepsAFileWrittenAgain pins that a file which is
-// on the disk again after an index run recorded it as missing is left as it is.
+// on the disk again after an index run recorded it as missing is left as it is,
+// whether that run was before the backup or after the install.
 func TestRestoreAfterAnOlderIndexKeepsAFileWrittenAgain(t *testing.T) {
-	p := newDroppedPair(t)
-	p.indexAndPush(t, map[string]string{"text": "draft A", "keep": "kept"})
-	older := p.backUpIndex(t)
-	p.indexAndPush(t, map[string]string{"text": "draft B, lost with the index"})
-	p.installOlderIndex(t, older)
-	text := filepath.Join(p.laptopVol.Path, "text")
-	remove(t, text)
-	p.indexLaptop(t)
-	writeFile(t, text, "draft C, not indexed yet")
+	for name, missingBeforeTheBackup := range map[string]bool{"recorded after the install": false, "recorded before the backup": true} {
+		t.Run(name, func(t *testing.T) {
+			p := newDroppedPair(t)
+			p.indexAndPush(t, map[string]string{"text": "draft A", "keep": "kept"})
+			text := filepath.Join(p.laptopVol.Path, "text")
+			if missingBeforeTheBackup {
+				remove(t, text)
+				p.indexLaptop(t)
+			}
+			older := p.backUpIndex(t)
+			p.indexAndPush(t, map[string]string{"text": "draft B, lost with the index"})
+			p.installOlderIndex(t, older)
+			if !missingBeforeTheBackup {
+				remove(t, text)
+				p.indexLaptop(t)
+			}
+			writeFile(t, text, "draft C, not indexed yet")
 
-	rep, err := p.restoreFromHub()
+			rep, err := p.restoreFromHub()
 
-	if err != nil {
-		t.Fatalf("restore = (%+v, %v)", rep.Transfer, err)
+			if err != nil {
+				t.Fatalf("restore = (%+v, %v)", rep.Transfer, err)
+			}
+			requireContent(t, text, "draft C, not indexed yet")
+		})
 	}
-	requireContent(t, text, "draft C, not indexed yet")
+}
+
+// TestRestoreAfterAnOlderIndexLeavesAMissingFileOut pins that a file recorded as
+// missing doesn't come back in a version older than the one the index recorded
+// last, or in one the index had seen. Naming it brings back the hub's version.
+func TestRestoreAfterAnOlderIndexLeavesAMissingFileOut(t *testing.T) {
+	for name, c := range map[string]struct {
+		lost    []string
+		written string
+		named   string
+	}{
+		"written since the install":          {lost: []string{"draft B"}, written: "draft C", named: "draft B"},
+		"back at content the index has seen": {lost: []string{"draft B", "draft A"}, named: "draft A"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newDroppedPair(t)
+			p.indexAndPush(t, map[string]string{"text": "draft A", "keep": "kept"})
+			older := p.backUpIndex(t)
+			for _, draft := range c.lost {
+				p.indexAndPush(t, map[string]string{"text": draft})
+			}
+			p.installOlderIndex(t, older)
+			text := filepath.Join(p.laptopVol.Path, "text")
+			if c.written != "" {
+				writeFile(t, text, c.written)
+				p.indexLaptop(t)
+			}
+			remove(t, text)
+			p.indexLaptop(t)
+
+			rep, err := p.restoreFromHub()
+
+			if err != nil {
+				t.Fatalf("restore = (%+v, %v)", rep.Transfer, err)
+			}
+			requireAbsent(t, text)
+			if warned := strings.Join(rep.Warnings, "\n"); !strings.Contains(warned, `doesn't have, such as "text"`) {
+				t.Errorf("warnings = %q, want text named as left out", rep.Warnings)
+			}
+			if _, err := p.restoreNamed("text"); err != nil {
+				t.Fatalf("restore of the name = %v", err)
+			}
+			requireContent(t, text, c.named)
+		})
+	}
 }
 
 // TestRestoreAfterAnOlderIndexWarnsAboutAVersionFromElsewhere pins that a

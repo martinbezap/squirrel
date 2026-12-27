@@ -200,7 +200,9 @@ func (pr *peerRestore) selectFiles(ctx context.Context, rep *Report, listed []li
 // the index's last change at the path. An index installed from a backup lost the
 // runs below the run of the install which it doesn't have. It counts its own
 // runs on from the clock, so a change indexed since is later than all of them.
-// A path recorded as missing and gone from the disk holds no version to keep.
+// A path recorded as missing holds no version to keep where it is gone from the
+// disk: the hub's then counts if the path's version was first seen before that
+// sync and the index has never seen the hub's content.
 func (pr *peerRestore) lostByIndex(ctx context.Context, f listedFile) (bool, error) {
 	if f.runID == 0 || f.runID >= pr.installRun {
 		return false, nil
@@ -210,8 +212,12 @@ func (pr *peerRestore) lostByIndex(ctx context.Context, f listedFile) (bool, err
 	}
 	row, err := pr.store.GetByPath(ctx, pr.run.volID, f.rel)
 	_, onDisk := os.Lstat(pr.placer.path(f.rel))
-	if store.IsNotFound(err) || row.Status == store.StatusMissing && errors.Is(onDisk, fs.ErrNotExist) {
+	if store.IsNotFound(err) {
 		return true, nil
+	}
+	if row.Status == store.StatusMissing {
+		seen, err := pr.store.GetByBlake3(ctx, f.digest)
+		return len(seen) == 0 && errors.Is(onDisk, fs.ErrNotExist) && f.runID > row.FirstSeenRunID, err
 	}
 	return f.runID > cmp.Or(row.StatusChangedRunID.Int64, row.FirstSeenRunID), err
 }
