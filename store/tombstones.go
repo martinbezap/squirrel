@@ -277,14 +277,15 @@ func endCoveredAlarmTx(ctx context.Context, tx *sql.Tx, destination, operator st
 	return ending, err
 }
 
-// DestinationLostEverything reports whether the destination records objects or
-// packs and every one of them is lost.
+// DestinationLostEverything reports whether the destination records copies and
+// every one of them is lost.
 func (s *Store) DestinationLostEverything(ctx context.Context, destination string) (bool, error) {
 	var lost bool
 	err := s.db.QueryRowContext(ctx, `
-		SELECT COUNT(*) > 0 AND COUNT(lost_run_id) = COUNT(*) FROM (
-			SELECT lost_run_id FROM remote_objects WHERE destination = ?1
-			UNION ALL SELECT lost_run_id FROM remote_packs WHERE destination = ?1)
+		SELECT COUNT(*) > 0 AND COUNT(lost) = COUNT(*) FROM (
+			SELECT lost_run_id AS lost FROM remote_objects WHERE destination = ?1
+			UNION ALL SELECT lost_run_id FROM remote_packs WHERE destination = ?1
+			UNION ALL SELECT CASE state WHEN 'lost' THEN 1 END FROM remote_paths WHERE destination = ?1)
 	`, destination).Scan(&lost)
 	if err != nil {
 		return false, fmt.Errorf("look up what %q still has: %w", destination, err)

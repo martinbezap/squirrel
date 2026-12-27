@@ -156,3 +156,16 @@ func TestCLITombstoneEndsTheAlarmOfAMachine(t *testing.T) {
 	f.run("verify", "nas")
 	wantGoneFile(t, f.run("status"))
 }
+
+// A mirror that lost its only file has nothing a check could confirm, so the
+// output names the reset.
+func TestCLITombstoneOnAMirrorThatHasNoCopyLeft(t *testing.T) {
+	m := setupMirrorCLI(t, map[string]string{"a.txt": "hello"})
+	m.offload(t)
+	m.loseCopy(t)
+
+	wantContains(t, m.run(t, "tombstone", "pics", "--yes"),
+		"usb is no longer in alarm, but it has no copy left. Run `squirrel destination reset usb --dry-run`")
+	m.run(t, "destination", "reset", "usb", "--yes")
+	wantContains(t, m.run(t, "tombstone", "pics"), "1 offloaded file of pics is gone forever:", "a.txt")
+}
