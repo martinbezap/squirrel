@@ -299,6 +299,7 @@ CREATE TABLE tombstones (
 	tombstone_run_id INTEGER NOT NULL REFERENCES runs(id),
 	placed_at_ns     INTEGER NOT NULL,
 	operator         TEXT    NOT NULL,
+	ended_run_id     INTEGER REFERENCES runs(id),
 	PRIMARY KEY (folder_id, name, content_id, tombstone_run_id),
 	FOREIGN KEY (folder_id, name, content_id) REFERENCES files(folder_id, name, content_id)
 ) STRICT;

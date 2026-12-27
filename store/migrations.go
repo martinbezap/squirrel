@@ -2670,7 +2670,7 @@ func migrateV36ToV37(ctx context.Context, db *sql.DB) error {
 
 // migrateV37ToV38 adds tombstones: the offloaded files somebody accepted as gone
 // for good, each with the offload that removed it here, the run that placed the
-// tombstone, when and by whom. Rows are only ever added.
+// tombstone, when, by whom, and the run that ended it. A row is never deleted.
 func migrateV37ToV38(ctx context.Context, db *sql.DB) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -2686,6 +2686,7 @@ func migrateV37ToV38(ctx context.Context, db *sql.DB) error {
 	tombstone_run_id INTEGER NOT NULL REFERENCES runs(id),
 	placed_at_ns     INTEGER NOT NULL,
 	operator         TEXT    NOT NULL,
+	ended_run_id     INTEGER REFERENCES runs(id),
 	PRIMARY KEY (folder_id, name, content_id, tombstone_run_id),
 	FOREIGN KEY (folder_id, name, content_id) REFERENCES files(folder_id, name, content_id)
 ) STRICT`); err != nil {

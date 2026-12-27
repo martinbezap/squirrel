@@ -630,17 +630,25 @@ tombstone is an error, and then nothing changes, also for the other paths.
 
 A tombstone is one row in the index with the file, the offload that removed it,
 the run that placed it, the time and who placed it, recorded as a `tombstone`
-audit run. Nothing is deleted, no run removes a tombstone, and `offload` does not
-read them. A tombstone changes what [`status`](#squirrel-status), the dashboard
+audit run. Nothing is deleted: a tombstone that has ended keeps its row, with the
+run that ended it. `offload` does not read tombstones. A tombstone changes what [`status`](#squirrel-status), the dashboard
 and [`destination reset`](#squirrel-destination-reset) say. It ends no alarm:
 that is [`verify clear-alarm`](#squirrel-verify-clear-alarm).
 
-A tombstone counts while the file is still offloaded by the same offload, no
-destination or machine has recorded a loss of its content in a later run, and no
-check has proven a copy since. Otherwise the file needs a new one, and `status`
-is amber again. After [`recover`](#squirrel-recover) or
-[`db restore`](#squirrel-db-restore) every recorded loss gets the run of that
-recovery, so those files need a tombstone once more.
+A tombstone counts while the file is still offloaded by the same offload, until
+one of these ends it:
+
+- A [`verify`](#squirrel-verify) of a destination finishes without an error of
+  its own, and the destination has a verified record of the content. Findings
+  about other files don't matter.
+- A [`sync`](#squirrel-sync) to a destination succeeds, and the destination has
+  such a record.
+- A `verify` of a machine hears that the machine holds the file.
+- [`recover`](#squirrel-recover) or [`db restore`](#squirrel-db-restore) installs
+  an index copy, which can't know what was proven after it was made.
+
+A file whose tombstone has ended needs a new one once no copy is left again, and
+`status` is amber until then. A loss that a later check finds ends no tombstone.
 
 ---
 

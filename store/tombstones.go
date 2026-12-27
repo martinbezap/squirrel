@@ -7,7 +7,7 @@ import (
 )
 
 // A tombstone says that an offloaded file is gone for good and that somebody
-// accepted this. Rows are only ever added.
+// accepted this. A check that proves a copy ends it, and its row stays.
 
 // FreedKey names a freed file of a volume by its path and content.
 type FreedKey struct {
@@ -16,9 +16,8 @@ type FreedKey struct {
 }
 
 // ListTombstoned returns the files of the volume with a tombstone that counts,
-// each with when the latest one was placed. One counts while its file is still
-// offloaded by the same offload, no loss of its content was recorded in a later
-// run than the tombstone's, and no check has proven a copy of it since.
+// each with when the latest one was placed. One counts until it is ended, while
+// its file is still offloaded by the same offload.
 func (s *Store) ListTombstoned(ctx context.Context, volumeID int64) (map[FreedKey]int64, error) {
 	out, err := s.queryFreedKeys(ctx, `
 		SELECT `+pathFromFolderAndName+`, f.content_id, MAX(t.placed_at_ns)
@@ -26,20 +25,29 @@ func (s *Store) ListTombstoned(ctx context.Context, volumeID int64) (map[FreedKe
 		JOIN files f ON f.folder_id = t.folder_id AND f.name = t.name AND f.content_id = t.content_id
 			AND f.status = 'offloaded' AND f.status_changed_run_id = t.freed_run_id
 		JOIN folders fo ON fo.id = f.folder_id
-		WHERE fo.volume_id = ?
-		  AND NOT EXISTS (SELECT 1 FROM remote_objects o WHERE o.content_id = t.content_id
-			AND (o.lost_run_id > t.tombstone_run_id OR o.verified_at_ns > t.placed_at_ns))
-		  AND NOT EXISTS (SELECT 1 FROM pack_members pm JOIN remote_packs p ON p.pack_id = pm.pack_id
-			WHERE pm.content_id = t.content_id AND (p.lost_run_id > t.tombstone_run_id OR p.verified_at_ns > t.placed_at_ns))
-		  AND NOT EXISTS (SELECT 1 FROM remote_paths p WHERE p.content_id = t.content_id
-			AND (p.state = 'lost' AND p.lost_run_id > t.tombstone_run_id OR p.verified_at_ns > t.placed_at_ns))
-		  AND NOT EXISTS (SELECT 1 FROM freed_losses l WHERE l.content_id = t.content_id AND l.lost_run_id > t.tombstone_run_id)
+		WHERE fo.volume_id = ? AND t.ended_run_id IS NULL
 		GROUP BY t.folder_id, t.name, t.content_id
 	`, volumeID)
 	if err != nil {
 		return nil, fmt.Errorf("list the tombstones of volume %d: %w", volumeID, err)
 	}
 	return out, nil
+}
+
+// EndTombstones ends the tombstones of the contents that destination has a
+// proof of, as ContentProofKeysOn lists them. A run that has ended ends none.
+func (s *Store) EndTombstones(ctx context.Context, destination string, runID int64) error {
+	if _, err := s.db.ExecContext(ctx, `UPDATE tombstones AS t SET ended_run_id = ?1 WHERE ended_run_id IS NULL AND (
+		EXISTS (SELECT 1 FROM remote_objects o WHERE o.content_id = t.content_id AND o.destination = ?2
+			AND o.checksum IS NOT NULL AND o.verified_at_ns IS NOT NULL)
+		OR EXISTS (SELECT 1 FROM pack_members pm JOIN remote_packs rp ON rp.pack_id = pm.pack_id
+			WHERE pm.content_id = t.content_id AND rp.destination = ?2 AND rp.checksum IS NOT NULL AND rp.verified_at_ns IS NOT NULL)
+		OR EXISTS (SELECT 1 FROM remote_paths p WHERE p.content_id = t.content_id AND p.destination = ?2
+			AND p.state IN ('live', 'displaced') AND p.checksum IS NOT NULL AND p.verified_at_ns IS NOT NULL)
+	) AND `+runNotEnded, runID, destination, runID); err != nil {
+		return fmt.Errorf("end the tombstones of what %q holds: %w", destination, err)
+	}
+	return nil
 }
 
 // PlaceTombstones gives each of files a tombstone in the name of operator. It

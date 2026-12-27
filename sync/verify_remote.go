@@ -200,6 +200,9 @@ func VerifyRemote(ctx context.Context, s *store.Store, dest *config.Destination)
 
 	countLackedKeys(dest, rows, packs, &rep)
 	verifyErr := verifyThrough(ctx, s, dest, rows, packs, &rep)
+	if verifyErr == nil {
+		verifyErr = s.EndTombstones(ctx, dest.Name, runID)
+	}
 	if err := recordVerifyOutcome(ctx, s, &rep, verifyErr); err != nil {
 		return rep, err
 	}

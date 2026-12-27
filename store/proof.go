@@ -17,13 +17,14 @@ var withdrawProof = []string{
 }
 
 // reopenLosses puts the run of a recovery, which no verify pass reported, on
-// every loss on record and drops its acknowledgement: a copy can have come back
-// and been lost again after the snapshot.
+// every loss on record, drops its acknowledgement and ends every tombstone: a
+// copy can have come back and been lost again after the snapshot.
 var reopenLosses = []string{
 	`UPDATE remote_objects SET lost_run_id = ?, loss_acknowledged_at_ns = NULL WHERE lost_run_id IS NOT NULL`,
 	`UPDATE remote_packs SET lost_run_id = ?, loss_acknowledged_at_ns = NULL WHERE lost_run_id IS NOT NULL`,
 	`UPDATE remote_paths SET lost_run_id = ? WHERE state = 'lost'`,
 	`UPDATE freed_losses SET lost_run_id = ?, loss_acknowledged_at_ns = NULL`,
+	`UPDATE tombstones SET ended_run_id = ? WHERE ended_run_id IS NULL`,
 }
 
 // PrepareSnapshotInstall writes the index snapshot at snapshot to path, a new

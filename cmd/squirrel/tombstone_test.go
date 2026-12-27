@@ -175,6 +175,11 @@ func TestCLITombstoneStopsCountingOnceTheCopyCameBack(t *testing.T) {
 		"and the destination left the config": func(t *testing.T, m mirrorCLI, _ func()) {
 			withoutDestination(t, m.config, "usb")
 		},
+		"was lost again and the destination was reset": func(t *testing.T, m mirrorCLI, moveAside func()) {
+			moveAside()
+			_, _ = runCLIExpectErr(t, "--config", m.config, "verify", "usb")
+			m.run(t, "destination", "reset", "usb", "--yes", "--forget-offloaded")
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := setupMirrorCLI(t, map[string]string{"a.txt": "hello", "b.txt": "other"})
@@ -200,28 +205,139 @@ func TestCLITombstoneStopsCountingOnceTheCopyCameBack(t *testing.T) {
 	}
 }
 
-// A drive that was out of the config at the time still counts for a loss found
-// there afterwards.
-func TestCLITombstoneStopsCountingAfterALossFoundLater(t *testing.T) {
-	m := setupMirrorCLI(t, map[string]string{"a.txt": "hello", "b.txt": "other"}, "spare")
-	m.run(t, "verify", "spare")
+// tombstonedWhileAway offloads a.txt, takes the destination out of the config
+// and gives the file a tombstone. The two big files are what a mirror check
+// re-reads next, so that it leaves the copy of a.txt unread.
+func tombstonedWhileAway(t *testing.T, layout string) (m lostMachine, back, away func()) {
+	t.Helper()
+	m = newMachine(t, "layout = \""+layout+"\"\nencrypted = false\n", "docs")
+	m.indexAndSync(t, "--init")
+	for _, name := range []string{"big1.bin", "big2.bin"} {
+		writeTestFile(t, filepath.Join(m.path("docs"), name), strings.Repeat(name, 1<<17))
+	}
+	m.indexAndSync(t)
+	runCLI(t, "--config", m.cfgPath, "verify", "backup")
+	runCLI(t, "--config", m.cfgPath, "offload", "docs", "a.txt")
+	config := string(readTestFile(t, m.cfgPath))
+	back = func() { writeTestFile(t, m.cfgPath, config) }
+	away = func() { withoutDestination(t, m.cfgPath, "backup") }
+	away()
+	runCLI(t, "--config", m.cfgPath, "tombstone", "docs", "a.txt")
+	return m, back, away
+}
+
+// A destination that comes back and passes a check holds the file again, so the
+// file needs a new tombstone once it is gone again.
+func TestCLITombstoneEndsAtACleanVerify(t *testing.T) {
+	for layout, checked := range map[string]string{"mirror": " reread=1 ", "packed": " missing=0 "} {
+		t.Run(layout, func(t *testing.T) {
+			m, back, away := tombstonedWhileAway(t, layout)
+			back()
+			wantContains(t, runCLI(t, "--config", m.cfgPath, "verify", "backup"), checked)
+			away()
+			out, _ := runCLIExpectErr(t, "--config", m.cfgPath, "status")
+			wantContains(t, out, "1 offloaded file has no proven copy (a.txt)", "overall: amber")
+			requireLacks(t, out, "which you accepted")
+		})
+	}
+}
+
+// A check that fails, such as on an unplugged disk, ends no tombstone.
+func TestCLITombstoneStaysAfterAFailedVerify(t *testing.T) {
+	for _, layout := range []string{"mirror", "packed"} {
+		t.Run(layout, func(t *testing.T) {
+			m, back, away := tombstonedWhileAway(t, layout)
+			back()
+			if err := os.Rename(m.dest, m.dest+"-unplugged"); err != nil {
+				t.Fatal(err)
+			}
+			_, _ = runCLIExpectErr(t, "--config", m.cfgPath, "verify", "backup")
+			if err := os.Rename(m.dest+"-unplugged", m.dest); err != nil {
+				t.Fatal(err)
+			}
+			away()
+			wantContains(t, runCLI(t, "--config", m.cfgPath, "status"), "1 offloaded file is gone forever, which you accepted")
+		})
+	}
+}
+
+// A sync that puts the content on the destination again ends the tombstone, so
+// losing that copy takes a new one.
+func TestCLITombstoneEndsAtASyncThatUploadsTheContent(t *testing.T) {
+	m := setupMirrorCLI(t, map[string]string{"a.txt": "hello", "b.txt": "other"})
 	m.offload(t)
-	both := string(readTestFile(t, m.config))
-	before, table, _ := strings.Cut(both, "[destinations.spare]")
-	_, volumes, _ := strings.Cut(table, "[volumes.")
-	writeTestFile(t, m.config, strings.Replace(before+"[volumes."+volumes, `, "spare"`, "", 1))
 	m.loseCopy(t)
 	m.run(t, "tombstone", "pics", "a.txt")
+	again := filepath.Join(m.volume, "again.txt")
+	writeTestFile(t, again, "hello")
+	m.run(t, "index", "pics")
+	m.run(t, "sync", "pics")
 
-	writeTestFile(t, m.config, both)
-	if err := os.Remove(filepath.Join(filepath.Dir(m.mirror), "spare", "pics", "a.txt")); err != nil {
-		t.Fatal(err)
+	for _, path := range []string{again, filepath.Join(m.mirror, "pics", "again.txt")} {
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
 	}
-	_, _ = runCLIExpectErr(t, "--config", m.config, "verify", "spare")
+	m.run(t, "index", "pics")
+	_, _ = runCLIExpectErr(t, "--config", m.config, "verify", "usb")
 
 	out, _ := runCLIExpectErr(t, "--config", m.config, "status")
 	wantContains(t, out, "1 offloaded file has no proven copy (a.txt)")
 	requireLacks(t, out, "which you accepted")
+}
+
+// A loss that a sync finds before a verify does takes one tombstone.
+func TestCLITombstoneStandsWhenVerifyFindsTheLossThatSyncFound(t *testing.T) {
+	m, _ := freedMachine(t, packedShapes[1])
+	config := []string{"--config", m.cfgPath}
+	squirrel := func(args ...string) string { return runCLI(t, append(config, args...)...) }
+	m.loseObjectsAndPacks(t)
+	writeTestFile(t, filepath.Join(m.path("docs"), "c.txt"), "docs gamma")
+	m.indexAndSync(t)
+
+	wantContains(t, squirrel("tombstone", "docs", "."), "2 offloaded files of docs have a tombstone now:", "backup is still in alarm")
+	_, _ = runCLIExpectErr(t, append(config, "verify", "backup")...)
+	squirrel("verify", "clear-alarm", "backup")
+	squirrel("verify", "backup")
+
+	wantContains(t, squirrel("status"), "2 offloaded files are gone forever, which you accepted", "overall: green")
+}
+
+// A machine that holds the file again ends its tombstone, so the file needs a
+// new one once the machine has left the config.
+func TestCLITombstoneEndsOnceAMachineHoldsTheFileAgain(t *testing.T) {
+	for name, tombstone := range map[string]func(t *testing.T, f *hubFixture, config string){
+		"which it had lost": func(t *testing.T, f *hubFixture, _ string) {
+			stored, aside := filepath.Join(f.hubs, "a.txt"), filepath.Join(t.TempDir(), "a.txt")
+			if err := os.Rename(stored, aside); err != nil {
+				t.Fatal(err)
+			}
+			f.fails("verify", "nas")
+			f.run("tombstone", "pics", "a.txt")
+			if err := os.Rename(aside, stored); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"with no loss on record": func(t *testing.T, f *hubFixture, config string) {
+			writeTestFile(t, f.configPath, withoutNas(config))
+			f.run("tombstone", "pics", "a.txt")
+			writeTestFile(t, f.configPath, config)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newHubFixture(t)
+			f.free("a.txt")
+			config := string(readTestFile(t, f.configPath))
+			tombstone(t, f, config)
+			requireContains(t, f.run("verify", "nas"), "held=1 lost=0")
+
+			writeTestFile(t, f.configPath, withoutNas(config))
+
+			out := f.fails("status")
+			requireContains(t, out, "1 offloaded file has no proven copy (a.txt)", "overall: amber")
+			requireLacks(t, out, "which you accepted")
+		})
+	}
 }
 
 // The only copy lost stays named after its alarm ended, until it has a

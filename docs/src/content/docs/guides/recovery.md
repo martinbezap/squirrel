@@ -383,6 +383,9 @@ A loss that a `verify clear-alarm` covered, of an object, a pack or a mirror cop
 counts as new again: one that is still gone raises the alarm. `squirrel verify
 clear-alarm <name>` ends it once the `verify` above has named it again.
 
+Every [tombstone](/squirrel/reference/cli/#squirrel-tombstone) ends too. An
+offloaded file that no check proves a copy of then needs one again.
+
 For a machine, keep that order. It may hold newer versions than the installed
 index, and a sync without the restore and the index first can put older ones
 over them. The restore brings back the newer versions whose content the index

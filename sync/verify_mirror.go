@@ -107,6 +107,9 @@ func (p *mirrorPass) record(ctx context.Context, verifyErr error) error {
 	if err := demoteVolumes(ctx, p.s, p.dest.Name, p.lostIn); err != nil && verifyErr == nil {
 		verifyErr = err
 	}
+	if verifyErr == nil {
+		verifyErr = p.s.EndTombstones(ctx, p.dest.Name, p.rep.RunID)
+	}
 	if err := recordVerifyOutcome(ctx, p.s, p.rep, verifyErr); err != nil {
 		return err
 	}
