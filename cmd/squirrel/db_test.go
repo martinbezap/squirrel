@@ -1,10 +1,13 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/mbertschler/squirrel/store"
 )
 
 // TestCLIDBBackupProducesSnapshot exercises `squirrel db backup`
@@ -278,4 +281,33 @@ func itoa(i int) string {
 		i /= 10
 	}
 	return string(buf[pos:])
+}
+
+// TestInstallIndexGoesBackWithEveryRecord: the live index here has its records
+// in the -wal alone, as after a killed agent.
+func TestInstallIndexGoesBackWithEveryRecord(t *testing.T) {
+	m, db, _ := syncedMachine(t)
+	open, err := store.Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = open.Close() }()
+	if _, err := open.CreateVolume(t.Context(), "walonly", m.path("walonly")); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	live := filepath.Join(dir, "index.db")
+	for _, suffix := range []string{"", "-wal"} {
+		writeTestFile(t, live+suffix, string(readFile(t, db+suffix)))
+	}
+
+	_, err = installIndex(filepath.Join(dir, "no-staged-copy"), live)
+
+	wantContains(t, fmt.Sprint(err), "replace live DB")
+	if kept, _ := filepath.Glob(live + ".pre-restore-*"); len(kept) != 0 {
+		t.Errorf("the old index did not go back: %v", kept)
+	}
+	if listing := runCLI(t, "--config", m.cfgPath, "--db", live, "volumes"); !strings.Contains(listing, "walonly") {
+		t.Errorf("volumes after the failed install:\n%s", listing)
+	}
 }

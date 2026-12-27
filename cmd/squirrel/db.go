@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -82,7 +81,8 @@ func newDBRestoreCmd() *cobra.Command {
 				return err
 			}
 			defer func() { _ = lock.Close() }()
-			written, err := runDBRestore(cmd, cfg, args[0], force, "snapshot="+filepath.Base(args[0]))
+			guard := func(live, next string) error { return guardRestore(cmd, cfg, live, next, force) }
+			written, err := runDBRestore(cmd, cfg, args[0], "snapshot="+filepath.Base(args[0]), guard)
 			if err != nil {
 				return err
 			}
@@ -90,7 +90,7 @@ func newDBRestoreCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&force, "force", false, "skip the running-agent check; required when another process legitimately holds the DB open (an offload or another command that holds the index still refuses the restore: wait for it, or end its process)")
+	cmd.Flags().BoolVar(&force, "force", false, "replace the index although the snapshot forgets offloaded files that aren't on disk, or although that can't be checked (never while another process has the index open)")
 	return cmd
 }
 
@@ -185,68 +185,74 @@ func runDBCheck(cmd *cobra.Command) error {
 
 // runDBRestore makes a copy of the snapshot the live index, with its proof
 // withdrawn and note recorded as the run of the install. The snapshot file stays
-// as it is, and so does the live index on error. It returns the index version the
-// snapshot was written at.
-func runDBRestore(cmd *cobra.Command, cfg *config.Config, snapshotPath string, force bool, note string) (int, error) {
-	livePath, err := resolveDBPath(cmd, cfg)
+// as it is, and so does the live index on error. guard, unless nil, sees the live
+// index and the prepared copy and can refuse. The caller holds the index alone.
+// It returns the index version the snapshot was written at.
+func runDBRestore(cmd *cobra.Command, cfg *config.Config, snapshotPath, note string, guard func(live, next string) error) (int, error) {
+	live, snapshot, err := restorePaths(cmd, cfg, snapshotPath)
 	if err != nil {
 		return 0, err
 	}
-	snapshotAbs, err := filepath.Abs(snapshotPath)
-	if err != nil {
-		return 0, fmt.Errorf("resolve snapshot path: %w", err)
-	}
-	liveAbs, err := filepath.Abs(livePath)
-	if err != nil {
-		return 0, fmt.Errorf("resolve live db path: %w", err)
-	}
-	if snapshotAbs == liveAbs {
-		return 0, fmt.Errorf("snapshot path equals live db path; refusing")
-	}
-	staged, runID, written, err := stageSnapshot(cmd.Context(), snapshotAbs, liveAbs, note)
+	staged, runID, written, err := stageSnapshot(cmd.Context(), snapshot, live, note)
 	if err != nil {
 		return 0, err
 	}
 	defer func() { _ = os.Remove(staged) }()
-
-	if !force {
-		// Try to open the live DB exclusively to detect a running
-		// agent / concurrent CLI. Skipped under --force so a stuck
-		// lockfile (or a deliberately overridden constraint) can
-		// be worked around. We split lock-contention from other
-		// errors (corruption, permission, invalid DB) so the
-		// "in use" hint isn't slapped on diagnostics it doesn't fit.
-		err := store.ProbeLiveDBExclusive(cmd.Context(), liveAbs)
-		if errors.Is(err, store.ErrLiveDBInUse) {
-			return 0, fmt.Errorf("%w (pass --force to skip this check after confirming nothing else holds the DB open)", err)
-		}
-		if err != nil {
-			return 0, fmt.Errorf("probe live db: %w", err)
+	if guard != nil {
+		if err := guard(live, staged); err != nil {
+			return 0, err
 		}
 	}
-
-	preRestore, err := preserveLiveDB(liveAbs)
+	preRestore, err := installIndex(staged, live)
 	if err != nil {
 		return 0, err
 	}
-
-	// The staged copy is beside the live DB, so the rename is atomic.
-	// preserveLiveDB has already moved the live DB and its sidecars aside,
-	// so no stale -wal can attach to the incoming snapshot.
-	// On failure, move the preserved DB back so the command doesn't strand
-	// the install with a missing live DB.
-	if err := os.Rename(staged, liveAbs); err != nil {
-		if preRestore != "" {
-			rollbackLiveDB(preRestore, liveAbs)
-		}
-		return 0, fmt.Errorf("replace live DB with snapshot: %w", err)
-	}
-	fmt.Fprintf(cmd.OutOrStdout(), "restored %s from %s\n", liveAbs, snapshotAbs)
+	fmt.Fprintf(cmd.OutOrStdout(), "restored %s from %s\n", live, snapshot)
 	if preRestore != "" {
 		fmt.Fprintf(cmd.OutOrStdout(), "preserved prior live DB at %s\n", preRestore)
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "recorded the installed index as run %d\n", runID)
 	return written, nil
+}
+
+// restorePaths are the file a restore replaces, behind any symbolic link, and
+// the snapshot's absolute path.
+func restorePaths(cmd *cobra.Command, cfg *config.Config, snapshotPath string) (live, snapshot string, err error) {
+	path, err := resolveDBPath(cmd, cfg)
+	if err != nil {
+		return "", "", err
+	}
+	file, err := store.IndexFile(path)
+	if err != nil {
+		return "", "", fmt.Errorf("resolve live db path: %w", err)
+	}
+	if live, err = filepath.Abs(file); err != nil {
+		return "", "", fmt.Errorf("resolve live db path: %w", err)
+	}
+	if snapshot, err = filepath.Abs(snapshotPath); err != nil {
+		return "", "", fmt.Errorf("resolve snapshot path: %w", err)
+	}
+	if behind, err := store.IndexFile(snapshot); err == nil && behind == live {
+		return "", "", fmt.Errorf("snapshot path equals live db path; refusing")
+	}
+	return live, snapshot, nil
+}
+
+// installIndex renames staged to live and keeps the index it replaces beside it,
+// at the returned path. When staged can't take the place, the old index goes
+// back. staged is on the same file system, so the rename is atomic.
+func installIndex(staged, live string) (preRestore string, err error) {
+	preRestore, err = preserveLiveDB(live)
+	if err != nil {
+		return "", err
+	}
+	if err := os.Rename(staged, live); err != nil {
+		if preRestore != "" {
+			rollbackLiveDB(preRestore, live)
+		}
+		return "", fmt.Errorf("replace live DB with snapshot: %w", err)
+	}
+	return preRestore, nil
 }
 
 // stageSnapshot checks that this binary can install the snapshot and prepares a

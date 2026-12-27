@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,11 +22,15 @@ import (
 	"github.com/mbertschler/squirrel/store"
 )
 
-const indexInUse = "another command works on this index: an offload, a destination reset, a db restore or a recover; wait until it has ended, or end its process, then run this command again"
+const (
+	indexOpen          = "another squirrel process has this index open: stop the agent, close the dashboard and the terminal interface, wait for or end any other command, then run this command again"
+	indexBeingReplaced = "a db restore or a recover replaces this index: wait until it has ended, then run this command again"
+)
 
 // heldOffload is an offload of the whole folder docs that stops at its first look at a
 // destination, with its locks taken and nothing freed yet.
 type heldOffload struct {
+	index  *store.Store
 	letGo  func()
 	done   chan struct{}
 	report offload.Report
@@ -57,7 +63,7 @@ func holdOffload(t *testing.T, cfgPath, dbPath string) *heldOffload {
 			return look(ctx, volume, files)
 		}
 	}
-	h := &heldOffload{letGo: sync.OnceFunc(func() { close(goOn) }), done: make(chan struct{})}
+	h := &heldOffload{index: s, letGo: sync.OnceFunc(func() { close(goOn) }), done: make(chan struct{})}
 	go func() {
 		defer close(h.done)
 		h.report, h.err = offload.Offload(ctx, s, vol.Path, offload.Options{
@@ -72,6 +78,14 @@ func holdOffload(t *testing.T, cfgPath, dbPath string) *heldOffload {
 		t.Fatalf("the offload ended before it looked: %v %+v", h.err, h.report)
 	}
 	return h
+}
+
+// close closes the index the offload's process has open.
+func (h *heldOffload) close(t *testing.T) {
+	t.Helper()
+	if err := h.index.Close(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func (h *heldOffload) finish(t *testing.T, freed int) {
@@ -108,20 +122,26 @@ func TestCommandsRefuseBesideAWorkingOffload(t *testing.T) {
 	m, db, snapshot := syncedMachine(t)
 	held := holdOffload(t, m.cfgPath, db)
 	config := []string{"--config", m.cfgPath}
-	commands := [][]string{
-		{"destination", "reset", "backup", "--yes"},
-		{"destination", "reset", "backup", "--yes", "--forget-offloaded"},
-		{"db", "restore", snapshot},
-		{"db", "restore", snapshot, "--force"},
-		{"recover", "--from", "backup", "--execute", "--yes"},
-		{"recover", "--from", "backup", "--execute", "--yes", "--force"},
+	refusals := map[string][][]string{
+		`refusing to reset "backup": an offload of volume "docs" is running, or another destination reset; wait until it has ended, or end its process, then run this command again`: {
+			{"destination", "reset", "backup", "--yes"},
+			{"destination", "reset", "backup", "--yes", "--forget-offloaded"},
+		},
+		indexOpen: {
+			{"db", "restore", snapshot},
+			{"db", "restore", snapshot, "--force"},
+			{"recover", "--from", "backup", "--execute", "--yes"},
+			{"recover", "--from", "backup", "--execute", "--yes", "--force"},
+		},
 	}
 	before := readFile(t, db)
 
-	for _, command := range commands {
-		out, err := runAnyway(append(config, command...))
-		if err == nil || !strings.HasSuffix(err.Error(), indexInUse) {
-			t.Errorf("%v = %v\n%s", command, err, out)
+	for want, commands := range refusals {
+		for _, command := range commands {
+			out, err := runAnyway(append(config, command...))
+			if err == nil || !strings.HasSuffix(err.Error(), want) {
+				t.Errorf("%v = %v\n%s", command, err, out)
+			}
 		}
 	}
 
@@ -133,10 +153,136 @@ func TestCommandsRefuseBesideAWorkingOffload(t *testing.T) {
 	}
 	runCLI(t, append(config, "destination", "reset", "backup", "--dry-run")...)
 	held.finish(t, 2)
-	out, err := runAnyway(append(config, "db", "restore", snapshot))
-	if err != nil {
-		t.Errorf("db restore once the offload has ended: %v\n%s", err, out)
+	out, err := runAnyway(append(config, "db", "restore", snapshot, "--force"))
+	if !errorEndsWith(err, indexOpen) {
+		t.Errorf("db restore while the offload's process has the index open = %v\n%s", err, out)
 	}
+	held.close(t)
+	runCLI(t, append(config, "db", "restore", snapshot, "--force")...)
+}
+
+func errorEndsWith(err error, want string) bool {
+	return err != nil && strings.HasSuffix(err.Error(), want)
+}
+
+// TestRestoreRefusesBesideAnOpenIndex: an agent, a dashboard, a terminal
+// interface and every command hold the index like the Store here does.
+func TestRestoreRefusesBesideAnOpenIndex(t *testing.T) {
+	m, db, snapshot := syncedMachine(t)
+	open, err := store.Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = open.Close() }()
+	config := []string{"--config", m.cfgPath}
+
+	for _, command := range [][]string{
+		{"db", "restore", snapshot},
+		{"db", "restore", snapshot, "--force"},
+		{"recover", "--from", "backup", "--execute", "--yes"},
+		{"recover", "--from", "backup", "--execute", "--yes", "--force"},
+	} {
+		out, err := runAnyway(append(config, command...))
+		if !errorEndsWith(err, indexOpen) {
+			t.Errorf("%v = %v\n%s", command, err, out)
+		}
+	}
+
+	if kept, _ := filepath.Glob(db + ".pre-restore-*"); len(kept) != 0 {
+		t.Errorf("an index was installed: %v", kept)
+	}
+	runCLI(t, append(config, "status")...)
+	if err := open.Close(); err != nil {
+		t.Fatal(err)
+	}
+	runCLI(t, append(config, "db", "restore", snapshot)...)
+}
+
+// TestNoCommandMakesAnIndexWhileOneIsInstalled takes the index away, as an
+// install does between its two renames, and holds the lock as db restore does.
+func TestNoCommandMakesAnIndexWhileOneIsInstalled(t *testing.T) {
+	m, db, snapshot := syncedMachine(t)
+	install, err := store.LockIndex(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = install.Close() }()
+	if err := os.Rename(db, db+".aside"); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, command := range [][]string{
+		{"status"},
+		{"volumes"},
+		{"query", "--duplicates"},
+		{"db", "check"},
+		{"index", "docs"},
+		{"sync"},
+		{"verify", "backup"},
+		{"offload", "docs", "."},
+		{"offload", "docs", ".", "--dry-run"},
+		{"destination", "reset", "backup", "--yes"},
+	} {
+		out, err := runAnyway(append([]string{"--config", m.cfgPath}, command...))
+		if !errorEndsWith(err, indexBeingReplaced) {
+			t.Errorf("%v = %v\n%s", command, err, out)
+		}
+		if _, err := os.Stat(db); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("%v made an index while another one is installed: %v", command, err)
+		}
+	}
+	for _, command := range [][]string{
+		{"db", "restore", snapshot},
+		{"db", "restore", snapshot, "--force"},
+	} {
+		out, err := runAnyway(append([]string{"--config", m.cfgPath}, command...))
+		if !errorEndsWith(err, indexOpen) {
+			t.Errorf("%v = %v\n%s", command, err, out)
+		}
+	}
+}
+
+// TestResetWorksBesideAnOpenIndex: an agent or a dashboard holds the index open
+// all the time.
+func TestResetWorksBesideAnOpenIndex(t *testing.T) {
+	m, db, _ := syncedMachine(t)
+	open, err := store.Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = open.Close() }()
+
+	runCLI(t, "--config", m.cfgPath, "destination", "reset", "backup", "--yes")
+}
+
+// TestResetRefusesBesideARunningSync: a mirror's push writes records of the
+// destination while it works.
+func TestResetRefusesBesideARunningSync(t *testing.T) {
+	m, db, _ := syncedMachine(t)
+	s, err := store.Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	push, err := s.LockSync("photos", "backup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reset := []string{"--config", m.cfgPath, "destination", "reset", "backup", "--yes"}
+
+	out, err := runAnyway(reset)
+
+	want := `refusing to reset "backup": a sync of volume "photos" to it is running; wait until it has ended, or end its process, then run this command again`
+	if err == nil || err.Error() != want {
+		t.Errorf("reset beside a sync = %v\n%s", err, out)
+	}
+	if counts, err := s.CountDestinationRecordedState(t.Context(), "backup"); err != nil || counts.RemotePaths != 4 {
+		t.Errorf("records after the refusal: %+v, %v; want all 4 copies", counts, err)
+	}
+	if err := push.Close(); err != nil {
+		t.Fatal(err)
+	}
+	runCLI(t, reset...)
 }
 
 // TestRestoreThroughASymlinkRefusesBesideAWorkingOffload: the offload opened the
@@ -151,84 +297,37 @@ func TestRestoreThroughASymlinkRefusesBesideAWorkingOffload(t *testing.T) {
 
 	for _, path := range []string{link, db} {
 		out, err := runAnyway([]string{"--config", m.cfgPath, "--db", path, "db", "restore", snapshot, "--force"})
-		if err == nil || !strings.HasSuffix(err.Error(), indexInUse) {
+		if !errorEndsWith(err, indexOpen) {
 			t.Errorf("db restore --db %s = %v\n%s", path, err, out)
 		}
 	}
 	held.finish(t, 2)
 }
 
-// TestCommandsRefuseBesideACommandThatHoldsTheIndex holds the lock as db
-// restore does.
-func TestCommandsRefuseBesideACommandThatHoldsTheIndex(t *testing.T) {
+// TestRestoreThroughASymlinkReplacesTheFile: the link stays a link, and the
+// old index is kept beside the file.
+func TestRestoreThroughASymlinkReplacesTheFile(t *testing.T) {
 	m, db, snapshot := syncedMachine(t)
-	install, err := store.LockIndex(db)
-	if err != nil {
-		t.Fatal(err)
+	link := filepath.Join(m.root, "link.db")
+	if err := os.Symlink(db, link); err != nil {
+		t.Skipf("no symlinks here: %v", err)
 	}
-	defer func() { _ = install.Close() }()
 
-	for _, command := range [][]string{
-		{"offload", "docs", "."},
-		{"destination", "reset", "backup", "--yes"},
-		{"db", "restore", snapshot},
-	} {
-		out, err := runAnyway(append([]string{"--config", m.cfgPath}, command...))
-		if err == nil || !strings.HasSuffix(err.Error(), indexInUse) {
-			t.Errorf("%v = %v\n%s", command, err, out)
-		}
+	runCLI(t, "--config", m.cfgPath, "--db", link, "db", "restore", snapshot)
+
+	wantLinkTo(t, link, db)
+	if kept, _ := filepath.Glob(db + ".pre-restore-*"); len(kept) == 0 {
+		t.Error("the old index is not beside the file")
 	}
-	runCLI(t, "--config", m.cfgPath, "offload", "docs", ".", "--dry-run")
 }
 
-// onFirstWrite runs do before it keeps the first bytes written to it.
-type onFirstWrite struct {
-	bytes.Buffer
-	do   func()
-	done bool
-}
-
-func (w *onFirstWrite) Write(p []byte) (int, error) {
-	if !w.done {
-		w.done = true
-		w.do()
+func wantLinkTo(t *testing.T, link, target string) {
+	t.Helper()
+	if got, err := os.Readlink(link); err != nil || got != target {
+		t.Errorf("%s links to %q, %v; want %q", link, got, err, target)
 	}
-	return w.Buffer.Write(p)
-}
-
-// TestOpenedBeforeAnInstallRefuses installs an index while the command warns
-// about an undeclared folder, which is after it opened the index and before it
-// takes a lock.
-func TestOpenedBeforeAnInstallRefuses(t *testing.T) {
-	for _, command := range [][]string{
-		{"offload", "docs", "."},
-		{"destination", "reset", "backup", "--yes"},
-	} {
-		t.Run(command[0], func(t *testing.T) {
-			m, _, snapshot := syncedMachine(t)
-			undeclared := writeCheckConfig(t, strings.Replace(string(readFile(t, m.cfgPath)), "[volumes.photos]", "[volumes.other]", 1))
-			warnings := &onFirstWrite{do: func() {
-				runCLI(t, "--config", m.cfgPath, "db", "restore", snapshot)
-			}}
-			var out bytes.Buffer
-			root := newRootCmd()
-			root.SetOut(&out)
-			root.SetErr(warnings)
-			root.SetArgs(append([]string{"--config", undeclared}, command...))
-
-			err := root.Execute()
-
-			if err == nil || !strings.Contains(err.Error(), "the index was replaced, run the command again") {
-				t.Errorf("%v = %v\n%s%s", command, err, out.String(), warnings.String())
-			}
-			if !warnings.done {
-				t.Fatal("no warning, so no index was installed")
-			}
-			for _, rel := range []string{"a.txt", "sub/b.txt"} {
-				readFile(t, filepath.Join(m.path("docs"), rel))
-			}
-			runCLI(t, "--config", m.cfgPath, "offload", "docs", ".")
-		})
+	if info, err := os.Lstat(target); err != nil || !info.Mode().IsRegular() {
+		t.Errorf("%s is not the index file: %v", target, err)
 	}
 }
 
@@ -301,7 +400,7 @@ func TestAKilledOffloadBlocksNothing(t *testing.T) {
 		t.Fatalf("helper said %q, %v", lines.Text(), lines.Err())
 	}
 	restore := []string{"--config", m.cfgPath, "db", "restore", snapshot}
-	if _, err := runCLIExpectErr(t, restore...); !strings.HasSuffix(err.Error(), indexInUse) {
+	if _, err := runCLIExpectErr(t, restore...); !errorEndsWith(err, indexOpen) {
 		t.Fatalf("db restore beside the process = %v", err)
 	}
 
@@ -312,7 +411,7 @@ func TestAKilledOffloadBlocksNothing(t *testing.T) {
 
 	runCLI(t, "--config", m.cfgPath, "offload", "photos", ".")
 	runCLI(t, "--config", m.cfgPath, "destination", "reset", "backup", "--yes", "--forget-offloaded")
-	runCLI(t, restore...)
+	runCLI(t, append(restore, "--force")...)
 }
 
 func TestRestoreOfADamagedOrMissingIndex(t *testing.T) {
@@ -338,8 +437,12 @@ func TestRestoreOfADamagedOrMissingIndex(t *testing.T) {
 				_ = os.Remove(db + suffix)
 			}
 			damage(t, db)
+			target, linked := os.Readlink(db)
 			runCLI(t, "--config", m.cfgPath, "db", "restore", snapshot, "--force")
 			runCLI(t, "--config", m.cfgPath, "db", "check")
+			if linked == nil {
+				wantLinkTo(t, db, target)
+			}
 		})
 	}
 }

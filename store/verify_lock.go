@@ -38,9 +38,10 @@ func (s *Store) lockBeside(name string) (lock io.Closer, held bool, err error) {
 }
 
 // lockFile is lockBeside for the lock file at path. A shared lock holds beside
-// other shared ones.
+// other shared ones. Read access is enough to lock, so a lock file another user
+// made locks too.
 func lockFile(path string, shared bool) (lock io.Closer, held bool, err error) {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o644)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDONLY, 0o644)
 	if err != nil {
 		return nil, false, err
 	}

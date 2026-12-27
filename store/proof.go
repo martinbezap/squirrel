@@ -94,7 +94,7 @@ func leaveAsOneFile(ctx context.Context, db *sql.DB) error {
 // UpgradeIndexCopy brings the index at path, a copy nothing else has open, up
 // to SchemaVersion in place.
 func UpgradeIndexCopy(path string) error {
-	s, err := OpenWithOptions(path, OpenOptions{DisablePreMigrationBackup: true})
+	s, err := openUnlocked(path, OpenOptions{DisablePreMigrationBackup: true})
 	if err != nil {
 		return fmt.Errorf("upgrade the index copy: %w", err)
 	}

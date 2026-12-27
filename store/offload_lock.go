@@ -7,7 +7,7 @@ import (
 )
 
 // ErrOffloadRunning reports that another holder has the folder's offload lock.
-var ErrOffloadRunning = errors.New("an offload of this folder is already running")
+var ErrOffloadRunning = errors.New("an offload of this folder is already running, or a destination reset, which holds every folder")
 
 // LockOffload reserves a volume's folder for one offload until the returned
 // lock is closed or the process ends, however it ends. It returns
