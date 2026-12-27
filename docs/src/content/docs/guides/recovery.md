@@ -238,7 +238,9 @@ the destination holds and how old each is, then prints the whole plan — which
 snapshot it would install, which volumes it would restore, which peers need
 re-pairing — and stops. Run it as often as you like while deciding.
 
-When the plan is right, mount the disks your volumes live on and run:
+When the plan is right, mount the disks your volumes live on, and stop the agent
+and the terminal interface: `recover --execute` and `db restore` refuse, with
+`--force` too, while anything else has the index open. Then run:
 
 ```
 squirrel recover --from cloudbox --execute
@@ -263,7 +265,11 @@ Each phase asks before it acts:
    from phase 1, with its own run row. In a folder that already holds the
    volume's files, files that differ are replaced, also edits which no sync has
    carried yet. The old versions move to `.squirrel-restore-history/run-<id>/`,
-   and each report says how many.
+   and each report says how many. A folder comes back only at the path the index
+   has, which no command changes. To have it elsewhere, as on a new machine whose
+   disks have other paths, leave `path` as it was, create the new folder, and make
+   the old path a link to it with the `ln -s` command the refusal prints. Create
+   the folder above the old path first if it is missing.
 3. **Re-pair the peers.** Squirrel prints the [`agent cert`](/squirrel/reference/cli/#squirrel-agent)
    and [`node pair`](/squirrel/reference/cli/#squirrel-node) commands for each
    peer. Pairing writes to *both* machines and needs the peer reachable and
@@ -298,7 +304,11 @@ restored as missing and uploads that index, and `recover` then leaves them out.
 If that happened, pass `--snapshot` with a snapshot taken before the failed run,
 while the destination still holds one.
 If a file can't be brought back at all, restore the rest and then run
-`squirrel index`, which records that file as missing.
+`squirrel index`, which records it as missing unless it is offloaded. A file you
+gave a [tombstone](/squirrel/reference/cli/#squirrel-tombstone) can't come back,
+so `recover` ends with this error every time. Once it names only such files, run
+`squirrel index` and the commands of phase 3 yourself, then
+[renew the proof](#renew-the-proof-before-you-offload).
 
 ### Offloaded files the new index would forget
 
@@ -353,8 +363,8 @@ A root per machine is simpler. With a shared one:
   files stay on disk from the first run.
 - On a mirror both folders come back at once, because a restore reads the mirrored
   files when the index has no record of them.
-- Afterwards this machine can't push both folders to the shared root: a sync of
-  one of them is refused. Give that folder a destination with a root of its own.
+- Afterwards a sync of one of the folders to the shared root is refused, and the
+  message names both ways out.
 
 ### Renew the proof before you offload
 
@@ -383,8 +393,10 @@ A loss that a `verify clear-alarm` covered, of an object, a pack or a mirror cop
 counts as new again: one that is still gone raises the alarm. `squirrel verify
 clear-alarm <name>` ends it once the `verify` above has named it again.
 
-Every [tombstone](/squirrel/reference/cli/#squirrel-tombstone) ends too. An
-offloaded file that no check proves a copy of then needs one again.
+Every [tombstone](/squirrel/reference/cli/#squirrel-tombstone) ends too. Until
+you renew, an offloaded file can count as having no proven copy: a `verify` of a
+disk that holds it ends that, as does its machine's row above. A file you had
+accepted as gone then needs its tombstone again.
 
 For a machine, keep that order. It may hold newer versions than the installed
 index, and a sync without the restore and the index first can put older ones

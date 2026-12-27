@@ -11,7 +11,9 @@ squirrel restore pictures --from nas
 squirrel restore pictures --from nas --to /tmp/pictures-restore
 ```
 
-It takes exactly one positional argument — the **volume name**.
+It takes exactly one positional argument, the **volume name**, and brings back the
+whole folder. For one file, restore with `--to` into an empty folder and copy it
+from there.
 
 A restore brings back every path the index records as `present` or `offloaded`,
 that is removed here to free up space.
@@ -101,7 +103,8 @@ no receipt names has nothing to be checked against (see [Mirrors](#mirrors)).
 
 Every restored file lands through a temporary file beside its path, which is
 flushed and then renamed over it, so a restore that stops halfway never leaves a
-truncated file behind.
+truncated file behind. A restored file doesn't get its
+[old permissions](/squirrel/start/hub-and-laptop/#what-a-copy-doesnt-keep) back.
 
 Two names the target disk holds as one file, such as `Photo.jpg` and
 `photo.jpg` on a disk that ignores case, can't both be restored there: restore
@@ -134,8 +137,11 @@ When a restore into the volume's folder fails or is interrupted, run it again
 with `--in-place`. Until then keep the agent stopped and don't run
 `squirrel index` and then `squirrel sync`, which would record the files not yet
 restored as `missing`. If a file can't be brought back at all, restore the rest
-and then run `squirrel index`, which records that file as missing. The command
-says both.
+and then run `squirrel index`, which records it as missing unless it is
+offloaded. A file with a [tombstone](/squirrel/reference/cli/#squirrel-tombstone)
+ends the restore with this error every time. Once it names only files that
+`squirrel tombstone <folder>` lists as gone forever, the rest is back: run
+`squirrel index` and carry on.
 
 ## Mirrors
 
