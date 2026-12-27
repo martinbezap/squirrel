@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/mbertschler/squirrel/offload"
 	"github.com/mbertschler/squirrel/store"
@@ -22,6 +21,7 @@ func TestSyncSendsOnlyWhatTheDiskHolds(t *testing.T) {
 	cases := map[string]struct {
 		change func(t *testing.T, abs string)
 		sent   bool
+		empty  bool
 	}{
 		"deleted":               {change: remove},
 		"an older copy":         {change: func(t *testing.T, abs string) { writeFile(t, abs, firstVersion) }},
@@ -34,10 +34,10 @@ func TestSyncSendsOnlyWhatTheDiskHolds(t *testing.T) {
 				t.Fatal(err)
 			}
 		}},
-		"only its time changed": {sent: true, change: func(t *testing.T, abs string) {
-			if err := os.Chtimes(abs, time.Time{}, time.Now().Add(time.Hour)); err != nil {
-				t.Fatal(err)
-			}
+		"only its time changed":                {sent: true, change: touch},
+		"indexed empty, only its time changed": {empty: true, sent: true, change: touch},
+		"indexed empty, has content now": {empty: true, change: func(t *testing.T, abs string) {
+			writeFile(t, abs, "written after the index")
 		}},
 		"appended to": {sent: true, change: func(t *testing.T, abs string) { writeFile(t, abs, secondVersion+" and more") }},
 	}
@@ -45,7 +45,11 @@ func TestSyncSendsOnlyWhatTheDiskHolds(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			p := newDroppedPair(t)
 			p.send(t, firstVersion)
-			p.edit(t, secondVersion)
+			indexed := secondVersion
+			if tc.empty {
+				indexed = ""
+			}
+			p.edit(t, indexed)
 			tc.change(t, filepath.Join(p.laptopVol.Path, droppedPath))
 			durable := p.durableOnHub(t)
 
@@ -57,7 +61,7 @@ func TestSyncSendsOnlyWhatTheDiskHolds(t *testing.T) {
 				if rep.Status != store.RunStatusSuccess {
 					t.Fatalf("sync = %q %+v, want success", rep.Status, rep.Transfer)
 				}
-				p.requireHubHolds(t, secondVersion)
+				p.requireHubHolds(t, indexed)
 				return
 			}
 			p.requireHubHolds(t, firstVersion)

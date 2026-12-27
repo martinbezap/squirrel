@@ -39,9 +39,10 @@ by path:
   what is on disk, and only a clean verify advances durability.
 
 A sync to a machine sends a file only when this disk holds it as indexed: with
-the indexed size and time, or starting with the indexed content. A file that is
-missing or changed, after a lost disk, an older index or an interrupted restore,
-is left out before anything is sent, so the receiver keeps what it holds. The
+the indexed size and time, or starting with the indexed content, which for a
+file indexed as empty means still empty. A file that is missing or changed, after
+a lost disk, an older index or an interrupted restore, is left out before
+anything is sent, so the receiver keeps what it holds. The
 run ends **partial** and names it. Run `squirrel index <folder>` when you
 changed or deleted it on purpose, and
 `squirrel restore <folder> --from <machine> --in-place` when it should be there.

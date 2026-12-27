@@ -447,8 +447,9 @@ func (d *nodeSyncDriver) phasePlan() (syncproto.PlanResponse, error) {
 }
 
 // leaveOut reports whether this disk can't deliver e: no regular file there
-// has the indexed size and time, or starts with the indexed bytes. It names
-// such a file as failed, and the receiver keeps what it holds at the path.
+// has the indexed size and time, or starts with the indexed bytes, where no
+// bytes match an empty file alone. It names such a file as failed, and the
+// receiver keeps what it holds at the path.
 func (d *nodeSyncDriver) leaveOut(e syncproto.IndexEntry) bool {
 	if d.ctx.Err() != nil {
 		return true
@@ -458,7 +459,7 @@ func (d *nodeSyncDriver) leaveOut(e syncproto.IndexEntry) bool {
 		if fi.Size() == e.SizeBytes && fi.ModTime().UnixNano() == e.MtimeNs {
 			return false
 		}
-		if digest, err := hashLocalPrefix(abs, e.SizeBytes); err == nil && hex.EncodeToString(digest) == e.Blake3Hex {
+		if digest, err := hashLocalPrefix(abs, e.SizeBytes); err == nil && hex.EncodeToString(digest) == e.Blake3Hex && (e.SizeBytes > 0 || fi.Size() == 0) {
 			return false
 		}
 	}
