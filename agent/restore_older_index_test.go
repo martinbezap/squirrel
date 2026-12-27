@@ -58,7 +58,7 @@ func TestRestoreAfterAnOlderIndexKeepsAnEditIndexedSince(t *testing.T) {
 		t.Fatalf("restore = (%+v, %v)", rep.Transfer, err)
 	}
 	requireContent(t, text, "draft 0")
-	requireOtherOnHubWarning(t, rep, `1 path(s)`, `"text"`)
+	requireOtherOnHubWarning(t, rep)
 }
 
 // TestRestoreWithAnIndexBuiltAnewKeepsAnEdit pins that an index which was never
@@ -86,7 +86,7 @@ func TestRestoreWithAnIndexBuiltAnewKeepsAnEdit(t *testing.T) {
 		t.Fatalf("restore = (%+v, %v)", rep.Transfer, err)
 	}
 	requireContent(t, text, "draft 4, the newest")
-	requireOtherOnHubWarning(t, rep, `1 path(s)`, `"text"`)
+	requireOtherOnHubWarning(t, rep)
 }
 
 // TestRestoreAfterAnOlderIndexBringsBackAFileIndexedAsMissing pins that an index
@@ -159,7 +159,7 @@ func TestRestoreAfterAnOlderIndexWarnsAboutAVersionFromElsewhere(t *testing.T) {
 				t.Fatalf("restore = (%+v, %v)", rep.Transfer, err)
 			}
 			requireContent(t, filepath.Join(p.laptopVol.Path, "text"), "draft B")
-			requireOtherOnHubWarning(t, rep, `1 path(s)`, `"text"`)
+			requireOtherOnHubWarning(t, rep)
 		})
 	}
 }
@@ -207,7 +207,7 @@ func TestRestoreKeepsTheVersionAnotherMachineReplaced(t *testing.T) {
 		t.Fatalf("restore = (%+v, %v)", rep, err)
 	}
 	requireContent(t, filepath.Join(p.laptopVol.Path, "text"), "version 2")
-	requireOtherOnHubWarning(t, rep, `1 path(s)`, `"text"`)
+	requireOtherOnHubWarning(t, rep)
 }
 
 // TestRestoreKeepsAnEditTheMachineNeverGot pins that a version indexed after
@@ -287,10 +287,12 @@ func TestRestoreFromAMachineSaysWhatItReplaced(t *testing.T) {
 	}
 }
 
-func requireOtherOnHubWarning(t *testing.T, rep squirrelsync.Report, count, names string) {
+// requireOtherOnHubWarning asserts the warning that names text as the one path
+// where the hub holds other content.
+func requireOtherOnHubWarning(t *testing.T, rep squirrelsync.Report) {
 	t.Helper()
 	all := strings.Join(rep.Warnings, "\n")
-	for _, want := range []string{"hub holds other content", count, names, "this index's version was taken", "on the disk of hub"} {
+	for _, want := range []string{"hub holds other content", "1 path(s)", `"text"`, "this index's version was taken", "on the disk of hub"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("warnings = %q, want %q in them", rep.Warnings, want)
 		}
