@@ -24,6 +24,9 @@ func TestCLITombstoneUnclearWhileAMachineOutsideTheConfigMayHoldTheFile(t *testi
 			requireLacks(t, out, "gone forever")
 			requireContains(t, f.run("tombstone", "pics", "--yes"), "No file of pics got a tombstone.")
 			requireContains(t, f.fails("status"), "overall: amber")
+
+			requireContains(t, f.run("tombstone", "pics", "a.txt", "--yes"), "1 offloaded file of pics has a tombstone now:")
+			requireContains(t, f.run("tombstone", "pics"), "1 offloaded file of pics is gone forever:")
 		})
 	}
 }
@@ -139,4 +142,17 @@ func TestCLITombstoneAndALostPack(t *testing.T) {
 			wantContains(t, runCLI(t, "--config", m.cfgPath, "tombstone", "docs", "--yes"), tc.says)
 		})
 	}
+}
+
+// A tombstone for the only copy a machine lost ends that machine's alarm, and
+// the next check turns status green.
+func TestCLITombstoneEndsTheAlarmOfAMachine(t *testing.T) {
+	f := newHubFixture(t)
+	f.free("a.txt")
+	f.hubRemoves("a.txt")
+	f.fails("verify", "nas")
+
+	requireContains(t, f.run("tombstone", "pics", "--yes"), "nas is no longer in alarm")
+	f.run("verify", "nas")
+	wantGoneFile(t, f.run("status"))
 }
