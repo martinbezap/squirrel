@@ -176,3 +176,9 @@ func TestStateLabel(t *testing.T) {
 		}
 	}
 }
+
+func TestHumanAgeOfATimeInTheFuture(t *testing.T) {
+	if got := HumanAge(-30 * 24 * time.Hour); got != "0s" {
+		t.Errorf("HumanAge = %q, want 0s", got)
+	}
+}

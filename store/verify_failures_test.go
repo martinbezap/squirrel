@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"testing"
+	"time"
 )
 
 type recordedPass struct {
@@ -152,6 +153,25 @@ func TestStandingVerifyFailuresOfOverlappingPasses(t *testing.T) {
 		endVerifyPass(t, s, third, "disk", clean)
 		wantStanding(t, s, "reason partial")
 	})
+}
+
+// A failure that a clock ahead dated later than the good pass recorded after it
+// is ended by that pass.
+func TestStandingVerifyFailuresDatedAhead(t *testing.T) {
+	s := openTestStore(t)
+	runID := beginVerifyPass(t, s)
+	endVerifyPass(t, s, runID, "disk", recordedPass{lostObject, RunStatusPartial})
+	if _, err := s.db.ExecContext(context.Background(), `UPDATE runs_audit SET at_ns = at_ns + ?1 WHERE run_id = ?2`,
+		int64(30*24*time.Hour), runID); err != nil {
+		t.Fatalf("date the failure ahead: %v", err)
+	}
+	wantStanding(t, s, "reason partial")
+
+	recordVerifyPass(t, s, "disk", recordedPass{partialRead, RunStatusSuccess})
+	wantStanding(t, s, "reason partial")
+
+	recordVerifyPass(t, s, "disk", recordedPass{fullPass, RunStatusSuccess})
+	wantStanding(t, s, "")
 }
 
 // The agent's start marks every running pass aborted, also one that goes on to

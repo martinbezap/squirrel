@@ -156,7 +156,7 @@ func newSchedulerFixture(t *testing.T, vols ...*config.Volume) *schedulerFixture
 		t.Fatalf("agent.New: %v", err)
 	}
 	// Anchor the fake clock to wall-now so the timestamps store.NowNs()
-	// stamps into the runs table line up with the elapsedSince math
+	// stamps into the runs table line up with the cadence math
 	// the scheduler does against this clock. Tests advance via
 	// fakeClock.Add; production reads time.Now.
 	clock := newFakeClock(time.Now())
