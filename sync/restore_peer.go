@@ -2,6 +2,7 @@ package sync
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -133,8 +134,9 @@ func restorablePath(rel string) bool {
 
 // selectFiles picks from the machine's list. A folder new to this index takes
 // all of it. Any other takes what the index has as present or offloaded, and
-// the files this machine brought there whose content the index has never seen,
-// also in place of an older version: after a recovery from an older index those
+// the files this machine brought there which are newer than the index knows:
+// content it has never seen, or other content than a present row which stood
+// unchanged at the last push there. After a recovery from an older index those
 // are the newer ones. The rest of the list is named in a warning.
 func (pr *peerRestore) selectFiles(ctx context.Context, rep *Report, listed []listedFile) ([]peerFile, error) {
 	var wanted []peerFile
@@ -152,6 +154,10 @@ func (pr *peerRestore) selectFiles(ctx context.Context, rep *Report, listed []li
 	for _, r := range rows {
 		at[r.Path] = len(wanted)
 		wanted = append(wanted, peerFile{rel: r.Path, digest: r.Blake3, size: r.SizeBytes, mtimeNs: r.MtimeNs})
+	}
+	pushed, err := pr.store.LastSuccessfulWholeVolumePushRunID(ctx, pr.run.volID, rep.Destination, store.PushToPeer)
+	if err != nil {
+		return nil, err
 	}
 	var leftOut []string
 	for _, f := range listed {
@@ -171,6 +177,13 @@ func (pr *peerRestore) selectFiles(ctx context.Context, rep *Report, listed []li
 			leftOut = append(leftOut, f.rel)
 		case !bytes.Equal(f.digest, wanted[i].digest):
 			wanted[i].otherThere = true
+			row, err := pr.store.GetByPath(ctx, pr.run.volID, f.rel)
+			if err != nil {
+				return nil, err
+			}
+			if f.delivered && row.Status == store.StatusPresent && cmp.Or(row.StatusChangedRunID.Int64, row.FirstSeenRunID) <= pushed {
+				wanted[i] = f.peerFile
+			}
 		}
 	}
 	warnLeftOut(rep, leftOut)
