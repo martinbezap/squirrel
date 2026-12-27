@@ -40,7 +40,7 @@ type verifyJudge struct {
 func (j verifyJudge) apply(ctx context.Context, vs *VolumeStatus) error {
 	for i := range vs.Targets {
 		t := &vs.Targets[i]
-		failure, found, err := j.against(ctx, t.Name, vs.volumeID)
+		failure, found, err := j.against(ctx, t.Name, *vs)
 		if err != nil {
 			return err
 		}
@@ -56,7 +56,7 @@ func (j verifyJudge) apply(ctx context.Context, vs *VolumeStatus) error {
 		if p.SyncTarget || p.Required {
 			continue
 		}
-		failure, found, err := j.against(ctx, p.Name, vs.volumeID)
+		failure, found, err := j.against(ctx, p.Name, *vs)
 		if err != nil {
 			return err
 		}
@@ -71,7 +71,7 @@ func (j verifyJudge) apply(ctx context.Context, vs *VolumeStatus) error {
 // against returns what stands against the destination for the volume: a
 // standing failure, or else a check overdue. It takes the destinations this
 // config can run `verify` on, so the command the surfaces name always works.
-func (j verifyJudge) against(ctx context.Context, name string, volumeID int64) (VerifyFailure, bool, error) {
+func (j verifyJudge) against(ctx context.Context, name string, vs VolumeStatus) (VerifyFailure, bool, error) {
 	destination := j.cfg.Destinations[name]
 	if destination == nil || !destination.Verifiable() {
 		return VerifyFailure{}, false, nil
@@ -79,7 +79,7 @@ func (j verifyJudge) against(ctx context.Context, name string, volumeID int64) (
 	line := VerifyFailure{Destination: name, Mirror: destination.Layout == config.LayoutMirror}
 	failure, failed := j.history.Standing[name]
 	if !failed {
-		overdue, err := j.overdue(ctx, &line, volumeID)
+		overdue, err := j.overdue(ctx, &line, vs)
 		return line, overdue, err
 	}
 	line.Ago = j.now.Sub(time.Unix(0, failure.RecordedAtNs))
@@ -90,9 +90,8 @@ func (j verifyJudge) against(ctx context.Context, name string, volumeID int64) (
 // overdue reports whether the destination holds a freed file of the volume and
 // verify_warn_after has passed since the last successful check, or since the
 // volume's first sync there where that is later, and fills line accordingly.
-// The search for a freed file comes last: it alone grows with the volume.
-func (j verifyJudge) overdue(ctx context.Context, line *VerifyFailure, volumeID int64) (bool, error) {
-	synced, err := j.store.FirstSyncEndedAfter(ctx, volumeID, line.Destination, j.history.Reset[line.Destination])
+func (j verifyJudge) overdue(ctx context.Context, line *VerifyFailure, vs VolumeStatus) (bool, error) {
+	synced, err := j.store.FirstSyncEndedAfter(ctx, vs.volumeID, line.Destination, j.history.Reset[line.Destination])
 	if store.IsNotFound(err) {
 		return false, nil
 	}
@@ -101,12 +100,8 @@ func (j verifyJudge) overdue(ctx context.Context, line *VerifyFailure, volumeID 
 	}
 	checked, ever := j.history.Checked[line.Destination]
 	limit := j.cfg.VerifyWarnAfter(line.Destination)
-	if j.within(limit, synced) || j.within(limit, checked) {
+	if j.within(limit, synced) || j.within(limit, checked) || !vs.holdsFreed[line.Destination] {
 		return false, nil
-	}
-	holds, err := j.store.DestinationHoldsFreedFile(ctx, volumeID, line.Destination)
-	if err != nil || !holds {
-		return false, err
 	}
 	line.Overdue, line.NeverChecked = true, !ever
 	if ever {

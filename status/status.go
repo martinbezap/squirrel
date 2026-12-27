@@ -260,12 +260,15 @@ type VolumeStatus struct {
 	// now"). Offload.Applicable is false for a volume with no offload
 	// policy.
 	Offload OffloadReadiness
+	// pending is set without a current count of the volume's files.
+	pending    bool
+	holdsFreed map[string]bool
 }
 
 // Level is the worst level across the volume's targets and fleet places,
 // escalated to amber when the volume has never been indexed, its folder is
-// not the one that was indexed, or a verify failure stands. A volume whose
-// offload count is pending is never green.
+// not the one that was indexed, or a verify failure stands. A volume without a
+// current count of its files is never green.
 func (v VolumeStatus) Level() Level {
 	l := LevelNeutral
 	if !v.Indexed || v.folderLost() || len(v.VerifyFailures) > 0 {
@@ -277,7 +280,7 @@ func (v VolumeStatus) Level() Level {
 	for _, p := range v.Fleet {
 		l = worst(l, p.Level)
 	}
-	if v.Offload.Pending && l == LevelOK {
+	if v.pending && l == LevelOK {
 		return LevelNeutral
 	}
 	return l

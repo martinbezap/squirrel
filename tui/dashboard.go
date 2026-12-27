@@ -38,8 +38,11 @@ type dashboardModel struct {
 	loadErr     error
 	agentStatus agentStatus
 
+	// counter is the store the counts read, store itself unless Run gave it a
+	// connection of its own.
+	counter *store.Store
 	// Never nil, which would make status count on the spot.
-	tallies         map[string]status.OffloadReadiness
+	counts          map[string]status.Counts
 	countedAt       time.Time
 	counting        bool
 	countErr        error
@@ -51,20 +54,21 @@ type dashboardModel struct {
 // what changes without a run, such as the key file.
 const countRefreshTicks = 15
 
-// tallyLifetime outlasts the pause and a count on a large folder, and ends a
-// count left over from before the screen was away or the machine asleep, by the
-// wall clock, which runs on through a sleep.
-const tallyLifetime = time.Minute
+// staleAfter outlasts the pause and a count on a large folder, and ends what is
+// left over from before the screen was away or the machine asleep, by the wall
+// clock, which runs on through a sleep. Nothing older reads as current.
+const staleAfter = time.Minute
 
-// A count runs the gate over every present file, so countTimeout is far longer
-// than a fetch gets.
+// A count reads every file, so countTimeout is far longer than a fetch gets.
 const countTimeout = 5 * time.Minute
 
 // dashboardData is the snapshot rendered by the dashboard. Built fresh on
 // each tick — there is no incremental update path, since the queries are
 // trivial and the resulting struct is small.
 type dashboardData struct {
-	now        time.Time
+	now time.Time
+	// asOf is when the oldest of the facts was read, the counts among them.
+	asOf       time.Time
 	volumes    []store.Volume
 	activeRuns []store.Run
 	recentRuns []store.Run
@@ -90,8 +94,8 @@ type dashboardDataMsg struct {
 }
 
 type dashboardCountMsg struct {
-	tallies map[string]status.OffloadReadiness
-	err     error
+	counts map[string]status.Counts
+	err    error
 }
 
 type agentStatus struct {
@@ -103,7 +107,7 @@ type agentStatus struct {
 type agentStatusMsg agentStatus
 
 func newDashboardModel(s *store.Store, cfg *config.Config) *dashboardModel {
-	return &dashboardModel{store: s, cfg: cfg, tallies: map[string]status.OffloadReadiness{}}
+	return &dashboardModel{store: s, counter: s, cfg: cfg, counts: map[string]status.Counts{}}
 }
 
 // attachClient is called by the root model after construction so the
@@ -113,7 +117,7 @@ func (m *dashboardModel) attachClient(c *agentClient) { m.client = c }
 
 // Init counts after the fetch, so that the first screen waits for no count.
 func (m *dashboardModel) Init() tea.Cmd {
-	return tea.Batch(tea.Sequence(m.fetchData(), m.countOffload()), m.probeAgent())
+	return tea.Batch(tea.Sequence(m.fetchData(), m.countFiles()), m.probeAgent())
 }
 
 func (m *dashboardModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -124,7 +128,7 @@ func (m *dashboardModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tickMsg:
 		var count tea.Cmd
 		if m.ticksSinceCount++; m.runsChanged || m.ticksSinceCount >= countRefreshTicks {
-			count = m.countOffload()
+			count = m.countFiles()
 		}
 		return m, tea.Batch(m.fetchData(), count, m.probeAgent())
 	case dashboardDataMsg:
@@ -150,12 +154,15 @@ func (m *dashboardModel) View() string {
 	if !m.loaded && m.loadErr == nil {
 		return styleMuted.Render("loading…")
 	}
+	var sections []string
 	if m.loadErr != nil {
-		return styleErr.Render(fmt.Sprintf("dashboard error: %v", m.loadErr))
+		failure := styleErr.Render(fmt.Sprintf("dashboard error: %v", m.loadErr))
+		if time.Now().Round(0).Sub(m.data.asOf) >= staleAfter {
+			return failure
+		}
+		sections = append(sections, failure)
 	}
-	sections := []string{
-		m.renderAgentBlock(),
-	}
+	sections = append(sections, m.renderAgentBlock())
 	if drift := m.renderConfigDrift(); drift != "" {
 		sections = append(sections, drift)
 	}
@@ -328,7 +335,7 @@ func (m *dashboardModel) renderCoverage() string {
 	}
 	blocks := []string{header}
 	if m.countErr != nil {
-		blocks = append(blocks, styleErr.Render(fmt.Sprintf("counting what offload would free failed: %v", m.countErr)))
+		blocks = append(blocks, styleErr.Render(fmt.Sprintf("counting the files failed: %v", m.countErr)))
 	}
 	for _, v := range vols {
 		blocks = append(blocks, m.renderVolumeCoverage(v))
@@ -487,24 +494,29 @@ func (m *dashboardModel) volumeName(id sql.NullInt64) string {
 }
 
 func (m *dashboardModel) fetchData() tea.Cmd {
-	tallies := m.currentTallies()
+	counts, countedAt := m.currentCounts()
 	return func() tea.Msg {
 		// Use a tight per-fetch deadline so a stuck DB doesn't freeze the UI.
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		data, err := loadDashboardData(ctx, m.store, m.cfg, tallies)
+		data, err := loadDashboardData(ctx, m.store, m.cfg, counts)
+		data.asOf = time.Now().Round(0)
+		if len(counts) > 0 {
+			data.asOf = countedAt
+		}
 		return dashboardDataMsg{data: data, err: err}
 	}
 }
 
-func (m *dashboardModel) currentTallies() map[string]status.OffloadReadiness {
-	if time.Now().Round(0).Sub(m.countedAt) >= tallyLifetime {
-		return map[string]status.OffloadReadiness{}
+// currentCounts is the last count and when it was taken, or none once it got old.
+func (m *dashboardModel) currentCounts() (map[string]status.Counts, time.Time) {
+	if time.Now().Round(0).Sub(m.countedAt) >= staleAfter {
+		return map[string]status.Counts{}, time.Time{}
 	}
-	return m.tallies
+	return m.counts, m.countedAt
 }
 
-func (m *dashboardModel) countOffload() tea.Cmd {
+func (m *dashboardModel) countFiles() tea.Cmd {
 	if m.counting || m.cfg == nil {
 		return nil
 	}
@@ -512,15 +524,8 @@ func (m *dashboardModel) countOffload() tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), countTimeout)
 		defer cancel()
-		report, err := status.Build(ctx, m.store, m.cfg)
-		if err != nil {
-			return dashboardCountMsg{err: err}
-		}
-		tallies := make(map[string]status.OffloadReadiness, len(report.Volumes))
-		for _, v := range report.Volumes {
-			tallies[v.Name] = v.Offload
-		}
-		return dashboardCountMsg{tallies: tallies}
+		counts, err := status.Count(ctx, m.counter, m.cfg)
+		return dashboardCountMsg{counts: counts, err: err}
 	}
 }
 
@@ -528,9 +533,9 @@ func (m *dashboardModel) applyCount(msg dashboardCountMsg) {
 	m.counting, m.ticksSinceCount = false, 0
 	m.countedAt = time.Now().Round(0)
 	m.countErr = msg.err
-	m.tallies = msg.tallies
-	if m.tallies == nil {
-		m.tallies = map[string]status.OffloadReadiness{}
+	m.counts = msg.counts
+	if m.counts == nil {
+		m.counts = map[string]status.Counts{}
 	}
 }
 
@@ -557,7 +562,7 @@ func (m *dashboardModel) probeAgent() tea.Cmd {
 // the recent-runs window still surfaces correctly. The coverage build is
 // skipped when no config is loaded — it needs sync_to / offload_requires /
 // cadences — leaving the grid to render its own "no config" hint.
-func loadDashboardData(ctx context.Context, s *store.Store, cfg *config.Config, tallies map[string]status.OffloadReadiness) (dashboardData, error) {
+func loadDashboardData(ctx context.Context, s *store.Store, cfg *config.Config, counts map[string]status.Counts) (dashboardData, error) {
 	now := time.Now()
 	vols, err := s.ListVolumes(ctx)
 	if err != nil {
@@ -577,7 +582,7 @@ func loadDashboardData(ctx context.Context, s *store.Store, cfg *config.Config, 
 	}
 	var coverage status.Report
 	if cfg != nil {
-		if coverage, err = status.BuildWithOptions(ctx, s, cfg, status.Options{KnownTallies: tallies}); err != nil {
+		if coverage, err = status.BuildWithOptions(ctx, s, cfg, status.Options{Known: counts}); err != nil {
 			return dashboardData{}, fmt.Errorf("build coverage: %w", err)
 		}
 	}

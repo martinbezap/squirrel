@@ -331,7 +331,9 @@ var reservedSubtrees = []string{
 	".squirrel-staging",
 }
 
-func underReservedSubtree(p string) bool {
+// UnderReservedSubtree reports whether p is in one of squirrel's own
+// directories.
+func UnderReservedSubtree(p string) bool {
 	for _, r := range reservedSubtrees {
 		if p == r || strings.HasPrefix(p, r+"/") {
 			return true
@@ -356,7 +358,7 @@ func selectCandidates(rows map[string]store.FileRow, selectors []string, olderTh
 	hit := make(map[string]bool, len(selectors))
 	var out []store.FileRow
 	for p, row := range rows {
-		if row.Status != store.StatusPresent || underReservedSubtree(p) {
+		if row.Status != store.StatusPresent || UnderReservedSubtree(p) {
 			continue
 		}
 		if len(selectors) > 0 {

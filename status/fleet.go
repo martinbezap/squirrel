@@ -34,10 +34,10 @@ import (
 // any place the index knows about that the config no longer names. Only
 // called for a volume with an index row — a volume that has never been
 // indexed lives nowhere yet, and its targets already say so.
-func buildFleet(ctx context.Context, s *store.Store, cfg *config.Config, vol *config.Volume, volID int64, ev fleetEvidence, targets []TargetStatus, now time.Time) ([]FleetPlace, error) {
+func buildFleet(ctx context.Context, s *store.Store, cfg *config.Config, vol *config.Volume, volID int64, ev fleetEvidence, counts Counts, targets []TargetStatus, now time.Time) ([]FleetPlace, error) {
 	var out []FleetPlace
 	for _, ref := range fleetRefs(cfg, targets, ev) {
-		place, err := buildFleetPlace(ctx, s, vol, volID, ref, ev, now)
+		place, err := buildFleetPlace(ctx, s, vol, volID, ref, ev, counts, now)
 		if err != nil {
 			return nil, err
 		}
@@ -46,44 +46,26 @@ func buildFleet(ctx context.Context, s *store.Store, cfg *config.Config, vol *co
 	return out, nil
 }
 
-// fleetEvidence is everything one volume's fleet rows are computed from,
-// read once per build rather than once per place.
+// fleetEvidence is what the index records about the places a volume lives,
+// read once per build rather than once per place. The counts of its files
+// complete the fleet rows.
 type fleetEvidence struct {
 	// comps is the volume's whole durability vector keyed by place name:
 	// what this node believes each place holds, per origin node.
 	comps map[string][]store.DestinationRunID
-	// present buckets the volume's present files by origin coordinate, so
-	// the components a place is missing convert into a file count.
-	present []store.OriginFileCount
-	// known is the highest origin run per origin node this volume has ever
-	// observed here — the floor the "ahead" inference reads against.
-	known map[int64]int64
 	// peers is the peers this volume has exchanged with, keyed by name. On
 	// a hub this is the only trace of an edge machine that pushes to it.
 	peers map[string]store.VolumePeerSync
 }
 
-func readFleetEvidence(ctx context.Context, s *store.Store, volID, selfID int64) (fleetEvidence, error) {
-	ev := fleetEvidence{comps: map[string][]store.DestinationRunID{}, known: map[int64]int64{}, peers: map[string]store.VolumePeerSync{}}
+func readFleetEvidence(ctx context.Context, s *store.Store, volID int64) (fleetEvidence, error) {
+	ev := fleetEvidence{comps: map[string][]store.DestinationRunID{}, peers: map[string]store.VolumePeerSync{}}
 	comps, err := s.ListVolumeDestinationRunIDs(ctx, volID)
 	if err != nil {
 		return fleetEvidence{}, err
 	}
 	for _, c := range comps {
 		ev.comps[c.Destination] = append(ev.comps[c.Destination], c)
-	}
-	// The same present set PresentOriginMaxima reduces to per-origin
-	// maxima for a push, bucketed instead of reduced: the fleet needs how
-	// many files sit above a watermark, not just whether any do.
-	if ev.present, err = s.PresentFilesByOrigin(ctx, volID, selfID); err != nil {
-		return fleetEvidence{}, err
-	}
-	maxima, err := s.KnownOriginMaxima(ctx, volID, selfID)
-	if err != nil {
-		return fleetEvidence{}, err
-	}
-	for _, m := range maxima {
-		ev.known[m.OriginNodeID] = m.OriginRunID
 	}
 	peers, err := s.ListVolumePeerSyncStates(ctx, volID)
 	if err != nil {
@@ -93,16 +75,6 @@ func readFleetEvidence(ctx context.Context, s *store.Store, volID, selfID int64)
 		ev.peers[p.PeerName] = p
 	}
 	return ev, nil
-}
-
-func (ev fleetEvidence) selfOriginMax(selfID int64) int64 {
-	var highest int64
-	for _, bucket := range ev.present {
-		if bucket.OriginNodeID == selfID {
-			highest = max(highest, bucket.OriginRunID)
-		}
-	}
-	return highest
 }
 
 // fleetRef names one place to build a row for, carrying its target row when
@@ -150,16 +122,11 @@ func fleetRefs(cfg *config.Config, targets []TargetStatus, ev fleetEvidence) []f
 
 // buildFleetPlace assembles one row: what the place is missing, whether it
 // holds anything this node has not seen, the three ages, and the severity.
-func buildFleetPlace(ctx context.Context, s *store.Store, vol *config.Volume, volID int64, ref fleetRef, ev fleetEvidence, now time.Time) (FleetPlace, error) {
+func buildFleetPlace(ctx context.Context, s *store.Store, vol *config.Volume, volID int64, ref fleetRef, ev fleetEvidence, counts Counts, now time.Time) (FleetPlace, error) {
 	comps := fleetComponents(ev.comps[ref.name], ref.kind)
-	p := FleetPlace{
-		Name:         ref.name,
-		Kind:         ref.kind,
-		MissingKnown: len(comps) > 0,
-		Ahead:        fleetAhead(ev.known, comps),
-	}
-	if p.MissingKnown {
-		p.Missing = fleetMissing(ev.present, comps)
+	p := FleetPlace{Name: ref.name, Kind: ref.kind, Ahead: !counts.pending && fleetAhead(counts.known, comps)}
+	if missing, counted := counts.missing[ref.name]; counted && len(comps) > 0 {
+		p.Missing, p.MissingKnown = missing, true
 	}
 	if ref.target != nil {
 		p.SyncTarget, p.Required = ref.target.SyncTarget, ref.target.Required
@@ -174,6 +141,9 @@ func buildFleetPlace(ctx context.Context, s *store.Store, vol *config.Volume, vo
 	budget := fleetStaleBudget(p, vol)
 	p.Stale = budget > 0 && (p.AsOfAgo == nil || *p.AsOfAgo > budget)
 	p.Level = fleetLevel(p, vol)
+	if counts.pending && p.Level == LevelOK {
+		p.Level = LevelNeutral
+	}
 	return p, nil
 }
 
@@ -199,24 +169,6 @@ func fleetLastSync(ctx context.Context, s *store.Store, volID int64, ref fleetRe
 		return nil, err
 	}
 	return ageOf(run, now), nil
-}
-
-// fleetMissing counts the present files whose origin coordinate the place's
-// recorded coverage does not reach. An origin node with no component at all
-// covers nothing, so all of its files count — no evidence is not the same
-// as evidence of arrival.
-func fleetMissing(present []store.OriginFileCount, comps []store.DestinationRunID) int {
-	covered := make(map[int64]int64, len(comps))
-	for _, c := range comps {
-		covered[c.OriginNodeID] = c.OriginRunID
-	}
-	var missing int
-	for _, bucket := range present {
-		if covered[bucket.OriginNodeID] < bucket.OriginRunID {
-			missing += int(bucket.Files)
-		}
-	}
-	return missing
 }
 
 // fleetAhead reports whether the place's recorded coverage runs past what
