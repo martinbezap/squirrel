@@ -520,9 +520,6 @@ func indexedRunIDs(t *testing.T, db string) []int64 {
 	return ids
 }
 
-// TestCLISyncAfterARecoveryFromAnOlderCopy follows recover's output: the hub
-// gives the newer version and the file the recovered index has never heard of,
-// and the first sync to each target works and leaves nothing older on the hub.
 // recoverable sets up the laptop with a destination beside its hub.
 func recoverable(t *testing.T, layout string) *laptopAndHub {
 	t.Helper()
@@ -546,6 +543,9 @@ func (m *laptopAndHub) loseTheLaptop() {
 	}
 }
 
+// TestCLISyncAfterARecoveryFromAnOlderCopy follows recover's output: the hub
+// gives the newer version and the file the recovered index has never heard of,
+// and the first sync to each target works and leaves nothing older on the hub.
 func TestCLISyncAfterARecoveryFromAnOlderCopy(t *testing.T) {
 	for _, layout := range []string{"mirror", "packed"} {
 		t.Run(layout, func(t *testing.T) {
