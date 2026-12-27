@@ -538,10 +538,13 @@ file that only destinations were required for is not asked about.
 The machine holds a file when its index lists it and it is on the disk there with
 the recorded size and mtime, at its path or moved to another one of the folder.
 The content is not read, so damage that keeps size and mtime shows once a
-[deep audit](/squirrel/guides/auditing/) on that machine has found it. A folder
-that takes the place of a freed file, or a file that takes the place of its
-folder, moves it under `.squirrel-history/` on the machine, and the pass calls
-it lost until that machine has run `squirrel index <volume>`.
+[deep audit](/squirrel/guides/auditing/) on that machine has found it. Where
+another machine edits a freed file, or a file and a folder take each other's
+place, the machine moves the old version under `.squirrel-history/`, or as a
+conflict under `.squirrel-conflicts/`, and still holds it there. Where that move
+was interrupted, or the disk there ignores case and the new name differs in case
+only, the pass can call the file lost until `squirrel index <volume>` has run
+there.
 
 A file it no longer holds is printed with the reason, also one that the machine
 offloaded itself. The pass exits non-zero and raises the

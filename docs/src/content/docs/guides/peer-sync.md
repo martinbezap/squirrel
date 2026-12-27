@@ -158,7 +158,8 @@ versions stay in the receiver's history. To keep them, first run
 `squirrel index <folder>`.
 
 Where a sync replaces a file, the receiver stops listing the old version in its
-index before it moves it to `.squirrel-history/run-<id>/`. A sync that stops
+index before it moves it to `.squirrel-history/run-<id>/`, and then lists it
+there. A sync that stops
 before the new version arrives therefore leaves no record of a file that is
 gone, and the next sync sends the file, in whichever version the sender holds by
 then. Where the new version conflicts with the old one, the receiver

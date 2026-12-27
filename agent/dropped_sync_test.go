@@ -491,6 +491,45 @@ func TestConflictIsRecordedAfterTheSenderLeaves(t *testing.T) {
 	}
 }
 
+// TestAMoveToTheHistoryIsListedAfterTheSenderLeaves pins that an old version the
+// hub moves is listed in the history although its sender has disconnected.
+func TestAMoveToTheHistoryIsListedAfterTheSenderLeaves(t *testing.T) {
+	moves := map[string]func(ctx context.Context, f *preStageFixture, sess *peerSession, entry *sessionEntry) error{
+		"replaced": func(ctx context.Context, f *preStageFixture, sess *peerSession, entry *sessionEntry) error {
+			return f.router.preMoveSupersedes(ctx, sess, map[string]*sessionEntry{"doc.md": entry})
+		},
+		"in the way": func(ctx context.Context, f *preStageFixture, sess *peerSession, entry *sessionEntry) error {
+			return f.router.moveAside(ctx, sess, "doc.md", entry)
+		},
+	}
+	for name, move := range moves {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			f := newPreStageFixture(t)
+			f.seedIndexedFile(t, ctx, "doc.md", []byte(firstVersion))
+			existing, err := f.store.GetByPath(ctx, f.volID, "doc.md")
+			if err != nil {
+				t.Fatal(err)
+			}
+			gone, leave := context.WithCancel(ctx)
+			leave()
+
+			entry := &sessionEntry{disposition: syncproto.DispositionSupersede, blake3: make([]byte, 32), priorRow: &existing}
+			if err := move(gone, f, f.newSession(), entry); err != nil {
+				t.Fatal(err)
+			}
+
+			if _, err := f.store.GetByPath(ctx, f.volID, "doc.md"); !store.IsNotFound(err) {
+				t.Errorf("doc.md still has a live row (%v)", err)
+			}
+			row, err := f.store.GetByPath(ctx, f.volID, HistoryDirName+"/run-"+strconv.FormatInt(f.recvRun, 10)+"/doc.md")
+			if err != nil || !bytesEqual(row.Blake3, existing.Blake3) {
+				t.Errorf("the row in the history = (%+v, %v), want the old version", row, err)
+			}
+		})
+	}
+}
+
 // TestEndedRunMovesNothing pins that /plan leaves the old version at its path
 // for a run that has ended, as `squirrel runs fail` ends one.
 func TestEndedRunMovesNothing(t *testing.T) {
