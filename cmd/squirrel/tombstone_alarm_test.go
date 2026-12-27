@@ -74,18 +74,26 @@ func TestCLITombstoneKeepsTheAlarmOfADestinationThatLostEverything(t *testing.T)
 }
 
 // A lost pack is accepted only once each file it holds is: one that is still on
-// disk keeps the alarm.
+// disk keeps the alarm. The files are indexed one by one, which fixes the order
+// of their contents: the one on disk sits between the two that are accepted, so
+// that judging the pack by its first or its last member would end the alarm.
 func TestCLITombstoneKeepsTheAlarmOfAPackWithAFileThatIsWanted(t *testing.T) {
 	m := newMachine(t, "layout = \"packed\"\nencrypted = false\n", "docs")
+	docs := m.path("docs")
+	removeAll(t, docs, filepath.Join("sub", "b.txt"))
+	runCLI(t, "--config", m.cfgPath, "index", "docs")
+	writeTestFile(t, filepath.Join(docs, "sub", "b.txt"), "docs beta")
+	runCLI(t, "--config", m.cfgPath, "index", "docs")
+	writeTestFile(t, filepath.Join(docs, "last.txt"), "docs last")
 	m.indexAndSync(t, "--init")
 	first := onlyPack(t, m.dest)
-	writeTestFile(t, filepath.Join(m.path("docs"), "c.txt"), "docs gamma")
+	writeTestFile(t, filepath.Join(docs, "c.txt"), "docs gamma")
 	m.indexAndSync(t)
-	runCLI(t, "--config", m.cfgPath, "offload", "docs", "a.txt")
+	runCLI(t, "--config", m.cfgPath, "offload", "docs", "a.txt", "last.txt")
 	removeAll(t, filepath.Dir(first), filepath.Base(first))
 	_, _ = runCLIExpectErr(t, "--config", m.cfgPath, "verify", "backup")
 
-	wantContains(t, runCLI(t, "--config", m.cfgPath, "tombstone", "docs", "a.txt"), "backup"+alarmStays)
+	wantContains(t, runCLI(t, "--config", m.cfgPath, "tombstone", "docs", "a.txt", "last.txt"), "backup"+alarmStays)
 }
 
 // One tombstone ends the alarm of a destination and of a machine that both lost
