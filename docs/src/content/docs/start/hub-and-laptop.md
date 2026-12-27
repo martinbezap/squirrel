@@ -181,7 +181,7 @@ squirrel index photos
 ```
 
 If the hub loses an offloaded file, the laptop's weekly check turns `status` red:
-[what to do then](/squirrel/guides/verification/#a-machine-lost-a-freed-file).
+[what to do then](/squirrel/guides/verification/#a-machine-lost-an-offloaded-file).
 
 ## What a copy doesn't keep
 

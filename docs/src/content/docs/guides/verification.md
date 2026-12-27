@@ -31,10 +31,11 @@ run may not read the ones the first one did. `verify` with no argument still
 checks the other destinations, and the agent tries a check it had to skip again
 on its next tick.
 
-A check that was killed, or that a power cut ended, holds nothing back: the
-operating system drops its lock, so the next check starts at once. The killed one
+A check that was killed, stopped with Ctrl-C or ended by a power cut holds nothing
+back: the operating system drops its lock, so the next check starts at once. It
 can show as `running` in [`squirrel runs`](/squirrel/concepts/runs/) until the
-agent next starts or you close it with `squirrel runs fail <id>`. A check that is
+agent next starts or you close it with `squirrel runs fail <id>`. After Ctrl-C the
+losses it had found are recorded, alarm included. A check that is
 still at work when its run is closed that way vouches for nothing from then on:
 it verifies no copy, takes no lost one back and ends no alarm, and it still
 records what it finds wrong. The lock is an
@@ -241,14 +242,14 @@ squirrel verify <destination>
 ```
 
 For an [offloaded](/squirrel/guides/offloading/) file, first bring it back from
-a destination that holds it, then run the two commands above. The mirror itself
-does when it has the same content at another path or in its history. Index the
-volume first, so that the restore doesn't replace a file edited since the last
-index:
+a destination or a machine that holds it, then run the two commands above. The
+mirror itself does when it has the same content at another path or in its
+history. Index the volume first, so that the restore doesn't replace a file
+edited since the last index:
 
 ```sh
 squirrel index <volume>
-squirrel restore <volume> --from <destination> --in-place
+squirrel restore <volume> --from <name> --in-place
 squirrel index <volume>
 ```
 

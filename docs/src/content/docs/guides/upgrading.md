@@ -3,7 +3,14 @@ title: Upgrading from an older version
 description: Move from a squirrel that used rclone to this one without losing track of a file.
 ---
 
-This page is for a squirrel from before 24 December 2026, the day `rclone` left.
+After any upgrade, give every machine the same version and restart each agent
+before you restore anything. Older versions took the `~` of `root = "~/backup"`
+as a folder name, and such a `local` destination is now refused. Move
+`./~/backup`, in the directory squirrel ran from, to `~/backup` (type the `./`, as
+a bare `~` is your home), then run `squirrel verify` and `squirrel sync`.
+
+The rest of this page is for a squirrel from before 24 December 2026, the day
+`rclone` left.
 You likely have one when an `rclone.conf` file lies next to your `config.toml`.
 From 26 September 2026 on, squirrel already wrote mirrors itself: with mirrors
 only, such a version needs just steps 1 to 4, then `squirrel sync`.

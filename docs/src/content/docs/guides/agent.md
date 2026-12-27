@@ -6,6 +6,7 @@ description: Run squirrel unattended — an HTTP server with scheduled audits an
 `squirrel agent` runs squirrel unattended: an HTTP server with scheduled audits
 and cadence-driven index/sync. It is how you keep an index fresh and backups
 flowing without running commands by hand.
+To start it with the computer, see [Let it run](/squirrel/start/hub-and-laptop/#5-let-it-run).
 
 ```sh
 squirrel agent
@@ -170,16 +171,13 @@ says which resolved it.
 
 ## Orphaned runs are reaped at startup
 
-A run interrupted by a killed agent would otherwise sit at `running` forever and
-render as a live, elapsed-ticking banner on the dashboard. The agent reaps its
-own orphans on startup, marking them
-[`aborted`](/squirrel/concepts/runs/#run-statuses) — a terminal status that,
-unlike the others, does *not* consume the cadence window, so the work is
-re-attempted rather than treated as a finished pass.
-
-It leaves the run of a
-[`squirrel offload`](/squirrel/guides/offloading/) that still works, and logs
-that it did.
+A run interrupted by a killed agent would otherwise sit at `running` forever. At
+startup the agent marks each such run
+[`aborted`](/squirrel/concepts/runs/#run-statuses), a status which, unlike the
+others, does *not* consume the cadence window, so the work is tried again. That
+also hits a command you started by hand and that still works: it finishes, but a
+sync doesn't count and has to run again, so start the agent after it. It leaves a
+working [`squirrel offload`](/squirrel/guides/offloading/) alone, and logs that.
 
 ## Listener-less (cadence-only) machines
 
