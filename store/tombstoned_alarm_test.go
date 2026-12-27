@@ -26,6 +26,20 @@ func lostAtNas(t *testing.T, s *Store, pass recordedPass) (volumeID, runID int64
 	return volumeID, runID
 }
 
+// countCleared counts the losses on record as acknowledged and the audit entries
+// of ended alarms.
+func countCleared(t *testing.T, s *Store) (n int) {
+	t.Helper()
+	if err := s.db.QueryRow(`SELECT
+		(SELECT COUNT(*) FROM remote_objects WHERE loss_acknowledged_at_ns IS NOT NULL) +
+		(SELECT COUNT(*) FROM remote_packs WHERE loss_acknowledged_at_ns IS NOT NULL) +
+		(SELECT COUNT(*) FROM freed_losses WHERE loss_acknowledged_at_ns IS NOT NULL) +
+		(SELECT COUNT(*) FROM runs_audit WHERE transition = ?)`, TransitionAlarmClear).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
 // acceptAtNas tombstones a.txt and reports whether that ended nas's alarm.
 func acceptAtNas(t *testing.T, s *Store, volumeID int64) bool {
 	t.Helper()
@@ -42,10 +56,14 @@ func accept(t *testing.T, s *Store, volumeID int64, row FileRow, place string) b
 	if err != nil {
 		t.Fatal(err)
 	}
+	before := countCleared(t, s)
 	_, err = s.AcknowledgeDestinationAlarm(ctx, place, "op", runID)
 	if errors.Is(err, ErrAlarmStands) || errors.Is(err, ErrUnreportedLoss) {
 		if _, err := s.GetDestinationAlarm(ctx, place); err != nil {
 			t.Fatalf("the refusal left no alarm: %v", err)
+		}
+		if after := countCleared(t, s); after != before {
+			t.Fatalf("the refusal left %d acknowledged losses and clear entries, want %d", after, before)
 		}
 		return false
 	}

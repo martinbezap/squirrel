@@ -172,8 +172,9 @@ var ErrAlarmStands = errors.New("tombstones don't answer the alarm")
 // alarm, when that isn't zero. Tombstones end it only where it is about open
 // losses of tombstoned files and nothing else, and ErrAlarmStands refuses
 // otherwise. It returns sql.ErrNoRows (IsNotFound) when the destination is not
-// in alarm, and ErrUnreportedLoss while one of its losses was reported by no
-// finished verify pass. A refusal changes nothing.
+// in alarm, and ErrUnreportedLoss, which goes before ErrAlarmStands, while one
+// of its losses was reported by no finished verify pass. A refusal changes
+// nothing.
 func (s *Store) AcknowledgeDestinationAlarm(ctx context.Context, destination, operator string, tombstoneRun int64) ([]AcknowledgedLoss, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -181,10 +182,11 @@ func (s *Store) AcknowledgeDestinationAlarm(ctx context.Context, destination, op
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	var stands error
 	if tombstoneRun != 0 {
 		var answered bool
 		if err := tx.QueryRowContext(ctx, tombstonesAnswerAlarm, destination, "destination="+destination+" ").Scan(&answered); err != nil || !answered {
-			return nil, cmp.Or(err, ErrAlarmStands)
+			stands = cmp.Or(err, ErrAlarmStands)
 		}
 	}
 	var raisedRunID int64
@@ -193,7 +195,7 @@ func (s *Store) AcknowledgeDestinationAlarm(ctx context.Context, destination, op
 		return nil, fmt.Errorf("clear alarm %q: %w", destination, err)
 	}
 	losses, err := acknowledgeLossesTx(ctx, tx, destination)
-	if err != nil {
+	if err = cmp.Or(err, stands); err != nil {
 		return nil, err
 	}
 	if err := appendAlarmClearTx(ctx, tx, destination, cmp.Or(tombstoneRun, raisedRunID), operator); err != nil {

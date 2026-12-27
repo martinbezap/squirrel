@@ -658,7 +658,7 @@ it, over the same losses and with an `alarm-clear` audit entry in your name, and
 `status` drops the failed `verify`. A tombstone is no check: a place without a
 successful `verify` for longer than `verify_warn_after` still reads amber for the
 offloaded files it holds until one. Otherwise the alarm stands, and the command names `verify clear-alarm`.
-Where only a loss that no `verify` has named yet keeps the alarm, it names that
+Where the place records a loss that no `verify` has named yet, it names that
 `verify` first.
 
 A tombstone counts while the file is still offloaded by the same offload, until
