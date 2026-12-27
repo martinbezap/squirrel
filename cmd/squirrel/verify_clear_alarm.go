@@ -96,11 +96,7 @@ func printNextCheck(ctx context.Context, out io.Writer, s *store.Store, cfg *con
 	if _, failed := history.Standing[destName]; !failed || !runs {
 		return nil
 	}
-	agent := ""
-	if cfg.VerifyCadences()[destName] > 0 {
-		agent = ", or leave it to the agent"
-	}
-	fmt.Fprintf(out, "Its line in `squirrel status` stays amber until the next check: run `squirrel verify %s`%s.\n", destName, agent)
+	fmt.Fprintf(out, "Its line in `squirrel status` stays amber until the next check: run `squirrel verify %s`.\n", destName)
 	return nil
 }
 

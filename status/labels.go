@@ -160,7 +160,7 @@ func VerifyFailureLabel(f VerifyFailure) string {
 	case f.FoundLoss:
 		next += `, which names what is lost, and see "Repairing a lost object or pack" in the verification guide`
 	case f.Unfinished && !f.Machine:
-		next = fmt.Sprintf("connect it and %s. If it is broken for good, `squirrel destination reset %s --dry-run` lists what would be given up.", next, f.Destination)
+		next = fmt.Sprintf("make sure that it is connected and readable, and %s. If it is broken for good, `squirrel destination reset %s --dry-run` lists what would be given up.", next, f.Destination)
 	}
 	return fmt.Sprintf("%s: verify failed %s ago: %s; %s",
 		f.Destination, HumanAge(f.Ago), strings.Map(printableOrSpace, f.Reason), next)

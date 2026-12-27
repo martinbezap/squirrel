@@ -236,7 +236,7 @@ A check of a destination that could not finish ends the line with both ways on,
 because a disk that is broken for good looks like one that is only unplugged:
 
 ```
-  usb: verify failed 3h ago: destination "usb" has no root at /Volumes/usb/squirrel — the disk may not be mounted, or the root is wrong: stat /Volumes/usb/squirrel: no such file or directory; connect it and run `squirrel verify usb`. If it is broken for good, `squirrel destination reset usb --dry-run` lists what would be given up.
+  usb: verify failed 3h ago: destination "usb" has no root at /Volumes/usb/squirrel — the disk may not be mounted, or the root is wrong: stat /Volumes/usb/squirrel: no such file or directory; make sure that it is connected and readable, and run `squirrel verify usb`. If it is broken for good, `squirrel destination reset usb --dry-run` lists what would be given up.
 ```
 
 It lasts until a later pass succeeds, or a
@@ -506,7 +506,7 @@ accepts no loss of a file: a file without any copy stays amber in
 $ squirrel verify clear-alarm usb
 usb: photos/2019/a.jpg is lost there
 usb is no longer in alarm. A new loss there raises the alarm again.
-Its line in `squirrel status` stays amber until the next check: run `squirrel verify usb`, or leave it to the agent.
+Its line in `squirrel status` stays amber until the next check: run `squirrel verify usb`.
 ```
 
 The last line appears while a failed check of that place still stands.
@@ -598,8 +598,8 @@ $ squirrel tombstone photos
 3 offloaded files of photos have no proven copy:
   2019/a.jpg  3.0 MiB  lost at usb
   2019/b.jpg  2.3 MiB  last known at old-disk (not in the config)
-  2019/c.jpg  1.0 MiB  no record of a copy is left
-Before you give one up, look on unplugged disks, on your other machines and on disks that left the config. A disk that is back in the config counts again after `squirrel verify`. If you find a file, put it back into the folder and run `squirrel index photos`.
+  2019/c.jpg  1.0 MiB  no destination has a record of it
+Before you give one up, look on unplugged disks, on your other machines and on disks that left the config. After a recovery, run `squirrel sync` and `squirrel verify` first: a file counts as safe again once a place is checked. A disk that only left the config counts again once it is back there and `squirrel verify` ran. If you find a file, put it back into the folder and run `squirrel index photos`.
 To accept that a file is gone forever, name it or its folder, such as `squirrel tombstone photos 2019/a.jpg`. This deletes nothing.
 
 1 offloaded file of photos is gone forever, which you accepted:

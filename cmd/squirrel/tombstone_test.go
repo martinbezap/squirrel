@@ -17,13 +17,14 @@ func TestCLITombstoneForTheOnlyCopyAMirrorLost(t *testing.T) {
 	out, _ := runCLIExpectErr(t, "--config", m.config, "status")
 	wantContains(t, out, "1 offloaded file has no proven copy (a.txt): `squirrel tombstone pics` lists it and says what to do. It changes nothing.")
 	wantContains(t, m.run(t, "tombstone", "pics"), "1 offloaded file of pics has no proven copy:\n  a.txt  5 B  lost at usb\n",
-		"such as `squirrel tombstone pics a.txt`. This deletes nothing.")
+		"such as `squirrel tombstone pics a.txt`. This deletes nothing.",
+		"After a recovery, run `squirrel sync` and `squirrel verify` first: a file counts as safe again once a place is checked.")
 
 	wantContains(t, m.run(t, "tombstone", "pics", "a.txt"), "1 offloaded file of pics has a tombstone now:\n  a.txt  5 B\n"+
 		"usb is still in alarm. To end the alarm: `squirrel verify clear-alarm usb`\n")
 	wantContains(t, m.run(t, "verify", "clear-alarm", "usb"), "usb: pics/a.txt is lost there\n"+
 		"usb is no longer in alarm. A new loss there raises the alarm again.\n"+
-		"Its line in `squirrel status` stays amber until the next check: run `squirrel verify usb`, or leave it to the agent.\n")
+		"Its line in `squirrel status` stays amber until the next check: run `squirrel verify usb`.\n")
 	m.run(t, "verify", "usb")
 
 	wantGoneFile(t, m.run(t, "status"))
@@ -116,6 +117,7 @@ func TestCLITombstoneAfterTheDestinationForgotTheFile(t *testing.T) {
 			out := runCLI(t, "--config", m.cfgPath, "destination", "reset", "backup", "--yes", "--forget-offloaded")
 			wantContains(t, out, "To accept that these files are gone forever: `squirrel tombstone docs`\n")
 			m.indexAndSync(t, "--init")
+			wantContains(t, runCLI(t, "--config", m.cfgPath, "tombstone", "docs"), "no destination has a record of it")
 		},
 		"left the config": func(t *testing.T, m lostMachine) { withoutDestination(t, m.cfgPath, "backup") },
 	} {
@@ -152,7 +154,7 @@ func TestCLITombstoneRefusesAPathWithoutALostFile(t *testing.T) {
 	}
 	_, _ = runCLIExpectErr(t, "--config", m.config, "verify", "usb")
 	out, _ := runCLIExpectErr(t, "--config", m.config, "status")
-	wantContains(t, out, "connect it and run `squirrel verify usb`. If it is broken for good, `squirrel destination reset usb --dry-run` lists what would be given up.")
+	wantContains(t, out, "make sure that it is connected and readable, and run `squirrel verify usb`. If it is broken for good, `squirrel destination reset usb --dry-run` lists what would be given up.")
 	wantContains(t, m.run(t, "tombstone", "pics"), "No offloaded file of pics is without a proven copy.")
 	refused("a.txt")
 
