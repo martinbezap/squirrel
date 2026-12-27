@@ -95,11 +95,10 @@ func (pr *peerRestore) restore(ctx context.Context, rep *Report, listed []listed
 		rep.Warnings = append(rep.Warnings, fmt.Sprintf("%s marks %d file(s) of this folder as missing: "+
 			"they were deleted there or its disk lost them, and it can't send them. `squirrel query --missing` on %[1]s names them", rep.Destination, missing))
 	}
-	installRun, err := pr.store.LatestIndexRestoreAfterPush(ctx, pr.run.volID, pr.client.node.Name)
-	if err != nil {
+	var err error
+	if pr.installRun, err = pr.store.LatestIndexRestoreAfterPush(ctx, pr.run.volID, pr.client.node.Name); err != nil {
 		return err
 	}
-	pr.installRun = installRun
 	wanted, err := pr.selectFiles(ctx, rep, listed)
 	if err != nil {
 		return err
