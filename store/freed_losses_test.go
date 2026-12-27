@@ -191,3 +191,39 @@ func TestPrepareSnapshotInstallReopensFreedLosses(t *testing.T) {
 		t.Errorf("open loss of run %d, %v; want the recovery's run %d", lostRun, err, runID)
 	}
 }
+
+// TestFreedOnWordSinceIsTheOldestRunWithAFileStillFreed also once the files of
+// an older offload are back, and counts the volume's own alone.
+func TestFreedOnWordSinceIsTheOldestRunWithAFileStillFreed(t *testing.T) {
+	ctx := context.Background()
+	s := openTestStore(t)
+	v := makeVolume(t, s, "/v")
+	freeRequiring(t, s, makeVolume(t, s, "/w"), "other.txt", "nas", 9)
+	freeRequiring(t, s, v, "a.txt", "nas", 1)
+	freeRequiring(t, s, v, "b.txt", "nas", 2)
+	startOfFreeing := func(rel string) int64 {
+		row, err := s.GetByPath(ctx, v, rel)
+		if err != nil {
+			t.Fatal(err)
+		}
+		run, err := s.GetRun(ctx, row.StatusChangedRunID.Int64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return run.StartedAtNs
+	}
+	requireSince := func(want int64) {
+		t.Helper()
+		if got, err := s.FreedOnWordSince(ctx, v, "nas"); err != nil || got != want {
+			t.Errorf("FreedOnWordSince = (%d, %v), want %d", got, err, want)
+		}
+	}
+	first, second := startOfFreeing("a.txt"), startOfFreeing("b.txt")
+	requireSince(first)
+	upsertPresent(t, s, v, makeRun(t, s, v), "a.txt", 1)
+	requireSince(second)
+	upsertPresent(t, s, v, makeRun(t, s, v), "b.txt", 2)
+	if got, err := s.FreedOnWordSince(ctx, v, "nas"); !IsNotFound(err) {
+		t.Errorf("FreedOnWordSince with both back = (%d, %v), want none", got, err)
+	}
+}

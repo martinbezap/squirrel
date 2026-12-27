@@ -92,12 +92,20 @@ func (s *Store) FreedOnWordSince(ctx context.Context, volumeID int64, machine st
 		return 0, sql.ErrNoRows
 	}
 	var atNs sql.NullInt64
+	// The oldest run is asked alone first: its files are most often still
+	// offloaded, and one of them ends the search.
 	err = s.db.QueryRowContext(ctx, `
-		SELECT MIN(r.started_at_ns)
-		FROM folders fo
-		JOIN files f ON f.folder_id = fo.id
-		JOIN runs r ON r.id = f.status_changed_run_id
-		WHERE fo.volume_id = ? AND f.status = 'offloaded' AND r.id IN (SELECT value FROM json_each(?))
+		SELECT COALESCE((
+			SELECT r.started_at_ns FROM runs r
+			WHERE r.id = (SELECT id FROM runs WHERE volume_id = ?1 AND id IN (SELECT value FROM json_each(?2))
+			              ORDER BY started_at_ns LIMIT 1)
+			  AND EXISTS (SELECT 1 FROM files f CROSS JOIN folders fo ON fo.id = f.folder_id
+			              WHERE f.status_changed_run_id = r.id AND f.status = 'offloaded' AND fo.volume_id = ?1)
+		), (
+			SELECT MIN(r.started_at_ns)
+			FROM files f CROSS JOIN folders fo ON fo.id = f.folder_id CROSS JOIN runs r ON r.id = f.status_changed_run_id
+			WHERE fo.volume_id = ?1 AND f.status = 'offloaded' AND +f.status_changed_run_id IN (SELECT value FROM json_each(?2))
+		))
 	`, volumeID, runs).Scan(&atNs)
 	if err != nil {
 		return 0, fmt.Errorf("look for files of volume %d freed on %q: %w", volumeID, machine, err)
