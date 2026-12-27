@@ -344,17 +344,27 @@ type OriginComponent struct {
 // are excluded from the present set — they never travel to a
 // destination, so they must not advance its evidence.
 //
+// Files which a sync from another machine delivered and left unfinished stay
+// out until a later sync of that machine finishes: others of the same origin
+// run may still be on their way.
+//
 // Handlers capture this snapshot before the transfer and feed it to
 // AdvanceDestinationVectorTo, so a row committed between the snapshot and
 // the advance is never claimed durable.
 func (s *Store) PresentOriginMaxima(ctx context.Context, volumeID, selfNodeID int64) ([]OriginComponent, error) {
 	return queryRows(ctx, s.db, `
-		WITH present_contents AS (
+		WITH unfinished AS (
+			SELECT r.id FROM runs r
+			LEFT JOIN peer_sync_state p ON p.volume_id = r.volume_id AND p.peer_node_id = r.peer_node_id
+			WHERE r.volume_id = ? AND r.status IN ('running', 'failed', 'aborted')
+			  AND r.correlated_run_id > COALESCE(p.last_shared_run_id, 0)
+		), present_contents AS (
 			SELECT DISTINCT f.content_id, c.origin_node_id, c.origin_run_id
 			FROM files f
 			JOIN folders fo ON fo.id = f.folder_id
 			JOIN contents c ON c.id = f.content_id
 			WHERE fo.volume_id = ? AND f.status = 'present'
+			  AND f.first_seen_run_id NOT IN (SELECT id FROM unfinished)
 			  AND `+reservedSubtreeFilter+`
 		)
 		SELECT
@@ -369,7 +379,7 @@ func (s *Store) PresentOriginMaxima(ctx context.Context, volumeID, selfNodeID in
 		FROM present_contents pc
 		GROUP BY origin_node
 		ORDER BY origin_node
-	`, scanOriginComponent, volumeID, selfNodeID, volumeID)
+	`, scanOriginComponent, volumeID, volumeID, selfNodeID, volumeID)
 }
 
 func scanOriginComponent(s rowScanner) (OriginComponent, error) {

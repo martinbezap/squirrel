@@ -92,6 +92,11 @@ Either way the run on the receiver is recorded `failed` with the reason, and the
 volume is free. A sender that returns to an ended sync is refused and records its
 own run as `failed`.
 
+A push from the receiver to a destination leaves the files of a sync which is
+still open, or which ended `failed` or `aborted`, out of the evidence it records,
+also the ones it sends. `status` on either machine counts them as missing there
+until a later sync of that sender ends `success` and the receiver pushes again.
+
 The receiver lists each file in its index as it puts it in place, so the files
 that arrived stay, and stay listed, also when the receiving agent was killed. The
 sender may edit one of them before it syncs again. The
