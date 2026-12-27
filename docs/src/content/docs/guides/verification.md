@@ -534,8 +534,8 @@ the recorded size and mtime, at its path or moved to another one of the folder.
 The content is not read, so damage that keeps size and mtime shows once a
 [deep audit](/squirrel/guides/auditing/) on that machine has found it. A folder
 that takes the place of a freed file, or a file that takes the place of its
-folder, moves it under `.squirrel-history/` on the machine, and the pass calls
-it lost until that machine has run `squirrel index <volume>`.
+folder, moves it under `.squirrel-history/` on the machine, which still holds it
+there.
 
 A file it no longer holds is printed with the reason, also one that the machine
 offloaded itself. The pass exits non-zero and raises the

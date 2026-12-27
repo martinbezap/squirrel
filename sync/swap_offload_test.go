@@ -3,9 +3,11 @@ package sync
 import (
 	"context"
 	"os"
+	"path"
 	"path/filepath"
 	"testing"
 
+	"github.com/mbertschler/squirrel/index"
 	"github.com/mbertschler/squirrel/offload"
 	"github.com/mbertschler/squirrel/store"
 )
@@ -42,4 +44,52 @@ func TestOffloadAfterAnotherMachinePutAFolderWhereTheFileWas(t *testing.T) {
 	}
 	p.lapAdds(t, "a.txt/c.txt", "new on the laptop")
 	p.requireFreed(t, "a.txt/c.txt")
+}
+
+// TestFreedFilesStayHeldWhereAFileAndAFolderSwap: the laptop frees files and
+// then puts a file in the place of their folder, or a folder in the place of the
+// file. The sync moves the only copies into the history of nas, which lists them
+// there at once.
+func TestFreedFilesStayHeldWhereAFileAndAFolderSwap(t *testing.T) {
+	cases := map[string]struct {
+		freed     map[string]string
+		gone, put string
+	}{
+		"a file for a folder": {freed: map[string]string{"d/a": "photo a", "d/deep/b": "photo b"}, gone: "d", put: "d"},
+		"a folder for a file": {freed: map[string]string{"d": "photo d"}, gone: "d", put: "d/new"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			p := requiringNas(t)
+			for rel, body := range tc.freed {
+				if err := os.MkdirAll(filepath.Join(p.lapVol.Path, path.Dir(rel)), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				p.lapAdds(t, rel, body)
+			}
+			for rel := range tc.freed {
+				p.requireFreed(t, rel)
+			}
+			if err := os.RemoveAll(filepath.Join(p.lapVol.Path, tc.gone)); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(filepath.Join(p.lapVol.Path, path.Dir(tc.put)), 0o755); err != nil {
+				t.Fatal(err)
+			}
+
+			p.lapAdds(t, tc.put, "new on the laptop")
+
+			if rep := p.verifyNas(t); rep.Freed != len(tc.freed) || len(rep.Lost) != 0 {
+				t.Errorf("verify nas = %d freed, lost %+v; want %d freed and none lost", rep.Freed, rep.Lost, len(tc.freed))
+			}
+			if latches, err := p.nas.ListContestedPaths(ctx); err != nil || len(latches) != 0 {
+				t.Errorf("conflicts on nas = %+v, %v; want none", latches, err)
+			}
+			rep, err := index.Index(ctx, p.nas, p.nasVol.Path, index.Options{Name: p.nasVol.Name})
+			if err != nil || rep.Added+rep.Modified+rep.Missing != 0 {
+				t.Errorf("index of nas = %+v, %v; want nothing new to it", rep, err)
+			}
+		})
+	}
 }

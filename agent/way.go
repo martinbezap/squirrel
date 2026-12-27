@@ -108,14 +108,16 @@ func (r *peerSyncRouter) moveFolderAside(ctx context.Context, sess *peerSession,
 
 // moveAside takes the file at rel out of the way of entry. One which no row
 // lists, or which is this sender's delivery and unchanged since, goes to the
-// history, and any other is kept as a conflict.
+// history, and any other is kept as a conflict. The delivery stays listed, where
+// it went: the sender may have freed it on this machine's word.
 func (r *peerSyncRouter) moveAside(ctx context.Context, sess *peerSession, rel string, entry *sessionEntry) error {
 	abs := filepath.Join(sess.volume.Path, rel)
 	row, err := r.srv.store.GetByPath(ctx, sess.volumeID, rel)
 	if err != nil && !store.IsNotFound(err) {
 		return err
 	}
-	if err == nil && row.Status == store.StatusPresent {
+	listed := err == nil && row.Status == store.StatusPresent
+	if listed {
 		state, err := rehashSource(abs, row.Blake3)
 		if err != nil {
 			return err
@@ -128,7 +130,15 @@ func (r *peerSyncRouter) moveAside(ctx context.Context, sess *peerSession, rel s
 	if err != nil {
 		return err
 	}
-	return r.unlistAndMove(ctx, sess, rel, history)
+	if err := r.unlistAndMove(ctx, sess, rel, history); err != nil || !listed {
+		return err
+	}
+	kept, err := filepath.Rel(sess.volume.Path, history)
+	if err != nil {
+		return err
+	}
+	row.Path, row.FirstSeenRunID, row.LastSeenRunID = filepath.ToSlash(kept), sess.receiverRunID, sess.receiverRunID
+	return r.srv.store.RecordArrival(ctx, row, nil)
 }
 
 // keepAside keeps the listed file at rel as a conflict.
