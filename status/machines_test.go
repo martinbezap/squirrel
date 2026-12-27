@@ -69,7 +69,7 @@ func TestBuildMachineOverdue(t *testing.T) {
 	}{
 		{"nothing freed", false, warnAtOnce, ""},
 		{"freed just now", true, func(*config.Config) {}, ""},
-		{"freed long enough ago", true, warnAtOnce, "nas: holds freed files and has had no successful check yet: run `squirrel verify nas`"},
+		{"freed long enough ago", true, warnAtOnce, "nas: holds offloaded files and has had no successful check yet: run `squirrel verify nas`"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -103,13 +103,13 @@ func TestBuildMachineFailedCheck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.RaiseDestinationAlarm(context.Background(), "nas", store.AlarmKindVerifyMismatch, "the freed file docs/a.txt is lost", runs[0].ID); err != nil {
+	if _, err := s.RaiseDestinationAlarm(context.Background(), "nas", store.AlarmKindVerifyMismatch, "the offloaded file docs/a.txt is lost", runs[0].ID); err != nil {
 		t.Fatal(err)
 	}
 	_, v = buildMachine(t, s, cfg)
 	line := failureLines(v)
-	if v.Targets[0].SyncLevel != LevelCritical || !strings.Contains(line, "the freed file docs/a.txt is lost") ||
-		!strings.Contains(line, `"A machine lost a freed file"`) {
+	if v.Targets[0].SyncLevel != LevelCritical || !strings.Contains(line, "the offloaded file docs/a.txt is lost") ||
+		!strings.Contains(line, `"A machine lost an offloaded file"`) {
 		t.Errorf("level = %v, failures = %q, want red naming the file", v.Targets[0].SyncLevel, line)
 	}
 }
@@ -148,7 +148,7 @@ func TestBuildAlarmOfAnUntargetedMachine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.RaiseDestinationAlarm(context.Background(), "nas", store.AlarmKindVerifyMismatch, "the freed file docs/a.txt is lost", runs[0].ID); err != nil {
+	if _, err := s.RaiseDestinationAlarm(context.Background(), "nas", store.AlarmKindVerifyMismatch, "the offloaded file docs/a.txt is lost", runs[0].ID); err != nil {
 		t.Fatal(err)
 	}
 	cfg.Volumes["docs"].SyncTo, cfg.Volumes["docs"].OffloadRequires = nil, nil

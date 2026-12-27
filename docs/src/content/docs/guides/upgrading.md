@@ -15,8 +15,9 @@ delete them.
 ## Make room first
 
 - **For every mirror**, on its disk or server: room for a second full copy.
-- **On this computer:** room for the files you freed with
-  [`squirrel offload`](/squirrel/guides/offloading/). You bring them back once.
+- **On this computer:** room for your offloaded files, the ones
+  [`squirrel offload`](/squirrel/guides/offloading/) removed here to free up
+  space. You bring them back once.
 
 The old mirror folders also hold old versions and deleted files. The new copy
 won't have them.
@@ -36,7 +37,7 @@ machine, read [that section](#with-more-than-one-machine) first.
    `backups/` next to it, as `pre-migration-…`, before it changes it.
 
 3. **With a destination of type `s3`, `b2` or `gcs`, or with a `crypt` block:**
-   this version can't read it. If you freed files, bring them back now, with the
+   this version can't read it. If you offloaded files, bring them back now, with the
    old program, for each folder that syncs there:
 
    ```sh
@@ -86,7 +87,7 @@ machine, read [that section](#with-more-than-one-machine) first.
    ```
 
    This forgets what the index records about the old copy. It refuses while
-   files you freed may be there, names them, and says how to bring them back. Do
+   files you offloaded may be there, names them, and says how to bring them back. Do
    that, then run the reset again. A file you have brought back and indexed
    isn't named by the reset of the next destination. For kopia, see
    [Bringing files back](/squirrel/layouts/kopia/#bringing-files-back).
@@ -115,7 +116,7 @@ machine, read [that section](#with-more-than-one-machine) first.
    should open. For kopia, restore with
    [kopia itself](/squirrel/layouts/kopia/#bringing-files-back).
 
-9. **Start the agent** with this version. The files you had freed are on this
+9. **Start the agent** with this version. The files you had offloaded are on this
    computer again: once `status` is green, free that room with
    [`squirrel offload`](/squirrel/guides/offloading/). When the test restores
    worked and you no longer need the old versions and deleted files, delete the

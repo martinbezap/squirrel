@@ -118,7 +118,7 @@ func TestVerifyMachineFindsWhatNasLost(t *testing.T) {
 		{"changed and indexed", thenIndexed(nasRewrites), "it has other content at this path"},
 		{"damaged and audited", thenIndexed(nasDamages), "it has other content at this path"},
 		{"renamed", nasMoves, gone},
-		{"freed by nas", nasFrees, "it freed the file itself"},
+		{"freed by nas", nasFrees, "it offloaded the file itself"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -128,14 +128,14 @@ func TestVerifyMachineFindsWhatNasLost(t *testing.T) {
 
 			p.requireLost(t, c.why)
 
-			if got, want := p.alarmOfNas(t), "the freed file pics/a.txt is lost"; got != want {
+			if got, want := p.alarmOfNas(t), "the offloaded file pics/a.txt is lost"; got != want {
 				t.Errorf("alarm = %q, want %q", got, want)
 			}
 			history, err := p.lap.VerifyHistory(context.Background())
 			if err != nil {
 				t.Fatal(err)
 			}
-			if f := history.Standing["nas"]; !f.FoundLoss || f.Reason != "the freed file pics/a.txt is lost" {
+			if f := history.Standing["nas"]; !f.FoundLoss || f.Reason != "the offloaded file pics/a.txt is lost" {
 				t.Errorf("standing failure = %+v, want the loss", f)
 			}
 		})

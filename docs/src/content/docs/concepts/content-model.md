@@ -39,7 +39,7 @@ A `files` row carries a status:
 | `present` | The current live content at the path. |
 | `superseded` | Historical — the outgoing content of a path that changed. |
 | `missing` | Previously indexed, no longer on disk. |
-| `offloaded` | Local bytes deleted by [`offload`](/squirrel/guides/offloading/) but durable elsewhere. |
+| `offloaded` | Removed here to free up space: [`offload`](/squirrel/guides/offloading/) deleted the local bytes, and they are durable elsewhere. |
 
 The indexer treats an `offloaded` row's on-disk absence as expected (it never
 becomes `missing`), and re-acquiring the bytes flips it back to `present`.

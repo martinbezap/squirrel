@@ -40,7 +40,7 @@ routine state, so a healthy fleet is a short screen.
   [verify](/squirrel/guides/verification/) mismatch, or by a sync that finds
   a copy lost that it can't write again. An alarm latches: it
   outlives the run that found it and stays until a clean pass or an explicit
-  [`squirrel verify ack`](/squirrel/reference/cli/#squirrel-verify-ack) clears
+  [`squirrel verify clear-alarm`](/squirrel/reference/cli/#squirrel-verify-clear-alarm) clears
   it. A destination in alarm does not quietly go back to green on the next sync.
 - **Contested paths** — peer-sync conflicts frozen by the
   [contested freeze](/squirrel/guides/peer-sync/), with a hint at how to clear
@@ -56,19 +56,20 @@ routine state, so a healthy fleet is a short screen.
   under the grid with the way on.
 - **Fleet** — under each volume's grid, one row per *other* place it lives: the
   other machines as well as the destinations. Whether each is behind or ahead of
-  this machine, how many files it lacks, freed ones included, when it last
+  this machine, how many files it lacks, offloaded ones (removed here to free
+  up space) included, when it last
   changed, and when it was last verified. This is the answer to "where else does
   this volume live, and is any of it out of date" without walking to another
   machine — and it is the only place a machine that pushes *to* this one shows
   up at all, since no target row mentions it.
-- **Freed files without a copy** — under the fleet rows, an amber line for the
-  [freed files](/squirrel/reference/cli/#squirrel-status) that no configured
-  destination or machine is proven to hold, and a muted one for those whose loss
-  you accepted with `squirrel verify ack`.
+- **Offloaded files without a copy** — under the fleet rows, an amber line for the
+  [offloaded files](/squirrel/reference/cli/#squirrel-status) that no configured
+  destination or machine is proven to hold, and a muted one for those with a
+  [tombstone](/squirrel/reference/cli/#squirrel-tombstone).
 
 Whatever needs a look at every file is counted in the background: offload
 readiness, [`DURABLE`](/squirrel/reference/cli/#squirrel-status), the fleet
-rows' `STATE` and `MISSING`, and the line for freed files. A count starts as soon
+rows' `STATE` and `MISSING`, and the line for offloaded files. A count starts as soon
 as a run has started or ended, and otherwise 15 seconds after the last one.
 Without a count from the last minute, and after a failed one, `DURABLE` and
 `STATE` read `unknown`, `MISSING` reads `—`, and the volume's dot is not green.

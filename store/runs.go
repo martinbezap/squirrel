@@ -248,7 +248,7 @@ func (s *Store) RecordKitCheck(ctx context.Context, fingerprints []string) (int6
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	runID, err := recordAuditRunTx(ctx, tx, TransitionKitCheck, kitCheckKeys+strings.Join(fingerprints, ","))
+	runID, err := recordAuditRunTx(ctx, tx, TransitionKitCheck, "", kitCheckKeys+strings.Join(fingerprints, ","))
 	if err != nil {
 		return 0, err
 	}
@@ -259,10 +259,10 @@ func (s *Store) RecordKitCheck(ctx context.Context, fingerprints []string) (int6
 }
 
 // recordAuditRunTx writes a finished kind='audit' run that names no volume, with
-// the runs_audit entry that says what it was, and returns the run id. The run of
-// a recovery gets at least the current time in seconds as its id, so that the
-// installed index counts on above the runs made after it was copied.
-func recordAuditRunTx(ctx context.Context, tx *sql.Tx, transition, note string) (int64, error) {
+// the runs_audit entry of what it was and who asked, and returns the run id. The
+// run of a recovery gets at least the current time in seconds as its id, so that
+// the installed index counts on above the runs made after it was copied.
+func recordAuditRunTx(ctx context.Context, tx *sql.Tx, transition, operator, note string) (int64, error) {
 	atNs := NowNs()
 	floor := int64(0)
 	if transition == TransitionRecoverIndex {
@@ -280,7 +280,7 @@ func recordAuditRunTx(ctx context.Context, tx *sql.Tx, transition, note string) 
 		return 0, fmt.Errorf("%s run last insert id: %w", transition, err)
 	}
 	for _, entry := range []RunAuditEntry{
-		{RunID: runID, Transition: transition, Note: note},
+		{RunID: runID, Transition: transition, Operator: operator, Note: note},
 		{RunID: runID, Transition: TransitionFinish, Note: RunStatusSuccess},
 	} {
 		if err := appendRunAuditTx(ctx, tx, entry, atNs); err != nil {

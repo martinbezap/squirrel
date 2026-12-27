@@ -75,7 +75,7 @@ func (s *Store) ListFilesFreedOn(ctx context.Context, machine string) ([]FreedOn
 		return f, err
 	}, runs)
 	if err != nil {
-		return nil, fmt.Errorf("list the files freed on %q: %w", machine, err)
+		return nil, fmt.Errorf("list the files offloaded on the word of %q: %w", machine, err)
 	}
 	return files, nil
 }
@@ -108,7 +108,7 @@ func (s *Store) FreedOnWordSince(ctx context.Context, volumeID int64, machine st
 		))
 	`, volumeID, runs).Scan(&atNs)
 	if err != nil {
-		return 0, fmt.Errorf("look for files of volume %d freed on %q: %w", volumeID, machine, err)
+		return 0, fmt.Errorf("look for files of volume %d offloaded on the word of %q: %w", volumeID, machine, err)
 	}
 	if !atNs.Valid {
 		return 0, sql.ErrNoRows
@@ -180,15 +180,26 @@ func (s *Store) DescribeFreedLosses(ctx context.Context, machine string, describ
 }
 
 // ForgetFreedLoss drops the record of f, which the pass of run runID found
-// machine holding again. A run that has ended drops nothing.
+// machine holding again, and ends the tombstones of f. A run that has ended
+// does neither.
 func (s *Store) ForgetFreedLoss(ctx context.Context, machine string, f FreedOnWord, runID int64) error {
 	_, name := splitFilePath(f.Path)
-	if _, err := s.db.ExecContext(ctx,
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin forgetting the loss of %s on %q: %w", f.Path, machine, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx,
 		`DELETE FROM freed_losses WHERE machine = ? AND folder_id = ? AND name = ? AND content_id = ? AND `+runNotEnded,
 		machine, f.folderID, name, f.contentID, runID); err != nil {
 		return fmt.Errorf("forget the loss of %s on %q: %w", f.Path, machine, err)
 	}
-	return nil
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE tombstones SET ended_run_id = ? WHERE ended_run_id IS NULL AND folder_id = ? AND name = ? AND content_id = ? AND `+runNotEnded,
+		runID, f.folderID, name, f.contentID, runID); err != nil {
+		return fmt.Errorf("end the tombstones of %s, which %q holds: %w", f.Path, machine, err)
+	}
+	return tx.Commit()
 }
 
 // ForgetPastFreedLosses drops the records of machine whose file is no longer
@@ -218,7 +229,7 @@ func acknowledgeFreedLossesTx(ctx context.Context, tx *sql.Tx, machine string, a
 		return nil, unreported, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE freed_losses SET loss_acknowledged_at_ns = ?2 WHERE `+openFreedLosses, machine, atNs); err != nil {
-		return nil, false, fmt.Errorf("acknowledge the losses of %q: %w", machine, err)
+		return nil, false, fmt.Errorf("clear the alarm for the losses of %q: %w", machine, err)
 	}
 	return losses, false, nil
 }

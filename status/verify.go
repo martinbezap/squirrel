@@ -21,6 +21,8 @@ type VerifyFailure struct {
 	// Recovered is set when all that stands against the destination is that the
 	// index was installed from a snapshot.
 	Recovered bool
+	// Unfinished is set when the pass ended before it had checked.
+	Unfinished bool
 	// Overdue is set when the destination holds freed files of the volume, or
 	// files of it were freed on the machine's word, and
 	// no check succeeded within verify_warn_after. Ago is then the age
@@ -93,6 +95,7 @@ func (j verifyJudge) against(ctx context.Context, name string, vs VolumeStatus) 
 	}
 	line.Ago = j.now.Sub(time.Unix(0, failure.RecordedAtNs))
 	line.Reason, line.FoundLoss, line.Recovered = failure.Reason, failure.FoundLoss, failure.Recovered
+	line.Unfinished = failure.Unfinished
 	return line, true, nil
 }
 

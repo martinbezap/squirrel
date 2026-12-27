@@ -577,7 +577,7 @@ func TestVerifyMirrorEvidenceStaysDemotedForALostCopy(t *testing.T) {
 	}
 }
 
-// TestVerifyMirrorAcknowledgedLossStaysQuiet: after `verify ack`, a clean pass
+// TestVerifyMirrorAcknowledgedLossStaysQuiet: after `verify clear-alarm`, a clean pass
 // raises nothing for a copy whose file was deleted here on purpose.
 func TestVerifyMirrorAcknowledgedLossStaysQuiet(t *testing.T) {
 	ctx := context.Background()
@@ -596,7 +596,7 @@ func TestVerifyMirrorAcknowledgedLossStaysQuiet(t *testing.T) {
 		t.Fatalf("rep = %+v, want the alarm raised", found)
 	}
 	if _, err := f.store.AcknowledgeDestinationAlarm(ctx, "usb", "tester"); err != nil {
-		t.Fatalf("verify ack: %v", err)
+		t.Fatalf("verify clear-alarm: %v", err)
 	}
 
 	if rep := f.verify(t); !rep.Clean() || rep.AlarmRaised || rep.AlarmKept != "" {

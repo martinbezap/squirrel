@@ -34,6 +34,9 @@ type UnheldFile struct {
 	// KeyRefused are the destinations with a verified record of the file that
 	// keys keep from counting.
 	KeyRefused []KeyRefused
+	// TombstonedAtNs is when the latest tombstone that counts for the file was
+	// placed, and zero without one.
+	TombstonedAtNs int64
 }
 
 // KeyRefused is why the verified record a destination has of a file doesn't
@@ -73,7 +76,34 @@ func Unheld(ctx context.Context, s *store.Store, opts UnheldOptions) ([]UnheldFi
 			out = append(out, UnheldFile{FileRow: row, KeyRefused: refused})
 		}
 	}
-	return withoutCopiesOnDisk(ctx, s, out)
+	out, err = withoutCopiesOnDisk(ctx, s, out)
+	if err != nil || len(out) == 0 {
+		return out, err
+	}
+	tombstoned, err := s.ListTombstoned(ctx, opts.VolumeID)
+	for i := range out {
+		out[i].TombstonedAtNs = tombstoned[store.FreedKey{Path: out[i].Path, ContentID: out[i].ContentID}]
+	}
+	return out, err
+}
+
+// Named returns the files that paths select, which match as the paths of an
+// offload do. A path that selects none of files is an error.
+func Named(files []store.FileRow, paths []string) ([]store.FileRow, error) {
+	selectors, err := cleanSelectors(paths)
+	if err != nil {
+		return nil, err
+	}
+	selects := func(f store.FileRow, among []string) bool {
+		_, ok := matchSelector(f.Path, among)
+		return ok
+	}
+	for _, sel := range selectors {
+		if !slices.ContainsFunc(files, func(f store.FileRow) bool { return selects(f, []string{sel}) }) {
+			return nil, fmt.Errorf("no offloaded file without a proven copy is at %s, so nothing was changed", sel)
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(files), func(f store.FileRow) bool { return !selects(f, selectors) }), nil
 }
 
 // freedRows returns the offloaded rows in path order, and their contents.

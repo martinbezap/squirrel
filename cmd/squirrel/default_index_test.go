@@ -76,7 +76,7 @@ func TestNamedConfigWithoutDBIsRefused(t *testing.T) {
 		{"sync"},
 		{"status"},
 		{"verify"},
-		{"verify", "ack", "disk"},
+		{"verify", "clear-alarm", "disk"},
 		{"offload", "docs", "."},
 		{"restore", "docs", "--from", "disk"},
 		{"audit"},

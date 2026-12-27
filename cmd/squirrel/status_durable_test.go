@@ -224,28 +224,28 @@ func TestCLIDurableNothingOnceEveryFileIsOffloaded(t *testing.T) {
 
 // The loss of a copy of a file that was freed, once acknowledged, leaves the
 // record of a mirror as presence and size for good. offload still frees the
-// other files, DURABLE reads yes for them, and status is green with a line for
-// the lost one.
+// other files, DURABLE reads yes for them, and status is green once the lost one
+// has a tombstone.
 func TestCLIDurableYesAfterAnAcknowledgedLossOnAMirror(t *testing.T) {
 	m := setupMirrorCLI(t, map[string]string{"a.txt": "hello", "b.txt": "other"})
-	m.offload(t, "a.txt")
+	m.offload(t)
 	m.loseCopy(t)
-	m.run(t, "verify", "ack", "usb")
+	m.run(t, "verify", "clear-alarm", "usb")
 	m.run(t, "verify", "usb")
+	m.run(t, "tombstone", "pics", ".")
 
 	out := m.run(t, "status")
 
 	wantDurable(t, out, "usb", "yes")
 	statusLineWith(t, out, "usb", "presence+size")
-	wantAcceptedFile(t, out, "a.txt")
+	wantGoneFile(t, out)
 	wantContains(t, m.run(t, "offload", "pics", ".", "--dry-run"), "offloaded=1 not_durable=0")
 }
 
 // On a packed destination the failed verify pass stands until a pass succeeds,
-// so the alarm ends with the repair. The lost file has its own line, and holds
-// the folder at amber once a reset has dropped the record of the loss. DURABLE
-// reads yes from the acknowledgement on, as offload frees the file whose pack is
-// there.
+// so the alarm ends with the repair. The tombstone of the lost file counts on
+// once a reset has dropped the record of the loss. DURABLE reads yes from the
+// acknowledgement on, as offload frees the file whose pack is there.
 func TestCLIDurableYesAfterAnAcknowledgedLossOnAPackedDestination(t *testing.T) {
 	f := plainOnly(t)
 	f.push("one")
@@ -255,12 +255,13 @@ func TestCLIDurableYesAfterAnAcknowledgedLossOnAPackedDestination(t *testing.T) 
 	if out, err := f.squirrelErr("verify", "plain"); err == nil {
 		t.Fatalf("verify passed:\n%s", out)
 	}
-	f.squirrel("verify", "ack", "plain")
+	f.squirrel("verify", "clear-alarm", "plain")
+	f.squirrel("tombstone", "docs", ".")
 
 	out := f.status()
 	wantDurable(t, out, "plain", "yes")
 	statusLineWith(t, out, "plain", "presence+size")
-	wantContains(t, out, "1 freed file is "+acceptedLine+" (one)")
+	wantContains(t, out, "1 offloaded file is gone forever, which you accepted")
 	wantContains(t, f.squirrel("offload", "docs", ".", "--dry-run"), "offloaded=1 not_durable=0")
 
 	f.squirrel("destination", "reset", "plain", "--yes", "--forget-offloaded")
@@ -269,5 +270,5 @@ func TestCLIDurableYesAfterAnAcknowledgedLossOnAPackedDestination(t *testing.T) 
 
 	out = f.status()
 	wantDurable(t, out, "plain", "yes")
-	wantAmberForALostFile(t, out, "one")
+	wantContains(t, out, "1 offloaded file is gone forever, which you accepted")
 }

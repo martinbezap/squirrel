@@ -6,7 +6,8 @@ description: Delete local bytes only after proving the content is durable on eve
 `squirrel offload` deletes the **local** copy of files whose content is provably
 stored on every target the volume's offload policy requires — never a blind
 delete. Right before it deletes, it looks at those targets. It is the **only**
-squirrel command that deletes user data.
+squirrel command that deletes user data. A file it deleted here is an **offloaded** file:
+removed here to free up space, and held by those targets.
 
 ```sh
 squirrel offload pictures 2019/             # a subtree
@@ -35,7 +36,7 @@ destination/node namespace that `sync_to` uses.
 
 ## Only this machine's own proof counts
 
-A file is freed on proof this machine recorded itself: its own syncs to a target
+A file is offloaded on proof this machine recorded itself: its own syncs to a target
 and its own verify passes over it. So name targets that this machine syncs to,
 either a destination or a peer node that received the files from here. The proof
 also has to fit what the name is in the config now: a destination passes only on
@@ -91,19 +92,19 @@ server
 squirrel only finds that out when it pushes there.
 :::
 
-## The copies of freed files are checked
+## The copies of offloaded files are checked
 
-A freed file lives on the targets alone, and a copy that rots or disappears there
+An offloaded file lives on the targets alone, and a copy that rots or disappears there
 shows only when something checks it. So, without any setting, the
 [agent](/squirrel/guides/agent/) runs
 [`squirrel verify`](/squirrel/guides/verification/) every **168 hours** (a week)
 on each destination and machine that a folder names in `offload_requires`. And
 [`squirrel status`](/squirrel/reference/cli/#squirrel-status) turns amber when a
-destination or machine that holds freed files of a folder has had no successful
+destination or machine that holds offloaded files of a folder has had no successful
 check for **720 hours** (30 days):
 
 ```
-  usb: holds freed files, last successful check 34d ago: run `squirrel verify usb`
+  usb: holds offloaded files, last successful check 34d ago: run `squirrel verify usb`
 ```
 
 Two settings change the times, for one destination or in `[agent]` for every
@@ -123,9 +124,9 @@ default. A `verify_every` in `[agent]` covers the destinations outside
 warns when a destination would turn amber sooner than its next check is due.
 
 A machine takes both times from `[agent]` or the defaults. Its check
-[asks it for each file freed on its word](/squirrel/guides/verification/#a-machine-lost-a-freed-file),
+[asks it for each file offloaded on its word](/squirrel/guides/verification/#a-machine-lost-an-offloaded-file),
 and its time counts from the last successful check, or from the first `offload`
-that freed one.
+that offloaded one.
 
 A check is successful when the pass succeeded and left nothing `unchecked`. That
 doesn't mean every byte was read. A pass over a
@@ -172,7 +173,7 @@ while the keys it needs are both in `key.txt` and in the last
 [kit check](/squirrel/reference/cli/#squirrel-key-check): the first key, which
 names the stored file, and the key that opens it. Run `squirrel key check` when
 offload asks for it; the age of a check holds nothing back. A lost key costs the
-files that need it, and the others are still freed.
+files that need it, and the others are still offloaded.
 
 Files failing the gate are skipped and reported per target — see
 [Reading a refusal](#reading-a-refusal).
@@ -218,7 +219,7 @@ for what this machine's records say is there, about 200 files at a time:
 - in both, the folder's `.squirrel-volume`
   [marker](/squirrel/guides/syncing/#first-use-and-the-squirrel-volume-marker) on the destination.
 
-A file is freed only when one record that counts is there. So the disk has to be
+A file is offloaded only when one record that counts is there. So the disk has to be
 mounted, or the server reachable. A destination that offload can't look at frees
 nothing and is not asked again in that run: the root is missing, a marker is
 missing or names another folder, a request fails, or one makes no progress for
@@ -366,7 +367,7 @@ The causes, in the order the gate applies them, then those of
 | **can't look at** | The destination couldn't be looked at: it is not mounted or reachable, a marker is missing or wrong, or it hangs. The coordinates line says which. |
 | **is the folder itself or lies inside it** | The destination keeps what it holds inside the folder, so it is no second copy. Give it a `root` outside the folder. |
 | **the node no longer has the file** | The node's answer. The coordinates line says what it found, such as `the file is gone from its disk` or `it has other content at this path`. Once the node has indexed, the next sync from this machine puts the file there again, or reports why it can't. |
-| **the node is freeing files of this volume** | The node has an offload of the volume open. Run offload again when it has ended. [A required node is asked](#a-required-node-is-asked) lists what else reads like this. |
+| **the node is offloading files of this volume** | The node has an offload of the volume open. Run offload again when it has ended. [A required node is asked](#a-required-node-is-asked) lists what else reads like this. |
 | **can't be reached** | No connection to the node. |
 | **gave no answer** | The node answered with an error, which the coordinates line shows. `status 404` means that it runs an older squirrel. |
 | **the answers took too long** | What the required targets said about the file was more than a minute old when it was to be deleted: a question about it took that long, the process was stopped or the laptop slept, or the clock was set back. Run offload again. |
