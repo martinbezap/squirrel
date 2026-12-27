@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"database/sql"
 	"fmt"
 	"io/fs"
@@ -407,6 +408,37 @@ func TestCLITombstoneStandsWhenVerifyFindsTheLossThatSyncFound(t *testing.T) {
 	squirrel("verify", "backup")
 
 	wantContains(t, squirrel("status"), "2 offloaded files are gone forever, which you accepted", "overall: green")
+}
+
+// A loss that a sync finds after a full verify is one that clear-alarm refuses
+// until the next verify has named it, so the hint names that verify first.
+func TestCLITombstoneNamesTheVerifyBeforeClearAlarm(t *testing.T) {
+	m := newMachine(t, packedShapes[0].settings, "docs")
+	m.indexAndSync(t, "--init")
+	config := []string{"--config", m.cfgPath}
+	squirrel := func(args ...string) string { return runCLI(t, append(config, args...)...) }
+	content := readTestFile(t, filepath.Join(m.path("docs"), "a.txt"))
+	squirrel("offload", "docs", "a.txt")
+	squirrel("verify", "backup")
+	objects, err := filepath.Glob(filepath.Join(m.dest, "objects", "*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, object := range objects {
+		if bytes.Equal(readTestFile(t, object), content) {
+			if err := os.Remove(object); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	m.indexAndSync(t)
+
+	wantContains(t, squirrel("tombstone", "docs", "a.txt"), "backup is still in alarm. To end the alarm: "+
+		"`squirrel verify backup`, then `squirrel verify clear-alarm backup`\n")
+	_, err = runCLIExpectErr(t, append(config, "verify", "clear-alarm", "backup")...)
+	wantContains(t, err.Error(), "lost more since the last finished verify")
+	_, _ = runCLIExpectErr(t, append(config, "verify", "backup")...)
+	squirrel("verify", "clear-alarm", "backup")
 }
 
 // A machine that holds the file again ends its tombstone, so the file needs a
