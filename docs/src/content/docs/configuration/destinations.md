@@ -30,7 +30,8 @@ encrypted = false
 layout    = "packed"
 ```
 
-Each destination needs a folder of its own. Two of one `type` with the same
+Each destination needs a folder of its own, outside your volumes' folders, or the
+next `index` takes the copies for files of that volume. Two of one `type` with the same
 `root`, on `sftp` also with the same `host`, `port` and `user`, are refused when
 the config is loaded, whatever their layout or encryption: they share one folder,
 which would count as two places. A folder inside another one is fine, and so is

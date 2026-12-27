@@ -14,11 +14,15 @@ squirrel peer-sync
 Peer sync sends a volume's files to another squirrel node, which counts for
 [offload](/squirrel/guides/offloading/) as a target of its own.
 [`squirrel verify <node>`](/squirrel/guides/verification/#a-machine-lost-an-offloaded-file)
-asks that node later whether it still holds the files offloaded on its word:
-the ones removed here to free up space because it had them. The
-nodes also share durability evidence about destinations, so
+asks that node later whether it still holds the files you offloaded because it had
+them. The nodes also share durability evidence about destinations, so
 [`squirrel status`](/squirrel/reference/cli/#squirrel-status) shows what a target
 only a *peer* pushes to holds.
+
+Sync a folder in one direction only: once files have crossed, a sync the other way
+fails with an error 500. A copy on the other node has
+[other permissions](/squirrel/start/hub-and-laptop/#what-a-copy-doesnt-keep): a
+file only you can read here is readable for others there.
 
 ## How the bytes travel
 
@@ -263,6 +267,8 @@ aside.
 When the same path is edited on two machines between cadences, both pushes are
 legitimate and squirrel refuses to lose either. The receiver keeps one version
 live and preserves the other under `<volume>/.squirrel-conflicts/run-<id>/`.
+Syncs from there to destinations leave out that folder and `.squirrel-history/`:
+what is in them stays on that machine.
 
 That alone would let the two machines re-assert their versions at each other
 forever, one conflict copy per tick. So the first conflict also raises a
@@ -287,7 +293,7 @@ index, so the losing edge machine sees a contested badge on its own dashboard
 instead of green 0-file syncs while its local file quietly differs from the
 hub's copy. Conflict and contested counts also land on the initiators' run
 rows. The sending machine keeps its own freeze after you resolved on the
-receiving one, so with syncs in both directions, resolve the path on both.
+receiving one, so resolve the path there too.
 
 Resolving **clears the latch; it does not pick a winner.** The version that is
 live stays live. Adopting the preserved copy instead is a deliberate

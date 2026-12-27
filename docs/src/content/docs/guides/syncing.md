@@ -35,7 +35,8 @@ between machines, where both ends hash every byte.
 
 Sync never deletes at a destination: files removed locally remain there. The
 exception is a [kopia destination](/squirrel/layouts/kopia/), where kopia deletes
-old snapshots by its own rules.
+old snapshots by its own rules. A mirror or packed destination keeps
+[no permissions, empty folders or links](/squirrel/start/hub-and-laptop/#what-a-copy-doesnt-keep).
 
 ## Flags
 

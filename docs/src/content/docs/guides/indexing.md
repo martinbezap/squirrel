@@ -25,8 +25,9 @@ When content at a path changes, the prior row is flipped to `superseded` and a
 new row inserted; the old hash is never rewritten in place. This is the
 [core principle](/squirrel/start/principle/) in action.
 
-Symlinks are skipped, and so are files named `.squirrel-restore-<digits>`, the
-temporary files of an interrupted [restore](/squirrel/guides/restore/).
+A folder's `path` may itself be a symlink. Symlinks inside it are skipped, and so
+are files named `.squirrel-restore-<digits>`, the temporary files of an
+interrupted [restore](/squirrel/guides/restore/).
 
 ## Flags
 

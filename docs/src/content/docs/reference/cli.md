@@ -1207,7 +1207,7 @@ squirrel db backup
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--to` | `~/.squirrel/backups/index-<ISO8601>.db` | Snapshot destination path. |
+| `--to` | `backups/index-<ISO8601>.db` beside the index | Snapshot destination path. |
 | `--keep` | `0` | After writing, rotate the backups directory to keep at most N snapshots (`0` = no rotation). |
 
 ### squirrel db check
@@ -1245,7 +1245,8 @@ the index path. On a disk without hard links, or where the old index can't be
 read, it can leave none there. The next command would then start an empty one, so
 first rename the `.pre-restore-<number>` files with the highest number back to
 the index's own name. If a command already made an empty index, first move it
-out of the way, together with any `-wal` and `-shm` file beside it.
+out of the way, together with any `-wal` and `-shm` file beside it. A kill can
+also leave an `….incoming-<number>` file beside the index, which nothing needs.
 
 It also refuses when the snapshot forgets
 [offloaded](#squirrel-offload) files that aren't on disk, as

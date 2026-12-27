@@ -128,6 +128,11 @@ path's size and mtime. What else backs it depends on where the mirror lives:
 [`squirrel verify`](/squirrel/guides/verification/#mirrors) re-checks a mirror,
 on demand or on the agent's `verify_every` cadence.
 
+Copy a mirror to a new disk with the times of its files. Otherwise no copy counts
+until `verify` ran and `sync` wrote each again, beside the old one. An offloaded
+file reads as lost until you `restore`, `index` and `sync` it: don't give it a
+tombstone.
+
 ## Index snapshots
 
 `.squirrel-index/` holds the [index snapshots](/squirrel/configuration/index-snapshots/)
