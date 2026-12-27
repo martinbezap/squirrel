@@ -392,8 +392,8 @@ destination the installed index had a push to and records a copy on, sftp
 mirrors included, even for a folder whose files are all offloaded. A `sync` doesn't
 end that.
 
-A loss that a `verify clear-alarm` covered, of an object, a pack or a mirror copy,
-counts as new again: one that is still gone raises the alarm. `squirrel verify
+A loss that a `verify clear-alarm` or a tombstone ended the alarm of, on an
+object, a pack or a mirror copy, counts as new again: one that is still gone raises the alarm. `squirrel verify
 clear-alarm <name>` ends it once the `verify` above has named it again.
 
 Every [tombstone](/squirrel/reference/cli/#squirrel-tombstone) ends too. Until

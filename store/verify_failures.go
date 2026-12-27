@@ -26,7 +26,7 @@ type VerifyFailure struct {
 var lossCounted = regexp.MustCompile(`(missing|mismatched|changed)=[1-9]`)
 
 // verifyRecord is one verify pass that is no longer running, one destination
-// reset, or one recovery of the index.
+// reset, one recovery of the index, or one alarm that tombstones ended.
 type verifyRecord struct {
 	transition, note, status, reason string
 	runID, startedAtNs, recordedAtNs int64
@@ -51,10 +51,12 @@ type VerifyHistory struct {
 // destination pushed to before that has a copy on record. A reset of the
 // destination drops it. A successful pass drops it when it started after the
 // failure was recorded, and left nothing unchecked if the failure is about
-// files. The records come in the order they were written, so a failure dated
-// later than a pass after it was recorded carries the time of a clock that was
-// ahead, and that pass counts as started after it. A pass that found every object
-// and pack an acknowledged loss drops nothing.
+// files. Tombstones that end an alarm drop the failure too, since the pass that
+// set it had checked everything, and date no check. The records come in the
+// order they were written, so a failure dated later than a pass after it was
+// recorded carries the time of a clock that was ahead, and that pass counts as
+// started after it. A pass that found every object and pack an acknowledged loss
+// drops nothing.
 func (s *Store) VerifyHistory(ctx context.Context) (VerifyHistory, error) {
 	records, err := s.verifyAndResetRecords(ctx)
 	if err != nil {
@@ -86,6 +88,8 @@ func (h VerifyHistory) add(r verifyRecord) {
 		delete(h.Standing, destination)
 		delete(h.Checked, destination)
 		h.Reset[destination] = r.runID
+	case r.transition == TransitionAlarmClear:
+		delete(h.Standing, destination)
 	case r.status != RunStatusSuccess:
 		h.Standing[destination] = VerifyFailure{
 			Reason: r.reason, RecordedAtNs: r.recordedAtNs, FoundLoss: foundLoss, Unfinished: r.status == RunStatusFailed,
@@ -163,18 +167,21 @@ func (s *Store) dropRecoveredWithoutCopies(ctx context.Context, standing map[str
 }
 
 // verifyAndResetRecords returns every verify pass that is no longer running,
-// every destination reset and every recovery, in the order they were recorded.
+// every destination reset, every recovery and every alarm that a tombstone run
+// ended, in the order they were recorded.
 func (s *Store) verifyAndResetRecords(ctx context.Context) ([]verifyRecord, error) {
 	return queryRows(ctx, s.db, `
 		SELECT a.transition, a.note, r.status, COALESCE(r.error, ''), r.id, r.started_at_ns, a.at_ns
 		FROM runs_audit a JOIN runs r ON r.id = a.run_id
-		WHERE a.transition IN (?, ?, ?) AND r.status <> ?
+		WHERE r.status <> ? AND (a.transition IN (?, ?, ?)
+		    OR a.transition = ? AND EXISTS (SELECT 1 FROM runs_audit t WHERE t.run_id = a.run_id AND t.transition = ?))
 		ORDER BY a.id
 	`, func(sc rowScanner) (verifyRecord, error) {
 		var r verifyRecord
 		err := sc.Scan(&r.transition, &r.note, &r.status, &r.reason, &r.runID, &r.startedAtNs, &r.recordedAtNs)
 		return r, err
-	}, TransitionVerifyDestination, TransitionResetDestination, TransitionRecoverIndex, RunStatusRunning)
+	}, RunStatusRunning, TransitionVerifyDestination, TransitionResetDestination, TransitionRecoverIndex,
+		TransitionAlarmClear, TransitionTombstone)
 }
 
 // noteDestination reads the destination a verify or reset note opens with. A

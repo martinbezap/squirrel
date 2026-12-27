@@ -16,6 +16,10 @@ type FreedKey struct {
 	ContentID int64
 }
 
+// countingTombstone joins a tombstones row t to the files row f it counts for.
+const countingTombstone = `f.folder_id = t.folder_id AND f.name = t.name AND f.content_id = t.content_id
+	AND f.status = 'offloaded' AND f.status_changed_run_id = t.freed_run_id AND t.ended_run_id IS NULL`
+
 // ListTombstoned returns the files of the volume with a tombstone that counts,
 // each with when the latest one was placed. One counts until it is ended, while
 // its file is still offloaded by the same offload.
@@ -23,10 +27,9 @@ func (s *Store) ListTombstoned(ctx context.Context, volumeID int64) (map[FreedKe
 	out, err := s.queryFreedKeys(ctx, `
 		SELECT `+pathFromFolderAndName+`, f.content_id, MAX(t.placed_at_ns)
 		FROM tombstones t
-		JOIN files f ON f.folder_id = t.folder_id AND f.name = t.name AND f.content_id = t.content_id
-			AND f.status = 'offloaded' AND f.status_changed_run_id = t.freed_run_id
+		JOIN files f ON `+countingTombstone+`
 		JOIN folders fo ON fo.id = f.folder_id
-		WHERE fo.volume_id = ? AND t.ended_run_id IS NULL
+		WHERE fo.volume_id = ?
 		GROUP BY t.folder_id, t.name, t.content_id
 	`, volumeID)
 	if err != nil {
@@ -51,18 +54,19 @@ func (s *Store) EndTombstones(ctx context.Context, destination string, runID int
 	return nil
 }
 
-// PlaceTombstones gives each of files a tombstone in the name of operator. It
-// places none unless every file is still offloaded by the same offload.
-func (s *Store) PlaceTombstones(ctx context.Context, volume Volume, files []FileRow, operator string) error {
+// PlaceTombstones gives each of files a tombstone in the name of operator, and
+// returns the run that placed them. It places none unless every file is still
+// offloaded by the same offload.
+func (s *Store) PlaceTombstones(ctx context.Context, volume Volume, files []FileRow, operator string) (int64, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("begin placing tombstones: %w", err)
+		return 0, fmt.Errorf("begin placing tombstones: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
 	runID, err := recordAuditRunTx(ctx, tx, TransitionTombstone, operator, "volume="+volume.Name)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	atNs := NowNs()
 	for _, f := range files {
@@ -75,14 +79,40 @@ func (s *Store) PlaceTombstones(ctx context.Context, volume Volume, files []File
 			  AND f.status = 'offloaded' AND f.status_changed_run_id = ?
 		`, runID, atNs, operator, volume.ID, folder, name, f.ContentID, f.StatusChangedRunID)
 		if err != nil {
-			return fmt.Errorf("tombstone %s: %w", f.Path, err)
+			return 0, fmt.Errorf("tombstone %s: %w", f.Path, err)
 		}
 		if n, err := res.RowsAffected(); err != nil || n != 1 {
-			return cmp.Or(err, fmt.Errorf("%s changed just now, so nothing was changed", f.Path))
+			return 0, cmp.Or(err, fmt.Errorf("%s changed just now, so nothing was changed", f.Path))
 		}
 	}
-	return tx.Commit()
+	return runID, tx.Commit()
 }
+
+// tombstonesAnswerAlarm is true for the destination or machine ?1 where its
+// alarm is about nothing but open losses of tombstoned files: the last verify
+// pass, whose note starts with ?2, checked everything; the alarm is of this
+// index; of the uploads of a destination one is proven and none is unproven
+// without being lost; and there is an open loss, and each lost content, every
+// member of a lost pack among them, has files that are all tombstoned, none of
+// them present.
+const tombstonesAnswerAlarm = `WITH lost AS (
+		SELECT content_id FROM remote_objects WHERE destination = ?1 AND ` + openLoss + `
+		UNION SELECT content_id FROM remote_packs JOIN pack_members USING (pack_id) WHERE destination = ?1 AND ` + openLoss + `
+		UNION SELECT content_id FROM remote_paths rp WHERE ` + uncoveredLostFilter + `
+		UNION SELECT content_id FROM freed_losses WHERE ` + openFreedLosses + `)
+	SELECT COALESCE((
+		SELECT r.status IN ('success', 'partial') AND instr(a.note, ' unchecked=0 ') > 0 AND instr(a.note, ' lacking_key=0 ') > 0
+		FROM runs_audit a JOIN runs r ON r.id = a.run_id
+		WHERE a.transition = '` + TransitionVerifyDestination + `' AND substr(a.note, 1, length(?2)) = ?2 AND r.status <> 'running'
+		ORDER BY a.id DESC LIMIT 1), 0)
+	AND NOT EXISTS (SELECT 1 FROM destination_alarms WHERE destination = ?1 AND kind = '` + AlarmKindVerifyMismatchBeforeReset + `')
+	AND (SELECT (COUNT(*) = 0 OR COUNT(proven) > 0) AND TOTAL(unproven) = 0 FROM (
+		SELECT verified_at_ns AS proven, lost_run_id IS NULL AND ` + unprovenUpload + ` AS unproven FROM remote_objects WHERE destination = ?1
+		UNION ALL SELECT verified_at_ns, lost_run_id IS NULL AND ` + unprovenUpload + ` FROM remote_packs WHERE destination = ?1
+		UNION ALL SELECT CASE WHEN state <> 'lost' THEN verified_at_ns END, 0 FROM remote_paths WHERE destination = ?1))
+	AND (SELECT COUNT(*) > 0 AND MIN(COALESCE((
+		SELECT MIN(EXISTS (SELECT 1 FROM tombstones t WHERE ` + countingTombstone + `))
+		FROM files f WHERE f.content_id = lost.content_id AND f.status IN ('present', 'offloaded')), 0)) FROM lost)`
 
 // ContentPlaces returns, per content of files, the places that the index has a
 // record of a copy at, whether or not a config declares them: true where every one there

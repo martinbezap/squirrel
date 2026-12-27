@@ -67,7 +67,9 @@ paths keep producing it: the **clearing command** (`conflicts resolve`,
 `verify clear-alarm`) exists only to clear a latch the agent raised
 (principle 4). It changes almost nothing and destroys nothing, yet it
 must stay typed — the latch is there precisely because squirrel will
-not decide for you.
+not decide for you. A typed decision that already answers a latch clears
+it: `tombstone <volume> <path>` ends an alarm that is about nothing but
+the files it accepts, so nobody says the same thing twice.
 
 `verify` sits deliberately across the line: read-only against the
 remote, but it writes what it learns locally — stamping the fingerprints

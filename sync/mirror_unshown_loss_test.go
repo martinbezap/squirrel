@@ -41,7 +41,7 @@ func (f *mirrorFixture) killedVerify(t *testing.T) {
 
 func (f *mirrorFixture) ackRefused(t *testing.T) {
 	t.Helper()
-	if _, err := f.store.AcknowledgeDestinationAlarm(context.Background(), "usb", "tester"); !errors.Is(err, store.ErrUnreportedLoss) {
+	if _, err := f.store.AcknowledgeDestinationAlarm(context.Background(), "usb", "tester", 0); !errors.Is(err, store.ErrUnreportedLoss) {
 		t.Fatalf("verify clear-alarm = %v, want ErrUnreportedLoss", err)
 	}
 	f.wantAlarm(t, true)
