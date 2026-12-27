@@ -45,7 +45,7 @@ func buildDurability(ctx context.Context, s *store.Store, in indexedVolume, vol 
 		d.Durable = in.counts.offload.durableOn(name)
 		d.Level = requiredLevel(d.Durable)
 	} else {
-		d.Durable = in.counts.coveredOn(d.LocalContent, comp)
+		d.Durable = in.counts.coveredOn(name, d.LocalContent, comp)
 		d.Level = unrequiredLevel(d)
 	}
 	return d, nil
@@ -74,12 +74,14 @@ func requiredLevel(answer Durable) Level {
 	return LevelNeutral
 }
 
-// coveredOn answers for a target offload never asks, by the component of this
-// node's own content there.
-func (c Counts) coveredOn(localContent bool, comp store.DestinationRunID) Durable {
+// coveredOn answers for a target offload never asks, by the files it lacks and
+// the component of this node's own content there.
+func (c Counts) coveredOn(name string, localContent bool, comp store.DestinationRunID) Durable {
 	switch {
 	case c.pending:
 		return DurableUnknown
+	case c.missing[name] > 0:
+		return DurableNo
 	case !localContent:
 		return DurableNotApplicable
 	case comp.OriginRunID >= c.selfMax:

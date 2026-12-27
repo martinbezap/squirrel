@@ -74,19 +74,17 @@ func countVolume(ctx context.Context, s *store.Store, cfg *config.Config, vol *c
 	if c.offload, err = countOffloadable(ctx, s, cfg, vol, volID, refusal, idx); err != nil {
 		return Counts{}, err
 	}
-	places := countedPlaces(cfg, vol, ev)
+	places, err := countedPlaces(ctx, s, cfg, vol, volID, ev)
+	if err != nil {
+		return Counts{}, err
+	}
 	c.countRows(idx, places, self.ID)
 	c.holdsFreed, err = destinationsWithFreedFiles(ctx, s, cfg, volID)
 	return c, err
 }
 
-// place is what a volume's files are counted against.
-type place struct {
-	coverage offload.Coverage
-}
-
-// countedPlaces is every place a fleet row can describe.
-func countedPlaces(cfg *config.Config, vol *config.Volume, ev fleetEvidence) map[string]place {
+// countedPlaces is the coverage of every place a fleet row can describe.
+func countedPlaces(ctx context.Context, s *store.Store, cfg *config.Config, vol *config.Volume, volID int64, ev fleetEvidence) (map[string]offload.Coverage, error) {
 	names := map[string]bool{}
 	for _, name := range orderedTargets(vol) {
 		names[name] = true
@@ -97,11 +95,32 @@ func countedPlaces(cfg *config.Config, vol *config.Volume, ev fleetEvidence) map
 	for name := range ev.peers {
 		names[name] = true
 	}
-	places := make(map[string]place, len(names))
+	places := make(map[string]offload.Coverage, len(names))
 	for name := range names {
-		places[name] = place{coverage: coverageOf(fleetComponents(ev.comps[name], targetKind(cfg, name)))}
+		var err error
+		if places[name], err = placeCoverage(ctx, s, cfg, vol, volID, ev, name); err != nil {
+			return nil, err
+		}
 	}
-	return places
+	return places, nil
+}
+
+func placeCoverage(ctx context.Context, s *store.Store, cfg *config.Config, vol *config.Volume, volID int64, ev fleetEvidence, name string) (offload.Coverage, error) {
+	kind := targetKind(cfg, name)
+	c := coverageOf(fleetComponents(ev.comps[name], kind))
+	if contains(vol.SyncTo, name) {
+		push, err := offload.LoadLastPush(ctx, s, volID, name, store.PushKindFor(kind == KindDestination))
+		if err != nil {
+			return offload.Coverage{}, err
+		}
+		c.Push = &push
+	}
+	if kind != KindNode {
+		return c, nil
+	}
+	var err error
+	c.Sent, err = s.ListInboundRuns(ctx, volID, name)
+	return c, err
 }
 
 func coverageOf(comps []store.DestinationRunID) offload.Coverage {
@@ -114,7 +133,7 @@ func coverageOf(comps []store.DestinationRunID) offload.Coverage {
 
 // countRows walks every row of the volume once. The reserved subtrees never
 // travel, so they count nowhere.
-func (c *Counts) countRows(idx *offload.Index, places map[string]place, selfID int64) {
+func (c *Counts) countRows(idx *offload.Index, places map[string]offload.Coverage, selfID int64) {
 	c.known, c.missing = map[int64]int64{}, make(map[string]int, len(places))
 	for name := range places {
 		c.missing[name] = 0
@@ -136,8 +155,8 @@ func (c *Counts) countRows(idx *offload.Index, places map[string]place, selfID i
 		if node == selfID {
 			c.selfMax = max(c.selfMax, run)
 		}
-		for name, p := range places {
-			if !p.coverage.Holds(node, run, row) {
+		for name, coverage := range places {
+			if !coverage.Holds(node, run, row) {
 				c.missing[name]++
 			}
 		}

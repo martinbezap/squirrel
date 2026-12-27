@@ -419,8 +419,8 @@ type FleetPlace struct {
 	// carries that separately, and FleetStateLabel folds the two together
 	// so no surface can print a stale claim as a current one.
 	State FleetState
-	// Missing is the number of present files here that the place's
-	// recorded coverage does not reach. MissingKnown is false when this
+	// Missing is the number of present files here that the place's recorded
+	// coverage does not reach, or that the last push to it can't have carried. MissingKnown is false when this
 	// node holds no coverage evidence for the place at all, in which case
 	// Missing is zero because nothing is known, not because nothing is
 	// missing.
@@ -482,8 +482,8 @@ type Durability struct {
 	// Durable answers, on an offload-required target, whether offload would
 	// free every present file of the volume as far as that target and this
 	// node's records go, files from other machines included. On any other
-	// target it answers whether the durability vector covers this node's
-	// highest local origin run.
+	// target it answers whether the target lacks no present file and the
+	// durability vector covers this node's highest local origin run.
 	Durable Durable
 	// Method is the verify method behind the covering component (blake3,
 	// peer-blake3, kopia-verify, presence+size, size+mtime), or "" when

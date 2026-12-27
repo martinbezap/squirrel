@@ -1013,6 +1013,24 @@ func (s *Store) LastSuccessfulWholeVolumePushRunID(ctx context.Context, volumeID
 	return id.Int64, nil
 }
 
+// ListInboundRuns returns the ids of the runs in which peer pushed files of the
+// volume to this node.
+func (s *Store) ListInboundRuns(ctx context.Context, volumeID int64, peer string) (map[int64]bool, error) {
+	ids, err := queryRows(ctx, s.db, `
+		SELECT id FROM runs
+		WHERE volume_id = ? AND destination = ? AND kind = 'sync'
+		  AND peer_node_id IS NOT NULL AND shallow IS NULL
+	`, scanRunID, volumeID, peer)
+	if err != nil {
+		return nil, fmt.Errorf("list the pushes of %q to this node: %w", peer, err)
+	}
+	inbound := make(map[int64]bool, len(ids))
+	for _, id := range ids {
+		inbound[id] = true
+	}
+	return inbound, nil
+}
+
 // LatestSuccessfulRunsByVolumeAndKind returns the most recent success or
 // partial run for each (volume_id, kind) pair in one SQL pass, as a
 // nested map keyed first by volume id and then by run kind. Used by the

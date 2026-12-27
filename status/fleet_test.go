@@ -197,7 +197,7 @@ func TestFleetStaleReadsUnknown(t *testing.T) {
 	if err := s.UpsertDestinationRunIDVerified(ctx, v.ID, "htpc", self.ID, idx.RunID, store.VerifyMethodPeer, false); err != nil {
 		t.Fatalf("seed vector: %v", err)
 	}
-	recordSuccessfulSync(t, s, v.ID, "htpc")
+	recordPeerSync(t, s, v.ID, "htpc")
 	cfg := cfgFor("photos", root, []string{"htpc"}, nil, nil, []string{"htpc"})
 	// A cadence this short makes everything already recorded ancient,
 	// without waiting or rewriting timestamps.
