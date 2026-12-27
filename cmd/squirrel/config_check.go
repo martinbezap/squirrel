@@ -75,7 +75,7 @@ func runConfigCheck(cmd *cobra.Command) error {
 	var tally checkTally
 	checkVolumes(cfg, out, &tally)
 	checkDestinations(cfg, out, &tally)
-	checkNodes(cfg, out)
+	checkNodes(cfg, out, &tally)
 	checkKeyFile(cfg, out, &tally)
 	checkOffloadPolicies(cfg, out, &tally)
 
@@ -139,14 +139,20 @@ func anyFolderOffloads(cfg *config.Config) bool {
 	return false
 }
 
-func checkNodes(cfg *config.Config, out io.Writer) {
+func checkNodes(cfg *config.Config, out io.Writer, tally *checkTally) {
 	fmt.Fprintf(out, "nodes (%d)\n", len(cfg.Nodes))
+	cadences := cfg.VerifyCadences()
 	for _, name := range sortedKeys(cfg.Nodes) {
 		n := cfg.Nodes[name]
 		// A node resolves to one endpoint and nothing else to stat: bytes
 		// and plan both travel over it, so whether the peer answers is a
 		// sync-time concern, exactly as a destination's reachability is.
-		printCheckLine(out, statusOK, name, n.Endpoint.String())
+		status, detail := statusOK, n.Endpoint.String()
+		if warning := amberBeforeNextCheck(cfg, name, cadences[name]); warning != "" {
+			status, detail = statusWarn, joinDetail(detail, warning)
+		}
+		tally.add(status)
+		printCheckLine(out, status, name, detail)
 	}
 }
 

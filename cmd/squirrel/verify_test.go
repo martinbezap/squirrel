@@ -157,7 +157,7 @@ func TestVerifyRefusedByARunningCheck(t *testing.T) {
 	if !strings.Contains(out, "verify spare: nothing recorded to verify") || strings.Contains(out, "ALARM") {
 		t.Errorf("output = %q, want spare checked and no alarm", out)
 	}
-	if err.Error() != "one or more destinations were not checked" {
+	if err.Error() != "one or more destinations or machines were not checked" {
 		t.Errorf("err = %v", err)
 	}
 	after, err := s.ListRuns(context.Background(), store.ListRunsOpts{})

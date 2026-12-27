@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/hex"
@@ -109,6 +110,8 @@ type RemoteVerifyReport struct {
 	AlarmRaised  bool
 	AlarmCleared bool
 	AlarmKept    string
+
+	MachineCheck
 }
 
 // RemoteObjectMismatch is one object whose provider checksum no longer
@@ -131,14 +134,14 @@ type RemoteObjectMismatch struct {
 func (r RemoteVerifyReport) Clean() bool {
 	return r.LackingKey == 0 && len(r.Missing) == 0 && len(r.Mismatched) == 0 &&
 		len(r.PacksMissing) == 0 && len(r.PackMismatched) == 0 &&
-		len(r.PathsMissing) == 0 && len(r.PathsChanged) == 0
+		len(r.PathsMissing) == 0 && len(r.PathsChanged) == 0 && len(r.Lost) == 0
 }
 
 // failures counts the recorded artifacts this pass found missing, changed or
 // lacking a key.
 func (r RemoteVerifyReport) failures() int {
 	return r.LackingKey + len(r.Missing) + len(r.Mismatched) + len(r.PacksMissing) + len(r.PackMismatched) +
-		len(r.PathsMissing) + len(r.PathsChanged)
+		len(r.PathsMissing) + len(r.PathsChanged) + len(r.Lost)
 }
 
 // VerifyRemote hashes every object and pack recorded on a packed
@@ -657,13 +660,13 @@ func recordVerifyOutcome(ctx context.Context, s *store.Store, rep *RemoteVerifyR
 		errMsg = verifyErr.Error()
 	case !rep.Clean():
 		status = store.RunStatusPartial
-		errMsg = fmt.Sprintf("%d object(s)/pack(s)/mirror copies failed verification on %q", rep.failures(), rep.Destination)
+		errMsg = cmp.Or(rep.lostSummary(), fmt.Sprintf("%d object(s)/pack(s)/mirror copies failed verification on %q", rep.failures(), rep.Destination))
 	}
-	note := fmt.Sprintf("destination=%s objects=%d verified=%d pending=%d mismatched=%d missing=%d unrecorded=%d packs=%d packs_verified=%d packs_pending=%d packs_mismatched=%d packs_missing=%d unchecked=%d lacking_key=%d paths=%d paths_reread=%d paths_changed=%d paths_missing=%d paths_back=%d acknowledged=%d",
+	note := fmt.Sprintf("destination=%s objects=%d verified=%d pending=%d mismatched=%d missing=%d unrecorded=%d packs=%d packs_verified=%d packs_pending=%d packs_mismatched=%d packs_missing=%d unchecked=%d lacking_key=%d paths=%d paths_reread=%d paths_changed=%d paths_missing=%d paths_back=%d acknowledged=%d freed=%d freed_missing=%d",
 		rep.Destination, rep.Objects, rep.Verified, rep.Pending, len(rep.Mismatched), len(rep.Missing), rep.Unrecorded,
 		rep.Packs, rep.PacksVerified, rep.PacksPending, len(rep.PackMismatched), len(rep.PacksMissing),
 		rep.Unchecked, rep.LackingKey, rep.Paths, rep.PathsReread, len(rep.PathsChanged), len(rep.PathsMissing), rep.PathsBack,
-		len(rep.Acknowledged)+len(rep.PacksAcknowledged))
+		len(rep.Acknowledged)+len(rep.PacksAcknowledged)+len(rep.LostAcknowledged), rep.Freed, len(rep.Lost))
 	if err := s.AppendRunAudit(ctx, store.RunAuditEntry{
 		RunID: rep.RunID, Transition: store.TransitionVerifyDestination, Note: note,
 	}); err != nil {
@@ -672,7 +675,7 @@ func recordVerifyOutcome(ctx context.Context, s *store.Store, rep *RemoteVerifyR
 	// A verification pass records nothing new at the destination, so a
 	// clean one folds away as steady-state noise (#182); a finding stays
 	// visible through the run's status.
-	finishErr := s.FinishRunChanged(ctx, rep.RunID, status, errMsg, int64(rep.Objects+rep.Packs+rep.Paths), 0)
+	finishErr := s.FinishRunChanged(ctx, rep.RunID, status, errMsg, int64(rep.Objects+rep.Packs+rep.Paths+rep.Freed), 0)
 	if finishErr != nil {
 		finishErr = fmt.Errorf("finish verify run %d: %w", rep.RunID, finishErr)
 		if rep.Clean() {
