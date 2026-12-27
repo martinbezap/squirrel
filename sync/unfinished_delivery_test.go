@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -164,4 +165,125 @@ func TestAPushClaimsNothingOfAReceivedSyncThatHasNotFinished(t *testing.T) {
 			p.requireNotAtOffsite(t, "after a sync that finished", 0)
 		})
 	}
+}
+
+// blockDocs puts a symlink to nothing where nas needs the folder docs.
+func (p *peerWord) blockDocs(t *testing.T) {
+	t.Helper()
+	if err := os.Symlink("nowhere", filepath.Join(p.nasVol.Path, "docs")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// lapSendsBlocked indexes the laptop and syncs while docs/film can't be
+// written on nas.
+func (p *peerWord) lapSendsBlocked(t *testing.T) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(p.lapVol.Path, "docs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p.lapWrites(t, "docs/film", "a short film")
+	rep, err := SyncNode(context.Background(), p.lap, p.lapVol, p.nasNode, Options{})
+	if err != nil || rep.Status != store.RunStatusPartial {
+		t.Fatalf("sync past a blocked path: status=%q err=%v", rep.Status, err)
+	}
+}
+
+// setupDropped has old.txt on nas, on the laptop and at offsite, and then a
+// sync which delivers small.txt and loses the connection before big.bin.
+func setupDropped(t *testing.T) (*peerWord, *losingNas) {
+	t.Helper()
+	p := setupPeerWord(t)
+	nas := p.loseNasAt(t, "a big film")
+	p.lapAdds(t, "old.txt", "old photo")
+	indexPics(t, p.nas, p.nasVol)
+	p.requireNotAtOffsite(t, "before", 0)
+	p.lapHas(t, "small.txt", "little note")
+	p.lapHas(t, "big.bin", "a big film")
+	indexPics(t, p.lap, p.lapVol)
+	close(nas.release)
+	if _, err := SyncNode(context.Background(), p.lap, p.lapVol, p.nasNode, Options{}); err == nil {
+		t.Fatal("the sync went through a lost connection")
+	}
+	nas.lost.Store(false)
+	return p, nas
+}
+
+func TestAPushClaimsNothingOfAPartialSync(t *testing.T) {
+	p := setupPeerWord(t)
+	p.lapAdds(t, "old.txt", "old photo")
+	indexPics(t, p.nas, p.nasVol)
+	p.blockDocs(t)
+	p.lapHas(t, "plain.txt", "plain words")
+	p.lapSendsBlocked(t)
+	p.requireNotAtOffsite(t, "after a partial sync", 2)
+
+	if err := os.Remove(filepath.Join(p.nasVol.Path, "docs")); err != nil {
+		t.Fatal(err)
+	}
+	p.lapAdds(t, "next.txt", "next photo")
+	p.requireNotAtOffsite(t, "after a sync that finished", 0)
+}
+
+func TestAPartialSyncAfterADroppedOneClaimsNeither(t *testing.T) {
+	p, _ := setupDropped(t)
+	p.blockDocs(t)
+	p.lapHas(t, "next.txt", "next photo")
+	p.lapSendsBlocked(t)
+	p.requireNotAtOffsite(t, "after the partial sync", 4)
+}
+
+func TestAMovedFileOfADroppedSyncStaysUnclaimed(t *testing.T) {
+	p, _ := setupDropped(t)
+	p.blockDocs(t)
+	p.lapSendsBlocked(t)
+	if err := os.Rename(filepath.Join(p.nasVol.Path, "small.txt"), filepath.Join(p.nasVol.Path, "moved.txt")); err != nil {
+		t.Fatal(err)
+	}
+	indexPics(t, p.nas, p.nasVol)
+	p.requireNotAtOffsite(t, "after nas moved the file", 3)
+}
+
+// TestAnUnfinishedCopyOfWhatNasHadTakesNoClaimBack: a dropped sync which only
+// copies content that nas already had leaves nas claiming as much as before, of
+// the laptop's files and of its own.
+func TestAnUnfinishedCopyOfWhatNasHadTakesNoClaimBack(t *testing.T) {
+	ctx := context.Background()
+	p := setupPeerWord(t)
+	nas := p.loseNasAt(t, "a big film")
+	if err := os.WriteFile(filepath.Join(p.nasVol.Path, "own.txt"), []byte("the hub's own"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	indexPics(t, p.nas, p.nasVol)
+	p.lapAdds(t, "old.txt", "old photo")
+	p.lapAdds(t, "newer.txt", "newer photo")
+	p.requireNotAtOffsite(t, "before", 0)
+	vol, err := p.nas.GetVolumeByName(ctx, "pics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	self, err := p.nas.GetSelfNode(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := p.nas.PresentOriginMaxima(ctx, vol.ID, self.ID)
+	if err != nil || len(before) != 2 {
+		t.Fatalf("claim before = %+v, %v; want the laptop's and nas's own", before, err)
+	}
+
+	p.lapHas(t, "old-again.txt", "old photo")
+	p.lapHas(t, "own-copy.txt", "the hub's own")
+	p.lapHas(t, "big.bin", "a big film")
+	indexPics(t, p.lap, p.lapVol)
+	close(nas.release)
+	if _, err := SyncNode(ctx, p.lap, p.lapVol, p.nasNode, Options{}); err == nil {
+		t.Fatal("the sync went through a lost connection")
+	}
+	nas.lost.Store(false)
+
+	after, err := p.nas.PresentOriginMaxima(ctx, vol.ID, self.ID)
+	if err != nil || !slices.Equal(after, before) {
+		t.Errorf("claim after the dropped copies = %+v, %v; want %+v", after, err, before)
+	}
+	p.requireNotAtOffsite(t, "after the dropped copies", 2)
 }
