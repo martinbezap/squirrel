@@ -1073,35 +1073,21 @@ func (r *peerSyncRouter) dispositionForExisting(ctx context.Context, sess *peerS
 }
 
 // replacesOwnDelivery reports whether entry is a later version of what this
-// initiator itself put at the path. The run which last made the row present is
-// an earlier sync of the initiator's; it differs from the row's first delivery
-// when a version came back, which anyone can cause. And either both versions
-// were introduced on the same node, the incoming one later, or this machine held
-// the content already and copied it for that sync, and the initiator introduced
-// the incoming one since.
+// initiator itself put at the path: both versions were introduced on the same
+// node, the incoming one later, and the run which last made the row present is
+// an earlier sync of the initiator's. That run differs from the row's first
+// delivery when a version came back, which anyone can cause.
 func (r *peerSyncRouter) replacesOwnDelivery(ctx context.Context, sess *peerSession, existing store.FileRow, entry *sessionEntry) bool {
-	placed, err := r.srv.store.GetRun(ctx, existing.StatusChangedRunID.Int64)
-	if err != nil || placed.PeerNodeID.Int64 != sess.peerNodeID ||
-		!placed.CorrelatedRunID.Valid || placed.CorrelatedRunID.Int64 >= sess.correlatedRunID {
+	if !existing.OriginNodeID.Valid || entry.originRun <= existing.OriginRunID.Int64 {
 		return false
 	}
-	if existing.OriginNodeID.Valid && entry.originRun > existing.OriginRunID.Int64 {
-		origin, err := r.srv.store.GetNodeByID(ctx, existing.OriginNodeID.Int64)
-		if err == nil && origin.Name == entry.originNode {
-			return true
-		}
+	origin, err := r.srv.store.GetNodeByID(ctx, existing.OriginNodeID.Int64)
+	if err != nil || origin.Name != entry.originNode {
+		return false
 	}
-	return entry.originNode == sess.initiatorNodeName && entry.originRun > placed.CorrelatedRunID.Int64 &&
-		r.heldBefore(ctx, existing)
-}
-
-// heldBefore reports whether this machine listed the row's content before the
-// run which first listed the row.
-func (r *peerSyncRouter) heldBefore(ctx context.Context, row store.FileRow) bool {
-	listed, err := r.srv.store.GetByBlake3(ctx, row.Blake3)
-	return err == nil && slices.ContainsFunc(listed, func(o store.FileWithVolume) bool {
-		return o.File.FirstSeenRunID < row.FirstSeenRunID
-	})
+	placed, err := r.srv.store.GetRun(ctx, existing.StatusChangedRunID.Int64)
+	return err == nil && placed.PeerNodeID.Int64 == sess.peerNodeID &&
+		placed.CorrelatedRunID.Valid && placed.CorrelatedRunID.Int64 < sess.correlatedRunID
 }
 
 // preStageCopyFromExisting materialises every CopyFromExisting path
