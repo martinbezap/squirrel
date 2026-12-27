@@ -396,6 +396,22 @@ func TestInstallIndexLeavesNoneWhereThereWasNone(t *testing.T) {
 	}
 }
 
+// TestDBRestoreRefusesASecondNameOfTheLiveIndex: a killed restore can leave one,
+// and installing it would drop what only the live -wal holds.
+func TestDBRestoreRefusesASecondNameOfTheLiveIndex(t *testing.T) {
+	_, db, _ := syncedMachine(t)
+	second := db + ".pre-restore-1"
+	if err := os.Link(db, second); err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := runAnyway([]string{"--db", db, "db", "restore", second})
+
+	if !errorEndsWith(err, "snapshot path equals live db path; refusing") {
+		t.Errorf("db restore of the live index = %v\n%s", err, out)
+	}
+}
+
 // TestDBRestoreLeavesTheIndexInWriteAheadMode: the first open switches an index
 // to that mode, and two that do it at once fail with "database is locked". The
 // restore does it while it holds the index alone.

@@ -233,7 +233,9 @@ func restorePaths(cmd *cobra.Command, cfg *config.Config, snapshotPath string) (
 	if snapshot, err = filepath.Abs(snapshotPath); err != nil {
 		return "", "", fmt.Errorf("resolve snapshot path: %w", err)
 	}
-	if behind, err := store.IndexFile(snapshot); err == nil && behind == live {
+	liveFile, _ := os.Stat(live)
+	snapshotFile, _ := os.Stat(snapshot)
+	if os.SameFile(liveFile, snapshotFile) {
 		return "", "", fmt.Errorf("snapshot path equals live db path; refusing")
 	}
 	return live, snapshot, nil

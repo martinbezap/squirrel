@@ -1046,7 +1046,9 @@ the link points to and keeps the link.
 A restore or a `recover` that is killed leaves the old index or the new one at
 the index path. On a disk without hard links, or where the old index can't be
 read, it can leave none there. The next command would then start an empty one, so
-first rename the `.pre-restore-<number>` files back to the index's own name.
+first rename the `.pre-restore-<number>` files with the highest number back to
+the index's own name. If a command already made an empty index, first move it
+out of the way, together with any `-wal` and `-shm` file beside it.
 
 It also refuses when the snapshot forgets
 [offloaded](#squirrel-offload) files that aren't on disk, as
