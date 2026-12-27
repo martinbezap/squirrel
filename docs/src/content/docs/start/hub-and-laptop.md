@@ -4,19 +4,18 @@ description: A hub that receives a laptop's photos, copies them to a second plac
 ---
 
 The `hub` is always on and receives. The `laptop` only sends, so it needs no open
-port. Both have a folder `photos`.
+port. Files go only from the laptop to the hub, and what you change on the hub
+isn't sent back.
 
 ## Before you start
 
 - An address the laptop reaches the hub at, here `https://hub.home:8443`.
 - A free port on the hub, here `8443`, open for the laptop.
-- Room on the hub for the folder and the old versions it keeps.
+- Room on the hub for the photos and the old versions it keeps.
 - A second place for the hub to copy to, such as another disk.
 - [Squirrel](/squirrel/start/install/) on both, with the same `squirrel version`.
 
 ## 1. The hub's config
-
-On the hub:
 
 ```sh
 mkdir -p ~/.squirrel ~/photos
@@ -30,7 +29,6 @@ be an [SFTP server](/squirrel/configuration/destinations/#sftp), and can be
 ```toml
 db        = "~/.squirrel/index.db"
 node_name = "hub"
-
 [agent]
 listen = "0.0.0.0:8443"
 [agent.tls]
@@ -38,21 +36,18 @@ cert = "~/.squirrel/agent.crt"
 key  = "~/.squirrel/agent.key"
 [agent.auth]
 token = "paste-the-random-token-here"
-
 [volumes.photos]
 path    = "~/photos"
 sync_to = ["backup"]
-
 [destinations.backup]
-type         = "local"
-root         = "/mnt/backup/squirrel"   # a full path: ~ does not work here
+type = "local"
+root = "/mnt/backup/squirrel"   # a full path: ~ does not work here
+# nothing else checks it: no folder here has it in offload_requires
 verify_every = "168h"
 ```
 
-```sh
-chmod 600 ~/.squirrel/config.toml    # it holds tokens
-squirrel agent cert                  # prints a sha256: line
-```
+Run `chmod 600 ~/.squirrel/config.toml`, as it holds tokens, then
+`squirrel agent cert`. Step 3 passes its `sha256:` line to the laptop.
 
 ## 2. The laptop's config
 
@@ -62,31 +57,27 @@ and run `chmod 600 ~/.squirrel/config.toml`:
 ```toml
 db        = "~/.squirrel/index.db"
 node_name = "laptop"
-
 [agent]
-
 [volumes.photos]
 path    = "~/photos"
 sync_to = ["hub"]
 ```
 
-## 3. Pair them
-
-On the hub:
+## 3. Pair them, on the hub
 
 ```sh
 squirrel node pair laptop --local-endpoint https://hub.home:8443
 ```
 
-It prints two halves. The laptop only sends, so copy just these parts. From the
-half for the hub, add this to the end of the hub's config:
+Copy only these parts of the two halves it prints, as the laptop only sends. To
+the end of the hub's config:
 
 ```toml
 [agent.auth.peers.laptop]
 bearer = "…"
 ```
 
-From the half for the laptop, add this to the end of the laptop's config:
+And to the end of the laptop's config:
 
 ```toml
 [nodes.hub]
@@ -97,48 +88,40 @@ bearer = "…"
 cert_fingerprint = "sha256:…"
 ```
 
-Then run `squirrel config check` on both. The last line ends with `resolvable`. On
-the hub it warns that `photos` is empty, which is right for now.
+Run `squirrel config check` on both. Both say `resolvable`. An empty `photos` on
+the hub gets a warning, which is right for now.
 
 ## 4. The first sync
 
 If `~/photos` on the hub already holds files, run `squirrel index photos` there
-first. A file that differs from the laptop's is then kept as a
-[conflict](/squirrel/guides/peer-sync/#conflicts-and-the-contested-freeze).
+first. Where a file differs, the laptop's takes its place. `squirrel conflicts`
+lists the hub's, kept as a [conflict](/squirrel/guides/peer-sync/#conflicts-and-the-contested-freeze).
 
-On the hub, in a terminal that stays open:
-
-```sh
-squirrel agent               # says "agent listening"
-```
-
-On the laptop:
+On the hub, run `squirrel agent` in a terminal that stays open. It says
+`agent listening`. Then on the laptop:
 
 ```sh
 squirrel index photos        # added= counts your files
 squirrel sync photos         # status=success
 ```
 
-On the hub, in a second terminal. `index` has to come before the first `sync`,
-and `--init` is needed once:
+On the hub, in a second terminal. The first `sync` needs `index` before it, and
+`--init` this one time:
 
 ```sh
 squirrel index photos
 squirrel sync photos --init  # status=success
 squirrel verify              # changed=0 missing=0
-squirrel status              # overall: green
+squirrel status              # overall: green, and so on the laptop
 ```
-
-And `squirrel status` on the laptop says `overall: green` too.
 
 ## 5. Let it run
 
-On both machines, add `sync_every = "1h"` under `[volumes.photos]`. Press Ctrl-C
-in the hub's terminal. Then have the system start the agent, on both machines.
-
-Linux:
+On both machines, add `sync_every = "1h"` under `[volumes.photos]`, and press
+Ctrl-C in the hub's terminal. Then let the system start the agent, on both.
 
 ```sh
+# Linux
 mkdir -p ~/.config/systemd/user
 cat > ~/.config/systemd/user/squirrel.service <<EOF
 [Service]
@@ -148,13 +131,12 @@ Restart=on-failure
 WantedBy=default.target
 EOF
 systemctl --user enable --now squirrel
-sudo loginctl enable-linger "$USER"    # also runs while you are logged out
-systemctl --user status squirrel       # active (running)
+sudo loginctl enable-linger "$USER"  # runs while you are logged out
+systemctl --user status squirrel     # active (running)
 ```
 
-macOS:
-
 ```sh
+# macOS
 mkdir -p ~/Library/LaunchAgents
 cat > ~/Library/LaunchAgents/squirrel.agent.plist <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -162,43 +144,47 @@ cat > ~/Library/LaunchAgents/squirrel.agent.plist <<EOF
   <key>Label</key><string>squirrel.agent</string>
   <key>ProgramArguments</key>
   <array><string>$(command -v squirrel)</string><string>agent</string></array>
-  <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>StandardErrorPath</key><string>$HOME/.squirrel/agent.log</string>
 </dict></plist>
 EOF
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/squirrel.agent.plist
-tail ~/.squirrel/agent.log
+tail ~/.squirrel/agent.log  # "listening" or "scheduler running"
 ```
 
-An agent started this way lacks two things. It has none of your shell's
-variables, so write `{ env = "…" }` secrets into the config as text. On macOS it
-may not read folders such as Documents, Desktop or a Photos library until you
-give `squirrel` Full Disk Access in System Settings, under Privacy & Security.
+Restart the agent after an upgrade, and stop it for `recover` and `db restore`:
+
+- Linux: `systemctl --user restart squirrel`, or `stop` instead of `restart`.
+- macOS: `launchctl kickstart -k gui/$(id -u)/squirrel.agent` restarts it, and
+  `launchctl bootout gui/$(id -u)/squirrel.agent` stops it until you run
+  `launchctl bootstrap` again, as above.
+
+The agent doesn't see your shell's variables: write an `{ env = "…" }` secret into
+the config, or on Linux add `Environment=` under `[Service]`. On macOS, give
+`squirrel` Full Disk Access (System Settings, Privacy & Security), or it may not
+read Documents, a Photos library, external disks or network volumes.
 
 ## 6. Free space
 
 On the laptop, add `offload_requires = ["hub"]` under `[volumes.photos]`. Start
 with a small folder, here `2016/`, that you have also copied elsewhere by hand.
-
-First run `squirrel status photos` on the laptop. The `backup` row, the hub's
-second copy, has to read `same` with `0` under `MISSING`. It updates when the
-laptop syncs. Then:
+Then run `squirrel status photos`. The `backup` row is the hub's second copy: wait
+for `0` under `MISSING`, with `STATE` `same`, or `ahead` if the hub has files of
+its own. It updates when the laptop syncs after the hub did. `overall: green`
+doesn't cover it.
 
 ```sh
-squirrel offload photos 2016/ --dry-run   # "would offload", and not_durable=0
-squirrel offload photos 2016/             # the files leave the laptop
-squirrel restore photos --from hub --in-place   # the way back
+squirrel offload photos 2016/ --dry-run  # expect not_durable=0
+squirrel offload photos 2016/            # the files leave the laptop
+squirrel restore photos --from hub --in-place  # the way back
 squirrel index photos
 ```
 
-If the hub loses an offloaded file, the laptop's weekly check of the hub turns
-`squirrel status` red:
+If the hub loses an offloaded file, the laptop's weekly check turns `status` red:
 [what to do then](/squirrel/guides/verification/#a-machine-lost-a-freed-file).
 
 ## What a copy doesn't keep
 
-- Permissions: a file only you can read on the laptop is readable for others on
-  the hub, and a restored script isn't executable.
+- Permissions: a private file on the laptop is readable for others on the hub. A
+  restored file is readable only by you, and a restored script isn't executable.
 - Empty folders and symbolic links.
-- A folder syncs in one direction only, from the laptop to the hub.
