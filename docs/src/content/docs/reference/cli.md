@@ -599,7 +599,7 @@ $ squirrel tombstone photos
   2019/a.jpg  3.0 MiB  lost at usb
   2019/b.jpg  2.3 MiB  last known at old-disk (not in the config)
   2019/c.jpg  1.0 MiB  no destination has a record of it
-Before you give one up, look on unplugged disks, on your other machines and on disks that left the config. After a recovery, run `squirrel sync` and `squirrel verify` first: a file counts as safe again once a place is checked. A disk that only left the config counts again once it is back there and `squirrel verify` ran. If you find a file, put it back into the folder and run `squirrel index photos`.
+Before you give one up, look on unplugged disks, on your other machines and on disks that left the config. After a recovery, run `squirrel sync` and `squirrel verify` first: a file counts as safe again once a disk is checked, or once a sync to the machine that holds it ran. A disk that only left the config counts again once it is back there and `squirrel verify` ran. If you find a file, put it back into the folder and run `squirrel index photos`.
 To accept that a file is gone forever, name it or its folder, such as `squirrel tombstone photos 2019/a.jpg`. This deletes nothing.
 
 1 offloaded file of photos is gone forever, which you accepted:
@@ -643,7 +643,8 @@ one of these ends it:
   files don't matter, and neither do files that it can't read.
 - A [`sync`](#squirrel-sync) to a destination succeeds, and the destination has
   such a record.
-- A `verify` of a machine hears that the machine holds the file.
+- A `verify` of a machine hears that the machine holds the file. A `sync` to a
+  machine ends none.
 - [`recover`](#squirrel-recover) or [`db restore`](#squirrel-db-restore) installs
   an index copy, which can't know what was proven after it was made.
 

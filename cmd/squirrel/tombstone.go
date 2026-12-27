@@ -87,7 +87,7 @@ func listUnheld(ctx context.Context, out io.Writer, s *store.Store, cfg *config.
 		for _, f := range open {
 			fmt.Fprintf(out, "  %s  %s  %s\n", sync.Printable(f.Path), humanBytes(f.SizeBytes), lastKnown(cfg, places[f.ContentID]))
 		}
-		fmt.Fprintf(out, "Before you give one up, look on unplugged disks, on your other machines and on disks that left the config. After a recovery, run `squirrel sync` and `squirrel verify` first: a file counts as safe again once a place is checked. A disk that only left the config counts again once it is back there and `squirrel verify` ran. If you find a file, put it back into the folder and run `squirrel index %s`.\n", volume)
+		fmt.Fprintf(out, "Before you give one up, look on unplugged disks, on your other machines and on disks that left the config. After a recovery, run `squirrel sync` and `squirrel verify` first: a file counts as safe again once a disk is checked, or once a sync to the machine that holds it ran. A disk that only left the config counts again once it is back there and `squirrel verify` ran. If you find a file, put it back into the folder and run `squirrel index %s`.\n", volume)
 		fmt.Fprintf(out, "To accept that a file is gone forever, name it or its folder, such as `squirrel tombstone %s %s`. This deletes nothing.\n", volume, shellWord(open[0].Path))
 	}
 	if len(gone) > 0 {
