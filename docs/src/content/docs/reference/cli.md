@@ -158,7 +158,7 @@ docs  /home/you/Documents  [amber]
 overall: amber
 ```
 
-A sync that was interrupted, as by a power cut, a restart or `kill`, holds the
+A sync that was interrupted, as by Ctrl-C, a power cut or `kill`, holds the
 row of its target at amber until a later sync of the folder to that target has
 succeeded or ended with a word of its own. The row reads `interrupted`, unless
 it has an alarm, a refusal or a failed sync to show. A line under the grid gives
