@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -108,15 +109,9 @@ func (u *unreadFiles) note(ctx context.Context, tr transport, dest *config.Desti
 	if ctx.Err() != nil || requireVolumeMarkers(ctx, tr, dest, names, volumes) != nil {
 		return readErr
 	}
-	u.add(unreadFiles{count: 1, first: readErr})
+	u.count++
+	u.first = cmp.Or(u.first, readErr)
 	return nil
-}
-
-func (u *unreadFiles) add(more unreadFiles) {
-	if u.first == nil {
-		u.first = more.first
-	}
-	u.count += more.count
 }
 
 // err is what fails a pass that left files unread, once it has checked the
