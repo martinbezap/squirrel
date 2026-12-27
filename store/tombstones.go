@@ -3,9 +3,7 @@ package store
 import (
 	"cmp"
 	"context"
-	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 )
 
@@ -90,53 +88,31 @@ func (s *Store) PlaceTombstones(ctx context.Context, volume Volume, files []File
 	return runID, tx.Commit()
 }
 
-// hasCountingTombstone is true for a files row f with a tombstone that counts.
-const hasCountingTombstone = `EXISTS (SELECT 1 FROM tombstones t WHERE ` + countingTombstone + `)`
-
-// lostContents lists the contents of every open loss of the destination or
-// machine ?1, those of each member of a lost pack among them.
-const lostContents = `
-	SELECT content_id FROM remote_objects WHERE destination = ?1 AND ` + openLoss + `
-	UNION SELECT content_id FROM remote_packs JOIN pack_members USING (pack_id) WHERE destination = ?1 AND ` + openLoss + `
-	UNION SELECT content_id FROM remote_paths rp WHERE ` + uncoveredLostFilter + `
-	UNION SELECT content_id FROM freed_losses WHERE ` + openFreedLosses
-
-// tombstonesAnswerAlarm is true for the destination or machine ?1 where the
-// last verify pass, whose note starts with ?2, checked everything, where each
-// lost content has a tombstoned file and no file that still wants it, and where
-// a destination still holds a proven copy.
-const tombstonesAnswerAlarm = `SELECT COALESCE((
+// tombstonesAnswerAlarm is true for the destination or machine ?1 where its
+// alarm is about nothing but open losses of tombstoned files: the last verify
+// pass, whose note starts with ?2, checked everything; the alarm is of this
+// index; of the uploads of a destination one is proven and none is unproven
+// without being lost; and there is an open loss, and each lost content, every
+// member of a lost pack among them, has files that are all tombstoned, none of
+// them present.
+const tombstonesAnswerAlarm = `WITH lost AS (
+		SELECT content_id FROM remote_objects WHERE destination = ?1 AND ` + openLoss + `
+		UNION SELECT content_id FROM remote_packs JOIN pack_members USING (pack_id) WHERE destination = ?1 AND ` + openLoss + `
+		UNION SELECT content_id FROM remote_paths rp WHERE ` + uncoveredLostFilter + `
+		UNION SELECT content_id FROM freed_losses WHERE ` + openFreedLosses + `)
+	SELECT COALESCE((
 		SELECT r.status IN ('success', 'partial') AND instr(a.note, ' unchecked=0 ') > 0 AND instr(a.note, ' lacking_key=0 ') > 0
 		FROM runs_audit a JOIN runs r ON r.id = a.run_id
 		WHERE a.transition = '` + TransitionVerifyDestination + `' AND substr(a.note, 1, length(?2)) = ?2 AND r.status <> 'running'
 		ORDER BY a.id DESC LIMIT 1), 0)
-	AND NOT EXISTS (SELECT 1 FROM (` + lostContents + `) lost WHERE
-		NOT EXISTS (SELECT 1 FROM files f WHERE f.content_id = lost.content_id AND ` + hasCountingTombstone + `)
-		OR EXISTS (SELECT 1 FROM files f WHERE f.content_id = lost.content_id
-			AND f.status IN ('present', 'offloaded') AND NOT ` + hasCountingTombstone + `))
-	AND (SELECT COUNT(*) = 0 OR COUNT(proven) > 0 FROM (
-		SELECT verified_at_ns AS proven FROM remote_objects WHERE destination = ?1
-		UNION ALL SELECT verified_at_ns FROM remote_packs WHERE destination = ?1
-		UNION ALL SELECT CASE WHEN state <> 'lost' THEN verified_at_ns END FROM remote_paths WHERE destination = ?1))`
-
-// EndTombstonedAlarm ends the alarm of destination, a destination or machine,
-// where it is about nothing but reported losses of tombstoned files, in the name
-// of operator and against runID, the run that placed tombstones. It reports
-// whether it did, and changes nothing where it didn't.
-func (s *Store) EndTombstonedAlarm(ctx context.Context, destination string, runID int64, operator string) (bool, error) {
-	return s.clearSettledAlarm(ctx, destination, runID, operator, func(tx *sql.Tx) (bool, error) {
-		var answered bool
-		err := tx.QueryRowContext(ctx, tombstonesAnswerAlarm, destination, "destination="+destination+" ").Scan(&answered)
-		if err != nil || !answered {
-			return false, err
-		}
-		losses, err := acknowledgeLossesTx(ctx, tx, destination)
-		if errors.Is(err, ErrUnreportedLoss) {
-			return false, nil
-		}
-		return len(losses) > 0, err
-	})
-}
+	AND NOT EXISTS (SELECT 1 FROM destination_alarms WHERE destination = ?1 AND kind = '` + AlarmKindVerifyMismatchBeforeReset + `')
+	AND (SELECT (COUNT(*) = 0 OR COUNT(proven) > 0) AND TOTAL(unproven) = 0 FROM (
+		SELECT verified_at_ns AS proven, lost_run_id IS NULL AND ` + unprovenUpload + ` AS unproven FROM remote_objects WHERE destination = ?1
+		UNION ALL SELECT verified_at_ns, lost_run_id IS NULL AND ` + unprovenUpload + ` FROM remote_packs WHERE destination = ?1
+		UNION ALL SELECT CASE WHEN state <> 'lost' THEN verified_at_ns END, 0 FROM remote_paths WHERE destination = ?1))
+	AND (SELECT COUNT(*) > 0 AND MIN(COALESCE((
+		SELECT MIN(EXISTS (SELECT 1 FROM tombstones t WHERE ` + countingTombstone + `))
+		FROM files f WHERE f.content_id = lost.content_id AND f.status IN ('present', 'offloaded')), 0)) FROM lost)`
 
 // ContentPlaces returns, per content of files, the places that the index has a
 // record of a copy at, whether or not a config declares them: true where every one there

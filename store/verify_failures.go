@@ -20,8 +20,7 @@ type VerifyFailure struct {
 	// Unfinished when it ended before it had checked.
 	FoundLoss, Unfinished bool
 	// aboutFiles is set when only a pass with nothing unchecked can answer.
-	aboutFiles  bool
-	startedAtNs int64
+	aboutFiles bool
 }
 
 var lossCounted = regexp.MustCompile(`(missing|mismatched|changed)=[1-9]`)
@@ -40,8 +39,7 @@ type VerifyHistory struct {
 	Standing map[string]VerifyFailure
 	// Checked is when, in nanoseconds, the last successful pass started. A
 	// pass that left something unchecked, or found every object and pack an
-	// acknowledged loss, doesn't count as one. A pass whose losses tombstones
-	// answered does.
+	// acknowledged loss, doesn't count as one.
 	Checked map[string]int64
 	// Reset is the run of the last reset. Passes before it count in neither of
 	// the other two.
@@ -54,10 +52,11 @@ type VerifyHistory struct {
 // destination drops it. A successful pass drops it when it started after the
 // failure was recorded, and left nothing unchecked if the failure is about
 // files. Tombstones that end an alarm drop the failure too, since the pass that
-// set it had checked everything. The records come in the order they were
-// written, so a failure dated later than a pass after it was recorded carries
-// the time of a clock that was ahead, and that pass counts as started after it.
-// A pass that found every object and pack an acknowledged loss drops nothing.
+// set it had checked everything, and date no check. The records come in the
+// order they were written, so a failure dated later than a pass after it was
+// recorded carries the time of a clock that was ahead, and that pass counts as
+// started after it. A pass that found every object and pack an acknowledged loss
+// drops nothing.
 func (s *Store) VerifyHistory(ctx context.Context) (VerifyHistory, error) {
 	records, err := s.verifyAndResetRecords(ctx)
 	if err != nil {
@@ -90,14 +89,11 @@ func (h VerifyHistory) add(r verifyRecord) {
 		delete(h.Checked, destination)
 		h.Reset[destination] = r.runID
 	case r.transition == TransitionAlarmClear:
-		if _, standing := h.Standing[destination]; standing {
-			h.Checked[destination] = before.startedAtNs
-			delete(h.Standing, destination)
-		}
+		delete(h.Standing, destination)
 	case r.status != RunStatusSuccess:
 		h.Standing[destination] = VerifyFailure{
 			Reason: r.reason, RecordedAtNs: r.recordedAtNs, FoundLoss: foundLoss, Unfinished: r.status == RunStatusFailed,
-			aboutFiles: before.aboutFiles || foundLoss || unchecked, startedAtNs: r.startedAtNs,
+			aboutFiles: before.aboutFiles || foundLoss || unchecked,
 		}
 	case onlyAcknowledged(r.note):
 	default:
@@ -177,16 +173,15 @@ func (s *Store) verifyAndResetRecords(ctx context.Context) ([]verifyRecord, erro
 	return queryRows(ctx, s.db, `
 		SELECT a.transition, a.note, r.status, COALESCE(r.error, ''), r.id, r.started_at_ns, a.at_ns
 		FROM runs_audit a JOIN runs r ON r.id = a.run_id
-		WHERE (a.transition IN (?, ?, ?) OR a.transition = ?
-		    AND EXISTS (SELECT 1 FROM runs_audit t WHERE t.run_id = a.run_id AND t.transition = ?))
-		  AND r.status <> ?
+		WHERE r.status <> ? AND (a.transition IN (?, ?, ?)
+		    OR a.transition = ? AND EXISTS (SELECT 1 FROM runs_audit t WHERE t.run_id = a.run_id AND t.transition = ?))
 		ORDER BY a.id
 	`, func(sc rowScanner) (verifyRecord, error) {
 		var r verifyRecord
 		err := sc.Scan(&r.transition, &r.note, &r.status, &r.reason, &r.runID, &r.startedAtNs, &r.recordedAtNs)
 		return r, err
-	}, TransitionVerifyDestination, TransitionResetDestination, TransitionRecoverIndex,
-		TransitionAlarmClear, TransitionTombstone, RunStatusRunning)
+	}, RunStatusRunning, TransitionVerifyDestination, TransitionResetDestination, TransitionRecoverIndex,
+		TransitionAlarmClear, TransitionTombstone)
 }
 
 // noteDestination reads the destination a verify or reset note opens with. A

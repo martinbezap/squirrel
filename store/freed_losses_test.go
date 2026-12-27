@@ -107,7 +107,7 @@ func TestAcknowledgeFreedLossNeedsAFinishedPass(t *testing.T) {
 	f := freedOn(t, s, "nas")[0]
 	loseFreed(t, s, f, false)
 
-	if _, err := s.AcknowledgeDestinationAlarm(ctx, "nas", "op"); !errors.Is(err, ErrUnreportedLoss) {
+	if _, err := s.AcknowledgeDestinationAlarm(ctx, "nas", "op", 0); !errors.Is(err, ErrUnreportedLoss) {
 		t.Fatalf("acknowledge an unreported loss: err = %v", err)
 	}
 	later, err := s.BeginRemoteVerifyRun(ctx)
@@ -119,7 +119,7 @@ func TestAcknowledgeFreedLossNeedsAFinishedPass(t *testing.T) {
 	}
 
 	loseFreed(t, s, f, true)
-	losses, err := s.AcknowledgeDestinationAlarm(ctx, "nas", "op")
+	losses, err := s.AcknowledgeDestinationAlarm(ctx, "nas", "op", 0)
 	if err != nil || len(losses) != 1 || *losses[0].Freed != (FreedName{Volume: filepath.Base("/v"), Path: "a.txt"}) {
 		t.Fatalf("acknowledged %+v, err %v; want a.txt", losses, err)
 	}
@@ -172,7 +172,7 @@ func TestPrepareSnapshotInstallReopensFreedLosses(t *testing.T) {
 	v := makeVolume(t, s, "/v")
 	freeRequiring(t, s, v, "a.txt", "nas", 1)
 	loseFreed(t, s, freedOn(t, s, "nas")[0], true)
-	if _, err := s.AcknowledgeDestinationAlarm(ctx, "nas", "op"); err != nil {
+	if _, err := s.AcknowledgeDestinationAlarm(ctx, "nas", "op", 0); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Close(); err != nil {

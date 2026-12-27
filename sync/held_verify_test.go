@@ -78,7 +78,7 @@ func (p *peerWord) alarmOfNas(t *testing.T) string {
 
 func (p *peerWord) ackNas(t *testing.T) []store.AcknowledgedLoss {
 	t.Helper()
-	losses, err := p.lap.AcknowledgeDestinationAlarm(context.Background(), "nas", "tester")
+	losses, err := p.lap.AcknowledgeDestinationAlarm(context.Background(), "nas", "tester", 0)
 	if err != nil {
 		t.Fatalf("acknowledge: %v", err)
 	}

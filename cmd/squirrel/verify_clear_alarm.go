@@ -49,7 +49,7 @@ func runVerifyClearAlarm(cmd *cobra.Command, destName string) error {
 	}
 	defer s.Close()
 
-	losses, err := s.AcknowledgeDestinationAlarm(cmd.Context(), destName, ackOperator())
+	losses, err := s.AcknowledgeDestinationAlarm(cmd.Context(), destName, ackOperator(), 0)
 	switch {
 	case store.IsNotFound(err):
 		return fmt.Errorf("%q has no standing alarm to clear", destName)

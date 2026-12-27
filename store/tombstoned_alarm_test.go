@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"testing"
 )
 
@@ -28,25 +29,36 @@ func lostAtNas(t *testing.T, s *Store, pass recordedPass) (volumeID, runID int64
 // acceptAtNas tombstones a.txt and reports whether that ended nas's alarm.
 func acceptAtNas(t *testing.T, s *Store, volumeID int64) bool {
 	t.Helper()
-	ctx := context.Background()
 	f := freedOn(t, s, "nas")[0]
 	row := FileRow{Path: f.Path, ContentID: f.contentID, StatusChangedRunID: sql.NullInt64{Int64: f.runID, Valid: true}}
+	return accept(t, s, volumeID, row, "nas")
+}
+
+// accept tombstones row and reports whether that ended the alarm of place.
+func accept(t *testing.T, s *Store, volumeID int64, row FileRow, place string) bool {
+	t.Helper()
+	ctx := context.Background()
 	runID, err := s.PlaceTombstones(ctx, Volume{ID: volumeID, Name: "v"}, []FileRow{row}, "op")
 	if err != nil {
 		t.Fatal(err)
 	}
-	ended, err := s.EndTombstonedAlarm(ctx, "nas", runID, "op")
+	_, err = s.AcknowledgeDestinationAlarm(ctx, place, "op", runID)
+	if errors.Is(err, ErrAlarmStands) || errors.Is(err, ErrUnreportedLoss) {
+		if _, err := s.GetDestinationAlarm(ctx, place); err != nil {
+			t.Fatalf("the refusal left no alarm: %v", err)
+		}
+		return false
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = s.GetDestinationAlarm(ctx, "nas")
-	if ended != IsNotFound(err) {
-		t.Fatalf("ended = %v, alarm lookup = %v", ended, err)
+	if _, err := s.GetDestinationAlarm(ctx, place); !IsNotFound(err) {
+		t.Fatalf("alarm after it ended: %v", err)
 	}
-	return ended
+	return true
 }
 
-func TestEndTombstonedAlarmNeedsACheckThatReportedTheLossAndCheckedEverything(t *testing.T) {
+func TestTombstonesEndAnAlarmOnlyAfterACheckThatReportedAndCheckedEverything(t *testing.T) {
 	partial := func(note string) recordedPass { return recordedPass{note, RunStatusPartial} }
 	for name, tc := range map[string]struct {
 		loss  recordedPass
@@ -74,9 +86,96 @@ func TestEndTombstonedAlarmNeedsACheckThatReportedTheLossAndCheckedEverything(t 
 	}
 }
 
+// An alarm raised anew after its losses were acknowledged is about something
+// else, which no tombstone answers.
+func TestTombstonesKeepAnAlarmWithoutAnOpenLoss(t *testing.T) {
+	ctx := context.Background()
+	s := openTestStore(t)
+	volumeID, runID := lostAtNas(t, s, recordedPass{lostFreed, RunStatusPartial})
+	if _, err := s.AcknowledgeDestinationAlarm(ctx, "nas", "op", 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RaiseDestinationAlarm(ctx, "nas", AlarmKindVerifyMismatch, "something else", runID); err != nil {
+		t.Fatal(err)
+	}
+	if acceptAtNas(t, s, volumeID) {
+		t.Error("ended an alarm that had no open loss")
+	}
+}
+
+// A reset forgot what an alarm that stood then was about, so only an operator
+// ends it, also when a later loss is accepted.
+func TestTombstonesKeepAnAlarmFromBeforeAReset(t *testing.T) {
+	s := openTestStore(t)
+	volumeID, _ := lostAtNas(t, s, recordedPass{lostFreed, RunStatusPartial})
+	if _, _, err := s.ResetDestination(context.Background(), "nas"); err != nil {
+		t.Fatal(err)
+	}
+	if acceptAtNas(t, s, volumeID) {
+		t.Error("ended an alarm from before a reset")
+	}
+}
+
+// An upload beside the lost one that has a fingerprint and no standing
+// verification, without being lost, keeps the alarm.
+func TestTombstonesKeepTheAlarmWhileAnUploadIsUnproven(t *testing.T) {
+	const pack = `INSERT INTO packs (id, pack_key, size_bytes, member_count, created_run_id) VALUES (1, zeroblob(32), 1, 1, 1)`
+	const packUpload = `INSERT INTO remote_packs (pack_id, destination, uploaded_run_id, checksum_algo, checksum) VALUES (1, 'disk', 1, 'sha256', 'sum')`
+	for name, tc := range map[string]struct {
+		unproven []string
+		ends     bool
+	}{
+		"nothing else":       {ends: true},
+		"an unproven object": {unproven: []string{`UPDATE remote_objects SET verified_at_ns = NULL WHERE lost_run_id IS NULL AND content_id = (SELECT MAX(content_id) FROM remote_objects)`}},
+		"an unproven pack":   {unproven: []string{pack, packUpload}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := openTestStore(t)
+			volumeID, row := lostOnDisk(t, s)
+			for _, statement := range tc.unproven {
+				if _, err := s.db.Exec(statement); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := accept(t, s, volumeID, row, "disk"); got != tc.ends {
+				t.Errorf("ended = %v, want %v", got, tc.ends)
+			}
+		})
+	}
+}
+
+// lostOnDisk frees a.txt of a new volume, whose object on disk a verify pass
+// then finds gone beside two that it holds. It returns the volume and the file.
+func lostOnDisk(t *testing.T, s *Store) (int64, FileRow) {
+	t.Helper()
+	ctx := context.Background()
+	volumeID := makeVolume(t, s, "/v")
+	freeRequiring(t, s, volumeID, "a.txt", "disk", 1)
+	lost, err := s.GetByPath(ctx, volumeID, "a.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	indexRun := makeRun(t, s, volumeID)
+	rows := []FileRow{lost, upsertPresent(t, s, volumeID, indexRun, "b.txt", 2), upsertPresent(t, s, volumeID, indexRun, "c.txt", 3)}
+	for _, row := range rows {
+		if err := s.InsertRemoteObject(ctx, RemoteObject{ContentID: row.ContentID, Destination: "disk", UploadedRunID: indexRun,
+			ChecksumAlgo: sql.NullString{String: "sha256", Valid: true}, Checksum: sql.NullString{String: "sum", Valid: true},
+			VerifiedAtNs: sql.NullInt64{Int64: 1, Valid: true}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pass := beginVerifyPass(t, s)
+	alarm := DestinationAlarm{Destination: "disk", Kind: AlarmKindVerifyMismatch, RaisedRunID: pass}
+	if _, err := s.LoseUpload(ctx, ObjectUpload, lost.ContentID, alarm, true); err != nil {
+		t.Fatal(err)
+	}
+	endVerifyPass(t, s, pass, "disk", recordedPass{"missing=1 unchecked=0 lacking_key=0 paths=0", RunStatusPartial})
+	return volumeID, lost
+}
+
 // A check that hung and was ended with `runs fail` before it wrote what it found
 // reported nothing, and takes nothing back that an earlier one reported.
-func TestEndTombstonedAlarmAfterAPassThatWasEndedFromOutside(t *testing.T) {
+func TestTombstonesAfterAPassThatWasEndedFromOutside(t *testing.T) {
 	endFromOutside := func(t *testing.T, s *Store, runID int64) {
 		t.Helper()
 		if err := s.FinishRun(context.Background(), runID, RunStatusFailed, "ended from outside", 0); err != nil {
@@ -104,8 +203,8 @@ func TestEndTombstonedAlarmAfterAPassThatWasEndedFromOutside(t *testing.T) {
 	})
 }
 
-// Ending an alarm with tombstones drops the failed pass it answers and dates the
-// last check by it. A later failure stands again, and an operator's clear of the
+// Ending an alarm with tombstones drops the failed pass it answers and dates no
+// check by it. A later failure stands again, and an operator's clear of the
 // alarm changes nothing in the history.
 func TestVerifyHistoryOfAnAlarmEndedByTombstones(t *testing.T) {
 	ctx := context.Background()
@@ -120,14 +219,10 @@ func TestVerifyHistoryOfAnAlarmEndedByTombstones(t *testing.T) {
 	}
 
 	s := openTestStore(t)
-	volumeID, runID := lostAtNas(t, s, recordedPass{lostFreed, RunStatusPartial})
-	pass, err := s.GetRun(ctx, runID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	volumeID, _ := lostAtNas(t, s, recordedPass{lostFreed, RunStatusPartial})
 	acceptAtNas(t, s, volumeID)
-	if h, standing := history(t, s); standing || h.Checked["nas"] != pass.StartedAtNs {
-		t.Errorf("standing = %v, checked = %d, want none and %d", standing, h.Checked["nas"], pass.StartedAtNs)
+	if h, standing := history(t, s); standing || len(h.Checked) != 0 {
+		t.Errorf("standing = %v, checked = %v, want neither", standing, h.Checked)
 	}
 	recordVerifyPass(t, s, "nas", recordedPass{allHeld, RunStatusFailed})
 	if _, standing := history(t, s); !standing {
@@ -136,7 +231,7 @@ func TestVerifyHistoryOfAnAlarmEndedByTombstones(t *testing.T) {
 
 	cleared := openTestStore(t)
 	lostAtNas(t, cleared, recordedPass{lostFreed, RunStatusPartial})
-	if _, err := cleared.AcknowledgeDestinationAlarm(ctx, "nas", "op"); err != nil {
+	if _, err := cleared.AcknowledgeDestinationAlarm(ctx, "nas", "op", 0); err != nil {
 		t.Fatal(err)
 	}
 	if h, standing := history(t, cleared); !standing || len(h.Checked) != 0 {

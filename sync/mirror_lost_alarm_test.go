@@ -75,7 +75,7 @@ func TestSyncRaisesTheAlarmForALostLastCopy(t *testing.T) {
 	f.verifyNames(t, "pics/a.txt")
 	f.wantAlarm(t, true)
 
-	if _, err := f.store.AcknowledgeDestinationAlarm(context.Background(), "usb", "tester"); err != nil {
+	if _, err := f.store.AcknowledgeDestinationAlarm(context.Background(), "usb", "tester", 0); err != nil {
 		t.Fatalf("verify clear-alarm: %v", err)
 	}
 	f.mustPush(t)
@@ -430,7 +430,7 @@ func TestALossThatASyncRepairsLaterRaisesNoAlarm(t *testing.T) {
 // ackAlarm is `squirrel verify clear-alarm <destination>`.
 func ackAlarm(t *testing.T, s *store.Store, destination string) {
 	t.Helper()
-	if _, err := s.AcknowledgeDestinationAlarm(context.Background(), destination, "tester"); err != nil {
+	if _, err := s.AcknowledgeDestinationAlarm(context.Background(), destination, "tester", 0); err != nil {
 		t.Fatalf("verify clear-alarm: %v", err)
 	}
 }

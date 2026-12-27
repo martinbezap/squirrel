@@ -71,7 +71,7 @@ func TestDestinationAlarmLifecycle(t *testing.T) {
 	}
 
 	// Clear via ack: recorded against the raising run, tagged operator.
-	if _, err := s.AcknowledgeDestinationAlarm(ctx, "offsite", "alice"); err != nil {
+	if _, err := s.AcknowledgeDestinationAlarm(ctx, "offsite", "alice", 0); err != nil {
 		t.Fatalf("AcknowledgeDestinationAlarm: %v", err)
 	}
 	if _, err := s.GetDestinationAlarm(ctx, "offsite"); !IsNotFound(err) {
@@ -94,7 +94,7 @@ func TestDestinationAlarmLifecycle(t *testing.T) {
 		t.Fatal("no alarm-clear audit row against the raising run")
 	}
 
-	if _, err := s.AcknowledgeDestinationAlarm(ctx, "offsite", "alice"); !IsNotFound(err) {
+	if _, err := s.AcknowledgeDestinationAlarm(ctx, "offsite", "alice", 0); !IsNotFound(err) {
 		t.Fatalf("second acknowledgement = %v, want not found", err)
 	}
 }
@@ -118,7 +118,7 @@ func TestAnAutomaticClearLeavesTheAlarmOverAWithdrawnUpload(t *testing.T) {
 	if cleared, err := s.ClearDestinationAlarm(ctx, "offsite", runID); err != nil || cleared {
 		t.Fatalf("automatic clear = %t, %v; want the alarm left", cleared, err)
 	}
-	if _, err := s.AcknowledgeDestinationAlarm(ctx, "offsite", "alice"); err != nil {
+	if _, err := s.AcknowledgeDestinationAlarm(ctx, "offsite", "alice", 0); err != nil {
 		t.Fatalf("ack = %v; want the alarm cleared", err)
 	}
 }

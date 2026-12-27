@@ -26,7 +26,7 @@ func (f *nativeContentFixture) verifyLost(t *testing.T, clean bool) RemoteVerify
 // ack acknowledges the alarm of vault and returns how many losses it covered.
 func (f *nativeContentFixture) ack(t *testing.T) int {
 	t.Helper()
-	losses, err := f.store.AcknowledgeDestinationAlarm(context.Background(), "vault", "tester")
+	losses, err := f.store.AcknowledgeDestinationAlarm(context.Background(), "vault", "tester", 0)
 	if err != nil {
 		t.Fatalf("verify clear-alarm: %v", err)
 	}
@@ -37,7 +37,7 @@ func (f *nativeContentFixture) ack(t *testing.T) int {
 // loss no finished verify reported.
 func (f *nativeContentFixture) ackRefused(t *testing.T) {
 	t.Helper()
-	if _, err := f.store.AcknowledgeDestinationAlarm(context.Background(), "vault", "tester"); !errors.Is(err, store.ErrUnreportedLoss) {
+	if _, err := f.store.AcknowledgeDestinationAlarm(context.Background(), "vault", "tester", 0); !errors.Is(err, store.ErrUnreportedLoss) {
 		t.Fatalf("verify clear-alarm = %v, want ErrUnreportedLoss", err)
 	}
 	f.wantAlarm(t, true)
