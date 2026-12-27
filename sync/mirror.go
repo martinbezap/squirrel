@@ -146,8 +146,18 @@ func (h *mirrorHandler) firstPush(ctx context.Context, volumeID int64) error {
 	case !store.IsNotFound(err):
 		return err
 	}
-	return fmt.Errorf("destination %q: %s/ already holds files, but squirrel has no record of syncing volume %q there; a native mirror does not adopt a tree it did not record writing: if squirrel wrote it, recover this index from it with `squirrel recover --from %s`; otherwise point the destination at a fresh root, or move everything in %s/ except its %s away: %w",
-		h.dest.Name, h.vol.Name, h.vol.Name, h.dest.Name, h.vol.Name, volmark.MarkerName, ErrRefused)
+	uploads, err := h.store.DestinationHasUploadRecords(ctx, h.dest.Name)
+	if err != nil {
+		return err
+	}
+	refused := fmt.Sprintf("destination %q: %s/ already holds files, but squirrel has no record of syncing volume %q there; a native mirror does not adopt a tree it did not record writing", h.dest.Name, h.vol.Name, h.vol.Name)
+	if uploads {
+		return fmt.Errorf("%s. Another machine or an earlier index wrote that folder. In the `sync_to` of %q, replace %q with a destination that has a `root` of its own, then run `squirrel sync %s --to <that destination> --init`. "+
+			"Or, when no other machine syncs there any more, move everything in %s/ except %s, hidden folders too, to another place, then run `squirrel sync %s --to %s` again: %w",
+			refused, h.vol.Name, h.dest.Name, h.vol.Name, h.where(h.volumeDir()), volmark.MarkerName, h.vol.Name, h.dest.Name, ErrRefused)
+	}
+	return fmt.Errorf("%s: if squirrel wrote it, recover this index from it with `squirrel recover --from %s`; otherwise point the destination at a fresh root, or move everything in %s/ except its %s away: %w",
+		refused, h.dest.Name, h.vol.Name, volmark.MarkerName, ErrRefused)
 }
 
 func (h *mirrorHandler) foreignHistory(runID int64) error {
