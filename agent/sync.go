@@ -389,7 +389,7 @@ func (r *peerSyncRouter) refuseUsedRunNumber(ctx context.Context, volumeID int64
 	}
 	return cmp.Or(err, fmt.Errorf("run %d is not above run %d, the last one shared with node name %q. Either the index "+
 		"on the sender was replaced by an older one: run `squirrel db backup --to <file>` and `squirrel db restore <file>` "+
-		"there (on a rebuilt machine, `squirrel restore` the folder first). Or two machines use this node name",
+		"there (on a rebuilt machine, `squirrel restore` every folder first). Or two machines use this node name",
 		runID, state.LastSharedRunID.Int64, node))
 }
 
