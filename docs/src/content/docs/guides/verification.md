@@ -577,7 +577,21 @@ afterwards. A damaged file comes back as a
 machine keeps the damaged bytes under `.squirrel-conflicts/`, and
 `squirrel conflicts resolve <volume> <path>` ends it.
 
-Otherwise run `squirrel verify clear-alarm <machine>`. It ends the alarm for exactly the
+A laptop behind a hub often has no destination of its own: bring the file back
+on the hub. `restore` there leaves out a file that the index records as
+`missing`, yet ends as a success. So from a mirror, copy it from
+`<root>/<volume>/` into the folder with its time (`cp -p`). From a packed
+destination, stop the agent and run
+`squirrel recover --from <destination> --snapshot <name> --execute`, with the
+newest snapshot from before the loss (without `--execute`, `recover` lists
+them). In every folder that syncs to it, a file changed since then gets its old
+content back, and the new one moves to `.squirrel-restore-history/`. Either way,
+then run `squirrel index <volume>` on the hub, which also records what arrived
+since, start the agent if you stopped it, and run `squirrel verify <machine>` on
+the laptop. After `recover`, also
+[renew the proof](/squirrel/guides/recovery/#renew-the-proof-before-you-offload).
+
+To leave it lost, run `squirrel verify clear-alarm <machine>`. It ends the alarm for exactly the
 files that a finished pass has reported, and later passes name them without
 failing. A file that is here or on the machine again starts over: losing it
 raises the alarm again.

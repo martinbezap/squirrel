@@ -273,7 +273,10 @@ Each phase asks before it acts:
 3. **Re-pair the peers.** Squirrel prints the [`agent cert`](/squirrel/reference/cli/#squirrel-agent)
    and [`node pair`](/squirrel/reference/cli/#squirrel-node) commands for each
    peer. Pairing writes to *both* machines and needs the peer reachable and
-   consenting, so this side names the commands rather than running them.
+   consenting, so this side names the commands rather than running them. A new
+   hub has no TLS certificate: run `squirrel agent cert` on it and put the new
+   `sha256:` line into each laptop's config, also where nothing is printed, as on
+   a hub without `[nodes]`.
 
 The plan and the end of the run also list each volume that doesn't sync to the
 destination and isn't on this machine, with

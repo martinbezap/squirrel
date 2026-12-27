@@ -54,7 +54,7 @@ See [Hooks](/squirrel/guides/hooks/).
 
 | Key | Meaning |
 |---|---|
-| `root` | Local directory. Requires a `.squirrel-volume` marker (see [first use](/squirrel/guides/syncing/)). |
+| `root` | Local directory, may start with `~/`. Requires a `.squirrel-volume` marker (see [first use](/squirrel/guides/syncing/)). |
 
 ### `sftp`
 
@@ -85,7 +85,7 @@ server.
 
 | Key | Meaning |
 |---|---|
-| `root` | Kopia repository path. |
+| `root` | Kopia repository path, may start with `~/`. |
 | `password` | Repository password (passed to kopia via environment). |
 | `verify_files_percent` | Percentage in (0, 100] of each new snapshot's files that `kopia snapshot verify` reads back. Default `10`. Zero is rejected: a sync counts as verified only when kopia reads some files back. |
 

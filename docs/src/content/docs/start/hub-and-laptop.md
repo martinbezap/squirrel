@@ -14,6 +14,7 @@ isn't sent back.
 - Room on the hub for the photos and the old versions it keeps.
 - A second place for the hub to copy to, such as another disk.
 - [Squirrel](/squirrel/start/install/) on both, with the same `squirrel version`.
+- The command blocks are for bash: run `bash` first and paste them there.
 
 ## 1. The hub's config
 
@@ -62,6 +63,10 @@ node_name = "laptop"
 path    = "~/photos"
 sync_to = ["hub"]
 ```
+
+Give the laptop a folder of its own. Where its `~/photos` is the hub's folder,
+over a network share or through a link, `offload` deletes the hub's own files,
+because the hub finds the very file that is about to go.
 
 ## 3. Pair them, on the hub
 
@@ -162,16 +167,17 @@ Restart the agent after an upgrade, and stop it for `recover` and `db restore`:
 The agent doesn't see your shell's variables: write an `{ env = "…" }` secret into
 the config, or on Linux add `Environment=` under `[Service]`. On macOS, give
 `squirrel` Full Disk Access (System Settings, Privacy & Security), or it may not
-read Documents, a Photos library, external disks or network volumes.
+read Documents, a Photos library, external disks or network volumes. After a
+restart, a Mac as the hub starts its agent only once somebody logs in.
 
 ## 6. Free space
 
 On the laptop, add `offload_requires = ["hub"]` under `[volumes.photos]`. Start
 with a small folder, here `2016/`, that you have also copied elsewhere by hand.
-Then run `squirrel status photos`. The `backup` row is the hub's second copy: wait
-for `0` under `MISSING`, with `STATE` `same`, or `ahead` if the hub has files of
-its own. It updates when the laptop syncs after the hub did. `overall: green`
-doesn't cover it.
+Once the laptop has synced and the hub has synced after that, run
+`squirrel status` on the hub. Expect `overall: green` and, in the `backup` row
+(the hub's second copy), `STATE` `same` and `0` under `MISSING`. Then, on the
+laptop:
 
 ```sh
 squirrel offload photos 2016/ --dry-run  # expect not_durable=0
@@ -188,3 +194,8 @@ If the hub loses an offloaded file, the laptop's weekly check turns `status` red
 - Permissions: a private file on the laptop is readable for others on the hub. A
   restored file is readable only by you, and a restored script isn't executable.
 - Empty folders and symbolic links.
+
+## When a machine dies
+
+- The laptop: [Rebuilding a machine from its hub](/squirrel/guides/recovery/#rebuilding-a-machine-from-its-hub).
+- The hub: [When the hub dies](/squirrel/guides/recovery/#when-the-hub-dies-squirrel-recover).

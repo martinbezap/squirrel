@@ -279,8 +279,9 @@ given. A node that doesn't require this machine can start its own offload at any
 time afterwards, and free the same file on the proof of its own targets.
 
 The node needs files of its own. When its folder is the one on this machine,
-reached over a network mount, it answers for the very file that offload is about
-to delete, and offload can't notice that.
+reached over a network share or through a link, it answers for the very file that
+offload is about to delete. Offload can't notice that, so it deletes the node's
+own file.
 
 While the node has an offload of the volume open, it confirms no file, so two
 machines that require each other keep a copy when both offload at once. The
