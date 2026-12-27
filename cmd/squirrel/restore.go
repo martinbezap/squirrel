@@ -39,7 +39,7 @@ func newRestoreCmd() *cobra.Command {
 				InPlace: inPlace,
 				Paths:   args[1:],
 			})
-			if err != nil && rep.InPlace && len(args) == 1 {
+			if err != nil && rep.InPlace {
 				return fmt.Errorf("%w — run it again with --in-place. %s", err, unfinishedRestoreWarning)
 			}
 			return err

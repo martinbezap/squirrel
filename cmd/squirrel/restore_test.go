@@ -172,10 +172,13 @@ func TestCLIRestoreOfNamedPathsFailsWithoutTheWholeFolderAdvice(t *testing.T) {
 	}
 
 	_, whole := runCLIExpectErr(t, "--config", f.configPath, "restore", "pics", "--in-place")
+	_, dot := runCLIExpectErr(t, "--config", f.configPath, "restore", "pics", ".", "--in-place")
 	_, named := runCLIExpectErr(t, "--config", f.configPath, "restore", "pics", "a.txt", "--in-place")
 
-	if !strings.Contains(whole.Error(), "keep the agent stopped") {
-		t.Errorf("error of a whole restore = %q, want the advice", whole)
+	for _, err := range []error{whole, dot} {
+		if !strings.Contains(err.Error(), "keep the agent stopped") {
+			t.Errorf("error of a whole restore = %q, want the advice", err)
+		}
 	}
 	if strings.Contains(named.Error(), "keep the agent stopped") {
 		t.Errorf("error of a named restore = %q, want it without the advice", named)

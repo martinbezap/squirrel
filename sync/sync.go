@@ -151,8 +151,8 @@ type Report struct {
 	// correctly but the audit-trail row got stuck in 'running'. Callers
 	// should surface this distinctly from Transfer errors.
 	FinishErr error
-	// InPlace is set on a restore that started writing into the volume's own
-	// folder.
+	// InPlace is set on a restore of the whole folder that started writing into
+	// the volume's own folder.
 	InPlace bool
 	// Warnings is a list of non-fatal advisories the CLI should surface.
 	// Currently used for "source volume contains a reserved
@@ -693,7 +693,7 @@ func restoreInto(ctx context.Context, s *store.Store, vol *config.Volume, opts R
 	if run.id, err = beginRestoreRun(context.WithoutCancel(ctx), s, opts.DryRun, v.ID, rep.Destination, run.newHere && reached && len(paths) == 0); err != nil {
 		return err
 	}
-	rep.InPlace = targetInPlace && !opts.DryRun
+	rep.InPlace = targetInPlace && !opts.DryRun && len(paths) == 0
 	if claim && reached {
 		if err := claimFolder(ctx, s, vol); err != nil {
 			return fmt.Errorf("volume %q: %w", vol.Name, err)
