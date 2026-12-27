@@ -60,11 +60,14 @@ func Printable(s string) string {
 func freedFileName(volume, rel string) string { return Printable(path.Join(volume, rel)) }
 
 func freedLossDetail(volume, rel string, more int) string {
-	detail := fmt.Sprintf("the freed file %s is lost", freedFileName(volume, rel))
+	return lostSentence(freedFileName(volume, rel), more)
+}
+
+func lostSentence(name string, more int) string {
 	if more > 0 {
-		detail += fmt.Sprintf(", and %d more", more)
+		return fmt.Sprintf("the freed file %s is lost, and %d more", name, more)
 	}
-	return detail
+	return fmt.Sprintf("the freed file %s is lost", name)
 }
 
 // VerifyMachine asks node about every file this machine freed on its word and
@@ -190,9 +193,5 @@ func (r RemoteVerifyReport) lostSummary() string {
 	if len(r.Lost) == 0 {
 		return ""
 	}
-	summary := fmt.Sprintf("the freed file %s is lost", r.Lost[0].Name)
-	if more := len(r.Lost) - 1; more > 0 {
-		summary += fmt.Sprintf(", and %d more", more)
-	}
-	return summary
+	return lostSentence(r.Lost[0].Name, len(r.Lost)-1)
 }
