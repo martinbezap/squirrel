@@ -207,7 +207,7 @@ func TestVerifyAfterRecoverThatFindsALoss(t *testing.T) {
 
 			_, _ = runCLIExpectErr(t, m.args("verify", "other")...)
 			m.checkFreedFolder(t, "red", "other: verify failed")
-			runCLI(t, m.args("verify", "ack", "other")...)
+			runCLI(t, m.args("verify", "clear-alarm", "other")...)
 			m.checkFreedFolder(t, "amber", "verify-failed", "other: verify failed")
 
 			runCLI(t, m.args("verify", "other")...)

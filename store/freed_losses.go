@@ -218,7 +218,7 @@ func acknowledgeFreedLossesTx(ctx context.Context, tx *sql.Tx, machine string, a
 		return nil, unreported, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE freed_losses SET loss_acknowledged_at_ns = ?2 WHERE `+openFreedLosses, machine, atNs); err != nil {
-		return nil, false, fmt.Errorf("acknowledge the losses of %q: %w", machine, err)
+		return nil, false, fmt.Errorf("clear the alarm for the losses of %q: %w", machine, err)
 	}
 	return losses, false, nil
 }

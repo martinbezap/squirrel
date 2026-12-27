@@ -63,8 +63,8 @@ A command that is neither — a routine operation the agent should have
 run — indicates a missing cadence, not a missing habit.
 
 One shape inside the change family is worth naming, because failure
-paths keep producing it: the **acknowledgement** (`conflicts resolve`,
-`verify ack`) exists only to clear a latch the agent raised
+paths keep producing it: the **clearing command** (`conflicts resolve`,
+`verify clear-alarm`) exists only to clear a latch the agent raised
 (principle 4). It changes almost nothing and destroys nothing, yet it
 must stay typed — the latch is there precisely because squirrel will
 not decide for you.
@@ -141,10 +141,10 @@ and a destination or machine that holds them turns amber after 30 days without a
 successful check.
 
 Walking these paths produced a repeatable shape: **latch, then require
-an acknowledgement.** An abnormal state raises a standing latch that
+somebody to clear it.** An abnormal state raises a standing latch that
 outlives the run which found it, shows on every surface until it is
 dealt with, and clears only on an explicit human act (principle 2's
-acknowledgements). An alarm that lives only in a scrolled-away runs row
+clearing commands). An alarm that lives only in a scrolled-away runs row
 is not an alarm. A new failure path should reach for this shape rather
 than inventing a quieter one.
 

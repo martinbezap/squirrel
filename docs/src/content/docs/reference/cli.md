@@ -22,7 +22,7 @@ squirrel index   <volume>            [--shallow] [--dry-run] [--workers N] [--pr
 squirrel sync    [<volume>]          [--to DEST] [--dry-run] [--init] [--progress]
 squirrel status  [<volume>]
 squirrel verify  [<destination or machine>]
-squirrel verify ack <destination or machine>
+squirrel verify clear-alarm <destination or machine>
 squirrel offload <volume> [path...]  [--older-than DUR] [--dry-run] [--per-file]
 squirrel tombstone <volume> [path...]
 squirrel query   [<hash-or-path>]    [--history] [--duplicates] [--missing] [--from NODE]
@@ -57,7 +57,7 @@ Commands split into two families ([UX principle 2](https://github.com/mbertschle
 **introspection** (`status`, `runs`, `query`, `volumes`, `hooks`, `conflicts`,
 `config check`, `peer-sync history`, `db schema`, `db check`, `tui`) is safe at
 any time and mutates nothing, as does `tombstone` without a path; **change** (`sync --init`, `offload`, `restore`,
-`recover --execute`, `destination reset`, `conflicts resolve`, `verify ack`,
+`recover --execute`, `destination reset`, `conflicts resolve`, `verify clear-alarm`,
 `db restore`, `agent cert`, `node pair`, `key new`, `key check`,
 `tombstone` with a path) is deliberate and typed by hand on purpose. `recover` without `--execute` belongs to the introspection half: it
 answers "what is recoverable here" and stops.
@@ -242,7 +242,7 @@ because a disk that is broken for good looks like one that is only unplugged:
 It lasts until a later pass succeeds, or a
 [`destination reset`](#squirrel-destination-reset) drops the records. After a
 loss or anything `unchecked`, that pass must count nothing `unchecked`.
-[`verify ack`](#squirrel-verify-ack) clears the alarm and leaves this.
+[`verify clear-alarm`](#squirrel-verify-clear-alarm) ends the alarm and leaves this.
 
 After [`recover`](#squirrel-recover) or [`db restore`](#squirrel-db-restore),
 each destination the installed index had a push to and records a copy on reads
@@ -467,8 +467,8 @@ file as `lacking_key`, raises the alarm and exits non-zero.
 A clean pass with nothing `unchecked` renews the destination's durability
 evidence, and stamps it content-verified for each volume with no file waiting for
 a fingerprint, present or once uploaded. A mismatch **latches a standing alarm**
-on the destination that survives the run and shows on every surface until acknowledged. A copy, object or
-pack found gone or changed stops counting for [`offload`](#squirrel-offload), and
+on the destination that survives the run and shows on every surface until it is
+cleared. A copy, object or pack found gone or changed stops counting for [`offload`](#squirrel-offload), and
 its volumes' evidence drops to `presence+size`. A mirror's next push writes the
 lost copy again; a lost object or pack
 [takes a repair](/squirrel/guides/verification/#repairing-a-lost-object-or-pack).
@@ -482,38 +482,47 @@ holds no copy at all still has a run while the pass looks for the lost ones. Tha
 run counts as no check, unless a lost copy is back or one is still to report.
 A [`sync`](#squirrel-sync) latches the same alarm when it
 [finds a copy lost that it can't write again](/squirrel/guides/verification/#a-mismatch-latches-an-alarm).
-A lost object or pack whose loss [`verify ack`](#squirrel-verify-ack)
-acknowledged is named on each pass and counted as `acknowledged`, without
-failing it. While that is every object and pack recorded there,
+A lost object or pack whose alarm
+[`verify clear-alarm`](#squirrel-verify-clear-alarm) ended is named on each pass
+and counted as `still_lost`, without failing it. While that is every object and pack recorded there,
 [`status`](#squirrel-status) stays amber.
 
-### squirrel verify ack
+### squirrel verify clear-alarm
 
-**Acknowledge and clear a standing verify alarm on a destination or machine.**
+**End the standing alarm of a destination or machine.**
 
 ```
-squirrel verify ack <destination or machine>
+squirrel verify clear-alarm <destination or machine>
 ```
 
-Exactly one positional — the destination's or machine's name. No flags. Clears the latch raised
-by a verify mismatch, or by a sync that found lost content, so the
-destination stops showing red; the raise and the clear both survive in the audit
-trail with the operator recorded.
+Exactly one positional — the destination's or machine's name. No flags. Ends the
+red alarm raised by a verify mismatch, or by a sync that found lost content, for
+copies that you don't need there because the file is safe elsewhere. The raise
+and the clear both survive in the audit trail with the operator recorded. It
+accepts no loss of a file: a file without any copy stays amber in
+[`status`](#squirrel-status) until it has a [tombstone](#squirrel-tombstone).
+
+```
+$ squirrel verify clear-alarm usb
+usb: photos/2019/a.jpg is lost there
+usb is no longer in alarm. A new loss there raises the alarm again.
+Its line in `squirrel status` stays amber until the next check: run `squirrel verify usb`, or leave it to the agent.
+```
+
+The last line appears while a failed check of that place still stands.
 
 On a packed destination it also
-[acknowledges each lost object and pack](/squirrel/guides/verification/#acknowledging-a-lost-object-or-pack).
+[records that each lost object and pack raises no alarm again](/squirrel/guides/verification/#clearing-the-alarm-of-a-lost-object-or-pack).
 On every destination it exits non-zero, changing nothing, where the destination
 lost more than a finished `verify` reported. It prints one line for each lost
 object and pack it covers, for each lost mirror copy that no earlier
-`verify ack` covered, and for each freed file a machine lost. A file that is
-lost everywhere stays amber in [`status`](#squirrel-status) until it has a
-[tombstone](#squirrel-tombstone).
+`verify clear-alarm` covered, and for each offloaded file a machine lost.
 
-What was found stays in force: acknowledging proves nothing about the bytes. A
+What was found stays in force: clearing an alarm proves nothing about the bytes. A
 subsequent clean verify pass also clears the alarm on its own, unless it counted
 files as `unchecked`, the destination was reset after the alarm was raised, an
-object or pack recorded there has lost its verified mark or been found gone
-without an acknowledgement, or a mirror still lacks a copy it lost, which a sync
+object or pack recorded there has lost its verified mark or been found gone and
+not covered by a `verify clear-alarm`, or a mirror still lacks a copy it lost, which a sync
 has to write again or a pass has to find back. See
 [A mismatch latches an alarm](/squirrel/guides/verification/#a-mismatch-latches-an-alarm).
 
@@ -612,7 +621,7 @@ somewhere:
 $ squirrel tombstone photos 2019/a.jpg
 1 offloaded file of photos has a tombstone now:
   2019/a.jpg  3.0 MiB
-usb is still in alarm. To end the alarm: `squirrel verify ack usb`
+usb is still in alarm. To end the alarm: `squirrel verify clear-alarm usb`
 ```
 
 A file with a proven copy gets none, which includes a file on a disk that is only
@@ -624,7 +633,7 @@ the run that placed it, the time and who placed it, recorded as a `tombstone`
 audit run. Nothing is deleted, no run removes a tombstone, and `offload` does not
 read them. A tombstone changes what [`status`](#squirrel-status), the dashboard
 and [`destination reset`](#squirrel-destination-reset) say. It ends no alarm:
-that is [`verify ack`](#squirrel-verify-ack).
+that is [`verify clear-alarm`](#squirrel-verify-clear-alarm).
 
 A tombstone counts while the file is still offloaded by the same offload, no
 destination or machine has recorded a loss of its content in a later run, and no

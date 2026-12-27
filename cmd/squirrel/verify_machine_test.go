@@ -123,11 +123,11 @@ func TestCLIVerifyNoticesAFreedFileTheHubLost(t *testing.T) {
 	out = f.fails("status")
 	requireContains(t, out, "pics/a.txt", "overall: red")
 
-	requireContains(t, f.run("verify", "ack", "nas"), "pics/a.txt: lost, and now acknowledged", "acknowledged and cleared")
+	requireContains(t, f.run("verify", "clear-alarm", "nas"), "nas: pics/a.txt is lost there", "nas is no longer in alarm")
 	requireLacks(t, f.fails("status"), "overall: red")
 
 	out = f.run("verify", "nas")
-	requireContains(t, out, "pics/a.txt: lost, and the loss is acknowledged")
+	requireContains(t, out, "pics/a.txt: still lost, and its alarm was cleared earlier")
 	requireLacks(t, out, "ALARM")
 	requireContains(t, f.fails("status"), "1 offloaded file has no proven copy (a.txt)", "overall: amber")
 	requireContains(t, f.run("tombstone", "pics"), "lost at nas")

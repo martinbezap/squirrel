@@ -168,7 +168,7 @@ func (s *Store) ClearDestinationAlarm(ctx context.Context, destination string, r
 func (s *Store) AcknowledgeDestinationAlarm(ctx context.Context, destination, operator string) ([]AcknowledgedLoss, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return nil, fmt.Errorf("begin acknowledge alarm %q: %w", destination, err)
+		return nil, fmt.Errorf("begin clearing alarm %q: %w", destination, err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
@@ -185,7 +185,7 @@ func (s *Store) AcknowledgeDestinationAlarm(ctx context.Context, destination, op
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("commit acknowledge alarm %q: %w", destination, err)
+		return nil, fmt.Errorf("commit clearing alarm %q: %w", destination, err)
 	}
 	return losses, nil
 }

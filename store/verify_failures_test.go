@@ -220,7 +220,7 @@ func TestVerifyHistoryOfAPassWithOnlyAcknowledgedLosses(t *testing.T) {
 	s := openTestStore(t)
 	recordVerifyPass(t, s, "disk", recordedPass{lostObject, RunStatusPartial})
 	recordVerifyPass(t, s, "disk", recordedPass{
-		"objects=1 verified=0 packs=1 unchecked=0 paths=0 acknowledged=2", RunStatusSuccess})
+		"objects=1 verified=0 packs=1 unchecked=0 paths=0 still_lost=2", RunStatusSuccess})
 
 	wantStanding(t, s, "reason partial")
 	history, err := s.VerifyHistory(context.Background())
@@ -229,7 +229,7 @@ func TestVerifyHistoryOfAPassWithOnlyAcknowledgedLosses(t *testing.T) {
 	}
 
 	recordVerifyPass(t, s, "disk", recordedPass{
-		"objects=2 verified=1 packs=1 unchecked=0 paths=0 acknowledged=2", RunStatusSuccess})
+		"objects=2 verified=1 packs=1 unchecked=0 paths=0 still_lost=2", RunStatusSuccess})
 	wantStanding(t, s, "")
 }
 

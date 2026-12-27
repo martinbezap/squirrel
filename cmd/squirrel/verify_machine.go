@@ -14,7 +14,7 @@ func printMachineReport(out, errOut io.Writer, rep sync.RemoteVerifyReport, runE
 		fmt.Fprintf(errOut, "error: %s: freed here, and %q no longer holds it: %s\n", f.Name, rep.Destination, f.Why)
 	}
 	for _, name := range rep.LostAcknowledged {
-		fmt.Fprintf(out, "verify %s: %s: lost, and the loss is acknowledged\n", rep.Destination, name)
+		fmt.Fprintf(out, "verify %s: %s: still lost, and its alarm was cleared earlier\n", rep.Destination, name)
 	}
 	switch {
 	case runErr != nil:
@@ -23,7 +23,7 @@ func printMachineReport(out, errOut io.Writer, rep sync.RemoteVerifyReport, runE
 		fmt.Fprintf(out, "verify %s: nothing to check: no file was freed on its word\n", rep.Destination)
 	default:
 		lost, acknowledged := len(rep.Lost), len(rep.LostAcknowledged)
-		fmt.Fprintf(out, "verify %s: run=%d freed=%d held=%d lost=%d acknowledged=%d\n",
+		fmt.Fprintf(out, "verify %s: run=%d freed=%d held=%d lost=%d still_lost=%d\n",
 			rep.Destination, rep.RunID, rep.Freed, rep.Freed-lost-acknowledged, lost, acknowledged)
 	}
 	printVerifyAlarmTransition(out, errOut, rep)

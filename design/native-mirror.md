@@ -842,7 +842,7 @@ for local mirrors.
   A copy is marked `lost` and the alarm raised in one transaction, so no loss
   is on record without it. A clean pass keeps the alarm while a
   `lost` row's content is in no `live` or `displaced` row on the destination: a
-  push has to write it again, a pass has to find the copy back, or `verify ack`
+  push has to write it again, a pass has to find the copy back, or `verify clear-alarm`
   clears the alarm. A push raises the same alarm for a loss it finds itself ("A
   loss a push finds", section 4).
 
@@ -869,19 +869,19 @@ for local mirrors.
   not write, and the loss stays on record.
 
   A copy that is gone, different or unreadable stays `lost`, which is neither a
-  finding nor a failure once a finished pass has reported it, so `verify ack`
+  finding nor a failure once a finished pass has reported it, so `verify clear-alarm`
   stays quiet about it. A root or a connection that is gone ends the pass, as for
   any copy.
 
-  **`verify ack` covers what a finished pass reported.** A `lost` row carries
+  **`verify clear-alarm` covers what a finished pass reported.** A `lost` row carries
   `lost_run_id`, the run that marked it. A pass writes its audit entry after its
   findings, so a loss a push found, or one a pass recorded before it was killed,
   has no report. Every pass lists such a row as missing while no `live` or
   `displaced` row holds its content, puts its own run on it and raises the alarm,
-  and `verify ack` changes nothing while one exists (tested). A row lost before
+  and `verify clear-alarm` changes nothing while one exists (tested). A row lost before
   rows carried a run blocks nothing.
 
-  `verify ack` names each unheld `lost` row that no earlier operator's clear came
+  `verify clear-alarm` names each unheld `lost` row that no earlier operator's clear came
   after the report of (tested). A lost row whose place a later row took with
   other content reads as an earlier version of the path, one line per path with
   their number, so a good file at the path does not look like the finding

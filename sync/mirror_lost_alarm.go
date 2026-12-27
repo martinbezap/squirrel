@@ -56,5 +56,5 @@ func (h *mirrorHandler) alarmForUnacknowledgedLosses(ctx context.Context, rep *R
 // nowInAlarm tells that this push put the destination into alarm, and the
 // way out.
 func nowInAlarm(destination string) string {
-	return fmt.Sprintf("the destination is now in alarm: run `squirrel verify %s` for what it lacks, and `squirrel verify ack %s` once you have dealt with it", destination, destination)
+	return fmt.Sprintf("the destination is now in alarm: run `squirrel verify %s` for what it lacks, and `squirrel verify clear-alarm %s` once you have dealt with it", destination, destination)
 }

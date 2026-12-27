@@ -25,8 +25,8 @@ import (
 // mismatch or a missing artifact is potential corruption or tampering: it is
 // reported per artifact and fails the command. The artifact loses its verified
 // mark, while the destination and the recorded fingerprint stay as they are
-// for the operator to inspect. A loss `verify ack` covered is named and fails
-// nothing.
+// for the operator to inspect. A loss whose alarm `verify clear-alarm` ended is
+// named and fails nothing.
 func newVerifyCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "verify [<destination or machine>]",
@@ -40,7 +40,7 @@ func newVerifyCmd() *cobra.Command {
 			return runVerify(cmd, destName)
 		},
 	}
-	cmd.AddCommand(newVerifyAckCmd())
+	cmd.AddCommand(newVerifyClearAlarmCmd())
 	return cmd
 }
 
@@ -130,8 +130,8 @@ func printVerifyReport(out, errOut io.Writer, rep sync.RemoteVerifyReport, runEr
 	printVerifyFailures(errOut, "pack", rep, rep.PacksMissing, rep.PackMismatched)
 	printMirrorFailures(errOut, rep)
 	printLackedKeys(errOut, rep)
-	printAcknowledged(out, "object", rep, rep.Acknowledged)
-	printAcknowledged(out, "pack", rep, rep.PacksAcknowledged)
+	printStillLost(out, "object", rep, rep.Acknowledged)
+	printStillLost(out, "pack", rep, rep.PacksAcknowledged)
 	if rep.PathsBack > 0 {
 		fmt.Fprintf(out, "verify %s: copies recorded as lost that are back: %d\n", rep.Destination, rep.PathsBack)
 	}
@@ -156,7 +156,7 @@ func printVerifyReport(out, errOut io.Writer, rep sync.RemoteVerifyReport, runEr
 		printVerifyAlarmTransition(out, errOut, rep)
 		return
 	}
-	fmt.Fprintf(out, "verify %s: run=%d objects=%d verified=%d pending=%d mismatched=%d missing=%d unrecorded=%d packs=%d packs_verified=%d packs_pending=%d packs_mismatched=%d packs_missing=%d unchecked=%d lacking_key=%d acknowledged=%d\n",
+	fmt.Fprintf(out, "verify %s: run=%d objects=%d verified=%d pending=%d mismatched=%d missing=%d unrecorded=%d packs=%d packs_verified=%d packs_pending=%d packs_mismatched=%d packs_missing=%d unchecked=%d lacking_key=%d still_lost=%d\n",
 		rep.Destination, rep.RunID, rep.Objects, rep.Verified, rep.Pending,
 		len(rep.Mismatched), len(rep.Missing), rep.Unrecorded,
 		rep.Packs, rep.PacksVerified, rep.PacksPending,
@@ -166,23 +166,20 @@ func printVerifyReport(out, errOut io.Writer, rep sync.RemoteVerifyReport, runEr
 }
 
 // printVerifyAlarmTransition surfaces the standing-alarm change this pass
-// made: a raised alarm shouts on stderr with how to clear it, an
-// auto-cleared alarm is a quiet confidence line on stdout, and one a clean
-// pass leaves standing says how to acknowledge it.
+// made: a raised alarm shouts on stderr with how to end it, an auto-cleared
+// alarm is a quiet confidence line on stdout, and one a clean pass leaves
+// standing says how to clear it.
 func printVerifyAlarmTransition(out, errOut io.Writer, rep sync.RemoteVerifyReport) {
 	if rep.AlarmRaised {
-		kind := "destination"
-		if rep.Machine {
-			kind = "machine"
-		}
-		fmt.Fprintf(errOut, "ALARM %s: verification failed — this %s stays in alarm until the loss is repaired and a clean `squirrel verify %s` confirms it, or you run `squirrel verify ack %s`\n",
-			rep.Destination, kind, rep.Destination, rep.Destination)
+		fmt.Fprintf(errOut, "ALARM %s: this check found copies that are gone, changed or without their key. The alarm ends once they are back and `squirrel verify %s` finds them.\n"+
+			"If they will not come back: `squirrel tombstone <volume>` lists the offloaded files without a proven copy and says how to accept that they are gone, and `squirrel verify clear-alarm %s` ends the alarm for files that are safe elsewhere.\n",
+			rep.Destination, rep.Destination, rep.Destination)
 	}
 	if rep.AlarmCleared {
 		fmt.Fprintf(out, "verify %s: standing alarm cleared by this clean pass\n", rep.Destination)
 	}
 	if rep.AlarmKept != "" {
-		fmt.Fprintf(out, "verify %s: standing alarm stays: %s; run `squirrel verify ack %s` once you have dealt with it\n",
+		fmt.Fprintf(out, "verify %s: standing alarm stays: %s; run `squirrel verify clear-alarm %s` once you have dealt with it\n",
 			rep.Destination, rep.AlarmKept, rep.Destination)
 	}
 }
@@ -269,10 +266,10 @@ func artifactLabel(rep sync.RemoteVerifyReport, hash string) string {
 	return hash
 }
 
-// printAcknowledged writes one line per lost object or pack whose loss an
-// operator acknowledged, which the pass did not find back.
-func printAcknowledged(out io.Writer, kind string, rep sync.RemoteVerifyReport, hashes []string) {
+// printStillLost writes one line per lost object or pack whose alarm an operator
+// cleared.
+func printStillLost(out io.Writer, kind string, rep sync.RemoteVerifyReport, hashes []string) {
 	for _, hash := range hashes {
-		fmt.Fprintf(out, "verify %s: %s %s: lost, and the loss is acknowledged\n", rep.Destination, kind, artifactLabel(rep, hash))
+		fmt.Fprintf(out, "verify %s: %s %s: still lost, and its alarm was cleared earlier\n", rep.Destination, kind, artifactLabel(rep, hash))
 	}
 }

@@ -230,7 +230,7 @@ func TestCLIDurableYesAfterAnAcknowledgedLossOnAMirror(t *testing.T) {
 	m := setupMirrorCLI(t, map[string]string{"a.txt": "hello", "b.txt": "other"})
 	m.offload(t)
 	m.loseCopy(t)
-	m.run(t, "verify", "ack", "usb")
+	m.run(t, "verify", "clear-alarm", "usb")
 	m.run(t, "verify", "usb")
 	m.run(t, "tombstone", "pics", ".")
 
@@ -255,7 +255,7 @@ func TestCLIDurableYesAfterAnAcknowledgedLossOnAPackedDestination(t *testing.T) 
 	if out, err := f.squirrelErr("verify", "plain"); err == nil {
 		t.Fatalf("verify passed:\n%s", out)
 	}
-	f.squirrel("verify", "ack", "plain")
+	f.squirrel("verify", "clear-alarm", "plain")
 	f.squirrel("tombstone", "docs", ".")
 
 	out := f.status()

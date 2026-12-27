@@ -142,7 +142,7 @@ func placeTombstones(ctx context.Context, out io.Writer, s *store.Store, volume 
 	alarms, err := s.ListDestinationAlarms(ctx)
 	for _, a := range alarms {
 		if slices.ContainsFunc(named, func(f store.FileRow) bool { return places[f.ContentID][a.Destination] }) {
-			fmt.Fprintf(out, "%s is still in alarm. To end the alarm: `squirrel verify ack %s`\n", a.Destination, a.Destination)
+			fmt.Fprintf(out, "%s is still in alarm. To end the alarm: `squirrel verify clear-alarm %s`\n", a.Destination, a.Destination)
 		}
 	}
 	return err

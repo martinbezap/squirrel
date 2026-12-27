@@ -104,7 +104,7 @@ func (h VerifyHistory) add(r verifyRecord) {
 }
 
 // onlyAcknowledged reports whether every object and pack of the pass of note is
-// a loss an operator acknowledged.
+// a loss an operator acknowledged, which the note counts as still_lost.
 func onlyAcknowledged(note string) bool {
 	count := func(field string) int {
 		_, after, _ := strings.Cut(note, " "+field+"=")
@@ -112,7 +112,7 @@ func onlyAcknowledged(note string) bool {
 		n, _ := strconv.Atoi(value)
 		return n
 	}
-	acknowledged := count("acknowledged")
+	acknowledged := count("still_lost")
 	return acknowledged > 0 && acknowledged == count("objects")+count("packs")
 }
 

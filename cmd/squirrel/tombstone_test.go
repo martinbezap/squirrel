@@ -20,8 +20,10 @@ func TestCLITombstoneForTheOnlyCopyAMirrorLost(t *testing.T) {
 		"such as `squirrel tombstone pics a.txt`. This deletes nothing.")
 
 	wantContains(t, m.run(t, "tombstone", "pics", "a.txt"), "1 offloaded file of pics has a tombstone now:\n  a.txt  5 B\n"+
-		"usb is still in alarm. To end the alarm: `squirrel verify ack usb`\n")
-	m.run(t, "verify", "ack", "usb")
+		"usb is still in alarm. To end the alarm: `squirrel verify clear-alarm usb`\n")
+	wantContains(t, m.run(t, "verify", "clear-alarm", "usb"), "usb: pics/a.txt is lost there\n"+
+		"usb is no longer in alarm. A new loss there raises the alarm again.\n"+
+		"Its line in `squirrel status` stays amber until the next check: run `squirrel verify usb`, or leave it to the agent.\n")
 	m.run(t, "verify", "usb")
 
 	wantGoneFile(t, m.run(t, "status"))
@@ -40,7 +42,7 @@ func TestCLITombstoneForTheOnlyCopiesAPackedDestinationLost(t *testing.T) {
 	wantContains(t, out, "2 offloaded files have no proven copy (first a.txt)")
 
 	wantContains(t, squirrel("tombstone", "docs", "."), "2 offloaded files of docs have a tombstone now:", "backup is still in alarm")
-	squirrel("verify", "ack", "backup")
+	squirrel("verify", "clear-alarm", "backup")
 	squirrel("verify", "backup")
 
 	wantContains(t, squirrel("status"), "2 offloaded files are gone forever, which you accepted", "overall: green")
@@ -79,7 +81,7 @@ func freeFromHubAfterALossOnADrive(t *testing.T, f *hubFixture) {
 		t.Fatal(err)
 	}
 	f.fails("verify", "usb")
-	f.run("verify", "ack", "usb")
+	f.run("verify", "clear-alarm", "usb")
 
 	writeTestFile(t, f.configPath, withHub)
 	f.run("sync", "pics")
@@ -235,7 +237,7 @@ func TestCLITombstoneCountsForTheOffloadItWasPlacedFor(t *testing.T) {
 		f.hubRemoves("a.txt")
 		runCLI(t, "--config", nasConfig, "index", "pics")
 		f.fails("verify", "nas")
-		f.run("verify", "ack", "nas")
+		f.run("verify", "clear-alarm", "nas")
 		f.run("verify", "nas")
 	}
 	wantAmber := func() {

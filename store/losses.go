@@ -172,7 +172,7 @@ func acknowledgeLossesTx(ctx context.Context, tx *sql.Tx, destination string) ([
 			UPDATE `+kind.table+` SET loss_acknowledged_at_ns = ?
 			WHERE destination = ? AND `+openLoss+`
 		`, atNs, destination); err != nil {
-			return nil, fmt.Errorf("acknowledge the losses of %q: %w", destination, err)
+			return nil, fmt.Errorf("clear the alarm for the losses of %q: %w", destination, err)
 		}
 	}
 	return losses, nil

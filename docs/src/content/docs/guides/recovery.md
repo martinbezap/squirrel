@@ -378,9 +378,9 @@ destination the installed index had a push to and records a copy on, sftp
 mirrors included, even for a folder whose files are all freed. A `sync` doesn't
 end that.
 
-An acknowledged loss, of an object, a pack or a mirror copy, counts as
-unacknowledged again: one that is still gone raises the alarm. `squirrel verify
-ack <name>` ends it once the `verify` above has named it again.
+A loss that a `verify clear-alarm` covered, of an object, a pack or a mirror copy,
+counts as new again: one that is still gone raises the alarm. `squirrel verify
+clear-alarm <name>` ends it once the `verify` above has named it again.
 
 For a machine, keep that order. It may hold newer versions than the installed
 index, and a sync without the restore and the index first can put older ones

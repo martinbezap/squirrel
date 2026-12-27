@@ -213,7 +213,7 @@ func TestCLIVerifyLeadsAnOffloadedLossBackToGreen(t *testing.T) {
 }
 
 // A destination no volume names has no row, so its alarm is a red line of its
-// own, on every scope, until `verify ack`.
+// own, on every scope, until `verify clear-alarm`.
 func TestCLIStatusRedWhileADestinationNoVolumeNamesIsInAlarm(t *testing.T) {
 	m := setupMirrorCLI(t, map[string]string{"a.txt": "hello", "b.txt": "other"}, "spare")
 	config, err := os.ReadFile(m.config)
@@ -235,7 +235,7 @@ func TestCLIStatusRedWhileADestinationNoVolumeNamesIsInAlarm(t *testing.T) {
 		statusLineWith(t, out, "usb: alarm raised ", "ago: mirror copies changed or missing; run `squirrel verify usb`")
 	}
 
-	m.run(t, "verify", "ack", "usb")
+	m.run(t, "verify", "clear-alarm", "usb")
 	m.wantGreen(t)
 }
 
@@ -267,12 +267,12 @@ func TestCLIStatusAfterAnAcknowledgedLossOfTheOnlyCopy(t *testing.T) {
 	m.offload(t)
 	m.loseCopy(t)
 	kept := m.run(t, "verify", "usb")
-	for _, want := range []string{`it still lacks "pics/a.txt": `, `"A mirror copy is gone or changed"`, "squirrel verify ack usb"} {
+	for _, want := range []string{`it still lacks "pics/a.txt": `, `"A mirror copy is gone or changed"`, "squirrel verify clear-alarm usb"} {
 		if !strings.Contains(kept, want) {
 			t.Errorf("verify does not say %q:\n%s", want, kept)
 		}
 	}
-	m.run(t, "verify", "ack", "usb")
+	m.run(t, "verify", "clear-alarm", "usb")
 	m.run(t, "verify", "usb")
 	out, _ := runCLIExpectErr(t, "--config", m.config, "status")
 	wantAmberForALostFile(t, out, "a.txt")
