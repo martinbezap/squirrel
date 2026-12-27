@@ -667,6 +667,9 @@ func restoreInto(ctx context.Context, s *store.Store, vol *config.Volume, opts R
 	if slices.Contains(paths, ".") {
 		paths = nil
 	}
+	if opts.DryRun && targetInPlace && len(paths) > 0 {
+		claim, _ = needsClaim(vol)
+	}
 	if claim && len(paths) > 0 {
 		return fmt.Errorf("volume %q at %s is missing or empty, and after a restore of named paths `squirrel index` would record every other file as missing: "+
 			"restore the whole folder, or take the named files with --to <folder>", vol.Name, vol.Path)

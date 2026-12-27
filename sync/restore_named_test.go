@@ -278,13 +278,15 @@ func TestRestoreOfNamedPathsDoesNotStartAFolder(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			rep, err := c.restore(t, RestoreOptions{Paths: []string{"a.txt"}})
+			for _, dryRun := range []bool{true, false} {
+				rep, err := c.restore(t, RestoreOptions{Paths: []string{"a.txt"}, DryRun: dryRun})
 
-			if err == nil || !strings.Contains(err.Error(), "--to <folder>") || rep.RunID != 0 {
-				t.Fatalf("restore = (run %d, %v), want it refused before a run", rep.RunID, err)
-			}
-			if _, err := os.Stat(c.src); !os.IsNotExist(err) {
-				t.Errorf("the folder is there (%v), want it left missing", err)
+				if err == nil || !strings.Contains(err.Error(), "--to <folder>") || rep.RunID != 0 {
+					t.Fatalf("restore with dry run %v = (run %d, %v), want it refused before a run", dryRun, rep.RunID, err)
+				}
+				if _, err := os.Stat(c.src); !os.IsNotExist(err) {
+					t.Errorf("the folder is there (%v), want it left missing", err)
+				}
 			}
 		})
 	}
@@ -295,6 +297,12 @@ func TestRestoreOfDotIsTheWholeFolder(t *testing.T) {
 	c := namedCases()["mirror"](t)
 	if err := os.RemoveAll(c.src); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := c.restore(t, RestoreOptions{Paths: []string{"."}, DryRun: true}); err != nil {
+		t.Fatalf("dry run = %v", err)
+	}
+	if _, err := os.Stat(c.src); !os.IsNotExist(err) {
+		t.Fatalf("the folder is there (%v) after a dry run", err)
 	}
 
 	rep, err := c.restore(t, RestoreOptions{Paths: []string{"."}})
