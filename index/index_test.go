@@ -332,6 +332,53 @@ func TestSymlinksSkipped(t *testing.T) {
 	}
 }
 
+func TestVolumeBehindASymlinkIsIndexedLikeTheFolder(t *testing.T) {
+	folder := t.TempDir()
+	writeFile(t, filepath.Join(folder, "a.txt"), "hello")
+	writeFile(t, filepath.Join(folder, "sub", "b.txt"), "world")
+	outside := filepath.Join(t.TempDir(), "outside.txt")
+	writeFile(t, outside, "elsewhere")
+	if err := os.Symlink(outside, filepath.Join(folder, "link.txt")); err != nil {
+		t.Skipf("symlink not supported: %v", err)
+	}
+	root := filepath.Join(t.TempDir(), "photos")
+	if err := os.Symlink(folder, root); err != nil {
+		t.Skipf("symlink not supported: %v", err)
+	}
+
+	s := setupStore(t)
+	ctx := context.Background()
+	first, err := Index(ctx, s, root, Options{Name: "photos"})
+	if err != nil {
+		t.Fatalf("Index: %v", err)
+	}
+	if first.Added != 2 || first.Errors != 0 {
+		t.Fatalf("first run = %+v, want the two files added", first)
+	}
+	vol, err := s.GetVolumeByName(ctx, "photos")
+	if err != nil {
+		t.Fatalf("GetVolumeByName: %v", err)
+	}
+	present, err := s.ListPresentPathsUnder(ctx, vol.ID)
+	if err != nil {
+		t.Fatalf("ListPresentPathsUnder: %v", err)
+	}
+	if _, a := present["a.txt"]; !a {
+		t.Errorf("a.txt is not recorded: %v", present)
+	}
+	if _, b := present["sub/b.txt"]; !b {
+		t.Errorf("sub/b.txt is not recorded: %v", present)
+	}
+
+	second, err := Index(ctx, s, root, Options{Name: "photos"})
+	if err != nil {
+		t.Fatalf("second Index: %v", err)
+	}
+	if second.Unchanged != 2 || second.Missing != 0 || second.Added != 0 {
+		t.Fatalf("second run = %+v, want both files unchanged", second)
+	}
+}
+
 func TestFilesOfAnInterruptedRestoreSkipped(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, ".squirrel-restore-1234567"), "half a fi")

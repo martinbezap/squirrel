@@ -389,7 +389,8 @@ func (i *indexer) worker() {
 func (i *indexer) startWalker() {
 	go func() {
 		defer close(i.work)
-		i.walkErrCh <- filepath.WalkDir(i.absRoot, i.visit)
+		// The trailing separator leads the walk through a folder which is a link.
+		i.walkErrCh <- filepath.WalkDir(i.absRoot+string(filepath.Separator), i.visit)
 	}()
 }
 
