@@ -727,7 +727,8 @@ A reset that clears records needs the index to itself. While an
 [`db restore`](#squirrel-db-restore) or a [`recover`](#squirrel-recover) works on
 it, `--yes` refuses and changes nothing: wait until that command has ended, or
 end its process. The same goes for a [`verify`](#squirrel-verify) of this
-destination. `--dry-run`, and a run without `--yes`, work beside them.
+destination, the agent's included. `--dry-run`, and a run without `--yes`, work
+beside them.
 
 | Flag | Default | Meaning |
 |---|---|---|
