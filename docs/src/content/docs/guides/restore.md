@@ -55,8 +55,14 @@ The other machine finds each file by its content, so a file renamed there is
 still found. A file that it can't send is named, and the restore doesn't end as
 a success. Three failed transfers in a row, a refused token or a full disk end
 the run, and a transfer that gets no byte for ten minutes is broken off. Run the
-same command again to fetch what is still missing. A warning counts the files
-that the other machine's index records as `missing`.
+same command again to fetch what is still missing. Where the other machine now
+holds other content at the path of such a file, the error says that it holds
+another version there.
+
+A warning counts the files that the other machine's index records as `missing`;
+`squirrel query --missing` on that machine names them. A warning also says when
+the machine lists no file of the folder, because its index holds none. If its
+disk has them, run `squirrel index <folder>` there first.
 
 Both machines need a version of squirrel that knows this. Every machine with a
 token can list and read every folder of the machine it has the token for.

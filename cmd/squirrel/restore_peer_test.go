@@ -221,7 +221,21 @@ func TestCLIRestoreFromAMachineNamesWhatItCannotSend(t *testing.T) {
 	wantTree(t, m.pics, map[string]string{"kept.txt": "kept"})
 	wantContains(t, out, "status=partial", "transferred=1 ", "errors=3 ",
 		"error lost.txt: ", "gone from its disk", "error changed.txt: ", "changed since it was indexed",
-		"error marked.txt: ", "no file with this content", "hub marks 1 file(s) of this folder as missing")
+		"error marked.txt: ", "no file with this content", "hub marks 1 file(s) of this folder as missing",
+		"`squirrel query --missing` on hub")
+}
+
+// TestCLIRestoreFromAMachineWithAnotherVersion: the hub indexed a change of a
+// file which the laptop freed before it.
+func TestCLIRestoreFromAMachineWithAnotherVersion(t *testing.T) {
+	m := newLaptopAndHub(t)
+	m.syncAndFree(map[string]string{"changed.txt": "freed version"})
+	writeTestFile(t, filepath.Join(m.hubPics, "changed.txt"), "edited on the hub")
+	m.hub("index", "pics")
+
+	out, _ := m.lapErr("restore", "pics", "--in-place")
+
+	wantContains(t, out, "error changed.txt: ", "hub holds another version at this path now")
 }
 
 // TestCLIRestoreFromAMachineAgainAfterAnInterruption: a connection that breaks
@@ -332,6 +346,16 @@ func TestCLIRestoreThroughALinkToTheFolder(t *testing.T) {
 	if got["a.txt"] != "alpha" || !slices.Contains(slices.Collect(maps.Values(got)), "written since") {
 		t.Fatalf("folder = %v", got)
 	}
+}
+
+// TestCLIRestoreFromAMachineWithAnEmptyIndex says why nothing came.
+func TestCLIRestoreFromAMachineWithAnEmptyIndex(t *testing.T) {
+	m := newLaptopAndHub(t)
+	writeTree(t, m.hubPics, map[string]string{"unindexed.txt": "on the disk only"})
+
+	out := m.lap("restore", "pics", "--from", "hub")
+
+	wantContains(t, out, "hub lists no file of this folder", "`squirrel index pics` there first")
 }
 
 // TestCLISyncStaysRefusedAfterAFailedFirstRestore: a restore which never got the

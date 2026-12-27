@@ -45,6 +45,8 @@ type peerFile struct {
 	digest  []byte
 	size    int64
 	mtimeNs int64
+	// otherThere is set where the machine lists other content at rel.
+	otherThere bool
 }
 
 // listedFile is one file of a machine's list.
@@ -79,9 +81,13 @@ func RestoreFromNode(ctx context.Context, s *store.Store, vol *config.Volume, no
 }
 
 func (pr *peerRestore) restore(ctx context.Context, rep *Report, listed []listedFile, missing int64) error {
+	if len(listed) == 0 {
+		rep.Warnings = append(rep.Warnings, fmt.Sprintf("%s lists no file of this folder: its index holds none. "+
+			"If its disk has them, run `squirrel index %s` there first", rep.Destination, pr.vol.Name))
+	}
 	if missing > 0 {
 		rep.Warnings = append(rep.Warnings, fmt.Sprintf("%s marks %d file(s) of this folder as missing: "+
-			"they were deleted there or its disk lost them, and it can't send them", rep.Destination, missing))
+			"they were deleted there or its disk lost them, and it can't send them. `squirrel query --missing` on %[1]s names them", rep.Destination, missing))
 	}
 	wanted, err := pr.selectFiles(ctx, rep, listed)
 	if err != nil {
@@ -163,6 +169,8 @@ func (pr *peerRestore) selectFiles(ctx context.Context, rep *Report, listed []li
 			wanted = append(wanted, f.peerFile)
 		case !indexed:
 			leftOut = append(leftOut, f.rel)
+		case !bytes.Equal(f.digest, wanted[i].digest):
+			wanted[i].otherThere = true
 		}
 	}
 	warnLeftOut(rep, leftOut)
@@ -205,6 +213,9 @@ func (pr *peerRestore) fetchAll(ctx context.Context, rep *Report, wanted []peerF
 		case endsRestore(err):
 			return fmt.Errorf("fetch %s: %w", f.rel, err)
 		default:
+			if f.otherThere {
+				err = fmt.Errorf("%s holds another version at this path now: %w", rep.Destination, err)
+			}
 			recordRestoreFailure(rep, f.rel, err)
 		}
 		if inARow++; !errors.Is(err, errNodeTransfer) {
