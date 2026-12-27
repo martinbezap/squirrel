@@ -372,7 +372,7 @@ func (r *peerSyncRouter) beginSession(ctx context.Context, body syncproto.BeginR
 	}
 	stale, ok := r.claimVolume(v.ID, body.InitiatorNodeName)
 	if !ok {
-		return syncproto.BeginResponse{}, http.StatusConflict, fmt.Errorf("volume %q is busy: another sync or an index run is writing into it", body.Volume)
+		return syncproto.BeginResponse{}, http.StatusConflict, fmt.Errorf("volume %q already has an in-flight sync or an index run writing into it", body.Volume)
 	}
 	if stale != nil {
 		r.endSession(context.WithoutCancel(ctx), stale, body.InitiatorNodeName+" started a new sync")
@@ -1683,11 +1683,6 @@ func (r *peerSyncRouter) closeSession(ctx context.Context, sess *peerSession, st
 	if err != nil {
 		return committed, err
 	}
-	if status == store.RunStatusSuccess {
-		if err := r.srv.store.UpsertPeerSyncState(ctx, sess.volumeID, sess.peerNodeID, sess.correlatedRunID, false); err != nil {
-			return committed, fmt.Errorf("advance peer_sync_state: %w", err)
-		}
-	}
 	finishStatus := status
 	if finishStatus != store.RunStatusSuccess && finishStatus != store.RunStatusPartial && finishStatus != store.RunStatusFailed {
 		finishStatus = store.RunStatusPartial
@@ -1697,6 +1692,11 @@ func (r *peerSyncRouter) closeSession(ctx context.Context, sess *peerSession, st
 	// delivered nothing reads as the no-op it is (#182).
 	if err := r.srv.store.FinishRunChanged(ctx, sess.receiverRunID, finishStatus, sess.endReason, int64(committed), int64(committed)); err != nil {
 		return committed, fmt.Errorf("finish run: %w", err)
+	}
+	if status == store.RunStatusSuccess {
+		if err := r.srv.store.UpsertPeerSyncState(ctx, sess.volumeID, sess.peerNodeID, sess.correlatedRunID, false); err != nil {
+			return committed, fmt.Errorf("advance peer_sync_state: %w", err)
+		}
 	}
 	return committed, nil
 }

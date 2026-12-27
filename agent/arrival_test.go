@@ -161,3 +161,21 @@ func TestARunEndedBeforeTheRecordListsNothing(t *testing.T) {
 	}
 	f.requireUnlisted(t, "late.txt")
 }
+
+func TestACloseOfAnEndedRunLeavesTheWatermark(t *testing.T) {
+	ctx := context.Background()
+	f := newPreStageFixture(t)
+	sess := f.newSession()
+	if err := f.store.FinishRun(ctx, f.recvRun, store.RunStatusFailed, "ended by hand", 0); err != nil {
+		t.Fatal(err)
+	}
+	before, beforeErr := f.store.GetPeerSyncState(ctx, f.volID, f.peerID)
+
+	if _, err := f.router.closeSession(ctx, sess, store.RunStatusSuccess, nil); err == nil {
+		t.Error("the close of an ended run succeeded")
+	}
+	after, afterErr := f.store.GetPeerSyncState(ctx, f.volID, f.peerID)
+	if after.LastSharedRunID != before.LastSharedRunID || store.IsNotFound(afterErr) != store.IsNotFound(beforeErr) {
+		t.Errorf("watermark = %v (%v), want it unchanged from %v (%v)", after.LastSharedRunID, afterErr, before.LastSharedRunID, beforeErr)
+	}
+}

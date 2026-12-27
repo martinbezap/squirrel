@@ -262,11 +262,11 @@ func TestOffloadKeepsAPathWhoseContentTheTargetHoldsElsewhere(t *testing.T) {
 	}
 }
 
-// TestOffloadKeepsFileCommittedAfterItsRunWasFailed: `squirrel runs fail` ends
-// the receiving run while its session is alive, the laptop pushes, and the
-// session then closes.
-func TestOffloadKeepsFileCommittedAfterItsRunWasFailed(t *testing.T) {
-	o, _ := overlapToNode(t)
+// TestOffloadFreesFileOfAFailedRunOnceTheTargetHoldsIt: `squirrel runs fail`
+// ends the receiving run while its session is alive. What arrived is listed by
+// then, so the laptop's next push takes it to the target.
+func TestOffloadFreesFileOfAFailedRunOnceTheTargetHoldsIt(t *testing.T) {
+	o, nas2Dir := overlapToNode(t)
 	o.nasWrites(t, "late.jpg", "late photo")
 	o.startSend(t)
 	o.failReceivingRun(t)
@@ -276,8 +276,11 @@ func TestOffloadKeepsFileCommittedAfterItsRunWasFailed(t *testing.T) {
 	if err := <-o.sent; err == nil {
 		t.Error("the close of a failed run succeeded")
 	}
-	indexPics(t, o.lap, o.lapVol)
-	o.requireFreedAfterNextPush(t, offload.FailureNoEvidence)
+	if got, err := os.ReadFile(filepath.Join(nas2Dir, "late.jpg")); err != nil || string(got) != "late photo" {
+		t.Fatalf("nas2 holds %q, %v; want the late photo", got, err)
+	}
+	o.requireFreed(t, "first.jpg")
+	o.requireFreed(t, "late.jpg")
 }
 
 // failReceivingRun does to the laptop's one running run what `squirrel runs
