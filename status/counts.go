@@ -27,9 +27,9 @@ type Counts struct {
 	missing, freed map[string]int
 	// holdsFreed is set for each destination with a check that has a freed file.
 	holdsFreed map[string]bool
-	// unheld and unheldFirst are as on VolumeStatus.
-	unheld      int
-	unheldFirst string
+	// unheld, accepted and the first of each are as on VolumeStatus.
+	unheld, accepted           int
+	unheldFirst, acceptedFirst string
 	// pending is set without a current count.
 	pending bool
 }
@@ -225,7 +225,7 @@ func (c *Counts) see(node, run int64) {
 }
 
 // countUnheld counts the freed files that no configured destination or machine
-// is proven to hold.
+// is proven to hold, apart from those whose loss the operator accepted.
 func (c *Counts) countUnheld(ctx context.Context, s *store.Store, cfg *config.Config, volID int64, refusal offload.KeyRefusal, idx *offload.Index) error {
 	unheld, err := offload.Unheld(ctx, s, offload.UnheldOptions{
 		VolumeID:     volID,
@@ -237,9 +237,23 @@ func (c *Counts) countUnheld(ctx context.Context, s *store.Store, cfg *config.Co
 	if err != nil {
 		return fmt.Errorf("find the freed files nothing holds: %w", err)
 	}
-	c.unheld = len(unheld)
-	if c.unheld > 0 {
-		c.unheldFirst = unheld[0].Path
+	contents := make([]int64, len(unheld))
+	for i, u := range unheld {
+		contents[i] = u.ContentID
+	}
+	accepted, err := s.ContentsAcceptedLost(ctx, contents)
+	if err != nil {
+		return err
+	}
+	for _, u := range unheld {
+		count, first := &c.unheld, &c.unheldFirst
+		if accepted[u.ContentID] {
+			count, first = &c.accepted, &c.acceptedFirst
+		}
+		if *count == 0 {
+			*first = u.Path
+		}
+		*count++
 	}
 	return nil
 }

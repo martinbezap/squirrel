@@ -299,6 +299,20 @@ func UnheldLabel(v VolumeStatus) string {
 		subject, first, strings.Map(printableOrSpace, v.UnheldFirst), them, them)
 }
 
+// AcceptedLabel is the line for the volume's freed files whose loss the operator
+// accepted, and "" for a volume with none.
+func AcceptedLabel(v VolumeStatus) string {
+	subject, first := fmt.Sprintf("%d freed files are", v.Accepted), "first "
+	switch v.Accepted {
+	case 0:
+		return ""
+	case 1:
+		subject, first = "1 freed file is", ""
+	}
+	return fmt.Sprintf("%s lost, which you accepted with `squirrel verify ack` (%s%s)",
+		subject, first, strings.Map(printableOrSpace, v.AcceptedFirst))
+}
+
 // OffloadLabel renders the "N offloadable now" decision-support line
 // (friction-log F17) or a note that the volume has no offload policy.
 func OffloadLabel(o OffloadReadiness) string {

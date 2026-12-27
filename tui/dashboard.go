@@ -368,6 +368,9 @@ func (m *dashboardModel) renderVolumeCoverage(v status.VolumeStatus) string {
 	if line := status.UnheldLabel(v); line != "" {
 		blocks = append(blocks, styleWarn.Render(line))
 	}
+	if line := status.AcceptedLabel(v); line != "" {
+		blocks = append(blocks, styleMuted.Render(line))
+	}
 	return strings.Join(blocks, "\n")
 }
 

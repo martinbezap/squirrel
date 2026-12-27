@@ -365,10 +365,21 @@ A destination holds a file when a verified record there counts for
 folder there, from this machine, ran while the file was here, as above. That is
 this machine's record of the sync, so a file deleted on the other machine since
 then still counts. A file that the machine sent here takes such a sync too,
-because the machine may have freed it since. A file on this machine with the same content counts too. A
-copy that [`verify ack`](#squirrel-verify-ack) accepted as lost doesn't, so the
-line stays until the file is back in the folder, or somewhere that holds it
-counts again.
+because the machine may have freed it since. A file on this machine with the same content counts too.
+
+A freed file whose loss you accepted with [`verify ack`](#squirrel-verify-ack)
+gets a line of its own instead, which turns no light:
+
+```
+  2 freed files are lost, which you accepted with `squirrel verify ack` (first 2019/b.jpg)
+```
+
+It stays until the file is back in the folder, or somewhere that holds it counts
+again. The file moves to the amber line while any destination has another record
+of it: a loss that no `verify ack` covered, a copy that only lacks a check or a
+key, or a copy that came back and was lost again. A
+[`destination reset`](#squirrel-destination-reset) forgets what you accepted
+there, so the file can turn amber again.
 
 `LAST CHANGE` is when content there last moved as far as this machine knows.
 `LAST VERIFIED` is when the copies there were last checked. For a destination
@@ -397,7 +408,7 @@ check without parsing the grid:
 | Exit | Level | Meaning |
 |---|---|---|
 | `0` | green / neutral | Caught up within cadence and durable where policy requires; nothing to report. |
-| `1` | amber | Not caught up yet, needs a one-time bootstrap, a sync was interrupted, `offload` would refuse a file on a required target, the agent's config has drifted from the file on disk, the key file needs attention, a destination's last `verify` did not succeed, a destination has not been verified since `recover` or `db restore`, a destination that holds freed files has had no successful check for `verify_warn_after`, a freed file has no proven copy, or a volume was never indexed, its folder is missing or not the one indexed, or its `path` differs from the index. Recoverable and expected. |
+| `1` | amber | Not caught up yet, needs a one-time bootstrap, a sync was interrupted, `offload` would refuse a file on a required target, the agent's config has drifted from the file on disk, the key file needs attention, a destination's last `verify` did not succeed, a destination has not been verified since `recover` or `db restore`, a destination that holds freed files has had no successful check for `verify_warn_after`, a freed file has no proven copy and no accepted loss, or a volume was never indexed, its folder is missing or not the one indexed, or its `path` differs from the index. Recoverable and expected. |
 | `2` | red | A latched alarm, a failed or regressed sync, or a pair far past its cadence. |
 
 Passing a volume name scopes both the grid and the exit code to that volume, so
@@ -479,7 +490,8 @@ On a packed destination it also
 On every destination it exits non-zero, changing nothing, where the destination
 lost more than a finished `verify` reported. It prints one line for each lost
 object and pack it covers, and for each lost mirror copy that no earlier
-`verify ack` covered.
+`verify ack` covered. A [freed file](#squirrel-status) that is lost everywhere
+then no longer holds `status` at amber.
 
 What was found stays in force: acknowledging proves nothing about the bytes. A
 subsequent clean verify pass also clears the alarm on its own, unless it counted

@@ -25,8 +25,8 @@ func (p presence) pack(destination, name string, key byte) int64 {
 	return member.PackID
 }
 
-// copyTo records a live mirror copy of the file on destination and returns its id.
-func (p presence) copyTo(destination, name string) int64 {
+// copyTo records a live copy of the file on the mirror and returns its id.
+func (p presence) copyTo(name string) int64 {
 	p.t.Helper()
 	ctx := context.Background()
 	row := p.row(name)
@@ -35,7 +35,7 @@ func (p presence) copyTo(destination, name string) int64 {
 		p.t.Fatalf("GetOrCreateFolder: %v", err)
 	}
 	id, err := p.s.BeginRemotePathCommit(ctx, store.RemotePathWrite{
-		Destination: destination, FolderID: folder, Name: name, ContentID: row.ContentID, RunID: row.FirstSeenRunID,
+		Destination: "mirror", FolderID: folder, Name: name, ContentID: row.ContentID, RunID: row.FirstSeenRunID,
 	})
 	if err != nil {
 		p.t.Fatalf("BeginRemotePathCommit: %v", err)
@@ -52,7 +52,7 @@ func TestMissingCountsAFileWhoseEveryCopyThereIsLost(t *testing.T) {
 	p.push("packed", "mirror")
 	p.record("packed", "a.txt")
 	pack := p.pack("packed", "b.txt", 1)
-	copied := p.copyTo("mirror", "c.txt")
+	copied := p.copyTo("c.txt")
 	p.wantPlaces(FleetSame, 0, DurableYes, "packed", "mirror")
 
 	run := p.row("a.txt").FirstSeenRunID
@@ -72,6 +72,6 @@ func TestMissingCountsAFileWhoseEveryCopyThereIsLost(t *testing.T) {
 
 	p.pack("packed", "a.txt", 2)
 	p.wantPlaces(FleetBehind, 1, DurableNo, "packed")
-	p.copyTo("mirror", "c.txt")
+	p.copyTo("c.txt")
 	p.wantPlaces(FleetSame, 0, DurableYes, "mirror")
 }

@@ -185,9 +185,9 @@ func TestVerifyOverSFTPEndsTheAmberAfterRecover(t *testing.T) {
 }
 
 // TestVerifyAfterRecoverThatFindsALoss: the finding stands as it does without a
-// recovery. Once it is acknowledged, a pass over the copies left ends it, and
-// where the lost copy was the only one there is no pass to end it. The lost
-// file holds the folder at amber either way.
+// recovery. Once it is acknowledged, a pass over the copies left ends it and the
+// folder is green, and where the lost copy was the only one there is no pass to
+// end it. The lost file has its line either way.
 func TestVerifyAfterRecoverThatFindsALoss(t *testing.T) {
 	for name, tc := range map[string]struct {
 		files       []string
@@ -211,7 +211,11 @@ func TestVerifyAfterRecoverThatFindsALoss(t *testing.T) {
 			m.checkFreedFolder(t, "amber", "verify-failed", "other: verify failed")
 
 			runCLI(t, m.args("verify", "other")...)
-			out := m.checkFreedFolder(t, "amber", "1 freed file has no proven copy")
+			colour := "amber"
+			if tc.findingEnds {
+				colour = "green"
+			}
+			out := m.checkFreedFolder(t, colour, "1 freed file is "+acceptedLine+" (a.txt)")
 			if ended := !strings.Contains(out, "other: verify failed"); ended != tc.findingEnds {
 				t.Errorf("finding ended = %v, want %v:\n%s", ended, tc.findingEnds, out)
 			}

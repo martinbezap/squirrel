@@ -224,8 +224,8 @@ func TestCLIDurableNothingOnceEveryFileIsOffloaded(t *testing.T) {
 
 // The loss of a copy of a file that was freed, once acknowledged, leaves the
 // record of a mirror as presence and size for good. offload still frees the
-// other files, DURABLE reads yes for them, and status stays amber for the lost
-// one.
+// other files, DURABLE reads yes for them, and status is green with a line for
+// the lost one.
 func TestCLIDurableYesAfterAnAcknowledgedLossOnAMirror(t *testing.T) {
 	m := setupMirrorCLI(t, map[string]string{"a.txt": "hello", "b.txt": "other"})
 	m.offload(t, "a.txt")
@@ -233,18 +233,19 @@ func TestCLIDurableYesAfterAnAcknowledgedLossOnAMirror(t *testing.T) {
 	m.run(t, "verify", "ack", "usb")
 	m.run(t, "verify", "usb")
 
-	out, _ := runCLIExpectErr(t, "--config", m.config, "status")
+	out := m.run(t, "status")
 
 	wantDurable(t, out, "usb", "yes")
 	statusLineWith(t, out, "usb", "presence+size")
-	wantAmberForALostFile(t, out, "a.txt")
+	wantAcceptedFile(t, out, "a.txt")
 	wantContains(t, m.run(t, "offload", "pics", ".", "--dry-run"), "offloaded=1 not_durable=0")
 }
 
 // On a packed destination the failed verify pass stands until a pass succeeds,
-// so the alarm ends with the repair, and the lost file keeps the folder amber.
-// DURABLE reads yes from the
-// acknowledgement on, as offload frees the file whose pack is there.
+// so the alarm ends with the repair. The lost file has its own line, and holds
+// the folder at amber once a reset has dropped the record of the loss. DURABLE
+// reads yes from the acknowledgement on, as offload frees the file whose pack is
+// there.
 func TestCLIDurableYesAfterAnAcknowledgedLossOnAPackedDestination(t *testing.T) {
 	f := plainOnly(t)
 	f.push("one")
@@ -259,6 +260,7 @@ func TestCLIDurableYesAfterAnAcknowledgedLossOnAPackedDestination(t *testing.T) 
 	out := f.status()
 	wantDurable(t, out, "plain", "yes")
 	statusLineWith(t, out, "plain", "presence+size")
+	wantContains(t, out, "1 freed file is "+acceptedLine+" (one)")
 	wantContains(t, f.squirrel("offload", "docs", ".", "--dry-run"), "offloaded=1 not_durable=0")
 
 	f.squirrel("destination", "reset", "plain", "--yes", "--forget-offloaded")
