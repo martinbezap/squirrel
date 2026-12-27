@@ -607,11 +607,13 @@ func (r *peerSyncRouter) planSession(ctx context.Context, sess *peerSession, ent
 		sess.dispositions[e.Path] = entry
 	}
 	defer r.fillFolderHashes(ctx, sess.volumeID, sess.receiverRunID)
-	r.clearTheWay(ctx, sess)
-	if err := r.preStageCopyFromExisting(ctx, sess); err != nil {
+	if err := sess.pathByPath(ctx, r.clearTheWay); err != nil {
+		return syncproto.PlanResponse{}, fmt.Errorf("clear the way: %w", err)
+	}
+	if err := sess.pathByPath(ctx, r.preStageCopyFromExisting); err != nil {
 		return syncproto.PlanResponse{}, fmt.Errorf("pre-stage copy-from-existing: %w", err)
 	}
-	if err := r.preMoveSupersedes(ctx, sess); err != nil {
+	if err := sess.pathByPath(ctx, r.preMoveSupersedes); err != nil {
 		return syncproto.PlanResponse{}, fmt.Errorf("pre-move supersedes: %w", err)
 	}
 	// Build conflictOrder after the supersede pre-move so it captures
@@ -624,13 +626,14 @@ func (r *peerSyncRouter) planSession(ctx context.Context, sess *peerSession, ent
 			sess.conflictOrder = append(sess.conflictOrder, e.Path)
 		}
 	}
-	if err := r.preStageConflicts(ctx, sess); err != nil {
+	if err := sess.pathByPath(ctx, r.preStageConflicts); err != nil {
 		return syncproto.PlanResponse{}, fmt.Errorf("pre-stage conflicts: %w", err)
 	}
+	sess.conflictOrder = slices.DeleteFunc(sess.conflictOrder, func(p string) bool { return sess.dispositions[p].blocked != nil })
 	// A failure here can leave already-preserved out-of-band files under
 	// .squirrel-history/run-<id>/; that history is recoverable, so the
 	// pre-stage is intentionally not rolled back on a later planning error.
-	if err := r.preStageTransfers(sess); err != nil {
+	if err := sess.pathByPath(ctx, r.preStageTransfers); err != nil {
 		return syncproto.PlanResponse{}, fmt.Errorf("pre-stage transfers: %w", err)
 	}
 	resp := syncproto.PlanResponse{
@@ -1129,9 +1132,9 @@ func (r *peerSyncRouter) heldBefore(ctx context.Context, row store.FileRow) bool
 // Transfer: the response builder later picks up the corrected
 // disposition, and the initiator uploads the bytes in the same
 // /plan→/verify cycle.
-func (r *peerSyncRouter) preStageCopyFromExisting(ctx context.Context, sess *peerSession) error {
+func (r *peerSyncRouter) preStageCopyFromExisting(ctx context.Context, sess *peerSession, entries map[string]*sessionEntry) error {
 	histRoot := filepath.Join(sess.volume.Path, HistoryDirName, "run-"+strconv.FormatInt(sess.receiverRunID, 10))
-	for relPath, entry := range sess.dispositions {
+	for relPath, entry := range entries {
 		if entry.disposition != syncproto.DispositionCopyFromExisting {
 			continue
 		}
@@ -1263,9 +1266,9 @@ func copyFileToPath(srcAbs, dstAbs, incoming string, mtimeNs int64, want []byte,
 // different blake3). On a drift the path is downgraded to Conflict so
 // the actual bytes are preserved under .squirrel-conflicts/ with a row
 // matching them, and the initiator's bytes still land live.
-func (r *peerSyncRouter) preMoveSupersedes(ctx context.Context, sess *peerSession) error {
+func (r *peerSyncRouter) preMoveSupersedes(ctx context.Context, sess *peerSession, entries map[string]*sessionEntry) error {
 	histRoot := filepath.Join(sess.volume.Path, HistoryDirName, "run-"+strconv.FormatInt(sess.receiverRunID, 10))
-	for path, entry := range sess.dispositions {
+	for path, entry := range entries {
 		if entry.disposition != syncproto.DispositionSupersede {
 			continue
 		}
@@ -1295,16 +1298,28 @@ func (r *peerSyncRouter) preMoveSupersedes(ctx context.Context, sess *peerSessio
 // unlistAndMove takes path out of the index's live set and then moves its file
 // to dstAbs; a file that has left the disk counts as moved. The index goes
 // first so that, however a sync ends, it lists no file that is gone: a later
-// sync of the same content would take such a row as already correct.
+// sync of the same content would take such a row as already correct. A file
+// whose move fails is listed again.
 func (r *peerSyncRouter) unlistAndMove(ctx context.Context, sess *peerSession, path, dstAbs string) error {
+	listed, lookup := r.srv.store.GetByPath(ctx, sess.volumeID, path)
+	if lookup != nil && !store.IsNotFound(lookup) {
+		return fmt.Errorf("look up %s: %w", path, lookup)
+	}
 	if err := r.srv.store.SupersedeLivePath(ctx, sess.volumeID, sess.receiverRunID, path); err != nil {
 		return fmt.Errorf("take %s out of the index: %w", path, err)
 	}
 	srcAbs := filepath.Join(sess.volume.Path, path)
-	if err := os.Rename(srcAbs, dstAbs); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("rename %s → %s: %w", srcAbs, dstAbs, err)
+	err := os.Rename(srcAbs, dstAbs)
+	if err == nil || errors.Is(err, os.ErrNotExist) {
+		return nil
 	}
-	return nil
+	if lookup == nil {
+		listed.LastSeenRunID = sess.receiverRunID
+		if failed := r.srv.store.RecordArrival(ctx, listed, nil); failed != nil {
+			return fmt.Errorf("list %s again: %w", path, failed)
+		}
+	}
+	return fmt.Errorf("rename %s → %s: %w", srcAbs, dstAbs, err)
 }
 
 // downgradeToConflict reclassifies a supersede path as a conflict after
@@ -1329,10 +1344,12 @@ func downgradeToConflict(entry *sessionEntry) {
 //  3. Insert the conflict-path row carrying the prior blake3 + prior
 //     provenance, so the losing version stays reachable by hash and by
 //     path, and name that path in the freeze.
-func (r *peerSyncRouter) preStageConflicts(ctx context.Context, sess *peerSession) error {
+func (r *peerSyncRouter) preStageConflicts(ctx context.Context, sess *peerSession, entries map[string]*sessionEntry) error {
 	ctx = context.WithoutCancel(ctx)
-	for _, path := range sess.conflictOrder {
-		entry := sess.dispositions[path]
+	for path, entry := range entries {
+		if entry.disposition != syncproto.DispositionConflict {
+			continue
+		}
 		preservedRel := sess.conflictPath(path)
 		// Re-hash the still-live bytes before moving them. classify (or
 		// the supersede downgrade) recorded priorRow.Blake3 from the
@@ -1442,13 +1459,12 @@ func priorProvenance(r *store.FileRow) *store.Provenance {
 // preStageCopyFromExisting applies to its own destinations: Lstat,
 // then move any regular file into .squirrel-history/run-<receiverRunID>/.
 //
-// This is a move-only pass (the initiator uploads the bytes after /plan
-// returns), so a failure aborts the plan with the already-moved files
-// left under run-<id>/ — recoverable by the operator, and the next
-// /plan replans the same Transfer.
-func (r *peerSyncRouter) preStageTransfers(sess *peerSession) error {
+// This is a move-only pass: the initiator uploads the bytes after /plan
+// returns. Files already moved stay under run-<id>/, recoverable by the
+// operator.
+func (r *peerSyncRouter) preStageTransfers(_ context.Context, sess *peerSession, entries map[string]*sessionEntry) error {
 	histRoot := filepath.Join(sess.volume.Path, HistoryDirName, "run-"+strconv.FormatInt(sess.receiverRunID, 10))
-	for relPath, entry := range sess.dispositions {
+	for relPath, entry := range entries {
 		if entry.disposition != syncproto.DispositionTransfer {
 			continue
 		}

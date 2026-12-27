@@ -207,8 +207,17 @@ nothing of that; `squirrel conflicts` on the receiver does. Folders left empty
 are removed.
 
 A symlink or a special file in the way stays, as does a folder which still holds
-one. That one path fails: the run ends `partial` and names it, and the other
-files are delivered.
+one. That one path [cannot be written](#a-path-the-receiver-cannot-write).
+
+## A path the receiver cannot write
+
+A path the receiver cannot write, such as one in a folder it has no permission
+for, fails alone: the run ends `partial` and names it with the reason, and the
+other files are delivered. A file which could not be moved aside stays where it
+is and stays listed. Where that file was edited on the receiver, its path is
+already [frozen](#conflicts-and-the-contested-freeze) as a conflict, and
+`squirrel conflicts` shows no preserved copy until a sync can move the edit
+aside.
 
 ## Conflicts and the contested freeze
 
@@ -265,5 +274,5 @@ overwritten.
 
 In a folder which lies on another disk than the volume, the receiver cannot move
 the edited file to `.squirrel-conflicts/`. The file stays where it is. The sync
-during which it was edited ends `partial`, and the sender's later syncs of the
-volume fail until someone moves the file away.
+during which it was edited ends `partial`, and so do the sender's later ones,
+until someone moves the file away and resolves a freeze on the path.

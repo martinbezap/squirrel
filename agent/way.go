@@ -25,17 +25,40 @@ func (entry *sessionEntry) block(rel string, err error) {
 	entry.disposition, entry.blocked = dispositionBlocked, fmt.Errorf("%s cannot be written: %w", rel, err)
 }
 
+// planStep is a step of the plan over some entries of a session.
+type planStep func(context.Context, *peerSession, map[string]*sessionEntry) error
+
+// pathByPath runs step for one path of the session at a time. An error of the
+// file system costs the path it happened at, and any other ends the plan.
+func (sess *peerSession) pathByPath(ctx context.Context, step planStep) error {
+	for rel, entry := range sess.dispositions {
+		err := step(ctx, sess, map[string]*sessionEntry{rel: entry})
+		var file *fs.PathError
+		var link *os.LinkError
+		var call *os.SyscallError
+		switch {
+		case err == nil:
+		case errors.As(err, &file), errors.As(err, &link), errors.As(err, &call):
+			entry.block(rel, err)
+		default:
+			return err
+		}
+	}
+	return nil
+}
+
 // clearTheWay moves aside what stands where a file of this session needs a
 // folder, or needs its own place and finds a folder.
-func (r *peerSyncRouter) clearTheWay(ctx context.Context, sess *peerSession) {
-	for rel, entry := range sess.dispositions {
+func (r *peerSyncRouter) clearTheWay(ctx context.Context, sess *peerSession, entries map[string]*sessionEntry) error {
+	for rel, entry := range entries {
 		if !materializesAtPath(entry.disposition) {
 			continue
 		}
 		if err := r.clearPath(ctx, sess, rel, entry); err != nil {
-			entry.block(rel, err)
+			return err
 		}
 	}
+	return nil
 }
 
 func (r *peerSyncRouter) clearPath(ctx context.Context, sess *peerSession, rel string, entry *sessionEntry) error {
@@ -57,7 +80,7 @@ func (r *peerSyncRouter) clearPath(ctx context.Context, sess *peerSession, rel s
 			return r.moveAside(ctx, sess, spelled, entry)
 		case !info.IsDir() && !info.Mode().IsRegular():
 			if target, err := os.Stat(abs); at == rel || err != nil || !target.IsDir() {
-				return fmt.Errorf("%s is neither a file nor a folder", at)
+				return &fs.PathError{Op: "clear", Path: at, Err: errors.New("neither a file nor a folder")}
 			}
 		}
 	}

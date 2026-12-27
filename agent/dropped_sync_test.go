@@ -267,15 +267,13 @@ func TestKillBetweenTheRecordAndTheMove(t *testing.T) {
 		t.Helper()
 		p := newDroppedPair(t)
 		p.send(t, firstVersion)
-		latest, err := p.hub.ListRuns(context.Background(), store.ListRunsOpts{Descending: true, Limit: 1})
-		if err != nil {
-			t.Fatal(err)
-		}
-		dst := filepath.Join(p.hubVol.Path, HistoryDirName, "run-"+strconv.FormatInt(latest[0].ID+1, 10), droppedPath)
-		blockMove(t, dst)
 		p.sendAndDrop(t, secondVersion)
 		p.restartAgent(t)
-		if err := os.RemoveAll(dst); err != nil {
+		moved, err := filepath.Glob(filepath.Join(p.hubVol.Path, HistoryDirName, "run-*", droppedPath))
+		if err != nil || len(moved) != 1 {
+			t.Fatalf("history = (%v, %v), want the one moved file", moved, err)
+		}
+		if err := os.Rename(moved[0], filepath.Join(p.hubVol.Path, droppedPath)); err != nil {
 			t.Fatal(err)
 		}
 		if live := p.liveOnHub(t); len(live) != 0 {
@@ -308,15 +306,6 @@ func TestKillBetweenTheRecordAndTheMove(t *testing.T) {
 	})
 }
 
-// blockMove makes moving a file to dst fail, with a folder that holds something
-// in its place.
-func blockMove(t *testing.T, dst string) {
-	t.Helper()
-	if err := os.MkdirAll(filepath.Join(dst, "in the way"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-}
-
 // planOne plans one file with the given content for sess.
 func (f *preStageFixture) planOne(sess *peerSession, path, content string) (syncproto.PlanResponse, error) {
 	return f.router.planSession(context.Background(), sess, []syncproto.IndexEntry{planEntry(path, content)})
@@ -337,14 +326,12 @@ func TestStoppedPlanStillReportsAnEditOnTheHub(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(f.vol.Path, "doc.md"), []byte("edited on the hub"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	blocked := filepath.Join(f.vol.Path, HistoryDirName, "run-"+strconv.FormatInt(f.recvRun, 10), "video.bin")
-	blockMove(t, blocked)
+	if err := f.store.FinishRun(ctx, f.recvRun, store.RunStatusFailed, "ended by hand", 0); err != nil {
+		t.Fatal(err)
+	}
 	entries := []syncproto.IndexEntry{planEntry("doc.md", secondVersion), planEntry("video.bin", secondVersion)}
 	if _, err := f.router.planSession(ctx, f.newSession(), entries); err == nil {
-		t.Fatal("the plan went past a file it cannot move")
-	}
-	if err := os.RemoveAll(blocked); err != nil {
-		t.Fatal(err)
+		t.Fatal("the plan of an ended run went through")
 	}
 
 	plan, err := f.router.planSession(ctx, f.freshSession(t, syncproto.ProtocolVersionContested), entries)
@@ -358,9 +345,13 @@ func TestStoppedPlanStillReportsAnEditOnTheHub(t *testing.T) {
 // as live, and a sender that went back to the old version is told the truth.
 func TestStoppedConflictStaysFrozen(t *testing.T) {
 	ctx := context.Background()
+	rowInTheWay := func(t *testing.T, f *preStageFixture, preserved string) {
+		f.seedLocalWrite(t, ctx, preserved, []byte("a row in the way"))
+	}
 	cases := []struct {
 		name            string
 		stop            func(t *testing.T, f *preStageFixture, preserved string)
+		killed          bool
 		goneBack, again string
 	}{{
 		name: "before the row is taken out",
@@ -371,25 +362,25 @@ func TestStoppedConflictStaysFrozen(t *testing.T) {
 		},
 		goneBack: syncproto.DispositionAlreadyCorrect, again: syncproto.DispositionConflict,
 	}, {
-		name: "before the move",
-		stop: func(t *testing.T, f *preStageFixture, preserved string) {
-			blockMove(t, filepath.Join(f.vol.Path, preserved))
-		},
+		name: "before the move", stop: rowInTheWay, killed: true,
 		goneBack: syncproto.DispositionContested, again: syncproto.DispositionTransfer,
 	}, {
-		name: "before the record",
-		stop: func(t *testing.T, f *preStageFixture, preserved string) {
-			f.seedLocalWrite(t, ctx, preserved, []byte("a row in the way"))
-		},
+		name: "before the record", stop: rowInTheWay,
 		goneBack: syncproto.DispositionContested, again: syncproto.DispositionTransfer,
 	}}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newPreStageFixture(t)
 			f.seedLocalWrite(t, ctx, "doc.md", []byte(secondVersion))
-			tc.stop(t, f, ConflictsDirName+"/run-"+strconv.FormatInt(f.recvRun, 10)+"/doc.md")
+			preserved := ConflictsDirName + "/run-" + strconv.FormatInt(f.recvRun, 10) + "/doc.md"
+			tc.stop(t, f, preserved)
 			if _, err := f.planOne(f.newSession(), "doc.md", "third version"); err == nil {
 				t.Fatal("the plan went through")
+			}
+			if tc.killed {
+				if err := os.Rename(filepath.Join(f.vol.Path, preserved), filepath.Join(f.vol.Path, "doc.md")); err != nil {
+					t.Fatal(err)
+				}
 			}
 
 			latch, err := f.store.GetContestedPath(ctx, f.volID, "doc.md")
@@ -472,7 +463,7 @@ func TestConflictIsRecordedAfterTheSenderLeaves(t *testing.T) {
 	gone, leave := context.WithCancel(ctx)
 	leave()
 
-	if err := f.router.preStageConflicts(gone, sess); err != nil {
+	if err := f.router.preStageConflicts(gone, sess, sess.dispositions); err != nil {
 		t.Fatalf("preStageConflicts: %v", err)
 	}
 
