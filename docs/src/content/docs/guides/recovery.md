@@ -167,8 +167,9 @@ sync after it goes through.
 
 [`restore --from`](/squirrel/guides/restore/#from-another-machine) checks every
 file against its BLAKE3 before it puts it in place. After an interruption, run
-the same command again: it fetches what is still missing. It brings back
-everything `nas` has for the folder:
+the same command again before you sync: it fetches what is still missing. Once
+the folder has synced, a repeated restore leaves the files of other machines out
+and warns about them. It brings back everything `nas` has for the folder:
 
 - the files that the old laptop freed, so the new disk needs room for them too;
 - the files that other machines sent to `nas`, and the files that were deleted
