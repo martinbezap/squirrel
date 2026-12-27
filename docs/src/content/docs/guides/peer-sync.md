@@ -195,6 +195,21 @@ Give the pull [its own cadence](/squirrel/guides/agent/) with
 receive-only node never initiates a sync, and any node stops refreshing when
 nothing changes.
 
+## A file and a folder of the same name
+
+Where a file on the sender has taken the place of a folder, or a folder that of a
+file, the receiver moves what stands there aside before it writes. A file which
+this sender delivered in a finished sync, unchanged since, goes to
+`.squirrel-history/run-<id>/`, as does a file the receiver's index does not list.
+A file edited or written on the receiver, or sent by another machine, is kept
+under `.squirrel-conflicts/` and freezes its path. The sender's run reports
+nothing of that; `squirrel conflicts` on the receiver does. Folders left empty
+are removed.
+
+A symlink or a special file in the way stays, as does a folder which still holds
+one. That one path fails: the run ends `partial` and names it, and the other
+files are delivered.
+
 ## Conflicts and the contested freeze
 
 When the same path is edited on two machines between cadences, both pushes are

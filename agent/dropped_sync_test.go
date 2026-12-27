@@ -329,15 +329,13 @@ func TestStoppedPlanStillReportsAnEditOnTheHub(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(f.vol.Path, "doc.md"), []byte("edited on the hub"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	unreadable := filepath.Join(f.vol.Path, "video.bin")
-	if err := errors.Join(os.Remove(unreadable), os.Mkdir(unreadable, 0o755)); err != nil {
-		t.Fatal(err)
-	}
+	blocked := filepath.Join(f.vol.Path, HistoryDirName, "run-"+strconv.FormatInt(f.recvRun, 10), "video.bin")
+	blockMove(t, blocked)
 	entries := []syncproto.IndexEntry{planEntry("doc.md", secondVersion), planEntry("video.bin", secondVersion)}
 	if _, err := f.router.planSession(ctx, f.newSession(), entries); err == nil {
-		t.Fatal("the plan went past a file it cannot read")
+		t.Fatal("the plan went past a file it cannot move")
 	}
-	if err := errors.Join(os.Remove(unreadable), os.WriteFile(unreadable, []byte(firstVersion), 0o644)); err != nil {
+	if err := os.RemoveAll(blocked); err != nil {
 		t.Fatal(err)
 	}
 

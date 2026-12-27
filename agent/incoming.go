@@ -70,11 +70,11 @@ func (r *peerSyncRouter) placeAt(ctx context.Context, sess *peerSession, rel str
 		defer sess.placeMu.Unlock()
 		for {
 			info, err := os.Lstat(abs)
-			if errors.Is(err, os.ErrNotExist) || err == nil && !info.Mode().IsRegular() {
+			if errors.Is(err, os.ErrNotExist) {
 				return r.land(ctx, sess, rel, rename)
 			}
-			if err != nil {
-				return err
+			if err != nil || !info.Mode().IsRegular() {
+				return cmp.Or(err, fmt.Errorf("%s is not a file here", rel))
 			}
 			digest, size, err := rehashOnDisk(abs)
 			now, gone := os.Lstat(abs)

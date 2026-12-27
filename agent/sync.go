@@ -183,6 +183,8 @@ type sessionEntry struct {
 	// to Transfer (e.g., the source file vanished between the index
 	// observation and the sync).
 	copyFromPath string
+	// blocked says why the path cannot be written, for a blocked entry.
+	blocked error
 }
 
 func newPeerSyncRouter(srv *Server) *peerSyncRouter {
@@ -605,6 +607,7 @@ func (r *peerSyncRouter) planSession(ctx context.Context, sess *peerSession, ent
 		sess.dispositions[e.Path] = entry
 	}
 	defer r.fillFolderHashes(ctx, sess.volumeID, sess.receiverRunID)
+	r.clearTheWay(ctx, sess)
 	if err := r.preStageCopyFromExisting(ctx, sess); err != nil {
 		return syncproto.PlanResponse{}, fmt.Errorf("pre-stage copy-from-existing: %w", err)
 	}
@@ -635,9 +638,13 @@ func (r *peerSyncRouter) planSession(ctx context.Context, sess *peerSession, ent
 	}
 	for _, e := range entries {
 		entry := sess.dispositions[e.Path]
+		disposition := entry.disposition
+		if disposition == dispositionBlocked {
+			disposition = syncproto.DispositionTransfer
+		}
 		resp.Dispositions = append(resp.Dispositions, syncproto.PlanDisposition{
 			Path:         e.Path,
-			Disposition:  entry.disposition,
+			Disposition:  disposition,
 			Blake3Hex:    e.Blake3Hex,
 			CopyFromPath: entry.copyFromPath,
 		})
@@ -1515,8 +1522,8 @@ func (r *peerSyncRouter) verifySession(sess *peerSession, scope []string) (syncp
 		}
 		abs := filepath.Join(sess.volume.Path, p)
 		actual, err := hashOnDisk(abs)
-		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
+		if err != nil || entry.blocked != nil {
+			if entry.blocked != nil || errors.Is(err, os.ErrNotExist) {
 				resp.Missing = append(resp.Missing, p)
 				continue
 			}
@@ -1714,7 +1721,8 @@ func materializesAtPath(disposition string) bool {
 	case syncproto.DispositionTransfer,
 		syncproto.DispositionSupersede,
 		syncproto.DispositionConflict,
-		syncproto.DispositionCopyFromExisting:
+		syncproto.DispositionCopyFromExisting,
+		dispositionBlocked:
 		return true
 	}
 	return false

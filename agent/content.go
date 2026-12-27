@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -51,16 +52,20 @@ func (r *peerSyncRouter) handlePutContent(w http.ResponseWriter, req *http.Reque
 		return
 	}
 	defer r.leaveSession(sess)
-	targets, size := pathsAwaitingContent(sess, digest)
+	targets, size, blocked := pathsAwaitingContent(sess, digest)
 	if len(targets) == 0 {
 		writeError(w, http.StatusConflict,
-			fmt.Sprintf("no path in this session awaits content %s", hex.EncodeToString(digest)))
+			cmp.Or(blocked, fmt.Sprintf("no path in this session awaits content %s", hex.EncodeToString(digest))))
 		return
 	}
 	stalls := stallReader{ReadCloser: req.Body, conn: http.NewResponseController(w), limit: r.silenceLimit}
 	body := http.MaxBytesReader(w, stalls, size)
 	if err := r.materializeContent(req.Context(), sess, digest, targets, size, body); err != nil {
 		writeError(w, contentErrorStatus(err), err.Error())
+		return
+	}
+	if blocked != "" {
+		writeError(w, http.StatusConflict, blocked)
 		return
 	}
 	writeJSON(w, http.StatusOK, syncproto.ContentResponse{Paths: targets})
@@ -94,18 +99,23 @@ func parseContentRoute(req *http.Request) (runID int64, digest []byte, err error
 // pathsAwaitingContent returns every volume-relative path in the session
 // whose /plan verdict expects these exact bytes, sorted so a multi-path
 // upload materialises in a deterministic order, along with their size —
-// one size, since /plan refuses a digest declared at two sizes.
-func pathsAwaitingContent(sess *peerSession, digest []byte) (paths []string, size int64) {
+// one size, since /plan refuses a digest declared at two sizes. blocked says why
+// a further path cannot take them.
+func pathsAwaitingContent(sess *peerSession, digest []byte) (paths []string, size int64, blocked string) {
 	for path, entry := range sess.dispositions {
-		if materializesAtPath(entry.disposition) && bytesEqual(entry.blake3, digest) {
+		switch {
+		case !materializesAtPath(entry.disposition) || !bytesEqual(entry.blake3, digest):
+		case entry.blocked != nil:
+			blocked = entry.blocked.Error()
+		default:
 			paths = append(paths, path)
 		}
 	}
 	if len(paths) == 0 {
-		return nil, 0
+		return nil, 0, blocked
 	}
 	slices.Sort(paths)
-	return paths, sess.dispositions[paths[0]].size
+	return paths, sess.dispositions[paths[0]].size, blocked
 }
 
 // stallReader gives up a read of an upload's body that gets no byte for limit,

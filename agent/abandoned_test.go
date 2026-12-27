@@ -220,11 +220,13 @@ func TestLongPlanKeepsTheSession(t *testing.T) {
 	f := newPreStageFixture(t)
 	old := []byte("the version before")
 	f.seedIndexedFile(t, context.Background(), "doc.txt", old)
-	f.router.storeSession(f.newSession())
+	sess := f.newSession()
+	sess.dedupStrategy = syncproto.DedupStrategyCopy
+	f.router.storeSession(sess)
 	pipe := pipeAt(t, filepath.Join(f.vol.Path, "doc.txt"))
 
 	f.longCall(t, "/v1/sync/plan", syncproto.PlanRequest{ReceiverRunID: f.recvRun, Entries: []syncproto.IndexEntry{
-		{Path: "doc.txt", Blake3Hex: blakeHex([]byte("new")), SizeBytes: 3, MtimeNs: plannedMtimeNs},
+		{Path: "copy.txt", Blake3Hex: blakeHex(old), SizeBytes: int64(len(old)), MtimeNs: plannedMtimeNs},
 	}}, pipe, old)
 }
 
