@@ -82,13 +82,13 @@ func buildSchedulerVerifyRunner(live *config.Live, s *store.Store) agent.VerifyR
 
 // verifyRunStatus maps a VerifyRemote outcome to the status the scheduler
 // logs, matching sync.recordVerifyOutcome. An empty string means "nothing
-// recorded to verify" (no audit run written); the scheduler renders it as a
-// no-op rather than a run.
+// checked", with no run written or one that only looked for lost copies; the
+// scheduler renders it as a no-op.
 func verifyRunStatus(rep sync.RemoteVerifyReport, err error) string {
 	switch {
 	case err != nil:
 		return store.RunStatusFailed
-	case rep.RunID == 0:
+	case rep.RunID == 0 || rep.PathsLost > 0:
 		return ""
 	case !rep.Clean():
 		return store.RunStatusPartial

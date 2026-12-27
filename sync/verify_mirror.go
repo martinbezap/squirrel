@@ -52,28 +52,43 @@ func verifyMirror(ctx context.Context, s *store.Store, dest *config.Destination,
 	return pass.record(ctx, pass.run(ctx, rows, lost))
 }
 
-// lookForLostAlone is the pass over a mirror that stores no copy. Finding none
-// of the lost ones proves nothing: no run is recorded, so an earlier failure
-// stands, and the standing alarm is judged. The pass is recorded when a copy is
-// back, a loss is still to be reported or the look fails.
+// lookForLostAlone is the pass over a mirror that stores no copy. Its look for
+// the lost ones is on record as a run, so that it can be ended from outside. The
+// pass counts as a check when a copy is back, a loss is still to be reported or
+// the look fails.
 func (p *mirrorPass) lookForLostAlone(ctx context.Context, lost []store.StoredRemotePath) error {
 	var lookErr error
 	if len(lost) > 0 {
+		if err := p.begin(ctx); err != nil {
+			return err
+		}
 		lookErr = p.run(ctx, nil, lost)
 	}
 	unshown, err := p.s.ListUnshownLostPaths(ctx, p.dest.Name, 0)
-	if err != nil {
-		return err
-	}
+	lookErr = cmp.Or(lookErr, err)
 	if lookErr == nil && p.rep.PathsBack == 0 && len(unshown) == 0 {
-		p.rep.PathsLost = len(lost)
-		_, err := judgeStandingAlarm(ctx, p.s, p.rep)
-		return err
+		return p.foundNothing(ctx, len(lost))
 	}
-	if err := p.begin(ctx); err != nil {
-		return err
+	if p.rep.RunID == 0 {
+		if err := p.begin(ctx); err != nil {
+			return err
+		}
 	}
 	return p.record(ctx, lookErr)
+}
+
+// foundNothing ends a pass that proves nothing about the destination. Its run,
+// where it has one, gets no verify-destination note, so it counts as no check
+// and an earlier failure stands. The standing alarm is judged.
+func (p *mirrorPass) foundNothing(ctx context.Context, lost int) error {
+	p.rep.PathsLost = lost
+	if p.rep.RunID != 0 {
+		if err := p.s.FinishRunChanged(ctx, p.rep.RunID, store.RunStatusSuccess, "", 0, 0); err != nil {
+			return fmt.Errorf("finish verify run %d: %w", p.rep.RunID, err)
+		}
+	}
+	_, err := judgeStandingAlarm(ctx, p.s, p.rep)
+	return err
 }
 
 func (p *mirrorPass) begin(ctx context.Context) error {
