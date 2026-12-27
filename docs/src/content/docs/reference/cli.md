@@ -152,6 +152,28 @@ docs  /home/you/Documents  [amber]
 overall: amber
 ```
 
+A sync that was interrupted, as by a power cut, a restart or `kill`, holds the
+row of its target at amber until a later sync of the folder to that target has
+succeeded or ended with a word of its own. The row reads `interrupted`, unless
+it has an alarm, a refusal or a failed sync to show. A line under the grid gives
+the way on:
+
+```
+  nas: a sync was interrupted before it finished: run `squirrel runs fail 42`, then `squirrel sync docs --to nas`
+```
+
+[`runs fail`](#squirrel-runs-fail) is named while the interrupted run still
+reads `running`, which keeps the next sync from starting. After it the row reads
+`failed`, and red, until that sync has run. The
+[agent](/squirrel/guides/agent/#orphaned-runs-are-reaped-at-startup) ends such
+runs as `aborted` when it starts, and the line then names the sync alone.
+
+A sync that still works changes nothing. `status` tells the two apart by a lock
+that every sync of this machine holds while it works, on the empty file
+`….syncing.lock` next to the index database. So while any sync works, or hangs,
+an interrupted one that still reads `running` isn't reported until that process
+has ended.
+
 `DURABLE` says, for a target in `offload_requires`, whether
 [`offload`](#squirrel-offload) would free every file of the folder as far as
 that target goes:
@@ -353,7 +375,7 @@ check without parsing the grid:
 | Exit | Level | Meaning |
 |---|---|---|
 | `0` | green / neutral | Caught up within cadence and durable where policy requires; nothing to report. |
-| `1` | amber | Not caught up yet, needs a one-time bootstrap, `offload` would refuse a file on a required target, the agent's config has drifted from the file on disk, the key file needs attention, a destination's last `verify` did not succeed, a destination has not been verified since `recover` or `db restore`, a destination that holds freed files has had no successful check for `verify_warn_after`, a freed file has no proven copy, or a volume was never indexed or its folder is missing or not the one indexed. Recoverable and expected. |
+| `1` | amber | Not caught up yet, needs a one-time bootstrap, a sync was interrupted, `offload` would refuse a file on a required target, the agent's config has drifted from the file on disk, the key file needs attention, a destination's last `verify` did not succeed, a destination has not been verified since `recover` or `db restore`, a destination that holds freed files has had no successful check for `verify_warn_after`, a freed file has no proven copy, or a volume was never indexed or its folder is missing or not the one indexed. Recoverable and expected. |
 | `2` | red | A latched alarm, a failed or regressed sync, or a pair far past its cadence. |
 
 Passing a volume name scopes both the grid and the exit code to that volume, so

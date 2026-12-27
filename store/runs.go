@@ -956,6 +956,17 @@ func (s *Store) LatestFinishedPush(ctx context.Context, volumeID int64, destinat
 	return scanRun(row.Scan)
 }
 
+// UnfinishedPushes returns the pushes this node made of the volume to
+// destination, a target of kind to, that are later than the run afterRunID and
+// read running or aborted.
+func (s *Store) UnfinishedPushes(ctx context.Context, volumeID int64, destination string, to PushKind, afterRunID int64) ([]Run, error) {
+	return queryRows(ctx, s.db,
+		`SELECT `+runColumns+` FROM runs
+		 WHERE kind = 'sync' AND volume_id = ? AND destination = ? AND id > ?
+		   AND status IN ('running','aborted') AND `+to.runFilter(),
+		scanRunRow, volumeID, destination, afterRunID)
+}
+
 // LatestSuccessfulSyncRun returns the most recent push this node made of
 // the volume to destination, a target of kind to, that finished in status
 // 'success'. The packed push uses it as the destination's manifest watermark:

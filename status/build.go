@@ -250,6 +250,9 @@ func buildTarget(ctx context.Context, s *store.Store, cfg *config.Config, alarmB
 		if lastTerminal != nil {
 			ts.LastOutcome = lastTerminal.Status
 		}
+		if err := markInterrupted(ctx, s, in.id, &ts, lastTerminal); err != nil {
+			return TargetStatus{}, err
+		}
 	}
 	if alarm, ok := alarmByDest[name]; ok {
 		ts.Standing = StandingAlarm
@@ -258,6 +261,9 @@ func buildTarget(ctx context.Context, s *store.Store, cfg *config.Config, alarmB
 		ts.Standing = classifyStanding(lastTerminal, lastSync != nil)
 	}
 	ts.SyncLevel = syncLevel(ts, lastTerminal)
+	if ts.Interrupted {
+		ts.SyncLevel = worst(ts.SyncLevel, LevelWarn)
+	}
 	if in != nil {
 		dur, err := buildDurability(ctx, s, *in, vol, name, ts.Kind, now)
 		if err != nil {

@@ -82,23 +82,23 @@ func LastSyncLabel(t TargetStatus) string {
 	return HumanAge(*t.LastSyncAgo) + " ago"
 }
 
-// StateLabel names the coverage state, most-specific first: standing states
-// outrank the latest terminal outcome (a failed or partial run — both more
-// recent than any success), which outranks a failed or missing verify and then
-// freshness.
+// StateLabel names the coverage state, most-specific first: an alarm, a refusal
+// and a failed run, then an interrupted push, which is later than the runs
+// behind the words after it: the other standing state, a partial run, a failed
+// or missing verify and then freshness.
 func StateLabel(t TargetStatus) string {
-	switch t.Standing {
-	case StandingAlarm:
+	switch {
+	case t.Standing == StandingAlarm:
 		return "alarm"
-	case StandingRefused:
+	case t.Standing == StandingRefused:
 		return "refused"
-	case StandingNeedsBootstrap:
-		return "needs-init"
-	}
-	switch t.LastOutcome {
-	case "failed":
+	case t.LastOutcome == "failed":
 		return "failed"
-	case "partial":
+	case t.Interrupted:
+		return "interrupted"
+	case t.Standing == StandingNeedsBootstrap:
+		return "needs-init"
+	case t.LastOutcome == "partial":
 		return "partial"
 	}
 	if t.VerifyFailed && t.SyncLevel < LevelCritical {
@@ -121,6 +121,19 @@ func StateLabel(t TargetStatus) string {
 	default:
 		return "ok"
 	}
+}
+
+// InterruptedLabel is the line under the grid for a target whose push of volume
+// was cut off, and "" for any other.
+func InterruptedLabel(volume string, t TargetStatus) string {
+	if !t.Interrupted {
+		return ""
+	}
+	next := fmt.Sprintf("run `squirrel sync %s --to %s`", volume, t.Name)
+	if t.OpenRun != 0 {
+		next = fmt.Sprintf("run `squirrel runs fail %d`, then `squirrel sync %s --to %s`", t.OpenRun, volume, t.Name)
+	}
+	return fmt.Sprintf("%s: a sync was interrupted before it finished: %s", t.Name, next)
 }
 
 // VerifyFailureLabel is the line under the grid for a VerifyFailure: which

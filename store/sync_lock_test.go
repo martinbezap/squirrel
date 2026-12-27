@@ -3,8 +3,10 @@ package store
 import (
 	"errors"
 	"io"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func mustLockSync(t *testing.T, s *Store, volume, destination string) io.Closer {
@@ -48,4 +50,52 @@ func TestLockSyncTakesLongNames(t *testing.T) {
 	mustLockSync(t, s, long, long+"x")
 	mustLockSync(t, s, "ab", "c")
 	mustLockSync(t, s, "a", "bc")
+}
+
+func TestSyncsShareTheMarkThatOneWorks(t *testing.T) {
+	s := openTestStore(t)
+	if !s.NoSyncWorks() {
+		t.Fatal("a sync works before any started")
+	}
+	var marks []io.Closer
+	for range 2 {
+		mark, err := s.ShareSyncing()
+		if err != nil {
+			t.Fatalf("ShareSyncing: %v", err)
+		}
+		marks = append(marks, mark)
+	}
+	for _, mark := range marks {
+		if s.NoSyncWorks() {
+			t.Error("no sync works while one holds the mark")
+		}
+		if err := mark.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !s.NoSyncWorks() {
+		t.Error("a sync works after every mark was let go")
+	}
+}
+
+// TestASyncWaitsOutAProbe: a probe holds the lock alone, and a sync that meets
+// it takes its mark once the probe has let go.
+func TestASyncWaitsOutAProbe(t *testing.T) {
+	s := openTestStore(t)
+	database, err := filepath.EvalSymlinks(s.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe, held, err := lockFile(database+".syncing.lock", false)
+	if err != nil || held {
+		t.Fatalf("lockFile: held=%v err=%v", held, err)
+	}
+	release := time.AfterFunc(50*time.Millisecond, func() { _ = probe.Close() })
+	defer release.Stop()
+
+	mark, err := s.ShareSyncing()
+	if err != nil {
+		t.Fatalf("ShareSyncing beside a probe: %v", err)
+	}
+	_ = mark.Close()
 }

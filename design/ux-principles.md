@@ -97,6 +97,9 @@ the files that first appeared on this machine — the same answers
 green. A dashboard that can't refresh keeps the last answer under the error for
 a minute, then shows the error alone: nothing old looks current.
 
+A sync that was killed halfway is part of it too: its folder stays amber, with
+a line that names the way on, until a later sync of the pair has ended.
+
 Freed files are part of the answer. A freed file that no configured destination
 or machine is proven to hold turns its folder amber, with a line that says so
 and what to do.

@@ -51,6 +51,9 @@ routine state, so a healthy fleet is a short screen.
   severity. This is the per-(volume × destination) grid: a target that has been
   failing for a week cannot hide behind a fresh ✓ earned by a different one.
   Each volume's header line carries its index freshness and offload readiness.
+  A target whose sync was
+  [interrupted](/squirrel/reference/cli/#squirrel-status) gets an amber line
+  under the grid with the way on.
 - **Fleet** — under each volume's grid, one row per *other* place it lives: the
   other machines as well as the destinations. Whether each is behind or ahead of
   this machine, how many files it lacks, freed ones included, when it last

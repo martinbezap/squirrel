@@ -121,6 +121,11 @@ func renderStatusVolume(w io.Writer, v status.VolumeStatus) {
 	fmt.Fprintf(w, "\n%s  %s  [%s]\n", v.Name, v.Path, status.TrafficLight(v.Level()))
 	fmt.Fprintf(w, "  index: %s\n", status.IndexLabel(v))
 	renderStatusTargets(w, v.Targets)
+	for _, t := range v.Targets {
+		if line := status.InterruptedLabel(v.Name, t); line != "" {
+			fmt.Fprintf(w, "  %s\n", line)
+		}
+	}
 	for _, f := range v.VerifyFailures {
 		fmt.Fprintf(w, "  %s\n", status.VerifyFailureLabel(f))
 	}

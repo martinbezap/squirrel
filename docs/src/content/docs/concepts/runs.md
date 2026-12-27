@@ -83,6 +83,9 @@ If a run is interrupted (a crash, a killed process) it can be left in status
 squirrel runs fail <id>
 ```
 
+For a sync to a target, [`squirrel status`](/squirrel/reference/cli/#squirrel-status)
+reads `interrupted` and names the run.
+
 Only runs currently in status `running` may be failed. This writes a
 `manual-fail` audit row and preserves the running row's file count — nothing in
 the audit trail is erased.
