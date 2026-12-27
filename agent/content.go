@@ -183,6 +183,9 @@ func (r *peerSyncRouter) materializeContent(ctx context.Context, sess *peerSessi
 // documented there.
 func streamToPath(dstAbs, incoming string, body io.Reader, want []byte, size, mtimeNs int64, place placement) error {
 	if err := os.MkdirAll(filepath.Dir(dstAbs), 0o755); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			err = fmt.Errorf("a link leads nowhere, so mount the disk or create the folder it leads to (%w)", err)
+		}
 		return fmt.Errorf("mkdir dest dir: %w", err)
 	}
 	tmp, err := createTemp(incoming, filepath.Dir(dstAbs), ".squirrel-incoming-*")

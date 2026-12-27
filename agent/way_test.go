@@ -255,3 +255,23 @@ func TestACaseOnlyRenameIsNothingInTheWay(t *testing.T) {
 	p.requireSenders(t, "trip/other.txt", "another, edited")
 	p.requireNothingToDo(t)
 }
+
+func TestASyncIntoALinkThatLeadsNowhereSaysSo(t *testing.T) {
+	p := newDroppedPair(t)
+	p.laptopHas(t, map[string]string{"a.txt": "new to the hub"})
+	if err := os.Remove(p.hubVol.Path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(t.TempDir(), "unmounted"), p.hubVol.Path); err != nil {
+		t.Fatal(err)
+	}
+
+	rep, err := p.push()
+
+	if err != nil || len(rep.Transfer.FailedFiles) != 1 {
+		t.Fatalf("sync = (%+v, %v), want one failed file", rep.Transfer.FailedFiles, err)
+	}
+	if message := rep.Transfer.FailedFiles[0].Message; !strings.Contains(message, "a link leads nowhere") {
+		t.Errorf("a.txt failed with %q, want the link named", message)
+	}
+}
