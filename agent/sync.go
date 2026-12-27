@@ -1330,11 +1330,7 @@ func (r *peerSyncRouter) preMoveSupersedes(ctx context.Context, sess *peerSessio
 			downgradeToConflict(entry)
 			continue
 		}
-		dstAbs, err := sess.freeHistoryPath(path)
-		if err != nil {
-			return fmt.Errorf("mkdir history for %s: %w", path, err)
-		}
-		if err := r.unlistAndMove(ctx, sess, path, dstAbs); err != nil {
+		if err := r.moveToHistory(context.WithoutCancel(ctx), sess, path); err != nil {
 			return err
 		}
 	}
