@@ -13,28 +13,85 @@ import (
 	squirrelsync "github.com/mbertschler/squirrel/sync"
 )
 
-// TestRestoreAfterAnOlderIndexNamesWhatTheMachineHoldsElse pins that a file
-// which went back to earlier content, and two swapped files, come back in the
-// index's version, and that the restore names them.
-func TestRestoreAfterAnOlderIndexNamesWhatTheMachineHoldsElse(t *testing.T) {
+// TestRestoreAfterAnOlderIndexTakesTheNewerVersions pins that a file which went
+// back to earlier content, and two swapped files, come back in the version of
+// the sync that the installed index has lost.
+func TestRestoreAfterAnOlderIndexTakesTheNewerVersions(t *testing.T) {
 	p := newDroppedPair(t)
 	p.indexAndPush(t, map[string]string{"text": "draft A"})
 	p.indexAndPush(t, map[string]string{"text": "draft B, a mistake", "x": "content X", "y": "content Y"})
 	older := p.backUpIndex(t)
 	p.indexAndPush(t, map[string]string{"text": "draft A", "x": "content Y", "y": "content X"})
-	p.installIndex(t, older)
+	p.installOlderIndex(t, older)
 	for _, rel := range []string{"text", "x", "y"} {
 		remove(t, filepath.Join(p.laptopVol.Path, rel))
 	}
 
 	rep, err := p.restoreFromHub()
-	if err != nil || rep.Transfer.Errors != 0 {
-		t.Fatalf("restore = (%+v, %v), want all three files back", rep.Transfer, err)
+
+	if err != nil || rep.Transfer.Errors != 0 || len(rep.Warnings) != 0 {
+		t.Fatalf("restore = (%+v, %q, %v), want all three files back without a warning", rep.Transfer, rep.Warnings, err)
 	}
-	requireOtherOnHubWarning(t, rep, `3 path(s)`, `"text", "x", "y"`)
-	requireContent(t, filepath.Join(p.laptopVol.Path, "x"), "content X")
-	requireContent(t, filepath.Join(p.laptopVol.Path, "y"), "content Y")
-	requireContent(t, filepath.Join(p.laptopVol.Path, "text"), "draft B, a mistake")
+	requireContent(t, filepath.Join(p.laptopVol.Path, "text"), "draft A")
+	requireContent(t, filepath.Join(p.laptopVol.Path, "x"), "content Y")
+	requireContent(t, filepath.Join(p.laptopVol.Path, "y"), "content X")
+}
+
+// TestRestoreAfterAnOlderIndexKeepsAnEditIndexedSince pins that a version
+// indexed after the installation stays the wanted one.
+func TestRestoreAfterAnOlderIndexKeepsAnEditIndexedSince(t *testing.T) {
+	p := newDroppedPair(t)
+	p.indexAndPush(t, map[string]string{"text": "draft 0"})
+	p.indexAndPush(t, map[string]string{"text": "draft A"})
+	older := p.backUpIndex(t)
+	p.indexAndPush(t, map[string]string{"text": "draft B, lost with the index"})
+	p.installOlderIndex(t, older)
+	text := filepath.Join(p.laptopVol.Path, "text")
+	writeFile(t, text, "draft 0")
+	p.indexLaptop(t)
+	remove(t, text)
+
+	rep, err := p.restoreFromHub()
+
+	if err != nil {
+		t.Fatalf("restore = (%+v, %v)", rep.Transfer, err)
+	}
+	requireContent(t, text, "draft 0")
+	requireOtherOnHubWarning(t, rep, `1 path(s)`, `"text"`)
+}
+
+// TestRestoreAfterAnOlderIndexWarnsAboutAVersionFromElsewhere pins that a
+// version which the hub's own index or another machine brought back is named,
+// and the index's version is taken.
+func TestRestoreAfterAnOlderIndexWarnsAboutAVersionFromElsewhere(t *testing.T) {
+	for name, bringBack := range map[string]func(t *testing.T, p *droppedPair){
+		"the hub's index": func(t *testing.T, p *droppedPair) {
+			writeFile(t, filepath.Join(p.hubVol.Path, "text"), "draft A")
+			p.indexHub(t)
+		},
+		"another machine": func(t *testing.T, p *droppedPair) {
+			p.desktopSends(t, map[string]string{"text": "draft A"})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newDroppedPair(t)
+			p.indexAndPush(t, map[string]string{"text": "draft A"})
+			p.indexAndPush(t, map[string]string{"text": "draft B"})
+			older := p.backUpIndex(t)
+			p.indexAndPush(t, map[string]string{"text": "draft C, lost with the index"})
+			bringBack(t, p)
+			p.installOlderIndex(t, older)
+			remove(t, filepath.Join(p.laptopVol.Path, "text"))
+
+			rep, err := p.restoreFromHub()
+
+			if err != nil {
+				t.Fatalf("restore = (%+v, %v)", rep.Transfer, err)
+			}
+			requireContent(t, filepath.Join(p.laptopVol.Path, "text"), "draft B")
+			requireOtherOnHubWarning(t, rep, `1 path(s)`, `"text"`)
+		})
+	}
 }
 
 // TestRestoreKeepsTheVersionAnotherMachineReplaced pins that where the machine
@@ -180,6 +237,16 @@ func (p *droppedPair) installIndex(t *testing.T, path string) {
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	p.laptop = s
+}
+
+// installOlderIndex makes the backup the laptop's index as `db restore` does.
+func (p *droppedPair) installOlderIndex(t *testing.T, backup string) {
+	t.Helper()
+	installed := filepath.Join(t.TempDir(), "installed.db")
+	if _, err := store.PrepareSnapshotInstall(context.Background(), backup, installed, "test"); err != nil {
+		t.Fatal(err)
+	}
+	p.installIndex(t, installed)
 }
 
 func (p *droppedPair) restoreFromHub() (squirrelsync.Report, error) {

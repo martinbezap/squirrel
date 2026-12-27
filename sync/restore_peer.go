@@ -2,6 +2,7 @@ package sync
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -51,7 +52,7 @@ type peerFile struct {
 // listedFile is one file of a machine's list.
 type listedFile struct {
 	peerFile
-	delivered bool
+	runID int64
 }
 
 // RestoreFromNode brings a volume back from the agent of node, with the checks,
@@ -112,7 +113,7 @@ func (pr *peerRestore) list(ctx context.Context) ([]listedFile, int64, error) {
 		if err != nil || len(digest) != 32 || e.SizeBytes < 0 {
 			return nil, 0, fmt.Errorf("%s sent no usable hash and size for %q", pr.client.node.Name, e.Path)
 		}
-		listed[i] = listedFile{peerFile: peerFile{rel: e.Path, digest: digest, size: e.SizeBytes, mtimeNs: e.MtimeNs}, delivered: e.Delivered}
+		listed[i] = listedFile{peerFile: peerFile{rel: e.Path, digest: digest, size: e.SizeBytes, mtimeNs: e.MtimeNs}, runID: e.AskerRunID}
 	}
 	return listed, resp.Missing, nil
 }
@@ -129,10 +130,10 @@ func restorablePath(rel string) bool {
 
 // selectFiles picks from the machine's list. A folder new to this index takes
 // all of it. Any other takes what the index has as present or offloaded, and
-// the files this machine brought there whose content the index has never seen,
-// also in place of an older version: after a recovery from an older index those
-// are the newer ones. Warnings name the rest of the list, and the paths where
-// the machine holds other content than the index's version which is taken.
+// the machine's version of a path where the index has lost the sync that
+// brought it (see lostByIndex): after a recovery from an older index those are
+// the newer ones. Warnings name the rest of the list, and the paths where the
+// machine holds other content than the index's version which is taken.
 func (pr *peerRestore) selectFiles(ctx context.Context, rep *Report, listed []listedFile) ([]peerFile, error) {
 	var wanted []peerFile
 	if pr.run.newHere {
@@ -157,28 +158,24 @@ func (pr *peerRestore) selectFiles(ctx context.Context, rep *Report, listed []li
 	}
 	var leftOut, otherContent []string
 	for _, f := range listed {
-		if !pr.run.named.Takes(f.rel) {
+		i, indexed := at[f.rel]
+		if !pr.run.named.Takes(f.rel) || indexed && bytes.Equal(f.digest, wanted[i].digest) {
 			continue
 		}
-		known := true
-		if f.delivered {
-			if known, err = pr.store.HasContent(ctx, f.digest); err != nil {
-				return nil, err
-			}
+		lost, err := pr.lostByIndex(ctx, f)
+		if err != nil {
+			return nil, err
 		}
-		i, indexed := at[f.rel]
 		switch {
-		case !known && indexed:
+		case lost && indexed:
 			wanted[i] = f.peerFile
-		case !known:
-			wanted = append(wanted, f.peerFile)
-		case !indexed && pr.run.named.Names(f.rel):
-			wanted = append(wanted, f.peerFile)
-		case !indexed:
-			leftOut = append(leftOut, f.rel)
-		case !bytes.Equal(f.digest, wanted[i].digest):
+		case indexed:
 			wanted[i].otherThere = true
 			otherContent = append(otherContent, f.rel)
+		case lost || pr.run.named.Names(f.rel):
+			wanted = append(wanted, f.peerFile)
+		default:
+			leftOut = append(leftOut, f.rel)
 		}
 	}
 	warnFiles(rep, leftOut, "%s holds %d file(s) of this folder that this index doesn't have, such as %s: "+
@@ -186,6 +183,23 @@ func (pr *peerRestore) selectFiles(ctx context.Context, rep *Report, listed []li
 	warnFiles(rep, otherContent, "%s holds other content at %d path(s) of this folder, such as %s: "+
 		"this index's version was taken, and the other one is on the disk of %[1]s")
 	return wanted, namedNothing(pr.run.named)
+}
+
+// lostByIndex reports whether a sync that the index doesn't have brought f,
+// later than the index's last change at the path. A recovery counts its runs on
+// from the clock, so a change indexed since is later than every lost sync.
+func (pr *peerRestore) lostByIndex(ctx context.Context, f listedFile) (bool, error) {
+	if f.runID == 0 {
+		return false, nil
+	}
+	if _, err := pr.store.GetRun(ctx, f.runID); !store.IsNotFound(err) {
+		return false, err
+	}
+	row, err := pr.store.GetByPath(ctx, pr.run.volID, f.rel)
+	if store.IsNotFound(err) {
+		return true, nil
+	}
+	return f.runID > cmp.Or(row.StatusChangedRunID.Int64, row.FirstSeenRunID), err
 }
 
 // warnFiles adds a warning about rels, if there are any. format takes the

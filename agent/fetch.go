@@ -69,7 +69,7 @@ func (r *peerSyncRouter) listFiles(ctx context.Context, volumeID int64, asker st
 	resp.Files = make([]syncproto.FileEntry, len(rows))
 	for i, f := range rows {
 		resp.Files[i] = syncproto.FileEntry{Path: f.Path, Blake3Hex: hex.EncodeToString(f.Blake3),
-			SizeBytes: f.SizeBytes, MtimeNs: f.MtimeNs, Delivered: f.Delivered}
+			SizeBytes: f.SizeBytes, MtimeNs: f.MtimeNs, AskerRunID: f.PeerRunID}
 	}
 	return resp, nil
 }

@@ -9,7 +9,8 @@ import (
 
 // TestRecoveriesCountOnPastTheClock: the run of a recovery gets at least the
 // current time in seconds, so a second recovery from the same old copy gets a
-// higher number than the first, and later runs count on from there.
+// higher number than the first, and later runs count on from there: no number of
+// a lost run comes round again.
 func TestRecoveriesCountOnPastTheClock(t *testing.T) {
 	ctx := context.Background()
 	snapshot := filepath.Join(t.TempDir(), "snapshot.db")
@@ -31,12 +32,39 @@ func TestRecoveriesCountOnPastTheClock(t *testing.T) {
 
 	start := time.Now().Unix()
 	first := install()
+	if later := firstRunAfterInstall(t, snapshot); later <= start {
+		t.Errorf("the first run after an install at %d = %d", start, later)
+	}
 	time.Sleep(1100 * time.Millisecond)
 	second := install()
 
 	if first < start || second <= first {
 		t.Errorf("recoveries started at %d got runs %d and %d", start, first, second)
 	}
+}
+
+// firstRunAfterInstall installs the snapshot and begins one run in the copy.
+func firstRunAfterInstall(t *testing.T, snapshot string) int64 {
+	t.Helper()
+	ctx := context.Background()
+	installed := filepath.Join(t.TempDir(), "installed.db")
+	if _, err := PrepareSnapshotInstall(ctx, snapshot, installed, ""); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(installed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	vol, err := s.CreateVolume(ctx, "pics", "/pics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := s.BeginRun(ctx, RunKindSync, vol.ID, "hub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
 }
 
 func TestRestoreRunOfAFolderNewHereCountsOnPastTheClock(t *testing.T) {

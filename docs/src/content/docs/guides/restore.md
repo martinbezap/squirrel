@@ -67,17 +67,17 @@ Which files it fetches depends on what this machine's index knows:
   nothing in: every file that the other machine holds for it. This
   [rebuilds a lost machine](/squirrel/guides/recovery/#rebuilding-a-machine-from-its-hub).
 - **Any other folder:** the `present` and `offloaded` files of this index, as
-  from a destination. Also the files that this machine sent there with content
-  this index has never seen, in place of an older version too: after `recover`
-  from an older copy, those are the newer ones. A warning counts the other files
-  that the machine holds and names a few.
+  from a destination. Where the other machine's version of a path came with a
+  sync of this machine that the index doesn't have, that version is taken: after
+  `recover` or `db restore` with an older copy, it is the newer one, also of a
+  file that had gone back to earlier content. A file the index has changed since
+  keeps the index's version.
 
-  Everywhere else the index's version is taken. Where the machine holds other
-  content at such a path, a warning counts these files and names a few. The
-  machine's version can be the newer one, for example when `recover` installed an
-  older copy and a file has since gone back to earlier content, or two files have
-  swapped theirs. It stays on the disk of that machine: copy what you want from
-  there before you sync to it again.
+  Everywhere else the index's version is taken. A warning counts the paths where
+  the other machine holds other content, and another the files the index doesn't
+  have, and each names a few. The machine's version can still be the newer one,
+  when another machine or that machine itself put it there. It stays on its
+  disk: copy what you want from there before you sync to it again.
 
 The other machine finds each file by its content, so a file renamed there is
 still found. A file that it can't send is named, and the restore doesn't end as

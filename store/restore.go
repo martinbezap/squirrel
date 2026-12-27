@@ -51,22 +51,26 @@ func (s *Store) BeginRestoreRun(ctx context.Context, volumeID int64, source stri
 	return res.LastInsertId()
 }
 
-// RestorableFile is one row of ListRestorableContent, and whether a sync from a
-// given peer first recorded it.
+// RestorableFile is one row of ListRestorableContent, and which run of a given
+// peer brought it.
 type RestorableFile struct {
 	PathDelta
-	Delivered bool
+	// PeerRunID is the peer's own number of its sync which brought the version
+	// that is there now, and zero where anything else did. For a row offloaded
+	// here it is the sync which first recorded it, the earliest that can have.
+	PeerRunID int64
 }
 
-// ListRestorableFrom is ListRestorableContent with each row marked that a sync
-// from peerNodeID first recorded.
+// ListRestorableFrom is ListRestorableContent with each row's PeerRunID for
+// peerNodeID.
 func (s *Store) ListRestorableFrom(ctx context.Context, volumeID, peerNodeID int64) ([]RestorableFile, error) {
 	return queryRows(ctx, s.db, `
 		SELECT `+pathFromFolderAndName+`, f.folder_id, f.content_id, c.blake3, c.size_bytes, f.mtime_ns, f.status,
-		       EXISTS (SELECT 1 FROM runs r WHERE r.id = f.first_seen_run_id AND r.peer_node_id = ?)
+		       COALESCE((SELECT r.correlated_run_id FROM runs r WHERE r.peer_node_id = ?
+		                 AND r.id = CASE f.status WHEN 'offloaded' THEN f.first_seen_run_id ELSE f.status_changed_run_id END), 0)
 		`+restorableRows, func(row rowScanner) (RestorableFile, error) {
 		var f RestorableFile
-		err := row.Scan(&f.Path, &f.FolderID, &f.ContentID, &f.Blake3, &f.SizeBytes, &f.MtimeNs, &f.Status, &f.Delivered)
+		err := row.Scan(&f.Path, &f.FolderID, &f.ContentID, &f.Blake3, &f.SizeBytes, &f.MtimeNs, &f.Status, &f.PeerRunID)
 		return f, err
 	}, peerNodeID, volumeID)
 }
@@ -79,13 +83,4 @@ func (s *Store) ListPresentByContent(ctx context.Context, volumeID int64, digest
 		 WHERE c.blake3 = ? AND fo.volume_id = ? AND f.status = 'present'
 		 ORDER BY `+pathFromFolderAndName,
 		scanFileRow, digest, volumeID)
-}
-
-// HasContent reports whether the index has recorded content with the digest.
-func (s *Store) HasContent(ctx context.Context, digest []byte) (bool, error) {
-	var has bool
-	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM contents WHERE blake3 = ?)`, digest).Scan(&has); err != nil {
-		return false, fmt.Errorf("look up content: %w", err)
-	}
-	return has, nil
 }

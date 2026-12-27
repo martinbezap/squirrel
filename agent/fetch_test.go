@@ -119,7 +119,7 @@ func TestFilesListsWhatTheHubHolds(t *testing.T) {
 	paths := func(r syncproto.FilesResponse) (all, mine []string) {
 		for _, f := range r.Files {
 			all = append(all, f.Path)
-			if f.Delivered {
+			if f.AskerRunID != 0 {
 				mine = append(mine, f.Path)
 			}
 		}
@@ -142,6 +142,12 @@ func TestFilesListsWhatTheHubHolds(t *testing.T) {
 	}
 	if _, mine := paths(list("test-token", "stranger", "pics")); len(mine) != 0 {
 		t.Errorf("delivered to a stranger = %v", mine)
+	}
+	// Offloaded here, the row's status is the hub's own run, so the run that first
+	// recorded it counts.
+	markFreed(t, srv, "from-laptop.txt")
+	if f := list("test-token", "laptop", "pics").Files[1]; f.Path != "from-laptop.txt" || f.AskerRunID != 1 {
+		t.Errorf("entry of an offloaded delivery = %+v, want the laptop's run 1", f)
 	}
 	if got := list("test-token", "laptop", "empty"); len(got.Files) != 0 || got.Missing != 0 {
 		t.Errorf("a folder never indexed = %+v", got)

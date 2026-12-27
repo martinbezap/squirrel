@@ -578,9 +578,9 @@ type FileEntry struct {
 	Blake3Hex string `json:"blake3"`
 	SizeBytes int64  `json:"size"`
 	MtimeNs   int64  `json:"mtime_ns"`
-	// Delivered reports that a sync from the asking node first recorded the
-	// file on the receiver.
-	Delivered bool `json:"delivered,omitempty"`
+	// AskerRunID is the asking node's number of its sync which brought this
+	// version to the receiver, and zero where anything else did.
+	AskerRunID int64 `json:"asker_run_id,omitempty"`
 }
 
 // FetchRequest names one content of a volume by its BLAKE3.
