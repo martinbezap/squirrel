@@ -703,10 +703,37 @@ func restoreInto(ctx context.Context, s *store.Store, vol *config.Volume, opts R
 	return pull(run)
 }
 
+// rowsToRestore lists the index rows that a restore from a destination goes by:
+// those which named takes, and that of each named file recorded as missing. It
+// returns none, and no error, where the index has no row to go by, which leaves
+// a mirror to be walked.
+func rowsToRestore(ctx context.Context, s *store.Store, volumeID int64, named pathselect.Selection) ([]store.PathDelta, error) {
+	rows, err := s.ListRestorableContent(ctx, volumeID)
+	if err != nil {
+		return nil, fmt.Errorf("list restorable content: %w", err)
+	}
+	indexed := len(rows) > 0
+	rows = slices.DeleteFunc(rows, func(r store.PathDelta) bool { return !named.Takes(r.Path) })
+	for _, sel := range named.Missed() {
+		file, err := s.GetByPath(ctx, volumeID, sel)
+		if err != nil && !store.IsNotFound(err) {
+			return nil, err
+		}
+		if file.Status == store.StatusMissing && slices.Contains(named.Missed(), sel) {
+			named.Takes(sel)
+			rows = append(rows, store.PathDelta{Path: sel, ContentID: file.ContentID, Blake3: file.Blake3, SizeBytes: file.SizeBytes, MtimeNs: file.MtimeNs})
+		}
+	}
+	if !indexed && len(rows) == 0 {
+		return nil, nil
+	}
+	return rows, namedNothing(named)
+}
+
 // namedNothing fails a restore where one of its paths matched no file.
 func namedNothing(named pathselect.Selection) error {
 	if missed := named.Missed(); len(missed) > 0 {
-		return fmt.Errorf("no file to restore at %s, so nothing was written", firstNames(missed))
+		return fmt.Errorf("no file to restore at %s, so nothing was written; a deleted file comes back when you name the file itself", firstNames(missed))
 	}
 	return nil
 }
@@ -721,7 +748,7 @@ func warnNothingRestored(ctx context.Context, s *store.Store, volumeID int64, re
 	if err != nil || deleted == 0 {
 		return
 	}
-	rep.Warnings = append(rep.Warnings, fmt.Sprintf("nothing to restore: the index records %d file(s) of volume %q as deleted, and a restore leaves those out. "+
+	rep.Warnings = append(rep.Warnings, fmt.Sprintf("nothing to restore: the index records %d file(s) of volume %q as deleted, and a restore leaves those out unless you name the file. "+
 		"An index snapshot taken before they were deleted brings them back: `squirrel recover --from %s` lists the snapshots, and `--snapshot <name> --execute` installs one and restores",
 		deleted, rep.Volume, rep.Destination))
 }

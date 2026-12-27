@@ -18,7 +18,8 @@ It takes the **volume name** and brings back the whole folder, or only the
 A restore brings back every path the index records as `present` or `offloaded`,
 that is removed here to free up space.
 A path that is `missing` (it left the disk without squirrel deleting it) or
-`superseded` stays out. A file [offloaded](/squirrel/guides/offloading/) before
+`superseded` stays out, except a missing file that you
+[name](#single-files-and-folders). A file [offloaded](/squirrel/guides/offloading/) before
 the chosen destination ever received it can't come back from there: the restore
 names it as failed and ends `partial`.
 
@@ -30,7 +31,9 @@ every file below a named folder. They are relative to the volume, as for
 other file of the folder is read or changed. The rest is as for the whole folder,
 except:
 
-- A path that matches nothing fails the restore before it writes any file.
+- A deleted file comes back when you name the file itself, also after an index
+  run recorded it as `missing`. Naming its folder leaves it out.
+- A path with no file to restore fails the restore before it writes any file.
 - A missing or empty folder without a marker isn't started for named paths, since
   `squirrel index` would then record all other files as deleted. Restore the
   whole folder, or take the files with `--to <folder>`.
@@ -39,6 +42,8 @@ except:
 - From a machine, a file that the machine holds and this index doesn't is taken
   when you name that file itself. Below a named folder it is left out, with the
   usual warning.
+- A mirror restores a file from its history too, once a sync moved it there. A
+  mirror that this index has no record for is read as it is now.
 
 ## Flags
 

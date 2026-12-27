@@ -192,19 +192,16 @@ func (ar *archiveRestore) run(ctx context.Context, rep *Report) error {
 	return nil
 }
 
-// resolveContents lists the volume's restorable paths from the local index and
+// resolveContents lists the paths to restore from the local index and
 // folds them into one restoreContent per hash (dedup).
 func (ar *archiveRestore) resolveContents(ctx context.Context) ([]restoreContent, error) {
-	rows, err := ar.store.ListRestorableContent(ctx, ar.volID)
+	rows, err := rowsToRestore(ctx, ar.store, ar.volID, ar.named)
 	if err != nil {
-		return nil, fmt.Errorf("list restorable content for %q: %w", ar.vol.Name, err)
+		return nil, err
 	}
 	byContent := map[int64]int{} // content id -> index into out
 	var out []restoreContent
 	for _, r := range rows {
-		if !ar.named.Takes(r.Path) {
-			continue
-		}
 		if idx, ok := byContent[r.ContentID]; ok {
 			out[idx].paths = append(out[idx].paths, restorePath{rel: r.Path, mtimeNs: r.MtimeNs})
 			continue

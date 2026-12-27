@@ -159,7 +159,7 @@ func (pr *peerRestore) selectFiles(ctx context.Context, rep *Report, listed []li
 	var leftOut, otherContent []string
 	for _, f := range listed {
 		i, indexed := at[f.rel]
-		if !pr.run.named.Takes(f.rel) || indexed && bytes.Equal(f.digest, wanted[i].digest) {
+		if !pr.run.named.Covers(f.rel) || indexed && bytes.Equal(f.digest, wanted[i].digest) {
 			continue
 		}
 		lost, err := pr.lostByIndex(ctx, f)
@@ -173,6 +173,7 @@ func (pr *peerRestore) selectFiles(ctx context.Context, rep *Report, listed []li
 			wanted[i].otherThere = true
 			otherContent = append(otherContent, f.rel)
 		case lost || pr.run.named.Names(f.rel):
+			pr.run.named.Takes(f.rel)
 			wanted = append(wanted, f.peerFile)
 		default:
 			leftOut = append(leftOut, f.rel)

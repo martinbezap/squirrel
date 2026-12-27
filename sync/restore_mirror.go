@@ -23,7 +23,7 @@ import (
 )
 
 // mirrorRestore restores a volume from a native mirror through a read-only
-// transport. With an index that holds restorable paths for the volume, it
+// transport. With an index that has rows to go by (see rowsToRestore), it
 // fetches each of them by path and checks its bytes against the indexed
 // BLAKE3 as they stream. Without one — a fresh machine — it walks the
 // mirrored tree and checks each file against the mirror's receipts.
@@ -59,15 +59,11 @@ func restoreMirror(ctx context.Context, s *store.Store, vol *config.Volume, dest
 }
 
 func (mr *mirrorRestore) run(ctx context.Context, rep *Report) error {
-	rows, err := mr.store.ListRestorableContent(ctx, mr.volID)
+	rows, err := rowsToRestore(ctx, mr.store, mr.volID, mr.named)
 	if err != nil {
-		return fmt.Errorf("list restorable content for %q: %w", mr.vol.Name, err)
+		return err
 	}
 	if len(rows) > 0 {
-		rows = slices.DeleteFunc(rows, func(r store.PathDelta) bool { return !mr.named.Takes(r.Path) })
-		if err := namedNothing(mr.named); err != nil {
-			return err
-		}
 		mr.restoreIndexed(ctx, rep, rows)
 	} else if err := mr.restoreWalked(ctx, rep); err != nil {
 		return err

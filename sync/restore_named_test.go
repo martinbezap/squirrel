@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"fmt"
 	"io/fs"
 	"maps"
 	"os"
@@ -23,6 +24,8 @@ var namedFiles = map[string]string{"a.txt": "alpha", "dir/b.txt": "beta", "dir/s
 // restore it from there.
 type namedCase struct {
 	src     string
+	index   func(t *testing.T)
+	push    func(t *testing.T)
 	restore func(t *testing.T, opts RestoreOptions) (Report, error)
 }
 
@@ -44,7 +47,8 @@ func namedCases() map[string]func(t *testing.T) namedCase {
 				t.Cleanup(func() { _ = fresh.Close() })
 				s = fresh
 			}
-			return namedCase{f.src, func(t *testing.T, opts RestoreOptions) (Report, error) { return f.restore(t, s, opts) }}
+			return namedCase{f.src, f.index, func(t *testing.T) { f.mustPush(t) },
+				func(t *testing.T, opts RestoreOptions) (Report, error) { return f.restore(t, s, opts) }}
 		}
 	}
 	native := func(threshold string, encrypted bool) func(t *testing.T) namedCase {
@@ -62,7 +66,7 @@ func namedCases() map[string]func(t *testing.T) namedCase {
 			} else {
 				f.mustPush(t)
 			}
-			return namedCase{f.src, f.restore}
+			return namedCase{f.src, f.index, func(t *testing.T) { f.mustPush(t) }, f.restore}
 		}
 	}
 	return map[string]func(t *testing.T) namedCase{
@@ -115,6 +119,96 @@ func TestRestoreOfNamedPathsBringsBackThoseAlone(t *testing.T) {
 			}
 			if got := contentsUnder(t, target); !maps.Equal(got, namedFiles) {
 				t.Errorf("restored %q, want %q", got, namedFiles)
+			}
+		})
+	}
+}
+
+// deleteAndIndex removes the files and records them as missing, as the agent
+// does on its own.
+func (c namedCase) deleteAndIndex(t *testing.T, rels ...string) {
+	t.Helper()
+	for _, rel := range rels {
+		if err := os.Remove(filepath.Join(c.src, filepath.FromSlash(rel))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c.index(t)
+}
+
+func TestRestoreBringsBackADeletedFileNamedByItself(t *testing.T) {
+	for name, setup := range namedCases() {
+		if name == "mirror without index rows" {
+			continue
+		}
+		for _, synced := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, deletion synced %t", name, synced), func(t *testing.T) {
+				c := setup(t)
+				c.deleteAndIndex(t, "a.txt", "dir/b.txt")
+				if synced {
+					c.push(t)
+				}
+				target := t.TempDir()
+
+				rep, err := c.restore(t, RestoreOptions{ToPath: target, Paths: []string{"a.txt", "dir", "dir/b.txt", "./a.txt"}})
+
+				if err != nil || rep.Transfer.Transferred != 3 {
+					t.Fatalf("restore = (%+v, %v), want three files", rep.Transfer, err)
+				}
+				if got := contentsUnder(t, target); !maps.Equal(got, namedFiles) {
+					t.Errorf("restored %q, want %q", got, namedFiles)
+				}
+			})
+		}
+	}
+}
+
+// The mirror holds a later version at the path, so the version that was deleted
+// is in the mirror's history alone.
+func TestRestoreBringsADeletedFileBackFromTheMirrorHistory(t *testing.T) {
+	f := setupMirrorFixtureOn(t, localBackend)
+	for _, body := range []string{"alpha", "alpha, edited"} {
+		f.write(t, "a.txt", body)
+		f.index(t)
+		f.mustPush(t)
+	}
+	f.write(t, "a.txt", "alpha")
+	f.index(t)
+	if err := os.Remove(filepath.Join(f.src, "a.txt")); err != nil {
+		t.Fatal(err)
+	}
+	f.index(t)
+	target := t.TempDir()
+
+	rep, err := f.restore(t, f.store, RestoreOptions{ToPath: target, Paths: []string{"a.txt"}})
+
+	if err != nil || scratchFile(t, target, "a.txt") != "alpha" {
+		t.Fatalf("restore = (%+v, %v), want the deleted version", rep.Transfer, err)
+	}
+}
+
+func TestRestoreOfAFolderWithOnlyDeletedFilesWritesNothing(t *testing.T) {
+	for name, setup := range namedCases() {
+		if name == "mirror without index rows" {
+			continue
+		}
+		t.Run(name, func(t *testing.T) {
+			c := setup(t)
+			c.deleteAndIndex(t, "dir/b.txt", "dir/sub/c.txt")
+			target := t.TempDir()
+
+			rep, err := c.restore(t, RestoreOptions{ToPath: target, Paths: []string{"a.txt", "dir"}})
+
+			if err == nil || len(rep.Transfer.FailedFiles) != 1 {
+				t.Fatalf("restore = (%+v, %v), want it refused", rep.Transfer, err)
+			}
+			for _, want := range []string{`at "dir",`, "a deleted file comes back when you name the file itself"} {
+				if got := rep.Transfer.FailedFiles[0].Message; !strings.Contains(got, want) {
+					t.Errorf("message = %q, want %q in it", got, want)
+				}
+			}
+			if got := contentsUnder(t, target); len(got) > 0 {
+				t.Errorf("the refused restore wrote %q", got)
 			}
 		})
 	}

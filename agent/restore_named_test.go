@@ -64,17 +64,18 @@ func TestRestoreFromAMachineOfAPathThatMatchesNothingWritesNothing(t *testing.T)
 }
 
 // A file that the machine lists and this index doesn't have is taken where the
-// path names it, and left out below a named folder.
+// path names it, and left out below a named folder which has other files.
 func TestRestoreFromAMachineTakesAFileNamedByItself(t *testing.T) {
 	p := newDroppedPair(t)
-	p.laptopHas(t, map[string]string{"mine.txt": "mine"})
+	p.laptopHas(t, map[string]string{"shared/mine.txt": "mine"})
 	p.pushOK(t)
+	remove(t, filepath.Join(p.laptopVol.Path, "shared", "mine.txt"))
 	p.desktopSends(t, map[string]string{"theirs.txt": "theirs", "shared/of-theirs.txt": "more"})
 
 	rep, err := p.restoreNamed("theirs.txt", "shared")
 
-	if err != nil || rep.Transfer.Transferred != 1 {
-		t.Fatalf("restore = (%+v, %v), want the one file named by itself", rep.Transfer, err)
+	if err != nil || rep.Transfer.Transferred != 2 {
+		t.Fatalf("restore = (%+v, %v), want the file named by itself and the folder's own", rep.Transfer, err)
 	}
 	requireContent(t, filepath.Join(p.laptopVol.Path, "theirs.txt"), "theirs")
 	requireAbsent(t, filepath.Join(p.laptopVol.Path, "shared", "of-theirs.txt"))
@@ -97,6 +98,23 @@ func TestRestoreFromAMachineBringsBackAnIndexedDeletionNamedByItself(t *testing.
 		t.Fatalf("restore = (%+v, %v), want the deleted file back", rep.Transfer, err)
 	}
 	requireContent(t, filepath.Join(p.laptopVol.Path, "a.txt"), "alpha")
+}
+
+func TestRestoreFromAMachineOfAFolderWithOnlyLeftOutFilesWritesNothing(t *testing.T) {
+	p := newDroppedPair(t)
+	p.laptopHas(t, map[string]string{"a.txt": "alpha", "dir/b.txt": "beta"})
+	p.pushOK(t)
+	remove(t, filepath.Join(p.laptopVol.Path, "a.txt"))
+	remove(t, filepath.Join(p.laptopVol.Path, "dir", "b.txt"))
+	p.indexLaptop(t)
+
+	rep, err := p.restoreNamed("a.txt", "dir")
+
+	want := `at "dir", so nothing was written; a deleted file comes back when you name the file itself`
+	if err == nil || len(rep.Transfer.FailedFiles) != 1 || !strings.Contains(rep.Transfer.FailedFiles[0].Message, want) {
+		t.Fatalf("restore = (%+v, %v), want it refused", rep.Transfer, err)
+	}
+	requireAbsent(t, filepath.Join(p.laptopVol.Path, "a.txt"))
 }
 
 // A restore of named paths on a rebuilt machine leaves its run numbers low, so

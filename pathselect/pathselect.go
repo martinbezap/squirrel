@@ -71,6 +71,13 @@ func (s Selection) Takes(p string) bool {
 	return takes
 }
 
+// Covers is Takes for a file which may still be left out, so it counts for no
+// selector.
+func (s Selection) Covers(p string) bool {
+	_, ok := s.selectors.Match(p)
+	return ok || len(s.selectors) == 0
+}
+
 // Names reports whether a selector is exactly p.
 func (s Selection) Names(p string) bool { return slices.Contains(s.selectors, p) }
 
