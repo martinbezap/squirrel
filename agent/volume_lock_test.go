@@ -1,3 +1,5 @@
+//go:build unix
+
 package agent
 
 import (
@@ -12,14 +14,6 @@ import (
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
 )
-
-// freeFolderLocks does what the end of a killed agent's process does to its
-// folder locks.
-func (s *Server) freeFolderLocks() {
-	for volumeID := range s.router.locks {
-		s.router.releaseVolumeLock(volumeID)
-	}
-}
 
 func (f *preStageFixture) index(kind string) error {
 	_, err := index.Index(context.Background(), f.store, f.vol.Path, index.Options{Name: f.vol.Name, Kind: kind})

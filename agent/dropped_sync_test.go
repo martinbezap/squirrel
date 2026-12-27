@@ -112,6 +112,14 @@ func (p *droppedPair) startAgent(t *testing.T) {
 	p.agent = agent
 }
 
+// freeFolderLocks does what the end of a killed agent's process does to its
+// folder locks.
+func (s *Server) freeFolderLocks() {
+	for volumeID := range s.router.locks {
+		s.router.releaseVolumeLock(volumeID)
+	}
+}
+
 // restartAgent leaves what a killed hub agent leaves to the next one, which
 // ends the orphaned run and removes its incoming folder as it starts.
 func (p *droppedPair) restartAgent(t *testing.T) {
