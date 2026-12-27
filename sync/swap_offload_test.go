@@ -93,3 +93,20 @@ func TestFreedFilesStayHeldWhereAFileAndAFolderSwap(t *testing.T) {
 		})
 	}
 }
+
+// TestAFreedFileStaysHeldWhenAnotherMachineEditsIt: the laptop and a tablet sent
+// the same file, the laptop freed it, and the tablet edits it.
+func TestAFreedFileStaysHeldWhenAnotherMachineEditsIt(t *testing.T) {
+	p := requiringNas(t)
+	tablet := *p
+	tablet.lap = openStoreWithName(t, filepath.Join(t.TempDir(), "tab.db"), "tab")
+	tabletVol := *p.lapVol
+	tabletVol.Path, tablet.lapVol = t.TempDir(), &tabletVol
+	p.lapAdds(t, "shared", "both have it")
+	tablet.lapAdds(t, "shared", "both have it")
+	p.requireFreed(t, "shared")
+
+	tablet.lapAdds(t, "shared", "edited on the tablet")
+
+	p.requireHeld(t)
+}

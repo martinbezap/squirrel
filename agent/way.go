@@ -108,16 +108,15 @@ func (r *peerSyncRouter) moveFolderAside(ctx context.Context, sess *peerSession,
 
 // moveAside takes the file at rel out of the way of entry. One which no row
 // lists, or which is this sender's delivery and unchanged since, goes to the
-// history, and any other is kept as a conflict. The delivery stays listed, where
-// it went: the sender may have freed it on this machine's word.
+// history, and any other is kept as a conflict.
 func (r *peerSyncRouter) moveAside(ctx context.Context, sess *peerSession, rel string, entry *sessionEntry) error {
+	ctx = context.WithoutCancel(ctx)
 	abs := filepath.Join(sess.volume.Path, rel)
 	row, err := r.srv.store.GetByPath(ctx, sess.volumeID, rel)
 	if err != nil && !store.IsNotFound(err) {
 		return err
 	}
-	listed := err == nil && row.Status == store.StatusPresent
-	if listed {
+	if err == nil && row.Status == store.StatusPresent {
 		state, err := rehashSource(abs, row.Blake3)
 		if err != nil {
 			return err
@@ -126,19 +125,26 @@ func (r *peerSyncRouter) moveAside(ctx context.Context, sess *peerSession, rel s
 			return r.keepAside(ctx, sess, rel, row)
 		}
 	}
+	return r.moveToHistory(ctx, sess, rel)
+}
+
+// moveToHistory moves the file at rel into the history of this run and lists it
+// there if it was listed: a machine may have freed it on this one's word.
+func (r *peerSyncRouter) moveToHistory(ctx context.Context, sess *peerSession, rel string) error {
+	row, unlisted := r.srv.store.GetByPath(ctx, sess.volumeID, rel)
 	history, err := sess.freeHistoryPath(rel)
 	if err != nil {
+		return fmt.Errorf("find a place in the history for %s: %w", rel, err)
+	}
+	if err := r.unlistAndMove(ctx, sess, rel, history); err != nil {
 		return err
 	}
-	if err := r.unlistAndMove(ctx, sess, rel, history); err != nil || !listed {
-		return err
+	if _, gone := os.Lstat(history); gone != nil || unlisted != nil || row.Status != store.StatusPresent {
+		return nil
 	}
 	kept, err := filepath.Rel(sess.volume.Path, history)
-	if err != nil {
-		return err
-	}
 	row.Path, row.FirstSeenRunID, row.LastSeenRunID = filepath.ToSlash(kept), sess.receiverRunID, sess.receiverRunID
-	return r.srv.store.RecordArrival(ctx, row, nil)
+	return cmp.Or(err, r.srv.store.RecordArrival(ctx, row, nil))
 }
 
 // keepAside keeps the listed file at rel as a conflict.
