@@ -327,6 +327,11 @@ machine has never seen), **diverged** (both), or **unknown**. `MISSING` counts:
   whole folder can't have carried: one that appeared after that sync, or came
   back after it, or arrived in a run that had not ended when it started. A file
   that the place sent here itself is not missing there.
+- A file in the folder whose every copy at a mirror or packed destination is
+  lost. The next sync of a mirror writes it again. A sync writes no second copy
+  to a packed destination, so the file stays counted there until `verify` finds
+  the copy back, or a [`destination reset`](#squirrel-destination-reset) lets a
+  sync upload it again.
 - A freed file that a destination in the config has no record of, or only a lost
   one. A kopia repository and a machine keep no record per file. They hold a
   freed file when their recorded coverage reaches it and a successful sync of the

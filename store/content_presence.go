@@ -349,6 +349,26 @@ func scanRecordedUpload(s rowScanner) (RecordedUpload, error) {
 	return r, err
 }
 
+// ContentsLostOn returns the contents destination has a lost upload record of,
+// each true where no other upload record of it is left there.
+func (s *Store) ContentsLostOn(ctx context.Context, destination string) (map[int64]bool, error) {
+	lost, err := queryRows(ctx, s.db, `
+		SELECT content_id FROM remote_objects WHERE destination = ?1 AND lost_run_id IS NOT NULL
+		UNION SELECT content_id FROM pack_members WHERE pack_id IN (
+			SELECT pack_id FROM remote_packs WHERE destination = ?1 AND lost_run_id IS NOT NULL)
+		UNION SELECT content_id FROM remote_paths WHERE destination = ?1 AND state = 'lost'
+	`, scanID, destination)
+	if err != nil {
+		return nil, fmt.Errorf("list the contents lost on %q: %w", destination, err)
+	}
+	recorded, err := s.ContentsRecordedOn(ctx, destination, lost)
+	only := make(map[int64]bool, len(lost))
+	for _, id := range lost {
+		only[id] = !recorded[id]
+	}
+	return only, err
+}
+
 // ContentsRecordedOn returns which of contentIDs destination has an upload
 // record of that no verify pass found lost: a per-hash object, a pack the
 // content is a member of, or a mirror copy, live or in history.

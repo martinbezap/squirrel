@@ -45,6 +45,8 @@ type Coverage struct {
 	Push *LastPush
 	// Sent are the runs in which the place pushed files here.
 	Sent map[int64]bool
+	// Lost is true for the contents whose every copy at the place is lost.
+	Lost map[int64]bool
 	// pushed has, per stay, whether a push to the place ran during it.
 	pushed map[stay]bool
 }
@@ -56,12 +58,12 @@ type stay struct{ appeared, freed int64 }
 func stayOf(row store.FileRow) stay { return stay{row.FirstSeenRunID, row.StatusChangedRunID.Int64} }
 
 // Holds reports whether the place has the row's content, of origin node at run:
-// it sent it here, or the recorded coverage reaches it.
+// it sent it here, or the recorded coverage reaches it and its copy isn't lost.
 func (c Coverage) Holds(node, run int64, row store.FileRow) bool {
 	if c.Sent[row.FirstSeenRunID] || c.Sent[becamePresentRunID(row)] {
 		return true
 	}
-	return c.Runs[node] >= run && (c.Push == nil || !c.Push.predates(row) && !c.Push.overlapped(row))
+	return !c.Lost[row.ContentID] && c.Runs[node] >= run && (c.Push == nil || !c.Push.predates(row) && !c.Push.overlapped(row))
 }
 
 // HoldsFreed is Holds for a freed file: beside the coverage, a push to the place
