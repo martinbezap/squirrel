@@ -1,6 +1,7 @@
 package main
 
 import (
+	"database/sql"
 	"fmt"
 	"io/fs"
 	"math/rand/v2"
@@ -289,6 +290,52 @@ func TestCLITombstoneEndsAtAVerifyThatCannotReadOtherFiles(t *testing.T) {
 			wantContains(t, out, "1 offloaded file has no proven copy (a.txt)", "overall: amber")
 			requireLacks(t, out, "which you accepted")
 		})
+	}
+}
+
+// A verify that is stopped has recorded what it proved and ended no tombstone.
+// The next one ends them, also when it finds the copies lost again.
+func TestCLITombstoneEndsAtTheVerifyAfterAnInterruptedOne(t *testing.T) {
+	for layout, lose := range map[string]func(*testing.T, lostMachine){
+		"mirror": func(t *testing.T, m lostMachine) {
+			if err := os.Remove(filepath.Join(m.dest, "docs", "a.txt")); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"packed": func(t *testing.T, m lostMachine) { m.loseObjectsAndPacks(t) },
+	} {
+		t.Run(layout, func(t *testing.T) {
+			m, back, _ := tombstonedWhileAway(t, layout)
+			back()
+			runCLI(t, "--config", m.cfgPath, "verify", "backup")
+			reopenTombstones(t, filepath.Join(m.home, "index.db"))
+			lose(t, m)
+
+			_, _ = runCLIExpectErr(t, "--config", m.cfgPath, "verify", "backup")
+			runCLI(t, "--config", m.cfgPath, "verify", "clear-alarm", "backup")
+
+			out, _ := runCLIExpectErr(t, "--config", m.cfgPath, "status")
+			wantContains(t, out, "1 offloaded file has no proven copy (a.txt)")
+			requireLacks(t, out, "which you accepted")
+		})
+	}
+}
+
+// reopenTombstones leaves the index as a verify does that is stopped before it
+// ends the tombstones of what it proved.
+func reopenTombstones(t *testing.T, index string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	res, err := db.Exec(`UPDATE tombstones SET ended_run_id = NULL WHERE ended_run_id IS NOT NULL`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		t.Fatalf("the verify had ended %d tombstones (err=%v), want 1", n, err)
 	}
 }
 
