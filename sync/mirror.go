@@ -152,7 +152,7 @@ func (h *mirrorHandler) firstPush(ctx context.Context, volumeID int64) error {
 	}
 	refused := fmt.Sprintf("destination %q: %s/ already holds files, but squirrel has no record of syncing volume %q there; a native mirror does not adopt a tree it did not record writing", h.dest.Name, h.vol.Name, h.vol.Name)
 	if uploads {
-		return fmt.Errorf("%s. Another machine or an earlier index wrote that folder. In the `sync_to` of %q, replace %q with a destination that has a `root` of its own, then run `squirrel sync %s --to <that destination> --init`. "+
+		return fmt.Errorf("%s. Another machine or an earlier index wrote that folder. In the `sync_to` of %q, replace %q with a destination that has a `root` of its own, in `offload_requires` too if it is named there, then run `squirrel sync %s --to <that destination> --init`. "+
 			"Or, when no other machine syncs there any more, move everything in %s/ except %s, hidden folders too, to another place, then run `squirrel sync %s --to %s` again: %w",
 			refused, h.vol.Name, h.dest.Name, h.vol.Name, h.where(h.volumeDir()), volmark.MarkerName, h.vol.Name, h.dest.Name, ErrRefused)
 	}
