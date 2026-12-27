@@ -232,6 +232,35 @@ func TestOpenedBeforeAnInstallRefuses(t *testing.T) {
 	}
 }
 
+// TestResetRefusesBesideARunningCheck: a pass judges records it read earlier,
+// and after a reset the next sync gives their ids to other files.
+func TestResetRefusesBesideARunningCheck(t *testing.T) {
+	m, db, _ := syncedMachine(t)
+	s, err := store.Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	check, err := s.LockVerify("backup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reset := []string{"--config", m.cfgPath, "destination", "reset", "backup"}
+
+	out, err := runAnyway(append(reset, "--yes"))
+	want := `refusing to reset "backup": a check of this destination is running; wait until it has ended, or end its process, then run this command again`
+	if err == nil || err.Error() != want {
+		t.Errorf("reset beside a check = %v\n%s", err, out)
+	}
+	if counts, err := s.CountDestinationRecordedState(t.Context(), "backup"); err != nil || counts.RemotePaths != 4 {
+		t.Errorf("records after the refusal: %+v, %v; want all 4 copies", counts, err)
+	}
+	runCLI(t, append(reset, "--dry-run")...)
+
+	_ = check.Close()
+	runCLI(t, append(reset, "--yes")...)
+}
+
 func TestOffloadsOfTwoFoldersWorkAtOnce(t *testing.T) {
 	m, db, _ := syncedMachine(t)
 	held := holdOffload(t, m.cfgPath, db)
