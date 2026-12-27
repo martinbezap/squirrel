@@ -82,7 +82,9 @@ func (s *Store) ListFilesFreedOn(ctx context.Context, machine string) ([]FreedOn
 
 // FreedOnWordSince returns when the earliest offload ran that freed, on
 // machine's word, a file of the volume which is still offloaded. It returns
-// sql.ErrNoRows (IsNotFound) when there is none.
+// sql.ErrNoRows (IsNotFound) when there is none. The oldest offload is asked
+// alone first: its files are most often still offloaded, and one of them ends
+// the search.
 func (s *Store) FreedOnWordSince(ctx context.Context, volumeID int64, machine string) (int64, error) {
 	runs, err := s.offloadRunsRequiring(ctx, machine)
 	if err != nil {
@@ -92,8 +94,6 @@ func (s *Store) FreedOnWordSince(ctx context.Context, volumeID int64, machine st
 		return 0, sql.ErrNoRows
 	}
 	var atNs sql.NullInt64
-	// The oldest run is asked alone first: its files are most often still
-	// offloaded, and one of them ends the search.
 	err = s.db.QueryRowContext(ctx, `
 		SELECT COALESCE((
 			SELECT r.started_at_ns FROM runs r
