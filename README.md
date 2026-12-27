@@ -28,7 +28,7 @@ The same principle extends to sync: a mirror preserves what a push overwrites un
 
 ### Prebuilt binary (no Go toolchain)
 
-Each `vX.Y.Z` tag publishes cross-platform binaries on the [releases page](https://github.com/mbertschler/squirrel/releases). Download the archive for your OS/arch, verify it against `checksums.txt`, extract, and put `squirrel` on your `PATH`:
+Each `vX.Y.Z` tag publishes cross-platform binaries on the [releases page](https://github.com/martinbezap/squirrel/releases). Download the archive for your OS/arch, verify it against `checksums.txt`, extract, and put `squirrel` on your `PATH`:
 
 ```
 # Linux/macOS — adjust VERSION/OS/ARCH to the asset you downloaded:

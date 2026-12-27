@@ -94,8 +94,9 @@ file, and `squirrel restore` brings it back. More:
 | The same file was edited on two machines | Both versions stay, and `squirrel conflicts` lists the file |
 | Squirrel itself is gone | The stored files can be [read with standard tools](/squirrel/reference/formats/#disaster-recovery-without-squirrel) |
 
-With the agent running, steps 1 to 3 happen by themselves. Step 5 never does, and
-neither does anything in step 6.
+The agent does steps 1 to 3 by itself once you give it a
+[schedule](#everything-the-agent-does). Step 5 never happens by itself, and neither
+does anything in step 6.
 
 ---
 
@@ -117,9 +118,12 @@ can do some of them on a schedule.
 **`sync [<volume>]`** sends new content to the volume's destinations and nodes.
 *The agent can do it, but never with `--init`.*
 
+- Started by hand, it sends what the index already knows, so run `index` first. The
+  agent does both.
 - `--to` picks one place.
-- `--init` allows the first use of a new place.
-- `--dry-run` only reports, and `--progress` shows how far it is.
+- `--init` allows the first use of a new destination.
+- `--dry-run` only reports, except with Kopia, which refuses it.
+- `--progress` shows how far it is.
 
 **`verify [<destination>]`** checks the copies at a destination again. *The agent
 can do it.*
@@ -131,17 +135,14 @@ agent can do it.*
 - `--deep` reads every file.
 - `--folders` checks only the index against itself. The agent never does this one.
 
-`index` and `audit` do the same work: both read the volume, report what changed
-and update the index. They differ in their defaults and in the name of the run.
-`index` reads every byte unless you say `--shallow`, and `audit` trusts size and
-time unless you say `--deep`. Neither can tell damage from an edit: a file with
-different content counts as a new version, and the old one stays at the
-destinations. Only `audit --folders` has no counterpart.
+Neither `index` nor `audit` can tell damage from an edit. A file with different
+content counts as a new version, and the old one stays at the destinations.
 
 ### Free up space
 
 **`offload <volume> [path…]`** deletes local files that every required place has
-proven to hold. *Only you can start it.*
+proven to hold. It needs a path or an age, and `.` means the whole volume. *Only you
+can start it.*
 
 - `--older-than 90d` picks files by age.
 - `--dry-run` only reports, and `--per-file` lists each refused file.
@@ -152,7 +153,8 @@ proven to hold. *Only you can start it.*
 **`restore <volume>`** brings a whole volume back from a destination. *Only you can
 start it.*
 
-- `--from` picks the destination.
+- `--from` picks the destination. With the name of a node, it restores only files
+  that first appeared on that machine, still from a destination.
 - `--to` restores into another folder.
 - `--in-place` allows a folder that has files in it.
 - `--dry-run` only reports.
@@ -175,7 +177,7 @@ the volumes. *Only you can start it.*
 | `query --missing` | Which files were there once and are gone? |
 | `query --from <node>` | Which files first appeared on that machine? |
 | `runs` | What did Squirrel do? `--failed`, `--changes`, `--volume`, `--limit` narrow it down |
-| `hooks` | What did the [hooks](#hooks) do? |
+| `hooks` | What did the [hooks](#hooks) do? `--volume` and `--limit` narrow it down |
 | `volumes` | Which volumes does the index know? |
 | `conflicts` | Which files were edited on two machines at once? |
 | `peer-sync history` | How far had each sync with a node come, and when? |
@@ -195,12 +197,12 @@ the volumes. *Only you can start it.*
 
 | Command | When you need it |
 |---|---|
-| `key new`, `key check` | Make the encryption key, and check that your saved copy still matches |
+| `key new`, `key check` | Make the encryption key, and check that your saved copy still matches. `status` reminds you of the check after 30 days |
 | `agent` | Run the background process |
 | `agent cert` | Make the certificate for an agent that other machines connect to. `--force` replaces one |
-| `node pair` | Write the matching settings for two machines |
+| `node pair` | Print the matching settings for two machines, for you to paste. Three flags fill in the addresses and the certificate |
 | `peer-sync pull-durability` | Ask a node what its destinations hold, for `status`. `--allow-rewind` accepts an older answer |
-| `db backup`, `db check`, `db restore`, `db schema` | Copy, test, replace or describe the index by hand. `--to` and `--keep` say where a copy goes and how many stay |
+| `db backup`, `db check`, `db restore`, `db schema` | Copy, test, replace or describe the index by hand. `--to` and `--keep` say where a copy goes and how many stay. `--force` replaces the index although another process has it open |
 | `tui` | Open the terminal interface |
 | `completion` | Print the completion script for your shell |
 
@@ -209,12 +211,13 @@ the volumes. *Only you can start it.*
 | Interface | What you can do there | What it needs |
 |---|---|---|
 | **Command line**, `squirrel` | Everything | — |
-| **Terminal interface**, `squirrel tui` | Look: the dashboard, runs, volumes by size, hooks. It starts nothing | — |
-| **Desktop app**, `squirrel-desktop` | Browse volumes, look up files, see runs, and start `index` and `sync`. It shows no `status`, and has no offload, verify or restore | A build from source; it is in no release |
+| **Terminal interface**, `squirrel tui` | Look: the dashboard, runs, volumes and their folders, hooks. It starts nothing | — |
+| **Desktop app**, `squirrel-desktop` | Browse volumes, look up files, list duplicates and missing files, see runs, and start `index` and `sync`. It shows no `status`, has no `offload`, `verify` or `restore`, and can't do the first sync to a new destination. Its syncs save no [copy of the index](#everything-the-agent-does) | A build from source |
 | **Menu bar**, `squirrel-desktop --menubar` | A small panel with the volumes and the running work, on macOS | The desktop app |
 | **Browser**, `squirrel-desktop --serve <address>` | The desktop app as a web page. It has no login | The desktop app |
 | **Agent's web interface** | `GET /v1/health` for monitoring. The rest is for other nodes | `listen` in `[agent]` |
-| **Exit codes** | `status` for scripts and monitoring | — |
+
+The command line and the terminal interface are built for Linux, macOS and Windows.
 
 ## Every place a copy can go
 
@@ -228,8 +231,8 @@ content once and bundles small files.
 | Same content stored once | no | no | yes | yes | yes | no |
 | Can be encrypted by Squirrel | no | no | yes | yes | no, Kopia does it | no |
 | Old versions stay | yes | yes | yes | yes | until Kopia deletes them | yes |
-| How a new copy is checked | read back in full | size and time | read back in full | hashed by the server | Kopia reads a sample | hashed on both sides |
-| `verify` can check it later | yes | size and time | yes | yes | no | no |
+| How a new copy is checked | read back in full | its size | read back in full | hashed by the server | Kopia reads a sample | hashed on both sides |
+| `verify` can check it later | size and time, and a tenth of the content each time | size and time | yes | yes | no | no |
 | Can prove a file for `offload` | yes | no | yes | yes | no | yes |
 | `restore` works from it | yes | yes | yes | yes | no, use Kopia | no, that node syncs back |
 | `recover` works from it | yes | yes | yes | yes | no | no |
@@ -262,7 +265,7 @@ An option of the packed layout. Contents, names and the index are encrypted befo
 they leave this machine, with a key that is made to withstand quantum computers.
 The destination sees only how many files there are, roughly how large they are and
 when they arrived. The key is in `key.txt`, and you keep a copy of it, the
-**recovery kit**, in your password manager. Without both, nothing can be opened.
+**recovery kit**, in your password manager. If you lose both, nothing can be opened.
 More: [encryption](/squirrel/layouts/encrypted/).
 
 ### Kopia
@@ -275,7 +278,8 @@ snapshots by its own rules, so Squirrel never frees a file because of it. More:
 
 ### Another node
 
-Two machines with Squirrel exchange files directly over HTTPS. Usually one machine
+Two machines with Squirrel exchange files directly over HTTPS, or over HTTP if
+you set up no certificate. Usually one machine
 is the hub: the others send their files to it, and it sends them on to the
 destinations. More: [peer sync](/squirrel/guides/peer-sync/).
 
@@ -303,18 +307,20 @@ you set it.
 | Index a volume between syncs | `index_every` | off |
 | Audit every volume | `scan_interval`, `scan_strategy` | off |
 | Verify a destination | `verify_every` | weekly for destinations that `offload` relies on, otherwise off |
-| Ask a node what its destinations hold | `pull_durability_every` | off |
+| Ask a node what its destinations hold | `pull_durability_every` | after each sync to that node, otherwise off |
 | Run your command | [`hook`](#hooks) | off |
 | Receive files from other nodes | `listen` | off |
-| Apply changes of the config file | — | always, within a minute |
+| Apply changes of the config file | — | always, within a minute. A few settings of the agent itself need a restart |
 | Close runs that were killed | — | always, at its start |
 
 The agent's indexing trusts size and time. Only `scan_strategy = "deep"` reads
 every local file again on a schedule.
 
-After every successful sync, with or without the agent, Squirrel also copies its
-index into a folder beside it, and to the destination if that is a disk or an SFTP
-server. `recover` needs the copy at the destination. An unencrypted destination then holds the file names of all your volumes.
+After every successful sync by the agent or the command line, Squirrel also copies
+its index into a folder beside it, and to the destination if that is a disk or an
+SFTP server. `recover` needs the copy at the destination. An unencrypted
+destination then holds the file names of all your volumes. Before an update changes
+the index, Squirrel keeps a copy too.
 More: [index snapshots](/squirrel/configuration/index-snapshots/).
 
 ### Hooks
@@ -344,7 +350,8 @@ All settings are in one TOML file. Unknown ones are refused. Every value is in t
 | Another node | `endpoint`, `auth.bearer`, `tls.cert_fingerprint`, `dedup_strategy`, `pull_durability_every` |
 
 Passwords and tokens can come from environment variables. `--config` or
-`SQUIRREL_CONFIG` names another config file, and `--db` another index.
+`SQUIRREL_CONFIG` names another config file, and `--db` another index. Without a
+password or key file, an SFTP login uses your running `ssh-agent`.
 
 ## The rules that always hold
 
@@ -356,9 +363,10 @@ No setting turns these off.
   mirror and stays in place in a packed destination. A restore moves what it
   replaces to `.squirrel-restore-history/`. Conflicts are in
   `.squirrel-conflicts/`.
-- **A new place needs your word.** The first sync to it takes `--init`, so an
+- **A new destination needs your word.** The first sync to it takes `--init`, so an
   unplugged disk is never mistaken for an empty one. The marker file
-  `.squirrel-volume` tells them apart.
+  `.squirrel-volume` tells them apart. A node has no such step: it accepts every
+  volume that its own config names.
 - **Only this machine's own proof frees a file**, and `offload` looks at each
   required place right before it deletes. `--dangerously-trust-last-sync` skips
   that look for one run.
@@ -378,14 +386,17 @@ No setting turns these off.
 - **Content, path and time only.** Symbolic links are skipped, and permissions,
   owners and empty folders aren't recorded.
 
+Kopia reads the folder by itself, so the filter and the last point don't apply to
+its copies.
+
 ## What depends on what
 
-Few setups use all of it. This table shows which parts go together, and what you
+Everything needs the index, and nothing needs the terminal interface or the desktop
+app. For the rest, this table shows which parts go together, and what you
 lose without them.
 
 | Part | Needs | Is needed by | Without it |
 |---|---|---|---|
-| Index | — | everything | — |
 | Mirror | index | — | no copy you can open like a normal folder |
 | Packed | index | encryption, `offload` with an SFTP server | no encryption, and every small file is sent on its own |
 | Encryption | packed, `key` | — | whoever runs the server can read your files |
@@ -398,16 +409,5 @@ lose without them.
 | `audit` | index | the agent's regular full read | you run `index`, which does the same |
 | Hooks | the agent | — | you schedule the other tool yourself |
 | Agent | — | nodes that receive, every schedule, hooks | you run each command yourself, or from a scheduler |
-| Terminal interface | index | — | you use `status`, `runs` and `query` |
-| Desktop app | index | menu bar, browser | you use the command line and the terminal interface |
-
-## Typical setups
-
-| Setup | Parts in use |
-|---|---|
-| One computer and a USB disk | index, sync, mirror, status, restore |
-| One computer and a server you don't trust | the same, with packed and encryption instead of the mirror |
-| Several computers and a hub | the above, the agent on each machine, nodes |
-| Full laptop | any of these, with `verify` and `offload` |
 
 Next: the [quickstart](/squirrel/start/quickstart/).
