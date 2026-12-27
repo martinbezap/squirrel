@@ -164,13 +164,48 @@ func lostOnDisk(t *testing.T, s *Store) (int64, FileRow) {
 			t.Fatal(err)
 		}
 	}
+	loseOnDisk(t, s, lost)
+	return volumeID, lost
+}
+
+// loseOnDisk has a verify pass find the object of row gone from disk.
+func loseOnDisk(t *testing.T, s *Store, row FileRow) {
+	t.Helper()
 	pass := beginVerifyPass(t, s)
 	alarm := DestinationAlarm{Destination: "disk", Kind: AlarmKindVerifyMismatch, RaisedRunID: pass}
-	if _, err := s.LoseUpload(ctx, ObjectUpload, lost.ContentID, alarm, true); err != nil {
+	if _, err := s.LoseUpload(context.Background(), ObjectUpload, row.ContentID, alarm, true); err != nil {
 		t.Fatal(err)
 	}
 	endVerifyPass(t, s, pass, "disk", recordedPass{"missing=1 unchecked=0 lacking_key=0 paths=0", RunStatusPartial})
-	return volumeID, lost
+}
+
+// A lost content keeps the alarm while a file of it is on disk, though another
+// one is tombstoned, and so does one without any file left to accept, as the
+// earlier version of a changed file is.
+func TestTombstonesKeepTheAlarmOfALossThatNoTombstoneCovers(t *testing.T) {
+	ctx := context.Background()
+	for name, arrange := range map[string]func(t *testing.T, s *Store, volumeID int64){
+		"also on disk": func(t *testing.T, s *Store, volumeID int64) {
+			upsertPresent(t, s, volumeID, makeRun(t, s, volumeID), "found.txt", 1)
+		},
+		"an earlier version": func(t *testing.T, s *Store, volumeID int64) {
+			old, err := s.GetByPath(ctx, volumeID, "b.txt")
+			if err != nil {
+				t.Fatal(err)
+			}
+			loseOnDisk(t, s, old)
+			upsertPresent(t, s, volumeID, makeRun(t, s, volumeID), "b.txt", 9)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := openTestStore(t)
+			volumeID, row := lostOnDisk(t, s)
+			arrange(t, s, volumeID)
+			if accept(t, s, volumeID, row, "disk") {
+				t.Error("ended the alarm")
+			}
+		})
+	}
 }
 
 // A check that hung and was ended with `runs fail` before it wrote what it found
