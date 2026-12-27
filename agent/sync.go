@@ -1676,8 +1676,8 @@ func (r *peerSyncRouter) finalizeFailedClose(ctx context.Context, runID int64, c
 // success, and finalises the receiver-side runs row. It returns the number of
 // file rows written, which is below the plan size where paths were dropped.
 func (r *peerSyncRouter) closeSession(ctx context.Context, sess *peerSession, status string, failedPaths []string) (int, error) {
-	defer r.fillFolderHashes(ctx, sess.volumeID, sess.receiverRunID)
 	committed, err := r.commitFiles(ctx, sess, status, failedPaths)
+	r.fillFolderHashes(ctx, sess.volumeID, sess.receiverRunID)
 	if err != nil {
 		return committed, err
 	}
