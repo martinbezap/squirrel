@@ -85,13 +85,15 @@ func (a *asker) confirm(ctx context.Context, target string, rows []store.FileRow
 	probe, probes := volmark.ProbePrefix+rand.Text(), map[string]int{}
 	for _, i := range unrefused(target, out) {
 		empty := path.Join(path.Dir(rows[i].Path), probe)
-		if err := a.dir.Mkdir(empty, 0o700); err == nil {
-			defer func() { _ = a.dir.Remove(empty) }()
+		if _, made := probes[empty]; made {
+			continue
+		}
+		if err := a.dir.Mkdir(empty, 0o700); err == nil || errors.Is(err, os.ErrExist) {
 			probes[empty] = 0
-		} else if !errors.Is(err, os.ErrExist) {
+		} else {
 			out[i] = append(out[i], Failure{Target: target, Kind: FailureNoAnswer, Detail: err.Error(),
 				Summary: fmt.Sprintf("this machine can't make an empty folder beside the file, which %s has to be asked about", target),
-				Advice:  "let this machine write to the folder, or free space on its disk, then run offload again"})
+				Advice:  "if the folder is gone, run `squirrel index`; else let this machine write to it, or free space on its disk, then run offload again"})
 		}
 	}
 	asked := unrefused(target, out)
@@ -103,6 +105,7 @@ func (a *asker) confirm(ctx context.Context, target string, rows []store.FileRow
 		req.Files = append(req.Files, syncproto.HeldFile{Path: rows[i].Path, Blake3Hex: hex.EncodeToString(rows[i].Blake3)})
 	}
 	for empty := range probes {
+		defer func() { _ = a.dir.Remove(empty) }()
 		probes[empty] = len(req.Files)
 		req.Files = append(req.Files, syncproto.HeldFile{Path: empty, Blake3Hex: hex.EncodeToString(make([]byte, 32))})
 	}
@@ -117,7 +120,9 @@ func (a *asker) confirm(ctx context.Context, target string, rows []store.FileRow
 		case silent != nil:
 			out[i] = append(out[i], *silent)
 		case answers[probes[path.Join(path.Dir(rows[i].Path), probe)]].Why == syncproto.HeldWhyFolder:
-			out[i] = append(out[i], sameFolderFailure(target))
+			out[i] = append(out[i], Failure{Target: target, Kind: FailureNotHeld, Detail: "it has the empty folder made next to the file",
+				Summary: fmt.Sprintf("%s looks at this very folder, so it is no second copy and nothing is freed on it", target),
+				Advice:  fmt.Sprintf("give %[1]s or this machine a folder of its own; if the endpoint of %[1]s leads to this machine, correct that", target)})
 		case !answers[n].Held:
 			out[i] = append(out[i], notHeldFailure(target, answers[n].Why))
 		}
@@ -160,12 +165,6 @@ func notHeldFailure(target, why string) Failure {
 		f.Advice = fmt.Sprintf(`run offload again when that has ended; if %s runs none, its endpoint leads to this machine, or a stopped run is open there (see "squirrel runs fail")`, target)
 	}
 	return f
-}
-
-func sameFolderFailure(target string) Failure {
-	return Failure{Target: target, Kind: FailureNotHeld, Detail: "it has the empty folder made next to the file",
-		Summary: fmt.Sprintf("%s looks at this very folder, so it is no second copy and nothing is freed on it", target),
-		Advice:  fmt.Sprintf("give %[1]s or this machine a folder of its own; if the endpoint of %[1]s leads to this machine, correct that", target)}
 }
 
 // noAnswerFailure tells a machine that can't be reached from one that answers

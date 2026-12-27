@@ -216,3 +216,30 @@ func TestOffloadKeepsFilesBesideWhichNoEmptyFolderCanBeMade(t *testing.T) {
 		t.Errorf("refusals = %+v, want the missing empty folder", kept.Failures)
 	}
 }
+
+// TestOffloadKeepsFilesOfAFolderKnownByTwoSpellings: on a disk that ignores
+// case, both spellings are one folder, and t1 looks at that very folder.
+func TestOffloadKeepsFilesOfAFolderKnownByTwoSpellings(t *testing.T) {
+	_, root := pushedToT1(t, "0/first.txt", "A/x.txt")
+	if _, err := os.Stat(filepath.Join(root, "a")); err != nil {
+		t.Skip("the disk tells upper case from lower case")
+	}
+	a := &asker{gate: &gate{}, volume: volName, dir: openRoot(t, root), silent: map[string]Failure{}, machines: map[string]AskHeld{
+		"t1": func(_ context.Context, req syncproto.HeldRequest) ([]syncproto.HeldAnswer, error) {
+			answers := make([]syncproto.HeldAnswer, len(req.Files))
+			for i, f := range req.Files {
+				if answers[i].Held = !strings.Contains(f.Path, volmark.ProbePrefix); !answers[i].Held && !strings.HasPrefix(f.Path, "0/") {
+					answers[i].Why = syncproto.HeldWhyFolder
+				}
+			}
+			return answers, nil
+		},
+	}}
+	out := make([][]Failure, 3)
+	if err := a.confirm(context.Background(), "t1", []store.FileRow{{Path: "0/first.txt"}, {Path: "A/x.txt"}, {Path: "a/y.txt"}}, out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out[0]) != 0 || len(out[1]) != 1 || len(out[2]) != 1 {
+		t.Errorf("refusals = %+v, want one for each file of the folder t1 looks at", out)
+	}
+}

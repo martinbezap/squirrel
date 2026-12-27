@@ -95,6 +95,16 @@ func triggerOn(t *testing.T, s *store.Store, statement string) {
 	}
 }
 
+func openRoot(t *testing.T, root string) *os.Root {
+	t.Helper()
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = dir.Close() })
+	return dir
+}
+
 // offloadWithLastCheck offloads every file of root, which t1 covers, under ctx,
 // and calls lastCheck while the gate judges a file for the last time.
 func offloadWithLastCheck(ctx context.Context, t *testing.T, s *store.Store, root string, lastCheck func(rel string)) (Report, error) {
@@ -125,12 +135,7 @@ func offloadWithLastCheck(ctx context.Context, t *testing.T, s *store.Store, roo
 		t.Fatal(err)
 	}
 	var report Report
-	dir, err := os.OpenRoot(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = dir.Close() }()
-	a := &asker{gate: g, volume: volName, machines: holdsAll("t1"), silent: map[string]Failure{}, dir: dir}
+	a := &asker{gate: g, volume: volName, machines: holdsAll("t1"), silent: map[string]Failure{}, dir: openRoot(t, root)}
 	err = offloadFiles(ctx, a, runID, candidates, &report)
 	return report, err
 }
