@@ -1020,7 +1020,7 @@ func (s *Store) ListInboundRuns(ctx context.Context, volumeID int64, peer string
 		SELECT id FROM runs
 		WHERE volume_id = ? AND destination = ? AND kind = 'sync'
 		  AND peer_node_id IS NOT NULL AND shallow IS NULL
-	`, scanRunID, volumeID, peer)
+	`, scanID, volumeID, peer)
 	if err != nil {
 		return nil, fmt.Errorf("list the pushes of %q to this node: %w", peer, err)
 	}

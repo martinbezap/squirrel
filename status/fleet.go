@@ -125,8 +125,9 @@ func fleetRefs(cfg *config.Config, targets []TargetStatus, ev fleetEvidence) []f
 func buildFleetPlace(ctx context.Context, s *store.Store, vol *config.Volume, volID int64, ref fleetRef, ev fleetEvidence, counts Counts, now time.Time) (FleetPlace, error) {
 	comps := fleetComponents(ev.comps[ref.name], ref.kind)
 	p := FleetPlace{Name: ref.name, Kind: ref.kind, Ahead: !counts.pending && fleetAhead(counts.known, comps)}
-	if missing, counted := counts.missing[ref.name]; counted && len(comps) > 0 {
-		p.Missing, p.MissingKnown = missing, true
+	missing, counted := counts.missing[ref.name]
+	if freed := counts.freed[ref.name]; counted && (len(comps) > 0 || freed > 0) {
+		p.Missing, p.MissingKnown = missing+freed, true
 	}
 	if ref.target != nil {
 		p.SyncTarget, p.Required = ref.target.SyncTarget, ref.target.Required
@@ -139,7 +140,8 @@ func buildFleetPlace(ctx context.Context, s *store.Store, vol *config.Volume, vo
 	peer, hasPeer := ev.peers[ref.name]
 	p.LastChangeAgo, p.LastVerifiedAgo, p.AsOfAgo = fleetTimes(comps, lastSync, hasPeer, peer.LastSyncedAtNs, now)
 	budget := fleetStaleBudget(p, vol)
-	p.Stale = budget > 0 && (p.AsOfAgo == nil || *p.AsOfAgo > budget)
+	neverHeard := p.AsOfAgo == nil && !p.MissingKnown
+	p.Stale = budget > 0 && (neverHeard || p.AsOfAgo != nil && *p.AsOfAgo > budget)
 	p.Level = fleetLevel(p, vol)
 	if counts.pending && p.Level == LevelOK {
 		p.Level = LevelNeutral

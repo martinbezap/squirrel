@@ -204,3 +204,132 @@ func TestMissingLeavesOutWhatTheMachineSentHere(t *testing.T) {
 	p.wantPlaces(FleetSame, 0, DurableYes, "laptop")
 	p.wantPlaces(FleetBehind, 1, DurableNo, "nas")
 }
+
+func (p presence) row(name string) store.FileRow {
+	p.t.Helper()
+	row, err := p.s.GetByPath(context.Background(), p.vol.ID, name)
+	if err != nil {
+		p.t.Fatalf("GetByPath: %v", err)
+	}
+	return row
+}
+
+// free records the files as offloaded.
+func (p presence) free(names ...string) {
+	p.t.Helper()
+	ctx := context.Background()
+	run, _, err := p.s.BeginOffloadRunIfClear(ctx, p.vol.ID)
+	if err != nil {
+		p.t.Fatalf("BeginOffloadRunIfClear: %v", err)
+	}
+	for _, name := range names {
+		if err := p.s.MarkOffloaded(ctx, p.vol.ID, name, p.row(name).ContentID, run); err != nil {
+			p.t.Fatalf("MarkOffloaded: %v", err)
+		}
+	}
+	if err := p.s.FinishRun(ctx, run, store.RunStatusSuccess, "", int64(len(names))); err != nil {
+		p.t.Fatalf("finish offload: %v", err)
+	}
+}
+
+// record gives destination an upload record of each file.
+func (p presence) record(destination string, names ...string) {
+	p.t.Helper()
+	for _, name := range names {
+		row := p.row(name)
+		object := store.RemoteObject{ContentID: row.ContentID, Destination: destination, UploadedRunID: row.FirstSeenRunID}
+		if err := p.s.InsertRemoteObject(context.Background(), object); err != nil {
+			p.t.Fatalf("InsertRemoteObject: %v", err)
+		}
+	}
+}
+
+// wantRow checks what the fleet table prints for a place, and that freed files
+// it lacks give it no warning colour.
+func (p presence) wantRow(name, state, missing string, level Level) {
+	p.t.Helper()
+	rep, err := Build(context.Background(), p.s, p.cfg)
+	if err != nil {
+		p.t.Fatalf("Build: %v", err)
+	}
+	place := fleetPlace(p.t, rep, name)
+	if FleetStateLabel(place) != state || FleetMissingLabel(place) != missing || place.Level != level {
+		p.t.Errorf("%s: %s, %s missing, %v; want %s, %s, %v", name,
+			FleetStateLabel(place), FleetMissingLabel(place), place.Level, state, missing, level)
+	}
+}
+
+func TestMissingCountsFreedFilesADestinationHasNoRecordOf(t *testing.T) {
+	p := newPresence(t, "mirror", "packed")
+	p.push("mirror", "packed")
+	p.record("mirror", "a.txt", "b.txt", "c.txt")
+	p.record("packed", "b.txt")
+	p.free("a.txt", "b.txt")
+	p.wantRow("mirror", "same", "0", LevelOK)
+	p.wantRow("packed", "behind", "1", LevelOK)
+}
+
+func TestMissingCountsALostCopyOfAFreedFile(t *testing.T) {
+	p := newPresence(t, "packed")
+	p.push("packed")
+	p.record("packed", "a.txt", "b.txt", "c.txt")
+	p.free("a.txt")
+	alarm := store.DestinationAlarm{Destination: "packed", Kind: store.AlarmKindVerifyMismatch, Detail: "gone", RaisedRunID: p.row("a.txt").FirstSeenRunID}
+	if _, err := p.s.LoseUpload(context.Background(), store.ObjectUpload, p.row("a.txt").ContentID, alarm, false); err != nil {
+		t.Fatalf("LoseUpload: %v", err)
+	}
+	p.wantRow("packed", "behind", "1", LevelOK)
+}
+
+// A destination added after the files were freed can never get them.
+func TestMissingCountsFreedFilesANewDestinationCanNotGet(t *testing.T) {
+	p := newPresence(t, "mirror")
+	p.push("mirror")
+	p.record("mirror", "a.txt", "b.txt", "c.txt")
+	p.free("a.txt", "b.txt")
+
+	p.cfg.Volumes["photos"].SyncTo = []string{"mirror", "packed"}
+	p.wantRow("packed", "behind", "3", LevelWarn)
+
+	p.push("packed")
+	p.record("packed", "c.txt")
+	p.wantRow("packed", "behind", "2", LevelOK)
+}
+
+func TestMissingCountsFreedFilesAfterAReset(t *testing.T) {
+	p := newPresence(t, "mirror")
+	p.push("mirror")
+	p.record("mirror", "a.txt", "b.txt", "c.txt")
+	p.free("a.txt", "b.txt")
+	if _, _, err := p.s.ResetDestination(context.Background(), "mirror"); err != nil {
+		t.Fatalf("ResetDestination: %v", err)
+	}
+	p.wantRow("mirror", "behind", "3", LevelWarn)
+
+	p.push("mirror")
+	p.record("mirror", "c.txt")
+	p.wantRow("mirror", "behind", "2", LevelOK)
+}
+
+// A machine and a kopia repository keep no record per file, so their recorded
+// coverage and the last push answer.
+func TestMissingCountsFreedFilesAPlaceWithoutRecordsNeverGot(t *testing.T) {
+	p := newPresence(t, "nas", "mirror")
+	p.cfg.Destinations["mirror"] = &config.Destination{Name: "mirror", Type: "kopia", Layout: config.LayoutMirror}
+	p.push("nas", "mirror")
+	p.free("a.txt", "b.txt")
+	p.wantRow("nas", "same", "0", LevelOK)
+	p.wantRow("mirror", "same", "0", LevelOK)
+
+	p.cfg.Volumes["photos"].SyncTo = []string{"nas", "mirror", "laptop"}
+	p.wantRow("laptop", "behind", "3", LevelWarn)
+}
+
+// A freed file the machine sent here counts as held there, like a present one.
+func TestMissingLeavesOutFreedFilesTheMachineSentHere(t *testing.T) {
+	p := newPresence(t, "laptop")
+	p.push("laptop")
+	p.receive("laptop", "new.jpg", "laptop", 5)
+	p.free("new.jpg")
+	p.wantRow("laptop", "same", "0", LevelOK)
+}

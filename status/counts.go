@@ -21,8 +21,8 @@ type Counts struct {
 	// known is the highest run per origin node the volume has ever had a file of,
 	// above which a place reads as ahead.
 	known map[int64]int64
-	// missing counts per place the present files it lacks.
-	missing map[string]int
+	// missing and freed count per place the present and the freed files it lacks.
+	missing, freed map[string]int
 	// holdsFreed is set for each destination with a check that has a freed file.
 	holdsFreed map[string]bool
 	// pending is set without a current count.
@@ -78,7 +78,10 @@ func countVolume(ctx context.Context, s *store.Store, cfg *config.Config, vol *c
 	if err != nil {
 		return Counts{}, err
 	}
-	c.countRows(idx, places, self.ID)
+	freed := c.countRows(idx, places, self.ID)
+	if err := c.countFreed(ctx, s, cfg, vol, idx, places, freed); err != nil {
+		return Counts{}, err
+	}
 	c.holdsFreed, err = destinationsWithFreedFiles(ctx, s, cfg, volID)
 	return c, err
 }
@@ -131,9 +134,9 @@ func coverageOf(comps []store.DestinationRunID) offload.Coverage {
 	return c
 }
 
-// countRows walks every row of the volume once. The reserved subtrees never
-// travel, so they count nowhere.
-func (c *Counts) countRows(idx *offload.Index, places map[string]offload.Coverage, selfID int64) {
+// countRows walks every row of the volume once and returns the freed ones. The
+// reserved subtrees never travel, so they count nowhere.
+func (c *Counts) countRows(idx *offload.Index, places map[string]offload.Coverage, selfID int64) (freed []store.FileRow) {
 	c.known, c.missing = map[int64]int64{}, make(map[string]int, len(places))
 	for name := range places {
 		c.missing[name] = 0
@@ -149,6 +152,9 @@ func (c *Counts) countRows(idx *offload.Index, places map[string]offload.Coverag
 		}
 		node, run := idx.Origin(row)
 		c.see(node, run)
+		if row.Status == store.StatusOffloaded {
+			freed = append(freed, row)
+		}
 		if row.Status != store.StatusPresent {
 			continue
 		}
@@ -161,6 +167,46 @@ func (c *Counts) countRows(idx *offload.Index, places map[string]offload.Coverag
 			}
 		}
 	}
+	return freed
+}
+
+// countFreed counts per destination and target the freed files it lacks. A
+// destination that keeps a record per file answers by its records, any other
+// place by its coverage.
+func (c *Counts) countFreed(ctx context.Context, s *store.Store, cfg *config.Config, vol *config.Volume, idx *offload.Index, places map[string]offload.Coverage, freed []store.FileRow) error {
+	c.freed = map[string]int{}
+	if len(freed) == 0 {
+		return nil
+	}
+	contents := make([]int64, len(freed))
+	for i, row := range freed {
+		contents[i] = row.ContentID
+	}
+	targets := orderedTargets(vol)
+	for name, coverage := range places {
+		d := cfg.Destinations[name]
+		if d == nil && !contains(targets, name) {
+			continue
+		}
+		var recorded map[int64]bool
+		if d != nil && d.Type != "kopia" {
+			var err error
+			if recorded, err = s.ContentsRecordedOn(ctx, name, contents); err != nil {
+				return err
+			}
+		}
+		for _, row := range freed {
+			held := recorded[row.ContentID]
+			if recorded == nil {
+				node, run := idx.Origin(row)
+				held = coverage.HoldsFreed(node, run, row)
+			}
+			if !held {
+				c.freed[name]++
+			}
+		}
+	}
+	return nil
 }
 
 func (c *Counts) see(node, run int64) {

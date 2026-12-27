@@ -345,3 +345,36 @@ func scanRecordedUpload(s rowScanner) (RecordedUpload, error) {
 	err := s.Scan(&r.ContentID, &r.PackID, &r.Files, &r.Key, &r.Size, &r.Blake3)
 	return r, err
 }
+
+// ContentsRecordedOn returns which of contentIDs destination has an upload
+// record of that no verify pass found lost: a per-hash object, a pack the
+// content is a member of, or a mirror copy, live or in history.
+func (s *Store) ContentsRecordedOn(ctx context.Context, destination string, contentIDs []int64) (map[int64]bool, error) {
+	ids, err := json.Marshal(contentIDs)
+	if err != nil {
+		return nil, fmt.Errorf("encode content ids: %w", err)
+	}
+	recorded, err := queryRows(ctx, s.db, `
+		WITH named AS MATERIALIZED (SELECT DISTINCT value AS content_id FROM json_each(?2))
+		SELECT o.content_id FROM named
+		CROSS JOIN remote_objects o ON o.content_id = named.content_id
+		WHERE o.destination = ?1 AND o.lost_run_id IS NULL
+		UNION
+		SELECT pm.content_id FROM named
+		CROSS JOIN pack_members pm ON pm.content_id = named.content_id
+		JOIN remote_packs rp ON rp.pack_id = pm.pack_id
+		WHERE rp.destination = ?1 AND rp.lost_run_id IS NULL
+		UNION
+		SELECT p.content_id FROM named
+		CROSS JOIN remote_paths p ON p.content_id = named.content_id
+		WHERE p.destination = ?1 AND p.state IN ('live', 'displacing', 'displaced')
+	`, scanID, destination, string(ids))
+	if err != nil {
+		return nil, fmt.Errorf("look up the records on %q: %w", destination, err)
+	}
+	out := make(map[int64]bool, len(recorded))
+	for _, id := range recorded {
+		out[id] = true
+	}
+	return out, nil
+}

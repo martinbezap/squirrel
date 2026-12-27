@@ -2,6 +2,7 @@ package offload
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 
 	"github.com/mbertschler/squirrel/store"
@@ -54,4 +55,11 @@ func (c Coverage) Holds(node, run int64, row store.FileRow) bool {
 		return true
 	}
 	return c.Runs[node] >= run && (c.Push == nil || !c.Push.predates(row) && !c.Push.overlapped(row))
+}
+
+// HoldsFreed is Holds for a freed file. Its row says when it was freed, so the
+// last push has to have run after the file first appeared here.
+func (c Coverage) HoldsFreed(node, run int64, row store.FileRow) bool {
+	row.StatusChangedRunID = sql.NullInt64{}
+	return c.Holds(node, run, row)
 }

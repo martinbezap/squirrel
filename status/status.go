@@ -419,11 +419,11 @@ type FleetPlace struct {
 	// carries that separately, and FleetStateLabel folds the two together
 	// so no surface can print a stale claim as a current one.
 	State FleetState
-	// Missing is the number of present files here that the place's recorded
-	// coverage does not reach, or that the last push to it can't have carried. MissingKnown is false when this
-	// node holds no coverage evidence for the place at all, in which case
-	// Missing is zero because nothing is known, not because nothing is
-	// missing.
+	// Missing is the number of files the place lacks: present ones that its
+	// recorded coverage doesn't reach or the last push to it can't have carried,
+	// and freed ones it has no record of. MissingKnown is false when this node
+	// holds no coverage evidence for the place and knows of no freed file it
+	// lacks. Missing is zero then because nothing is known.
 	Missing      int
 	MissingKnown bool
 	// Ahead reports that the place asserts durability for content beyond
