@@ -15,7 +15,7 @@ func tombstonedFile(t *testing.T, s *Store) (int64, FreedOnWord) {
 	freeRequiring(t, s, v, "a.txt", "nas", 1)
 	f := freedOn(t, s, "nas")[0]
 	row := FileRow{Path: f.Path, ContentID: f.contentID, StatusChangedRunID: sql.NullInt64{Int64: f.runID, Valid: true}}
-	if err := s.PlaceTombstones(context.Background(), Volume{ID: v, Name: "v"}, []FileRow{row}, "op"); err != nil {
+	if _, err := s.PlaceTombstones(context.Background(), Volume{ID: v, Name: "v"}, []FileRow{row}, "op"); err != nil {
 		t.Fatal(err)
 	}
 	wantTombstoned(t, s, v, 1)

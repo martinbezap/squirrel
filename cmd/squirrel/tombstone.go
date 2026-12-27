@@ -29,7 +29,9 @@ func newTombstoneCmd() *cobra.Command {
 		Short: "List offloaded files without a proven copy, and accept that they are gone forever",
 		Long: `Without a path, list the offloaded files (removed here to free up space) without
 a proven copy and those gone forever. With paths, put a tombstone on each named
-one, or on every one below a named folder; "." names all. Nothing is deleted.`,
+one, or on every one below a named folder; "." names all. This also ends the
+alarm of a destination or machine that lost nothing but such files. Nothing is
+deleted.`,
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runTombstone(cmd, args[0], args[1:])
@@ -128,7 +130,8 @@ func placeTombstones(ctx context.Context, out io.Writer, s *store.Store, volume 
 	if err != nil {
 		return err
 	}
-	if err := s.PlaceTombstones(ctx, volume, named, ackOperator()); err != nil {
+	runID, err := s.PlaceTombstones(ctx, volume, named, ackOperator())
+	if err != nil {
 		return err
 	}
 	fmt.Fprintln(out, offloadedFiles(len(named), volume.Name, "has a tombstone now:", "have a tombstone now:"))
@@ -141,7 +144,16 @@ func placeTombstones(ctx context.Context, out io.Writer, s *store.Store, volume 
 	}
 	alarms, err := s.ListDestinationAlarms(ctx)
 	for _, a := range alarms {
-		if slices.ContainsFunc(named, func(f store.FileRow) bool { return places[f.ContentID][a.Destination] }) {
+		if !slices.ContainsFunc(named, func(f store.FileRow) bool { return places[f.ContentID][a.Destination] }) {
+			continue
+		}
+		ended, err := s.EndTombstonedAlarm(ctx, a.Destination, runID, ackOperator())
+		switch {
+		case err != nil:
+			return err
+		case ended:
+			fmt.Fprintf(out, "%s is no longer in alarm: every file it lost has a tombstone.\n", a.Destination)
+		default:
 			fmt.Fprintf(out, "%s is still in alarm. To end the alarm: `squirrel verify clear-alarm %s`\n", a.Destination, a.Destination)
 		}
 	}

@@ -129,12 +129,24 @@ func (s *Store) HasWithdrawnUploads(ctx context.Context, destination string) (bo
 // runs_audit, and every verify run that touched the destination survives in
 // runs.
 func (s *Store) ClearDestinationAlarm(ctx context.Context, destination string, runID int64) (bool, error) {
+	return s.clearSettledAlarm(ctx, destination, runID, "", nil)
+}
+
+// clearSettledAlarm is ClearDestinationAlarm in the name of operator. first,
+// unless nil, runs before it in the same transaction and can refuse. What it
+// wrote stays only where the alarm ends.
+func (s *Store) clearSettledAlarm(ctx context.Context, destination string, runID int64, operator string, first func(*sql.Tx) (bool, error)) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, fmt.Errorf("begin clear alarm %q: %w", destination, err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	if first != nil {
+		if ok, err := first(tx); !ok || err != nil {
+			return false, err
+		}
+	}
 	res, err := tx.ExecContext(ctx,
 		`DELETE FROM destination_alarms WHERE destination = ?1 AND kind <> ?2 AND NOT `+withdrawnUploads+`
 		AND NOT EXISTS (SELECT 1 FROM remote_paths rp WHERE `+unshownLostFilter+`)
@@ -148,9 +160,9 @@ func (s *Store) ClearDestinationAlarm(ctx context.Context, destination string, r
 		return false, fmt.Errorf("clear alarm %q rows affected: %w", destination, err)
 	}
 	if deleted == 0 {
-		return false, tx.Commit()
+		return false, nil
 	}
-	if err := appendAlarmClearTx(ctx, tx, destination, runID, ""); err != nil {
+	if err := appendAlarmClearTx(ctx, tx, destination, runID, operator); err != nil {
 		return false, err
 	}
 	if err := tx.Commit(); err != nil {

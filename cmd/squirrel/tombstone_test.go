@@ -13,7 +13,7 @@ import (
 )
 
 func TestCLITombstoneForTheOnlyCopyAMirrorLost(t *testing.T) {
-	m := setupMirrorCLI(t, map[string]string{"a.txt": "hello", "b.txt": "other"})
+	m := setupMirrorCLI(t, map[string]string{"a.txt": "hello", "b.txt": "other", "c.txt": "third"})
 	m.offload(t)
 	m.loseCopy(t)
 	out, _ := runCLIExpectErr(t, "--config", m.config, "status")
@@ -23,14 +23,23 @@ func TestCLITombstoneForTheOnlyCopyAMirrorLost(t *testing.T) {
 		"After a recovery, run `squirrel sync` and `squirrel verify` first: a file counts as safe again once a disk is checked, or once a sync to the machine that holds it ran.")
 
 	wantContains(t, m.run(t, "tombstone", "pics", "a.txt"), "1 offloaded file of pics has a tombstone now:\n  a.txt  5 B\n"+
-		"usb is still in alarm. To end the alarm: `squirrel verify clear-alarm usb`\n")
-	wantContains(t, m.run(t, "verify", "clear-alarm", "usb"), "usb: pics/a.txt is lost there\n"+
-		"usb is no longer in alarm. A new loss there raises the alarm again.\n"+
-		"Its line in `squirrel status` stays amber until the next check: run `squirrel verify usb`.\n")
-	m.run(t, "verify", "usb")
+		"usb is no longer in alarm: every file it lost has a tombstone.\n")
 
-	wantGoneFile(t, m.run(t, "status"))
+	m.wantGreen(t)
 	wantContains(t, m.run(t, "tombstone", "pics"), "1 offloaded file of pics is gone forever, which you accepted:\n  a.txt  5 B  tombstone of ")
+	m.run(t, "verify", "usb")
+	m.wantGreen(t)
+
+	if out := m.run(t, "offload", "pics", "b.txt"); !strings.Contains(out, "offloaded=1 ") {
+		t.Fatalf("offload:\n%s", out)
+	}
+	if err := os.Remove(filepath.Join(m.mirror, "pics", "b.txt")); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = runCLIExpectErr(t, "--config", m.config, "verify", "usb")
+	m.wantRed(t)
+	wantContains(t, m.run(t, "tombstone", "pics", "b.txt"), "usb is no longer in alarm: every file it lost has a tombstone.\n")
+	m.wantGreen(t)
 }
 
 func TestCLITombstoneForTheOnlyCopiesAPackedDestinationLost(t *testing.T) {
@@ -44,8 +53,8 @@ func TestCLITombstoneForTheOnlyCopiesAPackedDestinationLost(t *testing.T) {
 	out, _ := runCLIExpectErr(t, append(config, "status")...)
 	wantContains(t, out, "2 offloaded files have no proven copy (first a.txt)")
 
-	wantContains(t, squirrel("tombstone", "docs", "."), "2 offloaded files of docs have a tombstone now:", "backup is still in alarm")
-	squirrel("verify", "clear-alarm", "backup")
+	wantContains(t, squirrel("tombstone", "docs", "."), "2 offloaded files of docs have a tombstone now:",
+		"backup is no longer in alarm: every file it lost has a tombstone.")
 	squirrel("verify", "backup")
 
 	wantContains(t, squirrel("status"), "2 offloaded files are gone forever, which you accepted", "overall: green")

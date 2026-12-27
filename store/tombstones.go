@@ -3,7 +3,9 @@ package store
 import (
 	"cmp"
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 )
 
@@ -16,6 +18,10 @@ type FreedKey struct {
 	ContentID int64
 }
 
+// countingTombstone joins a tombstones row t to the files row f it counts for.
+const countingTombstone = `f.folder_id = t.folder_id AND f.name = t.name AND f.content_id = t.content_id
+	AND f.status = 'offloaded' AND f.status_changed_run_id = t.freed_run_id AND t.ended_run_id IS NULL`
+
 // ListTombstoned returns the files of the volume with a tombstone that counts,
 // each with when the latest one was placed. One counts until it is ended, while
 // its file is still offloaded by the same offload.
@@ -23,10 +29,9 @@ func (s *Store) ListTombstoned(ctx context.Context, volumeID int64) (map[FreedKe
 	out, err := s.queryFreedKeys(ctx, `
 		SELECT `+pathFromFolderAndName+`, f.content_id, MAX(t.placed_at_ns)
 		FROM tombstones t
-		JOIN files f ON f.folder_id = t.folder_id AND f.name = t.name AND f.content_id = t.content_id
-			AND f.status = 'offloaded' AND f.status_changed_run_id = t.freed_run_id
+		JOIN files f ON `+countingTombstone+`
 		JOIN folders fo ON fo.id = f.folder_id
-		WHERE fo.volume_id = ? AND t.ended_run_id IS NULL
+		WHERE fo.volume_id = ?
 		GROUP BY t.folder_id, t.name, t.content_id
 	`, volumeID)
 	if err != nil {
@@ -51,18 +56,19 @@ func (s *Store) EndTombstones(ctx context.Context, destination string, runID int
 	return nil
 }
 
-// PlaceTombstones gives each of files a tombstone in the name of operator. It
-// places none unless every file is still offloaded by the same offload.
-func (s *Store) PlaceTombstones(ctx context.Context, volume Volume, files []FileRow, operator string) error {
+// PlaceTombstones gives each of files a tombstone in the name of operator, and
+// returns the run that placed them. It places none unless every file is still
+// offloaded by the same offload.
+func (s *Store) PlaceTombstones(ctx context.Context, volume Volume, files []FileRow, operator string) (int64, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("begin placing tombstones: %w", err)
+		return 0, fmt.Errorf("begin placing tombstones: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
 	runID, err := recordAuditRunTx(ctx, tx, TransitionTombstone, operator, "volume="+volume.Name)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	atNs := NowNs()
 	for _, f := range files {
@@ -75,13 +81,61 @@ func (s *Store) PlaceTombstones(ctx context.Context, volume Volume, files []File
 			  AND f.status = 'offloaded' AND f.status_changed_run_id = ?
 		`, runID, atNs, operator, volume.ID, folder, name, f.ContentID, f.StatusChangedRunID)
 		if err != nil {
-			return fmt.Errorf("tombstone %s: %w", f.Path, err)
+			return 0, fmt.Errorf("tombstone %s: %w", f.Path, err)
 		}
 		if n, err := res.RowsAffected(); err != nil || n != 1 {
-			return cmp.Or(err, fmt.Errorf("%s changed just now, so nothing was changed", f.Path))
+			return 0, cmp.Or(err, fmt.Errorf("%s changed just now, so nothing was changed", f.Path))
 		}
 	}
-	return tx.Commit()
+	return runID, tx.Commit()
+}
+
+// hasCountingTombstone is true for a files row f with a tombstone that counts.
+const hasCountingTombstone = `EXISTS (SELECT 1 FROM tombstones t WHERE ` + countingTombstone + `)`
+
+// lostContents lists the contents of every open loss of the destination or
+// machine ?1, those of each member of a lost pack among them.
+const lostContents = `
+	SELECT content_id FROM remote_objects WHERE destination = ?1 AND ` + openLoss + `
+	UNION SELECT content_id FROM remote_packs JOIN pack_members USING (pack_id) WHERE destination = ?1 AND ` + openLoss + `
+	UNION SELECT content_id FROM remote_paths rp WHERE ` + uncoveredLostFilter + `
+	UNION SELECT content_id FROM freed_losses WHERE ` + openFreedLosses
+
+// tombstonesAnswerAlarm is true for the destination or machine ?1 where the
+// last verify pass, whose note starts with ?2, checked everything, where each
+// lost content has a tombstoned file and no file that still wants it, and where
+// a destination still holds a proven copy.
+const tombstonesAnswerAlarm = `SELECT COALESCE((
+		SELECT r.status IN ('success', 'partial') AND instr(a.note, ' unchecked=0 ') > 0 AND instr(a.note, ' lacking_key=0 ') > 0
+		FROM runs_audit a JOIN runs r ON r.id = a.run_id
+		WHERE a.transition = '` + TransitionVerifyDestination + `' AND substr(a.note, 1, length(?2)) = ?2 AND r.status <> 'running'
+		ORDER BY a.id DESC LIMIT 1), 0)
+	AND NOT EXISTS (SELECT 1 FROM (` + lostContents + `) lost WHERE
+		NOT EXISTS (SELECT 1 FROM files f WHERE f.content_id = lost.content_id AND ` + hasCountingTombstone + `)
+		OR EXISTS (SELECT 1 FROM files f WHERE f.content_id = lost.content_id
+			AND f.status IN ('present', 'offloaded') AND NOT ` + hasCountingTombstone + `))
+	AND (SELECT COUNT(*) = 0 OR COUNT(proven) > 0 FROM (
+		SELECT verified_at_ns AS proven FROM remote_objects WHERE destination = ?1
+		UNION ALL SELECT verified_at_ns FROM remote_packs WHERE destination = ?1
+		UNION ALL SELECT CASE WHEN state <> 'lost' THEN verified_at_ns END FROM remote_paths WHERE destination = ?1))`
+
+// EndTombstonedAlarm ends the alarm of destination, a destination or machine,
+// where it is about nothing but reported losses of tombstoned files, in the name
+// of operator and against runID, the run that placed tombstones. It reports
+// whether it did, and changes nothing where it didn't.
+func (s *Store) EndTombstonedAlarm(ctx context.Context, destination string, runID int64, operator string) (bool, error) {
+	return s.clearSettledAlarm(ctx, destination, runID, operator, func(tx *sql.Tx) (bool, error) {
+		var answered bool
+		err := tx.QueryRowContext(ctx, tombstonesAnswerAlarm, destination, "destination="+destination+" ").Scan(&answered)
+		if err != nil || !answered {
+			return false, err
+		}
+		losses, err := acknowledgeLossesTx(ctx, tx, destination)
+		if errors.Is(err, ErrUnreportedLoss) {
+			return false, nil
+		}
+		return len(losses) > 0, err
+	})
 }
 
 // ContentPlaces returns, per content of files, the places that the index has a
