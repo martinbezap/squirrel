@@ -630,14 +630,16 @@ marker is refused.
 [From a machine](/squirrel/guides/restore/#from-another-machine), a folder that
 is new to this index gets every file that the machine holds for it. A restore
 into the volume's folder is refused while an [`offload`](#squirrel-offload) or
-another restore works in it.
+another restore works in it. It moves each file that it overwrites to
+`.squirrel-restore-history/run-<id>/`. A `--to` that leads to that folder, also
+through a link, counts as the folder.
 
 | Flag | Default | Meaning |
 |---|---|---|
 | `--from` | the volume's only `sync_to` entry | A destination, or a machine under `[nodes]`, to pull from. |
 | `--to` | volume's declared path | Local target path. |
 | `--dry-run` | `false` | Preview what the restore would fetch without transferring. |
-| `--in-place` | `false` | Permit restore against a non-empty live path; overwritten files move to `.squirrel-restore-history/run-<id>/`. |
+| `--in-place` | `false` | Permit restore against a non-empty live path. |
 
 Every restored file is re-hashed to BLAKE3. A
 [mirror](/squirrel/guides/restore/#mirrors) restore checks each path against the

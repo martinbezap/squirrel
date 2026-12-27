@@ -588,10 +588,10 @@ type RestoreOptions struct {
 	// InPlace authorises restore against a non-empty live vol.Path.
 	// Without it, restore refuses any default-target (ToPath unset)
 	// run against a volume directory that contains anything beyond
-	// the marker — too easy to wipe local edits accidentally. When
-	// InPlace is set, the prior bytes of any overwritten path are
-	// preserved under .squirrel-restore-history/run-<id>/, as a mirror push
-	// preserves what it overwrites.
+	// the marker — too easy to wipe local edits accidentally. Every restore
+	// into vol.Path preserves the prior bytes of an overwritten path under
+	// .squirrel-restore-history/run-<id>/, as a mirror push preserves what
+	// it overwrites.
 	// Ignored when ToPath is set; the override is for "restore into
 	// scratch" workflows where the operator already accepted the
 	// target.
@@ -607,8 +607,8 @@ type RestoreOptions struct {
 // object or pack member, and re-hashes it before writing. Restore is
 // read-only against both the index and the destination — it never uploads,
 // never mutates content rows. An in-place restore without InPlace is refused
-// on a non-empty volume, and with it every file it replaces moves into
-// .squirrel-restore-history/run-<id>/.
+// on a non-empty volume, and every file an in-place restore replaces moves
+// into .squirrel-restore-history/run-<id>/.
 func Restore(ctx context.Context, s *store.Store, vol *config.Volume, dest *config.Destination, opts RestoreOptions) (rep Report, err error) {
 	rep = Report{Volume: vol.Name, Destination: dest.Name}
 	if dest.Type == "kopia" {
@@ -744,7 +744,12 @@ func isInPlaceRestore(vol *config.Volume, toPath string) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("resolve vol.Path %s: %w", vol.Path, err)
 	}
-	return filepath.Clean(absTo) == filepath.Clean(absVol), nil
+	if filepath.Clean(absTo) == filepath.Clean(absVol) {
+		return true, nil
+	}
+	toInfo, toErr := os.Stat(absTo)
+	volInfo, volErr := os.Stat(absVol)
+	return toErr == nil && volErr == nil && os.SameFile(toInfo, volInfo), nil
 }
 
 func getOrCreateVolumeForRestore(ctx context.Context, s *store.Store, vol *config.Volume) (store.Volume, error) {

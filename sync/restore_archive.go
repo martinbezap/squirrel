@@ -89,15 +89,15 @@ func archiveFetcher(ctx context.Context, dest *config.Destination, volume string
 	return fetch, tr, names, func() { _ = tr.Close() }, nil
 }
 
-// newRestorePlacer targets the volume's path, or --to. It preserves what
-// it replaces only for an in-place restore that asked to (--in-place),
-// mirroring the mirror layout's history contract.
+// newRestorePlacer targets the volume's path, or --to. A restore into the
+// volume's folder preserves what it replaces, mirroring the mirror layout's
+// history contract.
 func newRestorePlacer(vol *config.Volume, runID int64, targetInPlace bool, opts RestoreOptions) restorePlacer {
 	target := vol.Path
 	if opts.ToPath != "" {
 		target = opts.ToPath
 	}
-	return restorePlacer{target: target, runID: runID, preserve: targetInPlace && opts.InPlace, landed: map[string]string{}}
+	return restorePlacer{target: target, runID: runID, preserve: targetInPlace, landed: map[string]string{}}
 }
 
 // finishRestore writes a restore run's terminal state. A fatal error

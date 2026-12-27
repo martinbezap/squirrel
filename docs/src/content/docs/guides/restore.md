@@ -26,7 +26,7 @@ names it as failed and ends `partial`.
 | `--from <name>` | the volume's only `sync_to` entry | A destination, or a machine under `[nodes]`, to pull from. A machine needn't be in `sync_to`. |
 | `--to <path>` | volume's declared path | Local target path. |
 | `--dry-run` | off | Preview what the restore would fetch without transferring. |
-| `--in-place` | off | Permit restore against a non-empty live `vol.Path`; overwritten files are moved to `.squirrel-restore-history/run-<id>/`. |
+| `--in-place` | off | Permit restore against a non-empty live `vol.Path`. See [Restoring in place](#restoring-in-place). |
 
 ## From another machine
 
@@ -100,10 +100,13 @@ in the way aside and run the restore again.
 ## Restoring in place
 
 By default restore refuses to write into a non-empty live volume path, to avoid
-clobbering current data. `--in-place` permits it — and any file it would
-overwrite is first moved to `.squirrel-restore-history/run-<id>/`, mirroring the
-append-only [`.squirrel-history`](/squirrel/layouts/mirror/) behavior on the sync
-side. Nothing is destroyed.
+clobbering current data. `--in-place` permits it.
+
+Every restore into the volume's folder, with or without the flag, first moves a
+file that it would overwrite to `.squirrel-restore-history/run-<id>/`, mirroring
+the append-only [`.squirrel-history`](/squirrel/layouts/mirror/) behavior on the
+sync side. That covers a file saved while the restore runs. A `--to` that leads
+to the volume's folder, also through a link, is a restore into that folder.
 
 A restore into the volume's folder and an
 [offload](/squirrel/guides/offloading/) of it exclude each other: the second one

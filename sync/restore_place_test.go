@@ -12,6 +12,7 @@ import (
 
 	"github.com/zeebo/blake3"
 
+	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -286,5 +287,22 @@ func TestCancelledRestoreComparesNothing(t *testing.T) {
 
 	if !errors.Is(err, context.Canceled) || rep.Transfer.Checked != 0 {
 		t.Errorf("leaveOutHeld = %v, checked=%d; want cancelled, 0", err, rep.Transfer.Checked)
+	}
+}
+
+// TestRestoreIntoTheFolderKeepsWhatItReplaces holds for a restore which needed
+// no --in-place, as into a folder that was empty at its start.
+func TestRestoreIntoTheFolderKeepsWhatItReplaces(t *testing.T) {
+	vol := &config.Volume{Name: "pics", Path: t.TempDir()}
+	writeFile(t, filepath.Join(vol.Path, "a.txt"), "saved meanwhile")
+	placer := newRestorePlacer(vol, 7, true, RestoreOptions{})
+
+	if _, err := placer.place("a.txt", strings.NewReader("restored"), nil, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	kept, err := os.ReadFile(filepath.Join(vol.Path, RestoreHistoryDirName, "run-7", "a.txt"))
+	if err != nil || string(kept) != "saved meanwhile" {
+		t.Fatalf("history = %q, %v", kept, err)
 	}
 }

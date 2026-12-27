@@ -272,6 +272,68 @@ func TestCLIRestoreFromAMachineKeepsAnEdit(t *testing.T) {
 	}
 }
 
+// TestCLIRestoreKeepsAFileSavedWhileItRuns: into an empty folder, so without
+// --in-place, a file saved there before the restore reaches its path moves to
+// the restore history.
+func TestCLIRestoreKeepsAFileSavedWhileItRuns(t *testing.T) {
+	m := newLaptopAndHub(t)
+	m.syncAndFree(map[string]string{"a.txt": "alpha", "zz.txt": "from the hub"})
+	m.onRequest(func(_ http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path == "/v1/sync/fetch" {
+			m.intercept.Store(nil)
+			writeTestFile(t, filepath.Join(m.pics, "zz.txt"), "saved meanwhile")
+		}
+		return false
+	})
+
+	m.lap("restore", "pics", "--from", "hub")
+
+	got := readFiles(t, m.pics)
+	if got["zz.txt"] != "from the hub" || !slices.Contains(slices.Collect(maps.Values(got)), "saved meanwhile") {
+		t.Fatalf("folder = %v", got)
+	}
+}
+
+// TestCLIRestoreThroughALinkToTheFolder: --to with a link to the folder is a
+// restore into the folder.
+func TestCLIRestoreThroughALinkToTheFolder(t *testing.T) {
+	m := newLaptopAndHub(t)
+	m.syncAndFree(map[string]string{"a.txt": "alpha"})
+	writeTestFile(t, filepath.Join(m.pics, "a.txt"), "written since")
+	link := filepath.Join(m.root, "link")
+	if err := os.Symlink(m.pics, link); err != nil {
+		t.Fatal(err)
+	}
+
+	out, _ := m.lapErr("restore", "pics", "--to", link)
+	wantContains(t, out, "is not empty")
+
+	s, err := store.Open(m.lapDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	vol, err := s.GetVolumeByName(t.Context(), "pics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock, err := s.LockOffload(vol.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, _ = m.lapErr("restore", "pics", "--to", link, "--in-place")
+	wantContains(t, out, "an offload or a restore of this folder is already running")
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	m.lap("restore", "pics", "--to", link, "--in-place")
+	got := readFiles(t, m.pics)
+	if got["a.txt"] != "alpha" || !slices.Contains(slices.Collect(maps.Values(got)), "written since") {
+		t.Fatalf("folder = %v", got)
+	}
+}
+
 // TestCLIRestoreFromAMachineThatRefuses: an older squirrel on the other machine
 // and a wrong token end the run before anything is written.
 func TestCLIRestoreFromAMachineThatRefuses(t *testing.T) {

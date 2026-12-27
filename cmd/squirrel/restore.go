@@ -47,7 +47,7 @@ func newRestoreCmd() *cobra.Command {
 	cmd.Flags().StringVar(&from, "from", "", "destination, or machine under [nodes], to pull from (default: the volume's only sync_to entry)")
 	cmd.Flags().StringVar(&to, "to", "", "local target path (default: the volume's declared path)")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "preview what the restore would fetch without transferring")
-	cmd.Flags().BoolVar(&inPlace, "in-place", false, "permit restore against a non-empty live vol.Path; overwritten files are moved to .squirrel-restore-history/run-<id>/")
+	cmd.Flags().BoolVar(&inPlace, "in-place", false, "permit restore against a non-empty live vol.Path")
 	return cmd
 }
 
