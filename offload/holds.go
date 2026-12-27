@@ -2,7 +2,6 @@ package offload
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 
 	"github.com/mbertschler/squirrel/store"
@@ -46,7 +45,15 @@ type Coverage struct {
 	Push *LastPush
 	// Sent are the runs in which the place pushed files here.
 	Sent map[int64]bool
+	// pushed has, per stay, whether a push to the place ran during it.
+	pushed map[stay]bool
 }
+
+// stay is the time a freed file was in the folder: from the run it first
+// appeared in to the run that freed it.
+type stay struct{ appeared, freed int64 }
+
+func stayOf(row store.FileRow) stay { return stay{row.FirstSeenRunID, row.StatusChangedRunID.Int64} }
 
 // Holds reports whether the place has the row's content, of origin node at run:
 // it sent it here, or the recorded coverage reaches it.
@@ -57,9 +64,28 @@ func (c Coverage) Holds(node, run int64, row store.FileRow) bool {
 	return c.Runs[node] >= run && (c.Push == nil || !c.Push.predates(row) && !c.Push.overlapped(row))
 }
 
-// HoldsFreed is Holds for a freed file. Its row says when it was freed, so the
-// last push has to have run after the file first appeared here.
+// HoldsFreed is Holds for a freed file: beside the coverage, a push to the place
+// has to have run while the file was in the folder. LoadPushed reads which did.
 func (c Coverage) HoldsFreed(node, run int64, row store.FileRow) bool {
-	row.StatusChangedRunID = sql.NullInt64{}
-	return c.Holds(node, run, row)
+	return c.Sent[row.FirstSeenRunID] || c.Runs[node] >= run && c.pushed[stayOf(row)]
+}
+
+// LoadPushed reads, for each of the freed rows, whether a push to target ran
+// during its stay, since the last reset of target.
+func (c *Coverage) LoadPushed(ctx context.Context, s *store.Store, volumeID int64, target string, to store.PushKind, freed []store.FileRow) error {
+	reset, err := s.LatestDestinationResetRunID(ctx, target)
+	if err != nil {
+		return err
+	}
+	c.pushed = map[stay]bool{}
+	for _, row := range freed {
+		key := stayOf(row)
+		if _, read := c.pushed[key]; read {
+			continue
+		}
+		if c.pushed[key], err = s.PushedBetween(ctx, volumeID, target, to, key.appeared, reset, key.freed); err != nil {
+			return fmt.Errorf("look for a push of freed files to %q: %w", target, err)
+		}
+	}
+	return nil
 }

@@ -84,7 +84,7 @@ func countVolume(ctx context.Context, s *store.Store, cfg *config.Config, vol *c
 		return Counts{}, err
 	}
 	freed := c.countRows(idx, places, self.ID)
-	if err := c.countFreed(ctx, s, cfg, vol, idx, places, freed); err != nil {
+	if err := c.countFreed(ctx, s, cfg, vol, volID, idx, places, freed); err != nil {
 		return Counts{}, err
 	}
 	if err := c.countUnheld(ctx, s, cfg, volID, refusal, idx); err != nil {
@@ -181,7 +181,7 @@ func (c *Counts) countRows(idx *offload.Index, places map[string]offload.Coverag
 // countFreed counts per destination and target the freed files it lacks. A
 // destination that keeps a record per file answers by its records, any other
 // place by its coverage.
-func (c *Counts) countFreed(ctx context.Context, s *store.Store, cfg *config.Config, vol *config.Volume, idx *offload.Index, places map[string]offload.Coverage, freed []store.FileRow) error {
+func (c *Counts) countFreed(ctx context.Context, s *store.Store, cfg *config.Config, vol *config.Volume, volID int64, idx *offload.Index, places map[string]offload.Coverage, freed []store.FileRow) error {
 	c.freed = map[string]int{}
 	if len(freed) == 0 {
 		return nil
@@ -203,6 +203,8 @@ func (c *Counts) countFreed(ctx context.Context, s *store.Store, cfg *config.Con
 			if recorded, err = s.ContentsRecordedOn(ctx, name, contents); err != nil {
 				return err
 			}
+		} else if err := coverage.LoadPushed(ctx, s, volID, name, store.PushKindFor(d != nil), freed); err != nil {
+			return err
 		}
 		for _, row := range freed {
 			held := recorded[row.ContentID]

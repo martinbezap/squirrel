@@ -3,6 +3,7 @@ package status
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -214,7 +215,7 @@ func (p presence) row(name string) store.FileRow {
 	return row
 }
 
-// free records the files as offloaded.
+// free records the files as offloaded and deletes them.
 func (p presence) free(names ...string) {
 	p.t.Helper()
 	ctx := context.Background()
@@ -225,6 +226,9 @@ func (p presence) free(names ...string) {
 	for _, name := range names {
 		if err := p.s.MarkOffloaded(ctx, p.vol.ID, name, p.row(name).ContentID, run); err != nil {
 			p.t.Fatalf("MarkOffloaded: %v", err)
+		}
+		if err := os.Remove(filepath.Join(p.root, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			p.t.Fatal(err)
 		}
 	}
 	if err := p.s.FinishRun(ctx, run, store.RunStatusSuccess, "", int64(len(names))); err != nil {
@@ -323,6 +327,56 @@ func TestMissingCountsFreedFilesAPlaceWithoutRecordsNeverGot(t *testing.T) {
 
 	p.cfg.Volumes["photos"].SyncTo = []string{"nas", "mirror", "laptop"}
 	p.wantRow("laptop", "behind", "3", LevelWarn)
+
+	p.push("laptop")
+	p.wantRow("laptop", "behind", "2", LevelOK)
+}
+
+// add writes new files into the folder and indexes them.
+func (p presence) add(names ...string) {
+	p.t.Helper()
+	for _, name := range names {
+		if err := os.WriteFile(filepath.Join(p.root, name), []byte(name), 0o644); err != nil {
+			p.t.Fatal(err)
+		}
+	}
+	p.index()
+}
+
+func TestMissingCountsFreedFilesThatWereGoneBeforeTheNextPush(t *testing.T) {
+	p := newPresence(t, "nas", "mirror")
+	p.cfg.Destinations["mirror"] = &config.Destination{Name: "mirror", Type: "kopia", Layout: config.LayoutMirror}
+	p.push("nas", "mirror")
+	p.add("d.txt", "e.txt")
+	p.free("d.txt", "e.txt")
+	p.add("f.txt")
+	p.push("nas", "mirror")
+	p.wantRow("nas", "behind", "2", LevelOK)
+	p.wantRow("mirror", "behind", "2", LevelOK)
+	p.wantUnheld(2, "d.txt")
+}
+
+func TestMissingCountsFreedFilesThatArrivedDuringThePush(t *testing.T) {
+	p := newPresence(t, "nas")
+	deliver, finishInbound := p.startInbound("phone")
+	deliver("new.jpg", "phone", 5)
+	finishPush := p.startPush("nas")
+	finishInbound()
+	finishPush()
+	p.free("new.jpg")
+	p.wantRow("nas", "behind", "1", LevelOK)
+}
+
+func TestMissingCountsFreedFilesAPlaceWithoutRecordsLostInAReset(t *testing.T) {
+	p := newPresence(t, "mirror")
+	p.cfg.Destinations["mirror"] = &config.Destination{Name: "mirror", Type: "kopia", Layout: config.LayoutMirror}
+	p.push("mirror")
+	p.free("a.txt", "b.txt")
+	if _, _, err := p.s.ResetDestination(context.Background(), "mirror"); err != nil {
+		t.Fatalf("ResetDestination: %v", err)
+	}
+	p.push("mirror")
+	p.wantRow("mirror", "behind", "2", LevelOK)
 }
 
 // A freed file the machine sent here counts as held there, like a present one.

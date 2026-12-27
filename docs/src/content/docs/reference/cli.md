@@ -328,10 +328,14 @@ machine has never seen), **diverged** (both), or **unknown**. `MISSING` counts:
   back after it, or arrived in a run that had not ended when it started. A file
   that the place sent here itself is not missing there.
 - A freed file that a destination in the config has no record of, or only a lost
-  one. A kopia repository and a machine keep no record per file, so their
-  coverage answers, as of when the file first appeared here. A destination added
-  after files were freed never gets them, so it reads `behind` with their number.
-  `behind` alone turns no light.
+  one. A kopia repository and a machine keep no record per file. They hold a
+  freed file when their recorded coverage reaches it and a successful sync of the
+  whole folder there, from this machine, ran while the file was here: it started
+  after the run that brought the file had ended, and before the run that freed
+  it. A sync from before a [`destination reset`](#squirrel-destination-reset)
+  doesn't count. A file that a machine sent here is not missing there. A
+  destination added after files were freed never gets them, so it reads `behind`
+  with their number. `behind` alone turns no light.
 
 A `MISSING` of `—` is not zero: it means nothing here records what that place
 holds, which is the normal reading for a machine that pushes *to* this one, and
@@ -348,8 +352,8 @@ line under the block, and holds the volume at amber:
 
 A destination holds a file when a verified record there counts for
 [`offload`](#squirrel-offload). A machine holds it when a sync of the whole
-folder there, from this machine, covers it. That is this machine's record of the
-sync, so a file deleted on the other machine since then still counts. A file on
+folder there, from this machine, ran while the file was here, as above. That is
+this machine's record of the sync, so a file deleted on the other machine since then still counts. A file on
 this machine with the same content counts too. A copy that
 [`verify ack`](#squirrel-verify-ack) accepted as lost doesn't, so the line stays
 until the file is back in the folder, or somewhere that holds it counts again.

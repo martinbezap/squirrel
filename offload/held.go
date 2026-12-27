@@ -59,7 +59,7 @@ func Unheld(ctx context.Context, s *store.Store, opts UnheldOptions) ([]UnheldFi
 	if len(freed) == 0 {
 		return nil, nil
 	}
-	held, err := loadHolders(ctx, s, opts, contents)
+	held, err := loadHolders(ctx, s, opts, freed, contents)
 	if err != nil {
 		return nil, err
 	}
@@ -95,7 +95,7 @@ type holders struct {
 	machines []Coverage
 }
 
-func loadHolders(ctx context.Context, s *store.Store, opts UnheldOptions, contents []int64) (holders, error) {
+func loadHolders(ctx context.Context, s *store.Store, opts UnheldOptions, freed []store.FileRow, contents []int64) (holders, error) {
 	h := holders{opts: opts, proofs: map[string]map[int64][][]string{}}
 	h.opts.KeyRefusal = orNoKeys(opts.KeyRefusal)
 	for name, d := range opts.Destinations {
@@ -111,7 +111,7 @@ func loadHolders(ctx context.Context, s *store.Store, opts UnheldOptions, conten
 		}
 	}
 	for _, name := range opts.Machines {
-		coverage, err := machineCoverage(ctx, s, opts.VolumeID, name)
+		coverage, err := machineCoverage(ctx, s, opts.VolumeID, name, freed)
 		if err != nil {
 			return holders{}, err
 		}
@@ -121,22 +121,18 @@ func loadHolders(ctx context.Context, s *store.Store, opts UnheldOptions, conten
 }
 
 // machineCoverage is what this machine's own records say the peer node covers.
-func machineCoverage(ctx context.Context, s *store.Store, volumeID int64, name string) (Coverage, error) {
+func machineCoverage(ctx context.Context, s *store.Store, volumeID int64, name string, freed []store.FileRow) (Coverage, error) {
 	components, err := s.ListDestinationRunIDs(ctx, volumeID, name)
 	if err != nil {
 		return Coverage{}, fmt.Errorf("load durability vector for %q: %w", name, err)
 	}
-	push, err := LoadLastPush(ctx, s, volumeID, name, store.PushToPeer)
-	if err != nil {
-		return Coverage{}, err
-	}
-	coverage := Coverage{Runs: map[int64]int64{}, Push: &push}
+	coverage := Coverage{Runs: map[int64]int64{}}
 	for _, c := range components {
 		if c.CountsAsProof(false) {
 			coverage.Runs[c.OriginNodeID] = c.OriginRunID
 		}
 	}
-	return coverage, nil
+	return coverage, coverage.LoadPushed(ctx, s, volumeID, name, store.PushToPeer, freed)
 }
 
 func (h holders) machine(node, run int64, row store.FileRow) bool {

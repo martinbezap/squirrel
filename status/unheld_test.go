@@ -119,6 +119,7 @@ func TestUnheldLeavesOutFilesFreedOnAMachinesWord(t *testing.T) {
 	p.free("a.txt", "b.txt")
 	p.wantUnheld(0, "")
 
+	p.push("nas")
 	p.cfg.Volumes["photos"].SyncTo = nil
 	p.wantUnheld(0, "")
 	delete(p.cfg.Nodes, "nas")
