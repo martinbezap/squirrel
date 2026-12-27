@@ -43,8 +43,11 @@ the indexed size and time, or starting with the indexed content, which for a
 file indexed as empty means still empty. A file that is missing or changed, after
 a lost disk, an older index or an interrupted restore, is left out before
 anything is sent, so the receiver keeps what it holds. The
-run ends **partial** and names it. Run `squirrel index <folder>` when you
-changed or deleted it on purpose, and
+run ends **partial** and names it, except for a file that is gone from the disk
+and whose indexed version the last successful sync to that machine carried: a
+warning counts those and names a few, and the run can end as a success. After
+`recover` or `db restore`, this exception waits for the next successful sync.
+Run `squirrel index <folder>` when you changed or deleted a file on purpose, and
 `squirrel restore <folder> --from <machine> --in-place` when it should be there.
 A folder without its `.squirrel-volume` marker, or with another folder's, is
 refused before the run begins.

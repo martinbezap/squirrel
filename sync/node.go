@@ -2,6 +2,7 @@ package sync
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
@@ -10,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"os"
 	"path"
@@ -148,6 +150,9 @@ type nodeSyncDriver struct {
 	// failed, so the run's failed-file list says why a path the final
 	// /verify still reports failing never landed.
 	uploadFailures map[string]uploadFailure
+	// gone names the files left out of the plan which are missing on disk and
+	// which the last successful sync to the machine carried.
+	gone []string
 	// durabilityAdvance is the present-set origin maxima captured before
 	// the transfer. phaseClose advances the peer's durability vector to
 	// exactly this snapshot, so a row committed between enumeration and
@@ -351,7 +356,7 @@ func (d *nodeSyncDriver) recordAlreadyCorrect(plan syncproto.PlanResponse) {
 	if err != nil {
 		return
 	}
-	if ac := present - int64(actionable) - d.report.Transfer.Errors; ac > 0 {
+	if ac := present - int64(actionable) - d.report.Transfer.Errors - int64(len(d.gone)); ac > 0 {
 		d.report.AlreadyCorrect = ac
 	}
 }
@@ -438,8 +443,9 @@ func (d *nodeSyncDriver) phasePlan() (syncproto.PlanResponse, error) {
 	if err != nil {
 		return syncproto.PlanResponse{}, fmt.Errorf("collect index entries: %w", err)
 	}
-	entries = slices.DeleteFunc(entries, d.leaveOut)
-	d.adviseOnLeftOut()
+	carried := d.carriedBefore()
+	entries = slices.DeleteFunc(entries, func(e syncproto.IndexEntry) bool { return d.leaveOut(e, carried) })
+	d.warnLeftOut()
 	d.planned = plannedContentByPath(entries)
 	return d.client.plan(d.ctx, syncproto.PlanRequest{
 		ReceiverRunID: d.receiverRunID,
@@ -447,30 +453,63 @@ func (d *nodeSyncDriver) phasePlan() (syncproto.PlanResponse, error) {
 	})
 }
 
-// adviseOnLeftOut says once what to do about the files leaveOut named.
-func (d *nodeSyncDriver) adviseOnLeftOut() {
-	if n := d.report.Transfer.Errors; n > 0 {
-		d.report.Warnings = append(d.report.Warnings, fmt.Sprintf("%d file(s) were not sent to %[3]s: run `squirrel index %[2]s` if you changed or deleted them on purpose, "+
-			"or `squirrel restore %[2]s --from %[3]s --in-place` if they should be there", n, d.vol.Name, d.node.Name))
+// warnLeftOut says once what to do about the files leaveOut kept back, and
+// names those which it didn't list as failed.
+func (d *nodeSyncDriver) warnLeftOut() {
+	n := d.report.Transfer.Errors + int64(len(d.gone))
+	if n == 0 {
+		return
+	}
+	var gone string
+	if len(d.gone) > 0 {
+		gone = fmt.Sprintf(" (%d gone from this disk since a sync carried them, such as %s)", len(d.gone), firstNames(d.gone))
+	}
+	d.report.Warnings = append(d.report.Warnings, fmt.Sprintf("%d file(s) were not sent to %[3]s%[4]s: run `squirrel index %[2]s` if you changed or deleted them on purpose, "+
+		"or `squirrel restore %[2]s --from %[3]s --in-place` if they should be there", n, d.vol.Name, d.node.Name, gone))
+}
+
+// carriedBefore returns a test for whether the last successful sync to this
+// machine carried the indexed version at a path. It says no where that can't be
+// read, and where the index has no proof about the machine, as after installing
+// an older copy: the machine may then hold a newer version.
+func (d *nodeSyncDriver) carriedBefore() func(rel string) bool {
+	proof, proofErr := d.store.ListDestinationRunIDs(d.ctx, d.volID, d.node.Name)
+	pushed, pushedErr := d.store.LastSuccessfulWholeVolumePushRunID(d.ctx, d.volID, d.node.Name, store.PushToPeer)
+	unended, unendedErr := d.store.ListRunsUnendedAtStart(d.ctx, d.volID, pushed)
+	proven := slices.ContainsFunc(proof, func(c store.DestinationRunID) bool { return c.CountsAsProof(false) })
+	usable := errors.Join(proofErr, pushedErr, unendedErr) == nil && proven
+	return func(rel string) bool {
+		if !usable {
+			return false
+		}
+		row, err := d.store.GetByPath(d.ctx, d.volID, rel)
+		changed := cmp.Or(row.StatusChangedRunID.Int64, row.FirstSeenRunID)
+		return err == nil && changed <= pushed && !unended[changed]
 	}
 }
 
 // leaveOut reports whether this disk can't deliver e: no regular file there
 // has the indexed size and time, or starts with the indexed bytes, where no
-// bytes match an empty file alone. It names such a file as failed, and the
-// receiver keeps what it holds at the path.
-func (d *nodeSyncDriver) leaveOut(e syncproto.IndexEntry) bool {
+// bytes match an empty file alone. The receiver keeps what it holds at the path
+// of such a file. A missing one which carried knows goes to gone; any other is
+// named as failed.
+func (d *nodeSyncDriver) leaveOut(e syncproto.IndexEntry, carried func(rel string) bool) bool {
 	if d.ctx.Err() != nil {
 		return true
 	}
 	abs := filepath.Join(d.vol.Path, e.Path)
-	if fi, err := os.Lstat(abs); err == nil && fi.Mode().IsRegular() {
+	fi, err := os.Lstat(abs)
+	if err == nil && fi.Mode().IsRegular() {
 		if fi.Size() == e.SizeBytes && fi.ModTime().UnixNano() == e.MtimeNs {
 			return false
 		}
 		if digest, err := hashLocalPrefix(abs, e.SizeBytes); err == nil && hex.EncodeToString(digest) == e.Blake3Hex && (e.SizeBytes > 0 || fi.Size() == 0) {
 			return false
 		}
+	}
+	if errors.Is(err, fs.ErrNotExist) && carried(e.Path) {
+		d.gone = append(d.gone, e.Path)
+		return true
 	}
 	recordRestoreFailure(d.report, e.Path, errors.New("not sent, this disk doesn't hold it as indexed"))
 	return true

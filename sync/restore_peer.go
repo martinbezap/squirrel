@@ -181,14 +181,18 @@ func (pr *peerRestore) selectFiles(ctx context.Context, rep *Report, listed []li
 // warnFiles adds a warning about rels, if there are any. format takes the
 // other side's name, their number and the first few of them.
 func warnFiles(rep *Report, rels []string, format string) {
-	if len(rels) == 0 {
-		return
+	if len(rels) > 0 {
+		rep.Warnings = append(rep.Warnings, fmt.Sprintf(format, rep.Destination, len(rels), firstNames(rels)))
 	}
+}
+
+// firstNames is the first few of rels, quoted.
+func firstNames(rels []string) string {
 	var names []string
 	for _, rel := range rels[:min(len(rels), filesNamedInWarning)] {
 		names = append(names, fmt.Sprintf("%q", rel))
 	}
-	rep.Warnings = append(rep.Warnings, fmt.Sprintf(format, rep.Destination, len(rels), strings.Join(names, ", ")))
+	return strings.Join(names, ", ")
 }
 
 // fetchAll places each wanted file that isn't on disk already. A failure costs
