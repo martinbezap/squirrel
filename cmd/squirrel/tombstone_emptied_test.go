@@ -330,7 +330,7 @@ func TestCLIClearAlarmEndsTheFailedCheckOfAnEmptiedPlace(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			p := edited(t)
 			p.loseADeletedFile(t)
-			p.run(t, "tombstone", p.volume, ".")
+			wantContains(t, p.run(t, "tombstone", p.volume, "."), p.name+alarmStays)
 			wantContains(t, p.status(t), "overall: red")
 			checked := p.checkedAt(t)
 
