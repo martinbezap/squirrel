@@ -74,8 +74,10 @@ func (m *runsModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		m.resizeColumns()
+		// A terminal narrower than the table wraps each of its lines.
+		wraps := 1 + max(lipgloss.Width(m.table.View())-1, 0)/max(msg.Width-2, 1)
 		// Leave room for header, filter line, footer.
-		h := (msg.Height - 8) / m.linesPerTableLine()
+		h := (msg.Height - 8) / wraps
 		if h < 5 {
 			h = 5
 		}
@@ -156,18 +158,8 @@ func (m *runsModel) View() string {
 		return m.renderDetail(*m.selectedDetail)
 	}
 	header := styleHeader.Render("Runs") + "  " + m.renderFilterChips() + m.renderFoldChip()
-	page := header + "\n" + m.table.View() + "\n"
-	if m.indexRestore != "" {
-		page += styleMuted.Render(m.indexRestore) + "\n"
-	}
-	return page + styleMuted.Render("i index · s sync · a audit · r restore · A all · f fold · enter detail")
-}
-
-// linesPerTableLine is how many screen lines each line of the table takes, more
-// than one on a terminal narrower than the table.
-func (m *runsModel) linesPerTableLine() int {
-	room := max(m.width-2, 1)
-	return max((lipgloss.Width(m.table.View())+room-1)/room, 1)
+	return header + "\n" + m.table.View() + "\n" +
+		styleMuted.Render(m.indexRestore+"i index · s sync · a audit · r restore · A all · f fold · enter detail")
 }
 
 // renderFoldChip notes how many no-op rows the fold is hiding, so a folded

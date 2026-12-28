@@ -41,8 +41,9 @@ func backupLabel(note string) string {
 	return "the backup file " + m[1] + ", from " + m[3]
 }
 
-// IndexRestoreLine says which backup the index was last restored from, fit for
-// a terminal. It is empty for an index which never was.
+// IndexRestoreLine says which backup the index was last restored from, as a line
+// of its own which is fit for a terminal. It is empty for an index which never
+// was.
 func IndexRestoreLine(ctx context.Context, s *store.Store) (string, error) {
 	entry, err := s.LatestIndexRestore(ctx)
 	if store.IsNotFound(err) {
@@ -51,7 +52,7 @@ func IndexRestoreLine(ctx context.Context, s *store.Store) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("look up the index restore: %w", err)
 	}
-	return fmt.Sprintf("index restored from %s (run %d on %s)",
+	return fmt.Sprintf("index restored from %s (run %d on %s)\n",
 		Printable(backupLabel(entry.Note.String)), entry.RunID, time.Unix(0, entry.AtNs).UTC().Format(dayLayout)), nil
 }
 

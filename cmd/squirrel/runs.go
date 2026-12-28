@@ -91,7 +91,7 @@ func runRuns(cmd *cobra.Command, volumeName string, limit int, onlyFailed, onlyC
 func printIndexRestore(cmd *cobra.Command, s *store.Store) error {
 	line, err := sync.IndexRestoreLine(cmd.Context(), s)
 	if line != "" {
-		fmt.Fprintf(cmd.OutOrStdout(), "\n%s\n", line)
+		fmt.Fprint(cmd.OutOrStdout(), "\n"+line)
 	}
 	return err
 }
