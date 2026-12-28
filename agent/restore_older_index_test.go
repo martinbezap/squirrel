@@ -118,6 +118,44 @@ func TestRestoreAfterAnOlderIndexBringsBackAFileIndexedAsMissing(t *testing.T) {
 	requireContent(t, text, "draft B, the newest")
 }
 
+// TestRestoreAfterAnOlderIndexToAFolderAsksTheVolumeForAMissingFile pins that
+// --to asks the volume's folder whether a file recorded as missing is gone:
+// another file at its path in the target is named, and the file which an earlier
+// restore put there is already correct.
+func TestRestoreAfterAnOlderIndexToAFolderAsksTheVolumeForAMissingFile(t *testing.T) {
+	p := newDroppedPair(t)
+	p.indexAndPush(t, map[string]string{"text": "draft A", "keep": "kept"})
+	older := p.backUpIndex(t)
+	p.indexAndPush(t, map[string]string{"text": "draft B, the newest"})
+	p.installOlderIndex(t, older)
+	remove(t, filepath.Join(p.laptopVol.Path, "text"))
+	p.indexLaptop(t)
+	target := t.TempDir()
+	inTarget := filepath.Join(target, "text")
+	writeFile(t, inTarget, "a file of its own")
+	restore := func(dryRun bool) (squirrelsync.Report, error) {
+		return squirrelsync.RestoreFromNode(context.Background(), p.laptop, p.laptopVol, p.node,
+			squirrelsync.RestoreOptions{ToPath: target, DryRun: dryRun})
+	}
+
+	for _, dryRun := range []bool{true, false} {
+		rep, err := restore(dryRun)
+		if err == nil || rep.Status != store.RunStatusPartial || len(rep.Transfer.FailedFiles) != 1 || rep.Transfer.FailedFiles[0].Object != "text" {
+			t.Fatalf("restore with dry run %v = (%q, %+v, %v), want partial with text failed", dryRun, rep.Status, rep.Transfer, err)
+		}
+		requireContent(t, inTarget, "a file of its own")
+	}
+
+	remove(t, inTarget)
+	for range 2 {
+		rep, err := restore(false)
+		if err != nil || len(rep.Warnings) != 0 {
+			t.Fatalf("restore = (%+v, %q, %v), want no warning", rep.Transfer, rep.Warnings, err)
+		}
+		requireContent(t, inTarget, "draft B, the newest")
+	}
+}
+
 // TestRestoreAfterAnOlderIndexKeepsAFileWrittenAgain pins that a file which is
 // on the disk again after an index run recorded it as missing is left as it is,
 // whether that run was before the backup or after the install.

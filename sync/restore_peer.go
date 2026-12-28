@@ -200,7 +200,7 @@ func (pr *peerRestore) selectFiles(ctx context.Context, rep *Report, listed []li
 // runs below the run of the install which it doesn't have. It counts its own
 // runs on from the clock, so a change indexed since is later than all of them.
 // A path recorded as missing holds no version to keep where it is gone from the
-// disk: the hub's then counts if the path's version was first seen before that
+// volume's folder: the hub's then counts if the path's version was first seen before that
 // sync and the index has never seen the hub's content.
 func (pr *peerRestore) lostByIndex(ctx context.Context, f listedFile) (bool, error) {
 	if f.runID == 0 || f.runID >= pr.installRun {
@@ -210,7 +210,7 @@ func (pr *peerRestore) lostByIndex(ctx context.Context, f listedFile) (bool, err
 		return false, err
 	}
 	row, err := pr.store.GetByPath(ctx, pr.run.volID, f.rel)
-	_, onDisk := os.Lstat(pr.placer.path(f.rel))
+	_, onDisk := os.Lstat(filepath.Join(pr.vol.Path, filepath.FromSlash(f.rel)))
 	if store.IsNotFound(err) {
 		return true, nil
 	}
