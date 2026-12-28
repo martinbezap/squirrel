@@ -264,7 +264,8 @@ counted from the volume's first sync there where that is later:
 ```
 
 The same holds for a machine under `[nodes]` on whose word files were
-offloaded, counted from the first `offload` that offloaded one. An
+offloaded, counted from the first `offload` that offloaded one it is not
+recorded to have lost. An
 [offloaded file it lost](/squirrel/guides/verification/#a-machine-lost-an-offloaded-file)
 turns the volume red, and the line under the grid names the file.
 

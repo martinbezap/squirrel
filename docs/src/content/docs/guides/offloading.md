@@ -126,7 +126,7 @@ warns when a destination would turn amber sooner than its next check is due.
 A machine takes both times from `[agent]` or the defaults. Its check
 [asks it for each file offloaded on its word](/squirrel/guides/verification/#a-machine-lost-an-offloaded-file),
 and its time counts from the last successful check, or from the first `offload`
-that offloaded one.
+that offloaded one it is not recorded to have lost.
 
 A check is successful when the pass succeeded and left nothing `unchecked`. That
 doesn't mean every byte was read. A pass over a
