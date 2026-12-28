@@ -501,9 +501,10 @@ output, it changes nothing and says so. Run `squirrel verify <destination>`,
 read what it names, then `squirrel verify clear-alarm <destination>` again.
 
 While every object and pack recorded on the destination is a loss whose alarm was
-cleared, a `verify` passes but confirms nothing, and `status` stays amber. It turns green
-once a pass confirms something there again: a copy that is back, or one that a
-sync has written since.
+cleared, a `verify` passes but confirms nothing: it counts as no check and ends no
+failed one. After a `verify clear-alarm`, `status` therefore stays amber until a
+pass confirms something there again: a copy that is back, or one that a sync has
+written since.
 
 A volume that holds a lost content, or held it once, keeps its evidence on that
 destination at `presence+size`, and its syncs go on saying how many contents have
@@ -596,7 +597,9 @@ To leave it lost, run `squirrel verify clear-alarm <machine>`. It ends the alarm
 files that a finished pass has reported, and later passes name them without
 failing. A file that is here or on the machine again starts over: losing it
 raises the alarm again. For offloaded files that are gone for good, their
-[tombstones](/squirrel/reference/cli/#squirrel-tombstone) end the alarm too.
+[tombstones](/squirrel/reference/cli/#squirrel-tombstone) end the alarm too, also
+where the machine holds no file any more. A pass that then finds none of them
+counts as no check.
 
 `status` doesn't see that the machine lost a file which is still on this one:
 `offload` asks about it and keeps it.

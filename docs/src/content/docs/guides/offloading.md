@@ -128,8 +128,9 @@ A machine takes both times from `[agent]` or the defaults. Its check
 and its time counts from the last successful check, or from the first `offload`
 that offloaded one it is not recorded to have lost.
 
-A check is successful when the pass succeeded and left nothing `unchecked`. That
-doesn't mean every byte was read. A pass over a
+A check is successful when the pass succeeded, left nothing `unchecked` and did
+more than name losses already cleared or accepted. That doesn't mean every byte
+was read. A pass over a
 [mirror](/squirrel/guides/verification/#mirrors) compares every copy's size and
 modification time, and on a local disk reads about a tenth of the bytes, so
 damage that keeps size and time can take about ten checks to show. On sftp, a

@@ -487,8 +487,10 @@ A [`sync`](#squirrel-sync) latches the same alarm when it
 A lost object or pack whose alarm
 [`verify clear-alarm`](#squirrel-verify-clear-alarm) or a
 [tombstone](#squirrel-tombstone) ended is named on each pass
-and counted as `still_lost`, without failing it. While that is every object and pack recorded there,
-[`status`](#squirrel-status) stays amber.
+and counted as `still_lost`, without failing it. While that is every object and
+pack recorded there, or every file a machine is asked about, the pass counts as
+no check. On a destination it ends no failed one either, so
+[`status`](#squirrel-status) stays amber after a `verify clear-alarm`.
 
 ### squirrel verify clear-alarm
 
