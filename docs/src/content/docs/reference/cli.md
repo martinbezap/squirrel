@@ -648,19 +648,21 @@ nothing else:
 - each loss there is accepted. A lost copy, object or file counts once a file
   with that content has a tombstone and none with it, in any folder of any
   volume, is on disk or offloaded without one. A lost pack counts once each file
-  in it does;
+  in it does. So a lost old version of a file, which no file holds any more and
+  which never had a tombstone, keeps the alarm;
 - a finished `verify` has reported each of these losses;
 - the last `verify` of the place ran to its end, checked every file and lacked no
   key;
 - no [`destination reset`](#squirrel-destination-reset) came after the alarm;
-- on a destination, a check has confirmed at least one copy that is still there,
-  and none has lost its proof for another reason.
+- on a destination, a check has confirmed at least one of the copies still there,
+  unless none is left, and none has lost its proof for another reason.
 
 The alarm then ends as [`verify clear-alarm`](#squirrel-verify-clear-alarm) ends
 it, over the same losses and with an `alarm-clear` audit entry in your name, and
-`status` drops the failed `verify`. A tombstone is no check: a place without a
-successful `verify` for longer than `verify_warn_after` still reads amber for the
-offloaded files it holds until one. Otherwise the alarm stands, and the command names `verify clear-alarm`.
+`status` drops the failed `verify`, also where nothing is left at the place. A
+tombstone is no check: a place without a successful `verify` for longer than
+`verify_warn_after` still reads amber for the offloaded files it holds until one.
+Otherwise the alarm stands, and the command names `verify clear-alarm`.
 Where the place records a loss that no `verify` has named yet, it names that
 `verify` first.
 

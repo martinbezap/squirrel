@@ -62,17 +62,6 @@ func TestCLITombstoneEndsAnAlarmThatALaterCheckKept(t *testing.T) {
 	m.wantGreen(t)
 }
 
-// A destination without a single proven copy keeps its alarm: a check there
-// could confirm nothing.
-func TestCLITombstoneKeepsTheAlarmOfADestinationThatLostEverything(t *testing.T) {
-	m := setupMirrorCLI(t, map[string]string{"a.txt": "hello"})
-	m.offload(t)
-	m.loseCopy(t)
-
-	wantContains(t, m.run(t, "tombstone", "pics", "a.txt"), "usb"+alarmStays)
-	m.wantRed(t)
-}
-
 // A lost pack is accepted only once each file it holds is: one that is still on
 // disk keeps the alarm. The files are indexed one by one, which fixes the order
 // of their contents: the one on disk sits between the two that are accepted, so

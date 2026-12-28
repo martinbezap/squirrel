@@ -504,7 +504,8 @@ While every object and pack recorded on the destination is a loss whose alarm wa
 cleared, a `verify` passes but confirms nothing: it counts as no check and ends no
 failed one. After a `verify clear-alarm`, `status` therefore stays amber until a
 pass confirms something there again: a copy that is back, or one that a sync has
-written since.
+written since. Where tombstones ended the alarm, they dropped the failed `verify`
+too, and `status` is green.
 
 A volume that holds a lost content, or held it once, keeps its evidence on that
 destination at `presence+size`, and its syncs go on saying how many contents have
