@@ -89,14 +89,11 @@ func runRuns(cmd *cobra.Command, volumeName string, limit int, onlyFailed, onlyC
 // printIndexRestore names, beneath the runs listing, the backup the index was
 // last restored from.
 func printIndexRestore(cmd *cobra.Command, s *store.Store) error {
-	entry, err := s.LatestIndexRestore(cmd.Context())
-	if err == nil {
-		fmt.Fprintf(cmd.OutOrStdout(), "\nindex restored from %s (run %d on %s)\n",
-			sync.Printable(backupLabel(entry.Note.String)), entry.RunID, time.Unix(0, entry.AtNs).UTC().Format(dayLayout))
-	} else if !store.IsNotFound(err) {
-		return fmt.Errorf("look up the index restore: %w", err)
+	line, err := sync.IndexRestoreLine(cmd.Context(), s)
+	if line != "" {
+		fmt.Fprintf(cmd.OutOrStdout(), "\n%s\n", line)
 	}
-	return nil
+	return err
 }
 
 // printContestedReminder surfaces standing contested freezes beneath the

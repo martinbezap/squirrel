@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/sync"
 )
 
@@ -189,7 +191,9 @@ func TestRunsPrintsTheBackupNameWithoutControlCharacters(t *testing.T) {
 	wantContains(t, runCLI(t, "--config", m.cfgPath, "runs"), "index restored from the backup file copy [31m .db (run ")
 }
 
-func TestBackupLabel(t *testing.T) {
+// TestIndexRestoreLineNamesTheBackup: the line reads the note which `squirrel
+// recover` writes, and shows any other one whole.
+func TestIndexRestoreLineNamesTheBackup(t *testing.T) {
 	recovered := func(snapshot string, takenAt time.Time) string {
 		return recoveryNote(recoverPlan{
 			chosen: sync.IndexSnapshot{Volume: "docs", Name: snapshot, TakenAt: takenAt},
@@ -209,8 +213,37 @@ func TestBackupLabel(t *testing.T) {
 			"the backup file copy taken_at=2026-12-21T00:00:00Z volume=a destination=b"},
 		{"a note of another shape", "copied by hand", "the backup file copied by hand"},
 	} {
-		if got := backupLabel(c.note); got != c.want {
-			t.Errorf("%s: backupLabel(%q) = %q, want %q", c.name, c.note, got, c.want)
+		if got := indexRestoreLine(t, c.note); !strings.HasPrefix(got, "index restored from "+c.want+" (run ") {
+			t.Errorf("%s: line for %q = %q, want it to name %q", c.name, c.note, got, c.want)
 		}
 	}
+}
+
+// indexRestoreLine is the line about the index installed with note.
+func indexRestoreLine(t *testing.T, note string) string {
+	t.Helper()
+	ctx := context.Background()
+	dir := t.TempDir()
+	backup, installed := filepath.Join(dir, "backup.db"), filepath.Join(dir, "installed.db")
+	s, err := store.Open(filepath.Join(dir, "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	if err := s.Backup(ctx, backup); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.PrepareSnapshotInstall(ctx, backup, installed, note); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := store.Open(installed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = restored.Close() }()
+	line, err := sync.IndexRestoreLine(ctx, restored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return line
 }
