@@ -233,6 +233,27 @@ func TestVerifyHistoryOfAPassWithOnlyAcknowledgedLosses(t *testing.T) {
 	wantStanding(t, s, "")
 }
 
+// A pass over a machine that held none of the files it was asked about dates no
+// check, and ends what stands as a pass that succeeds does.
+func TestVerifyHistoryOfAMachinePassThatHeldNothing(t *testing.T) {
+	s := openTestStore(t)
+	const asked = "objects=0 packs=0 unchecked=0 paths=0 offloaded=2 offloaded_missing=0 still_lost="
+	recordVerifyPass(t, s, "disk", recordedPass{lostObject, RunStatusPartial})
+	recordVerifyPass(t, s, "disk", recordedPass{asked + "2", RunStatusSuccess})
+
+	wantStanding(t, s, "")
+	history, err := s.VerifyHistory(context.Background())
+	if err != nil || len(history.Checked) != 0 {
+		t.Fatalf("checked = %v, %v; want no successful check", history.Checked, err)
+	}
+
+	recordVerifyPass(t, s, "disk", recordedPass{asked + "1", RunStatusSuccess})
+	history, err = s.VerifyHistory(context.Background())
+	if err != nil || history.Checked["disk"] == 0 {
+		t.Fatalf("checked = %v, %v; want the pass that found a file held", history.Checked, err)
+	}
+}
+
 // Destinations whose names share a prefix answer only for themselves.
 func TestStandingVerifyFailuresKeepsDestinationsApart(t *testing.T) {
 	s := openTestStore(t)

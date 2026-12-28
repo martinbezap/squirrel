@@ -1,0 +1,206 @@
+package main
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/mbertschler/squirrel/store"
+)
+
+// overdueSoon turns a place amber once a freed file has relied on it for a
+// second without a check, the shortest time the config takes.
+const overdueSoon = "\n[agent]\nverify_warn_after = \"1s\"\n"
+
+// emptiedPlace is a destination or machine that held nothing but two offloaded
+// files of volume, and lost both.
+type emptiedPlace struct {
+	name, config, db, volume, dir string
+	files                         [2]string
+	// held are the files at the place that hold the two.
+	held    []string
+	putBack func(t *testing.T)
+	// loseNew takes away what a later sync brought of dir's new.txt.
+	loseNew func(t *testing.T)
+}
+
+// setAside takes paths away and returns what puts them back, with the size and
+// time they had.
+func setAside(t *testing.T, paths ...string) (putBack func(t *testing.T)) {
+	t.Helper()
+	aside := t.TempDir()
+	move := func(t *testing.T, back bool) {
+		t.Helper()
+		for i, path := range paths {
+			from, to := path, filepath.Join(aside, strconv.Itoa(i))
+			if back {
+				from, to = to, from
+			}
+			if err := os.Rename(from, to); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	move(t, false)
+	return func(t *testing.T) { move(t, true) }
+}
+
+func emptiedMirror(t *testing.T) emptiedPlace {
+	m := setupMirrorCLI(t, map[string]string{"one.txt": "first", "two.txt": "second"})
+	m.run(t, "offload", "pics", "one.txt", "two.txt")
+	held := []string{filepath.Join(m.mirror, "pics", "one.txt"), filepath.Join(m.mirror, "pics", "two.txt")}
+	writeTestFile(t, m.config, string(readTestFile(t, m.config))+overdueSoon)
+	return emptiedPlace{
+		name: "usb", config: m.config, db: filepath.Join(filepath.Dir(m.config), "index.db"),
+		volume: "pics", dir: m.volume, files: [2]string{"one.txt", "two.txt"},
+		held: held, putBack: setAside(t, held...),
+		loseNew: func(t *testing.T) { removeAll(t, filepath.Join(m.mirror, "pics"), "new.txt") },
+	}
+}
+
+func emptiedPacked(t *testing.T) emptiedPlace {
+	m := newMachine(t, "layout = \"packed\"\nencrypted = false\n", "docs")
+	m.indexAndSync(t, "--init")
+	runCLI(t, "--config", m.cfgPath, "verify", "backup")
+	runCLI(t, "--config", m.cfgPath, "offload", "docs", ".")
+	pack := onlyPack(t, m.dest)
+	putBack := setAside(t, pack)
+	writeTestFile(t, m.cfgPath, string(readTestFile(t, m.cfgPath))+overdueSoon)
+	return emptiedPlace{
+		name: "backup", config: m.cfgPath, db: filepath.Join(m.home, "index.db"),
+		volume: "docs", dir: m.path("docs"), files: [2]string{"a.txt", "sub/b.txt"},
+		held: []string{pack}, putBack: putBack,
+		loseNew: func(t *testing.T) {
+			added := onlyPack(t, m.dest)
+			removeAll(t, filepath.Dir(added), filepath.Base(added))
+		},
+	}
+}
+
+func emptiedMachine(t *testing.T) emptiedPlace {
+	f := newHubFixture(t)
+	f.free("one.txt", "two.txt")
+	held := []string{filepath.Join(f.hubs, "one.txt"), filepath.Join(f.hubs, "two.txt")}
+	writeTestFile(t, f.configPath, string(readTestFile(t, f.configPath))+overdueSoon)
+	return emptiedPlace{
+		name: "nas", config: f.configPath, db: filepath.Join(filepath.Dir(f.configPath), "index.db"),
+		volume: "pics", dir: f.laptop, files: [2]string{"one.txt", "two.txt"},
+		held: held, putBack: setAside(t, held...),
+		loseNew: func(t *testing.T) {
+			f.run("offload", "pics", "new.txt")
+			f.hubRemoves("new.txt")
+		},
+	}
+}
+
+func (p emptiedPlace) run(t *testing.T, args ...string) string {
+	t.Helper()
+	return runCLI(t, append([]string{"--config", p.config}, args...)...)
+}
+
+func (p emptiedPlace) status(t *testing.T) string {
+	t.Helper()
+	isolateConfig(t)
+	out, _ := runAnyway([]string{"--config", p.config, "status"})
+	return out
+}
+
+// checkedAt is when the last check of the place that counts started, or zero.
+func (p emptiedPlace) checkedAt(t *testing.T) int64 {
+	t.Helper()
+	s, err := store.Open(p.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	history, err := s.VerifyHistory(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return history.Checked[p.name]
+}
+
+// foundLost runs a verify of the place that finds a loss, after which status is
+// red.
+func (p emptiedPlace) foundLost(t *testing.T) {
+	t.Helper()
+	_, _ = runCLIExpectErr(t, "--config", p.config, "verify", p.name)
+	wantContains(t, p.status(t), "overall: red")
+}
+
+// wantRefused puts a file with the content of the first one the place lost into
+// the folder, which offload keeps and status doesn't call safe, and takes it
+// out again.
+func (p emptiedPlace) wantRefused(t *testing.T, content []byte) {
+	t.Helper()
+	copyOfLost := filepath.Join(p.dir, "again.txt")
+	writeTestFile(t, copyOfLost, string(content))
+	p.run(t, "index", p.volume)
+	wantContains(t, p.run(t, "offload", p.volume, "again.txt", "--dry-run"), "offloaded=0 not_durable=1")
+	requireLacks(t, p.status(t), "overall: green")
+	if err := os.Remove(copyOfLost); err != nil {
+		t.Fatal(err)
+	}
+	p.run(t, "index", p.volume)
+}
+
+// The tombstones of everything a place lost end its alarm also where it has
+// nothing left, and status stays green through the next check, which confirms
+// nothing and so dates none. Offload takes the place for no copy. A copy that
+// comes back and is lost again turns status red again, and so does the loss of
+// what a later sync brings.
+func TestCLITombstoneEndsTheAlarmOfAPlaceThatLostEverything(t *testing.T) {
+	contents := map[string]string{"mirror": "first", "packed": "docs alpha", "machine": "content of one.txt"}
+	for kind, empty := range map[string]func(*testing.T) emptiedPlace{
+		"mirror": emptiedMirror, "packed": emptiedPacked, "machine": emptiedMachine,
+	} {
+		t.Run(kind, func(t *testing.T) {
+			p := empty(t)
+			time.Sleep(1100 * time.Millisecond)
+			p.foundLost(t)
+			checked := p.checkedAt(t)
+
+			wantContains(t, p.run(t, "tombstone", p.volume, p.files[0]), p.name+alarmStays)
+			wantContains(t, p.status(t), "overall: red")
+			wantContains(t, p.run(t, "tombstone", p.volume, p.files[1]), p.name+alarmEnded)
+			wantContains(t, p.status(t), "overall: green")
+			p.wantRefused(t, []byte(contents[kind]))
+
+			p.run(t, "verify", p.name)
+			wantContains(t, p.status(t), "overall: green")
+			if got := p.checkedAt(t); got != checked {
+				t.Errorf("the pass over the empty place is dated as a check: %d, want %d", got, checked)
+			}
+			p.wantRefused(t, []byte(contents[kind]))
+
+			p.putBack(t)
+			p.run(t, "verify", p.name)
+			wantContains(t, p.status(t), "overall: green")
+			removeAll(t, filepath.Dir(p.held[0]), filepath.Base(p.held[0]))
+			p.foundLost(t)
+			p.run(t, "tombstone", p.volume, ".")
+			wantContains(t, p.status(t), "overall: green")
+
+			writeTestFile(t, filepath.Join(p.dir, "new.txt"), "new")
+			p.run(t, "index", p.volume)
+			p.run(t, "sync", p.volume)
+			p.loseNew(t)
+			p.foundLost(t)
+		})
+	}
+}
+
+// A file that is still in the folder keeps the alarm of a place that lost it
+// with everything else.
+func TestCLITombstoneKeepsTheAlarmOfAnEmptiedPlaceForAFileOnDisk(t *testing.T) {
+	m := setupMirrorCLI(t, map[string]string{"a.txt": "hello", "kept.txt": "kept"})
+	m.offload(t)
+	removeAll(t, filepath.Join(m.mirror, "pics"), "a.txt", "kept.txt")
+	_, _ = runCLIExpectErr(t, "--config", m.config, "verify", "usb")
+
+	wantContains(t, m.run(t, "tombstone", "pics", "a.txt"), "usb"+alarmStays)
+	m.wantRed(t)
+}

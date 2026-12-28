@@ -18,6 +18,10 @@ const currentFreedLoss = `EXISTS (SELECT 1 FROM files f
 	WHERE f.folder_id = freed_losses.folder_id AND f.name = freed_losses.name AND f.content_id = freed_losses.content_id
 	  AND f.status = 'offloaded' AND f.status_changed_run_id = freed_losses.freed_run_id)`
 
+// notLostThere is true for a files row f with no loss on record at machine ?3.
+const notLostThere = `NOT EXISTS (SELECT 1 FROM freed_losses l WHERE l.machine = ?3 AND l.folder_id = f.folder_id
+	AND l.name = f.name AND l.content_id = f.content_id AND l.freed_run_id = f.status_changed_run_id)`
+
 // openFreedLosses keeps the current records of machine ?1 that nobody
 // acknowledged.
 const openFreedLosses = `machine = ?1 AND loss_acknowledged_at_ns IS NULL AND ` + currentFreedLoss
@@ -81,10 +85,10 @@ func (s *Store) ListFilesFreedOn(ctx context.Context, machine string) ([]FreedOn
 }
 
 // FreedOnWordSince returns when the earliest offload ran that freed, on
-// machine's word, a file of the volume which is still offloaded. It returns
-// sql.ErrNoRows (IsNotFound) when there is none. The oldest offload is asked
-// alone first: its files are most often still offloaded, and one of them ends
-// the search.
+// machine's word, a file of the volume which is still offloaded and has no loss
+// on record there. It returns sql.ErrNoRows (IsNotFound) when there is none.
+// The oldest offload is asked alone first: its files are most often still
+// offloaded, and one of them ends the search.
 func (s *Store) FreedOnWordSince(ctx context.Context, volumeID int64, machine string) (int64, error) {
 	runs, err := s.offloadRunsRequiring(ctx, machine)
 	if err != nil {
@@ -100,13 +104,15 @@ func (s *Store) FreedOnWordSince(ctx context.Context, volumeID int64, machine st
 			WHERE r.id = (SELECT id FROM runs WHERE volume_id = ?1 AND id IN (SELECT value FROM json_each(?2))
 			              ORDER BY started_at_ns LIMIT 1)
 			  AND EXISTS (SELECT 1 FROM files f CROSS JOIN folders fo ON fo.id = f.folder_id
-			              WHERE f.status_changed_run_id = r.id AND f.status = 'offloaded' AND fo.volume_id = ?1)
+			              WHERE f.status_changed_run_id = r.id AND f.status = 'offloaded' AND fo.volume_id = ?1
+			                AND `+notLostThere+`)
 		), (
 			SELECT MIN(r.started_at_ns)
 			FROM files f CROSS JOIN folders fo ON fo.id = f.folder_id CROSS JOIN runs r ON r.id = f.status_changed_run_id
 			WHERE fo.volume_id = ?1 AND f.status = 'offloaded' AND +f.status_changed_run_id IN (SELECT value FROM json_each(?2))
+			  AND `+notLostThere+`
 		))
-	`, volumeID, runs).Scan(&atNs)
+	`, volumeID, runs, machine).Scan(&atNs)
 	if err != nil {
 		return 0, fmt.Errorf("look for files of volume %d offloaded on the word of %q: %w", volumeID, machine, err)
 	}

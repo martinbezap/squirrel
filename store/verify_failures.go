@@ -38,8 +38,9 @@ type VerifyHistory struct {
 	// Standing holds the failure of each destination that has one.
 	Standing map[string]VerifyFailure
 	// Checked is when, in nanoseconds, the last successful pass started. A
-	// pass that left something unchecked, or found every object and pack an
-	// acknowledged loss, doesn't count as one.
+	// pass that left something unchecked, or found every object and pack, or
+	// every file it asked a machine about, an acknowledged loss, doesn't count
+	// as one.
 	Checked map[string]int64
 	// Reset is the run of the last reset. Passes before it count in neither of
 	// the other two.
@@ -95,9 +96,9 @@ func (h VerifyHistory) add(r verifyRecord) {
 			Reason: r.reason, RecordedAtNs: r.recordedAtNs, FoundLoss: foundLoss, Unfinished: r.status == RunStatusFailed,
 			aboutFiles: before.aboutFiles || foundLoss || unchecked,
 		}
-	case onlyAcknowledged(r.note):
+	case onlyAcknowledged(r.note, "objects", "packs"):
 	default:
-		if !unchecked {
+		if !unchecked && !onlyAcknowledged(r.note, "offloaded") {
 			h.Checked[destination] = r.startedAtNs
 		}
 		after := r.startedAtNs > before.RecordedAtNs || before.RecordedAtNs > r.recordedAtNs
@@ -107,17 +108,21 @@ func (h VerifyHistory) add(r verifyRecord) {
 	}
 }
 
-// onlyAcknowledged reports whether every object and pack of the pass of note is
-// a loss an operator acknowledged, which the note counts as still_lost.
-func onlyAcknowledged(note string) bool {
+// onlyAcknowledged reports whether all that the pass of note counts under
+// fields is a loss an operator acknowledged, which it counts as still_lost.
+func onlyAcknowledged(note string, fields ...string) bool {
 	count := func(field string) int {
 		_, after, _ := strings.Cut(note, " "+field+"=")
 		value, _, _ := strings.Cut(after, " ")
 		n, _ := strconv.Atoi(value)
 		return n
 	}
+	total := 0
+	for _, field := range fields {
+		total += count(field)
+	}
 	acknowledged := count("still_lost")
-	return acknowledged > 0 && acknowledged == count("objects")+count("packs")
+	return acknowledged > 0 && acknowledged == total
 }
 
 // addRecovered enters each destination this node had pushed to before the

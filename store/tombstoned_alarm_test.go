@@ -135,7 +135,8 @@ func TestTombstonesKeepAnAlarmFromBeforeAReset(t *testing.T) {
 }
 
 // An upload beside the lost one that has a fingerprint and no standing
-// verification, without being lost, keeps the alarm.
+// verification, without being lost, keeps the alarm, and so do uploads left of
+// which none is proven.
 func TestTombstonesKeepTheAlarmWhileAnUploadIsUnproven(t *testing.T) {
 	const pack = `INSERT INTO packs (id, pack_key, size_bytes, member_count, created_run_id) VALUES (1, zeroblob(32), 1, 1, 1)`
 	const packUpload = `INSERT INTO remote_packs (pack_id, destination, uploaded_run_id, checksum_algo, checksum) VALUES (1, 'disk', 1, 'sha256', 'sum')`
@@ -146,6 +147,9 @@ func TestTombstonesKeepTheAlarmWhileAnUploadIsUnproven(t *testing.T) {
 		"nothing else":       {ends: true},
 		"an unproven object": {unproven: []string{`UPDATE remote_objects SET verified_at_ns = NULL WHERE lost_run_id IS NULL AND content_id = (SELECT MAX(content_id) FROM remote_objects)`}},
 		"an unproven pack":   {unproven: []string{pack, packUpload}},
+		"none left is proven": {unproven: []string{`UPDATE remote_objects SET checksum_algo = NULL, checksum = NULL, verified_at_ns = NULL
+			WHERE lost_run_id IS NULL`}},
+		"nothing is left": {unproven: []string{`DELETE FROM remote_objects WHERE lost_run_id IS NULL`}, ends: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := openTestStore(t)

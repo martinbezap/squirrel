@@ -91,10 +91,10 @@ func (s *Store) PlaceTombstones(ctx context.Context, volume Volume, files []File
 // tombstonesAnswerAlarm is true for the destination or machine ?1 where its
 // alarm is about nothing but open losses of tombstoned files: the last verify
 // pass, whose note starts with ?2, checked everything; the alarm is of this
-// index; of the uploads of a destination one is proven and none is unproven
-// without being lost; and there is an open loss, and each lost content, every
-// member of a lost pack among them, has files that are all tombstoned, none of
-// them present.
+// index; of the uploads of a destination one is proven or none is left, and none
+// is unproven without being lost; and there is an open loss, and each lost
+// content, every member of a lost pack among them, has files that are all
+// tombstoned, none of them present.
 const tombstonesAnswerAlarm = `WITH lost AS (
 		SELECT content_id FROM remote_objects WHERE destination = ?1 AND ` + openLoss + `
 		UNION SELECT content_id FROM remote_packs JOIN pack_members USING (pack_id) WHERE destination = ?1 AND ` + openLoss + `
@@ -106,10 +106,10 @@ const tombstonesAnswerAlarm = `WITH lost AS (
 		WHERE a.transition = '` + TransitionVerifyDestination + `' AND substr(a.note, 1, length(?2)) = ?2 AND r.status <> 'running'
 		ORDER BY a.id DESC LIMIT 1), 0)
 	AND NOT EXISTS (SELECT 1 FROM destination_alarms WHERE destination = ?1 AND kind = '` + AlarmKindVerifyMismatchBeforeReset + `')
-	AND (SELECT (COUNT(*) = 0 OR COUNT(proven) > 0) AND TOTAL(unproven) = 0 FROM (
-		SELECT verified_at_ns AS proven, lost_run_id IS NULL AND ` + unprovenUpload + ` AS unproven FROM remote_objects WHERE destination = ?1
-		UNION ALL SELECT verified_at_ns, lost_run_id IS NULL AND ` + unprovenUpload + ` FROM remote_packs WHERE destination = ?1
-		UNION ALL SELECT CASE WHEN state <> 'lost' THEN verified_at_ns END, 0 FROM remote_paths WHERE destination = ?1))
+	AND (SELECT (COUNT(proven) > 0 OR TOTAL(kept) = 0) AND TOTAL(unproven) = 0 FROM (
+		SELECT verified_at_ns AS proven, lost_run_id IS NULL AS kept, lost_run_id IS NULL AND ` + unprovenUpload + ` AS unproven FROM remote_objects WHERE destination = ?1
+		UNION ALL SELECT verified_at_ns, lost_run_id IS NULL, lost_run_id IS NULL AND ` + unprovenUpload + ` FROM remote_packs WHERE destination = ?1
+		UNION ALL SELECT CASE WHEN state <> 'lost' THEN verified_at_ns END, state <> 'lost', 0 FROM remote_paths WHERE destination = ?1))
 	AND (SELECT COUNT(*) > 0 AND MIN(COALESCE((
 		SELECT MIN(EXISTS (SELECT 1 FROM tombstones t WHERE ` + countingTombstone + `))
 		FROM files f WHERE f.content_id = lost.content_id AND f.status IN ('present', 'offloaded')), 0)) FROM lost)`

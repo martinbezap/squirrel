@@ -227,3 +227,30 @@ func TestFreedOnWordSinceIsTheOldestRunWithAFileStillFreed(t *testing.T) {
 		t.Errorf("FreedOnWordSince with both back = (%d, %v), want none", got, err)
 	}
 }
+
+// A file that a machine is recorded to have lost relies on it no more.
+func TestFreedOnWordSinceLeavesOutWhatTheMachineLost(t *testing.T) {
+	ctx := context.Background()
+	s := openTestStore(t)
+	v := makeVolume(t, s, "/v")
+	freeRequiring(t, s, v, "a.txt", "nas", 1)
+	freeRequiring(t, s, v, "b.txt", "nas", 2)
+	lose := func(i int) {
+		t.Helper()
+		if _, _, err := s.RecordFreedLoss(ctx, "nas", freedOn(t, s, "nas")[i], beginVerifyPass(t, s), "detail"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, err := s.FreedOnWordSince(ctx, v, "nas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lose(0)
+	if second, err := s.FreedOnWordSince(ctx, v, "nas"); err != nil || second <= first {
+		t.Errorf("FreedOnWordSince without a.txt = (%d, %v), want after %d", second, err, first)
+	}
+	lose(1)
+	if got, err := s.FreedOnWordSince(ctx, v, "nas"); !IsNotFound(err) {
+		t.Errorf("FreedOnWordSince with both lost = (%d, %v), want none", got, err)
+	}
+}
