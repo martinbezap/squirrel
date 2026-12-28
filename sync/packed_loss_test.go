@@ -437,7 +437,8 @@ func TestALossNoPassCanRecheckCanBeAcknowledged(t *testing.T) {
 }
 
 // TestAnEmptiedPackedDestinationStaysAmber: with every object and pack an
-// acknowledged loss a clean pass leaves status amber, until a copy is back.
+// acknowledged loss no failed check stands, and status stays amber for the
+// offloaded file that has no copy left, until one is back.
 func TestAnEmptiedPackedDestinationStaysAmber(t *testing.T) {
 	for name, threshold := range packedShapes {
 		t.Run(name, func(t *testing.T) {
@@ -453,6 +454,10 @@ func TestAnEmptiedPackedDestinationStaysAmber(t *testing.T) {
 			f.ack(t)
 			f.verifyLost(t, true)
 			wantLevel(status.LevelWarn)
+			history, err := f.store.VerifyHistory(context.Background())
+			if err != nil || len(history.Standing) != 0 {
+				t.Fatalf("standing failures = %+v, %v; want none", history.Standing, err)
+			}
 
 			putBack()
 			f.verifyLost(t, true)
