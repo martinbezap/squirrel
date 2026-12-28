@@ -84,9 +84,9 @@ Which files it fetches depends on what this machine's index knows:
   a path is taken where it came with a sync of this machine that the copy doesn't
   have. It is the newer one, also of a file that had gone back to earlier content.
   A file with other content indexed since keeps the index's version. One that an
-  index run has recorded as `missing` comes back only while it is still gone, in
-  content the index has never seen, from a sync made after the index first saw
-  the version it records.
+  index run has recorded as `missing` comes back only while it is still gone from
+  the volume's folder, also with `--to`, in content the index has never seen,
+  from a sync made after the index first saw the version it records.
 
   Everywhere else the index's version is taken. A warning counts the paths where
   the other machine holds other content, and another the files the index doesn't
@@ -196,7 +196,9 @@ ends the restore with this error every time. Once it names only files that
   [receipts](/squirrel/layouts/mirror/#how-a-mirror-is-written) name the content
   each path last held, so every file a receipt names is checked against it and
   refused if it differs. A file no receipt names (one squirrel did not write) is
-  restored unchecked, and the run's warnings count them. The `._` files macOS
+  restored unchecked, and the run's warnings count them. Where the target already
+  has a file of its size at the path, restore reads the mirror's file to compare,
+  also with `--dry-run`, so a repeated restore finds the file correct. The `._` files macOS
   keeps beside each file on an exFAT or FAT disk hold that file's extended
   attributes; restore leaves them out and counts them in one warning.
 

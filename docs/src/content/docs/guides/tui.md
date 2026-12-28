@@ -89,7 +89,7 @@ Use `status` when you want an exit code; use the TUI when you want to look.
 | Tab | Key | What it shows |
 |---|---|---|
 | Dashboard | `1` | The "am I safe?" screen above. |
-| Runs | `2` | The [audit trail](/squirrel/concepts/runs/), newest first — drill into an individual run and what it touched. |
+| Runs | `2` | The [audit trail](/squirrel/concepts/runs/), newest first — drill into an individual run and what it touched. After `db restore` or `recover`, a line under the list names the backup the index came from, as [`squirrel runs`](/squirrel/reference/cli/#squirrel-runs) does. |
 | Volumes | `3` | Declared volumes; browse the indexed tree **ncdu-style**, walking by size the way [ncdu](https://dev.yorhel.nl/ncdu) explores disk usage. |
 | Hooks | `4` | Recorded [hook](/squirrel/guides/hooks/) runs and their outcomes. |
 

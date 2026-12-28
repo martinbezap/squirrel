@@ -857,9 +857,9 @@ is new to this index gets every file that the machine holds for it. After
 `recover` or `db restore` with an older copy of the index that holds a sync of
 the folder to that machine, the machine's version of a path is also taken where it
 came with a sync that the copy lost, unless an index run has since recorded other
-content there. A file recorded as `missing` is taken only while it is still gone,
-in content the index has never seen, from a sync made after the index first saw
-the version it records. A restore into the volume's folder is refused while an
+content there. A file recorded as `missing` is taken only while it is still gone
+from the volume's folder, also with `--to`, in content the index has never seen,
+from a sync made after the index first saw the version it records. A restore into the volume's folder is refused while an
 [`offload`](#squirrel-offload) or another restore works in it. It moves each file
 that it overwrites to `.squirrel-restore-history/run-<id>/`, and its report says
 how many. A `--to` that leads to that folder, also through a link, counts as the
@@ -876,7 +876,8 @@ content is named as failed, also by `--dry-run`, and the restore ends `partial`.
 Every restored file is re-hashed to BLAKE3. A
 [mirror](/squirrel/guides/restore/#mirrors) restore checks each path against the
 index, and without one it walks the mirror and checks each file against the
-mirror's receipts.
+mirror's receipts. A file that no receipt names counts as already correct when
+the one at its path has the content of the mirror's.
 
 ---
 
