@@ -145,6 +145,54 @@ func TestMirrorRestoreToAFolderKeepsAFileOfUnknownContent(t *testing.T) {
 	}
 }
 
+// TestMirrorRestoreWithoutAHashCanBeRepeated: with no index and no receipt, a
+// file with the content of the mirror's is already correct, and one with other
+// content stays.
+func TestMirrorRestoreWithoutAHashCanBeRepeated(t *testing.T) {
+	for _, b := range mirrorBackends {
+		t.Run(b.name, func(t *testing.T) {
+			f := setupMirrorFixtureOn(t, b)
+			f.write(t, "a.txt", "alpha")
+			f.write(t, "2024/cat.jpg", "meow")
+			f.index(t)
+			f.mustPush(t)
+			if err := os.RemoveAll(f.dest(IndexDirName)); err != nil {
+				t.Fatal(err)
+			}
+			fresh, err := store.Open(filepath.Join(t.TempDir(), "fresh.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = fresh.Close() })
+			scratch := t.TempDir()
+			if _, err := f.restore(t, fresh, RestoreOptions{ToPath: scratch}); err != nil {
+				t.Fatalf("first restore = %v", err)
+			}
+
+			for _, opts := range []RestoreOptions{
+				{ToPath: scratch, DryRun: true}, {ToPath: scratch}, {InPlace: true, DryRun: true}, {InPlace: true},
+			} {
+				rep, err := f.restore(t, fresh, opts)
+				if err != nil || rep.AlreadyCorrect != 2 || rep.Transfer.Transferred != 0 {
+					t.Fatalf("restore %+v = %v, counters %+v; want both files already correct", opts, err, rep.Transfer)
+				}
+			}
+
+			writeFile(t, filepath.Join(scratch, "a.txt"), "ALPHA")
+			writeFile(t, filepath.Join(scratch, "2024", "cat.jpg"), "my own notes")
+			for _, dryRun := range []bool{true, false} {
+				rep, err := f.restore(t, fresh, RestoreOptions{ToPath: scratch, DryRun: dryRun})
+				if err == nil || rep.Transfer.Errors != 2 || rep.Transfer.Transferred+rep.Transfer.Checked != 0 {
+					t.Fatalf("restore with dry run %v = %v, counters %+v; want both files named", dryRun, err, rep.Transfer)
+				}
+			}
+			if a, cat := scratchFile(t, scratch, "a.txt"), scratchFile(t, scratch, "2024/cat.jpg"); a != "ALPHA" || cat != "my own notes" {
+				t.Fatalf("the files hold %q and %q, want them left", a, cat)
+			}
+		})
+	}
+}
+
 // TestMirrorRestoreInPlacePreservesWhatItReplaces: an in-place restore
 // moves every file it replaces into the run's restore history, and
 // leaves a file that already holds its indexed bytes where it is.

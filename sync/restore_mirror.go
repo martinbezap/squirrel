@@ -131,8 +131,17 @@ func (mr *mirrorRestore) restoreWalked(ctx context.Context, rep *Report) error {
 // settled (see restorePlacer.settled). A failure is recorded against rel and
 // the restore goes on. A file
 // saved at rel meanwhile (fs.ErrExist) ends the search for another copy.
-// contentID is 0 for a path the index doesn't name.
+// contentID is 0 for a path the index doesn't name, and want is nil where no
+// receipt names it either: the mirror's file then says what the path should
+// hold.
 func (mr *mirrorRestore) restoreOne(ctx context.Context, rep *Report, rel string, contentID, size int64, want []byte, mtime time.Time) {
+	if want == nil && holdsSize(mr.placer.path(rel), size) {
+		var err error
+		if want, err = readBack(ctx, mr.tr, path.Join(mr.vol.Name, rel)); err != nil {
+			recordRestoreFailure(rep, rel, fmt.Errorf("read from %q: %w", mr.dest.Name, err))
+			return
+		}
+	}
 	if mr.placer.settled(rep, rel, size, want) {
 		return
 	}

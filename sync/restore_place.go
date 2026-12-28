@@ -129,12 +129,17 @@ func (pl *restorePlacer) clearLeftovers(dir string) error {
 // HoldsContent reports whether the regular file at path has size bytes hashing
 // to want.
 func HoldsContent(path string, size int64, want []byte) bool {
-	fi, err := os.Lstat(path)
-	if err != nil || !fi.Mode().IsRegular() || fi.Size() != size {
+	if !holdsSize(path, size) {
 		return false
 	}
 	digest, err := hashLocalFile(path)
 	return err == nil && bytes.Equal(digest, want)
+}
+
+// holdsSize reports whether a regular file of size bytes is at path.
+func holdsSize(path string, size int64) bool {
+	fi, err := os.Lstat(path)
+	return err == nil && fi.Mode().IsRegular() && fi.Size() == size
 }
 
 // settled reports whether rel needs no fetch. A path which holds size bytes
