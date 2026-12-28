@@ -318,3 +318,83 @@ func TestTombstonesKeepTheAlarmOfAnOlderVersionThatAnotherPathHeld(t *testing.T)
 		t.Error("ended the alarm")
 	}
 }
+
+// olderVersionOnDisk records a copy of the first version of a.txt on disk,
+// offloads a second one, and returns what a verify pass calls that finds the
+// copy gone.
+func olderVersionOnDisk(t *testing.T, s *Store, volumeID int64, mirror bool) (lose func(alarm DestinationAlarm) error) {
+	t.Helper()
+	ctx := context.Background()
+	run := makeRun(t, s, volumeID)
+	older := upsertPresent(t, s, volumeID, run, "a.txt", 5)
+	if err := s.FinishRun(ctx, run, RunStatusSuccess, "", 1); err != nil {
+		t.Fatal(err)
+	}
+	defer freeRequiring(t, s, volumeID, "a.txt", "disk", 1)
+	if !mirror {
+		if err := s.InsertRemoteObject(ctx, RemoteObject{ContentID: older.ContentID, Destination: "disk", UploadedRunID: run}); err != nil {
+			t.Fatal(err)
+		}
+		return func(alarm DestinationAlarm) error {
+			_, err := s.LoseUpload(ctx, ObjectUpload, older.ContentID, alarm, true)
+			return err
+		}
+	}
+	delta, err := s.ListPathDeltaSince(ctx, volumeID, 0)
+	if err != nil || len(delta) != 1 {
+		t.Fatalf("ListPathDeltaSince = %v, %v; want one row", delta, err)
+	}
+	id, err := s.BeginRemotePathCommit(ctx, RemotePathWrite{Destination: "disk", FolderID: delta[0].FolderID, Name: "a.txt", ContentID: older.ContentID, RunID: run})
+	if err == nil {
+		err = s.ConfirmRemotePathsLive(ctx, id)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return func(alarm DestinationAlarm) error {
+		_, _, err := s.LoseStoredRemotePath(ctx, id, RemotePathLive, alarm)
+		return err
+	}
+}
+
+// A tombstone answers for an older version only where a verify pass had reported
+// its loss before. A pass that began earlier and still ran had not.
+func TestATombstoneAcceptsNoOlderVersionThatARunningPassReportsAfterIt(t *testing.T) {
+	ctx := context.Background()
+	for kind, mirror := range map[string]bool{"mirror": true, "packed": false} {
+		for name, during := range map[string]bool{"after the pass": false, "during the pass": true} {
+			t.Run(kind+"/"+name, func(t *testing.T) {
+				s := openTestStore(t)
+				volumeID := makeVolume(t, s, "/v")
+				lose := olderVersionOnDisk(t, s, volumeID, mirror)
+				row, err := s.GetByPath(ctx, volumeID, "a.txt")
+				if err != nil {
+					t.Fatal(err)
+				}
+				var tombstoneRun int64
+				place := func() {
+					if tombstoneRun, err = s.PlaceTombstones(ctx, Volume{ID: volumeID, Name: "v"}, []FileRow{row}, "op"); err != nil {
+						t.Fatal(err)
+					}
+				}
+
+				pass := beginVerifyPass(t, s)
+				if err := lose(DestinationAlarm{Destination: "disk", Kind: AlarmKindVerifyMismatch, RaisedRunID: pass}); err != nil {
+					t.Fatal(err)
+				}
+				if during {
+					place()
+				}
+				endVerifyPass(t, s, pass, "disk", recordedPass{"missing=1 unchecked=0 lacking_key=0 paths=0", RunStatusPartial})
+				if !during {
+					place()
+				}
+
+				_, err = s.AcknowledgeDestinationAlarm(ctx, "disk", "op", tombstoneRun)
+				if during && !errors.Is(err, ErrAlarmStands) || !during && err != nil {
+					t.Errorf("err = %v; want the alarm to stand: %v", err, during)
+				}
+			})
+		}
+	}
+}
