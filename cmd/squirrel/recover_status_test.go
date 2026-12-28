@@ -187,11 +187,12 @@ func TestVerifyOverSFTPEndsTheAmberAfterRecover(t *testing.T) {
 // TestVerifyAfterRecoverThatFindsALoss: the finding stands as it does without a
 // recovery. Once it is acknowledged, a pass over the copies left ends it, and a
 // tombstone for the lost file turns the folder green. Where the lost copy was
-// the only one there is no pass to end the finding.
+// the only one there is no pass to end the finding, and the acknowledgement
+// ends it.
 func TestVerifyAfterRecoverThatFindsALoss(t *testing.T) {
 	for name, tc := range map[string]struct {
-		files       []string
-		findingEnds bool
+		files      []string
+		copiesLeft bool
 	}{
 		"one copy of two": {[]string{"a.txt", "sub/b.txt"}, true},
 		"the only copy":   {[]string{"a.txt"}, false},
@@ -208,19 +209,15 @@ func TestVerifyAfterRecoverThatFindsALoss(t *testing.T) {
 			_, _ = runCLIExpectErr(t, m.args("verify", "other")...)
 			m.checkFreedFolder(t, "red", "other: verify failed")
 			runCLI(t, m.args("verify", "clear-alarm", "other")...)
-			m.checkFreedFolder(t, "amber", "verify-failed", "other: verify failed")
+			out := m.checkFreedFolder(t, "amber", "1 offloaded file has no proven copy (a.txt)")
+			if stands := strings.Contains(out, "other: verify failed"); stands != tc.copiesLeft {
+				t.Errorf("finding stands = %v, want %v:\n%s", stands, tc.copiesLeft, out)
+			}
 
 			runCLI(t, m.args("verify", "other")...)
-			m.checkFreedFolder(t, "amber", "1 offloaded file has no proven copy (a.txt)")
+			requireLacks(t, m.checkFreedFolder(t, "amber", "1 offloaded file has no proven copy (a.txt)"), "verify failed")
 			wantContains(t, runCLI(t, m.args("tombstone", "w", "a.txt")...), "1 offloaded file of w has a tombstone now:", "a.txt")
-			colour := "amber"
-			if tc.findingEnds {
-				colour = "green"
-			}
-			out := m.checkFreedFolder(t, colour, "1 offloaded file is gone forever, which you accepted")
-			if ended := !strings.Contains(out, "other: verify failed"); ended != tc.findingEnds {
-				t.Errorf("finding ended = %v, want %v:\n%s", ended, tc.findingEnds, out)
-			}
+			m.checkFreedFolder(t, "green", "1 offloaded file is gone forever, which you accepted")
 		})
 	}
 }

@@ -334,8 +334,8 @@ func TestVerifyMirrorLooksAgainUnderTheLock(t *testing.T) {
 }
 
 // TestVerifyMirrorThatFindsNoCopyCountsAsNoCheck: finding none of the lost
-// copies proves nothing, so the failure that found them stands, also once the
-// alarm is acknowledged. A pass that finds one back counts.
+// copies proves nothing, so such a pass counts as no check and the failure that
+// found them stands while the alarm does. A pass that finds one back counts.
 func TestVerifyMirrorThatFindsNoCopyCountsAsNoCheck(t *testing.T) {
 	ctx := context.Background()
 	f := setupMirrorFixture(t)
@@ -360,9 +360,13 @@ func TestVerifyMirrorThatFindsNoCopyCountsAsNoCheck(t *testing.T) {
 		if err != nil || look.Status != store.RunStatusSuccess || !look.EndedAtNs.Valid {
 			t.Fatalf("run of the look = %+v, %v; want an ended one", look, err)
 		}
+		want := found.Standing
+		if !alarmKept {
+			want = nil
+		}
 		history, err := f.store.VerifyHistory(ctx)
-		if err != nil || history.Standing["usb"] != found.Standing["usb"] || !maps.Equal(history.Checked, found.Checked) {
-			t.Fatalf("history = %+v, %v; want %+v to stand and no check", history, err, found)
+		if err != nil || !maps.Equal(history.Standing, want) || !maps.Equal(history.Checked, found.Checked) {
+			t.Fatalf("history = %+v, %v; want %+v to stand and no check", history, err, want)
 		}
 	}
 	passOverNothing(true)

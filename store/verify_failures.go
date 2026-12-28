@@ -57,7 +57,7 @@ type VerifyHistory struct {
 // order they were written, so a failure dated later than a pass after it was
 // recorded carries the time of a clock that was ahead, and that pass counts as
 // started after it. A pass that found every object and pack an acknowledged loss
-// drops nothing.
+// drops nothing. dropFailuresWithoutCopies says which failures go without one.
 func (s *Store) VerifyHistory(ctx context.Context) (VerifyHistory, error) {
 	records, err := s.verifyAndResetRecords(ctx)
 	if err != nil {
@@ -73,7 +73,7 @@ func (s *Store) VerifyHistory(ctx context.Context) (VerifyHistory, error) {
 		}
 		h.add(r)
 	}
-	if err := s.dropRecoveredWithoutCopies(ctx, h.Standing); err != nil {
+	if err := s.dropFailuresWithoutCopies(ctx, h.Standing); err != nil {
 		return VerifyHistory{}, err
 	}
 	return h, nil
@@ -146,25 +146,29 @@ func (s *Store) addRecovered(ctx context.Context, standing map[string]VerifyFail
 	return nil
 }
 
-// dropRecoveredWithoutCopies takes out each entry of a recovery whose
-// destination has no copy on record that a verify would check, so that no pass
-// could end it. The records of every layout count, whatever the config says the
-// destination is. One query per destination keeps the cost from growing with the
-// number of runs.
-func (s *Store) dropRecoveredWithoutCopies(ctx context.Context, standing map[string]VerifyFailure) error {
+// dropFailuresWithoutCopies takes out each failure that has no copy left to be
+// about. A recovery goes where no copy is on record that a verify would check.
+// Every failure goes where all copies on record are losses that somebody
+// accepted, no alarm stands and none of the lost contents is a file on disk. The
+// records of every layout count, whatever the config says the destination is.
+// One query per destination keeps the cost from growing with the number of runs.
+func (s *Store) dropFailuresWithoutCopies(ctx context.Context, standing map[string]VerifyFailure) error {
 	for destination, failure := range standing {
-		if !failure.Recovered {
-			continue
-		}
-		var recorded bool
+		var drop bool
 		if err := s.db.QueryRowContext(ctx, `
-			SELECT EXISTS (SELECT 1 FROM remote_objects WHERE destination = ?1)
-			    OR EXISTS (SELECT 1 FROM remote_packs WHERE destination = ?1)
-			    OR EXISTS (SELECT 1 FROM remote_paths WHERE destination = ?1 AND state IN ('live', 'displaced'))
-		`, destination).Scan(&recorded); err != nil {
+			WITH copies AS NOT MATERIALIZED (
+				SELECT content_id, loss_acknowledged_at_ns IS NULL AS unaccepted, 1 AS checkable FROM remote_objects WHERE destination = ?1
+				UNION ALL SELECT content_id, loss_acknowledged_at_ns IS NULL, 1 FROM remote_packs JOIN pack_members USING (pack_id) WHERE destination = ?1
+				UNION ALL SELECT content_id, state <> 'lost' OR NOT `+lossReported+`, state IN ('live', 'displaced') FROM remote_paths WHERE destination = ?1)
+			SELECT CASE WHEN ?2 AND NOT EXISTS (SELECT 1 FROM copies WHERE checkable) THEN 1
+				WHEN EXISTS (SELECT 1 FROM remote_paths WHERE destination = ?1 AND state IN ('committing', 'live'))
+				  OR EXISTS (SELECT 1 FROM destination_alarms WHERE destination = ?1)
+				  OR EXISTS (SELECT 1 FROM copies c WHERE unaccepted OR EXISTS (SELECT 1 FROM files f WHERE f.content_id = c.content_id AND f.status = 'present')) THEN 0
+				ELSE EXISTS (SELECT 1 FROM copies) END
+		`, destination, failure.Recovered).Scan(&drop); err != nil {
 			return fmt.Errorf("look up the copies recorded on %q: %w", destination, err)
 		}
-		if !recorded {
+		if drop {
 			delete(standing, destination)
 		}
 	}

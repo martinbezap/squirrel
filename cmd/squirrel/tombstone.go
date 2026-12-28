@@ -150,7 +150,7 @@ func placeTombstones(ctx context.Context, out io.Writer, s *store.Store, volume 
 			case err == nil:
 				fmt.Fprintf(out, "%s is no longer in alarm: every file it lost has a tombstone.\n", a.Destination)
 			case errors.Is(err, store.ErrAlarmStands):
-				fmt.Fprintf(out, "%s is still in alarm. To end the alarm: `squirrel verify clear-alarm %s`\n", a.Destination, a.Destination)
+				fmt.Fprintf(out, "%s is still in alarm, for more than files with a tombstone, such as older versions of deleted files. To end the alarm: `squirrel verify clear-alarm %[1]s`\n", a.Destination)
 			case errors.Is(err, store.ErrUnreportedLoss):
 				fmt.Fprintf(out, "%s is still in alarm. To end the alarm: `squirrel verify %[1]s`, then `squirrel verify clear-alarm %[1]s`\n", a.Destination)
 			case !store.IsNotFound(err):

@@ -295,3 +295,26 @@ func TestVerifyHistoryOfAnAlarmEndedByTombstones(t *testing.T) {
 		t.Errorf("after clear-alarm: standing = %v, checked = %v", standing, h.Checked)
 	}
 }
+
+// An older version counts as accepted only where the file at every path that
+// held it is tombstoned.
+func TestTombstonesKeepTheAlarmOfAnOlderVersionThatAnotherPathHeld(t *testing.T) {
+	ctx := context.Background()
+	s := openTestStore(t)
+	volumeID := makeVolume(t, s, "/v")
+	before := makeRun(t, s, volumeID)
+	upsertPresent(t, s, volumeID, before, "a.txt", 2)
+	if err := s.FinishRun(ctx, before, RunStatusSuccess, "", 1); err != nil {
+		t.Fatal(err)
+	}
+	_, row := lostOnDisk(t, s)
+	old, err := s.GetByPath(ctx, volumeID, "b.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	loseOnDisk(t, s, old)
+	upsertPresent(t, s, volumeID, makeRun(t, s, volumeID), "b.txt", 9)
+	if accept(t, s, volumeID, row, "disk") {
+		t.Error("ended the alarm")
+	}
+}

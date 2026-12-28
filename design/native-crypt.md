@@ -389,7 +389,10 @@ equal it.
     away and raises the alarm (tested).
 - **A destination holding only acknowledged losses is not checked.** A pass in
   which every recorded object and pack is one ends no standing failure and dates
-  no check, so `status` stays amber until a pass confirms something (tested).
+  no check. Reading the history drops the failure once nothing is left there to
+  check: every copy on record is an accepted loss, no alarm stands and no lost
+  content is a present file (tested). Otherwise `status` stays amber until a pass
+  confirms something.
 - **A clean pass keeps the alarm over an unconfirmed copy.** It clears no alarm
   while a record nobody acknowledged is lost, or has a fingerprint and no
   verified mark, or while no finished pass reported a lost mirror copy. It

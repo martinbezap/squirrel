@@ -244,6 +244,10 @@ It lasts until a later pass succeeds, or a
 loss or anything `unchecked`, that pass must count nothing `unchecked`.
 [`verify clear-alarm`](#squirrel-verify-clear-alarm) ends the alarm and leaves this,
 while a [tombstone](#squirrel-tombstone) that ends the alarm ends this too.
+No failed `verify` stands where nothing is left to check: every copy recorded on
+the destination is a loss that somebody accepted, and none of the lost content is
+in a file here. Once a [`sync`](#squirrel-sync) writes a copy there again, it
+stands until a pass succeeds.
 
 After [`recover`](#squirrel-recover) or [`db restore`](#squirrel-db-restore),
 each destination the installed index had a push to and records a copy on reads
@@ -489,8 +493,9 @@ A lost object or pack whose alarm
 [tombstone](#squirrel-tombstone) ended is named on each pass
 and counted as `still_lost`, without failing it. While that is every object and
 pack recorded there, or every file a machine is asked about, the pass counts as
-no check. On a destination it ends no failed one either, so
-[`status`](#squirrel-status) stays amber after a `verify clear-alarm`.
+no check. On a destination it ends no failed one either:
+[`status`](#squirrel-status) drops that one only where nothing is left to check
+there.
 
 ### squirrel verify clear-alarm
 
@@ -516,7 +521,8 @@ usb is no longer in alarm. A new loss there raises the alarm again.
 Its line in `squirrel status` stays amber until the next check: run `squirrel verify usb`.
 ```
 
-The last line appears while a failed check of that place still stands.
+The last line appears while a failed check of that place still stands, which it
+doesn't where [nothing is left to check](#squirrel-status) there.
 
 On a packed destination it also
 [records that each lost object and pack raises no alarm again](/squirrel/guides/verification/#clearing-the-alarm-of-a-lost-object-or-pack).
@@ -647,9 +653,10 @@ nothing else:
 
 - each loss there is accepted. A lost copy, object or file counts once a file
   with that content has a tombstone and none with it, in any folder of any
-  volume, is on disk or offloaded without one. A lost pack counts once each file
-  in it does. So a lost old version of a file, which no file holds any more and
-  which never had a tombstone, keeps the alarm;
+  volume, is on disk or offloaded without one. An older version, which no file
+  holds any more, counts once the file now at each path that held it has a
+  tombstone, so one of a deleted file, or of a file still in its folder, keeps
+  the alarm. A lost pack counts once each file in it does;
 - a finished `verify` has reported each of these losses;
 - the last `verify` of the place ran to its end, checked every file and lacked no
   key;

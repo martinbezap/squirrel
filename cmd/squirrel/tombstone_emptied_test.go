@@ -5,10 +5,13 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/mbertschler/squirrel/store"
+	"github.com/mbertschler/squirrel/sync"
+	"github.com/mbertschler/squirrel/volmark"
 )
 
 // overdueSoon turns a place amber once a freed file has relied on it for a
@@ -203,4 +206,177 @@ func TestCLITombstoneKeepsTheAlarmOfAnEmptiedPlaceForAFileOnDisk(t *testing.T) {
 
 	wantContains(t, m.run(t, "tombstone", "pics", "a.txt"), "usb"+alarmStays)
 	m.wantRed(t)
+}
+
+// editedPlace is a destination that holds every version of the files of volume.
+type editedPlace struct {
+	emptiedPlace
+	// root is the folder of the destination.
+	root string
+	// empty takes away the content of every file the place holds.
+	empty func(t *testing.T)
+}
+
+func editedMirror(t *testing.T) editedPlace {
+	m := setupMirrorCLI(t, map[string]string{"a.txt": "first"})
+	held := filepath.Join(m.mirror, "pics")
+	return editedPlace{
+		emptiedPlace: emptiedPlace{name: "usb", config: m.config, db: filepath.Join(filepath.Dir(m.config), "index.db"), volume: "pics", dir: m.volume},
+		root:         m.mirror,
+		empty: func(t *testing.T) {
+			entries, err := os.ReadDir(held)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, e := range entries {
+				if e.Name() == volmark.MarkerName || e.Name() == sync.IndexDirName {
+					continue
+				}
+				if err := os.RemoveAll(filepath.Join(held, e.Name())); err != nil {
+					t.Fatal(err)
+				}
+			}
+		},
+	}
+}
+
+func editedPacked(t *testing.T) editedPlace {
+	m := newMachine(t, "layout = \"packed\"\nencrypted = false\n", "docs")
+	m.indexAndSync(t, "--init")
+	return editedPlace{
+		emptiedPlace: emptiedPlace{name: "backup", config: m.cfgPath, db: filepath.Join(m.home, "index.db"), volume: "docs", dir: m.path("docs")},
+		root:         m.dest,
+		empty: func(t *testing.T) {
+			packs, err := filepath.Glob(filepath.Join(m.dest, "packs", "*"))
+			if err != nil || len(packs) == 0 {
+				t.Fatalf("packs = %v, %v", packs, err)
+			}
+			for _, pack := range packs {
+				if strings.HasPrefix(filepath.Base(pack), "map-") {
+					continue
+				}
+				removeAll(t, filepath.Dir(pack), filepath.Base(pack))
+			}
+		},
+	}
+}
+
+var editedPlaces = map[string]func(*testing.T) editedPlace{"mirror": editedMirror, "packed": editedPacked}
+
+// write puts content into the file name of the folder and backs the folder up.
+func (p editedPlace) write(t *testing.T, name, content string) {
+	t.Helper()
+	writeTestFile(t, filepath.Join(p.dir, name), content)
+	p.backUp(t)
+}
+
+func (p editedPlace) backUp(t *testing.T) {
+	t.Helper()
+	p.run(t, "index", p.volume)
+	p.run(t, "sync", p.volume)
+}
+
+// loseEverything offloads the named files, then takes away all that the place
+// holds and has a verify pass find it gone.
+func (p editedPlace) loseEverything(t *testing.T, offloaded ...string) {
+	t.Helper()
+	p.run(t, "verify", p.name)
+	p.run(t, append([]string{"offload", p.volume}, offloaded...)...)
+	p.empty(t)
+	p.foundLost(t)
+}
+
+// A tombstone answers for the older versions of its file too, so one of them
+// ends the alarm of a place that lost all versions of the file.
+func TestCLITombstoneAnswersForOlderVersions(t *testing.T) {
+	for kind, edited := range editedPlaces {
+		t.Run(kind, func(t *testing.T) {
+			p := edited(t)
+			p.write(t, "a.txt", "second")
+			p.write(t, "a.txt", "third")
+			p.loseEverything(t, ".")
+
+			wantContains(t, p.run(t, "tombstone", p.volume, "."), p.name+alarmEnded)
+			wantContains(t, p.status(t), "overall: green")
+			p.run(t, "verify", p.name)
+			wantContains(t, p.status(t), "overall: green")
+		})
+	}
+}
+
+// loseADeletedFile gives the place an edited file and a deleted one, and takes
+// away everything it holds after the offload of the rest.
+func (p editedPlace) loseADeletedFile(t *testing.T) {
+	t.Helper()
+	p.write(t, "a.txt", "second")
+	p.write(t, "gone.txt", "deleted later")
+	removeAll(t, p.dir, "gone.txt")
+	p.backUp(t)
+	p.loseEverything(t, ".")
+}
+
+// clearAlarm ends the alarm of the place by hand, which accepts the older
+// versions too.
+func (p editedPlace) clearAlarm(t *testing.T) string {
+	t.Helper()
+	return p.run(t, "verify", "clear-alarm", p.name)
+}
+
+// Once every loss of a place that lost all it held is accepted, its failed
+// verify no longer stands, also when a later one can't read the place. That
+// dates no check and makes no copy, and a new loss turns status red.
+func TestCLIClearAlarmEndsTheFailedCheckOfAnEmptiedPlace(t *testing.T) {
+	for kind, edited := range editedPlaces {
+		t.Run(kind, func(t *testing.T) {
+			p := edited(t)
+			p.loseADeletedFile(t)
+			wantContains(t, p.run(t, "tombstone", p.volume, "."), p.name+alarmStays)
+			wantContains(t, p.status(t), "overall: red")
+			checked := p.checkedAt(t)
+
+			requireLacks(t, p.clearAlarm(t), "stays amber")
+			wantContains(t, p.status(t), "overall: green")
+			p.run(t, "verify", p.name)
+			wantContains(t, p.status(t), "overall: green")
+			p.wantRefused(t, []byte("second"))
+
+			putBack := setAside(t, p.root)
+			_, _ = runCLIExpectErr(t, "--config", p.config, "verify", p.name)
+			wantContains(t, p.status(t), "overall: green")
+			putBack(t)
+			if got := p.checkedAt(t); got != checked {
+				t.Errorf("the empty place is dated as checked: %d, want %d", got, checked)
+			}
+
+			p.write(t, "new.txt", "new")
+			p.empty(t)
+			p.foundLost(t)
+		})
+	}
+}
+
+// Without a tombstone an offloaded file that the emptied place lost keeps status
+// off green, and a lost file that is still on disk keeps the failed verify, also
+// where no offload requires the place.
+func TestCLIClearAlarmKeepsStatusAmberForAFileThatIsLacking(t *testing.T) {
+	for kind, edited := range editedPlaces {
+		t.Run(kind+"/offloaded", func(t *testing.T) {
+			p := edited(t)
+			p.loseEverything(t, ".")
+			p.clearAlarm(t)
+			out := p.status(t)
+			requireContains(t, out, "overall: amber", "no proven copy")
+		})
+		t.Run(kind+"/on disk", func(t *testing.T) {
+			p := edited(t)
+			p.write(t, "kept.txt", "kept")
+			p.loseEverything(t, "a.txt")
+			config := string(readTestFile(t, p.config))
+			writeTestFile(t, p.config, strings.ReplaceAll(config, "offload_requires = [\""+p.name+"\"]\n", ""))
+			p.run(t, "tombstone", p.volume, "a.txt")
+
+			wantContains(t, p.clearAlarm(t), "stays amber")
+			requireContains(t, p.status(t), "overall: amber", "verify failed")
+		})
+	}
 }

@@ -11,7 +11,7 @@ import (
 
 const (
 	alarmEnded = " is no longer in alarm: every file it lost has a tombstone.\n"
-	alarmStays = " is still in alarm. To end the alarm: `squirrel verify clear-alarm "
+	alarmStays = " is still in alarm, for more than files with a tombstone, such as older versions of deleted files. To end the alarm: `squirrel verify clear-alarm "
 )
 
 // removeAll deletes each of the files below root.
