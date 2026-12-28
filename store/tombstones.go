@@ -94,7 +94,8 @@ func (s *Store) PlaceTombstones(ctx context.Context, volume Volume, files []File
 // index; of the uploads of a destination one is proven or none is left, and none
 // is unproven without being lost; and there is an open loss, and each lost
 // content, every member of a lost pack among them, has files that are all
-// tombstoned, none of them present.
+// tombstoned, none of them present. A content that no path holds now, an older
+// version, counts where the file now at each path that held it is tombstoned.
 const tombstonesAnswerAlarm = `WITH lost AS (
 		SELECT content_id FROM remote_objects WHERE destination = ?1 AND ` + openLoss + `
 		UNION SELECT content_id FROM remote_packs JOIN pack_members USING (pack_id) WHERE destination = ?1 AND ` + openLoss + `
@@ -112,7 +113,9 @@ const tombstonesAnswerAlarm = `WITH lost AS (
 		UNION ALL SELECT CASE WHEN state <> 'lost' THEN verified_at_ns END, state <> 'lost', 0 FROM remote_paths WHERE destination = ?1))
 	AND (SELECT COUNT(*) > 0 AND MIN(COALESCE((
 		SELECT MIN(EXISTS (SELECT 1 FROM tombstones t WHERE ` + countingTombstone + `))
-		FROM files f WHERE f.content_id = lost.content_id AND f.status IN ('present', 'offloaded')), 0)) FROM lost)`
+		FROM files f WHERE f.content_id = lost.content_id AND f.status IN ('present', 'offloaded')), (
+		SELECT MIN(EXISTS (SELECT 1 FROM files f JOIN tombstones t ON ` + countingTombstone + ` WHERE f.folder_id = o.folder_id AND f.name = o.name))
+		FROM files o WHERE o.content_id = lost.content_id), 0)) FROM lost)`
 
 // ContentPlaces returns, per content of files, the places that the index has a
 // record of a copy at, whether or not a config declares them: true where every one there

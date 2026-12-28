@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/mbertschler/squirrel/store"
+	"github.com/mbertschler/squirrel/volmark"
 )
 
 // overdueSoon turns a place amber once a freed file has relied on it for a
@@ -203,4 +204,93 @@ func TestCLITombstoneKeepsTheAlarmOfAnEmptiedPlaceForAFileOnDisk(t *testing.T) {
 
 	wantContains(t, m.run(t, "tombstone", "pics", "a.txt"), "usb"+alarmStays)
 	m.wantRed(t)
+}
+
+// editedPlace is a destination that holds every version of the files of volume.
+type editedPlace struct {
+	emptiedPlace
+	// empty takes away everything the place holds.
+	empty func(t *testing.T)
+}
+
+func editedMirror(t *testing.T) editedPlace {
+	m := setupMirrorCLI(t, map[string]string{"a.txt": "first"})
+	held := filepath.Join(m.mirror, "pics")
+	return editedPlace{
+		emptiedPlace: emptiedPlace{name: "usb", config: m.config, volume: "pics", dir: m.volume},
+		empty: func(t *testing.T) {
+			entries, err := os.ReadDir(held)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, e := range entries {
+				if e.Name() == volmark.MarkerName {
+					continue
+				}
+				if err := os.RemoveAll(filepath.Join(held, e.Name())); err != nil {
+					t.Fatal(err)
+				}
+			}
+		},
+	}
+}
+
+func editedPacked(t *testing.T) editedPlace {
+	m := newMachine(t, "layout = \"packed\"\nencrypted = false\n", "docs")
+	m.indexAndSync(t, "--init")
+	return editedPlace{
+		emptiedPlace: emptiedPlace{name: "backup", config: m.cfgPath, volume: "docs", dir: m.path("docs")},
+		empty: func(t *testing.T) {
+			packs, err := filepath.Glob(filepath.Join(m.dest, "packs", "*"))
+			if err != nil || len(packs) == 0 {
+				t.Fatalf("packs = %v, %v", packs, err)
+			}
+			for _, pack := range packs {
+				removeAll(t, filepath.Dir(pack), filepath.Base(pack))
+			}
+		},
+	}
+}
+
+var editedPlaces = map[string]func(*testing.T) editedPlace{"mirror": editedMirror, "packed": editedPacked}
+
+// write puts content into the file name of the folder and backs the folder up.
+func (p editedPlace) write(t *testing.T, name, content string) {
+	t.Helper()
+	writeTestFile(t, filepath.Join(p.dir, name), content)
+	p.backUp(t)
+}
+
+func (p editedPlace) backUp(t *testing.T) {
+	t.Helper()
+	p.run(t, "index", p.volume)
+	p.run(t, "sync", p.volume)
+}
+
+// loseEverything offloads the named files, then takes away all that the place
+// holds and has a verify pass find it gone.
+func (p editedPlace) loseEverything(t *testing.T, offloaded ...string) {
+	t.Helper()
+	p.run(t, "verify", p.name)
+	p.run(t, append([]string{"offload", p.volume}, offloaded...)...)
+	p.empty(t)
+	p.foundLost(t)
+}
+
+// A tombstone answers for the older versions of its file too, so one of them
+// ends the alarm of a place that lost all versions of the file.
+func TestCLITombstoneAnswersForOlderVersions(t *testing.T) {
+	for kind, edited := range editedPlaces {
+		t.Run(kind, func(t *testing.T) {
+			p := edited(t)
+			p.write(t, "a.txt", "second")
+			p.write(t, "a.txt", "third")
+			p.loseEverything(t, ".")
+
+			wantContains(t, p.run(t, "tombstone", p.volume, "."), p.name+alarmEnded)
+			wantContains(t, p.status(t), "overall: green")
+			p.run(t, "verify", p.name)
+			wantContains(t, p.status(t), "overall: green")
+		})
+	}
 }
