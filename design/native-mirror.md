@@ -908,7 +908,9 @@ for local mirrors.
   finds no copy proves nothing, so its run gets no `verify-destination` note and
   counts as no check: a counted success would end the failure of the pass that
   found the loss. It counts when a copy is back, when a loss is still to report,
-  or when the look fails.
+  or when the look fails. Once every `lost` row was reported and its alarm
+  cleared, and none of their contents is a present file, no failure stands there:
+  reading the history drops it, as on a packed destination (tested).
 
   Findings latch the existing destination alarm, also when the pass aborts
   after recording them, and mark the affected rows `lost` — only while the row

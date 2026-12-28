@@ -187,7 +187,8 @@ them is a run in [`squirrel runs`](/squirrel/concepts/runs/), so
 [`squirrel runs fail`](/squirrel/reference/cli/#squirrel-runs-fail) can end one
 that hangs. `status` stays
 amber from the pass that found the loss, until a copy is back, written by a sync
-or put there, and a `verify` has passed over it.
+or put there, and a `verify` has passed over it, or until every loss there is
+accepted and none of the lost content is in a file here.
 
 ## When nothing verified proves a file
 
@@ -468,7 +469,8 @@ A clean pass leaves the alarm standing, and says why, when:
 
 `verify clear-alarm` ends the alarm, and
 [`status`](/squirrel/reference/cli/#squirrel-status) stays amber while a failed
-`verify` still stands. An offloaded file that is lost everywhere keeps the folder
+`verify` still stands, and none does where
+[nothing is left to check](/squirrel/reference/cli/#squirrel-status). An offloaded file that is lost everywhere keeps the folder
 amber until you accept that with
 [`squirrel tombstone`](/squirrel/reference/cli/#squirrel-tombstone), which
 also ends an alarm that is about nothing but files you have accepted this way.
@@ -502,10 +504,11 @@ read what it names, then `squirrel verify clear-alarm <destination>` again.
 
 While every object and pack recorded on the destination is a loss whose alarm was
 cleared, a `verify` passes but confirms nothing: it counts as no check and ends no
-failed one. After a `verify clear-alarm`, `status` therefore stays amber until a
-pass confirms something there again: a copy that is back, or one that a sync has
-written since. Where tombstones ended the alarm, they dropped the failed `verify`
-too, and `status` is green.
+failed one. `status` drops the failed `verify` all the same, since nothing is left
+there to check. Where one of the lost files is still on this machine it stays
+amber until a pass confirms something there again: a copy that is back, or one
+that a sync has written since. An offloaded file that is lost everywhere keeps
+its folder amber until it has a tombstone.
 
 A volume that holds a lost content, or held it once, keeps its evidence on that
 destination at `presence+size`, and its syncs go on saying how many contents have
