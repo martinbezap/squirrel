@@ -655,8 +655,9 @@ nothing else:
   with that content has a tombstone and none with it, in any folder of any
   volume, is on disk or offloaded without one. An older version, which no file
   holds any more, counts once the file now at each path that held it has a
-  tombstone, so one of a deleted file, or of a file still in its folder, keeps
-  the alarm. A lost pack counts once each file in it does;
+  tombstone from after the check that found the version lost. So one that is lost
+  later keeps the alarm, and so does one of a deleted file, or of a file still in
+  its folder. A lost pack counts once each file in it does;
 - a finished `verify` has reported each of these losses;
 - the last `verify` of the place ran to its end, checked every file and lacked no
   key;

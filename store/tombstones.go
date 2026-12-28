@@ -95,12 +95,14 @@ func (s *Store) PlaceTombstones(ctx context.Context, volume Volume, files []File
 // is unproven without being lost; and there is an open loss, and each lost
 // content, every member of a lost pack among them, has files that are all
 // tombstoned, none of them present. A content that no path holds now, an older
-// version, counts where the file now at each path that held it is tombstoned.
+// version, counts where the file now at each path that held it got its tombstone
+// after the run that found the content lost. Run numbers only grow in an index,
+// and a recovery ends its tombstones.
 const tombstonesAnswerAlarm = `WITH lost AS (
-		SELECT content_id FROM remote_objects WHERE destination = ?1 AND ` + openLoss + `
-		UNION SELECT content_id FROM remote_packs JOIN pack_members USING (pack_id) WHERE destination = ?1 AND ` + openLoss + `
-		UNION SELECT content_id FROM remote_paths rp WHERE ` + uncoveredLostFilter + `
-		UNION SELECT content_id FROM freed_losses WHERE ` + openFreedLosses + `)
+		SELECT content_id, lost_run_id FROM remote_objects WHERE destination = ?1 AND ` + openLoss + `
+		UNION SELECT content_id, lost_run_id FROM remote_packs JOIN pack_members USING (pack_id) WHERE destination = ?1 AND ` + openLoss + `
+		UNION SELECT content_id, lost_run_id FROM remote_paths rp WHERE ` + uncoveredLostFilter + `
+		UNION SELECT content_id, lost_run_id FROM freed_losses WHERE ` + openFreedLosses + `)
 	SELECT COALESCE((
 		SELECT r.status IN ('success', 'partial') AND instr(a.note, ' unchecked=0 ') > 0 AND instr(a.note, ' lacking_key=0 ') > 0
 		FROM runs_audit a JOIN runs r ON r.id = a.run_id
@@ -114,7 +116,7 @@ const tombstonesAnswerAlarm = `WITH lost AS (
 	AND (SELECT COUNT(*) > 0 AND MIN(COALESCE((
 		SELECT MIN(EXISTS (SELECT 1 FROM tombstones t WHERE ` + countingTombstone + `))
 		FROM files f WHERE f.content_id = lost.content_id AND f.status IN ('present', 'offloaded')), (
-		SELECT MIN(EXISTS (SELECT 1 FROM files f JOIN tombstones t ON ` + countingTombstone + ` WHERE f.folder_id = o.folder_id AND f.name = o.name))
+		SELECT MIN(EXISTS (SELECT 1 FROM files f JOIN tombstones t ON ` + countingTombstone + ` WHERE f.folder_id = o.folder_id AND f.name = o.name AND t.tombstone_run_id > lost.lost_run_id))
 		FROM files o WHERE o.content_id = lost.content_id), 0)) FROM lost)`
 
 // ContentPlaces returns, per content of files, the places that the index has a
