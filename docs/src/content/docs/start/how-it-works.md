@@ -59,7 +59,8 @@ destination. When you delete a photo, its copy stays too. More:
 ### 3. The copies are checked again
 
 Disks rot and servers lose files. `squirrel verify` looks at the stored copies
-again, long after they were written. If one is gone or changed, it raises an
+again, long after they were written. It also asks other machines whether they still
+hold the files that you offloaded because they had them. If one is gone or changed, it raises an
 alarm that stays until you deal with it. More:
 [verification](/squirrel/guides/verification/).
 
@@ -80,18 +81,20 @@ server:    "I have it"  ─┘   cat.jpg
 
 `squirrel offload` deletes the local file to free space, but only when every
 place you name in `offload_requires` has proven that it holds the content. The index remembers the
-file, and `squirrel restore` brings it back. More:
+file, and `squirrel restore` brings it back. Such a file is called **offloaded**.
+More:
 [offloading](/squirrel/guides/offloading/).
 
 ### 6. Something goes wrong
 
 | What happened | What helps |
 |---|---|
-| Files are gone or damaged on this machine | `squirrel restore` brings the volume back from a destination |
+| Files are gone or damaged on this machine | `squirrel restore` brings back the volume, or only some files, from a destination or another machine |
 | The whole machine is gone | `squirrel recover` installs the index from a destination, then restores the volumes |
-| A machine is gone, and another node has its files | The other node syncs them back to the new machine |
+| A machine is gone, and another node has its files | `squirrel restore --from <node>` on the new machine fetches them |
 | A copy at a destination is damaged | `squirrel verify` says which one and how to repair it |
 | The same file was edited on two machines | Both versions stay, and `squirrel conflicts` lists the file |
+| An offloaded file has no copy left | `squirrel tombstone` lists it, and lets you accept the loss |
 | Squirrel itself is gone | The stored files can be [read with standard tools](/squirrel/reference/formats/#disaster-recovery-without-squirrel) |
 
 The agent does steps 1 to 3 by itself once you give it a
@@ -125,8 +128,9 @@ can do some of them on a schedule.
 - `--dry-run` only reports, except with Kopia, which refuses it.
 - `--progress` shows how far it is.
 
-**`verify [<destination>]`** checks the copies at a destination again. *The agent
-can do it.*
+**`verify [<destination or node>]`** checks the copies at a destination again, or
+asks a node for the files that were offloaded because it had them. *The agent can do
+it.*
 
 **`audit [<volume>]`** does the same as `index`, but is recorded as an audit. *The
 agent can do it.*
@@ -150,13 +154,13 @@ can start it.*
 
 ### Get files back
 
-**`restore <volume>`** brings a whole volume back from a destination. *Only you can
-start it.*
+**`restore <volume> [path…]`** brings back a whole volume, or only the files and
+folders you name, from a destination or another node. *Only you can start it.*
 
-- `--from` picks the destination. With the name of a node, it restores only files
-  that first appeared on that machine, still from a destination.
-- `--to` restores into another folder.
-- `--in-place` allows a folder that has files in it.
+- `--from` picks the destination or node.
+- `--to` restores into another folder and replaces no file there.
+- `--in-place` allows the volume's own folder when it has files in it. Replaced files
+  are kept.
 - `--dry-run` only reports.
 
 **`recover --from <destination>`** rebuilds a lost machine: the index first, then
@@ -164,8 +168,10 @@ the volumes. *Only you can start it.*
 
 - It only reports what it would do, until you add `--execute`.
 - `--snapshot` picks an older copy of the index.
-- `--yes` answers every question with yes, and `--force` installs the index in
-  cases where `recover` would refuse.
+- `--yes` answers every question with yes, and `--force` installs an index that
+  forgets offloaded files.
+- It refuses while another Squirrel process has the index open, so stop the agent
+  first.
 
 ### Ask questions
 
@@ -176,7 +182,8 @@ the volumes. *Only you can start it.*
 | `query --duplicates` | Which content is stored at more than one path? |
 | `query --missing` | Which files were there once and are gone? |
 | `query --from <node>` | Which files first appeared on that machine? |
-| `runs` | What did Squirrel do? `--failed`, `--changes`, `--volume`, `--limit` narrow it down |
+| `runs` | What did Squirrel do, and from which backup was the index restored? `--failed`, `--changes`, `--volume`, `--limit` narrow it down |
+| `tombstone <volume>` | Which offloaded files have no proven copy? |
 | `hooks` | What did the [hooks](#hooks) do? `--volume` and `--limit` narrow it down |
 | `volumes` | Which volumes does the index know? |
 | `conflicts` | Which files were edited on two machines at once? |
@@ -188,7 +195,8 @@ the volumes. *Only you can start it.*
 
 | Command | When you need it |
 |---|---|
-| `verify ack <destination>` | You have seen an alarm and accept the loss |
+| `verify clear-alarm <destination or node>` | You have seen an alarm, and don't need the lost copy there |
+| `tombstone <volume> <path…>` | You accept that an offloaded file is gone forever. This also ends an alarm that is only about such files |
 | `conflicts resolve <volume> <path>` | You have dealt with a file that was edited twice |
 | `runs fail <id>` | A run was killed and still counts as running |
 | `destination reset <destination>` | A destination was wiped or replaced, and Squirrel should forget what it recorded there. `--dry-run` previews it, `--yes` does it, and `--forget-offloaded` gives up files that may be only there |
@@ -202,7 +210,7 @@ the volumes. *Only you can start it.*
 | `agent cert` | Make the certificate for an agent that other machines connect to. `--force` replaces one |
 | `node pair` | Print the matching settings for two machines, for you to paste. Three flags fill in the addresses and the certificate |
 | `peer-sync pull-durability` | Ask a node what its destinations hold, for `status`. `--allow-rewind` accepts an older answer |
-| `db backup`, `db check`, `db restore`, `db schema` | Copy, test, replace or describe the index by hand. `--to` and `--keep` say where a copy goes and how many stay. `--force` replaces the index although another process has it open |
+| `db backup`, `db check`, `db restore`, `db schema` | Copy, test, replace or describe the index by hand. `--to` and `--keep` say where a copy goes and how many stay. `db restore` refuses while another process has the index open, and `--force` accepts a copy that forgets offloaded files |
 | `tui` | Open the terminal interface |
 | `completion` | Print the completion script for your shell |
 
@@ -232,9 +240,9 @@ content once and bundles small files.
 | Can be encrypted by Squirrel | no | no | yes | yes | no, Kopia does it | no |
 | Old versions stay | yes | yes | yes | yes | until Kopia deletes them | yes |
 | How a new copy is checked | read back in full | its size | read back in full | hashed by the server | Kopia reads a sample | hashed on both sides |
-| `verify` can check it later | size and time, and a tenth of the content each time | size and time | yes | yes | no | no |
+| `verify` can check it later | size and time, and a tenth of the content each time | size and time | yes | yes | no | yes, for offloaded files |
 | Can prove a file for `offload` | yes | no | yes | yes | no | yes |
-| `restore` works from it | yes | yes | yes | yes | no, use Kopia | no, that node syncs back |
+| `restore` works from it | yes | yes | yes | yes | no, use Kopia | yes |
 | `recover` works from it | yes | yes | yes | yes | no | no |
 | Needs another program | no | no | no | a hash command on the server | `kopia` | Squirrel's agent there |
 
@@ -288,13 +296,19 @@ This is the largest part of Squirrel, because it brings its own tasks:
 - each machine has a name, a token and usually a certificate, which `node pair`
   and `agent cert` create;
 - the receiving machine runs an agent that listens;
-- the same file can be edited on two machines. Both versions stay, and the file
-  is frozen until `conflicts resolve`;
+- two machines can send different versions of a file to the same hub, or somebody
+  edits it on the hub. Both versions stay, and the file is frozen until
+  `conflicts resolve`;
 - the nodes tell each other what their destinations hold, so that `status` on the
   laptop shows the hub's copies too;
-- `offload` asks the other machine right before it deletes.
+- `offload` asks the other machine right before it deletes, and `verify` asks it
+  again later.
 
-A deleted file isn't deleted on the other machine.
+**A volume goes in one direction only.** Once files have crossed from one machine to
+another, a sync of that volume the other way fails. So a hub collects the changes of
+several machines, but doesn't pass them back to the machines that sent files. A
+deleted file isn't deleted on the other machine either. To set one up, see
+[Set up a hub and a laptop](/squirrel/start/hub-and-laptop/).
 
 ## Everything the agent does
 
@@ -306,7 +320,7 @@ you set it.
 | Index a volume, then sync it | `sync_every` | off |
 | Index a volume between syncs | `index_every` | off |
 | Audit every volume | `scan_interval`, `scan_strategy` | off |
-| Verify a destination | `verify_every` | weekly for destinations that `offload` relies on, otherwise off |
+| Verify a destination or node | `verify_every` | weekly for those that `offload` relies on, otherwise off |
 | Ask a node what its destinations hold | `pull_durability_every` | after each sync to that node, otherwise off |
 | Run your command | [`hook`](#hooks) | off |
 | Receive files from other nodes | `listen` | off |
@@ -372,15 +386,15 @@ No setting turns these off.
   that look for one run.
 - **SFTP servers must be known.** A server whose key isn't in `known_hosts` is
   refused.
-- **Alarms stay** until a clean check or until you acknowledge them.
+- **Alarms stay** until a clean check, or until you end them with
+  `verify clear-alarm` or `tombstone`.
 - **Runs are never deleted.**
 
 ## What Squirrel leaves out
 
 - **No expiry.** Nothing removes old versions, so destinations only grow.
 - **No filter.** A volume is copied whole. No setting leaves out a file or folder.
-- **No single-file restore.** `restore` brings back a whole volume, into another
-  folder if you like.
+- **No two-way sync.** A volume goes from one machine to another, never back.
 - **No restore to a date.** Old versions are kept, but `restore` brings back the
   newest one. `recover --snapshot` can go back to an older index.
 - **Content, path and time only.** Symbolic links are skipped, and permissions,
@@ -402,12 +416,13 @@ lose without them.
 | Encryption | packed, `key` | — | whoever runs the server can read your files |
 | Kopia | the `kopia` program | — | no copy made by a second program |
 | Nodes | an agent that listens, `node pair`, `agent cert`, `conflicts` | a hub that receives from other machines | each machine sends to the destinations itself |
-| `verify` | a mirror or packed destination | regular proof for `offload` | damage shows only at a restore |
-| `offload` | a place that can prove files, `restore`, `verify` | — | files stay on this machine until you delete them yourself |
-| `restore` | a mirror or packed destination | `offload`, `recover` | you copy files back by hand |
+| `verify` | a mirror, a packed destination or a node | regular proof for `offload` | damage shows only at a restore |
+| `offload` | a place that can prove files, `restore`, `verify`, `tombstone` | — | files stay on this machine until you delete them yourself |
+| `restore` | a mirror, a packed destination or a node | `offload`, `recover` | you copy files back by hand |
 | `recover` | copies of the index at a destination, `restore` | — | after losing a machine, you rebuild with `db restore` and `restore` |
 | `audit` | index | the agent's regular full read | you run `index`, which does the same |
 | Hooks | the agent | — | you schedule the other tool yourself |
 | Agent | — | nodes that receive, every schedule, hooks | you run each command yourself, or from a scheduler |
 
-Next: the [quickstart](/squirrel/start/quickstart/).
+Next: the [quickstart](/squirrel/start/quickstart/), or
+[set up a hub and a laptop](/squirrel/start/hub-and-laptop/).
