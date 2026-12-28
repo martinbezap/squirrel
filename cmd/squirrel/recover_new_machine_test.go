@@ -301,8 +301,7 @@ func readTree(t *testing.T, dir string) map[string]string {
 
 // TestRecoverBringsBackOffloadedFiles: the index a new machine recovers
 // holds files offloaded on the lost one, and recover brings them back like
-// the rest, as does a restore filtered by the node they came from. "docs"
-// is offloaded whole and "photos" in part.
+// the rest. "docs" is offloaded whole and "photos" in part.
 func TestRecoverBringsBackOffloadedFiles(t *testing.T) {
 	for _, tc := range []struct{ name, destSettings string }{
 		{"mirror", ""},
@@ -324,9 +323,6 @@ func TestRecoverBringsBackOffloadedFiles(t *testing.T) {
 
 			for _, v := range m.volumes {
 				m.checkRestored(t, v)
-				scratch := t.TempDir()
-				runCLI(t, m.args("restore", v, "--from", "thisnode", "--to", scratch)...)
-				m.checkTree(t, v, scratch)
 			}
 		})
 	}

@@ -39,9 +39,10 @@ routine state, so a healthy fleet is a short screen.
 - **Alarms** — standing per-destination alarms raised by a
   [verify](/squirrel/guides/verification/) mismatch, or by a sync that finds
   a copy lost that it can't write again. An alarm latches: it
-  outlives the run that found it and stays until a clean pass or an explicit
-  [`squirrel verify ack`](/squirrel/reference/cli/#squirrel-verify-ack) clears
-  it. A destination in alarm does not quietly go back to green on the next sync.
+  outlives the run that found it and stays until a clean pass, an explicit
+  [`squirrel verify clear-alarm`](/squirrel/reference/cli/#squirrel-verify-clear-alarm) or a
+  [tombstone](/squirrel/reference/cli/#squirrel-tombstone) for everything it lost
+  clears it. A destination in alarm does not quietly go back to green on the next sync.
 - **Contested paths** — peer-sync conflicts frozen by the
   [contested freeze](/squirrel/guides/peer-sync/), with a hint at how to clear
   them. Every node mirrors the freeze, so a losing edge machine sees it too.
@@ -51,18 +52,32 @@ routine state, so a healthy fleet is a short screen.
   severity. This is the per-(volume × destination) grid: a target that has been
   failing for a week cannot hide behind a fresh ✓ earned by a different one.
   Each volume's header line carries its index freshness and offload readiness.
-  Readiness is counted in the background: as soon as a run has started or
-  ended, and otherwise some seconds after the last count.
-  [`DURABLE`](/squirrel/reference/cli/#squirrel-status) on a required target
-  follows it. Without a count from the last minute, and after a failed one, the
-  cell reads `unknown` and the volume's dot is not green.
+  A target whose sync was
+  [interrupted](/squirrel/reference/cli/#squirrel-status) gets an amber line
+  under the grid with the way on.
 - **Fleet** — under each volume's grid, one row per *other* place it lives: the
   other machines as well as the destinations. Whether each is behind or ahead of
-  this machine, how many files have not reached it, when it last changed, and
-  when it was last verified. This is the answer to "where else does this volume
-  live, and is any of it out of date" without walking to another machine — and
-  it is the only place a machine that pushes *to* this one shows up at all,
-  since no target row mentions it.
+  this machine, how many files it lacks, offloaded ones (removed here to free
+  up space) included, when it last
+  changed, and when it was last verified. This is the answer to "where else does
+  this volume live, and is any of it out of date" without walking to another
+  machine — and it is the only place a machine that pushes *to* this one shows
+  up at all, since no target row mentions it.
+- **Offloaded files without a copy** — under the fleet rows, an amber line for the
+  [offloaded files](/squirrel/reference/cli/#squirrel-status) that no configured
+  destination or machine is proven to hold, and a muted one for those with a
+  [tombstone](/squirrel/reference/cli/#squirrel-tombstone).
+
+Whatever needs a look at every file is counted in the background: offload
+readiness, [`DURABLE`](/squirrel/reference/cli/#squirrel-status), the fleet
+rows' `STATE` and `MISSING`, and the line for offloaded files. A count starts as soon
+as a run has started or ended, and otherwise 15 seconds after the last one.
+Without a count from the last minute, and after a failed one, `DURABLE` and
+`STATE` read `unknown`, `MISSING` reads `—`, and the volume's dot is not green.
+
+A refresh that fails leaves the last dashboard up with the error above it. After
+a minute without a good one, the error stands alone, so that nothing old looks
+current.
 
 The coverage panel and
 [`squirrel status`](/squirrel/reference/cli/#squirrel-status) render the same
@@ -74,7 +89,7 @@ Use `status` when you want an exit code; use the TUI when you want to look.
 | Tab | Key | What it shows |
 |---|---|---|
 | Dashboard | `1` | The "am I safe?" screen above. |
-| Runs | `2` | The [audit trail](/squirrel/concepts/runs/), newest first — drill into an individual run and what it touched. |
+| Runs | `2` | The [audit trail](/squirrel/concepts/runs/), newest first — drill into an individual run and what it touched. After `db restore` or `recover`, a line under the list names the backup the index came from, as [`squirrel runs`](/squirrel/reference/cli/#squirrel-runs) does. |
 | Volumes | `3` | Declared volumes; browse the indexed tree **ncdu-style**, walking by size the way [ncdu](https://dev.yorhel.nl/ncdu) explores disk usage. |
 | Hooks | `4` | Recorded [hook](/squirrel/guides/hooks/) runs and their outcomes. |
 

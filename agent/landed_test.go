@@ -144,13 +144,12 @@ func TestEndedSessionForgetsADeletedFile(t *testing.T) {
 	}
 }
 
-// TestEndedSessionKeepsTheNewerRecord pins that a file edited and indexed before
-// its session ended keeps the record of the edit.
-func TestEndedSessionKeepsTheNewerRecord(t *testing.T) {
+// TestEndedSessionRecordsTheEdit pins that a file edited before its session was
+// ended is listed with the edit.
+func TestEndedSessionRecordsTheEdit(t *testing.T) {
 	f := newPreStageFixture(t)
 	_, abs := f.arrive(t, plannedMtimeNs)
 	rewrite(t, abs, editBytes, plannedMtimeNs+int64(time.Minute))
-	f.indexedPaths(t)
 
 	f.endAfterSilence(t)
 

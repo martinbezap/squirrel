@@ -115,7 +115,7 @@ func TestSyncRefusesOnVolumePathMismatch(t *testing.T) {
 		t.Fatalf("seed stale volume row: %v", err)
 	}
 	_, err := f.sync(Options{})
-	if err == nil || !strings.Contains(err.Error(), "resolve the conflict") {
+	if err == nil || !strings.Contains(err.Error(), "the index has its folder at") {
 		t.Fatalf("expected path-mismatch error, got %v", err)
 	}
 }
@@ -403,6 +403,9 @@ func TestRunPairRefusesWhenAnotherIsRunning(t *testing.T) {
 	if want := fmt.Sprintf("run=%d", stuckID); !strings.Contains(err.Error(), want) {
 		t.Fatalf("error = %v, want substring %q", err, want)
 	}
+	if want := fmt.Sprintf("`squirrel runs fail %d`", stuckID); !strings.Contains(err.Error(), want) {
+		t.Fatalf("error = %v, want substring %q", err, want)
+	}
 	afterRuns, _ := f.store.ListRuns(context.Background(), store.ListRunsOpts{})
 	if len(afterRuns) != len(beforeRuns) {
 		t.Fatalf("refused RunPair inserted %d new runs rows, want 0", len(afterRuns)-len(beforeRuns))
@@ -510,7 +513,7 @@ func TestRestoreRefusesOnVolumePathMismatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := f.restore(RestoreOptions{})
-	if err == nil || !strings.Contains(err.Error(), "resolve the conflict") {
+	if err == nil || !strings.Contains(err.Error(), "the index has its folder at") {
 		t.Fatalf("expected path-mismatch error, got %v", err)
 	}
 }

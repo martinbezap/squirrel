@@ -27,3 +27,4 @@ A [kopia destination](/squirrel/layouts/kopia/) needs the
 - [Quickstart](/squirrel/start/quickstart/) — index a volume and sync it.
 - [Config file & volumes](/squirrel/configuration/config-file/) — declare what
   squirrel manages.
+- [Set up a hub and a laptop](/squirrel/start/hub-and-laptop/) — two machines.

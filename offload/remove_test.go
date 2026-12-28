@@ -161,6 +161,7 @@ func TestOffloadSymlinkParentRefused(t *testing.T) {
 
 	rep, err := Offload(context.Background(), s, root, Options{
 		Name: volName, Paths: []string{"dir/c.txt"}, Require: []string{"t1"}, Machines: holdsAll("t1"),
+		TrustLastSync: func([]Unlooked) {},
 	})
 	if err != nil {
 		t.Fatalf("Offload: %v", err)
@@ -194,6 +195,7 @@ func TestOffloadPartialRun(t *testing.T) {
 
 	rep, err := Offload(ctx, s, root, Options{
 		Name: volName, Paths: []string{"."}, Require: []string{"t1"}, Machines: holdsAll("t1"),
+		TrustLastSync: func([]Unlooked) {},
 	})
 	if err != nil {
 		t.Fatalf("Offload: %v", err)

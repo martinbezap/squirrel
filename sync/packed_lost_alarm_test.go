@@ -80,7 +80,7 @@ var packedShapes = map[string]string{"an object": "1B", "a pack": "8B"}
 
 // TestSyncRaisesTheAlarmForALostPackedContent: a sync that finds the only
 // copy of an offloaded file gone latches the alarm and names the file, and a
-// `verify ack` after a verify pass holds through the syncs that follow.
+// `verify clear-alarm` after a verify pass holds through the syncs that follow.
 func TestSyncRaisesTheAlarmForALostPackedContent(t *testing.T) {
 	for name, threshold := range packedShapes {
 		t.Run(name, func(t *testing.T) {
@@ -90,7 +90,7 @@ func TestSyncRaisesTheAlarmForALostPackedContent(t *testing.T) {
 			rep := f.mustPush(t)
 
 			f.wantAlarm(t, true)
-			if !warned(rep, "pics/a.txt") || !warned(rep, "now in alarm") || !warned(rep, "`squirrel verify ack vault`") {
+			if !warned(rep, "pics/a.txt") || !warned(rep, "now in alarm") || !warned(rep, "`squirrel verify clear-alarm vault`") {
 				t.Errorf("warnings = %q, want the lost file, the alarm and the way out", rep.Warnings)
 			}
 			if level := f.statusLevel(t); level != status.LevelCritical {

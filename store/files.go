@@ -226,6 +226,33 @@ func (s *Store) LoadVolumeIndex(ctx context.Context, volumeID int64) (map[string
 	return out, nil
 }
 
+// ListSupersededFiles returns the rows of the volume that another content has
+// since taken the path of.
+func (s *Store) ListSupersededFiles(ctx context.Context, volumeID int64) ([]FileRow, error) {
+	return queryRows(ctx, s.db,
+		`SELECT `+fileSelectColumns+` FROM `+fileFromJoin+`
+		 WHERE fo.volume_id = ? AND f.status = 'superseded'`,
+		scanFileRow, volumeID)
+}
+
+// ListPresentByContents returns the present files of any volume that have one of
+// contentIDs.
+func (s *Store) ListPresentByContents(ctx context.Context, contentIDs []int64) ([]FileWithVolume, error) {
+	ids, err := json.Marshal(contentIDs)
+	if err != nil {
+		return nil, fmt.Errorf("encode content ids: %w", err)
+	}
+	return queryRows(ctx, s.db, `
+		WITH named AS MATERIALIZED (SELECT DISTINCT value AS content_id FROM json_each(?1))
+		SELECT `+joinedColumns+`
+		FROM named
+		CROSS JOIN files f ON f.content_id = named.content_id AND f.status = 'present'
+		JOIN folders fo ON fo.id = f.folder_id
+		JOIN contents c ON c.id = f.content_id
+		JOIN volumes v ON v.id = fo.volume_id
+	`, scanFileWithVolume, string(ids))
+}
+
 // GetByAbsolutePath finds the file whose volume.path + '/' + file.path equals
 // abs. Resolution is done by longest-prefix match against the known volumes.
 // Used by `squirrel query <path>` when the caller does not know the volume.
@@ -320,36 +347,6 @@ func (s *Store) ContentIntroductionRunID(ctx context.Context, volumeID, contentI
 		return 0, sql.ErrNoRows
 	}
 	return run.Int64, nil
-}
-
-// ContentIntroductionRunIDs is ContentIntroductionRunID for each of
-// contentIDs, keyed by content id.
-func (s *Store) ContentIntroductionRunIDs(ctx context.Context, volumeID int64, contentIDs []int64) (map[int64]int64, error) {
-	ids, err := json.Marshal(contentIDs)
-	if err != nil {
-		return nil, fmt.Errorf("encode content ids: %w", err)
-	}
-	rows, err := s.db.QueryContext(ctx, `
-		WITH named AS MATERIALIZED (SELECT DISTINCT value AS content_id FROM json_each(?2))
-		SELECT f.content_id, MIN(f.first_seen_run_id) FROM named
-		CROSS JOIN files f ON f.content_id = named.content_id
-		JOIN folders fo ON fo.id = f.folder_id
-		WHERE fo.volume_id = ?1
-		GROUP BY f.content_id`,
-		volumeID, string(ids))
-	if err != nil {
-		return nil, fmt.Errorf("content introduction runs: %w", err)
-	}
-	defer rows.Close()
-	out := make(map[int64]int64)
-	for rows.Next() {
-		var contentID, run int64
-		if err := rows.Scan(&contentID, &run); err != nil {
-			return nil, fmt.Errorf("scan content introduction run: %w", err)
-		}
-		out[contentID] = run
-	}
-	return out, rows.Err()
 }
 
 // GetByBlake3 returns all rows matching the given BLAKE3 digest (raw 32 bytes),
@@ -1050,16 +1047,6 @@ func (s *Store) ListPresentFilesInFolder(ctx context.Context, folderID int64) ([
 // volumes don't materialise the whole row set in memory before the
 // caller starts consuming it.
 func (s *Store) ListPresentByOrigin(ctx context.Context, volumeID int64, nodeID sql.NullInt64) iter.Seq2[FileRow, error] {
-	return s.listByOrigin(ctx, `f.status = 'present'`, volumeID, nodeID)
-}
-
-// ListRestorableByOrigin is ListPresentByOrigin over the rows a restore
-// brings back, offloaded ones included.
-func (s *Store) ListRestorableByOrigin(ctx context.Context, volumeID int64, nodeID sql.NullInt64) iter.Seq2[FileRow, error] {
-	return s.listByOrigin(ctx, restorableStatusFilter, volumeID, nodeID)
-}
-
-func (s *Store) listByOrigin(ctx context.Context, statusFilter string, volumeID int64, nodeID sql.NullInt64) iter.Seq2[FileRow, error] {
 	return func(yield func(FileRow, error) bool) {
 		var (
 			rows *sql.Rows
@@ -1068,13 +1055,13 @@ func (s *Store) listByOrigin(ctx context.Context, statusFilter string, volumeID 
 		if nodeID.Valid {
 			rows, err = s.db.QueryContext(ctx,
 				`SELECT `+fileSelectColumns+` FROM `+fileFromJoin+`
-				 WHERE fo.volume_id = ? AND `+statusFilter+` AND c.origin_node_id = ?
+				 WHERE fo.volume_id = ? AND f.status = 'present' AND c.origin_node_id = ?
 				 ORDER BY `+pathFromFolderAndName,
 				volumeID, nodeID.Int64)
 		} else {
 			rows, err = s.db.QueryContext(ctx,
 				`SELECT `+fileSelectColumns+` FROM `+fileFromJoin+`
-				 WHERE fo.volume_id = ? AND `+statusFilter+` AND c.origin_node_id IS NULL
+				 WHERE fo.volume_id = ? AND f.status = 'present' AND c.origin_node_id IS NULL
 				 ORDER BY `+pathFromFolderAndName,
 				volumeID)
 		}

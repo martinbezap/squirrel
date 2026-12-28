@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/index"
@@ -81,29 +82,29 @@ func TestDashboardSaysYesOnlyWithACount(t *testing.T) {
 	m := requiredPeer(t)
 	wantCell(t, m, "unknown", "offloadable now: no current count")
 
-	count := m.countOffload()
-	if m.countOffload() != nil {
+	count := m.countFiles()
+	if m.countFiles() != nil {
 		t.Fatal("a second count started while one runs")
 	}
 	m.Update(count())
 	wantCell(t, m, "yes", "(1 files) of")
 
 	m.Update(dashboardCountMsg{err: errors.New("disk on fire")})
-	wantCell(t, m, "unknown", "counting what offload would free failed: disk on fire")
+	wantCell(t, m, "unknown", "counting the files failed: disk on fire")
 }
 
 func TestDashboardDropsACountThatGotOld(t *testing.T) {
 	m := requiredPeer(t)
-	m.Update(m.countOffload()())
+	m.Update(m.countFiles()())
 	wantCell(t, m, "yes", "(1 files) of")
 
-	m.countedAt = m.countedAt.Add(-tallyLifetime)
+	m.countedAt = m.countedAt.Add(-staleAfter)
 	wantCell(t, m, "unknown", "offloadable now: no current count")
 }
 
 func TestDashboardCountsAgainAfterAPause(t *testing.T) {
 	m := requiredPeer(t)
-	m.Update(m.countOffload()())
+	m.Update(m.countFiles()())
 	for range countRefreshTicks - 1 {
 		m.Update(tickMsg{})
 	}
@@ -113,6 +114,38 @@ func TestDashboardCountsAgainAfterAPause(t *testing.T) {
 	m.Update(tickMsg{})
 	if !m.counting {
 		t.Fatal("no count after the pause")
+	}
+}
+
+// A file freed after its push to a destination that has since left the config.
+func TestDashboardNamesAFreedFileWithoutACopy(t *testing.T) {
+	m := requiredPeer(t)
+	ctx := context.Background()
+	vol, err := m.store.GetVolumeByName(ctx, "photos")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := m.store.LoadVolumeIndex(ctx, vol.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, _, err := m.store.BeginOffloadRunIfClear(ctx, vol.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(vol.Path, "a")); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.store.MarkOffloaded(ctx, vol.ID, "a", rows["a"].ContentID, run); err != nil {
+		t.Fatal(err)
+	}
+	m.cfg.Nodes = nil
+
+	m.Update(m.countFiles()())
+	m.Update(m.fetchData()())
+
+	if view, want := m.View(), "1 offloaded file has no proven copy (a)"; !strings.Contains(view, want) {
+		t.Fatalf("view lacks %q:\n%s", want, view)
 	}
 }
 
@@ -132,7 +165,7 @@ func indexNewFile(t *testing.T, m *dashboardModel) {
 func TestDashboardCountsOnTheTickAfterARun(t *testing.T) {
 	m := requiredPeer(t)
 	m.Update(m.fetchData()())
-	m.Update(m.countOffload()())
+	m.Update(m.countFiles()())
 	m.Update(tickMsg{})
 	if m.counting {
 		t.Fatal("counting with nothing new")
@@ -149,7 +182,7 @@ func TestDashboardCountsOnTheTickAfterARun(t *testing.T) {
 func TestARunSeenDuringACountStartsTheNextOne(t *testing.T) {
 	m := requiredPeer(t)
 	m.Update(m.fetchData()())
-	count := m.countOffload()
+	count := m.countFiles()
 	indexNewFile(t, m)
 	m.Update(m.fetchData()())
 	m.Update(tickMsg{})
@@ -170,5 +203,53 @@ func TestACountLandsWhileAnotherScreenIsUp(t *testing.T) {
 
 	if root.dashboard.counting {
 		t.Fatal("the count never landed on the dashboard")
+	}
+}
+
+// failedRefresh delivers a refresh that ran out of time.
+func failedRefresh(m *dashboardModel) string {
+	m.Update(dashboardDataMsg{err: context.DeadlineExceeded})
+	return m.View()
+}
+
+func TestDashboardKeepsTheLastGridForAMinute(t *testing.T) {
+	m := requiredPeer(t)
+	m.Update(m.countFiles()())
+	m.Update(m.fetchData()())
+
+	view := failedRefresh(m)
+	if !strings.Contains(view, "dashboard error: context deadline exceeded") || !strings.Contains(view, "DURABLE") {
+		t.Fatalf("want the error above the last grid:\n%s", view)
+	}
+	m.data.asOf = m.data.asOf.Add(-staleAfter)
+	if view = failedRefresh(m); strings.Contains(view, "DURABLE") || !strings.Contains(view, "dashboard error") {
+		t.Fatalf("want the error alone once the grid is old:\n%s", view)
+	}
+}
+
+// TestDashboardGridIsAsOldAsItsCount: a grid built from an earlier count stays
+// no longer than that count.
+func TestDashboardGridIsAsOldAsItsCount(t *testing.T) {
+	m := requiredPeer(t)
+	m.Update(m.countFiles()())
+	m.countedAt = m.countedAt.Add(-staleAfter + time.Second)
+	m.Update(m.fetchData()())
+	if got := time.Since(m.data.asOf); got < staleAfter-2*time.Second {
+		t.Fatalf("grid counts as %v old, want as old as its count", got)
+	}
+}
+
+func TestDashboardCountsOnItsOwnConnection(t *testing.T) {
+	m := requiredPeer(t)
+	other := openTestStore(t)
+	other.Close()
+	m.counter = other
+	m.Update(m.countFiles()())
+	if m.countErr == nil {
+		t.Fatal("the count didn't read the counter store")
+	}
+	m.Update(m.fetchData()())
+	if m.loadErr != nil {
+		t.Fatalf("the refresh reads the other store: %v", m.loadErr)
 	}
 }

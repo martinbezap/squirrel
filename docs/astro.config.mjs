@@ -35,6 +35,7 @@ export default defineConfig({
             { label: "The core principle", link: "/start/principle/" },
             { label: "Installation", link: "/start/install/" },
             { label: "Quickstart", link: "/start/quickstart/" },
+            { label: "Set up a hub and a laptop", link: "/start/hub-and-laptop/" },
           ],
         },
         {

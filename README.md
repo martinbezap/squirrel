@@ -149,10 +149,10 @@ Large files land as `objects/<blake3>`, each content once per destination. Small
 
 ```
 squirrel verify archive
-squirrel verify            # every packed destination and every mirror
+squirrel verify            # every packed destination, mirror and machine
 ```
 
-On a `local` disk `verify` reads a packed destination's objects and packs back through BLAKE3; on an sftp server they are hashed again by the server's `sha256sum` (or the command `hash_algo` names). On an encrypted destination it compares the encrypted files without decrypting them, and checks that the key file holds the keys each file needs. A mirror's copies are checked by size and mtime, and on a `local` disk a tenth of its bytes is read back each pass. A server that runs no hash command still takes your files, but squirrel can only check that they are there, and they never count toward [offload](#offloading), even if the server gets a hash command later. A mismatch latches an alarm. See [Offsite verification](https://martinbezap.github.io/squirrel/guides/verification/).
+On a `local` disk `verify` reads a packed destination's objects and packs back through BLAKE3; on an sftp server they are hashed again by the server's `sha256sum` (or the command `hash_algo` names). On an encrypted destination it compares the encrypted files without decrypting them, and checks that the key file holds the keys each file needs. A mirror's copies are checked by size and mtime, and on a `local` disk a tenth of its bytes is read back each pass. A server that runs no hash command still takes your files, but squirrel can only check that they are there, and they never count toward [offload](#offloading), even if the server gets a hash command later. A machine under `[nodes]` is asked whether it still holds the offloaded files, removed here to free up space because it had them. A mismatch latches an alarm. See [Offsite verification](https://martinbezap.github.io/squirrel/guides/verification/).
 
 ### Offloading
 
@@ -166,7 +166,7 @@ offload_requires         = ["usbdisk", "offsite"]
 offload_max_evidence_age = "720h"   # optional; default disabled
 ```
 
-`offload_requires` is the explicit per-volume policy: every named target's recorded durability must cover a file's content before its bytes may go, and a volume without the key refuses to offload entirely. The names share the flat destination/node namespace that `sync_to` uses. A file is freed only on proof this machine recorded itself, from its own syncs and verify passes, so name targets it syncs to. A record alone frees nothing: right before files are freed, each required destination is looked at and each required peer node is asked which of them it still has. What a peer reports about its destinations (`squirrel peer-sync pull-durability`) shows in `squirrel status` and frees nothing.
+`offload_requires` is the explicit per-volume policy: every named target's recorded durability must cover a file's content before its bytes may go, and a volume without the key refuses to offload entirely. The names share the flat destination/node namespace that `sync_to` uses. A file is offloaded only on proof this machine recorded itself, from its own syncs and verify passes, so name targets it syncs to. A record alone frees nothing: right before files are offloaded, each required destination is looked at and each required peer node is asked which of them it still has. What a peer reports about its destinations (`squirrel peer-sync pull-durability`) shows in `squirrel status` and frees nothing.
 
 `offload_max_evidence_age` is an optional, opt-in defence-in-depth knob: when set, a target whose durability evidence was last *re-verified* longer ago than this (in wall-clock time) is treated as stale and refuses the offload, even when its version-vector coverage is sound. This stops the gate from trusting a destination that has been dead or unreachable for months on the strength of a claim never since re-confirmed. It is fail-closed — evidence with an unknown verification time (a row migrated from before the column existed, or one only ever touched without re-verification) is refused too. A fresh push or a clean verify pass re-stamps the evidence to now and clears the staleness; a write that carries no verification never refreshes the clock. The default is disabled (no maximum age).
 
@@ -304,7 +304,7 @@ squirrel        # bare invocation opens the TUI when stdin/stdout are a terminal
 ```
 squirrel index   <volume>            [--shallow] [--dry-run] [--workers N] [--progress]
 squirrel sync    [<volume>]          [--to DEST] [--dry-run] [--init] [--progress]
-squirrel verify  [<destination>]
+squirrel verify  [<destination or machine>]
 squirrel key new
 squirrel key check
 squirrel recover --from DEST         [--execute]

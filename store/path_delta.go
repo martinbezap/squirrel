@@ -43,7 +43,7 @@ const runsUnendedAtStart = `
 // ListRunsUnendedAtStart returns the ids of the volume's earlier runs that had
 // not ended when run runID started; none for runID 0.
 func (s *Store) ListRunsUnendedAtStart(ctx context.Context, volumeID, runID int64) (map[int64]bool, error) {
-	ids, err := queryRows(ctx, s.db, runsUnendedAtStart, scanRunID, runID, volumeID)
+	ids, err := queryRows(ctx, s.db, runsUnendedAtStart, scanID, runID, volumeID)
 	if err != nil {
 		return nil, fmt.Errorf("list runs unended at the start of run %d: %w", runID, err)
 	}
@@ -54,7 +54,7 @@ func (s *Store) ListRunsUnendedAtStart(ctx context.Context, volumeID, runID int6
 	return unended, nil
 }
 
-func scanRunID(s rowScanner) (int64, error) {
+func scanID(s rowScanner) (int64, error) {
 	var id int64
 	err := s.Scan(&id)
 	return id, err
@@ -98,13 +98,16 @@ const restorableStatusFilter = `f.status IN ('present', 'offloaded')`
 func (s *Store) ListRestorableContent(ctx context.Context, volumeID int64) ([]PathDelta, error) {
 	return queryRows(ctx, s.db, `
 		SELECT `+pathFromFolderAndName+`, f.folder_id, f.content_id, c.blake3, c.size_bytes, f.mtime_ns, f.status
-		FROM `+fileFromJoin+`
-		WHERE fo.volume_id = ?
-		  AND `+restorableStatusFilter+`
-		  AND `+reservedSubtreeFilter+`
-		ORDER BY f.status != 'offloaded', `+pathFromFolderAndName+`
-	`, scanPathDelta, volumeID)
+		`+restorableRows, scanPathDelta, volumeID)
 }
+
+// restorableRows is the rows of one volume a restore brings back, in order.
+const restorableRows = `
+		FROM ` + fileFromJoin + `
+		WHERE fo.volume_id = ?
+		  AND ` + restorableStatusFilter + `
+		  AND ` + reservedSubtreeFilter + `
+		ORDER BY f.status != 'offloaded', ` + pathFromFolderAndName
 
 // ListContentMissingOnDestination returns the volume's present rows, the
 // ones with local bytes to upload, whose

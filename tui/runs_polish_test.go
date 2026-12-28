@@ -1,8 +1,14 @@
 package tui
 
 import (
+	"context"
 	"database/sql"
+	"path/filepath"
+	"strings"
 	"testing"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 
 	"github.com/mbertschler/squirrel/store"
 )
@@ -94,5 +100,61 @@ func TestApplyFilterKeepsPreV28NoOps(t *testing.T) {
 	}
 	if len(m.displayRuns) != 2 {
 		t.Errorf("displayed %d rows, want both runs", len(m.displayRuns))
+	}
+}
+
+// TestRunsNamesTheBackupTheIndexCameFrom: the line stands under the table
+// whatever the filter and the fold are, and a terminal narrower than the table
+// keeps it on the screen together with the tabs and the footer.
+func TestRunsNamesTheBackupTheIndexCameFrom(t *testing.T) {
+	ctx := context.Background()
+	s := openTestStore(t)
+	vol, err := s.GetOrCreateVolume(ctx, "/srv/photos")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 30 {
+		id, err := s.BeginIndexRun(ctx, store.RunKindIndex, vol.ID, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.FinishRun(ctx, id, store.RunStatusSuccess, "", 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page := func(s *store.Store, key string) string {
+		m := newRootModel(s, nil)
+		m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+		m.active = screenRuns
+		m.runs.Update(m.runs.fetch()())
+		m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(key)})
+		return m.View()
+	}
+	if got := page(s, "A"); strings.Contains(got, "index restored") {
+		t.Fatalf("an index that was never restored says so:\n%s", got)
+	}
+
+	backup, installed := filepath.Join(t.TempDir(), "copy.db"), filepath.Join(t.TempDir(), "installed.db")
+	if err := s.Backup(ctx, backup); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.PrepareSnapshotInstall(ctx, backup, installed, "snapshot=copy.db"); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := store.Open(installed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = restored.Close() })
+	for _, key := range []string{"A", "f", "i", "r"} {
+		got := page(restored, key)
+		for _, want := range []string{"index restored from the backup file copy.db (run ", "Dashboard", "q quit"} {
+			if !strings.Contains(got, want) {
+				t.Errorf("key %q: %q is missing:\n%s", key, want, got)
+			}
+		}
+		if height := lipgloss.Height(got); height > 24 {
+			t.Errorf("key %q: the page has %d lines on a screen of 24:\n%s", key, height, got)
+		}
 	}
 }

@@ -8,39 +8,45 @@ import (
 	"github.com/mbertschler/squirrel/store"
 )
 
-// VerifyFailure is what stands against a destination that holds content of a
-// volume until `verify` succeeds over it.
+// VerifyFailure is what stands against a destination or machine that holds
+// content of a volume until `verify` succeeds over it.
 type VerifyFailure struct {
+	// Destination names the destination or, when Machine is set, the machine.
 	Destination string
 	Ago         time.Duration
 	Reason      string
 	// FoundLoss is set when the pass counted something missing or changed,
 	// and Mirror when the destination's layout is a mirror.
-	FoundLoss, Mirror bool
+	FoundLoss, Mirror, Machine bool
 	// Recovered is set when all that stands against the destination is that the
 	// index was installed from a snapshot.
 	Recovered bool
-	// Overdue is set when the destination holds freed files of the volume and
+	// Unfinished is set when the pass ended before it had checked.
+	Unfinished bool
+	// Overdue is set when the destination holds freed files of the volume, or
+	// files of it were freed on the machine's word, and
 	// no check succeeded within verify_warn_after. Ago is then the age
 	// of the last one, unless NeverChecked.
 	Overdue, NeverChecked bool
 }
 
-// verifyJudge holds what every volume's destinations are judged against.
+// verifyJudge holds what every volume's destinations and machines are judged
+// against.
 type verifyJudge struct {
 	store   *store.Store
 	cfg     *config.Config
 	history store.VerifyHistory
+	alarms  map[string]store.DestinationAlarm
 	now     time.Time
 }
 
-// apply lists on the volume what stands against each destination among its
-// targets and fleet places, raises such a target to at least amber, and dates
+// apply lists on the volume what stands against each destination and machine
+// among its targets and fleet places, raises such a target to at least amber, and dates
 // the last check of the fleet places.
 func (j verifyJudge) apply(ctx context.Context, vs *VolumeStatus) error {
 	for i := range vs.Targets {
 		t := &vs.Targets[i]
-		failure, found, err := j.against(ctx, t.Name, vs.volumeID)
+		failure, found, err := j.against(ctx, t.Name, *vs)
 		if err != nil {
 			return err
 		}
@@ -56,7 +62,7 @@ func (j verifyJudge) apply(ctx context.Context, vs *VolumeStatus) error {
 		if p.SyncTarget || p.Required {
 			continue
 		}
-		failure, found, err := j.against(ctx, p.Name, vs.volumeID)
+		failure, found, err := j.against(ctx, p.Name, *vs)
 		if err != nil {
 			return err
 		}
@@ -68,44 +74,42 @@ func (j verifyJudge) apply(ctx context.Context, vs *VolumeStatus) error {
 	return nil
 }
 
-// against returns what stands against the destination for the volume: a
-// standing failure, or else a check overdue. It takes the destinations this
-// config can run `verify` on, so the command the surfaces name always works.
-func (j verifyJudge) against(ctx context.Context, name string, volumeID int64) (VerifyFailure, bool, error) {
-	destination := j.cfg.Destinations[name]
-	if destination == nil || !destination.Verifiable() {
+// against returns what stands against the destination or machine for the
+// volume: a machine's alarm, which names the lost file, a standing failure, or
+// else a check overdue. It takes the names this config can run `verify` on, so
+// the command the surfaces name always works.
+func (j verifyJudge) against(ctx context.Context, name string, vs VolumeStatus) (VerifyFailure, bool, error) {
+	destination, machine := j.cfg.Destinations[name], j.cfg.Nodes[name] != nil
+	if !machine && (destination == nil || !destination.Verifiable()) {
 		return VerifyFailure{}, false, nil
 	}
-	line := VerifyFailure{Destination: name, Mirror: destination.Layout == config.LayoutMirror}
+	line := VerifyFailure{Destination: name, Machine: machine, Mirror: destination != nil && destination.Layout == config.LayoutMirror}
+	if alarm, ok := j.alarms[name]; ok && machine {
+		line.Ago, line.Reason, line.FoundLoss = j.now.Sub(time.Unix(0, alarm.RaisedAtNs)), alarm.Detail, true
+		return line, true, nil
+	}
 	failure, failed := j.history.Standing[name]
 	if !failed {
-		overdue, err := j.overdue(ctx, &line, volumeID)
+		overdue, err := j.overdue(ctx, &line, vs)
 		return line, overdue, err
 	}
 	line.Ago = j.now.Sub(time.Unix(0, failure.RecordedAtNs))
 	line.Reason, line.FoundLoss, line.Recovered = failure.Reason, failure.FoundLoss, failure.Recovered
+	line.Unfinished = failure.Unfinished
 	return line, true, nil
 }
 
-// overdue reports whether the destination holds a freed file of the volume and
-// verify_warn_after has passed since the last successful check, or since the
-// volume's first sync there where that is later, and fills line accordingly.
-// The search for a freed file comes last: it alone grows with the volume.
-func (j verifyJudge) overdue(ctx context.Context, line *VerifyFailure, volumeID int64) (bool, error) {
-	synced, err := j.store.FirstSyncEndedAfter(ctx, volumeID, line.Destination, j.history.Reset[line.Destination])
-	if store.IsNotFound(err) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
+// overdue reports whether a freed file of the volume has relied on the
+// destination or machine for verify_warn_after without a successful check, and
+// fills line accordingly.
+func (j verifyJudge) overdue(ctx context.Context, line *VerifyFailure, vs VolumeStatus) (bool, error) {
 	checked, ever := j.history.Checked[line.Destination]
 	limit := j.cfg.VerifyWarnAfter(line.Destination)
-	if j.within(limit, synced) || j.within(limit, checked) {
+	if j.within(limit, checked) {
 		return false, nil
 	}
-	holds, err := j.store.DestinationHoldsFreedFile(ctx, volumeID, line.Destination)
-	if err != nil || !holds {
+	relied, err := j.reliedOnBeyond(ctx, line, vs, limit)
+	if err != nil || !relied {
 		return false, err
 	}
 	line.Overdue, line.NeverChecked = true, !ever
@@ -113,6 +117,28 @@ func (j verifyJudge) overdue(ctx context.Context, line *VerifyFailure, volumeID 
 		line.Ago = *ageSince(checked, j.now)
 	}
 	return true, nil
+}
+
+// reliedOnBeyond reports whether a freed file of the volume relies on line's
+// destination or machine, since more than limit ago: since the volume's first
+// sync to a destination that holds one, or since the first offload that freed
+// one on a machine's word.
+func (j verifyJudge) reliedOnBeyond(ctx context.Context, line *VerifyFailure, vs VolumeStatus, limit time.Duration) (bool, error) {
+	if line.Machine {
+		freed, err := j.store.FreedOnWordSince(ctx, vs.volumeID, line.Destination)
+		if store.IsNotFound(err) {
+			return false, nil
+		}
+		return err == nil && !j.within(limit, freed), err
+	}
+	synced, err := j.store.FirstSyncEndedAfter(ctx, vs.volumeID, line.Destination, j.history.Reset[line.Destination])
+	if store.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil || j.within(limit, synced) {
+		return false, err
+	}
+	return vs.holdsFreed[line.Destination], nil
 }
 
 // within reports whether atNs is at most limit away from now. A clock that was

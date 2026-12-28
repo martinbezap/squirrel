@@ -93,8 +93,7 @@ func (r *peerSyncRouter) takeIfStillIdle(idle idleSession) bool {
 func (r *peerSyncRouter) claimVolume(volumeID int64, initiator string) (stale *peerSession, ok bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if !r.locks[volumeID] {
-		r.locks[volumeID] = true
+	if r.lockFolderLocked(volumeID) {
 		return nil, true
 	}
 	for id, sess := range r.sessions {
@@ -116,8 +115,8 @@ func (r *peerSyncRouter) runEnded(ctx context.Context, sess *peerSession) bool {
 }
 
 // endSession closes a taken session as for a sender that gives up, so the run
-// fails and keeps the files that arrived. A run that has ended already takes no
-// more files and keeps its record. The volume stays locked, for the caller to
+// fails and the files that arrived are settled. A run that has ended already
+// takes no more changes and keeps its record. The volume stays locked, for the caller to
 // release or pass on.
 func (r *peerSyncRouter) endSession(ctx context.Context, sess *peerSession, why string) {
 	defer r.discardIncoming(sess)

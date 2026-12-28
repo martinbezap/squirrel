@@ -141,6 +141,8 @@ func TestMigrateV26ToV27PreservesEveryRow(t *testing.T) {
 	addedAfterV27 := []string{
 		"config_drift", // v29 (#191)
 		"remote_paths", // v32
+		"freed_losses", // v37
+		"tombstones",   // v38
 	}
 	if got, want := len(countsAfter), len(countsBefore)+len(addedAfterV27); got != want {
 		t.Errorf("table count = %d after migration, want %d", got, want)

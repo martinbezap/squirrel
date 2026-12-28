@@ -1,31 +1,116 @@
 ---
 title: Restoring
-description: Pull a volume back from one of its destinations, with every file checked against its BLAKE3 on the way down.
+description: Pull a volume back from a destination or another machine, with every file checked against its BLAKE3 on the way down.
 ---
 
-`squirrel restore` pulls a volume back from one of its destinations.
+`squirrel restore` pulls a volume back from one of its destinations, or from
+another machine that squirrel [syncs](/squirrel/guides/peer-sync/) it to.
 
 ```sh
 squirrel restore pictures --from nas
 squirrel restore pictures --from nas --to /tmp/pictures-restore
+squirrel restore pictures --from nas --in-place 2024 notes/todo.txt
 ```
 
-It takes exactly one positional argument — the **volume name**.
+It takes the **volume name** and brings back the whole folder, or only the
+[files and folders named after it](#single-files-and-folders).
 
-A restore brings back every path the index records as `present` or `offloaded`.
+A restore brings back every path the index records as `present` or `offloaded`,
+that is removed here to free up space.
 A path that is `missing` (it left the disk without squirrel deleting it) or
-`superseded` stays out. A file [offloaded](/squirrel/guides/offloading/) before
-the chosen destination ever received it can't come back from there: the restore
-names it as failed and ends `partial`.
+`superseded` stays out, except a missing file that you
+[name](#single-files-and-folders) or whose newer version a machine holds
+[after an older index](#from-another-machine). A file
+[offloaded](/squirrel/guides/offloading/) before the chosen destination ever
+received it can't come back from there: the restore names it as failed and ends
+`partial`.
+
+## Single files and folders
+
+Paths after the volume name narrow the restore to the files at those paths and
+every file below a named folder. They are relative to the volume, as for
+[`offload`](/squirrel/guides/offloading/), and `.` names the whole folder. No
+other file of the folder is read or changed. The rest is as for the whole folder,
+except:
+
+- A deleted file comes back when you name the file itself, also after an index
+  run recorded it as `missing`. Naming its folder leaves it out.
+- A path with no file to restore fails the restore before it writes any file.
+- A missing or empty folder without a marker isn't started for named paths, since
+  `squirrel index` would then record all other files as deleted. `--dry-run`
+  refuses this too. Restore the whole folder, or take the files with
+  `--to <folder>`.
+- A rebuilt machine's syncs to its hub stay refused until the whole folder was
+  restored.
+- From a machine, a file that the machine holds and this index doesn't is taken
+  when you name that file itself. Below a named folder it is left out, with the
+  usual warning.
+- A mirror restores a file from its history too, once a sync moved it there. A
+  mirror that this index has no record for is read as it is now.
+- On a disk that ignores case, a name that differs only in case is the same
+  file. Naming the old spelling of a renamed file replaces the renamed one, which
+  moves to `.squirrel-restore-history/`. In another folder given with `--to`, it
+  stays and that path fails.
 
 ## Flags
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--from <name>` | — | Destination name to pull from, **or** peer node name to filter by content origin (names are unique across both kinds). |
-| `--to <path>` | volume's declared path | Local target path. |
+| `--from <name>` | the volume's only `sync_to` entry | A destination, or a machine under `[nodes]`, to pull from. A machine needn't be in `sync_to`. |
+| `--to <path>` | volume's declared path | Local target path. In a folder other than the volume's, no file is replaced: a path that holds other content is named as failed, also by `--dry-run`, and the restore ends `partial`. A path that already holds the right content counts as correct, so you can run the same restore again. |
 | `--dry-run` | off | Preview what the restore would fetch without transferring. |
-| `--in-place` | off | Permit restore against a non-empty live `vol.Path`; overwritten files are moved to `.squirrel-restore-history/run-<id>/`. |
+| `--in-place` | off | Permit restore against a non-empty live `vol.Path`. See [Restoring in place](#restoring-in-place). |
+
+## From another machine
+
+With a machine under `[nodes]`, `--from` fetches the files from that machine's
+agent, over the connection a sync uses, so this machine needs no open port. Each
+file is checked and put in place as from a destination, and `--to`, `--in-place`
+and `--dry-run` mean the same. A dry run asks for the list and transfers
+nothing.
+
+```sh
+squirrel restore photos --from nas --in-place
+```
+
+Which files it fetches depends on what this machine's index knows:
+
+- **A folder new to the index**, one it has never synced anywhere and offloaded
+  nothing in: every file that the other machine holds for it. This
+  [rebuilds a lost machine](/squirrel/guides/recovery/#rebuilding-a-machine-from-its-hub).
+- **Any other folder:** the `present` and `offloaded` files of this index, as
+  from a destination. After `recover` or `db restore` with an older copy of the
+  index that holds a sync of this folder to that machine, the machine's version of
+  a path is taken where it came with a sync of this machine that the copy doesn't
+  have. It is the newer one, also of a file that had gone back to earlier content.
+  A file with other content indexed since keeps the index's version. One that an
+  index run has recorded as `missing` comes back only while it is still gone from
+  the volume's folder, also with `--to`, in content the index has never seen,
+  from a sync made after the index first saw the version it records.
+
+  Everywhere else the index's version is taken. A warning counts the paths where
+  the other machine holds other content, and another the files the index doesn't
+  have, and each names a few. The machine's version can still be the newer one,
+  when another machine or that machine itself put it there, or when the index
+  copy, also of an index built anew, holds no sync of this folder to that
+  machine. It stays on its disk: copy what you want from there before you sync to
+  it again.
+
+The other machine finds each file by its content, so a file renamed there is
+still found. A file that it can't send is named, and the restore doesn't end as
+a success. Three failed transfers in a row, a refused token or a full disk end
+the run, and a transfer that gets no byte for ten minutes is broken off. Run the
+same command again to fetch what is still missing. Where the other machine now
+holds other content at the path of such a file, the error says that it holds
+another version there.
+
+A warning counts the files that the other machine's index records as `missing`;
+`squirrel query --missing` on that machine names them. A warning also says when
+the machine lists no file of the folder, because its index holds none. If its
+disk has them, run `squirrel index <folder>` there first.
+
+Both machines need a version of squirrel that knows this. Every machine with a
+token can list and read every folder of the machine it has the token for.
 
 ## A missing or empty folder
 
@@ -52,8 +137,9 @@ not match. The exception is a mirror restored without an index, where a file tha
 no receipt names has nothing to be checked against (see [Mirrors](#mirrors)).
 
 Every restored file lands through a temporary file beside its path, which is
-flushed and then renamed over it, so a restore that stops halfway never leaves a
-truncated file behind.
+flushed and then renamed to it, never over a file, so a restore that stops
+halfway never leaves a truncated file behind. A restored file doesn't get its
+[old permissions](/squirrel/start/hub-and-laptop/#what-a-copy-doesnt-keep) back.
 
 Two names the target disk holds as one file, such as `Photo.jpg` and
 `photo.jpg` on a disk that ignores case, can't both be restored there: restore
@@ -66,17 +152,31 @@ in the way aside and run the restore again.
 ## Restoring in place
 
 By default restore refuses to write into a non-empty live volume path, to avoid
-clobbering current data. `--in-place` permits it — and any file it would
-overwrite is first moved to `.squirrel-restore-history/run-<id>/`, mirroring the
-append-only [`.squirrel-history`](/squirrel/layouts/mirror/) behavior on the sync
-side. Nothing is destroyed.
+clobbering current data. `--in-place` permits it.
+
+Every restore into the volume's folder, with or without the flag, first moves a
+file that it would overwrite to `.squirrel-restore-history/run-<id>/`, mirroring
+the append-only [`.squirrel-history`](/squirrel/layouts/mirror/) behavior on the
+sync side. That covers edits which no sync has carried yet. A file saved at the
+very moment the restore replaces it stays at its path: the restore names it as
+failed, and the version from before the save is in that history. The report says
+how many files on disk were replaced and in which folder the old ones are. A
+`--to` that leads to the volume's folder, also through a link, is a restore into
+that folder.
+
+A restore into the volume's folder and an
+[offload](/squirrel/guides/offloading/) of it exclude each other: the second one
+to start is refused.
 
 When a restore into the volume's folder fails or is interrupted, run it again
 with `--in-place`. Until then keep the agent stopped and don't run
 `squirrel index` and then `squirrel sync`, which would record the files not yet
 restored as `missing`. If a file can't be brought back at all, restore the rest
-and then run `squirrel index`, which records that file as missing. The command
-says both.
+and then run `squirrel index`, which records it as missing unless it is
+offloaded. A file with a [tombstone](/squirrel/reference/cli/#squirrel-tombstone)
+ends the restore with this error every time. Once it names only files that
+`squirrel tombstone <folder>` lists as gone forever, the rest is back: run
+`squirrel index` and carry on.
 
 ## Mirrors
 
@@ -96,7 +196,9 @@ says both.
   [receipts](/squirrel/layouts/mirror/#how-a-mirror-is-written) name the content
   each path last held, so every file a receipt names is checked against it and
   refused if it differs. A file no receipt names (one squirrel did not write) is
-  restored unchecked, and the run's warnings count them. The `._` files macOS
+  restored unchecked, and the run's warnings count them. Where the target already
+  has a file of its size at the path, restore reads the mirror's file to compare,
+  also with `--dry-run`, so a repeated restore finds the file correct. The `._` files macOS
   keeps beside each file on an exFAT or FAT disk hold that file's extended
   attributes; restore leaves them out and counts them in one warning.
 

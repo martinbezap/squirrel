@@ -264,6 +264,9 @@ func TestForgottenFilesAreListedByVolume(t *testing.T) {
 	files = append(files, freed("photos", "p0"))
 
 	list, commands := describeForgotten(cfg, "near", files)
+	cfg.Nodes = map[string]*config.Node{"hub": {Name: "hub"}}
+	_, fromHub := describeForgotten(cfg, "near", files)
+	wantContains(t, fromHub, "  squirrel restore photos --from hub --in-place\n")
 
 	wantContains(t, list, "forget 8 file(s)", "volume docs: 7 file(s)", "    d4\n    … and 2 more", "volume photos: 1 file(s)\n    p0")
 	wantContains(t, commands, "mount its disk or put the folder back first.\n  squirrel restore docs --from far --in-place",

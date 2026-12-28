@@ -30,8 +30,11 @@ func buildDurability(ctx context.Context, s *store.Store, in indexedVolume, vol 
 		return nil, nil
 	}
 	d := &Durability{
-		LocalContent:   in.selfMax > 0,
+		LocalContent:   in.counts.selfMax > 0,
 		MaxEvidenceAge: vol.OffloadMaxEvidenceAge,
+	}
+	if in.counts.pending {
+		d.LocalContent = hasComp
 	}
 	if hasComp {
 		d.Method = comp.VerifyMethod
@@ -39,10 +42,10 @@ func buildDurability(ctx context.Context, s *store.Store, in indexedVolume, vol 
 	}
 	d.Stale = d.LocalContent && evidenceStale(d)
 	if required {
-		d.Durable = in.offload.durableOn(name)
+		d.Durable = in.counts.offload.durableOn(name)
 		d.Level = requiredLevel(d.Durable)
 	} else {
-		d.Durable = coveredAnswer(d.LocalContent, comp.OriginRunID >= in.selfMax)
+		d.Durable = in.counts.coveredOn(name, d.LocalContent, comp)
 		d.Level = unrequiredLevel(d)
 	}
 	return d, nil
@@ -71,11 +74,17 @@ func requiredLevel(answer Durable) Level {
 	return LevelNeutral
 }
 
-func coveredAnswer(localContent, covered bool) Durable {
+// coveredOn answers for a target offload never asks, by the files it lacks and
+// the component of this node's own content there.
+func (c Counts) coveredOn(name string, localContent bool, comp store.DestinationRunID) Durable {
 	switch {
+	case c.pending:
+		return DurableUnknown
+	case c.missing[name] > 0:
+		return DurableNo
 	case !localContent:
 		return DurableNotApplicable
-	case covered:
+	case comp.OriginRunID >= c.selfMax:
 		return DurableYes
 	}
 	return DurableNo

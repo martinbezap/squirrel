@@ -114,7 +114,9 @@ The laptop's records say that it once sent a file to nas. Right before it
 frees anything, `squirrel offload` asks nas which of the files it still has,
 so a file deleted on nas since then stays on the laptop. Away from a
 connection to nas, the laptop frees nothing. `status` counts from the records
-alone.
+alone. What the laptop did free on the word of nas, its agent asks nas about
+again every week with `squirrel verify nas`, and `status` turns red naming a file
+that nas has lost.
 
 A receive-only node (htpc) pushes nowhere, so it frees nothing by offload, and
 it can have no `offload_requires` today. Its config declares neither cloudbox
@@ -221,6 +223,10 @@ bearer = { env = "SQUIRREL_PEER_HTPC" }
 cert_fingerprint = "sha256:…"
 ```
 
+Every machine with a token can list and read every folder of the nas, which is
+what lets a laptop fetch its files back. When a laptop
+is stolen, its token comes out of this config and the agent is restarted.
+
 ### laptop — roaming edge
 
 ```toml
@@ -303,6 +309,7 @@ bootstrap the household should run itself. Today's coverage:
 | Durability pull after node sync | ✅ initiator side only |
 | Ending a peer push whose sender is gone | ✅ receiving agent: when that machine starts a new push, or after an hour without a call |
 | Offsite fingerprint re-check (`verify_every`) | ✅ agent, per-destination or an `[agent]` default (F32), and weekly for a destination in `offload_requires` |
+| Asking the hub about files offloaded on its word | ✅ agent, weekly for a machine in `offload_requires`, or on the `[agent] verify_every` default |
 | Applying a config edit | ✅ agent reloads it in place; an edit to the listener, credentials or scan loop latches the restart it still needs ([F9](friction-log.md)) |
 | Offload | ❌ manual by design; readiness shows on `status` and the TUI ([F17](friction-log.md)) |
 | Checking the recovery kit | ❌ only a human can; the hub's `status` and TUI ask every 30 days |
@@ -331,10 +338,12 @@ The moments the testbed walk has to cover, in rough story order:
 7. **Scary moments** — a verify mismatch on cloudbox; cloudbox dark
    for a month (the nas's evidence ages — does anyone away from the nas
    find out?); the USB disk left unplugged (marker refusal).
-8. **Restore day** — the laptop dies; new laptop, restore docs + photos
-   from nas. Separately: the nas dies; a replacement with the config, the
-   login, the host key line, the secrets and the recovery kit brings back
-   every volume *and the index* with `squirrel recover --from cloudbox`.
+8. **Restore day** — the laptop dies; new laptop under the old node name,
+   `squirrel restore <folder> --from nas --in-place`, then `index` and `sync`.
+   The same command brings offloaded files back to a living laptop. Separately:
+   the nas dies; a replacement with the config, the login, the host key line,
+   the secrets and the recovery kit brings back every volume *and the index*
+   with `squirrel recover --from cloudbox`.
 
 ## Deliberate scope cuts
 

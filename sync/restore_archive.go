@@ -1,7 +1,6 @@
 package sync
 
 import (
-	"bufio"
 	"bytes"
 	"cmp"
 	"context"
@@ -16,6 +15,7 @@ import (
 	"github.com/zeebo/blake3"
 
 	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/pathselect"
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -39,6 +39,7 @@ type archiveRestore struct {
 	vol    *config.Volume
 	dest   *config.Destination
 	volID  int64
+	named  pathselect.Selection
 	placer restorePlacer
 	dryRun bool
 }
@@ -48,20 +49,21 @@ type archiveRestore struct {
 // terminal state. A fatal error (nothing counted as an individual failure)
 // is turned into a synthesised failed-file so the runs row carries the
 // reason. Read-only against the index and destination throughout.
-func restoreArchive(ctx context.Context, s *store.Store, vol *config.Volume, dest *config.Destination, volID, runID int64, targetInPlace bool, opts RestoreOptions, rep *Report) error {
-	rep.RunID = runID
+func restoreArchive(ctx context.Context, s *store.Store, vol *config.Volume, dest *config.Destination, run restoreRun, opts RestoreOptions, rep *Report) error {
+	rep.RunID = run.id
 	fetchTo, tr, names, release, err := archiveFetcher(ctx, dest, vol.Name, opts.DryRun)
 	if err != nil {
-		finishRestore(ctx, s, opts.DryRun, runID, rep, err)
+		finishRestore(ctx, s, opts.DryRun, run.id, rep, err)
 		return err
 	}
 	defer release()
 	ar := &archiveRestore{
-		store: s, fetchTo: fetchTo, tr: tr, names: names, vol: vol, dest: dest, volID: volID,
-		placer: newRestorePlacer(vol, runID, targetInPlace, opts), dryRun: opts.DryRun,
+		store: s, fetchTo: fetchTo, tr: tr, names: names, vol: vol, dest: dest, volID: run.volID, named: run.named,
+		placer: newRestorePlacer(vol, run.id, run.inPlace, opts), dryRun: opts.DryRun,
 	}
-	runErr := ar.run(ctx, rep, opts.IncludeFromFile)
-	finishRestore(ctx, s, opts.DryRun, runID, rep, runErr)
+	runErr := ar.run(ctx, rep)
+	ar.placer.warnReplaced(rep)
+	finishRestore(ctx, s, opts.DryRun, run.id, rep, runErr)
 	return runErr
 }
 
@@ -90,15 +92,15 @@ func archiveFetcher(ctx context.Context, dest *config.Destination, volume string
 	return fetch, tr, names, func() { _ = tr.Close() }, nil
 }
 
-// newRestorePlacer targets the volume's path, or --to. It preserves what
-// it replaces only for an in-place restore that asked to (--in-place),
-// mirroring the mirror layout's history contract.
+// newRestorePlacer targets the volume's path, or --to. A restore into the
+// volume's folder preserves what it replaces, mirroring the mirror layout's
+// history contract.
 func newRestorePlacer(vol *config.Volume, runID int64, targetInPlace bool, opts RestoreOptions) restorePlacer {
 	target := vol.Path
 	if opts.ToPath != "" {
 		target = opts.ToPath
 	}
-	return restorePlacer{target: target, runID: runID, preserve: targetInPlace && opts.InPlace, landed: map[string]string{}}
+	return restorePlacer{target: target, runID: runID, preserve: targetInPlace, landed: map[string]string{}, replaced: map[string]bool{}}
 }
 
 // finishRestore writes a restore run's terminal state. A fatal error
@@ -156,8 +158,8 @@ type packMemberRestore struct {
 // rep. It returns an error for a fatal problem (enumeration failure) or a
 // summary when individual contents failed; the caller derives the run's
 // terminal status from rep.Transfer.
-func (ar *archiveRestore) run(ctx context.Context, rep *Report, includeFile string) error {
-	contents, err := ar.resolveContents(ctx, includeFile)
+func (ar *archiveRestore) run(ctx context.Context, rep *Report) error {
+	contents, err := ar.resolveContents(ctx)
 	if err != nil {
 		return err
 	}
@@ -190,27 +192,16 @@ func (ar *archiveRestore) run(ctx context.Context, rep *Report, includeFile stri
 	return nil
 }
 
-// resolveContents lists the volume's restorable paths from the local index and
-// folds them into one restoreContent per hash (dedup). When includeFile is
-// set (a `--from <node>` origin filter the CLI materialised), only its paths
-// are restored.
-func (ar *archiveRestore) resolveContents(ctx context.Context, includeFile string) ([]restoreContent, error) {
-	rows, err := ar.store.ListRestorableContent(ctx, ar.volID)
+// resolveContents lists the paths to restore from the local index and
+// folds them into one restoreContent per hash (dedup).
+func (ar *archiveRestore) resolveContents(ctx context.Context) ([]restoreContent, error) {
+	rows, err := rowsToRestore(ctx, ar.store, ar.volID, ar.named)
 	if err != nil {
-		return nil, fmt.Errorf("list restorable content for %q: %w", ar.vol.Name, err)
-	}
-	var include map[string]bool
-	if includeFile != "" {
-		if include, err = loadIncludeSet(includeFile); err != nil {
-			return nil, err
-		}
+		return nil, err
 	}
 	byContent := map[int64]int{} // content id -> index into out
 	var out []restoreContent
 	for _, r := range rows {
-		if include != nil && !include[r.Path] {
-			continue
-		}
 		if idx, ok := byContent[r.ContentID]; ok {
 			out[idx].paths = append(out[idx].paths, restorePath{rel: r.Path, mtimeNs: r.MtimeNs})
 			continue
@@ -218,11 +209,11 @@ func (ar *archiveRestore) resolveContents(ctx context.Context, includeFile strin
 		byContent[r.ContentID] = len(out)
 		out = append(out, restoreContent{contentID: r.ContentID, blake3: r.Blake3, size: r.SizeBytes, paths: []restorePath{{rel: r.Path, mtimeNs: r.MtimeNs}}})
 	}
-	return out, nil
+	return out, namedNothing(ar.named)
 }
 
-// leaveOutHeld drops each path that already holds its content, counting it as
-// already correct, and each content left with no path to restore.
+// leaveOutHeld drops each path that is settled (see restorePlacer.settled), and
+// each content left with no path to restore.
 func (ar *archiveRestore) leaveOutHeld(ctx context.Context, rep *Report, contents []restoreContent) ([]restoreContent, error) {
 	var out []restoreContent
 	for _, c := range contents {
@@ -231,8 +222,7 @@ func (ar *archiveRestore) leaveOutHeld(ctx context.Context, rep *Report, content
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			if ar.placer.holds(p.rel, c.size, c.blake3) {
-				rep.Transfer.Checked++
+			if ar.placer.settled(rep, p.rel, c.size, c.blake3) {
 				continue
 			}
 			wanted = append(wanted, p)
@@ -494,8 +484,8 @@ func (ar *archiveRestore) countContent(rep *Report, c restoreContent) {
 	rep.Transfer.Bytes += c.size * int64(len(c.paths))
 }
 
-// recordRestoreFailure counts one failed restore item and captures its
-// message (capped).
+// recordRestoreFailure counts one failed item of a restore or a peer sync and
+// captures its message (capped).
 func recordRestoreFailure(rep *Report, object string, err error) {
 	rep.Transfer.Errors++
 	if int64(len(rep.Transfer.FailedFiles)) < maxFailedFiles {
@@ -509,27 +499,4 @@ func (ar *archiveRestore) failMembers(rep *Report, members []packMemberRestore, 
 	for _, m := range members {
 		recordRestoreFailure(rep, m.content.firstPath(), err)
 	}
-}
-
-// loadIncludeSet reads the newline-delimited path listing the CLI wrote for
-// a `--from <node>` restore into a set. Paths are passed verbatim (raw),
-// matching how writeRestorePathFilter emitted them.
-func loadIncludeSet(pathname string) (map[string]bool, error) {
-	f, err := os.Open(pathname)
-	if err != nil {
-		return nil, fmt.Errorf("open include list: %w", err)
-	}
-	defer func() { _ = f.Close() }()
-	set := map[string]bool{}
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-	for sc.Scan() {
-		if line := sc.Text(); line != "" {
-			set[line] = true
-		}
-	}
-	if err := sc.Err(); err != nil {
-		return nil, fmt.Errorf("read include list: %w", err)
-	}
-	return set, nil
 }

@@ -99,7 +99,7 @@ func TestRecoverNamesTheVolumesItLeavesOut(t *testing.T) {
 				plan := runCLI(t, m.args("recover", "--from", "backup")...)
 				out := runCLI(t, m.recoverArgs()...)
 				checkLeftOut(t, plan, out,
-					"Run these right after this recovery, before you index, sync or offload anything, because each one replaces the index:",
+					"Run these right after this recovery, before you index, sync or offload anything. Each `recover` replaces the index:",
 					"docs: run `squirrel recover --from other --execute`",
 					"scratch: it syncs nowhere",
 					"snapshots: it syncs to vault")

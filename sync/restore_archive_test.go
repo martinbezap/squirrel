@@ -38,7 +38,7 @@ func (f *nativeContentFixture) restoreCountingFetches(t *testing.T, target strin
 		},
 	}
 	var rep Report
-	if err := ar.run(ctx, &rep, ""); err != nil {
+	if err := ar.run(ctx, &rep); err != nil {
 		t.Fatalf("restore: %v (rep=%+v)", err, rep)
 	}
 	return rep, fetched

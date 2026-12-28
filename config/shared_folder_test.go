@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -19,8 +20,40 @@ func sftpDestination(host, user, root string, extra ...string) string {
 		host, user, root, strings.Join(extra, "\n"))
 }
 
+func kopiaDestination(root string) string {
+	return fmt.Sprintf("type = \"kopia\"\nroot = %q\npassword = \"p\"", root)
+}
+
+func TestLoadExpandsHomeInARootOnThisMachine(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	destinations := map[string]struct{ body, want string }{
+		"mirror":   {localDestination("~/backup"), filepath.Join(home, "backup")},
+		"repo":     {kopiaDestination("~/repo"), filepath.Join(home, "repo")},
+		"bare":     {kopiaDestination("~"), home},
+		"relative": {localDestination("backup"), "backup"},
+		"server":   {sftpDestination("store.example", "u", "~/backup"), "~/backup"},
+	}
+	var body strings.Builder
+	for name, d := range destinations {
+		fmt.Fprintf(&body, "[destinations.%s]\n%s\n", name, d.body)
+	}
+	cfg, err := Load(writeConfig(t, body.String()))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	for name, d := range destinations {
+		if got := cfg.Destinations[name].Root; got != d.want {
+			t.Errorf("destinations.%s root = %q, want %q", name, got, d.want)
+		}
+	}
+}
+
 func TestLoadRefusesTwoDestinationsWithOneFolder(t *testing.T) {
-	const kopia = "type = \"kopia\"\nroot = \"/srv/a\"\npassword = \"p\""
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	inHome := filepath.Join(home, "a")
+	kopia := kopiaDestination("/srv/a")
 	local := localDestination("/srv/a")
 	remote := sftpDestination("store.example", "u", "/srv/a")
 	for name, c := range map[string]struct{ first, second, folder string }{
@@ -31,6 +64,8 @@ func TestLoadRefusesTwoDestinationsWithOneFolder(t *testing.T) {
 		"plain and encrypted": {local,
 			localDestination("/srv/a", `layout = "packed"`, "encrypted = true"), "/srv/a"},
 		"kopia":             {kopia, kopia, "/srv/a"},
+		"home folder":       {localDestination("~/a"), localDestination(inHome), inHome},
+		"kopia home folder": {kopiaDestination("~/a/"), kopiaDestination(inHome), inHome},
 		"sftp":              {remote, remote, "/srv/a on u@store.example:22"},
 		"sftp default port": {remote, sftpDestination("store.example", "u", "/srv/a", `port = "22"`), "/srv/a on u@store.example:22"},
 		"sftp host case":    {remote, sftpDestination("Store.Example", "u", "/srv/a"), "/srv/a on u@store.example:22"},

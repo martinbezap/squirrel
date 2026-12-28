@@ -41,8 +41,8 @@ func (f *mirrorFixture) killedVerify(t *testing.T) {
 
 func (f *mirrorFixture) ackRefused(t *testing.T) {
 	t.Helper()
-	if _, err := f.store.AcknowledgeDestinationAlarm(context.Background(), "usb", "tester"); !errors.Is(err, store.ErrUnreportedLoss) {
-		t.Fatalf("verify ack = %v, want ErrUnreportedLoss", err)
+	if _, err := f.store.AcknowledgeDestinationAlarm(context.Background(), "usb", "tester", 0); !errors.Is(err, store.ErrUnreportedLoss) {
+		t.Fatalf("verify clear-alarm = %v, want ErrUnreportedLoss", err)
 	}
 	f.wantAlarm(t, true)
 }
@@ -58,7 +58,7 @@ func (f *mirrorFixture) verifyNames(t *testing.T, want ...string) RemoteVerifyRe
 }
 
 // TestAMirrorAckWaitsForAVerifyToNameWhatASyncFound: a sync finds a second
-// copy gone after `verify` reported the first. `verify ack` changes nothing
+// copy gone after `verify` reported the first. `verify clear-alarm` changes nothing
 // until a pass has named it.
 func TestAMirrorAckWaitsForAVerifyToNameWhatASyncFound(t *testing.T) {
 	f := offloadedMirror(t)
@@ -105,8 +105,8 @@ func TestAMirrorAckWaitsAfterAKilledVerify(t *testing.T) {
 }
 
 // TestAVerifyNamesTheLossesOfAMirrorThatLostEverything: with no stored copy
-// left a pass still names what none has, and once it has, later ones record no
-// run.
+// left a pass still names what none has, and once it has, later ones only look
+// for them.
 func TestAVerifyNamesTheLossesOfAMirrorThatLostEverything(t *testing.T) {
 	f := offloadedMirror(t)
 	f.offload(t, "b.txt")
@@ -121,8 +121,8 @@ func TestAVerifyNamesTheLossesOfAMirrorThatLostEverything(t *testing.T) {
 		t.Errorf("verify = %+v, want a recorded pass with findings", rep)
 	}
 	ackAlarm(t, f.store, "usb")
-	if rep := f.verifyNames(t); rep.RunID != 0 || rep.PathsLost != 2 {
-		t.Errorf("verify = %+v, want no run and two copies on record as lost", rep)
+	if rep := f.verifyNames(t); rep.PathsLost != 2 {
+		t.Errorf("verify = %+v, want two copies on record as lost and nothing named", rep)
 	}
 	f.wantAlarm(t, false)
 }
@@ -163,7 +163,7 @@ func TestAPushThatWritesALostCopyAgainEndsTheWait(t *testing.T) {
 }
 
 // TestAHeldMirrorVerifyLeavesNoLossSilent: a pass held after it recorded a
-// loss, its run ended from outside, blocks `verify ack` until it has named the
+// loss, its run ended from outside, blocks `verify clear-alarm` until it has named the
 // loss.
 func TestAHeldMirrorVerifyLeavesNoLossSilent(t *testing.T) {
 	f := offloadedMirror(t)

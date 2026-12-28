@@ -1,8 +1,10 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 )
 
@@ -122,8 +124,9 @@ func (s *Store) HasWithdrawnUploads(ctx context.Context, destination string) (bo
 // ClearDestinationAlarm clears the active alarm on destination after a clean
 // verify pass, runID, and appends an 'alarm-clear' runs_audit entry against it.
 // It leaves the alarm of before a reset, and the alarm while
-// HasWithdrawnUploads or while no finished verify reported a lost mirror copy,
-// each judged in the statement that clears. Returns whether it cleared an alarm.
+// HasWithdrawnUploads, while no finished verify reported a lost mirror copy, or
+// while a machine of that name has an unacknowledged loss of a freed file, each
+// judged in the statement that clears. Returns whether it cleared an alarm.
 // Deleting the latch loses no history: the raise and this clear both survive in
 // runs_audit, and every verify run that touched the destination survives in
 // runs.
@@ -136,7 +139,8 @@ func (s *Store) ClearDestinationAlarm(ctx context.Context, destination string, r
 
 	res, err := tx.ExecContext(ctx,
 		`DELETE FROM destination_alarms WHERE destination = ?1 AND kind <> ?2 AND NOT `+withdrawnUploads+`
-		AND NOT EXISTS (SELECT 1 FROM remote_paths rp WHERE `+unshownLostFilter+`)`,
+		AND NOT EXISTS (SELECT 1 FROM remote_paths rp WHERE `+unshownLostFilter+`)
+		AND NOT EXISTS (SELECT 1 FROM freed_losses WHERE `+openFreedLosses+`)`,
 		destination, AlarmKindVerifyMismatchBeforeReset)
 	if err != nil {
 		return false, fmt.Errorf("clear alarm %q: %w", destination, err)
@@ -157,33 +161,48 @@ func (s *Store) ClearDestinationAlarm(ctx context.Context, destination string, r
 	return true, nil
 }
 
+// ErrAlarmStands refuses to end with tombstones an alarm that is about more
+// than the losses of tombstoned files.
+var ErrAlarmStands = errors.New("tombstones don't answer the alarm")
+
 // AcknowledgeDestinationAlarm clears the active alarm on destination for
 // operator and acknowledges its open losses, which it returns, in one
 // transaction. The 'alarm-clear' runs_audit entry goes against the run that
-// raised the alarm. It returns sql.ErrNoRows (IsNotFound) when the destination
-// is not in alarm, and ErrUnreportedLoss, changing nothing, while one of its
-// losses was reported by no finished verify pass.
-func (s *Store) AcknowledgeDestinationAlarm(ctx context.Context, destination, operator string) ([]AcknowledgedLoss, error) {
+// raised the alarm, or against tombstoneRun, the run whose tombstones end the
+// alarm, when that isn't zero. Tombstones end it only where it is about open
+// losses of tombstoned files and nothing else, and ErrAlarmStands refuses
+// otherwise. It returns sql.ErrNoRows (IsNotFound) when the destination is not
+// in alarm, and ErrUnreportedLoss, which goes before ErrAlarmStands, while one
+// of its losses was reported by no finished verify pass. A refusal changes
+// nothing.
+func (s *Store) AcknowledgeDestinationAlarm(ctx context.Context, destination, operator string, tombstoneRun int64) ([]AcknowledgedLoss, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return nil, fmt.Errorf("begin acknowledge alarm %q: %w", destination, err)
+		return nil, fmt.Errorf("begin clearing alarm %q: %w", destination, err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	var stands error
+	if tombstoneRun != 0 {
+		var answered bool
+		if err := tx.QueryRowContext(ctx, tombstonesAnswerAlarm, destination, "destination="+destination+" ").Scan(&answered); err != nil || !answered {
+			stands = cmp.Or(err, ErrAlarmStands)
+		}
+	}
 	var raisedRunID int64
 	if err := tx.QueryRowContext(ctx,
 		`DELETE FROM destination_alarms WHERE destination = ? RETURNING raised_run_id`, destination).Scan(&raisedRunID); err != nil {
 		return nil, fmt.Errorf("clear alarm %q: %w", destination, err)
 	}
 	losses, err := acknowledgeLossesTx(ctx, tx, destination)
-	if err != nil {
+	if err = cmp.Or(err, stands); err != nil {
 		return nil, err
 	}
-	if err := appendAlarmClearTx(ctx, tx, destination, raisedRunID, operator); err != nil {
+	if err := appendAlarmClearTx(ctx, tx, destination, cmp.Or(tombstoneRun, raisedRunID), operator); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("commit acknowledge alarm %q: %w", destination, err)
+		return nil, fmt.Errorf("commit clearing alarm %q: %w", destination, err)
 	}
 	return losses, nil
 }

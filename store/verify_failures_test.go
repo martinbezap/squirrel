@@ -220,7 +220,7 @@ func TestVerifyHistoryOfAPassWithOnlyAcknowledgedLosses(t *testing.T) {
 	s := openTestStore(t)
 	recordVerifyPass(t, s, "disk", recordedPass{lostObject, RunStatusPartial})
 	recordVerifyPass(t, s, "disk", recordedPass{
-		"objects=1 verified=0 packs=1 unchecked=0 paths=0 acknowledged=2", RunStatusSuccess})
+		"objects=1 verified=0 packs=1 unchecked=0 paths=0 still_lost=2", RunStatusSuccess})
 
 	wantStanding(t, s, "reason partial")
 	history, err := s.VerifyHistory(context.Background())
@@ -229,8 +229,29 @@ func TestVerifyHistoryOfAPassWithOnlyAcknowledgedLosses(t *testing.T) {
 	}
 
 	recordVerifyPass(t, s, "disk", recordedPass{
-		"objects=2 verified=1 packs=1 unchecked=0 paths=0 acknowledged=2", RunStatusSuccess})
+		"objects=2 verified=1 packs=1 unchecked=0 paths=0 still_lost=2", RunStatusSuccess})
 	wantStanding(t, s, "")
+}
+
+// A pass over a machine that held none of the files it was asked about dates no
+// check, and ends what stands as a pass that succeeds does.
+func TestVerifyHistoryOfAMachinePassThatHeldNothing(t *testing.T) {
+	s := openTestStore(t)
+	const asked = "objects=0 packs=0 unchecked=0 paths=0 offloaded=2 offloaded_missing=0 still_lost="
+	recordVerifyPass(t, s, "disk", recordedPass{lostObject, RunStatusPartial})
+	recordVerifyPass(t, s, "disk", recordedPass{asked + "2", RunStatusSuccess})
+
+	wantStanding(t, s, "")
+	history, err := s.VerifyHistory(context.Background())
+	if err != nil || len(history.Checked) != 0 {
+		t.Fatalf("checked = %v, %v; want no successful check", history.Checked, err)
+	}
+
+	recordVerifyPass(t, s, "disk", recordedPass{asked + "1", RunStatusSuccess})
+	history, err = s.VerifyHistory(context.Background())
+	if err != nil || history.Checked["disk"] == 0 {
+		t.Fatalf("checked = %v, %v; want the pass that found a file held", history.Checked, err)
+	}
 }
 
 // Destinations whose names share a prefix answer only for themselves.
@@ -311,7 +332,7 @@ func recovered(t *testing.T, s *Store, _ int64) {
 	if err != nil {
 		t.Fatalf("begin recovery: %v", err)
 	}
-	if _, err := recordAuditRunTx(context.Background(), tx, TransitionRecoverIndex, "snapshot=x.db"); err != nil {
+	if _, err := recordAuditRunTx(context.Background(), tx, TransitionRecoverIndex, "", "snapshot=x.db"); err != nil {
 		t.Fatalf("record recovery: %v", err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -379,6 +400,52 @@ func TestStandingVerifyFailuresAfterARecovery(t *testing.T) {
 			if f := got["disk"]; len(got) != 1 || !f.Recovered || f.Reason != "" || f.RecordedAtNs == 0 {
 				t.Errorf("failures = %+v, want disk not checked", got)
 			}
+		})
+	}
+}
+
+// A failed check has nothing left to be about where every copy on record is an
+// accepted loss, no alarm stands and no lost content is a file on disk.
+func TestVerifyHistoryDropsAFailureWithoutACopyLeft(t *testing.T) {
+	const (
+		lost     = `UPDATE remote_objects SET verified_at_ns = NULL, lost_run_id = uploaded_run_id`
+		accepted = lost + `, loss_acknowledged_at_ns = 1`
+		deleted  = `UPDATE files SET status = 'missing'`
+		noAlarm  = `DELETE FROM destination_alarms`
+		reported = `INSERT INTO runs_audit (run_id, transition, note, at_ns) SELECT lost_run_id, 'verify-destination', 'destination=other ', 1 FROM remote_paths`
+	)
+	for name, tc := range map[string]struct {
+		record     historyStep
+		statements []string
+		stands     string
+	}{
+		"nothing on record":                  {stands: "reason partial"},
+		"a copy is left":                     {record: storedObject, statements: []string{deleted}, stands: "reason partial"},
+		"an accepted loss":                   {record: storedObject, statements: []string{accepted, deleted}},
+		"a loss nobody accepted":             {record: storedObject, statements: []string{lost, deleted}, stands: "reason partial"},
+		"of a file on disk":                  {record: storedObject, statements: []string{accepted}, stands: "reason partial"},
+		"a lost mirror copy":                 {record: mirrorCopy(true), statements: []string{reported, noAlarm, deleted}},
+		"a lost mirror copy not yet named":   {record: mirrorCopy(true), statements: []string{noAlarm, deleted}, stands: "reason partial"},
+		"a lost mirror copy still in alarm":  {record: mirrorCopy(true), statements: []string{reported, deleted}, stands: "reason partial"},
+		"a lost mirror copy of a file there": {record: mirrorCopy(true), statements: []string{reported, noAlarm}, stands: "reason partial"},
+		"a mirror copy":                      {record: mirrorCopy(false), statements: []string{deleted}, stands: "reason partial"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := openTestStore(t)
+			volume, err := s.CreateVolume(context.Background(), "docs", "/docs")
+			if err != nil {
+				t.Fatalf("CreateVolume: %v", err)
+			}
+			if tc.record != nil {
+				tc.record(t, s, volume.ID)
+			}
+			for _, statement := range tc.statements {
+				if _, err := s.db.Exec(statement); err != nil {
+					t.Fatal(err)
+				}
+			}
+			recordVerifyPass(t, s, "disk", recordedPass{lostObject, RunStatusPartial})
+			wantStanding(t, s, tc.stands)
 		})
 	}
 }

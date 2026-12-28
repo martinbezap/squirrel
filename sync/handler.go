@@ -183,12 +183,16 @@ func finishHandlerRun(ctx context.Context, s *store.Store, rep *Report, runErr e
 	if rep.RunID == 0 {
 		return
 	}
-	rep.Status = terminalStatus(rep.Status, runErr)
+	rep.Status = terminalStatus(ctx, rep.Status, runErr)
 	errMsg := ""
 	if runErr != nil {
 		errMsg = runErr.Error()
 	}
-	if err := finishRunRow(ctx, s, rep.RunID, rep.Status, errMsg, rep.Verification.Files, rep.Changed); err != nil {
+	end := context.WithoutCancel(ctx)
+	if canStillWrite := stalledCounter(rep.Destination).Load() > 0; canStillWrite {
+		end = ctx // A write under a cancelled ctx fails, which leaves the run running.
+	}
+	if err := finishRunRow(end, s, rep.RunID, rep.Status, errMsg, rep.Verification.Files, rep.Changed); err != nil {
 		rep.FinishErr = err
 	}
 }

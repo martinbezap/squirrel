@@ -62,6 +62,9 @@ func needsClaim(vol *config.Volume) (bool, error) {
 
 func claimFolder(ctx context.Context, s *store.Store, vol *config.Volume) error {
 	if err := os.MkdirAll(vol.Path, 0o755); err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			err = fmt.Errorf("a link leads nowhere, so mount the disk or create the folder it leads to (%w)", err)
+		}
 		return fmt.Errorf("create folder: %w", err)
 	}
 	m, err := selfMarker(ctx, s, vol.Name)

@@ -12,6 +12,7 @@ import (
 
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
+	"github.com/mbertschler/squirrel/volmark"
 )
 
 // pushedToT1 indexes the files and records a verified push of them to the
@@ -114,7 +115,9 @@ func TestBatchIsAskedRightBeforeItsFilesGo(t *testing.T) {
 		"t1": func(ctx context.Context, req syncproto.HeldRequest) ([]syncproto.HeldAnswer, error) {
 			var batch, left string
 			for _, f := range req.Files {
-				batch += f.Path
+				if !strings.Contains(f.Path, volmark.ProbePrefix) {
+					batch += f.Path
+				}
 			}
 			for _, n := range names {
 				if _, err := os.Lstat(filepath.Join(root, n)); err == nil {
@@ -150,14 +153,14 @@ func TestOnlyMachinesAreAsked(t *testing.T) {
 			},
 			"t1": func(_ context.Context, req syncproto.HeldRequest) ([]syncproto.HeldAnswer, error) {
 				asked = append(asked, req.Files...)
-				return []syncproto.HeldAnswer{{Why: "gone"}}, nil
+				return []syncproto.HeldAnswer{{Why: "gone"}, {}}, nil
 			},
 		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(asked) != 1 || asked[0].Path != "a.txt" {
+	if len(asked) != 2 || asked[0].Path != "a.txt" || !strings.HasPrefix(asked[1].Path, volmark.ProbePrefix) {
 		t.Errorf("t1 was asked about %+v, want only the file its records pass", asked)
 	}
 	var refused []string
@@ -190,4 +193,53 @@ func TestCancelledQuestionStopsTheRun(t *testing.T) {
 		t.Errorf("run = %+v (%v, %v), want it failed", run.Status, err, rep.FinishErr)
 	}
 	mustExist(t, filepath.Join(root, "a.txt"))
+}
+
+// TestOffloadKeepsFilesBesideWhichNoEmptyFolderCanBeMade: without it nothing
+// shows whether t1 looks at this very folder. Files in other folders go.
+func TestOffloadKeepsFilesBesideWhichNoEmptyFolderCanBeMade(t *testing.T) {
+	skipIfRoot(t)
+	s, root := pushedToT1(t, "a.txt", "ro/b.txt")
+	closed := filepath.Join(root, "ro")
+	if err := os.Chmod(closed, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(closed, 0o755) })
+
+	rep, err := Offload(context.Background(), s, root, requireT1(holdsAll("t1")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	oneResult(t, rep, "a.txt", OutcomeOffloaded)
+	kept := oneResult(t, rep, "ro/b.txt", OutcomeNotDurable)
+	if len(kept.Failures) != 1 || !strings.Contains(kept.Failures[0].Summary, "this machine can't make an empty folder") {
+		t.Errorf("refusals = %+v, want the missing empty folder", kept.Failures)
+	}
+}
+
+// TestOffloadKeepsFilesOfAFolderKnownByTwoSpellings: on a disk that ignores
+// case, both spellings are one folder, and t1 looks at that very folder.
+func TestOffloadKeepsFilesOfAFolderKnownByTwoSpellings(t *testing.T) {
+	_, root := pushedToT1(t, "0/first.txt", "A/x.txt")
+	if _, err := os.Stat(filepath.Join(root, "a")); err != nil {
+		t.Skip("the disk tells upper case from lower case")
+	}
+	a := &asker{gate: &gate{}, volume: volName, dir: openRoot(t, root), silent: map[string]Failure{}, machines: map[string]AskHeld{
+		"t1": func(_ context.Context, req syncproto.HeldRequest) ([]syncproto.HeldAnswer, error) {
+			answers := make([]syncproto.HeldAnswer, len(req.Files))
+			for i, f := range req.Files {
+				if answers[i].Held = !strings.Contains(f.Path, volmark.ProbePrefix); !answers[i].Held && !strings.HasPrefix(f.Path, "0/") {
+					answers[i].Why = syncproto.HeldWhyFolder
+				}
+			}
+			return answers, nil
+		},
+	}}
+	out := make([][]Failure, 3)
+	if err := a.confirm(context.Background(), "t1", []store.FileRow{{Path: "0/first.txt"}, {Path: "A/x.txt"}, {Path: "a/y.txt"}}, out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out[0]) != 0 || len(out[1]) != 1 || len(out[2]) != 1 {
+		t.Errorf("refusals = %+v, want one for each file of the folder t1 looks at", out)
+	}
 }

@@ -2,8 +2,6 @@ package agent
 
 import (
 	"context"
-	"path/filepath"
-	"strconv"
 	"testing"
 )
 
@@ -27,8 +25,8 @@ func (f *preStageFixture) requireDigestsKnown(t *testing.T) {
 func TestStoppedPlanFillsTheDigests(t *testing.T) {
 	ctx := context.Background()
 	f := newPreStageFixture(t)
-	f.seedIndexedFile(t, ctx, "big/doc.md", []byte(firstVersion))
-	blockMove(t, filepath.Join(f.vol.Path, HistoryDirName, "run-"+strconv.FormatInt(f.recvRun, 10), "big/doc.md"))
+	f.seedLocalWrite(t, ctx, "big/doc.md", []byte(firstVersion))
+	f.refuseNewRows(t)
 
 	if _, err := f.planOne(f.newSession(), "big/doc.md", secondVersion); err == nil {
 		t.Fatal("the plan went through")

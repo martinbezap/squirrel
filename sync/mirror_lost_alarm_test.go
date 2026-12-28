@@ -56,7 +56,7 @@ func (f *mirrorFixture) failedPush(t *testing.T) {
 
 // TestSyncRaisesTheAlarmForALostLastCopy: a sync that finds the only copy of
 // an offloaded file gone latches the alarm, which a verify pass names and
-// `verify ack` then ends.
+// `verify clear-alarm` then ends.
 func TestSyncRaisesTheAlarmForALostLastCopy(t *testing.T) {
 	f := offloadedMirror(t)
 	f.loseOnlyCopy(t)
@@ -66,7 +66,7 @@ func TestSyncRaisesTheAlarmForALostLastCopy(t *testing.T) {
 	rep := f.mustPush(t)
 
 	f.wantAlarm(t, true)
-	if !warned(rep, "now in alarm") || !warned(rep, "`squirrel verify ack usb`") || warned(rep, "writes it again") {
+	if !warned(rep, "now in alarm") || !warned(rep, "`squirrel verify clear-alarm usb`") || warned(rep, "writes it again") {
 		t.Errorf("warnings = %q, want the alarm and the way out, and no word of writing the copy again", rep.Warnings)
 	}
 	if level := f.statusLevel(t); level != status.LevelCritical {
@@ -75,8 +75,8 @@ func TestSyncRaisesTheAlarmForALostLastCopy(t *testing.T) {
 	f.verifyNames(t, "pics/a.txt")
 	f.wantAlarm(t, true)
 
-	if _, err := f.store.AcknowledgeDestinationAlarm(context.Background(), "usb", "tester"); err != nil {
-		t.Fatalf("verify ack: %v", err)
+	if _, err := f.store.AcknowledgeDestinationAlarm(context.Background(), "usb", "tester", 0); err != nil {
+		t.Fatalf("verify clear-alarm: %v", err)
 	}
 	f.mustPush(t)
 	f.verify(t)
@@ -427,15 +427,15 @@ func TestALossThatASyncRepairsLaterRaisesNoAlarm(t *testing.T) {
 	}
 }
 
-// ackAlarm is `squirrel verify ack <destination>`.
+// ackAlarm is `squirrel verify clear-alarm <destination>`.
 func ackAlarm(t *testing.T, s *store.Store, destination string) {
 	t.Helper()
-	if _, err := s.AcknowledgeDestinationAlarm(context.Background(), destination, "tester"); err != nil {
-		t.Fatalf("verify ack: %v", err)
+	if _, err := s.AcknowledgeDestinationAlarm(context.Background(), destination, "tester", 0); err != nil {
+		t.Fatalf("verify clear-alarm: %v", err)
 	}
 }
 
-// TestAnAcknowledgedLossStaysAcknowledged: once `verify ack` covered a lost
+// TestAnAcknowledgedLossStaysAcknowledged: once `verify clear-alarm` covered a lost
 // copy, no later sync raises it again.
 func TestAnAcknowledgedLossStaysAcknowledged(t *testing.T) {
 	cases := map[string]func(t *testing.T, f *mirrorFixture){

@@ -694,15 +694,16 @@ func TestOffloadRefusedWhileRunInFlight(t *testing.T) {
 	idx := indexVolume(t, s, root)
 	v := testVolume(t, s)
 	seedVector(t, s, v.ID, "t1", selfNode(t, s).ID, idx.RunID)
-	if _, err := s.BeginIndexRun(ctx, store.RunKindIndex, v.ID, false); err != nil {
+	stuckID, err := s.BeginIndexRun(ctx, store.RunKindIndex, v.ID, false)
+	if err != nil {
 		t.Fatalf("BeginIndexRun: %v", err)
 	}
 
-	_, err := Offload(ctx, s, root, Options{
+	_, err = Offload(ctx, s, root, Options{
 		Name: volName, Paths: []string{"."}, Require: []string{"t1"}, Machines: holdsAll("t1"),
 	})
-	if err == nil || !strings.Contains(err.Error(), "already running") {
-		t.Fatalf("err = %v, want already-running refusal", err)
+	if want := fmt.Sprintf("`squirrel runs fail %d`", stuckID); err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("err = %v, want an already-running refusal naming %s", err, want)
 	}
 	mustExist(t, filepath.Join(root, "a.txt"))
 }
@@ -747,7 +748,7 @@ func TestOffloadIdentityMismatchRefused(t *testing.T) {
 	_, err := Offload(context.Background(), s, t.TempDir(), Options{
 		Name: volName, Paths: []string{"."}, Require: []string{"t1"}, Machines: holdsAll("t1"),
 	})
-	if err == nil || !strings.Contains(err.Error(), "resolve the conflict") {
+	if err == nil || !strings.Contains(err.Error(), "the index has its folder at") {
 		t.Fatalf("err = %v, want DB/config path mismatch refusal", err)
 	}
 
@@ -772,20 +773,5 @@ func TestOffloadUnindexedVolumeRefused(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), "no index rows") {
 		t.Fatalf("err = %v, want unindexed refusal", err)
-	}
-}
-
-func TestCleanSelectors(t *testing.T) {
-	got, err := cleanSelectors([]string{"a/b/", "./c", ".", "./"})
-	if err != nil {
-		t.Fatalf("cleanSelectors: %v", err)
-	}
-	if len(got) != 4 || got[0] != "a/b" || got[1] != "c" || got[2] != "." || got[3] != "." {
-		t.Fatalf("cleaned = %v, want [a/b c . .]", got)
-	}
-	for _, bad := range []string{"", "/abs/path", "../escape", "a/../../b", "a/..", "b/c/../.."} {
-		if _, err := cleanSelectors([]string{bad}); err == nil {
-			t.Fatalf("cleanSelectors(%q) succeeded, want refusal", bad)
-		}
 	}
 }

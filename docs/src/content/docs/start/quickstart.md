@@ -5,7 +5,8 @@ description: Index a configured volume, sync it to its destinations, look up con
 
 This walkthrough assumes you have a config file declaring at least one volume and
 destination — see [Config file & volumes](/squirrel/configuration/config-file/)
-for the minimal setup.
+for the minimal setup. For two machines, follow
+[Set up a hub and a laptop](/squirrel/start/hub-and-laptop/).
 
 ## Check the config first
 

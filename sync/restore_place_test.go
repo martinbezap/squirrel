@@ -4,6 +4,10 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +16,7 @@ import (
 
 	"github.com/zeebo/blake3"
 
+	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -27,7 +32,7 @@ func placeFixture(t *testing.T, preserve bool) (restorePlacer, string) {
 	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("old"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	return restorePlacer{target: dir, runID: 7, preserve: preserve, landed: map[string]string{}}, dir
+	return restorePlacer{target: dir, runID: 7, preserve: preserve, landed: map[string]string{}, replaced: map[string]bool{}}, dir
 }
 
 // onlyFiles asserts dir holds exactly the named entries: no temporary
@@ -77,31 +82,33 @@ type iotestErrReader struct{}
 
 func (iotestErrReader) Read([]byte) (int, error) { return 0, errors.New("the stream broke") }
 
-// TestPlaceReplacesOrPreserves: a scratch restore renames the new bytes
-// over the path; an in-place one first moves the old file into the run's
-// restore history. Either way the path ends up with the new bytes and
-// their mtime.
-func TestPlaceReplacesOrPreserves(t *testing.T) {
+// TestPlaceKeepsOrPreserves: a scratch restore leaves a file the path holds; an
+// in-place one moves it into the run's restore history, and the path ends up
+// with the new bytes and their mtime.
+func TestPlaceKeepsOrPreserves(t *testing.T) {
 	mtime := time.Date(2024, 5, 6, 7, 8, 9, 0, time.UTC)
-	for _, preserve := range []bool{false, true} {
-		pl, dir := placeFixture(t, preserve)
-		n, err := pl.place("a.txt", strings.NewReader("new!"), blake3Of("new!"), mtime)
-		if err != nil || n != 4 {
-			t.Fatalf("preserve=%v: place = %d, %v", preserve, n, err)
-		}
-		dst := filepath.Join(dir, "a.txt")
-		fi, err := os.Stat(dst)
-		if err != nil || readFile(t, dst) != "new!" || !fi.ModTime().Equal(mtime) {
-			t.Fatalf("preserve=%v: a.txt = %q at %v, want new! at %v", preserve, readFile(t, dst), fi.ModTime(), mtime)
-		}
-		if !preserve {
-			onlyFiles(t, dir, "a.txt")
-			continue
-		}
-		onlyFiles(t, dir, RestoreHistoryDirName, "a.txt")
-		if got := readFile(t, filepath.Join(dir, RestoreHistoryDirName, "run-7", "a.txt")); got != "old" {
-			t.Fatalf("restore history holds %q, want the replaced old", got)
-		}
+	scratch, dir := placeFixture(t, false)
+	if _, err := scratch.place("a.txt", strings.NewReader("new!"), blake3Of("new!"), mtime); !errors.Is(err, fs.ErrExist) {
+		t.Fatalf("place over a file = %v, want it refused", err)
+	}
+	if got := readFile(t, filepath.Join(dir, "a.txt")); got != "old" {
+		t.Fatalf("a.txt = %q, want old", got)
+	}
+	onlyFiles(t, dir, "a.txt")
+
+	inPlace, dir := placeFixture(t, true)
+	n, err := inPlace.place("a.txt", strings.NewReader("new!"), blake3Of("new!"), mtime)
+	if err != nil || n != 4 {
+		t.Fatalf("place = %d, %v", n, err)
+	}
+	dst := filepath.Join(dir, "a.txt")
+	fi, err := os.Stat(dst)
+	if err != nil || readFile(t, dst) != "new!" || !fi.ModTime().Equal(mtime) {
+		t.Fatalf("a.txt = %q at %v, want new! at %v", readFile(t, dst), fi.ModTime(), mtime)
+	}
+	onlyFiles(t, dir, RestoreHistoryDirName, "a.txt")
+	if got := readFile(t, filepath.Join(dir, RestoreHistoryDirName, "run-7", "a.txt")); got != "old" {
+		t.Fatalf("restore history holds %q, want the replaced old", got)
 	}
 }
 
@@ -126,49 +133,26 @@ func TestRestoreReplacesItsLeftover(t *testing.T) {
 	onlyFiles(t, dir, RestoreHistoryDirName, ".squirrel-restore-notes.txt", "a.txt")
 }
 
-// TestRestoreKeepsAFileNamedLikeItsLeftovers: an indexed file with the name of
-// a staged file stays, whether the restore finds it right or places it before
-// the other files of its directory.
+// TestRestoreKeepsAFileNamedLikeItsLeftovers: a file the restore found right or
+// placed itself stays, though it has the name of a staged file.
 func TestRestoreKeepsAFileNamedLikeItsLeftovers(t *testing.T) {
-	const name = ".squirrel-restore-42"
-	restoreOver := func(t *testing.T, s *store.Store, pair Pair, missing ...string) {
-		t.Helper()
-		for _, rel := range missing {
-			if err := os.Remove(filepath.Join(pair.Volume.Path, rel)); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if _, err := Restore(context.Background(), s, pair.Volume, pair.Destination, RestoreOptions{InPlace: true}); err != nil {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".squirrel-restore-42"), []byte("kept"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	pl := restorePlacer{target: dir, landed: map[string]string{}}
+	if !pl.settled(&Report{}, ".squirrel-restore-42", 4, blake3Of("kept")) {
+		t.Fatal("the file on disk was not found right")
+	}
+	for _, rel := range []string{".squirrel-restore-43", "a.txt"} {
+		if _, err := pl.place(rel, strings.NewReader("placed"), nil, time.Unix(1, 0)); err != nil {
 			t.Fatal(err)
 		}
-		for rel, want := range map[string]string{name: "kept", "a.txt": "alpha"} {
-			if got := readFile(t, filepath.Join(pair.Volume.Path, rel)); got != want {
-				t.Errorf("without %v: %s = %q, want %q", missing, rel, got, want)
-			}
-		}
+		pl.cleared = nil
 	}
-	check := func(t *testing.T, s *store.Store, pair Pair) {
-		restoreOver(t, s, pair, "a.txt")
-		restoreOver(t, s, pair, "a.txt", name)
-	}
-	t.Run("mirror", func(t *testing.T) {
-		f := setupMirrorFixtureOn(t, mirrorBackends[0])
-		f.write(t, name, "kept")
-		f.write(t, "a.txt", "alpha")
-		f.index(t)
-		f.mustPush(t)
-		check(t, f.store, f.pair)
-	})
-	for _, threshold := range contentThresholds {
-		t.Run("packed from "+threshold, func(t *testing.T) {
-			f := setupNativeContentFixture(t, localContent, threshold)
-			f.write(t, name, "kept")
-			f.write(t, "a.txt", "alpha")
-			f.index(t)
-			f.mustPush(t)
-			check(t, f.store, f.pair)
-		})
-	}
+
+	onlyFiles(t, dir, ".squirrel-restore-42", ".squirrel-restore-43", "a.txt")
 }
 
 // cancelledOnce is a context that cancels itself when it is asked about after
@@ -309,5 +293,100 @@ func TestCancelledRestoreComparesNothing(t *testing.T) {
 
 	if !errors.Is(err, context.Canceled) || rep.Transfer.Checked != 0 {
 		t.Errorf("leaveOutHeld = %v, checked=%d; want cancelled, 0", err, rep.Transfer.Checked)
+	}
+}
+
+// TestRestoreIntoTheFolderKeepsWhatItReplaces holds for a restore which needed
+// no --in-place, as into a folder that was empty at its start.
+func TestRestoreIntoTheFolderKeepsWhatItReplaces(t *testing.T) {
+	vol := &config.Volume{Name: "pics", Path: t.TempDir()}
+	writeFile(t, filepath.Join(vol.Path, "a.txt"), "saved meanwhile")
+	placer := newRestorePlacer(vol, 7, true, RestoreOptions{})
+
+	if _, err := placer.place("a.txt", strings.NewReader("restored"), nil, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	kept, err := os.ReadFile(filepath.Join(vol.Path, RestoreHistoryDirName, "run-7", "a.txt"))
+	if err != nil || string(kept) != "saved meanwhile" {
+		t.Fatalf("history = %q, %v", kept, err)
+	}
+}
+
+// TestRestoreLeavesAFileSavedWhileItPlaces pins that a file saved at the path
+// while a restore replaces it stays there, that the old one is in the restore
+// history, and that the file fails. The saver creates the file only where none
+// is, so it gets in once the old version has moved aside.
+func TestRestoreLeavesAFileSavedWhileItPlaces(t *testing.T) {
+	vol := &config.Volume{Name: "pics", Path: t.TempDir()}
+	placer := newRestorePlacer(vol, 7, true, RestoreOptions{})
+	path := filepath.Join(vol.Path, "a.txt")
+	history := filepath.Join(vol.Path, RestoreHistoryDirName)
+	for range 2000 {
+		if err := errors.Join(os.RemoveAll(history), os.WriteFile(path, []byte("old"), 0o644)); err != nil {
+			t.Fatal(err)
+		}
+		stop, saved := make(chan struct{}), make(chan bool)
+		go saveOnceThePathIsFree(path, stop, saved)
+		_, err := placer.place("a.txt", strings.NewReader("restored"), nil, time.Now())
+		close(stop)
+		if !<-saved {
+			continue
+		}
+		if !errors.Is(err, fs.ErrExist) || !strings.Contains(err.Error(), "and it stays") {
+			t.Fatalf("place = %v, want the file named as failed", err)
+		}
+		if got := readFile(t, path); got != "saved" {
+			t.Errorf("the path holds %q, want the save", got)
+		}
+		if got := readFile(t, filepath.Join(history, "run-7", "a.txt")); got != "old" {
+			t.Errorf("the restore history holds %q, want the old version", got)
+		}
+		onlyFiles(t, vol.Path, RestoreHistoryDirName, "a.txt")
+		return
+	}
+	t.Fatal("no save landed while a restore ran")
+}
+
+func saveOnceThePathIsFree(path string, stop <-chan struct{}, saved chan<- bool) {
+	for {
+		select {
+		case <-stop:
+			saved <- false
+			return
+		default:
+		}
+		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if err != nil {
+			continue
+		}
+		_, err = f.WriteString("saved")
+		saved <- errors.Join(err, f.Close()) == nil
+		return
+	}
+}
+
+// TestInterruptedListIsRecordedAsFailed: an interrupt while the machine's list
+// is still to come ends the run as failed.
+func TestInterruptedListIsRecordedAsFailed(t *testing.T) {
+	s := openStoreWithName(t, filepath.Join(t.TempDir(), "index.db"), "lap")
+	ctx, interrupt := context.WithCancel(context.Background())
+	hub := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		interrupt()
+		<-r.Context().Done()
+	}))
+	defer hub.Close()
+	vol := &config.Volume{Name: "pics", Path: filepath.Join(t.TempDir(), "pics")}
+	endpoint, err := url.Parse(hub.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rep, err := RestoreFromNode(ctx, s, vol, &config.Node{Name: "hub", Endpoint: endpoint}, RestoreOptions{})
+
+	run, getErr := s.GetRun(context.Background(), rep.RunID)
+	if err == nil || getErr != nil || run.Status != store.RunStatusFailed {
+		t.Fatalf("restore = %v, run = %+v, %v", err, run, getErr)
 	}
 }

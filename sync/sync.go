@@ -12,6 +12,7 @@ import (
 
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/index"
+	"github.com/mbertschler/squirrel/pathselect"
 	"github.com/mbertschler/squirrel/runevents"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
@@ -68,11 +69,14 @@ var ErrRefused = errors.New("refused")
 
 // terminalStatus resolves a run's terminal status from the derived status
 // and the operation error. A preflight refusal (errors.Is(err,
-// ErrRefused)) overrides to 'refused'; every other outcome keeps the
-// derived status.
-func terminalStatus(status string, runErr error) string {
+// ErrRefused)) overrides to 'refused', and a failure under a cancelled ctx to
+// 'aborted'; every other outcome keeps the derived status.
+func terminalStatus(ctx context.Context, status string, runErr error) string {
 	if runErr != nil && errors.Is(runErr, ErrRefused) {
 		return store.RunStatusRefused
+	}
+	if runErr != nil && ctx.Err() != nil {
+		return store.RunStatusAborted
 	}
 	return status
 }
@@ -147,8 +151,8 @@ type Report struct {
 	// correctly but the audit-trail row got stuck in 'running'. Callers
 	// should surface this distinctly from Transfer errors.
 	FinishErr error
-	// InPlace is set on a restore that started writing into the volume's own
-	// folder.
+	// InPlace is set on a restore of the whole folder that started writing into
+	// the volume's own folder.
 	InPlace bool
 	// Warnings is a list of non-fatal advisories the CLI should surface.
 	// Currently used for "source volume contains a reserved
@@ -232,6 +236,10 @@ type Report struct {
 // vector here; mirror and packed pushes advance it themselves, and peer
 // pushes inside the handshake's close phase.
 //
+// It holds store.ShareSyncing from before the push records its run until after
+// the run is finished, so that status can tell an abandoned run from a working
+// one. A push that can't take it runs all the same.
+//
 // Concurrency: every handler allocates the 'running' kind='sync' row
 // via store.BeginSyncRunIfClear, which does the check + insert
 // atomically inside a BEGIN IMMEDIATE transaction. Two concurrent
@@ -240,6 +248,9 @@ type Report struct {
 // diagnostic from alreadyRunningErr. Stale 'running' rows from crashed
 // runs keep blocking here until cleared by `squirrel runs fail` (#37).
 func RunPair(ctx context.Context, s *store.Store, kopia *Kopia, p Pair, opts Options) (Report, error) {
+	if working, err := s.ShareSyncing(); err == nil {
+		defer func() { _ = working.Close() }()
+	}
 	rep, err := pushPair(ctx, s, kopia, p, opts)
 	if err != nil && rep.RunID == 0 && !opts.DryRun {
 		return RecordUnstarted(ctx, s, p, rep, err)
@@ -280,9 +291,9 @@ func pushPair(ctx context.Context, s *store.Store, kopia *Kopia, p Pair, opts Op
 // refused because another run of the same (volume, target) is still in
 // flight. Centralised so every push surfaces identical wording.
 func alreadyRunningErr(volName, target string, blocker *store.Run) error {
-	return fmt.Errorf("sync of %s → %s %w (run=%d, started %s)",
+	return fmt.Errorf("sync of %s → %s %w (run=%d, started %s); if its process is gone, run `squirrel runs fail %d`",
 		volName, target, errAlreadyRunning, blocker.ID,
-		time.Unix(0, blocker.StartedAtNs).UTC().Format(time.RFC3339))
+		time.Unix(0, blocker.StartedAtNs).UTC().Format(time.RFC3339), blocker.ID)
 }
 
 // captureDurabilityAdvance snapshots the volume's present-set origin
@@ -365,7 +376,7 @@ func requireIndexedVolume(ctx context.Context, s *store.Store, vol *config.Volum
 		return 0, fmt.Errorf("lookup volume %q: %w", vol.Name, err)
 	}
 	if v.Path != vol.Path {
-		return 0, fmt.Errorf("volume %q is at %q in the DB but config says %q — resolve the conflict before syncing", vol.Name, v.Path, vol.Path)
+		return 0, volmark.MovedError(vol.Name, v.Path, vol.Path)
 	}
 	if _, err := s.LatestSuccessfulIndexRun(ctx, v.ID); err != nil {
 		if store.IsNotFound(err) {
@@ -381,11 +392,11 @@ func requireIndexedVolume(ctx context.Context, s *store.Store, vol *config.Volum
 // against concurrency the way sync is — the destination is the read side
 // here, and parallel restores into separate ToPath targets are a
 // legitimate workflow.
-func beginRestoreRun(ctx context.Context, s *store.Store, dryRun bool, volID int64, destName string) (int64, error) {
+func beginRestoreRun(ctx context.Context, s *store.Store, dryRun bool, volID int64, from string, newHere bool) (int64, error) {
 	if dryRun {
 		return 0, nil
 	}
-	id, err := s.BeginRun(ctx, store.RunKindRestore, volID, destName)
+	id, err := s.BeginRestoreRun(ctx, volID, from, newHere)
 	if err != nil {
 		return 0, fmt.Errorf("begin restore run: %w", err)
 	}
@@ -580,26 +591,25 @@ func (p Pair) IsNode() bool { return p.Node != nil }
 
 // RestoreOptions shape one Restore invocation. ToPath overrides the local
 // target directory; when empty, the volume's declared path is used. The
-// override is for "pull a recovery copy somewhere else" — squirrel won't
-// silently clobber the live volume unless explicitly pointed at it.
-// IncludeFromFile, when non-empty, is a path to a newline-delimited listing
-// of volume-relative paths, taken verbatim: only those are restored. `restore
-// --from <node>` uses it to ship only that node's source-attributed paths.
+// override is for "pull a recovery copy somewhere else": a restore into a
+// directory other than the volume's replaces no file there.
 type RestoreOptions struct {
-	ToPath          string
-	DryRun          bool
-	IncludeFromFile string
+	ToPath string
+	DryRun bool
 	// InPlace authorises restore against a non-empty live vol.Path.
 	// Without it, restore refuses any default-target (ToPath unset)
 	// run against a volume directory that contains anything beyond
-	// the marker — too easy to wipe local edits accidentally. When
-	// InPlace is set, the prior bytes of any overwritten path are
-	// preserved under .squirrel-restore-history/run-<id>/, as a mirror push
-	// preserves what it overwrites.
+	// the marker — too easy to wipe local edits accidentally. Every restore
+	// into vol.Path preserves the prior bytes of an overwritten path under
+	// .squirrel-restore-history/run-<id>/, as a mirror push preserves what
+	// it overwrites.
 	// Ignored when ToPath is set; the override is for "restore into
 	// scratch" workflows where the operator already accepted the
 	// target.
 	InPlace bool
+	// Paths, when set, brings back only these volume-relative files and
+	// folders, by the rules of package pathselect.
+	Paths []string
 }
 
 // Restore brings a volume back to the local filesystem, recording a
@@ -611,40 +621,124 @@ type RestoreOptions struct {
 // object or pack member, and re-hashes it before writing. Restore is
 // read-only against both the index and the destination — it never uploads,
 // never mutates content rows. An in-place restore without InPlace is refused
-// on a non-empty volume, and with it every file it replaces moves into
-// .squirrel-restore-history/run-<id>/.
+// on a non-empty volume, and every file an in-place restore replaces moves
+// into .squirrel-restore-history/run-<id>/.
 func Restore(ctx context.Context, s *store.Store, vol *config.Volume, dest *config.Destination, opts RestoreOptions) (rep Report, err error) {
 	rep = Report{Volume: vol.Name, Destination: dest.Name}
 	if dest.Type == "kopia" {
 		return rep, fmt.Errorf("destination %q is a kopia repository — restore from it with the kopia CLI (`kopia snapshot restore`)", dest.Name)
 	}
+	err = restoreInto(ctx, s, vol, opts, &rep, nil, func(run restoreRun) error {
+		defer warnNothingRestored(ctx, s, run.volID, &rep)
+		if dest.Layout == config.LayoutPacked {
+			return restoreArchive(ctx, s, vol, dest, run, opts, &rep)
+		}
+		return restoreMirror(ctx, s, vol, dest, run, opts, &rep)
+	})
+	return rep, err
+}
+
+// restoreRun is what every restore settles before it fetches a file.
+type restoreRun struct {
+	volID int64
+	// id is the runs row, zero on a dry run.
+	id      int64
+	inPlace bool
+	// newHere is store.NewHere for the volume.
+	newHere bool
+	named   pathselect.Selection
+}
+
+// restoreInto takes the steps every restore shares, whatever it reads from, and
+// calls pull to bring the files: it checks the target, keeps offload out of a
+// folder it writes into, records the run and claims the folder. rep.Destination
+// names what the restore reads from. reach, when set, asks the source for its
+// list before the run is recorded and reports whether it arrived: the run of a
+// restore which got none has an ordinary number.
+func restoreInto(ctx context.Context, s *store.Store, vol *config.Volume, opts RestoreOptions, rep *Report, reach func() bool, pull func(restoreRun) error) error {
 	targetInPlace, claim, err := checkRestoreTarget(vol, opts)
 	if err != nil {
-		return rep, err
+		return err
+	}
+	paths, err := pathselect.Clean(opts.Paths)
+	if err != nil {
+		return err
+	}
+	if slices.Contains(paths, ".") {
+		paths = nil
+	}
+	if opts.DryRun && targetInPlace && len(paths) > 0 {
+		claim, _ = needsClaim(vol)
+	}
+	if claim && len(paths) > 0 {
+		return fmt.Errorf("volume %q at %s is missing or empty, and after a restore of named paths `squirrel index` would record every other file as missing: "+
+			"restore the whole folder, or take the named files with --to <folder>", vol.Name, vol.Path)
 	}
 	// We deliberately don't require an existing index: a fresh machine
 	// may have no DB rows yet, and a mirror restores from its own tree
 	// then. We still create a volumes row so the runs row's FK resolves.
 	v, err := getOrCreateVolumeForRestore(ctx, s, vol)
 	if err != nil {
-		return rep, err
+		return err
 	}
-	runID, err := beginRestoreRun(ctx, s, opts.DryRun, v.ID, dest.Name)
-	if err != nil {
-		return rep, err
-	}
-	rep.InPlace = targetInPlace && !opts.DryRun
-	if claim {
-		if err := claimFolder(ctx, s, vol); err != nil {
-			return rep, fmt.Errorf("volume %q: %w", vol.Name, err)
+	if targetInPlace && !opts.DryRun {
+		lock, err := s.LockOffload(v.ID)
+		if err != nil {
+			return err
 		}
-		defer unclaimIfNothingLanded(vol, &rep)
+		defer func() { _ = lock.Close() }()
 	}
-	defer warnNothingRestored(ctx, s, v.ID, &rep)
-	if dest.Layout == config.LayoutPacked {
-		return rep, restoreArchive(ctx, s, vol, dest, v.ID, runID, targetInPlace, opts, &rep)
+	run := restoreRun{volID: v.ID, inPlace: targetInPlace, named: pathselect.Select(paths)}
+	if run.newHere, err = s.NewHere(ctx, v.ID); err != nil {
+		return err
 	}
-	return rep, restoreMirror(ctx, s, vol, dest, v.ID, runID, targetInPlace, opts, &rep)
+	reached := reach == nil || reach()
+	if run.id, err = beginRestoreRun(context.WithoutCancel(ctx), s, opts.DryRun, v.ID, rep.Destination, run.newHere && reached && len(paths) == 0); err != nil {
+		return err
+	}
+	rep.InPlace = targetInPlace && !opts.DryRun && len(paths) == 0
+	if claim && reached {
+		if err := claimFolder(ctx, s, vol); err != nil {
+			return fmt.Errorf("volume %q: %w", vol.Name, err)
+		}
+		defer unclaimIfNothingLanded(vol, rep)
+	}
+	return pull(run)
+}
+
+// rowsToRestore lists the index rows that a restore from a destination goes by:
+// those which named takes, and that of each named file recorded as missing. It
+// returns none, and no error, where the index has no row to go by, which leaves
+// a mirror to be walked.
+func rowsToRestore(ctx context.Context, s *store.Store, volumeID int64, named pathselect.Selection) ([]store.PathDelta, error) {
+	rows, err := s.ListRestorableContent(ctx, volumeID)
+	if err != nil {
+		return nil, fmt.Errorf("list restorable content: %w", err)
+	}
+	indexed := len(rows) > 0
+	rows = slices.DeleteFunc(rows, func(r store.PathDelta) bool { return !named.Takes(r.Path) })
+	for _, sel := range named.Missed() {
+		file, err := s.GetByPath(ctx, volumeID, sel)
+		if err != nil && !store.IsNotFound(err) {
+			return nil, err
+		}
+		if file.Status == store.StatusMissing && slices.Contains(named.Missed(), sel) {
+			named.Takes(sel)
+			rows = append(rows, store.PathDelta{Path: sel, ContentID: file.ContentID, Blake3: file.Blake3, SizeBytes: file.SizeBytes, MtimeNs: file.MtimeNs})
+		}
+	}
+	if !indexed && len(rows) == 0 {
+		return nil, nil
+	}
+	return rows, namedNothing(named)
+}
+
+// namedNothing fails a restore where one of its paths matched no file.
+func namedNothing(named pathselect.Selection) error {
+	if missed := named.Missed(); len(missed) > 0 {
+		return fmt.Errorf("no file to restore at %s, so nothing was written; if it is a folder whose files were deleted, name each file to bring it back", firstNames(missed))
+	}
+	return nil
 }
 
 // warnNothingRestored says why a successful restore brought no file back, when
@@ -657,7 +751,7 @@ func warnNothingRestored(ctx context.Context, s *store.Store, volumeID int64, re
 	if err != nil || deleted == 0 {
 		return
 	}
-	rep.Warnings = append(rep.Warnings, fmt.Sprintf("nothing to restore: the index records %d file(s) of volume %q as deleted, and a restore leaves those out. "+
+	rep.Warnings = append(rep.Warnings, fmt.Sprintf("nothing to restore: the index records %d file(s) of volume %q as deleted, and a restore leaves those out unless you name the file. "+
 		"An index snapshot taken before they were deleted brings them back: `squirrel recover --from %s` lists the snapshots, and `--snapshot <name> --execute` installs one and restores",
 		deleted, rep.Volume, rep.Destination))
 }
@@ -717,7 +811,12 @@ func isInPlaceRestore(vol *config.Volume, toPath string) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("resolve vol.Path %s: %w", vol.Path, err)
 	}
-	return filepath.Clean(absTo) == filepath.Clean(absVol), nil
+	if filepath.Clean(absTo) == filepath.Clean(absVol) {
+		return true, nil
+	}
+	toInfo, toErr := os.Stat(absTo)
+	volInfo, volErr := os.Stat(absVol)
+	return toErr == nil && volErr == nil && os.SameFile(toInfo, volInfo), nil
 }
 
 func getOrCreateVolumeForRestore(ctx context.Context, s *store.Store, vol *config.Volume) (store.Volume, error) {
@@ -728,7 +827,7 @@ func getOrCreateVolumeForRestore(ctx context.Context, s *store.Store, vol *confi
 		// when the drift was introduced. Surface it here at the moment
 		// of writing into the run row.
 		if v.Path != vol.Path {
-			return store.Volume{}, fmt.Errorf("volume %q is at %q in the DB but config says %q — resolve the conflict before restoring", vol.Name, v.Path, vol.Path)
+			return store.Volume{}, volmark.MovedError(vol.Name, v.Path, vol.Path)
 		}
 		return v, nil
 	} else if !store.IsNotFound(err) {

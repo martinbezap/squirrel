@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/index"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/volmark"
 )
@@ -61,6 +63,45 @@ func TestMirrorRefusesATreeItHasNoRecordOf(t *testing.T) {
 			}
 			f.mustPush(t)
 			f.checkInvariants(t, nil)
+		})
+	}
+}
+
+// TestMirrorRefusalNamesAWayOutBesideRecordedUploads: where the index already
+// records uploads to the destination, a recovery from it installs that same
+// index again, so the refusal names another root or an emptied folder.
+func TestMirrorRefusalNamesAWayOutBesideRecordedUploads(t *testing.T) {
+	for _, b := range mirrorBackends {
+		t.Run(b.name, func(t *testing.T) {
+			f := setupMirrorFixtureOn(t, b)
+			docs := &config.Volume{Name: "docs", Path: t.TempDir()}
+			if err := os.WriteFile(filepath.Join(docs.Path, "invoice.pdf"), []byte("paid"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := index.Index(t.Context(), f.store, docs.Path, index.Options{Name: docs.Name}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := RunPair(t.Context(), f.store, nil, Pair{Volume: docs, Destination: f.pair.Destination}, Options{Init: true}); err != nil {
+				t.Fatal(err)
+			}
+			f.write(t, "a.txt", "alpha")
+			f.index(t)
+			if err := os.WriteFile(f.dest("a.txt"), []byte("another machine's"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			_, err := f.push(t, Options{})
+			if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "squirrel sync pics --to <that destination> --init") {
+				t.Fatalf("push = %v, want a refusal naming another destination", err)
+			}
+			if strings.Contains(err.Error(), "recover") {
+				t.Fatalf("push = %v, want no mention of recover", err)
+			}
+
+			if err := os.Remove(f.dest("a.txt")); err != nil {
+				t.Fatal(err)
+			}
+			f.mustPush(t)
 		})
 	}
 }
