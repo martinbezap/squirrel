@@ -161,8 +161,7 @@ func (s *Store) dropFailuresWithoutCopies(ctx context.Context, standing map[stri
 				UNION ALL SELECT content_id, loss_acknowledged_at_ns IS NULL, 1 FROM remote_packs JOIN pack_members USING (pack_id) WHERE destination = ?1
 				UNION ALL SELECT content_id, state <> 'lost' OR NOT `+lossReported+`, state IN ('live', 'displaced') FROM remote_paths WHERE destination = ?1)
 			SELECT CASE WHEN ?2 AND NOT EXISTS (SELECT 1 FROM copies WHERE checkable) THEN 1
-				WHEN EXISTS (SELECT 1 FROM remote_paths WHERE destination = ?1 AND state IN ('committing', 'live'))
-				  OR EXISTS (SELECT 1 FROM destination_alarms WHERE destination = ?1)
+				WHEN EXISTS (SELECT 1 FROM destination_alarms WHERE destination = ?1)
 				  OR EXISTS (SELECT 1 FROM copies c WHERE unaccepted OR EXISTS (SELECT 1 FROM files f WHERE f.content_id = c.content_id AND f.status = 'present')) THEN 0
 				ELSE EXISTS (SELECT 1 FROM copies) END
 		`, destination, failure.Recovered).Scan(&drop); err != nil {

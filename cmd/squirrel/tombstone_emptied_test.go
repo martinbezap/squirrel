@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -213,8 +214,8 @@ type editedPlace struct {
 	emptiedPlace
 	// root is the folder of the destination.
 	root string
-	// empty takes away the content of every file the place holds.
-	empty func(t *testing.T)
+	// held lists the files there that hold content of the volume.
+	held func(t *testing.T) []string
 }
 
 func editedMirror(t *testing.T) editedPlace {
@@ -223,19 +224,20 @@ func editedMirror(t *testing.T) editedPlace {
 	return editedPlace{
 		emptiedPlace: emptiedPlace{name: "usb", config: m.config, db: filepath.Join(filepath.Dir(m.config), "index.db"), volume: "pics", dir: m.volume},
 		root:         m.mirror,
-		empty: func(t *testing.T) {
-			entries, err := os.ReadDir(held)
+		held: func(t *testing.T) (files []string) {
+			err := filepath.WalkDir(held, func(path string, entry os.DirEntry, err error) error {
+				if err == nil && entry.Name() == sync.IndexDirName {
+					return filepath.SkipDir
+				}
+				if err == nil && !entry.IsDir() && entry.Name() != volmark.MarkerName {
+					files = append(files, path)
+				}
+				return err
+			})
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, e := range entries {
-				if e.Name() == volmark.MarkerName || e.Name() == sync.IndexDirName {
-					continue
-				}
-				if err := os.RemoveAll(filepath.Join(held, e.Name())); err != nil {
-					t.Fatal(err)
-				}
-			}
+			return files
 		},
 	}
 }
@@ -246,19 +248,42 @@ func editedPacked(t *testing.T) editedPlace {
 	return editedPlace{
 		emptiedPlace: emptiedPlace{name: "backup", config: m.cfgPath, db: filepath.Join(m.home, "index.db"), volume: "docs", dir: m.path("docs")},
 		root:         m.dest,
-		empty: func(t *testing.T) {
+		held: func(t *testing.T) []string {
 			packs, err := filepath.Glob(filepath.Join(m.dest, "packs", "*"))
-			if err != nil || len(packs) == 0 {
-				t.Fatalf("packs = %v, %v", packs, err)
+			if err != nil {
+				t.Fatal(err)
 			}
-			for _, pack := range packs {
-				if strings.HasPrefix(filepath.Base(pack), "map-") {
-					continue
-				}
-				removeAll(t, filepath.Dir(pack), filepath.Base(pack))
-			}
+			return slices.DeleteFunc(packs, func(pack string) bool { return strings.HasPrefix(filepath.Base(pack), "map-") })
 		},
 	}
+}
+
+// empty takes away the content of every file the place holds.
+func (p editedPlace) empty(t *testing.T) {
+	t.Helper()
+	files := p.held(t)
+	if len(files) == 0 {
+		t.Fatal("the place holds nothing")
+	}
+	for _, file := range files {
+		removeAll(t, filepath.Dir(file), filepath.Base(file))
+	}
+}
+
+// loseNewest takes away what the last sync brought, and has a verify pass find
+// it gone.
+func (p editedPlace) loseNewest(t *testing.T) {
+	t.Helper()
+	modified := func(file string) time.Time {
+		info, err := os.Stat(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info.ModTime()
+	}
+	newest := slices.MaxFunc(p.held(t), func(a, b string) int { return modified(a).Compare(modified(b)) })
+	removeAll(t, filepath.Dir(newest), filepath.Base(newest))
+	p.foundLost(t)
 }
 
 var editedPlaces = map[string]func(*testing.T) editedPlace{"mirror": editedMirror, "packed": editedPacked}
@@ -301,6 +326,38 @@ func TestCLITombstoneAnswersForOlderVersions(t *testing.T) {
 			p.run(t, "verify", p.name)
 			wantContains(t, p.status(t), "overall: green")
 		})
+	}
+}
+
+// A tombstone accepts the older versions that were known to be lost when it was
+// placed. One that is lost later keeps the alarm, whichever tombstones follow,
+// also where it was another file of the same name.
+func TestCLITombstoneAcceptsNoOlderVersionLostLater(t *testing.T) {
+	for kind, edited := range editedPlaces {
+		for name, deleted := range map[string]bool{"edited": false, "deleted and written anew": true} {
+			t.Run(kind+"/"+name, func(t *testing.T) {
+				p := edited(t)
+				p.write(t, "a.txt", "the older version")
+				p.write(t, "other.txt", "the other file")
+				if deleted {
+					removeAll(t, p.dir, "a.txt")
+					p.backUp(t)
+				}
+				p.write(t, "a.txt", "the newest version")
+				p.run(t, "verify", p.name)
+				p.run(t, "offload", p.volume, ".")
+
+				p.loseNewest(t)
+				wantContains(t, p.run(t, "tombstone", p.volume, "a.txt"), p.name+alarmEnded)
+				p.empty(t)
+				p.foundLost(t)
+				wantContains(t, p.run(t, "tombstone", p.volume, "."), p.name+alarmStays)
+				wantContains(t, p.status(t), "overall: red")
+
+				p.clearAlarm(t)
+				wantContains(t, p.status(t), "overall: green")
+			})
+		}
 	}
 }
 
