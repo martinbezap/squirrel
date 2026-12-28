@@ -6,13 +6,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"time"
 
 	"github.com/zeebo/blake3"
+
+	"github.com/mbertschler/squirrel/index"
 )
 
 // restorePlacer lands restored files in a target tree. Each file streams
@@ -21,7 +23,8 @@ import (
 // leaves a half-written file at a path, and bytes that fail their check
 // never reach one. With preserve, a file the path already held first moves
 // into .squirrel-restore-history/run-<id>/, or run-<id>-2/ and so on, without
-// replacing anything there. A file one restore left content at is never
+// replacing anything there; without it, that file stays and the restored one
+// fails. A file one restore left content at is never
 // replaced with other content under another spelling of its name, as a disk
 // that folds names would.
 type restorePlacer struct {
@@ -32,10 +35,9 @@ type restorePlacer struct {
 	// that path.
 	landed  map[string]string
 	cleared map[string]bool
+	// replaced holds each path whose file moved to the restore history.
+	replaced map[string]bool
 }
-
-// stagedName matches the names stageRestored gives its temporary files.
-var stagedName = regexp.MustCompile(`^\.squirrel-restore-[0-9]+$`)
 
 // place writes the bytes r yields to rel, stamped with mtime. want, when
 // set, is the BLAKE3 they must hash to; nil places them unchecked. It
@@ -115,7 +117,7 @@ func (pl *restorePlacer) clearLeftovers(dir string) error {
 	entries, err := os.ReadDir(dir)
 	for _, e := range entries {
 		file := filepath.Join(dir, e.Name())
-		if e.Type().IsRegular() && stagedName.MatchString(e.Name()) && !pl.hasLanded(file) {
+		if e.Type().IsRegular() && index.IsStagedRestore(e.Name()) && !pl.hasLanded(file) {
 			if rmErr := os.Remove(file); !errors.Is(rmErr, os.ErrNotExist) {
 				err = errors.Join(err, rmErr)
 			}
@@ -127,20 +129,31 @@ func (pl *restorePlacer) clearLeftovers(dir string) error {
 // HoldsContent reports whether the regular file at path has size bytes hashing
 // to want.
 func HoldsContent(path string, size int64, want []byte) bool {
-	fi, err := os.Lstat(path)
-	if err != nil || !fi.Mode().IsRegular() || fi.Size() != size {
+	if !holdsSize(path, size) {
 		return false
 	}
 	digest, err := hashLocalFile(path)
 	return err == nil && bytes.Equal(digest, want)
 }
 
-// holds reports whether rel already holds size bytes hashing to want, so
-// a restore can leave it as it is.
-func (pl restorePlacer) holds(rel string, size int64, want []byte) bool {
+// holdsSize reports whether a regular file of size bytes is at path.
+func holdsSize(path string, size int64) bool {
+	fi, err := os.Lstat(path)
+	return err == nil && fi.Mode().IsRegular() && fi.Size() == size
+}
+
+// settled reports whether rel needs no fetch. A path which holds size bytes
+// hashing to want already counts as correct. Without preserve, a path which
+// holds anything else fails, unless this restore put it there under another
+// spelling, which place answers for.
+func (pl restorePlacer) settled(rep *Report, rel string, size int64, want []byte) bool {
 	held := HoldsContent(pl.path(rel), size, want)
 	if held {
 		pl.land(rel)
+		rep.Transfer.Checked++
+	} else if _, err := os.Lstat(pl.path(rel)); err == nil && !pl.preserve && !pl.hasLanded(pl.path(rel)) {
+		recordRestoreFailure(rep, rel, errors.New("something else is at this path, and it stays"))
+		return true
 	}
 	return held
 }
@@ -178,15 +191,24 @@ func stageRestored(dst string, r io.Reader, want []byte, mtime time.Time) (strin
 	return f.Name(), n, nil
 }
 
-// commit renames the staged file over rel, first moving a file rel holds
-// aside when the restore preserves what it replaces.
+// commit renames the staged file to rel, never over a file. A restore which
+// preserves what it replaces first moves a file rel holds aside.
 func (pl restorePlacer) commit(rel, dst, tmp string) error {
+	root, err := os.OpenRoot(filepath.Dir(dst))
+	if err != nil {
+		return fmt.Errorf("place %s: %w", rel, err)
+	}
+	defer func() { _ = root.Close() }()
 	if pl.preserve {
 		if err := pl.backupExisting(rel, dst); err != nil {
 			return err
 		}
 	}
-	if err := os.Rename(tmp, dst); err != nil {
+	err = renameNoReplace(root, filepath.Base(tmp), filepath.Base(dst))
+	if errors.Is(err, fs.ErrExist) {
+		return fmt.Errorf("place %s: another file is at this path, and it stays: %w", rel, err)
+	}
+	if err != nil {
 		return fmt.Errorf("place %s: %w", rel, err)
 	}
 	return syncLocalDir(filepath.Dir(dst))
@@ -213,7 +235,16 @@ func (pl restorePlacer) backupExisting(rel, dst string) error {
 	if err := os.Rename(dst, backup); err != nil {
 		return fmt.Errorf("preserve overwritten %s: %w", rel, err)
 	}
+	pl.replaced[rel] = true
 	return nil
+}
+
+// warnReplaced says how many files on disk the restore replaced, and where the
+// old ones are.
+func (pl restorePlacer) warnReplaced(rep *Report) {
+	if len(pl.replaced) > 0 {
+		rep.Warnings = append(rep.Warnings, fmt.Sprintf("replaced %d file(s) on disk; the old ones are in %s/run-%d/", len(pl.replaced), RestoreHistoryDirName, pl.runID))
+	}
 }
 
 // freeHistoryPath returns the first of run-<id>/, run-<id>-2/, run-<id>-3/ in

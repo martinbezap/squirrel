@@ -7,7 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io/fs"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -28,8 +28,9 @@ type Store struct {
 	// on an exotic platform), so callers using Path() in production
 	// can safely treat it as absolute.
 	path string
-	// file identifies the database file that was opened.
-	file fs.FileInfo
+	// lock is this Store's share of the index lock, which keeps the file at
+	// path in place.
+	lock io.Closer
 }
 
 // Path returns the absolute filesystem path of the live database file
@@ -73,7 +74,30 @@ func Open(path string) (*Store, error) {
 // or busy_timeout. Returns an error if the database's schema version is
 // newer than SchemaVersion, or if it is at an older unsupported version
 // (this binary does not migrate v1 databases).
+//
+// The Store shares the index lock until Close, and returns
+// ErrIndexBeingReplaced at once, with the file untouched, while another process
+// holds it alone.
 func OpenWithOptions(path string, opts OpenOptions) (*Store, error) {
+	if err := validateDBPath(path); err != nil {
+		return nil, err
+	}
+	lock, err := lockIndex(path, true)
+	if err != nil {
+		return nil, err
+	}
+	s, err := openUnlocked(path, opts)
+	if err != nil {
+		_ = lock.Close()
+		return nil, err
+	}
+	s.lock = lock
+	return s, nil
+}
+
+// openUnlocked is OpenWithOptions without the share of the index lock, for a
+// copy that only this process knows of.
+func openUnlocked(path string, opts OpenOptions) (*Store, error) {
 	if err := validateDBPath(path); err != nil {
 		return nil, err
 	}
@@ -81,7 +105,6 @@ func OpenWithOptions(path string, opts OpenOptions) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	file := fileAt(path)
 	db, err := openSQLite(buildDSN(path))
 	if err != nil {
 		return nil, err
@@ -94,13 +117,10 @@ func OpenWithOptions(path string, opts OpenOptions) (*Store, error) {
 		// the field may be relative on such platforms.
 		absPath = path
 	}
-	s := &Store{db: db, path: absPath, file: file}
+	s := &Store{db: db, path: absPath}
 	if err := s.migrate(context.Background(), nodeName, opts); err != nil {
 		db.Close()
 		return nil, err
-	}
-	if s.file == nil {
-		s.file = fileAt(path)
 	}
 	return s, nil
 }
@@ -272,7 +292,14 @@ func sanitiseNodeName(host string) string {
 	return out
 }
 
-func (s *Store) Close() error { return s.db.Close() }
+func (s *Store) Close() error {
+	err := s.db.Close()
+	if s.lock != nil {
+		err = errors.Join(err, s.lock.Close())
+		s.lock = nil
+	}
+	return err
+}
 
 // IsNotFound reports whether err is sql.ErrNoRows.
 func IsNotFound(err error) bool { return errors.Is(err, sql.ErrNoRows) }

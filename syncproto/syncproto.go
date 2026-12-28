@@ -17,13 +17,18 @@
 //	POST /v1/sync/close   initiator finalises; receiver commits the
 //	                      index updates and advances the watermark
 //
-// Two session-less endpoints share the namespace. Both read only:
+// Four session-less endpoints share the namespace. All read only:
 //
 //	POST /v1/sync/durability  returns the receiver's recorded
 //	                          destination durability vectors for a
 //	                          volume
 //	POST /v1/sync/held        returns which of the named files the
 //	                          receiver still has on its disk
+//	POST /v1/sync/files       returns the files the receiver holds of a
+//	                          volume, for a node restoring from it
+//	POST /v1/sync/fetch       returns the bytes of one content of a
+//	                          volume, or 410 where the receiver has no
+//	                          good copy of it
 //
 // Wire-level invariants:
 //
@@ -518,7 +523,14 @@ type HeldAnswer struct {
 
 // HeldWhyFreeing is the Why of every file while the receiver has an offload of
 // the volume open.
-const HeldWhyFreeing = "it is freeing files of this volume itself"
+const HeldWhyFreeing = "it is offloading files of this volume itself"
+
+// HeldWhyMoved is the Why of a file that is no longer at its path while the
+// receiver has its content at another path of the volume.
+const HeldWhyMoved = "it has the file at another path of the volume"
+
+// HeldWhyFolder is the Why of a path at which the receiver has a folder.
+const HeldWhyFolder = "it has a folder at this path"
 
 // ErrorResponse is the uniform error body. Mirrors agent's
 // errorResponse type but is exported so client-side decoding can name it.
@@ -544,4 +556,36 @@ func ContentPath(receiverRunID int64, blake3Hex string) string {
 // authoritative check remains /verify, which re-reads what is on disk.
 type ContentResponse struct {
 	Paths []string `json:"paths"`
+}
+
+// FilesRequest asks the receiver which files it holds of Volume. Node is the
+// asking node's name; where the bearer token names the caller, that name counts.
+type FilesRequest struct {
+	Volume string `json:"volume"`
+	Node   string `json:"node"`
+}
+
+// FilesResponse lists the receiver's present and offloaded files of a volume,
+// the offloaded ones first, and counts the ones its index marks missing.
+type FilesResponse struct {
+	Files   []FileEntry `json:"files"`
+	Missing int64       `json:"missing"`
+}
+
+// FileEntry is one file of a FilesResponse.
+type FileEntry struct {
+	Path      string `json:"path"`
+	Blake3Hex string `json:"blake3"`
+	SizeBytes int64  `json:"size"`
+	MtimeNs   int64  `json:"mtime_ns"`
+	// AskerRunID is the asking node's number of its latest sync which first
+	// recorded this version on the receiver or last changed its status, and
+	// zero where neither was a sync of that node.
+	AskerRunID int64 `json:"asker_run_id,omitempty"`
+}
+
+// FetchRequest names one content of a volume by its BLAKE3.
+type FetchRequest struct {
+	Volume    string `json:"volume"`
+	Blake3Hex string `json:"blake3"`
 }

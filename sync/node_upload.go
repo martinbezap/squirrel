@@ -342,7 +342,7 @@ func (d *nodeSyncDriver) emitProgress(total int) {
 func (c *nodeClient) putContent(ctx context.Context, receiverRunID int64, blake3Hex string, body io.Reader, size int64, replyAllowance time.Duration) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	watchdog := newUploadWatchdog(cancel, c.stallTimeout, replyAllowance)
+	watchdog := newStallWatchdog(cancel, c.stallTimeout, replyAllowance)
 	err := c.sendContent(ctx, syncproto.ContentPath(receiverRunID, blake3Hex), &progressReader{r: body, watchdog: watchdog}, size)
 	if watchdog.stop() {
 		return fmt.Errorf("%w: %s stopped taking or answering the upload of %s", errUploadStalled, c.node.Name, blake3Hex)
@@ -375,9 +375,9 @@ func (c *nodeClient) sendContent(ctx context.Context, urlPath string, body io.Re
 	return nil
 }
 
-// uploadWatchdog cancels an upload that goes idle for longer than its
-// allowance: idle while the body is being sent, reply once all of it has.
-type uploadWatchdog struct {
+// stallWatchdog cancels a transfer that goes idle for longer than its
+// allowance: idle while bytes move, reply once all of an upload's body is sent.
+type stallWatchdog struct {
 	idle  time.Duration
 	reply time.Duration
 	timer *time.Timer
@@ -385,8 +385,8 @@ type uploadWatchdog struct {
 	fired bool
 }
 
-func newUploadWatchdog(cancel context.CancelFunc, idle, reply time.Duration) *uploadWatchdog {
-	w := &uploadWatchdog{idle: idle, reply: reply}
+func newStallWatchdog(cancel context.CancelFunc, idle, reply time.Duration) *stallWatchdog {
+	w := &stallWatchdog{idle: idle, reply: reply}
 	w.timer = time.AfterFunc(idle, func() {
 		w.mu.Lock()
 		w.fired = true
@@ -396,12 +396,12 @@ func newUploadWatchdog(cancel context.CancelFunc, idle, reply time.Duration) *up
 	return w
 }
 
-func (w *uploadWatchdog) progress() { w.timer.Reset(w.idle) }
+func (w *stallWatchdog) progress() { w.timer.Reset(w.idle) }
 
-func (w *uploadWatchdog) bodySent() { w.timer.Reset(w.reply) }
+func (w *stallWatchdog) bodySent() { w.timer.Reset(w.reply) }
 
 // stop disarms the watchdog and reports whether it had fired.
-func (w *uploadWatchdog) stop() bool {
+func (w *stallWatchdog) stop() bool {
 	w.timer.Stop()
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -410,7 +410,7 @@ func (w *uploadWatchdog) stop() bool {
 
 type progressReader struct {
 	r        io.Reader
-	watchdog *uploadWatchdog
+	watchdog *stallWatchdog
 }
 
 func (p *progressReader) Read(b []byte) (int, error) {

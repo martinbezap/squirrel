@@ -173,17 +173,17 @@ func TestBulkReadsRefuseWhatPerFileReadsRefuse(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		rows, err := m.s.LoadVolumeIndex(ctx, m.volume.ID)
+		idx, err := LoadIndex(ctx, m.s, m.volume.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if bulk {
-			if err := g.readInBulk(ctx, presentContents(rows)); err != nil {
+			if err := g.readInBulk(ctx, idx); err != nil {
 				t.Fatal(err)
 			}
 		}
 		out := map[string][]Failure{}
-		for path, row := range rows {
+		for path, row := range idx.Rows {
 			if out[path], err = g.check(ctx, row); err != nil {
 				t.Fatalf("check %s: %v", path, err)
 			}

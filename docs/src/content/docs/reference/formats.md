@@ -20,7 +20,7 @@ sorted by `(path, status)`:
 |---|---|
 | `path` | Volume-relative path. |
 | `blake3` | 64-char lowercase hex BLAKE3-256 of the file content; the bytes are at `objects/<blake3>`, or inside a pack. |
-| `status` | `present`, `superseded`, `missing`, or `offloaded`. |
+| `status` | `present`, `superseded`, `missing`, or `offloaded` (removed here to free up space). |
 | `size_bytes` | File size as indexed. |
 | `mtime_ns` | Modification time (nanoseconds) as indexed. |
 

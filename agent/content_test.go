@@ -420,9 +420,7 @@ func TestPartialCloseCommitsTheRest(t *testing.T) {
 	landed := []byte("this one arrived")
 	f.awaitContent(sess, "landed.txt", landed)
 	f.awaitContent(sess, "failed.txt", []byte("this one did not"))
-	if err := os.WriteFile(filepath.Join(f.vol.Path, "landed.txt"), landed, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	f.upload(t, sess, "landed.txt", landed)
 
 	committed, err := f.router.closeSession(ctx, sess, store.RunStatusPartial, []string{"failed.txt"})
 	if err != nil {

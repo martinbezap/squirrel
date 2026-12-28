@@ -85,7 +85,7 @@ func TestMigrateV35ToV36AddsTheLossColumns(t *testing.T) {
 	if _, err := s.GetDestinationAlarm(ctx, "vault"); err != nil {
 		t.Errorf("alarm after the upgrade: %v", err)
 	}
-	losses, err := s.AcknowledgeDestinationAlarm(ctx, "vault", "tester")
+	losses, err := s.AcknowledgeDestinationAlarm(ctx, "vault", "tester", 0)
 	if err != nil || len(losses) != 1 || losses[0].Copy == nil || losses[0].Copy.Path != "a.txt" {
 		t.Errorf("acknowledgement after the upgrade = %v, %v; want the alarm cleared and the lost copy named", losses, err)
 	}

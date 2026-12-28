@@ -17,12 +17,14 @@ var withdrawProof = []string{
 }
 
 // reopenLosses puts the run of a recovery, which no verify pass reported, on
-// every loss on record and drops its acknowledgement: a copy can have come back
-// and been lost again after the snapshot.
+// every loss on record, drops its acknowledgement and ends every tombstone: a
+// copy can have come back and been lost again after the snapshot.
 var reopenLosses = []string{
 	`UPDATE remote_objects SET lost_run_id = ?, loss_acknowledged_at_ns = NULL WHERE lost_run_id IS NOT NULL`,
 	`UPDATE remote_packs SET lost_run_id = ?, loss_acknowledged_at_ns = NULL WHERE lost_run_id IS NOT NULL`,
 	`UPDATE remote_paths SET lost_run_id = ? WHERE state = 'lost'`,
+	`UPDATE freed_losses SET lost_run_id = ?, loss_acknowledged_at_ns = NULL`,
+	`UPDATE tombstones SET ended_run_id = ? WHERE ended_run_id IS NULL`,
 }
 
 // PrepareSnapshotInstall writes the index snapshot at snapshot to path, a new
@@ -54,7 +56,7 @@ func withdrawProofOfCopy(ctx context.Context, path, note string) (int64, error) 
 		return 0, fmt.Errorf("begin preparing the index: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	runID, err := recordAuditRunTx(ctx, tx, TransitionRecoverIndex, note)
+	runID, err := recordAuditRunTx(ctx, tx, TransitionRecoverIndex, "", note)
 	if err != nil {
 		return 0, err
 	}
@@ -77,6 +79,21 @@ func withdrawProofOfCopy(ctx context.Context, path, note string) (int64, error) 
 	return runID, nil
 }
 
+// LeaveAsOneFile moves everything written to the index at path, which nothing
+// else has open, into its main file. An index it can't read keeps all its files
+// as they are.
+func LeaveAsOneFile(path string) error {
+	if _, err := PreflightCheckSnapshot(context.Background(), path); err != nil {
+		return err
+	}
+	db, err := openSQLite(path)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	return leaveAsOneFile(context.Background(), db)
+}
+
 // leaveAsOneFile moves everything written to the copy into its main file, the
 // only one that is installed. Closing a connection skips that without saying so
 // while another one has the file open.
@@ -94,7 +111,7 @@ func leaveAsOneFile(ctx context.Context, db *sql.DB) error {
 // UpgradeIndexCopy brings the index at path, a copy nothing else has open, up
 // to SchemaVersion in place.
 func UpgradeIndexCopy(path string) error {
-	s, err := OpenWithOptions(path, OpenOptions{DisablePreMigrationBackup: true})
+	s, err := openUnlocked(path, OpenOptions{DisablePreMigrationBackup: true})
 	if err != nil {
 		return fmt.Errorf("upgrade the index copy: %w", err)
 	}

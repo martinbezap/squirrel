@@ -16,6 +16,8 @@ import (
 type ReadinessOptions struct {
 	// VolumeID is the local volumes row the gate is evaluated against.
 	VolumeID int64
+	// Index is the volume's rows when the caller has read them already.
+	Index *Index
 	// Require is the volume's offload_requires policy. Empty means the
 	// volume has no offload policy, and Readiness reports Applicable=false
 	// without evaluating anything.
@@ -74,19 +76,21 @@ func Readiness(ctx context.Context, s *store.Store, opts ReadinessOptions) (Read
 	if err != nil {
 		return ReadinessReport{}, err
 	}
-	rows, err := s.LoadVolumeIndex(ctx, opts.VolumeID)
-	if err != nil {
-		return ReadinessReport{}, err
+	idx := opts.Index
+	if idx == nil {
+		if idx, err = LoadIndex(ctx, s, opts.VolumeID); err != nil {
+			return ReadinessReport{}, err
+		}
 	}
-	if err := g.readInBulk(ctx, presentContents(rows)); err != nil {
+	if err := g.readInBulk(ctx, idx); err != nil {
 		return ReadinessReport{}, err
 	}
 	rep := ReadinessReport{Applicable: true, RefusedFiles: map[string]int{}}
-	for p, row := range rows {
+	for p, row := range idx.Rows {
 		if err := ctx.Err(); err != nil {
 			return ReadinessReport{}, err
 		}
-		if row.Status != store.StatusPresent || underReservedSubtree(p) {
+		if row.Status != store.StatusPresent || UnderReservedSubtree(p) {
 			continue
 		}
 		rep.PresentFiles++
@@ -126,11 +130,9 @@ func presentContents(rows map[string]store.FileRow) []int64 {
 	return ids
 }
 
-func (g *gate) readInBulk(ctx context.Context, contentIDs []int64) error {
-	runs, err := g.store.ContentIntroductionRunIDs(ctx, g.volumeID, contentIDs)
-	if err != nil {
-		return err
-	}
+func (g *gate) readInBulk(ctx context.Context, idx *Index) error {
+	contentIDs := presentContents(idx.Rows)
+	var err error
 	proofs := make(map[string]map[int64][][]string, len(g.require))
 	for _, target := range g.require {
 		if g.dests[target] == nil {
@@ -141,7 +143,7 @@ func (g *gate) readInBulk(ctx context.Context, contentIDs []int64) error {
 		}
 	}
 	g.introductionRun = func(_ context.Context, contentID int64) (int64, error) {
-		run, ok := runs[contentID]
+		run, ok := idx.introduced[contentID]
 		if !ok {
 			return 0, sql.ErrNoRows
 		}

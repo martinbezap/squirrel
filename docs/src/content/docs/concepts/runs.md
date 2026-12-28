@@ -18,8 +18,8 @@ retention is explicit and operator-driven only.
 This means the run history grows over time — that is intentional. It is the
 record of what squirrel did to your data, and it is the evidence behind the
 [offload durability gate](/squirrel/guides/offloading/): content with origin
-`(node, run)` is only offloaded once a target's recorded durability vector covers
-that run.
+`(node, run)` is only offloaded, that is removed here to free up space, once a
+target's recorded durability vector covers that run.
 
 ## Listing runs
 
@@ -53,7 +53,7 @@ folded — their change count is unknown, and squirrel does not guess.
 | `partial` | Completed with some per-file errors. |
 | `failed` | A mid-flight failure. The error is recorded on the row — including for kopia destinations, whose stderr tail is preserved. |
 | `refused` | A preflight refusal: a missing `.squirrel-volume` marker, an un-bootstrapped kopia repository, a layout guard, or anything else that stops a sync before it starts, such as a volume `path` in the config that differs from the index, or a `kopia` program missing when the agent starts the sync. The run row exists so the refusal is visible in the audit trail, `squirrel status` and the TUI, not only on the agent's stderr. A dry run records none, and neither does a sync that another run blocks, or one of a volume that no index run has seen yet. |
-| `aborted` | A run stopped before it completed: a `squirrel index` or `squirrel audit` that was cancelled, as by Ctrl-C or by stopping the agent, or a `running` row reaped because the process that owned it died mid-run. A cancelled `squirrel verify` stays `running` until the agent next starts. The agent reaps its own orphans at startup, so a killed agent no longer leaves a phantom run ticking on the dashboard. It leaves the `running` row of an offload whose process still works. |
+| `aborted` | A run stopped before it completed: a `squirrel index`, `squirrel audit` or `squirrel sync` that was cancelled, as by Ctrl-C or by stopping the agent, or a `running` row reaped because the process that owned it died mid-run. A cancelled sync is recorded once its push has returned: it stays `running` while a call to the destination hangs, and after the push gave up on a call that has not returned. A cancelled `squirrel verify` stays `running` until the agent next starts. The agent reaps its own orphans at startup, so a killed agent no longer leaves a phantom run ticking on the dashboard. It leaves the `running` row of an offload whose process still works. |
 
 A `refused` run consumes its cadence window like any other terminal status, which
 is what backs the scheduler off a dead destination instead of re-minting an
@@ -67,12 +67,31 @@ mid-flight never completed, so the cadence re-attempts it.
 | index | `squirrel index` (and the [agent](/squirrel/guides/agent/) on cadence) |
 | sync | `squirrel sync` |
 | restore | `squirrel restore` |
-| audit | `squirrel audit`, `squirrel verify`, `squirrel recover` and `squirrel db restore` (a `recover-index` audit row in the index they install), `squirrel runs fail` (a `manual-fail` audit row), a matching [recovery kit check](/squirrel/reference/cli/#squirrel-key-check) (a `kit-check` audit row), and the [agent](/squirrel/guides/agent/) [reloading its config](/squirrel/guides/agent/#config-edits-apply-themselves) or latching the part of an edit that still needs a restart |
+| audit | `squirrel audit`, `squirrel verify`, `squirrel recover` and `squirrel db restore` (a `recover-index` audit row in the index they install), `squirrel runs fail` (a `manual-fail` audit row), [`squirrel tombstone` with a path](/squirrel/reference/cli/#squirrel-tombstone) (a `tombstone` audit row, and an `alarm-clear` row for each alarm it ends), a matching [recovery kit check](/squirrel/reference/cli/#squirrel-key-check) (a `kit-check` audit row), and the [agent](/squirrel/guides/agent/) [reloading its config](/squirrel/guides/agent/#config-edits-apply-themselves) or latching the part of an edit that still needs a restart |
 | offload | `squirrel offload` (`kind='offload'`) |
 
 These five are the whole set. `verify` in particular is **not** a kind of its
-own — a verify pass is recorded as an `audit` run carrying the destination and
-its counters.
+own — a verify pass is recorded as an `audit` run carrying the destination or
+machine and its counters.
+
+## Run numbers
+
+Runs are numbered from 1, and each index counts its own. Destinations and other
+machines remember these numbers, so an index that went back in time must not
+give one out again. [`recover`](/squirrel/guides/recovery/) and
+[`db restore`](/squirrel/reference/cli/#squirrel-db-restore) install an older
+index, and a [restore](/squirrel/guides/restore/) into a folder that is new to
+the index may be rebuilding a lost machine. Their runs take the current time in
+seconds since 1970 as their number, unless the index is already past it. Later
+runs count on from there, so a number such as `1798372800` is expected. A restore
+from another machine takes the time only once that machine's list has arrived, so
+one that gets no list leaves the numbers where they are.
+
+A machine refuses a sync whose run number isn't above the last one it saw from
+the sender, before it takes any file. That happens when the sender's index was
+replaced by hand, or when two machines use one `node_name`. For the first, run
+`squirrel db backup --to <file>` and then `squirrel db restore <file>` on the
+sender.
 
 ## Fixing a stuck run
 
@@ -82,6 +101,9 @@ If a run is interrupted (a crash, a killed process) it can be left in status
 ```sh
 squirrel runs fail <id>
 ```
+
+For a sync to a target, [`squirrel status`](/squirrel/reference/cli/#squirrel-status)
+reads `interrupted` and names the run.
 
 Only runs currently in status `running` may be failed. This writes a
 `manual-fail` audit row and preserves the running row's file count — nothing in

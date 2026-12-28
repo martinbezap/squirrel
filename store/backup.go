@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -71,56 +70,6 @@ func (s *Store) IntegrityCheck(ctx context.Context) ([]string, error) {
 func IsIntegrityClean(rows []string) bool {
 	return len(rows) == 1 && rows[0] == "ok"
 }
-
-// ProbeLiveDBExclusive opens livePath without running migrations and
-// attempts to acquire the SQLite write lock via `BEGIN IMMEDIATE`. The
-// transaction is rolled back immediately; the only point is to detect
-// whether another process holds the DB open. SQLite's POSIX advisory
-// locking handles this without needing flock or pidfiles.
-//
-// A nil return means the lock was obtained (and released) — nobody
-// else has the DB open. ErrLiveDBInUse wraps the underlying SQLite
-// error (typically SQLITE_BUSY) so callers can distinguish a real
-// lock contention from a non-lock failure (corruption, permission,
-// invalid DB) via errors.Is. The check is racy with respect to a
-// process that opens the DB right after the lock is released; the
-// caller should follow up with the file-system swap quickly.
-func ProbeLiveDBExclusive(ctx context.Context, livePath string) error {
-	if _, err := os.Stat(livePath); err != nil {
-		if os.IsNotExist(err) {
-			// No live DB; nothing to lock.
-			return nil
-		}
-		return fmt.Errorf("stat live db: %w", err)
-	}
-	dsn := "file:" + filepath.ToSlash(livePath) + "?_pragma=busy_timeout(50)"
-	db, err := sql.Open("sqlite", dsn)
-	if err != nil {
-		return fmt.Errorf("probe live db: %w", err)
-	}
-	defer db.Close()
-	db.SetMaxOpenConns(1)
-	// BEGIN IMMEDIATE acquires the SQLite write lock without requiring
-	// an open transaction first. In WAL mode this succeeds only if no
-	// other process holds the write lock. The short busy_timeout above
-	// keeps us from blocking on a contended live agent.
-	if _, err := db.ExecContext(ctx, `BEGIN IMMEDIATE`); err != nil {
-		return fmt.Errorf("%w: %w", ErrLiveDBInUse, err)
-	}
-	if _, err := db.ExecContext(ctx, `ROLLBACK`); err != nil {
-		// Best-effort cleanup — the probe is read-only so leaving the
-		// connection open until db.Close() is acceptable.
-		return nil
-	}
-	return nil
-}
-
-// ErrLiveDBInUse is the sentinel ProbeLiveDBExclusive wraps when the
-// SQLite write lock is held by another process. Callers can errors.Is
-// against this to keep the friendly "in use" diagnostic for lock
-// contention while preserving the underlying error for everything
-// else.
-var ErrLiveDBInUse = errors.New("live db is in use by another process")
 
 // PreflightCheckSnapshot reads snapshotPath as a candidate snapshot
 // (a SQLite database) and verifies it is openable and syntactically a

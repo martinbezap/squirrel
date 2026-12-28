@@ -48,6 +48,30 @@ func guardFreedFiles(cmd *cobra.Command, cfg *config.Config, plan recoverPlan, o
 	return confirmPhase(cmd, opts, "replace the index with one that forgets these files?"), nil
 }
 
+// guardRestore refuses to put the index at next in place of the one at live when
+// that forgets offloaded files that aren't on disk, or when that can't be
+// checked. force goes on and says what is lost.
+func guardRestore(cmd *cobra.Command, cfg *config.Config, live, next string, force bool) error {
+	out := cmd.OutOrStdout()
+	freed, err := store.ForgottenFreedFiles(cmd.Context(), live, next, []string{}, "")
+	gone, _, _ := sortFreed(freed)
+	switch {
+	case err != nil && force:
+		fmt.Fprintf(out, "the offloaded files of %s could not be checked: %v\n", live, err)
+	case err != nil:
+		return fmt.Errorf("could not check which offloaded files %s records, and --force replaces it without the check: %w", live, err)
+	case len(gone) == 0:
+	case force:
+		list, _ := describeForgotten(cfg, "", gone)
+		fmt.Fprint(out, list)
+	default:
+		list, commands := describeForgotten(cfg, "", gone)
+		return fmt.Errorf("%sBring them back first, then run db restore again:\n%s"+
+			"For files that can't be restored or don't fit on this disk, --force replaces the index all the same", list, commands)
+	}
+	return nil
+}
+
 // sortFreed picks the files at risk: gone aren't on disk, atRisk adds those this
 // recovery puts another version in place of, and replaces says if there are any.
 func sortFreed(freed []store.FreedFile) (gone, atRisk []store.FileWithVolume, replaces bool) {
@@ -88,30 +112,42 @@ func describeForgotten(cfg *config.Config, from string, files []store.FileWithVo
 		if more := n - offloadedPathsShown; more > 0 {
 			fmt.Fprintf(&l, "    … and %d more\n", more)
 		}
-		if source := restoreSource(cfg, volume.Name, from); source != "" {
+		switch source := restoreSource(cfg, volume.Name, from); {
+		case source != "":
 			if volmark.Validate(volume.Path, volume.Name) != nil {
 				fmt.Fprintf(&c, "  %s is not in place: mount its disk or put the folder back first.\n", volume.Path)
 			}
-			writeRestoreConfig(&c, cfg, source, volume)
+			if _, machine := cfg.Nodes[source]; !machine {
+				writeRestoreConfig(&c, cfg, source, volume)
+			}
 			fmt.Fprintf(&c, "  squirrel restore %s --from %s --in-place\n", volume.Name, source)
-		} else {
-			fmt.Fprintf(&c, "  volume %s syncs to nothing `restore` can read: the recovery guide says how to push it back from another machine.\n", volume.Name)
+		case cfg == nil || cfg.Volumes[volume.Name] == nil:
+			fmt.Fprintf(&c, "  squirrel restore %s --from <destination> --in-place, with a config that declares the volume\n", volume.Name)
+		default:
+			fmt.Fprintf(&c, "  volume %s syncs to nothing `restore` can read — see the recovery guide.\n", volume.Name)
 		}
 		files = files[n:]
 	}
 	return l.String(), c.String()
 }
 
-// restoreSource is the destination to restore a volume's offloaded files from:
-// one that offload required to hold them, else one the volume syncs to. A volume
-// the config lacks gets from, and one with no readable destination gets "".
+// restoreSource is what to restore a volume's offloaded files from: a
+// destination that offload required to hold them, else one the volume syncs to,
+// else such a machine. A volume the config lacks gets from, as does every volume
+// without a config, and one with neither gets "".
 func restoreSource(cfg *config.Config, volume, from string) string {
-	vol, ok := cfg.Volumes[volume]
-	if !ok {
+	if cfg == nil || cfg.Volumes[volume] == nil {
 		return from
 	}
-	for _, name := range slices.Concat(vol.OffloadRequires, vol.SyncTo) {
+	vol := cfg.Volumes[volume]
+	names := slices.Concat(vol.OffloadRequires, vol.SyncTo)
+	for _, name := range names {
 		if dest, ok := cfg.Destinations[name]; ok && dest.Type != "kopia" {
+			return name
+		}
+	}
+	for _, name := range names {
+		if _, ok := cfg.Nodes[name]; ok {
 			return name
 		}
 	}

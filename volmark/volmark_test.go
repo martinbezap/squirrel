@@ -3,6 +3,7 @@ package volmark
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -156,5 +157,33 @@ func TestWriteAtomicReplacesExisting(t *testing.T) {
 		if filepath.Ext(e.Name()) != "" && e.Name() != MarkerName {
 			t.Fatalf("stale tempfile %q in root after Write", e.Name())
 		}
+	}
+}
+
+func TestMovedErrorCommandLinksTheOldPath(t *testing.T) {
+	dir := t.TempDir()
+	old := filepath.Join(dir, "old disk", "photos")
+	moved := filepath.Join(dir, "new disk", "Ana's $HOME photos")
+	for _, d := range []string{filepath.Dir(old), moved} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	message := MovedError("photos", old, moved).Error()
+	_, command, found := strings.Cut(message, "`ln ")
+	if !found {
+		t.Fatalf("no ln command in %q", message)
+	}
+	out, err := exec.Command("sh", "-c", "ln "+strings.TrimSuffix(command, "`")).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%s: %v: %s", command, err, out)
+	}
+	got, err := filepath.EvalSymlinks(old)
+	if err != nil {
+		t.Fatalf("the old path leads nowhere: %v", err)
+	}
+	if want, _ := filepath.EvalSymlinks(moved); got != want {
+		t.Fatalf("the old path leads to %q, want %q", got, want)
 	}
 }

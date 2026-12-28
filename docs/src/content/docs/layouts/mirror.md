@@ -53,7 +53,8 @@ its directory already holds files squirrel has no record of writing. So a mirror
 starts on a fresh root, or one whose files you moved away: squirrel does not adopt
 a tree some other tool wrote. Where squirrel still records uploads there,
 [reset the destination](/squirrel/guides/recovery/#resetting-a-wrecked-destination)
-first, because the reset names the offloaded files that exist only there, and only
+first, because the reset names the offloaded files (removed here to free up space) that
+exist only there, and only
 then move the files at its root away or point at a new one. If the tree
 is a squirrel mirror whose index you lost, recover the index from it with
 [`squirrel recover --from`](/squirrel/guides/recovery/) instead: the index
@@ -126,6 +127,11 @@ path's size and mtime. What else backs it depends on where the mirror lives:
 
 [`squirrel verify`](/squirrel/guides/verification/#mirrors) re-checks a mirror,
 on demand or on the agent's `verify_every` cadence.
+
+Copy a mirror to a new disk with the times of its files. Otherwise no copy counts
+until `verify` ran and `sync` wrote each again, beside the old one. An offloaded
+file reads as lost until you `restore`, `index` and `sync` it: don't give it a
+tombstone.
 
 ## Index snapshots
 

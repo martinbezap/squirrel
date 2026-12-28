@@ -2,8 +2,10 @@ package store
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -122,6 +124,18 @@ func TestForgottenFreedFiles(t *testing.T) {
 	missing, err := ForgottenFreedFiles(context.Background(), filepath.Join(t.TempDir(), "none.db"), next, nil, "backup")
 	if err != nil || len(missing) != 0 {
 		t.Errorf("with no live index: %+v, %v", missing, err)
+	}
+}
+
+func TestForgottenFreedFilesNamesTheIndexItCantRead(t *testing.T) {
+	next := freedIndex(t, func(*Store, func(string, string, byte, bool) FileRow) {})
+	damaged := filepath.Join(t.TempDir(), "damaged.db")
+	if err := os.WriteFile(damaged, []byte("not a database"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := ForgottenFreedFiles(context.Background(), damaged, next, nil, "backup")
+	if err == nil || !strings.Contains(err.Error(), "read "+damaged) || strings.Contains(err.Error(), next) {
+		t.Errorf("err = %v, want one that blames %s alone", err, damaged)
 	}
 }
 

@@ -522,7 +522,8 @@ Content left in the run that last changed the status of one of its files rows.
 An offloaded row left in its offload run, also once another file takes its
 path, and a run that had not ended at the acknowledgement counts as after it.
 Until an index run records the file gone or changed, only the failed push
-shows the loss, and `status` shows nothing of a killed one.
+shows the loss, and of a killed one `status` shows only that it was
+interrupted.
 
 ### One sync at a time
 
@@ -841,7 +842,7 @@ for local mirrors.
   A copy is marked `lost` and the alarm raised in one transaction, so no loss
   is on record without it. A clean pass keeps the alarm while a
   `lost` row's content is in no `live` or `displaced` row on the destination: a
-  push has to write it again, a pass has to find the copy back, or `verify ack`
+  push has to write it again, a pass has to find the copy back, or `verify clear-alarm`
   clears the alarm. A push raises the same alarm for a loss it finds itself ("A
   loss a push finds", section 4).
 
@@ -868,19 +869,19 @@ for local mirrors.
   not write, and the loss stays on record.
 
   A copy that is gone, different or unreadable stays `lost`, which is neither a
-  finding nor a failure once a finished pass has reported it, so `verify ack`
+  finding nor a failure once a finished pass has reported it, so `verify clear-alarm`
   stays quiet about it. A root or a connection that is gone ends the pass, as for
   any copy.
 
-  **`verify ack` covers what a finished pass reported.** A `lost` row carries
+  **`verify clear-alarm` covers what a finished pass reported.** A `lost` row carries
   `lost_run_id`, the run that marked it. A pass writes its audit entry after its
   findings, so a loss a push found, or one a pass recorded before it was killed,
   has no report. Every pass lists such a row as missing while no `live` or
   `displaced` row holds its content, puts its own run on it and raises the alarm,
-  and `verify ack` changes nothing while one exists (tested). A row lost before
+  and `verify clear-alarm` changes nothing while one exists (tested). A row lost before
   rows carried a run blocks nothing.
 
-  `verify ack` names each unheld `lost` row that no earlier operator's clear came
+  `verify clear-alarm` names each unheld `lost` row that no earlier operator's clear came
   after the report of (tested). A lost row whose place a later row took with
   other content reads as an earlier version of the path, one line per path with
   their number, so a good file at the path does not look like the finding
@@ -902,11 +903,14 @@ for local mirrors.
   once, so only the pass can still fill it, and it takes back one row per place,
   the newer first. The take-back happens before the pass judges a standing alarm.
 
-  A mirror with no `live` or `displaced` row is looked at before a run is
-  recorded. A pass that finds no copy proves nothing, so it records none and
-  only judges the standing alarm: a successful run would end the failure of the
-  pass that found the loss. It is recorded when a copy is back, when a loss is
-  still to report, or when the look fails.
+  A mirror with no `live` or `displaced` row has a run while the pass looks for
+  its `lost` copies, so that the look can be ended from outside. A pass that
+  finds no copy proves nothing, so its run gets no `verify-destination` note and
+  counts as no check: a counted success would end the failure of the pass that
+  found the loss. It counts when a copy is back, when a loss is still to report,
+  or when the look fails. Once every `lost` row was reported and its alarm
+  cleared, and none of their contents is a present file, no failure stands there:
+  reading the history drops it, as on a packed destination (tested).
 
   Findings latch the existing destination alarm, also when the pass aborts
   after recording them, and mark the affected rows `lost` — only while the row

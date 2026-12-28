@@ -90,6 +90,11 @@ func resolveDestination(name string, raw map[string]any) (*Destination, error) {
 	if err != nil {
 		return nil, err
 	}
+	if typ != "sftp" && (root == "~" || strings.HasPrefix(root, "~/")) {
+		if root, err = expandPath(root); err != nil {
+			return nil, err
+		}
+	}
 	layout, err := resolveLayout(raw, typ)
 	if err != nil {
 		return nil, err
@@ -532,7 +537,7 @@ func rejectSharedFolders(dests map[string]*Destination) error {
 	for _, name := range slices.Sorted(maps.Keys(dests)) {
 		key := [2]string{dests[name].Type, dests[name].folder()}
 		if other, taken := first[key]; taken {
-			return fmt.Errorf("destinations.%s and destinations.%s share the folder %s, which would count as two places: remove the one added last, because the older one has the records of files freed before. For a second copy, declare a destination under a new name with a folder of its own", other, name, key[1])
+			return fmt.Errorf("destinations.%s and destinations.%s share the folder %s, which would count as two places: remove the one added last, because the older one has the records of files offloaded before. For a second copy, declare a destination under a new name with a folder of its own", other, name, key[1])
 		}
 		first[key] = name
 	}

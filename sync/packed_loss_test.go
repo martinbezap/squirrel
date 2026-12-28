@@ -26,9 +26,9 @@ func (f *nativeContentFixture) verifyLost(t *testing.T, clean bool) RemoteVerify
 // ack acknowledges the alarm of vault and returns how many losses it covered.
 func (f *nativeContentFixture) ack(t *testing.T) int {
 	t.Helper()
-	losses, err := f.store.AcknowledgeDestinationAlarm(context.Background(), "vault", "tester")
+	losses, err := f.store.AcknowledgeDestinationAlarm(context.Background(), "vault", "tester", 0)
 	if err != nil {
-		t.Fatalf("verify ack: %v", err)
+		t.Fatalf("verify clear-alarm: %v", err)
 	}
 	return len(losses)
 }
@@ -37,8 +37,8 @@ func (f *nativeContentFixture) ack(t *testing.T) int {
 // loss no finished verify reported.
 func (f *nativeContentFixture) ackRefused(t *testing.T) {
 	t.Helper()
-	if _, err := f.store.AcknowledgeDestinationAlarm(context.Background(), "vault", "tester"); !errors.Is(err, store.ErrUnreportedLoss) {
-		t.Fatalf("verify ack = %v, want ErrUnreportedLoss", err)
+	if _, err := f.store.AcknowledgeDestinationAlarm(context.Background(), "vault", "tester", 0); !errors.Is(err, store.ErrUnreportedLoss) {
+		t.Fatalf("verify clear-alarm = %v, want ErrUnreportedLoss", err)
 	}
 	f.wantAlarm(t, true)
 }
@@ -60,7 +60,7 @@ func freed(t *testing.T, threshold string, encrypted bool) *nativeContentFixture
 	return f
 }
 
-// TestAnAcknowledgedPackedLossRaisesNoMoreAlarms: after `verify ack`, further
+// TestAnAcknowledgedPackedLossRaisesNoMoreAlarms: after `verify clear-alarm`, further
 // passes and syncs raise nothing, a pass still names the loss and is clean, and
 // the lost copy counts nowhere.
 func TestAnAcknowledgedPackedLossRaisesNoMoreAlarms(t *testing.T) {
@@ -357,7 +357,7 @@ func TestAHeldOrKilledVerifyLeavesNoLossSilent(t *testing.T) {
 
 // TestASyncDuringAVerifyLeavesItsLossToThatVerify: a pass records a loss and
 // then reads the packs for a long time, and syncs find the same loss meanwhile.
-// The pass is the one that names it, so `verify ack` covers it.
+// The pass is the one that names it, so `verify clear-alarm` covers it.
 func TestASyncDuringAVerifyLeavesItsLossToThatVerify(t *testing.T) {
 	const large = "more than eight bytes"
 	f, _ := pushed(t, "8B", map[string]string{"large.txt": large, "small.txt": "beta"})
@@ -384,7 +384,7 @@ func TestASyncDuringAVerifyLeavesItsLossToThatVerify(t *testing.T) {
 
 // TestALostCopyWithoutAFingerprintStaysLost: on a server that hashes nothing,
 // no pass can confirm a lost file that is there again, so it is a finding until
-// `verify ack` and known as acknowledged after that.
+// `verify clear-alarm` and known as acknowledged after that.
 func TestALostCopyWithoutAFingerprintStaysLost(t *testing.T) {
 	for name, threshold := range packedShapes {
 		t.Run(name, func(t *testing.T) {
@@ -412,7 +412,7 @@ func TestALostCopyWithoutAFingerprintStaysLost(t *testing.T) {
 
 // TestALossNoPassCanRecheckCanBeAcknowledged: a sync finds a file gone, and it
 // is back before a pass that can't hash it. Every pass reports the loss, until
-// `verify ack` ends the alarm.
+// `verify clear-alarm` ends the alarm.
 func TestALossNoPassCanRecheckCanBeAcknowledged(t *testing.T) {
 	f := setupNativeContentFixture(t, sftpContent, "1B")
 	f.write(t, "a.txt", "alpha")
@@ -437,7 +437,8 @@ func TestALossNoPassCanRecheckCanBeAcknowledged(t *testing.T) {
 }
 
 // TestAnEmptiedPackedDestinationStaysAmber: with every object and pack an
-// acknowledged loss a clean pass leaves status amber, until a copy is back.
+// acknowledged loss no failed check stands, and status stays amber for the
+// offloaded file that has no copy left, until one is back.
 func TestAnEmptiedPackedDestinationStaysAmber(t *testing.T) {
 	for name, threshold := range packedShapes {
 		t.Run(name, func(t *testing.T) {
@@ -453,6 +454,10 @@ func TestAnEmptiedPackedDestinationStaysAmber(t *testing.T) {
 			f.ack(t)
 			f.verifyLost(t, true)
 			wantLevel(status.LevelWarn)
+			history, err := f.store.VerifyHistory(context.Background())
+			if err != nil || len(history.Standing) != 0 {
+				t.Fatalf("standing failures = %+v, %v; want none", history.Standing, err)
+			}
 
 			putBack()
 			f.verifyLost(t, true)

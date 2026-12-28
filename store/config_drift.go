@@ -229,7 +229,7 @@ func insertConfigDriftRunTx(ctx context.Context, tx *sql.Tx, atNs int64, message
 // reason is one of the ConfigDriftClearedBy* constants and lands in the
 // note. Returns whether a latch was standing.
 //
-// The entry names no operator: unlike `verify ack` or `conflicts resolve`
+// The entry names no operator: unlike `verify clear-alarm` or `conflicts resolve`
 // there is no command being typed here — the resolving act is the restart,
 // the reload, or the revert itself, and the reason records which.
 func (s *Store) ClearConfigDrift(ctx context.Context, reason string) (bool, error) {

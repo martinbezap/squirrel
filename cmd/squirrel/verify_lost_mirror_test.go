@@ -30,7 +30,7 @@ func (m lostMachine) moveCopyAside(t *testing.T, name string) (putBack func()) {
 	}
 }
 
-// TestVerifyAckNamesTheMirrorCopiesItCovers: each `verify ack` names what it
+// TestVerifyAckNamesTheMirrorCopiesItCovers: each `verify clear-alarm` names what it
 // newly covers, and a copy lost at a path where a later version was written
 // reads as an earlier version.
 func TestVerifyAckNamesTheMirrorCopiesItCovers(t *testing.T) {
@@ -38,8 +38,8 @@ func TestVerifyAckNamesTheMirrorCopiesItCovers(t *testing.T) {
 	config := []string{"--config", m.cfgPath}
 	m.moveCopyAside(t, "a.txt")
 	_, _ = runCLIExpectErr(t, append(config, "verify", "backup")...)
-	wantContains(t, runCLI(t, append(config, "verify", "ack", "backup")...),
-		"verify backup: copy docs/a.txt: lost, and now acknowledged")
+	wantContains(t, runCLI(t, append(config, "verify", "clear-alarm", "backup")...),
+		"backup: docs/a.txt is lost there")
 
 	m.moveCopyAside(t, "sub/b.txt")
 	writeTestFile(t, filepath.Join(m.path("docs"), "sub", "b.txt"), "docs beta, rewritten")
@@ -53,8 +53,8 @@ func TestVerifyAckNamesTheMirrorCopiesItCovers(t *testing.T) {
 	wantContains(t, runCLI(t, append(config, "verify", "backup")...),
 		"standing alarm stays", `an earlier version of "docs/sub/b.txt"`)
 
-	acked := runCLI(t, append(config, "verify", "ack", "backup")...)
-	wantContains(t, acked, "verify backup: an earlier version of docs/sub/b.txt: lost, and now acknowledged")
+	acked := runCLI(t, append(config, "verify", "clear-alarm", "backup")...)
+	wantContains(t, acked, "backup: an earlier version of docs/sub/b.txt is lost there")
 	if strings.Contains(acked, "a.txt") {
 		t.Errorf("the acknowledgement names a copy an earlier one covered:\n%s", acked)
 	}
@@ -62,7 +62,7 @@ func TestVerifyAckNamesTheMirrorCopiesItCovers(t *testing.T) {
 
 // TestAnOldSnapshotHidesNoMirrorLoss: a snapshot holds an acknowledged loss,
 // the copy comes back and is lost again, and the snapshot is installed. The
-// next verify names it, and one more `verify ack` ends the alarm.
+// next verify names it, and one more `verify clear-alarm` ends the alarm.
 func TestAnOldSnapshotHidesNoMirrorLoss(t *testing.T) {
 	m := freedMirror(t)
 	run := func(args ...string) string { return runCLI(t, append([]string{"--config", m.cfgPath}, args...)...) }
@@ -72,7 +72,7 @@ func TestAnOldSnapshotHidesNoMirrorLoss(t *testing.T) {
 	}
 	putBack := m.moveCopyAside(t, "a.txt")
 	verifyFails()
-	run("verify", "ack", "backup")
+	run("verify", "clear-alarm", "backup")
 	snapshot := filepath.Join(m.root, "snapshot.db")
 	run("db", "backup", "--to", snapshot)
 	putBack()
@@ -83,5 +83,5 @@ func TestAnOldSnapshotHidesNoMirrorLoss(t *testing.T) {
 	run("sync")
 
 	wantContains(t, verifyFails(), `error: copy docs/a.txt on "backup": recorded as stored but absent`)
-	wantContains(t, run("verify", "ack", "backup"), "copy docs/a.txt: lost, and now acknowledged")
+	wantContains(t, run("verify", "clear-alarm", "backup"), "backup: docs/a.txt is lost there")
 }

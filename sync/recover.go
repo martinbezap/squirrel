@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -16,7 +17,44 @@ import (
 	"filippo.io/age"
 
 	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/store"
 )
+
+const dayLayout = "2 January 2006"
+
+// recoveryNotePattern reads the note which `squirrel recover` records for the
+// index it installs. A snapshot found on a destination is named index-*.db, and
+// one of squirrel's own has no space in its name.
+var recoveryNotePattern = regexp.MustCompile(`^snapshot=(index-\S*\.db) taken_at=(\S+) volume=\S+ destination=(\S+)$`)
+
+// backupLabel says which backup the note of a TransitionRecoverIndex entry
+// names: its day or else its file, and the destination it came from. Any other
+// note is the file name `db restore` was given, shown whole.
+func backupLabel(note string) string {
+	m := recoveryNotePattern.FindStringSubmatch(note)
+	if m == nil {
+		return "the backup file " + strings.TrimPrefix(note, "snapshot=")
+	}
+	if takenAt, err := time.Parse(time.RFC3339, m[2]); err == nil {
+		return "the backup of " + takenAt.Format(dayLayout) + ", from " + m[3]
+	}
+	return "the backup file " + m[1] + ", from " + m[3]
+}
+
+// IndexRestoreLine says which backup the index was last restored from, as a line
+// of its own which is fit for a terminal. It is empty for an index which never
+// was.
+func IndexRestoreLine(ctx context.Context, s *store.Store) (string, error) {
+	entry, err := s.LatestIndexRestore(ctx)
+	if store.IsNotFound(err) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("look up the index restore: %w", err)
+	}
+	return fmt.Sprintf("index restored from %s (run %d on %s)\n",
+		Printable(backupLabel(entry.Note.String)), entry.RunID, time.Unix(0, entry.AtNs).UTC().Format(dayLayout)), nil
+}
 
 // IndexSnapshot is one ride-along index snapshot found on a destination —
 // the catalog that explains the bytes stored beside it. Snapshotter writes

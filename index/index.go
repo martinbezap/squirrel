@@ -2,13 +2,16 @@ package index
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -93,9 +96,9 @@ type ErrAlreadyRunning struct {
 }
 
 func (e *ErrAlreadyRunning) Error() string {
-	return fmt.Sprintf("%s of %s refused: %s already running (run=%d, started %s)",
+	return fmt.Sprintf("%s of %s refused: %s already running (run=%d, started %s); if its process is gone, run `squirrel runs fail %d`",
 		e.Kind, e.Volume, e.Blocker.Kind, e.Blocker.ID,
-		time.Unix(0, e.Blocker.StartedAtNs).UTC().Format(time.RFC3339))
+		time.Unix(0, e.Blocker.StartedAtNs).UTC().Format(time.RFC3339), e.Blocker.ID)
 }
 
 type changeKind int
@@ -104,6 +107,8 @@ const (
 	kindUnchanged changeKind = iota
 	kindAdded
 	kindModified
+	// kindRetimed is unchanged content under a new time.
+	kindRetimed
 )
 
 type workItem struct {
@@ -129,6 +134,7 @@ func Index(ctx context.Context, s *store.Store, root string, opts Options) (repo
 	if err != nil {
 		return Report{}, err
 	}
+	defer idx.unlock()
 	if err := idx.beginRun(); err != nil {
 		return Report{}, err
 	}
@@ -177,6 +183,9 @@ type indexer struct {
 	// rows that exist in the DB but were not encountered during the walk.
 	seen map[string]struct{}
 
+	// lock holds the folder for a run that writes.
+	lock io.Closer
+
 	// preloaded is the per-volume snapshot of live rows, loaded once at the
 	// start of the run. Workers consult it instead of calling GetByPath per
 	// file, which would funnel every lookup through the single shared sqlite
@@ -186,7 +195,7 @@ type indexer struct {
 	preloaded map[string]store.FileRow
 }
 
-func newIndexer(ctx context.Context, s *store.Store, root string, opts Options) (*indexer, error) {
+func newIndexer(ctx context.Context, s *store.Store, root string, opts Options) (_ *indexer, err error) {
 	absRoot, err := filepath.Abs(root)
 	if err != nil {
 		return nil, fmt.Errorf("resolve root: %w", err)
@@ -216,6 +225,17 @@ func newIndexer(ctx context.Context, s *store.Store, root string, opts Options) 
 	vol, exists, err := resolveVolume(ctx, s, opts.Name, absRoot, opts.DryRun)
 	if err != nil {
 		return nil, err
+	}
+	var lock io.Closer
+	if !opts.DryRun {
+		if lock, err = lockVolume(ctx, s, vol, opts.kind()); err != nil {
+			return nil, err
+		}
+		defer func() {
+			if err != nil {
+				_ = lock.Close()
+			}
+		}()
 	}
 
 	// Volume marker: identifies absRoot as the squirrel volume named
@@ -250,6 +270,7 @@ func newIndexer(ctx context.Context, s *store.Store, root string, opts Options) 
 		work:         make(chan workItem, queueDepth),
 		results:      make(chan resultItem, queueDepth),
 		walkErrCh:    make(chan error, 1),
+		lock:         lock,
 	}
 	if opts.DryRun {
 		idx.seen = make(map[string]struct{})
@@ -276,10 +297,7 @@ func (i *indexer) beginRun() error {
 	if i.opts.DryRun {
 		return nil
 	}
-	kind := i.opts.Kind
-	if kind == "" {
-		kind = store.RunKindIndex
-	}
+	kind := i.opts.kind()
 	id, blocker, err := i.store.BeginIndexRunIfClear(i.ctx, kind, i.volumeID, i.opts.Shallow)
 	if err != nil {
 		return fmt.Errorf("begin run: %w", err)
@@ -289,6 +307,16 @@ func (i *indexer) beginRun() error {
 	}
 	i.runID = id
 	return nil
+}
+
+func (o Options) kind() string {
+	return cmp.Or(o.Kind, store.RunKindIndex)
+}
+
+func (i *indexer) unlock() {
+	if i.lock != nil {
+		_ = i.lock.Close()
+	}
 }
 
 // finishRun closes out the runs row for this invocation. It is a no-op in
@@ -362,7 +390,8 @@ func (i *indexer) worker() {
 func (i *indexer) startWalker() {
 	go func() {
 		defer close(i.work)
-		i.walkErrCh <- filepath.WalkDir(i.absRoot, i.visit)
+		// The trailing separator leads the walk through a folder which is a link.
+		i.walkErrCh <- filepath.WalkDir(i.absRoot+string(filepath.Separator), i.visit)
 	}()
 }
 
@@ -391,7 +420,7 @@ func (i *indexer) visit(path string, d os.DirEntry, walkErr error) error {
 	if d.IsDir() {
 		return i.enterDir(path)
 	}
-	if !shouldIndex(d) {
+	if !shouldIndex(d) || IsStagedRestore(d.Name()) {
 		return nil
 	}
 	fi, err := d.Info()
@@ -420,10 +449,18 @@ func (i *indexer) enterDir(path string) error {
 		i.sendErr(fmt.Errorf("look up the run of %s: %w", path, err))
 		return filepath.SkipDir
 	}
-	if received {
+	if received || strings.HasPrefix(filepath.Base(path), volmark.ProbePrefix) {
 		return filepath.SkipDir
 	}
 	return nil
+}
+
+var stagedRestoreName = regexp.MustCompile(`^\.squirrel-restore-[0-9]+$`)
+
+// IsStagedRestore reports whether name is one of the temporary files a restore
+// writes beside its target, which an interrupted restore leaves behind.
+func IsStagedRestore(name string) bool {
+	return stagedRestoreName.MatchString(name)
 }
 
 // shouldIndex reports whether the entry is a regular file (not a directory,
@@ -521,7 +558,7 @@ func (i *indexer) collect() (Report, error) {
 
 // batchEntry translates a resultItem into the store-level batch op shape.
 // Unchanged rows become TouchSeen with LastSeenRunID pinned to the current
-// run; added/modified rows become Upsert. The store-side helpers read the
+// run; added, modified and retimed rows become Upsert. The store-side helpers read the
 // fields each op needs and ignore the rest.
 func (i *indexer) batchEntry(r resultItem) store.IndexBatchEntry {
 	if r.kind == kindUnchanged {
@@ -538,7 +575,7 @@ func tally(report *Report, kind changeKind) {
 		report.Added++
 	case kindModified:
 		report.Modified++
-	case kindUnchanged:
+	case kindUnchanged, kindRetimed:
 		report.Unchanged++
 	}
 }
@@ -620,6 +657,9 @@ func (i *indexer) process(w workItem, buf []byte) resultItem {
 		return resultItem{row: row, kind: kindAdded}
 	}
 	if bytes.Equal(existing.Blake3, hashed.digest) && existing.Status == store.StatusPresent {
+		if w.mtimeNs != existing.MtimeNs {
+			return resultItem{row: row, kind: kindRetimed}
+		}
 		return resultItem{row: existing, kind: kindUnchanged}
 	}
 	return resultItem{row: row, kind: kindModified}
@@ -634,18 +674,17 @@ func metadataMatches(existing store.FileRow, w workItem) bool {
 		existing.MtimeNs == w.mtimeNs
 }
 
-// rowFor builds the file row from the hashed-file result rather than the
-// walk-time workItem: SizeBytes and MtimeNs come from a Stat of the open
-// handle taken after hashing, so the digest and the metadata describe the
-// same inode state — keeping the minted contents row internally
-// consistent against the immutable-contents size cross-check.
+// rowFor builds the file row. The size is the one read after hashing, so that
+// it matches the digest and the immutable contents row. The time is the walk's:
+// a write during the hash then leaves it behind the disk's, and a shallow index
+// reads the file again.
 func (i *indexer) rowFor(w workItem, hashed hashedFile) store.FileRow {
 	return store.FileRow{
 		VolumeID:       i.volumeID,
 		Path:           w.relPath,
 		Blake3:         hashed.digest,
 		SizeBytes:      hashed.sizeBytes,
-		MtimeNs:        hashed.mtimeNs,
+		MtimeNs:        w.mtimeNs,
 		Status:         store.StatusPresent,
 		FirstSeenRunID: i.runID,
 		LastSeenRunID:  i.runID,
@@ -741,7 +780,7 @@ func resolveNamedVolume(ctx context.Context, s *store.Store, name, absRoot strin
 	v, err := s.GetVolumeByName(ctx, name)
 	if err == nil {
 		if v.Path != absRoot {
-			return store.Volume{}, false, fmt.Errorf("volume %q is at %q in the DB but config says %q — resolve the conflict before re-indexing", name, v.Path, absRoot)
+			return store.Volume{}, false, volmark.MovedError(name, v.Path, absRoot)
 		}
 		return v, true, nil
 	}
@@ -767,19 +806,18 @@ func resolveNamedVolume(ctx context.Context, s *store.Store, name, absRoot strin
 // the run; allocating per-file made GC pressure outweigh the syscall win.
 const hashReadBufferSize = 1 << 20
 
-// hashedFile is the digest of a file's bytes paired with the size and
-// mtime read from the same open handle immediately after hashing.
+// hashedFile is the digest of a file's bytes paired with the size read from the
+// same open handle immediately after hashing.
 type hashedFile struct {
 	digest    []byte
 	sizeBytes int64
-	mtimeNs   int64
 }
 
-// hashFile hashes the file at path and reads its size and mtime from the
-// open handle after the hash completes. Stat-after-hash on the live handle
-// (rather than re-opening by path, which would reintroduce a race) pins the
-// metadata to the same bytes that produced the digest, even if the file was
-// growing during the walk-to-hash window.
+// hashFile hashes the file at path and reads its size from the open handle
+// after the hash completes. Stat-after-hash on the live handle (rather than
+// re-opening by path, which would reintroduce a race) pins the size to the same
+// bytes that produced the digest, even if the file was growing during the
+// walk-to-hash window.
 //
 // Residual: an append landing between the hash reaching EOF and the Stat
 // can still report a size above the bytes hashed; the window is a single
@@ -802,6 +840,5 @@ func hashFile(path string, buf []byte) (hashedFile, error) {
 	return hashedFile{
 		digest:    h.Sum(nil),
 		sizeBytes: fi.Size(),
-		mtimeNs:   fi.ModTime().UnixNano(),
 	}, nil
 }

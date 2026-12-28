@@ -150,7 +150,7 @@ func TestDBRestoreOfAFailedUpgradeKeepsTheLiveIndex(t *testing.T) {
 	writeTestFile(t, filepath.Join(m.volumeDir, "one.txt"), "first fake file")
 	runCLI(t, m.args("index", "pics")...)
 	live := readTestFile(t, m.dbPath)
-	beside := filesIn(t, filepath.Dir(m.dbPath))
+	beside := slices.DeleteFunc(filesIn(t, filepath.Dir(m.dbPath)), isLockFile)
 	broken := filepath.Join(m.root, "broken.db")
 	writeOlderIndex(t, broken, m.volumeDir, store.StatusPresent, olderFiles)
 	execSQL(t, broken, `DROP TABLE destination_run_ids`)

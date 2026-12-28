@@ -184,6 +184,9 @@ func landPush[O operations](ctx context.Context, t pushTarget, l layout[O], rep 
 			return fmt.Errorf("advance destination vector for %s: %w", t.dest.Name, err)
 		}
 	}
+	if err := t.store.EndTombstones(ctx, t.dest.Name, runID); err != nil {
+		return err
+	}
 	rep.Status = store.RunStatusSuccess
 	rep.Verification.Bytes = rep.Transfer.Bytes
 	return nil

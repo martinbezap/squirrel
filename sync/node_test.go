@@ -551,9 +551,7 @@ func TestNodeSyncContestedFreezeEndToEnd(t *testing.T) {
 func TestNodeSyncContestedMirroredOnTransferFailure(t *testing.T) {
 	t.Run("upload fails", func(t *testing.T) {
 		f := seedDivergedDoc(t)
-		if err := os.Remove(filepath.Join(f.initVol.Path, "doc.md")); err != nil {
-			t.Fatal(err)
-		}
+		f.refuseUploads(t, http.StatusConflict)
 		rep, err := SyncNode(context.Background(), f.initStore, f.initVol, f.node, Options{})
 		if err != nil || rep.Status != store.RunStatusPartial {
 			t.Fatalf("SyncNode = (%q, %v), want partial", rep.Status, err)

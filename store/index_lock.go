@@ -10,72 +10,65 @@ import (
 )
 
 var (
-	// ErrIndexInUse refuses a command while another one holds the index.
-	ErrIndexInUse = errors.New("another command works on this index: an offload, a destination reset, a db restore or a recover; wait until it has ended, or end its process, then run this command again")
-	// ErrIndexReplaced reports that the file a Store opened is no longer the one
-	// at its path.
-	ErrIndexReplaced = errors.New("the index was replaced, run the command again")
+	// ErrIndexInUse refuses to replace an index another process has open.
+	ErrIndexInUse = errors.New("another squirrel process has this index open: stop the agent, close the dashboard and the terminal interface, wait for or end any other command, then run this command again")
+	// ErrIndexBeingReplaced refuses to open an index while its file is replaced.
+	ErrIndexBeingReplaced = errors.New("a db restore or a recover replaces this index: wait until it has ended, then run this command again")
 )
 
-// LockIndex holds the index at path alone, for a caller that replaces it or
-// clears records of it, until the returned lock is closed or the process ends.
-// It leaves the index unopened, so a damaged or missing one can be locked. It
-// returns at once, with ErrIndexInUse where the index is taken.
+// LockIndex holds the index at path alone, for a caller that replaces its file,
+// until the returned lock is closed or the process ends. Every open Store shares
+// it, so beside one it returns ErrIndexInUse at once. It leaves the index
+// unopened, so a damaged or missing one can be locked.
 func LockIndex(path string) (io.Closer, error) {
 	return lockIndex(path, false)
 }
 
-// LockIndex is LockIndex for the index s opened, and returns ErrIndexReplaced
-// when another file has taken its place.
-func (s *Store) LockIndex() (io.Closer, error) {
-	return s.lockOpened(false)
-}
-
-// ShareIndex keeps the index s opened in place, with its records, until the
-// returned lock is closed or the process ends. Any number of holders share it.
-// It returns at once, with ErrIndexInUse or ErrIndexReplaced where it can't.
-func (s *Store) ShareIndex() (io.Closer, error) {
-	return s.lockOpened(true)
-}
-
-func (s *Store) lockOpened(shared bool) (io.Closer, error) {
-	lock, err := lockIndex(s.path, shared)
-	if err != nil {
-		return nil, err
-	}
-	if now, err := os.Stat(s.path); err != nil || !os.SameFile(s.file, now) {
-		_ = lock.Close()
-		return nil, ErrIndexReplaced
-	}
-	return lock, nil
-}
-
 func lockIndex(path string, shared bool) (io.Closer, error) {
-	path = filepath.Clean(path)
-	database, err := filepath.EvalSymlinks(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		database, err = path, nil
-	}
+	file, err := IndexFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("take the index lock: %w", err)
 	}
-	lock, held, err := lockFile(database+".index.lock", shared)
+	lock, held, err := lockFile(file+".index.lock", shared)
 	switch {
 	case err != nil:
 		return nil, fmt.Errorf("take the index lock: %w", err)
+	case held && shared:
+		return nil, ErrIndexBeingReplaced
 	case held:
 		return nil, ErrIndexInUse
 	}
 	return lock, nil
 }
 
-// fileAt identifies the file at path, or returns nil where there is none.
-// Windows reads an identity at the first comparison, so this compares at once.
-func fileAt(path string) fs.FileInfo {
-	info, err := os.Stat(path)
-	if err != nil {
-		return nil
+// maxLinks bounds the chain of symbolic links IndexFile follows.
+const maxLinks = 40
+
+// IndexFile is the file the index at path lives in: path with its symbolic
+// links followed, also where the file they lead to is missing.
+func IndexFile(path string) (string, error) {
+	path = filepath.Clean(path)
+	for range maxLinks {
+		file, err := filepath.EvalSymlinks(path)
+		if !errors.Is(err, fs.ErrNotExist) {
+			return file, err
+		}
+		dir, err := filepath.EvalSymlinks(filepath.Dir(path))
+		if errors.Is(err, fs.ErrNotExist) {
+			return path, nil
+		}
+		if err != nil {
+			return "", err
+		}
+		path = filepath.Join(dir, filepath.Base(path))
+		target, err := os.Readlink(path)
+		if err != nil {
+			return path, nil
+		}
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(dir, target)
+		}
+		path = target
 	}
-	os.SameFile(info, info)
-	return info
+	return "", fmt.Errorf("%s: too many symbolic links", path)
 }

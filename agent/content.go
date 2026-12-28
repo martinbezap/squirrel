@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -15,7 +16,6 @@ import (
 
 	"github.com/zeebo/blake3"
 
-	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
 )
 
@@ -52,16 +52,20 @@ func (r *peerSyncRouter) handlePutContent(w http.ResponseWriter, req *http.Reque
 		return
 	}
 	defer r.leaveSession(sess)
-	targets, size := pathsAwaitingContent(sess, digest)
+	targets, size, blocked := pathsAwaitingContent(sess, digest)
 	if len(targets) == 0 {
 		writeError(w, http.StatusConflict,
-			fmt.Sprintf("no path in this session awaits content %s", hex.EncodeToString(digest)))
+			cmp.Or(blocked, fmt.Sprintf("no path in this session awaits content %s", hex.EncodeToString(digest))))
 		return
 	}
 	stalls := stallReader{ReadCloser: req.Body, conn: http.NewResponseController(w), limit: r.silenceLimit}
 	body := http.MaxBytesReader(w, stalls, size)
 	if err := r.materializeContent(req.Context(), sess, digest, targets, size, body); err != nil {
 		writeError(w, contentErrorStatus(err), err.Error())
+		return
+	}
+	if blocked != "" {
+		writeError(w, http.StatusConflict, blocked)
 		return
 	}
 	writeJSON(w, http.StatusOK, syncproto.ContentResponse{Paths: targets})
@@ -95,18 +99,23 @@ func parseContentRoute(req *http.Request) (runID int64, digest []byte, err error
 // pathsAwaitingContent returns every volume-relative path in the session
 // whose /plan verdict expects these exact bytes, sorted so a multi-path
 // upload materialises in a deterministic order, along with their size —
-// one size, since /plan refuses a digest declared at two sizes.
-func pathsAwaitingContent(sess *peerSession, digest []byte) (paths []string, size int64) {
+// one size, since /plan refuses a digest declared at two sizes. blocked says why
+// a further path cannot take them.
+func pathsAwaitingContent(sess *peerSession, digest []byte) (paths []string, size int64, blocked string) {
 	for path, entry := range sess.dispositions {
-		if materializesAtPath(entry.disposition) && bytesEqual(entry.blake3, digest) {
+		switch {
+		case !materializesAtPath(entry.disposition) || !bytesEqual(entry.blake3, digest):
+		case entry.blocked != nil:
+			blocked = entry.blocked.Error()
+		default:
 			paths = append(paths, path)
 		}
 	}
 	if len(paths) == 0 {
-		return nil, 0
+		return nil, 0, blocked
 	}
 	slices.Sort(paths)
-	return paths, sess.dispositions[paths[0]].size
+	return paths, sess.dispositions[paths[0]].size, blocked
 }
 
 // stallReader gives up a read of an upload's body that gets no byte for limit,
@@ -126,55 +135,6 @@ func (s stallReader) Read(p []byte) (int, error) {
 		_ = s.conn.SetReadDeadline(time.Time{})
 	}
 	return n, err
-}
-
-func (sess *peerSession) markLanded(rel string) {
-	sess.landedMu.Lock()
-	defer sess.landedMu.Unlock()
-	if sess.landed == nil {
-		sess.landed = make(map[string]struct{})
-	}
-	sess.landed[rel] = struct{}{}
-}
-
-// unmarkLanded withdraws rel after /verify found its bytes gone or
-// changed, so a failed close does not commit what verify contradicted.
-func (sess *peerSession) unmarkLanded(rel string) {
-	sess.landedMu.Lock()
-	defer sess.landedMu.Unlock()
-	delete(sess.landed, rel)
-}
-
-// commits reports whether /close records a live row for path. A failed
-// close comes from an initiator that gave up mid-flight and cannot say
-// what landed, so it commits only the landed paths the folder still holds as
-// sent; any other close commits every path expecting bytes and relies on
-// failedPaths for the ones that did not verify.
-func (sess *peerSession) commits(path string, entry *sessionEntry, status string) bool {
-	if !materializesAtPath(entry.disposition) {
-		return false
-	}
-	if status != store.RunStatusFailed {
-		return true
-	}
-	return sess.hasLanded(path) && stillHolds(filepath.Join(sess.volume.Path, path), entry)
-}
-
-func (sess *peerSession) hasLanded(rel string) bool {
-	sess.landedMu.Lock()
-	defer sess.landedMu.Unlock()
-	_, ok := sess.landed[rel]
-	return ok
-}
-
-// stillHolds reports whether abs is still the file entry describes.
-func stillHolds(abs string, entry *sessionEntry) bool {
-	fi, err := os.Lstat(abs)
-	if err != nil {
-		return false
-	}
-	same, err := sameContent(fi, abs, entry.size, entry.mtimeNs, entry.blake3)
-	return err == nil && same
 }
 
 // errRejected marks a failure the *caller's bytes* caused — a body that is
@@ -203,13 +163,11 @@ func (r *peerSyncRouter) materializeContent(ctx context.Context, sess *peerSessi
 	if err := streamToPath(primary, sess.incomingDir(), body, digest, size, sess.dispositions[targets[0]].mtimeNs, r.placeAt(ctx, sess, targets[0])); err != nil {
 		return fmt.Errorf("receive %s: %w", targets[0], err)
 	}
-	sess.markLanded(targets[0])
 	for _, rel := range targets[1:] {
 		dst := filepath.Join(sess.volume.Path, rel)
 		if err := copyFileToPath(primary, dst, sess.incomingDir(), sess.dispositions[rel].mtimeNs, digest, r.placeAt(ctx, sess, rel)); err != nil {
 			return fmt.Errorf("materialise %s from %s: %w", rel, targets[0], err)
 		}
-		sess.markLanded(rel)
 	}
 	return nil
 }
@@ -225,6 +183,9 @@ func (r *peerSyncRouter) materializeContent(ctx context.Context, sess *peerSessi
 // documented there.
 func streamToPath(dstAbs, incoming string, body io.Reader, want []byte, size, mtimeNs int64, place placement) error {
 	if err := os.MkdirAll(filepath.Dir(dstAbs), 0o755); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			err = fmt.Errorf("a link leads nowhere, so mount the disk or create the folder it leads to (%w)", err)
+		}
 		return fmt.Errorf("mkdir dest dir: %w", err)
 	}
 	tmp, err := createTemp(incoming, filepath.Dir(dstAbs), ".squirrel-incoming-*")

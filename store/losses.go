@@ -105,12 +105,17 @@ func (s *Store) MarkUploadVerified(ctx context.Context, listed ListedUpload, atN
 var ErrUnreportedLoss = errors.New("the destination lost more since the last finished verify")
 
 // AcknowledgedLoss names what an operator acknowledged the loss of: an object,
-// by its content hash, a pack, by its key, or a mirror Copy.
+// by its content hash, a pack, by its key, a mirror Copy, or a file Freed on a
+// machine's word.
 type AcknowledgedLoss struct {
-	Pack bool
-	Hash []byte
-	Copy *StoredRemotePath
+	Pack  bool
+	Hash  []byte
+	Copy  *StoredRemotePath
+	Freed *FreedName
 }
+
+// FreedName is the volume and volume-relative path of a freed file.
+type FreedName struct{ Volume, Path string }
 
 // openLoss is true for a record with a loss nobody acknowledged.
 const openLoss = `lost_run_id IS NOT NULL AND loss_acknowledged_at_ns IS NULL`
@@ -146,7 +151,12 @@ func acknowledgeLossesTx(ctx context.Context, tx *sql.Tx, destination string) ([
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM remote_paths rp WHERE `+unshownLostFilter+`)`, destination).Scan(&unshown); err != nil {
 		return nil, fmt.Errorf("look up the lost mirror copies of %q: %w", destination, err)
 	}
-	if unreported || unshown {
+	atNs := NowNs()
+	freed, unreportedFreed, err := acknowledgeFreedLossesTx(ctx, tx, destination, atNs)
+	if err != nil {
+		return nil, err
+	}
+	if unreported || unshown || unreportedFreed {
 		return nil, ErrUnreportedLoss
 	}
 	copies, err := queryStoredRemotePaths(ctx, tx, uncoveredLostFilter, destination)
@@ -156,13 +166,13 @@ func acknowledgeLossesTx(ctx context.Context, tx *sql.Tx, destination string) ([
 	for i := range copies {
 		losses = append(losses, AcknowledgedLoss{Copy: &copies[i]})
 	}
-	atNs := NowNs()
+	losses = append(losses, freed...)
 	for _, kind := range []UploadKind{ObjectUpload, PackUpload} {
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE `+kind.table+` SET loss_acknowledged_at_ns = ?
 			WHERE destination = ? AND `+openLoss+`
 		`, atNs, destination); err != nil {
-			return nil, fmt.Errorf("acknowledge the losses of %q: %w", destination, err)
+			return nil, fmt.Errorf("clear the alarm for the losses of %q: %w", destination, err)
 		}
 	}
 	return losses, nil

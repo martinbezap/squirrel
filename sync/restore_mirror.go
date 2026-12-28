@@ -2,6 +2,7 @@ package sync
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -16,12 +17,13 @@ import (
 	"time"
 
 	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/pathselect"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/volmark"
 )
 
 // mirrorRestore restores a volume from a native mirror through a read-only
-// transport. With an index that holds restorable paths for the volume, it
+// transport. With an index that has rows to go by (see rowsToRestore), it
 // fetches each of them by path and checks its bytes against the indexed
 // BLAKE3 as they stream. Without one — a fresh machine — it walks the
 // mirrored tree and checks each file against the mirror's receipts.
@@ -30,6 +32,7 @@ type mirrorRestore struct {
 	vol    *config.Volume
 	dest   *config.Destination
 	volID  int64
+	named  pathselect.Selection
 	tr     transport
 	placer restorePlacer
 	dryRun bool
@@ -37,41 +40,33 @@ type mirrorRestore struct {
 
 // restoreMirror runs one native mirror restore and writes the
 // kind='restore' runs row's terminal state.
-func restoreMirror(ctx context.Context, s *store.Store, vol *config.Volume, dest *config.Destination, volID, runID int64, targetInPlace bool, opts RestoreOptions, rep *Report) error {
-	rep.RunID = runID
+func restoreMirror(ctx context.Context, s *store.Store, vol *config.Volume, dest *config.Destination, run restoreRun, opts RestoreOptions, rep *Report) error {
+	rep.RunID = run.id
 	tr, _, err := openReadOnly(ctx, dest, vol.Name)
 	if err != nil {
-		finishRestore(ctx, s, opts.DryRun, runID, rep, err)
+		finishRestore(ctx, s, opts.DryRun, run.id, rep, err)
 		return err
 	}
 	defer func() { _ = tr.Close() }()
 	mr := &mirrorRestore{
-		store: s, vol: vol, dest: dest, volID: volID, tr: tr,
-		placer: newRestorePlacer(vol, runID, targetInPlace, opts), dryRun: opts.DryRun,
+		store: s, vol: vol, dest: dest, volID: run.volID, named: run.named, tr: tr,
+		placer: newRestorePlacer(vol, run.id, run.inPlace, opts), dryRun: opts.DryRun,
 	}
-	runErr := mr.run(ctx, rep, opts.IncludeFromFile)
-	finishRestore(ctx, s, opts.DryRun, runID, rep, runErr)
+	runErr := mr.run(ctx, rep)
+	mr.placer.warnReplaced(rep)
+	finishRestore(ctx, s, opts.DryRun, run.id, rep, runErr)
 	return runErr
 }
 
-func (mr *mirrorRestore) run(ctx context.Context, rep *Report, includeFile string) error {
-	rows, err := mr.store.ListRestorableContent(ctx, mr.volID)
+func (mr *mirrorRestore) run(ctx context.Context, rep *Report) error {
+	rows, err := rowsToRestore(ctx, mr.store, mr.volID, mr.named)
 	if err != nil {
-		return fmt.Errorf("list restorable content for %q: %w", mr.vol.Name, err)
+		return err
 	}
-	switch {
-	case includeFile != "":
-		include, err := loadIncludeSet(includeFile)
-		if err != nil {
-			return err
-		}
-		mr.restoreIndexed(ctx, rep, slices.DeleteFunc(rows, func(r store.PathDelta) bool { return !include[r.Path] }))
-	case len(rows) > 0:
+	if len(rows) > 0 {
 		mr.restoreIndexed(ctx, rep, rows)
-	default:
-		if err := mr.restoreWalked(ctx, rep); err != nil {
-			return err
-		}
+	} else if err := mr.restoreWalked(ctx, rep); err != nil {
+		return err
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -102,8 +97,17 @@ func (mr *mirrorRestore) restoreWalked(ctx context.Context, rep *Report) error {
 	if err != nil {
 		return err
 	}
+	if mr.named.Narrowed() {
+		err := mr.walk(ctx, &Report{}, "", func(rel string, _ entry, _ bool) { mr.named.Takes(rel) })
+		if err := cmp.Or(err, namedNothing(mr.named)); err != nil {
+			return err
+		}
+	}
 	unchecked, companions := 0, 0
 	err = mr.walk(ctx, rep, "", func(rel string, e entry, companion bool) {
+		if !mr.named.Takes(rel) {
+			return
+		}
 		want, ok := receipts[rel]
 		switch {
 		case !ok && companion:
@@ -123,13 +127,22 @@ func (mr *mirrorRestore) restoreWalked(ctx context.Context, rep *Report) error {
 	return err
 }
 
-// restoreOne fetches rel from the mirror and places it. A path that
-// already holds the wanted bytes is left as it is and counted as already
-// correct; a failure is recorded against rel and the restore goes on.
-// contentID is 0 for a path the index doesn't name.
+// restoreOne fetches rel from the mirror and places it, unless the path is
+// settled (see restorePlacer.settled). A failure is recorded against rel and
+// the restore goes on. A file
+// saved at rel meanwhile (fs.ErrExist) ends the search for another copy.
+// contentID is 0 for a path the index doesn't name, and want is nil where no
+// receipt names it either: the mirror's file then says what the path should
+// hold.
 func (mr *mirrorRestore) restoreOne(ctx context.Context, rep *Report, rel string, contentID, size int64, want []byte, mtime time.Time) {
-	if want != nil && mr.placer.holds(rel, size, want) {
-		rep.Transfer.Checked++
+	if want == nil && holdsSize(mr.placer.path(rel), size) {
+		var err error
+		if want, err = readBack(ctx, mr.tr, path.Join(mr.vol.Name, rel)); err != nil {
+			recordRestoreFailure(rep, rel, fmt.Errorf("read from %q: %w", mr.dest.Name, err))
+			return
+		}
+	}
+	if mr.placer.settled(rep, rel, size, want) {
 		return
 	}
 	if mr.dryRun {
@@ -138,7 +151,7 @@ func (mr *mirrorRestore) restoreOne(ctx context.Context, rep *Report, rel string
 		return
 	}
 	n, err := mr.fetch(ctx, path.Join(mr.vol.Name, rel), rel, want, mtime)
-	if err != nil && contentID != 0 {
+	if err != nil && contentID != 0 && !errors.Is(err, fs.ErrExist) {
 		n, err = mr.fetchCopy(ctx, contentID, rel, want, mtime, err)
 	}
 	if err != nil {
@@ -169,8 +182,8 @@ func (mr *mirrorRestore) fetchCopy(ctx context.Context, contentID int64, rel str
 	}
 	for _, c := range copies {
 		n, err := mr.fetch(ctx, storedCopyName(c), rel, want, mtime)
-		if err == nil {
-			return n, nil
+		if err == nil || errors.Is(err, fs.ErrExist) {
+			return n, err
 		}
 		ownErr = err
 	}

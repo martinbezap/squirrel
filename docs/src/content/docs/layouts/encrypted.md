@@ -52,8 +52,9 @@ A root holds either clear or encrypted files. Squirrel refuses a root that holds
 clear files for an encrypted destination, and an encrypted root for a destination
 without `encrypted = true`. To encrypt what a clear destination holds, declare a
 new destination under a new name, with a new root, and sync to it. Restore
-offloaded files before you remove the old destination: only it holds them. Do
-not change the old one in place, and do not reset it.
+offloaded files, removed here to free up space, before you remove the old
+destination: only it holds them. Do not change the old one in place, and do not
+reset it.
 
 ## The key file and the kit
 
@@ -113,7 +114,7 @@ it.
 | the root holds files and no `.squirrel-naming` | Something removed the file. | Restore, recover and verify still work. `--init` on a volume that was pushed there writes it back. |
 | the last successful sync left no pack placement map | The map is missing: the root was wiped or damaged, or is another one. | Put the right root or the map back and sync again. Otherwise `squirrel destination reset <destination> --yes`, which names the offloaded files to restore first, with the commands; then sync each volume with `--init`. |
 | the root lacks files squirrel records uploading there | A file under the root was deleted or cut short, or the config points at another root. | Put the right root or the missing files back, then run `squirrel verify <destination>`. Otherwise `squirrel destination reset <destination> --yes`, which names the offloaded files to restore first, with the commands; then move away a file the message names, keeping it, and sync each volume with `--init`. |
-| the name carries the run number | The index is older than the destination, as after `recover` with an older snapshot. | Run the sync again, until a number is free. |
+| the name carries the run number | The index is older than the destination, as after copying an old index file back by hand, or two machines count their runs in one root. | Run the sync again, until a number is free. |
 
 ## Getting files back
 

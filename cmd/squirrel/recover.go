@@ -54,7 +54,7 @@ func newRecoverCmd() *cobra.Command {
 	cmd.Flags().StringVar(&snapshot, "snapshot", "", "index snapshot filename to install (default: the newest found)")
 	cmd.Flags().BoolVar(&execute, "execute", false, "carry out the plan instead of only describing it")
 	cmd.Flags().BoolVar(&assumeOK, "yes", false, "answer every phase confirmation with yes (for a rehearsed, unattended recovery)")
-	cmd.Flags().BoolVar(&force, "force", false, "install the index although an agent holds the current one open, or the new one forgets files it records as offloaded (never while an offload or another command holds the index: wait for it, or end its process)")
+	cmd.Flags().BoolVar(&force, "force", false, "install the index although the new one forgets files it records as offloaded (never while another process has the index open)")
 	return cmd
 }
 
@@ -116,8 +116,8 @@ func discoverRecovery(cmd *cobra.Command, cfg *config.Config, opts recoverOption
 	dest, ok := cfg.Destinations[opts.From]
 	if !ok {
 		if _, isNode := cfg.Nodes[opts.From]; isNode {
-			return recoverPlan{}, fmt.Errorf("%q is a peer node, not a destination: recovering a dead edge machine "+
-				"is a reverse peer push from the surviving hub, not a recover run — see the recovery guide", opts.From)
+			return recoverPlan{}, fmt.Errorf("%q is a machine, not a destination: `recover` installs an index from a destination. "+
+				"To bring a folder's files back from it, run `squirrel restore <folder> --from %s --in-place` — see the recovery guide", opts.From, opts.From)
 		}
 		return recoverPlan{}, fmt.Errorf("unknown destination %q (declared: %s)",
 			opts.From, strings.Join(destinationNames(cfg), ", "))
@@ -235,19 +235,24 @@ func printProofToRenew(out io.Writer, cfg *config.Config) {
 	}
 	fmt.Fprintf(out, "Once every volume is restored, renew each:\n%s", strings.Join(append(machines, destinations...), ""))
 	if len(machines) > 0 {
-		fmt.Fprintln(out, `A sync to a machine can fail with "would move backwards" until the run numbers here catch up: run it again each time.`)
+		fmt.Fprintln(out, "For a machine, keep that order: without the restore and the index first, the sync can replace newer versions there with older ones. The restore also replaces edits which no sync has carried yet, and keeps them under "+sync.RestoreHistoryDirName+"/.")
 	}
 	if mirrored {
 		fmt.Fprintln(out, "If `verify` finds something, run it again after the sync.")
 	}
 }
 
-// machineRenewals has a line for each machine the volumes push to.
+// machineRenewals has a line for each machine the volumes push to. What the
+// machine holds newer than the installed index comes back before the sync.
 func machineRenewals(cfg *config.Config) []string {
 	var lines []string
 	for _, name := range sortedKeys(cfg.Nodes) {
-		if len(volumesSyncingTo(cfg, name)) > 0 {
-			lines = append(lines, fmt.Sprintf("  %s: `squirrel sync --to %s`\n", name, name))
+		var first []string
+		for _, v := range volumesSyncingTo(cfg, name) {
+			first = append(first, fmt.Sprintf("`squirrel restore %s --from %s --in-place`, `squirrel index %s`", v, name, v))
+		}
+		if len(first) > 0 {
+			lines = append(lines, fmt.Sprintf("  %s: %s, then `squirrel sync --to %s`\n", name, strings.Join(first, ", "), name))
 		}
 	}
 	return lines
@@ -285,18 +290,23 @@ func printLeftOutVolumes(out io.Writer, cfg *config.Config, plan recoverPlan) {
 	}
 	if len(lines) > 0 {
 		fmt.Fprintf(out, "\nnot restored, because they don't sync to %s.\n"+
-			"Run these right after this recovery, before you index, sync or offload anything, because each one replaces the index:\n%s",
+			"Run these right after this recovery, before you index, sync or offload anything. Each `recover` replaces the index:\n%s",
 			plan.dest.Name, strings.Join(lines, ""))
 	}
 }
 
 // howToRestore names the command for a volume the installed index was not
 // taken from. Only the index a destination's own pushes uploaded is as new as
-// what that destination holds.
+// what that destination holds; a machine lists what it holds itself.
 func howToRestore(cfg *config.Config, vol *config.Volume) string {
 	for _, target := range vol.SyncTo {
 		if dest, ok := cfg.Destinations[target]; ok && dest.Type != "kopia" {
 			return fmt.Sprintf("run `squirrel recover --from %s --execute`", target)
+		}
+	}
+	for _, target := range vol.SyncTo {
+		if _, ok := cfg.Nodes[target]; ok {
+			return fmt.Sprintf("run `squirrel restore %s --from %s --in-place`", vol.Name, target)
 		}
 	}
 	if len(vol.SyncTo) == 0 {
@@ -396,11 +406,11 @@ func recoverIndexPhase(cmd *cobra.Command, cfg *config.Config, plan recoverPlan,
 		return 0, false, nil
 	}
 	// runDBRestore preflights the schema version, withdraws the snapshot's
-	// proof, records the recovery in the index it installs, refuses to clobber a
-	// live DB another process holds open, and preserves the outgoing one.
+	// proof, records the recovery in the index it installs and preserves the
+	// outgoing one.
 	// Calling it rather than reimplementing is the point of the verb: the guided
 	// flow sequences the mechanisms, it does not fork them.
-	if _, err := runDBRestore(cmd, cfg, staged, opts.Force, recoveryNote(plan)); err != nil {
+	if _, err := runDBRestore(cmd, cfg, staged, recoveryNote(plan), nil); err != nil {
 		return 0, false, fmt.Errorf("install recovered index: %w", err)
 	}
 	return written, true, nil

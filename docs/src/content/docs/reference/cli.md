@@ -21,9 +21,10 @@ needs the index stops.
 squirrel index   <volume>            [--shallow] [--dry-run] [--workers N] [--progress]
 squirrel sync    [<volume>]          [--to DEST] [--dry-run] [--init] [--progress]
 squirrel status  [<volume>]
-squirrel verify  [<destination>]
-squirrel verify ack <destination>
+squirrel verify  [<destination or machine>]
+squirrel verify clear-alarm <destination or machine>
 squirrel offload <volume> [path...]  [--older-than DUR] [--dry-run] [--per-file]
+squirrel tombstone <volume> [path...]
 squirrel query   [<hash-or-path>]    [--history] [--duplicates] [--missing] [--from NODE]
 squirrel runs                        [--volume NAME] [--limit N] [--failed] [--changes]
 squirrel runs fail <id>
@@ -31,7 +32,7 @@ squirrel hooks                       [--volume NAME] [--limit N]
 squirrel volumes
 squirrel conflicts
 squirrel conflicts resolve <volume> <path>
-squirrel restore <volume>            [--from NAME] [--to PATH] [--dry-run] [--in-place]
+squirrel restore <volume> [path...]  [--from NAME] [--to PATH] [--dry-run] [--in-place]
 squirrel recover --from NAME         [--snapshot NAME] [--execute] [--yes] [--force]
 squirrel destination reset <dest>    [--yes] [--dry-run] [--forget-offloaded]
 squirrel key new
@@ -55,10 +56,10 @@ squirrel version
 Commands split into two families ([UX principle 2](https://github.com/mbertschler/squirrel/blob/main/design/ux-principles.md)):
 **introspection** (`status`, `runs`, `query`, `volumes`, `hooks`, `conflicts`,
 `config check`, `peer-sync history`, `db schema`, `db check`, `tui`) is safe at
-any time and mutates nothing; **change** (`sync --init`, `offload`, `restore`,
-`recover --execute`, `destination reset`, `conflicts resolve`, `verify ack`,
-`db restore`, `agent cert`, `node pair`, `key new`, `key check`) is deliberate
-and typed by hand on purpose. `recover` without `--execute` belongs to the introspection half: it
+any time and mutates nothing, as does `tombstone` without a path; **change** (`sync --init`, `offload`, `restore`,
+`recover --execute`, `destination reset`, `conflicts resolve`, `verify clear-alarm`,
+`db restore`, `agent cert`, `node pair`, `key new`, `key check`,
+`tombstone` with a path) is deliberate and typed by hand on purpose. `recover` without `--execute` belongs to the introspection half: it
 answers "what is recoverable here" and stops.
 
 [`verify`](#squirrel-verify) straddles the two on purpose, and is listed in
@@ -90,6 +91,9 @@ Indexing by raw path is not supported. See [Indexing](/squirrel/guides/indexing/
 A folder of an indexed volume that has no `.squirrel-volume` marker and holds none
 of its files is refused, and nothing is recorded as missing: see
 [a missing or empty folder](/squirrel/guides/restore/#a-missing-or-empty-folder).
+While a sync from another machine is being received into the volume, the command
+is refused: it exits non-zero, records no run and names the sync's run. See
+[indexing beside a sync](/squirrel/guides/indexing/#beside-a-sync-from-another-machine).
 
 | Flag | Default | Meaning |
 |---|---|---|
@@ -141,7 +145,13 @@ its own, such as `refused` or `failed`. A volume whose folder doesn't exist
 reads amber, with
 `index: folder missing`, and so does an indexed one whose folder has no
 `.squirrel-volume` marker, with `index: folder has no marker`. A folder whose
-marker names another volume is amber too.
+marker names another volume is amber too. So is one whose `path` in the config
+differs from the path in the index, since `index`, `sync` and `offload` refuse
+it. The index line names both paths:
+
+```
+  index: folder is at "/home/you/Documents" in the index but config says "/mnt/disk/Documents": index, sync and offload refuse it until `path` is "/home/you/Documents" again
+```
 
 ```
 docs  /home/you/Documents  [amber]
@@ -151,6 +161,30 @@ docs  /home/you/Documents  [amber]
   offload: no policy
 overall: amber
 ```
+
+A sync that was interrupted, as by Ctrl-C, a power cut or `kill`, holds the
+row of its target at amber until a later sync of the folder to that target has
+succeeded or ended with a word of its own. The row reads `interrupted`, unless
+it has an alarm, a refusal or a failed sync to show. A line under the grid gives
+the way on:
+
+```
+  nas: a sync was interrupted before it finished: run `squirrel runs fail 42`, then `squirrel sync docs --to nas`
+```
+
+A sync stopped with Ctrl-C, or by stopping the agent, ends as `aborted`, and
+the line names the next sync alone.
+[`runs fail`](#squirrel-runs-fail) is named while the interrupted run still
+reads `running`, which keeps the next sync from starting. After it the row reads
+`failed`, and red, until that sync has run. The
+[agent](/squirrel/guides/agent/#orphaned-runs-are-reaped-at-startup) ends such
+runs as `aborted` when it starts, and the line then names the sync alone.
+
+A sync that still works changes nothing. `status` tells the two apart by a lock
+that every sync of this machine holds while it works, on the empty file
+`….syncing.lock` next to the index database. So while any sync works, or hangs,
+an interrupted one that still reads `running` isn't reported until that process
+has ended.
 
 `DURABLE` says, for a target in `offload_requires`, whether
 [`offload`](#squirrel-offload) would free every file of the folder as far as
@@ -176,15 +210,16 @@ nor as a node refuses every file: `offload` stops with an error.
 target passes it. `METHOD` and `EVIDENCE` describe only the files that first
 appeared on this machine.
 
-On a target that `offload_requires` doesn't name, `DURABLE` says whether the
-recorded coverage reaches every file that first appeared on this machine, and a
-`no` leaves the light as it is.
+On a target that `offload_requires` doesn't name, `DURABLE` reads `no` when a
+file in the folder is missing there, as the fleet block below
+counts it, or the recorded coverage doesn't reach every file that first appeared on this
+machine. That `no` leaves the light as it is.
 
 The column speaks from this machine's own records: `status` contacts no
 destination and no peer.
 
-A destination whose last [`verify`](#squirrel-verify) did not succeed holds the
-volume at amber, or red where something worse stands. Its row reads
+A destination or machine whose last [`verify`](#squirrel-verify) did not succeed
+holds the volume at amber, or red where something worse stands. Its row reads
 `verify-failed`, unless an alarm or the last sync has a word of its own. A line
 under the grid gives the reason and what to do:
 
@@ -197,10 +232,22 @@ names it for that volume, has no row but still gets the line. Where something
 was found missing or changed, the line also names the section of the
 [verification guide](/squirrel/guides/verification/) with the repair.
 
+A check of a destination that could not finish ends the line with both ways on,
+because a disk that is broken for good looks like one that is only unplugged:
+
+```
+  usb: verify failed 3h ago: destination "usb" has no root at /Volumes/usb/squirrel — the disk may not be mounted, or the root is wrong: stat /Volumes/usb/squirrel: no such file or directory; make sure that it is connected and readable, and run `squirrel verify usb`. If it is broken for good, `squirrel destination reset usb --dry-run` lists what would be given up.
+```
+
 It lasts until a later pass succeeds, or a
 [`destination reset`](#squirrel-destination-reset) drops the records. After a
 loss or anything `unchecked`, that pass must count nothing `unchecked`.
-[`verify ack`](#squirrel-verify-ack) clears the alarm and leaves this.
+[`verify clear-alarm`](#squirrel-verify-clear-alarm) ends the alarm and leaves this,
+while a [tombstone](#squirrel-tombstone) that ends the alarm ends this too.
+No failed `verify` stands where nothing is left to check: every copy recorded on
+the destination is a loss that somebody accepted, and none of the lost content is
+in a file here. Once a [`sync`](#squirrel-sync) writes a copy there again, it
+stands until a pass succeeds.
 
 After [`recover`](#squirrel-recover) or [`db restore`](#squirrel-db-restore),
 each destination the installed index had a push to and records a copy on reads
@@ -210,20 +257,26 @@ each destination the installed index had a push to and records a copy on reads
   usb: not checked since the index was restored from a snapshot 2h ago: run `squirrel verify usb`
 ```
 
-A destination that holds [freed files](/squirrel/guides/offloading/#the-copies-of-freed-files-are-checked)
-of the volume reads `unverified`, and amber, once it has had no successful check
-for `verify_warn_after` (30 days by default), counted from the volume's first
-sync there where that is later:
+A destination that holds [offloaded files](/squirrel/guides/offloading/#the-copies-of-offloaded-files-are-checked),
+removed here to free up space, of the volume reads `unverified`, and amber, once
+it has had no successful check for `verify_warn_after` (30 days by default),
+counted from the volume's first sync there where that is later:
 
 ```
-  usb: holds freed files, last successful check 34d ago: run `squirrel verify usb`
-  archive: holds freed files and has had no successful check yet: run `squirrel verify archive`
+  usb: holds offloaded files, last successful check 34d ago: run `squirrel verify usb`
+  archive: holds offloaded files and has had no successful check yet: run `squirrel verify archive`
 ```
 
-A destination with a standing
+The same holds for a machine under `[nodes]` on whose word files were
+offloaded, counted from the first `offload` that offloaded one it is not
+recorded to have lost. An
+[offloaded file it lost](/squirrel/guides/verification/#a-machine-lost-an-offloaded-file)
+turns the volume red, and the line under the grid names the file.
+
+A destination or machine with a standing
 [alarm](/squirrel/guides/verification/#a-mismatch-latches-an-alarm) that no
 volume names in `sync_to` or `offload_requires` has no row, so a line above the
-grid names it, since when, what was found and `squirrel verify <destination>`,
+grid names it, since when, what was found and `squirrel verify <name>`,
 and holds the report at red on every scope.
 
 The [agent](/squirrel/guides/agent/) applies a config edit itself, but part of
@@ -290,13 +343,60 @@ this machine has never pushed the volume to s3archive itself: sync it there from
 ```
 
 `STATE` compares that place's content with this machine's: **same**, **behind**
-(it has not received everything here — `MISSING` counts how many files), **ahead**
-(it holds content this machine has never seen), **diverged** (both), or
-**unknown**. A `MISSING` of `—` is not zero: it means nothing here records what
-that place holds, which is the normal reading for a machine that pushes *to* this
-one, and for a destination that has recorded no durability for this volume yet,
-or whose record [`recover`](#squirrel-recover) or
-[`db restore`](#squirrel-db-restore) stopped counting.
+(it lacks files — `MISSING` counts how many), **ahead** (it holds content this
+machine has never seen), **diverged** (both), or **unknown**. `MISSING` counts:
+
+- A file in the folder that the place's recorded coverage doesn't reach. For a
+  place this machine pushes to, also a file that the last successful sync of the
+  whole folder can't have carried: one that appeared after that sync, or came
+  back after it, or arrived in a run that had not ended when it started. A file
+  that the place sent here itself is not missing there.
+- A file in the folder whose every copy at a mirror or packed destination is
+  lost. The next sync of a mirror writes it again. A packed destination with a
+  lost pack refuses every sync, so the file stays counted there until `verify`
+  finds the copy back, or a [`destination reset`](#squirrel-destination-reset)
+  lets a sync upload it again.
+- An offloaded file that a destination in the config has no record of, or only a lost
+  one. A kopia repository and a machine keep no record per file. They hold a
+  offloaded file when their recorded coverage reaches it and a successful sync of the
+  whole folder there, from this machine, ran while the file was here: it started
+  after the run that brought the file had ended, and before the run that offloaded
+  it. A sync from before a [`destination reset`](#squirrel-destination-reset)
+  doesn't count. For a file that was offloaded, copied back and offloaded again, a sync
+  while it was away counts too, because the index keeps only its first
+  appearance and its last offload. A file that a machine sent here is not missing
+  there. A
+  destination added after files were offloaded never gets them, so it reads `behind`
+  with their number. `behind` alone turns no light.
+
+A `MISSING` of `—` is not zero: it means nothing here records what that place
+holds, which is the normal reading for a machine that pushes *to* this one, and
+for a destination that has recorded no durability for this volume yet, or whose
+record [`recover`](#squirrel-recover) or [`db restore`](#squirrel-db-restore)
+stopped counting.
+
+An offloaded file that no configured destination or machine is proven to hold gets a
+line under the block, and holds the volume at amber:
+
+```
+  3 offloaded files have no proven copy (first 2019/a.jpg): `squirrel tombstone photos` lists them and says what to do. It changes nothing.
+```
+
+A destination holds a file when a verified record there counts for
+[`offload`](#squirrel-offload). A machine holds it when a sync of the whole
+folder there, from this machine, ran while the file was here, as above. That is
+this machine's record of the sync, so a file deleted on the other machine since
+then still counts. A file that the machine sent here takes such a sync too,
+because the machine may have offloaded it since. A machine that a check found
+without the file no longer counts. A file on this machine with the same content
+counts too.
+
+A file with a [tombstone](#squirrel-tombstone) that counts gets a line of its
+own instead, which turns no light:
+
+```
+  2 offloaded files are gone forever, which you accepted: `squirrel tombstone photos` lists them
+```
 
 `LAST CHANGE` is when content there last moved as far as this machine knows.
 `LAST VERIFIED` is when the copies there were last checked. For a destination
@@ -325,7 +425,7 @@ check without parsing the grid:
 | Exit | Level | Meaning |
 |---|---|---|
 | `0` | green / neutral | Caught up within cadence and durable where policy requires; nothing to report. |
-| `1` | amber | Not caught up yet, needs a one-time bootstrap, `offload` would refuse a file on a required target, the agent's config has drifted from the file on disk, the key file needs attention, a destination's last `verify` did not succeed, a destination has not been verified since `recover` or `db restore`, a destination that holds freed files has had no successful check for `verify_warn_after`, or a volume was never indexed or its folder is missing or not the one indexed. Recoverable and expected. |
+| `1` | amber | Not caught up yet, needs a one-time bootstrap, a sync was interrupted, `offload` would refuse a file on a required target, the agent's config has drifted from the file on disk, the key file needs attention, a destination's or machine's last `verify` did not succeed, a destination has not been verified since `recover` or `db restore`, a destination or machine that holds offloaded files has had no successful check for `verify_warn_after`, an offloaded file has no proven copy and no accepted loss, or a volume was never indexed, its folder is missing or not the one indexed, or its `path` differs from the index. Recoverable and expected. |
 | `2` | red | A latched alarm, a failed or regressed sync, or a pair far past its cadence. |
 
 Passing a volume name scopes both the grid and the exit code to that volume, so
@@ -338,14 +438,18 @@ facts from the same query layer — see [Terminal UI](/squirrel/guides/tui/).
 
 ## squirrel verify
 
-**Re-check what squirrel recorded storing on a destination: objects and packs against their upload fingerprints, a mirror's copies by size and mtime, and on a local disk the unverified ones and a rotating tenth of the rest by BLAKE3.**
+**Re-check what squirrel recorded storing on a destination: objects and packs against their upload fingerprints, a mirror's copies by size and mtime, and on a local disk the unverified ones and a rotating tenth of the rest by BLAKE3. For a machine, ask whether it still holds the files offloaded on its word.**
 
 ```
-squirrel verify [<destination>]
+squirrel verify [<destination or machine>]
 ```
 
 Optional single positional. If omitted, verifies every `local` and `sftp`
-destination in config (sorted). Naming a `kopia` destination is an error:
+destination and every machine under `[nodes]` in config (sorted). A machine
+[is asked about the files offloaded on its word](/squirrel/guides/verification/#a-machine-lost-an-offloaded-file):
+one that lacks any raises its alarm and fails the pass, and where no file was
+offloaded on its word the command says that there is nothing to check.
+Naming a `kopia` destination is an error:
 squirrel keeps no records of what kopia stored, and kopia verifies its repository
 on every sync. No flags. See
 [Offsite verification](/squirrel/guides/verification/).
@@ -369,8 +473,8 @@ file as `lacking_key`, raises the alarm and exits non-zero.
 A clean pass with nothing `unchecked` renews the destination's durability
 evidence, and stamps it content-verified for each volume with no file waiting for
 a fingerprint, present or once uploaded. A mismatch **latches a standing alarm**
-on the destination that survives the run and shows on every surface until acknowledged. A copy, object or
-pack found gone or changed stops counting for [`offload`](#squirrel-offload), and
+on the destination that survives the run and shows on every surface until it is
+cleared. A copy, object or pack found gone or changed stops counting for [`offload`](#squirrel-offload), and
 its volumes' evidence drops to `presence+size`. A mirror's next push writes the
 lost copy again; a lost object or pack
 [takes a repair](/squirrel/guides/verification/#repairing-a-lost-object-or-pack).
@@ -380,40 +484,58 @@ counts again after a pass: on a local disk once its content matches, over sftp b
 its size and mtime unless it was ever read on a local disk. A pass lists as
 missing each lost mirror copy that no finished pass has reported, as an earlier
 version where a later one took its path. A mirror that
-holds no copy at all records no run unless a lost one is back or one is still to
-report.
+holds no copy at all still has a run while the pass looks for the lost ones. That
+run counts as no check, unless a lost copy is back or one is still to report.
 A [`sync`](#squirrel-sync) latches the same alarm when it
 [finds a copy lost that it can't write again](/squirrel/guides/verification/#a-mismatch-latches-an-alarm).
-A lost object or pack whose loss [`verify ack`](#squirrel-verify-ack)
-acknowledged is named on each pass and counted as `acknowledged`, without
-failing it. While that is every object and pack recorded there,
-[`status`](#squirrel-status) stays amber.
+A lost object or pack whose alarm
+[`verify clear-alarm`](#squirrel-verify-clear-alarm) or a
+[tombstone](#squirrel-tombstone) ended is named on each pass
+and counted as `still_lost`, without failing it. While that is every object and
+pack recorded there, or every file a machine is asked about, the pass counts as
+no check. On a destination it ends no failed one either:
+[`status`](#squirrel-status) drops that one only where nothing is left to check
+there.
 
-### squirrel verify ack
+### squirrel verify clear-alarm
 
-**Acknowledge and clear a standing verify alarm on a destination.**
+**End the standing alarm of a destination or machine.**
 
 ```
-squirrel verify ack <destination>
+squirrel verify clear-alarm <destination or machine>
 ```
 
-Exactly one positional — the destination name. No flags. Clears the latch raised
-by a verify mismatch, or by a sync that found lost content, so the
-destination stops showing red; the raise and the clear both survive in the audit
-trail with the operator recorded.
+Exactly one positional — the destination's or machine's name. No flags. Ends the
+red alarm raised by a verify mismatch, or by a sync that found lost content, for
+copies that you don't need there because the file is safe elsewhere. The raise
+and the clear both survive in the audit trail with the operator recorded. It
+accepts no loss of a file: a file without any copy stays amber in
+[`status`](#squirrel-status) until it has a [tombstone](#squirrel-tombstone).
+Where the alarm is about nothing but such files, their tombstones end it, and you
+don't need this command.
+
+```
+$ squirrel verify clear-alarm usb
+usb: photos/2019/a.jpg is lost there
+usb is no longer in alarm. A new loss there raises the alarm again.
+Its line in `squirrel status` stays amber until the next check: run `squirrel verify usb`.
+```
+
+The last line appears while a failed check of that place still stands, which it
+doesn't where [nothing is left to check](#squirrel-status) there.
 
 On a packed destination it also
-[acknowledges each lost object and pack](/squirrel/guides/verification/#acknowledging-a-lost-object-or-pack).
+[records that each lost object and pack raises no alarm again](/squirrel/guides/verification/#clearing-the-alarm-of-a-lost-object-or-pack).
 On every destination it exits non-zero, changing nothing, where the destination
 lost more than a finished `verify` reported. It prints one line for each lost
-object and pack it covers, and for each lost mirror copy that no earlier
-`verify ack` covered.
+object and pack it covers, for each lost mirror copy that no earlier
+`verify clear-alarm` covered, and for each offloaded file a machine lost.
 
-What was found stays in force: acknowledging proves nothing about the bytes. A
+What was found stays in force: clearing an alarm proves nothing about the bytes. A
 subsequent clean verify pass also clears the alarm on its own, unless it counted
 files as `unchecked`, the destination was reset after the alarm was raised, an
-object or pack recorded there has lost its verified mark or been found gone
-without an acknowledgement, or a mirror still lacks a copy it lost, which a sync
+object or pack recorded there has lost its verified mark or been found gone and
+not covered by a `verify clear-alarm`, or a mirror still lacks a copy it lost, which a sync
 has to write again or a pass has to find back. See
 [A mismatch latches an alarm](/squirrel/guides/verification/#a-mismatch-latches-an-alarm).
 
@@ -439,9 +561,9 @@ Right before it frees files, offload
 for what it is about to rely on, and
 [asks each required node](/squirrel/guides/offloading/#a-required-node-is-asked)
 which of the files it still has. It frees nothing on the proof of a destination
-it can't look at or one that lies inside the folder, of a node it can't reach, or
-of a node that has an offload of the volume open itself. So a destination has to
-be mounted or reachable for offload.
+it can't look at or one that lies inside the folder, of a node it can't reach or
+that looks at this very folder, or of a node that has an offload of the volume
+open itself. So a destination has to be mounted or reachable for offload.
 Its run stays open while its process works: neither a starting
 [agent](/squirrel/guides/agent/#orphaned-runs-are-reaped-at-startup) nor
 [`squirrel runs fail`](#squirrel-runs-fail) ends it.
@@ -449,12 +571,11 @@ Its run stays open while its process works: neither a starting
 Offloads of different folders work at once. While any of them does,
 [`destination reset`](#squirrel-destination-reset),
 [`db restore`](#squirrel-db-restore) and
-[`recover --execute`](#squirrel-recover) refuse, and offload refuses while a
-reset, a `db restore` or phase 1 of a recover works, so that no file it deletes
-drops out of the index. The one that refuses changes nothing: wait until the other has ended, or end its
-process, then run the command again. The lock ends with the process, however it
-ends. An offload that opened the index before another one took its place says
-that the index was replaced. A `--dry-run` works beside all of them.
+[`recover --execute`](#squirrel-recover) refuse, and offload refuses while one of
+them works, so that no file it deletes drops out of the index. The one that
+refuses changes nothing: wait until the other has ended, or end its process,
+then run the command again. The lock ends with the process, however it ends. A
+`--dry-run` works beside a reset.
 
 A file on an encrypted destination counts only while the keys it needs are in the
 key file and in the last [kit check](#squirrel-key-check); a refusal names the
@@ -464,9 +585,112 @@ key that is missing. See
 | Flag | Default | Meaning |
 |---|---|---|
 | `--older-than` | — | Only files whose indexed mtime is older than this duration (Go durations like `720h`, or whole days like `90d`). |
-| `--dry-run` | `false` | Report what would be freed now, looking at each required destination and asking each required node, without deleting anything. |
+| `--dry-run` | `false` | Report what would be offloaded now, looking at each required destination and asking each required node, without deleting anything. |
 | `--per-file` | `false` | Also list every blocked file with its own gate reasons; refusals are aggregated by target and cause otherwise. |
 | `--dangerously-trust-last-sync` | `false` | Look at no destination and ask no node: go by the records alone. A loss there since the last sync then deletes the last copy. The output names every target nobody looked at and the age of its last sync, before the first file goes. |
+
+---
+
+## squirrel tombstone
+
+**List offloaded files without a proven copy, and accept that they are gone
+forever.**
+
+```
+squirrel tombstone <volume> [path...]
+```
+
+The first positional is the volume. The others are volume-relative file or folder
+paths, matched as [`offload`](#squirrel-offload) matches them.
+
+Without a path the command changes nothing. It lists the offloaded files that
+nothing is proven to hold, then the files that are gone forever:
+
+```
+$ squirrel tombstone photos
+3 offloaded files of photos have no proven copy:
+  2019/a.jpg  3.0 MiB  lost at usb
+  2019/b.jpg  2.3 MiB  last known at old-disk (not in the config)
+  2019/c.jpg  1.0 MiB  no destination has a record of it
+Before you give one up, look on unplugged disks, on your other machines and on disks that left the config. After a recovery, run `squirrel sync` and `squirrel verify` first: a file counts as safe again once a disk is checked, or once a sync to the machine that holds it ran. A disk that only left the config counts again once it is back there and `squirrel verify` ran. If you find a file, put it back into the folder and run `squirrel index photos`.
+To accept that a file is gone forever, name it or its folder, such as `squirrel tombstone photos 2019/a.jpg`. This deletes nothing.
+
+1 offloaded file of photos is gone forever, which you accepted:
+  2018/x.jpg  900.0 KiB  tombstone of 2026-12-27
+```
+
+The list reads the upload records of the destinations and the losses that checks
+found on other machines. `lost at` names a place whose copy was found gone or
+changed, `last known at` one whose record no check found lost. A kopia
+repository, an older version's mirror and another machine keep no record per
+file, so a copy can be where the list names nothing.
+
+With paths, each named file without a proven copy gets a tombstone, and so does
+every such file below a named folder; `.` names all of them. Naming the file is
+the acceptance, and squirrel doesn't judge whether a copy may still be
+somewhere:
+
+```
+$ squirrel tombstone photos 2019/a.jpg
+1 offloaded file of photos has a tombstone now:
+  2019/a.jpg  3.0 MiB
+usb is no longer in alarm: every file it lost has a tombstone.
+```
+
+A file with a proven copy gets none, which includes a file on a disk that is only
+unplugged, because its last good check still counts. A path without a file to
+tombstone is an error, and then nothing changes, also for the other paths.
+
+A tombstone is one row in the index with the file, the offload that removed it,
+the run that placed it, the time and who placed it, recorded as a `tombstone`
+audit run. Nothing is deleted: a tombstone that has ended keeps its row, with the
+run that ended it. `offload` does not read tombstones. A tombstone changes what [`status`](#squirrel-status), the dashboard
+and [`destination reset`](#squirrel-destination-reset) say.
+
+It also ends the [alarm](/squirrel/guides/verification/#a-mismatch-latches-an-alarm)
+of a destination or machine that lost a named file, where the alarm is about
+nothing else:
+
+- each loss there is accepted. A lost copy, object or file counts once a file
+  with that content has a tombstone and none with it, in any folder of any
+  volume, is on disk or offloaded without one. An older version, which no file
+  holds any more, counts once the file now at each path that held it has a
+  tombstone from after the check that found the version lost. So one that is lost
+  later keeps the alarm, and so does one of a deleted file, or of a file still in
+  its folder. A lost pack counts once each file in it does;
+- a finished `verify` has reported each of these losses;
+- the last `verify` of the place ran to its end, checked every file and lacked no
+  key;
+- no [`destination reset`](#squirrel-destination-reset) came after the alarm;
+- on a destination, a check has confirmed at least one of the copies still there,
+  unless none is left, and none has lost its proof for another reason.
+
+The alarm then ends as [`verify clear-alarm`](#squirrel-verify-clear-alarm) ends
+it, over the same losses and with an `alarm-clear` audit entry in your name, and
+`status` drops the failed `verify`, also where nothing is left at the place. A
+tombstone is no check: a place without a successful `verify` for longer than
+`verify_warn_after` still reads amber for the offloaded files it holds until one.
+Otherwise the alarm stands, and the command names `verify clear-alarm`.
+Where the place records a loss that no `verify` has named yet, it names that
+`verify` first.
+
+A tombstone counts while the file is still offloaded by the same offload, until
+one of these ends it:
+
+- A [`verify`](#squirrel-verify) of a destination finds the right disk there, and
+  the destination has a verified record of the content, when the check begins or
+  when it is through. The record can come from a check that was interrupted.
+  Findings about other files don't matter, and neither do files that it can't
+  read.
+- A [`sync`](#squirrel-sync) to a destination succeeds, and the destination has
+  such a record.
+- A `verify` of a machine hears that the machine holds the file. A `sync` to a
+  machine ends none.
+- [`recover`](#squirrel-recover) or [`db restore`](#squirrel-db-restore) installs
+  an index copy, which can't know what was proven after it was made.
+
+A file whose tombstone has ended needs a new one once no copy is left again, and
+`status` is amber until then. A loss that a later check finds ends no tombstone.
 
 ---
 
@@ -518,6 +742,16 @@ destination pushes and index runs too, not just peer-sync no-ops. Runs recorded
 before that count existed are shown rather than silently folded — their change
 count is genuinely unknown.
 
+Once [`db restore`](#squirrel-db-restore) or [`recover --execute`](#squirrel-recover)
+has installed the index from a backup, a line under the list names the backup it
+was last installed from, whatever the flags above leave out: the day that backup
+was taken, in UTC, or else the name of its file, and after `recover` the
+destination it came from.
+
+```
+index restored from the backup of 21 December 2026, from nas (run 1798372800 on 27 December 2026)
+```
+
 ### squirrel runs fail
 
 **Mark a stuck running run as failed.**
@@ -530,8 +764,9 @@ Exactly one positional — a run id. Only runs currently in status `running` may
 failed; it writes a `manual-fail` audit row and preserves the running row's
 file count. No flags.
 
-It refuses the run of an offload whose process still works, which only that
-process may end. To stop one that hangs, end the process first.
+It refuses the run of an offload while an offload or a restore of the same folder
+works, because only the offload's own process may end its run while it works. To
+stop one that hangs, end the process first.
 
 For a sync received from another machine, see [when a sync stops
 halfway](/squirrel/guides/peer-sync/#when-a-sync-stops-halfway).
@@ -615,29 +850,47 @@ winner live. Adopting the preserved version instead is a deliberate
 
 ## squirrel restore
 
-**Pull a volume back from one of its destinations.**
+**Pull a volume back from one of its destinations, or from another machine.**
 
 ```
-squirrel restore <volume>
+squirrel restore <volume> [path...]
 ```
 
-Exactly one positional — the volume name. It brings back every path the index
-records as `present` or `offloaded`. See [Restoring](/squirrel/guides/restore/).
+Without a path it brings back every path the index records as `present` or
+`offloaded`. With paths it brings back [only those files and
+folders](/squirrel/guides/restore/#single-files-and-folders). A file indexed as
+`missing` comes back when its own path is named, and a path with no file to
+restore writes nothing. See [Restoring](/squirrel/guides/restore/).
 A [missing or empty folder](/squirrel/guides/restore/#a-missing-or-empty-folder)
 is created and claimed first; one that holds files without a `.squirrel-volume`
 marker is refused.
 
+[From a machine](/squirrel/guides/restore/#from-another-machine), a folder that
+is new to this index gets every file that the machine holds for it. After
+`recover` or `db restore` with an older copy of the index that holds a sync of
+the folder to that machine, the machine's version of a path is also taken where it
+came with a sync that the copy lost, unless an index run has since recorded other
+content there. A file recorded as `missing` is taken only while it is still gone
+from the volume's folder, also with `--to`, in content the index has never seen,
+from a sync made after the index first saw the version it records. A restore into the volume's folder is refused while an
+[`offload`](#squirrel-offload) or another restore works in it. It moves each file
+that it overwrites to `.squirrel-restore-history/run-<id>/`, and its report says
+how many. A `--to` that leads to that folder, also through a link, counts as the
+folder. A restore into any other folder replaces no file: a path that holds other
+content is named as failed, also by `--dry-run`, and the restore ends `partial`.
+
 | Flag | Default | Meaning |
 |---|---|---|
-| `--from` | — | Destination name to pull from, or peer node name to filter by content origin. |
-| `--to` | volume's declared path | Local target path. |
+| `--from` | the volume's only `sync_to` entry | A destination, or a machine under `[nodes]`, to pull from. |
+| `--to` | volume's declared path | Local target path. No file of another folder is replaced. |
 | `--dry-run` | `false` | Preview what the restore would fetch without transferring. |
-| `--in-place` | `false` | Permit restore against a non-empty live path; overwritten files move to `.squirrel-restore-history/run-<id>/`. |
+| `--in-place` | `false` | Permit restore against a non-empty live path. |
 
 Every restored file is re-hashed to BLAKE3. A
 [mirror](/squirrel/guides/restore/#mirrors) restore checks each path against the
 index, and without one it walks the mirror and checks each file against the
-mirror's receipts.
+mirror's receipts. A file that no receipt names counts as already correct when
+the one at its path has the content of the mirror's.
 
 ---
 
@@ -660,16 +913,16 @@ run purely to find out what is recoverable.
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--from` | — | Destination name to recover from. Required. A peer node is rejected: recovering a dead *edge* machine is a reverse peer push from the surviving hub, not a recover run. |
+| `--from` | — | Destination name to recover from. Required. A peer node is rejected: bring a folder back from one with [`restore --from`](#squirrel-restore). |
 | `--snapshot` | newest found | Index snapshot filename to install, also one an older version wrote. Run without it to list what is there. |
 | `--execute` | `false` | Carry out the plan instead of only describing it. |
 | `--yes` | `false` | Answer every phase confirmation with yes, for a rehearsed recovery. Without it a non-interactive stdin stops rather than proceeding. |
-| `--force` | `false` | Install the index although an agent holds the current one open, or although [phase 1 would refuse it](#squirrel-recover). A working offload, reset or `db restore` still refuses it. |
+| `--force` | `false` | Install the index although the new one forgets files it records as offloaded, or although that can't be checked. Another process that has the index open still refuses it. |
 
-Phase 1 refuses, with `--force` too, while an [offload](#squirrel-offload), a
-[`destination reset`](#squirrel-destination-reset), a
-[`db restore`](#squirrel-db-restore) or another recover works on the index. Wait
-until that command has ended, or end its process, then run recover again.
+Phase 1 refuses, with `--force` too, while another squirrel process has the
+index open: the agent, the dashboard, the [terminal interface](#squirrel-tui) or
+any command. Stop or end them, then run recover again. While phase 1 installs the
+index, every other command refuses to open it and says why.
 
 Phase 1 installs the index and is the only destructive step; it preserves any
 existing index beside the new one rather than deleting it, and records the
@@ -746,15 +999,20 @@ doesn't count; for a volume that syncs to one, the reset names the machine. A
 record on another destination counts only where `offload` would accept it, keys
 included, and the reset says when keys are why one doesn't. It also counts,
 without refusing, the offloaded files that the destination has no record of and
-no other destination is proven to hold.
+no other destination is proven to hold. A file with a
+[tombstone](#squirrel-tombstone) that counts is given up already and is not
+listed. After a reset with `--forget-offloaded`, the output names the
+`squirrel tombstone` command for the files it forgot.
 
-A reset that clears records needs the index to itself. While an
-[offload](#squirrel-offload), another reset, a
-[`db restore`](#squirrel-db-restore) or a [`recover`](#squirrel-recover) works on
-it, `--yes` refuses and changes nothing: wait until that command has ended, or
-end its process. The same goes for a [`verify`](#squirrel-verify) of this
-destination, the agent's included. `--dry-run`, and a run without `--yes`, work
-beside them.
+A reset works while the agent, the dashboard or another command has the index
+open. While an [offload](#squirrel-offload) of any folder, another reset, a
+[`verify`](#squirrel-verify) of this destination or, on a
+[mirror](/squirrel/layouts/mirror/), a [`sync`](#squirrel-sync) to it works, the
+agent's included, `--yes` refuses and changes nothing: wait until that command
+has ended, or end its process. A sync to a
+[packed](/squirrel/layouts/packed/) destination or a kopia repository doesn't
+hold a reset back, so stop the agent first, or wait until such a sync has ended.
+`--dry-run`, and a run without `--yes`, work beside them.
 
 | Flag | Default | Meaning |
 |---|---|---|
@@ -860,7 +1118,9 @@ Optional single positional; omitted = every declared volume (sorted). See
 | `--deep` | `false` | Re-hash every file (bit-rot check) instead of the size+mtime shortcut. |
 | `--folders` | `false` | Re-derive folder Merkle hashes from the index and report divergence (no disk walk). |
 
-`--deep` and `--folders` are mutually exclusive.
+`--deep` and `--folders` are mutually exclusive. A walk of the disk is refused
+while a sync from another machine is being received into the volume, as
+[`squirrel index`](#squirrel-index) is.
 
 ---
 
@@ -1009,7 +1269,7 @@ squirrel db backup
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--to` | `~/.squirrel/backups/index-<ISO8601>.db` | Snapshot destination path. |
+| `--to` | `backups/index-<ISO8601>.db` beside the index | Snapshot destination path. |
 | `--keep` | `0` | After writing, rotate the backups directory to keep at most N snapshots (`0` = no rotation). |
 
 ### squirrel db check
@@ -1035,10 +1295,26 @@ Exactly one positional — the snapshot path. Refuses if the snapshot path equal
 the live DB path, or if a newer version of squirrel wrote the snapshot. A
 snapshot of an older version is brought up to date in the installed copy.
 
-It refuses, with `--force` too, while an [offload](#squirrel-offload), a
-[`destination reset`](#squirrel-destination-reset), a
-[`recover`](#squirrel-recover) or another `db restore` works on the index. Wait
-until that command has ended, or end its process, then run it again.
+It refuses, with `--force` too, while another squirrel process has the index
+open: the [agent](#squirrel-agent), the dashboard, the
+[terminal interface](#squirrel-tui) or any command. Stop or end them, then run it
+again. While it installs the snapshot, every other command refuses to open the
+index and says why. Where the index path is a symbolic link, it replaces the file
+the link points to and keeps the link.
+
+A restore or a `recover` that is killed leaves the old index or the new one at
+the index path. On a disk without hard links, or where the old index can't be
+read, it can leave none there. The next command would then start an empty one, so
+first rename the `.pre-restore-<number>` files with the highest number back to
+the index's own name. If a command already made an empty index, first move it
+out of the way, together with any `-wal` and `-shm` file beside it. A kill can
+also leave an `….incoming-<number>` file beside the index, which nothing needs.
+
+It also refuses when the snapshot forgets
+[offloaded](#squirrel-offload) files that aren't on disk, as
+[`recover`](#squirrel-recover) does. It lists them with the commands that bring
+them back and changes nothing. It refuses too when the current index can't be
+read, since its offloaded files can't be checked then.
 
 It is a repair command: with `--db` naming the index, it goes on when the config
 can't be read, and says so on stderr. Without `--db` it stops and changes
@@ -1055,14 +1331,24 @@ stays as it is.
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--force` | `false` | Skip the running-agent check; required when another process legitimately holds the DB open. A working offload, reset or recover still refuses the restore. |
+| `--force` | `false` | Replace the index although the snapshot forgets offloaded files that aren't on disk, or although that can't be checked. It lists what it forgets. Another process that has the index open still refuses it. |
 
-A file [offloaded](#squirrel-offload) after the snapshot was taken is `present`
-in it and gone from disk. The next index records it as `missing`, and `restore`
-then leaves it out. So before the next `squirrel index`, `squirrel sync` or agent
-start, run `squirrel restore <volume> --from <destination> --in-place` for each
+After `--force`, a file [offloaded](#squirrel-offload) after the snapshot was
+taken is `present` in the installed index and gone from disk. The next index
+records it as `missing`, and `restore` then leaves it out. So before the next
+`squirrel index`, `squirrel sync` or agent start, run `squirrel restore <volume> --from <destination> --in-place` for each
 volume. It puts the snapshot's version of a file over a newer one, which it keeps
 under `.squirrel-restore-history/`.
+
+For a volume that syncs to a machine, also run
+`squirrel restore <volume> --from <machine> --in-place`, then
+`squirrel index <volume>`, before the next sync to that machine. Without that,
+the sync can put older versions over newer ones there. That restore also
+replaces edits which no sync has carried yet, and keeps them under
+`.squirrel-restore-history/`. The audit run that
+`db restore` records takes its
+[number from the clock](/squirrel/concepts/runs/#run-numbers), so the next sync
+is accepted.
 
 ### squirrel db schema
 

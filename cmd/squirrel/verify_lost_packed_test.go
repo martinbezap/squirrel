@@ -113,7 +113,7 @@ func TestSyncAfterRecoverOrRestoreRaisesTheAlarmForALostFreedFile(t *testing.T) 
 }
 
 // TestVerifyAckNamesWhatItAcknowledged walks a lost freed file from the sync
-// that finds it to the clean pass after `verify ack`.
+// that finds it to the clean pass after `verify clear-alarm`.
 func TestVerifyAckNamesWhatItAcknowledged(t *testing.T) {
 	for _, shape := range []packedShape{packedShapes[0], packedShapes[3]} {
 		t.Run(shape.name, func(t *testing.T) {
@@ -122,20 +122,20 @@ func TestVerifyAckNamesWhatItAcknowledged(t *testing.T) {
 			m.loseObjectsAndPacks(t)
 			runCLI(t, append(config, "sync")...)
 
-			_, err := runCLIExpectErr(t, append(config, "verify", "ack", "backup")...)
-			wantContains(t, err.Error(), "lost more since the last finished verify, so nothing was acknowledged",
-				"run `squirrel verify backup`, then `squirrel verify ack backup` again")
+			_, err := runCLIExpectErr(t, append(config, "verify", "clear-alarm", "backup")...)
+			wantContains(t, err.Error(), "lost more since the last finished verify, so its alarm was not cleared",
+				"run `squirrel verify backup`, then `squirrel verify clear-alarm backup` again")
 
 			_, _ = runCLIExpectErr(t, append(config, "verify", "backup")...)
-			acked := runCLI(t, append(config, "verify", "ack", "backup")...)
+			acked := runCLI(t, append(config, "verify", "clear-alarm", "backup")...)
 			kind := "object "
 			if strings.HasSuffix(shape.name, "pack") {
 				kind = "pack "
 			}
-			wantContains(t, acked, "verify backup: "+kind, ": lost, and now acknowledged", "standing alarm acknowledged and cleared")
+			wantContains(t, acked, "backup: "+kind, " is lost there", "backup is no longer in alarm")
 
 			again := runCLI(t, append(config, "verify", "backup")...)
-			wantContains(t, again, "verify backup: "+kind, ": lost, and the loss is acknowledged", " acknowledged=")
+			wantContains(t, again, "verify backup: "+kind, ": still lost, and its alarm was cleared earlier", " still_lost=")
 			if strings.Contains(again, "error:") || strings.Contains(again, "ALARM") {
 				t.Errorf("verify after the acknowledgement:\n%s", again)
 			}
@@ -145,7 +145,7 @@ func TestVerifyAckNamesWhatItAcknowledged(t *testing.T) {
 
 // TestAnOldSnapshotsReportLetsNoPackedLossBeAcknowledged: a snapshot holds a
 // loss a verify reported, acknowledged or not, and is installed. The sync after
-// it raises the alarm, and `verify ack` waits for a verify to report the loss
+// it raises the alarm, and `verify clear-alarm` waits for a verify to report the loss
 // again.
 func TestAnOldSnapshotsReportLetsNoPackedLossBeAcknowledged(t *testing.T) {
 	for name, acknowledged := range map[string]bool{"acknowledged": true, "open": false} {
@@ -156,7 +156,7 @@ func TestAnOldSnapshotsReportLetsNoPackedLossBeAcknowledged(t *testing.T) {
 				m.loseObjectsAndPacks(t)
 				_, _ = runCLIExpectErr(t, append(config, "verify", "backup")...)
 				if acknowledged {
-					runCLI(t, append(config, "verify", "ack", "backup")...)
+					runCLI(t, append(config, "verify", "clear-alarm", "backup")...)
 				}
 				snapshot := filepath.Join(m.root, "snapshot.db")
 				runCLI(t, append(config, "db", "backup", "--to", snapshot)...)
@@ -167,10 +167,10 @@ func TestAnOldSnapshotsReportLetsNoPackedLossBeAcknowledged(t *testing.T) {
 					wantContains(t, synced, "the destination is now in alarm")
 				}
 
-				_, err := runCLIExpectErr(t, append(config, "verify", "ack", "backup")...)
+				_, err := runCLIExpectErr(t, append(config, "verify", "clear-alarm", "backup")...)
 				wantContains(t, err.Error(), "lost more since the last finished verify")
 				_, _ = runCLIExpectErr(t, append(config, "verify", "backup")...)
-				wantContains(t, runCLI(t, append(config, "verify", "ack", "backup")...), ": lost, and now acknowledged")
+				wantContains(t, runCLI(t, append(config, "verify", "clear-alarm", "backup")...), " is lost there")
 			})
 		}
 	}

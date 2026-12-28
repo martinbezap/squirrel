@@ -1,12 +1,14 @@
 ---
 title: Offsite verification
-description: squirrel verify re-checks what squirrel stored — packed objects and packs by their fingerprint, a mirror's copies by size and mtime, and on a local disk by BLAKE3.
+description: squirrel verify re-checks what squirrel stored — packed objects and packs by their fingerprint, a mirror's copies by size and mtime, and on a local disk by BLAKE3, and asks a machine whether it still holds the files offloaded on its word.
 ---
 
 A copy that was good when it landed can rot, be changed or disappear.
-`squirrel verify` checks a destination again, long after the push. The agent also
-runs it by itself: see
-[how the copies of freed files are checked](/squirrel/guides/offloading/#the-copies-of-freed-files-are-checked).
+`squirrel verify` checks a destination again, long after the push, and
+[asks a machine](#a-machine-lost-an-offloaded-file) whether it still holds your
+offloaded files: the ones removed here to free up space because it had them. The
+agent also runs it by itself: see
+[how the copies of offloaded files are checked](/squirrel/guides/offloading/#the-copies-of-offloaded-files-are-checked).
 
 ```sh
 squirrel verify archive
@@ -14,7 +16,8 @@ squirrel verify
 ```
 
 With no argument, `verify` covers every [packed](/squirrel/layouts/packed/)
-destination and every [mirror](/squirrel/layouts/mirror/) in config.
+destination, every [mirror](/squirrel/layouts/mirror/) and every machine under
+`[nodes]` in config.
 [Kopia](/squirrel/layouts/kopia/) destinations check themselves during sync.
 
 ## One check of a destination at a time
@@ -23,15 +26,16 @@ While you or the [agent](/squirrel/guides/agent/) check a destination, a second
 check of it does not start. It says
 `another check of this destination is running` and exits non-zero, and it records
 no run, raises no alarm and changes nothing in `status`. Run it again once the
-first one has ended. On a mirror a pass re-reads only part of the copies, so your
+first one has ended. The same holds for a machine. On a mirror a pass re-reads only part of the copies, so your
 run may not read the ones the first one did. `verify` with no argument still
 checks the other destinations, and the agent tries a check it had to skip again
 on its next tick.
 
-A check that was killed, or that a power cut ended, holds nothing back: the
-operating system drops its lock, so the next check starts at once. The killed one
+A check that was killed, stopped with Ctrl-C or ended by a power cut holds nothing
+back: the operating system drops its lock, so the next check starts at once. It
 can show as `running` in [`squirrel runs`](/squirrel/concepts/runs/) until the
-agent next starts or you close it with `squirrel runs fail <id>`. A check that is
+agent next starts or you close it with `squirrel runs fail <id>`. After Ctrl-C the
+losses it had found are recorded, alarm included. A check that is
 still at work when its run is closed that way vouches for nothing from then on:
 it verifies no copy, takes no lost one back and ends no alarm, and it still
 records what it finds wrong. The lock is an
@@ -47,6 +51,7 @@ Leave these files in place.
 | Packed, `sftp` without one | only that every recorded file is still listed, **not what it holds** |
 | Mirror, `local` | every copy's size and mtime, every unverified copy read back, and a tenth of the stored bytes besides |
 | Mirror, `sftp` | every copy's size and mtime |
+| Machine | that it still holds each file offloaded on its word, by its index and the size and mtime on its disk |
 
 ## Fingerprints
 
@@ -90,7 +95,7 @@ with a warning, and every fingerprint stays **pending**:
   gone. `status` still takes such a pass as a successful check, though it read
   nothing;
 - a lost object or pack that returns there stays lost, since no pass can confirm
-  it, and `squirrel verify ack <destination>` ends the alarm;
+  it, and `squirrel verify clear-alarm <destination>` ends the alarm;
 - [`squirrel restore`](/squirrel/guides/restore/) still checks every file it
   brings back against its BLAKE3.
 
@@ -133,15 +138,15 @@ An object or pack found gone or changed stays **lost** until a `verify` confirms
 it by its fingerprint. Until then every pass that finds a file it can't check
 against the fingerprint reports it, as `recorded as lost, and this pass could not
 confirm that it is back`. Once you
-[acknowledged](#acknowledging-a-lost-object-or-pack) the loss, a pass names it
-and counts it as `acknowledged`, not as a finding.
+[cleared the alarm](#clearing-the-alarm-of-a-lost-object-or-pack) of the loss, a
+pass names it and counts it as `still_lost`, not as a finding.
 
 For such a finding squirrel leaves the destination as it is and keeps the
 recorded fingerprint, for inspection and for the next comparison. The object or
 pack loses its verified mark, and every volume with a file in it drops to
 `presence+size`: [offload](/squirrel/guides/offloading/) refuses the files in
 that object or pack. A peer's `status` learns of it at its next durability pull.
-Acknowledging the alarm changes none of this.
+Clearing the alarm changes none of this.
 
 A **lacking key** is a finding too, on an
 [encrypted](/squirrel/layouts/encrypted/) destination: a recorded file needs a
@@ -152,8 +157,8 @@ exits non-zero, and withdraws no verified mark for them. Copy the key into
 `key.txt` from a kit that holds it and run
 `squirrel verify <destination>` again. If no kit holds it, declare a new
 destination under a new name with a new, empty root, sync to it with `--init`,
-and restore offloaded files before you remove the old one. `verify ack` clears
-this alarm too, and the next `verify` raises it again until the key is back.
+and restore offloaded files before you remove the old one. `verify clear-alarm`
+ends this alarm too, and the next `verify` raises it again until the key is back.
 
 A pass that cannot check a file (`unchecked`) withdraws nothing for it. A file
 it fails to read loses its verified mark, without an alarm, and every volume with
@@ -177,9 +182,13 @@ the destination and counters in the run's audit trail.
 
 A mirror that holds no copy at all is the exception. There is nothing to check,
 so a pass that finds none of the lost copies back, and has no loss left to
-report, records no run and says how many are recorded as lost. `status` stays
+report, counts as no check and says how many are recorded as lost. Its look for
+them is a run in [`squirrel runs`](/squirrel/concepts/runs/), so
+[`squirrel runs fail`](/squirrel/reference/cli/#squirrel-runs-fail) can end one
+that hangs. `status` stays
 amber from the pass that found the loss, until a copy is back, written by a sync
-or put there, and a `verify` has passed over it.
+or put there, and a `verify` has passed over it, or until every loss there is
+accepted and none of the lost content is in a file here.
 
 ## When nothing verified proves a file
 
@@ -234,28 +243,30 @@ squirrel verify <destination>
 ```
 
 For an [offloaded](/squirrel/guides/offloading/) file, first bring it back from
-a destination that holds it, then run the two commands above. The mirror itself
-does when it has the same content at another path or in its history. Index the
-volume first, so that the restore doesn't replace a file edited since the last
-index:
+a destination or a machine that holds it, then run the two commands above. The
+mirror itself does when it has the same content at another path or in its
+history. Index the volume first, so that the restore doesn't replace a file
+edited since the last index:
 
 ```sh
 squirrel index <volume>
-squirrel restore <volume> --from <destination> --in-place
+squirrel restore <volume> --from <name> --in-place
 squirrel index <volume>
 ```
 
 Some copies don't come back this way: the file is lost, you changed or deleted
 it here since, its volume no longer syncs there, or the copy was an old version
 in `.squirrel-history`. Once every other copy is back, note which they were and
-run `squirrel verify ack <destination>`. It ends the alarm for all of them, and
-later passes go on looking for them.
+run `squirrel verify clear-alarm <destination>`. It ends the alarm for all of them, and
+later passes go on looking for them. Where all of them are offloaded files that
+you give up, their [tombstones](/squirrel/reference/cli/#squirrel-tombstone) end
+the alarm, and you need no `verify clear-alarm`.
 
 It covers only what a finished `verify` has reported. Where a sync, or a
 `verify` that was stopped, found a loss that no pass has named yet, the command
 changes nothing and says so. Run `squirrel verify <destination>`, which lists
-those copies as missing, then `squirrel verify ack <destination>` again. It
-prints each copy it covers that no earlier `verify ack` did.
+those copies as missing, then `squirrel verify clear-alarm <destination>` again.
+It prints each copy it covers that no earlier `verify clear-alarm` did.
 
 Both commands write `an earlier version of <path>` for a lost copy whose path a
 later version took: the file you find there is the newer one.
@@ -324,11 +335,14 @@ each destination with a copy on record as `unverified` until a `verify` of it
 has finished. Run `squirrel verify <destination>` and then
 `squirrel sync --to <destination>`. If `verify` finds something, run it again
 after the sync. For a machine under `[nodes]`, run `squirrel sync --to <name>`.
-Both commands also drop every
-[acknowledgement of a lost object or pack](#acknowledging-a-lost-object-or-pack),
-and of a lost mirror copy, and set aside what earlier checks reported lost: a
-copy still gone raises the alarm again, and `squirrel verify ack <destination>`
-ends it once a `verify` has named the copy again.
+Both commands also undo every `verify clear-alarm`, and every alarm that a
+tombstone ended, of a
+[lost object or pack](#clearing-the-alarm-of-a-lost-object-or-pack), of a lost
+mirror copy and of a
+[offloaded file a machine lost](#a-machine-lost-an-offloaded-file), and set aside what
+earlier checks reported lost: a copy still gone raises the alarm again, and
+`squirrel verify clear-alarm <destination>` ends it once a `verify` has named the
+copy again.
 
 ### A file on a server without a hash command
 
@@ -349,7 +363,7 @@ Nothing sends it again by itself, because the index still records it. While an
 object or pack that a volume's present files need is missing or cut short, a push
 of that volume is refused. Where the bytes are lost for good and no file on this
 machine needs them, there is nothing to repair:
-[acknowledge the loss](#acknowledging-a-lost-object-or-pack). Otherwise two ways
+[clear the alarm](#clearing-the-alarm-of-a-lost-object-or-pack). Otherwise two ways
 lead back:
 
 - **Put the right bytes back**, from a snapshot of the disk or the server, say,
@@ -376,7 +390,7 @@ lead back:
      When the reset refuses for offloaded files that step 1 could not restore,
      add `--forget-offloaded`, which gives them up.
   4. `squirrel verify <destination>` checks everything it holds now. Then
-     `squirrel verify ack <destination>` clears the alarm, if one stands: a pass
+     `squirrel verify clear-alarm <destination>` ends the alarm, if one stands: a pass
      can't do that after a reset.
 
 The reset forgets what the index records as uploaded there, and the sync sends
@@ -399,7 +413,9 @@ A mismatch does not just print and exit non-zero — it raises a **standing alar
 on the destination that outlives the run. The alarm shows on the TUI dashboard
 and in [`squirrel status`](/squirrel/reference/cli/#squirrel-status) until it is
 dealt with, so a corruption finding cannot scroll away in the runs list while
-later syncs push on as if nothing happened.
+later syncs push on as if nothing happened. A
+[offloaded file that a machine lost](#a-machine-lost-an-offloaded-file) raises one on the
+machine.
 
 A sync of a [mirror](#mirrors) raises it too. It looks at the paths it writes or
 confirms, and at what stands in their way, and a recorded copy it finds gone or
@@ -414,77 +430,90 @@ alarm, and the next sync writes them again.
 If a sync finds a loss while the file is still here, but fails before it writes
 the copy again, there is no alarm yet. Should you then delete or change the file,
 the alarm comes with the first sync after an
-[`index`](/squirrel/guides/indexing/) that records it. A `verify ack` covers
+[`index`](/squirrel/guides/indexing/) that records it. A `verify clear-alarm` covers
 every loss a finished `verify` has reported, of a file that an `offload` had
-freed, or an `index` had recorded gone or changed, by then, and no later sync
-raises it again. An acknowledged loss comes back once if you had deleted the
+offloaded, or an `index` had recorded gone or changed, by then, and no later sync
+raises it again. A loss it covered comes back once if you had deleted the
 file and a new one takes its path, if the file was restored and offloaded again
 before a sync wrote it to the mirror, or if its `offload` was killed and the run
-was closed only after the `ack`.
+was closed only after the `verify clear-alarm`.
 
 A sync of a [packed](/squirrel/layouts/packed/) destination raises it when the
 root lacks an object or pack the index records there, also while a file here
 still holds the content, because no sync sends a recorded object or pack again.
 It does so after [`recover` or `db restore`](#the-index-was-recovered-or-restored)
 too. It names one affected file, also when it refuses the push. Deleting that
-file and syncing again leaves the alarm standing. A loss you
-[acknowledged](#acknowledging-a-lost-object-or-pack) raises it no more.
+file and syncing again leaves the alarm standing. A loss whose
+[alarm you cleared](#clearing-the-alarm-of-a-lost-object-or-pack) raises it no
+more.
 
 Clear it either way:
 
 ```sh
 squirrel verify archive              # a clean pass clears the alarm itself
-squirrel verify ack archive          # or acknowledge it explicitly
+squirrel verify clear-alarm archive  # or end it yourself
 ```
 
 A clean pass leaves the alarm standing, and says why, when:
 
 - it counted files as `unchecked`;
 - an object or pack recorded there has lost its verified mark or was found
-  gone, and nobody acknowledged that loss, for example because a sync found it
-  gone after the pass had checked it. The next `verify` checks it again;
+  gone, and neither `verify clear-alarm` nor a tombstone covered that loss, for
+  example because a sync found it gone after the pass had checked it. The next
+  `verify` checks it again;
 - [`squirrel destination reset`](/squirrel/guides/recovery/#resetting-a-wrecked-destination)
   has since forgotten what was found;
 - a mirror lost a copy that no sync has written again and no pass has
   [found back](#a-lost-mirror-copy-that-is-back), unless it holds the content
   elsewhere.
 
-`verify ack` clears the alarm, and
+`verify clear-alarm` ends the alarm, and
 [`status`](/squirrel/reference/cli/#squirrel-status) stays amber while a failed
-`verify` still stands. The record of a lost copy stays after that, so a later
-alarm on the same mirror needs a `verify ack` too, unless a sync has written it
-again or a pass has found it back.
+`verify` still stands, and none does where
+[nothing is left to check](/squirrel/reference/cli/#squirrel-status). An offloaded file that is lost everywhere keeps the folder
+amber until you accept that with
+[`squirrel tombstone`](/squirrel/reference/cli/#squirrel-tombstone), which
+also ends an alarm that is about nothing but files you have accepted this way.
+The record of a lost copy stays after either, so a clean pass leaves a later
+alarm on the same mirror standing too, unless a sync has written that copy again
+or a pass has found it back.
 
-The raise and the clear are both recorded, with the operator's name on an
-explicit ack — "someone decided this was fine" stays as auditable as the failure
-that raised it.
+The raise and the clear are both recorded, with the operator's name on a
+`verify clear-alarm` or a tombstone — "someone decided this was fine" stays as
+auditable as the failure that raised it.
 
-### Acknowledging a lost object or pack
+### Clearing the alarm of a lost object or pack
 
-On a packed destination `squirrel verify ack <destination>` also records the loss
-of every object and pack it covers, and prints one line for each. From then on:
+On a packed destination `squirrel verify clear-alarm <destination>` also records
+every lost object and pack it covers, and prints one line for each. From then on:
 
-- each `verify` still names them, as `lost, and the loss is acknowledged`, and
-  does not fail because of them;
+- each `verify` still names them, as `still lost, and its alarm was cleared
+  earlier`, and does not fail because of them;
 - they raise no alarm again, and they never count for
   [`offload`](/squirrel/guides/offloading/);
 - a copy that a `verify` confirms by its fingerprint counts again, and losing it
   once more raises the alarm.
 
-It acknowledges only what a finished `verify` has reported. Where the destination
+An alarm that a [tombstone](/squirrel/reference/cli/#squirrel-tombstone) ends is
+recorded the same way.
+
+It covers only what a finished `verify` has reported. Where the destination
 lost more since then, for example because a sync found a loss after you read the
 output, it changes nothing and says so. Run `squirrel verify <destination>`,
-read what it names, then `squirrel verify ack <destination>` again.
+read what it names, then `squirrel verify clear-alarm <destination>` again.
 
-While every object and pack recorded on the destination is an acknowledged loss,
-a `verify` passes but confirms nothing, and `status` stays amber. It turns green
-once a pass confirms something there again: a copy that is back, or one that a
-sync has written since.
+While every object and pack recorded on the destination is a loss whose alarm was
+cleared, a `verify` passes but confirms nothing: it counts as no check and ends no
+failed one. `status` drops the failed `verify` all the same, since nothing is left
+there to check. Where one of the lost files is still on this machine it stays
+amber until a pass confirms something there again: a copy that is back, or one
+that a sync has written since. An offloaded file that is lost everywhere keeps
+its folder amber until it has a tombstone.
 
 A volume that holds a lost content, or held it once, keeps its evidence on that
 destination at `presence+size`, and its syncs go on saying how many contents have
 no fingerprint. This machine still offloads the files that have their own.
-Acknowledging ends the alarm, not the repair: while a file on this machine has no
+Clearing the alarm repairs nothing: while a file on this machine has no
 copy there but the lost one, a sync of its volume still refuses, and
 [Repairing a lost object or pack](#repairing-a-lost-object-or-pack) has the way
 out.
@@ -513,3 +542,68 @@ that is gone too, the pass ends there and records nothing more.
 A local mirror earns its fingerprints at push time: every copy is flushed to the
 disk, then read back through BLAKE3 before it is committed. An sftp mirror is
 checked by size and mtime alone, and never gates offload.
+
+## A machine lost an offloaded file
+
+[`offload`](/squirrel/guides/offloading/) may have offloaded a file here because a
+machine under `[nodes]` in `offload_requires` had it. `squirrel verify <machine>`
+asks that machine about every such file, and the
+[agent](/squirrel/guides/agent/) does it once a week, or as `[agent]
+verify_every` says, while a folder names the machine in `offload_requires`. A
+file that only destinations were required for is not asked about.
+
+The machine holds a file when its index lists it and it is on the disk there with
+the recorded size and mtime, at its path or moved to another one of the folder.
+The content is not read, so damage that keeps size and mtime shows once a
+[deep audit](/squirrel/guides/auditing/) on that machine has found it. Where
+another machine edits an offloaded file, or a file and a folder take each other's
+place, the machine moves the old version under `.squirrel-history/`, or as a
+conflict under `.squirrel-conflicts/`, and still holds it there. Where that move
+was interrupted, or the disk there ignores case and the new name differs in case
+only, the pass can call the file lost until `squirrel index <volume>` has run
+there.
+
+A file it no longer holds is printed with the reason, also one that the machine
+offloaded itself. The pass exits non-zero and raises the
+[alarm](#a-mismatch-latches-an-alarm), and `status` names a lost file. A pass
+that can't reach the machine, finds it offloading files, or finds the folder there
+without its `.squirrel-volume` marker, fails and raises and ends no alarm. On a
+machine that only receives and never ran an index, the folder has no marker yet,
+so an unmounted disk there looks like lost files; `squirrel index <volume>`
+there once ends that.
+
+To put the file on the machine again, first run `squirrel index <volume>` there:
+while its index still lists the file, a sync sends nothing. Then bring the file
+back here from a destination that holds it, index and sync:
+
+```sh
+squirrel index <volume>
+squirrel restore <volume> <path> --from <destination> --in-place
+squirrel index <volume>
+squirrel sync <volume> --to <machine>
+squirrel verify <machine>
+```
+
+Offload the file again afterwards. A damaged file comes back as a
+[conflict](/squirrel/guides/peer-sync/#conflicts-and-the-contested-freeze): the
+machine keeps the damaged bytes under `.squirrel-conflicts/`, and
+`squirrel conflicts resolve <volume> <path>` ends it.
+
+A laptop behind a hub often has no destination of its own. Bring the file back on
+the hub, then run `squirrel verify <machine>` on the laptop:
+
+```sh
+squirrel restore <volume> <path> --from <destination> --in-place
+squirrel index <volume>
+```
+
+To leave it lost, run `squirrel verify clear-alarm <machine>`. It ends the alarm for exactly the
+files that a finished pass has reported, and later passes name them without
+failing. A file that is here or on the machine again starts over: losing it
+raises the alarm again. For offloaded files that are gone for good, their
+[tombstones](/squirrel/reference/cli/#squirrel-tombstone) end the alarm too, also
+where the machine holds no file any more. A pass that then finds none of them
+counts as no check.
+
+`status` doesn't see that the machine lost a file which is still on this one:
+`offload` asks about it and keeps it.

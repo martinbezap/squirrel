@@ -27,6 +27,7 @@ func TestVerifyRunStatus(t *testing.T) {
 	}{
 		{"error", sync.RemoteVerifyReport{RunID: 1}, errors.New("boom"), store.RunStatusFailed},
 		{"no-op", sync.RemoteVerifyReport{RunID: 0}, nil, ""},
+		{"looked for lost copies only", sync.RemoteVerifyReport{RunID: 4, PathsLost: 1}, nil, ""},
 		{"clean", sync.RemoteVerifyReport{RunID: 2, Objects: 3, Verified: 3}, nil, store.RunStatusSuccess},
 		{"mismatch", sync.RemoteVerifyReport{RunID: 3, Objects: 3, Missing: []string{"abcd"}}, nil, store.RunStatusPartial},
 	}

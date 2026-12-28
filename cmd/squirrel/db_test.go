@@ -1,10 +1,13 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/mbertschler/squirrel/store"
 )
 
 // TestCLIDBBackupProducesSnapshot exercises `squirrel db backup`
@@ -125,14 +128,9 @@ func TestCLIDBRestorePreservesPriorLiveDB(t *testing.T) {
 	}
 }
 
-// TestCLIDBRestoreClearsLiveSidecarsBeforeRename is the #111b guard: any
-// -wal/-shm beside the live DB is moved aside with it before the snapshot
-// is renamed in, so no stale WAL can be replayed into the restored
-// snapshot. We pre-seed sidecars at the live path and restore with
-// --force (the clean-open probe would otherwise checkpoint them away),
-// then assert none remain at the live path while the preserved copy
-// carries them — proving the clearing happens at the rename, not via the
-// probe.
+// TestCLIDBRestoreClearsLiveSidecarsBeforeRename is the #111b guard: a
+// -wal/-shm beside the live DB is gone from there before the snapshot is renamed
+// in, so no stale WAL can be replayed into the restored snapshot.
 func TestCLIDBRestoreClearsLiveSidecarsBeforeRename(t *testing.T) {
 	f := writeSyncFixture(t)
 
@@ -148,15 +146,11 @@ func TestCLIDBRestoreClearsLiveSidecarsBeforeRename(t *testing.T) {
 		}
 	}
 
-	out := runCLI(t, "--config", f.configPath, "db", "restore", "--force", snap)
-	preserved := parsePreservedPath(t, out)
+	runCLI(t, "--config", f.configPath, "db", "restore", "--force", snap)
 
 	for _, suffix := range []string{"-wal", "-shm"} {
 		if _, err := os.Stat(f.dbPath + suffix); !os.IsNotExist(err) {
 			t.Fatalf("stale %s sidecar still beside live DB after restore (err=%v)", suffix, err)
-		}
-		if _, err := os.Stat(preserved + suffix); err != nil {
-			t.Fatalf("preserved DB missing its %s sidecar: %v", suffix, err)
 		}
 	}
 }
@@ -168,7 +162,7 @@ func TestCLIDBRestoreClearsLiveSidecarsBeforeRename(t *testing.T) {
 func TestPreserveLiveDBRemovesOrphanSidecars(t *testing.T) {
 	dir := t.TempDir()
 	live := filepath.Join(dir, "index.db")
-	for _, suffix := range []string{"-wal", "-shm"} {
+	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
 		if err := os.WriteFile(live+suffix, []byte("stale"), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -180,7 +174,7 @@ func TestPreserveLiveDBRemovesOrphanSidecars(t *testing.T) {
 	if preRestore != "" {
 		t.Fatalf("preRestore = %q, want empty (no main DB to preserve)", preRestore)
 	}
-	for _, suffix := range []string{"-wal", "-shm"} {
+	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
 		if _, err := os.Stat(live + suffix); !os.IsNotExist(err) {
 			t.Fatalf("orphan %s sidecar not cleared (err=%v)", suffix, err)
 		}
@@ -200,7 +194,9 @@ func TestRollbackLiveDBRestoresPath(t *testing.T) {
 	if err := os.WriteFile(preRestore+"-wal", []byte("wal"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	rollbackLiveDB(preRestore, live)
+	if err := rollbackLiveDB(preRestore, live); err != nil {
+		t.Fatal(err)
+	}
 	if b, err := os.ReadFile(live); err != nil || string(b) != "main" {
 		t.Fatalf("live DB not restored: content=%q err=%v", b, err)
 	}
@@ -210,6 +206,86 @@ func TestRollbackLiveDBRestoresPath(t *testing.T) {
 	if _, err := os.Stat(preRestore); !os.IsNotExist(err) {
 		t.Fatalf("preserved main still present after rollback (err=%v)", err)
 	}
+}
+
+func TestRollbackLiveDBSaysWhereTheOldIndexIs(t *testing.T) {
+	dir := t.TempDir()
+	live := filepath.Join(dir, "index.db")
+	preRestore := live + ".pre-restore-1"
+	writeTestFile(t, preRestore, "main")
+	if err := os.MkdirAll(filepath.Join(live, "in-the-way"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	err := rollbackLiveDB(preRestore, live)
+
+	wantContains(t, fmt.Sprint(err), preRestore)
+}
+
+// TestPreserveLiveDBKeepsTheIndexInPlace: a process killed right after leaves
+// the index where it was, with the records that were in its -wal alone.
+func TestPreserveLiveDBKeepsTheIndexInPlace(t *testing.T) {
+	m, live := indexWithRecordsInItsWAL(t)
+
+	preRestore, err := preserveLiveDB(live)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	before, err := os.Stat(preRestore)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if now, err := os.Stat(live); err != nil || !os.SameFile(before, now) {
+		t.Fatalf("the index is not at %s any more: %v", live, err)
+	}
+	for _, suffix := range dbSidecarSuffixes {
+		if _, err := os.Stat(live + suffix); !os.IsNotExist(err) {
+			t.Errorf("%s beside it: %v", suffix, err)
+		}
+	}
+	wantContains(t, runCLI(t, "--config", m.cfgPath, "--db", live, "volumes"), "walonly")
+}
+
+func TestPreserveLiveDBMovesADamagedIndexAside(t *testing.T) {
+	live := filepath.Join(t.TempDir(), "index.db")
+	writeTestFile(t, live, "not a database")
+	writeTestFile(t, live+"-wal", "its records")
+
+	preRestore, err := preserveLiveDB(live)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := string(readFile(t, preRestore)); got != "not a database" {
+		t.Errorf("preserved %q", got)
+	}
+	if got := string(readFile(t, preRestore+"-wal")); got != "its records" {
+		t.Errorf("preserved -wal %q", got)
+	}
+	if _, err := os.Stat(live); !os.IsNotExist(err) {
+		t.Errorf("the damaged index is still there: %v", err)
+	}
+}
+
+// indexWithRecordsInItsWAL is a copy of a machine's index, at live, with a
+// volume "walonly" that only its -wal records, as after a killed agent.
+func indexWithRecordsInItsWAL(t *testing.T) (m lostMachine, live string) {
+	t.Helper()
+	m, db, _ := syncedMachine(t)
+	open, err := store.Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = open.Close() })
+	if _, err := open.CreateVolume(t.Context(), "walonly", m.path("walonly")); err != nil {
+		t.Fatal(err)
+	}
+	live = filepath.Join(t.TempDir(), "index.db")
+	for _, suffix := range []string{"", "-wal"} {
+		writeTestFile(t, live+suffix, string(readFile(t, db+suffix)))
+	}
+	return m, live
 }
 
 // parsePreservedPath extracts the path from the
@@ -278,4 +354,74 @@ func itoa(i int) string {
 		i /= 10
 	}
 	return string(buf[pos:])
+}
+
+// TestInstallIndexGoesBackWithEveryRecord: the live index here has its records
+// in the -wal alone, as after a killed agent.
+func TestInstallIndexGoesBackWithEveryRecord(t *testing.T) {
+	for name, fail := range map[string]struct{ staged, want string }{
+		"the new one can't take the place": {"", "replace live DB"},
+		"the new one does not open":        {"not a database", "the installed index did not open"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, live := indexWithRecordsInItsWAL(t)
+			staged := live + ".staged"
+			if fail.staged != "" {
+				writeTestFile(t, staged, fail.staged)
+			}
+
+			_, err := installIndex(staged, live)
+
+			wantContains(t, fmt.Sprint(err), fail.want)
+			if kept, _ := filepath.Glob(live + ".pre-restore-*"); len(kept) != 0 {
+				t.Errorf("the old index did not go back: %v", kept)
+			}
+			if listing := runCLI(t, "--config", m.cfgPath, "--db", live, "volumes"); !strings.Contains(listing, "walonly") {
+				t.Errorf("volumes after the failed install:\n%s", listing)
+			}
+		})
+	}
+}
+
+func TestInstallIndexLeavesNoneWhereThereWasNone(t *testing.T) {
+	dir := t.TempDir()
+	live, staged := filepath.Join(dir, "index.db"), filepath.Join(dir, "staged")
+	writeTestFile(t, staged, "not a database")
+
+	_, err := installIndex(staged, live)
+
+	wantContains(t, fmt.Sprint(err), "the installed index did not open")
+	if left, _ := filepath.Glob(filepath.Join(dir, "*")); len(left) != 0 {
+		t.Errorf("left behind: %v", left)
+	}
+}
+
+// TestDBRestoreRefusesASecondNameOfTheLiveIndex: a killed restore can leave one,
+// and installing it would drop what only the live -wal holds.
+func TestDBRestoreRefusesASecondNameOfTheLiveIndex(t *testing.T) {
+	_, db, _ := syncedMachine(t)
+	second := db + ".pre-restore-1"
+	if err := os.Link(db, second); err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := runAnyway([]string{"--db", db, "db", "restore", second})
+
+	if !errorEndsWith(err, "snapshot path equals live db path; refusing") {
+		t.Errorf("db restore of the live index = %v\n%s", err, out)
+	}
+}
+
+// TestDBRestoreLeavesTheIndexInWriteAheadMode: the first open switches an index
+// to that mode, and two that do it at once fail with "database is locked". The
+// restore does it while it holds the index alone.
+func TestDBRestoreLeavesTheIndexInWriteAheadMode(t *testing.T) {
+	_, db, snapshot := syncedMachine(t)
+
+	runCLI(t, "--db", db, "db", "restore", snapshot)
+
+	const readVersionAt, writeAheadLog = 19, 2
+	if got := readFile(t, db)[readVersionAt]; got != writeAheadLog {
+		t.Errorf("read version in the file header = %d, want %d", got, writeAheadLog)
+	}
 }

@@ -59,6 +59,10 @@ const (
 	// against the run that raised it. The note carries the path. This is
 	// the deliberate human act that unfreezes the path.
 	TransitionContestedClear = "contested-clear"
+	// TransitionTombstone records an operator's tombstones for offloaded files
+	// against the kind='audit' run that placed them (operator set). The note
+	// carries the volume.
+	TransitionTombstone = "tombstone"
 	// TransitionPullDurability records an agent-scheduled durability pull
 	// against its kind='audit' run (see BeginDurabilityPullRun). The note
 	// carries the pulled volume, the peer, and the fetched/applied/dropped/
@@ -107,6 +111,10 @@ const (
 	// fingerprint of every key, oldest first. The newest one is what squirrel
 	// expects a key file to hold (see LatestKitCheck).
 	TransitionKitCheck = "kit-check"
+	// TransitionOffloadRequire records, against an offload run before its first
+	// file goes, the targets it required, separated by spaces. The files that run
+	// freed were freed on their word (see ListFilesFreedOn).
+	TransitionOffloadRequire = "offload-require"
 )
 
 // RunAudit is one row of the insert-only runs_audit log: a single
@@ -219,6 +227,26 @@ func (s *Store) LatestKitCheck(ctx context.Context) (KitCheck, error) {
 	}
 	check.Fingerprints = decodeFingerprints(strings.TrimPrefix(note, kitCheckKeys))
 	return check, nil
+}
+
+// LatestIndexRestore returns the run, time and note of the newest
+// TransitionRecoverIndex entry. IsNotFound tells an index that has none.
+func (s *Store) LatestIndexRestore(ctx context.Context) (a RunAudit, err error) {
+	err = s.db.QueryRowContext(ctx, `
+		SELECT run_id, at_ns, note FROM runs_audit WHERE transition = ? ORDER BY id DESC LIMIT 1
+	`, TransitionRecoverIndex).Scan(&a.RunID, &a.AtNs, &a.Note)
+	return a, err
+}
+
+// LatestIndexRestoreAfterPush returns the run of the newest
+// TransitionRecoverIndex entry that has a successful push of the volume to the
+// machine peer below it, or 0 without one.
+func (s *Store) LatestIndexRestoreAfterPush(ctx context.Context, volumeID int64, peer string) (run int64, err error) {
+	err = s.db.QueryRowContext(ctx, `
+		SELECT COALESCE(MAX(run_id), 0) FROM runs_audit WHERE transition = ? AND run_id > (SELECT MIN(id) FROM runs
+		 WHERE kind = 'sync' AND status = 'success' AND volume_id = ? AND destination = ? AND `+PushToPeer.runFilter()+`)
+	`, TransitionRecoverIndex, volumeID, peer).Scan(&run)
+	return run, err
 }
 
 // nullString maps "" to a NULL sql.NullString and any other value to a

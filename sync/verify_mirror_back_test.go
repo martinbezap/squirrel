@@ -3,6 +3,7 @@ package sync
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -85,7 +86,7 @@ func TestVerifyMirrorTakesBackACopyThatIsBack(t *testing.T) {
 	}
 }
 
-// TestVerifyMirrorTakesBackAnAcknowledgedCopy: `verify ack` ends the alarm of
+// TestVerifyMirrorTakesBackAnAcknowledgedCopy: `verify clear-alarm` ends the alarm of
 // a loss without giving the copy up: once it is back it counts, and a new loss
 // of it raises the alarm.
 func TestVerifyMirrorTakesBackAnAcknowledgedCopy(t *testing.T) {
@@ -332,10 +333,10 @@ func TestVerifyMirrorLooksAgainUnderTheLock(t *testing.T) {
 	}
 }
 
-// TestVerifyMirrorThatFindsNoCopyRecordsNoPass: finding none of the lost copies
-// proves nothing, so the failure that found them stands, also once the alarm is
-// acknowledged. A pass that finds one back is recorded.
-func TestVerifyMirrorThatFindsNoCopyRecordsNoPass(t *testing.T) {
+// TestVerifyMirrorThatFindsNoCopyCountsAsNoCheck: finding none of the lost
+// copies proves nothing, so such a pass counts as no check and the failure that
+// found them stands while the alarm does. A pass that finds one back counts.
+func TestVerifyMirrorThatFindsNoCopyCountsAsNoCheck(t *testing.T) {
 	ctx := context.Background()
 	f := setupMirrorFixture(t)
 	f.write(t, "a.txt", "alone")
@@ -352,12 +353,20 @@ func TestVerifyMirrorThatFindsNoCopyRecordsNoPass(t *testing.T) {
 	passOverNothing := func(alarmKept bool) {
 		t.Helper()
 		rep := f.verify(t)
-		if rep.RunID != 0 || rep.PathsLost != 1 || (rep.AlarmKept != "") != alarmKept {
-			t.Fatalf("rep = %+v, want no run recorded, alarm kept = %t", rep, alarmKept)
+		if rep.PathsLost != 1 || (rep.AlarmKept != "") != alarmKept {
+			t.Fatalf("rep = %+v, want one copy on record as lost, alarm kept = %t", rep, alarmKept)
+		}
+		look, err := f.store.GetRun(ctx, rep.RunID)
+		if err != nil || look.Status != store.RunStatusSuccess || !look.EndedAtNs.Valid {
+			t.Fatalf("run of the look = %+v, %v; want an ended one", look, err)
+		}
+		want := found.Standing
+		if !alarmKept {
+			want = nil
 		}
 		history, err := f.store.VerifyHistory(ctx)
-		if err != nil || history.Standing["usb"] != found.Standing["usb"] {
-			t.Fatalf("standing failures = %+v, %v; want %+v to stand", history.Standing, err, found.Standing)
+		if err != nil || !maps.Equal(history.Standing, want) || !maps.Equal(history.Checked, found.Checked) {
+			t.Fatalf("history = %+v, %v; want %+v to stand and no check", history, err, want)
 		}
 	}
 	passOverNothing(true)
@@ -477,7 +486,7 @@ func TestVerifyMirrorOverSFTPTakesBackByStat(t *testing.T) {
 
 // TestVerifyMirrorOverSFTPKeepsTheAlarmForTheOtherLoss: a copy that is back
 // ends the alarm only when no other loss stands, and losing it again raises
-// the alarm again, also after `verify ack`.
+// the alarm again, also after `verify clear-alarm`.
 func TestVerifyMirrorOverSFTPKeepsTheAlarmForTheOtherLoss(t *testing.T) {
 	f := setupMirrorFixtureOn(t, sftpBackend)
 	f.write(t, "a.txt", "first")
@@ -716,4 +725,50 @@ func TestVerifyMirrorOverSFTPLeavesAReadCopyLost(t *testing.T) {
 	}
 	f.wantLost(t, 1)
 	f.wantAlarm(t, true)
+}
+
+// TestVerifyMirrorTakesNothingBackOnceItsLookWasEnded: the run of a look over a
+// mirror that lost everything can be ended from outside, as of any other pass.
+func TestVerifyMirrorTakesNothingBackOnceItsLookWasEnded(t *testing.T) {
+	ctx := context.Background()
+	f := setupMirrorFixture(t)
+	f.write(t, "a.txt", "alone")
+	f.index(t)
+	f.mustPush(t)
+	f.offload(t, "a.txt")
+	putBack := f.setAside(t, f.dest("a.txt"))
+	f.verify(t)
+	putBack()
+	end := func() {
+		runs, err := f.store.ListRuns(ctx, store.ListRunsOpts{Descending: true, Limit: 1})
+		if err != nil || len(runs) != 1 || runs[0].Status != store.RunStatusRunning {
+			t.Errorf("latest run at the read = %+v, %v; want the running look", runs, err)
+			return
+		}
+		if err := f.store.FinishRun(ctx, runs[0].ID, store.RunStatusFailed, "ended from outside", 0); err != nil {
+			t.Error(err)
+		}
+	}
+
+	rep, err := VerifyRemote(&atFirstMirrorRead{Context: ctx, during: end}, f.store, f.pair.Destination)
+
+	if err == nil || rep.PathsBack != 0 {
+		t.Errorf("verify = %+v, %v; want nothing taken back by an ended run", rep, err)
+	}
+	f.wantLost(t, 1)
+}
+
+// atFirstMirrorRead runs during once, when the pass that carries it starts to
+// read a copy back.
+type atFirstMirrorRead struct {
+	context.Context
+	once   gosync.Once
+	during func()
+}
+
+func (c *atFirstMirrorRead) Err() error {
+	if calledFrom(".lookForCopy") && calledFrom(".ctxReader.Read") {
+		c.once.Do(c.during)
+	}
+	return c.Context.Err()
 }

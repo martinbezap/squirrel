@@ -12,6 +12,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/mbertschler/squirrel/store"
+	"github.com/mbertschler/squirrel/sync"
 )
 
 // runsModel is a paged table over the runs table with a press-enter detail
@@ -32,6 +33,7 @@ type runsModel struct {
 	foldedCount    int    // no-op rows hidden by the current fold
 	loaded         bool
 	loadErr        error
+	indexRestore   string // empty for an index that was never restored
 	selectedDetail *store.Run
 	// displayRuns aligns 1:1 with the table's rows: the run behind each
 	// row, or nil for a fold-marker row (which has no detail view).
@@ -42,6 +44,8 @@ type runsDataMsg struct {
 	runs    []store.Run
 	volumes []store.Volume
 	err     error
+	// indexRestore is sync.IndexRestoreLine.
+	indexRestore string
 }
 
 func newRunsModel(s *store.Store) *runsModel {
@@ -69,13 +73,15 @@ func (m *runsModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
+		m.resizeColumns()
+		// A terminal narrower than the table wraps each of its lines.
+		wraps := 1 + max(lipgloss.Width(m.table.View())-1, 0)/max(msg.Width-2, 1)
 		// Leave room for header, filter line, footer.
-		h := msg.Height - 8
+		h := (msg.Height - 8) / wraps
 		if h < 5 {
 			h = 5
 		}
 		m.table.SetHeight(h)
-		m.resizeColumns()
 		return m, nil
 	case tickMsg:
 		// Only refetch when the detail view is closed — keep the detail
@@ -88,7 +94,7 @@ func (m *runsModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.loaded = true
 		m.loadErr = msg.err
 		if msg.err == nil {
-			m.rows = msg.runs
+			m.rows, m.indexRestore = msg.runs, msg.indexRestore
 			m.volumesByID = make(map[int64]store.Volume, len(msg.volumes))
 			for _, v := range msg.volumes {
 				m.volumesByID[v.ID] = v
@@ -153,7 +159,7 @@ func (m *runsModel) View() string {
 	}
 	header := styleHeader.Render("Runs") + "  " + m.renderFilterChips() + m.renderFoldChip()
 	return header + "\n" + m.table.View() + "\n" +
-		styleMuted.Render("i index · s sync · a audit · r restore · A all · f fold · enter detail")
+		styleMuted.Render(m.indexRestore+"i index · s sync · a audit · r restore · A all · f fold · enter detail")
 }
 
 // renderFoldChip notes how many no-op rows the fold is hiding, so a folded
@@ -408,6 +414,7 @@ func (m *runsModel) fetch() tea.Cmd {
 		if err != nil {
 			return runsDataMsg{err: err}
 		}
-		return runsDataMsg{runs: runs, volumes: vols}
+		restored, err := sync.IndexRestoreLine(ctx, m.store)
+		return runsDataMsg{runs: runs, volumes: vols, indexRestore: restored, err: err}
 	}
 }

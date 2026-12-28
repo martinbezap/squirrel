@@ -3,6 +3,8 @@ package sync
 import (
 	"context"
 	"errors"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -112,6 +114,80 @@ func TestMirrorRestoreOnAFreshMachine(t *testing.T) {
 			}
 			if !warned(rep, "1 file(s)") || !warned(rep, "restored unchecked") {
 				t.Fatalf("warnings = %v, want the one unchecked file counted", rep.Warnings)
+			}
+		})
+	}
+}
+
+// TestMirrorRestoreToAFolderKeepsAFileOfUnknownContent: a file no receipt names
+// has no known hash, so whatever is at its path stays.
+func TestMirrorRestoreToAFolderKeepsAFileOfUnknownContent(t *testing.T) {
+	f := setupMirrorFixtureOn(t, localBackend)
+	f.write(t, "a.txt", "alpha")
+	f.index(t)
+	f.mustPush(t)
+	writeFile(t, f.dest("foreign.txt"), "not squirrel's")
+	fresh, err := store.Open(filepath.Join(t.TempDir(), "fresh.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = fresh.Close() })
+	scratch := t.TempDir()
+	writeFile(t, filepath.Join(scratch, "foreign.txt"), "my own notes")
+
+	rep, err := f.restore(t, fresh, RestoreOptions{ToPath: scratch})
+
+	if err == nil || rep.Transfer.Errors != 1 || rep.Transfer.FailedFiles[0].Object != "foreign.txt" {
+		t.Fatalf("restore = %v, failures %+v; want foreign.txt refused", err, rep.Transfer.FailedFiles)
+	}
+	if got := scratchFile(t, scratch, "foreign.txt"); got != "my own notes" {
+		t.Fatalf("foreign.txt = %q, want it left", got)
+	}
+}
+
+// TestMirrorRestoreWithoutAHashCanBeRepeated: with no index and no receipt, a
+// file with the content of the mirror's is already correct, and one with other
+// content stays.
+func TestMirrorRestoreWithoutAHashCanBeRepeated(t *testing.T) {
+	for _, b := range mirrorBackends {
+		t.Run(b.name, func(t *testing.T) {
+			f := setupMirrorFixtureOn(t, b)
+			f.write(t, "a.txt", "alpha")
+			f.write(t, "2024/cat.jpg", "meow")
+			f.index(t)
+			f.mustPush(t)
+			if err := os.RemoveAll(f.dest(IndexDirName)); err != nil {
+				t.Fatal(err)
+			}
+			fresh, err := store.Open(filepath.Join(t.TempDir(), "fresh.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = fresh.Close() })
+			scratch := t.TempDir()
+			if _, err := f.restore(t, fresh, RestoreOptions{ToPath: scratch}); err != nil {
+				t.Fatalf("first restore = %v", err)
+			}
+
+			for _, opts := range []RestoreOptions{
+				{ToPath: scratch, DryRun: true}, {ToPath: scratch}, {InPlace: true, DryRun: true}, {InPlace: true},
+			} {
+				rep, err := f.restore(t, fresh, opts)
+				if err != nil || rep.AlreadyCorrect != 2 || rep.Transfer.Transferred != 0 {
+					t.Fatalf("restore %+v = %v, counters %+v; want both files already correct", opts, err, rep.Transfer)
+				}
+			}
+
+			writeFile(t, filepath.Join(scratch, "a.txt"), "ALPHA")
+			writeFile(t, filepath.Join(scratch, "2024", "cat.jpg"), "my own notes")
+			for _, dryRun := range []bool{true, false} {
+				rep, err := f.restore(t, fresh, RestoreOptions{ToPath: scratch, DryRun: dryRun})
+				if err == nil || rep.Transfer.Errors != 2 || rep.Transfer.Transferred+rep.Transfer.Checked != 0 {
+					t.Fatalf("restore with dry run %v = %v, counters %+v; want both files named", dryRun, err, rep.Transfer)
+				}
+			}
+			if a, cat := scratchFile(t, scratch, "a.txt"), scratchFile(t, scratch, "2024/cat.jpg"); a != "ALPHA" || cat != "my own notes" {
+				t.Fatalf("the files hold %q and %q, want them left", a, cat)
 			}
 		})
 	}
@@ -297,4 +373,46 @@ func TestMirrorRestoreKeepsTheOffloadedOfTwoNamesThatFoldTogether(t *testing.T) 
 			t.Fatalf("Photo.jpg = %q, want the offloaded bytes", got)
 		}
 	}
+}
+
+// TestMirrorRestoreLeavesAFileSavedWhileItPlaces pins that a restore doesn't
+// reach for another copy, which would move the save aside, once a file was saved
+// at the path it is about to fill.
+func TestMirrorRestoreLeavesAFileSavedWhileItPlaces(t *testing.T) {
+	ctx := context.Background()
+	f := setupMirrorFixtureOn(t, localBackend)
+	f.write(t, "a.txt", "alpha")
+	f.index(t)
+	f.mustPush(t)
+	v, err := f.store.GetVolumeByName(ctx, f.pair.Volume.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := f.store.ListRestorableContent(ctx, v.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	taken := &takenPath{}
+	mr := &mirrorRestore{store: f.store, vol: f.pair.Volume, dest: f.pair.Destination, volID: v.ID, tr: taken,
+		placer: newRestorePlacer(f.pair.Volume, 7, true, RestoreOptions{InPlace: true})}
+	f.write(t, "a.txt", "an edit")
+	var rep Report
+
+	mr.restoreIndexed(ctx, &rep, rows)
+
+	if taken.gets != 1 || rep.Transfer.Errors != 1 {
+		t.Fatalf("%d fetches and %d failed files, want one of each", taken.gets, rep.Transfer.Errors)
+	}
+}
+
+// takenPath is a transport whose every fetch ends as one does whose path was
+// taken meanwhile.
+type takenPath struct {
+	transport
+	gets int
+}
+
+func (p *takenPath) Get(context.Context, string) (io.ReadCloser, error) {
+	p.gets++
+	return nil, fs.ErrExist
 }

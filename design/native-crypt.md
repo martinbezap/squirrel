@@ -127,7 +127,7 @@ machine still has it:
 | The machine is lost | On a new machine: restore the config, the server login and the host key line, and set every `env` secret. Save the kit as `key.txt` beside the config, readable only by you. Then `squirrel recover --from <destination> --execute`. |
 | The key file and the kit are both lost | Nothing written so far opens. There is no back door. `squirrel key check` in a terminal, with no key file and nothing pasted, records an empty key list. Then `squirrel key new` works again, for an empty root. A pipe that gives nothing records nothing, since the tool that feeds it may have failed. |
 | The wrong key file is in place | Every push, restore and verify of that destination is refused before it reads or writes a file (section 2). |
-| A pack or an object on the destination is damaged or gone | `verify` raises the alarm, as does a push that finds one gone or at another size, but no push sends it again. Where no file here needs the lost bytes, `verify ack` ends the alarm (section 4). Cure on a packed destination: index, restore the offloaded files and index again, so that no later edit is replaced; then `squirrel destination reset <destination> --yes`, which refuses while such files are only there, and a sync, which sends every present file again. On `local` and `sftp`, move a damaged file away first and keep it, since a damaged pack may hold a file that did not restore; a sync fails by name on a damaged file it would write again. |
+| A pack or an object on the destination is damaged or gone | `verify` raises the alarm, as does a push that finds one gone or at another size, but no push sends it again. Where no file here needs the lost bytes, `verify clear-alarm` ends the alarm (section 4). Cure on a packed destination: index, restore the offloaded files and index again, so that no later edit is replaced; then `squirrel destination reset <destination> --yes`, which refuses while such files are only there, and a sync, which sends every present file again. On `local` and `sftp`, move a damaged file away first and keep it, since a damaged pack may hold a file that did not restore; a sync fails by name on a damaged file it would write again. |
 
 **Keep beside the kit** what that row needs: the config file, the server login
 (the SSH key or password), the host key line and the value of every `{ env = …
@@ -305,7 +305,7 @@ names keys counts only when each of them is in the key file as it is now and in
 the last kit check, also when the config no longer calls the destination
 encrypted; a missing or damaged key file holds none. On a destination the
 config calls encrypted, a record without keys counts for nothing. So a file
-whose keys are there is freed while another's key is lost, and a key that comes
+whose keys are there is offloaded while another's key is lost, and a key that comes
 back counts again once `key check` has recorded it. Another machine's report of
 a destination frees nothing, so it needs no keys, and a machine that takes the
 name of an old encrypted destination is judged as a peer. `status` says how many
@@ -368,15 +368,15 @@ equal it.
   one (tested). A file a pass can't check against a loss on record is a finding, or
   named as acknowledged; a record without a fingerprint takes no stamp, so its
   loss stays (tested).
-  - `verify ack` acknowledges every loss of the destination at once, and only
+  - `verify clear-alarm` acknowledges every loss of the destination at once, and only
     when a finished `verify` reported each one. A pass writes its audit entry
     after its findings, so a loss that a push found, or a pass that hangs or
-    was killed, makes `ack` change nothing until a later pass has named it
+    was killed, makes `verify clear-alarm` change nothing until a later pass has named it
     (tested). A loss takes the run that finds it. A pass also puts its run on a
     loss no finished pass reported, since it is about to name it; a push leaves
     that loss with the pass that may still be running (tested).
   - `recover` and `db restore` keep every loss, drop every acknowledgement and
-    put their own run on each, so `ack` waits for a `verify` to report it again:
+    put their own run on each, so `verify clear-alarm` waits for a `verify` to report it again:
     a copy can have come back and been lost again after the snapshot (tested).
   - A pass looks at the file of a record with a loss once more right before it
     stamps it, and stamps one that is still there, so a copy that
@@ -389,7 +389,10 @@ equal it.
     away and raises the alarm (tested).
 - **A destination holding only acknowledged losses is not checked.** A pass in
   which every recorded object and pack is one ends no standing failure and dates
-  no check, so `status` stays amber until a pass confirms something (tested).
+  no check. Reading the history drops the failure once nothing is left there to
+  check: every copy on record is an accepted loss, no alarm stands and no lost
+  content is a present file (tested). Otherwise `status` stays amber until a pass
+  confirms something.
 - **A clean pass keeps the alarm over an unconfirmed copy.** It clears no alarm
   while a record nobody acknowledged is lost, or has a fingerprint and no
   verified mark, or while no finished pass reported a lost mirror copy. It

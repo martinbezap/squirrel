@@ -485,6 +485,9 @@ tokens, cert pins, node entries on both sides) is the full bootstrap
 gauntlet again. "Laptop died" is the single most likely disaster in
 the household; today its answer is "copy files back by hand".
 
+*Since: `squirrel restore --from <machine>` fetches a folder back from a
+machine, and the reverse-peer-push runbook is gone.*
+
 **F30 · S2 — ~~tamper detection rings once, then everything carries
 on.~~ (latching destination alarms + `verify ack`, #174)** The corruption drill was caught perfectly (loud per-object line,
 recorded-vs-current fingerprint, non-zero exit, audit run recorded as

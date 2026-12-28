@@ -77,10 +77,10 @@ func (h *mirrorHandler) execute(ctx context.Context, rep *Report, runID int64, o
 		return err
 	}
 	for _, batch := range batches(ops.paths, writtenBytes) {
+		w.writeBatch(ctx, batch)
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		w.writeBatch(ctx, batch)
 		if w.isStalled() {
 			break
 		}

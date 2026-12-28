@@ -15,14 +15,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/pathselect"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/volmark"
 )
@@ -181,11 +180,16 @@ func Offload(ctx context.Context, s *store.Store, root string, opts Options) (re
 		return Report{}, err
 	}
 	if !opts.DryRun {
-		release, err := lockOffload(s, vol.ID)
+		offloads, err := s.LockOffloads(true)
 		if err != nil {
 			return Report{}, fmt.Errorf("offload of %s refused: %w", opts.Name, err)
 		}
-		defer release()
+		defer func() { _ = offloads.Close() }()
+		folder, err := s.LockOffload(vol.ID)
+		if err != nil {
+			return Report{}, fmt.Errorf("offload of %s refused: %w", opts.Name, err)
+		}
+		defer func() { _ = folder.Close() }()
 	}
 	now := time.Now()
 	g, err := loadGate(ctx, s, vol.ID, opts.Require, opts.RequireDests, opts.KeyRefusal, now.UnixNano(), opts.MaxEvidenceAge)
@@ -202,6 +206,10 @@ func Offload(ctx context.Context, s *store.Store, root string, opts Options) (re
 	if err != nil {
 		return Report{}, err
 	}
+	if a.dir, err = os.OpenRoot(root); err != nil {
+		return Report{}, fmt.Errorf("open volume root: %w", err)
+	}
+	defer func() { _ = a.dir.Close() }()
 
 	if opts.DryRun {
 		err := evaluateOnly(ctx, a, candidates, &report)
@@ -215,25 +223,14 @@ func Offload(ctx context.Context, s *store.Store, root string, opts Options) (re
 	}
 	report.RunID = runID
 	defer func() { finishRun(context.WithoutCancel(ctx), s, runID, &report, err) }()
+	required := store.RunAuditEntry{RunID: runID, Transition: store.TransitionOffloadRequire, Note: strings.Join(opts.Require, " ")}
+	if err := s.AppendRunAudit(ctx, required); err != nil {
+		return report, err
+	}
 
-	err = offloadFiles(ctx, a, root, runID, candidates, &report)
+	err = offloadFiles(ctx, a, runID, candidates, &report)
 	report.summarise(opts.Require)
 	return report, err
-}
-
-// lockOffload keeps the index in place with its records, and the folder from a
-// second offload, until release.
-func lockOffload(s *store.Store, volumeID int64) (release func(), err error) {
-	index, err := s.ShareIndex()
-	if err != nil {
-		return nil, err
-	}
-	folder, err := s.LockOffload(volumeID)
-	if err != nil {
-		_ = index.Close()
-		return nil, err
-	}
-	return func() { _, _ = folder.Close(), index.Close() }, nil
 }
 
 // newAsker is the asker opts asks for. A trusting one first tells which targets
@@ -257,7 +254,7 @@ func newAsker(ctx context.Context, g *gate, opts Options) (*asker, error) {
 // validateOptions enforces the two invocation preconditions — an
 // explicit policy and an explicit selector — and normalises the path
 // selectors.
-func validateOptions(opts Options) ([]string, error) {
+func validateOptions(opts Options) (pathselect.Selectors, error) {
 	if len(opts.Require) == 0 {
 		return nil, fmt.Errorf("volume %q declares no offload policy; offload refuses to delete without an explicit list of required targets (offload_requires)", opts.Name)
 	}
@@ -267,30 +264,7 @@ func validateOptions(opts Options) ([]string, error) {
 	if len(opts.Paths) == 0 && opts.OlderThan == 0 {
 		return nil, errors.New(`offload needs a selector: volume-relative paths/prefixes ("." for the whole volume) and/or an --older-than age`)
 	}
-	return cleanSelectors(opts.Paths)
-}
-
-// cleanSelectors normalises the volume-relative selectors and refuses
-// anything that could reach outside the volume root.
-func cleanSelectors(paths []string) ([]string, error) {
-	out := make([]string, 0, len(paths))
-	for _, p := range paths {
-		if p == "" {
-			return nil, errors.New(`empty path selector (use "." to select the whole volume)`)
-		}
-		if filepath.IsAbs(p) {
-			return nil, fmt.Errorf("selector %q must be volume-relative", p)
-		}
-		c := path.Clean(filepath.ToSlash(p))
-		if c == ".." || strings.HasPrefix(c, "../") {
-			return nil, fmt.Errorf("selector %q escapes the volume root", p)
-		}
-		if c == "." && strings.Contains(p, "..") {
-			return nil, fmt.Errorf(`selector %q collapses to the whole volume; spell out "." to select everything`, p)
-		}
-		out = append(out, c)
-	}
-	return out, nil
+	return pathselect.Clean(opts.Paths)
 }
 
 // resolveVolume looks up the volume row by its config-declared name and
@@ -308,7 +282,7 @@ func resolveVolume(ctx context.Context, s *store.Store, name, root string) (stor
 		return store.Volume{}, fmt.Errorf("lookup volume %q: %w", name, err)
 	}
 	if v.Path != root {
-		return store.Volume{}, fmt.Errorf("volume %q is at %q in the DB but config says %q — resolve the conflict before offloading", name, v.Path, root)
+		return store.Volume{}, volmark.MovedError(name, v.Path, root)
 	}
 	if err := volmark.Validate(root, name); err != nil {
 		return store.Volume{}, fmt.Errorf("volume marker at %s: %w", root, err)
@@ -331,7 +305,9 @@ var reservedSubtrees = []string{
 	".squirrel-staging",
 }
 
-func underReservedSubtree(p string) bool {
+// UnderReservedSubtree reports whether p is in one of squirrel's own
+// directories.
+func UnderReservedSubtree(p string) bool {
 	for _, r := range reservedSubtrees {
 		if p == r || strings.HasPrefix(p, r+"/") {
 			return true
@@ -347,7 +323,7 @@ func underReservedSubtree(p string) bool {
 // is applied after selector-hit tracking so a selector that only
 // matched younger files still counts as matched. Candidates come back
 // in path order for deterministic reports.
-func selectCandidates(rows map[string]store.FileRow, selectors []string, olderThan time.Duration, now time.Time) ([]store.FileRow, []string) {
+func selectCandidates(rows map[string]store.FileRow, selectors pathselect.Selectors, olderThan time.Duration, now time.Time) ([]store.FileRow, []string) {
 	ageFiltered := olderThan > 0
 	var cutoffNs int64
 	if ageFiltered {
@@ -356,11 +332,11 @@ func selectCandidates(rows map[string]store.FileRow, selectors []string, olderTh
 	hit := make(map[string]bool, len(selectors))
 	var out []store.FileRow
 	for p, row := range rows {
-		if row.Status != store.StatusPresent || underReservedSubtree(p) {
+		if row.Status != store.StatusPresent || UnderReservedSubtree(p) {
 			continue
 		}
 		if len(selectors) > 0 {
-			sel, ok := matchSelector(p, selectors)
+			sel, ok := selectors.Match(p)
 			if !ok {
 				continue
 			}
@@ -379,18 +355,6 @@ func selectCandidates(rows map[string]store.FileRow, selectors []string, olderTh
 		}
 	}
 	return out, misses
-}
-
-// matchSelector returns the first selector that matches p: "." matches
-// everything, an exact path matches itself, and any selector matches
-// the files under it as a directory prefix.
-func matchSelector(p string, selectors []string) (string, bool) {
-	for _, sel := range selectors {
-		if sel == "." || p == sel || strings.HasPrefix(p, sel+"/") {
-			return sel, true
-		}
-	}
-	return "", false
 }
 
 // evaluateOnly is the dry-run body: the decisions a real run would take now.
@@ -417,9 +381,9 @@ func beginRun(ctx context.Context, s *store.Store, volumeID int64, volumeName st
 		return 0, fmt.Errorf("begin offload run: %w", err)
 	}
 	if blocker != nil {
-		return 0, fmt.Errorf("offload of %s refused: %s run %d is already running (started %s)",
+		return 0, fmt.Errorf("offload of %s refused: %s run %d is already running (started %s); if its process is gone, run `squirrel runs fail %d`",
 			volumeName, blocker.Kind, blocker.ID,
-			time.Unix(0, blocker.StartedAtNs).UTC().Format(time.RFC3339))
+			time.Unix(0, blocker.StartedAtNs).UTC().Format(time.RFC3339), blocker.ID)
 	}
 	return runID, nil
 }
@@ -523,13 +487,7 @@ func finishRun(ctx context.Context, s *store.Store, runID int64, report *Report,
 // row whose file is on disk, which the next index run records 'present' again.
 // Ctrl-C finishes the file in hand, unless it has to be looked at again, and
 // stops the offload before the next.
-func offloadFiles(ctx context.Context, a *asker, root string, runID int64, candidates []store.FileRow, report *Report) error {
-	dir, err := os.OpenRoot(root)
-	if err != nil {
-		return fmt.Errorf("open volume root: %w", err)
-	}
-	defer func() { _ = dir.Close() }()
-
+func offloadFiles(ctx context.Context, a *asker, runID int64, candidates []store.FileRow, report *Report) error {
 	buf := make([]byte, hashReadBufferSize)
 	for batch := range slices.Chunk(candidates, heldBatchFiles) {
 		verdicts, err := a.judge(ctx, batch)
@@ -540,7 +498,7 @@ func offloadFiles(ctx context.Context, a *asker, root string, runID int64, candi
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			result, err := a.offloadFile(ctx, dir, buf, row, verdicts[i], runID)
+			result, err := a.offloadFile(ctx, a.dir, buf, row, verdicts[i], runID)
 			if err != nil {
 				return err
 			}

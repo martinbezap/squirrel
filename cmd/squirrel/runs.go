@@ -83,7 +83,17 @@ func runRuns(cmd *cobra.Command, volumeName string, limit int, onlyFailed, onlyC
 		return fmt.Errorf("list contested paths: %w", err)
 	}
 	printContestedReminder(cmd.OutOrStdout(), contested, volumeID, volumes)
-	return nil
+	return printIndexRestore(cmd, s)
+}
+
+// printIndexRestore names, beneath the runs listing, the backup the index was
+// last restored from.
+func printIndexRestore(cmd *cobra.Command, s *store.Store) error {
+	line, err := sync.IndexRestoreLine(cmd.Context(), s)
+	if line != "" {
+		fmt.Fprint(cmd.OutOrStdout(), "\n"+line)
+	}
+	return err
 }
 
 // printContestedReminder surfaces standing contested freezes beneath the
@@ -125,7 +135,7 @@ func printActiveAlarms(w io.Writer, alarms []store.DestinationAlarm) {
 	if len(alarms) == 0 {
 		return
 	}
-	fmt.Fprintf(w, "\n%d destination(s) in alarm — clear with a clean `squirrel verify` or `squirrel verify ack <dest>`:\n",
+	fmt.Fprintf(w, "\n%d destination(s) in alarm — clear with a clean `squirrel verify` or `squirrel verify clear-alarm <dest>`:\n",
 		len(alarms))
 	for _, a := range alarms {
 		fmt.Fprintf(w, "  ALARM %s (%s) since %s, run %d: %s\n",
