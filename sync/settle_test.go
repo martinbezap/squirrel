@@ -259,8 +259,8 @@ func TestALateVersionWithoutAPlaceStays(t *testing.T) {
 	laptop.write(t, late, "a list, saved late")
 	laptop.adds(t, "trips", "no folder")
 
+	laptop.after(t, 2*time.Hour)
 	back := laptop.after(t, 2*time.Hour)
-	back = laptop.after(t, 2*time.Hour)
 
 	if len(back.Fetch.Returned) != 0 || !strings.Contains(stays(back), "trips is no folder here") {
 		t.Errorf("returned = %q, warnings = %q", back.Fetch.Returned, back.Warnings)
