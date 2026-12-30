@@ -650,9 +650,30 @@ func (m *machine) backUp(t *testing.T) (goesBack func()) {
 			t.Fatal(err)
 		}
 		m.store = s
+		m.countPastARestoreOfTheWholeFolder(t, used)
 		for m.latestRun(t) <= used {
 			m.index(t)
 		}
+	}
+}
+
+// countPastARestoreOfTheWholeFolder takes the clock as the run number, as such a
+// restore did when used is far above what this index counts.
+func (m *machine) countPastARestoreOfTheWholeFolder(t *testing.T, used int64) {
+	t.Helper()
+	if used < m.latestRun(t)+1000 {
+		return
+	}
+	v, err := m.store.GetVolumeByName(t.Context(), "pics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := m.store.BeginRestoreRun(t.Context(), v.ID, "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.store.FinishRun(t.Context(), run, store.RunStatusFailed, "only counts on", 0); err != nil {
+		t.Fatal(err)
 	}
 }
 
