@@ -225,11 +225,10 @@ does one in which only the `.DS_Store` of a Mac is left, together with that file
 machine that [ignores that name](/squirrel/reference/configuration/#ignored-names).
 Anything else keeps the folder, also another hidden file.
 
-Before a machine takes a file out of the folder, the hub has to read its own copy in full and find it
-good, and the machine reads its file once more. If the hub has
+Before a machine takes a file out of the folder, the hub has to read its own copy in full
+and find it good, and the machine reads its file once more. If the hub has
 [no good copy](#a-damaged-copy-on-the-hub), or the file here is another version, the file
-stays.
-The sync waits while the hub reads, which takes minutes for a large file. You can use and
+stays. The sync waits while the hub reads, which takes minutes for a large file. You can use and
 index the folder meanwhile.
 
 - **An edit is stronger than a deletion.** When one laptop edits a file that another one
@@ -385,7 +384,7 @@ disk behind a live agent would. Either way the receiver keeps every upload it
 verified on the way in, so the next run picks up where this one stopped rather
 than starting over.
 
-Both ends must speak the same peer-sync protocol, which is v7. A node that speaks
+Both ends must speak the same version of the peer-sync protocol. A node that speaks
 another is refused, so install the same version of squirrel on all machines.
 
 ## A new address, or a new machine
