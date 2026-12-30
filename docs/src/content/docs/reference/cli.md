@@ -890,10 +890,11 @@ squirrel restore --whole-computer --from <destination>
 
 Without a path it brings back every path the index records as `present` or
 `offloaded`. With paths it brings back [only those files and
-folders](/squirrel/guides/restore/#single-files-and-folders). A folder that still
-holds files needs `--in-place`, also to bring back one file. A file indexed as
-`missing` comes back when its own path is named, and a path with no file to
-restore writes nothing. See [Restoring](/squirrel/guides/restore/).
+folders](/squirrel/guides/restore/#single-files-and-folders), and replaces nothing
+without `--in-place`. A restore of a whole folder that holds files needs the flag
+too. A file indexed as `missing` comes back when its own path is named, and a path
+with no file to restore writes nothing. See
+[Restoring](/squirrel/guides/restore/).
 A [missing or empty folder](/squirrel/guides/restore/#a-missing-or-empty-folder)
 is created and claimed first; one that holds files without a `.squirrel-volume`
 marker is refused.
@@ -924,11 +925,11 @@ content is named as failed, also by `--dry-run`, and the restore ends `partial`.
 | `--from` | the volume's only `sync_to` entry | A destination, or a machine under `[nodes]`, to pull from. `--whole-computer` requires it and takes a destination only: bring a folder back from a machine without that flag. |
 | `--to` | volume's declared path | Local target path. No file of another folder is replaced. |
 | `--dry-run` | `false` | Preview what the restore would fetch without transferring. |
-| `--in-place` | `false` | Permit restore against a non-empty live path. |
+| `--in-place` | `false` | Replace files in the volume's folder. Needed to restore a whole folder that holds files. |
 | `--whole-computer` | `false` | [Restore a whole computer](#restoring-a-whole-computer). |
 | `--snapshot` | newest found | With `--whole-computer`: index snapshot filename to install, also one an older version wrote. Run without it to list what is there. |
 | `--execute` | `false` | With `--whole-computer`: carry out the plan instead of only describing it. |
-| `--yes` | `false` | With `--whole-computer`: answer every phase confirmation with yes, for a rehearsed restore. Without it each question takes one line of standard input, and a missing answer stops the restore. |
+| `--yes` | `false` | With `--whole-computer`: answer every phase confirmation with yes, for a rehearsed restore. Without it each question takes one line of standard input. Anything typed other than a yes stops the restore as a success, and a missing answer ends it with an error. |
 | `--force` | `false` | With `--whole-computer`: install the index although the new one forgets files it records as offloaded, or although that can't be checked. Another process that has the index open still refuses it. |
 
 Flags that don't fit together are refused before anything is read: with

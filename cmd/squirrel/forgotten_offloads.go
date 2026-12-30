@@ -45,7 +45,7 @@ func guardFreedFiles(cmd *cobra.Command, cfg *config.Config, plan wholeComputerP
 			"and the one on disk moves to " + sync.RestoreHistoryDirName + "/.\n"
 	}
 	fmt.Fprintf(out, "%sThe replaced index is kept beside the new one.\n", list)
-	return confirmPhase(cmd, opts, "replace the index with one that forgets these files?"), nil
+	return confirmPhase(cmd, opts, "replace the index with one that forgets these files?", "nothing has changed")
 }
 
 // guardRestore refuses to put the index at next in place of the one at live when
