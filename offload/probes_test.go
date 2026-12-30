@@ -11,6 +11,7 @@ import (
 
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/store"
+	"github.com/mbertschler/squirrel/syncproto"
 )
 
 // probeFolders lists the probe folders under root, by their folder.
@@ -84,6 +85,46 @@ func TestOffloadMarksTheFolderWhileItLooksAtSFTP(t *testing.T) {
 			}
 			if entries, err := os.ReadDir(filepath.Join(root, "sub")); err != nil || len(entries) != 1 {
 				t.Errorf("sub holds %v, %v; want a.txt alone", entries, err)
+			}
+		})
+	}
+}
+
+// TestNoEmptyFolderForATargetThatGaveNoAnswer: once a target stayed silent the
+// later batches need no folder that takes an empty one, and are refused like
+// the first.
+func TestNoEmptyFolderForATargetThatGaveNoAnswer(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes to every directory")
+	}
+	for _, kind := range []string{"destination", "node"} {
+		t.Run(kind, func(t *testing.T) {
+			batchesOf(t, 1)
+			s, root := pushedToT1(t, "a", "b")
+			silent := func() error {
+				t.Cleanup(func() { _ = os.Chmod(root, 0o755) })
+				if err := os.Chmod(root, 0o500); err != nil {
+					t.Fatal(err)
+				}
+				return errors.New("gone")
+			}
+			opts := requireT1(map[string]AskHeld{"t1": func(context.Context, syncproto.HeldRequest) ([]syncproto.HeldAnswer, error) {
+				return nil, silent()
+			}})
+			if kind == "destination" {
+				dest := pushNativeMirror(t, s, root, t.TempDir())
+				dest.Type = "sftp"
+				opts = Options{Name: volName, Paths: []string{"."}, Require: []string{"usb"},
+					RequireDests: map[string]*config.Destination{"usb": dest},
+					Looks: map[string]Look{"usb": func(context.Context, string, string, [][]store.Proof) ([]error, error) {
+						return nil, silent()
+					}}}
+			}
+
+			rep, err := Offload(context.Background(), s, root, opts)
+
+			if err != nil || rep.NotDurable != 2 || len(rep.Blocked) != 1 {
+				t.Fatalf("report = %+v, err = %v; want both files refused for one reason", rep.Blocked, err)
 			}
 		})
 	}

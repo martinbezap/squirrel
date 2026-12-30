@@ -55,6 +55,12 @@ func (a *asker) refusals(ctx context.Context, rows []store.FileRow) ([][]Failure
 		return out, nil
 	}
 	for _, target := range a.gate.require {
+		if f, away := a.silent[target]; away {
+			for _, i := range unrefused(target, out) {
+				out[i] = append(out[i], f)
+			}
+			continue
+		}
 		ask := a.confirm
 		if a.gate.dests[target] != nil {
 			ask = a.look
@@ -170,12 +176,9 @@ func (a *asker) confirm(ctx context.Context, target string, rows []store.FileRow
 }
 
 // heard returns what target answered about files of them, or the refusal that
-// stands for all of them when there is no answer. A cancelled command returns
-// the error.
+// stands for all of them when there is no answer, and then for every later
+// file. A cancelled command returns the error.
 func heard[T any](ctx context.Context, a *asker, target string, files int, refusal func(string, error) Failure, ask func() ([]T, error)) ([]T, *Failure, error) {
-	if f, ok := a.silent[target]; ok {
-		return nil, &f, nil
-	}
 	answers, err := ask()
 	if err == nil && len(answers) != files {
 		err = fmt.Errorf("%d answers for %d files", len(answers), files)
