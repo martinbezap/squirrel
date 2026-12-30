@@ -958,9 +958,8 @@ func collectConflicts(sess *peerSession) []syncproto.ConflictDetail {
 // When the by-path lookup misses, the dedup branch consults the
 // blake3-wide index (volume-scoped): a hit yields CopyFromExisting,
 // satisfied locally by the pre-stage io.Copy; a miss falls back to
-// Transfer. The dedup branch is skipped entirely when the session's
-// strategy is "off" (initiator opted out). A conflict whose incoming version
-// this machine has already replaced once is an old copy: Behind.
+// Transfer. A conflict whose incoming version this machine has already
+// replaced once is an old copy: Behind.
 func (r *peerSyncRouter) classify(ctx context.Context, sess *peerSession, relPath string, entry *sessionEntry) (string, error) {
 	existing, err := r.srv.store.GetByPath(ctx, sess.volumeID, relPath)
 	liveFound := err == nil && existing.Status == store.StatusPresent
