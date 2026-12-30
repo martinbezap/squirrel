@@ -29,7 +29,7 @@ func (f *nativeContentFixture) restoreCountingFetches(t *testing.T, target strin
 	fetched := map[string]int{}
 	ar := &archiveRestore{
 		store: f.store, tr: tr, names: names, vol: f.pair.Volume, dest: dest, volID: f.volumeID(t),
-		placer: newRestorePlacer(f.pair.Volume, 0, false, RestoreOptions{ToPath: target}),
+		placer: newRestorePlacer(f.pair.Volume, restoreRun{}, RestoreOptions{ToPath: target}),
 		fetchTo: func(ctx context.Context, name, localPath string, limit int64) error {
 			fetched[path.Dir(name)]++
 			return fetch(ctx, name, localPath, limit)
