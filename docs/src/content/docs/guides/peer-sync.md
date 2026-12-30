@@ -75,9 +75,24 @@ for the newer files of the folder: close the program, or name the file in `mutab
 A machine replaces its unchanged copy of an archived file only when the hub answers that
 it still has that version, in its history or at another name, as after
 [a new version](#a-new-version-of-a-file-in-an-archive). Without that answer the file
-here stays as it is, and the report says why. So after a change to a file on the hub's own
-disk, the other machines keep their copy, and their syncs end **partial** with the file as
-`behind`.
+here stays as it is, and the report says why.
+
+Change an archived file on a laptop, not on the hub. Where the hub's file was changed on
+its own disk, the hub has lost the original there, and no sync brings it back:
+
+- A machine with the original keeps it. Each of its syncs downloads the changed file and
+  leaves it, names the file as `left on hub` and `behind`, and ends **partial**, which
+  counts for nothing with [`offload`](/squirrel/guides/offloading/).
+- A machine where you edited the file keeps your version beside it and takes the changed
+  one. Where you removed it, the changed one comes, though `squirrel index` said that the
+  sync brings the original back.
+- A new machine takes the changed version.
+- To end this, give the changed file another name on the hub and run `squirrel index`
+  there. The next sync of a machine with the original puts it back on the hub, and every
+  machine gets the changed version under its new name.
+
+The same happens where the hub's history copy of a replaced original is damaged. There,
+give your own copy of the original another name.
 
 ## New files and edits come here first
 
