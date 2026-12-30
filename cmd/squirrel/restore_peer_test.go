@@ -456,7 +456,7 @@ func TestCLIRestoreFromAMachineRefusesAHostileList(t *testing.T) {
 	}
 }
 
-// TestCLIRebuiltLaptop runs the commands of the recovery guide for a laptop
+// TestCLIRebuiltLaptop runs the commands of the disaster runbooks for a laptop
 // which lost its index and its folder, and which is set up again under its old
 // name.
 func TestCLIRebuiltLaptop(t *testing.T) {
@@ -521,8 +521,8 @@ func indexedRunIDs(t *testing.T, db string) []int64 {
 	return ids
 }
 
-// recoverable sets up the laptop with a destination beside its hub.
-func recoverable(t *testing.T, layout string) *laptopAndHub {
+// withBackup sets up the laptop with a destination beside its hub.
+func withBackup(t *testing.T, layout string) *laptopAndHub {
 	t.Helper()
 	m := newLaptopAndHub(t)
 	dest := filepath.Join(m.root, "dest")
@@ -544,13 +544,13 @@ func (m *laptopAndHub) loseTheLaptop() {
 	}
 }
 
-// TestCLISyncAfterARecoveryFromAnOlderCopy follows recover's output: the hub
-// gives the newer version and the file the recovered index has never heard of,
+// TestCLISyncAfterAWholeRestoreFromAnOlderCopy follows the output of a whole-computer restore: the hub
+// gives the newer version and the file the restored index has never heard of,
 // and the first sync to each target works and leaves nothing older on the hub.
-func TestCLISyncAfterARecoveryFromAnOlderCopy(t *testing.T) {
+func TestCLISyncAfterAWholeRestoreFromAnOlderCopy(t *testing.T) {
 	for _, layout := range []string{"mirror", "packed"} {
 		t.Run(layout, func(t *testing.T) {
-			m := recoverable(t, layout)
+			m := withBackup(t, layout)
 			m.lap("sync", "pics", "--to", "backup")
 			newer := map[string]string{"a.txt": "version two", "new.txt": "new since the copy"}
 			writeTree(t, m.pics, newer)
@@ -563,7 +563,7 @@ func TestCLISyncAfterARecoveryFromAnOlderCopy(t *testing.T) {
 			out := m.lap("restore", "--whole-computer", "--from", "backup", "--execute", "--yes")
 			wantContains(t, out, "`squirrel restore pics --from hub --in-place`, `squirrel index pics`, then `squirrel sync --to hub`")
 			if strings.Contains(out, "would move backwards") {
-				t.Errorf("recover still advises to run the sync again:\n%s", out)
+				t.Errorf("the restore still advises to run the sync again:\n%s", out)
 			}
 			m.lap("restore", "pics", "--from", "hub", "--in-place")
 			got := readFiles(t, m.pics)
@@ -585,11 +585,11 @@ func TestCLISyncAfterARecoveryFromAnOlderCopy(t *testing.T) {
 	}
 }
 
-// TestCLIRestoreAfterARecoveryFromACopyMadeBeforeTheFirstSyncToTheHubWarns pins
+// TestCLIRestoreAfterAWholeRestoreFromACopyMadeBeforeTheFirstSyncToTheHubWarns pins
 // that such a copy takes no version from the hub over its own: the restore names
 // what it leaves there.
-func TestCLIRestoreAfterARecoveryFromACopyMadeBeforeTheFirstSyncToTheHubWarns(t *testing.T) {
-	m := recoverable(t, "mirror")
+func TestCLIRestoreAfterAWholeRestoreFromACopyMadeBeforeTheFirstSyncToTheHubWarns(t *testing.T) {
+	m := withBackup(t, "mirror")
 	writeTree(t, m.pics, map[string]string{"a.txt": "version two", "new.txt": "new since the copy"})
 	m.lap("index", "pics")
 	m.lap("sync", "pics", "--to", "hub")
@@ -604,7 +604,7 @@ func TestCLIRestoreAfterARecoveryFromACopyMadeBeforeTheFirstSyncToTheHubWarns(t 
 }
 
 func TestCLIPackedPushAfterAnOlderSnapshot(t *testing.T) {
-	m := recoverable(t, "packed")
+	m := withBackup(t, "packed")
 	older := newestSnapshot(t, filepath.Join(m.root, "dest"))
 	for i := range 6 {
 		writeTree(t, m.pics, map[string]string{fmt.Sprintf("later-%d.txt", i): fmt.Sprintf("file %d", i)})
@@ -616,7 +616,7 @@ func TestCLIPackedPushAfterAnOlderSnapshot(t *testing.T) {
 	m.lap("restore", "--whole-computer", "--from", "backup", "--snapshot", older, "--execute", "--yes")
 	m.lap("index", "pics")
 	for i := range 3 {
-		writeTree(t, m.pics, map[string]string{fmt.Sprintf("after-%d.txt", i): fmt.Sprintf("written after the recovery %d", i)})
+		writeTree(t, m.pics, map[string]string{fmt.Sprintf("after-%d.txt", i): fmt.Sprintf("written after the restore %d", i)})
 		m.lap("index", "pics")
 		wantContains(t, m.lap("sync", "pics", "--to", "backup"), "status=success")
 	}

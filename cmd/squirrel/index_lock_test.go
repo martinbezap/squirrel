@@ -24,7 +24,7 @@ import (
 
 const (
 	indexOpen          = "another squirrel process has this index open: stop the agent, close the dashboard and the terminal interface, wait for or end any other command, then run this command again"
-	indexBeingReplaced = "a db restore or a recover replaces this index: wait until it has ended, then run this command again"
+	indexBeingReplaced = "a db restore or a whole-computer restore replaces this index: wait until it has ended, then run this command again"
 )
 
 // heldOffload is an offload of the whole folder docs that stops at its first look at a

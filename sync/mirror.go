@@ -156,7 +156,7 @@ func (h *mirrorHandler) firstPush(ctx context.Context, volumeID int64) error {
 			"Or, when no other machine syncs there any more, move everything in %s/ except %s, hidden folders too, to another place, then run `squirrel sync %s --to %s` again: %w",
 			refused, h.vol.Name, h.dest.Name, h.vol.Name, h.where(h.volumeDir()), volmark.MarkerName, h.vol.Name, h.dest.Name, ErrRefused)
 	}
-	return fmt.Errorf("%s: if squirrel wrote it, recover this index from it with `squirrel restore --whole-computer --from %s`; otherwise point the destination at a fresh root, or move everything in %s/ except its %s away: %w",
+	return fmt.Errorf("%s: if squirrel wrote it, restore this index from it with `squirrel restore --whole-computer --from %s`; otherwise point the destination at a fresh root, or move everything in %s/ except its %s away: %w",
 		refused, h.dest.Name, h.vol.Name, volmark.MarkerName, ErrRefused)
 }
 

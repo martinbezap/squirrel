@@ -36,7 +36,7 @@ func TestMirrorRefusesATreeItHasNoRecordOf(t *testing.T) {
 			for _, dryRun := range []bool{true, false} {
 				_, err := f.push(t, Options{DryRun: dryRun})
 				if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "squirrel restore --whole-computer --from usb") {
-					t.Fatalf("push (dry run %v) = %v, want a refusal pointing at recover", dryRun, err)
+					t.Fatalf("push (dry run %v) = %v, want a refusal pointing at restore --whole-computer", dryRun, err)
 				}
 			}
 			if _, _, err := f.store.ResetDestination(t.Context(), "usb"); err != nil {
@@ -68,7 +68,7 @@ func TestMirrorRefusesATreeItHasNoRecordOf(t *testing.T) {
 }
 
 // TestMirrorRefusalNamesAWayOutBesideRecordedUploads: where the index already
-// records uploads to the destination, a recovery from it installs that same
+// records uploads to the destination, a whole-computer restore from it installs that same
 // index again, so the refusal names another root or an emptied folder.
 func TestMirrorRefusalNamesAWayOutBesideRecordedUploads(t *testing.T) {
 	for _, b := range mirrorBackends {

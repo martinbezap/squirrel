@@ -193,7 +193,7 @@ func TestConfigFromTheEnvironmentIsNamed(t *testing.T) {
 	}
 }
 
-func TestRecoverRefusesAConfigWithoutDBBeforeItAsks(t *testing.T) {
+func TestWholeRestoreRefusesAConfigWithoutDBBeforeItAsks(t *testing.T) {
 	f := writeSyncFixture(t)
 	writeTestFile(t, filepath.Join(f.volumeDir, "a.txt"), "alpha")
 	runCLI(t, "--config", f.configPath, "index", f.volumeName)
@@ -213,7 +213,7 @@ func TestRecoverRefusesAConfigWithoutDBBeforeItAsks(t *testing.T) {
 	}
 	for _, early := range []string{"index snapshots found", "[y/N]", "fetching"} {
 		if strings.Contains(out, early) {
-			t.Errorf("recover went as far as %q:\n%s", early, out)
+			t.Errorf("the restore went as far as %q:\n%s", early, out)
 		}
 	}
 	wantNoDefaultIndex(t, home)

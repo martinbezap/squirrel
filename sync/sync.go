@@ -591,7 +591,7 @@ func (p Pair) IsNode() bool { return p.Node != nil }
 
 // RestoreOptions shape one Restore invocation. ToPath overrides the local
 // target directory; when empty, the volume's declared path is used. The
-// override is for "pull a recovery copy somewhere else": a restore into a
+// override is for "pull a copy somewhere else": a restore into a
 // directory other than the volume's replaces no file there.
 type RestoreOptions struct {
 	ToPath string

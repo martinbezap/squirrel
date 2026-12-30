@@ -7,11 +7,11 @@ import (
 	"time"
 )
 
-// TestRecoveriesCountOnPastTheClock: the run of a recovery gets at least the
-// current time in seconds, so a second recovery from the same old copy gets a
+// TestIndexRestoresCountOnPastTheClock: the run of an index restore gets at least the
+// current time in seconds, so a second restore from the same old copy gets a
 // higher number than the first, and later runs count on from there: no number of
 // a lost run comes round again.
-func TestRecoveriesCountOnPastTheClock(t *testing.T) {
+func TestIndexRestoresCountOnPastTheClock(t *testing.T) {
 	ctx := context.Background()
 	snapshot := filepath.Join(t.TempDir(), "snapshot.db")
 	s, err := Open(snapshot)
@@ -39,7 +39,7 @@ func TestRecoveriesCountOnPastTheClock(t *testing.T) {
 	second := install()
 
 	if first < start || second <= first {
-		t.Errorf("recoveries started at %d got runs %d and %d", start, first, second)
+		t.Errorf("index restores started at %d got runs %d and %d", start, first, second)
 	}
 }
 

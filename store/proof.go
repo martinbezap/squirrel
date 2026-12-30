@@ -16,7 +16,7 @@ var withdrawProof = []string{
 	`UPDATE remote_paths SET verified_at_ns = NULL`,
 }
 
-// reopenLosses puts the run of a recovery, which no verify pass reported, on
+// reopenLosses puts the run of an index restore, which no verify pass reported, on
 // every loss on record, drops its acknowledgement and ends every tombstone: a
 // copy can have come back and been lost again after the snapshot.
 var reopenLosses = []string{
@@ -30,8 +30,8 @@ var reopenLosses = []string{
 // PrepareSnapshotInstall writes the index snapshot at snapshot to path, a new
 // file, and readies it to be the live index: the copy is brought up to
 // SchemaVersion, the proof about every target and every acknowledgement of a
-// loss are withdrawn in all volumes, and note is recorded as the run of a
-// recovery, whose id it returns. Every loss on record takes that run, so the next
+// loss are withdrawn in all volumes, and note is recorded as the run of the
+// index restore, whose id it returns. Every loss on record takes that run, so the next
 // verify names it. The records, their checksums, their losses and the earlier
 // runs stay. A push to a peer or a verify pass over a destination sets the times
 // again.

@@ -624,10 +624,10 @@ func TestNativeContentRestore(t *testing.T) {
 	}
 }
 
-// TestNativeContentRideAlongAndRecover: a native content push rides the
-// index snapshot along through the transport, and recover's discovery lists
+// TestNativeContentRideAlongAndDiscover: a native content push rides the
+// index snapshot along through the transport, and the discovery of a whole-computer restore lists
 // and fetches it.
-func TestNativeContentRideAlongAndRecover(t *testing.T) {
+func TestNativeContentRideAlongAndDiscover(t *testing.T) {
 	for _, b := range contentBackends {
 		t.Run(b.name, func(t *testing.T) {
 			f := setupNativeContentFixture(t, b, "1B")

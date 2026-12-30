@@ -29,10 +29,10 @@ type wholeComputerOptions struct {
 	Force    bool
 }
 
-// recoverPlan is what discovery found and what it implies — assembled
+// wholeComputerPlan is what discovery found and what it implies — assembled
 // before anything is touched, so the operator reads the whole sequence
 // before agreeing to its first step.
-type recoverPlan struct {
+type wholeComputerPlan struct {
 	dest      *config.Destination
 	volumes   []string
 	snapshots []sync.IndexSnapshot
@@ -57,60 +57,60 @@ func runWholeComputerRestore(cmd *cobra.Command, opts wholeComputerOptions) erro
 		return fmt.Errorf("--from is required: name the destination that holds this machine's index snapshots (one of %s)",
 			strings.Join(destinationNames(cfg), ", "))
 	}
-	plan, err := discoverRecovery(cmd, cfg, opts)
+	plan, err := planWholeComputerRestore(cmd, cfg, opts)
 	if err != nil {
 		return err
 	}
 	out := cmd.OutOrStdout()
-	printRecoveryPlan(out, cfg, plan, opts)
+	printWholeComputerPlan(out, cfg, plan, opts)
 	if !opts.Execute {
 		fmt.Fprintf(out, "\nNothing has been touched. Re-run with --execute to begin, "+
 			"confirming each phase as it comes.\n")
 		return nil
 	}
-	return executeRecovery(cmd, cfg, plan, opts)
+	return executeWholeComputerRestore(cmd, cfg, plan, opts)
 }
 
-// discoverRecovery answers "what is recoverable, and from where" without
+// planWholeComputerRestore answers "what can be restored, and from where" without
 // touching anything. It is the phase the issue asks for first and the one
 // an operator may legitimately run alone, repeatedly, while deciding.
-func discoverRecovery(cmd *cobra.Command, cfg *config.Config, opts wholeComputerOptions) (recoverPlan, error) {
+func planWholeComputerRestore(cmd *cobra.Command, cfg *config.Config, opts wholeComputerOptions) (wholeComputerPlan, error) {
 	dest, ok := cfg.Destinations[opts.From]
 	if !ok {
 		if _, isNode := cfg.Nodes[opts.From]; isNode {
-			return recoverPlan{}, fmt.Errorf("%q is a machine, not a destination: `recover` installs an index from a destination. "+
-				"To bring a folder's files back from it, run `squirrel restore <folder> --from %s --in-place` — see the recovery guide", opts.From, opts.From)
+			return wholeComputerPlan{}, fmt.Errorf("%q is a machine, not a destination: `restore --whole-computer` installs an index from a destination. "+
+				"To bring a folder's files back from it, run `squirrel restore <folder> --from %s --in-place` — see the disaster runbooks", opts.From, opts.From)
 		}
-		return recoverPlan{}, fmt.Errorf("unknown destination %q (declared: %s)",
+		return wholeComputerPlan{}, fmt.Errorf("unknown destination %q (declared: %s)",
 			opts.From, strings.Join(destinationNames(cfg), ", "))
 	}
-	plan := recoverPlan{dest: dest, volumes: volumesSyncingTo(cfg, opts.From), peers: nodeNames(cfg)}
+	plan := wholeComputerPlan{dest: dest, volumes: volumesSyncingTo(cfg, opts.From), peers: nodeNames(cfg)}
 	if len(plan.volumes) == 0 {
-		return recoverPlan{}, fmt.Errorf("no volume in %s declares sync_to = [… %q …], so this destination holds nothing for this machine",
+		return wholeComputerPlan{}, fmt.Errorf("no volume in %s declares sync_to = [… %q …], so this destination holds nothing for this machine",
 			cfg.Path, opts.From)
 	}
 
 	var err error
 	plan.snapshots, err = sync.DiscoverIndexSnapshots(cmd.Context(), dest, plan.volumes)
 	if err != nil {
-		return recoverPlan{}, err
+		return wholeComputerPlan{}, err
 	}
 	plan.chosen, err = chooseSnapshot(plan.snapshots, opts.Snapshot, dest.Name)
 	if err != nil {
-		return recoverPlan{}, err
+		return wholeComputerPlan{}, err
 	}
 	return plan, nil
 }
 
 // chooseSnapshot picks the snapshot to install: the operator's if they
 // named one, otherwise the newest. An empty listing is a hard stop with the
-// reason spelled out, because "no snapshots" during a recovery is the one
+// reason spelled out, because "no snapshots" after a lost computer is the one
 // answer an operator must not have to infer from a blank section.
 func chooseSnapshot(snaps []sync.IndexSnapshot, want, destName string) (sync.IndexSnapshot, error) {
 	if len(snaps) == 0 {
 		return sync.IndexSnapshot{}, fmt.Errorf("no index snapshots found under %s — this destination carries bytes but no catalog, "+
 			"so the volumes can still be restored by hand with `squirrel restore` once an index exists, "+
-			"but there is nothing here to recover the index from. On an encrypted destination a wrong key file looks the same", destName)
+			"but there is nothing here to restore the index from. On an encrypted destination a wrong key file looks the same", destName)
 	}
 	if want == "" {
 		return snaps[0], nil
@@ -123,11 +123,11 @@ func chooseSnapshot(snaps []sync.IndexSnapshot, want, destName string) (sync.Ind
 	return sync.IndexSnapshot{}, fmt.Errorf("snapshot %q not found on %s; run without --snapshot to list what is there", want, destName)
 }
 
-// printRecoveryPlan states what was found and what each phase will do
+// printWholeComputerPlan states what was found and what each phase will do
 // before any of it happens.
-func printRecoveryPlan(out io.Writer, cfg *config.Config, plan recoverPlan, opts wholeComputerOptions) {
+func printWholeComputerPlan(out io.Writer, cfg *config.Config, plan wholeComputerPlan, opts wholeComputerOptions) {
 	now := time.Now()
-	fmt.Fprintf(out, "recovering from destination %s (%s)\n\n", plan.dest.Name, plan.dest.Type)
+	fmt.Fprintf(out, "whole-computer restore from destination %s (%s)\n\n", plan.dest.Name, plan.dest.Type)
 
 	fmt.Fprintf(out, "index snapshots found (%d):\n", len(plan.snapshots))
 	for _, s := range plan.snapshots {
@@ -238,10 +238,10 @@ func destinationRenewals(cfg *config.Config) (lines []string, mirrored bool) {
 	return lines, mirrored
 }
 
-// printLeftOutVolumes names each configured volume the recovery leaves alone
+// printLeftOutVolumes names each configured volume the restore leaves alone
 // and whose folder is not on this machine yet, with the command that brings it
 // back.
-func printLeftOutVolumes(out io.Writer, cfg *config.Config, plan recoverPlan) {
+func printLeftOutVolumes(out io.Writer, cfg *config.Config, plan wholeComputerPlan) {
 	var lines []string
 	for _, name := range sortedKeys(cfg.Volumes) {
 		vol := cfg.Volumes[name]
@@ -252,7 +252,7 @@ func printLeftOutVolumes(out io.Writer, cfg *config.Config, plan recoverPlan) {
 	}
 	if len(lines) > 0 {
 		fmt.Fprintf(out, "\nnot restored, because they don't sync to %s.\n"+
-			"Run these right after this recovery, before you index, sync or offload anything. Each `recover` replaces the index:\n%s",
+			"Run these right after this restore, before you index, sync or offload anything. Each `restore --whole-computer` replaces the index:\n%s",
 			plan.dest.Name, strings.Join(lines, ""))
 	}
 }
@@ -274,7 +274,7 @@ func howToRestore(cfg *config.Config, vol *config.Volume) string {
 	if len(vol.SyncTo) == 0 {
 		return "it syncs nowhere"
 	}
-	return fmt.Sprintf("it syncs to %s, which `squirrel recover` can't read — see the recovery guide", strings.Join(vol.SyncTo, ", "))
+	return fmt.Sprintf("it syncs to %s, which `squirrel restore --whole-computer` can't read — see the disaster runbooks", strings.Join(vol.SyncTo, ", "))
 }
 
 // snapshotAge renders a snapshot's age, or says plainly that the filename
@@ -287,22 +287,22 @@ func snapshotAge(s sync.IndexSnapshot, now time.Time) string {
 	return status.HumanAge(age) + " old"
 }
 
-// executeRecovery runs the phases, each behind its own confirmation, and
+// executeWholeComputerRestore runs the phases, each behind its own confirmation, and
 // stops after a phase that was refused or failed.
 // A declined phase ends the run: each phase reports whether it went ahead,
 // and a false stops the sequence where it stands. Continuing past a "no"
 // would restore volumes against an index that was never installed, and
-// would claim "recovery complete" over work the operator declined — the
-// half-recovery this verb exists to prevent. Declining is not an error, so
+// would claim "restore complete" over work the operator declined — the
+// half-restore this mode exists to prevent. Declining is not an error, so
 // the command still exits 0.
-func executeRecovery(cmd *cobra.Command, cfg *config.Config, plan recoverPlan, opts wholeComputerOptions) error {
+func executeWholeComputerRestore(cmd *cobra.Command, cfg *config.Config, plan wholeComputerPlan, opts wholeComputerOptions) error {
 	out := cmd.OutOrStdout()
-	written, proceeded, err := recoverIndexPhase(cmd, cfg, plan, opts)
+	written, proceeded, err := installIndexPhase(cmd, cfg, plan, opts)
 	if err != nil || !proceeded {
 		return err
 	}
 	defer printAfterInstall(out, cfg, written)
-	proceeded, err = recoverVolumesPhase(cmd, cfg, plan, opts)
+	proceeded, err = restoreVolumesPhase(cmd, cfg, plan, opts)
 	if err != nil || !proceeded {
 		return err
 	}
@@ -312,9 +312,9 @@ func executeRecovery(cmd *cobra.Command, cfg *config.Config, plan recoverPlan, o
 	return nil
 }
 
-// printCompletion closes a recovery, and names what stays closed when the
+// printCompletion closes a whole-computer restore, and names what stays closed when the
 // key file is older than the destination's newest index snapshot.
-func printCompletion(cmd *cobra.Command, plan recoverPlan) {
+func printCompletion(cmd *cobra.Command, plan wholeComputerPlan) {
 	out := cmd.OutOrStdout()
 	newest := plan.snapshots[0]
 	opens, err := sync.KeyFileOpensSnapshot(cmd.Context(), plan.dest, newest)
@@ -322,18 +322,18 @@ func printCompletion(cmd *cobra.Command, plan recoverPlan) {
 	case err != nil:
 		fmt.Fprintf(cmd.ErrOrStderr(), "warning: could not check that the key file opens the newest index snapshot: %v\n", err)
 	case !opens:
-		fmt.Fprintf(out, "\nrecovery complete as far as the key file reaches: no key in %s opens the newest index snapshot, %s. "+
+		fmt.Fprintf(out, "\nrestore complete as far as the key file reaches: no key in %s opens the newest index snapshot, %s. "+
 			"Files written with a newer key stay closed, and files added after the installed snapshot are missing from the index. "+
-			"Before you sync, copy the newer key into the key file from a kit that holds it and run recover again.\n",
+			"Before you sync, copy the newer key into the key file from a kit that holds it and run the same command again.\n",
 			plan.dest.KeyFile, newest.Name)
 		return
 	}
-	fmt.Fprintf(out, "\nrecovery complete. `squirrel status` now answers for this machine again.\n")
+	fmt.Fprintf(out, "\nrestore complete. `squirrel status` now answers for this machine again.\n")
 }
 
-// recoverIndexPhase fetches the chosen snapshot and installs it as the live
+// installIndexPhase fetches the chosen snapshot and installs it as the live
 // index. It returns the index version the snapshot was written at.
-func recoverIndexPhase(cmd *cobra.Command, cfg *config.Config, plan recoverPlan, opts wholeComputerOptions) (int, bool, error) {
+func installIndexPhase(cmd *cobra.Command, cfg *config.Config, plan wholeComputerPlan, opts wholeComputerOptions) (int, bool, error) {
 	if !confirmPhase(cmd, opts, fmt.Sprintf(
 		"phase 1: fetch %s and make it this machine's index?", plan.chosen.Name)) {
 		return 0, false, nil
@@ -345,11 +345,11 @@ func recoverIndexPhase(cmd *cobra.Command, cfg *config.Config, plan recoverPlan,
 	}
 	lock, err := lockLiveIndex(cmd, cfg)
 	if err != nil {
-		return 0, false, fmt.Errorf("install recovered index: %w", err)
+		return 0, false, fmt.Errorf("install restored index: %w", err)
 	}
 	defer func() { _ = lock.Close() }()
 	// Fetched beside the live index, on the disk that has to hold it.
-	dir, err := os.MkdirTemp(filepath.Dir(dbPath), "squirrel-recover-")
+	dir, err := os.MkdirTemp(filepath.Dir(dbPath), "squirrel-restore-")
 	if err != nil {
 		return 0, false, fmt.Errorf("create staging directory: %w", err)
 	}
@@ -362,25 +362,25 @@ func recoverIndexPhase(cmd *cobra.Command, cfg *config.Config, plan recoverPlan,
 	}
 	proceed, err := guardFreedFiles(cmd, cfg, plan, opts, dbPath, staged)
 	if err != nil {
-		return 0, false, fmt.Errorf("install recovered index: %w", err)
+		return 0, false, fmt.Errorf("install restored index: %w", err)
 	}
 	if !proceed {
 		return 0, false, nil
 	}
 	// runDBRestore preflights the schema version, withdraws the snapshot's
-	// proof, records the recovery in the index it installs and preserves the
+	// proof, records the restore in the index it installs and preserves the
 	// outgoing one.
 	// Calling it rather than reimplementing is the point of the verb: the guided
 	// flow sequences the mechanisms, it does not fork them.
-	if _, err := runDBRestore(cmd, cfg, staged, recoveryNote(plan), nil); err != nil {
-		return 0, false, fmt.Errorf("install recovered index: %w", err)
+	if _, err := runDBRestore(cmd, cfg, staged, indexSourceNote(plan), nil); err != nil {
+		return 0, false, fmt.Errorf("install restored index: %w", err)
 	}
 	return written, true, nil
 }
 
 // fetchIndexCopy writes the chosen snapshot to path, brought up to date, and
 // returns the index version it was written at.
-func fetchIndexCopy(cmd *cobra.Command, plan recoverPlan, path string) (int, error) {
+func fetchIndexCopy(cmd *cobra.Command, plan wholeComputerPlan, path string) (int, error) {
 	fmt.Fprintf(cmd.OutOrStdout(), "fetching %s …\n", plan.chosen.Name)
 	if err := sync.FetchIndexSnapshot(cmd.Context(), plan.dest, plan.chosen, path); err != nil {
 		return 0, err
@@ -390,14 +390,14 @@ func fetchIndexCopy(cmd *cobra.Command, plan recoverPlan, path string) (int, err
 		err = store.UpgradeIndexCopy(path)
 	}
 	if err != nil {
-		return 0, fmt.Errorf("install recovered index: %w", err)
+		return 0, fmt.Errorf("install restored index: %w", err)
 	}
 	return written, nil
 }
 
-// recoveryNote names the snapshot a recovery installs, where it came from and
+// indexSourceNote names the snapshot a whole-computer restore installs, where it came from and
 // when it was taken: "unknown" when its name carries no time.
-func recoveryNote(plan recoverPlan) string {
+func indexSourceNote(plan wholeComputerPlan) string {
 	takenAt := "unknown"
 	if !plan.chosen.TakenAt.IsZero() {
 		takenAt = plan.chosen.TakenAt.UTC().Format(time.RFC3339)
@@ -406,20 +406,20 @@ func recoveryNote(plan recoverPlan) string {
 		plan.chosen.Name, takenAt, plan.chosen.Volume, plan.dest.Name)
 }
 
-// recoverVolumesPhase restores each volume the destination carries, one
+// restoreVolumesPhase restores each volume the destination carries, one
 // confirmation for the phase rather than one per volume — the operator has
 // already seen the list, and a per-volume prompt on a five-volume hub is
 // ceremony, not consent.
-func recoverVolumesPhase(cmd *cobra.Command, cfg *config.Config, plan recoverPlan, opts wholeComputerOptions) (bool, error) {
+func restoreVolumesPhase(cmd *cobra.Command, cfg *config.Config, plan wholeComputerPlan, opts wholeComputerOptions) (bool, error) {
 	if !confirmPhase(cmd, opts, fmt.Sprintf(
 		"phase 2: restore %d volume(s) from %s into their configured paths?", len(plan.volumes), plan.dest.Name)) {
 		fmt.Fprintf(cmd.OutOrStdout(), "The index is installed and no volume has been restored. "+
-			"To restore them, run recover again. %s.\n", unfinishedRestoreWarning)
+			"To restore them, run the same command again. %s.\n", unfinishedRestoreWarning)
 		return false, nil
 	}
 	if err := claimVolumeFolders(cmd, cfg, plan.volumes); err != nil {
-		return false, fmt.Errorf("%w — recovery stopped here; the index is installed and no volume has been restored. "+
-			"Fix the cause, then run recover again. %s", err, unfinishedRestoreWarning)
+		return false, fmt.Errorf("%w — the restore stopped here; the index is installed and no volume has been restored. "+
+			"Fix the cause, then run the same command again. %s", err, unfinishedRestoreWarning)
 	}
 	// The config was read before the index was replaced; volumes are keyed
 	// by name in both, so the list stays valid across the install.
@@ -432,15 +432,15 @@ func recoverVolumesPhase(cmd *cobra.Command, cfg *config.Config, plan recoverPla
 // restorePlannedVolumes restores every volume it can and reports together the
 // ones that failed and the ones the installed index doesn't know. A cancelled
 // command stops it at once.
-func restorePlannedVolumes(cmd *cobra.Command, cfg *config.Config, plan recoverPlan) error {
+func restorePlannedVolumes(cmd *cobra.Command, cfg *config.Config, plan wholeComputerPlan) error {
 	var failed []error
 	var empty []string
 	for _, name := range plan.volumes {
 		fmt.Fprintf(cmd.OutOrStdout(), "\nrestoring %s …\n", name)
 		rep, err := runRestore(cmd, name, plan.dest.Name, sync.RestoreOptions{InPlace: true})
 		if cancelled := cmd.Context().Err(); cancelled != nil {
-			return fmt.Errorf("restore %s: %w — recovery stopped here; the index is installed. "+
-				"Run recover again. %s", name, cancelled, unfinishedRestoreWarning)
+			return fmt.Errorf("restore %s: %w — the whole-computer restore stopped here; the index is installed. "+
+				"Run the same command again. %s", name, cancelled, unfinishedRestoreWarning)
 		}
 		switch {
 		case err != nil:
@@ -455,7 +455,7 @@ func restorePlannedVolumes(cmd *cobra.Command, cfg *config.Config, plan recoverP
 	}
 	advice := ""
 	if len(failed) > 0 {
-		advice = " Fix the cause, then run recover again. " + unfinishedRestoreWarning
+		advice = " Fix the cause, then run the same command again. " + unfinishedRestoreWarning
 	}
 	if all := append(failed, unknown...); len(all) > 0 {
 		return fmt.Errorf("%w\nevery other volume of the plan is restored; the index is installed.%s", errors.Join(all...), advice)
@@ -473,14 +473,14 @@ func claimVolumeFolders(cmd *cobra.Command, cfg *config.Config, names []string) 
 	for i, name := range names {
 		vols[i] = cfg.Volumes[name]
 	}
-	return sync.ClaimRecoveryFolders(cmd.Context(), s, vols)
+	return sync.ClaimRestoreFolders(cmd.Context(), s, vols)
 }
 
 // printRepairGuidance names the commands that re-establish each peer
 // relationship. It prints rather than runs: pairing writes to both
 // machines' configs and needs the peer reachable and consenting, which is
-// not something a recovery on this side can assume.
-func printRepairGuidance(out io.Writer, cfg *config.Config, plan recoverPlan) {
+// not something a restore on this side can assume.
+func printRepairGuidance(out io.Writer, cfg *config.Config, plan wholeComputerPlan) {
 	if len(plan.peers) == 0 {
 		return
 	}
@@ -497,7 +497,7 @@ func printRepairGuidance(out io.Writer, cfg *config.Config, plan recoverPlan) {
 }
 
 // confirmPhase asks once, on stderr-adjacent stdout, and treats anything
-// but an explicit yes as a stop. --yes answers for a rehearsed recovery;
+// but an explicit yes as a stop. --yes answers for a rehearsed restore;
 // a non-interactive stdin without --yes is a refusal, not an implied yes.
 func confirmPhase(cmd *cobra.Command, opts wholeComputerOptions, question string) bool {
 	out := cmd.OutOrStdout()

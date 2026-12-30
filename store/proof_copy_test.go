@@ -43,7 +43,7 @@ func TestWithdrawalReachesTheFileThatIsInstalled(t *testing.T) {
 		t.Errorf("the installed file holds %d proofs, want none", got)
 	}
 	if got := countRows(t, alone, `SELECT COUNT(*) FROM runs WHERE kind = 'audit'`); got != 1 {
-		t.Errorf("the installed file holds %d recovery runs, want 1", got)
+		t.Errorf("the installed file holds %d index restore runs, want 1", got)
 	}
 }
 

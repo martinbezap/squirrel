@@ -83,10 +83,10 @@ func (m lostMachine) emptyDocs(t *testing.T, missing bool) {
 
 var folderStates = map[string]bool{"missing folder": true, "empty folder": false}
 
-// TestRecoverNamesTheVolumesItLeavesOut: the plan and the end of a recovery
+// TestWholeRestoreNamesTheVolumesItLeavesOut: the plan and the end of a whole-computer restore
 // name each volume that does not sync to the destination, say to run its
 // command first, and the command they give brings the newest files back.
-func TestRecoverNamesTheVolumesItLeavesOut(t *testing.T) {
+func TestWholeRestoreNamesTheVolumesItLeavesOut(t *testing.T) {
 	for _, layout := range []string{"packed", "mirror"} {
 		for state, missing := range folderStates {
 			t.Run(layout+" with "+state, func(t *testing.T) {
@@ -97,9 +97,9 @@ func TestRecoverNamesTheVolumesItLeavesOut(t *testing.T) {
 				}
 
 				plan := runCLI(t, m.args("restore", "--whole-computer", "--from", "backup")...)
-				out := runCLI(t, m.recoverArgs()...)
+				out := runCLI(t, m.wholeRestoreArgs()...)
 				checkLeftOut(t, plan, out,
-					"Run these right after this recovery, before you index, sync or offload anything. Each `recover` replaces the index:",
+					"Run these right after this restore, before you index, sync or offload anything. Each `restore --whole-computer` replaces the index:",
 					"docs: run `squirrel restore --whole-computer --from other --execute`",
 					"scratch: it syncs nowhere",
 					"snapshots: it syncs to vault")
@@ -118,7 +118,7 @@ func TestRecoverNamesTheVolumesItLeavesOut(t *testing.T) {
 
 func checkLeftOut(t *testing.T, plan, out string, lines ...string) {
 	t.Helper()
-	_, ending, _ := strings.Cut(out, "recovery complete")
+	_, ending, _ := strings.Cut(out, "restore complete")
 	for _, want := range lines {
 		if !strings.Contains(plan, want) || !strings.Contains(ending, want) {
 			t.Errorf("want %q in the plan and after the end:\n%s\n%s", want, plan, out)
@@ -357,7 +357,7 @@ func TestRestoreSaysWhyItBroughtNothingBack(t *testing.T) {
 	m.checkRestored(t, "docs")
 }
 
-// oldestSnapshot is the last index snapshot of the volume that `recover` lists.
+// oldestSnapshot is the last index snapshot of the volume that `restore --whole-computer` lists.
 func oldestSnapshot(t *testing.T, m lostMachine, volume string) string {
 	t.Helper()
 	plan := runCLI(t, "--config", m.cfgPath, "restore", "--whole-computer", "--from", "backup")

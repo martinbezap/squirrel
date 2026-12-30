@@ -116,7 +116,7 @@ func (m lostMachine) args(args ...string) []string {
 	return append([]string{"--config", m.cfgPath, "--db", m.newDB}, args...)
 }
 
-func (m lostMachine) recoverArgs() []string {
+func (m lostMachine) wholeRestoreArgs() []string {
 	return m.args("restore", "--whole-computer", "--from", "backup", "--execute", "--yes")
 }
 
@@ -136,11 +136,11 @@ func (m lostMachine) checkTree(t *testing.T, volume, dir string) {
 	}
 }
 
-// TestRecoverOnANewMachine: with only the config, one recover run brings
+// TestWholeRestoreOnANewMachine: with only the config, one run brings
 // back every file of every volume, whether its folder is missing, empty or
 // holding only what a killed write of its marker left, and an index that
 // records each volume's sync, so the next one goes through.
-func TestRecoverOnANewMachine(t *testing.T) {
+func TestWholeRestoreOnANewMachine(t *testing.T) {
 	m := loseMachine(t, "docs", "photos")
 	t.Setenv("TMPDIR", "/nonexistent")
 	if err := os.MkdirAll(m.path("photos"), 0o755); err != nil {
@@ -149,13 +149,13 @@ func TestRecoverOnANewMachine(t *testing.T) {
 	leftover := filepath.Join(m.path("photos"), volmark.TempName)
 	writeTestFile(t, leftover, `{"vol`)
 
-	out := runCLI(t, m.recoverArgs()...)
+	out := runCLI(t, m.wholeRestoreArgs()...)
 
 	if _, err := os.Lstat(leftover); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("the leftover of a killed marker write is still there (err=%v)", err)
 	}
-	if !strings.Contains(out, "recovery complete") {
-		t.Errorf("recovery did not complete:\n%s", out)
+	if !strings.Contains(out, "restore complete") {
+		t.Errorf("restore did not complete:\n%s", out)
 	}
 	for _, v := range m.volumes {
 		m.checkRestored(t, v)
@@ -167,11 +167,11 @@ func TestRecoverOnANewMachine(t *testing.T) {
 	runCLI(t, m.args("sync")...)
 }
 
-// TestRecoverALostMachineFromItsKit: a machine that pushed to an encrypted
+// TestWholeRestoreALostMachineFromItsKit: a machine that pushed to an encrypted
 // destination comes back from the recovery kit, the config and the destination,
 // files written under an older key included, and pushes on. Without the kit
-// the same recovery is refused.
-func TestRecoverALostMachineFromItsKit(t *testing.T) {
+// the same restore is refused.
+func TestWholeRestoreALostMachineFromItsKit(t *testing.T) {
 	m, kit := loseEncryptedMachine(t)
 
 	m.checkRefusedWithoutKit(t)
@@ -179,7 +179,7 @@ func TestRecoverALostMachineFromItsKit(t *testing.T) {
 	if err := os.WriteFile(keys.Path(m.cfgPath), []byte(kit), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	runCLI(t, m.recoverArgs()...)
+	runCLI(t, m.wholeRestoreArgs()...)
 	for _, v := range m.volumes {
 		got := readTree(t, m.path(v))
 		delete(got, volmark.MarkerName)
@@ -237,17 +237,17 @@ func (m lostMachine) checkRefusedWithoutKit(t *testing.T) {
 	config := filepath.Dir(m.cfgPath)
 	root, beside := readTree(t, m.root), readTree(t, config)
 
-	_, err := runCLIExpectErr(t, m.recoverArgs()...)
+	_, err := runCLIExpectErr(t, m.wholeRestoreArgs()...)
 
 	if !strings.Contains(err.Error(), "there is no key file") {
 		t.Errorf("error = %v; want it to ask for the key file", err)
 	}
 	if !maps.Equal(readTree(t, m.root), root) || !maps.Equal(readTree(t, config), beside) {
-		t.Errorf("the refused recovery wrote something")
+		t.Errorf("the refused restore wrote something")
 	}
 }
 
-// checkPushesOn asserts that the recovered index takes a new file, pushes it
+// checkPushesOn asserts that the restored index takes a new file, pushes it
 // and verifies clean.
 func (m lostMachine) checkPushesOn(t *testing.T) {
 	t.Helper()
@@ -259,7 +259,7 @@ func (m lostMachine) checkPushesOn(t *testing.T) {
 	scratch := t.TempDir()
 	runCLI(t, m.args("restore", "docs", "--from", "backup", "--to", scratch)...)
 	if readTree(t, scratch)["after.bin"] != readTree(t, m.path("docs"))["after.bin"] {
-		t.Errorf("the file pushed after the recovery does not come back")
+		t.Errorf("the file pushed after the restore does not come back")
 	}
 }
 
@@ -299,10 +299,10 @@ func readTree(t *testing.T, dir string) map[string]string {
 	return tree
 }
 
-// TestRecoverBringsBackOffloadedFiles: the index a new machine recovers
-// holds files offloaded on the lost one, and recover brings them back like
+// TestWholeRestoreBringsBackOffloadedFiles: the index a new machine restores
+// holds files offloaded on the lost one, and the whole-computer restore brings them back like
 // the rest. "docs" is offloaded whole and "photos" in part.
-func TestRecoverBringsBackOffloadedFiles(t *testing.T) {
+func TestWholeRestoreBringsBackOffloadedFiles(t *testing.T) {
 	for _, tc := range []struct{ name, destSettings string }{
 		{"mirror", ""},
 		{"packed", "layout = \"packed\"\npack_threshold = \"10B\"\n"},
@@ -319,7 +319,7 @@ func TestRecoverBringsBackOffloadedFiles(t *testing.T) {
 				runCLI(t, "--config", m.cfgPath, "sync")
 			}, "docs", "photos")
 
-			runCLI(t, m.recoverArgs()...)
+			runCLI(t, m.wholeRestoreArgs()...)
 
 			for _, v := range m.volumes {
 				m.checkRestored(t, v)
@@ -328,9 +328,9 @@ func TestRecoverBringsBackOffloadedFiles(t *testing.T) {
 	}
 }
 
-// TestRecoverRefusesAnOccupiedFolder: a folder recover may not claim stops
+// TestWholeRestoreRefusesAnOccupiedFolder: a folder the restore may not claim stops
 // phase 2 before any folder is created or any volume restored.
-func TestRecoverRefusesAnOccupiedFolder(t *testing.T) {
+func TestWholeRestoreRefusesAnOccupiedFolder(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		file   string
@@ -347,13 +347,13 @@ func TestRecoverRefusesAnOccupiedFolder(t *testing.T) {
 			}
 			writeTestFile(t, filepath.Join(m.path("photos"), tc.file), tc.body)
 
-			out, err := runCLIExpectErr(t, m.recoverArgs()...)
+			out, err := runCLIExpectErr(t, m.wholeRestoreArgs()...)
 
 			if !strings.Contains(err.Error(), tc.reason) || !strings.Contains(err.Error(), "photos") {
 				t.Errorf("error = %v; want it to name photos and say %q", err, tc.reason)
 			}
 			if !strings.Contains(err.Error(), unfinishedRestoreWarning) {
-				t.Errorf("error = %v; want the warning for an unfinished recovery", err)
+				t.Errorf("error = %v; want the warning for an unfinished restore", err)
 			}
 			if strings.Contains(out, "restoring ") {
 				t.Errorf("a volume was restored before the refusal:\n%s", out)
@@ -377,16 +377,16 @@ func TestRecoverRefusesAnOccupiedFolder(t *testing.T) {
 			if err := os.Remove(filepath.Join(m.path("photos"), tc.file)); err != nil {
 				t.Fatal(err)
 			}
-			runCLI(t, m.recoverArgs()...)
+			runCLI(t, m.wholeRestoreArgs()...)
 			m.checkRestored(t, "docs")
 			m.checkRestored(t, "photos")
 		})
 	}
 }
 
-// TestRecoverDeclinedBeforeTheVolumesWarns: the index is already installed when
-// phase 2 asks, so a run that ends there warns like any unfinished recovery.
-func TestRecoverDeclinedBeforeTheVolumesWarns(t *testing.T) {
+// TestWholeRestoreDeclinedBeforeTheVolumesWarns: the index is already installed when
+// phase 2 asks, so a run that ends there warns like any unfinished restore.
+func TestWholeRestoreDeclinedBeforeTheVolumesWarns(t *testing.T) {
 	for name, answers := range map[string][]string{
 		"no":        {"y\n", "n\n"},
 		"no answer": {"y\n"},
@@ -405,7 +405,7 @@ func TestRecoverDeclinedBeforeTheVolumesWarns(t *testing.T) {
 			}
 
 			if !strings.Contains(out.String(), unfinishedRestoreWarning) {
-				t.Errorf("no warning for an unfinished recovery:\n%s", out.String())
+				t.Errorf("no warning for an unfinished restore:\n%s", out.String())
 			}
 			if _, err := os.Stat(m.path("docs")); !errors.Is(err, fs.ErrNotExist) {
 				t.Errorf("docs was restored without a yes (err=%v)", err)
@@ -426,12 +426,12 @@ func (r *answerReader) Read(p []byte) (int, error) {
 	return n, nil
 }
 
-// TestSecondRecoverFinishesAnInterruptedOne: a volume that cannot be restored,
+// TestSecondWholeRestoreFinishesAnInterruptedOne: a volume that cannot be restored,
 // because its copy is damaged or it was never synced, is named in the error
-// and leaves every other volume restored. Running recover again after the
+// and leaves every other volume restored. Running the restore again after the
 // cause is fixed restores the rest, and keeps a local file that differs from
 // the index in the restore history.
-func TestSecondRecoverFinishesAnInterruptedOne(t *testing.T) {
+func TestSecondWholeRestoreFinishesAnInterruptedOne(t *testing.T) {
 	m := loseMachine(t, "docs", "music", "photos")
 	copyOnDest := filepath.Join(m.dest, "music", "sub", "b.txt")
 	writeTestFile(t, copyOnDest, "damaged")
@@ -441,11 +441,11 @@ func TestSecondRecoverFinishesAnInterruptedOne(t *testing.T) {
 	}
 	writeTestFile(t, m.cfgPath, string(synced)+"\n[volumes.art]\npath = \""+m.path("art")+"\"\nsync_to = [\"backup\"]\n")
 
-	out, err := runCLIExpectErr(t, m.recoverArgs()...)
+	out, err := runCLIExpectErr(t, m.wholeRestoreArgs()...)
 	if !strings.Contains(out, ".squirrel-restore-history/") {
 		t.Errorf("plan does not say where replaced files go:\n%s", out)
 	}
-	for _, want := range []string{"restore art", "restore music", "every other volume of the plan is restored", "run recover again"} {
+	for _, want := range []string{"restore art", "restore music", "every other volume of the plan is restored", "run the same command again"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error = %v; want it to mention %q", err, want)
 		}
@@ -456,14 +456,14 @@ func TestSecondRecoverFinishesAnInterruptedOne(t *testing.T) {
 			t.Errorf("error = %v; %s was restored", err, v)
 		}
 	}
-	if strings.Contains(out, "recovery complete") {
-		t.Errorf("recovery reported complete:\n%s", out)
+	if strings.Contains(out, "restore complete") {
+		t.Errorf("restore reported complete:\n%s", out)
 	}
 
 	writeTestFile(t, m.cfgPath, string(synced))
 	writeTestFile(t, copyOnDest, "music beta")
 	writeTestFile(t, filepath.Join(m.path("docs"), "a.txt"), "edited between the runs")
-	runCLI(t, m.recoverArgs()...)
+	runCLI(t, m.wholeRestoreArgs()...)
 
 	for _, v := range m.volumes {
 		m.checkRestored(t, v)
@@ -492,9 +492,9 @@ func (c cancelOnRestored) Err() error {
 	return c.Context.Err()
 }
 
-// TestInterruptedRecoverStartsNoFurtherVolume: a recover cancelled during a
+// TestInterruptedWholeRestoreStartsNoFurtherVolume: a whole-computer restore cancelled during a
 // volume's restore stops there and says to run it again.
-func TestInterruptedRecoverStartsNoFurtherVolume(t *testing.T) {
+func TestInterruptedWholeRestoreStartsNoFurtherVolume(t *testing.T) {
 	m := loseMachine(t, "docs", "photos")
 	isolateConfig(t)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -503,38 +503,38 @@ func TestInterruptedRecoverStartsNoFurtherVolume(t *testing.T) {
 	root := newRootCmd()
 	root.SetOut(&out)
 	root.SetErr(&out)
-	root.SetArgs(m.recoverArgs())
+	root.SetArgs(m.wholeRestoreArgs())
 
 	err := root.ExecuteContext(cancelOnRestored{ctx, cancel, filepath.Join(m.path("docs"), "a.txt")})
 
-	if err == nil || !strings.Contains(err.Error(), "Run recover again") {
-		t.Errorf("error = %v; want it to say to run recover again", err)
+	if err == nil || !strings.Contains(err.Error(), "Run the same command again") {
+		t.Errorf("error = %v; want it to say to run the same command again", err)
 	}
 	if strings.Contains(out.String(), "restoring photos") {
 		t.Errorf("a later volume was started:\n%s", out.String())
 	}
 }
 
-// TestRepeatedRecoverKeepsEveryReplacedFile: every recover runs against the
+// TestRepeatedWholeRestoreKeepsEveryReplacedFile: every whole-computer restore runs against the
 // same index snapshot, so under the same run number. A repeated one leaves
 // restored files where they are, and each one that replaces a file adds it to
 // the restore history beside the files kept before.
-func TestRepeatedRecoverKeepsEveryReplacedFile(t *testing.T) {
+func TestRepeatedWholeRestoreKeepsEveryReplacedFile(t *testing.T) {
 	for _, layout := range []string{"mirror", "packed"} {
 		t.Run(layout, func(t *testing.T) {
 			m := loseMachineAfter(t, "layout = \""+layout+"\"\n", nil, "docs")
 			history := filepath.Join(m.path("docs"), ".squirrel-restore-history")
 
-			runCLI(t, m.recoverArgs()...)
-			runCLI(t, m.recoverArgs()...)
+			runCLI(t, m.wholeRestoreArgs()...)
+			runCLI(t, m.wholeRestoreArgs()...)
 			if _, err := os.Stat(history); !errors.Is(err, fs.ErrNotExist) {
-				t.Fatalf("a recover of restored files wrote a restore history (err=%v)", err)
+				t.Fatalf("a second restore of restored files wrote a restore history (err=%v)", err)
 			}
 
 			edits := []string{"edit 1", "edit 2", "edit 3"}
 			for _, edit := range edits {
 				writeTestFile(t, filepath.Join(m.path("docs"), "a.txt"), edit)
-				runCLI(t, m.recoverArgs()...)
+				runCLI(t, m.wholeRestoreArgs()...)
 			}
 
 			m.checkRestored(t, "docs")

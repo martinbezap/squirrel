@@ -18,9 +18,9 @@ type VerifyFailure struct {
 	// FoundLoss is set when the pass counted something missing or changed,
 	// and Mirror when the destination's layout is a mirror.
 	FoundLoss, Mirror, Machine bool
-	// Recovered is set when all that stands against the destination is that the
+	// IndexRestored is set when all that stands against the destination is that the
 	// index was installed from a snapshot.
-	Recovered bool
+	IndexRestored bool
 	// Unfinished is set when the pass ended before it had checked.
 	Unfinished bool
 	// Overdue is set when the destination holds freed files of the volume, or
@@ -54,7 +54,7 @@ func (j verifyJudge) apply(ctx context.Context, vs *VolumeStatus) error {
 			continue
 		}
 		vs.VerifyFailures = append(vs.VerifyFailures, failure)
-		t.Unverified = failure.Recovered || failure.Overdue
+		t.Unverified = failure.IndexRestored || failure.Overdue
 		t.VerifyFailed = !t.Unverified
 		t.SyncLevel = worst(t.SyncLevel, LevelWarn)
 	}
@@ -94,7 +94,7 @@ func (j verifyJudge) against(ctx context.Context, name string, vs VolumeStatus) 
 		return line, overdue, err
 	}
 	line.Ago = j.now.Sub(time.Unix(0, failure.RecordedAtNs))
-	line.Reason, line.FoundLoss, line.Recovered = failure.Reason, failure.FoundLoss, failure.Recovered
+	line.Reason, line.FoundLoss, line.IndexRestored = failure.Reason, failure.FoundLoss, failure.IndexRestored
 	line.Unfinished = failure.Unfinished
 	return line, true, nil
 }

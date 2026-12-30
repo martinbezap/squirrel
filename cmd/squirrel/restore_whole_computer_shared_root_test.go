@@ -14,7 +14,7 @@ import (
 
 // newSharedRoot is two machines, "a" with the folder docs and "b" with photos,
 // that push to one destination root and are then lost, b having pushed last.
-// What it returns recovers both folders on a new machine.
+// What it returns restores both folders on a new machine.
 func newSharedRoot(t *testing.T, layout string) lostMachine {
 	t.Helper()
 	m := newMachine(t, "layout = \""+layout+"\"\n", "docs", "photos")
@@ -48,29 +48,29 @@ func newSharedRoot(t *testing.T, layout string) lostMachine {
 	return m
 }
 
-var suggestedRecover = regexp.MustCompile(`squirrel (restore --whole-computer --from \S+ --snapshot \S+ --execute)`)
+var suggestedRestore = regexp.MustCompile(`squirrel (restore --whole-computer --from \S+ --snapshot \S+ --execute)`)
 
-// suggestion is the recover command the error offers.
+// suggestion is the restore command the error offers.
 func suggestion(t *testing.T, err error) []string {
 	t.Helper()
-	match := suggestedRecover.FindStringSubmatch(err.Error())
+	match := suggestedRestore.FindStringSubmatch(err.Error())
 	if match == nil {
 		t.Fatalf("no index copy offered:\n%v", err)
 	}
 	return append(strings.Fields(match[1]), "--yes")
 }
 
-// TestRecoverNamesAFolderTheIndexDoesNotKnow: the newest index copy on a root
+// TestWholeRestoreNamesAFolderTheIndexDoesNotKnow: the newest index copy on a root
 // two machines share is the other machine's. The folder it doesn't know is
-// named with its own index copy, and recovering with that one brings it back.
-func TestRecoverNamesAFolderTheIndexDoesNotKnow(t *testing.T) {
+// named with its own index copy, and restoring with that one brings it back.
+func TestWholeRestoreNamesAFolderTheIndexDoesNotKnow(t *testing.T) {
 	m := newSharedRoot(t, "packed")
 
-	out, err := runCLIExpectErr(t, m.recoverArgs()...)
+	out, err := runCLIExpectErr(t, m.wholeRestoreArgs()...)
 
 	m.checkRestored(t, "photos")
 	wantContains(t, err.Error(), "restore docs", "doesn't know its files")
-	if strings.Contains(out, "recovery complete") || strings.Contains(err.Error(), "restore photos") {
+	if strings.Contains(out, "restore complete") || strings.Contains(err.Error(), "restore photos") {
 		t.Errorf("error = %v; output:\n%s", err, out)
 	}
 
@@ -78,27 +78,27 @@ func TestRecoverNamesAFolderTheIndexDoesNotKnow(t *testing.T) {
 
 	m.checkRestored(t, "docs")
 	m.checkRestored(t, "photos")
-	wantContains(t, err.Error(), "restore photos", "If an earlier recover already restored photos, its files are still on disk, and `squirrel index photos` records them")
+	wantContains(t, err.Error(), "restore photos", "If an earlier `restore --whole-computer` already restored photos, its files are still on disk, and `squirrel index photos` records them")
 	if strings.Contains(err.Error(), "restore docs") {
-		t.Errorf("the second recovery names the folder it restored:\n%v", err)
+		t.Errorf("the second restore names the folder it restored:\n%v", err)
 	}
 }
 
-// TestRecoverOfASharedMirrorRootRestoresEveryFolder: a mirror restores a folder
+// TestWholeRestoreOfASharedMirrorRootRestoresEveryFolder: a mirror restores a folder
 // the installed index doesn't know from its receipts.
-func TestRecoverOfASharedMirrorRootRestoresEveryFolder(t *testing.T) {
+func TestWholeRestoreOfASharedMirrorRootRestoresEveryFolder(t *testing.T) {
 	m := newSharedRoot(t, "mirror")
 
-	out := runCLI(t, m.recoverArgs()...)
+	out := runCLI(t, m.wholeRestoreArgs()...)
 
 	m.checkRestored(t, "docs")
 	m.checkRestored(t, "photos")
-	wantContains(t, out, "recovery complete")
+	wantContains(t, out, "restore complete")
 }
 
-// TestRecoverAcceptsAFolderSyncedWhileEmpty: nothing comes back to it, and the
+// TestWholeRestoreAcceptsAFolderSyncedWhileEmpty: nothing comes back to it, and the
 // index records its sync.
-func TestRecoverAcceptsAFolderSyncedWhileEmpty(t *testing.T) {
+func TestWholeRestoreAcceptsAFolderSyncedWhileEmpty(t *testing.T) {
 	for _, layout := range []string{"mirror", "packed"} {
 		t.Run(layout, func(t *testing.T) {
 			m := newMachine(t, "layout = \""+layout+"\"\n", "docs", "bare")
@@ -110,15 +110,15 @@ func TestRecoverAcceptsAFolderSyncedWhileEmpty(t *testing.T) {
 			m.indexAndSync(t, "--init")
 			m.lose(t)
 
-			out := runCLI(t, m.recoverArgs()...)
+			out := runCLI(t, m.wholeRestoreArgs()...)
 
-			wantContains(t, out, "recovery complete")
+			wantContains(t, out, "restore complete")
 		})
 	}
 }
 
-// TestRecoverOfAFolderNeverSyncedFails: no index copy of it exists to offer.
-func TestRecoverOfAFolderNeverSyncedFails(t *testing.T) {
+// TestWholeRestoreOfAFolderNeverSyncedFails: no index copy of it exists to offer.
+func TestWholeRestoreOfAFolderNeverSyncedFails(t *testing.T) {
 	m := loseMachineAfter(t, "layout = \"packed\"\n", nil, "docs")
 	body, err := os.ReadFile(m.cfgPath)
 	if err != nil {
@@ -126,19 +126,19 @@ func TestRecoverOfAFolderNeverSyncedFails(t *testing.T) {
 	}
 	writeTestFile(t, m.cfgPath, string(body)+"\n[volumes.art]\npath = \""+m.path("art")+"\"\nsync_to = [\"backup\"]\n")
 
-	out, err := runCLIExpectErr(t, m.recoverArgs()...)
+	out, err := runCLIExpectErr(t, m.wholeRestoreArgs()...)
 
 	m.checkRestored(t, "docs")
 	wantContains(t, err.Error(), "restore art", "holds no other index copy of art")
-	if strings.Contains(out, "recovery complete") || strings.Contains(err.Error(), "--snapshot") {
+	if strings.Contains(out, "restore complete") || strings.Contains(err.Error(), "--snapshot") {
 		t.Errorf("error = %v; output:\n%s", err, out)
 	}
 }
 
-// TestRecoverOffersTheFoldersNewestOtherCopy: neither the installed copy nor
+// TestWholeRestoreOffersTheFoldersNewestOtherCopy: neither the installed copy nor
 // another folder's is offered.
-func TestRecoverOffersTheFoldersNewestOtherCopy(t *testing.T) {
-	plan := recoverPlan{dest: &config.Destination{Name: "backup"}, chosen: sync.IndexSnapshot{Volume: "docs", Name: "installed"}}
+func TestWholeRestoreOffersTheFoldersNewestOtherCopy(t *testing.T) {
+	plan := wholeComputerPlan{dest: &config.Destination{Name: "backup"}, chosen: sync.IndexSnapshot{Volume: "docs", Name: "installed"}}
 	plan.snapshots = []sync.IndexSnapshot{
 		plan.chosen,
 		{Volume: "photos", Name: "of-photos"},
@@ -154,14 +154,14 @@ func TestRecoverOffersTheFoldersNewestOtherCopy(t *testing.T) {
 	}
 }
 
-// TestRecoverNamesAFolderRecordedAsDeleted: a recovery that couldn't read the
+// TestWholeRestoreNamesAFolderRecordedAsDeleted: a restore that couldn't read the
 // packs, then two rounds of index and sync, leave index copies that record every
-// file as missing. Recovering with one brings nothing back and says so, and the
+// file as missing. Restoring with one brings nothing back and says so, and the
 // copies offered lead back to one that restores the files.
-func TestRecoverNamesAFolderRecordedAsDeleted(t *testing.T) {
+func TestWholeRestoreNamesAFolderRecordedAsDeleted(t *testing.T) {
 	m := loseMachineAfter(t, "layout = \"packed\"\n", nil, "docs")
 	putBack := holdBack(t, m.dest, "packs")
-	_, err := runCLIExpectErr(t, m.recoverArgs()...)
+	_, err := runCLIExpectErr(t, m.wholeRestoreArgs()...)
 	wantContains(t, err.Error(), "restore did not complete cleanly")
 	putBack()
 	for range 2 {
@@ -171,11 +171,11 @@ func TestRecoverNamesAFolderRecordedAsDeleted(t *testing.T) {
 		}
 	}
 
-	out, err := runCLIExpectErr(t, m.recoverArgs()...)
+	out, err := runCLIExpectErr(t, m.wholeRestoreArgs()...)
 
 	wantContains(t, err.Error(), "restore docs", "records its 2 file(s) as deleted", "If you deleted them yourself, nothing is missing")
-	if strings.Contains(out, "recovery complete") {
-		t.Errorf("recovery complete with no file back:\n%s", out)
+	if strings.Contains(out, "restore complete") {
+		t.Errorf("restore complete with no file back:\n%s", out)
 	}
 	_, err = runCLIExpectErr(t, m.args(suggestion(t, err)...)...)
 	runCLI(t, m.args(suggestion(t, err)...)...)

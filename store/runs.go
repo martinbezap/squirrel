@@ -260,7 +260,7 @@ func (s *Store) RecordKitCheck(ctx context.Context, fingerprints []string) (int6
 
 // recordAuditRunTx writes a finished kind='audit' run that names no volume, with
 // the runs_audit entry of what it was and who asked, and returns the run id. The
-// run of a recovery gets at least the current time in seconds as its id, so that
+// run of an index restore gets at least the current time in seconds as its id, so that
 // the installed index counts on above the runs made after it was copied.
 func recordAuditRunTx(ctx context.Context, tx *sql.Tx, transition, operator, note string) (int64, error) {
 	atNs := NowNs()

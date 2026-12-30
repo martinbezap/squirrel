@@ -57,7 +57,7 @@ func (m encryptedMachine) writeKey(t *testing.T, file []byte) {
 	}
 }
 
-func TestRecoverWithAnOlderKitSaysWhatStaysClosed(t *testing.T) {
+func TestWholeRestoreWithAnOlderKitSaysWhatStaysClosed(t *testing.T) {
 	m := newEncryptedMachine(t)
 	kit, err := os.ReadFile(m.keyPath)
 	if err != nil {
@@ -84,8 +84,8 @@ func TestRecoverWithAnOlderKitSaysWhatStaysClosed(t *testing.T) {
 	out := runCLI(t, "--config", m.cfgPath, "--db", filepath.Join(m.root, "new", "index.db"),
 		"restore", "--whole-computer", "--from", "backup", "--snapshot", snaps[1].Name, "--execute", "--yes")
 
-	for _, want := range []string{"recovery complete as far as the key file reaches", snaps[0].Name,
-		"newer key stay closed", "Before you sync", "run recover again"} {
+	for _, want := range []string{"restore complete as far as the key file reaches", snaps[0].Name,
+		"newer key stay closed", "Before you sync", "run the same command again"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output does not say %q:\n%s", want, out)
 		}
