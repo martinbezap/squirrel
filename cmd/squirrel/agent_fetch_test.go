@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/index"
@@ -55,5 +56,45 @@ func TestTheAgentsRunnerFetches(t *testing.T) {
 	rep = kick(ctx, cfg.Volumes["pics"], "nas")
 	if rep.Status != store.RunStatusPartial || !strings.Contains(rep.Incomplete, "eel.jpg") {
 		t.Errorf("sync = %+v, want partial over eel.jpg", rep)
+	}
+}
+
+// TestAScheduledSyncWaitsForAnIndexRun: a scheduled sync that finds its folder
+// being indexed, such as after another sync that fetched, starts once that has
+// ended.
+func TestAScheduledSyncWaitsForAnIndexRun(t *testing.T) {
+	f := newPullDurabilityFixture(t)
+	ctx := t.Context()
+	runCLI(t, "--config", f.configPath, "index", "pics")
+	cfg, err := config.Load(f.configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := store.Open(f.dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	vol, err := s.GetVolumeByName(ctx, "pics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runID, err := s.BeginIndexRun(ctx, vol.ID, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan error)
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		ended <- s.FinishRun(ctx, runID, store.RunStatusSuccess, "", 0)
+	}()
+
+	rep := buildSchedulerSyncRunner(config.NewLive(cfg), s)(ctx, cfg.Volumes["pics"], "nas")
+
+	if err := <-ended; err != nil {
+		t.Fatal(err)
+	}
+	if rep.Err != nil || rep.Status != store.RunStatusSuccess {
+		t.Errorf("sync = %+v, want success after the index run", rep)
 	}
 }

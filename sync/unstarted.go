@@ -12,6 +12,10 @@ import (
 // errAlreadyRunning reports that a run in flight kept a push from starting.
 var errAlreadyRunning = errors.New("already running")
 
+// ErrIndexRunning reports that an index run of the folder kept a push from
+// starting.
+var ErrIndexRunning = fmt.Errorf("has to wait, an index run of the folder is %w", errAlreadyRunning)
+
 // RecordUnstarted records one refused run for a push of p that cause stopped
 // before it had a run of its own, so that status shows it and the agent counts
 // it for its interval. It returns cause.

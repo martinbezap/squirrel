@@ -262,8 +262,12 @@ func pushPair(ctx context.Context, s *store.Store, p Pair, opts Options) (Report
 // refused because another run of the same (volume, target) is still in
 // flight. Centralised so every push surfaces identical wording.
 func alreadyRunningErr(volName, target string, blocker *store.Run) error {
+	why := errAlreadyRunning
+	if blocker.Kind == store.RunKindIndex {
+		why = ErrIndexRunning
+	}
 	return fmt.Errorf("sync of %s → %s %w (run=%d, started %s); if its process is gone, run `squirrel runs fail %d`",
-		volName, target, errAlreadyRunning, blocker.ID,
+		volName, target, why, blocker.ID,
 		time.Unix(0, blocker.StartedAtNs).UTC().Format(time.RFC3339), blocker.ID)
 }
 
