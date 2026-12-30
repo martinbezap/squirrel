@@ -30,6 +30,8 @@ type Counts struct {
 	// unheld, accepted and unheldFirst are as on VolumeStatus.
 	unheld, accepted int
 	unheldFirst      string
+	// waiting are the deletions that wait, by the machine they are for.
+	waiting map[string]WaitingDeletions
 	// pending is set without a current count.
 	pending bool
 }
@@ -87,7 +89,10 @@ func countVolume(ctx context.Context, s *store.Store, cfg *config.Config, vol *c
 	if err := c.countFreed(ctx, s, cfg, vol, volID, idx, places, freed); err != nil {
 		return Counts{}, err
 	}
-	err = c.countUnheld(ctx, s, cfg, volID, refusal, idx)
+	if err := c.countUnheld(ctx, s, cfg, volID, refusal, idx); err != nil {
+		return Counts{}, err
+	}
+	c.waiting, err = waitingDeletions(ctx, s, cfg, vol, volID)
 	return c, err
 }
 

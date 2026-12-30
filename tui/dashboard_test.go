@@ -189,6 +189,14 @@ func TestRenderVolumeCoverageNamesAnInterruptedSync(t *testing.T) {
 	}
 }
 
+func TestRenderVolumeCoverageNamesDeletionsThatWait(t *testing.T) {
+	v := status.VolumeStatus{Name: "pics", Waiting: map[string]status.WaitingDeletions{"hub": {Files: 30, Why: "that is much"}}}
+	out := (&dashboardModel{}).renderVolumeCoverage(v)
+	if want := status.WaitingLabels(v)[0]; !strings.Contains(out, want) {
+		t.Errorf("the coverage lacks %q:\n%s", want, out)
+	}
+}
+
 func TestDashboardShowsKeyFileLines(t *testing.T) {
 	m := newDashboardModel(openTestStore(t), nil)
 	m.loaded = true
