@@ -74,7 +74,7 @@ func newMachine(t *testing.T, destSettings string, volumes ...string) lostMachin
 		}
 		writeTestFile(t, filepath.Join(m.path(v), "a.txt"), v+" alpha")
 		writeTestFile(t, filepath.Join(m.path(v), "sub", "b.txt"), v+" beta")
-		body += "\n[volumes." + v + "]\npath = \"" + m.path(v) + "\"\nsync_to = [\"backup\"]\noffload_requires = [\"backup\"]\n"
+		body += "\n[volumes." + v + "]\npath = \"" + m.path(v) + "\"\nsync_to = [\"backup\"]\noffload_requires = [\"backup\"]\noffload_min_age = \"0s\"\n"
 	}
 	m.cfgPath = writeCheckConfig(t, body)
 	if declaresEncrypted(body) {

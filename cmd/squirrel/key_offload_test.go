@@ -68,7 +68,7 @@ func (f *offloadFixture) configureWithoutVault() {
 func (f *offloadFixture) writeConfig(syncTo, requires, vault string) {
 	f.t.Helper()
 	dir := filepath.Dir(f.configPath)
-	writeTestFile(f.t, f.configPath, fmt.Sprintf("db = %q\n[volumes.docs]\npath = %q\nsync_to = [%s]\noffload_requires = [%s]\n"+
+	writeTestFile(f.t, f.configPath, fmt.Sprintf("db = %q\n[volumes.docs]\npath = %q\nsync_to = [%s]\noffload_requires = [%s]\noffload_min_age = \"0s\"\n"+
 		"[destinations.plain]\ntype = \"local\"\nroot = %q\nformat = \"mirror\"\n%s",
 		f.dbPath, filepath.Join(dir, "docs"), syncTo, requires, filepath.Join(dir, "plain"), vault))
 }

@@ -46,7 +46,7 @@ func newHubFixture(t *testing.T) *hubFixture {
 	f.server = httptest.NewServer(srv.Handler())
 	t.Cleanup(f.server.Close)
 	writeTestFile(t, f.configPath, fmt.Sprintf("db = %q\nnode_name = \"lap\"\n"+
-		"[volumes.pics]\npath = %q\nsync_to = [\"nas\"]\noffload_requires = [\"nas\"]\n"+
+		"[volumes.pics]\npath = %q\nsync_to = [\"nas\"]\noffload_requires = [\"nas\"]\noffload_min_age = \"0s\"\n"+
 		"[nodes.nas]\nendpoint = %q\nauth = { bearer = \"test-token\" }\n",
 		filepath.Join(dir, "index.db"), f.laptop, f.server.URL))
 	return f

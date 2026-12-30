@@ -710,8 +710,10 @@ without rows in the two tables gives the same answer
 (`TestWhatPeersAgreedOnProvesNothing`).
 
 The hub's rules for `missing` and `offloaded` rows do not change, so what a
-push proves is what it proves today. The one change to `offload` itself adds a
-check: it picks no side file and leaves a database in use alone (3.6).
+push proves is what it proves today. The changes to `offload` itself only add
+checks. It picks no side file and leaves a database in use alone (3.6). It also
+leaves a file that changed in the last seven days (`offload_min_age`), which a
+program may still have open.
 
 Removing a replaced or deleted file (3.3, 3.4) is a new way for a file to
 leave a disk. It is not `offload` and reads none of its proof. It unlinks one

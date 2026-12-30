@@ -607,6 +607,11 @@ are reported in aggregate — grouped by target and cause, with each required
 target's satisfied count — see
 [Reading a refusal](/squirrel/guides/offloading/#reading-a-refusal).
 
+It leaves a file that changed less than
+[`offload_min_age`](/squirrel/guides/offloading/#a-file-that-changed-lately-stays)
+ago, by default seven days, also one that you name, and the report counts these
+files. `--older-than` takes the place of that setting, shorter or longer.
+
 It picks none of the [files beside a database](/squirrel/guides/peer-sync/#a-database-that-a-program-has-open),
 and it leaves a database that is in use.
 
@@ -639,7 +644,7 @@ key that is missing. See
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--older-than` | — | Only files whose indexed mtime is older than this duration (Go durations like `720h`, or whole days like `90d`). |
+| `--older-than` | — | Only files whose indexed mtime is older than this duration (Go durations like `720h`, or whole days like `90d`). Takes the place of `offload_min_age`. |
 | `--dry-run` | `false` | Report what would be offloaded now, looking at each required destination and asking each required node, without deleting anything. A node reads no file for it. |
 | `--per-file` | `false` | Also list every blocked file with its own gate reasons; refusals are aggregated by target and cause otherwise. |
 | `--dangerously-trust-last-sync` | `false` | Look at no destination and ask no node: go by the records alone. A loss there since the last sync then deletes the last copy. The output names every target nobody looked at and the age of its last sync, before the first file goes. |

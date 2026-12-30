@@ -54,10 +54,10 @@ func newRetargetFixture(t *testing.T) retargetFixture {
 
 func (f retargetFixture) declare(target string) {
 	f.t.Helper()
-	body := fmt.Sprintf("db = %q\nnode_name = \"lap\"\n[volumes.pics]\npath = %q\nsync_to = [\"hub\"]\noffload_requires = [\"hub\"]\n%s",
+	body := fmt.Sprintf("db = %q\nnode_name = \"lap\"\n[volumes.pics]\npath = %q\nsync_to = [\"hub\"]\noffload_requires = [\"hub\"]\noffload_min_age = \"0s\"\n%s",
 		f.db, f.volume, target)
 	if f.docs != "" {
-		body += fmt.Sprintf("[volumes.docs]\npath = %q\nsync_to = [\"hub\"]\noffload_requires = [\"hub\"]\n", f.docs)
+		body += fmt.Sprintf("[volumes.docs]\npath = %q\nsync_to = [\"hub\"]\noffload_requires = [\"hub\"]\noffload_min_age = \"0s\"\n", f.docs)
 	}
 	if err := os.WriteFile(f.configPath, []byte(body), 0o600); err != nil {
 		f.t.Fatal(err)

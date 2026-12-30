@@ -314,6 +314,7 @@ func countOffloadable(ctx context.Context, s *store.Store, cfg *config.Config, v
 		Nodes:          cfg.Nodes,
 		KeyRefusal:     refusal,
 		MaxEvidenceAge: vol.OffloadMaxEvidenceAge,
+		MinAge:         vol.OffloadMinAge,
 	})
 	if err != nil {
 		return OffloadReadiness{}, fmt.Errorf("offload readiness for %q: %w", vol.Name, err)

@@ -143,7 +143,9 @@ destinations.
 proven to hold. It needs a path or an age, and `.` means the whole volume. *Only you
 can start it.*
 
-- `--older-than 90d` picks files by age.
+- A file that changed in the last seven days stays
+  ([`offload_min_age`](/squirrel/guides/offloading/#a-file-that-changed-lately-stays)).
+- `--older-than 90d` picks files by age, and takes the place of that setting.
 - `--dry-run` only reports, and `--per-file` lists each refused file.
 - `--dangerously-trust-last-sync` skips the last look at the required places.
 
@@ -321,7 +323,7 @@ All settings are in one TOML file. Unknown ones are refused. Every value is in t
 | Group | Settings |
 |---|---|
 | This machine | `db`, `node_name` |
-| A volume | `path`, `sync_to`, `sync_every`, `index_every`, `offload_requires`, `offload_max_evidence_age` |
+| A volume | `path`, `sync_to`, `sync_every`, `index_every`, `offload_requires`, `offload_max_evidence_age`, `offload_min_age` |
 | Any destination | `type`, `root` |
 | A disk or SFTP server | `format`, `concurrency`, `verify_every`, `verify_warn_after` |
 | SFTP login | `host`, `port`, `user`, `password`, `key_file`, `known_hosts_file`, `host_key_algorithms` |

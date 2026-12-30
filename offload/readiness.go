@@ -33,11 +33,13 @@ type ReadinessOptions struct {
 	// same time-based staleness gate an offload would apply. Zero disables
 	// the staleness policy.
 	MaxEvidenceAge time.Duration
+	// MinAge is the volume's offload_min_age, as in Options.
+	MinAge time.Duration
 }
 
 // ReadinessReport totals what this machine's records let an offload of the
 // whole volume move right now. OffloadableFiles/Bytes are the subset of the
-// present set that passes the durability gate, an upper limit for what an
+// present set that passes the durability gate and is old enough, an upper limit for what an
 // offload frees when a machine is required; PresentFiles/Bytes are the whole
 // gated candidate set, so a UI can render "N of M".
 type ReadinessReport struct {
@@ -103,7 +105,7 @@ func Readiness(ctx context.Context, s *store.Store, opts ReadinessOptions) (Read
 		for _, f := range failures {
 			rep.RefusedFiles[f.Target]++
 		}
-		if len(failures) == 0 {
+		if len(failures) == 0 && oldEnough(row, opts.MinAge, now) {
 			rep.OffloadableFiles++
 			rep.OffloadableBytes += row.SizeBytes
 		}

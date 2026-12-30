@@ -18,7 +18,8 @@ squirrel offload pictures . --dry-run       # report the gate decisions, delete 
 
 Selectors are volume-relative paths/prefixes plus `--older-than` (combinable);
 selecting the whole volume takes an explicit `.`. At least one selector is
-required.
+required. A file that changed in the last seven days
+[stays](#a-file-that-changed-lately-stays).
 
 ## The offload policy
 
@@ -34,6 +35,35 @@ offload_max_evidence_age = "720h"   # optional; default disabled
 recorded durability must cover a file's content before its bytes may go. **A
 volume without the key refuses to offload entirely.** The names share the flat
 destination/node namespace that `sync_to` uses.
+
+## A file that changed lately stays
+
+```toml
+[volumes.pictures]
+offload_min_age = "168h"   # the default; "0s" frees a file of any age
+```
+
+`offload` leaves a file that changed in the last seven days. A program may still
+have such a file open. What it writes after `offload` removed the file is lost
+without an error. A file that nobody has touched for a week is rarely open.
+
+The age is the modification time in the index. So a file that you copied in today
+with an old time counts as old, and a time in the future counts as new. `offload`
+judges the age first and asks nothing else about a file that it leaves. So a dry
+run does not say whether that file is durable. The report counts these files:
+
+```
+1 file left: changed less than 7d ago, or dated in the future (offload_min_age)
+      next: --older-than 1m frees what changed more than a minute ago; offload_min_age = "0s" under the volume frees any age
+```
+
+`--older-than` takes the place of the setting, in both directions:
+`--older-than 1h` frees a file that changed two hours ago, also one that you name.
+`--per-file` lists the files that stay.
+
+One limit is left: a file that last changed more than a week ago, and that a
+program has open and writes to for the first time after `offload`, loses what is
+written.
 
 ## Only this machine's own proof counts
 
@@ -312,7 +342,8 @@ read any file, so it can list a file that a real run keeps as damaged. It makes
 and removes the empty folders like a real run, which sets the modification date of
 the folders around them, and writes nothing else on either machine.
 [`squirrel status`](/squirrel/reference/cli/#squirrel-status) counts what is
-offloadable from this machine's records, so offload can free less than it shows.
+offloadable from this machine's records and the files' age, so offload can free
+less than it shows.
 
 ## Trusting the last sync
 

@@ -33,7 +33,7 @@ func loadBeforeFormat(t *testing.T) beforeFormat {
 	f.config = writeCheckConfig(t, fmt.Sprintf("node_name = \"thisnode\"\ndb = %q\n"+
 		"[destinations.mirror]\ntype = \"local\"\nroot = %q\nformat = \"mirror\"\n"+
 		"[destinations.vault]\ntype = \"local\"\nroot = %q\nformat = \"encrypted\"\n"+
-		"[volumes.pics]\npath = %q\nsync_to = [\"mirror\", \"vault\"]\noffload_requires = [\"mirror\", \"vault\"]\n",
+		"[volumes.pics]\npath = %q\nsync_to = [\"mirror\", \"vault\"]\noffload_requires = [\"mirror\", \"vault\"]\noffload_min_age = \"0s\"\n",
 		filepath.Join(root, "index.db"), filepath.Join(root, "mirror"), filepath.Join(root, "vault"), filepath.Join(root, "pics")))
 	return f
 }

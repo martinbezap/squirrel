@@ -106,6 +106,9 @@ type Volume struct {
 	// refused (fail-closed); it pairs with periodic re-verification
 	// (`squirrel verify`, scrub) that re-stamps fresh evidence.
 	OffloadMaxEvidenceAge time.Duration
+	// OffloadMinAge is how long ago a file must have changed last for offload
+	// to free it. Zero means any age.
+	OffloadMinAge time.Duration
 	// SyncEvery is the agent-scheduler cadence for full syncs of this
 	// volume. Zero means "no scheduled sync" — the agent never auto-
 	// triggers a sync for this volume; manual `squirrel sync` still
@@ -253,6 +256,7 @@ type rawVolume struct {
 	SyncTo                []string `toml:"sync_to"`
 	OffloadRequires       []string `toml:"offload_requires"`
 	OffloadMaxEvidenceAge string   `toml:"offload_max_evidence_age"`
+	OffloadMinAge         string   `toml:"offload_min_age"`
 	SyncEvery             string   `toml:"sync_every"`
 	IndexEvery            string   `toml:"index_every"`
 }
@@ -364,6 +368,10 @@ func resolveVolume(name string, raw rawVolume, dests map[string]*Destination, no
 	if err != nil {
 		return nil, err
 	}
+	offloadMinAge, err := parseOffloadMinAge(raw.OffloadMinAge)
+	if err != nil {
+		return nil, err
+	}
 	syncEvery, err := parseVolumeCadence("sync_every", raw.SyncEvery)
 	if err != nil {
 		return nil, err
@@ -385,6 +393,7 @@ func resolveVolume(name string, raw rawVolume, dests map[string]*Destination, no
 		SyncTo:                raw.SyncTo,
 		OffloadRequires:       raw.OffloadRequires,
 		OffloadMaxEvidenceAge: offloadMaxEvidenceAge,
+		OffloadMinAge:         offloadMinAge,
 		SyncEvery:             syncEvery,
 		IndexEvery:            indexEvery,
 	}, nil
@@ -406,6 +415,21 @@ func parseOffloadMaxEvidenceAge(raw string) (time.Duration, error) {
 	}
 	if dur < time.Second {
 		return 0, fmt.Errorf("offload_max_evidence_age must be at least %s, got %s", time.Second, raw)
+	}
+	return dur, nil
+}
+
+const defaultOffloadMinAge = 7 * 24 * time.Hour
+
+// parseOffloadMinAge parses the optional offload_min_age. Empty is a week,
+// and "0s" lets offload free a file of any age.
+func parseOffloadMinAge(raw string) (time.Duration, error) {
+	if raw == "" {
+		return defaultOffloadMinAge, nil
+	}
+	dur, err := time.ParseDuration(raw)
+	if err != nil || dur < 0 || dur > 0 && dur < time.Second {
+		return 0, fmt.Errorf(`offload_min_age %q is neither zero nor a duration of at least 1s, such as "168h" or "0s"`, raw)
 	}
 	return dur, nil
 }

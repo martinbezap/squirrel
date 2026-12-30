@@ -80,6 +80,7 @@ sync_to = ["nas", "offsite"]
 | `sync_to` | no | List of destination names to push to. A volume with no `sync_to` can still be indexed. |
 | `offload_requires` | no | Per-volume [offload](/squirrel/guides/offloading/) policy — targets whose durability must cover a file before its local bytes may be deleted. |
 | `offload_max_evidence_age` | no | Optional staleness bound on offload durability evidence. |
+| `offload_min_age` | no | How long a file has to be unchanged before `offload` frees it. Default `"168h"`, seven days. |
 
 List the volumes squirrel knows about:
 

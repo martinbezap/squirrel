@@ -396,6 +396,31 @@ offload_max_evidence_age = "`+c.value+`"
 	}
 }
 
+func TestLoadOffloadMinAge(t *testing.T) {
+	for value, want := range map[string]time.Duration{
+		"":                        7 * 24 * time.Hour,
+		`offload_min_age = "0s"`:  0,
+		`offload_min_age = "36h"`: 36 * time.Hour,
+	} {
+		cfg, err := Load(writeConfig(t, "[volumes.pictures]\npath = \"/tmp/pictures\"\n"+value+"\n"))
+		if err != nil {
+			t.Fatalf("Load %q: %v", value, err)
+		}
+		if got := cfg.Volumes["pictures"].OffloadMinAge; got != want {
+			t.Errorf("%q: OffloadMinAge = %s, want %s", value, got, want)
+		}
+	}
+}
+
+func TestLoadRejectsBadOffloadMinAge(t *testing.T) {
+	for _, value := range []string{"soon", "7d", "30", "-1h", "500ms"} {
+		_, err := Load(writeConfig(t, "[volumes.pictures]\npath = \"/tmp/pictures\"\noffload_min_age = \""+value+"\"\n"))
+		if want := `offload_min_age "` + value + `"`; err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), `"168h"`) {
+			t.Errorf("%q: error %v, want one naming the key, the value and an example", value, err)
+		}
+	}
+}
+
 func TestLoadRejectsInvalidName(t *testing.T) {
 	// Names that wouldn't survive being a filesystem subfolder are
 	// rejected at load time.
