@@ -333,7 +333,7 @@ under this machine's name. It stays when the files are back, until
 [`verify clear-alarm`](#squirrel-verify-clear-alarm):
 
 ```
-nas: files lost, first noticed 2h ago: gone from this disk without `squirrel delete`: "pictures/cat.jpg" and 2 more; each comes back with the next sync of a machine that has it. Once you have seen this: `squirrel verify clear-alarm nas`
+nas: files lost, first noticed 2h ago: gone from this disk without `squirrel delete`: "pictures/cat.jpg" and 2 more; a file of the folder comes back with the next sync of a machine that has it, an old version in .squirrel-history does not. Once you have seen this: `squirrel verify clear-alarm nas`
 ```
 
 The [agent](/squirrel/guides/agent/) applies a config edit itself, but part of

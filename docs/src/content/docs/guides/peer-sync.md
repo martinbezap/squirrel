@@ -271,7 +271,8 @@ a file back: copy it from the history to its old place and index the folder.
 The hub is where the other machines get their files from, so a file that disappears
 there, as after `rm`, a slip in a file manager or a damaged disk, counts as lost. The
 next index run on the hub says so, and the next sync of a machine that has the file
-brings it back. Until that index run, nothing notices.
+brings it back. Until that index run, nothing notices. An old version that
+disappears from `.squirrel-history` counts as lost too, and no sync brings it back.
 
 `index` prints a warning, the [agent](/squirrel/guides/agent/) logs it as
 `index.files_lost`, and [`status`](/squirrel/reference/cli/#squirrel-status) and the
@@ -520,7 +521,8 @@ there until you move it away.
 A path the receiver cannot write, such as one in a folder it has no permission
 for, fails alone: the run ends `partial` and names it with the reason, and the
 other files are delivered. A file which could not be moved aside stays where it
-is and stays listed.
+is and stays listed. A deletion which the receiver can't carry out there doesn't make
+the run `partial`: the report says `not deleted`, and the next sync asks again.
 
 Right before the receiver puts a file in place, it looks at what stands there. A
 file with other content was saved on the receiver during the sync. It is listed and

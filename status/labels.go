@@ -178,7 +178,8 @@ func overdueLabel(f VerifyFailure) string {
 // UntargetedAlarms.
 func UntargetedAlarmLabel(a store.DestinationAlarm, now time.Time) string {
 	if a.Kind == store.AlarmKindFilesLost {
-		return fmt.Sprintf("%s: files lost, first noticed %s ago: %s; each comes back with the next sync of a machine that has it. "+
+		return fmt.Sprintf("%s: files lost, first noticed %s ago: %s; a file of the folder comes back with the next sync of a machine that has it, "+
+			"an old version in .squirrel-history does not. "+
 			"Once you have seen this: `squirrel verify clear-alarm %[1]s`", a.Destination, HumanAge(now.Sub(time.Unix(0, a.RaisedAtNs))), a.Detail)
 	}
 	return fmt.Sprintf("%s: alarm raised %s ago: %s; run `squirrel verify %s`",

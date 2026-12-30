@@ -597,10 +597,11 @@ older version, and the hub would answer `kept` to that and bring the file back.
 Before a deletion is sent, its agreement is set to deleted. A file put back after a lost
 answer then counts as put back on purpose.
 
-A file that vanishes from a keeper comes back with the next sync from a
-machine that has it. Its row is `missing` after the keeper's next scan. Where
+A file of the folder that vanishes from a keeper comes back with the next sync
+from a machine that has it. Its row is `missing` after the keeper's next scan. Where
 its content is at no other present path of the folder, reserved folders aside,
-it counts as **lost**, and the scan says so: in the output of `index` or `sync`
+it counts as **lost**, also an old version in `.squirrel-history`, which no sync
+brings back, and the scan says so: in the output of `index` or `sync`
 and in the agent's log. The same transaction raises a standing alarm under the
 keeper's own node name (`store.MarkLost`), which names the first lost file and
 counts the later ones. `status` and the TUI show it until `squirrel verify
