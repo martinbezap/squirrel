@@ -18,9 +18,11 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/deletions"
 	"github.com/mbertschler/squirrel/pathselect"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/volmark"
@@ -228,6 +230,9 @@ func Offload(ctx context.Context, s *store.Store, root string, opts Options) (re
 		return report, err
 	}
 
+	a.name = sync.OnceValue(func() error {
+		return deletions.MarkOffload(context.WithoutCancel(ctx), s, root, vol.ID, runID)
+	})
 	err = offloadFiles(ctx, a, runID, candidates, &report)
 	report.summarise(opts.Require)
 	return report, err
@@ -407,6 +412,9 @@ func (a *asker) markForUnlink(ctx context.Context, row store.FileRow, v verdict,
 	inHand := context.WithoutCancel(ctx)
 	failures := v.failures
 	if err == nil && len(failures) == 0 {
+		if err := a.name(); err != nil {
+			return v, fmt.Errorf("%w: %w", errStopped, err)
+		}
 		failures, err = a.gate.check(inHand, row)
 	}
 	if err != nil {

@@ -280,6 +280,29 @@ func (f *nodeFetch) takeAway(file peerFile, want deletionAction) error {
 // file.
 func (f *nodeFetch) prepare() error {
 	var err error
-	f.keeper, err = f.store.ReceivesSyncs(f.ctx, f.volID)
-	return err
+	if f.keeper, err = f.store.ReceivesSyncs(f.ctx, f.volID); err != nil {
+		return err
+	}
+	return f.compareLastOffload()
+}
+
+func (f *nodeFetch) compareLastOffload() error {
+	var older bool
+	if f.opts.DryRun {
+		knows, err := deletions.KnowsLastOffload(f.ctx, f.store, f.vol.Path)
+		if err != nil {
+			return err
+		}
+		older, f.agreesOnNothing = !knows, !knows
+	} else {
+		var err error
+		if older, err = deletions.ForgetBeforeLastOffload(f.ctx, f.store, f.vol.Path, f.volID); err != nil {
+			return err
+		}
+	}
+	if older {
+		f.report.Warnings = append(f.report.Warnings, "the index of this machine is older than the last offload of the folder: "+
+			"files deleted here since then are not deleted elsewhere")
+	}
+	return nil
 }
