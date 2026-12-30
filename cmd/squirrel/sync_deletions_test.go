@@ -172,7 +172,8 @@ func TestStatusNamesWhatAnArchiveBringsBackAfterTheAgentIndexed(t *testing.T) {
 		before[strings.LastIndex(before, "overall:"):] != after[strings.LastIndex(after, "overall:"):] {
 		t.Errorf("before the index run (%v):\n%s\nafter it (%v):\n%s", beforeErr, before, afterErr, after)
 	}
-	runCLIExpectErr(t, "--config", configPath, "sync", "pics", "--to", "nas")
+	conflict, _ := runCLIExpectErr(t, "--config", configPath, "sync", "pics", "--to", "nas")
+	requireSays(t, conflict, "conflict trip/000.jpg")
 	squirrel("index", "pics")
 	if out, _ := statusOf(t, configPath); strings.Contains(out, "in this archive") {
 		t.Errorf("the line stands after the sync:\n%s", out)
