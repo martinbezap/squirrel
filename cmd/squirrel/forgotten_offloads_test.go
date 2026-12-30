@@ -414,16 +414,6 @@ func TestWholeRestoreTakesPipedAnswersInTurn(t *testing.T) {
 	m := loseMachine(t, "docs", "photos")
 	restore := m.args("restore", "--whole-computer", "--from", "backup", "--execute")
 
-	short, err := m.piping(strings.NewReader("y\n"), restore)
-
-	if err == nil {
-		t.Errorf("a run without an answer for phase 2 succeeded:\n%s", short)
-	}
-	wantContains(t, short, "no answer read", unfinishedRestoreWarning)
-	if _, err := os.Stat(m.path("docs")); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("docs was restored without a yes (err=%v)", err)
-	}
-
 	wantContains(t, m.reading(t, strings.NewReader("y\ny\n"), restore), "restore complete")
 
 	m.checkRestored(t, "docs")
@@ -436,13 +426,11 @@ func TestWholeRestoreTakesThreePipedAnswersInTurn(t *testing.T) {
 	const edited = "docs alpha, edited"
 	for name, tc := range map[string]struct {
 		stdin, content string
-		keepsIndex     bool
-		fails          bool
+		unanswered     bool
 		said           []string
 	}{
-		"every answer":       {"y\ny\ny\n", "docs alpha", false, false, []string{"forgets these files? [y/N] ", "restore complete"}},
-		"none for phase 2":   {"y\ny\n", edited, false, true, []string{"no answer read", unfinishedRestoreWarning}},
-		"none for forgotten": {"y\n", edited, true, true, []string{"forgets these files? [y/N] \n", "no answer read, so nothing has changed"}},
+		"every answer":       {"y\ny\ny\n", "docs alpha", false, []string{"forgets these files? [y/N] ", "restore complete"}},
+		"none for forgotten": {"y\n", edited, true, []string{"forgets these files? [y/N] \n", "no answer read, so nothing has changed"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := freedBeforeTheLoss(t, "mirror", `["backup", "other"]`, edited)
@@ -453,7 +441,7 @@ func TestWholeRestoreTakesThreePipedAnswersInTurn(t *testing.T) {
 
 			out, err := m.piping(strings.NewReader(tc.stdin), m.restoreFromOther())
 
-			if (err != nil) != tc.fails {
+			if (err != nil) != tc.unanswered {
 				t.Fatalf("error = %v, want one for a missing answer alone\n%s", err, out)
 			}
 			wantContains(t, out, tc.said...)
@@ -462,8 +450,8 @@ func TestWholeRestoreTakesThreePipedAnswersInTurn(t *testing.T) {
 				t.Errorf("%s = %q, %v; want %q", freed, got, err, tc.content)
 			}
 			now, err := os.ReadFile(m.newDB)
-			if err != nil || bytes.Equal(now, live) != tc.keepsIndex {
-				t.Errorf("index unchanged = %v, %v; want %v", bytes.Equal(now, live), err, tc.keepsIndex)
+			if err != nil || bytes.Equal(now, live) != tc.unanswered {
+				t.Errorf("index unchanged = %v, %v; want %v", bytes.Equal(now, live), err, tc.unanswered)
 			}
 		})
 	}

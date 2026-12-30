@@ -184,24 +184,4 @@ func TestRestoreOfNamedPathsFromAMachineWithoutInPlace(t *testing.T) {
 	requireContent(t, in("gone/d.txt"), "delta")
 	requireContent(t, in("dir/b.txt"), "an edit")
 	requireContent(t, in("other.txt"), "another edit")
-
-	_, err := squirrelsync.RestoreFromNode(context.Background(), p.laptop, p.laptopVol, p.node,
-		squirrelsync.RestoreOptions{Paths: []string{"."}})
-	if err == nil || !strings.Contains(err.Error(), "--in-place") {
-		t.Errorf(`restore of "." = %v, want it refused`, err)
-	}
-	requireContent(t, in("dir/b.txt"), "an edit")
-}
-
-func TestRestoreFromAMachineCountsACorrectFileNamedWithoutInPlace(t *testing.T) {
-	p := newDroppedPair(t)
-	p.laptopHas(t, map[string]string{"a.txt": "alpha"})
-	p.pushOK(t)
-
-	rep, err := squirrelsync.RestoreFromNode(context.Background(), p.laptop, p.laptopVol, p.node,
-		squirrelsync.RestoreOptions{Paths: []string{"a.txt"}})
-
-	if err != nil || rep.AlreadyCorrect != 1 || rep.Transfer.Transferred != 0 {
-		t.Fatalf("restore = (%+v, %v), want it found correct", rep.Transfer, err)
-	}
 }

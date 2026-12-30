@@ -459,10 +459,6 @@ func TestWholeRestoreDeclinedBeforeTheVolumesWarns(t *testing.T) {
 			if got := strings.Count(out.String(), unfinishedRestoreWarning); got != 1 {
 				t.Errorf("the advice is said %d times, want once:\n%s", got, out.String())
 			}
-
-			if !strings.Contains(out.String(), unfinishedRestoreWarning) {
-				t.Errorf("no warning for an unfinished restore:\n%s", out.String())
-			}
 			if _, err := os.Stat(m.path("docs")); !errors.Is(err, fs.ErrNotExist) {
 				t.Errorf("docs was restored without a yes (err=%v)", err)
 			}
