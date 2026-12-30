@@ -1085,11 +1085,11 @@ CREATE TABLE peer_modes (
   file on purpose and put this one at the name (2.3, 15.4). A hub that got the
   deletion has nothing at the path. One that never got it, because it couldn't
   be reached, still has the original, and moves it to its history.
-- **The replacement passes on.** The hub marks the original that it moves away
-  for such an entry, right after the move, also where the new file arrives only
-  with a later sync. A machine marks the version it had where it fetches a later
-  one of an archived file. The mark goes again with the new file (2.3), and the
-  machine's own sync to a further hub then says `agreed_deleted`.
+- **The replacement passes on.** For such an entry the hub marks the agreed
+  content as deleted right before the new file takes the name, also where the
+  original left in an earlier sync. A machine marks the version it had where it
+  fetches a later one of an archived file. The mark goes again with the new file
+  (2.3), and the machine's own sync to a further hub then says `agreed_deleted`.
 - **A deletion (4.1)** of an archived path is proposed only where the agreed
   content is at another present path of the folder (`GoneFile.Moved`): the file
   was renamed or moved, and the old name goes everywhere. `deletions.Find`

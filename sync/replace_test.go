@@ -93,6 +93,22 @@ func TestAReplacementWhoseUploadFailsPassesThroughAHub(t *testing.T) {
 	further.hub.requireInHistory(t, "plan.txt", "plan")
 }
 
+// TestAReplacementPassesThroughAHubWithoutTheOriginal, as after a sync which was
+// cut once the hub had moved it away.
+func TestAReplacementPassesThroughAHubWithoutTheOriginal(t *testing.T) {
+	f, further, laptop, onward := chained(t, archive, archive)
+	edited := laptop.editedBeside(t)
+	onward.syncs(t)
+	laptop.replaces(t, edited, f)
+	f.hub.remove(t, "plan.txt")
+	f.hub.index(t)
+
+	laptop.syncs(t)
+	onward.syncs(t)
+
+	requireEverywhere(t, map[string]string{"plan.txt": "another plan"}, f.hub, further.hub, laptop)
+}
+
 // TestAReplacementReachesAHubWhichWasAway through the other laptop, which got it
 // from the hub that was there.
 func TestAReplacementReachesAHubWhichWasAway(t *testing.T) {

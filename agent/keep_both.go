@@ -58,7 +58,7 @@ func (r *peerSyncRouter) keepUnder(ctx context.Context, sess *peerSession, rel s
 		name = syncproto.Unlabelled(name)
 	}
 	copied := *entry
-	copied.disposition = syncproto.DispositionTransfer
+	copied.disposition, copied.agreedDeleted = syncproto.DispositionTransfer, false
 	listed, err := r.srv.store.ListHeldInFolder(ctx, sess.volumeID, strings.TrimSuffix(dir, "/"))
 	if err != nil {
 		return nil, err
