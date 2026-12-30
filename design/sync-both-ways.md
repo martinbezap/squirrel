@@ -198,13 +198,15 @@ of a mark. "—" is a combination that cannot occur.
   needs its place: below a folder at the path, or at the name of a folder
   above it. The answer is **behind**, whatever is agreed. Any other `Y` moves
   it aside, as today (`clearTheWay`).
-- **Damage.** An edit changes the modification time of a file. Different
-  content under an unchanged time is damage, not an edit, and it never
+- **Damage** is different content whose size and modification time both
+  stayed the same (`store.FileRow.DamagedInto`). An edit changes one of the
+  two. The time alone does not tell them apart: every file of a package or of
+  an archive with fixed times keeps its time through an update. Damage never
   replaces a good version. Two rules follow, and both go before the table:
-  - The hub's live row has the same time as its row for `Y`, which it
+  - The hub's live row has the size and the time of its row for `Y`, which it
     replaced: the hub takes `Y` back and moves the damaged `X` to history. It
     does not answer `behind`.
-  - `Y ≠ X`, and the time of `Y` is the time of the hub's row for `X`: a
+  - `Y ≠ X`, and `Y` has the size and the time of the hub's row for `X`: a
     **conflict**, also where `X = A`. Both are kept.
 - **Conflict**: `X` keeps the name and `Y` lands at the conflict name
   (section 5).
@@ -265,8 +267,8 @@ with `W'`. The fetch replaces and removes first, then takes.
   push whose answer was cut, followed by another edit, then makes no conflict.
 - A sync never changes an offloaded row.
 - **Damage is left alone.** When the hub lists other content `X` with the
-  time of the laptop's own row for `C`, the laptop keeps its file, and the
-  push decides (3.1). That goes before the cells "replace".
+  size and the time of the laptop's own row for `C`, the laptop keeps its
+  file, and the push decides (3.1). That goes before the cells "replace".
 
 ### 3.3 Replacing a file on the laptop
 
@@ -762,12 +764,15 @@ Known limits:
   the sync is killed before that, or the scan fails, and the file is deleted
   before the next scan, it comes back. So does one that is deleted while the
   same sync still runs.
-- An edit is told from damage by its time alone (3.1). An edit by a program
-  that keeps the time of the file counts as damage: from a laptop it becomes a
-  conflict, and on the hub it goes to history when a machine sends the version
-  before. Damage that also changes the time counts as an edit. Times are
-  compared exactly, so on a disk that stores them more coarsely than the
-  sender's, damage can be missed.
+- An edit is told from damage by its size and time (3.1). An edit that keeps
+  both, which only a full scan finds, counts as damage: from a laptop it
+  becomes a conflict, and on the hub it goes to history when a machine sends
+  the version before.
+- Damage that changes the size or the time counts as an edit, such as a file
+  that a disk cut short under its old time. The hub's history then does not
+  have the good version, so a laptop keeps its own in history (3.3, last
+  step). Times are compared exactly, so on a disk that stores them more
+  coarsely than the sender's, damage can be missed.
 - A hub folder that a file system snapshot took back takes every machine back;
   the newer versions stay in each laptop's history.
 - A machine keeps a file that became a folder elsewhere, and a folder that

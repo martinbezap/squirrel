@@ -1006,12 +1006,12 @@ func (r *peerSyncRouter) classify(ctx context.Context, sess *peerSession, relPat
 }
 
 // replacedBy reports whether this machine once listed entry's content at the
-// path of live, and live is an edit made since. Other content under the time of
-// the version it replaced is damage, over which the good version goes again.
+// path of live, and live is an edit made since. Over damage the good version goes
+// again.
 func (r *peerSyncRouter) replacedBy(ctx context.Context, sess *peerSession, live store.FileRow, entry *sessionEntry) (bool, error) {
 	replaced, err := r.replacedRows(ctx, sess, live.Path, entry)
 	return len(replaced) > 0 && !slices.ContainsFunc(replaced, func(row store.FileRow) bool {
-		return row.MtimeNs == live.MtimeNs
+		return row.DamagedInto(live.Blake3, live.SizeBytes, live.MtimeNs)
 	}), err
 }
 

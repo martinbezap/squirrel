@@ -762,6 +762,34 @@ func TestAnOldCopyLeavesTheNewerEdit(t *testing.T) {
 	desktop.syncs(t)
 }
 
+// TestAnEditThatKeepsTheTimeIsNewer: files with a fixed time, such as those of a
+// package, get a newer version under the time of the old one. The machine with
+// the old copy is behind.
+func TestAnEditThatKeepsTheTimeIsNewer(t *testing.T) {
+	f := newFleet(t)
+	laptop, desktop := newMachine(t, f, "laptop"), newMachine(t, f, "desktop")
+	fixed := time.Date(1985, 10, 26, 8, 15, 0, 0, time.UTC)
+	writes := func(body string) {
+		laptop.write(t, "package.json", body)
+		if err := os.Chtimes(laptop.path("package.json"), fixed, fixed); err != nil {
+			t.Fatal(err)
+		}
+		laptop.syncs(t)
+	}
+	writes("version 9")
+	desktop.syncs(t)
+	writes("version 10")
+
+	rep := desktop.sync(t, Options{})
+
+	if !slices.Equal(rep.NodeBehind, []string{"package.json"}) || len(rep.NodeConflicts) != 0 {
+		t.Errorf("behind = %q, conflicts = %+v, want package.json behind", rep.NodeBehind, rep.NodeConflicts)
+	}
+	if got, err := os.ReadFile(f.hub.path("package.json")); err != nil || string(got) != "version 10" {
+		t.Errorf("the hub's file = %q, %v, want the newer version", got, err)
+	}
+}
+
 // TestAnOldCopyMovesNothingOutOfItsWay: what took the place of a file since, a
 // folder at its name or a file at a folder above it, stays where a machine still
 // sends the old file.

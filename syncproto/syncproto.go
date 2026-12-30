@@ -111,7 +111,8 @@ const DispositionCopyFromExisting = "copy-from-existing"
 // before, and would now answer "conflict" for it or move another machine's file
 // out of its way: the initiator has an old copy. The receiver keeps what it has,
 // no bytes move, and the initiator ends its run as partial. Other content which
-// has the time of the version it replaced is damage, and no reason to answer so.
+// has the size and the time of the version it replaced is damage, and no reason
+// to answer so.
 const DispositionBehind = "behind"
 
 // ProtocolVersionMerkleWalk is the folder Merkle walk introduced in

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -37,6 +38,13 @@ type FileRow struct {
 	OriginNodeID       sql.NullInt64
 	OriginRunID        sql.NullInt64
 	StatusChangedRunID sql.NullInt64
+}
+
+// DamagedInto reports whether other content at the row's path is damage to the
+// row's file: size and modification time both stayed. An edit changes one of
+// them, and the files of a package or an archive often keep a fixed time.
+func (r FileRow) DamagedInto(blake3 []byte, sizeBytes, mtimeNs int64) bool {
+	return !bytes.Equal(r.Blake3, blake3) && r.SizeBytes == sizeBytes && r.MtimeNs == mtimeNs
 }
 
 // Provenance carries the "where did this content first enter the

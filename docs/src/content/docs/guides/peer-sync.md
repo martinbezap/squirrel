@@ -82,9 +82,10 @@ has listed others there since. The same holds where a folder has taken the place
 file, or a file that of a folder above it. If yours is the right one, move what the hub
 has there out of its folder, run `squirrel index <folder>` there, and sync again.
 
-- **Other bytes under the same modification time are damage**, because an edit changes
-  the time. Your good file then gets the name again, and the hub keeps the damaged one
-  as a [conflict](#conflicts-and-the-contested-freeze).
+- **Other bytes with the same size and modification time are damage**, because an edit
+  changes one of the two. Your good file then gets the name again, and the hub keeps the
+  damaged one as a [conflict](#conflicts-and-the-contested-freeze). A file that was cut
+  short counts as an edit, also with its old time.
 - A machine which turns back a file that it sent itself replaces it, as with any edit.
   While its syncs end partial, for example over another old copy, the hub can't tell
   that from an old copy and answers `behind`.
