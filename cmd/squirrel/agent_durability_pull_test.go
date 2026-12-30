@@ -29,6 +29,13 @@ var mutable = pathselect.Mode{Name: pathselect.ModeMutable}
 
 func newPullDurabilityFixture(t *testing.T) pullDurabilityFixture {
 	t.Helper()
+	return newPullDurabilityFixtureOf(t, mutable)
+}
+
+// newPullDurabilityFixtureOf is newPullDurabilityFixture with a hub whose folder
+// has mode.
+func newPullDurabilityFixtureOf(t *testing.T, mode pathselect.Mode) pullDurabilityFixture {
+	t.Helper()
 	ctx := context.Background()
 	root := t.TempDir()
 
@@ -45,7 +52,7 @@ func newPullDurabilityFixture(t *testing.T) pullDurabilityFixture {
 		Listen:  "127.0.0.1:0",
 		Token:   "test-token",
 		Version: "test",
-		Live:    config.NewLive(&config.Config{Volumes: map[string]*config.Volume{"pics": {Name: "pics", Path: recvVolPath, Mode: mutable}}}),
+		Live:    config.NewLive(&config.Config{Volumes: map[string]*config.Volume{"pics": {Name: "pics", Path: recvVolPath, Mode: mode}}}),
 	}, recvStore)
 	if err != nil {
 		t.Fatalf("agent.New: %v", err)

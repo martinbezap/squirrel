@@ -1,8 +1,8 @@
 # Sync in both directions
 
 Status: steps 1 to 4 of section 10 are built, with the documentation of each, and
-pieces 1, 2 and 4 of section 15.8, and of piece 3 the conflict, the question before a
-replace and the second fetch. This document is what the build follows.
+pieces 1, 2 and 4 of section 15.8, of piece 3 the conflict, the question before a
+replace and the second fetch, and of piece 6 the lines of `index`. This document is what the build follows.
 
 Several machines edit the same folder and sync through a hub. Each machine gets
 every file, every edit and every deletion. No version is lost. `offload` stays
@@ -1329,22 +1329,25 @@ The file at the name is one put back at a marked path (2.3), so its entry says
 
 ### 15.5 What the user sees
 
-**`squirrel index`**, the agent's index run and the scan after a sync name each
-edited and each missing file of an archived path, the first ten and then "and N
-more". One function makes the lines, from the rows whose status the run
-changed, `agreed_files` and `peer_modes`:
+**`squirrel index`** on a laptop names the edited and the missing files of an
+archived path which a hub agreed on, the first 20 of each and the number of the
+rest:
 
-| The file | On a laptop | On a machine that receives syncs |
-| --- | --- | --- |
-| edited, and agreed with a hub | "cat.jpg was edited. The next sync brings the original back and keeps your version beside it." | "cat.jpg was changed on this disk. No other machine takes this version in place of the original. A machine that has the original brings it back, and this version is then kept beside it." |
-| missing, agreed, content at no other present path | "cat.jpg is missing. The next sync brings it back. `squirrel delete pictures cat.jpg` deletes it everywhere." | the warning about lost files (4.1), as today |
-| edited or missing, never agreed | "cat.jpg was edited." or "cat.jpg is missing." | the same |
+- "Edited: cat.jpg, dog.jpg. The next sync brings the originals back and keeps
+  your versions beside them."
+- "Missing: bird.jpg. The next sync brings them back. To delete them for good,
+  run `squirrel delete pictures <file>`."
 
-A machine without a row in `peer_modes` and without a line of its own says only
-the last row, for every file. An edited database in use gets the line of 15.2.
-A missing file whose content is at another present path, an offloaded file and
-a file under `mutable_names` are counted as today. Ignored names and side files
-(3.6) are never named.
+The lists come from `agreed_files`, the index and `peer_modes`
+(`deletions.Changed`), so they stand until a sync has settled the files. A file
+for which the sentence would be wrong is left out: one that was never agreed,
+so also a new one and a side file (3.6); a missing one whose content is at
+another present path; an offloaded one; an ignored name; one that any hub which
+agreed on it has as mutable; a database in use; and on a machine that receives
+syncs, every file. A machine without a row in `peer_modes` names the files
+without the second sentence. The index records each edit and each missing file
+at once, without a connection, and moves no file. The agent's index runs name no
+file.
 
 **The sync report** says for a file that came back: "1 file was missing here
 and came back: cat.jpg. pictures is an archive on nas." For a conflict of an
@@ -1399,8 +1402,8 @@ Known limits:
 - The editing laptop has no file at the original's name between the rename
   and the fetch after it. After a cut, that lasts until the next sync.
 - An edit on the hub's own disk destroys the original there. If no other
-  machine has it, as after an `offload`, only the hub's backups do. The index
-  run on the hub says so (15.5), and a new laptop takes the edited version.
+  machine has it, as after an `offload`, only the hub's backups do. A new laptop
+  takes the edited version.
 - `delete` on a laptop says nothing until the hub has read every named file.
 - A hub that only ever received a folder has no marker in it, and refuses
   `delete` there and from a laptop until it has indexed the folder once.
@@ -1462,7 +1465,7 @@ Tests, by piece:
 4. A file, a folder, a file that only the hub has, a changed file, a vanished
    file, a hub that can't be reached, a second hub that missed the deletion or
    has a later version, a folder without a mode, `--dry-run`.
-6. Each cell of 15.5; ten names and the rest as a number; a machine that
+6. The two lists of 15.5; 20 names and the rest as a number; a machine that
    never heard the mode; no line for a renamed file, an offloaded file and a
    file under `mutable_names`.
 

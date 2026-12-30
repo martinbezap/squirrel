@@ -236,7 +236,9 @@ Close such programs before you sync by hand, because a sync can't notice every o
 ## Deleted files
 
 In an **archive**, a file that you delete by hand on a laptop comes back with the next
-index run and sync, and no other machine loses it. To delete it everywhere, run
+index run and sync, and no other machine loses it. Until then
+[`squirrel index`](/squirrel/reference/cli/#squirrel-index) names it, as it names an
+[edited one](#an-edit-in-an-archive). To delete it everywhere, run
 [`squirrel delete`](#deleting-with-squirrel-delete) there or on the hub. A renamed or moved file loses
 its old name on every machine, as in a mutable folder, because its content is still in
 the folder. Squirrel tells a move by the content alone: delete one of two files with the

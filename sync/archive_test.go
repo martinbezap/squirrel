@@ -2,15 +2,19 @@ package sync
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"maps"
 	"net/http"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/mbertschler/squirrel/agent"
+	"github.com/mbertschler/squirrel/deletions"
+	"github.com/mbertschler/squirrel/store"
 )
 
 // archivePair is pair with a hub whose folder is an archive.
@@ -208,4 +212,74 @@ func TestAnArchivedFileStaysWhereTheHubDoesNotAnswerThatItHasIt(t *testing.T) {
 		t.Errorf("left %v, want the file here to stay", rep.Fetch.Left)
 	}
 	laptop.requireFiles(t, map[string]string{"plan.txt": "a new plan"})
+}
+
+// changed is what an index run of the machine would name.
+func (m *machine) changed(t *testing.T) deletions.Changes {
+	t.Helper()
+	changes, err := deletions.Changed(context.Background(), m.store, m.vol.Path, m.volumeID(t), m.vol.Ignored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return changes
+}
+
+func requireChanges(t *testing.T, m *machine, want deletions.Changes) {
+	t.Helper()
+	if got := m.changed(t); !reflect.DeepEqual(got, want) {
+		t.Errorf("changed = %+v, want %+v", got, want)
+	}
+}
+
+// TestAnArchiveNamesWhatTheNextSyncBringsBack: the edited and the missing files
+// which the hub agreed on, and after that sync none.
+func TestAnArchiveNamesWhatTheNextSyncBringsBack(t *testing.T) {
+	f, laptop, _ := archivePair(t)
+	f.hub.vol.Mode.MutableNames = []string{"*.xmp"}
+	for _, rel := range []string{"cat.jpg", "bird.jpg", "fish.jpg", "cat.xmp", "freed.jpg", "cat.db"} {
+		laptop.write(t, rel, rel)
+	}
+	laptop.write(t, "cat.db-journal", "\x00")
+	laptop.syncs(t)
+	laptop.offloads(t, false, "freed.jpg")
+	laptop.write(t, "cat.jpg", "another cat")
+	laptop.write(t, "cat.xmp", "rating 4")
+	laptop.write(t, "new.jpg", "never agreed")
+	laptop.write(t, ".DS_Store", "ignored")
+	laptop.remove(t, "bird.jpg")
+	laptop.remove(t, "cat.db-journal")
+	if err := os.Rename(laptop.path("fish.jpg"), laptop.path("shark.jpg")); err != nil {
+		t.Fatal(err)
+	}
+
+	laptop.index(t)
+
+	requireChanges(t, laptop, deletions.Changes{Edited: []string{"cat.jpg"}, Missing: []string{"bird.jpg"}, Heard: true})
+	requireChanges(t, f.hub, deletions.Changes{})
+	row, err := laptop.store.GetByPath(context.Background(), laptop.volumeID(t), "bird.jpg")
+	if err != nil || row.Status != store.StatusMissing {
+		t.Errorf("bird.jpg is %q (%v), want missing", row.Status, err)
+	}
+	laptop.sync(t, Options{})
+	laptop.index(t)
+	requireChanges(t, laptop, deletions.Changes{Heard: true})
+}
+
+// TestAMachineWhichHasNotHeardTheModeNamesEveryChange, of a mutable folder too.
+func TestAMachineWhichHasNotHeardTheModeNamesEveryChange(t *testing.T) {
+	_, laptop, _ := pair(t)
+	laptop.write(t, "plan.txt", "another plan")
+	laptop.index(t)
+	requireChanges(t, laptop, deletions.Changes{Heard: true})
+
+	db, err := sql.Open("sqlite", laptop.store.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if _, err := db.Exec(`DELETE FROM peer_modes`); err != nil {
+		t.Fatal(err)
+	}
+
+	requireChanges(t, laptop, deletions.Changes{Edited: []string{"plan.txt"}})
 }

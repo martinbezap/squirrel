@@ -2,13 +2,16 @@ package main
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/deletions"
 	"github.com/mbertschler/squirrel/index"
 	"github.com/mbertschler/squirrel/store"
+	"github.com/mbertschler/squirrel/sync"
 )
 
 // newIndexCmd returns the `squirrel index <volume>` cobra command. The
@@ -91,6 +94,11 @@ func runIndex(cmd *cobra.Command, volumeName string, progress bool, opts index.O
 	// three anonymous count lines (friction F11a).
 	fmt.Fprintf(cmd.OutOrStdout(), "%s%s: added=%d modified=%d unchanged=%d missing=%d errors=%d\n",
 		prefix, vol.Name, rep.Added, rep.Modified, rep.Unchanged, rep.Missing, rep.Errors)
+	if !opts.DryRun {
+		if err := printChanges(cmd, s, vol); err != nil {
+			return err
+		}
+	}
 	if warning := rep.LossWarning(vol.Name); warning != "" {
 		fmt.Fprintln(cmd.ErrOrStderr(), "warning:", warning)
 	}
@@ -98,6 +106,37 @@ func runIndex(cmd *cobra.Command, volumeName string, progress bool, opts index.O
 	if rep.Errors > 0 {
 		return fmt.Errorf("encountered %d error(s) during walk", rep.Errors)
 	}
+	return nil
+}
+
+// maxChangedNames is how many files of each kind an index run names.
+const maxChangedNames = 20
+
+// printChanges names the edited and the missing files of an archived folder.
+func printChanges(cmd *cobra.Command, s *store.Store, vol *config.Volume) error {
+	v, err := s.GetVolumeByName(cmd.Context(), vol.Name)
+	if err != nil {
+		return fmt.Errorf("look up the volume %s: %w", vol.Name, err)
+	}
+	changes, err := deletions.Changed(cmd.Context(), s, vol.Path, v.ID, vol.Ignored)
+	if err != nil {
+		return err
+	}
+	line := func(label string, paths []string, then string) {
+		if len(paths) == 0 {
+			return
+		}
+		names := sync.Printable(strings.Join(paths[:min(len(paths), maxChangedNames)], ", "))
+		if more := len(paths) - maxChangedNames; more > 0 {
+			names += fmt.Sprintf(" and %d more", more)
+		}
+		if !changes.Heard {
+			then = ""
+		}
+		fmt.Fprintf(cmd.OutOrStdout(), "%s: %s.%s\n", label, names, then)
+	}
+	line("Edited", changes.Edited, " The next sync brings the originals back and keeps your versions beside them.")
+	line("Missing", changes.Missing, fmt.Sprintf(" The next sync brings them back. To delete them for good, run `squirrel delete %s <file>`.", vol.Name))
 	return nil
 }
 

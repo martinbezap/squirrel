@@ -93,6 +93,21 @@ On a machine that others sync to, the command warns about files that are
 [gone from its disk](/squirrel/guides/peer-sync/#a-file-that-vanishes-from-the-hub),
 and names the first.
 
+In an [archive](/squirrel/guides/peer-sync/#archive-and-mutable-folders), on a machine
+that syncs the folder to a hub, it also names what the next sync brings back:
+
+```
+Edited: cat.jpg, dog.jpg. The next sync brings the originals back and keeps your versions beside them.
+Missing: bird.jpg. The next sync brings them back. To delete them for good, run `squirrel delete pictures <file>`.
+```
+
+It names the first 20 files of each kind, and the number of the rest. The list holds the
+files that a hub has another version of or still has at their name. So a new file, a
+renamed or offloaded one, an ignored name, a file under `mutable_names` and a database
+that a program has open are not in it, and a mutable folder and a hub get no list. A
+machine that no hub has told the mode yet names the files without the second sentence.
+The agent's index runs don't name files.
+
 | Flag | Default | Meaning |
 |---|---|---|
 | `--shallow` | `false` | Skip rehash when `(size, mtime)` match the stored row. |
