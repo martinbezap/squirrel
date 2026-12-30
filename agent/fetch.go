@@ -166,7 +166,16 @@ func (r *peerSyncRouter) listFiles(ctx context.Context, volumeID int64, asker st
 		resp.Files[i] = syncproto.FileEntry{Path: f.Path, Blake3Hex: hex.EncodeToString(f.Blake3),
 			SizeBytes: f.SizeBytes, MtimeNs: f.MtimeNs, AskerRunID: f.PeerRunID}
 	}
-	return resp, nil
+	deleted, err := r.srv.store.ListDeletedInVolume(ctx, volumeID)
+	if err != nil {
+		return resp, err
+	}
+	for _, f := range deleted {
+		resp.Deleted = append(resp.Deleted, syncproto.DeletedFile{Path: f.Path, Blake3Hex: hex.EncodeToString(f.Blake3),
+			SizeBytes: f.SizeBytes, MtimeNs: f.MtimeNs})
+	}
+	resp.LastReceivedRun, resp.LastSentRun, err = r.lastRunWith(ctx, volumeID, asker)
+	return resp, err
 }
 
 // handleFetch implements POST /v1/sync/fetch: the bytes of one content of a

@@ -104,7 +104,7 @@ const DispositionKept = "kept"
 
 // ProtocolVersion is the version of this package. A machine refuses a peer that
 // speaks another one, whose answers it could misread.
-const ProtocolVersion = 7
+const ProtocolVersion = 8
 
 // FolderViewName is the file in which a Mac keeps how it shows a folder. Each
 // machine keeps its own: a sync between machines neither sends nor takes it.
@@ -220,10 +220,13 @@ type PlanRequest struct {
 	DryRun bool `json:"dry_run,omitempty"`
 }
 
-// DeletedFile is a path at which a file was deleted, and the content it had.
+// DeletedFile is a path at which a file was deleted, and the content it had. The
+// answer to a FilesRequest without folders has its size and time as well.
 type DeletedFile struct {
 	Path      string `json:"path"`
 	Blake3Hex string `json:"blake3"`
+	SizeBytes int64  `json:"size,omitempty"`
+	MtimeNs   int64  `json:"mtime_ns,omitempty"`
 }
 
 // IndexEntry is one (path, blake3, size, mtime, origin) tuple sent from
@@ -505,8 +508,9 @@ type FilesResponse struct {
 	Files   []FileEntry    `json:"files"`
 	Missing int64          `json:"missing"`
 	Folders []FolderDigest `json:"folders,omitempty"`
-	// Deleted are the files deleted from those same folders on purpose, of which the
-	// receiver still has the content.
+	// Deleted are the files deleted on purpose. For a request that names folders they
+	// are those directly in them, of which the receiver still has the content, and
+	// otherwise all of the volume.
 	Deleted []DeletedFile `json:"deleted,omitempty"`
 	// LastReceivedRun is the last sync of the volume which the receiver got from the
 	// asker, by the receiver's number, and LastSentRun the same one by the asker's.
