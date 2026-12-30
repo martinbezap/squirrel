@@ -116,11 +116,15 @@ host_key_algorithms = "ssh-ed25519 ssh-rsa"     # optional: pin accepted host-ke
 ### What the server should offer
 
 Any SFTP server takes your files. One that also lets squirrel run a hash command
-(`sha256sum` by default) can prove what it holds, which the
-[packed](/squirrel/layouts/packed/) layout needs before
-[offload](/squirrel/guides/offloading/) frees space. Set it up before the first
-push: files are fingerprinted only as they land. See
-[servers without a hash command](/squirrel/guides/verification/#servers-without-a-hash-command).
+(`sha256sum` by default) can prove what it holds, which
+[offload](/squirrel/guides/offloading/) needs before it frees space.
+
+- A [packed](/squirrel/layouts/packed/) destination needs the command before the
+  first push: files are fingerprinted only as they land. See
+  [servers without a hash command](/squirrel/guides/verification/#servers-without-a-hash-command).
+- A [mirror](/squirrel/layouts/mirror/) uses `sha256sum`, and `xargs` to check
+  many files at once. Without them `squirrel verify`
+  [downloads the copies and reads them back](/squirrel/guides/verification/#a-mirror-on-sftp).
 
 ## Choosing a layout
 

@@ -9,6 +9,10 @@ as a folder name, and such a `local` destination is now refused. Move
 `./~/backup`, in the directory squirrel ran from, to `~/backup` (type the `./`, as
 a bare `~` is your home), then run `squirrel verify` and `squirrel sync`.
 
+An `sftp` mirror written by an older version has no fingerprint on its copies.
+The first `squirrel verify` of it, yours or the agent's, downloads every copy
+once and [proves it without a new upload](/squirrel/guides/verification/#a-mirror-on-sftp).
+
 The rest of this page is for a squirrel from before 24 December 2026, the day
 `rclone` left.
 You likely have one when an `rclone.conf` file lies next to your `config.toml`.
@@ -77,7 +81,7 @@ machine, read [that section](#with-more-than-one-machine) first.
    | `layout = "content-addressed"` | `layout = "packed"`, same `root` |
    | a `crypt` block, or type `s3`, `b2` or `gcs` | take the destination out, also from `sync_to` and `offload_requires`, unless it is now the copy from step 3 |
    | `path` in a `[nodes.…]` block | remove it |
-   | a kopia or `sftp` mirror destination in `offload_requires` | take it out of that list; it stays in `sync_to` |
+   | a kopia destination in `offload_requires` | take it out of that list; it stays in `sync_to` |
 
    With a destination out of `offload_requires`, `offload` asks for one proven
    copy less. To keep two, add another destination that can prove files before

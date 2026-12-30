@@ -26,7 +26,8 @@ landed:
 | `local`, mirror or packed | read back through BLAKE3 | yes |
 | `sftp`, packed, server with a hash command | the server's hash matches the bytes sent | yes |
 | `sftp`, packed, server without one | size | no |
-| `sftp`, mirror | size and mtime | no |
+| `sftp`, mirror, server with a hash command | the server's hash matches the bytes sent | yes |
+| `sftp`, mirror, server without one | size and mtime | only what `verify` has [read back](/squirrel/guides/verification/#a-mirror-on-sftp) |
 | `kopia` | `kopia snapshot verify` | no |
 
 See [offsite verification](/squirrel/guides/verification/) for the checks that

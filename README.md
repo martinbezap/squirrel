@@ -152,7 +152,7 @@ squirrel verify archive
 squirrel verify            # every packed destination, mirror and machine
 ```
 
-On a `local` disk `verify` reads a packed destination's objects and packs back through BLAKE3; on an sftp server they are hashed again by the server's `sha256sum` (or the command `hash_algo` names). On an encrypted destination it compares the encrypted files without decrypting them, and checks that the key file holds the keys each file needs. A mirror's copies are checked by size and mtime, and on a `local` disk a tenth of its bytes is read back each pass. A server that runs no hash command still takes your files, but squirrel can only check that they are there, and they never count toward [offload](#offloading), even if the server gets a hash command later. A machine under `[nodes]` is asked whether it still holds the offloaded files, removed here to free up space because it had them. A mismatch latches an alarm. See [Offsite verification](https://martinbezap.github.io/squirrel/guides/verification/).
+On a `local` disk `verify` reads a packed destination's objects and packs back through BLAKE3; on an sftp server they are hashed again by the server's `sha256sum` (or the command `hash_algo` names). On an encrypted destination it compares the encrypted files without decrypting them, and checks that the key file holds the keys each file needs. A mirror's copies are checked by size, mtime and content: an sftp server with `sha256sum` and `xargs` hashes every one again, and otherwise a tenth of the bytes is read back each pass. A packed destination on a server that runs no hash command still takes your files, but squirrel can only check that they are there, and they never count toward [offload](#offloading), even if the server gets a hash command later. A machine under `[nodes]` is asked whether it still holds the offloaded files, removed here to free up space because it had them. A mismatch latches an alarm. See [Offsite verification](https://martinbezap.github.io/squirrel/guides/verification/).
 
 ### Offloading
 
@@ -247,7 +247,7 @@ squirrel sync pictures --to nas     # just one
 squirrel sync                       # every (volume, destination) pair in config
 ```
 
-Every push hashes each file with BLAKE3 as it sends it and refuses one that no longer matches the index. A `local` disk is then read back through BLAKE3, and a packed push to an sftp server with a hash command is confirmed by that command: both can be named in `offload_requires`. An sftp mirror reads nothing back and cannot. See [Syncing & first use](https://martinbezap.github.io/squirrel/guides/syncing/).
+Every push hashes each file with BLAKE3 as it sends it and refuses one that no longer matches the index. A `local` disk is then read back through BLAKE3, and a push to an sftp server with a hash command is confirmed by that command: both can be named in `offload_requires`. A mirror on a server without one is proven by `squirrel verify`, which downloads its copies. See [Syncing & first use](https://martinbezap.github.io/squirrel/guides/syncing/).
 
 ### First use and the `.squirrel-volume` marker
 

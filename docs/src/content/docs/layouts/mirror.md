@@ -32,9 +32,10 @@ batch it:
 1. streams every file into `.squirrel-staging/run-<id>/`, hashing the bytes as
    they go, and refuses a path if they no longer match the index; then it
    flushes the batch to stable storage;
-2. on a `local` disk, reads every staged copy back through BLAKE3, past the
-   page cache where the system allows, and refuses a path if the disk returns
-   other bytes;
+2. checks every staged copy before it goes further: on a `local` disk it reads
+   it back through BLAKE3, past the page cache where the system allows, and on
+   sftp it has the server hash it with `sha256sum`. It refuses a path whose
+   copy gives another hash;
 3. moves whatever each path holds into `.squirrel-history/run-<id>/`;
 4. renames each staged copy onto its path. The rename never replaces a file.
 
@@ -120,10 +121,15 @@ path's size and mtime. What else backs it depends on where the mirror lives:
   advances the destination's durability evidence as `fingerprint-verified`. A
   local mirror can therefore be named in
   [`offload_requires`](/squirrel/guides/offloading/).
-- **On sftp**, nothing is read back: a mirror's paths are your own file names,
-  and squirrel never puts them on a server command line to hash them there. The
-  run advances as `presence+size`, and an sftp mirror cannot gate offload. Use a
-  [packed](/squirrel/layouts/packed/) sftp destination for that.
+- **On sftp**, the server's `sha256sum` hashes every copy before it is
+  committed, and a hash that matches the bytes sent is recorded as the copy's
+  SHA-256 fingerprint. The mirror then advances as `fingerprint-verified` and
+  can be named in `offload_requires` like a local one. On a server that gives
+  no hash, the push succeeds with a warning and the run advances as
+  `presence+size`: `squirrel verify` downloads those copies and
+  [reads them back](/squirrel/guides/verification/#a-mirror-on-sftp), and no
+  file counts for offload before that. Your file names never go on a server
+  command line.
 
 [`squirrel verify`](/squirrel/guides/verification/#mirrors) re-checks a mirror,
 on demand or on the agent's `verify_every` cadence.

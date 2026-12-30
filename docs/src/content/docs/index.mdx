@@ -87,8 +87,8 @@ How the guarantees above are enforced, one layer down.
   </Card>
   <Card title="Verified uploads" icon="seti:lock">
     Every file is hashed with BLAKE3 as it is sent. A local disk is read back
-    in full, an SFTP server that offers a hash command confirms each packed file
-    it takes, and peer syncs hash on both ends.
+    in full, an SFTP server that offers a hash command confirms each file it
+    takes, and peer syncs hash on both ends.
     [`squirrel verify`](/squirrel/guides/verification/) checks again later.
   </Card>
   <Card title="Append-only by design" icon="seti:folder">

@@ -74,11 +74,9 @@ looks at a destination and asks a machine what it still has.
 :::caution[An unsatisfiable requirement is a config error, not a closed gate]
 A target that can *never* produce evidence the gate accepts is rejected when the
 config loads, rather than leaving a gate that silently never opens. That is every
-[mirror](/squirrel/layouts/mirror/) on `sftp`, which reads nothing back and never
-hashes your file names on the server, so its copies are never fingerprinted. It
-is also every [kopia destination](/squirrel/layouts/kopia/). To get the config
-loading again, take the name out of `offload_requires`, or name a destination
-that can prove files: a mirror on a `local` disk, a
+[kopia destination](/squirrel/layouts/kopia/). To get the config loading again,
+take the name out of `offload_requires`, or name a destination that can prove
+files: a [mirror](/squirrel/layouts/mirror/), a
 [packed](/squirrel/layouts/packed/) destination or a peer node.
 
 A name that the config declares neither as a destination nor as a node also
@@ -89,7 +87,9 @@ A refusal you see therefore means **not yet**, with one exception. A packed
 destination can hold files that landed without a fingerprint, because its sftp
 server
 [ran no hash command](/squirrel/guides/verification/#servers-without-a-hash-command):
-squirrel only finds that out when it pushes there.
+squirrel only finds that out when it pushes there. A mirror on such a server
+only waits for a `verify`, which
+[reads its copies back](/squirrel/guides/verification/#a-mirror-on-sftp).
 :::
 
 ## The copies of offloaded files are checked
@@ -132,10 +132,11 @@ A check is successful when the pass succeeded, left nothing `unchecked` and did
 more than name losses already cleared or accepted. That doesn't mean every byte
 was read. A pass over a
 [mirror](/squirrel/guides/verification/#mirrors) compares every copy's size and
-modification time, and on a local disk reads about a tenth of the bytes, so
-damage that keeps size and time can take about ten checks to show. On sftp, a
-mirror's bytes are not read again. A packed destination is hashed in full, where
-the server can hash.
+modification time. An sftp server with `sha256sum` and `xargs` then hashes every
+copy with a fingerprint. Otherwise the pass reads about a tenth of the bytes, on
+a local disk and over sftp alike, so damage that keeps size and time can take
+about ten checks to show. A packed destination is hashed in full, where the
+server can hash.
 
 The time counts from the last successful check, or from the folder's first
 successful sync to the destination where that is later, so a new destination has
@@ -202,11 +203,13 @@ A `squirrel verify` that finds an object or pack gone or changed does the same
 to every volume with a file in it, until a later pass finds the right bytes
 again. See [Reading a pass](/squirrel/guides/verification/#reading-a-pass).
 
-A mirror on a `local` disk earns it at push time: every copy is flushed to the
-disk, then read back through BLAKE3 before it is committed, so once every file of
-the volume has such a copy, the push itself advances the component as
-`fingerprint-verified`. A copy a verify pass later finds gone or changed stops
-counting for its file until the next push writes it again.
+A [mirror](/squirrel/layouts/mirror/) earns it at push time: a `local` disk
+flushes every copy and reads it back through BLAKE3, and an sftp server hashes it
+with `sha256sum`, before the copy is committed. Once every file of the volume has
+such a copy, the push itself advances the component as `fingerprint-verified`.
+Where the sftp server gives no hash, the component stays `presence+size` until
+`squirrel verify` has read the copies back. A copy a verify pass later finds gone
+or changed stops counting for its file until the next push writes it again.
 
 ## A required destination is looked at
 
