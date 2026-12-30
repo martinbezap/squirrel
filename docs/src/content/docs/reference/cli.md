@@ -132,7 +132,7 @@ needs a look:
 | `fetch stopped` | Something else works on the folder here. The push went on, and the next sync fetches the rest. |
 | `behind <path>` | This machine has [an old copy](/squirrel/guides/peer-sync/#an-old-copy-never-replaces-a-newer-version), which the other has replaced since. Nothing was sent, and the run ends `partial`. The next sync brings the later version, unless a folder has taken the place of the file there. |
 | `conflict <path>` | [Edited on two machines](/squirrel/guides/peer-sync/#the-same-file-edited-on-two-machines). The line below names the file with this machine's version, or says why it could not be renamed yet. The run ends `partial`. |
-| `the replaced version stays at <path>` | This machine could not make sure that the other one [has the version before](/squirrel/guides/peer-sync/#where-the-replaced-version-goes), and kept it. It changes no status. |
+| `the replaced version stays at <path>` | This machine could not make sure that the other one [has a good copy of the version before](/squirrel/guides/peer-sync/#where-the-replaced-version-goes), and kept its own. The line says why, for example that the other copy is damaged. It changes no status. |
 | `would fetch <path>`, `would replace <path>` | With `--dry-run`: what the sync would bring. |
 
 It names up to 100 files of each kind.

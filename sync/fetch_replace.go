@@ -1,6 +1,8 @@
 package sync
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -13,12 +15,19 @@ import (
 )
 
 // bringLater replaces the version here, which both machines had, with the one
-// the machine has now. The old one leaves the disk once the machine has it.
+// the machine has now. The old one leaves the disk where the machine answered that
+// it has it, which can take as long as reading the file there.
 func (f *nodeFetch) bringLater(file peerFile) error {
 	if !restorablePath(file.rel) {
 		return staysError{errUnsafePath}
 	}
-	n, err := f.download(file, fetchLater, func(here store.FileRow, place func() error) error {
+	var asked store.FileRow
+	var answer error
+	ask := func(here store.FileRow) { asked, answer = here, f.confirm(here) }
+	n, err := f.download(file, fetchLater, ask, func(here store.FileRow, place func() error) error {
+		if !bytes.Equal(asked.Blake3, here.Blake3) {
+			return staysError{errListedSince}
+		}
 		at := f.placer.path(file.rel)
 		old, err := os.Lstat(at)
 		if err != nil || !HoldsContent(at, here.SizeBytes, here.Blake3) {
@@ -34,7 +43,7 @@ func (f *nodeFetch) bringLater(file peerFile) error {
 		if err := os.Chmod(at, old.Mode().Perm()); err != nil {
 			f.report.Warnings = append(f.report.Warnings, fmt.Sprintf("give the new version of %s the permissions of the old one: %v", file.rel, err))
 		}
-		f.dropAside(aside, here)
+		f.dropAside(aside, here, answer)
 		return nil
 	})
 	if err != nil {
@@ -75,17 +84,33 @@ func (d *nodeSyncDriver) renameInFolder(from, to string) error {
 	return renameNoReplace(root, filepath.FromSlash(from), filepath.FromSlash(to))
 }
 
+var (
+	errStaysAnyway = errors.New("other machines sync to this one")
+	errNotAsked    = errors.New("the other machine was not asked for it")
+)
+
+// confirm asks the machine for old before this one removes its copy. The answer
+// takes as long as the machine reads the file, so nobody holds the folder meanwhile.
+func (d *nodeSyncDriver) confirm(old store.FileRow) error {
+	receives, err := d.store.ReceivesSyncs(d.ctx, d.volID)
+	if err != nil {
+		return err
+	}
+	if receives {
+		return errStaysAnyway
+	}
+	return d.hasContent(old)
+}
+
 // dropAside removes a version set aside, if the bytes there are still those of
-// old and the machine answers that it has them. Otherwise it stays, and so it
+// old and confirmed, the answer of confirm, is nil. Otherwise it stays, and so it
 // does wherever other machines sync to this one.
-func (d *nodeSyncDriver) dropAside(aside string, old store.FileRow) {
+func (d *nodeSyncDriver) dropAside(aside string, old store.FileRow, confirmed error) {
 	receives, err := d.store.ReceivesSyncs(d.ctx, d.volID)
 	if err == nil && receives {
 		return
 	}
-	if err == nil {
-		err = d.hasContent(old)
-	}
+	err = cmp.Or(err, confirmed)
 	if err == nil && !HoldsContent(aside, old.SizeBytes, old.Blake3) {
 		err = errors.New("it changed meanwhile")
 	}
@@ -103,20 +128,23 @@ func (d *nodeSyncDriver) dropAside(aside string, old store.FileRow) {
 	}
 }
 
-// hasContent fails unless the machine still has the content of old on its disk,
-// at that path or another one of the volume.
+// hasContent fails unless the machine has read the content of old on its disk, at
+// that path or another one of the volume.
 func (d *nodeSyncDriver) hasContent(old store.FileRow) error {
-	ctx, cancel := context.WithTimeout(d.ctx, d.client.stallTimeout)
+	ctx, cancel := context.WithTimeout(d.ctx, d.client.workAllowance(old.SizeBytes))
 	defer cancel()
-	answers, err := HeldAsker(d.node)(ctx, syncproto.HeldRequest{Volume: d.vol.Name,
+	answers, err := d.client.held(ctx, syncproto.HeldRequest{Volume: d.vol.Name, Read: true,
 		Files: []syncproto.HeldFile{{Path: old.Path, Blake3Hex: hex.EncodeToString(old.Blake3)}}})
 	if err != nil {
 		return fmt.Errorf("ask %s for it: %w", d.node.Name, err)
 	}
-	if len(answers) == 1 && (answers[0].Held || answers[0].Why == syncproto.HeldWhyMoved) {
+	if len(answers) != 1 {
+		return fmt.Errorf("%s gave %d answers for this version", d.node.Name, len(answers))
+	}
+	if answers[0].Held || answers[0].Why == syncproto.HeldWhyMoved {
 		return nil
 	}
-	return fmt.Errorf("%s doesn't have this version", d.node.Name)
+	return fmt.Errorf("%s doesn't have this version: %s", d.node.Name, Printable(answers[0].Why))
 }
 
 func (d *nodeSyncDriver) localPath(rel string) string {

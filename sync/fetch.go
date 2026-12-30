@@ -357,7 +357,7 @@ func (f *nodeFetch) bringNew(file peerFile) error {
 	if why, err := f.whyLeft(file); err != nil || why != nil {
 		return cmp.Or(err, error(staysError{why}))
 	}
-	n, err := f.download(file, fetchNew, func(_ store.FileRow, place func() error) error { return place() })
+	n, err := f.download(file, fetchNew, nil, func(_ store.FileRow, place func() error) error { return place() })
 	if err != nil {
 		return err
 	}
@@ -369,23 +369,35 @@ func (f *nodeFetch) bringNew(file peerFile) error {
 
 // download gives file its place through enter, which gets the row of the version
 // here, and records it. The folder is held until enter returns. It refuses where
-// decide no longer answers want.
-func (f *nodeFetch) download(file peerFile, want fetchAction, enter func(here store.FileRow, place func() error) error) (int64, error) {
+// decide no longer answers want. arrived, when set, is called with the version here
+// once the file is staged and before the folder is held, for what takes long.
+func (f *nodeFetch) download(file peerFile, want fetchAction, arrived func(here store.FileRow), enter func(here store.FileRow, place func() error) error) (int64, error) {
 	if f.opts.DryRun {
 		return file.size, nil
 	}
+	still := func() (store.FileRow, error) {
+		what, here, err := f.decide(file)
+		if err == nil && what != want {
+			err = staysError{errListedSince}
+		}
+		return here, err
+	}
 	f.placer.enter = func(rename func() error) error {
+		if arrived != nil {
+			here, err := still()
+			if err != nil {
+				return err
+			}
+			arrived(here)
+		}
 		folder, err := f.waitForFolder()
 		if err != nil {
 			return err
 		}
 		defer func() { _ = folder.Close() }()
-		what, here, err := f.decide(file)
+		here, err := still()
 		if err != nil {
 			return err
-		}
-		if what != want {
-			return staysError{errListedSince}
 		}
 		return enter(here, func() error {
 			if err := rename(); err != nil {

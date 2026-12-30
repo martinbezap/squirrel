@@ -22,11 +22,7 @@ const machineBatchFiles = 200
 // still has on its disk, with one answer per file in request order.
 func HeldAsker(node *config.Node) func(context.Context, syncproto.HeldRequest) ([]syncproto.HeldAnswer, error) {
 	client := newNodeClient(node)
-	return func(ctx context.Context, req syncproto.HeldRequest) ([]syncproto.HeldAnswer, error) {
-		var resp syncproto.HeldResponse
-		err := client.do(ctx, "/v1/sync/held", req, &resp)
-		return resp.Answers, err
-	}
+	return client.held
 }
 
 // MachineCheck is what a verify pass over a machine found of the files freed on

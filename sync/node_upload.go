@@ -28,10 +28,9 @@ import (
 // long is wedged, and failing the upload lets the next run resume.
 const peerUploadStallTimeout = DefaultStallTimeout
 
-// minFanOutBytesPerSecond is the slowest local copy rate the reply
-// allowance assumes for a receiver fanning one upload out to duplicate
-// paths before it answers.
-const minFanOutBytesPerSecond = 10 << 20
+// minReceiverBytesPerSecond is the slowest rate at which a receiver is expected
+// to copy or read files of its own before it answers.
+const minReceiverBytesPerSecond = 10 << 20
 
 // maxConsecutiveUploadFailures is how many uploads in a row may fail on
 // the receiver's side or in transit before the transfer phase gives up on
@@ -243,11 +242,15 @@ func (s *uploadSource) Read(b []byte) (int, error) {
 }
 
 // replyAllowance is how long the receiver may take to answer once it has
-// every byte: the stall bound, plus time to copy the object to each
-// duplicate path it fans out to.
+// every byte: it copies the object to each duplicate path it fans out to.
 func (d *nodeSyncDriver) replyAllowance(job uploadJob) time.Duration {
-	copyBytes := job.size * int64(len(job.rels)-1)
-	return d.client.stallTimeout + time.Duration(copyBytes/minFanOutBytesPerSecond)*time.Second
+	return d.client.workAllowance(job.size * int64(len(job.rels)-1))
+}
+
+// workAllowance is how long the receiver may take to answer a request for which it
+// copies or reads that many bytes of its own: the stall bound, plus time for them.
+func (c *nodeClient) workAllowance(bytes int64) time.Duration {
+	return c.stallTimeout + time.Duration(bytes/minReceiverBytesPerSecond)*time.Second
 }
 
 func isRejection(err error) bool {
