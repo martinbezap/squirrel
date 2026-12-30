@@ -53,8 +53,9 @@ changed line without a restart.
 
 A laptop needs no line: it learns the mode with each sync. Where the hub syncs to a
 machine that only receives, that machine is the hub of this sync and needs the same
-lines. Where two machines that a folder syncs to say different things, or one of them
-and this machine's config, no sync of the folder goes there until they agree.
+lines. Each sync follows the mode of the machine it syncs to: where two of them differ,
+a file that you delete can come back, or can leave the archive one for its history, and
+nothing is lost.
 
 ## New files and edits come here first
 

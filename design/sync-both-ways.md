@@ -1237,12 +1237,12 @@ CREATE TABLE peer_modes (
 ) STRICT, WITHOUT ROWID;  -- mutable_names has one pattern per line
 ```
 
-- **Two machines can't disagree.** A sync stores the answer and is then
-  refused where it differs from this machine's own lines for the folder, or
-  from the row of another machine that the folder syncs to: "pictures is an
-  archive on nas and mutable on nas2. No sync of it to either until both say
-  the same." So a laptop needs no line. A machine that only receives is the
-  hub of the hub's own sync, and must have the hub's lines.
+- **Each sync follows the mode of the machine it syncs to.** A laptop needs no
+  line. A machine that only receives is the hub of the hub's own sync, and
+  needs the hub's lines. Where two machines that a folder syncs to differ, a
+  file deleted by hand comes back if the archive one is synced first. If the
+  mutable one is first, the laptop passes the deletion on, and the archive one
+  moves its file to its history. Nothing is lost either way.
 - **Existing configs** need the line on each machine that receives a sync. The
   build adds it to each hub in the guides, the `README.md`,
   `design/reference-setup.md` and `design/testbed.md`.
@@ -1425,7 +1425,7 @@ it, and each from 4 on can be left out.
 
 | Piece | Code | Tests |
 | --- | --- | --- |
-| 1. The setting: config, the refusal, the answer, `peer_modes`, `archived`, the two comparisons. `mutable_names` is 30 and 50 of it | 135 | 200 |
+| 1. The setting: config, the refusal, the answer, `peer_modes`, `archived`. `mutable_names` is 30 and 50 of it | 135 | 200 |
 | 2. Deletions: only moved files are proposed, a vanished one comes back, `status` | 45 | 120 |
 | 3. Edits: conflict, `agreed_deleted`, the question before a replace, the original returns, the name of a copy, the second fetch, a database in use (15 and 30) | 125 | 270 |
 | 4. `squirrel delete` on a laptop | 85 | 120 |
@@ -1442,9 +1442,8 @@ Tests, by piece:
 
 1. A folder without a mode is refused at `begin` and at the list, and another
    folder of the same sync goes on; `index`, `status`, `restore --from` and a
-   push to a backup work without one; a bad mode and a bad pattern; an own
-   line or a second hub that differs; a pattern for an ending and one for a
-   whole name, each with a conflict copy.
+   push to a backup work without one; a bad mode and a bad pattern; a pattern
+   for an ending and one for a whole name, each with a conflict copy.
 2. A vanished file comes back and is deleted nowhere; a renamed file loses its
    old name everywhere; thirty vanished files wait for nothing; a mark from
    `delete` passes through a laptop to a second hub; an index run in an

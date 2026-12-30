@@ -1,6 +1,7 @@
 package config
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -21,8 +22,8 @@ func TestVolumeMode(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%q: %v", lines, err)
 		}
-		if got := cfg.Volumes["pics"].Mode; !got.Equal(want) {
-			t.Errorf("%q gave %s, want %s", lines, got, want)
+		if got := cfg.Volumes["pics"].Mode; !reflect.DeepEqual(got, want) {
+			t.Errorf("%q gave %+v, want %+v", lines, got, want)
 		}
 	}
 	for lines, want := range map[string]string{

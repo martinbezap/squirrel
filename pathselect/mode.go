@@ -43,34 +43,6 @@ func (m Mode) namedMutable(rel string) bool {
 	})
 }
 
-// Equal reports whether both say the same about every file.
-func (m Mode) Equal(other Mode) bool {
-	return m.Name == other.Name && slices.Equal(m.patterns(), other.patterns())
-}
-
-func (m Mode) patterns() []string {
-	out := make([]string, len(m.MutableNames))
-	for i, pattern := range m.MutableNames {
-		out[i] = folded(pattern)
-	}
-	slices.Sort(out)
-	return slices.Compact(out)
-}
-
-// String says what a folder with the mode is, as in "pictures is an archive".
-func (m Mode) String() string {
-	switch {
-	case m.Name == ModeMutable:
-		return "mutable"
-	case m.Name != ModeArchive:
-		return "without a mode"
-	case len(m.MutableNames) > 0:
-		return `an archive with mutable_names "` + strings.Join(m.MutableNames, `", "`) + `"`
-	default:
-		return "an archive"
-	}
-}
-
 // folded is the one spelling of a file name which every case and normalisation
 // variant of it shares.
 func folded(name string) string {

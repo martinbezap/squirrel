@@ -21,22 +21,10 @@ func TestModeOfAPath(t *testing.T) {
 		{mode: Mode{MutableNames: []string{"*.jpg"}}, path: "cat.jpg"},
 	} {
 		if got := tc.mode.Archived(tc.path); got != tc.archived {
-			t.Errorf("%s: Archived(%q) = %t, want %t", tc.mode, tc.path, got, tc.archived)
+			t.Errorf("%+v: Archived(%q) = %t, want %t", tc.mode, tc.path, got, tc.archived)
 		}
 		if got := tc.mode.Mutable(tc.path); got != tc.mutable {
-			t.Errorf("%s: Mutable(%q) = %t, want %t", tc.mode, tc.path, got, tc.mutable)
-		}
-	}
-}
-
-func TestModesEqual(t *testing.T) {
-	archive := func(patterns ...string) Mode { return Mode{Name: ModeArchive, MutableNames: patterns} }
-	if !archive("*.xmp", "a").Equal(archive("A", "*.XMP", "a")) {
-		t.Error("the same patterns in another order and case differ")
-	}
-	for _, other := range []Mode{{Name: ModeMutable}, {}, archive("*.xmp", "b"), archive()} {
-		if archive("*.xmp").Equal(other) {
-			t.Errorf("an archive with *.xmp equals %s", other)
+			t.Errorf("%+v: Mutable(%q) = %t, want %t", tc.mode, tc.path, got, tc.mutable)
 		}
 	}
 }
