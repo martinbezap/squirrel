@@ -124,7 +124,7 @@ func (p probes) putBeside(target string, rows []store.FileRow, out [][]Failure) 
 
 func noProbeFailure(target string, err error) Failure {
 	return Failure{Target: target, Kind: FailureNoAnswer, Detail: err.Error(),
-		Summary: fmt.Sprintf("this machine can't make an empty folder beside the file, which %s has to be asked about", target),
+		Summary: fmt.Sprintf("this machine can't make an empty folder in the volume, which %s has to be asked about", target),
 		Advice:  "if the folder is gone, run `squirrel index`; else let this machine write to it, or free space on its disk, then run offload again"}
 }
 
