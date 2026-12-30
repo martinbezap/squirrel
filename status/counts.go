@@ -27,6 +27,9 @@ type Counts struct {
 	missing, freed map[string]int
 	// holdsFreed is set for each destination with a check that has a freed file.
 	holdsFreed map[string]bool
+	// history counts per destination the contents only the folder's history has
+	// that are not on it. missing includes them.
+	history map[string]int
 	// unheld, accepted and unheldFirst are as on VolumeStatus.
 	unheld, accepted int
 	unheldFirst      string
@@ -87,6 +90,9 @@ func countVolume(ctx context.Context, s *store.Store, cfg *config.Config, vol *c
 	}
 	freed := c.countRows(idx, places, self.ID)
 	if err := c.countFreed(ctx, s, cfg, vol, volID, idx, places, freed); err != nil {
+		return Counts{}, err
+	}
+	if err := c.countHistory(ctx, s, cfg, vol, idx); err != nil {
 		return Counts{}, err
 	}
 	if err := c.countUnheld(ctx, s, cfg, volID, refusal, idx); err != nil {
@@ -223,6 +229,47 @@ func (c *Counts) countFreed(ctx context.Context, s *store.Store, cfg *config.Con
 		c.holdsFreed[name] = byRecords && c.freed[name] < len(freed)
 	}
 	return nil
+}
+
+// countHistory counts, for each destination this node pushes the volume to, the
+// contents of its history that the destination lacks.
+func (c *Counts) countHistory(ctx context.Context, s *store.Store, cfg *config.Config, vol *config.Volume, idx *offload.Index) error {
+	only := historyOnly(idx)
+	if len(only) == 0 {
+		return nil
+	}
+	c.history = map[string]int{}
+	for _, name := range vol.SyncTo {
+		if cfg.Destinations[name] == nil {
+			continue
+		}
+		recorded, err := s.ContentsRecordedOn(ctx, name, only)
+		if err != nil {
+			return err
+		}
+		c.history[name] = len(only) - len(recorded)
+		c.missing[name] += c.history[name]
+	}
+	return nil
+}
+
+// historyOnly lists the contents of present files in the history that no present
+// file of the folder has.
+func historyOnly(idx *offload.Index) []int64 {
+	counted := map[int64]bool{}
+	for path, row := range idx.Rows {
+		if row.Status == store.StatusPresent && !offload.UnderReservedSubtree(path) {
+			counted[row.ContentID] = true
+		}
+	}
+	var only []int64
+	for path, row := range idx.Rows {
+		if row.Status == store.StatusPresent && store.InHistory(path) && !counted[row.ContentID] {
+			counted[row.ContentID] = true
+			only = append(only, row.ContentID)
+		}
+	}
+	return only
 }
 
 func (c *Counts) see(node, run int64) {
