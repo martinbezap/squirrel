@@ -128,11 +128,10 @@ func resolveVolumeFilter(cmd *cobra.Command, s *store.Store, volumeName string) 
 }
 
 // gatherRuns fetches runs under an already-resolved volume filter, applies the
-// --failed/--changes predicates, and returns the rows to display plus the
-// conflict counts for their CONFLICTS column. When a predicate is active the
-// fetch is unbounded (opts.Limit=0) so the SQL LIMIT can't cap before the
-// predicate runs and silently drop matches; the result is truncated to limit
-// after filtering instead.
+// --failed/--changes predicates, and returns the rows to display. When a
+// predicate is active the fetch is unbounded (opts.Limit=0) so the SQL LIMIT
+// can't cap before the predicate runs and silently drop matches; the result is
+// truncated to limit after filtering instead.
 func gatherRuns(cmd *cobra.Command, s *store.Store, volumeID *int64, limit int, onlyFailed, onlyChanges bool) ([]store.Run, error) {
 	filtering := onlyFailed || onlyChanges
 	opts := store.ListRunsOpts{Limit: limit, Descending: true, VolumeID: volumeID}
