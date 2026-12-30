@@ -92,20 +92,19 @@ s3archive joins these flows as the second one.
 
 Offload gates may name only targets that *produce durability evidence*.
 Three shapes do: an encrypted destination, content-verified once every object and
-pack has a fingerprint; a mirror squirrel writes on a local disk — usb — which
-reads every copy back through BLAKE3 before committing it and advances as
-`fingerprint-verified`; and a peer node the offloading machine itself pushes to
-(`peer-blake3`). An sftp **mirror** reads nothing back, and squirrel never puts
-its paths — the volume's own file names — on a server command line. Naming it
-in `offload_requires` is therefore rejected at config load as an
-unsatisfiable policy — fail-early, not the wait-forever gate the walk hit
+pack has a fingerprint; a mirror squirrel writes, content-verified once every
+copy has one — on a local disk like usb, read back through BLAKE3 before the
+commit, and over sftp, hashed by the server's `sha256sum` or read back by a
+`verify` pass; and a peer node the offloading machine itself pushes to
+(`peer-blake3`). Every destination can therefore be named in `offload_requires`
 ([F21](friction-log.md)).
 
 A machine frees a file only on proof it recorded itself: its own pushes and
 its own verify passes. The laptop therefore requires `nas`, the one target it
 sends files to. A record is not enough to delete: right before a file goes,
 offload looks at each required destination and asks each required machine, so a
-disk has to be plugged in and a server reachable.
+disk has to be plugged in and a server reachable. A destination that keeps its
+copies inside the folder itself frees nothing, on a disk and over sftp.
 `--dangerously-trust-last-sync` skips that for one run, says which targets
 nobody looked at, and can't be set in the config. The proof also has to be newer
 than the file: one that arrives

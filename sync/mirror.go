@@ -195,10 +195,10 @@ func (h *mirrorHandler) seal(ctx context.Context, _ *Report, runID int64, p push
 }
 
 // advanceMethod is fingerprint-verified once every present content of the
-// volume has a copy on the destination whose read-back confirmed its
-// BLAKE3 (a local disk), and presence+size otherwise: the push hashed
-// every path's bytes as they streamed out and confirmed each landed at its
-// size, and an sftp mirror stays there.
+// volume has a copy on the destination whose bytes were proven — read back
+// from a local disk, hashed by an sftp server or read through sftp by a verify
+// pass — and presence+size otherwise: the push hashed every path's bytes as
+// they streamed out and confirmed each landed at its size.
 func (h *mirrorHandler) advanceMethod(ctx context.Context, _ *Report, p pushPlan) (string, error) {
 	if len(p.advance) == 0 {
 		return store.VerifyMethodPresenceSize, nil

@@ -229,16 +229,17 @@ stores each content once, bundles small files and is opened with your key.
 | Same content stored once | no | no | yes | yes | no |
 | Encrypted | no | no | yes | yes | no |
 | Old versions stay | yes | yes | yes | yes | yes |
-| How a new copy is checked | read back in full | its size | read back in full | hashed by the server | hashed on both sides |
-| `verify` can check it later | size and time, and a tenth of the content each time | size and time | yes | yes | yes, for offloaded files |
-| Can prove a file for `offload` | yes | no | yes | yes | yes |
+| How a new copy is checked | read back in full | hashed by the server | read back in full | hashed by the server | hashed on both sides |
+| `verify` can check it later | size and time, and a tenth of the content each time | size and time, and the content: hashed by the server, or a tenth read back | yes | yes | yes, for offloaded files |
+| Can prove a file for `offload` | yes | yes | yes | yes | yes |
 | `restore` works from it | yes | yes | yes | yes | yes |
 | `restore --whole-computer` works from it | yes | yes | yes | yes | no |
 | Needs another program | no | no | no | a hash command on the server | Squirrel's agent there |
 
 Without a hash command on the server, an encrypted SFTP destination still stores
 everything, but it proves nothing for `offload`, and `verify` only sees whether
-files are there.
+files are there. A mirror on such a server still proves its files: `verify`
+downloads them and reads them back.
 
 Cloud storage (`s3`, `b2`, `gcs`) is refused until Squirrel has its own transport
 for it.

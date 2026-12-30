@@ -226,11 +226,11 @@ func machineRenewals(cfg *config.Config) []string {
 func destinationRenewals(cfg *config.Config) (lines []string, mirrored bool) {
 	for _, name := range sortedKeys(cfg.Destinations) {
 		dest := cfg.Destinations[name]
-		if gates, _ := dest.CanEverGateOffload(); !gates || len(volumesSyncingTo(cfg, name)) == 0 {
+		if len(volumesSyncingTo(cfg, name)) == 0 {
 			continue
 		}
 		var needs string
-		if dest.Type == "sftp" {
+		if dest.Type == "sftp" && dest.Format == config.FormatEncrypted {
 			needs = " (only with a hash command on its server)"
 		}
 		mirrored = mirrored || dest.Format == config.FormatMirror

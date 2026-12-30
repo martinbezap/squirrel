@@ -49,6 +49,18 @@ type transport interface {
 	// where the bytes are: an sftp server's hash command. errNoServerHash
 	// where there is none.
 	ServerHash(ctx context.Context, name string) (remoteChecksum, error)
+	// HashFiles asks the destination's own sha256sum for the files at names,
+	// size bytes together, in one command, and returns what it answered in
+	// lowercase hex, by name. A name without an answer has none. It fails
+	// only when ctx ends, or the command stops answering.
+	HashFiles(ctx context.Context, names []string, size int64) (map[string]string, error)
+	// FindAbove reports whether dir, or a directory above it up to the top of
+	// what an sftp server shows, holds an entry called name, and fails where it
+	// can't tell. dir is one the caller has just found, with no symlink on the
+	// way to it from the root: the search goes by its names below the root, and
+	// by the server's real path of the root from there up. asked holds the
+	// directories found to hold none, and is added to.
+	FindAbove(ctx context.Context, dir, name string, asked map[string]bool) (bool, error)
 	Close() error
 }
 

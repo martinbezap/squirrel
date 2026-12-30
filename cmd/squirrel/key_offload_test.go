@@ -247,13 +247,15 @@ func TestOffloadKeepsSealedFilesWhenTheConfigNoLongerSaysEncrypted(t *testing.T)
 	f.push("one")
 	f.removeKeyFile()
 	f.configure(false)
-	if out, err := f.squirrelErr("sync"); err == nil {
-		t.Fatalf("sync of a sealed root as a clear one succeeded:\n%s", out)
-	}
 
 	wantContains(t, f.status(), "there is no key at "+f.keyPath+", and a kit check recorded")
 	out := f.wantOffload(false)
 	wantContains(t, out, "which the key file lacks", "there is no key at "+f.keyPath)
+
+	if out, err := f.squirrelErr("sync"); err == nil {
+		t.Fatalf("sync of a sealed root as a clear one succeeded:\n%s", out)
+	}
+	f.wantOffload(false)
 }
 
 // A key lost for good: verify raises the alarm, and verify and status name the

@@ -32,6 +32,8 @@ type sftpTransport struct {
 	probeMu  sync.Mutex
 	probed   bool
 	probeErr error
+	// realRoot is resolveRoot, asked of the server once.
+	realRoot func() (string, error)
 }
 
 // Close drops the ssh connection first: the sftp client's own Close
@@ -176,6 +178,56 @@ func (t *sftpTransport) Remove(_ context.Context, name string) error {
 		return t.client.RemoveDirectory(t.full(name))
 	}
 	return t.client.Remove(t.full(name))
+}
+
+// FindAbove goes up from dir by its own names below the root, which the
+// caller has just found free of symlinks, and from the root's real path at and
+// above it. A server that leaves a symlink in that path gets an error, since
+// the directories above its target would go unasked.
+func (t *sftpTransport) FindAbove(_ context.Context, dir, name string, asked map[string]bool) (bool, error) {
+	root, err := t.realRoot()
+	if err != nil {
+		return false, err
+	}
+	for at := path.Join(root, dir); !asked[at]; at = path.Dir(at) {
+		if len(at) <= len(root) {
+			if err := t.requireNoSymlink(at); err != nil {
+				return false, err
+			}
+		}
+		switch _, err := t.client.Lstat(path.Join(at, name)); {
+		case err == nil:
+			return true, nil
+		case !errors.Is(err, fs.ErrNotExist):
+			return false, fmt.Errorf("look for %s in %s on the server: %w", name, at, err)
+		}
+		asked[at] = true
+	}
+	return false, nil
+}
+
+// resolveRoot is the server's RealPath of the root.
+func (t *sftpTransport) resolveRoot() (string, error) {
+	at, err := t.client.RealPath(t.root)
+	if err != nil {
+		return "", fmt.Errorf("resolve %s on the server: %w", t.root, err)
+	}
+	if !path.IsAbs(at) {
+		return "", fmt.Errorf("the server resolves %s to %q, not an absolute path", t.root, at)
+	}
+	return at, nil
+}
+
+// requireNoSymlink fails when at, in the root's real path, is a symlink.
+func (t *sftpTransport) requireNoSymlink(at string) error {
+	fi, err := t.client.Lstat(at)
+	if err != nil {
+		return fmt.Errorf("look at %s on the server: %w", at, err)
+	}
+	if fi.Mode()&fs.ModeSymlink != 0 {
+		return fmt.Errorf("the server leaves the symlink %s in the real path of %s; give the destination the root it leads to", at, t.root)
+	}
+	return nil
 }
 
 // refuseExisting fails with fs.ErrExist when name is present.

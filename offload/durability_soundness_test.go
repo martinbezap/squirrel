@@ -143,7 +143,7 @@ func destinationsNamed(names ...string) map[string]*config.Destination {
 func asRecorded(names ...string) map[string]Look {
 	looks := map[string]Look{}
 	for _, name := range names {
-		looks[name] = func(_ context.Context, _ string, files [][]store.Proof) ([]error, error) {
+		looks[name] = func(_ context.Context, _, _ string, files [][]store.Proof) ([]error, error) {
 			return make([]error, len(files)), nil
 		}
 	}

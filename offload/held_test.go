@@ -154,22 +154,16 @@ func TestUnheldRecordBehindOneThatKeysRuleOut(t *testing.T) {
 	f.want(true, "keyed", "plain")
 }
 
-// A destination switched to a kind that can gate no offload keeps its old
-// records, and offload relies on none of them.
-func TestUnheldDestinationThatCanGateNoOffload(t *testing.T) {
-	for name, shape := range map[string]config.Destination{
-		"sftp mirror": {Type: "sftp", Format: config.FormatMirror},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := newHeldFixture(t)
-			f.offload()
-			row := rowAt(t, f.s, f.vol.ID, "a.txt")
-			insertObject(t, f.s, row.ContentID, row.FirstSeenRunID, "switched", true)
-			f.want(true, "switched")
-			f.shapes = map[string]config.Destination{"switched": shape}
-			f.want(false, "switched")
-		})
-	}
+// A destination switched to encrypted keeps its old records, which name no
+// key, and offload relies on none of them.
+func TestUnheldDestinationSwitchedToEncrypted(t *testing.T) {
+	f := newHeldFixture(t)
+	f.offload()
+	row := rowAt(t, f.s, f.vol.ID, "a.txt")
+	insertObject(t, f.s, row.ContentID, row.FirstSeenRunID, "switched", true)
+	f.want(true, "switched")
+	f.shapes = map[string]config.Destination{"switched": {Format: config.FormatEncrypted}}
+	f.want(false, "switched")
 }
 
 func TestUnheldLeavesPresentAndMissingRowsOut(t *testing.T) {
