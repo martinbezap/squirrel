@@ -151,8 +151,8 @@ func (r *peerSyncRouter) heldByIndex(ctx context.Context, volumeID int64, body s
 }
 
 // heldElsewhere reports whether another path of the volume than except holds the
-// content, as indexed and on disk. Where the index lists some and none is good, Why
-// is about one of them, and else empty.
+// content, as indexed and on disk. If the index lists such paths and none is good,
+// Why is about one of them.
 func (r *peerSyncRouter) heldElsewhere(ctx context.Context, volumeID int64, except string, digest []byte, root *os.Root, check diskCheck) (syncproto.HeldAnswer, error) {
 	observations, err := r.srv.store.GetByBlake3(ctx, digest)
 	var answer syncproto.HeldAnswer
@@ -195,9 +195,9 @@ func heldOnDisk(root *os.Root, row store.FileRow) syncproto.HeldAnswer {
 	return syncproto.HeldAnswer{Held: true}
 }
 
-// heldAfterRead is heldOnDisk for a peer that gives up its own copy: a file which
-// that accepts by its size and time is read in full. The log names one that is no
-// good, which the next full index lists as changed.
+// heldAfterRead is heldOnDisk for a peer that gives up its own copy: it also reads
+// the file in full. The log names a file that is damaged or can't be read, and the
+// next full index finds it too.
 func (r *peerSyncRouter) heldAfterRead(ctx context.Context, volume string, root *os.Root, row store.FileRow) syncproto.HeldAnswer {
 	answer := heldOnDisk(root, row)
 	if !answer.Held {

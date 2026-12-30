@@ -369,8 +369,8 @@ func (f *nodeFetch) bringNew(file peerFile) error {
 
 // download gives file its place through enter, which gets the row of the version
 // here, and records it. The folder is held until enter returns. It refuses where
-// decide no longer answers want. What takes long and needs the version here goes into
-// arrived, which is called once the file is staged and before the folder is held.
+// decide no longer answers want. arrived, when set, is called with the version here
+// once the file is staged and before the folder is held, for what takes long.
 func (f *nodeFetch) download(file peerFile, want fetchAction, arrived func(here store.FileRow), enter func(here store.FileRow, place func() error) error) (int64, error) {
 	if f.opts.DryRun {
 		return file.size, nil
