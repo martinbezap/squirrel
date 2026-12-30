@@ -51,9 +51,4 @@ func TestRecoverIsNoListedCommand(t *testing.T) {
 	if out := runCLI(t, "--help"); strings.Contains(out, "\n  recover") {
 		t.Errorf("the help lists recover:\n%s", out)
 	}
-	out := runCLI(t, "help", "recover")
-	wantContains(t, out, "`squirrel restore --whole-computer --from <destination>`")
-	if strings.Contains(out, "Usage:") {
-		t.Errorf("the help of recover reads like a command's:\n%s", out)
-	}
 }

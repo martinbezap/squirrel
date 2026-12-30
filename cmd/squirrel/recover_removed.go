@@ -12,7 +12,7 @@ const recoverRemoved = "`squirrel recover` is now `squirrel restore --whole-comp
 // newRemovedRecoverCmd answers `squirrel recover`, however it is typed, with the
 // command to type instead.
 func newRemovedRecoverCmd() *cobra.Command {
-	cmd := &cobra.Command{
+	return &cobra.Command{
 		Use:                "recover",
 		Short:              recoverRemoved,
 		Hidden:             true,
@@ -21,6 +21,4 @@ func newRemovedRecoverCmd() *cobra.Command {
 			return errors.New(recoverRemoved)
 		},
 	}
-	cmd.SetHelpTemplate("{{.Short}}\n")
-	return cmd
 }
