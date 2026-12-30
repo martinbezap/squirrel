@@ -631,6 +631,27 @@ func TestAnEditBesideTheCopyOfAConflictStays(t *testing.T) {
 	laptop.requireFiles(t, map[string]string{"plan.txt": "from the laptop, once more", ownName("plan", "laptop"): "from the laptop"})
 }
 
+// TestAFileArrivesWhereThisMachineOnceHadAnother that it renamed before any sync. One
+// that it had there itself stays gone.
+func TestAFileArrivesWhereThisMachineOnceHadAnother(t *testing.T) {
+	f, laptop, desktop := pair(t)
+	laptop.adds(t, "shot.png", "of the laptop")
+	laptop.adds(t, "gone.png", "on both")
+	laptop.adds(t, "gone.png", "on the laptop")
+	laptop.remove(t, "gone.png")
+	if err := os.Rename(laptop.path("shot.png"), laptop.path("cat.png")); err != nil {
+		t.Fatal(err)
+	}
+	desktop.write(t, "shot.png", "of the desktop")
+	desktop.write(t, "gone.png", "on both")
+	desktop.syncs(t)
+
+	laptop.syncs(t)
+
+	laptop.requireFiles(t, map[string]string{"plan.txt": "plan", "cat.png": "of the laptop", "shot.png": "of the desktop"})
+	f.hub.requireContent(t, "cat.png", "of the laptop")
+}
+
 // backUp copies the machine's index. goesBack installs the copy, and scans until
 // the run numbers are past the ones used since, as an installed snapshot is.
 func (m *machine) backUp(t *testing.T) (goesBack func()) {

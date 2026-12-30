@@ -258,7 +258,7 @@ with `W'`. The fetch replaces and removes first, then takes.
 | present, unchanged (`C = A`) | record `C` as agreed | **replace** `C` by `X` (3.3) | **remove** (3.4), whatever `W` is |
 | present, other: edited, never agreed, or agreed as deleted | record `C` as agreed | leave; the push decides (3.1) | agreed as deleted: leave, the push puts the file back. Else `W = C`: **remove** (3.4). Else leave; the push decides |
 | missing, agreed `A` | record `C` as agreed and leave; the push proposes the deletion. A keeper **takes** `X` | `X = A`: as the cell to the left, without the record. Else **take** `X`: an edit wins over a deletion | record the deletion |
-| missing, never agreed | leave | leave | `W = C`: record the deletion. Else leave |
+| missing, never agreed | leave | `X` was here before: leave. Else **take** `X` | `W = C`: record the deletion. Else leave |
 | marked deleted with `W'` | agreed as deleted: **take**, it was put back elsewhere. Otherwise stay deleted; the push passes the deletion on (4.1) | **take** `X` | set the agreement to deleted |
 | offloaded, tombstoned or lost | record `C` as agreed | leave; it keeps its version | set the agreement to deleted, with `C`. The row stays |
 
@@ -291,6 +291,10 @@ with `W'`. The fetch replaces and removes first, then takes.
 - **Damage is left alone.** When the hub lists other content `X` with the
   size and the time of the laptop's own row for `C`, the laptop keeps its
   file, and the push decides (3.1). That goes before the cells "replace".
+- **Missing and never agreed** is a file deleted before the first sync with
+  agreements, or one renamed before its first sync. The hub's `X` stays away
+  only when the laptop's index has a row for `X` at this path. Otherwise a name
+  used once, such as that of a screenshot, would keep out every later file.
 
 ### 3.3 Replacing a file on the laptop
 

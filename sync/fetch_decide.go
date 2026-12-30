@@ -39,7 +39,8 @@ func (f *nodeFetch) decide(file peerFile) (fetchAction, store.FileRow, error) {
 
 // decideListed decides for a path at which this index has the file here. earlier
 // are all versions it had there. A file that is gone here comes back only as an
-// edit, and other bytes under the size and time of this machine's are damage.
+// edit, or, if nothing was agreed, in a content which it never had here. Other
+// bytes under the size and time of this machine's are damage.
 func decideListed(here store.FileRow, earlier []store.FileRow, agreed []byte, file peerFile) fetchAction {
 	missing := here.Status == store.StatusMissing
 	unchanged := bytes.Equal(agreed, here.Blake3)
@@ -49,7 +50,12 @@ func decideListed(here store.FileRow, earlier []store.FileRow, agreed []byte, fi
 			return fetchNothing
 		}
 		return fetchAgreed
-	case here.DamagedInto(file.digest, file.size, file.mtimeNs) || agreed == nil || here.Status == store.StatusOffloaded:
+	case here.DamagedInto(file.digest, file.size, file.mtimeNs) || here.Status == store.StatusOffloaded:
+		return fetchNothing
+	case agreed == nil:
+		if missing && !slices.ContainsFunc(earlier, func(row store.FileRow) bool { return bytes.Equal(row.Blake3, file.digest) }) {
+			return fetchNew
+		}
 		return fetchNothing
 	case missing && !bytes.Equal(agreed, file.digest):
 		return fetchNew
