@@ -72,8 +72,8 @@ func (f *nodeFetch) askForOld(file peerFile) ([]byte, error) {
 	}
 	err = f.hasContent(here)
 	if errors.Is(err, errNoGoodCopy) {
-		err = staysError{fmt.Errorf("the file here stays: %w. If it was changed on %s itself, rename it there and run `squirrel index %s`, "+
-			"or else give your own copy another name", err, f.node.Name, f.vol.Name)}
+		err = staysError{fmt.Errorf("the file here stays: %w. Run `squirrel index %s` on %s, so that it sees what its disk has",
+			err, f.vol.Name, f.node.Name)}
 	}
 	return here.Blake3, err
 }

@@ -279,8 +279,10 @@ type PlanDisposition struct {
 	// X") and so the initiator can sanity-check that the receiver
 	// picked a sane source. Empty for every other disposition.
 	CopyFromPath string `json:"copy_from_path,omitempty"`
-	// KeptAs is set only for Disposition == Conflict: the volume-relative path,
-	// in the same folder, at which the receiver keeps the initiator's version.
+	// KeptAs is a volume-relative path in the same folder. For a conflict the
+	// receiver keeps the initiator's version there. For a supersede it is set
+	// where the initiator's version returns over a change made on the receiver's
+	// disk, and the receiver keeps that change there.
 	KeptAs string `json:"kept_as,omitempty"`
 }
 

@@ -103,5 +103,19 @@ func (s *Store) ListCopies(ctx context.Context, volumeID int64, digest []byte) (
 		scanFileRow, digest, volumeID)
 }
 
+// HadInHistory reports whether the volume's history has had a file with the
+// digest, one which is gone by now included.
+func (s *Store) HadInHistory(ctx context.Context, volumeID int64, digest []byte) (bool, error) {
+	var had bool
+	err := s.db.QueryRowContext(ctx, `
+		SELECT EXISTS (SELECT 1 FROM `+fileFromJoin+`
+			WHERE c.blake3 = ? AND fo.volume_id = ? AND (fo.path = '.squirrel-history' OR fo.path LIKE '.squirrel-history/%'))`,
+		digest, volumeID).Scan(&had)
+	if err != nil {
+		return false, fmt.Errorf("look for the content in the history: %w", err)
+	}
+	return had, nil
+}
+
 const presentByContent = `SELECT ` + fileSelectColumns + ` FROM ` + fileFromJoin + `
 	WHERE c.blake3 = ? AND fo.volume_id = ? AND f.status = 'present'`

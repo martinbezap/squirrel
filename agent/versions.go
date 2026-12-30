@@ -6,8 +6,10 @@ import (
 	"encoding/hex"
 	"fmt"
 	"path"
+	"path/filepath"
 	"slices"
 
+	"github.com/mbertschler/squirrel/sqlitefiles"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
 )
@@ -23,12 +25,46 @@ func (r *peerSyncRouter) classify(ctx context.Context, sess *peerSession, relPat
 	}
 	replaced := slices.DeleteFunc(slices.Clone(rows), func(row store.FileRow) bool { return row.Status != store.StatusSuperseded })
 	present := slices.IndexFunc(rows, func(row store.FileRow) bool { return row.Status == store.StatusPresent })
+	entry.restores = false
 	if present < 0 {
 		return r.classifyAbsent(ctx, sess, relPath, entry, replaced)
 	}
 	live := rows[present]
 	entry.priorRow, entry.archived = &live, sess.volume.Mode.Archived(relPath)
-	return compareVersions(live, replaced, entry), nil
+	disposition := compareVersions(live, replaced, entry)
+	if disposition != syncproto.DispositionBehind || !entry.archived {
+		return disposition, nil
+	}
+	return r.classifyArchivedOld(ctx, sess, relPath, entry, replaced)
+}
+
+// classifyArchivedOld answers for a version of an archived file which this
+// machine replaced. It stays out while this machine has it anywhere. It returns
+// where this machine's disk wrote over it: this machine never moved it to its
+// history, and what the path has is a later content which came about here. Any
+// other is kept beside.
+func (r *peerSyncRouter) classifyArchivedOld(ctx context.Context, sess *peerSession, relPath string, entry *sessionEntry, replaced []store.FileRow) (string, error) {
+	copies, err := r.srv.store.ListCopies(ctx, sess.volumeID, entry.blake3)
+	if err != nil || len(copies) > 0 {
+		return syncproto.DispositionBehind, err
+	}
+	moved, err := r.srv.store.HadInHistory(ctx, sess.volumeID, entry.blake3)
+	old, _ := findContent(replaced, entry.blake3)
+	if err != nil || moved || old.FirstSeenRunID >= entry.priorRow.FirstSeenRunID {
+		return syncproto.DispositionConflict, err
+	}
+	if entry.priorRow.OriginNodeID.Valid {
+		first, err := r.srv.store.GetRun(ctx, entry.priorRow.FirstSeenRunID)
+		if err != nil || first.Kind != store.RunKindIndex {
+			return syncproto.DispositionConflict, err
+		}
+	}
+	abs := filepath.Join(sess.volume.Path, relPath)
+	if sqlitefiles.InUse(abs, abs) != nil {
+		return syncproto.DispositionBehind, nil
+	}
+	entry.restores = true
+	return syncproto.DispositionSupersede, nil
 }
 
 // compareVersions decides between live, this machine's version of a path, and the

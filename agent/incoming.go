@@ -72,6 +72,11 @@ func (r *peerSyncRouter) placeAt(ctx context.Context, sess *peerSession, rel str
 	return func(rename func() error) error {
 		sess.placeMu.Lock()
 		defer sess.placeMu.Unlock()
+		if entry.restores && !r.runEnded(ctx, sess) {
+			if err := r.makeWay(ctx, sess, rel); err != nil {
+				return err
+			}
+		}
 		for {
 			info, err := os.Lstat(abs)
 			if errors.Is(err, os.ErrNotExist) {
