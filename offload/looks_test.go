@@ -16,7 +16,7 @@ import (
 // notes the size of each question in asked, and passes time by perFile for
 // each file of it.
 func sees(seen int, asked *[]int, passes func(time.Duration), perFile time.Duration) Look {
-	return func(_ context.Context, _ string, files [][]store.Proof) ([]error, error) {
+	return func(_ context.Context, _, _ string, files [][]store.Proof) ([]error, error) {
 		*asked = append(*asked, len(files))
 		passes(time.Duration(len(files)) * perFile)
 		unseen := make([]error, len(files))
@@ -85,7 +85,7 @@ func TestOffloadInterruptEndsARepeatedLook(t *testing.T) {
 	defer interrupt()
 	fakeClock(t, 70*time.Second)
 	asked := 0
-	m.opts.Looks = map[string]Look{"usb": func(ctx context.Context, _ string, files [][]store.Proof) ([]error, error) {
+	m.opts.Looks = map[string]Look{"usb": func(ctx context.Context, _, _ string, files [][]store.Proof) ([]error, error) {
 		if asked++; asked == 1 {
 			return make([]error, len(files)), nil
 		}
@@ -136,8 +136,8 @@ func TestOffloadLooksAgainAfterTheClockIsSetBack(t *testing.T) {
 	var asked []int
 	passes := fakeClock(t, 0)
 	look := sees(3, &asked, passes, 0)
-	m.opts.Looks = map[string]Look{"usb": func(ctx context.Context, volume string, files [][]store.Proof) ([]error, error) {
-		unseen, err := look(ctx, volume, files)
+	m.opts.Looks = map[string]Look{"usb": func(ctx context.Context, volume, probe string, files [][]store.Proof) ([]error, error) {
+		unseen, err := look(ctx, volume, probe, files)
 		if len(asked) == 1 {
 			passes(-time.Hour)
 		}
@@ -161,11 +161,11 @@ func TestOffloadLooksAgainWhileTheClockStandsStill(t *testing.T) {
 	wallNow = func() time.Time { return stopped }
 	var asked []int
 	look := sees(3, &asked, func(time.Duration) {}, 0)
-	m.opts.Looks = map[string]Look{"usb": func(ctx context.Context, volume string, files [][]store.Proof) ([]error, error) {
+	m.opts.Looks = map[string]Look{"usb": func(ctx context.Context, volume, probe string, files [][]store.Proof) ([]error, error) {
 		if len(asked) == 0 {
 			time.Sleep(2 * judgementLimit)
 		}
-		return look(ctx, volume, files)
+		return look(ctx, volume, probe, files)
 	}}
 
 	rep := m.offload(t)
@@ -221,7 +221,7 @@ func TestOffloadAsksADestinationThatFailedNoMore(t *testing.T) {
 	batchesOf(t, 1)
 	m := newMirrored(t)
 	asked := 0
-	m.opts.Looks = map[string]Look{"usb": func(context.Context, string, [][]store.Proof) ([]error, error) {
+	m.opts.Looks = map[string]Look{"usb": func(context.Context, string, string, [][]store.Proof) ([]error, error) {
 		asked++
 		return nil, errors.New("the disk hangs")
 	}}
@@ -248,7 +248,7 @@ func TestOffloadFreesNothingWithoutALook(t *testing.T) {
 
 func TestTrustingOffloadLooksAtNothing(t *testing.T) {
 	m := newMirrored(t)
-	m.opts.Looks = map[string]Look{"usb": func(context.Context, string, [][]store.Proof) ([]error, error) {
+	m.opts.Looks = map[string]Look{"usb": func(context.Context, string, string, [][]store.Proof) ([]error, error) {
 		t.Error("a destination was looked at")
 		return nil, errors.New("looked")
 	}}

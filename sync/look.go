@@ -17,10 +17,11 @@ import (
 // DestinationLook returns how offload looks at dest right before it deletes
 // files of the folder at source, as an offload.Look. It opens the root anew for
 // each question, for reading alone, and looks at what each record names until
-// one of a file's records holds. A record that holds inside source on a local
-// disk fails the look with store.ErrInsideSource. It returns as soon as its
-// context is cancelled, also while a call hangs.
-func DestinationLook(dest *config.Destination, source string) func(context.Context, string, [][]store.Proof) ([]error, error) {
+// one of a file's records holds. A record that holds inside source fails the
+// look with store.ErrInsideSource: a local disk compares the directories, and
+// an sftp server is searched for the probe folders offload put into source. It
+// returns as soon as its context is cancelled, also while a call hangs.
+func DestinationLook(dest *config.Destination, source string) func(context.Context, string, string, [][]store.Proof) ([]error, error) {
 	return destinationLook{dest: dest, source: source, open: openReadOnly, timeout: DefaultStallTimeout}.look
 }
 
@@ -38,14 +39,14 @@ func (l destinationLook) limit() stallTransport {
 	return stallTransport{timeout: l.timeout, stalled: stalledCounter(l.dest.Name)}
 }
 
-func (l destinationLook) look(ctx context.Context, volume string, files [][]store.Proof) ([]error, error) {
+func (l destinationLook) look(ctx context.Context, volume, probe string, files [][]store.Proof) ([]error, error) {
 	type answer struct {
 		unseen []error
 		err    error
 	}
 	done := make(chan answer, 1)
 	go func() {
-		unseen, err := l.lookOnRoot(ctx, volume, files)
+		unseen, err := l.lookOnRoot(ctx, volume, probe, files)
 		done <- answer{unseen, err}
 	}()
 	select {
@@ -56,14 +57,14 @@ func (l destinationLook) look(ctx context.Context, volume string, files [][]stor
 	}
 }
 
-func (l destinationLook) lookOnRoot(ctx context.Context, volume string, files [][]store.Proof) ([]error, error) {
+func (l destinationLook) lookOnRoot(ctx context.Context, volume, probe string, files [][]store.Proof) ([]error, error) {
 	tr, names, err := l.openRoot(ctx, volume)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = tr.Close() }()
 	s := &sighting{
-		dest: l.dest, source: l.source, tr: tr, names: names, limit: l.limit(),
+		dest: l.dest, source: l.source, probe: probe, tr: tr, names: names, limit: l.limit(),
 		marked: map[string]error{}, seen: map[string]error{}, apart: map[string]bool{},
 	}
 	if err := s.underMarker(ctx, volume); err != nil {
@@ -97,12 +98,14 @@ func (l destinationLook) openRoot(ctx context.Context, volume string) (transport
 type sighting struct {
 	dest   *config.Destination
 	source string
+	probe  string
 	tr     transport
 	names  namer
 	limit  stallTransport
 	marked map[string]error
 	seen   map[string]error
-	// apart holds the directories on the root that are outside source.
+	// apart holds the directories that are outside source: on a local disk as
+	// named under the root, on an sftp server by their real paths.
 	apart map[string]bool
 }
 
@@ -162,20 +165,38 @@ func (s *sighting) stat(ctx context.Context, name string, asRecorded func(entry)
 	return unseen, nil
 }
 
-// outsideSource fails when the directory dir on a local root is the source
-// folder or lies below it, or when that can't be told.
+// outsideSource fails when the directory dir on the root is the source folder
+// or lies below it, or when that can't be told.
 func (s *sighting) outsideSource(ctx context.Context, dir string) error {
-	if s.dest.Type != "local" || s.apart[dir] {
+	check := s.noProbeAbove
+	if s.dest.Type == "local" {
+		check = s.outsideOnDisk
+	}
+	if err := check(ctx, dir); err != nil {
+		return fmt.Errorf("destination %q: %s: %w", s.dest.Name, (&destinationRoot{dest: s.dest}).where(dir), err)
+	}
+	return nil
+}
+
+func (s *sighting) outsideOnDisk(ctx context.Context, dir string) error {
+	if s.apart[dir] {
 		return nil
 	}
 	_, err := bounded(ctx, s.limit, "find where "+dir+" lies", func(context.Context, func(time.Duration)) (struct{}, error) {
 		return struct{}{}, checkOutside(s.source, s.dest.Root, filepath.FromSlash(dir))
 	})
-	if err != nil {
-		return fmt.Errorf("destination %q: %s: %w", s.dest.Name, (&destinationRoot{dest: s.dest}).where(dir), err)
+	s.apart[dir] = err == nil
+	return err
+}
+
+// noProbeAbove fails when the server shows a probe folder in dir or above it:
+// the directory is then the source folder, or lies inside it.
+func (s *sighting) noProbeAbove(ctx context.Context, dir string) error {
+	found, err := s.tr.FindAbove(ctx, dir, s.probe, s.apart)
+	if found {
+		return store.ErrInsideSource
 	}
-	s.apart[dir] = true
-	return nil
+	return err
 }
 
 // checkOutside is requireOutside as a look runs it.

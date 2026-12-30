@@ -78,24 +78,63 @@ func unrefused(target string, failures [][]Failure) []int {
 	return out
 }
 
+// probes are the empty folders of one random name that stand in the volume for
+// a moment, to tell whether a target looks at the volume's own folders.
+type probes struct {
+	dir  *os.Root
+	name string
+	// made holds their volume-relative paths.
+	made map[string]bool
+}
+
+func (a *asker) newProbes() probes {
+	return probes{dir: a.dir, name: volmark.ProbePrefix + rand.Text(), made: map[string]bool{}}
+}
+
+// in is the volume-relative path of the probe folder in folder.
+func (p probes) in(folder string) string { return path.Join(folder, p.name) }
+
+func (p probes) put(folder string) error {
+	empty := p.in(folder)
+	if p.made[empty] {
+		return nil
+	}
+	if err := p.dir.Mkdir(empty, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	p.made[empty] = true
+	return nil
+}
+
+func (p probes) remove() {
+	for empty := range p.made {
+		_ = p.dir.Remove(empty)
+	}
+}
+
+// putBeside puts a probe folder beside each file that target has not refused,
+// and refuses those whose folder takes none.
+func (p probes) putBeside(target string, rows []store.FileRow, out [][]Failure) {
+	for _, i := range unrefused(target, out) {
+		if err := p.put(path.Dir(rows[i].Path)); err != nil {
+			out[i] = append(out[i], noProbeFailure(target, err))
+		}
+	}
+}
+
+func noProbeFailure(target string, err error) Failure {
+	return Failure{Target: target, Kind: FailureNoAnswer, Detail: err.Error(),
+		Summary: fmt.Sprintf("this machine can't make an empty folder beside the file, which %s has to be asked about", target),
+		Advice:  "if the folder is gone, run `squirrel index`; else let this machine write to it, or free space on its disk, then run offload again"}
+}
+
 // confirm asks target about the rows its records pass, and adds its refusal to
 // each of those it can't be counted on for. It also asks about an empty folder
 // put into each of their folders: a target that sees one looks at that folder.
 func (a *asker) confirm(ctx context.Context, target string, rows []store.FileRow, out [][]Failure) error {
-	probe, probes := volmark.ProbePrefix+rand.Text(), map[string]int{}
-	for _, i := range unrefused(target, out) {
-		empty := path.Join(path.Dir(rows[i].Path), probe)
-		if _, made := probes[empty]; made {
-			continue
-		}
-		if err := a.dir.Mkdir(empty, 0o700); err == nil || errors.Is(err, os.ErrExist) {
-			probes[empty] = 0
-		} else {
-			out[i] = append(out[i], Failure{Target: target, Kind: FailureNoAnswer, Detail: err.Error(),
-				Summary: fmt.Sprintf("this machine can't make an empty folder beside the file, which %s has to be asked about", target),
-				Advice:  "if the folder is gone, run `squirrel index`; else let this machine write to it, or free space on its disk, then run offload again"})
-		}
-	}
+	p := a.newProbes()
+	defer p.remove()
+	p.putBeside(target, rows, out)
 	asked := unrefused(target, out)
 	if len(asked) == 0 {
 		return nil
@@ -104,9 +143,9 @@ func (a *asker) confirm(ctx context.Context, target string, rows []store.FileRow
 	for _, i := range asked {
 		req.Files = append(req.Files, syncproto.HeldFile{Path: rows[i].Path, Blake3Hex: hex.EncodeToString(rows[i].Blake3)})
 	}
-	for empty := range probes {
-		defer func() { _ = a.dir.Remove(empty) }()
-		probes[empty] = len(req.Files)
+	answerOf := map[string]int{}
+	for empty := range p.made {
+		answerOf[empty] = len(req.Files)
 		req.Files = append(req.Files, syncproto.HeldFile{Path: empty, Blake3Hex: hex.EncodeToString(make([]byte, 32))})
 	}
 	answers, silent, err := heard(ctx, a, target, len(req.Files), noAnswerFailure, func() ([]syncproto.HeldAnswer, error) {
@@ -119,7 +158,7 @@ func (a *asker) confirm(ctx context.Context, target string, rows []store.FileRow
 		switch {
 		case silent != nil:
 			out[i] = append(out[i], *silent)
-		case answers[probes[path.Join(path.Dir(rows[i].Path), probe)]].Why == syncproto.HeldWhyFolder:
+		case answers[answerOf[p.in(path.Dir(rows[i].Path))]].Why == syncproto.HeldWhyFolder:
 			out[i] = append(out[i], Failure{Target: target, Kind: FailureNotHeld, Detail: "it has the empty folder made next to the file",
 				Summary: fmt.Sprintf("%s looks at this very folder, so it is no second copy and nothing is freed on it", target),
 				Advice:  fmt.Sprintf("give %[1]s or this machine a folder of its own; if the endpoint of %[1]s leads to this machine, correct that", target)})

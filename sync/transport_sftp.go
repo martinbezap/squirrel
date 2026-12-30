@@ -181,6 +181,35 @@ func (t *sftpTransport) Remove(_ context.Context, name string) error {
 	return t.client.Remove(t.full(name))
 }
 
+// FindAbove takes dir's place from the server's RealPath. A server that leaves
+// a symlink in it gets an error, since the directories above its target would
+// go unasked.
+func (t *sftpTransport) FindAbove(_ context.Context, dir, name string, asked map[string]bool) (bool, error) {
+	at, err := t.client.RealPath(t.full(dir))
+	if err != nil {
+		return false, fmt.Errorf("resolve %s on the server: %w", t.full(dir), err)
+	}
+	if !path.IsAbs(at) {
+		return false, fmt.Errorf("the server resolves %s to %q, not an absolute path", t.full(dir), at)
+	}
+	for ; !asked[at]; at = path.Dir(at) {
+		switch fi, err := t.client.Lstat(at); {
+		case err != nil:
+			return false, fmt.Errorf("look at %s on the server: %w", at, err)
+		case fi.Mode()&fs.ModeSymlink != 0:
+			return false, fmt.Errorf("the server leaves the symlink %s in the real path of %s; give the destination the root it leads to", at, t.full(dir))
+		}
+		switch _, err := t.client.Lstat(path.Join(at, name)); {
+		case err == nil:
+			return true, nil
+		case !errors.Is(err, fs.ErrNotExist):
+			return false, fmt.Errorf("look for %s in %s on the server: %w", name, at, err)
+		}
+		asked[at] = true
+	}
+	return false, nil
+}
+
 // refuseExisting fails with fs.ErrExist when name is present.
 func (t *sftpTransport) refuseExisting(op, name string) error {
 	_, err := t.lstat(name)

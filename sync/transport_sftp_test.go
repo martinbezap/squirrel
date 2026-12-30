@@ -54,6 +54,38 @@ type sftpTestServer struct {
 	// shell, when set, runs every command as a login shell does, on this
 	// machine's programs.
 	shell string
+	// openSSH, when set, is the sftp-server program that serves the sftp
+	// subsystem in place of this process.
+	openSSH string
+}
+
+// servesSFTPWithOpenSSH hands the sftp subsystem to OpenSSH's sftp-server,
+// whose RealPath resolves symlinks, and skips the test where there is none.
+func (s *sftpTestServer) servesSFTPWithOpenSSH(t *testing.T) {
+	t.Helper()
+	for _, p := range []string{"/usr/libexec/sftp-server", "/usr/lib/openssh/sftp-server", "/usr/libexec/openssh/sftp-server", "/usr/lib/ssh/sftp-server"} {
+		if _, err := os.Stat(p); err == nil {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			s.openSSH = p
+			return
+		}
+	}
+	t.Skip("no sftp-server on this machine")
+}
+
+func (s *sftpTestServer) serveSubsystem(ch ssh.Channel) {
+	s.mu.Lock()
+	program := s.openSSH
+	s.mu.Unlock()
+	if program == "" {
+		serveSFTP(ch, s.hung)
+		return
+	}
+	defer func() { _ = ch.Close() }()
+	c := exec.Command(program)
+	c.Stdin, c.Stdout = ch, ch
+	_ = c.Run()
 }
 
 // runsHashCommands lets the server run the given sum commands, each
@@ -182,7 +214,7 @@ func serveSSH(c net.Conn, cfg *ssh.ServerConfig, srv *sftpTestServer) {
 				switch {
 				case r.Type == "subsystem" && len(r.Payload) > 4 && string(r.Payload[4:]) == "sftp":
 					_ = r.Reply(true, nil)
-					go serveSFTP(ch, srv.hung)
+					go srv.serveSubsystem(ch)
 				case r.Type == "exec" && len(r.Payload) > 4:
 					_ = r.Reply(true, nil)
 					go srv.serveExec(ch, string(r.Payload[4:]))

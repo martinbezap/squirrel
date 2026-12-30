@@ -63,7 +63,7 @@ func looking(dests map[string]*config.Destination, source string) map[string]off
 func takenAsRecorded(dests map[string]*config.Destination) map[string]offload.Look {
 	looks := map[string]offload.Look{}
 	for name := range dests {
-		looks[name] = func(_ context.Context, _ string, files [][]store.Proof) ([]error, error) {
+		looks[name] = func(_ context.Context, _, _ string, files [][]store.Proof) ([]error, error) {
 			return make([]error, len(files)), nil
 		}
 	}

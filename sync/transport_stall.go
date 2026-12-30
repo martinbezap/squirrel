@@ -177,6 +177,12 @@ func (s stallTransport) HashFiles(ctx context.Context, names []string, size int6
 	})
 }
 
+func (s stallTransport) FindAbove(ctx context.Context, dir, name string, asked map[string]bool) (bool, error) {
+	return bounded(ctx, s, "find what lies above "+dir, func(ctx context.Context, _ func(time.Duration)) (bool, error) {
+		return s.transport.FindAbove(ctx, dir, name, asked)
+	})
+}
+
 // stallReader bounds each Read of a file Get opened. A Read runs into the
 // reader's own buffer, so one given up on can finish later without
 // touching the caller's; after that the reader only reports the stall.

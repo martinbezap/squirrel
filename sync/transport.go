@@ -54,6 +54,11 @@ type transport interface {
 	// lowercase hex, by name. A name without an answer has none. It fails
 	// only when ctx ends, or the command stops answering.
 	HashFiles(ctx context.Context, names []string, size int64) (map[string]string, error)
+	// FindAbove reports whether dir, or a directory above it up to the top of
+	// what an sftp server shows, holds an entry called name. It goes by the
+	// server's real path of dir and fails where it can't tell. asked holds the
+	// directories found to hold none, and is added to.
+	FindAbove(ctx context.Context, dir, name string, asked map[string]bool) (bool, error)
 	Close() error
 }
 

@@ -224,6 +224,12 @@ func (t *localTransport) HashFiles(context.Context, []string, int64) (map[string
 	return nil, errNoServerHash
 }
 
+// FindAbove serves no look at a local disk, which compares the directories
+// themselves (requireOutside).
+func (t *localTransport) FindAbove(context.Context, string, string, map[string]bool) (bool, error) {
+	return false, errors.New("a local disk is not searched by name")
+}
+
 // checkName refuses a name that is not a clean path below the root, or
 // whose parent chain crosses a symlink or a non-directory.
 func (t *localTransport) checkName(name string) error {

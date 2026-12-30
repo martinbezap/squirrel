@@ -15,8 +15,10 @@ import (
 // its content that count. unseen holds, per file, nil when what one of its
 // records says is there, and else what stands in the way:
 // store.ErrNotAsRecorded where the destination showed that it isn't. err means
-// that the destination can't be looked at.
-type Look func(ctx context.Context, volume string, files [][]store.Proof) (unseen []error, err error)
+// that the destination can't be looked at. probe names the empty folders that
+// stand beside the files and in the top of the volume while an sftp destination
+// is looked at, and is empty for a local one.
+type Look func(ctx context.Context, volume, probe string, files [][]store.Proof) (unseen []error, err error)
 
 // Unlooked is a required target that a trusting offload neither looks at nor
 // asks.
@@ -106,6 +108,8 @@ func tooSlow(require []string) []Failure {
 // look looks at the destination target for the rows its records pass, and adds
 // its refusal to each of those it shows no counting record of.
 func (a *asker) look(ctx context.Context, target string, rows []store.FileRow, out [][]Failure) error {
+	probe, remove := a.probesForLook(target, rows, out)
+	defer remove()
 	asked := unrefused(target, out)
 	if len(asked) == 0 {
 		return nil
@@ -121,7 +125,7 @@ func (a *asker) look(ctx context.Context, target string, rows []store.FileRow, o
 		if a.looks[target] == nil {
 			return nil, errors.New("there is no way to look at it")
 		}
-		return a.looks[target](ctx, a.volume, files)
+		return a.looks[target](ctx, a.volume, probe, files)
 	})
 	if err != nil {
 		return err
@@ -135,6 +139,23 @@ func (a *asker) look(ctx context.Context, target string, rows []store.FileRow, o
 		}
 	}
 	return nil
+}
+
+// probesForLook puts the empty folders an sftp destination is searched for:
+// beside each file, and in the top of the volume, without which no file counts.
+// A local destination needs none.
+func (a *asker) probesForLook(target string, rows []store.FileRow, out [][]Failure) (name string, remove func()) {
+	if a.gate.dests[target].Type != "sftp" || len(unrefused(target, out)) == 0 {
+		return "", func() {}
+	}
+	p := a.newProbes()
+	p.putBeside(target, rows, out)
+	if err := p.put("."); err != nil {
+		for _, i := range unrefused(target, out) {
+			out[i] = append(out[i], noProbeFailure(target, err))
+		}
+	}
+	return p.name, p.remove
 }
 
 // countingProofs returns the records of the content on target that the gate
