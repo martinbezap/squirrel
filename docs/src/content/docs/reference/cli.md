@@ -834,13 +834,11 @@ squirrel restore --whole-computer --from <destination>
 
 Without a path it brings back every path the index records as `present` or
 `offloaded`. With paths it brings back [only those files and
-folders](/squirrel/guides/restore/#single-files-and-folders). Those come back
-into a folder that holds files, where nothing is replaced: a path that holds
-other content stays and is named as failed, also by `--dry-run`. `--in-place`
-replaces it, and a restore of a whole folder that holds files needs the flag
-too. A file indexed as
-`missing` comes back when its own path is named, and a path with no file to
-restore writes nothing. See [Restoring](/squirrel/guides/restore/).
+folders](/squirrel/guides/restore/#single-files-and-folders), and replaces nothing
+without `--in-place`. A restore of a whole folder that holds files needs the flag
+too. A file indexed as `missing` comes back when its own path is named, and a path
+with no file to restore writes nothing. See
+[Restoring](/squirrel/guides/restore/).
 A [missing or empty folder](/squirrel/guides/restore/#a-missing-or-empty-folder)
 is created and claimed first; one that holds files without a `.squirrel-volume`
 marker is refused.

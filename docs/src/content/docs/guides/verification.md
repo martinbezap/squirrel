@@ -572,7 +572,7 @@ back here from a destination that holds it, index and sync:
 
 ```sh
 squirrel index <volume>
-squirrel restore <volume> <path> --from <destination> --in-place
+squirrel restore <volume> <path> --from <destination>
 squirrel index <volume>
 squirrel sync <volume> --to <machine>
 squirrel verify <machine>
