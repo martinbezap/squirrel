@@ -32,6 +32,8 @@ type play struct {
 	// backups install an earlier index of a machine again.
 	backups map[*machine]func()
 	log     []string
+	// diskHolds is set once the hub's disk damages no old version any more.
+	diskHolds bool
 	remembered
 }
 
@@ -96,14 +98,32 @@ func (p *play) damages(t *testing.T, m *machine, rel string, info os.FileInfo) {
 	t.Helper()
 	damaged := strings.Repeat("#", int(info.Size()))
 	p.writtenAt[deed{rel, damaged}] = p.writtenAt[deed{rel, m.files(t)[rel]}]
-	m.write(t, rel, damaged)
-	if err := os.Chtimes(m.path(rel), info.ModTime(), info.ModTime()); err != nil {
-		t.Fatal(err)
-	}
+	m.damage(t, rel)
 	if m == p.hub {
 		p.comesBack(rel)
 	}
 	p.note("%s: %s is damaged", p.name(m), rel)
+}
+
+// damageHistory damages one of the versions which the hub keeps.
+func (p *play) damageHistory(t *testing.T) {
+	t.Helper()
+	var kept []string
+	for rel, body := range p.hub.files(t) {
+		if isReservedSyncPath(rel) && body != "" {
+			kept = append(kept, rel)
+		}
+	}
+	if len(kept) == 0 {
+		return
+	}
+	slices.Sort(kept)
+	rel := kept[p.random.IntN(len(kept))]
+	p.hub.damage(t, rel)
+	if _, below, ok := strings.Cut(strings.TrimPrefix(rel, HistoryDirName+"/"), "/"); ok {
+		p.comesBack(below)
+	}
+	p.note("hub: %s is damaged", rel)
 }
 
 // loseConnection drops the machine's calls from the n-th on, that one with or
@@ -121,11 +141,14 @@ func (p *play) loseConnection(n int, heard bool) {
 	}
 }
 
-// sync lets one machine sync, and requires that no content is gone afterwards.
+// sync lets one machine sync, and requires that no content is gone afterwards. The
+// hub's disk may have damaged an old version just before.
 func (p *play) sync(t *testing.T, m *machine, cutAt int) {
 	t.Helper()
+	if !p.diskHolds && p.random.IntN(3) == 0 {
+		p.damageHistory(t)
+	}
 	before, here, onHub := p.everywhere(t), m.visible(t), p.listedOnHub(t)
-	p.leaveOutDamagedOnHub(t, before)
 	if cutAt > 0 {
 		p.loseConnection(cutAt, p.random.IntN(2) == 0)
 	}
@@ -150,29 +173,6 @@ func (p *play) sync(t *testing.T, m *machine, cutAt int) {
 	p.requireOnlyDeletedFilesLeft(t, m, here)
 	p.requireOnlyDeletedFilesLeft(t, p.hub, onHub)
 	p.requireDeletedFilesAway(t, m)
-}
-
-// leaveOutDamagedOnHub leaves the contents out which only the hub's index still has:
-// the hub answers by size and time, so a machine can give up the last good copy.
-func (p *play) leaveOutDamagedOnHub(t *testing.T, before map[string]string) {
-	t.Helper()
-	rows, err := p.hub.store.LoadVolumeIndex(t.Context(), p.hub.volumeID(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	files := p.hub.files(t)
-	stays := slices.Collect(maps.Values(files))
-	maps.DeleteFunc(before, func(body, _ string) bool {
-		if slices.Contains(stays, body) {
-			return false
-		}
-		for rel, row := range rows {
-			if row.Status == store.StatusPresent && strings.HasPrefix(files[rel], "#") && blake3Hex(body) == blake3HexOf(row) {
-				return true
-			}
-		}
-		return false
-	})
 }
 
 // leaveOutReplaced leaves the files out of which the sender has another version. A
@@ -284,10 +284,12 @@ func (p *play) step(t *testing.T) {
 	}
 }
 
-// settle lets everyone scan and sync until nothing is left to do.
+// settle lets everyone scan and sync until nothing is left to do. The hub's disk is
+// good again after two rounds.
 func (p *play) settle(t *testing.T) {
 	t.Helper()
-	for range 5 {
+	for round := range 7 {
+		p.diskHolds = p.diskHolds || round == 2
 		_ = p.scan(t, p.hub, false)
 		for _, m := range p.machines[1:] {
 			_ = p.scan(t, m, false)
@@ -370,10 +372,11 @@ func (m *machine) freed(t *testing.T) map[string]bool {
 
 func blake3HexOf(row store.FileRow) string { return hex.EncodeToString(row.Blake3) }
 
-// TestAnythingInAnyOrder plays random edits, damage, deletions, renames, offloads,
-// restores, older indexes, scans, syncs and lost connections. No sync loses a content
-// or removes a file that nobody deleted, no deleted file comes back, and in the end all
-// machines hold the same files, among them every content nobody changed or deleted.
+// TestAnythingInAnyOrder plays random edits, damage, also in the hub's history,
+// deletions, renames, offloads, restores, older indexes, scans, syncs and lost
+// connections. No sync loses a content or removes a file that nobody deleted, no deleted
+// file comes back, and in the end all machines hold the same files, among them every
+// content nobody changed or deleted.
 func TestAnythingInAnyOrder(t *testing.T) {
 	for seed := range uint64(playedSeeds) {
 		t.Run(fmt.Sprint("seed ", seed), func(t *testing.T) {

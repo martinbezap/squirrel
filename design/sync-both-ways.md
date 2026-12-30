@@ -40,8 +40,8 @@ sync and never proposes a deletion of its own.
    old copy.
 4. A deletion is a file that is gone from a machine that is no keeper and that
    was agreed. The hub moves its copy to history and marks the path deleted.
-   Other machines remove their copy only after the hub answers that it has
-   those bytes.
+   Other machines remove their copy only after the hub has read those bytes on
+   its disk.
 5. When two machines edit the same file, the first to reach the hub keeps the
    name. The second lands beside it under a name that says who edited it.
 6. Fetching writes files and nothing that `offload` reads. A fetched file is,
@@ -61,13 +61,26 @@ sync and never proposes a deletion of its own.
 | Whether the hub has a content | `POST /v1/sync/held`, see below |
 | That an index went back in time | `peer_sync_state.last_shared_run_id`, which the hub writes at each successful close (`store.UpsertPeerSyncState`) and `refuseUsedRunNumber` reads |
 
-**"The hub has it"** means, everywhere in this document: `/v1/sync/held`
-answers held, or "it has the file at another path of the volume"
+**"The hub has it"** means, everywhere in this document: `/v1/sync/held` with
+`read` answers held, or "it has the file at another path of the volume"
 (`heldElsewhere`), for that content. The hub then has a present row with the
-content, and a file with the size and the modification time of that row
-(`heldOnDisk`, `sameContent`). It reads no bytes. A copy in the hub's history
-was hashed when the hub made it (3.1). A copy that was changed later with its
-size and time kept is not noticed.
+content and has just read the whole file of that row, and its hash is right
+(`heldAfterRead`). A file whose size, time or place changed during the read does
+not count. Where the file is damaged or can't be read, any other present row with
+the content counts, once its file was read as well. If none is good, the answer
+says what is wrong with one of them, and the hub logs each. The hub's index does
+not change: the next full scan there lists the damage.
+
+Without `read` the hub reads no bytes and goes by size and time (`heldOnDisk`,
+`sameContent`). `offload` asks that way (section 6). A hub that doesn't know the
+field refuses the request, and then the laptop keeps its copy. So `read` needs no
+protocol number of its own.
+
+Reading takes as long as the file is large. So the laptop asks before it takes the
+folder lock, and gives the hub the ten minutes of any request plus a second for
+each 10 MB. After that, as after any failed request, it keeps its copy, and the
+sync goes on. The hub holds no lock while it reads, and stops when the laptop is
+gone.
 
 ### 2.2 New table `agreed_files` (step 2)
 
@@ -190,6 +203,7 @@ the last checks of a version inside a session go away in step 2.
 | `IndexEntry` | `agreed_deleted` (bool) | 3 | The same row. |
 | `PlanRequest` | `dry_run` | 2 | The hub answers and moves nothing. |
 | `PlanResponse` | `conflict` with `kept_as` | 2 | Section 5. `contested` goes away. |
+| `HeldRequest` | `read` (bool) | 2 | The hub reads each file in full before it answers (2.1). |
 | `FilesResponse` | `deleted: [{path, blake3}]` | 3 | The marks of the listed folders that count (2.3). |
 | `PlanRequest` | `deletions: [{path, blake3}]` | 3 | Deletions the laptop proposes or passes on. |
 | `PlanResponse` | disposition `deleted`; per deletion `deleted` or `kept` | 3 | 3.1. |
@@ -333,17 +347,19 @@ with `W'`. The fetch replaces and removes first, then takes.
 
 ### 3.3 Replacing a file on the laptop
 
-1. Fetch `X` to a staging file and check its hash (`restorePlacer`).
-2. Hash the file at the path. If it is not `A`, or the file is gone, stop
+1. Fetch `X` to a staging file and check its hash (`restorePlacer`). Unless this
+   machine is a keeper, ask the hub whether it has `A` (2.1).
+2. Take the folder lock, and stop if the index lists another version by now. Hash
+   the file at the path. If it is not `A`, or the file is gone, stop
    and drop the staging file. The next scan lists what is there.
 3. Rename the old file to `.squirrel-history/run-<n>/<path>`. `<n>` is the
    laptop's sync run, which begins before the fetch.
 4. Place `X` at the path without replacing (`renameNoReplace`).
 5. Record (3.2), and give `X` the permissions of the old file.
 6. On a keeper, stop here. Otherwise hash the history copy. If it is `A` and
-   the hub has `A` (2.1), unlink it and remove the folders step 3 made. If
-   not, it stays in history and the report names it. The folder lock is held
-   until here, so no scan lists the history copy.
+   the hub answered in step 1 that it has `A`, unlink it and remove the folders
+   step 3 made. If not, it stays in history and the report says why. The folder
+   lock is held until here, so no scan lists the history copy.
 
 ### 3.4 Removing a deleted file on the laptop
 
@@ -506,7 +522,7 @@ no clocks and merges no content.
 | The origin of the content | `gate.origin`, `store.ContentIntroductionRunID` | Fetched content gets its row from a scan. Its origin is this machine and the run of that scan, or the origin the content already had here. Nothing a peer says sets it. |
 | Age of the evidence | `staleEvidenceFailure` | Unchanged. |
 | Fingerprints and keys on a destination | `store.ContentProofKeys`, `judgeRecords`, `methodVerified` | A sync with a machine never writes them. |
-| The last look before the unlink | `markForUnlink`, `judgeHeld` | Unchanged: the machine must answer held for the path and content. After an edit or a deletion elsewhere the hub has the content only in history and answers "at another path", which `offload` refuses, as it does today after a replacement. |
+| The last look before the unlink | `markForUnlink`, `judgeHeld` | Unchanged: the machine must answer held for the path and content, by the size and the time of its file. After an edit or a deletion elsewhere the hub has the content only in history and answers "at another path", which `offload` refuses, as it does today after a replacement. |
 
 A machine learns nothing about the safety of its own files from an incoming
 list. The fetch writes files, `agreed_files` and `deleted_paths`, and takes
@@ -520,8 +536,8 @@ push proves is what it proves today.
 
 Removing a replaced or deleted file (3.3, 3.4) is a new way for a file to
 leave a disk. It is not `offload` and reads none of its proof. It unlinks one
-file whose bytes hashed to a version that the hub has (2.1). A keeper never
-does it.
+file whose bytes hashed to a version that the hub has just read (2.1), which is
+more than `offload` asks for. A keeper never does it.
 
 The fetch takes the offload lock (`store.LockOffload`), as `restoreInto`
 does, until it ends. For each file that gets its place it also takes the
@@ -858,9 +874,11 @@ Known limits:
   have the good version, so a laptop keeps its own in history (3.3, last
   step). Times are compared exactly, so on a disk that stores them more
   coarsely than the sender's, damage can be missed.
-- Damage on the hub that keeps the size and the time stays unnoticed until the hub reads
-  the file again (2.1). Until then a laptop can remove its replaced or deleted copy, or
-  `offload` it, although that was the last good one.
+- Damage on the hub that keeps the size and the time stops no `offload`, whose
+  question makes the hub read nothing (2.1). A full scan on the hub finds it.
+- Between the hub's answer and the unlink on the laptop lie the wait for the folder
+  lock, five minutes at most, and two reads of the laptop's own file. Damage on the
+  hub in that time is not noticed.
 - A hub folder that a file system snapshot took back takes every machine back;
   the newer versions stay in each laptop's history.
 - A machine keeps a folder that became a file elsewhere, and its syncs end `partial`

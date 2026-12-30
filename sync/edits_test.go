@@ -2,7 +2,6 @@ package sync
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -15,7 +14,6 @@ import (
 	"time"
 
 	"github.com/mbertschler/squirrel/config"
-	"github.com/mbertschler/squirrel/index"
 	"github.com/mbertschler/squirrel/offload"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
@@ -181,7 +179,7 @@ func TestAVersionTheHubLacksStaysOnTheLaptop(t *testing.T) {
 
 	rep := laptop.syncs(t)
 
-	if len(rep.Fetch.Kept) != 1 || rep.Fetch.Kept[0].Message != "hub doesn't have this version" {
+	if len(rep.Fetch.Kept) != 1 || rep.Fetch.Kept[0].Message != "hub doesn't have this version: it has other content at this path" {
 		t.Fatalf("kept = %+v, want the version before", rep.Fetch.Kept)
 	}
 	laptop.requireFiles(t, map[string]string{"plan.txt": "pl", rep.Fetch.Kept[0].Object: "plan"})
@@ -593,24 +591,6 @@ func TestAnEditNoScanHasSeenStays(t *testing.T) {
 	requireEverywhere(t, map[string]string{"plan.txt": "from the desktop", ownName("plan", "laptop"): "from the laptop"}, f.hub, laptop, desktop)
 }
 
-// TestAReplacedVersionThatChangesStays: a program which still has the old file open
-// writes to it while the laptop asks the hub for that version.
-func TestAReplacedVersionThatChangesStays(t *testing.T) {
-	f, laptop, desktop := pair(t)
-	desktop.write(t, "plan.txt", "an edit")
-	desktop.syncs(t)
-	laptop.index(t)
-	history := fmt.Sprintf("%s/run-%d/plan.txt", HistoryDirName, laptop.latestRun(t)+1)
-	f.during("/v1/sync/held", func() { laptop.write(t, history, "plan, saved late") })
-
-	rep := laptop.sync(t, Options{})
-
-	laptop.requireFiles(t, map[string]string{"plan.txt": "an edit", history: "plan, saved late"})
-	if len(rep.Fetch.Kept) != 1 || rep.Fetch.Kept[0].Object != history {
-		t.Errorf("kept = %+v, want %s", rep.Fetch.Kept, history)
-	}
-}
-
 // TestAnEditBesideTheCopyOfAConflictStays: an earlier sync was cut after the hub
 // had the laptop's version under its new name. The next one fetches that copy, and
 // the laptop's file is edited again before the sync takes it away.
@@ -708,27 +688,6 @@ func TestAnEditKeepsThePermissions(t *testing.T) {
 		if info, err := os.Stat(m.path("plan.txt")); err != nil || info.Mode().Perm() != want {
 			t.Errorf("%s has it with %v, %v, want %v", filepath.Base(m.store.Path()), info.Mode().Perm(), err, want)
 		}
-	}
-}
-
-// TestAScanDuringAReplacementListsNoOldVersion which then counts as missing for good.
-func TestAScanDuringAReplacementListsNoOldVersion(t *testing.T) {
-	f, laptop, desktop := pair(t)
-	desktop.write(t, "plan.txt", "an edit")
-	desktop.syncs(t)
-	f.during("/v1/sync/held", func() {
-		_, err := index.Index(t.Context(), laptop.store, laptop.vol.Path, index.Options{Name: "pics"})
-		if err != nil && !errors.Is(err, store.ErrVolumeLocked) && !strings.Contains(err.Error(), "the folder is in use") {
-			t.Error(err)
-		}
-	})
-
-	laptop.syncs(t)
-	laptop.index(t)
-
-	missing, err := laptop.store.CountMissingFilesInVolume(t.Context(), laptop.volumeID(t))
-	if err != nil || missing != 0 {
-		t.Errorf("missing = %d, %v, want none", missing, err)
 	}
 }
 

@@ -70,10 +70,19 @@ as `scheduler.incomplete`.
 
 The hub keeps every version it replaces in `.squirrel-history/run-<id>/`, and so does
 each machine that receives files from others. Any other machine removes the version it
-replaced, but only after it has read that file once more and the hub has answered that
-it holds this version. Otherwise the file stays in `.squirrel-history/run-<id>/` here,
-and the report says where and why. That is so after a file was edited on the hub itself:
-the hub then has only the new version.
+replaced, but only after the hub has read its own copy of that version in full and found
+it good, and this machine has read the file here once more. Otherwise the file stays in
+`.squirrel-history/run-<id>/` here, and the report says where and why:
+
+- The file was edited on the hub itself, so the hub has only the new version.
+- The hub's copy is damaged or can't be read, and it has no other good one in the folder.
+  The hub's agent logs the file as `sync.held.no_good_copy`, and the next
+  [full index](/squirrel/guides/indexing/#reading-every-file-on-a-schedule) there finds
+  the damage.
+- The hub gave no answer. It gets ten minutes, and longer for a large file.
+
+A large file takes the hub minutes to read. The sync waits for it, and meanwhile you can
+index the folder here, and other machines can sync with the hub.
 
 ### An old copy never replaces a newer version
 

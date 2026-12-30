@@ -411,6 +411,10 @@ type DurabilityFreshness struct {
 type HeldRequest struct {
 	Volume string     `json:"volume"`
 	Files  []HeldFile `json:"files"`
+	// Read asks the receiver to read each file in full before it answers, for an
+	// initiator that is about to remove its own copy for good. A receiver that
+	// doesn't know the field refuses the request.
+	Read bool `json:"read,omitempty"`
 }
 
 // HeldFile is one volume-relative path and the content the initiator has there.

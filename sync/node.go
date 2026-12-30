@@ -866,6 +866,12 @@ func (c *nodeClient) durability(ctx context.Context, body syncproto.DurabilityRe
 	return resp, c.do(ctx, "/v1/sync/durability", body, &resp)
 }
 
+func (c *nodeClient) held(ctx context.Context, body syncproto.HeldRequest) ([]syncproto.HeldAnswer, error) {
+	var resp syncproto.HeldResponse
+	err := c.do(ctx, "/v1/sync/held", body, &resp)
+	return resp.Answers, err
+}
+
 // do is the shared "POST JSON, decode JSON" implementation. Non-2xx
 // responses surface as errors carrying the receiver's `error` field when
 // present.
