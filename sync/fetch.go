@@ -251,7 +251,7 @@ func (f *nodeFetch) take(file peerFile) error {
 
 var (
 	errUnsafePath = errors.New("a sync must not write this path")
-	errFreedHere  = errors.New("its content was offloaded from this machine at another path; `squirrel restore` brings it back")
+	errFreedHere  = errors.New("its content was offloaded from this machine at another path")
 )
 
 // whyLeft is the reason not to take file, nil where it has a place here.

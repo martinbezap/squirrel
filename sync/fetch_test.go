@@ -143,10 +143,10 @@ func TestFetchLeavesATakenName(t *testing.T) {
 		here func(t *testing.T, m *machine)
 		why  string
 	}{
-		"a file not indexed yet": {"cat.jpg", func(t *testing.T, m *machine) { m.write(t, "cat.jpg", "mine") }, `"cat.jpg" is already here`},
+		"a file not indexed yet": {"cat.jpg", func(t *testing.T, m *machine) { m.write(t, "cat.jpg", "mine") }, "something is already here"},
 		"another case":           {"cat.jpg", func(t *testing.T, m *machine) { m.adds(t, "Cat.JPG", "mine") }, `"Cat.JPG" is already here`},
 		"another normal form":    {composed, func(t *testing.T, m *machine) { m.adds(t, accented, "mine") }, "is already here"},
-		"a folder in its place":  {"cat.jpg", func(t *testing.T, m *machine) { m.write(t, "cat.jpg/mine", "mine") }, `"cat.jpg" is already here`},
+		"a folder in its place":  {"cat.jpg", func(t *testing.T, m *machine) { m.write(t, "cat.jpg/mine", "mine") }, "something is already here"},
 		"a folder in another case": {"trips/cat.jpg", func(t *testing.T, m *machine) { m.write(t, "Trips/mine", "mine") },
 			`the folder is spelled "Trips" here`},
 		"a file for a folder": {"trips/cat.jpg", func(t *testing.T, m *machine) { m.write(t, "trips", "mine") }, "trips is no folder here"},

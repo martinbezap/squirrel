@@ -75,6 +75,10 @@ and indexed after. If yours is the right one, delete the hub's file, run
 `squirrel index <folder>` there, and sync again. A machine which turns back a file that
 it sent itself replaces it, as with any edit.
 
+A hub whose index was built anew no longer knows its earlier versions. There an old
+copy becomes a [conflict](#conflicts-and-the-contested-freeze): it gets the name, and the
+newer version is kept in `.squirrel-conflicts/`.
+
 ## How the bytes travel
 
 A peer sync is one conversation over one connection. The initiator opens a

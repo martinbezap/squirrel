@@ -1,12 +1,15 @@
 package sync
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
 )
+
+var errNotListedYet = errors.New("something is already here, and no index run has listed it yet")
 
 // folderNames answers whether a new file has a place below root. It reads each
 // folder once, and add keeps it right for what its caller places.
@@ -76,7 +79,10 @@ func (n folderNames) taken(rel string) (why, err error) {
 		return nil, err
 	}
 	if other, folded := listing.spelled[foldedName(name)]; folded {
-		return fmt.Errorf("%q is already here, and no index run has listed it under this name", path.Join(at, other)), nil
+		if other == name {
+			return errNotListedYet, nil
+		}
+		return fmt.Errorf("%q is already here", path.Join(at, other)), nil
 	}
 	return nil, nil
 }

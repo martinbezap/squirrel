@@ -118,7 +118,7 @@ Its report counts them and names each one it left out:
 
 ```
   fetched=2 bytes=481233 left=1 failed=0
-    left on hub trips/Dog.jpg: "trips/dog.jpg" is already here, and no index run has listed it under this name
+    left on hub trips/Dog.jpg: "trips/dog.jpg" is already here
   behind report.txt: hub had this version before and kept the one it has now — to take that one, copy it over yours, then run `squirrel index docs` and sync again
 ```
 

@@ -461,8 +461,8 @@ Measured with `wc -l` and a count of function lines. All of it in step 2.
 | `squirrel conflicts` and `squirrel conflicts resolve` (`cmd/squirrel/conflicts.go`, `conflicts_resolve.go`, `conflicts_test.go`) | 367 |
 | The block on a path after a conflict: `store/contested_paths.go` and its test, the table, `agent/contested_test.go` | 571 |
 | In `agent/sync.go` and `agent/way.go`: `dispositionForExisting`, `replacesOwnDelivery`, `heldBefore`, `contestedRefusal`, `collectContested`, `preStageConflicts`, `keepAsConflict`, `conflictRowForPreStage`, `keepAside` | 170 |
-| In `sync/node.go`: `recordContestedLocally`, `raiseContestedMarker`, `decodeHexOrNil` | 35 |
-| Protocol versions 1 to 4, the flat plan | about 130 (estimate) |
+| In `sync/node.go`: `recordContestedLocally`, `raiseContestedMarker`, `decodeHexOrNil` | 36 |
+| Protocol versions 1 to 4, the flat plan | about 140 (estimate) |
 | The word "contested" in about a dozen more files | about 100 (estimate) |
 
 About 1,400 lines. `preMoveSupersedes`, `rehashSource` and
