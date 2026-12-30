@@ -9,6 +9,7 @@ import (
 
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/store"
+	"github.com/mbertschler/squirrel/syncproto"
 )
 
 // component is one durability-vector entry this node recorded itself: the
@@ -130,6 +131,10 @@ func (g *gate) check(ctx context.Context, row store.FileRow) ([]Failure, error) 
 	}
 	var failures []Failure
 	for _, target := range g.require {
+		if g.dests[target] == nil && syncproto.StaysHere(row.Path) {
+			failures = append(failures, staysHereFailure(target))
+			continue
+		}
 		if g.lastPush[target].Run == 0 {
 			failures = append(failures, neverPushedFailure(target))
 			continue
@@ -198,6 +203,15 @@ func neverPushedFailure(target string) Failure {
 		Summary: summary,
 		Advice:  advice,
 		Detail:  "no successful whole-volume push of this volume is on record here",
+	}
+}
+
+func staysHereFailure(target string) Failure {
+	return Failure{
+		Target:  target,
+		Kind:    FailureStaysHere,
+		Summary: fmt.Sprintf("%s never gets this file: a sync between machines leaves every %s out", target, syncproto.FolderViewName),
+		Advice:  "leave it, or delete it by hand",
 	}
 }
 

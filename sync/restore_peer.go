@@ -151,7 +151,8 @@ func restorablePath(rel string) bool {
 // the machine's version of a path where the index has lost the sync that
 // brought it (see lostByIndex): after the restore of an older index those are
 // the newer ones. Warnings name the rest of the list, and the paths where the
-// machine holds other content than the index's version which is taken.
+// machine holds other content than the index's version which is taken. How a Mac
+// shows a folder is left out where the index doesn't have it as offloaded.
 func (pr *peerRestore) selectFiles(ctx context.Context, rep *Report, listed []listedFile) ([]peerFile, error) {
 	var wanted []peerFile
 	if pr.run.newHere {
@@ -168,7 +169,7 @@ func (pr *peerRestore) selectFiles(ctx context.Context, rep *Report, listed []li
 	}
 	at := make(map[string]int, len(rows))
 	for _, r := range rows {
-		if !pr.run.named.Takes(r.Path) {
+		if !pr.run.named.Takes(r.Path) || r.Status == store.StatusPresent && pr.leavesView(r.Path) {
 			continue
 		}
 		at[r.Path] = len(wanted)
@@ -177,7 +178,7 @@ func (pr *peerRestore) selectFiles(ctx context.Context, rep *Report, listed []li
 	var leftOut, otherContent []string
 	for _, f := range listed {
 		i, indexed := at[f.rel]
-		if !pr.run.named.Covers(f.rel) || indexed && bytes.Equal(f.digest, wanted[i].digest) {
+		if !indexed && pr.leavesView(f.rel) || !pr.run.named.Covers(f.rel) || indexed && bytes.Equal(f.digest, wanted[i].digest) {
 			continue
 		}
 		lost, err := pr.lostByIndex(ctx, f)
@@ -202,6 +203,11 @@ func (pr *peerRestore) selectFiles(ctx context.Context, rep *Report, listed []li
 	warnFiles(rep, otherContent, "%s holds other content at %d path(s) of this folder, such as %s: "+
 		"this index's version was taken, and the other one is on the disk of %[1]s")
 	return wanted, namedNothing(pr.run.named)
+}
+
+// leavesView reports whether rel is how a Mac shows a folder and nobody named it.
+func (pr *peerRestore) leavesView(rel string) bool {
+	return syncproto.StaysHere(rel) && !pr.run.named.Names(rel)
 }
 
 // lostByIndex reports whether a sync that the index lost brought f, later than

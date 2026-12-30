@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/offload"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
 )
@@ -322,6 +324,50 @@ func TestFolderViewsStayOnTheirMachine(t *testing.T) {
 	}
 	if got := laptop.offloads(t, false, ".DS_Store")[".DS_Store"]; !strings.HasPrefix(got, "kept") {
 		t.Errorf("offload of a file no sync carries = %q", got)
+	}
+}
+
+// TestNothingFreesAFolderView on a machine's word, also where the last sync counts
+// without asking. It is no sign of missing durability either.
+func TestNothingFreesAFolderView(t *testing.T) {
+	_, laptop, _ := pair(t)
+	laptop.write(t, ".DS_Store", "a view")
+	laptop.syncs(t)
+
+	ready, err := offload.Readiness(t.Context(), laptop.store, offload.ReadinessOptions{
+		VolumeID: laptop.volumeID(t), Require: laptop.vol.OffloadRequires, Nodes: map[string]*config.Node{"hub": laptop.fleet.node},
+	})
+	if err != nil || ready.PresentFiles != 2 || ready.OffloadableFiles != 1 || ready.RefusedFiles["hub"] != 0 {
+		t.Errorf("readiness = %+v, %v, want one of two files offloadable and none refused", ready, err)
+	}
+
+	if _, err := offload.Offload(t.Context(), laptop.store, laptop.vol.Path, offload.Options{
+		Name: "pics", Paths: []string{"."}, Require: laptop.vol.OffloadRequires, TrustLastSync: func([]offload.Unlooked) {},
+		Machines: map[string]offload.AskHeld{"hub": HeldAsker(laptop.fleet.node)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	laptop.requireFiles(t, map[string]string{".DS_Store": "a view"})
+}
+
+// TestARestoreFromAMachineLeavesFolderViewsOut, unless one is named.
+func TestARestoreFromAMachineLeavesFolderViewsOut(t *testing.T) {
+	f, laptop, _ := pair(t)
+	laptop.write(t, ".DS_Store", "a view")
+	laptop.syncs(t)
+	f.hub.adds(t, "trips/.DS_Store", "the hub's view")
+	laptop.remove(t, ".DS_Store")
+	laptop.remove(t, "plan.txt")
+
+	rep, err := RestoreFromNode(t.Context(), laptop.store, laptop.vol, f.node, RestoreOptions{InPlace: true})
+	if err != nil || rep.Status != store.RunStatusSuccess || len(rep.Warnings) != 0 {
+		t.Errorf("restore = %s, %v, failed %+v, warnings %q", rep.Status, err, rep.Transfer.FailedFiles, rep.Warnings)
+	}
+	laptop.requireFiles(t, map[string]string{"plan.txt": "plan"})
+
+	rep, _ = RestoreFromNode(t.Context(), laptop.store, laptop.vol, f.node, RestoreOptions{InPlace: true, Paths: []string{".DS_Store"}})
+	if len(rep.Transfer.FailedFiles) != 1 {
+		t.Errorf("restore of the view by name = %+v, want it to fail for lack of a copy", rep)
 	}
 }
 

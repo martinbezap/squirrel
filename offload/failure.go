@@ -40,6 +40,8 @@ const (
 	// FailureTooSlow: what the required targets said about the file got too old
 	// to act on.
 	FailureTooSlow FailureKind = "too-slow"
+	// FailureStaysHere: syncs to the required machine leave the file out.
+	FailureStaysHere FailureKind = "stays-here"
 )
 
 // Failure is one required target's refusal of one file. The three text
