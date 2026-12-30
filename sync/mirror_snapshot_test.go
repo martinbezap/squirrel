@@ -28,7 +28,7 @@ func TestMirrorRideAlongThroughTheTransport(t *testing.T) {
 			for i := range 3 {
 				f.write(t, "a.txt", strings.Repeat("v", i+1))
 				f.index(t)
-				sn := NewSnapshotter(f.store, SnapshotConfig{Dir: t.TempDir(), Keep: 7, Cloud: true, CloudKeep: 2})
+				sn := NewSnapshotter(f.store, SnapshotConfig{Dir: t.TempDir(), Keep: 7, CloudKeep: 2})
 				rep, err := f.push(t, Options{Snapshot: sn})
 				if err != nil || rep.SnapshotErr != nil {
 					t.Fatalf("push %d: err=%v snapshot=%v", i, err, rep.SnapshotErr)
@@ -66,7 +66,7 @@ func TestRecoverFindsAMirrorsSnapshots(t *testing.T) {
 			f := setupMirrorFixtureOn(t, b)
 			f.write(t, "a.txt", "alpha")
 			f.index(t)
-			sn := NewSnapshotter(f.store, SnapshotConfig{Dir: t.TempDir(), Keep: 7, Cloud: true, CloudKeep: 7})
+			sn := NewSnapshotter(f.store, SnapshotConfig{Dir: t.TempDir(), Keep: 7, CloudKeep: 7})
 			rep, err := f.push(t, Options{Snapshot: sn})
 			if err != nil || rep.SnapshotErr != nil {
 				t.Fatalf("push: err=%v snapshot=%v", err, rep.SnapshotErr)
@@ -127,7 +127,7 @@ func TestMirrorRideAlongLeavesNoPartialSnapshot(t *testing.T) {
 	f.index(t)
 	f.mustPush(t)
 	h := f.withPartialPuts(t, func(name string) bool { return strings.Contains(name, StagingDirName+"/") })
-	sn := NewSnapshotter(f.store, SnapshotConfig{Dir: t.TempDir(), Keep: 7, Cloud: true, CloudKeep: 7})
+	sn := NewSnapshotter(f.store, SnapshotConfig{Dir: t.TempDir(), Keep: 7, CloudKeep: 7})
 	rep, err := h.Push(context.Background(), Options{Snapshot: sn})
 	if err != nil || rep.SnapshotErr == nil {
 		t.Fatalf("push: err=%v snapshot=%v, want a successful push reporting the failed ride-along", err, rep.SnapshotErr)

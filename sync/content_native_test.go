@@ -633,7 +633,7 @@ func TestNativeContentRideAlongAndRecover(t *testing.T) {
 			f := setupNativeContentFixture(t, b, "1B")
 			f.write(t, "a.txt", "alpha")
 			f.index(t)
-			sn := NewSnapshotter(f.store, SnapshotConfig{Dir: t.TempDir(), Keep: 7, Cloud: true, CloudKeep: 7})
+			sn := NewSnapshotter(f.store, SnapshotConfig{Dir: t.TempDir(), Keep: 7, CloudKeep: 7})
 			rep, err := f.push(t, Options{Snapshot: sn})
 			if err != nil || rep.SnapshotErr != nil {
 				t.Fatalf("push: err=%v snapshot=%v", err, rep.SnapshotErr)

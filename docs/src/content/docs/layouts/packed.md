@@ -149,8 +149,7 @@ A machine that replaces the old one
 [recovers its index](/squirrel/guides/recovery/) with
 `squirrel recover --from <destination>`, which keeps the node name, and pushes
 on. That takes an [index snapshot](/squirrel/configuration/index-snapshots/) at
-the destination. There is none with `[backups] cloud = false`, or when no sync
-there has succeeded. Then, and for any other machine that should push the same
+the destination. There is none when no sync there has succeeded. Then, and for any other machine that should push the same
 volume, the way out is a destination `root` of its own, which gets everything
 uploaded again. Machines that push their own volumes can
 [share a root](/squirrel/guides/recovery/#two-machines-on-one-root).

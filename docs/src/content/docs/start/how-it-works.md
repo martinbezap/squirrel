@@ -359,7 +359,7 @@ All settings are in one TOML file. Unknown ones are refused. Every value is in t
 | SFTP login | `host`, `port`, `user`, `password`, `key_file`, `known_hosts_file`, `host_key_algorithms` |
 | Packed layout | `pack_threshold`, `pack_size`, `zstd_level` |
 | Kopia | `password`, `verify_files_percent` |
-| Copies of the index | `enabled`, `dir`, `keep`, `cloud`, `cloud_keep` |
+| Copies of the index | `dir`, `keep`, `cloud_keep` |
 | The agent | `listen`, `db`, `tls.cert`, `tls.key`, `auth.token`, `auth.peers`, `scan_interval`, `scan_strategy`, `verify_every`, `verify_warn_after` |
 | Another node | `endpoint`, `auth.bearer`, `tls.cert_fingerprint`, `pull_durability_every` |
 

@@ -106,15 +106,14 @@ For `layout = "packed"` destinations, apart from `verify_every` and
 
 ## `[backups]`
 
-Automatic [index snapshots](/squirrel/configuration/index-snapshots/). Absent
-table = enabled with these defaults.
+Where and how many copies of the index the automatic
+[index snapshots](/squirrel/configuration/index-snapshots/) keep. Absent table =
+these defaults.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `enabled` | `true` | Local snapshot-on-sync. `false` disables both halves. |
 | `dir` | `<dir of db>/backups` | Local snapshot directory. |
 | `keep` | `7` | Local snapshots kept, one per `squirrel sync` run, or per pair under the agent (rotation; `0` = keep all). |
-| `cloud` | `true` | Ride a copy along to each destination. |
 | `cloud_keep` | `7` | Snapshots kept per `<dest>/<volume>/.squirrel-index/` (`0` = keep all). |
 
 ## `[agent]`

@@ -214,20 +214,18 @@ Because the command is exec'd without a shell, the volume path is never string-c
 
 The catalog should be as redundant as the data it describes. After every successful sync, squirrel takes one `VACUUM INTO` snapshot of the whole index (a self-contained, `db check`-able `.db` file) to a **local tier** and — for syncs to a `local` or `sftp` destination — rides a copy **along to the destination**, under each synced volume's `.squirrel-index/`. The destination then holds the data *and* the index that explains it.
 
-This is **on by default, zero-config** — an absent `[backups]` table means it's enabled with the defaults below. Override or disable via:
+It always happens. The `[backups]` table says where and how many copies are kept:
 
 ```toml
 [backups]
-enabled    = true   # local snapshot-on-sync (default true)
 dir        = ""     # local snapshot directory (default: <dir of db>/backups)
 keep       = 7      # local snapshots kept (rotation; 0 = keep all)
-cloud      = true   # ride a copy along to the destination (default true)
 cloud_keep = 7      # snapshots kept per <dest>/<volume>/.squirrel-index/ (0 = keep all)
 ```
 
-`enabled = false` disables both halves; `cloud = false` keeps the local snapshot but uploads nothing. Snapshots are named `index-<ISO8601>-run-<id>.db` — lexically sortable and traceable to the run that produced them. A snapshot is taken after each volume and destination pair syncs. Locally, each `squirrel sync` keeps only its last, so `keep` counts syncs (under the agent, which syncs one pair at a time, pairs); a snapshot or upload failure is surfaced as a warning but never fails the sync.
+Snapshots are named `index-<ISO8601>-run-<id>.db` — lexically sortable and traceable to the run that produced them. A snapshot is taken after each volume and destination pair syncs. Locally, each `squirrel sync` keeps only its last, so `keep` counts syncs (under the agent, which syncs one pair at a time, pairs); a snapshot or upload failure is surfaced as a warning but never fails the sync.
 
-> **Privacy.** The ride-along payload is the *full global* `index.db` — paths and BLAKE3 hashes for **all** volumes (never file contents). An encrypted destination encrypts it like every other file. On any other `local` or `sftp` destination it lands in clear: whoever can read the destination can read your paths.
+> **Privacy.** The ride-along payload is the *full global* `index.db` — paths and BLAKE3 hashes for **all** volumes (never file contents). An encrypted destination encrypts it like every other file. On any other `local` or `sftp` destination it lands in clear: whoever can read the destination can read your paths. An encrypted destination is the way to keep them unreadable there.
 
 ## Quickstart
 

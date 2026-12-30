@@ -8,6 +8,14 @@ import (
 // removedCases are configs with one removed setting each, and what the refusal
 // says.
 var removedCases = map[string]struct{ body, want string }{
+	"cloud": {
+		"[backups]\ncloud = false\n",
+		"backups: cloud is gone",
+	},
+	"enabled": {
+		"[backups]\nenabled = true\n",
+		"backups: enabled is gone",
+	},
 	"dedup_strategy": {
 		"[nodes.nas]\nendpoint = \"http://nas:8443\"\ndedup_strategy = \"copy\"\nauth = { bearer = \"t\" }\n",
 		"nodes.nas: dedup_strategy is gone",

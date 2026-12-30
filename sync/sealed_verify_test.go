@@ -67,7 +67,7 @@ func TestEncryptedPushToAServerWithoutAHashCommand(t *testing.T) {
 func TestEncryptedIndexSnapshotRecovers(t *testing.T) {
 	encryptedContent(t, func(t *testing.T, _ contentBackend, f *nativeContentFixture) {
 		ctx := context.Background()
-		sn := NewSnapshotter(f.store, SnapshotConfig{Dir: t.TempDir(), Keep: 7, Cloud: true, CloudKeep: 7})
+		sn := NewSnapshotter(f.store, SnapshotConfig{Dir: t.TempDir(), Keep: 7, CloudKeep: 7})
 		rep, err := f.push(t, Options{Init: true, Snapshot: sn})
 		if err != nil || rep.SnapshotErr != nil {
 			t.Fatalf("push: err=%v snapshot=%v", err, rep.SnapshotErr)
@@ -95,7 +95,7 @@ func TestEncryptedIndexSnapshotRecovers(t *testing.T) {
 func TestAnOlderKeyFileIsToldWhichSnapshotsOpen(t *testing.T) {
 	encryptedContent(t, func(t *testing.T, _ contentBackend, f *nativeContentFixture) {
 		ctx := context.Background()
-		sn := NewSnapshotter(f.store, SnapshotConfig{Dir: t.TempDir(), Keep: 7, Cloud: true, CloudKeep: 7})
+		sn := NewSnapshotter(f.store, SnapshotConfig{Dir: t.TempDir(), Keep: 7, CloudKeep: 7})
 		push := func(init bool) {
 			t.Helper()
 			if rep, err := f.push(t, Options{Init: init, Snapshot: sn}); err != nil || rep.SnapshotErr != nil {

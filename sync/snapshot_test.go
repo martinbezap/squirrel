@@ -67,7 +67,7 @@ func TestSyncCloudRideAlong(t *testing.T) {
 	}
 
 	localDir := t.TempDir()
-	sn := f.snapshotterFor(t, SnapshotConfig{Dir: localDir, Keep: 7, Cloud: true, CloudKeep: 7})
+	sn := f.snapshotterFor(t, SnapshotConfig{Dir: localDir, Keep: 7, CloudKeep: 7})
 	rep, err := f.sync(Options{Snapshot: sn})
 	if err != nil {
 		t.Fatalf("Sync: %v (rep=%+v)", err, rep)
@@ -117,33 +117,8 @@ func TestSyncCloudRideAlong(t *testing.T) {
 	}
 }
 
-// TestSyncCloudDisabledKeepsLocalSnapshot: with Cloud=false a local
-// snapshot is still taken, but nothing is uploaded to the destination.
-func TestSyncCloudDisabledKeepsLocalSnapshot(t *testing.T) {
-	f := setupFixture(t)
-	if err := os.WriteFile(filepath.Join(f.vol.Path, "a.txt"), []byte("alpha"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	f.runIndex(t)
-
-	localDir := t.TempDir()
-	sn := f.snapshotterFor(t, SnapshotConfig{Dir: localDir, Keep: 7, Cloud: false, CloudKeep: 7})
-	rep, err := f.sync(Options{Snapshot: sn})
-	if err != nil {
-		t.Fatalf("Sync: %v", err)
-	}
-	if rep.SnapshotErr != nil {
-		t.Fatalf("SnapshotErr = %v, want nil", rep.SnapshotErr)
-	}
-	if _, err := os.Stat(filepath.Join(localDir)); err != nil {
-		t.Fatalf("local backups dir missing: %v", err)
-	}
-	globOne(t, filepath.Join(localDir, "index-*-run-*.db"))
-	requireNoSnapshots(t, f)
-}
-
-// TestSyncNoSnapshotterIsNoOp: a nil Options.Snapshot (feature disabled,
-// e.g. [backups] enabled=false) takes no snapshot at all.
+// TestSyncNoSnapshotterIsNoOp: a nil Options.Snapshot, as a dry run has, takes
+// no snapshot at all.
 func TestSyncNoSnapshotterIsNoOp(t *testing.T) {
 	f := setupFixture(t)
 	if err := os.WriteFile(filepath.Join(f.vol.Path, "a.txt"), []byte("alpha"), 0o644); err != nil {
@@ -177,7 +152,7 @@ func TestSnapshotErrorDoesNotFailSync(t *testing.T) {
 	if err := os.WriteFile(blocker, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	sn := NewSnapshotter(f.store, SnapshotConfig{Dir: filepath.Join(blocker, "backups"), Keep: 7, Cloud: true, CloudKeep: 7})
+	sn := NewSnapshotter(f.store, SnapshotConfig{Dir: filepath.Join(blocker, "backups"), Keep: 7, CloudKeep: 7})
 
 	rep, err := f.sync(Options{Snapshot: sn})
 	if err != nil {
@@ -212,7 +187,7 @@ func TestCloudRotationBoundsDir(t *testing.T) {
 	indexDir := filepath.Join(f.dest.Root, f.vol.Name, IndexDirName)
 	var names []string
 	for i := 0; i < 3; i++ {
-		sn := f.snapshotterFor(t, SnapshotConfig{Dir: t.TempDir(), Keep: 7, Cloud: true, CloudKeep: 2})
+		sn := f.snapshotterFor(t, SnapshotConfig{Dir: t.TempDir(), Keep: 7, CloudKeep: 2})
 		rep, err := f.sync(Options{Snapshot: sn})
 		if err != nil {
 			t.Fatalf("Sync %d: %v", i, err)
@@ -374,7 +349,7 @@ func TestReservedSyncPathCoversIndexDir(t *testing.T) {
 func TestSnapshotterServesPeerPairs(t *testing.T) {
 	f := setupFixture(t)
 	sn := NewSnapshotter(f.store, SnapshotConfig{
-		Dir: filepath.Join(t.TempDir(), "backups"), Keep: 7, Cloud: true, CloudKeep: 7,
+		Dir: filepath.Join(t.TempDir(), "backups"), Keep: 7, CloudKeep: 7,
 	})
 
 	rep := &Report{RunID: 1, Status: store.RunStatusSuccess}

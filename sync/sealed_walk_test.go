@@ -20,7 +20,7 @@ import (
 // name says what a file holds or whose it is.
 func TestEncryptedRootHoldsNothingInTheClear(t *testing.T) {
 	encryptedContent(t, func(t *testing.T, _ contentBackend, f *nativeContentFixture) {
-		sn := NewSnapshotter(f.store, SnapshotConfig{Dir: t.TempDir(), Keep: 7, Cloud: true, CloudKeep: 7})
+		sn := NewSnapshotter(f.store, SnapshotConfig{Dir: t.TempDir(), Keep: 7, CloudKeep: 7})
 		if rep, err := f.push(t, Options{Init: true, Snapshot: sn}); err != nil || rep.SnapshotErr != nil {
 			t.Fatalf("push: err=%v snapshot=%v", err, rep.SnapshotErr)
 		}
