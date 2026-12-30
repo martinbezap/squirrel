@@ -153,7 +153,7 @@ type DestinationRewindError struct {
 
 func (e *DestinationRewindError) Error() string {
 	return fmt.Sprintf(
-		"destination %q watermark for volume %d origin node %d would move backwards from %d to %d; pass allowRewind to override",
+		"destination %q watermark for volume %d origin node %d would move backwards from %d to %d",
 		e.Destination, e.VolumeID, e.OriginNodeID, e.Current, e.Attempted)
 }
 
@@ -422,9 +422,8 @@ func (c DestinationRunID) FitsTarget(isDestination bool) bool {
 //
 // The component is meant to advance monotonically: the upsert statement
 // itself only applies when originRunID is at or above the recorded value
-// (or allowRewind is set — the opt-in for genuine recovery, mirroring
-// UpsertPeerSyncState), so a racing writer cannot regress the vector. A
-// refused rewind surfaces as a *DestinationRewindError (wrapping
+// (or allowRewind is set — the opt-in for genuine recovery), so a racing
+// writer cannot regress the vector. A refused rewind surfaces as a *DestinationRewindError (wrapping
 // ErrWatermarkRewind).
 //
 // The upsert and an insert-only destination_run_ids_history row are
@@ -462,12 +461,12 @@ func (s *Store) UpsertDestinationRunIDVerified(ctx context.Context, volumeID int
 // actually holds: a destination gone dead behind a still-answering peer
 // ages on the puller too, not only when the peer itself falls silent. A
 // zero relay records NULL, which reads as never verified.
-func (s *Store) UpsertDestinationRunIDPulled(ctx context.Context, volumeID int64, destination string, originNodeID, originRunID int64, verifyMethod string, sourceNodeID int64, relayedVerifiedAtNs int64, allowRewind bool) error {
+func (s *Store) UpsertDestinationRunIDPulled(ctx context.Context, volumeID int64, destination string, originNodeID, originRunID int64, verifyMethod string, sourceNodeID int64, relayedVerifiedAtNs int64) error {
 	verifiedAt := sql.NullInt64{} // NULL: responder's verification time unknown
 	if relayedVerifiedAtNs > 0 {
 		verifiedAt = sql.NullInt64{Int64: min(NowNs(), relayedVerifiedAtNs), Valid: true}
 	}
-	return s.upsertDestinationRunID(ctx, volumeID, destination, originNodeID, originRunID, verifyMethod, sql.NullInt64{Int64: sourceNodeID, Valid: true}, &verifiedAt, allowRewind)
+	return s.upsertDestinationRunID(ctx, volumeID, destination, originNodeID, originRunID, verifyMethod, sql.NullInt64{Int64: sourceNodeID, Valid: true}, &verifiedAt, false)
 }
 
 // upsertDestinationRunID is the shared advance. sourceNodeID carries

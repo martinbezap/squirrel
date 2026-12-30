@@ -118,7 +118,7 @@ func TestFleetAheadFromRelayedEvidence(t *testing.T) {
 	if err := s.UpsertDestinationRunIDVerified(ctx, v.ID, "s3archive", self.ID, idx.RunID, store.VerifyMethodKopia, false); err != nil {
 		t.Fatalf("seed self component: %v", err)
 	}
-	if err := s.UpsertDestinationRunIDPulled(ctx, v.ID, "s3archive", homepc.ID, 42, store.VerifyMethodKopia, nas.ID, time.Now().UnixNano(), false); err != nil {
+	if err := s.UpsertDestinationRunIDPulled(ctx, v.ID, "s3archive", homepc.ID, 42, store.VerifyMethodKopia, nas.ID, time.Now().UnixNano()); err != nil {
 		t.Fatalf("seed pulled component: %v", err)
 	}
 
@@ -155,7 +155,7 @@ func TestFleetInboundPeerIsInformational(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetOrCreateOriginNode: %v", err)
 	}
-	if err := s.UpsertPeerSyncState(ctx, v.ID, laptop.ID, 7, false); err != nil {
+	if err := s.UpsertPeerSyncState(ctx, v.ID, laptop.ID, 7); err != nil {
 		t.Fatalf("UpsertPeerSyncState: %v", err)
 	}
 
@@ -318,7 +318,7 @@ func TestFleetAsOfIsTheFreshestArrival(t *testing.T) {
 		t.Fatalf("seed fresh component: %v", err)
 	}
 	stale := time.Now().Add(-72 * time.Hour).UnixNano()
-	if err := s.UpsertDestinationRunIDPulled(ctx, v.ID, "s3archive", homepc.ID, 42, store.VerifyMethodPeer, nas.ID, stale, false); err != nil {
+	if err := s.UpsertDestinationRunIDPulled(ctx, v.ID, "s3archive", homepc.ID, 42, store.VerifyMethodPeer, nas.ID, stale); err != nil {
 		t.Fatalf("seed stale component: %v", err)
 	}
 
@@ -462,7 +462,7 @@ func TestFleetDivergedWhenBothDirections(t *testing.T) {
 	if err := s.UpsertDestinationRunIDVerified(ctx, v.ID, "s3archive", self.ID, idx.RunID-1, store.VerifyMethodKopia, false); err != nil {
 		t.Fatalf("seed self component: %v", err)
 	}
-	if err := s.UpsertDestinationRunIDPulled(ctx, v.ID, "s3archive", homepc.ID, 42, store.VerifyMethodKopia, nas.ID, time.Now().UnixNano(), false); err != nil {
+	if err := s.UpsertDestinationRunIDPulled(ctx, v.ID, "s3archive", homepc.ID, 42, store.VerifyMethodKopia, nas.ID, time.Now().UnixNano()); err != nil {
 		t.Fatalf("seed pulled component: %v", err)
 	}
 

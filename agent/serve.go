@@ -34,17 +34,6 @@ const (
 	idleTimeout       = 60 * time.Second
 )
 
-// ListenAndServe opens a TCP listener on Config.Listen and serves it.
-// Returns when ctx is cancelled (after a graceful shutdown) or when the
-// underlying http.Server fails to start.
-func (s *Server) ListenAndServe(ctx context.Context) error {
-	ln, err := net.Listen("tcp", s.cfg.Listen)
-	if err != nil {
-		return fmt.Errorf("listen %s: %w", s.cfg.Listen, err)
-	}
-	return s.Serve(ctx, ln)
-}
-
 // Serve runs the HTTP server on the supplied listener. The caller owns ln
 // only up to this call; Serve closes it on shutdown (via http.Server.Shutdown).
 //

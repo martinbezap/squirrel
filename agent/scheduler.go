@@ -544,7 +544,7 @@ func (s *scheduler) executeIndex(ctx context.Context, vol *config.Volume, volume
 // still returns the (best-effort) run id so the kicked/finished log
 // pair carries a non-zero correlation when possible.
 func (s *scheduler) recordFailedIndex(ctx context.Context, vol *config.Volume, volumeID int64, shallow bool, runErr error) int64 {
-	id, err := s.store.BeginIndexRun(ctx, store.RunKindIndex, volumeID, shallow)
+	id, err := s.store.BeginIndexRun(ctx, volumeID, shallow)
 	if err != nil {
 		s.logger.Error("scheduler.error",
 			"kind", "index", "volume", vol.Name,

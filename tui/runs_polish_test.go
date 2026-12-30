@@ -114,7 +114,7 @@ func TestRunsNamesTheBackupTheIndexCameFrom(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 30 {
-		id, err := s.BeginIndexRun(ctx, store.RunKindIndex, vol.ID, false)
+		id, err := s.BeginIndexRun(ctx, vol.ID, false)
 		if err != nil {
 			t.Fatal(err)
 		}

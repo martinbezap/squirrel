@@ -24,12 +24,10 @@ type PeerSyncState struct {
 // ErrWatermarkRewind is the shared sentinel for a refused backwards
 // watermark move, returned (wrapped) by UpsertPeerSyncState and
 // UpsertDestinationRunID when the supplied value is below the one
-// already recorded and allowRewind was not set. Watermarks are meant to
-// advance monotonically — a backwards move usually signals a misordered
-// close or a hostile peer claiming a run id we never agreed to, and
-// silently accepting it would re-anchor drift detection against the bad
-// value (SAFETY-AUDIT H6). Genuine recovery passes allowRewind to
-// override. Matchable via errors.Is.
+// already recorded. Watermarks advance monotonically — a backwards move
+// usually signals a misordered close or a hostile peer claiming a run id we
+// never agreed to, and silently accepting it would re-anchor drift detection
+// against the bad value (SAFETY-AUDIT H6). Matchable via errors.Is.
 var ErrWatermarkRewind = errors.New("watermark would move backwards")
 
 // WatermarkRewindError carries the rejected and current watermarks
@@ -45,7 +43,7 @@ type WatermarkRewindError struct {
 
 func (e *WatermarkRewindError) Error() string {
 	return fmt.Sprintf(
-		"peer-sync watermark for volume %d peer %d would move backwards from %d to %d; pass allowRewind to override",
+		"peer-sync watermark for volume %d peer %d would move backwards from %d to %d",
 		e.VolumeID, e.PeerNodeID, e.Current, e.Attempted)
 }
 
@@ -107,26 +105,22 @@ func scanVolumePeerSync(s rowScanner) (VolumePeerSync, error) {
 // runs leave the prior watermark in place so the next run replans
 // against the last point of agreement.
 //
-// The watermark is meant to advance monotonically. When the supplied
-// lastSharedRunID is below the value already recorded, the upsert is
-// refused with a *WatermarkRewindError (wrapping ErrWatermarkRewind)
-// unless allowRewind is set — the opt-in for genuine recovery. Existing
-// callers (the receiver's successful-close path) pass false.
+// The watermark advances monotonically. When the supplied lastSharedRunID is
+// below the value already recorded, the upsert is refused with a
+// *WatermarkRewindError (wrapping ErrWatermarkRewind).
 //
 // The upsert and an insert-only peer_sync_state_history row are written
 // in one transaction so the append-only watermark log can never diverge
 // from the live row (SAFETY-AUDIT H6).
-func (s *Store) UpsertPeerSyncState(ctx context.Context, volumeID, peerNodeID, lastSharedRunID int64, allowRewind bool) error {
+func (s *Store) UpsertPeerSyncState(ctx context.Context, volumeID, peerNodeID, lastSharedRunID int64) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin upsert peer_sync_state: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if !allowRewind {
-		if err := guardWatermarkMonotonicTx(ctx, tx, volumeID, peerNodeID, lastSharedRunID); err != nil {
-			return err
-		}
+	if err := guardWatermarkMonotonicTx(ctx, tx, volumeID, peerNodeID, lastSharedRunID); err != nil {
+		return err
 	}
 
 	atNs := NowNs()

@@ -22,7 +22,7 @@ func reportOn(t *testing.T, s *store.Store, volID int64, destination string, run
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.UpsertDestinationRunIDPulled(ctx, volID, destination, self.ID, run, store.VerifyMethodFingerprint, nas.ID, store.NowNs(), false); err != nil {
+	if err := s.UpsertDestinationRunIDPulled(ctx, volID, destination, self.ID, run, store.VerifyMethodFingerprint, nas.ID, store.NowNs()); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.MergeDestinationPushFreshness(ctx, volID, destination, self.ID, run); err != nil {

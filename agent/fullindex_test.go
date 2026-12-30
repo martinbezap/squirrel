@@ -225,7 +225,7 @@ func TestFullIndexStartsAgainAfterACancelledOne(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cancelled, err := f.store.BeginIndexRun(ctx, store.RunKindIndex, v.ID, false)
+	cancelled, err := f.store.BeginIndexRun(ctx, v.ID, false)
 	if err != nil {
 		t.Fatal(err)
 	}

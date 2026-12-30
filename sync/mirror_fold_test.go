@@ -167,7 +167,7 @@ func (f *mirrorFixture) observe(t *testing.T, rel, body string) {
 	t.Helper()
 	ctx := context.Background()
 	volID := f.volumeID(t)
-	runID, err := f.store.BeginIndexRun(ctx, store.RunKindIndex, volID, false)
+	runID, err := f.store.BeginIndexRun(ctx, volID, false)
 	if err != nil {
 		t.Fatal(err)
 	}
