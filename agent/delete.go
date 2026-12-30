@@ -179,7 +179,7 @@ func deleteRows(ctx context.Context, s *store.Store, sess *peerSession, rows []s
 		case row.Status != store.StatusPresent:
 			rep.Left = append(rep.Left, LeftHere{Path: row.Path, Why: "it is " + row.Status + " here, so there is no file to delete"})
 		default:
-			rep.Left = append(rep.Left, LeftHere{Path: row.Path, Why: "it can't be read or isn't the listed file any more; run `squirrel index` and try again"})
+			rep.Left = append(rep.Left, LeftHere{Path: row.Path, Why: "it can't be read or moved, or isn't the listed file any more; run `squirrel index` and try again"})
 		}
 	}
 	return nil

@@ -734,6 +734,7 @@ open run of the sync keeps `offload` out until the push has ended
 | Cut during the fetch | Each file is placed with one rename. A staging file may stay behind, as with `restore`. A cut in 3.3 or 3.4 leaves at most a file in `.squirrel-history`, which 3.7 looks after once a scan has listed it. A file placed without its record is listed by the next scan and agreed by the next fetch. |
 | Cut during the push | As today: the hub ends the session (`endSession`) and keeps what arrived. The next fetch finds equal hashes and writes the agreements (3.2). |
 | Cut after the hub accepted a deletion | The laptop proposes it again. The hub answers `deleted`. |
+| The hub can't move a deleted file to its history | It answers `kept`, and everything else syncs. The next sync asks again. |
 | Cut after the hub placed a conflict copy | The next push gets the same name back (section 5). |
 | Two machines sync at once | The hub's folder lock lets one session in (`claimVolume`); the other gets "already has an in-flight sync" and its run fails. The fetch needs no session. If the hub changes between a laptop's fetch and its push, the push answers `behind`. |
 | Two machines edit one file | The first push keeps the name, the second is a conflict. |
