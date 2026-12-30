@@ -5,10 +5,12 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"path"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/index"
@@ -29,8 +31,8 @@ type FetchResult struct {
 	// Failed names each file that could not be fetched. A failure of the whole
 	// fetch has no Object.
 	Failed []FailedFile
-	// Skipped says why the fetch did not run, if it did not.
-	Skipped string
+	// Stopped says what else worked on the folder, where the fetch gave way to it.
+	Stopped string
 	// Unlisted says why the index doesn't list the taken files yet, where that is
 	// so.
 	Unlisted string
@@ -81,52 +83,74 @@ type nodeFetch struct {
 // fetchNew brings the machine's new files. Whatever goes wrong is on the
 // report, and the push goes on.
 func (d *nodeSyncDriver) fetchNew() {
-	f := &nodeFetch{
-		nodeSyncDriver: d,
-		placer:         restorePlacer{target: d.vol.Path, runID: d.report.RunID, landed: map[string]string{}},
-		names:          newFolderNames(d.vol.Path),
-	}
+	f := &nodeFetch{nodeSyncDriver: d, names: newFolderNames(d.vol.Path)}
+	f.placer = restorePlacer{target: d.vol.Path, runID: d.report.RunID, landed: map[string]string{}, reserve: f.reserve}
 	d.report.Fetch.DryRun = d.opts.DryRun
 	if err := f.run(); err != nil {
 		f.fail("", err)
 	}
 }
 
-// run reads the machine's list before it takes the locks, so that a sync with
-// nothing to fetch holds up no index run and no other sync.
+// run keeps offloads, restores and other fetches out of the folder until every
+// file is here. Index runs and received syncs wait only while one file gets its
+// place.
 func (f *nodeFetch) run() error {
 	listed, err := f.list()
 	if err != nil || len(listed) == 0 {
 		return err
 	}
 	if !f.opts.DryRun {
-		unlock, err := f.lock()
-		if errors.Is(err, store.ErrOffloadRunning) || errors.Is(err, store.ErrVolumeLocked) {
-			f.report.Fetch.Skipped = err.Error()
+		lock, err := f.store.LockOffload(f.volID)
+		if errors.Is(err, store.ErrOffloadRunning) {
+			f.report.Fetch.Stopped = err.Error()
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		defer unlock()
+		defer func() { _ = lock.Close() }()
 	}
-	return f.takeAll(listed)
+	err = f.takeAll(listed)
+	if errors.Is(err, store.ErrVolumeLocked) {
+		f.report.Fetch.Stopped = store.ErrVolumeLocked.Error()
+		return nil
+	}
+	return err
 }
 
-// lock keeps offloads, restores, index runs and received syncs out of the folder.
-func (f *nodeFetch) lock() (unlock func(), err error) {
-	offload, err := f.store.LockOffload(f.volID)
+// folderWait is how long a fetch waits for an index run or a received sync to
+// let go of the folder.
+var folderWait = 5 * time.Minute
+
+// reserve keeps index runs and received syncs out of the folder, for a file that
+// is about to take rel, until release is called.
+func (f *nodeFetch) reserve(rel string) (release func(), err error) {
+	folder, err := f.waitForFolder()
 	if err != nil {
 		return nil, err
 	}
-	folder, err := f.store.LockVolume(f.volID)
-	if err != nil {
-		return nil, errors.Join(err, offload.Close())
+	known, err := f.everListed(rel)
+	if err == nil && known {
+		err = errListedSince
 	}
-	return func() {
-		_ = folder.Close()
-		_ = offload.Close()
-	}, nil
+	if err != nil {
+		return nil, errors.Join(err, folder.Close())
+	}
+	return func() { _ = folder.Close() }, nil
+}
+
+func (f *nodeFetch) waitForFolder() (io.Closer, error) {
+	for end := time.Now().Add(folderWait); ; {
+		folder, err := f.store.LockVolume(f.volID)
+		if !errors.Is(err, store.ErrVolumeLocked) || time.Now().After(end) {
+			return folder, err
+		}
+		select {
+		case <-f.ctx.Done():
+			return nil, f.ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
 }
 
 // list walks the machine's folders level by level, into those which differ from
@@ -198,7 +222,11 @@ func (f *nodeFetch) differingChildren(folders []syncproto.FolderDigest) ([]strin
 	return out, nil
 }
 
-// newFiles are the listed files at whose paths this index has no row.
+// folderViewName is the file in which a Mac keeps how it shows a folder.
+const folderViewName = ".DS_Store"
+
+// newFiles are the listed files at whose paths this index has no row. A Mac's
+// view of a folder stays with that Mac.
 func (f *nodeFetch) newFiles(entries []syncproto.FileEntry) ([]peerFile, error) {
 	var out []peerFile
 	for _, e := range entries {
@@ -210,7 +238,7 @@ func (f *nodeFetch) newFiles(entries []syncproto.FileEntry) ([]peerFile, error) 
 		if err != nil {
 			return nil, err
 		}
-		if !known {
+		if !known && path.Base(file.rel) != folderViewName {
 			out = append(out, file)
 		}
 	}
@@ -234,7 +262,7 @@ func (f *nodeFetch) takeAll(listed []peerFile) error {
 			return err
 		}
 		err := f.take(file)
-		if endsRestore(err) {
+		if endsRestore(err) || errors.Is(err, store.ErrVolumeLocked) {
 			return fmt.Errorf("fetch %s: %w", file.rel, err)
 		}
 		if err != nil {
@@ -265,7 +293,12 @@ func (f *nodeFetch) take(file peerFile) error {
 	}
 	n := file.size
 	if !f.opts.DryRun {
-		if n, err = f.client.fetchInto(f.ctx, f.vol.Name, file, &f.placer); err != nil {
+		n, err = f.client.fetchInto(f.ctx, f.vol.Name, file, &f.placer)
+		if errors.Is(err, errListedSince) {
+			f.leave(file.rel, errListedSince)
+			return nil
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -276,8 +309,9 @@ func (f *nodeFetch) take(file peerFile) error {
 }
 
 var (
-	errUnsafePath = errors.New("a sync must not write this path")
-	errFreedHere  = errors.New("its content was offloaded from this machine at another path")
+	errUnsafePath  = errors.New("a sync must not write this path")
+	errFreedHere   = errors.New("its content was offloaded from this machine at another path")
+	errListedSince = errors.New("the index has listed a file here since the fetch began")
 )
 
 // whyLeft is the reason not to take file, nil where it has a place here.

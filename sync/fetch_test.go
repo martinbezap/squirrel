@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
@@ -568,12 +569,13 @@ func TestAnIndexRunDuringASyncFreesNothing(t *testing.T) {
 	}
 }
 
-// TestAFetchWaitsForNoOne: while something else writes the folder or frees files
-// in it, the sync fetches nothing, says why, and pushes.
-func TestAFetchWaitsForNoOne(t *testing.T) {
-	for name, hold := range map[string]func(*store.Store, int64) (interface{ Close() error }, error){
-		"an index run": func(s *store.Store, id int64) (interface{ Close() error }, error) { return s.LockVolume(id) },
-		"an offload":   func(s *store.Store, id int64) (interface{ Close() error }, error) { return s.LockOffload(id) },
+// TestAFetchStopsForOthers: where something else keeps writing the folder or
+// frees files in it, the sync fetches nothing, says why, and pushes.
+func TestAFetchStopsForOthers(t *testing.T) {
+	setFolderWait(t, 0)
+	for name, hold := range map[string]func(*store.Store, int64) (io.Closer, error){
+		"an index run": (*store.Store).LockVolume,
+		"an offload":   (*store.Store).LockOffload,
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFleet(t)
@@ -587,8 +589,8 @@ func TestAFetchWaitsForNoOne(t *testing.T) {
 
 			rep := laptop.sync(t, Options{})
 
-			if rep.Fetch.Skipped == "" || rep.Status != store.RunStatusSuccess {
-				t.Errorf("sync ended %q with %+v, want success and a fetch that was skipped", rep.Status, rep.Fetch)
+			if rep.Fetch.Stopped == "" || len(rep.Fetch.Failed) != 0 || rep.Status != store.RunStatusSuccess {
+				t.Errorf("sync ended %q with %+v, want success and a fetch that stopped", rep.Status, rep.Fetch)
 			}
 			laptop.requireFiles(t, map[string]string{"cat.jpg": "a cat"})
 			if err := lock.Close(); err != nil {
@@ -597,12 +599,95 @@ func TestAFetchWaitsForNoOne(t *testing.T) {
 			if rep := laptop.syncs(t); !slices.Equal(rep.Fetch.Taken, []string{"dog.jpg"}) {
 				t.Errorf("the next sync fetched %+v", rep.Fetch)
 			}
-			unlock, err := laptop.store.LockVolume(laptop.volumeID(t))
-			if err != nil {
-				t.Fatalf("the folder after the sync: %v", err)
+			for _, take := range []func(*store.Store, int64) (io.Closer, error){(*store.Store).LockVolume, (*store.Store).LockOffload} {
+				unlock, err := take(laptop.store, laptop.volumeID(t))
+				if err != nil {
+					t.Fatalf("the folder after the sync: %v", err)
+				}
+				_ = unlock.Close()
 			}
-			_ = unlock.Close()
 		})
+	}
+}
+
+func setFolderWait(t *testing.T, wait time.Duration) {
+	before := folderWait
+	folderWait = wait
+	t.Cleanup(func() { folderWait = before })
+}
+
+// duringFetches runs then for each download of a file, while it is under way.
+func (f *fleet) duringFetches(then func()) {
+	f.intercept = func(_ http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path == "/v1/sync/fetch" {
+			then()
+		}
+		return false
+	}
+}
+
+// TestAnIndexRunFitsIntoAFetch: a fetch that takes long keeps no index run and
+// no other writer out of the folder while a file comes over the network.
+func TestAnIndexRunFitsIntoAFetch(t *testing.T) {
+	f := newFleet(t)
+	laptop := newMachine(t, f, "laptop")
+	f.hub.adds(t, "trips/ant.jpg", "an ant")
+	f.hub.adds(t, "trips/dog.jpg", "a dog")
+	f.duringFetches(func() { laptop.index(t) })
+
+	rep := laptop.syncs(t)
+
+	if len(rep.Fetch.Taken) != 2 {
+		t.Errorf("fetch = %+v, want both files", rep.Fetch)
+	}
+	laptop.requireFiles(t, map[string]string{"trips/ant.jpg": "an ant", "trips/dog.jpg": "a dog"})
+}
+
+// TestAFetchWaitsForAnIndexRun: an index run that starts during a fetch delays it
+// and does not end it.
+func TestAFetchWaitsForAnIndexRun(t *testing.T) {
+	f := newFleet(t)
+	laptop := newMachine(t, f, "laptop")
+	f.hub.adds(t, "dog.jpg", "a dog")
+	f.duringFetches(func() {
+		lock, err := laptop.store.LockVolume(laptop.volumeID(t))
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		time.AfterFunc(300*time.Millisecond, func() { _ = lock.Close() })
+	})
+	if rep := laptop.syncs(t); len(rep.Fetch.Taken) != 1 || rep.Fetch.Stopped != "" {
+		t.Errorf("fetch = %+v, want dog.jpg", rep.Fetch)
+	}
+}
+
+// TestAFetchLeavesAPathListedMeanwhile: a path that an index run lists while its
+// file is on the way is no new one any more.
+func TestAFetchLeavesAPathListedMeanwhile(t *testing.T) {
+	f := newFleet(t)
+	laptop := newMachine(t, f, "laptop")
+	f.hub.adds(t, "dog.jpg", "a dog")
+	f.duringFetches(func() {
+		laptop.adds(t, "dog.jpg", "mine")
+		laptop.remove(t, "dog.jpg")
+	})
+	rep := laptop.sync(t, Options{})
+	if len(rep.Fetch.Taken)+len(rep.Fetch.Failed) != 0 || len(rep.Fetch.Left) != 1 {
+		t.Errorf("fetch = %+v, want dog.jpg left", rep.Fetch)
+	}
+	laptop.requireFiles(t, map[string]string{})
+}
+
+// TestTheFetchLeavesDSStore: the file in which a Mac keeps how it shows a folder
+// stays each machine's own.
+func TestTheFetchLeavesDSStore(t *testing.T) {
+	f := newFleet(t)
+	laptop := newMachine(t, f, "laptop")
+	f.hub.adds(t, "trips/.DS_Store", "the hub's view")
+	f.hub.adds(t, "trips/dog.jpg", "a dog")
+	if rep := laptop.syncs(t); !slices.Equal(rep.Fetch.Taken, []string{"trips/dog.jpg"}) {
+		t.Errorf("fetch = %+v, want dog.jpg alone", rep.Fetch)
 	}
 }
 

@@ -203,8 +203,8 @@ const maxFetchLines = 100
 // anything to say.
 func printFetch(w io.Writer, rep sync.Report) {
 	f := rep.Fetch
-	if f.Skipped != "" {
-		fmt.Fprintf(w, "  fetch skipped: %s; the next sync fetches\n", f.Skipped)
+	if f.Stopped != "" {
+		fmt.Fprintf(w, "  fetch stopped: %s; the next sync goes on\n", f.Stopped)
 	}
 	if len(f.Taken)+len(f.Left)+len(f.Failed) == 0 {
 		return
