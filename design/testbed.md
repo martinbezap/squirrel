@@ -81,6 +81,7 @@ path             = "$N/volumes/photos"
 mode             = "archive"
 sync_to          = ["cloudbox", "cloudbox-nohash"]
 offload_requires = ["cloudbox", "cloudbox-nohash"]
+offload_min_age  = "0s"
 
 [destinations.cloudbox]
 type             = "sftp"
@@ -165,7 +166,7 @@ only needs metadata realism).
 
 Reference cadences are hours; the testbed cannot wait. Same config
 keys, smaller values: `sync_every = "30s"`, `full_index_every = "2m"`,
-`offload_max_evidence_age = "5m"`. Everything accepts a
+`offload_max_evidence_age = "5m"`, `offload_min_age = "1m"`. Everything accepts a
 `time.Duration`, so nothing needs code changes — and if a cadence
 turns out to have an undocumented floor, that's a finding.
 

@@ -64,7 +64,7 @@ func (f *lookFixture) pointAt(root string) {
 	f.root = root
 	body := fmt.Sprintf("db = %q\n\n[destinations.usb]\n%s\nroot = %q\n", filepath.Join(f.dir, "index.db"), f.table, root)
 	for _, v := range f.volumes {
-		body += fmt.Sprintf("\n[volumes.%s]\npath = %q\nsync_to = [\"usb\"]\noffload_requires = [\"usb\"]\n", v, f.folder(v))
+		body += fmt.Sprintf("\n[volumes.%s]\npath = %q\nsync_to = [\"usb\"]\noffload_requires = [\"usb\"]\noffload_min_age = \"0s\"\n", v, f.folder(v))
 	}
 	writeTestFile(f.t, f.config, body)
 }

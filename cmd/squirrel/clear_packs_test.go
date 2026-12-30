@@ -18,7 +18,7 @@ func TestAPackedDestinationInTheClearFreesNothingUnderAFormat(t *testing.T) {
 			root := loadFixture(t, "testdata/clear-packs", beforeFormatRoot, []string{"pics"}, "pics", "box")
 			config := writeCheckConfig(t, fmt.Sprintf("node_name = \"thisnode\"\ndb = %q\n"+
 				"[destinations.box]\ntype = \"local\"\nroot = %q\nformat = %q\n"+
-				"[volumes.pics]\npath = %q\nsync_to = [\"box\"]\noffload_requires = [\"box\"]\n",
+				"[volumes.pics]\npath = %q\nsync_to = [\"box\"]\noffload_requires = [\"box\"]\noffload_min_age = \"0s\"\n",
 				filepath.Join(root, "index.db"), filepath.Join(root, "box"), format, filepath.Join(root, "pics")))
 			if format == "encrypted" {
 				giveCheckedTestKey(t, config)

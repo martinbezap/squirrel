@@ -100,7 +100,7 @@ func setupMirrorCLI(t *testing.T, files map[string]string, spares ...string) mir
 		}
 	}
 	writeTestFile(t, m.config, config+"[volumes.pics]\npath = \""+m.volume+"\"\nsync_to = ["+
-		strings.Join(targets, ", ")+"]\noffload_requires = [\"usb\"]\n")
+		strings.Join(targets, ", ")+"]\noffload_requires = [\"usb\"]\noffload_min_age = \"0s\"\n")
 	if err := os.MkdirAll(m.volume, 0o755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}

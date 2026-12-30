@@ -87,7 +87,7 @@ func (r *peerSyncRouter) deleteFile(ctx context.Context, sess *peerSession, disk
 	if err := r.srv.store.MarkDeleted(ctx, sess.volumeID, sess.receiverRunID, file); err != nil {
 		return false, err
 	}
-	disk.Removed(file.Path)
+	disk.Removed(file.Path, sess.volume.Ignored)
 	sess.rememberDeleted(file, kept)
 	return true, nil
 }

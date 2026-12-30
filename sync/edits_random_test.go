@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/index"
 	"github.com/mbertschler/squirrel/store"
 )
@@ -34,6 +35,10 @@ type play struct {
 	log     []string
 	// diskHolds is set once the hub's disk damages no old version any more.
 	diskHolds bool
+	// programs keep a file of a machine open, and late are the contents which one
+	// wrote into a file that a sync had set aside, by the machine.
+	programs []program
+	late     map[string]*machine
 	remembered
 }
 
@@ -42,7 +47,7 @@ var playedPaths = []string{"plan.txt", "trips/a.txt", "trips/b.txt", "trips/2026
 func newPlay(t *testing.T, seed uint64) *play {
 	f := newFleet(t)
 	p := &play{fleet: f, random: rand.New(rand.NewPCG(seed, 76)), machines: []*machine{f.hub}, backups: map[*machine]func(){},
-		latest: map[string]bool{}, remembered: newRemembered()}
+		latest: map[string]bool{}, late: map[string]*machine{}, remembered: newRemembered()}
 	for _, name := range []string{"laptop", "desktop", "tablet"} {
 		p.machines = append(p.machines, newMachine(t, f, name))
 	}
@@ -141,9 +146,26 @@ func (p *play) loseConnection(n int, heard bool) {
 	}
 }
 
-// sync lets one machine sync, and requires that no content is gone afterwards. The
-// hub's disk may have damaged an old version just before.
+// sync lets one machine sync, a day after the last one or right after it.
 func (p *play) sync(t *testing.T, m *machine, cutAt int) {
+	t.Helper()
+	m.vol.KeepReplacedFor = config.DefaultKeepReplacedFor
+	if p.random.IntN(2) == 0 {
+		m.vol.KeepReplacedFor = 0
+	}
+	p.syncNow(t, m, cutAt)
+}
+
+// dayLater syncs when everything that waits is due.
+func (p *play) dayLater(t *testing.T, m *machine) {
+	t.Helper()
+	m.vol.KeepReplacedFor = 0
+	p.syncNow(t, m, 0)
+}
+
+// syncNow lets one machine sync, and requires that no content is gone afterwards. The
+// hub's disk may have damaged an old version just before.
+func (p *play) syncNow(t *testing.T, m *machine, cutAt int) {
 	t.Helper()
 	if !p.diskHolds && p.random.IntN(3) == 0 {
 		p.damageHistory(t)
@@ -194,7 +216,7 @@ func told(rep Report, err error, cutAt int) string {
 		out += fmt.Sprintf(", %.60s", err)
 	}
 	for name, paths := range map[string][]string{"took": rep.Fetch.Taken, "replaced": rep.Fetch.Replaced, "removed": rep.Fetch.Removed,
-		"behind": rep.NodeBehind, "deleted": rep.Deletions.Sent, "not deleted": rep.Deletions.Kept, "outdated": rep.Deletions.Outdated} {
+		"behind": rep.NodeBehind, "came back": rep.Fetch.Returned, "deleted": rep.Deletions.Sent, "not deleted": rep.Deletions.Kept, "outdated": rep.Deletions.Outdated} {
 		if len(paths) > 0 {
 			out += fmt.Sprintf(", %s %q", name, paths)
 		}
@@ -202,7 +224,7 @@ func told(rep Report, err error, cutAt int) string {
 	for _, c := range rep.NodeConflicts {
 		out += fmt.Sprintf(", conflict %q %s", c.Path, c.Why)
 	}
-	for name, files := range map[string][]FailedFile{"left": rep.Fetch.Left, "kept": rep.Fetch.Kept, "failed": rep.Fetch.Failed, "not sent": rep.Transfer.FailedFiles} {
+	for name, files := range map[string][]FailedFile{"left": rep.Fetch.Left, "failed": rep.Fetch.Failed, "not sent": rep.Transfer.FailedFiles} {
 		for _, f := range files {
 			out += fmt.Sprintf(", %s %s: %s", name, f.Object, f.Message)
 		}
@@ -244,6 +266,7 @@ func (p *play) backUp(t *testing.T, m *machine) {
 		return
 	}
 	goesBack()
+	p.forgetsWhatWasSetAside(m)
 	delete(p.backups, m)
 	delete(p.away, m)
 	if m == p.hub {
@@ -256,6 +279,15 @@ func (p *play) step(t *testing.T) {
 	t.Helper()
 	m := p.machines[p.random.IntN(len(p.machines))]
 	switch p.random.IntN(40) {
+	case 3:
+		p.opensAFile(t, m)
+		return
+	case 4, 5, 6:
+		p.writesIntoAnOpenFile(t)
+		return
+	case 7, 8, 9, 10:
+		p.changesAnOpenFile(t)
+		return
 	case 0, 1:
 		p.backUp(t, m)
 		return
@@ -288,12 +320,13 @@ func (p *play) step(t *testing.T) {
 // good again after two rounds.
 func (p *play) settle(t *testing.T) {
 	t.Helper()
+	p.programs = nil
 	for round := range 7 {
 		p.diskHolds = p.diskHolds || round == 2
 		_ = p.scan(t, p.hub, false)
 		for _, m := range p.machines[1:] {
 			_ = p.scan(t, m, false)
-			p.sync(t, m, 0)
+			p.dayLater(t, m)
 		}
 	}
 }

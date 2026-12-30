@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/store"
@@ -63,7 +64,7 @@ func TestADeletionReachesEveryMachine(t *testing.T) {
 	if rep := laptop.syncs(t); !slices.Equal(rep.Deletions.Sent, []string{"trips/2026/cat.jpg"}) {
 		t.Errorf("deletions = %+v, want cat.jpg sent", rep.Deletions)
 	}
-	if rep := desktop.syncs(t); !slices.Equal(rep.Fetch.Removed, []string{"trips/2026/cat.jpg"}) || len(rep.Fetch.Kept) != 0 {
+	if rep := desktop.syncs(t); !slices.Equal(rep.Fetch.Removed, []string{"trips/2026/cat.jpg"}) || stays(rep) != "" {
 		t.Errorf("fetch = %+v, want cat.jpg removed", rep.Fetch)
 	}
 
@@ -517,6 +518,7 @@ func TestIgnoredNamesAreNeverDeleted(t *testing.T) {
 		m.adds(t, "trips/.DS_Store", "a view")
 	}
 	laptop.write(t, "trips/a", "a trip")
+	laptop.write(t, "trips/b", "another")
 	laptop.syncs(t)
 	desktop.syncs(t)
 	laptop.syncs(t)
@@ -528,9 +530,9 @@ func TestIgnoredNamesAreNeverDeleted(t *testing.T) {
 	}
 	desktop.syncs(t)
 
-	view := map[string]string{"trips/.DS_Store": "a view", "plan.txt": "plan"}
+	view := map[string]string{"trips/.DS_Store": "a view", "trips/b": "another", "plan.txt": "plan"}
 	requireEverywhere(t, view, f.hub, desktop)
-	requireEverywhere(t, map[string]string{"plan.txt": "plan"}, laptop)
+	requireEverywhere(t, map[string]string{"trips/b": "another", "plan.txt": "plan"}, laptop)
 }
 
 // TestADeletionReachesTwoHubs, and through a hub that syncs further.
@@ -614,6 +616,7 @@ func TestACutWhileAFileIsRemoved(t *testing.T) {
 	for name, scans := range map[string]bool{"then a scan": true, "then a sync": false} {
 		t.Run(name, func(t *testing.T) {
 			f, laptop, desktop := pair(t)
+			laptop.vol.KeepReplacedFor = time.Hour
 			desktop.remove(t, "plan.txt")
 			desktop.syncs(t)
 			if err := os.MkdirAll(laptop.path(HistoryDirName+"/run-99"), 0o755); err != nil {
@@ -629,6 +632,7 @@ func TestACutWhileAFileIsRemoved(t *testing.T) {
 			f.settled(t, map[string]string{}, laptop, desktop)
 
 			laptop.requireContent(t, HistoryDirName+"/run-99/plan.txt", "plan")
+			laptop.requireGoneAfterItsTime(t, map[string]string{})
 		})
 	}
 }

@@ -87,7 +87,7 @@ func (m *laptopAndHub) onRequest(intercept func(http.ResponseWriter, *http.Reque
 // further tables.
 func (m *laptopAndHub) configure(targets, tables string) {
 	m.t.Helper()
-	body := fmt.Sprintf("node_name = \"lap\"\ndb = %q\n[volumes.pics]\npath = %q\n%s\noffload_requires = [\"hub\"]\n"+
+	body := fmt.Sprintf("node_name = \"lap\"\ndb = %q\n[volumes.pics]\npath = %q\n%s\noffload_requires = [\"hub\"]\noffload_min_age = \"0s\"\n"+
 		"[nodes.hub]\nendpoint = %q\nauth = { bearer = \"test-token\" }\n%s", m.lapDB, m.pics, targets, m.endpoint, tables)
 	if err := os.WriteFile(m.lapCfg, []byte(body), 0o600); err != nil {
 		m.t.Fatal(err)

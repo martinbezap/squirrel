@@ -137,7 +137,9 @@ needs a look:
 
 ```
   fetched=2 replaced=1 bytes=481233 left=1 failed=0
+    replaced notes.txt, the old version is kept in .squirrel-history for at least 24h
     left on hub trips/Dog.jpg: "trips/dog.jpg" is already here
+  1.2 KiB of old versions kept in .squirrel-history for at least 24h
   behind report.txt: an old version, which hub has replaced since
   conflict plan.txt: edited here and on another machine, both versions are kept
     this machine's version is now plan (edited on laptop, 29 December).txt, and the next sync brings the other one
@@ -154,8 +156,12 @@ needs a look:
 | `fetch stopped` | Something else works on the folder here. The push went on, and the next sync fetches the rest. |
 | `behind <path>` | This machine has [an old copy](/squirrel/guides/peer-sync/#an-old-copy-never-replaces-a-newer-version), which the other has replaced since. Nothing was sent, and the run ends `partial`. The next sync brings the later version, unless a folder has taken the place of the file there. |
 | `conflict <path>` | [Edited on two machines](/squirrel/guides/peer-sync/#the-same-file-edited-on-two-machines), or [edited in an archive](/squirrel/guides/peer-sync/#an-edit-in-an-archive), where the sync brings the other version back before it ends. The line below names the file with this machine's version, or says why it could not be renamed yet. The run ends `partial`. |
-| `the old file stays at <path>` | This machine could not make sure that the other one [has a good copy of the version before](/squirrel/guides/peer-sync/#where-the-replaced-version-goes), and kept its own. The line says why, for example that the other copy is damaged. It changes no status. |
-| `deleted here, as on another machine: <n>` | Files removed here because another machine deleted them, and their paths. |
+| `replaced <path>, the old version is kept in .squirrel-history` | Where [the old version](/squirrel/guides/peer-sync/#where-the-replaced-version-goes) of a replaced file is, and for how long at least. Missing where `keep_replaced_for` is `"0s"`. |
+| `<size> of old versions kept in .squirrel-history` | The bytes of the versions that this sync moved there, which still take space on the disk. |
+| `a program wrote into an old version` | A file that a program wrote into after a sync had replaced or removed it is back in the folder, under the path that the line names. |
+| `warning: <n> old file(s) in .squirrel-history have waited long enough and stay` | Their time is over and this sync could not remove them. The line names the first and says why, for example that the other machine gave no answer. It changes no status. |
+| `<n> old file(s) wait in .squirrel-history` | For `--dry-run`, on a machine that no other syncs to. |
+| `deleted here, as on another machine: <n>` | Files removed from the folder here because another machine deleted them, their paths, and how long the old files are kept. |
 | `deleted on <machine>: <n>` | Files you deleted here that are now in that machine's history, and their paths. |
 | `not deleted on <machine>: <path>` | The file there is another version, or that machine could not keep it. It stays there, and the next sync brings it here. |
 | `<path> was deleted on another machine` | This machine had sent a file that was deleted elsewhere. The run ends `partial`, and the next sync removes it here. |
@@ -214,6 +220,11 @@ overall: amber
 
 A volume with [deletions that wait](/squirrel/guides/peer-sync/#many-deletions-wait-for-you)
 is amber, and a line says how many and what to do.
+
+On a machine that no other syncs to, a line counts the
+[old files that wait](/squirrel/guides/peer-sync/#where-the-replaced-version-goes) in the
+folder's `.squirrel-history/`, with their size, and those that waited longer than
+`keep_replaced_for`. It changes no colour.
 
 A sync that was interrupted, as by Ctrl-C, a power cut or `kill`, holds the
 row of its target at amber until a later sync of the folder to that target has
@@ -624,6 +635,11 @@ are reported in aggregate — grouped by target and cause, with each required
 target's satisfied count — see
 [Reading a refusal](/squirrel/guides/offloading/#reading-a-refusal).
 
+It leaves a file that changed less than
+[`offload_min_age`](/squirrel/guides/offloading/#a-file-that-changed-lately-stays)
+ago, by default seven days, also one that you name, and the report counts these
+files. `--older-than` takes the place of that setting, shorter or longer.
+
 It picks none of the [files beside a database](/squirrel/guides/peer-sync/#a-database-that-a-program-has-open),
 and it leaves a database that is in use.
 
@@ -656,7 +672,7 @@ key that is missing. See
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--older-than` | — | Only files whose indexed mtime is older than this duration (Go durations like `720h`, or whole days like `90d`). |
+| `--older-than` | — | Only files whose indexed mtime is older than this duration (Go durations like `720h`, or whole days like `90d`). Takes the place of `offload_min_age`. |
 | `--dry-run` | `false` | Report what would be offloaded now, looking at each required destination and asking each required node, without deleting anything. A node reads no file for it. |
 | `--per-file` | `false` | Also list every blocked file with its own gate reasons; refusals are aggregated by target and cause otherwise. |
 | `--dangerously-trust-last-sync` | `false` | Look at no destination and ask no node: go by the records alone. A loss there since the last sync then deletes the last copy. The output names every target nobody looked at and the age of its last sync, before the first file goes. |
@@ -849,7 +865,9 @@ For each file the original moves to `.squirrel-history/run-<id>/` on this machin
 edited version takes its name. The command then indexes the volume and syncs it: the file
 is uploaded once more under its name, the hub keeps the original in its history, and every
 other machine gets the new version with its next sync. Without a connection the command
-does its part here and ends with an error that says what carries it on.
+does its part here and ends with an error that says what carries it on. The original waits
+here [like any replaced version](/squirrel/guides/peer-sync/#where-the-replaced-version-goes),
+for `keep_replaced_for` and until the hub has it.
 
 A file stays as it is, with the reason, when either of the two has changed since the last
 index run, is offloaded or missing here, or is a database that a program has open, and when

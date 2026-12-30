@@ -13,7 +13,8 @@ the laptop's. The hub keeps every deleted file in its history.
 - An address the laptop reaches the hub at, here `https://hub.home:8443`.
 - A free port on the hub, here `8443`, open for the laptop.
 - Room on the hub for the photos and the old versions it keeps, and on the laptop
-  for all photos the hub has.
+  for all photos the hub has. A replaced or deleted photo takes its room on the laptop
+  [for a while longer](/squirrel/guides/peer-sync/#where-the-replaced-version-goes).
 - A second place for the hub to copy to, such as another disk.
 - [Squirrel](/squirrel/start/install/) on both, with the same `squirrel version`.
 - The command blocks are for bash: run `bash` first and paste them there.

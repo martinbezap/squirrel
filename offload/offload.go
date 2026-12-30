@@ -11,6 +11,7 @@
 package offload
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -42,6 +43,10 @@ type Options struct {
 	// OlderThan, when positive, narrows the selection to files whose
 	// indexed mtime is older than now − OlderThan. ANDed with Paths.
 	OlderThan time.Duration
+	// MinAge, when positive, keeps the files whose indexed mtime is not older
+	// than now − MinAge, and the Report lists them. A positive OlderThan takes
+	// its place.
+	MinAge time.Duration
 	// Ignored are the file names this machine ignores, none of which offload
 	// picks.
 	Ignored pathselect.Names
@@ -145,6 +150,11 @@ type Report struct {
 	// the affirmative half of the report, which is what separates "one
 	// target away" from "nothing is durable anywhere".
 	Requirements []RequirementStatus
+	// TooNew lists, in path order, the selected files that MinAge keeps. They
+	// stand apart from Results and the counts above. MinAge is Options.MinAge,
+	// and zero where OlderThan took its place.
+	TooNew []string
+	MinAge time.Duration
 	// SelectorMisses lists path selectors that matched no present file
 	// — usually a typo'd path — so a no-op invocation explains itself.
 	SelectorMisses []string
@@ -208,8 +218,11 @@ func Offload(ctx context.Context, s *store.Store, root string, opts Options) (re
 		return Report{}, err
 	}
 	maps.DeleteFunc(rows, func(p string, _ store.FileRow) bool { return opts.Ignored.Has(p) })
-	candidates, misses := selectCandidates(rows, selectors, opts.OlderThan, now)
+	candidates, young, misses := selectCandidates(rows, selectors, cmp.Or(opts.OlderThan, opts.MinAge), now)
 	report.SelectorMisses = misses
+	if opts.OlderThan == 0 {
+		report.TooNew, report.MinAge = young, opts.MinAge
+	}
 	a, err := newAsker(ctx, g, opts)
 	if err != nil {
 		return Report{}, err
@@ -329,21 +342,21 @@ func UnderReservedSubtree(p string) bool {
 	return false
 }
 
+// oldEnough reports whether row was last changed longer than age before now.
+// An age of zero takes every row.
+func oldEnough(row store.FileRow, age time.Duration, now time.Time) bool {
+	return age <= 0 || row.MtimeNs < now.Add(-age).UnixNano()
+}
+
 // selectCandidates filters the volume's live rows down to the offload
 // candidates: status 'present', outside the reserved subtrees, matching at
-// least one path selector (none means every path), and — when olderThan
-// is set — with an indexed mtime older than the cutoff. The age cutoff
-// is applied after selector-hit tracking so a selector that only
-// matched younger files still counts as matched. Candidates come back
-// in path order for deterministic reports.
-func selectCandidates(rows map[string]store.FileRow, selectors pathselect.Selectors, olderThan time.Duration, now time.Time) ([]store.FileRow, []string) {
-	ageFiltered := olderThan > 0
-	var cutoffNs int64
-	if ageFiltered {
-		cutoffNs = now.Add(-olderThan).UnixNano()
-	}
+// least one path selector (none means every path), and old enough for age.
+// young are the paths that only age keeps out. Age is judged after
+// selector-hit tracking so a selector that only matched younger files still
+// counts as matched. Both lists come back in path order for deterministic
+// reports.
+func selectCandidates(rows map[string]store.FileRow, selectors pathselect.Selectors, age time.Duration, now time.Time) (out []store.FileRow, young, misses []string) {
 	hit := make(map[string]bool, len(selectors))
-	var out []store.FileRow
 	for p, row := range rows {
 		if row.Status != store.StatusPresent || UnderReservedSubtree(p) || sqlitefiles.SideFile(p, rows) {
 			continue
@@ -355,19 +368,20 @@ func selectCandidates(rows map[string]store.FileRow, selectors pathselect.Select
 			}
 			hit[sel] = true
 		}
-		if ageFiltered && row.MtimeNs >= cutoffNs {
+		if !oldEnough(row, age, now) {
+			young = append(young, p)
 			continue
 		}
 		out = append(out, row)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
-	var misses []string
+	slices.Sort(young)
 	for _, sel := range selectors {
 		if !hit[sel] {
 			misses = append(misses, sel)
 		}
 	}
-	return out, misses
+	return out, young, misses
 }
 
 // evaluateOnly is the dry-run body: the decisions a real run would take now.

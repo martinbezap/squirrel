@@ -273,6 +273,9 @@ type VolumeStatus struct {
 	// Waiting are the deletions that wait for a person, by the machine they are
 	// for.
 	Waiting map[string]WaitingDeletions
+	// OldVersions counts the replaced and deleted files that wait in the folder's
+	// history for a sync to remove them.
+	OldVersions OldVersions
 	// pending is set without a current count of the volume's files.
 	pending    bool
 	holdsFreed map[string]bool

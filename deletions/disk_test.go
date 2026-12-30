@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/mbertschler/squirrel/pathselect"
 )
 
 func writeFiles(t *testing.T, root string, files ...string) {
@@ -85,7 +87,7 @@ func TestRemovedFilesTakeTheirEmptyFoldersWithThem(t *testing.T) {
 		if err := os.Remove(filepath.Join(root, rel)); err != nil {
 			t.Fatal(err)
 		}
-		disk.Removed(rel)
+		disk.Removed(rel, nil)
 	}
 	exists := func(rel string) bool {
 		_, err := os.Lstat(filepath.Join(root, rel))
@@ -146,12 +148,69 @@ func TestAFolderWithAnythingInItStays(t *testing.T) {
 					t.Fatal(err)
 				}
 
-				disk.Removed("a/b/one")
+				disk.Removed("a/b/one", nil)
 
 				if left, err := os.ReadDir(folder); err != nil || len(left) != 1 {
 					t.Errorf("the folder holds %v, %v, want what was left in it", left, err)
 				}
 			})
 		}
+	}
+}
+
+// TestAnIgnoredDSStoreGoesWithItsFolder: nothing but a .DS_Store that the machine
+// ignores, a regular file, lets an emptied folder go.
+func TestAnIgnoredDSStoreGoesWithItsFolder(t *testing.T) {
+	mac := pathselect.Names{".DS_Store", "Thumbs.db"}
+	link := "a/b/.DS_Store -> elsewhere"
+	for _, c := range []struct {
+		name    string
+		ignored pathselect.Names
+		leaves  []string
+		goes    bool
+	}{
+		{"one in each folder", mac, []string{"a/b/.DS_Store", "a/.DS_Store"}, true},
+		{"a second file", mac, []string{"a/b/.DS_Store", "a/b/notes"}, false},
+		{"another ignored name", mac, []string{"a/b/Thumbs.db"}, false},
+		{"both ignored names", mac, []string{"a/b/.DS_Store", "a/b/Thumbs.db"}, false},
+		{"the name is not ignored", pathselect.Names{"Thumbs.db"}, []string{"a/b/.DS_Store"}, false},
+		{"a folder of that name", mac, []string{"a/b/.DS_Store/inside"}, false},
+		{"a link of that name", mac, []string{link}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeFiles(t, root, "a/b/one", ".DS_Store")
+			for i, rel := range c.leaves {
+				if rel != link {
+					writeFiles(t, root, rel)
+					continue
+				}
+				c.leaves[i] = "a/b/.DS_Store"
+				if err := os.Symlink("elsewhere", filepath.Join(root, c.leaves[i])); err != nil {
+					t.Fatal(err)
+				}
+			}
+			disk := NewDisk(root)
+			if there, err := disk.StillFile("a/b/one"); err != nil || !there {
+				t.Fatal(there, err)
+			}
+			if err := os.Remove(filepath.Join(root, "a", "b", "one")); err != nil {
+				t.Fatal(err)
+			}
+
+			disk.Removed("a/b/one", c.ignored)
+
+			if _, err := os.Lstat(filepath.Join(root, "a")); (err != nil) != c.goes {
+				t.Errorf("the folders went = %v, want %v", err != nil, c.goes)
+			}
+			if _, err := os.Lstat(filepath.Join(root, ".DS_Store")); err != nil {
+				t.Errorf("the .DS_Store of the volume's own folder: %v", err)
+			}
+			for _, rel := range c.leaves {
+				if _, err := os.Lstat(filepath.Join(root, rel)); !c.goes && err != nil {
+					t.Errorf("%s: %v", rel, err)
+				}
+			}
+		})
 	}
 }

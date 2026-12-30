@@ -55,7 +55,7 @@ under any of them, since no push sends it:
 
 | Directory | Purpose |
 |---|---|
-| `.squirrel-history/run-<id>/` | Prior bytes of the files a sync run replaced on a [mirror](/squirrel/layouts/mirror/), or replaced, moved or [deleted](/squirrel/guides/peer-sync/#deleted-files) on a machine receiving a peer sync. A machine that starts the syncs keeps [a replaced version](/squirrel/guides/peer-sync/#where-the-replaced-version-goes) there only if the other machine lacks it, and a deleted one after a sync was cut. Where a receiving machine's `run-<id>/` already holds that path, as after its index was made anew, the file goes to `run-<id>-2/`, then `run-<id>-3/`. |
+| `.squirrel-history/run-<id>/` | Prior bytes of the files a sync run replaced on a [mirror](/squirrel/layouts/mirror/), or replaced, moved or [deleted](/squirrel/guides/peer-sync/#deleted-files) on a machine receiving a peer sync. A machine that starts the syncs keeps [a replaced or deleted version](/squirrel/guides/peer-sync/#where-the-replaced-version-goes) there for `keep_replaced_for`, and longer while the other machine lacks it. Where a receiving machine's `run-<id>/` already holds that path, as after its index was made anew, the file goes to `run-<id>-2/`, then `run-<id>-3/`. |
 | `.squirrel-conflicts/run-<id>/` | Where older versions of squirrel kept the version that lost a conflict between two machines. Nothing new goes there, and [the files in it stay](/squirrel/guides/upgrading/#before-you-update). |
 | `.squirrel-index/` | Ride-along [index snapshots](/squirrel/configuration/index-snapshots/), and a mirror's receipts. |
 | `.squirrel-restore-history/run-<id>/` | Files displaced by a [restore](/squirrel/guides/restore/#restoring-in-place) into the volume's folder, and the `-wal`, `-shm` and `-journal` files that a restore there or in a folder given with `--to` moves from beside a restored file. Where `run-<id>/` already holds that path, the file goes to `run-<id>-2/`, then `run-<id>-3/`. |
@@ -100,7 +100,9 @@ A sync to a mirror or encrypted destination also sends what the folder's
 `.squirrel-history/run-…/` folders hold, as far as the destination doesn't have
 it. So every version a [hub](/squirrel/guides/peer-sync/) received is in its
 backups after their next sync, also one that was replaced or deleted between two
-syncs. Content that the destination already has, at any path, isn't stored again.
+syncs. So are the old versions that wait on a machine that starts the syncs and has
+destinations of its own, while they wait. Content that the destination already has, at any
+path, isn't stored again.
 A mirror keeps the file at the same path as in the folder; an encrypted
 destination stores its content.
 

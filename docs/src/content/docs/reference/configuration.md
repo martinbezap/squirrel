@@ -38,7 +38,8 @@ machine, take it from one, restore it unless you name it, or offload it.
 - **Each machine has its own list, so set the same one on all.** A sync that sends the
   hub a name which the hub ignores ends [partial](/squirrel/guides/peer-sync/).
 - **A folder can stay behind.** A sync removes a folder that a deletion or rename
-  elsewhere empties. Where a file with an ignored name is left in it, it stays.
+  elsewhere empties. Where only a `.DS_Store` is left in it, that file goes with the
+  folder. Where a file with another ignored name is left, the folder stays.
 - **On a hub, add only names that no machine has offloaded.** The hub stops listing its
   files of that name, so `restore --from` it can't bring them and `verify` reports them
   as lost, until the name is off the list again and the hub has indexed.
@@ -55,6 +56,8 @@ machine, take it from one, restore it unless you name it, or offload it.
 | `mode` | on a machine that receives syncs | `"archive"` or `"mutable"`: what a sync may do with a file that exists. There is no default, and a sync of a folder without one to this machine is refused. See [archive and mutable folders](/squirrel/guides/peer-sync/#archive-and-mutable-folders). |
 | `mutable_names` | no | Only with `mode = "archive"`: patterns for the file names which are mutable all the same, such as `["*.xmp", "catalog.lrcat"]`. A pattern is compared with the file name alone, in any case, and can't name a folder. `*`, `?` and `[...]` work as in a shell. |
 | `offload_max_evidence_age` | no | Duration; a target whose durability evidence was last re-verified longer ago than this, or is dated ahead of this machine's clock, refuses the offload. Default disabled. |
+| `keep_replaced_for` | no | Duration; how long a file that a sync [replaced](/squirrel/guides/peer-sync/#where-the-replaced-version-goes) or [deleted](/squirrel/guides/peer-sync/#deleted-files) here stays at least in the folder's `.squirrel-history/`. Default `"24h"`. `"0s"` removes it in the same sync, so what a program still writes into it is lost. It does nothing on a machine that others sync to: there the history stays for good. |
+| `offload_min_age` | no | Duration; `offload` [leaves a file](/squirrel/guides/offloading/#a-file-that-changed-lately-stays) that changed less than this long ago. Default `"168h"`, seven days. `"0s"` frees a file of any age. A negative value is refused. `--older-than` takes its place. |
 
 ## `[destinations.<name>]`
 

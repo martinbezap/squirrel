@@ -2,6 +2,7 @@ package sync
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -121,10 +122,11 @@ func TestOffloadKeepsFileUntilThePeerHasItAgain(t *testing.T) {
 			indexPics(t, p.nas, p.nasVol)
 			rep, err := SyncNode(context.Background(), p.lap, p.lapVol, p.nasNode, Options{})
 			if c.newer {
-				if err != nil || !slices.Equal(rep.Fetch.Replaced, []string{"a.txt"}) || len(rep.Fetch.Kept) != 1 {
-					t.Fatalf("sync to nas: fetch=%+v err=%v, want a.txt replaced and its old version kept", rep.Fetch, err)
+				if err != nil || !slices.Equal(rep.Fetch.Replaced, []string{"a.txt"}) || stays(rep) == "" {
+					t.Fatalf("sync to nas: fetch=%+v warnings=%q err=%v, want a.txt replaced and its old version kept", rep.Fetch, rep.Warnings, err)
 				}
-				if got, err := os.ReadFile(filepath.Join(p.lapVol.Path, rep.Fetch.Kept[0].Object)); err != nil || string(got) != "a photo" {
+				old := filepath.Join(p.lapVol.Path, HistoryDirName, fmt.Sprintf("run-%d", rep.RunID), "a.txt")
+				if got, err := os.ReadFile(old); err != nil || string(got) != "a photo" {
 					t.Errorf("the laptop's history holds %q, %v; want the photo", got, err)
 				}
 				p.requireKept(t, "a.txt")

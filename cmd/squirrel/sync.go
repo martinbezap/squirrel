@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/status"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/sync"
 )
@@ -205,7 +206,8 @@ func printFetch(w io.Writer, rep sync.Report) {
 	if f.Unlisted != "" {
 		fmt.Fprintf(w, "    not listed yet: %s — run `squirrel index %s` before you delete or rename a fetched file, or it comes back\n", f.Unlisted, rep.Volume)
 	}
-	if len(f.Taken)+len(f.Replaced)+len(f.Left)+len(f.Failed)+len(f.Kept) == 0 {
+	defer printHistory(w, f)
+	if len(f.Taken)+len(f.Replaced)+len(f.Left)+len(f.Failed) == 0 {
 		return
 	}
 	fmt.Fprintf(w, "  fetched=%d replaced=%d bytes=%d left=%d failed=%d\n", len(f.Taken), len(f.Replaced), f.Bytes, len(f.Left), len(f.Failed))
@@ -216,15 +218,30 @@ func printFetch(w io.Writer, rep sync.Report) {
 		for _, p := range f.Replaced[:min(len(f.Replaced), maxFetchLines)] {
 			fmt.Fprintf(w, "    would replace %s with the later version\n", p)
 		}
-	}
-	for _, kept := range f.Kept[:min(len(f.Kept), maxFetchLines)] {
-		fmt.Fprintf(w, "    the old file stays at %s: %s\n", kept.Object, kept.Message)
+	} else if f.KeptNote != "" {
+		for _, p := range f.Replaced[:min(len(f.Replaced), maxFetchLines)] {
+			fmt.Fprintf(w, "    replaced %s, the old version is %s\n", p, f.KeptNote)
+		}
 	}
 	for _, left := range f.Left[:min(len(f.Left), maxFetchLines)] {
 		fmt.Fprintf(w, "    left on %s %s: %s\n", rep.Destination, left.Object, left.Message)
 	}
 	for _, failed := range f.Failed[:min(len(f.Failed), maxFetchLines)] {
 		fmt.Fprintf(w, "    not fetched %s: %s\n", cmp.Or(failed.Object, "from "+rep.Destination), failed.Message)
+	}
+}
+
+// printHistory renders what a sync did with the old versions in the folder's
+// history.
+func printHistory(w io.Writer, f sync.FetchResult) {
+	for _, p := range f.Returned[:min(len(f.Returned), maxFetchLines)] {
+		fmt.Fprintf(w, "  a program wrote into an old version, which is back in the folder as %s\n", p)
+	}
+	if f.KeptBytes > 0 && f.KeptNote != "" {
+		fmt.Fprintf(w, "  %s of old versions %s\n", status.HumanBytes(f.KeptBytes), f.KeptNote)
+	}
+	if f.Waiting > 0 {
+		fmt.Fprintf(w, "  %d old file(s) wait in %s\n", f.Waiting, sync.HistoryDirName)
 	}
 }
 
@@ -272,7 +289,11 @@ func printDeletions(w io.Writer, rep sync.Report) {
 	} else {
 		if len(removed) > 0 {
 			fmt.Fprintf(w, "  deleted here, as on another machine: %d\n", len(removed))
-			named(removed, "    %s")
+			kept := ""
+			if rep.Fetch.KeptNote != "" {
+				kept = ", " + rep.Fetch.KeptNote
+			}
+			named(removed, "    %s"+kept)
 		}
 		if len(d.Sent) > 0 {
 			fmt.Fprintf(w, "  deleted on %s: %d\n", rep.Destination, len(d.Sent))

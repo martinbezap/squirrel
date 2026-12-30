@@ -9,6 +9,7 @@ import (
 	"os"
 	"slices"
 
+	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/deletions"
 	"github.com/mbertschler/squirrel/sqlitefiles"
 	"github.com/mbertschler/squirrel/store"
@@ -223,10 +224,9 @@ func (f *nodeFetch) staysHere(rel string, why error) {
 	f.report.Deletions.Staying = append(f.report.Deletions.Staying, FailedFile{Object: rel, Message: why.Error()})
 }
 
-// removeDeleted removes a file which was deleted on another machine, once this one
-// has seen that the bytes are those of the version it knows and that the other
-// machine still has them. Where other machines sync to this one, the file goes to the
-// history for good.
+// removeDeleted moves a file which was deleted on another machine to the history,
+// once this one has seen that the bytes are those of the version it knows. Where no
+// machine syncs to this one, the other one has to have them.
 func (f *nodeFetch) removeDeleted(file peerFile) error {
 	if !restorablePath(file.rel) {
 		return staysError{errUnsafePath}
@@ -256,8 +256,7 @@ func (f *nodeFetch) removeDeleted(file peerFile) error {
 }
 
 // takeAway moves the file to the history, where there is one, and records the
-// deletion. Only a keeper leaves it there. It refuses where decideDeletion no longer
-// answers want.
+// deletion. It refuses where decideDeletion no longer answers want.
 func (f *nodeFetch) takeAway(file peerFile, want deletionAction) error {
 	folder, err := f.waitForFolder()
 	if err != nil {
@@ -288,11 +287,9 @@ func (f *nodeFetch) takeAway(file peerFile, want deletionAction) error {
 		return errors.Join(err, f.putBack(aside, file.rel))
 	}
 	f.recorded = true
-	if aside != "" {
-		f.disk.Removed(file.rel)
-		if !f.keeper {
-			f.unlinkAside(aside, here, nil)
-		}
+	if aside != "" && err == nil {
+		f.disk.Removed(file.rel, f.vol.Ignored)
+		f.report.Fetch.KeptBytes += here.SizeBytes
 	}
 	return err
 }
@@ -304,7 +301,18 @@ func (f *nodeFetch) prepare() error {
 	if f.keeper, err = f.store.ReceivesSyncs(f.ctx, f.volID); err != nil {
 		return err
 	}
+	f.report.Fetch.KeptNote = keptNote(f.vol, f.keeper)
 	return f.compareLastOffload()
+}
+
+func keptNote(vol *config.Volume, keeper bool) string {
+	switch {
+	case keeper:
+		return "kept in " + HistoryDirName
+	case vol.KeepReplacedFor > 0:
+		return "kept in " + HistoryDirName + " for at least " + vol.KeepReplacedText()
+	}
+	return ""
 }
 
 func (f *nodeFetch) compareLastOffload() error {

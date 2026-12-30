@@ -16,35 +16,23 @@ import (
 )
 
 // bringLater replaces the version here, which both machines had, with the one
-// the machine has now. The old one leaves the disk where the machine answered that
-// it has it, which can take as long as reading the file there. An archived file is
-// replaced only after that answer, and stays without it.
+// the machine has now. The old one goes to the history. An archived file is
+// replaced only where the machine answers that it has the old one, which can take
+// as long as reading the file there, and stays without that answer.
 func (f *nodeFetch) bringLater(file peerFile) error {
 	if !restorablePath(file.rel) {
 		return staysError{errUnsafePath}
 	}
-	archived := f.mode.Archived(file.rel)
-	var asked store.FileRow
-	var answer error
-	ask := func(here store.FileRow) {
-		if asked = here; archived {
-			answer = f.hasContent(here)
-		} else {
-			answer = f.confirm(here)
-		}
-	}
 	if err := sqlitefiles.InUse(f.placer.path(file.rel), f.placer.path(file.rel)); err != nil {
 		return staysError{err}
 	}
-	n, err := f.download(file, fetchLater, ask, func(here store.FileRow, place func() error) error {
-		if !bytes.Equal(asked.Blake3, here.Blake3) {
+	asked, err := f.askForOld(file)
+	if err != nil {
+		return err
+	}
+	n, err := f.download(file, fetchLater, func(here store.FileRow, place func() error) error {
+		if asked != nil && !bytes.Equal(asked, here.Blake3) {
 			return staysError{errListedSince}
-		}
-		if archived && errors.Is(answer, errNoGoodCopy) {
-			return staysError{fmt.Errorf("the file here stays: %w. If it was changed on %s itself, rename it there and run `squirrel index %s`", answer, f.node.Name, f.vol.Name)}
-		}
-		if archived && answer != nil {
-			return answer
 		}
 		at := f.placer.path(file.rel)
 		old, err := os.Lstat(at)
@@ -61,7 +49,7 @@ func (f *nodeFetch) bringLater(file peerFile) error {
 		if err := os.Chmod(at, old.Mode().Perm()); err != nil {
 			f.report.Warnings = append(f.report.Warnings, fmt.Sprintf("give the new version of %s the permissions of the old one: %v", file.rel, err))
 		}
-		f.dropAside(aside, here, answer)
+		f.report.Fetch.KeptBytes += here.SizeBytes
 		return nil
 	})
 	if err != nil {
@@ -70,6 +58,23 @@ func (f *nodeFetch) bringLater(file peerFile) error {
 	f.report.Fetch.Replaced = append(f.report.Fetch.Replaced, file.rel)
 	f.report.Fetch.Bytes += n
 	return nil
+}
+
+// askForOld asks the machine for the version here of an archived file, and
+// returns its content. It returns none where nothing is asked.
+func (f *nodeFetch) askForOld(file peerFile) ([]byte, error) {
+	if f.opts.DryRun || !f.mode.Archived(file.rel) {
+		return nil, nil
+	}
+	_, here, err := f.decide(file)
+	if err != nil {
+		return nil, err
+	}
+	err = f.hasContent(here)
+	if errors.Is(err, errNoGoodCopy) {
+		err = staysError{fmt.Errorf("the file here stays: %w. If it was changed on %s itself, rename it there and run `squirrel index %s`", err, f.node.Name, f.vol.Name)}
+	}
+	return here.Blake3, err
 }
 
 // setAside moves the file at rel to this run's history in the folder, as
@@ -124,55 +129,7 @@ func (d *nodeSyncDriver) renameInFolder(from, to string) error {
 	return renameNoReplace(root, filepath.FromSlash(from), filepath.FromSlash(to))
 }
 
-var (
-	errStaysAnyway = errors.New("other machines sync to this one")
-	errNotAsked    = errors.New("the other machine was not asked for it")
-	errNoGoodCopy  = errors.New("doesn't have this version")
-)
-
-// confirm asks the machine for old before this one removes its copy. The answer
-// takes as long as the machine reads the file, so nobody holds the folder meanwhile.
-func (d *nodeSyncDriver) confirm(old store.FileRow) error {
-	receives, err := d.store.ReceivesSyncs(d.ctx, d.volID)
-	if err != nil {
-		return err
-	}
-	if receives {
-		return errStaysAnyway
-	}
-	return d.hasContent(old)
-}
-
-// dropAside removes a version set aside, if the bytes there are still those of
-// old and confirmed, the answer of confirm, is nil. Otherwise it stays, and so it
-// does wherever other machines sync to this one.
-func (d *nodeSyncDriver) dropAside(aside string, old store.FileRow, confirmed error) {
-	receives, err := d.store.ReceivesSyncs(d.ctx, d.volID)
-	if err == nil && receives {
-		return
-	}
-	d.unlinkAside(aside, old, cmp.Or(err, confirmed))
-}
-
-// unlinkAside removes a version set aside, if the bytes there are still those of old
-// and err is nil. Otherwise it stays, and the report says why.
-func (d *nodeSyncDriver) unlinkAside(aside string, old store.FileRow, err error) {
-	if err == nil && !HoldsContent(aside, old.SizeBytes, old.Blake3) {
-		err = errors.New("it changed meanwhile")
-	}
-	if err == nil {
-		err = os.Remove(aside)
-	}
-	if err != nil {
-		d.report.Fetch.Kept = append(d.report.Fetch.Kept, FailedFile{Object: d.inFolder(aside), Message: err.Error()})
-		return
-	}
-	for dir := filepath.Dir(aside); dir != d.vol.Path; dir = filepath.Dir(dir) {
-		if os.Remove(dir) != nil {
-			return
-		}
-	}
-}
+var errNoGoodCopy = errors.New("doesn't have this version")
 
 // hasContent fails unless the machine has read the content of old on its disk, at
 // that path or another one of the volume.

@@ -133,6 +133,9 @@ func renderStatusVolume(w io.Writer, v status.VolumeStatus) {
 	for _, line := range status.WaitingLabels(v) {
 		fmt.Fprintf(w, "  %s\n", line)
 	}
+	if line := status.OldVersionsLabel(v); line != "" {
+		fmt.Fprintf(w, "  %s\n", line)
+	}
 	if line := status.UnheldLabel(v); line != "" {
 		fmt.Fprintf(w, "  %s\n", line)
 	}
