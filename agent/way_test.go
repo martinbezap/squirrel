@@ -14,6 +14,7 @@ import (
 
 	"github.com/mbertschler/squirrel/store"
 	squirrelsync "github.com/mbertschler/squirrel/sync"
+	"github.com/mbertschler/squirrel/syncproto"
 )
 
 // laptopSwaps removes gone from the laptop, writes files there and indexes.
@@ -113,7 +114,7 @@ func TestAFileForAFolderWithFilesOfOthersGetsItsOwnName(t *testing.T) {
 
 	rep, err := p.push()
 
-	if err != nil || len(rep.NodeConflicts) != 1 || !isConflictNameOf(rep.NodeConflicts[0].KeptAs, "a") {
+	if err != nil || len(rep.NodeConflicts) != 1 || !syncproto.IsConflictNameOf(rep.NodeConflicts[0].KeptAs, "a") {
 		t.Fatalf("sync = (%+v, %v), want a named conflict name of a", rep.NodeConflicts, err)
 	}
 	p.requireSenders(t, rep.NodeConflicts[0].KeptAs, "now a file")

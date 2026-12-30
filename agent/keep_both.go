@@ -3,72 +3,19 @@ package agent
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"golang.org/x/text/unicode/norm"
 
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
 )
-
-// maxNameBytes is the longest file name the usual file systems take.
-const maxNameBytes = 255
-
-// conflictName is the n-th name for a file called name that was edited on node
-// while another version kept that name.
-func conflictName(name, node string, day time.Time, n int) string {
-	stem, ext := splitName(name)
-	label := fmt.Sprintf(" (edited on %s, %d %s", node, day.Day(), day.Month())
-	if n > 1 {
-		label += fmt.Sprintf(", %d", n)
-	}
-	label += ")"
-	return cutAtRune(stem, maxNameBytes-len(label)-len(ext)) + label + ext
-}
-
-// splitName divides name at its last dot, unless that is its first character or
-// what follows leaves no room for a label.
-func splitName(name string) (stem, ext string) {
-	ext = path.Ext(name)
-	if len(ext) == len(name) || len(ext) > maxNameBytes/2 {
-		return name, ""
-	}
-	return strings.TrimSuffix(name, ext), ext
-}
-
-// cutAtRune is s without the characters which end after limit bytes.
-func cutAtRune(s string, limit int) string {
-	if len(s) <= limit {
-		return s
-	}
-	for limit > 0 && !utf8.RuneStart(s[limit]) {
-		limit--
-	}
-	return s[:max(limit, 0)]
-}
-
-var conflictLabel = regexp.MustCompile(` \(edited on [A-Za-z0-9_-]+, \d{1,2} [A-Z][a-z]+(, \d+)?\)$`)
-
-// isConflictNameOf reports whether conflictName gives candidate for name, on any
-// node and day.
-func isConflictNameOf(candidate, name string) bool {
-	stem, ext := splitName(name)
-	labelled, hasExt := strings.CutSuffix(candidate, ext)
-	label := conflictLabel.FindString(labelled)
-	if !hasExt || label == "" {
-		return false
-	}
-	return strings.TrimSuffix(labelled, label) == cutAtRune(stem, maxNameBytes-len(label)-len(ext))
-}
 
 // keepBoth gives the sender's version of each conflicting entry a name of its
 // own beside this machine's file, and returns those names. A name which an
@@ -113,7 +60,7 @@ func (r *peerSyncRouter) keepUnder(ctx context.Context, sess *peerSession, rel s
 		return nil, err
 	}
 	for _, row := range listed {
-		if row.Status == store.StatusPresent && bytesEqual(row.Blake3, entry.blake3) && isConflictNameOf(path.Base(row.Path), name) {
+		if row.Status == store.StatusPresent && bytesEqual(row.Blake3, entry.blake3) && syncproto.IsConflictNameOf(path.Base(row.Path), name) {
 			copied.disposition, entry.keptAs = syncproto.DispositionAlreadyCorrect, row.Path
 			return &copied, nil
 		}
@@ -128,7 +75,7 @@ func (r *peerSyncRouter) keepUnder(ctx context.Context, sess *peerSession, rel s
 	}
 	today := time.Now()
 	for n := 1; entry.keptAs == ""; n++ {
-		if free := conflictName(name, sess.initiatorNodeName, today, n); !slices.ContainsFunc(taken, sameName(free)) {
+		if free := syncproto.ConflictName(name, sess.initiatorNodeName, today, n); !slices.ContainsFunc(taken, sameName(free)) {
 			entry.keptAs = dir + free
 		}
 	}
