@@ -15,6 +15,7 @@ a bare `~` is your home), then run `squirrel verify` and `squirrel sync`.
 
 | Setting | What holds now |
 |---|---|
+| `dedup_strategy` of a node | a node always copies a file it already has under another name, instead of receiving it again |
 | `hash_algo` of a destination | an sftp server checks encrypted files with `sha256sum`. Files an older version fingerprinted with `md5`, `sha1` or `blake3` count as before, but `verify` can't confirm them again and leaves them `unchecked` |
 
 ## From a squirrel that used rclone

@@ -12,6 +12,7 @@ import (
 // removedSettings maps each setting an older version had to the sentence that
 // refuses it. A "*" stands for the name of a destination or node.
 var removedSettings = map[string]string{
+	"nodes.*.dedup_strategy":   "dedup_strategy is gone: a node always copies a file it already has under another name, so delete the line",
 	"destinations.*.hash_algo": "hash_algo is gone: an sftp server checks encrypted files with sha256sum, so delete the line",
 }
 

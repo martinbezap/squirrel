@@ -361,7 +361,7 @@ All settings are in one TOML file. Unknown ones are refused. Every value is in t
 | Kopia | `password`, `verify_files_percent` |
 | Copies of the index | `enabled`, `dir`, `keep`, `cloud`, `cloud_keep` |
 | The agent | `listen`, `db`, `tls.cert`, `tls.key`, `auth.token`, `auth.peers`, `scan_interval`, `scan_strategy`, `verify_every`, `verify_warn_after` |
-| Another node | `endpoint`, `auth.bearer`, `tls.cert_fingerprint`, `dedup_strategy`, `pull_durability_every` |
+| Another node | `endpoint`, `auth.bearer`, `tls.cert_fingerprint`, `pull_durability_every` |
 
 Passwords and tokens can come from environment variables. `--config` or
 `SQUIRREL_CONFIG` names another config file, and `--db` another index. Without a

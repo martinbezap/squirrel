@@ -8,6 +8,10 @@ import (
 // removedCases are configs with one removed setting each, and what the refusal
 // says.
 var removedCases = map[string]struct{ body, want string }{
+	"dedup_strategy": {
+		"[nodes.nas]\nendpoint = \"http://nas:8443\"\ndedup_strategy = \"copy\"\nauth = { bearer = \"t\" }\n",
+		"nodes.nas: dedup_strategy is gone",
+	},
 	"hash_algo": {
 		"[destinations.box]\ntype = \"sftp\"\nhost = \"h\"\nuser = \"u\"\nroot = \"/d\"\nencrypted = true\nlayout = \"packed\"\nhash_algo = \"sha256\"\n",
 		"destinations.box: hash_algo is gone",
