@@ -64,10 +64,12 @@ routine state, so a healthy fleet is a short screen.
   [offloaded files](/squirrel/reference/cli/#squirrel-status) that no configured
   destination or machine is proven to hold, and a muted one for those with a
   [tombstone](/squirrel/reference/cli/#squirrel-tombstone).
+- **Edited and missing files of an archive** — a muted line
+  [as in `squirrel status`](/squirrel/reference/cli/#squirrel-status).
 
 Whatever needs a look at every file is counted in the background: offload
 readiness, [`DURABLE`](/squirrel/reference/cli/#squirrel-status), the fleet
-rows' `STATE` and `MISSING`, and the line for offloaded files. A count starts as soon
+rows' `STATE` and `MISSING`, and the lines for offloaded, edited and missing files. A count starts as soon
 as a run has started or ended, and otherwise 15 seconds after the last one.
 Without a count from the last minute, and after a failed one, `DURABLE` and
 `STATE` read `unknown`, `MISSING` reads `—`, and the volume's dot is not green.

@@ -1235,7 +1235,18 @@ version on nas keeps the name, and this one is kept beside it", the name of this
 one, and the `squirrel replace` command that gives it the archived name.
 
 **`status`** asks `deletions.Find` with the stored setting, so it names no
-deletion that an archive won't send. It gets no line of its own.
+deletion that an archive won't send. The agent indexes by itself, so `status` and
+the dashboard also have one line per folder for the edited and the missing files:
+
+- "3 edited files and 1 missing in this archive, such as cat.jpg: the next sync
+  brings the originals back and keeps your versions beside them. `squirrel index
+  pictures` names them."
+
+It comes from `deletions.Changed`, so it counts what `index` names, and the
+traffic light and the exit code stay as they are: the next sync settles these
+files. It is absent in a mutable folder, on a machine that hasn't heard the mode,
+on one that receives syncs, and for renamed files. The dashboard reads it with its
+other counts, in the background.
 
 ### 15.6 Stored, sent and deleted
 

@@ -110,11 +110,14 @@ type ChangedFile struct {
 // them, by path.
 func (s *Store) ListChangedSinceAgreed(ctx context.Context, volumeID int64) ([]ChangedFile, error) {
 	files, err := queryRows(ctx, s.db, `
+		WITH peers AS MATERIALIZED (
+			SELECT id, name FROM nodes p
+			WHERE EXISTS (SELECT 1 FROM agreed_files WHERE peer_node_id = p.id AND volume_id = ?1))
 		SELECT a.path, n.name, f.status = 'missing', CASE f.status WHEN 'missing' THEN IFNULL((
 			SELECT `+pathFromFolderAndName+` FROM `+fileFromJoin+`
 			WHERE c.blake3 = a.blake3 AND fo.volume_id = ?1 AND f.status = 'present' AND `+reservedSubtreeFilter+` AND `+outsideInnerHistory+`
 			ORDER BY f.status_changed_run_id DESC, 1 LIMIT 1), '') ELSE '' END
-		FROM `+fileFromJoin+` CROSS JOIN nodes n
+		FROM peers n CROSS JOIN `+fileFromJoin+`
 		JOIN agreed_files a ON a.peer_node_id = n.id AND a.volume_id = fo.volume_id AND a.path = `+pathFromFolderAndName+`
 		WHERE fo.volume_id = ?1 AND a.deleted = 0
 		  AND (f.status = 'present' AND c.blake3 != a.blake3 OR f.status = 'missing')

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mbertschler/squirrel/deletions"
 	"github.com/mbertschler/squirrel/status"
 	"github.com/mbertschler/squirrel/store"
 )
@@ -212,5 +213,15 @@ func TestDashboardShowsKeyFileLines(t *testing.T) {
 		if !strings.Contains(view, want) {
 			t.Errorf("missing %q in:\n%s", want, view)
 		}
+	}
+}
+
+func TestDashboardSaysThatAnArchiveHasEditedFiles(t *testing.T) {
+	volume := status.VolumeStatus{Name: "pictures", Changed: deletions.Changes{Heard: true, Edited: []string{"cat.jpg"}}}
+
+	out := (&dashboardModel{}).renderVolumeCoverage(volume)
+
+	if want := status.ChangedLabel(volume); want == "" || !strings.Contains(out, want) {
+		t.Errorf("the block lacks %q:\n%s", want, out)
 	}
 }

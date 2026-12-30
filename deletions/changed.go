@@ -2,6 +2,7 @@ package deletions
 
 import (
 	"context"
+	"maps"
 	"path/filepath"
 	"slices"
 
@@ -38,11 +39,14 @@ func Changed(ctx context.Context, s *store.Store, root string, volumeID int64, i
 	if err != nil {
 		return Changes{}, err
 	}
+	out := Changes{Heard: len(modes) > 0}
+	if out.Heard && !slices.ContainsFunc(slices.Collect(maps.Values(modes)), isArchive) {
+		return out, nil
+	}
 	files, err := s.ListChangedSinceAgreed(ctx, volumeID)
 	if err != nil {
 		return Changes{}, err
 	}
-	out := Changes{Heard: len(modes) > 0}
 	if out.Heard {
 		files = slices.DeleteFunc(files, func(f store.ChangedFile) bool { _, heard := modes[f.Peer]; return !heard })
 	}
@@ -64,3 +68,5 @@ func Changed(ctx context.Context, s *store.Store, root string, volumeID int64, i
 	}
 	return out, nil
 }
+
+func isArchive(m pathselect.Mode) bool { return m.Name == pathselect.ModeArchive }

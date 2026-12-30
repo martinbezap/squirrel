@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/mbertschler/squirrel/deletions"
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -276,6 +277,9 @@ type VolumeStatus struct {
 	// OldVersions counts the replaced and deleted files that wait in the folder's
 	// history for a sync to remove them.
 	OldVersions OldVersions
+	// Changed are the files of an archive which were edited or went missing here
+	// since a machine agreed on them.
+	Changed deletions.Changes
 	// pending is set without a current count of the volume's files.
 	pending    bool
 	holdsFreed map[string]bool

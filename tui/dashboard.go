@@ -325,6 +325,9 @@ func (m *dashboardModel) renderVolumeCoverage(v status.VolumeStatus) string {
 	for _, line := range status.WaitingLabels(v) {
 		blocks = append(blocks, styleWarn.Render(line))
 	}
+	if line := status.ChangedLabel(v); line != "" {
+		blocks = append(blocks, styleMuted.Render(line))
+	}
 	if line := status.OldVersionsLabel(v); line != "" {
 		blocks = append(blocks, styleMuted.Render(line))
 	}

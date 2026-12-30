@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/deletions"
 	"github.com/mbertschler/squirrel/offload"
 	"github.com/mbertschler/squirrel/sqlitefiles"
 	"github.com/mbertschler/squirrel/store"
@@ -38,6 +39,8 @@ type Counts struct {
 	waiting map[string]WaitingDeletions
 	// old counts the files that wait in the folder's history.
 	old OldVersions
+	// changed is as on VolumeStatus.
+	changed deletions.Changes
 	// pending is set without a current count.
 	pending bool
 }
@@ -102,6 +105,9 @@ func countVolume(ctx context.Context, s *store.Store, cfg *config.Config, vol *c
 		return Counts{}, err
 	}
 	if c.old, err = oldVersions(ctx, s, vol, volID); err != nil {
+		return Counts{}, err
+	}
+	if c.changed, err = deletions.Changed(ctx, s, vol.Path, volID, vol.Ignored); err != nil {
 		return Counts{}, err
 	}
 	c.waiting, err = waitingDeletions(ctx, s, cfg, vol, volID)

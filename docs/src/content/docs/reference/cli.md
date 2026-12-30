@@ -110,7 +110,8 @@ that a hub has another version of or still has at their name. So a new file, an 
 one, an ignored name, a file that `mutable_names` makes mutable and a database that a
 program has open are not in them, and a mutable folder and a hub get no list. A
 machine that no hub has told the mode yet names the files without the second sentence.
-The agent's index runs don't name files.
+The agent's index runs don't name files. [`squirrel status`](#squirrel-status) says when
+there are edited or missing ones.
 
 | Flag | Default | Meaning |
 |---|---|---|
@@ -223,6 +224,17 @@ overall: amber
 
 A volume with [deletions that wait](/squirrel/guides/peer-sync/#many-deletions-wait-for-you)
 is amber, and a line says how many and what to do.
+
+On a machine that syncs an [archive](/squirrel/guides/peer-sync/#archive-and-mutable-folders)
+to a hub, a line says that files were edited or are missing here since a hub last had them:
+
+```
+  3 edited files and 1 missing in this archive, such as cat.jpg: the next sync brings the originals back and keeps your versions beside them. `squirrel index pictures` names them.
+```
+
+It counts the files that [`squirrel index`](#squirrel-index) names as edited and missing, as
+of the last index run, also one of the agent. Renamed files aren't counted. A machine that no
+hub has told the mode gets no line. It changes no colour: the next sync settles these files.
 
 On a machine that no other syncs to, a line counts the
 [old files that wait](/squirrel/guides/peer-sync/#where-the-replaced-version-goes) in the
