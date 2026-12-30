@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
 )
@@ -269,6 +270,49 @@ func TestAMachineWithoutTheFileHearsOfItsDeletion(t *testing.T) {
 	desktop.syncs(t)
 
 	f.settled(t, map[string]string{"plan.txt": "plan", "list.txt": "list", "cat.jpg": "a cat"}, laptop, desktop)
+}
+
+// TestADeletedFileIsRestoredByItsName from the hub's history or from a backup, on the
+// machine that deleted it or on another one that had it. Then every machine has it
+// again. A restore of the whole folder leaves it out.
+func TestADeletedFileIsRestoredByItsName(t *testing.T) {
+	backup := &config.Destination{Name: "usb", Type: "local", Format: config.FormatMirror, Root: t.TempDir()}
+	for from, restore := range map[string]func(f *fleet, m *machine, opts RestoreOptions) (Report, error){
+		"the hub": func(f *fleet, m *machine, opts RestoreOptions) (Report, error) {
+			return RestoreFromNode(t.Context(), m.store, m.vol, f.node, opts)
+		},
+		"a backup": func(_ *fleet, m *machine, opts RestoreOptions) (Report, error) {
+			return Restore(t.Context(), m.store, m.vol, backup, opts)
+		},
+	} {
+		for who, onTheOther := range map[string]bool{"the machine that deleted it": false, "another machine": true} {
+			t.Run(from+", "+who, func(t *testing.T) {
+				f, laptop, desktop := pair(t)
+				backup.Root = t.TempDir()
+				restorer := laptop
+				if onTheOther {
+					restorer = desktop
+				}
+				if _, err := RunPair(t.Context(), restorer.store, Pair{Volume: restorer.vol, Destination: backup}, Options{Init: true}); err != nil {
+					t.Fatal(err)
+				}
+				laptop.remove(t, "plan.txt")
+				laptop.write(t, "list.txt", "list")
+				laptop.syncs(t)
+				desktop.syncs(t)
+
+				if _, err := restore(f, restorer, RestoreOptions{InPlace: true}); err != nil {
+					t.Fatal(err)
+				}
+				restorer.requireNothing(t, "plan.txt")
+				if rep, err := restore(f, restorer, RestoreOptions{InPlace: true, Paths: []string{"plan.txt"}}); err != nil || rep.Transfer.Transferred != 1 {
+					t.Fatalf("restore = %+v, %v", rep.Transfer, err)
+				}
+
+				f.settled(t, map[string]string{"plan.txt": "plan", "list.txt": "list"}, laptop, desktop)
+			})
+		}
+	}
 }
 
 // TestTwoMachinesDeleteTheSameFile.

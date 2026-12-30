@@ -163,17 +163,9 @@ func (pr *peerRestore) selectFiles(ctx context.Context, rep *Report, listed []li
 		}
 		return wanted, namedNothing(pr.run.named)
 	}
-	rows, err := pr.store.ListRestorableContent(ctx, pr.run.volID)
+	wanted, at, err := pr.selectIndexed(ctx)
 	if err != nil {
 		return nil, err
-	}
-	at := make(map[string]int, len(rows))
-	for _, r := range rows {
-		if !pr.run.named.Takes(r.Path) || r.Status == store.StatusPresent && pr.leavesView(r.Path) {
-			continue
-		}
-		at[r.Path] = len(wanted)
-		wanted = append(wanted, peerFile{rel: r.Path, digest: r.Blake3, size: r.SizeBytes, mtimeNs: r.MtimeNs})
 	}
 	var leftOut, otherContent []string
 	for _, f := range listed {
@@ -198,11 +190,36 @@ func (pr *peerRestore) selectFiles(ctx context.Context, rep *Report, listed []li
 			leftOut = append(leftOut, f.rel)
 		}
 	}
+	gone, err := namedAndGone(ctx, pr.store, pr.run.volID, pr.run.named)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range gone {
+		wanted = append(wanted, peerFile{rel: row.Path, digest: row.Blake3, size: row.SizeBytes, mtimeNs: row.MtimeNs})
+	}
 	warnFiles(rep, leftOut, "%s holds %d file(s) of this folder that this index doesn't have, such as %s: "+
 		"they were deleted or renamed here, or came from another machine. They are left out. Of these, the next sync with %[1]s brings each file that this index never listed; copy any other you want from its disk")
 	warnFiles(rep, otherContent, "%s holds other content at %d path(s) of this folder, such as %s: "+
 		"this index's version was taken, and the other one is on the disk of %[1]s")
 	return wanted, namedNothing(pr.run.named)
+}
+
+// selectIndexed picks what the index has as present or offloaded, and says where in
+// wanted each path is.
+func (pr *peerRestore) selectIndexed(ctx context.Context) (wanted []peerFile, at map[string]int, err error) {
+	rows, err := pr.store.ListRestorableContent(ctx, pr.run.volID)
+	if err != nil {
+		return nil, nil, err
+	}
+	at = make(map[string]int, len(rows))
+	for _, r := range rows {
+		if !pr.run.named.Takes(r.Path) || r.Status == store.StatusPresent && pr.leavesView(r.Path) {
+			continue
+		}
+		at[r.Path] = len(wanted)
+		wanted = append(wanted, peerFile{rel: r.Path, digest: r.Blake3, size: r.SizeBytes, mtimeNs: r.MtimeNs})
+	}
+	return wanted, at, nil
 }
 
 // leavesView reports whether rel is how a Mac shows a folder and nobody named it.

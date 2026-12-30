@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -680,20 +681,42 @@ func rowsToRestore(ctx context.Context, s *store.Store, volumeID int64, named pa
 	}
 	indexed := len(rows) > 0
 	rows = slices.DeleteFunc(rows, func(r store.PathDelta) bool { return !named.Takes(r.Path) })
-	for _, sel := range named.Missed() {
-		file, err := s.GetByPath(ctx, volumeID, sel)
-		if err != nil && !store.IsNotFound(err) {
-			return nil, err
-		}
-		if file.Status == store.StatusMissing && slices.Contains(named.Missed(), sel) {
-			named.Takes(sel)
-			rows = append(rows, store.PathDelta{Path: sel, ContentID: file.ContentID, Blake3: file.Blake3, SizeBytes: file.SizeBytes, MtimeNs: file.MtimeNs})
-		}
+	gone, err := namedAndGone(ctx, s, volumeID, named)
+	if err != nil {
+		return nil, err
+	}
+	for _, file := range gone {
+		rows = append(rows, store.PathDelta{Path: file.Path, ContentID: file.ContentID, Blake3: file.Blake3, SizeBytes: file.SizeBytes, MtimeNs: file.MtimeNs})
 	}
 	if !indexed && len(rows) == 0 {
 		return nil, nil
 	}
 	return rows, namedNothing(named)
+}
+
+// namedAndGone takes the named files that are missing here, or were deleted on purpose.
+func namedAndGone(ctx context.Context, s *store.Store, volumeID int64, named pathselect.Selection) ([]store.FileRow, error) {
+	var gone []store.FileRow
+	for _, sel := range named.Missed() {
+		if !slices.Contains(named.Missed(), sel) {
+			continue
+		}
+		versions, err := s.ListHistoryByPath(ctx, volumeID, sel)
+		if err != nil {
+			return nil, err
+		}
+		deleted, err := s.GetDeleted(ctx, volumeID, sel)
+		if err != nil {
+			return nil, err
+		}
+		i := slices.IndexFunc(versions, func(row store.FileRow) bool {
+			return row.Status == store.StatusMissing || deleted != nil && bytes.Equal(row.Blake3, deleted)
+		})
+		if i >= 0 && named.Takes(sel) {
+			gone = append(gone, versions[i])
+		}
+	}
+	return gone, nil
 }
 
 // namedNothing fails a restore where one of its paths matched no file.
