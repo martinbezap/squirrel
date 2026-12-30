@@ -15,6 +15,10 @@ import (
 	"github.com/mbertschler/squirrel/store"
 )
 
+// testStallTimeout ends a test's hung call. It bounds the push's other calls
+// too, and on a busy machine an ordinary one can take well over 50ms.
+const testStallTimeout = 2 * time.Second
+
 // cancelAt cancels the push at its first call named at that comes after the run
 // began, and holds that call while held is open.
 type cancelAt struct {
@@ -228,7 +232,7 @@ func TestCancelledPushStaysRunningWhileAGivenUpCallCanStillWrite(t *testing.T) {
 	f.write(t, "a.txt", "alpha")
 	f.index(t)
 	h := f.handler(t)
-	h.stallTimeout = 50 * time.Millisecond
+	h.stallTimeout = testStallTimeout
 	held := make(chan struct{})
 	t.Cleanup(func() {
 		close(held)

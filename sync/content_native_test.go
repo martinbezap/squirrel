@@ -284,7 +284,7 @@ func TestNativeContentStallRecordsOnlyWhatLanded(t *testing.T) {
 	}
 	root := h.(*packedHandler).art.destinationRoot
 	release := make(chan struct{})
-	root.stallTimeout = 50 * time.Millisecond
+	root.stallTimeout = testStallTimeout
 	root.openTransport = func(ctx context.Context, d *config.Destination) (transport, error) {
 		raw, err := openDestinationTransport(ctx, d)
 		return stallingPuts{transport: raw, n: 3, seen: new(atomic.Int32), release: release}, err

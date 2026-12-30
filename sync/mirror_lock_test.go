@@ -201,7 +201,7 @@ func TestMirrorKeepsItsTreeWhileAGivenUpRenameCanStillLand(t *testing.T) {
 	f.index(t)
 	release, landed := make(chan struct{}), make(chan error, 1)
 	h := f.handler(t)
-	h.stallTimeout = 50 * time.Millisecond
+	h.stallTimeout = testStallTimeout
 	h.openTransport = func(ctx context.Context, d *config.Destination) (transport, error) {
 		raw, err := openDestinationTransport(ctx, d)
 		return hungRename{transport: raw, root: f.dst, from: "pics/a.txt", release: release, landed: landed}, err

@@ -997,7 +997,7 @@ func TestMirrorStallFailsThePush(t *testing.T) {
 
 	release := make(chan struct{})
 	h := f.handler(t)
-	h.stallTimeout = 50 * time.Millisecond
+	h.stallTimeout = testStallTimeout
 	h.openTransport = func(ctx context.Context, d *config.Destination) (transport, error) {
 		raw, err := openDestinationTransport(ctx, d)
 		return blockingTransport{transport: raw, release: release}, err
