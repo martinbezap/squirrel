@@ -285,20 +285,10 @@ offload_requires = ["nas", "nas"]
 	}
 }
 
-// TestLoadRejectsSFTPMirrorOffloadRequires: a native sftp mirror reads
-// nothing back and never hashes a mirror path on the server, so it can
-// never gate offload. Naming one in offload_requires fails at load, alone or
-// next to a destination that can gate, and the reason says why. The same
-// destination stays a valid sync_to.
-func TestLoadRejectsSFTPMirrorOffloadRequires(t *testing.T) {
-	load := func(t *testing.T, requires string) error {
-		t.Helper()
-		_, err := Load(writeConfig(t, `
-[destinations.usb]
-type = "local"
-format = "mirror"
-root = "/media/usb"
-
+// TestLoadAcceptsSFTPMirrorOffloadRequires: an sftp mirror proves its files,
+// so offload_requires may name one.
+func TestLoadAcceptsSFTPMirrorOffloadRequires(t *testing.T) {
+	p := writeConfig(t, `
 [destinations.box]
 type = "sftp"
 format = "mirror"
@@ -308,26 +298,11 @@ root = "/data"
 
 [volumes.docs]
 path = "/tmp/docs"
-sync_to = ["usb", "box"]
-offload_requires = `+requires+`
-`))
-		return err
-	}
-	for name, requires := range map[string]string{
-		"alone":               `["box"]`,
-		"next to a good name": `["usb", "box"]`,
-	} {
-		t.Run(name, func(t *testing.T) {
-			err := load(t, requires)
-			if err == nil || !strings.Contains(err.Error(), "can never satisfy the durability gate") ||
-				!strings.Contains(err.Error(), "reads nothing back") ||
-				!strings.Contains(err.Error(), "take the name out of offload_requires") {
-				t.Fatalf("err = %v, want a rejection with the reason and the way out", err)
-			}
-		})
-	}
-	if err := load(t, `["usb"]`); err != nil {
-		t.Fatalf("an sftp mirror in sync_to only: %v", err)
+sync_to = ["box"]
+offload_requires = ["box"]
+`)
+	if _, err := Load(p); err != nil {
+		t.Fatalf("Load: %v", err)
 	}
 }
 

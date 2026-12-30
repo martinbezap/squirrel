@@ -47,10 +47,9 @@ type Options struct {
 	// RequireDests carries the resolved destination config for each
 	// required target that is configured locally, keyed by target name.
 	// Entries for other names are ignored.
-	// Offload consults it up front to fail fast when a required target is
-	// structurally incapable of ever satisfying the durability gate (see
-	// checkTargetsCanGate), and the gate reads a target in it as a
-	// destination and any other as a peer node (see
+	// Offload consults it up front to refuse a required target that is declared
+	// neither here nor as a node (see checkTargetsDeclared), and the gate reads
+	// a target in it as a destination and any other as a peer node (see
 	// store.DestinationRunID.CountsAsProof). On an encrypted one, only upload
 	// records that name their keys count.
 	RequireDests map[string]*config.Destination
@@ -172,7 +171,7 @@ func Offload(ctx context.Context, s *store.Store, root string, opts Options) (re
 	if err != nil {
 		return Report{}, err
 	}
-	if err := checkTargetsCanGate(opts.Require, opts.RequireDests, opts.Machines); err != nil {
+	if err := checkTargetsDeclared(opts.Require, opts.RequireDests, opts.Machines); err != nil {
 		return Report{}, err
 	}
 	vol, err := resolveVolume(ctx, s, opts.Name, root)

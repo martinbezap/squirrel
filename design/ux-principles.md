@@ -71,7 +71,9 @@ it: `tombstone <volume> <path>` ends an alarm that is about nothing but
 the files it accepts, so nobody says the same thing twice.
 
 `verify` sits deliberately across the line: read-only against the
-remote, but it writes what it learns locally — stamping the fingerprints
+remote — but for a few random bytes it writes to an sftp mirror and removes
+again, to learn what the server's commands see — and it writes what it learns
+locally — stamping the fingerprints
 it re-confirmed, upgrading a durability vector to content-verified once
 every underlying object has one, and, where it finds bytes gone or
 changed, withdrawing that proof and latching an alarm. It is a question

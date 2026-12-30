@@ -73,7 +73,7 @@ func TestDestinationLookStatsEachObjectAndPackOnce(t *testing.T) {
 	stats := map[string]int{}
 	l := lookThrough(t, f.pair.Destination, func(tr transport) transport { return countedStats{tr, stats} })
 
-	unseen, err := l.look(context.Background(), "pics", files)
+	unseen, err := l.look(context.Background(), "pics", "", files)
 	requireAllSeen(t, unseen, err)
 	if len(stats) != 2 {
 		t.Errorf("stats = %v, want one pack and one object", stats)
@@ -96,7 +96,7 @@ func TestDestinationLookAcceptsAnyOneRecordThatHolds(t *testing.T) {
 	f.mustPush(t)
 	look := func() error {
 		t.Helper()
-		unseen, err := DestinationLook(f.pair.Destination, f.src)(context.Background(), "pics",
+		unseen, err := DestinationLook(f.pair.Destination, f.src)(context.Background(), "pics", "",
 			proofsAt(t, f.store, f.volumeID(t), "usb", "b.txt"))
 		if err != nil {
 			t.Fatalf("look: %v", err)
@@ -136,7 +136,7 @@ func TestDestinationLookKeepsOnlyTheFileItCannotStat(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(f.dest("locked"), 0o755) })
 
-	unseen, err := DestinationLook(f.pair.Destination, f.src)(context.Background(), "pics", files)
+	unseen, err := DestinationLook(f.pair.Destination, f.src)(context.Background(), "pics", "", files)
 	if err != nil || unseen[0] != nil {
 		t.Fatalf("look = %v, %v; want a.txt seen", unseen, err)
 	}
@@ -156,7 +156,7 @@ func TestDestinationLookEndsWhenInterrupted(t *testing.T) {
 		return blockingTransport{tr, release}
 	})
 
-	unseen, err := l.look(ctx, "pics", files)
+	unseen, err := l.look(ctx, "pics", "", files)
 	if !errors.Is(err, context.Canceled) || unseen != nil {
 		t.Errorf("look = %v, %v; want %v", unseen, err, context.Canceled)
 	}
@@ -186,7 +186,7 @@ func TestDestinationLookGivesUpOnAHungDisk(t *testing.T) {
 			return nil, namer{}, errors.New("released")
 		}}
 	for name, l := range map[string]destinationLook{"a file": hungStat, "the root": hungOpen, "where a file lies": hungCheck} {
-		unseen, err := l.look(context.Background(), "pics", files)
+		unseen, err := l.look(context.Background(), "pics", "", files)
 		if !errors.Is(err, errTransportStalled) || unseen != nil {
 			t.Errorf("hang on %s: look = %v, %v; want %v", name, unseen, err, errTransportStalled)
 		}
@@ -200,7 +200,7 @@ func TestDestinationLookRefusesWhenItCannotPlaceTheSource(t *testing.T) {
 	f.mustPush(t)
 	files := proofsAt(t, f.store, f.volumeID(t), "usb", "a.txt")
 
-	unseen, err := DestinationLook(f.pair.Destination, filepath.Join(f.src, "gone"))(context.Background(), "pics", files)
+	unseen, err := DestinationLook(f.pair.Destination, filepath.Join(f.src, "gone"))(context.Background(), "pics", "", files)
 	if !errors.Is(err, fs.ErrNotExist) || unseen != nil {
 		t.Errorf("look = %v, %v; want %v", unseen, err, fs.ErrNotExist)
 	}

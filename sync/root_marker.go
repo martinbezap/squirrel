@@ -71,6 +71,9 @@ func openRoot(ctx context.Context, dest *config.Destination, tr transport) (open
 	return o.readMarker(ctx, dest, tr)
 }
 
+// errRootIsEncrypted is the refusal of a mirror over an encrypted root.
+var errRootIsEncrypted = fmt.Errorf("%w", ErrRefused)
+
 func refuseEncryptedRoot(ctx context.Context, dest *config.Destination, tr transport) error {
 	_, err := tr.Stat(ctx, rootMarkerName)
 	switch {
@@ -79,7 +82,7 @@ func refuseEncryptedRoot(ctx context.Context, dest *config.Destination, tr trans
 	case err != nil:
 		return fmt.Errorf("destination %q: look for %s: %w", dest.Name, rootMarkerName, err)
 	}
-	return fmt.Errorf("destination %q: the root holds %s, so what is stored there is encrypted, and this config says `format = \"mirror\"` for it — set `format = \"encrypted\"`, or point the destination at another root: %w", dest.Name, rootMarkerName, ErrRefused)
+	return fmt.Errorf("destination %q: the root holds %s, so what is stored there is encrypted, and this config says `format = \"mirror\"` for it — set `format = \"encrypted\"`, or point the destination at another root: %w", dest.Name, rootMarkerName, errRootIsEncrypted)
 }
 
 func readKeyFile(dest *config.Destination) (*keys.File, error) {
