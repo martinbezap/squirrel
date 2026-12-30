@@ -151,7 +151,9 @@ A program with a SQLite database open keeps its newest writes in files beside it
 as `notes.db-wal` and `notes.db-shm`, or `notes.db-journal`. Replacing `notes.db` alone
 under such a program can break the database. So a sync leaves a database alone while it
 is in use: it doesn't replace, rename or remove it, or put a new file at its name. The
-report names the file and says why, and the next sync tries again.
+report of `squirrel sync` names the file and says why, and the next sync tries again.
+The [agent](/squirrel/guides/agent/)'s log gives the reason only for a database that was
+deleted on another machine.
 
 - A database is in use while a program holds one of SQLite's locks on it, or while its
   `-wal` or `-journal` file has writes that the database may lack. Close the program and
