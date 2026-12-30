@@ -95,9 +95,8 @@ func newPreStageFixture(t *testing.T) *preStageFixture {
 }
 
 // seedIndexedFile writes content to path on disk and records a present
-// index row for it attributed to the fixture's peer. It returns the recorded
-// digest.
-func (f *preStageFixture) seedIndexedFile(t *testing.T, ctx context.Context, path string, content []byte) []byte {
+// index row for it attributed to the fixture's peer.
+func (f *preStageFixture) seedIndexedFile(t *testing.T, ctx context.Context, path string, content []byte) {
 	t.Helper()
 	abs := filepath.Join(f.vol.Path, path)
 	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
@@ -123,7 +122,6 @@ func (f *preStageFixture) seedIndexedFile(t *testing.T, ctx context.Context, pat
 	if err := f.store.Upsert(ctx, row, prov); err != nil {
 		t.Fatalf("Upsert %s: %v", path, err)
 	}
-	return digest
 }
 
 // seedLocalWrite is seedIndexedFile for a file which an index run of this machine

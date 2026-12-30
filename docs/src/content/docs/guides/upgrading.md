@@ -11,6 +11,24 @@ as a folder name, and such a `local` destination is now refused. Move
 `./~/backup`, in the directory squirrel ran from, to `~/backup` (type the `./`, as
 a bare `~` is your home), then run `squirrel verify` and `squirrel sync`.
 
+## Before you update
+
+If your machines sync with each other, do this while they still run the old version:
+
+1. End every open conflict: run `squirrel conflicts` on each machine, and
+   `squirrel conflicts resolve <volume> <path>` for each line. The new version has
+   neither command and forgets which paths were blocked.
+2. Run `squirrel index` and `squirrel sync` on every machine until each sync ends
+   `success`. An edit that no sync has carried before the update can end up beside the
+   other version, as [`<name> (edited on <machine>, <date>)`](/squirrel/guides/peer-sync/#the-same-file-edited-on-two-machines).
+
+Then update all machines before any of them syncs again.
+
+The versions which lost earlier conflicts stay in `.squirrel-conflicts/` in the volume's
+folder, mostly on the hub. Squirrel doesn't change them, sync them or list them in a
+command. Copy what you need out of there, and leave the folder: a file that another
+machine offloaded can have its only copy in it.
+
 ## Settings that are gone
 
 `squirrel config check` names each one a config still has. Delete the line:
@@ -122,6 +140,10 @@ with what to do instead.
   `offload`.
 - **`squirrel recover`**. [`squirrel restore --whole-computer`](/squirrel/guides/disasters/)
   does the same, with the same flags and checks.
+- **`squirrel conflicts`** and **`conflicts resolve`**. A file that was edited on two
+  machines no longer blocks its path: both versions stay
+  [side by side](/squirrel/guides/peer-sync/#the-same-file-edited-on-two-machines). See
+  [Before you update](#before-you-update).
 - **Windows builds.** Squirrel runs on Linux and macOS.
 - **Kopia destinations** (`type = "kopia"`). Take the destination out, also
   from `sync_to` and `offload_requires`, and run Kopia yourself:

@@ -551,8 +551,7 @@ The content is not read, so damage that keeps size and mtime shows once a
 [full index](/squirrel/guides/indexing/#reading-every-file-on-a-schedule) on that
 machine has found it. Where
 another machine edits an offloaded file, or a file and a folder take each other's
-place, the machine moves the old version under `.squirrel-history/`, or as a
-conflict under `.squirrel-conflicts/`, and still holds it there. Where that move
+place, the machine moves the old version under `.squirrel-history/`, and still holds it there. Where that move
 was interrupted, or the disk there ignores case and the new name differs in case
 only, the pass can call the file lost until `squirrel index <volume>` has run
 there.
@@ -566,8 +565,9 @@ machine that only receives and never ran an index, the folder has no marker yet,
 so an unmounted disk there looks like lost files; `squirrel index <volume>`
 there once ends that.
 
-To put the file on the machine again, first run `squirrel index <volume>` there:
-while its index still lists the file, a sync sends nothing. Then bring the file
+To put the file on the machine again, move a damaged one out of the folder there, then
+run `squirrel index <volume>` there: while its index still lists the file, a sync sends
+nothing. Then bring the file
 back here from a destination that holds it, index and sync:
 
 ```sh
@@ -578,10 +578,7 @@ squirrel sync <volume> --to <machine>
 squirrel verify <machine>
 ```
 
-Offload the file again afterwards. A damaged file comes back as a
-[conflict](/squirrel/guides/peer-sync/#conflicts-and-the-contested-freeze): the
-machine keeps the damaged bytes under `.squirrel-conflicts/`, and
-`squirrel conflicts resolve <volume> <path>` ends it.
+Offload the file again afterwards.
 
 A laptop behind a hub often has no destination of its own. Bring the file back on
 the hub, then run `squirrel verify <machine>` on the laptop:

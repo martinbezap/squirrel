@@ -20,7 +20,6 @@ import (
 	"github.com/mbertschler/squirrel/index"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
-	"github.com/mbertschler/squirrel/volmark"
 )
 
 // nodeFixture wires an in-process initiator + receiver pair. The
@@ -1064,14 +1063,6 @@ func TestPlanSupersedeWinsOverDedup(t *testing.T) {
 	}
 	if plan.Dispositions[0].CopyFromPath != "" {
 		t.Fatalf("CopyFromPath = %q, want empty (no dedup for non-missing path)", plan.Dispositions[0].CopyFromPath)
-	}
-}
-
-// markFolder leaves the marker an index run leaves.
-func markFolder(t *testing.T, vol *config.Volume) {
-	t.Helper()
-	if err := volmark.Write(vol.Path, volmark.Marker{Volume: vol.Name}); err != nil {
-		t.Fatal(err)
 	}
 }
 

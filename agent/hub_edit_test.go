@@ -30,8 +30,8 @@ func (p *droppedPair) onHub(path string, events ...func()) {
 	p.before = map[string][]func(){path: events}
 }
 
-func (p *droppedPair) hubWrites(t *testing.T, rel, content string) func() {
-	return func() { writeTree(t, p.hubVol.Path, rel, content) }
+func (p *droppedPair) hubWrites(t *testing.T, rel string) func() {
+	return func() { writeTree(t, p.hubVol.Path, rel, hubWork) }
 }
 
 func writeTree(t *testing.T, root, rel, content string) {
@@ -102,7 +102,7 @@ func (p *droppedPair) requireRefused(t *testing.T, rep squirrelsync.Report, err 
 func TestHubEditOfAnArrivedFileIsKept(t *testing.T) {
 	p := newDroppedPair(t)
 	p.edit(t, firstVersion)
-	p.onHub(atVerify, p.hubWrites(t, droppedPath, hubWork))
+	p.onHub(atVerify, p.hubWrites(t, droppedPath))
 
 	rep, err := p.push()
 
@@ -118,7 +118,7 @@ func TestFileSavedBeforeItsUploadArrivesIsKept(t *testing.T) {
 	p := newDroppedPair(t)
 	p.send(t, firstVersion)
 	p.edit(t, secondVersion)
-	p.onHub(atContent, p.hubWrites(t, droppedPath, hubWork))
+	p.onHub(atContent, p.hubWrites(t, droppedPath))
 
 	rep, err := p.push()
 
@@ -135,7 +135,7 @@ func TestFileSavedBeforeItsUploadArrivesIsKept(t *testing.T) {
 func TestHubEditOfASecondPathWithTheSameContentIsKept(t *testing.T) {
 	p := newDroppedPair(t)
 	p.laptopHas(t, map[string]string{"a.txt": firstVersion, "b/b.txt": firstVersion})
-	p.onHub(atVerify, p.hubWrites(t, "b/b.txt", hubWork))
+	p.onHub(atVerify, p.hubWrites(t, "b/b.txt"))
 
 	rep, err := p.push()
 
@@ -232,7 +232,7 @@ func TestEditDuringTheHashIsKept(t *testing.T) {
 func TestCopyFromAnEditedFileIsNoConflict(t *testing.T) {
 	p := newDroppedPair(t)
 	p.send(t, firstVersion)
-	p.hubWrites(t, droppedPath, hubWork)()
+	p.hubWrites(t, droppedPath)()
 	p.laptopHas(t, map[string]string{"copy.txt": firstVersion})
 
 	p.pushOK(t)
@@ -248,7 +248,7 @@ func TestEndedRunKeepsTheHubEditInPlace(t *testing.T) {
 	p.send(t, firstVersion)
 	p.edit(t, secondVersion)
 	p.onHub(atVerify, func() {
-		p.hubWrites(t, droppedPath, hubWork)()
+		p.hubWrites(t, droppedPath)()
 		if _, err := p.hub.AbortRunningRuns(context.Background(), "ended by hand"); err != nil {
 			t.Fatal(err)
 		}
@@ -269,7 +269,7 @@ func TestEndedRunKeepsTheHubEditInPlace(t *testing.T) {
 func TestEditKeptByASyncWhichFailsLeavesTheDigestsKnown(t *testing.T) {
 	p := newDroppedPair(t)
 	p.edit(t, firstVersion)
-	p.onHub(atVerify, p.hubWrites(t, droppedPath, hubWork), func() { p.loseVerify.Store(true) })
+	p.onHub(atVerify, p.hubWrites(t, droppedPath), func() { p.loseVerify.Store(true) })
 
 	if _, err := p.push(); err == nil {
 		t.Fatal("the sync went through a lost connection")

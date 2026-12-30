@@ -473,7 +473,7 @@ func TestCLIRebuiltLaptop(t *testing.T) {
 	if err := os.RemoveAll(filepath.Dir(m.lapDB)); err != nil {
 		t.Fatal(err)
 	}
-	writeTree(t, m.pics, map[string]string{".DS_Store": "stray", "late.txt": "another late"})
+	writeTree(t, m.pics, map[string]string{"stray.txt": "stray", "late.txt": "another late"})
 	m.lap("index", "pics")
 
 	out, _ := m.lapErr("sync", "pics")
@@ -487,7 +487,7 @@ func TestCLIRebuiltLaptop(t *testing.T) {
 	out = m.lap("sync", "pics")
 	wantContains(t, out, "status=success", "conflicts=0")
 
-	want := map[string]string{".DS_Store": "stray"}
+	want := map[string]string{"stray.txt": "stray"}
 	for rel, body := range onHub {
 		want[rel] = body
 	}
