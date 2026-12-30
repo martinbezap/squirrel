@@ -3,6 +3,7 @@ package deletions
 import (
 	"context"
 	"path/filepath"
+	"slices"
 
 	"github.com/mbertschler/squirrel/pathselect"
 	"github.com/mbertschler/squirrel/sqlitefiles"
@@ -36,16 +37,17 @@ func Changed(ctx context.Context, s *store.Store, root string, volumeID int64, i
 		return Changes{}, err
 	}
 	out := Changes{Heard: len(modes) > 0}
+	if out.Heard {
+		files = slices.DeleteFunc(files, func(f store.ChangedFile) bool { _, heard := modes[f.Peer]; return !heard })
+	}
 	mutable := map[string]bool{}
 	for _, f := range files {
-		mode, heard := modes[f.Peer]
-		mutable[f.Path] = mutable[f.Path] || heard && mode.Mutable(f.Path)
+		mutable[f.Path] = mutable[f.Path] || modes[f.Peer].Mutable(f.Path)
 	}
 	for i, f := range files {
 		at := filepath.Join(root, filepath.FromSlash(f.Path))
-		_, heard := modes[f.Peer]
 		switch {
-		case i > 0 && files[i-1].Path == f.Path, mutable[f.Path], out.Heard && !heard, ignored.Has(f.Path):
+		case i > 0 && files[i-1].Path == f.Path, mutable[f.Path], ignored.Has(f.Path):
 		case f.Missing:
 			out.Missing = append(out.Missing, f.Path)
 		case sqlitefiles.InUse(at, at) == nil:
