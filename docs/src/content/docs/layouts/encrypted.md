@@ -25,6 +25,10 @@ destination holds no key. It stores the files as
 Every `local` and `sftp` destination names its `format`. The other one is a
 [mirror](/squirrel/layouts/mirror/), whose files are readable.
 
+A sync also stores what the folder's `.squirrel-history/` holds, so
+[old versions are in the backup too](/squirrel/reference/on-disk-layout/#the-history-goes-to-the-backups),
+and the backup grows with each.
+
 ## What the destination still shows
 
 How many volumes and files there are, when each file landed, the run numbers, and

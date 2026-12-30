@@ -281,7 +281,8 @@ This is the largest part of Squirrel, because it brings its own tasks:
 **New files, edits and deletions reach every machine.** A sync to a hub first brings the
 hub's, then sends this machine's. So all machines that sync a volume with one
 hub end up with the same files. An old copy never replaces a newer edit. The hub keeps
-[each deleted file](/squirrel/guides/peer-sync/#deleted-files) in its history. Only one of
+[each deleted file](/squirrel/guides/peer-sync/#deleted-files) in its history, and its
+backups get [every old version](/squirrel/reference/on-disk-layout/#the-history-goes-to-the-backups). Only one of
 two machines starts the syncs. To set one up, see
 [Set up a hub and a laptop](/squirrel/start/hub-and-laptop/).
 
@@ -341,7 +342,8 @@ No setting turns these off.
   machine, and only by hand.
 - **Old versions stay.** A replaced file moves to `.squirrel-history/` on a
   mirror and stays in place in an encrypted destination. A restore moves what it
-  replaces to `.squirrel-restore-history/`. A machine that starts the syncs and receives none removes
+  replaces to `.squirrel-restore-history/`. Backups get the old versions in
+  `.squirrel-history/` and grow with each. A machine that starts the syncs and receives none removes
   the old version of an edited file, and a file deleted elsewhere, once the hub has read
   its own copy of it.
 - **A new destination needs your word.** The first sync to it takes `--init`, so an

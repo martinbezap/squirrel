@@ -166,7 +166,9 @@ index the folder meanwhile.
 - **A hub never deletes by itself.** A file you delete by hand on a machine that others
   sync to comes back with the next sync of a machine that has it.
 - **Destinations keep everything.** A deletion reaches machines in `[nodes]` and never a
-  backup.
+  backup. The hub's next backup also gets
+  [its history](/squirrel/reference/on-disk-layout/#the-history-goes-to-the-backups), so
+  it has a file that was added and deleted between two backups.
 
 ### Many deletions wait for you
 
