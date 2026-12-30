@@ -537,7 +537,9 @@ no keeper sets the old file aside, and removes it only later.
   "held" or "at another path" the sync takes the folder lock, looks again that
   the row and the file are as before, unlinks the file, takes its row out and
   removes the folders this left empty. On any other answer, and on none, the
-  file waits. So a laptop removes nothing that the hub hasn't read, and the hub
+  file waits. Where the hub lacks the version, the warning names one such file
+  and the command that puts it back into the folder, under a free name of
+  section 5. So a laptop removes nothing that the hub hasn't read, and the hub
   reads its copy at the time of the removal. A database in
   use stays (3.6). One warning counts the due files that stay, and says why the
   first one does. After three questions in a row without an answer the sync

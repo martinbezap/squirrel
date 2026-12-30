@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/mbertschler/squirrel/deletions"
@@ -87,7 +88,11 @@ func (d *nodeSyncDriver) settleEach(due []store.FileRow, run int64) {
 			break
 		}
 		if err != nil {
-			stay = append(stay, FailedFile{Object: row.Path, Message: err.Error()})
+			at := len(stay)
+			if errors.Is(err, errNoGoodCopy) {
+				at = 0
+			}
+			stay = slices.Insert(stay, at, FailedFile{Object: row.Path, Message: err.Error()})
 		}
 		if inARow++; !errors.Is(err, errNodeTransfer) {
 			inARow = 0
@@ -122,6 +127,9 @@ func (d *nodeSyncDriver) settle(row store.FileRow, run int64, rel string) error 
 	asked := row
 	asked.Path = rel
 	if err := d.hasContent(asked); err != nil {
+		if errors.Is(err, errNoGoodCopy) {
+			err = d.withWayBack(err, row.Path, run, rel)
+		}
 		return err
 	}
 	return d.holdingWaiting(row, func() error { return d.removeWaiting(row.Path) })
@@ -149,6 +157,18 @@ func (d *nodeSyncDriver) probeFolder() error {
 		return fmt.Errorf("%s sees this very folder, so it holds no second copy of the file", d.node.Name)
 	}
 	return fmt.Errorf("%s gave no clear answer about whether it sees this folder", d.node.Name)
+}
+
+// withWayBack adds to why the old file at aside stays the command which puts it
+// back into the folder, from where the next sync sends it.
+func (d *nodeSyncDriver) withWayBack(why error, aside string, run int64, rel string) error {
+	to, err := d.placeForLate(run, rel)
+	if err != nil {
+		return why
+	}
+	target := d.localPath(to)
+	return fmt.Errorf("%w; to keep it, run: mkdir -p %s && mv -n %s %s && squirrel index %s", why,
+		volmark.ShellQuote(filepath.Dir(target)), volmark.ShellQuote(d.localPath(aside)), volmark.ShellQuote(target), d.vol.Name)
 }
 
 // writtenLate reports whether the file of row has other content than the version

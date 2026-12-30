@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -529,6 +530,55 @@ func TestAnOldFileStaysWhereNoProbeCanBeMade(t *testing.T) {
 			laptop.requireInHistory(t, "plan.txt", "plan")
 			if got := stays(*late.report); !strings.Contains(got, c.why) {
 				t.Errorf("warnings = %q after %d, want %q", late.report.Warnings, rep.RunID, c.why)
+			}
+		})
+	}
+}
+
+// TestAnOldFileWhichTheHubLacksIsNamedWithTheWayBack: the command, as a shell
+// reads it, puts the version back into the folder, and the next sync sends it.
+func TestAnOldFileWhichTheHubLacksIsNamedWithTheWayBack(t *testing.T) {
+	const name = "the cat's $HOME photo.jpg"
+	for leaves, deleted := range map[string]bool{"a replaced file": false, "a deleted one": true} {
+		t.Run(leaves, func(t *testing.T) {
+			f, laptop, desktop := pair(t)
+			laptop.vol.KeepReplacedFor = time.Hour
+			laptop.adds(t, "my album/"+name, "the first one")
+			laptop.syncs(t)
+			desktop.syncs(t)
+			if deleted {
+				desktop.remove(t, "my album/"+name)
+			} else {
+				desktop.write(t, "my album/"+name, "a later one")
+			}
+			desktop.syncs(t)
+			laptop.syncs(t)
+			if err := os.RemoveAll(f.hub.path(HistoryDirName)); err != nil {
+				t.Fatal(err)
+			}
+			f.hub.index(t)
+
+			warned := stays(laptop.after(t, 2*time.Hour))
+
+			_, command, found := strings.Cut(warned, "to keep it, run: ")
+			command, indexes := strings.CutSuffix(command, " && squirrel index pics")
+			if !found || !indexes {
+				t.Fatalf("warning = %q, want the command", warned)
+			}
+			if out, err := exec.Command("sh", "-c", command).CombinedOutput(); err != nil {
+				t.Fatalf("%s: %v: %s", command, err, out)
+			}
+			back := "my album/" + name
+			if !deleted {
+				back = "my album/" + syncproto.ConflictName(name, "laptop", time.Now(), 1)
+			}
+			if got := laptop.visible(t)[back]; got != "the first one" {
+				t.Errorf("%s holds %q after %s", back, got, command)
+			}
+			laptop.index(t)
+			laptop.syncs(t)
+			if got := f.hub.visible(t)[back]; got != "the first one" {
+				t.Errorf("the hub's %s holds %q", back, got)
 			}
 		})
 	}

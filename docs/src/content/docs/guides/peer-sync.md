@@ -120,6 +120,9 @@ The old file stays longer than the time, and the report says why, in these cases
   it and removes it again.
 - The old file is a database that a program has open.
 
+Where the hub doesn't have the version, the report gives the command which puts the old
+file back into the folder, under a free name, so that the next sync sends it to the hub.
+
 A large file takes the hub minutes to read. The sync waits for it, and meanwhile you can
 index the folder here, and other machines can sync with the hub.
 
