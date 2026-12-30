@@ -1287,6 +1287,11 @@ CREATE TABLE peer_modes (
 - **After a conflict, the laptop fetches once more** in the same sync, so the
   original has its name again within seconds. The laptop can't get it first:
   the hub names the copy only in its answer.
+- **A database in use is left alone (3.6)**, in an archive too. After a
+  conflict the laptop doesn't rename it, and the next sync gets the same
+  answer and tries again. The hub has the edited version under its conflict
+  name from the first of those syncs. A database that changes while it stays
+  in use gets one more copy on the hub with each sync.
 - Damage, a file that no scan of the hub has seen, and two edits of one file
   are as in 3.1.
 
@@ -1307,8 +1312,8 @@ that is no keeper. It needs no new message.
 
 A named file is a row of the laptop, so a folder name never deletes a file
 that only the hub has. If the hub can't be reached, nothing changes anywhere.
-After a cut, the next sync does step 3. The command works in a mutable folder
-too.
+After a cut, the next sync does step 3, and so it does for a database that was
+in use (3.6). The command works in a mutable folder too.
 
 ### 15.4 `squirrel replace`
 
@@ -1325,7 +1330,9 @@ machine that is no keeper, and a keeper says so.
      replaced by the copy. With more candidates it is left: "name the version
      you want".
    A folder name takes every pair below it. A file whose original is offloaded
-   here is left: "restore it first, or run this where the file is".
+   here is left: "restore it first, or run this where the file is". A pair of
+   which one file is in use (3.6) is left: "a program has it open. Close the
+   program and run this again".
 2. It prints each pair. With `--dry-run`, or with more than one pair and
    without `--yes`, it stops here.
 3. For each pair with a copy beside the original, it asks the hub whether it
@@ -1395,11 +1402,11 @@ that is no keeper. Nothing else goes away.
 ### 15.7 Cases
 
 - **The edited file is still open.** An upload needs the bytes the scan saw, so
-  a file that is being written fails and goes with a later sync. After the
-  rename the program writes into the copy, and the next scan lists that as an
-  edit: one more copy, nothing lost. A program that saves under the old name
-  edits the original that came back: one more copy with each sync, not with
-  each save.
+  a file that is being written fails and goes with a later sync. A database in
+  use keeps its name (15.2). Any other file is renamed, the program writes
+  into the copy, and the next scan lists that as an edit: one more copy,
+  nothing lost. A program that saves under the old name edits the original
+  that came back: one more copy with each sync, not with each save.
 - **An edit of a copy, many times in a row:** each version stays, under the
   next free name after the original (15.2).
 - **Two hubs with different modes:** no sync to either (15.1).
