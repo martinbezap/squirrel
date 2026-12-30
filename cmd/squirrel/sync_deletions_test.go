@@ -138,9 +138,13 @@ func TestIndexNamesWhatAnArchiveBringsBack(t *testing.T) {
 		writeTestFile(t, filepath.Join(folder, fmt.Sprintf("trip/%03d.jpg", i)), "another picture")
 	}
 	removeFile(t, filepath.Join(folder, "trip/022.jpg"))
+	if err := os.Rename(filepath.Join(folder, "trip/023.jpg"), filepath.Join(folder, "kitten.jpg")); err != nil {
+		t.Fatal(err)
+	}
 
 	requireSays(t, squirrel("index", "pics"),
 		"Edited: trip/000.jpg, trip/001.jpg,",
 		"trip/019.jpg and 2 more. The next sync brings the originals back and keeps your versions beside them. `squirrel replace` then makes one the archived version.\n",
-		"Missing: trip/022.jpg. The next sync brings them back. To delete them for good, run `squirrel delete pics <file>`.\n")
+		"Missing: trip/022.jpg. The next sync brings them back. To delete them for good, run `squirrel delete pics <file>`.\n",
+		"Renamed: trip/023.jpg to kitten.jpg. The next sync takes the old names away everywhere.\n")
 }

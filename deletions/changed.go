@@ -10,16 +10,22 @@ import (
 	"github.com/mbertschler/squirrel/store"
 )
 
-// Changes are the files of an archived folder which were edited or went missing
-// here since a machine agreed on them.
+// Changes are the files of an archived folder which were edited, went missing or
+// got another name here since a machine agreed on them.
 type Changes struct {
 	Edited, Missing []string
+	Renamed         []Rename
 	// Heard is set once a machine has answered the folder's mode. Until then the
 	// files of every mode are named.
 	Heard bool
 }
 
-// Changed finds the files of the volume in root which the next sync brings back:
+// Rename is a file which is at To and no longer at From, the path a machine agreed
+// on.
+type Rename struct{ From, To string }
+
+// Changed finds the files of the volume in root which the next sync brings back,
+// and those whose old name it takes away:
 // those of a path which every machine that agreed on it has as archived. It finds
 // none on a machine that others sync to, and leaves out ignored names and
 // databases in use.
@@ -48,6 +54,8 @@ func Changed(ctx context.Context, s *store.Store, root string, volumeID int64, i
 		at := filepath.Join(root, filepath.FromSlash(f.Path))
 		switch {
 		case i > 0 && files[i-1].Path == f.Path, mutable[f.Path], ignored.Has(f.Path):
+		case f.RenamedTo != "":
+			out.Renamed = append(out.Renamed, Rename{From: f.Path, To: f.RenamedTo})
 		case f.Missing:
 			out.Missing = append(out.Missing, f.Path)
 		case sqlitefiles.InUse(at, at) == nil:

@@ -112,7 +112,7 @@ func runIndex(cmd *cobra.Command, volumeName string, progress bool, opts index.O
 // maxChangedNames is how many files of each kind an index run names.
 const maxChangedNames = 20
 
-// printChanges names the edited and the missing files of an archived folder.
+// printChanges names the edited, missing and renamed files of an archived folder.
 func printChanges(cmd *cobra.Command, s *store.Store, vol *config.Volume) error {
 	v, err := s.GetVolumeByName(cmd.Context(), vol.Name)
 	if err != nil {
@@ -137,6 +137,11 @@ func printChanges(cmd *cobra.Command, s *store.Store, vol *config.Volume) error 
 	}
 	line("Edited", changes.Edited, " The next sync brings the originals back and keeps your versions beside them. `squirrel replace` then makes one the archived version.")
 	line("Missing", changes.Missing, fmt.Sprintf(" The next sync brings them back. To delete them for good, run `squirrel delete %s <file>`.", vol.Name))
+	renamed := make([]string, len(changes.Renamed))
+	for i, r := range changes.Renamed {
+		renamed[i] = r.From + " to " + r.To
+	}
+	line("Renamed", renamed, " The next sync takes the old names away everywhere.")
 	return nil
 }
 

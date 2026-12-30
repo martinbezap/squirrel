@@ -94,17 +94,21 @@ On a machine that others sync to, the command warns about files that are
 and names the first.
 
 In an [archive](/squirrel/guides/peer-sync/#archive-and-mutable-folders), on a machine
-that syncs the folder to a hub, it also names what the next sync brings back:
+that syncs the folder to a hub, it also names what the next sync brings back, and which
+old names it takes away:
 
 ```
 Edited: cat.jpg, dog.jpg. The next sync brings the originals back and keeps your versions beside them.
 Missing: bird.jpg. The next sync brings them back. To delete them for good, run `squirrel delete pictures <file>`.
+Renamed: cat.jpg to kitten.jpg, a.jpg to trips/a.jpg. The next sync takes the old names away everywhere.
 ```
 
-It names the first 20 files of each kind, and the number of the rest. The list holds the
-files that a hub has another version of or still has at their name. So a new file, a
-renamed or offloaded one, an ignored name, a file that `mutable_names` makes mutable and a database
-that a program has open are not in it, and a mutable folder and a hub get no list. A
+It names the first 20 files of each kind, and the number of the rest. A renamed file is
+one that is gone from its name while another file of the folder has its content. Where
+several have it, the line names the one that was listed last. The lists hold the files
+that a hub has another version of or still has at their name. So a new file, an offloaded
+one, an ignored name, a file that `mutable_names` makes mutable and a database that a
+program has open are not in them, and a mutable folder and a hub get no list. A
 machine that no hub has told the mode yet names the files without the second sentence.
 The agent's index runs don't name files.
 

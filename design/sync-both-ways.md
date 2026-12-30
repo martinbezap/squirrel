@@ -1199,24 +1199,32 @@ put back at a marked path (2.3), so its entry says `agreed_deleted` as well.
 
 ### 15.5 What the user sees
 
-**`squirrel index`** on a laptop names the edited and the missing files of an
-archived path which a hub agreed on, the first 20 of each and the number of the
-rest:
+**`squirrel index`** on a laptop names the edited, the missing and the renamed
+files of an archived path which a hub agreed on, the first 20 of each and the
+number of the rest:
 
 - "Edited: cat.jpg, dog.jpg. The next sync brings the originals back and keeps
   your versions beside them. `squirrel replace` then makes one the archived
   version."
 - "Missing: bird.jpg. The next sync brings them back. To delete them for good,
   run `squirrel delete pictures <file>`."
+- "Renamed: cat.jpg to kitten.jpg, a.jpg to trips/a.jpg. The next sync takes the
+  old names away everywhere."
+
+A file is renamed where it is missing at its agreed path and another present path
+of the folder has its content, so it is one that the next sync proposes as moved
+(`GoneFile.Moved`), and it isn't among the missing ones. Where several paths have
+the content, the line names the one that was listed last, and the first by name
+among those.
 
 The lists come from `agreed_files`, the index and `peer_modes`
 (`deletions.Changed`), so they stand until a sync has settled the files. A file
 for which the sentence would be wrong is left out: one that was never agreed,
-so also a new one and a side file (3.6); a missing one whose content is at
-another present path; an offloaded one; an ignored name; one that any hub which
-agreed on it has as mutable; a database in use; and on a machine that receives
-syncs, every file. A machine without a row in `peer_modes` names the files
-without the second sentence. The index records each edit and each missing file
+so also a new one and a side file (3.6); an offloaded one; an ignored name; one
+that any hub which agreed on it has as mutable; a database in use; and on a
+machine that receives syncs, every file. A machine without a row in `peer_modes` names the files
+without the second sentence. A renamed file whose deletion was sent to the hub
+and never answered is not named. The index records each edit and each missing file
 at once, without a connection, and moves no file. The agent's index runs name no
 file.
 
@@ -1304,6 +1312,5 @@ Known limits:
 - Where the hub's history copy of a replaced original is damaged, a laptop
   keeps the original and its syncs end `partial`, also after a full index on
   the hub, until the laptop's file gets another name.
-- Not built: a line about the modes in `status`, lines about renamed files in
-  `index`, and an alarm or a way back for a file that was changed on the hub's
-  own disk.
+- Not built: a line about the modes in `status`, and an alarm or a way back for a
+  file that was changed on the hub's own disk.

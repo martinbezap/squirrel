@@ -294,8 +294,8 @@ func requireChanges(t *testing.T, m *machine, want deletions.Changes) {
 	}
 }
 
-// TestAnArchiveNamesWhatTheNextSyncBringsBack: the edited and the missing files
-// which the hub agreed on, and after that sync none.
+// TestAnArchiveNamesWhatTheNextSyncBringsBack: the edited, missing and renamed
+// files which the hub agreed on, and after that sync none.
 func TestAnArchiveNamesWhatTheNextSyncBringsBack(t *testing.T) {
 	f, laptop, _ := archivePair(t)
 	f.hub.vol.Mode.MutableNames = []string{"*.xmp"}
@@ -317,7 +317,8 @@ func TestAnArchiveNamesWhatTheNextSyncBringsBack(t *testing.T) {
 
 	laptop.index(t)
 
-	requireChanges(t, laptop, deletions.Changes{Edited: []string{"cat.jpg"}, Missing: []string{"bird.jpg"}, Heard: true})
+	requireChanges(t, laptop, deletions.Changes{Edited: []string{"cat.jpg"}, Missing: []string{"bird.jpg"},
+		Renamed: []deletions.Rename{{From: "fish.jpg", To: "shark.jpg"}}, Heard: true})
 	requireChanges(t, f.hub, deletions.Changes{})
 	row, err := laptop.store.GetByPath(context.Background(), laptop.volumeID(t), "bird.jpg")
 	if err != nil || row.Status != store.StatusMissing {
@@ -327,6 +328,39 @@ func TestAnArchiveNamesWhatTheNextSyncBringsBack(t *testing.T) {
 	laptop.index(t)
 	requireChanges(t, laptop, deletions.Changes{Heard: true})
 	laptop.requireNothing(t, "cat.db-journal")
+}
+
+// TestARenamedFileIsNamedWithThePathListedLast, the first by name among those. A
+// file under a mutable name isn't named.
+func TestARenamedFileIsNamedWithThePathListedLast(t *testing.T) {
+	f, laptop, _ := archivePair(t)
+	f.hub.vol.Mode.MutableNames = []string{"*.xmp"}
+	for rel, body := range map[string]string{"cat.jpg": "a cat", "0.jpg": "a cat", "cat.xmp": "rating 3"} {
+		laptop.write(t, rel, body)
+	}
+	laptop.syncs(t)
+	for from, to := range map[string]string{"cat.jpg": "b.jpg", "cat.xmp": "dog.xmp"} {
+		if err := os.Rename(laptop.path(from), laptop.path(to)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	laptop.write(t, "a.jpg", "a cat")
+	named := func(to string) {
+		t.Helper()
+		laptop.index(t)
+		requireChanges(t, laptop, deletions.Changes{Renamed: []deletions.Rename{{From: "cat.jpg", To: to}}, Heard: true})
+	}
+
+	named("a.jpg")
+	laptop.write(t, "trip/cat.jpg", "a cat")
+	named("trip/cat.jpg")
+
+	rep := laptop.syncs(t)
+
+	if slices.Sort(rep.Deletions.Sent); !slices.Equal(rep.Deletions.Sent, []string{"cat.jpg", "cat.xmp"}) {
+		t.Errorf("sent %q, want the two old names", rep.Deletions.Sent)
+	}
+	requireChanges(t, laptop, deletions.Changes{Heard: true})
 }
 
 // TestACopyInAHistoryBelowTheTopCountsForNoVanishedFile.

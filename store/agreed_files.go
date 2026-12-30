@@ -99,29 +99,29 @@ func (s *Store) ListUnagreedBelow(ctx context.Context, peer Peer, folder string,
 }
 
 // ChangedFile is a file which a peer agreed on and which is missing here now, or
-// has other content.
+// has other content. RenamedTo is, for a missing one, the present path which has
+// the agreed content: the last listed of several, and the first by name of those.
 type ChangedFile struct {
-	Path, Peer string
-	Missing    bool
+	Path, Peer, RenamedTo string
+	Missing               bool
 }
 
 // ListChangedSinceAgreed lists those files once for each peer which agreed on
-// them, by path. A missing file whose content is at another present path, as after
-// a rename, is left out.
+// them, by path.
 func (s *Store) ListChangedSinceAgreed(ctx context.Context, volumeID int64) ([]ChangedFile, error) {
 	files, err := queryRows(ctx, s.db, `
-		SELECT a.path, n.name, f.status = 'missing'
+		SELECT a.path, n.name, f.status = 'missing', CASE f.status WHEN 'missing' THEN IFNULL((
+			SELECT `+pathFromFolderAndName+` FROM `+fileFromJoin+`
+			WHERE c.blake3 = a.blake3 AND fo.volume_id = ?1 AND f.status = 'present' AND `+reservedSubtreeFilter+` AND `+outsideInnerHistory+`
+			ORDER BY f.status_changed_run_id DESC, 1 LIMIT 1), '') ELSE '' END
 		FROM `+fileFromJoin+` CROSS JOIN nodes n
 		JOIN agreed_files a ON a.peer_node_id = n.id AND a.volume_id = fo.volume_id AND a.path = `+pathFromFolderAndName+`
 		WHERE fo.volume_id = ?1 AND a.deleted = 0
-		  AND (f.status = 'present' AND c.blake3 != a.blake3
-		    OR f.status = 'missing' AND NOT EXISTS (
-		      SELECT 1 FROM `+fileFromJoin+`
-		      WHERE c.blake3 = a.blake3 AND fo.volume_id = ?1 AND f.status = 'present' AND `+reservedSubtreeFilter+` AND `+outsideInnerHistory+`))
+		  AND (f.status = 'present' AND c.blake3 != a.blake3 OR f.status = 'missing')
 		ORDER BY a.path`,
 		func(row rowScanner) (ChangedFile, error) {
 			var f ChangedFile
-			return f, row.Scan(&f.Path, &f.Peer, &f.Missing)
+			return f, row.Scan(&f.Path, &f.Peer, &f.Missing, &f.RenamedTo)
 		}, volumeID)
 	if err != nil {
 		return nil, fmt.Errorf("list the files changed since they were agreed: %w", err)
