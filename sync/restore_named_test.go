@@ -188,7 +188,7 @@ func TestRestoreBringsADeletedFileBackFromTheMirrorHistory(t *testing.T) {
 	}
 }
 
-func TestRestoreOfAFolderWithOnlyDeletedFilesWritesNothing(t *testing.T) {
+func TestRestoreOfAFolderBringsBackItsMissingFiles(t *testing.T) {
 	for name, setup := range namedCases() {
 		if name == "mirror without index rows" {
 			continue
@@ -198,18 +198,11 @@ func TestRestoreOfAFolderWithOnlyDeletedFilesWritesNothing(t *testing.T) {
 			c.deleteAndIndex(t, "dir/b.txt", "dir/sub/c.txt")
 			target := t.TempDir()
 
-			rep, err := c.restore(t, RestoreOptions{ToPath: target, Paths: []string{"a.txt", "dir"}})
+			rep, err := c.restore(t, RestoreOptions{ToPath: target, Paths: []string{"dir"}})
 
-			if err == nil || len(rep.Transfer.FailedFiles) != 1 {
-				t.Fatalf("restore = (%+v, %v), want it refused", rep.Transfer, err)
-			}
-			for _, want := range []string{`at "dir",`, "if it is a folder whose files were deleted, name each file to bring it back"} {
-				if got := rep.Transfer.FailedFiles[0].Message; !strings.Contains(got, want) {
-					t.Errorf("message = %q, want %q in it", got, want)
-				}
-			}
-			if got := contentsUnder(t, target); len(got) > 0 {
-				t.Errorf("the refused restore wrote %q", got)
+			want := map[string]string{"dir/b.txt": "beta", "dir/sub/c.txt": "gamma"}
+			if got := contentsUnder(t, target); err != nil || !maps.Equal(got, want) {
+				t.Errorf("restore = (%+v, %v) wrote %q, want %q", rep.Transfer, err, got, want)
 			}
 		})
 	}

@@ -240,3 +240,55 @@ func TestARestoreWithAnOlderIndexBringsNoDeletedFile(t *testing.T) {
 	}
 	again.requireNothing(t, "cat.jpg")
 }
+
+// TestAFolderWhoseDeletionsWaitComesBackByItsName, also where other files of it
+// are still there. A log beside a database, which SQLite removes when it closes,
+// comes back by its own name alone.
+func TestAFolderWhoseDeletionsWaitComesBackByItsName(t *testing.T) {
+	trip := map[string]string{"trip/a.jpg": "from the trip", "trip/day/b.jpg": "a day of it", "trip/kept.jpg": "kept"}
+	f, laptop, _ := pair(t)
+	for rel, body := range trip {
+		laptop.write(t, rel, body)
+	}
+	laptop.syncs(t)
+	f.hub.adds(t, "trip/notes.db-wal", "of an older state")
+	laptop.adds(t, "trip/notes.db-wal", "of an older state")
+	for _, rel := range []string{"trip/a.jpg", "trip/day/b.jpg", "trip/notes.db-wal"} {
+		laptop.remove(t, rel)
+	}
+	laptop.index(t)
+
+	rep, err := laptop.restores(t, RestoreOptions{}, "trip")
+
+	if err != nil || rep.Transfer.Transferred != 2 || len(rep.Warnings) != 0 {
+		t.Fatalf("restore = %+v, warnings %q, %v, want the two which are gone", rep.Transfer, rep.Warnings, err)
+	}
+	want := map[string]string{"plan.txt": "plan"}
+	for rel, body := range trip {
+		want[rel] = body
+	}
+	laptop.requireFiles(t, want)
+}
+
+// TestARestoreWithoutANameSaysWhatIsMissing and how to bring it back.
+func TestARestoreWithoutANameSaysWhatIsMissing(t *testing.T) {
+	_, laptop, _ := pair(t)
+	laptop.write(t, "trip/a.jpg", "from the trip")
+	laptop.write(t, "trip/b.jpg", "more of it")
+	laptop.syncs(t)
+	laptop.remove(t, "trip/a.jpg")
+	laptop.remove(t, "trip/b.jpg")
+	laptop.index(t)
+
+	rep, err := laptop.restores(t, RestoreOptions{})
+
+	if err != nil || len(rep.Warnings) != 1 {
+		t.Fatalf("restore = %+v, warnings %q, %v, want one warning", rep.Transfer, rep.Warnings, err)
+	}
+	for _, want := range []string{`2 file(s)`, "file(s) as missing", "leaves them out", "`squirrel restore pics <path> --from hub`"} {
+		if !strings.Contains(rep.Warnings[0], want) {
+			t.Errorf("warning = %q, want %q in it", rep.Warnings[0], want)
+		}
+	}
+	laptop.requireNothing(t, "trip/a.jpg")
+}

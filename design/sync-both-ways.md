@@ -761,8 +761,11 @@ hub's history. A copy there that is damaged or gone fails the file.
   lists no present file at or below it: a deleted file, or a folder that is gone
   as a whole. A file with an ignored name counts for nothing. In any other folder they stay
   deleted, and the report counts them. So a restore of a folder after a disk
-  failure brings back nothing that was ever deleted from it. A restore without a
-  path, or of `.`, takes none.
+  failure brings back nothing that was deleted and synced from it. A restore
+  without a path, or of `.`, takes none.
+- A named folder also takes the files below it that the index records as
+  `missing`, apart from the side files of a database. A restore from a machine
+  without a path counts those and leaves them.
 - A machine that never had the file has no mark that a file at the path would end
   (2.3). So before the restore places such a file, it sets the agreement of the
   path to deleted, for the machine asked and for each that the folder syncs to.
@@ -1167,11 +1170,12 @@ Known limits:
   as offloaded, and `restore` brings it back from the hub's history. A new path with the same content is named in every report and
   not fetched.
 - A machine that once received a push is a keeper for good.
-- A folder that is gone from the hub comes back by its name. One that is only
-  deleted on a laptop whose sync has not run yet is still on the hub: name each
-  file, or sync first and then name the folder.
-- From a destination, a deleted file comes back only to a machine that had it, and
-  only by its own name.
+- A file that is `missing` on a machine comes back when it or a folder above it
+  is named, also while its deletion waits. A machine that syncs to no other keeps
+  every deletion as `missing`, so there a named folder brings back all that was
+  ever deleted below it.
+- From a destination, a deletion that was passed on comes back only to a machine
+  that had the file, and only by its own name.
 
 ## 14. Left out
 

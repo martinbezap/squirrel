@@ -180,11 +180,11 @@ func (pr *peerRestore) selectFiles(ctx context.Context, rep *Report, listed []li
 		}
 		return pr.addDeleted(rep, wanted, listed), namedNothing(pr.run.named)
 	}
-	wanted, at, err := pr.selectIndexed(ctx)
+	wanted, at, missing, err := pr.selectIndexed(ctx)
 	if err != nil {
 		return nil, err
 	}
-	var leftOut, otherContent []string
+	var leftOut, otherContent, stay []string
 	for _, f := range listed {
 		i, indexed := at[f.rel]
 		if !indexed && pr.leavesIgnored(f.rel) || !pr.run.named.Covers(f.rel) || indexed && bytes.Equal(f.digest, wanted[i].digest) {
@@ -203,6 +203,8 @@ func (pr *peerRestore) selectFiles(ctx context.Context, rep *Report, listed []li
 		case lost || pr.run.named.Names(f.rel):
 			pr.run.named.Takes(f.rel)
 			wanted = append(wanted, f.peerFile)
+		case missing[f.rel]:
+			stay = append(stay, f.rel)
 		default:
 			leftOut = append(leftOut, f.rel)
 		}
@@ -215,6 +217,8 @@ func (pr *peerRestore) selectFiles(ctx context.Context, rep *Report, listed []li
 	for _, row := range gone {
 		wanted = append(wanted, peerFile{rel: row.Path, digest: row.Blake3, size: row.SizeBytes, mtimeNs: row.MtimeNs})
 	}
+	warnFiles(rep, stay, "this index records %[2]d file(s) as missing, such as %[3]s, and a restore without a name leaves them out: "+
+		"to bring them back, name them or their folder, as in `squirrel restore "+pr.vol.Name+" <path> --from %[1]s`")
 	warnFiles(rep, leftOut, "%s holds %d file(s) of this folder that this index doesn't have, such as %s: "+
 		"they were deleted or renamed here, or came from another machine. They are left out. Of these, the next sync with %[1]s brings each file that this index never listed; copy any other you want from its disk")
 	warnFiles(rep, otherContent, "%s holds other content at %d path(s) of this folder, such as %s: "+
@@ -222,22 +226,24 @@ func (pr *peerRestore) selectFiles(ctx context.Context, rep *Report, listed []li
 	return wanted, namedNothing(pr.run.named)
 }
 
-// selectIndexed picks what the index has as present or offloaded, and says where in
-// wanted each path is.
-func (pr *peerRestore) selectIndexed(ctx context.Context) (wanted []peerFile, at map[string]int, err error) {
+// selectIndexed picks what the index has as present or offloaded, or as missing
+// below a named folder, and says where in wanted each path is. missing are the
+// paths recorded as missing which the restore doesn't name.
+func (pr *peerRestore) selectIndexed(ctx context.Context) (wanted []peerFile, at map[string]int, missing map[string]bool, err error) {
 	rows, err := pr.store.ListRestorableContent(ctx, pr.run.volID)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
+	below, missing, err := missingFiles(ctx, pr.store, pr.run.volID, pr.run.named)
 	at = make(map[string]int, len(rows))
-	for _, r := range rows {
+	for _, r := range append(rows, below...) {
 		if !pr.run.named.Takes(r.Path) || r.Status == store.StatusPresent && pr.leavesIgnored(r.Path) {
 			continue
 		}
 		at[r.Path] = len(wanted)
 		wanted = append(wanted, peerFile{rel: r.Path, digest: r.Blake3, size: r.SizeBytes, mtimeNs: r.MtimeNs})
 	}
-	return wanted, at, nil
+	return wanted, at, missing, err
 }
 
 // leavesIgnored reports whether rel has an ignored name, or is a -wal or -shm

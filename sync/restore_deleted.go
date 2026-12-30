@@ -3,12 +3,32 @@ package sync
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/mbertschler/squirrel/pathselect"
+	"github.com/mbertschler/squirrel/sqlitefiles"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
 )
+
+// missingFiles returns the files which an index run has marked missing below a
+// named folder, for the restore to take, and the paths of the other missing ones.
+// The side files of a database are in neither.
+func missingFiles(ctx context.Context, s *store.Store, volumeID int64, named pathselect.Selection) (below []store.PathDelta, others map[string]bool, err error) {
+	live, err := s.LoadVolumeIndex(ctx, volumeID)
+	others = map[string]bool{}
+	for _, rel := range slices.Sorted(maps.Keys(live)) {
+		switch f := live[rel]; {
+		case f.Status != store.StatusMissing || named.Names(rel) || sqlitefiles.SideFile(rel, live):
+		case named.Narrowed() && named.Takes(rel):
+			below = append(below, store.PathDelta{Path: rel, ContentID: f.ContentID, Blake3: f.Blake3, SizeBytes: f.SizeBytes, MtimeNs: f.MtimeNs})
+		default:
+			others[rel] = true
+		}
+	}
+	return below, others, err
+}
 
 // deletedFilesOf checks the deleted files that the machine named peer listed.
 func deletedFilesOf(peer string, entries []syncproto.DeletedFile) ([]peerFile, error) {
