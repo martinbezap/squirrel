@@ -79,18 +79,26 @@ it still has that version, in its history or at another name, as after
 [a new version](#a-new-version-of-a-file-in-an-archive). Without that answer the file
 here stays as it is, and the report says why.
 
-Change an archived file on a laptop, not on the hub. Where the hub's file was changed on
-its own disk, the hub has lost the original there, and no sync brings it back. To end that,
-give the changed file another name on the hub and index there. For `cat.jpg` in the volume
-`pictures`:
+Change an archived file on a laptop, not on the hub. Where a file was changed on the
+hub's own disk, the next sync of a laptop which has the original puts it back there, once
+an index run on the hub has seen the change. The changed version is kept beside it under
+the hub's name, and the report says so:
 
-```sh
-mv -n ~/pictures/cat.jpg ~/pictures/"cat changed on the hub.jpg" && squirrel index pictures
+```
+  cat.jpg was changed on nas itself. The original is back there, and that version is kept as cat (edited on nas, 31 December).jpg
 ```
 
-The next sync of a laptop which still has the original puts it back under `cat.jpg`. Where
-a sync still says that the file here stays, as where the hub's history copy of a replaced
-original is damaged, give your own copy of the original another name.
+Every machine that syncs with the hub then gets the original under `cat.jpg` and the
+changed version beside it.
+
+- A laptop which edited the file too keeps its own version as one more file.
+- Where no laptop has the original, the changed version keeps the name.
+- A version which a laptop took between two changes on the hub is kept beside the original.
+- A file which a program on the hub has open as a
+  [database](#a-database-that-a-program-has-open) stays while it is open.
+
+Where a sync says that the file here stays, as where the hub's copy of a replaced original
+is damaged, run `squirrel index` on the hub.
 
 ## New files and edits come here first
 
@@ -202,7 +210,9 @@ In a mutable folder an edit replaces the version it was made from. For that, eac
 every file which version it and the hub last both had. When this machine sends a version
 that the hub had there before and has replaced since, the hub leaves its file alone. The
 report names the file as `behind`, the run ends **partial**, and the next sync brings the
-hub's version.
+hub's version. In an archive that holds while the hub still has your version somewhere.
+Where it has it nowhere, the original [returns](#an-edit-in-an-archive), or your version is
+kept beside the hub's.
 
 - **To go back to an earlier version** in a mutable folder, put it at its name and sync.
   It replaces the later one if this machine had that one, as with any edit.
@@ -288,8 +298,8 @@ Close such programs before you sync by hand, because a sync can't notice every o
 - **A program that is idle, on a database without a `-wal` file**, isn't noticed
   either. The new version takes the name, and the program's next save fails with an
   error such as `attempt to write a readonly database`.
-- **The hub doesn't look at its own disk.** A sync from a laptop replaces a database
-  there, also while a program on the hub has it open.
+- **A database in use on the hub** can be replaced: a sync from a laptop takes its place
+  also while a program on the hub has it open.
 
 ## Deleted files
 

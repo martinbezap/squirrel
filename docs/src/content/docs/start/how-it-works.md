@@ -286,7 +286,8 @@ This is the largest part of Squirrel, because it brings its own tasks:
 [mode](/squirrel/guides/peer-sync/#archive-and-mutable-folders) lets them: an archive keeps
 every file until `squirrel delete`. A sync to a hub first brings the
 hub's, then sends this machine's. So all machines that sync a volume with one
-hub end up with the same files. An old copy never replaces a newer edit. The hub keeps
+hub end up with the same files. In a mutable folder an old copy never replaces a newer
+edit. The hub keeps
 [each deleted file](/squirrel/guides/peer-sync/#deleted-files) in its history, and its
 backups get [every old version](/squirrel/reference/on-disk-layout/#the-history-goes-to-the-backups). Only one of
 two machines starts the syncs. To set one up, see
