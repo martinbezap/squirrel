@@ -346,7 +346,9 @@ The original waits in `.squirrel-history` here
 [like any replaced version](#where-the-replaced-version-goes), and leaves this machine only
 once the hub has it. The hub keeps it for good. A laptop which had
 [offloaded](/squirrel/guides/offloading/) the original has neither version on its disk
-afterwards: `squirrel restore pictures cat.jpg --from hub` brings the new one.
+afterwards. To get the new one there, run `squirrel restore pictures cat.jpg --from hub`,
+which brings the old one back, then `squirrel index pictures` and `squirrel sync pictures`,
+which replace it with the new one.
 
 A command that was killed leaves its run `running`, and the volume's index runs and syncs
 wait until you end it with `squirrel runs fail <id>`, or until the agent starts again:

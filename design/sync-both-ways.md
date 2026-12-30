@@ -126,9 +126,9 @@ One row, a **mark**, says: the file at `path` was deleted on purpose, and this
 machine had this content there. Every machine has the table.
 
 - A mark is written only by a deletion (3.1, 3.2, 3.5, and `squirrel delete`,
-  4.1), and for a file which a replacement takes away (15.2). A laptop writes it in the
-  transaction that takes the path's live row out. The hub writes it once the file is
-  in its history. After a cut in between, the next deletion finds the content in the
+  4.1), and for a file which a replacement takes away (15.2). A laptop writes it
+  in the transaction that takes the path's live row out. The hub writes it once
+  the file is in its history. After a cut in between, the next deletion finds the content in the
   history and writes the mark then.
 - A mark is removed in the transaction that makes a row live at the path
   again (`store.Upsert`, `store.RecordArrival`) or in which the fetch puts a
@@ -1243,7 +1243,8 @@ keeper. Nothing else goes away.
   laptop gets it back from there.
 - **The original is offloaded** on another laptop: it stays offloaded, and the
   edited version leaves that laptop's folder with its old name. `squirrel
-  restore` of the file brings the new version.
+  restore` of the file brings the old one back, and an index run and a sync then
+  replace it with the new one.
 - **Two hubs with different modes:** a machine which fetches a replaced file
   from the mutable one marks nothing. Where it syncs to the archive one before
   the machine that replaced does, the archive one keeps both.

@@ -803,9 +803,10 @@ hub moves each that still has this content to its history, and one
 [`squirrel sync`](#squirrel-sync), with its report, then removes them here. A file
 that is gone from this disk is deleted too. A file stays, with the reason, when
 the hub has other content there or none, as for a new file that no sync has sent
-yet, or when it is offloaded here or has changed here since the last index run. Without the hub nothing changes. Where the
-volume syncs to two machines and one can't be reached, the output says which one
-deleted, and the next sync with the other passes the deletion on.
+yet, or when it is offloaded here or has changed here since the last index run.
+Without the hub nothing changes. Where the volume syncs to two machines and one
+can't be reached, the output says which one deleted, and the next sync with the
+other passes the deletion on.
 
 A volume that no machine syncs, either way, needs no command: delete the files as
 usual.
