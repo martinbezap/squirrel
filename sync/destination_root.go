@@ -123,7 +123,7 @@ func (h *destinationRoot) clearFinishedStaging(ctx context.Context, rep *Report,
 	}
 	names := entryNames(runs)
 	for _, e := range runs {
-		if e.name == markerStagingBase || e.name == rootMarkerStagingBase || isFoldProbe(e.name) || appleDouble(e.name, names) {
+		if e.name == markerStagingBase || e.name == rootMarkerStagingBase || isFoldProbe(e.name) || isViewProbe(path.Join(dir, e.name)) || appleDouble(e.name, names) {
 			continue
 		}
 		runID, ok := stagingRunID(e)

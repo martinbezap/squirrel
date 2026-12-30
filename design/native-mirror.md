@@ -184,7 +184,10 @@ This rule is shared by all three layouts:
    after a layout switch the records of the old layout are ones the new layout
    never looks for. The checksums stay, so one verify pass over the right root
    confirms the copies again: read back on a `local` disk, hashed by the
-   server's command on a packed sftp destination.
+   server's command on an encrypted sftp destination or an sftp mirror, and read
+   back over sftp where that command gives no answer. A real push of a mirror
+   over an encrypted root, which the root's `.squirrel-naming` refuses before
+   this step, clears the same.
 
 A probe that fails, for the evidence or for the root's emptiness, fails the run
 with its error instead: it can't tell either way, so it neither refuses nor
@@ -276,6 +279,13 @@ type transport interface {
 	// the entries of dirs, are on stable storage. dirs names directories an
 	// earlier process may have changed, which the caller is about to rely on.
 	Flush(ctx context.Context, dirs ...string) error
+	// ServerHash is the hash the server computes over the file at name, or
+	// errNoServerHash: a local disk has none, and nor has a server that runs
+	// no programs.
+	ServerHash(ctx context.Context, name string) (remoteChecksum, error)
+	// HashFiles is the SHA-256 the server computes over each of names, size
+	// bytes together. Names it gets no answer for are missing from the map.
+	HashFiles(ctx context.Context, names []string, size int64) (map[string]string, error)
 	Close() error
 }
 ```
@@ -302,7 +312,9 @@ type transport interface {
     it is written to `.squirrel-staging/volume-marker` and renamed onto
     `.squirrel-volume`, and a stale staged copy may be removed;
   - for a mirror push holding a run, `Remove` of the name probe,
-    `.squirrel-staging/fold-probe-é` (see "Names the destination folds").
+    `.squirrel-staging/fold-probe-é` (see "Names the destination folds");
+  - `Remove` of a view probe, `.squirrel-staging/view-probe-<hex>`, which a
+    verify pass of an sftp mirror writes (section 5).
 
   So the marker and the ride-along snapshot land whole or not at all, like
   every path: a write that fails halfway leaves its partial copy in staging,
@@ -400,15 +412,18 @@ type transport interface {
     whose last element is a lowercase hex artifact name: an object or pack,
     or its staged copy `<volume>/.squirrel-staging/run-<id>/<hex>` (volume
     names hold only letters, digits, `_` and `-`). A root holding anything
-    beyond letters, digits, `.`, `_`, `-` and `/` is never hashed on the
-    server, and a relative one is passed as `./<root>` so it never reads as
-    an option.
+    beyond letters, digits, `.`, `_`, `-` and `/` never goes on this command
+    line, and a relative one is passed as `./<root>` so it never reads as an
+    option. A mirror's `xargs` command takes names on its input, so it serves
+    any root.
   - The transport probes for the command once per session, and a push opens
     one session: it hashes a known input on the server and compares. The leaf
     must be a regular file, so the command never follows a symlink. On a
     server that runs no programs, like the cloudbox shape, or whose command
     computes something else, fingerprints stay pending, as today.
-  - Mirror paths are user filenames, so they never go on a command line.
+  - Mirror paths are user filenames, so they never go on a command line. A
+    verify pass of a mirror sends them on the input of one fixed command,
+    `xargs -0 sha256sum`, NUL-terminated (section 5).
 
 ## 4. The mirror layout
 
@@ -425,6 +440,7 @@ The tree keeps the shape it has today and gains two reserved entries:
   .squirrel-index/index-…-run-7.db       # ride-along index snapshot
   .squirrel-staging/                     # in-flight writes, squirrel-owned
   .squirrel-staging/fold-probe-é         # name probe, removed within the push
+  .squirrel-staging/view-probe-<hex>     # sftp view probe, removed by its pass
 ```
 
 `.squirrel-staging` joins the reserved names in `reservedSubtreeFilter`,
@@ -572,9 +588,9 @@ out of the batch, and the others go on.
    hash covers exactly the bytes sent, which closes the re-hash-then-read gap
    noted on the rclone artifact store's `put`. The batch's staged files are
    then flushed.
-3. **Read back**, on a local disk: every staged file is read in full, past
-   the cache, through BLAKE3 (section 5). A mismatch fails the path before it
-   touches the live tree.
+3. **Check the staged file** (section 5): a local disk reads every one in
+   full, past the cache, through BLAKE3; an sftp server hashes it with its
+   hash command. A mismatch fails the path before it touches the live tree.
 4. **Displace.** First any parent of a path that isn't a directory (a
    file↔directory swap, a symlink) is displaced the same way, once per
    directory, in path order. Then, for each path, if `Lstat` finds an entry
@@ -788,10 +804,9 @@ injected crash, since it holds at every point of a push.
 
 ## 5. Evidence and verification (reverses #216)
 
-Until this step, a native mirror push advances its vector as `presence+size`.
-Every fingerprint stays pending, so the mirror still can't gate offload.
-That's the same as today, only the method name changes. This step changes it
-for local mirrors.
+Before this step, a native mirror push advanced its vector as `presence+size`
+and left every fingerprint pending. This step changed that for local mirrors,
+and since 2026-12-30 for sftp mirrors too.
 
 - **Read-back at write time, on local disks.** Once a batch's staged files
   are flushed to stable storage, squirrel re-reads each one in full and
@@ -812,26 +827,57 @@ for local mirrors.
   existing path, which requires a verify cadence or a per-content
   fingerprint. Migration v33 indexes `remote_paths` by content for those
   per-content reads.
-- **sftp mirrors stay non-gating.** An sftp push skips read-back, and mirror
-  paths never go on a server command line, so their fingerprints stay
-  pending.
+- **sftp mirrors prove by a hash the server computes.** The row records
+  `checksum_algo = sha256`, so `offload` needs no new kind of proof: it asks
+  the same columns as for a disk.
+  - The push computes SHA-256 beside BLAKE3 over the bytes it sends. After the
+    batch's flush one command, `xargs -0 sha256sum`, is asked about all its
+    staged files, and an answer equal to the SHA-256 sent records the
+    fingerprint and the time.
+    - A staged file the command gives another digest for is read back, and the
+      read decides, as in a verify pass: the content sent earns the
+      fingerprint, and other bytes fail the path.
+    - A staged file without an answer goes to `ServerHash`, where another hash
+      fails the path.
+    - A failed path displaces and replaces nothing.
+    - A server that gives no hash leaves the row without a fingerprint; the
+      push succeeds and warns, and a verify pass proves the copy later. A
+      server without a hash command is asked about no further single file. A
+      name or root the command line may not carry costs only its own file.
+  - A hash command that answers nothing for the stall limit counts as no hash,
+    and the push asks for no further one. A stalled upload or flush fails the
+    push.
+  - No setting chooses the command: a mirror always runs `sha256sum`.
 - **Cost.** Read-back is a safety property, so it's always on for local
   disks. Every written byte is read once more: about 2 ms for a 230 KB file
   on the testbed's exFAT image, a tenth of what a push per file cost before
   flushes were batched (section 8).
+  On sftp the hash at write time runs on the server, and a verify pass
+  downloads each copy without a fingerprint: the first pass over a mirror an
+  older squirrel wrote reads the whole of it once. Without `xargs`, every later
+  pass downloads a tenth.
 - **Verify pass for mirrors.** `verify_every` becomes valid on native mirrors.
-  Each pass checks the stored copies in two ways:
+  Each pass checks the stored copies in three ways:
   - It checks the size and mtime of every `live` and `displaced` row with
     `Lstat`. Both states count as stored content, so both are checked. This is
     cheap and catches deletion, truncation and replacement.
-  - On local mirrors, it re-hashes every row without a `verified_at_ns`, and
-    of the others a slice, oldest `verified_at_ns` first, until the slice covers
-    a tenth of the bytes the destination holds (`mirrorRereadShare`,
+  - On sftp, it has the server hash every copy with a recorded SHA-256, on
+    every pass, as on encrypted destinations (below).
+  - It reads back a slice of the copies no server hash spoke for, which on a
+    local disk are all of them: every row without a `verified_at_ns`, and of
+    the others the least recently verified first, until the slice covers a
+    tenth of the bytes of those copies (`mirrorRereadShare`,
     `sync/verify_mirror.go`), and always at least one row. So every byte is
-    re-read within about ten passes, and a copy that can't be read takes nothing
-    from the slice. Kopia's `verify_files_percent` is the precedent for sampled
-    read-back.
+    re-read within about ten passes, and a copy that can't be read takes
+    nothing from the slice. Kopia's `verify_files_percent` is the precedent
+    for sampled read-back.
 
+  A read computes BLAKE3 and SHA-256 together. BLAKE3 is compared with the
+  content's, or with the row's where the row records BLAKE3. A match stamps
+  the row: it keeps a BLAKE3 fingerprint, and otherwise earns SHA-256 on sftp.
+  So a pass proves what an older squirrel wrote without a new upload, and a
+  row proves its file whether the destination is a disk or an sftp server
+  today.
   A pass first reads every volume's `.squirrel-volume` through the transport
   and fails, marking nothing, when one is missing or names another volume: an
   unmounted disk or an emptied share must not read as every copy gone.
@@ -857,15 +903,12 @@ for local mirrors.
   volume with `lost` rows. A volume with `lost` rows alone may have left the
   mirror with its folder, so without its marker its copies stay `lost` and
   unread. A copy with its recorded size and mtime is taken back as `live`, or
-  `displaced` in history:
+  `displaced` in history.
 
-  - a local mirror reads it in the same pass, outside the rotating tenth, and
-    takes it only when its BLAKE3 matches, with a fresh `verified_at_ns`;
-  - an sftp mirror takes it by size and mtime, without a `verified_at_ns`. It
-    never gates offload, and size and mtime are all a pass checks there, so the
-    copy counts for as much as before its loss. A row with a recorded
-    fingerprint stays `lost` there: a local read earned it, and a later read may
-    have found damage behind the same size and mtime.
+  The pass reads it in the same pass, outside the rotating tenth, and takes it
+  only when its content matches, with a fresh `verified_at_ns`. A later read
+  may have found damage behind the same size and mtime, so those alone take
+  nothing back.
 
   A pass or a push whose run has ended takes nothing back (tested). Such a push
   moves a returned copy it is about to overwrite into history as bytes it did
@@ -928,13 +971,111 @@ for local mirrors.
   `fingerprint-verified` upgrade, as it does for the content layouts.
   `squirrel verify` reaches the mirror through its transport, without rclone.
 - **Documents amended in the same PR:**
-  - `CanEverGateOffload` becomes true for native local mirrors, and
-    `offload_requires` accepts them. sftp mirrors keep refusing, and the
-    refusal names the reason;
+  - `offload_requires` accepts native mirrors;
   - reference-setup.md's "Offload gate" paragraph;
   - guides/offloading.md and layouts/mirror.md;
   - the F21 entry in friction-log.md;
   - SAFETY-AUDIT.md.
+
+### What a hash from an sftp server proves
+
+The server's answer can only confirm a copy. A verify pass runs one fixed
+command, `xargs -0 sha256sum`, with the names of up to 64 files or 256 MB on
+its input, NUL-terminated, each absolute or starting with `./` so none reads as
+an option. A copy counts as checked only when one complete line, ended by a
+line break, holds 64 hex digits, two spaces (or a space and `*`) and exactly
+the name sent, with the recorded digest.
+
+- Another digest has the pass read the copy back, and the read decides whether
+  it is lost.
+- No answer, or two different ones, leaves the copy to the read-back slice. A
+  failed command, an exit code, cut-off output and a missing file end no pass
+  and prove nothing; lines printed before a failure still count.
+- A name with a backslash, a line feed or a carriage return is never sent, only
+  read back: `sha256sum` escapes such names in some versions, and a name with a
+  line break could print the answer line of another file.
+
+**The commands may see other folders than sftp does**, as behind a `chroot` for
+sftp alone. The path squirrel sends then names another file, and an old copy of
+the mirror lying there would answer for the real one. So before a pass trusts a
+volume's answers, it writes 32 random bytes to
+`<volume>/.squirrel-staging/view-probe-<hex>` over sftp, has the command hash
+that name, and removes the file. A pass that is killed leaves it behind, 32
+bytes that nothing removes. Without the right hash, the volume's copies
+are read back. That also covers a server without `xargs` or `sha256sum`, one
+that runs nothing, and one whose answers are nonsense. A push needs no probe:
+the staged name holds the run's number and the path's key, so a stale copy
+elsewhere has no file under it, and another hash than that of the sent bytes
+has the push read the staged file or fail the path.
+
+**The hash is computed over the staged file, the proof is about the final
+name.** Between the two lies the rename. The staged file sits under the run's
+own directory, which the name guard lets no other run touch, and the rename
+moves the file without copying it. Only something on the server other than
+squirrel could change it there, which is the same window a local disk has
+between its read-back and the rename. What covers it afterwards:
+
+- `offload` looks at the size and mtime of the final name right before it frees
+  a file, so a file replaced or truncated since keeps the source;
+- a change that keeps both is found by the next verify pass, which hashes the
+  final name: every pass with a working command, within about ten passes
+  without.
+
+So a second hash is needed only where the bytes under the final name are not
+the ones hashed: after a loss, where the take-back reads the final name. A push
+hashes once.
+
+**What a server hash can't tell** is whether the bytes came from the disk or
+from the server's memory: squirrel drops its own cache before a local
+read-back, and has no such hand on a server. The flush before the hash makes
+the bytes durable on a server with `fsync@openssh.com`, but a sector that rots
+under a cached page is found only once the page is gone. A server that answers
+`sha256sum` from hashes it stored at upload would confirm a damaged file, and
+no probe can tell it apart. A read-back over sftp has the same memory between
+it and the disk.
+
+**Three limits stay over sftp**, listed in the offloading guide under "A
+required destination is looked at". They stay for these reasons:
+
+- **Times.** The protocol carries whole seconds, and a look reads no content.
+- **The view probe.** It is written into staging, so it answers for the volume's
+  folder. A probe in every directory would write into the user's own tree.
+- **Flushing.** The protocol has no flush of its own, and refusing every server
+  without `fsync@openssh.com` would shut out servers that take and hash files.
+
+### A destination inside the folder
+
+A copy inside the folder it came from is no second copy, and can be the only
+copy: a root moved to the directory above the folder makes the mirror's folder
+the source folder. `offload` fails its look at such a destination
+(`sync/look.go`). A local disk is compared directory by directory, up to the top
+of the filesystem. An sftp server can't be: it may be the same disk seen another
+way. So before the look, offload makes an empty folder of one random name beside
+each file and one in the top of the source folder, as it does when it asks a
+machine (`volmark.ProbePrefix`, `offload/machines.go`). The look takes each
+counted copy's directory and every directory above it, up to `/`, and asks for
+that name there, each directory once per look. Below the root it goes by the
+names: the look has just found the copy there, and that refuses a symlink
+anywhere below the root. From the root upward it goes by the server's
+`RealPath` of the root, asked once per look, so a directory costs one round
+trip.
+
+- Finding it fails the look: the destination is the folder or lies inside it.
+- Only "does not exist" counts as not there. Any other error fails the look, and
+  so does a symlink left in the root's real path, since the directories above
+  its target would go unasked. OpenSSH resolves symlinks in `RealPath`, and a directory
+  that can be traversed answers for a missing name even when it can't be listed,
+  so an ordinary server is never refused for either.
+- A folder that can't be made keeps its file, and one in the top of the source
+  folder that can't be made keeps every file: without it, a destination inside
+  the folder would go unnoticed.
+- A server that shows only a part of a disk hides the directories above that
+  part. A copy that is the source file itself is still found, by the folder
+  beside the file.
+
+An encrypted destination whose root is the directory above the folder holds its
+objects and packs outside the folder, as files of their own, and frees them on a
+local disk and over sftp alike.
 
 ### The content layouts on the transport
 
@@ -1221,12 +1362,16 @@ Decided on 2026-09-23:
 
 1. **Offload gating on sftp.** Content-addressed and packed sftp destinations
    gate through the optional server hash command (section 3), as they do
-   through rclone today. sftp mirrors stay non-gating, and so does any server
-   that runs no programs.
+   through rclone today; on a server that runs no programs they stay
+   non-gating.
+   Revised on 2026-12-30: sftp mirrors gate too, through that command or a
+   read-back over sftp, which needs no command (section 5).
 2. **Host keys.** They are always verified against `known_hosts_file`, or
    against `~/.ssh/known_hosts` when that's unset. Unknown hosts are refused.
    Configs that relied on rclone accepting any key must pin it first.
-3. **Read-back** runs on local disks only (section 5).
+3. **Read-back** at write time runs on local disks only (section 5). Revised
+   on 2026-12-30: a verify pass of an sftp mirror reads back the copies no
+   server hash speaks for.
 4. **Existing mirror trees aren't adopted.** The watermark rule refuses an
    rclone-era mirror: the tree isn't empty, and its runs left no receipts.
    An index that never synced there is refused too, by the first-push gate

@@ -1030,6 +1030,9 @@ streams, reads each copy back through BLAKE3 before committing it, and
 `squirrel verify` re-checks its copies, so a local mirror may gate offload
 again. rclone mirrors and native sftp mirrors still may not.
 
+*Since: rclone is gone, and a native sftp mirror may gate offload: its copies
+are proven by a hash the server computes, or by a read-back.*
+
 **Issue:** `sync: surface --shallow trade-off in logs and persist it on the runs row`
 → tracked in [#79](https://github.com/mbertschler/squirrel/issues/79),
 fixed in [#82](https://github.com/mbertschler/squirrel/pull/82)
