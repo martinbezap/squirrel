@@ -25,6 +25,8 @@ type play struct {
 	machines []*machine
 	// written are the contents made so far.
 	written []string
+	// backups install an earlier index of a machine again.
+	backups map[*machine]func()
 	log     []string
 }
 
@@ -32,7 +34,7 @@ var playedPaths = []string{"plan.txt", "trips/a.txt", "trips/b.txt"}
 
 func newPlay(t *testing.T, seed uint64) *play {
 	f := newFleet(t)
-	p := &play{fleet: f, random: rand.New(rand.NewPCG(seed, 76)), machines: []*machine{f.hub}}
+	p := &play{fleet: f, random: rand.New(rand.NewPCG(seed, 76)), machines: []*machine{f.hub}, backups: map[*machine]func(){}}
 	for _, name := range []string{"laptop", "desktop", "tablet"} {
 		p.machines = append(p.machines, newMachine(t, f, name))
 	}
@@ -127,9 +129,29 @@ func (p *play) scan(t *testing.T, m *machine, shallow bool) {
 	p.note("%s: scan, shallow: %v, %v", p.name(m), shallow, err)
 }
 
+// backUp copies the machine's index, or installs the copy it has.
+func (p *play) backUp(t *testing.T, m *machine) {
+	t.Helper()
+	goesBack, has := p.backups[m]
+	p.note("%s: backup of the index, installed: %v", p.name(m), has)
+	if !has {
+		p.backups[m] = m.backUp(t)
+		return
+	}
+	goesBack()
+	delete(p.backups, m)
+	if m == p.hub {
+		p.serve(t)
+	}
+}
+
 func (p *play) step(t *testing.T) {
 	t.Helper()
 	m := p.machines[p.random.IntN(len(p.machines))]
+	if p.random.IntN(20) == 0 {
+		p.backUp(t, m)
+		return
+	}
 	switch what := p.random.IntN(10); {
 	case what < 4:
 		p.edit(t, m)

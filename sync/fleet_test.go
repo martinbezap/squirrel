@@ -48,18 +48,14 @@ func newMachine(t *testing.T, f *fleet, name string) *machine {
 	return m
 }
 
-func newFleet(t *testing.T) *fleet {
+func newFleet(t *testing.T) *fleet { return newFleetOf(t, "hub") }
+
+// newFleetOf is a fleet whose hub has another name.
+func newFleetOf(t *testing.T, hub string) *fleet {
 	t.Helper()
 	f := &fleet{}
-	f.hub = newMachine(t, f, "hub")
-	srv, err := agent.New(agent.Config{
-		Listen: "127.0.0.1:0", Token: "test-token", Version: "test",
-		Live: config.NewLive(&config.Config{Volumes: map[string]*config.Volume{"pics": f.hub.vol}}),
-	}, f.hub.store)
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.server = srv.Handler()
+	f.hub = newMachine(t, f, hub)
+	f.serve(t)
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if f.intercept == nil || !f.intercept(w, r) {
 			f.server.ServeHTTP(w, r)
@@ -70,8 +66,21 @@ func newFleet(t *testing.T) *fleet {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.node = &config.Node{Name: "hub", Endpoint: endpoint, Token: "test-token"}
+	f.node = &config.Node{Name: hub, Endpoint: endpoint, Token: "test-token"}
 	return f
+}
+
+// serve starts the hub's agent over the index it has now.
+func (f *fleet) serve(t *testing.T) {
+	t.Helper()
+	srv, err := agent.New(agent.Config{
+		Listen: "127.0.0.1:0", Token: "test-token", Version: "test",
+		Live: config.NewLive(&config.Config{Volumes: map[string]*config.Volume{"pics": f.hub.vol}}),
+	}, f.hub.store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.server = srv.Handler()
 }
 
 func (m *machine) path(rel string) string { return filepath.Join(m.vol.Path, filepath.FromSlash(rel)) }
