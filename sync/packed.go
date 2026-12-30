@@ -483,7 +483,7 @@ func (h *packedHandler) landed(ctx context.Context, runID int64) (bool, error) {
 }
 
 func (h *packedHandler) foreignHistory(runID int64) error {
-	return fmt.Errorf("destination %q: the last successful sync (run %d) left no pack placement map at %s, so it is another root, was wiped, or its history is from another format (a mirror or content-addressed root). Put the right root and format or the missing files back, then run `squirrel verify %s`. Otherwise declare a new encrypted destination, or start this one over: run `squirrel destination reset %s`, which names the offloaded files to restore first, with the commands; then point it at a fresh root or move the files at its root away, and sync each volume with `--init`: %w", h.dest.Name, runID, h.art.where(mapName(runID)), h.dest.Name, h.dest.Name, ErrRefused)
+	return fmt.Errorf("destination %q: the last successful sync (run %d) left no pack placement map at %s, so it is another root, was wiped, or its history is from another format (a mirror or content-addressed root). Put the right root and format or the missing files back, then run `squirrel verify %s`. Otherwise declare a new encrypted destination, or start this one over: run `squirrel destination reset %s`, which names the offloaded files to restore first, with the commands; then point it at a fresh root or move the files at its root away, and sync each volume with `--init`. %s: %w", h.dest.Name, runID, h.art.where(mapName(runID)), h.dest.Name, h.dest.Name, formatChangedAdvice, ErrRefused)
 }
 
 // routeBySize splits the planned uploads by dest.PackThreshold: content at

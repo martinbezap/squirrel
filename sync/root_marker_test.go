@@ -509,17 +509,24 @@ func TestMarkersLeaveARootEmpty(t *testing.T) {
 // A mirror given `format = "encrypted"` under the same name and root ends in
 // refusals that all say to declare a new destination instead.
 func TestEncryptingAMirrorInPlaceNamesANewDestination(t *testing.T) {
-	f := setupMirrorFixture(t)
-	f.write(t, "a.txt", "alpha")
-	f.index(t)
-	f.mustPush(t)
-	f.pair.Destination.Format = config.FormatEncrypted
-	f.pair.Destination.KeyFile = filepath.Join(t.TempDir(), "key.txt")
-	f.pair.Destination.PackSize = 64 << 20
-	writeTestKey(t, f.pair.Destination.KeyFile)
+	for _, newRoot := range []bool{false, true} {
+		t.Run(fmt.Sprintf("new root %t", newRoot), func(t *testing.T) {
+			f := setupMirrorFixture(t)
+			f.write(t, "a.txt", "alpha")
+			f.index(t)
+			f.mustPush(t)
+			f.pair.Destination.Format = config.FormatEncrypted
+			f.pair.Destination.KeyFile = filepath.Join(t.TempDir(), "key.txt")
+			f.pair.Destination.PackSize = 64 << 20
+			writeTestKey(t, f.pair.Destination.KeyFile)
+			if newRoot {
+				f.pair.Destination.Root = t.TempDir()
+			}
 
-	for _, init := range []bool{false, true} {
-		_, err := f.push(t, Options{Init: init})
-		requireRefusal(t, err, "a new destination under a new name", "before you remove the old one")
+			for _, init := range []bool{false, true} {
+				_, err := f.push(t, Options{Init: init})
+				requireRefusal(t, err, "a new destination under a new name", "before you remove the old one")
+			}
+		})
 	}
 }
