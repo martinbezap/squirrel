@@ -39,6 +39,14 @@ func (p *play) puts(rel, body string) {
 	}
 }
 
+// comesBack notes that a deletion of rel can end in both versions, as the damaged one of
+// the hub is a later one for a machine that deleted the good one.
+func (p *play) comesBack(rel string) {
+	for _, away := range p.away {
+		maps.DeleteFunc(away, func(d deed, _ bool) bool { return d.rel == rel })
+	}
+}
+
 // takes notes that a person took the file at rel away from the machine.
 func (p *play) takes(t *testing.T, m *machine, rel, body string) {
 	t.Helper()

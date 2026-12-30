@@ -74,6 +74,9 @@ func (p *play) edit(t *testing.T, m *machine) {
 		if err := os.Chtimes(m.path(rel), info.ModTime(), info.ModTime()); err != nil {
 			t.Fatal(err)
 		}
+		if m == p.hub {
+			p.comesBack(rel)
+		}
 		p.note("%s: %s is damaged", p.name(m), rel)
 	case what <= 2 && len(p.written) > 0:
 		again := p.written[p.random.IntN(len(p.written))]

@@ -848,6 +848,8 @@ Known limits:
   until the user moves the old one away. A file that became a folder travels.
 - A file added again with the same path and content, on a machine that never
   knew of the deletion, is removed again. Its content stays in the hub's history.
+- A file that is deleted while the hub's copy of it is damaged comes back, as the damaged
+  version is a later one. Delete it once more.
 - A file that vanished from a machine before the two ever agreed on it stays away from
   that machine, also after another one sent it.
 - A sync that is killed between steps 3 and 5 of 3.4 leaves the file in the
