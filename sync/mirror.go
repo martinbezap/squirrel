@@ -33,6 +33,7 @@ type mirrorHandler struct {
 	vol      *config.Volume
 	progress func(runevents.Progress) // this push's Options.Progress
 	lock     io.Closer                // the volume's tree, held from reconcile until Push returns
+	history  map[string]bool          // nameGuard.history of the paths this push writes
 }
 
 func (h *mirrorHandler) TargetName() string { return h.dest.Name }
@@ -54,7 +55,7 @@ func (h *mirrorHandler) Push(ctx context.Context, opts Options) (Report, error) 
 // root is the destination root as a layout may hold it: guarded, so only
 // runID's own moves pass (none when runID is 0), and bounded by progress.
 func (h *mirrorHandler) root(ctx context.Context, runID int64) (transport, error) {
-	return h.guarded(ctx, nameGuard{runID: runID, finished: h.runFinished})
+	return h.guarded(ctx, nameGuard{runID: runID, finished: h.runFinished, history: h.history})
 }
 
 func (h *mirrorHandler) markers(ctx context.Context, rep *Report, volumeID int64, opts Options) error {

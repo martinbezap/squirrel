@@ -192,14 +192,16 @@ func previewPacks(small []store.PathDelta, packSize int64) PackPreview {
 	return p
 }
 
-// translate plans every present content of the volume the destination has no
-// record of, in the delta or not, and routes it by dest.PackThreshold (see
-// routeBySize). The delta's other present contents count as recorded.
+// translate plans every present content of the volume, its history included,
+// that the destination has no record of, in the delta or not, and routes it by
+// dest.PackThreshold (see routeBySize). The delta's other present contents
+// count as recorded.
 func (h *packedHandler) translate(ctx context.Context, p pushPlan) (*packedOps, error) {
 	missing, err := h.store.ListContentMissingOnDestination(ctx, p.volumeID, h.dest.Name)
 	if err != nil {
 		return nil, fmt.Errorf("list content missing on %q: %w", h.dest.Name, err)
 	}
+	missing = append(missing, p.history...)
 	planned := plannedUploads(missing)
 	large, small := h.routeBySize(planned)
 	inDelta := len(plannedUploads(p.delta))

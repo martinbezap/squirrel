@@ -178,7 +178,7 @@ a file, and refuses when it can't (`deletions.MarkOffload`). An index without th
 forgets as above, at its next sync or its next offload. A sync that forgets adds its own
 run to the entry: the index then counts as one that knows, and a copy put back once more
 forgets again. Without the entry, the offloaded files would be deleted on every machine
-and stay in the hub's history only.
+and stay in the hub's history and its backups.
 Not noticed: a marker that was copied back together with the index.
 
 This is the guard against agreements that are older than the files. Without
@@ -588,7 +588,7 @@ agreements (2.3). A machine that never had the file still needs the hub's list.
 A deleted file is restored only when its path is named, as a missing file is
 today (`rowsToRestore`). A restore of a whole folder leaves deleted files
 deleted. Earlier versions of an edited file are not covered: they are in the
-hub's `.squirrel-history`.
+hub's `.squirrel-history` and in its backups (section 12, number 3).
 
 ## 9. What goes away
 
@@ -834,20 +834,27 @@ otherwise.
      A broken disk on the hub then deletes files on every machine, and no
      machine keeps a copy for a hub that has none.
 
-3. **The backup and a deleted file.** Step 3 may not be merged before this is
-   answered. True today: a push to a destination leaves out
-   `.squirrel-history` (`reservedSubtreeFilter`). The backup has a file only
-   if a push to it ran while the file was at its path. A file that is made
-   and deleted between two such pushes, and a version that is replaced
-   between them, is only on the hub's disk.
-   - **a.** As today. No lines.
-   - **b.** The hub accepts a deletion only when its own index says that each
-     of its destinations has the content. Until then it answers `kept` and
-     the laptop proposes again. About 60 lines (estimate). Replaced versions
-     stay uncovered.
-   - **c.** The hub pushes `.squirrel-history` to its destinations. About 80
-     lines in seven queries (estimate). The backup then grows by every
-     replaced and deleted version.
+3. **The backup and a deleted file.** Decided: the hub's history goes to the
+   backups. A push to a destination sends, after the files of the folder, one
+   file for each content in `.squirrel-history/run-…/` that the destination
+   has no copy of (`historyToSend`). So every version the hub ever received is
+   in its backups after their next push. The backup grows with every old
+   version, and nothing empties it.
+   - An encrypted destination stores the content. A mirror writes the file at
+     the path it has in the folder. The name guard lets a push move only the
+     history names it writes, and only into its own run's history.
+   - The history adds nothing to the durability vector, and `offload` still
+     wants a push that started with the file in the folder.
+   - `status` counts a content that only the history has as missing on a
+     destination without a copy. A history file that is gone or changed is
+     named in a warning and left out.
+   - An encrypted destination that lacks the pack or object of a version
+     refuses the push, as for a file of the folder.
+   - `restore` of a named path whose versions were all replaced takes the last
+     one, as an index installed from a snapshot has no marks.
+   - Manifest segments and receipts list the delta, so they don't name the
+     history. A recovery without any index snapshot doesn't find these files by
+     name.
 
 ## 13. Decided, and known limits
 
@@ -861,9 +868,9 @@ Decided:
 
 Known limits:
 
-- History grows on every keeper for good. A folder that is moved leaves a
-  second copy of each file in the hub's history. Freeing it needs a retention
-  command.
+- History grows on every keeper and in every backup for good. A folder that is
+  moved leaves a second copy of each file in the hub's history; a destination
+  stores its content once. Freeing it needs a retention command.
 - After a hub's index went back, every file changed since becomes a conflict
   pair with the old version under the name.
 - A fetched file has no row until the scan at the end of its sync (3.5). When
