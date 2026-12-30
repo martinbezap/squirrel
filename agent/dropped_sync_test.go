@@ -350,7 +350,7 @@ func TestAMoveToTheHistoryIsListedAfterTheSenderLeaves(t *testing.T) {
 		"replaced": func(ctx context.Context, f *preStageFixture, sess *peerSession, entry *sessionEntry) error {
 			return f.router.preMoveSupersedes(ctx, sess, map[string]*sessionEntry{"doc.md": entry})
 		},
-		"in the way": func(ctx context.Context, f *preStageFixture, sess *peerSession, entry *sessionEntry) error {
+		"in the way": func(ctx context.Context, f *preStageFixture, sess *peerSession, _ *sessionEntry) error {
 			return f.router.moveAside(ctx, sess, "doc.md")
 		},
 	}
