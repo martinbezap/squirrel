@@ -464,7 +464,7 @@ CREATE INDEX idx_remote_paths_unsettled ON remote_paths (destination)
 - **A displaced version has a derived location.** It sits at
   `.squirrel-history/run-<displaced_run_id>/<path>`. The folder's own history
   is written to the same paths as in the folder, and is recorded there like any
-  live file (`design/sync-both-ways.md`, section 12, number 3).
+  live file (`design/sync-both-ways.md`, section 8).
 - **Directory moves keep that rule true.** When a directory is displaced
   because a file replaced it, every live row under the directory moves with it
   and gets the same `displaced_run_id`.
