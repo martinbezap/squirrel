@@ -30,7 +30,8 @@ func newVerifyClearAlarmCmd() *cobra.Command {
 		Long: `End the red alarm of one destination or machine, for copies that you don't need
 there because the file is safe elsewhere. It accepts no loss of a file: a file
 without any copy stays amber until it has a tombstone, see "squirrel
-tombstone".`,
+tombstone". With the name of this machine it ends the alarm about files which
+vanished from a folder here, once you have seen it.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runVerifyClearAlarm(cmd, args[0])

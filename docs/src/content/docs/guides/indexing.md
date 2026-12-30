@@ -30,7 +30,9 @@ are files named `.squirrel-restore-<digits>`, the temporary files of an
 interrupted [restore](/squirrel/guides/restore/). Folders whose name starts with
 `.squirrel-probe-` are skipped too:
 [offload](/squirrel/guides/offloading/#a-required-node-is-asked) makes them for
-the time of a question.
+the time of a question. So is every file with one of the
+[ignored names](/squirrel/reference/configuration/#ignored-names), on a Mac by
+default `.DS_Store`.
 
 ## Flags
 
@@ -72,7 +74,8 @@ index counts the files added, modified and missing.
 `index` can't tell damage from an edit. A file with different content counts as a
 new version, and the old one stays at the destinations. When a machine that
 receives syncs finds changed or missing files this way, the next sync to it says
-so. [`squirrel verify`](/squirrel/guides/verification/) checks the copies; a full
+so. That machine itself
+[warns about files that vanished](/squirrel/guides/peer-sync/#a-file-that-vanishes-from-the-hub). [`squirrel verify`](/squirrel/guides/verification/) checks the copies; a full
 index checks the files you work on.
 
 ## Beside a sync from another machine

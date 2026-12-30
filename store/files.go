@@ -792,9 +792,15 @@ func (s *Store) ApplyIndexBatch(ctx context.Context, runID int64, entries []Inde
 // ancestor chain re-folded) inside the same transaction so the Merkle is
 // consistent with the new live set.
 func (s *Store) MarkMissing(ctx context.Context, volumeID int64, currentRunID int64) (int64, error) {
+	n, _, err := s.markMissing(ctx, volumeID, currentRunID, false)
+	return n, err
+}
+
+// markMissing is MarkMissing, and MarkLost where countLosses is set.
+func (s *Store) markMissing(ctx context.Context, volumeID, currentRunID int64, countLosses bool) (int64, []string, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return 0, fmt.Errorf("begin mark missing: %w", err)
+		return 0, nil, fmt.Errorf("begin mark missing: %w", err)
 	}
 	defer tx.Rollback()
 
@@ -808,20 +814,20 @@ func (s *Store) MarkMissing(ctx context.Context, volumeID int64, currentRunID in
 		WHERE fo.volume_id = ? AND f.status = 'present' AND f.last_seen_run_id != ?
 	`, volumeID, currentRunID)
 	if err != nil {
-		return 0, fmt.Errorf("scan affected folders: %w", err)
+		return 0, nil, fmt.Errorf("scan affected folders: %w", err)
 	}
 	var affected []int64
 	for affRows.Next() {
 		var id int64
 		if err := affRows.Scan(&id); err != nil {
 			affRows.Close()
-			return 0, err
+			return 0, nil, err
 		}
 		affected = append(affected, id)
 	}
 	if err := affRows.Err(); err != nil {
 		affRows.Close()
-		return 0, err
+		return 0, nil, err
 	}
 	affRows.Close()
 
@@ -832,21 +838,27 @@ func (s *Store) MarkMissing(ctx context.Context, volumeID int64, currentRunID in
 		) AND last_seen_run_id != ?
 	`, currentRunID, currentRunID, volumeID, currentRunID)
 	if err != nil {
-		return 0, fmt.Errorf("mark missing: %w", err)
+		return 0, nil, fmt.Errorf("mark missing: %w", err)
 	}
 	n, err := res.RowsAffected()
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	for _, id := range affected {
 		if err := recomputeFolderAndAncestors(ctx, tx, id, currentRunID); err != nil {
-			return 0, err
+			return 0, nil, err
+		}
+	}
+	var lost []string
+	if countLosses {
+		if lost, err = alarmLostTx(ctx, tx, volumeID, currentRunID); err != nil {
+			return 0, nil, err
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return 0, err
+		return 0, nil, err
 	}
-	return n, nil
+	return n, lost, nil
 }
 
 // MarkOffloaded flips the live 'present' row at (volumeID, relPath)

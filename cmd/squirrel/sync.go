@@ -123,6 +123,9 @@ func printSyncReport(w io.Writer, rep sync.Report, runErr error, reverse bool) {
 	for _, msg := range rep.Warnings {
 		fmt.Fprintf(w, "warning: %s\n", msg)
 	}
+	if rep.LossWarning != "" {
+		fmt.Fprintf(w, "warning: %s\n", rep.LossWarning)
+	}
 	for _, msg := range rep.NodePendingWarnings {
 		fmt.Fprintf(w, "warning: peer reports %s\n", msg)
 	}
@@ -223,6 +226,9 @@ func printFetch(w io.Writer, rep sync.Report) {
 // printVersions renders the files of which the other machine has a version that
 // this one lacks.
 func printVersions(w io.Writer, rep sync.Report) {
+	if ignored := rep.WhyIgnored(); ignored != "" {
+		fmt.Fprintf(w, "  %s\n", ignored)
+	}
 	for _, p := range rep.NodeBehind {
 		fmt.Fprintf(w, "  behind %s: an old version, which %s has replaced since\n", p, rep.Destination)
 	}

@@ -79,6 +79,7 @@ func runOffload(cmd *cobra.Command, volumeName string, paths []string, flags off
 		Name:           volumeName,
 		Paths:          paths,
 		OlderThan:      olderThan,
+		Ignored:        vol.Ignored,
 		Require:        vol.OffloadRequires,
 		RequireDests:   cfg.Destinations,
 		Machines:       machineAskers(cfg),

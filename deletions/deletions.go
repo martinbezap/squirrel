@@ -5,7 +5,6 @@ import (
 	"fmt"
 
 	"github.com/mbertschler/squirrel/store"
-	"github.com/mbertschler/squirrel/syncproto"
 )
 
 // Deletions wait for a person where there are more than manyFiles of them and more
@@ -65,9 +64,6 @@ func onDisk(ctx context.Context, s *store.Store, root string, peer store.Peer, g
 	for _, file := range gone {
 		if err := ctx.Err(); err != nil {
 			return nil, nil, err
-		}
-		if syncproto.StaysHere(file.Path) {
-			continue
 		}
 		at, err := disk.At(file.Path)
 		if err != nil || at.Blocked {

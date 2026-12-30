@@ -155,6 +155,9 @@ type Report struct {
 	// .squirrel-history directory" so the user knows that content was
 	// silently filtered from the upload.
 	Warnings []string
+	// LossWarning is index.Report.LossWarning of the scan which lists the fetched
+	// files.
+	LossWarning string
 	// Fingerprints counts the fingerprints recorded for the objects and
 	// packs this run landed, which later `squirrel verify` passes compare
 	// against. Zero for other layouts; artifacts that landed without one
@@ -181,6 +184,9 @@ type Report struct {
 	// NodeBehind names the files the receiver has a later version of, which it
 	// kept: this machine's is one the receiver replaced before.
 	NodeBehind []string
+	// NodeIgnored names the files the receiver didn't take because it ignores
+	// their names.
+	NodeIgnored []string
 	// Deletions is what a sync with a machine told it about files deleted here.
 	Deletions DeletionResult
 	// Fetch is what a node sync brought here before it pushed.

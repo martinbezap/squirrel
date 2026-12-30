@@ -19,10 +19,25 @@ import (
 const machineBatchFiles = 200
 
 // HeldAsker returns a function that asks node which of a volume's files it
-// still has on its disk, with one answer per file in request order.
+// still has on its disk, with one answer per file in request order. A request
+// with Read waits as long as reading ReadBytes may take.
 func HeldAsker(node *config.Node) func(context.Context, syncproto.HeldRequest) ([]syncproto.HeldAnswer, error) {
-	client := newNodeClient(node)
-	return client.held
+	return heldAsker(newNodeClient(node))
+}
+
+func heldAsker(client *nodeClient) func(context.Context, syncproto.HeldRequest) ([]syncproto.HeldAnswer, error) {
+	return func(ctx context.Context, req syncproto.HeldRequest) ([]syncproto.HeldAnswer, error) {
+		if !req.Read {
+			return client.held(ctx, req)
+		}
+		reading, cancel := context.WithTimeout(ctx, client.workAllowance(req.ReadBytes))
+		defer cancel()
+		answers, err := client.held(reading, req)
+		if err != nil && ctx.Err() == nil && reading.Err() != nil {
+			err = fmt.Errorf("%w: %w", syncproto.ErrReadNotFinished, err)
+		}
+		return answers, err
+	}
 }
 
 // MachineCheck is what a verify pass over a machine found of the files freed on

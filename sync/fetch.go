@@ -61,6 +61,9 @@ func (r Report) WhyPartial() string {
 	if n := len(r.NodeBehind); n > 0 {
 		why = append(why, fmt.Sprintf("%s has a newer version of %d file(s), such as %s", r.Destination, n, firstNames(r.NodeBehind)))
 	}
+	if ignored := r.WhyIgnored(); ignored != "" {
+		why = append(why, ignored)
+	}
 	if n := len(r.NodeConflicts); n > 0 {
 		why = append(why, fmt.Sprintf("%d file(s) were edited here and on another machine, such as %q: both versions are kept", n, r.NodeConflicts[0].Path))
 	}
@@ -79,6 +82,21 @@ func (r Report) WhyPartial() string {
 	return strings.Join(why, "; ")
 }
 
+// WhyIgnored says which file names the machine ignores, of those this one sent,
+// and is empty where there are none.
+func (r Report) WhyIgnored() string {
+	if len(r.NodeIgnored) == 0 {
+		return ""
+	}
+	names := make([]string, len(r.NodeIgnored))
+	for i, p := range r.NodeIgnored {
+		names[i] = path.Base(p)
+	}
+	slices.Sort(names)
+	return fmt.Sprintf("%s ignores the name %s and didn't take %d file(s): ignored_names has to be the same on both machines",
+		r.Destination, Printable(strings.Join(slices.Compact(names), ", ")), len(names))
+}
+
 // listFetched indexes the folder after a sync which changed files in it, so that
 // one deleted or renamed from now on counts as known and is not fetched again.
 // The sync's run has ended by then: the files need the next push before they
@@ -93,7 +111,8 @@ func listFetched(ctx context.Context, s *store.Store, vol *config.Volume, volID 
 	if rep.Fetch.DryRun || len(changed) == 0 {
 		return
 	}
-	listed, err := index.Index(ctx, s, vol.Path, index.Options{Name: vol.Name, Shallow: true})
+	listed, err := index.Index(ctx, s, vol.Path, index.Options{Name: vol.Name, Shallow: true, Ignored: vol.Ignored})
+	rep.LossWarning = listed.LossWarning(vol.Name)
 	if err == nil && listed.Errors > 0 {
 		err = everyFileListed(ctx, s, volID, changed, listed)
 	}
@@ -386,7 +405,7 @@ func (f *nodeFetch) agreeBelow(folder string, deep []byte) (bool, error) {
 // sortOut puts one file of the machine's list where it belongs.
 func (f *nodeFetch) sortOut(e syncproto.FileEntry) error {
 	file, err := peerFileOf(f.node.Name, e)
-	if err != nil || syncproto.StaysHere(file.rel) {
+	if err != nil || f.vol.Ignored.Has(file.rel) {
 		return err
 	}
 	what, here, err := f.decide(file)

@@ -500,6 +500,20 @@ path = "/tmp/pictures"
 // the same conservative subset volumes and destinations are held to,
 // because the same string lands as an identifier in the index DB and
 // on the sync wire.
+func TestLoadRefusesADestinationNamedLikeThisMachine(t *testing.T) {
+	_, err := Load(writeConfig(t, `
+node_name = "nas"
+
+[destinations.nas]
+type = "local"
+format = "mirror"
+root = "/mnt/backup"
+`))
+	if err == nil || !strings.Contains(err.Error(), "node_name") {
+		t.Fatalf("Load = %v, want it to refuse the shared name", err)
+	}
+}
+
 func TestLoadNodeNameInvalid(t *testing.T) {
 	p := writeConfig(t, `
 node_name = "has spaces"

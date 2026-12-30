@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/pelletier/go-toml/v2"
+
+	"github.com/mbertschler/squirrel/pathselect"
 )
 
 // EnvVar is the environment variable that overrides the default config path.
@@ -47,6 +49,9 @@ type Config struct {
 	// not set in the config; the store falls back to os.Hostname() when
 	// inserting the self row at first migration. Must match nameRE.
 	NodeName string
+	// IgnoredNames are the file names this machine leaves out of its index, its
+	// backups and what it takes from other machines.
+	IgnoredNames pathselect.Names
 	// Volumes is keyed by volume name. Names match nameRE.
 	Volumes map[string]*Volume
 	// Destinations is keyed by destination name. Names match nameRE.
@@ -75,6 +80,8 @@ type Volume struct {
 	Name   string
 	Path   string   // absolute, ~ expanded
 	SyncTo []string // destination names declared on this volume
+	// Ignored is Config.IgnoredNames.
+	Ignored pathselect.Names
 	// KeyFile is where the key file lies, beside the config.
 	KeyFile string
 	// OffloadRequires is the volume's offload policy: the target names
@@ -233,6 +240,7 @@ func IsMissing(err error) bool {
 type rawConfig struct {
 	DB           string                    `toml:"db"`
 	NodeName     string                    `toml:"node_name"`
+	IgnoredNames *[]string                 `toml:"ignored_names"`
 	Volumes      map[string]rawVolume      `toml:"volumes"`
 	Destinations map[string]map[string]any `toml:"destinations"`
 	Nodes        map[string]rawNode        `toml:"nodes"`
@@ -269,6 +277,10 @@ func (r *rawConfig) resolve(path string) (*Config, error) {
 		}
 		cfg.NodeName = r.NodeName
 	}
+	var err error
+	if cfg.IgnoredNames, err = resolveIgnoredNames(r.IgnoredNames); err != nil {
+		return nil, err
+	}
 	for name, raw := range r.Destinations {
 		dest, err := resolveDestination(name, raw)
 		var refused settingRefusal
@@ -293,11 +305,15 @@ func (r *rawConfig) resolve(path string) (*Config, error) {
 		}
 		cfg.Nodes[name] = node
 	}
+	if _, clash := cfg.Destinations[cfg.NodeName]; clash {
+		return nil, fmt.Errorf("destinations.%s: name is this machine's node_name — the alarm about lost files has that name", cfg.NodeName)
+	}
 	for name, raw := range r.Volumes {
 		vol, err := resolveVolume(name, raw, cfg.Destinations, cfg.Nodes)
 		if err != nil {
 			return nil, fmt.Errorf("volumes.%s: %w", name, err)
 		}
+		vol.Ignored = cfg.IgnoredNames
 		cfg.Volumes[name] = vol
 	}
 	if r.Agent != nil {

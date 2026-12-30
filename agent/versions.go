@@ -14,6 +14,9 @@ import (
 
 // classify answers what becomes of the sender's version of relPath.
 func (r *peerSyncRouter) classify(ctx context.Context, sess *peerSession, relPath string, entry *sessionEntry) (string, error) {
+	if sess.volume.Ignored.Has(relPath) {
+		return syncproto.DispositionIgnored, nil
+	}
 	rows, err := r.srv.store.ListHistoryByPath(ctx, sess.volumeID, relPath)
 	if err != nil {
 		return "", err
@@ -125,10 +128,10 @@ func (r *peerSyncRouter) othersInTheWay(ctx context.Context, sess *peerSession, 
 }
 
 // anyFromOthers reports whether one of the files was put in its place by anyone
-// but the sender. How a Mac shows a folder counts for nothing.
+// but the sender. An ignored name counts for nothing.
 func (r *peerSyncRouter) anyFromOthers(ctx context.Context, sess *peerSession, rows []store.FileRow) (bool, error) {
 	for _, row := range rows {
-		if syncproto.StaysHere(row.Path) {
+		if sess.volume.Ignored.Has(row.Path) {
 			continue
 		}
 		run, err := r.srv.store.GetRun(ctx, cmp.Or(row.StatusChangedRunID.Int64, row.FirstSeenRunID))

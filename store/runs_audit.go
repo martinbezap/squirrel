@@ -49,6 +49,9 @@ const (
 	// NULL) or against the run that raised it when an operator acks
 	// (operator set). The note carries the destination.
 	TransitionAlarmClear = "alarm-clear"
+	// TransitionDelete records `squirrel delete` against its kind='audit' run
+	// (operator set). The note carries the volume and the named paths.
+	TransitionDelete = "delete"
 	// TransitionTombstone records an operator's tombstones for offloaded files
 	// against the kind='audit' run that placed them (operator set). The note
 	// carries the volume.

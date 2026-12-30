@@ -49,7 +49,7 @@ type ReadinessReport struct {
 	PresentFiles     int
 	PresentBytes     int64
 	// RefusedFiles counts, per required target, the present files the gate
-	// refuses there, except those that stay on each machine by design.
+	// refuses there.
 	RefusedFiles map[string]int
 }
 
@@ -100,9 +100,7 @@ func Readiness(ctx context.Context, s *store.Store, opts ReadinessOptions) (Read
 			return ReadinessReport{}, err
 		}
 		for _, f := range failures {
-			if f.Kind != FailureStaysHere {
-				rep.RefusedFiles[f.Target]++
-			}
+			rep.RefusedFiles[f.Target]++
 		}
 		if len(failures) == 0 {
 			rep.OffloadableFiles++

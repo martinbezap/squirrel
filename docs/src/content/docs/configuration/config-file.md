@@ -87,7 +87,8 @@ List the volumes squirrel knows about:
 squirrel volumes
 ```
 
-Symlinks are skipped during indexing.
+Symlinks are skipped during indexing, and so are files with one of the
+[ignored names](/squirrel/reference/configuration/#ignored-names).
 
 ## Precedence & environment
 

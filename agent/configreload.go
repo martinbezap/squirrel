@@ -3,6 +3,7 @@ package agent
 import (
 	"maps"
 	"reflect"
+	"slices"
 
 	"github.com/mbertschler/squirrel/config"
 )
@@ -22,6 +23,7 @@ import (
 // latch says so by name.
 const (
 	keyVolumes         = "volumes"
+	keyIgnoredNames    = "ignored_names"
 	keyDestinations    = "destinations"
 	keyNodes           = "nodes"
 	keyBackups         = "backups"
@@ -55,7 +57,10 @@ const (
 // commented, or reordered resolves to the same entities and lands in
 // neither list, so a cosmetic edit reloads to nothing and latches nothing.
 func configChanges(running, booted, next *config.Config) (applied, pending []string) {
-	if !reflect.DeepEqual(running.Volumes, next.Volumes) {
+	if !slices.Equal(running.IgnoredNames, next.IgnoredNames) {
+		applied = append(applied, keyIgnoredNames)
+	}
+	if !maps.EqualFunc(running.Volumes, next.Volumes, sameVolumeTable) {
 		applied = append(applied, keyVolumes)
 	}
 	if !reflect.DeepEqual(running.Destinations, next.Destinations) {
@@ -84,6 +89,14 @@ func configChanges(running, booted, next *config.Config) (applied, pending []str
 	}
 	pending = append(pending, agentProcessChanges(agentBlock(booted), agentBlock(next))...)
 	return applied, pending
+}
+
+// sameVolumeTable reports whether two volumes resolve from the same [volumes]
+// table. Volume.Ignored comes from a key of its own.
+func sameVolumeTable(a, b *config.Volume) bool {
+	x, y := *a, *b
+	x.Ignored, y.Ignored = nil, nil
+	return reflect.DeepEqual(x, y)
 }
 
 // agentProcessChanges lists the `[agent]` keys that shape the running

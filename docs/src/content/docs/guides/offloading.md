@@ -259,20 +259,26 @@ the longest.
 
 A peer node is asked in the same place: right before offload frees files that
 this machine's records pass for it, it asks the node which of them it still has.
-It asks about 200 files at a time and frees those before it asks about the next.
-The node's answer is used for one minute, like
-[a look](#a-required-destination-is-looked-at).
+It asks about up to 200 files and 1 GB at a time, a larger file alone, and frees
+those before it asks about the next.
 
 The node answers from its index and its disk. It has a file when its index lists
-that content at that path and a file of the same size and time is there. When
-only the time differs, it reads the file and compares the content. For `offload` it
-reads no other file, so damage that keeps size and time is for
-[a full index](/squirrel/guides/indexing/#reading-every-file-on-a-schedule) there
-to find. A
-file that the node has only under another path, or has offloaded itself, counts
-as gone. The answer covers the node's own disk and holds for the moment it is
-given. A node that doesn't require this machine can start its own offload at any
-time afterwards, and free the same file on the proof of its own targets.
+that content at that path, a file of that size is there, and it has just read
+that file in full and found that content. So a copy that is damaged under the
+same size and time keeps your file, and the refusal says so. A file that the node
+has only under another path, or has offloaded itself, counts as gone. The answer
+covers the node's own disk and holds for the moment it is given. A node that
+doesn't require this machine can start its own offload at any time afterwards,
+and free the same file on the proof of its own targets.
+
+The reading takes as long as the files are large, and offload prints nothing
+until it is done. It waits ten minutes plus a second for each 10 MB. A file
+without an answer by then stays, as do the files that offload would have asked
+about after it, and the next offload tries again. The node's answer is used for
+one minute, like [a look](#a-required-destination-is-looked-at). Where the
+reading took longer, offload asks once more about the files that passed, and the
+node goes by size and time for that second answer. Before a file goes later than
+a minute after that, the node reads it again.
 
 The node needs files of its own. Where its folder is the one on this machine,
 reached over a network share or through a link, it would answer for the very file
@@ -301,9 +307,10 @@ A node that can't be reached, or gives no answer, frees nothing. The files of a
 folder in which this machine can't make the empty folder stay too, for example
 in a read-only folder or on a full disk.
 
-On the node the question only reads. `--dry-run` asks it in the same way: it makes
-and removes the empty folders too, which sets the modification date of the folders
-around them, and writes nothing else on either machine.
+On the node the question only reads. `--dry-run` asks it too, without having it
+read any file, so it can list a file that a real run keeps as damaged. It makes
+and removes the empty folders like a real run, which sets the modification date of
+the folders around them, and writes nothing else on either machine.
 [`squirrel status`](/squirrel/reference/cli/#squirrel-status) counts what is
 offloadable from this machine's records, so offload can free less than it shows.
 
@@ -379,6 +386,7 @@ The causes, in the order the gate applies them, then those of
 | **the node no longer has the file** | The node's answer. The coordinates line says what it found, such as `the file is gone from its disk` or `it has other content at this path`. Once the node has indexed, the next sync from this machine puts the file there again, or reports why it can't. |
 | **the node is offloading files of this volume** | The node has an offload of the volume open. Run offload again when it has ended. [A required node is asked](#a-required-node-is-asked) lists what else reads like this. |
 | **can't be reached** | No connection to the node. |
+| **did not finish reading in time** | The node had not read the files after ten minutes plus a second for each 10 MB. Run offload again. If it happens again, look at the node's disk. |
 | **gave no answer** | The node answered with an error, which the coordinates line shows. `status 404` means that it runs an older squirrel. |
 | **the answers took too long** | What the required targets said about the file was more than a minute old when it was to be deleted: a question about it took that long, the process was stopped or the laptop slept, or the clock was set back. Run offload again. |
 
