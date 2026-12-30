@@ -652,6 +652,41 @@ func TestAFileArrivesWhereThisMachineOnceHadAnother(t *testing.T) {
 	f.hub.requireContent(t, "cat.png", "of the laptop")
 }
 
+// TestAFileNoScanOfTheHubHasSeenKeepsItsName, and the laptop's gets one of its own,
+// whether it has to be sent or the hub has its content elsewhere.
+func TestAFileNoScanOfTheHubHasSeenKeepsItsName(t *testing.T) {
+	for name, content := range map[string]string{"sent": "of the laptop", "copied": "plan"} {
+		t.Run(name, func(t *testing.T) {
+			f, laptop, desktop := pair(t)
+			f.hub.write(t, "list.txt", "of the hub")
+			laptop.write(t, "list.txt", content)
+
+			laptop.meets(t)
+
+			f.hub.requireFiles(t, map[string]string{"plan.txt": "plan", "list.txt": "of the hub", ownName("list", "laptop"): content})
+			laptop.syncs(t)
+			desktop.syncs(t)
+			requireEverywhere(t, f.hub.files(t), laptop, desktop)
+		})
+	}
+}
+
+// TestAnEditOfAFileThatCameBackReplacesIt: the hub's index has the file as missing,
+// and somebody put the version both machines had back since.
+func TestAnEditOfAFileThatCameBackReplacesIt(t *testing.T) {
+	f, laptop, _ := pair(t)
+	f.hub.remove(t, "plan.txt")
+	f.hub.index(t)
+	f.hub.write(t, "plan.txt", "plan")
+	laptop.write(t, "plan.txt", "an edit")
+
+	laptop.syncs(t)
+
+	if got := f.hub.visible(t); !maps.Equal(got, map[string]string{"plan.txt": "an edit"}) {
+		t.Errorf("the hub has %q, want the edit alone", got)
+	}
+}
+
 // backUp copies the machine's index. goesBack installs the copy, and scans until
 // the run numbers are past the ones used since, as an installed snapshot is.
 func (m *machine) backUp(t *testing.T) (goesBack func()) {

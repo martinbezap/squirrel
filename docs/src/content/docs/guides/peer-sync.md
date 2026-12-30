@@ -115,8 +115,8 @@ other on each machine.
 - If the name is taken, it gets a number: `plan (edited on laptop, 29 December, 2).txt`.
 - The machine keeps its file at its name until the hub has the copy. The next sync ends
   what a dropped one began.
-- A file edited on the hub counts like one of another machine, also before an index run
-  has listed the edit there.
+- A file added or edited on the hub counts like one of another machine, also before an
+  index run has listed it there.
 
 ### After an older index was installed
 
@@ -292,7 +292,8 @@ writes, and removes the folders left empty. Two things stay as they are:
 
 - **A folder with files of the receiver or of another machine.** The sender's file gets
   a name of its own beside it, as in a
-  [conflict](#the-same-file-edited-on-two-machines).
+  [conflict](#the-same-file-edited-on-two-machines). That counts files an index run has
+  listed; one saved there since moves to the history.
 - **Whatever took the place of an old copy.** The sender's file is
   [behind](#an-old-copy-never-replaces-a-newer-version).
 

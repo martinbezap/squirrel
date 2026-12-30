@@ -223,14 +223,15 @@ func TestAFileSystemErrorInThePlanCostsOnlyItsPath(t *testing.T) {
 			if err != nil || rep.Status != store.RunStatusPartial {
 				t.Fatalf("sync = (%q, %v), want partial", rep.Status, err)
 			}
-			if len(rep.NodeConflicts) != 1 || rep.NodeConflicts[0].Renamed {
-				t.Fatalf("conflicts = %+v, want one whose file stays", rep.NodeConflicts)
+			if c := rep.NodeConflicts; len(c) != 2 || c[0].Renamed || c[1].Renamed {
+				t.Fatalf("conflicts = %+v, want two whose files stay", c)
 			}
-			want := []string{rep.NodeConflicts[0].KeptAs, "docs/copy.txt", "docs/superseded.txt", "docs/transfer.txt"}
+			want := []string{rep.NodeConflicts[0].KeptAs, "docs/copy.txt", "docs/superseded.txt", rep.NodeConflicts[1].KeptAs}
 			if failed := failedObjects(rep); !slices.Equal(failed, want) {
 				t.Errorf("failed = %v, want %v", failed, want)
 			}
 			requireContent(t, filepath.Join(p.laptopVol.Path, "docs/conflict.txt"), "two, edited")
+			requireContent(t, filepath.Join(p.laptopVol.Path, "docs/transfer.txt"), "new to the hub")
 			for rel, content := range other {
 				p.requireSenders(t, rel, content)
 			}

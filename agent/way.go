@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/mbertschler/squirrel/store"
+	"github.com/mbertschler/squirrel/syncproto"
 )
 
 // dispositionBlocked is the verdict for a path which cannot be written. The
@@ -57,6 +58,61 @@ func (r *peerSyncRouter) clearTheWay(ctx context.Context, sess *peerSession, ent
 		}
 	}
 	return nil
+}
+
+// listUnlisted lists each file which stands where one of this session goes and
+// which no index run has seen, and decides about the path again. Where the disk
+// takes the path for another spelling of a listed one, the file there goes to the
+// history.
+func (r *peerSyncRouter) listUnlisted(ctx context.Context, sess *peerSession, entries map[string]*sessionEntry) error {
+	ctx = context.WithoutCancel(ctx)
+	for rel, entry := range entries {
+		if entry.disposition != syncproto.DispositionTransfer && entry.disposition != syncproto.DispositionCopyFromExisting {
+			continue
+		}
+		found, err := readFound(filepath.Join(sess.volume.Path, rel))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		respelled, err := r.listedRespelled(ctx, sess, rel, found)
+		if err != nil {
+			return err
+		}
+		if respelled {
+			if err := r.moveToHistory(ctx, sess, rel, found); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := r.srv.store.RecordArrival(ctx, sess.foundRow(rel, found), nil); err != nil {
+			return fmt.Errorf("list the file at %s: %w", rel, err)
+		}
+		entry.copyFromPath = ""
+		if entry.disposition, err = r.classify(ctx, sess, rel, entry); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// listedRespelled reports whether the file found at rel is one that the index
+// lists in another spelling of rel.
+func (r *peerSyncRouter) listedRespelled(ctx context.Context, sess *peerSession, rel string, found foundFile) (bool, error) {
+	rows, err := r.srv.store.ListPresentByContent(ctx, sess.volumeID, found.digest)
+	if err != nil {
+		return false, err
+	}
+	here, err := os.Lstat(filepath.Join(sess.volume.Path, rel))
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(rows, func(row store.FileRow) bool {
+		listed, err := os.Lstat(filepath.Join(sess.volume.Path, row.Path))
+		return err == nil && sameName(rel)(row.Path) && os.SameFile(here, listed)
+	}), nil
 }
 
 func (r *peerSyncRouter) clearPath(ctx context.Context, sess *peerSession, rel string) error {

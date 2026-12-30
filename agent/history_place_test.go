@@ -35,8 +35,8 @@ func (p *droppedPair) requireOldCopies(t *testing.T, top, rel string) {
 // hub's history takes a place which holds nothing.
 func TestOldCopiesInTheHistoryStay(t *testing.T) {
 	cases := map[string]struct {
-		// synced is on both machines before, unlisted only on the hub's disk.
-		synced, unlisted map[string]string
+		// synced is on both machines before.
+		synced map[string]string
 		// old is where an older index left copies, then what the laptop has next.
 		old, gone string
 		then      map[string]string
@@ -46,14 +46,6 @@ func TestOldCopiesInTheHistoryStay(t *testing.T) {
 		"an edit": {
 			synced: map[string]string{"a.txt": "first"}, old: "a.txt",
 			then: map[string]string{"a.txt": "second one"}, moved: "a.txt", content: "first",
-		},
-		"an upload over an unlisted file": {
-			unlisted: map[string]string{"a.txt": "made here"}, old: "a.txt",
-			then: map[string]string{"a.txt": "sent"}, moved: "a.txt", content: "made here",
-		},
-		"a copy over an unlisted file": {
-			synced: map[string]string{"a.txt": "same"}, unlisted: map[string]string{"b.txt": "made here"}, old: "b.txt",
-			then: map[string]string{"b.txt": "same"}, moved: "b.txt", content: "made here",
 		},
 		"a folder for a file": {
 			synced: map[string]string{"a": "one file"}, old: "a", gone: "a",
@@ -69,9 +61,6 @@ func TestOldCopiesInTheHistoryStay(t *testing.T) {
 			p := newDroppedPair(t)
 			p.laptopHas(t, tc.synced)
 			p.pushOK(t)
-			for rel, content := range tc.unlisted {
-				writeTree(t, p.hubVol.Path, rel, content)
-			}
 			p.oldCopies(t, HistoryDirName, tc.old)
 			if tc.gone != "" {
 				p.laptopSwaps(t, tc.gone, tc.then)

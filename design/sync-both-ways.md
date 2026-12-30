@@ -236,6 +236,11 @@ of a mark. "—" is a combination that cannot occur.
   `kept`. Other bytes under the size and the time of `X` are damage: they go to
   history with their own hash, and the replace goes on. If the file is gone, a
   replace places `Y` as today and a deletion is answered `kept`.
+- **A file no scan of the hub has seen** at the path of an entry is listed
+  before anything is decided, as made on the hub (`listUnlisted`). Then the
+  table applies: a new one is a conflict and keeps its name, and one with the
+  content `A` is replaced by an edit. Where the disk takes the path for another
+  spelling of a listed file, that file goes to history as today.
 - **A file saved on the hub after the plan** at a path whose upload is on its
   way stays and is listed, and the upload is refused. The next sync decides
   (`placeAt`).

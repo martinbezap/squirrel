@@ -285,7 +285,6 @@ func TestKillBetweenTheRecordAndTheMove(t *testing.T) {
 		p := stopped(t)
 		p.send(t, firstVersion)
 		p.requireHubHolds(t, firstVersion)
-		p.requireInHistory(t, firstVersion)
 	})
 	t.Run("the laptop sends the change again", func(t *testing.T) {
 		p := stopped(t)
