@@ -194,8 +194,15 @@ A restore that replaces a file in the volume's folder first moves it to
 covers edits which no sync has carried yet. A file saved at the very moment the
 restore replaces it stays at its path: the restore names it as failed, and the
 version from before the save is in that history. The report says how many files on
-disk were replaced and in which folder the old ones are. A `--to` that leads to
-the volume's folder, also through a link, is a restore into that folder.
+disk were replaced or moved away and in which folder the old ones are. A `--to`
+that leads to the volume's folder, also through a link, is a restore into that
+folder.
+
+The `-wal`, `-shm` and `-journal` files beside a restored file move to that
+history too, also without `--in-place` and in a folder given with `--to`, since
+SQLite would work them into the restored database and break it. Close the programs
+that have files of the folder open before a restore: what they save afterwards
+can fail, or go into the old files in the history.
 
 A restore into the volume's folder and an
 [offload](/squirrel/guides/offloading/) of it exclude each other: the second one

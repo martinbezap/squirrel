@@ -468,6 +468,17 @@ and says why, and the next sync tries again.
   file. They stay in the index and go into backups, and `status` counts them as
   missing on a destination alone. So a database arrives without files that
   belong to another state of it.
+- **A restore moves them away.** Where it gives a file its place at `X`, the
+  files `X-wal`, `X-shm` and `X-journal` move to the restore history first,
+  unless this restore put them there or found them right: SQLite would work them
+  into the restored `X` and break it. They go into the run folder of the old `X`,
+  so the two still open as one database. They move before it, since SQLite
+  deletes a `-wal` or `-journal` file whose database is gone: a crash in between
+  leaves them in the history and the old `X` at its path. Where no file is at
+  `X`, they move as soon as the restore sets out to bring `X`, so the backup's
+  own `X-wal` finds its path free. A sync's fetch leaves them where they are. A
+  restore doesn't look for a program that has `X` open: what that writes
+  afterwards goes into the old files in the history, or fails.
 
 What this costs: what a program holds in its `-wal` reaches another machine
 only once it is written into the database, at a checkpoint or when the program
@@ -1119,8 +1130,8 @@ Known limits:
 - The hub's own disk has none of the look of 3.6: a push from a laptop replaces
   a database that a program on the hub has open. A `-journal` that such a
   program left there can reach a laptop.
-- A restore beside a `-wal` file that belongs to another version of the database
-  breaks it.
+- A `-wal` file that a restore brings back beside a database which stays on the
+  disk breaks it.
 - A program that opens a database with a conflict between the look and the
   rename keeps it at its name, with the rename already recorded. The next scan
   lists it there again.

@@ -915,8 +915,8 @@ file, or a folder of which that machine has no file left.
 
 A restore into the volume's folder is refused while an
 [`offload`](#squirrel-offload) or another restore works in it. It moves each file
-that it overwrites to `.squirrel-restore-history/run-<id>/`, and its report says
-how many. A `--to` that leads to that folder, also through a link, counts as the
+that it overwrites, and the `-wal`, `-shm` and `-journal` files beside it, to
+`.squirrel-restore-history/run-<id>/`, and its report says how many. A `--to` that leads to that folder, also through a link, counts as the
 folder. A restore into any other folder replaces no file: a path that holds other
 content is named as failed, also by `--dry-run`, and the restore ends `partial`.
 
