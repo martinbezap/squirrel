@@ -383,7 +383,7 @@ func TestRestoreFromAMachineSaysWhatItReplaced(t *testing.T) {
 
 	rep, err := p.restoreFromHub()
 
-	want := fmt.Sprintf("replaced 1 file(s) on disk; the old ones are in %s/run-%d/", RestoreHistoryDirName, rep.RunID)
+	want := fmt.Sprintf("replaced or moved away 1 file(s) on disk; the old ones are in %s/run-%d/", RestoreHistoryDirName, rep.RunID)
 	if err != nil || !slices.Contains(rep.Warnings, want) {
 		t.Fatalf("restore = (%q, %v), want %q", rep.Warnings, err, want)
 	}
