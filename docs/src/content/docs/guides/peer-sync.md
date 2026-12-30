@@ -280,7 +280,8 @@ run ends **partial** and names it, except for a file that is gone from the disk
 and whose indexed version the last successful sync to that machine carried: a
 warning counts those and names a few, and the run can end as a success. After
 a whole-computer restore or `db restore`, this exception waits for the next successful sync.
-Run `squirrel index <folder>` when you changed or deleted a file on purpose, and
+Run `squirrel index <folder>` when you changed or deleted a file on purpose (on a
+machine that others sync to, delete with `squirrel delete`), and
 `squirrel restore <folder> --from <machine> --in-place` when it should be there,
 with its path after it to bring back that file alone.
 A folder without its `.squirrel-volume` marker, or with another folder's, is

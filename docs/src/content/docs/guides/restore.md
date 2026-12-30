@@ -129,8 +129,10 @@ elsewhere first, or restore with `--to`.
 and holds none of the volume's files, so a new or unmounted disk is never recorded as
 having lost them all.
 
-A folder that was emptied but kept its marker counts as emptied on purpose: the
-next index records the files as `missing`. An encrypted destination then restores
+A folder that was emptied but kept its marker is taken as it is: the next index
+records the files as `missing`, and on a machine that others sync to it
+[warns that they are gone](/squirrel/guides/peer-sync/#a-file-that-vanishes-from-the-hub).
+An encrypted destination then restores
 nothing, and the report warns with the number of files recorded as deleted. An
 index snapshot from before brings them back:
 `squirrel restore --whole-computer --from <destination> --snapshot <name> --execute`.
