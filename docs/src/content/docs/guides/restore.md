@@ -19,7 +19,7 @@ A restore brings back every path the index records as `present` or `offloaded`,
 that is removed here to free up space.
 A path that is `missing` (it left the disk without squirrel deleting it) or
 `superseded` stays out, except a missing file that you
-[name](#single-files-and-folders), by itself or by a folder above it, or whose newer version a machine holds
+[name](#single-files-and-folders) or whose newer version a machine holds
 [after an older index](#from-another-machine). A file
 [offloaded](/squirrel/guides/offloading/) before the chosen destination ever
 received it can't come back from there: the restore names it as failed and ends
@@ -39,13 +39,13 @@ ends `partial`. A path that already holds the right content counts as correct.
 old ones in the folder, under `.squirrel-restore-history/run-<id>/`. The rest is
 as for the whole folder, except:
 
-- A file that the index records as `missing` comes back when you name it or a folder
-  above it. A [file beside a database](#sqlite-databases) comes back by its own name
-  alone. A machine that syncs to no other keeps every deletion as `missing`, so
-  there a folder brings back everything you ever deleted below it.
-- A file whose deletion a sync passed on comes back when you name the file itself.
-  From a destination, this machine must have had the file, and naming its folder
-  leaves it out. From the hub, [more comes back](#deleted-files-from-a-machine).
+- A deleted file comes back when you name the file itself, also after an index
+  run recorded it as `missing` or a sync passed the deletion on. From a destination,
+  this machine must have had the file, and naming its folder leaves it out. From the
+  hub, [more comes back](#deleted-files-from-a-machine).
+- From a machine, naming a folder also takes the files in it which this index records
+  as `missing` and the machine still has, in the machine's version. So a folder that you
+  deleted by mistake comes back with `--from <hub>` while its deletions still wait.
 - A path with no file to restore fails the restore before it writes any file.
 - A missing or empty folder without a marker isn't started for named paths, since
   `squirrel index` would then record all other files as deleted. `--dry-run`

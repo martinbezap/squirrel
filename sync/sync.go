@@ -674,7 +674,7 @@ func restoreInto(ctx context.Context, s *store.Store, vol *config.Volume, opts R
 }
 
 // rowsToRestore lists the index rows that a restore from a destination goes by:
-// those which named takes, and those recorded as missing at or below it. It
+// those which named takes, and that of each named file recorded as missing. It
 // returns none, and no error, where the index has no row to go by, which leaves
 // a mirror to be walked.
 func rowsToRestore(ctx context.Context, s *store.Store, volumeID int64, named pathselect.Selection) ([]store.PathDelta, error) {
@@ -684,11 +684,6 @@ func rowsToRestore(ctx context.Context, s *store.Store, volumeID int64, named pa
 	}
 	indexed := len(rows) > 0
 	rows = slices.DeleteFunc(rows, func(r store.PathDelta) bool { return !named.Takes(r.Path) })
-	below, _, err := missingFiles(ctx, s, volumeID, named)
-	if err != nil {
-		return nil, err
-	}
-	rows = append(rows, below...)
 	gone, err := namedAndGone(ctx, s, volumeID, named)
 	if err != nil {
 		return nil, err
