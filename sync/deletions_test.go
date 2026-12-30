@@ -518,6 +518,7 @@ func TestIgnoredNamesAreNeverDeleted(t *testing.T) {
 		m.adds(t, "trips/.DS_Store", "a view")
 	}
 	laptop.write(t, "trips/a", "a trip")
+	laptop.write(t, "trips/b", "another")
 	laptop.syncs(t)
 	desktop.syncs(t)
 	laptop.syncs(t)
@@ -529,9 +530,9 @@ func TestIgnoredNamesAreNeverDeleted(t *testing.T) {
 	}
 	desktop.syncs(t)
 
-	view := map[string]string{"trips/.DS_Store": "a view", "plan.txt": "plan"}
+	view := map[string]string{"trips/.DS_Store": "a view", "trips/b": "another", "plan.txt": "plan"}
 	requireEverywhere(t, view, f.hub, desktop)
-	requireEverywhere(t, map[string]string{"plan.txt": "plan"}, laptop)
+	requireEverywhere(t, map[string]string{"trips/b": "another", "plan.txt": "plan"}, laptop)
 }
 
 // TestADeletionReachesTwoHubs, and through a hub that syncs further.

@@ -288,7 +288,7 @@ func (f *nodeFetch) takeAway(file peerFile, want deletionAction) error {
 	}
 	f.recorded = true
 	if aside != "" && err == nil {
-		f.disk.Removed(file.rel)
+		f.disk.Removed(file.rel, f.vol.Ignored)
 		f.report.Fetch.KeptBytes += here.SizeBytes
 	}
 	return err

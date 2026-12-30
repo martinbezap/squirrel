@@ -111,6 +111,9 @@ type Volume struct {
 	// sets DefaultKeepReplacedFor where the config names none. Zero removes the
 	// file in the sync that set it aside.
 	KeepReplacedFor time.Duration
+	// OffloadMinAge is how long ago a file must have changed last for offload
+	// to free it. Zero means any age.
+	OffloadMinAge time.Duration
 	// SyncEvery is the agent-scheduler cadence for full syncs of this
 	// volume. Zero means "no scheduled sync" — the agent never auto-
 	// triggers a sync for this volume; manual `squirrel sync` still
@@ -259,6 +262,7 @@ type rawVolume struct {
 	OffloadRequires       []string `toml:"offload_requires"`
 	OffloadMaxEvidenceAge string   `toml:"offload_max_evidence_age"`
 	KeepReplacedFor       string   `toml:"keep_replaced_for"`
+	OffloadMinAge         string   `toml:"offload_min_age"`
 	SyncEvery             string   `toml:"sync_every"`
 	IndexEvery            string   `toml:"index_every"`
 }
@@ -374,6 +378,10 @@ func resolveVolume(name string, raw rawVolume, dests map[string]*Destination, no
 	if err != nil {
 		return nil, err
 	}
+	offloadMinAge, err := parseOffloadMinAge(raw.OffloadMinAge)
+	if err != nil {
+		return nil, err
+	}
 	syncEvery, err := parseVolumeCadence("sync_every", raw.SyncEvery)
 	if err != nil {
 		return nil, err
@@ -396,6 +404,7 @@ func resolveVolume(name string, raw rawVolume, dests map[string]*Destination, no
 		OffloadRequires:       raw.OffloadRequires,
 		OffloadMaxEvidenceAge: offloadMaxEvidenceAge,
 		KeepReplacedFor:       keepReplacedFor,
+		OffloadMinAge:         offloadMinAge,
 		SyncEvery:             syncEvery,
 		IndexEvery:            indexEvery,
 	}, nil
@@ -448,6 +457,21 @@ func (v *Volume) KeepReplacedText() string {
 		text = strings.TrimSuffix(text, "0m")
 	}
 	return text
+}
+
+const defaultOffloadMinAge = 7 * 24 * time.Hour
+
+// parseOffloadMinAge parses the optional offload_min_age. Empty is a week,
+// and "0s" lets offload free a file of any age.
+func parseOffloadMinAge(raw string) (time.Duration, error) {
+	if raw == "" {
+		return defaultOffloadMinAge, nil
+	}
+	dur, err := time.ParseDuration(raw)
+	if err != nil || dur < 0 || dur > 0 && dur < time.Second {
+		return 0, fmt.Errorf(`offload_min_age %q is neither zero nor a duration of at least 1s, such as "168h" or "0s"`, raw)
+	}
+	return dur, nil
 }
 
 // validateOffloadRequires checks the offload policy entries

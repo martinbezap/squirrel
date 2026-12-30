@@ -38,7 +38,8 @@ machine, take it from one, restore it unless you name it, or offload it.
 - **Each machine has its own list, so set the same one on all.** A sync that sends the
   hub a name which the hub ignores ends [partial](/squirrel/guides/peer-sync/).
 - **A folder can stay behind.** A sync removes a folder that a deletion or rename
-  elsewhere empties. Where a file with an ignored name is left in it, it stays.
+  elsewhere empties. Where only a `.DS_Store` is left in it, that file goes with the
+  folder. Where a file with another ignored name is left, the folder stays.
 - **On a hub, add only names that no machine has offloaded.** The hub stops listing its
   files of that name, so `restore --from` it can't bring them and `verify` reports them
   as lost, until the name is off the list again and the hub has indexed.
@@ -54,6 +55,7 @@ machine, take it from one, restore it unless you name it, or offload it.
 | `offload_requires` | no | List of targets whose durability must cover a file before its local bytes may be [offloaded](/squirrel/guides/offloading/), removed here to free up space. A volume without this key refuses to offload. Right before it deletes, `offload` [looks at each named destination](/squirrel/guides/offloading/#a-required-destination-is-looked-at) and [asks each named node](/squirrel/guides/offloading/#a-required-node-is-asked), so they have to be there. Each named node is also [asked again later](/squirrel/guides/verification/#a-machine-lost-an-offloaded-file) about the files offloaded on its word. Name targets this machine syncs to: only its own syncs and verify passes free a file, so a target it has never pushed the volume to refuses every file. While the list holds a name declared neither as a destination nor as a node, `offload` stops with an error. Naming an sftp mirror is a config error: it can't produce evidence the gate accepts. A `local` mirror can. |
 | `offload_max_evidence_age` | no | Duration; a target whose durability evidence was last re-verified longer ago than this, or is dated ahead of this machine's clock, refuses the offload. Default disabled. |
 | `keep_replaced_for` | no | Duration; how long a file that a sync [replaced](/squirrel/guides/peer-sync/#where-the-replaced-version-goes) or [deleted](/squirrel/guides/peer-sync/#deleted-files) here stays at least in the folder's `.squirrel-history/`. Default `"24h"`. `"0s"` removes it in the same sync, so what a program still writes into it is lost. It does nothing on a machine that others sync to: there the history stays for good. |
+| `offload_min_age` | no | Duration; `offload` [leaves a file](/squirrel/guides/offloading/#a-file-that-changed-lately-stays) that changed less than this long ago. Default `"168h"`, seven days. `"0s"` frees a file of any age. A negative value is refused. `--older-than` takes its place. |
 
 ## `[destinations.<name>]`
 

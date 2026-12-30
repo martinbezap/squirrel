@@ -118,7 +118,7 @@ func offloadWithLastCheck(ctx context.Context, t *testing.T, s *store.Store, roo
 	if err != nil {
 		t.Fatal(err)
 	}
-	candidates, _ := selectCandidates(rows, []string{"."}, 0, time.Now())
+	candidates, _, _ := selectCandidates(rows, []string{"."}, 0, time.Now())
 	paths := map[int64]string{}
 	for _, row := range candidates {
 		paths[row.ContentID] = row.Path

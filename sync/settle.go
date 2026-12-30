@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/mbertschler/squirrel/deletions"
 	"github.com/mbertschler/squirrel/sqlitefiles"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
@@ -173,7 +174,7 @@ func (d *nodeSyncDriver) holdingWaiting(row store.FileRow, leave func() error) e
 		return err
 	}
 	for dir := filepath.Dir(at); dir != d.vol.Path; dir = filepath.Dir(dir) {
-		if os.Remove(dir) != nil {
+		if deletions.RemoveEmptied(dir, d.vol.Ignored) != nil {
 			break
 		}
 	}
