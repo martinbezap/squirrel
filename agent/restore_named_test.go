@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mbertschler/squirrel/offload"
 	squirrelsync "github.com/mbertschler/squirrel/sync"
 )
 
@@ -184,4 +185,26 @@ func TestRestoreOfNamedPathsFromAMachineWithoutInPlace(t *testing.T) {
 	requireContent(t, in("gone/d.txt"), "delta")
 	requireContent(t, in("dir/b.txt"), "an edit")
 	requireContent(t, in("other.txt"), "another edit")
+}
+
+func TestRestoreFromAMachineLeavesOutTheSideFileOfANewerDatabase(t *testing.T) {
+	p := newDroppedPair(t)
+	p.laptopHas(t, map[string]string{"edited.db": "old rows", "edited.db-wal": "old changes", "same.db": "same rows", "same.db-wal": "same changes"})
+	p.pushOK(t)
+	in := func(rel string) string { return filepath.Join(p.laptopVol.Path, rel) }
+	remove(t, in("edited.db-wal"))
+	if got := p.offloadOne(t, "same.db-wal", false); got != offload.OutcomeOffloaded {
+		t.Fatalf("offload = %v, want it freed: a machine restores offloaded files first", got)
+	}
+	writeFile(t, in("edited.db"), "newer rows")
+
+	rep, err := squirrelsync.RestoreFromNode(context.Background(), p.laptop, p.laptopVol, p.node,
+		squirrelsync.RestoreOptions{Paths: []string{"edited.db", "edited.db-wal", "same.db", "same.db-wal"}})
+
+	if err == nil || rep.Transfer.Errors != 2 || rep.Transfer.Transferred != 1 || rep.AlreadyCorrect != 1 {
+		t.Fatalf("restore = (%+v, %v), want edited.db and its side file failed", rep.Transfer, err)
+	}
+	requireContent(t, in("edited.db"), "newer rows")
+	requireAbsent(t, in("edited.db-wal"))
+	requireContent(t, in("same.db-wal"), "same changes")
 }
