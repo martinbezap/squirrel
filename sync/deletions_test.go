@@ -625,6 +625,41 @@ func TestManyDeletionsWait(t *testing.T) {
 	requireEverywhere(t, laptop.visible(t), f.hub, desktop)
 }
 
+// TestAConfirmationOutlivesACut: the hub hears nothing of the confirmed deletions, or
+// its answer is lost. The next sync ends them and asks nobody again.
+func TestAConfirmationOutlivesACut(t *testing.T) {
+	for name, heard := range map[string]bool{"the hub heard": true, "the hub heard nothing": false} {
+		t.Run(name, func(t *testing.T) {
+			f, laptop, desktop := pair(t)
+			for i := range 30 {
+				laptop.write(t, fmt.Sprintf("photos/%d.jpg", i), fmt.Sprint("photo ", i))
+			}
+			laptop.syncs(t)
+			desktop.syncs(t)
+			for i := range 30 {
+				laptop.remove(t, fmt.Sprintf("photos/%d.jpg", i))
+			}
+			laptop.index(t)
+			f.refusing("/v1/sync/plan", http.StatusBadGateway, heard)
+			refuse := f.intercept
+			f.intercept = func(w http.ResponseWriter, r *http.Request) bool {
+				return r.URL.Path == "/v1/sync/plan" && refuse(w, r)
+			}
+			if _, err := SyncNode(t.Context(), laptop.store, laptop.vol, f.node, Options{ConfirmDeletions: true}); err == nil {
+				t.Fatal("the sync went through")
+			}
+			f.intercept = nil
+
+			if rep := laptop.syncs(t); len(rep.Deletions.Waiting) != 0 {
+				t.Errorf("%d deletions wait again", len(rep.Deletions.Waiting))
+			}
+
+			desktop.syncs(t)
+			requireEverywhere(t, map[string]string{"plan.txt": "plan"}, f.hub, laptop, desktop)
+		})
+	}
+}
+
 // TestDeletionsBelowAnEmptyFolderWait, as when the disk mounted there is away. A
 // single file that leaves its folder empty doesn't.
 func TestDeletionsBelowAnEmptyFolderWait(t *testing.T) {

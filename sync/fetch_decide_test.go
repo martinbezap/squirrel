@@ -56,6 +56,10 @@ func TestDecideListed(t *testing.T) {
 		})
 	}
 	here := version("D")
+	here.Status = missing
+	if got := decideListed(here, earlier, store.Agreement{Blake3: here.Blake3, Deleted: true}, peerFile{digest: here.Blake3}); got != fetchNothing {
+		t.Errorf("a file whose deletion was sent = %d, want it to stay sent", got)
+	}
 	underItsTime := peerFile{digest: version("E").Blake3, size: here.SizeBytes, mtimeNs: here.MtimeNs}
 	for status, want := range map[string]fetchAction{present: fetchNothing, missing: fetchNew} {
 		here.Status = status

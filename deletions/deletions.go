@@ -100,14 +100,14 @@ func listedFolder(ctx context.Context, s *store.Store, volumeID int64, rel strin
 	return len(below) > 0, err
 }
 
-// hold divides the deletions into those to send and those that wait. agreed is how
-// many files both machines have, those that are gone from here included, except the
-// ones whose deletion was sent before without an answer.
+// hold divides the deletions into those to send and those that wait. One that was sent
+// before, without an answer, waits no second time. agreed is how many files both
+// machines have, those that are gone from here included, except those sent before.
 func hold(deleted []store.GoneFile, emptied map[string]string, agreed int) Found {
 	lost := 0
 	below := map[string]int{}
 	for _, file := range deleted {
-		if file.Moved {
+		if file.Moved || file.Sent {
 			continue
 		}
 		lost++
@@ -115,17 +115,19 @@ func hold(deleted []store.GoneFile, emptied map[string]string, agreed int) Found
 			below[folder]++
 		}
 	}
-	if lost > manyFiles && lost > max(agreed, len(deleted))/partOfAll {
-		return Found{Waiting: deleted, Why: fmt.Sprintf("that is more than one in %d files", partOfAll)}
-	}
+	tooMany := lost > manyFiles && lost > agreed/partOfAll
 	var found Found
 	for _, file := range deleted {
 		folder, ok := emptied[file.Path]
-		if !ok || below[folder] <= manyFiles {
+		if file.Sent || !tooMany && (!ok || below[folder] <= manyFiles) {
 			found.Ready = append(found.Ready, file)
 			continue
 		}
 		found.Waiting = append(found.Waiting, file)
+		if tooMany {
+			found.Why = fmt.Sprintf("that is more than one in %d files", partOfAll)
+			continue
+		}
 		found.Why = "their folder is empty now, as when a disk isn't connected"
 		if folder != "" {
 			found.Why = fmt.Sprintf("the folder %q is empty now, as when a disk isn't connected", folder)

@@ -128,6 +128,8 @@ type GoneFile struct {
 	Had    []byte
 	// Moved is set where another present path of the volume has the agreed content.
 	Moved bool
+	// Sent is set where the peer was told of the deletion before.
+	Sent bool
 }
 
 // ListGone lists the files of the volume which are agreed with the peer and missing
@@ -136,13 +138,13 @@ func (s *Store) ListGone(ctx context.Context, peer Peer) ([]GoneFile, error) {
 	gone, err := queryRows(ctx, s.db, `
 		SELECT a.path, a.blake3, c.blake3, EXISTS (
 			SELECT 1 FROM `+fileFromJoin+`
-			WHERE c.blake3 = a.blake3 AND fo.volume_id = a.volume_id AND f.status = 'present' AND `+reservedSubtreeFilter+`)
+			WHERE c.blake3 = a.blake3 AND fo.volume_id = a.volume_id AND f.status = 'present' AND `+reservedSubtreeFilter+`), a.deleted
 		FROM `+fileFromJoin+`
 		JOIN agreed_files a ON a.peer_node_id = ? AND a.volume_id = fo.volume_id AND a.path = `+pathFromFolderAndName+`
 		WHERE f.status = 'missing' AND fo.volume_id = ? ORDER BY a.path`,
 		func(row rowScanner) (GoneFile, error) {
 			var g GoneFile
-			return g, row.Scan(&g.Path, &g.Blake3, &g.Had, &g.Moved)
+			return g, row.Scan(&g.Path, &g.Blake3, &g.Had, &g.Moved, &g.Sent)
 		}, peer.NodeID, peer.VolumeID)
 	if err != nil {
 		return nil, fmt.Errorf("list the files gone from here: %w", err)

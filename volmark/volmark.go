@@ -46,7 +46,7 @@ type Marker struct {
 	Volume    string `json:"volume"`
 	Node      string `json:"node,omitempty"`
 	CreatedAt string `json:"created_at,omitempty"`
-	// LastOffload is the last offload that removed files from the folder. An index
+	// LastOffload is the last offload that ran in the folder. An index
 	// which doesn't know it is a copy from before.
 	LastOffload *OffloadRun `json:"last_offload,omitempty"`
 }
