@@ -39,12 +39,11 @@ type restorePlacer struct {
 	preserve bool
 	// inFolder is set where target is the volume's own folder.
 	inFolder bool
-	dryRun   bool
+	// restore is set in a restore, and unset in a sync's fetch.
+	restore, dryRun bool
 	// landed maps the folded spelling of each path holding its content to
 	// that path.
-	landed map[string]string
-	// coming holds the folded spelling of each path which settled left to fetch.
-	coming  map[string]bool
+	landed  map[string]string
 	cleared map[string]bool
 	// replaced holds each path whose file moved to the restore history.
 	replaced map[string]bool
@@ -160,42 +159,37 @@ func holdsSize(path string, size int64) bool {
 // hashing to want already counts as correct. Without preserve, a path which
 // holds anything else, or lies below a file, fails, unless this restore put it
 // there under another spelling, which place answers for. So does a side file
-// whose database is on the disk in a version this restore neither places nor
+// whose database is on the disk in a version this restore neither placed nor
 // found right, which takes the database to be judged first. Where no file is at
 // rel, the files beside it move away first, so a restored one of them can land.
-func (pl *restorePlacer) settled(rep *Report, rel string, size int64, want []byte) bool {
+func (pl restorePlacer) settled(rep *Report, rel string, size int64, want []byte) bool {
 	if HoldsContent(pl.path(rel), size, want) {
 		pl.land(rel)
 		rep.Transfer.Checked++
 		return true
 	}
 	if _, err := os.Lstat(pl.path(rel)); errors.Is(err, os.ErrNotExist) && !pl.dryRun {
-		if err := pl.moveSideFiles(rel); err != nil {
+		if err := pl.moveSideFiles(rel, func() error { return nil }); err != nil {
 			recordRestoreFailure(rep, rel, err)
 			return true
 		}
 	}
-	if pl.hasLanded(pl.path(rel)) {
+	if pl.preserve || pl.hasLanded(pl.path(rel)) {
 		return false
 	}
 	info, err := os.Lstat(pl.path(rel))
 	switch {
-	case !pl.preserve && errors.Is(err, syscall.ENOTDIR):
+	case errors.Is(err, syscall.ENOTDIR):
 		err = errors.New("a file is where a folder of this path belongs, and it stays")
-	case !pl.preserve && err == nil:
+	case err == nil:
 		err = pl.keptError(info)
 	default:
 		err = pl.sideFileError(rel)
 	}
 	if err != nil {
 		recordRestoreFailure(rep, rel, err)
-		return true
 	}
-	if pl.coming == nil {
-		pl.coming = map[string]bool{}
-	}
-	pl.coming[foldedName(rel)] = true
-	return false
+	return err != nil
 }
 
 // databaseOf is the path of the SQLite database whose changes the file at rel
@@ -210,11 +204,11 @@ func databaseOf(rel string) (string, bool) {
 }
 
 // sideFileError fails a side file whose database the disk holds, unless this
-// restore places that or found it right: the next program that opens a database
+// restore placed that or found it right: the next program that opens a database
 // of another version works the side file into it, and its newer content is lost.
 func (pl restorePlacer) sideFileError(rel string) error {
 	db, ok := databaseOf(rel)
-	if !ok || pl.coming[foldedName(db)] || pl.hasLanded(pl.path(db)) {
+	if !ok || pl.hasLanded(pl.path(db)) {
 		return nil
 	}
 	if info, err := os.Lstat(pl.path(db)); err != nil || !info.Mode().IsRegular() {
@@ -293,11 +287,17 @@ func (pl restorePlacer) commit(rel, dst, tmp string) error {
 }
 
 func (pl restorePlacer) takePath(rel, dst, tmp string, root *os.Root) error {
-	if pl.preserve {
-		if err := pl.moveSideFiles(rel); err != nil {
+	if pl.restore {
+		if err := pl.sideFileError(rel); err != nil {
 			return err
 		}
-		if err := pl.backupExisting(rel, dst); err != nil {
+	}
+	if pl.preserve {
+		err := pl.moveSideFiles(rel, func() error {
+			_, err := pl.backupExisting(rel, dst)
+			return err
+		})
+		if err != nil {
 			return err
 		}
 	}
@@ -322,40 +322,48 @@ func (pl restorePlacer) takePath(rel, dst, tmp string, root *os.Root) error {
 // bytes — the local-side counterpart of a mirror's .squirrel-history. The
 // caller has already refused any non-regular destination, so dst is absent
 // or a regular file here.
-func (pl restorePlacer) backupExisting(rel, dst string) error {
+func (pl restorePlacer) backupExisting(rel, dst string) (string, error) {
 	if _, err := os.Lstat(dst); errors.Is(err, os.ErrNotExist) {
-		return nil
+		return "", nil
 	} else if err != nil {
-		return fmt.Errorf("stat existing %s: %w", rel, err)
+		return "", fmt.Errorf("stat existing %s: %w", rel, err)
 	}
 	backup, err := pl.freeHistoryPath(rel)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if err := os.MkdirAll(filepath.Dir(backup), 0o755); err != nil {
-		return fmt.Errorf("create restore-history dir: %w", err)
+		return "", fmt.Errorf("create restore-history dir: %w", err)
 	}
 	if err := os.Rename(dst, backup); err != nil {
-		return fmt.Errorf("preserve overwritten %s: %w", rel, err)
+		return "", fmt.Errorf("preserve overwritten %s: %w", rel, err)
 	}
 	pl.replaced[rel] = true
-	return nil
+	return backup, nil
 }
 
 // moveSideFiles moves what SQLite keeps beside a database at rel to the restore
-// history, unless this restore put it there or found it right.
-func (pl restorePlacer) moveSideFiles(rel string) error {
+// history, unless this restore put it there or found it right, and calls then.
+// Where a move or then fails, the moved files go back.
+func (pl restorePlacer) moveSideFiles(rel string, then func() error) (err error) {
 	for _, ending := range sqlitefiles.Endings {
 		side := pl.path(rel + ending)
-		info, err := os.Lstat(side)
-		if err != nil || !info.Mode().IsRegular() || pl.hasLanded(side) {
+		info, statErr := os.Lstat(side)
+		if statErr != nil || !info.Mode().IsRegular() || pl.hasLanded(side) {
 			continue
 		}
-		if err := pl.backupExisting(rel+ending, side); err != nil {
-			return err
+		kept, moveErr := pl.backupExisting(rel+ending, side)
+		if moveErr != nil {
+			return moveErr
 		}
+		defer func() {
+			if _, taken := os.Lstat(side); err != nil && errors.Is(taken, os.ErrNotExist) {
+				delete(pl.replaced, rel+ending)
+				err = errors.Join(err, os.Rename(kept, side))
+			}
+		}()
 	}
-	return nil
+	return then()
 }
 
 // warnReplaced says how many files on disk the restore moved to its history, and

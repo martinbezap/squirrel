@@ -224,8 +224,8 @@ and in a folder given with `--to`:
 - Where a restore brings the database, those on the disk move to
   `.squirrel-restore-history/` first.
 - Where the disk holds a database that the restore neither replaces nor finds
-  right, such as one you didn't name, those of the backup stay out and are named
-  as failed. Name the database along with them.
+  right, those of the backup stay out and are named as failed. So it is for a
+  database that you didn't name, or whose copy is damaged or doesn't arrive.
 
 Close the programs that have files of the folder open before a restore: what they
 save afterwards can fail, or go into the old files in the history.

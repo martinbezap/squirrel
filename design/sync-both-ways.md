@@ -468,17 +468,20 @@ and says why, and the next sync tries again.
   file. They stay in the index and go into backups, and `status` counts them as
   missing on a destination alone. So a database arrives without files that
   belong to another state of it.
-- **A restore places none beside another version.** While the disk holds `X` and
-  the restore neither brings `X` nor finds it right, the backup's `X-wal`,
-  `X-shm` and `X-journal` stay out and are named as failed, with and without
-  `--in-place`. So a restore judges every database before the files beside it.
+- **A restore places none beside another version.** No `X-wal`, `X-shm` or
+  `X-journal` of the backup lands while a file is at `X` that this restore neither
+  placed nor found right, with and without `--in-place`: one that it doesn't
+  bring, or one whose copy was damaged or didn't arrive. It looks at the moment
+  of placing, so it places every database before the files beside it, and reads
+  a pack that holds both twice. Each file left out is named as failed.
 - **A restore moves them away.** Where it gives a file its place at `X`, the
   files `X-wal`, `X-shm` and `X-journal` move to the restore history first,
   unless this restore put them there or found them right: SQLite would work them
   into the restored `X` and break it. They go into the run folder of the old `X`,
   so the two still open as one database. They move before it, since SQLite
   deletes a `-wal` or `-journal` file whose database is gone: a crash in between
-  leaves them in the history and the old `X` at its path. Where no file is at
+  leaves them in the history and the old `X` at its path. Where the old `X`, or
+  one of them, can't move, those that did go back. Where no file is at
   `X`, they move as soon as the restore sets out to bring `X`, so the backup's
   own `X-wal` finds its path free. A sync's fetch leaves them where they are. A
   restore doesn't look for a program that has `X` open: what that writes
@@ -1134,9 +1137,9 @@ Known limits:
 - The hub's own disk has none of the look of 3.6: a push from a laptop replaces
   a database that a program on the hub has open. A `-journal` that such a
   program left there can reach a laptop.
-- A backup whose copy of a database is damaged while its `-wal` file isn't,
-  restored with `--in-place`, brings that file beside the database on the disk
-  and breaks it.
+- A restore that is killed after it moved the side files of a database and before
+  it moved the old database leaves them in the restore history (3.6). Nothing is
+  lost: put them back beside the database.
 - A program that opens a database with a conflict between the look and the
   rename keeps it at its name, with the rename already recorded. The next scan
   lists it there again.
