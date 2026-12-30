@@ -50,7 +50,10 @@
 //     without bumping the version path.
 package syncproto
 
-import "strconv"
+import (
+	"errors"
+	"strconv"
+)
 
 // DispositionAlreadyCorrect — both sides have the same (path, blake3),
 // so no bytes move for this path.
@@ -408,7 +411,14 @@ type HeldRequest struct {
 	// initiator that is about to remove its own copy for good. A receiver that
 	// doesn't know the field refuses the request.
 	Read bool `json:"read,omitempty"`
+	// ReadBytes is the total size of the files, for how long the initiator waits
+	// for an answer with Read. It stays with the initiator.
+	ReadBytes int64 `json:"-"`
 }
+
+// ErrReadNotFinished is a question with Read that ran out of the time the
+// initiator waits for its answer.
+var ErrReadNotFinished = errors.New("the files were not read in time")
 
 // HeldFile is one volume-relative path and the content the initiator has there.
 type HeldFile struct {

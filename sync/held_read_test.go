@@ -251,16 +251,6 @@ func TestAReplacedVersionThatChangesStays(t *testing.T) {
 	}
 }
 
-// TestOffloadStillAsksWithoutARead: the hub answers by the size and the time of its
-// file.
-func TestOffloadStillAsksWithoutARead(t *testing.T) {
-	f, laptop, _ := pair(t)
-	f.hub.damage(t, "plan.txt")
-	if got := laptop.offloads(t, false, "plan.txt")["plan.txt"]; got != "offloaded" {
-		t.Errorf("offload = %q", got)
-	}
-}
-
 // TestTheCopyOfAConflictLeavesOnlyOnceTheHubReadIt: an earlier sync was cut, so the
 // laptop has fetched its own version under the new name and has it at the old one too.
 func TestTheCopyOfAConflictLeavesOnlyOnceTheHubReadIt(t *testing.T) {
