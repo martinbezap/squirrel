@@ -198,7 +198,7 @@ func TestCLIRestoreFromAMachineBringsFreedFilesBack(t *testing.T) {
 	out = m.lap("restore", "pics", "--in-place")
 	wantTree(t, m.pics, files)
 	wantContains(t, out, "hub → pics", "status=success", "transferred=4 ",
-		`hub holds 2 file(s) of this folder that this index doesn't have, such as "deleted.txt", "elsewhere.txt"`)
+		`hub holds 1 file(s) of this folder that this index doesn't have, such as "elsewhere.txt"`)
 	if out := m.lap("restore", "pics", "--from", "hub", "--in-place"); !strings.Contains(out, "transferred=0 already_correct=4 ") {
 		t.Errorf("the same command again:\n%s", out)
 	}
