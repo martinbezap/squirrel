@@ -29,14 +29,31 @@ func newRemembered() remembered {
 	return remembered{deletedAt: map[string]int{}, writtenAt: map[deed]int{}, away: map[*machine]map[deed]bool{}}
 }
 
-// puts notes that a person put body at rel, on any machine.
-func (p *play) puts(rel, body string) {
-	if _, known := p.writtenAt[deed{rel, body}]; !known {
-		p.writtenAt[deed{rel, body}] = len(p.log)
-	}
+// puts notes that a person put body at rel on m. What was deleted there before counts as
+// replaced: a conflict can bring it back beside the new one.
+func (p *play) puts(m *machine, rel, body string) {
+	p.appears(rel, body)
 	for _, away := range p.away {
 		delete(away, deed{rel, body})
 	}
+	maps.DeleteFunc(p.away[m], func(d deed, _ bool) bool { return d.rel == rel })
+}
+
+func (p *play) appears(rel, body string) {
+	if _, known := p.writtenAt[deed{rel, body}]; !known {
+		p.writtenAt[deed{rel, body}] = len(p.log)
+	}
+}
+
+// replaces notes that a person is about to write at rel, where the file can be offloaded.
+func (p *play) replaces(t *testing.T, m *machine, rel string) {
+	t.Helper()
+	body := m.files(t)[rel]
+	row, err := m.store.GetByPath(t.Context(), m.volumeID(t), rel)
+	freed := err == nil && row.Status == store.StatusOffloaded
+	maps.DeleteFunc(p.latest, func(latest string, _ bool) bool {
+		return latest == body || freed && blake3Hex(latest) == blake3HexOf(row)
+	})
 }
 
 // comesBack notes that a deletion of rel can end in both versions, as the damaged one of
@@ -88,6 +105,7 @@ func (p *play) deletes(t *testing.T, m *machine) {
 		return
 	}
 	p.takes(t, m, rel, body)
+	delete(p.latest, body)
 	m.remove(t, rel)
 	p.note("%s: %s is deleted", p.name(m), rel)
 }
@@ -100,13 +118,14 @@ func (p *play) renames(t *testing.T, m *machine) {
 		return
 	}
 	p.takes(t, m, from, body)
+	p.replaces(t, m, to)
 	if err := os.MkdirAll(filepath.Dir(m.path(to)), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Rename(m.path(from), m.path(to)); err != nil {
 		t.Fatal(err)
 	}
-	p.puts(to, body)
+	p.puts(m, to, body)
 	p.note("%s: %s is now %s", p.name(m), from, to)
 }
 
@@ -134,7 +153,8 @@ func (p *play) restores(t *testing.T, m *machine) {
 	rep, err := RestoreFromNode(t.Context(), m.store, m.vol, p.node, RestoreOptions{InPlace: true})
 	for rel, body := range m.visible(t) {
 		if had[rel] != body {
-			p.puts(rel, body)
+			p.puts(m, rel, body)
+			delete(p.latest, had[rel])
 		}
 	}
 	p.note("%s: restore = %s, %v", p.name(m), rep.Status, err)
@@ -197,12 +217,13 @@ func (p *play) requireADeletionAndItsUndoing(t *testing.T) {
 	}
 	want := p.hub.visible(t)
 	p.takes(t, deleter, rel, body)
+	delete(p.latest, body)
 	deleter.remove(t, rel)
 	p.note("%s: in the end, %s is deleted", p.name(deleter), rel)
 	delete(want, rel)
 	p.requireSettled(t, want)
 	other.write(t, rel, body)
-	p.puts(rel, body)
+	p.puts(other, rel, body)
 	p.note("%s: in the end, %s is put back", p.name(other), rel)
 	want[rel] = body
 	p.requireSettled(t, want)

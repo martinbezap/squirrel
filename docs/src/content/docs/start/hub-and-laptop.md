@@ -200,7 +200,8 @@ If the hub loses an offloaded file, the laptop's weekly check turns `status` red
 
 - Permissions: a private file on the laptop is readable for others on the hub. A
   restored file, or one that a sync brought from the hub, is readable only by you,
-  and such a script isn't executable.
+  and such a script isn't executable. An edit that a sync brings keeps the permissions
+  of the file it replaces.
 - Empty folders and symbolic links.
 
 ## When a machine dies

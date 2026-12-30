@@ -162,9 +162,6 @@ type BeginResponse struct {
 	// initiator's CLI renders them alongside its own warnings.
 	// Empty in the common "no drift" case and omitted on the wire.
 	PendingWarnings []string `json:"pending_warnings,omitempty"`
-	// ProtocolVersion is the version the receiver speaks. The initiator
-	// refuses any other than its own.
-	ProtocolVersion int `json:"protocol_version,omitempty"`
 }
 
 // PlanFoldersRequest asks the receiver for folder digests and direct

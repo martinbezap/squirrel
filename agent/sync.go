@@ -172,6 +172,8 @@ type sessionEntry struct {
 	// its declared sync run.
 	originNode string
 	originRun  int64
+	// mode is that of the file which a supersede replaced, zero for any other entry.
+	mode os.FileMode
 	// priorRow is the live row at this path which a supersede replaces.
 	priorRow *store.FileRow
 	// keptAs is the path at which a conflict keeps the initiator's version.
@@ -459,7 +461,6 @@ func (r *peerSyncRouter) finishBegin(ctx context.Context, body syncproto.BeginRe
 		ReceiverRunID:    runID,
 		ReceiverNodeName: self.Name,
 		PendingWarnings:  warnings,
-		ProtocolVersion:  syncproto.ProtocolVersion,
 	}, http.StatusOK, nil
 }
 
@@ -568,7 +569,7 @@ func (r *peerSyncRouter) planSession(ctx context.Context, sess *peerSession, ent
 	}
 	defer r.fillFolderHashes(ctx, sess.volumeID, sess.receiverRunID)
 	// The copies come before the moves, which can take their sources away.
-	before := []planStep{r.clearTheWay, r.preStageCopyFromExisting, r.preMoveSupersedes}
+	before := []planStep{r.clearTheWay, r.listUnlisted, r.preStageCopyFromExisting, r.preMoveSupersedes}
 	if dryRun {
 		before = nil
 	}
@@ -580,11 +581,6 @@ func (r *peerSyncRouter) planSession(ctx context.Context, sess *peerSession, ent
 	kept, err := r.keepBoth(ctx, sess, entries)
 	if err != nil {
 		return syncproto.PlanResponse{}, fmt.Errorf("name the conflicting versions: %w", err)
-	}
-	if !dryRun {
-		if err := sess.pathByPath(ctx, r.preStageTransfers); err != nil {
-			return syncproto.PlanResponse{}, fmt.Errorf("pre-stage transfers: %w", err)
-		}
 	}
 	resp := syncproto.PlanResponse{Dispositions: make([]syncproto.PlanDisposition, 0, len(entries)+len(kept))}
 	for _, e := range entries {
@@ -896,24 +892,6 @@ func (r *peerSyncRouter) preStageCopyFromExisting(ctx context.Context, sess *pee
 		}
 		srcAbs := filepath.Join(sess.volume.Path, entry.copyFromPath)
 		dstAbs := filepath.Join(sess.volume.Path, relPath)
-		// If an out-of-band file exists at dstAbs (no index row, so
-		// classify decided CopyFromExisting in good faith), move it to
-		// history before copyFileToPath's atomic os.Rename overwrites
-		// the bytes silently. Mirrors preMoveSupersedes' contract: the
-		// receiver owns the history move.
-		if _, err := os.Lstat(dstAbs); err == nil {
-			histDst, err := sess.freeHistoryPath(relPath)
-			if err != nil {
-				return fmt.Errorf("mkdir history for %s: %w", relPath, err)
-			}
-			// A concurrent unlink of dstAbs between Lstat and Rename leaves
-			// nothing to preserve.
-			if err := os.Rename(dstAbs, histDst); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return fmt.Errorf("preserve out-of-band %s → %s: %w", relPath, histDst, err)
-			}
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("stat dst %s: %w", relPath, err)
-		}
 		if err := copyFileToPath(srcAbs, dstAbs, sess.incomingDir(), entry.mtimeNs, entry.blake3, r.placeAt(ctx, sess, relPath)); err != nil {
 			if errors.Is(err, os.ErrNotExist) || errors.Is(err, errSourceChanged) {
 				entry.disposition = syncproto.DispositionTransfer
@@ -1026,6 +1004,7 @@ func (r *peerSyncRouter) preMoveSupersedes(ctx context.Context, sess *peerSessio
 			if _, err := r.moveToHistory(ctx, sess, path, found); err != nil {
 				return err
 			}
+			entry.mode = found.mode
 			continue
 		}
 		if err := r.srv.store.RecordArrival(ctx, sess.foundRow(path, found), nil); err != nil {
@@ -1064,52 +1043,6 @@ func (r *peerSyncRouter) unlistAndMove(ctx context.Context, sess *peerSession, p
 		}
 	}
 	return fmt.Errorf("rename %s → %s: %w", srcAbs, dstAbs, err)
-}
-
-// preStageTransfers preserves out-of-band bytes that an upload is about
-// to replace at a Transfer destination. classify chose Transfer because
-// the receiver has no live (present) index row at the path, yet a
-// regular file can still exist there (dropped in by a web app, scp, or
-// created since the last index). Without this move the upload's rename
-// would destroy those bytes with no history. The guard mirrors the one
-// preStageCopyFromExisting applies to its own destinations: Lstat,
-// then move any regular file into .squirrel-history/run-<receiverRunID>/.
-//
-// This is a move-only pass: the initiator uploads the bytes after /plan
-// returns. Files already moved stay under run-<id>/, recoverable by the
-// operator.
-func (r *peerSyncRouter) preStageTransfers(_ context.Context, sess *peerSession, entries map[string]*sessionEntry) error {
-	for relPath, entry := range entries {
-		if entry.disposition != syncproto.DispositionTransfer {
-			continue
-		}
-		dstAbs := filepath.Join(sess.volume.Path, relPath)
-		info, err := os.Lstat(dstAbs)
-		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				continue
-			}
-			return fmt.Errorf("stat transfer dst %s: %w", relPath, err)
-		}
-		if !info.Mode().IsRegular() {
-			continue
-		}
-		histDst, err := sess.freeHistoryPath(relPath)
-		if err != nil {
-			return fmt.Errorf("mkdir history for %s: %w", relPath, err)
-		}
-		if err := os.Rename(dstAbs, histDst); err != nil {
-			// Tolerate a concurrent unlink between Lstat and Rename: the
-			// file we wanted to preserve is gone, so the Transfer can
-			// proceed against the now-empty destination. Mirrors the same
-			// race handling in preStageCopyFromExisting and preMoveSupersedes.
-			if errors.Is(err, os.ErrNotExist) {
-				continue
-			}
-			return fmt.Errorf("preserve out-of-band %s → %s: %w", relPath, histDst, err)
-		}
-	}
-	return nil
 }
 
 // handleVerify implements POST /v1/sync/verify.
@@ -1198,6 +1131,7 @@ type foundFile struct {
 	digest  []byte
 	size    int64
 	mtimeNs int64
+	mode    os.FileMode
 	// missing means that nothing is there, and drifted that the content is
 	// another than the index has.
 	missing bool
@@ -1220,7 +1154,7 @@ func readFound(abs string) (foundFile, error) {
 	if err != nil {
 		return foundFile{}, err
 	}
-	return foundFile{digest: h.Sum(nil), size: n, mtimeNs: info.ModTime().UnixNano()}, nil
+	return foundFile{digest: h.Sum(nil), size: n, mtimeNs: info.ModTime().UnixNano(), mode: info.Mode().Perm()}, nil
 }
 
 // readSource is readFound for a file about to be moved, whose content the index

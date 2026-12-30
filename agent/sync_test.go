@@ -9,7 +9,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strconv"
 	"testing"
 
 	"github.com/mbertschler/squirrel/config"
@@ -341,49 +340,30 @@ func TestPlanRejectsSelfAttributedOrigin(t *testing.T) {
 	})
 }
 
-// TestPreStageTransferPreservesOutOfBandFile (#106a): a regular file
-// dropped at a Transfer destination out-of-band (no live index row) must
-// be moved into .squirrel-history/run-<id>/ before the transfer overwrites
-// it. The destination
-// is freed for the incoming bytes and the prior bytes stay recoverable.
-func TestPreStageTransferPreservesOutOfBandFile(t *testing.T) {
-	ctx := context.Background()
+// TestAFileNoScanHasSeenStays: a file saved on this machine since its last index
+// run stays at its path when a sender has another one of that name. It is listed
+// as made here, and the sender's gets a name of its own.
+func TestAFileNoScanHasSeenStays(t *testing.T) {
 	f := newPreStageFixture(t)
+	saved, incoming := []byte("saved here, never indexed"), []byte("the sender's")
+	writeTree(t, f.vol.Path, "drop.bin", string(saved))
 
-	outOfBand := []byte("bytes a web app dropped in, never indexed")
-	incoming := []byte("the initiator's incoming content")
-	abs := filepath.Join(f.vol.Path, "drop.bin")
-	if err := os.WriteFile(abs, outOfBand, 0o644); err != nil {
-		t.Fatalf("write out-of-band file: %v", err)
-	}
-
-	sess := f.newSession()
-	plan, err := f.router.planSession(ctx, sess, []syncproto.IndexEntry{
+	plan, err := f.router.planSession(t.Context(), f.newSession(), []syncproto.IndexEntry{
 		{Path: "drop.bin", Blake3Hex: blakeHex(incoming), SizeBytes: int64(len(incoming))},
 	}, false)
 	if err != nil {
-		t.Fatalf("planSession: %v", err)
-	}
-	if got := sess.dispositions["drop.bin"].disposition; got != syncproto.DispositionTransfer {
-		t.Fatalf("disposition = %q, want transfer", got)
-	}
-	if len(plan.Dispositions) != 1 {
-		t.Fatalf("plan = %+v, want the one file and no other name", plan.Dispositions)
+		t.Fatal(err)
 	}
 
-	// The destination is now free for the incoming bytes.
-	if _, err := os.Lstat(abs); !os.IsNotExist(err) {
-		t.Fatalf("Lstat drop.bin err = %v, want the destination cleared for the transfer", err)
+	if len(plan.Dispositions) != 2 || plan.Dispositions[0].Disposition != syncproto.DispositionConflict || plan.Dispositions[1].Disposition != syncproto.DispositionTransfer {
+		t.Fatalf("plan = %+v, want a conflict and the upload under another name", plan.Dispositions)
 	}
-
-	// The prior bytes are preserved verbatim under this run's history dir.
-	histPath := filepath.Join(f.vol.Path, HistoryDirName, "run-"+strconv.FormatInt(f.recvRun, 10), "drop.bin")
-	got, err := os.ReadFile(histPath)
-	if err != nil {
-		t.Fatalf("read preserved history file: %v", err)
+	if got, err := os.ReadFile(filepath.Join(f.vol.Path, "drop.bin")); err != nil || !bytes.Equal(got, saved) {
+		t.Errorf("drop.bin = (%q, %v), want the file saved here", got, err)
 	}
-	if string(got) != string(outOfBand) {
-		t.Fatalf("preserved bytes = %q, want the out-of-band bytes", got)
+	row, err := f.store.GetByPath(t.Context(), f.volID, "drop.bin")
+	if err != nil || hex.EncodeToString(row.Blake3) != blakeHex(saved) || row.OriginNodeID.Valid {
+		t.Errorf("drop.bin is listed as %+v, %v, want it present and made here", row, err)
 	}
 }
 

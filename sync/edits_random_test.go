@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -24,8 +25,10 @@ type play struct {
 	*fleet
 	random   *rand.Rand
 	machines []*machine
-	// written are the contents made so far.
+	// written are the contents made so far, and latest those which nobody changed,
+	// damaged, deleted or wrote again since: each has to be visible in the end.
 	written []string
+	latest  map[string]bool
 	// backups install an earlier index of a machine again.
 	backups map[*machine]func()
 	log     []string
@@ -36,7 +39,8 @@ var playedPaths = []string{"plan.txt", "trips/a.txt", "trips/b.txt", "trips/2026
 
 func newPlay(t *testing.T, seed uint64) *play {
 	f := newFleet(t)
-	p := &play{fleet: f, random: rand.New(rand.NewPCG(seed, 76)), machines: []*machine{f.hub}, backups: map[*machine]func(){}, remembered: newRemembered()}
+	p := &play{fleet: f, random: rand.New(rand.NewPCG(seed, 76)), machines: []*machine{f.hub}, backups: map[*machine]func(){},
+		latest: map[string]bool{}, remembered: newRemembered()}
 	for _, name := range []string{"laptop", "desktop", "tablet"} {
 		p.machines = append(p.machines, newMachine(t, f, name))
 	}
@@ -64,9 +68,10 @@ func (p *play) everywhere(t *testing.T) map[string]string {
 // edit writes a new content, one that was there before, or damages the file.
 func (p *play) edit(t *testing.T, m *machine) {
 	rel := playedPaths[p.random.IntN(len(playedPaths))]
-	defer func() { p.puts(rel, m.files(t)[rel]) }()
+	defer func() { p.puts(m, rel, m.files(t)[rel]) }()
 	what := p.random.IntN(10)
 	info, err := os.Stat(m.path(rel))
+	p.replaces(t, m, rel)
 	switch {
 	case what == 0 && err == nil && info.Size() > 0:
 		damaged := strings.Repeat("#", int(info.Size()))
@@ -81,10 +86,12 @@ func (p *play) edit(t *testing.T, m *machine) {
 	case what <= 2 && len(p.written) > 0:
 		again := p.written[p.random.IntN(len(p.written))]
 		m.write(t, rel, again)
+		delete(p.latest, again)
 		p.note("%s: %s is %s again", p.name(m), rel, again)
 	default:
 		body := fmt.Sprintf("version %d of %s%s", len(p.written)+1, rel, strings.Repeat(".", p.random.IntN(4)))
 		p.written = append(p.written, body)
+		p.latest[body] = true
 		m.write(t, rel, body)
 		p.note("%s: %s is %s", p.name(m), rel, body)
 	}
@@ -116,7 +123,9 @@ func (p *play) sync(t *testing.T, m *machine, cutAt int) {
 	p.intercept = nil
 	p.note("%s: sync%s", p.name(m), told(rep, err, cutAt))
 	for _, c := range rep.NodeConflicts {
-		delete(p.away[m], deed{c.KeptAs, m.files(t)[c.KeptAs]})
+		body := m.files(t)[c.KeptAs]
+		p.appears(c.KeptAs, body)
+		delete(p.away[m], deed{c.KeptAs, body})
 	}
 	if strings.Contains(strings.Join(rep.Warnings, " "), "older than their last sync") {
 		delete(p.away, m)
@@ -267,6 +276,12 @@ func (p *play) requireSettled(t *testing.T, want map[string]string) {
 			t.Errorf("%s has %q, and not %q", p.name(m), got, wanted)
 		}
 	}
+	seen := slices.Collect(maps.Values(want))
+	for body := range p.latest {
+		if !slices.Contains(seen, body) {
+			t.Errorf("%q is visible nowhere", body)
+		}
+	}
 	if t.Failed() {
 		t.Log(p.story())
 		t.FailNow()
@@ -294,7 +309,7 @@ func (p *play) agreed(t *testing.T, m *machine, rel, body string) bool {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return agreed.Blake3 != nil && (body == "" || blake3Hex(body) == hex.EncodeToString(agreed.Blake3))
+	return agreed.Blake3 != nil && (body == "" || !agreed.Deleted && blake3Hex(body) == hex.EncodeToString(agreed.Blake3))
 }
 
 // freed has the path and the content of each offloaded file.
@@ -318,7 +333,7 @@ func blake3HexOf(row store.FileRow) string { return hex.EncodeToString(row.Blake
 // TestAnythingInAnyOrder plays random edits, damage, deletions, renames, offloads,
 // restores, older indexes, scans, syncs and lost connections. No sync loses a content
 // or removes a file that nobody deleted, no deleted file comes back, and in the end all
-// machines hold the same files.
+// machines hold the same files, among them every content nobody changed or deleted.
 func TestAnythingInAnyOrder(t *testing.T) {
 	for seed := range uint64(playedSeeds) {
 		t.Run(fmt.Sprint("seed ", seed), func(t *testing.T) {

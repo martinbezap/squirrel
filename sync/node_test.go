@@ -365,8 +365,7 @@ func TestVerifyReportsMismatch(t *testing.T) {
 	// Plant a file on disk at the receiver after /plan: this represents
 	// the bytes a (mocked) transfer delivered to the Transfer
 	// destination, with content that doesn't match the initiator's claim.
-	// Planting it post-plan keeps it clear of the Transfer pre-stage,
-	// which moves any out-of-band pre-existing file aside.
+	// The plan would list a file that is there before it.
 	if err := os.WriteFile(filepath.Join(f.recvVol.Path, "a.txt"), []byte("not-what-initiator-claims"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -1082,13 +1081,9 @@ func hashFile(t *testing.T, abs string) []byte {
 	return h.Sum(nil)
 }
 
-// TestNodeSyncCopyFromExistingPreservesOutOfBandFile covers issue #62.
-// When classify decides CopyFromExisting based on the index alone, an
-// out-of-band file at the destination path on disk (no index row, so
-// classify can't see it) used to be silently overwritten by the
-// pre-stage's os.Rename. The pre-stage must now move the prior bytes
-// to .squirrel-history/run-<receiverRunID>/<path>/ before
-// materialising the dedup'd content, mirroring preMoveSupersedes.
+// TestNodeSyncCopyFromExistingPreservesOutOfBandFile covers issue #62: a file on
+// the receiver which no index run has seen stays, where the receiver makes the
+// sender's file from content it has under another name.
 func TestNodeSyncCopyFromExistingPreservesOutOfBandFile(t *testing.T) {
 	f := setupNodeFixture(t)
 	ctx := context.Background()
@@ -1120,9 +1115,7 @@ func TestNodeSyncCopyFromExistingPreservesOutOfBandFile(t *testing.T) {
 	f.indexInitiator(t)
 
 	// Step 3: plant an out-of-band file at the receiver's
-	// pets/a.jpg — exactly the bug scenario. No index row exists
-	// for it (we never indexed the receiver), so classify decides
-	// CopyFromExisting in good faith.
+	// pets/a.jpg, where its index has no row.
 	priorBytes := []byte("user wrote this directly via the NAS web UI")
 	recvNew := filepath.Join(f.recvVol.Path, "pets", "a.jpg")
 	if err := os.MkdirAll(filepath.Dir(recvNew), 0o755); err != nil {
@@ -1136,37 +1129,13 @@ func TestNodeSyncCopyFromExistingPreservesOutOfBandFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dedup SyncNode: %v", err)
 	}
-	if rep.Status != store.RunStatusSuccess {
-		t.Fatalf("Status = %q, want success: %+v", rep.Status, rep)
+	if len(rep.NodeConflicts) != 1 || rep.NodeConflicts[0].Path != "pets/a.jpg" {
+		t.Fatalf("conflicts = %+v, want one at pets/a.jpg", rep.NodeConflicts)
 	}
-
-	// Initiator's dedup'd bytes are live at pets/a.jpg.
-	got, err := os.ReadFile(recvNew)
-	if err != nil {
-		t.Fatalf("read receiver pets/a.jpg: %v", err)
-	}
-	if !bytes.Equal(got, body) {
-		t.Fatalf("pets/a.jpg content = %q, want dedup-source bytes", got)
-	}
-
-	// The out-of-band bytes survive at
-	// .squirrel-history/run-<receiverRunID>/pets/a.jpg. The receiver
-	// run id isn't part of the report so glob the run-* directories
-	// and check there's exactly one history entry with our prior
-	// bytes.
-	histRoot := filepath.Join(f.recvVol.Path, ".squirrel-history")
-	matches, err := filepath.Glob(filepath.Join(histRoot, "run-*", "pets", "a.jpg"))
-	if err != nil {
-		t.Fatalf("glob history: %v", err)
-	}
-	if len(matches) != 1 {
-		t.Fatalf("history glob = %d match(es) under %s, want exactly 1: %+v", len(matches), histRoot, matches)
-	}
-	preserved, err := os.ReadFile(matches[0])
-	if err != nil {
-		t.Fatalf("read history copy %s: %v", matches[0], err)
-	}
-	if !bytes.Equal(preserved, priorBytes) {
-		t.Fatalf("history copy = %q, want %q", preserved, priorBytes)
+	keptAs := filepath.Join(f.recvVol.Path, filepath.FromSlash(rep.NodeConflicts[0].KeptAs))
+	for abs, want := range map[string][]byte{recvNew: priorBytes, keptAs: body} {
+		if got, err := os.ReadFile(abs); err != nil || !bytes.Equal(got, want) {
+			t.Errorf("%s on the receiver is %q, %v, want %q", abs, got, err, want)
+		}
 	}
 }

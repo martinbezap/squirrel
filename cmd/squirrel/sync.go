@@ -224,7 +224,7 @@ func printFetch(w io.Writer, rep sync.Report) {
 // this one lacks.
 func printVersions(w io.Writer, rep sync.Report) {
 	for _, p := range rep.NodeBehind {
-		fmt.Fprintf(w, "  behind %s: %s has a later version, which the next sync brings\n", p, rep.Destination)
+		fmt.Fprintf(w, "  behind %s: an old version, which %s has replaced since\n", p, rep.Destination)
 	}
 	for _, c := range rep.NodeConflicts {
 		fmt.Fprintf(w, "  conflict %s: edited here and on another machine, both versions are kept\n", c.Path)

@@ -136,8 +136,6 @@ type nodeSyncDriver struct {
 	peerNodeID int64
 	// agreesOnNothing makes a dry run answer as if nothing were agreed.
 	agreesOnNothing bool
-	// protocolVersion is the version the receiver answered /begin with.
-	protocolVersion int
 	// selfNodeName caches the self-row's name for origin
 	// materialisation; filled lazily by selfName.
 	selfNodeName string
@@ -255,9 +253,6 @@ func (d *nodeSyncDriver) run() error {
 	if err := d.phaseBegin(); err != nil {
 		return fmt.Errorf("begin: %w", err)
 	}
-	if err := d.requireProtocol(); err != nil {
-		return d.abortWithError("negotiate", err)
-	}
 	plan, err := d.phasePlan()
 	if err != nil {
 		return d.abortWithError("plan", err)
@@ -359,23 +354,12 @@ func (d *nodeSyncDriver) phaseBegin() error {
 		return err
 	}
 	d.receiverRunID = resp.ReceiverRunID
-	d.protocolVersion = resp.ProtocolVersion
 	if err := d.store.SetCorrelatedRunID(d.ctx, d.report.RunID, resp.ReceiverRunID); err != nil {
 		return fmt.Errorf("stamp correlated run id: %w", err)
 	}
 	d.report.NodeReceiverRunID = resp.ReceiverRunID
 	d.report.NodePendingWarnings = resp.PendingWarnings
 	return nil
-}
-
-// requireProtocol refuses a peer that speaks another protocol version, whose
-// answers to the plan this one could misread.
-func (d *nodeSyncDriver) requireProtocol() error {
-	if d.protocolVersion == syncproto.ProtocolVersion {
-		return nil
-	}
-	return fmt.Errorf("node %q speaks peer-sync protocol v%d and this machine v%d: install the same version of squirrel on both",
-		d.node.Name, d.protocolVersion, syncproto.ProtocolVersion)
 }
 
 // phasePlan streams the initiator's index slice and parses the

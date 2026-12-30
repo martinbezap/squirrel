@@ -2,6 +2,7 @@ package sync
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/index"
 	"github.com/mbertschler/squirrel/offload"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
@@ -629,6 +631,105 @@ func TestAnEditBesideTheCopyOfAConflictStays(t *testing.T) {
 		t.Errorf("conflicts = %+v, want one that is edited here", rep.NodeConflicts)
 	}
 	laptop.requireFiles(t, map[string]string{"plan.txt": "from the laptop, once more", ownName("plan", "laptop"): "from the laptop"})
+}
+
+// TestAFileArrivesWhereThisMachineOnceHadAnother that it renamed before any sync. One
+// that it had there itself stays gone.
+func TestAFileArrivesWhereThisMachineOnceHadAnother(t *testing.T) {
+	f, laptop, desktop := pair(t)
+	laptop.adds(t, "shot.png", "of the laptop")
+	laptop.adds(t, "gone.png", "on both")
+	laptop.adds(t, "gone.png", "on the laptop")
+	laptop.remove(t, "gone.png")
+	if err := os.Rename(laptop.path("shot.png"), laptop.path("cat.png")); err != nil {
+		t.Fatal(err)
+	}
+	desktop.write(t, "shot.png", "of the desktop")
+	desktop.write(t, "gone.png", "on both")
+	desktop.syncs(t)
+
+	laptop.syncs(t)
+
+	laptop.requireFiles(t, map[string]string{"plan.txt": "plan", "cat.png": "of the laptop", "shot.png": "of the desktop"})
+	f.hub.requireContent(t, "cat.png", "of the laptop")
+}
+
+// TestAFileNoScanOfTheHubHasSeenKeepsItsName, and the laptop's gets one of its own,
+// whether it has to be sent or the hub has its content elsewhere.
+func TestAFileNoScanOfTheHubHasSeenKeepsItsName(t *testing.T) {
+	for name, content := range map[string]string{"sent": "of the laptop", "copied": "plan"} {
+		t.Run(name, func(t *testing.T) {
+			f, laptop, desktop := pair(t)
+			f.hub.write(t, "list.txt", "of the hub")
+			laptop.write(t, "list.txt", content)
+
+			laptop.meets(t)
+
+			f.hub.requireFiles(t, map[string]string{"plan.txt": "plan", "list.txt": "of the hub", ownName("list", "laptop"): content})
+			laptop.syncs(t)
+			desktop.syncs(t)
+			requireEverywhere(t, f.hub.files(t), laptop, desktop)
+		})
+	}
+}
+
+// TestAnEditOfAFileThatCameBackReplacesIt: the hub's index has the file as missing,
+// and somebody put the version both machines had back since.
+func TestAnEditOfAFileThatCameBackReplacesIt(t *testing.T) {
+	f, laptop, _ := pair(t)
+	f.hub.remove(t, "plan.txt")
+	f.hub.index(t)
+	f.hub.write(t, "plan.txt", "plan")
+	laptop.write(t, "plan.txt", "an edit")
+
+	laptop.syncs(t)
+
+	if got := f.hub.visible(t); !maps.Equal(got, map[string]string{"plan.txt": "an edit"}) {
+		t.Errorf("the hub has %q, want the edit alone", got)
+	}
+}
+
+// TestAnEditKeepsThePermissions of the file it replaces, here and on the hub.
+func TestAnEditKeepsThePermissions(t *testing.T) {
+	f, laptop, desktop := pair(t)
+	modes := map[*machine]os.FileMode{laptop: 0o755, f.hub: 0o700}
+	for m, mode := range modes {
+		if err := os.Chmod(m.path("plan.txt"), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	desktop.write(t, "plan.txt", "an edit")
+	desktop.syncs(t)
+
+	laptop.syncs(t)
+
+	for m, want := range modes {
+		m.requireContent(t, "plan.txt", "an edit")
+		if info, err := os.Stat(m.path("plan.txt")); err != nil || info.Mode().Perm() != want {
+			t.Errorf("%s has it with %v, %v, want %v", filepath.Base(m.store.Path()), info.Mode().Perm(), err, want)
+		}
+	}
+}
+
+// TestAScanDuringAReplacementListsNoOldVersion which then counts as missing for good.
+func TestAScanDuringAReplacementListsNoOldVersion(t *testing.T) {
+	f, laptop, desktop := pair(t)
+	desktop.write(t, "plan.txt", "an edit")
+	desktop.syncs(t)
+	f.during("/v1/sync/held", func() {
+		_, err := index.Index(t.Context(), laptop.store, laptop.vol.Path, index.Options{Name: "pics"})
+		if err != nil && !errors.Is(err, store.ErrVolumeLocked) && !strings.Contains(err.Error(), "the folder is in use") {
+			t.Error(err)
+		}
+	})
+
+	laptop.syncs(t)
+	laptop.index(t)
+
+	missing, err := laptop.store.CountMissingFilesInVolume(t.Context(), laptop.volumeID(t))
+	if err != nil || missing != 0 {
+		t.Errorf("missing = %d, %v, want none", missing, err)
+	}
 }
 
 // backUp copies the machine's index. goesBack installs the copy, and scans until

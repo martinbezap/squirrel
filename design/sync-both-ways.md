@@ -254,7 +254,15 @@ of a mark. "—" is a combination that cannot occur.
   listed at once, a replace becomes a conflict and a deletion is answered
   `kept`. Other bytes under the size and the time of `X` are damage: they go to
   history with their own hash, and the replace goes on. If the file is gone, a
-  replace places `Y` as today and a deletion is answered `kept`.
+  replace places `Y` as today and a deletion is answered `kept`. So is a deletion
+  that meets a file which no scan has seen.
+- **A file no scan of the hub has seen** at the path of an entry is listed
+  before anything is decided, as made on the hub (`listUnlisted`). Then the
+  table applies: a new one is a conflict and keeps its name, and one with the
+  content `A` is replaced by an edit. Where the disk takes the path for another
+  spelling of a listed file, that file goes to history as today.
+- **A replaced file passes on its permissions** to the version that replaces it,
+  on the hub and on the laptop (3.3). Permissions are not sent.
 - **A file saved on the hub after the plan** at a path whose upload is on its
   way stays and is listed, and the upload is refused. The next sync decides
   (`placeAt`).
@@ -277,7 +285,7 @@ with `W'`. The fetch replaces and removes first, then takes.
 | present, unchanged (`C = A`) | record `C` as agreed | **replace** `C` by `X` (3.3) | **remove** (3.4), whatever `W` is |
 | present, other: edited, never agreed, or agreed as deleted | record `C` as agreed | leave; the push decides (3.1) | agreed as deleted: leave, the push puts the file back. Else `W = C`: **remove** (3.4). Else leave; the push decides |
 | missing, agreed `A` | record `C` as agreed and leave; the push proposes the deletion. A keeper **takes** `X` | `X = A`: as the cell to the left, without the record. Else **take** `X`: an edit wins over a deletion | record the deletion |
-| missing, never agreed | leave | leave | `W = C`, or nothing on the disk: record the deletion. Else leave |
+| missing, never agreed | leave | `X` was here before: leave. Else **take** `X` | `W = C`, or nothing on the disk: record the deletion. Else leave |
 | marked deleted with `W'` | agreed as deleted: **take**, it was put back elsewhere. Otherwise stay deleted; the push passes the deletion on (4.1) | **take** `X` | set the agreement to deleted |
 | offloaded, tombstoned or lost | record `C` as agreed | leave; it keeps its version | set the agreement to deleted, with `C`. The row stays |
 
@@ -316,6 +324,10 @@ with `W'`. The fetch replaces and removes first, then takes.
   size and the time of the laptop's own row for `C`, the laptop keeps its
   file, and the push decides (3.1). That goes before the cells "replace". A file that
   is missing here has nothing to keep, so it takes `X`.
+- **Missing and never agreed** is a file deleted before the first sync with
+  agreements, or one renamed before its first sync. The hub's `X` stays away
+  only when the laptop's index has a row for `X` at this path. Otherwise a name
+  used once, such as that of a screenshot, would keep out every later file.
 
 ### 3.3 Replacing a file on the laptop
 
@@ -325,10 +337,11 @@ with `W'`. The fetch replaces and removes first, then takes.
 3. Rename the old file to `.squirrel-history/run-<n>/<path>`. `<n>` is the
    laptop's sync run, which begins before the fetch.
 4. Place `X` at the path without replacing (`renameNoReplace`).
-5. Record (3.2).
+5. Record (3.2), and give `X` the permissions of the old file.
 6. On a keeper, stop here. Otherwise hash the history copy. If it is `A` and
    the hub has `A` (2.1), unlink it and remove the folders step 3 made. If
-   not, it stays in history and the report names it.
+   not, it stays in history and the report names it. The folder lock is held
+   until here, so no scan lists the history copy.
 
 ### 3.4 Removing a deleted file on the laptop
 
@@ -340,7 +353,8 @@ with `W'`. The fetch replaces and removes first, then takes.
 4. Record the deletion (3.2), with `C`.
 5. On a keeper, stop here. Otherwise hash the history copy. If it is `C`,
    unlink it. If not, it stays in history and the report names it.
-6. Remove the folders that this left empty, as on the hub (3.1).
+6. Remove the folders that this left empty, as on the hub (3.1). The folder lock is
+   held until here.
 
 A cut before the unlink leaves the copy in this machine's history.
 

@@ -33,7 +33,9 @@ func TestDecideListed(t *testing.T) {
 		{"gone here, unchanged there", missing, "D", "D", "D", fetchAgreed},
 		{"gone here, edited there", missing, "D", "D", "E", fetchNew},
 		{"gone here, and never agreed", missing, "D", "", "D", fetchNothing},
-		{"gone here, never agreed, other there", missing, "D", "", "E", fetchNothing},
+		{"gone here, never agreed, other there", missing, "D", "", "E", fetchNew},
+		{"gone here, never agreed, and here before", missing, "D", "", "C", fetchNothing},
+		{"edited and gone here, unchanged there", missing, "D", "A", "A", fetchNothing},
 		{"freed here, the same there", offloaded, "D", "", "D", fetchAgreed},
 		{"freed here, edited there", offloaded, "D", "D", "E", fetchNothing},
 	}

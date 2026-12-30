@@ -66,9 +66,10 @@ func (f *nodeFetch) decideDeleted(file peerFile, earlier []store.FileRow, agreed
 
 // decideListed decides for a path at which this index has the file here. earlier
 // are all versions it had there. A file that is gone here comes back only as an
-// edit, and other bytes under the size and time of this machine's are damage. A file
-// put back at a path that was deleted has nothing in common with the machine's. One
-// whose deletion the machine was told of stays told, until it answers.
+// edit, or, if nothing was agreed, in a content which it never had here. Other bytes
+// under the size and time of this machine's are damage. A file put back at a path that
+// was deleted has nothing in common with the machine's. One whose deletion the machine
+// was told of stays told, until it answers.
 func decideListed(here store.FileRow, earlier []store.FileRow, agreement store.Agreement, file peerFile) fetchAction {
 	missing := here.Status == store.StatusMissing
 	agreed := agreement.Blake3
@@ -82,7 +83,12 @@ func decideListed(here store.FileRow, earlier []store.FileRow, agreement store.A
 			return fetchNothing
 		}
 		return fetchAgreed
-	case agreed == nil || here.Status == store.StatusOffloaded:
+	case here.Status == store.StatusOffloaded:
+		return fetchNothing
+	case agreed == nil:
+		if missing && !slices.ContainsFunc(earlier, func(row store.FileRow) bool { return bytes.Equal(row.Blake3, file.digest) }) {
+			return fetchNew
+		}
 		return fetchNothing
 	case missing && !bytes.Equal(agreed, file.digest):
 		return fetchNew

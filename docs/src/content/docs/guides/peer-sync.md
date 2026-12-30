@@ -38,7 +38,8 @@ has the edit after its next sync.
 - The folder fills up with everything the hub has for it, so it needs room for
   all of that. A full disk ends the fetch, and the push goes on.
 - A file you deleted or renamed here doesn't come back at its old name: the deletion
-  [goes to the other machines](#deleted-files). Nor does an offloaded one.
+  [goes to the other machines](#deleted-files). Nor does an offloaded one. Another
+  content does get that name here: the edit of another machine, or a different file.
 - A fetched file is like one you copied in by hand. Once the push has ended, the sync
   indexes the folder, as `squirrel index --shallow` does, and lists the files. The
   next push covers them, and only then can [`offload`](/squirrel/guides/offloading/)
@@ -114,8 +115,8 @@ other. That deletion goes to the other machines.
 - If the name is taken, it gets a number: `plan (edited on laptop, 29 December, 2).txt`.
 - The machine keeps its file at its name until the hub has the copy. The next sync ends
   what a dropped one began.
-- A file edited on the hub counts like one of another machine, also before an index run
-  has listed the edit there.
+- A file added or edited on the hub counts like one of another machine, also before an
+  index run has listed it there.
 
 ### After an older index was installed
 
@@ -126,7 +127,8 @@ version. Of any other file that differs, both versions are kept, and the hub's h
 name, even if it is the older one.
 
 This machine then no longer knows which files you deleted or offloaded here since that
-copy, so none of them is deleted elsewhere. Delete such a file on another machine, or
+copy, so none of them is deleted elsewhere. One with a later version than the copy knows
+comes back here. Delete such a file on another machine, or
 [restore](/squirrel/guides/restore/#single-files-and-folders) it here by its name.
 
 ## Deleted files
@@ -350,7 +352,8 @@ writes, and removes the folders left empty. Two things stay as they are:
 
 - **A folder with files of the receiver or of another machine.** The sender's file gets
   a name of its own beside it, as in a
-  [conflict](#the-same-file-edited-on-two-machines).
+  [conflict](#the-same-file-edited-on-two-machines). That counts files an index run has
+  listed; one saved there since moves to the history.
 - **Whatever took the place of an old copy.** The sender's file is
   [behind](#an-old-copy-never-replaces-a-newer-version).
 
