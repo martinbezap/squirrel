@@ -937,7 +937,7 @@ any volume is restored. It then runs an in-place
 its own run row. If one fails, the remaining volumes are still restored, the
 command ends with an error naming those that failed, and phase 3 is skipped; fix
 the cause and run the whole-computer restore again (see the
-[disaster guide](/squirrel/guides/disasters/)). A volume that gets nothing back
+[disaster runbooks](/squirrel/guides/disasters/)). A volume that gets nothing back
 ends the command the same way, unless the installed index records a successful
 sync of it and no file of it. The error offers another index copy, as when
 [two machines share a root](/squirrel/guides/disasters/#two-machines-on-one-root).
