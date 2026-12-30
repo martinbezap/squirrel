@@ -86,10 +86,9 @@ like other old versions. Something else holds a file when one of these is true:
 - a file on this machine has the same content, and is still on disk with the size
   and modification time the index recorded;
 - another configured destination has a verified record of it that `offload`
-  would accept: never an sftp mirror, and for an
-  encrypted copy only while the key file and the last kit check hold every key
-  it needs. When keys are why a copy doesn't count, the reset says so and what
-  to do.
+  would accept: for an encrypted copy only while the key file and the last kit
+  check hold every key it needs. When keys are why a copy doesn't count, the
+  reset says so and what to do.
 
 A copy on another machine doesn't count here, also when the offload relied on it.
 When a named volume syncs to a machine under `[nodes]`, the reset names that
@@ -388,13 +387,11 @@ every volume is restored, renew them:
 | Target | Run |
 |---|---|
 | a machine under `[nodes]` | `squirrel restore <folder> --from <name> --in-place`, `squirrel index <folder>`, then `squirrel sync --to <name>` |
-| an encrypted destination or a local mirror | `squirrel verify <name>`, then `squirrel sync --to <name>` |
-| an sftp mirror | nothing: it [proves no file](/squirrel/guides/verification/#when-nothing-verified-proves-a-file) |
+| an encrypted destination or a mirror | `squirrel verify <name>`, then `squirrel sync --to <name>` |
 
 `status` also stays amber until a `squirrel verify <name>` has finished for each
-destination the installed index had a push to and records a copy on, sftp
-mirrors included, even for a folder whose files are all offloaded. A `sync` doesn't
-end that.
+destination the installed index had a push to and records a copy on, even for a
+folder whose files are all offloaded. A `sync` doesn't end that.
 
 [`squirrel runs`](/squirrel/reference/cli/#squirrel-runs) keeps naming the backup
 the index came from under its list, also once all of this is renewed.
@@ -422,17 +419,18 @@ taken before the folder's first sync to the machine, the restore takes the index
 version and [warns](/squirrel/guides/restore/#from-another-machine): copy what you
 want from the machine's disk before you run `squirrel index`.
 
-`verify` checks everything the index records on the destination, and reads copies
-on a local disk back in full. The `sync` after it sends the files the index has
-no record of there, writes again a mirror copy that `verify` found gone or
-changed, and records the volume as held. An encrypted destination that lost an object or a pack refuses that
-sync: put the files back, or
+`verify` checks everything the index records on the destination. It reads copies
+on a local disk back in full, and the copies of an sftp mirror too where the
+index records no fingerprint the server can check. The `sync` after it sends the
+files the index has no record of there, writes again a mirror copy that `verify`
+found gone or changed, and records the volume as held. An encrypted destination
+that lost an object or a pack refuses that sync: put the files back, or
 [reset the destination](#resetting-a-wrecked-destination). If `verify` finds
 something, run it again after the sync.
 
-An sftp destination needs a server that runs `sha256sum`. Without it the files
-are `unchecked` and stay unproven, also after a sync: give the server the command
-back and run `verify` again.
+An encrypted sftp destination needs a server that runs `sha256sum`. Without it
+the files are `unchecked` and stay unproven, also after a sync: give the server
+the command back and run `verify` again.
 
 Two things it deliberately will not do. It **refuses a peer node as `--from`**:
 a machine that lost its folders gets them back from its hub with

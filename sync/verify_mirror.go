@@ -3,7 +3,6 @@ package sync
 import (
 	"cmp"
 	"context"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -17,15 +16,16 @@ import (
 	"github.com/mbertschler/squirrel/volmark"
 )
 
-// mirrorRereadShare is the share of a local mirror's stored bytes one
-// verify pass re-reads among the verified copies, least recently verified
+// mirrorRereadShare is the share of the stored bytes one verify pass re-reads
+// among the verified copies no server hash speaks for, least recently verified
 // first: a tenth, so every byte is read again within about ten passes.
 const mirrorRereadShare = 10
 
 // verifyMirror checks every copy a native mirror holds by squirrel's
 // records, the live and the displaced ones: each gets one Lstat against its
-// recorded size and mtime, and on a local disk a slice of them is re-read
-// through BLAKE3. A copy that is gone or changed is marked lost, which
+// recorded size and mtime. An sftp server's hash command then confirms the
+// copies with a recorded SHA-256, and of the others a slice is re-read through
+// BLAKE3. A copy that is gone or changed is marked lost, which
 // latches the destination's alarm, demotes its volume's evidence to
 // presence+size, and makes the next push write the path again if the index
 // still holds that content there. A copy that can't be read loses its
@@ -169,10 +169,8 @@ func (p *mirrorPass) run(ctx context.Context, rows, lost []store.StoredRemotePat
 			intact = append(intact, c)
 		}
 	}
-	if readsBack(p.dest) {
-		if err := p.rereadCopies(ctx, tr, rereadSlice(intact)); err != nil {
-			return err
-		}
+	if err := p.checkContent(ctx, tr, intact); err != nil {
+		return err
 	}
 	return p.takeBackCopies(ctx, tr, lost)
 }
@@ -242,6 +240,18 @@ func (p *mirrorPass) statCopy(ctx context.Context, tr transport, c mirrorCopy) (
 	return true, nil
 }
 
+// checkContent checks what the intact copies hold. On sftp the server's hash
+// command confirms what it can; of the others, rereadSlice says which are read.
+func (p *mirrorPass) checkContent(ctx context.Context, tr transport, copies []mirrorCopy) error {
+	if !readsBack(p.dest) {
+		var err error
+		if copies, err = p.checkOnServer(ctx, tr, copies); err != nil {
+			return err
+		}
+	}
+	return p.rereadCopies(ctx, tr, rereadSlice(copies))
+}
+
 // rereadSlice picks the copies one pass re-reads: every one without a
 // verification, and of the verified ones the least recently verified, until
 // they cover mirrorRereadShare of the bytes the destination holds, and
@@ -266,14 +276,13 @@ func rereadSlice(copies []mirrorCopy) []mirrorCopy {
 	return copies
 }
 
-// rereadCopies hashes each copy as the disk returns it and compares it with
-// the fingerprint its row records, or with its content's BLAKE3 while it
-// records none: a match re-stamps the fingerprint, other bytes are a
-// finding. A copy whose row changed since the pass read it counts as
-// unchecked and is left to the next pass.
+// rereadCopies hashes each copy as the destination returns it and compares it
+// with its content: a match stamps the fingerprint its row records, or earns
+// it, and other bytes are a finding. A copy whose row changed since the pass
+// read it counts as unchecked and is left to the next pass.
 func (p *mirrorPass) rereadCopies(ctx context.Context, tr transport, copies []mirrorCopy) error {
 	for _, c := range copies {
-		sum, err := readBack(ctx, tr, c.name)
+		read, err := readCopy(ctx, tr, c.name)
 		if errors.Is(err, fs.ErrNotExist) {
 			if err := p.loseMissing(ctx, tr, c); err != nil {
 				return err
@@ -286,29 +295,28 @@ func (p *mirrorPass) rereadCopies(ctx context.Context, tr transport, copies []mi
 			}
 			continue
 		}
-		want := recordedSum(c)
-		if got := hex.EncodeToString(sum); got != want {
+		algo, sum, matches := read.fingerprint(p.dest, c.RemotePath)
+		if !matches {
 			if err := p.loseCopy(ctx, c, &p.rep.PathsChanged); err != nil {
 				return err
 			}
 			continue
 		}
-		stamped, err := p.s.RecordRemotePathVerified(ctx, c.ID, want, store.NowNs(), c.Verified, p.rep.RunID)
-		if err != nil {
+		if err := p.stamp(ctx, c, algo, sum, &p.rep.PathsReread); err != nil {
 			return err
 		}
-		countStamp(p.rep, stamped, &p.rep.PathsReread)
 	}
 	return nil
 }
 
-// recordedSum is the BLAKE3 a read of the copy must give: the fingerprint its
-// row records, or its content's while it records none.
-func recordedSum(c mirrorCopy) string {
-	if c.Checksum.Valid {
-		return c.Checksum.String
+// stamp records that c's bytes just hashed to sum, and counts it in confirmed.
+func (p *mirrorPass) stamp(ctx context.Context, c mirrorCopy, algo, sum string, confirmed *int) error {
+	stamped, err := p.s.RecordRemotePathVerified(ctx, c.ID, algo, sum, store.NowNs(), c.Verified, p.rep.RunID)
+	if err != nil {
+		return err
 	}
-	return hex.EncodeToString(c.Blake3)
+	countStamp(p.rep, stamped, confirmed)
+	return nil
 }
 
 // takeBackCopies takes back each lost copy that is at its place again. Any other
@@ -326,9 +334,9 @@ func (p *mirrorPass) takeBackCopies(ctx context.Context, tr transport, lost []st
 		if !look[c.Volume] || filled[c.name] {
 			continue
 		}
-		checksum, back, err := p.lookForCopy(ctx, tr, c)
-		if back {
-			filled[c.name], err = p.takeBack(ctx, tr, c, checksum)
+		algo, sum, err := p.lookForCopy(ctx, tr, c)
+		if sum != "" {
+			filled[c.name], err = p.takeBack(ctx, tr, c, algo, sum)
 		}
 		switch {
 		case errors.Is(err, store.ErrSyncLocked):
@@ -376,20 +384,23 @@ func (p *mirrorPass) volumesWithMarker(ctx context.Context, tr transport, volume
 	return marked, nil
 }
 
-// lookForCopy reports whether a lost copy is at its place as its record
-// describes it: by size and mtime, and on a disk squirrel reads back also by
-// its BLAKE3, which it returns.
-func (p *mirrorPass) lookForCopy(ctx context.Context, tr transport, c mirrorCopy) (string, bool, error) {
+// lookForCopy reads the lost copy at its place when its size and mtime are as
+// recorded, and returns the fingerprint the read earns when it is the recorded
+// content, and none otherwise.
+func (p *mirrorPass) lookForCopy(ctx context.Context, tr transport, c mirrorCopy) (algo, sum string, err error) {
 	there, err := p.statLost(ctx, tr, c)
-	if !there || !readsBack(p.dest) {
-		return "", there, err
+	if !there {
+		return "", "", err
 	}
-	sum, err := readBack(ctx, tr, c.name)
+	read, err := readCopy(ctx, tr, c.name)
 	if err != nil {
-		return "", false, p.lookFailed(ctx, tr, c, err)
+		return "", "", p.lookFailed(ctx, tr, c, err)
 	}
-	checksum := hex.EncodeToString(sum)
-	return checksum, checksum == recordedSum(c), nil
+	algo, sum, matches := read.fingerprint(p.dest, c.RemotePath)
+	if !matches {
+		return "", "", nil
+	}
+	return algo, sum, nil
 }
 
 func (p *mirrorPass) statLost(ctx context.Context, tr transport, c mirrorCopy) (bool, error) {
@@ -413,7 +424,7 @@ func (p *mirrorPass) lookFailed(ctx context.Context, tr transport, c mirrorCopy,
 
 // takeBack takes c back under its volume's lock and reports whether it did. It
 // looks once more there: a sync may have moved the copy since the pass read it.
-func (p *mirrorPass) takeBack(ctx context.Context, tr transport, c mirrorCopy, checksum string) (bool, error) {
+func (p *mirrorPass) takeBack(ctx context.Context, tr transport, c mirrorCopy, algo, sum string) (bool, error) {
 	lock, err := p.s.LockSync(c.Volume, p.dest.Name)
 	if err != nil {
 		return false, err
@@ -422,15 +433,13 @@ func (p *mirrorPass) takeBack(ctx context.Context, tr transport, c mirrorCopy, c
 	if there, err := p.statLost(ctx, tr, c); !there {
 		return false, err
 	}
-	taken, err := p.s.TakeBackRemotePath(ctx, c.ID, checksum, p.rep.RunID)
+	taken, err := p.s.TakeBackRemotePath(ctx, c.ID, algo, sum, p.rep.RunID)
 	if err != nil || !taken {
 		return false, err
 	}
 	p.rep.Paths++
 	p.rep.PathsBack++
-	if checksum != "" {
-		p.rep.PathsReread++
-	}
+	p.rep.PathsReread++
 	return true, nil
 }
 

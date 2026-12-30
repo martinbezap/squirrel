@@ -29,8 +29,9 @@ const (
 // RemotePath is one version squirrel wrote at a mirror path on a
 // destination, keyed on the files row it came from. Path, SizeBytes and
 // Blake3 are read through that row's folder and content. MtimeNs is the
-// mtime the destination reported for the written version. Checksum is
-// the BLAKE3 a read of the stored bytes confirmed, NULL while none did.
+// mtime the destination reported for the written version. Checksum is the
+// fingerprint a check of the stored bytes confirmed, under ChecksumAlgo:
+// ChecksumAlgoBlake3 or ChecksumAlgoSHA256, both NULL while none did.
 type RemotePath struct {
 	ID             int64
 	ContentID      int64
@@ -38,6 +39,7 @@ type RemotePath struct {
 	State          string
 	DisplacedRunID sql.NullInt64
 	MtimeNs        int64
+	ChecksumAlgo   sql.NullString
 	Checksum       sql.NullString
 
 	Path      string
@@ -46,8 +48,8 @@ type RemotePath struct {
 }
 
 // RemotePathWrite is the intent to commit one version at a mirror path.
-// Checksum is the lowercase hex BLAKE3 a read-back of the staged version
-// confirmed at VerifiedAtNs, or empty when the destination offered none.
+// Checksum is the lowercase hex hash, under ChecksumAlgo, that a check of the
+// staged version confirmed at VerifiedAtNs, or empty when none did.
 type RemotePathWrite struct {
 	Destination  string
 	FolderID     int64
@@ -55,13 +57,17 @@ type RemotePathWrite struct {
 	ContentID    int64
 	RunID        int64
 	MtimeNs      int64
+	ChecksumAlgo string
 	Checksum     string
 	VerifiedAtNs int64
 }
 
-// ChecksumAlgoBlake3 is the checksum_algo of a fingerprint squirrel
-// computed itself, by reading the stored bytes back through BLAKE3.
-const ChecksumAlgoBlake3 = "blake3"
+// The checksum_algo of a mirror copy's fingerprint: BLAKE3, read back from a
+// local disk, or SHA-256, which an sftp server's hash command computes too.
+const (
+	ChecksumAlgoBlake3 = "blake3"
+	ChecksumAlgoSHA256 = "sha256"
+)
 
 // BeginRemotePathCommit records the intent to rename a staged version onto
 // its path, as a committing row. The path's previous live row must already
@@ -74,8 +80,11 @@ func (s *Store) BeginRemotePathCommit(ctx context.Context, w RemotePathWrite) (i
 	}
 	var algo, checksum sql.NullString
 	var verified sql.NullInt64
+	if w.Checksum != "" && w.ChecksumAlgo == "" {
+		return 0, fmt.Errorf("BeginRemotePathCommit: a checksum needs the algorithm it was computed with")
+	}
 	if w.Checksum != "" {
-		algo = sql.NullString{String: ChecksumAlgoBlake3, Valid: true}
+		algo = sql.NullString{String: w.ChecksumAlgo, Valid: true}
 		checksum = sql.NullString{String: w.Checksum, Valid: true}
 		verified = sql.NullInt64{Int64: w.VerifiedAtNs, Valid: true}
 	}
@@ -161,7 +170,7 @@ func (s *Store) transitionRemotePaths(ctx context.Context, ids []int64, to, upda
 // and content size and hash (table aliases rp, fo, c).
 const remotePathSelect = `
 	SELECT rp.id, rp.content_id, rp.written_run_id,
-	       rp.state, rp.displaced_run_id, rp.mtime_ns, rp.checksum,
+	       rp.state, rp.displaced_run_id, rp.mtime_ns, rp.checksum_algo, rp.checksum,
 	       CASE fo.path WHEN '' THEN rp.name ELSE fo.path || '/' || rp.name END,
 	       c.size_bytes, c.blake3
 	FROM remote_paths rp
@@ -171,7 +180,7 @@ const remotePathSelect = `
 func scanRemotePath(s rowScanner) (RemotePath, error) {
 	var r RemotePath
 	err := s.Scan(&r.ID, &r.ContentID, &r.WrittenRunID,
-		&r.State, &r.DisplacedRunID, &r.MtimeNs, &r.Checksum,
+		&r.State, &r.DisplacedRunID, &r.MtimeNs, &r.ChecksumAlgo, &r.Checksum,
 		&r.Path, &r.SizeBytes, &r.Blake3)
 	return r, err
 }

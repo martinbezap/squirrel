@@ -215,23 +215,27 @@ func (f *mirrorFixture) lostPaths(t *testing.T) []string {
 	return out
 }
 
-// TestVerifyMirrorOverSFTPChecksWithoutReading: over sftp a pass checks
-// size and mtime alone, and finds a copy that went missing.
-func TestVerifyMirrorOverSFTPChecksWithoutReading(t *testing.T) {
+// TestVerifyMirrorOverSFTPReadsCopiesBack: on a server that runs no
+// commands, a pass reads the copies back as on a disk, finds one that went
+// missing and one damaged behind an unchanged size and mtime.
+func TestVerifyMirrorOverSFTPReadsCopiesBack(t *testing.T) {
 	f := setupMirrorFixtureOn(t, sftpBackend)
 	f.write(t, "a.txt", "alpha")
 	f.write(t, "b.txt", "beta")
 	f.index(t)
 	f.mustPush(t)
-	if rep := f.verify(t); !rep.Clean() || rep.Paths != 2 || rep.PathsReread != 0 {
-		t.Fatalf("rep = %+v, want a clean size-and-mtime pass", rep)
+	f.requireVerified(t, "a.txt", false)
+	if rep := f.verify(t); !rep.Clean() || rep.Paths != 2 || rep.PathsReread != 2 || rep.PathsHashed != 0 {
+		t.Fatalf("rep = %+v, want both copies read back", rep)
 	}
+	f.requireVerified(t, "a.txt", true)
 	if err := os.Remove(filepath.Join(f.dst, "pics", "a.txt")); err != nil {
 		t.Fatal(err)
 	}
+	f.damageQuietly(t, "b.txt")
 	rep := f.verify(t)
-	if len(rep.PathsMissing) != 1 || rep.PathsMissing[0] != "pics/a.txt" {
-		t.Fatalf("missing = %v, want pics/a.txt", rep.PathsMissing)
+	if !slices.Equal(rep.PathsMissing, []string{"pics/a.txt"}) || !slices.Equal(rep.PathsChanged, []string{"pics/b.txt"}) {
+		t.Fatalf("missing = %v, changed = %v; want a.txt missing and b.txt changed", rep.PathsMissing, rep.PathsChanged)
 	}
 }
 

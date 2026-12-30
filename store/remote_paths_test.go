@@ -231,7 +231,7 @@ func liveRemotePath(t *testing.T, s *Store, d PathDelta, runID int64, checksum s
 	t.Helper()
 	ctx := context.Background()
 	w := commitWrite(d, runID)
-	w.Checksum, w.VerifiedAtNs = checksum, 7
+	w.ChecksumAlgo, w.Checksum, w.VerifiedAtNs = ChecksumAlgoBlake3, checksum, 7
 	id, err := s.BeginRemotePathCommit(ctx, w)
 	if err != nil {
 		t.Fatalf("BeginRemotePathCommit: %v", err)
@@ -336,14 +336,17 @@ func TestListStoredRemotePathsRotatesByVerification(t *testing.T) {
 	if got := ids(); len(got) != 2 || got[0] != second || got[1] != first {
 		t.Fatalf("order = %v, want the never-verified %d before %d", got, second, first)
 	}
-	if stamped, err := s.RecordRemotePathVerified(ctx, second, "abc", 9, false, 0); err != nil || !stamped {
+	if stamped, err := s.RecordRemotePathVerified(ctx, second, ChecksumAlgoBlake3, "abc", 9, false, 0); err != nil || !stamped {
 		t.Fatalf("RecordRemotePathVerified = %t, %v", stamped, err)
 	}
 	if got := ids(); got[0] != first || got[1] != second {
 		t.Fatalf("order after re-reading %d = %v", second, got)
 	}
-	if stamped, err := s.RecordRemotePathVerified(ctx, second, "def", 10, false, 0); err != nil || stamped {
+	if stamped, err := s.RecordRemotePathVerified(ctx, second, ChecksumAlgoBlake3, "def", 10, false, 0); err != nil || stamped {
 		t.Fatalf("a read replaced the checksum it should re-confirm: %t, %v", stamped, err)
+	}
+	if stamped, err := s.RecordRemotePathVerified(ctx, second, ChecksumAlgoSHA256, "abc", 11, false, 0); err != nil || stamped {
+		t.Fatalf("a check under another algorithm replaced the fingerprint: %t, %v", stamped, err)
 	}
 }
 

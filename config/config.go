@@ -341,9 +341,6 @@ func resolveVolume(name string, raw rawVolume, dests map[string]*Destination, no
 	if err := validateOffloadRequires(raw.OffloadRequires); err != nil {
 		return nil, err
 	}
-	if err := rejectUnsatisfiableOffloadRequires(raw.OffloadRequires, dests); err != nil {
-		return nil, err
-	}
 	offloadMaxEvidenceAge, err := parseOffloadMaxEvidenceAge(raw.OffloadMaxEvidenceAge)
 	if err != nil {
 		return nil, err
@@ -410,30 +407,6 @@ func validateOffloadRequires(names []string) error {
 			return fmt.Errorf("offload_requires lists %q more than once", n)
 		}
 		seen[n] = struct{}{}
-	}
-	return nil
-}
-
-// rejectUnsatisfiableOffloadRequires fails config load when offload_requires
-// names a locally-configured destination that can never contribute a
-// durability component the offload gate accepts — an sftp mirror
-// (Destination.CanEverGateOffload). offload_requires is a
-// conjunction, so a single such target makes every file undeletable
-// forever: a policy error, not a pending state. Catching it here is fail-early — before, it was found
-// only at the first offload (#121's pre-check) or never (friction log F21).
-//
-// Only names with a resolved local destination are judged here at config
-// load. A name absent from dests stays permitted at load, and offload
-// judges it.
-func rejectUnsatisfiableOffloadRequires(names []string, dests map[string]*Destination) error {
-	for _, n := range names {
-		d, ok := dests[n]
-		if !ok {
-			continue
-		}
-		if capable, reason := d.CanEverGateOffload(); !capable {
-			return fmt.Errorf("offload_requires names %q, which can never satisfy the durability gate (%s); take the name out of offload_requires, or name a destination that can prove files: a local mirror, an encrypted destination, or a peer node%s", n, reason, olderConfigAdvice)
-		}
 	}
 	return nil
 }

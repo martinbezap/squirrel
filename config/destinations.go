@@ -381,22 +381,3 @@ func rejectSharedFolders(dests map[string]*Destination) error {
 	}
 	return nil
 }
-
-// CanEverGateOffload reports whether a durability push to this destination
-// can ever advance its vector with a component the offload gate will accept
-// — one that is content-verified, either natively or after a fingerprint
-// upgrades a presence+size component. When it returns false, reason names
-// the structural gap for the caller's message; it is empty when capable.
-//
-// An encrypted destination is content-verified once every object and pack
-// behind a volume has a fingerprint, confirmed as it landed. So is a local mirror:
-// every copy it writes is read back through BLAKE3 before it is committed, and
-// `squirrel verify` re-reads them. An sftp mirror reads nothing back, and its
-// paths — the volume's own file names — never go on a server command line, so
-// its evidence stays presence+size.
-func (d *Destination) CanEverGateOffload() (bool, string) {
-	if d.Type == "sftp" && d.Format == FormatMirror {
-		return false, "sftp mirror destination: a push reads nothing back, and its paths are the volume's own file names, which squirrel never puts on a server command line, so no copy is fingerprinted and its evidence stays presence+size, which is not content-verified; a local mirror, or an encrypted destination, can gate"
-	}
-	return true, ""
-}

@@ -2,7 +2,6 @@ package sync
 
 import (
 	"context"
-	"encoding/hex"
 	"slices"
 
 	"github.com/mbertschler/squirrel/store"
@@ -23,16 +22,19 @@ func (w *mirrorWriter) takeBackLost(ctx context.Context, rel string, e entry) er
 	if len(lost) == 0 {
 		return nil
 	}
-	sum, err := readBack(ctx, w.tr, w.h.liveName(rel))
+	read, err := readCopy(ctx, w.tr, w.h.liveName(rel))
 	if err != nil {
 		return ctx.Err()
 	}
-	got := hex.EncodeToString(sum)
-	i := slices.IndexFunc(lost, func(r store.StoredRemotePath) bool { return recordedSum(mirrorCopy{StoredRemotePath: r}) == got })
+	i := slices.IndexFunc(lost, func(r store.StoredRemotePath) bool {
+		_, _, matches := read.fingerprint(w.h.dest, r.RemotePath)
+		return matches
+	})
 	if i < 0 {
 		return nil
 	}
-	taken, err := w.h.store.TakeBackRemotePath(ctx, lost[i].ID, got, w.runID)
+	algo, sum, _ := read.fingerprint(w.h.dest, lost[i].RemotePath)
+	taken, err := w.h.store.TakeBackRemotePath(ctx, lost[i].ID, algo, sum, w.runID)
 	if !taken {
 		return err
 	}
