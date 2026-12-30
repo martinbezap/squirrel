@@ -224,12 +224,8 @@ func (f *nodeFetch) removeDeleted(file peerFile) error {
 		}
 	}
 	if !f.opts.DryRun {
-		aside, err := f.takeAway(file, what)
-		if err != nil {
+		if err := f.takeAway(file, what); err != nil {
 			return err
-		}
-		if aside != "" && !f.keeper {
-			f.unlinkAside(aside, here, nil)
 		}
 	}
 	if what == deletionDone {
@@ -239,40 +235,45 @@ func (f *nodeFetch) removeDeleted(file peerFile) error {
 }
 
 // takeAway moves the file to the history, where there is one, and records the
-// deletion. It refuses where decideDeletion no longer answers want.
-func (f *nodeFetch) takeAway(file peerFile, want deletionAction) (aside string, err error) {
+// deletion. Only a keeper leaves it there. It refuses where decideDeletion no longer
+// answers want.
+func (f *nodeFetch) takeAway(file peerFile, want deletionAction) error {
 	folder, err := f.waitForFolder()
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer func() { _ = folder.Close() }()
 	what, here, err := f.decideDeletion(file)
 	if err != nil {
-		return "", err
+		return err
 	}
 	if what != want {
-		return "", staysError{errListedSince}
+		return staysError{errListedSince}
 	}
+	aside := ""
 	if what == deletionDone {
 		if there, err := f.disk.StillFile(file.rel); err != nil || !there {
-			return "", staysError{errNotAsListed}
+			return staysError{errNotAsListed}
 		}
 		if !HoldsContent(f.localPath(file.rel), here.SizeBytes, here.Blake3) {
-			return "", staysError{errEditedHere}
+			return staysError{errEditedHere}
 		}
 		if aside, err = f.setAside(file.rel); err != nil {
-			return "", err
+			return err
 		}
 	}
 	err = f.store.RecordDeletion(f.ctx, f.report.RunID, f.peer(), store.AgreedFile{Path: file.rel, Blake3: here.Blake3})
 	if err != nil && aside != "" {
-		return "", errors.Join(err, f.putBack(aside, file.rel))
+		return errors.Join(err, f.putBack(aside, file.rel))
 	}
 	f.recorded = true
 	if aside != "" {
 		f.disk.Removed(file.rel)
+		if !f.keeper {
+			f.unlinkAside(aside, here, nil)
+		}
 	}
-	return aside, err
+	return err
 }
 
 // prepare looks at what a sync has to know about this machine before it compares any

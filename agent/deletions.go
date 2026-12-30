@@ -52,6 +52,9 @@ func (r *peerSyncRouter) deleteFile(ctx context.Context, sess *peerSession, disk
 	}
 	row, err := r.srv.store.GetByPath(ctx, sess.volumeID, file.Path)
 	if store.IsNotFound(err) {
+		if at, err := disk.At(file.Path); err != nil || at.Exists {
+			return false, ignoreFileError(err)
+		}
 		return r.deletedAlready(ctx, sess, file, dryRun)
 	}
 	if err != nil {

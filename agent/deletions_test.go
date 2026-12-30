@@ -141,6 +141,23 @@ func TestADeletionIsAnsweredTheSameTwice(t *testing.T) {
 	}
 }
 
+// TestADeletionLeavesAFileNoScanHasSeen, at a path where one was deleted before.
+func TestADeletionLeavesAFileNoScanHasSeen(t *testing.T) {
+	f := newPreStageFixture(t)
+	f.seedIndexedFile(t, t.Context(), deletedPath, []byte(firstVersion))
+	f.deletes(t, f.newSession(), deletedPath, firstVersion, false)
+	writeTree(t, f.vol.Path, deletedPath, hubWork)
+
+	for _, dryRun := range []bool{true, false} {
+		if got := f.deletes(t, f.newSession(), deletedPath, firstVersion, dryRun); got != syncproto.DispositionKept {
+			t.Errorf("answer = %q, dry run: %v", got, dryRun)
+		}
+	}
+	if body, err := os.ReadFile(filepath.Join(f.vol.Path, deletedPath)); err != nil || string(body) != hubWork {
+		t.Errorf("on disk: %q, %v", body, err)
+	}
+}
+
 // TestADeletionCutAfterTheMoveIsMadeGood: the file is in the history, and nothing says
 // yet that it was deleted.
 func TestADeletionCutAfterTheMoveIsMadeGood(t *testing.T) {

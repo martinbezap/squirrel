@@ -86,6 +86,43 @@ func TestAnOlderIndexDeletesNoOffloadedFile(t *testing.T) {
 	}
 }
 
+// TestAnOlderIndexKnowsOnlyTheEarlierVersion: since the copy was made, the plan got a
+// second version, which then left the laptop. A deletion that reached the hub stays one.
+// Otherwise the hub's version is one that this index never had, and comes back.
+func TestAnOlderIndexKnowsOnlyTheEarlierVersion(t *testing.T) {
+	const later = "the second version"
+	here := map[string]string{"plan.txt": later}
+	cases := map[string]struct {
+		leaves func(t *testing.T, laptop *machine)
+		want   map[string]string
+	}{
+		"offloaded":           {func(t *testing.T, laptop *machine) { laptop.frees(t, "plan.txt") }, here},
+		"deleted, not synced": {func(t *testing.T, laptop *machine) { laptop.remove(t, "plan.txt") }, here},
+		"deleted and synced": {func(t *testing.T, laptop *machine) {
+			laptop.remove(t, "plan.txt")
+			laptop.syncs(t)
+		}, map[string]string{}},
+	}
+	for name, c := range cases {
+		for order, scansFirst := range map[string]bool{"scan first": true, "sync first": false} {
+			t.Run(name+", "+order, func(t *testing.T) {
+				f, laptop, desktop := pair(t)
+				installs, _ := laptop.copiesIndex(t)
+				laptop.write(t, "plan.txt", later)
+				laptop.syncs(t)
+				desktop.syncs(t)
+				c.leaves(t, laptop)
+				installs()
+
+				if !scansFirst {
+					_, _ = SyncNode(t.Context(), laptop.store, laptop.vol, f.node, Options{})
+				}
+				f.settled(t, c.want, laptop, desktop)
+			})
+		}
+	}
+}
+
 // TestAnOlderIndexPassesOnNoOldDeletion: the copy still says that the plan is deleted
 // and that the archive hasn't heard of it. The plan was put back since.
 func TestAnOlderIndexPassesOnNoOldDeletion(t *testing.T) {
