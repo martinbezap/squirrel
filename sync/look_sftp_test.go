@@ -82,7 +82,7 @@ func TestSFTPOffloadFreesFromAMirrorBesideTheFolder(t *testing.T) {
 
 func TestSFTPOffloadRefusesAMirrorThatIsTheFolder(t *testing.T) {
 	cases := map[string]func(t *testing.T, f *mirrorFixture){
-		"the root is the directory above the folder": func(t *testing.T, f *mirrorFixture) {
+		"the root is the directory above the folder": func(_ *testing.T, f *mirrorFixture) {
 			f.pair.Destination.Root = filepath.Dir(f.src)
 		},
 		"the root lies inside the folder": func(t *testing.T, f *mirrorFixture) { f.moveIntoSource(t) },
