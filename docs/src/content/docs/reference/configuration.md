@@ -78,8 +78,7 @@ whose key the file does not hold is refused; the message gives the key's
 fingerprint and the known_hosts line that trusts it, to add once you have
 confirmed it. A key that differs from the pinned one is refused too. Unless
 `host_key_algorithms` is set, squirrel asks the server for the key types the file
-holds for it. A mirror rejects `hash_algo`, since it runs no command on the
-server.
+holds for it. A mirror rejects `hash_algo`: it always hashes with `sha256sum`.
 
 ### `kopia`
 

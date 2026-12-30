@@ -434,7 +434,7 @@ The tree keeps the shape it has today and gains two reserved entries:
   .squirrel-index/index-…-run-7.db       # ride-along index snapshot
   .squirrel-staging/                     # in-flight writes, squirrel-owned
   .squirrel-staging/fold-probe-é         # name probe, removed within the push
-  .squirrel-staging/view-probe-<hex>     # sftp view probe, removed at once
+  .squirrel-staging/view-probe-<hex>     # sftp view probe, removed by its pass
 ```
 
 `.squirrel-staging` joins the reserved names in `reservedSubtreeFilter`,
@@ -825,13 +825,17 @@ for local mirrors, and for sftp mirrors since 2026-12-30.
 - **sftp mirrors prove by a hash the server computes.** The row records
   `checksum_algo = sha256`, so `offload` needs no new kind of proof: it asks
   the same columns as for a disk.
-  - The push computes SHA-256 beside BLAKE3 over the bytes it sends, and after
-    the batch's flush asks `ServerHash` about the staged file, whose name is 64
-    hex digits below a run directory. A match records the fingerprint and the
-    time. Another hash fails the path before it displaces or replaces
-    anything. A server that gives no hash leaves the row without a
-    fingerprint; the push succeeds and warns, and a verify pass proves the
-    copy later.
+  - The push computes SHA-256 beside BLAKE3 over the bytes it sends. After the
+    batch's flush one command, `xargs -0 sha256sum`, is asked about all its
+    staged files, and an answer equal to the SHA-256 sent records the
+    fingerprint and the time. Every other staged file, with another digest or
+    no answer, goes to `ServerHash`, which alone may fail a path: another hash
+    there fails it before it displaces or replaces anything. A server that
+    gives no hash leaves the row without a fingerprint; the push succeeds and
+    warns, and a verify pass proves the copy later.
+  - A hash command that answers nothing for the stall limit counts as no hash,
+    and the push asks for no further one. A stalled upload or flush fails the
+    push.
   - No setting chooses the command: a mirror always runs `sha256sum`.
 - **Cost.** Read-back is a safety property, so it's always on for local
   disks. Every written byte is read once more: about 2 ms for a 230 KB file
@@ -1018,6 +1022,48 @@ under a cached page is found only once the page is gone. A server that answers
 `sha256sum` from hashes it stored at upload would confirm a damaged file, and
 no probe can tell it apart. A read-back over sftp has the same memory between
 it and the disk.
+
+**Three limits stay over sftp.**
+
+- Times are whole seconds there. An older version of the same size from the same
+  second, put back after the last verify pass, passes offload's look. The next
+  pass that hashes or reads the copy finds it.
+- The view probe tests a volume's folder. A directory further down that only
+  sftp sees, such as a mount of its own, isn't tested, and an old copy the
+  commands find in its place could answer for the real one.
+- A server without `fsync@openssh.com` can't be flushed. The hash may then come
+  from its memory, and a power loss soon after can take bytes that were counted.
+  A later verify pass finds it. Packed sftp destinations share this.
+
+### A destination inside the folder
+
+A copy inside the folder it came from is no second copy, and can be the only
+copy: a root moved to the directory above the folder makes the mirror's folder
+the source folder. `offload` fails its look at such a destination
+(`sync/look.go`). A local disk is compared directory by directory, up to the top
+of the filesystem. An sftp server can't be: it may be the same disk seen another
+way. So before the look, offload makes an empty folder of one random name beside
+each file and one in the top of the source folder, as it does when it asks a
+machine (`volmark.ProbePrefix`, `offload/machines.go`). The look takes each
+counted copy's directory by the server's `RealPath`, and asks for that name
+there and in every directory above, up to `/`, each directory once per look.
+
+- Finding it fails the look: the destination is the folder or lies inside it.
+- Only "does not exist" counts as not there. Any other error fails the look, and
+  so does a symlink left in a real path, since the directories above its target
+  would go unasked. OpenSSH resolves symlinks in `RealPath`, and a directory
+  that can be traversed answers for a missing name even when it can't be listed,
+  so an ordinary server is never refused for either.
+- A folder that can't be made keeps its file, and one in the top of the source
+  folder that can't be made keeps every file: without it, a destination inside
+  the folder would go unnoticed.
+- A server that shows only a part of a disk hides the directories above that
+  part. A copy that is the source file itself is still found, by the folder
+  beside the file.
+
+A packed destination whose root is the directory above the folder holds its
+objects and packs outside the folder, as files of their own, and frees them on a
+local disk and over sftp alike.
 
 ### The content layouts on the transport
 

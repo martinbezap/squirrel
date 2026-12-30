@@ -97,7 +97,8 @@ A machine frees a file only on proof it recorded itself: its own pushes and
 its own verify passes. The laptop therefore requires `nas`, the one target it
 sends files to. A record is not enough to delete: right before a file goes,
 offload looks at each required destination and asks each required machine, so a
-disk has to be plugged in and a server reachable.
+disk has to be plugged in and a server reachable. A destination that keeps its
+copies inside the folder itself frees nothing, on a disk and over sftp.
 `--dangerously-trust-last-sync` skips that for one run, says which targets
 nobody looked at, and can't be set in the config. The proof also has to be newer
 than the file: one that arrives
