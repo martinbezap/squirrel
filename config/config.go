@@ -178,11 +178,6 @@ type Destination struct {
 	// key settings for sftp, the repository password for kopia. Empty for
 	// type=local.
 	Params map[string]string
-	// HashAlgo names the hash command squirrel runs on an sftp server to
-	// fingerprint what a packed push stored (md5, sha1, sha256 or blake3).
-	// Settable on sftp destinations only, defaulting to "sha256" for packed
-	// ones; empty otherwise.
-	HashAlgo string
 	// Concurrency is how many files a push writes at once. Zero leaves the
 	// default in force.
 	Concurrency int
@@ -576,6 +571,9 @@ func parseVolumeCadence(field, raw string) (time.Duration, error) {
 // Error() throws away.
 func formatTomlError(err error) error {
 	if sme, ok := errors.AsType[*toml.StrictMissingError](err); ok {
+		if removed := removedSetting(sme.Errors); removed != nil {
+			return removed
+		}
 		return errors.New(sme.String())
 	}
 	return err

@@ -103,8 +103,8 @@ and the segment land one at a time. Each file:
    bytes sent, and is refused if they no longer match the index; it is then
    flushed to stable storage;
 2. is checked before it gets its name: read back through BLAKE3 on a `local`
-   disk, hashed by the server's `sha256sum` (or the command
-   [`hash_algo`](/squirrel/guides/verification/#fingerprints) names) on `sftp`;
+   disk, hashed by the server's
+   [`sha256sum`](/squirrel/guides/verification/#fingerprints) on `sftp`;
 3. is renamed onto its name. A file already at that name is never replaced:
    squirrel checks that it holds the right bytes, or fails;
 4. counts only after a second flush has made the rename durable.

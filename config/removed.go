@@ -1,0 +1,46 @@
+package config
+
+import (
+	"errors"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/pelletier/go-toml/v2"
+)
+
+// removedSettings maps each setting an older version had to the sentence that
+// refuses it. A "*" stands for the name of a destination or node.
+var removedSettings = map[string]string{
+	"destinations.*.hash_algo": "hash_algo is gone: an sftp server checks encrypted files with sha256sum, so delete the line",
+}
+
+// refuseRemovedDestinationKeys stops at the first removed setting of a
+// destination's table, by name.
+func refuseRemovedDestinationKeys(table map[string]any) error {
+	for _, key := range slices.Sorted(maps.Keys(table)) {
+		if sentence, ok := removedSettings["destinations.*."+key]; ok {
+			return errors.New(sentence)
+		}
+	}
+	return nil
+}
+
+// removedSetting is the refusal of the first removed setting among the keys the
+// decoder found no field for, or nil.
+func removedSetting(unknown []toml.DecodeError) error {
+	for _, e := range unknown {
+		key := e.Key()
+		if len(key) < 2 {
+			continue
+		}
+		name := slices.Clone([]string(key))
+		if len(name) == 3 {
+			name[1] = "*"
+		}
+		if sentence, ok := removedSettings[strings.Join(name, ".")]; ok {
+			return errors.New(strings.Join(key[:len(key)-1], ".") + ": " + sentence)
+		}
+	}
+	return nil
+}

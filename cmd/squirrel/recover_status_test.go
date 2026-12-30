@@ -165,7 +165,7 @@ func TestStatusAfterRecoverAsksOnlyWhatVerifyCanCheck(t *testing.T) {
 func TestVerifyOverSFTPEndsTheAmberAfterRecover(t *testing.T) {
 	for name, kind := range map[string]struct{ settings, verified string }{
 		"mirror":                 {"layout = \"mirror\"\nencrypted = false\n", "changed=0 missing=0"},
-		"without a hash command": {"layout = \"packed\"\nencrypted = false\nhash_algo = \"sha256\"\n", " unchecked=1 "},
+		"without a hash command": {"layout = \"packed\"\nencrypted = false\n", " unchecked=1 "},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var lost atomic.Bool

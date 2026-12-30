@@ -13,8 +13,10 @@ import (
 // those of the transport below, which storedView returns.
 type sealedTransport struct {
 	transport
-	keys     *keys.File
-	hashAlgo string
+	keys *keys.File
+	// serverHashes reports that the destination is asked for its own hash of
+	// what it stores.
+	serverHashes bool
 }
 
 // storedView is tr without its encryption: the bytes as they lie on the
@@ -33,7 +35,7 @@ func (t sealedTransport) Put(ctx context.Context, name string, r io.Reader, mtim
 
 // putSealed is Put, returning what the destination stores of the file.
 func (t sealedTransport) putSealed(ctx context.Context, name string, r io.Reader, mtime time.Time) (storedBytes, error) {
-	s, err := seal(r, t.keys.Recipient(), t.keys.Identities(), t.hashAlgo)
+	s, err := seal(r, t.keys.Recipient(), t.keys.Identities(), t.serverHashes)
 	if err != nil {
 		return storedBytes{}, err
 	}

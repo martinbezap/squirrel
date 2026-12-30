@@ -3,6 +3,7 @@ package sync
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -314,7 +315,7 @@ func (a *artifactStore) stage(ctx context.Context, tr transport, staged string, 
 	defer f.Close()
 	b3 := blake3.New()
 	counted := &countWriter{w: b3}
-	stored, err := send(ctx, tr, staged, io.TeeReader(f, counted), it, a.dest.HashAlgo)
+	stored, err := send(ctx, tr, staged, io.TeeReader(f, counted), it, !readsBack(a.dest))
 	if err != nil {
 		return storedBytes{}, fmt.Errorf("stage %s: %w", staged, err)
 	}
@@ -334,15 +335,16 @@ func (a *artifactStore) stage(ctx context.Context, tr transport, staged string, 
 // send puts the artifact read from src at name and returns what the
 // destination should store: src itself on a plain destination, and on an
 // encrypted one its encrypted form, padded first for a content object.
-func send(ctx context.Context, tr transport, name string, src io.Reader, it artifactPut, hashAlgo string) (storedBytes, error) {
+func send(ctx context.Context, tr transport, name string, src io.Reader, it artifactPut, serverHashes bool) (storedBytes, error) {
 	if sealed, encrypted := tr.(sealedTransport); encrypted {
 		if it.pad {
 			src = io.MultiReader(src, io.LimitReader(zeroReader{}, paddedSize(it.size)-it.size))
 		}
 		return sealed.putSealed(ctx, name, src, time.Now())
 	}
-	server := newArtifactHash(hashAlgo)
-	if server != nil {
+	var server hash.Hash
+	if serverHashes {
+		server = sha256.New()
 		src = io.TeeReader(src, server)
 	}
 	if err := tr.Put(ctx, name, src, time.Now()); err != nil {

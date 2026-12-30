@@ -357,7 +357,7 @@ All settings are in one TOML file. Unknown ones are refused. Every value is in t
 | Any destination | `type`, `root` |
 | A disk or SFTP server | `layout`, `encrypted`, `concurrency`, `verify_every`, `verify_warn_after` |
 | SFTP login | `host`, `port`, `user`, `password`, `key_file`, `known_hosts_file`, `host_key_algorithms` |
-| Packed layout | `pack_threshold`, `pack_size`, `zstd_level`, and on SFTP `hash_algo` (`md5`, `sha1`, `sha256` or `blake3`) |
+| Packed layout | `pack_threshold`, `pack_size`, `zstd_level` |
 | Kopia | `password`, `verify_files_percent` |
 | Copies of the index | `enabled`, `dir`, `keep`, `cloud`, `cloud_keep` |
 | The agent | `listen`, `db`, `tls.cert`, `tls.key`, `auth.token`, `auth.peers`, `scan_interval`, `scan_strategy`, `verify_every`, `verify_warn_after` |

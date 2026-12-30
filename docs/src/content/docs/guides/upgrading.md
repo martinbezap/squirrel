@@ -9,6 +9,16 @@ as a folder name, and such a `local` destination is now refused. Move
 `./~/backup`, in the directory squirrel ran from, to `~/backup` (type the `./`, as
 a bare `~` is your home), then run `squirrel verify` and `squirrel sync`.
 
+## Settings that are gone
+
+`squirrel config check` names each one a config still has. Delete the line:
+
+| Setting | What holds now |
+|---|---|
+| `hash_algo` of a destination | an sftp server checks encrypted files with `sha256sum`. Files an older version fingerprinted with `md5`, `sha1` or `blake3` count as before, but `verify` can't confirm them again and leaves them `unchecked` |
+
+## From a squirrel that used rclone
+
 The rest of this page is for a squirrel from before 24 December 2026, the day
 `rclone` left.
 You likely have one when an `rclone.conf` file lies next to your `config.toml`.
@@ -73,7 +83,7 @@ machine, read [that section](#with-more-than-one-machine) first.
    | The config has | Change it to |
    |---|---|
    | an `sftp` destination without `encrypted` | add `encrypted = false` |
-   | `hash_algo` on an `sftp` mirror | remove it |
+   | `hash_algo` | remove it |
    | `layout = "content-addressed"` | `layout = "packed"`, same `root` |
    | a `crypt` block, or type `s3`, `b2` or `gcs` | take the destination out, also from `sync_to` and `offload_requires`, unless it is now the copy from step 3 |
    | `path` in a `[nodes.…]` block | remove it |

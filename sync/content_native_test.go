@@ -723,17 +723,35 @@ func (f *nativeContentFixture) flipPack(t *testing.T) {
 }
 
 // TestNativeContentVerifyWithoutAServerHash: over sftp, an artifact the
-// server cannot hash this pass — it lost its command, or the row records
-// another hash_algo — is neither re-confirmed nor a finding.
+// server cannot hash this pass, for having lost its command, is neither
+// re-confirmed nor a finding.
 func TestNativeContentVerifyWithoutAServerHash(t *testing.T) {
 	f := setupNativeContentFixture(t, sftpContent, "1B")
 	f.write(t, "a.txt", "alpha")
 	f.index(t)
 	f.mustPush(t)
-	f.pair.Destination.HashAlgo = "sha1"
+	f.pointsAt(t, startSFTPServer(t))
 	rep := f.verify(t)
 	if !rep.Clean() || rep.Unchecked != 1 || rep.Verified != 0 || rep.AlarmRaised {
 		t.Fatalf("rep = %+v, want the object left unchecked and no alarm", rep)
+	}
+}
+
+// TestChecksumsSkipARecordUnderAnotherHash: a file recorded under a hash
+// squirrel no longer computes gets no checksum at all, so a pass leaves its
+// record unchecked instead of finding a mismatch.
+func TestChecksumsSkipARecordUnderAnotherHash(t *testing.T) {
+	for _, b := range contentBackends {
+		t.Run(b.name, func(t *testing.T) {
+			f := setupNativeContentFixture(t, b, "1B")
+			c := transportChecksums{dest: f.pair.Destination}
+			for _, recorded := range []string{"md5", "sha1"} {
+				hashes, err := c.hash(context.Background(), "objects/x", recorded)
+				if err != nil || hashes != nil {
+					t.Errorf("hash of a %s record = %v, %v; want none", recorded, hashes, err)
+				}
+			}
+		})
 	}
 }
 

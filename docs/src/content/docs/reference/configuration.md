@@ -78,8 +78,7 @@ whose key the file does not hold is refused; the message gives the key's
 fingerprint and the known_hosts line that trusts it, to add once you have
 confirmed it. A key that differs from the pinned one is refused too. Unless
 `host_key_algorithms` is set, squirrel asks the server for the key types the file
-holds for it. A mirror rejects `hash_algo`, since it runs no command on the
-server.
+holds for it.
 
 ### `kopia`
 
@@ -94,12 +93,11 @@ A `kopia` destination rejects `--dry-run`. See
 
 ## Packed knobs
 
-For `layout = "packed"` destinations, apart from `hash_algo`, `verify_every` and
+For `layout = "packed"` destinations, apart from `verify_every` and
 `verify_warn_after` as noted. See [Packed](/squirrel/layouts/packed/).
 
 | Key | Applies to | Default | Meaning |
 |---|---|---|---|
-| `hash_algo` | packed sftp | `sha256` | Which server-side hash the [fingerprint](/squirrel/guides/verification/) uses. It names the command squirrel runs on the server — `md5` (`md5sum`), `sha1` (`sha1sum`), `sha256` (`sha256sum`) or `blake3` (`b3sum`) — and squirrel checks its answer against the bytes it sent. |
 | `pack_threshold` | packed | — | Files smaller than this are packed; at/above land as objects (e.g. `1MiB`). `1B` stores every non-empty file as an object. |
 | `pack_size` | packed | `128MiB` | Target size of one pack before it is closed. |
 | `zstd_level` | packed | `3` | zstd compression level, `1` fastest … `4` best. |

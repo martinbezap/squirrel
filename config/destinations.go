@@ -82,6 +82,9 @@ func resolveDestination(name string, raw map[string]any) (*Destination, error) {
 	if err := refuseCrypt(raw); err != nil {
 		return nil, err
 	}
+	if err := refuseRemovedDestinationKeys(raw); err != nil {
+		return nil, err
+	}
 	typ, schema, err := resolveDestinationType(raw)
 	if err != nil {
 		return nil, err
@@ -100,10 +103,6 @@ func resolveDestination(name string, raw map[string]any) (*Destination, error) {
 		return nil, err
 	}
 	encrypted, err := resolveEncrypted(raw, typ, layout)
-	if err != nil {
-		return nil, err
-	}
-	hashAlgo, err := resolveHashAlgo(raw, typ, layout)
 	if err != nil {
 		return nil, err
 	}
@@ -129,7 +128,7 @@ func resolveDestination(name string, raw map[string]any) (*Destination, error) {
 	}
 	return &Destination{
 		Name: name, Type: typ, Root: root, Layout: layout, Params: params,
-		HashAlgo: hashAlgo, Concurrency: concurrency, Encrypted: encrypted,
+		Concurrency: concurrency, Encrypted: encrypted,
 		PackThreshold: pack.threshold, PackSize: pack.size, ZstdLevel: pack.zstdLevel,
 		VerifyEvery: verifyEvery, VerifyWarnAfter: verifyWarnAfter,
 	}, nil
@@ -219,35 +218,6 @@ func resolveVerifyDuration(raw map[string]any, key, typ string) (time.Duration, 
 	return parseVolumeCadence(key, v)
 }
 
-// sftpHashAlgos are the valid values for `hash_algo`: the hashes whose
-// server command (md5sum, sha1sum, sha256sum, b3sum) squirrel runs, and
-// which it computes itself to check the server's answer.
-var sftpHashAlgos = map[string]bool{"md5": true, "sha1": true, "sha256": true, "blake3": true}
-
-// resolveHashAlgo validates the optional `hash_algo` key: which hash
-// command the sftp server runs to fingerprint what squirrel stored. A packed
-// sftp destination defaults to "sha256". Every other shape runs no command,
-// so the key is rejected there.
-func resolveHashAlgo(raw map[string]any, typ, layout string) (string, error) {
-	v, err := optionalString(raw, "hash_algo")
-	if err != nil {
-		return "", err
-	}
-	switch {
-	case v == "" && typ == "sftp" && layout == LayoutPacked:
-		return "sha256", nil
-	case v == "":
-		return "", nil
-	case typ != "sftp":
-		return "", fmt.Errorf(`hash_algo is only supported on type "sftp" destinations, not %q`, typ)
-	case layout != LayoutPacked:
-		return "", errors.New("hash_algo names the hash command run on the sftp server, and a mirror runs none: squirrel hashes every file as it sends it" + olderConfigAdvice)
-	case !sftpHashAlgos[v]:
-		return "", fmt.Errorf("unknown hash_algo %q (supported: %v)", v, sortedKeys(sftpHashAlgos))
-	}
-	return v, nil
-}
-
 // resolveConcurrency validates the optional `concurrency` key: a positive
 // integer, how many files a push writes at once. Kopia drives its own
 // parallelism, so the key is rejected there.
@@ -264,15 +234,6 @@ func resolveConcurrency(raw map[string]any, typ string) (int, error) {
 		return 0, errors.New("concurrency must be a positive integer")
 	}
 	return int(n), nil
-}
-
-func sortedKeys(m map[string]bool) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
 }
 
 // resolveLayout validates the optional `layout` key of a destination. An
@@ -396,7 +357,7 @@ func optionalZstdLevel(raw map[string]any, key string, def int) (int, error) {
 // unknown-field check that consumes them.
 var universalDestKeys = []string{
 	"type", "root", "encrypted", "layout",
-	"hash_algo", "concurrency",
+	"concurrency",
 	"pack_threshold", "pack_size", "zstd_level",
 	"verify_every", "verify_warn_after",
 }

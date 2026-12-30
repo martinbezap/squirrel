@@ -51,7 +51,7 @@ func (o openedRoot) view(tr transport, dest *config.Destination) transport {
 	if o.keys == nil {
 		return tr
 	}
-	return sealedTransport{transport: tr, keys: o.keys, hashAlgo: dest.HashAlgo}
+	return sealedTransport{transport: tr, keys: o.keys, serverHashes: !readsBack(dest)}
 }
 
 // openRoot finds out what the root behind tr holds. The config and the root
