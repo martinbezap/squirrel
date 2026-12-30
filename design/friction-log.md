@@ -324,6 +324,9 @@ size+mtime, and a native sftp mirror reads nothing back.
 *Since: there is no crypt mirror. Encryption is on the packed layout, and an
 encrypted packed destination can gate offload.*
 
+*Since: a native sftp mirror proves its files by a hash its server computes, or
+by a read-back, and may be named in `offload_requires`.*
+
 ## Checkpoints 4–5 — trip return + offload day
 
 **F22 · S2 — ~~gate refusals are per-file walls of jargon that can't

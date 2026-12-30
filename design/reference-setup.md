@@ -83,16 +83,15 @@ s3archive joins these flows as the second one.
 
 Offload gates may name only targets that *produce durability evidence*.
 Three shapes do: a packed destination, content-verified once every object and
-pack has a fingerprint; a mirror squirrel writes on a local disk — usb — which
-reads every copy back through BLAKE3 before committing it and advances as
-`fingerprint-verified`; and a peer node the offloading machine itself pushes to
+pack has a fingerprint; a mirror squirrel writes, content-verified once every
+copy has one — on a local disk like usb, read back through BLAKE3 before the
+commit, and over sftp, hashed by the server's `sha256sum` or read back by a
+`verify` pass; and a peer node the offloading machine itself pushes to
 (`peer-blake3`). A kopia repository proves no file: kopia deletes old snapshots
 by its own rules, so a file that is gone from the disk disappears from the
-repository too. An sftp **mirror** reads nothing back, and squirrel never puts
-its paths — the volume's own file names — on a server command line. Naming
-either in `offload_requires` is therefore rejected at config load as an
-unsatisfiable policy — fail-early, not the wait-forever gate the walk hit
-([F21](friction-log.md)).
+repository too. Naming one in `offload_requires` is therefore rejected at
+config load as an unsatisfiable policy — fail-early, not the wait-forever gate
+the walk hit ([F21](friction-log.md)).
 
 A machine frees a file only on proof it recorded itself: its own pushes and
 its own verify passes. The laptop therefore requires `nas`, the one target it
