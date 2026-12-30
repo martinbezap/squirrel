@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/pathselect"
@@ -207,6 +208,34 @@ func TestReplaceAFolder(t *testing.T) {
 
 	l.replace(other)
 	requireFiles(t, l.hubs, map[string]string{"trip/cow.jpg": "cow two", first: "cow one", other: ""})
+}
+
+// TestReplaceRefusesAVersionWithTheSameSizeAndTime, which a sync would take for
+// damage, until the time of the edited one differs.
+func TestReplaceRefusesAVersionWithTheSameSizeAndTime(t *testing.T) {
+	l := newReplaceLaptop(t, map[string]string{"cat.jpg": "original"})
+	original, err := os.Stat(filepath.Join(l.folder, "cat.jpg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited := filepath.Join(l.folder, catEdit)
+	l.write(map[string]string{catEdit: "ORIGINAL"})
+	if err := os.Chtimes(edited, original.ModTime(), original.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	l.sync()
+
+	requireSays(t, l.refused(catEdit), "takes for damage and not for an edit", "`touch`", "`squirrel index pics`")
+	requireFiles(t, l.folder, map[string]string{"cat.jpg": "original", catEdit: "ORIGINAL"})
+
+	later := original.ModTime().Add(time.Second)
+	if err := os.Chtimes(edited, later, later); err != nil {
+		t.Fatal(err)
+	}
+	l.index()
+	l.replace(catEdit)
+
+	requireFiles(t, l.hubs, map[string]string{"cat.jpg": "ORIGINAL", catEdit: ""})
 }
 
 // replaceRefusal is a state of a laptop in which `replace` changes nothing.

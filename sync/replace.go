@@ -171,6 +171,9 @@ func whyNotReplaced(vol *config.Volume, pair Replacement, original, edited store
 		return pair.Original + " is " + original.Status + " here"
 	case whyNotAsked(vol, original) != "":
 		return pair.Original + ": " + whyNotAsked(vol, original)
+	case original.DamagedInto(edited.Blake3, edited.SizeBytes, edited.MtimeNs):
+		return "it has the size and modification time of " + pair.Original + ", which a sync takes for damage and not for an edit: " +
+			"change its time with `touch`, run `squirrel index " + vol.Name + "` and replace again"
 	}
 	a, b := filepath.Join(vol.Path, filepath.FromSlash(pair.Edited)), filepath.Join(vol.Path, filepath.FromSlash(pair.Original))
 	if err := cmp.Or(sqlitefiles.InUse(a, a), sqlitefiles.InUse(b, b)); err != nil {
