@@ -39,6 +39,7 @@ func (d *nodeSyncDriver) agreedOn(rel string) (store.Agreement, error) {
 // fetch then brings, or whose deletion it carries out.
 func (d *nodeSyncDriver) takeAnswers(plan syncproto.PlanResponse) error {
 	var agreed []string
+	staying := d.report.Deletions.staying()
 	for _, a := range plan.Dispositions {
 		content, sent := d.planned[a.Path]
 		switch {
@@ -51,9 +52,10 @@ func (d *nodeSyncDriver) takeAnswers(plan syncproto.PlanResponse) error {
 			continue
 		case a.Disposition == syncproto.DispositionBehind:
 			d.report.NodeBehind = append(d.report.NodeBehind, a.Path)
-		case a.Disposition == syncproto.DispositionDeleted && d.report.Deletions.stays(a.Path):
 		case a.Disposition == syncproto.DispositionDeleted:
-			d.report.Deletions.Outdated = append(d.report.Deletions.Outdated, a.Path)
+			if !staying[a.Path] {
+				d.report.Deletions.Outdated = append(d.report.Deletions.Outdated, a.Path)
+			}
 		case a.Disposition != syncproto.DispositionAlreadyCorrect && a.Disposition != syncproto.DispositionCopyFromExisting:
 			continue
 		}

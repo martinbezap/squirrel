@@ -153,6 +153,8 @@ Before a machine removes a file, the hub has to read its own copy in full and fi
 good, and the machine reads its file once more. If the hub has
 [no good copy](#a-damaged-copy-on-the-hub), or the file here is another version, the file
 stays.
+The sync waits while the hub reads, which takes minutes for a large file. You can use and
+index the folder meanwhile.
 
 - **An edit is stronger than a deletion.** When one laptop edits a file that another one
   deletes, the edit stays, or comes back, on all machines.

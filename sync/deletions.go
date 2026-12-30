@@ -33,8 +33,12 @@ type DeletionResult struct {
 	Staying []FailedFile
 }
 
-func (r DeletionResult) stays(rel string) bool {
-	return slices.ContainsFunc(r.Staying, func(f FailedFile) bool { return f.Object == rel })
+func (r DeletionResult) staying() map[string]bool {
+	paths := map[string]bool{}
+	for _, f := range r.Staying {
+		paths[f.Object] = true
+	}
+	return paths
 }
 
 // WhyWaiting says how many deletions of the volume wait, why, and what to do.
@@ -213,16 +217,9 @@ func (f *nodeFetch) sortOutDeleted(e syncproto.DeletedFile) error {
 
 var errNotAsListed = errors.New("the file here was moved or deleted since the last index run")
 
-// removeOrKeep removes a file which was deleted on another machine, or puts on the
-// report why it stays.
-func (f *nodeFetch) removeOrKeep(file peerFile) error {
-	err := f.removeDeleted(file)
-	var stays staysError
-	if errors.As(err, &stays) {
-		f.report.Deletions.Staying = append(f.report.Deletions.Staying, FailedFile{Object: file.rel, Message: stays.Error()})
-		return nil
-	}
-	return err
+// staysHere notes why a file stays which was deleted on another machine.
+func (f *nodeFetch) staysHere(rel string, why error) {
+	f.report.Deletions.Staying = append(f.report.Deletions.Staying, FailedFile{Object: rel, Message: why.Error()})
 }
 
 // removeDeleted removes a file which was deleted on another machine, once this one

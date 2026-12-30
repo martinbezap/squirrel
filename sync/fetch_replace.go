@@ -141,7 +141,7 @@ func (d *nodeSyncDriver) hasContent(old store.FileRow) error {
 	answers, err := d.client.held(ctx, syncproto.HeldRequest{Volume: d.vol.Name, Read: true,
 		Files: []syncproto.HeldFile{{Path: old.Path, Blake3Hex: hex.EncodeToString(old.Blake3)}}})
 	if err != nil {
-		return fmt.Errorf("ask %s for it: %w", d.node.Name, err)
+		return fmt.Errorf("%w: ask %s for it: %w", errNodeTransfer, d.node.Name, err)
 	}
 	if len(answers) != 1 {
 		return fmt.Errorf("%s gave %d answers for this version", d.node.Name, len(answers))

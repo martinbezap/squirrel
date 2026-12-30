@@ -365,6 +365,8 @@ with `W'`. The fetch replaces and removes first, then takes.
 
 1. Unless this machine is a keeper: the hub must have `C` (2.1), for which it reads
    its copy. If not, the file stays at its path, and the report says why.
+   After three questions in a row without an answer the fetch gives up, as after three
+   failed transfers, and the sync ends `partial`.
 2. Hash the file at the path. If it is not `C`, or the file is gone, stop.
    The next scan lists what is there, and 3.2 applies again.
 3. Rename the file to `.squirrel-history/run-<n>/<path>`.

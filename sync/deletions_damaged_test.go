@@ -2,6 +2,7 @@ package sync
 
 import (
 	"fmt"
+	"net/http"
 	"os"
 	"slices"
 	"strings"
@@ -120,4 +121,41 @@ func TestOneDamagedCopyHoldsNoOtherDeletionUp(t *testing.T) {
 		t.Errorf("removed = %q, staying = %+v, want %q and the other one", got.Fetch.Removed, got.Deletions.Staying, want)
 	}
 	desktop.requireFiles(t, map[string]string{"plan.txt": "plan", "trips/1.txt": "trip 1"})
+}
+
+// TestASilentHubIsNotAskedForEachDeletedFile: each question can take ten minutes.
+func TestASilentHubIsNotAskedForEachDeletedFile(t *testing.T) {
+	f, laptop, desktop := pair(t)
+	files := map[string]string{"plan.txt": "plan"}
+	for i := range maxConsecutiveUploadFailures + 2 {
+		files[fmt.Sprintf("trips/%d.txt", i)] = fmt.Sprint("trip ", i)
+		laptop.write(t, fmt.Sprintf("trips/%d.txt", i), fmt.Sprint("trip ", i))
+	}
+	laptop.syncs(t)
+	desktop.syncs(t)
+	for rel := range files {
+		if rel != "plan.txt" {
+			laptop.remove(t, rel)
+		}
+	}
+	laptop.syncs(t)
+	asked := 0
+	f.intercept = func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path != "/v1/sync/held" {
+			return false
+		}
+		asked++
+		http.Error(w, "no answer", http.StatusBadGateway)
+		return true
+	}
+
+	rep := desktop.sync(t, Options{})
+
+	if asked != maxConsecutiveUploadFailures || len(rep.Deletions.Staying) != asked || rep.Status != store.RunStatusPartial {
+		t.Errorf("asked %d times, staying = %+v, the sync ended %s", asked, rep.Deletions.Staying, rep.Status)
+	}
+	desktop.requireFiles(t, files)
+	f.intercept = nil
+	desktop.syncs(t)
+	desktop.requireFiles(t, map[string]string{"plan.txt": "plan"})
 }

@@ -178,12 +178,12 @@ func (f *nodeFetch) run() error {
 		}
 		defer func() { _ = lock.Close() }()
 	}
-	err := f.bringAll(f.remove, f.removeOrKeep)
+	err := f.bringAll(f.remove, f.removeDeleted, f.staysHere)
 	if err == nil {
-		err = f.bringAll(f.replace, f.bringLater)
+		err = f.bringAll(f.replace, f.bringLater, f.leave)
 	}
 	if err == nil {
-		err = f.bringAll(f.take, f.bringNew)
+		err = f.bringAll(f.take, f.bringNew, f.leave)
 	}
 	if (f.recorded || len(f.report.Fetch.Replaced) > 0) && !f.opts.DryRun {
 		err = errors.Join(err, f.store.FillUnknownFolderHashes(f.ctx, f.volID, f.report.RunID))
@@ -397,7 +397,7 @@ func (f *nodeFetch) sortOut(e syncproto.FileEntry) error {
 
 // bringAll brings each file. A failure costs its own file, unless nothing after
 // it can succeed.
-func (f *nodeFetch) bringAll(files []peerFile, bring func(peerFile) error) error {
+func (f *nodeFetch) bringAll(files []peerFile, bring func(peerFile) error, stay func(rel string, why error)) error {
 	inARow := 0
 	for _, file := range files {
 		if err := f.ctx.Err(); err != nil {
@@ -407,8 +407,7 @@ func (f *nodeFetch) bringAll(files []peerFile, bring func(peerFile) error) error
 		var stays staysError
 		switch {
 		case errors.As(err, &stays):
-			f.leave(file.rel, stays)
-			err = nil
+			stay(file.rel, stays)
 		case endsRestore(err) || errors.Is(err, store.ErrVolumeLocked):
 			return fmt.Errorf("fetch %s: %w", file.rel, err)
 		case err != nil:
@@ -481,8 +480,10 @@ func (f *nodeFetch) download(file peerFile, want fetchAction, arrived func(here 
 	return f.client.fetchInto(f.ctx, f.vol.Name, file, &f.placer)
 }
 
-// staysError says why a file stays on the other machine alone.
+// staysError says why a file stays on the other machine alone, or a deleted one here.
 type staysError struct{ error }
+
+func (e staysError) Unwrap() error { return e.error }
 
 var (
 	errUnsafePath  = errors.New("a sync must not write this path")
