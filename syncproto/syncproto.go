@@ -51,7 +51,7 @@
 package syncproto
 
 import (
-	"path"
+	"errors"
 	"strconv"
 )
 
@@ -102,17 +102,13 @@ const DispositionDeleted = "deleted"
 // the path, or can't keep the content of the deletion.
 const DispositionKept = "kept"
 
+// DispositionIgnored — the receiver ignores files of this name and takes none.
+// The initiator ends its run as partial.
+const DispositionIgnored = "ignored"
+
 // ProtocolVersion is the version of this package. A machine refuses a peer that
 // speaks another one, whose answers it could misread.
 const ProtocolVersion = 8
-
-// FolderViewName is the file in which a Mac keeps how it shows a folder. Each
-// machine keeps its own: a sync between machines neither sends nor takes it.
-const FolderViewName = ".DS_Store"
-
-// StaysHere reports whether a sync between machines leaves the file at the
-// volume-relative path out.
-func StaysHere(rel string) bool { return path.Base(rel) == FolderViewName }
 
 // BeginRequest opens a peer-sync session.
 type BeginRequest struct {
@@ -418,7 +414,14 @@ type HeldRequest struct {
 	// initiator that is about to remove its own copy for good. A receiver that
 	// doesn't know the field refuses the request.
 	Read bool `json:"read,omitempty"`
+	// ReadBytes is the total size of the files, for how long the initiator waits
+	// for an answer with Read. It stays with the initiator.
+	ReadBytes int64 `json:"-"`
 }
+
+// ErrReadNotFinished is a question with Read that ran out of the time the
+// initiator waits for its answer.
+var ErrReadNotFinished = errors.New("the files were not read in time")
 
 // HeldFile is one volume-relative path and the content the initiator has there.
 type HeldFile struct {

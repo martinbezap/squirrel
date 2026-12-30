@@ -47,7 +47,7 @@ func (r *peerSyncRouter) deleteAll(ctx context.Context, sess *peerSession, files
 
 // deleteFile reports whether file is deleted here now, or was before.
 func (r *peerSyncRouter) deleteFile(ctx context.Context, sess *peerSession, disk *deletions.Disk, file store.AgreedFile, dryRun bool) (bool, error) {
-	if syncproto.StaysHere(file.Path) {
+	if sess.volume.Ignored.Has(file.Path) {
 		return false, nil
 	}
 	row, err := r.srv.store.GetByPath(ctx, sess.volumeID, file.Path)

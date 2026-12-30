@@ -592,7 +592,8 @@ Right before it frees files, offload
 [looks at each required destination](/squirrel/guides/offloading/#a-required-destination-is-looked-at)
 for what it is about to rely on, and
 [asks each required node](/squirrel/guides/offloading/#a-required-node-is-asked)
-which of the files it still has. It frees nothing on the proof of a destination
+which of the files it still has, and the node reads each of them in full before it
+says so. It frees nothing on the proof of a destination
 it can't look at or one that lies inside the folder, of a node it can't reach or
 that looks at this very folder, or of a node that has an offload of the volume
 open itself. So a destination has to be mounted or reachable for offload.
@@ -617,7 +618,7 @@ key that is missing. See
 | Flag | Default | Meaning |
 |---|---|---|
 | `--older-than` | — | Only files whose indexed mtime is older than this duration (Go durations like `720h`, or whole days like `90d`). |
-| `--dry-run` | `false` | Report what would be offloaded now, looking at each required destination and asking each required node, without deleting anything. |
+| `--dry-run` | `false` | Report what would be offloaded now, looking at each required destination and asking each required node, without deleting anything. A node reads no file for it. |
 | `--per-file` | `false` | Also list every blocked file with its own gate reasons; refusals are aggregated by target and cause otherwise. |
 | `--dangerously-trust-last-sync` | `false` | Look at no destination and ask no node: go by the records alone. A loss there since the last sync then deletes the last copy. The output names every target nobody looked at and the age of its last sync, before the first file goes. |
 

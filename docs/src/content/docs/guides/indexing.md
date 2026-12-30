@@ -30,7 +30,9 @@ are files named `.squirrel-restore-<digits>`, the temporary files of an
 interrupted [restore](/squirrel/guides/restore/). Folders whose name starts with
 `.squirrel-probe-` are skipped too:
 [offload](/squirrel/guides/offloading/#a-required-node-is-asked) makes them for
-the time of a question.
+the time of a question. So is every file with one of the
+[ignored names](/squirrel/reference/configuration/#ignored-names), on a Mac by
+default `.DS_Store`.
 
 ## Flags
 

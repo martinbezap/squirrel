@@ -16,6 +16,7 @@ import (
 
 	"github.com/zeebo/blake3"
 
+	"github.com/mbertschler/squirrel/pathselect"
 	"github.com/mbertschler/squirrel/runevents"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/volmark"
@@ -31,6 +32,9 @@ type Options struct {
 	Shallow bool
 	// DryRun: do not write to the database; only compute and report.
 	DryRun bool
+	// Ignored are file names the run doesn't list, and whose entries it takes
+	// out of the index. What Squirrel's own folders list already stays listed.
+	Ignored pathselect.Names
 	// Workers: number of hashing goroutines. 0 means runtime.NumCPU().
 	Workers int
 	// QueueDepth: maximum pending entries between walker and workers. 0 means 4 * Workers.
@@ -138,6 +142,9 @@ func Index(ctx context.Context, s *store.Store, root string, opts Options) (repo
 	if err = idx.waitForWalker(); err != nil {
 		return report, err
 	}
+	if err = idx.retireIgnored(); err != nil {
+		return report, err
+	}
 	if err = idx.finalizeMissing(&report); err != nil {
 		return report, err
 	}
@@ -171,6 +178,9 @@ type indexer struct {
 
 	// lock holds the folder for a run that writes.
 	lock io.Closer
+
+	// retired counts the entries of ignored names which left the index.
+	retired int64
 
 	// preloaded is the per-volume snapshot of live rows, loaded once at the
 	// start of the run. Workers consult it instead of calling GetByPath per
@@ -325,7 +335,7 @@ func (i *indexer) finishRun(report *Report, fatalErr error) {
 		status = store.RunStatusAborted
 	}
 	fileCount := int64(report.Added + report.Modified + report.Unchanged)
-	changed := int64(report.Added + report.Modified + report.Missing)
+	changed := int64(report.Added+report.Modified+report.Missing) + i.retired
 	if err := i.store.FinishRunChanged(context.WithoutCancel(i.ctx), i.runID, status, errMsg, fileCount, changed); err != nil {
 		// Surface as a per-run error rather than swallowing silently. The
 		// outer caller has already accepted a report and a fatal error (if
@@ -414,12 +424,33 @@ func (i *indexer) visit(path string, d os.DirEntry, walkErr error) error {
 		i.sendErr(fmt.Errorf("rel %s: %w", path, err))
 		return nil
 	}
+	relPath = filepath.ToSlash(relPath)
+	if i.ignores(relPath) {
+		return nil
+	}
 	return i.sendWork(workItem{
 		absPath:   path,
-		relPath:   filepath.ToSlash(relPath),
+		relPath:   relPath,
 		sizeBytes: fi.Size(),
 		mtimeNs:   fi.ModTime().UnixNano(),
 	})
+}
+
+// ignores reports whether the run leaves the file at rel out.
+func (i *indexer) ignores(rel string) bool {
+	_, listed := i.preloaded[rel]
+	return i.opts.Ignored.Has(rel) && (!listed || !strings.HasPrefix(rel, ".squirrel-"))
+}
+
+// retireIgnored takes the entries of ignored names out of the index, before the
+// missing ones are looked for.
+func (i *indexer) retireIgnored() error {
+	if i.opts.DryRun {
+		return nil
+	}
+	n, err := i.store.RetireNames(i.ctx, i.volumeID, i.runID, i.opts.Ignored)
+	i.retired = n
+	return err
 }
 
 // enterDir keeps the walk out of the folders that hold what the agent is
@@ -602,7 +633,7 @@ func (i *indexer) finalizeMissing(report *Report) error {
 		return fmt.Errorf("list present: %w", err)
 	}
 	for p := range present {
-		if _, ok := i.seen[p]; !ok {
+		if _, ok := i.seen[p]; !ok && !i.ignores(p) {
 			report.Missing++
 		}
 	}

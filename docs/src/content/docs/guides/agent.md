@@ -104,6 +104,7 @@ The line is between what the agent *does* and what the agent *is*.
 | `[destinations.*]` | Added, removed, retuned |
 | `[nodes.*]` | Added, removed, re-addressed; a new `pull_durability_every` arms on the next tick |
 | `[backups]` | Applies to the next snapshot-on-sync |
+| `ignored_names` | Applies to the next index run, sync and peer-sync session |
 | `[agent] full_index_every`, `verify_every`, `verify_warn_after` | The cadences are re-resolved per tick; `status` reads the limit from the file itself |
 
 **Restart required** — the shape of the process itself, which cannot change

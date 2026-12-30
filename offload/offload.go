@@ -3,17 +3,18 @@
 // the only place squirrel ever deletes user data: the gate is evaluated
 // against the local index (the durability version vectors in
 // destination_run_ids that this node recorded itself), right before the files go
-// each required destination is looked at and each required machine is asked
-// which of them it still has, every candidate is re-verified against the on-disk
-// bytes and judged by the gate once more immediately before the unlink, and the
-// operation is recorded as a kind='offload' run with each touched row flipped
-// present → offloaded.
+// each required destination is looked at and each required machine reads them
+// and says which it still has, every candidate is re-verified against the
+// on-disk bytes and judged by the gate once more immediately before the unlink,
+// and the operation is recorded as a kind='offload' run with each touched row
+// flipped present → offloaded.
 package offload
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"sort"
@@ -40,6 +41,9 @@ type Options struct {
 	// OlderThan, when positive, narrows the selection to files whose
 	// indexed mtime is older than now − OlderThan. ANDed with Paths.
 	OlderThan time.Duration
+	// Ignored are the file names this machine ignores, none of which offload
+	// picks.
+	Ignored pathselect.Names
 	// Require is the volume's offload policy: the target names whose
 	// durability vectors must each cover a file's content origin before
 	// its bytes may be deleted. Offload refuses to run when empty — the
@@ -77,9 +81,9 @@ type Options struct {
 	// behaves exactly as before.
 	MaxEvidenceAge time.Duration
 	// DryRun evaluates and reports the per-file gate decisions, with the looks
-	// and the machines' answers: no runs row, no file reads
-	// here, no deletions, no status flips. Disk-drift checks only happen on
-	// a real run, immediately before each unlink.
+	// and the machines' answers by size and time: no runs row, no file reads
+	// here or on a machine, no deletions, no status flips. Disk-drift checks
+	// only happen on a real run, immediately before each unlink.
 	DryRun bool
 }
 
@@ -202,6 +206,7 @@ func Offload(ctx context.Context, s *store.Store, root string, opts Options) (re
 	if err != nil {
 		return Report{}, err
 	}
+	maps.DeleteFunc(rows, func(p string, _ store.FileRow) bool { return opts.Ignored.Has(p) })
 	candidates, misses := selectCandidates(rows, selectors, opts.OlderThan, now)
 	report.SelectorMisses = misses
 	a, err := newAsker(ctx, g, opts)
@@ -245,6 +250,8 @@ func newAsker(ctx context.Context, g *gate, opts Options) (*asker, error) {
 		gate: g, volume: opts.Name, machines: opts.Machines, looks: opts.Looks,
 		trusting: opts.TrustLastSync != nil, silent: map[string]Failure{},
 	}
+	isMachine := func(target string) bool { return g.dests[target] == nil }
+	a.reads = !opts.DryRun && !a.trusting && slices.ContainsFunc(g.require, isMachine)
 	if !a.trusting {
 		return a, nil
 	}
@@ -364,8 +371,8 @@ func selectCandidates(rows map[string]store.FileRow, selectors pathselect.Select
 
 // evaluateOnly is the dry-run body: the decisions a real run would take now.
 func evaluateOnly(ctx context.Context, a *asker, candidates []store.FileRow, report *Report) error {
-	for batch := range slices.Chunk(candidates, heldBatchFiles) {
-		failures, err := a.refusals(ctx, batch)
+	for _, batch := range groups(candidates) {
+		failures, err := a.refusals(ctx, batch, false)
 		if err != nil {
 			return err
 		}
@@ -497,7 +504,7 @@ func finishRun(ctx context.Context, s *store.Store, runID int64, report *Report,
 // stops the offload before the next.
 func offloadFiles(ctx context.Context, a *asker, runID int64, candidates []store.FileRow, report *Report) error {
 	buf := make([]byte, hashReadBufferSize)
-	for batch := range slices.Chunk(candidates, heldBatchFiles) {
+	for _, batch := range groups(candidates) {
 		verdicts, err := a.judge(ctx, batch)
 		if err != nil {
 			return err

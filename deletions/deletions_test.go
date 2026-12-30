@@ -127,7 +127,6 @@ func TestWhatIsNoDeletion(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, false},
-		"how a Mac shows the folder": {"trips/.DS_Store", func(*testing.T, fixture) {}, false},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {

@@ -71,9 +71,9 @@ says what is wrong with one of them, and the hub logs each. The hub's index does
 not change: the next full scan there lists the damage.
 
 Without `read` the hub reads no bytes and goes by size and time (`heldOnDisk`,
-`sameContent`). `offload` asks that way (section 6). A hub that doesn't know the
-field refuses the request, and then the laptop keeps its copy. So `read` needs no
-protocol number of its own.
+`sameContent`). `verify` asks that way, and so does a dry run of `offload`
+(section 6). A hub that doesn't know the field refuses the request, and then the
+laptop keeps its copy. So `read` needs no protocol number of its own.
 
 Reading takes as long as the file is large. So the laptop asks before it takes the
 folder lock, and gives the hub the ten minutes of any request plus a second for
@@ -208,6 +208,7 @@ the last checks of a version inside a session go away in step 2.
 | `FilesResponse` | `deleted: [{path, blake3}]` | 3 | The marks of the listed folders that count (2.3). |
 | `PlanRequest` | `deletions: [{path, blake3}]` | 3 | Deletions the laptop proposes or passes on. |
 | `PlanResponse` | disposition `deleted`; per deletion `deleted` or `kept` | 3 | 3.1. |
+| `PlanResponse` | disposition `ignored` | after 3 | 3.1. No upload. |
 
 `known` is `store.ComputeShallowHash` over the laptop's present and offloaded
 files directly in the folder. The hub's hash covers its present files. A
@@ -243,7 +244,7 @@ of a mark. "—" is a combination that cannot occur.
   above it. The answer is **behind**, whatever is agreed. A `Y` that is new in
   the place of a folder with such files is a **conflict**: the folder stays, and
   `Y` lands at the conflict name. Any other `Y` moves what is there to history
-  (`clearTheWay`). A `.DS_Store` in the folder counts for nothing.
+  (`clearTheWay`). A file with an ignored name in the folder counts for nothing.
 - **Damage** is different content whose size and modification time both
   stayed the same (`store.FileRow.DamagedInto`). An edit changes one of the
   two. The time alone does not tell them apart: every file of a package or of
@@ -283,12 +284,16 @@ of a mark. "—" is a combination that cannot occur.
 - **A file saved on the hub after the plan** at a path whose upload is on its
   way stays and is listed, and the upload is refused. The next sync decides
   (`placeAt`).
-- **`.DS_Store` stays on its machine.** A sync between machines neither sends,
-  compares nor fetches it (`syncproto.StaysHere`), and a push counts as complete
-  without it. `offload` frees none on a machine's word, also not where it trusts
-  the last sync (`FailureStaysHere`), and `restore --from <machine>` leaves them
-  out. It stays in the index and goes into backups. Folder
-  hashes contain it, so such a folder is listed at every sync.
+- **An ignored name stays on its machine.** `ignored_names` in the config lists file
+  names, by default `.DS_Store` on macOS, and each machine has its own list. A scan
+  lists no such file. Entries from before become `superseded` rows, and what was agreed
+  about them is forgotten, so none of them counts as missing or deleted
+  (`store.RetireNames`). A push does the same before it lists what to send. Offloaded
+  rows stay, and so does what `.squirrel-history` lists. A machine takes no file whose
+  name it ignores, in a fetch or in a restore that doesn't name it, and `offload` picks
+  none. The hub takes none that is sent to it: it answers `ignored`, the push ends
+  `partial`, and the report says once which names, as the setting has to be the same on
+  both. So such a push never counts for `offload`.
 
 ### 3.2 The laptop reads the hub's list (the fetch)
 
@@ -459,6 +464,7 @@ Deletions from before a path was agreed never spread. That covers every
 
 | Case | Why |
 | --- | --- |
+| A name that is now ignored | Its rows become `superseded` and its agreements go (3.1). |
 | `offload` | `store.MarkOffloaded` sets `offloaded` before the unlink (`markForUnlink`), and `store.MarkMissing` changes only `present` rows. |
 | The folder's disk is not mounted | `index.refuseStrangeFolder` and `index.ensureVolumeMarker` refuse the scan, and `SyncNode` checks `volmark.Validate`. |
 | A disk mounted inside the folder is gone | Its mount point is an empty directory: 4.3. |
@@ -528,7 +534,14 @@ no clocks and merges no content.
 | The origin of the content | `gate.origin`, `store.ContentIntroductionRunID` | Fetched content gets its row from a scan. Its origin is this machine and the run of that scan, or the origin the content already had here. Nothing a peer says sets it. |
 | Age of the evidence | `staleEvidenceFailure` | Unchanged. |
 | Fingerprints and keys on a destination | `store.ContentProofKeys`, `judgeRecords`, `methodVerified` | A sync with a machine never writes them. |
-| The last look before the unlink | `markForUnlink`, `judgeHeld` | Unchanged: the machine must answer held for the path and content, by the size and the time of its file. After an edit or a deletion elsewhere the hub has the content only in history and answers "at another path", which `offload` refuses, as it does today after a replacement. |
+| The last look before the unlink | `markForUnlink`, `asker.judge` | Stricter: the machine must answer held for the path and content, and it reads its file in full first (`read`, 2.1). After an edit or a deletion elsewhere the hub has the content only in history and answers "at another path", which `offload` refuses, as it does today after a replacement. |
+
+`offload` asks about up to 200 files and 1 GB at a time, a larger file alone, and
+waits for the answer as long as section 2.1 says for those bytes. A file that no
+answer came for stays. An answer is used for one minute. Where the reading took
+longer than that, `offload` asks once more without `read` about the files that
+passed, so that no removal rests on an older answer. A dry run asks without
+`read`.
 
 A machine learns nothing about the safety of its own files from an incoming
 list. The fetch writes files, `agreed_files` and `deleted_paths`, and takes
@@ -583,7 +596,7 @@ hub's history. A copy there that is damaged or gone fails the file.
 
 - A named path takes the deleted files at and below it where the machine asked
   lists no present file at or below it: a deleted file, or a folder that is gone
-  as a whole. A `.DS_Store` counts for nothing. In any other folder they stay
+  as a whole. A file with an ignored name counts for nothing. In any other folder they stay
   deleted, and the report counts them. So a restore of a folder after a disk
   failure brings back nothing that was ever deleted from it. A restore without a
   path, or of `.`, takes none.
@@ -659,8 +672,8 @@ documentation that it makes false.
    hub's modification time (`restorePlacer`), and let go.
 4. Write nothing into the index. After the sync's run has ended, scan (3.5).
 
-A file named `.DS_Store` is never fetched. A Mac writes one into each folder it
-shows, so every machine would otherwise get another one's.
+A file with an ignored name is never fetched (3.1). A Mac writes a `.DS_Store` into
+each folder it shows, so every machine would otherwise get another one's.
 
 The third check looks at every folder above the file too. A folder in another
 spelling, a link and a file in the place of a folder keep the file away,
@@ -894,13 +907,20 @@ Known limits:
   have the good version, so a laptop keeps its own in history (3.3, last
   step). Times are compared exactly, so on a disk that stores them more
   coarsely than the sender's, damage can be missed.
-- Damage on the hub that keeps the size and the time stops no `offload`, whose
-  question makes the hub read nothing (2.1). A full scan on the hub finds it.
+- A dry run of `offload` makes the hub read nothing, so it can list a file as
+  freeable whose copy on the hub is damaged under the same size and time. The
+  real run keeps it.
+- `offload` has the hub read a group of files and then removes them one by one.
+  Damage on the hub between the two is not noticed.
+- A file that the hub can't read within the time of section 2.1 stays, and so does
+  everything `offload` would have asked about after it in the same run.
 - Between the hub's answer and the unlink on the laptop lie the wait for the folder
   lock, five minutes at most, and two reads of the laptop's own file. Damage on the
   hub in that time is not noticed.
 - A hub folder that a file system snapshot took back takes every machine back;
   the newer versions stay in each laptop's history.
+- A folder that a deletion or rename empties stays on a machine where a file with
+  an ignored name is left in it.
 - A machine keeps a folder that became a file elsewhere, and its syncs end `partial`
   until the user moves the old one away. A file that became a folder travels.
 - A file added again with the same path and content, on a machine that never
@@ -912,6 +932,10 @@ Known limits:
   of the folder, and the hub reads its copy again at each one. A full scan
   on the hub takes the content out of its index, and with it the mark. The next sync of
   such a machine sends the file again, and it comes back everywhere. Delete it once more.
+- A hub that starts to ignore a name stops listing its files of that name, also those
+  that a laptop offloaded on its word. `restore --from` the hub can't bring them and
+  `verify` reports them as lost, until the name is off the hub's list and it has scanned
+  again. The files stay on its disk.
 - A file that vanished from a machine before the two ever agreed on it stays away from
   that machine, also after another one sent it.
 - A sync that is killed between steps 3 and 5 of 3.4 leaves the file in the

@@ -16,6 +16,32 @@ table resolved at load time.
 |---|---|---|
 | `db` | in a named config | Path to the SQLite index database. Default `~/.squirrel/index.db`. A config named with `--config` or `$SQUIRREL_CONFIG` has to set it unless `--db` names the index. |
 | `node_name` | no | This host's identity for [peer sync](/squirrel/guides/peer-sync/), and the origin recorded on content it indexes. Defaults to the machine's hostname. |
+| `ignored_names` | no | File names that Squirrel leaves alone in every folder, see [ignored names](#ignored-names). Default `[".DS_Store"]` on macOS, empty elsewhere. |
+
+### Ignored names
+
+```toml
+ignored_names = [".DS_Store", "Thumbs.db"]
+```
+
+Each entry is one exact file name: no patterns, no paths, and none of Squirrel's own
+`.squirrel…` names. It counts in every folder of every volume. `[]` ignores nothing. A
+folder with such a name is indexed like any other.
+
+A machine doesn't index a file with such a name, send it to a backup or another
+machine, take it from one, restore it unless you name it, or offload it.
+
+- **Entries it had already** leave the index with the next index run or sync. Nothing
+  counts as missing or deleted, the files stay on every disk, and their old content
+  stays recorded. An offloaded file keeps its entry. Copies in a backup stay there.
+- **A name taken off the list** is listed as a new file by the next index run.
+- **Each machine has its own list, so set the same one on all.** A sync that sends the
+  hub a name which the hub ignores ends [partial](/squirrel/guides/peer-sync/).
+- **A folder can stay behind.** A sync removes a folder that a deletion or rename
+  elsewhere empties. Where a file with an ignored name is left in it, it stays.
+- **On a hub, add only names that no machine has offloaded.** The hub stops listing its
+  files of that name, so `restore --from` it can't bring them and `verify` reports them
+  as lost, until the name is off the list again and the hub has indexed.
 
 ## `[volumes.<name>]`
 

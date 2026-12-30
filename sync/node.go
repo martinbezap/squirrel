@@ -247,6 +247,11 @@ func (d *nodeSyncDriver) run() error {
 	if err := d.beginRun(); err != nil {
 		return fmt.Errorf("begin: %w", err)
 	}
+	if !d.opts.DryRun {
+		if _, err := d.store.RetireNames(d.ctx, d.volID, d.report.RunID, d.vol.Ignored); err != nil {
+			return err
+		}
+	}
 	if err := d.fetch(); err != nil {
 		return fmt.Errorf("fetch: %w", err)
 	}
@@ -605,7 +610,7 @@ func (d *nodeSyncDriver) entriesFromFolders(folderIDs []int64) ([]syncproto.Inde
 			return nil, fmt.Errorf("list files in folder %d: %w", fid, err)
 		}
 		for _, row := range files {
-			if isReservedSyncPath(row.Path) || syncproto.StaysHere(row.Path) {
+			if isReservedSyncPath(row.Path) || d.vol.Ignored.Has(row.Path) {
 				continue
 			}
 			entry, err := d.indexEntryForRow(row)
@@ -694,7 +699,7 @@ func (d *nodeSyncDriver) phaseVerify() error {
 		d.report.Status = store.RunStatusPartial
 		return nil
 	}
-	if len(d.report.NodeBehind)+len(d.report.NodeConflicts)+len(d.report.Fetch.Failed)+len(d.report.Deletions.Outdated)+len(d.report.Deletions.Staying) > 0 {
+	if len(d.report.NodeBehind)+len(d.report.NodeIgnored)+len(d.report.NodeConflicts)+len(d.report.Fetch.Failed)+len(d.report.Deletions.Outdated)+len(d.report.Deletions.Staying) > 0 {
 		d.report.Status = store.RunStatusPartial
 		return nil
 	}

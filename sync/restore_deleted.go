@@ -34,7 +34,7 @@ func (pr *peerRestore) addDeleted(rep *Report, wanted []peerFile, listed []liste
 	gone := slices.DeleteFunc(slices.Clone(named.Selectors()), func(sel string) bool {
 		return slices.ContainsFunc(listed, func(f listedFile) bool {
 			_, below := pathselect.Selectors{sel}.Match(f.rel)
-			return below && !syncproto.StaysHere(f.rel)
+			return below && !pr.vol.Ignored.Has(f.rel)
 		})
 	})
 	taken := make(map[string]bool, len(wanted))
