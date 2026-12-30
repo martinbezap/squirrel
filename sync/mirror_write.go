@@ -240,6 +240,8 @@ func (w *mirrorWriter) proveStaged(ctx context.Context, ls []*landing) {
 	prove, atOnce := w.hashStaged, min(w.concurrency, maxServerHashes)
 	if readsBack(w.h.dest) {
 		prove, atOnce = w.readBackStaged, w.concurrency
+	} else {
+		w.hashTogether(ctx, active(ls))
 	}
 	inFlight(ctx, atOnce, active(ls), w.isStalled, func(l *landing) {
 		if err := prove(ctx, l); err != nil {
@@ -445,11 +447,41 @@ func (w *mirrorWriter) readBackStaged(ctx context.Context, l *landing) error {
 	return nil
 }
 
+// hashTogether has one command hash the batch's staged files, and fingerprints
+// those it gives the hash of the sent bytes for. Any other answer, or none,
+// leaves a file to hashStaged, which alone may fail it.
+func (w *mirrorWriter) hashTogether(ctx context.Context, ls []*landing) {
+	if errors.Is(w.serverHashFailure(), errNoServerHash) {
+		return
+	}
+	names, size := make([]string, len(ls)), int64(0)
+	for i, l := range ls {
+		names[i], size = l.staged.name, size+l.p.delta.SizeBytes
+	}
+	sums, err := w.tr.HashFiles(ctx, names, size)
+	if errors.Is(err, errTransportStalled) {
+		w.giveUpHashing(err)
+	}
+	for _, l := range ls {
+		if sums[l.staged.name] == l.staged.sentSHA256 {
+			w.fingerprint(&l.staged, store.ChecksumAlgoSHA256, l.staged.sentSHA256)
+		}
+	}
+}
+
+// giveUpHashing asks the server for no more hashes in this push, after it took
+// a command and answered nothing for the stall limit.
+func (w *mirrorWriter) giveUpHashing(stalled error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.noServerHash = fmt.Errorf("%w: %w", errNoServerHash, stalled)
+}
+
 // hashStaged confirms the staged bytes by the server's hash of them. A server
 // that gives none leaves the version without a fingerprint, for `squirrel
 // verify` to prove.
 func (w *mirrorWriter) hashStaged(ctx context.Context, l *landing) error {
-	if errors.Is(w.serverHashFailure(), errNoServerHash) {
+	if l.staged.checksum != "" || errors.Is(w.serverHashFailure(), errNoServerHash) {
 		return nil
 	}
 	cs, err := w.tr.ServerHash(ctx, l.staged.name)
@@ -457,7 +489,8 @@ func (w *mirrorWriter) hashStaged(ctx context.Context, l *landing) error {
 	case ctx.Err() != nil:
 		return ctx.Err()
 	case errors.Is(err, errTransportStalled):
-		return err
+		w.giveUpHashing(err)
+		return nil
 	case err != nil:
 		w.mu.Lock()
 		w.noServerHash = err

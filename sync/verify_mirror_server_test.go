@@ -403,11 +403,11 @@ func TestSFTPMirrorProvesWhatAPushLeftUnproven(t *testing.T) {
 	}
 }
 
-// TestSFTPMirrorRootTheCommandLineMayNotCarry: a root with a space in it gets
-// no hash at push, and verify, which sends names on the command's input,
-// proves the copies and has the server hash them from then on.
+// TestSFTPMirrorRootTheCommandLineMayNotCarry: without xargs, a root with a
+// space in it gets no hash at push. verify, which sends names on the command's
+// input, proves the copies and has the server hash them from then on.
 func TestSFTPMirrorRootTheCommandLineMayNotCarry(t *testing.T) {
-	f, srv := serverMirror(t, hashingServer)
+	f, srv := serverMirror(t, serverNoXargs)
 	spaced := filepath.Join(t.TempDir(), "my backup")
 	if err := os.Rename(f.dst, spaced); err != nil {
 		t.Fatal(err)
@@ -417,6 +417,7 @@ func TestSFTPMirrorRootTheCommandLineMayNotCarry(t *testing.T) {
 	if len(rep.Warnings) != 1 || rep.Fingerprints != 0 {
 		t.Fatalf("push: fingerprints=%d warnings=%v, want none and a warning", rep.Fingerprints, rep.Warnings)
 	}
+	srv.runsHashCommands(hashingServer)
 	srv.mu.Lock()
 	srv.shell = "/bin/sh"
 	srv.mu.Unlock()
