@@ -242,12 +242,19 @@ A local disk compares the directories. An sftp server can show the same disk
 again, for example one you also reach as a network share, so while offload looks
 there it keeps an empty folder with a random name next to the files and another
 at the top of the folder. It asks the server for that name beside each copy and
-in every directory above it, up to the top of what the server shows. A leftover
-`.squirrel-probe-…` folder comes from an offload that was killed, and you can
-delete it. The files stay when this machine can't make such a folder, as in a
-read-only folder or on a full disk. The destination frees nothing when its server
-can't be asked about a directory above the copies, or shows a symlink in their
-real path: then set `root` to the path the link leads to.
+in every directory above it, up to the top of what the server shows. The files
+stay when this machine can't make such a folder, as in a read-only folder or on a
+full disk. The destination frees nothing when its server can't be asked about a
+directory above the copies, or shows a symlink in the real path of its `root`:
+then set `root` to the path the link leads to.
+
+An offload that is killed leaves these empty folders of the batch in hand: one
+beside the files of each folder, and one at the top. While no offload of the
+folder runs, this removes exactly those, here for a folder at `~/Pictures`:
+
+```sh
+find -H ~/Pictures -type d -name '.squirrel-probe-*' -empty -delete
+```
 
 **A look finds a missing file, not damage inside one.** It reads no content.
 [`squirrel verify`](/squirrel/guides/verification/) is what reads the bytes.
@@ -290,10 +297,10 @@ question about it takes more than a minute, or when the answer got old just
 before the deletion, as after the process was stopped.
 
 A look asks once about each object, pack or copy that the files in question rest
-on. Over sftp each such question takes two round trips, each directory that holds
-copies or lies above them takes a few more, and each look opens a new
-connection, so on a slow link a destination with many objects of their own takes
-the longest.
+on. Over sftp each such question takes a round trip for each directory on the way
+to the file and one for the file, each directory that holds copies or lies above
+them takes one or two more, and each look opens a new connection, so on a slow
+link a destination with many objects of their own takes the longest.
 
 ## A required node is asked
 
@@ -317,7 +324,9 @@ The node needs files of its own. Where its folder is the one on this machine,
 reached over a network share or through a link, it would answer for the very file
 that offload is about to delete. So while it asks, offload keeps an empty folder
 with a random name next to the files, and asks the node about that name too. A
-node that finds it looks at the same folder, and the files stay.
+node that finds it looks at the same folder, and the files stay. A killed offload
+leaves these folders too, and
+[the same command](#a-required-destination-is-looked-at) removes them.
 
 Offload can't notice it with
 [`--dangerously-trust-last-sync`](#trusting-the-last-sync) or with an older

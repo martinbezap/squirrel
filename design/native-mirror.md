@@ -997,7 +997,8 @@ sftp alone. The path squirrel sends then names another file, and an old copy of
 the mirror lying there would answer for the real one. So before a pass trusts a
 volume's answers, it writes 32 random bytes to
 `<volume>/.squirrel-staging/view-probe-<hex>` over sftp, has the command hash
-that name, and removes the file. Without the right hash, the volume's copies
+that name, and removes the file. A pass that is killed leaves it behind, 32
+bytes that nothing removes. Without the right hash, the volume's copies
 are read back. That also covers a server without `xargs` or `sha256sum`, one
 that runs nothing, and one whose answers are nonsense. A push needs no probe:
 the staged name holds the run's number and the path's key, so a stale copy
@@ -1030,17 +1031,14 @@ under a cached page is found only once the page is gone. A server that answers
 no probe can tell it apart. A read-back over sftp has the same memory between
 it and the disk.
 
-**Three limits stay over sftp.**
+**Three limits stay over sftp**, listed in the offloading guide under "A
+required destination is looked at". They stay for these reasons:
 
-- Times are whole seconds there. An older version of the same size from the same
-  second, put back after the last verify pass, passes offload's look. The next
-  pass that hashes or reads the copy finds it.
-- The view probe tests a volume's folder. A directory further down that only
-  sftp sees, such as a mount of its own, isn't tested, and an old copy the
-  commands find in its place could answer for the real one.
-- A server without `fsync@openssh.com` can't be flushed. The hash may then come
-  from its memory, and a power loss soon after can take bytes that were counted.
-  A later verify pass finds it. Packed sftp destinations share this.
+- **Times.** The protocol carries whole seconds, and a look reads no content.
+- **The view probe.** It is written into staging, so it answers for the volume's
+  folder. A probe in every directory would write into the user's own tree.
+- **Flushing.** The protocol has no flush of its own, and refusing every server
+  without `fsync@openssh.com` would shut out servers that take and hash files.
 
 ### A destination inside the folder
 
@@ -1052,13 +1050,17 @@ of the filesystem. An sftp server can't be: it may be the same disk seen another
 way. So before the look, offload makes an empty folder of one random name beside
 each file and one in the top of the source folder, as it does when it asks a
 machine (`volmark.ProbePrefix`, `offload/machines.go`). The look takes each
-counted copy's directory by the server's `RealPath`, and asks for that name
-there and in every directory above, up to `/`, each directory once per look.
+counted copy's directory and every directory above it, up to `/`, and asks for
+that name there, each directory once per look. Below the root it goes by the
+names: the look has just found the copy there, and that refuses a symlink
+anywhere below the root. From the root upward it goes by the server's
+`RealPath` of the root, asked once per look, so a directory costs one round
+trip.
 
 - Finding it fails the look: the destination is the folder or lies inside it.
 - Only "does not exist" counts as not there. Any other error fails the look, and
-  so does a symlink left in a real path, since the directories above its target
-  would go unasked. OpenSSH resolves symlinks in `RealPath`, and a directory
+  so does a symlink left in the root's real path, since the directories above
+  its target would go unasked. OpenSSH resolves symlinks in `RealPath`, and a directory
   that can be traversed answers for a missing name even when it can't be listed,
   so an ordinary server is never refused for either.
 - A folder that can't be made keeps its file, and one in the top of the source
