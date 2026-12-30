@@ -308,7 +308,7 @@ func (f *nodeFetch) compareIndexes(resp syncproto.FilesResponse) error {
 	if err != nil {
 		return err
 	}
-	wentBack := resp.LastReceivedRun != 0 && !(known && resp.LastSentRun < f.report.RunID)
+	wentBack := resp.LastReceivedRun != 0 && (!known || resp.LastSentRun >= f.report.RunID)
 	if !wentBack && last <= resp.LastReceivedRun {
 		return nil
 	}

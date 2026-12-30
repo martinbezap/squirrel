@@ -209,7 +209,7 @@ of a mark. "—" is a combination that cannot occur.
 | present, `X = A` | — | — | **replace**: `X` to history, `Y` takes the name | already correct | `W = X`: **deleted**. Else `kept` |
 | present, `X ≠ A` or nothing agreed | already correct | earlier version: **behind**. Else **conflict** | earlier version: **behind**. Else **conflict** | **behind** | `W = X`: **deleted**. Else `kept` |
 | missing, offloaded, tombstoned or lost | take `Y` | take `Y` | take `Y` | take `Y` | `kept` |
-| marked deleted with `W'` | — | `Y = W'` or `Y` was here before: answer `deleted`. Else take `Y` | `agreed_deleted`: take `Y`. Else as the cell to the left | as the cell to the left | `deleted` |
+| marked deleted with `W'` | — | `Y = W'`, or `Y` was here before and the folder still has its content: answer `deleted`. Else take `Y` | `agreed_deleted`: take `Y`. Else as the cell to the left | as the cell to the left | `deleted` |
 | never known, or only `superseded` rows and no mark | — | take `Y` | take `Y` | take `Y` | `W` was here before and the history has it: **deleted**. Else `kept` |
 
 - **Was here before**: the hub has a `superseded` row with this path and

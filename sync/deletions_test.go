@@ -493,6 +493,23 @@ func TestADeletedFileStaysWhereTheHubHasNoCopy(t *testing.T) {
 	}
 }
 
+// TestAVersionTheHubLostComesBack: somebody deleted the hub's file by hand, and another
+// machine put its own there and deleted that. The hub's history has only the latter, so
+// the machine that has the lost version sends it again.
+func TestAVersionTheHubLostComesBack(t *testing.T) {
+	f, laptop, desktop := pair(t)
+	desktop.write(t, "plan.txt", "the later version")
+	desktop.syncs(t)
+	f.hub.remove(t, "plan.txt")
+	f.hub.index(t)
+	laptop.write(t, "plan.txt", "another one")
+	laptop.syncs(t)
+	laptop.remove(t, "plan.txt")
+	laptop.syncs(t)
+
+	f.settled(t, map[string]string{"plan.txt": "the later version"}, desktop, laptop)
+}
+
 // TestFolderViewsAreNeverDeleted: a .DS_Store that both machines have leaves neither.
 func TestFolderViewsAreNeverDeleted(t *testing.T) {
 	f, laptop, desktop := pair(t)

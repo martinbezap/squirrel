@@ -26,7 +26,7 @@ func TestRecordDeletionTakesTheRowOutAndRemembersIt(t *testing.T) {
 	}
 	f.requireSuperseded(t, "trips/a")
 	f.requireDeleted(t, "trips/a", 1)
-	f.requireAgreedDeleted(t, f.peer, "trips/a", 1)
+	f.requireAgreedDeleted(t, f.peer, "trips/a")
 
 	if err := f.FinishRun(t.Context(), f.run, RunStatusSuccess, "", 0); err != nil {
 		t.Fatal(err)
@@ -60,8 +60,8 @@ func TestAFileAtADeletedPathEndsTheDeletionForEveryPeer(t *testing.T) {
 				t.Fatal(err)
 			}
 			f.requireDeleted(t, "a", 0)
-			f.requireAgreedDeleted(t, f.peer, "a", 1)
-			f.requireAgreedDeleted(t, f.other, "a", 1)
+			f.requireAgreedDeleted(t, f.peer, "a")
+			f.requireAgreedDeleted(t, f.other, "a")
 		})
 	}
 }
@@ -79,7 +79,7 @@ func TestAFetchedFileAtADeletedPathEndsTheDeletion(t *testing.T) {
 	}
 	f.requireDeleted(t, "a", 0)
 	f.requireAgreed(t, f.peer, "a", 2)
-	f.requireAgreedDeleted(t, f.other, "a", 1)
+	f.requireAgreedDeleted(t, f.other, "a")
 }
 
 func TestADeletionCountsWhileTheVolumeHasItsContent(t *testing.T) {

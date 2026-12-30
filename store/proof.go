@@ -41,9 +41,9 @@ var forgetAgreements = []string{
 // SchemaVersion, the proof about every target and every acknowledgement of a
 // loss are withdrawn in all volumes, so is what was agreed with every peer, and note
 // is recorded as the run of the index restore, whose id it returns. Every loss on
-// record takes that run, so the next verify names it. The records, their checksums, their losses and the earlier
-// runs stay. A push to a peer or a verify pass over a destination sets the times
-// again.
+// record takes that run, so the next verify names it. The records, their checksums,
+// their losses and the earlier runs stay. A push to a peer or a verify pass over a
+// destination sets the times again.
 func PrepareSnapshotInstall(ctx context.Context, snapshot, path, note string) (int64, error) {
 	if err := copySnapshot(ctx, snapshot, path); err != nil {
 		return 0, err

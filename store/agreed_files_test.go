@@ -57,10 +57,11 @@ func (f agreedFixture) requireAgreed(t *testing.T, peer Peer, path string, fill 
 	}
 }
 
-func (f agreedFixture) requireAgreedDeleted(t *testing.T, peer Peer, path string, fill byte) {
+func (f agreedFixture) requireAgreedDeleted(t *testing.T, peer Peer, path string) {
 	t.Helper()
-	if got, err := f.GetAgreed(t.Context(), peer, path); err != nil || !bytes.Equal(got.Blake3, digest(fill)) || !got.Deleted {
-		t.Errorf("agreed on %s = %+v, %v, want %x as deleted", path, got, err, digest(fill))
+	want := digest(1)
+	if got, err := f.GetAgreed(t.Context(), peer, path); err != nil || !bytes.Equal(got.Blake3, want) || !got.Deleted {
+		t.Errorf("agreed on %s = %+v, %v, want %x as deleted", path, got, err, want)
 	}
 }
 

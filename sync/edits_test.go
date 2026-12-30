@@ -668,7 +668,7 @@ func (m *machine) countPastARestoreOfTheWholeFolder(t *testing.T, used int64) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	run, err := m.store.BeginRestoreRun(t.Context(), v.ID, "", true)
+	run, err := m.store.BeginRestoreRun(t.Context(), v.ID, "hub", true)
 	if err != nil {
 		t.Fatal(err)
 	}

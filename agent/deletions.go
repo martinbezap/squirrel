@@ -120,11 +120,16 @@ func ignoreFileError(err error) error {
 }
 
 // deletedBefore reports whether the sender has an earlier version of a file which was
-// deleted here. One it put back or edited since is a new file.
+// deleted here, and whose content is still here. One it put back or edited since is a
+// new file.
 func (r *peerSyncRouter) deletedBefore(ctx context.Context, sess *peerSession, rel string, entry *sessionEntry, replaced []store.FileRow) (bool, error) {
 	same, had := findContent(replaced, entry.blake3)
 	if entry.agreedDeleted || !had || madeFrom(replaced, entry, same) {
 		return false, nil
+	}
+	copies, err := r.srv.store.ListPresentByContent(ctx, sess.volumeID, entry.blake3)
+	if err != nil || len(copies) == 0 {
+		return false, err
 	}
 	return r.srv.store.KeepsDeleted(ctx, sess.volumeID, rel)
 }

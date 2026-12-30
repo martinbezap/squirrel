@@ -115,10 +115,25 @@ func (p *play) sync(t *testing.T, m *machine, cutAt int) {
 	for _, c := range rep.NodeConflicts {
 		delete(p.away[m], deed{c.KeptAs, m.files(t)[c.KeptAs]})
 	}
+	if strings.Contains(strings.Join(rep.Warnings, " "), "older than their last sync") {
+		delete(p.away, m)
+	}
+	if cutAt > 0 {
+		leaveOutReplaced(onHub, m.visible(t))
+	}
 	p.requireNothingLost(t, before)
 	p.requireOnlyDeletedFilesLeft(t, m, here)
 	p.requireOnlyDeletedFilesLeft(t, p.hub, onHub)
 	p.requireDeletedFilesAway(t, m)
+}
+
+// leaveOutReplaced leaves the files out of which the sender has another version. A
+// sync that is cut can have moved the hub's to the history before the new one arrived.
+func leaveOutReplaced(onHub, sender map[string]string) {
+	maps.DeleteFunc(onHub, func(rel, body string) bool {
+		now, has := sender[rel]
+		return has && now != body
+	})
 }
 
 // told is what a sync did, without what it didn't.
