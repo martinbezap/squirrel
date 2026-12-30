@@ -109,7 +109,8 @@ with what to do instead.
 - **`squirrel audit`**, with `[agent] scan_interval` and `scan_strategy`.
   `squirrel index` reads a folder as `audit --deep` did, with `--shallow` as
   `audit` did, and [`squirrel db check`](/squirrel/reference/cli/#squirrel-db-check)
-  does what `audit --folders` did. In the agent,
+  does what `audit --folders` did. `squirrel index` takes one folder name, where
+  `squirrel audit` without a name went through all of them. In the agent,
   [`full_index_every`](/squirrel/guides/indexing/#reading-every-file-on-a-schedule)
   reads every file on a schedule, and `index_every` on a folder looks for changes
   by size and time. The index keeps the old audit runs.

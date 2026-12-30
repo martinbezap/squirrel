@@ -67,7 +67,7 @@ CREATE TABLE IF NOT EXISTS "volumes" (
 	name TEXT NOT NULL UNIQUE,
 	path TEXT NOT NULL
 ) STRICT;
-INSERT INTO volumes VALUES(1,'pics','/private/tmp/sqfix/pics');
+INSERT INTO volumes VALUES(1,'pics','/srv/before-format/pics');
 CREATE TABLE IF NOT EXISTS "folders" (
 	id                  INTEGER PRIMARY KEY,
 	volume_id           INTEGER NOT NULL REFERENCES volumes(id),

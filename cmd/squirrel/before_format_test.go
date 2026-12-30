@@ -16,7 +16,7 @@ import (
 
 // beforeFormatRoot is the folder the index in testdata/before-format was made
 // in.
-const beforeFormatRoot = "/private/tmp/sqfix"
+const beforeFormatRoot = "/srv/before-format"
 
 // beforeFormat is a copy of testdata/before-format: a volume of three files,
 // and the index, mirror and encrypted destination written by a version that

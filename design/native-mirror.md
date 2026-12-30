@@ -1039,7 +1039,7 @@ addressed local destinations by path; that restriction is gone.
 - **Rclone-only keys are rejected** on native destinations: `checkers`
   everywhere.
 - **`concurrency`** is how many files a push writes at once, on every
-  destination type but kopia: 4 by default on a local disk, 8 on sftp. A storage
+  destination: 4 by default on a local disk, 8 on sftp. A storage
   server that limits concurrent connections, or a slow disk or USB bridge,
   may want it lower. On a destination squirrel writes itself, the files share
   one SSH connection (section 3), and each file on sftp also goes out as up
@@ -1051,11 +1051,11 @@ addressed local destinations by path; that restriction is gone.
 
 - **Implementation independence.** Today rclone walks the source itself. A
   file the indexer misses still reaches cloudbox and usb. Once native, every
-  mirror inherits indexer bugs, and kopia remains the only independent leg.
-  - reference-setup.md already claims that every copy comes from the same
-    walker. With a native mirror that becomes literally true. The
-    kopia-leg section gets amended in the mirror PR to say what the mirrors
-    no longer cover.
+  mirror inherits indexer bugs, and only a program run beside squirrel walks
+  the source on its own.
+  - reference-setup.md claims that every copy comes from the same walker.
+    With a native mirror that becomes literally true, and its section on a
+    copy made by another program says what the mirrors don't cover.
   - Decision 7 keeps a cheap mitigation as a candidate.
 - **Rclone's tuning and backend know-how.** Rclone brings parallel transfers,
   multi-threaded streams, and years of workarounds for sftp servers. The

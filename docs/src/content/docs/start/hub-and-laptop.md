@@ -43,6 +43,7 @@ sync_to = ["backup"]
 [destinations.backup]
 type = "local"
 root = "/mnt/backup/squirrel"
+format = "mirror"
 # nothing else checks it: no folder here has it in offload_requires
 verify_every = "168h"
 ```

@@ -15,7 +15,7 @@ import (
 func TestAPackedDestinationInTheClearFreesNothingUnderAFormat(t *testing.T) {
 	for _, format := range []string{"mirror", "encrypted"} {
 		t.Run(format, func(t *testing.T) {
-			root := loadFixture(t, "testdata/clear-packs", "/srv/before-format", []string{"pics"}, "pics", "box")
+			root := loadFixture(t, "testdata/clear-packs", beforeFormatRoot, []string{"pics"}, "pics", "box")
 			config := writeCheckConfig(t, fmt.Sprintf("node_name = \"thisnode\"\ndb = %q\n"+
 				"[destinations.box]\ntype = \"local\"\nroot = %q\nformat = %q\n"+
 				"[volumes.pics]\npath = %q\nsync_to = [\"box\"]\noffload_requires = [\"box\"]\n",
