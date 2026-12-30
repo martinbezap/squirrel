@@ -311,8 +311,16 @@ func (s swappingTransport) Put(ctx context.Context, name string, r io.Reader, mt
 	return s.transport.Put(ctx, name, bytes.NewReader(s.swap(name, sent)), mtime)
 }
 
-// lyingHashTransport is a server whose hash command answers wrong.
+// lyingHashTransport is a server whose hash commands answer wrong.
 type lyingHashTransport struct{ transport }
+
+func (l lyingHashTransport) HashFiles(ctx context.Context, names []string, size int64) (map[string]string, error) {
+	sums, err := l.transport.HashFiles(ctx, names, size)
+	for name, sum := range sums {
+		sums[name] = strings.Repeat("0", len(sum))
+	}
+	return sums, err
+}
 
 func (l lyingHashTransport) ServerHash(ctx context.Context, name string) (remoteChecksum, error) {
 	cs, err := l.transport.ServerHash(ctx, name)

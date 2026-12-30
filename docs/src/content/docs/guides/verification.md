@@ -1,6 +1,6 @@
 ---
 title: Offsite verification
-description: squirrel verify re-checks what squirrel stored — objects and packs by their fingerprint, a mirror's copies by size and mtime, and on a local disk by BLAKE3, and asks a machine whether it still holds the files offloaded on its word.
+description: squirrel verify re-checks what squirrel stored — objects and packs by their fingerprint, a mirror's copies by size, mtime and content — and asks a machine whether it still holds the files offloaded on its word.
 ---
 
 A copy that was good when it landed can rot, be changed or disappear.
@@ -49,7 +49,8 @@ Leave these files in place.
 | Encrypted, `sftp` with a hash command | every recorded object and pack, hashed again by the server |
 | Encrypted, `sftp` without one | only that every recorded file is still listed, **not what it holds** |
 | Mirror, `local` | every copy's size and mtime, every unverified copy read back, and a tenth of the stored bytes besides |
-| Mirror, `sftp` | every copy's size and mtime |
+| Mirror, `sftp` with `sha256sum` and `xargs` | every copy's size and mtime, every copy with a fingerprint hashed again by the server, and [the others read back](#a-mirror-on-sftp) |
+| Mirror, `sftp` without them | every copy's size and mtime, every unverified copy downloaded and read back, and a tenth of the stored bytes besides |
 | Machine | that it still holds each file offloaded on its word, by its index and the size and mtime on its disk |
 
 ## Fingerprints
@@ -94,6 +95,10 @@ with a warning, and every fingerprint stays **pending**:
   it, and `squirrel verify clear-alarm <destination>` ends the alarm;
 - [`squirrel restore`](/squirrel/guides/restore/) still checks every file it
   brings back against its BLAKE3.
+
+A [mirror](#a-mirror-on-sftp) on such a server proves its files all the same:
+`verify` downloads them and reads them back. The rest of this section is about
+encrypted destinations.
 
 A fingerprint is recorded only as a file lands, where the server's hash is
 compared with what was sent. A file that landed without one stays `pending` for
@@ -221,9 +226,10 @@ offload counts them for every file that it still
 [finds there](/squirrel/guides/offloading/#a-required-destination-is-looked-at).
 
 Put the right root and format back and run `squirrel verify <destination>` once.
-A pass checks every copy without a verified mark, so on a `local` disk that one
-reads everything the destination holds. An sftp server that can't compute the
-recorded hash, because it lost `sha256sum`, confirms nothing: restore the
+A pass checks every copy without a verified mark, so on a `local` disk, and on
+an sftp mirror whose server gives no hash, that one reads everything the
+destination holds. On an encrypted sftp destination, a server that can't compute
+the recorded hash, because it lost `sha256sum`, confirms nothing: restore the
 command, then run `verify` again.
 
 On a mirror, a `verify` that ran while the wrong root was in place has recorded
@@ -278,13 +284,9 @@ later version took: the file you find there is the newer one.
 A disk that was swapped for another or for an older copy of itself can hold the
 right files again later. So each pass also looks for the copies recorded as lost,
 where they were, and counts one again when it is there with its recorded size and
-mtime:
-
-- on a `local` disk only after it has read the copy and its BLAKE3 matches the
-  record;
-- on an sftp server, where nothing is read, a copy that is back is recognised by
-  size and time only. A copy that squirrel ever read on a `local` disk stays lost
-  there, since that read may have found damage that size and time don't show.
+mtime and a read of it gives the recorded content. On sftp that downloads the
+copy. Size and time alone never count one again, since the read that lost it may
+have found damage that they don't show.
 
 The pass then prints how many copies are back, checks them from then on like any
 other copy, and ends the alarm once nothing else is lost. A copy that is still
@@ -293,8 +295,8 @@ Until then the pass lists it as missing and raises the alarm, unless the mirror
 holds its content at another path or in its history.
 
 A sync can come first: a new file took the path on this machine, and the lost
-copy is where it was again. The sync reads that copy, on an sftp server too, and
-when its BLAKE3 matches the record it moves it into `.squirrel-history` as the
+copy is where it was again. The sync reads that copy, and when its content
+matches the record it moves it into `.squirrel-history` as the
 version it is. The next pass counts it there. Other bytes move into
 `.squirrel-history` with a warning, and the loss stays.
 
@@ -308,8 +310,8 @@ Leave these files in place.
 
 ### A mirror copy can't be read
 
-`verify` fails and names the first file it could not read. Every pass reads each
-copy that has no verified mark, so once the copy is readable again, one
+`verify` fails and names the first file it could not read. Every pass checks
+each copy that has no verified mark, so once the copy is readable again, one
 `squirrel verify <destination>` brings the mark back.
 
 If it stays unreadable and the file is on this machine, move the copy out of the
@@ -518,10 +520,15 @@ checks those, the live ones and those in `.squirrel-history`, and looks for the
 ones [recorded as lost](#a-lost-mirror-copy-that-is-back):
 
 - by size and mtime, one `lstat` each;
-- on a `local` disk, also by re-reading through BLAKE3 every copy without a
-  verified mark, and besides those the least recently checked copies until it has
-  read a tenth of the stored bytes, so every byte is read again within about ten
-  passes.
+- on sftp, by the hash [the server computes](#a-mirror-on-sftp) over every copy
+  with a fingerprint;
+- on a `local` disk, and on sftp for the copies the server gives no hash for, by
+  re-reading through BLAKE3 every copy without a verified mark, and besides
+  those the least recently checked copies until it has read a tenth of their
+  bytes, so every byte is read again within about ten passes.
+
+The pass prints `hashed=` for the copies the server's hash confirmed and
+`reread=` for those it read.
 
 A copy found gone or changed prints one loud line, latches the
 [alarm](#a-mismatch-latches-an-alarm), and stops counting as evidence for its
@@ -532,9 +539,49 @@ copy that was found keeps its place in history if the push has to move it aside.
 Before a pass records a copy as gone, it reads the volume's marker again: when
 that is gone too, the pass ends there and records nothing more.
 
-A local mirror earns its fingerprints at push time: every copy is flushed to the
-disk, then read back through BLAKE3 before it is committed. An sftp mirror is
-checked by size and mtime alone, and never gates offload.
+A mirror earns its fingerprints at push time, before a copy is committed: a
+`local` disk flushes it and reads it back through BLAKE3, and an sftp server
+hashes it with `sha256sum`. A pass earns the fingerprint of any copy it reads
+that has none.
+
+### A mirror on SFTP
+
+A push computes the SHA-256 of the bytes it sends and records it as the copy's
+fingerprint when the server's `sha256sum` of the staged file agrees. It asks
+about a batch of staged files in one command. A file the command gives another
+hash for is downloaded before it gets its name, and only that read fails it,
+with the version there left in place. A file the command gives no answer for is
+asked about on its own, and another hash fails it then. A server that takes a
+hash command and answers nothing for ten minutes is asked for no further hash in
+that push: the files land without a fingerprint, and the push warns. A pass has
+the server hash every copy that has a fingerprint again:
+
+- It runs one fixed command, `xargs -0 sha256sum`, and sends the file names on
+  its input, so no shell reads them. A name with a backslash or a line break is
+  never sent: that copy is read back.
+- An answer can only confirm. A copy for which the server gives another hash is
+  downloaded in the same pass, and only that read records it as lost.
+- A copy without an answer is downloaded and read back, on the rotation above.
+  That is so where the server lacks `xargs` or `sha256sum`, or runs no commands,
+  and for whatever a failed or cut-off command did not answer.
+- Before it trusts an answer, a pass writes a few random bytes to
+  `<volume>/.squirrel-staging/`, has the server hash them and removes them. A
+  server whose commands see other folders than SFTP does, for example behind a
+  `chroot` for SFTP alone, fails that test, and its copies are read back.
+
+A read computes BLAKE3 and SHA-256 together, so a copy without a fingerprint —
+written by an older squirrel, or by a push to a server that gave no hash — is
+proven without a new upload.
+
+:::note[The first pass may download everything]
+A copy without a fingerprint is read by the next pass, so the first `verify` of
+a mirror an older squirrel wrote downloads all of it, once. The agent's
+`verify_every` does the same by itself.
+:::
+
+The server's hash may come from its memory rather than its disk. And a server
+that answers `sha256sum` from hashes it stored at upload would confirm a damaged
+file. squirrel can tell neither apart.
 
 ## A machine lost an offloaded file
 

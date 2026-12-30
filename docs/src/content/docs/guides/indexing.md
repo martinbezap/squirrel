@@ -29,8 +29,9 @@ A folder's `path` may itself be a symlink. Symlinks inside it are skipped, and s
 are files named `.squirrel-restore-<digits>`, the temporary files of an
 interrupted [restore](/squirrel/guides/restore/). Folders whose name starts with
 `.squirrel-probe-` are skipped too:
-[offload](/squirrel/guides/offloading/#a-required-node-is-asked) makes them for
-the time of a question. So is every file with one of the
+[offload](/squirrel/guides/offloading/#a-required-destination-is-looked-at) makes
+them for a moment, while it asks a node or looks at a destination on sftp. So is
+every file with one of the
 [ignored names](/squirrel/reference/configuration/#ignored-names), on a Mac by
 default `.DS_Store`.
 

@@ -102,24 +102,18 @@ machine's records go: its
 those records have `offload` refuse a file of the folder there. Only `offload`
 looks at a destination and asks a machine what it still has.
 
-:::caution[An unsatisfiable requirement is a config error, not a closed gate]
-A target that can *never* produce evidence the gate accepts is rejected when the
-config loads, rather than leaving a gate that silently never opens. That is every
-[mirror](/squirrel/layouts/mirror/) on `sftp`, which reads nothing back and never
-hashes your file names on the server, so its copies are never fingerprinted. To
-get the config loading again, take the name out of `offload_requires`, or name a
-destination that can prove files: a mirror on a `local` disk,
-an [encrypted](/squirrel/layouts/packed/) destination or a peer node.
+:::caution[A refusal means **not yet**, with one exception]
+Every destination can come to prove a file. The exception is an encrypted
+destination that holds files which landed without a fingerprint, because its
+sftp server
+[ran no hash command](/squirrel/guides/verification/#servers-without-a-hash-command):
+squirrel only finds that out when it pushes there. A mirror on such a server
+only waits for a `verify`, which
+[reads its copies back](/squirrel/guides/verification/#a-mirror-on-sftp).
 
 A name that the config declares neither as a destination nor as a node also
 loads. `offload` then stops with an error that says so, until you declare the name
 or take it out of `offload_requires`.
-
-A refusal you see therefore means **not yet**, with one exception. An encrypted
-destination can hold files that landed without a fingerprint, because its sftp
-server
-[ran no hash command](/squirrel/guides/verification/#servers-without-a-hash-command):
-squirrel only finds that out when it pushes there.
 :::
 
 ## The copies of offloaded files are checked
@@ -163,10 +157,11 @@ A check is successful when the pass succeeded, left nothing `unchecked` and did
 more than name losses already cleared or accepted. That doesn't mean every byte
 was read. A pass over a
 [mirror](/squirrel/guides/verification/#mirrors) compares every copy's size and
-modification time, and on a local disk reads about a tenth of the bytes, so
-damage that keeps size and time can take about ten checks to show. On sftp, a
-mirror's bytes are not read again. An encrypted destination is hashed in full, where
-the server can hash.
+modification time. An sftp server with `sha256sum` and `xargs` then hashes every
+copy with a fingerprint. Otherwise the pass reads about a tenth of the bytes, on
+a local disk and over sftp alike, so damage that keeps size and time can take
+about ten checks to show. An encrypted destination is hashed in full, where the
+server can hash.
 
 The time counts from the last successful check, or from the folder's first
 successful sync to the destination where that is later, so a new destination has
@@ -226,11 +221,13 @@ A `squirrel verify` that finds an object or pack gone or changed does the same
 to every volume with a file in it, until a later pass finds the right bytes
 again. See [Reading a pass](/squirrel/guides/verification/#reading-a-pass).
 
-A mirror on a `local` disk earns it at push time: every copy is flushed to the
-disk, then read back through BLAKE3 before it is committed, so once every file of
-the volume has such a copy, the push itself advances the component as
-`fingerprint-verified`. A copy a verify pass later finds gone or changed stops
-counting for its file until the next push writes it again.
+A [mirror](/squirrel/layouts/mirror/) earns it at push time: a `local` disk
+flushes every copy and reads it back through BLAKE3, and an sftp server hashes it
+with `sha256sum`, before the copy is committed. Once every file of the volume has
+such a copy, the push itself advances the component as `fingerprint-verified`.
+Where the sftp server gives no hash, the component stays `presence+size` until
+`squirrel verify` has read the copies back. A copy a verify pass later finds gone
+or changed stops counting for its file until the next push writes it again.
 
 ## A required destination is looked at
 
@@ -254,13 +251,48 @@ Ctrl-C ends a look that hangs.
 When only a marker is gone, from the right disk or server with the files still on
 it, `squirrel sync <folder> --to <destination> --init` writes it again.
 
-**A copy inside the folder is no second copy.** A destination on a local disk
-frees nothing when what it holds lies in the folder itself or below it, for
-example because its `root` was moved to the directory above the folder, or leads
-there through a symlink.
+**A copy inside the folder is no second copy.** A destination frees nothing when
+what it holds lies in the folder itself or below it, for example because its
+`root` was moved to the directory above the folder, or leads there through a
+symlink.
+
+A local disk compares the directories. An sftp server can show the same disk
+again, for example one you also reach as a network share, so while offload looks
+there it keeps an empty folder with a random name next to the files and another
+at the top of the folder. It asks the server for that name beside each copy and
+in every directory above it, up to the top of what the server shows. The files
+stay when this machine can't make such a folder, as in a read-only folder or on a
+full disk. The destination frees nothing when its server can't be asked about a
+directory above the copies, or shows a symlink in the real path of its `root`:
+then set `root` to the path the link leads to.
+
+An offload that is killed leaves these empty folders of the batch in hand: one
+beside the files of each folder, and one at the top. While no offload of the
+folder runs, this removes exactly those, here for a folder at `~/Pictures`:
+
+```sh
+find -H ~/Pictures -type d -name '.squirrel-probe-*' -empty -delete
+```
 
 **A look finds a missing file, not damage inside one.** It reads no content.
 [`squirrel verify`](/squirrel/guides/verification/) is what reads the bytes.
+
+Over sftp there are limits to what a look and a `verify` can tell:
+
+- The server reports times in whole seconds. An older version of the same size,
+  from the same second, put back there after the last `verify` passes the look.
+  The next `verify` that hashes or reads that copy finds it.
+- `verify` tests that the server's commands see the same files as sftp does in
+  the folder's own directory there. A directory further down that only sftp
+  sees, such as a mount of its own, isn't tested, and an old copy the commands
+  find in its place could answer for the real one.
+- A server without the `fsync@openssh.com` extension can't be told to write a
+  file to its disk. The hash may then come from its memory, and a power loss
+  there soon after can take bytes that offload has counted. A later `verify`
+  finds that. Encrypted destinations on sftp share this.
+- The search for the folder itself sees what the server shows. A server that
+  shows only part of a disk hides what lies above that part, and one that answers
+  from an old list of a directory can miss the empty folder.
 
 The look only reads: it changes nothing in the index and raises no alarm. The
 refusal says what to do, which is usually `squirrel verify <destination>`. On a
@@ -270,7 +302,9 @@ sync until you have put the missing files back, or started it over with
 Once the files are back, run `squirrel verify` again: until it has read them,
 offload keeps the files that rest on them.
 
-`--dry-run` looks in the same way, once for each batch.
+`--dry-run` looks in the same way, once for each batch. For a destination on sftp
+it makes and removes the empty folders too, which sets the modification date of
+the folders around them.
 
 A real run deletes on an answer for one minute after the question. It counts
 wall-clock time, which goes on while a laptop sleeps, and treats an answer as old
@@ -281,9 +315,10 @@ question about it takes more than a minute, or when the answer got old just
 before the deletion, as after the process was stopped.
 
 A look asks once about each object, pack or copy that the files in question rest
-on. Over sftp each such question takes two round trips and each look opens a new
-connection, so on a slow link a destination with many objects of their own takes
-the longest.
+on. Over sftp each such question takes a round trip for each directory on the way
+to the file and one for the file, each directory that holds copies or lies above
+them takes one or two more, and each look opens a new connection, so on a slow
+link a destination with many objects of their own takes the longest.
 
 ## A required node is asked
 
@@ -314,9 +349,9 @@ The node needs files of its own. Where its folder is the one on this machine,
 reached over a network share or through a link, it would answer for the very file
 that offload is about to delete. So while it asks, offload keeps an empty folder
 with a random name next to the files, and asks the node about that name too. A
-node that finds it looks at the same folder, and the files stay. A leftover
-`.squirrel-probe-…` folder comes from an offload that was killed, and you can
-delete it.
+node that finds it looks at the same folder, and the files stay. A killed offload
+leaves these folders too, and
+[the same command](#a-required-destination-is-looked-at) removes them.
 
 Offload can't notice it with
 [`--dangerously-trust-last-sync`](#trusting-the-last-sync) or with an older

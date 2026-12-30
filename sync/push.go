@@ -101,6 +101,9 @@ func pushThrough[O operations](ctx context.Context, t pushTarget, l layout[O], o
 		rep.Warnings = append(rep.Warnings, w)
 	}
 	if err := l.markers(ctx, &rep, volID, opts); err != nil {
+		if errors.Is(err, errRootIsEncrypted) {
+			err = withdrawOnRefusal(ctx, t, err, !opts.DryRun)
+		}
 		return rep, err
 	}
 	if opts.DryRun {

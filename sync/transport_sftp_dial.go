@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pkg/sftp"
@@ -47,6 +48,7 @@ func dialSFTP(ctx context.Context, dest *config.Destination) (*sftpTransport, er
 		return nil, fmt.Errorf("destination %q: %w", dest.Name, err)
 	}
 	tr.root = dest.Root
+	tr.realRoot = sync.OnceValues(tr.resolveRoot)
 	return tr, nil
 }
 

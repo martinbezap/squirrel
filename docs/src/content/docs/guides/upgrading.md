@@ -11,6 +11,10 @@ as a folder name, and such a `local` destination is now refused. Move
 `./~/backup`, in the directory squirrel ran from, to `~/backup` (type the `./`, as
 a bare `~` is your home), then run `squirrel verify` and `squirrel sync`.
 
+An `sftp` mirror written by an older version has no fingerprint on its copies.
+The first `squirrel verify` of it, yours or the agent's, downloads every copy
+once and [proves it without a new upload](/squirrel/guides/verification/#a-mirror-on-sftp).
+
 ## Before you update
 
 If your machines sync with each other, do this while they still run the old version:
@@ -45,7 +49,7 @@ machine offloaded can have its only copy in it.
 | `dedup_strategy` of a node | a node always copies a file it already has under another name, instead of receiving it again |
 | `pack_threshold` of a destination | files under 4 MiB are packed. Files already on a destination stay where they are |
 | `zstd_level` of a destination | packs are compressed at level 3 |
-| `hash_algo` of a destination | an sftp server checks encrypted files with `sha256sum`. For files an older version checked with another hash, see [below](#a-checksum-squirrel-no-longer-computes) |
+| `hash_algo` of a destination | an sftp server checks files with `sha256sum`. For files an older version checked with another hash, see [below](#a-checksum-squirrel-no-longer-computes) |
 
 ## A checksum squirrel no longer computes
 
@@ -262,7 +266,6 @@ machine, read [that section](#with-more-than-one-machine) first.
    | `hash_algo` | remove it |
    | a `crypt` block, type `s3`, `b2` or `gcs`, or `layout = "packed"` or `"content-addressed"` | take the destination out, also from `sync_to` and `offload_requires` |
    | `path` in a `[nodes.…]` block | remove it |
-   | an `sftp` mirror destination in `offload_requires` | take it out of that list; it stays in `sync_to` |
    | a destination of type `kopia` | take it out, also from `sync_to` and `offload_requires`; see [Kopia](#kopia) |
 
    With a destination out of `offload_requires`, `offload` asks for one proven

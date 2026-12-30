@@ -514,7 +514,7 @@ facts from the same query layer — see [Terminal UI](/squirrel/guides/tui/).
 
 ## squirrel verify
 
-**Re-check what squirrel recorded storing on a destination: objects and packs against their upload fingerprints, a mirror's copies by size and mtime, and on a local disk the unverified ones and a rotating tenth of the rest by BLAKE3. For a machine, ask whether it still holds the files offloaded on its word.**
+**Re-check what squirrel recorded storing on a destination: objects and packs against their upload fingerprints, a mirror's copies by size, mtime and content. For a machine, ask whether it still holds the files offloaded on its word.**
 
 ```
 squirrel verify [<destination or machine>]
@@ -531,6 +531,14 @@ No flags. See
 Only
 [one check of a destination](/squirrel/guides/verification/#one-check-of-a-destination-at-a-time)
 runs at a time.
+
+On a [mirror](/squirrel/guides/verification/#mirrors), every copy is checked by
+size and mtime. An sftp server with `sha256sum` and `xargs` then
+[hashes every copy that has a fingerprint](/squirrel/guides/verification/#a-mirror-on-sftp).
+Of the others, the pass reads the unverified ones and a rotating tenth of the
+rest, downloading them over sftp. A pass over an sftp mirror writes a few random
+bytes under `.squirrel-staging/` and removes them, to learn what the server's
+commands see.
 
 An object or pack gets its fingerprint when it lands, where squirrel compares it
 with the bytes it sent. A pass records none afterwards: an artifact without one
@@ -554,8 +562,7 @@ lost copy again; a lost object or pack
 [takes a repair](/squirrel/guides/verification/#repairing-a-lost-object-or-pack).
 A lost mirror copy that is
 [back where it was](/squirrel/guides/verification/#a-lost-mirror-copy-that-is-back)
-counts again after a pass: on a local disk once its content matches, over sftp by
-its size and mtime unless it was ever read on a local disk. A pass lists as
+counts again after a pass that read it and found its content. A pass lists as
 missing each lost mirror copy that no finished pass has reported, as an earlier
 version where a later one took its path. A mirror that
 holds no copy at all still has a run while the pass looks for the lost ones. That

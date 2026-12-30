@@ -186,18 +186,11 @@ func checkOffloadPolicies(cfg *config.Config, out io.Writer, tally *checkTally) 
 	}
 }
 
-// offloadTargetStatus classifies one offload_requires target of vol. A
-// destination that can never yield offload-grade evidence (an sftp mirror, F21)
-// is a fatal misconfiguration — the gate would wait forever. A name the config
-// declares nowhere, or a target outside the volume's sync_to, gets a warning,
-// since no sync of this machine reaches it.
+// offloadTargetStatus classifies one offload_requires target of vol. A name the
+// config declares nowhere, or a target outside the volume's sync_to, gets a
+// warning, since no sync of this machine reaches it.
 func offloadTargetStatus(cfg *config.Config, vol *config.Volume, target string) (status, detail string) {
-	d, isDestination := cfg.Destinations[target]
-	if isDestination {
-		if capable, reason := d.CanEverGateOffload(); !capable {
-			return statusFail, "never yields offload evidence: " + reason
-		}
-	}
+	_, isDestination := cfg.Destinations[target]
 	if _, isNode := cfg.Nodes[target]; !isDestination && !isNode {
 		return statusWarn, "this config declares no destination or node of that name, so offload frees nothing; " +
 			"declare it, or take it out of offload_requires"

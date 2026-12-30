@@ -43,7 +43,7 @@ func (s *Store) storedRemotePaths(ctx context.Context, where string, args ...any
 func queryStoredRemotePaths(ctx context.Context, db rowsQuerier, where string, args ...any) ([]StoredRemotePath, error) {
 	return queryRows(ctx, db, `
 		SELECT rp.id, rp.content_id, rp.written_run_id,
-		       rp.state, rp.displaced_run_id, rp.mtime_ns, rp.checksum,
+		       rp.state, rp.displaced_run_id, rp.mtime_ns, rp.checksum_algo, rp.checksum,
 		       CASE fo.path WHEN '' THEN rp.name ELSE fo.path || '/' || rp.name END,
 		       c.size_bytes, c.blake3, v.id, v.name, rp.verified_at_ns IS NOT NULL,
 		       CASE WHEN rp.state = 'lost' AND rp.displaced_run_id IS NULL THEN EXISTS (
@@ -61,27 +61,27 @@ func queryStoredRemotePaths(ctx context.Context, db rowsQuerier, where string, a
 	`, func(sc rowScanner) (StoredRemotePath, error) {
 		var r StoredRemotePath
 		err := sc.Scan(&r.ID, &r.ContentID, &r.WrittenRunID,
-			&r.State, &r.DisplacedRunID, &r.MtimeNs, &r.Checksum,
+			&r.State, &r.DisplacedRunID, &r.MtimeNs, &r.ChecksumAlgo, &r.Checksum,
 			&r.Path, &r.SizeBytes, &r.Blake3, &r.VolumeID, &r.Volume, &r.Verified, &r.Superseded)
 		return r, err
 	}, args...)
 }
 
-// RecordRemotePathVerified records that a read of a live or displaced
-// row's stored bytes just hashed to checksum, its content's BLAKE3 in
-// lowercase hex, at atNs, and reports whether it did. A row that already
-// records a checksum must record this one — a read never replaces the
-// fingerprint it re-confirms — and a row a push moved since is left alone.
+// RecordRemotePathVerified records that a live or displaced row's stored
+// bytes just hashed to checksum, in lowercase hex under algo, at atNs, and
+// reports whether it did. A row that already records a fingerprint must record
+// this one — a check never replaces the fingerprint it re-confirms — and a row
+// a push moved since is left alone.
 // wasVerified is whether the row held a proof when the pass listed it: such a
 // row is stamped only while it still holds one, so a proof withdrawn since
 // stays withdrawn. runID is the pass's run, which records nothing once it has
 // ended.
-func (s *Store) RecordRemotePathVerified(ctx context.Context, id int64, checksum string, atNs int64, wasVerified bool, runID int64) (bool, error) {
+func (s *Store) RecordRemotePathVerified(ctx context.Context, id int64, algo, checksum string, atNs int64, wasVerified bool, runID int64) (bool, error) {
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE remote_paths SET checksum_algo = ?, checksum = ?, verified_at_ns = ?
-		WHERE id = ? AND state IN ('live', 'displaced') AND (checksum IS NULL OR checksum = ?)
+		WHERE id = ? AND state IN ('live', 'displaced') AND (checksum IS NULL OR checksum_algo = ? AND checksum = ?)
 		  AND (NOT ? OR verified_at_ns IS NOT NULL) AND `+runNotEnded,
-		ChecksumAlgoBlake3, checksum, atNs, id, checksum, wasVerified, runID)
+		algo, checksum, atNs, id, algo, checksum, wasVerified, runID)
 	if err != nil {
 		return false, fmt.Errorf("record verification of remote path %d: %w", id, err)
 	}
@@ -138,10 +138,9 @@ func (s *Store) ListLostRemotePathsAt(ctx context.Context, destination string, v
 
 // TakeBackRemotePath returns a lost row whose version is at its place again to
 // live, or to displaced for one in history, and reports whether it did.
-// checksum is the BLAKE3 a read of the copy just confirmed; empty, where nothing
-// was read, leaves the row without a verification, and moves only a row that
-// records no fingerprint: a read may have found damage behind an unchanged size
-// and mtime.
+// checksum is the hash under algo that a read of the copy just confirmed, and
+// without one nothing moves: a read may have found damage behind an unchanged
+// size and mtime. A row that records a fingerprint keeps it.
 //
 // The caller holds the volume's tree (LockSync) and has seen the copy at its
 // place under it, so no sync moves what is there. The row also stays lost while
@@ -149,20 +148,16 @@ func (s *Store) ListLostRemotePathsAt(ctx context.Context, destination string, v
 // history, once, so ListLostRemotePaths alone looks for a displaced row there,
 // and the caller takes back one row per place. runID is the caller's run, which
 // takes nothing back once it has ended.
-func (s *Store) TakeBackRemotePath(ctx context.Context, id int64, checksum string, runID int64) (bool, error) {
-	var algo, sum sql.NullString
-	var verified sql.NullInt64
-	if checksum != "" {
-		algo = sql.NullString{String: ChecksumAlgoBlake3, Valid: true}
-		sum = sql.NullString{String: checksum, Valid: true}
-		verified = sql.NullInt64{Int64: NowNs(), Valid: true}
+func (s *Store) TakeBackRemotePath(ctx context.Context, id int64, algo, checksum string, runID int64) (bool, error) {
+	if algo == "" || checksum == "" {
+		return false, nil
 	}
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE remote_paths AS rp
 		SET state = CASE WHEN displaced_run_id IS NULL THEN 'live' ELSE 'displaced' END,
 		    checksum_algo = COALESCE(checksum_algo, ?), checksum = COALESCE(checksum, ?), verified_at_ns = ?, lost_run_id = NULL
-		WHERE id = ? AND state = 'lost' AND (? IS NOT NULL OR checksum IS NULL) AND `+runNotEnded+` AND `+lostPlaceFree,
-		algo, sum, verified, id, sum, runID)
+		WHERE id = ? AND state = 'lost' AND `+runNotEnded+` AND `+lostPlaceFree,
+		algo, checksum, NowNs(), id, runID)
 	if err != nil {
 		return false, fmt.Errorf("take back remote path %d: %w", id, err)
 	}
