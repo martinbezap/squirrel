@@ -214,7 +214,7 @@ the volumes. *Only you can start it.*
 | **Terminal interface**, `squirrel tui` | Look: the dashboard, runs, volumes and their folders. It starts nothing | — |
 | **Agent's web interface** | `GET /v1/health` for monitoring. The rest is for other nodes | `listen` in `[agent]` |
 
-The command line and the terminal interface are built for Linux, macOS and Windows.
+The command line and the terminal interface are built for Linux and macOS.
 
 ## Every place a copy can go
 

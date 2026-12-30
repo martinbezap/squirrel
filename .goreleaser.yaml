@@ -32,7 +32,6 @@ builds:
     goos:
       - linux
       - darwin
-      - windows
     goarch:
       - amd64
       - arm64
@@ -40,10 +39,6 @@ builds:
 archives:
   - id: squirrel
     formats: [tar.gz]
-    # Windows users expect a zip.
-    format_overrides:
-      - goos: windows
-        formats: [zip]
     name_template: >-
       {{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}
 

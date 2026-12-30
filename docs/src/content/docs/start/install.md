@@ -9,7 +9,7 @@ description: Install squirrel with go install or a prebuilt binary. Local and sf
 go install github.com/mbertschler/squirrel/cmd/squirrel@latest
 ```
 
-Without a Go toolchain, download a binary from the
+Squirrel runs on Linux and macOS. Without a Go toolchain, download a binary from the
 [releases page](https://github.com/martinbezap/squirrel/releases) and put it on
 your `PATH`.
 

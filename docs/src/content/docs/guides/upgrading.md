@@ -173,6 +173,7 @@ with what to do instead.
   after each sync to them and every `pull_durability_every`. Nothing lowers a
   record any more, so `--allow-rewind` has no replacement: it never counted for
   `offload`.
+- **Windows builds.** Squirrel runs on Linux and macOS.
 - **Kopia destinations** (`type = "kopia"`). Take the destination out, also
   from `sync_to` and `offload_requires`, and run Kopia yourself:
   [Kopia](#kopia).

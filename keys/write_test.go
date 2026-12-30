@@ -6,7 +6,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -127,7 +126,7 @@ func TestWriteCreatesAndExtends(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+	if info.Mode().Perm() != 0o600 {
 		t.Fatalf("mode = %o, want 600", info.Mode().Perm())
 	}
 }
@@ -238,7 +237,7 @@ func TestWriteFollowsASymlink(t *testing.T) {
 }
 
 func TestWriteInAReadOnlyFolderLeavesTheOldFile(t *testing.T) {
-	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+	if os.Geteuid() == 0 {
 		t.Skip("the folder stays writable")
 	}
 	dir := t.TempDir()
@@ -257,7 +256,7 @@ func TestWriteInAReadOnlyFolderLeavesTheOldFile(t *testing.T) {
 
 // A folder that can be written but not read cannot be flushed.
 func TestWriteInAFolderItCannotReadChangesNothing(t *testing.T) {
-	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+	if os.Geteuid() == 0 {
 		t.Skip("the folder stays readable")
 	}
 	dir := t.TempDir()
