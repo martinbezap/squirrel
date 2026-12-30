@@ -396,6 +396,48 @@ offload_max_evidence_age = "`+c.value+`"
 	}
 }
 
+func TestLoadKeepReplacedFor(t *testing.T) {
+	cases := map[string]struct {
+		line string
+		want time.Duration
+		text string
+	}{
+		"absent":       {"", 24 * time.Hour, "24h"},
+		"zero":         {`keep_replaced_for = "0s"`, 0, "0s"},
+		"another time": {`keep_replaced_for = "90m"`, 90 * time.Minute, "1h30m"},
+		"days":         {`keep_replaced_for = "168h"`, 168 * time.Hour, "168h"},
+		"seconds":      {`keep_replaced_for = "2s"`, 2 * time.Second, "2s"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			cfg, err := Load(writeConfig(t, "[volumes.pictures]\npath = \"/tmp/pictures\"\n"+c.line+"\n"))
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			vol := cfg.Volumes["pictures"]
+			if vol.KeepReplacedFor != c.want || vol.KeepReplacedText() != c.text {
+				t.Errorf("KeepReplacedFor = %s, written %q, want %s written %q", vol.KeepReplacedFor, vol.KeepReplacedText(), c.want, c.text)
+			}
+		})
+	}
+}
+
+func TestLoadRejectsBadKeepReplacedFor(t *testing.T) {
+	for name, value := range map[string]string{"garbage": "a day", "unitless": "30", "negative": "-1h"} {
+		t.Run(name, func(t *testing.T) {
+			_, err := Load(writeConfig(t, "[volumes.pictures]\npath = \"/tmp/pictures\"\nkeep_replaced_for = \""+value+"\"\n"))
+			if err == nil {
+				t.Fatal("the config loaded")
+			}
+			for _, part := range []string{"volumes.pictures", "keep_replaced_for", `"` + value + `"`, `"24h"`} {
+				if !strings.Contains(err.Error(), part) {
+					t.Errorf("error %q doesn't name %s", err, part)
+				}
+			}
+		})
+	}
+}
+
 func TestLoadRejectsInvalidName(t *testing.T) {
 	// Names that wouldn't survive being a filesystem subfolder are
 	// rejected at load time.
