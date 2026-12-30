@@ -1121,9 +1121,9 @@ Known limits:
   program left there can reach a laptop.
 - A restore beside a `-wal` file that belongs to another version of the database
   breaks it.
-- While a database that was edited on both machines stays in use, each sync
-  records the rename before it leaves the file, and the next scan lists it at
-  its name again.
+- A program that opens a database with a conflict between the look and the
+  rename keeps it at its name, with the rename already recorded. The next scan
+  lists it there again.
 - A file whose name ends in `-wal` or `-shm` never travels between machines,
   whatever it is, and neither does `trip-journal` beside `trip` (3.6).
 - Emptying the hub's `.squirrel-history` by hand ends every mark, and the

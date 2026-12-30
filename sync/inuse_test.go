@@ -136,10 +136,25 @@ func TestAConflictLeavesADatabaseInUseAtItsName(t *testing.T) {
 	program.Run(lateRow, "pragma wal_checkpoint(truncate)")
 	laptop.index(t)
 
-	rep := laptop.sync(t, Options{})
+	var listed []int
+	for range 3 {
+		rep := laptop.sync(t, Options{})
+		if c := rep.NodeConflicts; len(c) != 1 || c[0].Renamed || !strings.Contains(c[0].Why, "a program has it open") {
+			t.Fatalf("conflicts = %+v, want one which stays at its name", c)
+		}
+		if _, err := laptop.store.GetByPath(context.Background(), laptop.volumeID(t), "cat.db"); err != nil {
+			t.Errorf("cat.db after the sync: %v, want it still listed", err)
+		}
+		laptop.index(t)
+		rows, err := laptop.store.ListHistoryByPath(context.Background(), laptop.volumeID(t), "cat.db")
+		if err != nil {
+			t.Fatal(err)
+		}
+		listed = append(listed, len(rows))
+	}
 
-	if c := rep.NodeConflicts; len(c) != 1 || c[0].Renamed || !strings.Contains(c[0].Why, "a program has it open") {
-		t.Fatalf("conflicts = %+v, want one which stays at its name", c)
+	if listed[2] != listed[0] {
+		t.Errorf("the index has %v rows for cat.db after each sync, want no more after the third than after the first", listed)
 	}
 	requireRows(t, laptop.path("cat.db"), "first", "late row")
 	program.Close()

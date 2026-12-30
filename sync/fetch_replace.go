@@ -25,14 +25,14 @@ func (f *nodeFetch) bringLater(file peerFile) error {
 	var asked store.FileRow
 	var answer error
 	ask := func(here store.FileRow) { asked, answer = here, f.confirm(here) }
-	at := f.placer.path(file.rel)
-	if err := sqlitefiles.InUse(at, at); err != nil {
+	if err := sqlitefiles.InUse(f.placer.path(file.rel), f.placer.path(file.rel)); err != nil {
 		return staysError{err}
 	}
 	n, err := f.download(file, fetchLater, ask, func(here store.FileRow, place func() error) error {
 		if !bytes.Equal(asked.Blake3, here.Blake3) {
 			return staysError{errListedSince}
 		}
+		at := f.placer.path(file.rel)
 		old, err := os.Lstat(at)
 		if err != nil || !HoldsContent(at, here.SizeBytes, here.Blake3) {
 			return staysError{errEditedHere}
