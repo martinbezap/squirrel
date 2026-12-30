@@ -235,7 +235,8 @@ that target goes:
 | `n/a` | The folder holds no file on this machine. |
 | `unknown` | The [TUI](/squirrel/guides/tui/) has no current count of the files. |
 
-Every file counts, also one that another machine sent here. A file can be
+Every file counts, also one that another machine sent here, except the
+[files beside a database](/squirrel/guides/peer-sync/#a-database-that-a-program-has-open). A file can be
 refused because it has not been synced yet, a `verify` pass, a
 [refused sync](/squirrel/guides/verification/#a-sync-refused-a-destination) or
 [a whole-computer restore or `db restore`](/squirrel/guides/disasters/#renew-the-proof-before-you-offload)
@@ -397,7 +398,8 @@ machine has never seen), **diverged** (both), or **unknown**. `MISSING` counts:
   place this machine pushes to, also a file that the last successful sync of the
   whole folder can't have carried: one that appeared after that sync, or came
   back after it, or arrived in a run that had not ended when it started. A file
-  that the place sent here itself is not missing there.
+  that the place sent here itself is not missing there. The files beside a database count
+  on a destination alone: a sync to a machine leaves them out.
 - A file in the folder whose every copy at a mirror or encrypted destination is
   lost. The next sync of a mirror writes it again. An encrypted destination with a
   lost pack refuses every sync, so the file stays counted there until `verify`
@@ -606,6 +608,9 @@ required; a volume without an `offload_requires` policy is refused. Gate refusal
 are reported in aggregate — grouped by target and cause, with each required
 target's satisfied count — see
 [Reading a refusal](/squirrel/guides/offloading/#reading-a-refusal).
+
+It picks none of the [files beside a database](/squirrel/guides/peer-sync/#a-database-that-a-program-has-open),
+and it leaves a database that is in use.
 
 Right before it frees files, offload
 [looks at each required destination](/squirrel/guides/offloading/#a-required-destination-is-looked-at)
@@ -909,16 +914,18 @@ squirrel restore --whole-computer --from <destination>
 
 Without a path it brings back every path the index records as `present` or
 `offloaded`. With paths it brings back [only those files and
-folders](/squirrel/guides/restore/#single-files-and-folders). A folder that still
-holds files needs `--in-place`, also to bring back one file. A file indexed as
-`missing` comes back when its own path is named, and a path with no file to
-restore writes nothing. See [Restoring](/squirrel/guides/restore/).
+folders](/squirrel/guides/restore/#single-files-and-folders), and replaces nothing
+without `--in-place`. A restore of a whole folder that holds files needs the flag
+too. A file indexed as `missing` comes back when its own path is named, and a path
+with no file to restore writes nothing. See
+[Restoring](/squirrel/guides/restore/).
 A [missing or empty folder](/squirrel/guides/restore/#a-missing-or-empty-folder)
 is created and claimed first; one that holds files without a `.squirrel-volume`
 marker is refused.
 
 [From a machine](/squirrel/guides/restore/#from-another-machine), a folder that
-is new to this index gets every file that the machine holds for it. After
+is new to this index gets every file that the machine holds for it, except the
+[files beside a database](/squirrel/guides/peer-sync/#a-database-that-a-program-has-open). After
 a whole-computer restore or `db restore` with an older copy of the index that holds a sync of
 the folder to that machine, the machine's version of a path is also taken where it
 came with a sync that the copy lost, unless an index run has since recorded other
@@ -932,8 +939,8 @@ file, or a folder of which that machine has no file left.
 
 A restore into the volume's folder is refused while an
 [`offload`](#squirrel-offload) or another restore works in it. It moves each file
-that it overwrites to `.squirrel-restore-history/run-<id>/`, and its report says
-how many. A `--to` that leads to that folder, also through a link, counts as the
+that it overwrites, and the `-wal`, `-shm` and `-journal` files beside it, to
+`.squirrel-restore-history/run-<id>/`, and its report says how many. A `--to` that leads to that folder, also through a link, counts as the
 folder. A restore into any other folder replaces no file: a path that holds other
 content is named as failed, also by `--dry-run`, and the restore ends `partial`.
 
@@ -942,11 +949,11 @@ content is named as failed, also by `--dry-run`, and the restore ends `partial`.
 | `--from` | the volume's only `sync_to` entry | A destination, or a machine under `[nodes]`, to pull from. `--whole-computer` requires it and takes a destination only: bring a folder back from a machine without that flag. |
 | `--to` | volume's declared path | Local target path. No file of another folder is replaced. |
 | `--dry-run` | `false` | Preview what the restore would fetch without transferring. |
-| `--in-place` | `false` | Permit restore against a non-empty live path. |
+| `--in-place` | `false` | Replace files in the volume's folder. Needed to restore a whole folder that holds files. |
 | `--whole-computer` | `false` | [Restore a whole computer](#restoring-a-whole-computer). |
 | `--snapshot` | newest found | With `--whole-computer`: index snapshot filename to install, also one an older version wrote. Run without it to list what is there. |
 | `--execute` | `false` | With `--whole-computer`: carry out the plan instead of only describing it. |
-| `--yes` | `false` | With `--whole-computer`: answer every phase confirmation with yes, for a rehearsed restore. Without it each question takes one line of standard input, and a missing answer stops the restore. |
+| `--yes` | `false` | With `--whole-computer`: answer every phase confirmation with yes, for a rehearsed restore. Without it each question takes one line of standard input. Anything typed other than a yes stops the restore as a success, and a missing answer ends it with an error. |
 | `--force` | `false` | With `--whole-computer`: install the index although the new one forgets files it records as offloaded, or although that can't be checked. Another process that has the index open still refuses it. |
 
 Flags that don't fit together are refused before anything is read: with

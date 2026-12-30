@@ -22,8 +22,10 @@ const restoreHelp = `  squirrel restore photos 2024/cat.jpg                    o
   squirrel restore photos                                 a folder
   squirrel restore --whole-computer --from storagebox     a new computer: first the index, then every folder, then the connection to the other machines
 
-A folder that still holds files needs --in-place, also to bring back one file.
-What a restore replaces there is kept in the folder, under
+A file or folder that you name comes back into a folder that holds files, and
+nothing there is replaced: a path that holds other content stays and is named as
+failed. --in-place replaces it, and a restore of a whole folder that holds files
+needs the flag too. What a restore replaces is kept in the folder, under
 .squirrel-restore-history/run-<id>/.
 
 A folder or a file comes back to the path the config gives the folder, or with
@@ -63,7 +65,7 @@ func newRestoreCmd() *cobra.Command {
 	cmd.Flags().StringVar(&from, "from", "", "destination, or machine under [nodes], to pull from (default: the volume's only sync_to entry); --whole-computer requires it and takes a destination")
 	cmd.Flags().StringVar(&folder.ToPath, "to", "", "local target path (default: the volume's declared path)")
 	cmd.Flags().BoolVar(&folder.DryRun, "dry-run", false, "preview what the restore would fetch without transferring")
-	cmd.Flags().BoolVar(&folder.InPlace, "in-place", false, "permit restore against a non-empty live vol.Path")
+	cmd.Flags().BoolVar(&folder.InPlace, "in-place", false, "replace files in the volume's folder, keeping the old ones; needed to restore a whole folder that holds files")
 	cmd.Flags().BoolVar(&wholeComputer, "whole-computer", false, "restore a whole computer: the index from --from, then every folder that syncs there")
 	cmd.Flags().StringVar(&computer.Snapshot, "snapshot", "", "with --whole-computer: index snapshot filename to install (default: the newest found)")
 	cmd.Flags().BoolVar(&computer.Execute, "execute", false, "with --whole-computer: carry out the plan instead of only describing it")
@@ -85,7 +87,7 @@ var refusedWithoutWholeComputer = []flagRefusal{
 	{"snapshot", "--snapshot picks the index copy a whole-computer restore installs, and a restore of a folder or a file installs none: leave --snapshot out, or type `squirrel restore --whole-computer --from <destination> --snapshot <name>`"},
 	{"execute", "--execute carries out the plan of a whole-computer restore, and a restore of a folder or a file starts without one: leave --execute out, or type `squirrel restore --whole-computer --from <destination> --execute`"},
 	{"yes", "--yes answers the confirmations of a whole-computer restore, and a restore of a folder or a file asks none: leave --yes out, or type `squirrel restore --whole-computer --from <destination> --execute --yes`"},
-	{"force", "--force lets a whole-computer restore install an index that forgets offloaded files, and a restore of a folder or a file installs none: leave --force out (--in-place is what restores into a folder that holds files), or type `squirrel restore --whole-computer --from <destination> --execute --force`"},
+	{"force", "--force lets a whole-computer restore install an index that forgets offloaded files, and a restore of a folder or a file installs none: leave --force out (--in-place is what replaces files in a folder), or type `squirrel restore --whole-computer --from <destination> --execute --force`"},
 }
 
 // checkRestoreArguments refuses flags and arguments that don't fit together.

@@ -30,11 +30,14 @@ received it can't come back from there: the restore names it as failed and ends
 Paths after the volume name narrow the restore to the files at those paths and
 every file below a named folder. They are relative to the volume, as for
 [`offload`](/squirrel/guides/offloading/), and `.` names the whole folder. No
-other file of the folder is read or changed. A folder that still holds files
-needs [`--in-place`](#restoring-in-place), also to bring back one file. What the
-restore replaces there is kept in the folder, under
-`.squirrel-restore-history/run-<id>/`. The rest is as for the whole folder,
-except:
+other file of the folder is read or changed, but for the
+[files beside a database](#sqlite-databases). They come back into a folder that
+holds files without a flag, and nothing there is replaced: a path that holds
+other content stays and is named as failed, also by `--dry-run`, and the restore
+ends `partial`. A path that already holds the right content counts as correct.
+[`--in-place`](#restoring-in-place) replaces the files that differ, and keeps the
+old ones in the folder, under `.squirrel-restore-history/run-<id>/`. The rest is
+as for the whole folder, except:
 
 - A deleted file comes back when you name the file itself, also after an index
   run recorded it as `missing` or a sync passed the deletion on. From a destination,
@@ -56,9 +59,9 @@ except:
   again between two backups of the hub, comes back with its last version when you
   name it. That also works with an index installed from a snapshot.
 - On a disk that ignores case, a name that differs only in case is the same
-  file. Naming the old spelling of a renamed file replaces the renamed one, which
-  moves to `.squirrel-restore-history/`. In another folder given with `--to`, it
-  stays and that path fails.
+  file. With `--in-place`, naming the old spelling of a renamed file replaces the
+  renamed one, which moves to `.squirrel-restore-history/`. Without it, and in
+  another folder given with `--to`, it stays and that path fails.
 
 ## Flags
 
@@ -67,7 +70,7 @@ except:
 | `--from <name>` | the volume's only `sync_to` entry | A destination, or a machine under `[nodes]`, to pull from. A machine needn't be in `sync_to`. |
 | `--to <path>` | volume's declared path | Local target path. In a folder other than the volume's, no file is replaced: a path that holds other content is named as failed, also by `--dry-run`, and the restore ends `partial`. A path that already holds the right content counts as correct, so you can run the same restore again. |
 | `--dry-run` | off | Preview what the restore would fetch without transferring. |
-| `--in-place` | off | Permit restore against a non-empty live `vol.Path`. See [Restoring in place](#restoring-in-place). |
+| `--in-place` | off | Replace files in the volume's folder. Needed to restore a whole folder that holds files. See [Restoring in place](#restoring-in-place). |
 
 ## From another machine
 
@@ -84,7 +87,8 @@ squirrel restore photos --from nas --in-place
 Which files it fetches depends on what this machine's index knows:
 
 - **A folder new to the index**, one it has never synced anywhere and offloaded
-  nothing in: every file that the other machine holds for it. This
+  nothing in: every file that the other machine holds for it, except the
+  [files beside a database](/squirrel/guides/peer-sync/#a-database-that-a-program-has-open). This
   [rebuilds a lost machine](/squirrel/guides/disasters/#rebuilding-a-machine-from-its-hub).
 - **Any other folder:** the `present` and `offloaded` files of this index, as
   from a destination. After a whole-computer restore or `db restore` with an older copy of the
@@ -181,32 +185,50 @@ in the way aside and run the restore again.
 
 ## Restoring in place
 
-By default restore refuses to write into a non-empty live volume path, to avoid
-clobbering current data. `--in-place` permits it.
+To avoid clobbering current data, a restore of the whole folder is refused when
+the folder holds files. `--in-place` permits it, and lets
+[named paths](#single-files-and-folders) replace files too.
 
-Every restore into the volume's folder, with or without the flag, first moves a
-file that it would overwrite to `.squirrel-restore-history/run-<id>/`, mirroring
-the append-only [`.squirrel-history`](/squirrel/layouts/mirror/) behavior on the
-sync side. That covers edits which no sync has carried yet. A file saved at the
-very moment the restore replaces it stays at its path: the restore names it as
-failed, and the version from before the save is in that history. The report says
-how many files on disk were replaced and in which folder the old ones are. A
-`--to` that leads to the volume's folder, also through a link, is a restore into
-that folder.
+A restore that replaces a file in the volume's folder first moves it to
+`.squirrel-restore-history/run-<id>/`, mirroring the append-only
+[`.squirrel-history`](/squirrel/layouts/mirror/) behavior on the sync side. That
+covers edits which no sync has carried yet. A file saved at the very moment the
+restore replaces it stays at its path: the restore names it as failed, and the
+version from before the save is in that history. The report says how many files on
+disk were replaced or moved away and in which folder the old ones are. A `--to`
+that leads to the volume's folder, also through a link, is a restore into that
+folder.
 
 A restore into the volume's folder and an
 [offload](/squirrel/guides/offloading/) of it exclude each other: the second one
 to start is refused.
 
-When a restore into the volume's folder fails or is interrupted, run it again
-with `--in-place`. Until then keep the agent stopped and don't run
-`squirrel index` and then `squirrel sync`, which would record the files not yet
-restored as `missing`. If a file can't be brought back at all, restore the rest
-and then run `squirrel index`, which records it as missing unless it is
-offloaded. A file with a [tombstone](/squirrel/reference/cli/#squirrel-tombstone)
-ends the restore with this error every time. Once it names only files that
+When a restore of the whole folder into the volume's folder fails or is
+interrupted, run it again with `--in-place`. Until then keep the agent stopped
+and don't run `squirrel index` and then `squirrel sync`, which would record the
+files not yet restored as `missing`. If a file can't be brought back at all,
+restore the rest and then run `squirrel index`, which records it as missing
+unless it is offloaded. A file with a
+[tombstone](/squirrel/reference/cli/#squirrel-tombstone) ends the restore with
+this error every time. Once it names only files that
 `squirrel tombstone <folder>` lists as gone forever, the rest is back: run
 `squirrel index` and carry on.
+
+### SQLite databases
+
+SQLite keeps files beside a database, named after it with `-wal`, `-shm` or
+`-journal` added. They belong to one version of it, and a program that opens
+another version works them into that and breaks it. So also without `--in-place`,
+and in a folder given with `--to`:
+
+- Where a restore brings the database, those on the disk move to
+  `.squirrel-restore-history/` first.
+- Where the disk holds a database that the restore neither replaces nor finds
+  right, those of the backup stay out and are named as failed. So it is for a
+  database that you didn't name, or whose copy is damaged or doesn't arrive.
+
+Close the programs that have files of the folder open before a restore: what they
+save afterwards can fail, or go into the old files in the history.
 
 ## Mirrors
 

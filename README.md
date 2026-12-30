@@ -246,6 +246,7 @@ squirrel sync    [<volume>]          [--to DEST] [--dry-run] [--init] [--progres
 squirrel verify  [<destination or machine>]
 squirrel key new
 squirrel key check
+squirrel restore <volume> [path...]  [--from NAME] [--to PATH] [--dry-run] [--in-place]
 squirrel restore --whole-computer --from DEST [--execute]
 squirrel offload <volume> [path...]  [--older-than DUR] [--dry-run]
 squirrel query   <hash-or-path>      [--history]

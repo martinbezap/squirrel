@@ -38,7 +38,7 @@ func requireReplacedWarning(t *testing.T, rep Report, err error, files int) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "replaced " + strconv.Itoa(files) + " file(s) on disk; the old ones are in " +
+	want := "replaced or moved away " + strconv.Itoa(files) + " file(s) on disk; the old ones are in " +
 		RestoreHistoryDirName + "/run-" + strconv.FormatInt(rep.RunID, 10) + "/"
 	if got := strings.Join(rep.Warnings, "\n"); got != want {
 		t.Errorf("warnings = %q, want %q", got, want)

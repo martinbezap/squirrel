@@ -2,12 +2,14 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/mbertschler/squirrel/store"
 	squirrelsync "github.com/mbertschler/squirrel/sync"
 )
 
@@ -152,4 +154,82 @@ func TestRestoreFromAMachineToAFolderNeverReplacesAFile(t *testing.T) {
 		requireContent(t, filepath.Join(target, "a.txt"), "newer notes")
 	}
 	requireContent(t, filepath.Join(target, "b.txt"), "beta")
+}
+
+// Without InPlace a restore of named paths brings back what is gone and keeps
+// an edited file, and the dry run says the same.
+func TestRestoreOfNamedPathsFromAMachineWithoutInPlace(t *testing.T) {
+	p := newDroppedPair(t)
+	p.laptopHas(t, map[string]string{"a.txt": "alpha", "dir/b.txt": "beta", "dir/c.txt": "gamma", "gone/d.txt": "delta", "other.txt": "epsilon"})
+	p.pushOK(t)
+	in := func(rel string) string { return filepath.Join(p.laptopVol.Path, filepath.FromSlash(rel)) }
+	for _, rel := range []string{"a.txt", "dir/c.txt", "gone/d.txt"} {
+		remove(t, in(rel))
+	}
+	remove(t, in("gone"))
+	writeFile(t, in("dir/b.txt"), "an edit")
+	writeFile(t, in("other.txt"), "another edit")
+
+	for _, dryRun := range []bool{true, false} {
+		rep, err := squirrelsync.RestoreFromNode(context.Background(), p.laptop, p.laptopVol, p.node,
+			squirrelsync.RestoreOptions{DryRun: dryRun, Paths: []string{"a.txt", "dir", "gone"}})
+
+		if err == nil || rep.Transfer.Transferred != 3 || len(rep.Transfer.FailedFiles) != 1 || rep.Transfer.FailedFiles[0].Object != "dir/b.txt" {
+			t.Fatalf("restore with dry run %v = (%+v, %v), want three files and dir/b.txt failed", dryRun, rep.Transfer, err)
+		}
+		if got := rep.Transfer.FailedFiles[0].Message; !strings.Contains(got, "--in-place") {
+			t.Errorf("message = %q, want --in-place named", got)
+		}
+	}
+	requireContent(t, in("a.txt"), "alpha")
+	requireContent(t, in("dir/c.txt"), "gamma")
+	requireContent(t, in("gone/d.txt"), "delta")
+	requireContent(t, in("dir/b.txt"), "an edit")
+	requireContent(t, in("other.txt"), "another edit")
+}
+
+func TestRestoreFromAMachineLeavesOutTheSideFileOfANewerDatabase(t *testing.T) {
+	p := newDroppedPair(t)
+	// A push leaves side files out, so copy.txt is how the hub gets the bytes of same.db-wal.
+	p.laptopHas(t, map[string]string{"edited.db": "old rows", "edited.db-wal": "old changes", "same.db": "same rows", "same.db-wal": "same changes", "copy.txt": "same changes"})
+	p.pushOK(t)
+	in := func(rel string) string { return filepath.Join(p.laptopVol.Path, rel) }
+	remove(t, in("edited.db-wal"))
+	p.markOffloaded(t, "same.db-wal")
+	writeFile(t, in("edited.db"), "newer rows")
+
+	rep, err := squirrelsync.RestoreFromNode(context.Background(), p.laptop, p.laptopVol, p.node,
+		squirrelsync.RestoreOptions{Paths: []string{"edited.db", "edited.db-wal", "same.db", "same.db-wal"}})
+
+	if err == nil || rep.Transfer.Errors != 2 || rep.Transfer.Transferred != 1 || rep.AlreadyCorrect != 1 {
+		t.Fatalf("restore = (%+v, %v), want edited.db and its side file failed", rep.Transfer, err)
+	}
+	requireContent(t, in("edited.db"), "newer rows")
+	requireAbsent(t, in("edited.db-wal"))
+	requireContent(t, in("same.db-wal"), "same changes")
+}
+
+// markOffloaded records the laptop's file as freed and takes it from its disk.
+// A machine restores offloaded files first, and `squirrel offload` picks no side
+// file.
+func (p *droppedPair) markOffloaded(t *testing.T, rel string) {
+	t.Helper()
+	ctx := context.Background()
+	v, err := p.laptop.GetVolumeByName(ctx, p.laptopVol.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row, err := p.laptop.GetByPath(ctx, v.ID, rel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, _, err := p.laptop.BeginOffloadRunIfClear(ctx, v.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(p.laptop.MarkOffloaded(ctx, v.ID, rel, row.ContentID, run),
+		p.laptop.FinishRun(ctx, run, store.RunStatusSuccess, "", 1)); err != nil {
+		t.Fatal(err)
+	}
+	remove(t, filepath.Join(p.laptopVol.Path, rel))
 }

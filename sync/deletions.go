@@ -10,6 +10,7 @@ import (
 	"slices"
 
 	"github.com/mbertschler/squirrel/deletions"
+	"github.com/mbertschler/squirrel/sqlitefiles"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
 )
@@ -202,7 +203,7 @@ func (f *nodeFetch) decideDeletion(file peerFile) (deletionAction, store.FileRow
 // sortOutDeleted puts one deleted file of the machine's list where it belongs.
 func (f *nodeFetch) sortOutDeleted(e syncproto.DeletedFile) error {
 	file, err := peerFileOf(f.node.Name, syncproto.FileEntry{Path: e.Path, Blake3Hex: e.Blake3Hex})
-	if err != nil || f.vol.Ignored.Has(file.rel) || f.only != nil {
+	if err != nil || f.vol.Ignored.Has(file.rel) || sqlitefiles.WalOrShm(file.rel) || f.only != nil {
 		return err
 	}
 	what, here, err := f.decideDeletion(file)

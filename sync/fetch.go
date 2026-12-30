@@ -17,6 +17,7 @@ import (
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/deletions"
 	"github.com/mbertschler/squirrel/index"
+	"github.com/mbertschler/squirrel/sqlitefiles"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
 )
@@ -421,7 +422,7 @@ func (f *nodeFetch) agreeBelow(folder string, deep []byte) (bool, error) {
 // sortOut puts one file of the machine's list where it belongs.
 func (f *nodeFetch) sortOut(e syncproto.FileEntry) error {
 	file, err := peerFileOf(f.node.Name, e)
-	if err != nil || f.vol.Ignored.Has(file.rel) || f.only != nil && !f.only[file.rel] {
+	if err != nil || f.vol.Ignored.Has(file.rel) || sqlitefiles.WalOrShm(file.rel) || f.only != nil && !f.only[file.rel] {
 		return err
 	}
 	what, here, err := f.decide(file)
@@ -547,6 +548,9 @@ func (f *nodeFetch) whyLeft(file peerFile) (why, err error) {
 		return row.File.VolumeID == f.volID && row.File.Status == store.StatusOffloaded
 	}) {
 		return errFreedHere, nil
+	}
+	if err := sqlitefiles.InUse("", f.localPath(file.rel)); err != nil {
+		return err, nil
 	}
 	return f.names.taken(file.rel)
 }

@@ -154,8 +154,9 @@ folders you name, from a destination or another node. *Only you can start it.*
 
 - `--from` picks the destination or node.
 - `--to` restores into another folder and replaces no file there.
-- `--in-place` allows the volume's own folder when it has files in it. Replaced files
-  are kept.
+- What you name comes back into the volume's own folder and replaces nothing there.
+- `--in-place` lets a restore replace files there, and lets a whole volume into a
+  folder that has files in it. Replaced files are kept.
 - `--dry-run` only reports.
 
 **`restore --whole-computer --from <destination>`** rebuilds a lost machine: the index first, then

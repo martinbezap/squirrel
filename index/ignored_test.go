@@ -93,3 +93,46 @@ func TestIgnoredNamesLeaveTheIndex(t *testing.T) {
 		t.Errorf("with the name off the list = %+v, %s is %s", rep, gone, status(gone))
 	}
 }
+
+// TestAnIgnoredNameWhichVanishesFromAHubIsNoLoss: it was listed before the name
+// was ignored, and the alarm names the other file alone.
+func TestAnIgnoredNameWhichVanishesFromAHubIsNoLoss(t *testing.T) {
+	ctx := context.Background()
+	s, root := setupStore(t), t.TempDir()
+	for _, rel := range []string{"a/.DS_Store", "a/photo"} {
+		writeFile(t, filepath.Join(root, rel), rel)
+	}
+	if _, err := Index(ctx, s, root, Options{Name: "pics"}); err != nil {
+		t.Fatal(err)
+	}
+	vol, err := s.GetVolumeByName(ctx, "pics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer, err := s.GetOrCreatePeerNode(ctx, "laptop", "peer://laptop", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.BeginPeerSyncRun(ctx, vol.ID, peer.ID, 1, "laptop"); err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range []string{"a/.DS_Store", "a/photo"} {
+		if err := os.Remove(filepath.Join(root, rel)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	rep, err := Index(ctx, s, root, Options{Name: "pics", Ignored: pathselect.Names{".DS_Store"}})
+
+	if err != nil || rep.Missing != 1 || len(rep.Lost) != 1 || rep.Lost[0] != "a/photo" {
+		t.Fatalf("index = %+v, %v, want a/photo alone lost", rep, err)
+	}
+	self, err := s.GetSelfNode(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alarm, err := s.GetDestinationAlarm(ctx, self.Name)
+	if want := "gone from this disk without `squirrel delete`: \"pics/a/photo\""; err != nil || alarm.Detail != want {
+		t.Errorf("alarm = %q, %v, want %q", alarm.Detail, err, want)
+	}
+}

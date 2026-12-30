@@ -128,7 +128,7 @@ func TestAFolderThatStillExistsKeepsItsDeletedFilesDeleted(t *testing.T) {
 		if err != nil || rep.Transfer.Transferred != 0 {
 			t.Fatalf("restore = %+v, %v, want nothing brought", rep.Transfer, err)
 		}
-		if len(rep.Warnings) != 1 || !strings.Contains(rep.Warnings[0], `hub has 2 deleted file(s)`) || !strings.Contains(rep.Warnings[0], `restore pics "trip/a.jpg" --from hub --in-place`) {
+		if len(rep.Warnings) != 1 || !strings.Contains(rep.Warnings[0], `hub has 2 deleted file(s)`) || !strings.Contains(rep.Warnings[0], `restore pics "trip/a.jpg" --from hub`) {
 			t.Fatalf("warnings = %q", rep.Warnings)
 		}
 		m.requireNothing(t, "trip/a.jpg")

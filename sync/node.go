@@ -22,6 +22,7 @@ import (
 
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/pathselect"
+	"github.com/mbertschler/squirrel/sqlitefiles"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
 	"github.com/mbertschler/squirrel/volmark"
@@ -613,8 +614,12 @@ func (d *nodeSyncDriver) entriesFromFolders(folderIDs []int64) ([]syncproto.Inde
 		if err != nil {
 			return nil, fmt.Errorf("list files in folder %d: %w", fid, err)
 		}
+		present := make(map[string]bool, len(files))
 		for _, row := range files {
-			if isReservedSyncPath(row.Path) || d.vol.Ignored.Has(row.Path) {
+			present[row.Path] = true
+		}
+		for _, row := range files {
+			if isReservedSyncPath(row.Path) || d.vol.Ignored.Has(row.Path) || sqlitefiles.SideFile(row.Path, present) {
 				continue
 			}
 			entry, err := d.indexEntryForRow(row)
