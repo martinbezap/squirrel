@@ -2,10 +2,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"path/filepath"
-	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -13,6 +13,7 @@ import (
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/sync"
+	"github.com/mbertschler/squirrel/syncproto"
 )
 
 // newDeleteCmd returns `squirrel delete <volume> <path>...`: delete files on a
@@ -26,9 +27,9 @@ func newDeleteCmd() *cobra.Command {
 every other machine removes its copy with its next sync. A path names a file or a
 folder with everything below it, relative to the volume; "." names all.
 
-On a machine which syncs the folder to a hub, the command syncs, has the hub
-delete the named files, and syncs again to remove them here. It leaves a file
-that was never synced, or that has changed since.
+On a machine which syncs the folder to a hub, the command asks the hub to delete
+the named files which this machine has indexed, and then syncs, which removes
+them here. A file stays which has other content on the hub.
 
 A file that you remove on the hub in any other way counts as lost and comes back.`,
 		Args: cobra.MinimumNArgs(2),
@@ -60,7 +61,7 @@ func runDelete(cmd *cobra.Command, volumeName string, paths []string, dryRun boo
 		return err
 	}
 	if len(pairs) > 0 {
-		return runDeleteThrough(cmd, s, cfg, pairs, paths, dryRun)
+		return runDeleteThrough(cmd, cfg, s, vol, pairs, paths, dryRun)
 	}
 	rep, err := agent.Delete(cmd.Context(), s, vol, agent.DeleteOptions{Paths: paths, Operator: ackOperator(), DryRun: dryRun})
 	printDeleteReport(cmd.OutOrStdout(), vol, rep, dryRun)
@@ -100,42 +101,60 @@ func deleteThrough(ctx context.Context, s *store.Store, cfg *config.Config, vol 
 	return pairs, nil
 }
 
-func runDeleteThrough(cmd *cobra.Command, s *store.Store, cfg *config.Config, pairs []sync.Pair, paths []string, dryRun bool) error {
-	opts := sync.Options{DryRun: dryRun}
-	if !dryRun {
-		opts.Snapshot = sync.NewSnapshotter(s, snapshotConfig(cfg, s.Path()))
-	}
-	rep, err := sync.Delete(cmd.Context(), s, pairs, paths, opts)
-	out := cmd.OutOrStdout()
-	for _, synced := range rep.Syncs {
-		printSyncWarnings(out, synced)
-		printSyncFindings(out, synced)
-	}
-	printDeletedThrough(out, pairs[0].Volume.Name, rep, dryRun)
+// runDeleteThrough asks each machine to delete the named files, and syncs to one
+// which did, which removes them here.
+func runDeleteThrough(cmd *cobra.Command, cfg *config.Config, s *store.Store, vol *config.Volume, pairs []sync.Pair, paths []string, dryRun bool) error {
+	ctx, out := cmd.Context(), cmd.OutOrStdout()
+	named, err := sync.SelectToDelete(ctx, s, vol, paths)
 	if err != nil {
 		return err
 	}
-	return notAllDeleted(len(rep.Left) + len(rep.Missed))
+	self, err := s.GetSelfNode(ctx)
+	if err != nil {
+		return err
+	}
+	left := map[string]bool{}
+	for _, file := range named.Left {
+		left[file.Path] = true
+		fmt.Fprintf(out, "left  %s: %s\n", sync.Printable(file.Path), file.Why)
+	}
+	printMissed(out, vol.Name, named.Missed)
+	req := syncproto.DeleteRequest{Volume: vol.Name, Node: self.Name, Paths: paths, Files: named.Files, DryRun: dryRun}
+	var failed error
+	for _, p := range pairs {
+		if len(req.Files) == 0 {
+			break
+		}
+		resp, err := sync.AskDelete(ctx, p.Node, req, named.Bytes)
+		if err != nil {
+			failed = errors.Join(failed, fmt.Errorf("delete on %s: %w", p.Node.Name, err))
+			continue
+		}
+		printDeleteAnswer(out, p.Node.Name, resp, dryRun)
+		for _, file := range resp.Left {
+			left[file.Path] = true
+		}
+		if len(resp.Deleted) > 0 && !dryRun {
+			failed = errors.Join(failed, syncPairs(cmd, cfg, s, []sync.Pair{p}, false, sync.Options{}))
+		}
+	}
+	return errors.Join(failed, notAllDeleted(len(left)+len(named.Missed)))
 }
 
-func printDeletedThrough(out io.Writer, volume string, rep sync.DeleteResult, dryRun bool) {
+func printDeleteAnswer(out io.Writer, node string, resp syncproto.DeleteResponse, dryRun bool) {
 	verb := "deleted"
 	if dryRun {
 		verb = "would delete"
 	}
-	for _, path := range rep.Deleted {
-		fmt.Fprintf(out, "%s  %s\n", verb, sync.Printable(path))
+	for _, path := range resp.Deleted {
+		fmt.Fprintf(out, "%s on %s  %s\n", verb, node, sync.Printable(path))
 	}
-	for _, file := range rep.Left {
-		fmt.Fprintf(out, "left  %s: %s\n", sync.Printable(file.Object), file.Message)
+	for _, file := range resp.Left {
+		fmt.Fprintf(out, "left  %s: on %s, %s\n", sync.Printable(file.Path), node, sync.Printable(file.Why))
 	}
-	printMissed(out, volume, rep.Missed)
-	if dryRun || len(rep.Deleted) == 0 || len(rep.On) == 0 {
-		return
+	if len(resp.Deleted) > 0 && !dryRun {
+		fmt.Fprintf(out, "%s keeps them in the history of the folder, %s.\n", node, sync.HistoryDirName)
 	}
-	fmt.Fprintf(out, "%d file(s) of %s deleted here and on %s, which keeps them in the history of the folder, %s. "+
-		"Every other machine removes its copy with its next sync, and keeps one that it has changed since.\n",
-		len(rep.Deleted), volume, strings.Join(rep.On, ", "), sync.HistoryDirName)
 }
 
 func printMissed(out io.Writer, volume string, missed []string) {

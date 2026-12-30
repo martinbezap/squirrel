@@ -233,9 +233,9 @@ deletion made on a laptop. `--dry-run` lists them first. Run on the hub, the com
 says how to get a file back: copy it from the history to its old place and index the
 folder.
 
-On a laptop the command syncs the folder, has the hub delete the files, and syncs once
-more to remove them there. It takes only files that the hub has in the version the
-laptop has.
+On a laptop the command asks the hub to delete the files, and then syncs, which
+removes them there. It asks only for files that the laptop has indexed, and the hub
+deletes those which it has with the same content.
 
 ### A file that vanishes from the hub
 

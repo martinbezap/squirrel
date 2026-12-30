@@ -441,6 +441,33 @@ type HeldAnswer struct {
 	Why  string `json:"why,omitempty"`
 }
 
+// DeleteRequest asks the receiver to delete files of Volume, as `squirrel delete`
+// does there. Node is the asking node's name; where the bearer token names the
+// caller, that name counts.
+type DeleteRequest struct {
+	Volume          string `json:"volume"`
+	Node            string `json:"node"`
+	ProtocolVersion int    `json:"protocol_version"`
+	// Paths are what the person named, for the audit trail.
+	Paths []string `json:"paths"`
+	// Files are deleted where the receiver has the content named.
+	Files  []DeletedFile `json:"files"`
+	DryRun bool          `json:"dry_run,omitempty"`
+}
+
+// DeleteResponse says what the receiver did with the files of a DeleteRequest, or
+// with a dry run would do.
+type DeleteResponse struct {
+	Deleted []string   `json:"deleted"`
+	Left    []LeftFile `json:"left"`
+}
+
+// LeftFile is a file which stays, and why.
+type LeftFile struct {
+	Path string `json:"path"`
+	Why  string `json:"why"`
+}
+
 // HeldWhyFreeing is the Why of every file while the receiver has an offload of
 // the volume open.
 const HeldWhyFreeing = "it is offloading files of this volume itself"

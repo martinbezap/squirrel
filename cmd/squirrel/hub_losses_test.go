@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -210,16 +211,37 @@ func TestDeleteKeepsOffABusyFolderAndRecordsItsRun(t *testing.T) {
 }
 
 func TestDeleteOnALaptopGoesThroughTheHub(t *testing.T) {
-	h := newHubAndLaptop(t, 2)
+	h := newHubAndLaptop(t, 3)
+	writeTestFile(t, filepath.Join(h.folder, "trip/001.jpg"), "edited since the index run")
+	config := filepath.Join(filepath.Dir(h.folder), "config.toml")
 
-	requireSays(t, h.laptop("delete", "--dry-run", "pics", "trip/000.jpg"), "would delete  trip/000.jpg")
+	requireSays(t, h.laptop("delete", "--dry-run", "pics", "trip/000.jpg"), "would delete on nas  trip/000.jpg")
 	requireFile(t, filepath.Join(h.hubFolder, "trip/000.jpg"), true)
-	out := h.laptop("delete", "pics", "trip/000.jpg")
+	out, err := runCLIExpectErr(t, "--config", config, "delete", "pics", "trip/000.jpg", "trip/001.jpg")
 
-	requireSays(t, out, "deleted  trip/000.jpg", "1 file(s) of pics deleted here and on nas")
+	requireSays(t, out, "left  trip/001.jpg: it has changed here since the last index run",
+		"deleted on nas  trip/000.jpg", "nas keeps them in the history of the folder", "deleted here, as on another machine: 1")
+	requireSays(t, err.Error(), "1 of the named files or paths were not deleted")
 	requireFile(t, filepath.Join(h.folder, "trip/000.jpg"), false)
 	requireFile(t, filepath.Join(h.hubFolder, "trip/000.jpg"), false)
 	requireFile(t, filepath.Join(h.folder, "trip/001.jpg"), true)
+	requireFile(t, filepath.Join(h.hubFolder, "trip/001.jpg"), true)
+}
+
+func TestDeleteOnALaptopWithoutItsHubChangesNothing(t *testing.T) {
+	h := newHubAndLaptop(t, 2)
+	config := filepath.Join(filepath.Dir(h.folder), "config.toml")
+	text, err := os.ReadFile(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, config, regexp.MustCompile(`endpoint = ".*"`).ReplaceAllString(string(text), `endpoint = "http://127.0.0.1:1"`))
+
+	_, err = runCLIExpectErr(t, "--config", config, "delete", "pics", "trip")
+
+	requireSays(t, err.Error(), "delete on nas: post /v1/sync/delete")
+	requireFile(t, filepath.Join(h.folder, "trip/000.jpg"), true)
+	requireFile(t, filepath.Join(h.hubFolder, "trip/000.jpg"), true)
 }
 
 func TestDeleteNeedsAHub(t *testing.T) {

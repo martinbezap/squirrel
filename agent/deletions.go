@@ -16,16 +16,9 @@ import (
 // deleteAll carries out the deletions of the sender and answers each. A deleted file
 // goes to the history. A dry run answers alone.
 func (r *peerSyncRouter) deleteAll(ctx context.Context, sess *peerSession, files []syncproto.DeletedFile, dryRun bool) ([]syncproto.PlanDisposition, error) {
-	digests := make([][]byte, len(files))
-	for i, f := range files {
-		if err := validateRelPath(f.Path); err != nil {
-			return nil, fmt.Errorf("deletion of %q: %w", f.Path, err)
-		}
-		digest, err := hex.DecodeString(f.Blake3Hex)
-		if err != nil || len(digest) != 32 {
-			return nil, fmt.Errorf("deletion of %q: invalid blake3 hex %q", f.Path, f.Blake3Hex)
-		}
-		digests[i] = digest
+	named, err := validDeletions(files)
+	if err != nil {
+		return nil, err
 	}
 	disk := deletions.NewDisk(sess.volume.Path)
 	answers := make([]syncproto.PlanDisposition, len(files))
@@ -33,7 +26,7 @@ func (r *peerSyncRouter) deleteAll(ctx context.Context, sess *peerSession, files
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		deleted, err := r.deleteFile(ctx, sess, disk, store.AgreedFile{Path: f.Path, Blake3: digests[i]}, dryRun)
+		deleted, err := r.deleteFile(ctx, sess, disk, named[i], dryRun)
 		if err != nil {
 			return nil, fmt.Errorf("delete %q: %w", f.Path, err)
 		}
@@ -43,6 +36,22 @@ func (r *peerSyncRouter) deleteAll(ctx context.Context, sess *peerSession, files
 		}
 	}
 	return answers, nil
+}
+
+// validDeletions is files with their hashes decoded, once every path is safe.
+func validDeletions(files []syncproto.DeletedFile) ([]store.AgreedFile, error) {
+	out := make([]store.AgreedFile, len(files))
+	for i, f := range files {
+		if err := validateRelPath(f.Path); err != nil {
+			return nil, fmt.Errorf("deletion of %q: %w", f.Path, err)
+		}
+		digest, err := hex.DecodeString(f.Blake3Hex)
+		if err != nil || len(digest) != 32 {
+			return nil, fmt.Errorf("deletion of %q: invalid blake3 hex %q", f.Path, f.Blake3Hex)
+		}
+		out[i] = store.AgreedFile{Path: f.Path, Blake3: digest}
+	}
+	return out, nil
 }
 
 // deleteFile reports whether file is deleted here now, or was before.

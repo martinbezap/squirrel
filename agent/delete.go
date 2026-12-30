@@ -1,17 +1,20 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"time"
 
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/deletions"
 	"github.com/mbertschler/squirrel/pathselect"
 	"github.com/mbertschler/squirrel/store"
+	"github.com/mbertschler/squirrel/syncproto"
 	"github.com/mbertschler/squirrel/volmark"
 )
 
@@ -65,12 +68,78 @@ func Delete(ctx context.Context, s *store.Store, vol *config.Volume, opts Delete
 	if err != nil || len(rows) == 0 {
 		return rep, err
 	}
-	return rep, deleteHere(ctx, s, vol, volume, rows, opts, &rep)
+	files := make([]store.AgreedFile, len(rows))
+	for i, row := range rows {
+		files[i] = store.AgreedFile{Path: row.Path, Blake3: row.Blake3}
+	}
+	return rep, deleteHere(ctx, s, vol, volume, files, opts, &rep)
 }
 
-// deleteHere carries out the deletion of the chosen rows on this machine, the
+// handleDelete implements POST /v1/sync/delete: a machine which syncs a volume to
+// this one deletes files of it here.
+func (r *peerSyncRouter) handleDelete(w http.ResponseWriter, req *http.Request) {
+	var body syncproto.DeleteRequest
+	if err := decodeJSON(w, req, &body); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if caller := callerNodeName(req); caller != "" {
+		body.Node = caller
+	}
+	rep, status, err := r.deleteAsked(req.Context(), body)
+	if err != nil {
+		writeError(w, status, err.Error())
+		return
+	}
+	var resp syncproto.DeleteResponse
+	for _, file := range rep.Deleted {
+		resp.Deleted = append(resp.Deleted, file.Path)
+	}
+	for _, file := range rep.Left {
+		resp.Left = append(resp.Left, syncproto.LeftFile{Path: file.Path, Why: file.Why})
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// deleteAsked is Delete for the files another machine names, which the audit
+// trail records as its operator.
+func (r *peerSyncRouter) deleteAsked(ctx context.Context, body syncproto.DeleteRequest) (rep DeleteReport, status int, err error) {
+	files, err := validDeletions(body.Files)
+	if err == nil {
+		err = requireProtocol(body.ProtocolVersion, body.Node)
+	}
+	if err != nil || body.Node == "" {
+		return rep, http.StatusBadRequest, cmp.Or(err, errors.New("node is required"))
+	}
+	vol, ok := r.srv.live.Get().Volumes[body.Volume]
+	if !ok {
+		return rep, http.StatusNotFound, fmt.Errorf("volume %q is not declared on this node", body.Volume)
+	}
+	if status, err := r.requireMode(ctx, vol); err != nil {
+		return rep, status, err
+	}
+	s := r.srv.store
+	volume, err := indexedFolder(ctx, s, vol)
+	if err != nil {
+		return rep, http.StatusConflict, err
+	}
+	if !body.DryRun {
+		locks, err := lockForDelete(s, volume)
+		if err != nil {
+			return rep, http.StatusConflict, err
+		}
+		defer closeAll(locks)
+	}
+	opts := DeleteOptions{Paths: body.Paths, Operator: body.Node, DryRun: body.DryRun}
+	if err := deleteHere(ctx, s, vol, volume, files, opts, &rep); err != nil {
+		return rep, http.StatusInternalServerError, err
+	}
+	return rep, http.StatusOK, nil
+}
+
+// deleteHere carries out the deletion of the chosen files on this machine, the
 // hub, as one run.
-func deleteHere(ctx context.Context, s *store.Store, vol *config.Volume, volume store.Volume, rows []store.FileRow, opts DeleteOptions, rep *DeleteReport) (err error) {
+func deleteHere(ctx context.Context, s *store.Store, vol *config.Volume, volume store.Volume, files []store.AgreedFile, opts DeleteOptions, rep *DeleteReport) (err error) {
 	sess := &peerSession{volume: vol, volumeID: volume.ID}
 	if !opts.DryRun {
 		if sess.receiverRunID, err = beginDelete(ctx, s, volume); err != nil {
@@ -83,15 +152,12 @@ func deleteHere(ctx context.Context, s *store.Store, vol *config.Volume, volume 
 			return err
 		}
 	}
-	return deleteRows(ctx, s, sess, rows, opts.DryRun, rep)
+	return deleteNamed(ctx, s, sess, files, opts.DryRun, rep)
 }
 
 // hubFolder is the volume row of vol, where this machine can delete from it.
 func hubFolder(ctx context.Context, s *store.Store, vol *config.Volume) (store.Volume, error) {
-	volume, err := s.GetVolumeByName(ctx, vol.Name)
-	if store.IsNotFound(err) {
-		return volume, fmt.Errorf("volume %q has no index rows; run `squirrel index %[1]s` first", vol.Name)
-	}
+	volume, err := indexedFolder(ctx, s, vol)
 	if err != nil {
 		return volume, err
 	}
@@ -101,6 +167,18 @@ func hubFolder(ctx context.Context, s *store.Store, vol *config.Volume) (store.V
 	}
 	if !receives {
 		return volume, fmt.Errorf("volume %q syncs to no other machine, and none syncs it to this one: delete the files as usual", vol.Name)
+	}
+	return volume, nil
+}
+
+// indexedFolder is the volume row of vol, where the indexed folder is there.
+func indexedFolder(ctx context.Context, s *store.Store, vol *config.Volume) (store.Volume, error) {
+	volume, err := s.GetVolumeByName(ctx, vol.Name)
+	if store.IsNotFound(err) {
+		return volume, fmt.Errorf("volume %q has no index rows; run `squirrel index %[1]s` first", vol.Name)
+	}
+	if err != nil {
+		return volume, err
 	}
 	if volume.Path != vol.Path {
 		return volume, volmark.MovedError(vol.Name, volume.Path, vol.Path)
@@ -144,26 +222,46 @@ func beginDelete(ctx context.Context, s *store.Store, volume store.Volume) (int6
 	return runID, nil
 }
 
-func deleteRows(ctx context.Context, s *store.Store, sess *peerSession, rows []store.FileRow, dryRun bool, rep *DeleteReport) error {
+func deleteNamed(ctx context.Context, s *store.Store, sess *peerSession, files []store.AgreedFile, dryRun bool, rep *DeleteReport) error {
 	router := &peerSyncRouter{srv: &Server{store: s}}
 	disk := deletions.NewDisk(sess.volume.Path)
-	for _, row := range rows {
+	for _, file := range files {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		deleted, err := router.deleteFile(ctx, sess, disk, store.AgreedFile{Path: row.Path, Blake3: row.Blake3}, dryRun)
-		switch {
-		case err != nil:
-			return fmt.Errorf("delete %q: %w", row.Path, err)
-		case deleted:
-			rep.Deleted = append(rep.Deleted, DeletedHere{Path: row.Path, Kept: sess.deleted[hex.EncodeToString(row.Blake3)]})
-		case row.Status != store.StatusPresent:
-			rep.Left = append(rep.Left, LeftHere{Path: row.Path, Why: "it is " + row.Status + " here, so there is no file to delete"})
-		default:
-			rep.Left = append(rep.Left, LeftHere{Path: row.Path, Why: "it can't be read or isn't the listed file any more; run `squirrel index` and try again"})
+		deleted, err := router.deleteFile(ctx, sess, disk, file, dryRun)
+		if err != nil {
+			return fmt.Errorf("delete %q: %w", file.Path, err)
 		}
+		if deleted {
+			rep.Deleted = append(rep.Deleted, DeletedHere{Path: file.Path, Kept: sess.deleted[hex.EncodeToString(file.Blake3)]})
+			continue
+		}
+		why, err := whyKept(ctx, s, sess, file)
+		if err != nil {
+			return err
+		}
+		rep.Left = append(rep.Left, LeftHere{Path: file.Path, Why: why})
 	}
 	return nil
+}
+
+// whyKept says why deleteFile left the file where it is.
+func whyKept(ctx context.Context, s *store.Store, sess *peerSession, file store.AgreedFile) (string, error) {
+	row, err := s.GetByPath(ctx, sess.volumeID, file.Path)
+	switch {
+	case sess.volume.Ignored.Has(file.Path):
+		return "its name is ignored", nil
+	case store.IsNotFound(err):
+		return "the index has no such file", nil
+	case err != nil:
+		return "", err
+	case !bytesEqual(row.Blake3, file.Blake3):
+		return "it is another version", nil
+	case row.Status != store.StatusPresent:
+		return "it is " + row.Status + ", so there is no file to delete", nil
+	}
+	return "it can't be read or isn't the listed file any more; run `squirrel index` and try again", nil
 }
 
 func finishDelete(ctx context.Context, s *store.Store, sess *peerSession, rep DeleteReport, failed error) error {

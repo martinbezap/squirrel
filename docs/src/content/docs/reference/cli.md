@@ -760,14 +760,15 @@ for good, and its path is marked as deleted, as for a
 other machine removes its copy with its next sync, and keeps one that it has
 changed since. A folder that this leaves empty goes too.
 
-On a machine that syncs the volume to a hub, such as a laptop, the command goes
-through the hub. It syncs the folder, the hub moves the named files to its
-history, and a second sync removes them here. What both syncs find besides is
-printed as [`squirrel sync`](#squirrel-sync) does. It names a file that this machine has
-indexed, also one that is gone from the disk. A file stays, with the reason, when
-it was never synced to the hub, has changed since, or is offloaded here. Without
-the hub nothing changes. A delete that is cut after the hub has deleted ends with
-the next sync.
+On a machine that syncs the volume to a hub, such as a laptop, the command picks
+the named files from this machine's index and asks the hub to delete those. The
+hub moves each that still has this content to its history, and one
+[`squirrel sync`](#squirrel-sync), with its report, then removes them here. A file
+that is gone from this disk is deleted too. A file stays, with the reason, when
+the hub has other content there or none, or when it is offloaded here or has
+changed here since the last index run. Without the hub nothing changes. Where the
+volume syncs to two machines and one can't be reached, the output says which one
+deleted, and the next sync with the other passes the deletion on.
 
 A volume that no machine syncs, either way, needs no command: delete the files as
 usual.
@@ -790,8 +791,12 @@ The next sync of each machine then brings the file again.
 On a laptop:
 
 ```
-deleted  cat.jpg
-1 file(s) of pictures deleted here and on nas, which keeps them in the history of the folder, .squirrel-history. Every other machine removes its copy with its next sync, and keeps one that it has changed since.
+$ squirrel delete pictures cat.jpg
+deleted on nas  cat.jpg
+nas keeps them in the history of the folder, .squirrel-history.
+pictures → nas  status=success transferred=0 already_correct=2 errors=0 bytes=0 run=40
+  deleted here, as on another machine: 1
+    cat.jpg
 ```
 
 | Flag | Default | Meaning |

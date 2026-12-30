@@ -214,6 +214,8 @@ the last checks of a version inside a session go away in step 2.
 | `PlanResponse` | disposition `ignored` | after 3 | 3.1. No upload. |
 | `FilesResponse` | `mode`, `mutable_names` | 15 | The hub's setting for the folder (15.1). |
 | `PlanResponse` | `kept_as` on a `supersede` | 15 | Where the hub keeps its own version, after the original returned (15.2). |
+| `DeleteRequest`, on `/v1/sync/delete` | `volume`, `node`, `protocol_version`, `paths`, `files: [{path, blake3}]`, `dry_run` | 15 | A laptop deletes files on the hub (15.3). `paths` is what the person named, for the audit entry. |
+| `DeleteResponse` | `deleted`, `left: [{path, why}]` | 15 | What the hub did with each file. |
 
 `known` is `store.ComputeShallowHash` over the laptop's present and offloaded
 files directly in the folder. The hub's hash covers its present files. A
@@ -1184,8 +1186,8 @@ again.
 
 Sections 3 to 5 describe a **mutable** path: edits and deletions travel. In an
 **archive**, a file that exists can't go away. A file that vanishes comes back,
-an edit is kept beside the original, and only `squirrel delete` and
-`squirrel replace` take a file from its name. New files travel in both modes.
+an edit is kept beside the original, and only `squirrel delete` takes a file
+from its name. New files travel in both modes.
 
 A scan is the same in both. A local `squirrel index` records an edit and a
 missing file at once, as `modified` and `missing`, also without a connection.
@@ -1219,8 +1221,8 @@ mutable_names = ["*.xmp", "catalog.lrcat"]  # optional, only with "archive"
   nothing is pushed, and `runSync` goes on with the other folders and targets.
 - **Without a mode, everything else works**: `index`, `status`, every read,
   `verify`, pushes to backups, `restore`, also from the hub, `offload` on the
-  proof it has, and `squirrel delete` on the hub. Refused is only a sync of
-  that folder between machines, and the two commands that are such syncs.
+  proof it has, and `squirrel delete` on the hub. Refused are a sync of that
+  folder between machines and a deletion that a laptop asks for (15.3).
 - **The hub's answer carries the setting**, in `FilesResponse.mode` and
   `mutable_names` for a request with `folders`. The laptop acts on it in this
   sync, and stores it for `index` and `status`, which run without a connection:
@@ -1255,7 +1257,7 @@ CREATE TABLE peer_modes (
 | The laptop has ↓ (3.2) | The hub lists | Mutable | Archive |
 | --- | --- | --- | --- |
 | missing, agreed `A`, and `A` at no other present path here | the same content | leave; the push proposes the deletion | **take**, as a keeper does (`f.keeper` in `decide`), with a line in the report |
-| present, unchanged (`C = A`) | other content `X` | replace (3.3) | replace only when the hub answers that it has `A`, asked with `read` before the folder lock, on a keeper too. The hub has `A`, in its history, after a `replace` and not after an edit on its own disk. Otherwise leave: the push sends `A` |
+| present, unchanged (`C = A`) | other content `X` | replace (3.3) | replace only when the hub answers that it has `A`, asked with `read` before the folder lock, on a keeper too. The hub has `A`, in its history, where `A` was deleted and another version put at its name, and not after an edit on its own disk. Otherwise leave: the push sends `A` |
 
 - **An entry that says `agreed_deleted` replaces.** Its sender deleted the
   file on purpose and put this one at the name (2.3, 15.4). A hub that got the
@@ -1293,72 +1295,37 @@ CREATE TABLE peer_modes (
 
 ### 15.3 `squirrel delete` on a laptop
 
-`squirrel delete <volume> <path>... [--dry-run]` no longer refuses on a machine
-that is no keeper. It needs no new message.
+`squirrel delete <volume> <path>... [--dry-run]` on a machine that is no keeper
+asks each machine the folder syncs to (`POST /v1/sync/delete`, 2.5).
 
-1. It syncs the folder as usual, to each machine the folder syncs to. Each
-   named file that is agreed with that machine in the content the index has
-   goes into the plan as a deletion (`Options.Delete`, in `collectDeletions`),
-   and its agreement stays as it is. A present file also has to hold that
-   content on the disk. A missing file goes too: the fetch of an archive would
-   otherwise bring it back before the command could delete it. Any other named
-   file is left, with the reason: never synced, changed since, or offloaded.
-2. The hub does what it does with any deletion (3.1): it reads its copy, moves
-   it to the history and writes the mark.
-3. The command syncs once more. The fetch finds the path deleted and the file
-   unchanged, and removes it (3.4), after the hub has read its copy again.
+1. It picks the named files from its own index (`deletions.Named`) and sends
+   path and content of each. A present file has to hold that content on its
+   disk, and a missing one has to be gone. Any other is left, as changed since
+   the index run, and so is an offloaded one.
+2. The hub does what `squirrel delete` does there, under the same locks, as one
+   run whose audit entry names the calling machine. It deletes each file that
+   still has the content, as for any deletion (3.1), and answers what it
+   deleted, and what it left and why.
+3. One plain sync to a machine that deleted something removes the files on the
+   laptop, as for every deletion from elsewhere (3.4).
 
 A named file is a row of the laptop, so a folder name never deletes a file
-that only the hub has. Naming a file also ends its wait as one of many
-deletions. The first sync ends `partial` where the hub deleted a file that is
-still here, as the hub then lacks it. If the hub can't be reached, nothing
-changes anywhere.
-After a cut, the next sync does step 3, and so it does for a database that was
-in use (3.6). The command works in a mutable folder too.
+that only the hub has. A missing file goes with the rest, before a sync can
+bring it back. Where the hub can't be reached, or its answer is lost, the
+laptop removes nothing on the strength of it: the next sync reads the hub's
+marks. The command works in a mutable folder too.
 
-### 15.4 `squirrel replace`
+### 15.4 A new version of an archived file
 
-`squirrel replace <volume> <path>... [--dry-run] [--yes]` makes a new version
-the archived one. The alternative name is `squirrel accept`. It runs on a
-machine that is no keeper, and a keeper says so. It adds no message.
+It takes three steps and no command of its own:
 
-1. It indexes and syncs the folder, so an edit in place now lies beside its
-   original, under a conflict name (15.2). With `--dry-run` it only indexes.
-2. It pairs each named file with what it replaces:
-   - a file whose name is a conflict name (section 5) of a path in its folder
-     replaces that path, which has a present file or a mark (2.3). The
-     function that strips the label (15.2) lives in `syncproto` for this;
-   - a file with exactly one such copy beside it is replaced by the copy. With
-     more copies it is left: "name the version you want".
-   A folder name takes every pair below it. A pair whose original is offloaded
-   here is left: "restore it first, or run this where the file is". So is a
-   pair with a database in use (3.6): "a program has it open".
-3. It prints each pair, and stops with more than one pair and without `--yes`.
-   With `--dry-run` it stops too, and a file edited in place has its line of
-   15.5.
-4. It deletes each original that is present, as 15.3 does: the hub reads its
-   copy, moves it to its history and writes the mark, and the fetch after it
-   removes the file here (3.4).
-5. Under the folder lock (`waitForFolder`) it renames each copy to the
-   original's name where that name is free and marked, replacing nothing
-   (`renameInFolder`). Any other pair is left, with the reason of step 4.
-6. It indexes and syncs. The file at the original's name is a file put back at
-   a marked path (2.3), so its entry says `agreed_deleted`, and the hub takes
-   it. The copy's old name is deleted as moved, and the hub copies the content
-   from it (3.1), so nothing is uploaded twice.
-7. Every other machine follows with its next sync. One that got the deletion
-   takes the new file at the free name. One that still has the original
-   replaces it, because the hub has the original in its history (15.2, 3.3).
-   Both remove the copy's name (3.4).
+1. `squirrel delete pictures cat.jpg`. The hub keeps the original in its
+   history.
+2. Rename the new version to `cat.jpg`.
+3. `squirrel index pictures`, then `squirrel sync pictures`.
 
-So the original leaves a machine only after the hub has read its own copy in
-full (3.4, 3.3). If the hub can't be reached in step 4, nothing changes. A cut
-or a kill after the deletion leaves the copy under its conflict name and the
-original in the hub's history, and no sync brings the original back, because
-it was deleted on purpose. The command finishes when it runs again, and
-`squirrel restore` gets the original from the hub's history (section 8). A
-kill after step 5 is finished by any index run and sync. The command also
-works on a conflict copy in a mutable folder.
+The file at the name is one put back at a marked path (2.3), so its entry says
+`agreed_deleted`, and the hub takes it.
 
 ### 15.5 What the user sees
 
@@ -1369,7 +1336,7 @@ changed, `agreed_files` and `peer_modes`:
 
 | The file | On a laptop | On a machine that receives syncs |
 | --- | --- | --- |
-| edited, and agreed with a hub | "cat.jpg was edited. The next sync brings the original back and keeps your version beside it. `squirrel replace pictures cat.jpg` makes yours the archived version." | "cat.jpg was changed on this disk. No other machine takes this version in place of the original. A machine that has the original brings it back, and this version is then kept beside it." |
+| edited, and agreed with a hub | "cat.jpg was edited. The next sync brings the original back and keeps your version beside it." | "cat.jpg was changed on this disk. No other machine takes this version in place of the original. A machine that has the original brings it back, and this version is then kept beside it." |
 | missing, agreed, content at no other present path | "cat.jpg is missing. The next sync brings it back. `squirrel delete pictures cat.jpg` deletes it everywhere." | the warning about lost files (4.1), as today |
 | edited or missing, never agreed | "cat.jpg was edited." or "cat.jpg is missing." | the same |
 
@@ -1380,8 +1347,8 @@ a file under `mutable_names` are counted as today. Ignored names and side files
 (3.6) are never named.
 
 **The sync report** says for a file that came back: "1 file was missing here
-and came back: cat.jpg. pictures is an archive on nas." For an edit, with the
-command: "cat.jpg was edited here. The original keeps its name, and your
+and came back: cat.jpg. pictures is an archive on nas." For an edit: "cat.jpg
+was edited here. The original keeps its name, and your
 version is kept as …". For a returned original: "nas had changed cat.jpg on
 its own disk. The original is back, and that version is kept as …".
 
@@ -1395,8 +1362,10 @@ laptop needs before it decides and pushes, and `peer_modes`. Nothing existing
 holds a setting of a hub and a folder: `agreed_files` is per path,
 `peer_sync_state` is written by the receiver about its senders, and a run is an
 audit trail. `kept_as` on a `supersede` and `agreed_deleted` exist, and each
-gets one more use (15.2). The protocol number goes up once. Deleted: the
-refusal of `delete` on a machine that is no keeper. Nothing else goes away.
+gets one more use (15.2). The request `/v1/sync/delete` and its answer are new
+(2.5): a deletion that a person asks for is no part of a sync. The protocol
+number goes up once. Deleted: the refusal of `delete` on a machine that is no
+keeper. Nothing else goes away.
 
 ### 15.7 Cases and known limits
 
@@ -1405,10 +1374,11 @@ refusal of `delete` on a machine that is no keeper. Nothing else goes away.
   Any other file is renamed, and the program writes into the copy or into the
   original that came back: one more copy on every machine with each sync, and
   `index` names it each time. The answer is a pattern in `mutable_names`.
-- **Two laptops edit one original:** two copies beside it. **Two archive
-  different versions:** the later command first takes the other laptop's
-  version as the original (3.3) and then replaces it. So the later command
-  wins, and the hub's history has the original and the other version.
+- **Two laptops edit one original:** two copies beside it.
+- **One of two hubs can't be reached by `delete`:** the other one deletes, and
+  the laptop's sync with it removes the file. The next sync with the first one
+  passes the deletion on. A hub that has a later version keeps it, and the
+  laptop gets it back from there.
 - **The original is offloaded** on another laptop: its row stays (3.2), and
   the copy's name is removed, so that machine has neither file until `restore`.
 - **The same content twice:** one of the two that vanishes counts as moved,
@@ -1430,10 +1400,7 @@ Known limits:
 - An edit on the hub's own disk destroys the original there. If no other
   machine has it, as after an `offload`, only the hub's backups do. The index
   run on the hub says so (15.5), and a new laptop takes the edited version.
-- `replace` of a file edited in place downloads the original once more, and
-  deletes it a moment later. Every other machine downloads the new version
-  although it has it as the copy (section 14).
-- A copy that got another name is an ordinary file, which `replace` skips.
+- `delete` on a laptop says nothing until the hub has read every named file.
 - While a database stays open in an archive, the hub gets none of its newer
   versions, and each sync of the folder ends `partial`, which holds up
   `offload` for the folder's newer files. The guide says: close the program,
@@ -1454,7 +1421,7 @@ Known limits:
 ### 15.8 The build
 
 Sizes are guesses, in lines of code and of tests. Each piece needs those above
-it, 5 needs 4, and each from 4 on can be left out.
+it, and each from 4 on can be left out.
 
 | Piece | Code | Tests |
 | --- | --- | --- |
@@ -1462,13 +1429,12 @@ it, 5 needs 4, and each from 4 on can be left out.
 | 2. Deletions: only moved files are proposed, a vanished one comes back, `status` | 45 | 120 |
 | 3. Edits: conflict, `agreed_deleted`, the question before a replace, the original returns, the name of a copy, the second fetch, a database in use (15 and 30) | 125 | 270 |
 | 4. `squirrel delete` on a laptop | 85 | 120 |
-| 5. `squirrel replace` | 75 | 140 |
 | 6. The lines of `index` and of the sync report | 90 | 120 |
 | Left out: a line in `status` | 60 | 80 |
 | Left out: the alarm for a file changed on the hub's disk | 35 | 60 |
-| Left out: patterns for folders in `mutable_names` (25, 40), `index` lines for renamed files (20, 25), `replace` of an edit in place without the download (10, 30) | 55 | 95 |
+| Left out: patterns for folders in `mutable_names` (25, 40), `index` lines for renamed files (20, 25) | 45 | 65 |
 
-Pieces 1 to 6 are about 555 lines of code and 970 of tests, and about 130
+The pieces are about 480 lines of code and 830 of tests, and about 130
 lines of documentation: the guide for syncing, both reference pages,
 `design/reference-setup.md`, `design/ux-principles.md`, `design/positioning.md`.
 
@@ -1491,18 +1457,13 @@ Tests, by piece:
    beside it; a new laptop takes the hub's version; damage as in 3.1; a keeper
    asks before it replaces; an edited database in use is not sent in three
    syncs that end `partial`, then once after the close; a new one is sent.
-4. A file, a folder, a file that only the hub has, a changed file, a hub that
-   can't be reached, a cut before step 3, `--dry-run`.
-5. Each kind of pair; two candidates; an edit in place; an offloaded
-   original; a database in use; several pairs without `--yes`; `--dry-run`
-   moves no file; a hub that can't be reached; a kill after step 4 and after
-   step 5, then a plain sync and the command again; a second hub that missed
-   the deletion; a second laptop that synced between the steps, and one that
-   synced after; two laptops with different versions.
+4. A file, a folder, a file that only the hub has, a changed file, a vanished
+   file, a hub that can't be reached, a second hub that missed the deletion or
+   has a later version, a folder without a mode, `--dry-run`.
 6. Each cell of 15.5; ten names and the rest as a number; a machine that
    never heard the mode; no line for a renamed file, an offloaded file and a
    file under `mutable_names`.
 
 Real programs, a hub and two laptops: a deleted file comes back, an edit ends
-as two files, `replace` as one with the original in the hub's history, `delete`
-on a laptop as none, and an edit on the hub's disk as two, on all three.
+as two files, a new version (15.4) as one with the original in the hub's
+history, `delete` on a laptop as none, and an edit on the hub's disk as two, on all three.

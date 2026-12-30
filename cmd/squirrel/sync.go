@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/sync"
 )
 
@@ -66,6 +67,10 @@ func runSync(cmd *cobra.Command, volumeName, destinationName string, progress bo
 	}
 	defer s.Close()
 
+	return syncPairs(cmd, cfg, s, pairs, progress, opts)
+}
+
+func syncPairs(cmd *cobra.Command, cfg *config.Config, s *store.Store, pairs []sync.Pair, progress bool, opts sync.Options) error {
 	out := cmd.OutOrStdout()
 	// A dry run writes no run rows to snapshot against.
 	if !opts.DryRun {
@@ -119,15 +124,7 @@ func snapshotConfig(cfg *config.Config, dbPath string) sync.SnapshotConfig {
 // destination → volume for restores, whose bytes flow the other way from
 // a sync (the restore-arrow friction item).
 func printSyncReport(w io.Writer, rep sync.Report, runErr error, reverse bool) {
-	printSyncWarnings(w, rep)
-	printSyncCounts(w, rep, reverse)
-	printSyncFindings(w, rep)
-	if runErr != nil {
-		fmt.Fprintf(w, "  %v\n", runErr)
-	}
-}
-
-func printSyncWarnings(w io.Writer, rep sync.Report) {
+	r := rep.Transfer
 	for _, msg := range rep.Warnings {
 		fmt.Fprintf(w, "warning: %s\n", msg)
 	}
@@ -137,10 +134,6 @@ func printSyncWarnings(w io.Writer, rep sync.Report) {
 	for _, msg := range rep.NodePendingWarnings {
 		fmt.Fprintf(w, "warning: peer reports %s\n", msg)
 	}
-}
-
-// printSyncCounts renders the counter lines of one run.
-func printSyncCounts(w io.Writer, rep sync.Report, reverse bool) {
 	src, dst := rep.Volume, rep.Destination
 	if reverse {
 		src, dst = rep.Destination, rep.Volume
@@ -171,15 +164,10 @@ func printSyncCounts(w io.Writer, rep sync.Report, reverse bool) {
 				rep.DurabilityPull.Applied, rep.DurabilityPull.Fetched)
 		}
 	}
-}
-
-// printSyncFindings renders what a sync has to say about single files and about
-// recording its run.
-func printSyncFindings(w io.Writer, rep sync.Report) {
 	printFetch(w, rep)
 	printVersions(w, rep)
 	printDeletions(w, rep)
-	for _, ff := range rep.Transfer.FailedFiles {
+	for _, ff := range r.FailedFiles {
 		// Some errors belong to the whole transfer and have no Object.
 		// Render those as a bare "error: ..." rather than "error : ...".
 		if ff.Object == "" {
@@ -198,6 +186,9 @@ func printSyncFindings(w io.Writer, rep sync.Report) {
 		// snapshot or its ride-along did not. Surface it without colouring
 		// the run's status.
 		fmt.Fprintf(w, "  warning: index snapshot: %v\n", rep.SnapshotErr)
+	}
+	if runErr != nil {
+		fmt.Fprintf(w, "  %v\n", runErr)
 	}
 }
 

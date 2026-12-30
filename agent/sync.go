@@ -213,6 +213,7 @@ func (r *peerSyncRouter) register(mux *http.ServeMux) {
 	mux.Handle("POST /v1/sync/held", r.srv.requireBearer(http.HandlerFunc(r.handleHeld)))
 	mux.Handle("POST /v1/sync/files", r.srv.requireBearer(http.HandlerFunc(r.handleFiles)))
 	mux.Handle("POST /v1/sync/fetch", r.srv.requireBearer(http.HandlerFunc(r.handleFetch)))
+	mux.Handle("POST /v1/sync/delete", r.srv.requireBearer(http.HandlerFunc(r.handleDelete)))
 }
 
 // acquireVolumeLock takes the lock of the volume's folder or returns false. The
