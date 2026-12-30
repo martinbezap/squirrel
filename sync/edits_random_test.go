@@ -425,4 +425,81 @@ func TestAnythingInAnyOrder(t *testing.T) {
 	}
 }
 
+// TestChangesOnAnArchivesHubInAnyOrder plays changes on the hub's disk, index
+// runs, syncs and lost connections. No sync loses a content, and in the end every
+// machine has the originals at their names.
+func TestChangesOnAnArchivesHubInAnyOrder(t *testing.T) {
+	for seed := range uint64(playedSeeds) {
+		t.Run(fmt.Sprint("seed ", seed), func(t *testing.T) {
+			t.Parallel()
+			p := newPlay(t, seed)
+			p.hub.vol.Mode = archive
+			laptops, originals := p.machines[1:], map[string]string{}
+			for _, rel := range playedPaths {
+				originals[rel] = "original " + rel
+				laptops[0].write(t, rel, originals[rel])
+			}
+			for _, m := range laptops {
+				m.syncs(t)
+			}
+			for n := range 60 {
+				p.changesTheHub(t, laptops[p.random.IntN(len(laptops))], n)
+			}
+			p.requireOriginals(t, originals, laptops)
+		})
+	}
+}
+
+// changesTheHub is one step on the archive: a change on the hub's disk, an index
+// run there, or a sync of the laptop m, which may be cut.
+func (p *play) changesTheHub(t *testing.T, m *machine, n int) {
+	t.Helper()
+	switch what := p.random.IntN(10); {
+	case what < 3:
+		rel := playedPaths[p.random.IntN(len(playedPaths))]
+		p.hub.write(t, rel, fmt.Sprintf("change %d of %s", n, rel))
+		p.note("hub: %s is changed, %d", rel, n)
+	case what < 5:
+		_ = p.scan(t, p.hub, false)
+	default:
+		_ = p.scan(t, m, false)
+		cutAt := 0
+		if p.random.IntN(2) == 0 {
+			cutAt = 1 + p.random.IntN(12)
+			p.loseConnection(cutAt, p.random.IntN(2) == 0)
+		}
+		before := p.everywhere(t)
+		rep, err := SyncNode(context.Background(), m.store, m.vol, p.node, Options{})
+		p.intercept = nil
+		p.note("%s: sync%s", p.name(m), told(rep, err, cutAt))
+		p.requireNothingLost(t, before)
+	}
+}
+
+func (p *play) requireOriginals(t *testing.T, originals map[string]string, laptops []*machine) {
+	t.Helper()
+	for range 4 {
+		_ = p.scan(t, p.hub, false)
+		for _, m := range laptops {
+			_ = p.scan(t, m, false)
+			p.dayLater(t, m)
+		}
+	}
+	all := p.hub.visible(t)
+	for rel, body := range originals {
+		if all[rel] != body {
+			t.Errorf("%s is %q on the hub", rel, all[rel])
+		}
+	}
+	requireEverywhere(t, all, laptops...)
+	for _, m := range laptops {
+		if run := m.lastRun(t, false); run.Status != store.RunStatusSuccess {
+			t.Errorf("the last sync of %s ended %s: %s", p.name(m), run.Status, run.Error.String)
+		}
+	}
+	if t.Failed() {
+		t.Log(p.story())
+	}
+}
+
 const playedSeeds = 6
