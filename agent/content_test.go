@@ -404,7 +404,7 @@ func TestPlanRefusesDigestDeclaredAtTwoSizes(t *testing.T) {
 		{Path: "a.txt", Blake3Hex: digest, SizeBytes: 10, MtimeNs: plannedMtimeNs},
 		{Path: "b.txt", Blake3Hex: strings.ToUpper(digest), SizeBytes: 11, MtimeNs: plannedMtimeNs},
 	}
-	_, err := f.router.planSession(context.Background(), f.newSession(), entries)
+	_, err := f.router.planSession(context.Background(), f.newSession(), entries, false)
 	if err == nil || !strings.Contains(err.Error(), "declared as 10 bytes") {
 		t.Fatalf("planSession = %v, want a refusal naming both sizes", err)
 	}

@@ -5,10 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
-	"strconv"
-	"syscall"
 
 	"github.com/mbertschler/squirrel/index"
 	"github.com/mbertschler/squirrel/store"
@@ -58,9 +57,13 @@ func publishTemp(tmpPath, dstAbs string, mtimeNs int64, place placement) error {
 	return nil
 }
 
-// placeAt is how the sender's version of rel is put into its place and listed: a
-// file there with other content is an edit on this machine and is kept as a
-// conflict first.
+// errTakenHere refuses a path at which a file was saved on this machine since the
+// sync looked at it.
+var errTakenHere = errors.New("another file was saved here meanwhile, and it stays")
+
+// placeAt is how the sender's version of rel is put into its place and listed. A
+// file with other content there was saved on this machine: it is listed and
+// stays, and the path takes nothing in this session.
 // One with the sender's content is replaced too, for the time the index records,
 // and looked at again if it was written to while it was hashed.
 func (r *peerSyncRouter) placeAt(ctx context.Context, sess *peerSession, rel string) placement {
@@ -77,9 +80,9 @@ func (r *peerSyncRouter) placeAt(ctx context.Context, sess *peerSession, rel str
 			if err != nil || !info.Mode().IsRegular() {
 				return cmp.Or(err, fmt.Errorf("%s is not a file here", rel))
 			}
-			digest, size, err := rehashOnDisk(abs)
+			found, err := readFound(abs)
 			now, gone := os.Lstat(abs)
-			switch equal := bytesEqual(digest, entry.blake3); {
+			switch equal := bytesEqual(found.digest, entry.blake3); {
 			case gone != nil || equal && (now.Size() != info.Size() || !now.ModTime().Equal(info.ModTime())):
 				continue
 			case err != nil:
@@ -87,38 +90,12 @@ func (r *peerSyncRouter) placeAt(ctx context.Context, sess *peerSession, rel str
 			case equal:
 				return r.land(ctx, sess, rel, rename)
 			}
-			if same, err := sameDevice(filepath.Dir(abs), sess.volume.Path); err != nil || !same {
-				return cmp.Or(err, fmt.Errorf("%s was edited here and lies on another disk than %s: move it away and sync again", rel, ConflictsDirName))
+			if err := r.srv.store.RecordArrival(ctx, sess.foundRow(rel, found), nil); err != nil {
+				return fmt.Errorf("list the file saved at %s: %w", rel, err)
 			}
-			row := sess.row("", entry)
-			row.Blake3, row.SizeBytes, row.MtimeNs = digest, size, info.ModTime().UnixNano()
-			if row.Path, err = r.freeConflictPath(ctx, sess, rel); err != nil {
-				return err
-			}
-			if err := r.keepAsConflict(ctx, sess, rel, entry.blake3, row, nil); err != nil {
-				return err
-			}
+			entry.block(rel, errTakenHere)
+			return &fs.PathError{Op: "place", Path: rel, Err: errTakenHere}
 		}
-	}
-}
-
-// freeConflictPath is conflictPath, numbered where an earlier copy of this run
-// has the name, and in another run folder where a file takes a folder's place.
-func (r *peerSyncRouter) freeConflictPath(ctx context.Context, sess *peerSession, path string) (string, error) {
-	first := sess.conflictPath(path)
-	free := first
-	for n := 2; ; n++ {
-		_, onDisk := os.Lstat(filepath.Join(sess.volume.Path, free))
-		_, listed := r.srv.store.GetByPath(ctx, sess.volumeID, free)
-		if errors.Is(onDisk, os.ErrNotExist) && store.IsNotFound(listed) {
-			return free, nil
-		}
-		if errors.Is(onDisk, syscall.ENOTDIR) && n < 100 {
-			first = fmt.Sprintf("%s/run-%d-%d/%s", ConflictsDirName, sess.receiverRunID, n, path)
-		} else if onDisk != nil && listed != nil {
-			return "", errors.Join(onDisk, listed)
-		}
-		free = first + "~" + strconv.Itoa(n)
 	}
 }
 

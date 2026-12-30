@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/mbertschler/squirrel/config"
@@ -25,13 +26,9 @@ import (
 // hiding it from `ls -a`.
 const HistoryDirName = ".squirrel-history"
 
-// ConflictsDirName is the agent-side equivalent of HistoryDirName for
-// node syncs: when a peer-sync diff produces a `conflict` disposition,
-// the receiver moves the losing version under
-// .squirrel-conflicts/run-<id>/<path> and seeds an index row there.
-// Mirrors agent.ConflictsDirName; duplicated rather than imported so
-// non-sync packages (the CLI's `runs` listing, mainly) don't pull in
-// the agent transitively.
+// ConflictsDirName is the reserved directory in which earlier versions of
+// squirrel put one of two conflicting files. Its files are indexed and backed up,
+// and no sync between machines carries them.
 const ConflictsDirName = ".squirrel-conflicts"
 
 // RestoreHistoryDirName is the local-side counterpart of
@@ -174,25 +171,11 @@ type Report struct {
 	// NodeVerify carries the receiver's verification report after a
 	// node sync. Empty for destination syncs.
 	NodeVerify syncproto.VerifyResponse
-	// NodeConflicts is non-empty when a node sync resolved one or more
-	// `conflict` dispositions: paths where the receiver's prior bytes
-	// were preserved under .squirrel-conflicts/run-<id>/ while the
-	// initiator's bytes landed live. The records carry both the prior
-	// and the new BLAKE3 plus the receiver-relative preserved path so
-	// the CLI can render a meaningful "review at <path>" pointer.
-	NodeConflicts []syncproto.ConflictDetail
-	// NodeContested is non-empty when the receiver refused one or more
-	// paths with the `contested` disposition: paths frozen by a prior
-	// conflict whose divergent re-assertion is declined until an operator
-	// resolves it (#158, F27). The initiator's bytes for these paths did
-	// NOT land — both existing versions stay preserved on the receiver.
-	// Each record carries the frozen winner + preserved-loser digests and
-	// the receiver-relative preserved location so the initiator mirrors
-	// the freeze into its own contested marker and points the operator at
-	// both versions.
-	NodeContested []syncproto.ContestedDetail
-	// NodeBehind names the files the receiver has a newer version of, which it
-	// kept: this machine's copy is one the receiver replaced before.
+	// NodeConflicts names the files edited both here and on another machine, or
+	// on the receiver itself, both versions of which are kept.
+	NodeConflicts []NodeConflict
+	// NodeBehind names the files the receiver has a later version of, which it
+	// kept: this machine's is one the receiver replaced before.
 	NodeBehind []string
 	// Fetch is what a node sync brought here before it pushed.
 	Fetch FetchResult
@@ -425,15 +408,15 @@ func finishRunRow(ctx context.Context, s *store.Store, runID int64, status, errM
 // volume already contains a literal .squirrel-history or .squirrel-staging
 // directory. A push leaves them out so they can't pollute the destination
 // tree, but the user should know that some local content
-// is being silently skipped under a reserved name. A staging directory with
-// nothing but what the agent is receiving is squirrel's own.
+// is being silently skipped under a reserved name. A directory with nothing but
+// the folders of single runs is squirrel's own.
 func historyDirInSourceWarning(vol *config.Volume) string {
 	for _, dir := range []string{HistoryDirName, StagingDirName} {
 		path := filepath.Join(vol.Path, dir)
 		if _, err := os.Stat(path); err != nil {
 			continue
 		}
-		if dir == StagingDirName && holdsOnlyIncoming(path) {
+		if holdsOnlyRunsOf(dir, path) {
 			continue
 		}
 		return fmt.Sprintf("volume %q contains a reserved %s/ directory in its source tree — its contents will not be uploaded; rename or move the directory if you want it synced",
@@ -442,11 +425,14 @@ func historyDirInSourceWarning(vol *config.Volume) string {
 	return ""
 }
 
-func holdsOnlyIncoming(staging string) bool {
-	entries, err := os.ReadDir(staging)
+func holdsOnlyRunsOf(name, dir string) bool {
+	entries, err := os.ReadDir(dir)
 	return err == nil && !slices.ContainsFunc(entries, func(e os.DirEntry) bool {
-		_, incoming := index.IncomingRunID(e.Name())
-		return !incoming || !e.IsDir()
+		_, ofRun := index.IncomingRunID(e.Name())
+		if name == HistoryDirName {
+			ofRun = strings.HasPrefix(e.Name(), "run-")
+		}
+		return !ofRun || !e.IsDir()
 	})
 }
 

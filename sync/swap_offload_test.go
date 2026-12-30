@@ -83,9 +83,6 @@ func TestFreedFilesStayHeldWhereAFileAndAFolderSwap(t *testing.T) {
 			if rep := p.verifyNas(t); rep.Freed != len(tc.freed) || len(rep.Lost) != 0 {
 				t.Errorf("verify nas = %d freed, lost %+v; want %d freed and none lost", rep.Freed, rep.Lost, len(tc.freed))
 			}
-			if latches, err := p.nas.ListContestedPaths(ctx); err != nil || len(latches) != 0 {
-				t.Errorf("conflicts on nas = %+v, %v; want none", latches, err)
-			}
 			rep, err := index.Index(ctx, p.nas, p.nasVol.Path, index.Options{Name: p.nasVol.Name})
 			if err != nil || rep.Added+rep.Modified+rep.Missing != 0 {
 				t.Errorf("index of nas = %+v, %v; want nothing new to it", rep, err)

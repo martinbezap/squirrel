@@ -36,10 +36,11 @@ func TestHeldShallowHashCountsOffloadedFiles(t *testing.T) {
 	want := ComputeShallowHash([]ShallowEntry{
 		{Name: "cat.jpg", Blake3: bytes.Repeat([]byte{1}, 32)}, {Name: "dog.jpg", Blake3: bytes.Repeat([]byte{2}, 32)},
 	})
-	if got, err := s.HeldShallowHash(ctx, vol.ID, "trips"); err != nil || !bytes.Equal(got, want) {
+	held, err := s.ListHeldInFolder(ctx, vol.ID, "trips")
+	if got := HeldShallowHash(held); err != nil || !bytes.Equal(got, want) {
 		t.Errorf("trips = %x, %v, want %x", got, err, want)
 	}
-	if got, err := s.HeldShallowHash(ctx, vol.ID, "nowhere"); err != nil || !bytes.Equal(got, ComputeShallowHash(nil)) {
-		t.Errorf("a folder the volume doesn't have = %x, %v", got, err)
+	if held, err := s.ListHeldInFolder(ctx, vol.ID, "nowhere"); err != nil || len(held) != 0 {
+		t.Errorf("a folder the volume doesn't have = %+v, %v", held, err)
 	}
 }

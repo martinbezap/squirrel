@@ -101,13 +101,33 @@ func TestAFileAndAFolderTakeEachOthersPlace(t *testing.T) {
 	}
 }
 
-func TestWhatTheHubMadeIsKeptAsAConflict(t *testing.T) {
+// TestAFileForAFolderWithFilesOfOthersGetsItsOwnName: the folder stays for what
+// somebody else put there, and the laptop's file lands beside it.
+func TestAFileForAFolderWithFilesOfOthersGetsItsOwnName(t *testing.T) {
 	p := newDroppedPair(t)
-	p.laptopHas(t, map[string]string{"a/x.txt": "file x", "a/y.txt": "file y", "b": "file b"})
+	p.laptopHas(t, map[string]string{"a/x.txt": "file x"})
 	p.pushOK(t)
 	writeTree(t, p.hubVol.Path, "a/own.txt", "written on the hub")
 	p.indexHub(t)
-	writeTree(t, p.hubVol.Path, "a/x.txt", "edited on the hub")
+	p.laptopSwaps(t, "a", map[string]string{"a": "now a file"})
+
+	rep, err := p.push()
+
+	if err != nil || len(rep.NodeConflicts) != 1 || !isConflictNameOf(rep.NodeConflicts[0].KeptAs, "a") {
+		t.Fatalf("sync = (%+v, %v), want a named conflict name of a", rep.NodeConflicts, err)
+	}
+	p.requireSenders(t, rep.NodeConflicts[0].KeptAs, "now a file")
+	p.requireSenders(t, "a/own.txt", "written on the hub")
+	p.requireSenders(t, "a/x.txt", "file x")
+	p.requireRowsStandThere(t)
+}
+
+// TestWhatNobodyListedIsMovedToTheHistory: a folder takes the place of a file
+// with an edit the hub hasn't listed, which is kept with its true content.
+func TestWhatNobodyListedIsMovedToTheHistory(t *testing.T) {
+	p := newDroppedPair(t)
+	p.laptopHas(t, map[string]string{"a/x.txt": "file x", "b": "file b"})
+	p.pushOK(t)
 	writeTree(t, p.hubVol.Path, "a/stray.txt", "never indexed")
 	writeTree(t, p.hubVol.Path, "b", "b edited on the hub")
 	p.laptopSwaps(t, "a", map[string]string{"a": "now a file"})
@@ -117,17 +137,9 @@ func TestWhatTheHubMadeIsKeptAsAConflict(t *testing.T) {
 
 	p.requireSenders(t, "a", "now a file")
 	p.requireSenders(t, "b/z.txt", "now a folder")
-	p.requireMovedToHistory(t, "a/y.txt", "file y")
+	p.requireMovedToHistory(t, "a/x.txt", "file x")
 	p.requireMovedToHistory(t, "a/stray.txt", "never indexed")
-	var kept []string
-	for rel, content := range p.keptCopies(t) {
-		kept = append(kept, rel+": "+content)
-	}
-	slices.Sort(kept)
-	want := []string{"a/own.txt: written on the hub", "a/x.txt: edited on the hub", "b: b edited on the hub"}
-	if !slices.Equal(kept, want) {
-		t.Errorf("kept as conflicts = %q, want %q", kept, want)
-	}
+	p.requireMovedToHistory(t, "b", "b edited on the hub")
 	p.requireRowsStandThere(t)
 }
 
@@ -211,13 +223,14 @@ func TestAFileSystemErrorInThePlanCostsOnlyItsPath(t *testing.T) {
 			if err != nil || rep.Status != store.RunStatusPartial {
 				t.Fatalf("sync = (%q, %v), want partial", rep.Status, err)
 			}
-			want := []string{"docs/conflict.txt", "docs/copy.txt", "docs/superseded.txt", "docs/transfer.txt"}
+			if len(rep.NodeConflicts) != 1 || rep.NodeConflicts[0].Renamed {
+				t.Fatalf("conflicts = %+v, want one whose file stays", rep.NodeConflicts)
+			}
+			want := []string{rep.NodeConflicts[0].KeptAs, "docs/copy.txt", "docs/superseded.txt", "docs/transfer.txt"}
 			if failed := failedObjects(rep); !slices.Equal(failed, want) {
 				t.Errorf("failed = %v, want %v", failed, want)
 			}
-			if len(rep.NodeConflicts) != 0 {
-				t.Errorf("conflicts = %+v, want none while the file stays", rep.NodeConflicts)
-			}
+			requireContent(t, filepath.Join(p.laptopVol.Path, "docs/conflict.txt"), "two, edited")
 			for rel, content := range other {
 				p.requireSenders(t, rel, content)
 			}

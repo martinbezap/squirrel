@@ -2,9 +2,7 @@ package agent
 
 import (
 	"context"
-	"database/sql"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -310,7 +308,7 @@ func TestKillBetweenTheRecordAndTheMove(t *testing.T) {
 
 // planOne plans one file with the given content for sess.
 func (f *preStageFixture) planOne(sess *peerSession, path, content string) (syncproto.PlanResponse, error) {
-	return f.router.planSession(context.Background(), sess, []syncproto.IndexEntry{planEntry(path, content)})
+	return f.router.planSession(context.Background(), sess, []syncproto.IndexEntry{planEntry(path, content)}, false)
 }
 
 func planEntry(path, content string) syncproto.IndexEntry {
@@ -332,162 +330,16 @@ func TestStoppedPlanStillReportsAnEditOnTheHub(t *testing.T) {
 		t.Fatal(err)
 	}
 	entries := []syncproto.IndexEntry{planEntry("doc.md", secondVersion), planEntry("video.bin", secondVersion)}
-	if _, err := f.router.planSession(ctx, f.newSession(), entries); err == nil {
+	for i := range entries {
+		entries[i].Agreed = blakeHex([]byte(firstVersion))
+	}
+	if _, err := f.router.planSession(ctx, f.newSession(), entries, false); err == nil {
 		t.Fatal("the plan of an ended run went through")
 	}
 
-	plan, err := f.router.planSession(ctx, f.freshSession(t, syncproto.ProtocolVersionContested), entries)
-	if err != nil || len(plan.Conflicts) != 1 || plan.Conflicts[0].Path != "doc.md" {
-		t.Errorf("conflicts = (%+v, %v), want the edited doc.md", plan.Conflicts, err)
-	}
-}
-
-// refuseNewRows has the store refuse every new file row of the fixture's run,
-// which stops a plan at the record of a conflict.
-func (f *preStageFixture) refuseNewRows(t *testing.T) {
-	t.Helper()
-	db, err := sql.Open("sqlite", f.store.Path())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	if _, err := db.Exec(fmt.Sprintf(`CREATE TRIGGER no_new_rows BEFORE INSERT ON files
-		WHEN NEW.first_seen_run_id = %d BEGIN SELECT RAISE(ABORT, 'no room'); END`, f.recvRun)); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// TestStoppedConflictStaysFrozen pins what a conflict leaves when the plan
-// stops after the freeze: the path is contested, no file that is gone is listed
-// as live, and a sender that went back to the old version is told the truth.
-func TestStoppedConflictStaysFrozen(t *testing.T) {
-	ctx := context.Background()
-	noRecord := func(t *testing.T, f *preStageFixture) { f.refuseNewRows(t) }
-	cases := []struct {
-		name            string
-		stop            func(t *testing.T, f *preStageFixture)
-		killed          bool
-		goneBack, again string
-	}{{
-		name: "before the row is taken out",
-		stop: func(t *testing.T, f *preStageFixture) {
-			if err := f.store.FinishRun(ctx, f.recvRun, store.RunStatusFailed, "ended by hand", 0); err != nil {
-				t.Fatal(err)
-			}
-		},
-		goneBack: syncproto.DispositionAlreadyCorrect, again: syncproto.DispositionConflict,
-	}, {
-		name: "before the move", stop: noRecord, killed: true,
-		goneBack: syncproto.DispositionContested, again: syncproto.DispositionTransfer,
-	}, {
-		name: "before the record", stop: noRecord,
-		goneBack: syncproto.DispositionContested, again: syncproto.DispositionTransfer,
-	}}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			f := newPreStageFixture(t)
-			f.seedLocalWrite(t, ctx, "doc.md", []byte(secondVersion))
-			preserved := ConflictsDirName + "/run-" + strconv.FormatInt(f.recvRun, 10) + "/doc.md"
-			tc.stop(t, f)
-			if _, err := f.planOne(f.newSession(), "doc.md", "third version"); err == nil {
-				t.Fatal("the plan went through")
-			}
-			if tc.killed {
-				if err := os.Rename(filepath.Join(f.vol.Path, preserved), filepath.Join(f.vol.Path, "doc.md")); err != nil {
-					t.Fatal(err)
-				}
-			}
-
-			latch, err := f.store.GetContestedPath(ctx, f.volID, "doc.md")
-			if err != nil {
-				t.Errorf("doc.md is not contested: %v", err)
-			}
-			if at := latch.PreservedAtPath; at != "" {
-				if got, err := os.ReadFile(filepath.Join(f.vol.Path, at)); string(got) != secondVersion {
-					t.Errorf("the conflict names %q for the old version, which holds (%q, %v)", at, got, err)
-				}
-			}
-			_, statErr := os.Stat(filepath.Join(f.vol.Path, "doc.md"))
-			if _, err := f.store.GetByPath(ctx, f.volID, "doc.md"); errors.Is(statErr, os.ErrNotExist) && !store.IsNotFound(err) {
-				t.Errorf("doc.md is gone and still listed (%v)", err)
-			}
-			// The old version goes first: its plan moves nothing.
-			for _, next := range [][2]string{{secondVersion, tc.goneBack}, {"third version", tc.again}} {
-				plan, err := f.planOne(f.freshSession(t, syncproto.ProtocolVersionContested), "doc.md", next[0])
-				if err != nil || plan.Dispositions[0].Disposition != next[1] {
-					t.Errorf("%q = (%+v, %v), want %s", next[0], plan.Dispositions, err, next[1])
-				}
-			}
-		})
-	}
-}
-
-// TestDriftedSupersedeStillRecordsTheConflict pins that a file which changed on
-// the hub after it was indexed still ends as a recorded, contested conflict once
-// its old row has left the live set.
-func TestDriftedSupersedeStillRecordsTheConflict(t *testing.T) {
-	ctx := context.Background()
-	f := newPreStageFixture(t)
-	indexed, edited, incoming := []byte("as indexed"), []byte("edited on the hub"), []byte("from the laptop")
-	f.seedIndexedFile(t, ctx, "doc.md", indexed)
-	if err := os.WriteFile(filepath.Join(f.vol.Path, "doc.md"), edited, 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	plan, err := f.router.planSession(ctx, f.newSession(), []syncproto.IndexEntry{
-		{Path: "doc.md", Blake3Hex: blakeHex(incoming), SizeBytes: int64(len(incoming))},
-	})
-	if err != nil || len(plan.Conflicts) != 1 {
-		t.Fatalf("plan = (%+v, %v), want one conflict", plan.Conflicts, err)
-	}
-
-	if _, err := f.store.GetByPath(ctx, f.volID, "doc.md"); !store.IsNotFound(err) {
-		t.Errorf("doc.md still has a live row (%v)", err)
-	}
-	preserved := plan.Conflicts[0].PreservedAtPath
-	row, err := f.store.GetByPath(ctx, f.volID, preserved)
-	sum := blake3.Sum256(edited)
-	if err != nil || row.Status != store.StatusPresent || !bytesEqual(row.Blake3, sum[:]) {
-		t.Fatalf("row of the preserved copy = (%+v, %v), want the edited bytes", row, err)
-	}
-	if row.OriginNodeID.Valid {
-		t.Errorf("the edited bytes carry the origin of the indexed ones: %+v", row.OriginNodeID)
-	}
-	latch, err := f.store.GetContestedPath(ctx, f.volID, "doc.md")
-	if err != nil || latch.PreservedAtPath != preserved || !bytesEqual(latch.PreservedBlake3, sum[:]) {
-		t.Errorf("contested mark = (%+v, %v), want the edited bytes at %s", latch, err, preserved)
-	}
-}
-
-// TestConflictIsRecordedAfterTheSenderLeaves pins that a file the hub has moved
-// aside is recorded there although its sender has disconnected.
-func TestConflictIsRecordedAfterTheSenderLeaves(t *testing.T) {
-	ctx := context.Background()
-	f := newPreStageFixture(t)
-	local := []byte("written on the hub")
-	f.seedLocalWrite(t, ctx, "doc.md", local)
-	sess := f.newSession()
-	entry := &sessionEntry{blake3: make([]byte, 32), disposition: syncproto.DispositionConflict}
-	existing, err := f.store.GetByPath(ctx, f.volID, "doc.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	entry.priorRow = &existing
-	sess.dispositions["doc.md"] = entry
-	sess.conflictOrder = []string{"doc.md"}
-	gone, leave := context.WithCancel(ctx)
-	leave()
-
-	if err := f.router.preStageConflicts(gone, sess, sess.dispositions); err != nil {
-		t.Fatalf("preStageConflicts: %v", err)
-	}
-
-	if _, err := f.store.GetByPath(ctx, f.volID, "doc.md"); !store.IsNotFound(err) {
-		t.Errorf("doc.md still has a live row (%v)", err)
-	}
-	preserved := ConflictsDirName + "/run-" + strconv.FormatInt(f.recvRun, 10) + "/doc.md"
-	if _, err := f.store.GetByPath(ctx, f.volID, preserved); err != nil {
-		t.Errorf("no row for the preserved copy: %v", err)
+	plan, err := f.router.planSession(ctx, f.freshSession(t), entries, false)
+	if err != nil || plan.Dispositions[0].Disposition != syncproto.DispositionConflict {
+		t.Errorf("plan = (%+v, %v), want a conflict over the edited doc.md", plan.Dispositions, err)
 	}
 }
 
@@ -499,7 +351,7 @@ func TestAMoveToTheHistoryIsListedAfterTheSenderLeaves(t *testing.T) {
 			return f.router.preMoveSupersedes(ctx, sess, map[string]*sessionEntry{"doc.md": entry})
 		},
 		"in the way": func(ctx context.Context, f *preStageFixture, sess *peerSession, entry *sessionEntry) error {
-			return f.router.moveAside(ctx, sess, "doc.md", entry)
+			return f.router.moveAside(ctx, sess, "doc.md")
 		},
 	}
 	for name, move := range moves {
@@ -541,8 +393,8 @@ func TestEndedRunMovesNothing(t *testing.T) {
 	}
 
 	_, err := f.router.planSession(ctx, f.newSession(), []syncproto.IndexEntry{
-		{Path: "doc.md", Blake3Hex: blakeHex([]byte(secondVersion)), SizeBytes: int64(len(secondVersion))},
-	})
+		{Path: "doc.md", Blake3Hex: blakeHex([]byte(secondVersion)), SizeBytes: int64(len(secondVersion)), Agreed: blakeHex([]byte(firstVersion))},
+	}, false)
 	if !errors.Is(err, store.ErrAlreadyFinished) {
 		t.Errorf("planSession = %v, want ErrAlreadyFinished", err)
 	}

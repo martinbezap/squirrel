@@ -47,7 +47,7 @@ func (r *peerSyncRouter) settle(ctx context.Context, sess *peerSession, paths []
 			continue
 		}
 		var err error
-		if row, ok := sess.changedRow(path, entry); ok {
+		if row, ok := sess.changedRow(path); ok {
 			err = r.srv.store.RecordArrival(ctx, row, nil)
 		} else {
 			err = r.srv.store.SupersedeLivePath(ctx, sess.volumeID, sess.receiverRunID, path)
@@ -70,24 +70,23 @@ func stillHolds(abs string, entry *sessionEntry) bool {
 	return err == nil && same
 }
 
-// changedRow is the row for what stands where a file arrived: content introduced
-// on this machine, so that another version from the sender meets a conflict.
-func (sess *peerSession) changedRow(path string, entry *sessionEntry) (store.FileRow, bool) {
+// changedRow is the row for what stands where a file arrived.
+func (sess *peerSession) changedRow(path string) (store.FileRow, bool) {
 	abs := filepath.Join(sess.volume.Path, path)
-	fi, err := os.Lstat(abs)
-	if err != nil || !fi.Mode().IsRegular() {
+	if fi, err := os.Lstat(abs); err != nil || !fi.Mode().IsRegular() {
 		return store.FileRow{}, false
 	}
-	digest, size, err := rehashOnDisk(abs)
-	if err != nil {
-		return store.FileRow{}, false
-	}
-	row := sess.row(path, entry)
-	row.Blake3, row.SizeBytes, row.MtimeNs = digest, size, fi.ModTime().UnixNano()
-	return row, true
+	found, err := readFound(abs)
+	return sess.foundRow(path, found), err == nil
 }
 
-// row is the live row for the sender's version of path.
+// foundRow is the live row for a file written on this machine. Its content is
+// listed as introduced here.
+func (sess *peerSession) foundRow(path string, found foundFile) store.FileRow {
+	return sess.row(path, &sessionEntry{blake3: found.digest, size: found.size, mtimeNs: found.mtimeNs})
+}
+
+// row is the live row for entry's version of path.
 func (sess *peerSession) row(path string, entry *sessionEntry) store.FileRow {
 	return store.FileRow{
 		VolumeID:       sess.volumeID,

@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
-	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -269,377 +268,6 @@ func TestNodeSyncSupersedeMovesPriorBytes(t *testing.T) {
 	}
 }
 
-// TestNodeSyncResolvesConflictOnLocalWriteOnReceiver covers the v1
-// multi-writer scenario: the receiver has a `present` row at a path
-// authored locally (source_node_id NULL — a NAS web-app upload or a
-// agent-side `squirrel index` after a manual edit), and an initiator
-// sync arrives carrying a different blake3 at the same path.
-//
-// The expected resolution is "initiator wins live, loser preserved":
-// the upload delivers the initiator's bytes to the original path, while
-// the receiver moves the prior bytes to
-// .squirrel-conflicts/run-<id>/<path> and seeds an index row there
-// carrying the prior blake3 + prior provenance. The run is NOT a
-// failure — `peer_sync_state` advances so the next sync doesn't
-// re-flag the same conflict.
-func TestNodeSyncResolvesConflictOnLocalWriteOnReceiver(t *testing.T) {
-	f := setupNodeFixture(t)
-	ctx := context.Background()
-
-	// Seed the receiver's volumes row + a "local write" file row.
-	v, err := f.recvStore.CreateVolume(ctx, f.recvVol.Name, f.recvVol.Path)
-	if err != nil {
-		t.Fatalf("seed receiver volume: %v", err)
-	}
-	markFolder(t, f.recvVol)
-	runID, err := f.recvStore.BeginIndexRun(ctx, v.ID, false)
-	if err != nil {
-		t.Fatalf("BeginRun on receiver: %v", err)
-	}
-	_ = f.recvStore.FinishRun(ctx, runID, store.RunStatusSuccess, "", 1)
-	// Write the receiver's local file first, then record its real
-	// on-disk hash. A real receiver indexes its own bytes, so the
-	// recorded digest matches what's on disk; otherwise the pre-stage
-	// re-hash would (correctly) relabel the preserved row to the actual
-	// content. The drift case itself is covered in the agent package by
-	// TestPreStageReHashRelabelsConflictDrift.
-	if err := os.WriteFile(filepath.Join(f.recvVol.Path, "doc.md"), []byte("recvr"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	receiverDigest := hashFile(t, filepath.Join(f.recvVol.Path, "doc.md"))
-	if err := f.recvStore.Upsert(ctx, store.FileRow{
-		VolumeID: v.ID, Path: "doc.md", Blake3: receiverDigest,
-		SizeBytes: 5, MtimeNs: 50, Status: store.StatusPresent,
-		FirstSeenRunID: runID, LastSeenRunID: runID, IndexedAtNs: 50,
-	}, nil); err != nil {
-		t.Fatalf("seed receiver file row: %v", err)
-	}
-
-	// Initiator writes a *different* blake3 at the same path.
-	if err := os.WriteFile(filepath.Join(f.initVol.Path, "doc.md"), []byte("initr"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	f.indexInitiator(t)
-
-	rep, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{})
-	if err != nil {
-		t.Fatalf("SyncNode: %v (rep=%+v)", err, rep)
-	}
-	if rep.Status != store.RunStatusSuccess {
-		t.Fatalf("Status = %q, want success: %+v", rep.Status, rep)
-	}
-	if len(rep.NodeConflicts) != 1 || rep.NodeConflicts[0].Path != "doc.md" {
-		t.Fatalf("NodeConflicts = %+v, want one for doc.md", rep.NodeConflicts)
-	}
-	if rep.NodeConflicts[0].Reason != "local write on receiver" {
-		t.Fatalf("conflict reason = %q, want 'local write on receiver'", rep.NodeConflicts[0].Reason)
-	}
-	preservedRel := rep.NodeConflicts[0].PreservedAtPath
-	if preservedRel == "" {
-		t.Fatalf("PreservedAtPath empty; want a .squirrel-conflicts/... path")
-	}
-
-	// Initiator's bytes are live at the original path.
-	live, err := os.ReadFile(filepath.Join(f.recvVol.Path, "doc.md"))
-	if err != nil {
-		t.Fatalf("read live: %v", err)
-	}
-	if string(live) != "initr" {
-		t.Fatalf("live content = %q, want 'initr'", live)
-	}
-
-	// Loser's bytes are at the preserved path.
-	loser, err := os.ReadFile(filepath.Join(f.recvVol.Path, preservedRel))
-	if err != nil {
-		t.Fatalf("read preserved %s: %v", preservedRel, err)
-	}
-	if string(loser) != "recvr" {
-		t.Fatalf("preserved content = %q, want 'recvr'", loser)
-	}
-
-	// Index reachability: live row at doc.md carries initiator
-	// provenance; conflict-path row carries the prior blake3 with
-	// NULL source (local write).
-	liveRow, err := f.recvStore.GetByPath(ctx, v.ID, "doc.md")
-	if err != nil {
-		t.Fatalf("GetByPath doc.md: %v", err)
-	}
-	if hex.EncodeToString(liveRow.Blake3) == hex.EncodeToString(receiverDigest) {
-		t.Fatalf("live row still carries the prior blake3; want initiator's")
-	}
-	if !liveRow.OriginNodeID.Valid {
-		t.Fatalf("live doc.md row has NULL origin; want the initiator-introduced content's origin")
-	}
-	preservedRow, err := f.recvStore.GetByPath(ctx, v.ID, preservedRel)
-	if err != nil {
-		t.Fatalf("GetByPath %s: %v", preservedRel, err)
-	}
-	if hex.EncodeToString(preservedRow.Blake3) != hex.EncodeToString(receiverDigest) {
-		t.Fatalf("preserved row blake3 = %x, want %x (the prior content)",
-			preservedRow.Blake3, receiverDigest)
-	}
-	if preservedRow.OriginNodeID.Valid {
-		t.Fatalf("preserved row source_node_id = %d, want NULL (prior was a local write)",
-			preservedRow.OriginNodeID.Int64)
-	}
-
-	// Loser is reachable by hash too — `squirrel query <prior>`
-	// should land on the conflict path.
-	matches, err := f.recvStore.GetByBlake3(ctx, receiverDigest)
-	if err != nil {
-		t.Fatalf("GetByBlake3: %v", err)
-	}
-	foundAtConflictPath := false
-	for _, m := range matches {
-		if m.File.Path == preservedRel {
-			foundAtConflictPath = true
-			break
-		}
-	}
-	if !foundAtConflictPath {
-		t.Fatalf("prior blake3 not reachable at preserved path %s (matches=%+v)",
-			preservedRel, matches)
-	}
-
-	// peer_sync_state advanced (watermark moves on success even with
-	// conflicts — the conflicts are resolved, not unhandled).
-	initSelf, _ := f.initStore.GetSelfNode(ctx)
-	peerOnRecv, _ := f.recvStore.GetNodeByName(ctx, initSelf.Name)
-	state, err := f.recvStore.GetPeerSyncState(ctx, v.ID, peerOnRecv.ID)
-	if err != nil {
-		t.Fatalf("GetPeerSyncState: %v", err)
-	}
-	if !state.LastSharedRunID.Valid || state.LastSharedRunID.Int64 != rep.RunID {
-		t.Fatalf("watermark = %+v, want %d", state.LastSharedRunID, rep.RunID)
-	}
-
-	// Re-running sync immediately must produce zero conflicts: the
-	// receiver's new doc.md row is sourced from the initiator at the
-	// just-closed run, which is ≤ the watermark.
-	rep2, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{})
-	if err != nil {
-		t.Fatalf("second SyncNode: %v", err)
-	}
-	if rep2.Status != store.RunStatusSuccess {
-		t.Fatalf("second run status = %q", rep2.Status)
-	}
-	if len(rep2.NodeConflicts) != 0 {
-		t.Fatalf("second run still flags conflicts: %+v", rep2.NodeConflicts)
-	}
-}
-
-// countRecvConflictDirs returns how many run-<id>/ subdirectories exist
-// under the receiver volume's .squirrel-conflicts — the F27 regression
-// (unbounded copies) shows up as this climbing past 1.
-func countRecvConflictDirs(t *testing.T, f *nodeFixture) int {
-	t.Helper()
-	entries, err := os.ReadDir(filepath.Join(f.recvVol.Path, ConflictsDirName))
-	if err != nil {
-		if os.IsNotExist(err) {
-			return 0
-		}
-		t.Fatalf("read conflicts dir: %v", err)
-	}
-	return len(entries)
-}
-
-// TestNodeSyncContestedFreezeEndToEnd is the #158 acceptance across two
-// real nodes: a first conflict freezes the path and raises a badge on the
-// initiator too (not just the hub); a later divergent push is refused with
-// `contested` and mints no second copy; and an explicit resolve on the
-// receiver unfreezes so the next push flows.
-func TestNodeSyncContestedFreezeEndToEnd(t *testing.T) {
-	f := setupNodeFixture(t)
-	ctx := context.Background()
-
-	// Receiver holds a local-write doc.md; the initiator diverges.
-	v, err := f.recvStore.CreateVolume(ctx, f.recvVol.Name, f.recvVol.Path)
-	if err != nil {
-		t.Fatalf("seed receiver volume: %v", err)
-	}
-	markFolder(t, f.recvVol)
-	runID, err := f.recvStore.BeginIndexRun(ctx, v.ID, false)
-	if err != nil {
-		t.Fatalf("BeginIndexRun: %v", err)
-	}
-	_ = f.recvStore.FinishRun(ctx, runID, store.RunStatusSuccess, "", 1)
-	if err := os.WriteFile(filepath.Join(f.recvVol.Path, "doc.md"), []byte("recvr"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	receiverDigest := hashFile(t, filepath.Join(f.recvVol.Path, "doc.md"))
-	if err := f.recvStore.Upsert(ctx, store.FileRow{
-		VolumeID: v.ID, Path: "doc.md", Blake3: receiverDigest, SizeBytes: 5, MtimeNs: 50,
-		Status: store.StatusPresent, FirstSeenRunID: runID, LastSeenRunID: runID, IndexedAtNs: 50,
-	}, nil); err != nil {
-		t.Fatalf("seed receiver file row: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(f.initVol.Path, "doc.md"), []byte("initr"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	f.indexInitiator(t)
-
-	// Round 1: conflict. Initiator wins live; the loser is preserved once.
-	rep, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{})
-	if err != nil || len(rep.NodeConflicts) != 1 {
-		t.Fatalf("round 1: err=%v conflicts=%+v, want one conflict", err, rep.NodeConflicts)
-	}
-	if got := countRecvConflictDirs(t, f); got != 1 {
-		t.Fatalf("conflict dirs after round 1 = %d, want 1", got)
-	}
-	// The receiver froze the path...
-	if _, contested, _ := f.recvStore.IsPathContested(ctx, v.ID, "doc.md"); !contested {
-		t.Fatal("receiver did not freeze doc.md after the conflict")
-	}
-	// ...and the initiator raised its own local badge (F27: not only the hub).
-	initVolRow, err := f.initStore.GetVolumeByName(ctx, "pics")
-	if err != nil {
-		t.Fatalf("initiator GetVolumeByName: %v", err)
-	}
-	if _, contested, _ := f.initStore.IsPathContested(ctx, initVolRow.ID, "doc.md"); !contested {
-		t.Fatal("initiator did not raise a local contested marker")
-	}
-
-	// Round 2: the initiator pushes yet another divergent version. The
-	// freeze refuses it — NodeContested, no bytes delivered, no new copy.
-	if err := os.WriteFile(filepath.Join(f.initVol.Path, "doc.md"), []byte("third"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	f.indexInitiator(t)
-	rep2, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{})
-	if err != nil {
-		t.Fatalf("round 2 SyncNode: %v", err)
-	}
-	if len(rep2.NodeContested) != 1 || rep2.NodeContested[0].Path != "doc.md" {
-		t.Fatalf("round 2 NodeContested = %+v, want one doc.md entry", rep2.NodeContested)
-	}
-	if len(rep2.NodeConflicts) != 0 {
-		t.Fatalf("round 2 NodeConflicts = %+v, want none (frozen, not re-conflicted)", rep2.NodeConflicts)
-	}
-	if got := countRecvConflictDirs(t, f); got != 1 {
-		t.Fatalf("conflict dirs after round 2 = %d, want 1 (no second copy)", got)
-	}
-	// The receiver's live bytes are unchanged — the divergent push was refused.
-	if live, _ := os.ReadFile(filepath.Join(f.recvVol.Path, "doc.md")); string(live) != "initr" {
-		t.Fatalf("live content after refusal = %q, want unchanged 'initr'", live)
-	}
-
-	// Resolve on the receiver clears the freeze (the explicit human act).
-	cleared, err := f.recvStore.ClearContested(ctx, v.ID, "doc.md", "operator")
-	if err != nil || !cleared {
-		t.Fatalf("ClearContested = (%v, %v), want cleared", cleared, err)
-	}
-
-	// Round 3: with the freeze lifted, the initiator's pending edit flows
-	// through as an ordinary supersede.
-	rep3, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{})
-	if err != nil {
-		t.Fatalf("round 3 SyncNode: %v", err)
-	}
-	if len(rep3.NodeContested) != 0 || rep3.Status != store.RunStatusSuccess {
-		t.Fatalf("round 3 status=%q contested=%+v, want clean success", rep3.Status, rep3.NodeContested)
-	}
-	if live, _ := os.ReadFile(filepath.Join(f.recvVol.Path, "doc.md")); string(live) != "third" {
-		t.Fatalf("live content after resolve+sync = %q, want 'third'", live)
-	}
-}
-
-// TestNodeSyncContestedMirroredOnTransferFailure guards the observability
-// fix: the initiator must mirror a freeze into its own contested_paths
-// latch even when the transfer fails *after* /plan. The receiver already
-// pre-staged the loser and froze the path during /plan, so recording the
-// badge only on a successful close would hide it on the losing edge
-// exactly when a sync broke mid-flight (#158, F27). Both ways a transfer
-// fails are covered: the one upload failing (the run ends partial) and the
-// peer failing the whole transfer (the run aborts).
-func TestNodeSyncContestedMirroredOnTransferFailure(t *testing.T) {
-	t.Run("upload fails", func(t *testing.T) {
-		f := seedDivergedDoc(t)
-		f.refuseUploads(t, http.StatusConflict)
-		rep, err := SyncNode(context.Background(), f.initStore, f.initVol, f.node, Options{})
-		if err != nil || rep.Status != store.RunStatusPartial {
-			t.Fatalf("SyncNode = (%q, %v), want partial", rep.Status, err)
-		}
-		requireContestedLocally(t, f)
-	})
-	t.Run("peer fails the transfer", func(t *testing.T) {
-		f := seedDivergedDoc(t)
-		f.refuseUploads(t, http.StatusNotFound)
-		if _, err := SyncNode(context.Background(), f.initStore, f.initVol, f.node, Options{}); err == nil {
-			t.Fatal("SyncNode succeeded, want the transfer to fail")
-		}
-		requireContestedLocally(t, f)
-	})
-}
-
-// seedDivergedDoc leaves doc.md written locally on the receiver and
-// differently on the initiator, so /plan classifies it a conflict.
-func seedDivergedDoc(t *testing.T) *nodeFixture {
-	t.Helper()
-	f := setupNodeFixture(t)
-	ctx := context.Background()
-
-	// Receiver holds a local-write doc.md; the initiator diverges → conflict.
-	v, err := f.recvStore.CreateVolume(ctx, f.recvVol.Name, f.recvVol.Path)
-	if err != nil {
-		t.Fatalf("seed receiver volume: %v", err)
-	}
-	markFolder(t, f.recvVol)
-	runID, err := f.recvStore.BeginIndexRun(ctx, v.ID, false)
-	if err != nil {
-		t.Fatalf("BeginIndexRun: %v", err)
-	}
-	_ = f.recvStore.FinishRun(ctx, runID, store.RunStatusSuccess, "", 1)
-	if err := os.WriteFile(filepath.Join(f.recvVol.Path, "doc.md"), []byte("recvr"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	receiverDigest := hashFile(t, filepath.Join(f.recvVol.Path, "doc.md"))
-	if err := f.recvStore.Upsert(ctx, store.FileRow{
-		VolumeID: v.ID, Path: "doc.md", Blake3: receiverDigest, SizeBytes: 5, MtimeNs: 50,
-		Status: store.StatusPresent, FirstSeenRunID: runID, LastSeenRunID: runID, IndexedAtNs: 50,
-	}, nil); err != nil {
-		t.Fatalf("seed receiver file row: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(f.initVol.Path, "doc.md"), []byte("initr"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	f.indexInitiator(t)
-	return f
-}
-
-// requireContestedLocally asserts the initiator mirrored the freeze on
-// doc.md — the losing edge's badge / `squirrel conflicts` signal.
-func requireContestedLocally(t *testing.T, f *nodeFixture) {
-	t.Helper()
-	ctx := context.Background()
-	initVolRow, err := f.initStore.GetVolumeByName(ctx, "pics")
-	if err != nil {
-		t.Fatalf("initiator GetVolumeByName: %v", err)
-	}
-	if _, contested, err := f.initStore.IsPathContested(ctx, initVolRow.ID, "doc.md"); err != nil || !contested {
-		t.Fatalf("initiator IsPathContested = (%v, %v), want frozen after a post-plan failure", contested, err)
-	}
-}
-
-// refuseUploads points the node at a proxy that answers every content
-// upload with status and passes the rest of the protocol to the receiver.
-func (f *nodeFixture) refuseUploads(t *testing.T, status int) {
-	t.Helper()
-	receiver := f.server.Config.Handler
-	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		if req.Method == http.MethodPut {
-			http.Error(w, "refused by test", status)
-			return
-		}
-		receiver.ServeHTTP(w, req)
-	}))
-	t.Cleanup(front.Close)
-	endpoint, err := url.Parse(front.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.node.Endpoint = endpoint
-}
-
 // TestNodeSyncIdempotentRerun: a second sync of an unchanged volume
 // transfers nothing and has nothing to verify.
 func TestNodeSyncIdempotentRerun(t *testing.T) {
@@ -710,7 +338,7 @@ func TestVerifyReportsMismatch(t *testing.T) {
 	initSelf, _ := f.initStore.GetSelfNode(ctx)
 	client := newNodeClient(f.node)
 	begin, err := client.begin(ctx, syncproto.BeginRequest{
-		ProtocolVersion:   syncproto.ProtocolVersionFetch,
+		ProtocolVersion:   syncproto.ProtocolVersion,
 		Volume:            f.recvVol.Name,
 		InitiatorNodeName: initSelf.Name,
 		InitiatorRunID:    1,
@@ -765,7 +393,7 @@ func TestVolumeLockSerializesInFlightSyncs(t *testing.T) {
 	initSelf, _ := f.initStore.GetSelfNode(ctx)
 	client := newNodeClient(f.node)
 	begin, err := client.begin(ctx, syncproto.BeginRequest{
-		ProtocolVersion:   syncproto.ProtocolVersionFetch,
+		ProtocolVersion:   syncproto.ProtocolVersion,
 		Volume:            f.recvVol.Name,
 		InitiatorNodeName: initSelf.Name,
 		InitiatorRunID:    1,
@@ -781,7 +409,7 @@ func TestVolumeLockSerializesInFlightSyncs(t *testing.T) {
 	}()
 
 	_, err = client.begin(ctx, syncproto.BeginRequest{
-		ProtocolVersion:   syncproto.ProtocolVersionFetch,
+		ProtocolVersion:   syncproto.ProtocolVersion,
 		Volume:            f.recvVol.Name,
 		InitiatorNodeName: "another-sender",
 		InitiatorRunID:    2,
@@ -804,13 +432,9 @@ func TestPlanResponseContainsAllDispositions(t *testing.T) {
 	// Receiver-side: prepare three pre-existing rows under one
 	// volume, three dispositions ahead of /plan:
 	//   - "same.txt"      → same blake3 ⇒ already-correct
-	//   - "evolved.txt"   → different blake3 delivered by the
-	//                       initiator (its first-seen run is a
-	//                       peer-sync run correlated at ≤ the
-	//                       watermark) ⇒ supersede
+	//   - "evolved.txt"   → the version both agreed on ⇒ supersede
 	//   - "novel.txt"     → no receiver-side row ⇒ transfer
-	//   - "local.txt"     → different blake3, first seen by a local
-	//                       index run (no peer linkage) ⇒ conflict
+	//   - "local.txt"     → another version, and none agreed ⇒ conflict
 	v, err := f.recvStore.CreateVolume(ctx, f.recvVol.Name, f.recvVol.Path)
 	if err != nil {
 		t.Fatalf("seed receiver volume: %v", err)
@@ -826,17 +450,12 @@ func TestPlanResponseContainsAllDispositions(t *testing.T) {
 	}
 	// Receiver-side run that "supplied" the evolved row's prior
 	// content.
-	// Use BeginPeerSyncRun so the row carries the correlated
-	// initiator-run-id the planner needs to translate source_run_id
-	// (receiver-local) back into the initiator's id space.
 	const priorInitiatorRunID = 5
 	priorRun, err := f.recvStore.BeginPeerSyncRun(ctx, v.ID, peer.ID, priorInitiatorRunID, initSelf.Name)
 	if err != nil {
 		t.Fatalf("BeginPeerSyncRun: %v", err)
 	}
 	_ = f.recvStore.FinishRun(ctx, priorRun, store.RunStatusSuccess, "", 1)
-	// A receiver-local index run: rows first seen by it have no peer
-	// linkage, which is what makes local.txt a conflict.
 	localRun, err := f.recvStore.BeginIndexRun(ctx, v.ID, false)
 	if err != nil {
 		t.Fatalf("BeginIndexRun: %v", err)
@@ -854,14 +473,8 @@ func TestPlanResponseContainsAllDispositions(t *testing.T) {
 		}
 	}
 
-	// Materialise files on disk first, then record their real on-disk
-	// hash for the paths the pre-stage re-hashes (#76): evolved.txt
-	// (supersede) and local.txt (conflict) both get re-hashed before
-	// their bytes are moved, so their recorded digests must match what's
-	// on disk — a real receiver indexes its own content; a synthetic
-	// digest would look like out-of-band drift. same.txt is
-	// already-correct and never re-hashed, so a synthetic digest is
-	// fine.
+	// evolved.txt is hashed again before it is moved (#76), so its recorded
+	// digest has to be that of the file.
 	for _, p := range []string{"same.txt", "evolved.txt", "local.txt"} {
 		if err := os.WriteFile(filepath.Join(f.recvVol.Path, p), []byte("seed-"+p), 0o644); err != nil {
 			t.Fatal(err)
@@ -874,8 +487,6 @@ func TestPlanResponseContainsAllDispositions(t *testing.T) {
 	mustUpsert("evolved.txt", evolvedDigest, priorRun, &store.Provenance{NodeID: peer.ID, RunID: priorInitiatorRunID})
 	mustUpsert("local.txt", localDigest, localRun, nil)
 
-	// peer_sync_state watermark (in initiator-id space) high enough
-	// to cover the prior row's correlated id.
 	if err := f.recvStore.UpsertPeerSyncState(ctx, v.ID, peer.ID, priorInitiatorRunID+10); err != nil {
 		t.Fatalf("UpsertPeerSyncState: %v", err)
 	}
@@ -883,7 +494,7 @@ func TestPlanResponseContainsAllDispositions(t *testing.T) {
 	// Drive /begin + /plan directly via the client.
 	client := newNodeClient(f.node)
 	begin, err := client.begin(ctx, syncproto.BeginRequest{
-		ProtocolVersion:   syncproto.ProtocolVersionFetch,
+		ProtocolVersion:   syncproto.ProtocolVersion,
 		Volume:            f.recvVol.Name,
 		InitiatorNodeName: initSelf.Name,
 		InitiatorRunID:    100,
@@ -895,7 +506,7 @@ func TestPlanResponseContainsAllDispositions(t *testing.T) {
 		ReceiverRunID: begin.ReceiverRunID,
 		Entries: []syncproto.IndexEntry{
 			{Path: "same.txt", Blake3Hex: hexDigest(0xAA), SizeBytes: 1, MtimeNs: 1},
-			{Path: "evolved.txt", Blake3Hex: hexDigest(0xCD), SizeBytes: 1, MtimeNs: 1},
+			{Path: "evolved.txt", Blake3Hex: hexDigest(0xCD), SizeBytes: 2, MtimeNs: 2, Agreed: hex.EncodeToString(evolvedDigest)},
 			{Path: "novel.txt", Blake3Hex: hexDigest(0xEF), SizeBytes: 1, MtimeNs: 1},
 			{Path: "local.txt", Blake3Hex: hexDigest(0xDE), SizeBytes: 1, MtimeNs: 1},
 		},
@@ -925,11 +536,10 @@ func TestPlanResponseContainsAllDispositions(t *testing.T) {
 			t.Fatalf("disposition[%s] = %q, want %q (full: %+v)", path, got[path], w, got)
 		}
 	}
-	if len(plan.Conflicts) != 1 || plan.Conflicts[0].Path != "local.txt" {
-		t.Fatalf("conflicts = %+v, want one for local.txt", plan.Conflicts)
-	}
-	if plan.Conflicts[0].PreservedAtPath == "" {
-		t.Fatalf("conflict missing PreservedAtPath: %+v", plan.Conflicts[0])
+	conflict := plan.Dispositions[3]
+	if len(plan.Dispositions) != 5 || conflict.KeptAs == "" || plan.Dispositions[4].Path != conflict.KeptAs ||
+		plan.Dispositions[4].Disposition != syncproto.DispositionTransfer {
+		t.Fatalf("plan = %+v, want local.txt to be sent under another name", plan.Dispositions)
 	}
 
 	// Supersede side-effect: prior bytes moved into history dir.
@@ -937,202 +547,8 @@ func TestPlanResponseContainsAllDispositions(t *testing.T) {
 	if len(matches) == 0 {
 		t.Fatalf("evolved.txt prior bytes were not pre-moved")
 	}
-	// Conflict side-effect: local.txt prior bytes moved into the
-	// conflicts dir; the original path is empty so the upload could
-	// deliver the initiator's bytes there. Index reflects both rows.
-	confMatches, _ := filepath.Glob(filepath.Join(f.recvVol.Path, agent.ConflictsDirName, "run-*", "local.txt"))
-	if len(confMatches) == 0 {
-		t.Fatalf("local.txt prior bytes were not moved to %s/run-N/", agent.ConflictsDirName)
-	}
-	if _, err := os.Stat(filepath.Join(f.recvVol.Path, "local.txt")); !os.IsNotExist(err) {
-		t.Fatalf("local.txt still present at original path after conflict pre-stage: %v", err)
-	}
-	conflictRow, err := f.recvStore.GetByPath(ctx, v.ID, plan.Conflicts[0].PreservedAtPath)
-	if err != nil {
-		t.Fatalf("GetByPath %s: %v", plan.Conflicts[0].PreservedAtPath, err)
-	}
-	if hex.EncodeToString(conflictRow.Blake3) != hex.EncodeToString(localDigest) {
-		t.Fatalf("conflict-path row blake3 = %x, want the prior on-disk digest %x", conflictRow.Blake3, localDigest)
-	}
-}
-
-// TestNodeSyncEndToEndConflictAfterAgentSideIndex walks the full
-// acceptance scenario from #22: initiator → sync round 1 (blake3 X) →
-// agent-side `squirrel index` after the file is edited locally on
-// the receiver (blake3 Y, local-write provenance) → initiator
-// re-syncs with a third version (blake3 Z), expecting Z to land
-// live, Y preserved under .squirrel-conflicts/run-<id>/, and X
-// reachable in the receiver's `.squirrel-history/` from round 1.
-func TestNodeSyncEndToEndConflictAfterAgentSideIndex(t *testing.T) {
-	f := setupNodeFixture(t)
-	ctx := context.Background()
-	target := filepath.Join(f.initVol.Path, "doc.md")
-
-	// Round 1: initiator writes X, receiver gets X via sync.
-	if err := os.WriteFile(target, []byte("version-X"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	f.indexInitiator(t)
-	rep1, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{})
-	if err != nil {
-		t.Fatalf("round 1 SyncNode: %v", err)
-	}
-	if rep1.Status != store.RunStatusSuccess || len(rep1.NodeConflicts) != 0 {
-		t.Fatalf("round 1 unexpected: status=%q conflicts=%+v", rep1.Status, rep1.NodeConflicts)
-	}
-
-	// Receiver's web-app / operator edits the file in-place to Y and
-	// runs `squirrel index` on the receiver host. The agent and CLI
-	// share the same DB file in this scenario, so the local index
-	// run writes through the receiver's store and the resulting row
-	// has source_node_id NULL (local write).
-	if err := os.WriteFile(filepath.Join(f.recvVol.Path, "doc.md"), []byte("version-Y-local"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := index.Index(ctx, f.recvStore, f.recvVol.Path,
-		index.Options{Name: f.recvVol.Name}); err != nil {
-		t.Fatalf("agent-side index: %v", err)
-	}
-	v, err := f.recvStore.GetVolumeByName(ctx, f.recvVol.Name)
-	if err != nil {
-		t.Fatalf("GetVolumeByName: %v", err)
-	}
-	beforeRound2, err := f.recvStore.GetByPath(ctx, v.ID, "doc.md")
-	if err != nil {
-		t.Fatalf("GetByPath before round 2: %v", err)
-	}
-	if beforeRound2.OriginNodeID.Valid {
-		t.Fatalf("post-index row has source_node_id %d; want NULL (local write)",
-			beforeRound2.OriginNodeID.Int64)
-	}
-
-	// Round 2: initiator writes Z and re-syncs. The receiver's row
-	// for doc.md is a local-write so the planner classifies the
-	// path as conflict. Resolution preserves Y at the conflict path
-	// and lands Z live.
-	if err := os.WriteFile(target, []byte("version-Z-from-init"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	f.indexInitiator(t)
-	rep2, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{})
-	if err != nil {
-		t.Fatalf("round 2 SyncNode: %v", err)
-	}
-	if rep2.Status != store.RunStatusSuccess {
-		t.Fatalf("round 2 status = %q, want success", rep2.Status)
-	}
-	if len(rep2.NodeConflicts) != 1 {
-		t.Fatalf("round 2 NodeConflicts = %+v, want one entry", rep2.NodeConflicts)
-	}
-	conflict := rep2.NodeConflicts[0]
-	if conflict.Reason != "local write on receiver" {
-		t.Fatalf("conflict reason = %q, want 'local write on receiver'", conflict.Reason)
-	}
-	if conflict.PreservedAtPath == "" {
-		t.Fatalf("PreservedAtPath is empty")
-	}
-
-	// Live disk content is Z; preserved content is Y.
-	live, err := os.ReadFile(filepath.Join(f.recvVol.Path, "doc.md"))
-	if err != nil {
-		t.Fatalf("read live: %v", err)
-	}
-	if string(live) != "version-Z-from-init" {
-		t.Fatalf("live content = %q, want version-Z-from-init", live)
-	}
-	preserved, err := os.ReadFile(filepath.Join(f.recvVol.Path, conflict.PreservedAtPath))
-	if err != nil {
-		t.Fatalf("read preserved: %v", err)
-	}
-	if string(preserved) != "version-Y-local" {
-		t.Fatalf("preserved content = %q, want version-Y-local", preserved)
-	}
-
-	// Conflict count surfaces in the receiver's runs row via the
-	// path-prefix query that backs `squirrel runs`.
-	counts, err := f.recvStore.CountFilesFirstSeenByRunWithPathPrefix(ctx,
-		[]int64{rep2.NodeReceiverRunID}, ConflictsDirName)
-	if err != nil {
-		t.Fatalf("CountFilesFirstSeenByRunWithPathPrefix: %v", err)
-	}
-	if counts[rep2.NodeReceiverRunID] != 1 {
-		t.Fatalf("conflict count for receiver run = %d, want 1", counts[rep2.NodeReceiverRunID])
-	}
-}
-
-// TestNodeSyncConflictWhenPriorRowFromDifferentPeer covers the
-// "sourced from a different peer" branch of dispositionForExisting:
-// the receiver has a `present` row whose provenance points to a peer
-// other than the current initiator, so the planner refuses to treat
-// the diff as supersede and resolves it as a conflict instead.
-func TestNodeSyncConflictWhenPriorRowFromDifferentPeer(t *testing.T) {
-	f := setupNodeFixture(t)
-	ctx := context.Background()
-
-	// Seed receiver state: volume + a third-party peer row + an
-	// already-completed peer-sync run attributing the prior content
-	// to that other peer.
-	v, err := f.recvStore.CreateVolume(ctx, f.recvVol.Name, f.recvVol.Path)
-	if err != nil {
-		t.Fatalf("seed volume: %v", err)
-	}
-	otherPeer, err := f.recvStore.CreateNode(ctx, "third-party", "peer://third-party")
-	if err != nil {
-		t.Fatalf("seed third-party peer: %v", err)
-	}
-	priorRun, err := f.recvStore.BeginPeerSyncRun(ctx, v.ID, otherPeer.ID, 7, "third-party")
-	if err != nil {
-		t.Fatalf("BeginPeerSyncRun: %v", err)
-	}
-	_ = f.recvStore.FinishRun(ctx, priorRun, store.RunStatusSuccess, "", 1)
-	// Write the bytes first and record their real digest: the conflict
-	// pre-stage re-hashes before moving, and a synthetic digest would
-	// look like out-of-band drift (which deliberately drops the prior
-	// origin). The recorded origin is the third party's own coordinate
-	// (its node row + a run id in *its* run space), carried verbatim.
-	if err := os.WriteFile(filepath.Join(f.recvVol.Path, "shared.md"), []byte("from-third-party"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	priorDigest := hashFile(t, filepath.Join(f.recvVol.Path, "shared.md"))
-	if err := f.recvStore.Upsert(ctx, store.FileRow{
-		VolumeID: v.ID, Path: "shared.md", Blake3: priorDigest,
-		SizeBytes: int64(len("from-third-party")), MtimeNs: 1, Status: store.StatusPresent,
-		FirstSeenRunID: priorRun, LastSeenRunID: priorRun, IndexedAtNs: 1,
-	}, &store.Provenance{NodeID: otherPeer.ID, RunID: 7}); err != nil {
-		t.Fatalf("seed third-party row: %v", err)
-	}
-
-	// Initiator writes a *different* blake3.
-	if err := os.WriteFile(filepath.Join(f.initVol.Path, "shared.md"), []byte("from-our-initiator"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	f.indexInitiator(t)
-
-	rep, err := SyncNode(ctx, f.initStore, f.initVol, f.node, Options{})
-	if err != nil {
-		t.Fatalf("SyncNode: %v", err)
-	}
-	if rep.Status != store.RunStatusSuccess {
-		t.Fatalf("status = %q, want success", rep.Status)
-	}
-	if len(rep.NodeConflicts) != 1 {
-		t.Fatalf("NodeConflicts = %+v, want one entry", rep.NodeConflicts)
-	}
-	if rep.NodeConflicts[0].Reason != "sourced from a different peer" {
-		t.Fatalf("reason = %q, want 'sourced from a different peer'", rep.NodeConflicts[0].Reason)
-	}
-
-	// The third-party-sourced row's provenance survives onto the
-	// conflict-path row (preserves attribution; the v1 design is
-	// emphatic that conflict resolution must not silently rewrite
-	// "who wrote this" history).
-	preservedRow, err := f.recvStore.GetByPath(ctx, v.ID, rep.NodeConflicts[0].PreservedAtPath)
-	if err != nil {
-		t.Fatalf("GetByPath %s: %v", rep.NodeConflicts[0].PreservedAtPath, err)
-	}
-	if !preservedRow.OriginNodeID.Valid || preservedRow.OriginNodeID.Int64 != otherPeer.ID {
-		t.Fatalf("preserved row source_node_id = %+v, want %d (third-party)",
-			preservedRow.OriginNodeID, otherPeer.ID)
+	if got, err := os.ReadFile(filepath.Join(f.recvVol.Path, "local.txt")); err != nil || string(got) != "seed-local.txt" {
+		t.Fatalf("local.txt = (%q, %v), want the receiver's version in its place", got, err)
 	}
 }
 
@@ -1195,92 +611,6 @@ func TestPlanEntriesSkipsReservedDirs(t *testing.T) {
 	}
 }
 
-// TestBeginPendingWarningsSurfaceDrift drives the issue #17
-// acceptance path: the receiver reads every file after an out-of-band
-// file modification, then a subsequent /v1/sync/begin returns a
-// PendingWarnings line. Exercised via the nodeClient directly so the
-// agent→syncproto→client→Report propagation is pinned on its own.
-func TestBeginPendingWarningsSurfaceDrift(t *testing.T) {
-	f := setupNodeFixture(t)
-	ctx := context.Background()
-
-	// Seed a present row on the receiver attributed to the initiator.
-	v, err := f.recvStore.CreateVolume(ctx, f.recvVol.Name, f.recvVol.Path)
-	if err != nil {
-		t.Fatalf("CreateVolume: %v", err)
-	}
-	initSelf, _ := f.initStore.GetSelfNode(ctx)
-	peer, err := f.recvStore.CreateNode(ctx, initSelf.Name, "peer://"+initSelf.Name)
-	if err != nil {
-		t.Fatalf("seed peer node: %v", err)
-	}
-	priorRun, err := f.recvStore.BeginPeerSyncRun(ctx, v.ID, peer.ID, 5, initSelf.Name)
-	if err != nil {
-		t.Fatalf("BeginPeerSyncRun: %v", err)
-	}
-	_ = f.recvStore.FinishRun(ctx, priorRun, store.RunStatusSuccess, "", 1)
-	if err := f.recvStore.Upsert(ctx, store.FileRow{
-		VolumeID: v.ID, Path: "doc.md", Blake3: bytesDigest(0x11),
-		SizeBytes: 8, MtimeNs: 1, Status: store.StatusPresent,
-		FirstSeenRunID: priorRun, LastSeenRunID: priorRun, IndexedAtNs: 1,
-	}, &store.Provenance{NodeID: peer.ID, RunID: priorRun}); err != nil {
-		t.Fatalf("seed receiver row: %v", err)
-	}
-	// peer_sync_state must exist so the audit-since watermark is set;
-	// it doesn't matter what the last_shared_run_id is here.
-	if err := f.recvStore.UpsertPeerSyncState(ctx, v.ID, peer.ID, 5); err != nil {
-		t.Fatalf("UpsertPeerSyncState: %v", err)
-	}
-
-	// Drift: the file is modified out-of-band on disk, then a full index
-	// catches it. The index.Index call supersedes the prior
-	// row and inserts a new present row, counted as 1 modified.
-	if err := os.WriteFile(filepath.Join(f.recvVol.Path, "doc.md"), []byte("drifted"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	rep, err := index.Index(ctx, f.recvStore, f.recvVol.Path, index.Options{
-		Name: f.recvVol.Name,
-	})
-	if err != nil {
-		t.Fatalf("receiver index: %v", err)
-	}
-	if rep.Modified != 1 {
-		t.Fatalf("modified count = %d, want 1", rep.Modified)
-	}
-	indexRunID := rep.RunID
-
-	// New /begin call surfaces the drift via PendingWarnings.
-	client := newNodeClient(f.node)
-	resp, err := client.begin(ctx, syncproto.BeginRequest{
-		ProtocolVersion:   syncproto.ProtocolVersionFetch,
-		Volume:            f.recvVol.Name,
-		InitiatorNodeName: initSelf.Name,
-		InitiatorRunID:    99,
-	})
-	if err != nil {
-		t.Fatalf("/begin: %v", err)
-	}
-	t.Cleanup(func() {
-		_ = client.close(ctx, syncproto.CloseRequest{
-			ReceiverRunID: resp.ReceiverRunID,
-			Status:        store.RunStatusFailed,
-		})
-	})
-	if len(resp.PendingWarnings) == 0 {
-		t.Fatalf("PendingWarnings empty; want one line for the drifted doc.md")
-	}
-	wantSubstr := fmt.Sprintf("index run %d on volume %s", indexRunID, f.recvVol.Name)
-	if !strings.Contains(resp.PendingWarnings[0], wantSubstr) {
-		t.Fatalf("PendingWarnings[0] = %q, want substring %q", resp.PendingWarnings[0], wantSubstr)
-	}
-	if !strings.Contains(resp.PendingWarnings[0], "1 modified") {
-		t.Fatalf("PendingWarnings[0] = %q, want '1 modified'", resp.PendingWarnings[0])
-	}
-	if !strings.Contains(resp.PendingWarnings[0], "0 missing") {
-		t.Fatalf("PendingWarnings[0] = %q, want '0 missing' (only a modification, no deletion)", resp.PendingWarnings[0])
-	}
-}
-
 // TestBeginPendingWarningsSurfaceMissing covers the other half of
 // drift: a file vanishes from disk between syncs, a full index marks it
 // missing via the schema's MarkMissing flip, and the next handshake
@@ -1339,7 +669,7 @@ func TestBeginPendingWarningsSurfaceMissing(t *testing.T) {
 
 	client := newNodeClient(f.node)
 	resp, err := client.begin(ctx, syncproto.BeginRequest{
-		ProtocolVersion:   syncproto.ProtocolVersionFetch,
+		ProtocolVersion:   syncproto.ProtocolVersion,
 		Volume:            f.recvVol.Name,
 		InitiatorNodeName: initSelf.Name,
 		InitiatorRunID:    101,
@@ -1410,7 +740,7 @@ func TestBeginPendingWarningsEmptyAfterWatermark(t *testing.T) {
 
 	client := newNodeClient(f.node)
 	resp, err := client.begin(ctx, syncproto.BeginRequest{
-		ProtocolVersion:   syncproto.ProtocolVersionFetch,
+		ProtocolVersion:   syncproto.ProtocolVersion,
 		Volume:            f.recvVol.Name,
 		InitiatorNodeName: initSelf.Name,
 		InitiatorRunID:    200,
@@ -1580,7 +910,7 @@ func TestPlanCopyFromExistingDirectAPI(t *testing.T) {
 	initSelf, _ := f.initStore.GetSelfNode(ctx)
 	client := newNodeClient(f.node)
 	begin, err := client.begin(ctx, syncproto.BeginRequest{
-		ProtocolVersion:   syncproto.ProtocolVersionFetch,
+		ProtocolVersion:   syncproto.ProtocolVersion,
 		Volume:            f.recvVol.Name,
 		InitiatorNodeName: initSelf.Name,
 		InitiatorRunID:    1,
@@ -1647,9 +977,7 @@ func TestPlanCopyFromExistingDirectAPI(t *testing.T) {
 // TestPlanSupersedeWinsOverDedup proves the classifier consults the
 // by-path lookup before the blake3-wide lookup: an existing live row
 // at the target path takes precedence (Supersede or Conflict) even if
-// the requested blake3 also lives at another path. Without this
-// ordering, the dedup branch would paper over real content
-// divergences the provenance check should surface.
+// the requested blake3 also lives at another path.
 func TestPlanSupersedeWinsOverDedup(t *testing.T) {
 	f := setupNodeFixture(t)
 	ctx := context.Background()
@@ -1675,10 +1003,6 @@ func TestPlanSupersedeWinsOverDedup(t *testing.T) {
 		t.Fatalf("GetOrCreateVolume: %v", err)
 	}
 
-	// Stand up the peer-side bookkeeping the supersede branch needs:
-	// a peer node row, a runs row attributed to it, a peer_sync_state
-	// watermark that puts the target row's provenance "at or before"
-	// the shared watermark.
 	initSelf, _ := f.initStore.GetSelfNode(ctx)
 	peer, err := f.recvStore.GetOrCreatePeerNode(ctx, initSelf.Name, "peer://"+initSelf.Name, false)
 	if err != nil {
@@ -1711,7 +1035,7 @@ func TestPlanSupersedeWinsOverDedup(t *testing.T) {
 
 	client := newNodeClient(f.node)
 	begin, err := client.begin(ctx, syncproto.BeginRequest{
-		ProtocolVersion:   syncproto.ProtocolVersionFetch,
+		ProtocolVersion:   syncproto.ProtocolVersion,
 		Volume:            f.recvVol.Name,
 		InitiatorNodeName: initSelf.Name,
 		InitiatorRunID:    99,
@@ -1729,14 +1053,14 @@ func TestPlanSupersedeWinsOverDedup(t *testing.T) {
 	plan, err := client.plan(ctx, syncproto.PlanRequest{
 		ReceiverRunID: begin.ReceiverRunID,
 		Entries: []syncproto.IndexEntry{
-			{Path: "target.jpg", Blake3Hex: hex.EncodeToString(digestSource), SizeBytes: int64(len(bodySource)), MtimeNs: 1},
+			{Path: "target.jpg", Blake3Hex: hex.EncodeToString(digestSource), SizeBytes: int64(len(bodySource)), MtimeNs: 1, Agreed: hex.EncodeToString(digestTarget)},
 		},
 	})
 	if err != nil {
 		t.Fatalf("/plan: %v", err)
 	}
 	if d := plan.Dispositions[0]; d.Disposition != syncproto.DispositionSupersede {
-		t.Fatalf("Disposition = %q, want %q (provenance check beats dedup)", d.Disposition, syncproto.DispositionSupersede)
+		t.Fatalf("Disposition = %q, want %q (the path comes first)", d.Disposition, syncproto.DispositionSupersede)
 	}
 	if plan.Dispositions[0].CopyFromPath != "" {
 		t.Fatalf("CopyFromPath = %q, want empty (no dedup for non-missing path)", plan.Dispositions[0].CopyFromPath)

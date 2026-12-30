@@ -25,7 +25,7 @@ const DefaultConfigCheckInterval = time.Minute
 // against the digest config.Load computed for the bytes the agent is
 // running; on a difference it reloads what it can and latches what it
 // cannot, so every squirrel surface renders the remainder (ux-principle 4's
-// latch shape, the one `verify` alarms and contested paths already use).
+// latch shape, the one `verify` alarms already use).
 //
 // Content, not mtime: a rewrite producing identical bytes — a `touch`, an
 // editor saving an unmodified buffer, a configuration-management tool

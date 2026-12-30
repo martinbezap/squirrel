@@ -2703,7 +2703,8 @@ func migrateV37ToV38(ctx context.Context, db *sql.DB) error {
 
 // migrateV38ToV39 adds agreed_files: per peer and volume, the version of each
 // path which this machine and the peer last both had, or that the path is
-// deleted.
+// deleted. It drops contested_paths: a conflict now keeps both files under names
+// of their own and blocks no path. runs_audit keeps the record of earlier ones.
 func migrateV38ToV39(ctx context.Context, db *sql.DB) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -2711,15 +2712,20 @@ func migrateV38ToV39(ctx context.Context, db *sql.DB) error {
 	}
 	defer tx.Rollback()
 
-	if _, err := tx.ExecContext(ctx, `CREATE TABLE agreed_files (
+	for _, change := range []string{
+		`DROP TABLE IF EXISTS contested_paths`,
+		`CREATE TABLE agreed_files (
 	peer_node_id INTEGER NOT NULL REFERENCES nodes(id),
 	volume_id    INTEGER NOT NULL REFERENCES volumes(id),
 	path         TEXT    NOT NULL,
 	blake3       BLOB    NOT NULL CHECK (length(blake3) = 32),
 	deleted      INTEGER NOT NULL CHECK (deleted IN (0, 1)),
 	PRIMARY KEY (peer_node_id, volume_id, path)
-) STRICT, WITHOUT ROWID`); err != nil {
-		return fmt.Errorf("migrate to schema v39: %w", err)
+) STRICT, WITHOUT ROWID`,
+	} {
+		if _, err := tx.ExecContext(ctx, change); err != nil {
+			return fmt.Errorf("migrate to schema v39: %w", err)
+		}
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO schema_version (version) VALUES (39)`); err != nil {
 		return fmt.Errorf("record schema v39: %w", err)

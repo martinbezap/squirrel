@@ -150,27 +150,7 @@ func printSyncReport(w io.Writer, rep sync.Report, runErr error, reverse bool) {
 		}
 	}
 	printFetch(w, rep)
-	for _, p := range rep.NodeBehind {
-		fmt.Fprintf(w, "  behind %[1]s: %[2]s had this version before and kept what it has there now — look at both; to take %[2]s's, move yours out of the folder, copy it here, run `squirrel index %[3]s` and sync again\n", p, rep.Destination, rep.Volume)
-	}
-	for _, c := range rep.NodeConflicts {
-		fmt.Fprintf(w, "  conflict %s: %s — was %s, now %s\n",
-			c.Path, c.Reason, c.ReceiverBlake3Hex, c.InitiatorBlake3Hex)
-		if c.PreservedAtPath != "" {
-			fmt.Fprintf(w, "    preserved at %s:%s\n", rep.Destination, c.PreservedAtPath)
-		}
-	}
-	for _, c := range rep.NodeContested {
-		fmt.Fprintf(w, "  contested %s: frozen by a prior conflict — bytes refused, not delivered\n", c.Path)
-		if c.PreservedAtPath != "" {
-			fmt.Fprintf(w, "    versions live %s, preserved %s at %s:%s\n",
-				c.LiveBlake3Hex, c.PreservedBlake3Hex, rep.Destination, c.PreservedAtPath)
-		}
-		// Quote the args: a contested path may contain whitespace
-		// (validateRelPath allows it), which would otherwise split into
-		// several shell words when the operator copy-pastes the hint.
-		fmt.Fprintf(w, "    resolve on %s with: squirrel conflicts resolve %q %q, then sync again here\n", rep.Destination, rep.Volume, c.Path)
-	}
+	printVersions(w, rep)
 	for _, ff := range r.FailedFiles {
 		// Some errors belong to the whole transfer and have no Object.
 		// Render those as a bare "error: ..." rather than "error : ...".
@@ -206,23 +186,48 @@ func printFetch(w io.Writer, rep sync.Report) {
 	if f.Stopped != "" {
 		fmt.Fprintf(w, "  fetch stopped: %s; the next sync goes on\n", f.Stopped)
 	}
-	if len(f.Taken)+len(f.Left)+len(f.Failed) == 0 {
+	if f.Unlisted != "" {
+		fmt.Fprintf(w, "    not listed yet: %s — run `squirrel index %s` before you delete or rename a fetched file, or it comes back\n", f.Unlisted, rep.Volume)
+	}
+	if len(f.Taken)+len(f.Replaced)+len(f.Left)+len(f.Failed) == 0 {
 		return
 	}
-	fmt.Fprintf(w, "  fetched=%d bytes=%d left=%d failed=%d\n", len(f.Taken), f.Bytes, len(f.Left), len(f.Failed))
+	fmt.Fprintf(w, "  fetched=%d replaced=%d bytes=%d left=%d failed=%d\n", len(f.Taken), len(f.Replaced), f.Bytes, len(f.Left), len(f.Failed))
 	if f.DryRun {
 		for _, p := range f.Taken[:min(len(f.Taken), maxFetchLines)] {
 			fmt.Fprintf(w, "    would fetch %s\n", p)
 		}
+		for _, p := range f.Replaced[:min(len(f.Replaced), maxFetchLines)] {
+			fmt.Fprintf(w, "    would replace %s with the later version\n", p)
+		}
 	}
-	if f.Unlisted != "" {
-		fmt.Fprintf(w, "    not listed yet: %s — run `squirrel index %s` before you delete or rename a fetched file, or it comes back\n", f.Unlisted, rep.Volume)
+	for _, kept := range f.Kept[:min(len(f.Kept), maxFetchLines)] {
+		fmt.Fprintf(w, "    the replaced version stays at %s: %s\n", kept.Object, kept.Message)
 	}
 	for _, left := range f.Left[:min(len(f.Left), maxFetchLines)] {
 		fmt.Fprintf(w, "    left on %s %s: %s\n", rep.Destination, left.Object, left.Message)
 	}
 	for _, failed := range f.Failed[:min(len(f.Failed), maxFetchLines)] {
 		fmt.Fprintf(w, "    not fetched %s: %s\n", cmp.Or(failed.Object, "from "+rep.Destination), failed.Message)
+	}
+}
+
+// printVersions renders the files of which the other machine has a version that
+// this one lacks.
+func printVersions(w io.Writer, rep sync.Report) {
+	for _, p := range rep.NodeBehind {
+		fmt.Fprintf(w, "  behind %s: %s has a later version, which the next sync brings\n", p, rep.Destination)
+	}
+	for _, c := range rep.NodeConflicts {
+		fmt.Fprintf(w, "  conflict %s: edited here and on another machine, both versions are kept\n", c.Path)
+		switch {
+		case rep.Fetch.DryRun:
+			fmt.Fprintf(w, "    this machine's version would become %s\n", c.KeptAs)
+		case c.Renamed:
+			fmt.Fprintf(w, "    this machine's version is now %s, and the next sync brings the other one\n", c.KeptAs)
+		default:
+			fmt.Fprintf(w, "    this machine's version stays at its name for now: %s\n", c.Why)
+		}
 	}
 }
 

@@ -35,21 +35,15 @@ type SyncRunner func(ctx context.Context, vol *config.Volume, destName string) S
 
 // SyncRunReport is the SyncRunner result surfaced to the scheduler.
 // Kept minimal — anything richer belongs in the runs table the CLI
-// inspects via `squirrel runs`, not on the agent's hot path. Conflicts
-// and Contested carry the peer-sync divergence counts so the scheduler
-// logs a conflict signal on the initiating machine, not only the hub
-// (#158, F27): Conflicts is how many paths this run resolved by
-// preserving the loser and landing this node's bytes live, Contested how
-// many the receiver refused because a prior freeze still stands. Fetched is how
-// many new files a sync with a machine brought here, and Incomplete is why such
-// a sync ended partial although every upload arrived, empty where neither
-// applies.
+// inspects via `squirrel runs`, not on the agent's hot path. Fetched is how many
+// new files and later versions a sync with a machine brought here, Conflicts how
+// many files were edited on both, and Incomplete is why such a sync ended partial
+// although every upload arrived, empty where it didn't.
 type SyncRunReport struct {
 	RunID     int64
 	Status    string
 	Err       error
 	Conflicts int
-	Contested int
 	Fetched   int
 
 	Incomplete string

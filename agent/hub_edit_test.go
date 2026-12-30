@@ -4,11 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -16,6 +14,7 @@ import (
 	"github.com/zeebo/blake3"
 
 	"github.com/mbertschler/squirrel/store"
+	squirrelsync "github.com/mbertschler/squirrel/sync"
 	"github.com/mbertschler/squirrel/syncproto"
 )
 
@@ -78,109 +77,57 @@ func (p *droppedPair) requireSenders(t *testing.T, rel, content string) {
 	}
 }
 
-// keptCopies returns what the hub's conflicts folder holds, by the path below
-// its run folder, after asserting that each copy is listed with its content.
-func (p *droppedPair) keptCopies(t *testing.T) map[string]string {
-	t.Helper()
-	out := map[string]string{}
-	root := filepath.Join(p.hubVol.Path, ConflictsDirName)
-	err := filepath.WalkDir(root, func(abs string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		content, err := os.ReadFile(abs)
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(p.hubVol.Path, abs)
-		if err != nil {
-			return err
-		}
-		rel = filepath.ToSlash(rel)
-		row, err := p.hub.GetByPath(context.Background(), p.hubVolumeID(t), rel)
-		sum := blake3.Sum256(content)
-		if err != nil || !bytesEqual(row.Blake3, sum[:]) {
-			t.Errorf("the copy %s is listed as (%x, %v), want %x", rel, row.Blake3, err, sum)
-		}
-		_, below, _ := strings.Cut(strings.TrimPrefix(rel, ConflictsDirName+"/"), "/")
-		out[below] = string(content)
-		return nil
-	})
-	if err != nil && !os.IsNotExist(err) {
-		t.Fatal(err)
-	}
-	return out
-}
-
-func (p *droppedPair) requireKept(t *testing.T, want ...string) {
-	t.Helper()
-	got := make([]string, 0, len(want))
-	for _, content := range p.keptCopies(t) {
-		got = append(got, content)
-	}
-	slices.Sort(got)
-	slices.Sort(want)
-	if !slices.Equal(got, want) {
-		t.Errorf("the kept copies hold %q, want %q", got, want)
-	}
-}
-
-// requireNamed asserts that `squirrel conflicts` on the hub names exactly the
-// paths, each with a preserved copy which is there.
-func (p *droppedPair) requireNamed(t *testing.T, paths ...string) {
-	t.Helper()
-	latches, err := p.hub.ListContestedPaths(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	var named []string
-	for _, c := range latches {
-		named = append(named, c.Path)
-		if _, err := os.Stat(filepath.Join(p.hubVol.Path, c.PreservedAtPath)); c.PreservedAtPath == "" || err != nil {
-			t.Errorf("%s names its copy at %q (%v)", c.Path, c.PreservedAtPath, err)
-		}
-	}
-	if !slices.Equal(named, paths) {
-		t.Errorf("contested = %q, want %q", named, paths)
-	}
-}
-
 func (p *droppedPair) requireHubDigests(t *testing.T) {
 	t.Helper()
 	(&preStageFixture{store: p.hub, volID: p.hubVolumeID(t)}).requireDigestsKnown(t)
 }
 
-// TestHubEditOfAnArrivedFileIsKept pins that a file edited on the hub before
-// the sync which brought it ends is kept as a conflict when verify has the
-// sender send it again.
+// requireRefused requires that the hub's file at rel stayed, is listed, and that
+// the sync says so.
+func (p *droppedPair) requireRefused(t *testing.T, rep squirrelsync.Report, err error, rel string) {
+	t.Helper()
+	if err != nil || rep.Status != store.RunStatusPartial {
+		t.Errorf("sync = (%s, %v), want partial", rep.Status, err)
+	}
+	if failed := failedObjects(rep); !slices.Equal(failed, []string{rel}) {
+		t.Errorf("failed = %q, want %s alone", failed, rel)
+	}
+	p.requireSenders(t, rel, hubWork)
+	p.requireHubDigests(t)
+}
+
+// TestHubEditOfAnArrivedFileIsKept: a file edited on the hub before the sync which
+// brought it ends stays when verify has the sender send it again, and the next
+// sync brings the edit.
 func TestHubEditOfAnArrivedFileIsKept(t *testing.T) {
 	p := newDroppedPair(t)
 	p.edit(t, firstVersion)
 	p.onHub(atVerify, p.hubWrites(t, droppedPath, hubWork))
 
-	p.pushOK(t)
+	rep, err := p.push()
 
-	p.requireSenders(t, droppedPath, firstVersion)
-	p.requireKept(t, hubWork)
-	p.requireNamed(t, droppedPath)
-	p.requireHubDigests(t)
+	p.requireRefused(t, rep, err, droppedPath)
+	p.pushOK(t)
+	requireContent(t, filepath.Join(p.laptopVol.Path, droppedPath), hubWork)
 }
 
-// TestFileSavedBeforeItsUploadArrivesIsKept pins the same for a file which
-// someone saves at a destination between the plan and the upload.
+// TestFileSavedBeforeItsUploadArrivesIsKept is the same for a file which someone
+// saves at a destination between the plan and the upload. The next sync keeps
+// both versions.
 func TestFileSavedBeforeItsUploadArrivesIsKept(t *testing.T) {
 	p := newDroppedPair(t)
 	p.send(t, firstVersion)
 	p.edit(t, secondVersion)
 	p.onHub(atContent, p.hubWrites(t, droppedPath, hubWork))
 
-	p.pushOK(t)
+	rep, err := p.push()
 
-	p.requireSenders(t, droppedPath, secondVersion)
+	p.requireRefused(t, rep, err, droppedPath)
 	p.requireInHistory(t, firstVersion)
-	p.requireKept(t, hubWork)
-	p.requireNamed(t, droppedPath)
-	p.requireHubDigests(t)
+	if rep, err = p.push(); err != nil {
+		t.Fatal(err)
+	}
+	p.requireConflict(t, rep, hubWork, secondVersion)
 }
 
 // TestHubEditOfASecondPathWithTheSameContentIsKept covers one upload which
@@ -190,30 +137,10 @@ func TestHubEditOfASecondPathWithTheSameContentIsKept(t *testing.T) {
 	p.laptopHas(t, map[string]string{"a.txt": firstVersion, "b/b.txt": firstVersion})
 	p.onHub(atVerify, p.hubWrites(t, "b/b.txt", hubWork))
 
-	p.pushOK(t)
+	rep, err := p.push()
 
+	p.requireRefused(t, rep, err, "b/b.txt")
 	p.requireSenders(t, "a.txt", firstVersion)
-	p.requireSenders(t, "b/b.txt", firstVersion)
-	p.requireKept(t, hubWork)
-	p.requireNamed(t, "b/b.txt")
-	p.requireHubDigests(t)
-}
-
-// TestEveryHubEditOfOneSyncStays pins that a path which the plan already set
-// aside, and which is edited again ahead of both checks, keeps every version.
-func TestEveryHubEditOfOneSyncStays(t *testing.T) {
-	p := newDroppedPair(t)
-	p.hubWrites(t, droppedPath, "the hub's own")()
-	p.indexHub(t)
-	p.edit(t, firstVersion)
-	p.onHub(atVerify, p.hubWrites(t, droppedPath, "first edit"), p.hubWrites(t, droppedPath, "second edit"))
-
-	p.pushOK(t)
-
-	p.requireSenders(t, droppedPath, firstVersion)
-	p.requireKept(t, "the hub's own", "first edit", "second edit")
-	p.requireNamed(t, droppedPath)
-	p.requireHubDigests(t)
 }
 
 // TestResendOverAnUnchangedOrMissingFileKeepsNothing pins that sending content
@@ -231,8 +158,6 @@ func TestResendOverAnUnchangedOrMissingFileKeepsNothing(t *testing.T) {
 
 	p.requireSenders(t, "a.txt", firstVersion)
 	p.requireSenders(t, "b.txt", firstVersion)
-	p.requireKept(t)
-	p.requireNamed(t)
 	p.requireHubDigests(t)
 }
 
@@ -266,8 +191,6 @@ func TestFileCopiedByHandAheadOfItsUploadGetsTheSendersTime(t *testing.T) {
 			t.Errorf("%s has the time %d, the hub lists %d (%v)", rel, info.ModTime().UnixNano(), row.MtimeNs, err)
 		}
 	}
-	p.requireKept(t)
-	p.requireNamed(t)
 }
 
 // TestEditDuringTheHashIsKept pins that a file with the sender's content which is
@@ -295,16 +218,13 @@ func TestEditDuringTheHashIsKept(t *testing.T) {
 	}()
 
 	err := f.router.placeAt(context.Background(), sess, "big.bin")(func() error { return os.Rename(upload, abs) })
-	if err := errors.Join(err, <-edited); err != nil {
-		t.Fatal(err)
+	if editErr := <-edited; editErr != nil || err != nil && !errors.Is(err, errTakenHere) {
+		t.Fatal(editErr, err)
 	}
 
-	for _, path := range []string{abs, filepath.Join(f.vol.Path, sess.conflictPath("big.bin"))} {
-		if got, err := os.ReadFile(path); err == nil && bytes.HasPrefix(got, []byte(hubWork)) {
-			return
-		}
+	if got, err := os.ReadFile(abs); err != nil || !bytes.HasPrefix(got, []byte(hubWork)) {
+		t.Errorf("the file starts with %q (%v), want the edit", got[:min(len(got), len(hubWork))], err)
 	}
-	t.Error("the edit is neither in place nor kept as a conflict")
 }
 
 // TestCopyFromAnEditedFileIsNoConflict pins that the hub publishes no copy of a
@@ -318,8 +238,6 @@ func TestCopyFromAnEditedFileIsNoConflict(t *testing.T) {
 	p.pushOK(t)
 
 	p.requireSenders(t, "copy.txt", firstVersion)
-	p.requireKept(t)
-	p.requireNamed(t)
 	p.requireHubDigests(t)
 }
 
@@ -343,7 +261,6 @@ func TestEndedRunKeepsTheHubEditInPlace(t *testing.T) {
 	if got, err := os.ReadFile(filepath.Join(p.hubVol.Path, droppedPath)); err != nil || string(got) != hubWork {
 		t.Errorf("the hub's file = (%q, %v), want the edit", got, err)
 	}
-	p.requireKept(t)
 	p.requireHubDigests(t)
 }
 
@@ -358,37 +275,13 @@ func TestEditKeptByASyncWhichFailsLeavesTheDigestsKnown(t *testing.T) {
 		t.Fatal("the sync went through a lost connection")
 	}
 
-	p.requireKept(t, hubWork)
+	p.requireSenders(t, droppedPath, hubWork)
 	p.requireHubDigests(t)
 }
 
-// TestFileSavedWhereAVanishedOneWasSetAsideIsKept pins that a copy gets a name
-// of its own where the plan's conflict has a row but no file.
-func TestFileSavedWhereAVanishedOneWasSetAsideIsKept(t *testing.T) {
-	p := newDroppedPair(t)
-	p.hubWrites(t, droppedPath, "the hub's own")()
-	p.indexHub(t)
-	if err := os.Remove(filepath.Join(p.hubVol.Path, droppedPath)); err != nil {
-		t.Fatal(err)
-	}
-	p.edit(t, firstVersion)
-	p.onHub(atContent, p.hubWrites(t, droppedPath, hubWork))
-
-	p.pushOK(t)
-
-	p.requireSenders(t, droppedPath, firstVersion)
-	got, err := filepath.Glob(filepath.Join(p.hubVol.Path, ConflictsDirName, "run-*", droppedPath+"~2"))
-	if err != nil || len(got) != 1 {
-		t.Fatalf("numbered copies = (%q, %v), want one", got, err)
-	}
-	if content, err := os.ReadFile(got[0]); err != nil || string(content) != hubWork {
-		t.Errorf("the copy holds (%q, %v), want the saved file", content, err)
-	}
-}
-
-// TestUploadsAtTheSameTimeKeepAnEditOnce pins that uploads which meet one edit
-// together, as a repeated request does, preserve it and leave it preserved.
-func TestUploadsAtTheSameTimeKeepAnEditOnce(t *testing.T) {
+// TestUploadsAtTheSameTimeLeaveAnEdit pins that uploads which meet one edit
+// together, as a repeated request does, are all refused.
+func TestUploadsAtTheSameTimeLeaveAnEdit(t *testing.T) {
 	ctx := context.Background()
 	f := newPreStageFixture(t)
 	content := []byte(firstVersion)
@@ -401,18 +294,12 @@ func TestUploadsAtTheSameTimeKeepAnEditOnce(t *testing.T) {
 	for range 8 {
 		uploads.Go(func() {
 			err := f.router.materializeContent(ctx, sess, sum[:], []string{"doc.md"}, int64(len(content)), bytes.NewReader(content))
-			if err != nil {
-				t.Error(err)
+			if !errors.Is(err, errTakenHere) {
+				t.Errorf("upload = %v, want it refused", err)
 			}
 		})
 	}
 	uploads.Wait()
 
-	copies, err := filepath.Glob(filepath.Join(f.vol.Path, ConflictsDirName, "run-*", "*"))
-	if err != nil || len(copies) != 1 {
-		t.Fatalf("copies = (%q, %v), want one", copies, err)
-	}
-	if got, err := os.ReadFile(copies[0]); err != nil || string(got) != hubWork {
-		t.Errorf("the copy holds (%q, %v), want the edit", got, err)
-	}
+	requireContent(t, filepath.Join(f.vol.Path, "doc.md"), hubWork)
 }

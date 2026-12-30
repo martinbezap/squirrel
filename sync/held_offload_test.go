@@ -88,7 +88,8 @@ func nasFrees(t *testing.T, p *peerWord) {
 
 // TestOffloadKeepsFileUntilThePeerHasItAgain: each way nas can lose a.txt keeps
 // it on the laptop, and what the refusal advises brings it back: nas indexes and
-// the laptop syncs. A version of its own stays on nas, and the file on the laptop.
+// the laptop syncs. An edit made on nas replaces the file, whose old version only
+// the laptop still has, and which therefore stays there in the history.
 func TestOffloadKeepsFileUntilThePeerHasItAgain(t *testing.T) {
 	const (
 		gone    = "the file is gone from its disk"
@@ -120,10 +121,13 @@ func TestOffloadKeepsFileUntilThePeerHasItAgain(t *testing.T) {
 			indexPics(t, p.nas, p.nasVol)
 			rep, err := SyncNode(context.Background(), p.lap, p.lapVol, p.nasNode, Options{})
 			if c.newer {
-				if err != nil || !slices.Equal(rep.NodeBehind, []string{"a.txt"}) {
-					t.Fatalf("sync to nas: behind=%q err=%v, want a.txt", rep.NodeBehind, err)
+				if err != nil || !slices.Equal(rep.Fetch.Replaced, []string{"a.txt"}) || len(rep.Fetch.Kept) != 1 {
+					t.Fatalf("sync to nas: fetch=%+v err=%v, want a.txt replaced and its old version kept", rep.Fetch, err)
 				}
-				p.requireRefusal(t, offload.FailureNotHeld)
+				if got, err := os.ReadFile(filepath.Join(p.lapVol.Path, rep.Fetch.Kept[0].Object)); err != nil || string(got) != "a photo" {
+					t.Errorf("the laptop's history holds %q, %v; want the photo", got, err)
+				}
+				p.requireKept(t, "a.txt")
 				return
 			}
 			if err != nil || rep.Status != store.RunStatusSuccess {

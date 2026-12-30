@@ -95,8 +95,8 @@ func TestAnEditOfARenameFromADroppedSyncReplaces(t *testing.T) {
 
 	rep := p.pushOK(t)
 
-	if len(rep.NodeConflicts)+len(rep.NodeContested) != 0 {
-		t.Errorf("the edit = %+v %+v, want no conflict", rep.NodeConflicts, rep.NodeContested)
+	if len(rep.NodeConflicts) != 0 {
+		t.Errorf("the edit = %+v, want no conflict", rep.NodeConflicts)
 	}
 	p.requireSenders(t, renamed, secondVersion)
 }
@@ -120,8 +120,8 @@ func TestAnEditAfterAKilledHubAgentReplaces(t *testing.T) {
 
 	rep := p.pushOK(t)
 
-	if len(rep.NodeConflicts)+len(rep.NodeContested) != 0 {
-		t.Errorf("the edits = %+v %+v, want no conflict", rep.NodeConflicts, rep.NodeContested)
+	if len(rep.NodeConflicts) != 0 {
+		t.Errorf("the edits = %+v, want no conflict", rep.NodeConflicts)
 	}
 	p.requireSenders(t, "a.txt", thirdVersion)
 	p.requireSenders(t, "b.txt", thirdVersion+"!")
@@ -142,7 +142,7 @@ func TestAHubEditAfterAVerifiedArrivalStaysTheHubs(t *testing.T) {
 		t.Fatal("the sync went through a lost connection")
 	}
 
-	p.requireConflict(t, p.send(t, thirdVersion), thirdVersion, hubEdit)
+	p.requireConflict(t, p.sendAgainst(t, thirdVersion), hubEdit, thirdVersion)
 }
 
 // TestAnUploadAfterItsRunEndedStaysOut pins that an upload whose run was ended

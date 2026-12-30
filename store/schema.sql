@@ -45,18 +45,6 @@ CREATE TRIGGER contents_no_update BEFORE UPDATE ON contents
      SELECT RAISE(ABORT, 'contents is append-only; supersede the files row and insert new content instead of updating');
  END;
 
-CREATE TABLE contested_paths (
-		volume_id         INTEGER NOT NULL REFERENCES volumes(id),
-		path              TEXT    NOT NULL,
-		live_blake3       BLOB    CHECK (live_blake3      IS NULL OR length(live_blake3)      = 32),
-		preserved_blake3  BLOB    CHECK (preserved_blake3 IS NULL OR length(preserved_blake3) = 32),
-		preserved_at_path TEXT,
-		peer_node_id      INTEGER REFERENCES nodes(id),
-		raised_run_id     INTEGER NOT NULL REFERENCES runs(id),
-		raised_at_ns      INTEGER NOT NULL,
-		PRIMARY KEY (volume_id, path)
-	) STRICT;
-
 CREATE TABLE destination_alarms (
 		destination   TEXT    NOT NULL PRIMARY KEY,
 		kind          TEXT    NOT NULL,

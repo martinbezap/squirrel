@@ -32,7 +32,6 @@ func TestRunNeedsAttention(t *testing.T) {
 // touched nothing fold; anything that moved files, resolved a conflict, or
 // needs attention shows (F19).
 func TestRunIsInteresting(t *testing.T) {
-	conflicts := map[int64]int{7: 2}
 	tests := []struct {
 		name string
 		r    store.Run
@@ -42,7 +41,6 @@ func TestRunIsInteresting(t *testing.T) {
 		{"success moved files", store.Run{ID: 2, Status: store.RunStatusSuccess, FileCount: 5}, true},
 		{"failed", store.Run{ID: 3, Status: store.RunStatusFailed}, true},
 		{"refused", store.Run{ID: 4, Status: store.RunStatusRefused}, true},
-		{"success with conflict", store.Run{ID: 7, Status: store.RunStatusSuccess, FileCount: 0}, true},
 		// #182: a bucket push counts already-correct files in file_count,
 		// so only changed_count can tell the in-sync no-op from the push
 		// that actually moved content.
@@ -55,7 +53,7 @@ func TestRunIsInteresting(t *testing.T) {
 		{"pre-v28 bucket push", store.Run{ID: 10, Status: store.RunStatusSuccess, FileCount: 42}, true},
 	}
 	for _, tc := range tests {
-		if got := runIsInteresting(tc.r, conflicts); got != tc.want {
+		if got := !tc.r.NoOp(); got != tc.want {
 			t.Errorf("%s: runIsInteresting = %v, want %v", tc.name, got, tc.want)
 		}
 	}
@@ -76,12 +74,11 @@ func TestFilterRuns(t *testing.T) {
 		{ID: 2, Status: store.RunStatusRefused},                                          // refused
 		{ID: 1, Status: store.RunStatusSuccess, FileCount: 0},                            // no-op
 	}
-	conflicts := map[int64]int{}
 
-	if ids := runIDs(filterRuns(runs, conflicts, true, false)); !sameIDs(ids, []int64{3, 2}) {
+	if ids := runIDs(filterRuns(runs, true, false)); !sameIDs(ids, []int64{3, 2}) {
 		t.Fatalf("--failed ids = %v, want [3 2]", ids)
 	}
-	if ids := runIDs(filterRuns(runs, conflicts, false, true)); !sameIDs(ids, []int64{6, 4, 3, 2}) {
+	if ids := runIDs(filterRuns(runs, false, true)); !sameIDs(ids, []int64{6, 4, 3, 2}) {
 		t.Fatalf("--changes ids = %v, want [6 4 3 2]", ids)
 	}
 }

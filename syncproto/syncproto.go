@@ -50,7 +50,10 @@
 //     without bumping the version path.
 package syncproto
 
-import "strconv"
+import (
+	"path"
+	"strconv"
+)
 
 // DispositionAlreadyCorrect — both sides have the same (path, blake3),
 // so no bytes move for this path.
@@ -60,40 +63,16 @@ const DispositionAlreadyCorrect = "already-correct"
 // initiator's bytes are new content for the receiver.
 const DispositionTransfer = "transfer"
 
-// DispositionSupersede — receiver has a live row at this path with a
-// different blake3, *and* the row was delivered by this initiator at
-// or before the last shared watermark (delivery is judged by the run
-// that first materialised the row, not by the content's origin — a
-// forwarded origin still supersedes through its forwarder). The
-// receiver pre-moves the prior bytes to `.squirrel-history/run-<id>/`
-// before responding. Ordinary supersession.
+// DispositionSupersede — the receiver has the version which the initiator's was
+// made from, or one that is damaged, and moves it to `.squirrel-history/run-<id>/`
+// before it answers. The initiator's version takes the name.
 const DispositionSupersede = "supersede"
 
-// DispositionConflict — receiver has a live row at this path with a
-// different blake3 that this initiator did not deliver (content
-// written locally on the receiver, or delivered by a different peer,
-// or by this peer past the watermark). The receiver pre-moves the
-// prior bytes to `.squirrel-conflicts/run-<id>/<path>` and seeds a new
-// `present` row at that path carrying the prior blake3 + prior content
-// origin, so both versions remain reachable by hash and by path. The
-// initiator wins live: its upload lands at the original path
-// and /close inserts a new `present` row there carrying the entry's
-// declared content origin.
+// DispositionConflict — both machines have a version the other one never had.
+// The receiver keeps its own under the name, and the initiator's gets
+// PlanDisposition.KeptAs. The answer has a disposition of its own for that name,
+// which says whether to upload.
 const DispositionConflict = "conflict"
-
-// DispositionContested — the path is frozen: a prior conflict at this
-// path raised a contested latch on the receiver (see
-// store.ContestedPath), and this initiator's bytes differ from the
-// frozen winner. Rather than mint yet another `.squirrel-conflicts/`
-// copy every cadence tick (the F27 ping-pong), the receiver refuses to
-// re-supersede: no bytes move, no new row is written, and both existing
-// versions stay preserved (the winner live at the path, the loser under
-// `.squirrel-conflicts/`). The initiator surfaces the refusal to its
-// operator; only an explicit `squirrel conflicts resolve` clears the
-// latch and lets syncs flow again. The disposition is version-gated —
-// only sent to an initiator that negotiated ProtocolVersionContested;
-// an older initiator falls back to the legacy `conflict` disposition.
-const DispositionContested = "contested"
 
 // DispositionCopyFromExisting — receiver has no live row at this path
 // but holds the requested blake3 at a different path in the same volume.
@@ -108,53 +87,22 @@ const DispositionContested = "contested"
 const DispositionCopyFromExisting = "copy-from-existing"
 
 // DispositionBehind — the receiver had the initiator's version at this path
-// before, and would now answer "conflict" for it or move another machine's file
-// out of its way: the initiator has an old copy. The receiver keeps what it has,
-// no bytes move, and the initiator ends its run as partial. Other content which
-// has the size and the time of the version it replaced is damage, and no reason
-// to answer so.
+// before, and has a later one there now, or another machine's file in its way.
+// The receiver keeps what it has, no bytes move, and the initiator ends its run
+// as partial.
 const DispositionBehind = "behind"
 
-// ProtocolVersionMerkleWalk is the folder Merkle walk introduced in
-// #44: the initiator descends the folders tree level by level via
-// /v1/sync/plan-folders, identifies the (typically small) set of leaf
-// folders whose shallow hashes differ, and only sends those folders'
-// files to /plan. The classifier behind /plan is unchanged; this is a
-// scope reduction on the input, not a new disposition.
-const ProtocolVersionMerkleWalk = 2
+// ProtocolVersion is the version of this package. A machine refuses a peer that
+// speaks another one, whose answers it could misread.
+const ProtocolVersion = 6
 
-// ProtocolVersionContested adds the contested-freeze disposition (#158,
-// F27): once a path is frozen, the receiver answers a divergent
-// re-assertion with DispositionContested instead of minting another
-// `.squirrel-conflicts/` copy. The version gate keeps an older initiator
-// safe — it never learns the `contested` disposition it can't interpret,
-// so the receiver falls back to the legacy `conflict` for that peer. The
-// folder walk is unchanged from v2; this only widens the /plan verdict
-// set for initiators that opt in.
-const ProtocolVersionContested = 3
+// FolderViewName is the file in which a Mac keeps how it shows a folder. Each
+// machine keeps its own: a sync between machines neither sends nor takes it.
+const FolderViewName = ".DS_Store"
 
-// ProtocolVersionInlineTransfer moves the bytes themselves onto the
-// sync API. Up to ProtocolVersionContested the initiator negotiated a
-// plan over HTTP and then delivered the bytes out-of-band, through an
-// file transfer target the operator configured separately (`[nodes.X]
-// path`) and squirrel could not validate: a directory that existed but
-// was not the peer's storage looked identical to a correct one, and the
-// bytes landed somewhere the receiver never saw (friction log F34).
-// From v4 the initiator PUTs each content object to ContentPath on the
-// same authenticated, fingerprint-pinned connection the plan travelled
-// over, so there is exactly one address and one trust anchor per peer.
-//
-// This bump has no fallback: a receiver below v4 has no endpoint that
-// accepts bytes, and the sync API is the initiator's only way to reach
-// it, so the initiator refuses the sync with an upgrade instruction.
-const ProtocolVersionInlineTransfer = 4
-
-// ProtocolVersionFetch lets the initiator read which files the receiver holds,
-// folder by folder, and take the ones new to it before it pushes, and adds
-// DispositionBehind. An initiator that doesn't know that answer would count the
-// path as delivered, so a receiver at this version refuses every other one, and
-// an initiator refuses a receiver at any other version.
-const ProtocolVersionFetch = 5
+// StaysHere reports whether a sync between machines leaves the file at the
+// volume-relative path out.
+func StaysHere(rel string) bool { return path.Base(rel) == FolderViewName }
 
 // BeginRequest opens a peer-sync session.
 type BeginRequest struct {
@@ -258,12 +206,14 @@ type ChildDigest struct {
 type PlanRequest struct {
 	ReceiverRunID int64        `json:"receiver_run_id"`
 	Entries       []IndexEntry `json:"entries"`
+	// DryRun asks for the answers alone: the receiver moves and copies nothing.
+	DryRun bool `json:"dry_run,omitempty"`
 }
 
 // IndexEntry is one (path, blake3, size, mtime, origin) tuple sent from
 // the initiator's index. mtime_ns travels for symmetry with the schema
-// even though the plan decision is by blake3 + path + provenance, not
-// timestamp.
+// even though the plan decides by content. Size and time only tell damage from
+// an edit.
 type IndexEntry struct {
 	Path      string `json:"path"`
 	Blake3Hex string `json:"blake3"`
@@ -282,30 +232,16 @@ type IndexEntry struct {
 	// the content to the initiator at its declared sync run.
 	OriginNode string `json:"origin_node,omitempty"`
 	OriginRun  int64  `json:"origin_run,omitempty"`
+	// Agreed is the version of the path which the initiator and the receiver
+	// last both had, as far as the initiator knows, and empty where it knows none.
+	Agreed string `json:"agreed,omitempty"`
 }
 
 // PlanResponse carries the receiver's per-path verdict.
 type PlanResponse struct {
-	// Dispositions has one entry per path the initiator sent (so the
-	// client can drive its uploads in one pass without re-cross-referencing
-	// against PlanRequest).
+	// Dispositions has one entry per path the initiator sent, in that order,
+	// and then one per name a conflict gave.
 	Dispositions []PlanDisposition `json:"dispositions"`
-	// Conflicts captures the paths whose disposition was "conflict",
-	// with the prior bytes' preserved path on the receiver attached so
-	// the initiator's CLI can render a meaningful "preserved at ..."
-	// line. A conflict is no longer a fatal disposition: the receiver
-	// has already pre-staged the loser under .squirrel-conflicts/ and
-	// the initiator's bytes are still in scope for upload.
-	Conflicts []ConflictDetail `json:"conflicts,omitempty"`
-	// Contested captures the paths whose disposition was "contested":
-	// frozen by a prior conflict, so this initiator's divergent bytes
-	// were refused rather than superseding (no new copy minted). Each
-	// entry carries the frozen winner + preserved-loser digests and the
-	// receiver-relative location the loser is preserved at, so the
-	// initiator can raise its own local contested marker and its CLI can
-	// point the operator at both versions. Only populated for an
-	// initiator that negotiated ProtocolVersionContested.
-	Contested []ContestedDetail `json:"contested,omitempty"`
 }
 
 // PlanDisposition is the receiver's verdict on one path.
@@ -323,37 +259,9 @@ type PlanDisposition struct {
 	// X") and so the initiator can sanity-check that the receiver
 	// picked a sane source. Empty for every other disposition.
 	CopyFromPath string `json:"copy_from_path,omitempty"`
-}
-
-// ConflictDetail names a conflicting path and surfaces enough metadata
-// for the CLI to render a meaningful summary. ReceiverBlake3Hex is the
-// digest the receiver had at this path before the pre-stage move;
-// Reason classifies why the supersede disposition was refused (e.g.
-// "local write on receiver", "sourced from a different peer").
-// PreservedAtPath is the volume-relative path the receiver moved the
-// prior bytes to (`.squirrel-conflicts/run-<id>/<path>`) so the CLI
-// can point the operator at the preserved version.
-type ConflictDetail struct {
-	Path               string `json:"path"`
-	InitiatorBlake3Hex string `json:"initiator_blake3"`
-	ReceiverBlake3Hex  string `json:"receiver_blake3"`
-	Reason             string `json:"reason"`
-	PreservedAtPath    string `json:"preserved_at_path,omitempty"`
-}
-
-// ContestedDetail names a path whose disposition was "contested" and
-// surfaces the two frozen versions plus where the loser is preserved, so
-// the initiator's CLI and its local contested marker describe the same
-// state the receiver already froze. LiveBlake3Hex is the frozen winner
-// (live at the path on the receiver); PreservedBlake3Hex is the loser
-// held under .squirrel-conflicts/; PreservedAtPath is that loser's
-// receiver-relative path. The initiator's own refused digest is the
-// entry it sent, so it isn't echoed here.
-type ContestedDetail struct {
-	Path               string `json:"path"`
-	LiveBlake3Hex      string `json:"live_blake3,omitempty"`
-	PreservedBlake3Hex string `json:"preserved_blake3,omitempty"`
-	PreservedAtPath    string `json:"preserved_at_path,omitempty"`
+	// KeptAs is set only for Disposition == Conflict: the volume-relative path,
+	// in the same folder, at which the receiver keeps the initiator's version.
+	KeptAs string `json:"kept_as,omitempty"`
 }
 
 // VerifyRequest tells the receiver "the uploads are done, please
@@ -545,8 +453,8 @@ type FilesRequest struct {
 	Volume string `json:"volume"`
 	Node   string `json:"node"`
 	// Folders, when set, asks for these folders alone, at most
-	// MaxFoldersPerRequest of them. ProtocolVersion then has to be
-	// ProtocolVersionFetch.
+	// MaxFoldersPerRequest of them. ProtocolVersion then has to be the
+	// receiver's.
 	Folders         []KnownFolder `json:"folders,omitempty"`
 	ProtocolVersion int           `json:"protocol_version,omitempty"`
 }
@@ -572,6 +480,13 @@ type FilesResponse struct {
 	Files   []FileEntry    `json:"files"`
 	Missing int64          `json:"missing"`
 	Folders []FolderDigest `json:"folders,omitempty"`
+	// LastSharedRun is the asker's number of its last successful sync of the
+	// volume with the receiver, and LastReceivedRun the receiver's number of the
+	// last one that began, however it ended. Both come with Folders and are zero
+	// where there is none. An asker that doesn't know the first, or knows a later
+	// one than the second, sees that an index went back in time.
+	LastSharedRun   int64 `json:"last_shared_run,omitempty"`
+	LastReceivedRun int64 `json:"last_received_run,omitempty"`
 }
 
 // FileEntry is one file of a FilesResponse.

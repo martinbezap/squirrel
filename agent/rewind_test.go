@@ -21,7 +21,7 @@ func TestBeginRefusesARunNumberUsedBefore(t *testing.T) {
 		t.Helper()
 		code, body := call(t, f.srv, "/v1/sync/begin", syncproto.BeginRequest{
 			Volume: f.vol.Name, InitiatorNodeName: "peerA", InitiatorRunID: run,
-			ProtocolVersion: syncproto.ProtocolVersionFetch,
+			ProtocolVersion: syncproto.ProtocolVersion,
 		})
 		if code == http.StatusOK {
 			var resp syncproto.BeginResponse

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -126,9 +127,8 @@ func (m *machine) syncs(t *testing.T) Report {
 	return rep
 }
 
-// requireFiles requires that the folder holds these files and no other, besides
-// squirrel's own.
-func (m *machine) requireFiles(t *testing.T, want map[string]string) {
+// files is the content of every file in the folder, squirrel's own marker aside.
+func (m *machine) files(t *testing.T) map[string]string {
 	t.Helper()
 	got := map[string]string{}
 	err := filepath.WalkDir(m.vol.Path, func(abs string, d os.DirEntry, err error) error {
@@ -146,7 +146,22 @@ func (m *machine) requireFiles(t *testing.T, want map[string]string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fmt.Sprint(got) != fmt.Sprint(want) {
+	return got
+}
+
+// visible is files without what lies in the reserved folders.
+func (m *machine) visible(t *testing.T) map[string]string {
+	t.Helper()
+	got := m.files(t)
+	maps.DeleteFunc(got, func(rel, _ string) bool { return isReservedSyncPath(rel) })
+	return got
+}
+
+// requireFiles requires that the folder holds these files and no other, besides
+// squirrel's own.
+func (m *machine) requireFiles(t *testing.T, want map[string]string) {
+	t.Helper()
+	if got := m.files(t); !maps.Equal(got, want) {
 		t.Fatalf("the folder holds %q, want %q", got, want)
 	}
 }

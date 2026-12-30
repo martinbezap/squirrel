@@ -37,9 +37,9 @@ type restorePlacer struct {
 	cleared map[string]bool
 	// replaced holds each path whose file moved to the restore history.
 	replaced map[string]bool
-	// reserve, when set, is asked for the folder right before a staged file
-	// takes rel, and may refuse.
-	reserve func(rel string) (release func(), err error)
+	// enter, when set, calls rename, which gives a staged file its place, and
+	// does what goes with it. It may refuse.
+	enter func(rename func() error) error
 }
 
 // place writes the bytes r yields to rel, stamped with mtime. want, when
@@ -209,26 +209,25 @@ func (pl restorePlacer) commit(rel, dst, tmp string) error {
 }
 
 func (pl restorePlacer) takePath(rel, dst, tmp string, root *os.Root) error {
-	if pl.reserve != nil {
-		release, err := pl.reserve(rel)
-		if err != nil {
-			return err
-		}
-		defer release()
-	}
 	if pl.preserve {
 		if err := pl.backupExisting(rel, dst); err != nil {
 			return err
 		}
 	}
-	err := renameNoReplace(root, filepath.Base(tmp), filepath.Base(dst))
-	if errors.Is(err, fs.ErrExist) {
-		return fmt.Errorf("place %s: another file is at this path, and it stays: %w", rel, err)
+	rename := func() error {
+		err := renameNoReplace(root, filepath.Base(tmp), filepath.Base(dst))
+		if errors.Is(err, fs.ErrExist) {
+			return fmt.Errorf("place %s: another file is at this path, and it stays: %w", rel, err)
+		}
+		if err != nil {
+			return fmt.Errorf("place %s: %w", rel, err)
+		}
+		return nil
 	}
-	if err != nil {
-		return fmt.Errorf("place %s: %w", rel, err)
+	if pl.enter != nil {
+		return pl.enter(rename)
 	}
-	return nil
+	return rename()
 }
 
 // backupExisting moves an existing regular file at dst under the
@@ -264,20 +263,24 @@ func (pl restorePlacer) warnReplaced(rep *Report) {
 	}
 }
 
-// freeHistoryPath returns the first of run-<id>/, run-<id>-2/, run-<id>-3/ in
-// the restore history that holds nothing at rel. A run id comes round again
-// when the index is installed again from the same snapshot.
 func (pl restorePlacer) freeHistoryPath(rel string) (string, error) {
-	run := filepath.Join(pl.target, RestoreHistoryDirName, "run-"+strconv.FormatInt(pl.runID, 10))
+	return freeHistoryPath(filepath.Join(pl.target, RestoreHistoryDirName), pl.runID, rel)
+}
+
+// freeHistoryPath returns the first of run-<id>/, run-<id>-2/, run-<id>-3/ in
+// history that holds nothing at rel. A run id comes round again when the index
+// is installed again from the same snapshot.
+func freeHistoryPath(history string, runID int64, rel string) (string, error) {
+	run := filepath.Join(history, "run-"+strconv.FormatInt(runID, 10))
 	dir := run
 	for n := 2; ; n++ {
-		backup := filepath.Join(dir, filepath.FromSlash(rel))
-		_, err := os.Lstat(backup)
+		free := filepath.Join(dir, filepath.FromSlash(rel))
+		_, err := os.Lstat(free)
 		if errors.Is(err, os.ErrNotExist) {
-			return backup, nil
+			return free, nil
 		}
 		if err != nil {
-			return "", fmt.Errorf("stat restore history for %s: %w", rel, err)
+			return "", fmt.Errorf("find a place in %s for %s: %w", history, rel, err)
 		}
 		dir = run + "-" + strconv.Itoa(n)
 	}
