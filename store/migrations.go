@@ -10,7 +10,7 @@ import (
 )
 
 // SchemaVersion is the schema version this binary writes and reads.
-const SchemaVersion = 39
+const SchemaVersion = 40
 
 // freshSchemaBaseline is the version applied to a brand-new database. The
 // chain in `migrations` continues from here. v1 is no longer reachable from
@@ -82,6 +82,7 @@ func buildMigrations(mctx migrationCtx) []migration {
 		{version: 37, up: migrateV36ToV37},
 		{version: 38, up: migrateV37ToV38},
 		{version: 39, up: migrateV38ToV39},
+		{version: 40, up: migrateV39ToV40},
 	}
 }
 
@@ -2729,6 +2730,31 @@ func migrateV38ToV39(ctx context.Context, db *sql.DB) error {
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO schema_version (version) VALUES (39)`); err != nil {
 		return fmt.Errorf("record schema v39: %w", err)
+	}
+	return tx.Commit()
+}
+
+// --- v39 → v40 ---
+
+// migrateV39ToV40 adds deleted_paths: per volume, each path whose file was deleted
+// on purpose, with the content this machine had there.
+func migrateV39ToV40(ctx context.Context, db *sql.DB) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.ExecContext(ctx, `CREATE TABLE deleted_paths (
+	volume_id INTEGER NOT NULL REFERENCES volumes(id),
+	path      TEXT    NOT NULL,
+	blake3    BLOB    NOT NULL CHECK (length(blake3) = 32),
+	PRIMARY KEY (volume_id, path)
+) STRICT, WITHOUT ROWID`); err != nil {
+		return fmt.Errorf("migrate to schema v40: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO schema_version (version) VALUES (40)`); err != nil {
+		return fmt.Errorf("record schema v40: %w", err)
 	}
 	return tx.Commit()
 }

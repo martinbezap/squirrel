@@ -140,11 +140,12 @@ func TestMigrateV26ToV27PreservesEveryRow(t *testing.T) {
 	// absent from the v26 fixture. Naming them keeps the count assertion
 	// exact — a table the rebuild itself invented would still fail here.
 	addedAfterV27 := []string{
-		"config_drift", // v29 (#191)
-		"remote_paths", // v32
-		"freed_losses", // v37
-		"tombstones",   // v38
-		"agreed_files", // v39
+		"config_drift",  // v29 (#191)
+		"remote_paths",  // v32
+		"freed_losses",  // v37
+		"tombstones",    // v38
+		"agreed_files",  // v39
+		"deleted_paths", // v40
 	}
 	if got, want := len(countsAfter), len(countsBefore)+len(addedAfterV27); got != want {
 		t.Errorf("table count = %d after migration, want %d", got, want)

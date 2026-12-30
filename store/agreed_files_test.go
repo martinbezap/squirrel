@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"slices"
 	"testing"
 )
 
@@ -51,8 +52,15 @@ func (f agreedFixture) requireAgreed(t *testing.T, peer Peer, path string, fill 
 	if fill == 0 {
 		want = nil
 	}
-	if got, err := f.GetAgreed(t.Context(), peer, path); err != nil || !bytes.Equal(got, want) {
-		t.Errorf("agreed on %s = %x, %v, want %x", path, got, err, want)
+	if got, err := f.GetAgreed(t.Context(), peer, path); err != nil || !bytes.Equal(got.Blake3, want) || got.Deleted {
+		t.Errorf("agreed on %s = %+v, %v, want %x", path, got, err, want)
+	}
+}
+
+func (f agreedFixture) requireAgreedDeleted(t *testing.T, peer Peer, path string, fill byte) {
+	t.Helper()
+	if got, err := f.GetAgreed(t.Context(), peer, path); err != nil || !bytes.Equal(got.Blake3, digest(fill)) || !got.Deleted {
+		t.Errorf("agreed on %s = %+v, %v, want %x as deleted", path, got, err, digest(fill))
 	}
 }
 
@@ -77,29 +85,42 @@ func TestAgreeKeepsTheLastVersionPerPeer(t *testing.T) {
 	f.requireAgreed(t, f.other, "a", 4)
 }
 
-func TestAgreeBelowTakesThePresentFilesOfAnUnchangedFolder(t *testing.T) {
+func TestUnagreedFilesOfAnUnchangedFolder(t *testing.T) {
 	f := newAgreedFixture(t)
 	f.list(t, "trips/a", 1, StatusPresent)
 	f.list(t, "trips/2026/b", 2, StatusPresent)
 	f.list(t, "trips/gone", 3, StatusMissing)
+	f.list(t, "trips/known", 5, StatusPresent)
+	f.list(t, "trips/back", 6, StatusPresent)
 	f.list(t, "trips-old/c", 4, StatusPresent)
-	if err := f.Agree(t.Context(), f.peer, []AgreedFile{{"trips/a", digest(9)}}); err != nil {
+	if err := f.Agree(t.Context(), f.peer, []AgreedFile{{"trips/a", digest(9)}, {"trips/known", digest(5)}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.AgreeDeleted(t.Context(), f.peer, []AgreedFile{{"trips/back", digest(6)}}); err != nil {
 		t.Fatal(err)
 	}
 	folder, err := f.GetFolderByPath(t.Context(), f.peer.VolumeID, "trips")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.AgreeBelow(t.Context(), f.peer, "trips", digest(8)); err != nil {
-		t.Fatal(err)
+	for _, c := range []struct {
+		deep []byte
+		want []string
+	}{{digest(8), nil}, {folder.DeepBlake3, []string{"trips/2026/b", "trips/a", "trips/back"}}} {
+		files, err := f.ListUnagreedBelow(t.Context(), f.peer, "trips", c.deep)
+		if got := pathsOf(files); err != nil || !slices.Equal(got, c.want) {
+			t.Errorf("not agreed below trips = %v, %v, want %v", got, err, c.want)
+		}
 	}
-	f.requireAgreed(t, f.peer, "trips/a", 9)
-	if err := f.AgreeBelow(t.Context(), f.peer, "trips", folder.DeepBlake3); err != nil {
-		t.Fatal(err)
+}
+
+func pathsOf(files []AgreedFile) []string {
+	var paths []string
+	for _, f := range files {
+		paths = append(paths, f.Path)
 	}
-	for path, want := range map[string]byte{"trips/a": 1, "trips/2026/b": 2, "trips/gone": 0, "trips-old/c": 0} {
-		f.requireAgreed(t, f.peer, path, want)
-	}
+	slices.Sort(paths)
+	return paths
 }
 
 func TestRecordFetchedKeepsTheOldVersionAsHistory(t *testing.T) {

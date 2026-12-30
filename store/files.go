@@ -489,7 +489,10 @@ func upsertRowInTx(ctx context.Context, tx *sql.Tx, r FileRow, prov *Provenance)
 	default:
 		return 0, fmt.Errorf("lookup existing: %w", err)
 	}
-	return folderID, nil
+	if r.Status != StatusPresent {
+		return folderID, nil
+	}
+	return folderID, putBackTx(ctx, tx, r.VolumeID, r.Path)
 }
 
 // provColumns returns the (origin_node_id, origin_run_id) pair as
