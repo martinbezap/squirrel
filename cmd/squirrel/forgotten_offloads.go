@@ -20,7 +20,7 @@ import (
 // would lose track of and that aren't on disk; --force names them and asks
 // instead. It also asks about those on disk that restoring from next would put
 // another version in place of.
-func guardFreedFiles(cmd *cobra.Command, cfg *config.Config, plan recoverPlan, opts recoverOptions, live, next string) (bool, error) {
+func guardFreedFiles(cmd *cobra.Command, cfg *config.Config, plan wholeComputerPlan, opts wholeComputerOptions, live, next string) (bool, error) {
 	out := cmd.OutOrStdout()
 	freed, err := store.ForgottenFreedFiles(cmd.Context(), live, next, plan.volumes, plan.dest.Name)
 	gone, atRisk, replaces := sortFreed(freed)
@@ -32,7 +32,7 @@ func guardFreedFiles(cmd *cobra.Command, cfg *config.Config, plan recoverPlan, o
 		return false, fmt.Errorf("could not check which offloaded files %s records, and --force replaces it without the check: %w", live, err)
 	case len(gone) > 0 && !opts.Force:
 		list, commands := describeForgotten(cfg, opts.From, gone)
-		return false, fmt.Errorf("%sBring them back first, then run recover again:\n%s"+
+		return false, fmt.Errorf("%sBring them back first, then run the whole-computer restore again:\n%s"+
 			"A restore replaces a file edited since the last index, and keeps the edited one under %s/.\n"+
 			"For files that can't be restored or don't fit on this disk, --force replaces the index all the same",
 			list, commands, sync.RestoreHistoryDirName)
@@ -41,11 +41,11 @@ func guardFreedFiles(cmd *cobra.Command, cfg *config.Config, plan recoverPlan, o
 	}
 	list, _ := describeForgotten(cfg, opts.From, atRisk)
 	if replaces {
-		list += "Where the new index has another version, this recovery puts that version in place, " +
+		list += "Where the new index has another version, this restore puts that version in place, " +
 			"and the one on disk moves to " + sync.RestoreHistoryDirName + "/.\n"
 	}
 	fmt.Fprintf(out, "%sThe replaced index is kept beside the new one.\n", list)
-	return confirmPhase(cmd, opts, "replace the index with one that forgets these files?"), nil
+	return confirmPhase(cmd, opts, "replace the index with one that forgets these files?", "nothing has changed")
 }
 
 // guardRestore refuses to put the index at next in place of the one at live when
@@ -73,7 +73,7 @@ func guardRestore(cmd *cobra.Command, cfg *config.Config, live, next string, for
 }
 
 // sortFreed picks the files at risk: gone aren't on disk, atRisk adds those this
-// recovery puts another version in place of, and replaces says if there are any.
+// restore puts another version in place of, and replaces says if there are any.
 func sortFreed(freed []store.FreedFile) (gone, atRisk []store.FileWithVolume, replaces bool) {
 	for _, f := range freed {
 		back := backOnDisk(f.FileWithVolume)
@@ -124,7 +124,7 @@ func describeForgotten(cfg *config.Config, from string, files []store.FileWithVo
 		case cfg == nil || cfg.Volumes[volume.Name] == nil:
 			fmt.Fprintf(&c, "  squirrel restore %s --from <destination> --in-place, with a config that declares the volume\n", volume.Name)
 		default:
-			fmt.Fprintf(&c, "  volume %s syncs to nothing `restore` can read — see the recovery guide.\n", volume.Name)
+			fmt.Fprintf(&c, "  volume %s syncs to nothing `restore` can read — see the disaster runbooks.\n", volume.Name)
 		}
 		files = files[n:]
 	}

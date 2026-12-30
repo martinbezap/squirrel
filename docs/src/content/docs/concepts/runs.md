@@ -67,7 +67,7 @@ mid-flight never completed, so the cadence re-attempts it.
 | index | `squirrel index` (and the [agent](/squirrel/guides/agent/) on cadence) |
 | sync | `squirrel sync` |
 | restore | `squirrel restore` |
-| audit | `squirrel verify`, `squirrel recover` and `squirrel db restore` (a `recover-index` audit row in the index they install), `squirrel runs fail` (a `manual-fail` audit row), [`squirrel tombstone` with a path](/squirrel/reference/cli/#squirrel-tombstone) (a `tombstone` audit row, and an `alarm-clear` row for each alarm it ends), a matching [recovery kit check](/squirrel/reference/cli/#squirrel-key-check) (a `kit-check` audit row), and the [agent](/squirrel/guides/agent/) [reloading its config](/squirrel/guides/agent/#config-edits-apply-themselves) or latching the part of an edit that still needs a restart |
+| audit | `squirrel verify`, `squirrel restore --whole-computer` and `squirrel db restore` (a `recover-index` audit row in the index they install), `squirrel runs fail` (a `manual-fail` audit row), [`squirrel tombstone` with a path](/squirrel/reference/cli/#squirrel-tombstone) (a `tombstone` audit row, and an `alarm-clear` row for each alarm it ends), a matching [recovery kit check](/squirrel/reference/cli/#squirrel-key-check) (a `kit-check` audit row), and the [agent](/squirrel/guides/agent/) [reloading its config](/squirrel/guides/agent/#config-edits-apply-themselves) or latching the part of an edit that still needs a restart |
 | offload | `squirrel offload` (`kind='offload'`) |
 
 These five are the whole set. `verify` in particular is **not** a kind of its
@@ -78,7 +78,7 @@ machine and its counters.
 
 Runs are numbered from 1, and each index counts its own. Destinations and other
 machines remember these numbers, so an index that went back in time must not
-give one out again. [`recover`](/squirrel/guides/recovery/) and
+give one out again. [`restore --whole-computer`](/squirrel/guides/disasters/) and
 [`db restore`](/squirrel/reference/cli/#squirrel-db-restore) install an older
 index, and a [restore](/squirrel/guides/restore/) into a folder that is new to
 the index may be rebuilding a lost machine. Their runs take the current time in

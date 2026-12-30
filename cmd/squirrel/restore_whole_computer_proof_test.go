@@ -80,7 +80,7 @@ func newMachineWithOther(t *testing.T, from string, other otherTarget, requires 
 	return m
 }
 
-// renewalCommands are the commands recover's output names for the target, as
+// renewalCommands are the commands the restore's output names for the target, as
 // arguments of the command line.
 func renewalCommands(t *testing.T, out, target string) [][]string {
 	t.Helper()
@@ -153,16 +153,16 @@ type targetKind struct {
 // the layout of backup.
 var otherKinds = []targetKind{
 	{name: "encrypted", other: otherDestination("format = \"encrypted\"\n"), encrypted: true, from: "mirror"},
-	{name: "mirror, recovered from encrypted", other: otherDestination("format = \"mirror\"\n"), from: "encrypted"},
+	{name: "mirror, restored from encrypted", other: otherDestination("format = \"mirror\"\n"), from: "encrypted"},
 	{name: "sftp with a hash command", other: otherOnSFTP, from: "mirror"},
 	{name: "peer", other: otherPeer, from: "mirror"},
 }
 
-// renew runs the commands recover's output names for each target.
-func (m lostMachine) renew(t *testing.T, recovered string, targets ...string) {
+// renew runs the commands the restore's output names for each target.
+func (m lostMachine) renew(t *testing.T, restored string, targets ...string) {
 	t.Helper()
 	for _, target := range targets {
-		for _, command := range renewalCommands(t, recovered, target) {
+		for _, command := range renewalCommands(t, restored, target) {
 			runCLI(t, m.args(command...)...)
 		}
 	}
@@ -182,9 +182,9 @@ func (m lostMachine) loseIndex(t *testing.T) {
 	}
 }
 
-// recoverWithOther pushes to both targets, loses the machine and recovers it
-// from backup, and returns what recover printed.
-func recoverWithOther(t *testing.T, kind targetKind, requires string) (lostMachine, string) {
+// restoreWithOther pushes to both targets, loses the machine and restores it
+// from backup, and returns what the restore printed.
+func restoreWithOther(t *testing.T, kind targetKind, requires string) (lostMachine, string) {
 	t.Helper()
 	m := newMachineWithOther(t, kind.from, kind.other, requires)
 	var kit string
@@ -199,20 +199,20 @@ func recoverWithOther(t *testing.T, kind targetKind, requires string) (lostMachi
 			t.Fatal(err)
 		}
 	}
-	return m, runCLI(t, m.recoverArgs()...)
+	return m, runCLI(t, m.wholeRestoreArgs()...)
 }
 
-// TestOffloadAfterRecoverWaitsForEveryTarget: the recovered index frees nothing
-// on what it records about any target, the one recovered from included, until
-// the commands recover names have run.
-func TestOffloadAfterRecoverWaitsForEveryTarget(t *testing.T) {
+// TestOffloadAfterWholeRestoreWaitsForEveryTarget: the restored index frees nothing
+// on what it records about any target, the one restored from included, until
+// the commands the restore names have run.
+func TestOffloadAfterWholeRestoreWaitsForEveryTarget(t *testing.T) {
 	for _, kind := range otherKinds {
 		t.Run(kind.name, func(t *testing.T) {
-			m, recovered := recoverWithOther(t, kind, `["other", "backup"]`)
+			m, restored := restoreWithOther(t, kind, `["other", "backup"]`)
 
 			out := runCLI(t, m.args("offload", "docs", ".")...)
 			if kept := m.onDisk(t); len(kept) != 2 {
-				t.Fatalf("offload after recover kept %v only:\n%s", kept, out)
+				t.Fatalf("offload after the restore kept %v only:\n%s", kept, out)
 			}
 			wantContains(t, out, "backup  satisfied for 0 of 2", "other   satisfied for 0 of 2")
 
@@ -222,7 +222,7 @@ func TestOffloadAfterRecoverWaitsForEveryTarget(t *testing.T) {
 			}
 			wantContains(t, status, "offloadable now: 0 B (0 files)", "overall: amber")
 
-			m.renew(t, recovered, "other", "backup")
+			m.renew(t, restored, "other", "backup")
 			for _, target := range []string{"other", "backup"} {
 				rows, status, err = m.statusRows(t, target)
 				if err != nil || !slices.Contains(rows[0], "yes") || rows[1][2] != "same" {
@@ -237,15 +237,15 @@ func TestOffloadAfterRecoverWaitsForEveryTarget(t *testing.T) {
 	}
 }
 
-// TestStatusAfterRecoverClaimsNothingOnATargetItOnlySyncsTo: a target outside
+// TestStatusAfterWholeRestoreClaimsNothingOnATargetItOnlySyncsTo: a target outside
 // offload_requires reads neither durable nor level with this machine until the
 // proof about it is renewed, and holds no file back. A destination holds status
 // at amber until then; another machine has no verify to ask for.
-func TestStatusAfterRecoverClaimsNothingOnATargetItOnlySyncsTo(t *testing.T) {
+func TestStatusAfterWholeRestoreClaimsNothingOnATargetItOnlySyncsTo(t *testing.T) {
 	for _, kind := range otherKinds {
 		t.Run(kind.name, func(t *testing.T) {
-			m, recovered := recoverWithOther(t, kind, `["backup"]`)
-			m.renew(t, recovered, "backup")
+			m, restored := restoreWithOther(t, kind, `["backup"]`)
+			m.renew(t, restored, "backup")
 
 			rows, status, err := m.statusRows(t, "other")
 			if (err != nil) != (kind.name != "peer") || slices.Contains(rows[0], "yes") || rows[1][2] != "unknown" {
@@ -253,7 +253,7 @@ func TestStatusAfterRecoverClaimsNothingOnATargetItOnlySyncsTo(t *testing.T) {
 			}
 			wantContains(t, status, "offloadable now: 19 B (2 files)")
 
-			m.renew(t, recovered, "other")
+			m.renew(t, restored, "other")
 			rows, status, err = m.statusRows(t, "other")
 			if err != nil || !slices.Contains(rows[0], "yes") || rows[1][2] != "same" {
 				t.Errorf("status after the renewal (%v):\n%s", err, status)
@@ -281,10 +281,10 @@ func loseCopyOfA(t *testing.T, root string) {
 	}
 }
 
-// TestRecoverKeepsNoProofOfALossFoundAfterThePush: verify found a copy gone
-// from other after the last push to backup. The recovered index doesn't know,
+// TestWholeRestoreKeepsNoProofOfALossFoundAfterThePush: verify found a copy gone
+// from other after the last push to backup. The restored index doesn't know,
 // and neither a sync to other nor offload may treat the file as held there.
-func TestRecoverKeepsNoProofOfALossFoundAfterThePush(t *testing.T) {
+func TestWholeRestoreKeepsNoProofOfALossFoundAfterThePush(t *testing.T) {
 	for _, layout := range []string{"mirror", "encrypted"} {
 		t.Run(layout, func(t *testing.T) {
 			m := newMachineWithOther(t, "mirror", otherDestination("format = \""+layout+"\"\n"), `["other"]`)
@@ -293,7 +293,7 @@ func TestRecoverKeepsNoProofOfALossFoundAfterThePush(t *testing.T) {
 			_, _ = runCLIExpectErr(t, "--config", m.cfgPath, "verify", "other")
 			m.lose(t)
 
-			runCLI(t, m.recoverArgs()...)
+			runCLI(t, m.wholeRestoreArgs()...)
 			// A packed push refuses a destination that misses a recorded pack.
 			synced, _ := runAnyway(m.args("sync", "--to", "other"))
 			out := runCLI(t, m.args("offload", "docs", ".")...)
@@ -305,10 +305,10 @@ func TestRecoverKeepsNoProofOfALossFoundAfterThePush(t *testing.T) {
 	}
 }
 
-// TestRecoverFromADestinationThatLostACopyKeepsTheFile: verify found a copy gone
+// TestWholeRestoreFromADestinationThatLostACopyKeepsTheFile: verify found a copy gone
 // from backup after the last push there, then the index alone was lost. The
-// index recovered from backup doesn't know, and offload keeps the file.
-func TestRecoverFromADestinationThatLostACopyKeepsTheFile(t *testing.T) {
+// index restored from backup doesn't know, and offload keeps the file.
+func TestWholeRestoreFromADestinationThatLostACopyKeepsTheFile(t *testing.T) {
 	for _, layout := range []string{"mirror", "encrypted"} {
 		t.Run(layout, func(t *testing.T) {
 			m := newMachine(t, "format = \""+layout+"\"\n", "docs")
@@ -317,11 +317,11 @@ func TestRecoverFromADestinationThatLostACopyKeepsTheFile(t *testing.T) {
 			_, _ = runCLIExpectErr(t, "--config", m.cfgPath, "verify", "backup")
 			m.loseIndex(t)
 
-			runCLI(t, m.recoverArgs()...)
+			runCLI(t, m.wholeRestoreArgs()...)
 			out := runCLI(t, m.args("offload", "docs", ".")...)
 
 			if kept := m.onDisk(t); len(kept) != 2 {
-				t.Fatalf("offload after recover kept %v only:\n%s", kept, out)
+				t.Fatalf("offload after the restore kept %v only:\n%s", kept, out)
 			}
 			_, _ = runCLIExpectErr(t, m.args("verify", "backup")...)
 			out = runCLI(t, m.args("offload", "docs", ".")...)
@@ -332,16 +332,16 @@ func TestRecoverFromADestinationThatLostACopyKeepsTheFile(t *testing.T) {
 	}
 }
 
-// TestVerifyAfterRecoverReadsEveryMirrorCopy: the recovery left no copy with a
+// TestVerifyAfterWholeRestoreReadsEveryMirrorCopy: the restore left no copy with a
 // time, so one pass reads all 22, far more than it re-reads of verified ones.
-func TestVerifyAfterRecoverReadsEveryMirrorCopy(t *testing.T) {
+func TestVerifyAfterWholeRestoreReadsEveryMirrorCopy(t *testing.T) {
 	m := newMachine(t, "format = \"mirror\"\n", "docs")
 	for i := range 20 {
 		writeTestFile(t, filepath.Join(m.path("docs"), fmt.Sprintf("f%02d.txt", i)), fmt.Sprintf("file %02d", i))
 	}
 	m.indexAndSync(t, "--init")
 	m.loseIndex(t)
-	runCLI(t, m.recoverArgs()...)
+	runCLI(t, m.wholeRestoreArgs()...)
 
 	wantContains(t, runCLI(t, m.args("verify", "backup")...), "copies=22 reread=22")
 	wantContains(t, runCLI(t, m.args("offload", "--dry-run", "docs", ".")...), "backup  satisfied for 22 of 22")
@@ -391,14 +391,14 @@ func TestPrintProofToRenew(t *testing.T) {
 	}
 }
 
-// TestRecoverNamesTheTargetsToRenew: the plan says it before anything is
-// installed, and a recovery that stops after the index is installed says it
+// TestWholeRestoreNamesTheTargetsToRenew: the plan says it before anything is
+// installed, and a restore that stops after the index is installed says it
 // too.
-func TestRecoverNamesTheTargetsToRenew(t *testing.T) {
+func TestWholeRestoreNamesTheTargetsToRenew(t *testing.T) {
 	m := newMachineWithOther(t, "mirror", otherDestination("format = \"encrypted\"\n"), `["backup"]`)
 	m.indexAndSync(t, "--init")
 	m.lose(t)
-	plan := runCLI(t, m.args("recover", "--from", "backup")...)
+	plan := runCLI(t, m.args("restore", "--whole-computer", "--from", "backup")...)
 	renewalCommands(t, plan, "other")
 	renewalCommands(t, plan, "backup")
 
@@ -406,9 +406,9 @@ func TestRecoverNamesTheTargetsToRenew(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeTestFile(t, filepath.Join(m.path("docs"), "stray.txt"), "no marker beside it")
-	failed, _ := runCLIExpectErr(t, m.recoverArgs()...)
+	failed, _ := runCLIExpectErr(t, m.wholeRestoreArgs()...)
 	if _, afterInstall, _ := strings.Cut(failed, "recorded the installed index"); !strings.Contains(afterInstall, "  other: ") {
-		t.Errorf("a recovery that failed after the install doesn't name other:\n%s", failed)
+		t.Errorf("a restore that failed after the install doesn't name other:\n%s", failed)
 	}
 }
 
@@ -432,19 +432,19 @@ func (m lostMachine) refuseProofChanges(t *testing.T) {
 	}
 }
 
-// TestRecoverThatCannotWithdrawTheProofInstallsNothing: the live index is
+// TestWholeRestoreThatCannotWithdrawTheProofInstallsNothing: the live index is
 // never one that still counts the proof about other targets.
-func TestRecoverThatCannotWithdrawTheProofInstallsNothing(t *testing.T) {
-	m, _ := recoverWithOther(t, otherKinds[0], `["other"]`)
+func TestWholeRestoreThatCannotWithdrawTheProofInstallsNothing(t *testing.T) {
+	m, _ := restoreWithOther(t, otherKinds[0], `["other"]`)
 	live, err := os.ReadFile(m.newDB)
 	if err != nil {
 		t.Fatal(err)
 	}
 	m.refuseProofChanges(t)
 
-	out, err := runCLIExpectErr(t, m.recoverArgs()...)
+	out, err := runCLIExpectErr(t, m.wholeRestoreArgs()...)
 
-	wantContains(t, err.Error(), "install recovered index", "withdraw proof")
+	wantContains(t, err.Error(), "install restored index", "withdraw proof")
 	if now, readErr := os.ReadFile(m.newDB); readErr != nil || !bytes.Equal(now, live) {
 		t.Errorf("the live index changed (%v):\n%s", readErr, out)
 	}

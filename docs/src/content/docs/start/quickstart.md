@@ -127,16 +127,16 @@ secrets, and save the kit as `key.txt` beside the config, readable only by you
 (`chmod 600`). Then:
 
 ```sh
-squirrel recover --from offsite             # shows what is there, changes nothing
-squirrel recover --from offsite --execute   # brings back the index and the files
+squirrel restore --whole-computer --from offsite             # shows what is there, changes nothing
+squirrel restore --whole-computer --from offsite --execute   # brings back the index and the files
 ```
 
 This brings back the volumes that sync to `offsite`, and lists every other volume
 with the command that brings it back. Run those commands before anything else.
 The run ends with the commands that
-[renew the proof](/squirrel/guides/recovery/#renew-the-proof-before-you-offload)
+[renew the proof](/squirrel/guides/disasters/#renew-the-proof-before-you-offload)
 about each destination. Until you run them, `squirrel offload` frees nothing. See
-[Recovery](/squirrel/guides/recovery/).
+[Disaster runbooks](/squirrel/guides/disasters/).
 
 ## Sync a volume to its destinations
 

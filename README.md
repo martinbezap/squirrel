@@ -113,7 +113,7 @@ squirrel sync pictures --to archive --init    # first push
 squirrel verify archive
 ```
 
-The key lives in `key.txt` beside the config file, on the machine that pushes. The **recovery kit** is a copy of that file in your password manager; lose both and nothing encrypted can ever be opened. A new machine also needs [what you keep beside the kit](https://martinbezap.github.io/squirrel/start/quickstart/#what-to-keep-in-your-password-manager). There, save the kit as `key.txt` and run `squirrel recover --from archive --execute`. `status` and the TUI ask for a `key check` every 30 days.
+The key lives in `key.txt` beside the config file, on the machine that pushes. The **recovery kit** is a copy of that file in your password manager; lose both and nothing encrypted can ever be opened. A new machine also needs [what you keep beside the kit](https://martinbezap.github.io/squirrel/start/quickstart/#what-to-keep-in-your-password-manager). There, save the kit as `key.txt` and run `squirrel restore --whole-computer --from archive --execute`. `status` and the TUI ask for a `key check` every 30 days.
 
 Large files are stored one object per content, so each lands once per destination. Small files are bundled into immutable compressed packs. Every run adds a placement map (`packs/map-<run>`) and, per volume, a manifest segment. The names of objects, packs and volume directories are keyed hashes. Each file is staged, checked and only then renamed onto its name, never over a file already there. `--dry-run` previews the push, and `squirrel restore` checks every file against its BLAKE3. Your recovery kit and standard tools are enough to [get files back without squirrel](https://martinbezap.github.io/squirrel/layouts/encrypted/#getting-files-back-without-squirrel).
 
@@ -246,7 +246,8 @@ squirrel sync    [<volume>]          [--to DEST] [--dry-run] [--init] [--progres
 squirrel verify  [<destination or machine>]
 squirrel key new
 squirrel key check
-squirrel recover --from DEST         [--execute]
+squirrel restore <volume> [path...]  [--from NAME] [--to PATH] [--dry-run] [--in-place]
+squirrel restore --whole-computer --from DEST [--execute]
 squirrel offload <volume> [path...]  [--older-than DUR] [--dry-run]
 squirrel query   <hash-or-path>      [--history]
 squirrel query   --duplicates

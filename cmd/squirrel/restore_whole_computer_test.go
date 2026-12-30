@@ -11,11 +11,11 @@ import (
 	"github.com/mbertschler/squirrel/sync"
 )
 
-// recoverConfig writes a config with one volume syncing to a local
-// destination and one peer, which is the smallest shape `recover` has an
+// wholeComputerConfig writes a config with one volume syncing to a local
+// destination and one peer, which is the smallest shape `restore --whole-computer` has an
 // opinion about: something to restore, somewhere to restore it from, and
 // somebody to re-pair with.
-func recoverConfig(t *testing.T) (cfgPath, destRoot string) {
+func wholeComputerConfig(t *testing.T) (cfgPath, destRoot string) {
 	t.Helper()
 	dir := t.TempDir()
 	photos := filepath.Join(dir, "photos")
@@ -49,35 +49,35 @@ func seedSnapshots(t *testing.T, destRoot, volume string, names ...string) {
 	}
 }
 
-// TestRecoverRequiresDestination: the flow cannot start without knowing
+// TestWholeRestoreRequiresDestination: the flow cannot start without knowing
 // where to look, and the error names the candidates rather than leaving an
 // operator mid-disaster to grep their own config.
-func TestRecoverRequiresDestination(t *testing.T) {
-	cfgPath, _ := recoverConfig(t)
-	out, err := runCLIExpectErr(t, "--config", cfgPath, "recover")
+func TestWholeRestoreRequiresDestination(t *testing.T) {
+	cfgPath, _ := wholeComputerConfig(t)
+	out, err := runCLIExpectErr(t, "--config", cfgPath, "restore", "--whole-computer")
 	joined := out + err.Error()
 	if !strings.Contains(joined, "--from is required") || !strings.Contains(joined, "scratch") {
 		t.Fatalf("error should demand --from and list the destinations:\n%s", joined)
 	}
 }
 
-// TestRecoverRejectsPeerNode: a machine holds no index copy to install, and
+// TestWholeRestoreRejectsPeerNode: a machine holds no index copy to install, and
 // the refusal names the command that brings files back from one.
-func TestRecoverRejectsPeerNode(t *testing.T) {
-	cfgPath, _ := recoverConfig(t)
-	out, err := runCLIExpectErr(t, "--config", cfgPath, "recover", "--from", "peer")
+func TestWholeRestoreRejectsPeerNode(t *testing.T) {
+	cfgPath, _ := wholeComputerConfig(t)
+	out, err := runCLIExpectErr(t, "--config", cfgPath, "restore", "--whole-computer", "--from", "peer")
 	joined := out + err.Error()
 	if !strings.Contains(joined, "is a machine") || !strings.Contains(joined, "squirrel restore <folder> --from peer") {
 		t.Fatalf("error should name the restore from the machine:\n%s", joined)
 	}
 }
 
-// TestRecoverWithoutSnapshotsExplains: a destination holding bytes but no
+// TestWholeRestoreWithoutSnapshotsExplains: a destination holding bytes but no
 // catalog is a real state, and the message has to say what is still
 // possible rather than only what failed.
-func TestRecoverWithoutSnapshotsExplains(t *testing.T) {
-	cfgPath, _ := recoverConfig(t)
-	out, err := runCLIExpectErr(t, "--config", cfgPath, "recover", "--from", "scratch")
+func TestWholeRestoreWithoutSnapshotsExplains(t *testing.T) {
+	cfgPath, _ := wholeComputerConfig(t)
+	out, err := runCLIExpectErr(t, "--config", cfgPath, "restore", "--whole-computer", "--from", "scratch")
 	joined := out + err.Error()
 	if !strings.Contains(joined, "no index snapshots found") {
 		t.Fatalf("want a no-snapshots explanation:\n%s", joined)
@@ -87,16 +87,16 @@ func TestRecoverWithoutSnapshotsExplains(t *testing.T) {
 	}
 }
 
-// TestRecoverDryRunTouchesNothing is the safety property that matters most:
+// TestWholeRestoreDryRunTouchesNothing is the safety property that matters most:
 // the default invocation reports the whole plan and stops. An operator who
-// runs `squirrel recover --from X` to find out what is there must not
-// discover they have started a recovery.
-func TestRecoverDryRunTouchesNothing(t *testing.T) {
-	cfgPath, destRoot := recoverConfig(t)
+// runs `squirrel restore --whole-computer --from X` to find out what is there must not
+// discover they have started a restore.
+func TestWholeRestoreDryRunTouchesNothing(t *testing.T) {
+	cfgPath, destRoot := wholeComputerConfig(t)
 	newest := "index-20260807T120000.000Z-run-42.db"
 	seedSnapshots(t, destRoot, "photos", "index-20260101T090000.000Z-run-7.db", newest)
 
-	out := runCLI(t, "--config", cfgPath, "recover", "--from", "scratch")
+	out := runCLI(t, "--config", cfgPath, "restore", "--whole-computer", "--from", "scratch")
 
 	for _, want := range []string{
 		"phase 1", "phase 2", "phase 3",
@@ -115,13 +115,13 @@ func TestRecoverDryRunTouchesNothing(t *testing.T) {
 	}
 }
 
-// TestRecoverRejectsUnknownSnapshot: naming a snapshot that is not there
+// TestWholeRestoreRejectsUnknownSnapshot: naming a snapshot that is not there
 // stops before any fetch, and says how to see the real list.
-func TestRecoverRejectsUnknownSnapshot(t *testing.T) {
-	cfgPath, destRoot := recoverConfig(t)
+func TestWholeRestoreRejectsUnknownSnapshot(t *testing.T) {
+	cfgPath, destRoot := wholeComputerConfig(t)
 	seedSnapshots(t, destRoot, "photos", "index-20260807T120000.000Z-run-42.db")
 
-	out, err := runCLIExpectErr(t, "--config", cfgPath, "recover", "--from", "scratch",
+	out, err := runCLIExpectErr(t, "--config", cfgPath, "restore", "--whole-computer", "--from", "scratch",
 		"--snapshot", "index-nope.db")
 	joined := out + err.Error()
 	if !strings.Contains(joined, "not found") || !strings.Contains(joined, "--snapshot") {
@@ -150,7 +150,7 @@ func TestChooseSnapshotPrefersNewest(t *testing.T) {
 }
 
 // TestSnapshotAgeUnknownIsSaid: a filename that carries no timestamp must
-// not render as fresh. In a recovery, "how old is this catalog" is the
+// not render as fresh. In a whole-computer restore, "how old is this catalog" is the
 // question the operator is actually asking.
 func TestSnapshotAgeUnknownIsSaid(t *testing.T) {
 	got := snapshotAge(sync.IndexSnapshot{Name: "hand-copied.db"}, time.Now())
@@ -159,45 +159,51 @@ func TestSnapshotAgeUnknownIsSaid(t *testing.T) {
 	}
 }
 
-// TestRecoverDeclinedPhaseStopsTheSequence is the regression guard for the
+// TestWholeRestoreDeclinedPhaseStopsTheSequence is the regression guard for the
 // worst failure this command could have: a declined confirmation that lets
 // the sequence carry on. Continuing past a "no" on phase 1 would restore
 // volumes against an index that was never installed, and would print
-// "recovery complete" over work the operator explicitly refused.
-//
-// Stdin is empty, so confirmPhase reads EOF and treats it as a refusal —
-// which is itself the property worth pinning: absence of an answer is not
-// consent.
-func TestRecoverDeclinedPhaseStopsTheSequence(t *testing.T) {
-	cfgPath, destRoot := recoverConfig(t)
-	seedSnapshots(t, destRoot, "photos", "index-20260807T120000.000Z-run-42.db")
+// "restore complete" over work the operator explicitly refused. A missing
+// answer stops it there too, as an error.
+func TestWholeRestoreDeclinedPhaseStopsTheSequence(t *testing.T) {
+	for name, tc := range map[string]struct{ stdin, says, fails string }{
+		"no":        {stdin: "n\n", says: "stopped"},
+		"no answer": {fails: "no answer read, so nothing has changed: run the same command again and answer, or pass --yes"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfgPath, destRoot := wholeComputerConfig(t)
+			seedSnapshots(t, destRoot, "photos", "index-20260807T120000.000Z-run-42.db")
 
-	var buf bytes.Buffer
-	root := newRootCmd()
-	root.SetOut(&buf)
-	root.SetErr(&buf)
-	root.SetIn(strings.NewReader("n\n"))
-	root.SetArgs([]string{"--config", cfgPath, "recover", "--from", "scratch", "--execute"})
-	if err := root.Execute(); err != nil {
-		t.Fatalf("declining a phase should not be an error: %v\n%s", err, buf.String())
-	}
+			var buf bytes.Buffer
+			root := newRootCmd()
+			root.SetOut(&buf)
+			root.SetErr(&buf)
+			root.SetIn(strings.NewReader(tc.stdin))
+			root.SetArgs([]string{"--config", cfgPath, "restore", "--whole-computer", "--from", "scratch", "--execute"})
+			err := root.Execute()
 
-	out := buf.String()
-	if strings.Contains(out, "recovery complete") {
-		t.Errorf("declined phase 1 still claimed completion:\n%s", out)
-	}
-	if strings.Contains(out, "phase 2:") || strings.Contains(out, "restoring ") {
-		t.Errorf("declined phase 1 still went on to phase 2:\n%s", out)
-	}
-	if !strings.Contains(out, "stopped") {
-		t.Errorf("declining should say the sequence stopped:\n%s", out)
+			if (err == nil) != (tc.fails == "") || err != nil && !strings.Contains(err.Error(), tc.fails) {
+				t.Fatalf("error = %v, want %q\n%s", err, tc.fails, buf.String())
+			}
+			out := buf.String()
+			if strings.Contains(out, "restore complete") {
+				t.Errorf("declined phase 1 still claimed completion:\n%s", out)
+			}
+			if strings.Contains(out, "phase 2:") || strings.Contains(out, "restoring ") || strings.Contains(out, "fetching ") {
+				t.Errorf("declined phase 1 still went on:\n%s", out)
+			}
+			if !strings.Contains(out, tc.says) || strings.Count(out, "no answer read") > 1 {
+				t.Errorf("want %q said, and a missing answer said once:\n%s", tc.says, out)
+			}
+		})
 	}
 }
 
 // TestConfirmPhaseTreatsAnythingButYesAsNo pins the half of the
-// stop-the-sequence property that needs no destination: what counts as consent.
-// EOF is the case that matters most — a recovery driven from a script with
-// no stdin must stop, not proceed on an unanswered question.
+// stop-the-sequence property that needs no destination: what counts as consent,
+// and what counts as an answer. EOF is the case that matters most — a restore
+// driven from a script with no stdin must fail, not proceed on an unanswered
+// question.
 func TestConfirmPhaseTreatsAnythingButYesAsNo(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -212,25 +218,31 @@ func TestConfirmPhaseTreatsAnythingButYesAsNo(t *testing.T) {
 		{"empty line", "\n", false},
 		{"EOF, nothing at all", "", false},
 		{"unrelated word", "maybe\n", false},
+		{"yes without a line break", "y", true},
+		{"no without a line break", "n", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cmd := newRootCmd()
 			cmd.SetOut(&bytes.Buffer{})
 			cmd.SetIn(strings.NewReader(tc.stdin))
-			if got := confirmPhase(cmd, recoverOptions{}, "proceed?"); got != tc.want {
+			got, err := confirmPhase(cmd, wholeComputerOptions{}, "proceed?", "nothing has changed")
+			if got != tc.want {
 				t.Errorf("confirmPhase(%q) = %v, want %v", tc.stdin, got, tc.want)
+			}
+			if (err != nil) != (tc.stdin == "") {
+				t.Errorf("confirmPhase(%q) error = %v, want one for a missing answer alone", tc.stdin, err)
 			}
 		})
 	}
 }
 
-// TestConfirmPhaseAssumeOK: --yes is the rehearsed-recovery escape hatch and
+// TestConfirmPhaseAssumeOK: --yes is the rehearsed-restore escape hatch and
 // must not consult stdin at all.
 func TestConfirmPhaseAssumeOK(t *testing.T) {
 	cmd := newRootCmd()
 	cmd.SetOut(&bytes.Buffer{})
 	cmd.SetIn(strings.NewReader("n\n"))
-	if !confirmPhase(cmd, recoverOptions{AssumeOK: true}, "proceed?") {
+	if ok, err := confirmPhase(cmd, wholeComputerOptions{AssumeOK: true}, "proceed?", "nothing has changed"); !ok || err != nil {
 		t.Error("--yes should answer yes without reading stdin")
 	}
 }

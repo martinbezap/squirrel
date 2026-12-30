@@ -54,7 +54,7 @@ whether this machine wrote them or a pull brought them in. The next sync to the
 target writes the record again. So does a `squirrel verify` of a destination
 that checks everything and finds every file of the volume fingerprinted.
 
-[`squirrel recover`](/squirrel/guides/recovery/#renew-the-proof-before-you-offload)
+[`squirrel restore --whole-computer`](/squirrel/guides/disasters/#renew-the-proof-before-you-offload)
 removes that time from every record in the index it installs, and so does
 `squirrel db restore`, so renew them before you offload.
 
@@ -421,7 +421,7 @@ and [`squirrel runs fail`](/squirrel/reference/cli/#squirrel-runs-fail) refuses
 to end it. So to stop an offload that hangs, end its process.
 [`destination reset`](/squirrel/reference/cli/#squirrel-destination-reset),
 [`db restore`](/squirrel/reference/cli/#squirrel-db-restore) and
-[`recover`](/squirrel/reference/cli/#squirrel-recover) refuse as well until it
+[`restore --whole-computer`](/squirrel/reference/cli/#restoring-a-whole-computer) refuse as well until it
 ends, with `--force` too, so that no file it deletes drops out of the index.
 The last two refuse beside any other command that has the index open.
 

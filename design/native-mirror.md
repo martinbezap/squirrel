@@ -34,7 +34,7 @@ plugs in as a third layout.
 - the planner refactor;
 - the transport, with its local and sftp implementations;
 - the mirror layout on `local`, and on `sftp` without `crypt`;
-- marker, snapshot ride-along, recover and restore for those destinations.
+- marker, snapshot ride-along and restore for those destinations.
 
 **Out of scope, and still on rclone:**
 
@@ -160,7 +160,8 @@ This rule is shared by all three layouts:
    volume there and the volume's directory holds files outside
    `.squirrel-staging/` beyond its marker (`mirrorHandler.firstPush`): a
    tree rclone wrote, or a native mirror whose index is gone, which
-   `squirrel recover --from` restores. Without the gate, a fresh index moved
+   `squirrel restore --whole-computer --from`
+   restores. Without the gate, a fresh index moved
    the whole existing tree into history and wrote it again, doubling what
    the disk holds. A first push that crashed left rows, so its retry passes,
    and the check covers the volume's directory only, so a second volume
@@ -305,7 +306,7 @@ type transport interface {
 
   So the marker and the ride-along snapshot land whole or not at all, like
   every path: a write that fails halfway leaves its partial copy in staging,
-  never at a name recovery or the marker gate reads.
+  never at a name a whole-computer restore or the marker gate reads.
 
   That function is the whole audit surface for destroying or moving bytes on
   a destination.
@@ -887,7 +888,7 @@ for local mirrors.
   after the report of (tested). A lost row whose place a later row took with
   other content reads as an earlier version of the path, one line per path with
   their number, so a good file at the path does not look like the finding
-  (tested). Installing a snapshot puts the recovery's run on every `lost` row:
+  (tested). Installing a snapshot puts the index restore's run on every `lost` row:
   the snapshot's reports and acknowledgements may be out of date, so the next
   pass lists each row again (tested).
 
@@ -989,7 +990,7 @@ root; a missing root is otherwise refused like a missing marker. Before this,
 config refused the content layouts on `local` outright, because rclone
 addressed local destinations by path; that restriction is gone.
 
-## 6. Restore, ride-along, recover
+## 6. Restore and ride-along
 
 - **Mirror restore with an index** uses the archive restore pipeline
   (`sync/restore_mirror.go`):
@@ -1015,8 +1016,8 @@ addressed local destinations by path; that restriction is gone.
   counted in a warning. A receipt that doesn't parse is reported and skipped.
 - **`--shallow` changes nothing** on a native mirror restore, as on an archive
   restore: every byte is hashed anyway.
-- **The marker gate, the snapshot ride-along and its rotation, and `recover
-  --from` discovery** become transport calls. That removes the rclone-specific
+- **The marker gate, the snapshot ride-along and its rotation, and `restore
+  --whole-computer` discovery** become transport calls. That removes the rclone-specific
   helpers `statRemoteExists`, `catRemote`, `copyTo`, `listSnapshots`,
   `deleteFile` and `remoteRootEmpty` for these destinations.
 
@@ -1201,7 +1202,7 @@ checklist splits them into sections for separate sessions:
      and layouts/mirror.md.
 3. **sftp.** The sftp implementation, host key handling, and plain sftp
    mirrors.
-4. **Restore, ride-along and recover** on the transport. Once this lands,
+4. **Restore and ride-along** on the transport. Once this lands,
    `local` and plain `sftp` mirrors are free of rclone.
 5. **Evidence.** Read-back fingerprints on local mirrors, the mirror verify pass, and repairs
    in the planner. This reverses #216 and amends the design and docs listed in

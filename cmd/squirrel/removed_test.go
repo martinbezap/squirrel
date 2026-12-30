@@ -8,16 +8,18 @@ import (
 
 func TestRemovedCommandsSayWhatReplacesThem(t *testing.T) {
 	for path, instead := range removedCommands {
-		t.Run(path, func(t *testing.T) {
-			home := isolateHome(t)
-			args := append(strings.Fields(path), "docs", "--limit", "5")
+		for _, rest := range [][]string{{"docs", "--limit", "5"}, {"--help"}} {
+			args := append(strings.Fields(path), rest...)
+			t.Run(strings.Join(args, " "), func(t *testing.T) {
+				home := isolateHome(t)
 
-			out, err := runFor(time.Minute, "", args...)
+				out, err := runFor(time.Minute, "", args...)
 
-			if err == nil || err.Error() != instead {
-				t.Fatalf("squirrel %s = %v, want %q\n%s", path, err, instead, out)
-			}
-			wantNoDefaultIndex(t, home)
-		})
+				if err == nil || err.Error() != instead {
+					t.Fatalf("squirrel %v = %v, want %q\n%s", args, err, instead, out)
+				}
+				wantNoDefaultIndex(t, home)
+			})
+		}
 	}
 }

@@ -190,7 +190,7 @@ func (s *snapshotShelf) dir() string { return path.Join(s.volumeDir(), IndexDirN
 
 // upload stages the snapshot in runID's staging, then renames it onto
 // name, so an upload that fails halfway never leaves a truncated snapshot
-// for recovery to offer as the newest. A partial staged copy goes with the
+// for a whole-computer restore to offer as the newest. A partial staged copy goes with the
 // run's staging at the next push.
 func (s *snapshotShelf) upload(ctx context.Context, localPath, name string) error {
 	tr, err := s.open(ctx)

@@ -21,7 +21,7 @@ func TestCLIRestoreRoundTrip(t *testing.T) {
 	runCLI(t, "--config", f.configPath, "sync", "pics")
 
 	// Wipe the local volume so the restore has work to do. The marker
-	// is re-written by hand: the documented recovery flow is "create
+	// is re-written by hand: the documented restore flow is "create
 	// the volume directory and put a marker in it" (or re-run index)
 	// before restore. Without it the marker check refuses.
 	if err := os.RemoveAll(f.volumeDir); err != nil {

@@ -120,6 +120,8 @@ with what to do instead.
   after each sync to them and every `pull_durability_every`. Nothing lowers a
   record any more, so `--allow-rewind` has no replacement: it never counted for
   `offload`.
+- **`squirrel recover`**. [`squirrel restore --whole-computer`](/squirrel/guides/disasters/)
+  does the same, with the same flags and checks.
 - **Windows builds.** Squirrel runs on Linux and macOS.
 - **Kopia destinations** (`type = "kopia"`). Take the destination out, also
   from `sync_to` and `offload_requires`, and run Kopia yourself:
@@ -293,13 +295,13 @@ machine, read [that section](#with-more-than-one-machine) first.
 
 ## If this computer is lost on the way
 
-`squirrel recover --from <name> --execute` takes the index copy that the old
+`squirrel restore --whole-computer --from <name> --execute` takes the index copy that the old
 version left on a destination and brings it up to date. It brings back what the
 last sync copied, so newer files are gone and later changes are lost.
 
 It needs the config from step 4. `squirrel config check` reports each folder as
-missing until `recover` has filled it, which is expected. Then go on with step 5,
-not with the `verify` and `sync` that the plan of `recover` names.
+missing until the restore has filled it, which is expected. Then go on with step 5,
+not with the `verify` and `sync` that the plan of the restore names.
 
 ## Reading a packed folder by hand
 

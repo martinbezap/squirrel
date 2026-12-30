@@ -22,16 +22,16 @@ import (
 
 const dayLayout = "2 January 2006"
 
-// recoveryNotePattern reads the note which `squirrel recover` records for the
+// indexSourceNotePattern reads the note which `squirrel restore --whole-computer` records for the
 // index it installs. A snapshot found on a destination is named index-*.db, and
 // one of squirrel's own has no space in its name.
-var recoveryNotePattern = regexp.MustCompile(`^snapshot=(index-\S*\.db) taken_at=(\S+) volume=\S+ destination=(\S+)$`)
+var indexSourceNotePattern = regexp.MustCompile(`^snapshot=(index-\S*\.db) taken_at=(\S+) volume=\S+ destination=(\S+)$`)
 
 // backupLabel says which backup the note of a TransitionRecoverIndex entry
 // names: its day or else its file, and the destination it came from. Any other
 // note is the file name `db restore` was given, shown whole.
 func backupLabel(note string) string {
-	m := recoveryNotePattern.FindStringSubmatch(note)
+	m := indexSourceNotePattern.FindStringSubmatch(note)
 	if m == nil {
 		return "the backup file " + strings.TrimPrefix(note, "snapshot=")
 	}
@@ -64,7 +64,7 @@ func IndexRestoreLine(ctx context.Context, s *store.Store) (string, error) {
 // TakenAt and RunID are parsed out of the filename, because snapshot names
 // are deliberately lexically sortable and carry both. Either may be zero if
 // a name does not follow the convention — the snapshot is still listed, and
-// still restorable, because refusing to show an operator a recovery
+// still restorable, because refusing to show an operator a restore
 // candidate over an unparsed filename would be the wrong trade in the one
 // flow where they have least to work with.
 type IndexSnapshot struct {
@@ -87,7 +87,7 @@ func (s IndexSnapshot) Age(now time.Time) (time.Duration, bool) {
 // DiscoverIndexSnapshots lists the ride-along index snapshots a destination
 // holds for each named volume, newest first, then by volume. It is
 // read-only: it lists, it does not fetch, so an operator can be told what
-// is recoverable before anything is touched.
+// can be restored before anything is touched.
 //
 // A volume directory that does not exist yields no snapshots rather than an
 // error — a destination that has simply never carried a given volume is a

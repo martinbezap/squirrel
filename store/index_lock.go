@@ -13,7 +13,7 @@ var (
 	// ErrIndexInUse refuses to replace an index another process has open.
 	ErrIndexInUse = errors.New("another squirrel process has this index open: stop the agent, close the dashboard and the terminal interface, wait for or end any other command, then run this command again")
 	// ErrIndexBeingReplaced refuses to open an index while its file is replaced.
-	ErrIndexBeingReplaced = errors.New("a db restore or a recover replaces this index: wait until it has ended, then run this command again")
+	ErrIndexBeingReplaced = errors.New("a db restore or a whole-computer restore replaces this index: wait until it has ended, then run this command again")
 )
 
 // LockIndex holds the index at path alone, for a caller that replaces its file,

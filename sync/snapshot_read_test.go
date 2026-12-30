@@ -7,7 +7,7 @@ import (
 
 // TestParseSnapshotName reads the identity back out of the filenames
 // takeLocalSnapshot writes. The name is the only metadata every
-// destination agrees on, so this parse is what a recovery's "how old is this
+// destination agrees on, so this parse is what a whole-computer restore's "how old is this
 // catalog" answer rests on.
 func TestParseSnapshotName(t *testing.T) {
 	want := time.Date(2026, 8, 7, 12, 0, 0, 0, time.UTC)
@@ -25,7 +25,7 @@ func TestParseSnapshotName(t *testing.T) {
 
 // TestParseSnapshotNameSurvivesOddNames: a name that does not follow the
 // convention still lists, with a zero time and run. Refusing to show an
-// operator a recovery candidate over an unparsed filename would be the
+// operator a restore candidate over an unparsed filename would be the
 // wrong trade in the one flow where they have least to work with — but the
 // zero must be visible as "unknown", never rendered as fresh.
 func TestParseSnapshotNameSurvivesOddNames(t *testing.T) {
@@ -46,7 +46,7 @@ func TestParseSnapshotNameSurvivesOddNames(t *testing.T) {
 }
 
 // TestParseSnapshotNamePartialParse: a good timestamp with a bad run id
-// keeps the timestamp. The age is the field a recovery decision turns on,
+// keeps the timestamp. The age is the field a restore decision turns on,
 // so it must not be lost to an unrelated malformed half.
 func TestParseSnapshotNamePartialParse(t *testing.T) {
 	got := parseSnapshotName("photos", "index-20260807T120000.000Z-run-xx.db")

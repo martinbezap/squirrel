@@ -345,7 +345,7 @@ type TargetStatus struct {
 	// separately in Durability.
 	SyncLevel Level
 	// VerifyFailed or Unverified is set when the volume's VerifyFailures name
-	// this target: Unverified for a Recovered or an Overdue one, VerifyFailed
+	// this target: Unverified for an IndexRestored or an Overdue one, VerifyFailed
 	// otherwise.
 	VerifyFailed, Unverified bool
 	// Durability is how safe the volume's files are on this target, or nil

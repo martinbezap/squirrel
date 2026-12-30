@@ -74,7 +74,7 @@ func RestoreFromNode(ctx context.Context, s *store.Store, vol *config.Volume, no
 		return listErr == nil
 	}
 	err = restoreInto(ctx, s, vol, opts, &rep, reach, func(run restoreRun) error {
-		rep.RunID, pr.run, pr.placer = run.id, run, newRestorePlacer(vol, run.id, run.inPlace, opts)
+		rep.RunID, pr.run, pr.placer = run.id, run, newRestorePlacer(vol, run, opts)
 		runErr := listErr
 		if runErr == nil {
 			runErr = pr.restore(ctx, &rep, listed, missing)
@@ -140,7 +140,7 @@ func restorablePath(rel string) bool {
 // selectFiles picks from the machine's list. A folder new to this index takes
 // all of it. Any other takes what the index has as present or offloaded, and
 // the machine's version of a path where the index has lost the sync that
-// brought it (see lostByIndex): after a recovery from an older index those are
+// brought it (see lostByIndex): after the restore of an older index those are
 // the newer ones. Warnings name the rest of the list, and the paths where the
 // machine holds other content than the index's version which is taken.
 func (pr *peerRestore) selectFiles(ctx context.Context, rep *Report, listed []listedFile) ([]peerFile, error) {
@@ -242,6 +242,7 @@ func firstNames(rels []string) string {
 // its own file, unless nothing after it can succeed.
 func (pr *peerRestore) fetchAll(ctx context.Context, rep *Report, wanted []peerFile) error {
 	inARow := 0
+	databasesFirst(wanted, func(f peerFile) string { return f.rel })
 	for _, f := range wanted {
 		if err := ctx.Err(); err != nil {
 			return err

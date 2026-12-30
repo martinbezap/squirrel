@@ -62,7 +62,7 @@ export default defineConfig({
             { label: "Offsite verification", link: "/guides/verification/" },
             { label: "Offloading", link: "/guides/offloading/" },
             { label: "Restoring", link: "/guides/restore/" },
-            { label: "Recovery & disaster runbooks", link: "/guides/recovery/" },
+            { label: "Disaster runbooks", link: "/guides/disasters/" },
             { label: "Upgrading", link: "/guides/upgrading/" },
             { label: "Peer sync", link: "/guides/peer-sync/" },
             { label: "The agent", link: "/guides/agent/" },

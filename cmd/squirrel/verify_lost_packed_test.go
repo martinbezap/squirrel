@@ -71,12 +71,12 @@ func (m lostMachine) loseObjectsAndPacks(t *testing.T) {
 	}
 }
 
-// TestSyncAfterRecoverOrRestoreRaisesTheAlarmForALostFreedFile: an index
+// TestSyncAfterWholeRestoreOrDBRestoreRaisesTheAlarmForALostFreedFile: an index
 // installed from a snapshot holds no verification, and a sync that finds a
 // freed file gone raises the alarm all the same.
-func TestSyncAfterRecoverOrRestoreRaisesTheAlarmForALostFreedFile(t *testing.T) {
+func TestSyncAfterWholeRestoreOrDBRestoreRaisesTheAlarmForALostFreedFile(t *testing.T) {
 	installs := map[string]func(t *testing.T, shape packedShape) (run func(args ...string) []string){
-		"recover": func(t *testing.T, shape packedShape) func(...string) []string {
+		"whole-computer restore": func(t *testing.T, shape packedShape) func(...string) []string {
 			m, kit := freedMachine(t, shape)
 			m.lose(t)
 			if shape.encrypted {
@@ -84,7 +84,7 @@ func TestSyncAfterRecoverOrRestoreRaisesTheAlarmForALostFreedFile(t *testing.T) 
 					t.Fatal(err)
 				}
 			}
-			runCLI(t, m.recoverArgs()...)
+			runCLI(t, m.wholeRestoreArgs()...)
 			m.loseObjectsAndPacks(t)
 			return m.args
 		},

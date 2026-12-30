@@ -64,7 +64,7 @@ func TestEncryptedPushToAServerWithoutAHashCommand(t *testing.T) {
 	}
 }
 
-func TestEncryptedIndexSnapshotRecovers(t *testing.T) {
+func TestEncryptedIndexSnapshotRestores(t *testing.T) {
 	encryptedContent(t, func(t *testing.T, _ contentBackend, f *nativeContentFixture) {
 		ctx := context.Background()
 		sn := NewSnapshotter(f.store, SnapshotConfig{Dir: t.TempDir(), Keep: 7, CloudKeep: 7})

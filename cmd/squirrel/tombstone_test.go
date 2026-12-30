@@ -20,7 +20,7 @@ func TestCLITombstoneForTheOnlyCopyAMirrorLost(t *testing.T) {
 	wantContains(t, out, "1 offloaded file has no proven copy (a.txt): `squirrel tombstone pics` lists it and says what to do. It changes nothing.")
 	wantContains(t, m.run(t, "tombstone", "pics"), "1 offloaded file of pics has no proven copy:\n  a.txt  5 B  lost at usb\n",
 		"such as `squirrel tombstone pics a.txt`. This deletes nothing.",
-		"After a recovery, run `squirrel sync` and `squirrel verify` first: a file counts as safe again once a disk is checked, or once a sync to the machine that holds it ran.")
+		"After a restore of the index, run `squirrel sync` and `squirrel verify` first: a file counts as safe again once a disk is checked, or once a sync to the machine that holds it ran.")
 
 	wantContains(t, m.run(t, "tombstone", "pics", "a.txt"), "1 offloaded file of pics has a tombstone now:\n  a.txt  5 B\n"+
 		"usb is no longer in alarm: every file it lost has a tombstone.\n")

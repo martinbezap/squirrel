@@ -16,7 +16,7 @@ func TestClaimingALinkThatLeadsNowhereSaysSo(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err := ClaimRecoveryFolders(t.Context(), s, []*config.Volume{{Name: "photos", Path: link}})
+	err := ClaimRestoreFolders(t.Context(), s, []*config.Volume{{Name: "photos", Path: link}})
 
 	if err == nil || !strings.Contains(err.Error(), "a link leads nowhere") {
 		t.Errorf("claim = %v, want the link named", err)

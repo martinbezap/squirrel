@@ -699,7 +699,7 @@ func refuseStrangeFolder(ctx context.Context, s *store.Store, volumeID int64, ab
 	}
 	return fmt.Errorf("volume %q at %s has no %s marker and holds none of the %d file(s) indexed for it. "+
 		"If it lies on a disk of its own, mount that disk first. "+
-		"Otherwise bring the files back with `squirrel restore %s`, or, if the index was recovered from another destination, with `squirrel recover` from this volume's own (move anything the folder holds elsewhere first). "+
+		"Otherwise bring the files back with `squirrel restore %s`, or, if the index came from another destination, with `squirrel restore --whole-computer --from <destination>`, naming this volume's own destination (move anything the folder holds elsewhere first). "+
 		"If you deleted them on purpose, restore, then delete the files again and keep %s",
 		volumeName, absRoot, volmark.MarkerName, len(present), volumeName, volmark.MarkerName)
 }

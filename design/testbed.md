@@ -130,7 +130,7 @@ what is left.
 ```sh
 mv $N/volumes $N/lost && rm $N/index.db* $N/key.txt
 cp $PWD/.testbed/recovery-kit.txt $N/key.txt && chmod 600 $N/key.txt
-sq recover --from cloudbox --execute --yes
+sq restore --whole-computer --from cloudbox --execute --yes
 diff -r -x .squirrel-volume $N/lost/photos $N/volumes/photos
 ```
 
@@ -178,7 +178,7 @@ purpose — the friction there is data), then let the agents run,
 watching through `squirrel tui` on each node. Every rough edge goes
 into a friction log with severity; failure injection (kill cloudbox's
 `sshd` for a "month", corrupt an object in `cloudbox/data`, rename the usb
-dir, delete `nas/` but for its config and secrets and recover it from cloudbox
+dir, delete `nas/` but for its config and secrets and restore it from cloudbox
 with the kit, edit the same doc on two nodes between cadences) covers
 checkpoints 6–8.
 

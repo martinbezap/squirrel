@@ -2,14 +2,19 @@ package sync
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
+	"syscall"
 	"time"
 
 	"github.com/zeebo/blake3"
@@ -31,6 +36,8 @@ type restorePlacer struct {
 	target   string
 	runID    int64
 	preserve bool
+	// inFolder is set where target is the volume's own folder.
+	inFolder bool
 	// landed maps the folded spelling of each path holding its content to
 	// that path.
 	landed  map[string]string
@@ -144,18 +151,79 @@ func holdsSize(path string, size int64) bool {
 
 // settled reports whether rel needs no fetch. A path which holds size bytes
 // hashing to want already counts as correct. Without preserve, a path which
-// holds anything else fails, unless this restore put it there under another
-// spelling, which place answers for.
+// holds anything else, or lies below a file, fails, unless this restore put it
+// there under another spelling, which place answers for. So does a side file
+// whose database is on the disk in a version this restore neither placed nor
+// found right, which takes the database to be judged first.
 func (pl restorePlacer) settled(rep *Report, rel string, size int64, want []byte) bool {
-	held := HoldsContent(pl.path(rel), size, want)
-	if held {
+	if HoldsContent(pl.path(rel), size, want) {
 		pl.land(rel)
 		rep.Transfer.Checked++
-	} else if _, err := os.Lstat(pl.path(rel)); err == nil && !pl.preserve && !pl.hasLanded(pl.path(rel)) {
-		recordRestoreFailure(rep, rel, errors.New("something else is at this path, and it stays"))
 		return true
 	}
-	return held
+	if pl.preserve || pl.hasLanded(pl.path(rel)) {
+		return false
+	}
+	info, err := os.Lstat(pl.path(rel))
+	switch {
+	case errors.Is(err, syscall.ENOTDIR):
+		err = errors.New("a file is where a folder of this path belongs, and it stays")
+	case err == nil:
+		err = pl.keptError(info)
+	default:
+		err = pl.sideFileError(rel)
+	}
+	if err != nil {
+		recordRestoreFailure(rep, rel, err)
+	}
+	return err != nil
+}
+
+// databaseOf is the path of the SQLite database whose changes the file at rel
+// holds, by its name.
+func databaseOf(rel string) (string, bool) {
+	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
+		if db, ok := strings.CutSuffix(rel, suffix); ok {
+			return db, true
+		}
+	}
+	return "", false
+}
+
+// sideFileError fails a side file whose database the disk holds, unless this
+// restore placed that or found it right: the next program that opens a database
+// of another version works the side file into it, and its newer content is lost.
+func (pl restorePlacer) sideFileError(rel string) error {
+	db, ok := databaseOf(rel)
+	if !ok || pl.hasLanded(pl.path(db)) {
+		return nil
+	}
+	if info, err := os.Lstat(pl.path(db)); err != nil || !info.Mode().IsRegular() {
+		return nil
+	}
+	return fmt.Errorf("left out: it belongs to %s, and the one on the disk is another version or isn't named here", path.Base(db))
+}
+
+// databasesFirst moves the side files of databases to the end, so that settled
+// judges each after its database.
+func databasesFirst[T any](files []T, name func(T) string) {
+	rank := func(f T) int {
+		if _, side := databaseOf(name(f)); side {
+			return 1
+		}
+		return 0
+	}
+	slices.SortStableFunc(files, func(a, b T) int { return cmp.Compare(rank(a), rank(b)) })
+}
+
+// keptError says that what is at a path stays. --in-place replaces a regular
+// file in the volume's folder.
+func (pl restorePlacer) keptError(info fs.FileInfo) error {
+	msg := "something else is at this path, and it stays"
+	if pl.inFolder && info.Mode().IsRegular() {
+		msg += "; --in-place replaces it and keeps the old file under " + RestoreHistoryDirName + "/"
+	}
+	return errors.New(msg)
 }
 
 func (pl restorePlacer) path(rel string) string {

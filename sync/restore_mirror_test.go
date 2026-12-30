@@ -394,7 +394,7 @@ func TestMirrorRestoreLeavesAFileSavedWhileItPlaces(t *testing.T) {
 	}
 	taken := &takenPath{}
 	mr := &mirrorRestore{store: f.store, vol: f.pair.Volume, dest: f.pair.Destination, volID: v.ID, tr: taken,
-		placer: newRestorePlacer(f.pair.Volume, 7, true, RestoreOptions{InPlace: true})}
+		placer: newRestorePlacer(f.pair.Volume, restoreRun{id: 7, inPlace: true}, RestoreOptions{InPlace: true})}
 	f.write(t, "a.txt", "an edit")
 	var rep Report
 

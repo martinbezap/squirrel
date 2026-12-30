@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -16,8 +17,8 @@ import (
 	"github.com/mbertschler/squirrel/store"
 )
 
-func (m lostMachine) recoverFromOther(flags ...string) []string {
-	return m.args(append([]string{"recover", "--from", "other", "--execute"}, flags...)...)
+func (m lostMachine) restoreFromOther(flags ...string) []string {
+	return m.args(append([]string{"restore", "--whole-computer", "--from", "other", "--execute"}, flags...)...)
 }
 
 // printedCommands are the indented squirrel commands of a message, as arguments
@@ -36,10 +37,10 @@ func printedCommands(t *testing.T, message string) [][]string {
 	return commands
 }
 
-// TestRecoverKeepsTheOnlyRecordOfAFreedFile: the older index on the other
+// TestWholeRestoreKeepsTheOnlyRecordOfAFreedFile: the older index on the other
 // destination doesn't know the freed photo, so it isn't installed. The commands
 // named bring the photo back, after which it is.
-func TestRecoverKeepsTheOnlyRecordOfAFreedFile(t *testing.T) {
+func TestWholeRestoreKeepsTheOnlyRecordOfAFreedFile(t *testing.T) {
 	m := freedBeforeTheLoss(t, "encrypted", `["backup"]`, "")
 	m.freeNewPhoto(t)
 	live, err := os.ReadFile(m.newDB)
@@ -47,7 +48,7 @@ func TestRecoverKeepsTheOnlyRecordOfAFreedFile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err = runCLIExpectErr(t, m.recoverFromOther("--yes")...)
+	_, err = runCLIExpectErr(t, m.restoreFromOther("--yes")...)
 
 	wantContains(t, err.Error(), "1 file(s)", "volume docs", "new.jpg", "--force")
 	if strings.Contains(err.Error(), "mount its disk") {
@@ -57,12 +58,12 @@ func TestRecoverKeepsTheOnlyRecordOfAFreedFile(t *testing.T) {
 		t.Errorf("an index before the restore would record a file as missing:\n%v", err)
 	}
 	if now, readErr := os.ReadFile(m.newDB); readErr != nil || !bytes.Equal(now, live) {
-		t.Errorf("the refused recovery changed the live index (%v)", readErr)
+		t.Errorf("the refused restore changed the live index (%v)", readErr)
 	}
 	for _, command := range printedCommands(t, err.Error()) {
 		runCLI(t, m.args(command...)...)
 	}
-	runCLI(t, m.recoverFromOther("--yes")...)
+	runCLI(t, m.restoreFromOther("--yes")...)
 
 	runCLI(t, m.args("index", "docs")...)
 	photo := filepath.Join(m.path("docs"), "new.jpg")
@@ -72,9 +73,9 @@ func TestRecoverKeepsTheOnlyRecordOfAFreedFile(t *testing.T) {
 	wantContains(t, runCLI(t, m.args("query", photo)...), "new.jpg")
 }
 
-// TestForcedRecoverAsksBeforeForgettingFreedFiles: --force lists the files that
+// TestForcedWholeRestoreAsksBeforeForgettingFreedFiles: --force lists the files that
 // would be lost and those that would be replaced, and asks once about both.
-func TestForcedRecoverAsksBeforeForgettingFreedFiles(t *testing.T) {
+func TestForcedWholeRestoreAsksBeforeForgettingFreedFiles(t *testing.T) {
 	m := freedBeforeTheLoss(t, "encrypted", `["backup", "other"]`, "docs alpha, edited")
 	freed, aside := filepath.Join(m.path("docs"), "a.txt"), filepath.Join(m.root, "aside")
 	move := func(from, to string) {
@@ -99,7 +100,7 @@ func TestForcedRecoverAsksBeforeForgettingFreedFiles(t *testing.T) {
 		t.Errorf("questions = %d, want phase 1 and one more:\n%s", asked, declined)
 	}
 	if now, readErr := os.ReadFile(m.newDB); readErr != nil || !bytes.Equal(now, live) {
-		t.Errorf("the declined recovery changed the live index (%v)", readErr)
+		t.Errorf("the declined restore changed the live index (%v)", readErr)
 	}
 
 	m.answering(t, []string{"--force"}, "y\n", "y\n", "y\n")
@@ -109,10 +110,10 @@ func TestForcedRecoverAsksBeforeForgettingFreedFiles(t *testing.T) {
 	}
 }
 
-// TestRecoverAsksBeforeReplacingAFreedFile: a.txt was edited and freed after its
+// TestWholeRestoreAsksBeforeReplacingAFreedFile: a.txt was edited and freed after its
 // last push to other, so restoring from other puts the older version in its
-// place. Recover asks first, also after a refusal and the restore it names.
-func TestRecoverAsksBeforeReplacingAFreedFile(t *testing.T) {
+// place. A whole-computer restore asks first, also after a refusal and the restore it names.
+func TestWholeRestoreAsksBeforeReplacingAFreedFile(t *testing.T) {
 	for _, layout := range []string{"mirror", "encrypted"} {
 		t.Run(layout, func(t *testing.T) {
 			m := freedBeforeTheLoss(t, layout, `["backup", "other"]`, "docs alpha, edited")
@@ -138,13 +139,13 @@ func TestRecoverAsksBeforeReplacingAFreedFile(t *testing.T) {
 			if err := os.Remove(freed); err != nil {
 				t.Fatal(err)
 			}
-			_, err = runCLIExpectErr(t, m.recoverFromOther("--yes")...)
+			_, err = runCLIExpectErr(t, m.restoreFromOther("--yes")...)
 			for _, command := range printedCommands(t, err.Error()) {
 				runCLI(t, m.args(command...)...)
 			}
-			out := runCLI(t, m.recoverFromOther("--yes")...)
+			out := runCLI(t, m.restoreFromOther("--yes")...)
 
-			wantContains(t, out, "forgets these files? yes (--yes)", "recovery complete")
+			wantContains(t, out, "forgets these files? yes (--yes)", "restore complete")
 			holds(freed, "docs alpha")
 			kept, err := filepath.Glob(filepath.Join(m.path("docs"), ".squirrel-restore-history", "*", "a.txt"))
 			if err != nil || len(kept) != 1 {
@@ -155,39 +156,39 @@ func TestRecoverAsksBeforeReplacingAFreedFile(t *testing.T) {
 	}
 }
 
-// TestForcedRecoverReplacesABrokenIndex: without --force it stays, and with it
-// recover says the freed files weren't checked.
-func TestForcedRecoverReplacesABrokenIndex(t *testing.T) {
+// TestForcedWholeRestoreReplacesABrokenIndex: without --force it stays, and with it
+// the whole-computer restore says the freed files weren't checked.
+func TestForcedWholeRestoreReplacesABrokenIndex(t *testing.T) {
 	m := loseMachine(t, "docs")
 	if err := os.MkdirAll(filepath.Dir(m.newDB), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	writeTestFile(t, m.newDB, "not a database")
 
-	_, err := runCLIExpectErr(t, m.recoverArgs()...)
+	_, err := runCLIExpectErr(t, m.wholeRestoreArgs()...)
 	wantContains(t, err.Error(), "--force")
 	if got, err := os.ReadFile(m.newDB); err != nil || string(got) != "not a database" {
 		t.Errorf("the broken index changed: %q, %v", got, err)
 	}
-	out := runCLI(t, m.args("recover", "--from", "backup", "--execute", "--yes", "--force")...)
+	out := runCLI(t, m.args("restore", "--whole-computer", "--from", "backup", "--execute", "--yes", "--force")...)
 
-	wantContains(t, out, "could not be checked", "recovery complete")
+	wantContains(t, out, "could not be checked", "restore complete")
 }
 
-// TestRecoverAgainAfterOffload: a second recover from the same destination goes
+// TestWholeRestoreAgainAfterOffload: a second whole-computer restore from the same destination goes
 // through with files offloaded before the loss, and with one offloaded since
 // whose push uploaded a newer index copy.
-func TestRecoverAgainAfterOffload(t *testing.T) {
+func TestWholeRestoreAgainAfterOffload(t *testing.T) {
 	for _, layout := range []string{"mirror", "encrypted"} {
 		t.Run(layout, func(t *testing.T) {
 			m := loseMachineAfter(t, "format = \""+layout+"\"\n", func(m lostMachine) {
 				runCLI(t, "--config", m.cfgPath, "offload", "docs", "a.txt")
 				runCLI(t, "--config", m.cfgPath, "sync")
 			}, "docs")
-			runCLI(t, m.recoverArgs()...)
-			runCLI(t, m.recoverArgs()...)
+			runCLI(t, m.wholeRestoreArgs()...)
+			runCLI(t, m.wholeRestoreArgs()...)
 
-			writeTestFile(t, filepath.Join(m.path("docs"), "since.txt"), "added after the recovery")
+			writeTestFile(t, filepath.Join(m.path("docs"), "since.txt"), "added after the restore")
 			runCLI(t, m.args("index", "docs")...)
 			if _, err := runAnyway(m.args("sync")); err != nil {
 				runCLI(t, m.args("sync")...)
@@ -196,20 +197,20 @@ func TestRecoverAgainAfterOffload(t *testing.T) {
 			if _, err := os.Stat(filepath.Join(m.path("docs"), "since.txt")); !errors.Is(err, fs.ErrNotExist) {
 				t.Fatalf("since.txt was not offloaded (err=%v)", err)
 			}
-			runCLI(t, m.recoverArgs()...)
+			runCLI(t, m.wholeRestoreArgs()...)
 
 			m.checkRestored(t, "docs")
-			if got, err := os.ReadFile(filepath.Join(m.path("docs"), "since.txt")); err != nil || string(got) != "added after the recovery" {
+			if got, err := os.ReadFile(filepath.Join(m.path("docs"), "since.txt")); err != nil || string(got) != "added after the restore" {
 				t.Errorf("since.txt = %q, %v", got, err)
 			}
 		})
 	}
 }
 
-// TestRecoverNeedsTheFreedFileOnTheDestinationItRestoresFrom: the index copy on
+// TestWholeRestoreNeedsTheFreedFileOnTheDestinationItRestoresFrom: the index copy on
 // backup lists the freed file as present, uploaded by another volume's push, and
 // the file itself only ever went to other.
-func TestRecoverNeedsTheFreedFileOnTheDestinationItRestoresFrom(t *testing.T) {
+func TestWholeRestoreNeedsTheFreedFileOnTheDestinationItRestoresFrom(t *testing.T) {
 	m := newMachine(t, "format = \"encrypted\"\n", "docs", "photos")
 	body, err := os.ReadFile(m.cfgPath)
 	if err != nil {
@@ -230,15 +231,15 @@ func TestRecoverNeedsTheFreedFileOnTheDestinationItRestoresFrom(t *testing.T) {
 	runCLI(t, here("sync", "photos", "--to", "backup")...)
 	runCLI(t, here("sync", "docs", "--to", "other")...)
 	runCLI(t, here("offload", "docs", "late.jpg")...)
-	recoverHere := here("recover", "--from", "backup", "--execute", "--yes")
+	restoreHere := here("restore", "--whole-computer", "--from", "backup", "--execute", "--yes")
 
-	_, err = runCLIExpectErr(t, recoverHere...)
+	_, err = runCLIExpectErr(t, restoreHere...)
 
 	wantContains(t, err.Error(), "late.jpg", "squirrel restore docs --from other --in-place")
 	for _, command := range printedCommands(t, err.Error()) {
 		runCLI(t, here(command...)...)
 	}
-	runCLI(t, recoverHere...)
+	runCLI(t, restoreHere...)
 	if got, err := os.ReadFile(late); err != nil || string(got) != "only on other" {
 		t.Errorf("late.jpg = %q, %v", got, err)
 	}
@@ -273,10 +274,10 @@ func TestForgottenFilesAreListedByVolume(t *testing.T) {
 		"volume photos syncs to nothing")
 }
 
-// TestRecoverAfterAFailedRestoreKeepsEveryFile: a freed and a never freed file
-// are on backup alone, and the restore from it fails. Recovering from other is
+// TestWholeRestoreAfterAFailedRestoreKeepsEveryFile: a freed and a never freed file
+// are on backup alone, and the restore from it fails. Restoring from other is
 // refused, and the one command named brings back both before it goes through.
-func TestRecoverAfterAFailedRestoreKeepsEveryFile(t *testing.T) {
+func TestWholeRestoreAfterAFailedRestoreKeepsEveryFile(t *testing.T) {
 	m := newMachineWithOther(t, "encrypted", otherDestination("format = \"encrypted\"\n"), `["backup"]`)
 	m.indexAndSync(t, "--init")
 	here := func(args ...string) []string { return append([]string{"--config", m.cfgPath}, args...) }
@@ -289,11 +290,11 @@ func TestRecoverAfterAFailedRestoreKeepsEveryFile(t *testing.T) {
 	runCLI(t, here("sync", "--to", "backup")...)
 	m.lose(t)
 	putBack := holdBack(t, m.dest, slices.DeleteFunc(storedPacks(t, m.dest), func(p string) bool { return slices.Contains(first, p) })...)
-	_, err := runCLIExpectErr(t, m.recoverArgs()...)
+	_, err := runCLIExpectErr(t, m.wholeRestoreArgs()...)
 	wantContains(t, err.Error(), "restore did not complete cleanly")
 	putBack()
 
-	_, err = runCLIExpectErr(t, m.recoverFromOther("--yes")...)
+	_, err = runCLIExpectErr(t, m.restoreFromOther("--yes")...)
 
 	commands := printedCommands(t, err.Error())
 	if len(commands) != 1 || commands[0][0] != "restore" {
@@ -301,7 +302,7 @@ func TestRecoverAfterAFailedRestoreKeepsEveryFile(t *testing.T) {
 	}
 	wantContains(t, err.Error(), "freed.jpg", ".squirrel-restore-history/")
 	runCLI(t, m.args(commands[0]...)...)
-	runCLI(t, m.recoverFromOther("--yes")...)
+	runCLI(t, m.restoreFromOther("--yes")...)
 	for name, want := range map[string]string{"freed.jpg": "freed before the loss", "keep.jpg": "never freed"} {
 		if got, err := os.ReadFile(filepath.Join(m.path("docs"), name)); err != nil || string(got) != want {
 			t.Errorf("%s = %q, %v", name, got, err)
@@ -331,7 +332,7 @@ func storedPacks(t *testing.T, root string) []string {
 // freedBeforeTheLoss is a machine whose folder docs pushes to the destinations
 // of docsSyncTo and requires backup, and whose folder photos pushes to other.
 // a.txt of docs was then freed, with edit as its content if set, and pushed to
-// backup. The machine was lost and recovered from backup.
+// backup. The machine was lost and restored from backup.
 func freedBeforeTheLoss(t *testing.T, layout, docsSyncTo, edit string) lostMachine {
 	t.Helper()
 	m := newMachine(t, "format = \""+layout+"\"\n", "docs", "photos")
@@ -362,7 +363,7 @@ func freedBeforeTheLoss(t *testing.T, layout, docsSyncTo, edit string) lostMachi
 	}
 	runCLI(t, here("sync", "docs", "--to", "backup")...)
 	m.lose(t)
-	runCLI(t, m.recoverArgs()...)
+	runCLI(t, m.wholeRestoreArgs()...)
 	return m
 }
 
@@ -379,30 +380,92 @@ func (m lostMachine) freeNewPhoto(t *testing.T) {
 	}
 }
 
-// answering runs recover from other with one typed answer per question.
+// answering runs the whole-computer restore from other with one typed answer per question.
 func (m lostMachine) answering(t *testing.T, flags []string, answers ...string) string {
 	t.Helper()
+	return m.reading(t, &answerReader{answers: answers}, m.restoreFromOther(flags...))
+}
+
+// reading runs the command line with stdin and expects it to succeed.
+func (m lostMachine) reading(t *testing.T, stdin io.Reader, args []string) string {
+	t.Helper()
+	out, err := m.piping(stdin, args)
+	if err != nil {
+		t.Fatalf("%v: %v\n%s", args, err, out)
+	}
+	return out
+}
+
+// piping runs the command line with stdin.
+func (m lostMachine) piping(stdin io.Reader, args []string) (string, error) {
 	var out bytes.Buffer
 	root := newRootCmd()
 	root.SetOut(&out)
 	root.SetErr(&out)
-	root.SetIn(&answerReader{answers: answers})
-	root.SetArgs(m.recoverFromOther(flags...))
-	if err := root.Execute(); err != nil {
-		t.Fatalf("recover %v: %v\n%s", flags, err, out.String())
-	}
-	return out.String()
+	root.SetIn(stdin)
+	root.SetArgs(args)
+	err := root.Execute()
+	return out.String(), err
 }
 
-// TestRecoverFromTheOtherDestinationAfterARestore: the freed file is on disk
+// TestWholeRestoreTakesPipedAnswersInTurn: a pipe delivers every line at once,
+// and each question takes its own.
+func TestWholeRestoreTakesPipedAnswersInTurn(t *testing.T) {
+	m := loseMachine(t, "docs", "photos")
+	restore := m.args("restore", "--whole-computer", "--from", "backup", "--execute")
+
+	wantContains(t, m.reading(t, strings.NewReader("y\ny\n"), restore), "restore complete")
+
+	m.checkRestored(t, "docs")
+	m.checkRestored(t, "photos")
+}
+
+// TestWholeRestoreTakesThreePipedAnswersInTurn: the question about forgotten
+// offloads comes between the two phases, and takes the second line.
+func TestWholeRestoreTakesThreePipedAnswersInTurn(t *testing.T) {
+	const edited = "docs alpha, edited"
+	for name, tc := range map[string]struct {
+		stdin, content string
+		unanswered     bool
+		said           []string
+	}{
+		"every answer":       {"y\ny\ny\n", "docs alpha", false, []string{"forgets these files? [y/N] ", "restore complete"}},
+		"none for forgotten": {"y\n", edited, true, []string{"forgets these files? [y/N] \n", "no answer read, so nothing has changed"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := freedBeforeTheLoss(t, "mirror", `["backup", "other"]`, edited)
+			live, err := os.ReadFile(m.newDB)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			out, err := m.piping(strings.NewReader(tc.stdin), m.restoreFromOther())
+
+			if (err != nil) != tc.unanswered {
+				t.Fatalf("error = %v, want one for a missing answer alone\n%s", err, out)
+			}
+			wantContains(t, out, tc.said...)
+			freed := filepath.Join(m.path("docs"), "a.txt")
+			if got, err := os.ReadFile(freed); err != nil || string(got) != tc.content {
+				t.Errorf("%s = %q, %v; want %q", freed, got, err, tc.content)
+			}
+			now, err := os.ReadFile(m.newDB)
+			if err != nil || bytes.Equal(now, live) != tc.unanswered {
+				t.Errorf("index unchanged = %v, %v; want %v", bytes.Equal(now, live), err, tc.unanswered)
+			}
+		})
+	}
+}
+
+// TestWholeRestoreFromTheOtherDestinationAfterARestore: the freed file is on disk
 // again, so an index that lists it as present for a folder it doesn't restore
 // goes in.
-func TestRecoverFromTheOtherDestinationAfterARestore(t *testing.T) {
+func TestWholeRestoreFromTheOtherDestinationAfterARestore(t *testing.T) {
 	for _, layout := range []string{"mirror", "encrypted"} {
 		t.Run(layout, func(t *testing.T) {
 			m := freedBeforeTheLoss(t, layout, `["backup"]`, "")
 
-			runCLI(t, m.recoverFromOther("--yes")...)
+			runCLI(t, m.restoreFromOther("--yes")...)
 
 			m.checkRestored(t, "docs")
 			m.checkRestored(t, "photos")
@@ -410,16 +473,16 @@ func TestRecoverFromTheOtherDestinationAfterARestore(t *testing.T) {
 	}
 }
 
-// TestRecoverCountsOnlyTheFreedContentAsBack: other content at the freed file's
+// TestWholeRestoreCountsOnlyTheFreedContentAsBack: other content at the freed file's
 // path doesn't stand in for it, and its content counts under any modification
 // time.
-func TestRecoverCountsOnlyTheFreedContentAsBack(t *testing.T) {
+func TestWholeRestoreCountsOnlyTheFreedContentAsBack(t *testing.T) {
 	m := freedBeforeTheLoss(t, "encrypted", `["backup"]`, "")
 	freed := filepath.Join(m.path("docs"), "a.txt")
 	for _, content := range []string{"docs omega", "something longer than the freed file"} {
 		writeTestFile(t, freed, content)
 
-		_, err := runCLIExpectErr(t, m.recoverFromOther("--yes")...)
+		_, err := runCLIExpectErr(t, m.restoreFromOther("--yes")...)
 
 		wantContains(t, err.Error(), "a.txt")
 	}
@@ -429,5 +492,5 @@ func TestRecoverCountsOnlyTheFreedContentAsBack(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	runCLI(t, m.recoverFromOther("--yes")...)
+	runCLI(t, m.restoreFromOther("--yes")...)
 }

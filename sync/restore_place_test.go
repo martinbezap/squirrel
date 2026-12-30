@@ -301,7 +301,7 @@ func TestCancelledRestoreComparesNothing(t *testing.T) {
 func TestRestoreIntoTheFolderKeepsWhatItReplaces(t *testing.T) {
 	vol := &config.Volume{Name: "pics", Path: t.TempDir()}
 	writeFile(t, filepath.Join(vol.Path, "a.txt"), "saved meanwhile")
-	placer := newRestorePlacer(vol, 7, true, RestoreOptions{})
+	placer := newRestorePlacer(vol, restoreRun{id: 7, inPlace: true}, RestoreOptions{})
 
 	if _, err := placer.place("a.txt", strings.NewReader("restored"), nil, time.Now()); err != nil {
 		t.Fatal(err)
@@ -319,7 +319,7 @@ func TestRestoreIntoTheFolderKeepsWhatItReplaces(t *testing.T) {
 // is, so it gets in once the old version has moved aside.
 func TestRestoreLeavesAFileSavedWhileItPlaces(t *testing.T) {
 	vol := &config.Volume{Name: "pics", Path: t.TempDir()}
-	placer := newRestorePlacer(vol, 7, true, RestoreOptions{})
+	placer := newRestorePlacer(vol, restoreRun{id: 7, inPlace: true}, RestoreOptions{})
 	path := filepath.Join(vol.Path, "a.txt")
 	history := filepath.Join(vol.Path, RestoreHistoryDirName)
 	for range 2000 {

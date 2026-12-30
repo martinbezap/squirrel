@@ -14,7 +14,7 @@ import (
 // unknownVolumes returns an error for each of the volumes, which nothing came
 // back to, unless the installed index records a successful sync of it to the
 // destination and no file of it, as for one synced while it was empty.
-func unknownVolumes(cmd *cobra.Command, cfg *config.Config, plan recoverPlan, volumes []string) ([]error, error) {
+func unknownVolumes(cmd *cobra.Command, cfg *config.Config, plan wholeComputerPlan, volumes []string) ([]error, error) {
 	s, err := openStore(cmd, cfg)
 	if err != nil {
 		return nil, err
@@ -38,7 +38,7 @@ func unknownVolumes(cmd *cobra.Command, cfg *config.Config, plan recoverPlan, vo
 		switch {
 		case unsynced != nil:
 			out = append(out, fmt.Errorf("restore %s: nothing restored. The installed index doesn't know its files, because it records no successful sync of it to %s. "+
-				"If an earlier recover already restored %s, its files are still on disk, and `squirrel index %s` records them. %s",
+				"If an earlier `restore --whole-computer` already restored %s, its files are still on disk, and `squirrel index %s` records them. %s",
 				name, plan.dest.Name, name, name, whatToTry(name, plan, "other", plan.snapshots)))
 		case deleted > 0:
 			older := plan.snapshots[slices.Index(plan.snapshots, plan.chosen)+1:]
@@ -51,12 +51,12 @@ func unknownVolumes(cmd *cobra.Command, cfg *config.Config, plan recoverPlan, vo
 
 // whatToTry offers the newest of the copies that is the volume's own and isn't
 // the installed one. which says what the copies are next to the installed one.
-func whatToTry(volume string, plan recoverPlan, which string, copies []sync.IndexSnapshot) string {
-	list := fmt.Sprintf("`squirrel recover --from %s` lists all index copies.", plan.dest.Name)
+func whatToTry(volume string, plan wholeComputerPlan, which string, copies []sync.IndexSnapshot) string {
+	list := fmt.Sprintf("`squirrel restore --whole-computer --from %s` lists all index copies.", plan.dest.Name)
 	i := slices.IndexFunc(copies, func(s sync.IndexSnapshot) bool { return s.Volume == volume && s != plan.chosen })
 	if i < 0 {
 		return fmt.Sprintf("%s holds no %s index copy of %s. %s", plan.dest.Name, which, volume, list)
 	}
 	return fmt.Sprintf("Otherwise keep the agent stopped, don't index or sync %s, and try this %s index copy:\n"+
-		"    squirrel recover --from %s --snapshot %s --execute\n%s", volume, which, plan.dest.Name, copies[i].Name, list)
+		"    squirrel restore --whole-computer --from %s --snapshot %s --execute\n%s", volume, which, plan.dest.Name, copies[i].Name, list)
 }

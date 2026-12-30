@@ -322,7 +322,7 @@ The moments the testbed walk has to cover, in rough story order:
    "am I safe?" on each machine ([principle 3](ux-principles.md#3-the-tui-must-answer-am-i-safe-in-one-glance))?
 4. **Return from a trip** — laptop reappears after three weeks with
    2 000 new photos; catch-up sync, evidence staleness
-   (`offload_max_evidence_age`) recovery.
+   (`offload_max_evidence_age`) catching up.
 5. **Offload day** — laptop is full; old photo years go. Gate refusals
    must be legible, and what the offsites hold must be visible before the
    owner frees anything.
@@ -336,7 +336,7 @@ The moments the testbed walk has to cover, in rough story order:
    The same command brings offloaded files back to a living laptop. Separately:
    the nas dies; a replacement with the config, the login, the host key line,
    the secrets and the recovery kit brings back every volume *and the index*
-   with `squirrel recover --from cloudbox`.
+   with `squirrel restore --whole-computer --from cloudbox`.
 
 ## Deliberate scope cuts
 

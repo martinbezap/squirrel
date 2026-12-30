@@ -81,10 +81,10 @@ func (m lostMachine) emptyDocs(t *testing.T, missing bool) {
 
 var folderStates = map[string]bool{"missing folder": true, "empty folder": false}
 
-// TestRecoverNamesTheVolumesItLeavesOut: the plan and the end of a recovery
+// TestWholeRestoreNamesTheVolumesItLeavesOut: the plan and the end of a whole-computer restore
 // name each volume that does not sync to the destination, say to run its
 // command first, and the command they give brings the newest files back.
-func TestRecoverNamesTheVolumesItLeavesOut(t *testing.T) {
+func TestWholeRestoreNamesTheVolumesItLeavesOut(t *testing.T) {
 	for _, layout := range []string{"encrypted", "mirror"} {
 		for state, missing := range folderStates {
 			t.Run(layout+" with "+state, func(t *testing.T) {
@@ -94,14 +94,14 @@ func TestRecoverNamesTheVolumesItLeavesOut(t *testing.T) {
 					m.emptyDocs(t, false)
 				}
 
-				plan := runCLI(t, m.args("recover", "--from", "backup")...)
-				out := runCLI(t, m.recoverArgs()...)
+				plan := runCLI(t, m.args("restore", "--whole-computer", "--from", "backup")...)
+				out := runCLI(t, m.wholeRestoreArgs()...)
 				checkLeftOut(t, plan, out,
-					"Run these right after this recovery, before you index, sync or offload anything. Each `recover` replaces the index:",
-					"docs: run `squirrel recover --from other --execute`",
+					"Run these right after this restore, before you index, sync or offload anything. Each `restore --whole-computer` replaces the index:",
+					"docs: run `squirrel restore --whole-computer --from other --execute`",
 					"scratch: it syncs nowhere")
 
-				then := runCLI(t, m.args("recover", "--from", "other", "--execute", "--yes")...)
+				then := runCLI(t, m.args("restore", "--whole-computer", "--from", "other", "--execute", "--yes")...)
 
 				m.checkNewestDocs(t)
 				m.checkRestored(t, "photos")
@@ -115,7 +115,7 @@ func TestRecoverNamesTheVolumesItLeavesOut(t *testing.T) {
 
 func checkLeftOut(t *testing.T, plan, out string, lines ...string) {
 	t.Helper()
-	_, ending, _ := strings.Cut(out, "recovery complete")
+	_, ending, _ := strings.Cut(out, "restore complete")
 	for _, want := range lines {
 		if !strings.Contains(plan, want) || !strings.Contains(ending, want) {
 			t.Errorf("want %q in the plan and after the end:\n%s\n%s", want, plan, out)
@@ -346,18 +346,18 @@ func TestRestoreSaysWhyItBroughtNothingBack(t *testing.T) {
 	remove("sub/b.txt")
 	m.indexAndSync(t)
 	out := runCLI(t, restore...)
-	if !strings.Contains(out, warning) || !strings.Contains(out, "`squirrel recover --from backup`") {
+	if !strings.Contains(out, warning) || !strings.Contains(out, "`squirrel restore --whole-computer --from backup`") {
 		t.Errorf("restore does not say why it brought nothing back:\n%s", out)
 	}
 
-	runCLI(t, "--config", m.cfgPath, "recover", "--from", "backup", "--snapshot", oldestSnapshot(t, m, "docs"), "--execute", "--yes")
+	runCLI(t, "--config", m.cfgPath, "restore", "--whole-computer", "--from", "backup", "--snapshot", oldestSnapshot(t, m, "docs"), "--execute", "--yes")
 	m.checkRestored(t, "docs")
 }
 
-// oldestSnapshot is the last index snapshot of the volume that `recover` lists.
+// oldestSnapshot is the last index snapshot of the volume that `restore --whole-computer` lists.
 func oldestSnapshot(t *testing.T, m lostMachine, volume string) string {
 	t.Helper()
-	plan := runCLI(t, "--config", m.cfgPath, "recover", "--from", "backup")
+	plan := runCLI(t, "--config", m.cfgPath, "restore", "--whole-computer", "--from", "backup")
 	listed := regexp.MustCompile(`(?m)^[> ] `+volume+`  (index-\S+\.db)`).FindAllStringSubmatch(plan, -1)
 	if len(listed) < 2 {
 		t.Fatalf("want an older and a newer snapshot:\n%s", plan)

@@ -158,7 +158,7 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/squirrel.agent.plist
 tail ~/.squirrel/agent.log  # "listening" or "scheduler running"
 ```
 
-Restart the agent after an upgrade, and stop it for `recover` and `db restore`:
+Restart the agent after an upgrade, and stop it for `restore --whole-computer` and `db restore`:
 
 - Linux: `systemctl --user restart squirrel`, or `stop` instead of `restart`.
 - macOS: `launchctl kickstart -k gui/$(id -u)/squirrel.agent` restarts it, and
@@ -183,7 +183,7 @@ laptop:
 ```sh
 squirrel offload photos 2016/ --dry-run  # expect not_durable=0
 squirrel offload photos 2016/            # the files leave the laptop
-squirrel restore photos --from hub --in-place  # the way back; add paths for single files
+squirrel restore photos 2016/ --from hub # the way back
 squirrel index photos
 ```
 
@@ -198,5 +198,5 @@ If the hub loses an offloaded file, the laptop's weekly check turns `status` red
 
 ## When a machine dies
 
-- The laptop: [Rebuilding a machine from its hub](/squirrel/guides/recovery/#rebuilding-a-machine-from-its-hub).
-- The hub: [When the hub dies](/squirrel/guides/recovery/#when-the-hub-dies-squirrel-recover).
+- The laptop: [Rebuilding a machine from its hub](/squirrel/guides/disasters/#rebuilding-a-machine-from-its-hub).
+- The hub: [When the hub dies](/squirrel/guides/disasters/#when-the-hub-dies-squirrel-restore---whole-computer).

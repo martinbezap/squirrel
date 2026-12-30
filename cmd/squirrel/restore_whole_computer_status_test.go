@@ -77,15 +77,15 @@ func (m lostMachine) checkFreedFolder(t *testing.T, colour string, lines ...stri
 	return out
 }
 
-// TestStatusAfterRecoverStaysAmberUntilVerified: the folder w has every file
+// TestStatusAfterWholeRestoreStaysAmberUntilVerified: the folder w has every file
 // freed, so nothing about it is left to prove, and nobody has looked at its
 // destination since the index was lost.
-func TestStatusAfterRecoverStaysAmberUntilVerified(t *testing.T) {
+func TestStatusAfterWholeRestoreStaysAmberUntilVerified(t *testing.T) {
 	for _, layout := range []string{"encrypted", "mirror"} {
 		t.Run(layout, func(t *testing.T) {
 			m := newMachineWithFreedFolder(t, layout, "a.txt", "sub/b.txt")
 			m.loseIndex(t)
-			runCLI(t, m.recoverArgs()...)
+			runCLI(t, m.wholeRestoreArgs()...)
 
 			m.checkFreedFolder(t, "amber", "unverified")
 			m.checkNotChecked(t, "backup", "other")
@@ -111,13 +111,13 @@ func TestStatusAfterRecoverStaysAmberUntilVerified(t *testing.T) {
 	}
 }
 
-// TestStatusAfterRecoverAsksNoVerifyOfANewDestination: the installed index has
-// no push to a destination that is first synced to after the recovery.
-func TestStatusAfterRecoverAsksNoVerifyOfANewDestination(t *testing.T) {
+// TestStatusAfterWholeRestoreAsksNoVerifyOfANewDestination: the installed index has
+// no push to a destination that is first synced to after the restore.
+func TestStatusAfterWholeRestoreAsksNoVerifyOfANewDestination(t *testing.T) {
 	m := newMachine(t, "format = \"encrypted\"\n", "docs")
 	m.indexAndSync(t, "--init")
 	m.loseIndex(t)
-	runCLI(t, m.recoverArgs()...)
+	runCLI(t, m.wholeRestoreArgs()...)
 
 	body, err := os.ReadFile(m.cfgPath)
 	if err != nil {
@@ -134,13 +134,13 @@ func TestStatusAfterRecoverAsksNoVerifyOfANewDestination(t *testing.T) {
 	m.checkNotChecked(t, "backup")
 }
 
-// TestStatusAfterRecoverAsksOnlyWhatVerifyCanCheck: verify can't reach another
+// TestStatusAfterWholeRestoreAsksOnlyWhatVerifyCanCheck: verify can't reach another
 // machine here, so no line asks for one.
-func TestStatusAfterRecoverAsksOnlyWhatVerifyCanCheck(t *testing.T) {
+func TestStatusAfterWholeRestoreAsksOnlyWhatVerifyCanCheck(t *testing.T) {
 	m := newMachineWithOther(t, "encrypted", otherPeer, `["backup"]`)
 	m.indexAndSync(t, "--init")
 	m.lose(t)
-	runCLI(t, m.recoverArgs()...)
+	runCLI(t, m.wholeRestoreArgs()...)
 
 	m.checkNotChecked(t, "backup")
 	runCLI(t, m.args("verify", "backup")...)
@@ -150,10 +150,10 @@ func TestStatusAfterRecoverAsksOnlyWhatVerifyCanCheck(t *testing.T) {
 	}
 }
 
-// TestVerifyOverSFTPEndsTheAmberAfterRecover: a mirror on a server, and a
+// TestVerifyOverSFTPEndsTheAmberAfterWholeRestore: a mirror on a server, and a
 // packed destination on a server that has since lost its hash command, where
 // the pass leaves what it can't hash unchecked.
-func TestVerifyOverSFTPEndsTheAmberAfterRecover(t *testing.T) {
+func TestVerifyOverSFTPEndsTheAmberAfterWholeRestore(t *testing.T) {
 	for name, kind := range map[string]struct{ settings, verified string }{
 		"mirror":                 {"format = \"mirror\"\n", "changed=0 missing=0"},
 		"without a hash command": {"format = \"encrypted\"\n", " unchecked=1 "},
@@ -165,7 +165,7 @@ func TestVerifyOverSFTPEndsTheAmberAfterRecover(t *testing.T) {
 			}, `["backup"]`)
 			m.indexAndSync(t, "--init")
 			m.lose(t)
-			runCLI(t, m.recoverArgs()...)
+			runCLI(t, m.wholeRestoreArgs()...)
 			lost.Store(name != "mirror")
 
 			m.checkNotChecked(t, "backup", "other")
@@ -175,12 +175,12 @@ func TestVerifyOverSFTPEndsTheAmberAfterRecover(t *testing.T) {
 	}
 }
 
-// TestVerifyAfterRecoverThatFindsALoss: the finding stands as it does without a
-// recovery. Once it is acknowledged, a pass over the copies left ends it, and a
+// TestVerifyAfterWholeRestoreThatFindsALoss: the finding stands as it does without a
+// restore. Once it is acknowledged, a pass over the copies left ends it, and a
 // tombstone for the lost file turns the folder green. Where the lost copy was
 // the only one there is no pass to end the finding, and the acknowledgement
 // ends it.
-func TestVerifyAfterRecoverThatFindsALoss(t *testing.T) {
+func TestVerifyAfterWholeRestoreThatFindsALoss(t *testing.T) {
 	for name, tc := range map[string]struct {
 		files      []string
 		copiesLeft bool
@@ -191,7 +191,7 @@ func TestVerifyAfterRecoverThatFindsALoss(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			m := newMachineWithFreedFolder(t, "mirror", tc.files...)
 			m.loseIndex(t)
-			runCLI(t, m.recoverArgs()...)
+			runCLI(t, m.wholeRestoreArgs()...)
 			runCLI(t, m.args("verify", "backup")...)
 			if err := os.Remove(filepath.Join(m.root, "other", "w", "a.txt")); err != nil {
 				t.Fatal(err)
@@ -229,7 +229,7 @@ func (m lostMachine) declareOtherAMirror(t *testing.T) (putBack func()) {
 func TestAWrongFormatLineEndsNeitherTheAmberNorTheAlarm(t *testing.T) {
 	m := newMachineWithFreedFolder(t, "encrypted", "a.txt", "sub/b.txt")
 	m.loseIndex(t)
-	runCLI(t, m.recoverArgs()...)
+	runCLI(t, m.wholeRestoreArgs()...)
 	runCLI(t, m.args("verify", "backup")...)
 
 	putBack := m.declareOtherAMirror(t)
@@ -247,14 +247,14 @@ func TestAWrongFormatLineEndsNeitherTheAmberNorTheAlarm(t *testing.T) {
 	m.checkFreedFolder(t, "red", "alarm")
 }
 
-// TestStatusAfterRecoverAsksNoVerifyOfAnEmptyDestination: a push of an empty
+// TestStatusAfterWholeRestoreAsksNoVerifyOfAnEmptyDestination: a push of an empty
 // folder records no copy, so there is nothing a verify could check.
-func TestStatusAfterRecoverAsksNoVerifyOfAnEmptyDestination(t *testing.T) {
+func TestStatusAfterWholeRestoreAsksNoVerifyOfAnEmptyDestination(t *testing.T) {
 	for _, layout := range []string{"encrypted", "mirror"} {
 		t.Run(layout, func(t *testing.T) {
 			m := newMachineWithFreedFolder(t, layout)
 			m.loseIndex(t)
-			runCLI(t, m.recoverArgs()...)
+			runCLI(t, m.wholeRestoreArgs()...)
 
 			m.checkNotChecked(t, "backup")
 			m.checkFreedFolder(t, "green")

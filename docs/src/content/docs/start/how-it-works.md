@@ -90,7 +90,7 @@ More:
 | What happened | What helps |
 |---|---|
 | Files are gone or damaged on this machine | `squirrel restore` brings back the volume, or only some files, from a destination or another machine |
-| The whole machine is gone | `squirrel recover` installs the index from a destination, then restores the volumes |
+| The whole machine is gone | `squirrel restore --whole-computer` installs the index from a destination, then restores the volumes |
 | A machine is gone, and another node has its files | `squirrel restore --from <node>` on the new machine fetches them |
 | A copy at a destination is damaged | `squirrel verify` says which one and how to repair it |
 | The same file was edited on two machines | Both versions stay, and `squirrel conflicts` lists the file |
@@ -154,11 +154,12 @@ folders you name, from a destination or another node. *Only you can start it.*
 
 - `--from` picks the destination or node.
 - `--to` restores into another folder and replaces no file there.
-- `--in-place` allows the volume's own folder when it has files in it. Replaced files
-  are kept.
+- What you name comes back into the volume's own folder and replaces nothing there.
+- `--in-place` lets a restore replace files there, and lets a whole volume into a
+  folder that has files in it. Replaced files are kept.
 - `--dry-run` only reports.
 
-**`recover --from <destination>`** rebuilds a lost machine: the index first, then
+**`restore --whole-computer --from <destination>`** rebuilds a lost machine: the index first, then
 the volumes. *Only you can start it.*
 
 - It only reports what it would do, until you add `--execute`.
@@ -232,7 +233,7 @@ stores each content once, bundles small files and is opened with your key.
 | `verify` can check it later | size and time, and a tenth of the content each time | size and time | yes | yes | yes, for offloaded files |
 | Can prove a file for `offload` | yes | no | yes | yes | yes |
 | `restore` works from it | yes | yes | yes | yes | yes |
-| `recover` works from it | yes | yes | yes | yes | no |
+| `restore --whole-computer` works from it | yes | yes | yes | yes | no |
 | Needs another program | no | no | no | a hash command on the server | Squirrel's agent there |
 
 Without a hash command on the server, an encrypted SFTP destination still stores
@@ -308,7 +309,7 @@ local file again on a schedule.
 
 After every successful sync by the agent or the command line, Squirrel also copies
 its index into a folder beside it, and to the destination if that is a disk or an
-SFTP server. `recover` needs the copy at the destination. A mirror then holds
+SFTP server. `restore --whole-computer` needs the copy at the destination. A mirror then holds
 the file names of all your volumes, readable. Before an update changes
 the index, Squirrel keeps a copy too.
 More: [index snapshots](/squirrel/configuration/index-snapshots/).
@@ -362,7 +363,7 @@ No setting turns these off.
 - **No filter.** A volume is copied whole. No setting leaves out a file or folder.
 - **No two-way sync.** A volume goes from one machine to another, never back.
 - **No restore to a date.** Old versions are kept, but `restore` brings back the
-  newest one. `recover --snapshot` can go back to an older index.
+  newest one. `restore --whole-computer --snapshot` can go back to an older index.
 - **Content, path and time only.** Symbolic links are skipped, and permissions,
   owners and empty folders aren't recorded.
 
@@ -378,8 +379,8 @@ lose without them.
 | Nodes | an agent that listens, `node pair`, `agent cert`, `conflicts` | a hub that receives from other machines | each machine sends to the destinations itself |
 | `verify` | a mirror, an encrypted destination or a node | regular proof for `offload` | damage shows only at a restore |
 | `offload` | a place that can prove files, `restore`, `verify`, `tombstone` | — | files stay on this machine until you delete them yourself |
-| `restore` | a mirror, an encrypted destination or a node | `offload`, `recover` | you copy files back by hand |
-| `recover` | copies of the index at a destination, `restore` | — | after losing a machine, you rebuild with `db restore` and `restore` |
+| `restore` | a mirror, an encrypted destination or a node | `offload`, `restore --whole-computer` | you copy files back by hand |
+| `restore --whole-computer` | copies of the index at a destination, `restore` | — | after losing a machine, you rebuild with `db restore` and `restore` |
 | Agent | — | nodes that receive, every schedule | you run each command yourself, or from a scheduler |
 
 Next: the [quickstart](/squirrel/start/quickstart/), or
