@@ -89,30 +89,22 @@ func verifyByName(ctx context.Context, s *store.Store, cfg *config.Config, name 
 }
 
 // verifyTargetNames resolves the verification subjects in deterministic
-// order: an explicit destination or machine (validated to exist and be
-// verifiable), or every verifiable destination and every machine in config.
+// order: an explicit destination or machine (validated to exist), or every
+// destination and every machine in config.
 func verifyTargetNames(cfg *config.Config, destName string) ([]string, error) {
 	if destName != "" {
 		if _, ok := cfg.Nodes[destName]; ok {
 			return []string{destName}, nil
 		}
-		d, ok := cfg.Destinations[destName]
-		if !ok {
+		if _, ok := cfg.Destinations[destName]; !ok {
 			return nil, fmt.Errorf("unknown destination %q (declare it, or a machine under [nodes], in %s)", destName, cfg.Path)
-		}
-		if !d.Verifiable() {
-			return nil, fmt.Errorf("destination %q is a kopia repository, which squirrel keeps no records of to re-check: kopia verifies it on every sync", destName)
 		}
 		return []string{destName}, nil
 	}
 	names := slices.Collect(maps.Keys(cfg.Nodes))
-	for name, d := range cfg.Destinations {
-		if d.Verifiable() {
-			names = append(names, name)
-		}
-	}
+	names = slices.AppendSeq(names, maps.Keys(cfg.Destinations))
 	if len(names) == 0 {
-		return nil, fmt.Errorf("no verifiable destinations and no machines declared in %s: verify covers local and sftp destinations, and machines under [nodes]", cfg.Path)
+		return nil, fmt.Errorf("no destinations and no machines declared in %s: verify covers local and sftp destinations, and machines under [nodes]", cfg.Path)
 	}
 	sort.Strings(names)
 	return names, nil

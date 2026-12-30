@@ -356,7 +356,7 @@ machine has never seen), **diverged** (both), or **unknown**. `MISSING` counts:
   finds the copy back, or a [`destination reset`](#squirrel-destination-reset)
   lets a sync upload it again.
 - An offloaded file that a destination in the config has no record of, or only a lost
-  one. A kopia repository and a machine keep no record per file. They hold a
+  one. A machine keeps no record per file. It holds a
   offloaded file when their recorded coverage reaches it and a successful sync of the
   whole folder there, from this machine, ran while the file was here: it started
   after the run that brought the file had ended, and before the run that offloaded
@@ -401,9 +401,7 @@ own instead, which turns no light:
 `LAST VERIFIED` is when the copies there were last checked. For a destination
 that `verify` runs on it is the age of the last successful check, and `never`
 without one. A push doesn't renew it. For a machine and for a relayed
-destination it reads `unknown`: this machine has only the time of a push there. A
-[kopia repository](/squirrel/layouts/kopia/) checks each new snapshot during
-sync, and reads the age of the *oldest* such verification behind its coverage.
+destination it reads `unknown`: this machine has only the time of a push there.
 `AS OF` is when this machine last heard from that place at all — every other cell
 in the row is a fact as of that moment and no later. A place that has gone dark
 past its cadence keeps its last known figures and its `STATE` reverts to
@@ -448,9 +446,7 @@ destination and every machine under `[nodes]` in config (sorted). A machine
 [is asked about the files offloaded on its word](/squirrel/guides/verification/#a-machine-lost-an-offloaded-file):
 one that lacks any raises its alarm and fails the pass, and where no file was
 offloaded on its word the command says that there is nothing to check.
-Naming a `kopia` destination is an error:
-squirrel keeps no records of what kopia stored, and kopia verifies its repository
-on every sync. No flags. See
+No flags. See
 [Offsite verification](/squirrel/guides/verification/).
 
 Only
@@ -620,9 +616,9 @@ To accept that a file is gone forever, name it or its folder, such as `squirrel 
 
 The list reads the upload records of the destinations and the losses that checks
 found on other machines. `lost at` names a place whose copy was found gone or
-changed, `last known at` one whose record no check found lost. A kopia
-repository, an older version's mirror and another machine keep no record per
-file, so a copy can be where the list names nothing.
+changed, `last known at` one whose record no check found lost. An older
+version's mirror and another machine keep no record per file, so a copy can be
+where the list names nothing.
 
 With paths, each named file without a proven copy gets a tombstone, and so does
 every such file below a named folder; `.` names all of them. Naming the file is
@@ -974,8 +970,8 @@ longer records them. The refusal says how to go on.
 While the destination holds, or may hold,
 [offloaded](/squirrel/guides/offloading/) files that nothing else is proven to
 hold, the reset refuses, with `--yes` too, and names them and how to bring them
-back. A kopia repository and a mirror written by an
-[older version](/squirrel/guides/upgrading/) keep no record per file, so every
+back. A mirror written by an
+[older version](/squirrel/guides/upgrading/) keeps no record per file, so every
 offloaded file of a folder pushed there counts. A copy on another machine
 doesn't count; for a volume that syncs to one, the reset names the machine. A
 record on another destination counts only where `offload` would accept it, keys
@@ -992,7 +988,7 @@ open. While an [offload](#squirrel-offload) of any folder, another reset, a
 [mirror](/squirrel/layouts/mirror/), a [`sync`](#squirrel-sync) to it works, the
 agent's included, `--yes` refuses and changes nothing: wait until that command
 has ended, or end its process. A sync to a
-[packed](/squirrel/layouts/packed/) destination or a kopia repository doesn't
+[packed](/squirrel/layouts/packed/) destination doesn't
 hold a reset back, so stop the agent first, or wait until such a sync has ended.
 `--dry-run`, and a run without `--yes`, work beside them.
 

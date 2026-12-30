@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,7 +11,7 @@ import (
 )
 
 // asAnOlderVersionLeftIt leaves arch the way an older version recorded a push
-// of its mirror or kopia repository: a successful sync and evidence for the
+// of its mirror or Kopia repository: a successful sync and evidence for the
 // whole volume by method, and no record per file. A shallow push has no method
 // and left no evidence.
 func (f *resetFixture) asAnOlderVersionLeftIt(method string) {
@@ -104,22 +103,17 @@ func TestCLIDestinationResetAfterAPushToAnEmptyRoot(t *testing.T) {
 	}
 }
 
-// TestCLIDestinationResetOfAKopiaRepository: squirrel restore can't read kopia,
-// so the refusal prints no such command.
-func TestCLIDestinationResetOfAKopiaRepository(t *testing.T) {
+// TestCLIDestinationResetCountsWhatAKopiaRepositoryHeld: the evidence an
+// older version recorded for a Kopia repository names no file, so the reset of
+// its name counts every offloaded file of the volume.
+func TestCLIDestinationResetCountsWhatAKopiaRepositoryHeld(t *testing.T) {
 	f := newResetFixture(t, "mirror")
 	f.asAnOlderVersionLeftIt(store.VerifyMethodKopia)
-	writeTestFile(t, f.configPath, fmt.Sprintf(
-		"db = %q\n\n[volumes.pics]\npath = %q\nsync_to = [\"arch\"]\n\n[destinations.arch]\ntype = \"kopia\"\nroot = %q\npassword = \"fake\"\n",
-		f.dbPath, f.volumeDir, filepath.Join(f.dir, "repository")))
 
 	out := f.refused("--yes")
-	for _, want := range []string{"one.txt", "two.txt", "with kopia itself", "squirrel index pics", "--forget-offloaded"} {
+	for _, want := range []string{"one.txt", "two.txt", "--forget-offloaded"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("refusal lacks %q:\n%s", want, out)
 		}
-	}
-	if strings.Contains(out, "squirrel restore pics") {
-		t.Fatalf("refusal prints a restore that can't read kopia:\n%s", out)
 	}
 }

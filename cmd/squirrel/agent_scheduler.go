@@ -28,21 +28,13 @@ func buildSchedulerSyncRunner(live *config.Live, s *store.Store) agent.SyncRunne
 		if err != nil {
 			return agent.SyncRunReport{Err: err}
 		}
-		// Per-kick because the kopia lookup belongs to the kicks that
-		// target a kopia destination: a host whose schedule never
-		// touches one runs fine without the binary installed.
-		kopia, err := sync.KopiaFor(cfg, []sync.Pair{pair})
-		if err != nil {
-			rep, err := sync.RecordUnstarted(ctx, s, pair, sync.Report{}, err)
-			return agent.SyncRunReport{RunID: rep.RunID, Status: rep.Status, Err: err}
-		}
 		// Snapshot-on-sync fires on each node's scheduled syncs too (#75):
 		// this is the operating cadence the catalog churns on.
 		opts := sync.Options{}
 		if cfg.Backups.Enabled {
 			opts.Snapshot = sync.NewSnapshotter(s, snapshotConfig(cfg, s.Path()))
 		}
-		rep, runErr := sync.RunPair(ctx, s, kopia, pair, opts)
+		rep, runErr := sync.RunPair(ctx, s, pair, opts)
 		return agent.SyncRunReport{
 			RunID:     rep.RunID,
 			Status:    rep.Status,

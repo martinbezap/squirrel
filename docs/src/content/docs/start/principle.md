@@ -54,9 +54,7 @@ leaves every durable copy where it is, and sync never deletes at the
 destination. That separation is what makes
 [`squirrel offload`](/squirrel/guides/offloading/) safe rather than frightening
 — it reclaims local bytes *on purpose*, and only after proving the content is
-durable on every target the volume's offload policy requires. A
-[kopia repository](/squirrel/layouts/kopia/) is the exception: kopia deletes old
-snapshots by its own rules, so squirrel never counts it as a durable copy.
+durable on every target the volume's offload policy requires.
 
 ## Learn more
 

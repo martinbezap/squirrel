@@ -140,7 +140,7 @@ func removeAndIndex(t *testing.T, s *store.Store, vol *config.Volume, rel string
 func pushOffsite(t *testing.T, s *store.Store, vol *config.Volume, dest *config.Destination) {
 	t.Helper()
 	indexPics(t, s, vol)
-	rep, err := RunPair(context.Background(), s, nil, Pair{Volume: vol, Destination: dest}, Options{Init: true})
+	rep, err := RunPair(context.Background(), s, Pair{Volume: vol, Destination: dest}, Options{Init: true})
 	if err != nil || rep.Status != store.RunStatusSuccess {
 		t.Fatalf("push to offsite: status=%q err=%v warnings=%v", rep.Status, err, rep.Warnings)
 	}

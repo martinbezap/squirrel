@@ -2,7 +2,7 @@
 
 The canonical household squirrel is designed for. It is deliberately
 expansive: five machines, three volumes, and every supported target
-type in play — four peer nodes, `local`, `sftp`, and `kopia`
+type in play — four peer nodes, `local` and `sftp`
 destinations, mirrored and packed layouts, an encrypted destination,
 offload on a machine's own proof. If the UX works here, the two-machine starter setup falls out
 for free.
@@ -54,7 +54,7 @@ Whether the kit is still there only a human can tell, so once the last
 ```
  laptop ──peer-sync──▶ ┌─────┐ ──native──▶ cloudbox  (sftp, packed, encrypted)
  homepc ──peer-sync──▶ │ nas │ ··········▶ s3archive (waits for the cloud transport)
-                       │     │ ──kopia───▶ kopia-mirror (2nd NAS volume)
+                       │     │
  htpc  ◀──peer-sync──  └─────┘
    ▲                      │
    └───── what the offsites hold is reported to the edges ────┘
@@ -74,8 +74,8 @@ so nothing ever tries.
 
 | Volume | Lives on | Flow | Offload |
 |---|---|---|---|
-| **photos** | laptop, homepc, htpc, nas (master) | laptop/homepc → nas → cloudbox + kopia-mirror; nas → htpc for TV slideshows | laptop offloads old years that it has sent to nas and nas still has |
-| **docs** | laptop, homepc, nas (master) | laptop/homepc → nas → cloudbox + kopia-mirror; homepc also → usb | never — small enough to keep everywhere |
+| **photos** | laptop, homepc, htpc, nas (master) | laptop/homepc → nas → cloudbox; nas → htpc for TV slideshows | laptop offloads old years that it has sent to nas and nas still has |
+| **docs** | laptop, homepc, nas (master) | laptop/homepc → nas → cloudbox; homepc also → usb | never — small enough to keep everywhere |
 | **media** | nas (master), htpc | nas → htpc; nas → cloudbox | never — htpc is receive-only, so nothing it holds has proof of its own |
 
 Until the cloud transport the household has one offsite, cloudbox.
@@ -86,11 +86,9 @@ Three shapes do: a packed destination, content-verified once every object and
 pack has a fingerprint; a mirror squirrel writes on a local disk — usb — which
 reads every copy back through BLAKE3 before committing it and advances as
 `fingerprint-verified`; and a peer node the offloading machine itself pushes to
-(`peer-blake3`). A kopia repository proves no file: kopia deletes old snapshots
-by its own rules, so a file that is gone from the disk disappears from the
-repository too. An sftp **mirror** reads nothing back, and squirrel never puts
-its paths — the volume's own file names — on a server command line. Naming
-either in `offload_requires` is therefore rejected at config load as an
+(`peer-blake3`). An sftp **mirror** reads nothing back, and squirrel never puts
+its paths — the volume's own file names — on a server command line. Naming it
+in `offload_requires` is therefore rejected at config load as an
 unsatisfiable policy — fail-early, not the wait-forever gate the walk hit
 ([F21](friction-log.md)).
 
@@ -126,25 +124,26 @@ never pushed the volume to nas itself", whatever nas reported about it.
 `squirrel status` stays amber until the name is out or the machine pushes there.
 To free files there, give it a target of its own to push to.
 
-## The kopia leg: implementation independence
+## A copy made by another program
 
 Every squirrel copy in the household — nas, htpc, cloudbox,
 usb — is produced by the same walker, hasher, indexer, and upload
 pipeline. A systematic squirrel bug (a walker silently skipping a
 directory class, an indexer recording the wrong state) replicates
 faithfully to all of them, and squirrel verifying itself cannot see it:
-verification checks reality against squirrel's own beliefs. The
-`kopia-mirror` destination is the one copy whose correctness does not
-depend on squirrel being correct — a disjoint implementation walking
-the same disk, with its own end-to-end verification (`snapshot
-verify`) on every sync, recorded in squirrel's runs table like any
-other destination.
+verification checks reality against squirrel's own beliefs. So the nas
+also runs a backup program of the owner's choice, on a timer of its own,
+into its second disk group. That copy is correct whether or not squirrel
+is: a disjoint implementation walks the same disk. Squirrel neither
+starts it nor knows about it, so it never shows on `status` and never
+counts for offload; the timer has to say for itself when it fails.
 
 The shared walker is literal: a mirror and a packed push both plan from the
 index, so a file the indexer misses never reaches them. An independent walk of
-the source is kopia-mirror's job alone, and it covers only photos and docs. A
-periodic check comparing a plain directory walk with the index is the candidate
-that would give every layout some of that back (native-mirror.md, decision 7).
+the source is the other program's job alone, and it covers only photos and
+docs. A periodic check comparing a plain directory walk with the index is the
+candidate that would give every layout some of that back (native-mirror.md,
+decision 7).
 
 Because its purpose is *implementation* redundancy, not geo redundancy
 (cloudbox covers that), living on the nas's second
@@ -152,7 +151,7 @@ disk group is fine: independent, cheap, fast to restore from. It is
 scoped to the irreplaceable volumes — photos and docs — and not to
 media, which is large and replaceable.
 
-The kopia leg is **first-class until squirrel is out of beta**, which
+The household keeps this copy **until squirrel is out of beta**, which
 may take years. Dropping it is a deliberate amendment to this document
 and requires, at minimum: point-in-time restore shipped, verification
 running on an agent cadence, and years of proven operation.
@@ -187,12 +186,12 @@ bearer = { env = "SQUIRREL_PEER_HOMEPC" }
 
 [volumes.photos]
 path       = "/volume1/photos"
-sync_to    = ["cloudbox", "kopia-mirror", "htpc"]
+sync_to    = ["cloudbox", "htpc"]
 sync_every = "6h"
 
 [volumes.docs]
 path       = "/volume1/docs"
-sync_to    = ["cloudbox", "kopia-mirror"]
+sync_to    = ["cloudbox"]
 sync_every = "6h"
 
 [volumes.media]
@@ -209,11 +208,6 @@ root             = "/squirrel"
 known_hosts_file = "/volume1/squirrel/known_hosts"
 layout           = "packed"
 encrypted        = true               # key.txt beside this config
-
-[destinations.kopia-mirror]
-type     = "kopia"
-root     = "/volume2/kopia-repo"      # second disk group: independent format
-password = { env = "KOPIA_REPO_PASSWORD" }
 
 [nodes.htpc]
 endpoint = "https://htpc.home:8443"

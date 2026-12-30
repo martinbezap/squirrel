@@ -94,19 +94,6 @@ layout = "packed"
 	}
 }
 
-func TestLoadRejectsPackedOnKopia(t *testing.T) {
-	_, err := Load(writeConfig(t, `
-[destinations.repo]
-type     = "kopia"
-root     = "/tmp/repo"
-password = "hunter2"
-layout   = "packed"
-`))
-	if err == nil || !strings.Contains(err.Error(), "kopia") {
-		t.Fatalf("expected kopia rejection, got %v", err)
-	}
-}
-
 func TestLoadRejectsBadZstdLevel(t *testing.T) {
 	cases := []struct{ name, body string }{
 		{"too-low", "zstd_level = 0"},

@@ -32,3 +32,14 @@ func TestRemovedSettingsAreRefused(t *testing.T) {
 		})
 	}
 }
+
+func TestRemovedDestinationTypesAreRefused(t *testing.T) {
+	for typ, instead := range removedTypes {
+		t.Run(typ, func(t *testing.T) {
+			body := "[destinations.repo]\ntype = \"" + typ + "\"\nroot = \"/tmp/repo\"\npassword = \"s3cret\"\n" +
+				"[volumes.pics]\npath = \"/tmp/pics\"\nsync_to = [\"repo\"]\n"
+
+			wantRefused(t, body, "destinations.repo: "+instead)
+		})
+	}
+}

@@ -25,8 +25,9 @@ const (
 	// VerifyMethodPeer is the node-sync handshake's receiver-side BLAKE3
 	// re-hash of every delivered path.
 	VerifyMethodPeer = "peer-blake3"
-	// VerifyMethodKopia is kopia's own repository verification
-	// (`kopia snapshot verify`).
+	// VerifyMethodKopia is found on components recorded for a Kopia
+	// repository, which older versions wrote. The offload gate refuses it: it
+	// spoke for one snapshot, which Kopia expires by its own rules.
 	VerifyMethodKopia = "kopia-verify"
 	// VerifyMethodPresenceSize is a mirror or packed push's check: what it
 	// landed is present at the expected size. Not a content check on its own
@@ -53,8 +54,7 @@ const (
 // is treated as unverified so the gate refuses rather than over-claims.
 //
 // VerifyMethodFingerprint is excluded: the offload gate reads each file's own
-// fingerprint for it. VerifyMethodKopia is excluded: it speaks for one
-// snapshot, which kopia expires by its own rules.
+// fingerprint for it.
 func ContentVerifiedMethod(method string) bool {
 	return method == VerifyMethodPeer
 }

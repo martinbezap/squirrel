@@ -51,7 +51,6 @@ export default defineConfig({
           items: [
             { label: "Mirror (default)", link: "/layouts/mirror/" },
             { label: "Packed", link: "/layouts/packed/" },
-            { label: "Kopia", link: "/layouts/kopia/" },
             { label: "Encryption", link: "/layouts/encrypted/" },
           ],
         },

@@ -75,7 +75,7 @@ func (p packedDestinations) syncTo(t *testing.T, destination string) Report {
 func (p packedDestinations) push(t *testing.T, volume *config.Volume, destination string, opts Options) Report {
 	t.Helper()
 	pair := Pair{Volume: volume, Destination: p.cfg.Destinations[destination]}
-	rep, err := RunPair(context.Background(), p.store, nil, pair, opts)
+	rep, err := RunPair(context.Background(), p.store, pair, opts)
 	if err != nil || rep.Status != store.RunStatusSuccess {
 		t.Fatalf("sync %s to %s: status=%q err=%v warnings=%v", volume.Name, destination, rep.Status, err, rep.Warnings)
 	}

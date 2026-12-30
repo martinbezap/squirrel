@@ -69,7 +69,7 @@ A pair that is already syncing when its cadence comes round again is skipped and
 logged, not queued up behind itself.
 
 A sync that can't start, because the volume's `path` in the config differs from
-the one in the index or `kopia` is not installed, say, is recorded as a
+the one in the index, say, is recorded as a
 [`refused`](/squirrel/concepts/runs/#run-statuses) run.
 [`status`](/squirrel/reference/cli/#squirrel-status) shows it, and the agent
 tries again after the cadence.

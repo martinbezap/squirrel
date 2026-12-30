@@ -115,13 +115,11 @@ type Volume struct {
 }
 
 // Destination is one sync target. Type selects what writes it and drives
-// which Params are required: squirrel writes local and sftp destinations
-// itself, while type=kopia drives the kopia binary against a local
-// repository.
+// which Params are required.
 type Destination struct {
 	Name string
-	Type string // local, sftp, kopia
-	Root string // base directory at the destination; for kopia, the repository path
+	Type string // local, sftp
+	Root string // base directory at the destination
 	// Layout selects how the destination stores a volume's data:
 	// LayoutMirror replicates the volume's tree, LayoutPacked stores
 	// append-only objects and packs plus per-run manifest segments.
@@ -135,8 +133,7 @@ type Destination struct {
 	KeyFile string
 	// Params are type-specific parameters with any { env = "VAR" }
 	// references already resolved to literal strings: the login and host
-	// key settings for sftp, the repository password for kopia. Empty for
-	// type=local.
+	// key settings for sftp. Empty for type=local.
 	Params map[string]string
 	// HashAlgo names the hash command squirrel runs on an sftp server to
 	// fingerprint what a packed push stored (md5, sha1, sha256 or blake3).
@@ -164,11 +161,10 @@ type Destination struct {
 	// VerifyEvery is the agent-scheduler cadence for re-checking this
 	// destination's recorded objects and packs against their upload
 	// fingerprints, or a mirror's copies — the same pass as `squirrel
-	// verify`, recorded as an `audit` run. Rejected at load on kopia, where
-	// squirrel keeps no such records. Zero means "no per-destination verify
-	// cadence"; an
-	// [agent] verify_every default may still apply, and a destination in
-	// offload_requires is checked weekly without either (see VerifyCadences).
+	// verify`, recorded as an `audit` run. Zero means "no per-destination
+	// verify cadence"; an [agent] verify_every default may still apply, and a
+	// destination in offload_requires is checked weekly without either (see
+	// VerifyCadences).
 	// Verify is read-only — the agent never writes to or bootstraps the
 	// destination.
 	VerifyEvery time.Duration
@@ -431,8 +427,8 @@ func validateOffloadRequires(names []string) error {
 
 // rejectUnsatisfiableOffloadRequires fails config load when offload_requires
 // names a locally-configured destination that can never contribute a
-// durability component the offload gate accepts — an sftp mirror or a kopia
-// repository (Destination.CanEverGateOffload). offload_requires is a
+// durability component the offload gate accepts — an sftp mirror
+// (Destination.CanEverGateOffload). offload_requires is a
 // conjunction, so a single such target makes every file undeletable
 // forever: a policy error, not a pending state. Catching it here is fail-early — before, it was found
 // only at the first offload (#121's pre-check) or never (friction log F21).

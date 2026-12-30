@@ -18,7 +18,6 @@ squirrel verify
 With no argument, `verify` covers every [packed](/squirrel/layouts/packed/)
 destination, every [mirror](/squirrel/layouts/mirror/) and every machine under
 `[nodes]` in config.
-[Kopia](/squirrel/layouts/kopia/) destinations check themselves during sync.
 
 ## One check of a destination at a time
 
@@ -347,15 +346,6 @@ copy again.
 ### A file on a server without a hash command
 
 See [Servers without a hash command](#servers-without-a-hash-command).
-
-### A kopia repository
-
-The refusal names the evidence `kopia-verify`, and a
-[kopia repository proves no file](/squirrel/layouts/kopia/#what-it-proves). Take
-its name out of `offload_requires`. If the name now belongs to a destination of
-another type, the old kopia record can stay in the way: add a destination with a
-new name and an empty root to `sync_to`, sync each volume there with `--init`,
-and put the new name in `offload_requires`.
 
 ## Repairing a lost object or pack
 

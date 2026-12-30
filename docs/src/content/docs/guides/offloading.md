@@ -75,10 +75,9 @@ looks at a destination and asks a machine what it still has.
 A target that can *never* produce evidence the gate accepts is rejected when the
 config loads, rather than leaving a gate that silently never opens. That is every
 [mirror](/squirrel/layouts/mirror/) on `sftp`, which reads nothing back and never
-hashes your file names on the server, so its copies are never fingerprinted. It
-is also every [kopia destination](/squirrel/layouts/kopia/). To get the config
-loading again, take the name out of `offload_requires`, or name a destination
-that can prove files: a mirror on a `local` disk, a
+hashes your file names on the server, so its copies are never fingerprinted. To
+get the config loading again, take the name out of `offload_requires`, or name a
+destination that can prove files: a mirror on a `local` disk, a
 [packed](/squirrel/layouts/packed/) destination or a peer node.
 
 A name that the config declares neither as a destination nor as a node also
@@ -146,13 +145,6 @@ the full time before anything turns amber. The line shows with or without the ag
 destination that only another machine pushes to** is checked there. The weekly
 default covers what that machine's own config names in `offload_requires`, so set
 `verify_every` there for any other one, such as the offsite behind a hub.
-
-## Kopia destinations
-
-A [kopia destination](/squirrel/layouts/kopia/) belongs in `sync_to`: it never
-frees your disk, and over time it loses every file that is gone from the disk,
-offloaded ones included. [What it proves](/squirrel/layouts/kopia/#what-it-proves)
-says why.
 
 ## The durability gate
 

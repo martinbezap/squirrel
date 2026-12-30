@@ -154,8 +154,8 @@ the index. What it can check afterwards
 
 :::caution[First use needs `--init`]
 A `local` or `sftp` destination needs `--init` once for each volume, which
-writes the volume's marker, and a kopia repository needs it once, to be created.
-Without it squirrel refuses to create anything — this keeps "create a new empty target" a human-driven act.
+writes the volume's marker. Without it squirrel refuses to create anything —
+this keeps "create a new empty target" a human-driven act.
 See [Syncing & first use](/squirrel/guides/syncing/).
 :::
 
@@ -218,7 +218,7 @@ squirrel        # bare invocation opens the TUI when stdin/stdout are a terminal
 ## What's next
 
 - [Destinations & secrets](/squirrel/configuration/destinations/) — configure
-  local disks, SFTP servers and kopia repositories.
+  local disks and SFTP servers.
 - [Destination layouts](/squirrel/layouts/mirror/) — mirror and packed.
 - [Encryption](/squirrel/layouts/encrypted/) — what is encrypted, and what a
   destination can still see.

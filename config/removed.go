@@ -14,6 +14,12 @@ var removedSettings = map[string]string{
 	"volumes.*.hook": "squirrel runs no hooks, so delete this section and start that command from a timer of your own",
 }
 
+// removedTypes says what to do instead of each destination type squirrel
+// dropped.
+var removedTypes = map[string]string{
+	"kopia": `squirrel no longer runs kopia: take this destination out, also from sync_to and offload_requires, and run kopia on the repository from a timer of your own, with the same password`,
+}
+
 // refuseRemoved is the refusal for the first removed setting among the keys a
 // strict decode found no field for, or nil when there is none.
 func refuseRemoved(err error) error {

@@ -66,7 +66,7 @@ func (p *peerWord) loseNasAt(t *testing.T, body string) *losingNas {
 func (p *peerWord) requireNotAtOffsite(t *testing.T, when string, want int) {
 	t.Helper()
 	ctx := context.Background()
-	rep, err := RunPair(ctx, p.nas, nil, Pair{Volume: p.nasVol, Destination: p.offsite}, Options{Init: true})
+	rep, err := RunPair(ctx, p.nas, Pair{Volume: p.nasVol, Destination: p.offsite}, Options{Init: true})
 	if err != nil || rep.Status != store.RunStatusSuccess {
 		t.Fatalf("%s: push to offsite: status=%q err=%v", when, rep.Status, err)
 	}

@@ -25,7 +25,7 @@ table resolved at load time.
 | `sync_to` | no | List of destination names to push to. |
 | `sync_every` | no | Duration; the [agent](/squirrel/guides/agent/) syncs this volume to every target in `sync_to` on this cadence. Absent = no scheduled sync. |
 | `index_every` | no | Duration; cadence for *standalone* index passes between syncs (a sync indexes first anyway). Absent = no extra indexing. |
-| `offload_requires` | no | List of targets whose durability must cover a file before its local bytes may be [offloaded](/squirrel/guides/offloading/), removed here to free up space. A volume without this key refuses to offload. Right before it deletes, `offload` [looks at each named destination](/squirrel/guides/offloading/#a-required-destination-is-looked-at) and [asks each named node](/squirrel/guides/offloading/#a-required-node-is-asked), so they have to be there. Each named node is also [asked again later](/squirrel/guides/verification/#a-machine-lost-an-offloaded-file) about the files offloaded on its word. Name targets this machine syncs to: only its own syncs and verify passes free a file, so a target it has never pushed the volume to refuses every file. While the list holds a name declared neither as a destination nor as a node, `offload` stops with an error. Naming an sftp mirror or a kopia destination is a config error: neither can produce evidence the gate accepts. A `local` mirror can. |
+| `offload_requires` | no | List of targets whose durability must cover a file before its local bytes may be [offloaded](/squirrel/guides/offloading/), removed here to free up space. A volume without this key refuses to offload. Right before it deletes, `offload` [looks at each named destination](/squirrel/guides/offloading/#a-required-destination-is-looked-at) and [asks each named node](/squirrel/guides/offloading/#a-required-node-is-asked), so they have to be there. Each named node is also [asked again later](/squirrel/guides/verification/#a-machine-lost-an-offloaded-file) about the files offloaded on its word. Name targets this machine syncs to: only its own syncs and verify passes free a file, so a target it has never pushed the volume to refuses every file. While the list holds a name declared neither as a destination nor as a node, `offload` stops with an error. Naming an sftp mirror is a config error: it can't produce evidence the gate accepts. A `local` mirror can. |
 | `offload_max_evidence_age` | no | Duration; a target whose durability evidence was last re-verified longer ago than this, or is dated ahead of this machine's clock, refuses the offload. Default disabled. |
 
 ## `[destinations.<name>]`
@@ -34,9 +34,9 @@ table resolved at load time.
 
 | Key | Applies to | Meaning |
 |---|---|---|
-| `type` | all | `local`, `sftp`, or `kopia`. The cloud types `s3`, `b2` and `gcs` are refused: they wait for squirrel's own cloud transport. |
+| `type` | all | `local` or `sftp`. The cloud types `s3`, `b2` and `gcs` are refused: they wait for squirrel's own cloud transport. |
 | `root` | all | Base path at the destination. Two destinations of one `type` can't have the same one; on `sftp` that means on the same `host`, `port` and `user`. |
-| `encrypted` | `local`, `sftp` | Required on `sftp`, optional on `local` (default `false`), refused on `kopia`, whose repositories kopia encrypts itself. `true` needs `layout = "packed"` and [encrypts](/squirrel/layouts/encrypted/) every file squirrel writes there with the key file, `key.txt` beside the config file. With `false`, whoever can read the destination can read your files. |
+| `encrypted` | `local`, `sftp` | Required on `sftp`, optional on `local` (default `false`). `true` needs `layout = "packed"` and [encrypts](/squirrel/layouts/encrypted/) every file squirrel writes there with the key file, `key.txt` beside the config file. With `false`, whoever can read the destination can read your files. |
 | `layout` | `local`, `sftp` | `mirror` (default) or `packed`. |
 | `concurrency` | `local`, `sftp` | How many files a push writes at once (optional; a positive integer). The default is `4` on `local` and `8` on `sftp`, where every file in flight shares one SSH connection; lower it for a slow disk or USB bridge, or a server that answers one request at a time. |
 
@@ -71,17 +71,6 @@ confirmed it. A key that differs from the pinned one is refused too. Unless
 holds for it. A mirror rejects `hash_algo`, since it runs no command on the
 server.
 
-### `kopia`
-
-| Key | Meaning |
-|---|---|
-| `root` | Kopia repository path, may start with `~/`. |
-| `password` | Repository password (passed to kopia via environment). |
-| `verify_files_percent` | Percentage in (0, 100] of each new snapshot's files that `kopia snapshot verify` reads back. Default `10`. Zero is rejected: a sync counts as verified only when kopia reads some files back. |
-
-A `kopia` destination rejects `--dry-run`. See
-[Kopia](/squirrel/layouts/kopia/).
-
 ## Packed knobs
 
 For `layout = "packed"` destinations, apart from `hash_algo`, `verify_every` and
@@ -93,8 +82,8 @@ For `layout = "packed"` destinations, apart from `hash_algo`, `verify_every` and
 | `pack_threshold` | packed | — | Files smaller than this are packed; at/above land as objects (e.g. `1MiB`). `1B` stores every non-empty file as an object. |
 | `pack_size` | packed | `128MiB` | Target size of one pack before it is closed. |
 | `zstd_level` | packed | `3` | zstd compression level, `1` fastest … `4` best. |
-| `verify_every` | packed, mirror | `168h` in `offload_requires`, else off | Cadence for the agent to re-check what squirrel recorded storing on this destination — objects and packs against their upload fingerprints, a mirror's copies by size, mtime and (on a local disk) BLAKE3 — the same pass as [`squirrel verify`](/squirrel/guides/verification/), recorded as an `audit` run. Falls back to `[agent] verify_every`, and then to a week for a destination that a folder names in [`offload_requires`](/squirrel/guides/offloading/#the-copies-of-offloaded-files-are-checked). Read-only; the agent never writes to the destination. Rejected on `kopia`, where squirrel keeps no records of what was stored. |
-| `verify_warn_after` | packed, mirror | `720h` | How long the destination may hold [offloaded files](/squirrel/guides/offloading/#the-copies-of-offloaded-files-are-checked) without a successful check before [`status`](/squirrel/reference/cli/#squirrel-status) turns amber. Falls back to `[agent] verify_warn_after`. Rejected on `kopia`. |
+| `verify_every` | packed, mirror | `168h` in `offload_requires`, else off | Cadence for the agent to re-check what squirrel recorded storing on this destination — objects and packs against their upload fingerprints, a mirror's copies by size, mtime and (on a local disk) BLAKE3 — the same pass as [`squirrel verify`](/squirrel/guides/verification/), recorded as an `audit` run. Falls back to `[agent] verify_every`, and then to a week for a destination that a folder names in [`offload_requires`](/squirrel/guides/offloading/#the-copies-of-offloaded-files-are-checked). Read-only; the agent never writes to the destination. |
+| `verify_warn_after` | packed, mirror | `720h` | How long the destination may hold [offloaded files](/squirrel/guides/offloading/#the-copies-of-offloaded-files-are-checked) without a successful check before [`status`](/squirrel/reference/cli/#squirrel-status) turns amber. Falls back to `[agent] verify_warn_after`. |
 
 ## `[backups]`
 

@@ -111,8 +111,8 @@ func TestPackedDurabilityNotCertified(t *testing.T) {
 		f.index(t)
 		rep := f.mustPush(t)
 
-		if rep.Verification.Verified() {
-			t.Fatalf("packed push reported verified; presence+size is not content-verified")
+		if rep.Verification.Method != VerifyMethodPresenceSize {
+			t.Fatalf("Method = %q; a packed push reports presence+size, which is not content-verified", rep.Verification.Method)
 		}
 		if rep.Fingerprints != 1 {
 			t.Fatalf("Fingerprints = %d, want 1", rep.Fingerprints)
@@ -401,8 +401,8 @@ func TestPackedDryRunPreview(t *testing.T) {
 	if rep.RunID != 0 || rep.Status != store.RunStatusSuccess {
 		t.Fatalf("rep = run=%d status=%q, want run=0 success", rep.RunID, rep.Status)
 	}
-	if rep.Verification.Verified() || rep.Verification.Method != VerifyMethodPresenceSize || rep.Verification.Files != 2 {
-		t.Fatalf("Verification = %+v, want unverified %q with files=2", rep.Verification, VerifyMethodPresenceSize)
+	if rep.Verification.Method != VerifyMethodPresenceSize || rep.Verification.Files != 2 {
+		t.Fatalf("Verification = %+v, want %q with files=2", rep.Verification, VerifyMethodPresenceSize)
 	}
 	if rep.Transfer.Transferred != 1 || rep.Transfer.Checked != 0 || rep.Transfer.Bytes != 64 {
 		t.Fatalf("object side = %+v, want 1/0/64", rep.Transfer)
@@ -493,7 +493,7 @@ func TestPackedRefusesReservedVolumeName(t *testing.T) {
 			Volume:      &config.Volume{Name: name, Path: t.TempDir()},
 			Destination: f.pair.Destination,
 		}
-		_, err := RunPair(context.Background(), f.store, nil, pair, Options{})
+		_, err := RunPair(context.Background(), f.store, pair, Options{})
 		if err == nil || !strings.Contains(err.Error(), "collides") {
 			t.Fatalf("volume %q: expected collision refusal, got %v", name, err)
 		}

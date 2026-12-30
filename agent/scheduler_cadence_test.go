@@ -81,11 +81,6 @@ func TestScheduledWorkInConfig(t *testing.T) {
 			Volumes:      idleVol,
 			Destinations: map[string]*config.Destination{"usb": {Name: "usb", Type: "local", Layout: config.LayoutMirror}},
 		}, true},
-		{"verify default on an unverifiable destination", &config.Config{
-			Agent:        &config.Agent{VerifyEvery: time.Hour},
-			Volumes:      idleVol,
-			Destinations: map[string]*config.Destination{"vault": {Name: "vault", Type: "kopia"}},
-		}, false},
 		{"offload_requires on a destination", &config.Config{
 			Agent:        &config.Agent{},
 			Volumes:      map[string]*config.Volume{"docs": {Name: "docs", OffloadRequires: []string{"usb"}}},

@@ -156,7 +156,7 @@ func overlapToDisk(t *testing.T, layout string) *overlap {
 	t.Helper()
 	root := filepath.Join(t.TempDir(), "offsite")
 	o := setupOverlap(t, "offsite", func(t *testing.T, o *overlap) {
-		rep, err := RunPair(context.Background(), o.lap, nil, Pair{Volume: o.lapVol, Destination: o.offsite}, Options{Init: true})
+		rep, err := RunPair(context.Background(), o.lap, Pair{Volume: o.lapVol, Destination: o.offsite}, Options{Init: true})
 		if err != nil || rep.Status != store.RunStatusSuccess {
 			t.Fatalf("push to offsite: status=%q err=%v warnings=%v", rep.Status, err, rep.Warnings)
 		}

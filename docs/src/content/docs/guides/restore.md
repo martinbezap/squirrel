@@ -230,11 +230,6 @@ For an encrypted destination, first save your recovery kit as `key.txt` beside
 the config.
 :::
 
-## Kopia destinations
-
-`squirrel restore` refuses [kopia](/squirrel/layouts/kopia/) destinations —
-restore goes through the kopia CLI (`kopia snapshot restore`) instead.
-
 ## Restoring the index too
 
 For a full disaster-recovery scenario, remember that squirrel rides an

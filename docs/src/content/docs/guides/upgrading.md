@@ -78,7 +78,8 @@ machine, read [that section](#with-more-than-one-machine) first.
    | `layout = "content-addressed"` | `layout = "packed"`, same `root` |
    | a `crypt` block, or type `s3`, `b2` or `gcs` | take the destination out, also from `sync_to` and `offload_requires`, unless it is now the copy from step 3 |
    | `path` in a `[nodes.…]` block | remove it |
-   | a kopia or `sftp` mirror destination in `offload_requires` | take it out of that list; it stays in `sync_to` |
+   | an `sftp` mirror destination in `offload_requires` | take it out of that list; it stays in `sync_to` |
+   | a destination of type `kopia` | take it out, also from `sync_to` and `offload_requires`; see [Kopia](#kopia) |
 
    With a destination out of `offload_requires`, `offload` asks for one proven
    copy less. To keep two, add another destination that can prove files before
@@ -88,7 +89,7 @@ machine, read [that section](#with-more-than-one-machine) first.
    environment variables it names. Keep them, and `rclone.conf`, as long as you
    keep the files stored there: those open only with them.
 
-5. **Reset every destination**, kopia included:
+5. **Reset every destination** the config still names:
 
    ```sh
    squirrel destination reset <name> --yes
@@ -97,12 +98,11 @@ machine, read [that section](#with-more-than-one-machine) first.
    This forgets what the index records about the old copy. It refuses while
    files you offloaded may be there, names them, and says how to bring them back. Do
    that, then run the reset again. A file you have brought back and indexed
-   isn't named by the reset of the next destination. For kopia, see
-   [Bringing files back](/squirrel/layouts/kopia/#bringing-files-back).
+   isn't named by the reset of the next destination.
 
 6. **Give each mirror an empty folder.** Point its `root` at a new one, or
    rename the old folder and make an empty one in its place, on an `sftp` server
-   too. Delete nothing yet. Leave `packed` and kopia destinations as they are.
+   too. Delete nothing yet. Leave `packed` destinations as they are.
 
 7. **Index and sync:**
 
@@ -121,8 +121,7 @@ machine, read [that section](#with-more-than-one-machine) first.
    ```
 
    It should end with `status=success` and `errors=0`, and the files there
-   should open. For kopia, restore with
-   [kopia itself](/squirrel/layouts/kopia/#bringing-files-back).
+   should open.
 
 9. **Start the agent** with this version. The files you had offloaded are on this
    computer again: once `status` is green, free that room with
@@ -161,3 +160,44 @@ with what to do instead.
   other tool from a timer of its own, such as cron or a systemd timer, and have
   something tell you when it fails: `squirrel status` doesn't see it. The index
   keeps the old hook records.
+- **Kopia destinations** (`type = "kopia"`). Take the destination out, also
+  from `sync_to` and `offload_requires`, and run Kopia yourself:
+  [Kopia](#kopia).
+
+### Kopia
+
+Squirrel no longer runs [Kopia](https://kopia.io). Your repository stays as it
+is. To keep backing up to it, run Kopia from a timer of your own. The file
+`kopia-<name>.config` next to your `config.toml` still connects to it, and the
+password is the one the destination had:
+
+```sh
+export KOPIA_PASSWORD='…'
+kopia --config-file ~/.squirrel/kopia-<name>.config snapshot create <folder path>
+kopia --config-file ~/.squirrel/kopia-<name>.config snapshot verify --verify-files-percent=10
+```
+
+Have something tell you when the timer fails: `squirrel status` doesn't see it.
+
+**Offloaded files.** Kopia removes old snapshots by its own rules, and with them
+files you offloaded, removed here to free up space.
+[`squirrel tombstone <folder>`](/squirrel/reference/cli/#squirrel-tombstone)
+lists the offloaded files without a proven copy. Bring back those the repository
+holds, from a snapshot taken before you offloaded them, then run
+`squirrel index <folder>`:
+
+```sh
+kopia --config-file ~/.squirrel/kopia-<name>.config snapshot list --all
+kopia --config-file ~/.squirrel/kopia-<name>.config ls <snapshot id>
+kopia --config-file ~/.squirrel/kopia-<name>.config snapshot restore <snapshot id>/<file> <where to put it>
+```
+
+The snapshot id is the value starting with `k` in the list. On a machine without
+the config file, connect first with
+`kopia --config-file <new file> repository connect filesystem --path <root> --no-persist-credentials`.
+
+**Old records** stay in the index, and its runs still show. They never free a
+file. A new destination under the old name can find the old record in its way:
+`offload` then names the evidence `kopia-verify`. Declare the destination under
+a new name with an empty root instead, sync each folder there with `--init`, and
+put the new name in `offload_requires`.

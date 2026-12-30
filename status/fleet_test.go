@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -299,10 +298,9 @@ func TestFleetAbsentWithoutAnIndex(t *testing.T) {
 	}
 }
 
-// TestFleetVerifiedIsTheWeakestLink: a kopia repository with one freshly
-// verified component and one that has not been checked in a long time reports
-// the old one. A place must not read freshly checked because part of it was.
-func TestFleetVerifiedIsTheWeakestLink(t *testing.T) {
+// TestFleetAsOfIsTheFreshestArrival: a place reads as current as the last
+// component that arrived for it, however old the others are.
+func TestFleetAsOfIsTheFreshestArrival(t *testing.T) {
 	s := setupStore(t)
 	ctx := context.Background()
 	root, idx := indexTree(t, s, "photos")
@@ -316,65 +314,21 @@ func TestFleetVerifiedIsTheWeakestLink(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetOrCreateOriginNode: %v", err)
 	}
-	if err := s.UpsertDestinationRunIDVerified(ctx, v.ID, "s3archive", self.ID, idx.RunID, store.VerifyMethodKopia, false); err != nil {
+	if err := s.UpsertDestinationRunIDVerified(ctx, v.ID, "s3archive", self.ID, idx.RunID, store.VerifyMethodPeer, false); err != nil {
 		t.Fatalf("seed fresh component: %v", err)
 	}
 	stale := time.Now().Add(-72 * time.Hour).UnixNano()
-	if err := s.UpsertDestinationRunIDPulled(ctx, v.ID, "s3archive", homepc.ID, 42, store.VerifyMethodKopia, nas.ID, stale, false); err != nil {
+	if err := s.UpsertDestinationRunIDPulled(ctx, v.ID, "s3archive", homepc.ID, 42, store.VerifyMethodPeer, nas.ID, stale, false); err != nil {
 		t.Fatalf("seed stale component: %v", err)
 	}
 
-	cfg := cfgFor("photos", root, nil, []string{"s3archive"}, nil, nil)
-	cfg.Destinations["s3archive"] = &config.Destination{Name: "s3archive", Type: "kopia"}
-	rep, err := Build(ctx, s, cfg)
+	rep, err := Build(ctx, s, cfgFor("photos", root, nil, []string{"s3archive"}, nil, nil))
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
 	p := fleetPlace(t, rep, "s3archive")
-	if p.LastVerifiedAgo == nil || *p.LastVerifiedAgo < 71*time.Hour {
-		t.Errorf("last verified = %v, want the older of the two components", p.LastVerifiedAgo)
-	}
-	// The row's own currency is the freshest thing it learned, which is
-	// a different question from how old the verification is.
 	if p.AsOfAgo == nil || *p.AsOfAgo > time.Minute {
 		t.Errorf("as of = %v, want the recent component's arrival", p.AsOfAgo)
-	}
-}
-
-// TestFleetVerifiedUnknownWhenAComponentCarriesNone: a component whose
-// verification instant is unknown — a pull from a peer that relayed none —
-// makes the whole row's verification unknown, the same fail-closed reading
-// the offload gate takes toward evidence that was never dated.
-func TestFleetVerifiedUnknownWhenAComponentCarriesNone(t *testing.T) {
-	s := setupStore(t)
-	ctx := context.Background()
-	root, idx := indexTree(t, s, "photos")
-	v, _ := s.GetVolumeByName(ctx, "photos")
-	self, _ := s.GetSelfNode(ctx)
-	hub, _ := s.GetOrCreateOriginNode(ctx, "hub")
-	homepc, _ := s.GetOrCreateOriginNode(ctx, "homepc")
-	if err := s.UpsertDestinationRunIDVerified(ctx, v.ID, "cold", self.ID, idx.RunID, store.VerifyMethodKopia, false); err != nil {
-		t.Fatalf("seed verified component: %v", err)
-	}
-	if err := s.UpsertDestinationRunIDPulled(ctx, v.ID, "cold", homepc.ID, 5, store.VerifyMethodKopia, hub.ID, 0, false); err != nil {
-		t.Fatalf("seed undated component: %v", err)
-	}
-	recordSuccessfulSync(t, s, v.ID, "cold")
-
-	cfg := cfgFor("photos", root, []string{"cold"}, nil, nil, nil)
-	cfg.Destinations["cold"] = &config.Destination{Name: "cold", Type: "kopia"}
-	rep, err := Build(ctx, s, cfg)
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
-	p := fleetPlace(t, rep, "cold")
-	if p.LastVerifiedAgo != nil || FleetVerifiedLabel(p) != "unknown" {
-		t.Errorf("place = %+v, want an unknown verification", p)
-	}
-	// Coverage is still known — the components say what arrived, just
-	// not that anybody dated the check.
-	if !p.MissingKnown || p.Missing != 0 {
-		t.Errorf("place = %+v, want its coverage read", p)
 	}
 }
 

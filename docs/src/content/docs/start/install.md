@@ -17,11 +17,6 @@ Nothing else is needed: squirrel writes `local` and `sftp` destinations,
 [encrypted](/squirrel/layouts/encrypted/) or not, and talks to
 [peer nodes](/squirrel/guides/peer-sync/) itself.
 
-## Optional: kopia
-
-A [kopia destination](/squirrel/layouts/kopia/) needs the
-[kopia](https://kopia.io) binary on your `PATH`. Install it only if you use one.
-
 ## Next steps
 
 - [Quickstart](/squirrel/start/quickstart/) — index a volume and sync it.

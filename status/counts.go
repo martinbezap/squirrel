@@ -124,10 +124,10 @@ func placeCoverage(ctx context.Context, s *store.Store, cfg *config.Config, vol 
 		c.Push = &push
 	}
 	var err error
-	switch {
-	case kind == KindDestination && cfg.Destinations[name].Type != "kopia":
+	switch kind {
+	case KindDestination:
 		c.Lost, err = s.ContentsLostOn(ctx, name)
-	case kind == KindNode:
+	case KindNode:
 		c.Sent, err = s.ListInboundRuns(ctx, volID, name)
 	}
 	return c, err
@@ -196,7 +196,7 @@ func (c *Counts) countFreed(ctx context.Context, s *store.Store, cfg *config.Con
 			continue
 		}
 		var recorded map[int64]bool
-		byRecords := d != nil && d.Type != "kopia"
+		byRecords := d != nil
 		if byRecords {
 			var err error
 			if recorded, err = s.ContentsRecordedOn(ctx, name, contents); err != nil {

@@ -27,15 +27,13 @@ landed:
 | `sftp`, packed, server with a hash command | the server's hash matches the bytes sent | yes |
 | `sftp`, packed, server without one | size | no |
 | `sftp`, mirror | size and mtime | no |
-| `kopia` | `kopia snapshot verify` | no |
 
 See [offsite verification](/squirrel/guides/verification/) for the checks that
 run long after the push, and [peer sync](/squirrel/guides/peer-sync/) for syncs
 between machines, where both ends hash every byte.
 
-Sync never deletes at a destination: files removed locally remain there. The
-exception is a [kopia destination](/squirrel/layouts/kopia/), where kopia deletes
-old snapshots by its own rules. A mirror or packed destination keeps
+Sync never deletes at a destination: files removed locally remain there. A
+destination keeps
 [no permissions, empty folders or links](/squirrel/start/hub-and-laptop/#what-a-copy-doesnt-keep).
 
 ## Flags
@@ -43,14 +41,14 @@ old snapshots by its own rules. A mirror or packed destination keeps
 | Flag | Default | Meaning |
 |---|---|---|
 | `--to <dest>` | all | Limit to this destination name. |
-| `--dry-run` | off | Preview what a push would transfer without transferring; no runs row is written. Refused on `kopia`. |
+| `--dry-run` | off | Preview what a push would transfer without transferring; no runs row is written. |
 | `--init` | off | Authorise first-use destination bootstrap (see below). |
 | `--progress`, `-P` | auto on a TTY | Show a live transfer progress line (files, bytes, rate, ETA). |
 
 ## First use and the `.squirrel-volume` marker
 
-A `local` or `sftp` destination needs `--init` **once** for each volume, and a
-kopia repository once; without it squirrel refuses to create anything:
+A `local` or `sftp` destination needs `--init` **once** for each volume; without
+it squirrel refuses to create anything:
 
 ```sh
 squirrel sync pictures --to nas --init   # first time only
@@ -71,12 +69,10 @@ squirrel sync pictures --to nas          # every time after
   writing (see [mirror](/squirrel/layouts/mirror/#how-a-mirror-is-written)). The
   marker sits at the volume root in both layouts, and is filtered out of every
   transfer, comparison, and restore.
-- **`kopia`** — permits `kopia repository create` when connecting finds no
-  repository.
 
 ### Why a flag rather than auto-create
 
-A missing marker (or a missing kopia repository) is ambiguous — it could mean
+A missing marker is ambiguous — it could mean
 "genuinely new" or "the destination I expect is unreachable right now."
 Auto-creating in the second case would mint a fresh **empty** target and record
 what lands in it as a good copy; on a `local` disk or an `sftp` server,

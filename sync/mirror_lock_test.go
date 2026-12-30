@@ -156,9 +156,10 @@ func TestMirrorPushEndsItsWaitWhenCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	started := time.Now()
-	_, err = RunPair(ctx, f.store, nil, f.pair, Options{OnRunID: func(int64) {
+	_, err = RunPair(ctx, f.store, f.pair, Options{OnRunID: func(int64) {
 		time.AfterFunc(50*time.Millisecond, cancel)
 	}})
+
 	if !errors.Is(err, context.Canceled) || time.Since(started) > 2*time.Second {
 		t.Fatalf("push = %v after %v, want it cancelled at once", err, time.Since(started))
 	}

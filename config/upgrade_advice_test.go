@@ -23,7 +23,6 @@ func TestRefusedOlderSettingsNameTheUpgradingGuide(t *testing.T) {
 		"gcs":                             {"[destinations.d]\ntype = \"gcs\"\nroot = \"bucket\"\n", olderGuide},
 		"content-addressed":               {sftp + "encrypted = false\nlayout = \"content-addressed\"\n", guide},
 		"path on a node":                  {"[nodes.n]\nendpoint = \"https://host:1\"\npath = \"/mnt\"\n", olderGuide},
-		"kopia in offload_requires":       {"[destinations.d]\n" + encryptedKopia + offloading, olderGuide},
 		"sftp mirror in offload_requires": {sftp + "encrypted = false\n" + offloading, olderGuide},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -157,8 +157,8 @@ type nodeSyncDriver struct {
 	// durabilityAdvance is the present-set origin maxima captured before
 	// the transfer. phaseClose advances the peer's durability vector to
 	// exactly this snapshot, so a row committed between enumeration and
-	// close is never claimed durable — matching the mirror, packed, and
-	// kopia handlers.
+	// close is never claimed durable — matching the mirror and packed
+	// handlers.
 	durabilityAdvance []store.OriginComponent
 }
 

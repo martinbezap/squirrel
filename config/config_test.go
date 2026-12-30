@@ -287,9 +287,17 @@ offload_requires = ["nas", "nas"]
 
 // TestLoadRejectsSFTPMirrorOffloadRequires: a native sftp mirror reads
 // nothing back and never hashes a mirror path on the server, so it can
-// never gate offload. Naming one fails at load, and the reason says why.
+// never gate offload. Naming one in offload_requires fails at load, alone or
+// next to a destination that can gate, and the reason says why. The same
+// destination stays a valid sync_to.
 func TestLoadRejectsSFTPMirrorOffloadRequires(t *testing.T) {
-	p := writeConfig(t, `
+	load := func(t *testing.T, requires string) error {
+		t.Helper()
+		_, err := Load(writeConfig(t, `
+[destinations.usb]
+type = "local"
+root = "/media/usb"
+
 [destinations.box]
 type = "sftp"
 encrypted = false
@@ -299,52 +307,26 @@ root = "/data"
 
 [volumes.docs]
 path = "/tmp/docs"
-sync_to = ["box"]
-offload_requires = ["box"]
-`)
-	_, err := Load(p)
-	if err == nil || !strings.Contains(err.Error(), "can never satisfy the durability gate") || !strings.Contains(err.Error(), "reads nothing back") {
-		t.Fatalf("expected sftp-mirror offload_requires rejection naming the reason, got %v", err)
-	}
-}
-
-// TestLoadRejectsKopiaOffloadRequires: kopia expires old snapshots, so naming
-// a kopia destination in offload_requires fails at load, alone or next to a
-// destination that can gate. The same destination stays a valid sync_to.
-func TestLoadRejectsKopiaOffloadRequires(t *testing.T) {
-	load := func(t *testing.T, requires string) error {
-		t.Helper()
-		_, err := Load(writeConfig(t, `
-[destinations.usb]
-type = "local"
-root = "/media/usb"
-
-[destinations.repo]
-type = "kopia"
-root = "/media/repo"
-password = "throwaway"
-
-[volumes.docs]
-path = "/tmp/docs"
-sync_to = ["usb", "repo"]
+sync_to = ["usb", "box"]
 offload_requires = `+requires+`
 `))
 		return err
 	}
 	for name, requires := range map[string]string{
-		"alone":               `["repo"]`,
-		"next to a good name": `["usb", "repo"]`,
+		"alone":               `["box"]`,
+		"next to a good name": `["usb", "box"]`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			err := load(t, requires)
-			if err == nil || !strings.Contains(err.Error(), "kopia deletes old snapshots") ||
+			if err == nil || !strings.Contains(err.Error(), "can never satisfy the durability gate") ||
+				!strings.Contains(err.Error(), "reads nothing back") ||
 				!strings.Contains(err.Error(), "take the name out of offload_requires") {
 				t.Fatalf("err = %v, want a rejection with the reason and the way out", err)
 			}
 		})
 	}
 	if err := load(t, `["usb"]`); err != nil {
-		t.Fatalf("kopia in sync_to only: %v", err)
+		t.Fatalf("an sftp mirror in sync_to only: %v", err)
 	}
 }
 
@@ -1218,22 +1200,6 @@ verify_every = "168h"
 	}
 	if cfg.Destinations["arch"].VerifyEvery != 168*time.Hour {
 		t.Fatalf("VerifyEvery = %s, want 168h", cfg.Destinations["arch"].VerifyEvery)
-	}
-}
-
-// TestLoadRejectsVerifyEveryOnKopia: squirrel keeps no records of what kopia
-// stored, so verify has nothing to re-check there.
-func TestLoadRejectsVerifyEveryOnKopia(t *testing.T) {
-	p := writeConfig(t, `
-[destinations.repo]
-type         = "kopia"
-root         = "/repo"
-password     = "pw"
-verify_every = "168h"
-`)
-	_, err := Load(p)
-	if err == nil || !strings.Contains(err.Error(), "verify_every does not apply") {
-		t.Fatalf("expected a verify_every refusal, got %v", err)
 	}
 }
 

@@ -125,7 +125,7 @@ can do some of them on a schedule.
   agent does both.
 - `--to` picks one place.
 - `--init` allows the first use of a new destination.
-- `--dry-run` only reports, except with Kopia, which refuses it.
+- `--dry-run` only reports.
 - `--progress` shows how far it is.
 
 **`verify [<destination or node>]`** checks the copies at a destination again, or
@@ -225,22 +225,22 @@ The command line and the terminal interface are built for Linux, macOS and Windo
 
 ## Every place a copy can go
 
-There are four kinds of place. A `local` disk and an SFTP server each have a
+There are three kinds of place. A `local` disk and an SFTP server each have a
 layout: a **mirror** looks like your folder, a **packed** destination stores each
 content once and bundles small files.
 
-| | Mirror on a disk | Mirror on SFTP | Packed on a disk | Packed on SFTP | Kopia repository | Another node |
-|---|---|---|---|---|---|---|
-| Your files are visible as normal files | yes | yes | no | no | no | yes |
-| Same content stored once | no | no | yes | yes | yes | no |
-| Can be encrypted by Squirrel | no | no | yes | yes | no, Kopia does it | no |
-| Old versions stay | yes | yes | yes | yes | until Kopia deletes them | yes |
-| How a new copy is checked | read back in full | its size | read back in full | hashed by the server | Kopia reads a sample | hashed on both sides |
-| `verify` can check it later | size and time, and a tenth of the content each time | size and time | yes | yes | no | yes, for offloaded files |
-| Can prove a file for `offload` | yes | no | yes | yes | no | yes |
-| `restore` works from it | yes | yes | yes | yes | no, use Kopia | yes |
-| `recover` works from it | yes | yes | yes | yes | no | no |
-| Needs another program | no | no | no | a hash command on the server | `kopia` | Squirrel's agent there |
+| | Mirror on a disk | Mirror on SFTP | Packed on a disk | Packed on SFTP | Another node |
+|---|---|---|---|---|---|
+| Your files are visible as normal files | yes | yes | no | no | yes |
+| Same content stored once | no | no | yes | yes | no |
+| Can be encrypted by Squirrel | no | no | yes | yes | no |
+| Old versions stay | yes | yes | yes | yes | yes |
+| How a new copy is checked | read back in full | its size | read back in full | hashed by the server | hashed on both sides |
+| `verify` can check it later | size and time, and a tenth of the content each time | size and time | yes | yes | yes, for offloaded files |
+| Can prove a file for `offload` | yes | no | yes | yes | yes |
+| `restore` works from it | yes | yes | yes | yes | yes |
+| `recover` works from it | yes | yes | yes | yes | no |
+| Needs another program | no | no | no | a hash command on the server | Squirrel's agent there |
 
 Without a hash command on the server, a packed SFTP destination still stores
 everything, but it proves nothing for `offload`, and `verify` only sees whether
@@ -271,14 +271,6 @@ The destination sees only how many files there are, roughly how large they are a
 when they arrived. The key is in `key.txt`, and you keep a copy of it, the
 **recovery kit**, in your password manager. If you lose both, nothing can be opened.
 More: [encryption](/squirrel/layouts/encrypted/).
-
-### Kopia
-
-Squirrel starts the separate program [Kopia](https://kopia.io), which keeps its
-own encrypted repository on a local path. Its use is independence: a bug in
-Squirrel can't damage a copy that another program made. Kopia deletes old
-snapshots by its own rules, so Squirrel never frees a file because of it. More:
-[Kopia](/squirrel/layouts/kopia/).
 
 ### Another node
 
@@ -345,7 +337,6 @@ All settings are in one TOML file. Unknown ones are refused. Every value is in t
 | A disk or SFTP server | `layout`, `encrypted`, `concurrency`, `verify_every`, `verify_warn_after` |
 | SFTP login | `host`, `port`, `user`, `password`, `key_file`, `known_hosts_file`, `host_key_algorithms` |
 | Packed layout | `pack_threshold`, `pack_size`, `zstd_level`, and on SFTP `hash_algo` (`md5`, `sha1`, `sha256` or `blake3`) |
-| Kopia | `password`, `verify_files_percent` |
 | Copies of the index | `enabled`, `dir`, `keep`, `cloud`, `cloud_keep` |
 | The agent | `listen`, `db`, `tls.cert`, `tls.key`, `auth.token`, `auth.peers`, `scan_interval`, `scan_strategy`, `verify_every`, `verify_warn_after` |
 | Another node | `endpoint`, `auth.bearer`, `tls.cert_fingerprint`, `dedup_strategy`, `pull_durability_every` |
@@ -359,7 +350,6 @@ password or key file, an SFTP login uses your running `ssh-agent`.
 No setting turns these off.
 
 - **A sync never deletes.** Only `offload` deletes your files, and only by hand.
-  Kopia is the exception, since it keeps its own rules.
 - **Old versions stay.** A replaced file moves to `.squirrel-history/` on a
   mirror and stays in place in a packed destination. A restore moves what it
   replaces to `.squirrel-restore-history/`. Conflicts are in
@@ -387,9 +377,6 @@ No setting turns these off.
 - **Content, path and time only.** Symbolic links are skipped, and permissions,
   owners and empty folders aren't recorded.
 
-Kopia reads the folder by itself, so the filter and the last point don't apply to
-its copies.
-
 ## What depends on what
 
 Everything needs the index, and nothing needs the terminal interface. For the rest, this table shows which parts go together, and what you
@@ -400,7 +387,6 @@ lose without them.
 | Mirror | index | — | no copy you can open like a normal folder |
 | Packed | index | encryption, `offload` with an SFTP server | no encryption, and every small file is sent on its own |
 | Encryption | packed, `key` | — | whoever runs the server can read your files |
-| Kopia | the `kopia` program | — | no copy made by a second program |
 | Nodes | an agent that listens, `node pair`, `agent cert`, `conflicts` | a hub that receives from other machines | each machine sends to the destinations itself |
 | `verify` | a mirror, a packed destination or a node | regular proof for `offload` | damage shows only at a restore |
 | `offload` | a place that can prove files, `restore`, `verify`, `tombstone` | — | files stay on this machine until you delete them yourself |

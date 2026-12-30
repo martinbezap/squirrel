@@ -30,8 +30,7 @@ const (
 // Run statuses. A run begins in 'running' and is moved to a terminal state by
 // FinishRun. 'partial' means the walk completed but some files errored.
 // 'refused' means a preflight safety gate declined before the operation
-// began — a missing/mismatched volume marker, a kopia connect that found no
-// repository without --init, a layout guard — so the refusal reaches the
+// began — a missing/mismatched volume marker, a layout guard — so the refusal reaches the
 // audit trail instead of living only in a caller's error (#157, F26). It is
 // distinct from 'failed', which is a mid-flight failure. 'aborted' is terminal
 // and records that the run was stopped before it completed: an index run whose
@@ -144,7 +143,7 @@ type Run struct {
 //
 // A run that recorded a ChangedCount answers directly, whatever its kind.
 // For the rest — history written before v28, and drivers with no honest
-// count (a kopia snapshot reports only its total file count; a destination
+// count (a destination
 // reset changes recorded state, not files) — it falls back to the
 // FileCount == 0 heuristic. That fallback errs toward showing: FileCount
 // over-counts for destination and index runs, so such a run stays visible
@@ -1009,7 +1008,7 @@ func (s *Store) FirstSyncEndedAfter(ctx context.Context, volumeID int64, destina
 // LastSuccessfulWholeVolumePushRunID returns the highest local run id of
 // a successful whole-volume push this node made of the volume to
 // destination, a target of kind to, or 0 when the destination has no such
-// push yet. Every curated push (mirror, packed, kopia, and the peer handshake)
+// push yet. Every curated push (mirror, packed, and the peer handshake)
 // records a kind='sync' run whose status reaches 'success' only on a fully
 // landed, verified transfer of the volume's present set, so the max successful
 // sync id is the freshness watermark in local run space: a path that

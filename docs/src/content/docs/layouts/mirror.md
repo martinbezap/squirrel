@@ -149,4 +149,3 @@ for another layout when you need:
   [Packed](/squirrel/layouts/packed/)
 - **Encryption** → [Packed](/squirrel/layouts/packed/) with
   [`encrypted = true`](/squirrel/layouts/encrypted/)
-- **A second independent format** → [Kopia](/squirrel/layouts/kopia/)

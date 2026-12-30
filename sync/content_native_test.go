@@ -111,7 +111,7 @@ func (f *nativeContentFixture) index(t *testing.T) {
 // push runs one push.
 func (f *nativeContentFixture) push(t *testing.T, opts Options) (Report, error) {
 	t.Helper()
-	return RunPair(context.Background(), f.store, nil, f.pair, opts)
+	return RunPair(context.Background(), f.store, f.pair, opts)
 }
 
 func (f *nativeContentFixture) mustPush(t *testing.T) Report {
@@ -154,7 +154,7 @@ func (f *nativeContentFixture) pushVia(t *testing.T, wrap func(transport) transp
 
 func (f *nativeContentFixture) pushViaWith(t *testing.T, opts Options, wrap func(transport) transport) (Report, error) {
 	t.Helper()
-	h, err := HandlerFor(f.store, nil, f.pair)
+	h, err := HandlerFor(f.store, f.pair)
 	if err != nil {
 		t.Fatalf("HandlerFor: %v", err)
 	}
@@ -238,7 +238,7 @@ func TestNativeContentPush(t *testing.T) {
 				if _, err := os.Stat(f.objectPath("alpha")); (err == nil) != (threshold == "1B") {
 					t.Fatalf("pack_threshold %s: object for the small file: %v", threshold, err)
 				}
-				if comps := volumeComponents(t, f.store, "pics", "vault"); len(comps) != 1 || comps[0].VerifyMethod != store.VerifyMethodFingerprint {
+				if comps := volumeComponents(t, f.store, "vault"); len(comps) != 1 || comps[0].VerifyMethod != store.VerifyMethodFingerprint {
 					t.Fatalf("vector = %+v, want one fingerprint-verified component", comps)
 				}
 
@@ -278,7 +278,7 @@ func TestNativeContentStallRecordsOnlyWhatLanded(t *testing.T) {
 		f.write(t, b+".txt", b)
 	}
 	f.index(t)
-	h, err := HandlerFor(f.store, nil, f.pair)
+	h, err := HandlerFor(f.store, f.pair)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -328,7 +328,7 @@ func TestNativeContentWithoutServerHash(t *testing.T) {
 	if !strings.Contains(strings.Join(rep.Warnings, "\n"), "without a fingerprint") {
 		t.Fatalf("warnings = %v, want the pending fingerprints named", rep.Warnings)
 	}
-	comps := volumeComponents(t, f.store, "pics", "vault")
+	comps := volumeComponents(t, f.store, "vault")
 	if len(comps) != 1 || comps[0].VerifyMethod != store.VerifyMethodPresenceSize {
 		t.Fatalf("vector = %+v, want presence+size while a fingerprint is pending", comps)
 	}

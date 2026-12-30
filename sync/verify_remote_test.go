@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -208,16 +207,5 @@ func TestVerifyRemoteNoRecordedObjects(t *testing.T) {
 	rep := f.verify(t)
 	if rep.Objects != 0 || rep.RunID != 0 {
 		t.Fatalf("rep = %+v, want no objects and no run", rep)
-	}
-}
-
-// TestVerifyRemoteRefusesKopia: squirrel keeps no records of what kopia
-// stored, so a pass has nothing to re-check and records no run.
-func TestVerifyRemoteRefusesKopia(t *testing.T) {
-	f := setupNativeContentFixture(t, localContent, "8B")
-	dest := &config.Destination{Name: "vault", Type: "kopia", Root: t.TempDir()}
-	rep, err := VerifyRemote(context.Background(), f.store, dest)
-	if err == nil || !strings.Contains(err.Error(), "kopia repository") || rep.RunID != 0 {
-		t.Fatalf("VerifyRemote = run %d, %v; want a kopia refusal and no run", rep.RunID, err)
 	}
 }

@@ -300,7 +300,7 @@ func printLeftOutVolumes(out io.Writer, cfg *config.Config, plan recoverPlan) {
 // what that destination holds; a machine lists what it holds itself.
 func howToRestore(cfg *config.Config, vol *config.Volume) string {
 	for _, target := range vol.SyncTo {
-		if dest, ok := cfg.Destinations[target]; ok && dest.Type != "kopia" {
+		if _, ok := cfg.Destinations[target]; ok {
 			return fmt.Sprintf("run `squirrel recover --from %s --execute`", target)
 		}
 	}
@@ -309,10 +309,7 @@ func howToRestore(cfg *config.Config, vol *config.Volume) string {
 			return fmt.Sprintf("run `squirrel restore %s --from %s --in-place`", vol.Name, target)
 		}
 	}
-	if len(vol.SyncTo) == 0 {
-		return "it syncs nowhere"
-	}
-	return fmt.Sprintf("it syncs to %s, which `squirrel recover` can't read — see the recovery guide", strings.Join(vol.SyncTo, ", "))
+	return "it syncs nowhere"
 }
 
 // snapshotAge renders a snapshot's age, or says plainly that the filename
