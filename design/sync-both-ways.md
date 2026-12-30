@@ -1285,53 +1285,6 @@ Known limits:
 - Where the hub's history copy of a replaced original is damaged, a laptop
   keeps the original and its syncs end `partial`, also after a full index on
   the hub, until the laptop's file gets another name.
-
-### 15.8 The build
-
-Sizes are guesses, in lines of code and of tests. Each piece needs those above
-it, and each from 4 on can be left out.
-
-| Piece | Code | Tests |
-| --- | --- | --- |
-| 1. The setting: config, the refusal, the answer, `peer_modes`, `archived`. `mutable_names` is 30 and 50 of it | 135 | 200 |
-| 2. Deletions: only moved files are proposed, a vanished one comes back, `status` | 45 | 120 |
-| 3. Edits: conflict, `agreed_deleted`, the question before a replace, the name of a copy, the second fetch, a database in use | 90 | 200 |
-| 4. `squirrel delete` on a laptop | 85 | 120 |
-| 6. The lines of `index` and of the sync report | 90 | 120 |
-| Left out: the original returns to a hub whose own file was changed on its disk (15.7) | 60 | 80 |
-| Left out: a line in `status` | 60 | 80 |
-| Left out: the alarm for a file changed on the hub's disk | 35 | 60 |
-| Left out: patterns for folders in `mutable_names` (25, 40), `index` lines for renamed files (20, 25) | 45 | 65 |
-
-The pieces are about 445 lines of code and 760 of tests, and about 130
-lines of documentation: the guide for syncing, both reference pages,
-`design/reference-setup.md`, `design/ux-principles.md`, `design/positioning.md`.
-
-Tests, by piece:
-
-1. A folder without a mode is refused at `begin` and at the list, and another
-   folder of the same sync goes on; `index`, `status`, `restore --from` and a
-   push to a backup work without one; a bad mode and a bad pattern; a pattern
-   for an ending and one for a whole name, each with a conflict copy.
-2. A vanished file comes back and is deleted nowhere; a renamed file loses its
-   old name everywhere; thirty vanished files wait for nothing; a mark from
-   `delete` passes through a laptop to a second hub; an index run in an
-   archive moves and renames no file, on a laptop and on the hub, and records
-   `modified` and `missing` as in a mutable folder.
-3. An edit becomes a conflict everywhere, also from a push without a fetch; an
-   edit of a copy; the original is back in the same sync; an entry with
-   `agreed_deleted` replaces; a laptop keeps the original of a file changed on
-   the hub's disk; a new laptop takes the hub's version; damage as in 3.1; a
-   keeper asks before it replaces; an edited database in use is not sent in
-   syncs that end `partial`, then once after the close.
-4. A file, a folder, a file that only the hub has, a changed file, a vanished
-   file, a hub that can't be reached, a second hub that missed the deletion or
-   has a later version, a folder without a mode, `--dry-run`.
-6. The two lists of 15.5; 20 names and the rest as a number; a machine that
-   never heard the mode; no line for a renamed file, an offloaded file and a
-   file under `mutable_names`.
-
-Real programs, a hub and two laptops: a deleted file comes back, an edit ends
-as two files, a new version (15.4) as one with the original in the hub's
-history, `delete` on a laptop as none, and an edit on the hub's disk as two once
-the changed file is renamed on the hub.
+- Not built: patterns for folders in `mutable_names`, a line about the modes in
+  `status`, lines about renamed files in `index`, and an alarm or a way back for a
+  file that was changed on the hub's own disk.
