@@ -143,7 +143,6 @@ needs a look:
 | `<size> of old versions kept in .squirrel-history` | The bytes of the versions that this sync moved there, which still take space on the disk. |
 | `a program wrote into an old version` | A file that a program wrote into after a sync had replaced or removed it is back in the folder, under the path that the line names. |
 | `warning: <n> old file(s) in .squirrel-history have waited long enough and stay` | Their time is over and this sync could not remove them. The line names the first and says why, for example that the other machine gave no answer. It changes no status. |
-| `<n> old file(s) wait in .squirrel-history` | For `--dry-run`, on a machine that no other syncs to. |
 | `deleted here, as on another machine: <n>` | Files removed from the folder here because another machine deleted them, their paths, and how long the old files are kept. |
 | `deleted on <machine>: <n>` | Files you deleted here that are now in that machine's history, and their paths. |
 | `not deleted on <machine>: <path>` | The file there is another version, or that machine could not keep it. It stays there, and the next sync brings it here. |

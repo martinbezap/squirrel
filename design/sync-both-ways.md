@@ -512,7 +512,7 @@ no keeper sets the old file aside, and removes it only later.
   `keep_replaced_for` ago (the start of the run in `first_seen_run_id`), the
   file still has the row's size and time, and its bytes hash to the row's
   content. A file that isn't due waits for a later look. A dry run changes
-  nothing and counts the waiting files.
+  nothing.
 - **The hub must have a folder of its own.** Over a network share a laptop's
   folder can be the hub's, and the hub then reads the very file that the laptop
   is about to remove. So before each removal the sync makes an empty folder

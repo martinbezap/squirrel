@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"math"
 	"os"
 	"path"
 	"path/filepath"
@@ -29,7 +28,6 @@ var settleNow = time.Now
 // a machine that no other syncs to. An unchanged one leaves the disk once the
 // other machine has read its copy, and one that a program wrote into goes back
 // into the folder. run limits it to what one sync set aside, and zero takes all.
-// A dry run counts the files that wait.
 func (d *nodeSyncDriver) settleWaiting(run int64) {
 	if err := d.settleDue(run); err != nil {
 		d.report.Warnings = append(d.report.Warnings, "look after the old files in "+HistoryDirName+": "+err.Error())
@@ -51,20 +49,12 @@ func (d *nodeSyncDriver) settleListed() {
 
 func (d *nodeSyncDriver) settleDue(run int64) error {
 	receives, err := d.store.ReceivesSyncs(d.ctx, d.volID)
-	if err != nil || receives {
+	if err != nil || receives || d.opts.DryRun {
 		return err
 	}
-	listedBy := int64(math.MaxInt64)
-	if !d.opts.DryRun {
-		listedBy = settleNow().Add(-d.vol.KeepReplacedFor).UnixNano()
-	}
-	due, err := d.store.ListHistoryListedBy(d.ctx, d.volID, listedBy)
+	due, err := d.store.ListHistoryListedBy(d.ctx, d.volID, settleNow().Add(-d.vol.KeepReplacedFor).UnixNano())
 	if err != nil {
 		return err
-	}
-	if d.opts.DryRun {
-		d.report.Fetch.Waiting = len(due)
-		return nil
 	}
 	d.settleEach(due, run)
 	return d.store.FillUnknownFolderHashes(d.ctx, d.volID, d.report.RunID)

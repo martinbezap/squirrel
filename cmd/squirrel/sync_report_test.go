@@ -10,7 +10,7 @@ import (
 func TestTheSyncReportSaysWhereTheOldFilesAre(t *testing.T) {
 	rep := sync.Report{Volume: "docs", Destination: "hub", Fetch: sync.FetchResult{
 		Replaced: []string{"plan.txt"}, Removed: []string{"old.txt"}, Returned: []string{"log (edited on a, 1 June).txt"},
-		KeptBytes: 2048, KeptNote: "kept in .squirrel-history for at least 2h", Waiting: 3,
+		KeptBytes: 2048, KeptNote: "kept in .squirrel-history for at least 2h",
 	}}
 	var out strings.Builder
 
@@ -21,7 +21,6 @@ func TestTheSyncReportSaysWhereTheOldFilesAre(t *testing.T) {
 		"old.txt, kept in .squirrel-history for at least 2h\n",
 		"back in the folder as log (edited on a, 1 June).txt\n",
 		"2.0 KiB of old versions kept in .squirrel-history for at least 2h\n",
-		"3 old file(s) wait in .squirrel-history\n",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the report lacks %q:\n%s", want, out.String())

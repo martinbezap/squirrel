@@ -322,16 +322,16 @@ func TestAnEmptiedHistory(t *testing.T) {
 	requireEverywhere(t, map[string]string{"plan.txt": "an edit"}, laptop, desktop)
 }
 
-func TestADryRunCountsTheFilesThatWait(t *testing.T) {
+func TestADryRunSettlesNothing(t *testing.T) {
 	_, laptop, _, _ := waitingPair(t, time.Hour)
 	before := laptop.rows(t)
 	settleNow = func() time.Time { return time.Now().Add(2 * time.Hour) }
 	defer func() { settleNow = time.Now }()
 
-	dry := laptop.sync(t, Options{DryRun: true})
+	laptop.sync(t, Options{DryRun: true})
 
-	if got := laptop.files(t); len(got) != 3 || dry.Fetch.Waiting != 2 {
-		t.Errorf("files = %q, waiting = %d; want both old files left and counted", got, dry.Fetch.Waiting)
+	if got := laptop.files(t); len(got) != 3 {
+		t.Errorf("files = %q, want both old files left", got)
 	}
 	if after := laptop.rows(t); !slices.Equal(after["files"], before["files"]) {
 		t.Errorf("the dry run changed the index")

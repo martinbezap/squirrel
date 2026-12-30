@@ -42,8 +42,6 @@ type FetchResult struct {
 	// Returned names each file that a program wrote into after a sync had set it
 	// aside, as it is in the folder again.
 	Returned []string
-	// Waiting counts, for a dry run, the files that wait in .squirrel-history.
-	Waiting int
 	// Left names each file that stays on the other machine alone on purpose,
 	// and why.
 	Left []FailedFile
