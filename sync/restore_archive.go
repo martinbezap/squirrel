@@ -59,7 +59,7 @@ func restoreArchive(ctx context.Context, s *store.Store, vol *config.Volume, des
 	defer release()
 	ar := &archiveRestore{
 		store: s, fetchTo: fetchTo, tr: tr, names: names, vol: vol, dest: dest, volID: run.volID, named: run.named,
-		placer: newRestorePlacer(vol, run.id, run.inPlace, opts), dryRun: opts.DryRun,
+		placer: newRestorePlacer(vol, run, opts), dryRun: opts.DryRun,
 	}
 	runErr := ar.run(ctx, rep)
 	ar.placer.warnReplaced(rep)
@@ -94,13 +94,14 @@ func archiveFetcher(ctx context.Context, dest *config.Destination, volume string
 
 // newRestorePlacer targets the volume's path, or --to. A restore into the
 // volume's folder preserves what it replaces, mirroring the mirror layout's
-// history contract.
-func newRestorePlacer(vol *config.Volume, runID int64, targetInPlace bool, opts RestoreOptions) restorePlacer {
+// history contract; one of named paths without InPlace replaces nothing there.
+func newRestorePlacer(vol *config.Volume, run restoreRun, opts RestoreOptions) restorePlacer {
 	target := vol.Path
 	if opts.ToPath != "" {
 		target = opts.ToPath
 	}
-	return restorePlacer{target: target, runID: runID, preserve: targetInPlace, landed: map[string]string{}, replaced: map[string]bool{}}
+	preserve := run.inPlace && (opts.InPlace || !run.named.Narrowed())
+	return restorePlacer{target: target, runID: run.id, preserve: preserve, inFolder: run.inPlace, landed: map[string]string{}, replaced: map[string]bool{}}
 }
 
 // finishRestore writes a restore run's terminal state. A fatal error
