@@ -114,12 +114,13 @@ Optional single positional. No arg = every `(volume, destination)` pair; one arg
 
 A sync to a machine first
 [brings that machine's new files into the folder](/squirrel/guides/peer-sync/#new-files-come-here-first).
-Its report counts them and names each one it left out:
+After the push it indexes the folder to list them. Its report counts them and names each
+one it left out:
 
 ```
   fetched=2 bytes=481233 left=1 failed=0
     left on hub trips/Dog.jpg: "trips/dog.jpg" is already here
-  behind report.txt: hub had this version before and kept the one it has now — to take that one, copy it over yours, then run `squirrel index docs` and sync again
+  behind report.txt: hub had this version before and kept what it has there now — look at both; to take hub's, move yours out of the folder, copy it here, run `squirrel index docs` and sync again
 ```
 
 | Line | Meaning |
@@ -127,8 +128,9 @@ Its report counts them and names each one it left out:
 | `fetched=` | Files brought here, their bytes, files left on the machine on purpose, and files that could not be fetched. Missing when there was nothing to fetch. |
 | `left on <machine> <path>` | Why this file stays there. It changes no status. |
 | `not fetched <path>` | What went wrong. The run ends `partial`, and the next sync tries again. |
-| `fetch skipped` | Something else works on the folder here. The push went on, and the next sync fetches. |
-| `behind <path>` | This machine has [an old copy](/squirrel/guides/peer-sync/#an-old-copy-never-replaces-a-newer-version) and the other a newer version. Nothing was sent, and the run ends `partial`. |
+| `not listed yet` | The index run after the fetch failed, and why. Run `squirrel index` before you delete or rename a fetched file, or it comes back. |
+| `fetch stopped` | Something else works on the folder here. The push went on, and the next sync fetches the rest. |
+| `behind <path>` | This machine has [an old copy](/squirrel/guides/peer-sync/#an-old-copy-never-replaces-a-newer-version) and the other something newer there. Nothing was sent, and the run ends `partial`. |
 | `would fetch <path>` | With `--dry-run`: a file the sync would bring. |
 
 It names up to 100 files of each kind.

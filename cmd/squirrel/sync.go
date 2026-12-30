@@ -151,7 +151,7 @@ func printSyncReport(w io.Writer, rep sync.Report, runErr error, reverse bool) {
 	}
 	printFetch(w, rep)
 	for _, p := range rep.NodeBehind {
-		fmt.Fprintf(w, "  behind %s: %s had this version before and kept the one it has now — to take that one, copy it over yours, then run `squirrel index %s` and sync again\n", p, rep.Destination, rep.Volume)
+		fmt.Fprintf(w, "  behind %[1]s: %[2]s had this version before and kept what it has there now — look at both; to take %[2]s's, move yours out of the folder, copy it here, run `squirrel index %[3]s` and sync again\n", p, rep.Destination, rep.Volume)
 	}
 	for _, c := range rep.NodeConflicts {
 		fmt.Fprintf(w, "  conflict %s: %s — was %s, now %s\n",

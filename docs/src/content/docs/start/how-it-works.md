@@ -284,7 +284,7 @@ This is the largest part of Squirrel, because it brings its own tasks:
 **New files reach every machine.** A sync to a hub first brings the hub's new files,
 then sends this machine's. So all machines that sync a volume with one hub get each
 other's new files. Edits and deletions go no further than the hub: another machine
-keeps the version it has, and its old copy never replaces the newer one. Only one of
+keeps the version it has, and its old copy never replaces a newer edit. Only one of
 two machines starts the syncs. To set one up, see
 [Set up a hub and a laptop](/squirrel/start/hub-and-laptop/).
 

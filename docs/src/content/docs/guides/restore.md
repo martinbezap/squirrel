@@ -93,7 +93,8 @@ Which files it fetches depends on what this machine's index knows:
 
   Everywhere else the index's version is taken. A warning counts the paths where
   the other machine holds other content, and another the files the index doesn't
-  have, and each names a few. The machine's version can still be the newer one,
+  have, and each names a few. The next sync with that machine brings those that this
+  index never listed. The machine's version can still be the newer one,
   when another machine or that machine itself put it there, or when the index
   copy, also of an index built anew, holds no sync of this folder to that
   machine. It stays on its disk: copy what you want from there before you sync to
