@@ -424,11 +424,9 @@ sync: put the files back, or
 [reset the destination](#resetting-a-wrecked-destination). If `verify` finds
 something, run it again after the sync.
 
-An sftp destination needs a server that runs the hash command of its
-`hash_algo`. Without it the files are `unchecked` and stay unproven, also after a
-sync: give the server the command back and run `verify` again. If `hash_algo`
-changed for good, only a [reset](#resetting-a-wrecked-destination) and a sync,
-which send everything again, renew them.
+An sftp destination needs a server that runs `sha256sum`. Without it the files
+are `unchecked` and stay unproven, also after a sync: give the server the command
+back and run `verify` again.
 
 Two things it deliberately will not do. It **refuses a peer node as `--from`**:
 a machine that lost its folders gets them back from its hub with

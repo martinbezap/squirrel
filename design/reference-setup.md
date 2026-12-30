@@ -303,7 +303,7 @@ bootstrap the household should run itself. Today's coverage:
 | Ending a peer push whose sender is gone | ✅ receiving agent: when that machine starts a new push, or after an hour without a call |
 | Offsite fingerprint re-check (`verify_every`) | ✅ agent, per-destination or an `[agent]` default (F32), and weekly for a destination in `offload_requires` |
 | Asking the hub about files offloaded on its word | ✅ agent, weekly for a machine in `offload_requires`, or on the `[agent] verify_every` default |
-| Applying a config edit | ✅ agent reloads it in place; an edit to the listener, credentials or scan loop latches the restart it still needs ([F9](friction-log.md)) |
+| Applying a config edit | ✅ agent reloads it in place; an edit to the listener, credentials or database latches the restart it still needs ([F9](friction-log.md)) |
 | Offload | ❌ manual by design; readiness shows on `status` and the TUI ([F17](friction-log.md)) |
 | Checking the recovery kit | ❌ only a human can; the hub's `status` and TUI ask every 30 days |
 

@@ -44,7 +44,7 @@ type RemoteVerifyReport struct {
 	StoredAs map[string]string
 	// Unchecked counts recorded objects, packs and mirror copies that are
 	// present but that this pass could not vouch for: an sftp server without
-	// the hash command or one recorded under another hash_algo, which keeps
+	// the hash command or one recorded under another hash, which keeps
 	// its proof, a read that failed, which withdraws it, or a record that
 	// changed while the pass ran: a proof withdrawn by then stays withdrawn.
 	// None is a finding.

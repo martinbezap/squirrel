@@ -68,34 +68,29 @@ whose key the file does not hold is refused; the message gives the key's
 fingerprint and the known_hosts line that trusts it, to add once you have
 confirmed it. A key that differs from the pinned one is refused too. Unless
 `host_key_algorithms` is set, squirrel asks the server for the key types the file
-holds for it. A mirror rejects `hash_algo`, since it runs no command on the
-server.
+holds for it.
 
 ## Packed knobs
 
-For `layout = "packed"` destinations, apart from `hash_algo`, `verify_every` and
+For `layout = "packed"` destinations, apart from `verify_every` and
 `verify_warn_after` as noted. See [Packed](/squirrel/layouts/packed/).
 
 | Key | Applies to | Default | Meaning |
 |---|---|---|---|
-| `hash_algo` | packed sftp | `sha256` | Which server-side hash the [fingerprint](/squirrel/guides/verification/) uses. It names the command squirrel runs on the server — `md5` (`md5sum`), `sha1` (`sha1sum`), `sha256` (`sha256sum`) or `blake3` (`b3sum`) — and squirrel checks its answer against the bytes it sent. |
-| `pack_threshold` | packed | — | Files smaller than this are packed; at/above land as objects (e.g. `1MiB`). `1B` stores every non-empty file as an object. |
 | `pack_size` | packed | `128MiB` | Target size of one pack before it is closed. |
-| `zstd_level` | packed | `3` | zstd compression level, `1` fastest … `4` best. |
 | `verify_every` | packed, mirror | `168h` in `offload_requires`, else off | Cadence for the agent to re-check what squirrel recorded storing on this destination — objects and packs against their upload fingerprints, a mirror's copies by size, mtime and (on a local disk) BLAKE3 — the same pass as [`squirrel verify`](/squirrel/guides/verification/), recorded as an `audit` run. Falls back to `[agent] verify_every`, and then to a week for a destination that a folder names in [`offload_requires`](/squirrel/guides/offloading/#the-copies-of-offloaded-files-are-checked). Read-only; the agent never writes to the destination. |
 | `verify_warn_after` | packed, mirror | `720h` | How long the destination may hold [offloaded files](/squirrel/guides/offloading/#the-copies-of-offloaded-files-are-checked) without a successful check before [`status`](/squirrel/reference/cli/#squirrel-status) turns amber. Falls back to `[agent] verify_warn_after`. |
 
 ## `[backups]`
 
-Automatic [index snapshots](/squirrel/configuration/index-snapshots/). Absent
-table = enabled with these defaults.
+Where and how many copies of the index the automatic
+[index snapshots](/squirrel/configuration/index-snapshots/) keep. Absent table =
+these defaults.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `enabled` | `true` | Local snapshot-on-sync. `false` disables both halves. |
 | `dir` | `<dir of db>/backups` | Local snapshot directory. |
 | `keep` | `7` | Local snapshots kept, one per `squirrel sync` run, or per pair under the agent (rotation; `0` = keep all). |
-| `cloud` | `true` | Ride a copy along to each destination. |
 | `cloud_keep` | `7` | Snapshots kept per `<dest>/<volume>/.squirrel-index/` (`0` = keep all). |
 
 ## `[agent]`
@@ -132,7 +127,6 @@ A peer that runs its own agent. See [Peer sync](/squirrel/guides/peer-sync/).
 | `endpoint` | yes | Peer's sync-API URL, e.g. `https://nas.home:8443`. When the machine [gets a new address](/squirrel/guides/peer-sync/#a-new-address-or-a-new-machine), change it here. |
 | `auth.bearer` | yes | Bearer token this node presents to the peer. |
 | `tls.cert_fingerprint` | no | `sha256:<hex>` pin for the peer's self-signed cert. |
-| `dedup_strategy` | no | `copy` (default) or `off`. |
 | `pull_durability_every` | no | Cadence for the agent to [ask this peer what its destinations hold](/squirrel/guides/peer-sync/#what-the-other-machine-holds), so that what `status` shows about the peer's destinations has its own clock. Lets a **receive-only** node (one this machine never syncs *to*) keep that current unattended. The agent never rewinds a watermark. Off when absent. |
 
 ### One address, one trust anchor

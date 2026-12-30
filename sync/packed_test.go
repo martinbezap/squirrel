@@ -535,7 +535,7 @@ func bytesSortSources(srcs []packSource) {
 func buildPackBytes(t *testing.T, srcs []packSource) (key, packBytes []byte) {
 	t.Helper()
 	var buf bytes.Buffer
-	pw, err := newPackWriter(&buf, zstdEncoderLevel(3))
+	pw, err := newPackWriter(&buf)
 	if err != nil {
 		t.Fatalf("newPackWriter: %v", err)
 	}

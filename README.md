@@ -113,9 +113,7 @@ user      = "backup"
 root      = "/data"
 encrypted = false
 layout    = "packed"
-pack_threshold = "1MiB"   # smaller files are packed; this size and above land as objects
 pack_size      = "128MiB" # target size of one pack before it is closed
-zstd_level     = 3        # 1 fastest … 4 best
 ```
 
 Large files land as `objects/<blake3>`, each content once per destination. Small files are bundled into immutable `packs/<pack-key>` tar.zst archives. Every run adds a placement map (`packs/map-<run>`) and, per volume, a manifest segment (`<volume>/index/run-<run>`). On an encrypted destination every one of these names, and each volume's directory, is a keyed hash. Each file is staged, checked and only then renamed onto its name, never over a file already there. `--dry-run` previews the push, and `squirrel restore` checks every file against its BLAKE3. The formats are simple enough to [recover without squirrel](https://martinbezap.github.io/squirrel/reference/formats/#disaster-recovery-without-squirrel). More in [Packed](https://martinbezap.github.io/squirrel/layouts/packed/).
@@ -127,7 +125,7 @@ squirrel verify archive
 squirrel verify            # every packed destination, mirror and machine
 ```
 
-On a `local` disk `verify` reads a packed destination's objects and packs back through BLAKE3; on an sftp server they are hashed again by the server's `sha256sum` (or the command `hash_algo` names). On an encrypted destination it compares the encrypted files without decrypting them, and checks that the key file holds the keys each file needs. A mirror's copies are checked by size and mtime, and on a `local` disk a tenth of its bytes is read back each pass. A server that runs no hash command still takes your files, but squirrel can only check that they are there, and they never count toward [offload](#offloading), even if the server gets a hash command later. A machine under `[nodes]` is asked whether it still holds the offloaded files, removed here to free up space because it had them. A mismatch latches an alarm. See [Offsite verification](https://martinbezap.github.io/squirrel/guides/verification/).
+On a `local` disk `verify` reads a packed destination's objects and packs back through BLAKE3; on an sftp server they are hashed again by the server's `sha256sum`. On an encrypted destination it compares the encrypted files without decrypting them, and checks that the key file holds the keys each file needs. A mirror's copies are checked by size and mtime, and on a `local` disk a tenth of its bytes is read back each pass. A server that runs no hash command still takes your files, but squirrel can only check that they are there, and they never count toward [offload](#offloading), even if the server gets a hash command later. A machine under `[nodes]` is asked whether it still holds the offloaded files, removed here to free up space because it had them. A mismatch latches an alarm. See [Offsite verification](https://martinbezap.github.io/squirrel/guides/verification/).
 
 ### Offloading
 
@@ -159,20 +157,18 @@ Immediately before each unlink, squirrel re-verifies the on-disk bytes against t
 
 The catalog should be as redundant as the data it describes. After every successful sync, squirrel takes one `VACUUM INTO` snapshot of the whole index (a self-contained, `db check`-able `.db` file) to a **local tier** and — for syncs to a `local` or `sftp` destination — rides a copy **along to the destination**, under each synced volume's `.squirrel-index/`. The destination then holds the data *and* the index that explains it.
 
-This is **on by default, zero-config** — an absent `[backups]` table means it's enabled with the defaults below. Override or disable via:
+It always happens. The `[backups]` table says where and how many copies are kept:
 
 ```toml
 [backups]
-enabled    = true   # local snapshot-on-sync (default true)
 dir        = ""     # local snapshot directory (default: <dir of db>/backups)
 keep       = 7      # local snapshots kept (rotation; 0 = keep all)
-cloud      = true   # ride a copy along to the destination (default true)
 cloud_keep = 7      # snapshots kept per <dest>/<volume>/.squirrel-index/ (0 = keep all)
 ```
 
-`enabled = false` disables both halves; `cloud = false` keeps the local snapshot but uploads nothing. Snapshots are named `index-<ISO8601>-run-<id>.db` — lexically sortable and traceable to the run that produced them. A snapshot is taken after each volume and destination pair syncs. Locally, each `squirrel sync` keeps only its last, so `keep` counts syncs (under the agent, which syncs one pair at a time, pairs); a snapshot or upload failure is surfaced as a warning but never fails the sync.
+Snapshots are named `index-<ISO8601>-run-<id>.db` — lexically sortable and traceable to the run that produced them. A snapshot is taken after each volume and destination pair syncs. Locally, each `squirrel sync` keeps only its last, so `keep` counts syncs (under the agent, which syncs one pair at a time, pairs); a snapshot or upload failure is surfaced as a warning but never fails the sync.
 
-> **Privacy.** The ride-along payload is the *full global* `index.db` — paths and BLAKE3 hashes for **all** volumes (never file contents). An encrypted destination encrypts it like every other file. On any other `local` or `sftp` destination it lands in clear: whoever can read the destination can read your paths.
+> **Privacy.** The ride-along payload is the *full global* `index.db` — paths and BLAKE3 hashes for **all** volumes (never file contents). An encrypted destination encrypts it like every other file. On any other `local` or `sftp` destination it lands in clear: whoever can read the destination can read your paths. An encrypted destination is the way to keep them unreadable there.
 
 ## Quickstart
 

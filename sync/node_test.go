@@ -1635,79 +1635,6 @@ func TestPlanCopyFromExistingDirectAPI(t *testing.T) {
 	}
 }
 
-// TestPlanDedupStrategyOff asserts that an initiator opting out of
-// dedup (BeginRequest.DedupStrategy = "off") gets the plain Transfer
-// disposition even when the receiver holds the same blake3 at another
-// path. No pre-stage copy must happen; the initiator's upload is the only
-// path that will deliver the bytes.
-func TestPlanDedupStrategyOff(t *testing.T) {
-	f := setupNodeFixture(t)
-	ctx := context.Background()
-
-	body := []byte("dedup-disabled")
-	existingAbs := filepath.Join(f.recvVol.Path, "existing.jpg")
-	if err := os.WriteFile(existingAbs, body, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	existingDigest := hashFile(t, existingAbs)
-
-	v, err := f.recvStore.GetOrCreateVolume(ctx, f.recvVol.Path)
-	if err != nil {
-		t.Fatalf("GetOrCreateVolume: %v", err)
-	}
-	runID, err := f.recvStore.BeginIndexRun(ctx, store.RunKindIndex, v.ID, false)
-	if err != nil {
-		t.Fatalf("BeginRun: %v", err)
-	}
-	if err := f.recvStore.Upsert(ctx, store.FileRow{
-		VolumeID: v.ID, Path: "existing.jpg", Blake3: existingDigest,
-		SizeBytes: int64(len(body)), MtimeNs: 1, Status: store.StatusPresent,
-		FirstSeenRunID: runID, LastSeenRunID: runID, IndexedAtNs: 1,
-	}, nil); err != nil {
-		t.Fatalf("seed existing row: %v", err)
-	}
-
-	initSelf, _ := f.initStore.GetSelfNode(ctx)
-	client := newNodeClient(f.node)
-	begin, err := client.begin(ctx, syncproto.BeginRequest{
-		Volume:            f.recvVol.Name,
-		InitiatorNodeName: initSelf.Name,
-		InitiatorRunID:    1,
-		DedupStrategy:     syncproto.DedupStrategyOff,
-	})
-	if err != nil {
-		t.Fatalf("/begin: %v", err)
-	}
-	t.Cleanup(func() {
-		_ = client.close(ctx, syncproto.CloseRequest{
-			ReceiverRunID: begin.ReceiverRunID,
-			Status:        store.RunStatusFailed,
-		})
-	})
-
-	plan, err := client.plan(ctx, syncproto.PlanRequest{
-		ReceiverRunID: begin.ReceiverRunID,
-		Entries: []syncproto.IndexEntry{
-			{Path: "pets/new.jpg", Blake3Hex: hex.EncodeToString(existingDigest), SizeBytes: int64(len(body)), MtimeNs: 1},
-		},
-	})
-	if err != nil {
-		t.Fatalf("/plan: %v", err)
-	}
-	if d := plan.Dispositions[0]; d.Disposition != syncproto.DispositionTransfer {
-		t.Fatalf("Disposition = %q, want %q (dedup off)", d.Disposition, syncproto.DispositionTransfer)
-	}
-	if plan.Dispositions[0].CopyFromPath != "" {
-		t.Fatalf("CopyFromPath = %q, want empty (dedup off)", plan.Dispositions[0].CopyFromPath)
-	}
-
-	// Pre-stage did not materialise anything at the new path.
-	newAbs := filepath.Join(f.recvVol.Path, "pets", "new.jpg")
-	if _, err := os.Stat(newAbs); !os.IsNotExist(err) {
-		t.Fatalf("stat %s: err = %v, want IsNotExist (no pre-stage copy under dedup=off)", newAbs, err)
-	}
-}
-
 // TestPlanSupersedeWinsOverDedup proves the classifier consults the
 // by-path lookup before the blake3-wide lookup: an existing live row
 // at the target path takes precedence (Supersede or Conflict) even if
@@ -1803,26 +1730,6 @@ func TestPlanSupersedeWinsOverDedup(t *testing.T) {
 	}
 	if plan.Dispositions[0].CopyFromPath != "" {
 		t.Fatalf("CopyFromPath = %q, want empty (no dedup for non-missing path)", plan.Dispositions[0].CopyFromPath)
-	}
-}
-
-// TestBeginRejectsUnknownDedupStrategy guards the wire-level
-// validation: a typo'd strategy must surface at /begin (400), not as
-// silently-applied wrong behaviour during classify.
-func TestBeginRejectsUnknownDedupStrategy(t *testing.T) {
-	f := setupNodeFixture(t)
-	ctx := context.Background()
-
-	initSelf, _ := f.initStore.GetSelfNode(ctx)
-	client := newNodeClient(f.node)
-	_, err := client.begin(ctx, syncproto.BeginRequest{
-		Volume:            f.recvVol.Name,
-		InitiatorNodeName: initSelf.Name,
-		InitiatorRunID:    1,
-		DedupStrategy:     "hardlink", // deliberately rejected
-	})
-	if err == nil || !strings.Contains(err.Error(), "dedup_strategy") {
-		t.Fatalf("err = %v, want substring 'dedup_strategy'", err)
 	}
 }
 

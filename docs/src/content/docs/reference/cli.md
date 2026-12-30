@@ -276,7 +276,7 @@ grid names it, since when, what was found and `squirrel verify <name>`,
 and holds the report at red on every scope.
 
 The [agent](/squirrel/guides/agent/) applies a config edit itself, but part of
-one can need a restart — its listener, its credentials, its scan loop. When it
+one can need a restart — its listener, its credentials, its database. When it
 does, a line above the grid names exactly which keys, and holds the report at
 amber until the restart happens:
 

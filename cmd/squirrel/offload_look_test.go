@@ -19,7 +19,7 @@ var lookLayouts = []string{"mirror", "packed"}
 
 // lookFiles are one file that a packed destination bundles into a pack and one
 // that it stores as an object of its own.
-var lookFiles = map[string]string{"a.txt": "alpha", "big.txt": "a file above the pack threshold"}
+var lookFiles = map[string]string{"a.txt": "alpha", "big.txt": asObject("a file above the pack threshold")}
 
 // lookFixture is a set of folders that sync to one destination on a local disk,
 // which each of them requires before offload.
@@ -42,7 +42,7 @@ func newLookFixture(t *testing.T, layout string, volumes ...string) *lookFixture
 	f := &lookFixture{t: t, dir: dir, config: filepath.Join(dir, "config.toml"), volumes: volumes}
 	f.table = `type = "local"`
 	if layout == "packed" {
-		f.table += "\nlayout = \"packed\"\npack_threshold = \"16B\""
+		f.table += "\nlayout = \"packed\""
 	}
 	for _, v := range volumes {
 		if err := os.Mkdir(f.folder(v), 0o755); err != nil {

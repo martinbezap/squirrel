@@ -16,7 +16,6 @@ func TestRefusedOlderSettingsNameTheUpgradingGuide(t *testing.T) {
 	)
 	for name, tc := range map[string]struct{ body, want string }{
 		"sftp without encrypted":          {sftp, olderGuide},
-		"hash_algo on a mirror":           {sftp + "encrypted = false\nhash_algo = \"sha256\"\n", olderGuide},
 		"crypt":                           {sftp + "[destinations.d.crypt]\npassword = \"fake\"\n", guide},
 		"s3":                              {"[destinations.d]\ntype = \"s3\"\nroot = \"bucket\"\n", olderGuide},
 		"b2":                              {"[destinations.d]\ntype = \"b2\"\nroot = \"bucket\"\n", olderGuide},

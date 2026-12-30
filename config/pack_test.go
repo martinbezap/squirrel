@@ -6,7 +6,7 @@ import (
 )
 
 // TestLoadPackedLayoutDefaults: a packed destination with no pack knobs set
-// resolves to the layout and applies the three documented defaults.
+// resolves to the layout and applies the documented defaults.
 func TestLoadPackedLayoutDefaults(t *testing.T) {
 	cfg, err := Load(writeConfig(t, `
 [destinations.cold]
@@ -21,41 +21,30 @@ layout = "packed"
 	if d.Layout != LayoutPacked {
 		t.Fatalf("Layout = %q, want %q", d.Layout, LayoutPacked)
 	}
-	if d.PackThreshold != 32<<20 {
-		t.Fatalf("PackThreshold = %d, want %d", d.PackThreshold, 32<<20)
+	if d.PackThreshold != 4<<20 {
+		t.Fatalf("PackThreshold = %d, want %d", d.PackThreshold, 4<<20)
 	}
 	if d.PackSize != 128<<20 {
 		t.Fatalf("PackSize = %d, want %d", d.PackSize, 128<<20)
 	}
-	if d.ZstdLevel != 3 {
-		t.Fatalf("ZstdLevel = %d, want 3", d.ZstdLevel)
-	}
 }
 
-// TestLoadPackedLayoutExplicitKnobs: explicit human size strings and a zstd
-// level parse onto the destination.
+// TestLoadPackedLayoutExplicitKnobs: explicit human size strings parse onto
+// the destination.
 func TestLoadPackedLayoutExplicitKnobs(t *testing.T) {
 	cfg, err := Load(writeConfig(t, `
 [destinations.cold]
 type   = "local"
 root   = "/mnt/cold"
 layout = "packed"
-pack_threshold = "8MiB"
 pack_size      = "1GiB"
-zstd_level     = 4
 `))
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
 	d := cfg.Destinations["cold"]
-	if d.PackThreshold != 8<<20 {
-		t.Fatalf("PackThreshold = %d, want %d", d.PackThreshold, 8<<20)
-	}
 	if d.PackSize != 1<<30 {
 		t.Fatalf("PackSize = %d, want %d", d.PackSize, 1<<30)
-	}
-	if d.ZstdLevel != 4 {
-		t.Fatalf("ZstdLevel = %d, want 4", d.ZstdLevel)
 	}
 }
 
@@ -71,9 +60,9 @@ root = "/mnt/plain"
 		t.Fatalf("Load: %v", err)
 	}
 	d := cfg.Destinations["plain"]
-	if d.PackThreshold != 0 || d.PackSize != 0 || d.ZstdLevel != 0 {
-		t.Fatalf("pack knobs = (%d, %d, %d), want all zero on a non-packed layout",
-			d.PackThreshold, d.PackSize, d.ZstdLevel)
+	if d.PackThreshold != 0 || d.PackSize != 0 {
+		t.Fatalf("pack knobs = (%d, %d), want all zero on a non-packed layout",
+			d.PackThreshold, d.PackSize)
 	}
 }
 
@@ -94,32 +83,9 @@ layout = "packed"
 	}
 }
 
-func TestLoadRejectsBadZstdLevel(t *testing.T) {
-	cases := []struct{ name, body string }{
-		{"too-low", "zstd_level = 0"},
-		{"too-high", "zstd_level = 5"},
-		{"string", `zstd_level = "3"`},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			_, err := Load(writeConfig(t, `
-[destinations.cold]
-type   = "local"
-root   = "/mnt/cold"
-layout = "packed"
-`+c.body+"\n"))
-			if err == nil || !strings.Contains(err.Error(), "zstd_level") {
-				t.Fatalf("err = %v, want zstd_level rejection", err)
-			}
-		})
-	}
-}
-
 func TestLoadRejectsBadPackSizes(t *testing.T) {
 	cases := []struct{ name, body string }{
-		{"threshold-zero", `pack_threshold = "0"`},
-		{"threshold-unparseable", `pack_threshold = "big"`},
-		{"threshold-non-string", "pack_threshold = 42"},
+		{"size-non-string", "pack_size = 42"},
 		{"size-zero", `pack_size = "0B"`},
 		{"size-unparseable", `pack_size = "lots"`},
 		{"size-overflow", `pack_size = "100EiB"`},
@@ -135,16 +101,15 @@ layout = "packed"
 			if err == nil {
 				t.Fatalf("expected size rejection, got nil")
 			}
-			if !strings.Contains(err.Error(), "pack_threshold") && !strings.Contains(err.Error(), "pack_size") {
+			if !strings.Contains(err.Error(), "pack_size") {
 				t.Fatalf("err = %v, want a pack-size rejection", err)
 			}
 		})
 	}
 }
 
-// TestLoadRejectsPackKnobsOnNonPackedLayout: the tuning knobs are confined to
-// the packed layout, the same way hash_algo/checkers are confined to their
-// types.
+// TestLoadRejectsPackKnobsOnNonPackedLayout: pack_size is confined to the
+// packed layout.
 func TestLoadRejectsPackKnobsOnNonPackedLayout(t *testing.T) {
 	_, err := Load(writeConfig(t, `
 [destinations.plain]

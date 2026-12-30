@@ -59,9 +59,8 @@ func runSync(cmd *cobra.Command, volumeName, destinationName string, progress bo
 	defer s.Close()
 
 	out := cmd.OutOrStdout()
-	// Disabled for dry-run (no run rows to snapshot against) and when
-	// [backups] is turned off.
-	if !opts.DryRun && cfg.Backups.Enabled {
+	// A dry run writes no run rows to snapshot against.
+	if !opts.DryRun {
 		opts.Snapshot = sync.NewSnapshotter(s, snapshotConfig(cfg, s.Path()))
 	}
 
@@ -104,7 +103,6 @@ func snapshotConfig(cfg *config.Config, dbPath string) sync.SnapshotConfig {
 	return sync.SnapshotConfig{
 		Dir:       dir,
 		Keep:      cfg.Backups.Keep,
-		Cloud:     cfg.Backups.Cloud,
 		CloudKeep: cfg.Backups.CloudKeep,
 	}
 }

@@ -252,8 +252,8 @@ open and browse. More: [mirror](/squirrel/layouts/mirror/).
 
 Large files are stored one by one under their fingerprint, small files bundled
 and compressed. A renamed file isn't sent again. Choose it for a server, for many
-small files, and wherever you want encryption. Three settings tune it:
-`pack_threshold`, `pack_size` and `zstd_level`. More:
+small files, and wherever you want encryption. One setting tunes it:
+`pack_size`. More:
 [packed](/squirrel/layouts/packed/).
 
 ### Encryption
@@ -329,10 +329,10 @@ All settings are in one TOML file. Unknown ones are refused. Every value is in t
 | Any destination | `type`, `root` |
 | A disk or SFTP server | `layout`, `encrypted`, `concurrency`, `verify_every`, `verify_warn_after` |
 | SFTP login | `host`, `port`, `user`, `password`, `key_file`, `known_hosts_file`, `host_key_algorithms` |
-| Packed layout | `pack_threshold`, `pack_size`, `zstd_level`, and on SFTP `hash_algo` (`md5`, `sha1`, `sha256` or `blake3`) |
-| Copies of the index | `enabled`, `dir`, `keep`, `cloud`, `cloud_keep` |
+| Packed layout | `pack_size` |
+| Copies of the index | `dir`, `keep`, `cloud_keep` |
 | The agent | `listen`, `db`, `tls.cert`, `tls.key`, `auth.token`, `auth.peers`, `full_index_every`, `verify_every`, `verify_warn_after` |
-| Another node | `endpoint`, `auth.bearer`, `tls.cert_fingerprint`, `dedup_strategy`, `pull_durability_every` |
+| Another node | `endpoint`, `auth.bearer`, `tls.cert_fingerprint`, `pull_durability_every` |
 
 Passwords and tokens can come from environment variables. `--config` or
 `SQUIRREL_CONFIG` names another config file, and `--db` another index. Without a

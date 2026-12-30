@@ -18,15 +18,12 @@ root      = "/data"
 encrypted = false
 layout    = "packed"
 
-pack_threshold = "1MiB"   # smaller files are packed; this size and above land as objects
 pack_size      = "128MiB" # target size of one pack before it is closed
-zstd_level     = 3        # 1 fastest … 4 best
 ```
 
-Without them, `pack_threshold` is 32 MiB, `pack_size` 128 MiB and `zstd_level` 3.
-
-With `pack_threshold = "1"` every non-empty file is stored as an object of its
-own.
+Without it, `pack_size` is 128 MiB. Files under 4 MiB are packed, and every
+larger one is stored as an object of its own. Packs are compressed with zstd at
+level 3.
 
 ## What the destination holds
 
@@ -103,8 +100,8 @@ and the segment land one at a time. Each file:
    bytes sent, and is refused if they no longer match the index; it is then
    flushed to stable storage;
 2. is checked before it gets its name: read back through BLAKE3 on a `local`
-   disk, hashed by the server's `sha256sum` (or the command
-   [`hash_algo`](/squirrel/guides/verification/#fingerprints) names) on `sftp`;
+   disk, hashed by the server's
+   [`sha256sum`](/squirrel/guides/verification/#fingerprints) on `sftp`;
 3. is renamed onto its name. A file already at that name is never replaced:
    squirrel checks that it holds the right bytes, or fails;
 4. counts only after a second flush has made the rename durable.
@@ -149,8 +146,7 @@ A machine that replaces the old one
 [recovers its index](/squirrel/guides/recovery/) with
 `squirrel recover --from <destination>`, which keeps the node name, and pushes
 on. That takes an [index snapshot](/squirrel/configuration/index-snapshots/) at
-the destination. There is none with `[backups] cloud = false`, or when no sync
-there has succeeded. Then, and for any other machine that should push the same
+the destination. There is none when no sync there has succeeded. Then, and for any other machine that should push the same
 volume, the way out is a destination `root` of its own, which gets everything
 uploaded again. Machines that push their own volumes can
 [share a root](/squirrel/guides/recovery/#two-machines-on-one-root).

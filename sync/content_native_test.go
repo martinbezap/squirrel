@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dustin/go-humanize"
+
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/index"
 	"github.com/mbertschler/squirrel/store"
@@ -51,7 +53,7 @@ var (
 		return sftpSettings(t, dst, nil)
 	}}
 	contentBackends = []contentBackend{localContent, sftpContent}
-	// contentThresholds are the pack_thresholds that split a push's content
+	// contentThresholds are the pack thresholds that split a push's content
 	// both ways: every file its own object, or the small ones in packs.
 	contentThresholds = []string{"1B", "8B"}
 )
@@ -76,7 +78,7 @@ func setupNativeContentFixture(t *testing.T, b contentBackend, threshold string)
 	}
 	t.Cleanup(func() { s.Close() })
 	f.store = s
-	body := "[destinations.vault]\n" + b.settings(t, f.dst) + fmt.Sprintf("layout = \"packed\"\npack_threshold = %q\n", threshold)
+	body := "[destinations.vault]\n" + b.settings(t, f.dst) + "layout = \"packed\"\n"
 	body += "\n[volumes.pics]\npath = \"" + f.src + "\"\nsync_to = [\"vault\"]\n"
 	cfgPath := filepath.Join(root, "config.toml")
 	if err := os.WriteFile(cfgPath, []byte(body), 0o600); err != nil {
@@ -87,7 +89,19 @@ func setupNativeContentFixture(t *testing.T, b contentBackend, threshold string)
 		t.Fatalf("config.Load: %v", err)
 	}
 	f.pair = Pair{Volume: cfg.Volumes["pics"], Destination: cfg.Destinations["vault"]}
+	packsBelow(t, f.pair.Destination, threshold)
 	return f
+}
+
+// packsBelow lowers the size under which dest packs a file, so a small file can
+// be an object of its own.
+func packsBelow(t *testing.T, dest *config.Destination, size string) {
+	t.Helper()
+	bytes, err := humanize.ParseBytes(size)
+	if err != nil {
+		t.Fatalf("size %q: %v", size, err)
+	}
+	dest.PackThreshold = int64(bytes)
 }
 
 func (f *nativeContentFixture) write(t *testing.T, rel, body string) {
@@ -236,7 +250,7 @@ func TestNativeContentPush(t *testing.T) {
 					t.Fatalf("placement map: %v", err)
 				}
 				if _, err := os.Stat(f.objectPath("alpha")); (err == nil) != (threshold == "1B") {
-					t.Fatalf("pack_threshold %s: object for the small file: %v", threshold, err)
+					t.Fatalf("pack threshold %s: object for the small file: %v", threshold, err)
 				}
 				if comps := volumeComponents(t, f.store, "vault"); len(comps) != 1 || comps[0].VerifyMethod != store.VerifyMethodFingerprint {
 					t.Fatalf("vector = %+v, want one fingerprint-verified component", comps)
@@ -633,7 +647,7 @@ func TestNativeContentRideAlongAndRecover(t *testing.T) {
 			f := setupNativeContentFixture(t, b, "1B")
 			f.write(t, "a.txt", "alpha")
 			f.index(t)
-			sn := NewSnapshotter(f.store, SnapshotConfig{Dir: t.TempDir(), Keep: 7, Cloud: true, CloudKeep: 7})
+			sn := NewSnapshotter(f.store, SnapshotConfig{Dir: t.TempDir(), Keep: 7, CloudKeep: 7})
 			rep, err := f.push(t, Options{Snapshot: sn})
 			if err != nil || rep.SnapshotErr != nil {
 				t.Fatalf("push: err=%v snapshot=%v", err, rep.SnapshotErr)
@@ -723,17 +737,35 @@ func (f *nativeContentFixture) flipPack(t *testing.T) {
 }
 
 // TestNativeContentVerifyWithoutAServerHash: over sftp, an artifact the
-// server cannot hash this pass — it lost its command, or the row records
-// another hash_algo — is neither re-confirmed nor a finding.
+// server cannot hash this pass, for having lost its command, is neither
+// re-confirmed nor a finding.
 func TestNativeContentVerifyWithoutAServerHash(t *testing.T) {
 	f := setupNativeContentFixture(t, sftpContent, "1B")
 	f.write(t, "a.txt", "alpha")
 	f.index(t)
 	f.mustPush(t)
-	f.pair.Destination.HashAlgo = "sha1"
+	f.pointsAt(t, startSFTPServer(t))
 	rep := f.verify(t)
 	if !rep.Clean() || rep.Unchecked != 1 || rep.Verified != 0 || rep.AlarmRaised {
 		t.Fatalf("rep = %+v, want the object left unchecked and no alarm", rep)
+	}
+}
+
+// TestChecksumsSkipARecordUnderAnotherHash: a file recorded under a hash
+// squirrel no longer computes gets no checksum at all, so a pass leaves its
+// record unchecked instead of finding a mismatch.
+func TestChecksumsSkipARecordUnderAnotherHash(t *testing.T) {
+	for _, b := range contentBackends {
+		t.Run(b.name, func(t *testing.T) {
+			f := setupNativeContentFixture(t, b, "1B")
+			c := transportChecksums{dest: f.pair.Destination}
+			for _, recorded := range []string{"md5", "sha1"} {
+				hashes, err := c.hash(context.Background(), "objects/x", recorded)
+				if err != nil || hashes != nil {
+					t.Errorf("hash of a %s record = %v, %v; want none", recorded, hashes, err)
+				}
+			}
+		})
 	}
 }
 

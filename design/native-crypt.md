@@ -324,6 +324,10 @@ equal it.
 
 - **The default `pack_size` is 128 MiB.** A restore of one small file reads
   its whole pack: about 11 seconds at 100 Mbit/s, not 43 (calculated).
+- **Files under 4 MiB are packed, and it is not a setting.** Pushes over SFTP of
+  360 MB in 446 files took about 3 seconds from a threshold of 1 MiB up, best at
+  4 MiB, and 20 seconds with every file an object. This was measured on a local
+  connection, where a round trip costs almost nothing.
 - **The pack key stays the BLAKE3 of the compressed bytes before encryption,**
   so a pack has one key on every destination, as #221 needs.
 - **Each pack is recorded as it lands.** Right after its landing is confirmed,
@@ -468,8 +472,7 @@ the file is an object.
   of one new photo makes a pack that shows the photo's size. An index snapshot
   on an *unencrypted* destination still lists every volume's paths (#219).
 - **Reading one small file without its pack,** encrypted mirrors, the
-  content-addressed layout (`pack_threshold = "1"` stores every non-empty file
-  as an object), and every s3, b2 and gcs destination until squirrel has its
+  content-addressed layout, and every s3, b2 and gcs destination until squirrel has its
   own cloud transport.
 - **Proof of who wrote a file.** age does not sign. A server can swap or
   replay segments, maps and snapshots; content must still hash to its BLAKE3.

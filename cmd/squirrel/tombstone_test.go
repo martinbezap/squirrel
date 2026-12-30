@@ -417,6 +417,7 @@ func TestCLITombstoneNamesTheVerifyBeforeClearAlarm(t *testing.T) {
 	for name, verified := range map[string]bool{"after a full verify": true, "with no verify yet": false} {
 		t.Run(name, func(t *testing.T) {
 			m := newMachine(t, packedShapes[0].settings, "docs")
+			m.growToObjects(t)
 			m.indexAndSync(t, "--init")
 			config := []string{"--config", m.cfgPath}
 			squirrel := func(args ...string) string { return runCLI(t, append(config, args...)...) }

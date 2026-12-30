@@ -30,7 +30,7 @@ func otherDestination(settings string) otherTarget {
 
 func otherOnSFTP(t *testing.T, dir string) string {
 	return "\n[destinations.other]\n" + sftpVault(t, dir) +
-		"layout = \"packed\"\nencrypted = false\nhash_algo = \"sha256\"\n"
+		"layout = \"packed\"\nencrypted = false\n"
 }
 
 func otherPeer(t *testing.T, dir string) string {

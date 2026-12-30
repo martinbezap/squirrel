@@ -7,8 +7,6 @@ import (
 	"regexp"
 	"strings"
 	"time"
-
-	"github.com/mbertschler/squirrel/syncproto"
 )
 
 // Node is a resolved `[nodes.X]` block — a peer destination running a
@@ -31,13 +29,6 @@ type Node struct {
 	Endpoint        *url.URL
 	Token           string
 	CertFingerprint string
-	// DedupStrategy is the initiator's preference for receiver-side
-	// content-addressable dedup when syncing to this peer. Resolved
-	// values are "copy" (default, lets the receiver materialise a
-	// missing path by copying an existing same-blake3 file in the same
-	// volume) or "off" (always Transfer). The literal travels in the
-	// /v1/sync/begin payload; the receiver validates and applies it.
-	DedupStrategy string
 	// PullDurabilityEvery is the agent-scheduler cadence for pulling this
 	// peer's destination durability vectors — the same metadata-only merge
 	// that rides along after a successful node sync. Giving evidence freshness its own clock
@@ -61,7 +52,6 @@ type rawNode struct {
 	// so presence is what triggers the rejection — `path = ""` is a line
 	// to delete just as much as one naming a mount.
 	Path                *string      `toml:"path"`
-	DedupStrategy       string       `toml:"dedup_strategy"`
 	PullDurabilityEvery string       `toml:"pull_durability_every"`
 	Auth                *rawNodeAuth `toml:"auth"`
 	TLS                 *rawNodeTLS  `toml:"tls"`
@@ -81,21 +71,6 @@ type rawNodeTLS struct {
 // any other shape is a misconfiguration we'd rather reject at load
 // time than at first sync.
 var fingerprintRE = regexp.MustCompile(`^sha256:[a-fA-F0-9]{64}$`)
-
-// resolveDedupStrategy maps the raw TOML value (which may be the empty
-// string when the user omitted the key) to the canonical syncproto
-// constant. Unknown values are rejected at config-load time so a typo
-// surfaces before the first sync rather than as a wire-level 400.
-func resolveDedupStrategy(raw string) (string, error) {
-	switch raw {
-	case "", syncproto.DedupStrategyCopy:
-		return syncproto.DedupStrategyCopy, nil
-	case syncproto.DedupStrategyOff:
-		return syncproto.DedupStrategyOff, nil
-	}
-	return "", fmt.Errorf("dedup_strategy %q is invalid (allowed: %q, %q)",
-		raw, syncproto.DedupStrategyCopy, syncproto.DedupStrategyOff)
-}
 
 func resolveNode(name string, r *rawNode) (*Node, error) {
 	if !nameRE.MatchString(name) {
@@ -127,10 +102,6 @@ func resolveNode(name string, r *rawNode) (*Node, error) {
 	if tok == "" {
 		return nil, errors.New("auth.bearer must not be empty")
 	}
-	strategy, err := resolveDedupStrategy(r.DedupStrategy)
-	if err != nil {
-		return nil, err
-	}
 	var pullEvery time.Duration
 	if r.PullDurabilityEvery != "" {
 		pullEvery, err = parseVolumeCadence("pull_durability_every", r.PullDurabilityEvery)
@@ -142,7 +113,6 @@ func resolveNode(name string, r *rawNode) (*Node, error) {
 		Name:                name,
 		Endpoint:            u,
 		Token:               tok,
-		DedupStrategy:       strategy,
 		PullDurabilityEvery: pullEvery,
 	}
 	if r.TLS != nil && r.TLS.CertFingerprint != "" {

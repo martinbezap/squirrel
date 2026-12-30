@@ -89,15 +89,11 @@ func resolveDestination(name string, raw map[string]any) (*Destination, error) {
 	if err != nil {
 		return nil, err
 	}
-	hashAlgo, err := resolveHashAlgo(raw, typ, layout)
-	if err != nil {
-		return nil, err
-	}
 	concurrency, err := resolveConcurrency(raw)
 	if err != nil {
 		return nil, err
 	}
-	pack, err := resolvePackKnobs(raw, layout)
+	packThreshold, packSize, err := resolvePacking(raw, layout)
 	if err != nil {
 		return nil, err
 	}
@@ -115,8 +111,8 @@ func resolveDestination(name string, raw map[string]any) (*Destination, error) {
 	}
 	return &Destination{
 		Name: name, Type: typ, Root: root, Layout: layout, Params: params,
-		HashAlgo: hashAlgo, Concurrency: concurrency, Encrypted: encrypted,
-		PackThreshold: pack.threshold, PackSize: pack.size, ZstdLevel: pack.zstdLevel,
+		Concurrency: concurrency, Encrypted: encrypted,
+		PackThreshold: packThreshold, PackSize: packSize,
 		VerifyEvery: verifyEvery, VerifyWarnAfter: verifyWarnAfter,
 	}, nil
 }
@@ -202,35 +198,6 @@ func resolveVerifyDuration(raw map[string]any, key string) (time.Duration, error
 	return parseVolumeCadence(key, v)
 }
 
-// sftpHashAlgos are the valid values for `hash_algo`: the hashes whose
-// server command (md5sum, sha1sum, sha256sum, b3sum) squirrel runs, and
-// which it computes itself to check the server's answer.
-var sftpHashAlgos = map[string]bool{"md5": true, "sha1": true, "sha256": true, "blake3": true}
-
-// resolveHashAlgo validates the optional `hash_algo` key: which hash
-// command the sftp server runs to fingerprint what squirrel stored. A packed
-// sftp destination defaults to "sha256". Every other shape runs no command,
-// so the key is rejected there.
-func resolveHashAlgo(raw map[string]any, typ, layout string) (string, error) {
-	v, err := optionalString(raw, "hash_algo")
-	if err != nil {
-		return "", err
-	}
-	switch {
-	case v == "" && typ == "sftp" && layout == LayoutPacked:
-		return "sha256", nil
-	case v == "":
-		return "", nil
-	case typ != "sftp":
-		return "", fmt.Errorf(`hash_algo is only supported on type "sftp" destinations, not %q`, typ)
-	case layout != LayoutPacked:
-		return "", errors.New("hash_algo names the hash command run on the sftp server, and a mirror runs none: squirrel hashes every file as it sends it" + olderConfigAdvice)
-	case !sftpHashAlgos[v]:
-		return "", fmt.Errorf("unknown hash_algo %q (supported: %v)", v, sortedKeys(sftpHashAlgos))
-	}
-	return v, nil
-}
-
 // resolveConcurrency validates the optional `concurrency` key: a positive
 // integer, how many files a push writes at once.
 func resolveConcurrency(raw map[string]any) (int, error) {
@@ -243,15 +210,6 @@ func resolveConcurrency(raw map[string]any) (int, error) {
 		return 0, errors.New("concurrency must be a positive integer")
 	}
 	return int(n), nil
-}
-
-func sortedKeys(m map[string]bool) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
 }
 
 // resolveLayout validates the optional `layout` key of a destination. An
@@ -273,52 +231,26 @@ func resolveLayout(raw map[string]any) (string, error) {
 	}
 }
 
-// Pack-layout knob defaults, applied when a LayoutPacked destination omits
-// the corresponding key. Sizes are in bytes.
+// How a packed destination packs. Sizes are in bytes.
 const (
-	defaultPackThreshold = 32 << 20  // 32 MiB
-	defaultPackSize      = 128 << 20 // 128 MiB
-	defaultZstdLevel     = 3
-	// minZstdLevel/maxZstdLevel bound zstd_level to the range
-	// klauspost/compress exposes: 1 (fastest) .. 4 (best).
-	minZstdLevel = 1
-	maxZstdLevel = 4
+	// packThreshold is the content size from which a file is stored as an
+	// object of its own, and below which it is packed with others.
+	packThreshold   = 4 << 20   // 4 MiB
+	defaultPackSize = 128 << 20 // 128 MiB
 )
 
-// packKnobs carries the resolved pack-layout tuning for one destination.
-type packKnobs struct {
-	threshold int64
-	size      int64
-	zstdLevel int
-}
-
-// resolvePackKnobs validates the optional pack_threshold, pack_size, and
-// zstd_level keys. They tune only the packed layout, so on any other layout
-// a present key is an error; LayoutPacked destinations get the defaults when a key is
-// absent. Sizes are human strings like "32MiB"; zstd_level is an integer in
-// [minZstdLevel, maxZstdLevel].
-func resolvePackKnobs(raw map[string]any, layout string) (packKnobs, error) {
+// resolvePacking is the pack threshold and the pack size of a destination of
+// layout. pack_size is a human string like "64MiB", and only a packed
+// destination takes it.
+func resolvePacking(raw map[string]any, layout string) (threshold, size int64, err error) {
 	if layout != LayoutPacked {
-		for _, k := range []string{"pack_threshold", "pack_size", "zstd_level"} {
-			if _, ok := raw[k]; ok {
-				return packKnobs{}, fmt.Errorf("%s requires the %q layout", k, LayoutPacked)
-			}
+		if _, ok := raw["pack_size"]; ok {
+			return 0, 0, fmt.Errorf("pack_size requires the %q layout", LayoutPacked)
 		}
-		return packKnobs{}, nil
+		return 0, 0, nil
 	}
-	threshold, err := optionalSize(raw, "pack_threshold", defaultPackThreshold)
-	if err != nil {
-		return packKnobs{}, err
-	}
-	size, err := optionalSize(raw, "pack_size", defaultPackSize)
-	if err != nil {
-		return packKnobs{}, err
-	}
-	level, err := optionalZstdLevel(raw, "zstd_level", defaultZstdLevel)
-	if err != nil {
-		return packKnobs{}, err
-	}
-	return packKnobs{threshold: threshold, size: size, zstdLevel: level}, nil
+	size, err = optionalSize(raw, "pack_size", defaultPackSize)
+	return packThreshold, size, err
 }
 
 // optionalSize parses a human size string (e.g. "32MiB") at key, returning
@@ -346,23 +278,6 @@ func optionalSize(raw map[string]any, key string, def int64) (int64, error) {
 	return int64(n), nil
 }
 
-// optionalZstdLevel parses the integer zstd_level at key, returning def when
-// the key is absent. The value must fall within [minZstdLevel, maxZstdLevel].
-func optionalZstdLevel(raw map[string]any, key string, def int) (int, error) {
-	v, ok := raw[key]
-	if !ok {
-		return def, nil
-	}
-	n, ok := v.(int64)
-	if !ok {
-		return 0, fmt.Errorf("%s must be an integer", key)
-	}
-	if n < minZstdLevel || n > maxZstdLevel {
-		return 0, fmt.Errorf("%s must be between %d and %d (klauspost zstd fastest..best), got %d", key, minZstdLevel, maxZstdLevel, n)
-	}
-	return int(n), nil
-}
-
 // universalDestKeys are the destination keys every type accepts, resolved
 // outside the per-type destSchema: squirrel's own concepts (type, root,
 // encrypted, layout) and the layout knobs, each validated by its own resolver
@@ -371,8 +286,8 @@ func optionalZstdLevel(raw map[string]any, key string, def int) (int, error) {
 // unknown-field check that consumes them.
 var universalDestKeys = []string{
 	"type", "root", "encrypted", "layout",
-	"hash_algo", "concurrency",
-	"pack_threshold", "pack_size", "zstd_level",
+	"concurrency",
+	"pack_size",
 	"verify_every", "verify_warn_after",
 }
 

@@ -103,8 +103,8 @@ type Options struct {
 	// Snapshot, if non-nil, drives the snapshot-on-sync feature (#75):
 	// after a run reaches a terminal success/partial state, a VACUUM INTO
 	// snapshot is taken to the local tier and, for destination syncs,
-	// ridden along to the destination. nil disables the feature for
-	// this run (dry-run, restore, or `[backups] enabled=false`).
+	// ridden along to the destination. nil takes no snapshot (dry-run,
+	// restore).
 	Snapshot *Snapshotter
 }
 

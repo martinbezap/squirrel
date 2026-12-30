@@ -201,7 +201,7 @@ func TestVerifyThatCannotCheckKeepsTheProof(t *testing.T) {
 			f.write(t, "a.txt", shape.first)
 			f.index(t)
 			f.mustPush(t)
-			f.pair.Destination.HashAlgo = "sha1"
+			f.pointsAt(t, startSFTPServer(t))
 			age := f.evidenceAge(t)
 
 			if rep := f.verify(t); !rep.Clean() || rep.Unchecked != 1 {
@@ -451,7 +451,7 @@ func TestVerifyKeepsAnAlarmItCannotRecheck(t *testing.T) {
 			t.Fatal("a push over a changed pack succeeded")
 		}
 	}
-	noHash := func(_ *testing.T, f *nativeContentFixture) { f.pair.Destination.HashAlgo = "sha1" }
+	noHash := func(t *testing.T, f *nativeContentFixture) { f.pointsAt(t, startSFTPServer(t)) }
 	for name, blind := range map[string]struct {
 		loseSight func(t *testing.T, f *nativeContentFixture)
 		clean     bool

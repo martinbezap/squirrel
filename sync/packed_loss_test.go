@@ -422,7 +422,7 @@ func TestALossNoPassCanRecheckCanBeAcknowledged(t *testing.T) {
 	putBack := f.loseArtifacts(t)
 	f.mustPush(t)
 	putBack()
-	f.pair.Destination.HashAlgo = "sha1"
+	f.pointsAt(t, startSFTPServer(t))
 
 	for range 2 {
 		if rep := f.verifyLost(t, false); len(rep.Mismatched) != 1 || rep.Mismatched[0].Algo != "" {

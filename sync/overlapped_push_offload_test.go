@@ -167,7 +167,7 @@ func overlapToDisk(t *testing.T, layout string) *overlap {
 
 const (
 	mirrorLayout = "layout = \"mirror\"\n"
-	packedLayout = "layout = \"packed\"\npack_threshold = \"1B\"\n"
+	packedLayout = "layout = \"packed\"\n"
 )
 
 // requireInManifest requires a segment of the volume to name rel as present.

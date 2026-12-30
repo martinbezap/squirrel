@@ -59,8 +59,7 @@ type Config struct {
 	// agent subcommand requires it; other subcommands ignore it.
 	Agent *Agent
 	// Backups is the resolved `[backups]` configuration. Always populated:
-	// an absent table resolves to DefaultBackups (snapshot-on-sync on with
-	// sensible defaults).
+	// an absent table resolves to DefaultBackups.
 	Backups Backups
 	// Digest is the content identity of the file this Config was loaded
 	// from: the BLAKE3-256 of the exact bytes Load decoded (DigestLen
@@ -135,29 +134,19 @@ type Destination struct {
 	// references already resolved to literal strings: the login and host
 	// key settings for sftp. Empty for type=local.
 	Params map[string]string
-	// HashAlgo names the hash command squirrel runs on an sftp server to
-	// fingerprint what a packed push stored (md5, sha1, sha256 or blake3).
-	// Settable on sftp destinations only, defaulting to "sha256" for packed
-	// ones; empty otherwise.
-	HashAlgo string
 	// Concurrency is how many files a push writes at once. Zero leaves the
 	// default in force.
 	Concurrency int
 	// PackThreshold is the content-size ceiling (bytes) under which a file
 	// is bundled into a tar.zst pack instead of uploaded as its own
-	// object. Meaningful only for LayoutPacked destinations, where it
-	// defaults to 32 MiB; zero on every other layout.
+	// object: 4 MiB on a LayoutPacked destination, zero on every other
+	// layout.
 	PackThreshold int64
 	// PackSize is the target uploaded (compressed) size (bytes) of one
 	// pack; the writer seals a pack once it reaches this size. Meaningful
 	// only for LayoutPacked destinations, where it defaults to 128 MiB;
 	// zero on every other layout.
 	PackSize int64
-	// ZstdLevel is the klauspost/compress zstd compression level applied
-	// when writing packs (1=fastest .. 4=best). Meaningful only for
-	// LayoutPacked destinations, where it defaults to 3; zero on every
-	// other layout.
-	ZstdLevel int
 	// VerifyEvery is the agent-scheduler cadence for re-checking this
 	// destination's recorded objects and packs against their upload
 	// fingerprints, or a mirror's copies — the same pass as `squirrel
@@ -184,7 +173,7 @@ const (
 	// LayoutPacked bundles small files into immutable tar.zst packs (plus
 	// per-hash objects for large files) and a manifest segment per run, an
 	// append-only archive layout in which a local rename re-uploads nothing.
-	// Tuned by the pack_threshold, pack_size, and zstd_level knobs.
+	// pack_size sets how large a pack gets.
 	LayoutPacked = "packed"
 )
 
@@ -285,6 +274,9 @@ func (r *rawConfig) resolve(path string) (*Config, error) {
 		cfg.NodeName = r.NodeName
 	}
 	for name, raw := range r.Destinations {
+		if err := refuseRemovedDestinationKeys(name, raw); err != nil {
+			return nil, err
+		}
 		dest, err := resolveDestination(name, raw)
 		if err != nil {
 			return nil, fmt.Errorf("destinations.%s: %w", name, err)

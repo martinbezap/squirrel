@@ -199,7 +199,7 @@ func TestRecoverALostMachineFromItsKit(t *testing.T) {
 // recovery kit that `key new` showed last.
 func loseEncryptedMachine(t *testing.T) (lostMachine, string) {
 	t.Helper()
-	m := newMachine(t, "layout = \"packed\"\nencrypted = true\npack_threshold = \"1KiB\"\n", "docs", "photos")
+	m := newMachine(t, "layout = \"packed\"\nencrypted = true\n", "docs", "photos")
 	useFakeTerminal(t)
 	m.newKey(t)
 	for _, v := range m.volumes {
@@ -263,9 +263,36 @@ func (m lostMachine) checkPushesOn(t *testing.T) {
 	}
 }
 
+// objectSize is the size from which a packed destination stores a file as an
+// object of its own.
+const objectSize = 4 << 20
+
+// asObject pads content to objectSize.
+func asObject(content string) string {
+	return content + strings.Repeat("\x00", max(0, objectSize-len(content)))
+}
+
+// growToObjects pads every file of m's volumes to objectSize, so that each is
+// stored as an object of its own.
+func (m lostMachine) growToObjects(t *testing.T) {
+	t.Helper()
+	for _, v := range m.volumes {
+		err := filepath.WalkDir(m.path(v), func(path string, e fs.DirEntry, err error) error {
+			if err != nil || e.IsDir() {
+				return err
+			}
+			writeTestFile(t, path, asObject(string(readTestFile(t, path))))
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func writeRandomFile(t *testing.T, path string) {
 	t.Helper()
-	content := make([]byte, 64<<10)
+	content := make([]byte, objectSize)
 	if _, err := rand.Read(content); err != nil {
 		t.Fatal(err)
 	}
@@ -305,10 +332,15 @@ func readTree(t *testing.T, dir string) map[string]string {
 func TestRecoverBringsBackOffloadedFiles(t *testing.T) {
 	for _, tc := range []struct{ name, destSettings string }{
 		{"mirror", ""},
-		{"packed", "layout = \"packed\"\npack_threshold = \"10B\"\n"},
+		{"packed", "layout = \"packed\"\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			large := filepath.Join("docs", "sub", "large.bin")
+			var content []byte
 			m := loseMachineAfter(t, tc.destSettings, func(m lostMachine) {
+				writeRandomFile(t, filepath.Join(m.home, large))
+				content = readTestFile(t, filepath.Join(m.home, large))
+				m.indexAndSync(t)
 				runCLI(t, "--config", m.cfgPath, "offload", "docs", ".")
 				runCLI(t, "--config", m.cfgPath, "offload", "photos", "sub")
 				for _, gone := range []string{"docs/a.txt", "docs/sub/b.txt", "photos/sub/b.txt"} {
@@ -323,6 +355,9 @@ func TestRecoverBringsBackOffloadedFiles(t *testing.T) {
 
 			for _, v := range m.volumes {
 				m.checkRestored(t, v)
+			}
+			if !bytes.Equal(readTestFile(t, filepath.Join(m.home, large)), content) {
+				t.Errorf("%s came back changed", large)
 			}
 		})
 	}

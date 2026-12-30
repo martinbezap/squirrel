@@ -30,10 +30,7 @@ func buildSchedulerSyncRunner(live *config.Live, s *store.Store) agent.SyncRunne
 		}
 		// Snapshot-on-sync fires on each node's scheduled syncs too (#75):
 		// this is the operating cadence the catalog churns on.
-		opts := sync.Options{}
-		if cfg.Backups.Enabled {
-			opts.Snapshot = sync.NewSnapshotter(s, snapshotConfig(cfg, s.Path()))
-		}
+		opts := sync.Options{Snapshot: sync.NewSnapshotter(s, snapshotConfig(cfg, s.Path()))}
 		rep, runErr := sync.RunPair(ctx, s, pair, opts)
 		return agent.SyncRunReport{
 			RunID:     rep.RunID,

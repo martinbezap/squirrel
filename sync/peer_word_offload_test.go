@@ -72,7 +72,7 @@ func setupPeerWord(t *testing.T) *peerWord {
 // packed one on the disk at root, and of the volume it pushes there.
 func loadOffsite(t *testing.T, volDir, root string) (*config.Volume, *config.Destination) {
 	t.Helper()
-	return loadOffsiteAs(t, volDir, root, "layout = \"packed\"\npack_threshold = \"1B\"\n")
+	return loadOffsiteAs(t, volDir, root, "layout = \"packed\"\n")
 }
 
 func loadOffsiteAs(t *testing.T, volDir, root, layout string) (*config.Volume, *config.Destination) {
@@ -86,6 +86,9 @@ func loadOffsiteAs(t *testing.T, volDir, root, layout string) (*config.Volume, *
 	cfg, err := config.Load(cfgPath)
 	if err != nil {
 		t.Fatalf("config.Load: %v", err)
+	}
+	if offsite := cfg.Destinations["offsite"]; offsite.Layout == config.LayoutPacked {
+		packsBelow(t, offsite, "1B")
 	}
 	return cfg.Volumes["pics"], cfg.Destinations["offsite"]
 }

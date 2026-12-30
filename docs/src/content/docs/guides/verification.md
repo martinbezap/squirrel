@@ -60,11 +60,9 @@ pack covers all the files inside it.
 
 - **`local`** — the BLAKE3 of the stored bytes, which squirrel reads back, past
   the page cache where the system allows.
-- **`sftp`** — the answer of a hash command on the server: `sha256sum` by
-  default, or `md5sum`, `sha1sum` or `b3sum` through `hash_algo` (`md5`, `sha1`,
-  `sha256`, `blake3`). squirrel tries the command on a known input once per
-  session, and at push time compares its answer with the bytes it sent. The
-  command line carries only the destination root and the file's hex name, and
+- **`sftp`** — the answer of `sha256sum` on the server. squirrel tries the
+  command on a known input once per session, and at push time compares its
+  answer with the bytes it sent. The command line carries only the destination root and the file's hex name, and
   only when both hold nothing but letters, digits, `.`, `_`, `-` and `/`.
 
 On an [encrypted](/squirrel/layouts/encrypted/) destination the fingerprint is
@@ -77,7 +75,6 @@ It also checks that `key.txt` holds the keys each file needs: a
 ```toml
 [destinations.archive]
 # ...
-hash_algo    = "sha256"  # packed sftp only
 verify_every = "168h"    # the agent runs verify on this cadence
 ```
 
@@ -127,9 +124,9 @@ Per recorded object or pack:
 - a **match** stamps it verified in the index;
 - one that **landed without a fingerprint** stays `pending`: verify checks only
   that it is there;
-- one an sftp server **cannot hash this pass** — its hash command is gone, or the
-  file was fingerprinted under another `hash_algo` — is counted as `unchecked`:
-  neither re-confirmed nor a finding;
+- one an sftp server **cannot hash this pass** — its `sha256sum` is gone, or an
+  older version fingerprinted the file with another hash — is counted as
+  `unchecked`: neither re-confirmed nor a finding;
 - a **mismatch or missing file** prints one loud line and exits non-zero — that
   is potential corruption or tampering.
 
@@ -219,9 +216,8 @@ offload counts them for every file that it still
 Put the right root and layout back and run `squirrel verify <destination>` once.
 A pass checks every copy without a verified mark, so on a `local` disk that one
 reads everything the destination holds. An sftp server that can't compute the
-recorded hash, because it lost the command or `hash_algo` changed since the
-upload, confirms nothing: restore the command or set `hash_algo` back, then run
-`verify` again.
+recorded hash, because it lost `sha256sum`, confirms nothing: restore the
+command, then run `verify` again.
 
 On a mirror, a `verify` that ran while the wrong root was in place has recorded
 the copies missing there as lost. With the right root back, `verify`

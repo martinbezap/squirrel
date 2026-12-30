@@ -69,7 +69,7 @@ recovery kit and waits for you to paste it back, here from your own screen.
 ```sh
 N=$PWD/.testbed/nas
 mkdir -p $N/volumes/photos/2024
-head -c 3000000 /dev/urandom > $N/volumes/photos/2024/raw.raw
+head -c 5000000 /dev/urandom > $N/volumes/photos/2024/raw.raw
 for i in 1 2 3 4 5; do head -c 20000 /dev/urandom > $N/volumes/photos/2024/img-$i.jpg; done
 
 cat > $N/config.toml <<EOF
@@ -91,7 +91,6 @@ known_hosts_file = "$C/known_hosts"
 root             = "$C/data"
 encrypted        = true
 layout           = "packed"
-pack_threshold   = "1MiB"
 
 [destinations.cloudbox-nohash]
 type             = "sftp"
@@ -103,7 +102,6 @@ known_hosts_file = "$C/known_hosts"
 root             = "$C/nohash"
 encrypted        = true
 layout           = "packed"
-pack_threshold   = "1MiB"
 EOF
 
 sq() { go run ./cmd/squirrel --config $N/config.toml "$@"; }
@@ -159,7 +157,7 @@ Everything under a git-ignored `.testbed/` at the repo root:
 ```
 
 Plus a small, seeded data generator: photo trees by year (a few large
-"RAW" files above `pack_threshold`, many small JPEGs below it — so the
+"RAW" files above 4 MiB, many small JPEGs below it — so the
 packed layout exercises both streams), docs, and a couple of
 multi-GiB-shaped media files (sparse or truncated sizes where the test
 only needs metadata realism).
