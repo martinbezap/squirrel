@@ -988,9 +988,9 @@ func (s *Store) ListPresentBelow(ctx context.Context, volumeID int64, folder str
 // CountPresentFilesInVolume returns the number of live (status='present')
 // file rows in the volume, those in squirrel's own directories aside. The
 // peer-sync summary uses it to report the already-correct count: under the
-// Merkle walk only differing folders reach /plan, so already-correct is derived as present-total minus the
-// paths the sync acted on rather than counted from the (partial)
-// disposition list.
+// Merkle walk only differing folders reach /plan, so already-correct is derived
+// as present-total minus the paths the sync acted on rather than counted from
+// the (partial) disposition list.
 func (s *Store) CountPresentFilesInVolume(ctx context.Context, volumeID int64) (int64, error) {
 	var n int64
 	err := s.db.QueryRowContext(ctx,
