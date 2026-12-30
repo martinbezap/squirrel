@@ -241,6 +241,8 @@ of a mark. "—" is a combination that cannot occur.
   table applies: a new one is a conflict and keeps its name, and one with the
   content `A` is replaced by an edit. Where the disk takes the path for another
   spelling of a listed file, that file goes to history as today.
+- **A replaced file passes on its permissions** to the version that replaces it,
+  on the hub and on the laptop (3.3). Permissions are not sent.
 - **A file saved on the hub after the plan** at a path whose upload is on its
   way stays and is listed, and the upload is refused. The next sync decides
   (`placeAt`).
@@ -309,7 +311,7 @@ with `W'`. The fetch replaces and removes first, then takes.
 3. Rename the old file to `.squirrel-history/run-<n>/<path>`. `<n>` is the
    laptop's sync run, which begins before the fetch.
 4. Place `X` at the path without replacing (`renameNoReplace`).
-5. Record (3.2).
+5. Record (3.2), and give `X` the permissions of the old file.
 6. On a keeper, stop here. Otherwise hash the history copy. If it is `A` and
    the hub has `A` (2.1), unlink it and remove the folders step 3 made. If
    not, it stays in history and the report names it. The folder lock is held

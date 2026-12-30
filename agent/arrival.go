@@ -20,6 +20,11 @@ func (r *peerSyncRouter) land(ctx context.Context, sess *peerSession, rel string
 		return err
 	}
 	entry := sess.dispositions[rel]
+	if entry.mode != 0 {
+		if err := os.Chmod(filepath.Join(sess.volume.Path, rel), entry.mode); err != nil {
+			r.srv.cfg.Logger.Warn("sync.permissions_failed", "path", rel, "err", err.Error())
+		}
+	}
 	prov, err := r.provenance(ctx, sess, entry)
 	if err != nil {
 		return fmt.Errorf("resolve origin for %s: %w", rel, err)

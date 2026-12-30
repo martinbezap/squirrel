@@ -20,7 +20,8 @@ func (f *nodeFetch) bringLater(file peerFile) error {
 	}
 	n, err := f.download(file, fetchLater, func(here store.FileRow, place func() error) error {
 		at := f.placer.path(file.rel)
-		if !HoldsContent(at, here.SizeBytes, here.Blake3) {
+		old, err := os.Lstat(at)
+		if err != nil || !HoldsContent(at, here.SizeBytes, here.Blake3) {
 			return staysError{errEditedHere}
 		}
 		aside, err := f.setAside(file.rel)
@@ -29,6 +30,9 @@ func (f *nodeFetch) bringLater(file peerFile) error {
 		}
 		if err := place(); err != nil {
 			return errors.Join(err, f.putBack(aside, file.rel))
+		}
+		if err := os.Chmod(at, old.Mode().Perm()); err != nil {
+			f.report.Warnings = append(f.report.Warnings, fmt.Sprintf("give the new version of %s the permissions of the old one: %v", file.rel, err))
 		}
 		f.dropAside(aside, here)
 		return nil

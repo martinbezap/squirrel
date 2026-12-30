@@ -165,6 +165,8 @@ type sessionEntry struct {
 	// its declared sync run.
 	originNode string
 	originRun  int64
+	// mode is that of the file which a supersede replaced, zero for any other entry.
+	mode os.FileMode
 	// priorRow is the live row at this path which a supersede replaces.
 	priorRow *store.FileRow
 	// keptAs is the path at which a conflict keeps the initiator's version.
@@ -983,6 +985,7 @@ func (r *peerSyncRouter) preMoveSupersedes(ctx context.Context, sess *peerSessio
 			if err := r.moveToHistory(ctx, sess, path, found); err != nil {
 				return err
 			}
+			entry.mode = found.mode
 			continue
 		}
 		if err := r.srv.store.RecordArrival(ctx, sess.foundRow(path, found), nil); err != nil {
@@ -1109,6 +1112,7 @@ type foundFile struct {
 	digest  []byte
 	size    int64
 	mtimeNs int64
+	mode    os.FileMode
 	// missing means that nothing is there, and drifted that the content is
 	// another than the index has.
 	missing bool
@@ -1131,7 +1135,7 @@ func readFound(abs string) (foundFile, error) {
 	if err != nil {
 		return foundFile{}, err
 	}
-	return foundFile{digest: h.Sum(nil), size: n, mtimeNs: info.ModTime().UnixNano()}, nil
+	return foundFile{digest: h.Sum(nil), size: n, mtimeNs: info.ModTime().UnixNano(), mode: info.Mode().Perm()}, nil
 }
 
 // readSource is readFound for a file about to be moved, whose content the index

@@ -689,6 +689,28 @@ func TestAnEditOfAFileThatCameBackReplacesIt(t *testing.T) {
 	}
 }
 
+// TestAnEditKeepsThePermissions of the file it replaces, here and on the hub.
+func TestAnEditKeepsThePermissions(t *testing.T) {
+	f, laptop, desktop := pair(t)
+	modes := map[*machine]os.FileMode{laptop: 0o755, f.hub: 0o700}
+	for m, mode := range modes {
+		if err := os.Chmod(m.path("plan.txt"), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	desktop.write(t, "plan.txt", "an edit")
+	desktop.syncs(t)
+
+	laptop.syncs(t)
+
+	for m, want := range modes {
+		m.requireContent(t, "plan.txt", "an edit")
+		if info, err := os.Stat(m.path("plan.txt")); err != nil || info.Mode().Perm() != want {
+			t.Errorf("%s has it with %v, %v, want %v", filepath.Base(m.store.Path()), info.Mode().Perm(), err, want)
+		}
+	}
+}
+
 // TestAScanDuringAReplacementListsNoOldVersion which then counts as missing for good.
 func TestAScanDuringAReplacementListsNoOldVersion(t *testing.T) {
 	f, laptop, desktop := pair(t)
