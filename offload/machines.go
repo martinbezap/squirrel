@@ -37,8 +37,6 @@ type asker struct {
 	// silent holds the refusal of each target that gave no answer, which is
 	// then asked no more.
 	silent map[string]Failure
-	// name puts the run into the folder's marker, before the first file goes.
-	name func() error
 }
 
 // refusals returns each row's refusals, one per refusing target.

@@ -86,6 +86,13 @@ func TestAnOlderIndexDeletesNoOffloadedFile(t *testing.T) {
 	}
 }
 
+func (m *machine) frees(t *testing.T, rel string) {
+	t.Helper()
+	if got := m.offloads(t, false, rel)[rel]; got != "offloaded" {
+		t.Fatalf("offload of %s = %q", rel, got)
+	}
+}
+
 // TestAnOlderIndexKnowsOnlyTheEarlierVersion: since the copy was made, the plan got a
 // second version, which then left the laptop. A deletion that reached the hub stays one.
 // Otherwise the hub's version is one that this index never had, and comes back.

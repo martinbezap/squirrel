@@ -163,9 +163,7 @@ func (p *play) losesAnOffload(t *testing.T, m *machine) {
 	p.backUp(t, m)
 	p.frees(t, m)
 	p.frees(t, m)
-	if p.random.IntN(2) == 0 {
-		p.sync(t, m, 0)
-	}
+	p.sync(t, m, 0)
 	p.backUp(t, m)
 }
 
