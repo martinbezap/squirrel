@@ -110,7 +110,7 @@ func TestAReadThatIsNoProof(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 
 	ended := make(chan struct{})
 	go func() {

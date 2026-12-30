@@ -264,8 +264,8 @@ The node's answer is used for one minute, like
 
 The node answers from its index and its disk. It has a file when its index lists
 that content at that path and a file of the same size and time is there. When
-only the time differs, it reads the file and compares the content. It reads no
-other file, so damage that keeps size and time is for
+only the time differs, it reads the file and compares the content. For `offload` it
+reads no other file, so damage that keeps size and time is for
 [a full index](/squirrel/guides/indexing/#reading-every-file-on-a-schedule) there
 to find. A
 file that the node has only under another path, or has offloaded itself, counts
