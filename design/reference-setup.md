@@ -3,7 +3,7 @@
 The canonical household squirrel is designed for. It is deliberately
 expansive: five machines, three volumes, and every supported target
 type in play — four peer nodes, `local`, `sftp`, and `kopia`
-destinations, mirrored and packed layouts, an encrypted destination,
+destinations in both formats, mirrored and encrypted,
 offload on a machine's own proof. If the UX works here, the two-machine starter setup falls out
 for free.
 
@@ -63,7 +63,7 @@ Whether the kit is still there only a human can tell, so once the last
 ```
 
 `native` is squirrel's own transport ([native-mirror.md](native-mirror.md)):
-every `local` and `sftp` destination, in either layout.
+every `local` and `sftp` destination, in either format.
 
 Initiation direction follows availability: the intermittently-awake
 machines (laptop, homepc) initiate toward the always-on nas; the nas
@@ -82,7 +82,7 @@ Until the cloud transport the household has one offsite, cloudbox.
 s3archive joins these flows as the second one.
 
 Offload gates may name only targets that *produce durability evidence*.
-Three shapes do: a packed destination, content-verified once every object and
+Three shapes do: an encrypted destination, content-verified once every object and
 pack has a fingerprint; a mirror squirrel writes on a local disk — usb — which
 reads every copy back through BLAKE3 before committing it and advances as
 `fingerprint-verified`; and a peer node the offloading machine itself pushes to
@@ -144,7 +144,7 @@ The shared walker is literal: a mirror and a packed push both plan from the
 index, so a file the indexer misses never reaches them. An independent walk of
 the source is kopia-mirror's job alone, and it covers only photos and docs. A
 periodic check comparing a plain directory walk with the index is the candidate
-that would give every layout some of that back (native-mirror.md, decision 7).
+that would give every format some of that back (native-mirror.md, decision 7).
 
 Because its purpose is *implementation* redundancy, not geo redundancy
 (cloudbox covers that), living on the nas's second
@@ -207,8 +207,7 @@ user             = "u123456"
 password         = { env = "CLOUDBOX_PASSWORD" }
 root             = "/squirrel"
 known_hosts_file = "/volume1/squirrel/known_hosts"
-layout           = "packed"
-encrypted        = true               # key.txt beside this config
+format           = "encrypted"        # key.txt beside this config
 
 [destinations.kopia-mirror]
 type     = "kopia"
@@ -269,8 +268,9 @@ path    = "~/Documents"
 sync_to = ["nas", "usb"]
 
 [destinations.usb]
-type = "local"
-root = "/media/usb-backup"            # .squirrel-volume marker guards this
+type   = "local"
+format = "mirror"
+root   = "/media/usb-backup"          # .squirrel-volume marker guards this
 ```
 
 ### htpc — receive-only edge

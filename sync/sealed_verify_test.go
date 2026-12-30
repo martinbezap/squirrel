@@ -50,7 +50,7 @@ func TestVerifyReportsADamagedEncryptedArtifact(t *testing.T) {
 // An sftp server that runs no hash command proves presence and size alone,
 // which counts no file as safe to offload.
 func TestEncryptedPushToAServerWithoutAHashCommand(t *testing.T) {
-	f := setupNativeContentFixture(t, sftpContentNoPrograms, encryptedThreshold).encrypt(t)
+	f := setupNativeContentFixture(t, sftpContentNoPrograms, encryptedThreshold).emptyRoot(t)
 	writeEncryptedContent(t, f)
 	f.mustInit(t)
 	if obj, ok := f.remoteObject(t, lone); !ok || obj.Checksum.Valid {

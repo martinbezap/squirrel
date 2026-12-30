@@ -33,7 +33,7 @@ type lostMachine struct {
 // loseMachine is loseMachineAfter with a mirror and nothing done before the loss.
 func loseMachine(t *testing.T, volumes ...string) lostMachine {
 	t.Helper()
-	return loseMachineAfter(t, "layout = \"mirror\"\n", nil, volumes...)
+	return loseMachineAfter(t, "format = \"mirror\"\n", nil, volumes...)
 }
 
 // loseMachineAfter indexes and syncs the volumes in one sync invocation to a
@@ -77,6 +77,9 @@ func newMachine(t *testing.T, destSettings string, volumes ...string) lostMachin
 		body += "\n[volumes." + v + "]\npath = \"" + m.path(v) + "\"\nsync_to = [\"backup\"]\noffload_requires = [\"backup\"]\n"
 	}
 	m.cfgPath = writeCheckConfig(t, body)
+	if declaresEncrypted(body) {
+		giveCheckedTestKey(t, m.cfgPath)
+	}
 	return m
 }
 
@@ -89,7 +92,8 @@ func (m lostMachine) indexAndSync(t *testing.T, syncFlags ...string) {
 }
 
 // lose deletes everything the machine held, its key file included, leaving the
-// config and the destination.
+// config and the destination. The test key stays, as a password manager keeps
+// it.
 func (m lostMachine) lose(t *testing.T) {
 	t.Helper()
 	if err := os.RemoveAll(m.home); err != nil {
@@ -100,10 +104,11 @@ func (m lostMachine) lose(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, e := range beside {
-		if e.Name() == filepath.Base(m.cfgPath) {
+		path := filepath.Join(filepath.Dir(m.cfgPath), e.Name())
+		if path == m.cfgPath || holdsTestKey(path) {
 			continue
 		}
-		if err := os.RemoveAll(filepath.Join(filepath.Dir(m.cfgPath), e.Name())); err != nil {
+		if err := os.RemoveAll(path); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -199,8 +204,12 @@ func TestRecoverALostMachineFromItsKit(t *testing.T) {
 // recovery kit that `key new` showed last.
 func loseEncryptedMachine(t *testing.T) (lostMachine, string) {
 	t.Helper()
-	m := newMachine(t, "layout = \"packed\"\nencrypted = true\n", "docs", "photos")
+	m := newMachine(t, "format = \"encrypted\"\n", "docs", "photos")
 	useFakeTerminal(t)
+	if err := os.Remove(filepath.Join(filepath.Dir(m.cfgPath), "key.txt")); err != nil {
+		t.Fatal(err)
+	}
+	m.loseIndex(t)
 	m.newKey(t)
 	for _, v := range m.volumes {
 		writeRandomFile(t, filepath.Join(m.path(v), "large.bin"))
@@ -331,8 +340,8 @@ func readTree(t *testing.T, dir string) map[string]string {
 // the rest. "docs" is offloaded whole and "photos" in part.
 func TestRecoverBringsBackOffloadedFiles(t *testing.T) {
 	for _, tc := range []struct{ name, destSettings string }{
-		{"mirror", ""},
-		{"packed", "layout = \"packed\"\n"},
+		{"mirror", "format = \"mirror\"\n"},
+		{"encrypted", "format = \"encrypted\"\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			large := filepath.Join("docs", "sub", "large.bin")
@@ -555,9 +564,9 @@ func TestInterruptedRecoverStartsNoFurtherVolume(t *testing.T) {
 // restored files where they are, and each one that replaces a file adds it to
 // the restore history beside the files kept before.
 func TestRepeatedRecoverKeepsEveryReplacedFile(t *testing.T) {
-	for _, layout := range []string{"mirror", "packed"} {
+	for _, layout := range []string{"mirror", "encrypted"} {
 		t.Run(layout, func(t *testing.T) {
-			m := loseMachineAfter(t, "layout = \""+layout+"\"\n", nil, "docs")
+			m := loseMachineAfter(t, "format = \""+layout+"\"\n", nil, "docs")
 			history := filepath.Join(m.path("docs"), ".squirrel-restore-history")
 
 			runCLI(t, m.recoverArgs()...)

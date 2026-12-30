@@ -66,7 +66,10 @@ func (f *nativeContentFixture) wantAlarm(t *testing.T, want bool) {
 
 func (f *nativeContentFixture) statusLevel(t *testing.T) status.Level {
 	t.Helper()
+	_, content := f.keyFile(t)
+	recordKitCheck(t, f.store, content)
 	report, err := status.Build(context.Background(), f.store, &config.Config{
+		Path:         filepath.Join(filepath.Dir(f.pair.Destination.KeyFile), "config.toml"),
 		Volumes:      map[string]*config.Volume{"pics": f.pair.Volume},
 		Destinations: map[string]*config.Destination{"vault": f.pair.Destination},
 	})
@@ -336,7 +339,7 @@ func TestTheRightRootAndOnePassEndTheAlarmOfAnOlderOne(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := setupNativeContentFixture(t, localContent, "8B")
 			if encrypted {
-				f.encrypt(t)
+				f.emptyRoot(t)
 			}
 			f.write(t, "a.txt", "alpha")
 			f.index(t)

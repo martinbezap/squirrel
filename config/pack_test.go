@@ -5,21 +5,21 @@ import (
 	"testing"
 )
 
-// TestLoadPackedLayoutDefaults: a packed destination with no pack knobs set
-// resolves to the layout and applies the documented defaults.
-func TestLoadPackedLayoutDefaults(t *testing.T) {
+// TestLoadEncryptedPackDefaults: an encrypted destination with no pack knobs set
+// applies the documented defaults.
+func TestLoadEncryptedPackDefaults(t *testing.T) {
 	cfg, err := Load(writeConfig(t, `
 [destinations.cold]
 type   = "local"
 root   = "/mnt/cold"
-layout = "packed"
+format = "encrypted"
 `))
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
 	d := cfg.Destinations["cold"]
-	if d.Layout != LayoutPacked {
-		t.Fatalf("Layout = %q, want %q", d.Layout, LayoutPacked)
+	if !d.Encrypted() {
+		t.Fatalf("Format = %q, want %q", d.Format, FormatEncrypted)
 	}
 	if d.PackThreshold != 4<<20 {
 		t.Fatalf("PackThreshold = %d, want %d", d.PackThreshold, 4<<20)
@@ -29,14 +29,14 @@ layout = "packed"
 	}
 }
 
-// TestLoadPackedLayoutExplicitKnobs: explicit human size strings parse onto
-// the destination.
-func TestLoadPackedLayoutExplicitKnobs(t *testing.T) {
+// TestLoadPackSize: an explicit human size string parses onto the
+// destination.
+func TestLoadPackSize(t *testing.T) {
 	cfg, err := Load(writeConfig(t, `
 [destinations.cold]
 type   = "local"
 root   = "/mnt/cold"
-layout = "packed"
+format = "encrypted"
 pack_size      = "1GiB"
 `))
 	if err != nil {
@@ -48,51 +48,22 @@ pack_size      = "1GiB"
 	}
 }
 
-// TestLoadNonPackedLayoutZeroesPackKnobs: a mirror destination carries no
-// pack knobs — the defaults are applied only for the packed layout.
-func TestLoadNonPackedLayoutZeroesPackKnobs(t *testing.T) {
+// TestLoadMirrorHasNoPacking: a mirror destination carries no pack threshold or
+// size.
+func TestLoadMirrorHasNoPacking(t *testing.T) {
 	cfg, err := Load(writeConfig(t, `
 [destinations.plain]
 type = "local"
 root = "/mnt/plain"
+format = "mirror"
 `))
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
 	d := cfg.Destinations["plain"]
 	if d.PackThreshold != 0 || d.PackSize != 0 {
-		t.Fatalf("pack knobs = (%d, %d), want all zero on a non-packed layout",
+		t.Fatalf("pack knobs = (%d, %d), want both zero on a mirror",
 			d.PackThreshold, d.PackSize)
-	}
-}
-
-// TestLoadPackedOnLocal: squirrel writes a packed destination on a local
-// disk itself, so the layout is valid there.
-func TestLoadPackedOnLocal(t *testing.T) {
-	cfg, err := Load(writeConfig(t, `
-[destinations.scratch]
-type   = "local"
-root   = "/tmp/dst"
-layout = "packed"
-`))
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if d := cfg.Destinations["scratch"]; d.Layout != LayoutPacked {
-		t.Fatalf("destination = %+v, want a native packed one", d)
-	}
-}
-
-func TestLoadRejectsPackedOnKopia(t *testing.T) {
-	_, err := Load(writeConfig(t, `
-[destinations.repo]
-type     = "kopia"
-root     = "/tmp/repo"
-password = "hunter2"
-layout   = "packed"
-`))
-	if err == nil || !strings.Contains(err.Error(), "kopia") {
-		t.Fatalf("expected kopia rejection, got %v", err)
 	}
 }
 
@@ -109,7 +80,7 @@ func TestLoadRejectsBadPackSizes(t *testing.T) {
 [destinations.cold]
 type   = "local"
 root   = "/mnt/cold"
-layout = "packed"
+format = "encrypted"
 `+c.body+"\n"))
 			if err == nil {
 				t.Fatalf("expected size rejection, got nil")
@@ -121,16 +92,17 @@ layout = "packed"
 	}
 }
 
-// TestLoadRejectsPackKnobsOnNonPackedLayout: pack_size is confined to the
-// packed layout.
-func TestLoadRejectsPackKnobsOnNonPackedLayout(t *testing.T) {
+// TestLoadRejectsPackSizeOnAMirror: pack_size is confined to the encrypted
+// format.
+func TestLoadRejectsPackSizeOnAMirror(t *testing.T) {
 	_, err := Load(writeConfig(t, `
 [destinations.plain]
 type   = "local"
 root   = "/mnt/cold"
+format = "mirror"
 pack_size = "1GiB"
 `))
 	if err == nil || !strings.Contains(err.Error(), "pack_size") {
-		t.Fatalf("err = %v, want pack_size rejection on a non-packed layout", err)
+		t.Fatalf("err = %v, want pack_size rejection on a mirror", err)
 	}
 }

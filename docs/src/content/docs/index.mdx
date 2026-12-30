@@ -60,7 +60,7 @@ anyone typing a command — and loses nothing.
   </Card>
   <Card title="Nothing is ever lost" icon="document">
     Content is addressed by BLAKE3, so a hash ever observed stays
-    [retrievable](/squirrel/start/principle/). Mirrored and packed destinations
+    [retrievable](/squirrel/start/principle/). Mirrored and encrypted destinations
     are append-only — an overwrite preserves the prior bytes. Both sides of a sync
     conflict survive.
     The [audit trail](/squirrel/concepts/runs/) is never auto-pruned. This is
@@ -87,19 +87,19 @@ How the guarantees above are enforced, one layer down.
   </Card>
   <Card title="Verified uploads" icon="seti:lock">
     Every file is hashed with BLAKE3 as it is sent. A local disk is read back
-    in full, an SFTP server that offers a hash command confirms each packed file
+    in full, an SFTP server that offers a hash command confirms each encrypted file
     it takes, and peer syncs hash on both ends.
     [`squirrel verify`](/squirrel/guides/verification/) checks again later.
   </Card>
   <Card title="Append-only by design" icon="seti:folder">
-    A mirror preserves overwrites under `.squirrel-history/`, a packed
+    A mirror preserves overwrites under `.squirrel-history/`, an encrypted
     destination never rewrites a file, and a sync to either never deletes your
     files there, even when the local copy is gone. History is an audit trail,
     never auto-pruned.
   </Card>
   <Card title="Many destinations, one config" icon="setting">
-    Mirrored or packed trees on local disks and SFTP servers, and kopia
-    repositories — all declared in one TOML file. A packed destination can be
+    Mirrored or encrypted copies on local disks and SFTP servers, and kopia
+    repositories — all declared in one TOML file. A destination can be
     [encrypted](/squirrel/layouts/encrypted/) with a post-quantum key that the
     destination never holds.
   </Card>

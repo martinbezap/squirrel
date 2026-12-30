@@ -17,11 +17,11 @@ the next sync treats the destination as fresh and re-uploads.
 
 Use it when a destination's recorded state no longer matches reality and a sync
 refuses to proceed. The classic case: a destination was wiped, or an existing
-destination name now points at a fresh `root`, and the layout guard refuses — its
-recorded history under that destination name expects a
-[packed](/squirrel/layouts/packed/) placement map or a
-[mirror](/squirrel/layouts/mirror/)'s receipt that is no longer there, or a
-packed push [looks for](/squirrel/layouts/packed/#what-a-push-sends) an object or
+destination name now points at a fresh `root`, and the format guard refuses — its
+recorded history under that destination name expects an
+[encrypted](/squirrel/layouts/packed/) placement map or a
+[mirror](/squirrel/layouts/mirror/)'s receipt that is no longer there, or an
+push to an encrypted destination [looks for](/squirrel/layouts/packed/#what-a-push-sends) an object or
 pack it records and doesn't find it.
 Before this verb, the only escape was hand-editing SQLite or
 renaming the destination across every machine's config.
@@ -61,9 +61,9 @@ Preserved (the audit trail):
 The **stored bytes are not touched** — reset only clears squirrel's *record*.
 If you want the destination genuinely empty, reset first, because the reset names
 the offloaded files that exist only there, and only then move the files at its
-root away or point at a new one. The layout guard then recognises the fresh start
-on its own and the next sync re-uploads from scratch. A
-[packed](/squirrel/layouts/packed/#what-a-push-sends) destination needs no new
+root away or point at a new one. The format guard then recognises the fresh start
+on its own and the next sync re-uploads from scratch. An
+[encrypted](/squirrel/layouts/packed/#what-a-push-sends) destination needs no new
 root: the next sync records every present file again on the root as it is.
 
 A [mirror](/squirrel/layouts/mirror/) does need it. After a reset, squirrel no
@@ -112,7 +112,7 @@ reset refuses over those too. `squirrel restore` can't read kopia:
 To keep the files, run `squirrel index` on the volume first, so that the restore
 doesn't replace a file edited since the last index. Then restore them, index
 again, and run the reset again. The restore needs the config to name the type,
-root and layout that hold them, and the volume's folder to be there: mount it or
+root and format that hold them, and the volume's folder to be there: mount it or
 put it back first. When the folder is lost, restore to a new one with `--to`,
 move that to the volume's path, in place of any empty folder there, and only
 then run `squirrel index`. `--forget-offloaded` resets without restoring. Keep
@@ -127,7 +127,7 @@ restore before a reset, are in
 
 :::note[Stop the agent first]
 A running agent may start a sync at any moment. On a mirror the reset refuses
-until that sync has ended. On a packed destination or a kopia repository the
+until that sync has ended. On an encrypted destination or a kopia repository the
 reset goes through beside it. Nothing is lost — a re-upload is idempotent — but
 pausing the agent keeps the recovery legible.
 :::
@@ -356,7 +356,7 @@ beside the new one still records it.
 Two machines can push to one destination `root` when each pushes its own folders.
 A root per machine is simpler. With a shared one:
 
-- Both count their runs from 1, so a packed push can fail on a placement map the
+- Both count their runs from 1, so an encrypted push can fail on a placement map the
   other machine wrote. Run it again until a number is free.
 - One index copy knows one machine's folders. With both machines' folders in the
   config, `recover` installs the newest copy and restores what it knows. A folder
@@ -384,7 +384,7 @@ every volume is restored, renew them:
 | Target | Run |
 |---|---|
 | a machine under `[nodes]` | `squirrel restore <folder> --from <name> --in-place`, `squirrel index <folder>`, then `squirrel sync --to <name>` |
-| a packed destination or a local mirror | `squirrel verify <name>`, then `squirrel sync --to <name>` |
+| an encrypted destination or a local mirror | `squirrel verify <name>`, then `squirrel sync --to <name>` |
 | a kopia repository or an sftp mirror | nothing: neither [proves a file](/squirrel/guides/verification/#when-nothing-verified-proves-a-file) |
 
 `status` also stays amber until a `squirrel verify <name>` has finished for each
@@ -421,7 +421,7 @@ want from the machine's disk before you run `squirrel index`.
 `verify` checks everything the index records on the destination, and reads copies
 on a local disk back in full. The `sync` after it sends the files the index has
 no record of there, writes again a mirror copy that `verify` found gone or
-changed, and records the volume as held. A packed destination that lost an object or a pack refuses that
+changed, and records the volume as held. An encrypted destination that lost an object or a pack refuses that
 sync: put the files back, or
 [reset the destination](#resetting-a-wrecked-destination). If `verify` finds
 something, run it again after the sync.
@@ -471,9 +471,10 @@ same, and such a file is `present` in it and gone from disk. Bring it back with
 `squirrel index`, `squirrel sync` or agent start, which would record it as
 `missing`, and the restore would then leave it out.
 
-### Packed recovery
+### Without squirrel
 
-The [packed](/squirrel/layouts/packed/) format is deliberately simple enough to
-[recover without squirrel](/squirrel/reference/formats/#disaster-recovery-without-squirrel)
-— the manifest and pack formats are documented, so the bytes are recoverable
-with standard tools even if squirrel is unavailable.
+A [mirror](/squirrel/layouts/mirror/) holds your files at their own paths, so any
+tool can copy them back. An encrypted destination opens with your recovery kit
+and standard tools, by
+[these steps](/squirrel/layouts/encrypted/#getting-files-back-without-squirrel).
+

@@ -20,10 +20,8 @@ type packedShape struct {
 }
 
 var packedShapes = []packedShape{
-	{name: "packed object", settings: "layout = \"packed\"\nencrypted = false\n", objects: true},
-	{name: "pack", settings: "layout = \"packed\"\nencrypted = false\n"},
-	{name: "encrypted object", settings: "layout = \"packed\"\nencrypted = true\n", encrypted: true, objects: true},
-	{name: "encrypted pack", settings: "layout = \"packed\"\nencrypted = true\n", encrypted: true},
+	{name: "encrypted object", settings: "format = \"encrypted\"\n", encrypted: true, objects: true},
+	{name: "encrypted pack", settings: "format = \"encrypted\"\n", encrypted: true},
 }
 
 // freedMachine is a machine whose volume docs is on backup alone, every file
@@ -120,7 +118,7 @@ func TestSyncAfterRecoverOrRestoreRaisesTheAlarmForALostFreedFile(t *testing.T) 
 // TestVerifyAckNamesWhatItAcknowledged walks a lost freed file from the sync
 // that finds it to the clean pass after `verify clear-alarm`.
 func TestVerifyAckNamesWhatItAcknowledged(t *testing.T) {
-	for _, shape := range []packedShape{packedShapes[0], packedShapes[3]} {
+	for _, shape := range []packedShape{packedShapes[0], packedShapes[1]} {
 		t.Run(shape.name, func(t *testing.T) {
 			m, _ := freedMachine(t, shape)
 			config := []string{"--config", m.cfgPath}

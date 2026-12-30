@@ -234,7 +234,7 @@ func TestBuildVerifyFailureCarriesTheLossAndTheLayout(t *testing.T) {
 		t.Fatalf("FinishRun: %v", err)
 	}
 	cfg := cfgFor("docs", root, []string{"dest"}, nil, []string{"dest"}, nil)
-	cfg.Destinations["dest"].Layout = config.LayoutMirror
+	cfg.Destinations["dest"].Format = config.FormatMirror
 
 	rep, err := Build(ctx, s, cfg)
 	if err != nil {

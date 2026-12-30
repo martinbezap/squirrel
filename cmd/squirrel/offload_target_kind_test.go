@@ -64,12 +64,16 @@ func (f retargetFixture) declare(target string) {
 	}
 }
 
-func (f retargetFixture) asDestination(settings ...string) {
-	f.asLayout("packed", settings...)
+func (f retargetFixture) asDestination() {
+	f.asFormat("encrypted")
 }
 
-func (f retargetFixture) asLayout(layout string, settings ...string) {
-	f.declare(fmt.Sprintf("[destinations.hub]\ntype = \"local\"\nlayout = %q\nroot = %q\n", layout, f.root) + strings.Join(settings, ""))
+func (f retargetFixture) asFormat(format string) {
+	f.declare(fmt.Sprintf("[destinations.hub]\ntype = \"local\"\nformat = %q\nroot = %q\n", format, f.root))
+	key := filepath.Join(filepath.Dir(f.configPath), "key.txt")
+	if _, err := os.Stat(key); format == "encrypted" && os.IsNotExist(err) {
+		giveCheckedTestKey(f.t, f.configPath)
+	}
 }
 
 func (f retargetFixture) asPeer(endpoint string) {
@@ -169,7 +173,7 @@ func TestCLIOffloadAfterAPeerBecomesADestination(t *testing.T) {
 func TestCLIOffloadAsksNoKeysOfAPeer(t *testing.T) {
 	f := newRetargetFixture(t)
 	key := keyFixture{t: t, configPath: f.configPath, keyPath: filepath.Join(filepath.Dir(f.configPath), "key.txt"), dbPath: f.db}
-	f.asDestination("encrypted = true\n")
+	f.asDestination()
 	key.newKeys(1)
 	writeTestFile(t, filepath.Join(f.volume, "a.txt"), "content of a")
 	f.run("index", "pics")
@@ -203,8 +207,8 @@ func (f retargetFixture) requireOffloads(volume, dir, name string) {
 // count for no destination that takes its name, so each volume makes its first
 // push there.
 func TestCLISyncTwoVolumesAfterAPeerBecomesADestination(t *testing.T) {
-	for _, layout := range []string{"packed", "mirror"} {
-		t.Run(layout, func(t *testing.T) {
+	for _, format := range []string{"encrypted", "mirror"} {
+		t.Run(format, func(t *testing.T) {
 			f := newRetargetFixture(t)
 			f.docs = filepath.Join(filepath.Dir(f.volume), "docs")
 			if err := os.MkdirAll(f.docs, 0o755); err != nil {
@@ -214,7 +218,7 @@ func TestCLISyncTwoVolumesAfterAPeerBecomesADestination(t *testing.T) {
 			f.addAndSync("pics", f.volume, "a.txt")
 			f.addAndSync("docs", f.docs, "b.txt")
 
-			f.asLayout(layout)
+			f.asFormat(format)
 			f.run("sync", "pics", "--to", "hub", "--init")
 			f.run("verify", "hub")
 			out, err := runCLIExpectErr(t, "--config", f.configPath, "sync", "docs", "--to", "hub")
@@ -231,14 +235,14 @@ func TestCLISyncTwoVolumesAfterAPeerBecomesADestination(t *testing.T) {
 // TestCLISyncAfterADestinationWasAPeerForAWhile: a destination keeps its own
 // history while its name belongs to a peer.
 func TestCLISyncAfterADestinationWasAPeerForAWhile(t *testing.T) {
-	for _, layout := range []string{"packed", "mirror"} {
-		t.Run(layout, func(t *testing.T) {
+	for _, format := range []string{"encrypted", "mirror"} {
+		t.Run(format, func(t *testing.T) {
 			f := newRetargetFixture(t)
-			f.asLayout(layout)
+			f.asFormat(format)
 			f.addAndSync("pics", f.volume, "a.txt", "--init")
 			f.asPeer(f.peerURL)
 			f.addAndSync("pics", f.volume, "b.txt")
-			f.asLayout(layout)
+			f.asFormat(format)
 			out := f.run("offload", "pics", "a.txt")
 			if _, err := os.Stat(filepath.Join(f.volume, "a.txt")); err != nil || !strings.Contains(out, "a whole-volume sync to hub records the evidence here") {
 				t.Fatalf("offload on the peer's record: %v\n%s", err, out)

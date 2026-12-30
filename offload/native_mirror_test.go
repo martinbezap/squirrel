@@ -24,7 +24,7 @@ func pushNativeMirror(t *testing.T, s *store.Store, root, dst string) *config.De
 	if err := volmark.Write(filepath.Join(dst, volName), volmark.Marker{Volume: volName}); err != nil {
 		t.Fatalf("seed destination marker: %v", err)
 	}
-	dest := &config.Destination{Name: "usb", Type: "local", Root: dst, Layout: config.LayoutMirror}
+	dest := &config.Destination{Name: "usb", Type: "local", Root: dst, Format: config.FormatMirror}
 	pair := sync.Pair{Volume: &config.Volume{Name: volName, Path: root}, Destination: dest}
 	rep, err := sync.RunPair(context.Background(), s, nil, pair, sync.Options{})
 	if err != nil || rep.Status != store.RunStatusSuccess {
@@ -91,7 +91,7 @@ func TestOffloadRefusesNativeSFTPMirrorUpFront(t *testing.T) {
 	writeFile(t, filepath.Join(root, "a.txt"), "alpha")
 	s := setupStore(t)
 	indexVolume(t, s, root)
-	dests := map[string]*config.Destination{"box": {Name: "box", Type: "sftp", Layout: config.LayoutMirror}}
+	dests := map[string]*config.Destination{"box": {Name: "box", Type: "sftp", Format: config.FormatMirror}}
 	for _, trust := range []func([]Unlooked){nil, func([]Unlooked) {}} {
 		_, err := Offload(context.Background(), s, root, Options{
 			Name: volName, Paths: []string{"."}, Require: []string{"box"}, RequireDests: dests, TrustLastSync: trust,

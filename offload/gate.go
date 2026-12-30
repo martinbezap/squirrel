@@ -79,7 +79,7 @@ func loadGate(ctx context.Context, s *store.Store, volumeID int64, require []str
 		return s.ContentIntroductionRunID(ctx, volumeID, contentID)
 	}
 	for _, target := range require {
-		g.encrypted[target] = dests[target] != nil && dests[target].Encrypted
+		g.encrypted[target] = dests[target] != nil && dests[target].Encrypted()
 		components, err := s.ListDestinationRunIDs(ctx, volumeID, target)
 		if err != nil {
 			return nil, fmt.Errorf("load durability vector for %q: %w", target, err)

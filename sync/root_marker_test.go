@@ -20,17 +20,18 @@ import (
 
 const ageHeader = "age-encryption.org/v1\n"
 
-// encrypt turns the fixture's destination into an encrypted one over an empty
-// root, with a throwaway key file of one key.
-func (f *nativeContentFixture) encrypt(t *testing.T) *nativeContentFixture {
+// emptyRoot leaves the fixture's destination root holding nothing.
+func (f *nativeContentFixture) emptyRoot(t *testing.T) *nativeContentFixture {
 	t.Helper()
-	if err := os.RemoveAll(filepath.Join(f.dst, "pics")); err != nil {
+	entries, err := os.ReadDir(f.dst)
+	if err != nil {
 		t.Fatal(err)
 	}
-	_, content := testKeyFile(t, 1)
-	f.pair.Destination.Encrypted = true
-	f.pair.Destination.KeyFile = filepath.Join(t.TempDir(), "key.txt")
-	f.useKeyFile(t, content)
+	for _, e := range entries {
+		if err := os.RemoveAll(filepath.Join(f.dst, e.Name())); err != nil {
+			t.Fatal(err)
+		}
+	}
 	return f
 }
 
@@ -43,9 +44,12 @@ func (f *nativeContentFixture) useKeyFile(t *testing.T, content []byte) {
 
 func (f *nativeContentFixture) keyFile(t *testing.T) (*keys.File, []byte) {
 	t.Helper()
-	content, err := os.ReadFile(f.pair.Destination.KeyFile)
-	if err != nil {
-		t.Fatal(err)
+	content := []byte(testKeyText)
+	var err error
+	if f.pair.Destination != nil {
+		if content, err = os.ReadFile(f.pair.Destination.KeyFile); err != nil {
+			t.Fatal(err)
+		}
 	}
 	k, err := keys.Parse(content)
 	if err != nil {
@@ -104,7 +108,7 @@ func encryptedFixtures(t *testing.T, run func(t *testing.T, f *nativeContentFixt
 	t.Helper()
 	for _, b := range contentBackends {
 		t.Run(b.name, func(t *testing.T) {
-			run(t, setupNativeContentFixture(t, b, "1B").encrypt(t))
+			run(t, setupNativeContentFixture(t, b, "1B").emptyRoot(t))
 		})
 	}
 }
@@ -153,7 +157,7 @@ func TestInitWritesEncryptedMarkers(t *testing.T) {
 
 // An added key leaves the names, so the root stays the key file's.
 func TestAnAddedKeyKeepsTheRoot(t *testing.T) {
-	f := setupNativeContentFixture(t, localContent, "1B").encrypt(t)
+	f := setupNativeContentFixture(t, localContent, "1B").emptyRoot(t)
 	if err := f.gate(t, "pics", true); err != nil {
 		t.Fatal(err)
 	}
@@ -176,13 +180,12 @@ func TestAWrongKeyFileIsRefusedBeforeAnythingIsWritten(t *testing.T) {
 		held := f.rootFiles(t)
 		_, right := f.keyFile(t)
 		_, wrong := testKeyFile(t, 1)
-		_, own, _ := strings.Cut(string(right), "\n")
 		for name, tc := range map[string]struct {
 			content []byte
 			want    string
 		}{
 			"another key file":         {wrong, "no key in"},
-			"another first key":        {slices.Concat(wrong, []byte(own)), "the first key"},
+			"another first key":        {slices.Concat(wrong, right), "the first key"},
 			"no key file":              {nil, "save your recovery kit"},
 			"a file that holds no key": {[]byte("# nothing\n"), "no key in it"},
 		} {
@@ -209,7 +212,7 @@ func TestAWrongKeyFileIsRefusedBeforeAnythingIsWritten(t *testing.T) {
 // The first key names every file: a key file that has it elsewhere is told to
 // move it up, and one that lost it to be put back.
 func TestAnotherFirstKeyIsToldWhatToPutRight(t *testing.T) {
-	f := setupNativeContentFixture(t, localContent, "1B").encrypt(t)
+	f := setupNativeContentFixture(t, localContent, "1B").emptyRoot(t)
 	k, first := f.keyFile(t)
 	both, err := keys.AddKey(first, time.Now())
 	if err != nil {
@@ -355,7 +358,7 @@ func TestALostRootMarker(t *testing.T) {
 
 // An --init that died after staging the root marker is retried.
 func TestInitTakesARootThatHoldsOnlyStaging(t *testing.T) {
-	f := setupNativeContentFixture(t, localContent, "1B").encrypt(t)
+	f := setupNativeContentFixture(t, localContent, "1B").emptyRoot(t)
 	staged := filepath.Join(f.dst, filepath.FromSlash(rootMarkerStagingName(f.names(t).volumeDir("pics"))))
 	if err := os.MkdirAll(filepath.Dir(staged), 0o755); err != nil {
 		t.Fatal(err)
@@ -370,7 +373,7 @@ func TestInitTakesARootThatHoldsOnlyStaging(t *testing.T) {
 
 // Two --init pushes can meet: the second finds the marker and checks it.
 func TestASecondRootMarkerIsCheckedNotWritten(t *testing.T) {
-	f := setupNativeContentFixture(t, localContent, "1B").encrypt(t)
+	f := setupNativeContentFixture(t, localContent, "1B").emptyRoot(t)
 	if err := f.gate(t, "pics", true); err != nil {
 		t.Fatal(err)
 	}
@@ -399,27 +402,24 @@ func TestASecondRootMarkerIsCheckedNotWritten(t *testing.T) {
 	}
 }
 
-// A config that lost `encrypted = true` must not start a plain tree beside
-// the encrypted one, on either layout.
-func TestAPlainDestinationRefusesAnEncryptedRoot(t *testing.T) {
+// A config that turned an encrypted destination into a mirror must not start a
+// tree in the clear beside what is encrypted.
+func TestAMirrorRefusesAnEncryptedRoot(t *testing.T) {
 	encryptedFixtures(t, func(t *testing.T, f *nativeContentFixture) {
 		if err := f.gate(t, "pics", true); err != nil {
 			t.Fatal(err)
 		}
 		held := f.rootFiles(t)
-		f.pair.Destination.Encrypted = false
-		for _, layout := range []string{"packed", "mirror"} {
-			f.pair.Destination.Layout = layout
-			requireRefusal(t, f.gate(t, "pics", true), "encrypted = true")
-			requireRefusal(t, f.openForReading("pics"), "encrypted = true")
-		}
+		f.pair.Destination.Format = config.FormatMirror
+		requireRefusal(t, f.gate(t, "pics", true), "format = \"encrypted\"")
+		requireRefusal(t, f.openForReading("pics"), "format = \"encrypted\"")
 		if files := f.rootFiles(t); !slices.Equal(files, held) {
 			t.Fatalf("root holds %v, want %v", files, held)
 		}
 	})
 }
 
-func TestAnEncryptedDestinationRefusesAPlainRoot(t *testing.T) {
+func TestAnEncryptedDestinationRefusesAMirrorRoot(t *testing.T) {
 	encryptedFixtures(t, func(t *testing.T, f *nativeContentFixture) {
 		plain := filepath.Join(f.dst, "pics")
 		if err := os.MkdirAll(plain, 0o755); err != nil {
@@ -441,7 +441,7 @@ func TestAnEncryptedDestinationRefusesAPlainRoot(t *testing.T) {
 func TestAFailedListingIsNoEmptyRoot(t *testing.T) {
 	for name, failing := range map[string]int{"the root": 1, "a folder below it": 2} {
 		t.Run(name, func(t *testing.T) {
-			f := setupNativeContentFixture(t, localContent, "1B").encrypt(t)
+			f := setupNativeContentFixture(t, localContent, "1B").emptyRoot(t)
 			writeSpoiled(t, f.atDestination("plain.txt"), []byte("plain"))
 			if failing == 2 {
 				if err := os.Mkdir(f.atDestination("folder"), 0o755); err != nil {
@@ -506,29 +506,20 @@ func TestMarkersLeaveARootEmpty(t *testing.T) {
 	}
 }
 
-// A clear destination given `encrypted = true` under the same name ends in
+// A mirror given `format = "encrypted"` under the same name and root ends in
 // refusals that all say to declare a new destination instead.
-func TestEncryptingADestinationInPlaceNamesANewOne(t *testing.T) {
-	for _, newRoot := range []bool{false, true} {
-		t.Run(fmt.Sprintf("new root %t", newRoot), func(t *testing.T) {
-			f := setupNativeContentFixture(t, localContent, "8B")
-			f.write(t, "a.txt", "a file above the threshold")
-			f.index(t)
-			f.mustPush(t)
-			dst := f.dst
-			f.encrypt(t)
-			if newRoot {
-				f.dst = t.TempDir()
-				f.pair.Destination.Root = f.dst
-			} else if err := os.MkdirAll(filepath.Join(dst, "pics"), 0o755); err != nil {
-				t.Fatal(err)
-			} else {
-				writeSpoiled(t, filepath.Join(dst, "pics", "clear.txt"), []byte("clear"))
-			}
-			for _, init := range []bool{false, true} {
-				_, err := f.push(t, Options{Init: init})
-				requireRefusal(t, err, "a new destination under a new name", "before you remove the old one")
-			}
-		})
+func TestEncryptingAMirrorInPlaceNamesANewDestination(t *testing.T) {
+	f := setupMirrorFixture(t)
+	f.write(t, "a.txt", "alpha")
+	f.index(t)
+	f.mustPush(t)
+	f.pair.Destination.Format = config.FormatEncrypted
+	f.pair.Destination.KeyFile = filepath.Join(t.TempDir(), "key.txt")
+	f.pair.Destination.PackSize = 64 << 20
+	writeTestKey(t, f.pair.Destination.KeyFile)
+
+	for _, init := range []bool{false, true} {
+		_, err := f.push(t, Options{Init: init})
+		requireRefusal(t, err, "a new destination under a new name", "before you remove the old one")
 	}
 }

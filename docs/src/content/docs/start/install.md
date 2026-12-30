@@ -14,7 +14,7 @@ Without a Go toolchain, download a binary from the
 your `PATH`.
 
 Nothing else is needed: squirrel writes `local` and `sftp` destinations,
-[encrypted](/squirrel/layouts/encrypted/) or not, and talks to
+mirrored or [encrypted](/squirrel/layouts/encrypted/), and talks to
 [peer nodes](/squirrel/guides/peer-sync/) itself.
 
 ## Optional: kopia

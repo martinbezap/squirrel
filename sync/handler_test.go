@@ -14,9 +14,9 @@ func TestHandlerForDispatch(t *testing.T) {
 		pair Pair
 		want Handler
 	}{
-		"local mirror": {Pair{Volume: vol, Destination: &config.Destination{Name: "usb", Type: "local", Root: "/tmp/dst", Layout: config.LayoutMirror}}, &mirrorHandler{}},
-		"sftp mirror":  {Pair{Volume: vol, Destination: &config.Destination{Name: "box", Type: "sftp", Root: "/data", Layout: config.LayoutMirror}}, &mirrorHandler{}},
-		"packed":       {Pair{Volume: vol, Destination: &config.Destination{Name: "box", Type: "sftp", Root: "/data", Layout: config.LayoutPacked}}, &packedHandler{}},
+		"local mirror": {Pair{Volume: vol, Destination: &config.Destination{Name: "usb", Type: "local", Root: "/tmp/dst", Format: config.FormatMirror}}, &mirrorHandler{}},
+		"sftp mirror":  {Pair{Volume: vol, Destination: &config.Destination{Name: "box", Type: "sftp", Root: "/data", Format: config.FormatMirror}}, &mirrorHandler{}},
+		"packed":       {Pair{Volume: vol, Destination: &config.Destination{Name: "box", Type: "sftp", Root: "/data", Format: config.FormatEncrypted}}, &packedHandler{}},
 		"node":         {Pair{Volume: vol, Node: &config.Node{Name: "nas"}}, &peerHandler{}},
 	} {
 		h, err := HandlerFor(nil, nil, tc.pair)

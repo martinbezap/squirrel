@@ -229,15 +229,15 @@ The command line and the terminal interface are built for Linux, macOS and Windo
 
 ## Every place a copy can go
 
-There are four kinds of place. A `local` disk and an SFTP server each have a
-layout: a **mirror** looks like your folder, a **packed** destination stores each
-content once and bundles small files.
+There are four kinds of place. A `local` disk and an SFTP server each take one of
+two formats: a **mirror** looks like your folder, an **encrypted** destination
+stores each content once, bundles small files and is opened with your key.
 
-| | Mirror on a disk | Mirror on SFTP | Packed on a disk | Packed on SFTP | Kopia repository | Another node |
+| | Mirror on a disk | Mirror on SFTP | Encrypted on a disk | Encrypted on SFTP | Kopia repository | Another node |
 |---|---|---|---|---|---|---|
 | Your files are visible as normal files | yes | yes | no | no | no | yes |
 | Same content stored once | no | no | yes | yes | yes | no |
-| Can be encrypted by Squirrel | no | no | yes | yes | no, Kopia does it | no |
+| Encrypted | no | no | yes | yes | yes, by Kopia | no |
 | Old versions stay | yes | yes | yes | yes | until Kopia deletes them | yes |
 | How a new copy is checked | read back in full | its size | read back in full | hashed by the server | Kopia reads a sample | hashed on both sides |
 | `verify` can check it later | size and time, and a tenth of the content each time | size and time | yes | yes | no | yes, for offloaded files |
@@ -246,7 +246,7 @@ content once and bundles small files.
 | `recover` works from it | yes | yes | yes | yes | no | no |
 | Needs another program | no | no | no | a hash command on the server | `kopia` | Squirrel's agent there |
 
-Without a hash command on the server, a packed SFTP destination still stores
+Without a hash command on the server, an encrypted SFTP destination still stores
 everything, but it proves nothing for `offload`, and `verify` only sees whether
 files are there.
 
@@ -256,25 +256,21 @@ for it.
 ### Mirror
 
 A folder tree like your own. Replaced files move to `.squirrel-history/`. You can
-use the copy without Squirrel. It is the default. Choose it for a disk you want to
-open and browse. More: [mirror](/squirrel/layouts/mirror/).
+use the copy without Squirrel, and so can anyone else who can read it. Choose
+`format = "mirror"` for a disk you want to open and browse. More: [mirror](/squirrel/layouts/mirror/).
 
-### Packed
+### Encrypted
 
-Large files are stored one by one under their fingerprint, small files bundled
-and compressed. A renamed file isn't sent again. Choose it for a server, for many
-small files, and wherever you want encryption. One setting tunes it:
-`pack_size`. More:
-[packed](/squirrel/layouts/packed/).
-
-### Encryption
-
-An option of the packed layout. Contents, names and the index are encrypted before
+Large files are stored one by one, small files bundled and compressed, and a
+renamed file isn't sent again. Contents, names and the index are encrypted before
 they leave this machine, with a key that is made to withstand quantum computers.
 The destination sees only how many files there are, roughly how large they are and
 when they arrived. The key is in `key.txt`, and you keep a copy of it, the
-**recovery kit**, in your password manager. If you lose both, nothing can be opened.
-More: [encryption](/squirrel/layouts/encrypted/).
+**recovery kit**, in your password manager. If you lose both, nothing can be
+opened. Choose `format = "encrypted"` for a server, for many small files, and
+wherever others can read the destination. One setting tunes it: `pack_size`.
+More: [packs and objects](/squirrel/layouts/packed/) and
+[encryption](/squirrel/layouts/encrypted/).
 
 ### Kopia
 
@@ -332,8 +328,8 @@ every local file again on a schedule.
 
 After every successful sync by the agent or the command line, Squirrel also copies
 its index into a folder beside it, and to the destination if that is a disk or an
-SFTP server. `recover` needs the copy at the destination. An unencrypted
-destination then holds the file names of all your volumes. Before an update changes
+SFTP server. `recover` needs the copy at the destination. A mirror then holds
+the file names of all your volumes, readable. Before an update changes
 the index, Squirrel keeps a copy too.
 More: [index snapshots](/squirrel/configuration/index-snapshots/).
 
@@ -355,9 +351,9 @@ All settings are in one TOML file. Unknown ones are refused. Every value is in t
 | A volume | `path`, `sync_to`, `sync_every`, `index_every`, `offload_requires`, `offload_max_evidence_age` |
 | A volume's hook | `command`, `timeout`, `interval` |
 | Any destination | `type`, `root` |
-| A disk or SFTP server | `layout`, `encrypted`, `concurrency`, `verify_every`, `verify_warn_after` |
+| A disk or SFTP server | `format`, `concurrency`, `verify_every`, `verify_warn_after` |
 | SFTP login | `host`, `port`, `user`, `password`, `key_file`, `known_hosts_file`, `host_key_algorithms` |
-| Packed layout | `pack_size` |
+| Encrypted format | `pack_size` |
 | Kopia | `password`, `verify_files_percent` |
 | Copies of the index | `dir`, `keep`, `cloud_keep` |
 | The agent | `listen`, `db`, `tls.cert`, `tls.key`, `auth.token`, `auth.peers`, `scan_interval`, `scan_strategy`, `verify_every`, `verify_warn_after` |
@@ -374,7 +370,7 @@ No setting turns these off.
 - **A sync never deletes.** Only `offload` deletes your files, and only by hand.
   Kopia is the exception, since it keeps its own rules.
 - **Old versions stay.** A replaced file moves to `.squirrel-history/` on a
-  mirror and stays in place in a packed destination. A restore moves what it
+  mirror and stays in place in an encrypted destination. A restore moves what it
   replaces to `.squirrel-restore-history/`. Conflicts are in
   `.squirrel-conflicts/`.
 - **A new destination needs your word.** The first sync to it takes `--init`, so an
@@ -412,13 +408,12 @@ lose without them.
 | Part | Needs | Is needed by | Without it |
 |---|---|---|---|
 | Mirror | index | — | no copy you can open like a normal folder |
-| Packed | index | encryption, `offload` with an SFTP server | no encryption, and every small file is sent on its own |
-| Encryption | packed, `key` | — | whoever runs the server can read your files |
+| Encrypted | index, `key` | `offload` with an SFTP server | whoever runs the server can read your files |
 | Kopia | the `kopia` program | — | no copy made by a second program |
 | Nodes | an agent that listens, `node pair`, `agent cert`, `conflicts` | a hub that receives from other machines | each machine sends to the destinations itself |
-| `verify` | a mirror, a packed destination or a node | regular proof for `offload` | damage shows only at a restore |
+| `verify` | a mirror, an encrypted destination or a node | regular proof for `offload` | damage shows only at a restore |
 | `offload` | a place that can prove files, `restore`, `verify`, `tombstone` | — | files stay on this machine until you delete them yourself |
-| `restore` | a mirror, a packed destination or a node | `offload`, `recover` | you copy files back by hand |
+| `restore` | a mirror, an encrypted destination or a node | `offload`, `recover` | you copy files back by hand |
 | `recover` | copies of the index at a destination, `restore` | — | after losing a machine, you rebuild with `db restore` and `restore` |
 | `audit` | index | the agent's regular full read | you run `index`, which does the same |
 | Hooks | the agent | — | you schedule the other tool yourself |

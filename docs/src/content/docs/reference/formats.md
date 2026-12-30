@@ -1,9 +1,9 @@
 ---
 title: Manifest & pack formats
-description: The JSONL manifest segment and placement map formats used by packed destinations, plus how to recover data without squirrel.
+description: The JSONL manifest segment and placement map formats used by encrypted destinations, plus how to recover data without squirrel.
 ---
 
-A [packed](/squirrel/layouts/packed/) destination records its path→content
+An [encrypted](/squirrel/layouts/packed/) destination records its path→content
 mapping in simple, append-only JSONL files. The formats are deliberately simple
 enough to recover data **without squirrel** — see below.
 
@@ -88,7 +88,7 @@ of a hash, or the volume's name:
 | Object | `objects/name("object", blake3)` |
 | Pack | `packs/name("pack", pack key)` |
 | Volume directory | `name("volume", volume name)/` |
-| Placement map | `packs/map-<run>`, as on a clear destination |
+| Placement map | `packs/map-<run>`, the same in every root |
 
 The root also holds `.squirrel-naming`, encrypted like every file:
 
@@ -103,28 +103,8 @@ walks through an encrypted recovery.
 
 ## Disaster recovery without squirrel
 
-This is for a clear destination. The path→hash mapping comes from the manifest
-segments; the packs add hash→bytes.
-You need the destination's files, `zstd` and `tar`. To recover one file:
-
-1. **Replay** the volume's `index/run-*` segments to resolve a path to its
-   `blake3` (as above).
-2. **Locate** that hash in the newest `packs/map-*` that lists it (the highest run
-   number) to get its `pack`; an older map can name a pack that is gone. A hash
-   with no map entry is an object of its own: the file is `objects/<blake3>`, byte
-   for byte, and you are done. If the pack the map names is gone, the file is
-   `objects/<blake3>` too.
-3. **Extract** it from the pack, where the member is named by its hash:
-
-   ```sh
-   zstd -dc packs/<pack> | tar -xO <blake3> > recovered
-   ```
-
-On an sftp server, download the files first, with any SFTP client:
-
-```sh
-sftp backup@offsite.example:/data/squirrel/packs/<pack> .
-```
-
-The recovered bytes hash back to `<blake3>` (`b3sum recovered` prints it), so
-recovery is **self-checking**.
+A [mirror](/squirrel/layouts/mirror/) holds your files at their own paths: copy
+them with any tool, and check each against the BLAKE3 its receipts name. An
+[encrypted](/squirrel/layouts/encrypted/) destination opens with your recovery kit
+and standard tools, by
+[these steps](/squirrel/layouts/encrypted/#getting-files-back-without-squirrel).

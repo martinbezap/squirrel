@@ -4,6 +4,8 @@
 transports. Peer sync dropped rclone in #210. #211 made the mirror's evidence
 honest. Step 3 is [native encryption](native-crypt.md), which deletes rclone
 and the content-addressed layout; squirrel's own cloud transport follows it.
+Since then one setting, `format = "mirror"` or `format = "encrypted"`, has
+replaced `layout`, and the packed layout without encryption is gone.
 
 ## Summary
 

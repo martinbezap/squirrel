@@ -56,7 +56,7 @@ func writeSyncFixture(t *testing.T) syncFixturePaths {
 	body := "" +
 		"db = \"" + dbPath + "\"\n\n" +
 		"[destinations.scratch]\n" +
-		"type = \"local\"\n" +
+		"type = \"local\"\nformat = \"mirror\"\n" +
 		"root = \"" + destDir + "\"\n\n" +
 		"[volumes.pics]\n" +
 		"path = \"" + volumeDir + "\"\n" +

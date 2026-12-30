@@ -88,7 +88,7 @@ type Handler interface {
 }
 
 // HandlerFor returns the curated handler for p, chosen by the target's
-// declared type and layout.
+// declared type and format.
 func HandlerFor(s *store.Store, kopia *Kopia, p Pair) (Handler, error) {
 	switch {
 	case p.IsNode():
@@ -100,7 +100,7 @@ func HandlerFor(s *store.Store, kopia *Kopia, p Pair) (Handler, error) {
 			return nil, fmt.Errorf("destination %q: kopia wrapper is required (find it with KopiaFor)", p.Destination.Name)
 		}
 		return &kopiaHandler{store: s, kopia: kopia, vol: p.Volume, dest: p.Destination}, nil
-	case p.Destination.Layout == config.LayoutPacked:
+	case p.Destination.Encrypted():
 		return &packedHandler{
 			store: s, vol: p.Volume, dest: p.Destination,
 			art: &artifactStore{destinationRoot: newDestinationRoot(s, p.Destination, p.Volume.Name)},

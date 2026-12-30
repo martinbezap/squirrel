@@ -211,7 +211,7 @@ func printSyncSummaryLine(w io.Writer, rep sync.Report, src, dst string) {
 			rep.Verification.Files, rep.Verification.Bytes,
 			rep.Verification.SnapshotID, rep.Verification.Verified(), rep.RunID,
 		)
-	case rep.Layout == config.LayoutPacked:
+	case rep.Format == config.FormatEncrypted:
 		// Packed pushes count objects, with skipped = hashes the
 		// destination already recorded, entries = manifest segment lines,
 		// and fingerprints = server checksums recorded for the fresh

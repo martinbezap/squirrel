@@ -41,7 +41,7 @@ The ride-along payload is the *full global* `index.db` — paths and BLAKE3 hash
 for **all** volumes (never file contents), so every destination a volume syncs
 to holds the catalog of every other volume too. On an
 [encrypted](/squirrel/layouts/encrypted/) destination it is encrypted like every
-other file. On any other `local` or `sftp` destination it is stored in clear, so
+other file. On a mirror it is stored in clear, so
 use encrypted destinations where nobody else may read your paths.
 :::
 

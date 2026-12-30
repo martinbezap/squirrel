@@ -1,6 +1,6 @@
 ---
 title: Configuration reference
-description: Every config key — top-level, volumes, hooks, destinations (all types), packed knobs, and backups — in one place.
+description: Every config key — top-level, volumes, hooks, destinations (all types), pack size, and backups — in one place.
 ---
 
 Squirrel reads a single TOML file (`~/.squirrel/config.toml` by default; override
@@ -46,8 +46,7 @@ See [Hooks](/squirrel/guides/hooks/).
 |---|---|---|
 | `type` | all | `local`, `sftp`, or `kopia`. The cloud types `s3`, `b2` and `gcs` are refused: they wait for squirrel's own cloud transport. |
 | `root` | all | Base path at the destination. Two destinations of one `type` can't have the same one; on `sftp` that means on the same `host`, `port` and `user`. |
-| `encrypted` | `local`, `sftp` | Required on `sftp`, optional on `local` (default `false`), refused on `kopia`, whose repositories kopia encrypts itself. `true` needs `layout = "packed"` and [encrypts](/squirrel/layouts/encrypted/) every file squirrel writes there with the key file, `key.txt` beside the config file. With `false`, whoever can read the destination can read your files. |
-| `layout` | `local`, `sftp` | `mirror` (default) or `packed`. |
+| `format` | `local`, `sftp` | Required, with no default. `mirror` keeps a folder tree you can open like any folder, readable to whoever can read the destination: see [Mirror](/squirrel/layouts/mirror/). `encrypted` stores encrypted [packs and objects](/squirrel/layouts/packed/) that only squirrel opens, with the key file, `key.txt` beside the config file: see [Encryption](/squirrel/layouts/encrypted/). Refused on `kopia`, whose repositories have kopia's own format. |
 | `concurrency` | `local`, `sftp` | How many files a push writes at once (optional; a positive integer). The default is `4` on `local` and `8` on `sftp`, where every file in flight shares one SSH connection; lower it for a slow disk or USB bridge, or a server that answers one request at a time. |
 
 ### `local`
@@ -91,16 +90,17 @@ holds for it.
 A `kopia` destination rejects `--dry-run`. See
 [Kopia](/squirrel/layouts/kopia/).
 
-## Packed knobs
+## Pack size and verify cadence
 
-For `layout = "packed"` destinations, apart from `verify_every` and
-`verify_warn_after` as noted. See [Packed](/squirrel/layouts/packed/).
+`pack_size` is for `format = "encrypted"` destinations. `verify_every` and
+`verify_warn_after` are for both formats. See
+[Packs and objects](/squirrel/layouts/packed/).
 
 | Key | Applies to | Default | Meaning |
 |---|---|---|---|
-| `pack_size` | packed | `128MiB` | Target size of one pack before it is closed. |
-| `verify_every` | packed, mirror | `168h` in `offload_requires`, else off | Cadence for the agent to re-check what squirrel recorded storing on this destination — objects and packs against their upload fingerprints, a mirror's copies by size, mtime and (on a local disk) BLAKE3 — the same pass as [`squirrel verify`](/squirrel/guides/verification/), recorded as an `audit` run. Falls back to `[agent] verify_every`, and then to a week for a destination that a folder names in [`offload_requires`](/squirrel/guides/offloading/#the-copies-of-offloaded-files-are-checked). Read-only; the agent never writes to the destination. Rejected on `kopia`, where squirrel keeps no records of what was stored. |
-| `verify_warn_after` | packed, mirror | `720h` | How long the destination may hold [offloaded files](/squirrel/guides/offloading/#the-copies-of-offloaded-files-are-checked) without a successful check before [`status`](/squirrel/reference/cli/#squirrel-status) turns amber. Falls back to `[agent] verify_warn_after`. Rejected on `kopia`. |
+| `pack_size` | encrypted | `128MiB` | Target size of one pack before it is closed. |
+| `verify_every` | encrypted, mirror | `168h` in `offload_requires`, else off | Cadence for the agent to re-check what squirrel recorded storing on this destination — objects and packs against their upload fingerprints, a mirror's copies by size, mtime and (on a local disk) BLAKE3 — the same pass as [`squirrel verify`](/squirrel/guides/verification/), recorded as an `audit` run. Falls back to `[agent] verify_every`, and then to a week for a destination that a folder names in [`offload_requires`](/squirrel/guides/offloading/#the-copies-of-offloaded-files-are-checked). Read-only; the agent never writes to the destination. Rejected on `kopia`, where squirrel keeps no records of what was stored. |
+| `verify_warn_after` | encrypted, mirror | `720h` | How long the destination may hold [offloaded files](/squirrel/guides/offloading/#the-copies-of-offloaded-files-are-checked) without a successful check before [`status`](/squirrel/reference/cli/#squirrel-status) turns amber. Falls back to `[agent] verify_warn_after`. Rejected on `kopia`. |
 
 ## `[backups]`
 
@@ -137,8 +137,8 @@ optional. See [The agent](/squirrel/guides/agent/#listener-less-cadence-only-mac
 | `auth.peers.<name>.bearer` | no | Per-peer bearer token this agent accepts from node `<name>`. Must equal that node's `[nodes.<this node>].auth.bearer`; [`squirrel node pair`](/squirrel/guides/peer-sync/) emits both halves so they match by construction. |
 | `scan_interval` | no | Drift-scan cadence over every hosted volume. Off when absent. |
 | `scan_strategy` | no | `shallow` (default) or `deep` (re-hash everything — bit-rot detection). |
-| `verify_every` | no | Fleet-wide default verify cadence applied to every packed or mirror destination that declares no `verify_every` of its own, and to every node in [`offload_requires`](/squirrel/guides/offloading/#the-copies-of-offloaded-files-are-checked). When absent, the destinations and nodes named there are checked every `168h` and the others never. |
-| `verify_warn_after` | no | Default `verify_warn_after` of every packed or mirror destination that declares none of its own, and the one of every node. `720h` when absent. `status` reads it with or without a running agent. |
+| `verify_every` | no | Fleet-wide default verify cadence applied to every encrypted or mirror destination that declares no `verify_every` of its own, and to every node in [`offload_requires`](/squirrel/guides/offloading/#the-copies-of-offloaded-files-are-checked). When absent, the destinations and nodes named there are checked every `168h` and the others never. |
+| `verify_warn_after` | no | Default `verify_warn_after` of every encrypted or mirror destination that declares none of its own, and the one of every node. `720h` when absent. `status` reads it with or without a running agent. |
 
 ## `[nodes.<name>]`
 

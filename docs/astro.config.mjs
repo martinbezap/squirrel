@@ -49,10 +49,10 @@ export default defineConfig({
         {
           label: "Destination Layouts",
           items: [
-            { label: "Mirror (default)", link: "/layouts/mirror/" },
-            { label: "Packed", link: "/layouts/packed/" },
+            { label: "Mirror", link: "/layouts/mirror/" },
+            { label: "Encrypted: packs and objects", link: "/layouts/packed/" },
             { label: "Kopia", link: "/layouts/kopia/" },
-            { label: "Encryption", link: "/layouts/encrypted/" },
+            { label: "Encrypted: keys and recovery", link: "/layouts/encrypted/" },
           ],
         },
         {

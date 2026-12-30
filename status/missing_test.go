@@ -34,7 +34,9 @@ func newPresence(t *testing.T, syncTo ...string) presence {
 		t.Fatalf("GetVolumeByName: %v", err)
 	}
 	cfg := cfgFor("photos", root, syncTo, nil, []string{"mirror", "packed"}, []string{"nas", "laptop"})
-	cfg.Destinations["mirror"] = &config.Destination{Name: "mirror", Type: "local", Layout: config.LayoutMirror}
+	cfg.Destinations["mirror"] = &config.Destination{Name: "mirror", Type: "local", Format: config.FormatMirror}
+	// The synthetic records name no key, which counts on a mirror only.
+	cfg.Destinations["packed"] = &config.Destination{Name: "packed", Type: "local", Format: config.FormatMirror}
 	return presence{t: t, s: s, root: root, vol: vol, cfg: cfg}
 }
 
@@ -319,7 +321,7 @@ func TestMissingCountsFreedFilesAfterAReset(t *testing.T) {
 // coverage and the last push answer.
 func TestMissingCountsFreedFilesAPlaceWithoutRecordsNeverGot(t *testing.T) {
 	p := newPresence(t, "nas", "mirror")
-	p.cfg.Destinations["mirror"] = &config.Destination{Name: "mirror", Type: "kopia", Layout: config.LayoutMirror}
+	p.cfg.Destinations["mirror"] = &config.Destination{Name: "mirror", Type: "kopia"}
 	p.push("nas", "mirror")
 	p.free("a.txt", "b.txt")
 	p.wantRow("nas", "same", "0", LevelOK)
@@ -345,7 +347,7 @@ func (p presence) add(names ...string) {
 
 func TestMissingCountsFreedFilesThatWereGoneBeforeTheNextPush(t *testing.T) {
 	p := newPresence(t, "nas", "mirror")
-	p.cfg.Destinations["mirror"] = &config.Destination{Name: "mirror", Type: "kopia", Layout: config.LayoutMirror}
+	p.cfg.Destinations["mirror"] = &config.Destination{Name: "mirror", Type: "kopia"}
 	p.push("nas", "mirror")
 	p.add("d.txt", "e.txt")
 	p.free("d.txt", "e.txt")
@@ -369,7 +371,7 @@ func TestMissingCountsFreedFilesThatArrivedDuringThePush(t *testing.T) {
 
 func TestMissingCountsFreedFilesAPlaceWithoutRecordsLostInAReset(t *testing.T) {
 	p := newPresence(t, "mirror")
-	p.cfg.Destinations["mirror"] = &config.Destination{Name: "mirror", Type: "kopia", Layout: config.LayoutMirror}
+	p.cfg.Destinations["mirror"] = &config.Destination{Name: "mirror", Type: "kopia"}
 	p.push("mirror")
 	p.free("a.txt", "b.txt")
 	if _, _, err := p.s.ResetDestination(context.Background(), "mirror"); err != nil {

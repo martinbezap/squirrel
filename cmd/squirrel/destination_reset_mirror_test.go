@@ -17,7 +17,7 @@ import (
 func TestCLIMirrorAfterAReset(t *testing.T) {
 	dir := t.TempDir()
 	config := filepath.Join(dir, "config.toml")
-	body := fmt.Sprintf("db = %q\n\n[destinations.arch]\ntype = \"local\"\nroot = %q\n", filepath.Join(dir, "index.db"), filepath.Join(dir, "usb"))
+	body := fmt.Sprintf("db = %q\n\n[destinations.arch]\ntype = \"local\"\nformat = \"mirror\"\nroot = %q\n", filepath.Join(dir, "index.db"), filepath.Join(dir, "usb"))
 	for _, volume := range []string{"docs", "pics"} {
 		body += fmt.Sprintf("\n[volumes.%s]\npath = %q\nsync_to = [\"arch\"]\n", volume, filepath.Join(dir, volume))
 	}

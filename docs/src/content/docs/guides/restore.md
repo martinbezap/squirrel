@@ -125,7 +125,7 @@ and holds none of the volume's files, so a new or unmounted disk is never record
 having lost them all.
 
 A folder that was emptied but kept its marker counts as emptied on purpose: the
-next index records the files as `missing`. A packed destination then restores
+next index records the files as `missing`. An encrypted destination then restores
 nothing, and the report warns with the number of files recorded as deleted. An
 index snapshot from before brings them back:
 `squirrel recover --from <destination> --snapshot <name> --execute`.
@@ -202,9 +202,9 @@ ends the restore with this error every time. Once it names only files that
   keeps beside each file on an exFAT or FAT disk hold that file's extended
   attributes; restore leaves them out and counts them in one warning.
 
-## Packed destinations
+## Encrypted destinations
 
-A [packed](/squirrel/layouts/packed/) destination has no mirrored tree to copy,
+An [encrypted](/squirrel/layouts/packed/) destination has no mirrored tree to copy,
 so restore works from the **local index**:
 
 1. Each path is resolved to its content BLAKE3 in the index. A path that already
@@ -216,8 +216,7 @@ so restore works from the **local index**:
 4. Every object and pack member is **hashed with BLAKE3 and compared** before it
    is written, so a misplaced or corrupted byte is refused rather than restored.
 
-An [encrypted](/squirrel/layouts/encrypted/) destination restores the same way
-and needs the key file, `key.txt` beside the config. Every key in it is tried, so
+The restore needs the key file, `key.txt` beside the config. Every key in it is tried, so
 files written before a key was replaced open too. A pack that is cut off or
 damaged part way still gives the files ahead of the damage.
 

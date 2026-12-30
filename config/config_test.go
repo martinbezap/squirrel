@@ -79,6 +79,7 @@ func TestLoadDestinationLocal(t *testing.T) {
 	p := writeConfig(t, `
 [destinations.scratch]
 type = "local"
+format = "mirror"
 root = "/tmp/scratch"
 
 [volumes.pictures]
@@ -106,7 +107,7 @@ func TestLoadDestinationSFTPWithEnvSecret(t *testing.T) {
 	p := writeConfig(t, `
 [destinations.nas]
 type = "sftp"
-encrypted = false
+format = "mirror"
 host = "nas.local"
 user = "martin"
 root = "/volume1/squirrel"
@@ -128,7 +129,7 @@ func TestLoadDestinationSecretLiteral(t *testing.T) {
 	p := writeConfig(t, `
 [destinations.nas]
 type = "sftp"
-encrypted = false
+format = "mirror"
 host = "nas.local"
 user = "martin"
 root = "/x"
@@ -150,7 +151,7 @@ func TestLoadDestinationMissingEnv(t *testing.T) {
 	p := writeConfig(t, `
 [destinations.nas]
 type = "sftp"
-encrypted = false
+format = "mirror"
 host = "h"
 user = "u"
 root = "/r"
@@ -180,7 +181,7 @@ func TestLoadRejectsUnknownFieldOnDestination(t *testing.T) {
 	p := writeConfig(t, `
 [destinations.nas]
 type = "sftp"
-encrypted = false
+format = "mirror"
 host = "h"
 user = "u"
 root = "/r"
@@ -210,7 +211,7 @@ func TestLoadRejectsMissingRequiredField(t *testing.T) {
 	p := writeConfig(t, `
 [destinations.nas]
 type = "sftp"
-encrypted = false
+format = "mirror"
 user = "u"
 root = "/r"
 `)
@@ -240,11 +241,10 @@ func TestLoadOffloadRequires(t *testing.T) {
 	p := writeConfig(t, `
 [destinations.scratch]
 type   = "sftp"
-encrypted = false
+format = "encrypted"
 host   = "host.example"
 user   = "u"
 root   = "/data"
-layout = "packed"
 
 [volumes.pictures]
 path = "/tmp/pictures"
@@ -292,7 +292,7 @@ func TestLoadRejectsSFTPMirrorOffloadRequires(t *testing.T) {
 	p := writeConfig(t, `
 [destinations.box]
 type = "sftp"
-encrypted = false
+format = "mirror"
 host = "host.example"
 user = "u"
 root = "/data"
@@ -317,6 +317,7 @@ func TestLoadRejectsKopiaOffloadRequires(t *testing.T) {
 		_, err := Load(writeConfig(t, `
 [destinations.usb]
 type = "local"
+format = "mirror"
 root = "/media/usb"
 
 [destinations.repo]
@@ -354,6 +355,7 @@ func TestLoadAcceptsLocalMirrorOffloadRequires(t *testing.T) {
 	p := writeConfig(t, `
 [destinations.usb]
 type = "local"
+format = "mirror"
 root = "/media/usb"
 
 [volumes.docs]
@@ -457,7 +459,7 @@ func TestLoadDestinationSFTPHostKeyValidation(t *testing.T) {
 	p := writeConfig(t, `
 [destinations.nas]
 type                = "sftp"
-encrypted           = false
+format              = "mirror"
 host                = "h"
 user                = "u"
 root                = "/r"
@@ -484,6 +486,7 @@ func TestLoadRejectsKnownHostsFileOnNonSFTP(t *testing.T) {
 	p := writeConfig(t, `
 [destinations.usb]
 type             = "local"
+format           = "mirror"
 root             = "/mnt/usb"
 known_hosts_file = "~/.ssh/known_hosts"
 `)
@@ -950,6 +953,7 @@ auth     = { bearer = "t" }
 
 [destinations.offsite]
 type = "local"
+format = "mirror"
 root = "/o"
 
 [volumes.pictures]
@@ -976,6 +980,7 @@ auth     = { bearer = "t" }
 
 [destinations.shared]
 type = "local"
+format = "mirror"
 root = "/o"
 `)
 	_, err := Load(p)
@@ -1169,7 +1174,7 @@ func TestLoadDestinationVerifyEvery(t *testing.T) {
 [destinations.arch]
 type         = "local"
 root         = "/mnt/arch"
-layout       = "packed"
+format       = "encrypted"
 verify_every = "168h"
 `)
 	cfg, err := Load(p)
@@ -1204,7 +1209,7 @@ func TestLoadRejectsBadVerifyEvery(t *testing.T) {
 [destinations.arch]
 type         = "local"
 root         = "/mnt/arch"
-layout       = "packed"
+format       = "encrypted"
 verify_every = "nope"
 `)
 	_, err := Load(p)

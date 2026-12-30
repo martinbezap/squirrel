@@ -144,7 +144,7 @@ func (h *packedHandler) Push(ctx context.Context, opts Options) (Report, error) 
 	if h.vol.Name == ObjectsDirName || h.vol.Name == PacksDirName {
 		rep := Report{Volume: h.vol.Name, Destination: h.dest.Name}
 		rep.Verification.Method = VerifyMethodPresenceSize
-		return rep, fmt.Errorf("volume %q: the name collides with the destination-root %s/ directory of packed destination %q — rename the volume or use a mirrored destination", h.vol.Name, h.vol.Name, h.dest.Name)
+		return rep, fmt.Errorf("volume %q: the name collides with the destination-root %s/ directory of encrypted destination %q — rename the volume or use a mirror", h.vol.Name, h.vol.Name, h.dest.Name)
 	}
 	return pushThrough(ctx, pushTarget{store: h.store, vol: h.vol, dest: h.dest}, h, opts)
 }
@@ -259,25 +259,26 @@ func (h *packedHandler) lackingUploads(ctx context.Context, volumeID int64) (lac
 }
 
 // rootFile is the name under the root of the object or pack r records, and
-// the size it has there. It takes the names of the open root.
+// the size it has there. It takes the names of the open root. A root that is
+// not there has none, and the name is the directory alone.
 func (h *packedHandler) rootFile(r store.RecordedUpload) (string, int64) {
-	return rootFile(h.art.names, h.dest.Encrypted, r.PackID != 0, r.Key, r.Size)
+	switch {
+	case h.art.names.key != nil:
+	case r.PackID != 0:
+		return PacksDirName + "/", 0
+	default:
+		return ObjectsDirName + "/", 0
+	}
+	return rootFile(h.art.names, r.PackID != 0, r.Key, r.Size)
 }
 
 // rootFile is the name under a root, and the size there, of the object or pack
-// that key names, size bytes before any encryption.
-func rootFile(names namer, encrypted, pack bool, key []byte, size int64) (string, int64) {
-	name := objectName(names, key)
+// that key names, size bytes before encryption.
+func rootFile(names namer, pack bool, key []byte, size int64) (string, int64) {
 	if pack {
-		name = packName(names, key)
+		return packName(names, key), sealedSize(size)
 	}
-	switch {
-	case !encrypted:
-		return name, size
-	case pack:
-		return name, sealedSize(size)
-	}
-	return name, sealedSize(paddedSize(size))
+	return objectName(names, key), sealedSize(paddedSize(size))
 }
 
 // withdrawUnderAlarm records each lacking object and pack as lost, which
@@ -290,15 +291,15 @@ func (h *packedHandler) withdrawUnderAlarm(ctx context.Context, rep *Report, run
 	var lost []store.RecordedUpload
 	var err error
 	for _, r := range lacking {
-		name, _ := h.rootFile(r)
-		known, done := acknowledged[name]
+		artifact := fmt.Sprintf("%t/%x", r.PackID != 0, r.Key)
+		known, done := acknowledged[artifact]
 		if !done {
 			var loss store.Loss
 			if loss, err = pass.loseRecorded(ctx, r); err != nil {
 				break
 			}
 			known = loss.Acknowledged
-			acknowledged[name] = known
+			acknowledged[artifact] = known
 		}
 		if !known {
 			lost = append(lost, r)
@@ -361,9 +362,7 @@ func (h *packedHandler) refuseLacking(lacking []store.RecordedUpload, odd string
 	if odd != "" {
 		aside = fmt.Sprintf(" A file at another size than recorded is never replaced, so move it away first, keeping it: %s is one.", h.art.where(odd))
 	}
-	if h.dest.Encrypted {
-		aside += " " + encryptedIsNewAdvice + "."
-	}
+	aside += " " + formatChangedAdvice + "."
 	return fmt.Errorf("destination %q: the root at %s lacks %d file(s) squirrel records uploading there, the first in %s, so it is another root, or was wiped or damaged. Put the right root or the missing files back, then run `squirrel verify %s`. Otherwise run `squirrel destination reset %s`, which names the offloaded files to restore first, with the commands; then sync each volume with `--init`.%s: %w",
 		h.dest.Name, h.art.where("."), total, first, h.dest.Name, h.dest.Name, aside, ErrRefused)
 }
@@ -484,7 +483,7 @@ func (h *packedHandler) landed(ctx context.Context, runID int64) (bool, error) {
 }
 
 func (h *packedHandler) foreignHistory(runID int64) error {
-	return fmt.Errorf("destination %q: the last successful sync (run %d) left no pack placement map at %s, so it is another root, was wiped, or its history is not packed (a mirror or content-addressed root). Put the right root and layout or the missing files back, then run `squirrel verify %s`. Otherwise declare a new destination for the packed layout, or start this one over: run `squirrel destination reset %s`, which names the offloaded files to restore first, with the commands; then point it at a fresh root or move the files at its root away, and sync each volume with `--init`: %w", h.dest.Name, runID, h.art.where(mapName(runID)), h.dest.Name, h.dest.Name, ErrRefused)
+	return fmt.Errorf("destination %q: the last successful sync (run %d) left no pack placement map at %s, so it is another root, was wiped, or its history is from another format (a mirror or content-addressed root). Put the right root and format or the missing files back, then run `squirrel verify %s`. Otherwise declare a new encrypted destination, or start this one over: run `squirrel destination reset %s`, which names the offloaded files to restore first, with the commands; then point it at a fresh root or move the files at its root away, and sync each volume with `--init`: %w", h.dest.Name, runID, h.art.where(mapName(runID)), h.dest.Name, h.dest.Name, ErrRefused)
 }
 
 // routeBySize splits the planned uploads by dest.PackThreshold: content at

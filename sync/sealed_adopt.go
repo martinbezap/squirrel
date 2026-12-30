@@ -21,8 +21,7 @@ func (zeroReader) Read(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// adoptSealed confirms a file found at an artifact's name on an encrypted
-// destination: downloaded, it has to decrypt to the artifact, padding
+// adoptSealed confirms a file found at an artifact's name: downloaded, it has to decrypt to the artifact, padding
 // included, and it is never replaced. Its fingerprint is the hash of the
 // downloaded bytes, which an sftp server's own hash has to equal, and it needs
 // the key that opened it.

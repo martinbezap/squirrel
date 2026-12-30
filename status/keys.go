@@ -124,7 +124,7 @@ type Keys struct {
 func EncryptedDestinations(cfg *config.Config) []string {
 	var names []string
 	for name, d := range cfg.Destinations {
-		if d.Encrypted {
+		if d.Encrypted() {
 			names = append(names, name)
 		}
 	}

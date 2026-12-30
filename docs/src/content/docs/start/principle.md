@@ -29,7 +29,7 @@ most one live (non-`superseded`) row per path — enforced by the
 :::note[The principle extends to sync]
 A mirror preserves what a push overwrites under
 `<dest>/<volume>/.squirrel-history/run-<id>/`, a
-[packed](/squirrel/layouts/packed/) destination never rewrites a file. With both,
+[encrypted](/squirrel/layouts/packed/) destination never rewrites a file. With both,
 `squirrel sync` never deletes at a destination even when the local copy is gone.
 
 An [encrypted](/squirrel/layouts/encrypted/) destination is only as retrievable

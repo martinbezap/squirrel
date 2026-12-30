@@ -1,6 +1,6 @@
 ---
 title: Offsite verification
-description: squirrel verify re-checks what squirrel stored — packed objects and packs by their fingerprint, a mirror's copies by size and mtime, and on a local disk by BLAKE3, and asks a machine whether it still holds the files offloaded on its word.
+description: squirrel verify re-checks what squirrel stored — objects and packs by their fingerprint, a mirror's copies by size and mtime, and on a local disk by BLAKE3, and asks a machine whether it still holds the files offloaded on its word.
 ---
 
 A copy that was good when it landed can rot, be changed or disappear.
@@ -15,7 +15,7 @@ squirrel verify archive
 squirrel verify
 ```
 
-With no argument, `verify` covers every [packed](/squirrel/layouts/packed/)
+With no argument, `verify` covers every [encrypted](/squirrel/layouts/packed/)
 destination, every [mirror](/squirrel/layouts/mirror/) and every machine under
 `[nodes]` in config.
 [Kopia](/squirrel/layouts/kopia/) destinations check themselves during sync.
@@ -46,16 +46,16 @@ Leave these files in place.
 
 | Destination | A pass checks |
 |---|---|
-| Packed, `local` | every recorded object and pack, read back in full through BLAKE3 |
-| Packed, `sftp` with a hash command | every recorded object and pack, hashed again by the server |
-| Packed, `sftp` without one | only that every recorded file is still listed, **not what it holds** |
+| Encrypted, `local` | every recorded object and pack, read back in full through BLAKE3 |
+| Encrypted, `sftp` with a hash command | every recorded object and pack, hashed again by the server |
+| Encrypted, `sftp` without one | only that every recorded file is still listed, **not what it holds** |
 | Mirror, `local` | every copy's size and mtime, every unverified copy read back, and a tenth of the stored bytes besides |
 | Mirror, `sftp` | every copy's size and mtime |
 | Machine | that it still holds each file offloaded on its word, by its index and the size and mtime on its disk |
 
 ## Fingerprints
 
-On a packed destination squirrel records a **fingerprint** for every object and
+On an encrypted destination squirrel records a **fingerprint** for every object and
 pack: a hash of the stored file as the destination itself returns it. One per
 pack covers all the files inside it.
 
@@ -82,7 +82,7 @@ verify_every = "168h"    # the agent runs verify on this cadence
 ## Servers without a hash command
 
 Some SFTP servers take files and run nothing. A root path with other characters
-than those above has the same effect. A packed push to such a server succeeds
+than those above has the same effect. A push to an encrypted destination on such a server succeeds
 with a warning, and every fingerprint stays **pending**:
 
 - the durability evidence is recorded as `presence+size`, and
@@ -203,9 +203,9 @@ See [Repairing a lost object or pack](#repairing-a-lost-object-or-pack).
 ### A sync refused a destination
 
 A push refuses when the destination no longer shows the last successful sync: a
-[mirror](/squirrel/layouts/mirror/)'s receipt or a
-[packed](/squirrel/layouts/packed/) destination's placement map is not there, for
-example because an older copy of the root is in its place, or the layout was
+[mirror](/squirrel/layouts/mirror/)'s receipt or an
+[encrypted](/squirrel/layouts/packed/) destination's placement map is not there, for
+example because an older copy of the root is in its place, or the format was
 switched. The root may lack files of any volume, so the refusal takes the
 verified mark off every copy recorded on the destination, in every volume, and
 [offload](/squirrel/guides/offloading/) frees nothing on their strength. On a
@@ -214,7 +214,7 @@ and changes nothing, so the records stay until a sync has refused. Until then
 offload counts them for every file that it still
 [finds there](/squirrel/guides/offloading/#a-required-destination-is-looked-at).
 
-Put the right root and layout back and run `squirrel verify <destination>` once.
+Put the right root and format back and run `squirrel verify <destination>` once.
 A pass checks every copy without a verified mark, so on a `local` disk that one
 reads everything the destination holds. An sftp server that can't compute the
 recorded hash, because it lost `sha256sum`, confirms nothing: restore the
@@ -434,7 +434,7 @@ file and a new one takes its path, if the file was restored and offloaded again
 before a sync wrote it to the mirror, or if its `offload` was killed and the run
 was closed only after the `verify clear-alarm`.
 
-A sync of a [packed](/squirrel/layouts/packed/) destination raises it when the
+A sync of an [encrypted](/squirrel/layouts/packed/) destination raises it when the
 root lacks an object or pack the index records there, also while a file here
 still holds the content, because no sync sends a recorded object or pack again.
 It does so after [`recover` or `db restore`](#the-index-was-recovered-or-restored)
@@ -480,7 +480,7 @@ auditable as the failure that raised it.
 
 ### Clearing the alarm of a lost object or pack
 
-On a packed destination `squirrel verify clear-alarm <destination>` also records
+On an encrypted destination `squirrel verify clear-alarm <destination>` also records
 every lost object and pack it covers, and prints one line for each. From then on:
 
 - each `verify` still names them, as `still lost, and its alarm was cleared

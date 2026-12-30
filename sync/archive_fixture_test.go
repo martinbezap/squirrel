@@ -12,6 +12,7 @@ import (
 
 	"github.com/zeebo/blake3"
 
+	"github.com/mbertschler/squirrel/keys"
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -57,9 +58,39 @@ func (f *nativeContentFixture) mtimeNs(t *testing.T, rel string) int64 {
 	return fi.ModTime().UnixNano()
 }
 
-// atDestination joins parts under the destination root.
+// atDestination is where parts lie under the destination root. A volume's
+// directory and the hex key of an object or a pack are given in the clear.
 func (f *nativeContentFixture) atDestination(parts ...string) string {
-	return filepath.Join(append([]string{f.dst}, parts...)...)
+	out := append([]string{f.dst}, parts...)
+	names := testNames()
+	switch {
+	case len(parts) == 0:
+	case parts[0] == "pics" || parts[0] == "docs":
+		out[1] = names.volumeDir(parts[0])
+	case len(parts) == 2 && len(parts[1]) == 64 && parts[0] == ObjectsDirName:
+		out[2] = names.object(decodedHex(parts[1]))
+	case len(parts) == 2 && len(parts[1]) == 64 && parts[0] == PacksDirName:
+		out[2] = names.pack(decodedHex(parts[1]))
+	}
+	return filepath.Join(out...)
+}
+
+// testNames is how the test key names what it stores.
+func testNames() namer {
+	k, err := keys.Parse([]byte(testKeyText))
+	if err != nil {
+		panic(err)
+	}
+	naming := k.NamingKey()
+	return namer{key: &naming}
+}
+
+func decodedHex(s string) []byte {
+	raw, err := hex.DecodeString(s)
+	if err != nil {
+		panic(err)
+	}
+	return raw
 }
 
 func (f *nativeContentFixture) segmentPath(volume string, runID int64) string {
@@ -68,12 +99,12 @@ func (f *nativeContentFixture) segmentPath(volume string, runID int64) string {
 
 func (f *nativeContentFixture) readSegment(t *testing.T, runID int64) []ManifestEntry {
 	t.Helper()
-	return readJSONLines[ManifestEntry](t, f.segmentPath("pics", runID))
+	return parseJSONLines[ManifestEntry](t, f.decrypted(t, f.segmentPath("pics", runID)))
 }
 
 func (f *nativeContentFixture) readPlacementMap(t *testing.T, runID int64) []PlacementEntry {
 	t.Helper()
-	return readJSONLines[PlacementEntry](t, f.atDestination(PacksDirName, fmt.Sprintf("map-%d", runID)))
+	return parseJSONLines[PlacementEntry](t, f.decrypted(t, f.atDestination(PacksDirName, fmt.Sprintf("map-%d", runID))))
 }
 
 // seedFile writes one file under the destination root, as a push of another
@@ -108,6 +139,11 @@ func readJSONLines[T any](t *testing.T, path string) []T {
 	if err != nil {
 		t.Fatalf("read %s: %v", path, err)
 	}
+	return parseJSONLines[T](t, data)
+}
+
+func parseJSONLines[T any](t *testing.T, data []byte) []T {
+	t.Helper()
 	var out []T
 	for _, line := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
 		if line == "" {
@@ -115,7 +151,7 @@ func readJSONLines[T any](t *testing.T, path string) []T {
 		}
 		var e T
 		if err := json.Unmarshal([]byte(line), &e); err != nil {
-			t.Fatalf("parse line %q of %s: %v", line, path, err)
+			t.Fatalf("parse line %q: %v", line, err)
 		}
 		out = append(out, e)
 	}

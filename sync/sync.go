@@ -59,8 +59,8 @@ const StagingDirName = ".squirrel-staging"
 // ErrRefused marks a preflight safety refusal: a gate that declined to
 // proceed before any transfer began — a missing or mismatched
 // .squirrel-volume marker, a kopia connect that found no repository
-// without --init, or a layout guard protecting a destination whose
-// recorded history belongs to a different layout. Gates wrap it into their
+// without --init, or a guard protecting a destination whose recorded
+// history belongs to another format. Gates wrap it into their
 // error with %w so the run-finalising path records store.RunStatusRefused
 // rather than RunStatusFailed: a refusal is a standing "won't do this"
 // condition, not a mid-flight failure, and the audit trail keeps the two
@@ -117,10 +117,10 @@ type Options struct {
 type Report struct {
 	Volume      string
 	Destination string
-	// Layout is the destination's layout for a push through the shared
-	// planner (config.Layout*), so output renderers can tell a native
-	// mirror from a packed destination; empty for every other push.
-	Layout   string
+	// Format is the destination's format for a push through the shared
+	// planner (config.Format*), so output renderers can tell a mirror from an
+	// encrypted destination; empty for every other push.
+	Format   string
 	RunID    int64
 	Transfer TransferResult
 	Status   string // success / partial / failed
@@ -630,7 +630,7 @@ func Restore(ctx context.Context, s *store.Store, vol *config.Volume, dest *conf
 	}
 	err = restoreInto(ctx, s, vol, opts, &rep, nil, func(run restoreRun) error {
 		defer warnNothingRestored(ctx, s, run.volID, &rep)
-		if dest.Layout == config.LayoutPacked {
+		if dest.Encrypted() {
 			return restoreArchive(ctx, s, vol, dest, run, opts, &rep)
 		}
 		return restoreMirror(ctx, s, vol, dest, run, opts, &rep)

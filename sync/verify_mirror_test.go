@@ -180,7 +180,7 @@ func TestVerifyMirrorGoesOnPastACopyItCannotRead(t *testing.T) {
 // adviceFor is the offload gate's advice for rel.
 func (f *mirrorFixture) adviceFor(t *testing.T, rel string) string {
 	t.Helper()
-	res, err := offload.Offload(context.Background(), f.store, f.src, offload.Options{
+	res, err := offload.Offload(context.Background(), f.store, f.src, offload.Options{KeyRefusal: everyKeyChecked,
 		Name: "pics", Paths: []string{rel}, Require: []string{"usb"}, RequireDests: declared(f.pair.Destination), Looks: looking(declared(f.pair.Destination), f.src), DryRun: true,
 	})
 	if err != nil || len(res.Results) != 1 || len(res.Results[0].Failures) != 1 {
@@ -721,7 +721,7 @@ func TestOffloadNeverCountsALostMirrorCopy(t *testing.T) {
 	}
 	f.passUpToItsOutcome(t)
 
-	res, err := offload.Offload(context.Background(), f.store, f.src, offload.Options{
+	res, err := offload.Offload(context.Background(), f.store, f.src, offload.Options{KeyRefusal: everyKeyChecked,
 		Name: "pics", Paths: []string{"a.txt", "b.txt", "c.txt", "d.txt", "e.txt"}, Require: []string{"usb"}, DryRun: true,
 		RequireDests: declared(f.pair.Destination), Looks: takenAsRecorded(declared(f.pair.Destination)),
 	})

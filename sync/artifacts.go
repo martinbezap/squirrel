@@ -3,7 +3,6 @@ package sync
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -29,8 +28,8 @@ import (
 // hashes the bytes sent, flushed, read back — through BLAKE3 on a local disk,
 // through the server's hash command on sftp — and renamed onto its name, so
 // it lands whole or not at all. Artifacts land a batch at a time, several in
-// flight. On an encrypted destination the bytes sent, hashed and read back
-// are the encrypted ones, and an artifact found at its name is left unsent.
+// flight. The bytes sent, hashed and read back are the encrypted ones, and an
+// artifact found at its name is left unsent.
 type artifactStore struct {
 	*destinationRoot
 
@@ -79,14 +78,13 @@ type artifactPut struct {
 	name, src string
 	size      int64
 	sum       []byte
-	// pad marks a content object, whose size an encrypted destination hides
-	// behind its Padmé size.
+	// pad marks a content object, whose size the destination hides behind its
+	// Padmé size.
 	pad bool
 }
 
 // landed is what the record of a landed artifact holds: the fingerprint the
-// landing confirmed, if any, and the keys its stored file needs, none on a
-// plain destination.
+// landing confirmed, if any, and the keys its stored file needs.
 type landed struct {
 	fingerprint *remoteChecksum
 	keys        []string
@@ -164,7 +162,7 @@ func (a *artifactStore) putAll(ctx context.Context, runID int64, items []artifac
 	for i, it := range items {
 		ls[i] = &artifactLanding{artifactPut: it, staged: stagingName(a.volumeDir(), runID, stagingKey(it.name)), res: &out[i]}
 	}
-	b := artifactBatch{a: a, tr: tr, n: pushConcurrency(a.dest)}
+	b := artifactBatch{a: a, tr: tr.(sealedTransport), n: pushConcurrency(a.dest)}
 	b.each(ctx, ls, b.stage)
 	if b.flush(ctx, ls, "flush the staged artifacts") {
 		b.each(ctx, ls, b.confirmStaged)
@@ -180,7 +178,7 @@ func (a *artifactStore) putAll(ctx context.Context, runID int64, items []artifac
 // artifactBatch runs the steps of putAll over one batch.
 type artifactBatch struct {
 	a       *artifactStore
-	tr      transport
+	tr      sealedTransport
 	n       int
 	stalled atomic.Bool
 }
@@ -248,19 +246,17 @@ func foundDirs(ls []*artifactLanding) []string {
 	return dirs
 }
 
-// stage streams an artifact into staging. An encrypted destination is asked
-// for the name first: a file there is confirmed by downloading it, so
-// nothing is sent beside it.
+// stage streams an artifact into staging. The destination is asked for the
+// name first: a file there is confirmed by downloading it, so nothing is sent
+// beside it.
 func (b *artifactBatch) stage(ctx context.Context, l *artifactLanding) error {
-	if _, encrypted := b.tr.(sealedTransport); encrypted {
-		there, err := present(ctx, b.tr, l.name)
-		if err != nil {
-			return fmt.Errorf("look for %s: %w", l.name, err)
-		}
-		if there {
-			l.found = true
-			return nil
-		}
+	there, err := present(ctx, b.tr, l.name)
+	if err != nil {
+		return fmt.Errorf("look for %s: %w", l.name, err)
+	}
+	if there {
+		l.found = true
+		return nil
 	}
 	stored, err := b.a.stage(ctx, b.tr, l.staged, l.artifactPut)
 	l.stored = stored
@@ -271,11 +267,9 @@ func (b *artifactBatch) confirmStaged(ctx context.Context, l *artifactLanding) e
 	if l.found {
 		return nil
 	}
-	fingerprint, err := b.a.confirm(ctx, b.tr, l.staged, l.stored, true)
+	fingerprint, err := b.a.confirm(ctx, b.tr, l.staged, l.stored)
 	l.res.fingerprint = fingerprint
-	if sealed, encrypted := b.tr.(sealedTransport); encrypted {
-		l.res.keys = sealed.keys.SealingKeys()
-	}
+	l.res.keys = b.tr.keys.SealingKeys()
 	return err
 }
 
@@ -290,24 +284,13 @@ func (b *artifactBatch) rename(ctx context.Context, l *artifactLanding) error {
 		l.found = true
 	}
 	var err error
-	l.res.landed, err = b.adopt(ctx, l)
+	l.res.landed, err = b.a.adoptSealed(ctx, b.tr, l.artifactPut)
 	return err
-}
-
-// adopt confirms the file at an artifact's name. A plain one has to be the
-// bytes just sent; an encrypted one differs from anything sent, and has to
-// decrypt to the artifact.
-func (b *artifactBatch) adopt(ctx context.Context, l *artifactLanding) (landed, error) {
-	if sealed, encrypted := b.tr.(sealedTransport); encrypted {
-		return b.a.adoptSealed(ctx, sealed, l.artifactPut)
-	}
-	fingerprint, err := b.a.confirm(ctx, b.tr, l.name, l.stored, false)
-	return landed{fingerprint: fingerprint}, err
 }
 
 // stage sends the artifact to staged, checks that the source still hashes to
 // the artifact's sum, and returns what the destination should store.
-func (a *artifactStore) stage(ctx context.Context, tr transport, staged string, it artifactPut) (storedBytes, error) {
+func (a *artifactStore) stage(ctx context.Context, tr sealedTransport, staged string, it artifactPut) (storedBytes, error) {
 	f, err := os.Open(it.src)
 	if err != nil {
 		return storedBytes{}, fmt.Errorf("open %s: %w", it.src, err)
@@ -315,7 +298,7 @@ func (a *artifactStore) stage(ctx context.Context, tr transport, staged string, 
 	defer f.Close()
 	b3 := blake3.New()
 	counted := &countWriter{w: b3}
-	stored, err := send(ctx, tr, staged, io.TeeReader(f, counted), it, !readsBack(a.dest))
+	stored, err := send(ctx, tr, staged, io.TeeReader(f, counted), it)
 	if err != nil {
 		return storedBytes{}, fmt.Errorf("stage %s: %w", staged, err)
 	}
@@ -332,36 +315,21 @@ func (a *artifactStore) stage(ctx context.Context, tr transport, staged string, 
 	return stored, nil
 }
 
-// send puts the artifact read from src at name and returns what the
-// destination should store: src itself on a plain destination, and on an
-// encrypted one its encrypted form, padded first for a content object.
-func send(ctx context.Context, tr transport, name string, src io.Reader, it artifactPut, serverHashes bool) (storedBytes, error) {
-	if sealed, encrypted := tr.(sealedTransport); encrypted {
-		if it.pad {
-			src = io.MultiReader(src, io.LimitReader(zeroReader{}, paddedSize(it.size)-it.size))
-		}
-		return sealed.putSealed(ctx, name, src, time.Now())
+// send puts the artifact read from src at name, padded first for a content
+// object, and returns what the destination should store.
+func send(ctx context.Context, tr sealedTransport, name string, src io.Reader, it artifactPut) (storedBytes, error) {
+	if it.pad {
+		src = io.MultiReader(src, io.LimitReader(zeroReader{}, paddedSize(it.size)-it.size))
 	}
-	var server hash.Hash
-	if serverHashes {
-		server = sha256.New()
-		src = io.TeeReader(src, server)
-	}
-	if err := tr.Put(ctx, name, src, time.Now()); err != nil {
-		return storedBytes{}, err
-	}
-	return storedBytes{size: it.size, blake3: it.sum, serverHash: hexSum(server)}, nil
+	return tr.putSealed(ctx, name, src, time.Now())
 }
 
-// confirm checks that name stores the bytes wanted — read back through
-// BLAKE3 on a local disk, hashed by the server's command on sftp — and
-// returns the fingerprint that earns. An sftp server without the command
-// confirms nothing and fingerprints nothing: a staged artifact is committed
-// with its fingerprint pending; one already at its name on a plain
-// destination — a crash between its landing and its record, or an earlier
-// failed run's orphan — is downloaded and hashed instead, because squirrel
-// never replaces it.
-func (a *artifactStore) confirm(ctx context.Context, tr transport, name string, want storedBytes, staged bool) (*remoteChecksum, error) {
+// confirm checks that the staged file at name stores the bytes wanted — read
+// back through BLAKE3 on a local disk, hashed by the server's command on sftp —
+// and returns the fingerprint that earns. An sftp server without the command
+// confirms nothing and fingerprints nothing: the artifact is committed with its
+// fingerprint pending.
+func (a *artifactStore) confirm(ctx context.Context, tr sealedTransport, name string, want storedBytes) (*remoteChecksum, error) {
 	stored := storedView(tr)
 	if !readsBack(a.dest) {
 		cs, err := stored.ServerHash(ctx, name)
@@ -374,9 +342,7 @@ func (a *artifactStore) confirm(ctx context.Context, tr transport, name string, 
 			return nil, fmt.Errorf("hash %s on the server: %w", name, err)
 		}
 		a.noteNoServerHash(err)
-		if staged {
-			return nil, nil
-		}
+		return nil, nil
 	}
 	got, err := readBack(ctx, stored, name)
 	if err != nil {
@@ -384,9 +350,6 @@ func (a *artifactStore) confirm(ctx context.Context, tr transport, name string, 
 	}
 	if !bytes.Equal(got, want.blake3) {
 		return nil, fmt.Errorf("%w: %s hashes to %s, sent %s — squirrel never replaces it; inspect it", errReadBackMismatch, name, hex.EncodeToString(got), hex.EncodeToString(want.blake3))
-	}
-	if !readsBack(a.dest) {
-		return nil, nil
 	}
 	return &remoteChecksum{Algo: store.ChecksumAlgoBlake3, Value: hex.EncodeToString(got)}, nil
 }

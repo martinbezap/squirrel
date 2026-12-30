@@ -278,7 +278,7 @@ func (s *sftpTestServer) knownHosts(t *testing.T, keys ...ssh.PublicKey) string 
 func (s *sftpTestServer) destination(t *testing.T, root string) *config.Destination {
 	t.Helper()
 	host, port, _ := net.SplitHostPort(s.addr)
-	return &config.Destination{Name: "box", Type: "sftp", Root: root, Layout: config.LayoutMirror, Params: map[string]string{
+	return &config.Destination{Name: "box", Type: "sftp", Root: root, Format: config.FormatMirror, Params: map[string]string{
 		"host": host, "port": port, "user": "u", "password": "p",
 		"known_hosts_file": s.knownHosts(t, s.hostKeys[0].PublicKey()),
 	}}

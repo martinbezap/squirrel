@@ -221,7 +221,7 @@ func contentSetups() []contentSetup {
 			plain := func(t *testing.T) *nativeContentFixture { return setupNativeContentFixture(t, b, threshold) }
 			out = append(out,
 				contentSetup{b.name + "/" + threshold, plain},
-				contentSetup{b.name + "/" + threshold + "/encrypted", func(t *testing.T) *nativeContentFixture { return plain(t).encrypt(t) }})
+				contentSetup{b.name + "/" + threshold + "/encrypted", func(t *testing.T) *nativeContentFixture { return plain(t).emptyRoot(t) }})
 		}
 	}
 	return out

@@ -103,7 +103,7 @@ func TestCancelledMirrorPushEndsAborted(t *testing.T) {
 }
 
 func TestCancelledPackedPushEndsAborted(t *testing.T) {
-	v := setupTwoVolumes(t, config.LayoutPacked)
+	v := setupTwoVolumes(t, config.FormatEncrypted)
 	h, err := HandlerFor(v.store, nil, Pair{Volume: v.vols["pics"], Destination: v.dest})
 	if err != nil {
 		t.Fatalf("HandlerFor: %v", err)

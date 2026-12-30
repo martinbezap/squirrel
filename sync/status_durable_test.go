@@ -31,6 +31,8 @@ func TestDurableCountsFilesFromAnotherMachine(t *testing.T) {
 		Volumes:      map[string]*config.Volume{"pics": p.nasVol},
 		Destinations: map[string]*config.Destination{"offsite": p.offsite},
 	}
+	writeTestKey(t, cfg.Path)
+	recordKitCheck(t, p.nas, []byte(testKeyText))
 	p.lapAdds(t, "a.txt", "a photo")
 	if got := durableOn(t, p.nas, cfg); got != "no" {
 		t.Errorf("before the hub's push DURABLE = %q, want no", got)

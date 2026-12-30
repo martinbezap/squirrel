@@ -1,24 +1,24 @@
 ---
-title: Packed
-description: An append-only layout that stores large files one object per content hash and bundles small files into immutable tar.zst packs.
+title: Packs and objects
+description: How an encrypted destination stores files, with large files one object per content and small files bundled into immutable packs.
 ---
 
-By default a destination [mirrors](/squirrel/layouts/mirror/) the volume's tree.
-A `local` or `sftp` destination can instead use the **packed** layout: an
-append-only store that names content by hash and never rewrites or moves it.
-Large files land as one object each. Small files are bundled into a few
-big archives, which spares the destination a great many small writes.
+A `local` or `sftp` destination with `format = "encrypted"` is an append-only
+store that names content by hash and never rewrites or moves it. Large files
+land as one object each. Small files are bundled into a few big archives, the
+**packs**, which spares the destination a great many small writes. Everything is
+encrypted before it arrives: [Encryption](/squirrel/layouts/encrypted/) covers
+the key.
 
 ```toml
 [destinations.archive]
-type      = "sftp"
-host      = "archive.example"
-user      = "backup"
-root      = "/data"
-encrypted = false
-layout    = "packed"
+type   = "sftp"
+host   = "archive.example"
+user   = "backup"
+root   = "/data"
+format = "encrypted"
 
-pack_size      = "128MiB" # target size of one pack before it is closed
+pack_size = "128MiB" # target size of one pack before it is closed
 ```
 
 Without it, `pack_size` is 128 MiB. Files under 4 MiB are packed, and every
@@ -29,22 +29,21 @@ level 3.
 
 ```
 <dest.root>/
-  objects/<blake3>          # one large file's raw bytes, shared by all volumes
-  packs/<pack-key>          # a tar.zst archive of small files
+  objects/<name>            # one large file, shared by all volumes
+  packs/<name>              # a tar.zst archive of small files
   packs/map-<run>           # which pack holds the files run <run> lists
-  pictures/index/run-<run>  # what run <run> changed in the volume "pictures"
+  <volume>/index/run-<run>  # what run <run> changed in one volume
 ```
 
-These are the names with `encrypted = false`. With `encrypted = true` every file
-is encrypted, and keyed hashes name the objects, the packs and the volume's
-directory, showing no content hash and no volume name. See
-[Encryption](/squirrel/layouts/encrypted/).
+Every file is encrypted. The names of the objects, the packs and the volume's
+directory are keyed hashes, which show no content hash and no volume name.
 
-- **`objects/<blake3>`** — each content is stored **once** per destination,
+- **`objects/<name>`** — each content is stored **once** per destination,
   however many paths or volumes share it. A rename or a reorganisation changes
   only the path mapping: nothing is uploaded again.
-- **`packs/<pack-key>`** — small files, sorted by hash into a tar archive and
-  compressed with zstd. The name is the BLAKE3 of the compressed bytes. Content
+- **`packs/<name>`** — small files, sorted by hash into a tar archive,
+  compressed with zstd and encrypted. The name is the keyed hash of the BLAKE3
+  of the compressed bytes. Content
   the destination already holds is not packed again.
 - **`packs/map-<run>`** — the run's [placement map](/squirrel/reference/formats/#placement-map-format):
   which pack holds each content the run names, and each one in a pack that an
@@ -136,7 +135,7 @@ hash command added later does not fingerprint those files. See
 
 ## One machine pushes a volume
 
-One machine pushes each volume to a packed destination. Two would mix their run
+One machine pushes each volume to an encrypted destination. Two would mix their run
 numbers in the volume and rotate each other's index snapshots away. The volume's
 `.squirrel-volume` marker names the node that wrote it, and a push from an index
 of another node is refused, with `--init` too. A marker without a node name
@@ -157,15 +156,15 @@ setting later does not rename it.
 
 ## Using it
 
-- **Choose the layout when the destination is first used.** A mirrored
-  destination can't be switched to packed, or back, in place: declare a new
-  destination with a root of its own, or reset this one first and only then point
-  it at a fresh root. A push that finds the other layout's history
+- **Choose the format when the destination is first used.** A mirror can't be
+  switched to `encrypted`, or back, in place: declare a new destination with a
+  root of its own, or reset this one first and only then point it at a fresh
+  root. A push that finds the other format's history
   [refuses](/squirrel/guides/verification/#a-sync-refused-a-destination).
 - **`--dry-run` previews the push:** the objects it would upload and their bytes,
   and how many files it would bundle into about how many packs. It writes
   nothing.
-- **[`squirrel restore`](/squirrel/guides/restore/#packed-destinations)** finds
+- **[`squirrel restore`](/squirrel/guides/restore/#encrypted-destinations)** finds
   each path's content in the local index, fetches each pack once for all the
   files it needs from it, and checks every file against its BLAKE3 before writing
   it.
@@ -173,5 +172,5 @@ setting later does not rename it.
   recorded object and pack.
 - **Without squirrel,** the
   [formats](/squirrel/reference/formats/#disaster-recovery-without-squirrel) are
-  simple enough to recover files with standard tools. An encrypted destination
-  has [its own steps](/squirrel/layouts/encrypted/#getting-files-back-without-squirrel).
+  and your recovery kit are enough to get files back with standard tools, by
+  [these steps](/squirrel/layouts/encrypted/#getting-files-back-without-squirrel).

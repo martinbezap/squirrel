@@ -530,7 +530,10 @@ func recoverable(t *testing.T, layout string) *laptopAndHub {
 		t.Fatal(err)
 	}
 	m.configure(`sync_to = ["backup", "hub"]`,
-		fmt.Sprintf("[destinations.backup]\ntype = \"local\"\nlayout = %q\nroot = %q\n", layout, dest))
+		fmt.Sprintf("[destinations.backup]\ntype = \"local\"\nformat = %q\nroot = %q\n", layout, dest))
+	if layout == config.FormatEncrypted {
+		writeTestKey(t, m.lapCfg)
+	}
 	writeTree(t, m.pics, map[string]string{"a.txt": "version one"})
 	m.lap("index", "pics")
 	m.lap("sync", "pics", "--init")
@@ -548,7 +551,7 @@ func (m *laptopAndHub) loseTheLaptop() {
 // gives the newer version and the file the recovered index has never heard of,
 // and the first sync to each target works and leaves nothing older on the hub.
 func TestCLISyncAfterARecoveryFromAnOlderCopy(t *testing.T) {
-	for _, layout := range []string{"mirror", "packed"} {
+	for _, layout := range []string{"mirror", "encrypted"} {
 		t.Run(layout, func(t *testing.T) {
 			m := recoverable(t, layout)
 			m.lap("sync", "pics", "--to", "backup")
@@ -604,7 +607,7 @@ func TestCLIRestoreAfterARecoveryFromACopyMadeBeforeTheFirstSyncToTheHubWarns(t 
 }
 
 func TestCLIPackedPushAfterAnOlderSnapshot(t *testing.T) {
-	m := recoverable(t, "packed")
+	m := recoverable(t, "encrypted")
 	older := newestSnapshot(t, filepath.Join(m.root, "dest"))
 	for i := range 6 {
 		writeTree(t, m.pics, map[string]string{fmt.Sprintf("later-%d.txt", i): fmt.Sprintf("file %d", i)})
@@ -643,7 +646,7 @@ func TestCLIRestoreFromWhichMachine(t *testing.T) {
 	m := newLaptopAndHub(t)
 	m.syncAndFree(map[string]string{"a.txt": "alpha"})
 	dest := t.TempDir()
-	destination := fmt.Sprintf("[destinations.disk]\ntype = \"local\"\nroot = %q\n", dest)
+	destination := fmt.Sprintf("[destinations.disk]\ntype = \"local\"\nformat = \"mirror\"\nroot = %q\n", dest)
 
 	m.configure(`sync_to = ["disk", "hub"]`, destination)
 	out, _ := m.lapErr("restore", "pics", "--in-place")

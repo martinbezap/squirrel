@@ -313,7 +313,7 @@ func (ar *archiveRestore) restoreObject(ctx context.Context, rep *Report, c rest
 		ar.countContent(rep, c)
 		return
 	}
-	tmp, err := ar.fetch(ctx, objectName(ar.names, c.blake3), ar.objectLimit(c))
+	tmp, err := ar.fetch(ctx, objectName(ar.names, c.blake3), c.size)
 	defer func() { _ = os.Remove(tmp) }()
 	if err != nil {
 		recordRestoreFailure(rep, c.firstPath(), err)
@@ -329,16 +329,6 @@ func (ar *archiveRestore) restoreObject(ctx context.Context, rep *Report, c rest
 		return
 	}
 	ar.place(ctx, rep, tmp, c)
-}
-
-// objectLimit is how much of c's object holds its content. An encrypted
-// destination pads an object, and damage past the encrypted chunk the
-// content ends in leaves the content whole.
-func (ar *archiveRestore) objectLimit(c restoreContent) int64 {
-	if ar.dest.Encrypted {
-		return c.size
-	}
-	return -1
 }
 
 // restorePack fetches one pack once and extracts every requested member

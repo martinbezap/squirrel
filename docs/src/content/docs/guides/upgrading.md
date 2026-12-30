@@ -21,6 +21,45 @@ a bare `~` is your home), then run `squirrel verify` and `squirrel sync`.
 | `zstd_level` of a destination | packs are compressed at level 3 |
 | `hash_algo` of a destination | an sftp server checks encrypted files with `sha256sum`. Files an older version fingerprinted with `md5`, `sha1` or `blake3` count as before, but `verify` can't confirm them again and leaves them `unchecked` |
 
+## `format` in place of `layout` and `encrypted`
+
+Every `local` and `sftp` destination now names one
+[`format`](/squirrel/configuration/destinations/#format). Keep the `root`, and
+write:
+
+| The destination had | Write |
+|---|---|
+| no `layout` or `layout = "mirror"`, with no `encrypted` or `encrypted = false` | `format = "mirror"` |
+| `layout = "packed"` and `encrypted = true` | `format = "encrypted"` |
+| `layout = "packed"` without encryption | see [below](#a-packed-destination-that-isnt-encrypted) |
+| `type = "kopia"` | nothing: a kopia destination takes no `format` |
+
+A mirror and an encrypted destination stay as they are: nothing is uploaded
+again, and what `offload` trusted there it still trusts.
+
+## A packed destination that isn't encrypted
+
+This version neither reads nor writes it. It refuses a root that holds packed
+files that aren't encrypted, and changes nothing there. Move off it in this
+order, and do step 1 with the version you have been using:
+
+1. Bring back the files you offloaded to it, for each folder that syncs there:
+
+   ```sh
+   squirrel index <folder>
+   squirrel restore <folder> --from <name> --in-place
+   squirrel index <folder>
+   ```
+
+2. Install this version. In the config, take the destination out, also from
+   `sync_to` and `offload_requires`. Declare a new one under a **new name**, with
+   an empty folder of its own and a `format`, and put it where the old one was.
+3. `squirrel sync <folder> --to <new name> --init`, then
+   `squirrel verify <new name>`.
+4. Once `status` is green and a test restore worked, delete the old folder.
+
+Without the older version, [take the files out by hand](#reading-a-packed-folder-by-hand).
+
 ## From a squirrel that used rclone
 
 The rest of this page is for a squirrel from before 24 December 2026, the day
@@ -57,9 +96,10 @@ machine, read [that section](#with-more-than-one-machine) first.
    files it names on another disk. This version copies the old index to
    `backups/` next to it, as `pre-migration-…`, before it changes it.
 
-3. **With a destination of type `s3`, `b2` or `gcs`, or with a `crypt` block:**
-   this version can't read it. If you offloaded files, bring them back now, with the
-   old program, for each folder that syncs there:
+3. **With a destination of type `s3`, `b2` or `gcs`, with a `crypt` block, or in
+   the `packed` or `content-addressed` layout:** this version can't read it. If
+   you offloaded files, bring them back now, with the old program, for each folder
+   that syncs there:
 
    ```sh
    squirrel index <folder>
@@ -75,8 +115,7 @@ machine, read [that section](#with-more-than-one-machine) first.
    rclone --config ~/.squirrel/rclone.conf copy <name>-crypt: <new folder>   # with a crypt block
    ```
 
-   In step 4, declare that folder under the same name, with `type = "local"` and
-   `layout = "packed"`.
+   Then [take the files out of that copy by hand](#reading-a-packed-folder-by-hand).
 
 4. **[Install this version](/squirrel/start/install/)** and change the config
    until
@@ -86,10 +125,9 @@ machine, read [that section](#with-more-than-one-machine) first.
 
    | The config has | Change it to |
    |---|---|
-   | an `sftp` destination without `encrypted` | add `encrypted = false` |
+   | a mirror, with or without `layout = "mirror"` or `encrypted = false` | `format = "mirror"` in their place |
    | `hash_algo` | remove it |
-   | `layout = "content-addressed"` | `layout = "packed"`, same `root` |
-   | a `crypt` block, or type `s3`, `b2` or `gcs` | take the destination out, also from `sync_to` and `offload_requires`, unless it is now the copy from step 3 |
+   | a `crypt` block, type `s3`, `b2` or `gcs`, or `layout = "packed"` or `"content-addressed"` | take the destination out, also from `sync_to` and `offload_requires` |
    | `path` in a `[nodes.…]` block | remove it |
    | a kopia or `sftp` mirror destination in `offload_requires` | take it out of that list; it stays in `sync_to` |
 
@@ -115,7 +153,7 @@ machine, read [that section](#with-more-than-one-machine) first.
 
 6. **Give each mirror an empty folder.** Point its `root` at a new one, or
    rename the old folder and make an empty one in its place, on an `sftp` server
-   too. Delete nothing yet. Leave `packed` and kopia destinations as they are.
+   too. Delete nothing yet. Leave kopia destinations as they are.
 
 7. **Index and sync:**
 
@@ -141,8 +179,7 @@ machine, read [that section](#with-more-than-one-machine) first.
    computer again: once `status` is green, free that room with
    [`squirrel offload`](/squirrel/guides/offloading/). When the test restores
    worked and you no longer need the old versions and deleted files, delete the
-   old mirror folders. A store that is now `packed` is still in use: delete
-   nothing in it.
+   old mirror folders.
 
 ## With more than one machine
 
@@ -161,3 +198,24 @@ last sync copied, so newer files are gone and later changes are lost.
 It needs the config from step 4. `squirrel config check` reports each folder as
 missing until `recover` has filled it, which is expected. Then go on with step 5,
 not with the `verify` and `sync` that the plan of `recover` names.
+
+## Reading a packed folder by hand
+
+This is for files that older versions stored in the clear, in the `packed` or
+`content-addressed` layout. You need the folder's files, `zstd` and `tar`. To
+recover one file:
+
+1. **Replay** the volume's `<volume>/index/run-*` files, in run order, to resolve
+   a path to its `blake3`: each line is a
+   [path change](/squirrel/reference/formats/#manifest-segment-format).
+2. **Locate** that hash in the newest `packs/map-*` that lists it (the highest run
+   number) to get its `pack`. A hash that no map lists is an object of its own:
+   the file is `objects/<blake3>`, byte for byte, and you are done. The same
+   holds when the pack a map names is gone.
+3. **Extract** it from the pack, where it is named by its hash:
+
+   ```sh
+   zstd -dc packs/<pack> | tar -xO <blake3> > recovered
+   ```
+
+`b3sum recovered` prints `<blake3>` when the file is right.

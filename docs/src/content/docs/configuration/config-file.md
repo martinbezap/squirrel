@@ -24,20 +24,20 @@ path    = "~/Documents"
 sync_to = ["nas"]
 
 [destinations.nas]
-type = "local"
-root = "/mnt/nas/squirrel"
+type   = "local"
+root   = "/mnt/nas/squirrel"
+format = "mirror"
 
 [destinations.offsite]
 type      = "sftp"
 host      = "offsite.example"
 user      = "backup"
 root      = "/data/squirrel"
-encrypted = false          # or true, see Encryption
-layout    = "packed"
+format    = "encrypted"
 ```
 
-Every `sftp` destination says whether squirrel
-[encrypts](/squirrel/layouts/encrypted/) it.
+Every `local` and `sftp` destination names its
+[`format`](/squirrel/configuration/destinations/#format).
 
 ## The database
 

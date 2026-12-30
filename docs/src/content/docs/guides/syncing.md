@@ -23,9 +23,9 @@ landed:
 
 | Destination | After the transfer | Can free space through offload |
 |---|---|---|
-| `local`, mirror or packed | read back through BLAKE3 | yes |
-| `sftp`, packed, server with a hash command | the server's hash matches the bytes sent | yes |
-| `sftp`, packed, server without one | size | no |
+| `local`, mirror or encrypted | read back through BLAKE3 | yes |
+| `sftp`, encrypted, server with a hash command | the server's hash matches the bytes sent | yes |
+| `sftp`, encrypted, server without one | size | no |
 | `sftp`, mirror | size and mtime | no |
 | `kopia` | `kopia snapshot verify` | no |
 
@@ -35,7 +35,7 @@ between machines, where both ends hash every byte.
 
 Sync never deletes at a destination: files removed locally remain there. The
 exception is a [kopia destination](/squirrel/layouts/kopia/), where kopia deletes
-old snapshots by its own rules. A mirror or packed destination keeps
+old snapshots by its own rules. A mirror or encrypted destination keeps
 [no permissions, empty folders or links](/squirrel/start/hub-and-laptop/#what-a-copy-doesnt-keep).
 
 ## Flags
@@ -65,11 +65,11 @@ squirrel sync pictures --to nas          # every time after
   marker and refuses if it is missing (a missing marker after the fact almost
   always means the root is wrong — an unmounted disk, a typo, or the wrong
   server). A marker that names a *different* volume is always refused, with or
-  without `--init`. A packed destination also refuses a marker that names another
-  node (see [packed](/squirrel/layouts/packed/#one-machine-pushes-a-volume)). A mirror also refuses a volume's first push, `--init` or not,
+  without `--init`. An encrypted destination also refuses a marker that names another
+  node (see [one machine per volume](/squirrel/layouts/packed/#one-machine-pushes-a-volume)). A mirror also refuses a volume's first push, `--init` or not,
   onto a volume directory that already holds files squirrel has no record of
   writing (see [mirror](/squirrel/layouts/mirror/#how-a-mirror-is-written)). The
-  marker sits at the volume root in both layouts, and is filtered out of every
+  marker sits at the volume root in both formats, and is filtered out of every
   transfer, comparison, and restore.
 - **`kopia`** — permits `kopia repository create` when connecting finds no
   repository.

@@ -175,7 +175,7 @@ func (h holders) machine(node, run int64, row store.FileRow) bool {
 func (h holders) destination(contentID int64) (bool, []KeyRefused) {
 	var refused []KeyRefused
 	for _, name := range h.destinations {
-		records := judgeRecords(h.proofs[name][contentID], h.opts.Destinations[name].Encrypted, h.opts.KeyRefusal)
+		records := judgeRecords(h.proofs[name][contentID], h.opts.Destinations[name].Encrypted(), h.opts.KeyRefusal)
 		if records.counts {
 			return true, nil
 		}
