@@ -41,7 +41,7 @@ func (f *nodeFetch) bringLater(file peerFile) error {
 			return staysError{errListedSince}
 		}
 		if archived && errors.Is(answer, errNoGoodCopy) {
-			return staysError{fmt.Errorf("the file here stays: %w", answer)}
+			return staysError{fmt.Errorf("the file here stays: %w. If it was changed on %s itself, rename it there and run `squirrel index %s`", answer, f.node.Name, f.vol.Name)}
 		}
 		if archived && answer != nil {
 			return answer

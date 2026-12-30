@@ -87,9 +87,17 @@ its own disk, the hub has lost the original there, and no sync brings it back:
   one. Where you removed it, the changed one comes, though `squirrel index` said that the
   sync brings the original back.
 - A new machine takes the changed version.
-- To end this, give the changed file another name on the hub and run `squirrel index`
-  there. The next sync of a machine with the original puts it back on the hub, and every
-  machine gets the changed version under its new name.
+
+To end this, give the changed file another name on the hub and index there. For `cat.jpg`
+in the volume `pictures`, run this on the hub:
+
+```sh
+mv -n ~/pictures/cat.jpg ~/pictures/"cat changed on the hub.jpg" && squirrel index pictures
+```
+
+The next sync of a laptop which still has the original puts it back on the hub under
+`cat.jpg`. Every laptop then gets both versions at its next sync, the changed one under its
+new name.
 
 The same happens where the hub's history copy of a replaced original is damaged. There,
 give your own copy of the original another name.
