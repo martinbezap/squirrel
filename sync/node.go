@@ -53,7 +53,7 @@ func SyncNode(ctx context.Context, s *store.Store, vol *config.Volume, node *con
 		return rep, fmt.Errorf("volume marker at %s: %w — see that its disk is mounted; `squirrel index %s` writes a lost marker back", vol.Path, err, vol.Name)
 	}
 	err = runNodeSession(ctx, s, vol, volID, node, opts, &rep)
-	listFetched(ctx, s, vol, &rep)
+	listFetched(ctx, s, vol, volID, &rep)
 	if !opts.DryRun {
 		rep.Verification = peerVerification(&rep)
 	}

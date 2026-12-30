@@ -108,6 +108,24 @@ func TestASyncSaysWhatItCouldNotList(t *testing.T) {
 	}
 }
 
+// TestAnUnreadableFileKeepsNoneUnlisted: an index run that can't read some other
+// file lists the fetched ones all the same, and the sync has nothing to say.
+func TestAnUnreadableFileKeepsNoneUnlisted(t *testing.T) {
+	f := newFleet(t)
+	laptop := newMachine(t, f, "laptop")
+	f.hub.adds(t, "dog.jpg", "a dog")
+	laptop.write(t, "locked.txt", "mine")
+	if err := os.Chmod(laptop.path("locked.txt"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if rep := laptop.sync(t, Options{}); len(rep.Fetch.Taken) != 1 || rep.Fetch.Unlisted != "" {
+		t.Errorf("fetch = %+v, want dog.jpg taken and listed", rep.Fetch)
+	}
+	if rows, err := laptop.store.ListHistoryByPath(context.Background(), laptop.volumeID(t), "dog.jpg"); err != nil || len(rows) != 1 {
+		t.Errorf("rows of dog.jpg = %+v, %v", rows, err)
+	}
+}
+
 func TestAFetchedFileKeepsItsTime(t *testing.T) {
 	f := newFleet(t)
 	laptop, desktop := newMachine(t, f, "laptop"), newMachine(t, f, "desktop")
@@ -742,6 +760,34 @@ func TestAnOldCopyLeavesTheNewerEdit(t *testing.T) {
 
 	desktop.write(t, "report.txt", "final, edited")
 	desktop.syncs(t)
+}
+
+// TestAnEditThatKeepsTheTimeIsNewer: files with a fixed time, such as those of a
+// package, get a newer version under the time of the old one. The machine with
+// the old copy is behind.
+func TestAnEditThatKeepsTheTimeIsNewer(t *testing.T) {
+	f := newFleet(t)
+	laptop, desktop := newMachine(t, f, "laptop"), newMachine(t, f, "desktop")
+	fixed := time.Date(1985, 10, 26, 8, 15, 0, 0, time.UTC)
+	writes := func(body string) {
+		laptop.write(t, "package.json", body)
+		if err := os.Chtimes(laptop.path("package.json"), fixed, fixed); err != nil {
+			t.Fatal(err)
+		}
+		laptop.syncs(t)
+	}
+	writes("version 9")
+	desktop.syncs(t)
+	writes("version 10")
+
+	rep := desktop.sync(t, Options{})
+
+	if !slices.Equal(rep.NodeBehind, []string{"package.json"}) || len(rep.NodeConflicts) != 0 {
+		t.Errorf("behind = %q, conflicts = %+v, want package.json behind", rep.NodeBehind, rep.NodeConflicts)
+	}
+	if got, err := os.ReadFile(f.hub.path("package.json")); err != nil || string(got) != "version 10" {
+		t.Errorf("the hub's file = %q, %v, want the newer version", got, err)
+	}
 }
 
 // TestAnOldCopyMovesNothingOutOfItsWay: what took the place of a file since, a

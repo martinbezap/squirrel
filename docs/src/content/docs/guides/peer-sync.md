@@ -39,12 +39,17 @@ once each has synced and the first has synced again, both have both.
 - **Only new files travel this way.** An edit on one machine reaches the hub at
   most, and a deletion not even that. So edit a file on the machine it came from: an
   edit made elsewhere becomes a [conflict](#conflicts-and-the-contested-freeze) on the
-  hub. A file which this machine had, and
-  deleted or offloaded, doesn't come back. A file which another machine sent and
-  later deleted is still on the hub, so it arrives here as a new one.
-- A fetched file is like one you copied in by hand. The fetch writes nothing into
-  the index: the next index run lists the file, the push after that covers it, and
-  only then can [`offload`](/squirrel/guides/offloading/) free it.
+  hub. A file which this machine's index has listed, and which you
+  deleted, renamed or offloaded since, doesn't come back at its old name. A file
+  which another machine sent and later deleted is still on the hub, so it arrives
+  here as a new one.
+- A fetched file is like one you copied in by hand. Once the push has ended, the sync
+  indexes the folder, as `squirrel index --shallow` does, and lists the new files. The
+  next push covers them, and only then can [`offload`](/squirrel/guides/offloading/)
+  free them. Where that index run fails, the report says `not listed yet` and why. A
+  fetched file that you delete before it is listed comes back with the next sync. The
+  same goes for a sync that is killed before it lists its files.
+- A file named `.DS_Store`, in which a Mac keeps how it shows a folder, is not fetched.
 - The fetch replaces and removes nothing. Where the name is taken, also in other
   upper and lower case, or a link or a file stands where a folder is needed, the
   hub's file stays there and the report says so as `left on <node>`. So does a file
@@ -52,8 +57,10 @@ once each has synced and the first has synced again, both have both.
 - Every file is checked against its hash before it gets its name. One that fails is
   reported as `not fetched`, the run ends **partial**, the push goes on, and the
   next sync tries again.
-- While an index run, an offload, a restore or a received sync works on the folder
-  here, the fetch is skipped with a line that says so.
+- You can index the folder while a fetch runs. A fetch waits up to five minutes for an
+  index run or a received sync to end. After that, and at once where an offload, a
+  restore or another fetch works on the folder, it stops with a line that says so, the
+  push goes on, and the next sync fetches the rest.
 
 A fetch reads the node's index, so a file saved there by hand comes after an index
 run there. The [agent](/squirrel/guides/agent/) logs how many files a sync `fetched`,
@@ -64,16 +71,24 @@ and why one ended partial as `scheduler.incomplete`.
 When another machine edited a file and this one still has the version from before,
 its push leaves the hub's file alone. The report names the file as `behind`, and the
 run ends **partial** on both machines. It does so at every sync until the two are the
-same again: copy the hub's version over yours, run `squirrel index <folder>` and sync.
+same again. Look at both versions first. To take the hub's, move yours out of the
+folder, copy the hub's in its place, run `squirrel index <folder>` and sync.
 Until then the hub counts what this machine sends as an
 [unfinished sync](#when-a-sync-stops-halfway), and `offload` frees nothing here that
 is newer than the last successful sync.
 
 The hub knows an old copy by its content: it had exactly these bytes at that path and
-has listed others there since. So it keeps its own file also when that one was damaged
-and indexed after. If yours is the right one, delete the hub's file, run
-`squirrel index <folder>` there, and sync again. A machine which turns back a file that
-it sent itself replaces it, as with any edit.
+has listed others there since. The same holds where a folder has taken the place of the
+file, or a file that of a folder above it. If yours is the right one, move what the hub
+has there out of its folder, run `squirrel index <folder>` there, and sync again.
+
+- **Other bytes with the same size and modification time are damage**, because an edit
+  changes one of the two. Your good file then gets the name again, and the hub keeps the
+  damaged one as a [conflict](#conflicts-and-the-contested-freeze). A file that was cut
+  short counts as an edit, also with its old time.
+- A machine which turns back a file that it sent itself replaces it, as with any edit.
+  While its syncs end partial, for example over another old copy, the hub can't tell
+  that from an old copy and answers `behind`.
 
 A hub whose index was built anew no longer knows its earlier versions. There an old
 copy becomes a [conflict](#conflicts-and-the-contested-freeze): it gets the name, and the

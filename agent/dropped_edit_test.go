@@ -129,8 +129,8 @@ func TestARestoredLaptopIsBehind(t *testing.T) {
 	}
 }
 
-// TestADamagedHubFileIsNoNewerVersion: other bytes under the time of the version
-// they replaced are damage, however the hub came to list them, and the laptop's
+// TestADamagedHubFileIsNoNewerVersion: other bytes with the size and the time of the
+// version they replaced are damage, however the hub came to list them, and the laptop's
 // good file takes the name again.
 func TestADamagedHubFileIsNoNewerVersion(t *testing.T) {
 	p := newDroppedPair(t)

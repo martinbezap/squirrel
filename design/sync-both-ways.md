@@ -1,6 +1,7 @@
 # Sync in both directions
 
-Status: design, not built. This document is what the build follows.
+Status: step 1 of section 10 is built, the other steps are not. This document
+is what the build follows.
 
 Several machines edit the same folder and sync through a hub. Each machine gets
 every file, every edit and every deletion. No version is lost. `offload` stays
@@ -192,6 +193,21 @@ of a mark. "—" is a combination that cannot occur.
   purpose therefore gets a conflict, not `behind`.
 - **Behind**: nothing changes on the hub, and no upload. The laptop records
   `Y` as agreed, and its next fetch replaces the file.
+- **Something in the way**: the hub has no live row at the path, `Y` was here
+  before, and a listed file of another machine or of the hub stands where `Y`
+  needs its place: below a folder at the path, or at the name of a folder
+  above it. The answer is **behind**, whatever is agreed. Any other `Y` moves
+  it aside, as today (`clearTheWay`).
+- **Damage** is different content whose size and modification time both
+  stayed the same (`store.FileRow.DamagedInto`). An edit changes one of the
+  two. The time alone does not tell them apart: every file of a package or of
+  an archive with fixed times keeps its time through an update. Damage never
+  replaces a good version. Two rules follow, and both go before the table:
+  - The hub's live row has the size and the time of its row for `Y`, which it
+    replaced: the hub takes `Y` back and moves the damaged `X` to history. It
+    does not answer `behind`.
+  - `Y ≠ X`, and `Y` has the size and the time of the hub's row for `X`: a
+    **conflict**, also where `X = A`. Both are kept.
 - **Conflict**: `X` keeps the name and `Y` lands at the conflict name
   (section 5).
 - **Deleted** (deletion): the hub moves the file to history
@@ -250,6 +266,9 @@ with `W'`. The fetch replaces and removes first, then takes.
   records `X` as agreed. Its file was made from `X`, so the push replaces. A
   push whose answer was cut, followed by another edit, then makes no conflict.
 - A sync never changes an offloaded row.
+- **Damage is left alone.** When the hub lists other content `X` with the
+  size and the time of the laptop's own row for `C`, the laptop keeps its
+  file, and the push decides (3.1). That goes before the cells "replace".
 
 ### 3.3 Replacing a file on the laptop
 
@@ -297,10 +316,22 @@ A push ends `success` exactly as today: only when the hub has every present
 file of the laptop at its path. An answer `behind`, `conflict` or `deleted`
 for an entry makes the run `partial`.
 
+**A sync that fetched something ends with a shallow scan** of the folder, after
+its own run has ended (`listFetched`). From then on a fetched file that is
+deleted or renamed has a row and stays away. The scan comes after the push, so
+the fetch itself writes nothing, and a fetched file still needs the next push
+before `offload` frees it. A scan that fails changes no status, and the report
+and the agent's log say so.
+
 A fetch that fails, as a whole or for one file, does not stop the push. The
 report names the failure and the run ends `partial` at best. A file that is
-left on purpose (3.2) is a line in the report and changes no status. If a
-scan holds the folder lock, the fetch is skipped and the report says so.
+left on purpose (3.2) is a line in the report and changes no status.
+
+The fetch holds the offload lock until it ends, and the folder lock only while
+one file gets its place. So a first fetch that takes hours keeps out no scan
+and no incoming sync, and another sync of the folder pushes without a fetch.
+While a scan or an incoming sync holds the folder, the fetch waits up to five
+minutes. Then it stops, the report says so, and the push goes on.
 `--dry-run` lists what the fetch would take, replace and remove, and changes
 nothing.
 
@@ -414,8 +445,10 @@ file whose bytes hashed to a version that the hub has (2.1). A keeper never
 does it.
 
 The fetch takes the offload lock (`store.LockOffload`), as `restoreInto`
-does, and the folder lock (`store.LockVolume`), which a scan and an incoming
-sync take.
+does, until it ends. For each file that gets its place it also takes the
+folder lock (`store.LockVolume`), which a scan and an incoming sync take. The
+open run of the sync keeps `offload` out until the push has ended
+(`store.BeginOffloadRunIfClear`).
 
 ## 7. When things go wrong
 
@@ -501,14 +534,19 @@ documentation that it makes false.
    folder and its stored deep hash equals the child's. Queue every other
    child with its `known` hash. A listed file is new when the index has no row
    of any status at its path. If there is none, the fetch is done.
-2. Take `store.LockOffload` and `store.LockVolume`. If either is held, skip
-   the fetch. The walk comes first because the agent starts the syncs of one
-   folder to several machines at the same moment: each would skip the fetch
-   while another one only reads.
+2. Take `store.LockOffload` until the fetch ends. If it is held, stop. The walk
+   comes first because the agent starts the syncs of one folder to several
+   machines at the same moment: each would give up the fetch while another one
+   only reads. A second fetch or a restore beside it would clear away its
+   staging files.
 3. For each new file: look at the index again, make the three checks of 3.2
-   and take the file: `/v1/sync/fetch` by content, stage, check the hash, place
-   it with the hub's modification time (`restorePlacer`).
-4. Write nothing into the index.
+   and take the file: `/v1/sync/fetch` by content, stage, check the hash. Take
+   `store.LockVolume`, look at the index once more, place the file with the
+   hub's modification time (`restorePlacer`), and let go.
+4. Write nothing into the index. After the sync's run has ended, scan (3.5).
+
+A file named `.DS_Store` is never fetched. A Mac writes one into each folder it
+shows, so every machine would otherwise get another one's.
 
 The third check looks at every folder above the file too. A folder in another
 spelling, a link and a file in the place of a folder keep the file away,
@@ -526,8 +564,13 @@ whether a path has a row, and whether it had a content before.
 
 **`behind`**, in `agent/sync.go` (+25) and `sync/node.go` (+30): where
 `dispositionForExisting` answers conflict today and the entry's content was
-at the path before (3.1), `classify` answers `behind`. Every other answer is
-today's, so a machine that turns back its own file still replaces it. The
+at the path before (3.1), `classify` answers `behind`. So it does where such
+an entry would move a listed file out of its way, and not where the hub's file
+is damaged (3.1). Every other answer is
+today's, so a machine that turns back its own file still replaces it, as long
+as its syncs end `success`. Below a sync that ended `partial` the hub does not
+know the file as that machine's own (`replacesOwnDelivery`), and the machine is
+told `behind`. The
 laptop uploads nothing for the entry, names it in the report and closes the
 run as `partial`. Without this, an old copy on a second machine would take
 the name from a newer edit.
@@ -540,9 +583,11 @@ direction.
 `offloaded` or `superseded` row is not; offloaded content is not taken; a
 name in another spelling is left; a wrong hash is refused; a path outside the
 folder is refused; a failed fetch does not stop the push; the fetch adds no
-run and changes no row of `files` or `destination_run_ids`; the gate test of
-section 6; an old copy gets `behind` and the hub keeps the newer edit; a
-machine that turns back its own file replaces it.
+run and changes no row of `files` or `destination_run_ids`; a fetched file that
+is deleted or renamed after the sync stays away; a scan fits into a fetch; the
+gate test of section 6; an old copy gets `behind` and the hub keeps the newer
+edit, or the folder that took the file's place; a damaged hub file is replaced;
+a machine that turns back its own file replaces it.
 
 **Real programs:** a hub agent on `127.0.0.1` and two machines without a
 listener, each with its own `HOME` and `--config`, in a temporary folder. One
@@ -569,9 +614,10 @@ Step 2 replaces that rule. A folder needs room on every machine for all of the
 hub's files, and no setting keeps some away.
 
 **Safe alone.** It writes nothing into the index, replaces no file and
-removes none. A path that has any row is left alone, so no file comes back on
-the machine that deleted it. A file that was deleted on one machine before is
-still on the hub, as today, and reaches the other machines as a new file. The
+removes none. A path that has any row is left alone, and the scan at the end
+of the sync gives each fetched file its row. So no file comes back on the
+machine that deleted it, apart from the limit in section 13. A file that was
+deleted on one machine before is still on the hub, as today, and reaches the other machines as a new file. The
 hub's sync to a machine that only receives fetches too.
 
 ### Step 2: edits
@@ -581,7 +627,7 @@ hub's sync to a machine that only receives fetches too.
   +200, −420). `agent/conflictname.go` (new, about 80).
 - `sync/node.go` (+120): `agreed` in entries, the answers of 3.5.
 - `sync/fetch.go` (+220): 2.4, the agreements of 3.2, replacing (3.3), the
-  order "replace, then take".
+  order "replace, then take", and damage left alone (3.2).
 - The removals of section 9.
 - Tests (about 750): every cell of 3.1 and 3.2 that has no deletion; A, B,
   A, B on one path; a turn back on purpose is a conflict; an edit on the hub
@@ -714,9 +760,25 @@ Known limits:
   command.
 - After a hub's index went back, every file changed since becomes a conflict
   pair with the old version under the name.
-- A scan that finds changed bytes under an unchanged time spreads them as an
-  edit. A hub folder that a file system snapshot took back takes every
-  machine back; the newer versions stay in each laptop's history.
+- A fetched file has no row until the scan at the end of its sync (3.5). When
+  the sync is killed before that, or the scan fails, and the file is deleted
+  before the next scan, it comes back. So does one that is deleted while the
+  same sync still runs.
+- An edit is told from damage by its size and time (3.1). An edit that keeps
+  both, which only a full scan finds, counts as damage: from a laptop it
+  becomes a conflict, and on the hub it goes to history when a machine sends
+  the version before.
+- Damage that changes the size or the time counts as an edit, such as a file
+  that a disk cut short under its old time. The hub's history then does not
+  have the good version, so a laptop keeps its own in history (3.3, last
+  step). Times are compared exactly, so on a disk that stores them more
+  coarsely than the sender's, damage can be missed.
+- A hub folder that a file system snapshot took back takes every machine back;
+  the newer versions stay in each laptop's history.
+- A machine keeps a file that became a folder elsewhere, and a folder that
+  became a file, and its syncs end `partial` until the user moves the old one
+  away. No deletion is proposed for such a path, because its name still exists
+  (4.1).
 - A file added again with the same path and content, on a machine that never
   knew of the deletion, is removed again.
 - Emptying the hub's `.squirrel-history` by hand ends every mark, and the

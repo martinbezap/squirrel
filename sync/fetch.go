@@ -59,17 +59,32 @@ func (r Report) WhyPartial() string {
 // deleted or renamed from now on counts as known and is not fetched again. The
 // sync's run has ended by then: the files need the next push before they count
 // as sent.
-func listFetched(ctx context.Context, s *store.Store, vol *config.Volume, rep *Report) {
+func listFetched(ctx context.Context, s *store.Store, vol *config.Volume, volID int64, rep *Report) {
 	if rep.Fetch.DryRun || len(rep.Fetch.Taken) == 0 {
 		return
 	}
 	listed, err := index.Index(ctx, s, vol.Path, index.Options{Name: vol.Name, Shallow: true})
 	if err == nil && listed.Errors > 0 {
-		err = fmt.Errorf("the index run %d met %d error(s), such as %w", listed.RunID, listed.Errors, listed.ErrorList[0])
+		err = everyFileListed(ctx, s, volID, rep.Fetch.Taken, listed)
 	}
 	if err != nil {
 		rep.Fetch.Unlisted = err.Error()
 	}
+}
+
+// everyFileListed fails where an index run which met errors left one of these
+// files without a row.
+func everyFileListed(ctx context.Context, s *store.Store, volID int64, paths []string, listed index.Report) error {
+	for _, rel := range paths {
+		rows, err := s.ListHistoryByPath(ctx, volID, rel)
+		if err != nil {
+			return fmt.Errorf("look up %s: %w", rel, err)
+		}
+		if len(rows) == 0 {
+			return fmt.Errorf("the index run %d left out %s, and met errors such as: %w", listed.RunID, rel, listed.ErrorList[0])
+		}
+	}
+	return nil
 }
 
 // nodeFetch takes the files a machine holds at paths this index has never had

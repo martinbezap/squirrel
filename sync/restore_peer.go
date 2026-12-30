@@ -198,7 +198,7 @@ func (pr *peerRestore) selectFiles(ctx context.Context, rep *Report, listed []li
 		}
 	}
 	warnFiles(rep, leftOut, "%s holds %d file(s) of this folder that this index doesn't have, such as %s: "+
-		"they were deleted or renamed here, or came from another machine. They are left out; copy what you want from the disk of %[1]s")
+		"they were deleted or renamed here, or came from another machine. They are left out. Of these, the next sync with %[1]s brings each file that this index never listed; copy any other you want from its disk")
 	warnFiles(rep, otherContent, "%s holds other content at %d path(s) of this folder, such as %s: "+
 		"this index's version was taken, and the other one is on the disk of %[1]s")
 	return wanted, namedNothing(pr.run.named)
