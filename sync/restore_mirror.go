@@ -50,7 +50,7 @@ func restoreMirror(ctx context.Context, s *store.Store, vol *config.Volume, dest
 	defer func() { _ = tr.Close() }()
 	mr := &mirrorRestore{
 		store: s, vol: vol, dest: dest, volID: run.volID, named: run.named, tr: tr,
-		placer: newRestorePlacer(vol, run.id, run.inPlace, opts), dryRun: opts.DryRun,
+		placer: newRestorePlacer(vol, run, opts), dryRun: opts.DryRun,
 	}
 	runErr := mr.run(ctx, rep)
 	mr.placer.warnReplaced(rep)
@@ -81,6 +81,7 @@ func (mr *mirrorRestore) run(ctx context.Context, rep *Report) error {
 // against its indexed hash and stamped with its indexed mtime. A path whose
 // own bytes are gone or changed is restored from another copy of its content.
 func (mr *mirrorRestore) restoreIndexed(ctx context.Context, rep *Report, rows []store.PathDelta) {
+	databasesFirst(rows, func(r store.PathDelta) string { return r.Path })
 	for _, r := range rows {
 		if ctx.Err() != nil {
 			return
@@ -201,6 +202,7 @@ func (mr *mirrorRestore) walk(ctx context.Context, rep *Report, dir string, visi
 		return fmt.Errorf("list %s on %q: %w", name, mr.dest.Name, err)
 	}
 	names := entryNames(entries)
+	databasesFirst(entries, func(e entry) string { return e.name })
 	for _, e := range entries {
 		if err := ctx.Err(); err != nil {
 			return err

@@ -292,7 +292,7 @@ func snapshotAge(s sync.IndexSnapshot, now time.Time) string {
 // would restore volumes against an index that was never installed, and
 // would claim "restore complete" over work the operator declined — the
 // half-restore this mode exists to prevent. Declining is not an error, so
-// the command still exits 0.
+// the command still exits 0; a question left without an answer ends it with one.
 func executeWholeComputerRestore(cmd *cobra.Command, cfg *config.Config, plan wholeComputerPlan, opts wholeComputerOptions) error {
 	out := cmd.OutOrStdout()
 	written, proceeded, err := installIndexPhase(cmd, cfg, plan, opts)
@@ -332,9 +332,10 @@ func printCompletion(cmd *cobra.Command, plan wholeComputerPlan) {
 // installIndexPhase fetches the chosen snapshot and installs it as the live
 // index. It returns the index version the snapshot was written at.
 func installIndexPhase(cmd *cobra.Command, cfg *config.Config, plan wholeComputerPlan, opts wholeComputerOptions) (int, bool, error) {
-	if !confirmPhase(cmd, opts, fmt.Sprintf(
-		"phase 1: fetch %s and make it this machine's index?", plan.chosen.Name)) {
-		return 0, false, nil
+	ok, err := confirmPhase(cmd, opts, fmt.Sprintf(
+		"phase 1: fetch %s and make it this machine's index?", plan.chosen.Name), "nothing has changed")
+	if !ok {
+		return 0, false, err
 	}
 
 	dbPath, err := resolveDBPath(cmd, cfg)
@@ -409,8 +410,13 @@ func indexSourceNote(plan wholeComputerPlan) string {
 // already seen the list, and a per-volume prompt on a five-volume hub is
 // ceremony, not consent.
 func restoreVolumesPhase(cmd *cobra.Command, cfg *config.Config, plan wholeComputerPlan, opts wholeComputerOptions) (bool, error) {
-	if !confirmPhase(cmd, opts, fmt.Sprintf(
-		"phase 2: restore %d volume(s) from %s into their configured paths?", len(plan.volumes), plan.dest.Name)) {
+	ok, err := confirmPhase(cmd, opts, fmt.Sprintf(
+		"phase 2: restore %d volume(s) from %s into their configured paths?", len(plan.volumes), plan.dest.Name),
+		"the index is installed and no folder is restored")
+	if err != nil {
+		return false, fmt.Errorf("%w. %s", err, unfinishedRestoreWarning)
+	}
+	if !ok {
 		fmt.Fprintf(cmd.OutOrStdout(), "The index is installed and no volume has been restored. "+
 			"To restore them, run the same command again. %s.\n", unfinishedRestoreWarning)
 		return false, nil
@@ -494,27 +500,28 @@ func printRepairGuidance(out io.Writer, cfg *config.Config, plan wholeComputerPl
 	fmt.Fprintf(out, "  `squirrel config check` then confirms every pairing before the first sync.\n")
 }
 
-// confirmPhase asks once and treats anything but an explicit yes, a missing
-// answer included, as a stop. --yes answers for a rehearsed restore. The
-// questions of a run share one buffered reader, so piped answers take turns.
-func confirmPhase(cmd *cobra.Command, opts wholeComputerOptions, question string) bool {
+// confirmPhase asks once and treats anything typed but an explicit yes as a
+// stop. A missing answer is an error, which says what has changed so far. --yes
+// answers for a rehearsed restore. The questions of a run share one buffered
+// reader, so piped answers take turns.
+func confirmPhase(cmd *cobra.Command, opts wholeComputerOptions, question, changed string) (bool, error) {
 	out := cmd.OutOrStdout()
 	if opts.AssumeOK {
 		fmt.Fprintf(out, "\n%s yes (--yes)\n", question)
-		return true
+		return true, nil
 	}
 	fmt.Fprintf(out, "\n%s [y/N] ", question)
 	line, err := bufio.NewReader(cmd.InOrStdin()).ReadString('\n')
 	if err != nil && line == "" {
-		fmt.Fprintf(out, "\nno answer read; stopping without changing anything further.\n")
-		return false
+		fmt.Fprintln(out)
+		return false, fmt.Errorf("no answer read, so %s: run the same command again and answer, or pass --yes", changed)
 	}
 	switch strings.ToLower(strings.TrimSpace(line)) {
 	case "y", "yes":
-		return true
+		return true, nil
 	}
 	fmt.Fprintf(out, "stopped. Nothing further has been changed.\n")
-	return false
+	return false, nil
 }
 
 // volumesSyncingTo returns the config's volumes that push to the named

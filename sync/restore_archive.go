@@ -59,7 +59,7 @@ func restoreArchive(ctx context.Context, s *store.Store, vol *config.Volume, des
 	defer release()
 	ar := &archiveRestore{
 		store: s, fetchTo: fetchTo, tr: tr, names: names, vol: vol, dest: dest, volID: run.volID, named: run.named,
-		placer: newRestorePlacer(vol, run.id, run.inPlace, opts), dryRun: opts.DryRun,
+		placer: newRestorePlacer(vol, run, opts), dryRun: opts.DryRun,
 	}
 	runErr := ar.run(ctx, rep)
 	ar.placer.warnReplaced(rep)
@@ -94,13 +94,14 @@ func archiveFetcher(ctx context.Context, dest *config.Destination, volume string
 
 // newRestorePlacer targets the volume's path, or --to. A restore into the
 // volume's folder preserves what it replaces, mirroring the mirror layout's
-// history contract.
-func newRestorePlacer(vol *config.Volume, runID int64, targetInPlace bool, opts RestoreOptions) restorePlacer {
+// history contract; one of named paths without InPlace replaces nothing there.
+func newRestorePlacer(vol *config.Volume, run restoreRun, opts RestoreOptions) restorePlacer {
 	target := vol.Path
 	if opts.ToPath != "" {
 		target = opts.ToPath
 	}
-	return restorePlacer{target: target, runID: runID, preserve: targetInPlace, landed: map[string]string{}, replaced: map[string]bool{}}
+	preserve := run.inPlace && (opts.InPlace || !run.named.Narrowed())
+	return restorePlacer{target: target, runID: run.id, preserve: preserve, inFolder: run.inPlace, landed: map[string]string{}, replaced: map[string]bool{}}
 }
 
 // finishRestore writes a restore run's terminal state. A fatal error
@@ -215,23 +216,28 @@ func (ar *archiveRestore) resolveContents(ctx context.Context) ([]restoreContent
 // leaveOutHeld drops each path that is settled (see restorePlacer.settled), and
 // each content left with no path to restore.
 func (ar *archiveRestore) leaveOutHeld(ctx context.Context, rep *Report, contents []restoreContent) ([]restoreContent, error) {
-	var out []restoreContent
-	for _, c := range contents {
-		var wanted []restorePath
+	type held struct {
+		content int
+		restorePath
+	}
+	var paths []held
+	for i, c := range contents {
 		for _, p := range c.paths {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-			if ar.placer.settled(rep, p.rel, c.size, c.blake3) {
-				continue
-			}
-			wanted = append(wanted, p)
+			paths = append(paths, held{i, p})
 		}
-		if c.paths = wanted; len(wanted) > 0 {
-			out = append(out, c)
+		contents[i].paths = nil
+	}
+	databasesFirst(paths, func(p held) string { return p.rel })
+	for _, p := range paths {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		c := &contents[p.content]
+		if !ar.placer.settled(rep, p.rel, c.size, c.blake3) {
+			c.paths = append(c.paths, p.restorePath)
 		}
 	}
-	return out, nil
+	return slices.DeleteFunc(contents, func(c restoreContent) bool { return len(c.paths) == 0 }), nil
 }
 
 // classify splits the resolved contents into standalone objects and

@@ -436,8 +436,8 @@ Two things it deliberately will not do. It **refuses a peer node as `--from`**:
 a machine that lost its folders gets them back from its hub with
 [`restore --from`](#rebuilding-a-machine-from-its-hub). And it never goes on
 without an answer: each question takes one line of standard input, and a
-question without one stops the restore. `--yes` answers them all, for a
-rehearsed restore.
+question without one ends the restore with an error. Anything typed other than a
+yes stops it as a success. `--yes` answers them all, for a rehearsed restore.
 
 ## The mechanisms underneath
 
