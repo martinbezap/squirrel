@@ -108,6 +108,24 @@ func TestASyncSaysWhatItCouldNotList(t *testing.T) {
 	}
 }
 
+// TestAnUnreadableFileKeepsNoneUnlisted: an index run that can't read some other
+// file lists the fetched ones all the same, and the sync has nothing to say.
+func TestAnUnreadableFileKeepsNoneUnlisted(t *testing.T) {
+	f := newFleet(t)
+	laptop := newMachine(t, f, "laptop")
+	f.hub.adds(t, "dog.jpg", "a dog")
+	laptop.write(t, "locked.txt", "mine")
+	if err := os.Chmod(laptop.path("locked.txt"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if rep := laptop.sync(t, Options{}); len(rep.Fetch.Taken) != 1 || rep.Fetch.Unlisted != "" {
+		t.Errorf("fetch = %+v, want dog.jpg taken and listed", rep.Fetch)
+	}
+	if rows, err := laptop.store.ListHistoryByPath(context.Background(), laptop.volumeID(t), "dog.jpg"); err != nil || len(rows) != 1 {
+		t.Errorf("rows of dog.jpg = %+v, %v", rows, err)
+	}
+}
+
 func TestAFetchedFileKeepsItsTime(t *testing.T) {
 	f := newFleet(t)
 	laptop, desktop := newMachine(t, f, "laptop"), newMachine(t, f, "desktop")
