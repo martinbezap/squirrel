@@ -18,8 +18,9 @@ import (
 )
 
 // keepBoth gives the sender's version of each conflicting entry a name of its
-// own beside this machine's file, and returns those names. A name which an
-// earlier sync gave to the same content is given again.
+// own beside this machine's file, and returns those names. It gives one to the
+// file which makes way for a returning version too. A name which an earlier sync
+// gave to the same content is given again.
 func (r *peerSyncRouter) keepBoth(ctx context.Context, sess *peerSession, entries []syncproto.IndexEntry) ([]string, error) {
 	taken := map[string][]string{}
 	for rel := range sess.dispositions {
@@ -27,12 +28,19 @@ func (r *peerSyncRouter) keepBoth(ctx context.Context, sess *peerSession, entrie
 	}
 	var kept []string
 	for _, e := range entries {
-		entry := sess.dispositions[e.Path]
-		if entry.disposition != syncproto.DispositionConflict {
+		entry, dir := sess.dispositions[e.Path], path.Dir(e.Path)
+		var copied *sessionEntry
+		var err error
+		switch {
+		case entry.disposition == syncproto.DispositionConflict:
+			copied, err = r.keepUnder(ctx, sess, e.Path, entry, sess.initiatorNodeName, taken[dir])
+		case entry.disposition == syncproto.DispositionSupersede && entry.restores:
+			moved := &sessionEntry{blake3: entry.priorRow.Blake3, archived: true}
+			_, err = r.keepUnder(ctx, sess, e.Path, moved, sess.selfName, taken[dir])
+			entry.keptAs = moved.keptAs
+		default:
 			continue
 		}
-		dir := path.Dir(e.Path)
-		copied, err := r.keepUnder(ctx, sess, e.Path, entry, taken[dir])
 		if errors.As(err, new(*fs.PathError)) {
 			entry.block(e.Path, err)
 			continue
@@ -41,7 +49,7 @@ func (r *peerSyncRouter) keepBoth(ctx context.Context, sess *peerSession, entrie
 			return nil, err
 		}
 		taken[dir] = append(taken[dir], path.Base(entry.keptAs))
-		if _, sent := sess.dispositions[entry.keptAs]; !sent {
+		if _, sent := sess.dispositions[entry.keptAs]; !sent && copied != nil {
 			sess.dispositions[entry.keptAs] = copied
 			kept = append(kept, entry.keptAs)
 		}
@@ -49,10 +57,10 @@ func (r *peerSyncRouter) keepBoth(ctx context.Context, sess *peerSession, entrie
 	return kept, nil
 }
 
-// keepUnder sets where the sender's version of rel is kept, and returns the entry
-// for it. taken are names the session uses in the folder. In an archive a copy of
-// a copy is named after the original.
-func (r *peerSyncRouter) keepUnder(ctx context.Context, sess *peerSession, rel string, entry *sessionEntry, taken []string) (*sessionEntry, error) {
+// keepUnder sets where entry's version of rel is kept, and returns the entry for
+// it. node edited that version, and taken are names the session uses in the
+// folder. In an archive a copy of a copy is named after the original.
+func (r *peerSyncRouter) keepUnder(ctx context.Context, sess *peerSession, rel string, entry *sessionEntry, node string, taken []string) (*sessionEntry, error) {
 	dir, name := path.Split(rel)
 	if entry.archived {
 		name = syncproto.Unlabelled(name)
@@ -79,7 +87,7 @@ func (r *peerSyncRouter) keepUnder(ctx context.Context, sess *peerSession, rel s
 	}
 	today := time.Now()
 	for n := 1; entry.keptAs == ""; n++ {
-		if free := syncproto.ConflictName(name, sess.initiatorNodeName, today, n); !slices.ContainsFunc(taken, sameName(free)) {
+		if free := syncproto.ConflictName(name, node, today, n); !slices.ContainsFunc(taken, sameName(free)) {
 			entry.keptAs = dir + free
 		}
 	}

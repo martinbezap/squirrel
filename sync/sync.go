@@ -181,6 +181,9 @@ type Report struct {
 	// NodeConflicts names the files edited both here and on another machine, or
 	// on the receiver itself, both versions of which are kept.
 	NodeConflicts []NodeConflict
+	// NodeRestored names the files changed on the receiver's own disk, at whose
+	// names it has this machine's original again. KeptAs has the change.
+	NodeRestored []NodeConflict
 	// NodeBehind names the files the receiver has a later version of, which it
 	// kept: this machine's is one the receiver replaced before.
 	NodeBehind []string

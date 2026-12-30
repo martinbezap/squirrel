@@ -284,6 +284,7 @@ func (d *nodeSyncDriver) run() error {
 	if err := d.phaseVerify(); err != nil {
 		return d.abortWithError("verify", err)
 	}
+	d.takeRestored(plan)
 	if err := d.phaseClose(); err != nil {
 		d.report.Status = store.RunStatusFailed
 		return fmt.Errorf("close: %w", err)

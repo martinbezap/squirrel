@@ -253,7 +253,8 @@ func TestAnArchivedFileIsReplacedOnceTheHubHasItInItsHistory(t *testing.T) {
 }
 
 // TestAnArchivedFileStaysWhereTheHubDoesNotAnswerThatItHasIt: it can't be asked,
-// or its file was changed on its own disk. A machine which receives syncs asks too.
+// or its copy is gone from its disk. A machine which receives syncs asks too.
+// Once the hub has indexed that, the file is kept beside the later version.
 func TestAnArchivedFileStaysWhereTheHubDoesNotAnswerThatItHasIt(t *testing.T) {
 	f, laptop, desktop := archivePair(t)
 	f.replaceOnTheHub(t, "a new plan")
@@ -266,15 +267,18 @@ func TestAnArchivedFileStaysWhereTheHubDoesNotAnswerThatItHasIt(t *testing.T) {
 	desktop.requireFiles(t, map[string]string{"plan.txt": "plan"})
 
 	f.intercept = nil
-	laptop.syncs(t)
-	f.hub.adds(t, "plan.txt", "changed on the hub's disk")
-	laptop.index(t)
-	rep := laptop.sync(t, Options{})
+	if err := os.Remove(f.hub.path(f.replacedOnHub(t))); err != nil {
+		t.Fatal(err)
+	}
+	rep := desktop.sync(t, Options{})
 
-	if len(rep.Fetch.Left) != 1 || !strings.Contains(rep.Fetch.Left[0].Message, "the file here stays") {
+	if len(rep.Fetch.Left) != 1 || !strings.Contains(rep.Fetch.Left[0].Message, "Run `squirrel index pics` on hub") {
 		t.Errorf("left %v, want the file here to stay", rep.Fetch.Left)
 	}
-	laptop.requireFiles(t, map[string]string{"plan.txt": "a new plan"})
+	desktop.requireFiles(t, map[string]string{"plan.txt": "plan"})
+	f.hub.index(t)
+	desktop.meets(t)
+	f.settled(t, map[string]string{"plan.txt": "a new plan", ownName("plan", "desktop"): "plan"}, laptop, desktop)
 }
 
 // changed is what an index run of the machine would name.
