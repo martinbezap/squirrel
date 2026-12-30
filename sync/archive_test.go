@@ -315,3 +315,21 @@ func TestAnEditedDatabaseInAnArchiveWaitsForItsProgram(t *testing.T) {
 		requireRows(t, m.path(conflictCopy("laptop")), "first", "second", "third")
 	}
 }
+
+func TestACopyOfACopyInAnArchiveIsNamedAfterTheOriginal(t *testing.T) {
+	f, laptop, desktop := archivePair(t)
+	first := ownName("plan", "laptop")
+	want := map[string]string{"plan.txt": "plan", first: "edited once"}
+	laptop.write(t, "plan.txt", "edited once")
+	laptop.meets(t)
+	laptop.write(t, first, "edited twice")
+
+	rep := laptop.meets(t)
+
+	second := strings.TrimSuffix(first, ").txt") + ", 2).txt"
+	if got := rep.NodeConflicts[0].KeptAs; got != second {
+		t.Errorf("kept as %q, want %q", got, second)
+	}
+	want[second] = "edited twice"
+	f.settled(t, want, laptop, desktop)
+}

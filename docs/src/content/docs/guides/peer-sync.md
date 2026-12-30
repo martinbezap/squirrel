@@ -63,7 +63,8 @@ which moves its file to its history. Nothing is lost either way.
 In an archive, an edit never takes the place of the original. The sync from the machine
 with the edit renames the edited file to `cat (edited on laptop, 29 December).jpg`, and
 brings the original back to its name before it ends. That sync ends **partial** and names
-the file. The other machines get the edited version as a new file. A file under
+the file. The other machines get the edited version as a new file. An edit of that copy is
+named after the original too, so no name carries two labels. A file under
 `mutable_names` is edited like one in a mutable folder.
 
 An edited [database](#a-database-that-a-program-has-open) that a program has open isn't sent. The sync

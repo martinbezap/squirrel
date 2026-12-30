@@ -2,7 +2,7 @@
 
 Status: steps 1 to 4 of section 10 are built, with the documentation of each, and
 pieces 1, 2 and 4 of section 15.8, of piece 3 the conflict, the question before a
-replace, the second fetch and a database in use, and of piece 6 the lines of `index`. This document is what the build follows.
+replace, the second fetch, a database in use and the name of a copy, and of piece 6 the lines of `index`. This document is what the build follows.
 
 Several machines edit the same folder and sync through a hub. Each machine gets
 every file, every edit and every deletion. No version is lost. `offload` stays
