@@ -180,9 +180,9 @@ files not yet restored as `missing`. If a file can't be brought back at all,
 restore the rest and then run `squirrel index`, which records it as missing
 unless it is offloaded. A file with a
 [tombstone](/squirrel/reference/cli/#squirrel-tombstone) ends the restore with
-this error every time. Once it names only files that `squirrel tombstone
-<folder>` lists as gone forever, the rest is back: run `squirrel index` and carry
-on.
+this error every time. Once it names only files that
+`squirrel tombstone <folder>` lists as gone forever, the rest is back: run
+`squirrel index` and carry on.
 
 ## Mirrors
 
