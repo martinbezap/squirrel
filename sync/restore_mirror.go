@@ -50,7 +50,7 @@ func restoreMirror(ctx context.Context, s *store.Store, vol *config.Volume, dest
 	defer func() { _ = tr.Close() }()
 	mr := &mirrorRestore{
 		store: s, vol: vol, dest: dest, volID: run.volID, named: run.named, tr: tr,
-		placer: newRestorePlacer(vol, run.id, run.inPlace, opts), dryRun: opts.DryRun,
+		placer: newRestorePlacer(vol, run, opts), dryRun: opts.DryRun,
 	}
 	runErr := mr.run(ctx, rep)
 	mr.placer.warnReplaced(rep)

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mbertschler/squirrel/store"
+	"github.com/mbertschler/squirrel/volmark"
 )
 
 var namedSources = map[string]string{
@@ -355,8 +356,163 @@ func TestRestoreToAFolderNeverReplacesAFile(t *testing.T) {
 					if got := scratchFile(t, target, "a.txt"); got != "newer notes" {
 						t.Fatalf("restore %d left %q at a.txt", i, got)
 					}
+					if got := rep.Transfer.FailedFiles[0].Message; strings.Contains(got, "--in-place") {
+						t.Errorf("restore %d into another folder says %q, want no --in-place", i, got)
+					}
 				}
 			})
 		}
+	}
+}
+
+// inBothRuns restores as a dry run and then for real, so that a test can hold
+// both to the same result.
+func (c namedCase) inBothRuns(t *testing.T, paths []string, check func(rep Report, err error)) {
+	t.Helper()
+	for _, dryRun := range []bool{true, false} {
+		rep, err := c.restore(t, RestoreOptions{Paths: paths, DryRun: dryRun})
+		check(rep, err)
+		if t.Failed() {
+			t.Fatalf("with dry run %v", dryRun)
+		}
+	}
+}
+
+func TestRestoreOfNamedPathsBringsBackWhatIsGoneWithoutInPlace(t *testing.T) {
+	for name, setup := range namedCases() {
+		t.Run(name, func(t *testing.T) {
+			c := setup(t)
+			for _, rel := range []string{"a.txt", "dir"} {
+				if err := os.RemoveAll(filepath.Join(c.src, rel)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			writeFile(t, filepath.Join(c.src, "other", "d.txt"), "an edit")
+
+			c.inBothRuns(t, []string{"a.txt", "dir"}, func(rep Report, err error) {
+				if err != nil || rep.Transfer.Transferred != 3 {
+					t.Errorf("restore = (%+v, %v), want three files", rep.Transfer, err)
+				}
+			})
+
+			want := maps.Clone(namedSources)
+			want["other/d.txt"] = "an edit"
+			if got := contentsUnder(t, c.src); !maps.Equal(got, want) {
+				t.Errorf("the folder holds %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestRestoreOfNamedPathsKeepsAnEditedFileWithoutInPlace(t *testing.T) {
+	for name, setup := range namedCases() {
+		t.Run(name, func(t *testing.T) {
+			c := setup(t)
+			writeFile(t, filepath.Join(c.src, "dir", "b.txt"), "an edit")
+			if err := os.Remove(filepath.Join(c.src, "dir", "sub", "c.txt")); err != nil {
+				t.Fatal(err)
+			}
+
+			c.inBothRuns(t, []string{"a.txt", "dir"}, func(rep Report, err error) {
+				if err == nil || rep.Status != store.RunStatusPartial || len(rep.Transfer.FailedFiles) != 1 || rep.Transfer.FailedFiles[0].Object != "dir/b.txt" {
+					t.Errorf("restore = (%s, %+v, %v), want dir/b.txt alone failed", rep.Status, rep.Transfer, err)
+					return
+				}
+				want := "--in-place replaces it and keeps the old file under " + RestoreHistoryDirName + "/"
+				if got := rep.Transfer.FailedFiles[0].Message; !strings.Contains(got, want) {
+					t.Errorf("message = %q, want %q in it", got, want)
+				}
+				if rep.AlreadyCorrect != 1 || rep.Transfer.Transferred != 1 {
+					t.Errorf("wrote %d and found %d correct, want one of each", rep.Transfer.Transferred, rep.AlreadyCorrect)
+				}
+			})
+
+			want := maps.Clone(namedSources)
+			want["dir/b.txt"] = "an edit"
+			if got := contentsUnder(t, c.src); !maps.Equal(got, want) {
+				t.Errorf("the folder holds %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// What --in-place wouldn't replace either stays without the flag named.
+func TestRestoreOfNamedPathsLeavesWhatIsInTheWay(t *testing.T) {
+	for _, name := range []string{"mirror", "encrypted"} {
+		for way, block := range map[string]func(t *testing.T, src string) error{
+			"a folder at the path": func(_ *testing.T, src string) error {
+				return os.MkdirAll(filepath.Join(src, "dir", "b.txt"), 0o755)
+			},
+			"a link at the path": func(t *testing.T, src string) error {
+				if err := os.MkdirAll(filepath.Join(src, "dir"), 0o755); err != nil {
+					return err
+				}
+				return os.Symlink(filepath.Join(t.TempDir(), "elsewhere"), filepath.Join(src, "dir", "b.txt"))
+			},
+			"a file where its folder belongs": func(_ *testing.T, src string) error {
+				return os.WriteFile(filepath.Join(src, "dir"), []byte("in the way"), 0o644)
+			},
+		} {
+			t.Run(name+"/"+way, func(t *testing.T) {
+				c := namedCases()[name](t)
+				if err := os.RemoveAll(filepath.Join(c.src, "dir")); err != nil {
+					t.Fatal(err)
+				}
+				if err := block(t, c.src); err != nil {
+					t.Fatal(err)
+				}
+
+				c.inBothRuns(t, []string{"dir/b.txt"}, func(rep Report, err error) {
+					if err == nil || len(rep.Transfer.FailedFiles) != 1 || rep.Transfer.Transferred != 0 {
+						t.Errorf("restore = (%+v, %v), want dir/b.txt failed", rep.Transfer, err)
+						return
+					}
+					if got := rep.Transfer.FailedFiles[0].Message; !strings.Contains(got, "stays") || strings.Contains(got, "--in-place") {
+						t.Errorf("message = %q, want it to stay and no flag named", got)
+					}
+				})
+			})
+		}
+	}
+}
+
+func TestRestoreOfDotIntoAFolderWithFilesNeedsInPlace(t *testing.T) {
+	for name, setup := range namedCases() {
+		t.Run(name, func(t *testing.T) {
+			c := setup(t)
+			if err := os.Remove(filepath.Join(c.src, "a.txt")); err != nil {
+				t.Fatal(err)
+			}
+
+			for _, paths := range [][]string{nil, {"."}, {"./"}, {"a.txt", "."}} {
+				rep, err := c.restore(t, RestoreOptions{Paths: paths})
+
+				if err == nil || !strings.Contains(err.Error(), "--in-place") || rep.RunID != 0 {
+					t.Fatalf("restore of %q = (run %d, %v), want it refused before a run", paths, rep.RunID, err)
+				}
+			}
+			if _, err := os.Lstat(filepath.Join(c.src, "a.txt")); !os.IsNotExist(err) {
+				t.Errorf("a.txt is there (%v), want the refused restores to write nothing", err)
+			}
+		})
+	}
+}
+
+func TestRestoreOfNamedPathsRefusesAFolderWithoutAMarker(t *testing.T) {
+	for name, setup := range namedCases() {
+		t.Run(name, func(t *testing.T) {
+			c := setup(t)
+			for _, rel := range []string{volmark.MarkerName, "a.txt"} {
+				if err := os.Remove(filepath.Join(c.src, rel)); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			c.inBothRuns(t, []string{"a.txt"}, func(rep Report, err error) {
+				if err == nil || !strings.Contains(err.Error(), "has no "+volmark.MarkerName) || rep.RunID != 0 {
+					t.Errorf("restore = (run %d, %v), want it refused before a run", rep.RunID, err)
+				}
+			})
+		})
 	}
 }

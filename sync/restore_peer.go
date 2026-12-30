@@ -74,7 +74,7 @@ func RestoreFromNode(ctx context.Context, s *store.Store, vol *config.Volume, no
 		return listErr == nil
 	}
 	err = restoreInto(ctx, s, vol, opts, &rep, reach, func(run restoreRun) error {
-		rep.RunID, pr.run, pr.placer = run.id, run, newRestorePlacer(vol, run.id, run.inPlace, opts)
+		rep.RunID, pr.run, pr.placer = run.id, run, newRestorePlacer(vol, run, opts)
 		runErr := listErr
 		if runErr == nil {
 			runErr = pr.restore(ctx, &rep, listed, missing)
