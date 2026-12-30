@@ -84,7 +84,8 @@ that restore them; `--dry-run` prints every path. A file replaced by a new one a
 like other old versions. Something else holds a file when one of these is true:
 
 - a file on this machine has the same content, and is still on disk with the size
-  and modification time the index recorded;
+  and modification time the index recorded. A file that waits in `.squirrel-history`
+  to be removed doesn't count;
 - another configured destination has a verified record of it that `offload`
   would accept: never an sftp mirror, and for an
   encrypted copy only while the key file and the last kit check hold every key

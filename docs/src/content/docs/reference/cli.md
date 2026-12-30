@@ -122,7 +122,9 @@ needs a look:
 
 ```
   fetched=2 replaced=1 bytes=481233 left=1 failed=0
+    replaced notes.txt, the old version is kept in .squirrel-history for at least 24h
     left on hub trips/Dog.jpg: "trips/dog.jpg" is already here
+  1.2 KiB of old versions kept in .squirrel-history for at least 24h
   behind report.txt: an old version, which hub has replaced since
   conflict plan.txt: edited here and on another machine, both versions are kept
     this machine's version is now plan (edited on laptop, 29 December).txt, and the next sync brings the other one
@@ -137,8 +139,12 @@ needs a look:
 | `fetch stopped` | Something else works on the folder here. The push went on, and the next sync fetches the rest. |
 | `behind <path>` | This machine has [an old copy](/squirrel/guides/peer-sync/#an-old-copy-never-replaces-a-newer-version), which the other has replaced since. Nothing was sent, and the run ends `partial`. The next sync brings the later version, unless a folder has taken the place of the file there. |
 | `conflict <path>` | [Edited on two machines](/squirrel/guides/peer-sync/#the-same-file-edited-on-two-machines). The line below names the file with this machine's version, or says why it could not be renamed yet. The run ends `partial`. |
-| `the old file stays at <path>` | This machine could not make sure that the other one [has a good copy of the version before](/squirrel/guides/peer-sync/#where-the-replaced-version-goes), and kept its own. The line says why, for example that the other copy is damaged. It changes no status. |
-| `deleted here, as on another machine: <n>` | Files removed here because another machine deleted them, and their paths. |
+| `replaced <path>, the old version is kept in .squirrel-history` | Where [the old version](/squirrel/guides/peer-sync/#where-the-replaced-version-goes) of a replaced file is, and for how long at least. Missing where `keep_replaced_for` is `"0s"`. |
+| `<size> of old versions kept in .squirrel-history` | The bytes of the versions that this sync moved there, which still take space on the disk. |
+| `a program wrote into an old version` | A file that a program wrote into after a sync had replaced or removed it is back in the folder, under the path that the line names. |
+| `warning: <n> old file(s) in .squirrel-history have waited long enough and stay` | Their time is over and this sync could not remove them. The line names the first and says why, for example that the other machine gave no answer. It changes no status. |
+| `<n> old file(s) wait in .squirrel-history` | For `--dry-run`, on a machine that no other syncs to. |
+| `deleted here, as on another machine: <n>` | Files removed from the folder here because another machine deleted them, their paths, and how long the old files are kept. |
 | `deleted on <machine>: <n>` | Files you deleted here that are now in that machine's history, and their paths. |
 | `not deleted on <machine>: <path>` | The file there is another version, or that machine could not keep it. It stays there, and the next sync brings it here. |
 | `<path> was deleted on another machine` | This machine had sent a file that was deleted elsewhere. The run ends `partial`, and the next sync removes it here. |
@@ -197,6 +203,11 @@ overall: amber
 
 A volume with [deletions that wait](/squirrel/guides/peer-sync/#many-deletions-wait-for-you)
 is amber, and a line says how many and what to do.
+
+On a machine that no other syncs to, a line counts the
+[old files that wait](/squirrel/guides/peer-sync/#where-the-replaced-version-goes) in the
+folder's `.squirrel-history/`, with their size, and those that waited longer than
+`keep_replaced_for`. It changes no colour.
 
 A sync that was interrupted, as by Ctrl-C, a power cut or `kill`, holds the
 row of its target at amber until a later sync of the folder to that target has

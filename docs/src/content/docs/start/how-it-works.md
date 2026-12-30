@@ -344,9 +344,10 @@ No setting turns these off.
 - **Old versions stay.** A replaced file moves to `.squirrel-history/` on a
   mirror and stays in place in an encrypted destination. A restore moves what it
   replaces to `.squirrel-restore-history/`. Backups get the old versions in
-  `.squirrel-history/` and grow with each. A machine that starts the syncs and receives none removes
-  the old version of an edited file, and a file deleted elsewhere, once the hub has read
-  its own copy of it.
+  `.squirrel-history/` and grow with each. A machine that starts the syncs and receives none
+  keeps the old version of an edited file, and a file deleted elsewhere,
+  [for a while](/squirrel/guides/peer-sync/#where-the-replaced-version-goes): a day, unless
+  you set another time. Then a sync removes it, once the hub has read its own copy of it.
 - **A new destination needs your word.** The first sync to it takes `--init`, so an
   unplugged disk is never mistaken for an empty one. The marker file
   `.squirrel-volume` tells them apart. A node has no such step: it accepts every
