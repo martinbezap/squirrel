@@ -605,6 +605,9 @@ are reported in aggregate — grouped by target and cause, with each required
 target's satisfied count — see
 [Reading a refusal](/squirrel/guides/offloading/#reading-a-refusal).
 
+It picks none of the [files beside a database](/squirrel/guides/peer-sync/#a-database-that-a-program-has-open),
+and it leaves a database that is in use.
+
 Right before it frees files, offload
 [looks at each required destination](/squirrel/guides/offloading/#a-required-destination-is-looked-at)
 for what it is about to rely on, and

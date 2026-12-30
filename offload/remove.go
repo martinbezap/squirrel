@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 
 	"github.com/zeebo/blake3"
 
+	"github.com/mbertschler/squirrel/sqlitefiles"
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -90,6 +92,10 @@ func removeVerified(dir *os.Root, relPath string, verified os.FileInfo, current 
 	}
 	if err := current(); err != nil {
 		return "", err
+	}
+	at := filepath.Join(dir.Name(), relPath)
+	if err := sqlitefiles.InUse(at, at); err != nil {
+		return err.Error(), nil
 	}
 	if err := dir.Remove(relPath); err != nil {
 		return "", fmt.Errorf("remove: %w", err)

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/sqlitefiles"
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -90,7 +91,7 @@ func Readiness(ctx context.Context, s *store.Store, opts ReadinessOptions) (Read
 		if err := ctx.Err(); err != nil {
 			return ReadinessReport{}, err
 		}
-		if row.Status != store.StatusPresent || UnderReservedSubtree(p) {
+		if row.Status != store.StatusPresent || UnderReservedSubtree(p) || sqlitefiles.SideFile(p, idx.Rows) {
 			continue
 		}
 		rep.PresentFiles++
