@@ -78,6 +78,15 @@ func TestTheHubDeletesOneVersion(t *testing.T) {
 			}
 		}, firstVersion, syncproto.DispositionKept, ""},
 		"a file it never had": {func(*testing.T, *preStageFixture) {}, firstVersion, syncproto.DispositionKept, ""},
+		"a version whose last copy is lost": {func(t *testing.T, f *preStageFixture) {
+			seeded(t, f)
+			if err := f.store.SupersedeLivePath(t.Context(), f.volID, f.newSession().receiverRunID, deletedPath); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(disk(f)); err != nil {
+				t.Fatal(err)
+			}
+		}, firstVersion, syncproto.DispositionKept, ""},
 		"a file nobody listed": {func(t *testing.T, f *preStageFixture) {
 			writeTree(t, f.vol.Path, deletedPath, firstVersion)
 		}, firstVersion, syncproto.DispositionKept, firstVersion},

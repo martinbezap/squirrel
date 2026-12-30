@@ -6,11 +6,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/mbertschler/squirrel/store"
+	"github.com/mbertschler/squirrel/syncproto"
 )
 
 // requireInHistory requires that the machine's history has a file for rel with body.
@@ -144,6 +146,42 @@ func TestADeletionBesideAnEdit(t *testing.T) {
 
 			f.settled(t, map[string]string{"plan.txt": "plan, edited"}, machines...)
 		})
+	}
+}
+
+// TestAnEditToAContentTheHubHasIsNoOldCopy: the edited file stays, although the hub
+// has its content under another name.
+func TestAnEditToAContentTheHubHasIsNoOldCopy(t *testing.T) {
+	f, laptop, desktop := pair(t)
+	laptop.write(t, "list.txt", "list")
+	laptop.syncs(t)
+	laptop.remove(t, "plan.txt")
+	laptop.syncs(t)
+	desktop.write(t, "plan.txt", "list")
+
+	f.settled(t, map[string]string{"plan.txt": "list", "list.txt": "list"}, desktop, laptop)
+}
+
+// TestNoHubDeletesAFolderView, or a file outside the folder.
+func TestNoHubDeletesAFolderView(t *testing.T) {
+	f, laptop, _ := pair(t)
+	laptop.adds(t, ".DS_Store", "a view")
+	f.hub.adds(t, ".DS_Store", "a view")
+	outside := filepath.Join(filepath.Dir(laptop.vol.Path), "outside.txt")
+	if err := os.WriteFile(outside, []byte("plan"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.intercept = f.changeFiles(t, func(resp *syncproto.FilesResponse) {
+		resp.Deleted = append(resp.Deleted,
+			syncproto.DeletedFile{Path: ".DS_Store", Blake3Hex: blake3Hex("a view")},
+			syncproto.DeletedFile{Path: "../outside.txt", Blake3Hex: blake3Hex("plan")})
+	})
+
+	_, _ = SyncNode(t.Context(), laptop.store, laptop.vol, f.node, Options{})
+
+	laptop.requireFiles(t, map[string]string{".DS_Store": "a view", "plan.txt": "plan"})
+	if _, err := os.Lstat(outside); err != nil {
+		t.Error(err)
 	}
 }
 
