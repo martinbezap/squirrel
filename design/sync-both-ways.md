@@ -241,8 +241,9 @@ of a mark. "—" is a combination that cannot occur.
   (`placeAt`).
 - **`.DS_Store` stays on its machine.** A sync between machines neither sends,
   compares nor fetches it (`syncproto.StaysHere`), and a push counts as complete
-  without it. `offload` frees none on a machine's word, because the machine does
-  not answer that it has it. It stays in the index and goes into backups. Folder
+  without it. `offload` frees none on a machine's word, also not where it trusts
+  the last sync (`FailureStaysHere`), and `restore --from <machine>` leaves them
+  out. It stays in the index and goes into backups. Folder
   hashes contain it, so such a folder is listed at every sync.
 
 ### 3.2 The laptop reads the hub's list (the fetch)

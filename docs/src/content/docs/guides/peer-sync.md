@@ -48,8 +48,8 @@ has the edit after its next sync.
   new file that you delete before it is listed comes back with the next sync. The
   same goes for a sync that is killed before it lists its files.
 - A sync between machines leaves out every file named `.DS_Store`, in which a Mac keeps
-  how it shows a folder: each machine has its own. Backups contain it, and `offload`
-  doesn't free it on another machine's word.
+  how it shows a folder: each machine has its own. `restore --from <node>` leaves it out
+  too. Backups contain it, and `offload` doesn't free it on another machine's word.
 - Where the name of a new file is taken, also in other upper and lower case, or a link
   or a file stands where a folder is needed, the hub's file stays there and the report
   says so as `left on <node>`. So does a file whose content this machine offloaded under
@@ -72,7 +72,8 @@ The hub keeps every version it replaces in `.squirrel-history/run-<id>/`, and so
 each machine that receives files from others. Any other machine removes the version it
 replaced, but only after it has read that file once more and the hub has answered that
 it holds this version. Otherwise the file stays in `.squirrel-history/run-<id>/` here,
-and the report says where and why.
+and the report says where and why. That is so after a file was edited on the hub itself:
+the hub then has only the new version.
 
 ### An old copy never replaces a newer version
 
