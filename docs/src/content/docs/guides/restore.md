@@ -161,9 +161,10 @@ current data. A restore of the whole folder is refused when the folder holds
 files, and [named paths](#single-files-and-folders) come back beside them.
 `--in-place` permits both: the whole folder, and replacing files.
 
-A restore that replaces a file in the volume's folder first moves it to `.squirrel-restore-history/run-<id>/`, mirroring
-the append-only [`.squirrel-history`](/squirrel/layouts/mirror/) behavior on the
-sync side. That covers edits which no sync has carried yet. A file saved at the
+A restore that replaces a file in the volume's folder first moves it to
+`.squirrel-restore-history/run-<id>/`, mirroring the append-only
+[`.squirrel-history`](/squirrel/layouts/mirror/) behavior on the sync side. That
+covers edits which no sync has carried yet. A file saved at the
 very moment the restore replaces it stays at its path: the restore names it as
 failed, and the version from before the save is in that history. The report says
 how many files on disk were replaced and in which folder the old ones are. A
@@ -175,8 +176,8 @@ A restore into the volume's folder and an
 to start is refused.
 
 When a restore of the whole folder into the volume's folder fails or is
-interrupted, run it again with `--in-place`. Until then keep the agent stopped and don't run
-`squirrel index` and then `squirrel sync`, which would record the files not yet
+interrupted, run it again with `--in-place`. Until then keep the agent stopped
+and don't run `squirrel index` and then `squirrel sync`, which would record the files not yet
 restored as `missing`. If a file can't be brought back at all, restore the rest
 and then run `squirrel index`, which records it as missing unless it is
 offloaded. A file with a [tombstone](/squirrel/reference/cli/#squirrel-tombstone)
