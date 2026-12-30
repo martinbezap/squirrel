@@ -781,3 +781,40 @@ func TestADeletionTheHubCannotCarryOutCostsThatFileAlone(t *testing.T) {
 		t.Errorf("deletions = %+v, want d/a.txt deleted now", rep.Deletions)
 	}
 }
+
+// TestARemovalThatFailsIsNamedOnce: the report does not also promise that the
+// next sync removes the file.
+func TestARemovalThatFailsIsNamedOnce(t *testing.T) {
+	_, laptop, desktop := pair(t)
+	laptop.write(t, "d/a.txt", "a")
+	laptop.syncs(t)
+	desktop.syncs(t)
+	desktop.remove(t, "d/a.txt")
+	desktop.syncs(t)
+	if err := os.Chmod(laptop.path("d"), 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(laptop.path("d"), 0o755) })
+	laptop.index(t)
+
+	rep := laptop.sync(t, Options{})
+
+	if rep.Status != store.RunStatusPartial || len(rep.Fetch.Failed) != 1 || len(rep.Deletions.Outdated) != 0 {
+		t.Errorf("sync ended %s with failed %+v and outdated %q, want the failure alone", rep.Status, rep.Fetch.Failed, rep.Deletions.Outdated)
+	}
+}
+
+// TestADryRunWithAnEditAndANewFileSucceeds: it compares nothing that it didn't
+// send.
+func TestADryRunWithAnEditAndANewFileSucceeds(t *testing.T) {
+	_, laptop, _ := pair(t)
+	laptop.write(t, "plan.txt", "an edit")
+	laptop.write(t, "new.txt", "new")
+	laptop.index(t)
+
+	rep := laptop.sync(t, Options{DryRun: true})
+
+	if rep.Status != store.RunStatusSuccess || len(rep.NodeVerify.Mismatched)+len(rep.NodeVerify.Missing) != 0 {
+		t.Errorf("dry run = %s, verify %+v, want success", rep.Status, rep.NodeVerify)
+	}
+}
