@@ -118,7 +118,7 @@ needs a look:
 ```
   fetched=2 replaced=1 bytes=481233 left=1 failed=0
     left on hub trips/Dog.jpg: "trips/dog.jpg" is already here
-  behind report.txt: hub has a later version, which the next sync brings
+  behind report.txt: an old version, which hub has replaced since
   conflict plan.txt: edited here and on another machine, both versions are kept
     this machine's version is now plan (edited on laptop, 29 December).txt, and the next sync brings the other one
 ```
@@ -130,7 +130,7 @@ needs a look:
 | `not fetched <path>` | What went wrong. The run ends `partial`, and the next sync tries again. |
 | `not listed yet` | The index run after the fetch failed, and why. Run `squirrel index` before you delete or rename a fetched file, or it comes back. |
 | `fetch stopped` | Something else works on the folder here. The push went on, and the next sync fetches the rest. |
-| `behind <path>` | This machine has [an old copy](/squirrel/guides/peer-sync/#an-old-copy-never-replaces-a-newer-version) and the other a later version. Nothing was sent, and the run ends `partial`. The next sync brings that version. |
+| `behind <path>` | This machine has [an old copy](/squirrel/guides/peer-sync/#an-old-copy-never-replaces-a-newer-version), which the other has replaced since. Nothing was sent, and the run ends `partial`. The next sync brings the later version, unless a folder has taken the place of the file there. |
 | `conflict <path>` | [Edited on two machines](/squirrel/guides/peer-sync/#the-same-file-edited-on-two-machines). The line below names the file with this machine's version, or says why it could not be renamed yet. The run ends `partial`. |
 | `the replaced version stays at <path>` | This machine could not make sure that the other one [has the version before](/squirrel/guides/peer-sync/#where-the-replaced-version-goes), and kept it. It changes no status. |
 | `would fetch <path>`, `would replace <path>` | With `--dry-run`: what the sync would bring. |

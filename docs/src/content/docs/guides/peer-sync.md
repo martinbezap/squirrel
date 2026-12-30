@@ -39,8 +39,9 @@ has the edit after its next sync.
   all of that. A full disk ends the fetch, and the push goes on.
 - **A deletion stays on its machine.** A file which this machine's index has listed,
   and which you deleted, renamed or offloaded since, doesn't come back at its old
-  name. The other machines keep it. A file which another machine sent and later deleted
-  is still on the hub, so it arrives here as a new one.
+  name. The other machines keep it. It comes back when another machine edits it: the edit
+  is kept. A file which another machine sent and later deleted is still on the hub, so it
+  arrives here as a new one.
 - A fetched file is like one you copied in by hand. Once the push has ended, the sync
   indexes the folder, as `squirrel index --shallow` does, and lists the files. The
   next push covers them, and only then can [`offload`](/squirrel/guides/offloading/)
