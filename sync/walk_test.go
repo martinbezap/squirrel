@@ -302,9 +302,9 @@ func TestNodeSyncRefusesLegacyReceiver(t *testing.T) {
 	f.indexInitiator(t)
 	_, err := SyncNode(context.Background(), f.initStore, f.initVol, f.node, Options{})
 	if err == nil {
-		t.Fatal("SyncNode succeeded against a v1 receiver; want a refusal")
+		t.Fatal("SyncNode succeeded against a receiver without a version; want a refusal")
 	}
-	for _, want := range []string{"protocol v1", "this machine v5", "install the same version of squirrel on both"} {
+	for _, want := range []string{"protocol v0", "this machine v5", "install the same version of squirrel on both"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error = %v, want substring %q", err, want)
 		}

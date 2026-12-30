@@ -1136,13 +1136,13 @@ func TestNodeSyncConflictWhenPriorRowFromDifferentPeer(t *testing.T) {
 	}
 }
 
-// TestCollectIndexEntriesSkipsReservedDirs pins the initiator-side
+// TestPlanEntriesSkipsReservedDirs pins the initiator-side
 // filter: rows under .squirrel-history/ and .squirrel-conflicts/ are
 // reachable via the local index for `squirrel query`, but they must
 // not be advertised on the wire to peers. A node that has acted as a
 // receiver and accumulated conflict-path rows would otherwise
 // re-publish those losers when it later initiates a sync.
-func TestCollectIndexEntriesSkipsReservedDirs(t *testing.T) {
+func TestPlanEntriesSkipsReservedDirs(t *testing.T) {
 	f := setupNodeFixture(t)
 	ctx := context.Background()
 
@@ -1174,10 +1174,7 @@ func TestCollectIndexEntriesSkipsReservedDirs(t *testing.T) {
 	driver := &nodeSyncDriver{
 		ctx: ctx, store: f.initStore, vol: f.initVol, volID: v.ID,
 	}
-	entries, err := driver.collectIndexEntries()
-	if err != nil {
-		t.Fatalf("collectIndexEntries: %v", err)
-	}
+	entries := driver.entriesForAnEmptyPeer(t)
 	seen := make(map[string]struct{}, len(entries))
 	for _, e := range entries {
 		seen[e.Path] = struct{}{}

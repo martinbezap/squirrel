@@ -137,9 +137,7 @@ type nodeSyncDriver struct {
 	// raises locally so the initiator's `squirrel conflicts` can name the
 	// peer the freeze lives on.
 	peerNodeID int64
-	// protocolVersion is the plan-exchange version negotiated at
-	// /begin. Defaults to ProtocolVersionFlat so a missing field in
-	// the receiver's response (older agent) keeps today's behaviour.
+	// protocolVersion is the version the receiver answered /begin with.
 	protocolVersion int
 	// selfNodeName caches the self-row's name for origin
 	// materialisation; filled lazily by selfName.
@@ -422,11 +420,7 @@ func (d *nodeSyncDriver) phaseBegin() error {
 		return err
 	}
 	d.receiverRunID = resp.ReceiverRunID
-	if resp.ProtocolVersion <= 0 {
-		d.protocolVersion = syncproto.ProtocolVersionFlat
-	} else {
-		d.protocolVersion = resp.ProtocolVersion
-	}
+	d.protocolVersion = resp.ProtocolVersion
 	if err := d.store.SetCorrelatedRunID(d.ctx, d.report.RunID, resp.ReceiverRunID); err != nil {
 		return fmt.Errorf("stamp correlated run id: %w", err)
 	}
@@ -446,9 +440,8 @@ func (d *nodeSyncDriver) requireProtocol() error {
 }
 
 // phasePlan streams the initiator's index slice and parses the
-// receiver's verdict. Under ProtocolVersionMerkleWalk the slice is
-// scoped to files in folders the walk identified as differing; under
-// ProtocolVersionFlat it is every present file in the volume.
+// receiver's verdict. The slice is the files in the folders which the
+// walk identified as differing.
 func (d *nodeSyncDriver) phasePlan() (syncproto.PlanResponse, error) {
 	entries, err := d.collectPlanEntries()
 	if err != nil {
@@ -526,17 +519,7 @@ func (d *nodeSyncDriver) leaveOut(e syncproto.IndexEntry, carried func(rel strin
 	return true
 }
 
-// collectPlanEntries chooses between the v2 walk and the v1 flat
-// enumeration based on the negotiated protocol version, so phasePlan
-// itself stays a thin wrapper around the wire call.
-func (d *nodeSyncDriver) collectPlanEntries() ([]syncproto.IndexEntry, error) {
-	if d.protocolVersion >= syncproto.ProtocolVersionMerkleWalk {
-		return d.collectEntriesViaWalk()
-	}
-	return d.collectIndexEntries()
-}
-
-// collectEntriesViaWalk drives the Merkle walk: it asks the receiver
+// collectPlanEntries drives the Merkle walk: it asks the receiver
 // for folder digests level by level, identifies which folders differ
 // (so their files need /plan classification), and returns just those
 // folders' files. The breadth-first order means one HTTP round-trip
@@ -544,7 +527,7 @@ func (d *nodeSyncDriver) collectPlanEntries() ([]syncproto.IndexEntry, error) {
 // Folder paths reserved for sync internals (.squirrel-history/,
 // .squirrel-conflicts/) are filtered before queueing so the walk
 // never crosses into them.
-func (d *nodeSyncDriver) collectEntriesViaWalk() ([]syncproto.IndexEntry, error) {
+func (d *nodeSyncDriver) collectPlanEntries() ([]syncproto.IndexEntry, error) {
 	queue := []string{""}
 	var differingFolderIDs []int64
 	for len(queue) > 0 {
@@ -702,38 +685,6 @@ func (d *nodeSyncDriver) entriesFromFolders(folderIDs []int64) ([]syncproto.Inde
 			}
 			entries = append(entries, entry)
 		}
-	}
-	return entries, nil
-}
-
-// collectIndexEntries walks the present rows for this volume and
-// builds the wire-format index slice. Only 'present' rows are
-// considered — missing/superseded rows describe history, not what we
-// want to push. Rows under reserved sync directories
-// (.squirrel-history/, .squirrel-conflicts/) are filtered out so a
-// node that received conflict preservation in a prior sync doesn't
-// re-publish the loser's content to peers when it later acts as an
-// initiator. The local DB row stays put — `squirrel query` against
-// the prior blake3 still resolves — but the path is not on the wire.
-func (d *nodeSyncDriver) collectIndexEntries() ([]syncproto.IndexEntry, error) {
-	paths, err := d.store.ListPresentPathsUnder(d.ctx, d.volID)
-	if err != nil {
-		return nil, err
-	}
-	entries := make([]syncproto.IndexEntry, 0, len(paths))
-	for p := range paths {
-		if isReservedSyncPath(p) {
-			continue
-		}
-		row, err := d.store.GetByPath(d.ctx, d.volID, p)
-		if err != nil {
-			return nil, fmt.Errorf("lookup %s: %w", p, err)
-		}
-		entry, err := d.indexEntryForRow(row)
-		if err != nil {
-			return nil, err
-		}
-		entries = append(entries, entry)
 	}
 	return entries, nil
 }

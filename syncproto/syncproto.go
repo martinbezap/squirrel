@@ -107,17 +107,12 @@ const DispositionContested = "contested"
 // Transfer).
 const DispositionCopyFromExisting = "copy-from-existing"
 
-// DispositionBehind — the receiver holds other content at this path, had the
-// initiator's version there before, and would answer "conflict" for it: the
-// initiator has an old copy. The receiver keeps what it has, no bytes move, and
-// the initiator ends its run as partial.
+// DispositionBehind — the receiver had the initiator's version at this path
+// before, and would now answer "conflict" for it or move another machine's file
+// out of its way: the initiator has an old copy. The receiver keeps what it has,
+// no bytes move, and the initiator ends its run as partial. Other content which
+// has the time of the version it replaced is damage, and no reason to answer so.
 const DispositionBehind = "behind"
-
-// ProtocolVersionFlat is the original per-path /plan exchange: the
-// initiator sends every present (path, blake3) tuple in its volume and
-// the receiver classifies them one by one. Kept for one release as the
-// fallback when an older receiver doesn't speak the folder walk.
-const ProtocolVersionFlat = 1
 
 // ProtocolVersionMerkleWalk is the folder Merkle walk introduced in
 // #44: the initiator descends the folders tree level by level via
@@ -209,8 +204,7 @@ type BeginResponse struct {
 	// Empty in the common "no drift" case and omitted on the wire.
 	PendingWarnings []string `json:"pending_warnings,omitempty"`
 	// ProtocolVersion is the version the receiver speaks. The initiator
-	// treats absent as ProtocolVersionFlat, and refuses any other than its
-	// own.
+	// refuses any other than its own.
 	ProtocolVersion int `json:"protocol_version,omitempty"`
 }
 
@@ -258,10 +252,8 @@ type ChildDigest struct {
 	DeepHex string `json:"deep"`
 }
 
-// PlanRequest carries the initiator's index slice. Under
-// ProtocolVersionMerkleWalk the slice contains only files in folders
-// the walk identified as differing; under ProtocolVersionFlat it is
-// every present file in the volume, as in v1.
+// PlanRequest carries the initiator's index slice: the files in the
+// folders that the walk identified as differing.
 type PlanRequest struct {
 	ReceiverRunID int64        `json:"receiver_run_id"`
 	Entries       []IndexEntry `json:"entries"`
