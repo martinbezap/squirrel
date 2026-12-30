@@ -27,11 +27,11 @@ func TestCollectIndexEntriesMaterialisesOrigins(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateVolume: %v", err)
 	}
-	run1, err := f.initStore.BeginIndexRun(ctx, store.RunKindIndex, v.ID, false)
+	run1, err := f.initStore.BeginIndexRun(ctx, v.ID, false)
 	if err != nil {
 		t.Fatalf("BeginIndexRun run1: %v", err)
 	}
-	run2, err := f.initStore.BeginIndexRun(ctx, store.RunKindIndex, v.ID, false)
+	run2, err := f.initStore.BeginIndexRun(ctx, v.ID, false)
 	if err != nil {
 		t.Fatalf("BeginIndexRun run2: %v", err)
 	}
@@ -244,7 +244,7 @@ func TestNodeSyncAdvancesVectorAndPullsDurabilityAtClose(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateVolume on initiator: %v", err)
 	}
-	seedRun, err := f.initStore.BeginIndexRun(ctx, store.RunKindIndex, v.ID, false)
+	seedRun, err := f.initStore.BeginIndexRun(ctx, v.ID, false)
 	if err != nil {
 		t.Fatalf("BeginIndexRun: %v", err)
 	}

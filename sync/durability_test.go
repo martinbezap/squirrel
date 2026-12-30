@@ -352,7 +352,7 @@ func TestPullDurabilityRefusesRewind(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetOrCreateOriginNode: %v", err)
 	}
-	if err := f.initStore.UpsertDestinationRunIDPulled(ctx, v.ID, "offsite-b", origin.ID, 9, "", origin.ID, 0, false); err != nil {
+	if err := f.initStore.UpsertDestinationRunIDPulled(ctx, v.ID, "offsite-b", origin.ID, 9, "", origin.ID, 0); err != nil {
 		t.Fatalf("seed an earlier pull: %v", err)
 	}
 

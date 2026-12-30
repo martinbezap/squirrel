@@ -351,7 +351,7 @@ var rootLosses = []rootLoss{
 			}
 			writeFile(t, filepath.Join(v.dest.Root, testNames().volumeDir(volume), volmark.MarkerName), string(sealBytes(t, k, marker)))
 		}
-		writeFile(t, filepath.Join(v.dest.Root, PacksDirName, strings.Repeat("ab", 32)), ageMagic+" another destination's pack")
+		writeFile(t, filepath.Join(v.dest.Root, PacksDirName, strings.Repeat("ab", 32)), "another destination's pack")
 	}},
 	{"only the volume markers left", func(t *testing.T, v twoVolumes) {
 		err := filepath.WalkDir(v.dest.Root, func(p string, d fs.DirEntry, err error) error {

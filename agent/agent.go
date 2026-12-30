@@ -193,8 +193,7 @@ type Server struct {
 }
 
 // New validates the config, builds the handler stack, and returns a Server
-// ready to Serve. It does not open a listener — call ListenAndServe or
-// hand a custom listener to Serve.
+// ready to Serve on the listener the caller opened.
 func New(cfg Config, s *store.Store) (*Server, error) {
 	if err := validateConfig(cfg); err != nil {
 		return nil, err

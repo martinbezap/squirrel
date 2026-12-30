@@ -54,8 +54,7 @@ format = "encrypted"
 
 The key file is always `key.txt` beside the config file. Config load refuses:
 
-- a `local` or `sftp` destination without `format`, and a `kopia` one with it,
-  since kopia encrypts itself;
+- a `local` or `sftp` destination without `format`;
 - `layout` and `encrypted`, saying what to write instead;
 - `type = "s3"`, `"b2"` or `"gcs"`, naming the cloud transport they wait for;
 - `crypt`, `checkers` and `force_path_style`.
@@ -63,14 +62,13 @@ The key file is always `key.txt` beside the config file. Config load refuses:
 **Every push looks for the key file first.** When the `key.txt` beside the
 config holds a key and lies inside the pushed volume, once symlinks are
 resolved, the push is refused and recorded as a refused run: the volume would
-copy the key to the target, a `local`, `sftp` or `kopia` destination or another
+copy the key to the target, a `local` or `sftp` destination or another
 machine. It looks at each push, so the agent's next one is stopped too. A
 volume around an inner one that holds the key file is refused as well, and so
 is one in which the index holds an exact copy of the key file under any name,
 which the refusal names. A copy that differs in any byte, white space
-included, goes unnoticed, and `kopia`, which reads the folder itself, can copy
-a kit that was saved since the last index. `--config` or `SQUIRREL_CONFIG` moves the config, and the
-key file with it. If the volume was synced while the key lay in it, the old key
+included, goes unnoticed. `--config` or `SQUIRREL_CONFIG` moves the config, and
+the key file with it. If the volume was synced while the key lay in it, the old key
 opens what is there: delete those copies, make a new key and start a new root.
 Every other command works in that state, `restore` included.
 `key new` refuses to write a key into a volume, with or without an encrypted
@@ -227,8 +225,7 @@ it every time it opens an encrypted destination:
   none of them leads to a reset for it: a reset forgets the offloaded files,
   which only the old root holds.
 - **The config and the root disagree** on the format: refused. A mirror refuses
-  a root that holds `.squirrel-naming`, and either format refuses a root that
-  holds packed files that aren't encrypted.
+  a root that holds `.squirrel-naming`.
 
 **One pusher.** On an encrypted destination a push refuses a
 volume marker that names another node. The refusal names both nodes and the

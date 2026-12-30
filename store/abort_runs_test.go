@@ -18,7 +18,7 @@ func TestAbortRunningRuns(t *testing.T) {
 		t.Fatalf("CreateVolume: %v", err)
 	}
 
-	idx, err := s.BeginIndexRun(ctx, RunKindIndex, vol.ID, true)
+	idx, err := s.BeginIndexRun(ctx, vol.ID, true)
 	if err != nil {
 		t.Fatalf("BeginIndexRun: %v", err)
 	}

@@ -57,25 +57,18 @@ func (o openedRoot) view(tr transport, dest *config.Destination) transport {
 // openRoot finds out what the root behind tr holds. The config and the root
 // have to agree on whether it is encrypted. An encrypted root's key file is
 // read, and its root marker, when it opens, has to be the one this key file
-// wrote. A root without a marker that holds unencrypted packed files is
-// refused.
+// wrote.
 func openRoot(ctx context.Context, dest *config.Destination, tr transport) (openedRoot, error) {
 	if !dest.Encrypted() {
-		if err := refuseEncryptedRoot(ctx, dest, tr); err != nil {
-			return openedRoot{}, err
-		}
-		return openedRoot{}, refuseUnencryptedPacks(ctx, dest, tr)
+		return openedRoot{}, refuseEncryptedRoot(ctx, dest, tr)
 	}
 	k, err := readKeyFile(dest)
 	if err != nil {
 		return openedRoot{}, err
 	}
 	naming := k.NamingKey()
-	o, err := openedRoot{keys: k, names: namer{key: &naming}}.readMarker(ctx, dest, tr)
-	if err != nil || o.marked {
-		return o, err
-	}
-	return o, refuseUnencryptedPacks(ctx, dest, tr)
+	o := openedRoot{keys: k, names: namer{key: &naming}}
+	return o.readMarker(ctx, dest, tr)
 }
 
 func refuseEncryptedRoot(ctx context.Context, dest *config.Destination, tr transport) error {

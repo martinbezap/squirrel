@@ -113,7 +113,7 @@ func TestAgentDurabilityPull(t *testing.T) {
 	if err != nil {
 		t.Fatalf("local origin row for nas: %v", err)
 	}
-	if err := s.UpsertDestinationRunIDPulled(ctx, v.ID, "offsite-a", origin.ID, 20, "", origin.ID, 0, false); err != nil {
+	if err := s.UpsertDestinationRunIDPulled(ctx, v.ID, "offsite-a", origin.ID, 20, "", origin.ID, 0); err != nil {
 		t.Fatalf("raise local floor: %v", err)
 	}
 

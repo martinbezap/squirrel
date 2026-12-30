@@ -70,13 +70,13 @@ func newPreStageFixture(t *testing.T) *preStageFixture {
 	}
 	// Watermark at/above the prior run's correlated id so the supersede
 	// branch of dispositionForExisting fires for peer-sourced rows.
-	if err := srv.store.UpsertPeerSyncState(ctx, v.ID, peer.ID, correlated, false); err != nil {
+	if err := srv.store.UpsertPeerSyncState(ctx, v.ID, peer.ID, correlated); err != nil {
 		t.Fatalf("UpsertPeerSyncState: %v", err)
 	}
 	// A finished local index run for rows that must classify as
 	// receiver-local writes (delivery is judged by the first-seen run's
 	// peer linkage, and an index run has none).
-	localRun, err := srv.store.BeginIndexRun(ctx, store.RunKindIndex, v.ID, false)
+	localRun, err := srv.store.BeginIndexRun(ctx, v.ID, false)
 	if err != nil {
 		t.Fatalf("BeginIndexRun: %v", err)
 	}

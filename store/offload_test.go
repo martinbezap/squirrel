@@ -99,7 +99,7 @@ func TestBeginOffloadRunIfClear(t *testing.T) {
 	ctx := context.Background()
 	vID := makeVolume(t, s, "/v")
 
-	indexRun, err := s.BeginIndexRun(ctx, RunKindIndex, vID, false)
+	indexRun, err := s.BeginIndexRun(ctx, vID, false)
 	if err != nil {
 		t.Fatalf("BeginIndexRun: %v", err)
 	}
@@ -145,7 +145,7 @@ func TestBeginOffloadRunIfClearScopedToVolume(t *testing.T) {
 	ctx := context.Background()
 	aID := makeVolume(t, s, "/a")
 	bID := makeVolume(t, s, "/b")
-	if _, err := s.BeginIndexRun(ctx, RunKindIndex, aID, false); err != nil {
+	if _, err := s.BeginIndexRun(ctx, aID, false); err != nil {
 		t.Fatalf("BeginIndexRun: %v", err)
 	}
 

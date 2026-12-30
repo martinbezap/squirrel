@@ -442,7 +442,7 @@ func TestOffloadIgnoresPulledRecords(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetOrCreateOriginNode: %v", err)
 	}
-	if err := s.UpsertDestinationRunIDPulled(ctx, v.ID, "t1", selfNode(t, s).ID, idx.RunID, store.VerifyMethodPeer, peer.ID, store.NowNs(), false); err != nil {
+	if err := s.UpsertDestinationRunIDPulled(ctx, v.ID, "t1", selfNode(t, s).ID, idx.RunID, store.VerifyMethodPeer, peer.ID, store.NowNs()); err != nil {
 		t.Fatalf("UpsertDestinationRunIDPulled: %v", err)
 	}
 	recordPush(t, s, v.ID, "t1")
