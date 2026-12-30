@@ -48,9 +48,9 @@ type KeyRefused struct {
 
 // Unheld returns the volume's offloaded files that nothing is proven to hold,
 // in path order. A file is held when a file on this machine has its content and
-// is on disk as indexed, unless it waits in a history to be removed, when one of the destinations other than Without that
-// can gate an offload has a verified record of it that counts for offload, or
-// when one of the Machines covers it.
+// is on disk as indexed, unless it waits in a history to be removed, when one of
+// the destinations other than Without that can gate an offload has a verified
+// record of it that counts for offload, or when one of the Machines covers it.
 func Unheld(ctx context.Context, s *store.Store, opts UnheldOptions) ([]UnheldFile, error) {
 	idx := opts.Index
 	if idx == nil {
