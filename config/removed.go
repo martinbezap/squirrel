@@ -17,7 +17,7 @@ var removedSettings = map[string]string{
 	"agent.scan_strategy":           "delete the line: full_index_every in [agent] reads every file, and the agent's other indexing goes by size and time",
 	"backups.cloud":                 "delete the line: every destination gets a copy of the index",
 	"backups.enabled":               "delete the line: a copy of the index is taken after every sync",
-	"destinations.*.hash_algo":      "delete the line: an sftp server checks encrypted files with sha256sum",
+	"destinations.*.hash_algo":      "delete the line: an sftp server checks files with sha256sum",
 	"destinations.*.pack_threshold": "delete the line: files under 4 MiB are always packed",
 	"destinations.*.zstd_level":     "delete the line: packs are always compressed at level 3",
 	"nodes.*.dedup_strategy":        "delete the line: a node always copies a file it already has under another name",

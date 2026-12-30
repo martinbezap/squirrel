@@ -58,9 +58,9 @@ func holdOffload(t *testing.T, cfgPath, dbPath string) *heldOffload {
 	var once sync.Once
 	looks := destinationLooks(cfg, vol.Path)
 	for name, look := range looks {
-		looks[name] = func(ctx context.Context, volume string, files [][]store.Proof) ([]error, error) {
+		looks[name] = func(ctx context.Context, volume, probe string, files [][]store.Proof) ([]error, error) {
 			once.Do(func() { close(looking); <-goOn })
-			return look(ctx, volume, files)
+			return look(ctx, volume, probe, files)
 		}
 	}
 	h := &heldOffload{index: s, letGo: sync.OnceFunc(func() { close(goOn) }), done: make(chan struct{})}

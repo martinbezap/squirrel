@@ -15,15 +15,14 @@ func TestRefusedOlderSettingsNameTheUpgradingGuide(t *testing.T) {
 		offloading = "[volumes.v]\npath = \"/v\"\nsync_to = [\"d\"]\noffload_requires = [\"d\"]\n"
 	)
 	for name, tc := range map[string]struct{ body, want string }{
-		"sftp without a format":           {sftp, olderGuide},
-		"packed in the clear":             {sftp + "layout = \"packed\"\n", guide},
-		"crypt":                           {sftp + "[destinations.d.crypt]\npassword = \"fake\"\n", guide},
-		"s3":                              {"[destinations.d]\ntype = \"s3\"\nroot = \"bucket\"\n", olderGuide},
-		"b2":                              {"[destinations.d]\ntype = \"b2\"\nroot = \"bucket\"\n", olderGuide},
-		"gcs":                             {"[destinations.d]\ntype = \"gcs\"\nroot = \"bucket\"\n", olderGuide},
-		"content-addressed":               {sftp + "layout = \"content-addressed\"\n", guide},
-		"path on a node":                  {"[nodes.n]\nendpoint = \"https://host:1\"\npath = \"/mnt\"\n", olderGuide},
-		"sftp mirror in offload_requires": {sftp + mirrorFormat + offloading, olderGuide},
+		"sftp without a format": {sftp, olderGuide},
+		"packed in the clear":   {sftp + "layout = \"packed\"\n", guide},
+		"crypt":                 {sftp + "[destinations.d.crypt]\npassword = \"fake\"\n", guide},
+		"s3":                    {"[destinations.d]\ntype = \"s3\"\nroot = \"bucket\"\n", olderGuide},
+		"b2":                    {"[destinations.d]\ntype = \"b2\"\nroot = \"bucket\"\n", olderGuide},
+		"gcs":                   {"[destinations.d]\ntype = \"gcs\"\nroot = \"bucket\"\n", olderGuide},
+		"content-addressed":     {sftp + "layout = \"content-addressed\"\n", guide},
+		"path on a node":        {"[nodes.n]\nendpoint = \"https://host:1\"\npath = \"/mnt\"\n", olderGuide},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := Load(writeConfig(t, tc.body))

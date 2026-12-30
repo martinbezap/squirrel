@@ -91,8 +91,10 @@ type RemoteVerifyReport struct {
 	// PathsLost counts, on a mirror that stores no copy, the lost ones a pass
 	// found none of.
 	PathsLost int
-	// PathsReread counts the copies a re-read through BLAKE3 confirmed:
-	// on a local disk, the least recently verified share of them.
+	// PathsHashed counts the copies an sftp server's hash command confirmed.
+	PathsHashed int
+	// PathsReread counts the copies a re-read through BLAKE3 confirmed: every
+	// unverified one, and of the others the least recently verified share.
 	PathsReread int
 	// PathsMissing and PathsChanged name, relative to the destination root,
 	// the copies found gone and the ones found with another size, mtime or
@@ -697,10 +699,10 @@ func recordVerifyOutcome(ctx context.Context, s *store.Store, rep *RemoteVerifyR
 		status = store.RunStatusPartial
 		errMsg = cmp.Or(rep.lostSummary(), fmt.Sprintf("%d object(s)/pack(s)/mirror copies failed verification on %q", rep.failures(), rep.Destination))
 	}
-	note := fmt.Sprintf("destination=%s objects=%d verified=%d pending=%d mismatched=%d missing=%d unrecorded=%d packs=%d packs_verified=%d packs_pending=%d packs_mismatched=%d packs_missing=%d unchecked=%d lacking_key=%d paths=%d paths_reread=%d paths_changed=%d paths_missing=%d paths_back=%d still_lost=%d offloaded=%d offloaded_missing=%d retired_checksum=%d",
+	note := fmt.Sprintf("destination=%s objects=%d verified=%d pending=%d mismatched=%d missing=%d unrecorded=%d packs=%d packs_verified=%d packs_pending=%d packs_mismatched=%d packs_missing=%d unchecked=%d lacking_key=%d paths=%d paths_hashed=%d paths_reread=%d paths_changed=%d paths_missing=%d paths_back=%d still_lost=%d offloaded=%d offloaded_missing=%d retired_checksum=%d",
 		rep.Destination, rep.Objects, rep.Verified, rep.Pending, len(rep.Mismatched), len(rep.Missing), rep.Unrecorded,
 		rep.Packs, rep.PacksVerified, rep.PacksPending, len(rep.PackMismatched), len(rep.PacksMissing),
-		rep.Unchecked, rep.LackingKey, rep.Paths, rep.PathsReread, len(rep.PathsChanged), len(rep.PathsMissing), rep.PathsBack,
+		rep.Unchecked, rep.LackingKey, rep.Paths, rep.PathsHashed, rep.PathsReread, len(rep.PathsChanged), len(rep.PathsMissing), rep.PathsBack,
 		len(rep.Acknowledged)+len(rep.PacksAcknowledged)+len(rep.LostAcknowledged), rep.Freed, len(rep.Lost), rep.Retired)
 	if err := s.AppendRunAudit(ctx, store.RunAuditEntry{
 		RunID: rep.RunID, Transition: store.TransitionVerifyDestination, Note: note,

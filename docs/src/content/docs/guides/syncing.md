@@ -27,7 +27,8 @@ landed:
 | `local`, mirror or encrypted | read back through BLAKE3 | yes |
 | `sftp`, encrypted, server with a hash command | the server's hash matches the bytes sent | yes |
 | `sftp`, encrypted, server without one | size | no |
-| `sftp`, mirror | size and mtime | no |
+| `sftp`, mirror, server with a hash command | the server's hash matches the bytes sent | yes |
+| `sftp`, mirror, server without one | size and mtime | only what `verify` has [read back](/squirrel/guides/verification/#a-mirror-on-sftp) |
 
 See [offsite verification](/squirrel/guides/verification/) for the checks that
 run long after the push, and [peer sync](/squirrel/guides/peer-sync/) for syncs
