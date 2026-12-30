@@ -28,9 +28,9 @@ func TestVolumeMode(t *testing.T) {
 		}
 	}
 	for lines, want := range map[string]string{
-		`mode = "immutable"`:                                    `write "archive" or "mutable"`,
-		`mutable_names = ["a"]`:                                 `mutable_names needs mode = "archive"`,
-		`mode = "mutable"` + "\n" + `mutable_names = ["a"]`:     `mutable_names needs mode = "archive"`,
+		`mode = "immutable"`:                                `write "archive" or "mutable"`,
+		`mutable_names = ["a"]`:                             `mutable_names needs mode = "archive"`,
+		`mode = "mutable"` + "\n" + `mutable_names = ["a"]`: `mutable_names needs mode = "archive"`,
 	} {
 		if _, err := load(lines); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: err = %v, want one with %q", lines, err, want)
