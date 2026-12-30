@@ -126,7 +126,7 @@ One row, a **mark**, says: the file at `path` was deleted on purpose, and this
 machine had this content there. Every machine has the table.
 
 - A mark is written only by a deletion (3.1, 3.2, 3.5, and `squirrel delete`,
-  4.1). A laptop writes it in the
+  4.1), and for a file which a replacement takes away (15.2). A laptop writes it in the
   transaction that takes the path's live row out. The hub writes it once the file is
   in its history. After a cut in between, the next deletion finds the content in the
   history and writes the mark then.
@@ -1085,6 +1085,11 @@ CREATE TABLE peer_modes (
   file on purpose and put this one at the name (2.3, 15.4). A hub that got the
   deletion has nothing at the path. One that never got it, because it couldn't
   be reached, still has the original, and moves it to its history.
+- **The replacement passes on.** The hub marks the original that it moves away
+  for such an entry, right after the move, also where the new file arrives only
+  with a later sync. A machine marks the version it had where it fetches a later
+  one of an archived file. The mark goes again with the new file (2.3), and the
+  machine's own sync to a further hub then says `agreed_deleted`.
 - **A deletion (4.1)** of an archived path is proposed only where the agreed
   content is at another present path of the folder (`GoneFile.Moved`): the file
   was renamed or moved, and the old name goes everywhere. `deletions.Find`
@@ -1145,9 +1150,10 @@ are as the index says, that neither is a database in use, and that every hub
 agreed on the original as it is here, so the content that leaves the name is one
 the hub has.
 
-1. It records the original as deleted with every hub.
-2. The original moves to `.squirrel-history/run-<id>/`.
-3. The edited version takes its name, replacing nothing.
+1. The original moves to `.squirrel-history/run-<id>/`.
+2. The edited version takes its name, replacing nothing. Where that fails, the
+   original moves back.
+3. It records the original as deleted with every hub.
 
 One index run and one plain sync carry that on. The entry at the name says
 `agreed_deleted`, so the hub takes the content and keeps its original in its
@@ -1164,11 +1170,11 @@ and each sync warns of it and gives the command that brings it back.
 A killed command leaves its run `running`, which holds up index runs and syncs
 of the volume until `squirrel runs fail` or the agent's next start. Then:
 
-- Killed after step 1, the next sync agrees on the unchanged file again. An edit
-  of it before that sync replaces the original on the hub, which keeps it in its
-  history.
-- Killed after step 2, an archive brings the original back. A mutable folder
+- Killed after step 1, an archive brings the original back. A mutable folder
   sends the deletion.
+- Killed after step 2, an index run and a sync send the edited version as an
+  edit: an archive keeps it beside the original again, and a mutable folder
+  takes it.
 - Killed after step 3, an index run and a sync finish. A sync without the index
   run agrees on the original again, and in an archive the one after the next
   index run keeps the edited version beside it.
@@ -1235,8 +1241,12 @@ keeper. Nothing else goes away.
   the laptop's sync with it removes the file. The next sync with the first one
   passes the deletion on. A hub that has a later version keeps it, and the
   laptop gets it back from there.
-- **The original is offloaded** on another laptop: it stays offloaded, and
-  that laptop gets the edited version under its new name.
+- **The original is offloaded** on another laptop: it stays offloaded, and the
+  edited version leaves that laptop's folder with its old name. `squirrel
+  restore` of the file brings the new version.
+- **Two hubs with different modes:** a machine which fetches a replaced file
+  from the mutable one marks nothing. Where it syncs to the archive one before
+  the machine that replaced does, the archive one keeps both.
 - **The same content twice:** one of the two that vanishes counts as moved,
   and its name goes everywhere. Every empty file is such a file. An edit on
   the hub's disk of one of the two travels: the hub still has the content.

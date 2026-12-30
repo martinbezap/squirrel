@@ -1024,7 +1024,7 @@ func (r *peerSyncRouter) preMoveSupersedes(ctx context.Context, sess *peerSessio
 			return fmt.Errorf("re-hash %s: %w", path, err)
 		}
 		if !found.drifted || entry.priorRow.DamagedInto(found.digest, found.size, found.mtimeNs) {
-			if _, err := r.moveToHistory(ctx, sess, path, found); err != nil {
+			if err := r.takeReplaced(ctx, sess, path, entry, found); err != nil {
 				return err
 			}
 			entry.mode = found.mode
@@ -1039,6 +1039,17 @@ func (r *peerSyncRouter) preMoveSupersedes(ctx context.Context, sess *peerSessio
 		}
 	}
 	return nil
+}
+
+// takeReplaced moves the file which the sender's version replaces to the history.
+// Where the sender deleted it on purpose, this machine records that too. The record
+// of the new file then makes the next sync from here say the same to its hubs, also
+// where that file arrives only with a later sync.
+func (r *peerSyncRouter) takeReplaced(ctx context.Context, sess *peerSession, path string, entry *sessionEntry, found foundFile) error {
+	if _, err := r.moveToHistory(ctx, sess, path, found); err != nil || !entry.agreedDeleted {
+		return err
+	}
+	return r.srv.store.MarkDeleted(ctx, sess.volumeID, sess.receiverRunID, store.AgreedFile{Path: path, Blake3: entry.priorRow.Blake3})
 }
 
 // unlistAndMove takes path out of the index's live set and then moves its file

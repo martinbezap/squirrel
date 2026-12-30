@@ -70,9 +70,9 @@ func PairToReplace(ctx context.Context, s *store.Store, vol *config.Volume, path
 	return pairs, left, nil
 }
 
-// Replace works on this machine alone. For each pair it checks both files,
-// records the original as deleted with every hub, moves it to the folder's
-// history and gives the edited version its name. An index run and a sync carry
+// Replace works on this machine alone. For each pair it checks both files, moves
+// the original to the folder's history, gives the edited version its name and
+// records the original as deleted with every hub. An index run and a sync carry
 // that on. It returns the pairs which have the name now, and why the others stay.
 func Replace(ctx context.Context, s *store.Store, vol *config.Volume, hubs []*config.Node, pairs []Replacement, operator string) (done []Replacement, left []syncproto.LeftFile, err error) {
 	volume, err := s.GetVolumeByName(ctx, vol.Name)
@@ -145,11 +145,6 @@ func swapIn(ctx context.Context, s *store.Store, vol *config.Volume, hubs []*con
 			return fmt.Sprintf("%s has not reached %s as it is here: run `squirrel sync %s` first", pair.Original, hubs[i].Name, vol.Name), err
 		}
 	}
-	for _, peer := range peers {
-		if err := s.AgreeDeleted(ctx, peer, []store.AgreedFile{{Path: pair.Original, Blake3: original.Blake3}}); err != nil {
-			return "", err
-		}
-	}
 	driver := &nodeSyncDriver{vol: vol, report: &Report{RunID: runID}}
 	aside, err := driver.setAside(pair.Original)
 	if err != nil {
@@ -158,7 +153,17 @@ func swapIn(ctx context.Context, s *store.Store, vol *config.Volume, hubs []*con
 	if err := driver.moveUnused(pair.Edited, pair.Original); err != nil {
 		return errors.Join(err, driver.putBack(aside, pair.Original)).Error(), nil
 	}
-	return "", nil
+	return "", agreeReplaced(context.WithoutCancel(ctx), s, peers, store.AgreedFile{Path: pair.Original, Blake3: original.Blake3})
+}
+
+// agreeReplaced records the replaced original as deleted with every hub.
+func agreeReplaced(ctx context.Context, s *store.Store, peers []store.Peer, original store.AgreedFile) error {
+	for _, peer := range peers {
+		if err := s.AgreeDeleted(ctx, peer, []store.AgreedFile{original}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func whyNotReplaced(vol *config.Volume, pair Replacement, original, edited store.FileRow) string {

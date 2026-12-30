@@ -514,10 +514,23 @@ func (f *nodeFetch) download(file peerFile, want fetchAction, enter func(here st
 			if err := rename(); err != nil {
 				return err
 			}
+			if err := f.markReplaced(here, file.rel); err != nil {
+				return err
+			}
 			return f.store.RecordFetched(f.ctx, f.report.RunID, f.peer(), store.AgreedFile{Path: file.rel, Blake3: file.digest})
 		})
 	}
 	return f.client.fetchInto(f.ctx, f.vol.Name, file, &f.placer)
+}
+
+// markReplaced records an archived file which a later version took the place of as
+// deleted on purpose, as an archive has a later version only after that. A sync from
+// here to a hub which still has the old one then says so.
+func (f *nodeFetch) markReplaced(here store.FileRow, rel string) error {
+	if here.Status != store.StatusPresent || !f.mode.Archived(rel) {
+		return nil
+	}
+	return f.store.MarkDeleted(f.ctx, f.volID, f.report.RunID, store.AgreedFile{Path: rel, Blake3: here.Blake3})
 }
 
 // staysError says why a file stays on the other machine alone, or a deleted one here.
