@@ -66,9 +66,12 @@ sync and never takes a file that vanished from it for a deletion.
 content and has just read the whole file of that row, and its hash is right
 (`heldAfterRead`). A file whose size, time or place changed during the read does
 not count. Where the file is damaged or can't be read, any other present row with
-the content counts, once its file was read as well. If none is good, the answer
-says what is wrong with one of them, and the hub logs each. The hub's index does
-not change: the next full scan there lists the damage.
+the content counts, once its file was read as well. A row in a
+`.squirrel-history` folder below the top of the hub's folder never counts: it is
+the history of a folder which lies inside, as a laptop's, and the laptop removes
+those files. If none is good, the answer says what is wrong with one of them, and
+the hub logs each. The hub's index does not change: the next full scan there
+lists the damage.
 
 Without `read` the hub reads no bytes and goes by size and time (`heldOnDisk`,
 `sameContent`). `verify` asks that way, and so does a dry run of `offload`
@@ -131,8 +134,8 @@ machine had this content there. Every machine has the table.
   `agreed_files` row of the path. A file that is back at a marked path was put
   back on purpose, and every peer has to hear that.
 - The hub treats a path as deleted only while it has the mark's content
-  somewhere in the folder (`store.ListPresentByContent`). Otherwise the path
-  counts as never known. A restore is told of every mark, so that it can say
+  somewhere in the folder, the histories of 2.1 aside (`store.ListCopies`).
+  Otherwise the path counts as never known. A restore is told of every mark, so that it can say
   that the content is gone (section 8).
 
 Why nothing existing serves. `missing` means "this machine's scan found the
@@ -619,9 +622,10 @@ on other machines.
 
 A file of the folder that vanishes from a keeper comes back with the next sync
 from a machine that has it. Its row is `missing` after the keeper's next scan. Where
-its content is at no other present path of the folder, reserved folders aside,
-it counts as **lost**, also an old version in `.squirrel-history`, which no sync
-brings back, and the scan says so: in the output of `index` or `sync`
+its content is at no other present path of the folder, reserved folders and the
+histories of 2.1 aside, it counts as **lost**, also an old version in
+`.squirrel-history`, which no sync brings back, and the scan says so: in the
+output of `index` or `sync`
 and in the agent's log. The same transaction raises a standing alarm under the
 keeper's own node name (`store.MarkLost`), which names the first lost file and
 counts the later ones. `status` and the TUI show it until `squirrel verify
@@ -877,11 +881,6 @@ Decided:
 
 Known limits:
 
-- A laptop whose folder lies inside the hub's folder is not noticed (3.7), and
-  neither is one that the hub has mounted inside its own. The hub lists the
-  laptop's `.squirrel-history`, so where its own copy of a version is gone or
-  damaged it can confirm the version by reading the laptop's file, which then
-  goes.
 - A folder needs room on every machine for all of the hub's files, and no setting
   keeps some away.
 - A hub that sends a folder on to another machine, and whose index is made anew,

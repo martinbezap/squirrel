@@ -104,7 +104,7 @@ func (r *peerSyncRouter) deletedAlready(ctx context.Context, sess *peerSession, 
 	if _, had := findContent(rows, file.Blake3); !had {
 		return false, nil
 	}
-	copies, err := r.srv.store.ListPresentByContent(ctx, sess.volumeID, file.Blake3)
+	copies, err := r.srv.store.ListCopies(ctx, sess.volumeID, file.Blake3)
 	if err != nil || len(copies) == 0 || dryRun {
 		return err == nil && len(copies) > 0, err
 	}
@@ -127,7 +127,7 @@ func (r *peerSyncRouter) deletedBefore(ctx context.Context, sess *peerSession, r
 	if entry.agreedDeleted || !had || madeFrom(replaced, entry, same) {
 		return false, nil
 	}
-	copies, err := r.srv.store.ListPresentByContent(ctx, sess.volumeID, entry.blake3)
+	copies, err := r.srv.store.ListCopies(ctx, sess.volumeID, entry.blake3)
 	if err != nil || len(copies) == 0 {
 		return false, err
 	}

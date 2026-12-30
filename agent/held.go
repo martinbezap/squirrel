@@ -157,14 +157,13 @@ func (r *peerSyncRouter) heldByIndex(ctx context.Context, volumeID int64, body s
 // content, as indexed and on disk. If the index lists such paths and none is good,
 // Why is about one of them.
 func (r *peerSyncRouter) heldElsewhere(ctx context.Context, volumeID int64, except string, digest []byte, root *os.Root, check diskCheck) (syncproto.HeldAnswer, error) {
-	observations, err := r.srv.store.GetByBlake3(ctx, digest)
+	rows, err := r.srv.store.ListCopies(ctx, volumeID, digest)
 	var answer syncproto.HeldAnswer
 	if err != nil {
 		return answer, err
 	}
-	for _, o := range observations {
-		row := o.File
-		if row.VolumeID != volumeID || row.Path == except || row.Status != store.StatusPresent {
+	for _, row := range rows {
+		if row.Path == except {
 			continue
 		}
 		if answer = check(root, row); answer.Held {

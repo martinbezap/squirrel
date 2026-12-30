@@ -92,6 +92,7 @@ func TestADeletionCountsWhileTheVolumeHasItsContent(t *testing.T) {
 	f.list(t, ".squirrel-history/run-1/a", 1, StatusPresent)
 	f.list(t, ".squirrel-history/run-1/trips/b", 2, StatusPresent)
 	f.list(t, ".squirrel-history/run-1/trips/lost", 3, StatusMissing)
+	f.list(t, "sub/.squirrel-history/run-1/trips/lost", 3, StatusPresent)
 	for folder, want := range map[string][]string{"": {"a"}, "trips": {"trips/b"}, "trips/2026": {"trips/2026/c"}, "trip": nil} {
 		files, err := f.ListDeletedInFolder(t.Context(), f.peer.VolumeID, folder)
 		if got := pathsOf(files); err != nil || !slices.Equal(got, want) {
@@ -102,6 +103,9 @@ func TestADeletionCountsWhileTheVolumeHasItsContent(t *testing.T) {
 		if got, err := f.KeepsDeleted(t.Context(), f.peer.VolumeID, path); err != nil || got != want {
 			t.Errorf("keeps %s = %v, %v, want %v", path, got, err, want)
 		}
+	}
+	if copies, err := f.ListCopies(t.Context(), f.peer.VolumeID, digest(3)); err != nil || len(copies) != 0 {
+		t.Errorf("copies of the lost file = %+v, %v, want none", copies, err)
 	}
 }
 

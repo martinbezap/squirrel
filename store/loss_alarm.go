@@ -40,7 +40,7 @@ func listLost(ctx context.Context, tx *sql.Tx, volumeID, runID int64) ([]string,
 		WHERE NOT EXISTS (
 			SELECT 1 FROM `+fileFromJoin+`
 			WHERE f.content_id = gone.content_id AND fo.volume_id = gone.volume_id AND f.status = 'present'
-			  AND `+reservedSubtreeFilter+`)
+			  AND `+reservedSubtreeFilter+` AND `+outsideInnerHistory+`)
 		ORDER BY 1`,
 		func(row rowScanner) (path string, err error) { return path, row.Scan(&path) },
 		volumeID, runID)

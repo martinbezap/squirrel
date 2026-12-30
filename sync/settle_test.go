@@ -459,6 +459,70 @@ func TestALaptopInTheHubsOwnFolderKeepsItsOldFiles(t *testing.T) {
 	}
 }
 
+// insideTheHubs is a machine whose folder lies inside the hub's folder, synced
+// once. It keeps old files for a day.
+func (f *fleet) insideTheHubs(t *testing.T) *machine {
+	t.Helper()
+	path := f.hub.path("sub")
+	if err := os.Mkdir(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	m := &machine{fleet: f, store: openStoreWithName(t, filepath.Join(t.TempDir(), "inside.db"), "inside"),
+		vol: &config.Volume{Name: "pics", Path: path, Ignored: f.hub.vol.Ignored, KeepReplacedFor: 24 * time.Hour}}
+	m.index(t)
+	m.syncs(t)
+	return m
+}
+
+// loseHistory removes the hub's own history from its disk and indexes the hub.
+func (f *fleet) loseHistory(t *testing.T) {
+	t.Helper()
+	if err := os.RemoveAll(f.hub.path(HistoryDirName)); err != nil {
+		t.Fatal(err)
+	}
+	f.hub.index(t)
+}
+
+// TestAnOldFileInsideTheHubsFolderStays when the hub has lost its own copy. The
+// hub then lists the machine's history, the very file to remove.
+func TestAnOldFileInsideTheHubsFolderStays(t *testing.T) {
+	f, laptop, _ := pair(t)
+	inside := f.insideTheHubs(t)
+	laptop.write(t, "plan.txt", "an edit")
+	laptop.syncs(t)
+	inside.syncs(t)
+	f.hub.index(t)
+	f.loseHistory(t)
+
+	rep := inside.after(t, 48*time.Hour)
+
+	inside.requireInHistory(t, "plan.txt", "plan")
+	if got := stays(rep); !strings.Contains(got, "doesn't have this version") {
+		t.Errorf("warnings = %q, want why the old file stays", rep.Warnings)
+	}
+}
+
+// TestADeletionCountsNoCopyFromInsideTheHubsFolder, so a machine which still has
+// the file keeps it and sends it back.
+func TestADeletionCountsNoCopyFromInsideTheHubsFolder(t *testing.T) {
+	f, laptop, desktop := pair(t)
+	inside := f.insideTheHubs(t)
+	laptop.remove(t, "plan.txt")
+	laptop.syncs(t)
+	inside.syncs(t)
+	f.hub.index(t)
+	f.loseHistory(t)
+
+	desktop.index(t)
+	desktop.sync(t, Options{})
+
+	for _, m := range []*machine{desktop, f.hub} {
+		if got := m.visible(t)["plan.txt"]; got != "plan" {
+			t.Errorf("%s holds plan.txt = %q, want it kept", m.vol.Path, got)
+		}
+	}
+}
+
 // answeringAboutTheFolder has the hub answer the question about the laptop's
 // folder with answer. It reads files as always.
 func (f *fleet) answeringAboutTheFolder(answer http.HandlerFunc) {
