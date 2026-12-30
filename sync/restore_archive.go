@@ -216,23 +216,28 @@ func (ar *archiveRestore) resolveContents(ctx context.Context) ([]restoreContent
 // leaveOutHeld drops each path that is settled (see restorePlacer.settled), and
 // each content left with no path to restore.
 func (ar *archiveRestore) leaveOutHeld(ctx context.Context, rep *Report, contents []restoreContent) ([]restoreContent, error) {
-	var out []restoreContent
-	for _, c := range contents {
-		var wanted []restorePath
+	type held struct {
+		content int
+		restorePath
+	}
+	var paths []held
+	for i, c := range contents {
 		for _, p := range c.paths {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-			if ar.placer.settled(rep, p.rel, c.size, c.blake3) {
-				continue
-			}
-			wanted = append(wanted, p)
+			paths = append(paths, held{i, p})
 		}
-		if c.paths = wanted; len(wanted) > 0 {
-			out = append(out, c)
+		contents[i].paths = nil
+	}
+	databasesFirst(paths, func(p held) string { return p.rel })
+	for _, p := range paths {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		c := &contents[p.content]
+		if !ar.placer.settled(rep, p.rel, c.size, c.blake3) {
+			c.paths = append(c.paths, p.restorePath)
 		}
 	}
-	return out, nil
+	return slices.DeleteFunc(contents, func(c restoreContent) bool { return len(c.paths) == 0 }), nil
 }
 
 // classify splits the resolved contents into standalone objects and
