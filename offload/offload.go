@@ -150,8 +150,9 @@ type Report struct {
 	// the affirmative half of the report, which is what separates "one
 	// target away" from "nothing is durable anywhere".
 	Requirements []RequirementStatus
-	// TooNew lists, in path order, the selected files that Options.MinAge
-	// keeps. They are in none of Results and the counts above.
+	// TooNew lists, in path order, the selected files that MinAge keeps. They
+	// stand apart from Results and the counts above. MinAge is Options.MinAge,
+	// and zero where OlderThan took its place.
 	TooNew []string
 	MinAge time.Duration
 	// SelectorMisses lists path selectors that matched no present file

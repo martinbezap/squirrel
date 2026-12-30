@@ -39,9 +39,9 @@ type ReadinessOptions struct {
 
 // ReadinessReport totals what this machine's records let an offload of the
 // whole volume move right now. OffloadableFiles/Bytes are the subset of the
-// present set that passes the durability gate and is old enough, an upper limit for what an
-// offload frees when a machine is required; PresentFiles/Bytes are the whole
-// gated candidate set, so a UI can render "N of M".
+// present set that passes the durability gate and is old enough, an upper limit
+// for what an offload frees when a machine is required; PresentFiles/Bytes are
+// the whole gated candidate set, so a UI can render "N of M".
 type ReadinessReport struct {
 	// Applicable is false when the volume declares no offload policy — the
 	// caller can then distinguish "nothing offloadable" from "offload not
