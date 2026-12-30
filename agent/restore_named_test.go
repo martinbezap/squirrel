@@ -104,11 +104,11 @@ func TestRestoreFromAMachineBringsBackAnIndexedDeletionNamedByItself(t *testing.
 
 func TestRestoreFromAMachineOfAFolderWithOnlyLeftOutFilesWritesNothing(t *testing.T) {
 	p := newDroppedPair(t)
-	p.laptopHas(t, map[string]string{"a.txt": "alpha", "dir/b.txt": "beta"})
+	p.laptopHas(t, map[string]string{"a.txt": "alpha"})
 	p.pushOK(t)
 	remove(t, filepath.Join(p.laptopVol.Path, "a.txt"))
-	remove(t, filepath.Join(p.laptopVol.Path, "dir", "b.txt"))
 	p.indexLaptop(t)
+	p.desktopSends(t, map[string]string{"dir/b.txt": "beta"})
 
 	rep, err := p.restoreNamed("a.txt", "dir")
 
