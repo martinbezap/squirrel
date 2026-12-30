@@ -198,8 +198,8 @@ func printSyncReport(w io.Writer, rep sync.Report, runErr error, reverse bool) {
 // an empty one — transferred=0 alone is ambiguous (friction F7).
 func printSyncSummaryLine(w io.Writer, rep sync.Report, src, dst string) {
 	r := rep.Transfer
-	switch rep.Layout {
-	case config.LayoutPacked:
+	switch rep.Format {
+	case config.FormatEncrypted:
 		// Packed pushes count objects, with skipped = hashes the
 		// destination already recorded, entries = manifest segment lines,
 		// and fingerprints = server checksums recorded for the fresh

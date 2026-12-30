@@ -689,7 +689,7 @@ func TestVerifyMirrorLeavesOutALostVolumeWithoutItsMarker(t *testing.T) {
 func (f *mirrorFixture) reachOverSFTP(t *testing.T) {
 	t.Helper()
 	cfgPath := filepath.Join(t.TempDir(), "config.toml")
-	body := "[destinations.usb]\n" + sftpSettings(t, f.dst, nil)
+	body := "[destinations.usb]\n" + sftpSettings(t, f.dst, nil) + "format = \"mirror\"\n"
 	if err := os.WriteFile(cfgPath, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}

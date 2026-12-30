@@ -67,7 +67,7 @@ func TestCLITombstoneEndsAnAlarmThatALaterCheckKept(t *testing.T) {
 // of their contents: the one on disk sits between the two that are accepted, so
 // that judging the pack by its first or its last member would end the alarm.
 func TestCLITombstoneKeepsTheAlarmOfAPackWithAFileThatIsWanted(t *testing.T) {
-	m := newMachine(t, "layout = \"packed\"\nencrypted = false\n", "docs")
+	m := newMachine(t, "format = \"encrypted\"\n", "docs")
 	docs := m.path("docs")
 	removeAll(t, docs, filepath.Join("sub", "b.txt"))
 	runCLI(t, "--config", m.cfgPath, "index", "docs")
@@ -95,7 +95,7 @@ func TestCLITombstoneEndsTheAlarmOfADestinationAndAMachine(t *testing.T) {
 	}
 	config := string(readTestFile(t, f.configPath))
 	writeTestFile(t, f.configPath, strings.Replace(config, "sync_to = [\"nas\"]", "sync_to = [\"nas\", \"usb\"]", 1)+
-		fmt.Sprintf("[destinations.usb]\ntype = \"local\"\nroot = %q\nlayout = \"mirror\"\n", root))
+		fmt.Sprintf("[destinations.usb]\ntype = \"local\"\nroot = %q\nformat = \"mirror\"\n", root))
 	writeTestFile(t, filepath.Join(f.laptop, "kept.txt"), "kept")
 	f.run("index", "pics")
 	f.run("sync", "pics", "--init")

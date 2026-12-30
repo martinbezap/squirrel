@@ -23,8 +23,8 @@ func wantRefused(t *testing.T, body string, says ...string) {
 const (
 	removedKeyVolume = "[volumes.pics]\npath = \"/tmp/pics\"\n"
 	removedKeyNode   = "[nodes.nas]\nendpoint = \"http://nas:8443\"\nauth = { bearer = \"t\" }\n"
-	removedKeyPacked = "[destinations.box]\ntype = \"local\"\nroot = \"/d\"\nlayout = \"packed\"\n"
-	removedKeySFTP   = "[destinations.box]\ntype = \"sftp\"\nhost = \"h\"\nuser = \"u\"\nroot = \"/d\"\nencrypted = true\nlayout = \"packed\"\n"
+	removedKeyPacked = "[destinations.box]\ntype = \"local\"\nroot = \"/d\"\nformat = \"encrypted\"\n"
+	removedKeySFTP   = "[destinations.box]\ntype = \"sftp\"\nhost = \"h\"\nuser = \"u\"\nroot = \"/d\"\nformat = \"encrypted\"\n"
 )
 
 // removedCases are configs with one removed setting each, where it stands, and
@@ -64,13 +64,6 @@ func TestEveryRemovedSettingHasACase(t *testing.T) {
 			t.Errorf("removedSettings[%q] has no case in removedCases", pattern)
 		}
 	}
-}
-
-// TestCryptIsRefusedBeforeARemovedSetting: a crypt block may hold the only copy
-// of the passwords to the stored files, so no other edit is asked for first.
-func TestCryptIsRefusedBeforeARemovedSetting(t *testing.T) {
-	wantRefused(t, removedKeySFTP+"hash_algo = \"sha256\"\ncrypt = { password = \"p\" }\n",
-		"destinations.box: crypt is refused")
 }
 
 func TestRemovedDestinationTypesAreRefused(t *testing.T) {

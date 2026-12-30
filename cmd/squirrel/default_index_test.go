@@ -48,6 +48,7 @@ offload_requires = ["disk"]
 
 [destinations.disk]
 type = "local"
+format = "mirror"
 root = %q
 
 [nodes.peer]

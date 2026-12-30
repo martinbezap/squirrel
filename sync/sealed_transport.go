@@ -20,7 +20,7 @@ type sealedTransport struct {
 }
 
 // storedView is tr without its encryption: the bytes as they lie on the
-// destination. A plain destination's transport is its own stored view.
+// destination. A mirror's transport is its own stored view.
 func storedView(tr transport) transport {
 	if sealed, ok := tr.(sealedTransport); ok {
 		return sealed.transport

@@ -10,12 +10,13 @@ func TestLoadConcurrency(t *testing.T) {
 	cfg, err := Load(writeConfig(t, `
 [destinations.usb]
 type        = "local"
+format      = "mirror"
 root        = "/mnt/usb"
 concurrency = 2
 
 [destinations.archive]
 type        = "sftp"
-encrypted   = false
+format      = "mirror"
 host        = "host.example"
 user        = "u"
 root        = "/data"
@@ -34,9 +35,9 @@ concurrency = 16
 
 func TestLoadRejectsBadConcurrency(t *testing.T) {
 	cases := []struct{ name, body string }{
-		{"zero", "type = \"local\"\nroot = \"/mnt/usb\"\nconcurrency = 0"},
-		{"negative", "type = \"local\"\nroot = \"/mnt/usb\"\nconcurrency = -1"},
-		{"string", "type = \"local\"\nroot = \"/mnt/usb\"\nconcurrency = \"4\""},
+		{"zero", "type = \"local\"\nroot = \"/mnt/usb\"\nformat = \"mirror\"\nconcurrency = 0"},
+		{"negative", "type = \"local\"\nroot = \"/mnt/usb\"\nformat = \"mirror\"\nconcurrency = -1"},
+		{"string", "type = \"local\"\nroot = \"/mnt/usb\"\nformat = \"mirror\"\nconcurrency = \"4\""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

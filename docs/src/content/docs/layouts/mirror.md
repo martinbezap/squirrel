@@ -1,11 +1,17 @@
 ---
-title: Mirror (default)
-description: The default destination layout mirrors the volume's tree at the destination, with overwrites preserved under .squirrel-history.
+title: Mirror
+description: A mirror keeps the volume's folder tree at the destination, readable like any folder, with overwrites preserved under .squirrel-history.
 ---
 
-Each mirrored destination (`layout = "mirror"`, the default) is a tree shaped
-like the local volumes. This is the layout you get when you declare a
-destination without a `layout` key.
+A `local` or `sftp` destination with `format = "mirror"` keeps a tree shaped like
+your volumes, which you can open and browse like any folder:
+
+```toml
+[destinations.usb]
+type   = "local"
+root   = "/Volumes/usb/squirrel"
+format = "mirror"
+```
 
 ```
 <dest.root>/
@@ -64,9 +70,9 @@ one stopped.
 On sftp, squirrel checks the server's host key against `known_hosts` and refuses
 a server it does not know (see [sftp keys](/squirrel/reference/configuration/#sftp)).
 
-A mirror is never [encrypted](/squirrel/layouts/encrypted/): whoever can read
-the destination can read your files and their names. An sftp mirror says so with
-`encrypted = false`.
+Whoever can read a mirror can read your files and their names. Choose
+[`format = "encrypted"`](/squirrel/layouts/encrypted/) where that isn't
+acceptable.
 
 One sync of a volume to a mirror works at a time. A second one is refused as
 already running. That also holds when the first one's run has been
@@ -123,7 +129,7 @@ path's size and mtime. What else backs it depends on where the mirror lives:
 - **On sftp**, nothing is read back: a mirror's paths are your own file names,
   and squirrel never puts them on a server command line to hash them there. The
   run advances as `presence+size`, and an sftp mirror cannot gate offload. Use a
-  [packed](/squirrel/layouts/packed/) sftp destination for that.
+  [encrypted](/squirrel/layouts/packed/) sftp destination for that.
 
 [`squirrel verify`](/squirrel/guides/verification/#mirrors) re-checks a mirror,
 on demand or on the agent's `verify_every` cadence.
@@ -140,12 +146,11 @@ ridden along after each successful sync, and the mirror's receipts. Like
 `.squirrel-history`, it is filtered out of all sync and restore transfers and
 from peer-sync.
 
-## When to use another layout
+## When to use another format
 
 Mirror keeps the destination browsable and identical to your source tree. Reach
-for another layout when you need:
+for [`format = "encrypted"`](/squirrel/layouts/encrypted/) when you need:
 
-- **Many small files bundled, each content stored once** →
-  [Packed](/squirrel/layouts/packed/)
-- **Encryption** → [Packed](/squirrel/layouts/packed/) with
-  [`encrypted = true`](/squirrel/layouts/encrypted/)
+- **Encryption**, so that only you can read what the destination holds
+- **Many small files bundled, each content stored once** —
+  [packs and objects](/squirrel/layouts/packed/)

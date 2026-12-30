@@ -124,7 +124,7 @@ func TestVerifyRefusedByARunningCheck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeTestFile(t, fx.configPath, string(body)+"\n[destinations.spare]\ntype = \"local\"\nroot = \""+t.TempDir()+"\"\n")
+	writeTestFile(t, fx.configPath, string(body)+"\n[destinations.spare]\ntype = \"local\"\nformat = \"mirror\"\nroot = \""+t.TempDir()+"\"\n")
 	writeTestFile(t, filepath.Join(fx.volumeDir, "a.txt"), "alpha")
 	runCLI(t, "index", "pics", "--config", fx.configPath)
 	runCLI(t, "sync", "pics", "--to", "scratch", "--config", fx.configPath)

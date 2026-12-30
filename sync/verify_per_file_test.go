@@ -3,7 +3,6 @@ package sync
 import (
 	"context"
 	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 
@@ -155,7 +154,7 @@ func TestVerifyKeepsWhatItJudgedWhenItEnds(t *testing.T) {
 func TestVerifyCallsNothingMissingOnceTheMarkerIsGone(t *testing.T) {
 	f, _ := pushed(t, "8B", map[string]string{"a.txt": "a larger file", "c.txt": "alpha"})
 	unmount := func() {
-		for _, gone := range []string{filepath.Join(f.dst, "pics", volmark.MarkerName), filepath.Join(f.dst, PacksDirName)} {
+		for _, gone := range []string{f.atDestination("pics", volmark.MarkerName), f.atDestination(PacksDirName)} {
 			if err := os.RemoveAll(gone); err != nil {
 				t.Error(err)
 			}

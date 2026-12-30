@@ -7,6 +7,7 @@ import (
 	"os"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -108,7 +109,7 @@ func checkDestinations(cfg *config.Config, out io.Writer, tally *checkTally) {
 	cadences := cfg.VerifyCadences()
 	for _, name := range sortedKeys(cfg.Destinations) {
 		d := cfg.Destinations[name]
-		status, detail := statusOK, d.Type+" "+d.Layout
+		status, detail := statusOK, strings.TrimSpace(d.Type+" "+d.Format)
 		if warning := amberBeforeNextCheck(cfg, name, cadences[name]); warning != "" {
 			status, detail = statusWarn, joinDetail(detail, warning)
 		}

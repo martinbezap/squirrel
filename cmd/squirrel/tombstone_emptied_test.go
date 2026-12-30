@@ -66,7 +66,7 @@ func emptiedMirror(t *testing.T) emptiedPlace {
 }
 
 func emptiedPacked(t *testing.T) emptiedPlace {
-	m := newMachine(t, "layout = \"packed\"\nencrypted = false\n", "docs")
+	m := newMachine(t, "format = \"encrypted\"\n", "docs")
 	m.indexAndSync(t, "--init")
 	runCLI(t, "--config", m.cfgPath, "verify", "backup")
 	runCLI(t, "--config", m.cfgPath, "offload", "docs", ".")
@@ -243,7 +243,7 @@ func editedMirror(t *testing.T) editedPlace {
 }
 
 func editedPacked(t *testing.T) editedPlace {
-	m := newMachine(t, "layout = \"packed\"\nencrypted = false\n", "docs")
+	m := newMachine(t, "format = \"encrypted\"\n", "docs")
 	m.indexAndSync(t, "--init")
 	return editedPlace{
 		emptiedPlace: emptiedPlace{name: "backup", config: m.cfgPath, db: filepath.Join(m.home, "index.db"), volume: "docs", dir: m.path("docs")},

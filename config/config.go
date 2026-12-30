@@ -119,14 +119,9 @@ type Destination struct {
 	Name string
 	Type string // local, sftp
 	Root string // base directory at the destination
-	// Layout selects how the destination stores a volume's data:
-	// LayoutMirror replicates the volume's tree, LayoutPacked stores
-	// append-only objects and packs plus per-run manifest segments.
-	// Resolved at load time to one of the Layout* constants; an absent
-	// `layout` key resolves to LayoutMirror.
-	Layout string
-	// Encrypted reports that squirrel encrypts every file on the destination.
-	Encrypted bool
+	// Format is how the destination stores a volume's data: FormatMirror or
+	// FormatEncrypted.
+	Format string
 	// KeyFile is where the key file of an encrypted destination lies, beside
 	// the config file; empty otherwise.
 	KeyFile string
@@ -139,13 +134,12 @@ type Destination struct {
 	Concurrency int
 	// PackThreshold is the content-size ceiling (bytes) under which a file
 	// is bundled into a tar.zst pack instead of uploaded as its own
-	// object: 4 MiB on a LayoutPacked destination, zero on every other
-	// layout.
+	// object: 4 MiB on an encrypted destination, zero on every other.
 	PackThreshold int64
 	// PackSize is the target uploaded (compressed) size (bytes) of one
 	// pack; the writer seals a pack once it reaches this size. Meaningful
-	// only for LayoutPacked destinations, where it defaults to 128 MiB;
-	// zero on every other layout.
+	// only for encrypted destinations, where it defaults to 128 MiB; zero on
+	// every other.
 	PackSize int64
 	// VerifyEvery is the agent-scheduler cadence for re-checking this
 	// destination's recorded objects and packs against their upload
@@ -162,20 +156,22 @@ type Destination struct {
 	VerifyWarnAfter time.Duration
 }
 
-// Destination layout values. The layout shapes what sync writes under
-// the destination's per-volume directory; it never changes how the
-// local volume is indexed.
+// Destination format values. The format shapes what sync writes under the
+// destination's root; it never changes how the local volume is indexed.
 const (
-	// LayoutMirror is the default: the destination holds a tree shaped
-	// like the local volume, with overwrites preserved under
-	// .squirrel-history/run-<id>/.
-	LayoutMirror = "mirror"
-	// LayoutPacked bundles small files into immutable tar.zst packs (plus
-	// per-hash objects for large files) and a manifest segment per run, an
-	// append-only archive layout in which a local rename re-uploads nothing.
-	// pack_size sets how large a pack gets.
-	LayoutPacked = "packed"
+	// FormatMirror holds a tree shaped like the local volume, with
+	// overwrites preserved under .squirrel-history/run-<id>/. Whoever can read
+	// the destination can read it.
+	FormatMirror = "mirror"
+	// FormatEncrypted encrypts every file. Small files are bundled into
+	// immutable tar.zst packs, larger ones are objects of their own, and each
+	// run adds a manifest segment: an append-only archive in which a local
+	// rename re-uploads nothing. It opens with the key file.
+	FormatEncrypted = "encrypted"
 )
+
+// Encrypted reports that squirrel encrypts every file on the destination.
+func (d *Destination) Encrypted() bool { return d.Format == FormatEncrypted }
 
 // nameRE is the syntactic rule for volume and destination names. We pick a
 // conservative subset because the same identifier ends up as: a TOML key
@@ -274,10 +270,11 @@ func (r *rawConfig) resolve(path string) (*Config, error) {
 		cfg.NodeName = r.NodeName
 	}
 	for name, raw := range r.Destinations {
-		if err := refuseRemovedDestinationKeys(name, raw); err != nil {
-			return nil, err
-		}
 		dest, err := resolveDestination(name, raw)
+		var refused settingRefusal
+		if errors.As(err, &refused) {
+			return nil, fmt.Errorf("destinations.%s.%w", name, refused)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("destinations.%s: %w", name, err)
 		}
@@ -435,7 +432,7 @@ func rejectUnsatisfiableOffloadRequires(names []string, dests map[string]*Destin
 			continue
 		}
 		if capable, reason := d.CanEverGateOffload(); !capable {
-			return fmt.Errorf("offload_requires names %q, which can never satisfy the durability gate (%s); take the name out of offload_requires, or name a destination that can prove files: a local mirror, a packed destination, or a peer node%s", n, reason, olderConfigAdvice)
+			return fmt.Errorf("offload_requires names %q, which can never satisfy the durability gate (%s); take the name out of offload_requires, or name a destination that can prove files: a local mirror, an encrypted destination, or a peer node%s", n, reason, olderConfigAdvice)
 		}
 	}
 	return nil

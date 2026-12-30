@@ -89,8 +89,7 @@ user             = "$(id -un)"
 key_file         = "$C/client_key"
 known_hosts_file = "$C/known_hosts"
 root             = "$C/data"
-encrypted        = true
-layout           = "packed"
+format           = "encrypted"
 
 [destinations.cloudbox-nohash]
 type             = "sftp"
@@ -100,8 +99,7 @@ user             = "$(id -un)"
 key_file         = "$C/client_key"
 known_hosts_file = "$C/known_hosts"
 root             = "$C/nohash"
-encrypted        = true
-layout           = "packed"
+format           = "encrypted"
 EOF
 
 sq() { go run ./cmd/squirrel --config $N/config.toml "$@"; }
@@ -158,7 +156,7 @@ Everything under a git-ignored `.testbed/` at the repo root:
 
 Plus a small, seeded data generator: photo trees by year (a few large
 "RAW" files above 4 MiB, many small JPEGs below it — so the
-packed layout exercises both streams), docs, and a couple of
+encrypted format exercises both streams), docs, and a couple of
 multi-GiB-shaped media files (sparse or truncated sizes where the test
 only needs metadata realism).
 

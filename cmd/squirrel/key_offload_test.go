@@ -10,15 +10,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/keys"
 )
 
-// offloadFixture is a volume with an encrypted packed destination and a clear
-// one, and offload_requires as given.
+// offloadFixture is a volume with an encrypted destination and a clear one, and offload_requires as given.
 type offloadFixture struct {
 	keyFixture
 	requires string
-	// vault is the [destinations.vault] table, without its encrypted key.
+	// vault is the [destinations.vault] table, without its format.
 	vault string
 	files []string
 }
@@ -41,7 +41,7 @@ func newOffloadFixtureOn(t *testing.T, requires string, vault vaultOn) *offloadF
 	useFakeTerminal(t)
 	f := &offloadFixture{keyFixture: newKeyFixture(t), requires: requires}
 	dir := filepath.Dir(f.configPath)
-	f.vault = "[destinations.vault]\nlayout = \"packed\"\n" + vault(t, filepath.Join(dir, "vault"))
+	f.vault = "[destinations.vault]\n" + vault(t, filepath.Join(dir, "vault"))
 	f.configure(true)
 	if err := os.Mkdir(filepath.Join(dir, "docs"), 0o700); err != nil {
 		t.Fatalf("mkdir: %v", err)
@@ -52,7 +52,11 @@ func newOffloadFixtureOn(t *testing.T, requires string, vault vaultOn) *offloadF
 // configure writes the config with vault encrypted or not.
 func (f *offloadFixture) configure(encrypted bool) {
 	f.t.Helper()
-	f.writeConfig(`"vault", "plain"`, f.requires, fmt.Sprintf("%sencrypted = %v\n", f.vault, encrypted))
+	format := config.FormatMirror
+	if encrypted {
+		format = config.FormatEncrypted
+	}
+	f.writeConfig(`"vault", "plain"`, f.requires, fmt.Sprintf("%sformat = %q\n", f.vault, format))
 }
 
 // configureWithoutVault writes a config that declares no vault.
@@ -65,7 +69,7 @@ func (f *offloadFixture) writeConfig(syncTo, requires, vault string) {
 	f.t.Helper()
 	dir := filepath.Dir(f.configPath)
 	writeTestFile(f.t, f.configPath, fmt.Sprintf("db = %q\n[volumes.docs]\npath = %q\nsync_to = [%s]\noffload_requires = [%s]\n"+
-		"[destinations.plain]\ntype = \"local\"\nroot = %q\nlayout = \"packed\"\n%s",
+		"[destinations.plain]\ntype = \"local\"\nroot = %q\nformat = \"mirror\"\n%s",
 		f.dbPath, filepath.Join(dir, "docs"), syncTo, requires, filepath.Join(dir, "plain"), vault))
 }
 

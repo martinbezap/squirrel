@@ -16,7 +16,7 @@ type VerifyFailure struct {
 	Ago         time.Duration
 	Reason      string
 	// FoundLoss is set when the pass counted something missing or changed,
-	// and Mirror when the destination's layout is a mirror.
+	// and Mirror when the destination's format is a mirror.
 	FoundLoss, Mirror, Machine bool
 	// Recovered is set when all that stands against the destination is that the
 	// index was installed from a snapshot.
@@ -83,7 +83,7 @@ func (j verifyJudge) against(ctx context.Context, name string, vs VolumeStatus) 
 	if !machine && destination == nil {
 		return VerifyFailure{}, false, nil
 	}
-	line := VerifyFailure{Destination: name, Machine: machine, Mirror: destination != nil && destination.Layout == config.LayoutMirror}
+	line := VerifyFailure{Destination: name, Machine: machine, Mirror: destination != nil && destination.Format == config.FormatMirror}
 	if alarm, ok := j.alarms[name]; ok && machine {
 		line.Ago, line.Reason, line.FoundLoss = j.now.Sub(time.Unix(0, alarm.RaisedAtNs)), alarm.Detail, true
 		return line, true, nil

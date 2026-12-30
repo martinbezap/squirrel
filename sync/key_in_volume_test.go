@@ -49,7 +49,7 @@ func setupKeyVolumes(t *testing.T) keyVolumes {
 // root, loads it, and indexes them.
 func (k keyVolumes) load(t *testing.T, folders map[string]string) *config.Config {
 	t.Helper()
-	body := "[destinations.usb]\ntype = \"local\"\nroot = " + strconv.Quote(filepath.Join(k.root, "usb")) + "\n"
+	body := "[destinations.usb]\ntype = \"local\"\nroot = " + strconv.Quote(filepath.Join(k.root, "usb")) + "\nformat = \"mirror\"\n"
 	for name, folder := range folders {
 		body += "[volumes." + name + "]\npath = " + strconv.Quote(filepath.Join(k.root, folder)) + "\nsync_to = [\"usb\"]\n"
 	}

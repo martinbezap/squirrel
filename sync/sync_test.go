@@ -56,7 +56,7 @@ func setupFixture(t *testing.T) *syncFixture {
 	t.Cleanup(func() { s.Close() })
 
 	cfgPath := filepath.Join(root, "config.toml")
-	cfgBody := "[destinations.scratch]\ntype = \"local\"\nroot = \"" + destPath + "\"\n\n" +
+	cfgBody := "[destinations.scratch]\ntype = \"local\"\nroot = \"" + destPath + "\"\nformat = \"mirror\"\n\n" +
 		"[volumes.pics]\npath = \"" + volPath + "\"\nsync_to = [\"scratch\"]\n"
 	if err := os.WriteFile(cfgPath, []byte(cfgBody), 0o600); err != nil {
 		t.Fatalf("write config: %v", err)
@@ -519,10 +519,12 @@ func TestPairsForFiltering(t *testing.T) {
 	cfgBody := `
 [destinations.a]
 type = "local"
+format = "mirror"
 root = "/a"
 
 [destinations.b]
 type = "local"
+format = "mirror"
 root = "/b"
 
 [volumes.one]

@@ -151,7 +151,7 @@ func (f *nativeContentFixture) requireEveryMemberMappedOn(t *testing.T, destinat
 		if _, err := os.Stat(name); errors.Is(err, os.ErrNotExist) {
 			continue
 		}
-		for _, p := range readJSONLines[PlacementEntry](t, name) {
+		for _, p := range f.readPlacementMap(t, run.ID) {
 			if listed[p.Pack] == nil {
 				listed[p.Pack] = map[string]bool{}
 			}
@@ -336,7 +336,7 @@ func TestPackedMapNamesItsOwnDestinationsPack(t *testing.T) {
 		}
 	}
 	for runID, destination := range map[int64]string{first.RunID: "two", second.RunID: "two"} {
-		for _, line := range readJSONLines[PlacementEntry](t, filepath.Join(p.roots[destination], PacksDirName, fmt.Sprintf("map-%d", runID))) {
+		for _, line := range parseJSONLines[PlacementEntry](t, decryptedWithTestKey(t, filepath.Join(p.roots[destination], PacksDirName, fmt.Sprintf("map-%d", runID)))) {
 			if packs[line.Pack] != destination {
 				t.Fatalf("map-%d on %q names pack %s recorded on %q", runID, destination, line.Pack, packs[line.Pack])
 			}
@@ -421,7 +421,7 @@ func TestPackedMapListsAFailedPushsPackAfterAPushToAMachine(t *testing.T) {
 func TestPackedRecordedMembersAreMappedAfterAReset(t *testing.T) {
 	for _, wiped := range []bool{true, false} {
 		t.Run(fmt.Sprintf("wiped=%t", wiped), func(t *testing.T) {
-			v := setupTwoVolumes(t, config.LayoutPacked)
+			v := setupTwoVolumes(t, config.FormatEncrypted)
 			v.mustPush(t, "pics")
 			v.mustPush(t, "docs")
 			if wiped {

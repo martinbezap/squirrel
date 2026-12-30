@@ -1,13 +1,13 @@
 ---
 title: On-disk layouts
-description: What a mirrored and a packed destination look like, plus the reserved .squirrel-* directories.
+description: What a mirrored and an encrypted destination look like, plus the reserved .squirrel-* directories.
 ---
 
-This page shows the on-disk shape of each destination layout. For the behavior
+This page shows the on-disk shape of each destination format. For the behavior
 behind each, see [Mirror](/squirrel/layouts/mirror/) and
-[Packed](/squirrel/layouts/packed/).
+[Packs and objects](/squirrel/layouts/packed/).
 
-## Mirror (default)
+## Mirror
 
 A tree shaped like the local volumes:
 
@@ -24,42 +24,24 @@ A tree shaped like the local volumes:
     .squirrel-history/run-9/invoice.pdf
 ```
 
-## Packed
+## Encrypted
 
-Shared `objects/` and `packs/` directories at the root, and one `index/` per
-volume:
-
-```
-<dest.root>/
-  objects/
-    26e7…e5ad                                # large files (4 MiB and up)
-  packs/
-    9f3a…1c02                                # one immutable tar.zst pack of small files
-    map-13                                   # placement map for run 13
-  pictures/
-    .squirrel-volume
-    index/run-12                             # immutable manifest segment for run 12
-    index/run-13
-    .squirrel-index/index-…-run-13.db
-```
-
-## Encrypted packed
-
-An [encrypted](/squirrel/layouts/encrypted/) destination has the same shape.
-Every file is an age file, and the names of objects, packs and volume
+Shared `objects/` and `packs/` directories at the root, and one directory per
+volume. Every file is an age file, and the names of objects, packs and volume
 directories are [keyed hashes](/squirrel/reference/formats/#encrypted-destinations):
 
 ```
 <dest.root>/
   .squirrel-naming                           # root marker
   objects/
-    b5e9…a0fd
+    b5e9…a0fd                                # large files (4 MiB and up)
   packs/
-    c44d…e4a7
-    map-13
+    c44d…e4a7                                # one immutable pack of small files
+    map-13                                   # placement map for run 13
   8b1e…01c4/                                 # the volume "pictures"
     .squirrel-volume
-    index/run-12
+    index/run-12                             # immutable manifest segment for run 12
+    index/run-13
     .squirrel-index/index-…-run-13.db
 ```
 

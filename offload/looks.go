@@ -131,7 +131,7 @@ func (a *asker) look(ctx context.Context, target string, rows []store.FileRow, o
 		case silent != nil:
 			out[i] = append(out[i], *silent)
 		case unseen[n] != nil:
-			out[i] = append(out[i], notThereFailure(target, a.gate.dests[target].Layout, unseen[n]))
+			out[i] = append(out[i], notThereFailure(target, a.gate.dests[target].Format, unseen[n]))
 		}
 	}
 	return nil
@@ -184,7 +184,7 @@ func (a *asker) noLookFailure(target string, err error) Failure {
 	return f
 }
 
-func notThereFailure(target, layout string, unseen error) Failure {
+func notThereFailure(target, format string, unseen error) Failure {
 	f := Failure{
 		Target:  target,
 		Kind:    FailureNotThere,
@@ -196,7 +196,7 @@ func notThereFailure(target, layout string, unseen error) Failure {
 	case !errors.Is(unseen, store.ErrNotAsRecorded):
 		f.Summary = fmt.Sprintf("%s could not show this file, so it stays", target)
 		f.Advice = "fix what is reported below and run offload again"
-	case layout == config.LayoutPacked:
+	case format == config.FormatEncrypted:
 		f.Advice = fmt.Sprintf("run `squirrel verify %s`, which records the loss; then put the missing files back and "+
 			"run `squirrel verify %s` again, or start over with `squirrel destination reset %s` — a sync refuses until "+
 			"one of the two", target, target, target)

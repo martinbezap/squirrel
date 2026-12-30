@@ -21,14 +21,18 @@ func TestCLIPackedOnLocal(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			cfg = []byte(strings.Replace(string(cfg), "type = \"local\"\n", "type = \"local\"\nlayout = \"packed\"\n", 1))
+			cfg = []byte(strings.Replace(string(cfg), `format = "mirror"`, `format = "encrypted"`, 1))
 			if err := os.WriteFile(f.configPath, cfg, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			writeTestKey(t, f.configPath)
+			if err := os.RemoveAll(filepath.Join(f.destDir, f.volumeName)); err != nil {
 				t.Fatal(err)
 			}
 			writeTestFile(t, filepath.Join(f.volumeDir, "a.txt"), tc.content)
 			runCLI(t, "--config", f.configPath, "index", f.volumeName)
 
-			out := runCLI(t, "--config", f.configPath, "sync", "pics")
+			out := runCLI(t, "--config", f.configPath, "sync", "pics", "--init")
 			if !strings.Contains(out, "status=success") || !strings.Contains(out, "fingerprints=1") {
 				t.Fatalf("sync output = %q, want a fingerprinted success", out)
 			}

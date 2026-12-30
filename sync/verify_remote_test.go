@@ -67,6 +67,7 @@ func TestVerifyRemoteMismatchLatchesAlarmThenClears(t *testing.T) {
 	f, _ := pushed(t, "1B", map[string]string{"a.txt": "alpha"})
 	ctx := context.Background()
 
+	landed := readArtifact(t, f.objectPath("alpha"))
 	f.overwriteObject(t, "alpha", "BRAVO")
 	dirty := f.verify(t)
 	if !dirty.AlarmRaised {
@@ -83,7 +84,7 @@ func TestVerifyRemoteMismatchLatchesAlarmThenClears(t *testing.T) {
 		t.Fatalf("alarm-raise audit count = %d, want 1", n)
 	}
 
-	f.overwriteObject(t, "alpha", "alpha")
+	f.overwriteObject(t, "alpha", string(landed))
 	clean := f.verify(t)
 	if !clean.Clean() || !clean.AlarmCleared {
 		t.Fatalf("clean pass did not auto-clear the alarm: %+v", clean)

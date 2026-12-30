@@ -65,7 +65,7 @@ func TestScheduledSyncRefusesAKeyFileThatAppears(t *testing.T) {
 		}
 	}
 	path := filepath.Join(home, "squirrel", "config.toml")
-	body := "[destinations.usb]\ntype = \"local\"\nroot = " + strconv.Quote(dst) +
+	body := "[destinations.usb]\ntype = \"local\"\nformat = \"mirror\"\nroot = " + strconv.Quote(dst) +
 		"\n[volumes.home]\npath = " + strconv.Quote(home) + "\nsync_to = [\"usb\"]\n"
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)

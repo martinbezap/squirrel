@@ -172,7 +172,7 @@ func VerifyRemote(ctx context.Context, s *store.Store, dest *config.Destination)
 		return rep, err
 	}
 	defer func() { _ = lock.Close() }()
-	if dest.Layout == config.LayoutMirror {
+	if dest.Format == config.FormatMirror {
 		return rep, verifyMirror(ctx, s, dest, &rep)
 	}
 	rows, err := s.ListRemoteObjects(ctx, dest.Name)
@@ -217,9 +217,6 @@ func VerifyRemote(ctx context.Context, s *store.Store, dest *config.Destination)
 // root does not open. A key file that can't be read or parsed is left to the
 // opening of the root to report.
 func countLackedKeys(dest *config.Destination, rows []store.RemoteObjectRecord, packs []store.RemotePackRecord, rep *RemoteVerifyReport) {
-	if !dest.Encrypted {
-		return
-	}
 	var held []string
 	k, err := keys.Read(dest.KeyFile)
 	switch {
@@ -516,9 +513,6 @@ func (p *packedPass) judge(ctx context.Context, src transportChecksums, a artifa
 		countUnchecked(p.rep, a.algo.Valid, a.pending)
 		return nil
 	}
-	if m, bad := contentMismatch(p.dest, hashes, a.key); bad {
-		return p.mismatch(ctx, a, m)
-	}
 	switch {
 	case !a.algo.Valid && a.record.LostRunID.Valid:
 		return p.unconfirmed(ctx, a)
@@ -603,18 +597,6 @@ func countStamp(rep *RemoteVerifyReport, stamped bool, verified *int) {
 		return
 	}
 	rep.Unchecked++
-}
-
-// contentMismatch is the finding when a destination reports the BLAKE3 of an
-// artifact whose name says what its BLAKE3 must be (an object's content hash,
-// a pack's key) and the two differ. An encrypted destination stores other
-// bytes than the name speaks of, and its recorded fingerprint is the check.
-func contentMismatch(dest *config.Destination, hashes map[string]string, want []byte) (RemoteObjectMismatch, bool) {
-	got := hashes[store.ChecksumAlgoBlake3]
-	if dest.Encrypted || got == "" || got == hex.EncodeToString(want) {
-		return RemoteObjectMismatch{}, false
-	}
-	return RemoteObjectMismatch{Hash: hex.EncodeToString(want), Algo: store.ChecksumAlgoBlake3, Recorded: hex.EncodeToString(want), Actual: got}, true
 }
 
 // verifyObjects judges the recorded objects and counts the files among them that

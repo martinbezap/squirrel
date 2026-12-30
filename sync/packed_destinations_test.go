@@ -43,7 +43,7 @@ func setupPackedDestinations(t *testing.T, thresholds map[string]string) packedD
 		if err := os.Mkdir(p.roots[name], 0o755); err != nil {
 			t.Fatal(err)
 		}
-		body += fmt.Sprintf("\n[destinations.%s]\ntype = \"local\"\nroot = %q\nlayout = \"packed\"\n", name, p.roots[name])
+		body += fmt.Sprintf("\n[destinations.%s]\ntype = \"local\"\nroot = %q\nformat = \"encrypted\"\n", name, p.roots[name])
 	}
 	p.cfg = loadTestConfig(t, filepath.Join(dir, "config.toml"), body)
 	for name, threshold := range thresholds {
@@ -63,6 +63,7 @@ func loadTestConfig(t *testing.T, path, body string) *config.Config {
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	writeTestKey(t, path)
 	cfg, err := config.Load(path)
 	if err != nil {
 		t.Fatalf("config.Load: %v", err)

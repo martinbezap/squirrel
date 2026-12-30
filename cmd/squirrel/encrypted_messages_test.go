@@ -32,7 +32,7 @@ func newEncryptedMachine(t *testing.T) encryptedMachine {
 	}
 	writeTestFile(t, filepath.Join(docs, "a.txt"), "alpha")
 	m.cfgPath = writeCheckConfig(t, "node_name = \"thisnode\"\ndb = "+strconv.Quote(filepath.Join(m.home, "index.db"))+
-		"\n\n[destinations.backup]\ntype = \"local\"\nroot = "+strconv.Quote(m.dest)+"\nlayout = \"packed\"\nencrypted = true\n"+
+		"\n\n[destinations.backup]\ntype = \"local\"\nroot = "+strconv.Quote(m.dest)+"\nformat = \"encrypted\"\n"+
 		"\n[volumes.docs]\npath = "+strconv.Quote(docs)+"\nsync_to = [\"backup\"]\n")
 	m.keyPath = filepath.Join(filepath.Dir(m.cfgPath), "key.txt")
 	m.writeKey(t, m.addKey(t, nil))

@@ -74,17 +74,17 @@ func TestScheduledWorkInConfig(t *testing.T) {
 		{"per-destination verify cadence", &config.Config{
 			Agent:        &config.Agent{},
 			Volumes:      idleVol,
-			Destinations: map[string]*config.Destination{"s3archive": {Name: "s3archive", Layout: config.LayoutPacked, VerifyEvery: time.Hour}},
+			Destinations: map[string]*config.Destination{"s3archive": {Name: "s3archive", Format: config.FormatEncrypted, VerifyEvery: time.Hour}},
 		}, true},
 		{"agent-default verify cadence", &config.Config{
 			Agent:        &config.Agent{VerifyEvery: time.Hour},
 			Volumes:      idleVol,
-			Destinations: map[string]*config.Destination{"usb": {Name: "usb", Type: "local", Layout: config.LayoutMirror}},
+			Destinations: map[string]*config.Destination{"usb": {Name: "usb", Type: "local", Format: config.FormatMirror}},
 		}, true},
 		{"offload_requires on a destination", &config.Config{
 			Agent:        &config.Agent{},
 			Volumes:      map[string]*config.Volume{"docs": {Name: "docs", OffloadRequires: []string{"usb"}}},
-			Destinations: map[string]*config.Destination{"usb": {Name: "usb", Type: "local", Layout: config.LayoutMirror}},
+			Destinations: map[string]*config.Destination{"usb": {Name: "usb", Type: "local", Format: config.FormatMirror}},
 		}, true},
 		{"receive-only pull cadence", &config.Config{
 			Agent:   &config.Agent{},

@@ -49,15 +49,11 @@ func refuseRemoved(err error) error {
 }
 
 // refuseRemovedDestinationKeys is the refusal for the first removed setting, by
-// name, in the table of the destination name, or nil. A table with a crypt block
-// is left to the refusal of that block.
-func refuseRemovedDestinationKeys(name string, table map[string]any) error {
-	if _, ok := table["crypt"]; ok {
-		return nil
-	}
+// name, in the table of a destination, or nil.
+func refuseRemovedDestinationKeys(table map[string]any) error {
 	for _, key := range slices.Sorted(maps.Keys(table)) {
 		if instead, ok := removedSettings["destinations.*."+key]; ok {
-			return fmt.Errorf("destinations.%s.%s: %s", name, key, instead)
+			return settingRefusal{key, instead}
 		}
 	}
 	return nil

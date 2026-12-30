@@ -94,7 +94,7 @@ func newUpgradeMachine(t *testing.T) upgradeMachine {
 		volumeDir: filepath.Join(root, "pics"), destDir: filepath.Join(root, "arch"),
 	}
 	m.cfgPath = writeCheckConfig(t, fmt.Sprintf(
-		"db = %q\n\n[volumes.pics]\npath = %q\nsync_to = [\"arch\"]\n\n[destinations.arch]\ntype = \"local\"\nroot = %q\n",
+		"db = %q\n\n[volumes.pics]\npath = %q\nsync_to = [\"arch\"]\n\n[destinations.arch]\ntype = \"local\"\nformat = \"mirror\"\nroot = %q\n",
 		m.dbPath, m.volumeDir, m.destDir))
 	return m
 }

@@ -133,7 +133,7 @@ func TestOffloadKeepsFileWhoseProofIsWithdrawnAfterItsBatchWasJudged(t *testing.
 func destinationsNamed(names ...string) map[string]*config.Destination {
 	dests := map[string]*config.Destination{}
 	for _, name := range names {
-		dests[name] = &config.Destination{Name: name, Type: "local", Layout: config.LayoutPacked}
+		dests[name] = &config.Destination{Name: name, Type: "local", Format: config.FormatMirror}
 	}
 	return dests
 }
@@ -361,7 +361,7 @@ func TestOffloadKopiaComponentKeepsFile(t *testing.T) {
 
 	rep, err := Offload(ctx, s, root, Options{
 		Name: volName, Paths: []string{"."}, Require: []string{"t1"},
-		RequireDests: map[string]*config.Destination{"t1": {Type: "local", Layout: config.LayoutPacked}},
+		RequireDests: map[string]*config.Destination{"t1": {Type: "local", Format: config.FormatMirror}},
 	})
 	if err != nil {
 		t.Fatalf("Offload: %v", err)

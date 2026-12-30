@@ -10,19 +10,19 @@ Configure each machine once. From then on squirrel's agent owns the loop: indexi
 - **One glance, one answer.** `squirrel status` and the TUI answer "am I safe?" for a volume everywhere it lives — every destination and every other machine: whether each is caught up, how far behind it is, whether it is durable, and when its evidence was last actually *verified*. Green means you can close the laptop. Anything else says what to do about it — and says it until you deal with it, because alarms latch instead of scrolling away.
 - **Verified, not assumed.** Every upload is checked against what actually landed, and offsite copies are re-checked on their own schedule long after the transfer succeeded. "The upload didn't error" is not evidence; a fingerprint that still matches months later is.
 - **Deleting locally never deletes the copy.** Squirrel never propagates a delete: removing a file locally leaves every durable copy where it is, and a destination keeps content the source no longer has. That is what makes freeing up space safe — `squirrel offload` removes local bytes *on purpose*, and only once the content is verified on every destination you required.
-- **Nothing is ever lost.** Content is addressed by BLAKE3, so a hash ever observed stays retrievable. Mirrored and packed destinations are append-only, both sides of a sync conflict survive, and the audit trail is never auto-pruned.
+- **Nothing is ever lost.** Content is addressed by BLAKE3, so a hash ever observed stays retrievable. Mirrored and encrypted destinations are append-only, both sides of a sync conflict survive, and the audit trail is never auto-pruned.
 
 Squirrel works the same at any size: one machine backing up to one destination, or many machines sharing several — local drives, network storage, an SFTP server somewhere else. Same config file, same commands. Add machines and destinations as you get them.
 
 ## Under the hood
 
-Squirrel indexes a local file tree by BLAKE3 content hash and syncs it to one or more destinations — a local disk or an SFTP server — and to other squirrel machines. Peer syncs are BLAKE3-verified end-to-end; every other destination is checked by the strongest comparison it supports, and the index records which one ran. Mirrored and packed destinations are append-only: a mirror moves the bytes it overwrites into `.squirrel-history/run-<id>/`, and a packed destination never rewrites a file.
+Squirrel indexes a local file tree by BLAKE3 content hash and syncs it to one or more destinations — a local disk or an SFTP server — and to other squirrel machines. Peer syncs are BLAKE3-verified end-to-end; every other destination is checked by the strongest comparison it supports, and the index records which one ran. Mirrored and encrypted destinations are append-only: a mirror moves the bytes it overwrites into `.squirrel-history/run-<id>/`, and an encrypted destination never rewrites a file.
 
 ## Principle
 
 Squirrel indexes **content**, not paths. A BLAKE3 hash that has ever been observed stays retrievable — paths are observations of content, not the other way around. When content at a path changes, the prior row is flipped to `superseded` and a new row is inserted; the old hash is never rewritten in place. `squirrel query <hash>` will still find a hash whose path now holds different content.
 
-The same principle extends to sync: a mirror preserves what a push overwrites under `<dest>/<volume>/.squirrel-history/run-<id>/`, and a sync to a mirrored or packed destination never deletes your files there, even when the local copy is gone.
+The same principle extends to sync: a mirror preserves what a push overwrites under `<dest>/<volume>/.squirrel-history/run-<id>/`, and a sync to a mirrored or encrypted destination never deletes your files there, even when the local copy is gone.
 
 ## Install
 
@@ -70,7 +70,7 @@ host      = "nas.local"
 user      = "backup"
 password  = { env = "NAS_PASSWORD" }
 root      = "/srv/squirrel"
-encrypted = false
+format    = "mirror"
 
 [destinations.offsite]
 type      = "sftp"
@@ -78,32 +78,23 @@ host      = "offsite.example"
 user      = "backup"
 key_file  = "~/.ssh/offsite"
 root      = "/data/squirrel"
-encrypted = true                 # needs a key: see Encryption below
-layout    = "packed"
+format    = "encrypted"          # needs a key: see Encrypted destinations below
 ```
 
 Supported destination types: `local` and `sftp`. Cloud object storage (`s3`, `b2`, `gcs`) is refused until squirrel has its own cloud transport. Secrets accept either a literal string or an inline `{ env = "VAR_NAME" }` table that is resolved at load time. Unknown fields, missing required fields, and unset env vars are rejected immediately — squirrel will not start a transfer to a misconfigured destination.
 
 squirrel checks the host key of every sftp server against `known_hosts_file`, or `~/.ssh/known_hosts` when unset, and refuses a server the file does not hold. It logs in with `key_file`, `password`, or the keys in your `ssh-agent`. See [Destinations & secrets](https://martinbezap.github.io/squirrel/configuration/destinations/).
 
-### Encryption
+### Destination formats
 
-A [packed](#packed-destinations) destination on a `local` disk or an `sftp` server can be encrypted with one post-quantum key in the open [age](https://c2sp.org/age) format. Every file is encrypted before it arrives and the destination holds no key. Every `sftp` destination says `encrypted = true` or `encrypted = false`; what an unencrypted one holds, mirrors included, is readable to whoever can read it.
+Every `local` and `sftp` destination names its `format`. There is no default:
 
-```sh
-squirrel key new                              # shows the recovery kit; save it, paste it back
-squirrel key check                            # compare the saved kit with the key file
-squirrel sync pictures --to offsite --init    # first push, with encrypted = true in config
-squirrel verify offsite
-```
+- `format = "mirror"` keeps a folder tree you can open like any folder, readable to whoever can read the destination (see [Mirror layout](#mirror-layout)).
+- `format = "encrypted"` stores encrypted, packed files that only squirrel opens, with your key file.
 
-The key lives in `key.txt` beside the config file, on the machine that pushes. The **recovery kit** is a copy of that file in your password manager; lose both and nothing encrypted can ever be opened. A new machine also needs [what you keep beside the kit](https://martinbezap.github.io/squirrel/start/quickstart/#what-to-keep-in-your-password-manager). There, save the kit as `key.txt` and run `squirrel recover --from offsite --execute`. `status` and the TUI ask for a `key check` every 30 days.
+### Encrypted destinations
 
-More in [Quickstart](https://martinbezap.github.io/squirrel/start/quickstart/#set-up-an-encrypted-destination) and [Encryption](https://martinbezap.github.io/squirrel/layouts/encrypted/).
-
-### Packed destinations
-
-By default a destination mirrors the volume's tree (see [Destination layout](#destination-layout)). A `local` or `sftp` destination can use the **packed** layout instead, an append-only store that names content by its BLAKE3 hash:
+An encrypted destination is an append-only store that names content by hash. Every file is encrypted with one post-quantum key in the open [age](https://c2sp.org/age) format before it arrives, and the destination holds no key.
 
 ```toml
 [destinations.archive]
@@ -111,21 +102,31 @@ type      = "sftp"
 host      = "archive.example"
 user      = "backup"
 root      = "/data"
-encrypted = false
-layout    = "packed"
-pack_size      = "128MiB" # target size of one pack before it is closed
+format    = "encrypted"
+pack_size = "128MiB"             # target size of one pack before it is closed
 ```
 
-Large files land as `objects/<blake3>`, each content once per destination. Small files are bundled into immutable `packs/<pack-key>` tar.zst archives. Every run adds a placement map (`packs/map-<run>`) and, per volume, a manifest segment (`<volume>/index/run-<run>`). On an encrypted destination every one of these names, and each volume's directory, is a keyed hash. Each file is staged, checked and only then renamed onto its name, never over a file already there. `--dry-run` previews the push, and `squirrel restore` checks every file against its BLAKE3. The formats are simple enough to [recover without squirrel](https://martinbezap.github.io/squirrel/reference/formats/#disaster-recovery-without-squirrel). More in [Packed](https://martinbezap.github.io/squirrel/layouts/packed/).
+```sh
+squirrel key new                              # shows the recovery kit; save it, paste it back
+squirrel key check                            # compare the saved kit with the key file
+squirrel sync pictures --to archive --init    # first push
+squirrel verify archive
+```
+
+The key lives in `key.txt` beside the config file, on the machine that pushes. The **recovery kit** is a copy of that file in your password manager; lose both and nothing encrypted can ever be opened. A new machine also needs [what you keep beside the kit](https://martinbezap.github.io/squirrel/start/quickstart/#what-to-keep-in-your-password-manager). There, save the kit as `key.txt` and run `squirrel recover --from archive --execute`. `status` and the TUI ask for a `key check` every 30 days.
+
+Large files are stored one object per content, so each lands once per destination. Small files are bundled into immutable compressed packs. Every run adds a placement map (`packs/map-<run>`) and, per volume, a manifest segment. The names of objects, packs and volume directories are keyed hashes. Each file is staged, checked and only then renamed onto its name, never over a file already there. `--dry-run` previews the push, and `squirrel restore` checks every file against its BLAKE3. Your recovery kit and standard tools are enough to [get files back without squirrel](https://martinbezap.github.io/squirrel/layouts/encrypted/#getting-files-back-without-squirrel).
+
+More in [Quickstart](https://martinbezap.github.io/squirrel/start/quickstart/#set-up-an-encrypted-destination), [Packs and objects](https://martinbezap.github.io/squirrel/layouts/packed/) and [Encryption](https://martinbezap.github.io/squirrel/layouts/encrypted/).
 
 ### Offsite verification (`squirrel verify`)
 
 ```
 squirrel verify archive
-squirrel verify            # every packed destination, mirror and machine
+squirrel verify            # every encrypted destination, mirror and machine
 ```
 
-On a `local` disk `verify` reads a packed destination's objects and packs back through BLAKE3; on an sftp server they are hashed again by the server's `sha256sum`. On an encrypted destination it compares the encrypted files without decrypting them, and checks that the key file holds the keys each file needs. A mirror's copies are checked by size and mtime, and on a `local` disk a tenth of its bytes is read back each pass. A server that runs no hash command still takes your files, but squirrel can only check that they are there, and they never count toward [offload](#offloading), even if the server gets a hash command later. A machine under `[nodes]` is asked whether it still holds the offloaded files, removed here to free up space because it had them. A mismatch latches an alarm. See [Offsite verification](https://martinbezap.github.io/squirrel/guides/verification/).
+On a `local` disk `verify` reads an encrypted destination's objects and packs back and hashes them; on an sftp server they are hashed by the server's `sha256sum`. It compares the encrypted files without decrypting them, and checks that the key file holds the keys each file needs. A mirror's copies are checked by size and mtime, and on a `local` disk a tenth of its bytes is read back each pass. A server that runs no hash command still takes your files, but squirrel can only check that they are there, and they never count toward [offload](#offloading), even if the server gets a hash command later. A machine under `[nodes]` is asked whether it still holds the offloaded files, removed here to free up space because it had them. A mismatch latches an alarm. See [Offsite verification](https://martinbezap.github.io/squirrel/guides/verification/).
 
 ### Offloading
 
@@ -188,7 +189,7 @@ squirrel sync pictures --to nas     # just one
 squirrel sync                       # every (volume, destination) pair in config
 ```
 
-Every push hashes each file with BLAKE3 as it sends it and refuses one that no longer matches the index. A `local` disk is then read back through BLAKE3, and a packed push to an sftp server with a hash command is confirmed by that command: both can be named in `offload_requires`. An sftp mirror reads nothing back and cannot. See [Syncing & first use](https://martinbezap.github.io/squirrel/guides/syncing/).
+Every push hashes each file with BLAKE3 as it sends it and refuses one that no longer matches the index. A `local` disk is then read back through BLAKE3, and a push to an encrypted destination on an sftp server is confirmed by its hash command: both can be named in `offload_requires`. An sftp mirror reads nothing back and cannot. See [Syncing & first use](https://martinbezap.github.io/squirrel/guides/syncing/).
 
 ### First use and the `.squirrel-volume` marker
 
@@ -199,7 +200,7 @@ squirrel sync pictures --to mirror --init   # first time only
 squirrel sync pictures --to mirror          # every time after
 ```
 
-`--init` authorises the one-time first-use setup: it writes a `.squirrel-volume` marker under the destination's volume directory. Every later sync **requires** that marker and refuses if it is missing (a missing marker after the fact almost always means the root is wrong — an unmounted disk, a typo, or the wrong server). A marker that names a *different* volume is always refused, with or without `--init`, and so is, on a packed destination, one written by another node: one machine pushes a volume there. The marker sits at the volume root in both layouts, and is filtered out of every transfer, comparison, and restore.
+`--init` authorises the one-time first-use setup: it writes a `.squirrel-volume` marker under the destination's volume directory. Every later sync **requires** that marker and refuses if it is missing (a missing marker after the fact almost always means the root is wrong — an unmounted disk, a typo, or the wrong server). A marker that names a *different* volume is always refused, with or without `--init`, and so is, on an encrypted destination, one written by another node: one machine pushes a volume there. The marker sits at the volume root in both layouts, and is filtered out of every transfer, comparison, and restore.
 
 Why a flag rather than auto-create on first use: a missing marker is ambiguous — it could mean "genuinely new" or "the destination I expect is unreachable right now." Auto-creating in the second case would mint a fresh **empty** target and record what lands in it as a good copy; on a `local` disk or an `sftp` server, `offload` could then trust it and delete the only local copy. Requiring `--init` keeps that irreversible "create a new target" step a one-time, human-driven act. In particular, **the agent/scheduler never passes `--init`**, so an unattended sync can never silently create an empty target on a transient outage.
 
@@ -265,9 +266,9 @@ squirrel tui
 | `--workers` | `NumCPU()`                    | Number of hashing workers (index only)                           |
 | `--progress`, `-P` | auto on a terminal     | Show a live, throttled progress line on stderr while `index`/`sync` run (files, bytes, rate, and — for sync — ETA); auto-enabled when stdout is a TTY, off for pipes/cron/the agent. `--progress=false` forces it off. The final summary line is unchanged. |
 
-## Destination layout
+## Mirror layout
 
-Each mirrored destination (`layout = "mirror"`, the default) is a tree shaped like the local volumes:
+A destination with `format = "mirror"` is a tree shaped like the local volumes:
 
 ```
 <dest.root>/
@@ -286,12 +287,12 @@ Each mirrored destination (`layout = "mirror"`, the default) is a tree shaped li
 
 `.squirrel-index/` holds the index snapshots ridden along after each successful sync (see [Index snapshots](#index-snapshots)). Like `.squirrel-history`, it is filtered out of all sync and restore transfers and from peer-sync, so a snapshot is never mistaken for user content.
 
-A [packed destination](#packed-destinations) holds shared `objects/` and `packs/` directories at its root and `index/` under each per-volume directory instead of a mirrored tree (plus the same `.squirrel-index/` ride-along).
+An [encrypted destination](#encrypted-destinations) holds shared `objects/` and `packs/` directories at its root and `index/` under each per-volume directory instead of a mirrored tree (plus the same `.squirrel-index/` ride-along).
 
 ## Notes
 
 - Hash: BLAKE3-256 via `github.com/zeebo/blake3`. Stored as a 32-byte `BLOB` in the `blake3` column. The CLI accepts and prints hex.
 - Storage: SQLite via the pure-Go `modernc.org/sqlite`. WAL mode is enabled at open. Older databases auto-migrate forward on first open.
 - Symlinks are skipped during indexing.
-- Sync never deletes your files from a mirrored or packed destination. Files removed locally remain there.
+- Sync never deletes your files from a mirrored or encrypted destination. Files removed locally remain there.
 - The `runs` table is never auto-pruned; the run history is an audit trail and any retention is explicit and operator-driven only.

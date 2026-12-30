@@ -22,7 +22,7 @@ func (c *Config) placeKeyFile() error {
 		v.KeyFile = path
 	}
 	for _, d := range c.Destinations {
-		if d.Encrypted {
+		if d.Encrypted() {
 			d.KeyFile = path
 		}
 	}
