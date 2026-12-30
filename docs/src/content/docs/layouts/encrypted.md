@@ -1,30 +1,29 @@
 ---
 title: Encryption
-description: Encrypt a packed local or sftp destination with a key that stays on the machine that pushes, and get files back with squirrel or without it.
+description: Encrypt a local or sftp destination with a key that stays on the machine that pushes, and get files back with squirrel or without it.
 ---
 
-Squirrel encrypts a [packed](/squirrel/layouts/packed/) destination, on `local`
-or `sftp`, that says so:
+A `local` or `sftp` destination with `format = "encrypted"` holds nothing that
+can be read without your key:
 
 ```toml
 [destinations.cloudbox]
-type      = "sftp"
-host      = "cloudbox.example"
-user      = "backup"
-root      = "/srv/squirrel"
-layout    = "packed"
-encrypted = true
+type   = "sftp"
+host   = "cloudbox.example"
+user   = "backup"
+root   = "/srv/squirrel"
+format = "encrypted"
 ```
 
 Every file squirrel writes there is an [age](https://c2sp.org/age) file,
 encrypted to a post-quantum key: file contents, packs, manifests, placement maps,
 [index snapshots](/squirrel/configuration/index-snapshots/) and markers. File and
 volume names are keyed hashes, which show neither a path nor a content hash. The
-destination holds no key.
+destination holds no key. It stores the files as
+[packs and objects](/squirrel/layouts/packed/).
 
-`encrypted` is required on `sftp`. On `local` it is optional and defaults to
-`false`. A [mirror](/squirrel/layouts/mirror/) can't be encrypted. On `kopia`
-the key is refused, because kopia encrypts its repository itself.
+Every `local` and `sftp` destination names its `format`. The other one is a
+[mirror](/squirrel/layouts/mirror/), whose files are readable.
 
 ## What the destination still shows
 
@@ -38,7 +37,7 @@ push of one new small photo makes a pack that shows about how large it is.
 1. Run [`squirrel key new`](/squirrel/reference/cli/#squirrel-key). It writes the
    key file `key.txt` beside the config file, after you have saved a copy of it,
    the **recovery kit**, in your password manager and pasted it back.
-2. Declare the destination with `encrypted = true`, on an empty root: on a disk
+2. Declare the destination with `format = "encrypted"`, on an empty root: on a disk
    that already holds files, system files included, use a new folder on it.
 3. Run `squirrel index <volume>`, then
    `squirrel sync <volume> --to <destination> --init`.
@@ -48,11 +47,11 @@ destinations. Every push looks first and refuses a volume that holds it, or an
 exact copy of it under any name. A copy that differs in any byte goes unnoticed,
 so keep the kit in your password manager and in no synced folder.
 
-A root holds either clear or encrypted files. Squirrel refuses a root that holds
-clear files for an encrypted destination, and an encrypted root for a destination
-without `encrypted = true`. To encrypt what a clear destination holds, declare a
-new destination under a new name, with a new root, and sync to it. Restore
-offloaded files, removed here to free up space, before you remove the old
+A root holds one format. Squirrel refuses a root that holds a mirror's files for
+an encrypted destination, and an encrypted root for a mirror. To encrypt what a
+mirror holds, declare a new destination under a new name, with a new root, and
+sync to it.
+Restore offloaded files, removed here to free up space, before you remove the old
 destination: only it holds them. Do not change the old one in place, and do not
 reset it.
 
@@ -248,9 +247,3 @@ for map in $(ls "$root/packs" | grep '^map-' | sort -t - -k 2 -n); do
   age -d -i key.txt "$root/packs/$map"
 done
 ```
-
-## Kopia
-
-A [kopia destination](/squirrel/layouts/kopia/) is an encrypted repository on a
-local path, protected by the password you give it. Keep that password safe:
-without it the repository can't be read.

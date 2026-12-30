@@ -66,7 +66,7 @@ func sftpSettings(t *testing.T, dst string, commands map[string]string) string {
 	srv := startSFTPServer(t)
 	srv.runsHashCommands(commands)
 	host, port, _ := net.SplitHostPort(srv.addr)
-	return fmt.Sprintf("type = \"sftp\"\nroot = %q\nhost = %q\nport = %q\nuser = \"u\"\npassword = \"p\"\nknown_hosts_file = %q\nencrypted = false\n",
+	return fmt.Sprintf("type = \"sftp\"\nroot = %q\nhost = %q\nport = %q\nuser = \"u\"\npassword = \"p\"\nknown_hosts_file = %q\n",
 		dst, host, port, srv.knownHosts(t, srv.hostKeys[0].PublicKey()))
 }
 
@@ -94,7 +94,7 @@ func setupMirrorFixtureOn(t *testing.T, b mirrorBackend) *mirrorFixture {
 	t.Cleanup(func() { s.Close() })
 	f.store = s
 	cfgPath := filepath.Join(root, "config.toml")
-	body := "[destinations.usb]\n" + b.settings(t, f.dst) + "\n" +
+	body := "[destinations.usb]\n" + b.settings(t, f.dst) + "format = \"mirror\"\n\n" +
 		"[volumes.pics]\npath = \"" + f.src + "\"\nsync_to = [\"usb\"]\n"
 	if err := os.WriteFile(cfgPath, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
@@ -129,7 +129,7 @@ func (f *mirrorFixture) index(t *testing.T) {
 func (f *mirrorFixture) push(t *testing.T, opts Options) (Report, error) {
 	t.Helper()
 	if !f.fold.folds() {
-		return RunPair(context.Background(), f.store, nil, f.pair, opts)
+		return RunPair(context.Background(), f.store, f.pair, opts)
 	}
 	return f.pushVia(t, opts, func(tr transport) transport { return tr })
 }
@@ -186,7 +186,7 @@ func (f *mirrorFixture) oneAtATime() { f.pair.Destination.Concurrency = 1 }
 
 func (f *mirrorFixture) handler(t *testing.T) *mirrorHandler {
 	t.Helper()
-	h, err := HandlerFor(f.store, nil, f.pair)
+	h, err := HandlerFor(f.store, f.pair)
 	if err != nil {
 		t.Fatalf("HandlerFor: %v", err)
 	}
@@ -436,7 +436,7 @@ func TestMirrorPush(t *testing.T) {
 	if got := f.readDest(t, ".squirrel-index/run-"+strconv.FormatInt(rep.RunID, 10)); got != string(want) {
 		t.Fatalf("receipt = %q, want the delta's manifest segment %q", got, want)
 	}
-	comps := volumeComponents(t, f.store, "pics", "usb")
+	comps := volumeComponents(t, f.store, "usb")
 	if len(comps) != 1 || comps[0].VerifyMethod != store.VerifyMethodFingerprint {
 		t.Fatalf("vector = %+v, want one fingerprint-verified component", comps)
 	}
@@ -997,7 +997,7 @@ func TestMirrorStallFailsThePush(t *testing.T) {
 
 	release := make(chan struct{})
 	h := f.handler(t)
-	h.stallTimeout = 50 * time.Millisecond
+	h.stallTimeout = testStallTimeout
 	h.openTransport = func(ctx context.Context, d *config.Destination) (transport, error) {
 		raw, err := openDestinationTransport(ctx, d)
 		return blockingTransport{transport: raw, release: release}, err
@@ -1075,4 +1075,23 @@ func TestMirrorReadBackRefusesBytesTheDiskChanged(t *testing.T) {
 		t.Fatalf("the next push left the failed run's staging: %v", err)
 	}
 	f.checkInvariants(t, nil)
+}
+
+func volumeComponents(t *testing.T, s *store.Store, dest string) []store.DestinationRunID {
+	t.Helper()
+	v, err := s.GetVolumeByName(context.Background(), "pics")
+	if err != nil {
+		t.Fatalf("GetVolumeByName: %v", err)
+	}
+	rows, err := s.ListVolumeDestinationRunIDs(context.Background(), v.ID)
+	if err != nil {
+		t.Fatalf("ListVolumeDestinationRunIDs: %v", err)
+	}
+	var out []store.DestinationRunID
+	for _, r := range rows {
+		if r.Destination == dest {
+			out = append(out, r)
+		}
+	}
+	return out
 }

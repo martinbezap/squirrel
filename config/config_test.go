@@ -79,6 +79,7 @@ func TestLoadDestinationLocal(t *testing.T) {
 	p := writeConfig(t, `
 [destinations.scratch]
 type = "local"
+format = "mirror"
 root = "/tmp/scratch"
 
 [volumes.pictures]
@@ -106,7 +107,7 @@ func TestLoadDestinationSFTPWithEnvSecret(t *testing.T) {
 	p := writeConfig(t, `
 [destinations.nas]
 type = "sftp"
-encrypted = false
+format = "mirror"
 host = "nas.local"
 user = "martin"
 root = "/volume1/squirrel"
@@ -128,7 +129,7 @@ func TestLoadDestinationSecretLiteral(t *testing.T) {
 	p := writeConfig(t, `
 [destinations.nas]
 type = "sftp"
-encrypted = false
+format = "mirror"
 host = "nas.local"
 user = "martin"
 root = "/x"
@@ -150,7 +151,7 @@ func TestLoadDestinationMissingEnv(t *testing.T) {
 	p := writeConfig(t, `
 [destinations.nas]
 type = "sftp"
-encrypted = false
+format = "mirror"
 host = "h"
 user = "u"
 root = "/r"
@@ -180,7 +181,7 @@ func TestLoadRejectsUnknownFieldOnDestination(t *testing.T) {
 	p := writeConfig(t, `
 [destinations.nas]
 type = "sftp"
-encrypted = false
+format = "mirror"
 host = "h"
 user = "u"
 root = "/r"
@@ -210,7 +211,7 @@ func TestLoadRejectsMissingRequiredField(t *testing.T) {
 	p := writeConfig(t, `
 [destinations.nas]
 type = "sftp"
-encrypted = false
+format = "mirror"
 user = "u"
 root = "/r"
 `)
@@ -240,11 +241,10 @@ func TestLoadOffloadRequires(t *testing.T) {
 	p := writeConfig(t, `
 [destinations.scratch]
 type   = "sftp"
-encrypted = false
+format = "encrypted"
 host   = "host.example"
 user   = "u"
 root   = "/data"
-layout = "packed"
 
 [volumes.pictures]
 path = "/tmp/pictures"
@@ -287,64 +287,47 @@ offload_requires = ["nas", "nas"]
 
 // TestLoadRejectsSFTPMirrorOffloadRequires: a native sftp mirror reads
 // nothing back and never hashes a mirror path on the server, so it can
-// never gate offload. Naming one fails at load, and the reason says why.
+// never gate offload. Naming one in offload_requires fails at load, alone or
+// next to a destination that can gate, and the reason says why. The same
+// destination stays a valid sync_to.
 func TestLoadRejectsSFTPMirrorOffloadRequires(t *testing.T) {
-	p := writeConfig(t, `
+	load := func(t *testing.T, requires string) error {
+		t.Helper()
+		_, err := Load(writeConfig(t, `
+[destinations.usb]
+type = "local"
+format = "mirror"
+root = "/media/usb"
+
 [destinations.box]
 type = "sftp"
-encrypted = false
+format = "mirror"
 host = "host.example"
 user = "u"
 root = "/data"
 
 [volumes.docs]
 path = "/tmp/docs"
-sync_to = ["box"]
-offload_requires = ["box"]
-`)
-	_, err := Load(p)
-	if err == nil || !strings.Contains(err.Error(), "can never satisfy the durability gate") || !strings.Contains(err.Error(), "reads nothing back") {
-		t.Fatalf("expected sftp-mirror offload_requires rejection naming the reason, got %v", err)
-	}
-}
-
-// TestLoadRejectsKopiaOffloadRequires: kopia expires old snapshots, so naming
-// a kopia destination in offload_requires fails at load, alone or next to a
-// destination that can gate. The same destination stays a valid sync_to.
-func TestLoadRejectsKopiaOffloadRequires(t *testing.T) {
-	load := func(t *testing.T, requires string) error {
-		t.Helper()
-		_, err := Load(writeConfig(t, `
-[destinations.usb]
-type = "local"
-root = "/media/usb"
-
-[destinations.repo]
-type = "kopia"
-root = "/media/repo"
-password = "throwaway"
-
-[volumes.docs]
-path = "/tmp/docs"
-sync_to = ["usb", "repo"]
+sync_to = ["usb", "box"]
 offload_requires = `+requires+`
 `))
 		return err
 	}
 	for name, requires := range map[string]string{
-		"alone":               `["repo"]`,
-		"next to a good name": `["usb", "repo"]`,
+		"alone":               `["box"]`,
+		"next to a good name": `["usb", "box"]`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			err := load(t, requires)
-			if err == nil || !strings.Contains(err.Error(), "kopia deletes old snapshots") ||
+			if err == nil || !strings.Contains(err.Error(), "can never satisfy the durability gate") ||
+				!strings.Contains(err.Error(), "reads nothing back") ||
 				!strings.Contains(err.Error(), "take the name out of offload_requires") {
 				t.Fatalf("err = %v, want a rejection with the reason and the way out", err)
 			}
 		})
 	}
 	if err := load(t, `["usb"]`); err != nil {
-		t.Fatalf("kopia in sync_to only: %v", err)
+		t.Fatalf("an sftp mirror in sync_to only: %v", err)
 	}
 }
 
@@ -354,6 +337,7 @@ func TestLoadAcceptsLocalMirrorOffloadRequires(t *testing.T) {
 	p := writeConfig(t, `
 [destinations.usb]
 type = "local"
+format = "mirror"
 root = "/media/usb"
 
 [volumes.docs]
@@ -457,7 +441,7 @@ func TestLoadDestinationSFTPHostKeyValidation(t *testing.T) {
 	p := writeConfig(t, `
 [destinations.nas]
 type                = "sftp"
-encrypted           = false
+format              = "mirror"
 host                = "h"
 user                = "u"
 root                = "/r"
@@ -484,6 +468,7 @@ func TestLoadRejectsKnownHostsFileOnNonSFTP(t *testing.T) {
 	p := writeConfig(t, `
 [destinations.usb]
 type             = "local"
+format           = "mirror"
 root             = "/mnt/usb"
 known_hosts_file = "~/.ssh/known_hosts"
 `)
@@ -776,71 +761,30 @@ path = "/x"
 	}
 }
 
-// TestLoadAgentScanInterval parses the optional drift-detection
-// knobs and verifies (a) duration string parses round-trip,
-// (b) absent ScanInterval leaves the field zero (scheduler disabled),
-// and (c) ScanStrategy defaults to "shallow" when unspecified.
-func TestLoadAgentScanInterval(t *testing.T) {
-	p := writeConfig(t, `
-[agent]
-listen        = "127.0.0.1:9000"
-auth          = { token = "t" }
-scan_interval = "30m"
-scan_strategy = "deep"
-`)
-	cfg, err := Load(p)
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if cfg.Agent.ScanInterval != 30*time.Minute {
-		t.Fatalf("ScanInterval = %s, want 30m", cfg.Agent.ScanInterval)
-	}
-	if cfg.Agent.ScanStrategy != ScanStrategyDeep {
-		t.Fatalf("ScanStrategy = %q, want %q", cfg.Agent.ScanStrategy, ScanStrategyDeep)
+func TestLoadAgentFullIndexEvery(t *testing.T) {
+	for _, tc := range []struct {
+		line string
+		want time.Duration
+	}{
+		{"", 0},
+		{`full_index_every = "720h"`, 720 * time.Hour},
+	} {
+		cfg, err := Load(writeConfig(t, "[agent]\n"+tc.line+"\n"))
+		if err != nil {
+			t.Fatalf("Load(%q): %v", tc.line, err)
+		}
+		if cfg.Agent.FullIndexEvery != tc.want {
+			t.Errorf("Load(%q): FullIndexEvery = %s, want %s", tc.line, cfg.Agent.FullIndexEvery, tc.want)
+		}
 	}
 }
 
-func TestLoadAgentScanDefaults(t *testing.T) {
-	p := writeConfig(t, `
-[agent]
-listen = "127.0.0.1:9000"
-auth   = { token = "t" }
-`)
-	cfg, err := Load(p)
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if cfg.Agent.ScanInterval != 0 {
-		t.Fatalf("default ScanInterval = %s, want 0", cfg.Agent.ScanInterval)
-	}
-	if cfg.Agent.ScanStrategy != ScanStrategyShallow {
-		t.Fatalf("default ScanStrategy = %q, want %q", cfg.Agent.ScanStrategy, ScanStrategyShallow)
-	}
-}
-
-func TestLoadAgentRejectsBadScanStrategy(t *testing.T) {
-	p := writeConfig(t, `
-[agent]
-listen        = "127.0.0.1:9000"
-auth          = { token = "t" }
-scan_strategy = "fancy"
-`)
-	_, err := Load(p)
-	if err == nil || !strings.Contains(err.Error(), "scan_strategy") {
-		t.Fatalf("expected scan_strategy error, got %v", err)
-	}
-}
-
-func TestLoadAgentRejectsBadScanInterval(t *testing.T) {
-	p := writeConfig(t, `
-[agent]
-listen        = "127.0.0.1:9000"
-auth          = { token = "t" }
-scan_interval = "not-a-duration"
-`)
-	_, err := Load(p)
-	if err == nil || !strings.Contains(err.Error(), "scan_interval") {
-		t.Fatalf("expected scan_interval error, got %v", err)
+func TestLoadAgentRejectsBadFullIndexEvery(t *testing.T) {
+	for _, value := range []string{"not-a-duration", "-1h"} {
+		_, err := Load(writeConfig(t, "[agent]\nfull_index_every = \""+value+"\"\n"))
+		if err == nil || !strings.Contains(err.Error(), "full_index_every") {
+			t.Errorf("full_index_every = %q: err = %v", value, err)
+		}
 	}
 }
 
@@ -892,46 +836,6 @@ auth     = { bearer = "literal-bearer" }
 	}
 	if n.CertFingerprint != "" {
 		t.Fatalf("CertFingerprint = %q, want empty (no tls block)", n.CertFingerprint)
-	}
-	if n.DedupStrategy != "copy" {
-		t.Fatalf("DedupStrategy = %q, want %q (default)", n.DedupStrategy, "copy")
-	}
-}
-
-// TestLoadNodeDedupStrategy covers the three resolved outcomes: an
-// explicit "copy" passes through, an explicit "off" disables the
-// dedup branch, and an unknown value is rejected at load time so a
-// typo surfaces before the first sync.
-func TestLoadNodeDedupStrategy(t *testing.T) {
-	for _, c := range []struct {
-		name    string
-		body    string
-		want    string
-		wantErr string
-	}{
-		{"explicit-copy", `dedup_strategy = "copy"`, "copy", ""},
-		{"explicit-off", `dedup_strategy = "off"`, "off", ""},
-		{"unknown", `dedup_strategy = "hardlink"`, "", "dedup_strategy"},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			cfg, err := Load(writeConfig(t, `
-[nodes.lan]
-endpoint = "http://lan.local"
-auth     = { bearer = "t" }
-`+c.body))
-			if c.wantErr != "" {
-				if err == nil || !strings.Contains(err.Error(), c.wantErr) {
-					t.Fatalf("error = %v, want substring %q", err, c.wantErr)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("Load: %v", err)
-			}
-			if got := cfg.Nodes["lan"].DedupStrategy; got != c.want {
-				t.Fatalf("DedupStrategy = %q, want %q", got, c.want)
-			}
-		})
 	}
 }
 
@@ -990,6 +894,7 @@ auth     = { bearer = "t" }
 
 [destinations.offsite]
 type = "local"
+format = "mirror"
 root = "/o"
 
 [volumes.pictures]
@@ -1016,6 +921,7 @@ auth     = { bearer = "t" }
 
 [destinations.shared]
 type = "local"
+format = "mirror"
 root = "/o"
 `)
 	_, err := Load(p)
@@ -1209,7 +1115,7 @@ func TestLoadDestinationVerifyEvery(t *testing.T) {
 [destinations.arch]
 type         = "local"
 root         = "/mnt/arch"
-layout       = "packed"
+format       = "encrypted"
 verify_every = "168h"
 `)
 	cfg, err := Load(p)
@@ -1221,22 +1127,6 @@ verify_every = "168h"
 	}
 }
 
-// TestLoadRejectsVerifyEveryOnKopia: squirrel keeps no records of what kopia
-// stored, so verify has nothing to re-check there.
-func TestLoadRejectsVerifyEveryOnKopia(t *testing.T) {
-	p := writeConfig(t, `
-[destinations.repo]
-type         = "kopia"
-root         = "/repo"
-password     = "pw"
-verify_every = "168h"
-`)
-	_, err := Load(p)
-	if err == nil || !strings.Contains(err.Error(), "verify_every does not apply") {
-		t.Fatalf("expected a verify_every refusal, got %v", err)
-	}
-}
-
 // TestLoadRejectsBadVerifyEvery: an unparseable duration is caught at load,
 // like the other cadence knobs.
 func TestLoadRejectsBadVerifyEvery(t *testing.T) {
@@ -1244,7 +1134,7 @@ func TestLoadRejectsBadVerifyEvery(t *testing.T) {
 [destinations.arch]
 type         = "local"
 root         = "/mnt/arch"
-layout       = "packed"
+format       = "encrypted"
 verify_every = "nope"
 `)
 	_, err := Load(p)

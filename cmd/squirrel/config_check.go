@@ -108,7 +108,7 @@ func checkDestinations(cfg *config.Config, out io.Writer, tally *checkTally) {
 	cadences := cfg.VerifyCadences()
 	for _, name := range sortedKeys(cfg.Destinations) {
 		d := cfg.Destinations[name]
-		status, detail := statusOK, d.Type+" "+d.Layout
+		status, detail := statusOK, d.Type+" "+d.Format
 		if warning := amberBeforeNextCheck(cfg, name, cadences[name]); warning != "" {
 			status, detail = statusWarn, joinDetail(detail, warning)
 		}

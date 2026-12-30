@@ -27,9 +27,6 @@ type destSchema struct {
 	// secretFields accept either a string literal or an inline table
 	// { env = "VAR" }.
 	secretFields []string
-	// requiredSecret fields accept the same forms as secretFields but
-	// must resolve to a non-empty value.
-	requiredSecret []string
 }
 
 // destSchemas registers every supported destination type. Adding a new type
@@ -45,17 +42,6 @@ var destSchemas = map[string]destSchema{
 		requiredString: []string{"host", "user"},
 		optionalString: []string{"port", "key_file", "known_hosts_file", "host_key_algorithms"},
 		secretFields:   []string{"password"},
-	},
-	"kopia": {
-		// root is the local filesystem path of the kopia repository.
-		// The password unlocks the repository (and creates it on first
-		// use); kopia encrypts the repository contents itself.
-		// verify_files_percent is the percentage of each new snapshot's files
-		// `kopia snapshot verify` reads back, and with that whether the sync
-		// counts as verified (default applied by the kopia handler when
-		// unset).
-		optionalString: []string{"verify_files_percent"},
-		requiredSecret: []string{"password"},
 	},
 }
 
@@ -82,6 +68,9 @@ func resolveDestination(name string, raw map[string]any) (*Destination, error) {
 	if err := refuseCrypt(raw); err != nil {
 		return nil, err
 	}
+	if err := refuseRemovedDestinationKeys(raw); err != nil {
+		return nil, err
+	}
 	typ, schema, err := resolveDestinationType(raw)
 	if err != nil {
 		return nil, err
@@ -95,31 +84,23 @@ func resolveDestination(name string, raw map[string]any) (*Destination, error) {
 			return nil, err
 		}
 	}
-	layout, err := resolveLayout(raw, typ)
+	format, err := resolveFormat(raw)
 	if err != nil {
 		return nil, err
 	}
-	encrypted, err := resolveEncrypted(raw, typ, layout)
+	concurrency, err := resolveConcurrency(raw)
 	if err != nil {
 		return nil, err
 	}
-	hashAlgo, err := resolveHashAlgo(raw, typ, layout)
+	packThreshold, packSize, err := resolvePacking(raw, format)
 	if err != nil {
 		return nil, err
 	}
-	concurrency, err := resolveConcurrency(raw, typ)
+	verifyEvery, err := resolveVerifyDuration(raw, "verify_every")
 	if err != nil {
 		return nil, err
 	}
-	pack, err := resolvePackKnobs(raw, layout)
-	if err != nil {
-		return nil, err
-	}
-	verifyEvery, err := resolveVerifyDuration(raw, "verify_every", typ)
-	if err != nil {
-		return nil, err
-	}
-	verifyWarnAfter, err := resolveVerifyDuration(raw, "verify_warn_after", typ)
+	verifyWarnAfter, err := resolveVerifyDuration(raw, "verify_warn_after")
 	if err != nil {
 		return nil, err
 	}
@@ -128,9 +109,9 @@ func resolveDestination(name string, raw map[string]any) (*Destination, error) {
 		return nil, err
 	}
 	return &Destination{
-		Name: name, Type: typ, Root: root, Layout: layout, Params: params,
-		HashAlgo: hashAlgo, Concurrency: concurrency, Encrypted: encrypted,
-		PackThreshold: pack.threshold, PackSize: pack.size, ZstdLevel: pack.zstdLevel,
+		Name: name, Type: typ, Root: root, Format: format, Params: params,
+		Concurrency:   concurrency,
+		PackThreshold: packThreshold, PackSize: packSize,
 		VerifyEvery: verifyEvery, VerifyWarnAfter: verifyWarnAfter,
 	}, nil
 }
@@ -149,7 +130,7 @@ func refuseCrypt(raw map[string]any) error {
 	if _, ok := raw["crypt"]; !ok {
 		return nil
 	}
-	return errors.New("crypt is refused: this encryption no longer exists in squirrel. Before you remove the block, save its passwords, and the values of any environment variables it names, somewhere safe: the files stored with it open only with them. `encrypted = false` would store new files readable to whoever can read the destination" + seeUpgradingGuide)
+	return errors.New("crypt is refused: this encryption no longer exists in squirrel. Before you remove the block, save its passwords, and the values of any environment variables it names, somewhere safe: the files stored with it open only with them. `format = \"mirror\"` would store new files readable to whoever can read the destination" + seeUpgradingGuide)
 }
 
 // resolveDestinationType reads the required `type` key and the schema it
@@ -158,6 +139,9 @@ func resolveDestinationType(raw map[string]any) (string, destSchema, error) {
 	typ, ok := raw["type"].(string)
 	if !ok || typ == "" {
 		return "", destSchema{}, errors.New("type is required")
+	}
+	if instead, removed := removedTypes[typ]; removed {
+		return "", destSchema{}, errors.New(instead)
 	}
 	if cloudTypes[typ] {
 		return "", destSchema{}, fmt.Errorf("type %q waits for squirrel's own cloud transport, which is not built yet (supported: %v)%s", typ, SupportedTypes(), olderConfigAdvice)
@@ -182,82 +166,23 @@ func resolveRoot(raw map[string]any) (string, error) {
 	return root, nil
 }
 
-// resolveEncrypted reads the `encrypted` key, which an sftp destination has
-// to state. Only the packed layout can be encrypted.
-func resolveEncrypted(raw map[string]any, typ, layout string) (bool, error) {
-	v, ok := raw["encrypted"]
-	switch {
-	case !ok && typ == "sftp":
-		return false, errors.New("encrypted is required on an sftp destination: `encrypted = true` encrypts every file and needs layout = \"packed\", `encrypted = false` leaves the files readable to whoever can read the server" + olderConfigAdvice)
-	case !ok:
-		return false, nil
-	case typ == "kopia":
-		return false, errors.New(`encrypted does not apply to type "kopia", whose repositories kopia encrypts itself`)
-	}
-	switch encrypted, isBool := v.(bool); {
-	case !isBool:
-		return false, errors.New("encrypted must be true or false")
-	case encrypted && layout != LayoutPacked:
-		return false, fmt.Errorf("encrypted = true needs layout = \"packed\": the %q layout cannot be encrypted", layout)
-	default:
-		return encrypted, nil
-	}
-}
-
 // resolveVerifyDuration validates the optional per-destination `verify_every`
-// or `verify_warn_after`. Both concern `squirrel verify`, which is meaningful
-// only where squirrel records what it stored, which a kopia repository is not.
-// Empty stays zero: the [agent] value and the default may still apply.
-func resolveVerifyDuration(raw map[string]any, key, typ string) (time.Duration, error) {
+// or `verify_warn_after`. Empty stays zero: the [agent] value and the default
+// may still apply.
+func resolveVerifyDuration(raw map[string]any, key string) (time.Duration, error) {
 	v, err := optionalString(raw, key)
 	if err != nil {
 		return 0, err
 	}
-	if v != "" && typ == "kopia" {
-		return 0, fmt.Errorf(`%s does not apply to type "kopia": squirrel keeps no records of what kopia stored to re-check`, key)
-	}
 	return parseVolumeCadence(key, v)
 }
 
-// sftpHashAlgos are the valid values for `hash_algo`: the hashes whose
-// server command (md5sum, sha1sum, sha256sum, b3sum) squirrel runs, and
-// which it computes itself to check the server's answer.
-var sftpHashAlgos = map[string]bool{"md5": true, "sha1": true, "sha256": true, "blake3": true}
-
-// resolveHashAlgo validates the optional `hash_algo` key: which hash
-// command the sftp server runs to fingerprint what squirrel stored. A packed
-// sftp destination defaults to "sha256". Every other shape runs no command,
-// so the key is rejected there.
-func resolveHashAlgo(raw map[string]any, typ, layout string) (string, error) {
-	v, err := optionalString(raw, "hash_algo")
-	if err != nil {
-		return "", err
-	}
-	switch {
-	case v == "" && typ == "sftp" && layout == LayoutPacked:
-		return "sha256", nil
-	case v == "":
-		return "", nil
-	case typ != "sftp":
-		return "", fmt.Errorf(`hash_algo is only supported on type "sftp" destinations, not %q`, typ)
-	case layout != LayoutPacked:
-		return "", errors.New("hash_algo names the hash command run on the sftp server, and a mirror runs none: squirrel hashes every file as it sends it" + olderConfigAdvice)
-	case !sftpHashAlgos[v]:
-		return "", fmt.Errorf("unknown hash_algo %q (supported: %v)", v, sortedKeys(sftpHashAlgos))
-	}
-	return v, nil
-}
-
 // resolveConcurrency validates the optional `concurrency` key: a positive
-// integer, how many files a push writes at once. Kopia drives its own
-// parallelism, so the key is rejected there.
-func resolveConcurrency(raw map[string]any, typ string) (int, error) {
+// integer, how many files a push writes at once.
+func resolveConcurrency(raw map[string]any) (int, error) {
 	v, ok := raw["concurrency"]
 	if !ok {
 		return 0, nil
-	}
-	if typ == "kopia" {
-		return 0, errors.New("concurrency sets how many files squirrel writes at once, and a kopia destination is written by kopia")
 	}
 	n, isInt := v.(int64)
 	if !isInt || n <= 0 {
@@ -266,84 +191,26 @@ func resolveConcurrency(raw map[string]any, typ string) (int, error) {
 	return int(n), nil
 }
 
-func sortedKeys(m map[string]bool) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
-}
-
-// resolveLayout validates the optional `layout` key of a destination. An
-// absent key resolves to LayoutMirror. LayoutPacked is squirrel's own format,
-// on any type but "kopia", whose repositories have their own.
-func resolveLayout(raw map[string]any, typ string) (string, error) {
-	v, err := optionalString(raw, "layout")
-	if err != nil {
-		return "", err
-	}
-	switch v {
-	case "", LayoutMirror:
-		return LayoutMirror, nil
-	case LayoutPacked:
-		if typ == "kopia" {
-			return "", fmt.Errorf(`layout %q does not apply to type "kopia": kopia repositories have kopia's own format`, v)
-		}
-		return v, nil
-	case "content-addressed":
-		return "", fmt.Errorf("unknown layout %q (supported: %q, %q)%s", v, LayoutMirror, LayoutPacked, seeUpgradingGuide)
-	default:
-		return "", fmt.Errorf("unknown layout %q (supported: %q, %q)", v, LayoutMirror, LayoutPacked)
-	}
-}
-
-// Pack-layout knob defaults, applied when a LayoutPacked destination omits
-// the corresponding key. Sizes are in bytes.
+// How a packed destination packs. Sizes are in bytes.
 const (
-	defaultPackThreshold = 32 << 20  // 32 MiB
-	defaultPackSize      = 128 << 20 // 128 MiB
-	defaultZstdLevel     = 3
-	// minZstdLevel/maxZstdLevel bound zstd_level to the range
-	// klauspost/compress exposes: 1 (fastest) .. 4 (best).
-	minZstdLevel = 1
-	maxZstdLevel = 4
+	// packThreshold is the content size from which a file is stored as an
+	// object of its own, and below which it is packed with others.
+	packThreshold   = 4 << 20   // 4 MiB
+	defaultPackSize = 128 << 20 // 128 MiB
 )
 
-// packKnobs carries the resolved pack-layout tuning for one destination.
-type packKnobs struct {
-	threshold int64
-	size      int64
-	zstdLevel int
-}
-
-// resolvePackKnobs validates the optional pack_threshold, pack_size, and
-// zstd_level keys. They tune only the packed layout, so on any other layout
-// a present key is an error; LayoutPacked destinations get the defaults when a key is
-// absent. Sizes are human strings like "32MiB"; zstd_level is an integer in
-// [minZstdLevel, maxZstdLevel].
-func resolvePackKnobs(raw map[string]any, layout string) (packKnobs, error) {
-	if layout != LayoutPacked {
-		for _, k := range []string{"pack_threshold", "pack_size", "zstd_level"} {
-			if _, ok := raw[k]; ok {
-				return packKnobs{}, fmt.Errorf("%s requires the %q layout", k, LayoutPacked)
-			}
+// resolvePacking is the pack threshold and the pack size of a destination of
+// format. pack_size is a human string like "64MiB", and only an encrypted
+// destination takes it.
+func resolvePacking(raw map[string]any, format string) (threshold, size int64, err error) {
+	if format != FormatEncrypted {
+		if _, ok := raw["pack_size"]; ok {
+			return 0, 0, fmt.Errorf("pack_size requires format = %q", FormatEncrypted)
 		}
-		return packKnobs{}, nil
+		return 0, 0, nil
 	}
-	threshold, err := optionalSize(raw, "pack_threshold", defaultPackThreshold)
-	if err != nil {
-		return packKnobs{}, err
-	}
-	size, err := optionalSize(raw, "pack_size", defaultPackSize)
-	if err != nil {
-		return packKnobs{}, err
-	}
-	level, err := optionalZstdLevel(raw, "zstd_level", defaultZstdLevel)
-	if err != nil {
-		return packKnobs{}, err
-	}
-	return packKnobs{threshold: threshold, size: size, zstdLevel: level}, nil
+	size, err = optionalSize(raw, "pack_size", defaultPackSize)
+	return packThreshold, size, err
 }
 
 // optionalSize parses a human size string (e.g. "32MiB") at key, returning
@@ -371,33 +238,15 @@ func optionalSize(raw map[string]any, key string, def int64) (int64, error) {
 	return int64(n), nil
 }
 
-// optionalZstdLevel parses the integer zstd_level at key, returning def when
-// the key is absent. The value must fall within [minZstdLevel, maxZstdLevel].
-func optionalZstdLevel(raw map[string]any, key string, def int) (int, error) {
-	v, ok := raw[key]
-	if !ok {
-		return def, nil
-	}
-	n, ok := v.(int64)
-	if !ok {
-		return 0, fmt.Errorf("%s must be an integer", key)
-	}
-	if n < minZstdLevel || n > maxZstdLevel {
-		return 0, fmt.Errorf("%s must be between %d and %d (klauspost zstd fastest..best), got %d", key, minZstdLevel, maxZstdLevel, n)
-	}
-	return int(n), nil
-}
-
 // universalDestKeys are the destination keys every type accepts, resolved
 // outside the per-type destSchema: squirrel's own concepts (type, root,
-// encrypted, layout) and the layout knobs, each validated by its own resolver
-// above. They are part of the destination config surface exactly like the
+// format) and the pack size, each validated by its own resolver above. They are part of the destination config surface exactly like the
 // schema fields, so they live at package level rather than inline in the
 // unknown-field check that consumes them.
 var universalDestKeys = []string{
-	"type", "root", "encrypted", "layout",
-	"hash_algo", "concurrency",
-	"pack_threshold", "pack_size", "zstd_level",
+	"type", "root", "format",
+	"concurrency",
+	"pack_size",
 	"verify_every", "verify_warn_after",
 }
 
@@ -438,17 +287,6 @@ func validateAndResolveParams(schema destSchema, raw map[string]any) (map[string
 		if v != "" {
 			out[key] = v
 		}
-		seen[key] = true
-	}
-	for _, key := range schema.requiredSecret {
-		v, err := resolveSecret(raw, key)
-		if err != nil {
-			return nil, err
-		}
-		if v == "" {
-			return nil, fmt.Errorf("%s is required", key)
-		}
-		out[key] = v
 		seen[key] = true
 	}
 	for k := range raw {
@@ -544,29 +382,21 @@ func rejectSharedFolders(dests map[string]*Destination) error {
 	return nil
 }
 
-// Verifiable reports whether `squirrel verify` re-checks this destination:
-// squirrel records what it stored everywhere but in a kopia repository.
-func (d *Destination) Verifiable() bool { return d.Type != "kopia" }
-
 // CanEverGateOffload reports whether a durability push to this destination
 // can ever advance its vector with a component the offload gate will accept
 // — one that is content-verified, either natively or after a fingerprint
 // upgrades a presence+size component. When it returns false, reason names
 // the structural gap for the caller's message; it is empty when capable.
 //
-// The packed layout is content-verified once every object and pack behind a
-// volume has a fingerprint, confirmed as it landed. So is a local mirror:
+// An encrypted destination is content-verified once every object and pack
+// behind a volume has a fingerprint, confirmed as it landed. So is a local mirror:
 // every copy it writes is read back through BLAKE3 before it is committed, and
 // `squirrel verify` re-reads them. An sftp mirror reads nothing back, and its
 // paths — the volume's own file names — never go on a server command line, so
-// its evidence stays presence+size. A kopia repository holds snapshots, which
-// kopia expires by its own rules.
+// its evidence stays presence+size.
 func (d *Destination) CanEverGateOffload() (bool, string) {
-	if d.Type == "kopia" {
-		return false, "kopia destination: kopia deletes old snapshots by its own rules, so a file that is gone from the disk disappears from the repository too"
-	}
-	if d.Type == "sftp" && d.Layout == LayoutMirror {
-		return false, "sftp mirror destination: a push reads nothing back, and its paths are the volume's own file names, which squirrel never puts on a server command line, so no copy is fingerprinted and its evidence stays presence+size, which is not content-verified; a local mirror, or a packed sftp destination, can gate"
+	if d.Type == "sftp" && d.Format == FormatMirror {
+		return false, "sftp mirror destination: a push reads nothing back, and its paths are the volume's own file names, which squirrel never puts on a server command line, so no copy is fingerprinted and its evidence stays presence+size, which is not content-verified; a local mirror, or an encrypted destination, can gate"
 	}
 	return true, ""
 }

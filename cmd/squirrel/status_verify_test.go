@@ -25,11 +25,12 @@ func TestCLIStatusAmberWhileVerifyCannotReadAFile(t *testing.T) {
 			t.Fatalf("mkdir: %v", err)
 		}
 	}
-	writeTestFile(t, filepath.Join(volumeDir, "a.txt"), "hello")
+	writeTestFile(t, filepath.Join(volumeDir, "a.txt"), asObject("hello"))
 	cfg := filepath.Join(root, "config.toml")
 	writeTestFile(t, cfg, "db = \""+filepath.Join(root, "index.db")+"\"\n"+
-		"[destinations.scratch]\ntype = \"local\"\nroot = \""+destDir+"\"\nlayout = \"packed\"\npack_threshold = \"1B\"\n"+
+		"[destinations.scratch]\ntype = \"local\"\nroot = \""+destDir+"\"\nformat = \"encrypted\"\n"+
 		"[volumes.pics]\npath = \""+volumeDir+"\"\nsync_to = [\"scratch\"]\n")
+	writeTestKey(t, cfg)
 	runCLI(t, "--config", cfg, "index", "pics")
 	runCLI(t, "--config", cfg, "sync", "pics", "--init")
 	runCLI(t, "--config", cfg, "verify", "scratch")
@@ -92,7 +93,7 @@ func setupMirrorCLI(t *testing.T, files map[string]string, spares ...string) mir
 	targets := append([]string{"usb"}, spares...)
 	for i, name := range targets {
 		dir := filepath.Join(root, name)
-		config += "[destinations." + name + "]\ntype = \"local\"\nroot = \"" + dir + "\"\nlayout = \"mirror\"\n"
+		config += "[destinations." + name + "]\ntype = \"local\"\nroot = \"" + dir + "\"\nformat = \"mirror\"\n"
 		targets[i] = strconv.Quote(name)
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatalf("mkdir: %v", err)

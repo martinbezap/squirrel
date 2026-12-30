@@ -52,7 +52,7 @@ func TestVerifyAfterABrokenFirstPushOfAFormerPeerFreesNothing(t *testing.T) {
 		t.Fatalf("verify = %+v, %v", verified, err)
 	}
 
-	freed, err := offload.Offload(context.Background(), f.store, f.src, offload.Options{
+	freed, err := offload.Offload(context.Background(), f.store, f.src, offload.Options{KeyRefusal: everyKeyChecked,
 		Name: "pics", Paths: []string{"a.txt"}, Require: []string{"usb"}, RequireDests: declared(f.pair.Destination), Looks: takenAsRecorded(declared(f.pair.Destination)),
 	})
 	if err != nil {

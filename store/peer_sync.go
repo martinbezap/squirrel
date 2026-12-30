@@ -24,12 +24,10 @@ type PeerSyncState struct {
 // ErrWatermarkRewind is the shared sentinel for a refused backwards
 // watermark move, returned (wrapped) by UpsertPeerSyncState and
 // UpsertDestinationRunID when the supplied value is below the one
-// already recorded and allowRewind was not set. Watermarks are meant to
-// advance monotonically — a backwards move usually signals a misordered
-// close or a hostile peer claiming a run id we never agreed to, and
-// silently accepting it would re-anchor drift detection against the bad
-// value (SAFETY-AUDIT H6). Genuine recovery passes allowRewind to
-// override. Matchable via errors.Is.
+// already recorded. Watermarks advance monotonically — a backwards move
+// usually signals a misordered close or a hostile peer claiming a run id we
+// never agreed to, and silently accepting it would re-anchor drift detection
+// against the bad value (SAFETY-AUDIT H6). Matchable via errors.Is.
 var ErrWatermarkRewind = errors.New("watermark would move backwards")
 
 // WatermarkRewindError carries the rejected and current watermarks
@@ -45,26 +43,11 @@ type WatermarkRewindError struct {
 
 func (e *WatermarkRewindError) Error() string {
 	return fmt.Sprintf(
-		"peer-sync watermark for volume %d peer %d would move backwards from %d to %d; pass allowRewind to override",
+		"peer-sync watermark for volume %d peer %d would move backwards from %d to %d",
 		e.VolumeID, e.PeerNodeID, e.Current, e.Attempted)
 }
 
 func (e *WatermarkRewindError) Unwrap() error { return ErrWatermarkRewind }
-
-// PeerSyncStateHistory is one row of the insert-only
-// peer_sync_state_history log: a single watermark advance recorded for a
-// (volume, peer) pair. LastSharedRunID is nullable for the same reason
-// it is on PeerSyncState (first contact carries no shared run id). AtNs
-// is the insertion timestamp, distinct from LastSyncedAtNs so rows
-// written in the same tick still order by id.
-type PeerSyncStateHistory struct {
-	ID              int64
-	VolumeID        int64
-	PeerNodeID      int64
-	LastSharedRunID sql.NullInt64
-	LastSyncedAtNs  int64
-	AtNs            int64
-}
 
 // GetPeerSyncState returns the watermark for one (volume, peer)
 // pair, or sql.ErrNoRows on first contact. The zero LastSharedRunID
@@ -122,26 +105,22 @@ func scanVolumePeerSync(s rowScanner) (VolumePeerSync, error) {
 // runs leave the prior watermark in place so the next run replans
 // against the last point of agreement.
 //
-// The watermark is meant to advance monotonically. When the supplied
-// lastSharedRunID is below the value already recorded, the upsert is
-// refused with a *WatermarkRewindError (wrapping ErrWatermarkRewind)
-// unless allowRewind is set — the opt-in for genuine recovery. Existing
-// callers (the receiver's successful-close path) pass false.
+// The watermark advances monotonically. When the supplied lastSharedRunID is
+// below the value already recorded, the upsert is refused with a
+// *WatermarkRewindError (wrapping ErrWatermarkRewind).
 //
 // The upsert and an insert-only peer_sync_state_history row are written
 // in one transaction so the append-only watermark log can never diverge
 // from the live row (SAFETY-AUDIT H6).
-func (s *Store) UpsertPeerSyncState(ctx context.Context, volumeID, peerNodeID, lastSharedRunID int64, allowRewind bool) error {
+func (s *Store) UpsertPeerSyncState(ctx context.Context, volumeID, peerNodeID, lastSharedRunID int64) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin upsert peer_sync_state: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if !allowRewind {
-		if err := guardWatermarkMonotonicTx(ctx, tx, volumeID, peerNodeID, lastSharedRunID); err != nil {
-			return err
-		}
+	if err := guardWatermarkMonotonicTx(ctx, tx, volumeID, peerNodeID, lastSharedRunID); err != nil {
+		return err
 	}
 
 	atNs := NowNs()
@@ -192,32 +171,4 @@ func guardWatermarkMonotonicTx(ctx context.Context, tx *sql.Tx, volumeID, peerNo
 		}
 	}
 	return nil
-}
-
-// ListPeerSyncStateHistory returns every peer_sync_state_history row for
-// the (volume, peer) pair, oldest first (ascending id, which is
-// insertion order). Provided so the `squirrel peer-sync history` CLI can
-// read the watermark transition log without reaching into the table
-// directly; an empty slice means no recorded advances.
-func (s *Store) ListPeerSyncStateHistory(ctx context.Context, volumeID, peerNodeID int64) ([]PeerSyncStateHistory, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, volume_id, peer_node_id, last_shared_run_id, last_synced_at, at_ns
-		FROM peer_sync_state_history
-		WHERE volume_id = ? AND peer_node_id = ?
-		ORDER BY id
-	`, volumeID, peerNodeID)
-	if err != nil {
-		return nil, fmt.Errorf("list peer_sync_state_history: %w", err)
-	}
-	defer rows.Close()
-	var out []PeerSyncStateHistory
-	for rows.Next() {
-		var h PeerSyncStateHistory
-		if err := rows.Scan(&h.ID, &h.VolumeID, &h.PeerNodeID,
-			&h.LastSharedRunID, &h.LastSyncedAtNs, &h.AtNs); err != nil {
-			return nil, fmt.Errorf("scan peer_sync_state_history row: %w", err)
-		}
-		out = append(out, h)
-	}
-	return out, rows.Err()
 }

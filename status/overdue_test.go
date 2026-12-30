@@ -426,7 +426,6 @@ func TestBuildOverdueLimit(t *testing.T) {
 // Only a destination `verify` runs on here turns amber.
 func TestBuildOverdueNeedsAVerifiableDestination(t *testing.T) {
 	cases := map[string]func(cfg *config.Config){
-		"kopia":   func(cfg *config.Config) { cfg.Destinations["disk"] = &config.Destination{Name: "disk", Type: "kopia"} },
 		"relayed": func(cfg *config.Config) { delete(cfg.Destinations, "disk") },
 		"a machine": func(cfg *config.Config) {
 			delete(cfg.Destinations, "disk")
@@ -488,9 +487,6 @@ func TestFleetLastVerifiedIsTheLastCheck(t *testing.T) {
 			delete(cfg.Destinations, "disk")
 			cfg.Nodes["disk"] = &config.Node{Name: "disk"}
 		}, "unknown"},
-		{"kopia", func(_ freedFixture, cfg *config.Config) {
-			cfg.Destinations["disk"] = &config.Destination{Name: "disk", Type: "kopia"}
-		}, "0s ago"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -505,8 +501,6 @@ func TestFleetLastVerifiedIsTheLastCheck(t *testing.T) {
 			switch {
 			case cfg.Nodes["disk"] != nil:
 				method = store.VerifyMethodPeer
-			case cfg.Destinations["disk"] != nil && cfg.Destinations["disk"].Type == "kopia":
-				method = store.VerifyMethodKopia
 			}
 			if err := f.s.UpsertDestinationRunIDVerified(ctx, f.volID, "disk", self.ID, f.indexed, method, false); err != nil {
 				t.Fatalf("seed vector: %v", err)

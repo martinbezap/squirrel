@@ -33,13 +33,12 @@ const snapshotPrefix = "index-"
 // snapshot for the local tier and rides that file along to the pair's
 // destination, so the snapshot records the pair's own run. Construct one
 // with NewSnapshotter and pass it via Options.Snapshot; a nil *Snapshotter
-// is the disabled state and afterSync is a safe no-op on it. One Snapshotter
+// takes no snapshot and afterSync is a safe no-op on it. One Snapshotter
 // serves one invocation and leaves one local snapshot behind, its last.
 type Snapshotter struct {
 	store     *store.Store
 	dir       string // resolved local snapshot directory
 	keep      int    // local rotation bound (0 = no rotation)
-	cloud     bool   // ride snapshots along to destinations
 	cloudKeep int    // per-volume .squirrel-index/ rotation bound
 	last      string // local snapshot written last, "" before the first
 }
@@ -50,7 +49,6 @@ type Snapshotter struct {
 type SnapshotConfig struct {
 	Dir       string
 	Keep      int
-	Cloud     bool
 	CloudKeep int
 }
 
@@ -61,18 +59,16 @@ func NewSnapshotter(s *store.Store, cfg SnapshotConfig) *Snapshotter {
 		store:     s,
 		dir:       cfg.Dir,
 		keep:      cfg.Keep,
-		cloud:     cfg.Cloud,
 		cloudKeep: cfg.CloudKeep,
 	}
 }
 
 // afterSync is the post-run hook every push calls once the run's terminal
-// state is committed. It takes a local snapshot and, with cloud
-// enabled, rides a copy along to shelf; a nil shelf (peer and kopia
-// pushes) keeps the local snapshot only.
+// state is committed. It takes a local snapshot and rides a copy along to
+// shelf; a nil shelf (peer pushes) keeps the local snapshot only.
 // Failures are surfaced on rep.SnapshotErr and never mutate rep.Status —
 // the snapshot is defense-in-depth, not part of the sync's success
-// contract. A nil receiver (feature disabled) is a no-op.
+// contract. A nil receiver is a no-op.
 func (sn *Snapshotter) afterSync(ctx context.Context, rep *Report, shelf *snapshotShelf) {
 	if sn == nil {
 		return
@@ -95,7 +91,7 @@ func (sn *Snapshotter) afterSync(ctx context.Context, rep *Report, shelf *snapsh
 		// The VACUUM itself failed; there is nothing to ride along.
 		return
 	}
-	if shelf == nil || !sn.cloud {
+	if shelf == nil {
 		return
 	}
 	if rideErr := sn.rideAlong(ctx, localPath, rep, shelf); rideErr != nil {

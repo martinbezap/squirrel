@@ -142,7 +142,7 @@ func restoreSource(cfg *config.Config, volume, from string) string {
 	vol := cfg.Volumes[volume]
 	names := slices.Concat(vol.OffloadRequires, vol.SyncTo)
 	for _, name := range names {
-		if dest, ok := cfg.Destinations[name]; ok && dest.Type != "kopia" {
+		if _, ok := cfg.Destinations[name]; ok {
 			return name
 		}
 	}

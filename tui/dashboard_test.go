@@ -35,22 +35,22 @@ func TestLoadDashboardDataPartitionsRuns(t *testing.T) {
 		t.Fatalf("GetOrCreateVolume: %v", err)
 	}
 
-	// Two finished index runs, an active sync run, a failed audit run, and
+	// Two finished index runs, an active sync run, a failed index run, and
 	// a successful sync run. We expect:
 	//   - activeRuns: the one running sync
 	//   - recentRuns: every terminal run, newest first, capped at 10
-	finishedIdx1, _ := s.BeginIndexRun(ctx, store.RunKindIndex, vol.ID, false)
+	finishedIdx1, _ := s.BeginIndexRun(ctx, vol.ID, false)
 	if err := s.FinishRun(ctx, finishedIdx1, store.RunStatusSuccess, "", 100); err != nil {
 		t.Fatalf("FinishRun: %v", err)
 	}
-	finishedIdx2, _ := s.BeginIndexRun(ctx, store.RunKindIndex, vol.ID, false)
+	finishedIdx2, _ := s.BeginIndexRun(ctx, vol.ID, false)
 	if err := s.FinishRun(ctx, finishedIdx2, store.RunStatusPartial, "", 105); err != nil {
 		t.Fatalf("FinishRun: %v", err)
 	}
 	activeSync, _ := s.BeginRun(ctx, store.RunKindSync, vol.ID, "backup")
 	// leave running
-	failedAudit, _ := s.BeginIndexRun(ctx, store.RunKindAudit, vol.ID, false)
-	if err := s.FinishRun(ctx, failedAudit, store.RunStatusFailed, "boom", 0); err != nil {
+	failedIdx, _ := s.BeginIndexRun(ctx, vol.ID, false)
+	if err := s.FinishRun(ctx, failedIdx, store.RunStatusFailed, "boom", 0); err != nil {
 		t.Fatalf("FinishRun: %v", err)
 	}
 	successSync, _ := s.BeginRun(ctx, store.RunKindSync, vol.ID, "backup")

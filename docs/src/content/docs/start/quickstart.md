@@ -44,9 +44,10 @@ See [Indexing](/squirrel/guides/indexing/) for details.
 
 ## Set up an encrypted destination
 
-A [packed](/squirrel/layouts/packed/) destination on a disk or an SFTP server
-can be [encrypted](/squirrel/layouts/encrypted/): squirrel encrypts every file
-before it arrives, and the destination holds no key. Set it up once:
+A destination on a disk or an SFTP server with
+[`format = "encrypted"`](/squirrel/layouts/encrypted/) holds nothing that can be
+read without your key: squirrel encrypts every file before it arrives, and the
+destination holds no key. Set it up once:
 
 1. **Make the key.**
 
@@ -76,8 +77,7 @@ before it arrives, and the destination holds no key. Set it up once:
    user      = "backup"
    key_file  = "~/.ssh/offsite"   # the SSH login, unrelated to key.txt
    root      = "/data/squirrel"
-   layout    = "packed"
-   encrypted = true
+   format    = "encrypted"
    ```
 
    squirrel accepts an sftp server only when its
@@ -154,8 +154,8 @@ the index. What it can check afterwards
 
 :::caution[First use needs `--init`]
 A `local` or `sftp` destination needs `--init` once for each volume, which
-writes the volume's marker, and a kopia repository needs it once, to be created.
-Without it squirrel refuses to create anything — this keeps "create a new empty target" a human-driven act.
+writes the volume's marker. Without it squirrel refuses to create anything —
+this keeps "create a new empty target" a human-driven act.
 See [Syncing & first use](/squirrel/guides/syncing/).
 :::
 
@@ -218,8 +218,9 @@ squirrel        # bare invocation opens the TUI when stdin/stdout are a terminal
 ## What's next
 
 - [Destinations & secrets](/squirrel/configuration/destinations/) — configure
-  local disks, SFTP servers and kopia repositories.
-- [Destination layouts](/squirrel/layouts/mirror/) — mirror and packed.
+  local disks and SFTP servers.
+- [Destination formats](/squirrel/configuration/destinations/#format) — mirror
+  and encrypted.
 - [Encryption](/squirrel/layouts/encrypted/) — what is encrypted, and what a
   destination can still see.
 - [Offloading](/squirrel/guides/offloading/) — reclaim local space once content

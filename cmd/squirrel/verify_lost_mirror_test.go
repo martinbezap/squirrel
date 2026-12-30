@@ -10,7 +10,7 @@ import (
 // freedMirror is freedMachine with a mirror as backup.
 func freedMirror(t *testing.T) lostMachine {
 	t.Helper()
-	m, _ := freedMachine(t, packedShape{name: "mirror", settings: "layout = \"mirror\"\n"})
+	m, _ := freedMachine(t, packedShape{name: "mirror", settings: "format = \"mirror\"\n"})
 	return m
 }
 

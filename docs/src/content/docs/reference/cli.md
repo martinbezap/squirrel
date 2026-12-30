@@ -28,7 +28,6 @@ squirrel tombstone <volume> [path...]
 squirrel query   [<hash-or-path>]    [--history] [--duplicates] [--missing] [--from NODE]
 squirrel runs                        [--volume NAME] [--limit N] [--failed] [--changes]
 squirrel runs fail <id>
-squirrel hooks                       [--volume NAME] [--limit N]
 squirrel volumes
 squirrel conflicts
 squirrel conflicts resolve <volume> <path>
@@ -37,12 +36,9 @@ squirrel recover --from NAME         [--snapshot NAME] [--execute] [--yes] [--fo
 squirrel destination reset <dest>    [--yes] [--dry-run] [--forget-offloaded]
 squirrel key new
 squirrel key check
-squirrel audit   [<volume>]          [--deep | --folders]
 squirrel config check
 squirrel node pair <peer>            [--local-endpoint URL] [--peer-endpoint URL]
                                      [--peer-fingerprint sha256:HEX]
-squirrel peer-sync history <volume> <peer>
-squirrel peer-sync pull-durability <volume> <peer> [--allow-rewind]
 squirrel db backup                   [--to PATH] [--keep N]
 squirrel db check
 squirrel db restore <snapshot>       [--force]
@@ -54,8 +50,8 @@ squirrel version
 ```
 
 Commands split into two families ([UX principle 2](https://github.com/martinbezap/squirrel/blob/main/design/ux-principles.md)):
-**introspection** (`status`, `runs`, `query`, `volumes`, `hooks`, `conflicts`,
-`config check`, `peer-sync history`, `db schema`, `db check`, `tui`) is safe at
+**introspection** (`status`, `runs`, `query`, `volumes`, `conflicts`,
+`config check`, `db schema`, `db check`, `tui`) is safe at
 any time and mutates nothing, as does `tombstone` without a path; **change** (`sync --init`, `offload`, `restore`,
 `recover --execute`, `destination reset`, `conflicts resolve`, `verify clear-alarm`,
 `db restore`, `agent cert`, `node pair`, `key new`, `key check`,
@@ -280,7 +276,7 @@ grid names it, since when, what was found and `squirrel verify <name>`,
 and holds the report at red on every scope.
 
 The [agent](/squirrel/guides/agent/) applies a config edit itself, but part of
-one can need a restart — its listener, its credentials, its scan loop. When it
+one can need a restart — its listener, its credentials, its database. When it
 does, a line above the grid names exactly which keys, and holds the report at
 amber until the restart happens:
 
@@ -351,13 +347,13 @@ machine has never seen), **diverged** (both), or **unknown**. `MISSING` counts:
   whole folder can't have carried: one that appeared after that sync, or came
   back after it, or arrived in a run that had not ended when it started. A file
   that the place sent here itself is not missing there.
-- A file in the folder whose every copy at a mirror or packed destination is
-  lost. The next sync of a mirror writes it again. A packed destination with a
+- A file in the folder whose every copy at a mirror or encrypted destination is
+  lost. The next sync of a mirror writes it again. An encrypted destination with a
   lost pack refuses every sync, so the file stays counted there until `verify`
   finds the copy back, or a [`destination reset`](#squirrel-destination-reset)
   lets a sync upload it again.
 - An offloaded file that a destination in the config has no record of, or only a lost
-  one. A kopia repository and a machine keep no record per file. They hold a
+  one. A machine keeps no record per file. It holds a
   offloaded file when their recorded coverage reaches it and a successful sync of the
   whole folder there, from this machine, ran while the file was here: it started
   after the run that brought the file had ended, and before the run that offloaded
@@ -402,9 +398,7 @@ own instead, which turns no light:
 `LAST VERIFIED` is when the copies there were last checked. For a destination
 that `verify` runs on it is the age of the last successful check, and `never`
 without one. A push doesn't renew it. For a machine and for a relayed
-destination it reads `unknown`: this machine has only the time of a push there. A
-[kopia repository](/squirrel/layouts/kopia/) checks each new snapshot during
-sync, and reads the age of the *oldest* such verification behind its coverage.
+destination it reads `unknown`: this machine has only the time of a push there.
 `AS OF` is when this machine last heard from that place at all — every other cell
 in the row is a fact as of that moment and no later. A place that has gone dark
 past its cadence keeps its last known figures and its `STATE` reverts to
@@ -449,9 +443,7 @@ destination and every machine under `[nodes]` in config (sorted). A machine
 [is asked about the files offloaded on its word](/squirrel/guides/verification/#a-machine-lost-an-offloaded-file):
 one that lacks any raises its alarm and fails the pass, and where no file was
 offloaded on its word the command says that there is nothing to check.
-Naming a `kopia` destination is an error:
-squirrel keeps no records of what kopia stored, and kopia verifies its repository
-on every sync. No flags. See
+No flags. See
 [Offsite verification](/squirrel/guides/verification/).
 
 Only
@@ -524,7 +516,7 @@ Its line in `squirrel status` stays amber until the next check: run `squirrel ve
 The last line appears while a failed check of that place still stands, which it
 doesn't where [nothing is left to check](#squirrel-status) there.
 
-On a packed destination it also
+On an encrypted destination it also
 [records that each lost object and pack raises no alarm again](/squirrel/guides/verification/#clearing-the-alarm-of-a-lost-object-or-pack).
 On every destination it exits non-zero, changing nothing, where the destination
 lost more than a finished `verify` reported. It prints one line for each lost
@@ -621,9 +613,9 @@ To accept that a file is gone forever, name it or its folder, such as `squirrel 
 
 The list reads the upload records of the destinations and the losses that checks
 found on other machines. `lost at` names a place whose copy was found gone or
-changed, `last known at` one whose record no check found lost. A kopia
-repository, an older version's mirror and another machine keep no record per
-file, so a copy can be where the list names nothing.
+changed, `last known at` one whose record no check found lost. An older
+version's mirror and another machine keep no record per file, so a copy can be
+where the list names nothing.
 
 With paths, each named file without a proven copy gets a tombstone, and so does
 every such file below a named folder; `.` names all of them. Naming the file is
@@ -770,23 +762,6 @@ stop one that hangs, end the process first.
 
 For a sync received from another machine, see [when a sync stops
 halfway](/squirrel/guides/peer-sync/#when-a-sync-stops-halfway).
-
----
-
-## squirrel hooks
-
-**List external-tool hook runs (most recent first).**
-
-```
-squirrel hooks
-```
-
-Takes no arguments. See [Hooks](/squirrel/guides/hooks/).
-
-| Flag | Default | Meaning |
-|---|---|---|
-| `--volume` | all | Filter to hooks for this volume name. |
-| `--limit` | `20` | Maximum number of hook runs to show (`0` for no limit). |
 
 ---
 
@@ -992,8 +967,8 @@ longer records them. The refusal says how to go on.
 While the destination holds, or may hold,
 [offloaded](/squirrel/guides/offloading/) files that nothing else is proven to
 hold, the reset refuses, with `--yes` too, and names them and how to bring them
-back. A kopia repository and a mirror written by an
-[older version](/squirrel/guides/upgrading/) keep no record per file, so every
+back. A mirror written by an
+[older version](/squirrel/guides/upgrading/) keeps no record per file, so every
 offloaded file of a folder pushed there counts. A copy on another machine
 doesn't count; for a volume that syncs to one, the reset names the machine. A
 record on another destination counts only where `offload` would accept it, keys
@@ -1009,8 +984,8 @@ open. While an [offload](#squirrel-offload) of any folder, another reset, a
 [`verify`](#squirrel-verify) of this destination or, on a
 [mirror](/squirrel/layouts/mirror/), a [`sync`](#squirrel-sync) to it works, the
 agent's included, `--yes` refuses and changes nothing: wait until that command
-has ended, or end its process. A sync to a
-[packed](/squirrel/layouts/packed/) destination or a kopia repository doesn't
+has ended, or end its process. A sync to an
+[encrypted](/squirrel/layouts/packed/) destination doesn't
 hold a reset back, so stop the agent first, or wait until such a sync has ended.
 `--dry-run`, and a run without `--yes`, work beside them.
 
@@ -1102,28 +1077,6 @@ exits with an error.
 
 ---
 
-## squirrel audit
-
-**Walk a volume looking for out-of-band drift since the last index.**
-
-```
-squirrel audit [<volume>]
-```
-
-Optional single positional; omitted = every declared volume (sorted). See
-[Auditing for drift](/squirrel/guides/auditing/).
-
-| Flag | Default | Meaning |
-|---|---|---|
-| `--deep` | `false` | Re-hash every file (bit-rot check) instead of the size+mtime shortcut. |
-| `--folders` | `false` | Re-derive folder Merkle hashes from the index and report divergence (no disk walk). |
-
-`--deep` and `--folders` are mutually exclusive. A walk of the disk is refused
-while a sync from another machine is being received into the volume, as
-[`squirrel index`](#squirrel-index) is.
-
----
-
 ## squirrel config
 
 **Inspect the squirrel configuration.**
@@ -1174,7 +1127,7 @@ warning leaves the exit code at zero.
 
 In a config with an `[agent]` block and a folder with `offload_requires`, a
 destination also gets a warning when its
-[`verify_warn_after`](/squirrel/reference/configuration/#packed-knobs) is shorter
+[`verify_warn_after`](/squirrel/reference/configuration/#pack-size-and-verify-cadence) is shorter
 than the time between two checks, so that `status` would turn amber before the
 next check is due.
 
@@ -1212,42 +1165,6 @@ names.
 
 ---
 
-## squirrel peer-sync
-
-**Inspect node-sync state and exchange peer metadata.**
-
-On its own it prints help. See [Peer sync](/squirrel/guides/peer-sync/).
-
-### squirrel peer-sync history
-
-**List the watermark transition log for a (volume, peer) pair.**
-
-```
-squirrel peer-sync history <volume> <peer>
-```
-
-Two positionals: volume then peer (a node name). Output oldest-first, columns
-`AT` and `LAST_SHARED_RUN_ID`. No flags.
-
-### squirrel peer-sync pull-durability
-
-**Fetch a peer's destination durability vectors for a volume into the local index.**
-
-```
-squirrel peer-sync pull-durability <volume> <peer>
-```
-
-Two positionals: volume then peer (a node name from config). What it fetches
-shows in [`status`](#squirrel-status) and frees nothing. For a target this
-machine has a completed whole-volume sync to, the pull takes no vector
-component: this machine's own evidence stands.
-
-| Flag | Default | Meaning |
-|---|---|---|
-| `--allow-rewind` | `false` | Accept peer components below what an earlier pull recorded (recovery override). |
-
----
-
 ## squirrel db
 
 **SQLite index hygiene: backup, integrity check, restore.**
@@ -1274,14 +1191,21 @@ squirrel db backup
 
 ### squirrel db check
 
-**Run `PRAGMA integrity_check` on the index database.**
+**Check the index database and its folder hashes.**
 
 ```
 squirrel db check
 ```
 
-No flags. Prints `ok` when clean; otherwise prints each issue line and exits
-non-zero.
+No flags. It runs `PRAGMA integrity_check`, then derives the hash of every folder
+again from the rows below it and compares it with the stored one, without reading
+your folders. Prints `ok` when clean; otherwise prints each issue, or each folder
+hash that differs, and exits non-zero.
+
+A [peer sync](/squirrel/guides/peer-sync/) leaves the hashes of the folders it
+writes into, and of the folders above them, unknown until it ends. When the
+receiving agent is stopped before that, they stay unknown until the next sync of
+the volume calculates them. The check passes over an unknown hash.
 
 ### squirrel db restore
 
@@ -1378,7 +1302,7 @@ No arguments, no flags. Always opens the TUI regardless of TTY state. See
 
 ## squirrel agent
 
-**Run the squirrel agent (HTTP server + scheduled audits + cadence-driven index/sync).**
+**Run the squirrel agent (HTTP server + cadence-driven index/sync).**
 
 ```
 squirrel agent

@@ -156,7 +156,7 @@ func overlapToDisk(t *testing.T, layout string) *overlap {
 	t.Helper()
 	root := filepath.Join(t.TempDir(), "offsite")
 	o := setupOverlap(t, "offsite", func(t *testing.T, o *overlap) {
-		rep, err := RunPair(context.Background(), o.lap, nil, Pair{Volume: o.lapVol, Destination: o.offsite}, Options{Init: true})
+		rep, err := RunPair(context.Background(), o.lap, Pair{Volume: o.lapVol, Destination: o.offsite}, Options{Init: true})
 		if err != nil || rep.Status != store.RunStatusSuccess {
 			t.Fatalf("push to offsite: status=%q err=%v warnings=%v", rep.Status, err, rep.Warnings)
 		}
@@ -166,23 +166,29 @@ func overlapToDisk(t *testing.T, layout string) *overlap {
 }
 
 const (
-	mirrorLayout = "layout = \"mirror\"\n"
-	packedLayout = "layout = \"packed\"\npack_threshold = \"1B\"\n"
+	mirrorLayout = "format = \"mirror\"\n"
+	packedLayout = "format = \"encrypted\"\n"
 )
 
 // requireInManifest requires a segment of the volume to name rel as present.
 func requireInManifest(t *testing.T, dest *config.Destination, rel string) {
 	t.Helper()
-	dir := ManifestDirName
-	if dest.Layout == config.LayoutMirror {
-		dir = IndexDirName
+	dir, volume := ManifestDirName, testNames().volumeDir("pics")
+	if dest.Format == config.FormatMirror {
+		dir, volume = IndexDirName, "pics"
 	}
-	segments, err := filepath.Glob(filepath.Join(dest.Root, "pics", dir, "run-*"))
+	segments, err := filepath.Glob(filepath.Join(dest.Root, volume, dir, "run-*"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, segment := range segments {
-		for _, entry := range readJSONLines[ManifestEntry](t, segment) {
+		var entries []ManifestEntry
+		if dest.Format == config.FormatMirror {
+			entries = readJSONLines[ManifestEntry](t, segment)
+		} else {
+			entries = parseJSONLines[ManifestEntry](t, decryptedWithTestKey(t, segment))
+		}
+		for _, entry := range entries {
 			if entry.Path == rel && entry.Status == store.StatusPresent {
 				return
 			}

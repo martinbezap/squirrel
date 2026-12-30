@@ -1,0 +1,3 @@
+{"path":"a.txt","blake3":"ac678d92b3d739773d18cd952cfcea443fa4a5a98ffc9554b66795bb22d5532d","status":"present","size_bytes":6,"mtime_ns":1798601079483533513}
+{"path":"large.bin","blake3":"5a0fb2be9e4c424052c810ddeecf7456eaac97c576cd82a8fe9852fdd9a0312d","status":"present","size_bytes":3000,"mtime_ns":1798601079482782923}
+{"path":"sub/b.txt","blake3":"d7940582e8950465c1c62748eb91b1bef30891c573bf5c3a2653c1fa625bd07c","status":"present","size_bytes":18,"mtime_ns":1798601079483227594}

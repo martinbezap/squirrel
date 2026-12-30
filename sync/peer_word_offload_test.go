@@ -72,7 +72,7 @@ func setupPeerWord(t *testing.T) *peerWord {
 // packed one on the disk at root, and of the volume it pushes there.
 func loadOffsite(t *testing.T, volDir, root string) (*config.Volume, *config.Destination) {
 	t.Helper()
-	return loadOffsiteAs(t, volDir, root, "layout = \"packed\"\npack_threshold = \"1B\"\n")
+	return loadOffsiteAs(t, volDir, root, "format = \"encrypted\"\n")
 }
 
 func loadOffsiteAs(t *testing.T, volDir, root, layout string) (*config.Volume, *config.Destination) {
@@ -83,9 +83,13 @@ func loadOffsiteAs(t *testing.T, volDir, root, layout string) (*config.Volume, *
 	if err := os.WriteFile(cfgPath, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	writeTestKey(t, cfgPath)
 	cfg, err := config.Load(cfgPath)
 	if err != nil {
 		t.Fatalf("config.Load: %v", err)
+	}
+	if offsite := cfg.Destinations["offsite"]; offsite.Format == config.FormatEncrypted {
+		packsBelow(t, offsite, "1B")
 	}
 	return cfg.Volumes["pics"], cfg.Destinations["offsite"]
 }
@@ -140,7 +144,7 @@ func removeAndIndex(t *testing.T, s *store.Store, vol *config.Volume, rel string
 func pushOffsite(t *testing.T, s *store.Store, vol *config.Volume, dest *config.Destination) {
 	t.Helper()
 	indexPics(t, s, vol)
-	rep, err := RunPair(context.Background(), s, nil, Pair{Volume: vol, Destination: dest}, Options{Init: true})
+	rep, err := RunPair(context.Background(), s, Pair{Volume: vol, Destination: dest}, Options{Init: true})
 	if err != nil || rep.Status != store.RunStatusSuccess {
 		t.Fatalf("push to offsite: status=%q err=%v warnings=%v", rep.Status, err, rep.Warnings)
 	}
@@ -161,13 +165,13 @@ func (p *peerWord) resetAndPush(t *testing.T) {
 
 func (p *peerWord) lapPulls(t *testing.T) {
 	t.Helper()
-	if _, err := PullDurability(context.Background(), p.lap, p.lapVol, p.nasNode, false); err != nil {
+	if _, err := PullDurability(context.Background(), p.lap, p.lapVol, p.nasNode); err != nil {
 		t.Fatalf("PullDurability: %v", err)
 	}
 }
 
 func objectIn(dest *config.Destination, body string) string {
-	return filepath.Join(dest.Root, ObjectsDirName, blake3Hex(body))
+	return filepath.Join(dest.Root, ObjectsDirName, testNames().object(decodedHex(blake3Hex(body))))
 }
 
 func (p *peerWord) requireNotOffsite(t *testing.T, body string) {
@@ -223,7 +227,7 @@ func (p *peerWord) offload(t *testing.T, rel string) offload.FileResult {
 	for _, c := range components {
 		t.Logf("lap holds for %s: origin=%d run=%d method=%q from_peer=%v", target, c.OriginNodeID, c.OriginRunID, c.VerifyMethod, c.SourceNodeID.Valid)
 	}
-	rep, err := offload.Offload(context.Background(), p.lap, p.lapVol.Path, offload.Options{
+	rep, err := offload.Offload(context.Background(), p.lap, p.lapVol.Path, offload.Options{KeyRefusal: everyKeyChecked,
 		Name: "pics", Paths: []string{rel}, Require: p.lapVol.OffloadRequires, RequireDests: p.lapDestinations(), Looks: looking(p.lapDestinations(), p.lapVol.Path),
 		Machines: p.machines,
 	})
@@ -530,7 +534,7 @@ func TestOffloadKeepsWhatNoPushSends(t *testing.T) {
 	}
 	p.lapAdds(t, "sent.txt", "a photo")
 
-	rep, err := offload.Offload(context.Background(), p.lap, p.lapVol.Path, offload.Options{
+	rep, err := offload.Offload(context.Background(), p.lap, p.lapVol.Path, offload.Options{KeyRefusal: everyKeyChecked,
 		Name: "pics", Paths: []string{"."}, Require: p.lapVol.OffloadRequires, Machines: p.machines,
 	})
 	if err != nil {
@@ -552,7 +556,7 @@ func TestOffloadKeepsWhatNoPushSends(t *testing.T) {
 func TestOffloadKeepsWhatAHubHeldUnderALostKey(t *testing.T) {
 	p := setupPeerWord(t)
 	_, content := testKeyFile(t, 1)
-	p.offsite.Encrypted, p.offsite.KeyFile = true, filepath.Join(t.TempDir(), "key.txt")
+	p.offsite.KeyFile = filepath.Join(t.TempDir(), "key.txt")
 	if err := os.WriteFile(p.offsite.KeyFile, content, 0o600); err != nil {
 		t.Fatal(err)
 	}

@@ -9,18 +9,13 @@ description: Install squirrel with go install or a prebuilt binary. Local and sf
 go install github.com/mbertschler/squirrel/cmd/squirrel@latest
 ```
 
-Without a Go toolchain, download a binary from the
+Squirrel runs on Linux and macOS. Without a Go toolchain, download a binary from the
 [releases page](https://github.com/martinbezap/squirrel/releases) and put it on
 your `PATH`.
 
 Nothing else is needed: squirrel writes `local` and `sftp` destinations,
-[encrypted](/squirrel/layouts/encrypted/) or not, and talks to
+mirrored or [encrypted](/squirrel/layouts/encrypted/), and talks to
 [peer nodes](/squirrel/guides/peer-sync/) itself.
-
-## Optional: kopia
-
-A [kopia destination](/squirrel/layouts/kopia/) needs the
-[kopia](https://kopia.io) binary on your `PATH`. Install it only if you use one.
 
 ## Next steps
 

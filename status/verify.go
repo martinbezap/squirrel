@@ -16,7 +16,7 @@ type VerifyFailure struct {
 	Ago         time.Duration
 	Reason      string
 	// FoundLoss is set when the pass counted something missing or changed,
-	// and Mirror when the destination's layout is a mirror.
+	// and Mirror when the destination's format is a mirror.
 	FoundLoss, Mirror, Machine bool
 	// Recovered is set when all that stands against the destination is that the
 	// index was installed from a snapshot.
@@ -80,10 +80,10 @@ func (j verifyJudge) apply(ctx context.Context, vs *VolumeStatus) error {
 // the command the surfaces name always works.
 func (j verifyJudge) against(ctx context.Context, name string, vs VolumeStatus) (VerifyFailure, bool, error) {
 	destination, machine := j.cfg.Destinations[name], j.cfg.Nodes[name] != nil
-	if !machine && (destination == nil || !destination.Verifiable()) {
+	if !machine && destination == nil {
 		return VerifyFailure{}, false, nil
 	}
-	line := VerifyFailure{Destination: name, Machine: machine, Mirror: destination != nil && destination.Layout == config.LayoutMirror}
+	line := VerifyFailure{Destination: name, Machine: machine, Mirror: destination != nil && destination.Format == config.FormatMirror}
 	if alarm, ok := j.alarms[name]; ok && machine {
 		line.Ago, line.Reason, line.FoundLoss = j.now.Sub(time.Unix(0, alarm.RaisedAtNs)), alarm.Detail, true
 		return line, true, nil
@@ -150,19 +150,13 @@ func (j verifyJudge) within(limit time.Duration, atNs int64) bool {
 
 // dateFleet sets LAST VERIFIED of the fleet places. A destination `verify` runs
 // on reads its last successful check. A machine and a relayed
-// destination read none, since the time recorded there is that of a push. A
-// kopia repository checks itself on every push and keeps that time.
+// destination read none, since the time recorded there is that of a push.
 func (j verifyJudge) dateFleet(places []FleetPlace) {
 	for i := range places {
 		p := &places[i]
 		if p.Kind != KindDestination {
-			p.LastVerifiedAgo = nil
 			continue
 		}
-		if !j.cfg.Destinations[p.Name].Verifiable() {
-			continue
-		}
-		p.LastVerifiedAgo = nil
 		at, checked := j.history.Checked[p.Name]
 		if checked {
 			p.LastVerifiedAgo = ageSince(at, j.now)

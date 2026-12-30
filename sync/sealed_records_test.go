@@ -46,7 +46,7 @@ func wantSize(t *testing.T, path string, want int64) {
 // write: objects from empty to past a megabyte, on both sides of the chunk
 // boundaries, and packs, before the key file gets a second key and after.
 func TestSealedSizeIsTheSizeAPushStores(t *testing.T) {
-	f := setupNativeContentFixture(t, localContent, "1MB").encrypt(t)
+	f := setupNativeContentFixture(t, localContent, "1MB").emptyRoot(t)
 	objectSizes := []int{0, 1, 500, 65535, 65536, 65537, 131072, 1<<20 + 1}
 	var objects []string
 	writeAndPush := func(label string, packThreshold int64, sizes []int, opts Options) {
@@ -219,7 +219,7 @@ func sealToBoth(t *testing.T, path string, content []byte, first, second *keys.F
 // A file at an object's name that holds the content in another size than
 // squirrel writes is left alone, so that no record names it.
 func TestEncryptedAdoptionKeepsToTheSizeSquirrelWrites(t *testing.T) {
-	f := setupNativeContentFixture(t, localContent, "1B").encrypt(t)
+	f := setupNativeContentFixture(t, localContent, "1B").emptyRoot(t)
 	f.write(t, "lone.txt", lone)
 	f.index(t)
 	f.mustInit(t)

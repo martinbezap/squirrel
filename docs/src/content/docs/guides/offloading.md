@@ -58,8 +58,8 @@ that checks everything and finds every file of the volume fingerprinted.
 removes that time from every record in the index it installs, and so does
 `squirrel db restore`, so renew them before you offload.
 
-What a peer reports about its destinations arrives with the
-[peer durability pull](/squirrel/guides/peer-sync/#pull-durability), shows in
+What a peer reports about its destinations arrives after a sync to it and on
+[its own cadence](/squirrel/guides/peer-sync/#what-the-other-machine-holds), shows in
 [`squirrel status`](/squirrel/reference/cli/#squirrel-status), and frees
 nothing. A target this machine has never synced the volume to refuses every
 file, and `status` shows it amber. Sync the volume there from this machine, or
@@ -75,17 +75,16 @@ looks at a destination and asks a machine what it still has.
 A target that can *never* produce evidence the gate accepts is rejected when the
 config loads, rather than leaving a gate that silently never opens. That is every
 [mirror](/squirrel/layouts/mirror/) on `sftp`, which reads nothing back and never
-hashes your file names on the server, so its copies are never fingerprinted. It
-is also every [kopia destination](/squirrel/layouts/kopia/). To get the config
-loading again, take the name out of `offload_requires`, or name a destination
-that can prove files: a mirror on a `local` disk, a
-[packed](/squirrel/layouts/packed/) destination or a peer node.
+hashes your file names on the server, so its copies are never fingerprinted. To
+get the config loading again, take the name out of `offload_requires`, or name a
+destination that can prove files: a mirror on a `local` disk,
+an [encrypted](/squirrel/layouts/packed/) destination or a peer node.
 
 A name that the config declares neither as a destination nor as a node also
 loads. `offload` then stops with an error that says so, until you declare the name
 or take it out of `offload_requires`.
 
-A refusal you see therefore means **not yet**, with one exception. A packed
+A refusal you see therefore means **not yet**, with one exception. An encrypted
 destination can hold files that landed without a fingerprint, because its sftp
 server
 [ran no hash command](/squirrel/guides/verification/#servers-without-a-hash-command):
@@ -114,6 +113,7 @@ destination:
 [destinations.usb]
 type              = "local"
 root              = "/media/usb-backup"
+format            = "mirror"
 verify_every      = "72h"   # time between two checks
 verify_warn_after = "336h"  # amber after this long without a successful one
 ```
@@ -134,7 +134,7 @@ was read. A pass over a
 [mirror](/squirrel/guides/verification/#mirrors) compares every copy's size and
 modification time, and on a local disk reads about a tenth of the bytes, so
 damage that keeps size and time can take about ten checks to show. On sftp, a
-mirror's bytes are not read again. A packed destination is hashed in full, where
+mirror's bytes are not read again. An encrypted destination is hashed in full, where
 the server can hash.
 
 The time counts from the last successful check, or from the folder's first
@@ -146,13 +146,6 @@ the full time before anything turns amber. The line shows with or without the ag
 destination that only another machine pushes to** is checked there. The weekly
 default covers what that machine's own config names in `offload_requires`, so set
 `verify_every` there for any other one, such as the offsite behind a hub.
-
-## Kopia destinations
-
-A [kopia destination](/squirrel/layouts/kopia/) belongs in `sync_to`: it never
-frees your disk, and over time it loses every file that is gone from the disk,
-offloaded ones included. [What it proves](/squirrel/layouts/kopia/#what-it-proves)
-says why.
 
 ## The durability gate
 
@@ -189,7 +182,7 @@ and succeeded. The next sync sends the file.
 
 ### How a component becomes content-verified
 
-A packed push advances its component as `fingerprint-verified` when every object
+A push to an encrypted destination advances its component as `fingerprint-verified` when every object
 and pack behind the volume has a verified
 [fingerprint](/squirrel/guides/verification/#fingerprints): always on a local
 disk, on sftp when the server runs its hash command. While one has none, the
@@ -215,7 +208,7 @@ for what this machine's records say is there, about 200 files at a time:
 
 - for a [mirror](/squirrel/layouts/mirror/) copy, a file at the recorded place
   with the recorded size and modification time;
-- for an object or a pack on a [packed](/squirrel/layouts/packed/) destination, a
+- for an object or a pack on an [encrypted](/squirrel/layouts/packed/) destination, a
   file at its name with the size it has there;
 - in both, the folder's `.squirrel-volume`
   [marker](/squirrel/guides/syncing/#first-use-and-the-squirrel-volume-marker) on the destination.
@@ -240,7 +233,7 @@ there through a symlink.
 
 The look only reads: it changes nothing in the index and raises no alarm. The
 refusal says what to do, which is usually `squirrel verify <destination>`. On a
-mirror the next sync then sends the file again. A packed destination refuses that
+mirror the next sync then sends the file again. An encrypted destination refuses that
 sync until you have put the missing files back, or started it over with
 [`squirrel destination reset`](/squirrel/reference/cli/#squirrel-destination-reset).
 Once the files are back, run `squirrel verify` again: until it has read them,
@@ -273,7 +266,8 @@ The node answers from its index and its disk. It has a file when its index lists
 that content at that path and a file of the same size and time is there. When
 only the time differs, it reads the file and compares the content. It reads no
 other file, so damage that keeps size and time is for
-[`squirrel audit`](/squirrel/reference/cli/#squirrel-audit) there to find. A
+[a full index](/squirrel/guides/indexing/#reading-every-file-on-a-schedule) there
+to find. A
 file that the node has only under another path, or has offloaded itself, counts
 as gone. The answer covers the node's own disk and holds for the moment it is
 given. A node that doesn't require this machine can start its own offload at any
@@ -422,7 +416,7 @@ the process is killed, every file is on disk or recorded `offloaded`, and
 [`restore`](/squirrel/guides/restore/) brings the deleted ones back.
 
 The run stays open as long as the offload's process works, and keeps
-`index`, `audit` and `sync` out of the folder. A starting agent leaves it alone,
+`index` and `sync` out of the folder. A starting agent leaves it alone,
 and [`squirrel runs fail`](/squirrel/reference/cli/#squirrel-runs-fail) refuses
 to end it. So to stop an offload that hangs, end its process.
 [`destination reset`](/squirrel/reference/cli/#squirrel-destination-reset),

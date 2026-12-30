@@ -213,7 +213,7 @@ type contentSetup struct {
 	build func(t *testing.T) *nativeContentFixture
 }
 
-// contentSetups are every backend and pack_threshold, plain and encrypted.
+// contentSetups are every backend and pack threshold, plain and encrypted.
 func contentSetups() []contentSetup {
 	var out []contentSetup
 	for _, b := range contentBackends {
@@ -221,7 +221,7 @@ func contentSetups() []contentSetup {
 			plain := func(t *testing.T) *nativeContentFixture { return setupNativeContentFixture(t, b, threshold) }
 			out = append(out,
 				contentSetup{b.name + "/" + threshold, plain},
-				contentSetup{b.name + "/" + threshold + "/encrypted", func(t *testing.T) *nativeContentFixture { return plain(t).encrypt(t) }})
+				contentSetup{b.name + "/" + threshold + "/encrypted", func(t *testing.T) *nativeContentFixture { return plain(t).emptyRoot(t) }})
 		}
 	}
 	return out

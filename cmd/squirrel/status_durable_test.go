@@ -144,7 +144,7 @@ func TestCLIDurableNoOnceAProofIsWithdrawn(t *testing.T) {
 
 func TestCLIDurableNoOnAServerThatRunsNoHashCommand(t *testing.T) {
 	f := newOffloadFixtureOn(t, `"vault"`, sftpVaultWithoutHashCommand)
-	f.configure(false)
+	f.newKeys(1)
 	f.push("one")
 
 	f.wantRefused("vault", "not content-verified")
@@ -193,7 +193,7 @@ func TestCLIDurableNoForAFileThatCameBackSinceThePush(t *testing.T) {
 		t.Fatalf("mkdir: %v", err)
 	}
 	f.writeConfig(`"plain", "usb"`, `"plain", "usb"`,
-		fmt.Sprintf("[destinations.usb]\ntype = \"local\"\nroot = %q\nlayout = \"mirror\"\n", usb))
+		fmt.Sprintf("[destinations.usb]\ntype = \"local\"\nroot = %q\nformat = \"mirror\"\n", usb))
 	writeTestFile(t, late, "content of late")
 	f.squirrel("index", "docs")
 	if err := os.Remove(late); err != nil {
@@ -242,33 +242,35 @@ func TestCLIDurableYesAfterAnAcknowledgedLossOnAMirror(t *testing.T) {
 	wantContains(t, m.run(t, "offload", "pics", ".", "--dry-run"), "offloaded=1 not_durable=0")
 }
 
-// On a packed destination the failed verify pass stands until a pass succeeds,
+// On an encrypted destination the failed verify pass stands until a pass succeeds,
 // so the alarm ends with the repair. The tombstone of the lost file counts on
 // once a reset has dropped the record of the loss. DURABLE reads yes from the
 // acknowledgement on, as offload frees the file whose pack is there.
-func TestCLIDurableYesAfterAnAcknowledgedLossOnAPackedDestination(t *testing.T) {
-	f := plainOnly(t)
+func TestCLIDurableYesAfterAnAcknowledgedLossOnAnEncryptedDestination(t *testing.T) {
+	f := newOffloadFixture(t, `"vault"`)
+	f.writeConfig(`"vault"`, `"vault"`, f.vault+"format = \"encrypted\"\n")
+	f.newKeys(1)
 	f.push("one")
 	f.squirrel("offload", "docs", ".")
-	f.removeStored("plain")
+	f.removeStored("vault")
 	f.push("two")
-	if out, err := f.squirrelErr("verify", "plain"); err == nil {
+	if out, err := f.squirrelErr("verify", "vault"); err == nil {
 		t.Fatalf("verify passed:\n%s", out)
 	}
-	f.squirrel("verify", "clear-alarm", "plain")
+	f.squirrel("verify", "clear-alarm", "vault")
 	f.squirrel("tombstone", "docs", ".")
 
 	out := f.status()
-	wantDurable(t, out, "plain", "yes")
-	statusLineWith(t, out, "plain", "presence+size")
+	wantDurable(t, out, "vault", "yes")
+	statusLineWith(t, out, "vault", "presence+size")
 	wantContains(t, out, "1 offloaded file is gone forever, which you accepted")
 	wantContains(t, f.squirrel("offload", "docs", ".", "--dry-run"), "offloaded=1 not_durable=0")
 
-	f.squirrel("destination", "reset", "plain", "--yes", "--forget-offloaded")
+	f.squirrel("destination", "reset", "vault", "--yes", "--forget-offloaded")
 	f.squirrel("sync")
-	f.squirrel("verify", "plain")
+	f.squirrel("verify", "vault")
 
 	out = f.status()
-	wantDurable(t, out, "plain", "yes")
+	wantDurable(t, out, "vault", "yes")
 	wantContains(t, out, "1 offloaded file is gone forever, which you accepted")
 }

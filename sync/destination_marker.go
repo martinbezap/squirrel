@@ -11,7 +11,6 @@ import (
 	"path"
 	"time"
 
-	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/volmark"
 )
@@ -40,7 +39,7 @@ func (h *destinationRoot) gateOnMarker(ctx context.Context, rep *Report, volumeI
 // root: the destination's <volume>/.squirrel-volume must name this volume.
 // A missing marker is written only under init, and a marker naming another
 // volume, or one that does not parse, is always refused and never
-// overwritten; so is, on a packed destination, one naming another node. A
+// overwritten; so is, on an encrypted destination, one naming another node. A
 // local root that does not exist yet is created under init, so a first push
 // can land on an empty disk, and refused like a missing marker otherwise.
 func (h *destinationRoot) ensureMarker(ctx context.Context, init bool) error {
@@ -97,8 +96,8 @@ func (h *destinationRoot) bootstrapHint(ctx context.Context) string {
 	if h.volumeSyncedBefore(ctx) {
 		hint := fmt.Sprintf("volume %q has synced to it before, so the disk is most likely not mounted or the root moved; mount it and sync again (--init is only for a new, empty destination)", h.volume)
 		switch {
-		case h.dest.Encrypted:
-			hint += ". " + encryptedIsNewAdvice
+		case h.dest.Encrypted():
+			hint += ". " + formatChangedAdvice
 		case h.dest.Type == "sftp":
 			hint += fmt.Sprintf(". If an older squirrel wrote it, run `squirrel destination reset %s` — see the upgrading guide", h.dest.Name)
 		}
@@ -129,13 +128,13 @@ func (h *destinationRoot) checkMarker(ctx context.Context, name string, data []b
 		return fmt.Errorf("destination %q: %s at %s names volume %q, want %q (refusing to sync over a different volume's tree): %w",
 			h.dest.Name, volmark.MarkerName, h.where(name), m.Volume, h.volume, ErrRefused)
 	}
-	if h.dest.Layout != config.LayoutPacked || m.Node == "" {
+	if !h.dest.Encrypted() || m.Node == "" {
 		return nil
 	}
 	return h.checkPusher(ctx, name, m.Node)
 }
 
-// checkPusher holds a volume on a packed destination to the node that
+// checkPusher holds a volume on an encrypted destination to the node that
 // pushes it: two indexes would mix their run numbers in the volume and
 // rotate each other's index snapshots away.
 func (h *destinationRoot) checkPusher(ctx context.Context, name, node string) error {
@@ -146,7 +145,7 @@ func (h *destinationRoot) checkPusher(ctx context.Context, name, node string) er
 	if node == self.Name {
 		return nil
 	}
-	return fmt.Errorf("destination %q: %s at %s says node %q pushes volume %q, and this index belongs to node %q, but one node pushes a volume to a packed destination. If this machine replaces %q and the destination holds its index snapshot, recover it with `squirrel recover --from %s`; otherwise give this machine a destination root of its own: %w",
+	return fmt.Errorf("destination %q: %s at %s says node %q pushes volume %q, and this index belongs to node %q, but one node pushes a volume to an encrypted destination. If this machine replaces %q and the destination holds its index snapshot, recover it with `squirrel recover --from %s`; otherwise give this machine a destination root of its own: %w",
 		h.dest.Name, volmark.MarkerName, h.where(name), node, h.volume, self.Name, node, h.dest.Name, ErrRefused)
 }
 

@@ -233,7 +233,7 @@ func (u *keyUser) statusLines() []string {
 	if err != nil {
 		u.t.Fatalf("config.Load: %v", err)
 	}
-	cfg.Destinations["cloudbox"] = &config.Destination{Name: "cloudbox", Encrypted: true}
+	cfg.Destinations["cloudbox"] = &config.Destination{Name: "cloudbox", Format: config.FormatEncrypted}
 	s, err := store.Open(u.dbPath)
 	if err != nil {
 		u.t.Fatalf("store.Open: %v", err)

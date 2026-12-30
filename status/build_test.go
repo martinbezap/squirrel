@@ -58,7 +58,7 @@ func cfgFor(volName, root string, syncTo, requires []string, dests, nodes []stri
 		SyncEvery:       time.Hour,
 	}
 	for _, d := range dests {
-		cfg.Destinations[d] = &config.Destination{Name: d, Type: "sftp", Layout: config.LayoutPacked}
+		cfg.Destinations[d] = &config.Destination{Name: d, Type: "sftp", Format: config.FormatEncrypted}
 	}
 	for _, n := range nodes {
 		cfg.Nodes[n] = &config.Node{Name: n}

@@ -51,7 +51,7 @@ func freed(t *testing.T, threshold string, encrypted bool) *nativeContentFixture
 	t.Helper()
 	f := setupNativeContentFixture(t, localContent, threshold)
 	if encrypted {
-		f.encrypt(t)
+		f.emptyRoot(t)
 	}
 	f.write(t, "a.txt", "alpha")
 	f.index(t)
@@ -290,7 +290,7 @@ func TestAHeldOrKilledVerifyLeavesNoLossSilent(t *testing.T) {
 	}
 	losePack := func(t *testing.T, f *nativeContentFixture) {
 		t.Helper()
-		if err := os.Remove(f.atDestination(PacksDirName, f.packFiles(t)[0])); err != nil {
+		if err := os.Remove(filepath.Join(f.dst, PacksDirName, f.packFiles(t)[0])); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -422,7 +422,7 @@ func TestALossNoPassCanRecheckCanBeAcknowledged(t *testing.T) {
 	putBack := f.loseArtifacts(t)
 	f.mustPush(t)
 	putBack()
-	f.pair.Destination.HashAlgo = "sha1"
+	f.pointsAt(t, startSFTPServer(t))
 
 	for range 2 {
 		if rep := f.verifyLost(t, false); len(rep.Mismatched) != 1 || rep.Mismatched[0].Algo != "" {

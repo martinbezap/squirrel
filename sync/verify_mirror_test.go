@@ -106,7 +106,7 @@ func TestVerifyMirrorFindingsMarkCopiesLost(t *testing.T) {
 	if got := f.lostPaths(t); len(got) != 3 {
 		t.Fatalf("lost = %v, want all three copies", got)
 	}
-	if comps := volumeComponents(t, f.store, "pics", "usb"); len(comps) != 1 || comps[0].VerifyMethod != store.VerifyMethodPresenceSize {
+	if comps := volumeComponents(t, f.store, "usb"); len(comps) != 1 || comps[0].VerifyMethod != store.VerifyMethodPresenceSize {
 		t.Fatalf("vector after the findings = %+v, want it demoted to presence+size", comps)
 	}
 
@@ -118,7 +118,7 @@ func TestVerifyMirrorFindingsMarkCopiesLost(t *testing.T) {
 		t.Fatal("the repair push did not restore the lost copies")
 	}
 	f.checkInvariants(t, nil)
-	if comps := volumeComponents(t, f.store, "pics", "usb"); comps[0].VerifyMethod != store.VerifyMethodFingerprint {
+	if comps := volumeComponents(t, f.store, "usb"); comps[0].VerifyMethod != store.VerifyMethodFingerprint {
 		t.Fatalf("vector after the repair = %+v, want fingerprint-verified again", comps)
 	}
 	if rep := f.verify(t); !rep.Clean() {
@@ -180,7 +180,7 @@ func TestVerifyMirrorGoesOnPastACopyItCannotRead(t *testing.T) {
 // adviceFor is the offload gate's advice for rel.
 func (f *mirrorFixture) adviceFor(t *testing.T, rel string) string {
 	t.Helper()
-	res, err := offload.Offload(context.Background(), f.store, f.src, offload.Options{
+	res, err := offload.Offload(context.Background(), f.store, f.src, offload.Options{KeyRefusal: everyKeyChecked,
 		Name: "pics", Paths: []string{rel}, Require: []string{"usb"}, RequireDests: declared(f.pair.Destination), Looks: looking(declared(f.pair.Destination), f.src), DryRun: true,
 	})
 	if err != nil || len(res.Results) != 1 || len(res.Results[0].Failures) != 1 {
@@ -321,7 +321,7 @@ func TestVerifyMirrorUnreadableCopyLowersItsVolumesEvidence(t *testing.T) {
 	f.write(t, "a.txt", "alpha")
 	f.index(t)
 	f.mustPush(t)
-	if comps := volumeComponents(t, f.store, "pics", "usb"); len(comps) != 1 || comps[0].VerifyMethod != store.VerifyMethodFingerprint {
+	if comps := volumeComponents(t, f.store, "usb"); len(comps) != 1 || comps[0].VerifyMethod != store.VerifyMethodFingerprint {
 		t.Fatalf("vector after the push = %+v, want fingerprint-verified", comps)
 	}
 	unreadable(t, f.dest("a.txt"))
@@ -330,7 +330,7 @@ func TestVerifyMirrorUnreadableCopyLowersItsVolumesEvidence(t *testing.T) {
 	if err == nil || !rep.Clean() {
 		t.Fatalf("VerifyRemote = %+v, %v; want a failed pass without a finding", rep, err)
 	}
-	if comps := volumeComponents(t, f.store, "pics", "usb"); len(comps) != 1 || comps[0].VerifyMethod != store.VerifyMethodPresenceSize {
+	if comps := volumeComponents(t, f.store, "usb"); len(comps) != 1 || comps[0].VerifyMethod != store.VerifyMethodPresenceSize {
 		t.Fatalf("vector after the failed read = %+v, want presence+size", comps)
 	}
 }
@@ -518,7 +518,7 @@ func TestVerifyMirrorLossStandsWithoutARecordedOutcome(t *testing.T) {
 		if err != nil || len(report.Volumes) != 1 || report.Volumes[0].Level() != status.LevelCritical {
 			t.Fatalf("status = %+v, %v; want one red volume", report.Volumes, err)
 		}
-		if comps := volumeComponents(t, f.store, "pics", "usb"); len(comps) != 1 || comps[0].VerifyMethod != store.VerifyMethodPresenceSize {
+		if comps := volumeComponents(t, f.store, "usb"); len(comps) != 1 || comps[0].VerifyMethod != store.VerifyMethodPresenceSize {
 			t.Fatalf("vector = %+v, want presence+size", comps)
 		}
 	}
@@ -570,7 +570,7 @@ func TestVerifyMirrorEvidenceStaysDemotedForALostCopy(t *testing.T) {
 			if _, err := f.store.GetDestinationAlarm(context.Background(), "usb"); err != nil {
 				t.Errorf("alarm = %v, want it standing", err)
 			}
-			if comps := volumeComponents(t, f.store, "pics", "usb"); len(comps) != 1 || comps[0].VerifyMethod != store.VerifyMethodPresenceSize {
+			if comps := volumeComponents(t, f.store, "usb"); len(comps) != 1 || comps[0].VerifyMethod != store.VerifyMethodPresenceSize {
 				t.Errorf("vector = %+v, want presence+size", comps)
 			}
 		})
@@ -721,7 +721,7 @@ func TestOffloadNeverCountsALostMirrorCopy(t *testing.T) {
 	}
 	f.passUpToItsOutcome(t)
 
-	res, err := offload.Offload(context.Background(), f.store, f.src, offload.Options{
+	res, err := offload.Offload(context.Background(), f.store, f.src, offload.Options{KeyRefusal: everyKeyChecked,
 		Name: "pics", Paths: []string{"a.txt", "b.txt", "c.txt", "d.txt", "e.txt"}, Require: []string{"usb"}, DryRun: true,
 		RequireDests: declared(f.pair.Destination), Looks: takenAsRecorded(declared(f.pair.Destination)),
 	})

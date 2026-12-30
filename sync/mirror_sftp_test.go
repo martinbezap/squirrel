@@ -57,7 +57,7 @@ func TestMirrorPushOverSFTP(t *testing.T) {
 			t.Fatalf("%s row = %+v, want no fingerprint over sftp", r.Path, r)
 		}
 	}
-	if comps := volumeComponents(t, f.store, "pics", "usb"); len(comps) != 1 || comps[0].VerifyMethod != store.VerifyMethodPresenceSize {
+	if comps := volumeComponents(t, f.store, "usb"); len(comps) != 1 || comps[0].VerifyMethod != store.VerifyMethodPresenceSize {
 		t.Fatalf("vector = %+v, want one presence+size component", comps)
 	}
 }

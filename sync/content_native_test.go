@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dustin/go-humanize"
+
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/index"
 	"github.com/mbertschler/squirrel/store"
@@ -51,7 +53,7 @@ var (
 		return sftpSettings(t, dst, nil)
 	}}
 	contentBackends = []contentBackend{localContent, sftpContent}
-	// contentThresholds are the pack_thresholds that split a push's content
+	// contentThresholds are the pack thresholds that split a push's content
 	// both ways: every file its own object, or the small ones in packs.
 	contentThresholds = []string{"1B", "8B"}
 )
@@ -62,13 +64,10 @@ func setupNativeContentFixture(t *testing.T, b contentBackend, threshold string)
 	t.Helper()
 	root := t.TempDir()
 	f := &nativeContentFixture{src: filepath.Join(root, "src"), dst: filepath.Join(root, "vault")}
-	for _, d := range []string{f.src, filepath.Join(f.dst, "pics")} {
+	for _, d := range []string{f.src, f.dst} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
 		}
-	}
-	if err := volmark.Write(filepath.Join(f.dst, "pics"), volmark.Marker{Volume: "pics"}); err != nil {
-		t.Fatalf("seed marker: %v", err)
 	}
 	s, err := openFreshStore(filepath.Join(root, "test.db"))
 	if err != nil {
@@ -76,18 +75,34 @@ func setupNativeContentFixture(t *testing.T, b contentBackend, threshold string)
 	}
 	t.Cleanup(func() { s.Close() })
 	f.store = s
-	body := "[destinations.vault]\n" + b.settings(t, f.dst) + fmt.Sprintf("layout = \"packed\"\npack_threshold = %q\n", threshold)
+	body := "[destinations.vault]\n" + b.settings(t, f.dst) + "format = \"encrypted\"\n"
 	body += "\n[volumes.pics]\npath = \"" + f.src + "\"\nsync_to = [\"vault\"]\n"
 	cfgPath := filepath.Join(root, "config.toml")
 	if err := os.WriteFile(cfgPath, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	writeTestKey(t, cfgPath)
 	cfg, err := config.Load(cfgPath)
 	if err != nil {
 		t.Fatalf("config.Load: %v", err)
 	}
 	f.pair = Pair{Volume: cfg.Volumes["pics"], Destination: cfg.Destinations["vault"]}
+	packsBelow(t, f.pair.Destination, threshold)
+	if err := f.gate(t, "pics", true); err != nil {
+		t.Fatalf("write the markers: %v", err)
+	}
 	return f
+}
+
+// packsBelow lowers the size under which dest packs a file, so a small file can
+// be an object of its own.
+func packsBelow(t *testing.T, dest *config.Destination, size string) {
+	t.Helper()
+	bytes, err := humanize.ParseBytes(size)
+	if err != nil {
+		t.Fatalf("size %q: %v", size, err)
+	}
+	dest.PackThreshold = int64(bytes)
 }
 
 func (f *nativeContentFixture) write(t *testing.T, rel, body string) {
@@ -111,7 +126,7 @@ func (f *nativeContentFixture) index(t *testing.T) {
 // push runs one push.
 func (f *nativeContentFixture) push(t *testing.T, opts Options) (Report, error) {
 	t.Helper()
-	return RunPair(context.Background(), f.store, nil, f.pair, opts)
+	return RunPair(context.Background(), f.store, f.pair, opts)
 }
 
 func (f *nativeContentFixture) mustPush(t *testing.T) Report {
@@ -154,7 +169,7 @@ func (f *nativeContentFixture) pushVia(t *testing.T, wrap func(transport) transp
 
 func (f *nativeContentFixture) pushViaWith(t *testing.T, opts Options, wrap func(transport) transport) (Report, error) {
 	t.Helper()
-	h, err := HandlerFor(f.store, nil, f.pair)
+	h, err := HandlerFor(f.store, f.pair)
 	if err != nil {
 		t.Fatalf("HandlerFor: %v", err)
 	}
@@ -170,7 +185,7 @@ func (f *nativeContentFixture) pushViaWith(t *testing.T, opts Options, wrap func
 }
 
 func (f *nativeContentFixture) objectPath(body string) string {
-	return filepath.Join(f.dst, ObjectsDirName, blake3Hex(body))
+	return f.atDestination(ObjectsDirName, blake3Hex(body))
 }
 
 func (f *nativeContentFixture) remoteObject(t *testing.T, body string) (store.RemoteObject, bool) {
@@ -220,30 +235,30 @@ func TestNativeContentPush(t *testing.T) {
 				f.index(t)
 				first := f.mustPush(t)
 
-				if got, err := os.ReadFile(f.objectPath("a larger file")); err != nil || string(got) != "a larger file" {
+				if got, err := f.objectContent(t, "a larger file"); err != nil || got != "a larger file" {
 					t.Fatalf("object = %q, %v", got, err)
 				}
 				obj, ok := f.remoteObject(t, "a larger file")
-				algo, value := wantFingerprint(b, "a larger file")
+				algo, value, _ := storedProof(t, b, f.objectPath("a larger file"))
 				if !ok || obj.ChecksumAlgo.String != algo || obj.Checksum.String != value || !obj.VerifiedAtNs.Valid {
 					t.Fatalf("remote object = %+v, want %s %s recorded at landing", obj, algo, value)
 				}
-				segment := filepath.Join(f.dst, "pics", ManifestDirName, fmt.Sprintf("run-%d", first.RunID))
+				segment := f.atDestination("pics", ManifestDirName, fmt.Sprintf("run-%d", first.RunID))
 				if _, err := os.Stat(segment); err != nil {
 					t.Fatalf("manifest segment: %v", err)
 				}
-				if _, err := os.Stat(filepath.Join(f.dst, PacksDirName, fmt.Sprintf("map-%d", first.RunID))); err != nil {
+				if _, err := os.Stat(f.atDestination(PacksDirName, fmt.Sprintf("map-%d", first.RunID))); err != nil {
 					t.Fatalf("placement map: %v", err)
 				}
 				if _, err := os.Stat(f.objectPath("alpha")); (err == nil) != (threshold == "1B") {
-					t.Fatalf("pack_threshold %s: object for the small file: %v", threshold, err)
+					t.Fatalf("pack threshold %s: object for the small file: %v", threshold, err)
 				}
-				if comps := volumeComponents(t, f.store, "pics", "vault"); len(comps) != 1 || comps[0].VerifyMethod != store.VerifyMethodFingerprint {
+				if comps := volumeComponents(t, f.store, "vault"); len(comps) != 1 || comps[0].VerifyMethod != store.VerifyMethodFingerprint {
 					t.Fatalf("vector = %+v, want one fingerprint-verified component", comps)
 				}
 
 				f.mustPush(t)
-				if _, err := os.Stat(filepath.Join(f.dst, stagingName("pics", first.RunID, ""))); !errors.Is(err, os.ErrNotExist) {
+				if _, err := os.Stat(filepath.Join(f.dst, stagingName(testNames().volumeDir("pics"), first.RunID, ""))); !errors.Is(err, os.ErrNotExist) {
 					t.Fatalf("the next push left the first run's staging: %v", err)
 				}
 			})
@@ -278,13 +293,13 @@ func TestNativeContentStallRecordsOnlyWhatLanded(t *testing.T) {
 		f.write(t, b+".txt", b)
 	}
 	f.index(t)
-	h, err := HandlerFor(f.store, nil, f.pair)
+	h, err := HandlerFor(f.store, f.pair)
 	if err != nil {
 		t.Fatal(err)
 	}
 	root := h.(*packedHandler).art.destinationRoot
 	release := make(chan struct{})
-	root.stallTimeout = 50 * time.Millisecond
+	root.stallTimeout = testStallTimeout
 	root.openTransport = func(ctx context.Context, d *config.Destination) (transport, error) {
 		raw, err := openDestinationTransport(ctx, d)
 		return stallingPuts{transport: raw, n: 3, seen: new(atomic.Int32), release: release}, err
@@ -328,7 +343,7 @@ func TestNativeContentWithoutServerHash(t *testing.T) {
 	if !strings.Contains(strings.Join(rep.Warnings, "\n"), "without a fingerprint") {
 		t.Fatalf("warnings = %v, want the pending fingerprints named", rep.Warnings)
 	}
-	comps := volumeComponents(t, f.store, "pics", "vault")
+	comps := volumeComponents(t, f.store, "vault")
 	if len(comps) != 1 || comps[0].VerifyMethod != store.VerifyMethodPresenceSize {
 		t.Fatalf("vector = %+v, want presence+size while a fingerprint is pending", comps)
 	}
@@ -361,7 +376,7 @@ func TestNativeContentAdoptsAnArtifactItAlreadyLanded(t *testing.T) {
 
 			f.mustPush(t)
 			obj, ok := f.remoteObject(t, "alpha")
-			algo, value := wantFingerprint(b, "alpha")
+			algo, value, _ := storedProof(t, b, f.objectPath("alpha"))
 			if !ok || obj.ChecksumAlgo.String != algo || obj.Checksum.String != value {
 				t.Fatalf("remote object = %+v, want the landed object adopted with %s %s", obj, algo, value)
 			}
@@ -376,17 +391,17 @@ func TestNativeContentRefusesOtherBytesAtAnArtifactName(t *testing.T) {
 	f := setupNativeContentFixture(t, localContent, "1B")
 	f.write(t, "a.txt", "alpha")
 	f.index(t)
-	if err := os.MkdirAll(filepath.Join(f.dst, ObjectsDirName), 0o755); err != nil {
+	if err := os.MkdirAll(f.atDestination(ObjectsDirName), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(f.objectPath("alpha"), []byte("other"), 0o644); err != nil {
+	if err := os.WriteFile(f.objectPath("alpha"), f.sealedFor(t, padded("other")), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	rep, err := f.push(t, Options{})
 	if err == nil || len(rep.Transfer.FailedFiles) != 1 || !strings.Contains(rep.Transfer.FailedFiles[0].Message, errReadBackMismatch.Error()) {
 		t.Fatalf("push: err=%v failed=%+v, want the object refused as other bytes", err, rep.Transfer.FailedFiles)
 	}
-	if got, _ := os.ReadFile(f.objectPath("alpha")); string(got) != "other" {
+	if got, _ := f.objectContent(t, "alpha"); got != "other" {
 		t.Fatalf("object = %q, want the bytes that were there left alone", got)
 	}
 	if _, ok := f.remoteObject(t, "alpha"); ok {
@@ -412,7 +427,7 @@ func TestPackedResetRefusesADamagedObject(t *testing.T) {
 			}
 
 			rep, err := f.push(t, Options{})
-			if err == nil || len(rep.Transfer.FailedFiles) != 1 || !strings.Contains(rep.Transfer.FailedFiles[0].Message, errReadBackMismatch.Error()) {
+			if err == nil || len(rep.Transfer.FailedFiles) != 1 || !strings.Contains(rep.Transfer.FailedFiles[0].Message, "squirrel never replaces it") {
 				t.Fatalf("push: err=%v failed=%+v, want the damaged object refused", err, rep.Transfer.FailedFiles)
 			}
 			if _, ok := f.remoteObject(t, content); ok || len(f.vector(t)) != 0 {
@@ -422,7 +437,7 @@ func TestPackedResetRefusesADamagedObject(t *testing.T) {
 				t.Fatal(err)
 			}
 			f.mustPush(t)
-			if got, err := os.ReadFile(f.objectPath(content)); err != nil || string(got) != content {
+			if got, err := f.objectContent(t, content); err != nil || got != content {
 				t.Fatalf("object after the sync = %q, %v; want the source bytes", got, err)
 			}
 		})
@@ -438,7 +453,7 @@ func TestPackedKeptRootIsRecordedAndVerifiedAfterAReset(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/encrypted=%t", b.name, encrypted), func(t *testing.T) {
 				f := setupNativeContentFixture(t, b, encryptedThreshold)
 				if encrypted {
-					f.encrypt(t)
+					f.emptyRoot(t)
 				}
 				writeEncryptedContent(t, f)
 				f.mustInit(t)
@@ -485,7 +500,7 @@ func TestNativeContentMarkerGate(t *testing.T) {
 	for _, b := range contentBackends {
 		t.Run(b.name, func(t *testing.T) {
 			f := setupNativeContentFixture(t, b, "8B")
-			bare := filepath.Join(f.dst, "pics")
+			bare := f.atDestination("pics")
 			if b.name == localContent.name {
 				bare = f.dst
 			}
@@ -510,10 +525,7 @@ func TestNativeContentMarkerGate(t *testing.T) {
 			if rep, err := f.push(t, Options{Init: true}); err != nil || rep.Status != store.RunStatusSuccess {
 				t.Fatalf("--init push: status=%q err=%v", rep.Status, err)
 			}
-			data, err := os.ReadFile(filepath.Join(f.dst, "pics", volmark.MarkerName))
-			if err != nil {
-				t.Fatalf("marker after --init: %v", err)
-			}
+			data := f.decrypted(t, f.atDestination("pics", volmark.MarkerName))
 			if m, err := volmark.Parse(data); err != nil || m.Volume != "pics" || m.Node == "" {
 				t.Fatalf("marker = %+v, %v; want volume pics and the writing node", m, err)
 			}
@@ -590,10 +602,10 @@ func TestNativeContentDriftLeavesNothingAtTheName(t *testing.T) {
 	if _, recorded := f.remoteObject(t, "alpha"); !recorded {
 		t.Fatal("the honest re-upload was not recorded")
 	}
-	if got, _ := os.ReadFile(f.objectPath("alpha")); string(got) != "alpha" {
+	if got, _ := f.objectContent(t, "alpha"); got != "alpha" {
 		t.Fatalf("object = %q, want the honest bytes", got)
 	}
-	if _, err := os.Stat(filepath.Join(f.dst, stagingName("pics", rep.RunID, ""))); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(f.dst, stagingName(testNames().volumeDir("pics"), rep.RunID, ""))); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the drifted run's staging is still there: %v", err)
 	}
 }
@@ -633,7 +645,7 @@ func TestNativeContentRideAlongAndRecover(t *testing.T) {
 			f := setupNativeContentFixture(t, b, "1B")
 			f.write(t, "a.txt", "alpha")
 			f.index(t)
-			sn := NewSnapshotter(f.store, SnapshotConfig{Dir: t.TempDir(), Keep: 7, Cloud: true, CloudKeep: 7})
+			sn := NewSnapshotter(f.store, SnapshotConfig{Dir: t.TempDir(), Keep: 7, CloudKeep: 7})
 			rep, err := f.push(t, Options{Snapshot: sn})
 			if err != nil || rep.SnapshotErr != nil {
 				t.Fatalf("push: err=%v snapshot=%v", err, rep.SnapshotErr)
@@ -702,7 +714,7 @@ func TestNativeContentVerify(t *testing.T) {
 // flipPack changes the first byte of every pack in place.
 func (f *nativeContentFixture) flipPack(t *testing.T) {
 	t.Helper()
-	entries, err := os.ReadDir(filepath.Join(f.dst, PacksDirName))
+	entries, err := os.ReadDir(f.atDestination(PacksDirName))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -723,17 +735,35 @@ func (f *nativeContentFixture) flipPack(t *testing.T) {
 }
 
 // TestNativeContentVerifyWithoutAServerHash: over sftp, an artifact the
-// server cannot hash this pass — it lost its command, or the row records
-// another hash_algo — is neither re-confirmed nor a finding.
+// server cannot hash this pass, for having lost its command, is neither
+// re-confirmed nor a finding.
 func TestNativeContentVerifyWithoutAServerHash(t *testing.T) {
 	f := setupNativeContentFixture(t, sftpContent, "1B")
 	f.write(t, "a.txt", "alpha")
 	f.index(t)
 	f.mustPush(t)
-	f.pair.Destination.HashAlgo = "sha1"
+	f.pointsAt(t, startSFTPServer(t))
 	rep := f.verify(t)
 	if !rep.Clean() || rep.Unchecked != 1 || rep.Verified != 0 || rep.AlarmRaised {
 		t.Fatalf("rep = %+v, want the object left unchecked and no alarm", rep)
+	}
+}
+
+// TestChecksumsSkipARecordUnderAnotherHash: a file recorded under a hash
+// squirrel no longer computes gets no checksum at all, so a pass leaves its
+// record unchecked instead of finding a mismatch.
+func TestChecksumsSkipARecordUnderAnotherHash(t *testing.T) {
+	for _, b := range contentBackends {
+		t.Run(b.name, func(t *testing.T) {
+			f := setupNativeContentFixture(t, b, "1B")
+			c := transportChecksums{dest: f.pair.Destination}
+			for _, recorded := range []string{"md5", "sha1"} {
+				hashes, err := c.hash(context.Background(), "objects/x", recorded)
+				if err != nil || hashes != nil {
+					t.Errorf("hash of a %s record = %v, %v; want none", recorded, hashes, err)
+				}
+			}
+		})
 	}
 }
 

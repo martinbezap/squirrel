@@ -103,7 +103,7 @@ func TestOffloadOnAnUpgradedIndexWaitsForTheNextPush(t *testing.T) {
 
 	for _, name := range []string{"usb", "offsite"} {
 		pair := sync.Pair{Volume: cfg.Volumes["pics"], Destination: cfg.Destinations[name]}
-		if rep, err := sync.RunPair(ctx, s, nil, pair, sync.Options{Init: true}); err != nil || rep.Status != store.RunStatusSuccess {
+		if rep, err := sync.RunPair(ctx, s, pair, sync.Options{Init: true}); err != nil || rep.Status != store.RunStatusSuccess {
 			t.Fatalf("push to %s: status=%q err=%v warnings=%v", name, rep.Status, err, rep.Warnings)
 		}
 	}
@@ -124,10 +124,14 @@ func v21Config(t *testing.T, root, volDir string) *config.Config {
 	t.Helper()
 	body := fmt.Sprintf("[volumes.pics]\npath = %q\nsync_to = [\"usb\", \"offsite\"]\noffload_requires = [\"usb\", \"offsite\"]\n", volDir)
 	for _, name := range []string{"usb", "offsite"} {
-		body += fmt.Sprintf("[destinations.%s]\ntype = \"local\"\nroot = %q\nlayout = \"packed\"\n", name, filepath.Join(root, name))
+		body += fmt.Sprintf("[destinations.%s]\ntype = \"local\"\nroot = %q\nformat = \"encrypted\"\n", name, filepath.Join(root, name))
 	}
 	path := filepath.Join(root, "config.toml")
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	key := []byte("AGE-SECRET-KEY-PQ-17USVN837Y6L9SGY3TA9NYJLNTXQRE3W9G4JV32YG54MGXELCQ6ZSDVXHLM\n")
+	if err := os.WriteFile(filepath.Join(root, "key.txt"), key, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := config.Load(path)
@@ -141,6 +145,7 @@ func offloadPhoto(t *testing.T, s *store.Store, cfg *config.Config, volDir strin
 	t.Helper()
 	rep, err := offload.Offload(context.Background(), s, volDir, offload.Options{
 		Name: "pics", Paths: []string{"a.txt"}, Require: []string{"usb", "offsite"}, RequireDests: cfg.Destinations, Looks: looksAt(cfg, volDir),
+		KeyRefusal: func([]string) (string, string) { return "", "" },
 	})
 	if err != nil || len(rep.Results) != 1 {
 		t.Fatalf("offload: %+v, %v", rep.Results, err)

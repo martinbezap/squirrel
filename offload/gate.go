@@ -79,7 +79,7 @@ func loadGate(ctx context.Context, s *store.Store, volumeID int64, require []str
 		return s.ContentIntroductionRunID(ctx, volumeID, contentID)
 	}
 	for _, target := range require {
-		g.encrypted[target] = dests[target] != nil && dests[target].Encrypted
+		g.encrypted[target] = dests[target] != nil && dests[target].Encrypted()
 		components, err := s.ListDestinationRunIDs(ctx, volumeID, target)
 		if err != nil {
 			return nil, fmt.Errorf("load durability vector for %q: %w", target, err)
@@ -335,7 +335,7 @@ func (g *gate) proofKeys(ctx context.Context, contentID int64, target string) ([
 // fingerprint-verified one passes for a row only while a verified fingerprint
 // backs that row's content on the target: a remote_objects row, a remote_packs
 // row for the content's pack, or a mirror copy's remote_paths row. Any other
-// method (a kopia-verify or size+mtime push, or an unknown/pre-v19 component)
+// method (a size+mtime push, or an unknown/pre-v19 component)
 // does not gate.
 func (g *gate) methodVerified(target string, comp component, recordCounts bool) bool {
 	if g.encrypted[target] {

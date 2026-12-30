@@ -2,6 +2,7 @@ package sync
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"hash"
@@ -30,7 +31,7 @@ var errSealUnfinished = errors.New("the encrypted stream was not sent in full")
 type storedBytes struct {
 	size   int64
 	blake3 []byte
-	// serverHash is in the destination's hash_algo, "" without one.
+	// serverHash is in serverHashAlgo, "" where no server hashes the file.
 	serverHash string
 }
 
@@ -38,11 +39,15 @@ type storedBytes struct {
 type storedHash struct {
 	size   int64
 	blake3 *blake3.Hasher
-	server hash.Hash // nil without a hash_algo
+	server hash.Hash // nil where no server hashes the file
 }
 
-func newStoredHash(hashAlgo string) *storedHash {
-	return &storedHash{blake3: blake3.New(), server: newArtifactHash(hashAlgo)}
+func newStoredHash(serverHashes bool) *storedHash {
+	h := &storedHash{blake3: blake3.New()}
+	if serverHashes {
+		h.server = sha256.New()
+	}
+	return h
 }
 
 func (h *storedHash) Write(p []byte) (int, error) {
@@ -117,8 +122,8 @@ type sealer struct {
 // seal encrypts src to recipient and checks the output with identities, the
 // keys that have to open it. A recipient none of them opens is refused here,
 // before any byte is handed out.
-func seal(src io.Reader, recipient age.Recipient, identities []age.Identity, hashAlgo string) (*sealer, error) {
-	s := &sealer{src: causeReader{r: src}, chunk: make([]byte, sealChunkSize), sum: newStoredHash(hashAlgo)}
+func seal(src io.Reader, recipient age.Recipient, identities []age.Identity, serverHashes bool) (*sealer, error) {
+	s := &sealer{src: causeReader{r: src}, chunk: make([]byte, sealChunkSize), sum: newStoredHash(serverHashes)}
 	encrypted, err := age.EncryptReader(io.TeeReader(&s.src, &s.unchecked), recipient)
 	if err != nil {
 		return nil, fmt.Errorf("encrypt: %w", err)

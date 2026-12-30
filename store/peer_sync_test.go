@@ -4,9 +4,50 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"testing"
 )
+
+// peerSyncStateHistory is one row of the insert-only
+// peer_sync_state_history log: a single watermark advance recorded for a
+// (volume, peer) pair. LastSharedRunID is nullable for the same reason
+// it is on PeerSyncState (first contact carries no shared run id). AtNs
+// is the insertion timestamp, distinct from LastSyncedAtNs so rows
+// written in the same tick still order by id.
+type peerSyncStateHistory struct {
+	ID              int64
+	VolumeID        int64
+	PeerNodeID      int64
+	LastSharedRunID sql.NullInt64
+	LastSyncedAtNs  int64
+	AtNs            int64
+}
+
+// listPeerSyncStateHistory reads the watermark log of the (volume, peer) pair,
+// oldest first.
+func (s *Store) listPeerSyncStateHistory(ctx context.Context, volumeID, peerNodeID int64) ([]peerSyncStateHistory, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, volume_id, peer_node_id, last_shared_run_id, last_synced_at, at_ns
+		FROM peer_sync_state_history
+		WHERE volume_id = ? AND peer_node_id = ?
+		ORDER BY id
+	`, volumeID, peerNodeID)
+	if err != nil {
+		return nil, fmt.Errorf("list peer_sync_state_history: %w", err)
+	}
+	defer rows.Close()
+	var out []peerSyncStateHistory
+	for rows.Next() {
+		var h peerSyncStateHistory
+		if err := rows.Scan(&h.ID, &h.VolumeID, &h.PeerNodeID,
+			&h.LastSharedRunID, &h.LastSyncedAtNs, &h.AtNs); err != nil {
+			return nil, fmt.Errorf("scan peer_sync_state_history row: %w", err)
+		}
+		out = append(out, h)
+	}
+	return out, rows.Err()
+}
 
 // TestUpsertPeerSyncStateWritesHistory: every successful upsert appends
 // one peer_sync_state_history row, oldest first, alongside advancing the
@@ -22,14 +63,14 @@ func TestUpsertPeerSyncStateWritesHistory(t *testing.T) {
 	}
 
 	for _, wm := range []int64{7, 20, 42} {
-		if err := s.UpsertPeerSyncState(ctx, vID, peer.ID, wm, false); err != nil {
+		if err := s.UpsertPeerSyncState(ctx, vID, peer.ID, wm); err != nil {
 			t.Fatalf("UpsertPeerSyncState(%d): %v", wm, err)
 		}
 	}
 
-	history, err := s.ListPeerSyncStateHistory(ctx, vID, peer.ID)
+	history, err := s.listPeerSyncStateHistory(ctx, vID, peer.ID)
 	if err != nil {
-		t.Fatalf("ListPeerSyncStateHistory: %v", err)
+		t.Fatalf("listPeerSyncStateHistory: %v", err)
 	}
 	if len(history) != 3 {
 		t.Fatalf("history rows = %d, want 3", len(history))
@@ -54,7 +95,7 @@ func TestUpsertPeerSyncStateWritesHistory(t *testing.T) {
 }
 
 // TestUpsertPeerSyncStateRefusesRewind: a watermark move below the
-// current value is refused by default with a *WatermarkRewindError
+// current value is refused with a *WatermarkRewindError
 // (wrapping ErrWatermarkRewind), the live row is left untouched, and no
 // history row is appended for the rejected move.
 func TestUpsertPeerSyncStateRefusesRewind(t *testing.T) {
@@ -63,11 +104,11 @@ func TestUpsertPeerSyncStateRefusesRewind(t *testing.T) {
 	vID := makeVolume(t, s, "/v")
 	peer, _ := s.GetOrCreatePeerNode(ctx, "nas", "http://nas.example", true)
 
-	if err := s.UpsertPeerSyncState(ctx, vID, peer.ID, 42, false); err != nil {
+	if err := s.UpsertPeerSyncState(ctx, vID, peer.ID, 42); err != nil {
 		t.Fatalf("seed watermark: %v", err)
 	}
 
-	err := s.UpsertPeerSyncState(ctx, vID, peer.ID, 10, false)
+	err := s.UpsertPeerSyncState(ctx, vID, peer.ID, 10)
 	if !errors.Is(err, ErrWatermarkRewind) {
 		t.Fatalf("rewind err = %v, want ErrWatermarkRewind", err)
 	}
@@ -84,35 +125,9 @@ func TestUpsertPeerSyncStateRefusesRewind(t *testing.T) {
 	if state.LastSharedRunID.Int64 != 42 {
 		t.Fatalf("live watermark = %d, want 42 (rewind must not apply)", state.LastSharedRunID.Int64)
 	}
-	history, _ := s.ListPeerSyncStateHistory(ctx, vID, peer.ID)
+	history, _ := s.listPeerSyncStateHistory(ctx, vID, peer.ID)
 	if len(history) != 1 {
 		t.Fatalf("history rows = %d, want 1 (rejected move appends nothing)", len(history))
-	}
-}
-
-// TestUpsertPeerSyncStateAllowRewind: the same backwards move succeeds
-// when allowRewind is set — the genuine-recovery opt-in — moving the live
-// row and appending a history row.
-func TestUpsertPeerSyncStateAllowRewind(t *testing.T) {
-	s := openTestStore(t)
-	ctx := context.Background()
-	vID := makeVolume(t, s, "/v")
-	peer, _ := s.GetOrCreatePeerNode(ctx, "nas", "http://nas.example", true)
-
-	if err := s.UpsertPeerSyncState(ctx, vID, peer.ID, 42, false); err != nil {
-		t.Fatalf("seed watermark: %v", err)
-	}
-	if err := s.UpsertPeerSyncState(ctx, vID, peer.ID, 10, true); err != nil {
-		t.Fatalf("UpsertPeerSyncState allowRewind: %v", err)
-	}
-
-	state, _ := s.GetPeerSyncState(ctx, vID, peer.ID)
-	if state.LastSharedRunID.Int64 != 10 {
-		t.Fatalf("live watermark = %d, want 10 after allowed rewind", state.LastSharedRunID.Int64)
-	}
-	history, _ := s.ListPeerSyncStateHistory(ctx, vID, peer.ID)
-	if len(history) != 2 {
-		t.Fatalf("history rows = %d, want 2", len(history))
 	}
 }
 
@@ -210,12 +225,12 @@ func TestMigrateV11ToV12CreatesPeerSyncHistory(t *testing.T) {
 	}
 	// The migrated DB carries peer_sync_state_history; an upsert against
 	// the seeded (volume, peer) writes both the live row and a history row.
-	if err := s.UpsertPeerSyncState(ctx, 1, 2, 9, false); err != nil {
+	if err := s.UpsertPeerSyncState(ctx, 1, 2, 9); err != nil {
 		t.Fatalf("UpsertPeerSyncState after migration: %v", err)
 	}
-	history, err := s.ListPeerSyncStateHistory(ctx, 1, 2)
+	history, err := s.listPeerSyncStateHistory(ctx, 1, 2)
 	if err != nil {
-		t.Fatalf("ListPeerSyncStateHistory after migration: %v", err)
+		t.Fatalf("listPeerSyncStateHistory after migration: %v", err)
 	}
 	if len(history) != 1 || history[0].LastSharedRunID.Int64 != 9 {
 		t.Fatalf("post-migration history = %+v, want one row watermark=9", history)

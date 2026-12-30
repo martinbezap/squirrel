@@ -34,7 +34,9 @@ func newPresence(t *testing.T, syncTo ...string) presence {
 		t.Fatalf("GetVolumeByName: %v", err)
 	}
 	cfg := cfgFor("photos", root, syncTo, nil, []string{"mirror", "packed"}, []string{"nas", "laptop"})
-	cfg.Destinations["mirror"] = &config.Destination{Name: "mirror", Type: "local", Layout: config.LayoutMirror}
+	cfg.Destinations["mirror"] = &config.Destination{Name: "mirror", Type: "local", Format: config.FormatMirror}
+	// The synthetic records name no key, which counts on a mirror only.
+	cfg.Destinations["packed"] = &config.Destination{Name: "packed", Type: "local", Format: config.FormatMirror}
 	return presence{t: t, s: s, root: root, vol: vol, cfg: cfg}
 }
 
@@ -315,17 +317,15 @@ func TestMissingCountsFreedFilesAfterAReset(t *testing.T) {
 	p.wantRow("mirror", "behind", "2", LevelOK)
 }
 
-// A machine and a kopia repository keep no record per file, so their recorded
-// coverage and the last push answer.
-func TestMissingCountsFreedFilesAPlaceWithoutRecordsNeverGot(t *testing.T) {
-	p := newPresence(t, "nas", "mirror")
-	p.cfg.Destinations["mirror"] = &config.Destination{Name: "mirror", Type: "kopia", Layout: config.LayoutMirror}
-	p.push("nas", "mirror")
+// A machine keeps no record per file here, so its recorded coverage and the
+// last push answer.
+func TestMissingCountsFreedFilesAMachineNeverGot(t *testing.T) {
+	p := newPresence(t, "nas")
+	p.push("nas")
 	p.free("a.txt", "b.txt")
 	p.wantRow("nas", "same", "0", LevelOK)
-	p.wantRow("mirror", "same", "0", LevelOK)
 
-	p.cfg.Volumes["photos"].SyncTo = []string{"nas", "mirror", "laptop"}
+	p.cfg.Volumes["photos"].SyncTo = []string{"nas", "laptop"}
 	p.wantRow("laptop", "behind", "3", LevelWarn)
 
 	p.push("laptop")
@@ -344,15 +344,13 @@ func (p presence) add(names ...string) {
 }
 
 func TestMissingCountsFreedFilesThatWereGoneBeforeTheNextPush(t *testing.T) {
-	p := newPresence(t, "nas", "mirror")
-	p.cfg.Destinations["mirror"] = &config.Destination{Name: "mirror", Type: "kopia", Layout: config.LayoutMirror}
-	p.push("nas", "mirror")
+	p := newPresence(t, "nas")
+	p.push("nas")
 	p.add("d.txt", "e.txt")
 	p.free("d.txt", "e.txt")
 	p.add("f.txt")
-	p.push("nas", "mirror")
+	p.push("nas")
 	p.wantRow("nas", "behind", "2", LevelOK)
-	p.wantRow("mirror", "behind", "2", LevelOK)
 	p.wantUnheld(2, "d.txt")
 }
 
@@ -367,16 +365,15 @@ func TestMissingCountsFreedFilesThatArrivedDuringThePush(t *testing.T) {
 	p.wantRow("nas", "behind", "1", LevelOK)
 }
 
-func TestMissingCountsFreedFilesAPlaceWithoutRecordsLostInAReset(t *testing.T) {
-	p := newPresence(t, "mirror")
-	p.cfg.Destinations["mirror"] = &config.Destination{Name: "mirror", Type: "kopia", Layout: config.LayoutMirror}
-	p.push("mirror")
+func TestMissingCountsFreedFilesAMachineLostInAReset(t *testing.T) {
+	p := newPresence(t, "nas")
+	p.push("nas")
 	p.free("a.txt", "b.txt")
-	if _, _, err := p.s.ResetDestination(context.Background(), "mirror"); err != nil {
+	if _, _, err := p.s.ResetDestination(context.Background(), "nas"); err != nil {
 		t.Fatalf("ResetDestination: %v", err)
 	}
-	p.push("mirror")
-	p.wantRow("mirror", "behind", "2", LevelOK)
+	p.push("nas")
+	p.wantRow("nas", "behind", "2", LevelOK)
 }
 
 // A freed file the machine sent here counts as held there, like a present one.

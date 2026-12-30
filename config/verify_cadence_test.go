@@ -10,15 +10,17 @@ import (
 const cadenceConfig = `
 [volumes.docs]
 path             = "/data/docs"
-sync_to          = ["required", "own", "spare", "cold"]
+sync_to          = ["required", "own", "spare"]
 offload_requires = ["required", "own"]
 
 [destinations.required]
 type = "local"
 root = "/backup/required"
+format = "mirror"
 
 [destinations.own]
 type              = "local"
+format            = "mirror"
 root              = "/backup/own"
 verify_every      = "24h"
 verify_warn_after = "72h"
@@ -26,11 +28,7 @@ verify_warn_after = "72h"
 [destinations.spare]
 type = "local"
 root = "/backup/spare"
-
-[destinations.cold]
-type     = "kopia"
-root     = "/backup/cold"
-password = "p"
+format = "mirror"
 `
 
 func TestVerifyCadences(t *testing.T) {
@@ -86,12 +84,8 @@ func TestVerifyWarnAfter(t *testing.T) {
 
 func TestVerifyWarnAfterRefusals(t *testing.T) {
 	cases := map[string]struct{ body, want string }{
-		"on kopia": {
-			"[destinations.cold]\ntype = \"kopia\"\nroot = \"/c\"\npassword = \"p\"\nverify_warn_after = \"72h\"\n",
-			`verify_warn_after does not apply to type "kopia"`,
-		},
 		"a negative duration": {
-			"[destinations.usb]\ntype = \"local\"\nroot = \"/u\"\nverify_warn_after = \"-1h\"\n",
+			"[destinations.usb]\ntype = \"local\"\nroot = \"/u\"\nformat = \"mirror\"\nverify_warn_after = \"-1h\"\n",
 			"verify_warn_after must be a positive duration",
 		},
 		"nonsense in [agent]": {"[agent]\nverify_warn_after = \"soon\"\n", `verify_warn_after "soon"`},

@@ -108,9 +108,9 @@ func TestDurabilityEndpointRelaysVerifyCadence(t *testing.T) {
 		Live: config.NewLive(&config.Config{
 			Volumes: map[string]*config.Volume{vol.Name: vol},
 			Destinations: map[string]*config.Destination{
-				"s3archive": {Layout: config.LayoutPacked, VerifyEvery: 24 * time.Hour},
-				"mirror":    {Layout: config.LayoutMirror},
-				"required":  {Layout: config.LayoutPacked},
+				"s3archive": {Format: config.FormatEncrypted, VerifyEvery: 24 * time.Hour},
+				"mirror":    {Format: config.FormatMirror},
+				"required":  {Format: config.FormatEncrypted},
 			},
 		}),
 	})

@@ -41,7 +41,7 @@ func makeVolume(t *testing.T, s *Store, path string) int64 {
 // when constructing FileRow literals directly.
 func makeRun(t *testing.T, s *Store, volumeID int64) int64 {
 	t.Helper()
-	id, err := s.BeginIndexRun(context.Background(), RunKindIndex, volumeID, false)
+	id, err := s.BeginIndexRun(context.Background(), volumeID, false)
 	if err != nil {
 		t.Fatalf("BeginRun: %v", err)
 	}
@@ -566,7 +566,7 @@ func TestRunLifecycleTracks(t *testing.T) {
 	ctx := context.Background()
 
 	vID := makeVolume(t, s, "/v")
-	runID, err := s.BeginIndexRun(ctx, RunKindIndex, vID, false)
+	runID, err := s.BeginIndexRun(ctx, vID, false)
 	if err != nil {
 		t.Fatalf("BeginRun: %v", err)
 	}
@@ -682,7 +682,7 @@ func TestFinishRunPropagatesErrorMessage(t *testing.T) {
 	ctx := context.Background()
 
 	vID := makeVolume(t, s, "/v")
-	runID, err := s.BeginIndexRun(ctx, RunKindIndex, vID, false)
+	runID, err := s.BeginIndexRun(ctx, vID, false)
 	if err != nil {
 		t.Fatalf("BeginRun: %v", err)
 	}
@@ -1425,7 +1425,7 @@ func TestBeginRunDestinationRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	vID := makeVolume(t, s, "/v")
 
-	indexID, err := s.BeginIndexRun(ctx, RunKindIndex, vID, false)
+	indexID, err := s.BeginIndexRun(ctx, vID, false)
 	if err != nil {
 		t.Fatalf("BeginRun index: %v", err)
 	}
@@ -1452,8 +1452,8 @@ func TestBeginRunDestinationRoundTrip(t *testing.T) {
 
 // TestBeginIndexRunRecordsShallow verifies that BeginIndexRun and
 // BeginRun both stamp the runs.shallow column with the value the caller
-// passed: a shallow run records 1, a full run records 0, across index,
-// audit, and sync/restore kinds. (The pre-v10 NULL state survives only
+// passed: a shallow run records 1, a full run records 0, across index and
+// sync/restore kinds. (The pre-v10 NULL state survives only
 // for the receiver side of a node sync and for migrated history.)
 func TestBeginIndexRunRecordsShallow(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "test.db")
@@ -1465,17 +1465,13 @@ func TestBeginIndexRunRecordsShallow(t *testing.T) {
 	ctx := context.Background()
 	vID := makeVolume(t, s, "/v")
 
-	shallowID, err := s.BeginIndexRun(ctx, RunKindIndex, vID, true)
+	shallowID, err := s.BeginIndexRun(ctx, vID, true)
 	if err != nil {
 		t.Fatalf("BeginIndexRun shallow: %v", err)
 	}
-	fullID, err := s.BeginIndexRun(ctx, RunKindIndex, vID, false)
+	fullID, err := s.BeginIndexRun(ctx, vID, false)
 	if err != nil {
 		t.Fatalf("BeginIndexRun full: %v", err)
-	}
-	auditID, err := s.BeginIndexRun(ctx, RunKindAudit, vID, true)
-	if err != nil {
-		t.Fatalf("BeginIndexRun audit: %v", err)
 	}
 	restoreFullID, err := s.BeginRun(ctx, RunKindRestore, vID, "nas")
 	if err != nil {
@@ -1496,31 +1492,8 @@ func TestBeginIndexRunRecordsShallow(t *testing.T) {
 	if got := byID[fullID]; !got.Shallow.Valid || got.Shallow.Bool {
 		t.Fatalf("full run: got %+v, want valid=true bool=false", got.Shallow)
 	}
-	if got := byID[auditID]; !got.Shallow.Valid || !got.Shallow.Bool {
-		t.Fatalf("audit shallow run: got %+v, want valid=true bool=true", got.Shallow)
-	}
 	if got := byID[restoreFullID]; !got.Shallow.Valid || got.Shallow.Bool {
 		t.Fatalf("restore full run: got %+v, want valid=true bool=false", got.Shallow)
-	}
-}
-
-// TestBeginIndexRunRejectsWrongKind pins the validation: only index and
-// audit kinds may go through BeginIndexRun. The shallow flag has no
-// meaning for sync/restore so the API refuses to record one.
-func TestBeginIndexRunRejectsWrongKind(t *testing.T) {
-	dsn := filepath.Join(t.TempDir(), "test.db")
-	s, err := Open(dsn)
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	defer s.Close()
-	ctx := context.Background()
-	vID := makeVolume(t, s, "/v")
-
-	for _, kind := range []string{RunKindSync, RunKindRestore, "bogus"} {
-		if _, err := s.BeginIndexRun(ctx, kind, vID, true); err == nil {
-			t.Fatalf("BeginIndexRun(%q) accepted, want error", kind)
-		}
 	}
 }
 
@@ -1561,10 +1534,10 @@ func TestLatestSuccessfulIndexRun(t *testing.T) {
 		t.Fatalf("expected ErrNoRows on fresh volume, got %v", err)
 	}
 
-	failID, _ := s.BeginIndexRun(ctx, RunKindIndex, vID, false)
+	failID, _ := s.BeginIndexRun(ctx, vID, false)
 	_ = s.FinishRun(ctx, failID, RunStatusFailed, "walk: nope", 0)
 
-	okID, _ := s.BeginIndexRun(ctx, RunKindIndex, vID, false)
+	okID, _ := s.BeginIndexRun(ctx, vID, false)
 	_ = s.FinishRun(ctx, okID, RunStatusSuccess, "", 3)
 
 	syncID, _ := s.BeginRun(ctx, RunKindSync, vID, "nas")
@@ -1599,9 +1572,9 @@ func TestLatestSuccessfulRunsByVolumeAndKind(t *testing.T) {
 	// ignored), a partial sync to one destination, and a successful sync
 	// to a different destination — the latest sync, across destinations,
 	// is what the helper should return.
-	oldIdx, _ := s.BeginIndexRun(ctx, RunKindIndex, volA, false)
+	oldIdx, _ := s.BeginIndexRun(ctx, volA, false)
 	_ = s.FinishRun(ctx, oldIdx, RunStatusSuccess, "", 10)
-	failIdx, _ := s.BeginIndexRun(ctx, RunKindIndex, volA, false)
+	failIdx, _ := s.BeginIndexRun(ctx, volA, false)
 	_ = s.FinishRun(ctx, failIdx, RunStatusFailed, "boom", 0)
 	syncNas, _ := s.BeginRun(ctx, RunKindSync, volA, "nas")
 	_ = s.FinishRun(ctx, syncNas, RunStatusPartial, "", 5)
@@ -1610,7 +1583,7 @@ func TestLatestSuccessfulRunsByVolumeAndKind(t *testing.T) {
 
 	// volB: only a single successful index, no sync. The map should
 	// contain the index entry but no sync entry.
-	bIdx, _ := s.BeginIndexRun(ctx, RunKindIndex, volB, false)
+	bIdx, _ := s.BeginIndexRun(ctx, volB, false)
 	_ = s.FinishRun(ctx, bIdx, RunStatusSuccess, "", 1)
 
 	got, err := s.LatestSuccessfulRunsByVolumeAndKind(ctx)
@@ -2835,11 +2808,8 @@ func TestMigrateV6ToV7AddsAuditKind(t *testing.T) {
 		t.Fatalf("LastSeenRunID = %d, want 1 (FK preserved)", row.LastSeenRunID)
 	}
 
-	// New 'audit' kind inserts cleanly via BeginRun, with destination NULL.
-	auditID, err := s.BeginIndexRun(ctx, RunKindAudit, 1, false)
-	if err != nil {
-		t.Fatalf("BeginRun audit: %v", err)
-	}
+	// The new 'audit' kind inserts cleanly, with destination NULL.
+	auditID := olderAuditRun(t, s, 1)
 	r, err := s.GetRun(ctx, auditID)
 	if err != nil {
 		t.Fatalf("GetRun: %v", err)
@@ -2872,17 +2842,13 @@ func TestAuditRunWidensKindCheckOnFreshDB(t *testing.T) {
 		t.Fatalf("Open: %v", err)
 	}
 	defer s.Close()
-	ctx := context.Background()
-	vID := makeVolume(t, s, "/v")
-	if _, err := s.BeginIndexRun(ctx, RunKindAudit, vID, false); err != nil {
-		t.Fatalf("BeginRun audit on fresh DB: %v", err)
-	}
+	olderAuditRun(t, s, makeVolume(t, s, "/v"))
 }
 
-// TestListAuditRunsSince filters by (volume, sinceNs). Audit runs on
-// the same volume but at or before the watermark are excluded;
-// non-audit runs are excluded; runs on other volumes are excluded.
-func TestListAuditRunsSince(t *testing.T) {
+// TestListDriftRunsSince filters by (volume, sinceNs). Runs at or before the
+// watermark are excluded, as are shallow index runs and runs on other volumes.
+// A full index counts, and so do the audit walks older versions recorded.
+func TestListDriftRunsSince(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "test.db")
 	s, err := Open(dsn)
 	if err != nil {
@@ -2893,34 +2859,31 @@ func TestListAuditRunsSince(t *testing.T) {
 
 	vID := makeVolume(t, s, "/v")
 	otherID := makeVolume(t, s, "/other")
-	// A regular index run (excluded by kind).
-	_, _ = s.BeginIndexRun(ctx, RunKindIndex, vID, false)
-	// Three audit runs on vID. Their started_at_ns is set by BeginRun
+	_, _ = s.BeginIndexRun(ctx, vID, true)
+	// Three runs that looked for damage on vID. Their started_at_ns is set by BeginRun
 	// to time.Now().UnixNano(); we read it back rather than synthesise.
-	r1, _ := s.BeginIndexRun(ctx, RunKindAudit, vID, false)
+	r1 := olderAuditRun(t, s, vID)
 	row1, _ := s.GetRun(ctx, r1)
-	r2, _ := s.BeginIndexRun(ctx, RunKindAudit, vID, false)
-	r3, _ := s.BeginIndexRun(ctx, RunKindAudit, vID, false)
+	r2, _ := s.BeginIndexRun(ctx, vID, false)
+	r3 := olderAuditRun(t, s, vID)
 	// An audit run on a different volume — must not appear.
-	_, _ = s.BeginIndexRun(ctx, RunKindAudit, otherID, false)
+	olderAuditRun(t, s, otherID)
 
-	got, err := s.ListAuditRunsSince(ctx, vID, 0)
+	got, err := s.ListDriftRunsSince(ctx, vID, 0)
 	if err != nil {
-		t.Fatalf("ListAuditRunsSince all: %v", err)
+		t.Fatalf("ListDriftRunsSince all: %v", err)
 	}
 	if len(got) != 3 {
-		t.Fatalf("got %d audit runs, want 3 (full list): %+v", len(got), got)
+		t.Fatalf("got %d runs, want 3 (full list): %+v", len(got), got)
 	}
-	for i, r := range got {
-		if r.Kind != RunKindAudit {
-			t.Fatalf("entry %d kind = %q, want audit", i, r.Kind)
-		}
+	if got[0].ID != r1 || got[1].ID != r2 {
+		t.Fatalf("got %d and %d first, want %d and %d", got[0].ID, got[1].ID, r1, r2)
 	}
 
 	// Use r1's start as a watermark — r1 itself is excluded (strict >).
-	got, err = s.ListAuditRunsSince(ctx, vID, row1.StartedAtNs)
+	got, err = s.ListDriftRunsSince(ctx, vID, row1.StartedAtNs)
 	if err != nil {
-		t.Fatalf("ListAuditRunsSince since-r1: %v", err)
+		t.Fatalf("ListDriftRunsSince since-r1: %v", err)
 	}
 	wantIDs := []int64{r2, r3}
 	if len(got) != len(wantIDs) {
@@ -2964,26 +2927,26 @@ func TestCountModifiedFilesByRun(t *testing.T) {
 		t.Fatalf("upsert b.txt: %v", err)
 	}
 
-	auditRun, err := s.BeginIndexRun(ctx, RunKindAudit, vID, false)
+	walkRun, err := s.BeginIndexRun(ctx, vID, false)
 	if err != nil {
-		t.Fatalf("BeginRun audit: %v", err)
+		t.Fatalf("BeginIndexRun: %v", err)
 	}
-	// During the audit: a.txt content changes (modification), c.txt is
+	// During the walk: a.txt content changes (modification), c.txt is
 	// new (addition). The addition must not be counted.
 	if err := s.Upsert(ctx, FileRow{
 		VolumeID: vID, Path: "a.txt", Blake3: digest(0xAA), SizeBytes: 2, MtimeNs: 2,
-		Status: StatusPresent, FirstSeenRunID: auditRun, LastSeenRunID: auditRun, IndexedAtNs: 2,
+		Status: StatusPresent, FirstSeenRunID: walkRun, LastSeenRunID: walkRun, IndexedAtNs: 2,
 	}, nil); err != nil {
-		t.Fatalf("upsert a.txt (audit): %v", err)
+		t.Fatalf("upsert a.txt (second walk): %v", err)
 	}
 	if err := s.Upsert(ctx, FileRow{
 		VolumeID: vID, Path: "c.txt", Blake3: digest(0xCC), SizeBytes: 1, MtimeNs: 1,
-		Status: StatusPresent, FirstSeenRunID: auditRun, LastSeenRunID: auditRun, IndexedAtNs: 1,
+		Status: StatusPresent, FirstSeenRunID: walkRun, LastSeenRunID: walkRun, IndexedAtNs: 1,
 	}, nil); err != nil {
 		t.Fatalf("upsert c.txt: %v", err)
 	}
 
-	got, err := s.CountModifiedFilesByRun(ctx, auditRun)
+	got, err := s.CountModifiedFilesByRun(ctx, walkRun)
 	if err != nil {
 		t.Fatalf("CountModifiedFilesByRun: %v", err)
 	}
@@ -2992,7 +2955,7 @@ func TestCountModifiedFilesByRun(t *testing.T) {
 	}
 
 	// A clean run (no modifications) returns zero.
-	cleanRun, _ := s.BeginIndexRun(ctx, RunKindAudit, vID, false)
+	cleanRun, _ := s.BeginIndexRun(ctx, vID, false)
 	got, err = s.CountModifiedFilesByRun(ctx, cleanRun)
 	if err != nil {
 		t.Fatalf("CountModifiedFilesByRun clean: %v", err)
@@ -3005,7 +2968,7 @@ func TestCountModifiedFilesByRun(t *testing.T) {
 // TestMarkMissingStampsRunIDAndCount verifies the MarkMissing
 // contract relied on by CountMissingFilesByRun: rows flipped to
 // 'missing' carry last_seen_run_id = currentRunID, so the count
-// helper can attribute the deletion to a specific audit run without
+// helper can attribute the deletion to a specific run without
 // an extra schema column.
 func TestMarkMissingStampsRunIDAndCount(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "test.db")
@@ -3028,16 +2991,16 @@ func TestMarkMissingStampsRunIDAndCount(t *testing.T) {
 		}
 	}
 
-	auditRun, err := s.BeginIndexRun(ctx, RunKindAudit, vID, false)
+	walkRun, err := s.BeginIndexRun(ctx, vID, false)
 	if err != nil {
-		t.Fatalf("BeginRun audit: %v", err)
+		t.Fatalf("BeginIndexRun: %v", err)
 	}
-	// Touch only a.txt during the audit; b.txt and c.txt should flip
+	// Touch only a.txt during the walk; b.txt and c.txt should flip
 	// to missing.
-	if err := s.TouchSeen(ctx, vID, "a.txt", auditRun); err != nil {
+	if err := s.TouchSeen(ctx, vID, "a.txt", walkRun); err != nil {
 		t.Fatalf("TouchSeen: %v", err)
 	}
-	n, err := s.MarkMissing(ctx, vID, auditRun)
+	n, err := s.MarkMissing(ctx, vID, walkRun)
 	if err != nil {
 		t.Fatalf("MarkMissing: %v", err)
 	}
@@ -3045,7 +3008,7 @@ func TestMarkMissingStampsRunIDAndCount(t *testing.T) {
 		t.Fatalf("MarkMissing affected %d, want 2", n)
 	}
 
-	// Both b.txt and c.txt carry last_seen_run_id = auditRun now.
+	// Both b.txt and c.txt carry last_seen_run_id = walkRun now.
 	for _, path := range []string{"b.txt", "c.txt"} {
 		row, err := s.GetByPath(ctx, vID, path)
 		if err != nil {
@@ -3054,25 +3017,25 @@ func TestMarkMissingStampsRunIDAndCount(t *testing.T) {
 		if row.Status != StatusMissing {
 			t.Fatalf("%s status = %q, want missing", path, row.Status)
 		}
-		if row.LastSeenRunID != auditRun {
-			t.Fatalf("%s LastSeenRunID = %d, want %d (audit run stamps flip)",
-				path, row.LastSeenRunID, auditRun)
+		if row.LastSeenRunID != walkRun {
+			t.Fatalf("%s LastSeenRunID = %d, want %d (the walk stamps the flip)",
+				path, row.LastSeenRunID, walkRun)
 		}
 	}
 
-	got, err := s.CountMissingFilesByRun(ctx, auditRun)
+	got, err := s.CountMissingFilesByRun(ctx, walkRun)
 	if err != nil {
 		t.Fatalf("CountMissingFilesByRun: %v", err)
 	}
 	if got != 2 {
-		t.Fatalf("missing-by-audit = %d, want 2", got)
+		t.Fatalf("missing by the walk = %d, want 2", got)
 	}
 
-	// A subsequent audit that touches a.txt as still-present
+	// A subsequent walk that touches a.txt as still-present
 	// (TouchSeen advances last_seen to laterRun) and re-MarkMissings
 	// the volume yields zero newly-missing rows: b.txt and c.txt are
 	// already missing, and a.txt is present.
-	laterRun, _ := s.BeginIndexRun(ctx, RunKindAudit, vID, false)
+	laterRun, _ := s.BeginIndexRun(ctx, vID, false)
 	if err := s.TouchSeen(ctx, vID, "a.txt", laterRun); err != nil {
 		t.Fatalf("TouchSeen later: %v", err)
 	}
@@ -3084,7 +3047,7 @@ func TestMarkMissingStampsRunIDAndCount(t *testing.T) {
 		t.Fatalf("CountMissingFilesByRun later: %v", err)
 	}
 	if got != 0 {
-		t.Fatalf("later missing-by-audit = %d, want 0 (no newly-missing rows)", got)
+		t.Fatalf("later missing by the walk = %d, want 0 (no newly-missing rows)", got)
 	}
 }
 
@@ -3355,7 +3318,7 @@ func TestBeginIndexRunIfClearAtomic(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			id, blocker, err := s.BeginIndexRunIfClear(ctx, RunKindIndex, vID, false)
+			id, blocker, err := s.BeginIndexRunIfClear(ctx, vID, false)
 			mu.Lock()
 			defer mu.Unlock()
 			switch {
@@ -3386,52 +3349,20 @@ func TestBeginIndexRunIfClearAtomic(t *testing.T) {
 		}
 	}
 
-	// Cross-kind: a running index also blocks a fresh audit on the
-	// same volume — they share the walk and MarkMissing surface.
-	id2, blocker2, err := s.BeginIndexRunIfClear(ctx, RunKindAudit, vID, true)
-	if err != nil {
-		t.Fatalf("audit gate err: %v", err)
-	}
-	if blocker2 == nil || blocker2.ID != newIDs[0] {
-		t.Fatalf("audit should have been blocked by the running index (got id=%d blocker=%+v)", id2, blocker2)
-	}
-
 	// A different volume is independent.
 	vB := makeVolume(t, s, "/w")
-	idB, blockerB, err := s.BeginIndexRunIfClear(ctx, RunKindIndex, vB, false)
+	idB, blockerB, err := s.BeginIndexRunIfClear(ctx, vB, false)
 	if err != nil || blockerB != nil || idB == 0 {
 		t.Fatalf("independent volume blocked: id=%d blocker=%+v err=%v", idB, blockerB, err)
 	}
 
-	// Finishing the first run reopens the slot, and the next kind can
-	// be audit (or index) freely.
+	// Finishing the first run reopens the slot.
 	if err := s.FinishRun(ctx, newIDs[0], RunStatusSuccess, "", 0); err != nil {
 		t.Fatalf("FinishRun: %v", err)
 	}
-	id3, blocker3, err := s.BeginIndexRunIfClear(ctx, RunKindAudit, vID, true)
+	id3, blocker3, err := s.BeginIndexRunIfClear(ctx, vID, true)
 	if err != nil || blocker3 != nil || id3 == 0 {
 		t.Fatalf("post-finish reuse blocked: id=%d blocker=%+v err=%v", id3, blocker3, err)
-	}
-}
-
-// TestBeginIndexRunIfClearRejectsWrongKind ensures the gate refuses
-// kinds that don't belong on its branch, so sync/restore callers get
-// a clear diagnostic instead of an INSERT that violates the schema
-// CHECK at commit time.
-func TestBeginIndexRunIfClearRejectsWrongKind(t *testing.T) {
-	dsn := filepath.Join(t.TempDir(), "test.db")
-	s, err := Open(dsn)
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	defer s.Close()
-	vID := makeVolume(t, s, "/v")
-
-	for _, k := range []string{RunKindSync, RunKindRestore, ""} {
-		_, _, err := s.BeginIndexRunIfClear(context.Background(), k, vID, false)
-		if err == nil || !strings.Contains(err.Error(), "kind must be") {
-			t.Fatalf("kind=%q: want kind-validation error, got %v", k, err)
-		}
 	}
 }
 
@@ -3444,11 +3375,18 @@ func TestBeginSyncRunIfClearBlockedByIndex(t *testing.T) {
 	ctx := context.Background()
 	vID := makeVolume(t, s, "/v")
 
-	for _, indexKind := range []string{RunKindIndex, RunKindAudit} {
-		idxID, blocker, err := s.BeginIndexRunIfClear(ctx, indexKind, vID, false)
-		if err != nil || blocker != nil {
-			t.Fatalf("%s: begin index: id=%d blocker=%+v err=%v", indexKind, idxID, blocker, err)
-		}
+	walks := map[string]func() int64{
+		RunKindIndex: func() int64 {
+			id, blocker, err := s.BeginIndexRunIfClear(ctx, vID, false)
+			if err != nil || blocker != nil {
+				t.Fatalf("begin index: id=%d blocker=%+v err=%v", id, blocker, err)
+			}
+			return id
+		},
+		RunKindAudit: func() int64 { return olderAuditRun(t, s, vID) },
+	}
+	for indexKind, begin := range walks {
+		idxID := begin()
 
 		syncID, syncBlocker, err := s.BeginSyncRunIfClear(ctx, SyncRunSpec{VolumeID: vID, Destination: "backup"})
 		if err != nil {
@@ -3489,7 +3427,7 @@ func TestBeginIndexRunIfClearAllowsConcurrentSync(t *testing.T) {
 		t.Fatalf("begin sync: id=%d blocker=%+v err=%v", syncID, blocker, err)
 	}
 
-	idxID, idxBlocker, err := s.BeginIndexRunIfClear(ctx, RunKindIndex, vID, false)
+	idxID, idxBlocker, err := s.BeginIndexRunIfClear(ctx, vID, false)
 	if err != nil {
 		t.Fatalf("begin index during sync: %v", err)
 	}
@@ -3533,45 +3471,39 @@ func TestBeginSyncRunIfClearBlockedByOffload(t *testing.T) {
 }
 
 // TestBeginIndexRunIfClearBlockedByOffload: an in-flight offload blocks a
-// new index or audit so the walk can't observe-and-flip a row mid-unlink
+// new index so the walk can't observe-and-flip a row mid-unlink
 // (#114).
 func TestBeginIndexRunIfClearBlockedByOffload(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()
 
-	for _, indexKind := range []string{RunKindIndex, RunKindAudit} {
-		vID := makeVolume(t, s, "/v-"+indexKind)
+	vID := makeVolume(t, s, "/v")
 
-		offID, blocker, err := s.BeginOffloadRunIfClear(ctx, vID)
-		if err != nil || blocker != nil || offID == 0 {
-			t.Fatalf("%s: begin offload: id=%d blocker=%+v err=%v", indexKind, offID, blocker, err)
-		}
+	offID, blocker, err := s.BeginOffloadRunIfClear(ctx, vID)
+	if err != nil || blocker != nil || offID == 0 {
+		t.Fatalf("begin offload: id=%d blocker=%+v err=%v", offID, blocker, err)
+	}
 
-		idxID, idxBlocker, err := s.BeginIndexRunIfClear(ctx, indexKind, vID, false)
-		if err != nil {
-			t.Fatalf("%s: begin index during offload: %v", indexKind, err)
-		}
-		if idxBlocker == nil || idxID != 0 {
-			t.Fatalf("%s: index admitted (id=%d) while offload running, want blocked", indexKind, idxID)
-		}
-		if idxBlocker.Kind != RunKindOffload {
-			t.Fatalf("%s: blocker kind = %q, want %q", indexKind, idxBlocker.Kind, RunKindOffload)
-		}
+	idxID, idxBlocker, err := s.BeginIndexRunIfClear(ctx, vID, false)
+	if err != nil {
+		t.Fatalf("begin index during offload: %v", err)
+	}
+	if idxBlocker == nil || idxID != 0 {
+		t.Fatalf("index admitted (id=%d) while offload running, want blocked", idxID)
+	}
+	if idxBlocker.Kind != RunKindOffload {
+		t.Fatalf("blocker kind = %q, want %q", idxBlocker.Kind, RunKindOffload)
+	}
 
-		if err := s.FinishRun(ctx, offID, RunStatusSuccess, "", 0); err != nil {
-			t.Fatalf("%s: finish offload: %v", indexKind, err)
-		}
-		idxID, idxBlocker, err = s.BeginIndexRunIfClear(ctx, indexKind, vID, false)
-		if err != nil || idxBlocker != nil || idxID == 0 {
-			t.Fatalf("%s: index refused after offload finished: id=%d blocker=%+v err=%v", indexKind, idxID, idxBlocker, err)
-		}
+	if err := s.FinishRun(ctx, offID, RunStatusSuccess, "", 0); err != nil {
+		t.Fatalf("finish offload: %v", err)
+	}
+	idxID, idxBlocker, err = s.BeginIndexRunIfClear(ctx, vID, false)
+	if err != nil || idxBlocker != nil || idxID == 0 {
+		t.Fatalf("index refused after offload finished: id=%d blocker=%+v err=%v", idxID, idxBlocker, err)
 	}
 }
 
-// TestBackupVacuumIntoProducesValidSnapshot exercises Backup against
-// a populated store, then opens the snapshot as a regular DB and
-// verifies it carries the same volume row. Cheapest reliable check
-// that VACUUM INTO actually wrote a usable copy.
 func TestBackupVacuumIntoProducesValidSnapshot(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "test.db")
 	s, err := Open(dsn)
@@ -4546,4 +4478,17 @@ func TestMigrateV16RemoteObjectsRebuild(t *testing.T) {
 		 VALUES (2, 'bucket2', 2, NULL, NULL)`); err != nil {
 		t.Fatalf("v17 relaxed shape rejected a pending-fingerprint upload: %v", err)
 	}
+}
+
+// olderAuditRun records a running audit walk of a volume, as older versions did.
+func olderAuditRun(t *testing.T, s *Store, volumeID int64) int64 {
+	t.Helper()
+	id, err := s.BeginIndexRun(context.Background(), volumeID, false)
+	if err != nil {
+		t.Fatalf("BeginIndexRun: %v", err)
+	}
+	if _, err := s.db.Exec(`UPDATE runs SET kind = ? WHERE id = ?`, RunKindAudit, id); err != nil {
+		t.Fatalf("record run %d as an audit: %v", id, err)
+	}
+	return id
 }

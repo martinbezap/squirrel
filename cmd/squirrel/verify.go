@@ -8,6 +8,7 @@ import (
 	"maps"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -89,30 +90,22 @@ func verifyByName(ctx context.Context, s *store.Store, cfg *config.Config, name 
 }
 
 // verifyTargetNames resolves the verification subjects in deterministic
-// order: an explicit destination or machine (validated to exist and be
-// verifiable), or every verifiable destination and every machine in config.
+// order: an explicit destination or machine (validated to exist), or every
+// destination and every machine in config.
 func verifyTargetNames(cfg *config.Config, destName string) ([]string, error) {
 	if destName != "" {
 		if _, ok := cfg.Nodes[destName]; ok {
 			return []string{destName}, nil
 		}
-		d, ok := cfg.Destinations[destName]
-		if !ok {
+		if _, ok := cfg.Destinations[destName]; !ok {
 			return nil, fmt.Errorf("unknown destination %q (declare it, or a machine under [nodes], in %s)", destName, cfg.Path)
-		}
-		if !d.Verifiable() {
-			return nil, fmt.Errorf("destination %q is a kopia repository, which squirrel keeps no records of to re-check: kopia verifies it on every sync", destName)
 		}
 		return []string{destName}, nil
 	}
 	names := slices.Collect(maps.Keys(cfg.Nodes))
-	for name, d := range cfg.Destinations {
-		if d.Verifiable() {
-			names = append(names, name)
-		}
-	}
+	names = slices.AppendSeq(names, maps.Keys(cfg.Destinations))
 	if len(names) == 0 {
-		return nil, fmt.Errorf("no verifiable destinations and no machines declared in %s: verify covers local and sftp destinations, and machines under [nodes]", cfg.Path)
+		return nil, fmt.Errorf("no destinations and no machines declared in %s: verify covers local and sftp destinations, and machines under [nodes]", cfg.Path)
 	}
 	sort.Strings(names)
 	return names, nil
@@ -130,6 +123,7 @@ func printVerifyReport(out, errOut io.Writer, rep sync.RemoteVerifyReport, runEr
 	printVerifyFailures(errOut, "pack", rep, rep.PacksMissing, rep.PackMismatched)
 	printMirrorFailures(errOut, rep)
 	printLackedKeys(errOut, rep)
+	printRetiredChecksums(errOut, rep)
 	printStillLost(out, "object", rep, rep.Acknowledged)
 	printStillLost(out, "pack", rep, rep.PacksAcknowledged)
 	if rep.PathsBack > 0 {
@@ -192,6 +186,14 @@ func printLackedKeys(errOut io.Writer, rep sync.RemoteVerifyReport) {
 	}
 	fmt.Fprintf(errOut, "error: %d file(s) or pack(s) on %q need %s, which the key file lacks. Copy what is missing into the key file from a kit that holds it and run `squirrel verify %s` again; %s\n",
 		rep.LackingKey, rep.Destination, status.KeyNames(rep.LackedKeys), rep.Destination, status.NoKitHoldsIt)
+}
+
+func printRetiredChecksums(errOut io.Writer, rep sync.RemoteVerifyReport) {
+	if rep.Retired == 0 {
+		return
+	}
+	fmt.Fprintf(errOut, "warning: %d object(s) or pack(s) on %q carry a %s checksum, which squirrel no longer computes. Nothing is known to be damaged, but nothing can show damage either, so their verified mark is withdrawn and offload keeps their files. \"A checksum squirrel no longer computes\" in the upgrade guide says how to prove them again.\n",
+		rep.Retired, rep.Destination, strings.Join(rep.RetiredAlgos, " or "))
 }
 
 // printMirrorFailures writes one stderr line per mirror copy the pass found

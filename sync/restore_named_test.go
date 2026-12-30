@@ -55,7 +55,7 @@ func namedCases() map[string]func(t *testing.T) namedCase {
 		return func(t *testing.T) namedCase {
 			f := setupNativeContentFixture(t, localContent, threshold)
 			if encrypted {
-				f.encrypt(t)
+				f.emptyRoot(t)
 			}
 			for rel, body := range namedSources {
 				f.write(t, rel, body)

@@ -24,20 +24,20 @@ path    = "~/Documents"
 sync_to = ["nas"]
 
 [destinations.nas]
-type = "local"
-root = "/mnt/nas/squirrel"
+type   = "local"
+root   = "/mnt/nas/squirrel"
+format = "mirror"
 
 [destinations.offsite]
 type      = "sftp"
 host      = "offsite.example"
 user      = "backup"
 root      = "/data/squirrel"
-encrypted = false          # or true, see Encryption
-layout    = "packed"
+format    = "encrypted"
 ```
 
-Every `sftp` destination says whether squirrel
-[encrypts](/squirrel/layouts/encrypted/) it.
+Every `local` and `sftp` destination names its
+[`format`](/squirrel/configuration/destinations/#format).
 
 ## The database
 
@@ -77,10 +77,9 @@ sync_to = ["nas", "offsite"]
 | Key | Required | Meaning |
 |---|---|---|
 | `path` | yes | Absolute (or `~`-relative) path to the volume's root directory. |
-| `sync_to` | no | List of destination names to push to. A volume with no `sync_to` can still be indexed and can drive a [hook](/squirrel/guides/hooks/). |
+| `sync_to` | no | List of destination names to push to. A volume with no `sync_to` can still be indexed. |
 | `offload_requires` | no | Per-volume [offload](/squirrel/guides/offloading/) policy — targets whose durability must cover a file before its local bytes may be deleted. |
 | `offload_max_evidence_age` | no | Optional staleness bound on offload durability evidence. |
-| `[volumes.<name>.hook]` | no | A per-volume [hook](/squirrel/guides/hooks/) command. |
 
 List the volumes squirrel knows about:
 

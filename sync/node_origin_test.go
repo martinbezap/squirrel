@@ -27,11 +27,11 @@ func TestCollectIndexEntriesMaterialisesOrigins(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateVolume: %v", err)
 	}
-	run1, err := f.initStore.BeginIndexRun(ctx, store.RunKindIndex, v.ID, false)
+	run1, err := f.initStore.BeginIndexRun(ctx, v.ID, false)
 	if err != nil {
 		t.Fatalf("BeginIndexRun run1: %v", err)
 	}
-	run2, err := f.initStore.BeginIndexRun(ctx, store.RunKindIndex, v.ID, false)
+	run2, err := f.initStore.BeginIndexRun(ctx, v.ID, false)
 	if err != nil {
 		t.Fatalf("BeginIndexRun run2: %v", err)
 	}
@@ -244,7 +244,7 @@ func TestNodeSyncAdvancesVectorAndPullsDurabilityAtClose(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateVolume on initiator: %v", err)
 	}
-	seedRun, err := f.initStore.BeginIndexRun(ctx, store.RunKindIndex, v.ID, false)
+	seedRun, err := f.initStore.BeginIndexRun(ctx, v.ID, false)
 	if err != nil {
 		t.Fatalf("BeginIndexRun: %v", err)
 	}
@@ -317,7 +317,7 @@ func TestNodeSyncAdvancesVectorAndPullsDurabilityAtClose(t *testing.T) {
 // TestNodeSyncPeerAdvanceSnapshotPinned is the finding-3 fix: the peer
 // close-phase advance is pinned to the present-set origin maxima captured
 // before the transfer (and tagged peer-blake3), the same snapshot the
-// mirror, packed, and kopia handlers use — not a live read of
+// mirror and packed handlers use — not a live read of
 // the present set after the transfer. The advance equals
 // PresentOriginMaxima taken before the sync, and the same push records
 // the origin-space push-freshness coordinate so a downstream puller can
