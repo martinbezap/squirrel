@@ -185,7 +185,9 @@ This rule is shared by all three layouts:
    never looks for. The checksums stay, so one verify pass over the right root
    confirms the copies again: read back on a `local` disk, hashed by the
    server's command on an encrypted sftp destination or an sftp mirror, and read
-   back over sftp where that command gives no answer.
+   back over sftp where that command gives no answer. A real push of a mirror
+   over an encrypted root, which the root's `.squirrel-naming` refuses before
+   this step, clears the same.
 
 A probe that fails, for the evidence or for the root's emptiness, fails the run
 with its error instead: it can't tell either way, so it neither refuses nor
