@@ -192,6 +192,9 @@ The old file stays longer than the time, and the report says why, in these cases
   the damage.
 - The hub gave no answer. It gets ten minutes, and longer for a large file.
 - The old file is a database that a program has open.
+- A program wrote into the original that `squirrel replace` moved here, before the
+  command's index run had listed it. Such a file doesn't come back by itself. Move it out of
+  `.squirrel-history` under another name, then index and sync.
 
 A large file takes the hub minutes to read. The sync waits for it, and meanwhile you can
 index the folder here, and other machines can sync with the hub.

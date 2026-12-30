@@ -1341,7 +1341,9 @@ the hub copies from another name only to a path where it has no file.
 The original in the machine's history waits as any old file does (3.7): for
 `keep_replaced_for` from the index run that lists it, and then until the hub has
 read its own copy. The run of `replace` takes no row out of the index, so a late
-write is told by what the history listed first.
+write is told by what the history listed first. A write before the first index
+run has listed the file is taken for the original: the file stays in the history,
+and each sync warns of it, until it is moved out by hand.
 
 A killed command leaves its run `running`, which holds up index runs and syncs
 of the volume until `squirrel runs fail` or the agent's next start. Then:
