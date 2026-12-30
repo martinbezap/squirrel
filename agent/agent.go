@@ -40,13 +40,19 @@ type SyncRunner func(ctx context.Context, vol *config.Volume, destName string) S
 // logs a conflict signal on the initiating machine, not only the hub
 // (#158, F27): Conflicts is how many paths this run resolved by
 // preserving the loser and landing this node's bytes live, Contested how
-// many the receiver refused because a prior freeze still stands.
+// many the receiver refused because a prior freeze still stands. Fetched is how
+// many new files a sync with a machine brought here, and Incomplete is why such
+// a sync ended partial although every upload arrived, empty where neither
+// applies.
 type SyncRunReport struct {
 	RunID     int64
 	Status    string
 	Err       error
 	Conflicts int
 	Contested int
+	Fetched   int
+
+	Incomplete string
 }
 
 // VerifyRunner is the function shape the scheduler delegates one

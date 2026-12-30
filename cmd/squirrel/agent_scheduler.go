@@ -36,11 +36,13 @@ func buildSchedulerSyncRunner(live *config.Live, s *store.Store) agent.SyncRunne
 		}
 		rep, runErr := sync.RunPair(ctx, s, pair, opts)
 		return agent.SyncRunReport{
-			RunID:     rep.RunID,
-			Status:    rep.Status,
-			Err:       runErr,
-			Conflicts: len(rep.NodeConflicts),
-			Contested: len(rep.NodeContested),
+			RunID:      rep.RunID,
+			Status:     rep.Status,
+			Err:        runErr,
+			Conflicts:  len(rep.NodeConflicts),
+			Contested:  len(rep.NodeContested),
+			Fetched:    len(rep.Fetch.Taken),
+			Incomplete: rep.WhyPartial(),
 		}
 	}
 }
