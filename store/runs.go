@@ -12,10 +12,8 @@ import (
 // span volumes; index runs are always scoped to a single volume. Sync and
 // restore runs additionally carry a non-empty runs.destination naming the
 // destination or peer node; index, audit, and offload runs leave destination
-// NULL. Audit runs share the index run-kind's shape — they walk a volume
-// root and reconcile the index with on-disk reality — but are tagged
-// separately so out-of-band drift detections don't dilute the index-run
-// history. Offload runs record the local "remove on-disk bytes whose
+// NULL. An audit run that names a volume is a walk an older version recorded;
+// the others record a check or an operator's action. Offload runs record the local "remove on-disk bytes whose
 // content is durable on the required destinations" operation; the files
 // rows they touch flip 'present' → 'offloaded' with last_seen_run_id set
 // to the offload run.
@@ -216,8 +214,8 @@ func (s *Store) BeginIndexRun(ctx context.Context, kind string, volumeID int64, 
 // checks that are scoped to a destination or a (volume, peer) pair rather
 // than to a volume's on-disk drift history (remote-object verification and
 // durability pulls). Keeping volume_id NULL deliberately holds these rows
-// out of the per-volume "last audit" reads (ListAuditRunsSince, which feeds
-// the drift-since-last-sync handshake, and LatestSuccessfulRunsByVolumeAndKind,
+// out of the per-volume reads (ListDriftRunsSince, which feeds the
+// drift-since-last-sync handshake, and LatestSuccessfulRunsByVolumeAndKind,
 // which feeds the TUI); the runs CHECK also keeps destination NULL on audit
 // rows, so the subject is recorded in the run's runs_audit note instead.
 // label names the operation for the insert's error messages. Callers must
@@ -630,16 +628,14 @@ func escapeLikePrefix(s string) string {
 	return string(b)
 }
 
-// ListAuditRunsSince returns every kind='audit' run on the given volume
-// whose started_at_ns is strictly greater than sinceNs, oldest first.
-// Used by the peer-sync handshake to surface "drift since last sync" to
-// initiators: an empty watermark (sinceNs == 0) returns every audit run
-// on the volume; a populated one narrows to the period since the
-// receiver and peer last agreed.
-func (s *Store) ListAuditRunsSince(ctx context.Context, volumeID int64, sinceNs int64) ([]Run, error) {
+// ListDriftRunsSince returns, oldest first, every run on the volume started
+// after sinceNs that looked for damage: an index that read every file, and the
+// audit walks older versions recorded. The peer-sync handshake surfaces what
+// they found to initiators.
+func (s *Store) ListDriftRunsSince(ctx context.Context, volumeID int64, sinceNs int64) ([]Run, error) {
 	return queryRows(ctx, s.db,
 		`SELECT `+runColumns+` FROM runs
-		 WHERE kind = 'audit' AND volume_id = ? AND started_at_ns > ?
+		 WHERE (kind = 'audit' OR kind = 'index' AND shallow = 0) AND volume_id = ? AND started_at_ns > ?
 		 ORDER BY id`,
 		scanRunRow, volumeID, sinceNs)
 }
@@ -945,6 +941,18 @@ func (s *Store) LatestFinishedRun(ctx context.Context, kind string, volumeID int
 		 WHERE kind = ? AND volume_id = ? AND destination IS NULL AND `+finishedStatuses+`
 		 ORDER BY id DESC LIMIT 1`,
 		kind, volumeID)
+	return scanRun(row.Scan)
+}
+
+// LatestFinishedFullIndex returns the most recent terminal-status index run of
+// the volume that read every file, or sql.ErrNoRows.
+func (s *Store) LatestFinishedFullIndex(ctx context.Context, volumeID int64) (Run, error) {
+	row := s.db.QueryRowContext(ctx,
+		`SELECT `+runColumns+`
+		 FROM runs
+		 WHERE kind = 'index' AND volume_id = ? AND shallow = 0 AND `+finishedStatuses+`
+		 ORDER BY id DESC LIMIT 1`,
+		volumeID)
 	return scanRun(row.Scan)
 }
 

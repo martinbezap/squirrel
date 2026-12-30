@@ -36,7 +36,6 @@ squirrel recover --from NAME         [--snapshot NAME] [--execute] [--yes] [--fo
 squirrel destination reset <dest>    [--yes] [--dry-run] [--forget-offloaded]
 squirrel key new
 squirrel key check
-squirrel audit   [<volume>]          [--deep | --folders]
 squirrel config check
 squirrel node pair <peer>            [--local-endpoint URL] [--peer-endpoint URL]
                                      [--peer-fingerprint sha256:HEX]
@@ -1080,28 +1079,6 @@ exits with an error.
 
 ---
 
-## squirrel audit
-
-**Walk a volume looking for out-of-band drift since the last index.**
-
-```
-squirrel audit [<volume>]
-```
-
-Optional single positional; omitted = every declared volume (sorted). See
-[Auditing for drift](/squirrel/guides/auditing/).
-
-| Flag | Default | Meaning |
-|---|---|---|
-| `--deep` | `false` | Re-hash every file (bit-rot check) instead of the size+mtime shortcut. |
-| `--folders` | `false` | Re-derive folder Merkle hashes from the index and report divergence (no disk walk). |
-
-`--deep` and `--folders` are mutually exclusive. A walk of the disk is refused
-while a sync from another machine is being received into the volume, as
-[`squirrel index`](#squirrel-index) is.
-
----
-
 ## squirrel config
 
 **Inspect the squirrel configuration.**
@@ -1252,14 +1229,21 @@ squirrel db backup
 
 ### squirrel db check
 
-**Run `PRAGMA integrity_check` on the index database.**
+**Check the index database and its folder hashes.**
 
 ```
 squirrel db check
 ```
 
-No flags. Prints `ok` when clean; otherwise prints each issue line and exits
-non-zero.
+No flags. It runs `PRAGMA integrity_check`, then derives the hash of every folder
+again from the rows below it and compares it with the stored one, without reading
+your folders. Prints `ok` when clean; otherwise prints each issue, or each folder
+hash that differs, and exits non-zero.
+
+A [peer sync](/squirrel/guides/peer-sync/) leaves the hashes of the folders it
+writes into, and of the folders above them, unknown until it ends. When the
+receiving agent is stopped before that, they stay unknown until the next sync of
+the volume calculates them. The check passes over an unknown hash.
 
 ### squirrel db restore
 
@@ -1356,7 +1340,7 @@ No arguments, no flags. Always opens the TUI regardless of TTY state. See
 
 ## squirrel agent
 
-**Run the squirrel agent (HTTP server + scheduled audits + cadence-driven index/sync).**
+**Run the squirrel agent (HTTP server + cadence-driven index/sync).**
 
 ```
 squirrel agent

@@ -73,6 +73,7 @@ func TestAnIndexWithWhatIsGoneStillWorks(t *testing.T) {
 	cli("sync", "pics", "--init")
 	cli("verify")
 	cli("status")
+	cli("db", "check")
 	runs := cli("runs")
 	for _, want := range []string{"audit", "repo"} {
 		if !strings.Contains(runs, want) {

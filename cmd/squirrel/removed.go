@@ -10,6 +10,7 @@ import (
 // removedCommands says what to do instead of each command squirrel dropped,
 // by the command's path below squirrel.
 var removedCommands = map[string]string{
+	"audit": "squirrel has no `squirrel audit`: `squirrel index` looks through a folder, `squirrel db check` checks the index, and full_index_every in [agent] reads every file on a schedule",
 	"hooks": "squirrel runs no hooks and has no `squirrel hooks`: start your other tool from a timer of its own",
 }
 

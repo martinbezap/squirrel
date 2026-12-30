@@ -265,7 +265,8 @@ The node answers from its index and its disk. It has a file when its index lists
 that content at that path and a file of the same size and time is there. When
 only the time differs, it reads the file and compares the content. It reads no
 other file, so damage that keeps size and time is for
-[`squirrel audit`](/squirrel/reference/cli/#squirrel-audit) there to find. A
+[a full index](/squirrel/guides/indexing/#reading-every-file-on-a-schedule) there
+to find. A
 file that the node has only under another path, or has offloaded itself, counts
 as gone. The answer covers the node's own disk and holds for the moment it is
 given. A node that doesn't require this machine can start its own offload at any
@@ -414,7 +415,7 @@ the process is killed, every file is on disk or recorded `offloaded`, and
 [`restore`](/squirrel/guides/restore/) brings the deleted ones back.
 
 The run stays open as long as the offload's process works, and keeps
-`index`, `audit` and `sync` out of the folder. A starting agent leaves it alone,
+`index` and `sync` out of the folder. A starting agent leaves it alone,
 and [`squirrel runs fail`](/squirrel/reference/cli/#squirrel-runs-fail) refuses
 to end it. So to stop an offload that hangs, end its process.
 [`destination reset`](/squirrel/reference/cli/#squirrel-destination-reset),

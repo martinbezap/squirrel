@@ -162,15 +162,15 @@ func TestVerifyMachineCountsAFileThatOnlyMovedAsHeld(t *testing.T) {
 	}
 }
 
-// TestVerifyMachineSeesDamageAfterADeepAudit: before nas has read the content
+// TestVerifyMachineSeesDamageAfterAFullIndex: before nas has read the content
 // again, its size and time are all the answer rests on.
-func TestVerifyMachineSeesDamageAfterADeepAudit(t *testing.T) {
+func TestVerifyMachineSeesDamageAfterAFullIndex(t *testing.T) {
 	p := freedOnNas(t)
 	nasDamages(t, p)
 
 	p.requireHeld(t)
 
-	if _, err := index.Index(context.Background(), p.nas, p.nasVol.Path, index.Options{Name: "pics", Kind: store.RunKindAudit}); err != nil {
+	if _, err := index.Index(context.Background(), p.nas, p.nasVol.Path, index.Options{Name: "pics"}); err != nil {
 		t.Fatal(err)
 	}
 	p.requireLost(t, "it has other content at this path")

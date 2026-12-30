@@ -21,14 +21,16 @@ func wantRefused(t *testing.T, body string, says ...string) {
 
 func TestRemovedSettingsAreRefused(t *testing.T) {
 	const volume = "[volumes.pics]\npath = \"/tmp/pics\"\n"
-	for name, tc := range map[string]struct{ body, key string }{
-		"hook section":  {volume + "[volumes.pics.hook]\ncommand = [\"true\"]\n", "volumes.pics.hook"},
-		"empty hook":    {volume + "[volumes.pics.hook]\n", "volumes.pics.hook"},
-		"inline hook":   {volume + "hook = { command = [\"true\"] }\n", "volumes.pics.hook"},
-		"beside a typo": {volume + "sync_evry = \"1h\"\n[volumes.pics.hook]\ncommand = [\"true\"]\n", "volumes.pics.hook"},
+	for name, tc := range map[string]struct{ body, key, pattern string }{
+		"hook section":  {volume + "[volumes.pics.hook]\ncommand = [\"true\"]\n", "volumes.pics.hook", "volumes.*.hook"},
+		"empty hook":    {volume + "[volumes.pics.hook]\n", "volumes.pics.hook", "volumes.*.hook"},
+		"inline hook":   {volume + "hook = { command = [\"true\"] }\n", "volumes.pics.hook", "volumes.*.hook"},
+		"beside a typo": {volume + "sync_evry = \"1h\"\n[volumes.pics.hook]\ncommand = [\"true\"]\n", "volumes.pics.hook", "volumes.*.hook"},
+		"scan interval": {"[agent]\nscan_interval = \"24h\"\n", "agent.scan_interval", "agent.scan_interval"},
+		"scan strategy": {"[agent]\nscan_strategy = \"deep\"\n", "agent.scan_strategy", "agent.scan_strategy"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			wantRefused(t, tc.body, tc.key+": ", removedSettings["volumes.*.hook"])
+			wantRefused(t, tc.body, tc.key+": "+removedSettings[tc.pattern])
 		})
 	}
 }

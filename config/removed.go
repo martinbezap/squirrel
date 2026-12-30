@@ -11,7 +11,9 @@ import (
 // removedSettings says what to write instead of each setting or section
 // squirrel dropped. A key is its dotted path, with * for a name of your own.
 var removedSettings = map[string]string{
-	"volumes.*.hook": "squirrel runs no hooks, so delete this section and start that command from a timer of your own",
+	"agent.scan_interval": "set full_index_every in [agent] to read every file on a schedule, or index_every on a folder to look for changes by size and time",
+	"agent.scan_strategy": "delete it: full_index_every in [agent] reads every file, and the agent's other indexing goes by size and time",
+	"volumes.*.hook":      "squirrel runs no hooks, so delete this section and start that command from a timer of your own",
 }
 
 // removedTypes says what to do instead of each destination type squirrel

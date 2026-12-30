@@ -56,7 +56,7 @@ endpoint = "http://127.0.0.1:1"
 bearer = "x"
 
 [agent]
-scan_interval = "24h"
+full_index_every = "24h"
 `, t.TempDir(), t.TempDir())
 	path := filepath.Join(dir, "config.toml")
 	writeTestFile(t, path, body)
@@ -79,7 +79,6 @@ func TestNamedConfigWithoutDBIsRefused(t *testing.T) {
 		{"verify", "clear-alarm", "disk"},
 		{"offload", "docs", "."},
 		{"restore", "docs", "--from", "disk"},
-		{"audit"},
 		{"query", "abc"},
 		{"runs"},
 		{"runs", "fail", "1"},

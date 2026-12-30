@@ -1172,7 +1172,7 @@ func TestIndexBlocksConcurrentAudit(t *testing.T) {
 		_ = s.FinishRun(context.Background(), idxID, store.RunStatusSuccess, "", 0)
 	}()
 
-	_, err = Index(context.Background(), s, root, Options{Name: "v", Workers: 2, Kind: store.RunKindAudit})
+	_, err = Index(context.Background(), s, root, Options{Name: "v", Workers: 2})
 	if err == nil {
 		t.Fatalf("audit Index unexpectedly succeeded with an in-flight index")
 	}
@@ -1182,9 +1182,6 @@ func TestIndexBlocksConcurrentAudit(t *testing.T) {
 	}
 	if sentinel.Blocker.ID != idxID {
 		t.Fatalf("blocker id = %d, want %d (the seeded index)", sentinel.Blocker.ID, idxID)
-	}
-	if sentinel.Kind != store.RunKindAudit {
-		t.Fatalf("err.Kind = %q, want %q (the kind that was refused)", sentinel.Kind, store.RunKindAudit)
 	}
 }
 

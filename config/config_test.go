@@ -758,71 +758,30 @@ path = "/x"
 	}
 }
 
-// TestLoadAgentScanInterval parses the optional drift-detection
-// knobs and verifies (a) duration string parses round-trip,
-// (b) absent ScanInterval leaves the field zero (scheduler disabled),
-// and (c) ScanStrategy defaults to "shallow" when unspecified.
-func TestLoadAgentScanInterval(t *testing.T) {
-	p := writeConfig(t, `
-[agent]
-listen        = "127.0.0.1:9000"
-auth          = { token = "t" }
-scan_interval = "30m"
-scan_strategy = "deep"
-`)
-	cfg, err := Load(p)
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if cfg.Agent.ScanInterval != 30*time.Minute {
-		t.Fatalf("ScanInterval = %s, want 30m", cfg.Agent.ScanInterval)
-	}
-	if cfg.Agent.ScanStrategy != ScanStrategyDeep {
-		t.Fatalf("ScanStrategy = %q, want %q", cfg.Agent.ScanStrategy, ScanStrategyDeep)
+func TestLoadAgentFullIndexEvery(t *testing.T) {
+	for _, tc := range []struct {
+		line string
+		want time.Duration
+	}{
+		{"", 0},
+		{`full_index_every = "720h"`, 720 * time.Hour},
+	} {
+		cfg, err := Load(writeConfig(t, "[agent]\n"+tc.line+"\n"))
+		if err != nil {
+			t.Fatalf("Load(%q): %v", tc.line, err)
+		}
+		if cfg.Agent.FullIndexEvery != tc.want {
+			t.Errorf("Load(%q): FullIndexEvery = %s, want %s", tc.line, cfg.Agent.FullIndexEvery, tc.want)
+		}
 	}
 }
 
-func TestLoadAgentScanDefaults(t *testing.T) {
-	p := writeConfig(t, `
-[agent]
-listen = "127.0.0.1:9000"
-auth   = { token = "t" }
-`)
-	cfg, err := Load(p)
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if cfg.Agent.ScanInterval != 0 {
-		t.Fatalf("default ScanInterval = %s, want 0", cfg.Agent.ScanInterval)
-	}
-	if cfg.Agent.ScanStrategy != ScanStrategyShallow {
-		t.Fatalf("default ScanStrategy = %q, want %q", cfg.Agent.ScanStrategy, ScanStrategyShallow)
-	}
-}
-
-func TestLoadAgentRejectsBadScanStrategy(t *testing.T) {
-	p := writeConfig(t, `
-[agent]
-listen        = "127.0.0.1:9000"
-auth          = { token = "t" }
-scan_strategy = "fancy"
-`)
-	_, err := Load(p)
-	if err == nil || !strings.Contains(err.Error(), "scan_strategy") {
-		t.Fatalf("expected scan_strategy error, got %v", err)
-	}
-}
-
-func TestLoadAgentRejectsBadScanInterval(t *testing.T) {
-	p := writeConfig(t, `
-[agent]
-listen        = "127.0.0.1:9000"
-auth          = { token = "t" }
-scan_interval = "not-a-duration"
-`)
-	_, err := Load(p)
-	if err == nil || !strings.Contains(err.Error(), "scan_interval") {
-		t.Fatalf("expected scan_interval error, got %v", err)
+func TestLoadAgentRejectsBadFullIndexEvery(t *testing.T) {
+	for _, value := range []string{"not-a-duration", "-1h"} {
+		_, err := Load(writeConfig(t, "[agent]\nfull_index_every = \""+value+"\"\n"))
+		if err == nil || !strings.Contains(err.Error(), "full_index_every") {
+			t.Errorf("full_index_every = %q: err = %v", value, err)
+		}
 	}
 }
 

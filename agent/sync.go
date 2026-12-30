@@ -526,18 +526,16 @@ func negotiateProtocol(requested int) int {
 	return requested
 }
 
-// collectDriftWarnings produces one PendingWarnings line per audit run
-// against (volumeID) since the last successful sync with peerNodeID
-// that detected non-zero drift. Drift is the sum of `modified`
-// (content changed in place — supersede chain) and `missing` (file
-// vanished from disk — MarkMissing flip). The watermark is read from
-// peer_sync_state.last_synced_at; no row yet means "first contact"
-// and surfaces every audit run on the volume.
+// collectDriftWarnings produces one PendingWarnings line per full index of the
+// volume since the last successful sync with peerNodeID that detected non-zero
+// drift. Drift is the sum of `modified` (content changed in place — supersede
+// chain) and `missing` (file vanished from disk — MarkMissing flip). The
+// watermark is read from peer_sync_state.last_synced_at; no row yet means
+// "first contact" and surfaces every such run on the volume.
 //
-// Both counts are derived from the existing files table; no
-// audit-specific schema column carries them. Clean audits (zero
-// modified + zero missing) are omitted so the initiator's CLI doesn't
-// spam empty lines on every sync.
+// Both counts are derived from the existing files table. Clean runs (zero
+// modified + zero missing) are omitted so the initiator's CLI doesn't spam
+// empty lines on every sync.
 func (r *peerSyncRouter) collectDriftWarnings(ctx context.Context, volumeName string, volumeID, peerNodeID int64) ([]string, error) {
 	state, err := r.srv.store.GetPeerSyncState(ctx, volumeID, peerNodeID)
 	var sinceNs int64
@@ -546,12 +544,12 @@ func (r *peerSyncRouter) collectDriftWarnings(ctx context.Context, volumeName st
 	} else if !store.IsNotFound(err) {
 		return nil, fmt.Errorf("peer_sync_state: %w", err)
 	}
-	audits, err := r.srv.store.ListAuditRunsSince(ctx, volumeID, sinceNs)
+	runs, err := r.srv.store.ListDriftRunsSince(ctx, volumeID, sinceNs)
 	if err != nil {
 		return nil, err
 	}
 	var out []string
-	for _, run := range audits {
+	for _, run := range runs {
 		modified, err := r.srv.store.CountModifiedFilesByRun(ctx, run.ID)
 		if err != nil {
 			return nil, err
@@ -563,8 +561,8 @@ func (r *peerSyncRouter) collectDriftWarnings(ctx context.Context, volumeName st
 		if modified == 0 && missing == 0 {
 			continue
 		}
-		out = append(out, fmt.Sprintf("audit run %d on volume %s: %d modified, %d missing",
-			run.ID, volumeName, modified, missing))
+		out = append(out, fmt.Sprintf("%s run %d on volume %s: %d modified, %d missing",
+			run.Kind, run.ID, volumeName, modified, missing))
 	}
 	return out, nil
 }

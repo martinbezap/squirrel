@@ -20,9 +20,10 @@ import (
 // keeping the runs-table chatter bounded.
 const DefaultSchedulerTick = 30 * time.Second
 
-// verifyRetryAfter is how long a failed check waits for its next try, where the
-// cadence is longer. A failure is often passing, such as a disk not plugged in.
-const verifyRetryAfter = 24 * time.Hour
+// failedRetryAfter is how long a failed check or full index waits for its next
+// try, where the cadence is longer. A failure is often passing, such as a disk
+// not plugged in.
+const failedRetryAfter = 24 * time.Hour
 
 // verifyAttempt is the last check of a destination the scheduler knows of.
 type verifyAttempt struct {
@@ -76,6 +77,10 @@ type scheduler struct {
 	lastVerify     map[string]verifyAttempt
 	lastPull       map[string]time.Time
 	check          *runningCheck
+	// fullIndexEvery is [agent] full_index_every, and fullIndex the last full
+	// index started beside the loop.
+	fullIndexEvery time.Duration
+	fullIndex      *runningIndex
 }
 
 func newScheduler(srv *Server, tickEvery time.Duration, now func() time.Time) *scheduler {
@@ -116,6 +121,7 @@ func (s *scheduler) refresh() {
 	s.volumes = cur.Volumes
 	s.verifyEvery = cur.VerifyCadences()
 	s.pullEvery = resolvePullCadences(cur.Nodes)
+	s.fullIndexEvery = fullIndexCadence(cur)
 }
 
 // resolvePullCadences maps each peer node declaring pull_durability_every to
@@ -150,12 +156,12 @@ func (s *scheduler) anyScheduledVolume() bool {
 // receive-only node (the reference htpc) declares no volume cadence yet must
 // still run the scheduler purely to keep its offload-gate evidence fresh.
 func (s *scheduler) anyScheduledWork() bool {
-	return s.anyScheduledVolume() || len(s.verifyEvery) > 0 || len(s.pullEvery) > 0
+	return s.anyScheduledVolume() || len(s.verifyEvery) > 0 || len(s.pullEvery) > 0 || s.fullIndexEvery > 0
 }
 
 // ScheduledWorkInConfig answers anyScheduledWork's question straight from a
 // config, before any Server exists: does this config give the schedulers
-// anything to do — a drift scan, a volume cadence, a destination verify
+// anything to do — a full index, a volume cadence, a destination verify
 // cadence (F32), or a peer durability-pull cadence (F33)?
 //
 // The CLI consults it to refuse a listener-less agent that would idle
@@ -167,7 +173,7 @@ func ScheduledWorkInConfig(cfg *config.Config) bool {
 	if cfg == nil {
 		return false
 	}
-	if cfg.Agent != nil && cfg.Agent.ScanInterval > 0 {
+	if fullIndexCadence(cfg) > 0 {
 		return true
 	}
 	for _, v := range cfg.Volumes {
@@ -194,12 +200,13 @@ func (s *scheduler) run(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
-			// Drain the per-destination sync workers and the verify pass
-			// before returning so Serve's shutdown wait doesn't race a
+			// Drain the per-destination sync workers, the verify pass and
+			// the full index before returning so Serve's shutdown wait doesn't race a
 			// goroutine writing its outcome. ctx is already cancelled, so
 			// they return promptly.
 			s.dispatch.wait()
 			s.waitForCheck()
+			s.waitForFullIndex()
 			return
 		case <-t.C:
 			s.tick(ctx)
@@ -238,6 +245,7 @@ func (s *scheduler) tick(ctx context.Context) {
 	// merges peer-supplied vectors.
 	s.evaluateVerify(ctx)
 	s.evaluateDurabilityPulls(ctx)
+	s.evaluateFullIndex(ctx)
 }
 
 func sortedVolumeNames(m map[string]*config.Volume) []string {
@@ -287,9 +295,8 @@ func (s *scheduler) dispatchMovedSyncs(ctx context.Context, vol *config.Volume, 
 // index holds for it.
 var errVolumeMoved = errors.New("moved")
 
-// resolveVolume looks up (or creates) the volume row by name. Mirrors
-// the audit-scan loop's behaviour so a fresh agent starts producing
-// runs without requiring a prior `squirrel index`. A name match with a
+// resolveVolume looks up (or creates) the volume row by name, so a fresh
+// agent starts producing runs without requiring a prior `squirrel index`. A name match with a
 // different path is a config drift we surface: the row comes with
 // errVolumeMoved.
 func (s *scheduler) resolveVolume(ctx context.Context, name, absPath string) (store.Volume, error) {
@@ -448,7 +455,7 @@ func (s *scheduler) maybeRunIndex(ctx context.Context, vol *config.Volume, volum
 	if !s.indexGatePassed(ctx, vol, volumeID, cadence) {
 		return false
 	}
-	return s.executeIndex(ctx, vol, volumeID, reason)
+	return s.executeIndex(ctx, vol, volumeID, reason, true)
 }
 
 // indexGatePassed evaluates the cadence pre-check for an index kick.
@@ -482,17 +489,16 @@ func (s *scheduler) indexGatePassed(ctx context.Context, vol *config.Volume, vol
 // kind='index' row ourselves so the cadence math has a watermark to
 // compute against (otherwise the next tick re-kicks the same broken
 // volume and the failure is invisible in `squirrel runs`).
-func (s *scheduler) executeIndex(ctx context.Context, vol *config.Volume, volumeID int64, reason string) bool {
+func (s *scheduler) executeIndex(ctx context.Context, vol *config.Volume, volumeID int64, reason string, shallow bool) bool {
 	s.logger.Info("scheduler.kicked",
 		"kind", "index", "volume", vol.Name, "reason", reason)
 	start := s.now()
 	rep, err := index.Index(ctx, s.store, vol.Path, index.Options{
 		Name:    vol.Name,
-		Kind:    store.RunKindIndex,
-		Shallow: true,
+		Shallow: shallow,
 	})
 	// A polite refusal from the new atomic gate (concurrent CLI invocation,
-	// stale 'running' row, audit in flight) is not an error worth recording
+	// stale 'running' row) is not an error worth recording
 	// as a failed run — the conflicting run is still progressing and the
 	// next tick re-evaluates fresh.
 	if inFlight, ok := errors.AsType[*index.ErrAlreadyRunning](err); ok {
@@ -511,7 +517,7 @@ func (s *scheduler) executeIndex(ctx context.Context, vol *config.Volume, volume
 	}
 	duration := s.now().Sub(start)
 	if err != nil && rep.RunID == 0 {
-		rep.RunID = s.recordFailedIndex(ctx, vol, volumeID, err)
+		rep.RunID = s.recordFailedIndex(ctx, vol, volumeID, shallow, err)
 	}
 	status, ok := indexRunStatus(rep, err)
 	s.logger.Info("scheduler.finished",
@@ -535,11 +541,8 @@ func (s *scheduler) executeIndex(ctx context.Context, vol *config.Volume, volume
 // operator notices that the watermark write also failed; the function
 // still returns the (best-effort) run id so the kicked/finished log
 // pair carries a non-zero correlation when possible.
-func (s *scheduler) recordFailedIndex(ctx context.Context, vol *config.Volume, volumeID int64, runErr error) int64 {
-	// Scheduler index runs are always shallow (see executeIndex); the
-	// synthesised failed row carries the same flag so cadence math
-	// and run history don't lie about the attempted mode.
-	id, err := s.store.BeginIndexRun(ctx, store.RunKindIndex, volumeID, true)
+func (s *scheduler) recordFailedIndex(ctx context.Context, vol *config.Volume, volumeID int64, shallow bool, runErr error) int64 {
+	id, err := s.store.BeginIndexRun(ctx, store.RunKindIndex, volumeID, shallow)
 	if err != nil {
 		s.logger.Error("scheduler.error",
 			"kind", "index", "volume", vol.Name,
@@ -657,7 +660,7 @@ func namesAfter(names []string, previous string) []string {
 }
 
 // verifyDue reports whether the destination's cadence has passed since its
-// last check, or verifyRetryAfter since a failed one where that is shorter. A
+// last check, or failedRetryAfter since a failed one where that is shorter. A
 // destination that comes due takes up a newer successful check from the index,
 // such as one by hand, and counts from that. One the index records none for is
 // due, and an index that can't be read leaves it for the next tick.
@@ -685,7 +688,7 @@ func (s *scheduler) verifyDue(ctx context.Context, destName string) bool {
 func (s *scheduler) checkWaitedOut(destName string, last verifyAttempt) bool {
 	wait := s.verifyEvery[destName]
 	if last.failed {
-		wait = min(wait, verifyRetryAfter)
+		wait = min(wait, failedRetryAfter)
 	}
 	return s.waitedOut(last.at, wait)
 }

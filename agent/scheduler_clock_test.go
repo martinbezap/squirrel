@@ -25,6 +25,7 @@ func tickAtClock(t *testing.T, f *schedulerFixture, sch *scheduler) {
 	}
 	sch.tick(context.Background())
 	sch.dispatch.wait()
+	sch.waitForFullIndex()
 	if _, err := db.Exec(`UPDATE runs SET started_at_ns = ?1, ended_at_ns = ?1 WHERE id > ?2`, f.clock.Now().UnixNano(), last); err != nil {
 		t.Fatalf("date the new runs: %v", err)
 	}

@@ -211,8 +211,8 @@ type BeginResponse struct {
 	// PendingWarnings is a list of one-line advisories the receiver
 	// wants the initiator to surface to its operator. Currently used
 	// for the drift-detection feature (#17): when the receiver has
-	// run one or more `audit` walks since the last successful sync
-	// with this peer and any of them flipped content at a path
+	// read every file of the volume since the last successful sync
+	// with this peer and found content changed or gone at a path
 	// out-of-band, the corresponding lines land here so the
 	// initiator's CLI renders them alongside its own warnings.
 	// Empty in the common "no drift" case and omitted on the wire.

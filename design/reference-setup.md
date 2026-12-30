@@ -16,7 +16,7 @@ what happens to it at each lifecycle checkpoint below.
 
 | Machine | Role | Storage | Squirrel role |
 |---|---|---|---|
-| **nas** | Synology/QNAP, always on, runs squirrel in a container | 8 TB | **Hub node.** Master copy of everything; receives peer-syncs; the only machine that talks to the offsites; runs the drift scans |
+| **nas** | Synology/QNAP, always on, runs squirrel in a container | 8 TB | **Hub node.** Master copy of everything; receives peer-syncs; the only machine that talks to the offsites; reads every file in full on a schedule |
 | **laptop** | Daily driver, roaming, often asleep or away | 512 GB | Edge node. Originates photos and docs; pushes to nas; offloads old photo years to reclaim space |
 | **homepc** | Desktop at home, regularly on | 2 TB | Edge node. Originates photos and docs; pushes to nas; also mirrors to a USB disk (`local` destination) |
 | **htpc** | Home theater PC on the TV, no GUI, always at home | 1 TB | Edge node, receive-only. Holds the media + photos it plays back; nas pushes to it; offload frees nothing here |
@@ -169,8 +169,7 @@ node_name = "nas"
 
 [agent]
 listen        = "0.0.0.0:8443"
-scan_interval = "168h"        # weekly drift scan over all volumes
-scan_strategy = "shallow"
+full_index_every = "720h"     # monthly read of every file: finds damage
 verify_every  = "168h"        # weekly offsite fingerprint re-check (F32),
                               # the agent-level default for every packed
                               # destination and mirror (here: cloudbox)
@@ -298,7 +297,7 @@ bootstrap the household should run itself. Today's coverage:
 | Loop | Automated today? |
 |---|---|
 | Index + sync on cadence (`sync_every`/`index_every`) | ✅ agent scheduler |
-| Drift detection (`scan_interval`) | ✅ agent, hub |
+| Reading every file, to find damage (`full_index_every`) | ✅ agent, hub |
 | Index snapshots local + ride-along | ✅ on every successful sync |
 | Durability pull after node sync | ✅ initiator side only |
 | Ending a peer push whose sender is gone | ✅ receiving agent: when that machine starts a new push, or after an hour without a call |

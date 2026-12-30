@@ -160,6 +160,13 @@ with what to do instead.
   other tool from a timer of its own, such as cron or a systemd timer, and have
   something tell you when it fails: `squirrel status` doesn't see it. The index
   keeps the old hook records.
+- **`squirrel audit`**, with `[agent] scan_interval` and `scan_strategy`.
+  `squirrel index` reads a folder as `audit --deep` did, with `--shallow` as
+  `audit` did, and [`squirrel db check`](/squirrel/reference/cli/#squirrel-db-check)
+  does what `audit --folders` did. In the agent,
+  [`full_index_every`](/squirrel/guides/indexing/#reading-every-file-on-a-schedule)
+  reads every file on a schedule, and `index_every` on a folder looks for changes
+  by size and time. The index keeps the old audit runs.
 - **Kopia destinations** (`type = "kopia"`). Take the destination out, also
   from `sync_to` and `offload_requires`, and run Kopia yourself:
   [Kopia](#kopia).

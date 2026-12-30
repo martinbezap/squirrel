@@ -19,8 +19,8 @@ import (
 
 // newDBCmd returns the `squirrel db` parent command. Most subcommands are
 // the SQLite-side hygiene primitives that issue #65 wanted shipped as a
-// coherent cluster: online backup via VACUUM INTO, integrity check via
-// PRAGMA integrity_check, and snapshot-restore for rolling back to a
+// coherent cluster: online backup via VACUUM INTO, an integrity check of the
+// database and its folder hashes, and snapshot-restore for rolling back to a
 // known-good copy. `schema` joins them as an inspection primitive — it
 // prints the live database's DDL. The migration runner inside
 // store.OpenWithOptions also calls Backup automatically before any
@@ -52,17 +52,6 @@ func newDBBackupCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&to, "to", "", "snapshot destination path (default: backups/index-<ISO8601>.db beside the index)")
 	cmd.Flags().IntVar(&keep, "keep", 0, "after writing, rotate the backups directory to keep at most N snapshots (0 means no rotation)")
-	return cmd
-}
-
-func newDBCheckCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "check",
-		Short: "Run PRAGMA integrity_check on the index database",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return runDBCheck(cmd)
-		},
-	}
 	return cmd
 }
 
@@ -156,32 +145,6 @@ func runDBBackup(cmd *cobra.Command, to string, keep int) error {
 		}
 	}
 	return nil
-}
-
-func runDBCheck(cmd *cobra.Command) error {
-	cfg, err := tryLoadConfig(cmd)
-	if err != nil {
-		return err
-	}
-	s, err := openStore(cmd, cfg)
-	if err != nil {
-		return err
-	}
-	defer s.Close()
-
-	rows, err := s.IntegrityCheck(cmd.Context())
-	if err != nil {
-		return err
-	}
-	out := cmd.OutOrStdout()
-	if store.IsIntegrityClean(rows) {
-		fmt.Fprintln(out, "ok")
-		return nil
-	}
-	for _, line := range rows {
-		fmt.Fprintln(out, line)
-	}
-	return fmt.Errorf("integrity_check reported %d issue(s); restore from a backup or run SQLite's RECOVER", len(rows))
 }
 
 // runDBRestore makes a copy of the snapshot the live index, with its proof

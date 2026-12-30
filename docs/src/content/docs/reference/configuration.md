@@ -101,7 +101,7 @@ table = enabled with these defaults.
 ## `[agent]`
 
 Required to run [`squirrel agent`](/squirrel/guides/agent/). Configures the
-unattended cadence (`index_every`, `sync_every`), scheduled audits, and an
+unattended cadences (`index_every`, `sync_every`, `full_index_every`) and an
 optional agent-specific `db` path (which takes precedence over the top-level `db`
 when the agent runs).
 
@@ -119,8 +119,7 @@ optional. See [The agent](/squirrel/guides/agent/#listener-less-cadence-only-mac
 | `tls.key` | no | Path to the matching private key. |
 | `auth.token` | with `listen` | Shared bearer token. Required only when the agent binds an HTTP surface. |
 | `auth.peers.<name>.bearer` | no | Per-peer bearer token this agent accepts from node `<name>`. Must equal that node's `[nodes.<this node>].auth.bearer`; [`squirrel node pair`](/squirrel/guides/peer-sync/) emits both halves so they match by construction. |
-| `scan_interval` | no | Drift-scan cadence over every hosted volume. Off when absent. |
-| `scan_strategy` | no | `shallow` (default) or `deep` (re-hash everything — bit-rot detection). |
+| `full_index_every` | no | Duration; the agent indexes every volume [reading every file](/squirrel/guides/indexing/#reading-every-file-on-a-schedule), which finds damaged files, this long after the last index that did. Off when absent. |
 | `verify_every` | no | Fleet-wide default verify cadence applied to every packed or mirror destination that declares no `verify_every` of its own, and to every node in [`offload_requires`](/squirrel/guides/offloading/#the-copies-of-offloaded-files-are-checked). When absent, the destinations and nodes named there are checked every `168h` and the others never. |
 | `verify_warn_after` | no | Default `verify_warn_after` of every packed or mirror destination that declares none of its own, and the one of every node. `720h` when absent. `status` reads it with or without a running agent. |
 

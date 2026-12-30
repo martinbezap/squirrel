@@ -132,15 +132,10 @@ can do some of them on a schedule.
 asks a node for the files that were offloaded because it had them. *The agent can do
 it.*
 
-**`audit [<volume>]`** does the same as `index`, but is recorded as an audit. *The
-agent can do it.*
-
-- Without a flag it trusts size and time.
-- `--deep` reads every file.
-- `--folders` checks only the index against itself. The agent never does this one.
-
-Neither `index` nor `audit` can tell damage from an edit. A file with different
-content counts as a new version, and the old one stays at the destinations.
+A full index reads every file, which finds what a disk damaged; the agent does
+it with `full_index_every`. `index` can't tell damage from an edit. A file with
+different content counts as a new version, and the old one stays at the
+destinations.
 
 ### Free up space
 
@@ -209,7 +204,7 @@ the volumes. *Only you can start it.*
 | `agent cert` | Make the certificate for an agent that other machines connect to. `--force` replaces one |
 | `node pair` | Print the matching settings for two machines, for you to paste. Three flags fill in the addresses and the certificate |
 | `peer-sync pull-durability` | Ask a node what its destinations hold, for `status`. `--allow-rewind` accepts an older answer |
-| `db backup`, `db check`, `db restore`, `db schema` | Copy, test, replace or describe the index by hand. `--to` and `--keep` say where a copy goes and how many stay. `db restore` refuses while another process has the index open, and `--force` accepts a copy that forgets offloaded files |
+| `db backup`, `db check`, `db restore`, `db schema` | Copy, test, replace or describe the index by hand. `db check` also compares each folder's hash with the files below it. `--to` and `--keep` say where a copy goes and how many stay. `db restore` refuses while another process has the index open, and `--force` accepts a copy that forgets offloaded files |
 | `tui` | Open the terminal interface |
 | `completion` | Print the completion script for your shell |
 
@@ -307,15 +302,15 @@ you set it.
 |---|---|---|
 | Index a volume, then sync it | `sync_every` | off |
 | Index a volume between syncs | `index_every` | off |
-| Audit every volume | `scan_interval`, `scan_strategy` | off |
+| Index a volume reading every file | `full_index_every` | off |
 | Verify a destination or node | `verify_every` | weekly for those that `offload` relies on, otherwise off |
 | Ask a node what its destinations hold | `pull_durability_every` | after each sync to that node, otherwise off |
 | Receive files from other nodes | `listen` | off |
 | Apply changes of the config file | — | always, within a minute. A few settings of the agent itself need a restart |
 | Close runs that were killed | — | always, at its start |
 
-The agent's indexing trusts size and time. Only `scan_strategy = "deep"` reads
-every local file again on a schedule.
+The agent's indexing trusts size and time. Only `full_index_every` reads every
+local file again on a schedule.
 
 After every successful sync by the agent or the command line, Squirrel also copies
 its index into a folder beside it, and to the destination if that is a disk or an
@@ -338,7 +333,7 @@ All settings are in one TOML file. Unknown ones are refused. Every value is in t
 | SFTP login | `host`, `port`, `user`, `password`, `key_file`, `known_hosts_file`, `host_key_algorithms` |
 | Packed layout | `pack_threshold`, `pack_size`, `zstd_level`, and on SFTP `hash_algo` (`md5`, `sha1`, `sha256` or `blake3`) |
 | Copies of the index | `enabled`, `dir`, `keep`, `cloud`, `cloud_keep` |
-| The agent | `listen`, `db`, `tls.cert`, `tls.key`, `auth.token`, `auth.peers`, `scan_interval`, `scan_strategy`, `verify_every`, `verify_warn_after` |
+| The agent | `listen`, `db`, `tls.cert`, `tls.key`, `auth.token`, `auth.peers`, `full_index_every`, `verify_every`, `verify_warn_after` |
 | Another node | `endpoint`, `auth.bearer`, `tls.cert_fingerprint`, `dedup_strategy`, `pull_durability_every` |
 
 Passwords and tokens can come from environment variables. `--config` or
@@ -392,7 +387,6 @@ lose without them.
 | `offload` | a place that can prove files, `restore`, `verify`, `tombstone` | — | files stay on this machine until you delete them yourself |
 | `restore` | a mirror, a packed destination or a node | `offload`, `recover` | you copy files back by hand |
 | `recover` | copies of the index at a destination, `restore` | — | after losing a machine, you rebuild with `db restore` and `restore` |
-| `audit` | index | the agent's regular full read | you run `index`, which does the same |
 | Agent | — | nodes that receive, every schedule | you run each command yourself, or from a scheduler |
 
 Next: the [quickstart](/squirrel/start/quickstart/), or

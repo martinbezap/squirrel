@@ -52,7 +52,7 @@ func TestSchedulerAnyScheduledWork(t *testing.T) {
 // TestScheduledWorkInConfig is the config-side half of the same gate, which
 // the CLI uses to refuse a do-nothing listener-less agent (F35). It must
 // agree with anyScheduledWork on every cadence — in particular a
-// receive-only machine (no volume cadence, no scan, no
+// receive-only machine (no volume cadence, no full index, no
 // listener) whose sole work is a peer pull_durability_every, or a
 // verify-only machine, since refusing either would keep exactly the nodes
 // F32/F33 exist to serve from ever starting.
@@ -66,7 +66,7 @@ func TestScheduledWorkInConfig(t *testing.T) {
 		{"nil config", nil, false},
 		{"no agent block", &config.Config{Volumes: idleVol}, false},
 		{"idle", &config.Config{Agent: &config.Agent{}, Volumes: idleVol}, false},
-		{"scan interval", &config.Config{Agent: &config.Agent{ScanInterval: time.Hour}}, true},
+		{"full index", &config.Config{Agent: &config.Agent{FullIndexEvery: time.Hour}}, true},
 		{"volume sync cadence", &config.Config{
 			Agent:   &config.Agent{},
 			Volumes: map[string]*config.Volume{"pics": {Name: "pics", SyncEvery: time.Hour}},
