@@ -65,7 +65,8 @@ func (c transportChecksums) stillThere(ctx context.Context, name string) (bool, 
 // computes.
 func (c transportChecksums) hash(ctx context.Context, name, recorded string) (map[string]string, error) {
 	local := readsBack(c.dest)
-	if recorded != "" && recorded != serverHashAlgo && !(local && recorded == store.ChecksumAlgoBlake3) {
+	answerable := recorded == "" || recorded == serverHashAlgo || (local && recorded == store.ChecksumAlgoBlake3)
+	if !answerable {
 		return nil, nil
 	}
 	if !local {
