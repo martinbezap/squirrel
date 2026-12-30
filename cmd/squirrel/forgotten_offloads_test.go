@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -382,16 +383,76 @@ func (m lostMachine) freeNewPhoto(t *testing.T) {
 // answering runs the whole-computer restore from other with one typed answer per question.
 func (m lostMachine) answering(t *testing.T, flags []string, answers ...string) string {
 	t.Helper()
+	return m.reading(t, &answerReader{answers: answers}, m.restoreFromOther(flags...))
+}
+
+// reading runs the command line with stdin and expects it to succeed.
+func (m lostMachine) reading(t *testing.T, stdin io.Reader, args []string) string {
+	t.Helper()
 	var out bytes.Buffer
 	root := newRootCmd()
 	root.SetOut(&out)
 	root.SetErr(&out)
-	root.SetIn(&answerReader{answers: answers})
-	root.SetArgs(m.restoreFromOther(flags...))
+	root.SetIn(stdin)
+	root.SetArgs(args)
 	if err := root.Execute(); err != nil {
-		t.Fatalf("restore --whole-computer %v: %v\n%s", flags, err, out.String())
+		t.Fatalf("%v: %v\n%s", args, err, out.String())
 	}
 	return out.String()
+}
+
+// TestWholeRestoreTakesPipedAnswersInTurn: a pipe delivers every line at once,
+// and each question takes its own.
+func TestWholeRestoreTakesPipedAnswersInTurn(t *testing.T) {
+	m := loseMachine(t, "docs", "photos")
+	restore := m.args("restore", "--whole-computer", "--from", "backup", "--execute")
+
+	short := m.reading(t, strings.NewReader("y\n"), restore)
+
+	wantContains(t, short, "no answer read", unfinishedRestoreWarning)
+	if _, err := os.Stat(m.path("docs")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("docs was restored without a yes (err=%v)", err)
+	}
+
+	wantContains(t, m.reading(t, strings.NewReader("y\ny\n"), restore), "restore complete")
+
+	m.checkRestored(t, "docs")
+	m.checkRestored(t, "photos")
+}
+
+// TestWholeRestoreTakesThreePipedAnswersInTurn: the question about forgotten
+// offloads comes between the two phases, and takes the second line.
+func TestWholeRestoreTakesThreePipedAnswersInTurn(t *testing.T) {
+	const edited = "docs alpha, edited"
+	for name, tc := range map[string]struct {
+		stdin, content string
+		keepsIndex     bool
+		said           []string
+	}{
+		"every answer":       {"y\ny\ny\n", "docs alpha", false, []string{"forgets these files? [y/N] ", "restore complete"}},
+		"none for phase 2":   {"y\ny\n", edited, false, []string{"no answer read", unfinishedRestoreWarning}},
+		"none for forgotten": {"y\n", edited, true, []string{"forgets these files? [y/N] \nno answer read"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := freedBeforeTheLoss(t, "mirror", `["backup", "other"]`, edited)
+			live, err := os.ReadFile(m.newDB)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			out := m.reading(t, strings.NewReader(tc.stdin), m.restoreFromOther())
+
+			wantContains(t, out, tc.said...)
+			freed := filepath.Join(m.path("docs"), "a.txt")
+			if got, err := os.ReadFile(freed); err != nil || string(got) != tc.content {
+				t.Errorf("%s = %q, %v; want %q", freed, got, err, tc.content)
+			}
+			now, err := os.ReadFile(m.newDB)
+			if err != nil || bytes.Equal(now, live) != tc.keepsIndex {
+				t.Errorf("index unchanged = %v, %v; want %v", bytes.Equal(now, live), err, tc.keepsIndex)
+			}
+		})
+	}
 }
 
 // TestWholeRestoreFromTheOtherDestinationAfterARestore: the freed file is on disk

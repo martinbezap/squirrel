@@ -68,6 +68,7 @@ func runWholeComputerRestore(cmd *cobra.Command, opts wholeComputerOptions) erro
 			"confirming each phase as it comes.\n")
 		return nil
 	}
+	cmd.SetIn(bufio.NewReader(cmd.InOrStdin()))
 	return executeWholeComputerRestore(cmd, cfg, plan, opts)
 }
 
@@ -496,9 +497,9 @@ func printRepairGuidance(out io.Writer, cfg *config.Config, plan wholeComputerPl
 	fmt.Fprintf(out, "  `squirrel config check` then confirms every pairing before the first sync.\n")
 }
 
-// confirmPhase asks once, on stderr-adjacent stdout, and treats anything
-// but an explicit yes as a stop. --yes answers for a rehearsed restore;
-// a non-interactive stdin without --yes is a refusal, not an implied yes.
+// confirmPhase asks once and treats anything but an explicit yes, a missing
+// answer included, as a stop. --yes answers for a rehearsed restore. The
+// questions of a run share one buffered reader, so piped answers take turns.
 func confirmPhase(cmd *cobra.Command, opts wholeComputerOptions, question string) bool {
 	out := cmd.OutOrStdout()
 	if opts.AssumeOK {
