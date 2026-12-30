@@ -163,8 +163,8 @@ index the folder meanwhile.
   deletes, the edit stays, or comes back, on all machines.
 - **Offloading isn't deleting.** [`offload`](/squirrel/guides/offloading/) frees one
   machine. The file stays on the others.
-- **A hub never deletes by itself.** A file you delete by hand on a machine that others
-  sync to comes back with the next sync of a machine that has it.
+- **On the hub, delete with [`squirrel delete`](#deleting-on-the-hub).** A file that
+  [vanishes from the hub](#a-file-that-vanishes-from-the-hub) in any other way comes back.
 - **Destinations keep everything.** A deletion reaches machines in `[nodes]` and never a
   backup. The hub's next backup also gets
   [its history](/squirrel/reference/on-disk-layout/#the-history-goes-to-the-backups), so
@@ -182,6 +182,36 @@ you deleted to get all of it back. A folder that still has files on the hub keep
 deleted ones away: the report counts them, and you name each one you want. The hub's
 `.squirrel-history` has the names. The
 [restore guide](/squirrel/guides/restore/#deleted-files-from-a-machine) has the rest.
+
+### Deleting on the hub
+
+```sh
+squirrel delete pictures cat.jpg 2019/holiday
+```
+
+[`squirrel delete`](/squirrel/reference/cli/#squirrel-delete) moves the files to the
+hub's history, and every other machine removes its copy with its next sync, as for a
+deletion made on a laptop. `--dry-run` lists them first. The command says how to get
+a file back: copy it from the history to its old place and index the folder.
+
+### A file that vanishes from the hub
+
+The hub is where the other machines get their files from, so a file that disappears
+there, as after `rm`, a slip in a file manager or a damaged disk, counts as lost. The
+next index run on the hub says so, and the next sync of a machine that has the file
+brings it back. Until that index run, nothing notices.
+
+`index` prints a warning, the [agent](/squirrel/guides/agent/) logs it as
+`index.files_lost`, and [`status`](/squirrel/reference/cli/#squirrel-status) and the
+[TUI](/squirrel/guides/tui/) show it in red with the first file and the number. The
+warning stays when the files are back, so that you still hear of it. Once you have
+seen it, end it with `squirrel verify clear-alarm <name of the hub>`. Later losses add
+to the number until you do.
+
+A file that you renamed or moved on the hub is no loss, as its content is still in the
+folder, so nothing warns. The next sync of a machine that has it brings the old name
+back all the same: to rename a file everywhere, rename it on a laptop. Every machine
+that receives syncs behaves like the hub here.
 
 ### Many deletions wait for you
 
@@ -265,7 +295,8 @@ run ends **partial** and names it, except for a file that is gone from the disk
 and whose indexed version the last successful sync to that machine carried: a
 warning counts those and names a few, and the run can end as a success. After
 a whole-computer restore or `db restore`, this exception waits for the next successful sync.
-Run `squirrel index <folder>` when you changed or deleted a file on purpose, and
+Run `squirrel index <folder>` when you changed or deleted a file on purpose (on a
+machine that others sync to, delete with `squirrel delete`), and
 `squirrel restore <folder> --from <machine> --in-place` when it should be there,
 with its path after it to bring back that file alone.
 A folder without its `.squirrel-volume` marker, or with another folder's, is

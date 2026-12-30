@@ -112,6 +112,7 @@ func listFetched(ctx context.Context, s *store.Store, vol *config.Volume, volID 
 		return
 	}
 	listed, err := index.Index(ctx, s, vol.Path, index.Options{Name: vol.Name, Shallow: true, Ignored: vol.Ignored})
+	rep.LossWarning = listed.LossWarning(vol.Name)
 	if err == nil && listed.Errors > 0 {
 		err = everyFileListed(ctx, s, volID, changed, listed)
 	}

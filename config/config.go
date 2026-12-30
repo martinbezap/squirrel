@@ -305,6 +305,9 @@ func (r *rawConfig) resolve(path string) (*Config, error) {
 		}
 		cfg.Nodes[name] = node
 	}
+	if _, clash := cfg.Destinations[cfg.NodeName]; clash {
+		return nil, fmt.Errorf("destinations.%s: name is this machine's node_name — the alarm about lost files has that name", cfg.NodeName)
+	}
 	for name, raw := range r.Volumes {
 		vol, err := resolveVolume(name, raw, cfg.Destinations, cfg.Nodes)
 		if err != nil {

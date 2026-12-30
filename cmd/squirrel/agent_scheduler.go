@@ -42,6 +42,8 @@ func buildSchedulerSyncRunner(live *config.Live, s *store.Store) agent.SyncRunne
 			Removed:    len(rep.Fetch.Removed),
 			Deleted:    len(rep.Deletions.Sent),
 			Incomplete: rep.WhyPartial(),
+
+			LossWarning: rep.LossWarning,
 		}
 	}
 }

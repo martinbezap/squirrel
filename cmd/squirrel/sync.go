@@ -123,6 +123,9 @@ func printSyncReport(w io.Writer, rep sync.Report, runErr error, reverse bool) {
 	for _, msg := range rep.Warnings {
 		fmt.Fprintf(w, "warning: %s\n", msg)
 	}
+	if rep.LossWarning != "" {
+		fmt.Fprintf(w, "warning: %s\n", rep.LossWarning)
+	}
 	for _, msg := range rep.NodePendingWarnings {
 		fmt.Fprintf(w, "warning: peer reports %s\n", msg)
 	}

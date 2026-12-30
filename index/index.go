@@ -55,6 +55,9 @@ type Report struct {
 	Modified  int
 	Unchanged int
 	Missing   int
+	// Lost names the files of those counted as Missing which count as lost
+	// (store.MarkLost), in a folder which other machines sync to.
+	Lost []string
 	// Errors is the count of per-file errors encountered during the walk.
 	Errors int
 	// ErrorList contains the actual errors. Callers (CLI, tests) decide how
@@ -112,6 +115,20 @@ type resultItem struct {
 	row  store.FileRow
 	kind changeKind
 	err  error
+}
+
+// LossWarning says which files of the volume the run found lost, empty where it
+// found none.
+func (r Report) LossWarning(volume string) string {
+	if len(r.Lost) == 0 {
+		return ""
+	}
+	more := ""
+	if len(r.Lost) > 1 {
+		more = fmt.Sprintf(" and %d more", len(r.Lost)-1)
+	}
+	return fmt.Sprintf("files of %s are gone from this disk without `squirrel delete`: %q%s. "+
+		"Each comes back with the next sync of a machine that has it, and `squirrel status` keeps the warning", volume, r.Lost[0], more)
 }
 
 // Index walks root, hashes regular files, and updates s. Paths are stored
@@ -621,12 +638,7 @@ func (i *indexer) finalizeMissing(report *Report) error {
 		return nil
 	}
 	if !i.opts.DryRun {
-		n, err := i.store.MarkMissing(i.ctx, i.volumeID, i.runID)
-		if err != nil {
-			return fmt.Errorf("mark missing: %w", err)
-		}
-		report.Missing = int(n)
-		return nil
+		return i.markGone(report)
 	}
 	present, err := i.store.ListPresentPathsUnder(i.ctx, i.volumeID)
 	if err != nil {
@@ -637,6 +649,26 @@ func (i *indexer) finalizeMissing(report *Report) error {
 			report.Missing++
 		}
 	}
+	return nil
+}
+
+// markGone marks the files which the walk did not find. In a folder which other
+// machines sync to, a vanished file can count as lost (store.MarkLost).
+func (i *indexer) markGone(report *Report) error {
+	lose, err := i.store.ReceivesSyncs(i.ctx, i.volumeID)
+	if err != nil {
+		return err
+	}
+	var n int64
+	if lose {
+		n, report.Lost, err = i.store.MarkLost(i.ctx, i.volumeID, i.runID)
+	} else {
+		n, err = i.store.MarkMissing(i.ctx, i.volumeID, i.runID)
+	}
+	if err != nil {
+		return fmt.Errorf("mark missing: %w", err)
+	}
+	report.Missing = int(n)
 	return nil
 }
 
@@ -731,7 +763,8 @@ func refuseStrangeFolder(ctx context.Context, s *store.Store, volumeID int64, ab
 	return fmt.Errorf("volume %q at %s has no %s marker and holds none of the %d file(s) indexed for it. "+
 		"If it lies on a disk of its own, mount that disk first. "+
 		"Otherwise bring the files back with `squirrel restore %s`, or, if the index came from another destination, with `squirrel restore --whole-computer --from <destination>`, naming this volume's own destination (move anything the folder holds elsewhere first). "+
-		"If you deleted them on purpose, restore, then delete the files again and keep %s",
+		"If you deleted them on purpose, restore, then delete the files again and keep %s; "+
+		"on a machine that others sync to, delete them with `squirrel delete`",
 		volumeName, absRoot, volmark.MarkerName, len(present), volumeName, volmark.MarkerName)
 }
 

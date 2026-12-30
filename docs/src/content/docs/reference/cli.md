@@ -25,6 +25,7 @@ squirrel verify  [<destination or machine>]
 squirrel verify clear-alarm <destination or machine>
 squirrel offload <volume> [path...]  [--older-than DUR] [--dry-run] [--per-file]
 squirrel tombstone <volume> [path...]
+squirrel delete  <volume> <path>...  [--dry-run]
 squirrel query   [<hash-or-path>]    [--history] [--duplicates] [--missing] [--from NODE]
 squirrel runs                        [--volume NAME] [--limit N] [--failed] [--changes]
 squirrel runs fail <id>
@@ -53,7 +54,7 @@ Commands split into two families ([UX principle 2](https://github.com/martinbeza
 any time and mutates nothing, as does `tombstone` without a path; **change** (`sync --init`, `offload`, `restore`
 (with `--whole-computer`, only with `--execute`), `destination reset`, `verify clear-alarm`,
 `db restore`, `agent cert`, `node pair`, `key new`, `key check`,
-`tombstone` with a path) is deliberate and typed by hand on purpose. `restore --whole-computer` without `--execute` belongs to the introspection half: it
+`tombstone` with a path, `delete`) is deliberate and typed by hand on purpose. `restore --whole-computer` without `--execute` belongs to the introspection half: it
 answers "what can be restored from here" and stops.
 
 [`verify`](#squirrel-verify) straddles the two on purpose, and is listed in
@@ -88,6 +89,9 @@ of its files is refused, and nothing is recorded as missing: see
 While a sync from another machine is being received into the volume, the command
 is refused: it exits non-zero, records no run and names the sync's run. See
 [indexing beside a sync](/squirrel/guides/indexing/#beside-a-sync-from-another-machine).
+On a machine that others sync to, the command warns about files that are
+[gone from its disk](/squirrel/guides/peer-sync/#a-file-that-vanishes-from-the-hub),
+and names the first.
 
 | Flag | Default | Meaning |
 |---|---|---|
@@ -310,6 +314,15 @@ A destination or machine with a standing
 volume names in `sync_to` or `offload_requires` has no row, so a line above the
 grid names it, since when, what was found and `squirrel verify <name>`,
 and holds the report at red on every scope.
+
+So does the line about
+[files that vanished from the hub](/squirrel/guides/peer-sync/#a-file-that-vanishes-from-the-hub),
+under this machine's name. It stays when the files are back, until
+[`verify clear-alarm`](#squirrel-verify-clear-alarm):
+
+```
+nas: files lost, first noticed 2h ago: gone from this disk without `squirrel delete`: "pictures/cat.jpg" and 2 more; each comes back with the next sync of a machine that has it. Once you have seen this: `squirrel verify clear-alarm nas`
+```
 
 The [agent](/squirrel/guides/agent/) applies a config edit itself, but part of
 one can need a restart — its listener, its credentials, its database. When it
@@ -546,6 +559,10 @@ accepts no loss of a file: a file without any copy stays amber in
 Where the alarm is about nothing but such files, their tombstones end it, and you
 don't need this command.
 
+With the name of this machine it ends the line about
+[files that vanished from the hub](/squirrel/guides/peer-sync/#a-file-that-vanishes-from-the-hub).
+Nothing else ends that one.
+
 ```
 $ squirrel verify clear-alarm usb
 usb: photos/2019/a.jpg is lost there
@@ -724,6 +741,45 @@ one of these ends it:
 
 A file whose tombstone has ended needs a new one once no copy is left again, and
 `status` is amber until then. A loss that a later check finds ends no tombstone.
+
+---
+
+## squirrel delete
+
+**Delete files from the hub, and with their next sync from every machine.**
+
+```
+squirrel delete <volume> <path>...
+```
+
+For the hub, a machine that others sync the volume to. Each path is relative to
+the volume and names a file, or a folder with everything below it; `"."` names
+all. Each file goes to `.squirrel-history/run-<id>/` in the folder, which keeps it
+for good, and its path is marked as deleted, as for a
+[deletion that a laptop sends](/squirrel/guides/peer-sync/#deleted-files). Every
+other machine removes its copy with its next sync, and keeps one that it has
+changed since. A folder that this leaves empty goes too.
+
+On a machine that is no hub the command refuses: delete files there as usual.
+
+A file that is not the one the index lists stays, and the command exits
+non-zero and says why, as it does for a path that names no listed file. A file
+that no index run has seen yet is not listed, so run `squirrel index <volume>`
+first. Files with an [ignored name](/squirrel/reference/configuration/#ignored-names) stay.
+
+```
+$ squirrel delete pictures cat.jpg
+deleted  cat.jpg
+1 file(s) of pictures deleted here. Every other machine removes its copy with its next sync, and keeps one that it has changed since.
+They are kept in the history of the folder, /srv/pictures/.squirrel-history. To get one back, copy it to its old place and index the folder, as in:
+  mkdir -p /srv/pictures && cp -pn /srv/pictures/.squirrel-history/run-12/cat.jpg /srv/pictures/cat.jpg && squirrel index pictures
+```
+
+The next sync of each machine then brings the file again.
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--dry-run` | `false` | List what would be deleted and change nothing. |
 
 ---
 

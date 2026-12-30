@@ -28,7 +28,7 @@ hub in the laptop's place.
 A **keeper** is a machine that has received files of the folder from another
 machine (`store.ListInboundRuns` is not empty for some peer). The hub and a
 machine that only receives are keepers. A keeper never unlinks a file for a
-sync and never proposes a deletion of its own.
+sync and never takes a file that vanished from it for a deletion.
 
 1. A sync **fetches** what the hub has, then **pushes** as today. The laptop
    makes every request, so the hub never has to reach it.
@@ -120,7 +120,8 @@ CREATE TABLE deleted_paths (
 One row, a **mark**, says: the file at `path` was deleted on purpose, and this
 machine had this content there. Every machine has the table.
 
-- A mark is written only by a deletion (3.1, 3.2, 3.5). A laptop writes it in the
+- A mark is written only by a deletion (3.1, 3.2, 3.5, and `squirrel delete`,
+  4.1). A laptop writes it in the
   transaction that takes the path's live row out. The hub writes it once the file is
   in its history. After a cut in between, the next deletion finds the content in the
   history and writes the mark then.
@@ -135,7 +136,7 @@ machine had this content there. Every machine has the table.
   that the content is gone (section 8).
 
 Why nothing existing serves. `missing` means "this machine's scan found the
-file gone". On a keeper that is a loss, and it must not spread. A path whose
+file gone". On a keeper that is never a deletion, and it must not spread. A path whose
 only rows are `superseded` looks the same after a deletion and after a
 replacement whose upload failed. A new value of `files.status` would need a
 rebuild of `files` and a review of every query that reads a status.
@@ -453,9 +454,23 @@ older version, and the hub would answer `kept` to that and bring the file back.
 Before a deletion is sent, its agreement is set to deleted. A file put back after a lost
 answer then counts as put back on purpose.
 
-A file that vanishes from a keeper is a loss. It shows as missing and comes
-back with the next sync from a machine that has it. To delete a file
-everywhere, delete it on a machine that is no keeper.
+A file that vanishes from a keeper comes back with the next sync from a
+machine that has it. Its row is `missing` after the keeper's next scan. Where
+its content is at no other present path of the folder, reserved folders aside,
+it counts as **lost**, and the scan says so: in the output of `index` or `sync`
+and in the agent's log. The same transaction raises a standing alarm under the
+keeper's own node name (`store.MarkLost`), which names the first lost file and
+counts the later ones. `status` and the TUI show it until `squirrel verify
+clear-alarm <node name>`; a file that came back does not end it. A file renamed
+or moved by hand on a keeper is no loss, though the old name comes back.
+A file with an ignored name counts for none.
+
+To delete a file everywhere, delete it on a machine that is no keeper, or run
+`squirrel delete <volume> <path>...` on the keeper. The command does to each
+named file what a laptop's deletion does (3.1): it checks the content, moves the
+file to the history and writes the mark, so the next sync of each machine
+removes its copy. It raises no alarm. It refuses on a machine that is no keeper,
+and is recorded as a `kind='audit'` run with a `delete` audit row.
 
 Deletions from before a path was agreed never spread. That covers every
 `missing` row from before this feature.
@@ -846,11 +861,11 @@ otherwise.
      less (estimate). Every received edit then costs the old file's size on
      every machine, and nothing frees it.
 
-2. **A file deleted on a keeper comes back.** Step 3 may not be merged before
-   this is answered.
+2. **A file deleted on a keeper comes back.** Answered: **a**, with the loss
+   reported and a command that deletes on the keeper.
    - **a.** As designed (4.1). A keeper cannot keep a copy of a file that is
      already gone from it, so the design calls it a loss. Deletions are made
-     on a machine that is no keeper.
+     on a machine that is no keeper, or with `squirrel delete`.
    - **b.** A keeper proposes deletions too. About 10 lines less (estimate).
      A broken disk on the hub then deletes files on every machine, and no
      machine keeps a copy for a hub that has none.
@@ -885,7 +900,10 @@ Decided:
   a normal sync ends `success` in one run.
 - Deletions wait above 20 files and a tenth of the folder, or above 20 files
   below an empty directory (4.3). The numbers are guesses.
-- A file that is gone for any reason other than `offload` counts as deleted.
+- A file that is gone for any reason other than `offload` counts as deleted, on a
+  machine that is no keeper. On a keeper it comes back, and counts as lost where
+  its content is nowhere else in the folder (4.1).
+- On a keeper, the content of a file matters more than its name (4.1).
 
 Known limits:
 
@@ -944,6 +962,10 @@ Known limits:
   deleted files come back from the machines that still have them.
 - A file in `.squirrel-conflicts` from before step 2 stays there; no command
   lists it by name (section 9).
+- A loss on a keeper is noticed by a scan, so one that a sync overwrites before
+  the next scan goes unreported.
+- A file that vanishes from a keeper while another file has the same content, as
+  any empty file among others, is no loss and raises no alarm.
 - Two hubs that push to each other still fail at `validateEntryOrigin`.
 - An offloaded file whose path was deleted or renamed elsewhere stays listed
   as offloaded, and `restore` brings it back from the hub's history. A new path with the same content is named in every report and
