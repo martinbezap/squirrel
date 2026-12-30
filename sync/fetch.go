@@ -252,7 +252,7 @@ func (f *nodeFetch) askFolders(paths []string) (syncproto.FilesResponse, error) 
 // compareIndexes forgets what the two machines agreed on where the index of one
 // went back to a time before their last sync.
 func (f *nodeFetch) compareIndexes(resp syncproto.FilesResponse) error {
-	known, err := f.store.SyncedWithPeer(f.ctx, f.peer(), resp.LastSharedRun)
+	known, err := f.store.PushedAs(f.ctx, f.peer(), resp.LastSentRun, resp.LastReceivedRun)
 	if err != nil {
 		return err
 	}
@@ -260,7 +260,7 @@ func (f *nodeFetch) compareIndexes(resp syncproto.FilesResponse) error {
 	if err != nil {
 		return err
 	}
-	if last <= resp.LastReceivedRun && (known || resp.LastSharedRun == 0) {
+	if last <= resp.LastReceivedRun && (resp.LastReceivedRun == 0 || known && resp.LastSentRun < f.report.RunID) {
 		return nil
 	}
 	f.report.Warnings = append(f.report.Warnings, fmt.Sprintf("the index of this machine or of %s is older than their last sync: "+

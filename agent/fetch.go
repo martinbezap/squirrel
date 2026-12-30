@@ -65,7 +65,7 @@ func (r *peerSyncRouter) handleFolders(w http.ResponseWriter, req *http.Request,
 	}
 	resp, err := r.describeFolders(req.Context(), volumeID, body.Folders)
 	if err == nil {
-		resp.LastSharedRun, resp.LastReceivedRun, err = r.lastRunsWith(req.Context(), volumeID, body.Node)
+		resp.LastReceivedRun, resp.LastSentRun, err = r.lastRunWith(req.Context(), volumeID, body.Node)
 	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -74,9 +74,9 @@ func (r *peerSyncRouter) handleFolders(w http.ResponseWriter, req *http.Request,
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// lastRunsWith is the asker's number of its last successful sync of the volume
-// with this machine, and this machine's of the last one it began.
-func (r *peerSyncRouter) lastRunsWith(ctx context.Context, volumeID int64, asker string) (shared, received int64, err error) {
+// lastRunWith is the last sync of the volume which this machine received from the
+// asker, by the number each of them gave it.
+func (r *peerSyncRouter) lastRunWith(ctx context.Context, volumeID int64, asker string) (received, sent int64, err error) {
 	node, err := r.srv.store.GetNodeByName(ctx, asker)
 	if store.IsNotFound(err) {
 		return 0, 0, nil
@@ -84,12 +84,7 @@ func (r *peerSyncRouter) lastRunsWith(ctx context.Context, volumeID int64, asker
 	if err != nil {
 		return 0, 0, fmt.Errorf("look up node %q: %w", asker, err)
 	}
-	state, err := r.srv.store.GetPeerSyncState(ctx, volumeID, node.ID)
-	if err != nil && !store.IsNotFound(err) {
-		return 0, 0, fmt.Errorf("look up the last sync of %q: %w", asker, err)
-	}
-	received, err = r.srv.store.LatestReceivedRun(ctx, store.Peer{NodeID: node.ID, VolumeID: volumeID})
-	return state.LastSharedRunID.Int64, received, err
+	return r.srv.store.LatestReceivedRun(ctx, store.Peer{NodeID: node.ID, VolumeID: volumeID})
 }
 
 func validateFolders(folders []syncproto.KnownFolder) error {

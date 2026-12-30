@@ -480,13 +480,11 @@ type FilesResponse struct {
 	Files   []FileEntry    `json:"files"`
 	Missing int64          `json:"missing"`
 	Folders []FolderDigest `json:"folders,omitempty"`
-	// LastSharedRun is the asker's number of its last successful sync of the
-	// volume with the receiver, and LastReceivedRun the receiver's number of the
-	// last one that began, however it ended. Both come with Folders and are zero
-	// where there is none. An asker that doesn't know the first, or knows a later
-	// one than the second, sees that an index went back in time.
-	LastSharedRun   int64 `json:"last_shared_run,omitempty"`
+	// LastReceivedRun is the last sync of the volume which the receiver got from the
+	// asker, by the receiver's number, and LastSentRun the same one by the asker's.
+	// An index which doesn't know it went back in time.
 	LastReceivedRun int64 `json:"last_received_run,omitempty"`
+	LastSentRun     int64 `json:"last_sent_run,omitempty"`
 }
 
 // FileEntry is one file of a FilesResponse.

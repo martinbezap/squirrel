@@ -154,30 +154,31 @@ func (s *Store) LatestPeerRun(ctx context.Context, peer Peer) (int64, error) {
 	return id, nil
 }
 
-// SyncedWithPeer reports whether this machine's run runID pushed the volume to
-// the peer.
-func (s *Store) SyncedWithPeer(ctx context.Context, peer Peer, runID int64) (bool, error) {
-	var synced bool
+// PushedAs reports whether this machine's run own pushed the volume to the peer,
+// as the run which the peer counts as theirs. A run whose answer was lost has no
+// number of the peer's.
+func (s *Store) PushedAs(ctx context.Context, peer Peer, own, theirs int64) (bool, error) {
+	var pushed bool
 	err := s.db.QueryRowContext(ctx, `
 		SELECT EXISTS (SELECT 1 FROM runs WHERE id = ? AND volume_id = ? AND peer_node_id = ?
-			AND kind = 'sync' AND shallow IS NOT NULL AND correlated_run_id IS NOT NULL)`,
-		runID, peer.VolumeID, peer.NodeID).Scan(&synced)
+			AND kind = 'sync' AND shallow IS NOT NULL AND COALESCE(correlated_run_id, ?4) = ?4)`,
+		own, peer.VolumeID, peer.NodeID, theirs).Scan(&pushed)
 	if err != nil {
-		return false, fmt.Errorf("look up the sync run %d: %w", runID, err)
+		return false, fmt.Errorf("look up the sync run %d: %w", own, err)
 	}
-	return synced, nil
+	return pushed, nil
 }
 
-// LatestReceivedRun returns this machine's last run which received a sync of the
-// volume from the peer, zero where there is none.
-func (s *Store) LatestReceivedRun(ctx context.Context, peer Peer) (int64, error) {
-	var id sql.NullInt64
-	err := s.db.QueryRowContext(ctx, `
-		SELECT MAX(id) FROM runs
-		WHERE volume_id = ? AND peer_node_id = ? AND kind = 'sync' AND shallow IS NULL`,
-		peer.VolumeID, peer.NodeID).Scan(&id)
-	if err != nil {
-		return 0, fmt.Errorf("last sync from the machine: %w", err)
+// LatestReceivedRun returns the last run of this machine which received a sync of
+// the volume from the peer, and the number the peer gave it. Both are zero where
+// there is none.
+func (s *Store) LatestReceivedRun(ctx context.Context, peer Peer) (own, theirs int64, err error) {
+	err = s.db.QueryRowContext(ctx, `
+		SELECT id, COALESCE(correlated_run_id, 0) FROM runs
+		WHERE volume_id = ? AND peer_node_id = ? AND kind = 'sync' AND shallow IS NULL
+		ORDER BY id DESC LIMIT 1`, peer.VolumeID, peer.NodeID).Scan(&own, &theirs)
+	if err != nil && !IsNotFound(err) {
+		return 0, 0, fmt.Errorf("last sync from the machine: %w", err)
 	}
-	return id.Int64, nil
+	return own, theirs, nil
 }

@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/index"
 	"github.com/mbertschler/squirrel/store"
@@ -93,7 +92,8 @@ func TestAnEditReplacesTheContentItWasMadeFrom(t *testing.T) {
 }
 
 // TestARestoredLaptopGetsTheLaterVersion: a laptop which came back from a backup
-// taken before the dropped sync takes the hub's version and keeps none of its own.
+// taken before the dropped sync replaces nothing, and its next sync brings the
+// hub's version.
 func TestARestoredLaptopGetsTheLaterVersion(t *testing.T) {
 	for name, indexRuns := range map[string]int{"with run ids below the dropped sync": 0, "with run ids past the dropped sync": 8} {
 		t.Run(name, func(t *testing.T) {
@@ -105,6 +105,12 @@ func TestARestoredLaptopGetsTheLaterVersion(t *testing.T) {
 			for range indexRuns {
 				p.indexLaptop(t)
 			}
+
+			rep, err := p.push()
+			if err != nil {
+				t.Fatal(err)
+			}
+			p.requireBehind(t, rep, secondVersion)
 
 			p.pushOK(t)
 

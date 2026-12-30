@@ -148,8 +148,8 @@ func TestSyncsWithAPeerAreToldApartByWhoPushed(t *testing.T) {
 	if id, err := f.LatestPeerRun(ctx, f.peer); err != nil || id != 0 {
 		t.Errorf("before a session = %d, %v", id, err)
 	}
-	if known, err := f.SyncedWithPeer(ctx, f.peer, f.run); err != nil || known {
-		t.Errorf("a run without a session counts: %v, %v", known, err)
+	if known, err := f.PushedAs(ctx, f.peer, f.run, 70); err != nil || !known {
+		t.Errorf("a run without an answer: %v, %v, want known", known, err)
 	}
 	if err := f.SetCorrelatedRunID(ctx, f.run, 70); err != nil {
 		t.Fatal(err)
@@ -157,10 +157,13 @@ func TestSyncsWithAPeerAreToldApartByWhoPushed(t *testing.T) {
 	if id, err := f.LatestPeerRun(ctx, f.peer); err != nil || id != 70 {
 		t.Errorf("the peer's run = %d, %v, want 70", id, err)
 	}
-	if known, err := f.SyncedWithPeer(ctx, f.peer, f.run); err != nil || !known {
+	if known, err := f.PushedAs(ctx, f.peer, f.run, 70); err != nil || !known {
 		t.Errorf("own run: %v, %v, want known", known, err)
 	}
-	if known, err := f.SyncedWithPeer(ctx, f.other, f.run); err != nil || known {
+	if known, err := f.PushedAs(ctx, f.peer, f.run, 71); err != nil || known {
+		t.Errorf("a run the peer counts under another number: %v, %v", known, err)
+	}
+	if known, err := f.PushedAs(ctx, f.other, f.run, 70); err != nil || known {
 		t.Errorf("a run to another machine counts: %v, %v", known, err)
 	}
 	if receives, err := f.ReceivesSyncs(ctx, f.peer.VolumeID); err != nil || receives {
@@ -173,11 +176,11 @@ func TestSyncsWithAPeerAreToldApartByWhoPushed(t *testing.T) {
 	if receives, err := f.ReceivesSyncs(ctx, f.peer.VolumeID); err != nil || !receives {
 		t.Errorf("a sync came in: receives = %v, %v", receives, err)
 	}
-	if id, err := f.LatestReceivedRun(ctx, f.other); err != nil || id != inbound {
-		t.Errorf("last received = %d, %v, want %d", id, err, inbound)
+	if own, theirs, err := f.LatestReceivedRun(ctx, f.other); err != nil || own != inbound || theirs != 5 {
+		t.Errorf("last received = %d as %d, %v, want %d as 5", own, theirs, err, inbound)
 	}
-	if id, err := f.LatestReceivedRun(ctx, f.peer); err != nil || id != 0 {
-		t.Errorf("last received from the hub = %d, %v, want none", id, err)
+	if own, theirs, err := f.LatestReceivedRun(ctx, f.peer); err != nil || own != 0 || theirs != 0 {
+		t.Errorf("last received from the hub = %d as %d, %v, want none", own, theirs, err)
 	}
 	if id, err := f.LatestPeerRun(ctx, f.other); err != nil || id != 0 {
 		t.Errorf("own session with vault = %d, %v, want none", id, err)
