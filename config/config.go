@@ -191,11 +191,6 @@ type Destination struct {
 	// only for LayoutPacked destinations, where it defaults to 128 MiB;
 	// zero on every other layout.
 	PackSize int64
-	// ZstdLevel is the klauspost/compress zstd compression level applied
-	// when writing packs (1=fastest .. 4=best). Meaningful only for
-	// LayoutPacked destinations, where it defaults to 3; zero on every
-	// other layout.
-	ZstdLevel int
 	// VerifyEvery is the agent-scheduler cadence for re-checking this
 	// destination's recorded objects and packs against their upload
 	// fingerprints, or a mirror's copies — the same pass as `squirrel
@@ -223,7 +218,7 @@ const (
 	// LayoutPacked bundles small files into immutable tar.zst packs (plus
 	// per-hash objects for large files) and a manifest segment per run, an
 	// append-only archive layout in which a local rename re-uploads nothing.
-	// Tuned by the pack_threshold, pack_size, and zstd_level knobs.
+	// Tuned by the pack_threshold and pack_size knobs.
 	LayoutPacked = "packed"
 )
 

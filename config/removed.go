@@ -12,10 +12,11 @@ import (
 // removedSettings maps each setting an older version had to the sentence that
 // refuses it. A "*" stands for the name of a destination or node.
 var removedSettings = map[string]string{
-	"backups.cloud":            "cloud is gone: every destination gets a copy of the index, so delete the line",
-	"backups.enabled":          "enabled is gone: a copy of the index is taken after every sync, so delete the line",
-	"nodes.*.dedup_strategy":   "dedup_strategy is gone: a node always copies a file it already has under another name, so delete the line",
-	"destinations.*.hash_algo": "hash_algo is gone: an sftp server checks encrypted files with sha256sum, so delete the line",
+	"backups.cloud":             "cloud is gone: every destination gets a copy of the index, so delete the line",
+	"backups.enabled":           "enabled is gone: a copy of the index is taken after every sync, so delete the line",
+	"nodes.*.dedup_strategy":    "dedup_strategy is gone: a node always copies a file it already has under another name, so delete the line",
+	"destinations.*.zstd_level": "zstd_level is gone: packs are always compressed at level 3, so delete the line",
+	"destinations.*.hash_algo":  "hash_algo is gone: an sftp server checks encrypted files with sha256sum, so delete the line",
 }
 
 // refuseRemovedDestinationKeys stops at the first removed setting of a

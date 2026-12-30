@@ -129,7 +129,7 @@ func resolveDestination(name string, raw map[string]any) (*Destination, error) {
 	return &Destination{
 		Name: name, Type: typ, Root: root, Layout: layout, Params: params,
 		Concurrency: concurrency, Encrypted: encrypted,
-		PackThreshold: pack.threshold, PackSize: pack.size, ZstdLevel: pack.zstdLevel,
+		PackThreshold: pack.threshold, PackSize: pack.size,
 		VerifyEvery: verifyEvery, VerifyWarnAfter: verifyWarnAfter,
 	}, nil
 }
@@ -264,28 +264,21 @@ func resolveLayout(raw map[string]any, typ string) (string, error) {
 const (
 	defaultPackThreshold = 32 << 20  // 32 MiB
 	defaultPackSize      = 128 << 20 // 128 MiB
-	defaultZstdLevel     = 3
-	// minZstdLevel/maxZstdLevel bound zstd_level to the range
-	// klauspost/compress exposes: 1 (fastest) .. 4 (best).
-	minZstdLevel = 1
-	maxZstdLevel = 4
 )
 
 // packKnobs carries the resolved pack-layout tuning for one destination.
 type packKnobs struct {
 	threshold int64
 	size      int64
-	zstdLevel int
 }
 
-// resolvePackKnobs validates the optional pack_threshold, pack_size, and
-// zstd_level keys. They tune only the packed layout, so on any other layout
-// a present key is an error; LayoutPacked destinations get the defaults when a key is
-// absent. Sizes are human strings like "32MiB"; zstd_level is an integer in
-// [minZstdLevel, maxZstdLevel].
+// resolvePackKnobs validates the optional pack_threshold and pack_size keys.
+// They tune only the packed layout, so on any other layout a present key is an
+// error; LayoutPacked destinations get the defaults when a key is absent. Sizes
+// are human strings like "32MiB".
 func resolvePackKnobs(raw map[string]any, layout string) (packKnobs, error) {
 	if layout != LayoutPacked {
-		for _, k := range []string{"pack_threshold", "pack_size", "zstd_level"} {
+		for _, k := range []string{"pack_threshold", "pack_size"} {
 			if _, ok := raw[k]; ok {
 				return packKnobs{}, fmt.Errorf("%s requires the %q layout", k, LayoutPacked)
 			}
@@ -300,11 +293,7 @@ func resolvePackKnobs(raw map[string]any, layout string) (packKnobs, error) {
 	if err != nil {
 		return packKnobs{}, err
 	}
-	level, err := optionalZstdLevel(raw, "zstd_level", defaultZstdLevel)
-	if err != nil {
-		return packKnobs{}, err
-	}
-	return packKnobs{threshold: threshold, size: size, zstdLevel: level}, nil
+	return packKnobs{threshold: threshold, size: size}, nil
 }
 
 // optionalSize parses a human size string (e.g. "32MiB") at key, returning
@@ -332,23 +321,6 @@ func optionalSize(raw map[string]any, key string, def int64) (int64, error) {
 	return int64(n), nil
 }
 
-// optionalZstdLevel parses the integer zstd_level at key, returning def when
-// the key is absent. The value must fall within [minZstdLevel, maxZstdLevel].
-func optionalZstdLevel(raw map[string]any, key string, def int) (int, error) {
-	v, ok := raw[key]
-	if !ok {
-		return def, nil
-	}
-	n, ok := v.(int64)
-	if !ok {
-		return 0, fmt.Errorf("%s must be an integer", key)
-	}
-	if n < minZstdLevel || n > maxZstdLevel {
-		return 0, fmt.Errorf("%s must be between %d and %d (klauspost zstd fastest..best), got %d", key, minZstdLevel, maxZstdLevel, n)
-	}
-	return int(n), nil
-}
-
 // universalDestKeys are the destination keys every type accepts, resolved
 // outside the per-type destSchema: squirrel's own concepts (type, root,
 // encrypted, layout) and the layout knobs, each validated by its own resolver
@@ -358,7 +330,7 @@ func optionalZstdLevel(raw map[string]any, key string, def int) (int, error) {
 var universalDestKeys = []string{
 	"type", "root", "encrypted", "layout",
 	"concurrency",
-	"pack_threshold", "pack_size", "zstd_level",
+	"pack_threshold", "pack_size",
 	"verify_every", "verify_warn_after",
 }
 

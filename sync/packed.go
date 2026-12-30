@@ -510,11 +510,10 @@ func (h *packedHandler) routeBySize(planned []store.PathDelta) (large, small []s
 // bounded regardless of corpus size. A push that fails keeps every pack it
 // recorded, and the next one sends the rest.
 func (h *packedHandler) uploadPacks(ctx context.Context, rep *Report, runID int64, small []store.PathDelta) error {
-	level := zstdEncoderLevel(h.dest.ZstdLevel)
 	var pending int
 	defer func() { h.art.warnUnfingerprinted(rep, PacksDirName, pending) }()
 	for i := 0; i < len(small); {
-		pack, next, err := h.buildOnePack(small, i, level)
+		pack, next, err := h.buildOnePack(small, i)
 		if err != nil {
 			return err
 		}
@@ -558,13 +557,13 @@ func (h *packedHandler) recordPack(ctx context.Context, runID int64, pack assemb
 // dest.PackSize band (or srcs is exhausted). It returns the staged pack and
 // the index of the next unpacked source. The caller uploads the pack and
 // removes its temp file (uploadPack does).
-func (h *packedHandler) buildOnePack(srcs []store.PathDelta, start int, level zstd.EncoderLevel) (assembledPack, int, error) {
+func (h *packedHandler) buildOnePack(srcs []store.PathDelta, start int) (assembledPack, int, error) {
 	tmp, err := os.CreateTemp("", "squirrel-pack-*")
 	if err != nil {
 		return assembledPack{}, 0, fmt.Errorf("stage pack: %w", err)
 	}
 	discard := func() { _ = tmp.Close(); _ = os.Remove(tmp.Name()) }
-	pw, err := newPackWriter(tmp, level)
+	pw, err := newPackWriter(tmp)
 	if err != nil {
 		discard()
 		return assembledPack{}, 0, err
@@ -640,20 +639,8 @@ func mapName(runID int64) string {
 	return path.Join(PacksDirName, packMapPrefix+strconv.FormatInt(runID, 10))
 }
 
-// zstdEncoderLevel maps the config's 1..4 zstd level onto klauspost's
-// fastest..best encoder levels (validated to this range at config load).
-func zstdEncoderLevel(level int) zstd.EncoderLevel {
-	switch level {
-	case 1:
-		return zstd.SpeedFastest
-	case 2:
-		return zstd.SpeedDefault
-	case 4:
-		return zstd.SpeedBestCompression
-	default:
-		return zstd.SpeedBetterCompression
-	}
-}
+// packCompression is how hard packs are compressed.
+const packCompression = zstd.SpeedBetterCompression
 
 // packSource is one content to add to a pack: its identity, indexed size,
 // and the local file the bytes are read from.
@@ -735,10 +722,10 @@ type packWriter struct {
 // bytes — and thus the pack key — are reproducible for a given input and
 // level: a retry that rebuilds a pack whose record is missing finds its
 // bytes already at their name.
-func newPackWriter(dst io.Writer, level zstd.EncoderLevel) (*packWriter, error) {
+func newPackWriter(dst io.Writer) (*packWriter, error) {
 	hasher := blake3.New()
 	ccount := &countWriter{w: io.MultiWriter(dst, hasher)}
-	zw, err := zstd.NewWriter(ccount, zstd.WithEncoderLevel(level), zstd.WithEncoderConcurrency(1))
+	zw, err := zstd.NewWriter(ccount, zstd.WithEncoderLevel(packCompression), zstd.WithEncoderConcurrency(1))
 	if err != nil {
 		return nil, fmt.Errorf("new zstd writer: %w", err)
 	}

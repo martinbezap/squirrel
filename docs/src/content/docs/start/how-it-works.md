@@ -263,8 +263,8 @@ open and browse. More: [mirror](/squirrel/layouts/mirror/).
 
 Large files are stored one by one under their fingerprint, small files bundled
 and compressed. A renamed file isn't sent again. Choose it for a server, for many
-small files, and wherever you want encryption. Three settings tune it:
-`pack_threshold`, `pack_size` and `zstd_level`. More:
+small files, and wherever you want encryption. Two settings tune it:
+`pack_threshold` and `pack_size`. More:
 [packed](/squirrel/layouts/packed/).
 
 ### Encryption
@@ -357,7 +357,7 @@ All settings are in one TOML file. Unknown ones are refused. Every value is in t
 | Any destination | `type`, `root` |
 | A disk or SFTP server | `layout`, `encrypted`, `concurrency`, `verify_every`, `verify_warn_after` |
 | SFTP login | `host`, `port`, `user`, `password`, `key_file`, `known_hosts_file`, `host_key_algorithms` |
-| Packed layout | `pack_threshold`, `pack_size`, `zstd_level` |
+| Packed layout | `pack_threshold`, `pack_size` |
 | Kopia | `password`, `verify_files_percent` |
 | Copies of the index | `dir`, `keep`, `cloud_keep` |
 | The agent | `listen`, `db`, `tls.cert`, `tls.key`, `auth.token`, `auth.peers`, `scan_interval`, `scan_strategy`, `verify_every`, `verify_warn_after` |

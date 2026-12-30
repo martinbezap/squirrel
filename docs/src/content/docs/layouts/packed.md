@@ -20,10 +20,10 @@ layout    = "packed"
 
 pack_threshold = "1MiB"   # smaller files are packed; this size and above land as objects
 pack_size      = "128MiB" # target size of one pack before it is closed
-zstd_level     = 3        # 1 fastest … 4 best
 ```
 
-Without them, `pack_threshold` is 32 MiB, `pack_size` 128 MiB and `zstd_level` 3.
+Without them, `pack_threshold` is 32 MiB and `pack_size` 128 MiB. Packs are
+compressed with zstd at level 3.
 
 With `pack_threshold = "1"` every non-empty file is stored as an object of its
 own.

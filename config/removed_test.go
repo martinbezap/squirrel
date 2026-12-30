@@ -20,6 +20,10 @@ var removedCases = map[string]struct{ body, want string }{
 		"[nodes.nas]\nendpoint = \"http://nas:8443\"\ndedup_strategy = \"copy\"\nauth = { bearer = \"t\" }\n",
 		"nodes.nas: dedup_strategy is gone",
 	},
+	"zstd_level": {
+		"[destinations.box]\ntype = \"local\"\nroot = \"/d\"\nlayout = \"packed\"\nzstd_level = 3\n",
+		"destinations.box: zstd_level is gone",
+	},
 	"hash_algo": {
 		"[destinations.box]\ntype = \"sftp\"\nhost = \"h\"\nuser = \"u\"\nroot = \"/d\"\nencrypted = true\nlayout = \"packed\"\nhash_algo = \"sha256\"\n",
 		"destinations.box: hash_algo is gone",
