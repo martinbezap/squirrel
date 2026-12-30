@@ -51,13 +51,16 @@ type mirrorWriter struct {
 	displacing []int64
 	movedAside int
 	// noServerHash is why an sftp server last gave no hash of a staged file,
-	// and unhashed counts the versions committed without one.
-	noServerHash error
-	unhashed     int
-	done         int
-	drifted      int
-	collided     int
-	stalled      bool
+	// and unhashed counts the versions committed without one. noHashCommand
+	// ends the hashing of single files, stalledHash all hashing.
+	noServerHash  error
+	unhashed      int
+	noHashCommand bool
+	stalledHash   bool
+	done          int
+	drifted       int
+	collided      int
+	stalled       bool
 }
 
 // execute confirms or writes every planned path, a batch at a time. A
@@ -385,7 +388,9 @@ type stagedVersion struct {
 	mtime time.Time
 	// sentSHA256 is the hex SHA-256 of the bytes sent to an sftp server,
 	// which its hash command has to give.
-	sentSHA256   string
+	sentSHA256 string
+	// disputed marks a staged file the batch command gave another hash for.
+	disputed     bool
 	algo         string
 	checksum     string
 	verifiedAtNs int64
@@ -433,7 +438,8 @@ func (w *mirrorWriter) stage(ctx context.Context, d store.PathDelta) (stagedVers
 }
 
 // readBackStaged confirms the staged bytes, flushed, are the content
-// squirrel sent, and records the fingerprint that earns.
+// squirrel sent, and records the fingerprint that earns: SHA-256 on sftp,
+// which the server's command computes too.
 func (w *mirrorWriter) readBackStaged(ctx context.Context, l *landing) error {
 	d := l.p.delta
 	sum, err := readBack(ctx, w.tr, l.staged.name)
@@ -443,15 +449,19 @@ func (w *mirrorWriter) readBackStaged(ctx context.Context, l *landing) error {
 	if !bytes.Equal(sum, d.Blake3) {
 		return fmt.Errorf("%w: staged %s hashes to %s, sent %s", errReadBackMismatch, d.Path, hex.EncodeToString(sum), hex.EncodeToString(d.Blake3))
 	}
-	w.fingerprint(&l.staged, store.ChecksumAlgoBlake3, hex.EncodeToString(sum))
+	if readsBack(w.h.dest) {
+		w.fingerprint(&l.staged, store.ChecksumAlgoBlake3, hex.EncodeToString(sum))
+	} else {
+		w.fingerprint(&l.staged, store.ChecksumAlgoSHA256, l.staged.sentSHA256)
+	}
 	return nil
 }
 
-// hashTogether has one command hash the batch's staged files, and fingerprints
-// those it gives the hash of the sent bytes for. Any other answer, or none,
-// leaves a file to hashStaged, which alone may fail it.
+// hashTogether has one command hash the batch's staged files, fingerprints
+// those it gives the hash of the sent bytes for, and marks those it gives
+// another hash for. A file without an answer is left to hashStaged.
 func (w *mirrorWriter) hashTogether(ctx context.Context, ls []*landing) {
-	if errors.Is(w.serverHashFailure(), errNoServerHash) {
+	if w.hashingStalled() {
 		return
 	}
 	names, size := make([]string, len(ls)), int64(0)
@@ -463,8 +473,12 @@ func (w *mirrorWriter) hashTogether(ctx context.Context, ls []*landing) {
 		w.giveUpHashing(err)
 	}
 	for _, l := range ls {
-		if sums[l.staged.name] == l.staged.sentSHA256 {
-			w.fingerprint(&l.staged, store.ChecksumAlgoSHA256, l.staged.sentSHA256)
+		switch sum, answered := sums[l.staged.name]; {
+		case !answered:
+		case sum == l.staged.sentSHA256:
+			w.fingerprint(&l.staged, store.ChecksumAlgoSHA256, sum)
+		default:
+			l.staged.disputed = true
 		}
 	}
 }
@@ -474,14 +488,24 @@ func (w *mirrorWriter) hashTogether(ctx context.Context, ls []*landing) {
 func (w *mirrorWriter) giveUpHashing(stalled error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.noServerHash = fmt.Errorf("%w: %w", errNoServerHash, stalled)
+	w.stalledHash, w.noServerHash = true, fmt.Errorf("%w: %w", errNoServerHash, stalled)
 }
 
-// hashStaged confirms the staged bytes by the server's hash of them. A server
-// that gives none leaves the version without a fingerprint, for `squirrel
-// verify` to prove.
+func (w *mirrorWriter) hashingStalled() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.stalledHash
+}
+
+// hashStaged confirms the staged bytes by the server's hash of them, and reads
+// them back where the batch command gave another one. A server that gives no
+// hash leaves the version without a fingerprint, for `squirrel verify` to
+// prove.
 func (w *mirrorWriter) hashStaged(ctx context.Context, l *landing) error {
-	if l.staged.checksum != "" || errors.Is(w.serverHashFailure(), errNoServerHash) {
+	if l.staged.disputed {
+		return w.readBackStaged(ctx, l)
+	}
+	if l.staged.checksum != "" || !w.singleHashes() {
 		return nil
 	}
 	cs, err := w.tr.ServerHash(ctx, l.staged.name)
@@ -492,9 +516,7 @@ func (w *mirrorWriter) hashStaged(ctx context.Context, l *landing) error {
 		w.giveUpHashing(err)
 		return nil
 	case err != nil:
-		w.mu.Lock()
-		w.noServerHash = err
-		w.mu.Unlock()
+		w.noteNoHash(err)
 		return nil
 	case cs.Value != l.staged.sentSHA256:
 		return fmt.Errorf("%w: the server hashes staged %s to %s, sent %s", errReadBackMismatch, l.p.delta.Path, cs.Value, l.staged.sentSHA256)
@@ -503,10 +525,21 @@ func (w *mirrorWriter) hashStaged(ctx context.Context, l *landing) error {
 	return nil
 }
 
-func (w *mirrorWriter) serverHashFailure() error {
+// noteNoHash records why a file got no hash. A server without a hash command
+// is asked about no further single file.
+func (w *mirrorWriter) noteNoHash(why error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.noServerHash
+	w.noServerHash = why
+	if errors.Is(why, errNoServerHash) && !errors.Is(why, errNameNotCarried) {
+		w.noHashCommand = true
+	}
+}
+
+func (w *mirrorWriter) singleHashes() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return !w.noHashCommand && !w.stalledHash
 }
 
 func (w *mirrorWriter) fingerprint(staged *stagedVersion, algo, checksum string) {

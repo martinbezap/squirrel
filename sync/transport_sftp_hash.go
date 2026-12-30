@@ -25,6 +25,10 @@ import (
 // not carry.
 var errNoServerHash = errors.New("the destination offers no hash of its own")
 
+// errNameNotCarried is errNoServerHash for one name, which the command line
+// may not carry. The server may well hash other files.
+var errNameNotCarried = fmt.Errorf("%w for this name", errNoServerHash)
+
 // serverHashCommands are the commands an sftp server runs for each
 // hash_algo squirrel's own transport supports.
 var serverHashCommands = map[string]string{
@@ -65,7 +69,7 @@ const maxHashOutput = 4 << 10
 // and '/' and name ends in a lowercase hex artifact name — never from a
 // mirror path, which is a user's file name. The command is probed once per
 // session, by hashing a known input; a server without it gets
-// errNoServerHash.
+// errNoServerHash, and a refused name errNameNotCarried.
 func (t *sftpTransport) ServerHash(ctx context.Context, name string) (remoteChecksum, error) {
 	if err := t.checkName(name); err != nil {
 		return remoteChecksum{}, err
@@ -92,14 +96,14 @@ func (t *sftpTransport) ServerHash(ctx context.Context, name string) (remoteChec
 }
 
 // hashTarget is the command-line argument naming name on the server, or
-// errNoServerHash when the command line may not carry it.
+// errNameNotCarried when the command line may not carry it.
 func (t *sftpTransport) hashTarget(name string) (string, error) {
 	if _, ok := serverHashCommands[t.hashAlgo]; !ok {
 		return "", fmt.Errorf("%w: no hash_algo names a command squirrel runs", errNoServerHash)
 	}
 	full := path.Join(t.root, name)
 	if !commandSafe.MatchString(full) || !isStagingKey(path.Base(name)) {
-		return "", fmt.Errorf("%w: %s holds characters squirrel never puts on a server command line", errNoServerHash, full)
+		return "", fmt.Errorf("%w: %s holds characters squirrel never puts on a server command line", errNameNotCarried, full)
 	}
 	return t.commandPath(name), nil
 }

@@ -555,11 +555,13 @@ that has none.
 
 A push computes the SHA-256 of the bytes it sends and records it as the copy's
 fingerprint when the server's `sha256sum` of the staged file agrees. It asks
-about a batch of staged files in one command, and about a file on its own where
-that gave no matching answer. A server that takes a hash command and answers
-nothing for ten minutes is asked for no further hash in that push: the files land
-without a fingerprint, and the push warns. A pass has the server hash every copy
-that has a fingerprint again:
+about a batch of staged files in one command. A file the command gives another
+hash for is downloaded before it gets its name, and only that read fails it,
+with the version there left in place. A file the command gives no answer for is
+asked about on its own, and another hash fails it then. A server that takes a
+hash command and answers nothing for ten minutes is asked for no further hash in
+that push: the files land without a fingerprint, and the push warns. A pass has
+the server hash every copy that has a fingerprint again:
 
 - It runs one fixed command, `xargs -0 sha256sum`, and sends the file names on
   its input, so no shell reads them. A name with a backslash or a line break is

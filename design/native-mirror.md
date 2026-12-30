@@ -829,11 +829,17 @@ for local mirrors, and for sftp mirrors since 2026-12-30.
   - The push computes SHA-256 beside BLAKE3 over the bytes it sends. After the
     batch's flush one command, `xargs -0 sha256sum`, is asked about all its
     staged files, and an answer equal to the SHA-256 sent records the
-    fingerprint and the time. Every other staged file, with another digest or
-    no answer, goes to `ServerHash`, which alone may fail a path: another hash
-    there fails it before it displaces or replaces anything. A server that
-    gives no hash leaves the row without a fingerprint; the push succeeds and
-    warns, and a verify pass proves the copy later.
+    fingerprint and the time.
+    - A staged file the command gives another digest for is read back, and the
+      read decides, as in a verify pass: the content sent earns the
+      fingerprint, and other bytes fail the path.
+    - A staged file without an answer goes to `ServerHash`, where another hash
+      fails the path.
+    - A failed path displaces and replaces nothing.
+    - A server that gives no hash leaves the row without a fingerprint; the
+      push succeeds and warns, and a verify pass proves the copy later. A
+      server without a hash command is asked about no further single file. A
+      name or root the command line may not carry costs only its own file.
   - A hash command that answers nothing for the stall limit counts as no hash,
     and the push asks for no further one. A stalled upload or flush fails the
     push.
@@ -996,7 +1002,7 @@ are read back. That also covers a server without `xargs` or `sha256sum`, one
 that runs nothing, and one whose answers are nonsense. A push needs no probe:
 the staged name holds the run's number and the path's key, so a stale copy
 elsewhere has no file under it, and another hash than that of the sent bytes
-fails the path.
+has the push read the staged file or fail the path.
 
 **The hash is computed over the staged file, the proof is about the final
 name.** Between the two lies the rename. The staged file sits under the run's

@@ -494,9 +494,9 @@ func (f *mirrorFixture) reachOverSFTPHashing(t *testing.T) {
 }
 
 // TestSFTPMirrorWrongHashAtPushReplacesNothing: a staged file the server hashes
-// differently fails its path before the version there moves.
+// differently, asked about alone, fails its path before the version there moves.
 func TestSFTPMirrorWrongHashAtPushReplacesNothing(t *testing.T) {
-	f, _ := serverMirror(t, hashingServer)
+	f, _ := serverMirror(t, serverNoXargs)
 	f.pushFiles(t, map[string]string{"a.txt": "v1"})
 	f.write(t, "a.txt", "v2")
 	f.index(t)
