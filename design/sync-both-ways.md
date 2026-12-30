@@ -288,7 +288,8 @@ of a mark. "—" is a combination that cannot occur.
   without it. `offload` frees none on a machine's word, also not where it trusts
   the last sync (`FailureStaysHere`), and `restore --from <machine>` leaves them
   out. It stays in the index and goes into backups. Folder
-  hashes contain it, so such a folder is listed at every sync.
+  hashes contain it, so such a folder is listed at every sync. The side files of
+  a database stay on their machine in the same way (3.6).
 
 ### 3.2 The laptop reads the hub's list (the fetch)
 
@@ -353,14 +354,16 @@ with `W'`. The fetch replaces and removes first, then takes.
 2. Take the folder lock, and stop if the index lists another version by now. Hash
    the file at the path. If it is not `A`, or the file is gone, stop
    and drop the staging file. The next scan lists what is there.
-3. Rename the old file to `.squirrel-history/run-<n>/<path>`. `<n>` is the
-   laptop's sync run, which begins before the fetch.
+3. Rename the old file to `.squirrel-history/run-<n>/<path>`, and its side
+   files after it (3.6). `<n>` is the laptop's sync run, which begins before the
+   fetch.
 4. Place `X` at the path without replacing (`renameNoReplace`).
 5. Record (3.2), and give `X` the permissions of the old file.
 6. On a keeper, stop here. Otherwise hash the history copy. If it is `A` and
    the hub answered in step 1 that it has `A`, unlink it and remove the folders
-   step 3 made. If not, it stays in history and the report says why. The folder
-   lock is held until here, so no scan lists the history copy.
+   step 3 made. If not, it stays in history and the report says why. So does a
+   database that a program may still have open (3.6). The folder lock is held
+   until here, so no scan lists a history copy that is unlinked.
 
 ### 3.4 Removing a deleted file on the laptop
 
@@ -370,10 +373,12 @@ with `W'`. The fetch replaces and removes first, then takes.
    failed transfers, and the sync ends `partial`.
 2. Hash the file at the path. If it is not `C`, or the file is gone, stop.
    The next scan lists what is there, and 3.2 applies again.
-3. Rename the file to `.squirrel-history/run-<n>/<path>`.
+3. Rename the file to `.squirrel-history/run-<n>/<path>`, and its side files
+   after it (3.6).
 4. Record the deletion (3.2), with `C`.
 5. On a keeper, stop here. Otherwise hash the history copy. If it is `C`,
-   unlink it. If not, it stays in history and the report names it.
+   unlink it. If not, it stays in history and the report names it. So does a
+   database that a program may still have open (3.6).
 6. Remove the folders that this left empty, as on the hub (3.1). The folder lock is
    held until here.
 
@@ -394,7 +399,8 @@ leaves a row that says present for a file that is gone. The next scan marks it
   hub may have no good copy of it, and `status` and `offload` read a success as the word
   that it has.
 - `conflict`: after the upload is verified, the laptop checks `kept_as` with
-  `restorablePath`, renames its own file to it, takes the old row out,
+  `restorablePath`, renames its own file to it, and its side files after it (3.6),
+  takes the old row out,
   deletes the agreement of the path and records `Y` as agreed at `kept_as`.
   The next fetch takes the hub's version as a new file. If the name is taken
   on the laptop, the file stays and the next sync repeats the answer. If it is
@@ -425,6 +431,162 @@ While a scan or an incoming sync holds the folder, the fetch waits up to five
 minutes. Then it stops, the report says so, and the push goes on.
 `--dry-run` lists what the fetch would take, replace and remove, and changes
 nothing.
+
+### 3.6 A database and its side files
+
+A program that works on a database `X` keeps its newest writes in files beside
+it. A sync that changes one of these files alone breaks the database for the
+next program that opens it (section 11, number 8).
+
+- **A side file** is a regular file named `X-wal`, `X-shm` or `X-journal` with
+  a file `X` beside it: a file `X` on the disk, or a live row at `X` in the
+  index of the machine that decides. A file with such a name and nothing beside
+  it is an ordinary file.
+- **Side files stay on their machine**, like `.DS_Store` (3.1): a sync between
+  machines neither sends, lists, compares, fetches nor removes one, proposes no
+  deletion of one, and a push counts as complete without them. `offload` frees
+  none on a machine's word, and `restore --from <machine>` leaves them out.
+  They stay in the index and go into backups. `syncproto.StaysHere` gets this
+  second case, and each of its callers passes what its machine has at `X`. The
+  hub leaves them out of its list as well, so a laptop that doesn't have `X`
+  yet takes none.
+- **They leave a path together.** Where a sync takes `X` from its path (3.3,
+  3.4, the last case of 3.5, and any later command that does), `setAside`
+  renames `X` first and then each side file, to the same names in the run's
+  history, so the old database still opens there. If a rename fails, what moved
+  goes back, `X` last. The rows of the side files leave the index in the
+  transaction that records `X`, without a mark: they are no deletions.
+- **Nothing is placed beside old side files.** Before a sync places a file at
+  `X`, by a take or a replace, it moves each side file that lies beside `X` to
+  the run's history and takes its row out. This also clears what a killed sync
+  left: `X` gone and its side files still there. A new database beside an old
+  `-wal` file is the one state that must never exist, and no order of the
+  steps makes it.
+- **They get a new name together.** Where a sync gives `X` another name (3.5),
+  it renames `X` first and then each side file to that name with its ending.
+  After a kill in between, the side files that were left go to the history at
+  the next sync, by the rule above, and stay there.
+- **A database that a program may still have open is never unlinked.** When
+  `X` was set aside with a `-wal` or a `-journal` file that isn't empty, all
+  of them stay in the history, and the report says where. Only the program
+  knows what such a file holds, and the hub has never read it. Without one,
+  `X` is unlinked as in 3.3 and 3.4, with its `-shm` and its empty side files.
+- **`X` is still replaced while an unsent `-wal` lies beside it.** What decides
+  is the content of `X` alone (3.3, step 2). The old database with its `-wal`
+  is kept whole on this machine, so nothing is lost, and the hub gets no file
+  that belongs to another database.
+
+What this costs: what a program holds in its `-wal` reaches another machine
+only once the program has written it into the database, at a checkpoint or
+when it closes. The hub needs nothing new. Side files that reached it before
+this rule lie there unlisted.
+
+About 120 lines of code and 220 of tests (guessed). Tests: a side file is
+neither sent, listed, fetched nor proposed as a deletion while its database is
+there, and `X-wal` without `X` travels as any file; a replace and a removal
+move the three side files after `X`, and their rows leave without a mark; a
+kill after `X` moved, then a sync: the new `X` has no side file beside it; a
+take at a path with an old `-wal` beside it; a conflict renames the side files
+with the database; a database with a `-wal` that isn't empty stays in the
+history, and one with only `-shm` is unlinked; a failed rename puts all back.
+One test with a real database in `-wal` mode (`modernc.org/sqlite`, which the
+index uses): a connection stays open on one machine, an edit of the database
+arrives there with a sync, the connection writes a row and closes. Afterwards
+the database at the path passes `PRAGMA integrity_check` with the other
+machine's rows, and the one in the history passes it with the late row.
+
+### 3.7 The old file waits a day
+
+**Planned. It is built when the maintainer has agreed to the disk space it
+costs.** 3.6 is built before it and stands without it.
+
+A program can keep a file open that a sync replaces or removes. What it writes
+afterwards goes into a file without a name, and is lost when the program
+closes (section 11, number 9). So a machine that is no keeper no longer unlinks
+at once.
+
+- **Setting aside is all that 3.3, 3.4 and 3.5 do.** Step 6 of 3.3 and step 5
+  of 3.4 go, and so does the question of step 1 in 3.3. The question of step 1
+  in 3.4 stays: it decides whether the file leaves its name.
+- **A waiting file** is a file below `.squirrel-history/` on a machine that is
+  no keeper. Nothing new is stored for it: the scan at the end of the sync
+  (3.5), which a removal now causes too, lists it there as present, with its
+  content, size and time. That row is the **last look**. The scan reads each
+  such file once, as the unlink does today.
+- **Each sync to a machine settles the waiting files** before it fetches
+  (`settleWaiting`), under the folder lock, one file at a time. A file is due
+  when its row was first listed at least 24 hours ago (the start of the run in
+  `first_seen_run_id`), the file still has the row's size and time, and its bytes hash to the row's content. A file that
+  isn't due waits for the next look. A dry run changes nothing and counts them.
+- **A late version comes back.** The file was set aside by run `<n>` at
+  `<path>`, as its place in the history says, and the row of `<path>` that run
+  `<n>` took out has the content it had then. When the file is due with other
+  content, a program wrote into it. It moves back into the folder, to its old
+  name when that is free, as after a deletion, and otherwise to the first free
+  conflict name of section 5, with this machine's name and the day run `<n>`
+  began. The next scan lists it, and it reaches the hub like any new file. At
+  a marked path that is a file put back on purpose (2.3), so an edit wins over
+  the deletion. Both are the same in every mode of a folder.
+  `conflictName` moves to `syncproto` for this.
+- **An unchanged file is removed once the hub has read it again.** The sync
+  asks the hub of this sync whether it has the file's content, with `read`
+  (2.1). On "held" or "at another path" it unlinks the file, takes its row out
+  and removes the folders this left empty. On any other answer, and on none,
+  the file waits. So a laptop removes nothing that the hub hasn't read, and the
+  hub reads the bytes that are removed, not those of a day before.
+- **A database settles with its side files (3.6).** It is due when each of
+  them is. It is a late version when the database has other content, or when a
+  side file was listed with other content after its first look. Then all come
+  back, side files first and the database last, under names that still belong
+  together: `cat (edited on ben, 30 December).db` and
+  `cat (edited on ben, 30 December).db-wal`. A kill in between is finished by
+  the next sync, which finds the same name. Unchanged, a `-shm` and an empty
+  side file are unlinked with their database. A database with a `-wal` or
+  `-journal` that isn't empty stays: nothing can tell what it holds.
+
+What the user sees:
+
+- The sync report says for each file "kept in `.squirrel-history` for a day"
+  where it says "replaced" or "deleted here" today, and gives the bytes kept.
+  `Fetch.Kept` and "the old file stays at" go: every old file stays.
+- `status` has one line per folder, from the present rows below
+  `.squirrel-history/`: how many files wait, their bytes, and how many were
+  listed more than a day ago, which a sync would have settled if it could. So
+  a machine whose next sync never comes still names them. A local `index` lists
+  them and settles none: that needs the hub.
+- The guide says that a deletion or an edit from elsewhere frees no space on
+  this machine before the first sync a day later, and that the folder
+  `.squirrel-history` may be emptied by hand.
+
+What can't go wrong:
+
+- **An index that went back or was made anew** has no row for the file. The
+  next scan lists it, and the day starts again. It can still be removed, since
+  that needs only the hub's answer, but never comes back by itself: the row
+  that says what it was is gone.
+- **A sync killed after a rename** leaves a file in the history that no row
+  lists. The next scan lists it.
+- **A history that a person emptied** leaves rows without files. The next scan
+  marks them missing, and nothing is proposed, because nothing below a
+  reserved folder is ever agreed.
+- **A laptop that becomes a hub** settles nothing from then on. Its waiting
+  files are history like any other, and go to its backups (section 12,
+  number 3).
+- **Two hubs.** A file that one of them lacks waits until a sync to the other.
+
+About 170 lines of code, 70 lines less in `sync/fetch_replace.go`, and 260
+lines of tests (guessed). Tests: a file stays after a replace, a removal and a
+dropped conflict; it is unlinked by the first sync a day later and by none
+before; the hub is asked with `read` and a "not held" keeps the file; a file
+whose size or time changed waits for the next look; a late version comes back
+beside a replaced file and at the name of a deleted one, and reaches the hub;
+a keeper settles nothing; with an index made anew a file that the hub has is
+still removed, and none comes back;
+a killed sync; an emptied history; the lines of the report and of `status`.
+One test keeps a file open for appending through a sync that replaces it,
+writes a line, closes, and finds the line on the hub two syncs later. One test
+does the same with the `-wal` database of 3.6 and finds the pair with the late
+row under its new names.
 
 ## 4. Deletions
 
@@ -817,6 +979,20 @@ the hub's agent on `127.0.0.1`.
    folder, as a fetch would place it, then scanned and pushed: the hub answers
    already correct and makes no conflict.
 
+8. A program on one machine has a database in `-wal` mode open. An edit of the
+   database arrives from another machine and is placed beside the old `-wal`
+   file. The program saves without an error. Whoever opens the database next
+   gets "database disk image is malformed", and the following syncs carry the
+   broken file to every machine. In a trial of 24 cases with plain renames, a
+   database that moves away alone was malformed or silently replaced by old
+   content in 6 of 6 cases with `-wal`, and lost rows in one with the default
+   journal. A database that moves together with its side files was whole in all
+   12, and the pair still opened under a new name with the late row in it.
+9. A program has `log.txt` open for appending. An edit arrives from another
+   machine and the sync ends `success`. The program writes one more line and
+   closes without an error. The line is in no file afterwards. The same
+   happens after a deletion.
+
 Not tried: two syncs at the same moment, an index installed from a snapshot,
 and a sync that is cut off. Those claims are from the code.
 
@@ -915,7 +1091,18 @@ Known limits:
 - A file that vanished from a machine before the two ever agreed on it stays away from
   that machine, also after another one sent it.
 - A sync that is killed between steps 3 and 5 of 3.4 leaves the file in the
-  `.squirrel-history` of that machine, and nothing removes it there.
+  `.squirrel-history` of that machine, and nothing removes it there before 3.7.
+- What a program writes into a file after a sync replaced or removed it is lost
+  until 3.7 is built. With 3.7, a program that is idle for more than a day and
+  writes then still loses it.
+- A database that a program writes to while a sync reads it can arrive as an
+  older or an unfinished state, and what the program holds in its side files
+  doesn't travel (3.6). The first sync after the program closed sends the
+  whole database.
+- A database that was set aside with a `-wal` or `-journal` file that isn't
+  empty stays in the `.squirrel-history` of its machine for good (3.6).
+- A file named like a side file of a file beside it, such as `trip-journal`
+  beside `trip`, stays on its machine (3.6).
 - Emptying the hub's `.squirrel-history` by hand ends every mark, and the
   deleted files come back from the machines that still have them.
 - A file in `.squirrel-conflicts` from before step 2 stays there; no command
