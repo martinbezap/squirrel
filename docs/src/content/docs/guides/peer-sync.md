@@ -163,7 +163,7 @@ everything else syncs:
   share, or
 - more than 20 files of one folder that is still there and has nothing left in it.
 
-The sync ends **partial** and says so, and [`status`](/squirrel/reference/cli/#squirrel-status)
+The report of the sync says so, and [`status`](/squirrel/reference/cli/#squirrel-status)
 is amber. Put the files back, or confirm:
 
 ```sh

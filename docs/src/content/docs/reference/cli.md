@@ -138,7 +138,7 @@ needs a look:
 | `deleted on <machine>: <n>` | Files you deleted here that are now in that machine's history, and their paths. |
 | `not deleted on <machine>: <path>` | The file there is another version, or that machine could not keep it. It stays there, and the next sync brings it here. |
 | `<path> was deleted on another machine` | This machine had sent a file that was deleted elsewhere. The run ends `partial`, and the next sync removes it here. |
-| `<n> file(s) are gone from this machine and wait` | [Many deletions](/squirrel/guides/peer-sync/#many-deletions-wait-for-you) wait until you confirm them or put the files back. The run ends `partial`. |
+| `<n> file(s) are gone from this machine and wait` | [Many deletions](/squirrel/guides/peer-sync/#many-deletions-wait-for-you) wait until you confirm them or put the files back. It changes no status of the run, and `squirrel status` is amber. |
 | `would fetch <path>`, `would replace <path>`, `would remove <path>`, `would delete <path>` | With `--dry-run`: what the sync would bring, remove here and delete on the other machine. |
 
 It names up to 100 files of each kind.
