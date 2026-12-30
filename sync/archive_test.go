@@ -264,6 +264,7 @@ func TestAnArchiveNamesWhatTheNextSyncBringsBack(t *testing.T) {
 	laptop.sync(t, Options{})
 	laptop.index(t)
 	requireChanges(t, laptop, deletions.Changes{Heard: true})
+	laptop.requireNothing(t, "cat.db-journal")
 }
 
 // TestAMachineWhichHasNotHeardTheModeNamesEveryChange, of a mutable folder too.
@@ -295,6 +296,7 @@ func TestAnEditedDatabaseInAnArchiveWaitsForItsProgram(t *testing.T) {
 	for _, row := range []string{"second", "third"} {
 		program.Run("insert into r values('"+row+"')", "pragma wal_checkpoint(truncate)")
 		laptop.index(t)
+		requireChanges(t, laptop, deletions.Changes{Heard: true})
 
 		rep := laptop.sync(t, Options{})
 
