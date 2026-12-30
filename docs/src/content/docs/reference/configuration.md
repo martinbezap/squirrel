@@ -133,7 +133,7 @@ A peer that runs its own agent. See [Peer sync](/squirrel/guides/peer-sync/).
 | `auth.bearer` | yes | Bearer token this node presents to the peer. |
 | `tls.cert_fingerprint` | no | `sha256:<hex>` pin for the peer's self-signed cert. |
 | `dedup_strategy` | no | `copy` (default) or `off`. |
-| `pull_durability_every` | no | Cadence for the agent to pull this peer's durability vectors (the same merge as [`squirrel peer-sync pull-durability`](/squirrel/guides/peer-sync/)), so that what `status` shows about the peer's destinations has its own clock. Lets a **receive-only** node (one this machine never syncs *to*) keep that current unattended. The agent never rewinds a watermark. Off when absent. |
+| `pull_durability_every` | no | Cadence for the agent to [ask this peer what its destinations hold](/squirrel/guides/peer-sync/#what-the-other-machine-holds), so that what `status` shows about the peer's destinations has its own clock. Lets a **receive-only** node (one this machine never syncs *to*) keep that current unattended. The agent never rewinds a watermark. Off when absent. |
 
 ### One address, one trust anchor
 

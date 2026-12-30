@@ -167,6 +167,12 @@ with what to do instead.
   [`full_index_every`](/squirrel/guides/indexing/#reading-every-file-on-a-schedule)
   reads every file on a schedule, and `index_every` on a folder looks for changes
   by size and time. The index keeps the old audit runs.
+- **`squirrel peer-sync history`** and **`peer-sync pull-durability`**.
+  [`squirrel runs`](/squirrel/reference/cli/#squirrel-runs) lists every sync with
+  its time and result. The agent asks other machines what they hold by itself,
+  after each sync to them and every `pull_durability_every`. Nothing lowers a
+  record any more, so `--allow-rewind` has no replacement: it never counted for
+  `offload`.
 - **Kopia destinations** (`type = "kopia"`). Take the destination out, also
   from `sync_to` and `offload_requires`, and run Kopia yourself:
   [Kopia](#kopia).

@@ -58,8 +58,8 @@ that checks everything and finds every file of the volume fingerprinted.
 removes that time from every record in the index it installs, and so does
 `squirrel db restore`, so renew them before you offload.
 
-What a peer reports about its destinations arrives with the
-[peer durability pull](/squirrel/guides/peer-sync/#pull-durability), shows in
+What a peer reports about its destinations arrives after a sync to it and on
+[its own cadence](/squirrel/guides/peer-sync/#what-the-other-machine-holds), shows in
 [`squirrel status`](/squirrel/reference/cli/#squirrel-status), and frees
 nothing. A target this machine has never synced the volume to refuses every
 file, and `status` shows it amber. Sync the volume there from this machine, or

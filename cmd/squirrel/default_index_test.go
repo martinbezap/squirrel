@@ -87,8 +87,6 @@ func TestNamedConfigWithoutDBIsRefused(t *testing.T) {
 		{"conflicts", "resolve", "docs", "a.txt"},
 		{"destination", "reset", "disk"},
 		{"key", "check"},
-		{"peer-sync", "history", "docs", "peer"},
-		{"peer-sync", "pull-durability", "docs", "peer"},
 		{"agent"},
 		{"db", "backup"},
 		{"db", "check"},

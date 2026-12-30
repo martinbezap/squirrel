@@ -181,7 +181,6 @@ the volumes. *Only you can start it.*
 | `tombstone <volume>` | Which offloaded files have no proven copy? |
 | `volumes` | Which volumes does the index know? |
 | `conflicts` | Which files were edited on two machines at once? |
-| `peer-sync history` | How far had each sync with a node come, and when? |
 | `config check` | Is the config file valid, and do its folders exist? |
 | `version` | Which build is this? |
 
@@ -203,7 +202,6 @@ the volumes. *Only you can start it.*
 | `agent` | Run the background process |
 | `agent cert` | Make the certificate for an agent that other machines connect to. `--force` replaces one |
 | `node pair` | Print the matching settings for two machines, for you to paste. Three flags fill in the addresses and the certificate |
-| `peer-sync pull-durability` | Ask a node what its destinations hold, for `status`. `--allow-rewind` accepts an older answer |
 | `db backup`, `db check`, `db restore`, `db schema` | Copy, test, replace or describe the index by hand. `db check` also compares each folder's hash with the files below it. `--to` and `--keep` say where a copy goes and how many stay. `db restore` refuses while another process has the index open, and `--force` accepts a copy that forgets offloaded files |
 | `tui` | Open the terminal interface |
 | `completion` | Print the completion script for your shell |

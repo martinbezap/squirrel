@@ -91,9 +91,8 @@ func verifyRunStatus(rep sync.RemoteVerifyReport, err error) string {
 
 // buildSchedulerDurabilityPuller returns the closure the scheduler invokes to
 // pull one peer's durability vectors for a volume (F33). It runs
-// sync.PullDurability — the same metadata-only merge the CLI and the
-// post-sync pull share — with allowRewind always false (the agent never
-// escalates), and wraps it in a kind='audit' run so the refresh appears in
+// sync.PullDurability — the same metadata-only merge as the post-sync
+// pull — and wraps it in a kind='audit' run so the refresh appears in
 // `squirrel runs`.
 func buildSchedulerDurabilityPuller(live *config.Live, s *store.Store) agent.DurabilityPuller {
 	return func(ctx context.Context, vol *config.Volume, peerName string) agent.DurabilityPullReport {
@@ -105,7 +104,7 @@ func buildSchedulerDurabilityPuller(live *config.Live, s *store.Store) agent.Dur
 		if err != nil {
 			return agent.DurabilityPullReport{Status: store.RunStatusFailed, Err: err}
 		}
-		rep, pullErr := sync.PullDurability(ctx, s, vol, node, false)
+		rep, pullErr := sync.PullDurability(ctx, s, vol, node)
 		return finishDurabilityPullRun(ctx, s, runID, vol.Name, peerName, rep, pullErr)
 	}
 }

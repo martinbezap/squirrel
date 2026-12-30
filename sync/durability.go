@@ -31,8 +31,7 @@ type DurabilityPullReport struct {
 }
 
 // DurabilityRewind is one component the pull refused because the peer
-// reported a value below the locally recorded one. The local value
-// stays; re-running with the allow-rewind opt-in accepts the peer's.
+// reported a value below the locally recorded one. The local value stays.
 type DurabilityRewind struct {
 	Destination string
 	OriginNode  string
@@ -51,17 +50,16 @@ func (r DurabilityRewind) String() string {
 // namespace, so a component about a destination only the peer can see
 // lands as locally cached evidence that status shows offline; the offload
 // gate reads this node's own records alone. The merge is metadata-only and
-// monotonic: each component routes through the watermark store, refused
-// rewinds are reported on the result (not applied), and allowRewind is the
-// explicit recovery override.
+// monotonic: each component routes through the watermark store, and refused
+// rewinds are reported on the result (not applied).
 //
 // A destination that bears this node's own name is left out. So are the
 // components of a destination this node has a successful whole-volume push
 // to, which come from this node's own pushes and verify passes alone.
 //
-// The standalone `peer-sync pull-durability` command and the automatic
-// post-close pull share this implementation.
-func PullDurability(ctx context.Context, s *store.Store, vol *config.Volume, node *config.Node, allowRewind bool) (DurabilityPullReport, error) {
+// The agent's scheduled pull and the automatic post-close pull share this
+// implementation.
+func PullDurability(ctx context.Context, s *store.Store, vol *config.Volume, node *config.Node) (DurabilityPullReport, error) {
 	v, err := s.GetVolumeByName(ctx, vol.Name)
 	if err != nil {
 		if store.IsNotFound(err) {
@@ -69,12 +67,12 @@ func PullDurability(ctx context.Context, s *store.Store, vol *config.Volume, nod
 		}
 		return DurabilityPullReport{}, fmt.Errorf("lookup volume %q: %w", vol.Name, err)
 	}
-	return pullDurability(ctx, s, newNodeClient(node), vol.Name, v.ID, node.Name, allowRewind)
+	return pullDurability(ctx, s, newNodeClient(node), vol.Name, v.ID, node.Name)
 }
 
 // pullDurability is the transport-injected body of PullDurability,
 // shared with the node-sync driver (which already holds a client).
-func pullDurability(ctx context.Context, s *store.Store, client *nodeClient, volumeName string, volumeID int64, peerName string, allowRewind bool) (DurabilityPullReport, error) {
+func pullDurability(ctx context.Context, s *store.Store, client *nodeClient, volumeName string, volumeID int64, peerName string) (DurabilityPullReport, error) {
 	rep := DurabilityPullReport{Volume: volumeName, Peer: peerName}
 	resp, err := client.durability(ctx, syncproto.DurabilityRequest{Volume: volumeName})
 	if err != nil {
@@ -128,7 +126,7 @@ func pullDurability(ctx context.Context, s *store.Store, client *nodeClient, vol
 		if err != nil {
 			return rep, err
 		}
-		err = s.UpsertDestinationRunIDPulled(ctx, volumeID, c.Destination, nodeID, c.OriginRun, relayedMethod(c), sourceNode.ID, c.VerifiedAtNs, allowRewind)
+		err = s.UpsertDestinationRunIDPulled(ctx, volumeID, c.Destination, nodeID, c.OriginRun, relayedMethod(c), sourceNode.ID, c.VerifiedAtNs, false)
 		var rewind *store.DestinationRewindError
 		if errors.As(err, &rewind) {
 			rep.Rewinds = append(rep.Rewinds, DurabilityRewind{

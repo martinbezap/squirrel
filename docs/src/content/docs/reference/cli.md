@@ -39,8 +39,6 @@ squirrel key check
 squirrel config check
 squirrel node pair <peer>            [--local-endpoint URL] [--peer-endpoint URL]
                                      [--peer-fingerprint sha256:HEX]
-squirrel peer-sync history <volume> <peer>
-squirrel peer-sync pull-durability <volume> <peer> [--allow-rewind]
 squirrel db backup                   [--to PATH] [--keep N]
 squirrel db check
 squirrel db restore <snapshot>       [--force]
@@ -53,7 +51,7 @@ squirrel version
 
 Commands split into two families ([UX principle 2](https://github.com/martinbezap/squirrel/blob/main/design/ux-principles.md)):
 **introspection** (`status`, `runs`, `query`, `volumes`, `conflicts`,
-`config check`, `peer-sync history`, `db schema`, `db check`, `tui`) is safe at
+`config check`, `db schema`, `db check`, `tui`) is safe at
 any time and mutates nothing, as does `tombstone` without a path; **change** (`sync --init`, `offload`, `restore`,
 `recover --execute`, `destination reset`, `conflicts resolve`, `verify clear-alarm`,
 `db restore`, `agent cert`, `node pair`, `key new`, `key check`,
@@ -1164,42 +1162,6 @@ they match by construction.
 
 It **emits** config; it never edits a file. Paste each half into the machine it
 names.
-
----
-
-## squirrel peer-sync
-
-**Inspect node-sync state and exchange peer metadata.**
-
-On its own it prints help. See [Peer sync](/squirrel/guides/peer-sync/).
-
-### squirrel peer-sync history
-
-**List the watermark transition log for a (volume, peer) pair.**
-
-```
-squirrel peer-sync history <volume> <peer>
-```
-
-Two positionals: volume then peer (a node name). Output oldest-first, columns
-`AT` and `LAST_SHARED_RUN_ID`. No flags.
-
-### squirrel peer-sync pull-durability
-
-**Fetch a peer's destination durability vectors for a volume into the local index.**
-
-```
-squirrel peer-sync pull-durability <volume> <peer>
-```
-
-Two positionals: volume then peer (a node name from config). What it fetches
-shows in [`status`](#squirrel-status) and frees nothing. For a target this
-machine has a completed whole-volume sync to, the pull takes no vector
-component: this machine's own evidence stands.
-
-| Flag | Default | Meaning |
-|---|---|---|
-| `--allow-rewind` | `false` | Accept peer components below what an earlier pull recorded (recovery override). |
 
 ---
 

@@ -161,7 +161,7 @@ func (p *peerWord) resetAndPush(t *testing.T) {
 
 func (p *peerWord) lapPulls(t *testing.T) {
 	t.Helper()
-	if _, err := PullDurability(context.Background(), p.lap, p.lapVol, p.nasNode, false); err != nil {
+	if _, err := PullDurability(context.Background(), p.lap, p.lapVol, p.nasNode); err != nil {
 		t.Fatalf("PullDurability: %v", err)
 	}
 }

@@ -68,9 +68,8 @@ type VerifyRunReport struct {
 
 // DurabilityPuller is the function shape the scheduler delegates one
 // (volume, peer) durability pull to (F33). It runs the same metadata-only
-// merge as `squirrel peer-sync pull-durability` — never rewinding a
-// watermark, because the agent does not escalate — and records a
-// kind='audit' run. Counts ride along for the finished log line.
+// merge as the post-sync pull — never rewinding a watermark — and records
+// a kind='audit' run. Counts ride along for the finished log line.
 type DurabilityPuller func(ctx context.Context, vol *config.Volume, peerName string) DurabilityPullReport
 
 // DurabilityPullReport is the DurabilityPuller result surfaced to the

@@ -53,7 +53,6 @@ func newRootCmd() *cobra.Command {
 	root.AddCommand(newAgentCmd())
 	root.AddCommand(newVerifyCmd())
 	root.AddCommand(newConflictsCmd())
-	root.AddCommand(newPeerSyncCmd())
 	root.AddCommand(newTUICmd())
 	root.AddCommand(newDBCmd())
 	root.AddCommand(newConfigCmd())
@@ -64,6 +63,7 @@ func newRootCmd() *cobra.Command {
 	root.AddCommand(newVersionCmd())
 	root.AddCommand(removedCmd("audit"))
 	root.AddCommand(removedCmd("hooks"))
+	root.AddCommand(removedPeerSyncCmd())
 	return root
 }
 
