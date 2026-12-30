@@ -206,7 +206,7 @@ func overlapToNode(t *testing.T) (*overlap, string) {
 	}
 	second := openStoreWithName(t, filepath.Join(root, "nas2.db"), "nas2")
 	node := serveNode(t, "nas2", second, &config.Config{
-		Volumes: map[string]*config.Volume{"pics": {Name: "pics", Path: dir}},
+		Volumes: map[string]*config.Volume{"pics": {Name: "pics", Path: dir, Mode: mutable}},
 	})
 	o := setupOverlap(t, "nas2", func(t *testing.T, o *overlap) {
 		rep, err := SyncNode(context.Background(), o.lap, o.lapVol, node, Options{})

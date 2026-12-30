@@ -39,10 +39,27 @@ func (f *nodeFetch) decide(file peerFile) (fetchAction, store.FileRow, error) {
 		return what, store.FileRow{}, err
 	}
 	here := rows[live]
-	if here.Status == store.StatusMissing && f.keeper && agreed.Blake3 != nil {
-		return fetchNew, here, nil
+	if here.Status == store.StatusMissing && agreed.Blake3 != nil {
+		back, err := f.comesBack(file.rel, agreed.Blake3)
+		if err != nil || back {
+			return fetchNew, here, err
+		}
 	}
 	return decideListed(here, rows, agreed, file), here, nil
+}
+
+// comesBack reports whether an agreed file which is gone from here is fetched
+// again: on a keeper, and in an archive unless another path has its content, as
+// after a rename.
+func (f *nodeFetch) comesBack(rel string, agreed []byte) (bool, error) {
+	if f.keeper {
+		return true, nil
+	}
+	if !f.mode.Archived(rel) {
+		return false, nil
+	}
+	moved, err := f.store.HasPresentContent(f.ctx, f.volID, agreed)
+	return !moved, err
 }
 
 // decideDeleted decides for a path without a file here. Where one was deleted, the

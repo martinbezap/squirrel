@@ -12,7 +12,7 @@ squirrel peer-sync
 ```
 
 Peer sync brings the new files, edits and deletions of another squirrel node here, and
-sends it this machine's. That node counts for
+sends it this machine's, as far as the folder's [mode](#archive-and-mutable-folders) lets them. That node counts for
 [offload](/squirrel/guides/offloading/) as a target of its own.
 [`squirrel verify <node>`](/squirrel/guides/verification/#a-machine-lost-an-offloaded-file)
 asks that node later whether it still holds the files you offloaded because it had
@@ -39,7 +39,7 @@ mode          = "archive"
 mutable_names = ["*.xmp", "catalog.lrcat"]  # optional, only in an archive
 ```
 
-- `mode = "archive"`: a file stays until `squirrel delete`.
+- `mode = "archive"`: a file stays until [`squirrel delete`](#deleted-files).
 - `mode = "mutable"`: edits and deletions travel to every machine.
 - `mutable_names`: the files of an archive with these names are mutable all the same,
   such as the side files which a photo program rewrites. A pattern is compared with the
@@ -175,8 +175,15 @@ comes back here. Delete such a file on another machine, or
 
 ## Deleted files
 
-Delete a file on one laptop, in any program, and it is deleted on your other machines
-too. The next index run and sync on the laptop tell the hub, which moves its file to
+In an **archive**, a file that you delete by hand on a laptop comes back with the next
+index run and sync, and no other machine loses it. To delete there,
+[run `squirrel delete` on the hub](#deleting-on-the-hub). A renamed or moved file loses
+its old name on every machine, as in a mutable folder, because its content is still in
+the folder. Squirrel tells a move by the content alone: delete one of two files with the
+same content, such as two empty files, and its name goes everywhere.
+
+In a **mutable** folder, delete a file on one laptop, in any program, and it is deleted
+on your other machines too. The next index run and sync on the laptop tell the hub, which moves its file to
 `.squirrel-history/run-<id>/` and keeps it there for good. Each other machine removes its
 file with its next sync. A renamed or moved file is deleted at its old name and arrives
 at the new one. A folder that this leaves empty goes too, unless anything is in it, also a
@@ -193,7 +200,8 @@ index the folder meanwhile.
   deletes, the edit stays, or comes back, on all machines.
 - **Offloading isn't deleting.** [`offload`](/squirrel/guides/offloading/) frees one
   machine. The file stays on the others.
-- **On the hub, delete with [`squirrel delete`](#deleting-on-the-hub).** A file that
+- **On the hub, delete with [`squirrel delete`](#deleting-on-the-hub),** in both
+  modes. A file that
   [vanishes from the hub](#a-file-that-vanishes-from-the-hub) in any other way comes back.
 - **Destinations keep everything.** A deletion reaches machines in `[nodes]` and never a
   backup. The hub's next backup also gets
@@ -245,6 +253,8 @@ that receives syncs behaves like the hub here.
 
 ### Many deletions wait for you
 
+In an archive none wait: no vanished file is deleted elsewhere there.
+
 A disk that isn't there looks like many deleted files. So these deletions wait, while
 everything else syncs:
 
@@ -286,6 +296,9 @@ readable, and the next sync removes the file here.
 
 ### What to know
 
+- In an archive, the files of a card or disk mounted inside the folder that is away
+  count as vanished, and the sync downloads them into its mount folder. The card hides
+  them again when it is back. Keep such a card outside the folder.
 - A card or disk mounted inside the folder, with 20 files or fewer, counts as deleted when
   it is away. So does a larger one with fewer than a tenth of the files whose mount folder
   is gone too. The other machines remove those files, and the hub's history keeps them.

@@ -54,7 +54,7 @@ func (d *nodeSyncDriver) collectDeletions() ([]syncproto.DeletedFile, error) {
 	if d.agreesOnNothing {
 		return nil, nil
 	}
-	found, err := deletions.Find(d.ctx, d.store, d.vol.Path, d.peer(), d.opts.ConfirmDeletions)
+	found, err := deletions.Find(d.ctx, d.store, d.vol.Path, d.peer(), d.mode, d.opts.ConfirmDeletions)
 	if err != nil {
 		return nil, err
 	}

@@ -1437,6 +1437,10 @@ Known limits:
   its database gets one more copy with each sync that finds it changed.
 - A program's folder whose files share no name can't be mutable inside an
   archive. It needs a folder of its own.
+- A disk mounted inside an archive and away leaves its files missing, and the next
+  sync takes them into its mount folder.
+- A vanished file whose content this machine offloaded under another path stays
+  away, as any such take does, and the report says so.
 - Where the hub's history copy of an original is damaged, a laptop keeps the
   original and its syncs end `partial` until a full scan on the hub.
 - A machine that receives the folder from two hubs can take a version that

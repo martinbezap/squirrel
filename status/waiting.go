@@ -21,6 +21,10 @@ type WaitingDeletions struct {
 // waitingDeletions looks for them at every machine which the volume syncs to.
 func waitingDeletions(ctx context.Context, s *store.Store, cfg *config.Config, vol *config.Volume, volID int64) (map[string]WaitingDeletions, error) {
 	waiting := map[string]WaitingDeletions{}
+	modes, err := s.PeerModes(ctx, volID)
+	if err != nil {
+		return nil, err
+	}
 	for _, name := range vol.SyncTo {
 		if cfg.Nodes[name] == nil {
 			continue
@@ -32,7 +36,11 @@ func waitingDeletions(ctx context.Context, s *store.Store, cfg *config.Config, v
 		if err != nil {
 			return nil, fmt.Errorf("look up machine %q: %w", name, err)
 		}
-		found, err := deletions.Find(ctx, s, vol.Path, store.Peer{NodeID: node.ID, VolumeID: volID}, false)
+		mode, heard := modes[name]
+		if !heard {
+			mode = vol.Mode
+		}
+		found, err := deletions.Find(ctx, s, vol.Path, store.Peer{NodeID: node.ID, VolumeID: volID}, mode, false)
 		if err != nil {
 			return nil, fmt.Errorf("look for deletions that wait: %w", err)
 		}

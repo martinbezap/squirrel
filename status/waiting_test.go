@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/mbertschler/squirrel/index"
+	"github.com/mbertschler/squirrel/pathselect"
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -35,6 +36,9 @@ func emptied(t *testing.T, machines ...string) presence {
 	}
 	for _, name := range machines {
 		peer := store.Peer{NodeID: p.node(name).Int64, VolumeID: p.vol.ID}
+		if err := p.s.SetPeerMode(ctx, peer, pathselect.Mode{Name: pathselect.ModeMutable}); err != nil {
+			t.Fatal(err)
+		}
 		for rel, row := range rows {
 			if err := p.s.Agree(ctx, peer, []store.AgreedFile{{Path: rel, Blake3: row.Blake3}}); err != nil {
 				t.Fatal(err)

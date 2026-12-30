@@ -278,7 +278,9 @@ This is the largest part of Squirrel, because it brings its own tasks:
 - `offload` asks the other machine right before it deletes, and `verify` asks it
   again later.
 
-**New files, edits and deletions reach every machine.** A sync to a hub first brings the
+**New files, edits and deletions reach every machine,** as far as each folder's
+[mode](/squirrel/guides/peer-sync/#archive-and-mutable-folders) lets them: an archive keeps
+every file until `squirrel delete`. A sync to a hub first brings the
 hub's, then sends this machine's. So all machines that sync a volume with one
 hub end up with the same files. An old copy never replaces a newer edit. The hub keeps
 [each deleted file](/squirrel/guides/peer-sync/#deleted-files) in its history, and its
@@ -320,7 +322,7 @@ All settings are in one TOML file. Unknown ones are refused. Every value is in t
 | Group | Settings |
 |---|---|
 | This machine | `db`, `node_name` |
-| A volume | `path`, `sync_to`, `sync_every`, `index_every`, `offload_requires`, `offload_max_evidence_age` |
+| A volume | `path`, `sync_to`, `mode`, `mutable_names`, `sync_every`, `index_every`, `offload_requires`, `offload_max_evidence_age` |
 | Any destination | `type`, `root` |
 | A disk or SFTP server | `format`, `concurrency`, `verify_every`, `verify_warn_after` |
 | SFTP login | `host`, `port`, `user`, `password`, `key_file`, `known_hosts_file`, `host_key_algorithms` |
@@ -338,7 +340,7 @@ password or key file, an SFTP login uses your running `ssh-agent`.
 No setting turns these off.
 
 - **A deletion loses nothing.** A sync never deletes at a destination. It passes your
-  deletions on to other machines, and the hub keeps each file. `offload` frees only this
+  deletions in a mutable folder on to other machines, and the hub keeps each file. `offload` frees only this
   machine, and only by hand.
 - **Old versions stay.** A replaced file moves to `.squirrel-history/` on a
   mirror and stays in place in an encrypted destination. A restore moves what it

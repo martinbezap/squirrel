@@ -3,7 +3,9 @@ package deletions
 import (
 	"context"
 	"fmt"
+	"slices"
 
+	"github.com/mbertschler/squirrel/pathselect"
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -31,14 +33,17 @@ func Sentence(volume string, n int, why string) string {
 }
 
 // Find looks for the files of the volume in root which this machine and the peer
-// both had and which were deleted here. A machine that others sync to finds none:
-// a file which leaves it is lost. With confirmed, none of them waits.
-func Find(ctx context.Context, s *store.Store, root string, peer store.Peer, confirmed bool) (Found, error) {
+// both had and whose deletion travels: those which were deleted here and are
+// mutable by mode, the peer's mode of the volume, or which were moved. A machine
+// that others sync to finds none: a file which leaves it is lost. With confirmed,
+// none of them waits.
+func Find(ctx context.Context, s *store.Store, root string, peer store.Peer, mode pathselect.Mode, confirmed bool) (Found, error) {
 	receives, err := s.ReceivesSyncs(ctx, peer.VolumeID)
 	if err != nil || receives {
 		return Found{}, err
 	}
 	gone, err := s.ListGone(ctx, peer)
+	gone = slices.DeleteFunc(gone, func(g store.GoneFile) bool { return !g.Moved && !mode.Mutable(g.Path) })
 	if err != nil || len(gone) == 0 {
 		return Found{}, err
 	}

@@ -49,8 +49,9 @@ retention policy.**
 
 ## Freeing space is not a deletion
 
-When you delete a file, squirrel deletes it on your
-[other machines](/squirrel/guides/peer-sync/#deleted-files) too. The hub keeps it in its
+When you delete a file in a mutable folder, squirrel deletes it on your
+[other machines](/squirrel/guides/peer-sync/#deleted-files) too. A folder in archive mode
+brings it back instead, until you run `squirrel delete`. The hub keeps it in its
 history, and a sync never deletes at a destination. Freeing space is separate: an
 offloaded file stays everywhere else. That separation is what makes
 [`squirrel offload`](/squirrel/guides/offloading/) safe rather than frightening

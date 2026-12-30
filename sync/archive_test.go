@@ -1,0 +1,121 @@
+package sync
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"os"
+	"slices"
+	"testing"
+
+	"github.com/mbertschler/squirrel/agent"
+)
+
+// archivePair is pair with a hub whose folder is an archive.
+func archivePair(t *testing.T) (*fleet, *machine, *machine) {
+	t.Helper()
+	f, laptop, desktop := pair(t)
+	f.hub.vol.Mode = archive
+	return f, laptop, desktop
+}
+
+func TestAnArchiveBringsAVanishedFileBack(t *testing.T) {
+	f, laptop, desktop := archivePair(t)
+	want := map[string]string{"plan.txt": "plan"}
+	for i := range 30 {
+		rel := fmt.Sprintf("trip/%02d.jpg", i)
+		laptop.write(t, rel, rel)
+		want[rel] = rel
+	}
+	laptop.syncs(t)
+	desktop.syncs(t)
+	for rel := range want {
+		laptop.remove(t, rel)
+	}
+
+	rep := laptop.syncs(t)
+
+	if len(rep.Fetch.Taken) != len(want) || len(rep.Deletions.Sent)+len(rep.Deletions.Waiting) != 0 {
+		t.Errorf("took %d files, sent %q and %q waiting; want %d taken", len(rep.Fetch.Taken), rep.Deletions.Sent, rep.Deletions.Waiting, len(want))
+	}
+	laptop.requireFiles(t, want)
+	f.settled(t, want, laptop, desktop)
+}
+
+func TestARenameInAnArchiveLosesTheOldNameEverywhere(t *testing.T) {
+	f, laptop, desktop := archivePair(t)
+	laptop.write(t, "cat.jpg", "a cat")
+	laptop.syncs(t)
+	desktop.syncs(t)
+	if err := os.Rename(laptop.path("cat.jpg"), laptop.path("kitten.jpg")); err != nil {
+		t.Fatal(err)
+	}
+
+	if rep := laptop.syncs(t); !slices.Equal(rep.Deletions.Sent, []string{"cat.jpg"}) || len(rep.Fetch.Taken) != 0 {
+		t.Errorf("sent %q and took %q, want cat.jpg sent", rep.Deletions.Sent, rep.Fetch.Taken)
+	}
+	desktop.syncs(t)
+
+	requireEverywhere(t, map[string]string{"kitten.jpg": "a cat", "plan.txt": "plan"}, f.hub, laptop, desktop)
+}
+
+// TestAMutableNameInAnArchiveIsDeletedEverywhere, beside a file which comes back.
+func TestAMutableNameInAnArchiveIsDeletedEverywhere(t *testing.T) {
+	f, laptop, desktop := archivePair(t)
+	f.hub.vol.Mode.MutableNames = []string{"*.xmp"}
+	laptop.write(t, "cat.xmp", "rating 3")
+	laptop.syncs(t)
+	desktop.syncs(t)
+	laptop.remove(t, "cat.xmp")
+	laptop.remove(t, "plan.txt")
+
+	laptop.syncs(t)
+	desktop.syncs(t)
+
+	requireEverywhere(t, map[string]string{"plan.txt": "plan"}, f.hub, laptop, desktop)
+}
+
+// TestADeletionOnTheHubPassesThroughALaptopToASecondArchive.
+func TestADeletionOnTheHubPassesThroughALaptopToASecondArchive(t *testing.T) {
+	f, laptop, desktop := archivePair(t)
+	further := newFleetOf(t, "further")
+	further.hub.vol.Mode = archive
+	onFurther := *laptop
+	onFurther.fleet = further
+	onFurther.syncs(t)
+	if _, err := agent.Delete(context.Background(), f.hub.store, f.hub.vol, agent.DeleteOptions{Paths: []string{"plan.txt"}, Operator: "test"}); err != nil {
+		t.Fatal(err)
+	}
+
+	laptop.syncs(t)
+	onFurther.syncs(t)
+
+	requireEverywhere(t, map[string]string{}, f.hub, further.hub, laptop)
+	further.hub.requireInHistory(t, "plan.txt", "plan")
+	f.settled(t, map[string]string{}, laptop, desktop)
+}
+
+// TestAnIndexRunInAnArchiveMovesNoFile, on a laptop or on the hub.
+func TestAnIndexRunInAnArchiveMovesNoFile(t *testing.T) {
+	f, laptop, _ := archivePair(t)
+	laptop.write(t, "cat.jpg", "a cat")
+	laptop.syncs(t)
+	for name, m := range map[string]*machine{"laptop": laptop, "hub": f.hub} {
+		m.index(t)
+		m.write(t, "plan.txt", "another plan")
+		m.remove(t, "cat.jpg")
+		before := m.files(t)
+
+		m.index(t)
+
+		if got := m.files(t); !maps.Equal(got, before) {
+			t.Errorf("%s: the index run left %q, want %q", name, got, before)
+		}
+		for rel, status := range map[string]string{"cat.jpg": "missing", "plan.txt": "present"} {
+			row, err := m.store.GetByPath(context.Background(), m.volumeID(t), rel)
+			if err != nil || row.Status != status {
+				t.Errorf("%s: %s is %q (%v), want %q", name, rel, row.Status, err, status)
+			}
+		}
+	}
+}
