@@ -27,8 +27,10 @@ func TestAPackedDestinationInTheClearFreesNothingUnderAFormat(t *testing.T) {
 			stored, files := readTree(t, box), readTree(t, filepath.Join(root, "pics"))
 
 			wantContains(t, runCLI(t, "--config", config, "offload", "pics", "."), "offloaded=0 not_durable=3")
-			runCLIExpectErr(t, "--config", config, "sync")
-			runCLIExpectErr(t, "--config", config, "sync", "--init")
+			for _, sync := range [][]string{{"sync"}, {"sync", "--init"}} {
+				out, _ := runCLIExpectErr(t, append([]string{"--config", config}, sync...)...)
+				wantContains(t, out, "status=refused")
+			}
 
 			for _, trust := range []string{"--dangerously-trust-last-sync=false", "--dangerously-trust-last-sync"} {
 				wantContains(t, runCLI(t, "--config", config, "offload", "pics", ".", trust), "offloaded=0 not_durable=3")
