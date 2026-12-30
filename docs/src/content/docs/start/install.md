@@ -10,7 +10,7 @@ go install github.com/mbertschler/squirrel/cmd/squirrel@latest
 ```
 
 Without a Go toolchain, download a binary from the
-[releases page](https://github.com/mbertschler/squirrel/releases) and put it on
+[releases page](https://github.com/martinbezap/squirrel/releases) and put it on
 your `PATH`.
 
 Nothing else is needed: squirrel writes `local` and `sftp` destinations,
