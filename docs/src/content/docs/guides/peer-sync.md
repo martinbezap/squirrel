@@ -185,6 +185,10 @@ Squirrel refuses to index it.
   deletion yet, it is removed there too. The hub's history has it.
 - A folder that became a file stays a folder on the other machines until you move it away
   there.
+- The hub tells by size and time whether it still has a file. When its disk damaged the
+  file and both stayed the same, a laptop can remove the last good copy.
+  [Reading every file on a schedule](/squirrel/guides/indexing/#reading-every-file-on-a-schedule)
+  on the hub finds such damage.
 
 ## How the bytes travel
 

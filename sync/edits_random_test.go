@@ -125,6 +125,7 @@ func (p *play) loseConnection(n int, heard bool) {
 func (p *play) sync(t *testing.T, m *machine, cutAt int) {
 	t.Helper()
 	before, here, onHub := p.everywhere(t), m.visible(t), p.listedOnHub(t)
+	p.leaveOutDamagedOnHub(t, before)
 	if cutAt > 0 {
 		p.loseConnection(cutAt, p.random.IntN(2) == 0)
 	}
@@ -149,6 +150,29 @@ func (p *play) sync(t *testing.T, m *machine, cutAt int) {
 	p.requireOnlyDeletedFilesLeft(t, m, here)
 	p.requireOnlyDeletedFilesLeft(t, p.hub, onHub)
 	p.requireDeletedFilesAway(t, m)
+}
+
+// leaveOutDamagedOnHub leaves the contents out which only the hub's index still has:
+// the hub answers by size and time, so a machine can give up the last good copy.
+func (p *play) leaveOutDamagedOnHub(t *testing.T, before map[string]string) {
+	t.Helper()
+	rows, err := p.hub.store.LoadVolumeIndex(t.Context(), p.hub.volumeID(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := p.hub.files(t)
+	stays := slices.Collect(maps.Values(files))
+	maps.DeleteFunc(before, func(body, _ string) bool {
+		if slices.Contains(stays, body) {
+			return false
+		}
+		for rel, row := range rows {
+			if row.Status == store.StatusPresent && strings.HasPrefix(files[rel], "#") && blake3Hex(body) == blake3HexOf(row) {
+				return true
+			}
+		}
+		return false
+	})
 }
 
 // leaveOutReplaced leaves the files out of which the sender has another version. A

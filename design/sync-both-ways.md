@@ -858,6 +858,9 @@ Known limits:
   have the good version, so a laptop keeps its own in history (3.3, last
   step). Times are compared exactly, so on a disk that stores them more
   coarsely than the sender's, damage can be missed.
+- Damage on the hub that keeps the size and the time stays unnoticed until the hub reads
+  the file again (2.1). Until then a laptop can remove its replaced or deleted copy, or
+  `offload` it, although that was the last good one.
 - A hub folder that a file system snapshot took back takes every machine back;
   the newer versions stay in each laptop's history.
 - A machine keeps a folder that became a file elsewhere, and its syncs end `partial`
