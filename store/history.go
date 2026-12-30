@@ -15,6 +15,11 @@ const historySubtree = `fo.path LIKE '.squirrel-history/run-%'`
 // destination sends: those of the folder and those of its history.
 const sentSubtreeFilter = `(` + historySubtree + ` OR ` + reservedSubtreeFilter + `)`
 
+// outsideInnerHistory selects the files (alias fo) in no .squirrel-history folder
+// below the top of the volume. Such a folder is the history of a folder which lies
+// inside this one, as a machine's, and its files are that machine's to remove.
+const outsideInnerHistory = `instr(fo.path || '/', '/.squirrel-history/') = 0`
+
 // InHistory reports whether the volume-relative path is a file in the folder of
 // a run below .squirrel-history.
 func InHistory(path string) bool {

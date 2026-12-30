@@ -191,10 +191,17 @@ The old file stays longer than the time, and the report says why, in these cases
   [full index](/squirrel/guides/indexing/#reading-every-file-on-a-schedule) there finds
   the damage.
 - The hub gave no answer. It gets ten minutes, and longer for a large file.
+- The hub sees this folder as its own, as where the folder is the hub's one over a network
+  share, or it can't say. It would read the very file to remove, so no old file of the
+  folder leaves this machine. For that the sync makes an empty folder, asks the hub about
+  it and removes it again.
 - The old file is a database that a program has open.
 - A program wrote into the original that `squirrel replace` moved here, before the
-  command's index run had listed it. Such a file doesn't come back by itself. Move it out of
-  `.squirrel-history` under another name, then index and sync.
+  command's index run had listed it. Squirrel takes what was written for part of the
+  original, a version the hub doesn't have, so the file doesn't come back by itself.
+
+Where the hub doesn't have the version, the report gives the command which puts the old
+file back into the folder, under a free name, so that the next sync sends it to the hub.
 
 A large file takes the hub minutes to read. The sync waits for it, and meanwhile you can
 index the folder here, and other machines can sync with the hub.
@@ -315,11 +322,10 @@ does one in which only the `.DS_Store` of a Mac is left, together with that file
 machine that [ignores that name](/squirrel/reference/configuration/#ignored-names).
 Anything else keeps the folder, also another hidden file.
 
-Before a machine takes a file out of the folder, the hub has to read its own copy in full and find it
-good, and the machine reads its file once more. If the hub has
+Before a machine takes a file out of the folder, the hub has to read its own copy in full
+and find it good, and the machine reads its file once more. If the hub has
 [no good copy](#a-damaged-copy-on-the-hub), or the file here is another version, the file
-stays.
-The sync waits while the hub reads, which takes minutes for a large file. You can use and
+stays. The sync waits while the hub reads, which takes minutes for a large file. You can use and
 index the folder meanwhile.
 
 - **An edit is stronger than a deletion.** When one laptop edits a file that another one
@@ -403,7 +409,8 @@ the hub has to have indexed the folder.
 The hub is where the other machines get their files from, so a file that disappears
 there, as after `rm`, a slip in a file manager or a damaged disk, counts as lost. The
 next index run on the hub says so, and the next sync of a machine that has the file
-brings it back. Until that index run, nothing notices.
+brings it back. Until that index run, nothing notices. An old version that
+disappears from `.squirrel-history` counts as lost too, and no sync brings it back.
 
 `index` prints a warning, the [agent](/squirrel/guides/agent/) logs it as
 `index.files_lost`, and [`status`](/squirrel/reference/cli/#squirrel-status) and the
@@ -521,7 +528,7 @@ disk behind a live agent would. Either way the receiver keeps every upload it
 verified on the way in, so the next run picks up where this one stopped rather
 than starting over.
 
-Both ends must speak the same peer-sync protocol, which is v7. A node that speaks
+Both ends must speak the same version of the peer-sync protocol. A node that speaks
 another is refused, so install the same version of squirrel on all machines.
 
 ## A new address, or a new machine
@@ -657,7 +664,8 @@ there until you move it away.
 A path the receiver cannot write, such as one in a folder it has no permission
 for, fails alone: the run ends `partial` and names it with the reason, and the
 other files are delivered. A file which could not be moved aside stays where it
-is and stays listed.
+is and stays listed. A deletion which the receiver can't carry out there doesn't make
+the run `partial`: the report says `not deleted`, and the next sync asks again.
 
 Right before the receiver puts a file in place, it looks at what stands there. A
 file with other content was saved on the receiver during the sync. It is listed and

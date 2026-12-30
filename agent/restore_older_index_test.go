@@ -222,7 +222,7 @@ func TestRestoreAfterAnOlderIndexLeavesAMissingFileOut(t *testing.T) {
 				t.Fatalf("restore = (%+v, %v)", rep.Transfer, err)
 			}
 			requireAbsent(t, text)
-			if warned := strings.Join(rep.Warnings, "\n"); !strings.Contains(warned, `doesn't have, such as "text"`) {
+			if warned := strings.Join(rep.Warnings, "\n"); !strings.Contains(warned, `file(s) as missing, such as "text"`) {
 				t.Errorf("warnings = %q, want text named as left out", rep.Warnings)
 			}
 			if _, err := p.restoreNamed("text"); err != nil {

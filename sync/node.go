@@ -689,17 +689,19 @@ func (d *nodeSyncDriver) phaseTransfer(plan syncproto.PlanResponse) error {
 // leftover delta also yields RunStatusSuccess; an unrecoverable
 // remainder yields RunStatusPartial, and so do an old copy the receiver
 // didn't take, a file edited on both machines, one deleted on another machine and
-// a fetch that failed.
+// a fetch that failed. A dry run sends nothing, so it has nothing to compare.
 func (d *nodeSyncDriver) phaseVerify() error {
-	resp, err := d.client.verify(d.ctx, syncproto.VerifyRequest{
-		ReceiverRunID: d.receiverRunID,
-	})
+	var resp syncproto.VerifyResponse
+	var err error
+	if !d.opts.DryRun {
+		resp, err = d.client.verify(d.ctx, syncproto.VerifyRequest{ReceiverRunID: d.receiverRunID})
+	}
 	if err != nil {
 		return err
 	}
 	d.report.NodeVerify = resp
 
-	for attempt := 0; attempt < nodeSyncRetries && verifyHasDelta(resp) && !d.opts.DryRun; attempt++ {
+	for attempt := 0; attempt < nodeSyncRetries && verifyHasDelta(resp); attempt++ {
 		failing := failingPaths(resp)
 		retry := d.retryable(failing)
 		if len(retry) == 0 {

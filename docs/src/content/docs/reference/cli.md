@@ -160,7 +160,6 @@ needs a look:
 | `<size> of old versions kept in .squirrel-history` | The bytes of the versions that this sync moved there, which still take space on the disk. |
 | `a program wrote into an old version` | A file that a program wrote into after a sync had replaced or removed it is back in the folder, under the path that the line names. |
 | `warning: <n> old file(s) in .squirrel-history have waited long enough and stay` | Their time is over and this sync could not remove them. The line names the first and says why, for example that the other machine gave no answer. It changes no status. |
-| `<n> old file(s) wait in .squirrel-history` | For `--dry-run`, on a machine that no other syncs to. |
 | `deleted here, as on another machine: <n>` | Files removed from the folder here because another machine deleted them, their paths, and how long the old files are kept. |
 | `deleted on <machine>: <n>` | Files you deleted here that are now in that machine's history, and their paths. |
 | `not deleted on <machine>: <path>` | The file there is another version, or that machine could not keep it. It stays there, and the next sync brings it here. |
@@ -350,7 +349,7 @@ under this machine's name. It stays when the files are back, until
 [`verify clear-alarm`](#squirrel-verify-clear-alarm):
 
 ```
-nas: files lost, first noticed 2h ago: gone from this disk without `squirrel delete`: "pictures/cat.jpg" and 2 more; each comes back with the next sync of a machine that has it. Once you have seen this: `squirrel verify clear-alarm nas`
+nas: files lost, first noticed 2h ago: gone from this disk without `squirrel delete`: "pictures/cat.jpg" and 2 more; a file of the folder comes back with the next sync of a machine that has it, an old version in .squirrel-history does not. Once you have seen this: `squirrel verify clear-alarm nas`
 ```
 
 The [agent](/squirrel/guides/agent/) applies a config edit itself, but part of
@@ -990,9 +989,9 @@ Without a path it brings back every path the index records as `present` or
 `offloaded`. With paths it brings back [only those files and
 folders](/squirrel/guides/restore/#single-files-and-folders), and replaces nothing
 without `--in-place`. A restore of a whole folder that holds files needs the flag
-too. A file indexed as `missing` comes back when its own path is named, and a path
-with no file to restore writes nothing. See
-[Restoring](/squirrel/guides/restore/).
+too. A file indexed as `missing` comes back when its own path is named, from a
+machine also when a folder above it is, and a path with no file to restore writes
+nothing. See [Restoring](/squirrel/guides/restore/).
 A [missing or empty folder](/squirrel/guides/restore/#a-missing-or-empty-folder)
 is created and claimed first; one that holds files without a `.squirrel-volume`
 marker is refused.

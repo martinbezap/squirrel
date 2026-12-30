@@ -240,9 +240,6 @@ func printHistory(w io.Writer, f sync.FetchResult) {
 	if f.KeptBytes > 0 && f.KeptNote != "" {
 		fmt.Fprintf(w, "  %s of old versions %s\n", status.HumanBytes(f.KeptBytes), f.KeptNote)
 	}
-	if f.Waiting > 0 {
-		fmt.Fprintf(w, "  %d old file(s) wait in %s\n", f.Waiting, sync.HistoryDirName)
-	}
 }
 
 // printVersions renders the files of which the other machine has a version that

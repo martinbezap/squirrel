@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mbertschler/squirrel/agent"
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
@@ -746,5 +747,74 @@ func TestDeletionsBelowAnEmptyFolderWait(t *testing.T) {
 
 	if len(rep.Deletions.Waiting) != 21 || !slices.Equal(rep.Deletions.Sent, []string{"one/file.txt"}) || !strings.Contains(rep.Deletions.Why, `"disk"`) {
 		t.Errorf("deletions = %+v, want the films waiting", rep.Deletions)
+	}
+}
+
+// TestADeletionTheHubCannotCarryOutCostsThatFileAlone: everything else syncs, the
+// report names the file, and it goes once the hub can move it.
+func TestADeletionTheHubCannotCarryOutCostsThatFileAlone(t *testing.T) {
+	f, laptop, _ := pair(t)
+	laptop.write(t, "d/a.txt", "a")
+	laptop.syncs(t)
+	lock := func(mode os.FileMode) {
+		if err := os.Chmod(f.hub.path("d"), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lock(0o555)
+	t.Cleanup(func() { _ = os.Chmod(f.hub.path("d"), 0o755) })
+	laptop.remove(t, "d/a.txt")
+	laptop.write(t, "new.txt", "new")
+
+	rep := laptop.syncs(t)
+
+	if !slices.Equal(rep.Deletions.Kept, []string{"d/a.txt"}) {
+		t.Errorf("deletions = %+v, want d/a.txt kept", rep.Deletions)
+	}
+	f.hub.requireFiles(t, map[string]string{"plan.txt": "plan", "new.txt": "new", "d/a.txt": "a"})
+	deleted, err := agent.Delete(t.Context(), f.hub.store, f.hub.vol, agent.DeleteOptions{Paths: []string{"d/a.txt", "new.txt"}, Operator: "test"})
+	if err != nil || len(deleted.Deleted) != 1 || len(deleted.Left) != 1 || deleted.Left[0].Path != "d/a.txt" {
+		t.Errorf("delete = %+v, %v, want new.txt deleted and d/a.txt left", deleted, err)
+	}
+	lock(0o755)
+	if rep := laptop.syncs(t); !slices.Equal(rep.Deletions.Sent, []string{"d/a.txt"}) {
+		t.Errorf("deletions = %+v, want d/a.txt deleted now", rep.Deletions)
+	}
+}
+
+// TestARemovalThatFailsIsNamedOnce: the report does not also promise that the
+// next sync removes the file.
+func TestARemovalThatFailsIsNamedOnce(t *testing.T) {
+	_, laptop, desktop := pair(t)
+	laptop.write(t, "d/a.txt", "a")
+	laptop.syncs(t)
+	desktop.syncs(t)
+	desktop.remove(t, "d/a.txt")
+	desktop.syncs(t)
+	if err := os.Chmod(laptop.path("d"), 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(laptop.path("d"), 0o755) })
+	laptop.index(t)
+
+	rep := laptop.sync(t, Options{})
+
+	if rep.Status != store.RunStatusPartial || len(rep.Fetch.Failed) != 1 || len(rep.Deletions.Outdated) != 0 {
+		t.Errorf("sync ended %s with failed %+v and outdated %q, want the failure alone", rep.Status, rep.Fetch.Failed, rep.Deletions.Outdated)
+	}
+}
+
+// TestADryRunWithAnEditAndANewFileSucceeds: it compares nothing that it didn't
+// send.
+func TestADryRunWithAnEditAndANewFileSucceeds(t *testing.T) {
+	_, laptop, _ := pair(t)
+	laptop.write(t, "plan.txt", "an edit")
+	laptop.write(t, "new.txt", "new")
+	laptop.index(t)
+
+	rep := laptop.sync(t, Options{DryRun: true})
+
+	if rep.Status != store.RunStatusSuccess || len(rep.NodeVerify.Mismatched)+len(rep.NodeVerify.Missing) != 0 {
+		t.Errorf("dry run = %s, verify %+v, want success", rep.Status, rep.NodeVerify)
 	}
 }

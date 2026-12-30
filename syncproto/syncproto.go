@@ -476,6 +476,9 @@ const HeldWhyFreeing = "it is offloading files of this volume itself"
 // receiver has its content at another path of the volume.
 const HeldWhyMoved = "it has the file at another path of the volume"
 
+// HeldWhyNoFile is the Why of a path at which the receiver has no file.
+const HeldWhyNoFile = "its index has no file at this path"
+
 // HeldWhyFolder is the Why of a path at which the receiver has a folder.
 const HeldWhyFolder = "it has a folder at this path"
 

@@ -128,7 +128,8 @@ func (r Report) LossWarning(volume string) string {
 		more = fmt.Sprintf(" and %d more", len(r.Lost)-1)
 	}
 	return fmt.Sprintf("files of %s are gone from this disk without `squirrel delete`: %q%s. "+
-		"Each comes back with the next sync of a machine that has it, and `squirrel status` keeps the warning", volume, r.Lost[0], more)
+		"A file of the folder comes back with the next sync of a machine that has it, an old version in .squirrel-history does not, "+
+		"and `squirrel status` keeps the warning", volume, r.Lost[0], more)
 }
 
 // Index walks root, hashes regular files, and updates s. Paths are stored

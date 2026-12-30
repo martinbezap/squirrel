@@ -31,19 +31,24 @@ type planStep func(context.Context, *peerSession, map[string]*sessionEntry) erro
 // file system costs the path it happened at, and any other ends the plan.
 func (sess *peerSession) pathByPath(ctx context.Context, step planStep) error {
 	for rel, entry := range sess.dispositions {
-		err := step(ctx, sess, map[string]*sessionEntry{rel: entry})
-		var file *fs.PathError
-		var link *os.LinkError
-		var call *os.SyscallError
-		switch {
+		switch err := step(ctx, sess, map[string]*sessionEntry{rel: entry}); {
 		case err == nil:
-		case errors.As(err, &file), errors.As(err, &link), errors.As(err, &call):
+		case ofOneFile(err):
 			entry.block(rel, err)
 		default:
 			return err
 		}
 	}
 	return nil
+}
+
+// ofOneFile reports whether err is one of the file system, which costs the one
+// file it happened at.
+func ofOneFile(err error) bool {
+	var file *fs.PathError
+	var link *os.LinkError
+	var call *os.SyscallError
+	return errors.As(err, &file) || errors.As(err, &link) || errors.As(err, &call)
 }
 
 // clearTheWay moves aside what stands where a file of this session needs a

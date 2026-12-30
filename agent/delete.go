@@ -248,7 +248,7 @@ func whyKept(ctx context.Context, s *store.Store, sess *peerSession, file store.
 	case row.Status != store.StatusPresent:
 		return "it is " + row.Status + ", so there is no file to delete", nil
 	}
-	return "it can't be read or isn't the listed file any more; run `squirrel index` and try again", nil
+	return "it can't be read or moved, or isn't the listed file any more; run `squirrel index` and try again", nil
 }
 
 func finishDelete(ctx context.Context, s *store.Store, sess *peerSession, rep DeleteReport, failed error) error {

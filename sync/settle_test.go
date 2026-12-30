@@ -7,14 +7,17 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
+	"github.com/mbertschler/squirrel/volmark"
 )
 
 // after syncs the machine when d more time has passed.
@@ -48,6 +51,10 @@ func (f *fleet) countingQuestions(t *testing.T) *int {
 			return false
 		}
 		body, err := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		if bytes.Contains(body, []byte(volmark.ProbePrefix)) {
+			return false
+		}
 		var req syncproto.HeldRequest
 		if err == nil {
 			err = json.Unmarshal(body, &req)
@@ -56,7 +63,6 @@ func (f *fleet) countingQuestions(t *testing.T) *int {
 			t.Errorf("the hub is asked %q, %v; want it to read", body, err)
 		}
 		asked += len(req.Files)
-		r.Body = io.NopCloser(bytes.NewReader(body))
 		return false
 	}
 	return &asked
@@ -316,16 +322,16 @@ func TestAnEmptiedHistory(t *testing.T) {
 	requireEverywhere(t, map[string]string{"plan.txt": "an edit"}, laptop, desktop)
 }
 
-func TestADryRunCountsTheFilesThatWait(t *testing.T) {
+func TestADryRunSettlesNothing(t *testing.T) {
 	_, laptop, _, _ := waitingPair(t, time.Hour)
 	before := laptop.rows(t)
 	settleNow = func() time.Time { return time.Now().Add(2 * time.Hour) }
 	defer func() { settleNow = time.Now }()
 
-	dry := laptop.sync(t, Options{DryRun: true})
+	laptop.sync(t, Options{DryRun: true})
 
-	if got := laptop.files(t); len(got) != 3 || dry.Fetch.Waiting != 2 {
-		t.Errorf("files = %q, waiting = %d; want both old files left and counted", got, dry.Fetch.Waiting)
+	if got := laptop.files(t); len(got) != 3 {
+		t.Errorf("files = %q, want both old files left", got)
 	}
 	if after := laptop.rows(t); !slices.Equal(after["files"], before["files"]) {
 		t.Errorf("the dry run changed the index")
@@ -400,5 +406,244 @@ func (o opened) appends(t *testing.T, line string) {
 	}
 	if err := o.file.Close(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// requireNoProbe requires that no folder made to ask about is left in the machine's.
+func (m *machine) requireNoProbe(t *testing.T) {
+	t.Helper()
+	if left, err := filepath.Glob(m.path(volmark.ProbePrefix + "*")); err != nil || len(left) != 0 {
+		t.Errorf("probes left: %q, %v", left, err)
+	}
+}
+
+// TestALaptopInTheHubsOwnFolderKeepsItsOldFiles: the hub reads the very file
+// which the laptop would remove, by the same path or through a link above it.
+func TestALaptopInTheHubsOwnFolderKeepsItsOldFiles(t *testing.T) {
+	for name, secondPath := range map[string]func(t *testing.T, folder string) string{
+		"the path itself": func(_ *testing.T, folder string) string { return folder },
+		"through a link above it": func(t *testing.T, folder string) string {
+			link := filepath.Join(t.TempDir(), "link")
+			if err := os.Symlink(filepath.Dir(folder), link); err != nil {
+				t.Fatal(err)
+			}
+			return filepath.Join(link, filepath.Base(folder))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, laptop, _ := pair(t)
+			laptop.write(t, "gone.txt", "soon gone")
+			laptop.syncs(t)
+			f.hub.index(t)
+			shared := &machine{fleet: f, store: openStoreWithName(t, filepath.Join(t.TempDir(), "shared.db"), "shared"),
+				vol: &config.Volume{Name: "pics", Path: secondPath(t, f.hub.vol.Path), Ignored: f.hub.vol.Ignored}}
+			shared.index(t)
+			shared.syncs(t)
+			laptop.write(t, "plan.txt", "an edit")
+			laptop.remove(t, "gone.txt")
+			laptop.syncs(t)
+
+			var rep Report
+			for range 3 {
+				shared.index(t)
+				rep = shared.after(t, time.Hour)
+			}
+
+			f.hub.requireInHistory(t, "plan.txt", "plan")
+			f.hub.requireInHistory(t, "gone.txt", "soon gone")
+			if got := stays(rep); !strings.Contains(got, "sees this very folder") {
+				t.Errorf("warnings = %q, want why the old files stay", rep.Warnings)
+			}
+			f.hub.requireNoProbe(t)
+		})
+	}
+}
+
+// insideTheHubs is a machine whose folder lies inside the hub's folder, synced
+// once. It keeps old files for a day.
+func (f *fleet) insideTheHubs(t *testing.T) *machine {
+	t.Helper()
+	path := f.hub.path("sub")
+	if err := os.Mkdir(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	m := &machine{fleet: f, store: openStoreWithName(t, filepath.Join(t.TempDir(), "inside.db"), "inside"),
+		vol: &config.Volume{Name: "pics", Path: path, Ignored: f.hub.vol.Ignored, KeepReplacedFor: 24 * time.Hour}}
+	m.index(t)
+	m.syncs(t)
+	return m
+}
+
+// loseHistory removes the hub's own history from its disk and indexes the hub.
+func (f *fleet) loseHistory(t *testing.T) {
+	t.Helper()
+	if err := os.RemoveAll(f.hub.path(HistoryDirName)); err != nil {
+		t.Fatal(err)
+	}
+	f.hub.index(t)
+}
+
+// TestAnOldFileInsideTheHubsFolderStays when the hub has lost its own copy. The
+// hub then lists the machine's history, the very file to remove.
+func TestAnOldFileInsideTheHubsFolderStays(t *testing.T) {
+	f, laptop, _ := pair(t)
+	inside := f.insideTheHubs(t)
+	laptop.write(t, "plan.txt", "an edit")
+	laptop.syncs(t)
+	inside.syncs(t)
+	f.hub.index(t)
+	f.loseHistory(t)
+
+	rep := inside.after(t, 48*time.Hour)
+
+	inside.requireInHistory(t, "plan.txt", "plan")
+	if got := stays(rep); !strings.Contains(got, "doesn't have this version") {
+		t.Errorf("warnings = %q, want why the old file stays", rep.Warnings)
+	}
+}
+
+// TestADeletionCountsNoCopyFromInsideTheHubsFolder, so a machine which still has
+// the file keeps it and sends it back.
+func TestADeletionCountsNoCopyFromInsideTheHubsFolder(t *testing.T) {
+	f, laptop, desktop := pair(t)
+	inside := f.insideTheHubs(t)
+	laptop.remove(t, "plan.txt")
+	laptop.syncs(t)
+	inside.syncs(t)
+	f.hub.index(t)
+	f.loseHistory(t)
+
+	desktop.index(t)
+	desktop.sync(t, Options{})
+
+	for _, m := range []*machine{desktop, f.hub} {
+		if got := m.visible(t)["plan.txt"]; got != "plan" {
+			t.Errorf("%s holds plan.txt = %q, want it kept", m.vol.Path, got)
+		}
+	}
+}
+
+// answeringAboutTheFolder has the hub answer the question about the laptop's
+// folder with answer. It reads files as always.
+func (f *fleet) answeringAboutTheFolder(answer http.HandlerFunc) {
+	f.intercept = func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path != "/v1/sync/held" {
+			return false
+		}
+		body, err := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		if err != nil || !bytes.Contains(body, []byte(volmark.ProbePrefix)) {
+			return false
+		}
+		answer(w, r)
+		return true
+	}
+}
+
+// TestAnOldFileStaysUnlessTheHubSaysThatTheFolderIsNotItsOwn.
+func TestAnOldFileStaysUnlessTheHubSaysThatTheFolderIsNotItsOwn(t *testing.T) {
+	answers := func(body string) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, body) }
+	}
+	for name, answer := range map[string]http.HandlerFunc{
+		"an error":       func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "no", http.StatusBadGateway) },
+		"no answer":      answers(`{"answers":[]}`),
+		"something else": answers(`{"answers":[{"why":"it is offloading"}]}`),
+		"held":           answers(`{"answers":[{"held":true}]}`),
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, laptop, _, rep := waitingPair(t, time.Hour)
+			f.answeringAboutTheFolder(answer)
+
+			after := laptop.after(t, 2*time.Hour)
+
+			laptop.requireInHistory(t, "plan.txt", "plan")
+			if got := stays(after); !strings.Contains(got, "2 old file(s)") || !strings.Contains(got, "folder") {
+				t.Errorf("warnings = %q after %d, want both old files and why they stay", after.Warnings, rep.RunID)
+			}
+			laptop.requireNoProbe(t)
+		})
+	}
+}
+
+// TestAnOldFileStaysWhereNoProbeCanBeMade, and where the hub answers too late.
+func TestAnOldFileStaysWhereNoProbeCanBeMade(t *testing.T) {
+	for name, c := range map[string]struct {
+		hinder func(t *testing.T, f *fleet, laptop *machine)
+		why    string
+	}{
+		"the folder takes no new one": {func(t *testing.T, _ *fleet, laptop *machine) {
+			if err := os.Chmod(laptop.vol.Path, 0o555); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(laptop.vol.Path, 0o755) })
+		}, "permission denied"},
+		"the hub is too late": {func(_ *testing.T, f *fleet, _ *machine) {
+			f.answeringAboutTheFolder(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() })
+		}, "deadline"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, laptop, _, rep := waitingPair(t, time.Hour)
+			c.hinder(t, f, laptop)
+			settleNow = func() time.Time { return time.Now().Add(2 * time.Hour) }
+			defer func() { settleNow = time.Now }()
+			late := slowReader(t, laptop)
+
+			late.settleWaiting(0)
+
+			laptop.requireInHistory(t, "plan.txt", "plan")
+			if got := stays(*late.report); !strings.Contains(got, c.why) {
+				t.Errorf("warnings = %q after %d, want %q", late.report.Warnings, rep.RunID, c.why)
+			}
+		})
+	}
+}
+
+// TestAnOldFileWhichTheHubLacksIsNamedWithTheWayBack: the command, as a shell
+// reads it, puts the version back into the folder, and the next sync sends it.
+func TestAnOldFileWhichTheHubLacksIsNamedWithTheWayBack(t *testing.T) {
+	const name = "the cat's $HOME photo.jpg"
+	for leaves, deleted := range map[string]bool{"a replaced file": false, "a deleted one": true} {
+		t.Run(leaves, func(t *testing.T) {
+			f, laptop, desktop := pair(t)
+			laptop.vol.KeepReplacedFor = time.Hour
+			laptop.adds(t, "my album/"+name, "the first one")
+			laptop.syncs(t)
+			desktop.syncs(t)
+			if deleted {
+				desktop.remove(t, "my album/"+name)
+			} else {
+				desktop.write(t, "my album/"+name, "a later one")
+			}
+			desktop.syncs(t)
+			laptop.syncs(t)
+			if err := os.RemoveAll(f.hub.path(HistoryDirName)); err != nil {
+				t.Fatal(err)
+			}
+			f.hub.index(t)
+
+			warned := stays(laptop.after(t, 2*time.Hour))
+
+			_, command, found := strings.Cut(warned, "to keep it, run: ")
+			command, indexes := strings.CutSuffix(command, " && squirrel index pics")
+			if !found || !indexes {
+				t.Fatalf("warning = %q, want the command", warned)
+			}
+			if out, err := exec.Command("sh", "-c", command).CombinedOutput(); err != nil {
+				t.Fatalf("%s: %v: %s", command, err, out)
+			}
+			back := "my album/" + name
+			if !deleted {
+				back = "my album/" + syncproto.ConflictName(name, "laptop", time.Now(), 1)
+			}
+			if got := laptop.visible(t)[back]; got != "the first one" {
+				t.Errorf("%s holds %q after %s", back, got, command)
+			}
+			laptop.index(t)
+			laptop.syncs(t)
+			if got := f.hub.visible(t)[back]; got != "the first one" {
+				t.Errorf("the hub's %s holds %q", back, got)
+			}
+		})
 	}
 }

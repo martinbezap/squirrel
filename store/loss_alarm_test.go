@@ -68,10 +68,10 @@ func TestAFileIsLostOnlyWhereItsContentIsAtNoOtherPath(t *testing.T) {
 	f := newLossFixture(t)
 	f.list(t, map[string]byte{
 		"renamed.jpg": 1, "new/name.jpg": 1,
-		"gone.jpg": 2, ".squirrel-history/run-1/gone.jpg": 2,
+		"gone.jpg": 2, ".squirrel-history/run-1/gone.jpg": 2, "sub/.squirrel-history/run-1/gone.jpg": 2,
 	})
 
-	lost := f.lose(t, "new/name.jpg", ".squirrel-history/run-1/gone.jpg")
+	lost := f.lose(t, "new/name.jpg", ".squirrel-history/run-1/gone.jpg", "sub/.squirrel-history/run-1/gone.jpg")
 
 	if len(lost) != 1 || lost[0] != "gone.jpg" {
 		t.Errorf("lost = %q, want gone.jpg alone", lost)

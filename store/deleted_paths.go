@@ -22,7 +22,7 @@ func (s *Store) GetDeleted(ctx context.Context, volumeID int64, path string) ([]
 // volume still has somewhere, as in its history. The others count as never known.
 const keptDeletion = `EXISTS (
 	SELECT 1 FROM ` + fileFromJoin + `
-	WHERE c.blake3 = d.blake3 AND fo.volume_id = d.volume_id AND f.status = 'present')`
+	WHERE c.blake3 = d.blake3 AND fo.volume_id = d.volume_id AND f.status = 'present' AND ` + outsideInnerHistory + `)`
 
 // KeepsDeleted reports whether the file at path was deleted on purpose and the
 // volume still has its content.

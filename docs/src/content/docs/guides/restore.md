@@ -43,6 +43,9 @@ as for the whole folder, except:
   run recorded it as `missing` or a sync passed the deletion on. From a destination,
   this machine must have had the file, and naming its folder leaves it out. From the
   hub, [more comes back](#deleted-files-from-a-machine).
+- From a machine, naming a folder also takes the files in it which this index records
+  as `missing` and the machine still has, in the machine's version. So a folder that you
+  deleted by mistake comes back with `--from <hub>` while its deletions still wait.
 - A path with no file to restore fails the restore before it writes any file.
 - A missing or empty folder without a marker isn't started for named paths, since
   `squirrel index` would then record all other files as deleted. `--dry-run`
@@ -135,7 +138,8 @@ and is in that machine's history, whether or not this machine ever had it:
 
 A named folder that still has files there keeps its deleted files away. A warning counts
 them and names a few; name a file, or a folder below of which nothing is left, to bring it
-back. A restore without a path, or of `.`, brings back no deleted file.
+back. A restore without a path, or of `.`, brings back no deleted file, and a warning
+counts the files that the index records as `missing`.
 
 In the folder itself, a file restored this way counts as put back on purpose: the next
 index run and sync send it, and every machine gets it again. With `--to` you get a copy,

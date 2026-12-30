@@ -80,10 +80,11 @@ func (e *ErrMismatch) Error() string {
 func MovedError(volume, indexed, configured string) error {
 	return fmt.Errorf("volume %q: the index has its folder at %q, but the config says %q. Set `path` to %q again. "+
 		"If the folder has moved, also make the old path a link to the new one, once the new folder exists and nothing is left at the old path: `ln -s %s %s`",
-		volume, indexed, configured, indexed, shellQuote(configured), shellQuote(indexed))
+		volume, indexed, configured, indexed, ShellQuote(configured), ShellQuote(indexed))
 }
 
-func shellQuote(s string) string {
+// ShellQuote is s as one word of a shell command.
+func ShellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 

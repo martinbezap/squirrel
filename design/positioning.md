@@ -174,7 +174,7 @@ never make the small setup feel like the degenerate case.
    the hub's history and every destination keep the file. The proof-gating
    is the second sentence, not the first.
 
-   *Amended with step 3 of [sync-both-ways.md](sync-both-ways.md):* the
+   *Amended with [sync-both-ways.md](sync-both-ways.md):* the
    card said that squirrel never propagates a delete. Now a deletion goes
    to every machine, and to no destination.
 

@@ -3,9 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/hex"
-	"errors"
 	"fmt"
-	"io/fs"
 	"path/filepath"
 
 	"github.com/mbertschler/squirrel/deletions"
@@ -82,7 +80,7 @@ func (r *peerSyncRouter) deleteFile(ctx context.Context, sess *peerSession, disk
 	}
 	kept, err := r.moveToHistory(ctx, sess, file.Path, found)
 	if err != nil || kept == "" {
-		return false, err
+		return false, ignoreFileError(err)
 	}
 	if err := r.srv.store.MarkDeleted(ctx, sess.volumeID, sess.receiverRunID, file); err != nil {
 		return false, err
@@ -115,17 +113,16 @@ func (r *peerSyncRouter) deletedAlready(ctx context.Context, sess *peerSession, 
 	if _, had := findContent(rows, file.Blake3); !had {
 		return false, nil
 	}
-	copies, err := r.srv.store.ListPresentByContent(ctx, sess.volumeID, file.Blake3)
+	copies, err := r.srv.store.ListCopies(ctx, sess.volumeID, file.Blake3)
 	if err != nil || len(copies) == 0 || dryRun {
 		return err == nil && len(copies) > 0, err
 	}
 	return true, r.srv.store.MarkDeleted(ctx, sess.volumeID, sess.receiverRunID, file)
 }
 
-// ignoreFileError is err, or nil where it is one of the file system, which costs the
-// one file it is about.
+// ignoreFileError is err, or nil where it costs the one file it happened at.
 func ignoreFileError(err error) error {
-	if errors.As(err, new(*fs.PathError)) {
+	if ofOneFile(err) {
 		return nil
 	}
 	return err
@@ -139,7 +136,7 @@ func (r *peerSyncRouter) deletedBefore(ctx context.Context, sess *peerSession, r
 	if entry.agreedDeleted || !had || madeFrom(replaced, entry, same) {
 		return false, nil
 	}
-	copies, err := r.srv.store.ListPresentByContent(ctx, sess.volumeID, entry.blake3)
+	copies, err := r.srv.store.ListCopies(ctx, sess.volumeID, entry.blake3)
 	if err != nil || len(copies) == 0 {
 		return false, err
 	}

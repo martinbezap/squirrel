@@ -3,19 +3,22 @@ package sync
 import (
 	"bytes"
 	"cmp"
+	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
-	"math"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/mbertschler/squirrel/deletions"
 	"github.com/mbertschler/squirrel/sqlitefiles"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
+	"github.com/mbertschler/squirrel/volmark"
 )
 
 // settleNow is the clock by which a waiting file is due.
@@ -25,7 +28,6 @@ var settleNow = time.Now
 // a machine that no other syncs to. An unchanged one leaves the disk once the
 // other machine has read its copy, and one that a program wrote into goes back
 // into the folder. run limits it to what one sync set aside, and zero takes all.
-// A dry run counts the files that wait.
 func (d *nodeSyncDriver) settleWaiting(run int64) {
 	if err := d.settleDue(run); err != nil {
 		d.report.Warnings = append(d.report.Warnings, "look after the old files in "+HistoryDirName+": "+err.Error())
@@ -47,20 +49,12 @@ func (d *nodeSyncDriver) settleListed() {
 
 func (d *nodeSyncDriver) settleDue(run int64) error {
 	receives, err := d.store.ReceivesSyncs(d.ctx, d.volID)
-	if err != nil || receives {
+	if err != nil || receives || d.opts.DryRun {
 		return err
 	}
-	listedBy := int64(math.MaxInt64)
-	if !d.opts.DryRun {
-		listedBy = settleNow().Add(-d.vol.KeepReplacedFor).UnixNano()
-	}
-	due, err := d.store.ListHistoryListedBy(d.ctx, d.volID, listedBy)
+	due, err := d.store.ListHistoryListedBy(d.ctx, d.volID, settleNow().Add(-d.vol.KeepReplacedFor).UnixNano())
 	if err != nil {
 		return err
-	}
-	if d.opts.DryRun {
-		d.report.Fetch.Waiting = len(due)
-		return nil
 	}
 	d.settleEach(due, run)
 	return d.store.FillUnknownFolderHashes(d.ctx, d.volID, d.report.RunID)
@@ -84,7 +78,11 @@ func (d *nodeSyncDriver) settleEach(due []store.FileRow, run int64) {
 			break
 		}
 		if err != nil {
-			stay = append(stay, FailedFile{Object: row.Path, Message: err.Error()})
+			at := len(stay)
+			if errors.Is(err, errNoGoodCopy) {
+				at = 0
+			}
+			stay = slices.Insert(stay, at, FailedFile{Object: row.Path, Message: err.Error()})
 		}
 		if inARow++; !errors.Is(err, errNodeTransfer) {
 			inARow = 0
@@ -113,12 +111,54 @@ func (d *nodeSyncDriver) settle(row store.FileRow, run int64, rel string) error 
 	if late {
 		return d.holdingWaiting(row, func() error { return d.bringBack(row.Path, run, rel) })
 	}
+	if err := d.probeFolder(); err != nil {
+		return err
+	}
 	asked := row
 	asked.Path = rel
 	if err := d.hasContent(asked); err != nil {
+		if errors.Is(err, errNoGoodCopy) {
+			err = d.withWayBack(err, row.Path, run, rel)
+		}
 		return err
 	}
 	return d.holdingWaiting(row, func() error { return d.removeWaiting(row.Path) })
+}
+
+// probeFolder fails unless the machine answers that it sees nothing of an empty
+// folder made in this one. Where it does see it, the file which it reads for this
+// one can be the very file to remove here.
+func (d *nodeSyncDriver) probeFolder() error {
+	dir, err := os.MkdirTemp(d.vol.Path, volmark.ProbePrefix+"*")
+	if err != nil {
+		return fmt.Errorf("make an empty folder to ask %s about: %w", d.node.Name, err)
+	}
+	defer func() { _ = os.Remove(dir) }()
+	ctx, cancel := context.WithTimeout(d.ctx, d.client.workAllowance(0))
+	defer cancel()
+	answers, err := d.client.held(ctx, syncproto.HeldRequest{Volume: d.vol.Name,
+		Files: []syncproto.HeldFile{{Path: filepath.Base(dir), Blake3Hex: hex.EncodeToString(make([]byte, 32))}}})
+	switch {
+	case err != nil:
+		return fmt.Errorf("%w: ask %s whether it sees this folder: %w", errNodeTransfer, d.node.Name, err)
+	case len(answers) == 1 && answers[0].Why == syncproto.HeldWhyNoFile:
+		return nil
+	case len(answers) == 1 && answers[0].Why == syncproto.HeldWhyFolder:
+		return fmt.Errorf("%s sees this very folder, so it holds no second copy of the file", d.node.Name)
+	}
+	return fmt.Errorf("%s gave no clear answer about whether it sees this folder", d.node.Name)
+}
+
+// withWayBack adds to why the old file at aside stays the command which puts it
+// back into the folder, from where the next sync sends it.
+func (d *nodeSyncDriver) withWayBack(why error, aside string, run int64, rel string) error {
+	to, err := d.placeForLate(run, rel)
+	if err != nil {
+		return why
+	}
+	target := d.localPath(to)
+	return fmt.Errorf("%w; to keep it, run: mkdir -p %s && mv -n %s %s && squirrel index %s", why,
+		volmark.ShellQuote(filepath.Dir(target)), volmark.ShellQuote(d.localPath(aside)), volmark.ShellQuote(target), d.vol.Name)
 }
 
 // writtenLate reports whether the file of row has other content than the version

@@ -44,6 +44,9 @@ func (d *nodeSyncDriver) agreedOn(rel string) (store.Agreement, error) {
 func (d *nodeSyncDriver) takeAnswers(plan syncproto.PlanResponse) error {
 	var agreed []string
 	staying := d.report.Deletions.staying()
+	for _, f := range d.report.Fetch.Failed {
+		staying[f.Object] = true
+	}
 	for _, a := range plan.Dispositions {
 		content, sent := d.planned[a.Path]
 		switch {
