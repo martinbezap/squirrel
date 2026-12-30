@@ -2,6 +2,7 @@ package config
 
 import (
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -30,12 +31,33 @@ func TestVolumeMode(t *testing.T) {
 		`mode = "immutable"`:                                    `write "archive" or "mutable"`,
 		`mutable_names = ["a"]`:                                 `mutable_names needs mode = "archive"`,
 		`mode = "mutable"` + "\n" + `mutable_names = ["a"]`:     `mutable_names needs mode = "archive"`,
-		`mode = "archive"` + "\n" + `mutable_names = ["a/*"]`:   "without a folder",
-		`mode = "archive"` + "\n" + `mutable_names = [""]`:      "without a folder",
-		`mode = "archive"` + "\n" + `mutable_names = ["[.jpg"]`: "syntax error in pattern",
 	} {
 		if _, err := load(lines); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: err = %v, want one with %q", lines, err, want)
+		}
+	}
+}
+
+func TestPatternsOfMutableNames(t *testing.T) {
+	load := func(pattern string) error {
+		_, err := Load(writeConfig(t, "[volumes.pics]\npath = \"/tmp/pics\"\nmode = \"archive\"\n"+
+			"mutable_names = ["+strconv.Quote(pattern)+"]\n"))
+		return err
+	}
+	for _, pattern := range []string{"*.xmp", "previews/", "*.lrdata/", "[ab]*/", `a\*/`, ".cache/", ".squirrel*"} {
+		if err := load(pattern); err != nil {
+			t.Errorf("%q: %v", pattern, err)
+		}
+	}
+	for want, patterns := range map[string][]string{
+		`write the name of a file`: {"", "/", "//", "a/*", "a/b/", "/previews/", "previews//", ".", "..", "./", "../", "a\nb", "a\nb/"},
+		`syntax error in pattern`:  {"[.jpg", "[a/", `a\`, `a\/`},
+		`keeps the folders`:        {".squirrel/", ".squirrel-history/", ".squirrel-staging/", ".squirrel*/"},
+	} {
+		for _, pattern := range patterns {
+			if err := load(pattern); err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("%q: err = %v, want one with %q", pattern, err, want)
+			}
 		}
 	}
 }

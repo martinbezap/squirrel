@@ -82,6 +82,68 @@ func TestAMutableNameInAnArchiveIsDeletedEverywhere(t *testing.T) {
 	requireEverywhere(t, map[string]string{"plan.txt": "plan"}, f.hub, laptop, desktop)
 }
 
+// TestAMutableFolderInAnArchiveIsEditedAndDeletedEverywhere, beside a file of the
+// same name outside it which stays.
+func TestAMutableFolderInAnArchiveIsEditedAndDeletedEverywhere(t *testing.T) {
+	f, laptop, desktop := archivePair(t)
+	f.hub.vol.Mode.MutableNames = []string{"previews/", "*.lrdata/"}
+	for _, rel := range []string{"trip/Previews/cat.jpg", "catalog.lrdata/a/b.bin", "trip/cat.jpg"} {
+		laptop.write(t, rel, "first")
+	}
+	laptop.syncs(t)
+	desktop.syncs(t)
+	laptop.write(t, "trip/Previews/cat.jpg", "edited")
+	laptop.remove(t, "catalog.lrdata/a/b.bin")
+	laptop.remove(t, "trip/cat.jpg")
+
+	laptop.syncs(t)
+	desktop.syncs(t)
+
+	f.settled(t, map[string]string{"plan.txt": "plan", "trip/Previews/cat.jpg": "edited", "trip/cat.jpg": "first"}, laptop, desktop)
+}
+
+// TestAFileWhichMovesIntoOrOutOfAMutableFolderLosesItsOldNameEverywhere.
+func TestAFileWhichMovesIntoOrOutOfAMutableFolderLosesItsOldNameEverywhere(t *testing.T) {
+	f, laptop, desktop := archivePair(t)
+	f.hub.vol.Mode.MutableNames = []string{"previews/"}
+	laptop.write(t, "previews/dog.jpg", "a dog")
+	laptop.write(t, "cat.jpg", "a cat")
+	laptop.syncs(t)
+	desktop.syncs(t)
+	for from, to := range map[string]string{"cat.jpg": "previews/cat.jpg", "previews/dog.jpg": "dog.jpg"} {
+		if err := os.Rename(laptop.path(from), laptop.path(to)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	laptop.syncs(t)
+	desktop.syncs(t)
+
+	requireEverywhere(t, map[string]string{"plan.txt": "plan", "previews/cat.jpg": "a cat", "dog.jpg": "a dog"}, f.hub, laptop, desktop)
+}
+
+// TestAConflictCopyInAMutableFolderIsDeletedEverywhere.
+func TestAConflictCopyInAMutableFolderIsDeletedEverywhere(t *testing.T) {
+	f, laptop, desktop := archivePair(t)
+	f.hub.vol.Mode.MutableNames = []string{"previews/"}
+	laptop.write(t, "previews/plan.txt", "first")
+	laptop.syncs(t)
+	desktop.syncs(t)
+	laptop.write(t, "previews/plan.txt", "from the laptop")
+	desktop.write(t, "previews/plan.txt", "from the desktop")
+	laptop.syncs(t)
+	desktop.meets(t)
+	laptop.syncs(t)
+	copied := "previews/" + ownName("plan", "desktop")
+	laptop.requireFiles(t, map[string]string{"plan.txt": "plan", "previews/plan.txt": "from the laptop", copied: "from the desktop"})
+
+	laptop.remove(t, copied)
+	laptop.syncs(t)
+	desktop.syncs(t)
+
+	f.settled(t, map[string]string{"plan.txt": "plan", "previews/plan.txt": "from the laptop"}, laptop, desktop)
+}
+
 // TestADeletionOnTheHubPassesThroughALaptopToASecondArchive.
 func TestADeletionOnTheHubPassesThroughALaptopToASecondArchive(t *testing.T) {
 	f, laptop, desktop := archivePair(t)

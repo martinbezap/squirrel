@@ -1027,12 +1027,23 @@ mutable_names = ["*.xmp", "catalog.lrcat"]  # optional, only with "archive"
   machine parses them into `config.Volume`, and an unknown value is a config
   error. A folder without a mode is valid config.
 - **A path is archived** when the mode is `archive` and no pattern of
-  `mutable_names` matches its file name. A pattern is one of `path.Match`,
-  compared with the file name alone, both folded. One with a `/`, and one that
-  `path.Match` rejects, is a config error. Every rule below asks
-  `archived(path)`, never the folder. A conflict copy matches a pattern for
-  its ending. It matches none for a whole name, and is then an archived file.
-  After a rename, each of the two names is judged by its own mode.
+  `mutable_names` matches it. A pattern is one of `path.Match`, compared with
+  the file name alone, both folded. Every rule below asks `archived(path)`,
+  never the folder. A conflict copy matches a pattern for its ending. It
+  matches none for a whole name, and is then an archived file.
+- **A pattern that ends in `/` names a folder**, as `"*.lrdata/"` or
+  `"previews/"`. Every file below a folder with such a name is mutable, at any
+  depth, whatever the file is called. The pattern is compared with the name of
+  each folder above the file, by the same rules: `path.Match`, both folded. A
+  conflict copy lies in the same folder, so it is mutable too.
+- **After a move, each of the two names is judged by its own mode.** A file
+  that moves out of an archived place into such a folder, or the other way
+  round, loses its old name everywhere and arrives under the new one.
+- **A pattern that can match nothing is a config error**, which says what to
+  write: an empty one, `/` alone, a `/` anywhere but at the end (`a/b/`,
+  `/previews/`), `.` and `..` with and without `/`, a line break, one that
+  `path.Match` rejects, and a folder pattern that starts with `.squirrel`, as
+  Squirrel keeps those folders for itself.
 - **The hub refuses a folder without a mode**, in `beginSession` and in
   `handleFolders` (`requireMode`, status 409): "nas has no mode for pictures.
   Add `mode = "archive"` (a file stays until `squirrel delete`, and an edit is
@@ -1286,8 +1297,6 @@ Known limits:
   or name the file in `mutable_names`. A program that holds no lock between
   its writes and leaves no side file with content is not seen as in use (3.6):
   its database gets one more copy with each sync that finds it changed.
-- A program's folder whose files share no name can't be mutable inside an
-  archive. It needs a folder of its own.
 - A disk mounted inside an archive and away leaves its files missing, and the next
   sync takes them into its mount folder.
 - A vanished file whose content this machine offloaded under another path stays
@@ -1295,6 +1304,6 @@ Known limits:
 - Where the hub's history copy of a replaced original is damaged, a laptop
   keeps the original and its syncs end `partial`, also after a full index on
   the hub, until the laptop's file gets another name.
-- Not built: patterns for folders in `mutable_names`, a line about the modes in
-  `status`, lines about renamed files in `index`, and an alarm or a way back for a
-  file that was changed on the hub's own disk.
+- Not built: a line about the modes in `status`, lines about renamed files in
+  `index`, and an alarm or a way back for a file that was changed on the hub's
+  own disk.

@@ -36,7 +36,7 @@ It says what a sync may do with a file that exists.
 [volumes.pictures]
 path          = "~/pictures"
 mode          = "archive"
-mutable_names = ["*.xmp", "catalog.lrcat"]  # optional, only in an archive
+mutable_names = ["*.xmp", "catalog.lrcat", "*.lrdata/"]  # optional, only in an archive
 ```
 
 - `mode = "archive"`: a file stays until [`squirrel delete`](#deleted-files).
@@ -45,6 +45,10 @@ mutable_names = ["*.xmp", "catalog.lrcat"]  # optional, only in an archive
   such as the side files which a photo program rewrites. A pattern is compared with the
   file name alone, in any case. So a copy that a conflict made matches `*.xmp`, and
   doesn't match `catalog.lrcat`.
+- A pattern that ends in `/` names a folder, such as `*.lrdata/` or `previews/`. Every
+  file below a folder with that name is mutable, at any depth, and so is a copy that a
+  conflict made there. A file that you move into or out of such a folder loses its old
+  name on every machine.
 
 There is no default. The hub refuses to sync a folder without a mode and names the
 line to add, and the other folders of the same sync go on. Indexing, `status`,
@@ -66,8 +70,8 @@ In an archive, an edit never takes the place of the original. The sync from the 
 with the edit renames the edited file to `cat (edited on laptop, 29 December).jpg`, and
 brings the original back to its name before it ends. That sync ends **partial** and names
 the file. The other machines get the edited version as a new file. An edit of that copy is
-named after the original too, so no name carries two labels. A file under
-`mutable_names` is edited like one in a mutable folder.
+named after the original too, so no name carries two labels. A file that
+`mutable_names` makes mutable is edited like one in a mutable folder.
 
 An edited [database](#a-database-that-a-program-has-open) that a program has open isn't sent. The sync
 says so and ends **partial**, and the first sync after the program has closed it sends one
