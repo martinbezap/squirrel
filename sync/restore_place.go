@@ -34,6 +34,7 @@ type restorePlacer struct {
 	preserve bool
 	// inFolder is set where target is the volume's own folder.
 	inFolder bool
+	dryRun   bool
 	// landed maps the folded spelling of each path holding its content to
 	// that path.
 	landed  map[string]string
@@ -151,12 +152,19 @@ func holdsSize(path string, size int64) bool {
 // settled reports whether rel needs no fetch. A path which holds size bytes
 // hashing to want already counts as correct. Without preserve, a path which
 // holds anything else, or lies below a file, fails, unless this restore put it
-// there under another spelling, which place answers for.
+// there under another spelling, which place answers for. Where no file is at
+// rel, the files beside it move away first, so a restored one of them can land.
 func (pl restorePlacer) settled(rep *Report, rel string, size int64, want []byte) bool {
 	if HoldsContent(pl.path(rel), size, want) {
 		pl.land(rel)
 		rep.Transfer.Checked++
 		return true
+	}
+	if _, err := os.Lstat(pl.path(rel)); errors.Is(err, os.ErrNotExist) && !pl.dryRun {
+		if err := pl.moveSideFiles(rel); err != nil {
+			recordRestoreFailure(rep, rel, err)
+			return true
+		}
 	}
 	if pl.preserve || pl.hasLanded(pl.path(rel)) {
 		return false
@@ -232,6 +240,9 @@ func (pl restorePlacer) commit(rel, dst, tmp string) error {
 
 func (pl restorePlacer) takePath(rel, dst, tmp string, root *os.Root) error {
 	if pl.preserve {
+		if err := pl.moveSideFiles(rel); err != nil {
+			return err
+		}
 		if err := pl.backupExisting(rel, dst); err != nil {
 			return err
 		}
@@ -277,11 +288,27 @@ func (pl restorePlacer) backupExisting(rel, dst string) error {
 	return nil
 }
 
-// warnReplaced says how many files on disk the restore replaced, and where the
-// old ones are.
+// moveSideFiles moves what SQLite keeps beside a database at rel to the restore
+// history, unless this restore put it there or found it right.
+func (pl restorePlacer) moveSideFiles(rel string) error {
+	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
+		side := pl.path(rel + suffix)
+		info, err := os.Lstat(side)
+		if err != nil || !info.Mode().IsRegular() || pl.hasLanded(side) {
+			continue
+		}
+		if err := pl.backupExisting(rel+suffix, side); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// warnReplaced says how many files on disk the restore moved to its history, and
+// where they are.
 func (pl restorePlacer) warnReplaced(rep *Report) {
 	if len(pl.replaced) > 0 {
-		rep.Warnings = append(rep.Warnings, fmt.Sprintf("replaced %d file(s) on disk; the old ones are in %s/run-%d/", len(pl.replaced), RestoreHistoryDirName, pl.runID))
+		rep.Warnings = append(rep.Warnings, fmt.Sprintf("replaced or moved away %d file(s) on disk; the old ones are in %s/run-%d/", len(pl.replaced), RestoreHistoryDirName, pl.runID))
 	}
 }
 
