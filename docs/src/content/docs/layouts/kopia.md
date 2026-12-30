@@ -87,7 +87,4 @@ kopia --config-file <new file> repository connect filesystem --path <root> --no-
 
 Use a kopia destination when you want a backup in a **different tool's format**
 for independence — so a bug or format problem in one tool cannot lose both
-copies. For kopia specifically, this is preferable to driving kopia through a
-[hook](/squirrel/guides/hooks/): a kopia destination lets squirrel own the
-snapshot end-to-end and record the verification result, whereas a hook's exit
-code never counts as a verification.
+copies.

@@ -38,10 +38,9 @@ const (
 // the destination's copy was checked and what the tool counted. The
 // verified flag is unexported, so a positive result can only be minted
 // by the curated handlers in this package — that keeps durability
-// reporting structurally separate from the hook mechanism, whose
-// outcomes are exit-code-only by design. Whether Method is strong enough
-// to gate offload is store.ContentVerifiedMethod's judgement, separate
-// from verified.
+// reporting apart from a command's exit code. Whether Method is strong
+// enough to gate offload is store.ContentVerifiedMethod's judgement,
+// separate from verified.
 type VerifyResult struct {
 	verified bool
 	// Method names the comparison that backed this push.

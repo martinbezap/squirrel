@@ -131,7 +131,6 @@ func TestSchedulerTriesAPushThatCannotStartOncePerInterval(t *testing.T) {
 func TestSchedulerRefusesAMovedVolumeOncePerInterval(t *testing.T) {
 	vol := &config.Volume{
 		Name: "docs", SyncTo: []string{"disk"}, SyncEvery: time.Hour, IndexEvery: time.Minute,
-		Hook: &config.VolumeHook{Command: []string{"sh", "-c", "exit 0"}, Timeout: 5 * time.Second, Interval: time.Minute},
 	}
 	f := newSchedulerFixture(t, vol)
 	f.seedFile()
@@ -162,5 +161,4 @@ func TestSchedulerRefusesAMovedVolumeOncePerInterval(t *testing.T) {
 	if got := countRuns(t, f.store, store.RunKindIndex); got != 1 {
 		t.Errorf("%d index runs, want only the one from before the move", got)
 	}
-	assertIntervalHookCount(t, f, 0)
 }

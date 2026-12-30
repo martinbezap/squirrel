@@ -44,7 +44,6 @@ func newRootCmd() *cobra.Command {
 	root.AddCommand(newIndexCmd())
 	root.AddCommand(newQueryCmd())
 	root.AddCommand(newRunsCmd())
-	root.AddCommand(newHooksCmd())
 	root.AddCommand(newVolumesCmd())
 	root.AddCommand(newStatusCmd())
 	root.AddCommand(newSyncCmd())
@@ -64,6 +63,7 @@ func newRootCmd() *cobra.Command {
 	root.AddCommand(newRecoverCmd())
 	root.AddCommand(newKeyCmd())
 	root.AddCommand(newVersionCmd())
+	root.AddCommand(removedCmd("hooks"))
 	return root
 }
 

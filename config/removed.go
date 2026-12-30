@@ -1,0 +1,48 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/pelletier/go-toml/v2"
+)
+
+// removedSettings says what to write instead of each setting or section
+// squirrel dropped. A key is its dotted path, with * for a name of your own.
+var removedSettings = map[string]string{
+	"volumes.*.hook": "squirrel runs no hooks, so delete this section and start that command from a timer of your own",
+}
+
+// refuseRemoved is the refusal for the first removed setting among the keys a
+// strict decode found no field for, or nil when there is none.
+func refuseRemoved(err error) error {
+	strict, ok := errors.AsType[*toml.StrictMissingError](err)
+	if !ok {
+		return nil
+	}
+	for _, missing := range strict.Errors {
+		key := missing.Key()
+		for pattern, instead := range removedSettings {
+			if length, found := matchKey(pattern, key); found {
+				return fmt.Errorf("%s: %s", strings.Join(key[:length], "."), instead)
+			}
+		}
+	}
+	return nil
+}
+
+// matchKey reports whether key starts with the dotted pattern, and how many of
+// its parts the pattern covers.
+func matchKey(pattern string, key toml.Key) (int, bool) {
+	parts := strings.Split(pattern, ".")
+	if len(key) < len(parts) {
+		return 0, false
+	}
+	for i, part := range parts {
+		if part != "*" && part != key[i] {
+			return 0, false
+		}
+	}
+	return len(parts), true
+}

@@ -180,36 +180,6 @@ Selectors are volume-relative paths/prefixes plus `--older-than` (combinable); s
 
 Immediately before each unlink, squirrel re-verifies the on-disk bytes against the indexed row — size, mtime, and BLAKE3, with symlink-refusing traversal — and skips loudly on any difference: the disk is newer than the index, and unindexed bytes are never deleted. Offloaded files flip `present → offloaded` in the index under one `kind='offload'` run. The indexer treats an offloaded row's on-disk absence as expected (it never becomes `missing`), and re-acquiring the bytes (restore or copy-back) flips the row back to `present`.
 
-### Hooks
-
-A volume can declare a per-volume **hook** — a command the agent runs to nudge an external tool when the volume's content changes. squirrel stays tool-agnostic: it never learns what the command does (an upload, a second backup tool, a shell script — all the same to squirrel). It exec's the command **without a shell**, passes context through environment variables, and records only the generic outcome (exit code, timestamps). That generic outcome is the ceiling: only the built-in destination types report verification results; a hook's exit code never counts as one. (For kopia specifically, squirrel can own the snapshot end-to-end instead via a [kopia destination](#kopia-destinations).)
-
-```toml
-[volumes.pictures.hook]
-command  = ["kopia", "snapshot", "create", "."]
-timeout  = "30m"   # optional, defaults to 1h
-interval = "24h"   # optional — also fire on this cadence (see below)
-```
-
-A hook fires on two triggers, both reusing the same command:
-
-- **on change** — after every successful index run on the volume (which the agent runs on the `index_every` / `sync_every` cadence). This answers *"is the latest content backed up?"*. It keys off content settling, not off a sync to a remote, so a volume needs no `sync_to` destination for the hook to be useful.
-- **on interval** — every `interval`, *regardless of whether anything changed*. This answers *"is the existing backup still intact?"*. Verification is orthogonal to change — bitrot happens to static data — so re-checks have to run on a clock. Omit `interval` to fire on-change only.
-
-The command tells the two apart via `SQUIRREL_TRIGGER` (so a single command can back up on change and verify on interval). It is **best-effort**: a hook failure or timeout never fails or blocks the run that triggered it, and overlapping invocations for the same volume are skipped rather than stacked. The command receives:
-
-| Variable | Meaning |
-|---|---|
-| `SQUIRREL_VOLUME` | volume name |
-| `SQUIRREL_PATH` | absolute volume path |
-| `SQUIRREL_RUN_ID` | the index run that triggered the hook (empty on the interval trigger) |
-| `SQUIRREL_CHANGED` | `true`/`false` — whether the run observed changes (so the command can cheaply no-op); always `false` on the interval trigger |
-| `SQUIRREL_TRIGGER` | `change` or `interval` |
-
-Because the command is exec'd without a shell, the volume path is never string-concatenated into a command line. If you want shell features, make the command `["sh", "-c", "…"]` yourself. Recorded outcomes are visible via `squirrel hooks` and the TUI's Hooks tab.
-
-> **Don't double-schedule verification.** If your external tool already runs its own verify on a timer (e.g. a cron/systemd job), don't *also* set `interval` for a verify command — two heavy passes will step on each other. Pick one driver: let squirrel schedule it (so the result lands in `squirrel hooks` / the TUI) **or** let the tool schedule it (maximum independence — verification keeps happening even when the agent is down), not both.
-
 ### Index snapshots
 
 The catalog should be as redundant as the data it describes. After every successful sync, squirrel takes one `VACUUM INTO` snapshot of the whole index (a self-contained, `db check`-able `.db` file) to a **local tier** and — for syncs to a `local` or `sftp` destination — rides a copy **along to the destination**, under each synced volume's `.squirrel-index/`. The destination then holds the data *and* the index that explains it.

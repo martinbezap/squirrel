@@ -54,7 +54,7 @@ Every squirrel command belongs to one of two families:
   *should* be explicit typed acts, and should feel weighty
   (confirmations, dry-runs, loud reporting).
 - **Introspection**: `tui`, `status`, `runs`, `query`, `volumes`,
-  `hooks`, `conflicts`, `config check`, `peer-sync history`,
+  `conflicts`, `config check`, `peer-sync history`,
   `db schema`, `db check`, `tombstone <volume>`. Safe at any time, instant, and
   never mutate anything.
 
@@ -82,7 +82,7 @@ whose answer squirrel keeps.
 The TUI is the trust surface. Its first screen has to answer, per
 volume, without scrolling or drilling: when was this last indexed, is
 every configured target caught up, when was durability evidence last
-*verified* (not just touched), is anything drifting, did any hook fail.
+*verified* (not just touched), is anything drifting.
 Green means "you may close the laptop." Anything not green says what to
 do about it.
 
@@ -136,7 +136,7 @@ gate refusal, a missing `.squirrel-volume` marker — each must be loud,
 specific, and actionable ("preserved at X, do Y to inspect") — and
 must never cascade into data loss on its own. Silent degradation is
 worse than failure: a cadence that stops firing, evidence going stale,
-a hook that has been failing for a month, an agent still running the
+an agent still running the
 config its operator edited last week must all surface in the TUI
 without being asked. The copies of offloaded files are checked weekly by default,
 and a destination or machine that holds them turns amber after 30 days without a

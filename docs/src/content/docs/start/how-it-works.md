@@ -184,7 +184,6 @@ the volumes. *Only you can start it.*
 | `query --from <node>` | Which files first appeared on that machine? |
 | `runs` | What did Squirrel do, and from which backup was the index restored? `--failed`, `--changes`, `--volume`, `--limit` narrow it down |
 | `tombstone <volume>` | Which offloaded files have no proven copy? |
-| `hooks` | What did the [hooks](#hooks) do? `--volume` and `--limit` narrow it down |
 | `volumes` | Which volumes does the index know? |
 | `conflicts` | Which files were edited on two machines at once? |
 | `peer-sync history` | How far had each sync with a node come, and when? |
@@ -219,7 +218,7 @@ the volumes. *Only you can start it.*
 | Interface | What you can do there | What it needs |
 |---|---|---|
 | **Command line**, `squirrel` | Everything | — |
-| **Terminal interface**, `squirrel tui` | Look: the dashboard, runs, volumes and their folders, hooks. It starts nothing | — |
+| **Terminal interface**, `squirrel tui` | Look: the dashboard, runs, volumes and their folders. It starts nothing | — |
 | **Agent's web interface** | `GET /v1/health` for monitoring. The rest is for other nodes | `listen` in `[agent]` |
 
 The command line and the terminal interface are built for Linux, macOS and Windows.
@@ -319,7 +318,6 @@ you set it.
 | Audit every volume | `scan_interval`, `scan_strategy` | off |
 | Verify a destination or node | `verify_every` | weekly for those that `offload` relies on, otherwise off |
 | Ask a node what its destinations hold | `pull_durability_every` | after each sync to that node, otherwise off |
-| Run your command | [`hook`](#hooks) | off |
 | Receive files from other nodes | `listen` | off |
 | Apply changes of the config file | — | always, within a minute. A few settings of the agent itself need a restart |
 | Close runs that were killed | — | always, at its start |
@@ -334,13 +332,6 @@ destination then holds the file names of all your volumes. Before an update chan
 the index, Squirrel keeps a copy too.
 More: [index snapshots](/squirrel/configuration/index-snapshots/).
 
-### Hooks
-
-A volume can name a command that the agent runs after each index run, on a
-schedule, or both. Squirrel records whether it succeeded, and nothing else. It is
-the way to start a tool that Squirrel doesn't know. More:
-[hooks](/squirrel/guides/hooks/).
-
 ## Every setting
 
 All settings are in one TOML file. Unknown ones are refused. Every value is in the
@@ -350,7 +341,6 @@ All settings are in one TOML file. Unknown ones are refused. Every value is in t
 |---|---|
 | This machine | `db`, `node_name` |
 | A volume | `path`, `sync_to`, `sync_every`, `index_every`, `offload_requires`, `offload_max_evidence_age` |
-| A volume's hook | `command`, `timeout`, `interval` |
 | Any destination | `type`, `root` |
 | A disk or SFTP server | `layout`, `encrypted`, `concurrency`, `verify_every`, `verify_warn_after` |
 | SFTP login | `host`, `port`, `user`, `password`, `key_file`, `known_hosts_file`, `host_key_algorithms` |
@@ -417,8 +407,7 @@ lose without them.
 | `restore` | a mirror, a packed destination or a node | `offload`, `recover` | you copy files back by hand |
 | `recover` | copies of the index at a destination, `restore` | — | after losing a machine, you rebuild with `db restore` and `restore` |
 | `audit` | index | the agent's regular full read | you run `index`, which does the same |
-| Hooks | the agent | — | you schedule the other tool yourself |
-| Agent | — | nodes that receive, every schedule, hooks | you run each command yourself, or from a scheduler |
+| Agent | — | nodes that receive, every schedule | you run each command yourself, or from a scheduler |
 
 Next: the [quickstart](/squirrel/start/quickstart/), or
 [set up a hub and a laptop](/squirrel/start/hub-and-laptop/).

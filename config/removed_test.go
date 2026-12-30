@@ -1,0 +1,34 @@
+package config
+
+import (
+	"strings"
+	"testing"
+)
+
+// wantRefused loads a config and wants it refused with each of says.
+func wantRefused(t *testing.T, body string, says ...string) {
+	t.Helper()
+	_, err := Load(writeConfig(t, body))
+	if err == nil {
+		t.Fatalf("loaded:\n%s", body)
+	}
+	for _, want := range says {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error = %q, want it to say %q", err, want)
+		}
+	}
+}
+
+func TestRemovedSettingsAreRefused(t *testing.T) {
+	const volume = "[volumes.pics]\npath = \"/tmp/pics\"\n"
+	for name, tc := range map[string]struct{ body, key string }{
+		"hook section":  {volume + "[volumes.pics.hook]\ncommand = [\"true\"]\n", "volumes.pics.hook"},
+		"empty hook":    {volume + "[volumes.pics.hook]\n", "volumes.pics.hook"},
+		"inline hook":   {volume + "hook = { command = [\"true\"] }\n", "volumes.pics.hook"},
+		"beside a typo": {volume + "sync_evry = \"1h\"\n[volumes.pics.hook]\ncommand = [\"true\"]\n", "volumes.pics.hook"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			wantRefused(t, tc.body, tc.key+": ", removedSettings["volumes.*.hook"])
+		})
+	}
+}

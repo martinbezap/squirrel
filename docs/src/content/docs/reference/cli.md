@@ -28,7 +28,6 @@ squirrel tombstone <volume> [path...]
 squirrel query   [<hash-or-path>]    [--history] [--duplicates] [--missing] [--from NODE]
 squirrel runs                        [--volume NAME] [--limit N] [--failed] [--changes]
 squirrel runs fail <id>
-squirrel hooks                       [--volume NAME] [--limit N]
 squirrel volumes
 squirrel conflicts
 squirrel conflicts resolve <volume> <path>
@@ -54,7 +53,7 @@ squirrel version
 ```
 
 Commands split into two families ([UX principle 2](https://github.com/martinbezap/squirrel/blob/main/design/ux-principles.md)):
-**introspection** (`status`, `runs`, `query`, `volumes`, `hooks`, `conflicts`,
+**introspection** (`status`, `runs`, `query`, `volumes`, `conflicts`,
 `config check`, `peer-sync history`, `db schema`, `db check`, `tui`) is safe at
 any time and mutates nothing, as does `tombstone` without a path; **change** (`sync --init`, `offload`, `restore`,
 `recover --execute`, `destination reset`, `conflicts resolve`, `verify clear-alarm`,
@@ -770,23 +769,6 @@ stop one that hangs, end the process first.
 
 For a sync received from another machine, see [when a sync stops
 halfway](/squirrel/guides/peer-sync/#when-a-sync-stops-halfway).
-
----
-
-## squirrel hooks
-
-**List external-tool hook runs (most recent first).**
-
-```
-squirrel hooks
-```
-
-Takes no arguments. See [Hooks](/squirrel/guides/hooks/).
-
-| Flag | Default | Meaning |
-|---|---|---|
-| `--volume` | all | Filter to hooks for this volume name. |
-| `--limit` | `20` | Maximum number of hook runs to show (`0` for no limit). |
 
 ---
 

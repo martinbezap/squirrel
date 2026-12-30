@@ -1,9 +1,7 @@
-// Package sync_test pins the handler/hook boundary from the outside:
-// VerifyResult's verified flag is unexported, so the strongest claim any
-// code outside the sync package — the hook mechanism included — can
-// construct is an unverified result. Hooks stay exit-code-only
-// (hook.Outcome), and durability reporting stays with the curated
-// handlers by construction.
+// Package sync_test pins the handler boundary from the outside: VerifyResult's
+// verified flag is unexported, so the strongest claim any code outside the sync
+// package can construct is an unverified result. Durability reporting stays
+// with the curated handlers by construction.
 package sync_test
 
 import (

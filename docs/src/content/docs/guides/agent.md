@@ -1,6 +1,6 @@
 ---
 title: The agent
-description: Run squirrel unattended — an HTTP server with scheduled audits and cadence-driven index/sync, plus hook firing.
+description: Run squirrel unattended — an HTTP server with scheduled audits and cadence-driven index/sync.
 ---
 
 `squirrel agent` runs squirrel unattended: an HTTP server with scheduled audits
@@ -46,8 +46,6 @@ The agent requires an `[agent]` block in config.
   destinations on its `pull_durability_every` cadence, independent of any sync,
   so [`status`](/squirrel/reference/cli/#squirrel-status) on a receive-only node
   stays current unattended.
-- **Hook firing** — fires per-volume [hooks](/squirrel/guides/hooks/) on change
-  (after each successful index run) and on their `interval`.
 - **HTTP server** — exposes a health endpoint, serves peer syncs, and drives
   the state the [TUI](/squirrel/guides/tui/) reads. Only when
   `[agent] listen` is set (see below).
@@ -101,7 +99,7 @@ The line is between what the agent *does* and what the agent *is*.
 
 | Config | Effect of a reload |
 |---|---|
-| `[volumes.*]` | Added, removed, repathed; new `sync_every` / `index_every` / `hook` cadences arm on the next scheduler tick, and the peer-sync endpoints host a new volume immediately |
+| `[volumes.*]` | Added, removed, repathed; new `sync_every` / `index_every` cadences arm on the next scheduler tick, and the peer-sync endpoints host a new volume immediately |
 | `[destinations.*]` | Added, removed, retuned |
 | `[nodes.*]` | Added, removed, re-addressed; a new `pull_durability_every` arms on the next tick |
 | `[backups]` | Applies to the next snapshot-on-sync |

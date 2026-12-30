@@ -1,6 +1,6 @@
 ---
 title: Configuration reference
-description: Every config key — top-level, volumes, hooks, destinations (all types), packed knobs, and backups — in one place.
+description: Every config key — top-level, volumes, destinations (all types), packed knobs, and backups — in one place.
 ---
 
 Squirrel reads a single TOML file (`~/.squirrel/config.toml` by default; override
@@ -27,16 +27,6 @@ table resolved at load time.
 | `index_every` | no | Duration; cadence for *standalone* index passes between syncs (a sync indexes first anyway). Absent = no extra indexing. |
 | `offload_requires` | no | List of targets whose durability must cover a file before its local bytes may be [offloaded](/squirrel/guides/offloading/), removed here to free up space. A volume without this key refuses to offload. Right before it deletes, `offload` [looks at each named destination](/squirrel/guides/offloading/#a-required-destination-is-looked-at) and [asks each named node](/squirrel/guides/offloading/#a-required-node-is-asked), so they have to be there. Each named node is also [asked again later](/squirrel/guides/verification/#a-machine-lost-an-offloaded-file) about the files offloaded on its word. Name targets this machine syncs to: only its own syncs and verify passes free a file, so a target it has never pushed the volume to refuses every file. While the list holds a name declared neither as a destination nor as a node, `offload` stops with an error. Naming an sftp mirror or a kopia destination is a config error: neither can produce evidence the gate accepts. A `local` mirror can. |
 | `offload_max_evidence_age` | no | Duration; a target whose durability evidence was last re-verified longer ago than this, or is dated ahead of this machine's clock, refuses the offload. Default disabled. |
-
-### `[volumes.<name>.hook]`
-
-| Key | Required | Meaning |
-|---|---|---|
-| `command` | yes | Argv list, exec'd without a shell (e.g. `["kopia", "snapshot", "create", "."]`). |
-| `timeout` | no | Per-invocation timeout. Default `1h`. |
-| `interval` | no | Also fire on this cadence, regardless of change. Omit for on-change only. |
-
-See [Hooks](/squirrel/guides/hooks/).
 
 ## `[destinations.<name>]`
 

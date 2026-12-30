@@ -157,3 +157,7 @@ with what to do instead.
 - **The desktop app** (`squirrel-desktop`, with its menu bar and browser
   versions). Use [`squirrel tui`](/squirrel/guides/tui/) to look, and the command
   line for the rest. Delete the old program yourself.
+- **Hooks**: the `[volumes.<name>.hook]` section and `squirrel hooks`. Start your
+  other tool from a timer of its own, such as cron or a systemd timer, and have
+  something tell you when it fails: `squirrel status` doesn't see it. The index
+  keeps the old hook records.

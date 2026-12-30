@@ -61,10 +61,6 @@ type scheduler struct {
 	logger    *slog.Logger
 	tickEvery time.Duration
 	now       func() time.Time
-	// hooks runs the per-volume external-tool hooks (#84). May be nil in
-	// tests that construct a bare scheduler; hookRunner methods tolerate a
-	// nil receiver so the firing sites need no extra guard.
-	hooks *hookRunner
 	// verifyRun and durabilityPull are the injected hooks for the two
 	// non-volume cadences (F32/F33); nil disables the respective cadence.
 	// verifyEvery maps a destination name to its verify cadence (see
@@ -96,7 +92,6 @@ func newScheduler(srv *Server, tickEvery time.Duration, now func() time.Time) *s
 		logger:         srv.cfg.Logger,
 		tickEvery:      tickEvery,
 		now:            now,
-		hooks:          newHookRunner(srv.store, srv.cfg.Logger),
 		verifyRun:      srv.cfg.VerifyRunner,
 		durabilityPull: srv.cfg.DurabilityPuller,
 		lastVerify:     map[string]verifyAttempt{},
@@ -184,14 +179,9 @@ func ScheduledWorkInConfig(cfg *config.Config) bool {
 }
 
 // volumeHasCadence reports whether a volume opts into any scheduler-driven
-// cadence: a sync, a standalone index, or an interval hook. The interval
-// hook counts on its own — a volume can want periodic verification of its
-// external backup without any squirrel index/sync schedule.
+// cadence: a sync or a standalone index.
 func volumeHasCadence(v *config.Volume) bool {
-	if v.SyncEvery > 0 || v.IndexEvery > 0 {
-		return true
-	}
-	return v.Hook != nil && v.Hook.Interval > 0
+	return v.SyncEvery > 0 || v.IndexEvery > 0
 }
 
 // run is the scheduler's main loop. Returns on ctx cancellation. One
@@ -204,11 +194,10 @@ func (s *scheduler) run(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
-			// Drain in-flight hooks, per-destination sync workers and the
-			// verify pass before returning so Serve's shutdown wait doesn't
-			// race a goroutine writing its outcome. ctx is already cancelled,
-			// so they return promptly.
-			s.hooks.wait()
+			// Drain the per-destination sync workers and the verify pass
+			// before returning so Serve's shutdown wait doesn't race a
+			// goroutine writing its outcome. ctx is already cancelled, so
+			// they return promptly.
 			s.dispatch.wait()
 			s.waitForCheck()
 			return
@@ -265,13 +254,6 @@ func sortedVolumeNames(m map[string]*config.Volume) []string {
 // indexes immediately before pushing; if that pre-sync index ran, it
 // satisfies the standalone-index cadence too (both write kind='index'
 // rows the same way) and the standalone branch naturally skips.
-//
-// The interval hook is evaluated last, after any index/sync this tick.
-// That ordering means a tick that re-indexed the source (verifying HDD1)
-// also fires the external check (verifying HDD2) right after — verify the
-// source, then verify the backup — without coupling the two cadences:
-// each runs on its own clock and the interval hook fires regardless of
-// whether an index ran.
 func (s *scheduler) evaluateVolume(ctx context.Context, vol *config.Volume) {
 	v, err := s.resolveVolume(ctx, vol.Name, vol.Path)
 	if err != nil {
@@ -286,49 +268,6 @@ func (s *scheduler) evaluateVolume(ctx context.Context, vol *config.Volume) {
 	if !syncFired && vol.IndexEvery > 0 {
 		s.maybeRunIndex(ctx, vol, v.ID, "standalone", vol.IndexEvery)
 	}
-	s.maybeFireIntervalHook(ctx, vol, v.ID)
-}
-
-// maybeFireIntervalHook fires the volume's hook on its interval cadence
-// (#86), independent of any change. It is the time-driven counterpart to
-// the on-change fire in executeIndex: verification is orthogonal to change
-// (bitrot hits static data), so it must run on a clock. The fire reuses
-// the foundation's exec/env/best-effort/don't-stack/timeout path with the
-// trigger set to interval; SQUIRREL_CHANGED is always false here (no run
-// observed anything) and there is no triggering run.
-func (s *scheduler) maybeFireIntervalHook(ctx context.Context, vol *config.Volume, volumeID int64) {
-	if vol.Hook == nil || vol.Hook.Interval <= 0 {
-		return
-	}
-	due, err := s.intervalHookDue(ctx, volumeID, vol.Hook.Interval)
-	if err != nil {
-		s.logger.Error("scheduler.error",
-			"kind", "hook", "volume", vol.Name, "err", err.Error())
-		return
-	}
-	if !due {
-		return
-	}
-	s.hooks.fire(ctx, vol, volumeID, store.HookTriggerInterval, 0, false)
-}
-
-// intervalHookDue reports whether the volume's cadence is waited out since the
-// last interval hook that started by now. A volume with none is always due.
-// The run's end timestamp anchors the cadence, falling back to its start; a
-// still-running hook is handled by the don't-stack guard inside fire.
-func (s *scheduler) intervalHookDue(ctx context.Context, volumeID int64, cadence time.Duration) (bool, error) {
-	r, err := s.store.LatestHookRun(ctx, volumeID, store.HookTriggerInterval, s.now().UnixNano())
-	if err != nil {
-		if store.IsNotFound(err) {
-			return true, nil
-		}
-		return false, fmt.Errorf("lookup last interval hook: %w", err)
-	}
-	ts := r.StartedAtNs
-	if r.EndedAtNs.Valid {
-		ts = r.EndedAtNs.Int64
-	}
-	return s.waitedOut(time.Unix(0, ts), cadence), nil
 }
 
 // dispatchMovedSyncs hands the due syncs of a moved volume straight to the
@@ -585,27 +524,7 @@ func (s *scheduler) executeIndex(ctx context.Context, vol *config.Volume, volume
 			"kind", "index", "volume", vol.Name,
 			"run_id", rep.RunID, "err", err.Error())
 	}
-	if ok {
-		s.fireChangeHook(ctx, vol, volumeID, rep)
-	}
 	return ok
-}
-
-// fireChangeHook nudges the volume's external-tool hook after a successful
-// index run (#85). Per the issue's lean default it fires on every
-// completed run (success or partial) and passes SQUIRREL_CHANGED so the
-// consumer can cheaply no-op when nothing moved — keying off "content
-// settled" rather than off a sync to a remote, since a volume need not
-// have any sync_to destination for the hook to be useful. The fire is
-// best-effort and asynchronous, so it never affects the run that
-// triggered it.
-//
-// "Changed" counts additions, modifications, and disappearances: a file
-// going missing is as much a content change the backup should capture as
-// a new or rewritten one.
-func (s *scheduler) fireChangeHook(ctx context.Context, vol *config.Volume, volumeID int64, rep index.Report) {
-	changed := rep.Added+rep.Modified+rep.Missing > 0
-	s.hooks.fire(ctx, vol, volumeID, store.HookTriggerChange, rep.RunID, changed)
 }
 
 // recordFailedIndex inserts and immediately finishes a failed

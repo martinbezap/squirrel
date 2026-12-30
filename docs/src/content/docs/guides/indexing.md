@@ -86,5 +86,3 @@ The index is the source of truth for every other command:
   destinations.
 - [`squirrel offload`](/squirrel/guides/offloading/) checks durability against it
   before deleting local bytes.
-- A volume [hook](/squirrel/guides/hooks/) fires after every successful index
-  run.
