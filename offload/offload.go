@@ -1,6 +1,7 @@
 // Package offload deletes local file bytes whose content is provably
-// durable on every target the volume's offload policy requires. It is
-// the only place squirrel ever deletes user data: the gate is evaluated
+// durable on every target the volume's offload policy requires. A sync
+// with a machine deletes user data too, the old versions which it set
+// aside (see the sync package). For offload, the gate is evaluated
 // against the local index (the durability version vectors in
 // destination_run_ids that this node recorded itself), right before the files go
 // each required destination is looked at and each required machine reads them
