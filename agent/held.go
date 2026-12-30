@@ -120,9 +120,12 @@ func (r *peerSyncRouter) heldByIndex(ctx context.Context, volumeID int64, body s
 		row, err := r.srv.store.GetByPath(ctx, volumeID, f.Path)
 		switch {
 		case store.IsNotFound(err):
-			answers[i] = notHeld("its index has no file at this path")
-			if fi, err := root.Lstat(f.Path); err == nil && fi.IsDir() {
+			answers[i] = notHeld(syncproto.HeldWhyNoFile)
+			switch fi, err := root.Lstat(f.Path); {
+			case err == nil && fi.IsDir():
 				answers[i] = notHeld(syncproto.HeldWhyFolder)
+			case err != nil && !errors.Is(err, fs.ErrNotExist):
+				answers[i] = notHeld("it can't look at the path: " + err.Error())
 			}
 		case err != nil:
 			return nil, fmt.Errorf("lookup %s: %w", f.Path, err)

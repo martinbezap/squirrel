@@ -513,6 +513,13 @@ no keeper sets the old file aside, and removes it only later.
   file still has the row's size and time, and its bytes hash to the row's
   content. A file that isn't due waits for a later look. A dry run changes
   nothing and counts the waiting files.
+- **The hub must have a folder of its own.** Over a network share a laptop's
+  folder can be the hub's, and the hub then reads the very file that the laptop
+  is about to remove. So before each removal the sync makes an empty folder
+  `.squirrel-probe-…` at the root of its folder and asks the hub about it, as
+  `offload` does. The file goes on the answer "no file at this path" alone. Where
+  the hub sees the folder, where none can be made, and on any other answer, on
+  none and on a late one, the file stays and the warning says why.
 - **A late version comes back.** The file was set aside by run `<n>` from
   `<path>`, as its place in the history says. When it is due with other content
   than the version that run `<n>` took out of the index at `<path>`, a program
@@ -1074,6 +1081,11 @@ Decided:
 
 Known limits:
 
+- A laptop whose folder lies inside the hub's folder is not noticed (3.7), and
+  neither is one that the hub has mounted inside its own. The hub lists the
+  laptop's `.squirrel-history`, so where its own copy of a version is gone or
+  damaged it can confirm the version by reading the laptop's file, which then
+  goes.
 - History grows on every keeper and in every backup for good. A folder that is
   moved leaves a second copy of each file in the hub's history; a destination
   stores its content once. Freeing it needs a retention command.

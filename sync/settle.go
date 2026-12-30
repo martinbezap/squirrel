@@ -3,6 +3,8 @@ package sync
 import (
 	"bytes"
 	"cmp"
+	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -16,6 +18,7 @@ import (
 	"github.com/mbertschler/squirrel/sqlitefiles"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
+	"github.com/mbertschler/squirrel/volmark"
 )
 
 // settleNow is the clock by which a waiting file is due.
@@ -113,12 +116,39 @@ func (d *nodeSyncDriver) settle(row store.FileRow, run int64, rel string) error 
 	if late {
 		return d.holdingWaiting(row, func() error { return d.bringBack(row.Path, run, rel) })
 	}
+	if err := d.probeFolder(); err != nil {
+		return err
+	}
 	asked := row
 	asked.Path = rel
 	if err := d.hasContent(asked); err != nil {
 		return err
 	}
 	return d.holdingWaiting(row, func() error { return d.removeWaiting(row.Path) })
+}
+
+// probeFolder fails unless the machine answers that it sees nothing of an empty
+// folder made in this one. Where it does see it, the file which it reads for this
+// one can be the very file to remove here.
+func (d *nodeSyncDriver) probeFolder() error {
+	dir, err := os.MkdirTemp(d.vol.Path, volmark.ProbePrefix+"*")
+	if err != nil {
+		return fmt.Errorf("make an empty folder to ask %s about: %w", d.node.Name, err)
+	}
+	defer func() { _ = os.Remove(dir) }()
+	ctx, cancel := context.WithTimeout(d.ctx, d.client.workAllowance(0))
+	defer cancel()
+	answers, err := d.client.held(ctx, syncproto.HeldRequest{Volume: d.vol.Name,
+		Files: []syncproto.HeldFile{{Path: filepath.Base(dir), Blake3Hex: hex.EncodeToString(make([]byte, 32))}}})
+	switch {
+	case err != nil:
+		return fmt.Errorf("%w: ask %s whether it sees this folder: %w", errNodeTransfer, d.node.Name, err)
+	case len(answers) == 1 && answers[0].Why == syncproto.HeldWhyNoFile:
+		return nil
+	case len(answers) == 1 && answers[0].Why == syncproto.HeldWhyFolder:
+		return fmt.Errorf("%s sees this very folder, so it holds no second copy of the file", d.node.Name)
+	}
+	return fmt.Errorf("%s gave no clear answer about whether it sees this folder", d.node.Name)
 }
 
 // writtenLate reports whether the file of row has other content than the version

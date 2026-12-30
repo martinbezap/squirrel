@@ -114,6 +114,10 @@ The old file stays longer than the time, and the report says why, in these cases
   [full index](/squirrel/guides/indexing/#reading-every-file-on-a-schedule) there finds
   the damage.
 - The hub gave no answer. It gets ten minutes, and longer for a large file.
+- The hub sees this folder as its own, as where the folder is the hub's one over a network
+  share, or it can't say. It would read the very file to remove, so no old file of the
+  folder leaves this machine. For that the sync makes an empty folder, asks the hub about
+  it and removes it again.
 - The old file is a database that a program has open.
 
 A large file takes the hub minutes to read. The sync waits for it, and meanwhile you can

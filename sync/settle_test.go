@@ -13,8 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
+	"github.com/mbertschler/squirrel/volmark"
 )
 
 // after syncs the machine when d more time has passed.
@@ -48,6 +50,10 @@ func (f *fleet) countingQuestions(t *testing.T) *int {
 			return false
 		}
 		body, err := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		if bytes.Contains(body, []byte(volmark.ProbePrefix)) {
+			return false
+		}
 		var req syncproto.HeldRequest
 		if err == nil {
 			err = json.Unmarshal(body, &req)
@@ -56,7 +62,6 @@ func (f *fleet) countingQuestions(t *testing.T) *int {
 			t.Errorf("the hub is asked %q, %v; want it to read", body, err)
 		}
 		asked += len(req.Files)
-		r.Body = io.NopCloser(bytes.NewReader(body))
 		return false
 	}
 	return &asked
@@ -400,5 +405,131 @@ func (o opened) appends(t *testing.T, line string) {
 	}
 	if err := o.file.Close(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// requireNoProbe requires that no folder made to ask about is left in the machine's.
+func (m *machine) requireNoProbe(t *testing.T) {
+	t.Helper()
+	if left, err := filepath.Glob(m.path(volmark.ProbePrefix + "*")); err != nil || len(left) != 0 {
+		t.Errorf("probes left: %q, %v", left, err)
+	}
+}
+
+// TestALaptopInTheHubsOwnFolderKeepsItsOldFiles: the hub reads the very file
+// which the laptop would remove, by the same path or through a link above it.
+func TestALaptopInTheHubsOwnFolderKeepsItsOldFiles(t *testing.T) {
+	for name, secondPath := range map[string]func(t *testing.T, folder string) string{
+		"the path itself": func(_ *testing.T, folder string) string { return folder },
+		"through a link above it": func(t *testing.T, folder string) string {
+			link := filepath.Join(t.TempDir(), "link")
+			if err := os.Symlink(filepath.Dir(folder), link); err != nil {
+				t.Fatal(err)
+			}
+			return filepath.Join(link, filepath.Base(folder))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, laptop, _ := pair(t)
+			laptop.write(t, "gone.txt", "soon gone")
+			laptop.syncs(t)
+			f.hub.index(t)
+			shared := &machine{fleet: f, store: openStoreWithName(t, filepath.Join(t.TempDir(), "shared.db"), "shared"),
+				vol: &config.Volume{Name: "pics", Path: secondPath(t, f.hub.vol.Path), Ignored: f.hub.vol.Ignored}}
+			shared.index(t)
+			shared.syncs(t)
+			laptop.write(t, "plan.txt", "an edit")
+			laptop.remove(t, "gone.txt")
+			laptop.syncs(t)
+
+			var rep Report
+			for range 3 {
+				shared.index(t)
+				rep = shared.after(t, time.Hour)
+			}
+
+			f.hub.requireInHistory(t, "plan.txt", "plan")
+			f.hub.requireInHistory(t, "gone.txt", "soon gone")
+			if got := stays(rep); !strings.Contains(got, "sees this very folder") {
+				t.Errorf("warnings = %q, want why the old files stay", rep.Warnings)
+			}
+			f.hub.requireNoProbe(t)
+		})
+	}
+}
+
+// answeringAboutTheFolder has the hub answer the question about the laptop's
+// folder with answer. It reads files as always.
+func (f *fleet) answeringAboutTheFolder(answer http.HandlerFunc) {
+	f.intercept = func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path != "/v1/sync/held" {
+			return false
+		}
+		body, err := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		if err != nil || !bytes.Contains(body, []byte(volmark.ProbePrefix)) {
+			return false
+		}
+		answer(w, r)
+		return true
+	}
+}
+
+// TestAnOldFileStaysUnlessTheHubSaysThatTheFolderIsNotItsOwn.
+func TestAnOldFileStaysUnlessTheHubSaysThatTheFolderIsNotItsOwn(t *testing.T) {
+	answers := func(body string) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, body) }
+	}
+	for name, answer := range map[string]http.HandlerFunc{
+		"an error":       func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "no", http.StatusBadGateway) },
+		"no answer":      answers(`{"answers":[]}`),
+		"something else": answers(`{"answers":[{"why":"it is offloading"}]}`),
+		"held":           answers(`{"answers":[{"held":true}]}`),
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, laptop, _, rep := waitingPair(t, time.Hour)
+			f.answeringAboutTheFolder(answer)
+
+			after := laptop.after(t, 2*time.Hour)
+
+			laptop.requireInHistory(t, "plan.txt", "plan")
+			if got := stays(after); !strings.Contains(got, "2 old file(s)") || !strings.Contains(got, "folder") {
+				t.Errorf("warnings = %q after %d, want both old files and why they stay", after.Warnings, rep.RunID)
+			}
+			laptop.requireNoProbe(t)
+		})
+	}
+}
+
+// TestAnOldFileStaysWhereNoProbeCanBeMade, and where the hub answers too late.
+func TestAnOldFileStaysWhereNoProbeCanBeMade(t *testing.T) {
+	for name, c := range map[string]struct {
+		hinder func(t *testing.T, f *fleet, laptop *machine)
+		why    string
+	}{
+		"the folder takes no new one": {func(t *testing.T, _ *fleet, laptop *machine) {
+			if err := os.Chmod(laptop.vol.Path, 0o555); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(laptop.vol.Path, 0o755) })
+		}, "permission denied"},
+		"the hub is too late": {func(_ *testing.T, f *fleet, _ *machine) {
+			f.answeringAboutTheFolder(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() })
+		}, "deadline"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, laptop, _, rep := waitingPair(t, time.Hour)
+			c.hinder(t, f, laptop)
+			settleNow = func() time.Time { return time.Now().Add(2 * time.Hour) }
+			defer func() { settleNow = time.Now }()
+			late := slowReader(t, laptop)
+
+			late.settleWaiting(0)
+
+			laptop.requireInHistory(t, "plan.txt", "plan")
+			if got := stays(*late.report); !strings.Contains(got, c.why) {
+				t.Errorf("warnings = %q after %d, want %q", late.report.Warnings, rep.RunID, c.why)
+			}
+		})
 	}
 }
