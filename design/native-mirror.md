@@ -407,9 +407,10 @@ type transport interface {
     whose last element is a lowercase hex artifact name: an object or pack,
     or its staged copy `<volume>/.squirrel-staging/run-<id>/<hex>` (volume
     names hold only letters, digits, `_` and `-`). A root holding anything
-    beyond letters, digits, `.`, `_`, `-` and `/` is never hashed on the
-    server, and a relative one is passed as `./<root>` so it never reads as
-    an option.
+    beyond letters, digits, `.`, `_`, `-` and `/` never goes on this command
+    line, and a relative one is passed as `./<root>` so it never reads as an
+    option. A mirror's `xargs` command takes names on its input, so it serves
+    any root.
   - The transport probes for the command once per session, and a push opens
     one session: it hashes a known input on the server and compares. The leaf
     must be a regular file, so the command never follows a symlink. On a
