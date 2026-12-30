@@ -89,6 +89,9 @@ type Options struct {
 	// explicit consent before claiming it. Mismatching markers are
 	// always refused regardless of Init.
 	Init bool
+	// ConfirmDeletions sends a machine every deletion of this one, those that wait
+	// for a person included.
+	ConfirmDeletions bool
 	// OnRunID, if non-nil, is invoked once the runs row has been
 	// allocated. Not invoked in DryRun mode (no row is written).
 	OnRunID func(runID int64)
@@ -177,6 +180,8 @@ type Report struct {
 	// NodeBehind names the files the receiver has a later version of, which it
 	// kept: this machine's is one the receiver replaced before.
 	NodeBehind []string
+	// Deletions is what a sync with a machine told it about files deleted here.
+	Deletions DeletionResult
 	// Fetch is what a node sync brought here before it pushed.
 	Fetch FetchResult
 	// SnapshotErr captures a failure to take the post-sync index

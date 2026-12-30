@@ -735,7 +735,7 @@ func TestADryRunListsWhatItWouldFetch(t *testing.T) {
 
 // TestAnOldCopyMovesNothingOutOfItsWay: what took the place of a file since, a
 // folder at its name or a file at a folder above it, stays where a machine still
-// sends the old file.
+// sends the old file, of whose deletion nobody was told.
 func TestAnOldCopyMovesNothingOutOfItsWay(t *testing.T) {
 	for name, c := range map[string]struct{ old, now string }{
 		"a file became a folder": {"talk.key", "talk.key/part1"},
@@ -751,6 +751,9 @@ func TestAnOldCopyMovesNothingOutOfItsWay(t *testing.T) {
 				t.Fatal(err)
 			}
 			laptop.write(t, c.now, "the new talk")
+			if err := laptop.store.ForgetSharedState(t.Context(), laptop.volumeID(t)); err != nil {
+				t.Fatal(err)
+			}
 			laptop.syncs(t)
 
 			desktop.index(t)

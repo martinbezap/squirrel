@@ -3,6 +3,7 @@ package agent
 import (
 	"cmp"
 	"context"
+	"encoding/hex"
 	"fmt"
 	"path"
 	"slices"
@@ -66,10 +67,15 @@ func findContent(rows []store.FileRow, blake3 []byte) (store.FileRow, bool) {
 }
 
 // classifyAbsent answers for a path where this machine has no file. The sender's
-// is taken, and copied here when the volume has its content elsewhere. Where
+// is taken, unless it is a version of a file deleted here, and copied here when the
+// volume has its content elsewhere or a deletion of this session moved it away. Where
 // other machines' files stand in the way, an old copy stays out, and so does a
 // new file in the place of a folder, which gets a name of its own.
 func (r *peerSyncRouter) classifyAbsent(ctx context.Context, sess *peerSession, relPath string, entry *sessionEntry, replaced []store.FileRow) (string, error) {
+	deleted, err := r.deletedBefore(ctx, sess, relPath, entry, replaced)
+	if err != nil || deleted {
+		return syncproto.DispositionDeleted, err
+	}
 	below, above, err := r.othersInTheWay(ctx, sess, relPath)
 	if err != nil {
 		return "", err
@@ -82,10 +88,13 @@ func (r *peerSyncRouter) classifyAbsent(ctx context.Context, sess *peerSession, 
 	}
 	source, err := r.srv.store.GetPresentByBlake3InVolume(ctx, sess.volumeID, entry.blake3)
 	if store.IsNotFound(err) {
-		return syncproto.DispositionTransfer, nil
+		source.Path, err = sess.deleted[hex.EncodeToString(entry.blake3)], nil
 	}
 	if err != nil {
 		return "", err
+	}
+	if source.Path == "" {
+		return syncproto.DispositionTransfer, nil
 	}
 	entry.copyFromPath = source.Path
 	return syncproto.DispositionCopyFromExisting, nil

@@ -119,6 +119,11 @@ type peerSession struct {
 	// landed: the paths whose rows list what this session delivered.
 	placeMu sync.Mutex
 	landed  map[string]struct{}
+	// deleted has the content of each file this session deleted, in hexadecimal, and
+	// where the history has it.
+	deleted map[string]string
+	// deletions counts those files.
+	deletions int
 }
 
 // freeHistoryPath makes the folders for rel in this run's history and returns
@@ -155,8 +160,10 @@ type sessionEntry struct {
 	size        int64
 	mtimeNs     int64
 	// agreed is the version of the path which the initiator last had in common
-	// with this machine, nil where it knows none.
-	agreed []byte
+	// with this machine, nil where it knows none, and agreedDeleted is set where it
+	// put the file back at a path it knows as deleted.
+	agreed        []byte
+	agreedDeleted bool
 	// originNode + originRun are the content's global origin
 	// coordinate as declared on the wire (node name + origin-space
 	// run id), recorded verbatim on the contents row as the file lands.
@@ -517,8 +524,8 @@ func (r *peerSyncRouter) handlePlan(w http.ResponseWriter, req *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if len(body.Entries) > maxPlanEntries {
-		writeError(w, http.StatusBadRequest, fmt.Sprintf("plan carries %d entries, exceeding the %d cap", len(body.Entries), maxPlanEntries))
+	if n := max(len(body.Entries), len(body.Deletions)); n > maxPlanEntries {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("plan carries %d entries, exceeding the %d cap", n, maxPlanEntries))
 		return
 	}
 	sess, ok, err := r.enterSession(body.ReceiverRunID, callerNodeName(req))
@@ -532,12 +539,24 @@ func (r *peerSyncRouter) handlePlan(w http.ResponseWriter, req *http.Request) {
 	}
 	defer r.leaveSession(sess)
 	ctx := req.Context()
-	resp, err := r.planSession(ctx, sess, body.Entries, body.DryRun)
+	resp, err := r.deleteAndPlan(ctx, sess, body)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// deleteAndPlan deletes what the sender deleted, and then answers for its files.
+func (r *peerSyncRouter) deleteAndPlan(ctx context.Context, sess *peerSession, body syncproto.PlanRequest) (syncproto.PlanResponse, error) {
+	defer r.fillFolderHashes(ctx, sess.volumeID, sess.receiverRunID)
+	deleted, err := r.deleteAll(ctx, sess, body.Deletions, body.DryRun)
+	if err != nil {
+		return syncproto.PlanResponse{}, err
+	}
+	resp, err := r.planSession(ctx, sess, body.Entries, body.DryRun)
+	resp.Deletions = deleted
+	return resp, err
 }
 
 // planSession answers what becomes of each entry, and makes room for those which
@@ -629,7 +648,7 @@ func newSessionEntry(e syncproto.IndexEntry) (*sessionEntry, error) {
 		return nil, fmt.Errorf("invalid blake3 hex %q of the agreed version", e.Agreed)
 	}
 	return &sessionEntry{
-		blake3: digest, size: e.SizeBytes, mtimeNs: e.MtimeNs, agreed: agreed,
+		blake3: digest, size: e.SizeBytes, mtimeNs: e.MtimeNs, agreed: agreed, agreedDeleted: e.AgreedDeleted,
 		originNode: e.OriginNode, originRun: e.OriginRun,
 	}, nil
 }
@@ -1004,7 +1023,7 @@ func (r *peerSyncRouter) preMoveSupersedes(ctx context.Context, sess *peerSessio
 			return fmt.Errorf("re-hash %s: %w", path, err)
 		}
 		if !found.drifted || entry.priorRow.DamagedInto(found.digest, found.size, found.mtimeNs) {
-			if err := r.moveToHistory(ctx, sess, path, found); err != nil {
+			if _, err := r.moveToHistory(ctx, sess, path, found); err != nil {
 				return err
 			}
 			continue
@@ -1291,8 +1310,9 @@ func (r *peerSyncRouter) closeSession(ctx context.Context, sess *peerSession, st
 	}
 	// committed is both counts on the receiver side: every file counted is a
 	// path whose content this session changed locally, so a session that
-	// delivered nothing reads as the no-op it is (#182).
-	if err := r.srv.store.FinishRunChanged(ctx, sess.receiverRunID, finishStatus, sess.endReason, int64(committed), int64(committed)); err != nil {
+	// delivered and deleted nothing reads as the no-op it is (#182).
+	changed := int64(committed + sess.deletions)
+	if err := r.srv.store.FinishRunChanged(ctx, sess.receiverRunID, finishStatus, sess.endReason, changed, changed); err != nil {
 		return committed, fmt.Errorf("finish run: %w", err)
 	}
 	if status == store.RunStatusSuccess {

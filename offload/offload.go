@@ -228,6 +228,9 @@ func Offload(ctx context.Context, s *store.Store, root string, opts Options) (re
 		return report, err
 	}
 
+	if err := markOffload(ctx, s, root, runID); err != nil {
+		return report, err
+	}
 	err = offloadFiles(ctx, a, runID, candidates, &report)
 	report.summarise(opts.Require)
 	return report, err
@@ -386,6 +389,25 @@ func beginRun(ctx context.Context, s *store.Store, volumeID int64, volumeName st
 			time.Unix(0, blocker.StartedAtNs).UTC().Format(time.RFC3339), blocker.ID)
 	}
 	return runID, nil
+}
+
+// markOffload names the run in the folder's marker before it removes a file. A copy
+// of the index from before the run then can't take the files it removed for deleted
+// ones.
+func markOffload(ctx context.Context, s *store.Store, root string, runID int64) error {
+	run, err := s.GetRun(ctx, runID)
+	if err != nil {
+		return err
+	}
+	marker, err := volmark.Read(root)
+	if err != nil {
+		return err
+	}
+	marker.LastOffload = &volmark.OffloadRun{Run: run.ID, StartedAtNs: run.StartedAtNs}
+	if err := volmark.Write(root, *marker); err != nil {
+		return fmt.Errorf("name the offload in the folder's marker: %w", err)
+	}
+	return nil
 }
 
 // errStopped ends a whole offload at a file's unlink: the gate can't be read,

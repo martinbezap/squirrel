@@ -50,14 +50,14 @@ func TestDecideListed(t *testing.T) {
 				agreed = version(tc.agreed).Blake3
 			}
 			file := peerFile{digest: listed.Blake3, size: listed.SizeBytes, mtimeNs: listed.MtimeNs}
-			if got := decideListed(here, earlier, agreed, file); got != tc.want {
+			if got := decideListed(here, earlier, store.Agreement{Blake3: agreed}, file); got != tc.want {
 				t.Errorf("decideListed = %d, want %d", got, tc.want)
 			}
 		})
 	}
 	here, damaged := version("D"), version("D")
 	here.Status = present
-	if got := decideListed(here, earlier, here.Blake3, peerFile{digest: version("E").Blake3, size: damaged.SizeBytes, mtimeNs: damaged.MtimeNs}); got != fetchNothing {
+	if got := decideListed(here, earlier, store.Agreement{Blake3: here.Blake3}, peerFile{digest: version("E").Blake3, size: damaged.SizeBytes, mtimeNs: damaged.MtimeNs}); got != fetchNothing {
 		t.Errorf("damage on the other machine = %d, want it left there", got)
 	}
 }

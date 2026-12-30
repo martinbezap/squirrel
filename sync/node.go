@@ -94,7 +94,7 @@ func runNodeSession(ctx context.Context, s *store.Store, vol *config.Volume, vol
 			// change too.
 			fileCount := int64(len(rep.NodeVerify.Matched))
 			if !opts.DryRun {
-				fileCount += int64(len(rep.Fetch.Taken) + len(rep.Fetch.Replaced))
+				fileCount += int64(len(rep.Fetch.Taken) + len(rep.Fetch.Replaced) + len(rep.Fetch.Removed) + len(rep.Deletions.Sent))
 			}
 			if finishErr := s.FinishRunChanged(context.WithoutCancel(ctx), rep.RunID, finishStatus, errMsg, fileCount, fileCount); finishErr != nil {
 				rep.FinishErr = finishErr
@@ -153,6 +153,9 @@ type nodeSyncDriver struct {
 	// failed, so the run's failed-file list says why a path the final
 	// /verify still reports failing never landed.
 	uploadFailures map[string]uploadFailure
+	// deleting are the deletions sent to the receiver, by path, each with the content
+	// this machine had, and nil where the file was deleted here before.
+	deleting map[string][]byte
 	// gone names the files left out of the plan which are missing on disk and
 	// which the last successful sync to the machine carried.
 	gone []string
@@ -231,13 +234,14 @@ func (d *nodeSyncDriver) indexEntryForRow(row store.FileRow) (syncproto.IndexEnt
 		return syncproto.IndexEntry{}, err
 	}
 	return syncproto.IndexEntry{
-		Path:       row.Path,
-		Blake3Hex:  hex.EncodeToString(row.Blake3),
-		SizeBytes:  row.SizeBytes,
-		MtimeNs:    row.MtimeNs,
-		OriginNode: originNode,
-		OriginRun:  originRun,
-		Agreed:     hex.EncodeToString(agreed),
+		Path:          row.Path,
+		Blake3Hex:     hex.EncodeToString(row.Blake3),
+		SizeBytes:     row.SizeBytes,
+		MtimeNs:       row.MtimeNs,
+		OriginNode:    originNode,
+		OriginRun:     originRun,
+		Agreed:        hex.EncodeToString(agreed.Blake3),
+		AgreedDeleted: agreed.Deleted,
 	}, nil
 }
 
@@ -376,7 +380,7 @@ func (d *nodeSyncDriver) requireProtocol() error {
 
 // phasePlan streams the initiator's index slice and parses the
 // receiver's verdict. The slice is the files in the folders which the
-// walk identified as differing.
+// walk identified as differing. The deletions go with it.
 func (d *nodeSyncDriver) phasePlan() (syncproto.PlanResponse, error) {
 	entries, err := d.collectPlanEntries()
 	if err != nil {
@@ -386,9 +390,14 @@ func (d *nodeSyncDriver) phasePlan() (syncproto.PlanResponse, error) {
 	entries = slices.DeleteFunc(entries, func(e syncproto.IndexEntry) bool { return d.leaveOut(e, carried) })
 	d.warnLeftOut()
 	d.planned = plannedContentByPath(entries)
+	deleted, err := d.collectDeletions()
+	if err != nil {
+		return syncproto.PlanResponse{}, fmt.Errorf("collect deletions: %w", err)
+	}
 	return d.client.plan(d.ctx, syncproto.PlanRequest{
 		ReceiverRunID: d.receiverRunID,
 		Entries:       entries,
+		Deletions:     deleted,
 		DryRun:        d.opts.DryRun,
 	})
 }
@@ -665,7 +674,8 @@ func (d *nodeSyncDriver) phaseTransfer(plan syncproto.PlanResponse) error {
 // pass yields RunStatusSuccess; success after retries with no
 // leftover delta also yields RunStatusSuccess; an unrecoverable
 // remainder yields RunStatusPartial, and so do an old copy the receiver
-// didn't take, a file edited on both machines and a fetch that failed.
+// didn't take, a file edited on both machines, one deleted on another machine and
+// a fetch that failed.
 func (d *nodeSyncDriver) phaseVerify() error {
 	resp, err := d.client.verify(d.ctx, syncproto.VerifyRequest{
 		ReceiverRunID: d.receiverRunID,
@@ -700,7 +710,7 @@ func (d *nodeSyncDriver) phaseVerify() error {
 		d.report.Status = store.RunStatusPartial
 		return nil
 	}
-	if len(d.report.NodeBehind)+len(d.report.NodeConflicts)+len(d.report.Fetch.Failed) > 0 {
+	if len(d.report.NodeBehind)+len(d.report.NodeConflicts)+len(d.report.Fetch.Failed)+len(d.report.Deletions.Outdated) > 0 {
 		d.report.Status = store.RunStatusPartial
 		return nil
 	}

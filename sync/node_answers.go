@@ -27,16 +27,16 @@ func (d *nodeSyncDriver) peer() store.Peer {
 	return store.Peer{NodeID: d.peerNodeID, VolumeID: d.volID}
 }
 
-func (d *nodeSyncDriver) agreedOn(rel string) ([]byte, error) {
+func (d *nodeSyncDriver) agreedOn(rel string) (store.Agreement, error) {
 	if d.agreesOnNothing {
-		return nil, nil
+		return store.Agreement{}, nil
 	}
 	return d.store.GetAgreed(d.ctx, d.peer(), rel)
 }
 
 // takeAnswers reads the receiver's plan into the report. It records as agreed
 // what both machines have now, and the old copies, whose later version the next
-// fetch then brings.
+// fetch then brings, or whose deletion it carries out.
 func (d *nodeSyncDriver) takeAnswers(plan syncproto.PlanResponse) error {
 	var agreed []string
 	for _, a := range plan.Dispositions {
@@ -51,12 +51,17 @@ func (d *nodeSyncDriver) takeAnswers(plan syncproto.PlanResponse) error {
 			continue
 		case a.Disposition == syncproto.DispositionBehind:
 			d.report.NodeBehind = append(d.report.NodeBehind, a.Path)
+		case a.Disposition == syncproto.DispositionDeleted:
+			d.report.Deletions.Outdated = append(d.report.Deletions.Outdated, a.Path)
 		case a.Disposition != syncproto.DispositionAlreadyCorrect && a.Disposition != syncproto.DispositionCopyFromExisting:
 			continue
 		}
 		agreed = append(agreed, a.Path)
 	}
 	d.recordAlreadyCorrect(plan)
+	if err := d.recordDeletions(plan.Deletions); err != nil {
+		return err
+	}
 	return d.agree(agreed)
 }
 

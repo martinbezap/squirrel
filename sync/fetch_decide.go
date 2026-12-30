@@ -30,18 +30,50 @@ func (f *nodeFetch) decide(file peerFile) (fetchAction, store.FileRow, error) {
 		return fetchNothing, store.FileRow{}, fmt.Errorf("look up %s: %w", file.rel, err)
 	}
 	live := slices.IndexFunc(rows, func(row store.FileRow) bool { return row.Status != store.StatusSuperseded })
-	if live < 0 {
-		return fetchNew, store.FileRow{}, nil
-	}
 	agreed, err := f.agreedOn(file.rel)
-	return decideListed(rows[live], rows, agreed, file), rows[live], err
+	if err != nil {
+		return fetchNothing, store.FileRow{}, err
+	}
+	if live < 0 {
+		what, err := f.decideDeleted(file, rows, agreed)
+		return what, store.FileRow{}, err
+	}
+	here := rows[live]
+	if here.Status == store.StatusMissing && f.keeper && agreed.Blake3 != nil {
+		return fetchNew, here, nil
+	}
+	return decideListed(here, rows, agreed, file), here, nil
+}
+
+// decideDeleted decides for a path without a file here. Where one was deleted, the
+// machine's comes back only as a later version, or as one put back after it heard of
+// the deletion. fetchAgreed makes it hear of the deletion.
+func (f *nodeFetch) decideDeleted(file peerFile, earlier []store.FileRow, agreed store.Agreement) (fetchAction, error) {
+	deleted, err := f.store.GetDeleted(f.ctx, f.volID, file.rel)
+	if err != nil || deleted == nil || agreed.Deleted {
+		return fetchNew, err
+	}
+	known := bytes.Equal(file.digest, agreed.Blake3)
+	if agreed.Blake3 == nil {
+		known = bytes.Equal(file.digest, deleted) ||
+			slices.ContainsFunc(earlier, func(row store.FileRow) bool { return bytes.Equal(row.Blake3, file.digest) })
+	}
+	if known {
+		return fetchAgreed, nil
+	}
+	return fetchNew, nil
 }
 
 // decideListed decides for a path at which this index has the file here. earlier
 // are all versions it had there. A file that is gone here comes back only as an
-// edit, and other bytes under the size and time of this machine's are damage.
-func decideListed(here store.FileRow, earlier []store.FileRow, agreed []byte, file peerFile) fetchAction {
+// edit, and other bytes under the size and time of this machine's are damage. A file
+// put back at a path that was deleted has nothing in common with the machine's.
+func decideListed(here store.FileRow, earlier []store.FileRow, agreement store.Agreement, file peerFile) fetchAction {
 	missing := here.Status == store.StatusMissing
+	agreed := agreement.Blake3
+	if agreement.Deleted && !missing {
+		agreed = nil
+	}
 	unchanged := bytes.Equal(agreed, here.Blake3)
 	switch {
 	case bytes.Equal(here.Blake3, file.digest):

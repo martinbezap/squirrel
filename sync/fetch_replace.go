@@ -86,6 +86,12 @@ func (d *nodeSyncDriver) dropAside(aside string, old store.FileRow) {
 	if err == nil {
 		err = d.hasContent(old)
 	}
+	d.unlinkAside(aside, old, err)
+}
+
+// unlinkAside removes a version set aside, if the bytes there are still those of old
+// and err is nil. Otherwise it stays, and the report says why.
+func (d *nodeSyncDriver) unlinkAside(aside string, old store.FileRow, err error) {
 	if err == nil && !HoldsContent(aside, old.SizeBytes, old.Blake3) {
 		err = errors.New("it changed meanwhile")
 	}

@@ -1,0 +1,135 @@
+package deletions
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/mbertschler/squirrel/store"
+	"github.com/mbertschler/squirrel/syncproto"
+)
+
+// Deletions wait for a person where there are more than manyFiles of them and more
+// than one in partOfAll of the files both machines have, or more than manyFiles
+// below a folder with nothing left in it, as the mount point of a disk that is away.
+const (
+	manyFiles = 20
+	partOfAll = 10
+)
+
+// Found is what a machine would tell a peer about the files deleted on it.
+type Found struct {
+	// Ready are the deletions to send, and Waiting those that a person has to
+	// confirm first. Why says what makes them wait.
+	Ready   []store.GoneFile
+	Waiting []store.GoneFile
+	Why     string
+}
+
+// Sentence says that n deletions of the volume wait, why, and what to do.
+func Sentence(volume string, n int, why string) string {
+	return fmt.Sprintf("%d file(s) are gone from this machine and wait to be deleted elsewhere (%s): put them back, "+
+		"or run `squirrel sync %s --confirm-deletions`", n, why, volume)
+}
+
+// Find looks for the files of the volume in root which this machine and the peer
+// both had and which were deleted here. A machine that others sync to finds none:
+// a file which leaves it is lost. With confirmed, none of them waits.
+func Find(ctx context.Context, s *store.Store, root string, peer store.Peer, confirmed bool) (Found, error) {
+	receives, err := s.ReceivesSyncs(ctx, peer.VolumeID)
+	if err != nil || receives {
+		return Found{}, err
+	}
+	gone, err := s.ListGone(ctx, peer)
+	if err != nil || len(gone) == 0 {
+		return Found{}, err
+	}
+	deleted, emptied, err := onDisk(ctx, s, root, peer, gone)
+	if err != nil {
+		return Found{}, err
+	}
+	if confirmed {
+		return Found{Ready: deleted}, nil
+	}
+	agreed, err := s.CountAgreed(ctx, peer)
+	if err != nil {
+		return Found{}, err
+	}
+	return hold(deleted, emptied, agreed), nil
+}
+
+// onDisk keeps the files that were deleted, and names the emptied folder above each
+// that lies below one. A file of which the disk tells nothing isn't deleted.
+func onDisk(ctx context.Context, s *store.Store, root string, peer store.Peer, gone []store.GoneFile) (deleted []store.GoneFile, emptied map[string]string, err error) {
+	disk := NewDisk(root)
+	emptied = map[string]string{}
+	for _, file := range gone {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
+		if syncproto.StaysHere(file.Path) {
+			continue
+		}
+		at, err := disk.At(file.Path)
+		if err != nil || at.Blocked {
+			continue
+		}
+		if at.Exists {
+			isFolder, err := listedFolder(ctx, s, peer.VolumeID, file.Path, at)
+			if err != nil {
+				return nil, nil, err
+			}
+			if !isFolder {
+				continue
+			}
+		}
+		if at.Empty {
+			emptied[file.Path] = at.Above
+		}
+		deleted = append(deleted, file)
+	}
+	return deleted, emptied, nil
+}
+
+// listedFolder reports whether the file at rel gave its name to a folder with files
+// which the index lists.
+func listedFolder(ctx context.Context, s *store.Store, volumeID int64, rel string, at Place) (bool, error) {
+	if !at.Type.IsDir() {
+		return false, nil
+	}
+	below, err := s.ListPresentBelow(ctx, volumeID, rel)
+	return len(below) > 0, err
+}
+
+// hold divides the deletions into those to send and those that wait. agreed is how
+// many files both machines have, those that are gone from here included, except the
+// ones whose deletion was sent before without an answer.
+func hold(deleted []store.GoneFile, emptied map[string]string, agreed int) Found {
+	lost := 0
+	below := map[string]int{}
+	for _, file := range deleted {
+		if file.Moved {
+			continue
+		}
+		lost++
+		if folder, ok := emptied[file.Path]; ok {
+			below[folder]++
+		}
+	}
+	if lost > manyFiles && lost > max(agreed, len(deleted))/partOfAll {
+		return Found{Waiting: deleted, Why: fmt.Sprintf("that is more than one in %d files", partOfAll)}
+	}
+	var found Found
+	for _, file := range deleted {
+		folder, ok := emptied[file.Path]
+		if !ok || below[folder] <= manyFiles {
+			found.Ready = append(found.Ready, file)
+			continue
+		}
+		found.Waiting = append(found.Waiting, file)
+		found.Why = "their folder is empty now, as when a disk isn't connected"
+		if folder != "" {
+			found.Why = fmt.Sprintf("the folder %q is empty now, as when a disk isn't connected", folder)
+		}
+	}
+	return found
+}
