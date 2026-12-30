@@ -29,8 +29,6 @@ squirrel query   [<hash-or-path>]    [--history] [--duplicates] [--missing] [--f
 squirrel runs                        [--volume NAME] [--limit N] [--failed] [--changes]
 squirrel runs fail <id>
 squirrel volumes
-squirrel conflicts
-squirrel conflicts resolve <volume> <path>
 squirrel restore <volume> [path...]  [--from NAME] [--to PATH] [--dry-run] [--in-place]
 squirrel restore --whole-computer --from NAME [--snapshot NAME] [--execute] [--yes] [--force]
 squirrel destination reset <dest>    [--yes] [--dry-run] [--forget-offloaded]
@@ -50,10 +48,10 @@ squirrel version
 ```
 
 Commands split into two families ([UX principle 2](https://github.com/martinbezap/squirrel/blob/main/design/ux-principles.md)):
-**introspection** (`status`, `runs`, `query`, `volumes`, `conflicts`,
+**introspection** (`status`, `runs`, `query`, `volumes`,
 `config check`, `db schema`, `db check`, `tui`) is safe at
 any time and mutates nothing, as does `tombstone` without a path; **change** (`sync --init`, `offload`, `restore`
-(with `--whole-computer`, only with `--execute`), `destination reset`, `conflicts resolve`, `verify clear-alarm`,
+(with `--whole-computer`, only with `--execute`), `destination reset`, `verify clear-alarm`,
 `db restore`, `agent cert`, `node pair`, `key new`, `key check`,
 `tombstone` with a path) is deliberate and typed by hand on purpose. `restore --whole-computer` without `--execute` belongs to the introspection half: it
 answers "what can be restored from here" and stops.
@@ -113,25 +111,29 @@ Optional single positional. No arg = every `(volume, destination)` pair; one arg
 [Syncing & first use](/squirrel/guides/syncing/).
 
 A sync to a machine first
-[brings that machine's new files into the folder](/squirrel/guides/peer-sync/#new-files-come-here-first).
-After the push it indexes the folder to list them. Its report counts them and names each
-one it left out:
+[brings that machine's new files and edits into the folder](/squirrel/guides/peer-sync/#new-files-and-edits-come-here-first).
+After the push it indexes the folder to list them. Its report counts them and names what
+needs a look:
 
 ```
-  fetched=2 bytes=481233 left=1 failed=0
+  fetched=2 replaced=1 bytes=481233 left=1 failed=0
     left on hub trips/Dog.jpg: "trips/dog.jpg" is already here
-  behind report.txt: hub had this version before and kept what it has there now — look at both; to take hub's, move yours out of the folder, copy it here, run `squirrel index docs` and sync again
+  behind report.txt: hub has a later version, which the next sync brings
+  conflict plan.txt: edited here and on another machine, both versions are kept
+    this machine's version is now plan (edited on laptop, 29 December).txt, and the next sync brings the other one
 ```
 
 | Line | Meaning |
 |---|---|
-| `fetched=` | Files brought here, their bytes, files left on the machine on purpose, and files that could not be fetched. Missing when there was nothing to fetch. |
+| `fetched=` | New files brought here, files replaced with a later version, the bytes of both, files left on the machine on purpose, and files that could not be fetched. Missing when there was nothing to fetch. |
 | `left on <machine> <path>` | Why this file stays there. It changes no status. |
 | `not fetched <path>` | What went wrong. The run ends `partial`, and the next sync tries again. |
 | `not listed yet` | The index run after the fetch failed, and why. Run `squirrel index` before you delete or rename a fetched file, or it comes back. |
 | `fetch stopped` | Something else works on the folder here. The push went on, and the next sync fetches the rest. |
-| `behind <path>` | This machine has [an old copy](/squirrel/guides/peer-sync/#an-old-copy-never-replaces-a-newer-version) and the other something newer there. Nothing was sent, and the run ends `partial`. |
-| `would fetch <path>` | With `--dry-run`: a file the sync would bring. |
+| `behind <path>` | This machine has [an old copy](/squirrel/guides/peer-sync/#an-old-copy-never-replaces-a-newer-version) and the other a later version. Nothing was sent, and the run ends `partial`. The next sync brings that version. |
+| `conflict <path>` | [Edited on two machines](/squirrel/guides/peer-sync/#the-same-file-edited-on-two-machines). The line below names the file with this machine's version, or says why it could not be renamed yet. The run ends `partial`. |
+| `the replaced version stays at <path>` | This machine could not make sure that the other one [has the version before](/squirrel/guides/peer-sync/#where-the-replaced-version-goes), and kept it. It changes no status. |
+| `would fetch <path>`, `would replace <path>` | With `--dry-run`: what the sync would bring. |
 
 It names up to 100 files of each kind.
 
@@ -800,52 +802,6 @@ Takes no arguments and has no flags. Output is `id<TAB>name<TAB>path` per line.
 
 ---
 
-## squirrel conflicts
-
-**List unresolved contested paths (frozen peer-sync conflicts).**
-
-```
-squirrel conflicts
-```
-
-Takes no arguments and has no flags. When the same path is edited on two
-machines between cadences, or on the receiver
-[while a sync is open](/squirrel/guides/peer-sync/#an-edit-on-the-receiver-during-a-sync),
-the receiver preserves the loser under
-`.squirrel-conflicts/` and raises a **contested freeze** on the path. While the
-freeze stands, a divergent re-assertion from any peer is refused instead of
-minting another conflict copy — the ping-pong stops at the first conflict. Both
-versions stay reachable: the winner is live, the loser is on disk. The
-`PRESERVED AT` column shows `—` where the receiver
-[has recorded no preserved copy](/squirrel/guides/peer-sync/#when-a-sync-stops-halfway).
-
-```
-no contested paths — nothing frozen
-```
-
-Every node mirrors the freeze into its own index, so the losing edge machine
-sees it too, not just the hub. A sync that carries a refused path ends
-`partial`, so `squirrel sync` exits non-zero, and it records nothing for
-[`offload`](#squirrel-offload). See [Peer sync](/squirrel/guides/peer-sync/).
-
-### squirrel conflicts resolve
-
-**Clear a contested freeze so syncs flow again (explicit human act).**
-
-```
-squirrel conflicts resolve <volume> <path>
-```
-
-Two positionals: volume then the volume-relative path. No flags. Clearing the
-latch lets syncs resume for that path; the raise and the clear are both recorded
-with the operator's name. Squirrel never resolves a conflict on its own.
-
-Resolve does **not** choose a version. It unfreezes the path with the current
-winner live. Adopting the preserved version instead is a deliberate
-[`restore`](#squirrel-restore), never a side effect of resolving.
-
----
-
 ## squirrel restore
 
 **Bring back a file, a folder or a whole computer.**
@@ -1289,7 +1245,8 @@ under `.squirrel-restore-history/`.
 For a volume that syncs to a machine, also run
 `squirrel restore <volume> --from <machine> --in-place`, then
 `squirrel index <volume>`, before the next sync to that machine. Without that,
-the sync can put older versions over newer ones there. That restore also
+files changed since the snapshot can end up
+[twice](/squirrel/guides/peer-sync/#after-an-older-index-was-installed). That restore also
 replaces edits which no sync has carried yet, and keeps them under
 `.squirrel-restore-history/`. The audit run that
 `db restore` records takes its

@@ -333,7 +333,8 @@ The moments the testbed walk has to cover, in rough story order:
    must be legible, and what the offsites hold must be visible before the
    owner frees anything.
 6. **Conflict** — the same document edited on laptop and homepc between
-   syncs; `.squirrel-conflicts/` must be discoverable and resolvable.
+   syncs; both versions must reach every machine side by side,
+   named so that the owner sees which is whose.
 7. **Scary moments** — a verify mismatch on cloudbox; cloudbox dark
    for a month (the nas's evidence ages — does anyone away from the nas
    find out?); the USB disk left unplugged (marker refusal).

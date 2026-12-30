@@ -93,7 +93,7 @@ More:
 | The whole machine is gone | `squirrel restore --whole-computer` installs the index from a destination, then restores the volumes |
 | A machine is gone, and another node has its files | `squirrel restore --from <node>` on the new machine fetches them |
 | A copy at a destination is damaged | `squirrel verify` says which one and how to repair it |
-| The same file was edited on two machines | Both versions stay, and `squirrel conflicts` lists the file |
+| The same file was edited on two machines | Both versions stay side by side, and the name of one says which machine it comes from |
 | An offloaded file has no copy left | `squirrel tombstone` lists it, and lets you accept the loss |
 | Squirrel itself is gone | The stored files can be [read with standard tools](/squirrel/reference/formats/#disaster-recovery-without-squirrel) |
 
@@ -180,7 +180,6 @@ the volumes. *Only you can start it.*
 | `runs` | What did Squirrel do, and from which backup was the index restored? `--failed`, `--changes`, `--volume`, `--limit` narrow it down |
 | `tombstone <volume>` | Which offloaded files have no proven copy? |
 | `volumes` | Which volumes does the index know? |
-| `conflicts` | Which files were edited on two machines at once? |
 | `config check` | Is the config file valid, and do its folders exist? |
 | `version` | Which build is this? |
 
@@ -190,7 +189,6 @@ the volumes. *Only you can start it.*
 |---|---|
 | `verify clear-alarm <destination or node>` | You have seen an alarm, and don't need the lost copy there |
 | `tombstone <volume> <path…>` | You accept that an offloaded file is gone forever. This also ends an alarm that is only about such files |
-| `conflicts resolve <volume> <path>` | You have dealt with a file that was edited twice |
 | `runs fail <id>` | A run was killed and still counts as running |
 | `destination reset <destination>` | A destination was wiped or replaced, and Squirrel should forget what it recorded there. `--dry-run` previews it, `--yes` does it, and `--forget-offloaded` gives up files that may be only there |
 
@@ -273,18 +271,17 @@ This is the largest part of Squirrel, because it brings its own tasks:
 - each machine has a name, a token and usually a certificate, which `node pair`
   and `agent cert` create;
 - the receiving machine runs an agent that listens;
-- two machines can send different versions of a file to the same hub, or somebody
-  edits it on the hub. Both versions stay, and the file is frozen until
-  `conflicts resolve`;
+- two machines can edit the same file before they sync. Both versions stay, and one of
+  them gets a name such as `plan (edited on laptop, 29 December).txt`;
 - the nodes tell each other what their destinations hold, so that `status` on the
   laptop shows the hub's copies too;
 - `offload` asks the other machine right before it deletes, and `verify` asks it
   again later.
 
-**New files reach every machine.** A sync to a hub first brings the hub's new files,
-then sends this machine's. So all machines that sync a volume with one hub get each
-other's new files. Edits and deletions go no further than the hub: another machine
-keeps the version it has, and its old copy never replaces a newer edit. Only one of
+**New files and edits reach every machine.** A sync to a hub first brings the hub's new
+files and edits, then sends this machine's. So all machines that sync a volume with one
+hub end up with the same files. An old copy never replaces a newer edit. A deletion
+stays on its machine: the others keep the file. Only one of
 two machines starts the syncs. To set one up, see
 [Set up a hub and a laptop](/squirrel/start/hub-and-laptop/).
 
@@ -343,8 +340,8 @@ No setting turns these off.
   files, and only by hand.
 - **Old versions stay.** A replaced file moves to `.squirrel-history/` on a
   mirror and stays in place in an encrypted destination. A restore moves what it
-  replaces to `.squirrel-restore-history/`. Conflicts are in
-  `.squirrel-conflicts/`.
+  replaces to `.squirrel-restore-history/`. A machine that starts the syncs and receives none removes
+  the old version of an edited file once the hub has it.
 - **A new destination needs your word.** The first sync to it takes `--init`, so an
   unplugged disk is never mistaken for an empty one. The marker file
   `.squirrel-volume` tells them apart. A node has no such step: it accepts every
@@ -377,7 +374,7 @@ lose without them.
 |---|---|---|---|
 | Mirror | index | — | no copy you can open like a normal folder |
 | Encrypted | index, `key` | `offload` with an SFTP server | whoever runs the server can read your files |
-| Nodes | an agent that listens, `node pair`, `agent cert`, `conflicts` | a hub that receives from other machines | each machine sends to the destinations itself |
+| Nodes | an agent that listens, `node pair`, `agent cert` | a hub that receives from other machines | each machine sends to the destinations itself |
 | `verify` | a mirror, an encrypted destination or a node | regular proof for `offload` | damage shows only at a restore |
 | `offload` | a place that can prove files, `restore`, `verify`, `tombstone` | — | files stay on this machine until you delete them yourself |
 | `restore` | a mirror, an encrypted destination or a node | `offload`, `restore --whole-computer` | you copy files back by hand |

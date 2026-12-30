@@ -4,7 +4,7 @@ description: Push configured volumes to their destinations with verification, an
 ---
 
 `squirrel sync` pushes configured volumes to their destinations. A sync to another
-machine first [brings that machine's new files here](/squirrel/guides/peer-sync/#new-files-come-here-first).
+machine first [brings that machine's new files and edits here](/squirrel/guides/peer-sync/#new-files-and-edits-come-here-first).
 
 ```sh
 squirrel sync pictures              # all destinations declared on pictures

@@ -207,7 +207,7 @@ Once the agent is running its cadences, most rows are no-ops. `--changes` and
 
 ## Open the terminal UI
 
-The trust surface: standing alarms, contested paths, live runs, and the
+The trust surface: standing alarms, live runs, and the
 per-target coverage grid — plus an ncdu-style index browser.
 
 ```sh

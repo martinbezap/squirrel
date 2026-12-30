@@ -409,8 +409,8 @@ disk that holds it ends that, as does its machine's row above. A file you had
 accepted as gone then needs its tombstone again.
 
 For a machine, keep that order. It may hold newer versions than the installed
-index, and a sync without the restore and the index first can put older ones
-over them. Where the index copy holds a sync of the folder to that machine, the
+index, and a sync without the restore and the index first can leave you with
+[two versions](/squirrel/guides/peer-sync/#after-an-older-index-was-installed) of a file. Where the index copy holds a sync of the folder to that machine, the
 restore brings back the versions that syncs since the copy took there, also after
 an undo or two swapped files. A file that an index run has recorded as `missing`
 comes back only in content that index never held, and naming it brings back what
