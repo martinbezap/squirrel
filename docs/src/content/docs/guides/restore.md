@@ -51,6 +51,9 @@ except:
   usual warning.
 - A mirror restores a file from its history too, once a sync moved it there. A
   mirror that this index has no record for is read as it is now.
+- A file that no longer is at its path, such as one a laptop added and deleted
+  again between two backups of the hub, comes back with its last version when you
+  name it. That also works with an index installed from a snapshot.
 - On a disk that ignores case, a name that differs only in case is the same
   file. Naming the old spelling of a renamed file replaces the renamed one, which
   moves to `.squirrel-restore-history/`. In another folder given with `--to`, it

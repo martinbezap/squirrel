@@ -62,6 +62,7 @@ func (h *mirrorHandler) execute(ctx context.Context, rep *Report, runID int64, o
 	if err := h.alarmForUnacknowledgedLosses(ctx, rep, ops.volumeID, runID); err != nil {
 		return err
 	}
+	h.history = historyNames(ops.paths)
 	tr, err := h.root(ctx, runID)
 	if err != nil {
 		return err
@@ -69,6 +70,7 @@ func (h *mirrorHandler) execute(ctx context.Context, rep *Report, runID int64, o
 	w := &mirrorWriter{h: h, rep: rep, runID: runID, volumeID: ops.volumeID, tr: tr,
 		concurrency: pushConcurrency(h.dest), progress: h.progress, total: len(ops.paths)}
 	rep.AlreadyCorrect = ops.inSync
+	rep.Changed = knownChanged(rep.Changed.Int64 + ops.history)
 	if ops.repairs > 0 {
 		rep.Changed = knownChanged(rep.Changed.Int64 + ops.repairs)
 		rep.Warnings = append(rep.Warnings, fmt.Sprintf("destination %q lost %d path(s) the index still holds there (found gone or changed); they are written again", h.dest.Name, ops.repairs))
@@ -86,6 +88,18 @@ func (h *mirrorHandler) execute(ctx context.Context, rep *Report, runID int64, o
 		}
 	}
 	return w.result()
+}
+
+// historyNames are the planned paths in the folder's history, and the folders
+// between each and its run's.
+func historyNames(paths []mirrorPath) map[string]bool {
+	names := map[string]bool{}
+	for _, p := range paths {
+		for rel := p.delta.Path; store.InHistory(rel); rel = path.Dir(rel) {
+			names[rel] = true
+		}
+	}
+	return names
 }
 
 // writtenBytes is what a planned path adds to its batch: its bytes when

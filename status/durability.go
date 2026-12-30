@@ -43,6 +43,9 @@ func buildDurability(ctx context.Context, s *store.Store, in indexedVolume, vol 
 	d.Stale = d.LocalContent && evidenceStale(d)
 	if required {
 		d.Durable = in.counts.offload.durableOn(name)
+		if in.counts.history[name] > 0 {
+			d.Durable = DurableNo
+		}
 		d.Level = requiredLevel(d.Durable)
 	} else {
 		d.Durable = in.counts.coveredOn(name, d.LocalContent, comp)

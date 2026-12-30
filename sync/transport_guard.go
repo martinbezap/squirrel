@@ -29,6 +29,9 @@ type nameGuard struct {
 	bootstrap bool
 	// finished reports whether a run has ended, so its staging may go.
 	finished func(runID int64) bool
+	// history holds the names in the folder's own history that a mirror push
+	// writes, and the folders between each and its run's.
+	history map[string]bool
 }
 
 type guardOp int
@@ -62,6 +65,9 @@ const (
 //   - for a mirror, Rename of a live name to the same path under this
 //     run's history (a displacement):
 //     <volume>/.squirrel-history/run-<this run>/<path>.
+//
+// A mirror's live names are those of the folder, and those in the folder's own
+// history that this push writes (see history).
 //
 // Every Rename lands on a name that does not exist yet: the transport
 // fails one onto an existing name.
@@ -152,15 +158,15 @@ func (g nameGuard) stagingParts(name string) (runID int64, key string, ok bool) 
 }
 
 // liveRel returns the volume-relative path of a name in the mirrored tree:
-// inside the volume directory, outside every reserved directory, and not
-// the volume marker.
+// inside the volume directory, not the volume marker, and outside every
+// reserved directory, or one of history.
 func (g nameGuard) liveRel(name string) (string, bool) {
 	rel, found := strings.CutPrefix(name, g.volumeDir+"/")
 	if !found || !fs.ValidPath(rel) || rel == "." || rel == volmark.MarkerName {
 		return "", false
 	}
 	top, _, _ := strings.Cut(rel, "/")
-	if isReservedFolderPath(top) {
+	if isReservedFolderPath(top) && !g.history[rel] {
 		return "", false
 	}
 	return rel, true

@@ -75,7 +75,7 @@ func (s *Store) CountVolumeContentsPendingFingerprint(ctx context.Context, volum
 }
 
 // volumeHoldsContent reports whether a present file of the volume holds the
-// content at a path a push sends, outside the reserved sync subtrees.
+// content at a path a push sends: in the folder or in its history.
 func volumeHoldsContent(ctx context.Context, q rowQuerier, volumeID, contentID int64) (bool, error) {
 	var holds bool
 	err := q.QueryRowContext(ctx, `
@@ -83,7 +83,7 @@ func volumeHoldsContent(ctx context.Context, q rowQuerier, volumeID, contentID i
 			SELECT 1 FROM files f
 			JOIN folders fo ON fo.id = f.folder_id
 			WHERE f.content_id = ? AND f.status = 'present' AND fo.volume_id = ?
-			  AND `+reservedSubtreeFilter+`
+			  AND `+sentSubtreeFilter+`
 		)
 	`, contentID, volumeID).Scan(&holds)
 	if err != nil {
@@ -321,7 +321,7 @@ func (s *Store) ListRecordedUploads(ctx context.Context, volumeID int64, destina
 			SELECT f.content_id, COUNT(*) AS files
 			FROM files f
 			JOIN folders fo ON fo.id = f.folder_id
-			WHERE fo.volume_id = ?1 AND f.status = 'present' AND `+reservedSubtreeFilter+`
+			WHERE fo.volume_id = ?1 AND f.status = 'present' AND `+sentSubtreeFilter+`
 			GROUP BY f.content_id
 		)
 		SELECT c.id, 0 AS pack_id, COALESCE(w.files, 0), c.blake3 AS key, c.size_bytes,

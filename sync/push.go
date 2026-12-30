@@ -16,6 +16,7 @@ type pushPlan struct {
 	volumeID  int64
 	watermark int64                   // last confirmed run; 0 for a fresh destination
 	delta     []store.PathDelta       // ListPathDeltaSince(volumeID, watermark)
+	history   []store.PathDelta       // historyToSend: what the delta leaves out
 	advance   []store.OriginComponent // captured before any transfer; nil on a dry run
 }
 
@@ -130,7 +131,7 @@ func previewPush[O operations](ctx context.Context, t pushTarget, l layout[O], r
 	if err := l.checkRecords(ctx, rep, volID, 0); err != nil {
 		return err
 	}
-	p, err := planPush(ctx, t, l, volID, false)
+	p, err := planPush(ctx, t, l, rep, volID, false)
 	if err != nil {
 		return err
 	}
@@ -156,7 +157,7 @@ func landPush[O operations](ctx context.Context, t pushTarget, l layout[O], rep 
 	if err := l.checkRecords(ctx, rep, volID, runID); err != nil {
 		return err
 	}
-	p, err := planPush(ctx, t, l, volID, true)
+	p, err := planPush(ctx, t, l, rep, volID, true)
 	if err != nil {
 		return err
 	}
@@ -195,7 +196,7 @@ func landPush[O operations](ctx context.Context, t pushTarget, l layout[O], rep 
 // planPush resolves the watermark and the delta after it. A real push also
 // captures the durability advance, before the delta, so a row committed
 // mid-push is never folded into it.
-func planPush[O operations](ctx context.Context, t pushTarget, l layout[O], volID int64, captureAdvance bool) (pushPlan, error) {
+func planPush[O operations](ctx context.Context, t pushTarget, l layout[O], rep *Report, volID int64, captureAdvance bool) (pushPlan, error) {
 	watermark, err := pushWatermark(ctx, t, l, volID, captureAdvance)
 	if err != nil {
 		return pushPlan{}, err
@@ -208,6 +209,9 @@ func planPush[O operations](ctx context.Context, t pushTarget, l layout[O], volI
 	}
 	if p.delta, err = t.store.ListPathDeltaSince(ctx, volID, watermark); err != nil {
 		return pushPlan{}, fmt.Errorf("compute path delta since run %d: %w", watermark, err)
+	}
+	if p.history, err = historyToSend(ctx, t, rep, volID, p.delta); err != nil {
+		return pushPlan{}, fmt.Errorf("list the history to send: %w", err)
 	}
 	return p, nil
 }

@@ -392,8 +392,8 @@ func packsIn(t *testing.T, dest *config.Destination) map[string]bool {
 }
 
 // TestOffloadKeepsOldContentTheHubNoLongerSends: nas's first push dies with
-// one pack recorded, the file then changes, offsite is wiped, and the next push
-// sends the new content alone.
+// one pack recorded, the file then changes, nas's history is emptied, offsite is
+// wiped, and the next push sends the new content alone.
 func TestOffloadKeepsOldContentTheHubNoLongerSends(t *testing.T) {
 	p := setupPeerWord(t)
 	p.offsite.PackThreshold = 1 << 20
@@ -409,8 +409,10 @@ func TestOffloadKeepsOldContentTheHubNoLongerSends(t *testing.T) {
 	}
 
 	p.lapAdds(t, "a.txt", "edited photo")
-	if err := os.RemoveAll(p.offsite.Root); err != nil {
-		t.Fatal(err)
+	for _, gone := range []string{filepath.Join(p.nasVol.Path, HistoryDirName), p.offsite.Root} {
+		if err := os.RemoveAll(gone); err != nil {
+			t.Fatal(err)
+		}
 	}
 	p.nasPushes(t)
 	for name := range packsIn(t, p.offsite) {

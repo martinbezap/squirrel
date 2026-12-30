@@ -224,8 +224,8 @@ that target goes:
 
 | `DURABLE` | On a target in `offload_requires` |
 |---|---|
-| `yes` | `offload` refuses no file there, as far as this machine's records go. |
-| `no` | `offload` refuses at least one file there, and the row is amber, or red where something worse stands. A target that `sync_to` doesn't name and this machine never synced the folder to reads `no` even while the folder is empty. |
+| `yes` | `offload` refuses no file there, as far as this machine's records go, and a destination this machine pushes to has every version in the folder's [history](/squirrel/reference/on-disk-layout/#the-history-goes-to-the-backups). |
+| `no` | `offload` refuses at least one file there, or the destination lacks a version in the folder's history, and the row is amber, or red where something worse stands. A target that `sync_to` doesn't name and this machine never synced the folder to reads `no` even while the folder is empty. |
 | `n/a` | The folder holds no file on this machine. |
 | `unknown` | The [TUI](/squirrel/guides/tui/) has no current count of the files. |
 
@@ -388,6 +388,10 @@ machine has never seen), **diverged** (both), or **unknown**. `MISSING` counts:
   lost pack refuses every sync, so the file stays counted there until `verify`
   finds the copy back, or a [`destination reset`](#squirrel-destination-reset)
   lets a sync upload it again.
+- A version that only the folder's
+  [history](/squirrel/reference/on-disk-layout/#the-history-goes-to-the-backups) has and
+  that a destination in `sync_to` has no copy of, or only a lost one. The next sync sends
+  it.
 - An offloaded file that a destination in the config has no record of, or only a lost
   one. A machine keeps no record per file. It holds a
   offloaded file when their recorded coverage reaches it and a successful sync of the

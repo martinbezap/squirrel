@@ -412,10 +412,8 @@ func finishRunRow(ctx context.Context, s *store.Store, runID int64, status, errM
 
 // historyDirInSourceWarning returns a one-line advisory when the source
 // volume already contains a literal .squirrel-history or .squirrel-staging
-// directory. A push leaves them out so they can't pollute the destination
-// tree, but the user should know that some local content
-// is being silently skipped under a reserved name. A directory with nothing but
-// the folders of single runs is squirrel's own.
+// directory with other than the folders of single runs, which are squirrel's
+// own. What else is there is under a reserved name and stays on this machine.
 func historyDirInSourceWarning(vol *config.Volume) string {
 	for _, dir := range []string{HistoryDirName, StagingDirName} {
 		path := filepath.Join(vol.Path, dir)
@@ -425,7 +423,7 @@ func historyDirInSourceWarning(vol *config.Volume) string {
 		if holdsOnlyRunsOf(dir, path) {
 			continue
 		}
-		return fmt.Sprintf("volume %q contains a reserved %s/ directory in its source tree — its contents will not be uploaded; rename or move the directory if you want it synced",
+		return fmt.Sprintf("volume %q contains files of its own in the reserved %s/ directory — those will not be uploaded; rename or move them if you want them synced",
 			vol.Name, dir)
 	}
 	return ""
@@ -694,7 +692,9 @@ func rowsToRestore(ctx context.Context, s *store.Store, volumeID int64, named pa
 	return rows, namedNothing(named)
 }
 
-// namedAndGone takes the named files that are missing here, or were deleted on purpose.
+// namedAndGone takes the named files that are missing here, or were deleted on
+// purpose, and the last version of a named path that no file has any more: an
+// index installed from a snapshot no longer knows what was deleted on purpose.
 func namedAndGone(ctx context.Context, s *store.Store, volumeID int64, named pathselect.Selection) ([]store.FileRow, error) {
 	var gone []store.FileRow
 	for _, sel := range named.Missed() {
@@ -712,11 +712,29 @@ func namedAndGone(ctx context.Context, s *store.Store, volumeID int64, named pat
 		i := slices.IndexFunc(versions, func(row store.FileRow) bool {
 			return row.Status == store.StatusMissing || deleted != nil && bytes.Equal(row.Blake3, deleted)
 		})
+		if i < 0 {
+			i = lastOfGonePath(versions)
+		}
 		if i >= 0 && named.Takes(sel) {
 			gone = append(gone, versions[i])
 		}
 	}
 	return gone, nil
+}
+
+// lastOfGonePath is the index of the version a path held last, where every
+// version of it was superseded, and -1 otherwise.
+func lastOfGonePath(versions []store.FileRow) int {
+	last := -1
+	for i, row := range versions {
+		if row.Status != store.StatusSuperseded {
+			return -1
+		}
+		if last < 0 || row.StatusChangedRunID.Int64 >= versions[last].StatusChangedRunID.Int64 {
+			last = i
+		}
+	}
+	return last
 }
 
 // namedNothing fails a restore where one of its paths matched no file.

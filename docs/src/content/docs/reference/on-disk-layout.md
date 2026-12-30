@@ -17,6 +17,7 @@ A tree shaped like the local volumes:
     .squirrel-volume                         # names the volume
     2024/cat.jpg
     .squirrel-history/run-7/2024/cat.jpg     # prior content of cat.jpg
+    .squirrel-history/run-6/notes.txt        # copied from the folder's history
     .squirrel-index/run-12                   # receipt for run 12
     .squirrel-index/index-20260604T120000.000Z-run-12.db   # global index snapshot (ride-along)
   docs/
@@ -88,9 +89,36 @@ At the root of a volume tree, the `.squirrel-volume` marker is staged as
 that file behind: it is not indexed, and the next write of the marker replaces
 it.
 
-A directory literally called `.squirrel-history` or `.squirrel-staging` in your
-**source** volume is also filtered (with a warning) to keep the reserved name out
-of the destination tree by accident.
+A directory literally called `.squirrel-staging` in your **source** volume is
+also filtered (with a warning) to keep the reserved name out of the destination
+tree by accident. So is anything in a `.squirrel-history` there that doesn't lie
+in a `run-…` folder.
+
+## The history goes to the backups
+
+A sync to a mirror or encrypted destination also sends what the folder's
+`.squirrel-history/run-…/` folders hold, as far as the destination doesn't have
+it. So every version a [hub](/squirrel/guides/peer-sync/) received is in its
+backups after their next sync, also one that was replaced or deleted between two
+syncs. Content that the destination already has, at any path, isn't stored again.
+A mirror keeps the file at the same path as in the folder; an encrypted
+destination stores its content.
+
+**The backup grows with every old version, and nothing empties it.** Deleting a
+file in `.squirrel-history` by hand frees nothing on a destination.
+
+- A sync that fails to send a version fails, like one that fails to send a file.
+- A file in the history that is gone or changed on disk is left out with a
+  warning; the next [index run](/squirrel/guides/indexing/) lists what is there.
+- An encrypted destination that lost the pack or object with a version refuses
+  every sync, as for any file.
+- [`restore`](/squirrel/guides/restore/#single-files-and-folders) brings back a
+  file that is only in the history when you name it by its old path. A restore of
+  a folder leaves the history out.
+- Manifest segments and receipts don't name the history, so without the index
+  `restore` doesn't find such a file. A mirror still has it in `.squirrel-history`,
+  to copy by hand.
+- Machines never get each other's history as files.
 
 ## Related formats
 

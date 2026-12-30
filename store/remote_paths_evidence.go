@@ -296,7 +296,7 @@ func (s *Store) ListUnacknowledgedLosses(ctx context.Context, destination string
 		AND NOT EXISTS (
 			SELECT 1 FROM files f JOIN folders fo ON fo.id = f.folder_id
 			WHERE f.content_id = rp.content_id AND fo.volume_id = ?2 AND f.status = 'present'
-			  AND `+reservedSubtreeFilter+`
+			  AND `+sentSubtreeFilter+`
 		)
 		AND EXISTS (
 			SELECT 1 FROM files f
