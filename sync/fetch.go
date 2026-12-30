@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"context"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -9,12 +10,14 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/index"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
 )
 
-// FetchResult is what a sync with a machine brought from there. The files stand
-// in the folder and wait for the next index run to list them.
+// FetchResult is what a sync with a machine brought from there. An index run
+// after the push lists the files.
 type FetchResult struct {
 	// Taken names the files, for a dry run those it would bring.
 	Taken  []string
@@ -28,6 +31,9 @@ type FetchResult struct {
 	Failed []FailedFile
 	// Skipped says why the fetch did not run, if it did not.
 	Skipped string
+	// Unlisted says why the index doesn't list the taken files yet, where that is
+	// so.
+	Unlisted string
 }
 
 // WhyPartial says what keeps a sync with a machine from counting as complete
@@ -41,7 +47,27 @@ func (r Report) WhyPartial() string {
 	if n := len(r.NodeBehind); n > 0 {
 		why = append(why, fmt.Sprintf("%s has a newer version of %d file(s), such as %s", r.Destination, n, firstNames(r.NodeBehind)))
 	}
+	if r.Fetch.Unlisted != "" {
+		why = append(why, "the fetched files are not listed yet: "+r.Fetch.Unlisted)
+	}
 	return strings.Join(why, "; ")
+}
+
+// listFetched indexes the folder after a sync which brought files, so that one
+// deleted or renamed from now on counts as known and is not fetched again. The
+// sync's run has ended by then: the files need the next push before they count
+// as sent.
+func listFetched(ctx context.Context, s *store.Store, vol *config.Volume, rep *Report) {
+	if rep.Fetch.DryRun || len(rep.Fetch.Taken) == 0 {
+		return
+	}
+	listed, err := index.Index(ctx, s, vol.Path, index.Options{Name: vol.Name, Shallow: true})
+	if err == nil && listed.Errors > 0 {
+		err = fmt.Errorf("the index run %d met %d error(s), such as %w", listed.RunID, listed.Errors, listed.ErrorList[0])
+	}
+	if err != nil {
+		rep.Fetch.Unlisted = err.Error()
+	}
 }
 
 // nodeFetch takes the files a machine holds at paths this index has never had

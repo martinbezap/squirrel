@@ -215,6 +215,9 @@ func printFetch(w io.Writer, rep sync.Report) {
 			fmt.Fprintf(w, "    would fetch %s\n", p)
 		}
 	}
+	if f.Unlisted != "" {
+		fmt.Fprintf(w, "    not listed yet: %s — run `squirrel index %s` before you delete or rename a fetched file, or it comes back\n", f.Unlisted, rep.Volume)
+	}
 	for _, left := range f.Left[:min(len(f.Left), maxFetchLines)] {
 		fmt.Fprintf(w, "    left on %s %s: %s\n", rep.Destination, left.Object, left.Message)
 	}

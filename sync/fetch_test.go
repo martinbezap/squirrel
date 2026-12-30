@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -47,6 +48,63 @@ func TestNewFilesReachEveryMachine(t *testing.T) {
 	laptop.syncs(t)
 	laptop.syncs(t)
 	laptop.requireFiles(t, map[string]string{"trips/2026/dog.jpg": "a dog"})
+}
+
+// TestAFetchedFileThatLeavesStaysAway: a fetched file that is deleted or renamed
+// before any index run of its own does not come back at its old name.
+func TestAFetchedFileThatLeavesStaysAway(t *testing.T) {
+	for name, c := range map[string]struct {
+		leave func(t *testing.T, m *machine)
+		want  map[string]string
+	}{
+		"deleted": {func(t *testing.T, m *machine) { m.remove(t, "trips/dog.jpg") }, map[string]string{}},
+		"renamed": {func(t *testing.T, m *machine) {
+			if err := os.Rename(m.path("trips/dog.jpg"), m.path("trips/hound.jpg")); err != nil {
+				t.Fatal(err)
+			}
+		}, map[string]string{"trips/hound.jpg": "a dog"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFleet(t)
+			laptop := newMachine(t, f, "laptop")
+			f.hub.adds(t, "trips/dog.jpg", "a dog")
+			if rep := laptop.syncs(t); !slices.Equal(rep.Fetch.Taken, []string{"trips/dog.jpg"}) {
+				t.Fatalf("fetch = %+v", rep.Fetch)
+			}
+			c.leave(t, laptop)
+			for range 2 {
+				laptop.syncs(t)
+				laptop.requireFiles(t, c.want)
+			}
+		})
+	}
+}
+
+// TestASyncSaysWhatItCouldNotList: where the index run after a fetch is refused,
+// the sync stands and its report says that the new files are not listed.
+func TestASyncSaysWhatItCouldNotList(t *testing.T) {
+	f := newFleet(t)
+	laptop := newMachine(t, f, "laptop")
+	f.hub.adds(t, "dog.jpg", "a dog")
+	var folder io.Closer
+	f.intercept = func(_ http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path == "/v1/sync/close" {
+			var err error
+			if folder, err = laptop.store.LockVolume(laptop.volumeID(t)); err != nil {
+				t.Errorf("take the folder: %v", err)
+			}
+		}
+		return false
+	}
+
+	rep := laptop.sync(t, Options{})
+
+	if rep.Status != store.RunStatusSuccess || !strings.Contains(rep.Fetch.Unlisted, "in use") || !strings.Contains(rep.WhyPartial(), rep.Fetch.Unlisted) {
+		t.Errorf("sync ended %q with %+v (%s), want success and the reason", rep.Status, rep.Fetch, rep.WhyPartial())
+	}
+	if err := folder.Close(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestAFetchedFileKeepsItsTime(t *testing.T) {
@@ -438,10 +496,11 @@ func TestAFetchWritesNothingIntoTheIndex(t *testing.T) {
 }
 
 // TestOffloadSeesNoFetch: at every stage, offload answers for a fetched file as
-// it answers for the same file copied in by hand, and for the machine's other
-// files as if nothing had been fetched.
+// it answers for the same file copied in by hand and indexed, and for the
+// machine's other files as if nothing had been fetched.
 func TestOffloadSeesNoFetch(t *testing.T) {
-	build := func(t *testing.T, fetched bool) *machine {
+	paths := []string{"cat.jpg", "unsent.jpg", "dog.jpg"}
+	build := func(t *testing.T, fetched bool) (m *machine, unlisted map[string]string) {
 		f := newFleet(t)
 		laptop, desktop := newMachine(t, f, "laptop"), newMachine(t, f, "desktop")
 		laptop.adds(t, "cat.jpg", "a cat")
@@ -450,6 +509,12 @@ func TestOffloadSeesNoFetch(t *testing.T) {
 		desktop.adds(t, "dog.jpg", "a dog")
 		desktop.syncs(t)
 		f.intercept = func(w http.ResponseWriter, r *http.Request) bool {
+			if r.URL.Path == "/v1/sync/begin" {
+				if !fetched {
+					laptop.write(t, "dog.jpg", "a dog")
+				}
+				unlisted = laptop.offloads(t, true, paths...)
+			}
 			if r.URL.Path == "/v1/sync/begin" || !fetched && r.URL.Path == "/v1/sync/files" {
 				http.Error(w, "gone", http.StatusBadGateway)
 				return true
@@ -460,32 +525,46 @@ func TestOffloadSeesNoFetch(t *testing.T) {
 			t.Fatal("a sync went through without a session")
 		}
 		if !fetched {
-			laptop.write(t, "dog.jpg", "a dog")
+			laptop.index(t)
 		}
 		f.intercept = nil
-		return laptop
+		return laptop, unlisted
 	}
-	fetched, copied := build(t, true), build(t, false)
-	paths := []string{"cat.jpg", "unsent.jpg", "dog.jpg"}
-	stages := []struct {
-		name string
-		then func(*machine)
-		dog  string
-	}{
-		{"before an index run", func(*machine) {}, "0 results"},
-		{"after an index run", func(m *machine) { m.index(t) }, "kept"},
-		{"after a push", func(m *machine) { m.sync(t, Options{}) }, "offloaded"},
-	}
-	for _, stage := range stages {
-		stage.then(fetched)
-		stage.then(copied)
-		got, want := fetched.offloads(t, true, paths...), copied.offloads(t, true, paths...)
+	compare := func(stage, dog string, got, want map[string]string) {
 		if fmt.Sprint(got) != fmt.Sprint(want) {
-			t.Errorf("%s: offload with a fetched file says %v, with a copied one %v", stage.name, got, want)
+			t.Errorf("%s: offload with a fetched file says %v, with a copied one %v", stage, got, want)
 		}
-		if !strings.HasPrefix(got["dog.jpg"], stage.dog) {
-			t.Errorf("%s: offload says %q of the fetched file, want %q", stage.name, got["dog.jpg"], stage.dog)
+		if !strings.HasPrefix(got["dog.jpg"], dog) {
+			t.Errorf("%s: offload says %q of the fetched file, want %q", stage, got["dog.jpg"], dog)
 		}
+	}
+	fetched, got := build(t, true)
+	copied, want := build(t, false)
+	compare("before the index run", "0 results", got, want)
+	compare("after the index run", "kept", fetched.offloads(t, true, paths...), copied.offloads(t, true, paths...))
+	fetched.sync(t, Options{})
+	copied.sync(t, Options{})
+	compare("after a push", "offloaded", fetched.offloads(t, true, paths...), copied.offloads(t, true, paths...))
+}
+
+// TestAnIndexRunDuringASyncFreesNothing: a fetched file that an index run lists
+// while the sync still pushes stays until a push that starts after that run.
+func TestAnIndexRunDuringASyncFreesNothing(t *testing.T) {
+	f := newFleet(t)
+	laptop := newMachine(t, f, "laptop")
+	laptop.adds(t, "cat.jpg", "a cat")
+	f.hub.adds(t, "dog.jpg", "a dog")
+	f.intercept = func(_ http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path == "/v1/sync/begin" {
+			laptop.index(t)
+		}
+		return false
+	}
+	if rep := laptop.sync(t, Options{}); rep.Status != store.RunStatusSuccess {
+		t.Fatalf("sync ended %q", rep.Status)
+	}
+	if got := laptop.offloads(t, true, "dog.jpg")["dog.jpg"]; !strings.HasPrefix(got, "kept") {
+		t.Errorf("offload says %q of a file listed during the push", got)
 	}
 }
 

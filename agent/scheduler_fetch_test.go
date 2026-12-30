@@ -13,8 +13,8 @@ import (
 )
 
 // TestAScheduledSyncFetches: the scheduler's index run has let go of the folder
-// when its sync starts, so the sync fetches, and the next index run lists what
-// came. The log counts the file.
+// when its sync starts, so the sync fetches, and the file is listed once it has
+// ended. The log counts the file.
 func TestAScheduledSyncFetches(t *testing.T) {
 	f := newSchedulerFixture(t, &config.Volume{Name: "pics", SyncTo: []string{"hub"}, SyncEvery: time.Hour})
 	f.seedFile()
@@ -37,9 +37,6 @@ func TestAScheduledSyncFetches(t *testing.T) {
 		t.Errorf("no line counts the fetched file:\n%s", strings.Join(f.logLines(), "\n"))
 	}
 
-	f.clock.Add(2 * time.Hour)
-	sch.tick(t.Context())
-	sch.dispatch.wait()
 	v, err := f.store.GetVolumeByName(t.Context(), "pics")
 	if err != nil {
 		t.Fatal(err)
