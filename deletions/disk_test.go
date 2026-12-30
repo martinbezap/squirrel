@@ -112,3 +112,46 @@ func TestRemovedFilesTakeTheirEmptyFoldersWithThem(t *testing.T) {
 		t.Error("the volume's own folder is gone")
 	}
 }
+
+// TestAFolderWithAnythingInItStays: a hidden file, an empty folder, one that a scan
+// skips, or a link.
+func TestAFolderWithAnythingInItStays(t *testing.T) {
+	for name, leaves := range map[string]func(folder string) error{
+		"a hidden file":          func(folder string) error { return os.WriteFile(filepath.Join(folder, ".hidden"), nil, 0o600) },
+		"how a Mac shows it":     func(folder string) error { return os.WriteFile(filepath.Join(folder, ".DS_Store"), nil, 0o600) },
+		"an empty folder":        func(folder string) error { return os.Mkdir(filepath.Join(folder, "empty"), 0o700) },
+		"a folder a scan skips":  func(folder string) error { return os.Mkdir(filepath.Join(folder, ".squirrel-staging"), 0o700) },
+		"a link that leads away": func(folder string) error { return os.Symlink("nowhere", filepath.Join(folder, "link")) },
+	} {
+		for when, before := range map[string]bool{"there before": true, "made meanwhile": false} {
+			t.Run(name+", "+when, func(t *testing.T) {
+				root := t.TempDir()
+				writeFiles(t, root, "a/b/one")
+				folder := filepath.Join(root, "a", "b")
+				if before {
+					if err := leaves(folder); err != nil {
+						t.Fatal(err)
+					}
+				}
+				disk := NewDisk(root)
+				if there, err := disk.StillFile("a/b/one"); err != nil || !there {
+					t.Fatal(there, err)
+				}
+				if !before {
+					if err := leaves(folder); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := os.Remove(filepath.Join(folder, "one")); err != nil {
+					t.Fatal(err)
+				}
+
+				disk.Removed("a/b/one")
+
+				if left, err := os.ReadDir(folder); err != nil || len(left) != 1 {
+					t.Errorf("the folder holds %v, %v, want what was left in it", left, err)
+				}
+			})
+		}
+	}
+}
