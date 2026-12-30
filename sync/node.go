@@ -694,7 +694,7 @@ func (d *nodeSyncDriver) phaseVerify() error {
 		d.report.Status = store.RunStatusPartial
 		return nil
 	}
-	if len(d.report.NodeBehind)+len(d.report.NodeConflicts)+len(d.report.Fetch.Failed)+len(d.report.Deletions.Outdated) > 0 {
+	if len(d.report.NodeBehind)+len(d.report.NodeConflicts)+len(d.report.Fetch.Failed)+len(d.report.Deletions.Outdated)+len(d.report.Deletions.Staying) > 0 {
 		d.report.Status = store.RunStatusPartial
 		return nil
 	}

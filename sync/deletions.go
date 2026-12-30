@@ -235,7 +235,11 @@ func (f *nodeFetch) removeDeleted(file peerFile) error {
 		return err
 	}
 	if what == deletionDone && !f.keeper {
-		if err := f.hasContent(here); err != nil {
+		err := f.hasContent(here)
+		if errors.Is(err, errNoGoodCopy) {
+			err = fmt.Errorf("%w. Run `squirrel index %s` on %s: it ends this, or says what else is wrong", err, f.vol.Name, f.node.Name)
+		}
+		if err != nil {
 			return staysError{err}
 		}
 	}

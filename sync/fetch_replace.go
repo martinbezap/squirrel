@@ -87,6 +87,7 @@ func (d *nodeSyncDriver) renameInFolder(from, to string) error {
 var (
 	errStaysAnyway = errors.New("other machines sync to this one")
 	errNotAsked    = errors.New("the other machine was not asked for it")
+	errNoGoodCopy  = errors.New("doesn't have this version")
 )
 
 // confirm asks the machine for old before this one removes its copy. The answer
@@ -149,7 +150,7 @@ func (d *nodeSyncDriver) hasContent(old store.FileRow) error {
 	if answers[0].Held || answers[0].Why == syncproto.HeldWhyMoved {
 		return nil
 	}
-	return fmt.Errorf("%s doesn't have this version: %s", d.node.Name, Printable(answers[0].Why))
+	return fmt.Errorf("%s %w: %s", d.node.Name, errNoGoodCopy, Printable(answers[0].Why))
 }
 
 func (d *nodeSyncDriver) localPath(rel string) string {

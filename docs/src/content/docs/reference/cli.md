@@ -138,7 +138,7 @@ needs a look:
 | `deleted on <machine>: <n>` | Files you deleted here that are now in that machine's history, and their paths. |
 | `not deleted on <machine>: <path>` | The file there is another version, or that machine could not keep it. It stays there, and the next sync brings it here. |
 | `<path> was deleted on another machine` | This machine had sent a file that was deleted elsewhere. The run ends `partial`, and the next sync removes it here. |
-| `<path> was deleted on another machine and stays here` | Why this sync did not remove it, for example that the other machine's copy is [damaged](/squirrel/guides/peer-sync/#a-damaged-copy-on-the-hub), or that you edited the file since the last index run. It changes no status, and the next sync tries again. |
+| `<path> was deleted on another machine and stays here` | Why this sync did not remove it, for example that the other machine's copy is [damaged](/squirrel/guides/peer-sync/#a-damaged-copy-on-the-hub), or that you edited the file since the last index run. The run ends `partial`, and the next sync tries again. For a damaged copy, `squirrel index <volume>` on the other machine ends it. |
 | `<n> file(s) are gone from this machine and wait` | [Many deletions](/squirrel/guides/peer-sync/#many-deletions-wait-for-you) wait until you confirm them or put the files back. It changes no status of the run, and `squirrel status` is amber. |
 | `would fetch <path>`, `would replace <path>`, `would remove <path>`, `would delete <path>` | With `--dry-run`: what the sync would bring, remove here and delete on the other machine. |
 

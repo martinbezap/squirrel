@@ -389,9 +389,9 @@ leaves a row that says present for a file that is gone. The next scan marks it
   the hub answered the upload, for which it hashed the bytes. So a sync that is
   cut later leaves no agreement behind, and the next edit replaces.
 - `behind` and `deleted` for an entry: the laptop records `Y` as agreed. Either ends the
-  sync `partial`. A deleted file which this sync's fetch had to leave (3.4) does not: it
-  can stay for long, and only a success lets `offload` free other files. It frees nothing
-  that it didn't before, as the hub answers "at another path" for the file itself.
+  sync `partial`, also for a deleted file which this sync's fetch had to leave (3.4). The
+  hub may have no good copy of it, and `status` and `offload` read a success as the word
+  that it has.
 - `conflict`: after the upload is verified, the laptop checks `kept_as` with
   `restorablePath`, renames its own file to it, takes the old row out,
   deletes the agreement of the path and records `Y` as agreed at `kept_as`.
@@ -893,7 +893,8 @@ Known limits:
 - A file that is deleted while the hub's copy of it is damaged comes back, as the damaged
   version is a later one. Delete it once more.
 - When the hub's copy in its history is damaged, the machines that still have the deleted
-  file keep it (3.4), and the hub reads its copy again at each of their syncs. A full scan
+  file keep it (3.4). Their syncs end `partial`, which holds up `offload` for newer files
+  of the folder, and the hub reads its copy again at each one. A full scan
   on the hub takes the content out of its index, and with it the mark. The next sync of
   such a machine sends the file again, and it comes back everywhere. Delete it once more.
 - A file that vanished from a machine before the two ever agreed on it stays away from

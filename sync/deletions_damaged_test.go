@@ -8,7 +8,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/index"
+	"github.com/mbertschler/squirrel/offload"
+	"github.com/mbertschler/squirrel/status"
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -25,15 +28,16 @@ func deletedWith(t *testing.T) (f *fleet, laptop, desktop *machine, at string) {
 }
 
 // keepsDeletedFile syncs, and requires that the machine keeps plan.txt, says why, and
-// has everything else done: only a sync that ends as a success lets offload free files.
+// has everything else done. The sync is partial, as the hub lacks a file of the machine.
 func (m *machine) keepsDeletedFile(t *testing.T, why string) {
 	t.Helper()
 	rep := m.sync(t, Options{})
-	if rep.Status != store.RunStatusSuccess || len(rep.Fetch.Removed)+len(rep.Deletions.Outdated)+len(rep.Fetch.Failed) != 0 {
+	if rep.Status != store.RunStatusPartial || len(rep.Fetch.Removed)+len(rep.Deletions.Outdated)+len(rep.Fetch.Failed) != 0 {
 		t.Errorf("the sync ended %s, fetch = %+v, deletions = %+v", rep.Status, rep.Fetch, rep.Deletions)
 	}
-	if stay := rep.Deletions.Staying; len(stay) != 1 || stay[0].Object != "plan.txt" || !strings.Contains(rep.WhyPartial(), why) {
-		t.Errorf("staying = %+v, note %q, want plan.txt: %s", stay, rep.WhyPartial(), why)
+	note, ends := rep.WhyPartial(), "Run `squirrel index pics` on hub"
+	if stay := rep.Deletions.Staying; len(stay) != 1 || stay[0].Object != "plan.txt" || !strings.Contains(note, why) || !strings.Contains(note, ends) {
+		t.Errorf("staying = %+v, note %q, want plan.txt: %s. %s", stay, note, why, ends)
 	}
 	m.requireFiles(t, map[string]string{"plan.txt": "plan", "trips/a.txt": "from the laptop", "trips/b.txt": "from the desktop"})
 }
@@ -46,12 +50,6 @@ func TestADeletedFileStaysWhereTheHubsCopyIsDamaged(t *testing.T) {
 
 	for range 2 {
 		desktop.keepsDeletedFile(t, "hub doesn't have this version: "+at+": the file is damaged")
-	}
-	if got := desktop.offloads(t, false, "plan.txt")["plan.txt"]; !strings.HasPrefix(got, "kept") {
-		t.Errorf("offload of the deleted file = %q", got)
-	}
-	if got := desktop.offloads(t, false, "trips/b.txt")["trips/b.txt"]; got != "offloaded" {
-		t.Errorf("offload of another file = %q", got)
 	}
 	laptop.syncs(t)
 	laptop.requireNothing(t, "plan.txt")
@@ -71,6 +69,46 @@ func TestADeletedFileStaysWhereTheHubsCopyIsDamaged(t *testing.T) {
 		m.requireNothing(t, "plan.txt")
 	}
 	f.hub.requireInHistory(t, "plan.txt", "plan")
+}
+
+// TestASyncProtectsNoFileWhoseCopyIsDamaged: the desktop got plan.txt and has not pushed
+// it since, so no record but that of this sync could say that the hub has it.
+func TestASyncProtectsNoFileWhoseCopyIsDamaged(t *testing.T) {
+	f, _, desktop, at := deletedWith(t)
+	f.hub.damage(t, at)
+	pushed := func() int64 {
+		push, err := offload.LoadLastPush(t.Context(), desktop.store, desktop.volumeID(t), "hub", store.PushKindFor(false))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return push.Run
+	}
+	before := pushed()
+
+	desktop.sync(t, Options{})
+
+	if after := pushed(); after != before {
+		t.Errorf("the last successful push moved from run %d to %d", before, after)
+	}
+	vol := *desktop.vol
+	vol.SyncTo = []string{"hub"}
+	rep, err := status.Build(t.Context(), desktop.store, &config.Config{
+		Volumes: map[string]*config.Volume{"pics": &vol}, Nodes: map[string]*config.Node{"hub": f.node}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := rep.Volumes[0].Offload; got.OffloadableFiles != 0 || got.RefusedFiles["hub"] != got.PresentFiles {
+		t.Errorf("status = %+v, want each file refused on hub", got)
+	}
+	if got := desktop.offloads(t, false, "plan.txt")["plan.txt"]; !strings.HasPrefix(got, "kept") {
+		t.Errorf("offload = %q", got)
+	}
+	freed, err := offload.Offload(t.Context(), desktop.store, desktop.vol.Path, offload.Options{Name: "pics", Paths: []string{"plan.txt"},
+		Require: []string{"hub"}, Machines: map[string]offload.AskHeld{"hub": HeldAsker(f.node)}, TrustLastSync: func([]offload.Unlooked) {}})
+	if err != nil || freed.Offloaded != 0 {
+		t.Errorf("offload on the word of the last sync = %+v, %v", freed, err)
+	}
+	desktop.requireContent(t, "plan.txt", "plan")
 }
 
 // TestADeletedFileStaysWhileTheHubCantReadItsCopy, also after a scan there, and goes

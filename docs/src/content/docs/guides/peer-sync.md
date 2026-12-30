@@ -191,9 +191,11 @@ Squirrel refuses to index it.
 
 When the hub's copy of a deleted file is damaged or can't be read, each machine that still
 has the file keeps it. The report says that it `stays here`, and why. All other files
-sync, and the next sync tries again.
+sync, but the run ends **partial**, as the hub has no good copy of a file that is here. So
+[`offload`](/squirrel/guides/offloading/) frees no file that is new since the last
+successful sync. The next sync tries again.
 
-Then run a full index on the hub:
+To end this, run a full index on the hub:
 
 ```sh
 squirrel index pictures

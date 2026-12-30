@@ -51,8 +51,8 @@ type FetchResult struct {
 
 // WhyPartial says what keeps a sync with a machine from counting as complete
 // although every upload arrived: a fetch that failed, old copies the machine has
-// newer versions of or deleted, or files edited on both. Deletions that wait and
-// deleted files that stay here are named too. It is empty where there is none of these.
+// newer versions of or deleted, or files edited on both. Deletions that wait are
+// named too. It is empty where there is none of these.
 func (r Report) WhyPartial() string {
 	var why []string
 	if failed := r.Fetch.Failed; len(failed) > 0 {
