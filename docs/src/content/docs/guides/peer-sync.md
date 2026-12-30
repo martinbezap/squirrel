@@ -209,6 +209,13 @@ index the folder meanwhile.
   [its history](/squirrel/reference/on-disk-layout/#the-history-goes-to-the-backups), so
   it has a file that was added and deleted between two backups.
 
+### A new version of a file in an archive
+
+To put a new version at the name of an archived file, delete the old one with
+`squirrel delete pictures cat.jpg`, rename the new file to `cat.jpg`, then run
+`squirrel index pictures` and `squirrel sync pictures`. The hub keeps the old
+version in its history.
+
 ### Bring a deleted file back
 
 ```sh
