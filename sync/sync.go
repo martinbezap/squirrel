@@ -191,6 +191,11 @@ type Report struct {
 	// the freeze into its own contested marker and points the operator at
 	// both versions.
 	NodeContested []syncproto.ContestedDetail
+	// NodeBehind names the files the receiver has a newer version of, which it
+	// kept: this machine's copy is one the receiver replaced before.
+	NodeBehind []string
+	// Fetch is what a node sync brought here before it pushed.
+	Fetch FetchResult
 	// SnapshotErr captures a failure to take the post-sync index
 	// snapshot or to ride it along to the destination (#75). It is
 	// strictly defense-in-depth: a snapshot failure must not flip a

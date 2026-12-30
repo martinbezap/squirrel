@@ -112,11 +112,8 @@ type peerSession struct {
 	// disables it (every missing path stays a Transfer). Validated at
 	// /begin so an unknown value never reaches the classifier.
 	dedupStrategy string
-	// protocolVersion is the negotiated plan-exchange version for this
-	// session, set once during /begin and consulted by /plan-folders to
-	// refuse calls from sessions still on ProtocolVersionFlat. The flat
-	// /plan endpoint accepts every session regardless so a flat session
-	// can sit alongside a walk session on the same agent.
+	// protocolVersion is the plan-exchange version of this session, set once
+	// during /begin and consulted by /plan-folders and the contested check.
 	protocolVersion int
 	// dispositions stores the receiver's verdict per path so /verify
 	// and /close can rehash and commit without re-running the diff.
@@ -388,6 +385,9 @@ func (r *peerSyncRouter) beginSession(ctx context.Context, body syncproto.BeginR
 	if callerNode != "" && callerNode != body.InitiatorNodeName {
 		return syncproto.BeginResponse{}, http.StatusForbidden, fmt.Errorf("authenticated node %q may not open a session as %q", callerNode, body.InitiatorNodeName)
 	}
+	if err := requireProtocol(body.ProtocolVersion, body.InitiatorNodeName); err != nil {
+		return syncproto.BeginResponse{}, http.StatusBadRequest, err
+	}
 	strategy, err := normalizeDedupStrategy(body.DedupStrategy)
 	if err != nil {
 		return syncproto.BeginResponse{}, http.StatusBadRequest, err
@@ -489,7 +489,6 @@ func (r *peerSyncRouter) finishBegin(ctx context.Context, body syncproto.BeginRe
 	if err != nil {
 		return syncproto.BeginResponse{}, http.StatusInternalServerError, fmt.Errorf("collect drift warnings: %w", err)
 	}
-	protocol := negotiateProtocol(body.ProtocolVersion)
 	r.storeSession(&peerSession{
 		receiverRunID:     runID,
 		volume:            vol,
@@ -498,32 +497,23 @@ func (r *peerSyncRouter) finishBegin(ctx context.Context, body syncproto.BeginRe
 		initiatorNodeName: body.InitiatorNodeName,
 		correlatedRunID:   body.InitiatorRunID,
 		dedupStrategy:     dedupStrategy,
-		protocolVersion:   protocol,
+		protocolVersion:   syncproto.ProtocolVersionFetch,
 		dispositions:      make(map[string]*sessionEntry),
 	})
 	return syncproto.BeginResponse{
 		ReceiverRunID:    runID,
 		ReceiverNodeName: self.Name,
 		PendingWarnings:  warnings,
-		ProtocolVersion:  protocol,
+		ProtocolVersion:  syncproto.ProtocolVersionFetch,
 	}, http.StatusOK, nil
 }
 
-// negotiateProtocol picks the highest plan exchange both sides speak.
-// An initiator that omits the field (or sends zero) is treated as
-// ProtocolVersionFlat — the only behaviour we ever spoke before #44.
-// A future initiator that asks for a version this receiver doesn't
-// know is clamped down to receiverMax rather than rejected, so a partial
-// rollout doesn't break syncs.
-func negotiateProtocol(requested int) int {
-	const receiverMax = syncproto.ProtocolVersionInlineTransfer
-	if requested <= 0 {
-		return syncproto.ProtocolVersionFlat
+// requireProtocol refuses a peer that speaks another protocol version.
+func requireProtocol(version int, node string) error {
+	if version == syncproto.ProtocolVersionFetch {
+		return nil
 	}
-	if requested > receiverMax {
-		return receiverMax
-	}
-	return requested
+	return fmt.Errorf("%s speaks peer-sync protocol v%d and this machine v%d: install the same version of squirrel on both", node, version, syncproto.ProtocolVersionFetch)
 }
 
 // collectDriftWarnings produces one PendingWarnings line per full index of the
@@ -824,7 +814,7 @@ func (r *peerSyncRouter) handlePlanFolders(w http.ResponseWriter, req *http.Requ
 func (r *peerSyncRouter) planFoldersSession(ctx context.Context, sess *peerSession, paths []string) (syncproto.PlanFoldersResponse, error) {
 	out := syncproto.PlanFoldersResponse{Folders: make([]syncproto.FolderDigest, 0, len(paths))}
 	for _, p := range paths {
-		fd, err := r.folderDigest(ctx, sess, p)
+		fd, err := r.folderDigest(ctx, sess.volumeID, p)
 		if err != nil {
 			return syncproto.PlanFoldersResponse{}, fmt.Errorf("folder %q: %w", p, err)
 		}
@@ -838,8 +828,8 @@ func (r *peerSyncRouter) planFoldersSession(ctx context.Context, sess *peerSessi
 // out-of-band) returns Present=false; the initiator's walk treats
 // that as "every file under here needs /plan classification" without
 // a special error case.
-func (r *peerSyncRouter) folderDigest(ctx context.Context, sess *peerSession, path string) (syncproto.FolderDigest, error) {
-	folder, err := r.srv.store.GetFolderByPath(ctx, sess.volumeID, path)
+func (r *peerSyncRouter) folderDigest(ctx context.Context, volumeID int64, path string) (syncproto.FolderDigest, error) {
+	folder, err := r.srv.store.GetFolderByPath(ctx, volumeID, path)
 	if err != nil {
 		if store.IsNotFound(err) {
 			return syncproto.FolderDigest{Path: path, Present: false}, nil
@@ -988,14 +978,15 @@ func collectConflicts(sess *peerSession) []syncproto.ConflictDetail {
 	return out
 }
 
-// classify is the five-bucket decision per path. Supersede + conflict
+// classify is the decision per path. Supersede + conflict
 // stash the prior row on the session entry so the pre-stage step (run
 // after every entry has been classified) doesn't have to re-fetch it.
 // When the by-path lookup misses, the dedup branch consults the
 // blake3-wide index (volume-scoped): a hit yields CopyFromExisting,
 // satisfied locally by the pre-stage io.Copy; a miss falls back to
 // Transfer. The dedup branch is skipped entirely when the session's
-// strategy is "off" (initiator opted out).
+// strategy is "off" (initiator opted out). A conflict whose incoming version
+// this machine has already replaced once is an old copy: Behind.
 func (r *peerSyncRouter) classify(ctx context.Context, sess *peerSession, relPath string, entry *sessionEntry) (string, error) {
 	existing, err := r.srv.store.GetByPath(ctx, sess.volumeID, relPath)
 	liveFound := err == nil && existing.Status == store.StatusPresent
@@ -1028,11 +1019,27 @@ func (r *peerSyncRouter) classify(ctx context.Context, sess *peerSession, relPat
 	// a cross-path dedup — we don't let dedup paper over a divergence
 	// the provenance check would otherwise surface.
 	disp, reason := r.dispositionForExisting(ctx, sess, existing, entry)
-	entry.priorRow = &existing
 	if disp == syncproto.DispositionConflict {
+		behind, err := r.replacedBefore(ctx, sess, relPath, entry)
+		if err != nil {
+			return "", err
+		}
+		if behind {
+			return syncproto.DispositionBehind, nil
+		}
 		entry.conflictReason = reason
 	}
+	entry.priorRow = &existing
 	return disp, nil
+}
+
+// replacedBefore reports whether this machine once listed entry's content at
+// relPath and has listed other content there since.
+func (r *peerSyncRouter) replacedBefore(ctx context.Context, sess *peerSession, relPath string, entry *sessionEntry) (bool, error) {
+	rows, err := r.srv.store.ListHistoryByPath(ctx, sess.volumeID, relPath)
+	return slices.ContainsFunc(rows, func(row store.FileRow) bool {
+		return row.Status == store.StatusSuperseded && bytesEqual(row.Blake3, entry.blake3)
+	}), err
 }
 
 // contestedRefusal reports whether relPath is frozen and this initiator's

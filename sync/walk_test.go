@@ -304,7 +304,7 @@ func TestNodeSyncRefusesLegacyReceiver(t *testing.T) {
 	if err == nil {
 		t.Fatal("SyncNode succeeded against a v1 receiver; want a refusal")
 	}
-	for _, want := range []string{"protocol v1", "needs v4", "upgrade squirrel"} {
+	for _, want := range []string{"protocol v1", "this machine v5", "install the same version of squirrel on both"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error = %v, want substring %q", err, want)
 		}

@@ -713,6 +713,7 @@ func TestPlanRejectsOversizedBody(t *testing.T) {
 // initiator side.
 func TestPeerEndpointIgnoresWireEndpoint(t *testing.T) {
 	got := peerEndpoint(syncproto.BeginRequest{
+		ProtocolVersion:   syncproto.ProtocolVersionFetch,
 		InitiatorNodeName: "owner",
 		InitiatorEndpoint: "https://attacker.example:8443",
 	})
@@ -738,7 +739,8 @@ func TestPeerTokenSessionBinding(t *testing.T) {
 
 	var begin syncproto.BeginResponse
 	if code := postJSON(t, srv, "/v1/sync/begin", "owner-token", syncproto.BeginRequest{
-		Volume: vol.Name, InitiatorNodeName: "owner", InitiatorRunID: 1,
+		ProtocolVersion: syncproto.ProtocolVersionFetch,
+		Volume:          vol.Name, InitiatorNodeName: "owner", InitiatorRunID: 1,
 	}, &begin); code != http.StatusOK {
 		t.Fatalf("begin as owner: status = %d, want 200", code)
 	}
@@ -764,7 +766,8 @@ func TestBeginRejectsImpersonatedNodeName(t *testing.T) {
 		PeerTokens: map[string]string{"owner-token": "owner"},
 	})
 	code := postJSON(t, srv, "/v1/sync/begin", "owner-token", syncproto.BeginRequest{
-		Volume: vol.Name, InitiatorNodeName: "someone-else", InitiatorRunID: 1,
+		ProtocolVersion: syncproto.ProtocolVersionFetch,
+		Volume:          vol.Name, InitiatorNodeName: "someone-else", InitiatorRunID: 1,
 	}, nil)
 	if code != http.StatusForbidden {
 		t.Fatalf("begin impersonating someone-else: status = %d, want 403", code)

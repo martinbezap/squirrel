@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/zeebo/blake3"
@@ -99,10 +100,10 @@ func TestAVersionFromAThirdMachineStaysAConflict(t *testing.T) {
 	p.requireConflict(t, p.send(t, thirdVersion), thirdVersion, secondVersion)
 }
 
-// TestARestoredLaptopStaysAConflict pins that a laptop which came back from a
-// backup taken before the dropped sync does not bring its old version over the
-// newer one.
-func TestARestoredLaptopStaysAConflict(t *testing.T) {
+// TestARestoredLaptopIsBehind pins that a laptop which came back from a backup
+// taken before the dropped sync does not bring its old version over the newer
+// one.
+func TestARestoredLaptopIsBehind(t *testing.T) {
 	cases := map[string]struct{ indexRuns int }{
 		"with run ids below the dropped sync": {0},
 		"with run ids past the dropped sync":  {8},
@@ -122,7 +123,7 @@ func TestARestoredLaptopStaysAConflict(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			p.requireConflict(t, rep, firstVersion, secondVersion)
+			p.requireBehind(t, rep, secondVersion)
 		})
 	}
 }
@@ -230,6 +231,38 @@ func (p *droppedPair) requireConflict(t *testing.T, rep squirrelsync.Report, liv
 	if got, err := os.ReadFile(filepath.Join(p.hubVol.Path, at)); err != nil || string(got) != preserved {
 		t.Errorf("the preserved copy at %q = (%q, %v), want %q", at, got, err, preserved)
 	}
+}
+
+// requireBehind requires that the hub kept its version live over an old copy,
+// and that both ends say the sync is incomplete.
+func (p *droppedPair) requireBehind(t *testing.T, rep squirrelsync.Report, kept string) {
+	t.Helper()
+	if !slices.Equal(rep.NodeBehind, []string{droppedPath}) || len(rep.NodeConflicts) != 0 {
+		t.Fatalf("behind = %q, conflicts = %+v, want %s behind alone", rep.NodeBehind, rep.NodeConflicts, droppedPath)
+	}
+	p.requireHubHolds(t, kept)
+	if _, err := os.Lstat(filepath.Join(p.hubVol.Path, ConflictsDirName)); !os.IsNotExist(err) {
+		t.Errorf("the hub's folder for conflicts: %v, want none", err)
+	}
+	received := latestReceived(t, p.hub)
+	if rep.Status != store.RunStatusPartial || received.Status != store.RunStatusPartial {
+		t.Errorf("the laptop's run ended %q and the hub's %q, want both partial", rep.Status, received.Status)
+	}
+}
+
+func latestReceived(t *testing.T, s *store.Store) store.Run {
+	t.Helper()
+	runs, err := s.ListRuns(context.Background(), store.ListRunsOpts{Descending: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range runs {
+		if r.PeerNodeID.Valid && r.Kind == store.RunKindSync {
+			return r
+		}
+	}
+	t.Fatal("no received sync")
+	return store.Run{}
 }
 
 // TestOwnUnfinishedDeliveryNeedsItsOrigin pins what the hub asks of an edit

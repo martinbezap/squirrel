@@ -25,7 +25,8 @@
 //	POST /v1/sync/held        returns which of the named files the
 //	                          receiver still has on its disk
 //	POST /v1/sync/files       returns the files the receiver holds of a
-//	                          volume, for a node restoring from it
+//	                          volume, for a node restoring from it, or
+//	                          describes the folders a syncing node names
 //	POST /v1/sync/fetch       returns the bytes of one content of a
 //	                          volume, or 410 where the receiver has no
 //	                          good copy of it
@@ -106,6 +107,12 @@ const DispositionContested = "contested"
 // Transfer).
 const DispositionCopyFromExisting = "copy-from-existing"
 
+// DispositionBehind — the receiver holds other content at this path, had the
+// initiator's version there before, and would answer "conflict" for it: the
+// initiator has an old copy. The receiver keeps what it has, no bytes move, and
+// the initiator ends its run as partial.
+const DispositionBehind = "behind"
+
 // DedupStrategyCopy enables receiver-side local dedup: when a /plan
 // classifier hit on a different path with the same blake3 in the same
 // volume would otherwise produce a Transfer, the receiver materialises
@@ -158,6 +165,13 @@ const ProtocolVersionContested = 3
 // it, so the initiator refuses the sync with an upgrade instruction.
 const ProtocolVersionInlineTransfer = 4
 
+// ProtocolVersionFetch lets the initiator read which files the receiver holds,
+// folder by folder, and take the ones new to it before it pushes, and adds
+// DispositionBehind. An initiator that doesn't know that answer would count the
+// path as delivered, so a receiver at this version refuses every other one, and
+// an initiator refuses a receiver at any other version.
+const ProtocolVersionFetch = 5
+
 // BeginRequest opens a peer-sync session.
 type BeginRequest struct {
 	// Volume is the volume name (matched against the receiver's
@@ -188,12 +202,8 @@ type BeginRequest struct {
 	// Transfer; "off" disables the dedup branch entirely. The receiver
 	// validates the value at /begin and stashes it on the session.
 	DedupStrategy string `json:"dedup_strategy,omitempty"`
-	// ProtocolVersion is the highest plan exchange the initiator can
-	// drive. The receiver echoes the minimum of (its own max,
-	// initiator's). Omitted (zero) means ProtocolVersionFlat — the
-	// only behaviour older initiators ever spoke. The session caches
-	// the negotiated value so every subsequent endpoint sees a single
-	// authoritative number.
+	// ProtocolVersion is the version the initiator speaks. The receiver
+	// refuses any other than its own.
 	ProtocolVersion int `json:"protocol_version,omitempty"`
 }
 
@@ -217,12 +227,9 @@ type BeginResponse struct {
 	// initiator's CLI renders them alongside its own warnings.
 	// Empty in the common "no drift" case and omitted on the wire.
 	PendingWarnings []string `json:"pending_warnings,omitempty"`
-	// ProtocolVersion is the version both sides agreed to drive this
-	// session at. The receiver picks min(its own max, initiator's
-	// requested). An older receiver omits this field; the initiator
-	// treats absent as ProtocolVersionFlat. Initiators that asked for
-	// ProtocolVersionMerkleWalk and got ProtocolVersionFlat fall back
-	// to today's full-volume /plan exchange transparently.
+	// ProtocolVersion is the version the receiver speaks. The initiator
+	// treats absent as ProtocolVersionFlat, and refuses any other than its
+	// own.
 	ProtocolVersion int `json:"protocol_version,omitempty"`
 }
 
@@ -563,13 +570,34 @@ type ContentResponse struct {
 type FilesRequest struct {
 	Volume string `json:"volume"`
 	Node   string `json:"node"`
+	// Folders, when set, asks for these folders alone, at most
+	// MaxFoldersPerRequest of them. ProtocolVersion then has to be
+	// ProtocolVersionFetch.
+	Folders         []KnownFolder `json:"folders,omitempty"`
+	ProtocolVersion int           `json:"protocol_version,omitempty"`
+}
+
+// MaxFoldersPerRequest bounds FilesRequest.Folders.
+const MaxFoldersPerRequest = 1000
+
+// KnownFolder is one folder of a FilesRequest. Path is relative to the volume,
+// whose root is the empty string. KnownHex is the shallow hash of the files the
+// asker has listed directly in it, in the coordinates of FolderDigest.
+type KnownFolder struct {
+	Path     string `json:"path"`
+	KnownHex string `json:"known"`
 }
 
 // FilesResponse lists the receiver's present and offloaded files of a volume,
 // the offloaded ones first, and counts the ones its index marks missing.
+//
+// For a request that names folders, Folders describes each of them, in the
+// order asked, and Files holds the present files directly in those whose
+// shallow hash isn't the known one.
 type FilesResponse struct {
-	Files   []FileEntry `json:"files"`
-	Missing int64       `json:"missing"`
+	Files   []FileEntry    `json:"files"`
+	Missing int64          `json:"missing"`
+	Folders []FolderDigest `json:"folders,omitempty"`
 }
 
 // FileEntry is one file of a FilesResponse.

@@ -246,7 +246,7 @@ func TestAMovedFileOfADroppedSyncStaysUnclaimed(t *testing.T) {
 
 // TestAnUnfinishedCopyOfWhatNasHadTakesNoClaimBack: a dropped sync which only
 // copies content that nas already had leaves nas claiming as much as before, of
-// the laptop's files and of its own.
+// the laptop's files and of its own. The film alone is missing at offsite.
 func TestAnUnfinishedCopyOfWhatNasHadTakesNoClaimBack(t *testing.T) {
 	ctx := context.Background()
 	p := setupPeerWord(t)
@@ -285,5 +285,5 @@ func TestAnUnfinishedCopyOfWhatNasHadTakesNoClaimBack(t *testing.T) {
 	if err != nil || !slices.Equal(after, before) {
 		t.Errorf("claim after the dropped copies = %+v, %v; want %+v", after, err, before)
 	}
-	p.requireNotAtOffsite(t, "after the dropped copies", 2)
+	p.requireNotAtOffsite(t, "after the dropped copies", 1)
 }

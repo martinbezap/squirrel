@@ -95,7 +95,7 @@ func failableRun(ctx context.Context, s *store.Store, runID int64) (store.Run, e
 		return r, err
 	}
 	if works {
-		return r, fmt.Errorf("run %d is an offload's, and an offload or a restore of its folder still works; end that process first, then run `squirrel runs fail %d` again", runID, runID)
+		return r, fmt.Errorf("run %d is an offload's, and an offload or a restore of its folder, or a sync that fetches files into it, still works; end that process first, then run `squirrel runs fail %d` again", runID, runID)
 	}
 	return r, nil
 }
