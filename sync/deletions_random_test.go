@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/mbertschler/squirrel/store"
@@ -39,6 +40,7 @@ func (p *play) puts(m *machine, rel, body string) {
 	maps.DeleteFunc(p.away[m], func(d deed, _ bool) bool { return d.rel == rel })
 }
 
+// appears notes when body was first seen at rel.
 func (p *play) appears(rel, body string) {
 	if _, known := p.writtenAt[deed{rel, body}]; !known {
 		p.writtenAt[deed{rel, body}] = len(p.log)
@@ -64,11 +66,15 @@ func (p *play) comesBack(rel string) {
 	}
 }
 
-// takes notes that a person took the file at rel away from the machine.
+// takes notes that a person took the file at rel away from the machine. It can come back
+// where the hub's is damaged, see comesBack.
 func (p *play) takes(t *testing.T, m *machine, rel, body string) {
 	t.Helper()
 	p.deletedAt[rel] = len(p.log)
 	row, err := m.store.GetByPath(t.Context(), m.volumeID(t), rel)
+	if strings.HasPrefix(p.hub.files(t)[rel], "#") {
+		return
+	}
 	if m == p.hub || err != nil || row.Status != store.StatusPresent || blake3Hex(body) != blake3HexOf(row) {
 		return
 	}

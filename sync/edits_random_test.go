@@ -68,24 +68,16 @@ func (p *play) everywhere(t *testing.T) map[string]string {
 // edit writes a new content, one that was there before, or damages the file.
 func (p *play) edit(t *testing.T, m *machine) {
 	rel := playedPaths[p.random.IntN(len(playedPaths))]
-	defer func() { p.puts(m, rel, m.files(t)[rel]) }()
 	what := p.random.IntN(10)
 	info, err := os.Stat(m.path(rel))
 	p.replaces(t, m, rel)
 	switch {
 	case what == 0 && err == nil && info.Size() > 0:
-		damaged := strings.Repeat("#", int(info.Size()))
-		m.write(t, rel, damaged)
-		if err := os.Chtimes(m.path(rel), info.ModTime(), info.ModTime()); err != nil {
-			t.Fatal(err)
-		}
-		if m == p.hub {
-			p.comesBack(rel)
-		}
-		p.note("%s: %s is damaged", p.name(m), rel)
+		p.damages(t, m, rel, info)
 	case what <= 2 && len(p.written) > 0:
 		again := p.written[p.random.IntN(len(p.written))]
 		m.write(t, rel, again)
+		p.puts(m, rel, again)
 		delete(p.latest, again)
 		p.note("%s: %s is %s again", p.name(m), rel, again)
 	default:
@@ -93,8 +85,25 @@ func (p *play) edit(t *testing.T, m *machine) {
 		p.written = append(p.written, body)
 		p.latest[body] = true
 		m.write(t, rel, body)
+		p.puts(m, rel, body)
 		p.note("%s: %s is %s", p.name(m), rel, body)
 	}
+}
+
+// damages changes the bytes under the same size and time. That is nobody's new version:
+// whoever deleted the file deleted this one too.
+func (p *play) damages(t *testing.T, m *machine, rel string, info os.FileInfo) {
+	t.Helper()
+	damaged := strings.Repeat("#", int(info.Size()))
+	p.writtenAt[deed{rel, damaged}] = p.writtenAt[deed{rel, m.files(t)[rel]}]
+	m.write(t, rel, damaged)
+	if err := os.Chtimes(m.path(rel), info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if m == p.hub {
+		p.comesBack(rel)
+	}
+	p.note("%s: %s is damaged", p.name(m), rel)
 }
 
 // loseConnection drops the machine's calls from the n-th on, that one with or
@@ -123,9 +132,12 @@ func (p *play) sync(t *testing.T, m *machine, cutAt int) {
 	p.intercept = nil
 	p.note("%s: sync%s", p.name(m), told(rep, err, cutAt))
 	for _, c := range rep.NodeConflicts {
-		body := m.files(t)[c.KeptAs]
-		p.appears(c.KeptAs, body)
-		delete(p.away[m], deed{c.KeptAs, body})
+		delete(p.away[m], deed{c.KeptAs, m.files(t)[c.KeptAs]})
+	}
+	for _, there := range []*machine{m, p.hub} {
+		for rel, body := range there.visible(t) {
+			p.appears(rel, body)
+		}
 	}
 	if strings.Contains(strings.Join(rep.Warnings, " "), "older than their last sync") {
 		delete(p.away, m)
