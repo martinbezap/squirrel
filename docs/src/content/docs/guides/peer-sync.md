@@ -49,7 +49,9 @@ mutable_names = ["*.xmp", "catalog.lrcat"]  # optional, only in an archive
 There is no default. The hub refuses to sync a folder without a mode and names the
 line to add, and the other folders of the same sync go on. Indexing, `status`,
 `verify`, backups, restores and `offload` work without one. The hub's agent reads a
-changed line without a restart.
+changed line without a restart. Before you change a folder from `archive` to `mutable`, sync
+every laptop: a file that is missing on one and hasn't come back yet is then deleted
+everywhere.
 
 A laptop needs no line: it learns the mode with each sync. Where the hub syncs to a
 machine that only receives, that machine is the hub of this sync and needs the same
@@ -78,29 +80,17 @@ it still has that version, in its history or at another name, as after
 here stays as it is, and the report says why.
 
 Change an archived file on a laptop, not on the hub. Where the hub's file was changed on
-its own disk, the hub has lost the original there, and no sync brings it back:
-
-- A machine with the original keeps it. Each of its syncs leaves it, names the file as
-  `left on hub` and `behind`, and ends **partial**, which counts for nothing with
-  [`offload`](/squirrel/guides/offloading/).
-- A machine where you edited the file keeps your version beside it and takes the changed
-  one. Where you removed it, the changed one comes, though `squirrel index` said that the
-  sync brings the original back.
-- A new machine takes the changed version.
-
-To end this, give the changed file another name on the hub and index there. For `cat.jpg`
-in the volume `pictures`, run this on the hub:
+its own disk, the hub has lost the original there, and no sync brings it back. To end that,
+give the changed file another name on the hub and index there. For `cat.jpg` in the volume
+`pictures`:
 
 ```sh
 mv -n ~/pictures/cat.jpg ~/pictures/"cat changed on the hub.jpg" && squirrel index pictures
 ```
 
-The next sync of a laptop which still has the original puts it back on the hub under
-`cat.jpg`. Every laptop then gets both versions at its next sync, the changed one under its
-new name.
-
-The same happens where the hub's history copy of a replaced original is damaged. There,
-give your own copy of the original another name.
+The next sync of a laptop which still has the original puts it back under `cat.jpg`. Where
+a sync still says that the file here stays, as where the hub's history copy of a replaced
+original is damaged, give your own copy of the original another name.
 
 ## New files and edits come here first
 
@@ -354,20 +344,21 @@ history, renames your version and syncs, which uploads the file once more. It ta
 `cat.jpg` too, or a folder, and lists more than one file before `--yes` replaces them.
 The original waits in `.squirrel-history` here
 [like any replaced version](#where-the-replaced-version-goes), and leaves this machine only
-once the hub has it. The hub keeps it for good.
+once the hub has it. The hub keeps it for good. A laptop which had
+[offloaded](/squirrel/guides/offloading/) the original has neither version on its disk
+afterwards: `squirrel restore pictures cat.jpg --from hub` brings the new one.
 
 A command that was killed leaves its run `running`, and the volume's index runs and syncs
 wait until you end it with `squirrel runs fail <id>`, or until the agent starts again:
 
-- Then run `squirrel index pictures` before `squirrel sync pictures`. In an archive a sync
-  without the index run can undo the replacement: the original gets its name back, and your
-  version lies beside it again.
+- Then run `squirrel index pictures` before `squirrel sync pictures`. In an archive the
+  replacement can still be undone, after a kill right after the rename or by a sync without
+  that index run: the original gets its name back, and your version lies beside it again.
+  Run the command again.
 - Killed between moving the original away and renaming your version, the next sync brings
   the original back, and you run the command again. In a mutable folder the original stays
   away on every machine, in the history, and your version keeps its name.
-- Killed before anything moved, run the command again. An edit of the original before the
-  next sync replaces it on the hub instead of being kept beside it, and the old version is
-  in the hub's history.
+- Killed before anything moved, run the command again.
 
 A new version from somewhere else replaces an archived file in three steps: run
 `squirrel delete pictures cat.jpg`, rename the new file to `cat.jpg`, then run

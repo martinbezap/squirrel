@@ -802,8 +802,8 @@ the named files from this machine's index and asks the hub to delete those. The
 hub moves each that still has this content to its history, and one
 [`squirrel sync`](#squirrel-sync), with its report, then removes them here. A file
 that is gone from this disk is deleted too. A file stays, with the reason, when
-the hub has other content there or none, or when it is offloaded here or has
-changed here since the last index run. Without the hub nothing changes. Where the
+the hub has other content there or none, as for a new file that no sync has sent
+yet, or when it is offloaded here or has changed here since the last index run. Without the hub nothing changes. Where the
 volume syncs to two machines and one can't be reached, the output says which one
 deleted, and the next sync with the other passes the deletion on.
 
@@ -869,7 +869,8 @@ here [like any replaced version](/squirrel/guides/peer-sync/#where-the-replaced-
 for `keep_replaced_for` and until the hub has it.
 
 A file stays as it is, with the reason, when either of the two has changed since the last
-index run, is offloaded or missing here, or is a database that a program has open, and when
+index run, is offloaded or missing here, or is a database that a program has open, when the
+two have the same size and modification time, which a sync takes for damage, and when
 the hub doesn't have the original as it is here. The command then exits non-zero. On the
 hub it refuses.
 
