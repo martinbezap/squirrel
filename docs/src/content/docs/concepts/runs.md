@@ -1,6 +1,6 @@
 ---
 title: Runs & the audit trail
-description: Every index, sync, audit, and offload is recorded as a run. Runs are an audit trail, never auto-pruned — any retention is explicit and operator-driven.
+description: Every index, sync, verify, and offload is recorded as a run. Runs are an audit trail, never auto-pruned — any retention is explicit and operator-driven.
 ---
 
 Every operation squirrel performs is recorded as a **run** in the `runs` table:

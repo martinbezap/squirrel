@@ -87,6 +87,9 @@ func TestFullIndexFindsContentChangedBehindSizeAndTime(t *testing.T) {
 	if got := fullIndexRuns(t, f.store)["pics"]; got != 2 || len(history) != 2 {
 		t.Fatalf("full indexes = %d and versions of a.txt = %d, want 2 and 2", got, len(history))
 	}
+	if !f.containsLogLine("scheduler.finished", "kind=index", "modified=1") {
+		t.Fatalf("the log doesn't count the changed file:\n%s", f.logBuf.String())
+	}
 }
 
 func TestFullIndexIsOffByDefault(t *testing.T) {

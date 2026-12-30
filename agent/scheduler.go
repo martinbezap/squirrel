@@ -523,6 +523,8 @@ func (s *scheduler) executeIndex(ctx context.Context, vol *config.Volume, volume
 	s.logger.Info("scheduler.finished",
 		"kind", "index", "volume", vol.Name,
 		"run_id", rep.RunID, "status", status,
+		"added", rep.Added, "modified", rep.Modified,
+		"missing", rep.Missing, "errors", rep.Errors,
 		"duration_ms", duration.Milliseconds(),
 	)
 	if err != nil {
