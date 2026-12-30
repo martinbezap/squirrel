@@ -58,18 +58,22 @@ func (c transportChecksums) stillThere(ctx context.Context, name string) (bool, 
 	return e.kind == kindFile, nil
 }
 
+// computes reports whether squirrel computes a recorded checksum for a file
+// here: sha256, and BLAKE3 on a disk it reads back. Older versions could ask a
+// server for another one.
+func (c transportChecksums) computes(recorded string) bool {
+	return recorded == "" || recorded == serverHashAlgo || (readsBack(c.dest) && recorded == store.ChecksumAlgoBlake3)
+}
+
 // hash is the checksums of the file at name: its BLAKE3, and the sha256 its
 // row recorded, read back from a local disk; the server's sha256sum's answer
 // on sftp. It is nil when the destination cannot answer for the row: no
-// command squirrel trusts, or a row recorded under a hash squirrel no longer
-// computes.
+// command squirrel trusts, or a checksum squirrel does not compute here.
 func (c transportChecksums) hash(ctx context.Context, name, recorded string) (map[string]string, error) {
-	local := readsBack(c.dest)
-	answerable := recorded == "" || recorded == serverHashAlgo || (local && recorded == store.ChecksumAlgoBlake3)
-	if !answerable {
+	if !c.computes(recorded) {
 		return nil, nil
 	}
-	if !local {
+	if !readsBack(c.dest) {
 		cs, err := c.tr.ServerHash(ctx, name)
 		if errors.Is(err, errNoServerHash) {
 			return nil, nil

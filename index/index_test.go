@@ -1072,7 +1072,7 @@ func TestConcurrentIndexCallsCannotOverlap(t *testing.T) {
 	}
 	v := volumeFor(t, s, root)
 
-	parkedID, blocker, err := s.BeginIndexRunIfClear(context.Background(), store.RunKindIndex, v.ID, false)
+	parkedID, blocker, err := s.BeginIndexRunIfClear(context.Background(), v.ID, false)
 	if err != nil {
 		t.Fatalf("park running row: %v", err)
 	}
@@ -1138,50 +1138,6 @@ func TestConcurrentIndexCallsCannotOverlap(t *testing.T) {
 	}
 	if _, err := Index(context.Background(), s, root, Options{Name: "v", Workers: 2}); err != nil {
 		t.Fatalf("post-finish Index: %v", err)
-	}
-}
-
-// TestIndexBlocksConcurrentAudit confirms that an in-flight index run
-// also refuses a fresh audit-kind invocation (and vice versa) on the
-// same volume. Both walk the volume and call MarkMissing under their
-// own run-id, so letting them overlap is exactly the corruption mode
-// the gate guards against.
-func TestIndexBlocksConcurrentAudit(t *testing.T) {
-	s := setupStore(t)
-	root := t.TempDir()
-	writeFile(t, filepath.Join(root, "a.txt"), "alpha")
-
-	// Materialise the volume row via a real Index pass so we can park a
-	// running row on it directly afterwards.
-	if _, err := Index(context.Background(), s, root, Options{Name: "v", Workers: 2}); err != nil {
-		t.Fatalf("seed Index: %v", err)
-	}
-	v := volumeFor(t, s, root)
-
-	// Manually park a running index row to simulate "another index is
-	// still in flight" without spinning up a second goroutine that
-	// races on completion timing.
-	idxID, blocker, err := s.BeginIndexRunIfClear(context.Background(), store.RunKindIndex, v.ID, false)
-	if err != nil {
-		t.Fatalf("seed running index row: %v", err)
-	}
-	if blocker != nil {
-		t.Fatalf("seed gate unexpectedly blocked: blocker=%+v", blocker)
-	}
-	defer func() {
-		_ = s.FinishRun(context.Background(), idxID, store.RunStatusSuccess, "", 0)
-	}()
-
-	_, err = Index(context.Background(), s, root, Options{Name: "v", Workers: 2})
-	if err == nil {
-		t.Fatalf("audit Index unexpectedly succeeded with an in-flight index")
-	}
-	var sentinel *ErrAlreadyRunning
-	if !errors.As(err, &sentinel) {
-		t.Fatalf("err = %v (%T), want *ErrAlreadyRunning", err, err)
-	}
-	if sentinel.Blocker.ID != idxID {
-		t.Fatalf("blocker id = %d, want %d (the seeded index)", sentinel.Blocker.ID, idxID)
 	}
 }
 

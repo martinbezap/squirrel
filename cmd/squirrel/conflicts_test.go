@@ -27,7 +27,7 @@ func raiseTestContested(t *testing.T, dbPath, volumeName, relPath string) {
 	if err != nil {
 		t.Fatalf("GetVolumeByName %q: %v", volumeName, err)
 	}
-	run, err := s.BeginIndexRun(ctx, store.RunKindIndex, vol.ID, false)
+	run, err := s.BeginIndexRun(ctx, vol.ID, false)
 	if err != nil {
 		t.Fatalf("BeginIndexRun: %v", err)
 	}

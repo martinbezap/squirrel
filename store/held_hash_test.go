@@ -15,7 +15,7 @@ func TestHeldShallowHashCountsOffloadedFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runID, err := s.BeginIndexRun(ctx, RunKindIndex, vol.ID, false)
+	runID, err := s.BeginIndexRun(ctx, vol.ID, false)
 	if err != nil {
 		t.Fatal(err)
 	}

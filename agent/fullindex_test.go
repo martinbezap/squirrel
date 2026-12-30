@@ -187,6 +187,37 @@ func TestFullIndexWaitsForAFolderBeingReceived(t *testing.T) {
 	}
 }
 
+func TestFullIndexWaitsForADispatchedSync(t *testing.T) {
+	f := newFullIndexFixture(t, 100*time.Hour, "pics")
+	vol := f.srv.live.Get().Volumes["pics"]
+	vol.SyncTo, vol.SyncEvery = []string{"disk"}, time.Hour
+	release := make(chan struct{})
+	push := f.syncLog.runFn
+	var pushed SyncRunReport
+	f.syncLog.runFn = func(ctx context.Context, vol *config.Volume, destName string) SyncRunReport {
+		<-release
+		pushed = push(ctx, vol, destName)
+		return pushed
+	}
+	sch := f.scheduler()
+
+	sch.tick(context.Background())
+	sch.waitForFullIndex()
+	if got := fullIndexRuns(t, f.store)["pics"]; got != 0 {
+		t.Fatalf("full indexes with a sync dispatched = %d, want 0", got)
+	}
+	close(release)
+	sch.dispatch.wait()
+	if pushed.Err != nil {
+		t.Fatalf("the dispatched sync: %v", pushed.Err)
+	}
+	f.clock.Add(time.Minute)
+	tickAtClock(t, f, sch)
+	if got := fullIndexRuns(t, f.store)["pics"]; got != 1 {
+		t.Fatalf("full indexes after the sync = %d, want 1", got)
+	}
+}
+
 func TestFullIndexStartsAgainAfterACancelledOne(t *testing.T) {
 	f := newFullIndexFixture(t, 100*time.Hour, "pics")
 	ctx := context.Background()
@@ -194,7 +225,7 @@ func TestFullIndexStartsAgainAfterACancelledOne(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cancelled, err := f.store.BeginIndexRun(ctx, store.RunKindIndex, v.ID, false)
+	cancelled, err := f.store.BeginIndexRun(ctx, v.ID, false)
 	if err != nil {
 		t.Fatal(err)
 	}

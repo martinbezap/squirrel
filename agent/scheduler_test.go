@@ -396,7 +396,7 @@ func TestSchedulerSkipsWhenInFlightIndexRun(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateVolume: %v", err)
 	}
-	if _, err := f.store.BeginIndexRun(context.Background(), store.RunKindIndex, v.ID, false); err != nil {
+	if _, err := f.store.BeginIndexRun(context.Background(), v.ID, false); err != nil {
 		t.Fatalf("BeginRun: %v", err)
 	}
 
@@ -844,8 +844,7 @@ func TestSchedulerStandaloneIndexAfterSyncCadenceWaits(t *testing.T) {
 // TestServeIntegratesSchedulerLoop ties the scheduler into the agent's
 // Serve method: with a cadence-bearing volume configured, the loop
 // fires while the HTTP server is up, and a context cancel cleans both
-// up together. Parallel to TestServeIntegratesScanLoop for the audit
-// scanner.
+// up together.
 func TestServeIntegratesSchedulerLoop(t *testing.T) {
 	volRoot := t.TempDir()
 	if err := os.WriteFile(filepath.Join(volRoot, "a.txt"), []byte("x"), 0o644); err != nil {

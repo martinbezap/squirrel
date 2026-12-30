@@ -499,9 +499,8 @@ type Durability struct {
 	// target it answers whether the target lacks no present file and the
 	// durability vector covers this node's highest local origin run.
 	Durable Durable
-	// Method is the verify method behind the covering component (blake3,
-	// peer-blake3, kopia-verify, presence+size, size+mtime), or "" when
-	// there is no component.
+	// Method is the verify method behind the covering component, one of the
+	// store.VerifyMethod values, or "" when there is no component.
 	Method string
 	// EvidenceAge is how long ago the covering component was last verified,
 	// or nil when unknown (no component, or a component that never carried

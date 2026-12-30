@@ -139,7 +139,7 @@ func TestFetchLeavesAPathTheIndexKnows(t *testing.T) {
 		},
 		store.StatusSuperseded: func(t *testing.T, m *machine) {
 			m.remove(t, "cat.jpg")
-			runID, err := m.store.BeginIndexRun(ctx, store.RunKindIndex, m.volumeID(t), false)
+			runID, err := m.store.BeginIndexRun(ctx, m.volumeID(t), false)
 			if err != nil {
 				t.Fatal(err)
 			}

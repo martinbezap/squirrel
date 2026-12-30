@@ -1744,7 +1744,7 @@ func (r *peerSyncRouter) closeSession(ctx context.Context, sess *peerSession, st
 		return committed, fmt.Errorf("finish run: %w", err)
 	}
 	if status == store.RunStatusSuccess {
-		if err := r.srv.store.UpsertPeerSyncState(ctx, sess.volumeID, sess.peerNodeID, sess.correlatedRunID, false); err != nil {
+		if err := r.srv.store.UpsertPeerSyncState(ctx, sess.volumeID, sess.peerNodeID, sess.correlatedRunID); err != nil {
 			return committed, fmt.Errorf("advance peer_sync_state: %w", err)
 		}
 	}

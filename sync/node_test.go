@@ -292,7 +292,7 @@ func TestNodeSyncResolvesConflictOnLocalWriteOnReceiver(t *testing.T) {
 		t.Fatalf("seed receiver volume: %v", err)
 	}
 	markFolder(t, f.recvVol)
-	runID, err := f.recvStore.BeginIndexRun(ctx, store.RunKindIndex, v.ID, false)
+	runID, err := f.recvStore.BeginIndexRun(ctx, v.ID, false)
 	if err != nil {
 		t.Fatalf("BeginRun on receiver: %v", err)
 	}
@@ -458,7 +458,7 @@ func TestNodeSyncContestedFreezeEndToEnd(t *testing.T) {
 		t.Fatalf("seed receiver volume: %v", err)
 	}
 	markFolder(t, f.recvVol)
-	runID, err := f.recvStore.BeginIndexRun(ctx, store.RunKindIndex, v.ID, false)
+	runID, err := f.recvStore.BeginIndexRun(ctx, v.ID, false)
 	if err != nil {
 		t.Fatalf("BeginIndexRun: %v", err)
 	}
@@ -584,7 +584,7 @@ func seedDivergedDoc(t *testing.T) *nodeFixture {
 		t.Fatalf("seed receiver volume: %v", err)
 	}
 	markFolder(t, f.recvVol)
-	runID, err := f.recvStore.BeginIndexRun(ctx, store.RunKindIndex, v.ID, false)
+	runID, err := f.recvStore.BeginIndexRun(ctx, v.ID, false)
 	if err != nil {
 		t.Fatalf("BeginIndexRun: %v", err)
 	}
@@ -837,7 +837,7 @@ func TestPlanResponseContainsAllDispositions(t *testing.T) {
 	_ = f.recvStore.FinishRun(ctx, priorRun, store.RunStatusSuccess, "", 1)
 	// A receiver-local index run: rows first seen by it have no peer
 	// linkage, which is what makes local.txt a conflict.
-	localRun, err := f.recvStore.BeginIndexRun(ctx, store.RunKindIndex, v.ID, false)
+	localRun, err := f.recvStore.BeginIndexRun(ctx, v.ID, false)
 	if err != nil {
 		t.Fatalf("BeginIndexRun: %v", err)
 	}
@@ -876,7 +876,7 @@ func TestPlanResponseContainsAllDispositions(t *testing.T) {
 
 	// peer_sync_state watermark (in initiator-id space) high enough
 	// to cover the prior row's correlated id.
-	if err := f.recvStore.UpsertPeerSyncState(ctx, v.ID, peer.ID, priorInitiatorRunID+10, false); err != nil {
+	if err := f.recvStore.UpsertPeerSyncState(ctx, v.ID, peer.ID, priorInitiatorRunID+10); err != nil {
 		t.Fatalf("UpsertPeerSyncState: %v", err)
 	}
 
@@ -1151,7 +1151,7 @@ func TestCollectIndexEntriesSkipsReservedDirs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateVolume: %v", err)
 	}
-	runID, err := f.initStore.BeginIndexRun(ctx, store.RunKindIndex, v.ID, false)
+	runID, err := f.initStore.BeginIndexRun(ctx, v.ID, false)
 	if err != nil {
 		t.Fatalf("BeginRun: %v", err)
 	}
@@ -1231,7 +1231,7 @@ func TestBeginPendingWarningsSurfaceDrift(t *testing.T) {
 	}
 	// peer_sync_state must exist so the audit-since watermark is set;
 	// it doesn't matter what the last_shared_run_id is here.
-	if err := f.recvStore.UpsertPeerSyncState(ctx, v.ID, peer.ID, 5, false); err != nil {
+	if err := f.recvStore.UpsertPeerSyncState(ctx, v.ID, peer.ID, 5); err != nil {
 		t.Fatalf("UpsertPeerSyncState: %v", err)
 	}
 
@@ -1322,7 +1322,7 @@ func TestBeginPendingWarningsSurfaceMissing(t *testing.T) {
 	}, &store.Provenance{NodeID: peer.ID, RunID: priorRun}); err != nil {
 		t.Fatalf("seed receiver row: %v", err)
 	}
-	if err := f.recvStore.UpsertPeerSyncState(ctx, v.ID, peer.ID, 5, false); err != nil {
+	if err := f.recvStore.UpsertPeerSyncState(ctx, v.ID, peer.ID, 5); err != nil {
 		t.Fatalf("UpsertPeerSyncState: %v", err)
 	}
 	if err := os.Remove(doc); err != nil {
@@ -1407,7 +1407,7 @@ func TestBeginPendingWarningsEmptyAfterWatermark(t *testing.T) {
 	// Advance the watermark past the run's timestamp so the
 	// post-watermark /begin sees no drift to surface. The audit row's
 	// started_at_ns is the truth; we use NowNs() which is >= it.
-	if err := f.recvStore.UpsertPeerSyncState(ctx, v.ID, peer.ID, 99, false); err != nil {
+	if err := f.recvStore.UpsertPeerSyncState(ctx, v.ID, peer.ID, 99); err != nil {
 		t.Fatalf("UpsertPeerSyncState: %v", err)
 	}
 
@@ -1568,7 +1568,7 @@ func TestPlanCopyFromExistingDirectAPI(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetOrCreateVolume: %v", err)
 	}
-	runID, err := f.recvStore.BeginIndexRun(ctx, store.RunKindIndex, v.ID, false)
+	runID, err := f.recvStore.BeginIndexRun(ctx, v.ID, false)
 	if err != nil {
 		t.Fatalf("BeginRun: %v", err)
 	}
@@ -1705,7 +1705,7 @@ func TestPlanSupersedeWinsOverDedup(t *testing.T) {
 	}, &store.Provenance{NodeID: peer.ID, RunID: priorRunID}); err != nil {
 		t.Fatalf("seed source row: %v", err)
 	}
-	if err := f.recvStore.UpsertPeerSyncState(ctx, v.ID, peer.ID, 1, false); err != nil {
+	if err := f.recvStore.UpsertPeerSyncState(ctx, v.ID, peer.ID, 1); err != nil {
 		t.Fatalf("UpsertPeerSyncState: %v", err)
 	}
 	if err := f.recvStore.FinishRun(ctx, priorRunID, store.RunStatusSuccess, "", 2); err != nil {

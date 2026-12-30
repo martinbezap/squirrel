@@ -934,7 +934,7 @@ func TestUpsertDestinationRunIDPulledTagsSource(t *testing.T) {
 	if err := s.UpsertDestinationRunIDVerified(ctx, vID, "offsite", self.ID, 9, VerifyMethodKopia, false); err != nil {
 		t.Fatalf("local verified advance: %v", err)
 	}
-	if err := s.UpsertDestinationRunIDPulled(ctx, vID, "offsite", origin.ID, 5, VerifyMethodKopia, peer.ID, NowNs(), false); err != nil {
+	if err := s.UpsertDestinationRunIDPulled(ctx, vID, "offsite", origin.ID, 5, VerifyMethodKopia, peer.ID, NowNs()); err != nil {
 		t.Fatalf("pulled advance: %v", err)
 	}
 
@@ -984,9 +984,9 @@ func TestOwnDestinationRecordOutranksPulled(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetOrCreateOriginNode(nas): %v", err)
 	}
-	pull := func(dest string, run int64, allowRewind bool) {
+	pull := func(dest string, run int64) {
 		t.Helper()
-		if err := s.UpsertDestinationRunIDPulled(ctx, vID, dest, self.ID, run, VerifyMethodPeer, peer.ID, NowNs(), allowRewind); err != nil {
+		if err := s.UpsertDestinationRunIDPulled(ctx, vID, dest, self.ID, run, VerifyMethodPeer, peer.ID, NowNs()); err != nil {
 			t.Fatalf("pull %s at run %d: %v", dest, run, err)
 		}
 	}
@@ -1015,13 +1015,12 @@ func TestOwnDestinationRecordOutranksPulled(t *testing.T) {
 	}
 
 	own("kept", 10)
-	pull("kept", 10, false)
-	pull("kept", 20, false)
-	pull("kept", 5, false)
-	pull("kept", 5, true)
+	pull("kept", 10)
+	pull("kept", 20)
+	pull("kept", 5)
 	requireOwn("kept", 10, 1)
 
-	pull("taken", 20, false)
+	pull("taken", 20)
 	own("taken", 10)
 	requireOwn("taken", 10, 2)
 }
@@ -1048,7 +1047,7 @@ func TestUpsertDestinationRunIDMethodProvenanceStayTogether(t *testing.T) {
 		if err != nil {
 			t.Fatalf("GetOrCreateOriginNode: %v", err)
 		}
-		if err := s.UpsertDestinationRunIDPulled(ctx, vID, "offsite", self.ID, 10, VerifyMethodKopia, peer.ID, NowNs(), false); err != nil {
+		if err := s.UpsertDestinationRunIDPulled(ctx, vID, "offsite", self.ID, 10, VerifyMethodKopia, peer.ID, NowNs()); err != nil {
 			t.Fatalf("peer blake3 advance: %v", err)
 		}
 		if err := s.UpsertDestinationRunID(ctx, vID, "offsite", self.ID, 10, false); err != nil {
@@ -1080,7 +1079,7 @@ func TestUpsertDestinationRunIDMethodProvenanceStayTogether(t *testing.T) {
 		if err != nil {
 			t.Fatalf("GetOrCreateOriginNode: %v", err)
 		}
-		if err := s.UpsertDestinationRunIDPulled(ctx, vID, "offsite", self.ID, 10, VerifyMethodKopia, peer.ID, NowNs(), false); err != nil {
+		if err := s.UpsertDestinationRunIDPulled(ctx, vID, "offsite", self.ID, 10, VerifyMethodKopia, peer.ID, NowNs()); err != nil {
 			t.Fatalf("peer blake3 advance: %v", err)
 		}
 		if err := s.UpsertDestinationRunIDVerified(ctx, vID, "offsite", self.ID, 10, VerifyMethodKopia, false); err != nil {
@@ -1122,7 +1121,7 @@ func TestUpsertDestinationRunIDPulledBoundsFreshnessByRelay(t *testing.T) {
 	// The peer relays a verification instant well in the past (its own
 	// evidence has not been re-verified in months, though it still answers).
 	staleRelay := NowNs() - int64(90*24*time.Hour)
-	if err := s.UpsertDestinationRunIDPulled(ctx, vID, "offsite", self.ID, 10, VerifyMethodKopia, peer.ID, staleRelay, false); err != nil {
+	if err := s.UpsertDestinationRunIDPulled(ctx, vID, "offsite", self.ID, 10, VerifyMethodKopia, peer.ID, staleRelay); err != nil {
 		t.Fatalf("pulled advance with stale relay: %v", err)
 	}
 	got, err := s.GetDestinationRunID(ctx, vID, "offsite", self.ID)
@@ -1140,7 +1139,7 @@ func TestUpsertDestinationRunIDPulledBoundsFreshnessByRelay(t *testing.T) {
 
 	// An unknown (zero) relay — a pre-v23 responder, or evidence never
 	// re-verified — records NULL, which the gate reads as never-verified.
-	if err := s.UpsertDestinationRunIDPulled(ctx, vID, "offsite", origin.ID, 4, VerifyMethodKopia, peer.ID, 0, false); err != nil {
+	if err := s.UpsertDestinationRunIDPulled(ctx, vID, "offsite", origin.ID, 4, VerifyMethodKopia, peer.ID, 0); err != nil {
 		t.Fatalf("pulled advance with unknown relay: %v", err)
 	}
 	got, err = s.GetDestinationRunID(ctx, vID, "offsite", origin.ID)

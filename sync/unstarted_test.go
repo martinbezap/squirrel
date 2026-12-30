@@ -100,7 +100,7 @@ func TestRunPairRecordsNothingForSomeFailedStarts(t *testing.T) {
 				t.Fatalf("GetVolumeByName: %v", err)
 			}
 			if kind == store.RunKindIndex {
-				_, err = f.store.BeginIndexRun(context.Background(), kind, v.ID, true)
+				_, err = f.store.BeginIndexRun(context.Background(), v.ID, true)
 			} else {
 				_, err = f.store.BeginRun(context.Background(), kind, v.ID, destination)
 			}

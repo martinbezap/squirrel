@@ -48,10 +48,9 @@ exact copy of it under any name. A copy that differs in any byte goes unnoticed,
 so keep the kit in your password manager and in no synced folder.
 
 A root holds one format. Squirrel refuses a root that holds a mirror's files for
-an encrypted destination, and an encrypted root for a mirror. It also refuses a
-root that holds packed files that aren't encrypted, which it
-[no longer reads](/squirrel/guides/upgrading/). To encrypt what a mirror holds,
-declare a new destination under a new name, with a new root, and sync to it.
+an encrypted destination, and an encrypted root for a mirror. To encrypt what a
+mirror holds, declare a new destination under a new name, with a new root, and
+sync to it.
 Restore offloaded files, removed here to free up space, before you remove the old
 destination: only it holds them. Do not change the old one in place, and do not
 reset it.

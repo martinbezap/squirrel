@@ -160,11 +160,10 @@ func (r Run) NoOp() bool {
 // id. Callers must pair it with FinishRun (typically via defer with an
 // error pointer or an explicit terminal call). volumeID must reference
 // an existing volume; destination must be non-empty (sync/restore must
-// name its destination). Index and audit kinds belong on BeginIndexRun and
-// are rejected here.
+// name its destination). Index and audit kinds are rejected here.
 func (s *Store) BeginRun(ctx context.Context, kind string, volumeID int64, destination string) (int64, error) {
 	if kind == RunKindIndex || kind == RunKindAudit {
-		return 0, fmt.Errorf("BeginRun: kind %q must go through BeginIndexRun so runs.shallow is recorded", kind)
+		return 0, fmt.Errorf("BeginRun: kind %q has an entry point of its own", kind)
 	}
 	var destVal sql.NullString
 	if destination != "" {
@@ -184,21 +183,13 @@ func (s *Store) BeginRun(ctx context.Context, kind string, volumeID int64, desti
 	return id, nil
 }
 
-// BeginIndexRun is BeginRun's sibling for kind='index' or kind='audit'
-// rows that additionally records whether the walk ran in shallow mode
-// (skip rehash when size/mtime match). Index and audit are the only run
-// kinds that walk the disk; sync and restore go through BeginRun or
-// BeginSyncRunIfClear. The kind argument is validated to be one of
-// the two index-shaped kinds so this entry point can't silently widen
-// shallow's meaning later.
-func (s *Store) BeginIndexRun(ctx context.Context, kind string, volumeID int64, shallow bool) (int64, error) {
-	if kind != RunKindIndex && kind != RunKindAudit {
-		return 0, fmt.Errorf("BeginIndexRun: kind must be %q or %q, got %q", RunKindIndex, RunKindAudit, kind)
-	}
+// BeginIndexRun records the start of an index run, which walks the disk, and
+// whether the walk runs in shallow mode (skip rehash when size/mtime match).
+func (s *Store) BeginIndexRun(ctx context.Context, volumeID int64, shallow bool) (int64, error) {
 	res, err := s.db.ExecContext(ctx, `
 		INSERT INTO runs (kind, volume_id, destination, started_at_ns, status, file_count, shallow)
 		VALUES (?, ?, NULL, ?, 'running', 0, ?)
-	`, kind, volumeID, NowNs(), shallow)
+	`, RunKindIndex, volumeID, NowNs(), shallow)
 	if err != nil {
 		return 0, fmt.Errorf("insert index run: %w", err)
 	}
@@ -789,15 +780,13 @@ func insertSyncRun(ctx context.Context, exec func(context.Context, string, ...an
 	return id, nil
 }
 
-// BeginIndexRunIfClear atomically inserts a 'running' kind='index' or
-// kind='audit' row for volumeID iff no index-, audit-, or offload-kind
-// run is currently in flight against the same volume. Symmetric to
+// BeginIndexRunIfClear atomically inserts a 'running' kind='index' row for
+// volumeID iff no index-, audit-, or offload-kind run is currently in flight
+// against the same volume. Symmetric to
 // BeginSyncRunIfClear (BEGIN IMMEDIATE + check + insert in one tx) so
 // two concurrent callers cannot both observe "no running run" and both
-// insert. Cross-kind: an in-flight 'index' blocks a new 'audit' and
-// vice versa because both walk the volume and call MarkMissing with
-// their own run-id — letting them overlap is exactly the bug this
-// guards against. An in-flight offload blocks too: it unlinks bytes the
+// insert. Two walks of a volume would each call MarkMissing with their own
+// run-id, and so would an audit walk an older version left running. An in-flight offload blocks too: it unlinks bytes the
 // walk would otherwise observe and flip, and offload defers to every
 // kind, so the block is symmetric.
 //
@@ -814,10 +803,7 @@ func insertSyncRun(ctx context.Context, exec func(context.Context, string, ...an
 // Returns (newID, nil, nil) when the row was inserted; (0, &blocker,
 // nil) when refused. Stale rows from crashed runs keep blocking here
 // until cleared via `runs fail` (#37), same recovery story as sync.
-func (s *Store) BeginIndexRunIfClear(ctx context.Context, kind string, volumeID int64, shallow bool) (int64, *Run, error) {
-	if kind != RunKindIndex && kind != RunKindAudit {
-		return 0, nil, fmt.Errorf("BeginIndexRunIfClear: kind must be %q or %q, got %q", RunKindIndex, RunKindAudit, kind)
-	}
+func (s *Store) BeginIndexRunIfClear(ctx context.Context, volumeID int64, shallow bool) (int64, *Run, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, nil, fmt.Errorf("begin index-run tx: %w", err)
@@ -842,7 +828,7 @@ func (s *Store) BeginIndexRunIfClear(ctx context.Context, kind string, volumeID 
 	res, err := tx.ExecContext(ctx, `
 		INSERT INTO runs (kind, volume_id, destination, started_at_ns, status, file_count, shallow)
 		VALUES (?, ?, NULL, ?, 'running', 0, ?)
-	`, kind, volumeID, NowNs(), shallow)
+	`, RunKindIndex, volumeID, NowNs(), shallow)
 	if err != nil {
 		return 0, nil, fmt.Errorf("insert index run: %w", err)
 	}

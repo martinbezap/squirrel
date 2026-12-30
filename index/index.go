@@ -283,7 +283,7 @@ func (i *indexer) beginRun() error {
 	if i.opts.DryRun {
 		return nil
 	}
-	id, blocker, err := i.store.BeginIndexRunIfClear(i.ctx, store.RunKindIndex, i.volumeID, i.opts.Shallow)
+	id, blocker, err := i.store.BeginIndexRunIfClear(i.ctx, i.volumeID, i.opts.Shallow)
 	if err != nil {
 		return fmt.Errorf("begin run: %w", err)
 	}
