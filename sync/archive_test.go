@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"net/http"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/mbertschler/squirrel/agent"
@@ -118,4 +120,92 @@ func TestAnIndexRunInAnArchiveMovesNoFile(t *testing.T) {
 			}
 		}
 	}
+}
+
+// TestAnEditInAnArchiveIsKeptBesideTheOriginal, which has its name again when the
+// sync ends.
+func TestAnEditInAnArchiveIsKeptBesideTheOriginal(t *testing.T) {
+	f, laptop, desktop := archivePair(t)
+	laptop.write(t, "plan.txt", "from the laptop")
+	desktop.write(t, "plan.txt", "from the desktop")
+
+	rep := laptop.meets(t)
+
+	if want := (NodeConflict{Path: "plan.txt", KeptAs: ownName("plan", "laptop"), Renamed: true, Archived: true}); rep.NodeConflicts[0] != want {
+		t.Errorf("conflict = %+v, want %+v", rep.NodeConflicts[0], want)
+	}
+	laptop.requireFiles(t, map[string]string{"plan.txt": "plan", ownName("plan", "laptop"): "from the laptop"})
+	desktop.meets(t)
+	want := map[string]string{"plan.txt": "plan", ownName("plan", "laptop"): "from the laptop", ownName("plan", "desktop"): "from the desktop"}
+	f.settled(t, want, laptop, desktop)
+}
+
+func TestAMutableNameInAnArchiveIsEditedEverywhere(t *testing.T) {
+	f, laptop, desktop := archivePair(t)
+	f.hub.vol.Mode.MutableNames = []string{"*.txt"}
+	laptop.write(t, "plan.txt", "another plan")
+
+	laptop.syncs(t)
+
+	f.settled(t, map[string]string{"plan.txt": "another plan"}, laptop, desktop)
+}
+
+func TestACutAfterTheRenameBringsTheOriginalWithTheNextSync(t *testing.T) {
+	f, laptop, desktop := archivePair(t)
+	laptop.write(t, "plan.txt", "another plan")
+	f.during("/v1/sync/close", func() { f.refusing("/v1/sync/files", http.StatusInternalServerError, false) })
+
+	rep := laptop.meets(t)
+
+	if len(rep.Fetch.Failed) != 1 {
+		t.Errorf("failed = %v, want the fetch", rep.Fetch.Failed)
+	}
+	laptop.requireFiles(t, map[string]string{ownName("plan", "laptop"): "another plan"})
+	f.intercept = nil
+	f.settled(t, map[string]string{"plan.txt": "plan", ownName("plan", "laptop"): "another plan"}, laptop, desktop)
+}
+
+// replaceOnTheHub deletes plan.txt on purpose and puts a new version at its name.
+func (f *fleet) replaceOnTheHub(t *testing.T, body string) {
+	t.Helper()
+	if _, err := agent.Delete(context.Background(), f.hub.store, f.hub.vol, agent.DeleteOptions{Paths: []string{"plan.txt"}, Operator: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	f.hub.adds(t, "plan.txt", body)
+}
+
+func TestAnArchivedFileIsReplacedOnceTheHubHasItInItsHistory(t *testing.T) {
+	f, laptop, desktop := archivePair(t)
+	f.replaceOnTheHub(t, "a new plan")
+
+	if rep := desktop.syncs(t); !slices.Equal(rep.Fetch.Replaced, []string{"plan.txt"}) {
+		t.Errorf("replaced %q, want plan.txt", rep.Fetch.Replaced)
+	}
+
+	f.settled(t, map[string]string{"plan.txt": "a new plan"}, laptop, desktop)
+}
+
+// TestAnArchivedFileStaysWhereTheHubDoesNotAnswerThatItHasIt: it can't be asked,
+// or its file was changed on its own disk. A machine which receives syncs asks too.
+func TestAnArchivedFileStaysWhereTheHubDoesNotAnswerThatItHasIt(t *testing.T) {
+	f, laptop, desktop := archivePair(t)
+	f.replaceOnTheHub(t, "a new plan")
+	f.refusing("/v1/sync/held", http.StatusInternalServerError, false)
+	desktop.index(t)
+
+	if rep := desktop.sync(t, Options{}); len(rep.Fetch.Failed) != 1 || len(rep.Fetch.Replaced) != 0 {
+		t.Errorf("failed %v and replaced %q, want the question to fail", rep.Fetch.Failed, rep.Fetch.Replaced)
+	}
+	desktop.requireFiles(t, map[string]string{"plan.txt": "plan"})
+
+	f.intercept = nil
+	laptop.syncs(t)
+	f.hub.adds(t, "plan.txt", "changed on the hub's disk")
+	laptop.index(t)
+	rep := laptop.sync(t, Options{})
+
+	if len(rep.Fetch.Left) != 1 || !strings.Contains(rep.Fetch.Left[0].Message, "the file here stays") {
+		t.Errorf("left %v, want the file here to stay", rep.Fetch.Left)
+	}
+	laptop.requireFiles(t, map[string]string{"plan.txt": "a new plan"})
 }

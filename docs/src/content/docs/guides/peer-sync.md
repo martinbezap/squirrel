@@ -53,16 +53,32 @@ changed line without a restart.
 
 A laptop needs no line: it learns the mode with each sync. Where the hub syncs to a
 machine that only receives, that machine is the hub of this sync and needs the same
-lines. Each sync follows the mode of the machine it syncs to: where two of them differ,
-a file that you delete can come back, or can leave the archive one for its history, and
-nothing is lost.
+lines. Each sync follows the mode of the machine it syncs to, so where two of them differ,
+the order counts. When the machine with the archive is synced first, a file that you
+deleted comes back. When the mutable one is first, the deletion goes on to the archive,
+which moves its file to its history. Nothing is lost either way.
+
+### An edit in an archive
+
+In an archive, an edit never takes the place of the original. The sync from the machine
+with the edit renames the edited file to `cat (edited on laptop, 29 December).jpg`, and
+brings the original back to its name before it ends. That sync ends **partial** and names
+the file. The other machines get the edited version as a new file. A file under
+`mutable_names` is edited like one in a mutable folder.
+
+A machine replaces its unchanged copy of an archived file only when the hub answers that
+it still has that version, in its history or at another name, as after
+[a new version](#a-new-version-of-a-file-in-an-archive). Without that answer the file
+here stays as it is, and the report says why. So after a change to a file on the hub's own
+disk, the other machines keep their copy, and their syncs end **partial** with the file as
+`behind`.
 
 ## New files and edits come here first
 
 Each `squirrel sync` to a node begins with a **fetch**: it copies every file the node
 holds at a path this machine never listed into the folder, and replaces each file that
-was edited elsewhere since the two machines last had the same version. Then the push
-sends what this machine has. So machines that sync a folder with the same hub all get
+was edited elsewhere since the two machines last had the same version, in an archive only
+[on the terms above](#an-edit-in-an-archive). Then the push sends what this machine has. So machines that sync a folder with the same hub all get
 each other's new files and edits: a laptop edits `plan.txt` and syncs, and a desktop
 has the edit after its next sync.
 
@@ -108,7 +124,8 @@ replaced, but only after the hub has read its own copy of that version in full a
 it good, and this machine has read the file here once more. Otherwise the file stays in
 `.squirrel-history/run-<id>/` here, and the report says where and why:
 
-- The file was edited on the hub itself, so the hub has only the new version.
+- The file was edited on the hub itself, so the hub has only the new version. An archived
+  file isn't replaced at all then.
 - The hub's copy is damaged or can't be read, and it has no other good one in the folder.
   The hub's agent logs the file as `sync.held.no_good_copy`, and the next
   [full index](/squirrel/guides/indexing/#reading-every-file-on-a-schedule) there finds
@@ -120,14 +137,14 @@ index the folder here, and other machines can sync with the hub.
 
 ### An old copy never replaces a newer version
 
-An edit replaces the version it was made from. For that, each machine remembers for
+In a mutable folder an edit replaces the version it was made from. For that, each machine remembers for
 every file which version it and the hub last both had. When this machine sends a version
 that the hub had there before and has replaced since, the hub leaves its file alone. The
 report names the file as `behind`, the run ends **partial**, and the next sync brings the
 hub's version.
 
-- **To go back to an earlier version**, put it at its name and sync. It replaces the
-  later one if this machine had that one, as with any edit.
+- **To go back to an earlier version** in a mutable folder, put it at its name and sync.
+  It replaces the later one if this machine had that one, as with any edit.
 - **Other bytes with the same size and modification time are damage**, because an edit
   changes one of the two. Damage never replaces a file. When the hub's file is damaged,
   the next sync from a machine with the good one brings it back, and the hub moves the
@@ -148,10 +165,11 @@ plan.txt
 plan (edited on laptop, 29 December).txt
 ```
 
-The machine that comes second renames its own file, and its run ends **partial**. Its
-next sync brings the first version, and the other machines get both. Nothing is blocked
-meanwhile. Compare the two files, keep what you need in one of them, and delete the
-other. That deletion goes to the other machines.
+The machine that comes second renames its own file, and its run ends **partial**. In a
+mutable folder its next sync brings the first version; in an archive the same sync does.
+The other machines get both. Nothing is blocked meanwhile. Compare the two files, keep
+what you need in one of them, and delete the other: by hand in a mutable folder, with
+[`squirrel delete`](#deleting-with-squirrel-delete) in an archive.
 
 - The same happens when two machines each add a file under the same name.
 - The same change on two machines is no conflict.
@@ -433,8 +451,8 @@ complete too early.
 The receiver lists each file in its index as it puts it in place, so the files
 that arrived stay, and stay listed, also when the receiving agent was killed;
 only the one file which was being put in place then can be missing from the
-index. The sender may edit one of them before it syncs again: that edit replaces
-the version that arrived.
+index. The sender may edit one of them before it syncs again: in a mutable folder that
+edit replaces the version that arrived, and in an archive both are kept.
 
 Where a sync replaces a file, the receiver stops listing the old version in its
 index before it moves it to `.squirrel-history/run-<id>/`, and then lists it

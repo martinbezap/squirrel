@@ -1,7 +1,8 @@
 # Sync in both directions
 
 Status: steps 1 to 4 of section 10 are built, with the documentation of each, and
-pieces 1, 2 and 4 of section 15.8. This document is what the build follows.
+pieces 1, 2 and 4 of section 15.8, and of piece 3 the conflict, the question before a
+replace and the second fetch. This document is what the build follows.
 
 Several machines edit the same folder and sync through a hub. Each machine gets
 every file, every edit and every deletion. No version is lost. `offload` stays
@@ -1347,10 +1348,11 @@ a file under `mutable_names` are counted as today. Ignored names and side files
 (3.6) are never named.
 
 **The sync report** says for a file that came back: "1 file was missing here
-and came back: cat.jpg. pictures is an archive on nas." For an edit: "cat.jpg
-was edited here. The original keeps its name, and your
-version is kept as …". For a returned original: "nas had changed cat.jpg on
-its own disk. The original is back, and that version is kept as …".
+and came back: cat.jpg. pictures is an archive on nas." For a conflict of an
+archived path: "conflict cat.jpg: the version on nas keeps the name, and this
+one is kept beside it", and the name of this one. For a returned original: "nas
+had changed cat.jpg on its own disk. The original is back, and that version is
+kept as …".
 
 **`status`** asks `deletions.Find` with the stored setting, so it names no
 deletion that an archive won't send. It gets no line of its own.

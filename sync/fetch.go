@@ -65,7 +65,11 @@ func (r Report) WhyPartial() string {
 		why = append(why, ignored)
 	}
 	if n := len(r.NodeConflicts); n > 0 {
-		why = append(why, fmt.Sprintf("%d file(s) were edited here and on another machine, such as %q: both versions are kept", n, r.NodeConflicts[0].Path))
+		what := "were edited here and on another machine"
+		if slices.ContainsFunc(r.NodeConflicts, func(c NodeConflict) bool { return c.Archived }) {
+			what = "differ from the version on " + r.Destination
+		}
+		why = append(why, fmt.Sprintf("%d file(s) %s, such as %q: both versions are kept", n, what, r.NodeConflicts[0].Path))
 	}
 	if n := len(r.Deletions.Outdated); n > 0 {
 		why = append(why, fmt.Sprintf("%d file(s) were deleted on another machine, such as %s: the next sync removes them", n, firstNames(r.Deletions.Outdated)))
@@ -150,6 +154,8 @@ type nodeFetch struct {
 	// compared is set once the two machines have told each other apart from an
 	// index that went back in time.
 	compared bool
+	// only, where set, names the paths to bring.
+	only map[string]bool
 	// remove are the files list found deleted on the machine and not here, replace
 	// and take those to bring. agreed are the files which both machines have, and
 	// deleted those which both know as deleted.
@@ -163,8 +169,7 @@ type nodeFetch struct {
 // them is on the report, and the push goes on. Before the two indexes were
 // compared no push is safe, and that is the error.
 func (d *nodeSyncDriver) fetch() error {
-	f := &nodeFetch{nodeSyncDriver: d, names: newFolderNames(d.vol.Path), disk: deletions.NewDisk(d.vol.Path)}
-	f.placer = restorePlacer{target: d.vol.Path, runID: d.report.RunID, landed: map[string]string{}}
+	f := d.newFetch()
 	d.report.Fetch.DryRun = d.opts.DryRun
 	err := f.run()
 	if err != nil && !f.compared {
@@ -176,12 +181,20 @@ func (d *nodeSyncDriver) fetch() error {
 	return nil
 }
 
+func (d *nodeSyncDriver) newFetch() *nodeFetch {
+	f := &nodeFetch{nodeSyncDriver: d, names: newFolderNames(d.vol.Path), disk: deletions.NewDisk(d.vol.Path)}
+	f.placer = restorePlacer{target: d.vol.Path, runID: d.report.RunID, landed: map[string]string{}}
+	return f
+}
+
 // run keeps offloads, restores and other fetches out of the folder until every
 // file is here. Index runs and received syncs wait only while one file gets its
 // place.
 func (f *nodeFetch) run() error {
-	if err := f.prepare(); err != nil {
-		return err
+	if f.only == nil {
+		if err := f.prepare(); err != nil {
+			return err
+		}
 	}
 	if err := f.list(); err != nil || len(f.remove)+len(f.replace)+len(f.take) == 0 {
 		return err
@@ -408,7 +421,7 @@ func (f *nodeFetch) agreeBelow(folder string, deep []byte) (bool, error) {
 // sortOut puts one file of the machine's list where it belongs.
 func (f *nodeFetch) sortOut(e syncproto.FileEntry) error {
 	file, err := peerFileOf(f.node.Name, e)
-	if err != nil || f.vol.Ignored.Has(file.rel) {
+	if err != nil || f.vol.Ignored.Has(file.rel) || f.only != nil && !f.only[file.rel] {
 		return err
 	}
 	what, here, err := f.decide(file)
@@ -539,6 +552,9 @@ func (f *nodeFetch) whyLeft(file peerFile) (why, err error) {
 }
 
 func (f *nodeFetch) leave(rel string, why error) {
+	if f.only != nil && !f.only[rel] {
+		return
+	}
 	f.report.Fetch.Left = append(f.report.Fetch.Left, FailedFile{Object: rel, Message: why.Error()})
 }
 

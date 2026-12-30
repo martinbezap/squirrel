@@ -16,17 +16,31 @@ import (
 
 // bringLater replaces the version here, which both machines had, with the one
 // the machine has now. The old one leaves the disk where the machine answered that
-// it has it, which can take as long as reading the file there.
+// it has it, which can take as long as reading the file there. An archived file is
+// replaced only after that answer, and stays without it.
 func (f *nodeFetch) bringLater(file peerFile) error {
 	if !restorablePath(file.rel) {
 		return staysError{errUnsafePath}
 	}
+	archived := f.mode.Archived(file.rel)
 	var asked store.FileRow
 	var answer error
-	ask := func(here store.FileRow) { asked, answer = here, f.confirm(here) }
+	ask := func(here store.FileRow) {
+		if asked = here; archived {
+			answer = f.hasContent(here)
+		} else {
+			answer = f.confirm(here)
+		}
+	}
 	n, err := f.download(file, fetchLater, ask, func(here store.FileRow, place func() error) error {
 		if !bytes.Equal(asked.Blake3, here.Blake3) {
 			return staysError{errListedSince}
+		}
+		if archived && errors.Is(answer, errNoGoodCopy) {
+			return staysError{fmt.Errorf("the file here stays: %w", answer)}
+		}
+		if archived && answer != nil {
+			return answer
 		}
 		at := f.placer.path(file.rel)
 		old, err := os.Lstat(at)

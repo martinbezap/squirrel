@@ -286,6 +286,7 @@ func (d *nodeSyncDriver) run() error {
 		return fmt.Errorf("close: %w", err)
 	}
 	d.renameConflicts()
+	d.bringOriginalsBack()
 	return nil
 }
 

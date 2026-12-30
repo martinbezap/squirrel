@@ -238,10 +238,16 @@ func printVersions(w io.Writer, rep sync.Report) {
 		fmt.Fprintf(w, "  behind %s: an old version, which %s has replaced since\n", p, rep.Destination)
 	}
 	for _, c := range rep.NodeConflicts {
-		fmt.Fprintf(w, "  conflict %s: edited here and on another machine, both versions are kept\n", c.Path)
+		if c.Archived {
+			fmt.Fprintf(w, "  conflict %s: the version on %s keeps the name, and this one is kept beside it\n", c.Path, rep.Destination)
+		} else {
+			fmt.Fprintf(w, "  conflict %s: edited here and on another machine, both versions are kept\n", c.Path)
+		}
 		switch {
 		case rep.Fetch.DryRun:
 			fmt.Fprintf(w, "    this machine's version would become %s\n", c.KeptAs)
+		case c.Renamed && c.Archived:
+			fmt.Fprintf(w, "    this machine's version is now %s\n", c.KeptAs)
 		case c.Renamed:
 			fmt.Fprintf(w, "    this machine's version is now %s, and the next sync brings the other one\n", c.KeptAs)
 		default:

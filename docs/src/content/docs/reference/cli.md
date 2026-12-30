@@ -126,6 +126,8 @@ needs a look:
   behind report.txt: an old version, which hub has replaced since
   conflict plan.txt: edited here and on another machine, both versions are kept
     this machine's version is now plan (edited on laptop, 29 December).txt, and the next sync brings the other one
+  conflict cat.jpg: the version on hub keeps the name, and this one is kept beside it
+    this machine's version is now cat (edited on laptop, 29 December).jpg
 ```
 
 | Line | Meaning |
@@ -136,7 +138,7 @@ needs a look:
 | `not listed yet` | The index run after the fetch failed, and why. Run `squirrel index` before you delete or rename a fetched file, or it comes back. |
 | `fetch stopped` | Something else works on the folder here. The push went on, and the next sync fetches the rest. |
 | `behind <path>` | This machine has [an old copy](/squirrel/guides/peer-sync/#an-old-copy-never-replaces-a-newer-version), which the other has replaced since. Nothing was sent, and the run ends `partial`. The next sync brings the later version, unless a folder has taken the place of the file there. |
-| `conflict <path>` | [Edited on two machines](/squirrel/guides/peer-sync/#the-same-file-edited-on-two-machines). The line below names the file with this machine's version, or says why it could not be renamed yet. The run ends `partial`. |
+| `conflict <path>` | [Edited on two machines](/squirrel/guides/peer-sync/#the-same-file-edited-on-two-machines), or [edited in an archive](/squirrel/guides/peer-sync/#an-edit-in-an-archive), where the sync brings the other version back before it ends. The line below names the file with this machine's version, or says why it could not be renamed yet. The run ends `partial`. |
 | `the old file stays at <path>` | This machine could not make sure that the other one [has a good copy of the version before](/squirrel/guides/peer-sync/#where-the-replaced-version-goes), and kept its own. The line says why, for example that the other copy is damaged. It changes no status. |
 | `deleted here, as on another machine: <n>` | Files removed here because another machine deleted them, and their paths. |
 | `deleted on <machine>: <n>` | Files you deleted here that are now in that machine's history, and their paths. |

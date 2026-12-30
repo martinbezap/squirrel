@@ -17,10 +17,13 @@ type NodeConflict struct {
 	// KeptAs is the name under which the receiver keeps this machine's version.
 	KeptAs string
 	// Renamed is set once this machine's file has that name here too, so that the
-	// next sync brings the receiver's version to Path. Until then Why says what
-	// keeps the file at Path.
+	// receiver's version can come to Path. Until then Why says what keeps the file
+	// at Path.
 	Renamed bool
 	Why     string
+	// Archived is set where Path is archived: the receiver's version comes back to
+	// it in the same sync.
+	Archived bool
 }
 
 func (d *nodeSyncDriver) peer() store.Peer {
@@ -51,7 +54,7 @@ func (d *nodeSyncDriver) takeAnswers(plan syncproto.PlanResponse) error {
 			if err := d.keepAs(a, content); err != nil {
 				return err
 			}
-			d.report.NodeConflicts = append(d.report.NodeConflicts, NodeConflict{Path: a.Path, KeptAs: a.KeptAs})
+			d.report.NodeConflicts = append(d.report.NodeConflicts, NodeConflict{Path: a.Path, KeptAs: a.KeptAs, Archived: d.mode.Archived(a.Path)})
 			continue
 		case a.Disposition == syncproto.DispositionBehind:
 			d.report.NodeBehind = append(d.report.NodeBehind, a.Path)
@@ -139,6 +142,25 @@ func (d *nodeSyncDriver) renameConflicts() {
 	}
 	if err := d.store.FillUnknownFolderHashes(d.ctx, d.volID, d.report.RunID); err != nil {
 		d.report.Warnings = append(d.report.Warnings, "hash the folders again: "+err.Error())
+	}
+}
+
+// bringOriginalsBack fetches once more where this machine's version of an archived
+// path took another name, so that the receiver's version is back at the path.
+func (d *nodeSyncDriver) bringOriginalsBack() {
+	renamed := map[string]bool{}
+	for _, c := range d.report.NodeConflicts {
+		if c.Renamed && c.Archived {
+			renamed[c.Path] = true
+		}
+	}
+	if len(renamed) == 0 {
+		return
+	}
+	f := d.newFetch()
+	f.only, f.compared = renamed, true
+	if err := f.run(); err != nil {
+		f.fail("", err)
 	}
 }
 

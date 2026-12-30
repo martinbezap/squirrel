@@ -165,6 +165,9 @@ type sessionEntry struct {
 	// put the file back at a path it knows as deleted.
 	agreed        []byte
 	agreedDeleted bool
+	// archived is set where this machine has a file at the path and it is
+	// archived.
+	archived bool
 	// originNode + originRun are the content's global origin
 	// coordinate as declared on the wire (node name + origin-space
 	// run id), recorded verbatim on the contents row as the file lands.
