@@ -289,6 +289,9 @@ func (f *nodeFetch) askFolders(paths []string) (syncproto.FilesResponse, error) 
 		return resp, err
 	}
 	if !f.compared {
+		if err := f.takeMode(resp); err != nil {
+			return resp, err
+		}
 		if err := f.compareIndexes(resp); err != nil {
 			return resp, err
 		}

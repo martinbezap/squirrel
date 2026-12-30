@@ -47,7 +47,7 @@ func newLaptopAndHub(t *testing.T) *laptopAndHub {
 			t.Fatal(err)
 		}
 	}
-	m.hubCfg = writeCheckConfig(t, fmt.Sprintf("node_name = \"hub\"\ndb = %q\n[volumes.pics]\npath = %q\n", m.hubDB, m.hubPics))
+	m.hubCfg = writeCheckConfig(t, fmt.Sprintf("node_name = \"hub\"\ndb = %q\n[volumes.pics]\npath = %q\nmode = \"mutable\"\n", m.hubDB, m.hubPics))
 	m.endpoint = m.serveHub()
 	m.lapCfg = writeCheckConfig(t, "")
 	m.configure(`sync_to = ["hub"]`, "")

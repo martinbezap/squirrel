@@ -23,6 +23,7 @@ import (
 
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/index"
+	"github.com/mbertschler/squirrel/pathselect"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
 )
@@ -371,6 +372,9 @@ func (r *peerSyncRouter) beginSession(ctx context.Context, body syncproto.BeginR
 	if !ok {
 		return syncproto.BeginResponse{}, http.StatusNotFound, fmt.Errorf("volume %q is not declared on this node", body.Volume)
 	}
+	if status, err := r.requireMode(ctx, vol); err != nil {
+		return syncproto.BeginResponse{}, status, err
+	}
 	v, err := r.ensureVolumeRow(ctx, body.Volume, vol.Path)
 	if err != nil {
 		return syncproto.BeginResponse{}, http.StatusInternalServerError, err
@@ -390,6 +394,21 @@ func (r *peerSyncRouter) beginSession(ctx context.Context, body syncproto.BeginR
 		r.releaseVolumeLock(v.ID)
 	}
 	return resp, status, err
+}
+
+// requireMode refuses a sync of a volume whose mode the config doesn't say.
+func (r *peerSyncRouter) requireMode(ctx context.Context, vol *config.Volume) (int, error) {
+	if vol.Mode.Name != "" {
+		return http.StatusOK, nil
+	}
+	self, err := r.srv.store.GetSelfNode(ctx)
+	if err != nil {
+		return http.StatusInternalServerError, fmt.Errorf("look up self node: %w", err)
+	}
+	return http.StatusConflict, fmt.Errorf("%s has no mode for %s. Add `mode = %q` (a file stays until `squirrel delete`) "+
+		"or `mode = %q` (edits and deletions travel) under `[volumes.%[2]s]` in `%[5]s` on %[1]s. Its agent reads the line "+
+		"without a restart. Nothing was sent or fetched", self.Name, vol.Name, pathselect.ModeArchive, pathselect.ModeMutable,
+		r.srv.live.Get().Path)
 }
 
 // refuseUsedRunNumber fails for a sender whose run number isn't above the last

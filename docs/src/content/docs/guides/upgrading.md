@@ -26,6 +26,10 @@ Then update all machines before any of them syncs again. From then on a file you
 on one machine is [deleted on all of them](/squirrel/guides/peer-sync/#deleted-files). A
 file deleted before the update stays on the machines that still have it.
 
+Each machine that receives syncs needs a `mode` for each folder they sync, as in
+`mode = "mutable"`: there is no default, and a sync of a folder without one is refused.
+See [archive and mutable folders](/squirrel/guides/peer-sync/#archive-and-mutable-folders).
+
 The versions which lost earlier conflicts stay in `.squirrel-conflicts/` in the volume's
 folder, mostly on the hub. Squirrel doesn't change them, sync them or list them in a
 command. Copy what you need out of there, and leave the folder: a file that another

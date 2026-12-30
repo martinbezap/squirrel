@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/pathselect"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
 	"github.com/mbertschler/squirrel/volmark"
@@ -136,6 +137,8 @@ type nodeSyncDriver struct {
 	peerNodeID int64
 	// agreesOnNothing makes a dry run answer as if nothing were agreed.
 	agreesOnNothing bool
+	// mode is the receiver's mode of the volume.
+	mode pathselect.Mode
 	// selfNodeName caches the self-row's name for origin
 	// materialisation; filled lazily by selfName.
 	selfNodeName string

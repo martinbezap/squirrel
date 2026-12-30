@@ -41,7 +41,7 @@ func newRetargetFixture(t *testing.T) retargetFixture {
 	t.Cleanup(func() { _ = hub.Close() })
 	srv, err := agent.New(agent.Config{Listen: "127.0.0.1:0", Token: "test-token", Version: "test",
 		Live: config.NewLive(&config.Config{Volumes: map[string]*config.Volume{
-			"pics": {Name: "pics", Path: received}, "docs": {Name: "docs", Path: receivedDocs},
+			"pics": {Name: "pics", Path: received, Mode: mutable}, "docs": {Name: "docs", Path: receivedDocs, Mode: mutable},
 		}})}, hub)
 	if err != nil {
 		t.Fatal(err)

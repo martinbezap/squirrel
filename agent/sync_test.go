@@ -47,7 +47,7 @@ func newPreStageFixture(t *testing.T) *preStageFixture {
 	t.Helper()
 	ctx := context.Background()
 	volRoot := t.TempDir()
-	vol := &config.Volume{Name: "pics", Path: volRoot}
+	vol := &config.Volume{Name: "pics", Path: volRoot, Mode: mutable}
 	srv := newTestServer(t, Config{Live: config.NewLive(&config.Config{Volumes: map[string]*config.Volume{vol.Name: vol}})})
 
 	v, err := srv.store.CreateVolume(ctx, vol.Name, vol.Path)
@@ -441,7 +441,7 @@ func TestSessionBoundToCaller(t *testing.T) {
 // agent with one huge body. A separate len(Entries) cap guards against an
 // entry count that stays within the byte ceiling.
 func TestPlanRejectsOversizedBody(t *testing.T) {
-	vol := &config.Volume{Name: "pics", Path: t.TempDir()}
+	vol := &config.Volume{Name: "pics", Path: t.TempDir(), Mode: mutable}
 	srv := newTestServer(t, Config{Live: config.NewLive(&config.Config{Volumes: map[string]*config.Volume{vol.Name: vol}})})
 
 	t.Run("body over the byte cap", func(t *testing.T) {
@@ -502,7 +502,7 @@ func TestPeerEndpointIgnoresWireEndpoint(t *testing.T) {
 // shared-token caller still authenticates but, carrying no identity,
 // reaches the session unbound (the pre-#110d behaviour).
 func TestPeerTokenSessionBinding(t *testing.T) {
-	vol := &config.Volume{Name: "pics", Path: t.TempDir()}
+	vol := &config.Volume{Name: "pics", Path: t.TempDir(), Mode: mutable}
 	srv := newTestServer(t, Config{
 		Token:      "shared",
 		Live:       config.NewLive(&config.Config{Volumes: map[string]*config.Volume{vol.Name: vol}}),
@@ -531,7 +531,7 @@ func TestPeerTokenSessionBinding(t *testing.T) {
 // initiator_node_name, so the declared identity is bound to the
 // credential rather than self-asserted.
 func TestBeginRejectsImpersonatedNodeName(t *testing.T) {
-	vol := &config.Volume{Name: "pics", Path: t.TempDir()}
+	vol := &config.Volume{Name: "pics", Path: t.TempDir(), Mode: mutable}
 	srv := newTestServer(t, Config{
 		Token:      "shared",
 		Live:       config.NewLive(&config.Config{Volumes: map[string]*config.Volume{vol.Name: vol}}),

@@ -195,16 +195,19 @@ bearer = { env = "SQUIRREL_PEER_HOMEPC" }
 
 [volumes.photos]
 path       = "/volume1/photos"
+mode       = "archive"
 sync_to    = ["cloudbox", "htpc"]
 sync_every = "6h"
 
 [volumes.docs]
 path       = "/volume1/docs"
+mode       = "mutable"
 sync_to    = ["cloudbox"]
 sync_every = "6h"
 
 [volumes.media]
 path       = "/volume1/media"
+mode       = "archive"
 sync_to    = ["cloudbox", "htpc"]
 sync_every = "24h"
 
@@ -294,9 +297,11 @@ bearer = { env = "SQUIRREL_PEER_NAS" }
 
 [volumes.media]
 path = "/data/media"
+mode = "archive"           # as on the nas
 
 [volumes.photos]
 path = "/data/photos"
+mode = "archive"
 ```
 
 ## Steady state: what runs untyped

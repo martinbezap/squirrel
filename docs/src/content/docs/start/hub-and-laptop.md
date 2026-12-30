@@ -41,6 +41,7 @@ key  = "~/.squirrel/agent.key"
 token = "paste-the-random-token-here"
 [volumes.photos]
 path    = "~/photos"
+mode    = "mutable"   # edits and deletions travel
 sync_to = ["backup"]
 [destinations.backup]
 type = "local"
@@ -52,6 +53,10 @@ verify_every = "168h"
 
 Run `chmod 600 ~/.squirrel/config.toml`, as it holds tokens, then
 `squirrel agent cert`. Step 3 passes its `sha256:` line to the laptop.
+
+`mode` says what a sync may do with a file that exists, and the hub refuses a folder
+without it. With `"archive"` instead, a file stays until `squirrel delete`
+([archive and mutable folders](/squirrel/guides/peer-sync/#archive-and-mutable-folders)).
 
 ## 2. The laptop's config
 

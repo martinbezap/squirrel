@@ -108,7 +108,7 @@ const DispositionIgnored = "ignored"
 
 // ProtocolVersion is the version of this package. A machine refuses a peer that
 // speaks another one, whose answers it could misread.
-const ProtocolVersion = 8
+const ProtocolVersion = 9
 
 // BeginRequest opens a peer-sync session.
 type BeginRequest struct {
@@ -511,6 +511,10 @@ type FilesResponse struct {
 	Files   []FileEntry    `json:"files"`
 	Missing int64          `json:"missing"`
 	Folders []FolderDigest `json:"folders,omitempty"`
+	// Mode and MutableNames are the receiver's `mode` and `mutable_names` of the
+	// volume, in the answer to a request that names folders.
+	Mode         string   `json:"mode,omitempty"`
+	MutableNames []string `json:"mutable_names,omitempty"`
 	// Deleted are the files deleted on purpose. For a request that names folders they
 	// are those directly in them, of which the receiver still has the content, and
 	// otherwise all of the volume.

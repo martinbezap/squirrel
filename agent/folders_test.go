@@ -21,7 +21,7 @@ func foldersServer(t *testing.T) (*Server, string) {
 	t.Helper()
 	root := t.TempDir()
 	srv := newTestServer(t, Config{Live: config.NewLive(&config.Config{Volumes: map[string]*config.Volume{
-		"pics": {Name: "pics", Path: root}, "empty": {Name: "empty", Path: t.TempDir()},
+		"pics": {Name: "pics", Path: root, Mode: mutable}, "empty": {Name: "empty", Path: t.TempDir(), Mode: mutable},
 	}})})
 	writeAll(t, root, map[string]string{"cat.jpg": "a cat", "trips/dog.jpg": "a dog", "trips/2026/eel.jpg": "an eel", "freed.jpg": "freed"})
 	if _, err := index.Index(t.Context(), srv.store, root, index.Options{Name: "pics"}); err != nil {

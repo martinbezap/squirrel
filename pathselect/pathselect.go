@@ -1,5 +1,5 @@
 // Package pathselect holds the rules by which the paths given to a command
-// name files of a volume.
+// name files of a volume, and those by which the config names them.
 package pathselect
 
 import (

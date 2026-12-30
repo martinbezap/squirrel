@@ -80,7 +80,7 @@ func buildInstrumentedFixture(t *testing.T) (*nodeFixture, *walkStats) {
 	recvStore := openStoreWithName(t, filepath.Join(root, "recv.db"), "nas")
 
 	initVol := &config.Volume{Name: "pics", Path: initVolPath}
-	recvVol := &config.Volume{Name: "pics", Path: recvVolPath}
+	recvVol := &config.Volume{Name: "pics", Path: recvVolPath, Mode: mutable}
 
 	srv, err := agent.New(agent.Config{
 		Listen:  "127.0.0.1:0",

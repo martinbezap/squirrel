@@ -9,10 +9,10 @@ import (
 	"sort"
 	"strings"
 	"time"
-	"unicode"
 
 	"golang.org/x/text/unicode/norm"
 
+	"github.com/mbertschler/squirrel/pathselect"
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -53,7 +53,7 @@ func (f nameFolding) key(s string) string {
 		s = norm.NFC.String(s)
 	}
 	if f.caseless {
-		s = strings.Map(foldRune, s)
+		s = strings.Map(pathselect.FoldRune, s)
 	}
 	return s
 }
@@ -62,16 +62,6 @@ func (f nameFolding) key(s string) string {
 // both.
 func (f nameFolding) under(rel, dir string) bool {
 	return strings.HasPrefix(f.key(rel), f.key(dir)+"/")
-}
-
-// foldRune maps r to the smallest rune of its simple case folding orbit,
-// so every case variant of a rune maps to the same one.
-func foldRune(r rune) rune {
-	least := r
-	for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
-		least = min(least, f)
-	}
-	return least
 }
 
 // probeFolding writes the name probe and looks it up by its upper-case and

@@ -57,6 +57,7 @@ func newFleetOf(t *testing.T, hub string) *fleet {
 	t.Helper()
 	f := &fleet{}
 	f.hub = newMachine(t, f, hub)
+	f.hub.vol.Mode = mutable
 	f.serve(t)
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if f.intercept == nil || !f.intercept(w, r) {

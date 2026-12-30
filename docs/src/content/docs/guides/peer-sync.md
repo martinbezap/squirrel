@@ -26,6 +26,36 @@ error 500. A copy on the other node has
 [other permissions](/squirrel/start/hub-and-laptop/#what-a-copy-doesnt-keep): a
 file only you can read here is readable for others there.
 
+## Archive and mutable folders
+
+Each folder that machines sync has a **mode** on the machine which receives the syncs.
+It says what a sync may do with a file that exists.
+
+```toml
+# in the hub's config
+[volumes.pictures]
+path          = "~/pictures"
+mode          = "archive"
+mutable_names = ["*.xmp", "catalog.lrcat"]  # optional, only in an archive
+```
+
+- `mode = "archive"`: a file stays until `squirrel delete`.
+- `mode = "mutable"`: edits and deletions travel to every machine.
+- `mutable_names`: the files of an archive with these names are mutable all the same,
+  such as the side files which a photo program rewrites. A pattern is compared with the
+  file name alone, in any case. So a copy that a conflict made matches `*.xmp`, and
+  doesn't match `catalog.lrcat`.
+
+There is no default. The hub refuses to sync a folder without a mode and names the
+line to add, and the other folders of the same sync go on. Indexing, `status`,
+`verify`, backups, restores and `offload` work without one. The hub's agent reads a
+changed line without a restart.
+
+A laptop needs no line: it learns the mode with each sync. Where the hub syncs to a
+machine that only receives, that machine is the hub of this sync and needs the same
+lines. Where two machines that a folder syncs to say different things, or one of them
+and this machine's config, no sync of the folder goes there until they agree.
+
 ## New files and edits come here first
 
 Each `squirrel sync` to a node begins with a **fetch**: it copies every file the node
