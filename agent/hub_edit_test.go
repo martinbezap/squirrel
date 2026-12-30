@@ -93,7 +93,17 @@ func (p *droppedPair) requireRefused(t *testing.T, rep squirrelsync.Report, err 
 		t.Errorf("failed = %q, want %s alone", failed, rel)
 	}
 	p.requireSenders(t, rel, hubWork)
+	p.requireMadeOnHub(t, rel)
 	p.requireHubDigests(t)
+}
+
+// requireMadeOnHub requires that no other machine counts as the origin of the
+// hub's file at rel: the hub's own offload would trust that machine's syncs for it.
+func (p *droppedPair) requireMadeOnHub(t *testing.T, rel string) {
+	t.Helper()
+	if row, err := p.hub.GetByPath(t.Context(), p.hubVolumeID(t), rel); err != nil || row.OriginNodeID.Valid {
+		t.Errorf("%s comes from machine %v, %v, want none", rel, row.OriginNodeID, err)
+	}
 }
 
 // TestHubEditOfAnArrivedFileIsKept: a file edited on the hub before the sync which

@@ -340,6 +340,9 @@ func TestStoppedPlanStillReportsAnEditOnTheHub(t *testing.T) {
 	if err != nil || plan.Dispositions[0].Disposition != syncproto.DispositionConflict {
 		t.Errorf("plan = (%+v, %v), want a conflict over the edited doc.md", plan.Dispositions, err)
 	}
+	if row, err := f.store.GetByPath(ctx, f.volID, "doc.md"); err != nil || row.OriginNodeID.Valid {
+		t.Errorf("the edit comes from machine %v, %v, want none", row.OriginNodeID, err)
+	}
 }
 
 // TestAMoveToTheHistoryIsListedAfterTheSenderLeaves pins that an old version the
