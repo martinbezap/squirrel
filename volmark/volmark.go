@@ -46,6 +46,16 @@ type Marker struct {
 	Volume    string `json:"volume"`
 	Node      string `json:"node,omitempty"`
 	CreatedAt string `json:"created_at,omitempty"`
+	// LastOffload starts with the last offload that removed a file from the folder.
+	// The runs behind it are of indexes that didn't know it and took note. An index
+	// which has none of them is a copy from before.
+	LastOffload []Run `json:"last_offload,omitempty"`
+}
+
+// Run is one run, as the index that made it has it.
+type Run struct {
+	ID          int64 `json:"run"`
+	StartedAtNs int64 `json:"started_at_ns"`
 }
 
 // ErrMissing is returned by Read and Validate when the marker file

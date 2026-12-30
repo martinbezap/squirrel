@@ -74,6 +74,15 @@ A [restore](/squirrel/guides/restore/) writes each file as
 `squirrel index` skips that name, and the next restore into the folder removes
 what an interrupted one left.
 
+An [`offload`](/squirrel/guides/offloading/) writes its run and start time as
+`last_offload` into the `.squirrel-volume` marker of the machine's own folder,
+before it removes a file. It refuses when it can't. An index that doesn't know that
+run is an older copy, or belongs to another installation, and lists files which the
+offload removed. Its next sync or offload then forgets what it
+[agreed on](/squirrel/guides/peer-sync/#deleted-files) with the other machines, so that
+no machine takes those files for deleted ones. A sync that forgets adds its own run to
+`last_offload`, and the next offload starts the entry anew.
+
 At the root of a volume tree, the `.squirrel-volume` marker is staged as
 `.squirrel-volume.tmp` before it is renamed into place. A killed write can leave
 that file behind: it is not indexed, and the next write of the marker replaces

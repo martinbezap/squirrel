@@ -158,6 +158,16 @@ agrees on it, so none of them is taken for a deleted one at the next scan. That 
 whole price; no scan of the folder has to come first. `store.PrepareSnapshotInstall`
 deletes every agreement and mark too.
 
+**An index copied back by hand after the last sync** has the right run numbers. When
+files were offloaded after that copy, only the folder knows. So an offload writes its
+run and the time it began into the folder's marker as `last_offload`, before it unlinks
+a file, and refuses when it can't (`deletions.MarkOffload`). An index without that run
+forgets as above, at its next sync or its next offload. A sync that forgets adds its own
+run to the entry: the index then counts as one that knows, and a copy put back once more
+forgets again. Without the entry, the offloaded files would be deleted on every machine
+and stay in the hub's history only.
+Not noticed: a marker that was copied back together with the index.
+
 This is the guard against agreements that are older than the files. Without
 it, a hub that went back would take every machine back, and a laptop that
 went back would propose files as deleted that it has offloaded since.
