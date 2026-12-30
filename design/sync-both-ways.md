@@ -1093,6 +1093,8 @@ CREATE TABLE peer_modes (
   on as before: in an archive only a deletion on purpose writes one. The hub
   doesn't check a deletion against the mode: a passed-on mark and a vanished
   file are the same message, and the laptop knows the mode before it pushes.
+  A copy in a `.squirrel-history` folder counts neither here nor for bringing a
+  vanished file back.
 - **A copy of a copy is named after the original.** `keepUnder` strips a
   conflict label from the name before it adds one, so an edit of
   `cat (edited on ben, 29 December).jpg` is `cat (edited on ben, 30 December).jpg`.

@@ -92,6 +92,29 @@ func TestTheHubLeavesWhatItDoesNotHaveInThisVersion(t *testing.T) {
 	}
 }
 
+// TestAFileTheHubCannotMoveCostsThatFileAlone: the hub names it and deletes the
+// rest.
+func TestAFileTheHubCannotMoveCostsThatFileAlone(t *testing.T) {
+	f, laptop, _ := archivePair(t)
+	laptop.write(t, "locked/a.jpg", "a")
+	laptop.write(t, "z.jpg", "z")
+	laptop.syncs(t)
+	if err := os.Chmod(f.hub.path("locked"), 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(f.hub.path("locked"), 0o755) })
+
+	_, resp := laptop.asksToDelete(t, false, "locked/a.jpg", "z.jpg")
+
+	requireAnswer(t, resp, []string{"z.jpg"}, map[string]string{
+		"locked/a.jpg": "it can't be read or moved, or isn't the listed file any more; run `squirrel index` and try again",
+	})
+	f.hub.requireInHistory(t, "z.jpg", "z")
+	if got, want := f.hub.visible(t), map[string]string{"plan.txt": "plan", "locked/a.jpg": "a"}; !maps.Equal(got, want) {
+		t.Errorf("the hub has %q, want %q", got, want)
+	}
+}
+
 // TestALaptopDeletesAVanishedFile, which an archive would bring back.
 func TestALaptopDeletesAVanishedFile(t *testing.T) {
 	f, laptop, desktop := archivePair(t)

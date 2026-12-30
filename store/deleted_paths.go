@@ -151,7 +151,7 @@ func (s *Store) ListGone(ctx context.Context, peer Peer) ([]GoneFile, error) {
 	gone, err := queryRows(ctx, s.db, `
 		SELECT a.path, a.blake3, c.blake3, EXISTS (
 			SELECT 1 FROM `+fileFromJoin+`
-			WHERE c.blake3 = a.blake3 AND fo.volume_id = a.volume_id AND f.status = 'present' AND `+reservedSubtreeFilter+`), a.deleted
+			WHERE c.blake3 = a.blake3 AND fo.volume_id = a.volume_id AND f.status = 'present' AND `+reservedSubtreeFilter+` AND `+outsideInnerHistory+`), a.deleted
 		FROM `+fileFromJoin+`
 		JOIN agreed_files a ON a.peer_node_id = ? AND a.volume_id = fo.volume_id AND a.path = `+pathFromFolderAndName+`
 		WHERE f.status = 'missing' AND fo.volume_id = ? ORDER BY a.path`,

@@ -82,7 +82,7 @@ func (s *Store) HasPresentContent(ctx context.Context, volumeID int64, digest []
 	var has bool
 	err := s.db.QueryRowContext(ctx, `
 		SELECT EXISTS (SELECT 1 FROM `+fileFromJoin+`
-			WHERE c.blake3 = ? AND fo.volume_id = ? AND f.status = 'present' AND `+reservedSubtreeFilter+`)`,
+			WHERE c.blake3 = ? AND fo.volume_id = ? AND f.status = 'present' AND `+reservedSubtreeFilter+` AND `+outsideInnerHistory+`)`,
 		digest, volumeID).Scan(&has)
 	if err != nil {
 		return false, fmt.Errorf("look for the content in the volume: %w", err)
