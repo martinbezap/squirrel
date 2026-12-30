@@ -205,3 +205,28 @@ func TestPrepareSnapshotInstallTakesASnapshotFromBeforeLosses(t *testing.T) {
 		t.Errorf("%d record(s), %d verified; want the record without its proof", records, verified)
 	}
 }
+
+// TestPrepareSnapshotInstallForgetsWhatPeersAgreedOn: files were offloaded and put
+// back since the snapshot.
+func TestPrepareSnapshotInstallForgetsWhatPeersAgreedOn(t *testing.T) {
+	f := newAgreedFixture(t)
+	if err := f.Agree(t.Context(), f.other, []AgreedFile{{"a", digest(1)}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.RecordDeletion(t.Context(), f.run, f.peer, AgreedFile{"b", digest(2)}); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, installed := filepath.Join(t.TempDir(), "snapshot.db"), filepath.Join(t.TempDir(), "installed.db")
+	if err := f.Backup(t.Context(), snapshot); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := PrepareSnapshotInstall(t.Context(), snapshot, installed, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	f.Store = openCopy(t, installed)
+	f.requireAgreed(t, f.other, "a", 0)
+	f.requireAgreed(t, f.peer, "b", 0)
+	f.requireDeleted(t, "b", 0)
+}
