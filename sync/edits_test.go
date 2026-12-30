@@ -2,6 +2,7 @@ package sync
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/index"
 	"github.com/mbertschler/squirrel/offload"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
@@ -684,6 +686,27 @@ func TestAnEditOfAFileThatCameBackReplacesIt(t *testing.T) {
 
 	if got := f.hub.visible(t); !maps.Equal(got, map[string]string{"plan.txt": "an edit"}) {
 		t.Errorf("the hub has %q, want the edit alone", got)
+	}
+}
+
+// TestAScanDuringAReplacementListsNoOldVersion which then counts as missing for good.
+func TestAScanDuringAReplacementListsNoOldVersion(t *testing.T) {
+	f, laptop, desktop := pair(t)
+	desktop.write(t, "plan.txt", "an edit")
+	desktop.syncs(t)
+	f.during("/v1/sync/held", func() {
+		_, err := index.Index(t.Context(), laptop.store, laptop.vol.Path, index.Options{Name: "pics"})
+		if err != nil && !errors.Is(err, store.ErrVolumeLocked) && !strings.Contains(err.Error(), "the folder is in use") {
+			t.Error(err)
+		}
+	})
+
+	laptop.syncs(t)
+	laptop.index(t)
+
+	missing, err := laptop.store.CountMissingFilesInVolume(t.Context(), laptop.volumeID(t))
+	if err != nil || missing != 0 {
+		t.Errorf("missing = %d, %v, want none", missing, err)
 	}
 }
 

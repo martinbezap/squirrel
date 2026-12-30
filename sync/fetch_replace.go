@@ -18,20 +18,19 @@ func (f *nodeFetch) bringLater(file peerFile) error {
 	if !restorablePath(file.rel) {
 		return staysError{errUnsafePath}
 	}
-	var old store.FileRow
-	var aside string
-	n, err := f.download(file, fetchLater, func(here store.FileRow, rename func() error) error {
-		if !HoldsContent(f.placer.path(file.rel), here.SizeBytes, here.Blake3) {
+	n, err := f.download(file, fetchLater, func(here store.FileRow, place func() error) error {
+		at := f.placer.path(file.rel)
+		if !HoldsContent(at, here.SizeBytes, here.Blake3) {
 			return staysError{errEditedHere}
 		}
-		var err error
-		if aside, err = f.setAside(file.rel); err != nil {
+		aside, err := f.setAside(file.rel)
+		if err != nil {
 			return err
 		}
-		old = here
-		if err := rename(); err != nil {
+		if err := place(); err != nil {
 			return errors.Join(err, f.putBack(aside, file.rel))
 		}
+		f.dropAside(aside, here)
 		return nil
 	})
 	if err != nil {
@@ -39,9 +38,6 @@ func (f *nodeFetch) bringLater(file peerFile) error {
 	}
 	f.report.Fetch.Replaced = append(f.report.Fetch.Replaced, file.rel)
 	f.report.Fetch.Bytes += n
-	if !f.opts.DryRun {
-		f.dropAside(aside, old)
-	}
 	return nil
 }
 

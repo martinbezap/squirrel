@@ -312,7 +312,8 @@ with `W'`. The fetch replaces and removes first, then takes.
 5. Record (3.2).
 6. On a keeper, stop here. Otherwise hash the history copy. If it is `A` and
    the hub has `A` (2.1), unlink it and remove the folders step 3 made. If
-   not, it stays in history and the report names it.
+   not, it stays in history and the report names it. The folder lock is held
+   until here, so no scan lists the history copy.
 
 ### 3.4 Removing a deleted file on the laptop
 

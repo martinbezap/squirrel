@@ -357,7 +357,7 @@ func (f *nodeFetch) bringNew(file peerFile) error {
 	if why, err := f.whyLeft(file); err != nil || why != nil {
 		return cmp.Or(err, error(staysError{why}))
 	}
-	n, err := f.download(file, fetchNew, func(_ store.FileRow, rename func() error) error { return rename() })
+	n, err := f.download(file, fetchNew, func(_ store.FileRow, place func() error) error { return place() })
 	if err != nil {
 		return err
 	}
@@ -368,8 +368,9 @@ func (f *nodeFetch) bringNew(file peerFile) error {
 }
 
 // download gives file its place through enter, which gets the row of the version
-// here, and records it. It refuses where decide no longer answers want.
-func (f *nodeFetch) download(file peerFile, want fetchAction, enter func(here store.FileRow, rename func() error) error) (int64, error) {
+// here, and records it. The folder is held until enter returns. It refuses where
+// decide no longer answers want.
+func (f *nodeFetch) download(file peerFile, want fetchAction, enter func(here store.FileRow, place func() error) error) (int64, error) {
 	if f.opts.DryRun {
 		return file.size, nil
 	}
@@ -386,10 +387,12 @@ func (f *nodeFetch) download(file peerFile, want fetchAction, enter func(here st
 		if what != want {
 			return staysError{errListedSince}
 		}
-		if err := enter(here, rename); err != nil {
-			return err
-		}
-		return f.store.RecordFetched(f.ctx, f.report.RunID, f.peer(), store.AgreedFile{Path: file.rel, Blake3: file.digest})
+		return enter(here, func() error {
+			if err := rename(); err != nil {
+				return err
+			}
+			return f.store.RecordFetched(f.ctx, f.report.RunID, f.peer(), store.AgreedFile{Path: file.rel, Blake3: file.digest})
+		})
 	}
 	return f.client.fetchInto(f.ctx, f.vol.Name, file, &f.placer)
 }
