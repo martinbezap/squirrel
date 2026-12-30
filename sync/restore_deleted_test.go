@@ -39,7 +39,7 @@ var everyFile = map[string]string{"plan.txt": "plan", "cat.jpg": "a cat", "trip/
 // one's first sync. Every machine then has it again, and keeps it.
 func TestADeletedFileOrFolderComesBackByItsName(t *testing.T) {
 	for name, restorer := range map[string]func(t *testing.T, f *fleet, laptop, desktop *machine) *machine{
-		"the machine that deleted it":  func(_ *testing.T, _ *fleet, laptop, _ *machine) *machine { return laptop },
+		"the machine that deleted it": func(_ *testing.T, _ *fleet, laptop, _ *machine) *machine { return laptop },
 		"another machine that had it": func(_ *testing.T, _ *fleet, _, desktop *machine) *machine { return desktop },
 		"a new machine, synced": func(t *testing.T, f *fleet, _, _ *machine) *machine {
 			m := newMachine(t, f, "newcomer")
