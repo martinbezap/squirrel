@@ -490,16 +490,9 @@ func requireProtocol(version int, node string) error {
 	return fmt.Errorf("%s speaks peer-sync protocol v%d and this machine v%d: install the same version of squirrel on both", node, version, syncproto.ProtocolVersionFetch)
 }
 
-// collectDriftWarnings produces one PendingWarnings line per full index of the
-// volume since the last successful sync with peerNodeID that detected non-zero
-// drift. Drift is the sum of `modified` (content changed in place — supersede
-// chain) and `missing` (file vanished from disk — MarkMissing flip). The
-// watermark is read from peer_sync_state.last_synced_at; no row yet means
-// "first contact" and surfaces every such run on the volume.
-//
-// Both counts are derived from the existing files table. Clean runs (zero
-// modified + zero missing) are omitted so the initiator's CLI doesn't spam
-// empty lines on every sync.
+// collectDriftWarnings names each full index of the volume since the last
+// successful sync with peerNodeID, or every one before the first, which found
+// files damaged (see store.FileRow.DamagedInto) or gone. An edit is neither.
 func (r *peerSyncRouter) collectDriftWarnings(ctx context.Context, volumeName string, volumeID, peerNodeID int64) ([]string, error) {
 	state, err := r.srv.store.GetPeerSyncState(ctx, volumeID, peerNodeID)
 	var sinceNs int64
@@ -514,7 +507,7 @@ func (r *peerSyncRouter) collectDriftWarnings(ctx context.Context, volumeName st
 	}
 	var out []string
 	for _, run := range runs {
-		modified, err := r.srv.store.CountModifiedFilesByRun(ctx, run.ID)
+		damaged, err := r.srv.store.CountDamagedFilesByRun(ctx, run.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -522,11 +515,10 @@ func (r *peerSyncRouter) collectDriftWarnings(ctx context.Context, volumeName st
 		if err != nil {
 			return nil, err
 		}
-		if modified == 0 && missing == 0 {
-			continue
+		if damaged > 0 || missing > 0 {
+			out = append(out, fmt.Sprintf("%s run %d on volume %s: %d damaged, %d missing",
+				run.Kind, run.ID, volumeName, damaged, missing))
 		}
-		out = append(out, fmt.Sprintf("%s run %d on volume %s: %d modified, %d missing",
-			run.Kind, run.ID, volumeName, modified, missing))
 	}
 	return out, nil
 }

@@ -631,26 +631,28 @@ func (s *Store) ListDriftRunsSince(ctx context.Context, volumeID int64, sinceNs 
 		scanRunRow, volumeID, sinceNs)
 }
 
-// CountModifiedFilesByRun returns the number of files rows whose
-// first_seen_run_id is the given runID and that have a prior superseded
-// row at the same (folder_id, name). This is the "the bytes changed
-// during this run" count, derivable without an audit-specific schema
-// column because the supersede chain already records the prior content.
-// Returns 0 when no such rows exist (a clean audit). New content at a
-// path never seen before (no prior superseded row) is *not* counted —
-// that is an addition, not a modification.
-func (s *Store) CountModifiedFilesByRun(ctx context.Context, runID int64) (int, error) {
-	var n int
-	err := s.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM files f
-		 WHERE f.first_seen_run_id = ? AND f.status = 'present'
-		   AND EXISTS (
-		       SELECT 1 FROM files p
-		       WHERE p.folder_id = f.folder_id AND p.name = f.name
-		         AND p.status = 'superseded'
-		   )`, runID).Scan(&n)
+// CountDamagedFilesByRun returns how many files the run found with other content
+// under the size and the time of the version before (see FileRow.DamagedInto).
+func (s *Store) CountDamagedFilesByRun(ctx context.Context, runID int64) (int, error) {
+	damaged, err := queryRows(ctx, s.db, `
+		SELECT pc.blake3, pc.size_bytes, p.mtime_ns, fc.blake3, fc.size_bytes, f.mtime_ns
+		FROM files p JOIN contents pc ON pc.id = p.content_id
+		JOIN files f ON f.folder_id = p.folder_id AND f.name = p.name AND f.status = 'present'
+		JOIN contents fc ON fc.id = f.content_id
+		WHERE p.status = 'superseded' AND p.status_changed_run_id = ?`,
+		func(row rowScanner) (bool, error) {
+			var before, after FileRow
+			err := row.Scan(&before.Blake3, &before.SizeBytes, &before.MtimeNs, &after.Blake3, &after.SizeBytes, &after.MtimeNs)
+			return before.DamagedInto(after.Blake3, after.SizeBytes, after.MtimeNs), err
+		}, runID)
 	if err != nil {
-		return 0, fmt.Errorf("count modified by run %d: %w", runID, err)
+		return 0, fmt.Errorf("count the files damaged before run %d: %w", runID, err)
+	}
+	n := 0
+	for _, d := range damaged {
+		if d {
+			n++
+		}
 	}
 	return n, nil
 }
@@ -659,7 +661,7 @@ func (s *Store) CountModifiedFilesByRun(ctx context.Context, runID int64) (int, 
 // is 'missing' and whose last_seen_run_id equals runID — i.e. the rows
 // MarkMissing flipped to missing during runID. Relies on the contract
 // that MarkMissing stamps last_seen_run_id on the flip; together with
-// CountModifiedFilesByRun it gives the "modified + missing" pair the
+// CountDamagedFilesByRun it gives the "damaged + missing" pair the
 // drift-detection handshake (#17) surfaces.
 func (s *Store) CountMissingFilesByRun(ctx context.Context, runID int64) (int, error) {
 	var n int

@@ -10,7 +10,7 @@ import (
 )
 
 // SchemaVersion is the schema version this binary writes and reads.
-const SchemaVersion = 38
+const SchemaVersion = 39
 
 // freshSchemaBaseline is the version applied to a brand-new database. The
 // chain in `migrations` continues from here. v1 is no longer reachable from
@@ -81,6 +81,7 @@ func buildMigrations(mctx migrationCtx) []migration {
 		{version: 36, up: migrateV35ToV36},
 		{version: 37, up: migrateV36ToV37},
 		{version: 38, up: migrateV37ToV38},
+		{version: 39, up: migrateV38ToV39},
 	}
 }
 
@@ -2694,6 +2695,34 @@ func migrateV37ToV38(ctx context.Context, db *sql.DB) error {
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO schema_version (version) VALUES (38)`); err != nil {
 		return fmt.Errorf("record schema v38: %w", err)
+	}
+	return tx.Commit()
+}
+
+// --- v38 → v39 ---
+
+// migrateV38ToV39 adds agreed_files: per peer and volume, the version of each
+// path which this machine and the peer last both had, or that the path is
+// deleted.
+func migrateV38ToV39(ctx context.Context, db *sql.DB) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.ExecContext(ctx, `CREATE TABLE agreed_files (
+	peer_node_id INTEGER NOT NULL REFERENCES nodes(id),
+	volume_id    INTEGER NOT NULL REFERENCES volumes(id),
+	path         TEXT    NOT NULL,
+	blake3       BLOB    NOT NULL CHECK (length(blake3) = 32),
+	deleted      INTEGER NOT NULL CHECK (deleted IN (0, 1)),
+	PRIMARY KEY (peer_node_id, volume_id, path)
+) STRICT, WITHOUT ROWID`); err != nil {
+		return fmt.Errorf("migrate to schema v39: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO schema_version (version) VALUES (39)`); err != nil {
+		return fmt.Errorf("record schema v39: %w", err)
 	}
 	return tx.Commit()
 }

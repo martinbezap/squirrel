@@ -2896,72 +2896,39 @@ func TestListDriftRunsSince(t *testing.T) {
 	}
 }
 
-// TestCountModifiedFilesByRun verifies the modified-count helper used
-// by the drift-warning handshake path. A 'modified' file is one whose
-// first_seen_run_id is the audit run AND a prior superseded row
-// exists at the same (volume, path) — i.e. content changed at a
-// previously-seen path. Additions (no prior superseded row) don't
-// count.
-func TestCountModifiedFilesByRun(t *testing.T) {
-	dsn := filepath.Join(t.TempDir(), "test.db")
-	s, err := Open(dsn)
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	defer s.Close()
-	ctx := context.Background()
-
+// TestCountDamagedFilesByRun: of the files whose content a run found changed, only
+// those which kept their size and time are damaged.
+func TestCountDamagedFilesByRun(t *testing.T) {
+	ctx := t.Context()
+	s := openTestStore(t)
 	vID := makeVolume(t, s, "/v")
-	indexRun := makeRun(t, s, vID)
-	// Two files added in the index run.
-	if err := s.Upsert(ctx, FileRow{
-		VolumeID: vID, Path: "a.txt", Blake3: digest(0x11), SizeBytes: 1, MtimeNs: 1,
-		Status: StatusPresent, FirstSeenRunID: indexRun, LastSeenRunID: indexRun, IndexedAtNs: 1,
-	}, nil); err != nil {
-		t.Fatalf("upsert a.txt: %v", err)
+	list := func(run int64, path string, fill byte, size, mtime int64) {
+		t.Helper()
+		if err := s.Upsert(ctx, FileRow{
+			VolumeID: vID, Path: path, Blake3: digest(fill), SizeBytes: size, MtimeNs: mtime,
+			Status: StatusPresent, FirstSeenRunID: run, LastSeenRunID: run, IndexedAtNs: 1,
+		}, nil); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := s.Upsert(ctx, FileRow{
-		VolumeID: vID, Path: "b.txt", Blake3: digest(0x22), SizeBytes: 1, MtimeNs: 1,
-		Status: StatusPresent, FirstSeenRunID: indexRun, LastSeenRunID: indexRun, IndexedAtNs: 1,
-	}, nil); err != nil {
-		t.Fatalf("upsert b.txt: %v", err)
+	first := makeRun(t, s, vID)
+	for _, path := range []string{"damaged", "came back", "edited", "cut short", "same"} {
+		list(first, path, path[0], 5, 1)
 	}
+	list(makeRun(t, s, vID), "came back", 0xB0, 5, 1)
+	walk := makeRun(t, s, vID)
+	list(walk, "damaged", 0xA1, 5, 1)
+	list(walk, "came back", 'c', 5, 1)
+	list(walk, "edited", 0xA2, 5, 2)
+	list(walk, "cut short", 0xA3, 4, 1)
+	list(walk, "same", 's', 5, 1)
+	list(walk, "new", 0xA4, 5, 1)
 
-	walkRun, err := s.BeginIndexRun(ctx, vID, false)
-	if err != nil {
-		t.Fatalf("BeginIndexRun: %v", err)
+	if got, err := s.CountDamagedFilesByRun(ctx, walk); err != nil || got != 2 {
+		t.Errorf("damaged = %d, %v, want 2", got, err)
 	}
-	// During the walk: a.txt content changes (modification), c.txt is
-	// new (addition). The addition must not be counted.
-	if err := s.Upsert(ctx, FileRow{
-		VolumeID: vID, Path: "a.txt", Blake3: digest(0xAA), SizeBytes: 2, MtimeNs: 2,
-		Status: StatusPresent, FirstSeenRunID: walkRun, LastSeenRunID: walkRun, IndexedAtNs: 2,
-	}, nil); err != nil {
-		t.Fatalf("upsert a.txt (second walk): %v", err)
-	}
-	if err := s.Upsert(ctx, FileRow{
-		VolumeID: vID, Path: "c.txt", Blake3: digest(0xCC), SizeBytes: 1, MtimeNs: 1,
-		Status: StatusPresent, FirstSeenRunID: walkRun, LastSeenRunID: walkRun, IndexedAtNs: 1,
-	}, nil); err != nil {
-		t.Fatalf("upsert c.txt: %v", err)
-	}
-
-	got, err := s.CountModifiedFilesByRun(ctx, walkRun)
-	if err != nil {
-		t.Fatalf("CountModifiedFilesByRun: %v", err)
-	}
-	if got != 1 {
-		t.Fatalf("modified = %d, want 1 (only a.txt; c.txt is an addition)", got)
-	}
-
-	// A clean run (no modifications) returns zero.
-	cleanRun, _ := s.BeginIndexRun(ctx, vID, false)
-	got, err = s.CountModifiedFilesByRun(ctx, cleanRun)
-	if err != nil {
-		t.Fatalf("CountModifiedFilesByRun clean: %v", err)
-	}
-	if got != 0 {
-		t.Fatalf("clean modified = %d, want 0", got)
+	if got, err := s.CountDamagedFilesByRun(ctx, makeRun(t, s, vID)); err != nil || got != 0 {
+		t.Errorf("damaged in a clean run = %d, %v, want 0", got, err)
 	}
 }
 

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 )
 
@@ -19,16 +20,27 @@ func (s *Store) SupersedeLivePath(ctx context.Context, volumeID, runID int64, re
 	if err := requireRunNotEndedTx(ctx, tx, runID); err != nil {
 		return err
 	}
-	folderPath, name := splitFilePath(relPath)
-	folderID, err := getOrCreateFolderTx(ctx, tx, volumeID, folderPath)
-	if err != nil {
+	if err := supersedePathTx(ctx, tx, volumeID, runID, relPath); err != nil {
 		return err
+	}
+	return tx.Commit()
+}
+
+func supersedePathTx(ctx context.Context, tx *sql.Tx, volumeID, runID int64, relPath string) error {
+	folderPath, name := splitFilePath(relPath)
+	var folderID int64
+	err := tx.QueryRowContext(ctx, `
+		SELECT fo.id FROM files f JOIN folders fo ON fo.id = f.folder_id
+		WHERE fo.volume_id = ? AND fo.path = ? AND f.name = ? AND f.status != 'superseded'`,
+		volumeID, folderPath, name).Scan(&folderID)
+	if IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("look up the live row of %q: %w", relPath, err)
 	}
 	if err := supersedeLiveRow(ctx, tx, folderID, name, runID); err != nil {
 		return err
 	}
-	if err := forgetFolderHashesTx(ctx, tx, folderID); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return forgetFolderHashesTx(ctx, tx, folderID)
 }
