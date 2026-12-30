@@ -30,7 +30,10 @@ received it can't come back from there: the restore names it as failed and ends
 Paths after the volume name narrow the restore to the files at those paths and
 every file below a named folder. They are relative to the volume, as for
 [`offload`](/squirrel/guides/offloading/), and `.` names the whole folder. No
-other file of the folder is read or changed. The rest is as for the whole folder,
+other file of the folder is read or changed. A folder that still holds files
+needs [`--in-place`](#restoring-in-place), also to bring back one file. What the
+restore replaces there is kept in the folder, under
+`.squirrel-restore-history/run-<id>/`. The rest is as for the whole folder,
 except:
 
 - A deleted file comes back when you name the file itself, also after an index

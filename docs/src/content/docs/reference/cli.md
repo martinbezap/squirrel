@@ -859,7 +859,8 @@ squirrel restore --whole-computer --from <destination>
 
 Without a path it brings back every path the index records as `present` or
 `offloaded`. With paths it brings back [only those files and
-folders](/squirrel/guides/restore/#single-files-and-folders). A file indexed as
+folders](/squirrel/guides/restore/#single-files-and-folders). A folder that still
+holds files needs `--in-place`, also to bring back one file. A file indexed as
 `missing` comes back when its own path is named, and a path with no file to
 restore writes nothing. See [Restoring](/squirrel/guides/restore/).
 A [missing or empty folder](/squirrel/guides/restore/#a-missing-or-empty-folder)

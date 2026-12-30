@@ -22,6 +22,10 @@ const restoreHelp = `  squirrel restore photos 2024/cat.jpg                    o
   squirrel restore photos                                 a folder
   squirrel restore --whole-computer --from storagebox     a new computer: first the index, then every folder, then the connection to the other machines
 
+A folder that still holds files needs --in-place, also to bring back one file.
+What a restore replaces there is kept in the folder, under
+.squirrel-restore-history/run-<id>/.
+
 A folder or a file comes back to the path the config gives the folder, or with
 --to into another directory, where no file is replaced. It comes from the
 folder's only sync_to entry, or from the destination or machine --from names.
