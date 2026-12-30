@@ -108,7 +108,8 @@ func runDeleteThrough(cmd *cobra.Command, s *store.Store, cfg *config.Config, pa
 	rep, err := sync.Delete(cmd.Context(), s, pairs, paths, opts)
 	out := cmd.OutOrStdout()
 	for _, synced := range rep.Syncs {
-		printSyncReport(out, synced, nil, false)
+		printSyncWarnings(out, synced)
+		printSyncFindings(out, synced)
 	}
 	printDeletedThrough(out, pairs[0].Volume.Name, rep, dryRun)
 	if err != nil {

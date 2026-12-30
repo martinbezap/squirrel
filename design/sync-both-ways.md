@@ -1,7 +1,7 @@
 # Sync in both directions
 
-Status: steps 1 to 4 of section 10 are built, with the documentation of each. This
-document is what the build follows.
+Status: steps 1 to 4 of section 10 are built, with the documentation of each, and
+pieces 1, 2 and 4 of section 15.8. This document is what the build follows.
 
 Several machines edit the same folder and sync through a hub. Each machine gets
 every file, every edit and every deletion. No version is lost. `offload` stays

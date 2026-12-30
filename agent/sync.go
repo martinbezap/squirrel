@@ -407,7 +407,7 @@ func (r *peerSyncRouter) requireMode(ctx context.Context, vol *config.Volume) (i
 	}
 	return http.StatusConflict, fmt.Errorf("%s has no mode for %s. Add `mode = %q` (a file stays until `squirrel delete`) "+
 		"or `mode = %q` (edits and deletions travel) under `[volumes.%[2]s]` in `%[5]s` on %[1]s. Its agent reads the line "+
-		"without a restart. Nothing was sent or fetched", self.Name, vol.Name, pathselect.ModeArchive, pathselect.ModeMutable,
+		"within a minute, without a restart. Nothing was sent or fetched", self.Name, vol.Name, pathselect.ModeArchive, pathselect.ModeMutable,
 		r.srv.live.Get().Path)
 }
 

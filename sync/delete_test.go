@@ -78,8 +78,8 @@ func TestDeleteOnALaptopLeavesWhatTheHubDoesNotHaveInThisVersion(t *testing.T) {
 		t.Errorf("deleted %q and missed %q, want nothing deleted", res.Deleted, res.Missed)
 	}
 	requireLeft(t, res, "cat.jpg", "not the listed one")
-	requireLeft(t, res, "plan.txt", "has changed since")
-	requireLeft(t, res, "new.jpg", "never synced")
+	requireLeft(t, res, "plan.txt", "had changed since")
+	requireLeft(t, res, "new.jpg", "never been synced")
 	laptop.requireFiles(t, before)
 	if got := f.hub.files(t)["cat.jpg"]; got != "a cat" {
 		t.Errorf("the hub has %q at cat.jpg, want it unchanged", got)
@@ -128,8 +128,8 @@ func TestDeleteOnALaptopChangesNothingWithoutTheHub(t *testing.T) {
 
 	res, err := laptop.delete(t, Options{}, "plan.txt")
 
-	if err == nil || len(res.Deleted) != 0 {
-		t.Errorf("deleted %q with error %v, want an error alone", res.Deleted, err)
+	if err == nil || len(res.Deleted)+len(res.Left) != 0 {
+		t.Errorf("deleted %q and left %v with error %v, want an error alone", res.Deleted, res.Left, err)
 	}
 	f.intercept = nil
 	laptop.syncs(t)

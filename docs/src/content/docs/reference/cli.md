@@ -762,8 +762,8 @@ changed since. A folder that this leaves empty goes too.
 
 On a machine that syncs the volume to a hub, such as a laptop, the command goes
 through the hub. It syncs the folder, the hub moves the named files to its
-history, and a second sync removes them here; both syncs report as
-[`squirrel sync`](#squirrel-sync) does. It names a file that this machine has
+history, and a second sync removes them here. What both syncs find besides is
+printed as [`squirrel sync`](#squirrel-sync) does. It names a file that this machine has
 indexed, also one that is gone from the disk. A file stays, with the reason, when
 it was never synced to the hub, has changed since, or is offloaded here. Without
 the hub nothing changes. A delete that is cut after the hub has deleted ends with
@@ -787,7 +787,7 @@ They are kept in the history of the folder, /srv/pictures/.squirrel-history. To 
 
 The next sync of each machine then brings the file again.
 
-On a laptop, after the lines of the two syncs:
+On a laptop:
 
 ```
 deleted  cat.jpg

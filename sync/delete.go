@@ -53,6 +53,9 @@ func Delete(ctx context.Context, s *store.Store, pairs []Pair, paths []string, o
 	}
 	named := opts.deletes
 	reached, err := res.syncTo(ctx, s, pairs, opts)
+	if len(reached) == 0 && !res.anySent(named) {
+		return res, err
+	}
 	if !opts.DryRun && res.anySent(named) {
 		opts.Delete = nil
 		_, again := res.syncTo(ctx, s, reached, opts)
@@ -178,9 +181,9 @@ func (d *nodeSyncDriver) judgeNamed(file store.AgreedFile) (send bool, why strin
 	case row.Status == store.StatusOffloaded:
 		why = "it is offloaded here: run `squirrel delete` on " + d.node.Name
 	case agreed.Blake3 == nil || agreed.Deleted:
-		why = "it was never synced with " + d.node.Name
+		why = "it had never been synced with " + d.node.Name
 	case !bytes.Equal(agreed.Blake3, row.Blake3) || !bytes.Equal(file.Blake3, row.Blake3):
-		why = "it has changed since it was last synced with " + d.node.Name
+		why = "it had changed since the last sync with " + d.node.Name
 	case row.Status == store.StatusPresent && !HoldsContent(d.localPath(file.Path), row.SizeBytes, row.Blake3):
 		why = "the file here is not the listed one any more: " + index
 	case row.Status == store.StatusMissing && d.standsAt(file.Path):
