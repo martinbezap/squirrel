@@ -174,6 +174,32 @@ func TestAProgramWritesIntoAReplacedFile(t *testing.T) {
 	requireEverywhere(t, want, f.hub, laptop, desktop)
 }
 
+// TestALateVersionAfterTheNameTookTheOldContentAgain: nothing says any more what
+// the first sync set aside, and the history's own listing does.
+func TestALateVersionAfterTheNameTookTheOldContentAgain(t *testing.T) {
+	_, laptop, desktop := pair(t)
+	laptop.vol.KeepReplacedFor = time.Hour
+	open := laptop.opens(t, "plan.txt")
+	desktop.write(t, "plan.txt", "an edit")
+	desktop.syncs(t)
+	first := laptop.syncs(t)
+	desktop.write(t, "plan.txt", "plan")
+	desktop.syncs(t)
+	laptop.syncs(t)
+	open.appends(t, ", late")
+	laptop.index(t)
+
+	back := laptop.after(t, 2*time.Hour)
+
+	if !slices.Equal(back.Fetch.Returned, []string{ownName("plan", "laptop")}) {
+		t.Fatalf("returned = %q, warnings = %q", back.Fetch.Returned, back.Warnings)
+	}
+	laptop.requireContent(t, ownName("plan", "laptop"), "plan, late")
+	if _, err := os.Lstat(laptop.path(historyPath(first, "plan.txt"))); err == nil {
+		t.Error("the late version is in the history still")
+	}
+}
+
 // TestAProgramWritesIntoADeletedFile: the file is back at its name, in the folders
 // which had gone with it, and every machine gets it again.
 func TestAProgramWritesIntoADeletedFile(t *testing.T) {

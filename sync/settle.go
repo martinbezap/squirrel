@@ -121,7 +121,9 @@ func (d *nodeSyncDriver) settle(row store.FileRow, run int64, rel string) error 
 }
 
 // writtenLate reports whether the file of row has other content than the version
-// which run took out of the index at rel. Without a record of one it says no.
+// which run took out of the index at rel. Without a record of that, as where the
+// path has had the version again since, it compares with the content that the
+// history listed first.
 func (d *nodeSyncDriver) writtenLate(row store.FileRow, run int64, rel string) (bool, error) {
 	versions, err := d.store.ListHistoryByPath(d.ctx, d.volID, rel)
 	if err != nil {
@@ -137,7 +139,14 @@ func (d *nodeSyncDriver) writtenLate(row store.FileRow, run int64, rel string) (
 		}
 		tookOut = true
 	}
-	return tookOut, nil
+	if tookOut {
+		return true, nil
+	}
+	listed, err := d.store.ListHistoryByPath(d.ctx, d.volID, row.Path)
+	if err != nil || len(listed) == 0 {
+		return false, err
+	}
+	return !bytes.Equal(listed[0].Blake3, row.Blake3), nil
 }
 
 // holdingWaiting takes the folder lock and lets leave take the file of row from
@@ -200,6 +209,18 @@ func (d *nodeSyncDriver) bringBack(aside string, run int64, rel string) error {
 	return nil
 }
 
+// dayOfRun is when run began, and now for one which an index made anew lacks.
+func (d *nodeSyncDriver) dayOfRun(run int64) (time.Time, error) {
+	began, err := d.store.GetRun(d.ctx, run)
+	if store.IsNotFound(err) {
+		return settleNow(), nil
+	}
+	if err != nil {
+		return time.Time{}, fmt.Errorf("look up run %d: %w", run, err)
+	}
+	return time.Unix(0, began.StartedAtNs), nil
+}
+
 // maxLateNames bounds the search for a free name, which a file in place of a
 // folder above it would never end.
 const maxLateNames = 100
@@ -211,11 +232,10 @@ func (d *nodeSyncDriver) placeForLate(run int64, rel string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	setAside, err := d.store.GetRun(d.ctx, run)
+	day, err := d.dayOfRun(run)
 	if err != nil {
-		return "", fmt.Errorf("look up run %d: %w", run, err)
+		return "", err
 	}
-	day := time.Unix(0, setAside.StartedAtNs)
 	names := newFolderNames(d.vol.Path)
 	dir, name := path.Split(rel)
 	to := rel
