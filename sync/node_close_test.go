@@ -44,7 +44,7 @@ func TestNodeSyncRefusedCloseFailsTheRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if run.Status != store.RunStatusFailed || rep.Verification.Verified() {
-		t.Fatalf("run status = %q, verified = %v, want a failed and unverified run", run.Status, rep.Verification.Verified())
+	if run.Status != store.RunStatusFailed {
+		t.Fatalf("run status = %q, want a failed run", run.Status)
 	}
 }

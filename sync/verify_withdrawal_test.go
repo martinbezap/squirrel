@@ -39,7 +39,7 @@ func verifyAcrossWithdrawal(t *testing.T, s *store.Store, dest *config.Destinati
 	if rep.Unchecked != 1 || !rep.Clean() || rep.AlarmKept == "" || rep.AlarmCleared {
 		t.Errorf("report = %+v, want one unchecked, nothing found and the alarm kept", rep)
 	}
-	for _, c := range volumeComponents(t, s, "pics", dest.Name) {
+	for _, c := range volumeComponents(t, s, dest.Name) {
 		if c.VerifyMethod != store.VerifyMethodPresenceSize {
 			t.Errorf("evidence = %+v, want it to stay demoted", c)
 		}

@@ -86,7 +86,7 @@ like other old versions. Something else holds a file when one of these is true:
 - a file on this machine has the same content, and is still on disk with the size
   and modification time the index recorded;
 - another configured destination has a verified record of it that `offload`
-  would accept: never a kopia repository or an sftp mirror, and for an
+  would accept: never an sftp mirror, and for an
   encrypted copy only while the key file and the last kit check hold every key
   it needs. When keys are why a copy doesn't count, the reset says so and what
   to do.
@@ -103,11 +103,9 @@ refusing, the offloaded files that this destination has no record of and no othe
 destination is proven to hold, such as those recorded under the name it had
 before a rename. It changes nothing for them.
 
-A kopia repository and a mirror written by an
-[older version](/squirrel/guides/upgrading/) keep no record per file. There,
-every offloaded file of a folder pushed to the destination may be on it, so the
-reset refuses over those too. `squirrel restore` can't read kopia:
-[bring those back with kopia](/squirrel/layouts/kopia/#bringing-files-back).
+A mirror written by an [older version](/squirrel/guides/upgrading/) keeps no
+record per file. There, every offloaded file of a folder pushed to the
+destination may be on it, so the reset refuses over those too.
 
 To keep the files, run `squirrel index` on the volume first, so that the restore
 doesn't replace a file edited since the last index. Then restore them, index
@@ -127,7 +125,7 @@ restore before a reset, are in
 
 :::note[Stop the agent first]
 A running agent may start a sync at any moment. On a mirror the reset refuses
-until that sync has ended. On a packed destination or a kopia repository the
+until that sync has ended. On a packed destination the
 reset goes through beside it. Nothing is lost — a re-upload is idempotent — but
 pausing the agent keeps the audit trail legible.
 :::
@@ -391,7 +389,7 @@ every volume is restored, renew them:
 |---|---|
 | a machine under `[nodes]` | `squirrel restore <folder> --from <name> --in-place`, `squirrel index <folder>`, then `squirrel sync --to <name>` |
 | a packed destination or a local mirror | `squirrel verify <name>`, then `squirrel sync --to <name>` |
-| a kopia repository or an sftp mirror | nothing: neither [proves a file](/squirrel/guides/verification/#when-nothing-verified-proves-a-file) |
+| an sftp mirror | nothing: it [proves no file](/squirrel/guides/verification/#when-nothing-verified-proves-a-file) |
 
 `status` also stays amber until a `squirrel verify <name>` has finished for each
 destination the installed index had a push to and records a copy on, sftp

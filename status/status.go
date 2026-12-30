@@ -455,9 +455,7 @@ type FleetPlace struct {
 	// when no exchange has ever landed.
 	LastChangeAgo *time.Duration
 	// LastVerifiedAgo is, on a destination `verify` runs on, the age of the
-	// last successful check. On a kopia repository, which checks
-	// itself on every push, it is the age of the *oldest* verification among
-	// the place's durability components. Nil on a machine and a relayed
+	// last successful check. Nil on a machine and a relayed
 	// destination, and where there is no such check.
 	LastVerifiedAgo *time.Duration
 	// NeverVerified is set on a destination `verify` runs on that has no

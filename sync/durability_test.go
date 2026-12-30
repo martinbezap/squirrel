@@ -111,7 +111,7 @@ func TestPullDurabilityMergesFreshness(t *testing.T) {
 		t.Fatalf("seed local freshness floor: %v", err)
 	}
 
-	if _, err := PullDurability(ctx, f.initStore, f.initVol, f.node, false); err != nil {
+	if _, err := PullDurability(ctx, f.initStore, f.initVol, f.node); err != nil {
 		t.Fatalf("PullDurability: %v", err)
 	}
 
@@ -146,7 +146,7 @@ func TestPullDurabilityCopiesComponents(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateVolume on initiator: %v", err)
 	}
-	rep, err := PullDurability(ctx, f.initStore, f.initVol, f.node, false)
+	rep, err := PullDurability(ctx, f.initStore, f.initVol, f.node)
 	if err != nil {
 		t.Fatalf("PullDurability: %v", err)
 	}
@@ -192,7 +192,7 @@ func TestPullDurabilityTagsSourcePeer(t *testing.T) {
 		t.Fatalf("seed local verified component: %v", err)
 	}
 
-	if _, err := PullDurability(ctx, f.initStore, f.initVol, f.node, false); err != nil {
+	if _, err := PullDurability(ctx, f.initStore, f.initVol, f.node); err != nil {
 		t.Fatalf("PullDurability: %v", err)
 	}
 
@@ -257,7 +257,7 @@ func TestPullDurabilityRelaysVerifiedAt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateVolume on initiator: %v", err)
 	}
-	if _, err := PullDurability(ctx, f.initStore, f.initVol, f.node, false); err != nil {
+	if _, err := PullDurability(ctx, f.initStore, f.initVol, f.node); err != nil {
 		t.Fatalf("PullDurability: %v", err)
 	}
 
@@ -297,7 +297,7 @@ func TestPullDurabilityStoresEveryReportedDestination(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateVolume on initiator: %v", err)
 	}
-	rep, err := PullDurability(ctx, f.initStore, f.initVol, f.node, false)
+	rep, err := PullDurability(ctx, f.initStore, f.initVol, f.node)
 	if err != nil {
 		t.Fatalf("PullDurability: %v", err)
 	}
@@ -356,7 +356,7 @@ func TestPullDurabilityRefusesRewind(t *testing.T) {
 		t.Fatalf("seed an earlier pull: %v", err)
 	}
 
-	rep, err := PullDurability(ctx, f.initStore, f.initVol, f.node, false)
+	rep, err := PullDurability(ctx, f.initStore, f.initVol, f.node)
 	if err != nil {
 		t.Fatalf("PullDurability: %v", err)
 	}
@@ -374,18 +374,6 @@ func TestPullDurabilityRefusesRewind(t *testing.T) {
 	if got.OriginRunID != 9 {
 		t.Fatalf("offsite-b component = %d after refused rewind, want 9", got.OriginRunID)
 	}
-
-	rep, err = PullDurability(ctx, f.initStore, f.initVol, f.node, true)
-	if err != nil {
-		t.Fatalf("PullDurability allowRewind: %v", err)
-	}
-	if rep.Applied != 2 || len(rep.Rewinds) != 0 {
-		t.Fatalf("override report = %+v, want applied=2 no rewinds", rep)
-	}
-	got, _ = f.initStore.GetDestinationRunID(ctx, v.ID, "offsite-b", origin.ID)
-	if got.OriginRunID != 5 {
-		t.Fatalf("offsite-b component = %d after override, want 5", got.OriginRunID)
-	}
 }
 
 // TestPullDurabilityRequiresLocalVolume: the pull lands rows under a
@@ -395,7 +383,7 @@ func TestPullDurabilityRequiresLocalVolume(t *testing.T) {
 	f := setupNodeFixture(t)
 	seedReceiverDurability(t, f, map[string]int64{"offsite-a": 12})
 
-	_, err := PullDurability(context.Background(), f.initStore, f.initVol, f.node, false)
+	_, err := PullDurability(context.Background(), f.initStore, f.initVol, f.node)
 	if err == nil || !strings.Contains(err.Error(), "no local index row") {
 		t.Fatalf("err = %v, want the no-local-index-row guard", err)
 	}
@@ -458,7 +446,7 @@ func TestPullDurabilityCapsOriginNodeCreation(t *testing.T) {
 	if _, err := f.initStore.CreateVolume(ctx, f.initVol.Name, f.initVol.Path); err != nil {
 		t.Fatalf("CreateVolume on initiator: %v", err)
 	}
-	_, err = PullDurability(ctx, f.initStore, f.initVol, f.node, false)
+	_, err = PullDurability(ctx, f.initStore, f.initVol, f.node)
 	if err == nil || !strings.Contains(err.Error(), "distinct origin nodes") {
 		t.Fatalf("PullDurability = %v, want the origin-node cap refusal", err)
 	}
@@ -485,7 +473,7 @@ func TestPullDurabilityLeavesOwnEvidenceAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := PullDurability(ctx, f.initStore, f.initVol, f.node, false); err != nil {
+	if _, err := PullDurability(ctx, f.initStore, f.initVol, f.node); err != nil {
 		t.Fatalf("PullDurability: %v", err)
 	}
 	for dest, want := range map[string]int{"offsite-a": 0, "offsite-b": 1} {

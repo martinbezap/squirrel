@@ -134,17 +134,10 @@ func TestStatusAfterWholeRestoreAsksNoVerifyOfANewDestination(t *testing.T) {
 	m.checkNotChecked(t, "backup")
 }
 
-// TestStatusAfterWholeRestoreAsksOnlyWhatVerifyCanCheck: verify reaches neither a
-// kopia repository nor another machine, so no line asks for one.
+// TestStatusAfterWholeRestoreAsksOnlyWhatVerifyCanCheck: verify can't reach another
+// machine here, so no line asks for one.
 func TestStatusAfterWholeRestoreAsksOnlyWhatVerifyCanCheck(t *testing.T) {
 	m := newMachineWithOther(t, "packed", otherPeer, `["backup"]`)
-	fakeKopia(t)
-	body, err := os.ReadFile(m.cfgPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeTestFile(t, m.cfgPath, strings.Replace(string(body), `sync_to = ["other",`, `sync_to = ["other", "vault",`, 1)+
-		"\n[destinations.vault]\ntype = \"kopia\"\nroot = \""+filepath.Join(m.root, "repo")+"\"\npassword = \"throwaway\"\n")
 	m.indexAndSync(t, "--init")
 	m.lose(t)
 	runCLI(t, m.wholeRestoreArgs()...)
@@ -152,10 +145,8 @@ func TestStatusAfterWholeRestoreAsksOnlyWhatVerifyCanCheck(t *testing.T) {
 	m.checkNotChecked(t, "backup")
 	runCLI(t, m.args("verify", "backup")...)
 	out := m.checkNotChecked(t)
-	for _, command := range []string{"verify other", "verify vault"} {
-		if strings.Contains(out, command) {
-			t.Errorf("status names %q:\n%s", command, out)
-		}
+	if strings.Contains(out, "verify other") {
+		t.Errorf("status names `verify other`:\n%s", out)
 	}
 }
 

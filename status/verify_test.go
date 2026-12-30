@@ -98,7 +98,6 @@ func TestBuildVerifyFailure(t *testing.T) {
 func TestBuildVerifyFailureNeedsAVerifiableDestination(t *testing.T) {
 	cases := map[string]*config.Destination{
 		"not in the config": nil,
-		"kopia":             {Name: "dest", Type: "kopia"},
 	}
 	for name, destination := range cases {
 		t.Run(name, func(t *testing.T) {

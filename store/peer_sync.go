@@ -51,21 +51,6 @@ func (e *WatermarkRewindError) Error() string {
 
 func (e *WatermarkRewindError) Unwrap() error { return ErrWatermarkRewind }
 
-// PeerSyncStateHistory is one row of the insert-only
-// peer_sync_state_history log: a single watermark advance recorded for a
-// (volume, peer) pair. LastSharedRunID is nullable for the same reason
-// it is on PeerSyncState (first contact carries no shared run id). AtNs
-// is the insertion timestamp, distinct from LastSyncedAtNs so rows
-// written in the same tick still order by id.
-type PeerSyncStateHistory struct {
-	ID              int64
-	VolumeID        int64
-	PeerNodeID      int64
-	LastSharedRunID sql.NullInt64
-	LastSyncedAtNs  int64
-	AtNs            int64
-}
-
 // GetPeerSyncState returns the watermark for one (volume, peer)
 // pair, or sql.ErrNoRows on first contact. The zero LastSharedRunID
 // (NULL) signals "no prior sync"; the planner treats that the same
@@ -192,32 +177,4 @@ func guardWatermarkMonotonicTx(ctx context.Context, tx *sql.Tx, volumeID, peerNo
 		}
 	}
 	return nil
-}
-
-// ListPeerSyncStateHistory returns every peer_sync_state_history row for
-// the (volume, peer) pair, oldest first (ascending id, which is
-// insertion order). Provided so the `squirrel peer-sync history` CLI can
-// read the watermark transition log without reaching into the table
-// directly; an empty slice means no recorded advances.
-func (s *Store) ListPeerSyncStateHistory(ctx context.Context, volumeID, peerNodeID int64) ([]PeerSyncStateHistory, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, volume_id, peer_node_id, last_shared_run_id, last_synced_at, at_ns
-		FROM peer_sync_state_history
-		WHERE volume_id = ? AND peer_node_id = ?
-		ORDER BY id
-	`, volumeID, peerNodeID)
-	if err != nil {
-		return nil, fmt.Errorf("list peer_sync_state_history: %w", err)
-	}
-	defer rows.Close()
-	var out []PeerSyncStateHistory
-	for rows.Next() {
-		var h PeerSyncStateHistory
-		if err := rows.Scan(&h.ID, &h.VolumeID, &h.PeerNodeID,
-			&h.LastSharedRunID, &h.LastSyncedAtNs, &h.AtNs); err != nil {
-			return nil, fmt.Errorf("scan peer_sync_state_history row: %w", err)
-		}
-		out = append(out, h)
-	}
-	return out, rows.Err()
 }

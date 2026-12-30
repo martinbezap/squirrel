@@ -16,7 +16,7 @@ import (
 // overall ceiling so a host with many destinations can't run one transfer
 // per destination simultaneously and thrash its uplink and CPU. Four
 // covers the reference household — a NAS pushing photos/docs/media to
-// cloudbox + s3archive + kopia-mirror + htpc — without a LAN pair ever
+// cloudbox + s3archive + a USB disk + htpc — without a LAN pair ever
 // queueing behind a slow offsite, while still bounding a pathological
 // config.
 const defaultMaxParallelSyncs = 4

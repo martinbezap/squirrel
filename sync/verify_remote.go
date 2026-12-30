@@ -167,9 +167,6 @@ func (r RemoteVerifyReport) failures() int {
 // proof from what it read earlier, which would undo what a later read found.
 func VerifyRemote(ctx context.Context, s *store.Store, dest *config.Destination) (RemoteVerifyReport, error) {
 	rep := RemoteVerifyReport{Destination: dest.Name}
-	if !dest.Verifiable() {
-		return rep, fmt.Errorf("destination %q is a kopia repository, which squirrel keeps no records of to re-check: kopia verifies it on every sync", dest.Name)
-	}
 	lock, err := s.LockVerify(dest.Name)
 	if err != nil {
 		return rep, err

@@ -51,7 +51,6 @@ export default defineConfig({
           items: [
             { label: "Mirror (default)", link: "/layouts/mirror/" },
             { label: "Packed", link: "/layouts/packed/" },
-            { label: "Kopia", link: "/layouts/kopia/" },
             { label: "Encryption", link: "/layouts/encrypted/" },
           ],
         },
@@ -65,8 +64,6 @@ export default defineConfig({
             { label: "Restoring", link: "/guides/restore/" },
             { label: "Disaster runbooks", link: "/guides/disasters/" },
             { label: "Upgrading", link: "/guides/upgrading/" },
-            { label: "Hooks", link: "/guides/hooks/" },
-            { label: "Auditing for drift", link: "/guides/auditing/" },
             { label: "Peer sync", link: "/guides/peer-sync/" },
             { label: "The agent", link: "/guides/agent/" },
             { label: "Terminal UI", link: "/guides/tui/" },

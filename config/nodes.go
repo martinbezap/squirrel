@@ -40,8 +40,7 @@ type Node struct {
 	DedupStrategy string
 	// PullDurabilityEvery is the agent-scheduler cadence for pulling this
 	// peer's destination durability vectors — the same metadata-only merge
-	// that `squirrel peer-sync pull-durability` runs and that rides along
-	// after a successful node sync. Giving evidence freshness its own clock
+	// that rides along after a successful node sync. Giving evidence freshness its own clock
 	// lets a receive-only node (one this machine never initiates a sync to)
 	// keep its offload-gate evidence fresh with zero typed commands. Zero
 	// means "no scheduled pull". The pull never rewinds a watermark — the

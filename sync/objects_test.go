@@ -73,8 +73,8 @@ func TestObjectPushHappyPath(t *testing.T) {
 	f.index(t)
 	rep := f.mustPush(t)
 
-	if rep.Verification.Verified() || rep.Verification.Method != VerifyMethodPresenceSize {
-		t.Fatalf("Verification = %+v, want unverified %q", rep.Verification, VerifyMethodPresenceSize)
+	if rep.Verification.Method != VerifyMethodPresenceSize {
+		t.Fatalf("Verification = %+v, want %q", rep.Verification, VerifyMethodPresenceSize)
 	}
 	if rep.Verification.Files != 2 || rep.Transfer.Transferred != 2 || rep.Transfer.Checked != 0 || rep.Fingerprints != 2 {
 		t.Fatalf("counts = files=%d transferred=%d checked=%d fingerprints=%d, want 2/2/0/2",
@@ -332,7 +332,7 @@ func TestContentPushCrossVolumeDedup(t *testing.T) {
 	if err := volmark.Write(f.atDestination("docs"), volmark.Marker{Volume: "docs"}); err != nil {
 		t.Fatal(err)
 	}
-	rep, err := RunPair(context.Background(), f.store, nil, Pair{Volume: docs, Destination: f.pair.Destination}, Options{})
+	rep, err := RunPair(context.Background(), f.store, Pair{Volume: docs, Destination: f.pair.Destination}, Options{})
 	if err != nil {
 		t.Fatalf("docs push: %v", err)
 	}

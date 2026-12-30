@@ -81,7 +81,7 @@ func TestMirrorRefusalNamesAWayOutBesideRecordedUploads(t *testing.T) {
 			if _, err := index.Index(t.Context(), f.store, docs.Path, index.Options{Name: docs.Name}); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := RunPair(t.Context(), f.store, nil, Pair{Volume: docs, Destination: f.pair.Destination}, Options{Init: true}); err != nil {
+			if _, err := RunPair(t.Context(), f.store, Pair{Volume: docs, Destination: f.pair.Destination}, Options{Init: true}); err != nil {
 				t.Fatal(err)
 			}
 			f.write(t, "a.txt", "alpha")

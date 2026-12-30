@@ -397,7 +397,7 @@ func TestVerifyMirrorRenewsNoEvidenceWhileACopyStaysLost(t *testing.T) {
 	f.mustPush(t)
 	wantMethod := func(method string) {
 		t.Helper()
-		if comps := volumeComponents(t, f.store, "pics", "usb"); len(comps) != 1 || comps[0].VerifyMethod != method {
+		if comps := volumeComponents(t, f.store, "usb"); len(comps) != 1 || comps[0].VerifyMethod != method {
 			t.Fatalf("vector = %+v, want %s", comps, method)
 		}
 	}

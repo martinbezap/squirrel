@@ -1190,12 +1190,12 @@ func TestCollectIndexEntriesSkipsReservedDirs(t *testing.T) {
 	}
 }
 
-// TestBeginPendingWarningsSurfaceAuditDrift drives the issue #17
-// acceptance path: the receiver runs an audit against an out-of-band
+// TestBeginPendingWarningsSurfaceDrift drives the issue #17
+// acceptance path: the receiver reads every file after an out-of-band
 // file modification, then a subsequent /v1/sync/begin returns a
 // PendingWarnings line. Exercised via the nodeClient directly so the
 // agent→syncproto→client→Report propagation is pinned on its own.
-func TestBeginPendingWarningsSurfaceAuditDrift(t *testing.T) {
+func TestBeginPendingWarningsSurfaceDrift(t *testing.T) {
 	f := setupNodeFixture(t)
 	ctx := context.Background()
 
@@ -1227,23 +1227,22 @@ func TestBeginPendingWarningsSurfaceAuditDrift(t *testing.T) {
 		t.Fatalf("UpsertPeerSyncState: %v", err)
 	}
 
-	// Drift: the file is modified out-of-band on disk, then an audit
-	// catches it. The audit's index.Index call supersedes the prior
+	// Drift: the file is modified out-of-band on disk, then a full index
+	// catches it. The index.Index call supersedes the prior
 	// row and inserts a new present row, counted as 1 modified.
 	if err := os.WriteFile(filepath.Join(f.recvVol.Path, "doc.md"), []byte("drifted"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	rep, err := index.Index(ctx, f.recvStore, f.recvVol.Path, index.Options{
 		Name: f.recvVol.Name,
-		Kind: store.RunKindAudit,
 	})
 	if err != nil {
-		t.Fatalf("receiver audit: %v", err)
+		t.Fatalf("receiver index: %v", err)
 	}
 	if rep.Modified != 1 {
-		t.Fatalf("audit modified count = %d, want 1", rep.Modified)
+		t.Fatalf("modified count = %d, want 1", rep.Modified)
 	}
-	auditRunID := rep.RunID
+	indexRunID := rep.RunID
 
 	// New /begin call surfaces the drift via PendingWarnings.
 	client := newNodeClient(f.node)
@@ -1264,7 +1263,7 @@ func TestBeginPendingWarningsSurfaceAuditDrift(t *testing.T) {
 	if len(resp.PendingWarnings) == 0 {
 		t.Fatalf("PendingWarnings empty; want one line for the drifted doc.md")
 	}
-	wantSubstr := fmt.Sprintf("audit run %d on volume %s", auditRunID, f.recvVol.Name)
+	wantSubstr := fmt.Sprintf("index run %d on volume %s", indexRunID, f.recvVol.Name)
 	if !strings.Contains(resp.PendingWarnings[0], wantSubstr) {
 		t.Fatalf("PendingWarnings[0] = %q, want substring %q", resp.PendingWarnings[0], wantSubstr)
 	}
@@ -1277,7 +1276,7 @@ func TestBeginPendingWarningsSurfaceAuditDrift(t *testing.T) {
 }
 
 // TestBeginPendingWarningsSurfaceMissing covers the other half of
-// drift: a file vanishes from disk between syncs, the audit marks it
+// drift: a file vanishes from disk between syncs, a full index marks it
 // missing via the schema's MarkMissing flip, and the next handshake
 // surfaces the missing count in PendingWarnings. Originally the
 // receiver only counted modifications and silently dropped pure
@@ -1302,7 +1301,7 @@ func TestBeginPendingWarningsSurfaceMissing(t *testing.T) {
 	_ = f.recvStore.FinishRun(ctx, priorRun, store.RunStatusSuccess, "", 1)
 
 	// Place the file on disk so the row's last_seen_run_id is the
-	// prior sync run, then "delete" it before the audit.
+	// prior sync run, then "delete" it before the index.
 	doc := filepath.Join(f.recvVol.Path, "gone.md")
 	if err := os.WriteFile(doc, []byte("baseline"), 0o644); err != nil {
 		t.Fatal(err)
@@ -1323,15 +1322,14 @@ func TestBeginPendingWarningsSurfaceMissing(t *testing.T) {
 
 	rep, err := index.Index(ctx, f.recvStore, f.recvVol.Path, index.Options{
 		Name: f.recvVol.Name,
-		Kind: store.RunKindAudit,
 	})
 	if err != nil {
-		t.Fatalf("receiver audit: %v", err)
+		t.Fatalf("receiver index: %v", err)
 	}
 	if rep.Missing != 1 {
-		t.Fatalf("audit missing count = %d, want 1", rep.Missing)
+		t.Fatalf("missing count = %d, want 1", rep.Missing)
 	}
-	auditRunID := rep.RunID
+	indexRunID := rep.RunID
 
 	client := newNodeClient(f.node)
 	resp, err := client.begin(ctx, syncproto.BeginRequest{
@@ -1348,7 +1346,7 @@ func TestBeginPendingWarningsSurfaceMissing(t *testing.T) {
 			Status:        store.RunStatusFailed,
 		})
 	})
-	wantSubstr := fmt.Sprintf("audit run %d on volume %s", auditRunID, f.recvVol.Name)
+	wantSubstr := fmt.Sprintf("index run %d on volume %s", indexRunID, f.recvVol.Name)
 	if len(resp.PendingWarnings) == 0 || !strings.Contains(resp.PendingWarnings[0], wantSubstr) {
 		t.Fatalf("PendingWarnings = %v, want a line for %q", resp.PendingWarnings, wantSubstr)
 	}
@@ -1357,7 +1355,7 @@ func TestBeginPendingWarningsSurfaceMissing(t *testing.T) {
 	}
 }
 
-// TestBeginPendingWarningsEmptyAfterWatermark checks that audit runs
+// TestBeginPendingWarningsEmptyAfterWatermark checks that runs
 // preceding peer_sync_state.last_synced_at are NOT replayed —
 // drift surfaced on one round shouldn't re-fire on the next. The
 // watermark advances on the receiver via UpsertPeerSyncState, which
@@ -1392,12 +1390,11 @@ func TestBeginPendingWarningsEmptyAfterWatermark(t *testing.T) {
 	}
 	if _, err := index.Index(ctx, f.recvStore, f.recvVol.Path, index.Options{
 		Name: f.recvVol.Name,
-		Kind: store.RunKindAudit,
 	}); err != nil {
-		t.Fatalf("receiver audit: %v", err)
+		t.Fatalf("receiver index: %v", err)
 	}
 
-	// Advance the watermark past the audit timestamp so the
+	// Advance the watermark past the run's timestamp so the
 	// post-watermark /begin sees no drift to surface. The audit row's
 	// started_at_ns is the truth; we use NowNs() which is >= it.
 	if err := f.recvStore.UpsertPeerSyncState(ctx, v.ID, peer.ID, 99, false); err != nil {
@@ -1420,7 +1417,7 @@ func TestBeginPendingWarningsEmptyAfterWatermark(t *testing.T) {
 		})
 	})
 	if len(resp.PendingWarnings) != 0 {
-		t.Fatalf("PendingWarnings = %v, want empty (audit predates watermark)", resp.PendingWarnings)
+		t.Fatalf("PendingWarnings = %v, want empty (the run predates the watermark)", resp.PendingWarnings)
 	}
 }
 

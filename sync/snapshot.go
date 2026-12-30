@@ -68,8 +68,7 @@ func NewSnapshotter(s *store.Store, cfg SnapshotConfig) *Snapshotter {
 
 // afterSync is the post-run hook every push calls once the run's terminal
 // state is committed. It takes a local snapshot and, with cloud
-// enabled, rides a copy along to shelf; a nil shelf (peer and kopia
-// pushes) keeps the local snapshot only.
+// enabled, rides a copy along to shelf; a nil shelf (peer pushes) keeps the local snapshot only.
 // Failures are surfaced on rep.SnapshotErr and never mutate rep.Status —
 // the snapshot is defense-in-depth, not part of the sync's success
 // contract. A nil receiver (feature disabled) is a no-op.

@@ -18,7 +18,6 @@ squirrel verify
 With no argument, `verify` covers every [packed](/squirrel/layouts/packed/)
 destination, every [mirror](/squirrel/layouts/mirror/) and every machine under
 `[nodes]` in config.
-[Kopia](/squirrel/layouts/kopia/) destinations check themselves during sync.
 
 ## One check of a destination at a time
 
@@ -348,15 +347,6 @@ copy again.
 
 See [Servers without a hash command](#servers-without-a-hash-command).
 
-### A kopia repository
-
-The refusal names the evidence `kopia-verify`, and a
-[kopia repository proves no file](/squirrel/layouts/kopia/#what-it-proves). Take
-its name out of `offload_requires`. If the name now belongs to a destination of
-another type, the old kopia record can stay in the way: add a destination with a
-new name and an empty root to `sync_to`, sync each volume there with `--init`,
-and put the new name in `offload_requires`.
-
 ## Repairing a lost object or pack
 
 Nothing sends it again by itself, because the index still records it. While an
@@ -555,7 +545,8 @@ file that only destinations were required for is not asked about.
 The machine holds a file when its index lists it and it is on the disk there with
 the recorded size and mtime, at its path or moved to another one of the folder.
 The content is not read, so damage that keeps size and mtime shows once a
-[deep audit](/squirrel/guides/auditing/) on that machine has found it. Where
+[full index](/squirrel/guides/indexing/#reading-every-file-on-a-schedule) on that
+machine has found it. Where
 another machine edits an offloaded file, or a file and a folder take each other's
 place, the machine moves the old version under `.squirrel-history/`, or as a
 conflict under `.squirrel-conflicts/`, and still holds it there. Where that move

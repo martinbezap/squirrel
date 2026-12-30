@@ -93,7 +93,7 @@ func (s IndexSnapshot) Age(now time.Time) (time.Duration, bool) {
 // error — a destination that has simply never carried a given volume is a
 // normal answer to "what do you have", not a failure.
 func DiscoverIndexSnapshots(ctx context.Context, dest *config.Destination, volumes []string) ([]IndexSnapshot, error) {
-	tr, naming, err := openForSnapshots(ctx, dest, volumes...)
+	tr, naming, err := openReadOnly(ctx, dest, volumes...)
 	if err != nil {
 		return nil, err
 	}
@@ -110,15 +110,6 @@ func DiscoverIndexSnapshots(ctx context.Context, dest *config.Destination, volum
 	}
 	sortSnapshots(out)
 	return out, nil
-}
-
-// openForSnapshots opens a destination to read its index snapshots. A kopia
-// repository holds none.
-func openForSnapshots(ctx context.Context, dest *config.Destination, volumes ...string) (transport, namer, error) {
-	if dest.Type == "kopia" {
-		return nil, namer{}, fmt.Errorf("destination %q is a kopia repository, which holds no index snapshots — recover from a local or sftp destination", dest.Name)
-	}
-	return openReadOnly(ctx, dest, volumes...)
 }
 
 // sortSnapshots orders newest first, then by volume, then by name. Names
@@ -175,7 +166,7 @@ func FetchIndexSnapshot(ctx context.Context, dest *config.Destination, snap Inde
 }
 
 func fetchSnapshot(ctx context.Context, dest *config.Destination, snap IndexSnapshot, localPath string) error {
-	tr, names, err := openForSnapshots(ctx, dest, snap.Volume)
+	tr, names, err := openReadOnly(ctx, dest, snap.Volume)
 	if err != nil {
 		return err
 	}
@@ -221,7 +212,7 @@ func noKeyOpens(err error) bool {
 // KeyFileOpensSnapshot reports whether a key in the key file opens snap,
 // reading its header alone.
 func KeyFileOpensSnapshot(ctx context.Context, dest *config.Destination, snap IndexSnapshot) (bool, error) {
-	tr, names, err := openForSnapshots(ctx, dest, snap.Volume)
+	tr, names, err := openReadOnly(ctx, dest, snap.Volume)
 	if err != nil {
 		return false, err
 	}

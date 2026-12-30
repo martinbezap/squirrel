@@ -157,8 +157,8 @@ type nodeSyncDriver struct {
 	// durabilityAdvance is the present-set origin maxima captured before
 	// the transfer. phaseClose advances the peer's durability vector to
 	// exactly this snapshot, so a row committed between enumeration and
-	// close is never claimed durable — matching the mirror, packed, and
-	// kopia handlers.
+	// close is never claimed durable — matching the mirror and packed
+	// handlers.
 	durabilityAdvance []store.OriginComponent
 }
 
@@ -855,11 +855,10 @@ func (d *nodeSyncDriver) phaseClose() error {
 
 // pullPeerDurability fetches the peer's destination vectors and merges
 // them into the local store. Failures and refused rewinds surface as report
-// warnings rather than failing the run: the sync itself succeeded, and the pull
-// can be retried any time via the standalone `peer-sync pull-durability`
-// command.
+// warnings rather than failing the run: the sync itself succeeded, and the next
+// pull tries again.
 func (d *nodeSyncDriver) pullPeerDurability() {
-	rep, err := pullDurability(d.ctx, d.store, d.client, d.vol.Name, d.volID, d.node.Name, false)
+	rep, err := pullDurability(d.ctx, d.store, d.client, d.vol.Name, d.volID, d.node.Name)
 	d.report.DurabilityPull = rep
 	if err != nil {
 		d.report.Warnings = append(d.report.Warnings,

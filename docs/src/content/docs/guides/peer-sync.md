@@ -197,49 +197,26 @@ A `squirrel sync` that was killed also leaves its run `running` on the sender,
 which refuses a new sync until that run is ended: by the sender's agent at its
 next start, or by `squirrel runs fail` there.
 
-## Watermark history
+## What the other machine holds
 
-```sh
-squirrel peer-sync history <volume> <peer>
-```
-
-Lists the **watermark transition log** for a `(volume, peer)` pair — the record
-of how the last-shared-run watermark advanced over time. Output is oldest-first,
-with columns `AT` and `LAST_SHARED_RUN_ID`. Both arguments are required; `<peer>`
-is a node name.
-
-## Pull durability
-
-```sh
-squirrel peer-sync pull-durability <volume> <peer>
-```
-
-Fetches a peer's destination **durability vectors** for a volume into the local
-index, for every destination the peer reports except one that has this machine's
-own name. This is how [`squirrel status`](/squirrel/reference/cli/#squirrel-status)
-shows what a destination only the peer pushes to holds. It frees nothing:
-[offload](/squirrel/guides/offloading/#only-this-machines-own-proof-counts)
+This machine asks a node what its destinations hold for a folder, after each sync
+to that node. This is how [`squirrel status`](/squirrel/reference/cli/#squirrel-status)
+shows what a destination only the other machine pushes to holds. It frees
+nothing: [offload](/squirrel/guides/offloading/#only-this-machines-own-proof-counts)
 counts what this machine recorded itself.
 
-A component this machine recorded itself stays as it is, whatever the peer
-reports. For a target this machine has a completed whole-volume sync to, a pull
-takes no vector component at all.
+Give it [its own cadence](/squirrel/guides/agent/) with `pull_durability_every`
+rather than relying on syncs. A receive-only node never initiates a sync, and any
+node stops asking when nothing changes.
 
-| Flag | Default | Meaning |
-|---|---|---|
-| `--allow-rewind` | off | Accept peer components below what an earlier pull recorded (a recovery override). |
-
-By default a pull never lowers a component an earlier pull recorded.
-`--allow-rewind` overrides that for recovery scenarios where the local index is
-known to be ahead of reality.
-
-A pull records the peer's own verification instant, capped at now, so `status`
-shows no fresher evidence than the peer holds.
-
-Give the pull [its own cadence](/squirrel/guides/agent/) with
-`pull_durability_every` rather than relying on it riding along with a sync. A
-receive-only node never initiates a sync, and any node stops refreshing when
-nothing changes.
+The answer covers every destination the node reports except one that has this
+machine's own name. A component this machine recorded itself stays as it is,
+whatever the node reports, and for a target this machine has a completed
+whole-volume sync to, no vector component is taken at all. A component is never
+lowered either: where the node reports less than it did before, the recorded one
+stays and the agent's run reads `partial`. What is recorded carries the node's
+own verification instant, capped at now, so `status` shows no fresher evidence
+than the node holds.
 
 ## A file and a folder of the same name
 

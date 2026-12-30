@@ -1,10 +1,10 @@
 ---
 title: Destinations & secrets
-description: Declare local, sftp and kopia destinations, check sftp host keys, and resolve secrets from environment variables.
+description: Declare local and sftp destinations, check sftp host keys, and resolve secrets from environment variables.
 ---
 
-A **destination** is a named place that volumes sync to: a directory, an SFTP
-server or a kopia repository. Every destination is declared in config and
+A **destination** is a named place that volumes sync to: a directory or an SFTP
+server. Every destination is declared in config and
 referenced by name from a volume's `sync_to` list.
 
 ```toml
@@ -54,7 +54,6 @@ by destination name: an old name pointed at a new folder keeps its records, and
 |---|---|---|
 | `local` | A directory: a second disk, a mounted share | Requires a `.squirrel-volume` marker (see [first use](/squirrel/guides/syncing/#first-use-and-the-squirrel-volume-marker)). |
 | `sftp` | A directory on an SFTP server | The server's host key must be pinned. Needs `encrypted`. |
-| `kopia` | A local [kopia repository](/squirrel/layouts/kopia/) | Written by the `kopia` binary, encrypted by kopia. |
 
 squirrel writes `local` and `sftp` destinations itself. Cloud object storage
 (`s3`, `b2`, `gcs`) is not supported yet: those types are refused until squirrel
@@ -129,7 +128,6 @@ destination can use the packed layout instead. See:
 
 - [Mirror (default)](/squirrel/layouts/mirror/)
 - [Packed](/squirrel/layouts/packed/)
-- [Kopia](/squirrel/layouts/kopia/)
 
 ## Upgrading an older config
 

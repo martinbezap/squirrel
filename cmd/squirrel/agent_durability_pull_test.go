@@ -6,7 +6,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/mbertschler/squirrel/agent"
@@ -16,7 +15,7 @@ import (
 
 // pullDurabilityFixture wires an in-process receiver agent (own store,
 // seeded destination vector) and an initiator config whose [nodes.nas]
-// block dials the httptest URL, so the CLI command runs end-to-end
+// block dials the httptest URL, so the agent's pull runs end-to-end
 // without a network listener.
 type pullDurabilityFixture struct {
 	configPath string
@@ -85,23 +84,26 @@ auth     = { bearer = "test-token" }
 	return pullDurabilityFixture{configPath: configPath, dbPath: dbPath, recvStore: recvStore}
 }
 
-// TestCLIPeerSyncPullDurability drives the standalone pull end-to-end:
-// the peer's component lands in the local destination_run_ids and the
-// summary line reports it. A locally higher component then makes the
-// re-pull fail with a rewind refusal, and --allow-rewind accepts it.
-func TestCLIPeerSyncPullDurability(t *testing.T) {
+// TestAgentDurabilityPull: the peer's component lands in the local
+// destination_run_ids, and a locally higher one stays as it is, which the pull
+// records as partial.
+func TestAgentDurabilityPull(t *testing.T) {
 	f := newPullDurabilityFixture(t)
 	ctx := context.Background()
 	runCLI(t, "--config", f.configPath, "index", "pics")
-
-	out := runCLI(t, "--config", f.configPath, "peer-sync", "pull-durability", "pics", "nas")
-	if !strings.Contains(out, "fetched=1 applied=1") {
-		t.Fatalf("output = %q, want fetched=1 applied=1", out)
+	cfg, err := config.Load(f.configPath)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
 	}
-
 	s, err := store.Open(f.dbPath)
 	if err != nil {
 		t.Fatalf("open local store: %v", err)
+	}
+	defer s.Close()
+	pull := buildSchedulerDurabilityPuller(config.NewLive(cfg), s)
+
+	if rep := pull(ctx, cfg.Volumes["pics"], "nas"); rep.Status != store.RunStatusSuccess || rep.Fetched != 1 || rep.Applied != 1 {
+		t.Fatalf("pull = %+v, want success with one component", rep)
 	}
 	v, err := s.GetVolumeByName(ctx, "pics")
 	if err != nil {
@@ -111,48 +113,18 @@ func TestCLIPeerSyncPullDurability(t *testing.T) {
 	if err != nil {
 		t.Fatalf("local origin row for nas: %v", err)
 	}
+	if err := s.UpsertDestinationRunIDPulled(ctx, v.ID, "offsite-a", origin.ID, 20, "", origin.ID, 0, false); err != nil {
+		t.Fatalf("raise local floor: %v", err)
+	}
+
+	if rep := pull(ctx, cfg.Volumes["pics"], "nas"); rep.Status != store.RunStatusPartial || rep.Rewinds != 1 {
+		t.Fatalf("pull over a higher floor = %+v, want partial with one rewind", rep)
+	}
 	got, err := s.GetDestinationRunID(ctx, v.ID, "offsite-a", origin.ID)
 	if err != nil {
 		t.Fatalf("GetDestinationRunID: %v", err)
 	}
-	if got.OriginRunID != 12 {
-		t.Fatalf("offsite-a component = %d, want 12", got.OriginRunID)
-	}
-	// Raise the local floor above the peer's value, then close so the
-	// CLI invocations below see the row (the store serialises on one
-	// connection).
-	if err := s.UpsertDestinationRunIDPulled(ctx, v.ID, "offsite-a", origin.ID, 20, "", origin.ID, 0, false); err != nil {
-		t.Fatalf("raise local floor: %v", err)
-	}
-	if err := s.Close(); err != nil {
-		t.Fatalf("close local store: %v", err)
-	}
-
-	out, err = runCLIExpectErr(t, "--config", f.configPath, "peer-sync", "pull-durability", "pics", "nas")
-	if !strings.Contains(err.Error(), "--allow-rewind") {
-		t.Fatalf("err = %v, want a pointer at --allow-rewind", err)
-	}
-	if !strings.Contains(out, "refused rewind") {
-		t.Fatalf("output = %q, want a refused-rewind line", out)
-	}
-
-	out = runCLI(t, "--config", f.configPath, "peer-sync", "pull-durability", "pics", "nas", "--allow-rewind")
-	if !strings.Contains(out, "fetched=1 applied=1") {
-		t.Fatalf("override output = %q, want fetched=1 applied=1", out)
-	}
-}
-
-// TestCLIPeerSyncPullDurabilityUnknownNames: unknown volume and node
-// names fail fast with the same diagnostics the sync pairing uses.
-func TestCLIPeerSyncPullDurabilityUnknownNames(t *testing.T) {
-	f := newPullDurabilityFixture(t)
-
-	_, err := runCLIExpectErr(t, "--config", f.configPath, "peer-sync", "pull-durability", "ghost", "nas")
-	if !strings.Contains(err.Error(), `unknown volume "ghost"`) {
-		t.Fatalf("err = %v, want unknown volume", err)
-	}
-	_, err = runCLIExpectErr(t, "--config", f.configPath, "peer-sync", "pull-durability", "pics", "ghost")
-	if !strings.Contains(err.Error(), `unknown node "ghost"`) {
-		t.Fatalf("err = %v, want unknown node", err)
+	if got.OriginRunID != 20 {
+		t.Fatalf("offsite-a component = %d, want 20", got.OriginRunID)
 	}
 }

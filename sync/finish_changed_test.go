@@ -70,11 +70,10 @@ func TestFinishRunRecordsTransferredAsChanged(t *testing.T) {
 	}
 }
 
-// TestFinishHandlerRunLeavesKopiaChangedUnknown pins the honest gap: a
-// kopia snapshot reports its whole tree and no changed count, so its run
-// records changed_count NULL rather than a fabricated zero — and keeps the
-// conservative file_count rendering instead of folding away.
-func TestFinishHandlerRunLeavesKopiaChangedUnknown(t *testing.T) {
+// TestFinishHandlerRunLeavesAnUncountedRunVisible: a push with no changed
+// count records changed_count NULL rather than a fabricated zero, and keeps
+// the conservative file_count rendering instead of folding away.
+func TestFinishHandlerRunLeavesAnUncountedRunVisible(t *testing.T) {
 	s, volID := finishTestStore(t)
 	ctx := context.Background()
 	runID, err := s.BeginRun(ctx, store.RunKindSync, volID, "vault")
@@ -85,7 +84,7 @@ func TestFinishHandlerRunLeavesKopiaChangedUnknown(t *testing.T) {
 	rep := &Report{
 		RunID:        runID,
 		Status:       store.RunStatusSuccess,
-		Verification: VerifyResult{Method: VerifyMethodKopia, Files: 42},
+		Verification: VerifyResult{Method: VerifyMethodPresenceSize, Files: 42},
 	}
 	finishHandlerRun(ctx, s, rep, nil)
 	if rep.FinishErr != nil {
@@ -96,7 +95,7 @@ func TestFinishHandlerRunLeavesKopiaChangedUnknown(t *testing.T) {
 		t.Fatalf("GetRun: %v", err)
 	}
 	if run.ChangedCount.Valid {
-		t.Errorf("changed_count = %+v, want NULL for a kopia snapshot", run.ChangedCount)
+		t.Errorf("changed_count = %+v, want NULL for a push that counted none", run.ChangedCount)
 	}
 	if run.NoOp() {
 		t.Error("a run with no changed count must stay visible, not fold on a guess")

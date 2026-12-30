@@ -15,6 +15,10 @@ import (
 	"github.com/mbertschler/squirrel/store"
 )
 
+// testStallTimeout ends a test's hung call. It bounds the push's other calls
+// too, and on a busy machine an ordinary one can take well over 50ms.
+const testStallTimeout = 2 * time.Second
+
 // cancelAt cancels the push at its first call named at that comes after the run
 // began, and holds that call while held is open.
 type cancelAt struct {
@@ -104,7 +108,7 @@ func TestCancelledMirrorPushEndsAborted(t *testing.T) {
 
 func TestCancelledPackedPushEndsAborted(t *testing.T) {
 	v := setupTwoVolumes(t, config.LayoutPacked)
-	h, err := HandlerFor(v.store, nil, Pair{Volume: v.vols["pics"], Destination: v.dest})
+	h, err := HandlerFor(v.store, Pair{Volume: v.vols["pics"], Destination: v.dest})
 	if err != nil {
 		t.Fatalf("HandlerFor: %v", err)
 	}
@@ -116,43 +120,6 @@ func TestCancelledPackedPushEndsAborted(t *testing.T) {
 	}
 	wantAborted(t, v.store, rep, err)
 	v.mustPush(t, "pics")
-}
-
-func TestCancelledKopiaPushEndsAborted(t *testing.T) {
-	shim := filepath.Dir(installFakeKopia(t))
-	if err := os.Rename(filepath.Join(shim, "kopia"), filepath.Join(shim, "kopia.real")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(shim, "kopia"), []byte(`#!/bin/sh
-if [ "$1 $2" = "snapshot create" ] && [ -n "$KOPIA_FAKE_HANG" ]; then
-  : > "$KOPIA_FAKE_HANG"
-  exec sleep 60
-fi
-exec "$(dirname "$0")/kopia.real" "$@"
-`), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	started := filepath.Join(t.TempDir(), "started")
-	t.Setenv("KOPIA_FAKE_HANG", started)
-	f := setupKopiaFixture(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go func() {
-		for ctx.Err() == nil {
-			if _, err := os.Stat(started); err == nil {
-				cancel()
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-	}()
-
-	rep, err := RunPair(ctx, f.store, f.tools, f.pair, Options{})
-
-	wantAborted(t, f.store, rep, err)
-	t.Setenv("KOPIA_FAKE_HANG", "")
-	if rep, err := RunPair(context.Background(), f.store, f.tools, f.pair, Options{}); err != nil || rep.Status != store.RunStatusSuccess {
-		t.Fatalf("next push: status=%q err=%v", rep.Status, err)
-	}
 }
 
 func TestCancelledNodePushEndsAborted(t *testing.T) {
@@ -228,7 +195,7 @@ func TestCancelledPushStaysRunningWhileAGivenUpCallCanStillWrite(t *testing.T) {
 	f.write(t, "a.txt", "alpha")
 	f.index(t)
 	h := f.handler(t)
-	h.stallTimeout = 50 * time.Millisecond
+	h.stallTimeout = testStallTimeout
 	held := make(chan struct{})
 	t.Cleanup(func() {
 		close(held)

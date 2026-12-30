@@ -247,7 +247,7 @@ func TestConfigChangesClassifiesEveryKey(t *testing.T) {
 			Volumes:  map[string]*config.Volume{"pics": {Name: "pics", Path: "/pics"}},
 			Backups:  config.DefaultBackups(),
 			Agent: &config.Agent{
-				Listen: ":8443", Token: "tok", ScanStrategy: config.ScanStrategyShallow,
+				Listen: ":8443", Token: "tok",
 			},
 		}
 	}
@@ -281,12 +281,10 @@ func TestConfigChangesClassifiesEveryKey(t *testing.T) {
 		{"token", func(c *config.Config) { c.Agent.Token = "rotated" }, nil, []string{keyAgentToken}},
 		{"peers", func(c *config.Config) { c.Agent.PeerTokens = map[string]string{"secret": "nas"} },
 			nil, []string{keyAgentPeers}},
-		{"scan interval", func(c *config.Config) { c.Agent.ScanInterval = time.Hour },
-			nil, []string{keyAgentScanEvery}},
-		{"scan strategy", func(c *config.Config) { c.Agent.ScanStrategy = config.ScanStrategyDeep },
-			nil, []string{keyAgentScanPolicy}},
+		{"full index", func(c *config.Config) { c.Agent.FullIndexEvery = time.Hour },
+			[]string{keyAgentFullIndex}, nil},
 		{"agent block removed", func(c *config.Config) { c.Agent = nil },
-			nil, []string{keyAgentListen, keyAgentToken, keyAgentScanPolicy}},
+			nil, []string{keyAgentListen, keyAgentToken}},
 		{"both halves", func(c *config.Config) {
 			c.Volumes["docs"] = &config.Volume{Name: "docs"}
 			c.Agent.Token = "rotated"

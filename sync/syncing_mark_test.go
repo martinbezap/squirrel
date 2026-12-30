@@ -17,9 +17,10 @@ func TestRunPairMarksThatASyncWorks(t *testing.T) {
 	f.index(t)
 
 	idleDuringThePush := true
-	rep, err := RunPair(context.Background(), f.store, nil, f.pair, Options{OnRunID: func(int64) {
+	rep, err := RunPair(context.Background(), f.store, f.pair, Options{OnRunID: func(int64) {
 		idleDuringThePush = f.store.NoSyncWorks()
 	}})
+
 	if err != nil || rep.Status != store.RunStatusSuccess {
 		t.Fatalf("push = %q, %v", rep.Status, err)
 	}

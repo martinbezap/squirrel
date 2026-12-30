@@ -23,8 +23,7 @@ volume names are keyed hashes, which show neither a path nor a content hash. The
 destination holds no key.
 
 `encrypted` is required on `sftp`. On `local` it is optional and defaults to
-`false`. A [mirror](/squirrel/layouts/mirror/) can't be encrypted. On `kopia`
-the key is refused, because kopia encrypts its repository itself.
+`false`. A [mirror](/squirrel/layouts/mirror/) can't be encrypted.
 
 ## What the destination still shows
 
@@ -248,9 +247,3 @@ for map in $(ls "$root/packs" | grep '^map-' | sort -t - -k 2 -n); do
   age -d -i key.txt "$root/packs/$map"
 done
 ```
-
-## Kopia
-
-A [kopia destination](/squirrel/layouts/kopia/) is an encrypted repository on a
-local path, protected by the password you give it. Keep that password safe:
-without it the repository can't be read.

@@ -32,18 +32,12 @@ func TestVerifyMirrorWithNothingRecorded(t *testing.T) {
 	}
 }
 
-// TestVerifyTargetNamesRefusesKopia: squirrel keeps no records of what kopia
-// stored, so naming a kopia repository is refused, and a config holding only
-// such repositories has no verify targets.
-func TestVerifyTargetNamesRefusesKopia(t *testing.T) {
-	cfg := &config.Config{Path: "squirrel.toml", Destinations: map[string]*config.Destination{
-		"vault": {Name: "vault", Type: "kopia"},
-	}}
-	if _, err := verifyTargetNames(cfg, "vault"); err == nil || !strings.Contains(err.Error(), "kopia repository") {
-		t.Fatalf("err = %v, want a kopia refusal", err)
-	}
-	if _, err := verifyTargetNames(cfg, ""); err == nil || !strings.Contains(err.Error(), "no verifiable destinations") {
-		t.Fatalf("err = %v, want no-destinations refusal", err)
+// TestVerifyTargetNamesRefusesAnEmptyConfig: a config with no destination and
+// no machine has no verify targets.
+func TestVerifyTargetNamesRefusesAnEmptyConfig(t *testing.T) {
+	cfg := &config.Config{Path: "squirrel.toml"}
+	if _, err := verifyTargetNames(cfg, ""); err == nil || !strings.Contains(err.Error(), "no destinations") {
+		t.Fatalf("err = %v, want a no-destinations refusal", err)
 	}
 }
 

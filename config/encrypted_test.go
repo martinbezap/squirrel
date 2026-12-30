@@ -9,7 +9,6 @@ import (
 const (
 	encryptedSFTP  = "type = \"sftp\"\nhost = \"h\"\nuser = \"u\"\nroot = \"/data\"\n"
 	encryptedLocal = "type = \"local\"\nroot = \"/mnt/usb\"\n"
-	encryptedKopia = "type = \"kopia\"\nroot = \"/repo\"\npassword = \"pw\"\n"
 	packedLayout   = "layout = \"packed\"\n"
 )
 
@@ -52,11 +51,10 @@ func TestLoadGivesAClearDestinationNoKeyFile(t *testing.T) {
 // may, and false loads on both layouts.
 func TestLoadEncryptedFalse(t *testing.T) {
 	for name, body := range map[string]string{
-		"sftp mirror":       encryptedSFTP + "encrypted = false\n",
-		"sftp packed":       encryptedSFTP + packedLayout + "encrypted = false\n",
-		"local left out":    encryptedLocal,
-		"local false":       encryptedLocal + "encrypted = false\n",
-		"kopia without key": encryptedKopia,
+		"sftp mirror":    encryptedSFTP + "encrypted = false\n",
+		"sftp packed":    encryptedSFTP + packedLayout + "encrypted = false\n",
+		"local left out": encryptedLocal,
+		"local false":    encryptedLocal + "encrypted = false\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := loadOneDestination(t, body); err != nil {
@@ -66,8 +64,8 @@ func TestLoadEncryptedFalse(t *testing.T) {
 	}
 }
 
-// TestLoadRefusesEncrypted: the key is required on sftp on every layout and
-// refused on kopia, and true is refused on a layout that cannot be encrypted.
+// TestLoadRefusesEncrypted: the key is required on sftp on every layout, and
+// true is refused on a layout that cannot be encrypted.
 func TestLoadRefusesEncrypted(t *testing.T) {
 	for name, tc := range map[string]struct {
 		body string
@@ -75,7 +73,6 @@ func TestLoadRefusesEncrypted(t *testing.T) {
 	}{
 		"sftp mirror without the key": {encryptedSFTP, []string{"encrypted is required"}},
 		"sftp packed without the key": {encryptedSFTP + packedLayout, []string{"encrypted is required"}},
-		"kopia":                       {encryptedKopia + "encrypted = false\n", []string{"encrypted does not apply"}},
 		"not a boolean":               {encryptedLocal + "encrypted = \"false\"\n", []string{"true or false"}},
 		"true on an sftp mirror":      {encryptedSFTP + "encrypted = true\n", []string{`needs layout = "packed"`, `"mirror" layout cannot be encrypted`}},
 		"true on a local mirror":      {encryptedLocal + "encrypted = true\n", []string{`needs layout = "packed"`, `"mirror" layout cannot be encrypted`}},
@@ -123,7 +120,6 @@ func TestLoadRefusesCryptBeforeAnythingElse(t *testing.T) {
 		"sftp with encrypted":    encryptedSFTP + "encrypted = false\n",
 		"sftp asking to encrypt": encryptedSFTP + "encrypted = true\n",
 		"local":                  encryptedLocal,
-		"kopia":                  encryptedKopia,
 		"s3":                     "type = \"s3\"\nbucket = \"b\"\nroot = \"/\"\n",
 		"content-addressed":      encryptedSFTP + "layout = \"content-addressed\"\n",
 		"no type":                "root = \"/data\"\n",

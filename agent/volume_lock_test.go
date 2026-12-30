@@ -15,8 +15,8 @@ import (
 	"github.com/mbertschler/squirrel/syncproto"
 )
 
-func (f *preStageFixture) index(kind string) error {
-	_, err := index.Index(context.Background(), f.store, f.vol.Path, index.Options{Name: f.vol.Name, Kind: kind})
+func (f *preStageFixture) index() error {
+	_, err := index.Index(context.Background(), f.store, f.vol.Path, index.Options{Name: f.vol.Name})
 	return err
 }
 
@@ -29,7 +29,7 @@ func (f *preStageFixture) runCount(t *testing.T) int {
 	return len(runs)
 }
 
-// TestAnIndexIsRefusedWhileASyncIsReceived pins that an index or audit started
+// TestAnIndexIsRefusedWhileASyncIsReceived pins that an index started
 // by hand, which shares only the database and the folder with the agent, records
 // nothing during a received sync and names the run that holds the folder.
 func TestAnIndexIsRefusedWhileASyncIsReceived(t *testing.T) {
@@ -41,12 +41,10 @@ func TestAnIndexIsRefusedWhileASyncIsReceived(t *testing.T) {
 	}
 	before := f.runCount(t)
 
-	for _, kind := range []string{store.RunKindIndex, store.RunKindAudit} {
-		err := f.index(kind)
-		want := fmt.Sprintf("`squirrel runs fail %d`", taken)
-		if !errors.Is(err, store.ErrVolumeLocked) || !strings.Contains(err.Error(), "another machine") || !strings.Contains(err.Error(), want) {
-			t.Errorf("%s = %v, want a refusal naming %s", kind, err, want)
-		}
+	err := f.index()
+	want := fmt.Sprintf("`squirrel runs fail %d`", taken)
+	if !errors.Is(err, store.ErrVolumeLocked) || !strings.Contains(err.Error(), "another machine") || !strings.Contains(err.Error(), want) {
+		t.Errorf("index = %v, want a refusal naming %s", err, want)
 	}
 	if _, err := index.Index(context.Background(), f.store, f.vol.Path, index.Options{Name: f.vol.Name, DryRun: true}); err != nil {
 		t.Errorf("dry run = %v, want it to read beside the sync", err)
@@ -56,7 +54,7 @@ func TestAnIndexIsRefusedWhileASyncIsReceived(t *testing.T) {
 	}
 
 	f.closeFailed(t, taken)
-	if err := f.index(store.RunKindIndex); err != nil {
+	if err := f.index(); err != nil {
 		t.Errorf("index after the sync = %v", err)
 	}
 }

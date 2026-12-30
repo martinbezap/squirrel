@@ -15,7 +15,6 @@ machines are five processes on loopback ports.
 | cloudbox (an SFTP storage box that also runs `sha256sum`) | OpenSSH `sshd`, run by the current user on `127.0.0.1:2222`, serving a folder ([recipe](#cloudbox-an-sshd-of-your-own)) | A real SFTP server with a real host key, so the `known_hosts_file` UX is exercised too |
 | s3archive | none until squirrel has its own cloud transport | — |
 | the household's password manager | a copy of `nas/key.txt` kept outside `nas/`, deleted with the testbed | The key and its kit are throwaway |
-| kopia-mirror | `kopia` binary + a repo directory | Same as production: squirrel drives the CLI |
 | usb disk | a plain directory; "unplugging" = renaming it. On macOS, an exFAT disk image (`hdiutil create -fs ExFAT -type SPARSE`, attached with `-mountpoint`) is closer: it folds case and gets macOS's `._` companion files; "unplugging" = `hdiutil detach` | `local` destination + marker semantics don't care about hardware |
 
 Deliberately not simulated: Synology/QNAP packaging (below squirrel) and real
@@ -145,15 +144,6 @@ Stop the servers when done:
 kill $(cat $C/sshd.pid) $(cat $C/sshd-nohash.pid)
 ```
 
-## Binaries via mise
-
-kopia installs like the repo's own tools in `mise.toml`, from the mise registry:
-
-```toml
-[tools]
-kopia = "latest"
-```
-
 ## Layout on disk
 
 Everything under a git-ignored `.testbed/` at the repo root:
@@ -165,7 +155,6 @@ Everything under a git-ignored `.testbed/` at the repo root:
   homepc/   config.toml  index.db  volumes/{photos,docs}/  usb/
   htpc/     config.toml  index.db  volumes/{media,photos}/
   cloudbox/ data/  nohash/         # sftp roots, beside the servers' keys and configs
-  kopia/    repo/
   certs/    …                      # self-signed per agent + pinned fingerprints
 ```
 
@@ -178,7 +167,7 @@ only needs metadata realism).
 ## Time compression
 
 Reference cadences are hours; the testbed cannot wait. Same config
-keys, smaller values: `sync_every = "30s"`, `scan_interval = "2m"`,
+keys, smaller values: `sync_every = "30s"`, `full_index_every = "2m"`,
 `offload_max_evidence_age = "5m"`. Everything accepts a
 `time.Duration`, so nothing needs code changes — and if a cadence
 turns out to have an undocumented floor, that's a finding.

@@ -17,7 +17,7 @@ import (
 
 // newSplitMachine indexes and syncs a machine whose photos go to "backup" and
 // whose docs go only to "other", a destination of the given layout, with a
-// volume that syncs nowhere and one that syncs only to a kopia repository.
+// volume that syncs nowhere.
 // The docs are pushed, then the photos, then the docs again with a new file and
 // an edited one, so the index on "backup" knows an older state of the docs than
 // "other" holds.
@@ -30,9 +30,7 @@ func newSplitMachine(t *testing.T, layout string) lostMachine {
 	}
 	config := strings.Replace(string(body), "sync_to = [\"backup\"]\noffload_requires = [\"backup\"]", "sync_to = [\"other\"]", 1)
 	config += "\n[destinations.other]\ntype = \"local\"\nroot = \"" + m.otherDest() + "\"\nlayout = \"" + layout + "\"\n" +
-		"\n[destinations.vault]\ntype = \"kopia\"\nroot = \"" + filepath.Join(m.root, "repo") + "\"\npassword = \"throwaway\"\n" +
-		"\n[volumes.scratch]\npath = \"" + m.path("scratch") + "\"\n" +
-		"\n[volumes.snapshots]\npath = \"" + m.path("snapshots") + "\"\nsync_to = [\"vault\"]\n"
+		"\n[volumes.scratch]\npath = \"" + m.path("scratch") + "\"\n"
 	writeTestFile(t, m.cfgPath, config)
 	if err := os.MkdirAll(m.otherDest(), 0o755); err != nil {
 		t.Fatal(err)
@@ -101,8 +99,7 @@ func TestWholeRestoreNamesTheVolumesItLeavesOut(t *testing.T) {
 				checkLeftOut(t, plan, out,
 					"Run these right after this restore, before you index, sync or offload anything. Each `restore --whole-computer` replaces the index:",
 					"docs: run `squirrel restore --whole-computer --from other --execute`",
-					"scratch: it syncs nowhere",
-					"snapshots: it syncs to vault")
+					"scratch: it syncs nowhere")
 
 				then := runCLI(t, m.args("restore", "--whole-computer", "--from", "other", "--execute", "--yes")...)
 

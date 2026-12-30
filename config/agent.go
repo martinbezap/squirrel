@@ -6,12 +6,6 @@ import (
 	"time"
 )
 
-// Scan strategy constants for Agent.ScanStrategy.
-const (
-	ScanStrategyShallow = "shallow"
-	ScanStrategyDeep    = "deep"
-)
-
 // Agent is the resolved `[agent]` block. It is nil on Config when the
 // block is absent; the agent subcommand errors with a config-pointer if
 // callers try to start without it.
@@ -42,16 +36,10 @@ type Agent struct {
 	// identity (#110a). Empty (the default) keeps the single shared Token
 	// as the only credential, authenticating every caller identically.
 	PeerTokens map[string]string
-	// ScanInterval is the period between drift-detection passes the
-	// agent runs over its hosted volumes (#17). Zero (the default,
-	// when the TOML key is absent) disables the scheduler — the
-	// agent then only re-hashes during peer syncs.
-	ScanInterval time.Duration
-	// ScanStrategy picks the per-tick rehash policy:
-	// ScanStrategyShallow (default) skips files whose (size, mtime)
-	// match the stored row; ScanStrategyDeep re-hashes everything
-	// unconditionally — the bit-rot-detection schedule.
-	ScanStrategy string
+	// FullIndexEvery is how often the agent indexes each volume reading every
+	// file in full, which finds files a disk damaged. Zero (the default) is
+	// never: the agent's indexing then trusts size and mtime.
+	FullIndexEvery time.Duration
 	// VerifyEvery is the default cadence the agent re-verifies every
 	// verifiable destination on when the destination itself
 	// declares no `verify_every` — the offsite fingerprint re-check that
@@ -73,8 +61,7 @@ type rawAgent struct {
 	DB              string   `toml:"db"`
 	TLS             *rawTLS  `toml:"tls"`
 	Auth            *rawAuth `toml:"auth"`
-	ScanInterval    string   `toml:"scan_interval"`
-	ScanStrategy    string   `toml:"scan_strategy"`
+	FullIndexEvery  string   `toml:"full_index_every"`
 	VerifyEvery     string   `toml:"verify_every"`
 	VerifyWarnAfter string   `toml:"verify_warn_after"`
 }
@@ -100,7 +87,7 @@ type rawPeerAuth struct {
 
 func resolveAgent(r *rawAgent) (*Agent, error) {
 	// An empty listen is the listener-less mode (F35): the agent runs the
-	// background schedulers (index/sync/audit cadences) without binding an
+	// background schedulers (index and sync cadences) without binding an
 	// HTTP server, for cadence-only machines that never receive peer syncs.
 	a := &Agent{Listen: r.Listen}
 	if r.DB != "" {
@@ -116,10 +103,10 @@ func resolveAgent(r *rawAgent) (*Agent, error) {
 	if err := resolveAgentAuth(r.Auth, a); err != nil {
 		return nil, err
 	}
-	if err := resolveAgentScan(r, a); err != nil {
+	var err error
+	if a.FullIndexEvery, err = parseVolumeCadence("full_index_every", r.FullIndexEvery); err != nil {
 		return nil, err
 	}
-	var err error
 	if a.VerifyEvery, err = parseVolumeCadence("verify_every", r.VerifyEvery); err != nil {
 		return nil, err
 	}
@@ -127,35 +114,6 @@ func resolveAgent(r *rawAgent) (*Agent, error) {
 		return nil, err
 	}
 	return a, nil
-}
-
-// resolveAgentScan parses the drift-detection scheduler knobs. Both
-// are optional; absent means "no scheduled audits". A scan_strategy
-// without a scan_interval is accepted as effectively dead config (the
-// strategy is ignored when interval is zero) — emitting an error
-// would force users who toggle scheduling off to also delete the
-// strategy line.
-func resolveAgentScan(r *rawAgent, a *Agent) error {
-	if r.ScanInterval != "" {
-		dur, err := time.ParseDuration(r.ScanInterval)
-		if err != nil {
-			return fmt.Errorf("scan_interval %q: %w", r.ScanInterval, err)
-		}
-		if dur < 0 {
-			return fmt.Errorf("scan_interval must not be negative, got %s", dur)
-		}
-		a.ScanInterval = dur
-	}
-	switch r.ScanStrategy {
-	case "":
-		a.ScanStrategy = ScanStrategyShallow
-	case ScanStrategyShallow, ScanStrategyDeep:
-		a.ScanStrategy = r.ScanStrategy
-	default:
-		return fmt.Errorf("scan_strategy %q is invalid (want %q or %q)",
-			r.ScanStrategy, ScanStrategyShallow, ScanStrategyDeep)
-	}
-	return nil
 }
 
 func resolveAgentTLS(r *rawTLS, a *Agent) error {

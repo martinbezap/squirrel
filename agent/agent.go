@@ -1,15 +1,12 @@
 // Package agent implements the squirrel agent: the long-running
-// process that hosts the peer-sync HTTP server and the two background
-// schedulers.
+// process that hosts the peer-sync HTTP server and the cadence scheduler.
 //
 // The HTTP surface terminates bearer-token auth and (optionally) TLS,
 // serves the /v1/health endpoint, and handles the four /v1/sync/*
-// peer-sync routes (begin, plan, verify, close). The drift-detection
-// scan loop walks every configured volume on ScanInterval and writes
-// an `audit`-kind run; the cadence scheduler (#39) fires automatic
-// index and sync runs on the per-volume sync_every / index_every
-// knobs. Both loops share the per-volume lock with the sync routes so
-// no two operations on the same volume overlap.
+// peer-sync routes (begin, plan, verify, close). The cadence scheduler
+// (#39) fires automatic index and sync runs on the per-volume sync_every
+// and index_every knobs, and full index runs on [agent] full_index_every.
+// An index run shares the per-volume lock with the sync routes.
 package agent
 
 import (
@@ -18,7 +15,6 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -26,14 +22,6 @@ import (
 
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/store"
-)
-
-// Scan strategy values for Config.ScanStrategy. Shallow uses the
-// (size, mtime) shortcut on the existing index row; Deep always
-// rehashes every file (the bit-rot-detection use case).
-const (
-	ScanStrategyShallow = "shallow"
-	ScanStrategyDeep    = "deep"
 )
 
 // SyncRunner is the function shape the cadence scheduler delegates a
@@ -80,9 +68,8 @@ type VerifyRunReport struct {
 
 // DurabilityPuller is the function shape the scheduler delegates one
 // (volume, peer) durability pull to (F33). It runs the same metadata-only
-// merge as `squirrel peer-sync pull-durability` — never rewinding a
-// watermark, because the agent does not escalate — and records a
-// kind='audit' run. Counts ride along for the finished log line.
+// merge as the post-sync pull — never rewinding a watermark — and records
+// a kind='audit' run. Counts ride along for the finished log line.
 type DurabilityPuller func(ctx context.Context, vol *config.Volume, peerName string) DurabilityPullReport
 
 // DurabilityPullReport is the DurabilityPuller result surfaced to the
@@ -129,7 +116,7 @@ type Config struct {
 	// Every consumer takes a whole snapshot from it — the peer-sync
 	// endpoints looking up the volume named in /v1/sync/begin, the
 	// durability endpoint advertising per-destination offload-gating
-	// capability (#145), the scan loop, and the cadence scheduler — so a
+	// capability (#145), and the cadence scheduler — so a
 	// swap is never half-observable.
 	//
 	// Setting it is also what enables reload (#204, F9): together with
@@ -181,22 +168,6 @@ type Config struct {
 	// time.Now; tests inject a fake clock so cadence behaviour is
 	// deterministic.
 	Now func() time.Time
-	// ScanInterval is the period between drift-detection passes over
-	// every hosted volume (#17). Zero (default) disables the
-	// scheduler; the agent then only re-hashes during peer syncs.
-	ScanInterval time.Duration
-	// ScanStrategy selects the per-tick rehash policy:
-	// ScanStrategyShallow (the default; equivalent to today's
-	// `--shallow` index) skips files whose (size, mtime) match the
-	// stored row, and ScanStrategyDeep re-hashes every file
-	// unconditionally (the bit-rot-detection use case). Empty is
-	// treated as Shallow.
-	ScanStrategy string
-	// ScanLogger receives one-line advisories from the
-	// drift-detection scheduler (one per volume per tick, plus skip
-	// notes on lock contention). Nil discards. The CLI wires this
-	// to os.Stderr; tests inject a buffer.
-	ScanLogger io.Writer
 	// Logger is the structured logger shared with future long-lived
 	// components (notably the scheduler in #39). The CLI wires this
 	// to a slog.TextHandler over stderr; nil falls back to a discard
@@ -207,9 +178,8 @@ type Config struct {
 // Server is one agent instance. It holds the HTTP handler stack and a
 // reference to the underlying store for the health endpoint's
 // schema_version field; future endpoints (plan, reconcile, ...) will use
-// the same handle. The router is kept as a field so the scan scheduler
-// (#17) can acquire the same per-volume lock the /v1/sync/* handlers
-// use, serialising audit and sync against the same volume.
+// the same handle. The router is kept as a field: it holds the per-volume lock
+// the /v1/sync/* handlers use.
 type Server struct {
 	cfg Config
 	// live is the configuration snapshot every volume-, destination-, and
@@ -296,14 +266,6 @@ func validateConfig(cfg Config) error {
 	}
 	if cfg.Version == "" {
 		return errors.New("agent: Config.Version is required")
-	}
-	if cfg.ScanInterval < 0 {
-		return errors.New("agent: Config.ScanInterval must not be negative")
-	}
-	switch cfg.ScanStrategy {
-	case "", ScanStrategyShallow, ScanStrategyDeep:
-	default:
-		return errors.New("agent: Config.ScanStrategy must be \"shallow\" or \"deep\"")
 	}
 	return nil
 }
