@@ -439,7 +439,7 @@ func (i *indexer) visit(path string, d os.DirEntry, walkErr error) error {
 // ignores reports whether the run leaves the file at rel out.
 func (i *indexer) ignores(rel string) bool {
 	_, listed := i.preloaded[rel]
-	return i.opts.Ignored.Has(rel) && !(listed && strings.HasPrefix(rel, ".squirrel-"))
+	return i.opts.Ignored.Has(rel) && (!listed || !strings.HasPrefix(rel, ".squirrel-"))
 }
 
 // retireIgnored takes the entries of ignored names out of the index, before the
