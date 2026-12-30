@@ -236,7 +236,8 @@ folder.
 
 On a laptop the command asks the hub to delete the files, and then syncs, which
 removes them there. It asks only for files that the laptop has indexed, and the hub
-deletes those which it has with the same content.
+deletes those which it has with the same content. As for a `squirrel delete` there,
+the hub has to have indexed the folder.
 
 ### A file that vanishes from the hub
 

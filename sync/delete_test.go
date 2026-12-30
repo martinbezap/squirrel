@@ -3,11 +3,13 @@ package sync
 import (
 	"context"
 	"maps"
+	"os"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/mbertschler/squirrel/syncproto"
+	"github.com/mbertschler/squirrel/volmark"
 )
 
 // asksToDelete picks the named files on the machine and has the hub of its fleet
@@ -134,6 +136,20 @@ func TestADeletionReachesTheSecondHubWithItsNextSync(t *testing.T) {
 	}
 	requireEverywhere(t, map[string]string{}, f.hub, further.hub, laptop)
 	further.hub.requireInHistory(t, "plan.txt", "plan")
+}
+
+// TestAHubRefusesToDeleteWithoutTheFoldersMarker, as `squirrel delete` there does.
+func TestAHubRefusesToDeleteWithoutTheFoldersMarker(t *testing.T) {
+	f, _, _ := archivePair(t)
+	if err := os.Remove(f.hub.path(volmark.MarkerName)); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := AskDelete(context.Background(), f.node, syncproto.DeleteRequest{Volume: "pics", Node: "laptop"}, 0)
+
+	if err == nil || !strings.Contains(err.Error(), "run `squirrel index pics` on that machine") {
+		t.Errorf("error = %v, want a refusal which names the index run", err)
+	}
 }
 
 // TestAHubRefusesToDeleteInAFolderWithoutAMode, whose sync it would refuse too.

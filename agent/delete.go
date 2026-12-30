@@ -121,7 +121,7 @@ func (r *peerSyncRouter) deleteAsked(ctx context.Context, body syncproto.DeleteR
 	s := r.srv.store
 	volume, err := indexedFolder(ctx, s, vol)
 	if err != nil {
-		return rep, http.StatusConflict, err
+		return rep, http.StatusConflict, fmt.Errorf("%w on that machine", err)
 	}
 	if !body.DryRun {
 		locks, err := lockForDelete(s, volume)

@@ -1302,10 +1302,10 @@ asks each machine the folder syncs to (`POST /v1/sync/delete`, 2.5).
    path and content of each. A present file has to hold that content on its
    disk, and a missing one has to be gone. Any other is left, as changed since
    the index run, and so is an offloaded one.
-2. The hub does what `squirrel delete` does there, under the same locks, as one
-   run whose audit entry names the calling machine. It deletes each file that
-   still has the content, as for any deletion (3.1), and answers what it
-   deleted, and what it left and why.
+2. The hub does what `squirrel delete` does there, after the same checks of its
+   folder and under the same locks, as one run whose audit entry names the
+   calling machine. It deletes each file that still has the content, as for any
+   deletion (3.1), and answers what it deleted, and what it left and why.
 3. One plain sync to a machine that deleted something removes the files on the
    laptop, as for every deletion from elsewhere (3.4).
 
@@ -1401,6 +1401,8 @@ Known limits:
   machine has it, as after an `offload`, only the hub's backups do. The index
   run on the hub says so (15.5), and a new laptop takes the edited version.
 - `delete` on a laptop says nothing until the hub has read every named file.
+- A hub that only ever received a folder has no marker in it, and refuses
+  `delete` there and from a laptop until it has indexed the folder once.
 - While a database stays open in an archive, the hub gets none of its newer
   versions, and each sync of the folder ends `partial`, which holds up
   `offload` for the folder's newer files. The guide says: close the program,
