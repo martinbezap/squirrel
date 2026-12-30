@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/deletions"
 	"github.com/mbertschler/squirrel/pathselect"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/volmark"
@@ -227,7 +228,9 @@ func Offload(ctx context.Context, s *store.Store, root string, opts Options) (re
 	if err := s.AppendRunAudit(ctx, required); err != nil {
 		return report, err
 	}
-
+	if err := deletions.MarkOffload(ctx, s, root, vol.ID, runID); err != nil {
+		return report, err
+	}
 	err = offloadFiles(ctx, a, runID, candidates, &report)
 	report.summarise(opts.Require)
 	return report, err
