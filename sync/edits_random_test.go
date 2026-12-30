@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -23,8 +24,10 @@ type play struct {
 	*fleet
 	random   *rand.Rand
 	machines []*machine
-	// written are the contents made so far.
+	// written are the contents made so far, and latest those which nobody changed,
+	// damaged or wrote again since: each has to be visible in the end.
 	written []string
+	latest  map[string]bool
 	// backups install an earlier index of a machine again.
 	backups map[*machine]func()
 	log     []string
@@ -34,7 +37,7 @@ var playedPaths = []string{"plan.txt", "trips/a.txt", "trips/b.txt"}
 
 func newPlay(t *testing.T, seed uint64) *play {
 	f := newFleet(t)
-	p := &play{fleet: f, random: rand.New(rand.NewPCG(seed, 76)), machines: []*machine{f.hub}, backups: map[*machine]func(){}}
+	p := &play{fleet: f, random: rand.New(rand.NewPCG(seed, 76)), machines: []*machine{f.hub}, backups: map[*machine]func(){}, latest: map[string]bool{}}
 	for _, name := range []string{"laptop", "desktop", "tablet"} {
 		p.machines = append(p.machines, newMachine(t, f, name))
 	}
@@ -64,6 +67,9 @@ func (p *play) edit(t *testing.T, m *machine) {
 	rel := playedPaths[p.random.IntN(len(playedPaths))]
 	what := p.random.IntN(10)
 	info, err := os.Stat(m.path(rel))
+	if before, err := os.ReadFile(m.path(rel)); err == nil {
+		delete(p.latest, string(before))
+	}
 	switch {
 	case what == 0 && err == nil && info.Size() > 0:
 		damaged := strings.Repeat("#", int(info.Size()))
@@ -75,10 +81,12 @@ func (p *play) edit(t *testing.T, m *machine) {
 	case what <= 2 && len(p.written) > 0:
 		again := p.written[p.random.IntN(len(p.written))]
 		m.write(t, rel, again)
+		delete(p.latest, again)
 		p.note("%s: %s is %s again", p.name(m), rel, again)
 	default:
 		body := fmt.Sprintf("version %d of %s%s", len(p.written)+1, rel, strings.Repeat(".", p.random.IntN(4)))
 		p.written = append(p.written, body)
+		p.latest[body] = true
 		m.write(t, rel, body)
 		p.note("%s: %s is %s", p.name(m), rel, body)
 	}
@@ -184,6 +192,12 @@ func (p *play) settle(t *testing.T) {
 			t.Errorf("%s has %q, and the hub %q", p.name(m), got, want)
 		}
 	}
+	seen := slices.Collect(maps.Values(want))
+	for body := range p.latest {
+		if !slices.Contains(seen, body) {
+			t.Errorf("%q is visible nowhere", body)
+		}
+	}
 	if t.Failed() {
 		t.Log(strings.Join(p.log, "\n"))
 	}
@@ -191,7 +205,7 @@ func (p *play) settle(t *testing.T) {
 
 // TestEditsInAnyOrder plays random edits, damage, scans, syncs and lost
 // connections. No sync loses a content, and in the end all machines hold the
-// same files.
+// same files, among them every content nobody changed since it was made.
 func TestEditsInAnyOrder(t *testing.T) {
 	for seed := range uint64(playedSeeds) {
 		t.Run(fmt.Sprint("seed ", seed), func(t *testing.T) {
