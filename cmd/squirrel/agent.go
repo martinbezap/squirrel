@@ -22,7 +22,7 @@ import (
 func newAgentCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "agent",
-		Short: "Run the squirrel agent (HTTP server + scheduled audits + cadence-driven index/sync)",
+		Short: "Run the squirrel agent (HTTP server + cadence-driven index/sync)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runAgent(cmd)
@@ -50,7 +50,7 @@ func runAgent(cmd *cobra.Command) error {
 	if err := reapOrphanedRunsAtStartup(cmd.Context(), s, logger); err != nil {
 		return err
 	}
-	srv, err := agent.New(buildAgentConfig(cmd, cfg, s, logger), s)
+	srv, err := agent.New(buildAgentConfig(cfg, s, logger), s)
 	if err != nil {
 		return err
 	}
@@ -60,7 +60,7 @@ func runAgent(cmd *cobra.Command) error {
 // buildAgentConfig assembles the agent's configuration from the loaded
 // config file, with the live holder the agent swaps reloaded config into
 // (#204).
-func buildAgentConfig(cmd *cobra.Command, cfg *config.Config, s *store.Store, logger *slog.Logger) agent.Config {
+func buildAgentConfig(cfg *config.Config, s *store.Store, logger *slog.Logger) agent.Config {
 	live := config.NewLive(cfg)
 	return agent.Config{
 		Listen:           cfg.Agent.Listen,
@@ -73,9 +73,6 @@ func buildAgentConfig(cmd *cobra.Command, cfg *config.Config, s *store.Store, lo
 		SyncRunner:       buildSchedulerSyncRunner(live, s),
 		VerifyRunner:     buildSchedulerVerifyRunner(live, s),
 		DurabilityPuller: buildSchedulerDurabilityPuller(live, s),
-		ScanInterval:     cfg.Agent.ScanInterval,
-		ScanStrategy:     cfg.Agent.ScanStrategy,
-		ScanLogger:       cmd.ErrOrStderr(),
 		Logger:           logger,
 		// The file this process parsed and the digest of its bytes: the
 		// agent re-reads the same path on a cadence, adopts what it can, and
@@ -91,11 +88,11 @@ func buildAgentConfig(cmd *cobra.Command, cfg *config.Config, s *store.Store, lo
 func serveAgent(cmd *cobra.Command, cfg *config.Config, srv *agent.Server, logger *slog.Logger) error {
 	// Listener-less mode (F35): no `listen`, so run the schedulers without an
 	// HTTP server. Refuse an agent that would do nothing at all — a
-	// scheduler-only agent with no cadences and no scan is silent
+	// scheduler-only agent with no cadences is silent
 	// degradation, not a valid config.
 	if cfg.Agent.Listen == "" {
 		if !agent.ScheduledWorkInConfig(cfg) {
-			return fmt.Errorf("listener-less agent has nothing to run: set [agent] listen to receive peer syncs, or configure a cadence (a volume's sync_every, index_every, or hook.interval, a destination's verify_every, a folder's offload_requires naming a destination or machine, a node's pull_durability_every, or [agent] scan_interval or verify_every) in %s", cfg.Path)
+			return fmt.Errorf("listener-less agent has nothing to run: set [agent] listen to receive peer syncs, or configure a cadence (a volume's sync_every or index_every, a destination's verify_every, a folder's offload_requires naming a destination or machine, a node's pull_durability_every, or [agent] full_index_every or verify_every) in %s", cfg.Path)
 		}
 		logSchedulerOnlyStartup(logger)
 		return srv.RunSchedulers(cmd.Context())

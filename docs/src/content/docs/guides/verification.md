@@ -18,7 +18,6 @@ squirrel verify
 With no argument, `verify` covers every [packed](/squirrel/layouts/packed/)
 destination, every [mirror](/squirrel/layouts/mirror/) and every machine under
 `[nodes]` in config.
-[Kopia](/squirrel/layouts/kopia/) destinations check themselves during sync.
 
 ## One check of a destination at a time
 
@@ -326,9 +325,9 @@ for a file that is on this machine. If none does, remove what stops the read
 (a permission, a cable, the disk's connection), or copy what the disk still
 returns to a place outside the volume, and leave the original where it is.
 
-### The index was recovered or restored
+### The index was restored
 
-[`squirrel recover`](/squirrel/guides/recovery/#renew-the-proof-before-you-offload)
+[`squirrel restore --whole-computer`](/squirrel/guides/disasters/#renew-the-proof-before-you-offload)
 and `squirrel db restore` stop the index they install counting what it records
 about any target, and [`status`](/squirrel/reference/cli/#squirrel-status) reads
 each destination with a copy on record as `unverified` until a `verify` of it
@@ -347,15 +346,6 @@ copy again.
 ### A file on a server without a hash command
 
 See [Servers without a hash command](#servers-without-a-hash-command).
-
-### A kopia repository
-
-The refusal names the evidence `kopia-verify`, and a
-[kopia repository proves no file](/squirrel/layouts/kopia/#what-it-proves). Take
-its name out of `offload_requires`. If the name now belongs to a destination of
-another type, the old kopia record can stay in the way: add a destination with a
-new name and an empty root to `sync_to`, sync each volume there with `--init`,
-and put the new name in `offload_requires`.
 
 ## Repairing a lost object or pack
 
@@ -441,7 +431,7 @@ was closed only after the `verify clear-alarm`.
 A sync of a [packed](/squirrel/layouts/packed/) destination raises it when the
 root lacks an object or pack the index records there, also while a file here
 still holds the content, because no sync sends a recorded object or pack again.
-It does so after [`recover` or `db restore`](#the-index-was-recovered-or-restored)
+It does so after [a whole-computer restore or `db restore`](#the-index-was-restored)
 too. It names one affected file, also when it refuses the push. Deleting that
 file and syncing again leaves the alarm standing. A loss whose
 [alarm you cleared](#clearing-the-alarm-of-a-lost-object-or-pack) raises it no
@@ -461,7 +451,7 @@ A clean pass leaves the alarm standing, and says why, when:
   gone, and neither `verify clear-alarm` nor a tombstone covered that loss, for
   example because a sync found it gone after the pass had checked it. The next
   `verify` checks it again;
-- [`squirrel destination reset`](/squirrel/guides/recovery/#resetting-a-wrecked-destination)
+- [`squirrel destination reset`](/squirrel/guides/disasters/#resetting-a-wrecked-destination)
   has since forgotten what was found;
 - a mirror lost a copy that no sync has written again and no pass has
   [found back](#a-lost-mirror-copy-that-is-back), unless it holds the content
@@ -555,7 +545,8 @@ file that only destinations were required for is not asked about.
 The machine holds a file when its index lists it and it is on the disk there with
 the recorded size and mtime, at its path or moved to another one of the folder.
 The content is not read, so damage that keeps size and mtime shows once a
-[deep audit](/squirrel/guides/auditing/) on that machine has found it. Where
+[full index](/squirrel/guides/indexing/#reading-every-file-on-a-schedule) on that
+machine has found it. Where
 another machine edits an offloaded file, or a file and a folder take each other's
 place, the machine moves the old version under `.squirrel-history/`, or as a
 conflict under `.squirrel-conflicts/`, and still holds it there. Where that move

@@ -121,7 +121,8 @@ func fleetRefs(cfg *config.Config, targets []TargetStatus, ev fleetEvidence) []f
 }
 
 // buildFleetPlace assembles one row: what the place is missing, whether it
-// holds anything this node has not seen, the three ages, and the severity.
+// holds anything this node has not seen, when it last changed and was heard
+// from, and the severity.
 func buildFleetPlace(ctx context.Context, s *store.Store, vol *config.Volume, volID int64, ref fleetRef, ev fleetEvidence, counts Counts, now time.Time) (FleetPlace, error) {
 	comps := fleetComponents(ev.comps[ref.name], ref.kind)
 	p := FleetPlace{Name: ref.name, Kind: ref.kind, Ahead: !counts.pending && fleetAhead(counts.known, comps)}
@@ -138,7 +139,7 @@ func buildFleetPlace(ctx context.Context, s *store.Store, vol *config.Volume, vo
 		return FleetPlace{}, err
 	}
 	peer, hasPeer := ev.peers[ref.name]
-	p.LastChangeAgo, p.LastVerifiedAgo, p.AsOfAgo = fleetTimes(comps, lastSync, hasPeer, peer.LastSyncedAtNs, now)
+	p.LastChangeAgo, p.AsOfAgo = fleetTimes(comps, lastSync, hasPeer, peer.LastSyncedAtNs, now)
 	budget := fleetStaleBudget(p, vol)
 	neverHeard := p.AsOfAgo == nil && !p.MissingKnown
 	p.Stale = budget > 0 && (neverHeard || p.AsOfAgo != nil && *p.AsOfAgo > budget)
@@ -213,34 +214,22 @@ func fleetState(p FleetPlace) FleetState {
 	}
 }
 
-// fleetTimes derives the row's three ages. LastChange is the freshest
+// fleetTimes derives two of the row's ages. LastChange is the freshest
 // moment content there is known to have moved — this node's own successful
 // push, or an exchange the peer initiated. AsOf additionally counts every
 // durability component that landed for the place, because a component
 // arriving from a peer refreshes what this node knows without anything
-// moving there. LastVerified is the *oldest* verification among the
-// components, and unknown as soon as one carries none: a place must not
-// read freshly checked because one of its components was. It stands for a
-// kopia repository; dateFleet replaces it for every other place.
-func fleetTimes(comps []store.DestinationRunID, lastSync *time.Duration, hasPeer bool, peerSyncedAtNs int64, now time.Time) (lastChange, lastVerified, asOf *time.Duration) {
+// moving there.
+func fleetTimes(comps []store.DestinationRunID, lastSync *time.Duration, hasPeer bool, peerSyncedAtNs int64, now time.Time) (lastChange, asOf *time.Duration) {
 	lastChange = lastSync
 	if hasPeer {
 		lastChange = fresher(lastChange, ageSince(peerSyncedAtNs, now))
 	}
 	asOf = lastChange
-	anyUnverified := len(comps) == 0
 	for _, c := range comps {
 		asOf = fresher(asOf, ageSince(c.UpdatedAtNs, now))
-		if !c.VerifiedAtNs.Valid {
-			anyUnverified = true
-			continue
-		}
-		lastVerified = older(lastVerified, ageSince(c.VerifiedAtNs.Int64, now))
 	}
-	if anyUnverified {
-		lastVerified = nil
-	}
-	return lastChange, lastVerified, asOf
+	return lastChange, asOf
 }
 
 // fleetStaleBudget is how old a row's facts may get before it stops
@@ -301,15 +290,6 @@ func fleetLevel(p FleetPlace, vol *config.Volume) Level {
 // meaning "no such moment".
 func fresher(a, b *time.Duration) *time.Duration {
 	if a == nil || (b != nil && *b < *a) {
-		return b
-	}
-	return a
-}
-
-// older returns the less recent of two ages (the larger duration), nil
-// meaning "no such moment".
-func older(a, b *time.Duration) *time.Duration {
-	if a == nil || (b != nil && *b > *a) {
 		return b
 	}
 	return a

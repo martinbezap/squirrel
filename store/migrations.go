@@ -1138,7 +1138,7 @@ func writeFolderHashesV8(ctx context.Context, tx *sql.Tx, folderID int64, shallo
 // migrateV8ToV9 adds two cumulative aggregates to the folders table —
 // file_count and cumulative_size — over the live (status='present') file
 // set within the folder and all of its descendants. They power the
-// ncdu-style desktop browser without re-summing the files table on
+// ncdu-style browser without re-summing the files table on
 // every navigation; they are maintained in steady state by the same
 // closure walk that re-folds the Merkle hashes (see
 // recomputeOneFolder in folders.go).
@@ -1322,7 +1322,7 @@ func migrateV10ToV11(ctx context.Context, db *sql.DB) error {
 // consistent with the project's append-only-history principle.
 //
 // The index on (volume_id, peer_node_id) backs the per-pair history read
-// (ListPeerSyncStateHistory); the pair is high-cardinality across a fleet
+// (the watermark log); the pair is high-cardinality across a fleet
 // of volumes and peers so a plain composite index is appropriate rather
 // than a partial one.
 func migrateV11ToV12(ctx context.Context, db *sql.DB) error {

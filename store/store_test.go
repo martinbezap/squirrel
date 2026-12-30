@@ -2879,10 +2879,10 @@ func TestAuditRunWidensKindCheckOnFreshDB(t *testing.T) {
 	}
 }
 
-// TestListAuditRunsSince filters by (volume, sinceNs). Audit runs on
-// the same volume but at or before the watermark are excluded;
-// non-audit runs are excluded; runs on other volumes are excluded.
-func TestListAuditRunsSince(t *testing.T) {
+// TestListDriftRunsSince filters by (volume, sinceNs). Runs at or before the
+// watermark are excluded, as are shallow index runs and runs on other volumes.
+// A full index counts, and so do the audit walks older versions recorded.
+func TestListDriftRunsSince(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "test.db")
 	s, err := Open(dsn)
 	if err != nil {
@@ -2893,34 +2893,31 @@ func TestListAuditRunsSince(t *testing.T) {
 
 	vID := makeVolume(t, s, "/v")
 	otherID := makeVolume(t, s, "/other")
-	// A regular index run (excluded by kind).
-	_, _ = s.BeginIndexRun(ctx, RunKindIndex, vID, false)
-	// Three audit runs on vID. Their started_at_ns is set by BeginRun
+	_, _ = s.BeginIndexRun(ctx, RunKindIndex, vID, true)
+	// Three runs that looked for damage on vID. Their started_at_ns is set by BeginRun
 	// to time.Now().UnixNano(); we read it back rather than synthesise.
 	r1, _ := s.BeginIndexRun(ctx, RunKindAudit, vID, false)
 	row1, _ := s.GetRun(ctx, r1)
-	r2, _ := s.BeginIndexRun(ctx, RunKindAudit, vID, false)
+	r2, _ := s.BeginIndexRun(ctx, RunKindIndex, vID, false)
 	r3, _ := s.BeginIndexRun(ctx, RunKindAudit, vID, false)
 	// An audit run on a different volume — must not appear.
 	_, _ = s.BeginIndexRun(ctx, RunKindAudit, otherID, false)
 
-	got, err := s.ListAuditRunsSince(ctx, vID, 0)
+	got, err := s.ListDriftRunsSince(ctx, vID, 0)
 	if err != nil {
-		t.Fatalf("ListAuditRunsSince all: %v", err)
+		t.Fatalf("ListDriftRunsSince all: %v", err)
 	}
 	if len(got) != 3 {
-		t.Fatalf("got %d audit runs, want 3 (full list): %+v", len(got), got)
+		t.Fatalf("got %d runs, want 3 (full list): %+v", len(got), got)
 	}
-	for i, r := range got {
-		if r.Kind != RunKindAudit {
-			t.Fatalf("entry %d kind = %q, want audit", i, r.Kind)
-		}
+	if got[0].ID != r1 || got[1].ID != r2 {
+		t.Fatalf("got %d and %d first, want %d and %d", got[0].ID, got[1].ID, r1, r2)
 	}
 
 	// Use r1's start as a watermark — r1 itself is excluded (strict >).
-	got, err = s.ListAuditRunsSince(ctx, vID, row1.StartedAtNs)
+	got, err = s.ListDriftRunsSince(ctx, vID, row1.StartedAtNs)
 	if err != nil {
-		t.Fatalf("ListAuditRunsSince since-r1: %v", err)
+		t.Fatalf("ListDriftRunsSince since-r1: %v", err)
 	}
 	wantIDs := []int64{r2, r3}
 	if len(got) != len(wantIDs) {

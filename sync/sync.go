@@ -58,8 +58,7 @@ const StagingDirName = ".squirrel-staging"
 
 // ErrRefused marks a preflight safety refusal: a gate that declined to
 // proceed before any transfer began — a missing or mismatched
-// .squirrel-volume marker, a kopia connect that found no repository
-// without --init, or a layout guard protecting a destination whose
+// .squirrel-volume marker, or a layout guard protecting a destination whose
 // recorded history belongs to a different layout. Gates wrap it into their
 // error with %w so the run-finalising path records store.RunStatusRefused
 // rather than RunStatusFailed: a refusal is a standing "won't do this"
@@ -94,9 +93,7 @@ type Options struct {
 	// always refused regardless of Init.
 	Init bool
 	// OnRunID, if non-nil, is invoked once the runs row has been
-	// allocated. Desktop callers use it to bridge the
-	// "started a goroutine, want a runID" gap without polling. Not
-	// invoked in DryRun mode (no row is written).
+	// allocated. Not invoked in DryRun mode (no row is written).
 	OnRunID func(runID int64)
 	// Progress, if non-nil, receives in-flight progress events from a mirror
 	// or peer push. The callback is invoked synchronously while the push
@@ -137,13 +134,11 @@ type Report struct {
 	// as opposed to the "files covered" counts above, which also include
 	// everything already correct. It lands in runs.changed_count so
 	// `squirrel runs --changes` and the TUI fold can collapse an in-sync
-	// mirror push (#182). Invalid (Valid=false) means the handler has no
-	// honest count to report — a kopia snapshot knows only its total file
-	// count — and the run keeps the conservative file_count rendering.
+	// mirror push (#182). Invalid (Valid=false) means there is no count to
+	// report, and the run keeps the conservative file_count rendering.
 	Changed sql.NullInt64
 	// Verification is the handler's typed durability report for this
-	// push: which comparison backed it, what the tool counted, and —
-	// via Verified() — whether that comparison passed in full. Zero for
+	// push: which comparison backed it and what it counted. Zero for
 	// restores and dry runs.
 	Verification VerifyResult
 	// FinishErr captures a failure to write the runs row's terminal state.
@@ -216,14 +211,6 @@ type Report struct {
 	// rewinds are mirrored into Warnings so the CLI surfaces them
 	// without special-casing this field.
 	DurabilityPull DurabilityPullReport
-	// durabilityAdvance is the origin-coordinate snapshot a handler
-	// captured from the volume's present set before its transfer.
-	// RunPair advances the destination vector to exactly these
-	// components after a verified success, so the advance reflects only
-	// what the push enumerated — never a live set re-read after the
-	// transfer. Handlers that advance the vector themselves (mirror,
-	// packed, peer) leave it nil.
-	durabilityAdvance []store.OriginComponent
 }
 
 // RunPair is the single entry point for one sync invocation. It
@@ -231,10 +218,6 @@ type Report struct {
 // Push. CLI callers use it directly so the per-Pair printing loop is a
 // one-liner. A push that fails before it has a runs row gets a refused one
 // (see RecordUnstarted), unless it is a dry run.
-//
-// A verified successful kopia push advances the destination's durability
-// vector here; mirror and packed pushes advance it themselves, and peer
-// pushes inside the handshake's close phase.
 //
 // It holds store.ShareSyncing from before the push records its run until after
 // the run is finished, so that status can tell an abandoned run from a working
@@ -247,44 +230,27 @@ type Report struct {
 // loser sees the winner's row and returns the "already running"
 // diagnostic from alreadyRunningErr. Stale 'running' rows from crashed
 // runs keep blocking here until cleared by `squirrel runs fail` (#37).
-func RunPair(ctx context.Context, s *store.Store, kopia *Kopia, p Pair, opts Options) (Report, error) {
+func RunPair(ctx context.Context, s *store.Store, p Pair, opts Options) (Report, error) {
 	if working, err := s.ShareSyncing(); err == nil {
 		defer func() { _ = working.Close() }()
 	}
-	rep, err := pushPair(ctx, s, kopia, p, opts)
+	rep, err := pushPair(ctx, s, p, opts)
 	if err != nil && rep.RunID == 0 && !opts.DryRun {
 		return RecordUnstarted(ctx, s, p, rep, err)
 	}
 	return rep, err
 }
 
-func pushPair(ctx context.Context, s *store.Store, kopia *Kopia, p Pair, opts Options) (Report, error) {
+func pushPair(ctx context.Context, s *store.Store, p Pair, opts Options) (Report, error) {
 	rep := Report{Volume: p.Volume.Name, Destination: p.TargetName()}
 	if err := gateOnKeyFile(ctx, s, p); err != nil {
 		return rep, err
 	}
-	h, err := HandlerFor(s, kopia, p)
+	h, err := HandlerFor(s, p)
 	if err != nil {
 		return rep, err
 	}
-	rep, err = h.Push(ctx, opts)
-	if err != nil || opts.DryRun || p.IsNode() || rep.FinishErr != nil ||
-		rep.Status != store.RunStatusSuccess || !rep.Verification.Verified() {
-		return rep, err
-	}
-	vol, verr := s.GetVolumeByName(ctx, rep.Volume)
-	if verr != nil {
-		return rep, fmt.Errorf("advance durability vector: resolve volume %q: %w", rep.Volume, verr)
-	}
-	// A failed advance surfaces as the command's error even though the
-	// runs row already closed as success: the bytes are on the
-	// destination, and the next verified push re-advances cheaply. The
-	// advance reflects the snapshot the handler captured before its
-	// transfer, tagged with the verification method that backed it.
-	if aerr := s.AdvanceDestinationVectorTo(ctx, vol.ID, p.TargetName(), rep.Verification.Method, rep.durabilityAdvance); aerr != nil {
-		return rep, fmt.Errorf("advance durability vector for %s → %s: %w", rep.Volume, p.TargetName(), aerr)
-	}
-	return rep, nil
+	return h.Push(ctx, opts)
 }
 
 // alreadyRunningErr formats the diagnostic returned when a sync is
@@ -297,8 +263,8 @@ func alreadyRunningErr(volName, target string, blocker *store.Run) error {
 }
 
 // captureDurabilityAdvance snapshots the volume's present-set origin
-// maxima before a transfer begins. RunPair advances the destination
-// vector to exactly this snapshot on a verified success, so the advance
+// maxima before a transfer begins. A push advances the destination's
+// durability vector to exactly this snapshot once it succeeded, so the advance
 // covers only content the push enumerated — the cross-kind run guard
 // keeps an index from committing new present rows during the push, and
 // pinning to the snapshot keeps even an out-of-band write from being
@@ -591,7 +557,7 @@ func (p Pair) IsNode() bool { return p.Node != nil }
 
 // RestoreOptions shape one Restore invocation. ToPath overrides the local
 // target directory; when empty, the volume's declared path is used. The
-// override is for "pull a recovery copy somewhere else": a restore into a
+// override is for "pull a copy somewhere else": a restore into a
 // directory other than the volume's replaces no file there.
 type RestoreOptions struct {
 	ToPath string
@@ -625,9 +591,6 @@ type RestoreOptions struct {
 // into .squirrel-restore-history/run-<id>/.
 func Restore(ctx context.Context, s *store.Store, vol *config.Volume, dest *config.Destination, opts RestoreOptions) (rep Report, err error) {
 	rep = Report{Volume: vol.Name, Destination: dest.Name}
-	if dest.Type == "kopia" {
-		return rep, fmt.Errorf("destination %q is a kopia repository — restore from it with the kopia CLI (`kopia snapshot restore`)", dest.Name)
-	}
 	err = restoreInto(ctx, s, vol, opts, &rep, nil, func(run restoreRun) error {
 		defer warnNothingRestored(ctx, s, run.volID, &rep)
 		if dest.Layout == config.LayoutPacked {
@@ -752,7 +715,7 @@ func warnNothingRestored(ctx context.Context, s *store.Store, volumeID int64, re
 		return
 	}
 	rep.Warnings = append(rep.Warnings, fmt.Sprintf("nothing to restore: the index records %d file(s) of volume %q as deleted, and a restore leaves those out unless you name the file. "+
-		"An index snapshot taken before they were deleted brings them back: `squirrel recover --from %s` lists the snapshots, and `--snapshot <name> --execute` installs one and restores",
+		"An index snapshot taken before they were deleted brings them back: `squirrel restore --whole-computer --from %s` lists the snapshots, and `--snapshot <name> --execute` installs one and restores",
 		deleted, rep.Volume, rep.Destination))
 }
 

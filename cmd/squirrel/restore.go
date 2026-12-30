@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 
@@ -16,40 +17,105 @@ const unfinishedRestoreWarning = "Until then keep the agent stopped and don't ru
 	"`squirrel index` and then `squirrel sync`: that records the files not yet restored as missing, and they stay out. " +
 	"If a file can't be brought back at all, restore the rest and then run `squirrel index`, which records it as missing unless it is offloaded"
 
-// newRestoreCmd returns the `squirrel restore` cobra command. By
-// default it restores to the volume's declared path, keeping what it replaces
-// there. Use --to to restore into another directory, where no file is replaced.
-// --from names a destination or a machine under [nodes]; the two share one
-// namespace (config validation enforces uniqueness).
+// restoreHelp is the help of `restore`. It starts with the three ways to type it.
+const restoreHelp = `  squirrel restore photos 2024/cat.jpg                    one file from the folder ` + "`photos`" + `
+  squirrel restore photos                                 a folder
+  squirrel restore --whole-computer --from storagebox     a new computer: first the index, then every folder, then the connection to the other machines
+
+A folder that still holds files needs --in-place, also to bring back one file.
+What a restore replaces there is kept in the folder, under
+.squirrel-restore-history/run-<id>/.
+
+A folder or a file comes back to the path the config gives the folder, or with
+--to into another directory, where no file is replaced. It comes from the
+folder's only sync_to entry, or from the destination or machine --from names.
+
+--whole-computer is for a computer whose folders are gone. It takes the index
+from the destination --from names, restores every folder that syncs there, and
+prints the commands that connect the other machines again. Without --execute it
+shows that plan and changes nothing.`
+
+// newRestoreCmd returns the `squirrel restore` cobra command. It restores one
+// folder, or parts of it, and with --whole-computer a whole computer.
 func newRestoreCmd() *cobra.Command {
 	var (
-		from    string
-		to      string
-		dryRun  bool
-		inPlace bool
+		wholeComputer bool
+		from          string
+		folder        sync.RestoreOptions
+		computer      wholeComputerOptions
 	)
 	cmd := &cobra.Command{
-		Use:   "restore <volume> [path...]",
-		Short: "Pull a volume, or named files and folders of it, back from a destination or another machine",
-		Args:  cobra.MinimumNArgs(1),
+		Use:   "restore <volume> [path...] | --whole-computer --from <destination>",
+		Short: "Bring back a file, a folder or a whole computer",
+		Long:  restoreHelp,
+		Args: func(cmd *cobra.Command, args []string) error {
+			return checkRestoreArguments(cmd, args, wholeComputer)
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			rep, err := runRestore(cmd, args[0], from, sync.RestoreOptions{
-				ToPath:  to,
-				DryRun:  dryRun,
-				InPlace: inPlace,
-				Paths:   args[1:],
-			})
-			if err != nil && rep.InPlace {
-				return fmt.Errorf("%w — run it again with --in-place. %s", err, unfinishedRestoreWarning)
+			if wholeComputer {
+				computer.From = from
+				return runWholeComputerRestore(cmd, computer)
 			}
-			return err
+			folder.Paths = args[1:]
+			return runFolderRestore(cmd, args[0], from, folder)
 		},
 	}
-	cmd.Flags().StringVar(&from, "from", "", "destination, or machine under [nodes], to pull from (default: the volume's only sync_to entry)")
-	cmd.Flags().StringVar(&to, "to", "", "local target path (default: the volume's declared path)")
-	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "preview what the restore would fetch without transferring")
-	cmd.Flags().BoolVar(&inPlace, "in-place", false, "permit restore against a non-empty live vol.Path")
+	cmd.Flags().StringVar(&from, "from", "", "destination, or machine under [nodes], to pull from (default: the volume's only sync_to entry); --whole-computer requires it and takes a destination")
+	cmd.Flags().StringVar(&folder.ToPath, "to", "", "local target path (default: the volume's declared path)")
+	cmd.Flags().BoolVar(&folder.DryRun, "dry-run", false, "preview what the restore would fetch without transferring")
+	cmd.Flags().BoolVar(&folder.InPlace, "in-place", false, "permit restore against a non-empty live vol.Path")
+	cmd.Flags().BoolVar(&wholeComputer, "whole-computer", false, "restore a whole computer: the index from --from, then every folder that syncs there")
+	cmd.Flags().StringVar(&computer.Snapshot, "snapshot", "", "with --whole-computer: index snapshot filename to install (default: the newest found)")
+	cmd.Flags().BoolVar(&computer.Execute, "execute", false, "with --whole-computer: carry out the plan instead of only describing it")
+	cmd.Flags().BoolVar(&computer.AssumeOK, "yes", false, "with --whole-computer: answer every phase confirmation with yes (for a rehearsed, unattended restore)")
+	cmd.Flags().BoolVar(&computer.Force, "force", false, "with --whole-computer: install the index although the new one forgets files it records as offloaded (never while another process has the index open)")
 	return cmd
+}
+
+// flagRefusal says why a flag doesn't fit and what to type instead.
+type flagRefusal struct{ flag, sentence string }
+
+var refusedWithWholeComputer = []flagRefusal{
+	{"to", "--whole-computer puts each folder at the path the config gives it, so it takes no --to: leave --to out, or restore one folder into another directory with `squirrel restore <folder> --to <directory>`"},
+	{"in-place", "--whole-computer always restores into the folders' own paths, as --in-place does for one folder, so it takes no --in-place: type `squirrel restore --whole-computer --from <destination>`"},
+	{"dry-run", "--whole-computer without --execute shows its plan and changes nothing, so it takes no --dry-run: type `squirrel restore --whole-computer --from <destination>`"},
+}
+
+var refusedWithoutWholeComputer = []flagRefusal{
+	{"snapshot", "--snapshot picks the index copy a whole-computer restore installs, and a restore of a folder or a file installs none: leave --snapshot out, or type `squirrel restore --whole-computer --from <destination> --snapshot <name>`"},
+	{"execute", "--execute carries out the plan of a whole-computer restore, and a restore of a folder or a file starts without one: leave --execute out, or type `squirrel restore --whole-computer --from <destination> --execute`"},
+	{"yes", "--yes answers the confirmations of a whole-computer restore, and a restore of a folder or a file asks none: leave --yes out, or type `squirrel restore --whole-computer --from <destination> --execute --yes`"},
+	{"force", "--force lets a whole-computer restore install an index that forgets offloaded files, and a restore of a folder or a file installs none: leave --force out (--in-place is what restores into a folder that holds files), or type `squirrel restore --whole-computer --from <destination> --execute --force`"},
+}
+
+// checkRestoreArguments refuses flags and arguments that don't fit together.
+func checkRestoreArguments(cmd *cobra.Command, args []string, wholeComputer bool) error {
+	refusals := refusedWithoutWholeComputer
+	if wholeComputer {
+		if len(args) > 0 {
+			return errors.New("--whole-computer restores every folder, so it takes no folder or file: type `squirrel restore --whole-computer --from <destination>`, or for one folder or file alone `squirrel restore <folder> [path...]`")
+		}
+		refusals = refusedWithWholeComputer
+	}
+	for _, r := range refusals {
+		if cmd.Flags().Changed(r.flag) {
+			return errors.New(r.sentence)
+		}
+	}
+	if !wholeComputer && len(args) == 0 {
+		return errors.New("name what to restore: a folder, as in `squirrel restore photos`, or a whole computer, with `squirrel restore --whole-computer --from <destination>`")
+	}
+	return nil
+}
+
+// runFolderRestore restores one folder, or parts of it, and says how to go on
+// when an in-place restore stopped part way.
+func runFolderRestore(cmd *cobra.Command, volumeName, from string, opts sync.RestoreOptions) error {
+	rep, err := runRestore(cmd, volumeName, from, opts)
+	if err != nil && rep.InPlace {
+		return fmt.Errorf("%w — run it again with --in-place. %s", err, unfinishedRestoreWarning)
+	}
+	return err
 }
 
 // runRestore restores one volume and prints its report, which it returns for

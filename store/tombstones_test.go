@@ -124,9 +124,9 @@ func TestForgetFreedLossEndsTheTombstones(t *testing.T) {
 	wantTombstoned(t, s, v, 0)
 }
 
-// TestRecoveryEndsEveryTombstone: an index installed from a snapshot can't know
+// TestIndexRestoreEndsEveryTombstone: an index installed from a snapshot can't know
 // what was proven after the snapshot.
-func TestRecoveryEndsEveryTombstone(t *testing.T) {
+func TestIndexRestoreEndsEveryTombstone(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "index.db")
 	s, err := Open(path)
@@ -141,11 +141,11 @@ func TestRecoveryEndsEveryTombstone(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	recovered, err := Open(installed)
+	restored, err := Open(installed)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer recovered.Close()
-	wantTombstoned(t, recovered, v, 0)
+	defer restored.Close()
+	wantTombstoned(t, restored, v, 0)
 	wantTombstoned(t, s, v, 1)
 }

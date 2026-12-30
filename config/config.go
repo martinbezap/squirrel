@@ -112,56 +112,14 @@ type Volume struct {
 	// must be strictly shorter — equal or longer adds nothing on top
 	// of the pre-sync indexing the scheduler already runs.
 	IndexEvery time.Duration
-	// Hook is the per-volume external-tool hook, or nil when the volume
-	// declares no `[volumes.X.hook]` block. The agent exec's its command
-	// (without a shell) on a trigger and records only the generic outcome
-	// — squirrel never learns what the command does. See VolumeHook.
-	Hook *VolumeHook
 }
-
-// VolumeHook is a per-volume, best-effort command squirrel runs to nudge
-// an external tool when content settles or on a cadence (#84). squirrel
-// stays tool-agnostic: it exec's Command without a shell, passes context
-// via SQUIRREL_* environment variables, and records only the exit
-// code/timestamps. There is intentionally no rules engine — a single
-// command, distinguished across triggers by the SQUIRREL_TRIGGER env var
-// the agent sets, not by separate config.
-type VolumeHook struct {
-	// Command is the argv exec'd without a shell — Command[0] is the
-	// program, the rest its arguments. Users wanting shell features write
-	// `sh -c '…'` themselves; squirrel never string-concatenates the
-	// volume path into a command line.
-	Command []string
-	// Timeout bounds one invocation so a hung hook can't wedge the agent's
-	// scheduler. Zero is replaced with DefaultHookTimeout at load time.
-	Timeout time.Duration
-	// Interval is the cadence for the interval ("check") trigger: the
-	// agent fires the same command on this period regardless of whether
-	// content changed (the motivating use is periodic backup
-	// verification, where bitrot happens to static data and so must be
-	// re-checked on a clock, not on an event). Zero means "no interval
-	// firing" — the hook then fires only on-change. The command tells the
-	// two triggers apart via SQUIRREL_TRIGGER (change vs interval).
-	Interval time.Duration
-}
-
-// DefaultHookTimeout is the per-invocation timeout applied when a hook
-// block omits `timeout`. Generous because the motivating consumer (a
-// backup tool snapshotting a large volume) can legitimately run for a
-// while; the bound exists to reap a truly wedged process, not to cap
-// normal work. Overlap between invocations is handled separately by the
-// agent's don't-stack guard, so a hook that outlives its own cadence is
-// skipped rather than stacked.
-const DefaultHookTimeout = time.Hour
 
 // Destination is one sync target. Type selects what writes it and drives
-// which Params are required: squirrel writes local and sftp destinations
-// itself, while type=kopia drives the kopia binary against a local
-// repository.
+// which Params are required.
 type Destination struct {
 	Name string
-	Type string // local, sftp, kopia
-	Root string // base directory at the destination; for kopia, the repository path
+	Type string // local, sftp
+	Root string // base directory at the destination
 	// Layout selects how the destination stores a volume's data:
 	// LayoutMirror replicates the volume's tree, LayoutPacked stores
 	// append-only objects and packs plus per-run manifest segments.
@@ -175,8 +133,7 @@ type Destination struct {
 	KeyFile string
 	// Params are type-specific parameters with any { env = "VAR" }
 	// references already resolved to literal strings: the login and host
-	// key settings for sftp, the repository password for kopia. Empty for
-	// type=local.
+	// key settings for sftp. Empty for type=local.
 	Params map[string]string
 	// HashAlgo names the hash command squirrel runs on an sftp server to
 	// fingerprint what a packed push stored (md5, sha1, sha256 or blake3).
@@ -204,11 +161,10 @@ type Destination struct {
 	// VerifyEvery is the agent-scheduler cadence for re-checking this
 	// destination's recorded objects and packs against their upload
 	// fingerprints, or a mirror's copies — the same pass as `squirrel
-	// verify`, recorded as an `audit` run. Rejected at load on kopia, where
-	// squirrel keeps no such records. Zero means "no per-destination verify
-	// cadence"; an
-	// [agent] verify_every default may still apply, and a destination in
-	// offload_requires is checked weekly without either (see VerifyCadences).
+	// verify`, recorded as an `audit` run. Zero means "no per-destination
+	// verify cadence"; an [agent] verify_every default may still apply, and a
+	// destination in offload_requires is checked weekly without either (see
+	// VerifyCadences).
 	// Verify is read-only — the agent never writes to or bootstraps the
 	// destination.
 	VerifyEvery time.Duration
@@ -253,6 +209,9 @@ func Load(path string) (*Config, error) {
 	dec := toml.NewDecoder(strings.NewReader(string(data)))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&raw); err != nil {
+		if refusal := refuseRemoved(err); refusal != nil {
+			return nil, fmt.Errorf("invalid config %s: %w", path, refusal)
+		}
 		return nil, fmt.Errorf("parse %s: %w", path, formatTomlError(err))
 	}
 	cfg, err := raw.resolve(path)
@@ -297,19 +256,12 @@ type rawConfig struct {
 }
 
 type rawVolume struct {
-	Path                  string         `toml:"path"`
-	SyncTo                []string       `toml:"sync_to"`
-	OffloadRequires       []string       `toml:"offload_requires"`
-	OffloadMaxEvidenceAge string         `toml:"offload_max_evidence_age"`
-	SyncEvery             string         `toml:"sync_every"`
-	IndexEvery            string         `toml:"index_every"`
-	Hook                  *rawVolumeHook `toml:"hook"`
-}
-
-type rawVolumeHook struct {
-	Command  []string `toml:"command"`
-	Timeout  string   `toml:"timeout"`
-	Interval string   `toml:"interval"`
+	Path                  string   `toml:"path"`
+	SyncTo                []string `toml:"sync_to"`
+	OffloadRequires       []string `toml:"offload_requires"`
+	OffloadMaxEvidenceAge string   `toml:"offload_max_evidence_age"`
+	SyncEvery             string   `toml:"sync_every"`
+	IndexEvery            string   `toml:"index_every"`
 }
 
 func (r *rawConfig) resolve(path string) (*Config, error) {
@@ -422,10 +374,6 @@ func resolveVolume(name string, raw rawVolume, dests map[string]*Destination, no
 	if syncEvery > 0 && indexEvery > 0 && indexEvery >= syncEvery {
 		return nil, errors.New("index_every must be strictly shorter than sync_every (pre-sync indexing already runs at sync_every cadence)")
 	}
-	hook, err := resolveVolumeHook(raw.Hook)
-	if err != nil {
-		return nil, err
-	}
 	return &Volume{
 		Name:                  name,
 		Path:                  abs,
@@ -434,7 +382,6 @@ func resolveVolume(name string, raw rawVolume, dests map[string]*Destination, no
 		OffloadMaxEvidenceAge: offloadMaxEvidenceAge,
 		SyncEvery:             syncEvery,
 		IndexEvery:            indexEvery,
-		Hook:                  hook,
 	}, nil
 }
 
@@ -480,8 +427,8 @@ func validateOffloadRequires(names []string) error {
 
 // rejectUnsatisfiableOffloadRequires fails config load when offload_requires
 // names a locally-configured destination that can never contribute a
-// durability component the offload gate accepts — an sftp mirror or a kopia
-// repository (Destination.CanEverGateOffload). offload_requires is a
+// durability component the offload gate accepts — an sftp mirror
+// (Destination.CanEverGateOffload). offload_requires is a
 // conjunction, so a single such target makes every file undeletable
 // forever: a policy error, not a pending state. Catching it here is fail-early — before, it was found
 // only at the first offload (#121's pre-check) or never (friction log F21).
@@ -500,45 +447,6 @@ func rejectUnsatisfiableOffloadRequires(names []string, dests map[string]*Destin
 		}
 	}
 	return nil
-}
-
-// resolveVolumeHook validates an optional `[volumes.X.hook]` block. A nil
-// raw (no block) yields a nil hook. When present, command is required and
-// every argv element must be non-empty (an empty element is almost always
-// a templating mistake that would exec the wrong program). timeout is
-// optional; empty falls back to DefaultHookTimeout.
-func resolveVolumeHook(raw *rawVolumeHook) (*VolumeHook, error) {
-	if raw == nil {
-		return nil, nil
-	}
-	if len(raw.Command) == 0 {
-		return nil, errors.New("hook.command is required and must have at least one element")
-	}
-	for i, arg := range raw.Command {
-		if arg == "" {
-			return nil, fmt.Errorf("hook.command[%d] is empty", i)
-		}
-	}
-	timeout := DefaultHookTimeout
-	if raw.Timeout != "" {
-		dur, err := time.ParseDuration(raw.Timeout)
-		if err != nil {
-			return nil, fmt.Errorf("hook.timeout %q: %w", raw.Timeout, err)
-		}
-		if dur <= 0 {
-			return nil, fmt.Errorf("hook.timeout must be a positive duration, got %s", dur)
-		}
-		timeout = dur
-	}
-	interval, err := parseVolumeCadence("hook.interval", raw.Interval)
-	if err != nil {
-		return nil, err
-	}
-	return &VolumeHook{
-		Command:  append([]string(nil), raw.Command...),
-		Timeout:  timeout,
-		Interval: interval,
-	}, nil
 }
 
 // volumeCadenceFloor is the minimum scheduler interval for either

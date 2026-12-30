@@ -57,10 +57,10 @@ func TestMirrorRideAlongThroughTheTransport(t *testing.T) {
 	}
 }
 
-// TestRecoverFindsAMirrorsSnapshots: recover's discovery lists a native
+// TestWholeRestoreFindsAMirrorsSnapshots: the discovery of a whole-computer restore lists a native
 // mirror's ride-along snapshots and fetches one through the transport,
 // on both backends.
-func TestRecoverFindsAMirrorsSnapshots(t *testing.T) {
+func TestWholeRestoreFindsAMirrorsSnapshots(t *testing.T) {
 	for _, b := range mirrorBackends {
 		t.Run(b.name, func(t *testing.T) {
 			f := setupMirrorFixtureOn(t, b)
@@ -117,7 +117,7 @@ func (f *mirrorFixture) withPartialPuts(t *testing.T, match func(name string) bo
 }
 
 // TestMirrorRideAlongLeavesNoPartialSnapshot: a snapshot upload that fails
-// halfway leaves nothing in .squirrel-index/, so recovery never offers a
+// halfway leaves nothing in .squirrel-index/, so a whole-computer restore never offers a
 // truncated snapshot as the newest — even when the link is gone and
 // nothing could be cleaned up. The push itself still succeeds, and the
 // partial copy goes with its run's staging at the next push.

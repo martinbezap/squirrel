@@ -12,12 +12,12 @@ import (
 	"github.com/mbertschler/squirrel/volmark"
 )
 
-// ClaimRecoveryFolders prepares the volume folders of a machine being
-// recovered: it creates each missing one and writes the volume marker into
+// ClaimRestoreFolders prepares the volume folders of a machine being
+// restored: it creates each missing one and writes the volume marker into
 // each empty one. A folder that already carries its volume's marker passes.
 // One that holds files without a marker, or carries another volume's, is
 // refused, and every folder is checked before the first is created or marked.
-func ClaimRecoveryFolders(ctx context.Context, s *store.Store, vols []*config.Volume) error {
+func ClaimRestoreFolders(ctx context.Context, s *store.Store, vols []*config.Volume) error {
 	var unclaimed []*config.Volume
 	for _, vol := range vols {
 		claim, err := needsClaim(vol)

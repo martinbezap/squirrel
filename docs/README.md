@@ -7,7 +7,7 @@ navigable presentation of the same material.
 
 ## Local development
 
-This site uses [Bun](https://bun.sh) (matching the `squirrel-desktop` frontend).
+This site uses [Bun](https://bun.sh).
 
 ```sh
 cd docs

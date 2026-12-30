@@ -174,9 +174,9 @@ func TestBeginDurabilityPullRun(t *testing.T) {
 	}
 	// The NULL volume_id keeps it out of the drift-since-last-sync handshake
 	// read, which is scoped to a volume.
-	audits, err := s.ListAuditRunsSince(ctx, v.ID, 0)
+	audits, err := s.ListDriftRunsSince(ctx, v.ID, 0)
 	if err != nil {
-		t.Fatalf("ListAuditRunsSince: %v", err)
+		t.Fatalf("ListDriftRunsSince: %v", err)
 	}
 	if len(audits) != 0 {
 		t.Fatalf("durability-pull run leaked into volume drift audits: %+v", audits)

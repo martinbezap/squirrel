@@ -86,7 +86,7 @@ sends anything. `--dry-run` is refused the same way, and writes nothing.
 [Repairing a lost object or pack](/squirrel/guides/verification/#repairing-a-lost-object-or-pack)
 has the ways back, and what to restore before you reset the destination.
 
-After [`squirrel destination reset`](/squirrel/guides/recovery/#resetting-a-wrecked-destination)
+After [`squirrel destination reset`](/squirrel/guides/disasters/#resetting-a-wrecked-destination)
 on a root that kept its files, the next sync therefore sends and records every
 present file again; offloaded files, removed here to free up space, are not sent. Small files are bundled anew: a bundle identical to an earlier
 pack takes the same name, and any other lands as a new pack beside the old ones.
@@ -146,14 +146,14 @@ of another node is refused, with `--init` too. A marker without a node name
 passes.
 
 A machine that replaces the old one
-[recovers its index](/squirrel/guides/recovery/) with
-`squirrel recover --from <destination>`, which keeps the node name, and pushes
+[restores its index](/squirrel/guides/disasters/) with
+`squirrel restore --whole-computer --from <destination>`, which keeps the node name, and pushes
 on. That takes an [index snapshot](/squirrel/configuration/index-snapshots/) at
 the destination. There is none with `[backups] cloud = false`, or when no sync
 there has succeeded. Then, and for any other machine that should push the same
 volume, the way out is a destination `root` of its own, which gets everything
 uploaded again. Machines that push their own volumes can
-[share a root](/squirrel/guides/recovery/#two-machines-on-one-root).
+[share a root](/squirrel/guides/disasters/#two-machines-on-one-root).
 
 An index takes its node name from
 [`node_name`](/squirrel/reference/configuration/) when it is created. Changing the

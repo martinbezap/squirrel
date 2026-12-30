@@ -12,10 +12,8 @@ import (
 // span volumes; index runs are always scoped to a single volume. Sync and
 // restore runs additionally carry a non-empty runs.destination naming the
 // destination or peer node; index, audit, and offload runs leave destination
-// NULL. Audit runs share the index run-kind's shape — they walk a volume
-// root and reconcile the index with on-disk reality — but are tagged
-// separately so out-of-band drift detections don't dilute the index-run
-// history. Offload runs record the local "remove on-disk bytes whose
+// NULL. An audit run that names a volume is a walk an older version recorded;
+// the others record a check or an operator's action. Offload runs record the local "remove on-disk bytes whose
 // content is durable on the required destinations" operation; the files
 // rows they touch flip 'present' → 'offloaded' with last_seen_run_id set
 // to the offload run.
@@ -30,8 +28,7 @@ const (
 // Run statuses. A run begins in 'running' and is moved to a terminal state by
 // FinishRun. 'partial' means the walk completed but some files errored.
 // 'refused' means a preflight safety gate declined before the operation
-// began — a missing/mismatched volume marker, a kopia connect that found no
-// repository without --init, a layout guard — so the refusal reaches the
+// began — a missing/mismatched volume marker, a layout guard — so the refusal reaches the
 // audit trail instead of living only in a caller's error (#157, F26). It is
 // distinct from 'failed', which is a mid-flight failure. 'aborted' is terminal
 // and records that the run was stopped before it completed: an index run whose
@@ -144,7 +141,7 @@ type Run struct {
 //
 // A run that recorded a ChangedCount answers directly, whatever its kind.
 // For the rest — history written before v28, and drivers with no honest
-// count (a kopia snapshot reports only its total file count; a destination
+// count (a destination
 // reset changes recorded state, not files) — it falls back to the
 // FileCount == 0 heuristic. That fallback errs toward showing: FileCount
 // over-counts for destination and index runs, so such a run stays visible
@@ -217,8 +214,8 @@ func (s *Store) BeginIndexRun(ctx context.Context, kind string, volumeID int64, 
 // checks that are scoped to a destination or a (volume, peer) pair rather
 // than to a volume's on-disk drift history (remote-object verification and
 // durability pulls). Keeping volume_id NULL deliberately holds these rows
-// out of the per-volume "last audit" reads (ListAuditRunsSince, which feeds
-// the drift-since-last-sync handshake, and LatestSuccessfulRunsByVolumeAndKind,
+// out of the per-volume reads (ListDriftRunsSince, which feeds the
+// drift-since-last-sync handshake, and LatestSuccessfulRunsByVolumeAndKind,
 // which feeds the TUI); the runs CHECK also keeps destination NULL on audit
 // rows, so the subject is recorded in the run's runs_audit note instead.
 // label names the operation for the insert's error messages. Callers must
@@ -260,7 +257,7 @@ func (s *Store) RecordKitCheck(ctx context.Context, fingerprints []string) (int6
 
 // recordAuditRunTx writes a finished kind='audit' run that names no volume, with
 // the runs_audit entry of what it was and who asked, and returns the run id. The
-// run of a recovery gets at least the current time in seconds as its id, so that
+// run of an index restore gets at least the current time in seconds as its id, so that
 // the installed index counts on above the runs made after it was copied.
 func recordAuditRunTx(ctx context.Context, tx *sql.Tx, transition, operator, note string) (int64, error) {
 	atNs := NowNs()
@@ -631,16 +628,14 @@ func escapeLikePrefix(s string) string {
 	return string(b)
 }
 
-// ListAuditRunsSince returns every kind='audit' run on the given volume
-// whose started_at_ns is strictly greater than sinceNs, oldest first.
-// Used by the peer-sync handshake to surface "drift since last sync" to
-// initiators: an empty watermark (sinceNs == 0) returns every audit run
-// on the volume; a populated one narrows to the period since the
-// receiver and peer last agreed.
-func (s *Store) ListAuditRunsSince(ctx context.Context, volumeID int64, sinceNs int64) ([]Run, error) {
+// ListDriftRunsSince returns, oldest first, every run on the volume started
+// after sinceNs that looked for damage: an index that read every file, and the
+// audit walks older versions recorded. The peer-sync handshake surfaces what
+// they found to initiators.
+func (s *Store) ListDriftRunsSince(ctx context.Context, volumeID int64, sinceNs int64) ([]Run, error) {
 	return queryRows(ctx, s.db,
 		`SELECT `+runColumns+` FROM runs
-		 WHERE kind = 'audit' AND volume_id = ? AND started_at_ns > ?
+		 WHERE (kind = 'audit' OR kind = 'index' AND shallow = 0) AND volume_id = ? AND started_at_ns > ?
 		 ORDER BY id`,
 		scanRunRow, volumeID, sinceNs)
 }
@@ -949,6 +944,18 @@ func (s *Store) LatestFinishedRun(ctx context.Context, kind string, volumeID int
 	return scanRun(row.Scan)
 }
 
+// LatestFinishedFullIndex returns the most recent terminal-status index run of
+// the volume that read every file, or sql.ErrNoRows.
+func (s *Store) LatestFinishedFullIndex(ctx context.Context, volumeID int64) (Run, error) {
+	row := s.db.QueryRowContext(ctx,
+		`SELECT `+runColumns+`
+		 FROM runs
+		 WHERE kind = 'index' AND volume_id = ? AND shallow = 0 AND `+finishedStatuses+`
+		 ORDER BY id DESC LIMIT 1`,
+		volumeID)
+	return scanRun(row.Scan)
+}
+
 // LatestFinishedPush returns the most recent terminal-status push this node
 // made of the volume to destination, a target of kind to, or sql.ErrNoRows.
 func (s *Store) LatestFinishedPush(ctx context.Context, volumeID int64, destination string, to PushKind) (Run, error) {
@@ -1009,7 +1016,7 @@ func (s *Store) FirstSyncEndedAfter(ctx context.Context, volumeID int64, destina
 // LastSuccessfulWholeVolumePushRunID returns the highest local run id of
 // a successful whole-volume push this node made of the volume to
 // destination, a target of kind to, or 0 when the destination has no such
-// push yet. Every curated push (mirror, packed, kopia, and the peer handshake)
+// push yet. Every curated push (mirror, packed, and the peer handshake)
 // records a kind='sync' run whose status reaches 'success' only on a fully
 // landed, verified transfer of the volume's present set, so the max successful
 // sync id is the freshness watermark in local run space: a path that

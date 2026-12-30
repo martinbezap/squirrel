@@ -188,7 +188,7 @@ func TestPrepareSnapshotInstallReopensFreedLosses(t *testing.T) {
 	s = openCopy(t, installed)
 	var lostRun int64
 	if err := s.db.QueryRowContext(ctx, `SELECT lost_run_id FROM freed_losses WHERE loss_acknowledged_at_ns IS NULL`).Scan(&lostRun); err != nil || lostRun != runID {
-		t.Errorf("open loss of run %d, %v; want the recovery's run %d", lostRun, err, runID)
+		t.Errorf("open loss of run %d, %v; want the index restore's run %d", lostRun, err, runID)
 	}
 }
 

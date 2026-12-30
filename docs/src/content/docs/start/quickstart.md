@@ -127,16 +127,16 @@ secrets, and save the kit as `key.txt` beside the config, readable only by you
 (`chmod 600`). Then:
 
 ```sh
-squirrel recover --from offsite             # shows what is there, changes nothing
-squirrel recover --from offsite --execute   # brings back the index and the files
+squirrel restore --whole-computer --from offsite             # shows what is there, changes nothing
+squirrel restore --whole-computer --from offsite --execute   # brings back the index and the files
 ```
 
 This brings back the volumes that sync to `offsite`, and lists every other volume
 with the command that brings it back. Run those commands before anything else.
 The run ends with the commands that
-[renew the proof](/squirrel/guides/recovery/#renew-the-proof-before-you-offload)
+[renew the proof](/squirrel/guides/disasters/#renew-the-proof-before-you-offload)
 about each destination. Until you run them, `squirrel offload` frees nothing. See
-[Recovery](/squirrel/guides/recovery/).
+[Disaster runbooks](/squirrel/guides/disasters/).
 
 ## Sync a volume to its destinations
 
@@ -154,8 +154,8 @@ the index. What it can check afterwards
 
 :::caution[First use needs `--init`]
 A `local` or `sftp` destination needs `--init` once for each volume, which
-writes the volume's marker, and a kopia repository needs it once, to be created.
-Without it squirrel refuses to create anything — this keeps "create a new empty target" a human-driven act.
+writes the volume's marker. Without it squirrel refuses to create anything —
+this keeps "create a new empty target" a human-driven act.
 See [Syncing & first use](/squirrel/guides/syncing/).
 :::
 
@@ -218,7 +218,7 @@ squirrel        # bare invocation opens the TUI when stdin/stdout are a terminal
 ## What's next
 
 - [Destinations & secrets](/squirrel/configuration/destinations/) — configure
-  local disks, SFTP servers and kopia repositories.
+  local disks and SFTP servers.
 - [Destination layouts](/squirrel/layouts/mirror/) — mirror and packed.
 - [Encryption](/squirrel/layouts/encrypted/) — what is encrypted, and what a
   destination can still see.

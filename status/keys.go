@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"maps"
 	"os"
-	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -45,8 +44,7 @@ func InspectKeyFile(path string) KeyFile {
 	k := KeyFile{Path: path}
 	info, err := os.Stat(path)
 	if err == nil {
-		// Windows reports every file as readable by all.
-		k.OthersCanRead = runtime.GOOS != "windows" && info.Mode().Perm()&0o044 != 0
+		k.OthersCanRead = info.Mode().Perm()&0o044 != 0
 		k.Content, err = os.ReadFile(path)
 	}
 	target, linkErr := os.Readlink(path)

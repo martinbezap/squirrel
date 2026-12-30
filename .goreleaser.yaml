@@ -2,10 +2,6 @@
 # .github/workflows/release.yml, which runs `goreleaser release` to build
 # the CLI for the common platforms and publish the binaries (plus
 # checksums) as GitHub Release assets.
-#
-# Only ./cmd/squirrel is released here. cmd/squirrel-desktop is a Wails
-# app that needs CGO and native WebKitGTK, so it is deliberately out of
-# scope for the cross-platform binary release.
 version: 2
 
 before:
@@ -36,7 +32,6 @@ builds:
     goos:
       - linux
       - darwin
-      - windows
     goarch:
       - amd64
       - arm64
@@ -44,10 +39,6 @@ builds:
 archives:
   - id: squirrel
     formats: [tar.gz]
-    # Windows users expect a zip.
-    format_overrides:
-      - goos: windows
-        formats: [zip]
     name_template: >-
       {{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}
 

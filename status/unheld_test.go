@@ -86,10 +86,10 @@ func TestUnheldAfterAResetAndAfterALoss(t *testing.T) {
 	p.wantUnheld(2, "a.txt")
 }
 
-// A record that no check confirmed, and a kopia repository, prove nothing.
+// A record that no check confirmed, and an sftp mirror, prove nothing.
 func TestUnheldNeedsAVerifiedRecord(t *testing.T) {
 	p := newPresence(t, "packed", "mirror")
-	p.cfg.Destinations["mirror"] = &config.Destination{Name: "mirror", Type: "kopia", Layout: config.LayoutMirror}
+	p.cfg.Destinations["mirror"] = &config.Destination{Name: "mirror", Type: "sftp", Layout: config.LayoutMirror}
 	p.push("packed", "mirror")
 	p.record("packed", "a.txt")
 	p.free("a.txt")

@@ -192,24 +192,24 @@ func TestRunsPrintsTheBackupNameWithoutControlCharacters(t *testing.T) {
 }
 
 // TestIndexRestoreLineNamesTheBackup: the line reads the note which `squirrel
-// recover` writes, and shows any other one whole.
+// restore --whole-computer` writes, and shows any other one whole.
 func TestIndexRestoreLineNamesTheBackup(t *testing.T) {
-	recovered := func(snapshot string, takenAt time.Time) string {
-		return recoveryNote(recoverPlan{
+	indexRestored := func(snapshot string, takenAt time.Time) string {
+		return indexSourceNote(wholeComputerPlan{
 			chosen: sync.IndexSnapshot{Volume: "docs", Name: snapshot, TakenAt: takenAt},
 			dest:   &config.Destination{Name: "nas"},
 		})
 	}
 	taken := time.Date(2026, 12, 21, 23, 30, 0, 0, time.UTC)
 	for _, c := range []struct{ name, note, want string }{
-		{"recover", recovered("index-20261221T233000Z-run-7.db", taken),
+		{"whole-computer restore", indexRestored("index-20261221T233000Z-run-7.db", taken),
 			"the backup of 21 December 2026, from nas"},
-		{"recover without a time", recovered("index-manual.db", time.Time{}),
+		{"whole-computer restore without a time", indexRestored("index-manual.db", time.Time{}),
 			"the backup file index-manual.db, from nas"},
 		{"db restore", "snapshot=squirrel-copy.db", "the backup file squirrel-copy.db"},
 		{"a file name with spaces", "snapshot=my copy taken_at=2026-12-21T00:00:00Z.db",
 			"the backup file my copy taken_at=2026-12-21T00:00:00Z.db"},
-		{"a file name that goes on like a recovery", "snapshot=copy taken_at=2026-12-21T00:00:00Z volume=a destination=b",
+		{"a file name that goes on like the note of a whole-computer restore", "snapshot=copy taken_at=2026-12-21T00:00:00Z volume=a destination=b",
 			"the backup file copy taken_at=2026-12-21T00:00:00Z volume=a destination=b"},
 		{"a note of another shape", "copied by hand", "the backup file copied by hand"},
 	} {

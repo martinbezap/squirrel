@@ -19,7 +19,7 @@ func TestHandlerForDispatch(t *testing.T) {
 		"packed":       {Pair{Volume: vol, Destination: &config.Destination{Name: "box", Type: "sftp", Root: "/data", Layout: config.LayoutPacked}}, &packedHandler{}},
 		"node":         {Pair{Volume: vol, Node: &config.Node{Name: "nas"}}, &peerHandler{}},
 	} {
-		h, err := HandlerFor(nil, nil, tc.pair)
+		h, err := HandlerFor(nil, tc.pair)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -28,12 +28,8 @@ func TestHandlerForDispatch(t *testing.T) {
 		}
 	}
 
-	if _, err := HandlerFor(nil, nil, Pair{Volume: vol}); err == nil {
+	if _, err := HandlerFor(nil, Pair{Volume: vol}); err == nil {
 		t.Errorf("expected error for pair without a target")
-	}
-	kopia := Pair{Volume: vol, Destination: &config.Destination{Name: "repo", Type: "kopia", Root: "/repo"}}
-	if _, err := HandlerFor(nil, nil, kopia); err == nil {
-		t.Errorf("expected error for a kopia pair without its wrapper")
 	}
 }
 
@@ -41,11 +37,7 @@ func TestPeerVerification(t *testing.T) {
 	rep := &Report{Status: store.RunStatusSuccess}
 	rep.NodeVerify.Matched = []string{"a", "b"}
 	v := peerVerification(rep)
-	if !v.Verified() || v.Method != VerifyMethodPeer || v.Files != 2 {
-		t.Fatalf("verified=%t method=%q files=%d, want true %q 2", v.Verified(), v.Method, v.Files, VerifyMethodPeer)
-	}
-	rep.Status = store.RunStatusPartial
-	if peerVerification(rep).Verified() {
-		t.Fatalf("partial peer session must report unverified")
+	if v.Method != VerifyMethodPeer || v.Files != 2 {
+		t.Fatalf("method=%q files=%d, want %q 2", v.Method, v.Files, VerifyMethodPeer)
 	}
 }

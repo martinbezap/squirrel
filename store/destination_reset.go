@@ -94,8 +94,8 @@ func (s *Store) DestinationRecordsContent(ctx context.Context, contentID int64, 
 
 // DestinationMayHoldUnrecorded reports whether the destination can hold files
 // of the volume that the index records no upload of. An older version's mirror
-// and a kopia repository keep no record per file, so since the last reset of
-// the destination this holds when either
+// and Kopia repository kept no record per file, so since the last reset of the
+// destination this holds when either
 //
 //   - a push by this node put evidence for the whole volume in the history,
 //     which a later push that records its files leaves true, or

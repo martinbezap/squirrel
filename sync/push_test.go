@@ -147,7 +147,7 @@ func incompressible(seed int64) string {
 // none.
 func (v twoVolumes) push(t *testing.T, volume string, wrap func(transport) transport) (Report, error) {
 	t.Helper()
-	h, err := HandlerFor(v.store, nil, Pair{Volume: v.vols[volume], Destination: v.dest})
+	h, err := HandlerFor(v.store, Pair{Volume: v.vols[volume], Destination: v.dest})
 	if err != nil {
 		t.Fatalf("HandlerFor: %v", err)
 	}
@@ -421,7 +421,7 @@ func (v twoVolumes) requireRefused(t *testing.T, volume string, lacking int) {
 
 func (v twoVolumes) dryRun(t *testing.T, volume string) (Report, error) {
 	t.Helper()
-	return RunPair(context.Background(), v.store, nil, Pair{Volume: v.vols[volume], Destination: v.dest}, Options{DryRun: true})
+	return RunPair(context.Background(), v.store, Pair{Volume: v.vols[volume], Destination: v.dest}, Options{DryRun: true})
 }
 
 // requireFreeable asserts how many of the volume's files `squirrel offload`

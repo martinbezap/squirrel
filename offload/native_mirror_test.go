@@ -26,7 +26,7 @@ func pushNativeMirror(t *testing.T, s *store.Store, root, dst string) *config.De
 	}
 	dest := &config.Destination{Name: "usb", Type: "local", Root: dst, Layout: config.LayoutMirror}
 	pair := sync.Pair{Volume: &config.Volume{Name: volName, Path: root}, Destination: dest}
-	rep, err := sync.RunPair(context.Background(), s, nil, pair, sync.Options{})
+	rep, err := sync.RunPair(context.Background(), s, pair, sync.Options{})
 	if err != nil || rep.Status != store.RunStatusSuccess {
 		t.Fatalf("push: status=%q err=%v warnings=%v", rep.Status, err, rep.Warnings)
 	}

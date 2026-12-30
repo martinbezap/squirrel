@@ -327,22 +327,22 @@ func pushedToAPeer(t *testing.T, s *Store, volumeID int64) {
 	}
 }
 
-func recovered(t *testing.T, s *Store, _ int64) {
+func indexRestored(t *testing.T, s *Store, _ int64) {
 	tx, err := s.db.Begin()
 	if err != nil {
-		t.Fatalf("begin recovery: %v", err)
+		t.Fatalf("begin index restore: %v", err)
 	}
 	if _, err := recordAuditRunTx(context.Background(), tx, TransitionRecoverIndex, "", "snapshot=x.db"); err != nil {
-		t.Fatalf("record recovery: %v", err)
+		t.Fatalf("record index restore: %v", err)
 	}
 	if err := tx.Commit(); err != nil {
-		t.Fatalf("commit recovery: %v", err)
+		t.Fatalf("commit index restore: %v", err)
 	}
 }
 
 // The run an installed snapshot records stands against every destination this
 // node had pushed to and records a copy on, until a later pass succeeds.
-func TestStandingVerifyFailuresAfterARecovery(t *testing.T) {
+func TestStandingVerifyFailuresAfterAnIndexRestore(t *testing.T) {
 	clean := verified(recordedPass{fullPass, RunStatusSuccess})
 	skipped := verified(recordedPass{partialRead, RunStatusSuccess})
 	outage := verified(recordedPass{fullPass, RunStatusFailed})
@@ -357,21 +357,21 @@ func TestStandingVerifyFailuresAfterARecovery(t *testing.T) {
 		// standing is notChecked, the reason of the failure that stands, or "".
 		standing string
 	}{
-		{"pushed", storedObject, []historyStep{success, recovered}, notChecked},
-		{"a mirror copy", mirrorCopy(false), []historyStep{success, recovered}, notChecked},
-		{"a mirror copy already lost", mirrorCopy(true), []historyStep{success, recovered}, ""},
-		{"a push that left no record", nil, []historyStep{success, recovered}, ""},
-		{"a clean pass before the recovery", storedObject, []historyStep{success, clean, recovered}, notChecked},
-		{"nothing pushed", storedObject, []historyStep{recovered}, ""},
-		{"first pushed after the recovery", storedObject, []historyStep{recovered, success}, ""},
-		{"a push that failed", storedObject, []historyStep{pushed(RunStatusFailed), recovered}, ""},
-		{"a push to a machine of that name", storedObject, []historyStep{pushedToAPeer, recovered}, ""},
-		{"pushed again", storedObject, []historyStep{success, recovered, success}, notChecked},
-		{"a pass that leaves files unchecked", storedObject, []historyStep{success, recovered, skipped}, ""},
-		{"a pass that fails", storedObject, []historyStep{success, recovered, outage}, "reason failed"},
-		{"a loss found before stays", storedObject, []historyStep{success, findings, recovered}, "reason partial"},
-		{"and needs a full pass", storedObject, []historyStep{success, findings, recovered, skipped}, "reason partial"},
-		{"reset after the recovery", storedObject, []historyStep{success, recovered, verified(recordedPass{status: resetStep})}, ""},
+		{"pushed", storedObject, []historyStep{success, indexRestored}, notChecked},
+		{"a mirror copy", mirrorCopy(false), []historyStep{success, indexRestored}, notChecked},
+		{"a mirror copy already lost", mirrorCopy(true), []historyStep{success, indexRestored}, ""},
+		{"a push that left no record", nil, []historyStep{success, indexRestored}, ""},
+		{"a clean pass before the index restore", storedObject, []historyStep{success, clean, indexRestored}, notChecked},
+		{"nothing pushed", storedObject, []historyStep{indexRestored}, ""},
+		{"first pushed after the index restore", storedObject, []historyStep{indexRestored, success}, ""},
+		{"a push that failed", storedObject, []historyStep{pushed(RunStatusFailed), indexRestored}, ""},
+		{"a push to a machine of that name", storedObject, []historyStep{pushedToAPeer, indexRestored}, ""},
+		{"pushed again", storedObject, []historyStep{success, indexRestored, success}, notChecked},
+		{"a pass that leaves files unchecked", storedObject, []historyStep{success, indexRestored, skipped}, ""},
+		{"a pass that fails", storedObject, []historyStep{success, indexRestored, outage}, "reason failed"},
+		{"a loss found before stays", storedObject, []historyStep{success, findings, indexRestored}, "reason partial"},
+		{"and needs a full pass", storedObject, []historyStep{success, findings, indexRestored, skipped}, "reason partial"},
+		{"reset after the index restore", storedObject, []historyStep{success, indexRestored, verified(recordedPass{status: resetStep})}, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -387,7 +387,7 @@ func TestStandingVerifyFailuresAfterARecovery(t *testing.T) {
 				step(t, s, volume.ID)
 			}
 			if tc.standing != notChecked {
-				if f := wantStanding(t, s, tc.standing); f.Recovered {
+				if f := wantStanding(t, s, tc.standing); f.IndexRestored {
 					t.Errorf("failure = %+v, want the pass's own", f)
 				}
 				return
@@ -397,7 +397,7 @@ func TestStandingVerifyFailuresAfterARecovery(t *testing.T) {
 				t.Fatalf("VerifyHistory: %v", err)
 			}
 			got := history.Standing
-			if f := got["disk"]; len(got) != 1 || !f.Recovered || f.Reason != "" || f.RecordedAtNs == 0 {
+			if f := got["disk"]; len(got) != 1 || !f.IndexRestored || f.Reason != "" || f.RecordedAtNs == 0 {
 				t.Errorf("failures = %+v, want disk not checked", got)
 			}
 		})

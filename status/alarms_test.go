@@ -16,11 +16,10 @@ func TestBuildUntargetedAlarms(t *testing.T) {
 		destination      *config.Destination
 		want             int
 	}{
-		"no volume names it":     {destination: &config.Destination{Name: "dest", Type: "local"}, want: 1},
-		"a volume syncs to it":   {syncTo: []string{"dest"}, destination: &config.Destination{Name: "dest", Type: "local"}},
-		"a volume requires it":   {required: []string{"dest"}, destination: &config.Destination{Name: "dest", Type: "local"}},
-		"not in the config":      {},
-		"a destination is kopia": {destination: &config.Destination{Name: "dest", Type: "kopia"}},
+		"no volume names it":   {destination: &config.Destination{Name: "dest", Type: "local"}, want: 1},
+		"a volume syncs to it": {syncTo: []string{"dest"}, destination: &config.Destination{Name: "dest", Type: "local"}},
+		"a volume requires it": {required: []string{"dest"}, destination: &config.Destination{Name: "dest", Type: "local"}},
+		"not in the config":    {},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

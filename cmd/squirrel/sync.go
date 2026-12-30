@@ -38,7 +38,7 @@ func newSyncCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&to, "to", "", "limit to this destination name (default: every destination declared on the volume)")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "preview what a push would transfer without transferring; no runs row is written")
-	cmd.Flags().BoolVar(&initDst, "init", false, "authorise first-use destination bootstrap: write a .squirrel-volume marker, or create a kopia repository when connect finds none (refused without --init so a typo or outage can't mint a fresh empty target)")
+	cmd.Flags().BoolVar(&initDst, "init", false, "authorise first-use destination bootstrap: write a .squirrel-volume marker (refused without --init so a typo or outage can't mint a fresh empty target)")
 	cmd.Flags().BoolVarP(&progress, "progress", "P", false, "show live transfer progress (auto-enabled on a terminal; use --progress=false to force off)")
 	return cmd
 }
@@ -58,10 +58,6 @@ func runSync(cmd *cobra.Command, volumeName, destinationName string, progress bo
 	}
 	defer s.Close()
 
-	kopia, err := sync.KopiaFor(cfg, pairs)
-	if err != nil {
-		return err
-	}
 	out := cmd.OutOrStdout()
 	// Disabled for dry-run (no run rows to snapshot against) and when
 	// [backups] is turned off.
@@ -81,7 +77,7 @@ func runSync(cmd *cobra.Command, volumeName, destinationName string, progress bo
 			pp = newProgressPrinter(cmd.ErrOrStderr())
 			opts.Progress = pp.update
 		}
-		rep, err := sync.RunPair(cmd.Context(), s, kopia, p, opts)
+		rep, err := sync.RunPair(cmd.Context(), s, p, opts)
 		if pp != nil {
 			pp.clear()
 		}
@@ -204,16 +200,8 @@ func printSyncReport(w io.Writer, rep sync.Report, runErr error, reverse bool) {
 // an empty one — transferred=0 alone is ambiguous (friction F7).
 func printSyncSummaryLine(w io.Writer, rep sync.Report, src, dst string) {
 	r := rep.Transfer
-	switch {
-	case rep.Verification.Method == sync.VerifyMethodKopia:
-		// Kopia pushes have no transfer counters; render the snapshot's
-		// own numbers instead.
-		fmt.Fprintf(w, "%s → %s  status=%s files=%d bytes=%d snapshot=%s verified=%t run=%d\n",
-			src, dst, rep.Status,
-			rep.Verification.Files, rep.Verification.Bytes,
-			rep.Verification.SnapshotID, rep.Verification.Verified(), rep.RunID,
-		)
-	case rep.Layout == config.LayoutPacked:
+	switch rep.Layout {
+	case config.LayoutPacked:
 		// Packed pushes count objects, with skipped = hashes the
 		// destination already recorded, entries = manifest segment lines,
 		// and fingerprints = server checksums recorded for the fresh

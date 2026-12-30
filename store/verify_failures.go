@@ -13,9 +13,9 @@ import (
 type VerifyFailure struct {
 	Reason       string
 	RecordedAtNs int64
-	// Recovered is set when all that stands against the destination is that the
+	// IndexRestored is set when all that stands against the destination is that the
 	// index was installed from a snapshot.
-	Recovered bool
+	IndexRestored bool
 	// FoundLoss is set when the pass counted something missing or changed, and
 	// Unfinished when it ended before it had checked.
 	FoundLoss, Unfinished bool
@@ -26,14 +26,14 @@ type VerifyFailure struct {
 var lossCounted = regexp.MustCompile(`(missing|mismatched|changed)=[1-9]`)
 
 // verifyRecord is one verify pass that is no longer running, one destination
-// reset, one recovery of the index, or one alarm that tombstones ended.
+// reset, one restore of the index, or one alarm that tombstones ended.
 type verifyRecord struct {
 	transition, note, status, reason string
 	runID, startedAtNs, recordedAtNs int64
 }
 
 // VerifyHistory is what the recorded verify passes, destination resets and
-// recoveries say of each destination, keyed by destination name.
+// index restores say of each destination, keyed by destination name.
 type VerifyHistory struct {
 	// Standing holds the failure of each destination that has one.
 	Standing map[string]VerifyFailure
@@ -48,7 +48,7 @@ type VerifyHistory struct {
 }
 
 // VerifyHistory reads the history of every destination. A pass that did not
-// succeed sets a standing failure, and so does a recovery of the index for each
+// succeed sets a standing failure, and so does a restore of the index for each
 // destination pushed to before that has a copy on record. A reset of the
 // destination drops it. A successful pass drops it when it started after the
 // failure was recorded, and left nothing unchecked if the failure is about
@@ -66,7 +66,7 @@ func (s *Store) VerifyHistory(ctx context.Context) (VerifyHistory, error) {
 	h := VerifyHistory{Standing: map[string]VerifyFailure{}, Checked: map[string]int64{}, Reset: map[string]int64{}}
 	for _, r := range records {
 		if r.transition == TransitionRecoverIndex {
-			if err := s.addRecovered(ctx, h.Standing, r); err != nil {
+			if err := s.addIndexRestored(ctx, h.Standing, r); err != nil {
 				return VerifyHistory{}, err
 			}
 			continue
@@ -125,9 +125,9 @@ func onlyAcknowledged(note string, fields ...string) bool {
 	return acknowledged > 0 && acknowledged == total
 }
 
-// addRecovered enters each destination this node had pushed to before the
-// recovery r. What already stands against a destination stays.
-func (s *Store) addRecovered(ctx context.Context, standing map[string]VerifyFailure, r verifyRecord) error {
+// addIndexRestored enters each destination this node had pushed to before the
+// index restore r. What already stands against a destination stays.
+func (s *Store) addIndexRestored(ctx context.Context, standing map[string]VerifyFailure, r verifyRecord) error {
 	pushed, err := queryRows(ctx, s.db, `
 		SELECT DISTINCT destination FROM runs
 		WHERE id < ? AND kind = ? AND status = ? AND peer_node_id IS NULL
@@ -140,14 +140,15 @@ func (s *Store) addRecovered(ctx context.Context, standing map[string]VerifyFail
 	}
 	for _, destination := range pushed {
 		if _, ok := standing[destination]; !ok {
-			standing[destination] = VerifyFailure{RecordedAtNs: r.recordedAtNs, Recovered: true}
+			standing[destination] = VerifyFailure{RecordedAtNs: r.recordedAtNs, IndexRestored: true}
 		}
 	}
 	return nil
 }
 
 // dropFailuresWithoutCopies takes out each failure that has no copy left to be
-// about. A recovery goes where no copy is on record that a verify would check.
+// about. The one an index restore set goes where no copy is on record that a verify
+// would check.
 // Every failure goes where all copies on record are losses that somebody
 // accepted, no alarm stands and none of the lost contents is a file on disk. The
 // records of every layout count, whatever the config says the destination is.
@@ -164,7 +165,7 @@ func (s *Store) dropFailuresWithoutCopies(ctx context.Context, standing map[stri
 				WHEN EXISTS (SELECT 1 FROM destination_alarms WHERE destination = ?1)
 				  OR EXISTS (SELECT 1 FROM copies c WHERE unaccepted OR EXISTS (SELECT 1 FROM files f WHERE f.content_id = c.content_id AND f.status = 'present')) THEN 0
 				ELSE EXISTS (SELECT 1 FROM copies) END
-		`, destination, failure.Recovered).Scan(&drop); err != nil {
+		`, destination, failure.IndexRestored).Scan(&drop); err != nil {
 			return fmt.Errorf("look up the copies recorded on %q: %w", destination, err)
 		}
 		if drop {
@@ -175,7 +176,7 @@ func (s *Store) dropFailuresWithoutCopies(ctx context.Context, standing map[stri
 }
 
 // verifyAndResetRecords returns every verify pass that is no longer running,
-// every destination reset, every recovery and every alarm that a tombstone run
+// every destination reset, every index restore and every alarm that a tombstone run
 // ended, in the order they were recorded.
 func (s *Store) verifyAndResetRecords(ctx context.Context) ([]verifyRecord, error) {
 	return queryRows(ctx, s.db, `

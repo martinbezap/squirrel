@@ -29,7 +29,7 @@ func TestSchedulerRecordsOneRefusedPeerPushPerCadence(t *testing.T) {
 	node := &config.Node{Name: "hub", Endpoint: &url.URL{Scheme: "https", Host: "hub.invalid"}}
 	f.srv.live.Get().Nodes = map[string]*config.Node{"hub": node}
 	f.syncLog.runFn = func(ctx context.Context, vol *config.Volume, _ string) SyncRunReport {
-		rep, err := squirrelsync.RunPair(ctx, f.store, nil, squirrelsync.Pair{Volume: vol, Node: node}, squirrelsync.Options{})
+		rep, err := squirrelsync.RunPair(ctx, f.store, squirrelsync.Pair{Volume: vol, Node: node}, squirrelsync.Options{})
 		return SyncRunReport{RunID: rep.RunID, Status: rep.Status, Err: err}
 	}
 	sch := f.scheduler()
@@ -105,7 +105,7 @@ func TestSchedulerTriesAPushThatCannotStartOncePerInterval(t *testing.T) {
 	node := &config.Node{Name: self.Name, Endpoint: &url.URL{Scheme: "https", Host: "hub.invalid"}}
 	f.srv.live.Get().Nodes = map[string]*config.Node{self.Name: node}
 	f.syncLog.runFn = func(ctx context.Context, vol *config.Volume, _ string) SyncRunReport {
-		rep, err := squirrelsync.RunPair(ctx, f.store, nil, squirrelsync.Pair{Volume: vol, Node: node}, squirrelsync.Options{})
+		rep, err := squirrelsync.RunPair(ctx, f.store, squirrelsync.Pair{Volume: vol, Node: node}, squirrelsync.Options{})
 		return SyncRunReport{RunID: rep.RunID, Status: rep.Status, Err: err}
 	}
 	sch := f.scheduler()
@@ -131,7 +131,6 @@ func TestSchedulerTriesAPushThatCannotStartOncePerInterval(t *testing.T) {
 func TestSchedulerRefusesAMovedVolumeOncePerInterval(t *testing.T) {
 	vol := &config.Volume{
 		Name: "docs", SyncTo: []string{"disk"}, SyncEvery: time.Hour, IndexEvery: time.Minute,
-		Hook: &config.VolumeHook{Command: []string{"sh", "-c", "exit 0"}, Timeout: 5 * time.Second, Interval: time.Minute},
 	}
 	f := newSchedulerFixture(t, vol)
 	f.seedFile()
@@ -141,7 +140,7 @@ func TestSchedulerRefusesAMovedVolumeOncePerInterval(t *testing.T) {
 	vol.Path = t.TempDir()
 	disk := &config.Destination{Name: "disk", Type: "local", Root: t.TempDir()}
 	f.syncLog.runFn = func(ctx context.Context, vol *config.Volume, _ string) SyncRunReport {
-		rep, err := squirrelsync.RunPair(ctx, f.store, nil, squirrelsync.Pair{Volume: vol, Destination: disk}, squirrelsync.Options{})
+		rep, err := squirrelsync.RunPair(ctx, f.store, squirrelsync.Pair{Volume: vol, Destination: disk}, squirrelsync.Options{})
 		return SyncRunReport{RunID: rep.RunID, Status: rep.Status, Err: err}
 	}
 	sch := f.scheduler()
@@ -162,5 +161,4 @@ func TestSchedulerRefusesAMovedVolumeOncePerInterval(t *testing.T) {
 	if got := countRuns(t, f.store, store.RunKindIndex); got != 1 {
 		t.Errorf("%d index runs, want only the one from before the move", got)
 	}
-	assertIntervalHookCount(t, f, 0)
 }

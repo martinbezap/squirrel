@@ -140,7 +140,7 @@ func restorablePath(rel string) bool {
 // selectFiles picks from the machine's list. A folder new to this index takes
 // all of it. Any other takes what the index has as present or offloaded, and
 // the machine's version of a path where the index has lost the sync that
-// brought it (see lostByIndex): after a recovery from an older index those are
+// brought it (see lostByIndex): after the restore of an older index those are
 // the newer ones. Warnings name the rest of the list, and the paths where the
 // machine holds other content than the index's version which is taken.
 func (pr *peerRestore) selectFiles(ctx context.Context, rep *Report, listed []listedFile) ([]peerFile, error) {

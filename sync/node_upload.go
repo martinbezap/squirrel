@@ -320,8 +320,8 @@ func (d *nodeSyncDriver) recordFailedPaths(resp syncproto.VerifyResponse) {
 }
 
 // emitProgress reports upload advance to the optional progress sink,
-// reusing the counters already folded into the report so the CLI and the
-// desktop see the same numbers the run row will carry.
+// reusing the counters already folded into the report so the sink sees the
+// same numbers the run row will carry.
 func (d *nodeSyncDriver) emitProgress(total int) {
 	if d.opts.Progress == nil {
 		return

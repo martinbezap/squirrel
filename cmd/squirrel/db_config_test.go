@@ -89,7 +89,11 @@ func TestDBRestoreWithDBGoesOnWithoutTheConfig(t *testing.T) {
 	for name, config := range unreadableConfigs(t) {
 		t.Run(name, func(t *testing.T) {
 			home := isolateHome(t)
-			index := filepath.Join(t.TempDir(), "index.db")
+			dir, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			index := filepath.Join(dir, "index.db")
 			var stdout, stderr bytes.Buffer
 			root := newRootCmd()
 			root.SetOut(&stdout)

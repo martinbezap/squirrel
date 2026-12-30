@@ -30,7 +30,7 @@ func TestBuildShowsARefusedPushToAPeer(t *testing.T) {
 		t.Fatal(err)
 	}
 	pair := sync.Pair{Volume: cfg.Volumes["home"], Node: cfg.Nodes["hub"]}
-	if _, err := sync.RunPair(ctx, s, nil, pair, sync.Options{}); !errors.Is(err, sync.ErrRefused) {
+	if _, err := sync.RunPair(ctx, s, pair, sync.Options{}); !errors.Is(err, sync.ErrRefused) {
 		t.Fatalf("RunPair = %v, want a refusal", err)
 	}
 

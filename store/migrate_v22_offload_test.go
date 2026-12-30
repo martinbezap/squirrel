@@ -103,7 +103,7 @@ func TestOffloadOnAnUpgradedIndexWaitsForTheNextPush(t *testing.T) {
 
 	for _, name := range []string{"usb", "offsite"} {
 		pair := sync.Pair{Volume: cfg.Volumes["pics"], Destination: cfg.Destinations[name]}
-		if rep, err := sync.RunPair(ctx, s, nil, pair, sync.Options{Init: true}); err != nil || rep.Status != store.RunStatusSuccess {
+		if rep, err := sync.RunPair(ctx, s, pair, sync.Options{Init: true}); err != nil || rep.Status != store.RunStatusSuccess {
 			t.Fatalf("push to %s: status=%q err=%v warnings=%v", name, rep.Status, err, rep.Warnings)
 		}
 	}

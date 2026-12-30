@@ -29,7 +29,7 @@ func (c *Config) VerifyCadences() map[string]time.Duration {
 	agentEvery, _ := c.agentVerify()
 	out := map[string]time.Duration{}
 	for name, d := range c.Destinations {
-		if every := cmp.Or(d.VerifyEvery, agentEvery, byDefault[name]); every > 0 && d.Verifiable() {
+		if every := cmp.Or(d.VerifyEvery, agentEvery, byDefault[name]); every > 0 {
 			out[name] = every
 		}
 	}

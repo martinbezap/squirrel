@@ -27,9 +27,6 @@ type destSchema struct {
 	// secretFields accept either a string literal or an inline table
 	// { env = "VAR" }.
 	secretFields []string
-	// requiredSecret fields accept the same forms as secretFields but
-	// must resolve to a non-empty value.
-	requiredSecret []string
 }
 
 // destSchemas registers every supported destination type. Adding a new type
@@ -45,17 +42,6 @@ var destSchemas = map[string]destSchema{
 		requiredString: []string{"host", "user"},
 		optionalString: []string{"port", "key_file", "known_hosts_file", "host_key_algorithms"},
 		secretFields:   []string{"password"},
-	},
-	"kopia": {
-		// root is the local filesystem path of the kopia repository.
-		// The password unlocks the repository (and creates it on first
-		// use); kopia encrypts the repository contents itself.
-		// verify_files_percent is the percentage of each new snapshot's files
-		// `kopia snapshot verify` reads back, and with that whether the sync
-		// counts as verified (default applied by the kopia handler when
-		// unset).
-		optionalString: []string{"verify_files_percent"},
-		requiredSecret: []string{"password"},
 	},
 }
 
@@ -95,7 +81,7 @@ func resolveDestination(name string, raw map[string]any) (*Destination, error) {
 			return nil, err
 		}
 	}
-	layout, err := resolveLayout(raw, typ)
+	layout, err := resolveLayout(raw)
 	if err != nil {
 		return nil, err
 	}
@@ -107,7 +93,7 @@ func resolveDestination(name string, raw map[string]any) (*Destination, error) {
 	if err != nil {
 		return nil, err
 	}
-	concurrency, err := resolveConcurrency(raw, typ)
+	concurrency, err := resolveConcurrency(raw)
 	if err != nil {
 		return nil, err
 	}
@@ -115,11 +101,11 @@ func resolveDestination(name string, raw map[string]any) (*Destination, error) {
 	if err != nil {
 		return nil, err
 	}
-	verifyEvery, err := resolveVerifyDuration(raw, "verify_every", typ)
+	verifyEvery, err := resolveVerifyDuration(raw, "verify_every")
 	if err != nil {
 		return nil, err
 	}
-	verifyWarnAfter, err := resolveVerifyDuration(raw, "verify_warn_after", typ)
+	verifyWarnAfter, err := resolveVerifyDuration(raw, "verify_warn_after")
 	if err != nil {
 		return nil, err
 	}
@@ -159,6 +145,9 @@ func resolveDestinationType(raw map[string]any) (string, destSchema, error) {
 	if !ok || typ == "" {
 		return "", destSchema{}, errors.New("type is required")
 	}
+	if instead, removed := removedTypes[typ]; removed {
+		return "", destSchema{}, errors.New(instead)
+	}
 	if cloudTypes[typ] {
 		return "", destSchema{}, fmt.Errorf("type %q waits for squirrel's own cloud transport, which is not built yet (supported: %v)%s", typ, SupportedTypes(), olderConfigAdvice)
 	}
@@ -191,8 +180,6 @@ func resolveEncrypted(raw map[string]any, typ, layout string) (bool, error) {
 		return false, errors.New("encrypted is required on an sftp destination: `encrypted = true` encrypts every file and needs layout = \"packed\", `encrypted = false` leaves the files readable to whoever can read the server" + olderConfigAdvice)
 	case !ok:
 		return false, nil
-	case typ == "kopia":
-		return false, errors.New(`encrypted does not apply to type "kopia", whose repositories kopia encrypts itself`)
 	}
 	switch encrypted, isBool := v.(bool); {
 	case !isBool:
@@ -205,16 +192,12 @@ func resolveEncrypted(raw map[string]any, typ, layout string) (bool, error) {
 }
 
 // resolveVerifyDuration validates the optional per-destination `verify_every`
-// or `verify_warn_after`. Both concern `squirrel verify`, which is meaningful
-// only where squirrel records what it stored, which a kopia repository is not.
-// Empty stays zero: the [agent] value and the default may still apply.
-func resolveVerifyDuration(raw map[string]any, key, typ string) (time.Duration, error) {
+// or `verify_warn_after`. Empty stays zero: the [agent] value and the default
+// may still apply.
+func resolveVerifyDuration(raw map[string]any, key string) (time.Duration, error) {
 	v, err := optionalString(raw, key)
 	if err != nil {
 		return 0, err
-	}
-	if v != "" && typ == "kopia" {
-		return 0, fmt.Errorf(`%s does not apply to type "kopia": squirrel keeps no records of what kopia stored to re-check`, key)
 	}
 	return parseVolumeCadence(key, v)
 }
@@ -249,15 +232,11 @@ func resolveHashAlgo(raw map[string]any, typ, layout string) (string, error) {
 }
 
 // resolveConcurrency validates the optional `concurrency` key: a positive
-// integer, how many files a push writes at once. Kopia drives its own
-// parallelism, so the key is rejected there.
-func resolveConcurrency(raw map[string]any, typ string) (int, error) {
+// integer, how many files a push writes at once.
+func resolveConcurrency(raw map[string]any) (int, error) {
 	v, ok := raw["concurrency"]
 	if !ok {
 		return 0, nil
-	}
-	if typ == "kopia" {
-		return 0, errors.New("concurrency sets how many files squirrel writes at once, and a kopia destination is written by kopia")
 	}
 	n, isInt := v.(int64)
 	if !isInt || n <= 0 {
@@ -276,9 +255,8 @@ func sortedKeys(m map[string]bool) []string {
 }
 
 // resolveLayout validates the optional `layout` key of a destination. An
-// absent key resolves to LayoutMirror. LayoutPacked is squirrel's own format,
-// on any type but "kopia", whose repositories have their own.
-func resolveLayout(raw map[string]any, typ string) (string, error) {
+// absent key resolves to LayoutMirror.
+func resolveLayout(raw map[string]any) (string, error) {
 	v, err := optionalString(raw, "layout")
 	if err != nil {
 		return "", err
@@ -287,9 +265,6 @@ func resolveLayout(raw map[string]any, typ string) (string, error) {
 	case "", LayoutMirror:
 		return LayoutMirror, nil
 	case LayoutPacked:
-		if typ == "kopia" {
-			return "", fmt.Errorf(`layout %q does not apply to type "kopia": kopia repositories have kopia's own format`, v)
-		}
 		return v, nil
 	case "content-addressed":
 		return "", fmt.Errorf("unknown layout %q (supported: %q, %q)%s", v, LayoutMirror, LayoutPacked, seeUpgradingGuide)
@@ -440,17 +415,6 @@ func validateAndResolveParams(schema destSchema, raw map[string]any) (map[string
 		}
 		seen[key] = true
 	}
-	for _, key := range schema.requiredSecret {
-		v, err := resolveSecret(raw, key)
-		if err != nil {
-			return nil, err
-		}
-		if v == "" {
-			return nil, fmt.Errorf("%s is required", key)
-		}
-		out[key] = v
-		seen[key] = true
-	}
 	for k := range raw {
 		if !seen[k] {
 			return nil, fmt.Errorf("unknown field %q", k)
@@ -544,10 +508,6 @@ func rejectSharedFolders(dests map[string]*Destination) error {
 	return nil
 }
 
-// Verifiable reports whether `squirrel verify` re-checks this destination:
-// squirrel records what it stored everywhere but in a kopia repository.
-func (d *Destination) Verifiable() bool { return d.Type != "kopia" }
-
 // CanEverGateOffload reports whether a durability push to this destination
 // can ever advance its vector with a component the offload gate will accept
 // — one that is content-verified, either natively or after a fingerprint
@@ -559,12 +519,8 @@ func (d *Destination) Verifiable() bool { return d.Type != "kopia" }
 // every copy it writes is read back through BLAKE3 before it is committed, and
 // `squirrel verify` re-reads them. An sftp mirror reads nothing back, and its
 // paths — the volume's own file names — never go on a server command line, so
-// its evidence stays presence+size. A kopia repository holds snapshots, which
-// kopia expires by its own rules.
+// its evidence stays presence+size.
 func (d *Destination) CanEverGateOffload() (bool, string) {
-	if d.Type == "kopia" {
-		return false, "kopia destination: kopia deletes old snapshots by its own rules, so a file that is gone from the disk disappears from the repository too"
-	}
 	if d.Type == "sftp" && d.Layout == LayoutMirror {
 		return false, "sftp mirror destination: a push reads nothing back, and its paths are the volume's own file names, which squirrel never puts on a server command line, so no copy is fingerprinted and its evidence stays presence+size, which is not content-verified; a local mirror, or a packed sftp destination, can gate"
 	}
