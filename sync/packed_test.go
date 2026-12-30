@@ -280,11 +280,7 @@ func TestPackedDRReplay(t *testing.T) {
 		if !ok {
 			t.Fatalf("no placement for %s (%s)", name, hash)
 		}
-		packBytes, err := os.ReadFile(f.atDestination(PacksDirName, place.Pack))
-		if err != nil {
-			t.Fatalf("read pack %s: %v", place.Pack, err)
-		}
-		tarBytes := decompress(t, packBytes)
+		tarBytes := decompress(t, f.decrypted(t, f.atDestination(PacksDirName, place.Pack)))
 		if place.Offset+place.Length > int64(len(tarBytes)) {
 			t.Fatalf("placement for %s exceeds tar length", name)
 		}
@@ -535,7 +531,7 @@ func bytesSortSources(srcs []packSource) {
 func buildPackBytes(t *testing.T, srcs []packSource) (key, packBytes []byte) {
 	t.Helper()
 	var buf bytes.Buffer
-	pw, err := newPackWriter(&buf, zstdEncoderLevel(3))
+	pw, err := newPackWriter(&buf)
 	if err != nil {
 		t.Fatalf("newPackWriter: %v", err)
 	}

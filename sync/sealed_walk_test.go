@@ -20,7 +20,7 @@ import (
 // name says what a file holds or whose it is.
 func TestEncryptedRootHoldsNothingInTheClear(t *testing.T) {
 	encryptedContent(t, func(t *testing.T, _ contentBackend, f *nativeContentFixture) {
-		sn := NewSnapshotter(f.store, SnapshotConfig{Dir: t.TempDir(), Keep: 7, Cloud: true, CloudKeep: 7})
+		sn := NewSnapshotter(f.store, SnapshotConfig{Dir: t.TempDir(), Keep: 7, CloudKeep: 7})
 		if rep, err := f.push(t, Options{Init: true, Snapshot: sn}); err != nil || rep.SnapshotErr != nil {
 			t.Fatalf("push: err=%v snapshot=%v", err, rep.SnapshotErr)
 		}
@@ -100,10 +100,10 @@ func (f *nativeContentFixture) walkEncryptedRoot(t *testing.T, secrets []string)
 	return cutOff
 }
 
-// A destination that says `encrypted = true` in a config file gets no byte in
+// A destination that says `format = "encrypted"` in a config file gets no byte in
 // the clear: every file is an age file, and none holds a source's content or
 // name.
-func TestAPushFromAConfigWithEncryptedTrue(t *testing.T) {
+func TestAPushFromAConfigWithAnEncryptedDestination(t *testing.T) {
 	sources := map[string]string{"notes-of-mine.txt": "a small secret, packed", "diary-of-mine.txt": lone}
 	for _, b := range contentBackends {
 		t.Run(b.name, func(t *testing.T) {
@@ -144,9 +144,8 @@ func loadEncryptedConfig(t *testing.T, b contentBackend) *nativeContentFixture {
 			t.Fatal(err)
 		}
 	}
-	_, key := testKeyFile(t, 1)
-	settings := strings.ReplaceAll(b.settings(t, f.dst), "encrypted = false\n", "")
-	body := "[destinations.vault]\n" + settings + "layout = \"packed\"\nencrypted = true\npack_threshold = \"" + encryptedThreshold + "\"\n"
+	key := []byte(testKeyText)
+	body := "[destinations.vault]\n" + b.settings(t, f.dst) + "format = \"encrypted\"\n"
 	body += "\n[volumes.pics]\npath = \"" + f.src + "\"\nsync_to = [\"vault\"]\n"
 	for name, content := range map[string][]byte{"config.toml": []byte(body), "key.txt": key} {
 		if err := os.WriteFile(filepath.Join(conf, name), content, 0o600); err != nil {
@@ -164,5 +163,6 @@ func loadEncryptedConfig(t *testing.T, b contentBackend) *nativeContentFixture {
 	t.Cleanup(func() { _ = s.Close() })
 	f.store = s
 	f.pair = Pair{Volume: cfg.Volumes["pics"], Destination: cfg.Destinations["vault"]}
+	packsBelow(t, f.pair.Destination, encryptedThreshold)
 	return f
 }

@@ -41,7 +41,7 @@ func printedCommands(t *testing.T, message string) [][]string {
 // destination doesn't know the freed photo, so it isn't installed. The commands
 // named bring the photo back, after which it is.
 func TestWholeRestoreKeepsTheOnlyRecordOfAFreedFile(t *testing.T) {
-	m := freedBeforeTheLoss(t, "packed", `["backup"]`, "")
+	m := freedBeforeTheLoss(t, "encrypted", `["backup"]`, "")
 	m.freeNewPhoto(t)
 	live, err := os.ReadFile(m.newDB)
 	if err != nil {
@@ -76,7 +76,7 @@ func TestWholeRestoreKeepsTheOnlyRecordOfAFreedFile(t *testing.T) {
 // TestForcedWholeRestoreAsksBeforeForgettingFreedFiles: --force lists the files that
 // would be lost and those that would be replaced, and asks once about both.
 func TestForcedWholeRestoreAsksBeforeForgettingFreedFiles(t *testing.T) {
-	m := freedBeforeTheLoss(t, "packed", `["backup", "other"]`, "docs alpha, edited")
+	m := freedBeforeTheLoss(t, "encrypted", `["backup", "other"]`, "docs alpha, edited")
 	freed, aside := filepath.Join(m.path("docs"), "a.txt"), filepath.Join(m.root, "aside")
 	move := func(from, to string) {
 		t.Helper()
@@ -114,7 +114,7 @@ func TestForcedWholeRestoreAsksBeforeForgettingFreedFiles(t *testing.T) {
 // last push to other, so restoring from other puts the older version in its
 // place. A whole-computer restore asks first, also after a refusal and the restore it names.
 func TestWholeRestoreAsksBeforeReplacingAFreedFile(t *testing.T) {
-	for _, layout := range []string{"mirror", "packed"} {
+	for _, layout := range []string{"mirror", "encrypted"} {
 		t.Run(layout, func(t *testing.T) {
 			m := freedBeforeTheLoss(t, layout, `["backup", "other"]`, "docs alpha, edited")
 			freed := filepath.Join(m.path("docs"), "a.txt")
@@ -179,9 +179,9 @@ func TestForcedWholeRestoreReplacesABrokenIndex(t *testing.T) {
 // through with files offloaded before the loss, and with one offloaded since
 // whose push uploaded a newer index copy.
 func TestWholeRestoreAgainAfterOffload(t *testing.T) {
-	for _, layout := range []string{"mirror", "packed"} {
+	for _, layout := range []string{"mirror", "encrypted"} {
 		t.Run(layout, func(t *testing.T) {
-			m := loseMachineAfter(t, "layout = \""+layout+"\"\n", func(m lostMachine) {
+			m := loseMachineAfter(t, "format = \""+layout+"\"\n", func(m lostMachine) {
 				runCLI(t, "--config", m.cfgPath, "offload", "docs", "a.txt")
 				runCLI(t, "--config", m.cfgPath, "sync")
 			}, "docs")
@@ -211,7 +211,7 @@ func TestWholeRestoreAgainAfterOffload(t *testing.T) {
 // backup lists the freed file as present, uploaded by another volume's push, and
 // the file itself only ever went to other.
 func TestWholeRestoreNeedsTheFreedFileOnTheDestinationItRestoresFrom(t *testing.T) {
-	m := newMachine(t, "layout = \"packed\"\n", "docs", "photos")
+	m := newMachine(t, "format = \"encrypted\"\n", "docs", "photos")
 	body, err := os.ReadFile(m.cfgPath)
 	if err != nil {
 		t.Fatal(err)
@@ -222,7 +222,7 @@ func TestWholeRestoreNeedsTheFreedFileOnTheDestinationItRestoresFrom(t *testing.
 	}
 	const backupOnly = "sync_to = [\"backup\"]\noffload_requires = [\"backup\"]\n"
 	docsToBoth := strings.Replace(string(body), backupOnly, "sync_to = [\"backup\", \"other\"]\noffload_requires = [\"other\"]\n", 1)
-	writeTestFile(t, m.cfgPath, docsToBoth+"\n[destinations.other]\n"+localVault(nil, other)+"layout = \"packed\"\n")
+	writeTestFile(t, m.cfgPath, docsToBoth+"\n[destinations.other]\n"+localVault(nil, other)+"format = \"encrypted\"\n")
 	m.indexAndSync(t, "--init")
 	here := func(args ...string) []string { return append([]string{"--config", m.cfgPath}, args...) }
 	late := filepath.Join(m.path("docs"), "late.jpg")
@@ -278,7 +278,7 @@ func TestForgottenFilesAreListedByVolume(t *testing.T) {
 // are on backup alone, and the restore from it fails. Restoring from other is
 // refused, and the one command named brings back both before it goes through.
 func TestWholeRestoreAfterAFailedRestoreKeepsEveryFile(t *testing.T) {
-	m := newMachineWithOther(t, "packed", otherDestination("layout = \"packed\"\n"), `["backup"]`)
+	m := newMachineWithOther(t, "encrypted", otherDestination("format = \"encrypted\"\n"), `["backup"]`)
 	m.indexAndSync(t, "--init")
 	here := func(args ...string) []string { return append([]string{"--config", m.cfgPath}, args...) }
 	first := storedPacks(t, m.dest)
@@ -335,7 +335,7 @@ func storedPacks(t *testing.T, root string) []string {
 // backup. The machine was lost and restored from backup.
 func freedBeforeTheLoss(t *testing.T, layout, docsSyncTo, edit string) lostMachine {
 	t.Helper()
-	m := newMachine(t, "layout = \""+layout+"\"\n", "docs", "photos")
+	m := newMachine(t, "format = \""+layout+"\"\n", "docs", "photos")
 	body, err := os.ReadFile(m.cfgPath)
 	if err != nil {
 		t.Fatal(err)
@@ -350,7 +350,7 @@ func freedBeforeTheLoss(t *testing.T, layout, docsSyncTo, edit string) lostMachi
 	}
 	writeTestFile(t, m.cfgPath, strings.Replace(docs, `sync_to = ["backup"]`, "sync_to = "+docsSyncTo, 1)+
 		"\n[volumes.photos]"+strings.ReplaceAll(photos, `["backup"]`, `["other"]`)+
-		"\n[destinations.other]\n"+localVault(nil, other)+"layout = \""+layout+"\"\n")
+		"\n[destinations.other]\n"+localVault(nil, other)+"format = \""+layout+"\"\n")
 	m.indexAndSync(t, "--init")
 	if edit != "" {
 		writeTestFile(t, filepath.Join(m.path("docs"), "a.txt"), edit)
@@ -459,7 +459,7 @@ func TestWholeRestoreTakesThreePipedAnswersInTurn(t *testing.T) {
 // again, so an index that lists it as present for a folder it doesn't restore
 // goes in.
 func TestWholeRestoreFromTheOtherDestinationAfterARestore(t *testing.T) {
-	for _, layout := range []string{"mirror", "packed"} {
+	for _, layout := range []string{"mirror", "encrypted"} {
 		t.Run(layout, func(t *testing.T) {
 			m := freedBeforeTheLoss(t, layout, `["backup"]`, "")
 
@@ -475,7 +475,7 @@ func TestWholeRestoreFromTheOtherDestinationAfterARestore(t *testing.T) {
 // path doesn't stand in for it, and its content counts under any modification
 // time.
 func TestWholeRestoreCountsOnlyTheFreedContentAsBack(t *testing.T) {
-	m := freedBeforeTheLoss(t, "packed", `["backup"]`, "")
+	m := freedBeforeTheLoss(t, "encrypted", `["backup"]`, "")
 	freed := filepath.Join(m.path("docs"), "a.txt")
 	for _, content := range []string{"docs omega", "something longer than the freed file"} {
 		writeTestFile(t, freed, content)

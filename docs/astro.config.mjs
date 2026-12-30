@@ -47,11 +47,11 @@ export default defineConfig({
           ],
         },
         {
-          label: "Destination Layouts",
+          label: "Destination formats",
           items: [
-            { label: "Mirror (default)", link: "/layouts/mirror/" },
-            { label: "Packed", link: "/layouts/packed/" },
-            { label: "Encryption", link: "/layouts/encrypted/" },
+            { label: "Mirror", link: "/layouts/mirror/" },
+            { label: "Encrypted: packs and objects", link: "/layouts/packed/" },
+            { label: "Encrypted: keys and recovery", link: "/layouts/encrypted/" },
           ],
         },
         {

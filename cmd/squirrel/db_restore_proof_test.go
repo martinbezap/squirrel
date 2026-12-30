@@ -14,7 +14,7 @@ const restoredProofNotice = "offload frees nothing until `squirrel verify` and `
 // taken since.
 func syncedWithSnapshot(t *testing.T) (m lostMachine, snapshot string) {
 	t.Helper()
-	m = newMachine(t, "layout = \"mirror\"\n", "docs")
+	m = newMachine(t, "format = \"mirror\"\n", "docs")
 	m.indexAndSync(t, "--init")
 	snapshot = filepath.Join(m.root, "snapshot.db")
 	runCLI(t, "--config", m.cfgPath, "db", "backup", "--to", snapshot)

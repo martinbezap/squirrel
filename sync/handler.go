@@ -60,14 +60,14 @@ type Handler interface {
 }
 
 // HandlerFor returns the curated handler for p, chosen by the target's
-// declared type and layout.
+// declared type and format.
 func HandlerFor(s *store.Store, p Pair) (Handler, error) {
 	switch {
 	case p.IsNode():
 		return &peerHandler{store: s, vol: p.Volume, node: p.Node}, nil
 	case p.Destination == nil:
 		return nil, errors.New("pair names no destination or node")
-	case p.Destination.Layout == config.LayoutPacked:
+	case p.Destination.Encrypted():
 		return &packedHandler{
 			store: s, vol: p.Volume, dest: p.Destination,
 			art: &artifactStore{destinationRoot: newDestinationRoot(s, p.Destination, p.Volume.Name)},

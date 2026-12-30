@@ -4,6 +4,8 @@
 transports. Peer sync dropped rclone in #210. #211 made the mirror's evidence
 honest. Step 3 is [native encryption](native-crypt.md), which deletes rclone
 and the content-addressed layout; squirrel's own cloud transport follows it.
+Since then one setting, `format = "mirror"` or `format = "encrypted"`, has
+replaced `layout`, and the packed layout without encryption is gone.
 
 ## Summary
 
@@ -241,7 +243,7 @@ content layouts don't have.
 | Layout | Operations from one delta |
 |---|---|
 | content-addressed | one object upload per present content with no upload record on the destination |
-| packed | object uploads for content at or above `pack_threshold`; pack members for the rest |
+| packed | object uploads for content of 4 MiB and up; pack members for the rest |
 | mirror | one path write per present path whose live record doesn't hold that content |
 
 A packed push plans its uploads from the present content the destination has no
@@ -391,9 +393,9 @@ type transport interface {
 - **One optional server-side command: a hash.** Content-addressed and packed
   artifacts get their fingerprint confirmed, and re-confirmed, by a hash
   command run on the server (`ServerHash`, `sync/transport_sftp_hash.go`).
-  That is `sha256sum` by default, chosen by `hash_algo`: `md5sum`,
-  `sha1sum`, `sha256sum` or `b3sum`, the hashes squirrel can also compute
-  itself to compare against.
+  That is `sha256sum`, and only it: a choice between hashes served no setup
+  and was one more thing to get wrong. A record made under another hash stays
+  unchecked.
   - The command line is built only from the configured root and a name
     whose last element is a lowercase hex artifact name: an object or pack,
     or its staged copy `<volume>/.squirrel-staging/run-<id>/<hex>` (volume
@@ -972,7 +974,7 @@ local disk; through the server's hash command on sftp. An artifact it fails to
 read is handled as on a mirror, and only a pass that checked everything renews
 evidence. An artifact the
 server cannot hash this pass (no command, or a row recorded under another
-`hash_algo`) is counted unchecked: neither re-confirmed nor a finding. On a
+hash) is counted unchecked: neither re-confirmed nor a finding. On a
 plain destination a BLAKE3 that differs from what the name says (an object's
 content hash, a pack's key) is a mismatch, whichever backend reported it.
 
@@ -1035,12 +1037,7 @@ addressed local destinations by path; that restriction is gone.
   - **Migration cost:** a config that relied on rclone accepting any host key
     stops connecting until the key is pinned.
 - **Rclone-only keys are rejected** on native destinations: `checkers`
-  everywhere, and `hash_algo` on sftp mirrors. On content-addressed and packed
-  sftp destinations, `hash_algo` still chooses the hash, which now names the
-  command the transport runs on the server: `md5`, `sha1`, `sha256` (the
-  default, now for packed as well) or `blake3`, the hashes squirrel also
-  computes to check the server's answer. rclone's other hashes (`crc32`,
-  `xxh3`, `xxh128`) stay valid behind crypt only.
+  everywhere.
 - **`concurrency`** is how many files a push writes at once, on every
   destination type but kopia: 4 by default on a local disk, 8 on sftp. A storage
   server that limits concurrent connections, or a slow disk or USB bridge,

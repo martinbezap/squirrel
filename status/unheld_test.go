@@ -89,7 +89,7 @@ func TestUnheldAfterAResetAndAfterALoss(t *testing.T) {
 // A record that no check confirmed, and an sftp mirror, prove nothing.
 func TestUnheldNeedsAVerifiedRecord(t *testing.T) {
 	p := newPresence(t, "packed", "mirror")
-	p.cfg.Destinations["mirror"] = &config.Destination{Name: "mirror", Type: "sftp", Layout: config.LayoutMirror}
+	p.cfg.Destinations["mirror"] = &config.Destination{Name: "mirror", Type: "sftp", Format: config.FormatMirror}
 	p.push("packed", "mirror")
 	p.record("packed", "a.txt")
 	p.free("a.txt")
@@ -98,7 +98,7 @@ func TestUnheldNeedsAVerifiedRecord(t *testing.T) {
 
 func TestUnheldWithoutTheKey(t *testing.T) {
 	p := newPresence(t, "packed")
-	p.cfg.Destinations["packed"].Encrypted = true
+	p.cfg.Destinations["packed"].Format = config.FormatEncrypted
 	p.push("packed")
 	row := p.row("a.txt")
 	if err := p.s.InsertRemoteObject(context.Background(), store.RemoteObject{

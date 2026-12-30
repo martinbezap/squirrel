@@ -142,7 +142,6 @@ func (f *preStageFixture) newSession() *peerSession {
 		volumeID:        f.volID,
 		peerNodeID:      f.peerID,
 		correlatedRunID: 6,
-		dedupStrategy:   syncproto.DedupStrategyOff,
 		dispositions:    make(map[string]*sessionEntry),
 	}
 }

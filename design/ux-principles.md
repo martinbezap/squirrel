@@ -25,7 +25,7 @@ F9 — all since closed. F9, the last of them, was a config edit needing
 a manual agent restart: the agent now reloads its volumes,
 destinations, nodes, backups, and verify cadence in place, and where
 an edit touches the shape of the process itself — its listener, its
-credentials, its scan loop — it latches a standing state naming those
+credentials, its database — it latches a standing state naming those
 specific keys rather than the whole file. A restart is no longer a
 routine step, only the residue of one narrow class of edit, and the
 agent says precisely when that class is what you typed.)

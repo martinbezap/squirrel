@@ -24,7 +24,7 @@ func TestOffloadIncapableTargetAbortsUpFront(t *testing.T) {
 	runsBefore := countRuns(t, s)
 
 	dests := map[string]*config.Destination{
-		"backup": {Name: "backup", Type: "sftp", Layout: config.LayoutMirror},
+		"backup": {Name: "backup", Type: "sftp", Format: config.FormatMirror},
 	}
 	rep, err := Offload(context.Background(), s, root, Options{
 		Name: volName, Paths: []string{"."}, Require: []string{"backup"}, RequireDests: dests, Looks: asRecorded("backup"),
@@ -71,7 +71,7 @@ func TestOffloadCapableTargetPendingStillWalks(t *testing.T) {
 	v := testVolume(t, s)
 
 	dests := map[string]*config.Destination{
-		"t1": {Name: "t1", Type: "sftp", Layout: config.LayoutPacked},
+		"t1": {Name: "t1", Type: "sftp", Format: config.FormatEncrypted},
 	}
 	rep, err := Offload(context.Background(), s, root, Options{
 		Name: volName, Paths: []string{"."}, Require: []string{"t1"}, RequireDests: dests, Looks: asRecorded("t1"),

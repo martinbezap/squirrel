@@ -12,6 +12,7 @@ import (
 
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/index"
+	"github.com/mbertschler/squirrel/offload"
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -42,7 +43,7 @@ func onAnOlderCopy(t *testing.T, v twoVolumes) (restore func()) {
 }
 
 func TestRefusedMirrorPushWithdrawsTheProofOfEveryVolume(t *testing.T) {
-	v := setupTwoVolumes(t, config.LayoutMirror)
+	v := setupTwoVolumes(t, config.FormatMirror)
 	restore := onAnOlderCopy(t, v)
 	pics, docs := len(v.files["pics"]), len(v.files["docs"])
 
@@ -79,7 +80,7 @@ func TestPushKeepsTheProofWhenTheMirrorCannotBeRead(t *testing.T) {
 		"root":    func(op, name string) bool { return op == "list" && name == "." },
 	} {
 		t.Run(name, func(t *testing.T) {
-			v := setupTwoVolumes(t, config.LayoutMirror)
+			v := setupTwoVolumes(t, config.FormatMirror)
 			onAnOlderCopy(t, v)
 			_, err := v.push(t, "pics", func(tr transport) transport { return refusingTransport{transport: tr, refuse: fails} })
 			if !errors.Is(err, errRefusedCall) || errors.Is(err, ErrRefused) {
@@ -91,31 +92,43 @@ func TestPushKeepsTheProofWhenTheMirrorCannotBeRead(t *testing.T) {
 	}
 }
 
-// TestRefusedPushAfterALayoutSwitchWithdrawsTheProof: a destination switched
-// to the other layout holds records nothing of that layout looks at.
-func TestRefusedPushAfterALayoutSwitchWithdrawsTheProof(t *testing.T) {
-	for _, switched := range []struct{ from, to string }{
-		{config.LayoutMirror, config.LayoutPacked},
-		{config.LayoutPacked, config.LayoutMirror},
-	} {
-		t.Run(switched.from+" to "+switched.to, func(t *testing.T) {
-			v := setupTwoVolumes(t, switched.from)
-			v.mustPush(t, "pics")
-			v.mustPush(t, "docs")
-			v.dest.Layout, v.dest.PackThreshold, v.dest.PackSize = switched.to, 1<<20, 64<<10
-			if _, err := v.push(t, "pics", nil); !errors.Is(err, ErrRefused) {
-				t.Fatalf("push = %v, want a refusal", err)
-			}
-			v.requireFreeable(t, "pics", 0)
-			v.requireFreeable(t, "docs", 0)
-		})
+// TestRefusedPushAfterAFormatSwitchWithdrawsTheProof: a mirror turned
+// encrypted holds records that nothing of an encrypted destination looks at.
+func TestRefusedPushAfterAFormatSwitchWithdrawsTheProof(t *testing.T) {
+	v := setupTwoVolumes(t, config.FormatMirror)
+	v.mustPush(t, "pics")
+	v.mustPush(t, "docs")
+	v.dest.Format, v.dest.PackThreshold, v.dest.PackSize = config.FormatEncrypted, 1<<20, 64<<10
+	v.dest.KeyFile = filepath.Join(filepath.Dir(v.dest.Root), "key.txt")
+	if _, err := v.push(t, "pics", nil); !errors.Is(err, ErrRefused) {
+		t.Fatalf("push = %v, want a refusal", err)
+	}
+	v.requireFreeable(t, "pics", 0)
+	v.requireFreeable(t, "docs", 0)
+}
+
+// TestAnEncryptedDestinationTurnedMirrorFreesNothing: the push is refused at
+// the root marker, and the look before a deletion finds no record of an
+// encrypted destination true on a mirror.
+func TestAnEncryptedDestinationTurnedMirrorFreesNothing(t *testing.T) {
+	v := setupTwoVolumes(t, config.FormatEncrypted)
+	v.mustPush(t, "pics")
+	v.dest.Format, v.dest.PackThreshold, v.dest.PackSize = config.FormatMirror, 0, 0
+	if _, err := v.push(t, "pics", nil); !errors.Is(err, ErrRefused) {
+		t.Fatalf("push = %v, want a refusal", err)
+	}
+	rep, err := offload.Offload(context.Background(), v.store, v.vols["pics"].Path, offload.Options{KeyRefusal: everyKeyChecked,
+		Name: "pics", Paths: []string{"."}, Require: []string{"one"}, RequireDests: declared(v.dest), Looks: looking(declared(v.dest), v.vols["pics"].Path),
+	})
+	if err != nil || rep.Offloaded != 0 {
+		t.Fatalf("offload freed %d file(s), err=%v; want none: %+v", rep.Offloaded, err, rep.Results)
 	}
 }
 
 // TestRefusedPackedPushForAMissingMapGivesTheProofBack: with every object and
 // pack in place, one verify confirms all of them again.
 func TestRefusedPackedPushForAMissingMapGivesTheProofBack(t *testing.T) {
-	v := setupTwoVolumes(t, config.LayoutPacked)
+	v := setupTwoVolumes(t, config.FormatEncrypted)
 	v.dest.PackThreshold = 100 << 10
 	v.addFiles(t, "pics", 2)
 	rep := v.mustPush(t, "pics")

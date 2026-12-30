@@ -158,7 +158,7 @@ func TestUnheldRecordBehindOneThatKeysRuleOut(t *testing.T) {
 // records, and offload relies on none of them.
 func TestUnheldDestinationThatCanGateNoOffload(t *testing.T) {
 	for name, shape := range map[string]config.Destination{
-		"sftp mirror": {Type: "sftp", Layout: config.LayoutMirror},
+		"sftp mirror": {Type: "sftp", Format: config.FormatMirror},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newHeldFixture(t)

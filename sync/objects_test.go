@@ -84,7 +84,7 @@ func TestObjectPushHappyPath(t *testing.T) {
 		t.Fatalf("Bytes = %d, want %d", rep.Transfer.Bytes, len("alpha")+len("beta"))
 	}
 	for _, content := range []string{"alpha", "beta"} {
-		if got, err := os.ReadFile(f.objectPath(content)); err != nil || string(got) != content {
+		if got, err := f.objectContent(t, content); err != nil || got != content {
 			t.Fatalf("object = %q, %v; want %q", got, err, content)
 		}
 	}
@@ -100,7 +100,7 @@ func TestObjectPushHappyPath(t *testing.T) {
 		t.Fatalf("run = %+v, %v; want success file_count=2 and no hashing mode", run, err)
 	}
 	obj, ok := f.remoteObject(t, "alpha")
-	if !ok || obj.UploadedRunID != rep.RunID || obj.Checksum.String != blake3Hex("alpha") || !obj.VerifiedAtNs.Valid {
+	if !ok || obj.UploadedRunID != rep.RunID || obj.Checksum.String != storedHash3(t, f.objectPath("alpha")) || !obj.VerifiedAtNs.Valid {
 		t.Fatalf("remote object = %+v, want the read-back BLAKE3 recorded for run %d", obj, rep.RunID)
 	}
 
@@ -166,9 +166,8 @@ func TestManifestSegmentGolden(t *testing.T) {
 		line("c.txt", "cc", store.StatusMissing, cMtime),
 		line("d.txt", "dd", store.StatusPresent, f.mtimeNs(t, "d.txt")),
 	}, "\n") + "\n"
-	got, err := os.ReadFile(f.segmentPath("pics", rep.RunID))
-	if err != nil || string(got) != want {
-		t.Fatalf("segment = %v\n%s\nwant\n%s", err, got, want)
+	if got := f.decrypted(t, f.segmentPath("pics", rep.RunID)); string(got) != want {
+		t.Fatalf("segment =\n%s\nwant\n%s", got, want)
 	}
 }
 
@@ -209,7 +208,7 @@ func TestSegmentFailureThenRecovery(t *testing.T) {
 	f.index(t)
 
 	rep, err := f.pushRefusing(t, func(op, name string) bool {
-		return op == "rename" && strings.HasPrefix(name, "pics/"+ManifestDirName+"/")
+		return op == "rename" && strings.HasPrefix(name, testNames().volumeDir("pics")+"/"+ManifestDirName+"/")
 	})
 	if err == nil || !strings.Contains(err.Error(), "manifest segment") || rep.Status != store.RunStatusFailed {
 		t.Fatalf("push = status=%q err=%v, want the segment failure", rep.Status, err)
@@ -244,8 +243,8 @@ func TestEmptyDeltaStillLandsSegment(t *testing.T) {
 	if rep.Verification.Files != 0 {
 		t.Fatalf("files = %d, want an empty delta", rep.Verification.Files)
 	}
-	if data, err := os.ReadFile(f.segmentPath("pics", rep.RunID)); err != nil || len(data) != 0 {
-		t.Fatalf("segment = %q, %v; want it present and empty", data, err)
+	if data := f.decrypted(t, f.segmentPath("pics", rep.RunID)); len(data) != 0 {
+		t.Fatalf("segment = %q; want it present and empty", data)
 	}
 }
 
@@ -329,9 +328,7 @@ func TestContentPushCrossVolumeDedup(t *testing.T) {
 	if err := os.Mkdir(f.atDestination("docs"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := volmark.Write(f.atDestination("docs"), volmark.Marker{Volume: "docs"}); err != nil {
-		t.Fatal(err)
-	}
+	f.putMarker(t, "docs", volmark.Marker{Volume: "docs"})
 	rep, err := RunPair(context.Background(), f.store, Pair{Volume: docs, Destination: f.pair.Destination}, Options{})
 	if err != nil {
 		t.Fatalf("docs push: %v", err)
@@ -339,8 +336,8 @@ func TestContentPushCrossVolumeDedup(t *testing.T) {
 	if rep.Transfer.Transferred != 0 || rep.Transfer.Checked != 1 {
 		t.Fatalf("docs transferred=%d checked=%d, want 0/1", rep.Transfer.Transferred, rep.Transfer.Checked)
 	}
-	data, err := os.ReadFile(f.segmentPath("docs", rep.RunID))
-	if err != nil || !strings.Contains(string(data), blake3Hex("shared-bytes")) || !strings.Contains(string(data), "report.txt") {
-		t.Fatalf("docs segment = %q, %v; want report.txt on the shared object", data, err)
+	data := f.decrypted(t, f.segmentPath("docs", rep.RunID))
+	if !strings.Contains(string(data), blake3Hex("shared-bytes")) || !strings.Contains(string(data), "report.txt") {
+		t.Fatalf("docs segment = %q; want report.txt on the shared object", data)
 	}
 }

@@ -34,7 +34,9 @@ func newPresence(t *testing.T, syncTo ...string) presence {
 		t.Fatalf("GetVolumeByName: %v", err)
 	}
 	cfg := cfgFor("photos", root, syncTo, nil, []string{"mirror", "packed"}, []string{"nas", "laptop"})
-	cfg.Destinations["mirror"] = &config.Destination{Name: "mirror", Type: "local", Layout: config.LayoutMirror}
+	cfg.Destinations["mirror"] = &config.Destination{Name: "mirror", Type: "local", Format: config.FormatMirror}
+	// The synthetic records name no key, which counts on a mirror only.
+	cfg.Destinations["packed"] = &config.Destination{Name: "packed", Type: "local", Format: config.FormatMirror}
 	return presence{t: t, s: s, root: root, vol: vol, cfg: cfg}
 }
 

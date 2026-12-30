@@ -26,7 +26,6 @@ func hashFixture(t *testing.T, commands map[string]string) (*sftpTransport, stri
 		t.Fatal(err)
 	}
 	dest := srv.destination(t, root)
-	dest.HashAlgo = "sha256"
 	tr := mustDialSFTP(t, dest)
 	t.Cleanup(func() { _ = tr.Close() })
 	return tr, ObjectsDirName + "/" + key
@@ -103,7 +102,7 @@ func TestServerHashProbesOnce(t *testing.T) {
 	if _, err := tr.ServerHash(ctx, name); err != nil {
 		t.Fatalf("first ServerHash: %v", err)
 	}
-	tr.hashAlgo = "sha1"
+	delete(srvCommands, "sha256sum")
 	if _, err := tr.ServerHash(ctx, name); err == nil || errors.Is(err, errNoServerHash) {
 		t.Fatalf("ServerHash after the probe = %v, want the command's own failure", err)
 	}

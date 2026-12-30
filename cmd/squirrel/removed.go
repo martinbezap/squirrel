@@ -15,6 +15,7 @@ var removedCommands = map[string]string{
 	"peer-sync":                 "squirrel has no `squirrel peer-sync` commands: `squirrel runs` lists every sync, and the agent asks other machines by itself",
 	"peer-sync history":         "squirrel has no `squirrel peer-sync history`: `squirrel runs` lists every sync with its time and result",
 	"peer-sync pull-durability": "squirrel has no `squirrel peer-sync pull-durability`: the agent asks other machines by itself, after each sync to them and every pull_durability_every",
+	"recover":                   "squirrel has no `squirrel recover`: `squirrel restore --whole-computer --from <destination>` does the same, with the same flags. Nothing has been read or changed",
 }
 
 func removedPeerSyncCmd() *cobra.Command {

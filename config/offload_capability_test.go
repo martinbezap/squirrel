@@ -15,10 +15,10 @@ func TestCanEverGateOffload(t *testing.T) {
 		dest        Destination
 		wantCapable bool
 	}{
-		{"sftp mirror", Destination{Type: "sftp", Layout: LayoutMirror}, false},
-		{"packed sftp", Destination{Type: "sftp", Layout: LayoutPacked}, true},
-		{"packed local", Destination{Type: "local", Layout: LayoutPacked}, true},
-		{"local mirror", Destination{Type: "local", Layout: LayoutMirror}, true},
+		{"sftp mirror", Destination{Type: "sftp", Format: FormatMirror}, false},
+		{"encrypted sftp", Destination{Type: "sftp", Format: FormatEncrypted}, true},
+		{"encrypted local", Destination{Type: "local", Format: FormatEncrypted}, true},
+		{"local mirror", Destination{Type: "local", Format: FormatMirror}, true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

@@ -44,9 +44,10 @@ See [Indexing](/squirrel/guides/indexing/) for details.
 
 ## Set up an encrypted destination
 
-A [packed](/squirrel/layouts/packed/) destination on a disk or an SFTP server
-can be [encrypted](/squirrel/layouts/encrypted/): squirrel encrypts every file
-before it arrives, and the destination holds no key. Set it up once:
+A destination on a disk or an SFTP server with
+[`format = "encrypted"`](/squirrel/layouts/encrypted/) holds nothing that can be
+read without your key: squirrel encrypts every file before it arrives, and the
+destination holds no key. Set it up once:
 
 1. **Make the key.**
 
@@ -76,8 +77,7 @@ before it arrives, and the destination holds no key. Set it up once:
    user      = "backup"
    key_file  = "~/.ssh/offsite"   # the SSH login, unrelated to key.txt
    root      = "/data/squirrel"
-   layout    = "packed"
-   encrypted = true
+   format    = "encrypted"
    ```
 
    squirrel accepts an sftp server only when its
@@ -219,7 +219,8 @@ squirrel        # bare invocation opens the TUI when stdin/stdout are a terminal
 
 - [Destinations & secrets](/squirrel/configuration/destinations/) — configure
   local disks and SFTP servers.
-- [Destination layouts](/squirrel/layouts/mirror/) — mirror and packed.
+- [Destination formats](/squirrel/configuration/destinations/#format) — mirror
+  and encrypted.
 - [Encryption](/squirrel/layouts/encrypted/) — what is encrypted, and what a
   destination can still see.
 - [Offloading](/squirrel/guides/offloading/) — reclaim local space once content

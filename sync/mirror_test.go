@@ -66,7 +66,7 @@ func sftpSettings(t *testing.T, dst string, commands map[string]string) string {
 	srv := startSFTPServer(t)
 	srv.runsHashCommands(commands)
 	host, port, _ := net.SplitHostPort(srv.addr)
-	return fmt.Sprintf("type = \"sftp\"\nroot = %q\nhost = %q\nport = %q\nuser = \"u\"\npassword = \"p\"\nknown_hosts_file = %q\nencrypted = false\n",
+	return fmt.Sprintf("type = \"sftp\"\nroot = %q\nhost = %q\nport = %q\nuser = \"u\"\npassword = \"p\"\nknown_hosts_file = %q\n",
 		dst, host, port, srv.knownHosts(t, srv.hostKeys[0].PublicKey()))
 }
 
@@ -94,7 +94,7 @@ func setupMirrorFixtureOn(t *testing.T, b mirrorBackend) *mirrorFixture {
 	t.Cleanup(func() { s.Close() })
 	f.store = s
 	cfgPath := filepath.Join(root, "config.toml")
-	body := "[destinations.usb]\n" + b.settings(t, f.dst) + "\n" +
+	body := "[destinations.usb]\n" + b.settings(t, f.dst) + "format = \"mirror\"\n\n" +
 		"[volumes.pics]\npath = \"" + f.src + "\"\nsync_to = [\"usb\"]\n"
 	if err := os.WriteFile(cfgPath, []byte(body), 0o600); err != nil {
 		t.Fatal(err)

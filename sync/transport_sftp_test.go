@@ -5,9 +5,11 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha256"
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"net"
 	"os"
@@ -16,6 +18,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/zeebo/blake3"
 
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
@@ -213,12 +217,20 @@ func (s *sftpTestServer) serveExec(ch ssh.Channel, cmd string) {
 		defer f.Close()
 		in, name = f, fields[1]
 	}
-	h := newArtifactHash(algo)
+	h := testHash(algo)
 	if _, err := io.Copy(h, in); err != nil {
 		status = 1
 		return
 	}
 	_, _ = fmt.Fprintf(ch, "%x  %s\n", h.Sum(nil), name)
+}
+
+// testHash is the hash a command of the test server computes.
+func testHash(algo string) hash.Hash {
+	if algo == "blake3" {
+		return blake3.New()
+	}
+	return sha256.New()
 }
 
 func serveSFTP(ch ssh.Channel, hung chan struct{}) {
@@ -266,7 +278,7 @@ func (s *sftpTestServer) knownHosts(t *testing.T, keys ...ssh.PublicKey) string 
 func (s *sftpTestServer) destination(t *testing.T, root string) *config.Destination {
 	t.Helper()
 	host, port, _ := net.SplitHostPort(s.addr)
-	return &config.Destination{Name: "box", Type: "sftp", Root: root, Layout: config.LayoutMirror, Params: map[string]string{
+	return &config.Destination{Name: "box", Type: "sftp", Root: root, Format: config.FormatMirror, Params: map[string]string{
 		"host": host, "port": port, "user": "u", "password": "p",
 		"known_hosts_file": s.knownHosts(t, s.hostKeys[0].PublicKey()),
 	}}

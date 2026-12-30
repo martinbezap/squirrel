@@ -233,7 +233,7 @@ func destinationRenewals(cfg *config.Config) (lines []string, mirrored bool) {
 		if dest.Type == "sftp" {
 			needs = " (only with a hash command on its server)"
 		}
-		mirrored = mirrored || dest.Layout == config.LayoutMirror
+		mirrored = mirrored || dest.Format == config.FormatMirror
 		lines = append(lines, fmt.Sprintf("  %s: `squirrel verify %s`, then `squirrel sync --to %s`%s\n", name, name, name, needs))
 	}
 	return lines, mirrored

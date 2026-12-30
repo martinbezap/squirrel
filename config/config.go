@@ -59,8 +59,7 @@ type Config struct {
 	// agent subcommand requires it; other subcommands ignore it.
 	Agent *Agent
 	// Backups is the resolved `[backups]` configuration. Always populated:
-	// an absent table resolves to DefaultBackups (snapshot-on-sync on with
-	// sensible defaults).
+	// an absent table resolves to DefaultBackups.
 	Backups Backups
 	// Digest is the content identity of the file this Config was loaded
 	// from: the BLAKE3-256 of the exact bytes Load decoded (DigestLen
@@ -120,14 +119,9 @@ type Destination struct {
 	Name string
 	Type string // local, sftp
 	Root string // base directory at the destination
-	// Layout selects how the destination stores a volume's data:
-	// LayoutMirror replicates the volume's tree, LayoutPacked stores
-	// append-only objects and packs plus per-run manifest segments.
-	// Resolved at load time to one of the Layout* constants; an absent
-	// `layout` key resolves to LayoutMirror.
-	Layout string
-	// Encrypted reports that squirrel encrypts every file on the destination.
-	Encrypted bool
+	// Format is how the destination stores a volume's data: FormatMirror or
+	// FormatEncrypted.
+	Format string
 	// KeyFile is where the key file of an encrypted destination lies, beside
 	// the config file; empty otherwise.
 	KeyFile string
@@ -135,29 +129,18 @@ type Destination struct {
 	// references already resolved to literal strings: the login and host
 	// key settings for sftp. Empty for type=local.
 	Params map[string]string
-	// HashAlgo names the hash command squirrel runs on an sftp server to
-	// fingerprint what a packed push stored (md5, sha1, sha256 or blake3).
-	// Settable on sftp destinations only, defaulting to "sha256" for packed
-	// ones; empty otherwise.
-	HashAlgo string
 	// Concurrency is how many files a push writes at once. Zero leaves the
 	// default in force.
 	Concurrency int
 	// PackThreshold is the content-size ceiling (bytes) under which a file
 	// is bundled into a tar.zst pack instead of uploaded as its own
-	// object. Meaningful only for LayoutPacked destinations, where it
-	// defaults to 32 MiB; zero on every other layout.
+	// object: 4 MiB on an encrypted destination, zero on every other.
 	PackThreshold int64
 	// PackSize is the target uploaded (compressed) size (bytes) of one
 	// pack; the writer seals a pack once it reaches this size. Meaningful
-	// only for LayoutPacked destinations, where it defaults to 128 MiB;
-	// zero on every other layout.
+	// only for encrypted destinations, where it defaults to 128 MiB; zero on
+	// every other.
 	PackSize int64
-	// ZstdLevel is the klauspost/compress zstd compression level applied
-	// when writing packs (1=fastest .. 4=best). Meaningful only for
-	// LayoutPacked destinations, where it defaults to 3; zero on every
-	// other layout.
-	ZstdLevel int
 	// VerifyEvery is the agent-scheduler cadence for re-checking this
 	// destination's recorded objects and packs against their upload
 	// fingerprints, or a mirror's copies — the same pass as `squirrel
@@ -173,20 +156,22 @@ type Destination struct {
 	VerifyWarnAfter time.Duration
 }
 
-// Destination layout values. The layout shapes what sync writes under
-// the destination's per-volume directory; it never changes how the
-// local volume is indexed.
+// Destination format values. The format shapes what sync writes under the
+// destination's root; it never changes how the local volume is indexed.
 const (
-	// LayoutMirror is the default: the destination holds a tree shaped
-	// like the local volume, with overwrites preserved under
-	// .squirrel-history/run-<id>/.
-	LayoutMirror = "mirror"
-	// LayoutPacked bundles small files into immutable tar.zst packs (plus
-	// per-hash objects for large files) and a manifest segment per run, an
-	// append-only archive layout in which a local rename re-uploads nothing.
-	// Tuned by the pack_threshold, pack_size, and zstd_level knobs.
-	LayoutPacked = "packed"
+	// FormatMirror holds a tree shaped like the local volume, with
+	// overwrites preserved under .squirrel-history/run-<id>/. Whoever can read
+	// the destination can read it.
+	FormatMirror = "mirror"
+	// FormatEncrypted encrypts every file. Small files are bundled into
+	// immutable tar.zst packs, larger ones are objects of their own, and each
+	// run adds a manifest segment: an append-only archive in which a local
+	// rename re-uploads nothing. It opens with the key file.
+	FormatEncrypted = "encrypted"
 )
+
+// Encrypted reports that squirrel encrypts every file on the destination.
+func (d *Destination) Encrypted() bool { return d.Format == FormatEncrypted }
 
 // nameRE is the syntactic rule for volume and destination names. We pick a
 // conservative subset because the same identifier ends up as: a TOML key
@@ -286,6 +271,10 @@ func (r *rawConfig) resolve(path string) (*Config, error) {
 	}
 	for name, raw := range r.Destinations {
 		dest, err := resolveDestination(name, raw)
+		var refused settingRefusal
+		if errors.As(err, &refused) {
+			return nil, fmt.Errorf("destinations.%s.%w", name, refused)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("destinations.%s: %w", name, err)
 		}
@@ -443,7 +432,7 @@ func rejectUnsatisfiableOffloadRequires(names []string, dests map[string]*Destin
 			continue
 		}
 		if capable, reason := d.CanEverGateOffload(); !capable {
-			return fmt.Errorf("offload_requires names %q, which can never satisfy the durability gate (%s); take the name out of offload_requires, or name a destination that can prove files: a local mirror, a packed destination, or a peer node%s", n, reason, olderConfigAdvice)
+			return fmt.Errorf("offload_requires names %q, which can never satisfy the durability gate (%s); take the name out of offload_requires, or name a destination that can prove files: a local mirror, an encrypted destination, or a peer node%s", n, reason, olderConfigAdvice)
 		}
 	}
 	return nil

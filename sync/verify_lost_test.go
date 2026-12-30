@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"path"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -44,7 +43,7 @@ func (f *nativeContentFixture) artifactOf(t *testing.T, body string) string {
 	if err != nil || len(packs) != 1 {
 		t.Fatalf("packs = %+v, %v; want one", packs, err)
 	}
-	return f.atDestination(PacksDirName, namer{}.pack(packs[0].PackKey))
+	return f.atDestination(PacksDirName, hex.EncodeToString(packs[0].PackKey))
 }
 
 // recordedProof is the checksum and verification stamp of the one artifact
@@ -201,7 +200,7 @@ func TestVerifyThatCannotCheckKeepsTheProof(t *testing.T) {
 			f.write(t, "a.txt", shape.first)
 			f.index(t)
 			f.mustPush(t)
-			f.pair.Destination.HashAlgo = "sha1"
+			f.pointsAt(t, startSFTPServer(t))
 			age := f.evidenceAge(t)
 
 			if rep := f.verify(t); !rep.Clean() || rep.Unchecked != 1 {
@@ -355,7 +354,7 @@ func TestVerifyRefusesAnEmptiedRootAfterAFailedPush(t *testing.T) {
 	if _, stamp := f.recordedProof(t); !stamp.Valid {
 		t.Error("the stamp was withdrawn although nothing was checked")
 	}
-	if _, err := os.Stat(filepath.Join(f.dst, ObjectsDirName)); !os.IsNotExist(err) {
+	if _, err := os.Stat(f.atDestination(ObjectsDirName)); !os.IsNotExist(err) {
 		t.Errorf("verify wrote to the destination: %v", err)
 	}
 }
@@ -391,7 +390,7 @@ func TestVerifyReportsAMissingPack(t *testing.T) {
 // to do.
 func (f *nativeContentFixture) advice(t *testing.T) string {
 	t.Helper()
-	rep, err := offload.Offload(context.Background(), f.store, f.src, offload.Options{
+	rep, err := offload.Offload(context.Background(), f.store, f.src, offload.Options{KeyRefusal: everyKeyChecked,
 		Name: "pics", Paths: []string{"."}, Require: []string{"vault"}, RequireDests: declared(f.pair.Destination), Looks: looking(declared(f.pair.Destination), f.src), DryRun: true,
 	})
 	if err != nil {
@@ -451,7 +450,7 @@ func TestVerifyKeepsAnAlarmItCannotRecheck(t *testing.T) {
 			t.Fatal("a push over a changed pack succeeded")
 		}
 	}
-	noHash := func(_ *testing.T, f *nativeContentFixture) { f.pair.Destination.HashAlgo = "sha1" }
+	noHash := func(t *testing.T, f *nativeContentFixture) { f.pointsAt(t, startSFTPServer(t)) }
 	for name, blind := range map[string]struct {
 		loseSight func(t *testing.T, f *nativeContentFixture)
 		clean     bool
@@ -495,7 +494,7 @@ func TestVerifyGoesOnPastAFileItCannotRead(t *testing.T) {
 	if err := os.Remove(f.objectPath("another larger file")); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.RemoveAll(filepath.Join(f.dst, PacksDirName)); err != nil {
+	if err := os.RemoveAll(f.atDestination(PacksDirName)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -535,7 +534,7 @@ func TestVerifyStopsWhenTheRootIsGone(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := transportChecksums{tr: goneTransport{tr}, dest: f.pair.Destination, volumes: []string{"pics"}}
-	pass := &packedPass{s: f.store, dest: f.pair.Destination, rep: &RemoteVerifyReport{}, lostIn: map[int64]bool{}}
+	pass := &packedPass{s: f.store, dest: f.pair.Destination, names: testNames(), rep: &RemoteVerifyReport{}, lostIn: map[int64]bool{}}
 
 	if err := pass.verifyObjects(context.Background(), src, rows); !errors.Is(err, errInjectedCrash) {
 		t.Fatalf("verifyObjects = %v, want the sweep ended by the read error", err)

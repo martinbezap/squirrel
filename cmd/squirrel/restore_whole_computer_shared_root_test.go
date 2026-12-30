@@ -17,7 +17,7 @@ import (
 // What it returns restores both folders on a new machine.
 func newSharedRoot(t *testing.T, layout string) lostMachine {
 	t.Helper()
-	m := newMachine(t, "layout = \""+layout+"\"\n", "docs", "photos")
+	m := newMachine(t, "format = \""+layout+"\"\n", "docs", "photos")
 	both, err := os.ReadFile(m.cfgPath)
 	if err != nil {
 		t.Fatal(err)
@@ -64,7 +64,7 @@ func suggestion(t *testing.T, err error) []string {
 // two machines share is the other machine's. The folder it doesn't know is
 // named with its own index copy, and restoring with that one brings it back.
 func TestWholeRestoreNamesAFolderTheIndexDoesNotKnow(t *testing.T) {
-	m := newSharedRoot(t, "packed")
+	m := newSharedRoot(t, "encrypted")
 
 	out, err := runCLIExpectErr(t, m.wholeRestoreArgs()...)
 
@@ -99,9 +99,9 @@ func TestWholeRestoreOfASharedMirrorRootRestoresEveryFolder(t *testing.T) {
 // TestWholeRestoreAcceptsAFolderSyncedWhileEmpty: nothing comes back to it, and the
 // index records its sync.
 func TestWholeRestoreAcceptsAFolderSyncedWhileEmpty(t *testing.T) {
-	for _, layout := range []string{"mirror", "packed"} {
+	for _, layout := range []string{"mirror", "encrypted"} {
 		t.Run(layout, func(t *testing.T) {
-			m := newMachine(t, "layout = \""+layout+"\"\n", "docs", "bare")
+			m := newMachine(t, "format = \""+layout+"\"\n", "docs", "bare")
 			for _, name := range []string{"a.txt", "sub"} {
 				if err := os.RemoveAll(filepath.Join(m.path("bare"), name)); err != nil {
 					t.Fatal(err)
@@ -119,7 +119,7 @@ func TestWholeRestoreAcceptsAFolderSyncedWhileEmpty(t *testing.T) {
 
 // TestWholeRestoreOfAFolderNeverSyncedFails: no index copy of it exists to offer.
 func TestWholeRestoreOfAFolderNeverSyncedFails(t *testing.T) {
-	m := loseMachineAfter(t, "layout = \"packed\"\n", nil, "docs")
+	m := loseMachineAfter(t, "format = \"encrypted\"\n", nil, "docs")
 	body, err := os.ReadFile(m.cfgPath)
 	if err != nil {
 		t.Fatal(err)
@@ -159,7 +159,7 @@ func TestWholeRestoreOffersTheFoldersNewestOtherCopy(t *testing.T) {
 // file as missing. Restoring with one brings nothing back and says so, and the
 // copies offered lead back to one that restores the files.
 func TestWholeRestoreNamesAFolderRecordedAsDeleted(t *testing.T) {
-	m := loseMachineAfter(t, "layout = \"packed\"\n", nil, "docs")
+	m := loseMachineAfter(t, "format = \"encrypted\"\n", nil, "docs")
 	putBack := holdBack(t, m.dest, "packs")
 	_, err := runCLIExpectErr(t, m.wholeRestoreArgs()...)
 	wantContains(t, err.Error(), "restore did not complete cleanly")

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"database/sql"
 	"fmt"
 	"io/fs"
@@ -84,7 +83,7 @@ func freeFromHubAfterALossOnADrive(t *testing.T, f *hubFixture) {
 	if err := os.Mkdir(root, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	drive := fmt.Sprintf("[destinations.usb]\ntype = \"local\"\nroot = %q\nlayout = \"mirror\"\n", root)
+	drive := fmt.Sprintf("[destinations.usb]\ntype = \"local\"\nroot = %q\nformat = \"mirror\"\n", root)
 	writeTestFile(t, f.configPath, strings.Replace(withHub,
 		"sync_to = [\"nas\"]\noffload_requires = [\"nas\"]\n", "sync_to = [\"usb\"]\n", 1)+drive)
 	writeTestFile(t, filepath.Join(f.laptop, "a.txt"), "content of a.txt")
@@ -134,7 +133,7 @@ func TestCLITombstoneAfterTheDestinationForgotTheFile(t *testing.T) {
 		"left the config": func(t *testing.T, m lostMachine) { withoutDestination(t, m.cfgPath, "backup") },
 	} {
 		t.Run(name, func(t *testing.T) {
-			m := newMachine(t, "layout = \"packed\"\nencrypted = false\n", "docs")
+			m := newMachine(t, "format = \"encrypted\"\n", "docs")
 			m.indexAndSync(t, "--init")
 			runCLI(t, "--config", m.cfgPath, "offload", "docs", "a.txt")
 			forget(t, m)
@@ -224,7 +223,7 @@ func TestCLITombstoneStopsCountingOnceTheCopyCameBack(t *testing.T) {
 // re-reads next, so that it leaves the copy of a.txt unread.
 func tombstonedWhileAway(t *testing.T, layout string) (m lostMachine, back, away func()) {
 	t.Helper()
-	m = newMachine(t, "layout = \""+layout+"\"\nencrypted = false\n", "docs")
+	m = newMachine(t, "format = \""+layout+"\"\n", "docs")
 	m.indexAndSync(t, "--init")
 	for i, name := range []string{"big1.bin", "big2.bin"} {
 		writeTestFile(t, filepath.Join(m.path("docs"), name), incompressible(byte(i)))
@@ -250,7 +249,7 @@ func incompressible(seed byte) string {
 // A destination that comes back and passes a check holds the file again, so the
 // file needs a new tombstone once it is gone again.
 func TestCLITombstoneEndsAtACleanVerify(t *testing.T) {
-	for layout, checked := range map[string]string{"mirror": " reread=1 ", "packed": " missing=0 "} {
+	for layout, checked := range map[string]string{"mirror": " reread=1 ", "encrypted": " missing=0 "} {
 		t.Run(layout, func(t *testing.T) {
 			m, back, away := tombstonedWhileAway(t, layout)
 			back()
@@ -265,7 +264,7 @@ func TestCLITombstoneEndsAtACleanVerify(t *testing.T) {
 
 // A check of an unplugged disk ends no tombstone.
 func TestCLITombstoneStaysAfterAFailedVerify(t *testing.T) {
-	for _, layout := range []string{"mirror", "packed"} {
+	for _, layout := range []string{"mirror", "encrypted"} {
 		t.Run(layout, func(t *testing.T) {
 			m, back, away := tombstonedWhileAway(t, layout)
 			back()
@@ -288,7 +287,7 @@ func TestCLITombstoneEndsAtAVerifyThatCannotReadOtherFiles(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root reads a file whatever its mode")
 	}
-	for _, layout := range []string{"mirror", "packed"} {
+	for _, layout := range []string{"mirror", "encrypted"} {
 		t.Run(layout, func(t *testing.T) {
 			m, back, away := tombstonedWhileAway(t, layout)
 			makeBigFilesUnreadable(t, m.dest)
@@ -312,7 +311,7 @@ func TestCLITombstoneEndsAtTheVerifyAfterAnInterruptedOne(t *testing.T) {
 				t.Fatal(err)
 			}
 		},
-		"packed": func(t *testing.T, m lostMachine) { m.loseObjectsAndPacks(t) },
+		"encrypted": func(t *testing.T, m lostMachine) { m.loseObjectsAndPacks(t) },
 	} {
 		t.Run(layout, func(t *testing.T) {
 			m, back, _ := tombstonedWhileAway(t, layout)
@@ -417,6 +416,7 @@ func TestCLITombstoneNamesTheVerifyBeforeClearAlarm(t *testing.T) {
 	for name, verified := range map[string]bool{"after a full verify": true, "with no verify yet": false} {
 		t.Run(name, func(t *testing.T) {
 			m := newMachine(t, packedShapes[0].settings, "docs")
+			m.growToObjects(t)
 			m.indexAndSync(t, "--init")
 			config := []string{"--config", m.cfgPath}
 			squirrel := func(args ...string) string { return runCLI(t, append(config, args...)...) }
@@ -430,7 +430,7 @@ func TestCLITombstoneNamesTheVerifyBeforeClearAlarm(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, object := range objects {
-				if bytes.Equal(readTestFile(t, object), content) {
+				if sealsContent(t, object, content) {
 					if err := os.Remove(object); err != nil {
 						t.Fatal(err)
 					}

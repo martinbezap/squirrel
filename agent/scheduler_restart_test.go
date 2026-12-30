@@ -21,7 +21,7 @@ func requiredDestinationFixture(t *testing.T) (*schedulerFixture, *atomic.Int32)
 	t.Helper()
 	f := newSchedulerFixture(t, &config.Volume{Name: "docs", OffloadRequires: []string{"disk"}})
 	next := *f.srv.live.Get()
-	next.Destinations = map[string]*config.Destination{"disk": {Name: "disk", Type: "local", Layout: config.LayoutMirror}}
+	next.Destinations = map[string]*config.Destination{"disk": {Name: "disk", Type: "local", Format: config.FormatMirror}}
 	f.srv.live.Store(&next)
 	return f, &atomic.Int32{}
 }

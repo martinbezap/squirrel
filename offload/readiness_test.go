@@ -161,7 +161,7 @@ func TestBulkReadsRefuseWhatPerFileReadsRefuse(t *testing.T) {
 
 	require := []string{"packed", "mirror", "sealed", "nas"}
 	dests := destinationsNamed("packed", "mirror", "sealed")
-	dests["sealed"].Encrypted = true
+	dests["sealed"].Format = config.FormatEncrypted
 	refusal := func(needed []string) (string, string) {
 		if slices.Equal(needed, []string{"held"}) {
 			return "", ""

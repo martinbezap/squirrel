@@ -77,14 +77,14 @@ config loads, rather than leaving a gate that silently never opens. That is ever
 [mirror](/squirrel/layouts/mirror/) on `sftp`, which reads nothing back and never
 hashes your file names on the server, so its copies are never fingerprinted. To
 get the config loading again, take the name out of `offload_requires`, or name a
-destination that can prove files: a mirror on a `local` disk, a
-[packed](/squirrel/layouts/packed/) destination or a peer node.
+destination that can prove files: a mirror on a `local` disk,
+an [encrypted](/squirrel/layouts/packed/) destination or a peer node.
 
 A name that the config declares neither as a destination nor as a node also
 loads. `offload` then stops with an error that says so, until you declare the name
 or take it out of `offload_requires`.
 
-A refusal you see therefore means **not yet**, with one exception. A packed
+A refusal you see therefore means **not yet**, with one exception. An encrypted
 destination can hold files that landed without a fingerprint, because its sftp
 server
 [ran no hash command](/squirrel/guides/verification/#servers-without-a-hash-command):
@@ -113,6 +113,7 @@ destination:
 [destinations.usb]
 type              = "local"
 root              = "/media/usb-backup"
+format            = "mirror"
 verify_every      = "72h"   # time between two checks
 verify_warn_after = "336h"  # amber after this long without a successful one
 ```
@@ -133,7 +134,7 @@ was read. A pass over a
 [mirror](/squirrel/guides/verification/#mirrors) compares every copy's size and
 modification time, and on a local disk reads about a tenth of the bytes, so
 damage that keeps size and time can take about ten checks to show. On sftp, a
-mirror's bytes are not read again. A packed destination is hashed in full, where
+mirror's bytes are not read again. An encrypted destination is hashed in full, where
 the server can hash.
 
 The time counts from the last successful check, or from the folder's first
@@ -181,7 +182,7 @@ and succeeded. The next sync sends the file.
 
 ### How a component becomes content-verified
 
-A packed push advances its component as `fingerprint-verified` when every object
+A push to an encrypted destination advances its component as `fingerprint-verified` when every object
 and pack behind the volume has a verified
 [fingerprint](/squirrel/guides/verification/#fingerprints): always on a local
 disk, on sftp when the server runs its hash command. While one has none, the
@@ -207,7 +208,7 @@ for what this machine's records say is there, about 200 files at a time:
 
 - for a [mirror](/squirrel/layouts/mirror/) copy, a file at the recorded place
   with the recorded size and modification time;
-- for an object or a pack on a [packed](/squirrel/layouts/packed/) destination, a
+- for an object or a pack on an [encrypted](/squirrel/layouts/packed/) destination, a
   file at its name with the size it has there;
 - in both, the folder's `.squirrel-volume`
   [marker](/squirrel/guides/syncing/#first-use-and-the-squirrel-volume-marker) on the destination.
@@ -232,7 +233,7 @@ there through a symlink.
 
 The look only reads: it changes nothing in the index and raises no alarm. The
 refusal says what to do, which is usually `squirrel verify <destination>`. On a
-mirror the next sync then sends the file again. A packed destination refuses that
+mirror the next sync then sends the file again. An encrypted destination refuses that
 sync until you have put the missing files back, or started it over with
 [`squirrel destination reset`](/squirrel/reference/cli/#squirrel-destination-reset).
 Once the files are back, run `squirrel verify` again: until it has read them,

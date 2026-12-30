@@ -15,7 +15,7 @@ import (
 // to backup, so that the index on backup records all of it.
 func newMachineWithFreedFolder(t *testing.T, layout string, files ...string) lostMachine {
 	t.Helper()
-	m := newMachine(t, "layout = \"packed\"\n", "docs", "w")
+	m := newMachine(t, "format = \"encrypted\"\n", "docs", "w")
 	body, err := os.ReadFile(m.cfgPath)
 	if err != nil {
 		t.Fatal(err)
@@ -26,7 +26,7 @@ func newMachineWithFreedFolder(t *testing.T, layout string, files ...string) los
 		t.Fatal(err)
 	}
 	writeTestFile(t, m.cfgPath, docs+"[volumes.w]"+strings.ReplaceAll(w, `["backup"]`, `["other"]`)+
-		otherDestination("layout = \""+layout+"\"\n")(t, other))
+		otherDestination("format = \""+layout+"\"\n")(t, other))
 	for _, name := range []string{"a.txt", "sub/b.txt"} {
 		if !slices.Contains(files, name) {
 			if err := os.Remove(filepath.Join(m.path("w"), filepath.FromSlash(name))); err != nil {
@@ -81,7 +81,7 @@ func (m lostMachine) checkFreedFolder(t *testing.T, colour string, lines ...stri
 // freed, so nothing about it is left to prove, and nobody has looked at its
 // destination since the index was lost.
 func TestStatusAfterWholeRestoreStaysAmberUntilVerified(t *testing.T) {
-	for _, layout := range []string{"packed", "mirror"} {
+	for _, layout := range []string{"encrypted", "mirror"} {
 		t.Run(layout, func(t *testing.T) {
 			m := newMachineWithFreedFolder(t, layout, "a.txt", "sub/b.txt")
 			m.loseIndex(t)
@@ -114,7 +114,7 @@ func TestStatusAfterWholeRestoreStaysAmberUntilVerified(t *testing.T) {
 // TestStatusAfterWholeRestoreAsksNoVerifyOfANewDestination: the installed index has
 // no push to a destination that is first synced to after the restore.
 func TestStatusAfterWholeRestoreAsksNoVerifyOfANewDestination(t *testing.T) {
-	m := newMachine(t, "layout = \"packed\"\n", "docs")
+	m := newMachine(t, "format = \"encrypted\"\n", "docs")
 	m.indexAndSync(t, "--init")
 	m.loseIndex(t)
 	runCLI(t, m.wholeRestoreArgs()...)
@@ -128,7 +128,7 @@ func TestStatusAfterWholeRestoreAsksNoVerifyOfANewDestination(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeTestFile(t, m.cfgPath, strings.Replace(string(body), `sync_to = ["backup"]`, `sync_to = ["backup", "other"]`, 1)+
-		otherDestination("layout = \"mirror\"\n")(t, added))
+		otherDestination("format = \"mirror\"\n")(t, added))
 	runCLI(t, m.args("sync", "docs", "--to", "other", "--init")...)
 
 	m.checkNotChecked(t, "backup")
@@ -137,7 +137,7 @@ func TestStatusAfterWholeRestoreAsksNoVerifyOfANewDestination(t *testing.T) {
 // TestStatusAfterWholeRestoreAsksOnlyWhatVerifyCanCheck: verify can't reach another
 // machine here, so no line asks for one.
 func TestStatusAfterWholeRestoreAsksOnlyWhatVerifyCanCheck(t *testing.T) {
-	m := newMachineWithOther(t, "packed", otherPeer, `["backup"]`)
+	m := newMachineWithOther(t, "encrypted", otherPeer, `["backup"]`)
 	m.indexAndSync(t, "--init")
 	m.lose(t)
 	runCLI(t, m.wholeRestoreArgs()...)
@@ -155,12 +155,12 @@ func TestStatusAfterWholeRestoreAsksOnlyWhatVerifyCanCheck(t *testing.T) {
 // the pass leaves what it can't hash unchecked.
 func TestVerifyOverSFTPEndsTheAmberAfterWholeRestore(t *testing.T) {
 	for name, kind := range map[string]struct{ settings, verified string }{
-		"mirror":                 {"layout = \"mirror\"\nencrypted = false\n", "changed=0 missing=0"},
-		"without a hash command": {"layout = \"packed\"\nencrypted = false\nhash_algo = \"sha256\"\n", " unchecked=1 "},
+		"mirror":                 {"format = \"mirror\"\n", "changed=0 missing=0"},
+		"without a hash command": {"format = \"encrypted\"\n", " unchecked=1 "},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var lost atomic.Bool
-			m := newMachineWithOther(t, "packed", func(t *testing.T, dir string) string {
+			m := newMachineWithOther(t, "encrypted", func(t *testing.T, dir string) string {
 				return "\n[destinations.other]\n" + sftpVaultHashingWhile(t, dir, func() bool { return !lost.Load() }) + kind.settings
 			}, `["backup"]`)
 			m.indexAndSync(t, "--init")
@@ -213,26 +213,26 @@ func TestVerifyAfterWholeRestoreThatFindsALoss(t *testing.T) {
 	}
 }
 
-// leaveOutOtherLayout removes the layout line of "other" from the config, which
-// reads it as a mirror, and returns what puts the line back.
-func (m lostMachine) leaveOutOtherLayout(t *testing.T) (putBack func()) {
+// declareOtherAMirror changes the format line of "other" in the config and
+// returns what puts the line back.
+func (m lostMachine) declareOtherAMirror(t *testing.T) (putBack func()) {
 	t.Helper()
 	body := string(readTestFile(t, m.cfgPath))
 	head, other, _ := strings.Cut(body, "[destinations.other]")
-	writeTestFile(t, m.cfgPath, head+"[destinations.other]"+strings.Replace(other, "layout = \"packed\"\n", "", 1))
+	writeTestFile(t, m.cfgPath, head+"[destinations.other]"+strings.Replace(other, "format = \"encrypted\"\n", "format = \"mirror\"\n", 1))
 	return func() { writeTestFile(t, m.cfgPath, body) }
 }
 
-// TestAWrongLayoutLineEndsNeitherTheAmberNorTheAlarm: read as a mirror, a
-// packed destination has nothing recorded that verify would check, so the pass
+// TestAWrongFormatLineEndsNeitherTheAmberNorTheAlarm: read as a mirror, an
+// encrypted destination has nothing recorded that verify would check, so the pass
 // says nothing about what is there.
-func TestAWrongLayoutLineEndsNeitherTheAmberNorTheAlarm(t *testing.T) {
-	m := newMachineWithFreedFolder(t, "packed", "a.txt", "sub/b.txt")
+func TestAWrongFormatLineEndsNeitherTheAmberNorTheAlarm(t *testing.T) {
+	m := newMachineWithFreedFolder(t, "encrypted", "a.txt", "sub/b.txt")
 	m.loseIndex(t)
 	runCLI(t, m.wholeRestoreArgs()...)
 	runCLI(t, m.args("verify", "backup")...)
 
-	putBack := m.leaveOutOtherLayout(t)
+	putBack := m.declareOtherAMirror(t)
 	wantContains(t, runCLI(t, m.args("verify", "other")...), "nothing recorded to verify")
 	m.checkNotChecked(t, "other")
 	putBack()
@@ -240,7 +240,7 @@ func TestAWrongLayoutLineEndsNeitherTheAmberNorTheAlarm(t *testing.T) {
 
 	loseCopyOfA(t, filepath.Join(m.root, "other"))
 	_, _ = runCLIExpectErr(t, m.args("verify", "other")...)
-	putBack = m.leaveOutOtherLayout(t)
+	putBack = m.declareOtherAMirror(t)
 	wantContains(t, runCLI(t, m.args("verify", "other")...), "nothing recorded to verify")
 	m.checkFreedFolder(t, "red", "alarm")
 	putBack()
@@ -250,7 +250,7 @@ func TestAWrongLayoutLineEndsNeitherTheAmberNorTheAlarm(t *testing.T) {
 // TestStatusAfterWholeRestoreAsksNoVerifyOfAnEmptyDestination: a push of an empty
 // folder records no copy, so there is nothing a verify could check.
 func TestStatusAfterWholeRestoreAsksNoVerifyOfAnEmptyDestination(t *testing.T) {
-	for _, layout := range []string{"packed", "mirror"} {
+	for _, layout := range []string{"encrypted", "mirror"} {
 		t.Run(layout, func(t *testing.T) {
 			m := newMachineWithFreedFolder(t, layout)
 			m.loseIndex(t)

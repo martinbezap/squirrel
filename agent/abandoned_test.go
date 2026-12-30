@@ -221,7 +221,6 @@ func TestLongPlanKeepsTheSession(t *testing.T) {
 	old := []byte("the version before")
 	f.seedIndexedFile(t, context.Background(), "doc.txt", old)
 	sess := f.newSession()
-	sess.dedupStrategy = syncproto.DedupStrategyCopy
 	f.router.storeSession(sess)
 	pipe := pipeAt(t, filepath.Join(f.vol.Path, "doc.txt"))
 

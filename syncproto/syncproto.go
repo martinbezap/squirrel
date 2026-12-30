@@ -113,18 +113,6 @@ const DispositionCopyFromExisting = "copy-from-existing"
 // the initiator ends its run as partial.
 const DispositionBehind = "behind"
 
-// DedupStrategyCopy enables receiver-side local dedup: when a /plan
-// classifier hit on a different path with the same blake3 in the same
-// volume would otherwise produce a Transfer, the receiver materialises
-// the new path from the existing one with io.Copy. The default.
-const DedupStrategyCopy = "copy"
-
-// DedupStrategyOff disables the dedup branch entirely: the receiver
-// always classifies missing paths as Transfer and never copies from
-// existing content. Useful when the initiator (or the user driving it)
-// wants conservative behaviour against a given peer.
-const DedupStrategyOff = "off"
-
 // ProtocolVersionFlat is the original per-path /plan exchange: the
 // initiator sends every present (path, blake3) tuple in its volume and
 // the receiver classifies them one by one. Kept for one release as the
@@ -195,13 +183,6 @@ type BeginRequest struct {
 	// later as peer_sync_state.last_shared_run_id; the two sides
 	// thus share one logical identifier without negotiating a UUID.
 	InitiatorRunID int64 `json:"initiator_run_id"`
-	// DedupStrategy is the initiator's preference for receiver-side
-	// content-addressable dedup. "copy" (or empty for back-compat with
-	// older initiators) enables io.Copy from an existing same-blake3
-	// path in the same volume when the destination is otherwise a
-	// Transfer; "off" disables the dedup branch entirely. The receiver
-	// validates the value at /begin and stashes it on the session.
-	DedupStrategy string `json:"dedup_strategy,omitempty"`
 	// ProtocolVersion is the version the initiator speaks. The receiver
 	// refuses any other than its own.
 	ProtocolVersion int `json:"protocol_version,omitempty"`

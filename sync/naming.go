@@ -17,25 +17,20 @@ const (
 	nameDomainMarker = "marker"
 )
 
-// namer names one destination's artifacts: by a keyed BLAKE3 hash when it
-// holds a naming key, by content hash otherwise.
+// namer names what squirrel stores on a destination. An encrypted one has a
+// naming key, and its objects, packs and volume directories are keyed BLAKE3
+// hashes. A mirror has none, and its volume directory is the volume's name.
 type namer struct {
 	key *[32]byte
 }
 
 // object is the basename of one content object.
 func (n namer) object(contentHash []byte) string {
-	if n.key == nil {
-		return hex.EncodeToString(contentHash)
-	}
 	return n.keyedName(nameDomainObject, contentHash)
 }
 
 // pack is the basename of one pack.
 func (n namer) pack(packKey []byte) string {
-	if n.key == nil {
-		return hex.EncodeToString(packKey)
-	}
 	return n.keyedName(nameDomainPack, packKey)
 }
 
