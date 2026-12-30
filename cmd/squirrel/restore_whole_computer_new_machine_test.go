@@ -117,7 +117,7 @@ func (m lostMachine) args(args ...string) []string {
 }
 
 func (m lostMachine) recoverArgs() []string {
-	return m.args("recover", "--from", "backup", "--execute", "--yes")
+	return m.args("restore", "--whole-computer", "--from", "backup", "--execute", "--yes")
 }
 
 func (m lostMachine) checkRestored(t *testing.T, volume string) {
@@ -398,7 +398,7 @@ func TestRecoverDeclinedBeforeTheVolumesWarns(t *testing.T) {
 			root.SetOut(&out)
 			root.SetErr(&out)
 			root.SetIn(&answerReader{answers: answers})
-			root.SetArgs(m.args("recover", "--from", "backup", "--execute"))
+			root.SetArgs(m.args("restore", "--whole-computer", "--from", "backup", "--execute"))
 
 			if err := root.Execute(); err != nil {
 				t.Fatalf("declining a phase should not be an error: %v\n%s", err, out.String())

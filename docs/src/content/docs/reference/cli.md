@@ -33,7 +33,7 @@ squirrel volumes
 squirrel conflicts
 squirrel conflicts resolve <volume> <path>
 squirrel restore <volume> [path...]  [--from NAME] [--to PATH] [--dry-run] [--in-place]
-squirrel recover --from NAME         [--snapshot NAME] [--execute] [--yes] [--force]
+squirrel restore --whole-computer --from NAME [--snapshot NAME] [--execute] [--yes] [--force]
 squirrel destination reset <dest>    [--yes] [--dry-run] [--forget-offloaded]
 squirrel key new
 squirrel key check
@@ -56,11 +56,11 @@ squirrel version
 Commands split into two families ([UX principle 2](https://github.com/martinbezap/squirrel/blob/main/design/ux-principles.md)):
 **introspection** (`status`, `runs`, `query`, `volumes`, `hooks`, `conflicts`,
 `config check`, `peer-sync history`, `db schema`, `db check`, `tui`) is safe at
-any time and mutates nothing, as does `tombstone` without a path; **change** (`sync --init`, `offload`, `restore`,
-`recover --execute`, `destination reset`, `conflicts resolve`, `verify clear-alarm`,
+any time and mutates nothing, as does `tombstone` without a path; **change** (`sync --init`, `offload`, `restore`
+(with `--whole-computer`, only with `--execute`), `destination reset`, `conflicts resolve`, `verify clear-alarm`,
 `db restore`, `agent cert`, `node pair`, `key new`, `key check`,
-`tombstone` with a path) is deliberate and typed by hand on purpose. `recover` without `--execute` belongs to the introspection half: it
-answers "what is recoverable here" and stops.
+`tombstone` with a path) is deliberate and typed by hand on purpose. `restore --whole-computer` without `--execute` belongs to the introspection half: it
+answers "what can be restored from here" and stops.
 
 [`verify`](#squirrel-verify) straddles the two on purpose, and is listed in
 neither: it is read-only *against the remote*, but writes what it learns
@@ -850,10 +850,11 @@ winner live. Adopting the preserved version instead is a deliberate
 
 ## squirrel restore
 
-**Pull a volume back from one of its destinations, or from another machine.**
+**Bring back a file, a folder or a whole computer.**
 
 ```
 squirrel restore <volume> [path...]
+squirrel restore --whole-computer --from <destination>
 ```
 
 Without a path it brings back every path the index records as `present` or
@@ -867,7 +868,7 @@ marker is refused.
 
 [From a machine](/squirrel/guides/restore/#from-another-machine), a folder that
 is new to this index gets every file that the machine holds for it. After
-`recover` or `db restore` with an older copy of the index that holds a sync of
+a whole-computer restore or `db restore` with an older copy of the index that holds a sync of
 the folder to that machine, the machine's version of a path is also taken where it
 came with a sync that the copy lost, unless an index run has since recorded other
 content there. A file recorded as `missing` is taken only while it is still gone
@@ -881,10 +882,19 @@ content is named as failed, also by `--dry-run`, and the restore ends `partial`.
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--from` | the volume's only `sync_to` entry | A destination, or a machine under `[nodes]`, to pull from. |
+| `--from` | the volume's only `sync_to` entry | A destination, or a machine under `[nodes]`, to pull from. `--whole-computer` requires it and takes a destination only: bring a folder back from a machine without that flag. |
 | `--to` | volume's declared path | Local target path. No file of another folder is replaced. |
 | `--dry-run` | `false` | Preview what the restore would fetch without transferring. |
 | `--in-place` | `false` | Permit restore against a non-empty live path. |
+| `--whole-computer` | `false` | [Restore a whole computer](#restoring-a-whole-computer). |
+| `--snapshot` | newest found | With `--whole-computer`: index snapshot filename to install, also one an older version wrote. Run without it to list what is there. |
+| `--execute` | `false` | With `--whole-computer`: carry out the plan instead of only describing it. |
+| `--yes` | `false` | With `--whole-computer`: answer every phase confirmation with yes, for a rehearsed restore. Without it a non-interactive stdin stops rather than proceeding. |
+| `--force` | `false` | With `--whole-computer`: install the index although the new one forgets files it records as offloaded, or although that can't be checked. Another process that has the index open still refuses it. |
+
+Flags that don't fit together are refused before anything is read: with
+`--whole-computer` a folder or a file, `--to`, `--in-place` and `--dry-run`;
+without it `--snapshot`, `--execute`, `--yes` and `--force`.
 
 Every restored file is re-hashed to BLAKE3. A
 [mirror](/squirrel/guides/restore/#mirrors) restore checks each path against the
@@ -892,44 +902,32 @@ index, and without one it walks the mirror and checks each file against the
 mirror's receipts. A file that no receipt names counts as already correct when
 the one at its path has the content of the mirror's.
 
----
-
-## squirrel recover
-
-**Walk through recovering this machine from a destination that holds its index and bytes.**
+### Restoring a whole computer
 
 ```
-squirrel recover --from <destination>
+squirrel restore --whole-computer --from <destination>
 ```
 
-The guided form of the [disaster runbook](/squirrel/guides/recovery/): it
+The guided form of the [disaster runbook](/squirrel/guides/disasters/): it
 sequences the three phases that must happen in order — install the index,
 restore the volumes, re-pair the peers — and confirms each one. It decides
 nothing on its own.
 
 **It reports and stops by default.** Without `--execute` it discovers what the
 destination holds, prints the full plan, and touches nothing, so it is safe to
-run purely to find out what is recoverable.
-
-| Flag | Default | Meaning |
-|---|---|---|
-| `--from` | — | Destination name to recover from. Required. A peer node is rejected: bring a folder back from one with [`restore --from`](#squirrel-restore). |
-| `--snapshot` | newest found | Index snapshot filename to install, also one an older version wrote. Run without it to list what is there. |
-| `--execute` | `false` | Carry out the plan instead of only describing it. |
-| `--yes` | `false` | Answer every phase confirmation with yes, for a rehearsed recovery. Without it a non-interactive stdin stops rather than proceeding. |
-| `--force` | `false` | Install the index although the new one forgets files it records as offloaded, or although that can't be checked. Another process that has the index open still refuses it. |
+run purely to find out what can be restored.
 
 Phase 1 refuses, with `--force` too, while another squirrel process has the
 index open: the agent, the dashboard, the [terminal interface](#squirrel-tui) or
-any command. Stop or end them, then run recover again. While phase 1 installs the
+any command. Stop or end them, then run the restore again. While phase 1 installs the
 index, every other command refuses to open it and says why.
 
 Phase 1 installs the index and is the only destructive step; it preserves any
 existing index beside the new one rather than deleting it, and records the
-recovery as an `audit` run **in the recovered database** — the one it replaced
+install as an `audit` run **in the installed database** — the one it replaced
 is no longer the trail anyone reads. It refuses, and leaves the index as it is,
 when the current one can't be read, or when the new one would
-[forget offloaded files](/squirrel/guides/recovery/#offloaded-files-the-new-index-would-forget)
+[forget offloaded files](/squirrel/guides/disasters/#offloaded-files-the-new-index-would-forget)
 that aren't on disk; with `--force` it lists those and asks once more. It also
 asks first when a restore would put another version in place of an offloaded file
 that is on disk again. Phase 2 creates missing folders, marks empty ones, and refuses
@@ -938,26 +936,26 @@ any volume is restored. It then runs an in-place
 [`restore`](#squirrel-restore) per volume, offloaded files included, each with
 its own run row. If one fails, the remaining volumes are still restored, the
 command ends with an error naming those that failed, and phase 3 is skipped; fix
-the cause and run `recover` again (see the
-[recovery guide](/squirrel/guides/recovery/)). A volume that gets nothing back
+the cause and run the whole-computer restore again (see the
+[disaster guide](/squirrel/guides/disasters/)). A volume that gets nothing back
 ends the command the same way, unless the installed index records a successful
 sync of it and no file of it. The error offers another index copy, as when
-[two machines share a root](/squirrel/guides/recovery/#two-machines-on-one-root).
+[two machines share a root](/squirrel/guides/disasters/#two-machines-on-one-root).
 Phase 3 prints the [`agent cert`](#squirrel-agent) and
 [`node pair`](#squirrel-node) commands; pairing needs both machines, so squirrel
 names them rather than running them.
 
 Before phase 1 installs the index, it removes the verification time from what
-the index records about every destination and machine, the one recovered from
+the index records about every destination and machine, the one restored from
 included, so `offload` frees nothing on that proof. The plan and the end of the
 run name each target that can prove a file, with the commands that
-[renew it](/squirrel/guides/recovery/#renew-the-proof-before-you-offload). After
+[renew it](/squirrel/guides/disasters/#renew-the-proof-before-you-offload). After
 an index copy from before 26 September 2026, the run ends by pointing to the
 [upgrading guide](/squirrel/guides/upgrading/) instead.
 
 The plan and the end of the run list each volume that doesn't sync to the
 destination and isn't on this machine, with the command that
-[brings it back](/squirrel/guides/recovery/). Run those before you index, sync or
+[brings it back](/squirrel/guides/disasters/). Run those before you index, sync or
 offload anything.
 
 A failure in phase 1 or while claiming the folders stops the sequence there, and

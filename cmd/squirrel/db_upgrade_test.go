@@ -233,7 +233,7 @@ func TestRecoverFromAnOlderIndexCopy(t *testing.T) {
 	snapshot := m.olderMirror(t)
 	before := readTestFile(t, snapshot)
 
-	out := runCLI(t, m.args("recover", "--from", "arch", "--execute", "--yes")...)
+	out := runCLI(t, m.args("restore", "--whole-computer", "--from", "arch", "--execute", "--yes")...)
 
 	wantContains(t, out, "recovery complete", goOnWithTheGuide)
 	if strings.Count(out, renewEach) != 1 {
@@ -267,7 +267,7 @@ func TestRecoverKeepsTheFreedFilesOfAnOlderLiveIndex(t *testing.T) {
 	writeOlderIndex(t, m.dbPath, m.volumeDir, store.StatusOffloaded, map[string]string{"freed.txt": "a freed file"})
 	live := readTestFile(t, m.dbPath)
 
-	_, err := runCLIExpectErr(t, m.args("recover", "--from", "arch", "--execute", "--yes")...)
+	_, err := runCLIExpectErr(t, m.args("restore", "--whole-computer", "--from", "arch", "--execute", "--yes")...)
 
 	wantContains(t, err.Error(), "freed.txt", "--force")
 	if !bytes.Equal(readTestFile(t, m.dbPath), live) {

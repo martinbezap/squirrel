@@ -48,7 +48,7 @@ func newSharedRoot(t *testing.T, layout string) lostMachine {
 	return m
 }
 
-var suggestedRecover = regexp.MustCompile(`squirrel (recover --from \S+ --snapshot \S+ --execute)`)
+var suggestedRecover = regexp.MustCompile(`squirrel (restore --whole-computer --from \S+ --snapshot \S+ --execute)`)
 
 // suggestion is the recover command the error offers.
 func suggestion(t *testing.T, err error) []string {

@@ -54,7 +54,7 @@ func seedSnapshots(t *testing.T, destRoot, volume string, names ...string) {
 // operator mid-disaster to grep their own config.
 func TestRecoverRequiresDestination(t *testing.T) {
 	cfgPath, _ := recoverConfig(t)
-	out, err := runCLIExpectErr(t, "--config", cfgPath, "recover")
+	out, err := runCLIExpectErr(t, "--config", cfgPath, "restore", "--whole-computer")
 	joined := out + err.Error()
 	if !strings.Contains(joined, "--from is required") || !strings.Contains(joined, "scratch") {
 		t.Fatalf("error should demand --from and list the destinations:\n%s", joined)
@@ -65,7 +65,7 @@ func TestRecoverRequiresDestination(t *testing.T) {
 // the refusal names the command that brings files back from one.
 func TestRecoverRejectsPeerNode(t *testing.T) {
 	cfgPath, _ := recoverConfig(t)
-	out, err := runCLIExpectErr(t, "--config", cfgPath, "recover", "--from", "peer")
+	out, err := runCLIExpectErr(t, "--config", cfgPath, "restore", "--whole-computer", "--from", "peer")
 	joined := out + err.Error()
 	if !strings.Contains(joined, "is a machine") || !strings.Contains(joined, "squirrel restore <folder> --from peer") {
 		t.Fatalf("error should name the restore from the machine:\n%s", joined)
@@ -77,7 +77,7 @@ func TestRecoverRejectsPeerNode(t *testing.T) {
 // possible rather than only what failed.
 func TestRecoverWithoutSnapshotsExplains(t *testing.T) {
 	cfgPath, _ := recoverConfig(t)
-	out, err := runCLIExpectErr(t, "--config", cfgPath, "recover", "--from", "scratch")
+	out, err := runCLIExpectErr(t, "--config", cfgPath, "restore", "--whole-computer", "--from", "scratch")
 	joined := out + err.Error()
 	if !strings.Contains(joined, "no index snapshots found") {
 		t.Fatalf("want a no-snapshots explanation:\n%s", joined)
@@ -89,14 +89,14 @@ func TestRecoverWithoutSnapshotsExplains(t *testing.T) {
 
 // TestRecoverDryRunTouchesNothing is the safety property that matters most:
 // the default invocation reports the whole plan and stops. An operator who
-// runs `squirrel recover --from X` to find out what is there must not
+// runs `squirrel restore --whole-computer --from X` to find out what is there must not
 // discover they have started a recovery.
 func TestRecoverDryRunTouchesNothing(t *testing.T) {
 	cfgPath, destRoot := recoverConfig(t)
 	newest := "index-20260807T120000.000Z-run-42.db"
 	seedSnapshots(t, destRoot, "photos", "index-20260101T090000.000Z-run-7.db", newest)
 
-	out := runCLI(t, "--config", cfgPath, "recover", "--from", "scratch")
+	out := runCLI(t, "--config", cfgPath, "restore", "--whole-computer", "--from", "scratch")
 
 	for _, want := range []string{
 		"phase 1", "phase 2", "phase 3",
@@ -121,7 +121,7 @@ func TestRecoverRejectsUnknownSnapshot(t *testing.T) {
 	cfgPath, destRoot := recoverConfig(t)
 	seedSnapshots(t, destRoot, "photos", "index-20260807T120000.000Z-run-42.db")
 
-	out, err := runCLIExpectErr(t, "--config", cfgPath, "recover", "--from", "scratch",
+	out, err := runCLIExpectErr(t, "--config", cfgPath, "restore", "--whole-computer", "--from", "scratch",
 		"--snapshot", "index-nope.db")
 	joined := out + err.Error()
 	if !strings.Contains(joined, "not found") || !strings.Contains(joined, "--snapshot") {
@@ -177,7 +177,7 @@ func TestRecoverDeclinedPhaseStopsTheSequence(t *testing.T) {
 	root.SetOut(&buf)
 	root.SetErr(&buf)
 	root.SetIn(strings.NewReader("n\n"))
-	root.SetArgs([]string{"--config", cfgPath, "recover", "--from", "scratch", "--execute"})
+	root.SetArgs([]string{"--config", cfgPath, "restore", "--whole-computer", "--from", "scratch", "--execute"})
 	if err := root.Execute(); err != nil {
 		t.Fatalf("declining a phase should not be an error: %v\n%s", err, buf.String())
 	}
@@ -217,7 +217,7 @@ func TestConfirmPhaseTreatsAnythingButYesAsNo(t *testing.T) {
 			cmd := newRootCmd()
 			cmd.SetOut(&bytes.Buffer{})
 			cmd.SetIn(strings.NewReader(tc.stdin))
-			if got := confirmPhase(cmd, recoverOptions{}, "proceed?"); got != tc.want {
+			if got := confirmPhase(cmd, wholeComputerOptions{}, "proceed?"); got != tc.want {
 				t.Errorf("confirmPhase(%q) = %v, want %v", tc.stdin, got, tc.want)
 			}
 		})
@@ -230,7 +230,7 @@ func TestConfirmPhaseAssumeOK(t *testing.T) {
 	cmd := newRootCmd()
 	cmd.SetOut(&bytes.Buffer{})
 	cmd.SetIn(strings.NewReader("n\n"))
-	if !confirmPhase(cmd, recoverOptions{AssumeOK: true}, "proceed?") {
+	if !confirmPhase(cmd, wholeComputerOptions{AssumeOK: true}, "proceed?") {
 		t.Error("--yes should answer yes without reading stdin")
 	}
 }

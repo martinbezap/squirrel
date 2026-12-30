@@ -35,14 +35,14 @@ func TestMirrorRefusesATreeItHasNoRecordOf(t *testing.T) {
 			}
 			for _, dryRun := range []bool{true, false} {
 				_, err := f.push(t, Options{DryRun: dryRun})
-				if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "squirrel recover --from usb") {
+				if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "squirrel restore --whole-computer --from usb") {
 					t.Fatalf("push (dry run %v) = %v, want a refusal pointing at recover", dryRun, err)
 				}
 			}
 			if _, _, err := f.store.ResetDestination(t.Context(), "usb"); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := f.push(t, Options{}); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "squirrel recover --from usb") {
+			if _, err := f.push(t, Options{}); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "squirrel restore --whole-computer --from usb") {
 				t.Fatalf("push after a reset = %v, want the same refusal", err)
 			}
 			if f.readDest(t, "a.txt") != "written by another tool" {
@@ -94,8 +94,8 @@ func TestMirrorRefusalNamesAWayOutBesideRecordedUploads(t *testing.T) {
 			if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "squirrel sync pics --to <that destination> --init") {
 				t.Fatalf("push = %v, want a refusal naming another destination", err)
 			}
-			if strings.Contains(err.Error(), "recover") {
-				t.Fatalf("push = %v, want no mention of recover", err)
+			if strings.Contains(err.Error(), "--whole-computer") {
+				t.Fatalf("push = %v, want no mention of a whole-computer restore", err)
 			}
 
 			if err := os.Remove(f.dest("a.txt")); err != nil {
@@ -300,7 +300,7 @@ func TestMirrorRefusesATreeKeptAcrossAReset(t *testing.T) {
 
 			for _, dryRun := range []bool{true, false} {
 				_, err := f.push(t, Options{DryRun: dryRun})
-				if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "was reset") || strings.Contains(err.Error(), "squirrel recover") {
+				if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "was reset") || strings.Contains(err.Error(), "squirrel restore --whole-computer") {
 					t.Fatalf("push over the kept tree (dry run %v) = %v, want the reset's refusal", dryRun, err)
 				}
 			}

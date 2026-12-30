@@ -96,15 +96,15 @@ func TestRecoverNamesTheVolumesItLeavesOut(t *testing.T) {
 					m.emptyDocs(t, false)
 				}
 
-				plan := runCLI(t, m.args("recover", "--from", "backup")...)
+				plan := runCLI(t, m.args("restore", "--whole-computer", "--from", "backup")...)
 				out := runCLI(t, m.recoverArgs()...)
 				checkLeftOut(t, plan, out,
 					"Run these right after this recovery, before you index, sync or offload anything. Each `recover` replaces the index:",
-					"docs: run `squirrel recover --from other --execute`",
+					"docs: run `squirrel restore --whole-computer --from other --execute`",
 					"scratch: it syncs nowhere",
 					"snapshots: it syncs to vault")
 
-				then := runCLI(t, m.args("recover", "--from", "other", "--execute", "--yes")...)
+				then := runCLI(t, m.args("restore", "--whole-computer", "--from", "other", "--execute", "--yes")...)
 
 				m.checkNewestDocs(t)
 				m.checkRestored(t, "photos")
@@ -349,18 +349,18 @@ func TestRestoreSaysWhyItBroughtNothingBack(t *testing.T) {
 	remove("sub/b.txt")
 	m.indexAndSync(t)
 	out := runCLI(t, restore...)
-	if !strings.Contains(out, warning) || !strings.Contains(out, "`squirrel recover --from backup`") {
+	if !strings.Contains(out, warning) || !strings.Contains(out, "`squirrel restore --whole-computer --from backup`") {
 		t.Errorf("restore does not say why it brought nothing back:\n%s", out)
 	}
 
-	runCLI(t, "--config", m.cfgPath, "recover", "--from", "backup", "--snapshot", oldestSnapshot(t, m, "docs"), "--execute", "--yes")
+	runCLI(t, "--config", m.cfgPath, "restore", "--whole-computer", "--from", "backup", "--snapshot", oldestSnapshot(t, m, "docs"), "--execute", "--yes")
 	m.checkRestored(t, "docs")
 }
 
 // oldestSnapshot is the last index snapshot of the volume that `recover` lists.
 func oldestSnapshot(t *testing.T, m lostMachine, volume string) string {
 	t.Helper()
-	plan := runCLI(t, "--config", m.cfgPath, "recover", "--from", "backup")
+	plan := runCLI(t, "--config", m.cfgPath, "restore", "--whole-computer", "--from", "backup")
 	listed := regexp.MustCompile(`(?m)^[> ] `+volume+`  (index-\S+\.db)`).FindAllStringSubmatch(plan, -1)
 	if len(listed) < 2 {
 		t.Fatalf("want an older and a newer snapshot:\n%s", plan)

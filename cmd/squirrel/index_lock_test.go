@@ -130,8 +130,8 @@ func TestCommandsRefuseBesideAWorkingOffload(t *testing.T) {
 		indexOpen: {
 			{"db", "restore", snapshot},
 			{"db", "restore", snapshot, "--force"},
-			{"recover", "--from", "backup", "--execute", "--yes"},
-			{"recover", "--from", "backup", "--execute", "--yes", "--force"},
+			{"restore", "--whole-computer", "--from", "backup", "--execute", "--yes"},
+			{"restore", "--whole-computer", "--from", "backup", "--execute", "--yes", "--force"},
 		},
 	}
 	before := readFile(t, db)
@@ -179,8 +179,8 @@ func TestRestoreRefusesBesideAnOpenIndex(t *testing.T) {
 	for _, command := range [][]string{
 		{"db", "restore", snapshot},
 		{"db", "restore", snapshot, "--force"},
-		{"recover", "--from", "backup", "--execute", "--yes"},
-		{"recover", "--from", "backup", "--execute", "--yes", "--force"},
+		{"restore", "--whole-computer", "--from", "backup", "--execute", "--yes"},
+		{"restore", "--whole-computer", "--from", "backup", "--execute", "--yes", "--force"},
 	} {
 		out, err := runAnyway(append(config, command...))
 		if !errorEndsWith(err, indexOpen) {

@@ -20,7 +20,7 @@ import (
 // would lose track of and that aren't on disk; --force names them and asks
 // instead. It also asks about those on disk that restoring from next would put
 // another version in place of.
-func guardFreedFiles(cmd *cobra.Command, cfg *config.Config, plan recoverPlan, opts recoverOptions, live, next string) (bool, error) {
+func guardFreedFiles(cmd *cobra.Command, cfg *config.Config, plan recoverPlan, opts wholeComputerOptions, live, next string) (bool, error) {
 	out := cmd.OutOrStdout()
 	freed, err := store.ForgottenFreedFiles(cmd.Context(), live, next, plan.volumes, plan.dest.Name)
 	gone, atRisk, replaces := sortFreed(freed)

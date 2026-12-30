@@ -96,7 +96,7 @@ func TestNamedConfigWithoutDBIsRefused(t *testing.T) {
 		{"db", "check"},
 		{"db", "restore", "snapshot.db"},
 		{"db", "schema"},
-		{"recover", "--from", "disk"},
+		{"restore", "--whole-computer", "--from", "disk"},
 		{"config", "check"},
 	}
 	for _, command := range commands {
@@ -206,7 +206,7 @@ func TestRecoverRefusesAConfigWithoutDBBeforeItAsks(t *testing.T) {
 	writeTestFile(t, f.configPath, string(bytes.Replace(body, []byte(withDB), nil, 1)))
 	home := isolateHome(t)
 
-	out, err := runFor(time.Minute, "y\ny\n", "--config", f.configPath, "recover", "--from", "scratch", "--execute")
+	out, err := runFor(time.Minute, "y\ny\n", "--config", f.configPath, "restore", "--whole-computer", "--from", "scratch", "--execute")
 
 	if err == nil || !strings.Contains(err.Error(), "sets no `db`") {
 		t.Fatalf("err = %v\n%s", err, out)

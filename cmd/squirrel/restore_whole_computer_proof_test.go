@@ -395,7 +395,7 @@ func TestRecoverNamesTheTargetsToRenew(t *testing.T) {
 	m := newMachineWithOther(t, "mirror", otherDestination("layout = \"packed\"\n"), `["backup"]`)
 	m.indexAndSync(t, "--init")
 	m.lose(t)
-	plan := runCLI(t, m.args("recover", "--from", "backup")...)
+	plan := runCLI(t, m.args("restore", "--whole-computer", "--from", "backup")...)
 	renewalCommands(t, plan, "other")
 	renewalCommands(t, plan, "backup")
 

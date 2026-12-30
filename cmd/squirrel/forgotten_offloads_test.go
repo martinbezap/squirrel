@@ -17,7 +17,7 @@ import (
 )
 
 func (m lostMachine) recoverFromOther(flags ...string) []string {
-	return m.args(append([]string{"recover", "--from", "other", "--execute"}, flags...)...)
+	return m.args(append([]string{"restore", "--whole-computer", "--from", "other", "--execute"}, flags...)...)
 }
 
 // printedCommands are the indented squirrel commands of a message, as arguments
@@ -169,7 +169,7 @@ func TestForcedRecoverReplacesABrokenIndex(t *testing.T) {
 	if got, err := os.ReadFile(m.newDB); err != nil || string(got) != "not a database" {
 		t.Errorf("the broken index changed: %q, %v", got, err)
 	}
-	out := runCLI(t, m.args("recover", "--from", "backup", "--execute", "--yes", "--force")...)
+	out := runCLI(t, m.args("restore", "--whole-computer", "--from", "backup", "--execute", "--yes", "--force")...)
 
 	wantContains(t, out, "could not be checked", "recovery complete")
 }
@@ -230,7 +230,7 @@ func TestRecoverNeedsTheFreedFileOnTheDestinationItRestoresFrom(t *testing.T) {
 	runCLI(t, here("sync", "photos", "--to", "backup")...)
 	runCLI(t, here("sync", "docs", "--to", "other")...)
 	runCLI(t, here("offload", "docs", "late.jpg")...)
-	recoverHere := here("recover", "--from", "backup", "--execute", "--yes")
+	recoverHere := here("restore", "--whole-computer", "--from", "backup", "--execute", "--yes")
 
 	_, err = runCLIExpectErr(t, recoverHere...)
 

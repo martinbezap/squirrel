@@ -752,7 +752,7 @@ func warnNothingRestored(ctx context.Context, s *store.Store, volumeID int64, re
 		return
 	}
 	rep.Warnings = append(rep.Warnings, fmt.Sprintf("nothing to restore: the index records %d file(s) of volume %q as deleted, and a restore leaves those out unless you name the file. "+
-		"An index snapshot taken before they were deleted brings them back: `squirrel recover --from %s` lists the snapshots, and `--snapshot <name> --execute` installs one and restores",
+		"An index snapshot taken before they were deleted brings them back: `squirrel restore --whole-computer --from %s` lists the snapshots, and `--snapshot <name> --execute` installs one and restores",
 		deleted, rep.Volume, rep.Destination))
 }
 

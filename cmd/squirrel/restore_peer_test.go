@@ -560,7 +560,7 @@ func TestCLISyncAfterARecoveryFromAnOlderCopy(t *testing.T) {
 			}
 
 			m.loseTheLaptop()
-			out := m.lap("recover", "--from", "backup", "--execute", "--yes")
+			out := m.lap("restore", "--whole-computer", "--from", "backup", "--execute", "--yes")
 			wantContains(t, out, "`squirrel restore pics --from hub --in-place`, `squirrel index pics`, then `squirrel sync --to hub`")
 			if strings.Contains(out, "would move backwards") {
 				t.Errorf("recover still advises to run the sync again:\n%s", out)
@@ -594,7 +594,7 @@ func TestCLIRestoreAfterARecoveryFromACopyMadeBeforeTheFirstSyncToTheHubWarns(t 
 	m.lap("index", "pics")
 	m.lap("sync", "pics", "--to", "hub")
 	m.loseTheLaptop()
-	m.lap("recover", "--from", "backup", "--execute", "--yes")
+	m.lap("restore", "--whole-computer", "--from", "backup", "--execute", "--yes")
 
 	out := m.lap("restore", "pics", "--from", "hub", "--in-place")
 
@@ -613,7 +613,7 @@ func TestCLIPackedPushAfterAnOlderSnapshot(t *testing.T) {
 	}
 
 	m.loseTheLaptop()
-	m.lap("recover", "--from", "backup", "--snapshot", older, "--execute", "--yes")
+	m.lap("restore", "--whole-computer", "--from", "backup", "--snapshot", older, "--execute", "--yes")
 	m.lap("index", "pics")
 	for i := range 3 {
 		writeTree(t, m.pics, map[string]string{fmt.Sprintf("after-%d.txt", i): fmt.Sprintf("written after the recovery %d", i)})

@@ -82,7 +82,7 @@ func TestRecoverWithAnOlderKitSaysWhatStaysClosed(t *testing.T) {
 	m.writeKey(t, kit)
 
 	out := runCLI(t, "--config", m.cfgPath, "--db", filepath.Join(m.root, "new", "index.db"),
-		"recover", "--from", "backup", "--snapshot", snaps[1].Name, "--execute", "--yes")
+		"restore", "--whole-computer", "--from", "backup", "--snapshot", snaps[1].Name, "--execute", "--yes")
 
 	for _, want := range []string{"recovery complete as far as the key file reaches", snaps[0].Name,
 		"newer key stay closed", "Before you sync", "run recover again"} {
