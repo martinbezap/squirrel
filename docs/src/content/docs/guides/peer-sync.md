@@ -176,8 +176,8 @@ comes back here. Delete such a file on another machine, or
 ## Deleted files
 
 In an **archive**, a file that you delete by hand on a laptop comes back with the next
-index run and sync, and no other machine loses it. To delete there,
-[run `squirrel delete` on the hub](#deleting-on-the-hub). A renamed or moved file loses
+index run and sync, and no other machine loses it. To delete it everywhere, run
+[`squirrel delete`](#deleting-with-squirrel-delete) there or on the hub. A renamed or moved file loses
 its old name on every machine, as in a mutable folder, because its content is still in
 the folder. Squirrel tells a move by the content alone: delete one of two files with the
 same content, such as two empty files, and its name goes everywhere.
@@ -200,7 +200,7 @@ index the folder meanwhile.
   deletes, the edit stays, or comes back, on all machines.
 - **Offloading isn't deleting.** [`offload`](/squirrel/guides/offloading/) frees one
   machine. The file stays on the others.
-- **On the hub, delete with [`squirrel delete`](#deleting-on-the-hub),** in both
+- **On the hub, delete with [`squirrel delete`](#deleting-with-squirrel-delete),** in both
   modes. A file that
   [vanishes from the hub](#a-file-that-vanishes-from-the-hub) in any other way comes back.
 - **Destinations keep everything.** A deletion reaches machines in `[nodes]` and never a
@@ -221,7 +221,7 @@ deleted ones away: the report counts them, and you name each one you want. The h
 `.squirrel-history` has the names. The
 [restore guide](/squirrel/guides/restore/#deleted-files-from-a-machine) has the rest.
 
-### Deleting on the hub
+### Deleting with squirrel delete
 
 ```sh
 squirrel delete pictures cat.jpg 2019/holiday
@@ -229,8 +229,13 @@ squirrel delete pictures cat.jpg 2019/holiday
 
 [`squirrel delete`](/squirrel/reference/cli/#squirrel-delete) moves the files to the
 hub's history, and every other machine removes its copy with its next sync, as for a
-deletion made on a laptop. `--dry-run` lists them first. The command says how to get
-a file back: copy it from the history to its old place and index the folder.
+deletion made on a laptop. `--dry-run` lists them first. Run on the hub, the command
+says how to get a file back: copy it from the history to its old place and index the
+folder.
+
+On a laptop the command syncs the folder, has the hub delete the files, and syncs once
+more to remove them there. It takes only files that the hub has in the version the
+laptop has.
 
 ### A file that vanishes from the hub
 

@@ -752,17 +752,27 @@ A file whose tombstone has ended needs a new one once no copy is left again, and
 squirrel delete <volume> <path>...
 ```
 
-For the hub, a machine that others sync the volume to. Each path is relative to
-the volume and names a file, or a folder with everything below it; `"."` names
-all. Each file goes to `.squirrel-history/run-<id>/` in the folder, which keeps it
+Each path is relative to the volume and names a file, or a folder with everything
+below it; `"."` names all. On the hub, a machine that others sync the volume to,
+each file goes to `.squirrel-history/run-<id>/` in the folder, which keeps it
 for good, and its path is marked as deleted, as for a
 [deletion that a laptop sends](/squirrel/guides/peer-sync/#deleted-files). Every
 other machine removes its copy with its next sync, and keeps one that it has
 changed since. A folder that this leaves empty goes too.
 
-On a machine that is no hub the command refuses: delete files there as usual.
+On a machine that syncs the volume to a hub, such as a laptop, the command goes
+through the hub. It syncs the folder, the hub moves the named files to its
+history, and a second sync removes them here; both syncs report as
+[`squirrel sync`](#squirrel-sync) does. It names a file that this machine has
+indexed, also one that is gone from the disk. A file stays, with the reason, when
+it was never synced to the hub, has changed since, or is offloaded here. Without
+the hub nothing changes. A delete that is cut after the hub has deleted ends with
+the next sync.
 
-A file that is not the one the index lists stays, and the command exits
+A volume that no machine syncs, either way, needs no command: delete the files as
+usual.
+
+On the hub, a file that is not the one the index lists stays, and the command exits
 non-zero and says why, as it does for a path that names no listed file. A file
 that no index run has seen yet is not listed, so run `squirrel index <volume>`
 first. Files with an [ignored name](/squirrel/reference/configuration/#ignored-names) stay.
@@ -776,6 +786,13 @@ They are kept in the history of the folder, /srv/pictures/.squirrel-history. To 
 ```
 
 The next sync of each machine then brings the file again.
+
+On a laptop, after the lines of the two syncs:
+
+```
+deleted  cat.jpg
+1 file(s) of pictures deleted here and on nas, which keeps them in the history of the folder, .squirrel-history. Every other machine removes its copy with its next sync, and keeps one that it has changed since.
+```
 
 | Flag | Default | Meaning |
 |---|---|---|

@@ -93,6 +93,10 @@ type Options struct {
 	// ConfirmDeletions sends a machine every deletion of this one, those that wait
 	// for a person included.
 	ConfirmDeletions bool
+	// Delete names files which a person wants deleted, sorted by path, each with
+	// the content it had then. A push to a machine sends the deletion of each
+	// which that machine has in this content.
+	Delete []store.AgreedFile
 	// OnRunID, if non-nil, is invoked once the runs row has been
 	// allocated. Not invoked in DryRun mode (no row is written).
 	OnRunID func(runID int64)

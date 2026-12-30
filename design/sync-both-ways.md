@@ -1297,17 +1297,22 @@ CREATE TABLE peer_modes (
 that is no keeper. It needs no new message.
 
 1. It syncs the folder as usual, to each machine the folder syncs to. Each
-   named file that is present, and agreed with that machine in the content it
-   has here, goes into the plan as a deletion (`Options.Delete`, in
-   `collectDeletions`), and its agreement stays as it is. Any other named file
-   is left, with the reason: never synced, or changed since.
+   named file that is agreed with that machine in the content the index has
+   goes into the plan as a deletion (`Options.Delete`, in `collectDeletions`),
+   and its agreement stays as it is. A present file also has to hold that
+   content on the disk. A missing file goes too: the fetch of an archive would
+   otherwise bring it back before the command could delete it. Any other named
+   file is left, with the reason: never synced, changed since, or offloaded.
 2. The hub does what it does with any deletion (3.1): it reads its copy, moves
    it to the history and writes the mark.
 3. The command syncs once more. The fetch finds the path deleted and the file
    unchanged, and removes it (3.4), after the hub has read its copy again.
 
 A named file is a row of the laptop, so a folder name never deletes a file
-that only the hub has. If the hub can't be reached, nothing changes anywhere.
+that only the hub has. Naming a file also ends its wait as one of many
+deletions. The first sync ends `partial` where the hub deleted a file that is
+still here, as the hub then lacks it. If the hub can't be reached, nothing
+changes anywhere.
 After a cut, the next sync does step 3, and so it does for a database that was
 in use (3.6). The command works in a mutable folder too.
 

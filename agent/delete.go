@@ -1,13 +1,11 @@
 package agent
 
 import (
-	"cmp"
 	"context"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
-	"slices"
 	"time"
 
 	"github.com/mbertschler/squirrel/config"
@@ -60,7 +58,9 @@ func Delete(ctx context.Context, s *store.Store, vol *config.Volume, opts Delete
 		}
 		defer closeAll(locks)
 	}
-	rows, missed, err := namedRows(ctx, s, vol, volume.ID, selectors)
+	rows, missed, err := deletions.Named(ctx, s, volume.ID, selectors, func(path string) bool {
+		return isReservedSyncDir(path) || vol.Ignored.Has(path)
+	})
 	rep.Missed = missed
 	if err != nil || len(rows) == 0 {
 		return rep, err
@@ -100,8 +100,7 @@ func hubFolder(ctx context.Context, s *store.Store, vol *config.Volume) (store.V
 		return volume, err
 	}
 	if !receives {
-		return volume, fmt.Errorf("no other machine syncs volume %q to this one, so this machine is no hub for it: delete the files as usual, "+
-			"which is enough, because the next sync passes it on", vol.Name)
+		return volume, fmt.Errorf("volume %q syncs to no other machine, and none syncs it to this one: delete the files as usual", vol.Name)
 	}
 	if volume.Path != vol.Path {
 		return volume, volmark.MovedError(vol.Name, volume.Path, vol.Path)
@@ -131,24 +130,6 @@ func closeAll(locks []io.Closer) {
 	for _, lock := range locks {
 		_ = lock.Close()
 	}
-}
-
-// namedRows returns the live rows the selectors name, without those a sync
-// leaves alone, and the selectors which name none.
-func namedRows(ctx context.Context, s *store.Store, vol *config.Volume, volumeID int64, selectors pathselect.Selectors) ([]store.FileRow, []string, error) {
-	live, err := s.LoadVolumeIndex(ctx, volumeID)
-	if err != nil {
-		return nil, nil, err
-	}
-	selection := pathselect.Select(selectors)
-	var rows []store.FileRow
-	for path, row := range live {
-		if !isReservedSyncDir(path) && !vol.Ignored.Has(path) && selection.Takes(path) {
-			rows = append(rows, row)
-		}
-	}
-	slices.SortFunc(rows, func(a, b store.FileRow) int { return cmp.Compare(a.Path, b.Path) })
-	return rows, selection.Missed(), nil
 }
 
 func beginDelete(ctx context.Context, s *store.Store, volume store.Volume) (int64, error) {

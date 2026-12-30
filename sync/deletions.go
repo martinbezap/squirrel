@@ -25,6 +25,9 @@ type DeletionResult struct {
 	// them, and Why says what makes them wait.
 	Waiting []string
 	Why     string
+	// Unsent are the files which a person wants deleted and which this sync
+	// didn't send, and why.
+	Unsent []FailedFile
 	// Outdated names the files here which the machine knows as deleted. The next sync
 	// removes them.
 	Outdated []string
@@ -63,7 +66,9 @@ func (d *nodeSyncDriver) collectDeletions() ([]syncproto.DeletedFile, error) {
 		return nil, err
 	}
 	for _, file := range found.Waiting {
-		d.report.Deletions.Waiting = append(d.report.Deletions.Waiting, file.Path)
+		if !d.opts.deletes(file.Path) {
+			d.report.Deletions.Waiting = append(d.report.Deletions.Waiting, file.Path)
+		}
 	}
 	d.report.Deletions.Why = found.Why
 	d.deleting = map[string][]byte{}
@@ -75,8 +80,12 @@ func (d *nodeSyncDriver) collectDeletions() ([]syncproto.DeletedFile, error) {
 	for _, file := range untold {
 		d.deleting[file.Path] = nil
 	}
+	named, err := d.collectNamed()
+	if err != nil {
+		return nil, err
+	}
 	var sent []syncproto.DeletedFile
-	for _, file := range slices.Concat(told, untold) {
+	for _, file := range slices.Concat(told, untold, named) {
 		sent = append(sent, syncproto.DeletedFile{Path: file.Path, Blake3Hex: hex.EncodeToString(file.Blake3)})
 	}
 	if d.opts.DryRun {
@@ -93,11 +102,14 @@ func (d *nodeSyncDriver) recordDeletions(answers []syncproto.PlanDisposition) er
 		if _, sent := d.deleting[a.Path]; !sent {
 			continue
 		}
-		if a.Disposition == syncproto.DispositionDeleted {
-			deleted = append(deleted, a)
-			d.report.Deletions.Sent = append(d.report.Deletions.Sent, a.Path)
-		} else {
+		if a.Disposition != syncproto.DispositionDeleted {
 			d.report.Deletions.Kept = append(d.report.Deletions.Kept, a.Path)
+			continue
+		}
+		deleted = append(deleted, a)
+		d.report.Deletions.Sent = append(d.report.Deletions.Sent, a.Path)
+		if d.opts.deletes(a.Path) && d.standsAt(a.Path) && !slices.Contains(d.report.Deletions.Outdated, a.Path) {
+			d.report.Deletions.Outdated = append(d.report.Deletions.Outdated, a.Path)
 		}
 	}
 	if d.opts.DryRun || len(deleted) == 0 {
@@ -156,8 +168,8 @@ const (
 )
 
 // standsAt reports whether anything is at rel, or can't be ruled out.
-func (f *nodeFetch) standsAt(rel string) bool {
-	_, err := os.Lstat(f.localPath(rel))
+func (d *nodeSyncDriver) standsAt(rel string) bool {
+	_, err := os.Lstat(d.localPath(rel))
 	return !errors.Is(err, fs.ErrNotExist)
 }
 

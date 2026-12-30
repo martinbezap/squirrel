@@ -52,6 +52,9 @@ func (f *nodeFetch) decide(file peerFile) (fetchAction, store.FileRow, error) {
 // again: on a keeper, and in an archive unless another path has its content, as
 // after a rename.
 func (f *nodeFetch) comesBack(rel string, agreed []byte) (bool, error) {
+	if f.opts.deletes(rel) {
+		return false, nil
+	}
 	if f.keeper {
 		return true, nil
 	}
