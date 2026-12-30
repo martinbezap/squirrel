@@ -66,6 +66,11 @@ brings the original back to its name before it ends. That sync ends **partial** 
 the file. The other machines get the edited version as a new file. A file under
 `mutable_names` is edited like one in a mutable folder.
 
+An edited [database](#a-database-that-a-program-has-open) that a program has open isn't sent. The sync
+says so and ends **partial**, and the first sync after the program has closed it sends one
+version. Until then the hub gets none of its newer versions, which also holds up `offload`
+for the newer files of the folder: close the program, or name the file in `mutable_names`.
+
 A machine replaces its unchanged copy of an archived file only when the hub answers that
 it still has that version, in its history or at another name, as after
 [a new version](#a-new-version-of-a-file-in-an-archive). Without that answer the file

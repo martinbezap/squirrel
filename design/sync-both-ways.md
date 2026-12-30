@@ -2,7 +2,7 @@
 
 Status: steps 1 to 4 of section 10 are built, with the documentation of each, and
 pieces 1, 2 and 4 of section 15.8, of piece 3 the conflict, the question before a
-replace and the second fetch, and of piece 6 the lines of `index`. This document is what the build follows.
+replace, the second fetch and a database in use, and of piece 6 the lines of `index`. This document is what the build follows.
 
 Several machines edit the same folder and sync through a hub. Each machine gets
 every file, every edit and every deletion. No version is lost. `offload` stays
@@ -1284,8 +1284,8 @@ CREATE TABLE peer_modes (
   original has its name again within seconds.
 - **An edited database in use isn't sent.** The push leaves out the entry of
   an archived path whose content differs from the agreed one, while the file
-  is a database in use (3.6). The report says: "catalog.db was edited, and a
-  program has it open. It is sent once the program has closed it." The sync
+  is a database in use (3.6). The report names it: "edited, and not sent while
+  it is in use: a program has it open". The sync
   ends `partial`, as after a failed upload, because `offload` reads a success
   as the word that the hub has every file. The first sync after the close
   sends one copy. A database opened after the push isn't renamed after its

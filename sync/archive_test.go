@@ -14,6 +14,7 @@ import (
 
 	"github.com/mbertschler/squirrel/agent"
 	"github.com/mbertschler/squirrel/deletions"
+	"github.com/mbertschler/squirrel/sqlitefiles/sqlitefilestest"
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -282,4 +283,35 @@ func TestAMachineWhichHasNotHeardTheModeNamesEveryChange(t *testing.T) {
 	}
 
 	requireChanges(t, laptop, deletions.Changes{Edited: []string{"plan.txt"}})
+}
+
+// TestAnEditedDatabaseInAnArchiveWaitsForItsProgram and is then sent once.
+func TestAnEditedDatabaseInAnArchiveWaitsForItsProgram(t *testing.T) {
+	f, laptop, desktop := archivePair(t)
+	sqlitefilestest.Make(t, laptop.path("cat.db"), "wal", "first")
+	laptop.syncs(t)
+	desktop.syncs(t)
+	program := sqlitefilestest.Open(t, laptop.path("cat.db"))
+	for _, row := range []string{"second", "third"} {
+		program.Run("insert into r values('"+row+"')", "pragma wal_checkpoint(truncate)")
+		laptop.index(t)
+
+		rep := laptop.sync(t, Options{})
+
+		if rep.Status != store.RunStatusPartial || len(rep.NodeConflicts) != 0 ||
+			len(rep.Transfer.FailedFiles) != 1 || !strings.Contains(rep.Transfer.FailedFiles[0].Message, "a program has it open") {
+			t.Fatalf("sync = %s, conflicts %+v, failed %+v", rep.Status, rep.NodeConflicts, rep.Transfer.FailedFiles)
+		}
+		requireRows(t, f.hub.path("cat.db"), "first")
+	}
+	program.Close()
+
+	laptop.meets(t)
+	laptop.syncs(t)
+	desktop.syncs(t)
+
+	for _, m := range []*machine{f.hub, laptop, desktop} {
+		requireRows(t, m.path("cat.db"), "first")
+		requireRows(t, m.path(conflictCopy("laptop")), "first", "second", "third")
+	}
 }
