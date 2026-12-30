@@ -48,7 +48,7 @@ to holds the catalog of every other volume too. On an
 [encrypted](/squirrel/layouts/encrypted/) destination it is encrypted like every
 other file. On any other `local` or `sftp` destination it is stored in clear.
 Set `cloud = false` to keep your paths off your destinations, at the price of
-having no index there to [recover](/squirrel/guides/recovery/) from.
+having no index there to [restore](/squirrel/guides/disasters/) from.
 :::
 
 A snapshot on an encrypted destination is encrypted to your newest key. After

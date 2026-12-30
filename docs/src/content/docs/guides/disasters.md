@@ -1,12 +1,12 @@
 ---
-title: Recovery & disaster runbooks
-description: Recover a dead hub with the guided `squirrel recover` flow, reset a wrecked destination, rebuild a machine from its hub, and the mechanisms underneath — mirror restore, index-snapshot recovery, and packed recovery.
+title: Disaster runbooks
+description: Restore a whole computer with `squirrel restore --whole-computer`, reset a wrecked destination, rebuild a machine from its hub, and the mechanisms underneath — mirror restore, index-snapshot restore, and packed restore.
 ---
 
-Recovery in squirrel is deliberately a set of **explicit, human-driven acts**
-— never something the agent does on a cadence. Each one preserves the audit
-trail: the runs table is never pruned, and no history is overwritten without
-an opt-in operator command. This page collects the recovery paths.
+Every way back from a disaster in squirrel is deliberately an **explicit,
+human-driven act** — never something the agent does on a cadence. Each one
+preserves the audit trail: the runs table is never pruned, and no history is
+overwritten without an opt-in operator command. This page collects them.
 
 ## Resetting a wrecked destination
 
@@ -129,7 +129,7 @@ restore before a reset, are in
 A running agent may start a sync at any moment. On a mirror the reset refuses
 until that sync has ended. On a packed destination or a kopia repository the
 reset goes through beside it. Nothing is lost — a re-upload is idempotent — but
-pausing the agent keeps the recovery legible.
+pausing the agent keeps the audit trail legible.
 :::
 
 ## Rebuilding a machine from its hub
@@ -197,26 +197,27 @@ laptop is stolen, remove its token from the hub's config
 and restart the hub's agent.
 :::
 
-## When the hub dies: `squirrel recover`
+## When the hub dies: `squirrel restore --whole-computer`
 
 The mechanisms below all work on their own, but assembling them in the right
 order is the hard part — and a wrong order is expensive. Restoring volumes
 before the catalog means restoring with nothing to verify against; re-pairing
 peers before the index is back means a peer syncing into an empty node.
 
-[`squirrel recover`](/squirrel/reference/cli/#squirrel-recover) sequences them.
+[`squirrel restore --whole-computer`](/squirrel/reference/cli/#restoring-a-whole-computer)
+sequences them.
 
 An [encrypted](/squirrel/layouts/encrypted/) destination needs its key file
 first. Put your config file back, and save the newest
 [recovery kit](/squirrel/layouts/encrypted/#the-key-file-and-the-kit) from your
 password manager as `key.txt` beside it, readable only by you (`chmod 600`).
-Without it `recover` stops:
+Without it the restore stops:
 
 ```
 Error: destination "cloudbox" is encrypted and there is no key file: …
 ```
 
-With an older kit, saved before a newer key was added, `recover` still lists the
+With an older kit, saved before a newer key was added, the restore still lists the
 snapshots. `--execute` then refuses the newest one and names the older ones that
 open, if the destination still keeps one, for you to pass with `--snapshot`.
 Files written with the newer key stay closed, and later pushes use the old key.
@@ -227,10 +228,10 @@ An index copy that an older version left is brought up to date as it is
 installed. [Upgrading](/squirrel/guides/upgrading/#if-this-computer-is-lost-on-the-way)
 says how to go on from there.
 
-Point `recover` at a destination that carried this machine's syncs:
+Point the restore at a destination that carried this machine's syncs:
 
 ```
-squirrel recover --from cloudbox
+squirrel restore --whole-computer --from cloudbox
 ```
 
 That **touches nothing**. It lists the [index snapshots](/squirrel/configuration/index-snapshots/)
@@ -239,28 +240,28 @@ snapshot it would install, which volumes it would restore, which peers need
 re-pairing — and stops. Run it as often as you like while deciding.
 
 When the plan is right, mount the disks your volumes live on, and stop the agent
-and the terminal interface: `recover --execute` and `db restore` refuse, with
-`--force` too, while anything else has the index open. Then run:
+and the terminal interface: `restore --whole-computer --execute` and `db restore`
+refuse, with `--force` too, while anything else has the index open. Then run:
 
 ```
-squirrel recover --from cloudbox --execute
+squirrel restore --whole-computer --from cloudbox --execute
 ```
 
 Each phase asks before it acts:
 
 1. **Install the index.** Fetches the snapshot (the newest unless you pass
    `--snapshot`) and makes it the live index. Any existing index is preserved
-   beside it, never deleted. The recovery is recorded as an `audit` run *in the
-   recovered database* — the one it replaced has stopped being the trail anyone
+   beside it, never deleted. The install is recorded as an `audit` run *in the
+   installed database* — the one it replaced has stopped being the trail anyone
    reads, so that is the only place the record survives. It
    [refuses to forget offloaded files](#offloaded-files-the-new-index-would-forget),
    and asks before it replaces one that is on disk.
-2. **Restore the volumes.** Every file the recovered index records as present
+2. **Restore the volumes.** Every file the installed index records as present
    or offloaded comes back. First every volume's folder is claimed: a missing
    one is created, and an empty one gets its `.squirrel-volume` marker. A folder
    that holds files without a marker, or carries another volume's marker, stops
    the phase before any volume is restored; move those files elsewhere and run
-   `recover` again. Then each volume gets an
+   the same command again. Then each volume gets an
    [in-place `restore`](/squirrel/guides/restore/), verified against the index
    from phase 1, with its own run row. In a folder that already holds the
    volume's files, files that differ are replaced, also edits which no sync has
@@ -280,36 +281,37 @@ Each phase asks before it acts:
 
 The plan and the end of the run also list each volume that doesn't sync to the
 destination and isn't on this machine, with
-`squirrel recover --from <destination> --execute` for it. Run these right after
-this recovery, before you index, sync or offload anything, because each one
+`squirrel restore --whole-computer --from <destination> --execute` for it. Run
+these right after this restore, before you index, sync or offload anything, because each one
 replaces the index, and keep the agent stopped until then. Only the index a
 destination's own pushes uploaded is as new as what that destination holds, so a
 `restore` with the index just installed can leave files behind.
 
-A second `recover` replaces the index and keeps the replaced one beside it. If
+A second `restore --whole-computer` replaces the index and keeps the replaced one
+beside it. If
 the first destination is a mirror, `sync` can then refuse it, when its last push
-came after the second index was uploaded. The refusal names the `recover` that
+came after the second index was uploaded. The refusal names the command that
 fixes this, and the volumes restored already stay as they are.
 
 A problem in phase 1, or a folder that cannot be claimed, stops the sequence
 and says why. A volume whose restore fails does not hold up the others:
-`recover` goes on with the remaining volumes, then names the ones that failed and
-skips phase 3. Fix the cause and run `recover` again: it finishes the restore.
+the restore goes on with the remaining volumes, then names the ones that failed and
+skips phase 3. Fix the cause and run the same command again: it finishes the restore.
 A volume that gets nothing back is named the same way when the installed index
 [doesn't know it](#two-machines-on-one-root) or records its files as deleted, and
 the error offers another index copy of it.
-Interrupting `recover` stops it at once, except at a `[y/N]` prompt, where it
+Interrupting the restore stops it at once, except at a `[y/N]` prompt, where it
 stops only after you press Enter.
 
 Until then, keep the agent stopped, and don't run `squirrel index` and then
 `squirrel sync`; the agent does both on its own. That records the files not yet
-restored as missing and uploads that index, and `recover` then leaves them out.
+restored as missing and uploads that index, and the restore then leaves them out.
 If that happened, pass `--snapshot` with a snapshot taken before the failed run,
 while the destination still holds one.
 If a file can't be brought back at all, restore the rest and then run
 `squirrel index`, which records it as missing unless it is offloaded. A file you
 gave a [tombstone](/squirrel/reference/cli/#squirrel-tombstone) can't come back,
-so `recover` ends with this error every time. Once it names only such files, run
+so the restore ends with this error every time. Once it names only such files, run
 `squirrel index` and the commands of phase 3 yourself, then
 [renew the proof](#renew-the-proof-before-you-offload).
 
@@ -320,13 +322,13 @@ taken may be known only to the current index. So before phase 1 replaces an
 index, it compares the two. An offloaded file is safe when one of these is true:
 
 - it is on disk again at its path, with the size and modification time the index
-  recorded, or with the same content, and this recovery puts no other version of
+  recorded, or with the same content, and this restore puts no other version of
   it in place;
 - the new index records it as offloaded too;
-- this recovery brings it back: the new index records it as present, in a volume
-  being restored, and as uploaded to the destination you recover from.
+- this restore brings it back: the new index records it as present, in a volume
+  being restored, and as uploaded to the destination you restore from.
 
-For a file that is none of these and isn't on disk, `recover` changes nothing and
+For a file that is none of these and isn't on disk, the restore changes nothing and
 ends with an error that names the volumes, the first files and the command that
 brings them back:
 
@@ -336,14 +338,14 @@ squirrel restore photos --from cloudbox --in-place
 
 If a volume's folder isn't in place, mount its disk or put the folder back first.
 The restore replaces a file edited since the last index, and keeps the edited one
-under `.squirrel-restore-history/`. Then run `recover` again. For files that
+under `.squirrel-restore-history/`. Then run the whole-computer restore again. For files that
 can't be restored, or don't fit on the disk, add `--force`: it lists them, keeps
 the replaced index beside the new one, and asks once more (`--yes` answers that
 too). `--force` also replaces an index that can't be read, and says that its
 offloaded files weren't checked.
 
 When an offloaded file is on disk again and the new index has another version of
-it, in a volume being restored, `recover` lists it and asks before changing
+it, in a volume being restored, the restore lists it and asks before changing
 anything, with or without `--force`. On yes, that version takes its place and the
 one on disk moves to `.squirrel-restore-history/`.
 
@@ -359,10 +361,10 @@ A root per machine is simpler. With a shared one:
 - Both count their runs from 1, so a packed push can fail on a placement map the
   other machine wrote. Run it again until a number is free.
 - One index copy knows one machine's folders. With both machines' folders in the
-  config, `recover` installs the newest copy and restores what it knows. A folder
+  config, `restore --whole-computer` installs the newest copy and restores what it knows. A folder
   that got nothing back, and that the copy records no successful sync of, is named
   in an error, with the command that installs that folder's own newest index copy.
-  That second `recover` restores it, and names the first machine's folder: its
+  That second run restores it, and names the first machine's folder: its
   files stay on disk from the first run.
 - On a mirror both folders come back at once, because a restore reads the mirrored
   files when the index has no record of them.
@@ -372,8 +374,8 @@ A root per machine is simpler. With a shared one:
 ### Renew the proof before you offload
 
 The installed index is as old as the snapshot, so what it records about a
-destination or a machine may no longer be true, the destination you recover from
-included. Before it installs the index, `recover` removes the verification time
+destination or a machine may no longer be true, the destination you restore from
+included. Before it installs the index, the restore removes the verification time
 from all of those records. The records and their checksums stay, but until you
 renew them [`offload`](/squirrel/guides/offloading/) frees no file and `status`
 reads no target as durable. The plan and the end of the run name each one. After
@@ -435,14 +437,14 @@ which send everything again, renew them.
 Two things it deliberately will not do. It **refuses a peer node as `--from`**:
 a machine that lost its folders gets them back from its hub with
 [`restore --from`](#rebuilding-a-machine-from-its-hub). And it never runs
-unattended — `--yes` exists for a rehearsed recovery, but a non-interactive
+unattended — `--yes` exists for a rehearsed restore, but a non-interactive
 stdin without it stops rather than assuming consent.
 
 ## The mechanisms underneath
 
-`recover` drives these. They remain first-class on their own, and are the right
+`restore --whole-computer` drives these. They remain first-class on their own, and are the right
 answer when you want one piece rather than the sequence — or when the
-destination carries bytes but no catalog to recover the index from.
+destination carries bytes but no catalog to restore the index from.
 
 ### Mirror restore
 
@@ -451,17 +453,17 @@ For a [mirror](/squirrel/layouts/mirror/) destination,
 byte-for-byte, checking every file against the index's BLAKE3, or against the
 mirror's receipts without an index.
 
-### Recovering the index too
+### Restoring the index too
 
 squirrel rides an [index snapshot](/squirrel/configuration/index-snapshots/)
 along to its destinations under `.squirrel-index/`. When the hub itself dies,
 a destination holds the data *and* the index that explains it — fetch the
 ride-along snapshot and swap it in as the live index with
 [`squirrel db restore`](/squirrel/reference/cli/#squirrel-db). `runs` and `query`
-answer immediately against the recovered catalog.
+answer immediately against the restored catalog.
 
 `db restore` installs a copy of the snapshot with its proof withdrawn and the
-install recorded as a run, as `recover` does, so `status` reads the same
+install recorded as a run, as `restore --whole-computer` does, so `status` reads the same
 afterwards. It leaves your file as it is.
 [Renew the proof](#renew-the-proof-before-you-offload) before you offload.
 
@@ -473,7 +475,7 @@ same, and such a file is `present` in it and gone from disk. Bring it back with
 `squirrel index`, `squirrel sync` or agent start, which would record it as
 `missing`, and the restore would then leave it out.
 
-### Packed recovery
+### Packed restore
 
 The [packed](/squirrel/layouts/packed/) format is deliberately simple enough to
 [recover without squirrel](/squirrel/reference/formats/#disaster-recovery-without-squirrel)

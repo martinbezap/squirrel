@@ -34,7 +34,7 @@ The agent requires an `[agent]` block in config.
   Offloaded files are the ones removed here to free up space. The cadence counts
   from the last successful check, whether the agent ran it or you did with `squirrel verify`,
   and it carries over a restart. A newly started agent checks a destination right
-  away if a check of it has failed, or the index was recovered, since its last
+  away if a check of it has failed, or the index was restored, since its last
   successful check. A check of the agent's that fails, on a disk not plugged in say, is tried again after 24
   hours, or after the cadence where that is shorter. Offsite bitrot
   detection stops depending on anyone typing it. One check runs at a time,

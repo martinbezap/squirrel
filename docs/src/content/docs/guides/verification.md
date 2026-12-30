@@ -326,9 +326,9 @@ for a file that is on this machine. If none does, remove what stops the read
 (a permission, a cable, the disk's connection), or copy what the disk still
 returns to a place outside the volume, and leave the original where it is.
 
-### The index was recovered or restored
+### The index was restored
 
-[`squirrel recover`](/squirrel/guides/recovery/#renew-the-proof-before-you-offload)
+[`squirrel restore --whole-computer`](/squirrel/guides/disasters/#renew-the-proof-before-you-offload)
 and `squirrel db restore` stop the index they install counting what it records
 about any target, and [`status`](/squirrel/reference/cli/#squirrel-status) reads
 each destination with a copy on record as `unverified` until a `verify` of it
@@ -441,7 +441,7 @@ was closed only after the `verify clear-alarm`.
 A sync of a [packed](/squirrel/layouts/packed/) destination raises it when the
 root lacks an object or pack the index records there, also while a file here
 still holds the content, because no sync sends a recorded object or pack again.
-It does so after [`recover` or `db restore`](#the-index-was-recovered-or-restored)
+It does so after [a whole-computer restore or `db restore`](#the-index-was-restored)
 too. It names one affected file, also when it refuses the push. Deleting that
 file and syncing again leaves the alarm standing. A loss whose
 [alarm you cleared](#clearing-the-alarm-of-a-lost-object-or-pack) raises it no
@@ -461,7 +461,7 @@ A clean pass leaves the alarm standing, and says why, when:
   gone, and neither `verify clear-alarm` nor a tombstone covered that loss, for
   example because a sync found it gone after the pass had checked it. The next
   `verify` checks it again;
-- [`squirrel destination reset`](/squirrel/guides/recovery/#resetting-a-wrecked-destination)
+- [`squirrel destination reset`](/squirrel/guides/disasters/#resetting-a-wrecked-destination)
   has since forgotten what was found;
 - a mirror lost a copy that no sync has written again and no pass has
   [found back](#a-lost-mirror-copy-that-is-back), unless it holds the content

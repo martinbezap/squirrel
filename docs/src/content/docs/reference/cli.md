@@ -200,7 +200,7 @@ that target goes:
 Every file counts, also one that another machine sent here. A file can be
 refused because it has not been synced yet, a `verify` pass, a
 [refused sync](/squirrel/guides/verification/#a-sync-refused-a-destination) or
-[`recover` or `db restore`](/squirrel/guides/recovery/#renew-the-proof-before-you-offload)
+[a whole-computer restore or `db restore`](/squirrel/guides/disasters/#renew-the-proof-before-you-offload)
 withdrew its proof, `key.txt` or the last [kit check](#squirrel-key-check) lacks
 a key it needs, the evidence is older than `offload_max_evidence_age`, or the
 server never proved it. A name that the config declares neither as a destination
@@ -249,7 +249,7 @@ the destination is a loss that somebody accepted, and none of the lost content i
 in a file here. Once a [`sync`](#squirrel-sync) writes a copy there again, it
 stands until a pass succeeds.
 
-After [`recover`](#squirrel-recover) or [`db restore`](#squirrel-db-restore),
+After [a whole-computer restore](#restoring-a-whole-computer) or [`db restore`](#squirrel-db-restore),
 each destination the installed index had a push to and records a copy on reads
 `unverified`, and amber, until a `verify` of it has finished:
 
@@ -372,7 +372,7 @@ machine has never seen), **diverged** (both), or **unknown**. `MISSING` counts:
 A `MISSING` of `—` is not zero: it means nothing here records what that place
 holds, which is the normal reading for a machine that pushes *to* this one, and
 for a destination that has recorded no durability for this volume yet, or whose
-record [`recover`](#squirrel-recover) or [`db restore`](#squirrel-db-restore)
+record [`restore --whole-computer`](#restoring-a-whole-computer) or [`db restore`](#squirrel-db-restore)
 stopped counting.
 
 An offloaded file that no configured destination or machine is proven to hold gets a
@@ -425,7 +425,7 @@ check without parsing the grid:
 | Exit | Level | Meaning |
 |---|---|---|
 | `0` | green / neutral | Caught up within cadence and durable where policy requires; nothing to report. |
-| `1` | amber | Not caught up yet, needs a one-time bootstrap, a sync was interrupted, `offload` would refuse a file on a required target, the agent's config has drifted from the file on disk, the key file needs attention, a destination's or machine's last `verify` did not succeed, a destination has not been verified since `recover` or `db restore`, a destination or machine that holds offloaded files has had no successful check for `verify_warn_after`, an offloaded file has no proven copy and no accepted loss, or a volume was never indexed, its folder is missing or not the one indexed, or its `path` differs from the index. Recoverable and expected. |
+| `1` | amber | Not caught up yet, needs a one-time bootstrap, a sync was interrupted, `offload` would refuse a file on a required target, the agent's config has drifted from the file on disk, the key file needs attention, a destination's or machine's last `verify` did not succeed, a destination has not been verified since a whole-computer restore or `db restore`, a destination or machine that holds offloaded files has had no successful check for `verify_warn_after`, an offloaded file has no proven copy and no accepted loss, or a volume was never indexed, its folder is missing or not the one indexed, or its `path` differs from the index. Recoverable and expected. |
 | `2` | red | A latched alarm, a failed or regressed sync, or a pair far past its cadence. |
 
 Passing a volume name scopes both the grid and the exit code to that volume, so
@@ -571,7 +571,7 @@ Its run stays open while its process works: neither a starting
 Offloads of different folders work at once. While any of them does,
 [`destination reset`](#squirrel-destination-reset),
 [`db restore`](#squirrel-db-restore) and
-[`recover --execute`](#squirrel-recover) refuse, and offload refuses while one of
+[`restore --whole-computer --execute`](#restoring-a-whole-computer) refuse, and offload refuses while one of
 them works, so that no file it deletes drops out of the index. The one that
 refuses changes nothing: wait until the other has ended, or end its process,
 then run the command again. The lock ends with the process, however it ends. A
@@ -612,7 +612,7 @@ $ squirrel tombstone photos
   2019/a.jpg  3.0 MiB  lost at usb
   2019/b.jpg  2.3 MiB  last known at old-disk (not in the config)
   2019/c.jpg  1.0 MiB  no destination has a record of it
-Before you give one up, look on unplugged disks, on your other machines and on disks that left the config. After a recovery, run `squirrel sync` and `squirrel verify` first: a file counts as safe again once a disk is checked, or once a sync to the machine that holds it ran. A disk that only left the config counts again once it is back there and `squirrel verify` ran. If you find a file, put it back into the folder and run `squirrel index photos`.
+Before you give one up, look on unplugged disks, on your other machines and on disks that left the config. After a restore of the index, run `squirrel sync` and `squirrel verify` first: a file counts as safe again once a disk is checked, or once a sync to the machine that holds it ran. A disk that only left the config counts again once it is back there and `squirrel verify` ran. If you find a file, put it back into the folder and run `squirrel index photos`.
 To accept that a file is gone forever, name it or its folder, such as `squirrel tombstone photos 2019/a.jpg`. This deletes nothing.
 
 1 offloaded file of photos is gone forever, which you accepted:
@@ -686,7 +686,7 @@ one of these ends it:
   such a record.
 - A `verify` of a machine hears that the machine holds the file. A `sync` to a
   machine ends none.
-- [`recover`](#squirrel-recover) or [`db restore`](#squirrel-db-restore) installs
+- [`restore --whole-computer`](#restoring-a-whole-computer) or [`db restore`](#squirrel-db-restore) installs
   an index copy, which can't know what was proven after it was made.
 
 A file whose tombstone has ended needs a new one once no copy is left again, and
@@ -742,10 +742,10 @@ destination pushes and index runs too, not just peer-sync no-ops. Runs recorded
 before that count existed are shown rather than silently folded — their change
 count is genuinely unknown.
 
-Once [`db restore`](#squirrel-db-restore) or [`recover --execute`](#squirrel-recover)
+Once [`db restore`](#squirrel-db-restore) or [`restore --whole-computer --execute`](#restoring-a-whole-computer)
 has installed the index from a backup, a line under the list names the backup it
 was last installed from, whatever the flags above leave out: the day that backup
-was taken, in UTC, or else the name of its file, and after `recover` the
+was taken, in UTC, or else the name of its file, and after `restore --whole-computer` the
 destination it came from.
 
 ```
@@ -967,7 +967,7 @@ so does an interrupt.
 
 **Manage a destination's recorded state.**
 
-On its own it prints help. See [Recovery & disaster runbooks](/squirrel/guides/recovery/).
+On its own it prints help. See [Disaster runbooks](/squirrel/guides/disasters/).
 
 ### squirrel destination reset
 
@@ -1019,7 +1019,7 @@ hold a reset back, so stop the agent first, or wait until such a sync has ended.
 | `--forget-offloaded` | `false` | Reset although the listed offloaded files are forgotten with it. |
 
 Use it to recover a wrecked or repointed destination — see
-[Resetting a wrecked destination](/squirrel/guides/recovery/#resetting-a-wrecked-destination).
+[Resetting a wrecked destination](/squirrel/guides/disasters/#resetting-a-wrecked-destination).
 
 ---
 
@@ -1300,7 +1300,7 @@ again. While it installs the snapshot, every other command refuses to open the
 index and says why. Where the index path is a symbolic link, it replaces the file
 the link points to and keeps the link.
 
-A restore or a `recover` that is killed leaves the old index or the new one at
+A `db restore` or a whole-computer restore that is killed leaves the old index or the new one at
 the index path. On a disk without hard links, or where the old index can't be
 read, it can leave none there. The next command would then start an empty one, so
 first rename the `.pre-restore-<number>` files with the highest number back to
@@ -1310,7 +1310,7 @@ also leave an `….incoming-<number>` file beside the index, which nothing needs
 
 It also refuses when the snapshot forgets
 [offloaded](#squirrel-offload) files that aren't on disk, as
-[`recover`](#squirrel-recover) does. It lists them with the commands that bring
+[`restore --whole-computer`](#restoring-a-whole-computer) does. It lists them with the commands that bring
 them back and changes nothing. It refuses too when the current index can't be
 read, since its offloaded files can't be checked then.
 
@@ -1320,11 +1320,11 @@ nothing.
 
 It installs a copy of the snapshot with the verification time removed from
 everything it records about destinations and machines, as
-[`recover`](#squirrel-recover) does, so `offload` frees nothing until
+[`restore --whole-computer`](#restoring-a-whole-computer) does, so `offload` frees nothing until
 `squirrel verify` and `squirrel sync` renew them. For a snapshot from before 26
 September 2026, it points to the [upgrading guide](/squirrel/guides/upgrading/)
 instead. It records an audit run in the index it installs, so
-[`status`](#squirrel-status) reads the same as after `recover`. The file you pass
+[`status`](#squirrel-status) reads the same as after a whole-computer restore. The file you pass
 stays as it is.
 
 | Flag | Default | Meaning |

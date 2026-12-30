@@ -99,7 +99,7 @@ squirrel sync pictures --to offsite --init    # first push, with encrypted = tru
 squirrel verify offsite
 ```
 
-The key lives in `key.txt` beside the config file, on the machine that pushes. The **recovery kit** is a copy of that file in your password manager; lose both and nothing encrypted can ever be opened. A new machine also needs [what you keep beside the kit](https://martinbezap.github.io/squirrel/start/quickstart/#what-to-keep-in-your-password-manager). There, save the kit as `key.txt` and run `squirrel recover --from offsite --execute`. `status` and the TUI ask for a `key check` every 30 days.
+The key lives in `key.txt` beside the config file, on the machine that pushes. The **recovery kit** is a copy of that file in your password manager; lose both and nothing encrypted can ever be opened. A new machine also needs [what you keep beside the kit](https://martinbezap.github.io/squirrel/start/quickstart/#what-to-keep-in-your-password-manager). There, save the kit as `key.txt` and run `squirrel restore --whole-computer --from offsite --execute`. `status` and the TUI ask for a `key check` every 30 days.
 
 More in [Quickstart](https://martinbezap.github.io/squirrel/start/quickstart/#set-up-an-encrypted-destination) and [Encryption](https://martinbezap.github.io/squirrel/layouts/encrypted/).
 
@@ -307,7 +307,7 @@ squirrel sync    [<volume>]          [--to DEST] [--dry-run] [--init] [--progres
 squirrel verify  [<destination or machine>]
 squirrel key new
 squirrel key check
-squirrel recover --from DEST         [--execute]
+squirrel restore --whole-computer --from DEST [--execute]
 squirrel offload <volume> [path...]  [--older-than DUR] [--dry-run]
 squirrel query   <hash-or-path>      [--history]
 squirrel query   --duplicates

@@ -53,7 +53,7 @@ anything is sent, so the receiver keeps what it holds. The
 run ends **partial** and names it, except for a file that is gone from the disk
 and whose indexed version the last successful sync to that machine carried: a
 warning counts those and names a few, and the run can end as a success. After
-`recover` or `db restore`, this exception waits for the next successful sync.
+a whole-computer restore or `db restore`, this exception waits for the next successful sync.
 Run `squirrel index <folder>` when you changed or deleted a file on purpose, and
 `squirrel restore <folder> --from <machine> --in-place` when it should be there,
 with its path after it to bring back that file alone.
@@ -156,7 +156,7 @@ the sender deletes the file, syncs, and creates it again, the new file replaces
 that edit without a conflict; the edit stays in the history.
 
 A sender whose files and index went back in time, after
-[`recover`](/squirrel/guides/recovery/) or
+[`restore --whole-computer`](/squirrel/guides/disasters/) or
 [`db restore`](/squirrel/reference/cli/#squirrel-db-restore), replaces newer
 versions on the receiver with its older ones at its next sync. The newer
 versions stay in the receiver's history. To keep them, first run
