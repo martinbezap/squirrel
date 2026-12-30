@@ -21,7 +21,39 @@ a bare `~` is your home), then run `squirrel verify` and `squirrel sync`.
 | `dedup_strategy` of a node | a node always copies a file it already has under another name, instead of receiving it again |
 | `pack_threshold` of a destination | files under 4 MiB are packed. Files already on a destination stay where they are |
 | `zstd_level` of a destination | packs are compressed at level 3 |
-| `hash_algo` of a destination | an sftp server checks encrypted files with `sha256sum`. Files an older version fingerprinted with `md5`, `sha1` or `blake3` count as before, but `verify` can't confirm them again and leaves them `unchecked` |
+| `hash_algo` of a destination | an sftp server checks encrypted files with `sha256sum`. For files an older version checked with another hash, see [below](#a-checksum-squirrel-no-longer-computes) |
+
+## A checksum squirrel no longer computes
+
+With `hash_algo`, an older version could check an `sftp` destination with `md5`,
+`sha1` or `blake3`. Squirrel now asks a server for `sha256` only, so it can't
+tell whether a file recorded with one of the others is still whole. After the
+upgrade, run `squirrel verify <destination>`. It counts those files and takes the
+verified mark off them. That is no sign of damage and raises no alarm, but
+[offload](/squirrel/guides/offloading/) keeps those files on your disk and
+`status` shows `DURABLE no` until they are proven again. Until that pass has run,
+`offload` still takes them as proven.
+
+A sync alone doesn't bring the proof back. Stop the agent, have squirrel forget
+what it recorded about the destination, and sync every volume that goes there:
+
+```sh
+squirrel destination reset <destination> --yes
+squirrel sync <volume>
+squirrel verify <destination>
+```
+
+- The reset refuses while files you offloaded have no proven copy elsewhere, and
+  prints the commands that restore them. Run those first. A file that doesn't
+  come back is damaged there: look for it elsewhere before you give it up with
+  `--forget-offloaded`.
+- The sync reads what is already there, on `sftp` by downloading it, and keeps
+  each file that opens to the right content. Small files can go into new packs.
+  The old packs stay, so leave room for both.
+- If the sync says a file is at its name already and can't be opened, that file
+  is damaged. Move it out of the destination's folder and sync again.
+- The reset forgets the older versions of your files. Their bytes stay at the
+  destination, but squirrel no longer records or checks them.
 
 ## `format` in place of `layout` and `encrypted`
 

@@ -393,8 +393,8 @@ type transport interface {
   artifacts get their fingerprint confirmed, and re-confirmed, by a hash
   command run on the server (`ServerHash`, `sync/transport_sftp_hash.go`).
   That is `sha256sum`, and only it: a choice between hashes served no setup
-  and was one more thing to get wrong. A record made under another hash stays
-  unchecked.
+  and was one more thing to get wrong. A record made under another hash can
+  show no damage, so a pass withdraws its verification.
   - The command line is built only from the configured root and a name
     whose last element is a lowercase hex artifact name: an object or pack,
     or its staged copy `<volume>/.squirrel-staging/run-<id>/<hex>` (volume
@@ -968,12 +968,13 @@ same steps.
 `squirrel verify` reads these destinations through the transport too
 (`sync/verify_native.go`): once the marker of every volume that synced there
 is in place, it lists `objects/` and `packs/` and re-reads every recorded
-artifact — through BLAKE3, and through any other hash its row recorded, on a
+artifact — through BLAKE3, and through sha256 where its row recorded that, on a
 local disk; through the server's hash command on sftp. An artifact it fails to
 read is handled as on a mirror, and only a pass that checked everything renews
 evidence. An artifact the
-server cannot hash this pass (no command, or a row recorded under another
-hash) is counted unchecked: neither re-confirmed nor a finding. On a
+server cannot hash this pass (no command) is counted unchecked: neither
+re-confirmed nor a finding. One whose row records a checksum squirrel does not
+compute there is counted unchecked too and loses its verification. On a
 plain destination a BLAKE3 that differs from what the name says (an object's
 content hash, a pack's key) is a mismatch, whichever backend reported it.
 

@@ -44,11 +44,15 @@ type RemoteVerifyReport struct {
 	StoredAs map[string]string
 	// Unchecked counts recorded objects, packs and mirror copies that are
 	// present but that this pass could not vouch for: an sftp server without
-	// the hash command or one recorded under another hash, which keeps
-	// its proof, a read that failed, which withdraws it, or a record that
+	// the hash command, which keeps its proof, a read that failed or a
+	// checksum squirrel no longer computes, which withdraw it, or a record that
 	// changed while the pass ran: a proof withdrawn by then stays withdrawn.
 	// None is a finding.
 	Unchecked int
+	// Retired counts the objects and packs among Unchecked whose checksum
+	// squirrel no longer computes; RetiredAlgos names its kinds.
+	Retired      int
+	RetiredAlgos []string
 	// LackingKey counts the recorded objects and packs that name a key the key
 	// file lacks, whatever else the pass finds of them; LackedKeys names
 	// those keys.
@@ -509,6 +513,8 @@ func (p *packedPass) judge(ctx context.Context, src transportChecksums, a artifa
 	case unread:
 		countUnchecked(p.rep, a.algo.Valid, a.pending)
 		return p.withdraw(ctx, a.record)
+	case hashes == nil && !src.computes(a.algo.String):
+		return p.retire(ctx, a)
 	case hashes == nil:
 		countUnchecked(p.rep, a.algo.Valid, a.pending)
 		return nil
@@ -523,6 +529,17 @@ func (p *packedPass) judge(ctx context.Context, src transportChecksums, a artifa
 		return p.mismatch(ctx, a, a.differs(hashes[a.algo.String]))
 	}
 	return p.stamp(ctx, src, a)
+}
+
+// retire withdraws the proof of an artifact recorded under a checksum squirrel
+// no longer computes, which no pass could find damaged.
+func (p *packedPass) retire(ctx context.Context, a artifact) error {
+	p.rep.Unchecked++
+	p.rep.Retired++
+	if !slices.Contains(p.rep.RetiredAlgos, a.algo.String) {
+		p.rep.RetiredAlgos = append(p.rep.RetiredAlgos, a.algo.String)
+	}
+	return p.withdraw(ctx, a.record)
 }
 
 // stamp records that this pass confirmed a. A copy with a loss on record is
@@ -680,11 +697,11 @@ func recordVerifyOutcome(ctx context.Context, s *store.Store, rep *RemoteVerifyR
 		status = store.RunStatusPartial
 		errMsg = cmp.Or(rep.lostSummary(), fmt.Sprintf("%d object(s)/pack(s)/mirror copies failed verification on %q", rep.failures(), rep.Destination))
 	}
-	note := fmt.Sprintf("destination=%s objects=%d verified=%d pending=%d mismatched=%d missing=%d unrecorded=%d packs=%d packs_verified=%d packs_pending=%d packs_mismatched=%d packs_missing=%d unchecked=%d lacking_key=%d paths=%d paths_reread=%d paths_changed=%d paths_missing=%d paths_back=%d still_lost=%d offloaded=%d offloaded_missing=%d",
+	note := fmt.Sprintf("destination=%s objects=%d verified=%d pending=%d mismatched=%d missing=%d unrecorded=%d packs=%d packs_verified=%d packs_pending=%d packs_mismatched=%d packs_missing=%d unchecked=%d lacking_key=%d paths=%d paths_reread=%d paths_changed=%d paths_missing=%d paths_back=%d still_lost=%d offloaded=%d offloaded_missing=%d retired_checksum=%d",
 		rep.Destination, rep.Objects, rep.Verified, rep.Pending, len(rep.Mismatched), len(rep.Missing), rep.Unrecorded,
 		rep.Packs, rep.PacksVerified, rep.PacksPending, len(rep.PackMismatched), len(rep.PacksMissing),
 		rep.Unchecked, rep.LackingKey, rep.Paths, rep.PathsReread, len(rep.PathsChanged), len(rep.PathsMissing), rep.PathsBack,
-		len(rep.Acknowledged)+len(rep.PacksAcknowledged)+len(rep.LostAcknowledged), rep.Freed, len(rep.Lost))
+		len(rep.Acknowledged)+len(rep.PacksAcknowledged)+len(rep.LostAcknowledged), rep.Freed, len(rep.Lost), rep.Retired)
 	if err := s.AppendRunAudit(ctx, store.RunAuditEntry{
 		RunID: rep.RunID, Transition: store.TransitionVerifyDestination, Note: note,
 	}); err != nil {

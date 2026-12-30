@@ -124,9 +124,11 @@ Per recorded object or pack:
 - a **match** stamps it verified in the index;
 - one that **landed without a fingerprint** stays `pending`: verify checks only
   that it is there;
-- one an sftp server **cannot hash this pass** — its `sha256sum` is gone, or an
-  older version fingerprinted the file with another hash — is counted as
-  `unchecked`: neither re-confirmed nor a finding;
+- one an sftp server **cannot hash this pass**, because its `sha256sum` is gone,
+  is counted as `unchecked`: neither re-confirmed nor a finding;
+- one that an older version recorded with
+  [a checksum squirrel no longer computes](/squirrel/guides/upgrading/#a-checksum-squirrel-no-longer-computes)
+  is counted as `unchecked` and loses its verified mark, without a finding;
 - a **mismatch or missing file** prints one loud line and exits non-zero — that
   is potential corruption or tampering.
 
@@ -156,8 +158,8 @@ destination under a new name with a new, empty root, sync to it with `--init`,
 and restore offloaded files before you remove the old one. `verify clear-alarm`
 ends this alarm too, and the next `verify` raises it again until the key is back.
 
-A pass that cannot check a file (`unchecked`) withdraws nothing for it. A file
-it fails to read loses its verified mark, without an alarm, and every volume with
+A pass that can't hash a file because the server lacks `sha256sum` withdraws
+nothing for it. A file it fails to read loses its verified mark, without an alarm, and every volume with
 a file in it drops to `presence+size`, until a pass reads the right bytes again.
 It doesn't stop the pass: the pass checks all the others, records what is missing
 or changed, then fails and renews no evidence. It stops at once, changing nothing
@@ -198,6 +200,11 @@ that instead, and the refusal names the key.
 ### An object or pack is gone, changed or unreadable
 
 See [Repairing a lost object or pack](#repairing-a-lost-object-or-pack).
+
+### A checksum squirrel no longer computes
+
+The upgrade guide says [how to prove those files
+again](/squirrel/guides/upgrading/#a-checksum-squirrel-no-longer-computes).
 
 ### A sync refused a destination
 
