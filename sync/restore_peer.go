@@ -42,6 +42,15 @@ type peerRestore struct {
 	// installRun is the run of the newest install of the index from a backup
 	// which already held a push of the folder to this machine, zero without one.
 	installRun int64
+	// deleted are the files which the machine lists as deleted, and putBack those
+	// of them which this restore brings back.
+	deleted []peerFile
+	putBack []peerFile
+	// lastSent and lastReceived are the numbers of the last sync which the machine
+	// got from this one, as this one and the machine counted it.
+	lastSent, lastReceived int64
+	// syncsTo are the machines which hear that a deleted file is back.
+	syncsTo []*config.Node
 }
 
 // peerFile is one file to bring back from a machine.
@@ -65,7 +74,8 @@ type listedFile struct {
 // fetches.
 func RestoreFromNode(ctx context.Context, s *store.Store, vol *config.Volume, node *config.Node, opts RestoreOptions) (rep Report, err error) {
 	rep = Report{Volume: vol.Name, Destination: node.Name}
-	pr := &peerRestore{store: s, vol: vol, client: newNodeClient(node), dryRun: opts.DryRun}
+	pr := &peerRestore{store: s, vol: vol, client: newNodeClient(node), dryRun: opts.DryRun, syncsTo: []*config.Node{node}}
+	pr.syncsTo = append(pr.syncsTo, opts.SyncNodes...)
 	var listed []listedFile
 	var missing int64
 	var listErr error
@@ -103,6 +113,9 @@ func (pr *peerRestore) restore(ctx context.Context, rep *Report, listed []listed
 	if err != nil {
 		return err
 	}
+	if err := pr.recordPutBack(ctx); err != nil {
+		return err
+	}
 	return pr.fetchAll(ctx, rep, wanted)
 }
 
@@ -124,7 +137,9 @@ func (pr *peerRestore) list(ctx context.Context) ([]listedFile, int64, error) {
 		}
 		listed[i] = listedFile{peerFile: file, runID: e.AskerRunID}
 	}
-	return listed, resp.Missing, nil
+	pr.lastSent, pr.lastReceived = resp.LastSentRun, resp.LastReceivedRun
+	pr.deleted, err = deletedFilesOf(pr.client.node.Name, resp.Deleted)
+	return listed, resp.Missing, err
 }
 
 // peerFileOf checks one entry of the list that the machine named peer sent.
@@ -152,7 +167,8 @@ func restorablePath(rel string) bool {
 // brought it (see lostByIndex): after the restore of an older index those are
 // the newer ones. Warnings name the rest of the list, and the paths where the
 // machine holds other content than the index's version which is taken. How a Mac
-// shows a folder is left out where the index doesn't have it as offloaded.
+// shows a folder is left out where the index doesn't have it as offloaded. To all
+// of this come the deleted files which the paths ask for (see addDeleted).
 func (pr *peerRestore) selectFiles(ctx context.Context, rep *Report, listed []listedFile) ([]peerFile, error) {
 	var wanted []peerFile
 	if pr.run.newHere {
@@ -161,7 +177,7 @@ func (pr *peerRestore) selectFiles(ctx context.Context, rep *Report, listed []li
 				wanted = append(wanted, f.peerFile)
 			}
 		}
-		return wanted, namedNothing(pr.run.named)
+		return pr.addDeleted(rep, wanted, listed), namedNothing(pr.run.named)
 	}
 	wanted, at, err := pr.selectIndexed(ctx)
 	if err != nil {
@@ -190,6 +206,7 @@ func (pr *peerRestore) selectFiles(ctx context.Context, rep *Report, listed []li
 			leftOut = append(leftOut, f.rel)
 		}
 	}
+	wanted = pr.addDeleted(rep, wanted, listed)
 	gone, err := namedAndGone(ctx, pr.store, pr.run.volID, pr.run.named)
 	if err != nil {
 		return nil, err

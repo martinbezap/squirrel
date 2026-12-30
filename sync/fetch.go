@@ -303,16 +303,12 @@ func (f *nodeFetch) onDisk(rel string) bool {
 // went back to a time before their last sync. An older index of this machine also
 // misses which files were deleted and put back since.
 func (f *nodeFetch) compareIndexes(resp syncproto.FilesResponse) error {
-	known, err := f.store.PushedAs(f.ctx, f.peer(), resp.LastSentRun, resp.LastReceivedRun)
+	wentBack, peerWentBack, err := olderThanLastSync(f.ctx, f.store, f.peer(), resp.LastSentRun, resp.LastReceivedRun)
 	if err != nil {
 		return err
 	}
-	last, err := f.store.LatestPeerRun(f.ctx, f.peer())
-	if err != nil {
-		return err
-	}
-	wentBack := resp.LastReceivedRun != 0 && (!known || resp.LastSentRun >= f.report.RunID)
-	if !wentBack && last <= resp.LastReceivedRun {
+	wentBack = wentBack || resp.LastReceivedRun != 0 && resp.LastSentRun >= f.report.RunID
+	if !wentBack && !peerWentBack {
 		return nil
 	}
 	f.report.Warnings = append(f.report.Warnings, fmt.Sprintf("the index of this machine or of %s is older than their last sync: "+
@@ -325,6 +321,17 @@ func (f *nodeFetch) compareIndexes(resp syncproto.FilesResponse) error {
 		return f.store.ForgetSharedState(f.ctx, f.volID)
 	}
 	return f.store.ForgetAgreed(f.ctx, f.peer())
+}
+
+// olderThanLastSync reports whether this index, or the peer's, lacks the last
+// sync which the peer got from this machine, by the two numbers of that run.
+func olderThanLastSync(ctx context.Context, s *store.Store, peer store.Peer, sent, received int64) (own, peers bool, err error) {
+	known, err := s.PushedAs(ctx, peer, sent, received)
+	if err != nil {
+		return false, false, err
+	}
+	last, err := s.LatestPeerRun(ctx, peer)
+	return received != 0 && !known, last > received, err
 }
 
 // differingChildren names the child folders which this index lacks or knows
