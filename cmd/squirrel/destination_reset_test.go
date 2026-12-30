@@ -21,7 +21,7 @@ func writeResetConfig(t *testing.T) (configPath, dbPath string) {
 	dir := t.TempDir()
 	dbPath = filepath.Join(dir, "index.db")
 	destDir := filepath.Join(dir, "arch")
-	body := fmt.Sprintf("db = %q\n\n[destinations.arch]\ntype = \"local\"\nroot = %q\n", dbPath, destDir)
+	body := fmt.Sprintf("db = %q\n\n[destinations.arch]\ntype = \"local\"\nformat = \"mirror\"\nroot = %q\n", dbPath, destDir)
 	configPath = writeCheckConfig(t, body)
 	return configPath, dbPath
 }
@@ -167,6 +167,9 @@ func newResetFixture(t *testing.T, layout string) *resetFixture {
 		t.Fatalf("mkdir volume: %v", err)
 	}
 	f.declare()
+	if layout == "encrypted" {
+		giveCheckedTestKey(t, f.configPath)
+	}
 	writeTestFile(t, filepath.Join(f.volumeDir, "one.txt"), "first fake file")
 	writeTestFile(t, filepath.Join(f.volumeDir, "two.txt"), "second fake file")
 	f.run("index", "pics")
@@ -199,9 +202,7 @@ func (f *resetFixture) writeConfig(volume string) {
 	body := fmt.Sprintf("db = %q\n\n%s", f.dbPath, volume)
 	for _, name := range f.destinations {
 		body += fmt.Sprintf("\n[destinations.%s]\ntype = \"local\"\nroot = %q\n", name, filepath.Join(f.dir, name))
-		if f.layout == "packed" {
-			body += "layout = \"packed\"\n"
-		}
+		body += fmt.Sprintf("format = %q\n", f.layout)
 	}
 	writeTestFile(f.t, f.configPath, body)
 }
@@ -258,7 +259,7 @@ func (f *resetFixture) offloadFromBoth() {
 	}
 }
 
-var resetLayouts = []string{"packed", "mirror"}
+var resetLayouts = []string{"encrypted", "mirror"}
 
 func TestCLIDestinationResetRefusesToForgetOffloadedFiles(t *testing.T) {
 	for _, layout := range resetLayouts {
@@ -298,7 +299,7 @@ func TestCLIDestinationResetAfterTheNamedRestore(t *testing.T) {
 }
 
 func TestCLIDestinationResetForgetOffloaded(t *testing.T) {
-	f := newResetFixture(t, "packed")
+	f := newResetFixture(t, "encrypted")
 	before := f.recorded()
 	if out := f.run("destination", "reset", "arch", "--dry-run", "--forget-offloaded"); !strings.Contains(out, "one.txt") {
 		t.Fatalf("forced dry run lacks the files:\n%s", out)
@@ -349,7 +350,7 @@ func TestCLIDestinationResetWithAnotherHolder(t *testing.T) {
 // TestCLIDestinationResetDestinationAddedAfterOffload: a destination synced
 // only after the offload never got the files.
 func TestCLIDestinationResetDestinationAddedAfterOffload(t *testing.T) {
-	f := newResetFixture(t, "packed")
+	f := newResetFixture(t, "encrypted")
 	writeTestFile(t, filepath.Join(f.volumeDir, "three.txt"), "third fake file")
 	f.run("index", "pics")
 	f.run("sync", "pics", "--to", "spare", "--init")
@@ -357,7 +358,7 @@ func TestCLIDestinationResetDestinationAddedAfterOffload(t *testing.T) {
 }
 
 func TestCLIDestinationResetVolumeNotInConfig(t *testing.T) {
-	f := newResetFixture(t, "packed")
+	f := newResetFixture(t, "encrypted")
 	f.writeConfig("")
 	out := f.refused("--yes")
 	for _, want := range []string{"declare [volumes.pics]", fmt.Sprintf("path = %q", f.volumeDir), `sync_to = ["arch"]`} {
@@ -370,7 +371,7 @@ func TestCLIDestinationResetVolumeNotInConfig(t *testing.T) {
 // TestCLIDestinationResetCountsNoMachine: a copy on a machine the volume syncs
 // to leaves the file unheld, and the way out names that machine.
 func TestCLIDestinationResetCountsNoMachine(t *testing.T) {
-	f := newResetFixture(t, "packed")
+	f := newResetFixture(t, "encrypted")
 	if out := f.refused("--yes"); strings.Contains(out, machineSentence) {
 		t.Fatalf("a volume without a machine got the sentence:\n%s", out)
 	}
@@ -389,7 +390,7 @@ func TestCLIDestinationResetCountsNoMachine(t *testing.T) {
 // TestCLIDestinationResetNamesMachinesPerVolume: of two listed volumes, the one
 // that syncs to a machine gets the sentence.
 func TestCLIDestinationResetNamesMachinesPerVolume(t *testing.T) {
-	f := newResetFixture(t, "packed")
+	f := newResetFixture(t, "encrypted")
 	docs := filepath.Join(f.dir, "docs")
 	if err := os.MkdirAll(docs, 0o755); err != nil {
 		t.Fatal(err)
@@ -419,7 +420,7 @@ func TestCLIDestinationResetNamesMachinesPerVolume(t *testing.T) {
 // TestCLIDestinationResetCountsNoReusedName: a destination that became a machine
 // keeps its records under the name, and they hold nothing.
 func TestCLIDestinationResetCountsNoReusedName(t *testing.T) {
-	f := newResetFixture(t, "packed")
+	f := newResetFixture(t, "encrypted")
 	f.offloadFromBoth()
 	if out := f.run("destination", "reset", "arch", "--dry-run"); strings.Contains(out, "would refuse") {
 		t.Fatalf("spare's record doesn't count as a destination:\n%s", out)
@@ -459,7 +460,7 @@ func (f *resetFixture) seedPeerPush(peer string) {
 // TestCLIDestinationResetListsEveryPathInADryRun: other runs list the first
 // five paths of a volume.
 func TestCLIDestinationResetListsEveryPathInADryRun(t *testing.T) {
-	f := newResetFixture(t, "packed")
+	f := newResetFixture(t, "encrypted")
 	names := []string{"one.txt", "two.txt"}
 	for i := range 5 {
 		name := fmt.Sprintf("more%d.txt", i)
@@ -495,7 +496,7 @@ func TestCLIDestinationResetListsEveryPathInADryRun(t *testing.T) {
 // onto the same packed root has no record of what was offloaded under its old
 // name, and says how many files that leaves unproven.
 func TestCLIDestinationResetCountsUnrecordedOffloadedFiles(t *testing.T) {
-	f := newResetFixture(t, "packed")
+	f := newResetFixture(t, "encrypted")
 	body, err := os.ReadFile(f.configPath)
 	if err != nil {
 		t.Fatal(err)
@@ -517,7 +518,7 @@ func TestCLIDestinationResetCountsUnrecordedOffloadedFiles(t *testing.T) {
 // TestCLIDestinationResetNamesTheMissingSyncTo: a volume that no longer syncs
 // to the destination needs it back to restore from it.
 func TestCLIDestinationResetNamesTheMissingSyncTo(t *testing.T) {
-	f := newResetFixture(t, "packed")
+	f := newResetFixture(t, "encrypted")
 	f.writeConfig(fmt.Sprintf("[volumes.pics]\npath = %q\nsync_to = [\"spare\"]\n", f.volumeDir))
 	if out, want := f.refused("--yes"), `add "arch" to sync_to of volume "pics"`; !strings.Contains(out, want) {
 		t.Fatalf("refusal lacks %q:\n%s", want, out)
@@ -539,7 +540,7 @@ func TestCLIDestinationResetNamesAFolderThatIsAway(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f := newResetFixture(t, "packed")
+			f := newResetFixture(t, "encrypted")
 			if out := f.refused("--yes"); strings.Contains(out, away) {
 				t.Fatalf("refusal doubts a folder that is there:\n%s", out)
 			}

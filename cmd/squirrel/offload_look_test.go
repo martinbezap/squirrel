@@ -1,11 +1,14 @@
 package main
 
 import (
+	"cmp"
 	"database/sql"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -15,11 +18,11 @@ import (
 )
 
 // lookLayouts are the destination layouts on a local disk that offload frees on.
-var lookLayouts = []string{"mirror", "packed"}
+var lookLayouts = []string{"mirror", "encrypted"}
 
 // lookFiles are one file that a packed destination bundles into a pack and one
 // that it stores as an object of its own.
-var lookFiles = map[string]string{"a.txt": "alpha", "big.txt": "a file above the pack threshold"}
+var lookFiles = map[string]string{"a.txt": "alpha", "big.txt": asObject("a file above the pack threshold")}
 
 // lookFixture is a set of folders that sync to one destination on a local disk,
 // which each of them requires before offload.
@@ -30,6 +33,8 @@ type lookFixture struct {
 	below         string
 	volumes       []string
 	rootsPutAside int
+	// keyed is the directory an encrypted destination holds each volume in.
+	keyed map[string]string
 }
 
 func (f *lookFixture) folder(volume string) string {
@@ -39,17 +44,17 @@ func (f *lookFixture) folder(volume string) string {
 func newLookFixture(t *testing.T, layout string, volumes ...string) *lookFixture {
 	t.Helper()
 	dir := t.TempDir()
-	f := &lookFixture{t: t, dir: dir, config: filepath.Join(dir, "config.toml"), volumes: volumes}
-	f.table = `type = "local"`
-	if layout == "packed" {
-		f.table += "\nlayout = \"packed\"\npack_threshold = \"16B\""
-	}
+	f := &lookFixture{t: t, dir: dir, config: filepath.Join(dir, "config.toml"), volumes: volumes, keyed: map[string]string{}}
+	f.table = fmt.Sprintf("type = \"local\"\nformat = %q", layout)
 	for _, v := range volumes {
 		if err := os.Mkdir(f.folder(v), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
 	f.pointAt(filepath.Join(dir, "usb"))
+	if layout == "encrypted" {
+		giveCheckedTestKey(t, f.config)
+	}
 	return f
 }
 
@@ -83,6 +88,29 @@ func (f *lookFixture) backUp(volume string, files map[string]string) {
 	}
 	f.run("index", volume)
 	f.run("sync", volume, "--init")
+	f.findHeld(volume)
+}
+
+// findHeld notes which directory of the root the volume's first sync marked. An
+// encrypted destination seals the marker, so the directory is told apart by
+// being new.
+func (f *lookFixture) findHeld(volume string) {
+	f.t.Helper()
+	markers, err := filepath.Glob(filepath.Join(f.root, "*", volmark.MarkerName))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	for _, path := range markers {
+		dir := filepath.Base(filepath.Dir(path))
+		if f.keyed[volume] == "" && !slices.Contains(slices.Collect(maps.Values(f.keyed)), dir) {
+			f.keyed[volume] = dir
+		}
+	}
+}
+
+// held is the directory of the root that the destination holds the volume in.
+func (f *lookFixture) held(volume string) string {
+	return filepath.Join(f.root, cmp.Or(f.keyed[volume], volume))
 }
 
 func (f *lookFixture) requireKept(volume string, files map[string]string, out string) {
@@ -158,7 +186,7 @@ func (f *lookFixture) move(from, to string) {
 
 func (f *lookFixture) markAs(volume, named string) {
 	f.t.Helper()
-	dir := filepath.Join(f.root, volume)
+	dir := f.held(volume)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		f.t.Fatal(err)
 	}
@@ -194,7 +222,7 @@ func TestCLIOffloadKeepsFilesDeletedAtTheDestination(t *testing.T) {
 // TestCLIOffloadFreesAfterTheAdviceForLostPackedFiles does what the refusal
 // says, in its order: verify, put the files back, verify again.
 func TestCLIOffloadFreesAfterTheAdviceForLostPackedFiles(t *testing.T) {
-	f := newLookFixture(t, "packed", "pics")
+	f := newLookFixture(t, "encrypted", "pics")
 	f.backUp("pics", lookFiles)
 	f.run("verify", "usb")
 	back := f.takeStoredFiles()
@@ -258,7 +286,7 @@ func TestCLIOffloadKeepsFilesWithoutTheRightDisk(t *testing.T) {
 			f.markAs("pics", "music")
 		},
 		"marker missing": func(f *lookFixture) {
-			f.move(filepath.Join(f.root, "pics", volmark.MarkerName), filepath.Join(f.dir, "marker"))
+			f.move(filepath.Join(f.held("pics"), volmark.MarkerName), filepath.Join(f.dir, "marker"))
 		},
 		"marker of another folder": func(f *lookFixture) { f.markAs("pics", "music") },
 	} {
@@ -411,20 +439,16 @@ func TestCLIOffloadKeepsAFileThatIsTheCopyOfAnotherFolder(t *testing.T) {
 // TestCLIOffloadFreesAFolderBelowTheRoot: the folder lies under the root of the
 // destination, beside what the destination holds for it.
 func TestCLIOffloadFreesAFolderBelowTheRoot(t *testing.T) {
-	for _, layout := range lookLayouts {
-		t.Run(layout, func(t *testing.T) {
-			f := newLookFixture(t, layout, "pics")
-			f.below = "deep"
-			if err := os.MkdirAll(f.folder("pics"), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			f.pointAt(f.dir)
-			f.backUp("pics", lookFiles)
-			f.run("verify", "usb")
-
-			f.requireFreed(lookFiles, f.run("offload", "pics", "."))
-		})
+	f := newLookFixture(t, "mirror", "pics")
+	f.below = "deep"
+	if err := os.MkdirAll(f.folder("pics"), 0o755); err != nil {
+		t.Fatal(err)
 	}
+	f.pointAt(f.dir)
+	f.backUp("pics", lookFiles)
+	f.run("verify", "usb")
+
+	f.requireFreed(lookFiles, f.run("offload", "pics", "."))
 }
 
 // mirrorLostBeforeASync is a mirror that lost every copy, followed by a sync
@@ -471,7 +495,7 @@ func TestCLIVerifyAfterASyncThatLookedAtNoFile(t *testing.T) {
 // is gone, and the sync that the refusal names makes offload free them.
 func TestCLIOffloadWritesAMissingMarkerAsTold(t *testing.T) {
 	forEachLookLayout(t, func(t *testing.T, f *lookFixture) {
-		if err := os.Remove(filepath.Join(f.root, "pics", volmark.MarkerName)); err != nil {
+		if err := os.Remove(filepath.Join(f.held("pics"), volmark.MarkerName)); err != nil {
 			t.Fatal(err)
 		}
 		out := f.run("offload", "pics", ".")

@@ -3,6 +3,8 @@ package config
 import (
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
@@ -11,9 +13,15 @@ import (
 // removedSettings says what to write instead of each setting or section
 // squirrel dropped. A key is its dotted path, with * for a name of your own.
 var removedSettings = map[string]string{
-	"agent.scan_interval": "set full_index_every in [agent] to read every file on a schedule, or index_every on a folder to look for changes by size and time",
-	"agent.scan_strategy": "delete it: full_index_every in [agent] reads every file, and the agent's other indexing goes by size and time",
-	"volumes.*.hook":      "squirrel runs no hooks, so delete this section and start that command from a timer of your own",
+	"agent.scan_interval":           "set full_index_every in [agent] to read every file on a schedule, or index_every on a folder to look for changes by size and time",
+	"agent.scan_strategy":           "delete the line: full_index_every in [agent] reads every file, and the agent's other indexing goes by size and time",
+	"backups.cloud":                 "delete the line: every destination gets a copy of the index",
+	"backups.enabled":               "delete the line: a copy of the index is taken after every sync",
+	"destinations.*.hash_algo":      "delete the line: an sftp server checks encrypted files with sha256sum",
+	"destinations.*.pack_threshold": "delete the line: files under 4 MiB are always packed",
+	"destinations.*.zstd_level":     "delete the line: packs are always compressed at level 3",
+	"nodes.*.dedup_strategy":        "delete the line: a node always copies a file it already has under another name",
+	"volumes.*.hook":                "squirrel runs no hooks, so delete this section and start that command from a timer of your own",
 }
 
 // removedTypes says what to do instead of each destination type squirrel
@@ -35,6 +43,17 @@ func refuseRemoved(err error) error {
 			if length, found := matchKey(pattern, key); found {
 				return fmt.Errorf("%s: %s", strings.Join(key[:length], "."), instead)
 			}
+		}
+	}
+	return nil
+}
+
+// refuseRemovedDestinationKeys is the refusal for the first removed setting, by
+// name, in the table of a destination, or nil.
+func refuseRemovedDestinationKeys(table map[string]any) error {
+	for _, key := range slices.Sorted(maps.Keys(table)) {
+		if instead, ok := removedSettings["destinations.*."+key]; ok {
+			return settingRefusal{key, instead}
 		}
 	}
 	return nil

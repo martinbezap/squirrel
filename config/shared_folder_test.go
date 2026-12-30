@@ -12,12 +12,22 @@ func twoDestinations(first, second string) string {
 }
 
 func localDestination(root string, extra ...string) string {
-	return fmt.Sprintf("type = \"local\"\nroot = %q\n%s", root, strings.Join(extra, "\n"))
+	return fmt.Sprintf("type = \"local\"\nroot = %q\n%s", root, withFormat(extra))
 }
 
 func sftpDestination(host, user, root string, extra ...string) string {
-	return fmt.Sprintf("type = \"sftp\"\nhost = %q\nuser = %q\nroot = %q\nencrypted = false\n%s",
-		host, user, root, strings.Join(extra, "\n"))
+	return fmt.Sprintf("type = \"sftp\"\nhost = %q\nuser = %q\nroot = %q\n%s",
+		host, user, root, withFormat(extra))
+}
+
+// withFormat is a destination's further lines, with the mirror format where
+// they name none.
+func withFormat(lines []string) string {
+	joined := strings.Join(lines, "\n")
+	if !strings.Contains(joined, "format = ") {
+		joined += "\n" + mirrorFormat
+	}
+	return joined
 }
 
 func TestLoadExpandsHomeInARootOnThisMachine(t *testing.T) {
@@ -52,18 +62,17 @@ func TestLoadRefusesTwoDestinationsWithOneFolder(t *testing.T) {
 	local := localDestination("/srv/a")
 	remote := sftpDestination("store.example", "u", "/srv/a")
 	for name, c := range map[string]struct{ first, second, folder string }{
-		"same root":         {local, local, "/srv/a"},
-		"trailing slash":    {local, localDestination("/srv/a/"), "/srv/a"},
-		"dot segment":       {local, localDestination("/srv/./a"), "/srv/a"},
-		"mirror and packed": {local, localDestination("/srv/a", `layout = "packed"`), "/srv/a"},
-		"plain and encrypted": {local,
-			localDestination("/srv/a", `layout = "packed"`, "encrypted = true"), "/srv/a"},
+		"same root":      {local, local, "/srv/a"},
+		"trailing slash": {local, localDestination("/srv/a/"), "/srv/a"},
+		"dot segment":    {local, localDestination("/srv/./a"), "/srv/a"},
+		"mirror and encrypted": {local,
+			localDestination("/srv/a", `format = "encrypted"`), "/srv/a"},
 		"home folder":       {localDestination("~/a"), localDestination(inHome), inHome},
 		"sftp":              {remote, remote, "/srv/a on u@store.example:22"},
 		"sftp default port": {remote, sftpDestination("store.example", "u", "/srv/a", `port = "22"`), "/srv/a on u@store.example:22"},
 		"sftp host case":    {remote, sftpDestination("Store.Example", "u", "/srv/a"), "/srv/a on u@store.example:22"},
 		"sftp relative root": {sftpDestination("store.example", "u", "backup"),
-			sftpDestination("store.example", "u", "./backup/", `layout = "packed"`), "backup on u@store.example:22"},
+			sftpDestination("store.example", "u", "./backup/", `format = "encrypted"`), "backup on u@store.example:22"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := writeConfig(t, twoDestinations(c.first, c.second))

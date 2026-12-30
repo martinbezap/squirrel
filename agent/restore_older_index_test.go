@@ -73,7 +73,7 @@ func TestRestoreWithAnIndexBuiltAnewKeepsAnEdit(t *testing.T) {
 			}
 			p.laptop = openNamedStore(t, "laptop")
 			p.indexLaptop(t)
-			drive := &config.Destination{Name: "drive", Type: "local", Root: t.TempDir(), Layout: config.LayoutMirror}
+			drive := &config.Destination{Name: "drive", Type: "local", Root: t.TempDir(), Format: config.FormatMirror}
 			if _, err := squirrelsync.RunPair(context.Background(), p.laptop,
 				squirrelsync.Pair{Volume: p.laptopVol, Destination: drive}, squirrelsync.Options{Init: true}); err != nil {
 				t.Fatalf("sync to the drive: %v", err)

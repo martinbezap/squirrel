@@ -146,8 +146,8 @@ func TestCLIRestoreNeedsExplicitFromWhenAmbiguous(t *testing.T) {
 	dbPath := filepath.Join(root, "index.db")
 	body := "" +
 		"db = \"" + dbPath + "\"\n\n" +
-		"[destinations.a]\ntype = \"local\"\nroot = \"" + filepath.Join(root, "a") + "\"\n\n" +
-		"[destinations.b]\ntype = \"local\"\nroot = \"" + filepath.Join(root, "b") + "\"\n\n" +
+		"[destinations.a]\ntype = \"local\"\nformat = \"mirror\"\nroot = \"" + filepath.Join(root, "a") + "\"\n\n" +
+		"[destinations.b]\ntype = \"local\"\nformat = \"mirror\"\nroot = \"" + filepath.Join(root, "b") + "\"\n\n" +
 		"[volumes.pics]\npath = \"" + volumeDir + "\"\nsync_to = [\"a\", \"b\"]\n"
 	if err := os.WriteFile(cfgPath, []byte(body), 0o600); err != nil {
 		t.Fatal(err)

@@ -30,7 +30,7 @@ func otherDestination(settings string) otherTarget {
 
 func otherOnSFTP(t *testing.T, dir string) string {
 	return "\n[destinations.other]\n" + sftpVault(t, dir) +
-		"layout = \"packed\"\nencrypted = false\nhash_algo = \"sha256\"\n"
+		"format = \"encrypted\"\n"
 }
 
 func otherPeer(t *testing.T, dir string) string {
@@ -60,7 +60,7 @@ func otherPeer(t *testing.T, dir string) string {
 // offload_requires.
 func newMachineWithOther(t *testing.T, from string, other otherTarget, requires string) lostMachine {
 	t.Helper()
-	m := newMachine(t, "layout = \""+from+"\"\n", "docs")
+	m := newMachine(t, "format = \""+from+"\"\n", "docs")
 	dir := filepath.Join(m.root, "other")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -72,7 +72,11 @@ func newMachineWithOther(t *testing.T, from string, other otherTarget, requires 
 	const backupOnly = "sync_to = [\"backup\"]\noffload_requires = [\"backup\"]\n"
 	withOther := strings.Replace(string(body), backupOnly,
 		"sync_to = [\"other\", \"backup\"]\noffload_requires = "+requires+"\n", 1)
-	writeTestFile(t, m.cfgPath, withOther+other(t, dir))
+	section := other(t, dir)
+	writeTestFile(t, m.cfgPath, withOther+section)
+	if declaresEncrypted(section) && !declaresEncrypted(string(body)) {
+		giveCheckedTestKey(t, m.cfgPath)
+	}
 	return m
 }
 
@@ -148,9 +152,8 @@ type targetKind struct {
 // otherKinds are the kinds of target whose proof can free a file, each beside
 // the layout of backup.
 var otherKinds = []targetKind{
-	{name: "packed", other: otherDestination("layout = \"packed\"\n"), from: "mirror"},
-	{name: "encrypted", other: otherDestination("layout = \"packed\"\nencrypted = true\n"), encrypted: true, from: "mirror"},
-	{name: "mirror, restored from packed", other: otherDestination("layout = \"mirror\"\n"), from: "packed"},
+	{name: "encrypted", other: otherDestination("format = \"encrypted\"\n"), encrypted: true, from: "mirror"},
+	{name: "mirror, restored from encrypted", other: otherDestination("format = \"mirror\"\n"), from: "encrypted"},
 	{name: "sftp with a hash command", other: otherOnSFTP, from: "mirror"},
 	{name: "peer", other: otherPeer, from: "mirror"},
 }
@@ -282,9 +285,9 @@ func loseCopyOfA(t *testing.T, root string) {
 // from other after the last push to backup. The restored index doesn't know,
 // and neither a sync to other nor offload may treat the file as held there.
 func TestWholeRestoreKeepsNoProofOfALossFoundAfterThePush(t *testing.T) {
-	for _, layout := range []string{"mirror", "packed"} {
+	for _, layout := range []string{"mirror", "encrypted"} {
 		t.Run(layout, func(t *testing.T) {
-			m := newMachineWithOther(t, "mirror", otherDestination("layout = \""+layout+"\"\n"), `["other"]`)
+			m := newMachineWithOther(t, "mirror", otherDestination("format = \""+layout+"\"\n"), `["other"]`)
 			m.indexAndSync(t, "--init")
 			loseCopyOfA(t, filepath.Join(m.root, "other"))
 			_, _ = runCLIExpectErr(t, "--config", m.cfgPath, "verify", "other")
@@ -306,9 +309,9 @@ func TestWholeRestoreKeepsNoProofOfALossFoundAfterThePush(t *testing.T) {
 // from backup after the last push there, then the index alone was lost. The
 // index restored from backup doesn't know, and offload keeps the file.
 func TestWholeRestoreFromADestinationThatLostACopyKeepsTheFile(t *testing.T) {
-	for _, layout := range []string{"mirror", "packed"} {
+	for _, layout := range []string{"mirror", "encrypted"} {
 		t.Run(layout, func(t *testing.T) {
-			m := newMachine(t, "layout = \""+layout+"\"\n", "docs")
+			m := newMachine(t, "format = \""+layout+"\"\n", "docs")
 			m.indexAndSync(t, "--init")
 			loseCopyOfA(t, m.dest)
 			_, _ = runCLIExpectErr(t, "--config", m.cfgPath, "verify", "backup")
@@ -332,7 +335,7 @@ func TestWholeRestoreFromADestinationThatLostACopyKeepsTheFile(t *testing.T) {
 // TestVerifyAfterWholeRestoreReadsEveryMirrorCopy: the restore left no copy with a
 // time, so one pass reads all 22, far more than it re-reads of verified ones.
 func TestVerifyAfterWholeRestoreReadsEveryMirrorCopy(t *testing.T) {
-	m := newMachine(t, "layout = \"mirror\"\n", "docs")
+	m := newMachine(t, "format = \"mirror\"\n", "docs")
 	for i := range 20 {
 		writeTestFile(t, filepath.Join(m.path("docs"), fmt.Sprintf("f%02d.txt", i)), fmt.Sprintf("file %02d", i))
 	}
@@ -347,15 +350,15 @@ func TestVerifyAfterWholeRestoreReadsEveryMirrorCopy(t *testing.T) {
 // TestPrintProofToRenew: a line for each target that can prove a file, and a
 // sentence under them only where a listed target needs it.
 func TestPrintProofToRenew(t *testing.T) {
-	const sftp = "type = \"sftp\"\nhost = \"nas.invalid\"\nuser = \"u\"\npassword = \"p\"\nencrypted = false\n"
+	const sftp = "type = \"sftp\"\nhost = \"nas.invalid\"\nuser = \"u\"\npassword = \"p\"\n"
 	const local = "type = \"local\"\n"
 	cfg, err := config.Load(writeCheckConfig(t, "node_name = \"thisnode\"\n"+
 		"[nodes.nas]\nendpoint = \"http://nas.invalid:7777\"\nauth = { bearer = \"t\" }\n"+
 		"[nodes.idle]\nendpoint = \"http://idle.invalid:7777\"\nauth = { bearer = \"t\" }\n"+
-		"[destinations.disk]\n"+local+"root = \"/nowhere/disk\"\nlayout = \"mirror\"\n"+
-		"[destinations.offsite]\n"+sftp+"root = \"/nowhere/offsite\"\nlayout = \"packed\"\n"+
-		"[destinations.plain]\n"+sftp+"root = \"/nowhere/plain\"\nlayout = \"mirror\"\n"+
-		"[destinations.unused]\n"+local+"root = \"/nowhere/unused\"\n"+
+		"[destinations.disk]\n"+local+"root = \"/nowhere/disk\"\nformat = \"mirror\"\n"+
+		"[destinations.offsite]\n"+sftp+"root = \"/nowhere/offsite\"\nformat = \"encrypted\"\n"+
+		"[destinations.plain]\n"+sftp+"root = \"/nowhere/plain\"\nformat = \"mirror\"\n"+
+		"[destinations.unused]\n"+local+"root = \"/nowhere/unused\"\nformat = \"mirror\"\n"+
 		"[volumes.docs]\npath = \"/docs\"\nsync_to = [\"nas\", \"disk\", \"offsite\", \"plain\"]\n"+
 		"[volumes.photos]\npath = \"/photos\"\nsync_to = [\"nas\"]\n"))
 	if err != nil {
@@ -384,7 +387,7 @@ func TestPrintProofToRenew(t *testing.T) {
 	delete(cfg.Nodes, "nas")
 	delete(cfg.Destinations, "disk")
 	if got := printed(); got != notice+offsite {
-		t.Errorf("printed for a packed destination alone:\n%s", got)
+		t.Errorf("printed for offsite alone:\n%s", got)
 	}
 }
 
@@ -392,7 +395,7 @@ func TestPrintProofToRenew(t *testing.T) {
 // installed, and a restore that stops after the index is installed says it
 // too.
 func TestWholeRestoreNamesTheTargetsToRenew(t *testing.T) {
-	m := newMachineWithOther(t, "mirror", otherDestination("layout = \"packed\"\n"), `["backup"]`)
+	m := newMachineWithOther(t, "mirror", otherDestination("format = \"encrypted\"\n"), `["backup"]`)
 	m.indexAndSync(t, "--init")
 	m.lose(t)
 	plan := runCLI(t, m.args("restore", "--whole-computer", "--from", "backup")...)

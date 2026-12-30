@@ -139,7 +139,7 @@ func TestSyncKeepsOneLocalSnapshotPerInvocation(t *testing.T) {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		body += "\n[destinations." + d + "]\ntype = \"local\"\nroot = \"" + dir + "\"\n"
+		body += "\n[destinations." + d + "]\ntype = \"local\"\nformat = \"mirror\"\nroot = \"" + dir + "\"\n"
 	}
 	for _, v := range volumes {
 		dir := filepath.Join(root, "volumes", v)

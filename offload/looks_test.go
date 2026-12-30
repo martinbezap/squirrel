@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
 )
@@ -297,7 +298,7 @@ func TestLookIsGivenOnlyTheRecordsThatCount(t *testing.T) {
 	m.pack("two-keys", "sealed", "held")
 	m.object("withdrawn", "sealed", false, "held")
 	dests := destinationsNamed("sealed")
-	dests["sealed"].Encrypted = true
+	dests["sealed"].Format = config.FormatEncrypted
 	refusal := func(needed []string) (string, string) {
 		if needed[0] == "held" {
 			return "", ""

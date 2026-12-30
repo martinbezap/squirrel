@@ -101,7 +101,7 @@ func (h *heldOffload) finish(t *testing.T, freed int) {
 // index copy to restore from.
 func syncedMachine(t *testing.T) (m lostMachine, db, snapshot string) {
 	t.Helper()
-	m = newMachine(t, "layout = \"mirror\"\n", "docs", "photos")
+	m = newMachine(t, "format = \"mirror\"\n", "docs", "photos")
 	m.indexAndSync(t, "--init")
 	db = filepath.Join(m.home, "index.db")
 	snapshot = filepath.Join(m.root, "snapshot.db")
@@ -288,7 +288,7 @@ func TestResetRefusesBesideARunningSync(t *testing.T) {
 // TestResetKeepsOutAnOffloadOfAFolderAddedSinceItStarted: the folder is not
 // among those the reset found, and the reset still clears its records.
 func TestResetKeepsOutAnOffloadOfAFolderAddedSinceItStarted(t *testing.T) {
-	m := newMachine(t, "layout = \"mirror\"\n", "docs", "late")
+	m := newMachine(t, "format = \"mirror\"\n", "docs", "late")
 	runCLI(t, "--config", m.cfgPath, "index", "docs")
 	s, err := store.Open(filepath.Join(m.home, "index.db"))
 	if err != nil {

@@ -17,6 +17,7 @@ import (
 
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/index"
+	"github.com/mbertschler/squirrel/keys"
 	"github.com/mbertschler/squirrel/offload"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/volmark"
@@ -55,16 +56,13 @@ func TestPushRefusesWipedRootWithUploadRecords(t *testing.T) {
 			f.write(t, "a.txt", "alpha")
 			f.index(t)
 			f.mustPush(t)
+			rootMarker := readArtifact(t, f.rootMarkerFile())
 
 			if err := os.RemoveAll(f.dst); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.MkdirAll(f.atDestination("pics"), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if err := volmark.Write(f.atDestination("pics"), volmark.Marker{Volume: "pics"}); err != nil {
-				t.Fatal(err)
-			}
+			writeFile(t, f.rootMarkerFile(), string(rootMarker))
+			f.putMarker(t, "pics", volmark.Marker{Volume: "pics"})
 			markersOnly := f.entriesAtDestination(t)
 
 			rep, err := f.push(t, Options{})
@@ -101,9 +99,9 @@ func setupTwoVolumes(t *testing.T, layout string) twoVolumes {
 	t.Helper()
 	dir := t.TempDir()
 	root := filepath.Join(dir, "one")
-	body := fmt.Sprintf("[destinations.one]\ntype = \"local\"\nroot = %q\nlayout = %q\n", root, layout)
-	if layout == config.LayoutPacked {
-		body += "pack_threshold = \"1MiB\"\npack_size = \"64KiB\"\n"
+	body := fmt.Sprintf("[destinations.one]\ntype = \"local\"\nroot = %q\nformat = %q\n", root, layout)
+	if layout == config.FormatEncrypted {
+		body += "pack_size = \"64KiB\"\n"
 	}
 	names := []string{"pics", "docs"}
 	for _, name := range names {
@@ -119,6 +117,9 @@ func setupTwoVolumes(t *testing.T, layout string) twoVolumes {
 		t.Fatalf("store.Open: %v", err)
 	}
 	t.Cleanup(func() { s.Close() })
+	if layout == config.FormatEncrypted {
+		packsBelow(t, cfg.Destinations["one"], "1MiB")
+	}
 	v := twoVolumes{store: s, dest: cfg.Destinations["one"], vols: cfg.Volumes, files: map[string]map[string]string{}}
 	for i, name := range names {
 		v.files[name] = map[string]string{"a.bin": incompressible(int64(2*i + 1)), "b.bin": incompressible(int64(2*i + 2))}
@@ -208,7 +209,7 @@ func (v twoVolumes) requireRestore(t *testing.T, volume string) {
 func dyingAtSecondArtifact(tr transport) transport {
 	landed := 0
 	return &faultTransport{transport: tr, mode: crashBefore, crashAt: func(c transportCall) bool {
-		if c.op != "rename" || path.Base(c.to) == volmark.MarkerName {
+		if c.op != "rename" || path.Base(c.to) == volmark.MarkerName || c.to == rootMarkerName {
 			return false
 		}
 		landed++
@@ -220,7 +221,7 @@ func dyingAtSecondArtifact(tr transport) transport {
 // whose root was wiped syncs again, in either order and also when its first
 // push dies midway, naming every file in its segment and restoring it.
 func TestPushAfterAResetOntoAWipedRoot(t *testing.T) {
-	for _, layout := range []string{config.LayoutMirror, config.LayoutPacked} {
+	for _, layout := range []string{config.FormatMirror, config.FormatEncrypted} {
 		for _, order := range [][]string{{"pics", "docs"}, {"docs", "pics"}} {
 			for _, dies := range []bool{false, true} {
 				t.Run(fmt.Sprintf("%s/%s first/dies=%t", layout, order[0], dies), func(t *testing.T) {
@@ -248,11 +249,13 @@ func TestPushAfterAResetOntoAWipedRoot(t *testing.T) {
 
 func (v twoVolumes) requireSegmentNames(t *testing.T, volume string, runID int64, files int) {
 	t.Helper()
-	name := filepath.Join(v.dest.Root, volume, IndexDirName, fmt.Sprintf("run-%d", runID))
-	if v.dest.Layout == config.LayoutPacked {
-		name = filepath.Join(v.dest.Root, volume, ManifestDirName, fmt.Sprintf("run-%d", runID))
+	var got []ManifestEntry
+	if name := fmt.Sprintf("run-%d", runID); v.dest.Format == config.FormatEncrypted {
+		got = parseJSONLines[ManifestEntry](t, decryptedWithTestKey(t, filepath.Join(v.dest.Root, testNames().volumeDir(volume), ManifestDirName, name)))
+	} else {
+		got = readJSONLines[ManifestEntry](t, filepath.Join(v.dest.Root, volume, IndexDirName, name))
 	}
-	if got := readJSONLines[ManifestEntry](t, name); len(got) != files {
+	if len(got) != files {
 		t.Fatalf("segment of run %d names %d files, want all %d", runID, len(got), files)
 	}
 }
@@ -260,7 +263,7 @@ func (v twoVolumes) requireSegmentNames(t *testing.T, volume string, runID int64
 // TestPushRefusesARootWipedSinceTheLastReset: a reset explains the missing
 // landing evidence of the runs before it alone.
 func TestPushRefusesARootWipedSinceTheLastReset(t *testing.T) {
-	for _, layout := range []string{config.LayoutMirror, config.LayoutPacked} {
+	for _, layout := range []string{config.FormatMirror, config.FormatEncrypted} {
 		t.Run(layout, func(t *testing.T) {
 			v := setupTwoVolumes(t, layout)
 			v.mustPush(t, "pics")
@@ -328,25 +331,31 @@ var rootLosses = []rootLoss{
 		}
 	}},
 	{"moved to a folder with other files", func(t *testing.T, v twoVolumes) {
+		from := v.dest.Root
 		v.dest.Root = t.TempDir()
+		copyStored(t, from, v.dest.Root, rootMarkerName)
 		writeFile(t, filepath.Join(v.dest.Root, "holiday.txt"), "mine")
 	}},
 	{"moved to another destination's root with the same volume markers", func(t *testing.T, v twoVolumes) {
+		from := v.dest.Root
 		v.dest.Root = t.TempDir()
+		copyStored(t, from, v.dest.Root, rootMarkerName)
 		for volume := range v.vols {
-			dir := filepath.Join(v.dest.Root, volume)
-			if err := os.Mkdir(dir, 0o755); err != nil {
+			marker, err := volmark.Marshal(volmark.Marker{Volume: volume})
+			if err != nil {
 				t.Fatal(err)
 			}
-			if err := volmark.Write(dir, volmark.Marker{Volume: volume}); err != nil {
+			k, err := keys.Parse([]byte(testKeyText))
+			if err != nil {
 				t.Fatal(err)
 			}
+			writeFile(t, filepath.Join(v.dest.Root, testNames().volumeDir(volume), volmark.MarkerName), string(sealBytes(t, k, marker)))
 		}
-		writeFile(t, filepath.Join(v.dest.Root, PacksDirName, strings.Repeat("ab", 32)), "another destination's pack")
+		writeFile(t, filepath.Join(v.dest.Root, PacksDirName, strings.Repeat("ab", 32)), ageMagic+" another destination's pack")
 	}},
 	{"only the volume markers left", func(t *testing.T, v twoVolumes) {
 		err := filepath.WalkDir(v.dest.Root, func(p string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() || d.Name() == volmark.MarkerName {
+			if err != nil || d.IsDir() || d.Name() == volmark.MarkerName || d.Name() == rootMarkerName {
 				return err
 			}
 			return os.Remove(p)
@@ -355,6 +364,23 @@ var rootLosses = []rootLoss{
 			t.Fatal(err)
 		}
 	}},
+}
+
+// copyStored copies the file at name under from to the same name under to.
+func copyStored(t *testing.T, from, to, name string) {
+	t.Helper()
+	content, err := os.ReadFile(filepath.Join(from, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(to, name), string(content))
+}
+
+// filesButRootMarker lists the files under root except the root marker, which
+// a refused push with --init writes onto a root that holds nothing.
+func filesButRootMarker(t *testing.T, root string) []string {
+	t.Helper()
+	return slices.DeleteFunc(filesUnder(t, root), func(name string) bool { return filepath.Base(name) == rootMarkerName })
 }
 
 func writeFile(t *testing.T, name, content string) {
@@ -404,7 +430,7 @@ func filesUnder(t *testing.T, root string) []string {
 // lacking of its recorded files, names both ways out and uploads nothing.
 func (v twoVolumes) requireRefused(t *testing.T, volume string, lacking int) {
 	t.Helper()
-	before := filesUnder(t, v.dest.Root)
+	before := filesButRootMarker(t, v.dest.Root)
 	rep, err := v.push(t, volume, nil)
 	if !errors.Is(err, ErrRefused) || rep.Status != store.RunStatusRefused {
 		t.Fatalf("push = status=%q err=%v, want a refusal", rep.Status, err)
@@ -414,7 +440,7 @@ func (v twoVolumes) requireRefused(t *testing.T, volume string, lacking int) {
 			t.Fatalf("refusal = %q, want it to hold %q", err, part)
 		}
 	}
-	if after := filesUnder(t, v.dest.Root); !slices.Equal(after, before) {
+	if after := filesButRootMarker(t, v.dest.Root); !slices.Equal(after, before) {
 		t.Fatalf("the refused push left %v, was %v", after, before)
 	}
 }
@@ -428,7 +454,7 @@ func (v twoVolumes) dryRun(t *testing.T, volume string) (Report, error) {
 // would delete on the word of "one".
 func (v twoVolumes) requireFreeable(t *testing.T, volume string, want int) {
 	t.Helper()
-	rep, err := offload.Offload(context.Background(), v.store, v.vols[volume].Path, offload.Options{
+	rep, err := offload.Offload(context.Background(), v.store, v.vols[volume].Path, offload.Options{KeyRefusal: everyKeyChecked,
 		Name: volume, Paths: []string{"."}, Require: []string{"one"}, RequireDests: declared(v.dest), Looks: takenAsRecorded(declared(v.dest)), DryRun: true,
 	})
 	if err != nil || rep.Offloaded != want {
@@ -524,7 +550,7 @@ func TestRefusedPushWithdrawsTheProofOfWhatTheRootLacks(t *testing.T) {
 		for _, loss := range lostRoots {
 			t.Run(layout+"/"+loss.name, func(t *testing.T) {
 				t.Parallel()
-				v := setupTwoVolumes(t, config.LayoutPacked)
+				v := setupTwoVolumes(t, config.FormatEncrypted)
 				v.dest.PackThreshold = packThreshold
 				v.holdTheSameContent(t)
 				v.mustPush(t, "pics")
@@ -569,7 +595,7 @@ func (b brokenList) List(ctx context.Context, dir string) ([]entry, error) {
 }
 
 func TestPushKeepsTheProofWhenAListingFails(t *testing.T) {
-	v := setupTwoVolumes(t, config.LayoutPacked)
+	v := setupTwoVolumes(t, config.FormatEncrypted)
 	v.mustPush(t, "pics")
 	_, err := v.push(t, "pics", func(tr transport) transport { return brokenList{tr, PacksDirName} })
 	if err == nil || errors.Is(err, ErrRefused) || !errors.Is(err, fs.ErrNotExist) {
@@ -579,7 +605,7 @@ func TestPushKeepsTheProofWhenAListingFails(t *testing.T) {
 }
 
 func TestRefusedPushReportsAFailedWithdrawal(t *testing.T) {
-	for layout, table := range map[string]string{config.LayoutPacked: "remote_packs", config.LayoutMirror: "remote_paths"} {
+	for layout, table := range map[string]string{config.FormatEncrypted: "remote_packs", config.FormatMirror: "remote_paths"} {
 		t.Run(layout, func(t *testing.T) {
 			v := setupTwoVolumes(t, layout)
 			v.mustPush(t, "pics")
@@ -625,7 +651,7 @@ func TestPackedPushRefusesARootThatLacksItsUploads(t *testing.T) {
 			for _, loss := range rootLosses {
 				t.Run(name+"/"+h.name+"/"+loss.name, func(t *testing.T) {
 					t.Parallel()
-					v := setupTwoVolumes(t, config.LayoutPacked)
+					v := setupTwoVolumes(t, config.FormatEncrypted)
 					v.dest.PackThreshold = packThreshold
 					v.holdTheSameContent(t)
 					next := h.run(t, v)
@@ -655,7 +681,7 @@ func TestPackedPushLooksOnlyAtWhatItLeavesOut(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			v := setupTwoVolumes(t, config.LayoutPacked)
+			v := setupTwoVolumes(t, config.FormatEncrypted)
 			v.mustPush(t, "pics")
 			packs, err := filepath.Glob(filepath.Join(v.dest.Root, PacksDirName, strings.Repeat("?", 64)))
 			if err != nil || len(packs) != 2 {
@@ -676,7 +702,7 @@ func TestPackedPushLooksOnlyAtWhatItLeavesOut(t *testing.T) {
 // whose root is not there passes before the first upload, and refuses once
 // squirrel records one.
 func TestPushDryRunBeforeTheRootExists(t *testing.T) {
-	v := setupTwoVolumes(t, config.LayoutPacked)
+	v := setupTwoVolumes(t, config.FormatEncrypted)
 	dryRun := func() (Report, error) { return v.dryRun(t, "pics") }
 	if rep, err := dryRun(); err != nil || rep.Status != store.RunStatusSuccess {
 		t.Fatalf("dry run = status=%q err=%v, want success", rep.Status, err)

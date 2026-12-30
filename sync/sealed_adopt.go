@@ -21,13 +21,12 @@ func (zeroReader) Read(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// adoptSealed confirms a file found at an artifact's name on an encrypted
-// destination: downloaded, it has to decrypt to the artifact, padding
+// adoptSealed confirms a file found at an artifact's name: downloaded, it has to decrypt to the artifact, padding
 // included, and it is never replaced. Its fingerprint is the hash of the
 // downloaded bytes, which an sftp server's own hash has to equal, and it needs
 // the key that opened it.
 func (a *artifactStore) adoptSealed(ctx context.Context, tr sealedTransport, it artifactPut) (landed, error) {
-	stored, opener, err := downloadSealed(ctx, tr, it, a.dest.HashAlgo)
+	stored, opener, err := downloadSealed(ctx, tr, it, !readsBack(a.dest))
 	if err != nil {
 		return landed{}, fmt.Errorf("%s is at its name already, and squirrel never replaces it; inspect it: %w", it.name, err)
 	}
@@ -53,12 +52,12 @@ func (a *artifactStore) adoptSealed(ctx context.Context, tr sealedTransport, it 
 // downloadSealed reads the encrypted file at it.name to its end, checks that
 // it holds the artifact, and returns what the destination stores of it and the
 // fingerprint of the key that opened it.
-func downloadSealed(ctx context.Context, tr sealedTransport, it artifactPut, hashAlgo string) (stored storedBytes, opener string, err error) {
+func downloadSealed(ctx context.Context, tr sealedTransport, it artifactPut, serverHashes bool) (stored storedBytes, opener string, err error) {
 	rc, err := tr.transport.Get(ctx, it.name)
 	if err != nil {
 		return storedBytes{}, "", err
 	}
-	sum := newStoredHash(hashAlgo)
+	sum := newStoredHash(serverHashes)
 	content, err := openSealed(struct {
 		io.Reader
 		io.Closer

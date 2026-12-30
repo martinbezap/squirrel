@@ -15,13 +15,13 @@ type packedShape struct {
 	name      string
 	settings  string
 	encrypted bool
+	// objects says that the files are large enough to be objects of their own.
+	objects bool
 }
 
 var packedShapes = []packedShape{
-	{name: "packed object", settings: "layout = \"packed\"\nencrypted = false\npack_threshold = \"1B\"\n"},
-	{name: "pack", settings: "layout = \"packed\"\nencrypted = false\n"},
-	{name: "encrypted object", settings: "layout = \"packed\"\nencrypted = true\npack_threshold = \"1B\"\n", encrypted: true},
-	{name: "encrypted pack", settings: "layout = \"packed\"\nencrypted = true\n", encrypted: true},
+	{name: "encrypted object", settings: "format = \"encrypted\"\n", encrypted: true, objects: true},
+	{name: "encrypted pack", settings: "format = \"encrypted\"\n", encrypted: true},
 }
 
 // freedMachine is a machine whose volume docs is on backup alone, every file
@@ -30,6 +30,9 @@ var packedShapes = []packedShape{
 func freedMachine(t *testing.T, shape packedShape) (m lostMachine, kit string) {
 	t.Helper()
 	m = newMachine(t, shape.settings, "docs")
+	if shape.objects {
+		m.growToObjects(t)
+	}
 	if shape.encrypted {
 		useFakeTerminal(t)
 		kit = m.newKey(t)
@@ -115,7 +118,7 @@ func TestSyncAfterWholeRestoreOrDBRestoreRaisesTheAlarmForALostFreedFile(t *test
 // TestVerifyAckNamesWhatItAcknowledged walks a lost freed file from the sync
 // that finds it to the clean pass after `verify clear-alarm`.
 func TestVerifyAckNamesWhatItAcknowledged(t *testing.T) {
-	for _, shape := range []packedShape{packedShapes[0], packedShapes[3]} {
+	for _, shape := range []packedShape{packedShapes[0], packedShapes[1]} {
 		t.Run(shape.name, func(t *testing.T) {
 			m, _ := freedMachine(t, shape)
 			config := []string{"--config", m.cfgPath}

@@ -59,9 +59,8 @@ func runSync(cmd *cobra.Command, volumeName, destinationName string, progress bo
 	defer s.Close()
 
 	out := cmd.OutOrStdout()
-	// Disabled for dry-run (no run rows to snapshot against) and when
-	// [backups] is turned off.
-	if !opts.DryRun && cfg.Backups.Enabled {
+	// A dry run writes no run rows to snapshot against.
+	if !opts.DryRun {
 		opts.Snapshot = sync.NewSnapshotter(s, snapshotConfig(cfg, s.Path()))
 	}
 
@@ -104,7 +103,6 @@ func snapshotConfig(cfg *config.Config, dbPath string) sync.SnapshotConfig {
 	return sync.SnapshotConfig{
 		Dir:       dir,
 		Keep:      cfg.Backups.Keep,
-		Cloud:     cfg.Backups.Cloud,
 		CloudKeep: cfg.Backups.CloudKeep,
 	}
 }
@@ -200,8 +198,8 @@ func printSyncReport(w io.Writer, rep sync.Report, runErr error, reverse bool) {
 // an empty one — transferred=0 alone is ambiguous (friction F7).
 func printSyncSummaryLine(w io.Writer, rep sync.Report, src, dst string) {
 	r := rep.Transfer
-	switch rep.Layout {
-	case config.LayoutPacked:
+	switch rep.Format {
+	case config.FormatEncrypted:
 		// Packed pushes count objects, with skipped = hashes the
 		// destination already recorded, entries = manifest segment lines,
 		// and fingerprints = server checksums recorded for the fresh

@@ -276,7 +276,7 @@ grid names it, since when, what was found and `squirrel verify <name>`,
 and holds the report at red on every scope.
 
 The [agent](/squirrel/guides/agent/) applies a config edit itself, but part of
-one can need a restart — its listener, its credentials, its scan loop. When it
+one can need a restart — its listener, its credentials, its database. When it
 does, a line above the grid names exactly which keys, and holds the report at
 amber until the restart happens:
 
@@ -347,8 +347,8 @@ machine has never seen), **diverged** (both), or **unknown**. `MISSING` counts:
   whole folder can't have carried: one that appeared after that sync, or came
   back after it, or arrived in a run that had not ended when it started. A file
   that the place sent here itself is not missing there.
-- A file in the folder whose every copy at a mirror or packed destination is
-  lost. The next sync of a mirror writes it again. A packed destination with a
+- A file in the folder whose every copy at a mirror or encrypted destination is
+  lost. The next sync of a mirror writes it again. An encrypted destination with a
   lost pack refuses every sync, so the file stays counted there until `verify`
   finds the copy back, or a [`destination reset`](#squirrel-destination-reset)
   lets a sync upload it again.
@@ -516,7 +516,7 @@ Its line in `squirrel status` stays amber until the next check: run `squirrel ve
 The last line appears while a failed check of that place still stands, which it
 doesn't where [nothing is left to check](#squirrel-status) there.
 
-On a packed destination it also
+On an encrypted destination it also
 [records that each lost object and pack raises no alarm again](/squirrel/guides/verification/#clearing-the-alarm-of-a-lost-object-or-pack).
 On every destination it exits non-zero, changing nothing, where the destination
 lost more than a finished `verify` reported. It prints one line for each lost
@@ -983,8 +983,8 @@ open. While an [offload](#squirrel-offload) of any folder, another reset, a
 [`verify`](#squirrel-verify) of this destination or, on a
 [mirror](/squirrel/layouts/mirror/), a [`sync`](#squirrel-sync) to it works, the
 agent's included, `--yes` refuses and changes nothing: wait until that command
-has ended, or end its process. A sync to a
-[packed](/squirrel/layouts/packed/) destination doesn't
+has ended, or end its process. A sync to an
+[encrypted](/squirrel/layouts/packed/) destination doesn't
 hold a reset back, so stop the agent first, or wait until such a sync has ended.
 `--dry-run`, and a run without `--yes`, work beside them.
 
@@ -1126,7 +1126,7 @@ warning leaves the exit code at zero.
 
 In a config with an `[agent]` block and a folder with `offload_requires`, a
 destination also gets a warning when its
-[`verify_warn_after`](/squirrel/reference/configuration/#packed-knobs) is shorter
+[`verify_warn_after`](/squirrel/reference/configuration/#pack-size-and-verify-cadence) is shorter
 than the time between two checks, so that `status` would turn amber before the
 next check is due.
 

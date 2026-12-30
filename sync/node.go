@@ -401,7 +401,6 @@ func (d *nodeSyncDriver) phaseBegin() error {
 		Volume:            d.vol.Name,
 		InitiatorNodeName: self.Name,
 		InitiatorRunID:    runID,
-		DedupStrategy:     d.node.DedupStrategy,
 		ProtocolVersion:   syncproto.ProtocolVersionInlineTransfer,
 	})
 	if err != nil {

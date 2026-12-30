@@ -37,7 +37,7 @@ func writeStatusConfig(t *testing.T) (configPath string) {
 	body := "" +
 		"db = \"" + dbPath + "\"\n\n" +
 		"[destinations.scratch]\n" +
-		"type = \"local\"\n" +
+		"type = \"local\"\nformat = \"mirror\"\n" +
 		"root = \"" + destDir + "\"\n\n" +
 		"[volumes.pics]\n" +
 		"path = \"" + volumeDir + "\"\n" +

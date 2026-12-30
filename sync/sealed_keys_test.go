@@ -62,7 +62,7 @@ func (f *nativeContentFixture) wantRecordedKeys(t *testing.T, want ...string) {
 func TestEncryptedRecordsNameTheKeysTheirFilesNeed(t *testing.T) {
 	for _, b := range append(slices.Clone(contentBackends), sftpContentNoPrograms) {
 		t.Run(b.name, func(t *testing.T) {
-			f := setupNativeContentFixture(t, b, encryptedThreshold).encrypt(t)
+			f := setupNativeContentFixture(t, b, encryptedThreshold).emptyRoot(t)
 			k, _ := f.keyFile(t)
 			first := k.Fingerprints()[0]
 			second := f.addKey(t)
@@ -86,19 +86,12 @@ func TestEncryptedRecordsNameTheKeysTheirFilesNeed(t *testing.T) {
 }
 
 func TestEncryptedRecordsNameOneKeyOnce(t *testing.T) {
-	f := setupNativeContentFixture(t, localContent, encryptedThreshold).encrypt(t)
+	f := setupNativeContentFixture(t, localContent, encryptedThreshold).emptyRoot(t)
 	k, _ := f.keyFile(t)
 	writeEncryptedContent(t, f)
 	f.mustInit(t)
 	only := k.Fingerprints()[0]
 	f.wantRecordedKeys(t, "object "+only, "pack "+only)
-}
-
-func TestPlainRecordsNameNoKey(t *testing.T) {
-	f := setupNativeContentFixture(t, localContent, encryptedThreshold)
-	writeEncryptedContent(t, f)
-	f.mustPush(t)
-	f.wantRecordedKeys(t, "object ", "pack ")
 }
 
 // Two syncs that overlapped around a new key leave one content in two packs.

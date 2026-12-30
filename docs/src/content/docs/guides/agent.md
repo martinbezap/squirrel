@@ -22,7 +22,7 @@ The agent requires an `[agent]` block in config.
 - **Full index** — with `[agent] full_index_every`, indexes every folder
   [reading every file](/squirrel/guides/indexing/#reading-every-file-on-a-schedule),
   which finds what a disk damaged.
-- **Scheduled verify** — re-checks each packed destination's recorded objects
+- **Scheduled verify** — re-checks each encrypted destination's recorded objects
   and packs against their fingerprints, and each mirror's recorded copies, on its
   `verify_every` cadence (per-destination, or
   an `[agent]` default) — the same pass as

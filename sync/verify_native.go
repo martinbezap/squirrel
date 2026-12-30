@@ -3,6 +3,7 @@ package sync
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -57,16 +58,18 @@ func (c transportChecksums) stillThere(ctx context.Context, name string) (bool, 
 	return e.kind == kindFile, nil
 }
 
-// hash is the checksums of the file at name: its BLAKE3, and the hash its
-// row recorded when this machine computes that one too, read back from a
-// local disk; the server's hash command's answer on sftp. It is nil when
-// the sftp server cannot answer for the row: no command squirrel trusts, or
-// a row recorded under another hash_algo.
+// hash is the checksums of the file at name: its BLAKE3, and the sha256 its
+// row recorded, read back from a local disk; the server's sha256sum's answer
+// on sftp. It is nil when the destination cannot answer for the row: no
+// command squirrel trusts, or a row recorded under a hash squirrel no longer
+// computes.
 func (c transportChecksums) hash(ctx context.Context, name, recorded string) (map[string]string, error) {
-	if !readsBack(c.dest) {
-		if recorded != "" && recorded != c.dest.HashAlgo {
-			return nil, nil
-		}
+	local := readsBack(c.dest)
+	answerable := recorded == "" || recorded == serverHashAlgo || (local && recorded == store.ChecksumAlgoBlake3)
+	if !answerable {
+		return nil, nil
+	}
+	if !local {
 		cs, err := c.tr.ServerHash(ctx, name)
 		if errors.Is(err, errNoServerHash) {
 			return nil, nil
@@ -77,8 +80,8 @@ func (c transportChecksums) hash(ctx context.Context, name, recorded string) (ma
 		return map[string]string{cs.Algo: cs.Value}, nil
 	}
 	hashers := map[string]hash.Hash{store.ChecksumAlgoBlake3: blake3.New()}
-	if h := newArtifactHash(recorded); h != nil {
-		hashers[recorded] = h
+	if recorded == serverHashAlgo {
+		hashers[recorded] = sha256.New()
 	}
 	writers := make([]io.Writer, 0, len(hashers))
 	for _, h := range hashers {

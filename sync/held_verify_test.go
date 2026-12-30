@@ -433,7 +433,7 @@ func freedOnOwnBackup(t *testing.T, p *peerWord, rel string) {
 	writeFile(t, filepath.Join(p.lapVol.Path, rel), "an old photo")
 	_, own := loadOffsite(t, p.lapVol.Path, filepath.Join(t.TempDir(), "backup"))
 	pushOffsite(t, p.lap, p.lapVol, own)
-	rep, err := offload.Offload(context.Background(), p.lap, p.lapVol.Path, offload.Options{
+	rep, err := offload.Offload(context.Background(), p.lap, p.lapVol.Path, offload.Options{KeyRefusal: everyKeyChecked,
 		Name: "pics", Paths: []string{rel}, Require: []string{own.Name}, RequireDests: declared(own), Looks: looking(declared(own), p.lapVol.Path),
 	})
 	if err != nil || rep.Offloaded != 1 {
