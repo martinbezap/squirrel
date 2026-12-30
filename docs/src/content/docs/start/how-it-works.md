@@ -220,9 +220,6 @@ the volumes. *Only you can start it.*
 |---|---|---|
 | **Command line**, `squirrel` | Everything | — |
 | **Terminal interface**, `squirrel tui` | Look: the dashboard, runs, volumes and their folders, hooks. It starts nothing | — |
-| **Desktop app**, `squirrel-desktop` | Browse volumes, look up files, list duplicates and missing files, see runs, and start `index` and `sync`. It shows no `status`, has no `offload`, `verify` or `restore`, and can't do the first sync to a new destination. Its syncs save no [copy of the index](#everything-the-agent-does) | A build from source |
-| **Menu bar**, `squirrel-desktop --menubar` | A small panel with the volumes and the running work, on macOS | The desktop app |
-| **Browser**, `squirrel-desktop --serve <address>` | The desktop app as a web page. It has no login | The desktop app |
 | **Agent's web interface** | `GET /v1/health` for monitoring. The rest is for other nodes | `listen` in `[agent]` |
 
 The command line and the terminal interface are built for Linux, macOS and Windows.
@@ -405,8 +402,7 @@ its copies.
 
 ## What depends on what
 
-Everything needs the index, and nothing needs the terminal interface or the desktop
-app. For the rest, this table shows which parts go together, and what you
+Everything needs the index, and nothing needs the terminal interface. For the rest, this table shows which parts go together, and what you
 lose without them.
 
 | Part | Needs | Is needed by | Without it |

@@ -4,7 +4,8 @@ description: Move from a squirrel that used rclone to this one without losing tr
 ---
 
 After any upgrade, give every machine the same version and restart each agent
-before you restore anything. Older versions took the `~` of `root = "~/backup"`
+before you restore anything. For a setting or a command that is now refused, see
+[Parts that are gone](#parts-that-are-gone). Older versions took the `~` of `root = "~/backup"`
 as a folder name, and such a `local` destination is now refused. Move
 `./~/backup`, in the directory squirrel ran from, to `~/backup` (type the `./`, as
 a bare `~` is your home), then run `squirrel verify` and `squirrel sync`.
@@ -147,3 +148,12 @@ last sync copied, so newer files are gone and later changes are lost.
 It needs the config from step 4. `squirrel config check` reports each folder as
 missing until `recover` has filled it, which is expected. Then go on with step 5,
 not with the `verify` and `sync` that the plan of `recover` names.
+
+## Parts that are gone
+
+Squirrel dropped these. A config or a command that still names one is refused,
+with what to do instead.
+
+- **The desktop app** (`squirrel-desktop`, with its menu bar and browser
+  versions). Use [`squirrel tui`](/squirrel/guides/tui/) to look, and the command
+  line for the rest. Delete the old program yourself.

@@ -94,9 +94,7 @@ type Options struct {
 	// always refused regardless of Init.
 	Init bool
 	// OnRunID, if non-nil, is invoked once the runs row has been
-	// allocated. Desktop callers use it to bridge the
-	// "started a goroutine, want a runID" gap without polling. Not
-	// invoked in DryRun mode (no row is written).
+	// allocated. Not invoked in DryRun mode (no row is written).
 	OnRunID func(runID int64)
 	// Progress, if non-nil, receives in-flight progress events from a mirror
 	// or peer push. The callback is invoked synchronously while the push

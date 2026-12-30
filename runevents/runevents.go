@@ -1,12 +1,9 @@
 // Package runevents defines the shared in-process progress event shape
 // that the index and sync packages emit while a long-running operation
-// is in flight. The desktop UI subscribes to these events to drive its
-// live-progress SSE channel; the CLI ignores them.
+// is in flight. The CLI draws them as a progress line on a terminal.
 //
 // The type lives in its own neutral package so neither index nor sync
-// has to import the other. Duplicate-and-keep-separate was considered
-// but the two surfaces report into the same UI widget, and a divergent
-// shape would force the UI layer to fan-in two near-identical structs.
+// has to import the other.
 package runevents
 
 // Stage names the phase the producer is currently in. Kept to a small

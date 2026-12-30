@@ -42,9 +42,8 @@ type Options struct {
 	// are distinguishable from regular indexing in `squirrel runs`.
 	Kind string
 	// OnRunID, if non-nil, is invoked once the runs row has been
-	// allocated by BeginRun. Desktop callers use it to bridge the
-	// "started a goroutine, want a runID" gap without polling the
-	// runs table. Never invoked in DryRun mode (no row is written).
+	// allocated by BeginRun. Never invoked in DryRun mode (no row is
+	// written).
 	OnRunID func(runID int64)
 	// Progress, if non-nil, receives in-flight progress events from
 	// the collector. The callback is invoked synchronously from the

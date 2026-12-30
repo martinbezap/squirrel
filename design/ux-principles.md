@@ -6,8 +6,7 @@ A prosumer who is adequately technical: knows what SSH and S3 storage
 are, may run a NAS for themselves or their family, is comfortable
 editing a TOML file and reading a terminal. Several of their machines
 have no graphical environment at all (NAS, home server, HTPC), so the
-terminal — CLI and TUI — is the primary surface. The desktop app is a
-nice-to-have layered on later; nothing may *require* it.
+terminal — CLI and TUI — is the surface.
 
 ## 1. Set up once, then trust
 

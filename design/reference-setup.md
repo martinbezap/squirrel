@@ -18,7 +18,7 @@ what happens to it at each lifecycle checkpoint below.
 |---|---|---|---|
 | **nas** | Synology/QNAP, always on, runs squirrel in a container | 8 TB | **Hub node.** Master copy of everything; receives peer-syncs; the only machine that talks to the offsites; runs the drift scans |
 | **laptop** | Daily driver, roaming, often asleep or away | 512 GB | Edge node. Originates photos and docs; pushes to nas; offloads old photo years to reclaim space |
-| **homepc** | Desktop at home, GUI, regularly on | 2 TB | Edge node. Originates photos and docs; pushes to nas; also mirrors to a USB disk (`local` destination) |
+| **homepc** | Desktop at home, regularly on | 2 TB | Edge node. Originates photos and docs; pushes to nas; also mirrors to a USB disk (`local` destination) |
 | **htpc** | Home theater PC on the TV, no GUI, always at home | 1 TB | Edge node, receive-only. Holds the media + photos it plays back; nas pushes to it; offload frees nothing here |
 | **cloudbox** | Rented storage box: **SFTP access and `sha256sum`, no other programs** (Hetzner-Storage-Box-like) | 5 TB | `sftp` **destination** only — no agent, no index. Packed and encrypted: the offsite copy |
 | *(bucket)* **s3archive** | S3 bucket on an archive-ish tier | ∞ | **Waiting for squirrel's own cloud transport**: the cold, cheap, append-only second offsite. An `s3` destination is refused until then |
@@ -350,7 +350,6 @@ The moments the testbed walk has to cover, in rough story order:
 - **s3, b2, gcs** — refused until squirrel has its own cloud transport.
 - **NAS vendor packaging** — container setup is below squirrel; we
   assume "can run a Docker container".
-- **Desktop app** — explicitly later; nothing here may depend on it.
 
 ## Open questions
 

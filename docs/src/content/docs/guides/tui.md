@@ -93,14 +93,6 @@ Use `status` when you want an exit code; use the TUI when you want to look.
 | Volumes | `3` | Declared volumes; browse the indexed tree **ncdu-style**, walking by size the way [ncdu](https://dev.yorhel.nl/ncdu) explores disk usage. |
 | Hooks | `4` | Recorded [hook](/squirrel/guides/hooks/) runs and their outcomes. |
 
-## Beyond the terminal
-
-Squirrel also ships a **desktop app** (`squirrel-desktop`) built on the same
-underlying handlers — a menubar app with a browsable index, run history, and
-progress view. The TUI and desktop app both read the state the
-[agent](/squirrel/guides/agent/) maintains, so what you see reflects live
-activity.
-
 :::note[Every row carries an "as of"]
 Fleet rows describe another machine as of the last exchange with it, not as of
 now. A peer that has gone dark reads as **unknown**, never as fine — the same

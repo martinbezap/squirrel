@@ -49,7 +49,7 @@ The agent requires an `[agent]` block in config.
 - **Hook firing** — fires per-volume [hooks](/squirrel/guides/hooks/) on change
   (after each successful index run) and on their `interval`.
 - **HTTP server** — exposes a health endpoint, serves peer syncs, and drives
-  the state the [TUI](/squirrel/guides/tui/) and desktop app read. Only when
+  the state the [TUI](/squirrel/guides/tui/) reads. Only when
   `[agent] listen` is set (see below).
 - **Config reload** — notices when the config file on disk stops matching the
   one it is running, applies what it can without a restart, and says on every
