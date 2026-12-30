@@ -86,3 +86,60 @@ func TestAnOlderIndexDeletesNoOffloadedFile(t *testing.T) {
 		}
 	}
 }
+
+// TestAnOlderIndexPassesOnNoOldDeletion: the copy still says that the plan is deleted
+// and that the archive hasn't heard of it. The plan was put back since.
+func TestAnOlderIndexPassesOnNoOldDeletion(t *testing.T) {
+	f, laptop, desktop := pair(t)
+	archive := newFleetOf(t, "archive")
+	onArchive := func() *machine {
+		m := *laptop
+		m.fleet = archive
+		return &m
+	}
+	onArchive().syncs(t)
+	laptop.remove(t, "plan.txt")
+	laptop.syncs(t)
+	installs, _ := laptop.copiesIndex(t)
+	desktop.syncs(t)
+	desktop.write(t, "plan.txt", "plan")
+	desktop.syncs(t)
+	laptop.syncs(t)
+	onArchive().syncs(t)
+	installs()
+
+	rep, err := SyncNode(t.Context(), laptop.store, laptop.vol, archive.node, Options{})
+
+	if err != nil || len(rep.Deletions.Sent) != 0 {
+		t.Errorf("deletions = %+v, %v, want none sent", rep.Deletions, err)
+	}
+	requireEverywhere(t, map[string]string{"plan.txt": "plan"}, archive.hub, f.hub, laptop)
+	f.settled(t, map[string]string{"plan.txt": "plan"}, laptop, desktop)
+}
+
+// TestAHubWithAnOlderIndexHearsOfTheDeletionAgain, also where its files went back too.
+func TestAHubWithAnOlderIndexHearsOfTheDeletionAgain(t *testing.T) {
+	for name, filesToo := range map[string]bool{"the index alone": false, "the index and the files": true} {
+		t.Run(name, func(t *testing.T) {
+			f, laptop, desktop := pair(t)
+			laptop.adds(t, "list.txt", "list")
+			laptop.syncs(t)
+			goesBack := f.hub.backUp(t)
+			laptop.remove(t, "plan.txt")
+			laptop.syncs(t)
+			desktop.syncs(t)
+			if filesToo {
+				if err := os.RemoveAll(f.hub.path(HistoryDirName)); err != nil {
+					t.Fatal(err)
+				}
+				f.hub.write(t, "plan.txt", "plan")
+			}
+			goesBack()
+			f.serve(t)
+
+			f.settled(t, map[string]string{"list.txt": "list"}, laptop, desktop)
+
+			f.hub.requireInHistory(t, "plan.txt", "plan")
+		})
+	}
+}

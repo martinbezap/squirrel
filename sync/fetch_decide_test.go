@@ -55,9 +55,12 @@ func TestDecideListed(t *testing.T) {
 			}
 		})
 	}
-	here, damaged := version("D"), version("D")
-	here.Status = present
-	if got := decideListed(here, earlier, store.Agreement{Blake3: here.Blake3}, peerFile{digest: version("E").Blake3, size: damaged.SizeBytes, mtimeNs: damaged.MtimeNs}); got != fetchNothing {
-		t.Errorf("damage on the other machine = %d, want it left there", got)
+	here := version("D")
+	underItsTime := peerFile{digest: version("E").Blake3, size: here.SizeBytes, mtimeNs: here.MtimeNs}
+	for status, want := range map[string]fetchAction{present: fetchNothing, missing: fetchNew} {
+		here.Status = status
+		if got := decideListed(here, earlier, store.Agreement{Blake3: here.Blake3}, underItsTime); got != want {
+			t.Errorf("other bytes under the size and time of a file that is %s here = %d, want %d", status, got, want)
+		}
 	}
 }

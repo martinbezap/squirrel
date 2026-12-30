@@ -81,10 +81,12 @@ func decideListed(here store.FileRow, earlier []store.FileRow, agreement store.A
 			return fetchNothing
 		}
 		return fetchAgreed
-	case here.DamagedInto(file.digest, file.size, file.mtimeNs) || agreed == nil || here.Status == store.StatusOffloaded:
+	case agreed == nil || here.Status == store.StatusOffloaded:
 		return fetchNothing
 	case missing && !bytes.Equal(agreed, file.digest):
 		return fetchNew
+	case here.DamagedInto(file.digest, file.size, file.mtimeNs):
+		return fetchNothing
 	case !missing && unchanged:
 		return fetchLater
 	case !missing && replacedLater(earlier, agreed, file.digest):

@@ -216,6 +216,23 @@ func TestAMachineSetUpAgainLosesWhatWasDeleted(t *testing.T) {
 	f.settled(t, map[string]string{"plan.txt": "plan"}, laptop, desktop, again)
 }
 
+// TestAMachineWithoutTheFileHearsOfItsDeletion: the same file, added there later, is
+// put back on purpose.
+func TestAMachineWithoutTheFileHearsOfItsDeletion(t *testing.T) {
+	f, laptop, desktop := pair(t)
+	laptop.write(t, "cat.jpg", "a cat")
+	laptop.syncs(t)
+	laptop.remove(t, "cat.jpg")
+	laptop.write(t, "list.txt", "list")
+	laptop.syncs(t)
+	desktop.syncs(t)
+	desktop.write(t, "cat.jpg", "a cat")
+
+	desktop.syncs(t)
+
+	f.settled(t, map[string]string{"plan.txt": "plan", "list.txt": "list", "cat.jpg": "a cat"}, laptop, desktop)
+}
+
 // TestTwoMachinesDeleteTheSameFile.
 func TestTwoMachinesDeleteTheSameFile(t *testing.T) {
 	f, laptop, desktop := pair(t)

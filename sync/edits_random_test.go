@@ -2,6 +2,7 @@ package sync
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"maps"
@@ -17,8 +18,8 @@ import (
 	"github.com/mbertschler/squirrel/store"
 )
 
-// play is a hub and three machines on which people edit the same few files, scan
-// and sync in any order, and lose connections.
+// play is a hub and three machines on which people edit, delete, rename, offload and
+// restore the same few files, scan and sync in any order, and lose connections.
 type play struct {
 	*fleet
 	random   *rand.Rand
@@ -28,13 +29,14 @@ type play struct {
 	// backups install an earlier index of a machine again.
 	backups map[*machine]func()
 	log     []string
+	remembered
 }
 
-var playedPaths = []string{"plan.txt", "trips/a.txt", "trips/b.txt"}
+var playedPaths = []string{"plan.txt", "trips/a.txt", "trips/b.txt", "trips/2026/c.txt"}
 
 func newPlay(t *testing.T, seed uint64) *play {
 	f := newFleet(t)
-	p := &play{fleet: f, random: rand.New(rand.NewPCG(seed, 76)), machines: []*machine{f.hub}, backups: map[*machine]func(){}}
+	p := &play{fleet: f, random: rand.New(rand.NewPCG(seed, 76)), machines: []*machine{f.hub}, backups: map[*machine]func(){}, remembered: newRemembered()}
 	for _, name := range []string{"laptop", "desktop", "tablet"} {
 		p.machines = append(p.machines, newMachine(t, f, name))
 	}
@@ -62,6 +64,7 @@ func (p *play) everywhere(t *testing.T) map[string]string {
 // edit writes a new content, one that was there before, or damages the file.
 func (p *play) edit(t *testing.T, m *machine) {
 	rel := playedPaths[p.random.IntN(len(playedPaths))]
+	defer func() { p.puts(rel, m.files(t)[rel]) }()
 	what := p.random.IntN(10)
 	info, err := os.Stat(m.path(rel))
 	switch {
@@ -102,31 +105,70 @@ func (p *play) loseConnection(n int, heard bool) {
 // sync lets one machine sync, and requires that no content is gone afterwards.
 func (p *play) sync(t *testing.T, m *machine, cutAt int) {
 	t.Helper()
-	before := p.everywhere(t)
+	before, here, onHub := p.everywhere(t), m.visible(t), p.listedOnHub(t)
 	if cutAt > 0 {
 		p.loseConnection(cutAt, p.random.IntN(2) == 0)
 	}
 	rep, err := SyncNode(context.Background(), m.store, m.vol, p.node, Options{})
 	p.intercept = nil
-	p.note("%s: sync (cut at call %d) = %s, %v, replaced %q, taken %q, behind %q, conflicts %+v, kept %+v, failed %+v", p.name(m), cutAt,
-		rep.Status, err, rep.Fetch.Replaced, rep.Fetch.Taken, rep.NodeBehind, rep.NodeConflicts, rep.Fetch.Kept, rep.Transfer.FailedFiles)
+	p.note("%s: sync%s", p.name(m), told(rep, err, cutAt))
+	for _, c := range rep.NodeConflicts {
+		delete(p.away[m], deed{c.KeptAs, m.files(t)[c.KeptAs]})
+	}
+	p.requireNothingLost(t, before)
+	p.requireOnlyDeletedFilesLeft(t, m, here)
+	p.requireOnlyDeletedFilesLeft(t, p.hub, onHub)
+	p.requireDeletedFilesAway(t, m)
+}
+
+// told is what a sync did, without what it didn't.
+func told(rep Report, err error, cutAt int) string {
+	out := " = " + rep.Status
+	if cutAt > 0 {
+		out = fmt.Sprintf(" (cut at call %d)%s", cutAt, out)
+	}
+	if err != nil {
+		out += fmt.Sprintf(", %.60s", err)
+	}
+	for name, paths := range map[string][]string{"took": rep.Fetch.Taken, "replaced": rep.Fetch.Replaced, "removed": rep.Fetch.Removed,
+		"behind": rep.NodeBehind, "deleted": rep.Deletions.Sent, "not deleted": rep.Deletions.Kept, "outdated": rep.Deletions.Outdated} {
+		if len(paths) > 0 {
+			out += fmt.Sprintf(", %s %q", name, paths)
+		}
+	}
+	for _, c := range rep.NodeConflicts {
+		out += fmt.Sprintf(", conflict %q %s", c.Path, c.Why)
+	}
+	for name, files := range map[string][]FailedFile{"left": rep.Fetch.Left, "kept": rep.Fetch.Kept, "failed": rep.Fetch.Failed, "not sent": rep.Transfer.FailedFiles} {
+		for _, f := range files {
+			out += fmt.Sprintf(", %s %s: %s", name, f.Object, f.Message)
+		}
+	}
+	return out
+}
+
+func (p *play) story() string { return strings.Join(p.log, "\n") }
+
+func (p *play) requireNothingLost(t *testing.T, before map[string]string) {
+	t.Helper()
 	after := p.everywhere(t)
 	for body, place := range before {
 		if _, stays := after[body]; !stays {
-			t.Fatalf("%q was at %s and is gone after:\n%s", body, place, strings.Join(p.log, "\n"))
+			t.Fatalf("%q was at %s and is gone after:\n%s", body, place, p.story())
 		}
 	}
 }
 
 // scan indexes one machine, unless the session of a lost connection still holds
 // the hub's folder.
-func (p *play) scan(t *testing.T, m *machine, shallow bool) {
+func (p *play) scan(t *testing.T, m *machine, shallow bool) error {
 	t.Helper()
 	_, err := index.Index(t.Context(), m.store, m.vol.Path, index.Options{Name: "pics", Shallow: shallow})
 	if err != nil && !errors.Is(err, store.ErrVolumeLocked) && !strings.Contains(err.Error(), "the folder is in use") {
 		t.Fatal(err)
 	}
 	p.note("%s: scan, shallow: %v, %v", p.name(m), shallow, err)
+	return err
 }
 
 // backUp copies the machine's index, or installs the copy it has.
@@ -140,8 +182,10 @@ func (p *play) backUp(t *testing.T, m *machine) {
 	}
 	goesBack()
 	delete(p.backups, m)
+	delete(p.away, m)
 	if m == p.hub {
 		p.serve(t)
+		clear(p.away)
 	}
 }
 
@@ -152,13 +196,21 @@ func (p *play) step(t *testing.T) {
 		p.backUp(t, m)
 		return
 	}
-	switch what := p.random.IntN(10); {
-	case what < 4:
+	switch what := p.random.IntN(20); {
+	case what < 5:
 		p.edit(t, m)
-	case what < 6:
-		p.scan(t, m, p.random.IntN(2) == 0)
-	case m == p.hub:
+	case what < 7:
+		p.deletes(t, m)
 	case what < 8:
+		p.renames(t, m)
+	case what < 9:
+		p.frees(t, m)
+	case what < 10:
+		p.restores(t, m)
+	case what < 14:
+		_ = p.scan(t, m, p.random.IntN(2) == 0)
+	case m == p.hub:
+	case what < 18:
 		p.sync(t, m, 0)
 	default:
 		p.sync(t, m, 1+p.random.IntN(12))
@@ -169,38 +221,97 @@ func (p *play) step(t *testing.T) {
 func (p *play) settle(t *testing.T) {
 	t.Helper()
 	for range 5 {
-		p.scan(t, p.hub, false)
+		_ = p.scan(t, p.hub, false)
 		for _, m := range p.machines[1:] {
-			p.scan(t, m, false)
+			_ = p.scan(t, m, false)
 			p.sync(t, m, 0)
 		}
 	}
-	want := p.hub.visible(t)
+}
+
+// requireSettled settles, and requires that everyone then has want, except what they
+// offloaded, and what they had and lost before they ever agreed on it with the hub.
+func (p *play) requireSettled(t *testing.T, want map[string]string) {
+	t.Helper()
+	p.settle(t)
+	requireEverywhere(t, want, p.hub)
 	for _, m := range p.machines[1:] {
 		if run := m.lastRun(t, false); run.Status != store.RunStatusSuccess {
 			t.Errorf("the last sync of %s ended %s: %s", p.name(m), run.Status, run.Error.String)
 		}
-		if got := m.visible(t); !maps.Equal(got, want) {
-			t.Errorf("%s has %q, and the hub %q", p.name(m), got, want)
+		freed, got := m.freed(t), m.visible(t)
+		wanted := maps.Clone(want)
+		maps.DeleteFunc(wanted, func(rel, body string) bool {
+			_, here := got[rel]
+			return !here && (freed[rel] || freed[blake3Hex(body)] || p.lostBeforeAgreed(t, m, rel))
+		})
+		if !maps.Equal(got, wanted) {
+			t.Errorf("%s has %q, and not %q", p.name(m), got, wanted)
 		}
 	}
 	if t.Failed() {
-		t.Log(strings.Join(p.log, "\n"))
+		t.Log(p.story())
+		t.FailNow()
 	}
 }
 
-// TestEditsInAnyOrder plays random edits, damage, scans, syncs and lost
-// connections. No sync loses a content, and in the end all machines hold the
-// same files.
-func TestEditsInAnyOrder(t *testing.T) {
+func (p *play) lostBeforeAgreed(t *testing.T, m *machine, rel string) bool {
+	t.Helper()
+	row, err := m.store.GetByPath(t.Context(), m.volumeID(t), rel)
+	return err == nil && row.Status == store.StatusMissing && !p.agreed(t, m, rel, "")
+}
+
+// agreed reports whether the machine and the hub agreed on body at rel, or on anything
+// where body is empty.
+func (p *play) agreed(t *testing.T, m *machine, rel, body string) bool {
+	t.Helper()
+	hub, err := m.store.GetNodeByName(t.Context(), "hub")
+	if store.IsNotFound(err) {
+		return false
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	agreed, err := m.store.GetAgreed(t.Context(), store.Peer{NodeID: hub.ID, VolumeID: m.volumeID(t)}, rel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return agreed.Blake3 != nil && (body == "" || blake3Hex(body) == hex.EncodeToString(agreed.Blake3))
+}
+
+// freed has the path and the content of each offloaded file.
+func (m *machine) freed(t *testing.T) map[string]bool {
+	t.Helper()
+	rows, err := m.store.LoadVolumeIndex(t.Context(), m.volumeID(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	freed := map[string]bool{}
+	for rel, row := range rows {
+		if row.Status == store.StatusOffloaded {
+			freed[rel], freed[blake3HexOf(row)] = true, true
+		}
+	}
+	return freed
+}
+
+func blake3HexOf(row store.FileRow) string { return hex.EncodeToString(row.Blake3) }
+
+// TestAnythingInAnyOrder plays random edits, damage, deletions, renames, offloads,
+// restores, older indexes, scans, syncs and lost connections. No sync loses a content
+// or removes a file that nobody deleted, no deleted file comes back, and in the end all
+// machines hold the same files.
+func TestAnythingInAnyOrder(t *testing.T) {
 	for seed := range uint64(playedSeeds) {
 		t.Run(fmt.Sprint("seed ", seed), func(t *testing.T) {
 			t.Parallel()
 			p := newPlay(t, seed)
-			for range 40 {
+			for range 50 {
 				p.step(t)
 			}
 			p.settle(t)
+			p.requireSettled(t, p.hub.visible(t))
+			p.requireADeletionAndItsUndoing(t)
 		})
 	}
 }

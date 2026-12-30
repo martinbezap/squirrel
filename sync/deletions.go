@@ -5,6 +5,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"slices"
 
 	"github.com/mbertschler/squirrel/deletions"
@@ -143,8 +145,16 @@ const (
 	deletionDone
 )
 
+// standsAt reports whether anything is at rel, or can't be ruled out.
+func (f *nodeFetch) standsAt(rel string) bool {
+	_, err := os.Lstat(f.localPath(rel))
+	return !errors.Is(err, fs.ErrNotExist)
+}
+
 // decideDeletion decides for a path at which the machine deleted file. It returns
-// this machine's row, or one with the content last known here.
+// this machine's row, or one with the machine's content where it has none. A machine
+// without the file hears of the deletion as well: one added there later is then put
+// back on purpose.
 func (f *nodeFetch) decideDeletion(file peerFile) (deletionAction, store.FileRow, error) {
 	agreed, err := f.agreedOn(file.rel)
 	if err != nil {
@@ -152,12 +162,11 @@ func (f *nodeFetch) decideDeletion(file peerFile) (deletionAction, store.FileRow
 	}
 	here, err := f.store.GetByPath(f.ctx, f.volID, file.rel)
 	if store.IsNotFound(err) {
-		here.Path = file.rel
-		here.Blake3, err = f.store.GetDeleted(f.ctx, f.volID, file.rel)
-		if here.Blake3 == nil || agreed.Deleted {
-			return deletionLeft, here, err
+		here = store.FileRow{Path: file.rel, Blake3: file.digest}
+		if agreed.Deleted || f.standsAt(file.rel) {
+			return deletionLeft, here, nil
 		}
-		return deletionKnown, here, err
+		return deletionKnown, here, nil
 	}
 	if err != nil {
 		return deletionLeft, here, fmt.Errorf("look up %s: %w", file.rel, err)
@@ -169,7 +178,7 @@ func (f *nodeFetch) decideDeletion(file peerFile) (deletionAction, store.FileRow
 			return deletionKnown, here, nil
 		}
 	case store.StatusMissing:
-		if agreed.Blake3 != nil || same {
+		if agreed.Blake3 != nil || same || !f.standsAt(file.rel) {
 			return deletionHeard, here, nil
 		}
 	default:
