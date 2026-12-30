@@ -214,7 +214,7 @@ index the folder meanwhile.
 ### Bring a deleted file back
 
 ```sh
-squirrel restore pictures cat.jpg --from hub --in-place
+squirrel restore pictures cat.jpg --from hub
 ```
 
 This works on every laptop, also on one that never had the file. The next index run and

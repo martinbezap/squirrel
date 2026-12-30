@@ -56,7 +56,7 @@ func (pr *peerRestore) addDeleted(rep *Report, wanted []peerFile, listed []liste
 	if len(stay) > 0 {
 		rep.Warnings = append(rep.Warnings, fmt.Sprintf("%s has %d deleted file(s) below what you named, such as %s: they stay deleted, "+
 			"as other files are still there. To bring one back, name it, or a folder of which nothing is left, "+
-			"as in `squirrel restore %s %q --from %[1]s --in-place`", rep.Destination, len(stay), firstNames(stay), pr.vol.Name, stay[0]))
+			"as in `squirrel restore %s %q --from %[1]s`", rep.Destination, len(stay), firstNames(stay), pr.vol.Name, stay[0]))
 	}
 	return wanted
 }
