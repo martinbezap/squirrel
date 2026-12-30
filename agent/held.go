@@ -7,11 +7,14 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
+
+	"github.com/zeebo/blake3"
 
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
@@ -84,7 +87,13 @@ func (r *peerSyncRouter) heldAnswers(ctx context.Context, body syncproto.HeldReq
 	if err := r.requireFolder(ctx, v, root.Name()); err != nil {
 		return nil, err
 	}
-	return r.heldByIndex(ctx, v.ID, body.Files, digests, root)
+	check := heldOnDisk
+	if body.Read {
+		check = func(root *os.Root, row store.FileRow) syncproto.HeldAnswer {
+			return r.heldAfterRead(ctx, body.Volume, root, row)
+		}
+	}
+	return r.heldByIndex(ctx, v.ID, body, digests, root, check)
 }
 
 // requireFolder refuses to answer for a volume that has been indexed or scanned
@@ -102,9 +111,12 @@ func (r *peerSyncRouter) requireFolder(ctx context.Context, v store.Volume, dir 
 	return nil
 }
 
-func (r *peerSyncRouter) heldByIndex(ctx context.Context, volumeID int64, files []syncproto.HeldFile, digests [][]byte, root *os.Root) ([]syncproto.HeldAnswer, error) {
-	answers := make([]syncproto.HeldAnswer, len(files))
-	for i, f := range files {
+// diskCheck answers whether the file of an index row is still good on disk.
+type diskCheck func(root *os.Root, row store.FileRow) syncproto.HeldAnswer
+
+func (r *peerSyncRouter) heldByIndex(ctx context.Context, volumeID int64, body syncproto.HeldRequest, digests [][]byte, root *os.Root, check diskCheck) ([]syncproto.HeldAnswer, error) {
+	answers := make([]syncproto.HeldAnswer, len(body.Files))
+	for i, f := range body.Files {
 		row, err := r.srv.store.GetByPath(ctx, volumeID, f.Path)
 		switch {
 		case store.IsNotFound(err):
@@ -121,15 +133,17 @@ func (r *peerSyncRouter) heldByIndex(ctx context.Context, volumeID int64, files 
 		case !bytes.Equal(row.Blake3, digests[i]):
 			answers[i] = notHeld("it has other content at this path")
 		default:
-			answers[i] = heldOnDisk(root, row)
+			answers[i] = check(root, row)
 		}
 		if !answers[i].Held {
-			moved, err := r.heldElsewhere(ctx, volumeID, f.Path, digests[i], root)
+			elsewhere, err := r.heldElsewhere(ctx, volumeID, f.Path, digests[i], root, check)
 			if err != nil {
 				return nil, fmt.Errorf("look for %s elsewhere: %w", f.Path, err)
 			}
-			if moved {
+			if elsewhere.Held {
 				answers[i] = notHeld(syncproto.HeldWhyMoved)
+			} else if body.Read && elsewhere.Why != "" {
+				answers[i] = elsewhere
 			}
 		}
 	}
@@ -137,19 +151,25 @@ func (r *peerSyncRouter) heldByIndex(ctx context.Context, volumeID int64, files 
 }
 
 // heldElsewhere reports whether another path of the volume than except holds the
-// content, as indexed and on disk.
-func (r *peerSyncRouter) heldElsewhere(ctx context.Context, volumeID int64, except string, digest []byte, root *os.Root) (bool, error) {
+// content, as indexed and on disk. Where the index lists some and none is good, Why
+// is about one of them, and else empty.
+func (r *peerSyncRouter) heldElsewhere(ctx context.Context, volumeID int64, except string, digest []byte, root *os.Root, check diskCheck) (syncproto.HeldAnswer, error) {
 	observations, err := r.srv.store.GetByBlake3(ctx, digest)
+	var answer syncproto.HeldAnswer
 	if err != nil {
-		return false, err
+		return answer, err
 	}
 	for _, o := range observations {
 		row := o.File
-		if row.VolumeID == volumeID && row.Path != except && row.Status == store.StatusPresent && heldOnDisk(root, row).Held {
-			return true, nil
+		if row.VolumeID != volumeID || row.Path == except || row.Status != store.StatusPresent {
+			continue
 		}
+		if answer = check(root, row); answer.Held {
+			return answer, nil
+		}
+		answer.Why = row.Path + ": " + answer.Why
 	}
-	return false, nil
+	return answer, nil
 }
 
 func notHeld(why string) syncproto.HeldAnswer {
@@ -173,6 +193,56 @@ func heldOnDisk(root *os.Root, row store.FileRow) syncproto.HeldAnswer {
 		return notHeld("the file on its disk changed since it was indexed")
 	}
 	return syncproto.HeldAnswer{Held: true}
+}
+
+// heldAfterRead is heldOnDisk for a peer that gives up its own copy: a file which
+// that accepts by its size and time is read in full. The log names one that is no
+// good, which the next full index lists as changed.
+func (r *peerSyncRouter) heldAfterRead(ctx context.Context, volume string, root *os.Root, row store.FileRow) syncproto.HeldAnswer {
+	answer := heldOnDisk(root, row)
+	if !answer.Held {
+		return answer
+	}
+	digest, err := readUnchanged(ctx, root, row.Path)
+	switch {
+	case err != nil:
+		answer = notHeld("it can't read the file: " + err.Error())
+	case !bytes.Equal(digest, row.Blake3):
+		answer = notHeld("the file is damaged: its size and time are those of the index, and its content is not")
+	default:
+		return answer
+	}
+	if ctx.Err() == nil {
+		r.srv.cfg.Logger.Warn("sync.held.no_good_copy", "volume", volume, "path", row.Path, "why", answer.Why)
+	}
+	return answer
+}
+
+// readUnchanged is the BLAKE3 of the file at rel. It fails where the file changed
+// while it was read, and stops when ctx ends.
+func readUnchanged(ctx context.Context, root *os.Root, rel string) ([]byte, error) {
+	f, err := root.Open(rel)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	defer context.AfterFunc(ctx, func() { _ = f.Close() })()
+	before, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	h := blake3.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return nil, cmp.Or(ctx.Err(), err)
+	}
+	after, err := root.Lstat(rel)
+	if err != nil {
+		return nil, err
+	}
+	if !os.SameFile(before, after) || before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) {
+		return nil, errors.New("it changed meanwhile")
+	}
+	return h.Sum(nil), nil
 }
 
 // sameContent reports whether abs, described by fi, is a regular file that still
