@@ -12,7 +12,6 @@ import (
 	"github.com/mbertschler/squirrel/deletions"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
-	"github.com/mbertschler/squirrel/volmark"
 )
 
 // DeletionResult is what a sync with a machine told it about files deleted here.
@@ -280,36 +279,6 @@ func (f *nodeFetch) takeAway(file peerFile, want deletionAction) (aside string, 
 // file.
 func (f *nodeFetch) prepare() error {
 	var err error
-	if f.keeper, err = f.store.ReceivesSyncs(f.ctx, f.volID); err != nil {
-		return err
-	}
-	return f.compareLastOffload()
-}
-
-// compareLastOffload forgets what this machine agreed on with every peer where its
-// index doesn't know the last offload of the folder: a copy of the index from before
-// that offload lists files which it removed.
-func (f *nodeFetch) compareLastOffload() error {
-	marker, err := volmark.Read(f.vol.Path)
-	if err != nil || marker.LastOffload == nil {
-		return err
-	}
-	run, err := f.store.GetRun(f.ctx, marker.LastOffload.Run)
-	if err != nil && !store.IsNotFound(err) {
-		return err
-	}
-	if err == nil && run.Kind == store.RunKindOffload && run.StartedAtNs == marker.LastOffload.StartedAtNs {
-		return nil
-	}
-	f.report.Warnings = append(f.report.Warnings, "the index of this machine is older than its last offload: "+
-		"files deleted here since then are not deleted elsewhere")
-	if f.opts.DryRun {
-		f.agreesOnNothing = true
-		return nil
-	}
-	if err := f.store.ForgetSharedState(f.ctx, f.volID); err != nil {
-		return err
-	}
-	marker.LastOffload = nil
-	return volmark.Write(f.vol.Path, *marker)
+	f.keeper, err = f.store.ReceivesSyncs(f.ctx, f.volID)
+	return err
 }

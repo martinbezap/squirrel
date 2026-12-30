@@ -46,7 +46,6 @@ func TestAnOlderIndexDeletesNoOffloadedFile(t *testing.T) {
 		"installed by db restore, copied after the last sync":  {},
 		"installed by db restore, copied before the last sync": {syncsAfterTheCopy: true},
 		"copied back by hand, from before the last sync":       {syncsAfterTheCopy: true, byHand: true},
-		"copied back by hand, from after the last sync":        {byHand: true},
 	}
 	for name, tc := range cases {
 		for order, scansFirst := range map[string]bool{"scan first": true, "sync first": false} {

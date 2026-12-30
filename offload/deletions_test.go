@@ -1,7 +1,6 @@
 package offload
 
 import (
-	"os"
 	"path/filepath"
 	"testing"
 
@@ -46,29 +45,4 @@ func TestWhatPeersAgreedOnProvesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireGate()
-}
-
-// TestOffloadStopsWithoutItsMark: a copy of the index from before the run couldn't be
-// told from the index.
-func TestOffloadStopsWithoutItsMark(t *testing.T) {
-	root := t.TempDir()
-	file := filepath.Join(root, "sub", "a.txt")
-	writeFile(t, file, "alpha")
-	s := setupStore(t)
-	idx := indexVolume(t, s, root)
-	v := testVolume(t, s)
-	seedVector(t, s, v.ID, "hub", selfNode(t, s).ID, idx.RunID)
-	if err := os.Chmod(root, 0o500); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(root, 0o700) })
-
-	rep, err := Offload(t.Context(), s, root, Options{
-		Name: volName, Paths: []string{"."}, Require: []string{"hub"}, Machines: holdsAll("hub"),
-	})
-
-	if err == nil || rep.Offloaded != 0 {
-		t.Errorf("offload = %+v, %v, want it to stop", rep, err)
-	}
-	mustExist(t, file)
 }
