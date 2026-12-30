@@ -575,6 +575,9 @@ type RestoreOptions struct {
 	// Paths, when set, brings back only these volume-relative files and
 	// folders, by the rules of package pathselect.
 	Paths []string
+	// SyncNodes are the machines the folder syncs to. A restore from a machine
+	// tells them of each deleted file it brings back.
+	SyncNodes []*config.Node
 }
 
 // Restore brings a volume back to the local filesystem, recording a

@@ -37,8 +37,9 @@ restore replaces there is kept in the folder, under
 except:
 
 - A deleted file comes back when you name the file itself, also after an index
-  run recorded it as `missing` or a sync passed the deletion on. The machine must have
-  had the file. Naming its folder leaves it out.
+  run recorded it as `missing` or a sync passed the deletion on. From a destination,
+  this machine must have had the file, and naming its folder leaves it out. From the
+  hub, [more comes back](#deleted-files-from-a-machine).
 - A path with no file to restore fails the restore before it writes any file.
 - A missing or empty folder without a marker isn't started for named paths, since
   `squirrel index` would then record all other files as deleted. `--dry-run`
@@ -119,6 +120,25 @@ disk has them, run `squirrel index <folder>` there first.
 
 Both machines need a version of squirrel that knows this. Every machine with a
 token can list and read every folder of the machine it has the token for.
+
+### Deleted files from a machine
+
+A named path also brings back what was [deleted](/squirrel/guides/peer-sync/#deleted-files)
+and is in that machine's history, whether or not this machine ever had it:
+
+- a deleted file, or
+- every deleted file below a folder of which the other machine has no file left.
+
+A named folder that still has files there keeps its deleted files away. A warning counts
+them and names a few; name a file, or a folder below of which nothing is left, to bring it
+back. A restore without a path, or of `.`, brings back no deleted file.
+
+In the folder itself, a file restored this way counts as put back on purpose: the next
+index run and sync send it, and every machine gets it again. With `--to` you get a copy,
+and the file stays deleted. When the other machine's copy is damaged or gone, the file is
+named as failed and nothing is written at its path. When this machine's index, or the
+other one's, is older than their last sync, the restore writes nothing and asks you to
+sync first.
 
 ## A missing or empty folder
 

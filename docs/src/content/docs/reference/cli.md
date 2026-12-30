@@ -843,7 +843,13 @@ the folder to that machine, the machine's version of a path is also taken where 
 came with a sync that the copy lost, unless an index run has since recorded other
 content there. A file recorded as `missing` is taken only while it is still gone
 from the volume's folder, also with `--to`, in content the index has never seen,
-from a sync made after the index first saw the version it records. A restore into the volume's folder is refused while an
+from a sync made after the index first saw the version it records.
+
+From a machine, a named path also brings back
+[files deleted there](/squirrel/guides/restore/#deleted-files-from-a-machine): a deleted
+file, or a folder of which that machine has no file left.
+
+A restore into the volume's folder is refused while an
 [`offload`](#squirrel-offload) or another restore works in it. It moves each file
 that it overwrites to `.squirrel-restore-history/run-<id>/`, and its report says
 how many. A `--to` that leads to that folder, also through a link, counts as the

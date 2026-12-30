@@ -158,9 +158,6 @@ index the folder meanwhile.
 
 - **An edit is stronger than a deletion.** When one laptop edits a file that another one
   deletes, the edit stays, or comes back, on all machines.
-- **To put a file back**, use the Trash, or `squirrel restore pictures cat.jpg --from hub
-  --in-place` on [a machine that had it](/squirrel/guides/restore/). The next sync brings
-  it to the others.
 - **Offloading isn't deleting.** [`offload`](/squirrel/guides/offloading/) frees one
   machine. The file stays on the others.
 - **A hub never deletes by itself.** A file you delete by hand on a machine that others
@@ -169,6 +166,19 @@ index the folder meanwhile.
   backup. The hub's next backup also gets
   [its history](/squirrel/reference/on-disk-layout/#the-history-goes-to-the-backups), so
   it has a file that was added and deleted between two backups.
+
+### Bring a deleted file back
+
+```sh
+squirrel restore pictures cat.jpg --from hub --in-place
+```
+
+This works on every laptop, also on one that never had the file. The next index run and
+sync bring the file to your other machines, and none deletes it again. Name a folder that
+you deleted to get all of it back. A folder that still has files on the hub keeps its
+deleted ones away: the report counts them, and you name each one you want. The hub's
+`.squirrel-history` has the names. The
+[restore guide](/squirrel/guides/restore/#deleted-files-from-a-machine) has the rest.
 
 ### Many deletions wait for you
 

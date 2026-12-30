@@ -1,7 +1,6 @@
 # Sync in both directions
 
-Status: steps 1 to 3 of section 10 are built, with the documentation of each. Of
-step 4, a machine restores a deleted file that it had itself. This
+Status: steps 1 to 4 of section 10 are built, with the documentation of each. This
 document is what the build follows.
 
 Several machines edit the same folder and sync through a hub. Each machine gets
@@ -132,7 +131,8 @@ machine had this content there. Every machine has the table.
   back on purpose, and every peer has to hear that.
 - The hub treats a path as deleted only while it has the mark's content
   somewhere in the folder (`store.ListPresentByContent`). Otherwise the path
-  counts as never known.
+  counts as never known. A restore is told of every mark, so that it can say
+  that the content is gone (section 8).
 
 Why nothing existing serves. `missing` means "this machine's scan found the
 file gone". On a keeper that is a loss, and it must not spread. A path whose
@@ -195,7 +195,8 @@ the last checks of a version inside a session go away in step 2.
 | Message | Field | Step | Meaning |
 | --- | --- | --- | --- |
 | `FilesRequest` | `protocol_version` | 1 | See above. |
-| `FilesRequest` | `folders: [{path, known}]` | 1 | Folders to describe, at most 1,000 in a request. `known` is the asker's hash of the folder. Without `folders` the answer is today's, which `restore` uses. |
+| `FilesRequest` | `folders: [{path, known}]` | 1 | Folders to describe, at most 1,000 in a request. `known` is the asker's hash of the folder. Without `folders` the answer lists the whole volume, which `restore` uses. |
+| `FilesResponse` without `folders` | `deleted`, `last_received_run`, `last_sent_run` | 4 | Every mark of the volume, each with the size and time of its row, and the numbers of 2.4. |
 | `FilesResponse` | `folders: [FolderDigest]` | 1 | One per asked folder, in order: both hashes and the child folders, as `folderDigest` returns them. `files` then holds the hub's present files directly in those asked folders whose shallow hash differs from `known`. |
 | `PlanResponse` | disposition `behind` | 1 | 3.1. No upload. |
 | `FilesResponse` | `last_sent_run`, `last_received_run` | 2 | 2.4. |
@@ -574,21 +575,29 @@ with the token it already uses to push. These are the two calls
 section 10 says exactly how.
 
 **Restoring a deleted file.** `squirrel restore` with the path named finds
-the content in the machine's own mark. `squirrel restore --from <machine>`
-also finds it in the `deleted` list of that machine. The bytes come by content
-from `/v1/sync/fetch`, which reads the hub's history, or from any destination
-that has the content. Restore sets every agreement of the path to deleted, so
-the next push puts the file back on the hub and every machine takes it.
+the content in the machine's own mark (`namedAndGone`), from the hub and from any
+destination. `squirrel restore --from <machine>` also finds it in the `deleted`
+list of that machine, so a machine that never had the file gets it too
+(`addDeleted`). The bytes come by content from `/v1/sync/fetch`, which reads the
+hub's history. A copy there that is damaged or gone fails the file.
 
-Built with step 3: naming the path on a machine that had the file. Its mark, and the
-row of that version, have all that a restore needs (`namedAndGone`), from the hub and
-from any destination. The scan after it lists the file and ends the mark, which sets the
-agreements (2.3). A machine that never had the file still needs the hub's list.
+- A named path takes the deleted files at and below it where the machine asked
+  lists no present file at or below it: a deleted file, or a folder that is gone
+  as a whole. A `.DS_Store` counts for nothing. In any other folder they stay
+  deleted, and the report counts them. So a restore of a folder after a disk
+  failure brings back nothing that was ever deleted from it. A restore without a
+  path, or of `.`, takes none.
+- A machine that never had the file has no mark that a file at the path would end
+  (2.3). So before the restore places such a file, it sets the agreement of the
+  path to deleted, for the machine asked and for each that the folder syncs to.
+  The next fetch then leaves the file, and the push puts it back. A restore with
+  `--to` or `--dry-run` writes nothing.
+- A sync forgets those agreements when an index went back (2.4). So the restore
+  refuses the deleted files, and with them the whole run, where the numbers in the
+  answer say so: the machine has to sync first.
 
-A deleted file is restored only when its path is named, as a missing file is
-today (`rowsToRestore`). A restore of a whole folder leaves deleted files
-deleted. Earlier versions of an edited file are not covered: they are in the
-hub's `.squirrel-history` and in its backups (section 12, number 3).
+Earlier versions of an edited file are not covered: they are in the hub's
+`.squirrel-history` and in its backups (section 12, number 3).
 
 ## 9. What goes away
 
@@ -773,10 +782,9 @@ that the hub has.
 
 ### Step 4: restore from the hub's history
 
-Built: a machine that had the deleted file (section 8). Left: one that never had it,
-from the hub's `deleted` list. `sync/restore_peer.go` (about 60), tests (about 80).
-Scenario: restore the deleted `cat.jpg` on one machine, sync both: both have
-it again.
+A machine that had the deleted file restores it by its own mark, one that never had
+it from the hub's `deleted` list (section 8). Scenario: restore the deleted
+`cat.jpg` on one machine, sync both: both have it again.
 
 ### Step 5: documentation
 
@@ -917,6 +925,11 @@ Known limits:
   as offloaded, and `restore` brings it back from the hub's history. A new path with the same content is named in every report and
   not fetched.
 - A machine that once received a push is a keeper for good.
+- A folder that is gone from the hub comes back by its name. One that is only
+  deleted on a laptop whose sync has not run yet is still on the hub: name each
+  file, or sync first and then name the folder.
+- From a destination, a deleted file comes back only to a machine that had it, and
+  only by its own name.
 
 ## 14. Left out
 

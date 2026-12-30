@@ -54,6 +54,19 @@ func (s *Store) ListDeletedInFolder(ctx context.Context, volumeID int64, folder 
 	return files, nil
 }
 
+// ListDeletedInVolume lists every file of the volume which was deleted on purpose,
+// each as the row it had, also one whose content the volume has lost since.
+func (s *Store) ListDeletedInVolume(ctx context.Context, volumeID int64) ([]FileRow, error) {
+	files, err := queryRows(ctx, s.db, `
+		SELECT `+fileSelectColumns+` FROM `+fileFromJoin+`
+		JOIN deleted_paths d ON d.volume_id = fo.volume_id AND d.path = `+pathFromFolderAndName+` AND d.blake3 = c.blake3
+		WHERE fo.volume_id = ? ORDER BY d.path`, scanFileRow, volumeID)
+	if err != nil {
+		return nil, fmt.Errorf("list the deleted files: %w", err)
+	}
+	return files, nil
+}
+
 // MarkDeleted records that the file at path, which run runID has taken out of the
 // live set, was deleted on purpose.
 func (s *Store) MarkDeleted(ctx context.Context, volumeID, runID int64, file AgreedFile) error {
