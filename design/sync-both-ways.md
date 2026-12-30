@@ -1204,9 +1204,9 @@ without the second sentence. The index records each edit and each missing file
 at once, without a connection, and moves no file. The agent's index runs name no
 file.
 
-**The sync report** says for a file that came back: "1 file was missing here
-and came back: cat.jpg. pictures is an archive on nas." For a conflict of an
-archived path: "conflict cat.jpg: the version on nas keeps the name, and this
+**The sync report** lists a file that came back as fetched. A line of its own,
+"1 file was missing here and came back: cat.jpg. pictures is an archive on
+nas.", is not built. For a conflict of an archived path: "conflict cat.jpg: the version on nas keeps the name, and this
 one is kept beside it", the name of this one, and the `squirrel replace`
 command that gives it the archived name.
 
