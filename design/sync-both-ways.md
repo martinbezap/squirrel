@@ -1,8 +1,7 @@
 # Sync in both directions
 
-Status: built, with its documentation. Of section 15.8, pieces 1 to 4 are built,
-and of piece 6 the lines of `index` and the report of a conflict. Code and other
-documents refer to sections by number, so the numbers 9, 10 and 12 stay unused.
+Status: built, with its documentation. Code and other documents refer to sections
+by number, so the numbers 9, 10 and 12 stay unused.
 
 Several machines edit the same folder and sync through a hub. Each machine gets
 every file, every edit and every deletion. No version is lost. `offload` stays
