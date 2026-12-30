@@ -51,6 +51,8 @@ type SyncRunReport struct {
 	Deleted int
 
 	Incomplete string
+	// LossWarning says which files a scan of the sync found lost.
+	LossWarning string
 }
 
 // VerifyRunner is the function shape the scheduler delegates one

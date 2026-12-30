@@ -155,6 +155,9 @@ type Report struct {
 	// .squirrel-history directory" so the user knows that content was
 	// silently filtered from the upload.
 	Warnings []string
+	// LossWarning is index.Report.LossWarning of the scan which lists the fetched
+	// files.
+	LossWarning string
 	// Fingerprints counts the fingerprints recorded for the objects and
 	// packs this run landed, which later `squirrel verify` passes compare
 	// against. Zero for other layouts; artifacts that landed without one

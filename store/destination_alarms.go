@@ -11,9 +11,8 @@ import (
 // AlarmKindVerifyMismatch is the destination_alarms.kind for a standing
 // alarm raised when `squirrel verify` finds a recorded object, pack or
 // mirror copy gone or changed, or a key lacking (#157, F30), and when a push
-// finds a copy lost that it can't write again. It is
-// the only alarm kind today; the column is free text so a future standing
-// condition can share the table without a migration.
+// finds a copy lost that it can't write again. The column is free text, so a
+// standing condition of another kind shares the table without a migration.
 const AlarmKindVerifyMismatch = "verify-mismatch"
 
 // AlarmKindVerifyMismatchBeforeReset marks a verify-mismatch alarm that was
@@ -123,7 +122,7 @@ func (s *Store) HasWithdrawnUploads(ctx context.Context, destination string) (bo
 
 // ClearDestinationAlarm clears the active alarm on destination after a clean
 // verify pass, runID, and appends an 'alarm-clear' runs_audit entry against it.
-// It leaves the alarm of before a reset, and the alarm while
+// It leaves the alarm of before a reset, that of lost files, and the alarm while
 // HasWithdrawnUploads, while no finished verify reported a lost mirror copy, or
 // while a machine of that name has an unacknowledged loss of a freed file, each
 // judged in the statement that clears. Returns whether it cleared an alarm.
@@ -138,10 +137,10 @@ func (s *Store) ClearDestinationAlarm(ctx context.Context, destination string, r
 	defer func() { _ = tx.Rollback() }()
 
 	res, err := tx.ExecContext(ctx,
-		`DELETE FROM destination_alarms WHERE destination = ?1 AND kind <> ?2 AND NOT `+withdrawnUploads+`
+		`DELETE FROM destination_alarms WHERE destination = ?1 AND kind NOT IN (?2, ?3) AND NOT `+withdrawnUploads+`
 		AND NOT EXISTS (SELECT 1 FROM remote_paths rp WHERE `+unshownLostFilter+`)
 		AND NOT EXISTS (SELECT 1 FROM freed_losses WHERE `+openFreedLosses+`)`,
-		destination, AlarmKindVerifyMismatchBeforeReset)
+		destination, AlarmKindVerifyMismatchBeforeReset, AlarmKindFilesLost)
 	if err != nil {
 		return false, fmt.Errorf("clear alarm %q: %w", destination, err)
 	}

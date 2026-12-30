@@ -91,6 +91,9 @@ func runIndex(cmd *cobra.Command, volumeName string, progress bool, opts index.O
 	// three anonymous count lines (friction F11a).
 	fmt.Fprintf(cmd.OutOrStdout(), "%s%s: added=%d modified=%d unchanged=%d missing=%d errors=%d\n",
 		prefix, vol.Name, rep.Added, rep.Modified, rep.Unchanged, rep.Missing, rep.Errors)
+	if warning := rep.LossWarning(vol.Name); warning != "" {
+		fmt.Fprintln(cmd.ErrOrStderr(), "warning:", warning)
+	}
 	printIndexAdvisories(cmd, vol, rep, priorNs, hadPrior)
 	if rep.Errors > 0 {
 		return fmt.Errorf("encountered %d error(s) during walk", rep.Errors)
