@@ -149,9 +149,10 @@ file with its next sync. A renamed or moved file is deleted at its old name and 
 at the new one. A folder that this leaves empty goes too, unless anything is in it, also a
 hidden file.
 
-Before a machine removes a file, the hub has to answer that it has the content, and the
-machine reads its file once more. If the hub can't tell, or the file is another version,
-the file stays.
+Before a machine removes a file, the hub has to read its own copy in full and find it
+good, and the machine reads its file once more. If the hub has
+[no good copy](#a-damaged-copy-on-the-hub), or the file here is another version, the file
+stays.
 
 - **An edit is stronger than a deletion.** When one laptop edits a file that another one
   deletes, the edit stays, or comes back, on all machines.
@@ -184,6 +185,26 @@ squirrel sync pictures --confirm-deletions
 A whole folder that is missing or empty is [no deletion](/squirrel/guides/restore/#a-missing-or-empty-folder):
 Squirrel refuses to index it.
 
+### A damaged copy on the hub
+
+When the hub's copy of a deleted file is damaged or can't be read, each machine that still
+has the file keeps it. The report says that it `stays here`, and why. All other files
+sync, and the next sync tries again.
+
+Then run a full index on the hub:
+
+```sh
+squirrel index pictures
+```
+
+If the copy is damaged, the hub no longer counts the file as deleted. The next sync of a
+machine that kept it sends it to the hub, and it comes back on every machine. Delete it
+once more if you don't want it: the hub's history then has a good copy. The damaged one
+stays in the history too.
+
+If the hub can't read the copy, the index run says so and changes nothing. Make the file
+readable, and the next sync removes the file here.
+
 ### What to know
 
 - A card or disk mounted inside the folder, with 20 files or fewer, counts as deleted when
@@ -194,10 +215,6 @@ Squirrel refuses to index it.
   deletion yet, it is removed there too. The hub's history has it.
 - A folder that became a file stays a folder on the other machines until you move it away
   there.
-- The hub tells by size and time whether it still has a file. When its disk damaged the
-  file and both stayed the same, a laptop can remove the last good copy.
-  [Reading every file on a schedule](/squirrel/guides/indexing/#reading-every-file-on-a-schedule)
-  on the hub finds such damage.
 
 ## How the bytes travel
 

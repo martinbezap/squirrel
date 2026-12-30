@@ -28,6 +28,13 @@ type DeletionResult struct {
 	// Outdated names the files here which the machine knows as deleted. The next sync
 	// removes them.
 	Outdated []string
+	// Staying names the files here which the machine knows as deleted and which this
+	// sync did not remove, and why.
+	Staying []FailedFile
+}
+
+func (r DeletionResult) stays(rel string) bool {
+	return slices.ContainsFunc(r.Staying, func(f FailedFile) bool { return f.Object == rel })
 }
 
 // WhyWaiting says how many deletions of the volume wait, why, and what to do.
@@ -205,6 +212,18 @@ func (f *nodeFetch) sortOutDeleted(e syncproto.DeletedFile) error {
 }
 
 var errNotAsListed = errors.New("the file here was moved or deleted since the last index run")
+
+// removeOrKeep removes a file which was deleted on another machine, or puts on the
+// report why it stays.
+func (f *nodeFetch) removeOrKeep(file peerFile) error {
+	err := f.removeDeleted(file)
+	var stays staysError
+	if errors.As(err, &stays) {
+		f.report.Deletions.Staying = append(f.report.Deletions.Staying, FailedFile{Object: file.rel, Message: stays.Error()})
+		return nil
+	}
+	return err
+}
 
 // removeDeleted removes a file which was deleted on another machine, once this one
 // has seen that the bytes are those of the version it knows and that the other

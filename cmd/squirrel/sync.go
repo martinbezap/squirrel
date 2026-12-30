@@ -263,6 +263,9 @@ func printDeletions(w io.Writer, rep sync.Report) {
 	}
 	named(d.Kept, "  not deleted on %[2]s: %[1]s, where it is another version or can't be kept", rep.Destination)
 	named(d.Outdated, "  %s was deleted on another machine, and the next sync removes it here")
+	for _, f := range d.Staying[:min(len(d.Staying), maxFetchLines)] {
+		fmt.Fprintf(w, "  %s was deleted on another machine and stays here: %s\n", f.Object, f.Message)
+	}
 	if len(d.Waiting) > 0 {
 		fmt.Fprintf(w, "  %s\n", d.WhyWaiting(rep.Volume))
 	}

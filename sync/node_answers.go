@@ -51,6 +51,7 @@ func (d *nodeSyncDriver) takeAnswers(plan syncproto.PlanResponse) error {
 			continue
 		case a.Disposition == syncproto.DispositionBehind:
 			d.report.NodeBehind = append(d.report.NodeBehind, a.Path)
+		case a.Disposition == syncproto.DispositionDeleted && d.report.Deletions.stays(a.Path):
 		case a.Disposition == syncproto.DispositionDeleted:
 			d.report.Deletions.Outdated = append(d.report.Deletions.Outdated, a.Path)
 		case a.Disposition != syncproto.DispositionAlreadyCorrect && a.Disposition != syncproto.DispositionCopyFromExisting:

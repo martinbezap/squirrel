@@ -440,8 +440,8 @@ func TestADeletionLeavesWhatNoScanHasSeen(t *testing.T) {
 
 			rep := desktop.sync(t, Options{})
 
-			if len(rep.Fetch.Left) != 1 || len(rep.Fetch.Removed) != 1 {
-				t.Errorf("left %+v, removed %q, want one each", rep.Fetch.Left, rep.Fetch.Removed)
+			if len(rep.Deletions.Staying) != 1 || len(rep.Fetch.Removed) != 1 {
+				t.Errorf("staying %+v, removed %q, want one each", rep.Deletions.Staying, rep.Fetch.Removed)
 			}
 			f.settled(t, c.want, desktop, laptop)
 		})

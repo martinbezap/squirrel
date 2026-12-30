@@ -51,8 +51,8 @@ type FetchResult struct {
 
 // WhyPartial says what keeps a sync with a machine from counting as complete
 // although every upload arrived: a fetch that failed, old copies the machine has
-// newer versions of or deleted, or files edited on both. Deletions that wait are
-// named too. It is empty where there is none of these.
+// newer versions of or deleted, or files edited on both. Deletions that wait and
+// deleted files that stay here are named too. It is empty where there is none of these.
 func (r Report) WhyPartial() string {
 	var why []string
 	if failed := r.Fetch.Failed; len(failed) > 0 {
@@ -66,6 +66,9 @@ func (r Report) WhyPartial() string {
 	}
 	if n := len(r.Deletions.Outdated); n > 0 {
 		why = append(why, fmt.Sprintf("%d file(s) were deleted on another machine, such as %s: the next sync removes them", n, firstNames(r.Deletions.Outdated)))
+	}
+	if stay := r.Deletions.Staying; len(stay) > 0 {
+		why = append(why, fmt.Sprintf("%d file(s) were deleted on another machine and stay here, such as %s: %s", len(stay), stay[0].Object, stay[0].Message))
 	}
 	if len(r.Deletions.Waiting) > 0 {
 		why = append(why, r.Deletions.WhyWaiting(r.Volume))
@@ -175,7 +178,7 @@ func (f *nodeFetch) run() error {
 		}
 		defer func() { _ = lock.Close() }()
 	}
-	err := f.bringAll(f.remove, f.removeDeleted)
+	err := f.bringAll(f.remove, f.removeOrKeep)
 	if err == nil {
 		err = f.bringAll(f.replace, f.bringLater)
 	}
