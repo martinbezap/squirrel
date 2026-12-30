@@ -135,7 +135,7 @@ func printChanges(cmd *cobra.Command, s *store.Store, vol *config.Volume) error 
 		}
 		fmt.Fprintf(cmd.OutOrStdout(), "%s: %s.%s\n", label, names, then)
 	}
-	line("Edited", changes.Edited, " The next sync brings the originals back and keeps your versions beside them.")
+	line("Edited", changes.Edited, " The next sync brings the originals back and keeps your versions beside them. `squirrel replace` then makes one the archived version.")
 	line("Missing", changes.Missing, fmt.Sprintf(" The next sync brings them back. To delete them for good, run `squirrel delete %s <file>`.", vol.Name))
 	return nil
 }

@@ -141,6 +141,6 @@ func TestIndexNamesWhatAnArchiveBringsBack(t *testing.T) {
 
 	requireSays(t, squirrel("index", "pics"),
 		"Edited: trip/000.jpg, trip/001.jpg,",
-		"trip/019.jpg and 2 more. The next sync brings the originals back and keeps your versions beside them.\n",
+		"trip/019.jpg and 2 more. The next sync brings the originals back and keeps your versions beside them. `squirrel replace` then makes one the archived version.\n",
 		"Missing: trip/022.jpg. The next sync brings them back. To delete them for good, run `squirrel delete pics <file>`.\n")
 }

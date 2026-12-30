@@ -1309,15 +1309,44 @@ marks. The command works in a mutable folder too.
 
 ### 15.4 A new version of an archived file
 
-It takes three steps and no command of its own:
+`squirrel replace <volume> <path>... [--yes]`, on a machine that syncs to a
+hub, puts an edited version, one with the label of a conflict, at the name of
+its original. A path names the edited version, the original where one version
+lies beside it, or a folder. `sync.PairToReplace` pairs them by the names in the
+index, and more than one file is only listed without `--yes`. `sync.Replace`
+then works on this machine alone, as one `audit` run with a `delete` audit
+entry, under the folder lock. Right before each swap it checks that both files
+are as the index says, that neither is a database in use, and that every hub
+agreed on the original as it is here, so the content that leaves the name is one
+the hub has.
 
-1. `squirrel delete pictures cat.jpg`. The hub keeps the original in its
-   history.
-2. Rename the new version to `cat.jpg`.
-3. `squirrel index pictures`, then `squirrel sync pictures`.
+1. It records the original as deleted with every hub.
+2. The original moves to `.squirrel-history/run-<id>/`.
+3. The edited version takes its name, replacing nothing.
 
-The file at the name is one put back at a marked path (2.3), so its entry says
-`agreed_deleted`, and the hub takes it.
+One index run and one plain sync carry that on. The entry at the name says
+`agreed_deleted`, so the hub takes the content and keeps its original in its
+history, and the old name goes away as moved. The machine uploads the content:
+the hub copies from another name only to a path where it has no file.
+
+A killed command leaves its run `running`, which holds up index runs and syncs
+of the volume until `squirrel runs fail` or the agent's next start. Then:
+
+- Killed after step 1, the next sync agrees on the unchanged file again. An edit
+  of it before that sync replaces the original on the hub, which keeps it in its
+  history.
+- Killed after step 2, an archive brings the original back. A mutable folder
+  sends the deletion.
+- Killed after step 3, an index run and a sync finish. A sync without the index
+  run agrees on the original again, and in an archive the one after the next
+  index run keeps the edited version beside it.
+
+Where two machines replace one original, the hub keeps the first, and the second
+is a conflict, which puts its version beside the name again.
+
+A new version which is no conflict copy takes three steps: `squirrel delete`,
+rename it to the name, then an index run and a sync. The file at the name is one
+put back at a marked path (2.3), so its entry says `agreed_deleted` as well.
 
 ### 15.5 What the user sees
 
@@ -1326,7 +1355,8 @@ archived path which a hub agreed on, the first 20 of each and the number of the
 rest:
 
 - "Edited: cat.jpg, dog.jpg. The next sync brings the originals back and keeps
-  your versions beside them."
+  your versions beside them. `squirrel replace` then makes one the archived
+  version."
 - "Missing: bird.jpg. The next sync brings them back. To delete them for good,
   run `squirrel delete pictures <file>`."
 
@@ -1344,7 +1374,8 @@ file.
 **The sync report** says for a file that came back: "1 file was missing here
 and came back: cat.jpg. pictures is an archive on nas." For a conflict of an
 archived path: "conflict cat.jpg: the version on nas keeps the name, and this
-one is kept beside it", and the name of this one.
+one is kept beside it", the name of this one, and the `squirrel replace`
+command that gives it the archived name.
 
 **`status`** asks `deletions.Find` with the stored setting, so it names no
 deletion that an archive won't send. It gets no line of its own.

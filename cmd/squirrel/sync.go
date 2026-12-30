@@ -248,6 +248,7 @@ func printVersions(w io.Writer, rep sync.Report) {
 			fmt.Fprintf(w, "    this machine's version would become %s\n", c.KeptAs)
 		case c.Renamed && c.Archived:
 			fmt.Fprintf(w, "    this machine's version is now %s\n", c.KeptAs)
+			fmt.Fprintf(w, "    to make it the archived one: squirrel replace %s %s\n", rep.Volume, shellWord(c.KeptAs))
 		case c.Renamed:
 			fmt.Fprintf(w, "    this machine's version is now %s, and the next sync brings the other one\n", c.KeptAs)
 		default:

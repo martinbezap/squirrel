@@ -301,10 +301,34 @@ index the folder meanwhile.
 
 ### A new version of a file in an archive
 
-To put a new version at the name of an archived file, delete the old one with
+An edit of an archived file is [kept beside the original](#an-edit-in-an-archive). To give
+your version the name, run this on a laptop:
+
+```sh
+squirrel replace pictures "cat (edited on laptop, 29 December).jpg"
+```
+
+[`squirrel replace`](/squirrel/reference/cli/#squirrel-replace) moves the original to the
+history, renames your version and syncs, which uploads the file once more. It takes
+`cat.jpg` too, or a folder, and lists more than one file before `--yes` replaces them.
+
+A command that was killed leaves its run `running`, and the volume's index runs and syncs
+wait until you end it with `squirrel runs fail <id>`, or until the agent starts again:
+
+- Then run `squirrel index pictures` before `squirrel sync pictures`. In an archive a sync
+  without the index run can undo the replacement: the original gets its name back, and your
+  version lies beside it again.
+- Killed between moving the original away and renaming your version, the next sync brings
+  the original back, and you run the command again. In a mutable folder the original stays
+  away on every machine, in the history, and your version keeps its name.
+- Killed before anything moved, run the command again. An edit of the original before the
+  next sync replaces it on the hub instead of being kept beside it, and the old version is
+  in the hub's history.
+
+A new version from somewhere else replaces an archived file in three steps: run
 `squirrel delete pictures cat.jpg`, rename the new file to `cat.jpg`, then run
-`squirrel index pictures` and `squirrel sync pictures`. The hub keeps the old
-version in its history.
+`squirrel index pictures` and `squirrel sync pictures`. The hub keeps the old version in
+its history.
 
 ### Bring a deleted file back
 

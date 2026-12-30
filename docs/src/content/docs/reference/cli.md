@@ -827,6 +827,47 @@ pictures → nas  status=success transferred=0 already_correct=2 errors=0 bytes=
 
 ---
 
+## squirrel replace
+
+**Make an edited version of a file the one under the file's name, on every machine.**
+
+```
+squirrel replace <volume> <path>...
+```
+
+An [edit in an archive](/squirrel/guides/peer-sync/#an-edit-in-an-archive) is kept beside
+the original, as `cat (edited on laptop, 29 December).jpg`. This command gives such a
+version the name `cat.jpg`. Run it on a machine that syncs the volume to a hub. A path
+names the edited version, the original where exactly one edited version lies beside it, or
+a folder with every such pair below it. An original with several edited versions is left
+until you name one.
+
+One file is replaced right away. More than one is only listed, until `--yes`. The list
+goes by the names alone, and each file is checked right before it is replaced.
+
+For each file the original moves to `.squirrel-history/run-<id>/` on this machine, and the
+edited version takes its name. The command then indexes the volume and syncs it: the file
+is uploaded once more under its name, the hub keeps the original in its history, and every
+other machine gets the new version with its next sync. Without a connection the command
+does its part here and ends with an error that says what carries it on.
+
+A file stays as it is, with the reason, when either of the two has changed since the last
+index run, is offloaded or missing here, or is a database that a program has open, and when
+the hub doesn't have the original as it is here. The command then exits non-zero. On the
+hub it refuses.
+
+```
+$ squirrel replace pictures cat.jpg
+cat (edited on laptop, 29 December).jpg takes the place of cat.jpg
+pictures → nas  status=success transferred=1 already_correct=0 errors=0 bytes=48210 run=41
+```
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--yes` | `false` | Replace more than one file. |
+
+---
+
 ## squirrel query
 
 **Look up the index by hash, path, or list duplicates/missing.**
