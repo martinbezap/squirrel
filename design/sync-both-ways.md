@@ -1,6 +1,7 @@
 # Sync in both directions
 
-Status: design, not built. This document is what the build follows.
+Status: step 1 of section 10 is built, the other steps are not. This document
+is what the build follows.
 
 Several machines edit the same folder and sync through a hub. Each machine gets
 every file, every edit and every deletion. No version is lost. `offload` stays
