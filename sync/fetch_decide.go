@@ -33,7 +33,7 @@ func (f *nodeFetch) decide(file peerFile) (fetchAction, store.FileRow, error) {
 	if live < 0 {
 		return fetchNew, store.FileRow{}, nil
 	}
-	agreed, err := f.agreedOn(file.rel)
+	agreed, err := f.store.GetAgreed(f.ctx, f.peer(), file.rel)
 	return decideListed(rows[live], rows, agreed, file), rows[live], err
 }
 

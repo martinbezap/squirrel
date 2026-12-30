@@ -27,13 +27,6 @@ func (d *nodeSyncDriver) peer() store.Peer {
 	return store.Peer{NodeID: d.peerNodeID, VolumeID: d.volID}
 }
 
-func (d *nodeSyncDriver) agreedOn(rel string) ([]byte, error) {
-	if d.agreesOnNothing {
-		return nil, nil
-	}
-	return d.store.GetAgreed(d.ctx, d.peer(), rel)
-}
-
 // takeAnswers reads the receiver's plan into the report. It records as agreed
 // what both machines have now, and the old copies, whose later version the next
 // fetch then brings.

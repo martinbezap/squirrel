@@ -452,7 +452,6 @@ func (r *peerSyncRouter) finishBegin(ctx context.Context, body syncproto.BeginRe
 		ReceiverRunID:    runID,
 		ReceiverNodeName: self.Name,
 		PendingWarnings:  warnings,
-		ProtocolVersion:  syncproto.ProtocolVersion,
 	}, http.StatusOK, nil
 }
 

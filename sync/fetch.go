@@ -266,7 +266,6 @@ func (f *nodeFetch) compareIndexes(resp syncproto.FilesResponse) error {
 	f.report.Warnings = append(f.report.Warnings, fmt.Sprintf("the index of this machine or of %s is older than their last sync: "+
 		"a file which differs on the two is kept twice", f.node.Name))
 	if f.opts.DryRun {
-		f.agreesOnNothing = true
 		return nil
 	}
 	return f.store.ForgetAgreed(f.ctx, f.peer())

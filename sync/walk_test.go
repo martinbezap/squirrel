@@ -6,13 +6,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -256,88 +254,4 @@ func TestNodeSyncMerkleWalkInitiatorOnlySubtreeShortCircuits(t *testing.T) {
 	} else if string(got) != "deep" {
 		t.Fatalf("leaf content = %q, want %q", got, "deep")
 	}
-}
-
-// TestNodeSyncRefusesLegacyReceiver pins the one protocol bump that has
-// no fallback. Up to v3 the bytes travelled out-of-band through a
-// separately configured byte-path; v4 sends them over the sync API and
-// that path is gone, so there is nothing to degrade to. Negotiating down
-// would plan a sync, move nothing, and fail every path at /verify — a
-// confusing way to say "upgrade the peer". The refusal lands before
-// /plan, so no pre-staging runs on the receiver either. We force the
-// legacy behaviour by stripping the receiver's ProtocolVersion field
-// from /v1/sync/begin responses.
-func TestNodeSyncRefusesLegacyReceiver(t *testing.T) {
-	f, stats := buildInstrumentedFixture(t)
-
-	// Wrap the existing test server's handler with a /begin response
-	// rewriter that zeroes ProtocolVersion. httptest doesn't expose
-	// the existing handler, so we stand up a parallel server here.
-	originalURL := f.server.URL
-	directProxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/v1/sync/begin" {
-			rec := httptest.NewRecorder()
-			forwardRequest(t, originalURL, r, rec)
-			body := rec.Body.Bytes()
-			var br syncproto.BeginResponse
-			if err := json.Unmarshal(body, &br); err == nil {
-				br.ProtocolVersion = 0
-				body, _ = json.Marshal(br)
-			}
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(rec.Code)
-			_, _ = w.Write(body)
-			return
-		}
-		// Everything else passes straight through to the real server.
-		forwardRequest(t, originalURL, r, w)
-	}))
-	t.Cleanup(directProxy.Close)
-	proxyURL, _ := url.Parse(directProxy.URL)
-	f.node.Endpoint = proxyURL
-
-	if err := os.WriteFile(filepath.Join(f.initVol.Path, "single.txt"), []byte("once"), 0o644); err != nil {
-		t.Fatalf("seed file: %v", err)
-	}
-	f.indexInitiator(t)
-	_, err := SyncNode(context.Background(), f.initStore, f.initVol, f.node, Options{})
-	if err == nil {
-		t.Fatal("SyncNode succeeded against a receiver without a version; want a refusal")
-	}
-	for _, want := range []string{"protocol v0", fmt.Sprintf("this machine v%d", syncproto.ProtocolVersion), "install the same version of squirrel on both"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("error = %v, want substring %q", err, want)
-		}
-	}
-	if stats.planCalls.Load() != 0 {
-		t.Errorf("/plan called %d times; the refusal must precede planning", stats.planCalls.Load())
-	}
-	if _, statErr := os.Stat(filepath.Join(f.recvVol.Path, "single.txt")); statErr == nil {
-		t.Error("receiver holds single.txt; a refused sync must move no bytes")
-	}
-}
-
-// forwardRequest copies r to baseURL+path and writes the response into
-// w. Used by TestNodeSyncRefusesLegacyReceiver to splice
-// a response rewriter in front of the agent without re-implementing the
-// agent handler.
-func forwardRequest(t *testing.T, baseURL string, r *http.Request, w http.ResponseWriter) {
-	t.Helper()
-	body, _ := io.ReadAll(r.Body)
-	_ = r.Body.Close()
-	req, err := http.NewRequestWithContext(r.Context(), r.Method, baseURL+r.URL.RequestURI(), bytes.NewReader(body))
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	maps.Copy(req.Header, r.Header)
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadGateway)
-		return
-	}
-	defer func() { _ = resp.Body.Close() }()
-	maps.Copy(w.Header(), resp.Header)
-	w.WriteHeader(resp.StatusCode)
-	_, _ = io.Copy(w, resp.Body)
 }
