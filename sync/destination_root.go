@@ -123,13 +123,7 @@ func (h *destinationRoot) clearFinishedStaging(ctx context.Context, rep *Report,
 	}
 	names := entryNames(runs)
 	for _, e := range runs {
-		if e.name == markerStagingBase || e.name == rootMarkerStagingBase || isFoldProbe(e.name) || appleDouble(e.name, names) {
-			continue
-		}
-		if name := path.Join(dir, e.name); isViewProbe(name) && e.kind == kindFile {
-			if err := tr.Remove(ctx, name); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return fmt.Errorf("remove the view probe %s: %w", name, err)
-			}
+		if e.name == markerStagingBase || e.name == rootMarkerStagingBase || isFoldProbe(e.name) || isViewProbe(path.Join(dir, e.name)) || appleDouble(e.name, names) {
 			continue
 		}
 		runID, ok := stagingRunID(e)

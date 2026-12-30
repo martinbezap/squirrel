@@ -588,3 +588,27 @@ func TestSFTPMirrorOffloadNeedsTheProvenCopy(t *testing.T) {
 		})
 	}
 }
+
+// TestPushLeavesAViewProbeAlone: a verify pass running at the same time wrote
+// it, and removes it itself.
+func TestPushLeavesAViewProbeAlone(t *testing.T) {
+	f := setupMirrorFixture(t)
+	f.write(t, "a.txt", "alpha")
+	f.index(t)
+	probe := f.dest(StagingDirName + "/" + viewProbePrefix + strings.Repeat("a", 64))
+	if err := os.MkdirAll(filepath.Dir(probe), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(probe, []byte("random"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	rep := f.mustPush(t)
+
+	if len(rep.Warnings) != 0 {
+		t.Errorf("warnings = %v, want none", rep.Warnings)
+	}
+	if _, err := os.Stat(probe); err != nil {
+		t.Errorf("the view probe: %v, want it left", err)
+	}
+}
