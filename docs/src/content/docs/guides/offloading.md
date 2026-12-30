@@ -113,6 +113,7 @@ destination:
 [destinations.usb]
 type              = "local"
 root              = "/media/usb-backup"
+format            = "mirror"
 verify_every      = "72h"   # time between two checks
 verify_warn_after = "336h"  # amber after this long without a successful one
 ```

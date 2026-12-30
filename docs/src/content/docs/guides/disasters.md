@@ -1,6 +1,6 @@
 ---
 title: Disaster runbooks
-description: Restore a whole computer with `squirrel restore --whole-computer`, reset a wrecked destination, rebuild a machine from its hub, and the mechanisms underneath — mirror restore, index-snapshot restore, and packed restore.
+description: Restore a whole computer with `squirrel restore --whole-computer`, reset a wrecked destination, rebuild a machine from its hub, and the mechanisms underneath — mirror restore, index-snapshot restore, and getting files back without squirrel.
 ---
 
 Every way back from a disaster in squirrel is deliberately an **explicit,
@@ -20,7 +20,7 @@ refuses to proceed. The classic case: a destination was wiped, or an existing
 destination name now points at a fresh `root`, and the format guard refuses — its
 recorded history under that destination name expects an
 [encrypted](/squirrel/layouts/packed/) placement map or a
-[mirror](/squirrel/layouts/mirror/)'s receipt that is no longer there, or an
+[mirror](/squirrel/layouts/mirror/)'s receipt that is no longer there, or a
 push to an encrypted destination [looks for](/squirrel/layouts/packed/#what-a-push-sends) an object or
 pack it records and doesn't find it.
 Before this verb, the only escape was hand-editing SQLite or
@@ -443,7 +443,7 @@ rehearsed restore.
 
 ## The mechanisms underneath
 
-`restore --whole-computer` drives these. They remain first-class on their own, and are the right
+`restore --whole-computer` drives the first two. They remain first-class on their own, and are the right
 answer when you want one piece rather than the sequence — or when the
 destination carries bytes but no catalog to restore the index from.
 
