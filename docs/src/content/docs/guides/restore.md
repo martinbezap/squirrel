@@ -52,6 +52,11 @@ as for the whole folder, except:
   usual warning.
 - A mirror restores a file from its history too, once a sync moved it there. A
   mirror that this index has no record for is read as it is now.
+- The side files of a SQLite database, which end in `-wal`, `-shm` or
+  `-journal`, belong to one version of it. While the disk holds another version,
+  they stay out and are named as failed, also with `--to`: the next program that
+  opens the database would work their old changes into it. Name the database with
+  them, so that the restore compares it.
 - On a disk that ignores case, a name that differs only in case is the same
   file. With `--in-place`, naming the old spelling of a renamed file replaces the
   renamed one, which moves to `.squirrel-restore-history/`. Without it, and in
