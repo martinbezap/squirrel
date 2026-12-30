@@ -98,6 +98,37 @@ func (s *Store) ListUnagreedBelow(ctx context.Context, peer Peer, folder string,
 	return files, nil
 }
 
+// ChangedFile is a file which a peer agreed on and which is missing here now, or
+// has other content.
+type ChangedFile struct {
+	Path, Peer string
+	Missing    bool
+}
+
+// ListChangedSinceAgreed lists those files once for each peer which agreed on
+// them, by path. A missing file whose content is at another present path, as after
+// a rename, is left out.
+func (s *Store) ListChangedSinceAgreed(ctx context.Context, volumeID int64) ([]ChangedFile, error) {
+	files, err := queryRows(ctx, s.db, `
+		SELECT a.path, n.name, f.status = 'missing'
+		FROM `+fileFromJoin+` CROSS JOIN nodes n
+		JOIN agreed_files a ON a.peer_node_id = n.id AND a.volume_id = fo.volume_id AND a.path = `+pathFromFolderAndName+`
+		WHERE fo.volume_id = ?1 AND a.deleted = 0
+		  AND (f.status = 'present' AND c.blake3 != a.blake3
+		    OR f.status = 'missing' AND NOT EXISTS (
+		      SELECT 1 FROM `+fileFromJoin+`
+		      WHERE c.blake3 = a.blake3 AND fo.volume_id = ?1 AND f.status = 'present' AND `+reservedSubtreeFilter+` AND `+outsideInnerHistory+`))
+		ORDER BY a.path`,
+		func(row rowScanner) (ChangedFile, error) {
+			var f ChangedFile
+			return f, row.Scan(&f.Path, &f.Peer, &f.Missing)
+		}, volumeID)
+	if err != nil {
+		return nil, fmt.Errorf("list the files changed since they were agreed: %w", err)
+	}
+	return files, nil
+}
+
 func scanAgreedFile(row rowScanner) (AgreedFile, error) {
 	var f AgreedFile
 	return f, row.Scan(&f.Path, &f.Blake3)

@@ -17,6 +17,7 @@ import (
 
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/index"
+	"github.com/mbertschler/squirrel/pathselect"
 	"github.com/mbertschler/squirrel/store"
 	squirrelsync "github.com/mbertschler/squirrel/sync"
 	"github.com/mbertschler/squirrel/syncproto"
@@ -51,12 +52,15 @@ func newDroppedPair(t *testing.T) *droppedPair {
 }
 
 // newPairFrom is a sender that syncs its folder to a new agent named receiver.
+// mutable is the mode of a folder whose edits and deletions travel.
+var mutable = pathselect.Mode{Name: pathselect.ModeMutable}
+
 func newPairFrom(t *testing.T, sender *store.Store, vol *config.Volume, receiver string) *droppedPair {
 	t.Helper()
 	p := &droppedPair{
 		hub:       openNamedStore(t, receiver),
 		laptop:    sender,
-		hubVol:    &config.Volume{Name: vol.Name, Path: t.TempDir()},
+		hubVol:    &config.Volume{Name: vol.Name, Path: t.TempDir(), Mode: mutable},
 		laptopVol: vol,
 	}
 	p.live = config.NewLive(&config.Config{Volumes: map[string]*config.Volume{"pics": p.hubVol}})

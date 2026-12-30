@@ -68,7 +68,8 @@ that still matches months later is. When a check fails, squirrel says
 so and keeps saying so.
 
 **4 · Deleting never loses the last copy.**
-A file you delete goes from your other machines too, while the hub's
+In a mutable folder, a file you delete goes from your other machines too;
+an archive brings it back until `squirrel delete`. Either way the hub's
 history and every destination keep it. Freeing up space is a decision of
 its own: `squirrel offload` removes local bytes *on purpose*, and only once the
 content is verified on every destination you required. Old photos
@@ -155,7 +156,7 @@ The second axis is deletion. A tool that mirrors deletions makes
 "clear some space locally" a dangerous sentence: the copy you were
 relying on goes with it, often silently. Squirrel splits the two:
 offloading frees one machine, and deleting removes the file from all
-machines while the hub's history and the destinations keep it. So freeing
+machines (in an archive with `squirrel delete` alone) while the hub's history and the destinations keep it. So freeing
 space is a normal thing to do rather than something to be careful
 about. Readers who have been burned by this will recognise it
 immediately; readers who haven't will not know to look for it, which

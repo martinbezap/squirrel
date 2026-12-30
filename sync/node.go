@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/pathselect"
 	"github.com/mbertschler/squirrel/sqlitefiles"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
@@ -138,6 +139,8 @@ type nodeSyncDriver struct {
 	peerNodeID int64
 	// agreesOnNothing makes a dry run answer as if nothing were agreed.
 	agreesOnNothing bool
+	// mode is the receiver's mode of the volume.
+	mode pathselect.Mode
 	// selfNodeName caches the self-row's name for origin
 	// materialisation; filled lazily by selfName.
 	selfNodeName string
@@ -286,6 +289,7 @@ func (d *nodeSyncDriver) run() error {
 		return fmt.Errorf("close: %w", err)
 	}
 	d.renameConflicts()
+	d.bringOriginalsBack()
 	return nil
 }
 
@@ -381,6 +385,7 @@ func (d *nodeSyncDriver) phasePlan() (syncproto.PlanResponse, error) {
 	carried := d.carriedBefore()
 	entries = slices.DeleteFunc(entries, func(e syncproto.IndexEntry) bool { return d.leaveOut(e, carried) })
 	d.warnLeftOut()
+	entries = slices.DeleteFunc(entries, d.holdBack)
 	d.planned = plannedContentByPath(entries)
 	deleted, err := d.collectDeletions()
 	if err != nil {
@@ -392,6 +397,19 @@ func (d *nodeSyncDriver) phasePlan() (syncproto.PlanResponse, error) {
 		Deletions:     deleted,
 		DryRun:        d.opts.DryRun,
 	})
+}
+
+// holdBack reports whether e is an edit of an archived database which a program
+// has open. Sent now, each later state of it would be one more copy everywhere.
+func (d *nodeSyncDriver) holdBack(e syncproto.IndexEntry) bool {
+	if !d.mode.Archived(e.Path) || e.Agreed == "" || e.Agreed == e.Blake3Hex || e.AgreedDeleted {
+		return false
+	}
+	err := sqlitefiles.InUse(d.localPath(e.Path), d.localPath(e.Path))
+	if err != nil {
+		recordRestoreFailure(d.report, e.Path, fmt.Errorf("edited, and not sent while it is in use: %w", err))
+	}
+	return err != nil
 }
 
 // warnLeftOut says once what to do about the files leaveOut kept back, and

@@ -71,7 +71,11 @@ func (r Report) WhyPartial() string {
 		why = append(why, ignored)
 	}
 	if n := len(r.NodeConflicts); n > 0 {
-		why = append(why, fmt.Sprintf("%d file(s) were edited here and on another machine, such as %q: both versions are kept", n, r.NodeConflicts[0].Path))
+		what := "were edited here and on another machine"
+		if slices.ContainsFunc(r.NodeConflicts, func(c NodeConflict) bool { return c.Archived }) {
+			what = "differ from the version on " + r.Destination
+		}
+		why = append(why, fmt.Sprintf("%d file(s) %s, such as %q: both versions are kept", n, what, r.NodeConflicts[0].Path))
 	}
 	if n := len(r.Deletions.Outdated); n > 0 {
 		why = append(why, fmt.Sprintf("%d file(s) were deleted on another machine, such as %s: the next sync removes them", n, firstNames(r.Deletions.Outdated)))
@@ -156,6 +160,8 @@ type nodeFetch struct {
 	// compared is set once the two machines have told each other apart from an
 	// index that went back in time.
 	compared bool
+	// only, where set, names the paths to bring.
+	only map[string]bool
 	// remove are the files list found deleted on the machine and not here, replace
 	// and take those to bring. agreed are the files which both machines have, and
 	// deleted those which both know as deleted.
@@ -169,8 +175,7 @@ type nodeFetch struct {
 // them is on the report, and the push goes on. Before the two indexes were
 // compared no push is safe, and that is the error.
 func (d *nodeSyncDriver) fetch() error {
-	f := &nodeFetch{nodeSyncDriver: d, names: newFolderNames(d.vol.Path), disk: deletions.NewDisk(d.vol.Path)}
-	f.placer = restorePlacer{target: d.vol.Path, runID: d.report.RunID, landed: map[string]string{}}
+	f := d.newFetch()
 	d.report.Fetch.DryRun = d.opts.DryRun
 	err := f.run()
 	if err != nil && !f.compared {
@@ -182,12 +187,20 @@ func (d *nodeSyncDriver) fetch() error {
 	return nil
 }
 
+func (d *nodeSyncDriver) newFetch() *nodeFetch {
+	f := &nodeFetch{nodeSyncDriver: d, names: newFolderNames(d.vol.Path), disk: deletions.NewDisk(d.vol.Path)}
+	f.placer = restorePlacer{target: d.vol.Path, runID: d.report.RunID, landed: map[string]string{}}
+	return f
+}
+
 // run keeps offloads, restores and other fetches out of the folder until every
 // file is here. Index runs and received syncs wait only while one file gets its
 // place.
 func (f *nodeFetch) run() error {
-	if err := f.prepare(); err != nil {
-		return err
+	if f.only == nil {
+		if err := f.prepare(); err != nil {
+			return err
+		}
 	}
 	if err := f.list(); err != nil || len(f.remove)+len(f.replace)+len(f.take) == 0 {
 		return err
@@ -295,6 +308,9 @@ func (f *nodeFetch) askFolders(paths []string) (syncproto.FilesResponse, error) 
 		return resp, err
 	}
 	if !f.compared {
+		if err := f.takeMode(resp); err != nil {
+			return resp, err
+		}
 		if err := f.compareIndexes(resp); err != nil {
 			return resp, err
 		}
@@ -411,7 +427,7 @@ func (f *nodeFetch) agreeBelow(folder string, deep []byte) (bool, error) {
 // sortOut puts one file of the machine's list where it belongs.
 func (f *nodeFetch) sortOut(e syncproto.FileEntry) error {
 	file, err := peerFileOf(f.node.Name, e)
-	if err != nil || f.vol.Ignored.Has(file.rel) || sqlitefiles.WalOrShm(file.rel) {
+	if err != nil || f.vol.Ignored.Has(file.rel) || sqlitefiles.WalOrShm(file.rel) || f.only != nil && !f.only[file.rel] {
 		return err
 	}
 	what, here, err := f.decide(file)
@@ -498,10 +514,23 @@ func (f *nodeFetch) download(file peerFile, want fetchAction, enter func(here st
 			if err := rename(); err != nil {
 				return err
 			}
+			if err := f.markReplaced(here, file.rel); err != nil {
+				return err
+			}
 			return f.store.RecordFetched(f.ctx, f.report.RunID, f.peer(), store.AgreedFile{Path: file.rel, Blake3: file.digest})
 		})
 	}
 	return f.client.fetchInto(f.ctx, f.vol.Name, file, &f.placer)
+}
+
+// markReplaced records an archived file which a later version took the place of as
+// deleted on purpose, as an archive has a later version only after that. A sync from
+// here to a hub which still has the old one then says so.
+func (f *nodeFetch) markReplaced(here store.FileRow, rel string) error {
+	if here.Status != store.StatusPresent || !f.mode.Archived(rel) {
+		return nil
+	}
+	return f.store.MarkDeleted(f.ctx, f.volID, f.report.RunID, store.AgreedFile{Path: rel, Blake3: here.Blake3})
 }
 
 // staysError says why a file stays on the other machine alone, or a deleted one here.
@@ -537,6 +566,9 @@ func (f *nodeFetch) whyLeft(file peerFile) (why, err error) {
 }
 
 func (f *nodeFetch) leave(rel string, why error) {
+	if f.only != nil && !f.only[rel] {
+		return
+	}
 	f.report.Fetch.Left = append(f.report.Fetch.Left, FailedFile{Object: rel, Message: why.Error()})
 }
 

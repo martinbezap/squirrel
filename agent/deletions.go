@@ -14,16 +14,9 @@ import (
 // deleteAll carries out the deletions of the sender and answers each. A deleted file
 // goes to the history. A dry run answers alone.
 func (r *peerSyncRouter) deleteAll(ctx context.Context, sess *peerSession, files []syncproto.DeletedFile, dryRun bool) ([]syncproto.PlanDisposition, error) {
-	digests := make([][]byte, len(files))
-	for i, f := range files {
-		if err := validateRelPath(f.Path); err != nil {
-			return nil, fmt.Errorf("deletion of %q: %w", f.Path, err)
-		}
-		digest, err := hex.DecodeString(f.Blake3Hex)
-		if err != nil || len(digest) != 32 {
-			return nil, fmt.Errorf("deletion of %q: invalid blake3 hex %q", f.Path, f.Blake3Hex)
-		}
-		digests[i] = digest
+	named, err := validDeletions(files)
+	if err != nil {
+		return nil, err
 	}
 	disk := deletions.NewDisk(sess.volume.Path)
 	answers := make([]syncproto.PlanDisposition, len(files))
@@ -31,7 +24,7 @@ func (r *peerSyncRouter) deleteAll(ctx context.Context, sess *peerSession, files
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		deleted, err := r.deleteFile(ctx, sess, disk, store.AgreedFile{Path: f.Path, Blake3: digests[i]}, dryRun)
+		deleted, err := r.deleteFile(ctx, sess, disk, named[i], dryRun)
 		if err != nil {
 			return nil, fmt.Errorf("delete %q: %w", f.Path, err)
 		}
@@ -41,6 +34,22 @@ func (r *peerSyncRouter) deleteAll(ctx context.Context, sess *peerSession, files
 		}
 	}
 	return answers, nil
+}
+
+// validDeletions is files with their hashes decoded, once every path is safe.
+func validDeletions(files []syncproto.DeletedFile) ([]store.AgreedFile, error) {
+	out := make([]store.AgreedFile, len(files))
+	for i, f := range files {
+		if err := validateRelPath(f.Path); err != nil {
+			return nil, fmt.Errorf("deletion of %q: %w", f.Path, err)
+		}
+		digest, err := hex.DecodeString(f.Blake3Hex)
+		if err != nil || len(digest) != 32 {
+			return nil, fmt.Errorf("deletion of %q: invalid blake3 hex %q", f.Path, f.Blake3Hex)
+		}
+		out[i] = store.AgreedFile{Path: f.Path, Blake3: digest}
+	}
+	return out, nil
 }
 
 // deleteFile reports whether file is deleted here now, or was before.
@@ -89,20 +98,20 @@ func (sess *peerSession) rememberDeleted(file store.AgreedFile, kept string) {
 	sess.deletions++
 }
 
-// deletedAlready answers for a path without a file. One whose content left the path
-// for the history counts as deleted from now on, as when a sync was cut after the
-// move, or another file needed the place.
+// deletedAlready answers for a path without a file. Only a content which the path
+// had counts. One which left the path for the history counts as deleted from now
+// on, as when a sync was cut after the move, or another file needed the place.
 func (r *peerSyncRouter) deletedAlready(ctx context.Context, sess *peerSession, file store.AgreedFile, dryRun bool) (bool, error) {
-	deleted, err := r.srv.store.KeepsDeleted(ctx, sess.volumeID, file.Path)
-	if err != nil || deleted {
-		return deleted, err
-	}
 	rows, err := r.srv.store.ListHistoryByPath(ctx, sess.volumeID, file.Path)
 	if err != nil {
 		return false, err
 	}
 	if _, had := findContent(rows, file.Blake3); !had {
 		return false, nil
+	}
+	deleted, err := r.srv.store.KeepsDeleted(ctx, sess.volumeID, file.Path)
+	if err != nil || deleted {
+		return deleted, err
 	}
 	copies, err := r.srv.store.ListCopies(ctx, sess.volumeID, file.Blake3)
 	if err != nil || len(copies) == 0 || dryRun {

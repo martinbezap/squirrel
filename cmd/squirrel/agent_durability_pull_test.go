@@ -10,6 +10,7 @@ import (
 
 	"github.com/mbertschler/squirrel/agent"
 	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/pathselect"
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -23,7 +24,17 @@ type pullDurabilityFixture struct {
 	recvStore  *store.Store
 }
 
+// mutable is the mode of a folder whose edits and deletions travel.
+var mutable = pathselect.Mode{Name: pathselect.ModeMutable}
+
 func newPullDurabilityFixture(t *testing.T) pullDurabilityFixture {
+	t.Helper()
+	return newPullDurabilityFixtureOf(t, mutable)
+}
+
+// newPullDurabilityFixtureOf is newPullDurabilityFixture with a hub whose folder
+// has mode.
+func newPullDurabilityFixtureOf(t *testing.T, mode pathselect.Mode) pullDurabilityFixture {
 	t.Helper()
 	ctx := context.Background()
 	root := t.TempDir()
@@ -41,7 +52,7 @@ func newPullDurabilityFixture(t *testing.T) pullDurabilityFixture {
 		Listen:  "127.0.0.1:0",
 		Token:   "test-token",
 		Version: "test",
-		Live:    config.NewLive(&config.Config{Volumes: map[string]*config.Volume{"pics": {Name: "pics", Path: recvVolPath}}}),
+		Live:    config.NewLive(&config.Config{Volumes: map[string]*config.Volume{"pics": {Name: "pics", Path: recvVolPath, Mode: mode}}}),
 	}, recvStore)
 	if err != nil {
 		t.Fatalf("agent.New: %v", err)

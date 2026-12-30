@@ -56,7 +56,7 @@ func (d *nodeSyncDriver) collectDeletions() ([]syncproto.DeletedFile, error) {
 	if d.agreesOnNothing {
 		return nil, nil
 	}
-	found, err := deletions.Find(d.ctx, d.store, d.vol.Path, d.peer(), d.opts.ConfirmDeletions)
+	found, err := deletions.Find(d.ctx, d.store, d.vol.Path, d.peer(), d.mode, d.opts.ConfirmDeletions)
 	if err != nil {
 		return nil, err
 	}
@@ -204,7 +204,7 @@ func (f *nodeFetch) decideDeletion(file peerFile) (deletionAction, store.FileRow
 // sortOutDeleted puts one deleted file of the machine's list where it belongs.
 func (f *nodeFetch) sortOutDeleted(e syncproto.DeletedFile) error {
 	file, err := peerFileOf(f.node.Name, syncproto.FileEntry{Path: e.Path, Blake3Hex: e.Blake3Hex})
-	if err != nil || f.vol.Ignored.Has(file.rel) || sqlitefiles.WalOrShm(file.rel) {
+	if err != nil || f.vol.Ignored.Has(file.rel) || sqlitefiles.WalOrShm(file.rel) || f.only != nil {
 		return err
 	}
 	what, here, err := f.decideDeletion(file)

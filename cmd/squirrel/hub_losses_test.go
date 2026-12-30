@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -209,13 +210,55 @@ func TestDeleteKeepsOffABusyFolderAndRecordsItsRun(t *testing.T) {
 	}
 }
 
-func TestDeleteIsForTheHubAlone(t *testing.T) {
+func TestDeleteOnALaptopGoesThroughTheHub(t *testing.T) {
+	h := newHubAndLaptop(t, 3)
+	writeTestFile(t, filepath.Join(h.folder, "trip/001.jpg"), "edited since the index run")
+	config := filepath.Join(filepath.Dir(h.folder), "config.toml")
+
+	requireSays(t, h.laptop("delete", "--dry-run", "pics", "trip/000.jpg"), "would delete on nas  trip/000.jpg")
+	requireFile(t, filepath.Join(h.hubFolder, "trip/000.jpg"), true)
+	out, err := runCLIExpectErr(t, "--config", config, "delete", "pics", "trip/000.jpg", "trip/001.jpg")
+
+	requireSays(t, out, "left  trip/001.jpg: it has changed here since the last index run",
+		"deleted on nas  trip/000.jpg", "nas keeps them in the history of the folder", "deleted here, as on another machine: 1")
+	requireSays(t, err.Error(), "1 of the named files or paths were not deleted")
+	requireFile(t, filepath.Join(h.folder, "trip/000.jpg"), false)
+	requireFile(t, filepath.Join(h.hubFolder, "trip/000.jpg"), false)
+	requireFile(t, filepath.Join(h.folder, "trip/001.jpg"), true)
+	requireFile(t, filepath.Join(h.hubFolder, "trip/001.jpg"), true)
+}
+
+func TestDeleteOnALaptopWithoutItsHubChangesNothing(t *testing.T) {
 	h := newHubAndLaptop(t, 2)
+	config := filepath.Join(filepath.Dir(h.folder), "config.toml")
+	text, err := os.ReadFile(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, config, regexp.MustCompile(`endpoint = ".*"`).ReplaceAllString(string(text), `endpoint = "http://127.0.0.1:1"`))
 
-	_, err := runCLIExpectErr(t, "--config", filepath.Join(filepath.Dir(h.folder), "config.toml"), "delete", "pics", "trip")
+	_, err = runCLIExpectErr(t, "--config", config, "delete", "pics", "trip")
 
-	requireSays(t, err.Error(), "this machine is no hub for it", "delete the files as usual", "the next sync passes it on")
+	requireSays(t, err.Error(), "delete on nas: post /v1/sync/delete")
 	requireFile(t, filepath.Join(h.folder, "trip/000.jpg"), true)
+	requireFile(t, filepath.Join(h.hubFolder, "trip/000.jpg"), true)
+}
+
+func TestDeleteNeedsAHub(t *testing.T) {
+	isolateConfig(t)
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "pics"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(root, "pics", "cat.jpg"), "a cat")
+	config := filepath.Join(root, "config.toml")
+	writeTestFile(t, config, fmt.Sprintf("db = %q\n\n[volumes.pics]\npath = %q\n", filepath.Join(root, "index.db"), filepath.Join(root, "pics")))
+	runCLI(t, "--config", config, "index", "pics")
+
+	_, err := runCLIExpectErr(t, "--config", config, "delete", "pics", "cat.jpg")
+
+	requireSays(t, err.Error(), "syncs to no other machine", "delete the files as usual")
+	requireFile(t, filepath.Join(root, "pics", "cat.jpg"), true)
 }
 
 func TestARemovedFileIsNoLossOnAMachineThatIsNoHub(t *testing.T) {

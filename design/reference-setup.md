@@ -81,9 +81,10 @@ so nothing ever tries.
 A sync to a machine first brings that machine's new files, edits and deletions,
 then pushes. So laptop and homepc get each other's photos and docs through nas, and
 nas takes a file that was saved on htpc. The laptop then holds the new photos of
-both until it offloads them. A photo deleted on the laptop goes from homepc, nas and
-htpc, and nas and htpc keep it in their history. A file deleted by hand on nas or htpc
-comes back, because machines that receive syncs send no deletions of their own, and
+both until it offloads them. docs is mutable, so a document deleted on the laptop goes
+from homepc and nas, which keeps it in its history. photos and media are archives: a
+photo deleted by hand on the laptop comes back. A file deleted by hand on nas or htpc
+comes back too, because machines that receive syncs send no deletions of their own, and
 nas or htpc says that it lost it. To delete there, `squirrel delete` is run on nas
 ([sync-both-ways.md](sync-both-ways.md)).
 
@@ -194,16 +195,19 @@ bearer = { env = "SQUIRREL_PEER_HOMEPC" }
 
 [volumes.photos]
 path       = "/volume1/photos"
+mode       = "archive"
 sync_to    = ["cloudbox", "htpc"]
 sync_every = "6h"
 
 [volumes.docs]
 path       = "/volume1/docs"
+mode       = "mutable"
 sync_to    = ["cloudbox"]
 sync_every = "6h"
 
 [volumes.media]
 path       = "/volume1/media"
+mode       = "archive"
 sync_to    = ["cloudbox", "htpc"]
 sync_every = "24h"
 
@@ -293,9 +297,11 @@ bearer = { env = "SQUIRREL_PEER_NAS" }
 
 [volumes.media]
 path = "/data/media"
+mode = "archive"           # as on the nas
 
 [volumes.photos]
 path = "/data/photos"
+mode = "archive"
 ```
 
 ## Steady state: what runs untyped

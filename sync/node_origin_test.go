@@ -112,7 +112,7 @@ func newChainPeer(t *testing.T, root, name string) *chainPeer {
 		t.Fatalf("mkdir %s: %v", volPath, err)
 	}
 	s := openStoreWithName(t, filepath.Join(root, name+".db"), name)
-	vol := &config.Volume{Name: "pics", Path: volPath}
+	vol := &config.Volume{Name: "pics", Path: volPath, Mode: mutable}
 	srv, err := agent.New(agent.Config{
 		Listen:  "127.0.0.1:0",
 		Token:   "test-token",

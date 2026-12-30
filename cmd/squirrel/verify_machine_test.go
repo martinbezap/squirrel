@@ -39,7 +39,7 @@ func newHubFixture(t *testing.T) *hubFixture {
 	t.Cleanup(func() { _ = hub.Close() })
 	f.hub = hub
 	srv, err := agent.New(agent.Config{Listen: "127.0.0.1:0", Token: "test-token", Version: "test",
-		Live: config.NewLive(&config.Config{Volumes: map[string]*config.Volume{"pics": {Name: "pics", Path: f.hubs}}})}, hub)
+		Live: config.NewLive(&config.Config{Volumes: map[string]*config.Volume{"pics": {Name: "pics", Path: f.hubs, Mode: mutable}}})}, hub)
 	if err != nil {
 		t.Fatal(err)
 	}

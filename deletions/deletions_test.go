@@ -9,6 +9,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/mbertschler/squirrel/pathselect"
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -63,7 +64,7 @@ func (f fixture) lists(t *testing.T, status string, paths ...string) {
 
 func (f fixture) requireFound(t *testing.T, confirmed bool, ready, waiting []string) {
 	t.Helper()
-	found, err := Find(t.Context(), f.Store, f.root, f.peer, confirmed)
+	found, err := Find(t.Context(), f.Store, f.root, f.peer, pathselect.Mode{Name: pathselect.ModeMutable}, confirmed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,6 +197,39 @@ func TestDeletionsBelowAnEmptyFolderWait(t *testing.T) {
 
 	writeFiles(t, f.root, "disk/left")
 	f.requireFound(t, false, slices.Concat(films, single), nil)
+}
+
+// TestAnArchiveDeletesWhatWasMovedAndWhatIsMutable, and names no other file as
+// waiting, however many are gone. A machine which has heard no mode sends the
+// moved ones alone.
+func TestAnArchiveDeletesWhatWasMovedAndWhatIsMutable(t *testing.T) {
+	f := newFixture(t)
+	f.lists(t, store.StatusMissing, numbered("gone", 30)...)
+	f.lists(t, store.StatusMissing, "moved", "notes.xmp")
+	row, err := f.GetByPath(t.Context(), f.peer.VolumeID, "moved")
+	if err != nil {
+		t.Fatal(err)
+	}
+	row.Path, row.Status = "moved here", store.StatusPresent
+	if err := f.Upsert(t.Context(), row, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		mode pathselect.Mode
+		want []string
+	}{
+		{pathselect.Mode{Name: pathselect.ModeArchive}, []string{"moved"}},
+		{pathselect.Mode{Name: pathselect.ModeArchive, MutableNames: []string{"*.xmp"}}, []string{"moved", "notes.xmp"}},
+		{pathselect.Mode{}, []string{"moved"}},
+	} {
+		found, err := Find(t.Context(), f.Store, f.root, f.peer, c.mode, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := paths(found.Ready); !slices.Equal(got, c.want) || len(found.Waiting) > 0 {
+			t.Errorf("%s: ready = %q and %d waiting, want %q and none", c.mode, got, len(found.Waiting), c.want)
+		}
+	}
 }
 
 // TestAMovedFolderDoesNotWait: its content is elsewhere in the volume.

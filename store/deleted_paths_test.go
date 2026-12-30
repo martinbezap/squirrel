@@ -119,7 +119,9 @@ func TestListGoneNamesTheAgreedFilesWhichAreMissing(t *testing.T) {
 	f.list(t, "here", 5, StatusPresent)
 	f.list(t, "edited", 6, StatusMissing)
 	f.list(t, ".squirrel-history/run-1/gone", 1, StatusPresent)
-	agreed := []AgreedFile{{"gone", digest(1)}, {"moved", digest(2)}, {"freed", digest(4)}, {"here", digest(5)}, {"edited", digest(7)}}
+	f.list(t, "shelved", 8, StatusMissing)
+	f.list(t, "sub/.squirrel-history/run-1/shelved", 8, StatusPresent)
+	agreed := []AgreedFile{{"gone", digest(1)}, {"moved", digest(2)}, {"freed", digest(4)}, {"here", digest(5)}, {"edited", digest(7)}, {"shelved", digest(8)}}
 	if err := f.Agree(t.Context(), f.peer, agreed); err != nil {
 		t.Fatal(err)
 	}
@@ -131,14 +133,20 @@ func TestListGoneNamesTheAgreedFilesWhichAreMissing(t *testing.T) {
 		{Path: "edited", Blake3: digest(7), Had: digest(6)},
 		{Path: "gone", Blake3: digest(1), Had: digest(1)},
 		{Path: "moved", Blake3: digest(2), Had: digest(2), Moved: true},
+		{Path: "shelved", Blake3: digest(8), Had: digest(8)},
 	}
 	if err != nil || !slices.EqualFunc(got, want, func(a, b GoneFile) bool {
 		return a.Path == b.Path && a.Moved == b.Moved && bytes.Equal(a.Blake3, b.Blake3) && bytes.Equal(a.Had, b.Had)
 	}) {
 		t.Errorf("gone = %+v, %v, want %+v", got, err, want)
 	}
-	if n, err := f.CountAgreed(t.Context(), f.peer); err != nil || n != 4 {
-		t.Errorf("agreed = %d, %v, want 4", n, err)
+	if n, err := f.CountAgreed(t.Context(), f.peer); err != nil || n != 5 {
+		t.Errorf("agreed = %d, %v, want 5", n, err)
+	}
+	for fill, want := range map[byte]bool{2: true, 8: false} {
+		if got, err := f.HasPresentContent(t.Context(), f.peer.VolumeID, digest(fill)); err != nil || got != want {
+			t.Errorf("has content %d = %v, %v, want %v", fill, got, err, want)
+		}
 	}
 }
 

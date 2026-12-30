@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/mbertschler/squirrel/config"
+	"github.com/mbertschler/squirrel/pathselect"
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -15,7 +16,13 @@ import (
 // function runs the program with its config.
 func syncedFolder(t *testing.T, n int) (folder string, squirrel func(args ...string) string) {
 	t.Helper()
-	f := newPullDurabilityFixture(t)
+	return syncedFolderOf(t, mutable, n)
+}
+
+// syncedFolderOf is syncedFolder with a hub whose folder has mode.
+func syncedFolderOf(t *testing.T, mode pathselect.Mode, n int) (folder string, squirrel func(args ...string) string) {
+	t.Helper()
+	f := newPullDurabilityFixtureOf(t, mode)
 	squirrel = func(args ...string) string {
 		t.Helper()
 		return runCLI(t, append([]string{"--config", f.configPath}, args...)...)
@@ -123,4 +130,17 @@ func TestTheAgentsRunnerCountsDeletions(t *testing.T) {
 	if rep.Err != nil || rep.Deleted != 1 || rep.Removed != 0 {
 		t.Errorf("sync = %+v, want one deletion on the hub", rep)
 	}
+}
+
+func TestIndexNamesWhatAnArchiveBringsBack(t *testing.T) {
+	folder, squirrel := syncedFolderOf(t, pathselect.Mode{Name: pathselect.ModeArchive}, 24)
+	for i := range 22 {
+		writeTestFile(t, filepath.Join(folder, fmt.Sprintf("trip/%03d.jpg", i)), "another picture")
+	}
+	removeFile(t, filepath.Join(folder, "trip/022.jpg"))
+
+	requireSays(t, squirrel("index", "pics"),
+		"Edited: trip/000.jpg, trip/001.jpg,",
+		"trip/019.jpg and 2 more. The next sync brings the originals back and keeps your versions beside them. `squirrel replace` then makes one the archived version.\n",
+		"Missing: trip/022.jpg. The next sync brings them back. To delete them for good, run `squirrel delete pics <file>`.\n")
 }

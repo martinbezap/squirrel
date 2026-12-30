@@ -10,6 +10,7 @@ import (
 
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/status"
+	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/sync"
 )
 
@@ -67,6 +68,10 @@ func runSync(cmd *cobra.Command, volumeName, destinationName string, progress bo
 	}
 	defer s.Close()
 
+	return syncPairs(cmd, cfg, s, pairs, progress, opts)
+}
+
+func syncPairs(cmd *cobra.Command, cfg *config.Config, s *store.Store, pairs []sync.Pair, progress bool, opts sync.Options) error {
 	out := cmd.OutOrStdout()
 	// A dry run writes no run rows to snapshot against.
 	if !opts.DryRun {
@@ -247,10 +252,17 @@ func printVersions(w io.Writer, rep sync.Report) {
 		fmt.Fprintf(w, "  behind %s: an old version, which %s has replaced since\n", p, rep.Destination)
 	}
 	for _, c := range rep.NodeConflicts {
-		fmt.Fprintf(w, "  conflict %s: edited here and on another machine, both versions are kept\n", c.Path)
+		if c.Archived {
+			fmt.Fprintf(w, "  conflict %s: the version on %s keeps the name, and this one is kept beside it\n", c.Path, rep.Destination)
+		} else {
+			fmt.Fprintf(w, "  conflict %s: edited here and on another machine, both versions are kept\n", c.Path)
+		}
 		switch {
 		case rep.Fetch.DryRun:
 			fmt.Fprintf(w, "    this machine's version would become %s\n", c.KeptAs)
+		case c.Renamed && c.Archived:
+			fmt.Fprintf(w, "    this machine's version is now %s\n", c.KeptAs)
+			fmt.Fprintf(w, "    to make it the archived one: squirrel replace %s %s\n", rep.Volume, shellWord(c.KeptAs))
 		case c.Renamed:
 			fmt.Fprintf(w, "    this machine's version is now %s, and the next sync brings the other one\n", c.KeptAs)
 		default:

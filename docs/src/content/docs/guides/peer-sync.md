@@ -12,7 +12,7 @@ squirrel peer-sync
 ```
 
 Peer sync brings the new files, edits and deletions of another squirrel node here, and
-sends it this machine's. That node counts for
+sends it this machine's, as far as the folder's [mode](#archive-and-mutable-folders) lets them. That node counts for
 [offload](/squirrel/guides/offloading/) as a target of its own.
 [`squirrel verify <node>`](/squirrel/guides/verification/#a-machine-lost-an-offloaded-file)
 asks that node later whether it still holds the files you offloaded because it had
@@ -26,12 +26,78 @@ error 500. A copy on the other node has
 [other permissions](/squirrel/start/hub-and-laptop/#what-a-copy-doesnt-keep): a
 file only you can read here is readable for others there.
 
+## Archive and mutable folders
+
+Each folder that machines sync has a **mode** on the machine which receives the syncs.
+It says what a sync may do with a file that exists.
+
+```toml
+# in the hub's config
+[volumes.pictures]
+path          = "~/pictures"
+mode          = "archive"
+mutable_names = ["*.xmp", "catalog.lrcat"]  # optional, only in an archive
+```
+
+- `mode = "archive"`: a file stays until [`squirrel delete`](#deleted-files).
+- `mode = "mutable"`: edits and deletions travel to every machine.
+- `mutable_names`: the files of an archive with these names are mutable all the same,
+  such as the side files which a photo program rewrites. A pattern is compared with the
+  file name alone, in any case. So a copy that a conflict made matches `*.xmp`, and
+  doesn't match `catalog.lrcat`.
+
+There is no default. The hub refuses to sync a folder without a mode and names the
+line to add, and the other folders of the same sync go on. Indexing, `status`,
+`verify`, backups, restores and `offload` work without one. The hub's agent reads a
+changed line without a restart. Before you change a folder from `archive` to `mutable`, sync
+every laptop: a file that is missing on one and hasn't come back yet is then deleted
+everywhere.
+
+A laptop needs no line: it learns the mode with each sync. Where the hub syncs to a
+machine that only receives, that machine is the hub of this sync and needs the same
+lines. Each sync follows the mode of the machine it syncs to, so where two of them differ,
+the order counts. When the machine with the archive is synced first, a file that you
+deleted comes back. When the mutable one is first, the deletion goes on to the archive,
+which moves its file to its history. Nothing is lost either way.
+
+### An edit in an archive
+
+In an archive, an edit never takes the place of the original. The sync from the machine
+with the edit renames the edited file to `cat (edited on laptop, 29 December).jpg`, and
+brings the original back to its name before it ends. That sync ends **partial** and names
+the file. The other machines get the edited version as a new file. An edit of that copy is
+named after the original too, so no name carries two labels. A file under
+`mutable_names` is edited like one in a mutable folder.
+
+An edited [database](#a-database-that-a-program-has-open) that a program has open isn't sent. The sync
+says so and ends **partial**, and the first sync after the program has closed it sends one
+version. Until then the hub gets none of its newer versions, which also holds up `offload`
+for the newer files of the folder: close the program, or name the file in `mutable_names`.
+
+A machine replaces its unchanged copy of an archived file only when the hub answers that
+it still has that version, in its history or at another name, as after
+[a new version](#a-new-version-of-a-file-in-an-archive). Without that answer the file
+here stays as it is, and the report says why.
+
+Change an archived file on a laptop, not on the hub. Where the hub's file was changed on
+its own disk, the hub has lost the original there, and no sync brings it back. To end that,
+give the changed file another name on the hub and index there. For `cat.jpg` in the volume
+`pictures`:
+
+```sh
+mv -n ~/pictures/cat.jpg ~/pictures/"cat changed on the hub.jpg" && squirrel index pictures
+```
+
+The next sync of a laptop which still has the original puts it back under `cat.jpg`. Where
+a sync still says that the file here stays, as where the hub's history copy of a replaced
+original is damaged, give your own copy of the original another name.
+
 ## New files and edits come here first
 
 Each `squirrel sync` to a node begins with a **fetch**: it copies every file the node
 holds at a path this machine never listed into the folder, and replaces each file that
-was edited elsewhere since the two machines last had the same version. Then the push
-sends what this machine has. So machines that sync a folder with the same hub all get
+was edited elsewhere since the two machines last had the same version, in an archive only
+[on the terms above](#an-edit-in-an-archive). Then the push sends what this machine has. So machines that sync a folder with the same hub all get
 each other's new files and edits: a laptop edits `plan.txt` and syncs, and a desktop
 has the edit after its next sync. A [database that a program has
 open](#a-database-that-a-program-has-open) waits, and the files that its program keeps
@@ -108,7 +174,8 @@ change. The agent indexes before each sync. By hand, run `squirrel index` first.
 
 The old file stays longer than the time, and the report says why, in these cases:
 
-- The file was edited on the hub itself, so the hub has only the new version.
+- The file was edited on the hub itself, so the hub has only the new version. An archived
+  file isn't replaced at all then.
 - The hub's copy is damaged or can't be read, and it has no other good one in the folder.
   The hub's agent logs the file as `sync.held.no_good_copy`, and the next
   [full index](/squirrel/guides/indexing/#reading-every-file-on-a-schedule) there finds
@@ -119,6 +186,9 @@ The old file stays longer than the time, and the report says why, in these cases
   folder leaves this machine. For that the sync makes an empty folder, asks the hub about
   it and removes it again.
 - The old file is a database that a program has open.
+- A program wrote into the original that `squirrel replace` moved here, before the
+  command's index run had listed it. Squirrel takes what was written for part of the
+  original, a version the hub doesn't have, so the file doesn't come back by itself.
 
 Where the hub doesn't have the version, the report gives the command which puts the old
 file back into the folder, under a free name, so that the next sync sends it to the hub.
@@ -128,14 +198,14 @@ index the folder here, and other machines can sync with the hub.
 
 ### An old copy never replaces a newer version
 
-An edit replaces the version it was made from. For that, each machine remembers for
+In a mutable folder an edit replaces the version it was made from. For that, each machine remembers for
 every file which version it and the hub last both had. When this machine sends a version
 that the hub had there before and has replaced since, the hub leaves its file alone. The
 report names the file as `behind`, the run ends **partial**, and the next sync brings the
 hub's version.
 
-- **To go back to an earlier version**, put it at its name and sync. It replaces the
-  later one if this machine had that one, as with any edit.
+- **To go back to an earlier version** in a mutable folder, put it at its name and sync.
+  It replaces the later one if this machine had that one, as with any edit.
 - **Other bytes with the same size and modification time are damage**, because an edit
   changes one of the two. Damage never replaces a file. When the hub's file is damaged,
   the next sync from a machine with the good one brings it back, and the hub moves the
@@ -156,10 +226,11 @@ plan.txt
 plan (edited on laptop, 29 December).txt
 ```
 
-The machine that comes second renames its own file, and its run ends **partial**. Its
-next sync brings the first version, and the other machines get both. Nothing is blocked
-meanwhile. Compare the two files, keep what you need in one of them, and delete the
-other. That deletion goes to the other machines.
+The machine that comes second renames its own file, and its run ends **partial**. In a
+mutable folder its next sync brings the first version; in an archive the same sync does.
+The other machines get both. Nothing is blocked meanwhile. Compare the two files, keep
+what you need in one of them, and delete the other: by hand in a mutable folder, with
+[`squirrel delete`](#deleting-with-squirrel-delete) in an archive.
 
 - The same happens when two machines each add a file under the same name.
 - The same change on two machines is no conflict.
@@ -222,10 +293,19 @@ Close such programs before you sync by hand, because a sync can't notice every o
 
 ## Deleted files
 
-Delete a file on one laptop, in any program, and it is deleted on your other machines
-too. The next index run and sync on the laptop tell the hub, which moves its file to
-`.squirrel-history/run-<id>/` and keeps it there for good. Each other machine takes its
-file out of the folder with its next sync, and
+In an **archive**, a file that you delete by hand on a laptop comes back with the next
+index run and sync, and no other machine loses it. Until then
+[`squirrel index`](/squirrel/reference/cli/#squirrel-index) names it, as it names an
+[edited one](#an-edit-in-an-archive). To delete it everywhere, run
+[`squirrel delete`](#deleting-with-squirrel-delete) there or on the hub. A renamed or moved file loses
+its old name on every machine, as in a mutable folder, because its content is still in
+the folder. Squirrel tells a move by the content alone: delete one of two files with the
+same content, such as two empty files, and its name goes everywhere.
+
+In a **mutable** folder, delete a file on one laptop, in any program, and it is deleted on
+your other machines too. The next index run and sync on the laptop tell the hub, which
+moves its file to `.squirrel-history/run-<id>/` and keeps it there for good. Each other
+machine takes its file out of the folder with its next sync, and
 [removes it later](#where-the-replaced-version-goes). A renamed or moved file is deleted
 at its old name and arrives at the new one. A folder that this leaves empty goes too. So
 does one in which only the `.DS_Store` of a Mac is left, together with that file, on a
@@ -242,12 +322,50 @@ index the folder meanwhile.
   deletes, the edit stays, or comes back, on all machines.
 - **Offloading isn't deleting.** [`offload`](/squirrel/guides/offloading/) frees one
   machine. The file stays on the others.
-- **On the hub, delete with [`squirrel delete`](#deleting-on-the-hub).** A file that
+- **On the hub, delete with [`squirrel delete`](#deleting-with-squirrel-delete),** in both
+  modes. A file that
   [vanishes from the hub](#a-file-that-vanishes-from-the-hub) in any other way comes back.
 - **Destinations keep everything.** A deletion reaches machines in `[nodes]` and never a
   backup. The hub's next backup also gets
   [its history](/squirrel/reference/on-disk-layout/#the-history-goes-to-the-backups), so
   it has a file that was added and deleted between two backups.
+
+### A new version of a file in an archive
+
+An edit of an archived file is [kept beside the original](#an-edit-in-an-archive). To give
+your version the name, run this on a laptop:
+
+```sh
+squirrel replace pictures "cat (edited on laptop, 29 December).jpg"
+```
+
+[`squirrel replace`](/squirrel/reference/cli/#squirrel-replace) moves the original to the
+history, renames your version and syncs, which uploads the file once more. It takes
+`cat.jpg` too, or a folder, and lists more than one file before `--yes` replaces them.
+The original waits in `.squirrel-history` here
+[like any replaced version](#where-the-replaced-version-goes), and leaves this machine only
+once the hub has it. The hub keeps it for good. A laptop which had
+[offloaded](/squirrel/guides/offloading/) the original has neither version on its disk
+afterwards. To get the new one there, run `squirrel restore pictures cat.jpg --from hub`,
+which brings the old one back, then `squirrel index pictures` and `squirrel sync pictures`,
+which replace it with the new one.
+
+A command that was killed leaves its run `running`, and the volume's index runs and syncs
+wait until you end it with `squirrel runs fail <id>`, or until the agent starts again:
+
+- Then run `squirrel index pictures` before `squirrel sync pictures`. In an archive the
+  replacement can still be undone, after a kill right after the rename or by a sync without
+  that index run: the original gets its name back, and your version lies beside it again.
+  Run the command again.
+- Killed between moving the original away and renaming your version, the next sync brings
+  the original back, and you run the command again. In a mutable folder the original stays
+  away on every machine, in the history, and your version keeps its name.
+- Killed before anything moved, run the command again.
+
+A new version from somewhere else replaces an archived file in three steps: run
+`squirrel delete pictures cat.jpg`, rename the new file to `cat.jpg`, then run
+`squirrel index pictures` and `squirrel sync pictures`. The hub keeps the old version in
+its history.
 
 ### Bring a deleted file back
 
@@ -262,7 +380,7 @@ deleted ones away: the report counts them, and you name each one you want. The h
 `.squirrel-history` has the names. The
 [restore guide](/squirrel/guides/restore/#deleted-files-from-a-machine) has the rest.
 
-### Deleting on the hub
+### Deleting with squirrel delete
 
 ```sh
 squirrel delete pictures cat.jpg 2019/holiday
@@ -270,8 +388,14 @@ squirrel delete pictures cat.jpg 2019/holiday
 
 [`squirrel delete`](/squirrel/reference/cli/#squirrel-delete) moves the files to the
 hub's history, and every other machine removes its copy with its next sync, as for a
-deletion made on a laptop. `--dry-run` lists them first. The command says how to get
-a file back: copy it from the history to its old place and index the folder.
+deletion made on a laptop. `--dry-run` lists them first. Run on the hub, the command
+says how to get a file back: copy it from the history to its old place and index the
+folder.
+
+On a laptop the command asks the hub to delete the files, and then syncs, which
+removes them there. It asks only for files that the laptop has indexed, and the hub
+deletes those which it has with the same content. As for a `squirrel delete` there,
+the hub has to have indexed the folder.
 
 ### A file that vanishes from the hub
 
@@ -294,6 +418,8 @@ back all the same: to rename a file everywhere, rename it on a laptop. Every mac
 that receives syncs behaves like the hub here.
 
 ### Many deletions wait for you
+
+In an archive none wait: no vanished file is deleted elsewhere there.
 
 A disk that isn't there looks like many deleted files. So these deletions wait, while
 everything else syncs:
@@ -336,6 +462,9 @@ readable, and the next sync removes the file here.
 
 ### What to know
 
+- In an archive, the files of a card or disk mounted inside the folder that is away
+  count as vanished, and the sync downloads them into its mount folder. The card hides
+  them again when it is back. Keep such a card outside the folder.
 - A card or disk mounted inside the folder, with 20 files or fewer, counts as deleted when
   it is away. So does a larger one with fewer than a tenth of the files whose mount folder
   is gone too. The other machines remove those files, and the hub's history keeps them.
@@ -456,8 +585,8 @@ complete too early.
 The receiver lists each file in its index as it puts it in place, so the files
 that arrived stay, and stay listed, also when the receiving agent was killed;
 only the one file which was being put in place then can be missing from the
-index. The sender may edit one of them before it syncs again: that edit replaces
-the version that arrived.
+index. The sender may edit one of them before it syncs again: in a mutable folder that
+edit replaces the version that arrived, and in an archive both are kept.
 
 Where a sync replaces a file, the receiver stops listing the old version in its
 index before it moves it to `.squirrel-history/run-<id>/`, and then lists it

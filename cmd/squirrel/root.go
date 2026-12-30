@@ -50,6 +50,7 @@ func newRootCmd() *cobra.Command {
 	root.AddCommand(newRestoreCmd())
 	root.AddCommand(newOffloadCmd())
 	root.AddCommand(newDeleteCmd())
+	root.AddCommand(newReplaceCmd())
 	root.AddCommand(newTombstoneCmd())
 	root.AddCommand(newAgentCmd())
 	root.AddCommand(newVerifyCmd())

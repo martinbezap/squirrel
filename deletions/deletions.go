@@ -3,7 +3,10 @@ package deletions
 import (
 	"context"
 	"fmt"
+	"slices"
+	"time"
 
+	"github.com/mbertschler/squirrel/pathselect"
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -31,14 +34,17 @@ func Sentence(volume string, n int, why string) string {
 }
 
 // Find looks for the files of the volume in root which this machine and the peer
-// both had and which were deleted here. A machine that others sync to finds none:
-// a file which leaves it is lost. With confirmed, none of them waits.
-func Find(ctx context.Context, s *store.Store, root string, peer store.Peer, confirmed bool) (Found, error) {
+// both had and whose deletion travels: those which were deleted here and are
+// mutable by mode, the peer's mode of the volume, or which were moved. A machine
+// that others sync to finds none: a file which leaves it is lost. With confirmed,
+// none of them waits.
+func Find(ctx context.Context, s *store.Store, root string, peer store.Peer, mode pathselect.Mode, confirmed bool) (Found, error) {
 	receives, err := s.ReceivesSyncs(ctx, peer.VolumeID)
 	if err != nil || receives {
 		return Found{}, err
 	}
 	gone, err := s.ListGone(ctx, peer)
+	gone = slices.DeleteFunc(gone, func(g store.GoneFile) bool { return !g.Moved && !mode.Mutable(g.Path) })
 	if err != nil || len(gone) == 0 {
 		return Found{}, err
 	}
@@ -130,4 +136,18 @@ func hold(deleted []store.GoneFile, emptied map[string]string, agreed int) Found
 		}
 	}
 	return found
+}
+
+// BeginRun records the run under which a command takes files of the volume away,
+// once no other run works on it. verb names the command in a refusal.
+func BeginRun(ctx context.Context, s *store.Store, volume store.Volume, verb string) (int64, error) {
+	runID, blocker, err := s.BeginDeleteRunIfClear(ctx, volume.ID)
+	if err != nil {
+		return 0, fmt.Errorf("%s %s: %w", verb, volume.Name, err)
+	}
+	if blocker != nil {
+		return 0, fmt.Errorf("%s %s refused: %s run %d is already running (started %s); if its process is gone, run `squirrel runs fail %d`",
+			verb, volume.Name, blocker.Kind, blocker.ID, time.Unix(0, blocker.StartedAtNs).UTC().Format(time.RFC3339), blocker.ID)
+	}
+	return runID, nil
 }

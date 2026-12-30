@@ -301,7 +301,7 @@ func TestOffloadDryRunAsksAndWritesNothing(t *testing.T) {
 func TestOffloadAsksTheMachineNowUnderTheName(t *testing.T) {
 	p := requiringNas(t)
 	p.lapAdds(t, "b.txt", "a second photo")
-	fresh := &config.Volume{Name: "pics", Path: t.TempDir()}
+	fresh := &config.Volume{Name: "pics", Path: t.TempDir(), Mode: mutable}
 	p.nasNode = serveNode(t, "nas", openStoreWithName(t, filepath.Join(t.TempDir(), "fresh.db"), "nas"),
 		&config.Config{Volumes: map[string]*config.Volume{"pics": fresh}})
 	p.machines = map[string]offload.AskHeld{"nas": HeldAsker(p.nasNode)}

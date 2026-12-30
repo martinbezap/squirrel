@@ -11,15 +11,23 @@ import (
 
 // land puts the sender's file at rel into its place with rename and lists it, as
 // delivered by this run. A file of a run which has ended stays out, as it could
-// not be listed. The caller holds placeMu.
+// not be listed. Where the sender deleted the file it had agreed on and put this
+// one there, that deletion is recorded before the rename. The record of the new
+// file turns it into "put back", which this machine's syncs tell its own hubs.
+// The caller holds placeMu.
 func (r *peerSyncRouter) land(ctx context.Context, sess *peerSession, rel string, rename func() error) error {
 	if r.runEnded(ctx, sess) {
 		return fmt.Errorf("%s stays out: %w", rel, store.ErrAlreadyFinished)
 	}
+	entry := sess.dispositions[rel]
+	if entry.agreedDeleted && len(entry.agreed) > 0 {
+		if err := r.srv.store.MarkDeleted(ctx, sess.volumeID, sess.receiverRunID, store.AgreedFile{Path: rel, Blake3: entry.agreed}); err != nil {
+			return err
+		}
+	}
 	if err := rename(); err != nil {
 		return err
 	}
-	entry := sess.dispositions[rel]
 	if entry.mode != 0 {
 		if err := os.Chmod(filepath.Join(sess.volume.Path, rel), entry.mode); err != nil {
 			r.srv.cfg.Logger.Warn("sync.permissions_failed", "path", rel, "err", err.Error())

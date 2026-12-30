@@ -59,11 +59,16 @@ func (r *peerSyncRouter) handleFolders(w http.ResponseWriter, req *http.Request,
 		writeError(w, status, err.Error())
 		return
 	}
+	if status, err := r.requireMode(req.Context(), vol); err != nil {
+		writeError(w, status, err.Error())
+		return
+	}
 	if err := r.requireFolder(req.Context(), store.Volume{ID: volumeID, Name: vol.Name}, vol.Path); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	resp, err := r.describeFolders(req.Context(), volumeID, body.Folders)
+	resp.Mode, resp.MutableNames = vol.Mode.Name, vol.Mode.MutableNames
 	if err == nil {
 		resp.LastReceivedRun, resp.LastSentRun, err = r.lastRunWith(req.Context(), volumeID, body.Node)
 	}

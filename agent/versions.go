@@ -27,13 +27,15 @@ func (r *peerSyncRouter) classify(ctx context.Context, sess *peerSession, relPat
 		return r.classifyAbsent(ctx, sess, relPath, entry, replaced)
 	}
 	live := rows[present]
-	entry.priorRow = &live
+	entry.priorRow, entry.archived = &live, sess.volume.Mode.Archived(relPath)
 	return compareVersions(live, replaced, entry), nil
 }
 
 // compareVersions decides between live, this machine's version of a path, and the
 // sender's. replaced are the versions this machine had there before. Damage never
-// wins over the version it damaged, and an old copy never over a later one.
+// wins over the version it damaged, and an old copy never over a later one. In an
+// archive an edit is a conflict, unless the sender deleted the path on purpose
+// and put its version there.
 func compareVersions(live store.FileRow, replaced []store.FileRow, entry *sessionEntry) string {
 	same, had := findContent(replaced, entry.blake3)
 	switch {
@@ -44,6 +46,9 @@ func compareVersions(live store.FileRow, replaced []store.FileRow, entry *sessio
 	case live.DamagedInto(entry.blake3, entry.size, entry.mtimeNs):
 		return syncproto.DispositionConflict
 	case bytesEqual(live.Blake3, entry.agreed):
+		if entry.archived && !entry.agreedDeleted {
+			return syncproto.DispositionConflict
+		}
 		return syncproto.DispositionSupersede
 	case had && !madeFrom(replaced, entry, same):
 		return syncproto.DispositionBehind

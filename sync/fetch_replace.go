@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/hex"
@@ -15,7 +16,9 @@ import (
 )
 
 // bringLater replaces the version here, which both machines had, with the one
-// the machine has now. The old one goes to the history.
+// the machine has now. The old one goes to the history. An archived file is
+// replaced only where the machine answers that it has the old one, which can take
+// as long as reading the file there, and stays without that answer.
 func (f *nodeFetch) bringLater(file peerFile) error {
 	if !restorablePath(file.rel) {
 		return staysError{errUnsafePath}
@@ -23,7 +26,14 @@ func (f *nodeFetch) bringLater(file peerFile) error {
 	if err := sqlitefiles.InUse(f.placer.path(file.rel), f.placer.path(file.rel)); err != nil {
 		return staysError{err}
 	}
+	asked, err := f.askForOld(file)
+	if err != nil {
+		return err
+	}
 	n, err := f.download(file, fetchLater, func(here store.FileRow, place func() error) error {
+		if asked != nil && !bytes.Equal(asked, here.Blake3) {
+			return staysError{errListedSince}
+		}
 		at := f.placer.path(file.rel)
 		old, err := os.Lstat(at)
 		if err != nil || !HoldsContent(at, here.SizeBytes, here.Blake3) {
@@ -48,6 +58,24 @@ func (f *nodeFetch) bringLater(file peerFile) error {
 	f.report.Fetch.Replaced = append(f.report.Fetch.Replaced, file.rel)
 	f.report.Fetch.Bytes += n
 	return nil
+}
+
+// askForOld asks the machine for the version here of an archived file, and
+// returns its content. It returns none where nothing is asked.
+func (f *nodeFetch) askForOld(file peerFile) ([]byte, error) {
+	if f.opts.DryRun || !f.mode.Archived(file.rel) {
+		return nil, nil
+	}
+	_, here, err := f.decide(file)
+	if err != nil {
+		return nil, err
+	}
+	err = f.hasContent(here)
+	if errors.Is(err, errNoGoodCopy) {
+		err = staysError{fmt.Errorf("the file here stays: %w. If it was changed on %s itself, rename it there and run `squirrel index %s`, "+
+			"or else give your own copy another name", err, f.node.Name, f.vol.Name)}
+	}
+	return here.Blake3, err
 }
 
 // setAside moves the file at rel to this run's history in the folder, as

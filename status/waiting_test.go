@@ -2,6 +2,7 @@ package status
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/mbertschler/squirrel/index"
+	"github.com/mbertschler/squirrel/pathselect"
 	"github.com/mbertschler/squirrel/store"
 )
 
@@ -35,6 +37,9 @@ func emptied(t *testing.T, machines ...string) presence {
 	}
 	for _, name := range machines {
 		peer := store.Peer{NodeID: p.node(name).Int64, VolumeID: p.vol.ID}
+		if err := p.s.SetPeerMode(ctx, peer, pathselect.Mode{Name: pathselect.ModeMutable}); err != nil {
+			t.Fatal(err)
+		}
 		for rel, row := range rows {
 			if err := p.s.Agree(ctx, peer, []store.AgreedFile{{Path: rel, Blake3: row.Blake3}}); err != nil {
 				t.Fatal(err)
@@ -60,6 +65,30 @@ func TestDeletionsThatWaitAreAmber(t *testing.T) {
 	}
 	if level := rep.Volumes[0].Level(); level < LevelWarn {
 		t.Errorf("level = %v, want at least amber", level)
+	}
+}
+
+// TestNoDeletionWaitsForAMachineWhichHasNotAnsweredTheMode: the laptop's own
+// config says nothing about what the other machine will delete.
+func TestNoDeletionWaitsForAMachineWhichHasNotAnsweredTheMode(t *testing.T) {
+	p := emptied(t, "nas")
+	db, err := sql.Open("sqlite", p.s.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if _, err := db.Exec(`DELETE FROM peer_modes`); err != nil {
+		t.Fatal(err)
+	}
+	p.cfg.Volumes["photos"].Mode = pathselect.Mode{Name: pathselect.ModeMutable}
+
+	rep, err := Build(t.Context(), p.s, p.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if lines := WaitingLabels(rep.Volumes[0]); len(lines) != 0 {
+		t.Errorf("lines = %q, want none", lines)
 	}
 }
 

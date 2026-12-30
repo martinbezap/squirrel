@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/pathselect"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
@@ -69,7 +70,7 @@ func (pr *peerRestore) recordPutBack(ctx context.Context) error {
 	if len(pr.putBack) == 0 || pr.placer.target != pr.vol.Path {
 		return nil
 	}
-	peers, err := pr.peers(ctx)
+	peers, err := peerRows(ctx, pr.store, pr.run.volID, pr.syncsTo)
 	if err != nil {
 		return err
 	}
@@ -88,15 +89,14 @@ func (pr *peerRestore) recordPutBack(ctx context.Context) error {
 	return nil
 }
 
-// peers are the rows of syncsTo, in its order.
-func (pr *peerRestore) peers(ctx context.Context) ([]store.Peer, error) {
-	peers := make([]store.Peer, len(pr.syncsTo))
-	for i, node := range pr.syncsTo {
-		row, err := pr.store.GetOrCreatePeerNode(ctx, node.Name, node.Endpoint.String(), true)
+func peerRows(ctx context.Context, s *store.Store, volumeID int64, nodes []*config.Node) ([]store.Peer, error) {
+	peers := make([]store.Peer, len(nodes))
+	for i, node := range nodes {
+		row, err := s.GetOrCreatePeerNode(ctx, node.Name, node.Endpoint.String(), true)
 		if err != nil {
 			return nil, fmt.Errorf("record peer node: %w", err)
 		}
-		peers[i] = store.Peer{NodeID: row.ID, VolumeID: pr.run.volID}
+		peers[i] = store.Peer{NodeID: row.ID, VolumeID: volumeID}
 	}
 	return peers, nil
 }

@@ -93,6 +93,21 @@ On a machine that others sync to, the command warns about files that are
 [gone from its disk](/squirrel/guides/peer-sync/#a-file-that-vanishes-from-the-hub),
 and names the first.
 
+In an [archive](/squirrel/guides/peer-sync/#archive-and-mutable-folders), on a machine
+that syncs the folder to a hub, it also names what the next sync brings back:
+
+```
+Edited: cat.jpg, dog.jpg. The next sync brings the originals back and keeps your versions beside them.
+Missing: bird.jpg. The next sync brings them back. To delete them for good, run `squirrel delete pictures <file>`.
+```
+
+It names the first 20 files of each kind, and the number of the rest. The list holds the
+files that a hub has another version of or still has at their name. So a new file, a
+renamed or offloaded one, an ignored name, a file under `mutable_names` and a database
+that a program has open are not in it, and a mutable folder and a hub get no list. A
+machine that no hub has told the mode yet names the files without the second sentence.
+The agent's index runs don't name files.
+
 | Flag | Default | Meaning |
 |---|---|---|
 | `--shallow` | `false` | Skip rehash when `(size, mtime)` match the stored row. |
@@ -128,6 +143,8 @@ needs a look:
   behind report.txt: an old version, which hub has replaced since
   conflict plan.txt: edited here and on another machine, both versions are kept
     this machine's version is now plan (edited on laptop, 29 December).txt, and the next sync brings the other one
+  conflict cat.jpg: the version on hub keeps the name, and this one is kept beside it
+    this machine's version is now cat (edited on laptop, 29 December).jpg
 ```
 
 | Line | Meaning |
@@ -138,7 +155,7 @@ needs a look:
 | `not listed yet` | The index run after the fetch failed, and why. Run `squirrel index` before you delete or rename a fetched file, or it comes back. |
 | `fetch stopped` | Something else works on the folder here. The push went on, and the next sync fetches the rest. |
 | `behind <path>` | This machine has [an old copy](/squirrel/guides/peer-sync/#an-old-copy-never-replaces-a-newer-version), which the other has replaced since. Nothing was sent, and the run ends `partial`. The next sync brings the later version, unless a folder has taken the place of the file there. |
-| `conflict <path>` | [Edited on two machines](/squirrel/guides/peer-sync/#the-same-file-edited-on-two-machines). The line below names the file with this machine's version, or says why it could not be renamed yet. The run ends `partial`. |
+| `conflict <path>` | [Edited on two machines](/squirrel/guides/peer-sync/#the-same-file-edited-on-two-machines), or [edited in an archive](/squirrel/guides/peer-sync/#an-edit-in-an-archive), where the sync brings the other version back before it ends. The line below names the file with this machine's version, or says why it could not be renamed yet. The run ends `partial`. |
 | `replaced <path>, the old version is kept in .squirrel-history` | Where [the old version](/squirrel/guides/peer-sync/#where-the-replaced-version-goes) of a replaced file is, and for how long at least. Missing where `keep_replaced_for` is `"0s"`. |
 | `<size> of old versions kept in .squirrel-history` | The bytes of the versions that this sync moved there, which still take space on the disk. |
 | `a program wrote into an old version` | A file that a program wrote into after a sync had replaced or removed it is back in the folder, under the path that the line names. |
@@ -779,17 +796,29 @@ A file whose tombstone has ended needs a new one once no copy is left again, and
 squirrel delete <volume> <path>...
 ```
 
-For the hub, a machine that others sync the volume to. Each path is relative to
-the volume and names a file, or a folder with everything below it; `"."` names
-all. Each file goes to `.squirrel-history/run-<id>/` in the folder, which keeps it
+Each path is relative to the volume and names a file, or a folder with everything
+below it; `"."` names all. On the hub, a machine that others sync the volume to,
+each file goes to `.squirrel-history/run-<id>/` in the folder, which keeps it
 for good, and its path is marked as deleted, as for a
 [deletion that a laptop sends](/squirrel/guides/peer-sync/#deleted-files). Every
 other machine removes its copy with its next sync, and keeps one that it has
 changed since. A folder that this leaves empty goes too.
 
-On a machine that is no hub the command refuses: delete files there as usual.
+On a machine that syncs the volume to a hub, such as a laptop, the command picks
+the named files from this machine's index and asks the hub to delete those. The
+hub moves each that still has this content to its history, and one
+[`squirrel sync`](#squirrel-sync), with its report, then removes them here. A file
+that is gone from this disk is deleted too. A file stays, with the reason, when
+the hub has other content there or none, as for a new file that no sync has sent
+yet, or when it is offloaded here or has changed here since the last index run.
+Without the hub nothing changes. Where the volume syncs to two machines and one
+can't be reached, the output says which one deleted, and the next sync with the
+other passes the deletion on.
 
-A file that is not the one the index lists stays, and the command exits
+A volume that no machine syncs, either way, needs no command: delete the files as
+usual.
+
+On the hub, a file that is not the one the index lists stays, and the command exits
 non-zero and says why, as it does for a path that names no listed file. A file
 that no index run has seen yet is not listed, so run `squirrel index <volume>`
 first. Files with an [ignored name](/squirrel/reference/configuration/#ignored-names) stay.
@@ -804,9 +833,64 @@ They are kept in the history of the folder, /srv/pictures/.squirrel-history. To 
 
 The next sync of each machine then brings the file again.
 
+On a laptop:
+
+```
+$ squirrel delete pictures cat.jpg
+deleted on nas  cat.jpg
+nas keeps them in the history of the folder, .squirrel-history.
+pictures → nas  status=success transferred=0 already_correct=2 errors=0 bytes=0 run=40
+  deleted here, as on another machine: 1
+    cat.jpg
+```
+
 | Flag | Default | Meaning |
 |---|---|---|
 | `--dry-run` | `false` | List what would be deleted and change nothing. |
+
+---
+
+## squirrel replace
+
+**Make an edited version of a file the one under the file's name, on every machine.**
+
+```
+squirrel replace <volume> <path>...
+```
+
+An [edit in an archive](/squirrel/guides/peer-sync/#an-edit-in-an-archive) is kept beside
+the original, as `cat (edited on laptop, 29 December).jpg`. This command gives such a
+version the name `cat.jpg`. Run it on a machine that syncs the volume to a hub. A path
+names the edited version, the original where exactly one edited version lies beside it, or
+a folder with every such pair below it. An original with several edited versions is left
+until you name one.
+
+One file is replaced right away. More than one is only listed, until `--yes`. The list
+goes by the names alone, and each file is checked right before it is replaced.
+
+For each file the original moves to `.squirrel-history/run-<id>/` on this machine, and the
+edited version takes its name. The command then indexes the volume and syncs it: the file
+is uploaded once more under its name, the hub keeps the original in its history, and every
+other machine gets the new version with its next sync. Without a connection the command
+does its part here and ends with an error that says what carries it on. The original waits
+here [like any replaced version](/squirrel/guides/peer-sync/#where-the-replaced-version-goes),
+for `keep_replaced_for` and until the hub has it.
+
+A file stays as it is, with the reason, when either of the two has changed since the last
+index run, is offloaded or missing here, or is a database that a program has open, when the
+two have the same size and modification time, which a sync takes for damage, and when
+the hub doesn't have the original as it is here. The command then exits non-zero. On the
+hub it refuses.
+
+```
+$ squirrel replace pictures cat.jpg
+cat (edited on laptop, 29 December).jpg takes the place of cat.jpg
+pictures → nas  status=success transferred=1 already_correct=0 errors=0 bytes=48210 run=41
+```
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--yes` | `false` | Replace more than one file. |
 
 ---
 

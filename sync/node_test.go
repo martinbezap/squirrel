@@ -18,9 +18,13 @@ import (
 	"github.com/mbertschler/squirrel/agent"
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/index"
+	"github.com/mbertschler/squirrel/pathselect"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
 )
+
+// mutable is the mode of a folder whose edits and deletions travel.
+var mutable = pathselect.Mode{Name: pathselect.ModeMutable}
 
 // nodeFixture wires an in-process initiator + receiver pair. The
 // initiator has its own store/volume; the receiver has an agent
@@ -54,7 +58,7 @@ func setupNodeFixture(t *testing.T) *nodeFixture {
 	recvStore := openStoreWithName(t, filepath.Join(root, "recv.db"), "nas")
 
 	initVol := &config.Volume{Name: "pics", Path: initVolPath}
-	recvVol := &config.Volume{Name: "pics", Path: recvVolPath}
+	recvVol := &config.Volume{Name: "pics", Path: recvVolPath, Mode: mutable}
 
 	srv, err := agent.New(agent.Config{
 		Listen:  "127.0.0.1:0",

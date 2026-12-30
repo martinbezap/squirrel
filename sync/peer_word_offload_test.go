@@ -52,10 +52,11 @@ func setupPeerWord(t *testing.T) *peerWord {
 		}
 	}
 	nasVol, offsite := loadOffsite(t, nasDir, filepath.Join(root, "offsite"))
+	nasVol.Mode = mutable
 	p := &peerWord{
 		lap:      openStoreWithName(t, filepath.Join(root, "lap.db"), "lap"),
 		nas:      openStoreWithName(t, filepath.Join(root, "nas.db"), "nas"),
-		lapVol:   &config.Volume{Name: "pics", Path: lapDir, SyncTo: []string{"nas"}, OffloadRequires: []string{"offsite"}},
+		lapVol:   &config.Volume{Name: "pics", Path: lapDir, Mode: mutable, SyncTo: []string{"nas"}, OffloadRequires: []string{"offsite"}},
 		nasVol:   nasVol,
 		offsite:  offsite,
 		machines: map[string]offload.AskHeld{"nas": holdsAll, "offsite": holdsAll},

@@ -76,6 +76,20 @@ func (s *Store) ListRestorableFrom(ctx context.Context, volumeID, peerNodeID int
 	}, peerNodeID, volumeID)
 }
 
+// HasPresentContent reports whether a present file of the volume outside
+// Squirrel's own folders has the content.
+func (s *Store) HasPresentContent(ctx context.Context, volumeID int64, digest []byte) (bool, error) {
+	var has bool
+	err := s.db.QueryRowContext(ctx, `
+		SELECT EXISTS (SELECT 1 FROM `+fileFromJoin+`
+			WHERE c.blake3 = ? AND fo.volume_id = ? AND f.status = 'present' AND `+reservedSubtreeFilter+` AND `+outsideInnerHistory+`)`,
+		digest, volumeID).Scan(&has)
+	if err != nil {
+		return false, fmt.Errorf("look for the content in the volume: %w", err)
+	}
+	return has, nil
+}
+
 // ListPresentByContent returns the volume's present rows whose content has the
 // digest, by path, those under the reserved folders included.
 func (s *Store) ListPresentByContent(ctx context.Context, volumeID int64, digest []byte) ([]FileRow, error) {

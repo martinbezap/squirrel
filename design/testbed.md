@@ -78,6 +78,7 @@ node_name = "nas"
 
 [volumes.photos]
 path             = "$N/volumes/photos"
+mode             = "archive"
 sync_to          = ["cloudbox", "cloudbox-nohash"]
 offload_requires = ["cloudbox", "cloudbox-nohash"]
 offload_min_age  = "0s"

@@ -34,6 +34,12 @@ func splitName(name string) (stem, ext string) {
 	return strings.TrimSuffix(name, ext), ext
 }
 
+// Unlabelled is name without the label of a conflict.
+func Unlabelled(name string) string {
+	stem, ext := splitName(name)
+	return conflictLabel.ReplaceAllString(stem, "") + ext
+}
+
 // cutAtRune is s without the characters which end after limit bytes.
 func cutAtRune(s string, limit int) string {
 	if len(s) <= limit {

@@ -82,6 +82,9 @@ type Volume struct {
 	SyncTo []string // destination names declared on this volume
 	// Ignored is Config.IgnoredNames.
 	Ignored pathselect.Names
+	// Mode is what a sync may do with a file that exists, as `mode` and
+	// `mutable_names` say for the machines which sync to this one.
+	Mode pathselect.Mode
 	// KeyFile is where the key file lies, beside the config.
 	KeyFile string
 	// OffloadRequires is the volume's offload policy: the target names
@@ -265,6 +268,8 @@ type rawVolume struct {
 	OffloadMinAge         string   `toml:"offload_min_age"`
 	SyncEvery             string   `toml:"sync_every"`
 	IndexEvery            string   `toml:"index_every"`
+	Mode                  string   `toml:"mode"`
+	MutableNames          []string `toml:"mutable_names"`
 }
 
 func (r *rawConfig) resolve(path string) (*Config, error) {
@@ -394,8 +399,13 @@ func resolveVolume(name string, raw rawVolume, dests map[string]*Destination, no
 	if syncEvery > 0 && indexEvery > 0 && indexEvery >= syncEvery {
 		return nil, errors.New("index_every must be strictly shorter than sync_every (pre-sync indexing already runs at sync_every cadence)")
 	}
+	mode, err := resolveMode(raw.Mode, raw.MutableNames)
+	if err != nil {
+		return nil, err
+	}
 	return &Volume{
 		Name:                  name,
+		Mode:                  mode,
 		Path:                  abs,
 		SyncTo:                raw.SyncTo,
 		OffloadRequires:       raw.OffloadRequires,

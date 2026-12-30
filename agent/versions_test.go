@@ -56,6 +56,17 @@ func TestCompareVersions(t *testing.T) {
 	}
 }
 
+func TestCompareAnEditInAnArchive(t *testing.T) {
+	for deleted, want := range map[bool]string{false: syncproto.DispositionConflict, true: syncproto.DispositionSupersede} {
+		sent := versionRow("E", 0, 0)
+		entry := &sessionEntry{blake3: sent.Blake3, size: sent.SizeBytes, mtimeNs: sent.MtimeNs,
+			agreed: versionHash("D"), agreedDeleted: deleted, archived: true}
+		if got := compareVersions(versionRow("D", 4, 0), nil, entry); got != want {
+			t.Errorf("an edit of the hub's version, deleted on purpose %v: %s, want %s", deleted, got, want)
+		}
+	}
+}
+
 // TestCompareDamage: other content under the same size and time never replaces a
 // good version, whatever was agreed.
 func TestCompareDamage(t *testing.T) {

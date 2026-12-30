@@ -10,7 +10,7 @@ import (
 )
 
 // SchemaVersion is the schema version this binary writes and reads.
-const SchemaVersion = 40
+const SchemaVersion = 41
 
 // freshSchemaBaseline is the version applied to a brand-new database. The
 // chain in `migrations` continues from here. v1 is no longer reachable from
@@ -83,6 +83,7 @@ func buildMigrations(mctx migrationCtx) []migration {
 		{version: 38, up: migrateV37ToV38},
 		{version: 39, up: migrateV38ToV39},
 		{version: 40, up: migrateV39ToV40},
+		{version: 41, up: migrateV40ToV41},
 	}
 }
 
@@ -2755,6 +2756,32 @@ func migrateV39ToV40(ctx context.Context, db *sql.DB) error {
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO schema_version (version) VALUES (40)`); err != nil {
 		return fmt.Errorf("record schema v40: %w", err)
+	}
+	return tx.Commit()
+}
+
+// --- v40 → v41 ---
+
+// migrateV40ToV41 adds peer_modes: per peer and volume, the mode the peer last
+// answered, with one pattern of its mutable_names per line.
+func migrateV40ToV41(ctx context.Context, db *sql.DB) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.ExecContext(ctx, `CREATE TABLE peer_modes (
+	peer_node_id  INTEGER NOT NULL REFERENCES nodes(id),
+	volume_id     INTEGER NOT NULL REFERENCES volumes(id),
+	archive       INTEGER NOT NULL CHECK (archive IN (0, 1)),
+	mutable_names TEXT    NOT NULL,
+	PRIMARY KEY (peer_node_id, volume_id)
+) STRICT, WITHOUT ROWID`); err != nil {
+		return fmt.Errorf("migrate to schema v41: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO schema_version (version) VALUES (41)`); err != nil {
+		return fmt.Errorf("record schema v41: %w", err)
 	}
 	return tx.Commit()
 }
