@@ -260,8 +260,10 @@ of a mark. "—" is a combination that cannot occur.
   (section 5).
 - **Deleted** (deletion): the hub moves the file to history
   (`moveToHistory`), which takes the row out, writes the mark with `X`, and removes the
-  folders that this left empty. A folder with anything in it stays, also with a hidden
-  file, and so does the synced folder itself.
+  folders that this left empty. On a machine that ignores `.DS_Store`, a folder with
+  only that file in it counts as empty, and the file goes with it. A folder with
+  anything else in it stays, also with a hidden file, and so does the synced folder
+  itself.
 - **Answer `deleted`** (entry): nothing changes on the hub, and no upload.
   The laptop records `Y` as agreed, and its next fetch removes the file.
 - **Take** for a `missing` or `offloaded` row is today's code unchanged
@@ -1099,7 +1101,8 @@ Known limits:
 - A hub folder that a file system snapshot took back takes every machine back;
   the newer versions stay in each laptop's history.
 - A folder that a deletion or rename empties stays on a machine where a file with
-  an ignored name is left in it.
+  an ignored name other than `.DS_Store` is left in it. So does one with an empty folder
+  in it, also a folder that holds only a `.DS_Store`.
 - A machine keeps a folder that became a file elsewhere, and its syncs end `partial`
   until the user moves the old one away. A file that became a folder travels.
 - A file added again with the same path and content, on a machine that never

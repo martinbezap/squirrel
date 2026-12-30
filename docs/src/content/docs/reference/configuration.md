@@ -38,7 +38,8 @@ machine, take it from one, restore it unless you name it, or offload it.
 - **Each machine has its own list, so set the same one on all.** A sync that sends the
   hub a name which the hub ignores ends [partial](/squirrel/guides/peer-sync/).
 - **A folder can stay behind.** A sync removes a folder that a deletion or rename
-  elsewhere empties. Where a file with an ignored name is left in it, it stays.
+  elsewhere empties. Where only a `.DS_Store` is left in it, that file goes with the
+  folder. Where a file with another ignored name is left, the folder stays.
 - **On a hub, add only names that no machine has offloaded.** The hub stops listing its
   files of that name, so `restore --from` it can't bring them and `verify` reports them
   as lost, until the name is off the list again and the hub has indexed.

@@ -289,7 +289,7 @@ func (f *nodeFetch) takeAway(file peerFile, want deletionAction) error {
 	}
 	f.recorded = true
 	if aside != "" {
-		f.disk.Removed(file.rel)
+		f.disk.Removed(file.rel, f.vol.Ignored)
 		if !f.keeper {
 			f.unlinkAside(aside, here, nil)
 		}

@@ -190,8 +190,10 @@ Delete a file on one laptop, in any program, and it is deleted on your other mac
 too. The next index run and sync on the laptop tell the hub, which moves its file to
 `.squirrel-history/run-<id>/` and keeps it there for good. Each other machine removes its
 file with its next sync. A renamed or moved file is deleted at its old name and arrives
-at the new one. A folder that this leaves empty goes too, unless anything is in it, also a
-hidden file.
+at the new one. A folder that this leaves empty goes too. So does one in which only the
+`.DS_Store` of a Mac is left, together with that file, on a machine that
+[ignores that name](/squirrel/reference/configuration/#ignored-names). Anything else
+keeps the folder, also another hidden file.
 
 Before a machine removes a file, the hub has to read its own copy in full and find it
 good, and the machine reads its file once more. If the hub has

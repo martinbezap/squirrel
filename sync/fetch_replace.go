@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/mbertschler/squirrel/deletions"
 	"github.com/mbertschler/squirrel/sqlitefiles"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
@@ -154,7 +155,7 @@ func (d *nodeSyncDriver) unlinkAside(aside string, old store.FileRow, err error)
 		return
 	}
 	for dir := filepath.Dir(aside); dir != d.vol.Path; dir = filepath.Dir(dir) {
-		if os.Remove(dir) != nil {
+		if deletions.RemoveEmptied(dir, d.vol.Ignored) != nil {
 			return
 		}
 	}

@@ -8,6 +8,8 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+
+	"github.com/mbertschler/squirrel/pathselect"
 )
 
 // Disk looks at the folder of a volume by exact names: a disk that ignores case
@@ -94,8 +96,9 @@ func (d *Disk) in(folder string) (map[string]fs.FileMode, error) {
 }
 
 // Removed takes the file at rel, which its caller moved away, out of what is known,
-// and removes the folders above it that this left empty, but never the volume's own.
-func (d *Disk) Removed(rel string) {
+// and removes the folders above it that this emptied, as RemoveEmptied does, but
+// never the volume's own.
+func (d *Disk) Removed(rel string, ignored pathselect.Names) {
 	for at := rel; ; {
 		folder := path.Dir(at)
 		if folder == "." {
@@ -103,13 +106,30 @@ func (d *Disk) Removed(rel string) {
 			return
 		}
 		delete(d.folders[folder], path.Base(at))
-		if len(d.folders[folder]) > 0 {
+		if len(d.folders[folder]) > 1 || RemoveEmptied(filepath.Join(d.root, filepath.FromSlash(folder)), ignored) != nil {
 			return
 		}
 		delete(d.folders, folder)
-		if os.Remove(filepath.Join(d.root, filepath.FromSlash(folder))) != nil {
-			return
-		}
 		at = folder
 	}
+}
+
+// finderFile is where a Mac keeps how it shows a folder.
+const finderFile = ".DS_Store"
+
+// RemoveEmptied removes the folder at abs if nothing is in it. Where ignored has
+// .DS_Store, a folder that holds only a regular file of that name goes with it.
+func RemoveEmptied(abs string, ignored pathselect.Names) error {
+	if ignored.Has(finderFile) {
+		entries, err := os.ReadDir(abs)
+		if err != nil {
+			return err
+		}
+		if len(entries) == 1 && entries[0].Name() == finderFile && entries[0].Type().IsRegular() {
+			if err := os.Remove(filepath.Join(abs, finderFile)); err != nil {
+				return err
+			}
+		}
+	}
+	return os.Remove(abs)
 }
