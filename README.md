@@ -9,7 +9,7 @@ Configure each machine once. From then on squirrel's agent owns the loop: indexi
 - **Set up once, then trust.** Install and configure a machine once. The agent handles indexing, syncing, verification and evidence exchange on their cadences. Every command squirrel has is either a deliberate change or a question you asked — never a chore it should have done for you.
 - **One glance, one answer.** `squirrel status` and the TUI answer "am I safe?" for a volume everywhere it lives — every destination and every other machine: whether each is caught up, how far behind it is, whether it is durable, and when its evidence was last actually *verified*. Green means you can close the laptop. Anything else says what to do about it — and says it until you deal with it, because alarms latch instead of scrolling away.
 - **Verified, not assumed.** Every upload is checked against what actually landed, and offsite copies are re-checked on their own schedule long after the transfer succeeded. "The upload didn't error" is not evidence; a fingerprint that still matches months later is.
-- **Deleting locally never deletes the copy.** Squirrel never propagates a delete: removing a file locally leaves every durable copy where it is, and a destination keeps content the source no longer has. That is what makes freeing up space safe — `squirrel offload` removes local bytes *on purpose*, and only once the content is verified on every destination you required.
+- **Deleting never loses the last copy.** A file you delete goes from your other machines too, while the hub's history and every destination keep it. Freeing up space is a decision of its own — `squirrel offload` removes local bytes *on purpose*, and only once the content is verified on every destination you required.
 - **Nothing is ever lost.** Content is addressed by BLAKE3, so a hash ever observed stays retrievable. Mirrored and encrypted destinations are append-only, both sides of a sync conflict survive, and the audit trail is never auto-pruned.
 
 Squirrel works the same at any size: one machine backing up to one destination, or many machines sharing several — local drives, network storage, an SFTP server somewhere else. Same config file, same commands. Add machines and destinations as you get them.
@@ -130,7 +130,7 @@ On a `local` disk `verify` reads an encrypted destination's objects and packs ba
 
 ### Offloading
 
-`squirrel offload` deletes the **local** copy of files whose content is provably stored on every target the volume's offload policy requires — never a blind delete. It is the only squirrel command that deletes user data.
+`squirrel offload` deletes the **local** copy of files whose content is provably stored on every target the volume's offload policy requires — never a blind delete. No other command frees space.
 
 ```toml
 [volumes.pictures]
@@ -294,5 +294,5 @@ An [encrypted destination](#encrypted-destinations) holds shared `objects/` and 
 - Hash: BLAKE3-256 via `github.com/zeebo/blake3`. Stored as a 32-byte `BLOB` in the `blake3` column. The CLI accepts and prints hex.
 - Storage: SQLite via the pure-Go `modernc.org/sqlite`. WAL mode is enabled at open. Older databases auto-migrate forward on first open.
 - Symlinks are skipped during indexing.
-- Sync never deletes your files from a mirrored or encrypted destination. Files removed locally remain there.
+- Sync never deletes your files from a mirrored or encrypted destination. Files removed locally remain there. A sync to another machine passes a deletion on, and that machine keeps the file in `.squirrel-history/`.
 - The `runs` table is never auto-pruned; the run history is an audit trail and any retention is explicit and operator-driven only.

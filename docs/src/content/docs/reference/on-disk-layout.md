@@ -54,7 +54,7 @@ under any of them, since no push sends it:
 
 | Directory | Purpose |
 |---|---|
-| `.squirrel-history/run-<id>/` | Prior bytes of the files a sync run replaced on a [mirror](/squirrel/layouts/mirror/), or moved on a machine receiving a [peer sync](/squirrel/guides/peer-sync/). A machine that starts the syncs keeps [a replaced version](/squirrel/guides/peer-sync/#where-the-replaced-version-goes) there only if the other machine lacks it. Where a receiving machine's `run-<id>/` already holds that path, as after its index was made anew, the file goes to `run-<id>-2/`, then `run-<id>-3/`. |
+| `.squirrel-history/run-<id>/` | Prior bytes of the files a sync run replaced on a [mirror](/squirrel/layouts/mirror/), or replaced, moved or [deleted](/squirrel/guides/peer-sync/#deleted-files) on a machine receiving a peer sync. A machine that starts the syncs keeps [a replaced version](/squirrel/guides/peer-sync/#where-the-replaced-version-goes) there only if the other machine lacks it, and a deleted one after a sync was cut. Where a receiving machine's `run-<id>/` already holds that path, as after its index was made anew, the file goes to `run-<id>-2/`, then `run-<id>-3/`. |
 | `.squirrel-conflicts/run-<id>/` | Where older versions of squirrel kept the version that lost a conflict between two machines. Nothing new goes there, and [the files in it stay](/squirrel/guides/upgrading/#before-you-update). |
 | `.squirrel-index/` | Ride-along [index snapshots](/squirrel/configuration/index-snapshots/), and a mirror's receipts. |
 | `.squirrel-restore-history/run-<id>/` | Files displaced by a [restore](/squirrel/guides/restore/#restoring-in-place) into the volume's folder. Where `run-<id>/` already holds that path, the file goes to `run-<id>-2/`, then `run-<id>-3/`. |

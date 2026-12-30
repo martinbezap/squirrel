@@ -48,10 +48,10 @@ anyone typing a command — and loses nothing.
     fingerprint that still matches months later is. When a check fails, squirrel
     says so and keeps saying so.
   </Card>
-  <Card title="Deleting locally never deletes the copy" icon="laptop">
-    Squirrel never propagates a delete. Removing a file locally leaves every
-    durable copy exactly where it is, and a destination keeps content the source
-    no longer has. That is what makes freeing up space safe:
+  <Card title="Deleting never loses the last copy" icon="laptop">
+    A file you delete goes from your other machines too, while the hub's
+    [history](/squirrel/guides/peer-sync/#deleted-files) and every destination keep
+    it. Freeing up space is a decision of its own:
     [`squirrel offload`](/squirrel/guides/offloading/) removes local bytes *on
     purpose*, and only once the content is verified on every destination you
     required. Old photos leave your laptop; they don't leave your archive.

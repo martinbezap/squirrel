@@ -1,6 +1,7 @@
 # Sync in both directions
 
-Status: steps 1 and 2 of section 10 are built, the other steps are not. This
+Status: steps 1 to 3 of section 10 are built, with the documentation of each. Of
+step 4, a machine restores a deleted file that it had itself. This
 document is what the build follows.
 
 Several machines edit the same folder and sync through a hub. Each machine gets
@@ -107,8 +108,10 @@ CREATE TABLE deleted_paths (
 One row, a **mark**, says: the file at `path` was deleted on purpose, and this
 machine had this content there. Every machine has the table.
 
-- A mark is written only by a deletion (3.1, 3.2, 3.5), in the transaction
-  that takes the path's live row out.
+- A mark is written only by a deletion (3.1, 3.2, 3.5). A laptop writes it in the
+  transaction that takes the path's live row out. The hub writes it once the file is
+  in its history. After a cut in between, the next deletion finds the content in the
+  history and writes the mark then.
 - A mark is removed in the transaction that makes a row live at the path
   again (`store.Upsert`, `store.RecordArrival`) or in which the fetch puts a
   file there (3.2). That transaction also sets `deleted = 1` on every
@@ -124,9 +127,9 @@ only rows are `superseded` looks the same after a deletion and after a
 replacement whose upload failed. A new value of `files.status` would need a
 rebuild of `files` and a review of every query that reads a status.
 
-### 2.4 An index that went back (step 2)
+### 2.4 An index that went back (steps 2 and 3)
 
-No new memory. The hub's answer to the fetch carries two numbers of the last
+The hub's answer to the fetch carries two numbers of the last
 sync it received from the asking machine for the folder, however that ended:
 `last_sent_run`, the number the laptop gave it, and `last_received_run`, the
 hub's own. Both are zero when it received none. The laptop reads them with the
@@ -143,10 +146,25 @@ The last sync that ended `success` would not do: after an index went back the
 syncs end `partial` for a while, and each of them would find the old number and
 forget the agreements again.
 
-In both cases the laptop deletes its `agreed_files` rows for that hub and
-folder before it does anything else. The fetch then writes new ones for every
+The laptop deletes its `agreed_files` rows for that hub and folder before it does
+anything else. When its own index went back, it deletes those for every machine, and
+the folder's marks: they too can be older than the files. The fetch then writes new ones for every
 file both have (3.2), and the report says that an index went back. A sync that
 cannot read the numbers does not push in that run.
+
+**A present file is agreed only while it is on the disk.** An older index lists files
+that were offloaded since. The fetch looks at each file with one `Lstat` before it
+agrees on it, so none of them is taken for a deleted one at the next scan. That is the
+whole price; no scan of the folder has to come first. `store.PrepareSnapshotInstall`
+deletes every agreement and mark too.
+
+**An index copied back by hand after the last sync** has the right run numbers. When
+files were offloaded after that copy, only the folder knows. So an offload writes its
+run and the time it began into the folder's marker as `last_offload`, before it unlinks
+a file, and refuses when it can't (`deletions.MarkOffload`). An index without that run
+forgets as above, at its next sync or its next offload. Without the entry, the
+offloaded files would be deleted on every machine and stay in the hub's history only.
+Not noticed: a marker that was copied back together with the index.
 
 This is the guard against agreements that are older than the files. Without
 it, a hub that went back would take every machine back, and a laptop that
@@ -192,7 +210,7 @@ of a mark. "—" is a combination that cannot occur.
 | present, `X ≠ A` or nothing agreed | already correct | earlier version: **behind**. Else **conflict** | earlier version: **behind**. Else **conflict** | **behind** | `W = X`: **deleted**. Else `kept` |
 | missing, offloaded, tombstoned or lost | take `Y` | take `Y` | take `Y` | take `Y` | `kept` |
 | marked deleted with `W'` | — | `Y = W'` or `Y` was here before: answer `deleted`. Else take `Y` | `agreed_deleted`: take `Y`. Else as the cell to the left | as the cell to the left | `deleted` |
-| never known, or only `superseded` rows and no mark | — | take `Y` | take `Y` | take `Y` | `kept` |
+| never known, or only `superseded` rows and no mark | — | take `Y` | take `Y` | take `Y` | `W` was here before and the history has it: **deleted**. Else `kept` |
 
 - **Was here before**: the hub has a `superseded` row with this path and
   content `Y`.
@@ -222,8 +240,9 @@ of a mark. "—" is a combination that cannot occur.
 - **Conflict**: `X` keeps the name and `Y` lands at the conflict name
   (section 5).
 - **Deleted** (deletion): the hub moves the file to history
-  (`moveToHistory`), takes the row out and writes the mark with `X`, in one
-  transaction.
+  (`moveToHistory`), which takes the row out, writes the mark with `X`, and removes the
+  folders that this left empty. A folder with anything in it stays, also with a hidden
+  file, and so does the synced folder itself.
 - **Answer `deleted`** (entry): nothing changes on the hub, and no upload.
   The laptop records `Y` as agreed, and its next fetch removes the file.
 - **Take** for a `missing` or `offloaded` row is today's code unchanged
@@ -254,11 +273,11 @@ with `W'`. The fetch replaces and removes first, then takes.
 
 | The laptop has ↓ | hub lists the same content | hub lists other content `X` | hub lists the path as deleted |
 | --- | --- | --- | --- |
-| no live row and no mark | — | **take** `X`, with the three checks below | nothing |
+| no live row and no mark | — | **take** `X`, with the three checks below | nothing on the disk: set the agreement to deleted. Else leave |
 | present, unchanged (`C = A`) | record `C` as agreed | **replace** `C` by `X` (3.3) | **remove** (3.4), whatever `W` is |
 | present, other: edited, never agreed, or agreed as deleted | record `C` as agreed | leave; the push decides (3.1) | agreed as deleted: leave, the push puts the file back. Else `W = C`: **remove** (3.4). Else leave; the push decides |
 | missing, agreed `A` | record `C` as agreed and leave; the push proposes the deletion. A keeper **takes** `X` | `X = A`: as the cell to the left, without the record. Else **take** `X`: an edit wins over a deletion | record the deletion |
-| missing, never agreed | leave | leave | `W = C`: record the deletion. Else leave |
+| missing, never agreed | leave | leave | `W = C`, or nothing on the disk: record the deletion. Else leave |
 | marked deleted with `W'` | agreed as deleted: **take**, it was put back elsewhere. Otherwise stay deleted; the push passes the deletion on (4.1) | **take** `X` | set the agreement to deleted |
 | offloaded, tombstoned or lost | record `C` as agreed | leave; it keeps its version | set the agreement to deleted, with `C`. The row stays |
 
@@ -275,6 +294,11 @@ with `W'`. The fetch replaces and removes first, then takes.
   write the agreement. The fetch writes no present row; the next scan lists
   the file as one that appeared. After the fetch the laptop fills the folder
   hashes (`store.FillUnknownFolderHashes`).
+- **A machine without the file hears of its deletion** where it lists the folder. The
+  same file, added there later, then counts as put back. A folder that is the same on
+  both machines is listed only where this one offloaded an agreed file.
+- A deletion that was sent and got no answer stays recorded as sent, while the hub
+  still lists the file. The push sends it again.
 - **Recording a deletion**: take the live row out if there is one, write the
   mark with the content this machine had, set the agreement to deleted.
 - **Equal hashes write agreements.** When the hub's deep hash of a folder
@@ -290,7 +314,8 @@ with `W'`. The fetch replaces and removes first, then takes.
 - A sync never changes an offloaded row.
 - **Damage is left alone.** When the hub lists other content `X` with the
   size and the time of the laptop's own row for `C`, the laptop keeps its
-  file, and the push decides (3.1). That goes before the cells "replace".
+  file, and the push decides (3.1). That goes before the cells "replace". A file that
+  is missing here has nothing to keep, so it takes `X`.
 
 ### 3.3 Replacing a file on the laptop
 
@@ -315,6 +340,9 @@ with `W'`. The fetch replaces and removes first, then takes.
 4. Record the deletion (3.2), with `C`.
 5. On a keeper, stop here. Otherwise hash the history copy. If it is `C`,
    unlink it. If not, it stays in history and the report names it.
+6. Remove the folders that this left empty, as on the hub (3.1).
+
+A cut before the unlink leaves the copy in this machine's history.
 
 The file leaves its path before the index says so. A cut between 3 and 4
 leaves a row that says present for a file that is gone. The next scan marks it
@@ -369,13 +397,18 @@ A deletion of a path, with the agreed content as `W`, when all of this holds:
 - the live row is `missing`,
 - the path is agreed with this hub as present,
 - this machine is no keeper,
-- its directory has no entry with exactly this name. The directory is read,
+- its directory has no entry with exactly this name, or a folder in which the index
+  lists files: the file became a folder. The directory is read,
   because `Lstat` also finds another spelling on a disk that ignores case,
 - every part of the path above the file that still exists is a real
   directory, not a link and not a file.
 
-A machine also **passes on** a mark, with the mark's content as `W`, when the
-path is agreed with that hub as present, or when 3.2 says so.
+A machine also **passes on** a mark, with the agreed content as `W`, when the
+path is agreed with that hub as present, or when 3.2 says so. The mark can have an
+older version, and the hub would answer `kept` to that and bring the file back.
+
+Before a deletion is sent, its agreement is set to deleted. A file put back after a lost
+answer then counts as put back on purpose.
 
 A file that vanishes from a keeper is a loss. It shows as missing and comes
 back with the next sync from a machine that has it. To delete a file
@@ -410,8 +443,9 @@ Proposed deletions wait, and none of them is sent, in two cases:
 Both numbers are constants. New files and edits still sync. `squirrel status`
 and the sync report say how many deletions wait and why. The user puts the
 files back, or runs `squirrel sync <volume> --confirm-deletions`, which sends
-them in that run. Nothing is stored: a later run counts again. Deletions that
-are passed on never wait.
+them in that run. A later run counts again, without those that were sent before and
+got no answer: a confirmation outlives a lost connection. Deletions that are passed on
+never wait.
 
 Not covered: a disk mounted inside the folder with 20 files or fewer, or one
 whose mount point is gone too. Its files are deleted on the other machines
@@ -462,7 +496,8 @@ A machine learns nothing about the safety of its own files from an incoming
 list. The fetch writes files, `agreed_files` and `deleted_paths`, and takes
 rows out with `store.SupersedeLivePath`. None of the functions above reads
 any of them. A test in `offload` pins this: a gate over an index with and
-without rows in the two tables gives the same answer.
+without rows in the two tables gives the same answer
+(`TestWhatPeersAgreedOnProvesNothing`).
 
 The hub's rules for `missing` and `offloaded` rows do not change, so what a
 push proves is what it proves today.
@@ -507,6 +542,11 @@ also finds it in the `deleted` list of that machine. The bytes come by content
 from `/v1/sync/fetch`, which reads the hub's history, or from any destination
 that has the content. Restore sets every agreement of the path to deleted, so
 the next push puts the file back on the hub and every machine takes it.
+
+Built with step 3: naming the path on a machine that had the file. Its mark, and the
+row of that version, have all that a restore needs (`namedAndGone`), from the hub and
+from any destination. The scan after it lists the file and ends the mark, which sets the
+agreements (2.3). A machine that never had the file still needs the hub's list.
 
 A deleted file is restored only when its path is named, as a missing file is
 today (`rowsToRestore`). A restore of a whole folder leaves deleted files
@@ -696,7 +736,8 @@ that the hub has.
 
 ### Step 4: restore from the hub's history
 
-`sync/sync.go` and `sync/restore_peer.go` (about 120), tests (about 200).
+Built: a machine that had the deleted file (section 8). Left: one that never had it,
+from the hub's `deleted` list. `sync/restore_peer.go` (about 60), tests (about 80).
 Scenario: restore the deleted `cat.jpg` on one machine, sync both: both have
 it again.
 
@@ -803,19 +844,21 @@ Known limits:
   coarsely than the sender's, damage can be missed.
 - A hub folder that a file system snapshot took back takes every machine back;
   the newer versions stay in each laptop's history.
-- A machine keeps a file that became a folder elsewhere, and a folder that
-  became a file, and its syncs end `partial` until the user moves the old one
-  away. No deletion is proposed for such a path, because its name still exists
-  (4.1).
+- A machine keeps a folder that became a file elsewhere, and its syncs end `partial`
+  until the user moves the old one away. A file that became a folder travels.
 - A file added again with the same path and content, on a machine that never
-  knew of the deletion, is removed again.
+  knew of the deletion, is removed again. Its content stays in the hub's history.
+- A file that vanished from a machine before the two ever agreed on it stays away from
+  that machine, also after another one sent it.
+- A sync that is killed between steps 3 and 5 of 3.4 leaves the file in the
+  `.squirrel-history` of that machine, and nothing removes it there.
 - Emptying the hub's `.squirrel-history` by hand ends every mark, and the
   deleted files come back from the machines that still have them.
 - A file in `.squirrel-conflicts` from before step 2 stays there; no command
   lists it by name (section 9).
 - Two hubs that push to each other still fail at `validateEntryOrigin`.
 - An offloaded file whose path was deleted or renamed elsewhere stays listed
-  as offloaded. A new path with the same content is named in every report and
+  as offloaded, and `restore` brings it back from the hub's history. A new path with the same content is named in every report and
   not fetched.
 - A machine that once received a push is a keeper for good.
 

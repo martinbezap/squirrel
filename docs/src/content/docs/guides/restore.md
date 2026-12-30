@@ -37,7 +37,8 @@ restore replaces there is kept in the folder, under
 except:
 
 - A deleted file comes back when you name the file itself, also after an index
-  run recorded it as `missing`. Naming its folder leaves it out.
+  run recorded it as `missing` or a sync passed the deletion on. The machine must have
+  had the file. Naming its folder leaves it out.
 - A path with no file to restore fails the restore before it writes any file.
 - A missing or empty folder without a marker isn't started for named paths, since
   `squirrel index` would then record all other files as deleted. `--dry-run`

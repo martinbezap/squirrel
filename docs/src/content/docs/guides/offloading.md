@@ -1,13 +1,14 @@
 ---
 title: Offloading
-description: Delete local bytes only after proving the content is durable on every required target. The only squirrel command that deletes user data — never a blind delete.
+description: Delete local bytes only after proving the content is durable on every required target. Never a blind delete.
 ---
 
 `squirrel offload` deletes the **local** copy of files whose content is provably
 stored on every target the volume's offload policy requires — never a blind
-delete. Right before it deletes, it looks at those targets. It is the **only**
-squirrel command that deletes user data. A file it deleted here is an **offloaded** file:
-removed here to free up space, and held by those targets.
+delete. Right before it deletes, it looks at those targets. A file it deleted here is an
+**offloaded** file: removed here to free up space, and held by those targets. Your other
+machines keep it. A file that you delete yourself is
+[deleted there too](/squirrel/guides/peer-sync/#deleted-files).
 
 ```sh
 squirrel offload pictures 2019/             # a subtree

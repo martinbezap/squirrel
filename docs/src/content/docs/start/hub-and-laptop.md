@@ -4,8 +4,8 @@ description: A hub that receives a laptop's photos, gives it those of your other
 ---
 
 The `hub` is always on. The `laptop` starts every sync, so it needs no open port.
-Each sync first brings the hub's new files and edits to the laptop, then sends the
-laptop's. A deletion stays on its machine.
+Each sync first brings the hub's new files, edits and deletions to the laptop, then sends
+the laptop's. The hub keeps every deleted file in its history.
 [More on both halves](/squirrel/guides/peer-sync/#new-files-and-edits-come-here-first).
 
 ## Before you start

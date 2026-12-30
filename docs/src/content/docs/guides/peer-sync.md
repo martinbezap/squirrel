@@ -11,8 +11,8 @@ subcommands.
 squirrel peer-sync
 ```
 
-Peer sync brings the new files and edits of another squirrel node here, and sends it
-this machine's. That node counts for
+Peer sync brings the new files, edits and deletions of another squirrel node here, and
+sends it this machine's. That node counts for
 [offload](/squirrel/guides/offloading/) as a target of its own.
 [`squirrel verify <node>`](/squirrel/guides/verification/#a-machine-lost-an-offloaded-file)
 asks that node later whether it still holds the files you offloaded because it had
@@ -37,10 +37,8 @@ has the edit after its next sync.
 
 - The folder fills up with everything the hub has for it, so it needs room for
   all of that. A full disk ends the fetch, and the push goes on.
-- **A deletion stays on its machine.** A file which this machine's index has listed,
-  and which you deleted, renamed or offloaded since, doesn't come back at its old
-  name. The other machines keep it. A file which another machine sent and later deleted
-  is still on the hub, so it arrives here as a new one.
+- A file you deleted or renamed here doesn't come back at its old name: the deletion
+  [goes to the other machines](#deleted-files). Nor does an offloaded one.
 - A fetched file is like one you copied in by hand. Once the push has ended, the sync
   indexes the folder, as `squirrel index --shallow` does, and lists the files. The
   next push covers them, and only then can [`offload`](/squirrel/guides/offloading/)
@@ -64,7 +62,8 @@ has the edit after its next sync.
 
 A fetch reads the node's index, so a file saved or edited there by hand comes after an
 index run there. The [agent](/squirrel/guides/agent/) logs how many files a sync
-`fetched`, and why one ended partial as `scheduler.incomplete`.
+`fetched`, how many it `removed` here and `deleted` on the hub, and why one ended partial
+as `scheduler.incomplete`.
 
 ### Where the replaced version goes
 
@@ -108,7 +107,7 @@ plan (edited on laptop, 29 December).txt
 The machine that comes second renames its own file, and its run ends **partial**. Its
 next sync brings the first version, and the other machines get both. Nothing is blocked
 meanwhile. Compare the two files, keep what you need in one of them, and delete the
-other on each machine.
+other. That deletion goes to the other machines.
 
 - The same happens when two machines each add a file under the same name.
 - The same change on two machines is no conflict.
@@ -125,6 +124,65 @@ know which version they last both had. The sync notices this and says so. Files 
 the same on both stay as they are. An old copy here is `behind` and replaced by the hub's
 version. Of any other file that differs, both versions are kept, and the hub's has the
 name, even if it is the older one.
+
+This machine then no longer knows which files you deleted or offloaded here since that
+copy, so none of them is deleted elsewhere. Delete such a file on another machine, or
+[restore](/squirrel/guides/restore/#single-files-and-folders) it here by its name.
+
+## Deleted files
+
+Delete a file on one laptop, in any program, and it is deleted on your other machines
+too. The next index run and sync on the laptop tell the hub, which moves its file to
+`.squirrel-history/run-<id>/` and keeps it there for good. Each other machine removes its
+file with its next sync. A renamed or moved file is deleted at its old name and arrives
+at the new one. A folder that this leaves empty goes too, unless anything is in it, also a
+hidden file.
+
+Before a machine removes a file, the hub has to answer that it has the content, and the
+machine reads its file once more. If the hub can't tell, or the file is another version,
+the file stays.
+
+- **An edit is stronger than a deletion.** When one laptop edits a file that another one
+  deletes, the edit stays, or comes back, on all machines.
+- **To put a file back**, use the Trash, or `squirrel restore pictures cat.jpg --from hub
+  --in-place` on [a machine that had it](/squirrel/guides/restore/). The next sync brings
+  it to the others.
+- **Offloading isn't deleting.** [`offload`](/squirrel/guides/offloading/) frees one
+  machine. The file stays on the others.
+- **A hub never deletes by itself.** A file you delete by hand on a machine that others
+  sync to comes back with the next sync of a machine that has it.
+- **Destinations keep everything.** A deletion reaches machines in `[nodes]` and never a
+  backup.
+
+### Many deletions wait for you
+
+A disk that isn't there looks like many deleted files. So these deletions wait, while
+everything else syncs:
+
+- more than 20 files that are also more than one in ten of the files the two machines
+  share, or
+- more than 20 files of one folder that is still there and has nothing left in it.
+
+The sync ends **partial** and says so, and [`status`](/squirrel/reference/cli/#squirrel-status)
+is amber. Put the files back, or confirm:
+
+```sh
+squirrel sync pictures --confirm-deletions
+```
+
+A whole folder that is missing or empty is [no deletion](/squirrel/guides/restore/#a-missing-or-empty-folder):
+Squirrel refuses to index it.
+
+### What to know
+
+- A card or disk mounted inside the folder, with 20 files or fewer, counts as deleted when
+  it is away. So does a larger one with fewer than a tenth of the files whose mount folder
+  is gone too. The other machines remove those files, and the hub's history keeps them.
+  They come back when the card does and the folder is indexed and synced.
+- If you add a file with the same name and content on a machine that hasn't heard of the
+  deletion yet, it is removed there too. The hub's history has it.
+- A folder that became a file stays a folder on the other machines until you move it away
+  there.
 
 ## How the bytes travel
 
@@ -172,7 +230,7 @@ disk behind a live agent would. Either way the receiver keeps every upload it
 verified on the way in, so the next run picks up where this one stopped rather
 than starting over.
 
-Both ends must speak the same peer-sync protocol, which is v6. A node that speaks
+Both ends must speak the same peer-sync protocol, which is v7. A node that speaks
 another is refused, so install the same version of squirrel on all machines.
 
 ## A new address, or a new machine
@@ -299,8 +357,8 @@ writes, and removes the folders left empty. Two things stay as they are:
 A symlink or a special file in the way stays, as does a folder which still holds
 one. That one path [cannot be written](#a-path-the-receiver-cannot-write).
 
-The other machines keep a file that became a folder elsewhere, or a folder that became a
-file, until you move it away there.
+The other machines follow when a file became a folder. A folder that became a file stays
+there until you move it away.
 
 ## A path the receiver cannot write
 

@@ -177,8 +177,8 @@ and warns about them. It brings back everything `nas` has for the folder:
 
 - the files that the old laptop offloaded, so the new disk needs room for them
   too;
-- the files that other machines sent to `nas`, and the files that were deleted
-  on `laptop` on purpose, because a sync to a machine never deletes there;
+- the files that other machines sent to `nas`, and the files that were deleted on
+  `laptop` after its last sync. Files deleted before it stay away, in the history of `nas`;
 - its version of a file that the new folder already holds under that name with
   other content. The one on disk moves to `.squirrel-restore-history/run-<id>/`.
 

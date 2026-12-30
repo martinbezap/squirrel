@@ -111,7 +111,8 @@ Optional single positional. No arg = every `(volume, destination)` pair; one arg
 [Syncing & first use](/squirrel/guides/syncing/).
 
 A sync to a machine first
-[brings that machine's new files and edits into the folder](/squirrel/guides/peer-sync/#new-files-and-edits-come-here-first).
+[brings that machine's new files and edits into the folder](/squirrel/guides/peer-sync/#new-files-and-edits-come-here-first),
+and both machines delete [what was deleted on the other](/squirrel/guides/peer-sync/#deleted-files).
 After the push it indexes the folder to list them. Its report counts them and names what
 needs a look:
 
@@ -133,7 +134,12 @@ needs a look:
 | `behind <path>` | This machine has [an old copy](/squirrel/guides/peer-sync/#an-old-copy-never-replaces-a-newer-version) and the other a later version. Nothing was sent, and the run ends `partial`. The next sync brings that version. |
 | `conflict <path>` | [Edited on two machines](/squirrel/guides/peer-sync/#the-same-file-edited-on-two-machines). The line below names the file with this machine's version, or says why it could not be renamed yet. The run ends `partial`. |
 | `the replaced version stays at <path>` | This machine could not make sure that the other one [has the version before](/squirrel/guides/peer-sync/#where-the-replaced-version-goes), and kept it. It changes no status. |
-| `would fetch <path>`, `would replace <path>` | With `--dry-run`: what the sync would bring. |
+| `deleted here, as on another machine: <n>` | Files removed here because another machine deleted them, and their paths. |
+| `deleted on <machine>: <n>` | Files you deleted here that are now in that machine's history, and their paths. |
+| `not deleted on <machine>: <path>` | The file there is another version, or that machine could not keep it. It stays there, and the next sync brings it here. |
+| `<path> was deleted on another machine` | This machine had sent a file that was deleted elsewhere. The run ends `partial`, and the next sync removes it here. |
+| `<n> file(s) are gone from this machine and wait` | [Many deletions](/squirrel/guides/peer-sync/#many-deletions-wait-for-you) wait until you confirm them or put the files back. The run ends `partial`. |
+| `would fetch <path>`, `would replace <path>`, `would remove <path>`, `would delete <path>` | With `--dry-run`: what the sync would bring, remove here and delete on the other machine. |
 
 It names up to 100 files of each kind.
 
@@ -141,6 +147,7 @@ It names up to 100 files of each kind.
 |---|---|---|
 | `--to` | all | Limit to this destination name. |
 | `--dry-run` | `false` | Preview what a push would transfer, and what a sync to a machine would fetch, without transferring. No runs row is written, except by a sync to a machine. |
+| `--confirm-deletions` | `false` | Delete the files that wait for you on the other machines. Needs the volume. |
 | `--init` | `false` | Authorise first-use destination bootstrap. |
 | `--progress`, `-P` | auto on a TTY | Show live transfer progress (files, bytes, rate, ETA). |
 
@@ -182,6 +189,9 @@ docs  /home/you/Documents  [amber]
   offload: no policy
 overall: amber
 ```
+
+A volume with [deletions that wait](/squirrel/guides/peer-sync/#many-deletions-wait-for-you)
+is amber, and a line says how many and what to do.
 
 A sync that was interrupted, as by Ctrl-C, a power cut or `kill`, holds the
 row of its target at amber until a later sync of the folder to that target has

@@ -49,9 +49,10 @@ retention policy.**
 
 ## Freeing space is not a deletion
 
-Squirrel never propagates a delete, in either direction: removing a file locally
-leaves every durable copy where it is, and sync never deletes at the
-destination. That separation is what makes
+When you delete a file, squirrel deletes it on your
+[other machines](/squirrel/guides/peer-sync/#deleted-files) too. The hub keeps it in its
+history, and a sync never deletes at a destination. Freeing space is separate: an
+offloaded file stays everywhere else. That separation is what makes
 [`squirrel offload`](/squirrel/guides/offloading/) safe rather than frightening
 — it reclaims local bytes *on purpose*, and only after proving the content is
 durable on every target the volume's offload policy requires.

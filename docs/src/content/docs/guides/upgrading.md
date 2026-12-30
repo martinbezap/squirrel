@@ -22,7 +22,9 @@ If your machines sync with each other, do this while they still run the old vers
    `success`. An edit that no sync has carried before the update can end up beside the
    other version, as [`<name> (edited on <machine>, <date>)`](/squirrel/guides/peer-sync/#the-same-file-edited-on-two-machines).
 
-Then update all machines before any of them syncs again.
+Then update all machines before any of them syncs again. From then on a file you delete
+on one machine is [deleted on all of them](/squirrel/guides/peer-sync/#deleted-files). A
+file deleted before the update stays on the machines that still have it.
 
 The versions which lost earlier conflicts stay in `.squirrel-conflicts/` in the volume's
 folder, mostly on the hub. Squirrel doesn't change them, sync them or list them in a
