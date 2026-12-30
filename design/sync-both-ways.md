@@ -904,6 +904,8 @@ Known limits:
   hub in that time is not noticed.
 - A hub folder that a file system snapshot took back takes every machine back;
   the newer versions stay in each laptop's history.
+- A folder that a deletion or rename empties stays on a machine where a file with
+  an ignored name is left in it.
 - A machine keeps a folder that became a file elsewhere, and its syncs end `partial`
   until the user moves the old one away. A file that became a folder travels.
 - A file added again with the same path and content, on a machine that never
