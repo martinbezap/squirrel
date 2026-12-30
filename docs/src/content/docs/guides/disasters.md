@@ -207,11 +207,15 @@ peers before the index is back means a peer syncing into an empty node.
 [`squirrel restore --whole-computer`](/squirrel/reference/cli/#restoring-a-whole-computer)
 sequences them.
 
+On the new machine, install squirrel, don't start the agent yet, and put your
+config file back, together with
+[what it takes to reach the destination](/squirrel/start/quickstart/#what-to-keep-in-your-password-manager).
+
 An [encrypted](/squirrel/layouts/encrypted/) destination needs its key file
-first. Put your config file back, and save the newest
+too. Save the newest
 [recovery kit](/squirrel/layouts/encrypted/#the-key-file-and-the-kit) from your
-password manager as `key.txt` beside it, readable only by you (`chmod 600`).
-Without it the restore stops:
+password manager as `key.txt` beside the config, readable only by you
+(`chmod 600`). Without it the restore stops:
 
 ```
 Error: destination "cloudbox" is encrypted and there is no key file: …
