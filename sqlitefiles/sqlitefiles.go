@@ -13,16 +13,26 @@ import (
 	"syscall"
 )
 
+const (
+	wal     = "-wal"
+	shm     = "-shm"
+	journal = "-journal"
+)
+
+// Endings are what SQLite adds to the name of a database to name the files it
+// keeps beside it.
+var Endings = []string{wal, shm, journal}
+
 // WalOrShm reports whether rel is named like a write-ahead log or its shared
 // memory file, which stay on their machine.
 func WalOrShm(rel string) bool {
-	return strings.HasSuffix(rel, "-wal") || strings.HasSuffix(rel, "-shm")
+	return strings.HasSuffix(rel, wal) || strings.HasSuffix(rel, shm)
 }
 
 // SideFile reports whether the file at rel stays on its machine: every -wal and
 // -shm file, and a -journal file whose database is in there.
 func SideFile[V any](rel string, there map[string]V) bool {
-	if database, ok := strings.CutSuffix(rel, "-journal"); ok {
+	if database, ok := strings.CutSuffix(rel, journal); ok {
 		_, found := there[database]
 		return found
 	}
@@ -35,7 +45,7 @@ func SideFile[V any](rel string, there map[string]V) bool {
 // -wal or -journal file is beside it.
 func InUse(file, path string) error {
 	beside := false
-	for _, side := range []string{path + "-wal", path + "-journal"} {
+	for _, side := range []string{path + wal, path + journal} {
 		there, writes := look(side)
 		if writes {
 			return fmt.Errorf("%s holds writes which the database may lack", filepath.Base(side))

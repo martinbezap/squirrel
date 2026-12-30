@@ -293,6 +293,7 @@ func firstNames(rels []string) string {
 // its own file, unless nothing after it can succeed.
 func (pr *peerRestore) fetchAll(ctx context.Context, rep *Report, wanted []peerFile) error {
 	inARow := 0
+	databasesFirst(wanted, func(f peerFile) string { return f.rel })
 	for _, f := range wanted {
 		if err := ctx.Err(); err != nil {
 			return err

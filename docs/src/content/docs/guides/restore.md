@@ -61,6 +61,11 @@ as for the whole folder, except:
   file. With `--in-place`, naming the old spelling of a renamed file replaces the
   renamed one, which moves to `.squirrel-restore-history/`. Without it, and in
   another folder given with `--to`, it stays and that path fails.
+- The side files of a SQLite database, which end in `-wal`, `-shm` or
+  `-journal`, belong to one version of it. While the disk holds another version,
+  they stay out and are named as failed, also with `--to`: the next program that
+  opens the database would work their old changes into it. Name the database with
+  them, so that the restore compares it.
 
 ## Flags
 
