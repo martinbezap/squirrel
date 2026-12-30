@@ -14,6 +14,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"sort"
@@ -40,6 +41,9 @@ type Options struct {
 	// OlderThan, when positive, narrows the selection to files whose
 	// indexed mtime is older than now − OlderThan. ANDed with Paths.
 	OlderThan time.Duration
+	// Ignored are the file names this machine ignores, none of which offload
+	// picks.
+	Ignored pathselect.Names
 	// Require is the volume's offload policy: the target names whose
 	// durability vectors must each cover a file's content origin before
 	// its bytes may be deleted. Offload refuses to run when empty — the
@@ -202,6 +206,7 @@ func Offload(ctx context.Context, s *store.Store, root string, opts Options) (re
 	if err != nil {
 		return Report{}, err
 	}
+	maps.DeleteFunc(rows, func(p string, _ store.FileRow) bool { return opts.Ignored.Has(p) })
 	candidates, misses := selectCandidates(rows, selectors, opts.OlderThan, now)
 	report.SelectorMisses = misses
 	a, err := newAsker(ctx, g, opts)

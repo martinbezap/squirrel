@@ -46,9 +46,12 @@ has the edit after its next sync.
   free them. Where that index run fails, the report says `not listed yet` and why. A
   new file that you delete before it is listed comes back with the next sync. The
   same goes for a sync that is killed before it lists its files.
-- A sync between machines leaves out every file named `.DS_Store`, in which a Mac keeps
-  how it shows a folder: each machine has its own. `restore --from <node>` leaves it out
-  too. Backups contain it, and `offload` doesn't free it on another machine's word.
+- A machine leaves alone every file with one of its
+  [ignored names](/squirrel/reference/configuration/#ignored-names), on a Mac by default
+  `.DS_Store`, in which a Mac keeps how it shows a folder: it neither sends such a file
+  nor takes one. Set the same list on every machine. Where this machine sends a name
+  that the hub ignores, the hub doesn't take the file, and the sync ends **partial** and
+  names it. A partial sync counts for nothing with `offload`.
 - Where the name of a new file is taken, also in other upper and lower case, or a link
   or a file stands where a folder is needed, the hub's file stays there and the report
   says so as `left on <node>`. So does a file whose content this machine offloaded under

@@ -163,8 +163,8 @@ func TestAnEditToAContentTheHubHasIsNoOldCopy(t *testing.T) {
 	f.settled(t, map[string]string{"plan.txt": "list", "list.txt": "list"}, desktop, laptop)
 }
 
-// TestNoHubDeletesAFolderView, or a file outside the folder.
-func TestNoHubDeletesAFolderView(t *testing.T) {
+// TestNoHubDeletesAnIgnoredName, or a file outside the folder.
+func TestNoHubDeletesAnIgnoredName(t *testing.T) {
 	f, laptop, _ := pair(t)
 	laptop.adds(t, ".DS_Store", "a view")
 	f.hub.adds(t, ".DS_Store", "a view")
@@ -510,8 +510,8 @@ func TestAVersionTheHubLostComesBack(t *testing.T) {
 	f.settled(t, map[string]string{"plan.txt": "the later version"}, desktop, laptop)
 }
 
-// TestFolderViewsAreNeverDeleted: a .DS_Store that both machines have leaves neither.
-func TestFolderViewsAreNeverDeleted(t *testing.T) {
+// TestIgnoredNamesAreNeverDeleted: a .DS_Store that both machines have leaves neither.
+func TestIgnoredNamesAreNeverDeleted(t *testing.T) {
 	f, laptop, desktop := pair(t)
 	for _, m := range []*machine{f.hub, laptop, desktop} {
 		m.adds(t, "trips/.DS_Store", "a view")

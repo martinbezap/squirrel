@@ -156,6 +156,9 @@ func landPush[O operations](ctx context.Context, t pushTarget, l layout[O], rep 
 	if err := l.checkRecords(ctx, rep, volID, runID); err != nil {
 		return err
 	}
+	if _, err := t.store.RetireNames(ctx, volID, runID, t.vol.Ignored); err != nil {
+		return err
+	}
 	p, err := planPush(ctx, t, l, volID, true)
 	if err != nil {
 		return err

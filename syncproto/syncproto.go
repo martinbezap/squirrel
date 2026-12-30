@@ -50,10 +50,7 @@
 //     without bumping the version path.
 package syncproto
 
-import (
-	"path"
-	"strconv"
-)
+import "strconv"
 
 // DispositionAlreadyCorrect — both sides have the same (path, blake3),
 // so no bytes move for this path.
@@ -102,17 +99,13 @@ const DispositionDeleted = "deleted"
 // the path, or can't keep the content of the deletion.
 const DispositionKept = "kept"
 
+// DispositionIgnored — the receiver ignores files of this name and takes none.
+// The initiator ends its run as partial.
+const DispositionIgnored = "ignored"
+
 // ProtocolVersion is the version of this package. A machine refuses a peer that
 // speaks another one, whose answers it could misread.
-const ProtocolVersion = 7
-
-// FolderViewName is the file in which a Mac keeps how it shows a folder. Each
-// machine keeps its own: a sync between machines neither sends nor takes it.
-const FolderViewName = ".DS_Store"
-
-// StaysHere reports whether a sync between machines leaves the file at the
-// volume-relative path out.
-func StaysHere(rel string) bool { return path.Base(rel) == FolderViewName }
+const ProtocolVersion = 8
 
 // BeginRequest opens a peer-sync session.
 type BeginRequest struct {

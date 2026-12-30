@@ -223,6 +223,9 @@ func printFetch(w io.Writer, rep sync.Report) {
 // printVersions renders the files of which the other machine has a version that
 // this one lacks.
 func printVersions(w io.Writer, rep sync.Report) {
+	if ignored := rep.WhyIgnored(); ignored != "" {
+		fmt.Fprintf(w, "  %s\n", ignored)
+	}
 	for _, p := range rep.NodeBehind {
 		fmt.Fprintf(w, "  behind %s: an old version, which %s has replaced since\n", p, rep.Destination)
 	}

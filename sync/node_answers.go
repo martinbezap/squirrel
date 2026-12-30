@@ -44,6 +44,9 @@ func (d *nodeSyncDriver) takeAnswers(plan syncproto.PlanResponse) error {
 		content, sent := d.planned[a.Path]
 		switch {
 		case !sent:
+		case a.Disposition == syncproto.DispositionIgnored:
+			d.report.NodeIgnored = append(d.report.NodeIgnored, a.Path)
+			continue
 		case a.Disposition == syncproto.DispositionConflict:
 			if err := d.keepAs(a, content); err != nil {
 				return err

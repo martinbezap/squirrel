@@ -181,6 +181,9 @@ type Report struct {
 	// NodeBehind names the files the receiver has a later version of, which it
 	// kept: this machine's is one the receiver replaced before.
 	NodeBehind []string
+	// NodeIgnored names the files the receiver didn't take because it ignores
+	// their names.
+	NodeIgnored []string
 	// Deletions is what a sync with a machine told it about files deleted here.
 	Deletions DeletionResult
 	// Fetch is what a node sync brought here before it pushed.

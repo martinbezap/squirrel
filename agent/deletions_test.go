@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/mbertschler/squirrel/index"
+	"github.com/mbertschler/squirrel/pathselect"
 	"github.com/mbertschler/squirrel/store"
 	"github.com/mbertschler/squirrel/syncproto"
 	"github.com/mbertschler/squirrel/volmark"
@@ -200,9 +201,10 @@ func TestTheHubRefusesAStrangeDeletion(t *testing.T) {
 			t.Errorf("%+v went through", file)
 		}
 	}
+	f.vol.Ignored = pathselect.Names{".DS_Store"}
 	f.seedIndexedFile(t, t.Context(), "trips/.DS_Store", []byte("a view"))
 	if got := f.deletes(t, f.newSession(), "trips/.DS_Store", "a view", false); got != syncproto.DispositionKept {
-		t.Errorf("a folder view: %q, want kept", got)
+		t.Errorf("an ignored name: %q, want kept", got)
 	}
 }
 

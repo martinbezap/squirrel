@@ -50,7 +50,7 @@ func runIndex(cmd *cobra.Command, volumeName string, progress bool, opts index.O
 	if !ok {
 		return fmt.Errorf("unknown volume %q (declare it in %s)", volumeName, cfg.Path)
 	}
-	opts.Name = vol.Name
+	opts.Name, opts.Ignored = vol.Name, vol.Ignored
 
 	s, err := openStore(cmd, cfg)
 	if err != nil {

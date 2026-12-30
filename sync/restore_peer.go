@@ -170,7 +170,7 @@ func (pr *peerRestore) selectFiles(ctx context.Context, rep *Report, listed []li
 	var leftOut, otherContent []string
 	for _, f := range listed {
 		i, indexed := at[f.rel]
-		if !indexed && pr.leavesView(f.rel) || !pr.run.named.Covers(f.rel) || indexed && bytes.Equal(f.digest, wanted[i].digest) {
+		if !indexed && pr.leavesIgnored(f.rel) || !pr.run.named.Covers(f.rel) || indexed && bytes.Equal(f.digest, wanted[i].digest) {
 			continue
 		}
 		lost, err := pr.lostByIndex(ctx, f)
@@ -213,7 +213,7 @@ func (pr *peerRestore) selectIndexed(ctx context.Context) (wanted []peerFile, at
 	}
 	at = make(map[string]int, len(rows))
 	for _, r := range rows {
-		if !pr.run.named.Takes(r.Path) || r.Status == store.StatusPresent && pr.leavesView(r.Path) {
+		if !pr.run.named.Takes(r.Path) || r.Status == store.StatusPresent && pr.leavesIgnored(r.Path) {
 			continue
 		}
 		at[r.Path] = len(wanted)
@@ -222,9 +222,9 @@ func (pr *peerRestore) selectIndexed(ctx context.Context) (wanted []peerFile, at
 	return wanted, at, nil
 }
 
-// leavesView reports whether rel is how a Mac shows a folder and nobody named it.
-func (pr *peerRestore) leavesView(rel string) bool {
-	return syncproto.StaysHere(rel) && !pr.run.named.Names(rel)
+// leavesIgnored reports whether rel has an ignored name and nobody named it.
+func (pr *peerRestore) leavesIgnored(rel string) bool {
+	return pr.vol.Ignored.Has(rel) && !pr.run.named.Names(rel)
 }
 
 // lostByIndex reports whether a sync that the index lost brought f, later than
