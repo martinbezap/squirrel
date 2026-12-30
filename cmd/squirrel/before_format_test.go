@@ -28,23 +28,7 @@ type beforeFormat struct {
 
 func loadBeforeFormat(t *testing.T) beforeFormat {
 	t.Helper()
-	root := t.TempDir()
-	const from = "testdata/before-format"
-	for _, dir := range []string{"pics", "mirror", "vault"} {
-		if err := os.CopyFS(filepath.Join(root, dir), os.DirFS(filepath.Join(from, dir))); err != nil {
-			t.Fatal(err)
-		}
-	}
-	db, err := sql.Open("sqlite", filepath.Join(root, "index.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	dump := strings.ReplaceAll(string(readTestFile(t, filepath.Join(from, "index.sql"))), beforeFormatRoot, root)
-	if _, err := db.Exec(dump); err != nil {
-		t.Fatalf("load the index: %v", err)
-	}
-	restoreModTimes(t, db, root)
+	root := loadFixture(t, "testdata/before-format", beforeFormatRoot, []string{"pics", "mirror/pics"}, "mirror", "vault", "pics")
 	f := beforeFormat{root: root}
 	f.config = writeCheckConfig(t, fmt.Sprintf("node_name = \"thisnode\"\ndb = %q\n"+
 		"[destinations.mirror]\ntype = \"local\"\nroot = %q\nformat = \"mirror\"\n"+
@@ -54,9 +38,32 @@ func loadBeforeFormat(t *testing.T) beforeFormat {
 	return f
 }
 
-// restoreModTimes gives the volume's files and the mirror's copies the times
-// the index records, which a checkout of testdata loses.
-func restoreModTimes(t *testing.T, db *sql.DB, root string) {
+// loadFixture copies the folders of the fixture at from into a new directory and
+// loads its index.sql there, replacing madeIn, the folder it was made in. The
+// files of the volume under each of timed get the times the index records,
+// which a checkout of testdata loses.
+func loadFixture(t *testing.T, from, madeIn string, timed []string, folders ...string) (root string) {
+	t.Helper()
+	root = t.TempDir()
+	for _, dir := range folders {
+		if err := os.CopyFS(filepath.Join(root, dir), os.DirFS(filepath.Join(from, dir))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db, err := sql.Open("sqlite", filepath.Join(root, "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	dump := strings.ReplaceAll(string(readTestFile(t, filepath.Join(from, "index.sql"))), madeIn, root)
+	if _, err := db.Exec(dump); err != nil {
+		t.Fatalf("load the index: %v", err)
+	}
+	restoreModTimes(t, db, root, timed)
+	return root
+}
+
+func restoreModTimes(t *testing.T, db *sql.DB, root string, timed []string) {
 	t.Helper()
 	rows, err := db.Query(`SELECT CASE d.path WHEN '' THEN f.name ELSE d.path || '/' || f.name END, f.mtime_ns
 		FROM files f JOIN folders d ON d.id = f.folder_id`)
@@ -70,7 +77,7 @@ func restoreModTimes(t *testing.T, db *sql.DB, root string) {
 		if err := rows.Scan(&rel, &mtimeNs); err != nil {
 			t.Fatal(err)
 		}
-		for _, dir := range []string{"pics", filepath.Join("mirror", "pics")} {
+		for _, dir := range timed {
 			if err := os.Chtimes(filepath.Join(root, dir, rel), time.Time{}, time.Unix(0, mtimeNs)); err != nil {
 				t.Fatal(err)
 			}

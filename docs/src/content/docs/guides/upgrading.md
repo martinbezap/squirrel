@@ -72,9 +72,10 @@ again, and what `offload` trusted there it still trusts.
 
 ## A packed destination that isn't encrypted
 
-This version neither reads nor writes it. It refuses a root that holds packed
-files that aren't encrypted, and changes nothing there. Move off it in this
-order, and do step 1 with the version you have been using:
+This version neither reads nor writes it. Declared with either `format`, its root
+takes no sync, and `offload` frees nothing on the strength of it. The refused sync
+is worded for other cases: don't reset the destination. Move off it in this order,
+and do step 1 with the version you have been using:
 
 1. Bring back the files you offloaded to it, for each folder that syncs there:
 

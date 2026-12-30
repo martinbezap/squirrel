@@ -227,8 +227,7 @@ it every time it opens an encrypted destination:
   none of them leads to a reset for it: a reset forgets the offloaded files,
   which only the old root holds.
 - **The config and the root disagree** on the format: refused. A mirror refuses
-  a root that holds `.squirrel-naming`, and either format refuses a root that
-  holds packed files that aren't encrypted.
+  a root that holds `.squirrel-naming`.
 
 **One pusher.** On an encrypted destination a push refuses a
 volume marker that names another node. The refusal names both nodes and the
