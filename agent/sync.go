@@ -985,6 +985,9 @@ func (r *peerSyncRouter) classify(ctx context.Context, sess *peerSession, relPat
 		// No live row (or a 'missing'/'offloaded' one): the initiator's
 		// bytes are new content here. Dedup still applies — the bytes may
 		// exist at another path.
+		if behind, err := r.gaveWay(ctx, sess, relPath, entry); err != nil || behind {
+			return syncproto.DispositionBehind, err
+		}
 		return r.classifyMissingPath(ctx, sess, entry)
 	}
 	// Different blake3 at this path. Provenance decides the verdict
@@ -993,12 +996,8 @@ func (r *peerSyncRouter) classify(ctx context.Context, sess *peerSession, relPat
 	// the provenance check would otherwise surface.
 	disp, reason := r.dispositionForExisting(ctx, sess, existing, entry)
 	if disp == syncproto.DispositionConflict {
-		behind, err := r.replacedBefore(ctx, sess, relPath, entry)
-		if err != nil {
-			return "", err
-		}
-		if behind {
-			return syncproto.DispositionBehind, nil
+		if behind, err := r.replacedBy(ctx, sess, existing, entry); err != nil || behind {
+			return syncproto.DispositionBehind, err
 		}
 		entry.conflictReason = reason
 	}
@@ -1006,12 +1005,22 @@ func (r *peerSyncRouter) classify(ctx context.Context, sess *peerSession, relPat
 	return disp, nil
 }
 
-// replacedBefore reports whether this machine once listed entry's content at
-// relPath and has listed other content there since.
-func (r *peerSyncRouter) replacedBefore(ctx context.Context, sess *peerSession, relPath string, entry *sessionEntry) (bool, error) {
+// replacedBy reports whether this machine once listed entry's content at the
+// path of live, and live is an edit made since. Other content under the time of
+// the version it replaced is damage, over which the good version goes again.
+func (r *peerSyncRouter) replacedBy(ctx context.Context, sess *peerSession, live store.FileRow, entry *sessionEntry) (bool, error) {
+	replaced, err := r.replacedRows(ctx, sess, live.Path, entry)
+	return len(replaced) > 0 && !slices.ContainsFunc(replaced, func(row store.FileRow) bool {
+		return row.MtimeNs == live.MtimeNs
+	}), err
+}
+
+// replacedRows lists the rows of the versions with entry's content which this
+// machine has replaced at relPath.
+func (r *peerSyncRouter) replacedRows(ctx context.Context, sess *peerSession, relPath string, entry *sessionEntry) ([]store.FileRow, error) {
 	rows, err := r.srv.store.ListHistoryByPath(ctx, sess.volumeID, relPath)
-	return slices.ContainsFunc(rows, func(row store.FileRow) bool {
-		return row.Status == store.StatusSuperseded && bytesEqual(row.Blake3, entry.blake3)
+	return slices.DeleteFunc(rows, func(row store.FileRow) bool {
+		return row.Status != store.StatusSuperseded || !bytesEqual(row.Blake3, entry.blake3)
 	}), err
 }
 

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/zeebo/blake3"
@@ -126,6 +127,31 @@ func TestARestoredLaptopIsBehind(t *testing.T) {
 			p.requireBehind(t, rep, secondVersion)
 		})
 	}
+}
+
+// TestADamagedHubFileIsNoNewerVersion: other bytes under the time of the version
+// they replaced are damage, however the hub came to list them, and the laptop's
+// good file takes the name again.
+func TestADamagedHubFileIsNoNewerVersion(t *testing.T) {
+	p := newDroppedPair(t)
+	p.send(t, firstVersion)
+	abs := filepath.Join(p.hubVol.Path, droppedPath)
+	before, err := os.Stat(abs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	damaged := strings.ToUpper(firstVersion)
+	p.writeOnHub(t, damaged)
+	if err := os.Chtimes(abs, before.ModTime(), before.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	p.indexHub(t)
+
+	rep, err := p.push()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.requireConflict(t, rep, firstVersion, damaged)
 }
 
 // sendAndKill syncs content and loses the laptop once the file has arrived: the

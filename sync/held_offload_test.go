@@ -104,6 +104,7 @@ func TestOffloadKeepsFileUntilThePeerHasItAgain(t *testing.T) {
 		{"deleted and indexed", thenIndexed(nasRemoves), missing, false},
 		{"changed", nasRewrites, "the file on its disk changed since it was indexed", true},
 		{"changed and indexed", thenIndexed(nasRewrites), "it has other content at this path", true},
+		{"damaged and indexed", thenIndexed(nasDamages), "it has other content at this path", false},
 		{"moved", nasMoves, gone, false},
 		{"moved and indexed", thenIndexed(nasMoves), syncproto.HeldWhyMoved, false},
 		{"freed by nas", nasFrees, "it offloaded the file itself", false},

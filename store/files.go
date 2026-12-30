@@ -990,6 +990,16 @@ func (s *Store) ListPresentPathsUnder(ctx context.Context, volumeID int64) (map[
 	return out, rows.Err()
 }
 
+// ListPresentBelow returns the present files of the volume in folder and in every
+// folder below it.
+func (s *Store) ListPresentBelow(ctx context.Context, volumeID int64, folder string) ([]FileRow, error) {
+	return queryRows(ctx, s.db,
+		`SELECT `+fileSelectColumns+` FROM `+fileFromJoin+`
+		 WHERE f.status = 'present' AND fo.volume_id = ?1
+		 AND (fo.path = ?2 OR (fo.path > ?2 || '/' AND fo.path < ?2 || '0'))`,
+		scanFileRow, volumeID, folder)
+}
+
 // CountPresentFilesInVolume returns the number of live (status='present')
 // file rows in the volume. The peer-sync summary uses it to report the
 // already-correct count: under the Merkle walk only differing folders

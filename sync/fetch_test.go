@@ -659,6 +659,62 @@ func TestAnOldCopyLeavesTheNewerEdit(t *testing.T) {
 	desktop.syncs(t)
 }
 
+// TestAnOldCopyMovesNothingOutOfItsWay: what took the place of a file since, a
+// folder at its name or a file at a folder above it, stays where a machine still
+// sends the old file.
+func TestAnOldCopyMovesNothingOutOfItsWay(t *testing.T) {
+	for name, c := range map[string]struct{ old, now string }{
+		"a file became a folder": {"talk.key", "talk.key/part1"},
+		"a folder became a file": {"talks/a.key", "talks"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFleet(t)
+			laptop, desktop := newMachine(t, f, "laptop"), newMachine(t, f, "desktop")
+			laptop.adds(t, c.old, "a talk")
+			laptop.syncs(t)
+			desktop.syncs(t)
+			if err := os.RemoveAll(laptop.path(strings.Split(c.old, "/")[0])); err != nil {
+				t.Fatal(err)
+			}
+			laptop.write(t, c.now, "the new talk")
+			laptop.syncs(t)
+
+			desktop.index(t)
+			rep := desktop.sync(t, Options{})
+
+			if !slices.Equal(rep.NodeBehind, []string{c.old}) || rep.Status != store.RunStatusPartial {
+				t.Errorf("sync ended %q with %q behind, want partial and %s", rep.Status, rep.NodeBehind, c.old)
+			}
+			if got, err := os.ReadFile(f.hub.path(c.now)); err != nil || string(got) != "the new talk" {
+				t.Errorf("the hub's %s = %q, %v", c.now, got, err)
+			}
+			if _, err := os.Lstat(f.hub.path(".squirrel-conflicts")); !os.IsNotExist(err) {
+				t.Errorf("the folder for conflicts: %v, want none", err)
+			}
+		})
+	}
+}
+
+// TestAMachineTurnsBackItsOwnFolder: the machine that put a folder where its
+// file was can put the file back.
+func TestAMachineTurnsBackItsOwnFolder(t *testing.T) {
+	f := newFleet(t)
+	laptop := newMachine(t, f, "laptop")
+	laptop.adds(t, "talk.key", "a talk")
+	laptop.syncs(t)
+	laptop.remove(t, "talk.key")
+	laptop.write(t, "talk.key/part1", "the new talk")
+	laptop.syncs(t)
+	if err := os.RemoveAll(laptop.path("talk.key")); err != nil {
+		t.Fatal(err)
+	}
+	laptop.write(t, "talk.key", "a talk")
+	laptop.syncs(t)
+	if got, err := os.ReadFile(f.hub.path("talk.key")); err != nil || string(got) != "a talk" {
+		t.Errorf("the hub's talk.key = %q, %v", got, err)
+	}
+}
+
 // TestAMachineTurnsBackItsOwnFile: the version it had before replaces the one it
 // sent last.
 func TestAMachineTurnsBackItsOwnFile(t *testing.T) {
