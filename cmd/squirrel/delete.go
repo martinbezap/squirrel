@@ -130,7 +130,7 @@ func runDeleteThrough(cmd *cobra.Command, cfg *config.Config, s *store.Store, vo
 	}
 	printLeft(out, named.Left)
 	printMissed(out, vol.Name, named.Missed)
-	req := syncproto.DeleteRequest{Volume: vol.Name, Node: self.Name, Paths: paths, Files: named.Files, DryRun: dryRun}
+	req := syncproto.DeleteRequest{Volume: vol.Name, Node: self.Name, Files: named.Files, DryRun: dryRun}
 	var failed error
 	for _, p := range pairs {
 		if len(req.Files) == 0 {

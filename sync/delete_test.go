@@ -25,7 +25,7 @@ func (m *machine) asksToDelete(t *testing.T, dryRun bool, paths ...string) (Sele
 		t.Fatal(err)
 	}
 	resp, err := AskDelete(context.Background(), m.fleet.node, syncproto.DeleteRequest{
-		Volume: "pics", Node: self.Name, Paths: paths, Files: named.Files, DryRun: dryRun,
+		Volume: "pics", Node: self.Name, Files: named.Files, DryRun: dryRun,
 	}, named.Bytes)
 	if err != nil {
 		t.Fatalf("ask to delete: %v", err)
@@ -81,7 +81,7 @@ func TestTheHubLeavesWhatItDoesNotHaveInThisVersion(t *testing.T) {
 
 	named, resp := laptop.asksToDelete(t, false, "cat.jpg", "plan.txt", "new.jpg", "nothing")
 
-	requireAnswer(t, resp, nil, map[string]string{"plan.txt": "it is another version", "new.jpg": "the index has no such file"})
+	requireAnswer(t, resp, nil, map[string]string{"plan.txt": "it is another version", "new.jpg": notThere})
 	if len(named.Left) != 1 || named.Left[0].Path != "cat.jpg" || !slices.Equal(named.Missed, []string{"nothing"}) {
 		t.Errorf("left on the laptop %v and missed %q, want cat.jpg left and nothing missed", named.Left, named.Missed)
 	}
@@ -90,6 +90,28 @@ func TestTheHubLeavesWhatItDoesNotHaveInThisVersion(t *testing.T) {
 	if got := f.hub.visible(t); !maps.Equal(got, want) {
 		t.Errorf("the hub has %q, want %q", got, want)
 	}
+}
+
+const notThere = "it has no file with this content at this name: if yours is still there, run `squirrel sync pics`, which sends it, then delete it again"
+
+// TestANewFileAtADeletedNameIsNotDeletedBeforeTheHubHasIt: the hub deleted
+// another content there, which counts as done for that content alone.
+func TestANewFileAtADeletedNameIsNotDeletedBeforeTheHubHasIt(t *testing.T) {
+	f, laptop, desktop := archivePair(t)
+	laptop.asksToDelete(t, false, "plan.txt")
+	_, again := laptop.asksToDelete(t, false, "plan.txt")
+	requireAnswer(t, again, []string{"plan.txt"}, map[string]string{})
+	laptop.syncs(t)
+	laptop.adds(t, "plan.txt", "a new plan")
+
+	_, resp := laptop.asksToDelete(t, false, "plan.txt")
+
+	requireAnswer(t, resp, nil, map[string]string{"plan.txt": notThere})
+	laptop.syncs(t)
+	_, resp = laptop.asksToDelete(t, false, "plan.txt")
+	requireAnswer(t, resp, []string{"plan.txt"}, map[string]string{})
+	laptop.syncs(t)
+	f.settled(t, map[string]string{}, laptop, desktop)
 }
 
 // TestAFileTheHubCannotMoveCostsThatFileAlone: the hub names it and deletes the

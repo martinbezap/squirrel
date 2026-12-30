@@ -129,7 +129,10 @@ func (r *peerSyncRouter) deleteAsked(ctx context.Context, body syncproto.DeleteR
 		}
 		defer closeAll(locks)
 	}
-	opts := DeleteOptions{Paths: body.Paths, Operator: body.Node, DryRun: body.DryRun}
+	opts := DeleteOptions{Operator: body.Node, DryRun: body.DryRun}
+	for _, file := range files {
+		opts.Paths = append(opts.Paths, file.Path)
+	}
 	if err := deleteHere(ctx, s, vol, volume, files, opts, &rep); err != nil {
 		return rep, http.StatusInternalServerError, err
 	}
@@ -240,7 +243,8 @@ func whyKept(ctx context.Context, s *store.Store, sess *peerSession, file store.
 	case sess.volume.Ignored.Has(file.Path):
 		return "its name is ignored", nil
 	case store.IsNotFound(err):
-		return "the index has no such file", nil
+		return fmt.Sprintf("it has no file with this content at this name: if yours is still there, run `squirrel sync %s`, "+
+			"which sends it, then delete it again", sess.volume.Name), nil
 	case err != nil:
 		return "", err
 	case !bytesEqual(row.Blake3, file.Blake3):

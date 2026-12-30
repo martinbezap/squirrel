@@ -448,8 +448,6 @@ type DeleteRequest struct {
 	Volume          string `json:"volume"`
 	Node            string `json:"node"`
 	ProtocolVersion int    `json:"protocol_version"`
-	// Paths are what the person named, for the audit trail.
-	Paths []string `json:"paths"`
 	// Files are deleted where the receiver has the content named.
 	Files  []DeletedFile `json:"files"`
 	DryRun bool          `json:"dry_run,omitempty"`

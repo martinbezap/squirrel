@@ -98,20 +98,20 @@ func (sess *peerSession) rememberDeleted(file store.AgreedFile, kept string) {
 	sess.deletions++
 }
 
-// deletedAlready answers for a path without a file. One whose content left the path
-// for the history counts as deleted from now on, as when a sync was cut after the
-// move, or another file needed the place.
+// deletedAlready answers for a path without a file. Only a content which the path
+// had counts. One which left the path for the history counts as deleted from now
+// on, as when a sync was cut after the move, or another file needed the place.
 func (r *peerSyncRouter) deletedAlready(ctx context.Context, sess *peerSession, file store.AgreedFile, dryRun bool) (bool, error) {
-	deleted, err := r.srv.store.KeepsDeleted(ctx, sess.volumeID, file.Path)
-	if err != nil || deleted {
-		return deleted, err
-	}
 	rows, err := r.srv.store.ListHistoryByPath(ctx, sess.volumeID, file.Path)
 	if err != nil {
 		return false, err
 	}
 	if _, had := findContent(rows, file.Blake3); !had {
 		return false, nil
+	}
+	deleted, err := r.srv.store.KeepsDeleted(ctx, sess.volumeID, file.Path)
+	if err != nil || deleted {
+		return deleted, err
 	}
 	copies, err := r.srv.store.ListCopies(ctx, sess.volumeID, file.Blake3)
 	if err != nil || len(copies) == 0 || dryRun {
