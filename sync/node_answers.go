@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"slices"
 
 	"github.com/mbertschler/squirrel/sqlitefiles"
 	"github.com/mbertschler/squirrel/store"
@@ -149,6 +150,26 @@ func (d *nodeSyncDriver) renameConflicts() {
 	}
 }
 
+// takeRestored reports the originals which arrived, and takes back what the fetch
+// said about their paths before the receiver had them.
+func (d *nodeSyncDriver) takeRestored(plan syncproto.PlanResponse) {
+	failed, restored := d.failedPaths(), map[string]bool{}
+	for _, a := range plan.Dispositions {
+		if a.Disposition == syncproto.DispositionSupersede && a.KeptAs != "" && !failed[a.Path] {
+			d.report.NodeRestored = append(d.report.NodeRestored, NodeConflict{Path: a.Path, KeptAs: a.KeptAs})
+			restored[a.Path] = true
+		}
+	}
+	d.report.Fetch.forget(restored)
+}
+
+// forget takes out what the fetch reported of files which it left or, in a dry
+// run, would replace.
+func (f *FetchResult) forget(paths map[string]bool) {
+	f.Left = slices.DeleteFunc(f.Left, func(left FailedFile) bool { return paths[left.Object] })
+	f.Replaced = slices.DeleteFunc(f.Replaced, func(rel string) bool { return paths[rel] })
+}
+
 // bringOriginalsBack fetches once more where this machine's version of an archived
 // path took another name, so that the receiver's version is back at the path.
 func (d *nodeSyncDriver) bringOriginalsBack() {
@@ -161,6 +182,7 @@ func (d *nodeSyncDriver) bringOriginalsBack() {
 	if len(renamed) == 0 {
 		return
 	}
+	d.report.Fetch.forget(renamed)
 	f := d.newFetch()
 	f.only, f.compared = renamed, true
 	if err := f.run(); err != nil {
