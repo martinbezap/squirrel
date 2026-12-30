@@ -148,6 +148,27 @@ func (p *play) frees(t *testing.T, m *machine) {
 	p.requireNothingLost(t, before)
 }
 
+// losesAnOffload copies the machine's index, offloads files, and puts the copy back: it
+// still lists them. That is right after two syncs, which offload needs to free anything.
+func (p *play) losesAnOffload(t *testing.T, m *machine) {
+	t.Helper()
+	if m == p.hub {
+		return
+	}
+	delete(p.backups, m)
+	for range 2 {
+		_ = p.scan(t, m, false)
+		p.sync(t, m, 0)
+	}
+	p.backUp(t, m)
+	p.frees(t, m)
+	p.frees(t, m)
+	if p.random.IntN(2) == 0 {
+		p.sync(t, m, 0)
+	}
+	p.backUp(t, m)
+}
+
 // restores brings back what the machine offloaded, as a person who wants it here.
 func (p *play) restores(t *testing.T, m *machine) {
 	t.Helper()

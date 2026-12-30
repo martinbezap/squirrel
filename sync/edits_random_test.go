@@ -231,8 +231,12 @@ func (p *play) backUp(t *testing.T, m *machine) {
 func (p *play) step(t *testing.T) {
 	t.Helper()
 	m := p.machines[p.random.IntN(len(p.machines))]
-	if p.random.IntN(20) == 0 {
+	switch p.random.IntN(40) {
+	case 0, 1:
 		p.backUp(t, m)
+		return
+	case 2:
+		p.losesAnOffload(t, m)
 		return
 	}
 	switch what := p.random.IntN(20); {
