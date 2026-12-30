@@ -3,7 +3,7 @@ package agent
 import "testing"
 
 // TestAHubEditBeforeADroppedSyncEndsIsAConflict pins that an edit on the hub,
-// made before the next sync ends the dropped one, is kept as a conflict, also
+// made before the next sync ends the dropped one, keeps the name, also
 // when the dropped sync was the pair's first.
 func TestAHubEditBeforeADroppedSyncEndsIsAConflict(t *testing.T) {
 	const onHub, next = "edited on the hub", "third version"
@@ -21,7 +21,7 @@ func TestAHubEditBeforeADroppedSyncEndsIsAConflict(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			p.requireConflict(t, rep, next, onHub)
+			p.requireConflict(t, rep, onHub, next)
 		})
 	}
 }

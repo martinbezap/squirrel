@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -10,7 +11,6 @@ import (
 	"maps"
 	"net/http"
 	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"sync"
@@ -42,6 +42,9 @@ const maxConsecutiveUploadFailures = 3
 type plannedContent struct {
 	hashHex string
 	size    int64
+	// source is the path of the file on this machine, where the receiver keeps
+	// it under another name.
+	source string
 }
 
 func plannedContentByPath(entries []syncproto.IndexEntry) map[string]plannedContent {
@@ -115,6 +118,9 @@ func (d *nodeSyncDriver) uploadPaths(paths []string) error {
 		case err == nil:
 			consecutive = 0
 			d.noteUploaded(job, len(jobs))
+			if err := d.agree(job.rels); err != nil {
+				return fmt.Errorf("record what arrived: %w", err)
+			}
 		case confinedToContent(err):
 			d.noteUploadFailure(job, err)
 		case d.endsTransfer(err) || consecutive+1 >= maxConsecutiveUploadFailures:
@@ -176,7 +182,8 @@ func (d *nodeSyncDriver) uploadOne(job uploadJob) error {
 func (d *nodeSyncDriver) openUploadSource(job uploadJob) (*os.File, string, error) {
 	var firstErr error
 	for _, rel := range job.rels {
-		f, err := openRegularAtLeast(filepath.Join(d.vol.Path, rel), job.size)
+		rel = cmp.Or(d.planned[rel].source, rel)
+		f, err := openRegularAtLeast(d.localPath(rel), job.size)
 		if err == nil {
 			return f, rel, nil
 		}

@@ -53,41 +53,69 @@ func (r *peerSyncRouter) clearTheWay(ctx context.Context, sess *peerSession, ent
 		if !materializesAtPath(entry.disposition) {
 			continue
 		}
-		if err := r.clearPath(ctx, sess, rel, entry); err != nil {
+		if err := r.clearPath(ctx, sess, rel); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// gaveWay reports whether this machine once listed entry's content at rel, and a
-// listed file of others now stands where the old file needs its place: below a
-// folder at rel, or at the name of a folder above it.
-func (r *peerSyncRouter) gaveWay(ctx context.Context, sess *peerSession, rel string, entry *sessionEntry) (bool, error) {
-	replaced, err := r.replacedRows(ctx, sess, rel, entry)
-	if err != nil || len(replaced) == 0 {
-		return false, err
+// listUnlisted lists each file which stands where one of this session goes and
+// which no index run has seen, and decides about the path again. Where the disk
+// takes the path for another spelling of a listed one, the file there goes to the
+// history.
+func (r *peerSyncRouter) listUnlisted(ctx context.Context, sess *peerSession, entries map[string]*sessionEntry) error {
+	ctx = context.WithoutCancel(ctx)
+	for rel, entry := range entries {
+		if entry.disposition != syncproto.DispositionTransfer && entry.disposition != syncproto.DispositionCopyFromExisting {
+			continue
+		}
+		found, err := readFound(filepath.Join(sess.volume.Path, rel))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		respelled, err := r.listedRespelled(ctx, sess, rel, found)
+		if err != nil {
+			return err
+		}
+		if respelled {
+			if err := r.moveToHistory(ctx, sess, rel, found); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := r.srv.store.RecordArrival(ctx, sess.foundRow(rel, found), nil); err != nil {
+			return fmt.Errorf("list the file at %s: %w", rel, err)
+		}
+		entry.copyFromPath = ""
+		if entry.disposition, err = r.classify(ctx, sess, rel, entry); err != nil {
+			return err
+		}
 	}
-	inTheWay, err := r.srv.store.ListPresentBelow(ctx, sess.volumeID, rel)
+	return nil
+}
+
+// listedRespelled reports whether the file found at rel is one that the index
+// lists in another spelling of rel.
+func (r *peerSyncRouter) listedRespelled(ctx context.Context, sess *peerSession, rel string, found foundFile) (bool, error) {
+	rows, err := r.srv.store.ListPresentByContent(ctx, sess.volumeID, found.digest)
 	if err != nil {
 		return false, err
 	}
-	for above := path.Dir(rel); above != "."; above = path.Dir(above) {
-		row, err := r.srv.store.GetByPath(ctx, sess.volumeID, above)
-		if err != nil && !store.IsNotFound(err) {
-			return false, err
-		}
-		if err == nil && row.Status == store.StatusPresent {
-			inTheWay = append(inTheWay, row)
-		}
+	here, err := os.Lstat(filepath.Join(sess.volume.Path, rel))
+	if err != nil {
+		return false, err
 	}
-	return slices.ContainsFunc(inTheWay, func(row store.FileRow) bool {
-		verdict, _ := r.dispositionForExisting(ctx, sess, row, entry)
-		return verdict == syncproto.DispositionConflict
+	return slices.ContainsFunc(rows, func(row store.FileRow) bool {
+		listed, err := os.Lstat(filepath.Join(sess.volume.Path, row.Path))
+		return err == nil && sameName(rel)(row.Path) && os.SameFile(here, listed)
 	}), nil
 }
 
-func (r *peerSyncRouter) clearPath(ctx context.Context, sess *peerSession, rel string, entry *sessionEntry) error {
+func (r *peerSyncRouter) clearPath(ctx context.Context, sess *peerSession, rel string) error {
 	at := ""
 	for part := range strings.SplitSeq(rel, "/") {
 		at = path.Join(at, part)
@@ -99,9 +127,9 @@ func (r *peerSyncRouter) clearPath(ctx context.Context, sess *peerSession, rel s
 		case err != nil:
 			return err
 		case info.IsDir() && at == rel:
-			return r.moveFolderAside(ctx, sess, at, entry)
+			return r.moveFolderAside(ctx, sess, at)
 		case info.Mode().IsRegular() && at != rel:
-			return r.moveAside(ctx, sess, at, entry)
+			return r.moveAside(ctx, sess, at)
 		case !info.IsDir() && !info.Mode().IsRegular():
 			if target, err := os.Stat(abs); at == rel || err != nil || !target.IsDir() {
 				return &fs.PathError{Op: "clear", Path: at, Err: errors.New("neither a file nor a folder")}
@@ -113,7 +141,7 @@ func (r *peerSyncRouter) clearPath(ctx context.Context, sess *peerSession, rel s
 
 // moveFolderAside moves every file below the folder at rel aside and removes the
 // folders which that leaves empty.
-func (r *peerSyncRouter) moveFolderAside(ctx context.Context, sess *peerSession, rel string, entry *sessionEntry) error {
+func (r *peerSyncRouter) moveFolderAside(ctx context.Context, sess *peerSession, rel string) error {
 	var folders []string
 	err := filepath.WalkDir(filepath.Join(sess.volume.Path, rel), func(abs string, d fs.DirEntry, err error) error {
 		switch {
@@ -123,7 +151,7 @@ func (r *peerSyncRouter) moveFolderAside(ctx context.Context, sess *peerSession,
 			folders = append(folders, abs)
 		case d.Type().IsRegular():
 			below, err := filepath.Rel(sess.volume.Path, abs)
-			return cmp.Or(err, r.moveAside(ctx, sess, filepath.ToSlash(below), entry))
+			return cmp.Or(err, r.moveAside(ctx, sess, filepath.ToSlash(below)))
 		}
 		return nil
 	})
@@ -133,31 +161,26 @@ func (r *peerSyncRouter) moveFolderAside(ctx context.Context, sess *peerSession,
 	return err
 }
 
-// moveAside takes the file at rel out of the way of entry. One which no row
-// lists, or which is this sender's delivery and unchanged since, goes to the
-// history, and any other is kept as a conflict.
-func (r *peerSyncRouter) moveAside(ctx context.Context, sess *peerSession, rel string, entry *sessionEntry) error {
+// moveAside takes the file at rel out of the way, into the history.
+func (r *peerSyncRouter) moveAside(ctx context.Context, sess *peerSession, rel string) error {
 	ctx = context.WithoutCancel(ctx)
-	abs := filepath.Join(sess.volume.Path, rel)
 	row, err := r.srv.store.GetByPath(ctx, sess.volumeID, rel)
 	if err != nil && !store.IsNotFound(err) {
 		return err
 	}
+	var found foundFile
 	if err == nil && row.Status == store.StatusPresent {
-		state, err := rehashSource(abs, row.Blake3)
-		if err != nil {
+		if found, err = readSource(filepath.Join(sess.volume.Path, rel), row.Blake3); err != nil {
 			return err
 		}
-		if verdict, _ := r.dispositionForExisting(ctx, sess, row, entry); state.drifted || verdict == syncproto.DispositionConflict {
-			return r.keepAside(ctx, sess, rel, row)
-		}
 	}
-	return r.moveToHistory(ctx, sess, rel)
+	return r.moveToHistory(ctx, sess, rel, found)
 }
 
 // moveToHistory moves the file at rel into the history of this run and lists it
-// there if it was listed: a machine may have freed it on this one's word.
-func (r *peerSyncRouter) moveToHistory(ctx context.Context, sess *peerSession, rel string) error {
+// there if it was listed, with the content that was found: a machine may have
+// freed it on this one's word.
+func (r *peerSyncRouter) moveToHistory(ctx context.Context, sess *peerSession, rel string, found foundFile) error {
 	row, unlisted := r.srv.store.GetByPath(ctx, sess.volumeID, rel)
 	history, err := sess.freeHistoryPath(rel)
 	if err != nil {
@@ -170,20 +193,12 @@ func (r *peerSyncRouter) moveToHistory(ctx context.Context, sess *peerSession, r
 		return nil
 	}
 	kept, err := filepath.Rel(sess.volume.Path, history)
+	if err != nil {
+		return err
+	}
+	if found.drifted {
+		row = sess.foundRow(rel, found)
+	}
 	row.Path, row.FirstSeenRunID, row.LastSeenRunID = filepath.ToSlash(kept), sess.receiverRunID, sess.receiverRunID
-	return cmp.Or(err, r.srv.store.RecordArrival(ctx, row, nil))
-}
-
-// keepAside keeps the listed file at rel as a conflict.
-func (r *peerSyncRouter) keepAside(ctx context.Context, sess *peerSession, rel string, row store.FileRow) error {
-	preserved, err := r.freeConflictPath(ctx, sess, rel)
-	if err != nil {
-		return err
-	}
-	listed := &sessionEntry{priorRow: &row}
-	kept, err := r.conflictRowForPreStage(sess, rel, filepath.Join(sess.volume.Path, rel), preserved, listed)
-	if err != nil {
-		return err
-	}
-	return r.keepAsConflict(ctx, sess, rel, nil, kept, priorProvenance(listed.priorRow))
+	return r.srv.store.RecordArrival(ctx, row, nil)
 }

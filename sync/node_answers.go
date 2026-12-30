@@ -1,0 +1,171 @@
+package sync
+
+import (
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"path"
+
+	"github.com/mbertschler/squirrel/store"
+	"github.com/mbertschler/squirrel/syncproto"
+)
+
+// NodeConflict is one file of which this machine and the receiver each have a
+// version the other never had.
+type NodeConflict struct {
+	Path string
+	// KeptAs is the name under which the receiver keeps this machine's version.
+	KeptAs string
+	// Renamed is set once this machine's file has that name here too, so that the
+	// next sync brings the receiver's version to Path. Until then Why says what
+	// keeps the file at Path.
+	Renamed bool
+	Why     string
+}
+
+func (d *nodeSyncDriver) peer() store.Peer {
+	return store.Peer{NodeID: d.peerNodeID, VolumeID: d.volID}
+}
+
+// takeAnswers reads the receiver's plan into the report. It records as agreed
+// what both machines have now, and the old copies, whose later version the next
+// fetch then brings.
+func (d *nodeSyncDriver) takeAnswers(plan syncproto.PlanResponse) error {
+	var agreed []string
+	for _, a := range plan.Dispositions {
+		content, sent := d.planned[a.Path]
+		switch {
+		case !sent:
+		case a.Disposition == syncproto.DispositionConflict:
+			if err := d.keepAs(a, content); err != nil {
+				return err
+			}
+			d.report.NodeConflicts = append(d.report.NodeConflicts, NodeConflict{Path: a.Path, KeptAs: a.KeptAs})
+			continue
+		case a.Disposition == syncproto.DispositionBehind:
+			d.report.NodeBehind = append(d.report.NodeBehind, a.Path)
+		case a.Disposition != syncproto.DispositionAlreadyCorrect && a.Disposition != syncproto.DispositionCopyFromExisting:
+			continue
+		}
+		agreed = append(agreed, a.Path)
+	}
+	d.recordAlreadyCorrect(plan)
+	return d.agree(agreed)
+}
+
+// agree records what the two machines now both have at each of the paths. The
+// new names of conflicting files are recorded as the files get them here.
+func (d *nodeSyncDriver) agree(paths []string) error {
+	if d.opts.DryRun {
+		return nil
+	}
+	var agreed []store.AgreedFile
+	for _, rel := range paths {
+		content, sent := d.planned[rel]
+		if !sent || content.source != "" {
+			continue
+		}
+		f, err := agreedFile(rel, content)
+		if err != nil {
+			return err
+		}
+		agreed = append(agreed, f)
+	}
+	return d.store.Agree(d.ctx, d.peer(), agreed)
+}
+
+// keepAs plans the upload of a conflicting file under the name the receiver gave
+// it, which has to be a new one in the same folder.
+func (d *nodeSyncDriver) keepAs(a syncproto.PlanDisposition, content plannedContent) error {
+	if !restorablePath(a.KeptAs) || path.Dir(a.KeptAs) != path.Dir(a.Path) || a.KeptAs == a.Path {
+		return fmt.Errorf("%s keeps %q as %q, which is no other name in its folder", d.node.Name, a.Path, a.KeptAs)
+	}
+	if _, sent := d.planned[a.KeptAs]; !sent {
+		content.source = a.Path
+		d.planned[a.KeptAs] = content
+	}
+	return nil
+}
+
+func agreedFile(rel string, content plannedContent) (store.AgreedFile, error) {
+	digest, err := hex.DecodeString(content.hashHex)
+	return store.AgreedFile{Path: rel, Blake3: digest}, err
+}
+
+func (d *nodeSyncDriver) failedPaths() map[string]bool {
+	failed := map[string]bool{}
+	for _, rel := range failingPaths(d.report.NodeVerify) {
+		failed[rel] = true
+	}
+	return failed
+}
+
+// renameConflicts gives this machine's version of each conflicting file the name
+// under which the receiver has it now. A file that can't be renamed stays, and
+// the next sync gets the same answer.
+func (d *nodeSyncDriver) renameConflicts() {
+	if d.opts.DryRun {
+		return
+	}
+	failed := d.failedPaths()
+	for i := range d.report.NodeConflicts {
+		c := &d.report.NodeConflicts[i]
+		err := errors.New("its upload failed")
+		if !failed[c.KeptAs] {
+			err = d.renameConflict(*c)
+		}
+		c.Renamed = err == nil
+		if err != nil {
+			c.Why = err.Error()
+		}
+	}
+	if err := d.store.FillUnknownFolderHashes(d.ctx, d.volID, d.report.RunID); err != nil {
+		d.report.Warnings = append(d.report.Warnings, "hash the folders again: "+err.Error())
+	}
+}
+
+// renameConflict records the new name first: a sync cut between the two steps
+// leaves a file which the next index run lists again.
+func (d *nodeSyncDriver) renameConflict(c NodeConflict) error {
+	folder, err := d.waitForFolder()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = folder.Close() }()
+	kept, err := agreedFile(c.KeptAs, d.planned[c.Path])
+	if err != nil {
+		return err
+	}
+	size := d.planned[c.Path].size
+	taken, err := newFolderNames(d.vol.Path).taken(c.KeptAs)
+	if err != nil {
+		return err
+	}
+	if taken != nil {
+		if !HoldsContent(d.localPath(c.KeptAs), size, kept.Blake3) {
+			return fmt.Errorf("%s: %w", c.KeptAs, taken)
+		}
+		return d.dropConflict(c, kept, size)
+	}
+	if err := d.store.RecordRenamed(d.ctx, d.report.RunID, d.peer(), c.Path, kept); err != nil {
+		return err
+	}
+	return d.renameInFolder(c.Path, c.KeptAs)
+}
+
+// dropConflict takes this machine's version away from the path, where an earlier
+// fetch brought the receiver's copy of it already.
+func (d *nodeSyncDriver) dropConflict(c NodeConflict, kept store.AgreedFile, size int64) error {
+	if !HoldsContent(d.localPath(c.Path), size, kept.Blake3) {
+		return errEditedHere
+	}
+	if err := d.store.RecordRenamed(d.ctx, d.report.RunID, d.peer(), c.Path, kept); err != nil {
+		return err
+	}
+	aside, err := d.setAside(c.Path)
+	if err != nil {
+		return err
+	}
+	d.dropAside(aside, store.FileRow{Path: c.Path, Blake3: kept.Blake3, SizeBytes: size})
+	return nil
+}

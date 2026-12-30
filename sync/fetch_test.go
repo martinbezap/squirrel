@@ -141,7 +141,7 @@ func TestAFetchedFileKeepsItsTime(t *testing.T) {
 	}
 }
 
-// TestFetchLeavesAPathTheIndexKnows: a path with a row of any status is no new
+// TestFetchLeavesAPathTheIndexKnows: a path whose file is gone from here is no new
 // one.
 func TestFetchLeavesAPathTheIndexKnows(t *testing.T) {
 	ctx := context.Background()
@@ -153,19 +153,6 @@ func TestFetchLeavesAPathTheIndexKnows(t *testing.T) {
 		store.StatusOffloaded: func(t *testing.T, m *machine) {
 			if got := m.offloads(t, false, "cat.jpg"); got["cat.jpg"] != "offloaded" {
 				t.Fatalf("offload = %v", got)
-			}
-		},
-		store.StatusSuperseded: func(t *testing.T, m *machine) {
-			m.remove(t, "cat.jpg")
-			runID, err := m.store.BeginIndexRun(ctx, m.volumeID(t), false)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := m.store.SupersedeLivePath(ctx, m.volumeID(t), runID, "cat.jpg"); err != nil {
-				t.Fatal(err)
-			}
-			if err := m.store.FinishRun(ctx, runID, store.RunStatusSuccess, "", 0); err != nil {
-				t.Fatal(err)
 			}
 		},
 	} {
@@ -374,25 +361,29 @@ func TestAFailedFetchDoesNotStopThePush(t *testing.T) {
 		_, _ = w.Write([]byte("no dog"))
 		return true
 	}
+	lists := 0
 	cases := map[string]struct {
 		break_ func(http.ResponseWriter, *http.Request, *fleet) bool
 		taken  []string
 		failed string
 	}{
-		"the list can't be read": {func(w http.ResponseWriter, r *http.Request, _ *fleet) bool {
+		"a folder can't be listed": {func(w http.ResponseWriter, r *http.Request, _ *fleet) bool {
 			if r.URL.Path != "/v1/sync/files" {
+				return false
+			}
+			if lists++; lists == 1 {
 				return false
 			}
 			http.Error(w, "out of order", http.StatusInternalServerError)
 			return true
 		}, nil, ""},
-		"one file has other bytes": {wrongHash, []string{"ant.jpg", "eel.jpg"}, "dog.jpg"},
+		"one file has other bytes": {wrongHash, []string{"ant.jpg", "eel.jpg", "trips/fox.jpg"}, "dog.jpg"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			f := newFleet(t)
 			laptop := newMachine(t, f, "laptop")
-			for rel, body := range map[string]string{"ant.jpg": "an ant", "dog.jpg": "a dog", "eel.jpg": "an eel"} {
+			for rel, body := range map[string]string{"ant.jpg": "an ant", "dog.jpg": "a dog", "eel.jpg": "an eel", "trips/fox.jpg": "a fox"} {
 				f.hub.write(t, rel, body)
 			}
 			f.hub.index(t)
@@ -420,9 +411,32 @@ func TestAFailedFetchDoesNotStopThePush(t *testing.T) {
 
 			f.intercept = nil
 			laptop.syncs(t)
-			laptop.requireFiles(t, map[string]string{"ant.jpg": "an ant", "cat.jpg": "a cat", "dog.jpg": "a dog", "eel.jpg": "an eel"})
+			laptop.requireFiles(t, map[string]string{"ant.jpg": "an ant", "cat.jpg": "a cat", "dog.jpg": "a dog", "eel.jpg": "an eel", "trips/fox.jpg": "a fox"})
 		})
 	}
+}
+
+// TestASyncThatCannotCompareTheIndexesSendsNothing: only the hub's first answer
+// says whether one of the two indexes went back in time.
+func TestASyncThatCannotCompareTheIndexesSendsNothing(t *testing.T) {
+	f := newFleet(t)
+	laptop := newMachine(t, f, "laptop")
+	laptop.adds(t, "cat.jpg", "a cat")
+	f.intercept = func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path == "/v1/sync/files" {
+			http.Error(w, "out of order", http.StatusInternalServerError)
+			return true
+		}
+		return false
+	}
+	rep, err := SyncNode(t.Context(), laptop.store, laptop.vol, f.node, Options{})
+	if err == nil || rep.Status != store.RunStatusFailed {
+		t.Errorf("sync = (%s, %v), want it to fail", rep.Status, err)
+	}
+	f.hub.requireFiles(t, map[string]string{})
+	f.intercept = nil
+	laptop.syncs(t)
+	f.hub.requireFiles(t, map[string]string{"cat.jpg": "a cat"})
 }
 
 // TestAFetchThatIsCutGoesOnLater: the files that came before the cut are whole,
@@ -479,7 +493,8 @@ func filesNamed(dir, part string) ([]string, error) {
 }
 
 // TestAFetchWritesNothingIntoTheIndex: when the push begins, the index holds
-// what it held before the sync, and the row of the sync's own run.
+// what it held before the sync, the row of the sync's own run and what the two
+// machines agree on.
 func TestAFetchWritesNothingIntoTheIndex(t *testing.T) {
 	f := newFleet(t)
 	laptop, desktop := newMachine(t, f, "laptop"), newMachine(t, f, "desktop")
@@ -502,6 +517,9 @@ func TestAFetchWritesNothingIntoTheIndex(t *testing.T) {
 
 	for _, table := range slices.Sorted(maps.Keys(atBegin)) {
 		got, want := atBegin[table], before[table]
+		if table == "agreed_files" {
+			continue
+		}
 		if table == "runs" {
 			got = got[:len(got)-1]
 		}
@@ -527,18 +545,19 @@ func TestOffloadSeesNoFetch(t *testing.T) {
 		laptop.adds(t, "unsent.jpg", "not sent yet")
 		desktop.adds(t, "dog.jpg", "a dog")
 		desktop.syncs(t)
+		noDog := f.changeFiles(t, func(resp *syncproto.FilesResponse) {
+			resp.Files = slices.DeleteFunc(resp.Files, func(e syncproto.FileEntry) bool { return e.Path == "dog.jpg" })
+		})
 		f.intercept = func(w http.ResponseWriter, r *http.Request) bool {
-			if r.URL.Path == "/v1/sync/begin" {
-				if !fetched {
-					laptop.write(t, "dog.jpg", "a dog")
-				}
-				unlisted = laptop.offloads(t, true, paths...)
+			if r.URL.Path != "/v1/sync/begin" {
+				return !fetched && noDog(w, r)
 			}
-			if r.URL.Path == "/v1/sync/begin" || !fetched && r.URL.Path == "/v1/sync/files" {
-				http.Error(w, "gone", http.StatusBadGateway)
-				return true
+			if !fetched {
+				laptop.write(t, "dog.jpg", "a dog")
 			}
-			return false
+			unlisted = laptop.offloads(t, true, paths...)
+			http.Error(w, "gone", http.StatusBadGateway)
+			return true
 		}
 		if _, err := SyncNode(context.Background(), laptop.store, laptop.vol, f.node, Options{}); err == nil {
 			t.Fatal("a sync went through without a session")
@@ -697,18 +716,6 @@ func TestAFetchLeavesAPathListedMeanwhile(t *testing.T) {
 	laptop.requireFiles(t, map[string]string{})
 }
 
-// TestTheFetchLeavesDSStore: the file in which a Mac keeps how it shows a folder
-// stays each machine's own.
-func TestTheFetchLeavesDSStore(t *testing.T) {
-	f := newFleet(t)
-	laptop := newMachine(t, f, "laptop")
-	f.hub.adds(t, "trips/.DS_Store", "the hub's view")
-	f.hub.adds(t, "trips/dog.jpg", "a dog")
-	if rep := laptop.syncs(t); !slices.Equal(rep.Fetch.Taken, []string{"trips/dog.jpg"}) {
-		t.Errorf("fetch = %+v, want dog.jpg alone", rep.Fetch)
-	}
-}
-
 func TestADryRunListsWhatItWouldFetch(t *testing.T) {
 	f := newFleet(t)
 	laptop := newMachine(t, f, "laptop")
@@ -723,70 +730,6 @@ func TestADryRunListsWhatItWouldFetch(t *testing.T) {
 	laptop.requireFiles(t, map[string]string{"cat.jpg": "a cat"})
 	if run := laptop.lastRun(t, false); run.FileCount != 0 {
 		t.Errorf("the dry run counts %d files", run.FileCount)
-	}
-}
-
-// TestAnOldCopyLeavesTheNewerEdit: a machine that still has the version before
-// an edit replaces nothing, and both runs say so. Once it holds the edit too,
-// its sync ends as success.
-func TestAnOldCopyLeavesTheNewerEdit(t *testing.T) {
-	f := newFleet(t)
-	laptop, desktop := newMachine(t, f, "laptop"), newMachine(t, f, "desktop")
-	laptop.adds(t, "report.txt", "draft")
-	laptop.syncs(t)
-	desktop.syncs(t)
-	desktop.syncs(t)
-	laptop.adds(t, "report.txt", "final, edited")
-	laptop.syncs(t)
-
-	desktop.adds(t, "new.txt", "also new")
-	rep := desktop.sync(t, Options{})
-
-	if !slices.Equal(rep.NodeBehind, []string{"report.txt"}) || len(rep.NodeConflicts) != 0 {
-		t.Errorf("behind = %v, conflicts = %v, want report.txt behind", rep.NodeBehind, rep.NodeConflicts)
-	}
-	sent, received := desktop.lastRun(t, false), f.hub.lastRun(t, true)
-	if sent.Status != store.RunStatusPartial || received.Status != store.RunStatusPartial {
-		t.Errorf("the runs ended %q and %q, want partial", sent.Status, received.Status)
-	}
-	if want := "hub has a newer version of 1 file(s), such as"; !strings.Contains(sent.Error.String, want) {
-		t.Errorf("the run says %q, want %q", sent.Error.String, want)
-	}
-	f.hub.requireFiles(t, map[string]string{"report.txt": "final, edited", "new.txt": "also new", ".squirrel-history/run-5/report.txt": "draft"})
-	desktop.requireFiles(t, map[string]string{"report.txt": "draft", "new.txt": "also new"})
-	if got := desktop.offloads(t, true, "report.txt")["report.txt"]; !strings.HasPrefix(got, "kept") {
-		t.Errorf("offload of the old copy = %q", got)
-	}
-
-	desktop.write(t, "report.txt", "final, edited")
-	desktop.syncs(t)
-}
-
-// TestAnEditThatKeepsTheTimeIsNewer: files with a fixed time, such as those of a
-// package, get a newer version under the time of the old one. The machine with
-// the old copy is behind.
-func TestAnEditThatKeepsTheTimeIsNewer(t *testing.T) {
-	f := newFleet(t)
-	laptop, desktop := newMachine(t, f, "laptop"), newMachine(t, f, "desktop")
-	fixed := time.Date(1985, 10, 26, 8, 15, 0, 0, time.UTC)
-	writes := func(body string) {
-		laptop.write(t, "package.json", body)
-		if err := os.Chtimes(laptop.path("package.json"), fixed, fixed); err != nil {
-			t.Fatal(err)
-		}
-		laptop.syncs(t)
-	}
-	writes("version 9")
-	desktop.syncs(t)
-	writes("version 10")
-
-	rep := desktop.sync(t, Options{})
-
-	if !slices.Equal(rep.NodeBehind, []string{"package.json"}) || len(rep.NodeConflicts) != 0 {
-		t.Errorf("behind = %q, conflicts = %+v, want package.json behind", rep.NodeBehind, rep.NodeConflicts)
-	}
-	if got, err := os.ReadFile(f.hub.path("package.json")); err != nil || string(got) != "version 10" {
-		t.Errorf("the hub's file = %q, %v, want the newer version", got, err)
 	}
 }
 

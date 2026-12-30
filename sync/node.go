@@ -94,7 +94,7 @@ func runNodeSession(ctx context.Context, s *store.Store, vol *config.Volume, vol
 			// change too.
 			fileCount := int64(len(rep.NodeVerify.Matched))
 			if !opts.DryRun {
-				fileCount += int64(len(rep.Fetch.Taken))
+				fileCount += int64(len(rep.Fetch.Taken) + len(rep.Fetch.Replaced))
 			}
 			if finishErr := s.FinishRunChanged(context.WithoutCancel(ctx), rep.RunID, finishStatus, errMsg, fileCount, fileCount); finishErr != nil {
 				rep.FinishErr = finishErr
@@ -132,13 +132,8 @@ type nodeSyncDriver struct {
 	// receiverRunID is filled in after the begin handshake; transfer,
 	// verify, and close reference it.
 	receiverRunID int64
-	// peerNodeID is the local nodes-row id of the destination peer,
-	// resolved at /begin. Recorded on any contested_paths latch this run
-	// raises locally so the initiator's `squirrel conflicts` can name the
-	// peer the freeze lives on.
+	// peerNodeID is the local nodes-row id of the receiver.
 	peerNodeID int64
-	// protocolVersion is the version the receiver answered /begin with.
-	protocolVersion int
 	// selfNodeName caches the self-row's name for origin
 	// materialisation; filled lazily by selfName.
 	selfNodeName string
@@ -221,9 +216,13 @@ func (d *nodeSyncDriver) originNodeName(nodeID int64) (string, error) {
 }
 
 // indexEntryForRow converts one local index row to its wire form,
-// attaching the materialised content origin.
+// attaching the materialised content origin and the agreed version.
 func (d *nodeSyncDriver) indexEntryForRow(row store.FileRow) (syncproto.IndexEntry, error) {
 	originNode, originRun, err := d.entryOrigin(row)
+	if err != nil {
+		return syncproto.IndexEntry{}, err
+	}
+	agreed, err := d.store.GetAgreed(d.ctx, d.peer(), row.Path)
 	if err != nil {
 		return syncproto.IndexEntry{}, err
 	}
@@ -234,6 +233,7 @@ func (d *nodeSyncDriver) indexEntryForRow(row store.FileRow) (syncproto.IndexEnt
 		MtimeNs:    row.MtimeNs,
 		OriginNode: originNode,
 		OriginRun:  originRun,
+		Agreed:     hex.EncodeToString(agreed),
 	}, nil
 }
 
@@ -241,34 +241,19 @@ func (d *nodeSyncDriver) run() error {
 	if err := d.beginRun(); err != nil {
 		return fmt.Errorf("begin: %w", err)
 	}
-	d.fetchNew()
+	if err := d.fetch(); err != nil {
+		return fmt.Errorf("fetch: %w", err)
+	}
 	if err := d.phaseBegin(); err != nil {
 		return fmt.Errorf("begin: %w", err)
-	}
-	if err := d.requireProtocol(); err != nil {
-		return d.abortWithError("negotiate", err)
 	}
 	plan, err := d.phasePlan()
 	if err != nil {
 		return d.abortWithError("plan", err)
 	}
-	// Conflicts flow through the transfer path: the receiver has
-	// already pre-staged each loser under .squirrel-conflicts/ and
-	// the original path is empty, so the upload lands like a fresh
-	// transfer. Contested paths are frozen: the receiver refused
-	// them, no bytes move, and the initiator only surfaces the freeze.
-	d.report.NodeConflicts = plan.Conflicts
-	d.report.NodeContested = plan.Contested
-	d.report.NodeBehind = pathsBehind(plan)
-	d.recordAlreadyCorrect(plan)
-	// Mirror the freeze into this node's own contested_paths latch as
-	// soon as /plan has classified it, deferred so it still runs when a
-	// later phase (transfer, verify, close) fails. The receiver already
-	// pre-staged the loser and raised its own latch during /plan, so the
-	// conflict is real regardless of whether our bytes land — recording
-	// only after a successful close would hide the badge on the losing
-	// edge exactly when a sync failed mid-flight (#158, F27).
-	defer d.recordContestedLocally()
+	if err := d.takeAnswers(plan); err != nil {
+		return d.abortWithError("plan", err)
+	}
 	if !d.opts.DryRun {
 		advance, err := captureDurabilityAdvance(d.ctx, d.store, d.volID)
 		if err != nil {
@@ -286,65 +271,8 @@ func (d *nodeSyncDriver) run() error {
 		d.report.Status = store.RunStatusFailed
 		return fmt.Errorf("close: %w", err)
 	}
+	d.renameConflicts()
 	return nil
-}
-
-// recordContestedLocally mirrors the receiver-reported conflicts and
-// contested refusals into this node's own contested_paths latch, so the
-// losing/edge machine answers "am I safe?" from its local index — a badge
-// in its TUI and a row in its `squirrel conflicts`, not just a line on the
-// hub (#158, F27). Both a conflict (this node's bytes won live, the prior
-// version was preserved) and a contested refusal (a frozen path declined
-// this node's divergent bytes) leave the household master contested until
-// a human resolves it, so both raise a marker. Raises are idempotent and
-// best-effort: a failure here is logged into the report's warnings and
-// never flips the sync's status — the authoritative freeze already lives
-// on the receiver.
-func (d *nodeSyncDriver) recordContestedLocally() {
-	if d.opts.DryRun {
-		return
-	}
-	for _, c := range d.report.NodeConflicts {
-		d.raiseContestedMarker(c.Path, c.InitiatorBlake3Hex, c.ReceiverBlake3Hex, c.PreservedAtPath)
-	}
-	for _, c := range d.report.NodeContested {
-		d.raiseContestedMarker(c.Path, c.LiveBlake3Hex, c.PreservedBlake3Hex, c.PreservedAtPath)
-	}
-}
-
-// raiseContestedMarker records one local freeze. liveHex is the winning
-// version (this node's own bytes for a conflict, the frozen winner for a
-// contested refusal) and preservedHex the loser; a bad hex digest is
-// dropped to nil so a marker is still recorded rather than lost. Errors
-// are surfaced as a report warning, never fatal.
-func (d *nodeSyncDriver) raiseContestedMarker(path, liveHex, preservedHex, preservedAt string) {
-	err := d.store.RaiseContested(d.ctx, store.ContestedPath{
-		VolumeID:        d.volID,
-		Path:            path,
-		LiveBlake3:      decodeHexOrNil(liveHex),
-		PreservedBlake3: decodeHexOrNil(preservedHex),
-		PreservedAtPath: preservedAt,
-		PeerNodeID:      d.peerNodeID,
-		RaisedRunID:     d.report.RunID,
-	})
-	if err != nil {
-		d.report.Warnings = append(d.report.Warnings,
-			fmt.Sprintf("record contested %s locally: %v", path, err))
-	}
-}
-
-// decodeHexOrNil decodes a 64-char lowercase-hex digest to raw bytes,
-// returning nil for an empty or malformed value so the caller records a
-// marker with an unknown-digest field rather than dropping the freeze.
-func decodeHexOrNil(hexStr string) []byte {
-	if hexStr == "" {
-		return nil
-	}
-	b, err := hex.DecodeString(hexStr)
-	if err != nil || len(b) != 32 {
-		return nil
-	}
-	return b
 }
 
 // recordAlreadyCorrect derives the count of paths the receiver already
@@ -357,7 +285,7 @@ func decodeHexOrNil(hexStr string) []byte {
 func (d *nodeSyncDriver) recordAlreadyCorrect(plan syncproto.PlanResponse) {
 	actionable := 0
 	for _, disp := range plan.Dispositions {
-		if disp.Disposition != syncproto.DispositionAlreadyCorrect {
+		if disp.Disposition != syncproto.DispositionAlreadyCorrect && d.planned[disp.Path].source == "" {
 			actionable++
 		}
 	}
@@ -414,29 +342,18 @@ func (d *nodeSyncDriver) phaseBegin() error {
 		Volume:            d.vol.Name,
 		InitiatorNodeName: self,
 		InitiatorRunID:    d.report.RunID,
-		ProtocolVersion:   syncproto.ProtocolVersionFetch,
+		ProtocolVersion:   syncproto.ProtocolVersion,
 	})
 	if err != nil {
 		return err
 	}
 	d.receiverRunID = resp.ReceiverRunID
-	d.protocolVersion = resp.ProtocolVersion
 	if err := d.store.SetCorrelatedRunID(d.ctx, d.report.RunID, resp.ReceiverRunID); err != nil {
 		return fmt.Errorf("stamp correlated run id: %w", err)
 	}
 	d.report.NodeReceiverRunID = resp.ReceiverRunID
 	d.report.NodePendingWarnings = resp.PendingWarnings
 	return nil
-}
-
-// requireProtocol refuses a peer that speaks another protocol version, whose
-// answers to the plan this one could misread.
-func (d *nodeSyncDriver) requireProtocol() error {
-	if d.protocolVersion == syncproto.ProtocolVersionFetch {
-		return nil
-	}
-	return fmt.Errorf("node %q speaks peer-sync protocol v%d and this machine v%d: install the same version of squirrel on both",
-		d.node.Name, d.protocolVersion, syncproto.ProtocolVersionFetch)
 }
 
 // phasePlan streams the initiator's index slice and parses the
@@ -454,6 +371,7 @@ func (d *nodeSyncDriver) phasePlan() (syncproto.PlanResponse, error) {
 	return d.client.plan(d.ctx, syncproto.PlanRequest{
 		ReceiverRunID: d.receiverRunID,
 		Entries:       entries,
+		DryRun:        d.opts.DryRun,
 	})
 }
 
@@ -676,7 +594,7 @@ func (d *nodeSyncDriver) entriesFromFolders(folderIDs []int64) ([]syncproto.Inde
 			return nil, fmt.Errorf("list files in folder %d: %w", fid, err)
 		}
 		for _, row := range files {
-			if isReservedSyncPath(row.Path) {
+			if isReservedSyncPath(row.Path) || syncproto.StaysHere(row.Path) {
 				continue
 			}
 			entry, err := d.indexEntryForRow(row)
@@ -719,9 +637,7 @@ func isReservedFolderPath(p string) bool {
 }
 
 // phaseTransfer streams every content object the plan asked for to the
-// receiver. Conflict paths are in scope because the receiver moved the
-// prior bytes aside during pre-stage, so the original path is empty and
-// the upload lands like a fresh transfer.
+// receiver.
 func (d *nodeSyncDriver) phaseTransfer(plan syncproto.PlanResponse) error {
 	return d.uploadPaths(pathsInScope(plan))
 }
@@ -731,7 +647,7 @@ func (d *nodeSyncDriver) phaseTransfer(plan syncproto.PlanResponse) error {
 // pass yields RunStatusSuccess; success after retries with no
 // leftover delta also yields RunStatusSuccess; an unrecoverable
 // remainder yields RunStatusPartial, and so do an old copy the receiver
-// didn't take and a fetch that failed.
+// didn't take, a file edited on both machines and a fetch that failed.
 func (d *nodeSyncDriver) phaseVerify() error {
 	resp, err := d.client.verify(d.ctx, syncproto.VerifyRequest{
 		ReceiverRunID: d.receiverRunID,
@@ -766,7 +682,7 @@ func (d *nodeSyncDriver) phaseVerify() error {
 		d.report.Status = store.RunStatusPartial
 		return nil
 	}
-	if len(d.report.NodeBehind) > 0 || len(d.report.Fetch.Failed) > 0 {
+	if len(d.report.NodeBehind)+len(d.report.NodeConflicts)+len(d.report.Fetch.Failed) > 0 {
 		d.report.Status = store.RunStatusPartial
 		return nil
 	}
@@ -778,9 +694,6 @@ func (d *nodeSyncDriver) phaseVerify() error {
 // verify report's failing paths as 'failed_paths' so the receiver
 // skips them on commit — they'll be picked up by the next sync's
 // /plan when their on-disk content reappears.
-//
-// A run whose plan refused a frozen path ends partial once the receiver
-// has the close: this node's version of that path is not on the peer.
 //
 // On a verified successful close (status success acknowledged by the
 // receiver; never dry-run) the initiator records the durability
@@ -805,9 +718,6 @@ func (d *nodeSyncDriver) phaseClose() error {
 	}
 	if d.opts.DryRun {
 		return nil
-	}
-	if len(d.report.NodeContested) > 0 {
-		d.report.Status = store.RunStatusPartial
 	}
 	if d.report.Status != store.RunStatusSuccess {
 		return nil
@@ -972,31 +882,12 @@ func (c *nodeClient) do(ctx context.Context, urlPath string, body, out any) erro
 	return json.NewDecoder(resp.Body).Decode(out)
 }
 
-// pathsInScope returns the relative paths from the plan whose
-// disposition needs the initiator to deliver bytes — transfer,
-// supersede, conflict. Already-correct paths are skipped (no bytes need
-// move). Copy-from-existing paths are skipped too: the receiver has
-// already materialised them locally during pre-stage, and the
-// initiator's verify step picks them up via the receiver-side scope
-// (which includes them) rather than via a redundant upload.
+// pathsInScope returns the paths whose bytes the receiver waits for. It made the
+// copies of a content it has at another path itself.
 func pathsInScope(plan syncproto.PlanResponse) []string {
 	out := make([]string, 0, len(plan.Dispositions))
 	for _, d := range plan.Dispositions {
-		switch d.Disposition {
-		case syncproto.DispositionTransfer,
-			syncproto.DispositionSupersede,
-			syncproto.DispositionConflict:
-			out = append(out, d.Path)
-		}
-	}
-	return out
-}
-
-// pathsBehind names the files whose newer version the receiver has.
-func pathsBehind(plan syncproto.PlanResponse) []string {
-	var out []string
-	for _, d := range plan.Dispositions {
-		if d.Disposition == syncproto.DispositionBehind {
+		if d.Disposition == syncproto.DispositionTransfer || d.Disposition == syncproto.DispositionSupersede {
 			out = append(out, d.Path)
 		}
 	}

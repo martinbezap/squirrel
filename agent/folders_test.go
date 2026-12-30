@@ -34,7 +34,7 @@ func foldersServer(t *testing.T) (*Server, string) {
 func askFolders(t *testing.T, srv *Server, volume string, folders ...syncproto.KnownFolder) syncproto.FilesResponse {
 	t.Helper()
 	var resp syncproto.FilesResponse
-	req := syncproto.FilesRequest{Volume: volume, Node: "laptop", ProtocolVersion: syncproto.ProtocolVersionFetch, Folders: folders}
+	req := syncproto.FilesRequest{Volume: volume, Node: "laptop", ProtocolVersion: syncproto.ProtocolVersion, Folders: folders}
 	if code := postJSON(t, srv, "/v1/sync/files", "test-token", req, &resp); code != http.StatusOK {
 		t.Fatalf("files = %d", code)
 	}
@@ -87,7 +87,7 @@ func TestFilesOfFoldersRefuses(t *testing.T) {
 			t.Errorf("%s = %d %s, want %d saying %q", name, got, body, code, want)
 		}
 	}
-	const version = syncproto.ProtocolVersionFetch
+	const version = syncproto.ProtocolVersion
 	one := []syncproto.KnownFolder{{}}
 	many := make([]syncproto.KnownFolder, syncproto.MaxFoldersPerRequest+1)
 	for i := range many {
@@ -112,7 +112,7 @@ func TestFilesOfFoldersRefuses(t *testing.T) {
 
 func TestBeginRefusesAnotherProtocol(t *testing.T) {
 	srv, _ := foldersServer(t)
-	for _, version := range []int{0, syncproto.ProtocolVersionInlineTransfer, syncproto.ProtocolVersionFetch + 1} {
+	for _, version := range []int{0, syncproto.ProtocolVersion - 1, syncproto.ProtocolVersion + 1} {
 		code, body := call(t, srv, "/v1/sync/begin", syncproto.BeginRequest{
 			ProtocolVersion: version, Volume: "pics", InitiatorNodeName: "laptop", InitiatorRunID: 1,
 		})

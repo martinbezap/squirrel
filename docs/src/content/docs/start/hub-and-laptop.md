@@ -4,9 +4,9 @@ description: A hub that receives a laptop's photos, gives it those of your other
 ---
 
 The `hub` is always on. The `laptop` starts every sync, so it needs no open port.
-Each sync first brings the hub's new files to the laptop, then sends the laptop's. A
-file you edit or delete on the hub stays as it is on the laptop.
-[More on both halves](/squirrel/guides/peer-sync/#new-files-come-here-first).
+Each sync first brings the hub's new files and edits to the laptop, then sends the
+laptop's. A deletion stays on its machine.
+[More on both halves](/squirrel/guides/peer-sync/#new-files-and-edits-come-here-first).
 
 ## Before you start
 
@@ -102,9 +102,9 @@ the hub gets a warning, which is right for now.
 ## 4. The first sync
 
 If `~/photos` on the hub already holds files, run `squirrel index photos` there
-first, and the laptop gets them too. Where a file differs, the laptop's takes its
-place. `squirrel conflicts`
-lists the hub's, kept as a [conflict](/squirrel/guides/peer-sync/#conflicts-and-the-contested-freeze).
+first, and the laptop gets them too. Where a file differs, the hub's keeps the name,
+and the laptop's gets
+[one of its own](/squirrel/guides/peer-sync/#the-same-file-edited-on-two-machines) beside it.
 
 On the hub, run `squirrel agent` in a terminal that stays open. It says
 `agent listening`. Then on the laptop:
@@ -175,7 +175,7 @@ read Documents, a Photos library, external disks or network volumes. After a
 restart, a Mac as the hub starts its agent only once somebody logs in.
 
 For another machine, repeat steps 2 to 5 on it with a name of its own in place of
-`laptop`. After a few hours each has the new files of the other.
+`laptop`. After a few hours each has the new files and edits of the other.
 
 ## 6. Free space
 
@@ -200,7 +200,8 @@ If the hub loses an offloaded file, the laptop's weekly check turns `status` red
 
 - Permissions: a private file on the laptop is readable for others on the hub. A
   restored file, or one that a sync brought from the hub, is readable only by you,
-  and such a script isn't executable.
+  and such a script isn't executable. An edit that a sync brings keeps the permissions
+  of the file it replaces.
 - Empty folders and symbolic links.
 
 ## When a machine dies

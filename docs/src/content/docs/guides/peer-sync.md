@@ -11,8 +11,8 @@ subcommands.
 squirrel peer-sync
 ```
 
-Peer sync brings the new files of another squirrel node here, and sends it this
-machine's files. That node counts for
+Peer sync brings the new files and edits of another squirrel node here, and sends it
+this machine's. That node counts for
 [offload](/squirrel/guides/offloading/) as a target of its own.
 [`squirrel verify <node>`](/squirrel/guides/verification/#a-machine-lost-an-offloaded-file)
 asks that node later whether it still holds the files you offloaded because it had
@@ -26,34 +26,35 @@ error 500. A copy on the other node has
 [other permissions](/squirrel/start/hub-and-laptop/#what-a-copy-doesnt-keep): a
 file only you can read here is readable for others there.
 
-## New files come here first
+## New files and edits come here first
 
-Each `squirrel sync` to a node begins with a **fetch**: every file the node holds
-at a path this machine never listed is copied into the folder. Then the push sends
-what this machine has. So machines that sync a folder with the same hub all get
-each other's new files: a laptop adds `cat.jpg`, a desktop adds `dog.jpg`, and
-once each has synced and the first has synced again, both have both.
+Each `squirrel sync` to a node begins with a **fetch**: it copies every file the node
+holds at a path this machine never listed into the folder, and replaces each file that
+was edited elsewhere since the two machines last had the same version. Then the push
+sends what this machine has. So machines that sync a folder with the same hub all get
+each other's new files and edits: a laptop edits `plan.txt` and syncs, and a desktop
+has the edit after its next sync.
 
 - The folder fills up with everything the hub has for it, so it needs room for
   all of that. A full disk ends the fetch, and the push goes on.
-- **Only new files travel this way.** An edit on one machine reaches the hub at
-  most, and a deletion not even that. So edit a file on the machine it came from: an
-  edit made elsewhere becomes a [conflict](#conflicts-and-the-contested-freeze) on the
-  hub. A file which this machine's index has listed, and which you
-  deleted, renamed or offloaded since, doesn't come back at its old name. A file
-  which another machine sent and later deleted is still on the hub, so it arrives
-  here as a new one.
+- **A deletion stays on its machine.** A file which this machine's index has listed,
+  and which you deleted, renamed or offloaded since, doesn't come back at its old
+  name. The other machines keep it. Another content does get that name here: the edit of
+  another machine, or a different file. A file which another machine sent and later
+  deleted is still on the hub, so it arrives here as a new one.
 - A fetched file is like one you copied in by hand. Once the push has ended, the sync
-  indexes the folder, as `squirrel index --shallow` does, and lists the new files. The
+  indexes the folder, as `squirrel index --shallow` does, and lists the files. The
   next push covers them, and only then can [`offload`](/squirrel/guides/offloading/)
   free them. Where that index run fails, the report says `not listed yet` and why. A
-  fetched file that you delete before it is listed comes back with the next sync. The
+  new file that you delete before it is listed comes back with the next sync. The
   same goes for a sync that is killed before it lists its files.
-- A file named `.DS_Store`, in which a Mac keeps how it shows a folder, is not fetched.
-- The fetch replaces and removes nothing. Where the name is taken, also in other
-  upper and lower case, or a link or a file stands where a folder is needed, the
-  hub's file stays there and the report says so as `left on <node>`. So does a file
-  whose content this machine offloaded under another name.
+- A sync between machines leaves out every file named `.DS_Store`, in which a Mac keeps
+  how it shows a folder: each machine has its own. `restore --from <node>` leaves it out
+  too. Backups contain it, and `offload` doesn't free it on another machine's word.
+- Where the name of a new file is taken, also in other upper and lower case, or a link
+  or a file stands where a folder is needed, the hub's file stays there and the report
+  says so as `left on <node>`. So does a file whose content this machine offloaded under
+  another name, and an edit of a file which you changed here since the last index run.
 - Every file is checked against its hash before it gets its name. One that fails is
   reported as `not fetched`, the run ends **partial**, the push goes on, and the
   next sync tries again.
@@ -62,37 +63,69 @@ once each has synced and the first has synced again, both have both.
   restore or another fetch works on the folder, it stops with a line that says so, the
   push goes on, and the next sync fetches the rest.
 
-A fetch reads the node's index, so a file saved there by hand comes after an index
-run there. The [agent](/squirrel/guides/agent/) logs how many files a sync `fetched`,
-and why one ended partial as `scheduler.incomplete`.
+A fetch reads the node's index, so a file saved or edited there by hand comes after an
+index run there. The [agent](/squirrel/guides/agent/) logs how many files a sync
+`fetched`, and why one ended partial as `scheduler.incomplete`.
+
+### Where the replaced version goes
+
+The hub keeps every version it replaces in `.squirrel-history/run-<id>/`, and so does
+each machine that receives files from others. Any other machine removes the version it
+replaced, but only after it has read that file once more and the hub has answered that
+it holds this version. Otherwise the file stays in `.squirrel-history/run-<id>/` here,
+and the report says where and why. That is so after a file was edited on the hub itself:
+the hub then has only the new version.
 
 ### An old copy never replaces a newer version
 
-When another machine edited a file and this one still has the version from before,
-its push leaves the hub's file alone. The report names the file as `behind`, and the
-run ends **partial** on both machines. It does so at every sync until the two are the
-same again. Look at both versions first. To take the hub's, move yours out of the
-folder, copy the hub's in its place, run `squirrel index <folder>` and sync.
-Until then the hub counts what this machine sends as an
-[unfinished sync](#when-a-sync-stops-halfway), and `offload` frees nothing here that
-is newer than the last successful sync.
+An edit replaces the version it was made from. For that, each machine remembers for
+every file which version it and the hub last both had. When this machine sends a version
+that the hub had there before and has replaced since, the hub leaves its file alone. The
+report names the file as `behind`, the run ends **partial**, and the next sync brings the
+hub's version.
 
-The hub knows an old copy by its content: it had exactly these bytes at that path and
-has listed others there since. The same holds where a folder has taken the place of the
-file, or a file that of a folder above it. If yours is the right one, move what the hub
-has there out of its folder, run `squirrel index <folder>` there, and sync again.
-
+- **To go back to an earlier version**, put it at its name and sync. It replaces the
+  later one if this machine had that one, as with any edit.
 - **Other bytes with the same size and modification time are damage**, because an edit
-  changes one of the two. Your good file then gets the name again, and the hub keeps the
-  damaged one as a [conflict](#conflicts-and-the-contested-freeze). A file that was cut
-  short counts as an edit, also with its old time.
-- A machine which turns back a file that it sent itself replaces it, as with any edit.
-  While its syncs end partial, for example over another old copy, the hub can't tell
-  that from an old copy and answers `behind`.
+  changes one of the two. Damage never replaces a file. When the hub's file is damaged,
+  the next sync from a machine with the good one brings it back, and the hub moves the
+  damaged one to its history. When the file here is damaged, both are kept, as in a
+  [conflict](#the-same-file-edited-on-two-machines). A file that was cut short counts as
+  an edit, also with its old time.
+- The same `behind` comes where a folder has taken the place of the file on the hub, or a
+  file that of a folder above it. It then stays so at every sync until you move the old
+  file away here.
 
-A hub whose index was built anew no longer knows its earlier versions. There an old
-copy becomes a [conflict](#conflicts-and-the-contested-freeze): it gets the name, and the
-newer version is kept in `.squirrel-conflicts/`.
+### The same file edited on two machines
+
+Squirrel keeps both versions side by side, under two names. The version that reached
+the hub first keeps the name. The other gets one that says where it comes from:
+
+```
+plan.txt
+plan (edited on laptop, 29 December).txt
+```
+
+The machine that comes second renames its own file, and its run ends **partial**. Its
+next sync brings the first version, and the other machines get both. Nothing is blocked
+meanwhile. Compare the two files, keep what you need in one of them, and delete the
+other on each machine.
+
+- The same happens when two machines each add a file under the same name.
+- The same change on two machines is no conflict.
+- If the name is taken, it gets a number: `plan (edited on laptop, 29 December, 2).txt`.
+- The machine keeps its file at its name until the hub has the copy. The next sync ends
+  what a dropped one began.
+- A file added or edited on the hub counts like one of another machine, also before an
+  index run has listed it there.
+
+### After an older index was installed
+
+When this machine's index or the hub's comes from an earlier copy, the machines no longer
+know which version they last both had. The sync notices this and says so. Files that are
+the same on both stay as they are. An old copy here is `behind` and replaced by the hub's
+version. Of any other file that differs, both versions are kept, and the hub's has the
+name, even if it is the older one.
 
 ## How the bytes travel
 
@@ -140,7 +173,7 @@ disk behind a live agent would. Either way the receiver keeps every upload it
 verified on the way in, so the next run picks up where this one stopped rather
 than starting over.
 
-Both ends must speak the same peer-sync protocol, which is v5. A node that speaks
+Both ends must speak the same peer-sync protocol, which is v6. A node that speaks
 another is refused, so install the same version of squirrel on all machines.
 
 ## A new address, or a new machine
@@ -188,8 +221,8 @@ the receiver is unfinished: still open, or ended `partial`, `failed` or
 every file which their machine first indexed in the same run or a later one, also
 the ones it sends. `status` on either machine counts them as missing there until
 a later sync of that sender ends `success` and the receiver pushes again. So a
-path which keeps every sync `partial`, such as an unresolved conflict or
-[an old copy](#an-old-copy-never-replaces-a-newer-version), keeps the newer files
+path which keeps every sync `partial`, such as one
+[the receiver cannot write](#a-path-the-receiver-cannot-write), keeps the newer files
 counted as missing.
 
 A sender which never comes back under its name, such as a machine set up again
@@ -204,56 +237,18 @@ complete too early.
 The receiver lists each file in its index as it puts it in place, so the files
 that arrived stay, and stay listed, also when the receiving agent was killed;
 only the one file which was being put in place then can be missing from the
-index. The sender may edit one of them before it syncs again. The
-receiver takes that edit as an ordinary replacement, and keeps the version in
-between in its history, when this sender put that version there, it is unchanged
-since, and the new content was first written after it, on the same machine. The
-same goes for the files of a sync which ended `partial`. Otherwise the edit is a
-[conflict](#conflicts-and-the-contested-freeze):
-
-- the file was edited on the receiver, or removed and brought back there;
-- another machine put that version there;
-- the new content was first written on another machine, or before the version
-  that arrived, as after an undo, a copy of an older file, or a restore of the
-  sender from a backup.
-
-Where the content is one that the receiver had at that path before, it is an
-[old copy](#an-old-copy-never-replaces-a-newer-version) instead, and the receiver
-keeps its file.
-
-One exception is a version which the sender had sent earlier, put back on the
-receiver: once an index run there has recorded it, or when it is put back before
-a dropped sync has been ended, the sender's next version replaces it, and it
-stays in the history.
-
-Another is an edit which the receiver recorded as it ended a dropped sync. When
-the sender deletes the file, syncs, and creates it again, the new file replaces
-that edit without a conflict; the edit stays in the history.
-
-A sender whose files and index went back in time, after
-[`restore --whole-computer`](/squirrel/guides/disasters/) or
-[`db restore`](/squirrel/reference/cli/#squirrel-db-restore), replaces newer
-versions on the receiver with its older ones at its next sync. The newer
-versions stay in the receiver's history. To keep them, first run
-`squirrel restore <folder> --from <machine> --in-place` on the sender, then
-`squirrel index <folder>`. An index copy taken before the folder's first sync to
-that machine takes none of them; the restore names them, and you copy them from
-the receiver's disk.
+index. The sender may edit one of them before it syncs again: that edit replaces
+the version that arrived.
 
 Where a sync replaces a file, the receiver stops listing the old version in its
 index before it moves it to `.squirrel-history/run-<id>/`, and then lists it
 there. A sync that stops
 before the new version arrives therefore leaves no record of a file that is
 gone, and the next sync sends the file, in whichever version the sender holds by
-then. Where the new version conflicts with the old one, the receiver
-[freezes the path](#conflicts-and-the-contested-freeze) before it moves
-anything, so a sync that stops there leaves a conflict for you to resolve.
-`squirrel conflicts` names where the old version is preserved once the receiver
-has recorded it there. Until then the column shows `—`, and
-[`squirrel query <file> --history`](/squirrel/reference/cli/#squirrel-query) on
-the receiver lists the versions the path has had. It stays that way when a sync
-was killed after the move and before the record; the file is then under
-`.squirrel-conflicts/`.
+then.
+
+A sync that is killed while it replaces a file here leaves the old version in
+`.squirrel-history/run-<id>/`, and the next sync brings the new one if it isn't there.
 
 A slow sync carries on. A call the receiver is working on keeps the sync open
 however long it takes, and so does an upload that is still receiving bytes. An
@@ -263,10 +258,7 @@ its connection open can hold the volume for two hours.
 To free the volume sooner, run
 [`squirrel runs fail <id>`](/squirrel/reference/cli/#squirrel-runs-fail) on the
 receiving machine with the id of its running sync. The agent ends the session
-within a minute, once no call of the sender is in progress. A sender which is
-still sending then can leave a file that was edited on the receiver frozen
-without a copy in `.squirrel-conflicts/`; the next sync moves the edit to
-`.squirrel-history/`.
+within a minute, once no call of the sender is in progress.
 
 A `squirrel sync` that was killed also leaves its run `running` on the sender,
 which refuses a new sync until that run is ended: by the sender's agent at its
@@ -296,86 +288,33 @@ than the node holds.
 ## A file and a folder of the same name
 
 Where a file on the sender has taken the place of a folder, or a folder that of a
-file, the receiver moves what stands there aside before it writes. A file which
-this sender delivered in a finished sync, unchanged since, goes to
-`.squirrel-history/run-<id>/`, as does a file the receiver's index does not list.
-A file edited or written on the receiver, or sent by another machine, is kept
-under `.squirrel-conflicts/` and freezes its path. The sender's run reports
-nothing of that; `squirrel conflicts` on the receiver does. Folders left empty
-are removed.
+file, the receiver moves what stands there to `.squirrel-history/run-<id>/` before it
+writes, and removes the folders left empty. Two things stay as they are:
+
+- **A folder with files of the receiver or of another machine.** The sender's file gets
+  a name of its own beside it, as in a
+  [conflict](#the-same-file-edited-on-two-machines). That counts files an index run has
+  listed; one saved there since moves to the history.
+- **Whatever took the place of an old copy.** The sender's file is
+  [behind](#an-old-copy-never-replaces-a-newer-version).
 
 A symlink or a special file in the way stays, as does a folder which still holds
 one. That one path [cannot be written](#a-path-the-receiver-cannot-write).
+
+The other machines keep a file that became a folder elsewhere, or a folder that became a
+file, until you move it away there.
 
 ## A path the receiver cannot write
 
 A path the receiver cannot write, such as one in a folder it has no permission
 for, fails alone: the run ends `partial` and names it with the reason, and the
 other files are delivered. A file which could not be moved aside stays where it
-is and stays listed. Where that file was edited on the receiver, its path is
-already [frozen](#conflicts-and-the-contested-freeze) as a conflict, and
-`squirrel conflicts` shows no preserved copy until a sync can move the edit
-aside.
-
-## Conflicts and the contested freeze
-
-When the same path is edited on two machines between cadences, when two machines each
-add a file under the same name, or when a file is edited on another machine than the
-one that sent it, both versions are
-legitimate and squirrel refuses to lose either. The receiver keeps one version
-live and preserves the other under `<volume>/.squirrel-conflicts/run-<id>/`.
-Syncs from there to destinations leave out that folder and `.squirrel-history/`:
-what is in them stays on that machine.
-
-That alone would let the two machines re-assert their versions at each other
-forever, one conflict copy per tick. So the first conflict also raises a
-**contested freeze** on the path: while it stands, a divergent re-assertion from
-any peer is refused rather than applied, and the flip-flopping stops at the first
-conflict, preserved once.
-
-A sync that carries a refused path ends **partial** on the sending machine, so
-`squirrel sync` exits non-zero and `status` shows the target amber. The other
-files are delivered, but the run records nothing for
-[`offload`](/squirrel/guides/offloading/): files added or changed since the last
-successful sync stay on disk until you resolve the conflict on the receiving
-machine and sync once more.
-
-```sh
-squirrel conflicts                              # what is frozen
-squirrel conflicts resolve <volume> <path>      # unfreeze it
-```
-
-The freeze is not just the hub's business — each node mirrors it into its own
-index, so the losing edge machine sees a contested badge on its own dashboard
-instead of green 0-file syncs while its local file quietly differs from the
-hub's copy. Conflict and contested counts also land on the initiators' run
-rows. The sending machine keeps its own freeze after you resolved on the
-receiving one, so resolve the path there too.
-
-Resolving **clears the latch; it does not pick a winner.** The version that is
-live stays live. Adopting the preserved copy instead is a deliberate
-[`restore`](/squirrel/guides/restore/) — never something `resolve` does silently.
-Squirrel never resolves a conflict on its own; the latch exists precisely because
-that call is yours.
-
-### An edit on the receiver during a sync
+is and stays listed.
 
 Right before the receiver puts a file in place, it looks at what stands there. A
-file with other content than the sender's was written on the receiver during the
-sync: an edit of a file which had already arrived, which the sender is asked to
-send again, or a file saved there before its upload came. The receiver keeps it
-as a conflict, and the sender's version is live.
-
-The sender's run succeeds and reports nothing of it. `squirrel conflicts` on the
-receiver names the path and the preserved copy, and the sender hears of the
-freeze once a later version of the path is refused. Where the run already holds
-a copy of the path, each further one is kept beside it, as `<path>~2`,
-`<path>~3` and so on; `squirrel conflicts` names the first. A file saved on the
-receiver in the instant between Squirrel's last look and its rename is
+file with other content was saved on the receiver during the sync. It is listed and
+stays, and the sender's upload is refused: `another file was saved here meanwhile, and it
+stays`. The next sync keeps both versions, or brings the receiver's edit. A file saved on
+the receiver in the instant between Squirrel's last look and its rename is
 overwritten; when the receiving agent hangs in that instant, it lasts as long as
 the hang.
-
-In a folder which lies on another disk than the volume, the receiver cannot move
-the edited file to `.squirrel-conflicts/`. The file stays where it is. The sync
-during which it was edited ends `partial`, and so do the sender's later ones,
-until someone moves the file away and resolves a freeze on the path.

@@ -84,8 +84,6 @@ func TestNamedConfigWithoutDBIsRefused(t *testing.T) {
 		{"runs"},
 		{"runs", "fail", "1"},
 		{"volumes"},
-		{"conflicts"},
-		{"conflicts", "resolve", "docs", "a.txt"},
 		{"destination", "reset", "disk"},
 		{"key", "check"},
 		{"agent"},

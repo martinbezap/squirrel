@@ -1,7 +1,7 @@
 # Sync in both directions
 
-Status: step 1 of section 10 is built, the other steps are not. This document
-is what the build follows.
+Status: steps 1 and 2 of section 10 are built, the other steps are not. This
+document is what the build follows.
 
 Several machines edit the same folder and sync through a hub. Each machine gets
 every file, every edit and every deletion. No version is lost. `offload` stays
@@ -126,20 +126,27 @@ rebuild of `files` and a review of every query that reads a status.
 
 ### 2.4 An index that went back (step 2)
 
-No new memory. The hub's answer to the fetch carries `last_shared_run`: the
-`last_shared_run_id` it has for the asking machine and the folder, or zero.
-The laptop reads it with the first request, before it takes any lock, and
-compares it with its own earlier sync runs to that hub for the folder:
+No new memory. The hub's answer to the fetch carries two numbers of the last
+sync it received from the asking machine for the folder, however that ended:
+`last_sent_run`, the number the laptop gave it, and `last_received_run`, the
+hub's own. Both are zero when it received none. The laptop reads them with the
+first request, before it takes any lock, and compares them with its own runs to
+that hub for the folder, which record the same pair (`store.PushedAs`):
 
-- The number is not zero and the laptop has no such run with that id: **its
-  own index went back**.
-- The laptop's highest such run that ended `success` is above the number:
-  **the hub's index went back**, or was made anew.
+- The numbers are not zero and the laptop has no run with that pair, or the
+  number it gave is not below the one of the sync that asks: **its own index
+  went back**.
+- The laptop knows a later run of the hub than `last_received_run`
+  (`store.LatestPeerRun`): **the hub's index went back**, or was made anew.
+
+The last sync that ended `success` would not do: after an index went back the
+syncs end `partial` for a while, and each of them would find the old number and
+forget the agreements again.
 
 In both cases the laptop deletes its `agreed_files` rows for that hub and
 folder before it does anything else. The fetch then writes new ones for every
-file both have (3.2). A sync that cannot read the number does not push in
-that run.
+file both have (3.2), and the report says that an index went back. A sync that
+cannot read the numbers does not push in that run.
 
 This is the guard against agreements that are older than the files. Without
 it, a hub that went back would take every machine back, and a laptop that
@@ -158,8 +165,10 @@ the last checks of a version inside a session go away in step 2.
 | `FilesRequest` | `folders: [{path, known}]` | 1 | Folders to describe, at most 1,000 in a request. `known` is the asker's hash of the folder. Without `folders` the answer is today's, which `restore` uses. |
 | `FilesResponse` | `folders: [FolderDigest]` | 1 | One per asked folder, in order: both hashes and the child folders, as `folderDigest` returns them. `files` then holds the hub's present files directly in those asked folders whose shallow hash differs from `known`. |
 | `PlanResponse` | disposition `behind` | 1 | 3.1. No upload. |
-| `FilesResponse` | `last_shared_run` | 2 | 2.4. |
-| `IndexEntry` | `agreed` (hex, empty when none), `agreed_deleted` (bool) | 2 | The laptop's `agreed_files` row for the path. |
+| `FilesResponse` | `last_sent_run`, `last_received_run` | 2 | 2.4. |
+| `IndexEntry` | `agreed` (hex, empty when none) | 2 | The laptop's `agreed_files` row for the path. |
+| `IndexEntry` | `agreed_deleted` (bool) | 3 | The same row. |
+| `PlanRequest` | `dry_run` | 2 | The hub answers and moves nothing. |
 | `PlanResponse` | `conflict` with `kept_as` | 2 | Section 5. `contested` goes away. |
 | `FilesResponse` | `deleted: [{path, blake3}]` | 3 | The marks of the listed folders that count (2.3). |
 | `PlanRequest` | `deletions: [{path, blake3}]` | 3 | Deletions the laptop proposes or passes on. |
@@ -196,8 +205,10 @@ of a mark. "—" is a combination that cannot occur.
 - **Something in the way**: the hub has no live row at the path, `Y` was here
   before, and a listed file of another machine or of the hub stands where `Y`
   needs its place: below a folder at the path, or at the name of a folder
-  above it. The answer is **behind**, whatever is agreed. Any other `Y` moves
-  it aside, as today (`clearTheWay`).
+  above it. The answer is **behind**, whatever is agreed. A `Y` that is new in
+  the place of a folder with such files is a **conflict**: the folder stays, and
+  `Y` lands at the conflict name. Any other `Y` moves what is there to history
+  (`clearTheWay`). A `.DS_Store` in the folder counts for nothing.
 - **Damage** is different content whose size and modification time both
   stayed the same (`store.FileRow.DamagedInto`). An edit changes one of the
   two. The time alone does not tell them apart: every file of a package or of
@@ -220,9 +231,27 @@ of a mark. "—" is a combination that cannot occur.
   the mark (2.3).
 - **Before the hub replaces a file or deletes it, it hashes it**
   (`rehashSource`, as `preMoveSupersedes` does today). If the bytes are not
-  `X`, someone edited the file on the hub since its last scan: a replace
-  becomes a conflict and a deletion is answered `kept`. If the file is gone, a
+  `X`, someone edited the file on the hub since its last scan: the edit is
+  listed at once, a replace becomes a conflict and a deletion is answered
+  `kept`. Other bytes under the size and the time of `X` are damage: they go to
+  history with their own hash, and the replace goes on. If the file is gone, a
   replace places `Y` as today and a deletion is answered `kept`.
+- **A file no scan of the hub has seen** at the path of an entry is listed
+  before anything is decided, as made on the hub (`listUnlisted`). Then the
+  table applies: a new one is a conflict and keeps its name, and one with the
+  content `A` is replaced by an edit. Where the disk takes the path for another
+  spelling of a listed file, that file goes to history as today.
+- **A replaced file passes on its permissions** to the version that replaces it,
+  on the hub and on the laptop (3.3). Permissions are not sent.
+- **A file saved on the hub after the plan** at a path whose upload is on its
+  way stays and is listed, and the upload is refused. The next sync decides
+  (`placeAt`).
+- **`.DS_Store` stays on its machine.** A sync between machines neither sends,
+  compares nor fetches it (`syncproto.StaysHere`), and a push counts as complete
+  without it. `offload` frees none on a machine's word, also not where it trusts
+  the last sync (`FailureStaysHere`), and `restore --from <machine>` leaves them
+  out. It stays in the index and goes into backups. Folder
+  hashes contain it, so such a folder is listed at every sync.
 
 ### 3.2 The laptop reads the hub's list (the fetch)
 
@@ -236,7 +265,7 @@ with `W'`. The fetch replaces and removes first, then takes.
 | present, unchanged (`C = A`) | record `C` as agreed | **replace** `C` by `X` (3.3) | **remove** (3.4), whatever `W` is |
 | present, other: edited, never agreed, or agreed as deleted | record `C` as agreed | leave; the push decides (3.1) | agreed as deleted: leave, the push puts the file back. Else `W = C`: **remove** (3.4). Else leave; the push decides |
 | missing, agreed `A` | record `C` as agreed and leave; the push proposes the deletion. A keeper **takes** `X` | `X = A`: as the cell to the left, without the record. Else **take** `X`: an edit wins over a deletion | record the deletion |
-| missing, never agreed | leave | leave | `W = C`: record the deletion. Else leave |
+| missing, never agreed | leave | `X` was here before: leave. Else **take** `X` | `W = C`: record the deletion. Else leave |
 | marked deleted with `W'` | agreed as deleted: **take**, it was put back elsewhere. Otherwise stay deleted; the push passes the deletion on (4.1) | **take** `X` | set the agreement to deleted |
 | offloaded, tombstoned or lost | record `C` as agreed | leave; it keeps its version | set the agreement to deleted, with `C`. The row stays |
 
@@ -269,6 +298,10 @@ with `W'`. The fetch replaces and removes first, then takes.
 - **Damage is left alone.** When the hub lists other content `X` with the
   size and the time of the laptop's own row for `C`, the laptop keeps its
   file, and the push decides (3.1). That goes before the cells "replace".
+- **Missing and never agreed** is a file deleted before the first sync with
+  agreements, or one renamed before its first sync. The hub's `X` stays away
+  only when the laptop's index has a row for `X` at this path. Otherwise a name
+  used once, such as that of a screenshot, would keep out every later file.
 
 ### 3.3 Replacing a file on the laptop
 
@@ -278,10 +311,11 @@ with `W'`. The fetch replaces and removes first, then takes.
 3. Rename the old file to `.squirrel-history/run-<n>/<path>`. `<n>` is the
    laptop's sync run, which begins before the fetch.
 4. Place `X` at the path without replacing (`renameNoReplace`).
-5. Record (3.2).
+5. Record (3.2), and give `X` the permissions of the old file.
 6. On a keeper, stop here. Otherwise hash the history copy. If it is `A` and
    the hub has `A` (2.1), unlink it and remove the folders step 3 made. If
-   not, it stays in history and the report names it.
+   not, it stays in history and the report names it. The folder lock is held
+   until here, so no scan lists the history copy.
 
 ### 3.4 Removing a deleted file on the laptop
 
@@ -300,15 +334,18 @@ leaves a row that says present for a file that is gone. The next scan marks it
 
 ### 3.5 After the push
 
-- An entry answered already correct, replaced, or taken and verified: the
-  laptop records `Y` as agreed. Already correct is recorded when the plan
-  answer arrives.
+- An entry answered already correct, or copied on the hub: the laptop records
+  `Y` as agreed when the plan answer arrives. An entry that is uploaded: when
+  the hub answered the upload, for which it hashed the bytes. So a sync that is
+  cut later leaves no agreement behind, and the next edit replaces.
 - `behind` and `deleted` for an entry: the laptop records `Y` as agreed.
 - `conflict`: after the upload is verified, the laptop checks `kept_as` with
   `restorablePath`, renames its own file to it, takes the old row out,
   deletes the agreement of the path and records `Y` as agreed at `kept_as`.
   The next fetch takes the hub's version as a new file. If the name is taken
-  on the laptop, the file stays and the next sync repeats the answer.
+  on the laptop, the file stays and the next sync repeats the answer. If it is
+  taken by the same content, which a cut sync and the fetch after it leave
+  behind, the file at the path leaves as in 3.3.
 - A deletion answered `deleted`: the laptop records the deletion (3.2). A
   deletion answered `kept` changes nothing.
 
@@ -316,7 +353,7 @@ A push ends `success` exactly as today: only when the hub has every present
 file of the laptop at its path. An answer `behind`, `conflict` or `deleted`
 for an entry makes the run `partial`.
 
-**A sync that fetched something ends with a shallow scan** of the folder, after
+**A sync that fetched, replaced or renamed something ends with a shallow scan** of the folder, after
 its own run has ended (`listFetched`). From then on a fetched file that is
 deleted or renamed has a row and stays away. The scan comes after the push, so
 the fetch itself writes nothing, and a fetched file still needs the next push
@@ -415,6 +452,9 @@ dot is the first character.
 - **A third machine edited too:** it gets its own file under its own name.
 - **The copy cannot be written:** the entry is blocked as today, the sender
   keeps its file and the run is `partial`.
+- **The hub warns about its own changed files** (`collectDriftWarnings`) only for
+  damage and for missing files. An edit made there, one that a sync brought and
+  one that the hub fetched are no reason for a warning.
 
 The same change on two machines is `Y = X`: nothing happens. Squirrel compares
 no clocks and merges no content.
@@ -624,7 +664,7 @@ hub's sync to a machine that only receives fetches too.
 
 - Migration and `store/agreed_files.go` (about 150).
 - `agent/sync.go`: the rules of 3.1 replace the rules of section 9 (about
-  +200, −420). `agent/conflictname.go` (new, about 80).
+  +200, −420), in `agent/versions.go`. `agent/conflictname.go` (new, about 80).
 - `sync/node.go` (+120): `agreed` in entries, the answers of 3.5.
 - `sync/fetch.go` (+220): 2.4, the agreements of 3.2, replacing (3.3), the
   order "replace, then take", and damage left alone (3.2).

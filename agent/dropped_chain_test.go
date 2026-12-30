@@ -35,9 +35,9 @@ func TestAChainTakesALaterVersionAfterADroppedSync(t *testing.T) {
 	}
 }
 
-// TestAChainKeepsAConflictForAnotherOrigin pins that content first written on
-// the hub meets a conflict over a version first written on the laptop.
-func TestAChainKeepsAConflictForAnotherOrigin(t *testing.T) {
+// TestAChainPassesOnAnEditMadeOnTheHub pins that an edit of a version replaces it
+// on the third machine, whichever machine either was written on.
+func TestAChainPassesOnAnEditMadeOnTheHub(t *testing.T) {
 	const onHub = "written on the hub"
 	laptop, onward := newChain(t)
 	laptop.send(t, firstVersion)
@@ -45,25 +45,24 @@ func TestAChainKeepsAConflictForAnotherOrigin(t *testing.T) {
 	laptop.writeOnHub(t, onHub)
 	laptop.indexHub(t)
 
-	rep, err := onward.push()
-	if err != nil {
-		t.Fatal(err)
-	}
-	onward.requireConflict(t, rep, onHub, firstVersion)
+	onward.pushOK(t)
+
+	onward.requireHubHolds(t, onHub)
+	onward.requireInHistory(t, firstVersion)
 }
 
-// TestAChainKeepsAConflictForAnOlderVersion pins that an older version of the
-// laptop's, passed on by the hub, meets a conflict.
-func TestAChainKeepsAConflictForAnOlderVersion(t *testing.T) {
+// TestAChainPassesOnAVersionPutBack: the laptop turns its file back to an older
+// version, which reaches the third machine as any other edit does.
+func TestAChainPassesOnAVersionPutBack(t *testing.T) {
 	laptop, onward := newChain(t)
 	laptop.send(t, firstVersion)
+	onward.pushOK(t)
 	laptop.send(t, secondVersion)
-	onward.pushAndKill(t)
+	onward.pushOK(t)
 	laptop.send(t, firstVersion)
 
-	rep, err := onward.push()
-	if err != nil {
-		t.Fatal(err)
-	}
-	onward.requireConflict(t, rep, firstVersion, secondVersion)
+	onward.pushOK(t)
+
+	onward.requireHubHolds(t, firstVersion)
+	onward.requireInHistory(t, secondVersion)
 }

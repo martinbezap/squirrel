@@ -1,6 +1,6 @@
 ---
 title: Terminal UI
-description: The trust surface — answer "am I safe?" at a glance, with per-target coverage, durability, standing alarms, contested paths, and unapplied config, plus live runs and an ncdu-style index browser.
+description: The trust surface — answer "am I safe?" at a glance, with per-target coverage, durability, standing alarms, and unapplied config, plus live runs and an ncdu-style index browser.
 ---
 
 `squirrel tui` opens an interactive terminal UI. Its job is to answer one
@@ -43,9 +43,6 @@ routine state, so a healthy fleet is a short screen.
   [`squirrel verify clear-alarm`](/squirrel/reference/cli/#squirrel-verify-clear-alarm) or a
   [tombstone](/squirrel/reference/cli/#squirrel-tombstone) for everything it lost
   clears it. A destination in alarm does not quietly go back to green on the next sync.
-- **Contested paths** — peer-sync conflicts frozen by the
-  [contested freeze](/squirrel/guides/peer-sync/), with a hint at how to clear
-  them. Every node mirrors the freeze, so a losing edge machine sees it too.
 - **Live runs** — index and sync progress as it happens.
 - **Coverage** — per volume, one row per configured target: role, last sync,
   state, durability, verify method, and evidence age, each cell coloured by

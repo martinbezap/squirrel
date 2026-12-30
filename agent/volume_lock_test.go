@@ -67,7 +67,7 @@ func TestASyncIsRefusedWhileTheFolderIsIndexed(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, body := call(t, f.srv, "/v1/sync/begin", syncproto.BeginRequest{
-		ProtocolVersion: syncproto.ProtocolVersionFetch,
+		ProtocolVersion: syncproto.ProtocolVersion,
 		Volume:          f.vol.Name, InitiatorNodeName: "peerA", InitiatorRunID: 100,
 	})
 	if code != http.StatusConflict || !strings.Contains(body, "sync") || !strings.Contains(body, "index") {

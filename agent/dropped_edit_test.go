@@ -8,13 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zeebo/blake3"
-
 	"github.com/mbertschler/squirrel/config"
 	"github.com/mbertschler/squirrel/index"
 	"github.com/mbertschler/squirrel/store"
 	squirrelsync "github.com/mbertschler/squirrel/sync"
-	"github.com/mbertschler/squirrel/syncproto"
 )
 
 const (
@@ -34,8 +31,8 @@ func TestEditAfterADroppedSyncReplaces(t *testing.T) {
 			p.send(t, firstVersion)
 			interrupt(p, t, secondVersion)
 
-			if rep := p.send(t, thirdVersion); len(rep.NodeConflicts)+len(rep.NodeContested) != 0 {
-				t.Errorf("the edit = %+v %+v, want no conflict", rep.NodeConflicts, rep.NodeContested)
+			if rep := p.send(t, thirdVersion); len(rep.NodeConflicts) != 0 {
+				t.Errorf("the edit = %+v, want no conflict", rep.NodeConflicts)
 			}
 			p.requireHubHolds(t, thirdVersion)
 			p.requireInHistory(t, secondVersion)
@@ -43,80 +40,69 @@ func TestEditAfterADroppedSyncReplaces(t *testing.T) {
 	}
 }
 
-// TestHubWritesAfterADroppedSyncStayAConflict pins that the laptop's next edit
-// does not replace a version the hub wrote itself, indexed or not.
-func TestHubWritesAfterADroppedSyncStayAConflict(t *testing.T) {
-	cases := map[string]struct {
-		write   func(*testing.T, *droppedPair)
-		hubKept string
-	}{
-		"an indexed edit": {func(t *testing.T, p *droppedPair) {
-			p.writeOnHub(t, hubEdit)
-			p.indexHub(t)
-		}, hubEdit},
-		"an edit not indexed yet": {func(t *testing.T, p *droppedPair) {
-			p.writeOnHub(t, hubEdit)
-		}, hubEdit},
-		"the delivered version put back after an edit": {func(t *testing.T, p *droppedPair) {
-			p.writeOnHub(t, hubEdit)
-			p.indexHub(t)
-			p.writeOnHub(t, secondVersion)
-			p.indexHub(t)
-		}, secondVersion},
-		"the delivered version put back after a deletion": {func(t *testing.T, p *droppedPair) {
-			if err := os.Remove(filepath.Join(p.hubVol.Path, droppedPath)); err != nil {
-				t.Fatal(err)
-			}
-			p.indexHub(t)
-			p.writeOnHub(t, secondVersion)
-			p.indexHub(t)
-		}, secondVersion},
-	}
-	for name, tc := range cases {
+// TestHubEditAfterADroppedSyncIsAConflict: what someone wrote on the hub keeps the
+// name, indexed or not, and the laptop's next edit gets a name of its own.
+func TestHubEditAfterADroppedSyncIsAConflict(t *testing.T) {
+	for name, listed := range map[string]bool{"indexed": true, "not indexed yet": false} {
 		t.Run(name, func(t *testing.T) {
 			p := newDroppedPair(t)
 			p.send(t, firstVersion)
 			p.sendAndDisconnect(t, secondVersion)
-			tc.write(t, p)
+			p.writeOnHub(t, hubEdit)
+			if listed {
+				p.indexHub(t)
+			}
 
-			p.requireConflict(t, p.send(t, thirdVersion), thirdVersion, tc.hubKept)
+			p.requireConflict(t, p.sendAgainst(t, thirdVersion), hubEdit, thirdVersion)
 		})
 	}
 }
 
-// TestAVersionFromAThirdMachineStaysAConflict pins the same for what another
-// machine put at the path, also when it is the very content the laptop had sent.
-func TestAVersionFromAThirdMachineStaysAConflict(t *testing.T) {
-	p := newDroppedPair(t)
-	p.send(t, firstVersion)
-	p.sendAndDisconnect(t, secondVersion)
-	if err := os.Remove(filepath.Join(p.hubVol.Path, droppedPath)); err != nil {
-		t.Fatal(err)
+// TestAnEditReplacesTheContentItWasMadeFrom, whoever put that content on the hub.
+func TestAnEditReplacesTheContentItWasMadeFrom(t *testing.T) {
+	cases := map[string]func(*testing.T, *droppedPair){
+		"put back on the hub after an edit there": func(t *testing.T, p *droppedPair) {
+			p.writeOnHub(t, hubEdit)
+			p.indexHub(t)
+			p.writeOnHub(t, secondVersion)
+			p.indexHub(t)
+		},
+		"sent by another machine after it was gone": func(t *testing.T, p *droppedPair) {
+			if err := os.Remove(filepath.Join(p.hubVol.Path, droppedPath)); err != nil {
+				t.Fatal(err)
+			}
+			p.indexHub(t)
+			p.anotherSender(t, "desktop").send(t, secondVersion)
+		},
 	}
-	p.indexHub(t)
-	desktop := p.anotherSender(t, "desktop")
-	desktop.send(t, secondVersion)
-	p.requireHubHolds(t, secondVersion)
+	for name, change := range cases {
+		t.Run(name, func(t *testing.T) {
+			p := newDroppedPair(t)
+			p.send(t, firstVersion)
+			p.sendAndDisconnect(t, secondVersion)
+			change(t, p)
+			p.requireHubHolds(t, secondVersion)
 
-	p.requireConflict(t, p.send(t, thirdVersion), thirdVersion, secondVersion)
+			p.send(t, thirdVersion)
+
+			p.requireHubHolds(t, thirdVersion)
+			p.requireInHistory(t, secondVersion)
+		})
+	}
 }
 
-// TestARestoredLaptopIsBehind pins that a laptop which came back from a backup
-// taken before the dropped sync does not bring its old version over the newer
-// one.
-func TestARestoredLaptopIsBehind(t *testing.T) {
-	cases := map[string]struct{ indexRuns int }{
-		"with run ids below the dropped sync": {0},
-		"with run ids past the dropped sync":  {8},
-	}
-	for name, tc := range cases {
+// TestARestoredLaptopGetsTheLaterVersion: a laptop which came back from a backup
+// taken before the dropped sync replaces nothing, and its next sync brings the
+// hub's version.
+func TestARestoredLaptopGetsTheLaterVersion(t *testing.T) {
+	for name, indexRuns := range map[string]int{"with run ids below the dropped sync": 0, "with run ids past the dropped sync": 8} {
 		t.Run(name, func(t *testing.T) {
 			p := newDroppedPair(t)
 			p.send(t, firstVersion)
 			backup := p.backUpLaptop(t)
 			p.sendAndDisconnect(t, secondVersion)
 			p.restoreLaptop(t, backup)
-			for range tc.indexRuns {
+			for range indexRuns {
 				p.indexLaptop(t)
 			}
 
@@ -125,33 +111,92 @@ func TestARestoredLaptopIsBehind(t *testing.T) {
 				t.Fatal(err)
 			}
 			p.requireBehind(t, rep, secondVersion)
+
+			p.pushOK(t)
+
+			p.requireHubHolds(t, secondVersion)
+			requireContent(t, filepath.Join(p.laptopVol.Path, droppedPath), secondVersion)
+			if _, err := os.Lstat(filepath.Join(p.laptopVol.Path, HistoryDirName)); !os.IsNotExist(err) {
+				t.Errorf("the laptop's history: %v, want none for a version the hub has", err)
+			}
 		})
 	}
 }
 
-// TestADamagedHubFileIsNoNewerVersion: other bytes with the size and the time of the
-// version they replaced are damage, however the hub came to list them, and the laptop's
-// good file takes the name again.
-func TestADamagedHubFileIsNoNewerVersion(t *testing.T) {
+// TestAnOldCopyIsBehindAnEditDuringTheSync: a version which reaches the hub after
+// the laptop asked for its files stays, and the next sync brings it.
+func TestAnOldCopyIsBehindAnEditDuringTheSync(t *testing.T) {
 	p := newDroppedPair(t)
 	p.send(t, firstVersion)
-	abs := filepath.Join(p.hubVol.Path, droppedPath)
-	before, err := os.Stat(abs)
-	if err != nil {
-		t.Fatal(err)
-	}
-	damaged := strings.ToUpper(firstVersion)
-	p.writeOnHub(t, damaged)
-	if err := os.Chtimes(abs, before.ModTime(), before.ModTime()); err != nil {
-		t.Fatal(err)
-	}
-	p.indexHub(t)
+	p.onHub("/v1/sync/begin", func() {
+		p.writeOnHub(t, hubEdit)
+		p.indexHub(t)
+	})
 
 	rep, err := p.push()
 	if err != nil {
 		t.Fatal(err)
 	}
-	p.requireConflict(t, rep, firstVersion, damaged)
+	p.requireBehind(t, rep, hubEdit)
+
+	p.pushOK(t)
+	requireContent(t, filepath.Join(p.laptopVol.Path, droppedPath), hubEdit)
+}
+
+// TestADamagedHubFileIsNoEdit: other bytes with the size and the time of the
+// version they replaced are damage, however the hub came to list them, and the
+// laptop's good file takes the name again.
+func TestADamagedHubFileIsNoEdit(t *testing.T) {
+	p := newDroppedPair(t)
+	p.send(t, firstVersion)
+	damaged := strings.ToUpper(firstVersion)
+	p.damageOnHub(t, damaged)
+	p.indexHub(t)
+
+	p.pushOK(t)
+
+	p.requireHubHolds(t, firstVersion)
+	p.requireInHistory(t, damaged)
+	requireContent(t, filepath.Join(p.laptopVol.Path, droppedPath), firstVersion)
+}
+
+// TestDamageNobodyListedStopsNoEdit: the hub finds it as it makes room for the
+// laptop's edit, and keeps it as what it is.
+func TestDamageNobodyListedStopsNoEdit(t *testing.T) {
+	p := newDroppedPair(t)
+	p.send(t, firstVersion)
+	damaged := strings.ToUpper(firstVersion)
+	p.damageOnHub(t, damaged)
+
+	p.send(t, secondVersion)
+
+	p.requireHubHolds(t, secondVersion)
+	p.requireInHistory(t, damaged)
+}
+
+// damageOnHub changes the hub's file and none of what a quick look sees of it.
+func (p *droppedPair) damageOnHub(t *testing.T, content string) {
+	t.Helper()
+	abs := filepath.Join(p.hubVol.Path, droppedPath)
+	before, err := os.Stat(abs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.writeOnHub(t, content)
+	if err := os.Chtimes(abs, before.ModTime(), before.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// sendAgainst syncs content which meets another version on the hub.
+func (p *droppedPair) sendAgainst(t *testing.T, content string) squirrelsync.Report {
+	t.Helper()
+	p.edit(t, content)
+	rep, err := p.push()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rep
 }
 
 // sendAndKill syncs content and loses the laptop once the file has arrived: the
@@ -247,15 +292,22 @@ func (p *droppedPair) restoreLaptop(t *testing.T, b laptopBackup) {
 	p.indexLaptop(t)
 }
 
-func (p *droppedPair) requireConflict(t *testing.T, rep squirrelsync.Report, live, preserved string) {
+// requireConflict requires that the hub kept its version at the path, and that
+// both machines have the laptop's under the one name the report gives.
+func (p *droppedPair) requireConflict(t *testing.T, rep squirrelsync.Report, hubs, laptops string) {
 	t.Helper()
-	if len(rep.NodeConflicts) != 1 {
-		t.Fatalf("conflicts = %+v, want one", rep.NodeConflicts)
+	if len(rep.NodeConflicts) != 1 || rep.Status != store.RunStatusPartial {
+		t.Fatalf("sync = %s with conflicts %+v, want partial with one", rep.Status, rep.NodeConflicts)
 	}
-	p.requireHubHolds(t, live)
-	at := rep.NodeConflicts[0].PreservedAtPath
-	if got, err := os.ReadFile(filepath.Join(p.hubVol.Path, at)); err != nil || string(got) != preserved {
-		t.Errorf("the preserved copy at %q = (%q, %v), want %q", at, got, err, preserved)
+	c := rep.NodeConflicts[0]
+	if c.Path != droppedPath || !c.Renamed || filepath.Dir(c.KeptAs) != filepath.Dir(droppedPath) {
+		t.Errorf("conflict = %+v, want %s renamed in its folder", c, droppedPath)
+	}
+	p.requireHubHolds(t, hubs)
+	p.requireSenders(t, c.KeptAs, laptops)
+	requireContent(t, filepath.Join(p.laptopVol.Path, c.KeptAs), laptops)
+	if _, err := os.Lstat(filepath.Join(p.laptopVol.Path, droppedPath)); !os.IsNotExist(err) {
+		t.Errorf("the laptop still has %s (%v)", droppedPath, err)
 	}
 }
 
@@ -267,9 +319,6 @@ func (p *droppedPair) requireBehind(t *testing.T, rep squirrelsync.Report, kept 
 		t.Fatalf("behind = %q, conflicts = %+v, want %s behind alone", rep.NodeBehind, rep.NodeConflicts, droppedPath)
 	}
 	p.requireHubHolds(t, kept)
-	if _, err := os.Lstat(filepath.Join(p.hubVol.Path, ConflictsDirName)); !os.IsNotExist(err) {
-		t.Errorf("the hub's folder for conflicts: %v, want none", err)
-	}
 	received := latestReceived(t, p.hub)
 	if rep.Status != store.RunStatusPartial || received.Status != store.RunStatusPartial {
 		t.Errorf("the laptop's run ended %q and the hub's %q, want both partial", rep.Status, received.Status)
@@ -289,64 +338,4 @@ func latestReceived(t *testing.T, s *store.Store) store.Run {
 	}
 	t.Fatal("no received sync")
 	return store.Run{}
-}
-
-// TestOwnUnfinishedDeliveryNeedsItsOrigin pins what the hub asks of an edit
-// before it replaces a version delivered by a sync that never finished: the
-// sender's later run, and a later version from the machine that introduced the
-// delivered one.
-func TestOwnUnfinishedDeliveryNeedsItsOrigin(t *testing.T) {
-	const arrivedRun, arrivedOrigin = 6, 3
-	cases := []struct {
-		name       string
-		session    int64
-		originNode string
-		originRun  int64
-		want       string
-	}{
-		{"a later edit", 7, "peerA", arrivedOrigin + 1, syncproto.DispositionSupersede},
-		{"no origin", 7, "", 0, syncproto.DispositionConflict},
-		{"an origin from another machine", 7, "desktop", arrivedOrigin + 1, syncproto.DispositionConflict},
-		{"an older version", 7, "peerA", arrivedOrigin - 1, syncproto.DispositionConflict},
-		{"the same introduction", 7, "peerA", arrivedOrigin, syncproto.DispositionConflict},
-		{"a sender whose runs are behind", arrivedRun, "peerA", arrivedOrigin + 1, syncproto.DispositionConflict},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx := context.Background()
-			f := newPreStageFixture(t)
-			f.seedUnfinishedDelivery(t, ctx, "doc.md", []byte(firstVersion), arrivedRun, arrivedOrigin)
-			sess := f.newSession()
-			sess.correlatedRunID = tc.session
-			entry := planEntry("doc.md", secondVersion)
-			entry.OriginNode, entry.OriginRun = tc.originNode, tc.originRun
-
-			plan, err := f.router.planSession(ctx, sess, []syncproto.IndexEntry{entry})
-			if err != nil || plan.Dispositions[0].Disposition != tc.want {
-				t.Errorf("plan = (%+v, %v), want %s", plan.Dispositions, err, tc.want)
-			}
-		})
-	}
-}
-
-// seedUnfinishedDelivery records content at path as delivered by the peer's sync
-// run arrivedRun, past the last one that finished, with an origin of the peer's.
-func (f *preStageFixture) seedUnfinishedDelivery(t *testing.T, ctx context.Context, path string, content []byte, arrivedRun, originRun int64) {
-	t.Helper()
-	runID, err := f.store.BeginPeerSyncRun(ctx, f.volID, f.peerID, arrivedRun, "peerA")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(f.vol.Path, path), content, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	sum := blake3.Sum256(content)
-	row := store.FileRow{VolumeID: f.volID, Path: path, Blake3: sum[:], SizeBytes: int64(len(content)),
-		MtimeNs: store.NowNs(), Status: store.StatusPresent, FirstSeenRunID: runID, LastSeenRunID: runID, IndexedAtNs: store.NowNs()}
-	if err := f.store.Upsert(ctx, row, &store.Provenance{NodeID: f.peerID, RunID: originRun}); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.store.FinishRun(ctx, runID, store.RunStatusFailed, "the sender left", 1); err != nil {
-		t.Fatal(err)
-	}
 }

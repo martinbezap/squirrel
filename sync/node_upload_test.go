@@ -169,9 +169,21 @@ func uploadDriver(t *testing.T, statusFor func(digest string) int) *nodeSyncDriv
 		t.Fatal(err)
 	}
 	node := &config.Node{Name: "peer", Endpoint: endpoint, Token: "t"}
+	s, vol := openStoreWithName(t, filepath.Join(t.TempDir(), "sender.db"), "sender"), &config.Volume{Name: "pics", Path: t.TempDir()}
+	v, err := s.CreateVolume(t.Context(), vol.Name, vol.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer, err := s.CreateNode(t.Context(), node.Name, endpoint.String())
+	if err != nil {
+		t.Fatal(err)
+	}
 	return &nodeSyncDriver{
 		ctx:           context.Background(),
-		vol:           &config.Volume{Name: "pics", Path: t.TempDir()},
+		store:         s,
+		volID:         v.ID,
+		peerNodeID:    peer.ID,
+		vol:           vol,
 		node:          node,
 		client:        newNodeClient(node),
 		report:        &Report{},

@@ -145,9 +145,13 @@ func (s stallReader) Read(p []byte) (int, error) {
 var errRejected = errors.New("upload rejected")
 
 // contentErrorStatus maps a materialise failure onto the status that names
-// which side has to act: 400 for bytes the receiver refused, 500 for a
-// receiver-side failure the initiator can only retry.
+// which side has to act: 400 for bytes the receiver refused, 409 for a path
+// that is taken here, 500 for a receiver-side failure the initiator can only
+// retry.
 func contentErrorStatus(err error) int {
+	if errors.Is(err, errTakenHere) {
+		return http.StatusConflict
+	}
 	if errors.Is(err, errRejected) {
 		return http.StatusBadRequest
 	}

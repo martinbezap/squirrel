@@ -38,8 +38,7 @@ func buildSchedulerSyncRunner(live *config.Live, s *store.Store) agent.SyncRunne
 			Status:     rep.Status,
 			Err:        runErr,
 			Conflicts:  len(rep.NodeConflicts),
-			Contested:  len(rep.NodeContested),
-			Fetched:    len(rep.Fetch.Taken),
+			Fetched:    len(rep.Fetch.Taken) + len(rep.Fetch.Replaced),
 			Incomplete: rep.WhyPartial(),
 		}
 	}

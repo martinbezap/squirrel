@@ -346,9 +346,8 @@ func TestPublishTempReportsARenameIntoAFolderWhichIsGone(t *testing.T) {
 	}
 }
 
-// TestUploadOverAnEditOnAnotherDeviceFails pins that an edit which cannot be
-// moved to the conflicts folder ends the upload, and that the path, the folder
-// and the index stay as they were.
+// TestUploadOverAnEditOnAnotherDeviceFails pins that an edit on another disk ends
+// the upload, and that the path and the folder stay as they were.
 func TestUploadOverAnEditOnAnotherDeviceFails(t *testing.T) {
 	ctx := context.Background()
 	f := newPreStageFixture(t)
@@ -378,9 +377,6 @@ func TestUploadOverAnEditOnAnotherDeviceFails(t *testing.T) {
 	}
 	if left, err := os.ReadDir(disk); err != nil || len(left) != 1 {
 		t.Errorf("the folder holds %v (%v), want the file alone", left, err)
-	}
-	if frozen, err := f.store.ListContestedPaths(ctx); err != nil || len(frozen) != 0 {
-		t.Errorf("contested = (%+v, %v), want none", frozen, err)
 	}
 }
 

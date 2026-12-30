@@ -9,6 +9,21 @@ import (
 	"github.com/mbertschler/squirrel/config"
 )
 
+// TestTheHistoryOfASyncDrawsNoWarning: a version which a sync replaced and kept
+// lies in the folder of its run, and anything else in there still warns.
+func TestTheHistoryOfASyncDrawsNoWarning(t *testing.T) {
+	root := t.TempDir()
+	vol := &config.Volume{Name: "pics", Path: root}
+	writeVolumeFile(t, root, HistoryDirName+"/run-4/plan.txt", "an old plan")
+	if got := historyDirInSourceWarning(vol); got != "" {
+		t.Errorf("warning = %q, want none", got)
+	}
+	writeVolumeFile(t, root, HistoryDirName+"/mine.txt", "put here by hand")
+	if got := historyDirInSourceWarning(vol); !strings.Contains(got, HistoryDirName) {
+		t.Errorf("warning = %q, want one", got)
+	}
+}
+
 // TestStagingWarningLeavesOutWhatIsBeingReceived pins that a staging directory
 // holding only the agent's incoming folders draws no advice to move it, and that
 // anything else in it still does.

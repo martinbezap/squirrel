@@ -2349,174 +2349,6 @@ func TestFileRowScanInsertRoundTrip(t *testing.T) {
 	}
 }
 
-// TestRecordConflictPreStage pins what the receiver records once a conflict's
-// old version lies at its preserved path: a present row there, beside the
-// superseded one at the original path, and that place on the contested mark
-// which holds this version, also one a later run records. A copy of another
-// version leaves the mark's place alone.
-func TestRecordConflictPreStage(t *testing.T) {
-	s, err := Open(filepath.Join(t.TempDir(), "test.db"))
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	defer s.Close()
-	ctx := context.Background()
-	volID := makeVolume(t, s, "/v")
-	runID := makeRun(t, s, volID)
-	laterRun := makeRun(t, s, volID)
-	priorBlake3 := digest(0x01)
-
-	row := FileRow{
-		VolumeID: volID, Path: "doc.md", Blake3: priorBlake3,
-		SizeBytes: 5, MtimeNs: 100, Status: StatusPresent,
-		FirstSeenRunID: runID, LastSeenRunID: runID, IndexedAtNs: 100,
-	}
-	if err := s.Upsert(ctx, row, nil); err != nil {
-		t.Fatalf("seed live row: %v", err)
-	}
-	if err := s.RaiseContested(ctx, ContestedPath{
-		VolumeID: volID, Path: "doc.md", PreservedBlake3: priorBlake3, RaisedRunID: runID,
-	}); err != nil {
-		t.Fatalf("RaiseContested: %v", err)
-	}
-	if err := s.SupersedeLivePath(ctx, volID, runID, "doc.md"); err != nil {
-		t.Fatalf("SupersedeLivePath: %v", err)
-	}
-
-	kept := row
-	kept.Path = ".squirrel-conflicts/run-9/doc.md"
-	if err := s.RecordConflictPreStage(ctx, "doc.md", kept, nil); err != nil {
-		t.Fatalf("RecordConflictPreStage: %v", err)
-	}
-	again := kept
-	again.Path, again.FirstSeenRunID, again.LastSeenRunID = ".squirrel-conflicts/run-10/doc.md", laterRun, laterRun
-	if err := s.RecordConflictPreStage(ctx, "doc.md", again, nil); err != nil {
-		t.Fatalf("RecordConflictPreStage of a later run: %v", err)
-	}
-	other := again
-	other.Path, other.Blake3 = ".squirrel-conflicts/run-11/doc.md", digest(0x02)
-	if err := s.RecordConflictPreStage(ctx, "doc.md", other, nil); err != nil {
-		t.Fatalf("RecordConflictPreStage of another version: %v", err)
-	}
-
-	history, err := s.ListHistoryByPath(ctx, volID, "doc.md")
-	if err != nil || len(history) != 1 || history[0].Status != StatusSuperseded {
-		t.Fatalf("history of doc.md = (%+v, %v), want one superseded row", history, err)
-	}
-	got, err := s.GetByPath(ctx, volID, kept.Path)
-	if err != nil || got.Status != StatusPresent || !bytes.Equal(got.Blake3, priorBlake3) {
-		t.Fatalf("row of the preserved copy = (%+v, %v)", got, err)
-	}
-	mark, err := s.GetContestedPath(ctx, volID, "doc.md")
-	if err != nil || mark.PreservedAtPath != again.Path {
-		t.Fatalf("contested mark = (%+v, %v), want the later copy's place", mark, err)
-	}
-}
-
-// TestCountFilesFirstSeenByRunWithPathPrefix exercises the grouped
-// path-prefix counter `squirrel runs` uses to derive each peer-sync
-// run's conflict count in a single query. Rows under the prefix
-// should be summed per-run; rows outside the prefix (different
-// first-seen run, or unrelated path) must not contribute. An empty
-// runIDs slice short-circuits to an empty result without a query.
-func TestCountFilesFirstSeenByRunWithPathPrefix(t *testing.T) {
-	s, err := Open(filepath.Join(t.TempDir(), "test.db"))
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	defer s.Close()
-	ctx := context.Background()
-	volID := makeVolume(t, s, "/v")
-	thisRun := makeRun(t, s, volID)
-	otherRun := makeRun(t, s, volID)
-	emptyRun := makeRun(t, s, volID)
-
-	for i, p := range []string{".squirrel-conflicts/run-1/a", ".squirrel-conflicts/run-1/sub/b"} {
-		if err := s.Upsert(ctx, FileRow{
-			VolumeID: volID, Path: p, Blake3: digest(byte(0x10 + i)),
-			SizeBytes: 1, MtimeNs: 1, Status: StatusPresent,
-			FirstSeenRunID: thisRun, LastSeenRunID: thisRun, IndexedAtNs: 1,
-		}, nil); err != nil {
-			t.Fatalf("upsert %s: %v", p, err)
-		}
-	}
-	// Another run, same prefix → counted under that run's id.
-	if err := s.Upsert(ctx, FileRow{
-		VolumeID: volID, Path: ".squirrel-conflicts/run-2/x", Blake3: digest(0x99),
-		SizeBytes: 1, MtimeNs: 1, Status: StatusPresent,
-		FirstSeenRunID: otherRun, LastSeenRunID: otherRun, IndexedAtNs: 1,
-	}, nil); err != nil {
-		t.Fatalf("upsert other-run row: %v", err)
-	}
-	// Same-run row outside the prefix → must not contribute.
-	if err := s.Upsert(ctx, FileRow{
-		VolumeID: volID, Path: "unrelated.txt", Blake3: digest(0xEE),
-		SizeBytes: 1, MtimeNs: 1, Status: StatusPresent,
-		FirstSeenRunID: thisRun, LastSeenRunID: thisRun, IndexedAtNs: 1,
-	}, nil); err != nil {
-		t.Fatalf("upsert outside-prefix row: %v", err)
-	}
-
-	counts, err := s.CountFilesFirstSeenByRunWithPathPrefix(ctx,
-		[]int64{thisRun, otherRun, emptyRun}, ".squirrel-conflicts")
-	if err != nil {
-		t.Fatalf("CountFilesFirstSeenByRunWithPathPrefix: %v", err)
-	}
-	if counts[thisRun] != 2 {
-		t.Fatalf("counts[thisRun] = %d, want 2", counts[thisRun])
-	}
-	if counts[otherRun] != 1 {
-		t.Fatalf("counts[otherRun] = %d, want 1", counts[otherRun])
-	}
-	if _, ok := counts[emptyRun]; ok {
-		t.Fatalf("counts[emptyRun] present (%d), want absent", counts[emptyRun])
-	}
-
-	empty, err := s.CountFilesFirstSeenByRunWithPathPrefix(ctx, nil, ".squirrel-conflicts")
-	if err != nil {
-		t.Fatalf("empty input: %v", err)
-	}
-	if len(empty) != 0 {
-		t.Fatalf("empty input returned %v, want empty map", empty)
-	}
-}
-
-// TestCountFilesFirstSeenBatchesLargeIDSet guards the Copilot #179 fix: an
-// id set far larger than SQLite's bound-parameter cap must be batched, not
-// fail with "too many SQL variables". A real matching row buried among the
-// synthetic ids confirms the per-batch results still merge correctly.
-func TestCountFilesFirstSeenBatchesLargeIDSet(t *testing.T) {
-	s, err := Open(filepath.Join(t.TempDir(), "test.db"))
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	defer s.Close()
-	ctx := context.Background()
-	volID := makeVolume(t, s, "/v")
-	run := makeRun(t, s, volID)
-	if err := s.Upsert(ctx, FileRow{
-		VolumeID: volID, Path: ".squirrel-conflicts/run-1/a", Blake3: digest(0x42),
-		SizeBytes: 1, MtimeNs: 1, Status: StatusPresent,
-		FirstSeenRunID: run, LastSeenRunID: run, IndexedAtNs: 1,
-	}, nil); err != nil {
-		t.Fatalf("upsert: %v", err)
-	}
-	// Far more ids than any SQLITE_MAX_VARIABLE_NUMBER a single query could
-	// bind; the real run id is appended after 5000 synthetic non-matches.
-	ids := make([]int64, 0, 5001)
-	for i := int64(1); i <= 5000; i++ {
-		ids = append(ids, i*1000)
-	}
-	ids = append(ids, run)
-	counts, err := s.CountFilesFirstSeenByRunWithPathPrefix(ctx, ids, ".squirrel-conflicts")
-	if err != nil {
-		t.Fatalf("large id set errored (batching regressed?): %v", err)
-	}
-	if counts[run] != 1 {
-		t.Fatalf("counts[run] = %d, want 1", counts[run])
-	}
-}
-
 // TestListPresentByOrigin pins the two filter modes: valid nodeID
 // returns rows attributed to that peer, NULL nodeID returns rows
 // without provenance (local writes). Superseded and missing rows
@@ -2896,72 +2728,39 @@ func TestListDriftRunsSince(t *testing.T) {
 	}
 }
 
-// TestCountModifiedFilesByRun verifies the modified-count helper used
-// by the drift-warning handshake path. A 'modified' file is one whose
-// first_seen_run_id is the audit run AND a prior superseded row
-// exists at the same (volume, path) — i.e. content changed at a
-// previously-seen path. Additions (no prior superseded row) don't
-// count.
-func TestCountModifiedFilesByRun(t *testing.T) {
-	dsn := filepath.Join(t.TempDir(), "test.db")
-	s, err := Open(dsn)
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	defer s.Close()
-	ctx := context.Background()
-
+// TestCountDamagedFilesByRun: of the files whose content a run found changed, only
+// those which kept their size and time are damaged.
+func TestCountDamagedFilesByRun(t *testing.T) {
+	ctx := t.Context()
+	s := openTestStore(t)
 	vID := makeVolume(t, s, "/v")
-	indexRun := makeRun(t, s, vID)
-	// Two files added in the index run.
-	if err := s.Upsert(ctx, FileRow{
-		VolumeID: vID, Path: "a.txt", Blake3: digest(0x11), SizeBytes: 1, MtimeNs: 1,
-		Status: StatusPresent, FirstSeenRunID: indexRun, LastSeenRunID: indexRun, IndexedAtNs: 1,
-	}, nil); err != nil {
-		t.Fatalf("upsert a.txt: %v", err)
+	list := func(run int64, path string, fill byte, size, mtime int64) {
+		t.Helper()
+		if err := s.Upsert(ctx, FileRow{
+			VolumeID: vID, Path: path, Blake3: digest(fill), SizeBytes: size, MtimeNs: mtime,
+			Status: StatusPresent, FirstSeenRunID: run, LastSeenRunID: run, IndexedAtNs: 1,
+		}, nil); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := s.Upsert(ctx, FileRow{
-		VolumeID: vID, Path: "b.txt", Blake3: digest(0x22), SizeBytes: 1, MtimeNs: 1,
-		Status: StatusPresent, FirstSeenRunID: indexRun, LastSeenRunID: indexRun, IndexedAtNs: 1,
-	}, nil); err != nil {
-		t.Fatalf("upsert b.txt: %v", err)
+	first := makeRun(t, s, vID)
+	for _, path := range []string{"damaged", "came back", "edited", "cut short", "same"} {
+		list(first, path, path[0], 5, 1)
 	}
+	list(makeRun(t, s, vID), "came back", 0xB0, 5, 1)
+	walk := makeRun(t, s, vID)
+	list(walk, "damaged", 0xA1, 5, 1)
+	list(walk, "came back", 'c', 5, 1)
+	list(walk, "edited", 0xA2, 5, 2)
+	list(walk, "cut short", 0xA3, 4, 1)
+	list(walk, "same", 's', 5, 1)
+	list(walk, "new", 0xA4, 5, 1)
 
-	walkRun, err := s.BeginIndexRun(ctx, vID, false)
-	if err != nil {
-		t.Fatalf("BeginIndexRun: %v", err)
+	if got, err := s.CountDamagedFilesByRun(ctx, walk); err != nil || got != 2 {
+		t.Errorf("damaged = %d, %v, want 2", got, err)
 	}
-	// During the walk: a.txt content changes (modification), c.txt is
-	// new (addition). The addition must not be counted.
-	if err := s.Upsert(ctx, FileRow{
-		VolumeID: vID, Path: "a.txt", Blake3: digest(0xAA), SizeBytes: 2, MtimeNs: 2,
-		Status: StatusPresent, FirstSeenRunID: walkRun, LastSeenRunID: walkRun, IndexedAtNs: 2,
-	}, nil); err != nil {
-		t.Fatalf("upsert a.txt (second walk): %v", err)
-	}
-	if err := s.Upsert(ctx, FileRow{
-		VolumeID: vID, Path: "c.txt", Blake3: digest(0xCC), SizeBytes: 1, MtimeNs: 1,
-		Status: StatusPresent, FirstSeenRunID: walkRun, LastSeenRunID: walkRun, IndexedAtNs: 1,
-	}, nil); err != nil {
-		t.Fatalf("upsert c.txt: %v", err)
-	}
-
-	got, err := s.CountModifiedFilesByRun(ctx, walkRun)
-	if err != nil {
-		t.Fatalf("CountModifiedFilesByRun: %v", err)
-	}
-	if got != 1 {
-		t.Fatalf("modified = %d, want 1 (only a.txt; c.txt is an addition)", got)
-	}
-
-	// A clean run (no modifications) returns zero.
-	cleanRun, _ := s.BeginIndexRun(ctx, vID, false)
-	got, err = s.CountModifiedFilesByRun(ctx, cleanRun)
-	if err != nil {
-		t.Fatalf("CountModifiedFilesByRun clean: %v", err)
-	}
-	if got != 0 {
-		t.Fatalf("clean modified = %d, want 0", got)
+	if got, err := s.CountDamagedFilesByRun(ctx, makeRun(t, s, vID)); err != nil || got != 0 {
+		t.Errorf("damaged in a clean run = %d, %v, want 0", got, err)
 	}
 }
 

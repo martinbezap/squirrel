@@ -58,7 +58,7 @@ func runRuns(cmd *cobra.Command, volumeName string, limit int, onlyFailed, onlyC
 	if err != nil {
 		return err
 	}
-	runs, conflicts, err := gatherRuns(cmd, s, volumeID, limit, onlyFailed, onlyChanges)
+	runs, err := gatherRuns(cmd, s, volumeID, limit, onlyFailed, onlyChanges)
 	if err != nil {
 		return err
 	}
@@ -70,7 +70,7 @@ func runRuns(cmd *cobra.Command, volumeName string, limit int, onlyFailed, onlyC
 	if err != nil {
 		return err
 	}
-	if err := printRuns(cmd.OutOrStdout(), runs, volumes, nodes, conflicts); err != nil {
+	if err := printRuns(cmd.OutOrStdout(), runs, volumes, nodes); err != nil {
 		return err
 	}
 	alarms, err := s.ListDestinationAlarms(cmd.Context())
@@ -78,11 +78,6 @@ func runRuns(cmd *cobra.Command, volumeName string, limit int, onlyFailed, onlyC
 		return fmt.Errorf("list destination alarms: %w", err)
 	}
 	printActiveAlarms(cmd.OutOrStdout(), alarms)
-	contested, err := s.ListContestedPaths(cmd.Context())
-	if err != nil {
-		return fmt.Errorf("list contested paths: %w", err)
-	}
-	printContestedReminder(cmd.OutOrStdout(), contested, volumeID, volumes)
 	return printIndexRestore(cmd, s)
 }
 
@@ -94,36 +89,6 @@ func printIndexRestore(cmd *cobra.Command, s *store.Store) error {
 		fmt.Fprint(cmd.OutOrStdout(), "\n"+line)
 	}
 	return err
-}
-
-// printContestedReminder surfaces standing contested freezes beneath the
-// runs listing (#158, F27). Like the alarms reminder, a single old
-// conflict run scrolls away, so the audit surface repeats the standing
-// condition until a human resolves it — and points at the dedicated
-// `squirrel conflicts` question-command for the detail. When the listing
-// was scoped with --volume (filterVolumeID non-nil), the reminder is
-// scoped to match rather than reporting freezes on unrelated volumes.
-// Volumes render by name via the shared label map, never by internal id.
-func printContestedReminder(w io.Writer, contested []store.ContestedPath, filterVolumeID *int64, volumes map[int64]string) {
-	scoped := contested
-	if filterVolumeID != nil {
-		scoped = scoped[:0:0]
-		for _, c := range contested {
-			if c.VolumeID == *filterVolumeID {
-				scoped = append(scoped, c)
-			}
-		}
-	}
-	if len(scoped) == 0 {
-		return
-	}
-	fmt.Fprintf(w, "\n%d contested path(s) frozen — inspect with `squirrel conflicts`, clear with `squirrel conflicts resolve`:\n",
-		len(scoped))
-	for _, c := range scoped {
-		fmt.Fprintf(w, "  CONTESTED volume=%s %s since %s\n",
-			volumeLabel(sql.NullInt64{Int64: c.VolumeID, Valid: true}, volumes),
-			c.Path, formatStarted(c.RaisedAtNs))
-	}
 }
 
 // printActiveAlarms surfaces standing per-destination alarms beneath the
@@ -163,72 +128,36 @@ func resolveVolumeFilter(cmd *cobra.Command, s *store.Store, volumeName string) 
 }
 
 // gatherRuns fetches runs under an already-resolved volume filter, applies the
-// --failed/--changes predicates, and returns the rows to display plus the
-// conflict counts for their CONFLICTS column. When a predicate is active the
-// fetch is unbounded (opts.Limit=0) so the SQL LIMIT can't cap before the
-// predicate runs and silently drop matches; the result is truncated to limit
-// after filtering instead.
-//
-// Conflict counts are loaded only where they are actually needed, never
-// across the whole unbounded fetch: --failed needs none for filtering, and
-// the CONFLICTS column only covers the displayed rows. This keeps the id set
-// handed to the count query small (and the query itself batches ids), so a
-// large peer-sync history can't overflow SQLite's bound-parameter cap.
-func gatherRuns(cmd *cobra.Command, s *store.Store, volumeID *int64, limit int, onlyFailed, onlyChanges bool) ([]store.Run, map[int64]int, error) {
+// --failed/--changes predicates, and returns the rows to display. When a
+// predicate is active the fetch is unbounded (opts.Limit=0) so the SQL LIMIT
+// can't cap before the predicate runs and silently drop matches; the result is
+// truncated to limit after filtering instead.
+func gatherRuns(cmd *cobra.Command, s *store.Store, volumeID *int64, limit int, onlyFailed, onlyChanges bool) ([]store.Run, error) {
 	filtering := onlyFailed || onlyChanges
 	opts := store.ListRunsOpts{Limit: limit, Descending: true, VolumeID: volumeID}
 	if filtering {
 		opts.Limit = 0
 	}
 	runs, err := s.ListRuns(cmd.Context(), opts)
-	if err != nil {
-		return nil, nil, err
+	if err != nil || !filtering {
+		return runs, err
 	}
-	if filtering {
-		filterConflicts, err := conflictCountsForFilter(cmd, s, runs, onlyFailed)
-		if err != nil {
-			return nil, nil, err
-		}
-		runs = filterRuns(runs, filterConflicts, onlyFailed, onlyChanges)
-		if limit > 0 && len(runs) > limit {
-			runs = runs[:limit]
-		}
+	runs = filterRuns(runs, onlyFailed, onlyChanges)
+	if limit > 0 && len(runs) > limit {
+		runs = runs[:limit]
 	}
-	// Load the CONFLICTS-column counts for exactly the displayed rows.
-	conflicts, err := loadConflictCounts(cmd, s, runs)
-	if err != nil {
-		return nil, nil, err
-	}
-	return runs, conflicts, nil
-}
-
-// conflictCountsForFilter loads only the conflict counts the active filter
-// needs. --failed consults none — an attention-worthy run is unconditionally
-// kept — so it returns an empty map. --changes needs them only for the rows
-// that would otherwise be hidden as no-ops, so it counts just those rather
-// than the whole unbounded fetch.
-func conflictCountsForFilter(cmd *cobra.Command, s *store.Store, runs []store.Run, onlyFailed bool) (map[int64]int, error) {
-	if onlyFailed {
-		return map[int64]int{}, nil
-	}
-	var candidates []store.Run
-	for _, r := range runs {
-		if r.NoOp() {
-			candidates = append(candidates, r)
-		}
-	}
-	return loadConflictCounts(cmd, s, candidates)
+	return runs, nil
 }
 
 // filterRuns applies the --failed / --changes predicates in one pass,
 // preserving the descending order the store returned.
-func filterRuns(runs []store.Run, conflicts map[int64]int, onlyFailed, onlyChanges bool) []store.Run {
+func filterRuns(runs []store.Run, onlyFailed, onlyChanges bool) []store.Run {
 	out := make([]store.Run, 0, len(runs))
 	for _, r := range runs {
 		if onlyFailed && !runNeedsAttention(r.Status) {
 			continue
 		}
-		if onlyChanges && !runIsInteresting(r, conflicts) {
+		if onlyChanges && r.NoOp() {
 			continue
 		}
 		out = append(out, r)
@@ -245,22 +174,6 @@ func runNeedsAttention(status string) bool {
 		return true
 	}
 	return false
-}
-
-// runIsInteresting reports whether a run is worth showing under --changes:
-// anything needing attention, still running, that changed files, or that
-// resolved conflicts. A clean success that changed nothing is the routine
-// no-op the filter hides.
-//
-// store.Run.NoOp owns the "changed nothing" rule so this filter and the
-// TUI's `f` fold hide exactly the same rows: the run's recorded
-// changed_count where it has one, and the conservative file_count
-// heuristic for the pre-v28 history and the drivers that report no count.
-func runIsInteresting(r store.Run, conflicts map[int64]int) bool {
-	if !r.NoOp() {
-		return true
-	}
-	return conflicts[r.ID] > 0
 }
 
 // loadNodeNames builds an id→name map for the peer_node_id values
@@ -291,52 +204,6 @@ func loadNodeNames(cmd *cobra.Command, s *store.Store, runs []store.Run) (map[in
 	return out, nil
 }
 
-// loadConflictCounts derives the conflict count for every peer-sync run in
-// the listing. The schema doesn't carry the count on the run row itself,
-// so it comes from two derivations merged per run:
-//
-//   - Receiver side: every conflict inserts one row under
-//     `.squirrel-conflicts/run-<id>/`, so the prefix-count is the number
-//     of losers this run preserved.
-//   - Initiator side: the conflict was frozen on a *remote* receiver, so
-//     no local `.squirrel-conflicts/` rows exist; instead the run raised
-//     local contested_paths latches (one per conflict + contested
-//     refusal), so the raised-by-run count is the initiator's signal
-//     (#158, F27).
-//
-// A run is one side of a sync, so at most one derivation is non-zero for
-// it; taking the max yields the right figure without double-counting the
-// rare case where both happen to fire on the same id.
-func loadConflictCounts(cmd *cobra.Command, s *store.Store, runs []store.Run) (map[int64]int, error) {
-	var peerSyncIDs []int64
-	for _, r := range runs {
-		if r.Kind == store.RunKindSync && r.PeerNodeID.Valid {
-			peerSyncIDs = append(peerSyncIDs, r.ID)
-		}
-	}
-	if len(peerSyncIDs) == 0 {
-		return map[int64]int{}, nil
-	}
-	preserved, err := s.CountFilesFirstSeenByRunWithPathPrefix(cmd.Context(), peerSyncIDs, sync.ConflictsDirName)
-	if err != nil {
-		return nil, fmt.Errorf("conflict counts: %w", err)
-	}
-	frozen, err := s.CountContestedRaisedByRun(cmd.Context(), peerSyncIDs)
-	if err != nil {
-		return nil, fmt.Errorf("contested counts: %w", err)
-	}
-	counts := make(map[int64]int, len(preserved)+len(frozen))
-	for id, n := range preserved {
-		counts[id] = n
-	}
-	for id, n := range frozen {
-		if n > counts[id] {
-			counts[id] = n
-		}
-	}
-	return counts, nil
-}
-
 // loadVolumeNames builds an id→name map for rendering runs. Loading once up
 // front avoids a per-run lookup; for typical volume counts the map is tiny.
 func loadVolumeNames(cmd *cobra.Command, s *store.Store) (map[int64]string, error) {
@@ -351,17 +218,17 @@ func loadVolumeNames(cmd *cobra.Command, s *store.Store) (map[int64]string, erro
 	return out, nil
 }
 
-func printRuns(out io.Writer, runs []store.Run, volumes map[int64]string, nodes map[int64]string, conflicts map[int64]int) error {
+func printRuns(out io.Writer, runs []store.Run, volumes map[int64]string, nodes map[int64]string) error {
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tKIND\tVOLUME\tDESTINATION\tPEER\tSTARTED\tDURATION\tSTATUS\tFILES\tCONFLICTS\tERROR")
+	fmt.Fprintln(tw, "ID\tKIND\tVOLUME\tDESTINATION\tPEER\tSTARTED\tDURATION\tSTATUS\tFILES\tERROR")
 	for _, r := range runs {
-		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%d\t%s\t%s\n",
+		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%d\t%s\n",
 			r.ID, r.Kind, volumeLabel(r.VolumeID, volumes),
 			destinationLabel(r.Destination),
 			peerLabel(r, nodes),
 			formatStarted(r.StartedAtNs),
 			formatDuration(r.StartedAtNs, r.EndedAtNs),
-			r.Status, r.FileCount, conflictLabel(r, conflicts),
+			r.Status, r.FileCount,
 			truncateError(r.Error),
 		)
 	}
@@ -402,16 +269,6 @@ func peerDirectionArrow(r store.Run) string {
 		return "→"
 	}
 	return "←"
-}
-
-// conflictLabel formats the per-run conflict count for the listing.
-// Non-peer-sync runs print "—" so the column doesn't pretend the
-// concept is meaningful for index/restore/destination-sync rows.
-func conflictLabel(r store.Run, conflicts map[int64]int) string {
-	if r.Kind != store.RunKindSync || !r.PeerNodeID.Valid {
-		return "—"
-	}
-	return fmt.Sprintf("%d", conflicts[r.ID])
 }
 
 func destinationLabel(d sql.NullString) string {

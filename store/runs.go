@@ -540,85 +540,6 @@ func (s *Store) GetRun(ctx context.Context, id int64) (Run, error) {
 	return scanRun(row.Scan)
 }
 
-// CountFilesFirstSeenByRunWithPathPrefix returns a map from run id to
-// the number of files rows that run first-saw under pathPrefix. The
-// path prefix is escaped against LIKE metacharacters by the helper —
-// callers pass the directory name as plain text (no trailing slash,
-// no wildcards). The map only carries entries for runs with non-zero
-// matches; absent keys mean zero.
-//
-// `squirrel runs` uses this to render the CONFLICTS column without a
-// per-run query (every conflict inserts one row under
-// .squirrel-conflicts/run-<id>/, so the prefix count is the conflict
-// count). The pathPrefix is passed in so the store stays decoupled
-// from the sync-package directory naming convention.
-func (s *Store) CountFilesFirstSeenByRunWithPathPrefix(ctx context.Context, runIDs []int64, pathPrefix string) (map[int64]int, error) {
-	out := make(map[int64]int, len(runIDs))
-	// Batch the id set: each query binds len(chunk)+2 parameters, so an
-	// unbatched call over a large peer-sync history would overflow SQLite's
-	// bound-parameter cap (SQLITE_MAX_VARIABLE_NUMBER) and fail with "too
-	// many SQL variables". 400 keeps every query well under any cap.
-	const idsPerQuery = 400
-	for start := 0; start < len(runIDs); start += idsPerQuery {
-		end := start + idsPerQuery
-		if end > len(runIDs) {
-			end = len(runIDs)
-		}
-		if err := s.countFilesFirstSeenChunk(ctx, runIDs[start:end], pathPrefix, out); err != nil {
-			return nil, err
-		}
-	}
-	return out, nil
-}
-
-// countFilesFirstSeenChunk runs the grouped count for one id batch and folds
-// the results into out. Non-zero counts only; absent keys mean zero.
-func (s *Store) countFilesFirstSeenChunk(ctx context.Context, runIDs []int64, pathPrefix string, out map[int64]int) error {
-	if len(runIDs) == 0 {
-		return nil
-	}
-	placeholders := strings.Repeat("?,", len(runIDs)-1) + "?"
-	args := make([]any, 0, len(runIDs)+2)
-	for _, id := range runIDs {
-		args = append(args, id)
-	}
-	args = append(args, pathPrefix, escapeLikePrefix(pathPrefix)+"/%")
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT f.first_seen_run_id, COUNT(*) FROM files f
-		 JOIN folders fo ON fo.id = f.folder_id
-		 WHERE f.first_seen_run_id IN (`+placeholders+`)
-		   AND (fo.path = ? OR fo.path LIKE ? ESCAPE '\')
-		 GROUP BY f.first_seen_run_id`, args...)
-	if err != nil {
-		return fmt.Errorf("count files by run: %w", err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var id int64
-		var n int
-		if err := rows.Scan(&id, &n); err != nil {
-			return fmt.Errorf("scan count row: %w", err)
-		}
-		out[id] = n
-	}
-	return rows.Err()
-}
-
-// escapeLikePrefix escapes %, _ and \ in s so it can be embedded into a
-// SQL LIKE pattern without matching wildcards in the supplied prefix.
-// The companion ESCAPE '\' clause on the query consumes the escapes.
-func escapeLikePrefix(s string) string {
-	var b []byte
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c == '%' || c == '_' || c == '\\' {
-			b = append(b, '\\')
-		}
-		b = append(b, c)
-	}
-	return string(b)
-}
-
 // ListDriftRunsSince returns, oldest first, every run on the volume started
 // after sinceNs that looked for damage: an index that read every file, and the
 // audit walks older versions recorded. The peer-sync handshake surfaces what
@@ -631,26 +552,28 @@ func (s *Store) ListDriftRunsSince(ctx context.Context, volumeID int64, sinceNs 
 		scanRunRow, volumeID, sinceNs)
 }
 
-// CountModifiedFilesByRun returns the number of files rows whose
-// first_seen_run_id is the given runID and that have a prior superseded
-// row at the same (folder_id, name). This is the "the bytes changed
-// during this run" count, derivable without an audit-specific schema
-// column because the supersede chain already records the prior content.
-// Returns 0 when no such rows exist (a clean audit). New content at a
-// path never seen before (no prior superseded row) is *not* counted —
-// that is an addition, not a modification.
-func (s *Store) CountModifiedFilesByRun(ctx context.Context, runID int64) (int, error) {
-	var n int
-	err := s.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM files f
-		 WHERE f.first_seen_run_id = ? AND f.status = 'present'
-		   AND EXISTS (
-		       SELECT 1 FROM files p
-		       WHERE p.folder_id = f.folder_id AND p.name = f.name
-		         AND p.status = 'superseded'
-		   )`, runID).Scan(&n)
+// CountDamagedFilesByRun returns how many files the run found with other content
+// under the size and the time of the version before (see FileRow.DamagedInto).
+func (s *Store) CountDamagedFilesByRun(ctx context.Context, runID int64) (int, error) {
+	damaged, err := queryRows(ctx, s.db, `
+		SELECT pc.blake3, pc.size_bytes, p.mtime_ns, fc.blake3, fc.size_bytes, f.mtime_ns
+		FROM files p JOIN contents pc ON pc.id = p.content_id
+		JOIN files f ON f.folder_id = p.folder_id AND f.name = p.name AND f.status = 'present'
+		JOIN contents fc ON fc.id = f.content_id
+		WHERE p.status = 'superseded' AND p.status_changed_run_id = ?`,
+		func(row rowScanner) (bool, error) {
+			var before, after FileRow
+			err := row.Scan(&before.Blake3, &before.SizeBytes, &before.MtimeNs, &after.Blake3, &after.SizeBytes, &after.MtimeNs)
+			return before.DamagedInto(after.Blake3, after.SizeBytes, after.MtimeNs), err
+		}, runID)
 	if err != nil {
-		return 0, fmt.Errorf("count modified by run %d: %w", runID, err)
+		return 0, fmt.Errorf("count the files damaged before run %d: %w", runID, err)
+	}
+	n := 0
+	for _, d := range damaged {
+		if d {
+			n++
+		}
 	}
 	return n, nil
 }
@@ -659,7 +582,7 @@ func (s *Store) CountModifiedFilesByRun(ctx context.Context, runID int64) (int, 
 // is 'missing' and whose last_seen_run_id equals runID — i.e. the rows
 // MarkMissing flipped to missing during runID. Relies on the contract
 // that MarkMissing stamps last_seen_run_id on the flip; together with
-// CountModifiedFilesByRun it gives the "modified + missing" pair the
+// CountDamagedFilesByRun it gives the "damaged + missing" pair the
 // drift-detection handshake (#17) surfaces.
 func (s *Store) CountMissingFilesByRun(ctx context.Context, runID int64) (int, error) {
 	var n int

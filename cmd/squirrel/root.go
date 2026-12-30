@@ -52,7 +52,6 @@ func newRootCmd() *cobra.Command {
 	root.AddCommand(newTombstoneCmd())
 	root.AddCommand(newAgentCmd())
 	root.AddCommand(newVerifyCmd())
-	root.AddCommand(newConflictsCmd())
 	root.AddCommand(newTUICmd())
 	root.AddCommand(newDBCmd())
 	root.AddCommand(newConfigCmd())

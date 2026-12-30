@@ -460,61 +460,35 @@ func TestOffloadFreesAReturnedFileAfterTheNextPush(t *testing.T) {
 	}
 }
 
-// TestOffloadKeepsAnEditTheNodeRefused: the path is frozen on nas, so a sync
-// carrying an edit of it ends partial and proves nothing, until the conflict is
-// resolved and the next sync has delivered it.
-func TestOffloadKeepsAnEditTheNodeRefused(t *testing.T) {
+// TestOffloadKeepsAnEditWithANameOfItsOwn: nas has another version at the path, so
+// the sync which brings the laptop's edit there under a new name ends partial and
+// proves nothing. The next one does.
+func TestOffloadKeepsAnEditWithANameOfItsOwn(t *testing.T) {
 	p := setupPeerWord(t)
 	p.lapVol.OffloadRequires = []string{"nas"}
-	ctx := context.Background()
-	nasCopy := filepath.Join(p.nasVol.Path, "doc.md")
-	if err := os.WriteFile(nasCopy, []byte("the nas version"), 0o644); err != nil {
+	p.lapAdds(t, "doc.md", "a draft")
+	if err := os.WriteFile(filepath.Join(p.nasVol.Path, "doc.md"), []byte("the nas version"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	indexPics(t, p.nas, p.nasVol)
-	p.lapAdds(t, "doc.md", "first edit")
-	p.lapWrites(t, "doc.md", "second edit")
+	p.lapWrites(t, "doc.md", "the laptop's edit")
 
-	rep, err := SyncNode(ctx, p.lap, p.lapVol, p.nasNode, Options{})
-	if err != nil || len(rep.NodeContested) != 1 {
-		t.Fatalf("sync of a frozen path: contested=%+v err=%v, want one refusal", rep.NodeContested, err)
+	rep, err := SyncNode(context.Background(), p.lap, p.lapVol, p.nasNode, Options{})
+	if err != nil || len(rep.NodeConflicts) != 1 || rep.Status != store.RunStatusPartial {
+		t.Fatalf("sync = %s with conflicts %+v (%v), want partial with one", rep.Status, rep.NodeConflicts, err)
 	}
-	if rep.Status != store.RunStatusPartial {
-		t.Errorf("status = %q, want partial", rep.Status)
-	}
-	p.requireKept(t, "doc.md")
-	p.requireEditReaches(t, "new.txt")
+	own := rep.NodeConflicts[0].KeptAs
+	p.requireKept(t, own)
 
-	v, err := p.nas.GetVolumeByName(ctx, "pics")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cleared, err := p.nas.ClearContested(ctx, v.ID, "doc.md", "operator"); err != nil || !cleared {
-		t.Fatalf("ClearContested = %v, %v", cleared, err)
-	}
 	p.lapAdds(t, "other.txt", "another photo")
-	if res := p.offload(t, "doc.md"); res.Outcome != offload.OutcomeOffloaded {
-		t.Fatalf("offload after resolve and sync = %+v, want it offloaded", res)
-	}
-	if got, err := os.ReadFile(nasCopy); err != nil || string(got) != "second edit" {
-		t.Fatalf("nas holds %q, %v; want the second edit", got, err)
-	}
-}
-
-// requireEditReaches delivers rel while another path is frozen on nas, edits it
-// and syncs again. nas heard success for what it took, so the edit replaces it
-// without a conflict and only the frozen path is refused.
-func (p *peerWord) requireEditReaches(t *testing.T, rel string) {
-	t.Helper()
-	for _, body := range []string{"delivered", "edited"} {
-		p.lapWrites(t, rel, body)
-		rep, err := SyncNode(context.Background(), p.lap, p.lapVol, p.nasNode, Options{})
-		if err != nil || len(rep.NodeContested) != 1 || len(rep.NodeConflicts) != 0 {
-			t.Fatalf("sync of %s %s: contested=%+v conflicts=%+v err=%v, want the frozen path alone", body, rel, rep.NodeContested, rep.NodeConflicts, err)
+	p.requireFreed(t, own)
+	p.requireKept(t, "doc.md")
+	p.lapAdds(t, "third.txt", "a third photo")
+	p.requireFreed(t, "doc.md")
+	for rel, want := range map[string]string{"doc.md": "the nas version", own: "the laptop's edit"} {
+		if got, err := os.ReadFile(filepath.Join(p.nasVol.Path, rel)); err != nil || string(got) != want {
+			t.Errorf("nas holds %q, %v at %s; want %q", got, err, rel, want)
 		}
-	}
-	if got, err := os.ReadFile(filepath.Join(p.nasVol.Path, rel)); err != nil || string(got) != "edited" {
-		t.Fatalf("nas holds %q, %v; want the edit", got, err)
 	}
 }
 

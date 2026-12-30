@@ -54,7 +54,7 @@ Every squirrel command belongs to one of two families:
   *should* be explicit typed acts, and should feel weighty
   (confirmations, dry-runs, loud reporting).
 - **Introspection**: `tui`, `status`, `runs`, `query`, `volumes`,
-  `conflicts`, `config check`,
+  `config check`,
   `db schema`, `db check`, `tombstone <volume>`. Safe at any time, instant, and
   never mutate anything.
 
@@ -62,8 +62,7 @@ A command that is neither — a routine operation the agent should have
 run — indicates a missing cadence, not a missing habit.
 
 One shape inside the change family is worth naming, because failure
-paths keep producing it: the **clearing command** (`conflicts resolve`,
-`verify clear-alarm`) exists only to clear a latch the agent raised
+paths keep producing it: the **clearing command** (`verify clear-alarm`) exists only to clear a latch the agent raised
 (principle 4). It changes almost nothing and destroys nothing, yet it
 must stay typed — the latch is there precisely because squirrel will
 not decide for you. A typed decision that already answers a latch clears

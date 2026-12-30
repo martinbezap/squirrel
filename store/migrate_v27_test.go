@@ -119,6 +119,7 @@ func TestMigrateV26ToV27PreservesEveryRow(t *testing.T) {
 	}
 
 	countsAfter := tableRowCounts(t, s.db)
+	delete(countsBefore, "contested_paths") // dropped by v39
 	for table, before := range countsBefore {
 		if before == 0 {
 			t.Errorf("fixture left %s empty — the rebuild of an empty table proves nothing", table)
@@ -143,6 +144,7 @@ func TestMigrateV26ToV27PreservesEveryRow(t *testing.T) {
 		"remote_paths", // v32
 		"freed_losses", // v37
 		"tombstones",   // v38
+		"agreed_files", // v39
 	}
 	if got, want := len(countsAfter), len(countsBefore)+len(addedAfterV27); got != want {
 		t.Errorf("table count = %d after migration, want %d", got, want)
