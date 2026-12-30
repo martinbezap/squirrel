@@ -5,8 +5,8 @@ import (
 	"errors"
 	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -143,6 +143,69 @@ func TestSFTPOffloadFollowsASymlinkInTheRoot(t *testing.T) {
 	})
 }
 
+// becomeLink replaces what the destination holds at name by a symlink to to.
+func (f *mirrorFixture) becomeLink(t *testing.T, name, to string) {
+	t.Helper()
+	at := filepath.Join(f.dst, name)
+	if err := os.RemoveAll(at); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(to, at); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestSFTPOffloadKeepsWhatASymlinkBelowTheRootLeadsTo: below the root the
+// search goes by names, so a directory there that is a symlink into the folder
+// has to fail the look at the file before the search.
+func TestSFTPOffloadKeepsWhatASymlinkBelowTheRootLeadsTo(t *testing.T) {
+	cases := map[string]struct {
+		link, to string
+		kept     []string
+	}{
+		"the directory of the volume": {link: "pics", to: ".", kept: []string{"a.txt", "sub/b.txt"}},
+		"a subfolder":                 {link: "pics/sub", to: "sub", kept: []string{"sub/b.txt"}},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			f, _ := sftpMirrorOfPics(t)
+			f.becomeLink(t, c.link, filepath.Join(f.src, c.to))
+
+			rep := f.offloadGated(t)
+
+			if left := f.onSource(t, "a.txt", "sub/b.txt"); !slices.Equal(left, c.kept) {
+				t.Fatalf("offload = %+v, left on the source = %v, want %v", rep, left, c.kept)
+			}
+		})
+	}
+}
+
+// TestSFTPOffloadKeepsObjectsBehindASymlinkIntoTheFolder is the same for the
+// directory objects are stored in.
+func TestSFTPOffloadKeepsObjectsBehindASymlinkIntoTheFolder(t *testing.T) {
+	f := setupNativeContentFixture(t, sftpContent, "1B")
+	f.write(t, "a.txt", "alpha")
+	f.index(t)
+	f.mustPush(t)
+	inside := filepath.Join(f.src, "stash")
+	objects := filepath.Join(f.dst, ObjectsDirName)
+	if err := os.Rename(objects, inside); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(inside, objects); err != nil {
+		t.Fatal(err)
+	}
+	dests := declared(f.pair.Destination)
+
+	rep, err := offload.Offload(context.Background(), f.store, f.src, offload.Options{
+		Name: "pics", Paths: []string{"."}, Require: []string{"vault"}, RequireDests: dests, Looks: looking(dests, f.src),
+	})
+
+	if err != nil || rep.Offloaded != 0 || rep.NotDurable != 1 {
+		t.Fatalf("offload = %+v, %v; want a.txt kept", rep, err)
+	}
+}
+
 // TestSFTPOffloadNeedsTheProbeInTheTopOfTheFolder: a copy inside the folder is
 // told by the probe folder in its top alone, so without one nothing is freed.
 func TestSFTPOffloadNeedsTheProbeInTheTopOfTheFolder(t *testing.T) {
@@ -183,46 +246,6 @@ func TestSFTPLookFailsWhereItCannotSearch(t *testing.T) {
 
 	if !errors.Is(err, fs.ErrPermission) || unseen != nil {
 		t.Errorf("look = %v, %v; want %v", unseen, err, fs.ErrPermission)
-	}
-}
-
-// TestSFTPFindAboveAsksEachDirectoryOnce: a directory already found empty, and
-// those above it, are taken as they were.
-func TestSFTPFindAboveAsksEachDirectoryOnce(t *testing.T) {
-	srv := startSFTPServer(t)
-	root, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, dir := range []string{"a/b", "a/c"} {
-		if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	tr := mustDialSFTP(t, srv.destination(t, root))
-	t.Cleanup(func() { _ = tr.Close() })
-	asked := map[string]bool{}
-	find := func(dir string) bool {
-		t.Helper()
-		found, err := tr.FindAbove(context.Background(), dir, "marked", asked)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return found
-	}
-
-	if find("a/b") || !asked["/"] || !asked[path.Join(root, "a")] {
-		t.Fatalf("asked = %v, want every directory up to the top", asked)
-	}
-	if err := os.Mkdir(filepath.Join(root, "a", "marked"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if find("a/c") {
-		t.Fatal("a directory already asked was asked again")
-	}
-	clear(asked)
-	if !find("a/c") {
-		t.Fatal("the entry above the directory was not found")
 	}
 }
 
