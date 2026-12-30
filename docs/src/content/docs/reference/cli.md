@@ -112,10 +112,31 @@ Optional single positional. No arg = every `(volume, destination)` pair; one arg
 = every destination for that volume; `--to` narrows to one pair. See
 [Syncing & first use](/squirrel/guides/syncing/).
 
+A sync to a machine first
+[brings that machine's new files into the folder](/squirrel/guides/peer-sync/#new-files-come-here-first).
+Its report counts them and names each one it left out:
+
+```
+  fetched=2 bytes=481233 left=1 failed=0
+    left on hub trips/Dog.jpg: "trips/dog.jpg" is already here, and no index run has listed it under this name
+  behind report.txt: hub had this version before and kept the one it has now — to take that one, copy it over yours, then run `squirrel index docs` and sync again
+```
+
+| Line | Meaning |
+|---|---|
+| `fetched=` | Files brought here, their bytes, files left on the machine on purpose, and files that could not be fetched. Missing when there was nothing to fetch. |
+| `left on <machine> <path>` | Why this file stays there. It changes no status. |
+| `not fetched <path>` | What went wrong. The run ends `partial`, and the next sync tries again. |
+| `fetch skipped` | Something else works on the folder here. The push went on, and the next sync fetches. |
+| `behind <path>` | This machine has [an old copy](/squirrel/guides/peer-sync/#an-old-copy-never-replaces-a-newer-version) and the other a newer version. Nothing was sent, and the run ends `partial`. |
+| `would fetch <path>` | With `--dry-run`: a file the sync would bring. |
+
+It names up to 100 files of each kind.
+
 | Flag | Default | Meaning |
 |---|---|---|
 | `--to` | all | Limit to this destination name. |
-| `--dry-run` | `false` | Preview what a push would transfer without transferring; no runs row is written. |
+| `--dry-run` | `false` | Preview what a push would transfer, and what a sync to a machine would fetch, without transferring. No runs row is written, except by a sync to a machine. |
 | `--init` | `false` | Authorise first-use destination bootstrap. |
 | `--progress`, `-P` | auto on a TTY | Show live transfer progress (files, bytes, rate, ETA). |
 
@@ -756,8 +777,8 @@ Exactly one positional — a run id. Only runs currently in status `running` may
 failed; it writes a `manual-fail` audit row and preserves the running row's
 file count. No flags.
 
-It refuses the run of an offload while an offload or a restore of the same folder
-works, because only the offload's own process may end its run while it works. To
+It refuses the run of an offload while an offload or a restore of the same folder,
+or a sync that fetches files into it, works, because only the offload's own process may end its run while it works. To
 stop one that hangs, end the process first.
 
 For a sync received from another machine, see [when a sync stops

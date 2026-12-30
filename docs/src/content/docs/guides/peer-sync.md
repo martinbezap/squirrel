@@ -11,7 +11,8 @@ subcommands.
 squirrel peer-sync
 ```
 
-Peer sync sends a volume's files to another squirrel node, which counts for
+Peer sync brings the new files of another squirrel node here, and sends it this
+machine's files. That node counts for
 [offload](/squirrel/guides/offloading/) as a target of its own.
 [`squirrel verify <node>`](/squirrel/guides/verification/#a-machine-lost-an-offloaded-file)
 asks that node later whether it still holds the files you offloaded because it had
@@ -19,10 +20,60 @@ them. The nodes also share durability evidence about destinations, so
 [`squirrel status`](/squirrel/reference/cli/#squirrel-status) shows what a target
 only a *peer* pushes to holds.
 
-Sync a folder in one direction only: once files have crossed, a sync the other way
-fails with an error 500. A copy on the other node has
+Name the node in `sync_to` on one of the two machines only: its syncs do both
+halves. Once files have crossed, a sync that the other machine starts fails with an
+error 500. A copy on the other node has
 [other permissions](/squirrel/start/hub-and-laptop/#what-a-copy-doesnt-keep): a
 file only you can read here is readable for others there.
+
+## New files come here first
+
+Each `squirrel sync` to a node begins with a **fetch**: every file the node holds
+at a path this machine never listed is copied into the folder. Then the push sends
+what this machine has. So machines that sync a folder with the same hub all get
+each other's new files: a laptop adds `cat.jpg`, a desktop adds `dog.jpg`, and
+once each has synced and the first has synced again, both have both.
+
+- The folder fills up with everything the hub has for it, so it needs room for
+  all of that. A full disk ends the fetch, and the push goes on.
+- **Only new files travel this way.** An edit on one machine reaches the hub at
+  most, and a deletion not even that. So edit a file on the machine it came from: an
+  edit made elsewhere becomes a [conflict](#conflicts-and-the-contested-freeze) on the
+  hub. A file which this machine had, and
+  deleted or offloaded, doesn't come back. A file which another machine sent and
+  later deleted is still on the hub, so it arrives here as a new one.
+- A fetched file is like one you copied in by hand. The fetch writes nothing into
+  the index: the next index run lists the file, the push after that covers it, and
+  only then can [`offload`](/squirrel/guides/offloading/) free it.
+- The fetch replaces and removes nothing. Where the name is taken, also in other
+  upper and lower case, or a link or a file stands where a folder is needed, the
+  hub's file stays there and the report says so as `left on <node>`. So does a file
+  whose content this machine offloaded under another name.
+- Every file is checked against its hash before it gets its name. One that fails is
+  reported as `not fetched`, the run ends **partial**, the push goes on, and the
+  next sync tries again.
+- While an index run, an offload, a restore or a received sync works on the folder
+  here, the fetch is skipped with a line that says so.
+
+A fetch reads the node's index, so a file saved there by hand comes after an index
+run there. The [agent](/squirrel/guides/agent/) logs how many files a sync `fetched`,
+and why one ended partial as `scheduler.incomplete`.
+
+### An old copy never replaces a newer version
+
+When another machine edited a file and this one still has the version from before,
+its push leaves the hub's file alone. The report names the file as `behind`, and the
+run ends **partial** on both machines. It does so at every sync until the two are the
+same again: copy the hub's version over yours, run `squirrel index <folder>` and sync.
+Until then the hub counts what this machine sends as an
+[unfinished sync](#when-a-sync-stops-halfway), and `offload` frees nothing here that
+is newer than the last successful sync.
+
+The hub knows an old copy by its content: it had exactly these bytes at that path and
+has listed others there since. So it keeps its own file also when that one was damaged
+and indexed after. If yours is the right one, delete the hub's file, run
+`squirrel index <folder>` there, and sync again. A machine which turns back a file that
+it sent itself replaces it, as with any edit.
 
 ## How the bytes travel
 
@@ -70,8 +121,8 @@ disk behind a live agent would. Either way the receiver keeps every upload it
 verified on the way in, so the next run picks up where this one stopped rather
 than starting over.
 
-Both ends must speak peer-sync protocol v4 or later. An older peer is refused
-with an upgrade instruction rather than silently degraded.
+Both ends must speak the same peer-sync protocol, which is v5. A node that speaks
+another is refused, so install the same version of squirrel on all machines.
 
 ## A new address, or a new machine
 
@@ -118,8 +169,9 @@ the receiver is unfinished: still open, or ended `partial`, `failed` or
 every file which their machine first indexed in the same run or a later one, also
 the ones it sends. `status` on either machine counts them as missing there until
 a later sync of that sender ends `success` and the receiver pushes again. So a
-path which keeps every sync `partial`, such as an unresolved conflict, keeps the
-newer files counted as missing.
+path which keeps every sync `partial`, such as an unresolved conflict or
+[an old copy](#an-old-copy-never-replaces-a-newer-version), keeps the newer files
+counted as missing.
 
 A sender which never comes back under its name, such as a machine set up again
 under a new one after a dropped sync, leaves the files which had arrived counted
@@ -145,6 +197,10 @@ same goes for the files of a sync which ended `partial`. Otherwise the edit is a
 - the new content was first written on another machine, or before the version
   that arrived, as after an undo, a copy of an older file, or a restore of the
   sender from a backup.
+
+Where the content is one that the receiver had at that path before, it is an
+[old copy](#an-old-copy-never-replaces-a-newer-version) instead, and the receiver
+keeps its file.
 
 One exception is a version which the sender had sent earlier, put back on the
 receiver: once an index run there has recorded it, or when it is put back before
@@ -244,7 +300,9 @@ aside.
 
 ## Conflicts and the contested freeze
 
-When the same path is edited on two machines between cadences, both pushes are
+When the same path is edited on two machines between cadences, when two machines each
+add a file under the same name, or when a file is edited on another machine than the
+one that sent it, both versions are
 legitimate and squirrel refuses to lose either. The receiver keeps one version
 live and preserves the other under `<volume>/.squirrel-conflicts/run-<id>/`.
 Syncs from there to destinations leave out that folder and `.squirrel-history/`:

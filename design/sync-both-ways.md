@@ -148,8 +148,8 @@ went back would propose files as deleted that it has offloaded since.
 
 One protocol number, raised by each step. The hub answers a `begin`, or a
 `/v1/sync/files` request with `folders`, that carries another number with an
-error. Versions 1 to 4, `negotiateProtocol` and the flat plan go away in
-step 2.
+error. With that, `negotiateProtocol` goes away in step 1. The flat plan and
+the last checks of a version inside a session go away in step 2.
 
 | Message | Field | Step | Meaning |
 | --- | --- | --- | --- |
@@ -461,8 +461,8 @@ Measured with `wc -l` and a count of function lines. All of it in step 2.
 | `squirrel conflicts` and `squirrel conflicts resolve` (`cmd/squirrel/conflicts.go`, `conflicts_resolve.go`, `conflicts_test.go`) | 367 |
 | The block on a path after a conflict: `store/contested_paths.go` and its test, the table, `agent/contested_test.go` | 571 |
 | In `agent/sync.go` and `agent/way.go`: `dispositionForExisting`, `replacesOwnDelivery`, `heldBefore`, `contestedRefusal`, `collectContested`, `preStageConflicts`, `keepAsConflict`, `conflictRowForPreStage`, `keepAside` | 170 |
-| In `sync/node.go`: `recordContestedLocally`, `raiseContestedMarker`, `decodeHexOrNil`, `requireInlineTransfer` | 43 |
-| Protocol versions 1 to 4, `negotiateProtocol`, the flat plan | about 150 (estimate) |
+| In `sync/node.go`: `recordContestedLocally`, `raiseContestedMarker`, `decodeHexOrNil` | 35 |
+| Protocol versions 1 to 4, the flat plan | about 130 (estimate) |
 | The word "contested" in about a dozen more files | about 100 (estimate) |
 
 About 1,400 lines. `preMoveSupersedes`, `rehashSource` and
@@ -471,9 +471,8 @@ its first case, a file that no row lists.
 
 The table `contested_paths` is dropped. `.squirrel-conflicts` stays a reserved
 name, so the files in it stay where they are and are not synced. The step's
-documentation says to resolve open conflicts before the update, and
-`squirrel status` names the number of files in `.squirrel-conflicts` of a
-folder (about 20 lines, from rows the index has).
+documentation says to resolve open conflicts before the update, and where the
+files of earlier ones are.
 
 The rule that a folder goes in one direction is not code. It is the refusal in
 `validateEntryOrigin` and two statements in the user documentation.
@@ -496,25 +495,34 @@ documentation that it makes false.
 `SyncNode` for a sync to a machine, after the local run began and before
 `begin`:
 
-1. Take `store.LockOffload` and `store.LockVolume`. If the folder lock is
-   held, skip the fetch.
-2. Walk. Ask `/v1/sync/files` for the root folder, then for the next depth,
+1. Walk. Ask `/v1/sync/files` for the root folder, then for the next depth,
    until nothing is queued. For each child folder in an answer: skip it when
    its name is reserved (`isReservedFolderPath`), or when the laptop has the
    folder and its stored deep hash equals the child's. Queue every other
-   child with its `known` hash.
-3. For each listed file: if the index has a row of any status at the path,
-   do nothing. Otherwise make the three checks of 3.2 and take the file:
-   `/v1/sync/fetch` by content, stage, check the hash, place it with the
-   hub's modification time (`restorePlacer`).
+   child with its `known` hash. A listed file is new when the index has no row
+   of any status at its path. If there is none, the fetch is done.
+2. Take `store.LockOffload` and `store.LockVolume`. If either is held, skip
+   the fetch. The walk comes first because the agent starts the syncs of one
+   folder to several machines at the same moment: each would skip the fetch
+   while another one only reads.
+3. For each new file: look at the index again, make the three checks of 3.2
+   and take the file: `/v1/sync/fetch` by content, stage, check the hash, place
+   it with the hub's modification time (`restorePlacer`).
 4. Write nothing into the index.
+
+The third check looks at every folder above the file too. A folder in another
+spelling, a link and a file in the place of a folder keep the file away,
+because `restorePlacer` writes through a link and into a folder of any
+spelling.
 
 Failures and `--dry-run` are as in 3.5.
 
 **The hub**, in `agent/fetch.go` (+80) and `store` (+60): `handleFiles` with
 `folders` answers from the index without a session, with the digest of each
-folder and the present files directly in it. Two more queries: a row of any
-status at a path, and a `superseded` row with a path and content.
+folder and the present files directly in it. It refuses while the folder has
+lost its marker (`requireFolder`), as the mount point of a disk that is away
+has. One new query, the `known` hash; `store.ListHistoryByPath` answers
+whether a path has a row, and whether it had a content before.
 
 **`behind`**, in `agent/sync.go` (+25) and `sync/node.go` (+30): where
 `dispositionForExisting` answers conflict today and the entry's content was
@@ -548,8 +556,17 @@ that added `dog.jpg` edits it and syncs, the other scans and syncs:
 deletions do not travel. A machine with an old copy of a file that was edited
 elsewhere keeps the old copy. Each of its syncs ends `partial` and names the
 file, and `offload` refuses there for lack of a successful push, until step 2
-is merged or the user copies the new version over by hand. Two machines that
-both edit a file still end in today's conflict with a blocked path.
+is merged or the user copies the new version over by hand. The hub counts such a
+sync as unfinished, as today: its own pushes to a destination claim nothing of
+what that machine sent last.
+
+Two machines that both edit a file still end in today's conflict with a blocked
+path. So does an edit on a machine that got the file by a fetch: the hub's
+version came from another machine, and today's rule (`dispositionForExisting`)
+lets only the sender replace it. The edit gets the name, the version before is
+kept as the conflict copy, and the machine that made the file ends `partial`.
+Step 2 replaces that rule. A folder needs room on every machine for all of the
+hub's files, and no setting keeps some away.
 
 **Safe alone.** It writes nothing into the index, replaces no file and
 removes none. A path that has any row is left alone, so no file comes back on
@@ -565,7 +582,7 @@ hub's sync to a machine that only receives fetches too.
 - `sync/node.go` (+120): `agreed` in entries, the answers of 3.5.
 - `sync/fetch.go` (+220): 2.4, the agreements of 3.2, replacing (3.3), the
   order "replace, then take".
-- The removals of section 9, and the line in `squirrel status`.
+- The removals of section 9.
 - Tests (about 750): every cell of 3.1 and 3.2 that has no deletion; A, B,
   A, B on one path; a turn back on purpose is a conflict; an edit on the hub
   that it has not scanned; each conflict name case; a cut at each numbered
