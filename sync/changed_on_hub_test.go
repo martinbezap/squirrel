@@ -106,15 +106,15 @@ func TestEveryChangeOnTheHubEndsBesideTheOriginal(t *testing.T) {
 			t.Run(fmt.Sprint(order, " from the hub: ", fromHub), func(t *testing.T) {
 				f, machines := threeChanges(t, fromHub)
 
-				for _, i := range order {
+				returned := false
+				for _, i := range slices.Concat(order, []int{0, 1, 2, 0, 1, 2}) {
 					machines[i].index(t)
 					machines[i].sync(t, Options{})
-				}
-				for range 2 {
-					for _, m := range machines {
-						m.index(t)
-						m.sync(t, Options{})
+					atName := f.hub.visible(t)["plan.txt"]
+					if returned && atName != "plan" {
+						t.Fatalf("%q took the name from the original", atName)
 					}
+					returned = returned || atName == "plan"
 				}
 
 				for _, m := range machines {
@@ -126,6 +126,59 @@ func TestEveryChangeOnTheHubEndsBesideTheOriginal(t *testing.T) {
 					t.Errorf("the hub holds %q, want plan at the name and each version once", got)
 				}
 				requireEverywhere(t, got, machines...)
+			})
+		}
+	}
+}
+
+// TestAMachineWhichGaveUpTheOriginalEndsBesideIt: it took a change on the hub in
+// its place, and syncs before or after the machine which still has the original.
+func TestAMachineWhichGaveUpTheOriginalEndsBesideIt(t *testing.T) {
+	gaveUp := map[string]func(t *testing.T, m *machine){
+		"edited": func(t *testing.T, m *machine) {
+			m.write(t, "plan.txt", "from the desktop")
+			m.meets(t)
+		},
+		"dropped": func(t *testing.T, m *machine) {
+			m.remove(t, "plan.txt")
+			m.syncs(t)
+		},
+	}
+	for how, giveUp := range gaveUp {
+		for _, origin := range []struct{ fromHub, originalFirst bool }{{false, false}, {false, true}, {true, false}, {true, true}} {
+			fromHub, originalFirst := origin.fromHub, origin.originalFirst
+			t.Run(fmt.Sprint(how, " from the hub: ", fromHub, " original first: ", originalFirst), func(t *testing.T) {
+				f := newFleet(t)
+				f.hub.vol.Mode = archive
+				laptop, desktop := newMachine(t, f, "laptop"), newMachine(t, f, "desktop")
+				if fromHub {
+					f.hub.adds(t, "plan.txt", "plan")
+				} else {
+					laptop.write(t, "plan.txt", "plan")
+				}
+				laptop.syncs(t)
+				desktop.syncs(t)
+				f.hub.adds(t, "plan.txt", "first change")
+				giveUp(t, desktop)
+				f.hub.adds(t, "plan.txt", "second change")
+				if originalFirst {
+					requireRestored(t, laptop.syncs(t), hubName(1))
+					desktop.index(t)
+					requireNotRestored(t, desktop.sync(t, Options{}))
+				} else {
+					desktop.syncs(t)
+					requireRestored(t, laptop.syncs(t), hubName(2))
+				}
+
+				got := f.hub.visible(t)
+				bodies := slices.Sorted(maps.Values(got))
+				want := []string{"first change", "plan", "second change"}
+				if how == "edited" {
+					want = []string{"first change", "from the desktop", "plan", "second change"}
+				}
+				if got["plan.txt"] != "plan" || !slices.Equal(bodies, want) {
+					t.Errorf("the hub holds %q, want plan at the name and each version once", got)
+				}
 			})
 		}
 	}
