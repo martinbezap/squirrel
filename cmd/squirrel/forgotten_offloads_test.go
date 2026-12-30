@@ -389,16 +389,23 @@ func (m lostMachine) answering(t *testing.T, flags []string, answers ...string) 
 // reading runs the command line with stdin and expects it to succeed.
 func (m lostMachine) reading(t *testing.T, stdin io.Reader, args []string) string {
 	t.Helper()
+	out, err := m.piping(stdin, args)
+	if err != nil {
+		t.Fatalf("%v: %v\n%s", args, err, out)
+	}
+	return out
+}
+
+// piping runs the command line with stdin.
+func (m lostMachine) piping(stdin io.Reader, args []string) (string, error) {
 	var out bytes.Buffer
 	root := newRootCmd()
 	root.SetOut(&out)
 	root.SetErr(&out)
 	root.SetIn(stdin)
 	root.SetArgs(args)
-	if err := root.Execute(); err != nil {
-		t.Fatalf("%v: %v\n%s", args, err, out.String())
-	}
-	return out.String()
+	err := root.Execute()
+	return out.String(), err
 }
 
 // TestWholeRestoreTakesPipedAnswersInTurn: a pipe delivers every line at once,
@@ -407,8 +414,11 @@ func TestWholeRestoreTakesPipedAnswersInTurn(t *testing.T) {
 	m := loseMachine(t, "docs", "photos")
 	restore := m.args("restore", "--whole-computer", "--from", "backup", "--execute")
 
-	short := m.reading(t, strings.NewReader("y\n"), restore)
+	short, err := m.piping(strings.NewReader("y\n"), restore)
 
+	if err == nil {
+		t.Errorf("a run without an answer for phase 2 succeeded:\n%s", short)
+	}
 	wantContains(t, short, "no answer read", unfinishedRestoreWarning)
 	if _, err := os.Stat(m.path("docs")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("docs was restored without a yes (err=%v)", err)
@@ -427,11 +437,12 @@ func TestWholeRestoreTakesThreePipedAnswersInTurn(t *testing.T) {
 	for name, tc := range map[string]struct {
 		stdin, content string
 		keepsIndex     bool
+		fails          bool
 		said           []string
 	}{
-		"every answer":       {"y\ny\ny\n", "docs alpha", false, []string{"forgets these files? [y/N] ", "restore complete"}},
-		"none for phase 2":   {"y\ny\n", edited, false, []string{"no answer read", unfinishedRestoreWarning}},
-		"none for forgotten": {"y\n", edited, true, []string{"forgets these files? [y/N] \nno answer read"}},
+		"every answer":       {"y\ny\ny\n", "docs alpha", false, false, []string{"forgets these files? [y/N] ", "restore complete"}},
+		"none for phase 2":   {"y\ny\n", edited, false, true, []string{"no answer read", unfinishedRestoreWarning}},
+		"none for forgotten": {"y\n", edited, true, true, []string{"forgets these files? [y/N] \n", "no answer read, so nothing has changed"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := freedBeforeTheLoss(t, "mirror", `["backup", "other"]`, edited)
@@ -440,8 +451,11 @@ func TestWholeRestoreTakesThreePipedAnswersInTurn(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			out := m.reading(t, strings.NewReader(tc.stdin), m.restoreFromOther())
+			out, err := m.piping(strings.NewReader(tc.stdin), m.restoreFromOther())
 
+			if (err != nil) != tc.fails {
+				t.Fatalf("error = %v, want one for a missing answer alone\n%s", err, out)
+			}
 			wantContains(t, out, tc.said...)
 			freed := filepath.Join(m.path("docs"), "a.txt")
 			if got, err := os.ReadFile(freed); err != nil || string(got) != tc.content {

@@ -868,7 +868,7 @@ content is named as failed, also by `--dry-run`, and the restore ends `partial`.
 | `--whole-computer` | `false` | [Restore a whole computer](#restoring-a-whole-computer). |
 | `--snapshot` | newest found | With `--whole-computer`: index snapshot filename to install, also one an older version wrote. Run without it to list what is there. |
 | `--execute` | `false` | With `--whole-computer`: carry out the plan instead of only describing it. |
-| `--yes` | `false` | With `--whole-computer`: answer every phase confirmation with yes, for a rehearsed restore. Without it each question takes one line of standard input, and a missing answer stops the restore. |
+| `--yes` | `false` | With `--whole-computer`: answer every phase confirmation with yes, for a rehearsed restore. Without it each question takes one line of standard input. Anything typed other than a yes stops the restore as a success, and a missing answer ends it with an error. |
 | `--force` | `false` | With `--whole-computer`: install the index although the new one forgets files it records as offloaded, or although that can't be checked. Another process that has the index open still refuses it. |
 
 Flags that don't fit together are refused before anything is read: with

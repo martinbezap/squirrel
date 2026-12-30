@@ -431,9 +431,12 @@ func TestWholeRestoreRefusesAnOccupiedFolder(t *testing.T) {
 // TestWholeRestoreDeclinedBeforeTheVolumesWarns: the index is already installed when
 // phase 2 asks, so a run that ends there warns like any unfinished restore.
 func TestWholeRestoreDeclinedBeforeTheVolumesWarns(t *testing.T) {
-	for name, answers := range map[string][]string{
-		"no":        {"y\n", "n\n"},
-		"no answer": {"y\n"},
+	for name, tc := range map[string]struct {
+		answers []string
+		fails   bool
+	}{
+		"no":        {[]string{"y\n", "n\n"}, false},
+		"no answer": {[]string{"y\n"}, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := loseMachine(t, "docs")
@@ -441,11 +444,20 @@ func TestWholeRestoreDeclinedBeforeTheVolumesWarns(t *testing.T) {
 			root := newRootCmd()
 			root.SetOut(&out)
 			root.SetErr(&out)
-			root.SetIn(&answerReader{answers: answers})
+			root.SetIn(&answerReader{answers: tc.answers})
 			root.SetArgs(m.args("restore", "--whole-computer", "--from", "backup", "--execute"))
 
-			if err := root.Execute(); err != nil {
-				t.Fatalf("declining a phase should not be an error: %v\n%s", err, out.String())
+			err := root.Execute()
+
+			if (err != nil) != tc.fails {
+				t.Fatalf("error = %v, want one for a missing answer alone\n%s", err, out.String())
+			}
+			if tc.fails {
+				wantContains(t, err.Error(), "no answer read, so the index is installed and no folder is restored",
+					"run the same command again and answer, or pass --yes", unfinishedRestoreWarning)
+			}
+			if got := strings.Count(out.String(), unfinishedRestoreWarning); got != 1 {
+				t.Errorf("the advice is said %d times, want once:\n%s", got, out.String())
 			}
 
 			if !strings.Contains(out.String(), unfinishedRestoreWarning) {

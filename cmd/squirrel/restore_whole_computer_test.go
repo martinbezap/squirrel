@@ -164,10 +164,6 @@ func TestSnapshotAgeUnknownIsSaid(t *testing.T) {
 // the sequence carry on. Continuing past a "no" on phase 1 would restore
 // volumes against an index that was never installed, and would print
 // "restore complete" over work the operator explicitly refused.
-//
-// Stdin is empty, so confirmPhase reads EOF and treats it as a refusal —
-// which is itself the property worth pinning: absence of an answer is not
-// consent.
 func TestWholeRestoreDeclinedPhaseStopsTheSequence(t *testing.T) {
 	cfgPath, destRoot := wholeComputerConfig(t)
 	seedSnapshots(t, destRoot, "photos", "index-20260807T120000.000Z-run-42.db")
@@ -195,9 +191,10 @@ func TestWholeRestoreDeclinedPhaseStopsTheSequence(t *testing.T) {
 }
 
 // TestConfirmPhaseTreatsAnythingButYesAsNo pins the half of the
-// stop-the-sequence property that needs no destination: what counts as consent.
-// EOF is the case that matters most — a restore driven from a script with
-// no stdin must stop, not proceed on an unanswered question.
+// stop-the-sequence property that needs no destination: what counts as consent,
+// and what counts as an answer. EOF is the case that matters most — a restore
+// driven from a script with no stdin must fail, not proceed on an unanswered
+// question.
 func TestConfirmPhaseTreatsAnythingButYesAsNo(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -212,15 +209,38 @@ func TestConfirmPhaseTreatsAnythingButYesAsNo(t *testing.T) {
 		{"empty line", "\n", false},
 		{"EOF, nothing at all", "", false},
 		{"unrelated word", "maybe\n", false},
+		{"yes without a line break", "y", true},
+		{"no without a line break", "n", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cmd := newRootCmd()
 			cmd.SetOut(&bytes.Buffer{})
 			cmd.SetIn(strings.NewReader(tc.stdin))
-			if got := confirmPhase(cmd, wholeComputerOptions{}, "proceed?"); got != tc.want {
+			got, err := confirmPhase(cmd, wholeComputerOptions{}, "proceed?", "nothing has changed")
+			if got != tc.want {
 				t.Errorf("confirmPhase(%q) = %v, want %v", tc.stdin, got, tc.want)
 			}
+			if (err != nil) != (tc.stdin == "") {
+				t.Errorf("confirmPhase(%q) error = %v, want one for a missing answer alone", tc.stdin, err)
+			}
 		})
+	}
+}
+
+// TestWholeRestoreWithoutAnAnswerBeforeTheIndexFails: phase 1 asks first, so a
+// run which reads no answer there has changed nothing and says so once.
+func TestWholeRestoreWithoutAnAnswerBeforeTheIndexFails(t *testing.T) {
+	cfgPath, destRoot := wholeComputerConfig(t)
+	seedSnapshots(t, destRoot, "photos", "index-20260807T120000.000Z-run-42.db")
+
+	out, err := runCLIExpectErr(t, "--config", cfgPath, "restore", "--whole-computer", "--from", "scratch", "--execute")
+
+	wantContains(t, err.Error(), "no answer read, so nothing has changed", "run the same command again and answer, or pass --yes")
+	if strings.Count(out, "no answer read") > 1 {
+		t.Errorf("the missing answer is said twice:\n%s", out)
+	}
+	if strings.Contains(out, "phase 2:") || strings.Contains(out, "fetching ") {
+		t.Errorf("the run went on without an answer:\n%s", out)
 	}
 }
 
@@ -230,7 +250,7 @@ func TestConfirmPhaseAssumeOK(t *testing.T) {
 	cmd := newRootCmd()
 	cmd.SetOut(&bytes.Buffer{})
 	cmd.SetIn(strings.NewReader("n\n"))
-	if !confirmPhase(cmd, wholeComputerOptions{AssumeOK: true}, "proceed?") {
+	if ok, err := confirmPhase(cmd, wholeComputerOptions{AssumeOK: true}, "proceed?", "nothing has changed"); !ok || err != nil {
 		t.Error("--yes should answer yes without reading stdin")
 	}
 }
