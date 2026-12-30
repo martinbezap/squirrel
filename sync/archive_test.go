@@ -267,6 +267,22 @@ func TestAnArchiveNamesWhatTheNextSyncBringsBack(t *testing.T) {
 	laptop.requireNothing(t, "cat.db-journal")
 }
 
+// TestACopyInAHistoryBelowTheTopCountsForNoVanishedFile.
+func TestACopyInAHistoryBelowTheTopCountsForNoVanishedFile(t *testing.T) {
+	_, laptop, _ := archivePair(t)
+	laptop.syncs(t)
+	if err := os.MkdirAll(laptop.path("trip/.squirrel-history"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(laptop.path("plan.txt"), laptop.path("trip/.squirrel-history/plan.txt")); err != nil {
+		t.Fatal(err)
+	}
+
+	laptop.index(t)
+
+	requireChanges(t, laptop, deletions.Changes{Missing: []string{"plan.txt"}, Heard: true})
+}
+
 // TestAMachineWhichHasNotHeardTheModeNamesEveryChange, of a mutable folder too.
 func TestAMachineWhichHasNotHeardTheModeNamesEveryChange(t *testing.T) {
 	_, laptop, _ := pair(t)

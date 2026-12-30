@@ -36,11 +36,7 @@ func waitingDeletions(ctx context.Context, s *store.Store, cfg *config.Config, v
 		if err != nil {
 			return nil, fmt.Errorf("look up machine %q: %w", name, err)
 		}
-		mode, heard := modes[name]
-		if !heard {
-			mode = vol.Mode
-		}
-		found, err := deletions.Find(ctx, s, vol.Path, store.Peer{NodeID: node.ID, VolumeID: volID}, mode, false)
+		found, err := deletions.Find(ctx, s, vol.Path, store.Peer{NodeID: node.ID, VolumeID: volID}, modes[name], false)
 		if err != nil {
 			return nil, fmt.Errorf("look for deletions that wait: %w", err)
 		}

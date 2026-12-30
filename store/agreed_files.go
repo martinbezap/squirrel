@@ -117,7 +117,7 @@ func (s *Store) ListChangedSinceAgreed(ctx context.Context, volumeID int64) ([]C
 		  AND (f.status = 'present' AND c.blake3 != a.blake3
 		    OR f.status = 'missing' AND NOT EXISTS (
 		      SELECT 1 FROM `+fileFromJoin+`
-		      WHERE c.blake3 = a.blake3 AND fo.volume_id = ?1 AND f.status = 'present' AND `+reservedSubtreeFilter+`))
+		      WHERE c.blake3 = a.blake3 AND fo.volume_id = ?1 AND f.status = 'present' AND `+reservedSubtreeFilter+` AND `+outsideInnerHistory+`))
 		ORDER BY a.path`,
 		func(row rowScanner) (ChangedFile, error) {
 			var f ChangedFile
