@@ -557,11 +557,11 @@ func (p Pair) IsNode() bool { return p.Node != nil }
 type RestoreOptions struct {
 	ToPath string
 	DryRun bool
-	// InPlace authorises restore against a non-empty live vol.Path.
-	// Without it, restore refuses any default-target (ToPath unset)
-	// run against a volume directory that contains anything beyond
-	// the marker — too easy to wipe local edits accidentally. Every restore
-	// into vol.Path preserves the prior bytes of an overwritten path under
+	// InPlace authorises a restore to replace files in the live vol.Path.
+	// Without it, as local edits are too easy to wipe accidentally, a restore
+	// of the whole folder refuses a directory that contains anything beyond
+	// the marker, and a restore of named paths replaces no file there. A
+	// restore that replaces a file preserves its prior bytes under
 	// .squirrel-restore-history/run-<id>/, as a mirror push preserves what
 	// it overwrites.
 	// Ignored when ToPath is set; the override is for "restore into
@@ -581,9 +581,8 @@ type RestoreOptions struct {
 // each present path to its content hash in the local index, fetches the
 // object or pack member, and re-hashes it before writing. Restore is
 // read-only against both the index and the destination — it never uploads,
-// never mutates content rows. An in-place restore without InPlace is refused
-// on a non-empty volume, and every file an in-place restore replaces moves
-// into .squirrel-restore-history/run-<id>/.
+// never mutates content rows. RestoreOptions.InPlace says what a restore into
+// the volume's folder may do to the files there.
 func Restore(ctx context.Context, s *store.Store, vol *config.Volume, dest *config.Destination, opts RestoreOptions) (rep Report, err error) {
 	rep = Report{Volume: vol.Name, Destination: dest.Name}
 	err = restoreInto(ctx, s, vol, opts, &rep, nil, func(run restoreRun) error {
@@ -614,10 +613,6 @@ type restoreRun struct {
 // list before the run is recorded and reports whether it arrived: the run of a
 // restore which got none has an ordinary number.
 func restoreInto(ctx context.Context, s *store.Store, vol *config.Volume, opts RestoreOptions, rep *Report, reach func() bool, pull func(restoreRun) error) error {
-	targetInPlace, claim, err := checkRestoreTarget(vol, opts)
-	if err != nil {
-		return err
-	}
 	paths, err := pathselect.Clean(opts.Paths)
 	if err != nil {
 		return err
@@ -625,8 +620,9 @@ func restoreInto(ctx context.Context, s *store.Store, vol *config.Volume, opts R
 	if slices.Contains(paths, ".") {
 		paths = nil
 	}
-	if opts.DryRun && targetInPlace && len(paths) > 0 {
-		claim, _ = needsClaim(vol)
+	targetInPlace, claim, err := checkRestoreTarget(vol, opts, len(paths) > 0)
+	if err != nil {
+		return err
 	}
 	if claim && len(paths) > 0 {
 		return fmt.Errorf("volume %q at %s is missing or empty, and after a restore of named paths `squirrel index` would record every other file as missing: "+
@@ -721,17 +717,20 @@ func warnNothingRestored(ctx context.Context, s *store.Store, volumeID int64, re
 // asking for the same thing and goes through the same gates.
 //
 // Into the live path, a folder that is missing or empty is claimed. One that
-// holds files needs a marker naming this volume, and is refused when
-// non-empty unless InPlace — the most realistic data-loss path, where the
-// destination's view replaces local edits. A genuine scratch --to bypasses
-// the gates, because the operator redirected to an unrelated directory.
-func checkRestoreTarget(vol *config.Volume, opts RestoreOptions) (inPlace, claim bool, err error) {
+// holds files needs a marker naming this volume. A restore of the whole folder
+// is refused there when non-empty unless InPlace — the most realistic data-loss
+// path, where the destination's view replaces local edits. One of named paths
+// runs, and its placer keeps the files there. A genuine scratch --to bypasses
+// the gates, because the operator redirected to an unrelated directory. A dry
+// run checks the folder for named paths, so that it refuses what the real run
+// refuses.
+func checkRestoreTarget(vol *config.Volume, opts RestoreOptions, named bool) (inPlace, claim bool, err error) {
 	inPlace, err = isInPlaceRestore(vol, opts.ToPath)
-	if err != nil || opts.DryRun || !inPlace {
+	if err != nil || !inPlace || opts.DryRun && !named {
 		return inPlace, false, err
 	}
 	claim, err = needsClaim(vol)
-	if err != nil || claim || opts.InPlace {
+	if err != nil || claim || opts.InPlace || named {
 		return true, claim, err
 	}
 	entry, err := firstLocalVolumeEntry(vol.Path)

@@ -163,41 +163,47 @@ func TestSnapshotAgeUnknownIsSaid(t *testing.T) {
 // worst failure this command could have: a declined confirmation that lets
 // the sequence carry on. Continuing past a "no" on phase 1 would restore
 // volumes against an index that was never installed, and would print
-// "restore complete" over work the operator explicitly refused.
-//
-// Stdin is empty, so confirmPhase reads EOF and treats it as a refusal —
-// which is itself the property worth pinning: absence of an answer is not
-// consent.
+// "restore complete" over work the operator explicitly refused. A missing
+// answer stops it there too, as an error.
 func TestWholeRestoreDeclinedPhaseStopsTheSequence(t *testing.T) {
-	cfgPath, destRoot := wholeComputerConfig(t)
-	seedSnapshots(t, destRoot, "photos", "index-20260807T120000.000Z-run-42.db")
+	for name, tc := range map[string]struct{ stdin, says, fails string }{
+		"no":        {stdin: "n\n", says: "stopped"},
+		"no answer": {fails: "no answer read, so nothing has changed: run the same command again and answer, or pass --yes"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfgPath, destRoot := wholeComputerConfig(t)
+			seedSnapshots(t, destRoot, "photos", "index-20260807T120000.000Z-run-42.db")
 
-	var buf bytes.Buffer
-	root := newRootCmd()
-	root.SetOut(&buf)
-	root.SetErr(&buf)
-	root.SetIn(strings.NewReader("n\n"))
-	root.SetArgs([]string{"--config", cfgPath, "restore", "--whole-computer", "--from", "scratch", "--execute"})
-	if err := root.Execute(); err != nil {
-		t.Fatalf("declining a phase should not be an error: %v\n%s", err, buf.String())
-	}
+			var buf bytes.Buffer
+			root := newRootCmd()
+			root.SetOut(&buf)
+			root.SetErr(&buf)
+			root.SetIn(strings.NewReader(tc.stdin))
+			root.SetArgs([]string{"--config", cfgPath, "restore", "--whole-computer", "--from", "scratch", "--execute"})
+			err := root.Execute()
 
-	out := buf.String()
-	if strings.Contains(out, "restore complete") {
-		t.Errorf("declined phase 1 still claimed completion:\n%s", out)
-	}
-	if strings.Contains(out, "phase 2:") || strings.Contains(out, "restoring ") {
-		t.Errorf("declined phase 1 still went on to phase 2:\n%s", out)
-	}
-	if !strings.Contains(out, "stopped") {
-		t.Errorf("declining should say the sequence stopped:\n%s", out)
+			if (err == nil) != (tc.fails == "") || err != nil && !strings.Contains(err.Error(), tc.fails) {
+				t.Fatalf("error = %v, want %q\n%s", err, tc.fails, buf.String())
+			}
+			out := buf.String()
+			if strings.Contains(out, "restore complete") {
+				t.Errorf("declined phase 1 still claimed completion:\n%s", out)
+			}
+			if strings.Contains(out, "phase 2:") || strings.Contains(out, "restoring ") || strings.Contains(out, "fetching ") {
+				t.Errorf("declined phase 1 still went on:\n%s", out)
+			}
+			if !strings.Contains(out, tc.says) || strings.Count(out, "no answer read") > 1 {
+				t.Errorf("want %q said, and a missing answer said once:\n%s", tc.says, out)
+			}
+		})
 	}
 }
 
 // TestConfirmPhaseTreatsAnythingButYesAsNo pins the half of the
-// stop-the-sequence property that needs no destination: what counts as consent.
-// EOF is the case that matters most — a restore driven from a script with
-// no stdin must stop, not proceed on an unanswered question.
+// stop-the-sequence property that needs no destination: what counts as consent,
+// and what counts as an answer. EOF is the case that matters most — a restore
+// driven from a script with no stdin must fail, not proceed on an unanswered
+// question.
 func TestConfirmPhaseTreatsAnythingButYesAsNo(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -212,13 +218,19 @@ func TestConfirmPhaseTreatsAnythingButYesAsNo(t *testing.T) {
 		{"empty line", "\n", false},
 		{"EOF, nothing at all", "", false},
 		{"unrelated word", "maybe\n", false},
+		{"yes without a line break", "y", true},
+		{"no without a line break", "n", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cmd := newRootCmd()
 			cmd.SetOut(&bytes.Buffer{})
 			cmd.SetIn(strings.NewReader(tc.stdin))
-			if got := confirmPhase(cmd, wholeComputerOptions{}, "proceed?"); got != tc.want {
+			got, err := confirmPhase(cmd, wholeComputerOptions{}, "proceed?", "nothing has changed")
+			if got != tc.want {
 				t.Errorf("confirmPhase(%q) = %v, want %v", tc.stdin, got, tc.want)
+			}
+			if (err != nil) != (tc.stdin == "") {
+				t.Errorf("confirmPhase(%q) error = %v, want one for a missing answer alone", tc.stdin, err)
 			}
 		})
 	}
@@ -230,7 +242,7 @@ func TestConfirmPhaseAssumeOK(t *testing.T) {
 	cmd := newRootCmd()
 	cmd.SetOut(&bytes.Buffer{})
 	cmd.SetIn(strings.NewReader("n\n"))
-	if !confirmPhase(cmd, wholeComputerOptions{AssumeOK: true}, "proceed?") {
+	if ok, err := confirmPhase(cmd, wholeComputerOptions{AssumeOK: true}, "proceed?", "nothing has changed"); !ok || err != nil {
 		t.Error("--yes should answer yes without reading stdin")
 	}
 }

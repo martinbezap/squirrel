@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"syscall"
 	"time"
 
 	"github.com/zeebo/blake3"
@@ -31,6 +32,8 @@ type restorePlacer struct {
 	target   string
 	runID    int64
 	preserve bool
+	// inFolder is set where target is the volume's own folder.
+	inFolder bool
 	// landed maps the folded spelling of each path holding its content to
 	// that path.
 	landed  map[string]string
@@ -147,18 +150,37 @@ func holdsSize(path string, size int64) bool {
 
 // settled reports whether rel needs no fetch. A path which holds size bytes
 // hashing to want already counts as correct. Without preserve, a path which
-// holds anything else fails, unless this restore put it there under another
-// spelling, which place answers for.
+// holds anything else, or lies below a file, fails, unless this restore put it
+// there under another spelling, which place answers for.
 func (pl restorePlacer) settled(rep *Report, rel string, size int64, want []byte) bool {
-	held := HoldsContent(pl.path(rel), size, want)
-	if held {
+	if HoldsContent(pl.path(rel), size, want) {
 		pl.land(rel)
 		rep.Transfer.Checked++
-	} else if _, err := os.Lstat(pl.path(rel)); err == nil && !pl.preserve && !pl.hasLanded(pl.path(rel)) {
-		recordRestoreFailure(rep, rel, errors.New("something else is at this path, and it stays"))
 		return true
 	}
-	return held
+	if pl.preserve || pl.hasLanded(pl.path(rel)) {
+		return false
+	}
+	info, err := os.Lstat(pl.path(rel))
+	switch {
+	case errors.Is(err, syscall.ENOTDIR):
+		recordRestoreFailure(rep, rel, errors.New("a file is where a folder of this path belongs, and it stays"))
+	case err == nil:
+		recordRestoreFailure(rep, rel, pl.keptError(info))
+	default:
+		return false
+	}
+	return true
+}
+
+// keptError says that what is at a path stays. --in-place replaces a regular
+// file in the volume's folder.
+func (pl restorePlacer) keptError(info fs.FileInfo) error {
+	msg := "something else is at this path, and it stays"
+	if pl.inFolder && info.Mode().IsRegular() {
+		msg += "; --in-place replaces it and keeps the old file under " + RestoreHistoryDirName + "/"
+	}
+	return errors.New(msg)
 }
 
 func (pl restorePlacer) path(rel string) string {
