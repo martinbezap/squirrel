@@ -183,8 +183,8 @@ type Destination struct {
 	Concurrency int
 	// PackThreshold is the content-size ceiling (bytes) under which a file
 	// is bundled into a tar.zst pack instead of uploaded as its own
-	// object. Meaningful only for LayoutPacked destinations, where it
-	// defaults to 32 MiB; zero on every other layout.
+	// object: 4 MiB on a LayoutPacked destination, zero on every other
+	// layout.
 	PackThreshold int64
 	// PackSize is the target uploaded (compressed) size (bytes) of one
 	// pack; the writer seals a pack once it reaches this size. Meaningful
@@ -218,7 +218,7 @@ const (
 	// LayoutPacked bundles small files into immutable tar.zst packs (plus
 	// per-hash objects for large files) and a manifest segment per run, an
 	// append-only archive layout in which a local rename re-uploads nothing.
-	// Tuned by the pack_threshold and pack_size knobs.
+	// pack_size sets how large a pack gets.
 	LayoutPacked = "packed"
 )
 

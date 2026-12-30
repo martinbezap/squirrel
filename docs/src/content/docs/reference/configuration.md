@@ -98,7 +98,6 @@ For `layout = "packed"` destinations, apart from `verify_every` and
 
 | Key | Applies to | Default | Meaning |
 |---|---|---|---|
-| `pack_threshold` | packed | — | Files smaller than this are packed; at/above land as objects (e.g. `1MiB`). `1B` stores every non-empty file as an object. |
 | `pack_size` | packed | `128MiB` | Target size of one pack before it is closed. |
 | `verify_every` | packed, mirror | `168h` in `offload_requires`, else off | Cadence for the agent to re-check what squirrel recorded storing on this destination — objects and packs against their upload fingerprints, a mirror's copies by size, mtime and (on a local disk) BLAKE3 — the same pass as [`squirrel verify`](/squirrel/guides/verification/), recorded as an `audit` run. Falls back to `[agent] verify_every`, and then to a week for a destination that a folder names in [`offload_requires`](/squirrel/guides/offloading/#the-copies-of-offloaded-files-are-checked). Read-only; the agent never writes to the destination. Rejected on `kopia`, where squirrel keeps no records of what was stored. |
 | `verify_warn_after` | packed, mirror | `720h` | How long the destination may hold [offloaded files](/squirrel/guides/offloading/#the-copies-of-offloaded-files-are-checked) without a successful check before [`status`](/squirrel/reference/cli/#squirrel-status) turns amber. Falls back to `[agent] verify_warn_after`. Rejected on `kopia`. |

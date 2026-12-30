@@ -146,7 +146,7 @@ func loadEncryptedConfig(t *testing.T, b contentBackend) *nativeContentFixture {
 	}
 	_, key := testKeyFile(t, 1)
 	settings := strings.ReplaceAll(b.settings(t, f.dst), "encrypted = false\n", "")
-	body := "[destinations.vault]\n" + settings + "layout = \"packed\"\nencrypted = true\npack_threshold = \"" + encryptedThreshold + "\"\n"
+	body := "[destinations.vault]\n" + settings + "layout = \"packed\"\nencrypted = true\n"
 	body += "\n[volumes.pics]\npath = \"" + f.src + "\"\nsync_to = [\"vault\"]\n"
 	for name, content := range map[string][]byte{"config.toml": []byte(body), "key.txt": key} {
 		if err := os.WriteFile(filepath.Join(conf, name), content, 0o600); err != nil {
@@ -164,5 +164,6 @@ func loadEncryptedConfig(t *testing.T, b contentBackend) *nativeContentFixture {
 	t.Cleanup(func() { _ = s.Close() })
 	f.store = s
 	f.pair = Pair{Volume: cfg.Volumes["pics"], Destination: cfg.Destinations["vault"]}
+	packsBelow(t, f.pair.Destination, encryptedThreshold)
 	return f
 }

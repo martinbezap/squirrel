@@ -103,7 +103,7 @@ func setupTwoVolumes(t *testing.T, layout string) twoVolumes {
 	root := filepath.Join(dir, "one")
 	body := fmt.Sprintf("[destinations.one]\ntype = \"local\"\nroot = %q\nlayout = %q\n", root, layout)
 	if layout == config.LayoutPacked {
-		body += "pack_threshold = \"1MiB\"\npack_size = \"64KiB\"\n"
+		body += "pack_size = \"64KiB\"\n"
 	}
 	names := []string{"pics", "docs"}
 	for _, name := range names {
@@ -119,6 +119,9 @@ func setupTwoVolumes(t *testing.T, layout string) twoVolumes {
 		t.Fatalf("store.Open: %v", err)
 	}
 	t.Cleanup(func() { s.Close() })
+	if layout == config.LayoutPacked {
+		packsBelow(t, cfg.Destinations["one"], "1MiB")
+	}
 	v := twoVolumes{store: s, dest: cfg.Destinations["one"], vols: cfg.Volumes, files: map[string]map[string]string{}}
 	for i, name := range names {
 		v.files[name] = map[string]string{"a.bin": incompressible(int64(2*i + 1)), "b.bin": incompressible(int64(2*i + 2))}

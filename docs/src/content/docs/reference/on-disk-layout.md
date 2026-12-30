@@ -32,7 +32,7 @@ volume:
 ```
 <dest.root>/
   objects/
-    26e7…e5ad                                # large files (>= pack_threshold)
+    26e7…e5ad                                # large files (4 MiB and up)
   packs/
     9f3a…1c02                                # one immutable tar.zst pack of small files
     map-13                                   # placement map for run 13

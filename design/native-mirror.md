@@ -240,7 +240,7 @@ content layouts don't have.
 | Layout | Operations from one delta |
 |---|---|
 | content-addressed | one object upload per present content with no upload record on the destination |
-| packed | object uploads for content at or above `pack_threshold`; pack members for the rest |
+| packed | object uploads for content of 4 MiB and up; pack members for the rest |
 | mirror | one path write per present path whose live record doesn't hold that content |
 
 A packed push plans its uploads from the present content the destination has no

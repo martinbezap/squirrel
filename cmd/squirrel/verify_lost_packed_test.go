@@ -15,12 +15,14 @@ type packedShape struct {
 	name      string
 	settings  string
 	encrypted bool
+	// objects says that the files are large enough to be objects of their own.
+	objects bool
 }
 
 var packedShapes = []packedShape{
-	{name: "packed object", settings: "layout = \"packed\"\nencrypted = false\npack_threshold = \"1B\"\n"},
+	{name: "packed object", settings: "layout = \"packed\"\nencrypted = false\n", objects: true},
 	{name: "pack", settings: "layout = \"packed\"\nencrypted = false\n"},
-	{name: "encrypted object", settings: "layout = \"packed\"\nencrypted = true\npack_threshold = \"1B\"\n", encrypted: true},
+	{name: "encrypted object", settings: "layout = \"packed\"\nencrypted = true\n", encrypted: true, objects: true},
 	{name: "encrypted pack", settings: "layout = \"packed\"\nencrypted = true\n", encrypted: true},
 }
 
@@ -30,6 +32,9 @@ var packedShapes = []packedShape{
 func freedMachine(t *testing.T, shape packedShape) (m lostMachine, kit string) {
 	t.Helper()
 	m = newMachine(t, shape.settings, "docs")
+	if shape.objects {
+		m.growToObjects(t)
+	}
 	if shape.encrypted {
 		useFakeTerminal(t)
 		kit = m.newKey(t)

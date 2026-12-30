@@ -18,15 +18,12 @@ root      = "/data"
 encrypted = false
 layout    = "packed"
 
-pack_threshold = "1MiB"   # smaller files are packed; this size and above land as objects
 pack_size      = "128MiB" # target size of one pack before it is closed
 ```
 
-Without them, `pack_threshold` is 32 MiB and `pack_size` 128 MiB. Packs are
-compressed with zstd at level 3.
-
-With `pack_threshold = "1"` every non-empty file is stored as an object of its
-own.
+Without it, `pack_size` is 128 MiB. Files under 4 MiB are packed, and every
+larger one is stored as an object of its own. Packs are compressed with zstd at
+level 3.
 
 ## What the destination holds
 

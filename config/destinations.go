@@ -110,7 +110,7 @@ func resolveDestination(name string, raw map[string]any) (*Destination, error) {
 	if err != nil {
 		return nil, err
 	}
-	pack, err := resolvePackKnobs(raw, layout)
+	packThreshold, packSize, err := resolvePacking(raw, layout)
 	if err != nil {
 		return nil, err
 	}
@@ -129,7 +129,7 @@ func resolveDestination(name string, raw map[string]any) (*Destination, error) {
 	return &Destination{
 		Name: name, Type: typ, Root: root, Layout: layout, Params: params,
 		Concurrency: concurrency, Encrypted: encrypted,
-		PackThreshold: pack.threshold, PackSize: pack.size,
+		PackThreshold: packThreshold, PackSize: packSize,
 		VerifyEvery: verifyEvery, VerifyWarnAfter: verifyWarnAfter,
 	}, nil
 }
@@ -259,41 +259,26 @@ func resolveLayout(raw map[string]any, typ string) (string, error) {
 	}
 }
 
-// Pack-layout knob defaults, applied when a LayoutPacked destination omits
-// the corresponding key. Sizes are in bytes.
+// How a packed destination packs. Sizes are in bytes.
 const (
-	defaultPackThreshold = 32 << 20  // 32 MiB
-	defaultPackSize      = 128 << 20 // 128 MiB
+	// packThreshold is the content size from which a file is stored as an
+	// object of its own, and below which it is packed with others.
+	packThreshold   = 4 << 20   // 4 MiB
+	defaultPackSize = 128 << 20 // 128 MiB
 )
 
-// packKnobs carries the resolved pack-layout tuning for one destination.
-type packKnobs struct {
-	threshold int64
-	size      int64
-}
-
-// resolvePackKnobs validates the optional pack_threshold and pack_size keys.
-// They tune only the packed layout, so on any other layout a present key is an
-// error; LayoutPacked destinations get the defaults when a key is absent. Sizes
-// are human strings like "32MiB".
-func resolvePackKnobs(raw map[string]any, layout string) (packKnobs, error) {
+// resolvePacking is the pack threshold and the pack size of a destination of
+// layout. pack_size is a human string like "64MiB", and only a packed
+// destination takes it.
+func resolvePacking(raw map[string]any, layout string) (threshold, size int64, err error) {
 	if layout != LayoutPacked {
-		for _, k := range []string{"pack_threshold", "pack_size"} {
-			if _, ok := raw[k]; ok {
-				return packKnobs{}, fmt.Errorf("%s requires the %q layout", k, LayoutPacked)
-			}
+		if _, ok := raw["pack_size"]; ok {
+			return 0, 0, fmt.Errorf("pack_size requires the %q layout", LayoutPacked)
 		}
-		return packKnobs{}, nil
+		return 0, 0, nil
 	}
-	threshold, err := optionalSize(raw, "pack_threshold", defaultPackThreshold)
-	if err != nil {
-		return packKnobs{}, err
-	}
-	size, err := optionalSize(raw, "pack_size", defaultPackSize)
-	if err != nil {
-		return packKnobs{}, err
-	}
-	return packKnobs{threshold: threshold, size: size}, nil
+	size, err = optionalSize(raw, "pack_size", defaultPackSize)
+	return packThreshold, size, err
 }
 
 // optionalSize parses a human size string (e.g. "32MiB") at key, returning
@@ -330,7 +315,7 @@ func optionalSize(raw map[string]any, key string, def int64) (int64, error) {
 var universalDestKeys = []string{
 	"type", "root", "encrypted", "layout",
 	"concurrency",
-	"pack_threshold", "pack_size",
+	"pack_size",
 	"verify_every", "verify_warn_after",
 }
 

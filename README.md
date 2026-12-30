@@ -138,7 +138,6 @@ user      = "backup"
 root      = "/data"
 encrypted = false
 layout    = "packed"
-pack_threshold = "1MiB"   # smaller files are packed; this size and above land as objects
 pack_size      = "128MiB" # target size of one pack before it is closed
 ```
 
