@@ -157,20 +157,13 @@ func TestUnheldRecordBehindOneThatKeysRuleOut(t *testing.T) {
 // A destination switched to a kind that can gate no offload keeps its old
 // records, and offload relies on none of them.
 func TestUnheldDestinationThatCanGateNoOffload(t *testing.T) {
-	for name, shape := range map[string]config.Destination{
-		"kopia":       {Type: "kopia"},
-		"sftp mirror": {Type: "sftp", Layout: config.LayoutMirror},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := newHeldFixture(t)
-			f.offload()
-			row := rowAt(t, f.s, f.vol.ID, "a.txt")
-			insertObject(t, f.s, row.ContentID, row.FirstSeenRunID, "switched", true)
-			f.want(true, "switched")
-			f.shapes = map[string]config.Destination{"switched": shape}
-			f.want(false, "switched")
-		})
-	}
+	f := newHeldFixture(t)
+	f.offload()
+	row := rowAt(t, f.s, f.vol.ID, "a.txt")
+	insertObject(t, f.s, row.ContentID, row.FirstSeenRunID, "switched", true)
+	f.want(true, "switched")
+	f.shapes = map[string]config.Destination{"switched": {Type: "kopia"}}
+	f.want(false, "switched")
 }
 
 func TestUnheldLeavesPresentAndMissingRowsOut(t *testing.T) {

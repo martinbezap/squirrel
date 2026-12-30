@@ -88,15 +88,8 @@ func TestCLIConfigCheckMissingVolumeFails(t *testing.T) {
 	}
 }
 
-// TestCLIConfigCheckOffloadSFTPMirror exercises the offload_requires
-// satisfiability check (F21): an sftp mirror can never yield offload
-// evidence, so naming it is a fatal misconfiguration.
-//
-// The rejection now lands at config load (#155's
-// rejectUnsatisfiableOffloadRequires), ahead of `config check`'s own
-// per-target classification, so what a user sees from `config check` is the
-// load error. Either way the command must name the target, explain why it can
-// never gate, and exit non-zero — that contract is what this pins.
+// TestCLIConfigCheckOffloadSFTPMirror: an sftp mirror can prove its files, so
+// naming one in offload_requires passes the check.
 func TestCLIConfigCheckOffloadSFTPMirror(t *testing.T) {
 	dir := t.TempDir()
 	docs := filepath.Join(dir, "docs")
@@ -104,17 +97,13 @@ func TestCLIConfigCheckOffloadSFTPMirror(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeTestFile(t, filepath.Join(docs, "d.txt"), "x")
-	body := "" +
-		"[volumes.docs]\npath = \"" + docs + "\"\noffload_requires = [\"cloudbox\"]\n\n" +
-		"[destinations.cloudbox]\ntype = \"sftp\"\nhost = \"h\"\nuser = \"u\"\nroot = \"/data\"\nencrypted = false\n"
-	cfgPath := writeCheckConfig(t, body)
+	body := dbLine(t) +
+		"[volumes.docs]\npath = \"" + docs + "\"\nsync_to = [\"cloudbox\"]\noffload_requires = [\"cloudbox\"]\n\n" +
+		"[destinations.cloudbox]\ntype = \"sftp\"\nhost = \"h\"\nuser = \"u\"\npassword = \"p\"\nroot = \"/data\"\nencrypted = false\n"
 
-	out, err := runCLIExpectErr(t, "--config", cfgPath, "config", "check")
-	if !strings.Contains(out, "cloudbox") || !strings.Contains(out, "can never satisfy the durability gate") {
-		t.Fatalf("expected an unsatisfiable-offload problem naming cloudbox:\n%s", out)
-	}
-	if err == nil {
-		t.Fatal("expected a non-zero exit for an unsatisfiable offload_requires")
+	out := runCLI(t, "--config", writeCheckConfig(t, body), "config", "check")
+	if strings.Contains(out, "offload evidence") || !strings.Contains(out, "docs → cloudbox") {
+		t.Fatalf("expected cloudbox to be accepted:\n%s", out)
 	}
 }
 

@@ -369,12 +369,13 @@ func TestPrintProofToRenew(t *testing.T) {
 	const notice = "\noffload frees nothing until `squirrel verify` and `squirrel sync` renew the proof the installed index holds.\n" +
 		"Once every volume is restored, renew each:\n"
 	const offsite = "  offsite: `squirrel verify offsite`, then `squirrel sync --to offsite` (only with a hash command on its server)\n"
+	const plain = "  plain: `squirrel verify plain`, then `squirrel sync --to plain`\n"
 
 	want := notice +
 		"  nas: `squirrel restore docs --from nas --in-place`, `squirrel index docs`, " +
 		"`squirrel restore photos --from nas --in-place`, `squirrel index photos`, then `squirrel sync --to nas`\n" +
 		"  disk: `squirrel verify disk`, then `squirrel sync --to disk`\n" +
-		offsite +
+		offsite + plain +
 		"For a machine, keep that order: without the restore and the index first, the sync can replace newer versions there with older ones. " +
 		"The restore also replaces edits which no sync has carried yet, and keeps them under .squirrel-restore-history/.\n" +
 		"If `verify` finds something, run it again after the sync.\n"
@@ -383,8 +384,8 @@ func TestPrintProofToRenew(t *testing.T) {
 	}
 	delete(cfg.Nodes, "nas")
 	delete(cfg.Destinations, "disk")
-	if got := printed(); got != notice+offsite {
-		t.Errorf("printed for a packed destination alone:\n%s", got)
+	if got := printed(); got != notice+offsite+plain+"If `verify` finds something, run it again after the sync.\n" {
+		t.Errorf("printed for destinations over sftp alone:\n%s", got)
 	}
 }
 

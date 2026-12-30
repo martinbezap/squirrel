@@ -267,7 +267,7 @@ func destinationRenewals(cfg *config.Config) (lines []string, mirrored bool) {
 			continue
 		}
 		var needs string
-		if dest.Type == "sftp" {
+		if dest.Type == "sftp" && dest.Layout == config.LayoutPacked {
 			needs = " (only with a hash command on its server)"
 		}
 		mirrored = mirrored || dest.Layout == config.LayoutMirror

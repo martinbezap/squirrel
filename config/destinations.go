@@ -555,18 +555,14 @@ func (d *Destination) Verifiable() bool { return d.Type != "kopia" }
 // the structural gap for the caller's message; it is empty when capable.
 //
 // The packed layout is content-verified once every object and pack behind a
-// volume has a fingerprint, confirmed as it landed. So is a local mirror:
-// every copy it writes is read back through BLAKE3 before it is committed, and
-// `squirrel verify` re-reads them. An sftp mirror reads nothing back, and its
-// paths — the volume's own file names — never go on a server command line, so
-// its evidence stays presence+size. A kopia repository holds snapshots, which
-// kopia expires by its own rules.
+// volume has a fingerprint, confirmed as it landed. So is a mirror, once every
+// copy is proven: a local one reads each back through BLAKE3 before it is
+// committed, an sftp one has the server hash it, or `squirrel verify` reads it
+// back. A kopia repository holds snapshots, which kopia expires by its own
+// rules.
 func (d *Destination) CanEverGateOffload() (bool, string) {
 	if d.Type == "kopia" {
 		return false, "kopia destination: kopia deletes old snapshots by its own rules, so a file that is gone from the disk disappears from the repository too"
-	}
-	if d.Type == "sftp" && d.Layout == LayoutMirror {
-		return false, "sftp mirror destination: a push reads nothing back, and its paths are the volume's own file names, which squirrel never puts on a server command line, so no copy is fingerprinted and its evidence stays presence+size, which is not content-verified; a local mirror, or a packed sftp destination, can gate"
 	}
 	return true, ""
 }

@@ -285,10 +285,9 @@ offload_requires = ["nas", "nas"]
 	}
 }
 
-// TestLoadRejectsSFTPMirrorOffloadRequires: a native sftp mirror reads
-// nothing back and never hashes a mirror path on the server, so it can
-// never gate offload. Naming one fails at load, and the reason says why.
-func TestLoadRejectsSFTPMirrorOffloadRequires(t *testing.T) {
+// TestLoadAcceptsSFTPMirrorOffloadRequires: an sftp mirror proves its files,
+// so offload_requires may name one.
+func TestLoadAcceptsSFTPMirrorOffloadRequires(t *testing.T) {
 	p := writeConfig(t, `
 [destinations.box]
 type = "sftp"
@@ -302,9 +301,8 @@ path = "/tmp/docs"
 sync_to = ["box"]
 offload_requires = ["box"]
 `)
-	_, err := Load(p)
-	if err == nil || !strings.Contains(err.Error(), "can never satisfy the durability gate") || !strings.Contains(err.Error(), "reads nothing back") {
-		t.Fatalf("expected sftp-mirror offload_requires rejection naming the reason, got %v", err)
+	if _, err := Load(p); err != nil {
+		t.Fatalf("Load: %v", err)
 	}
 }
 

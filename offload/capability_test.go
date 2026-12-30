@@ -11,9 +11,9 @@ import (
 )
 
 // TestOffloadIncapableTargetAbortsUpFront: a required target that can never
-// satisfy the gate (an sftp mirror — presence+size forever, no fingerprint
-// path) aborts the whole offload before any run row opens or
-// any candidate is walked, with a message naming the target and the reason.
+// satisfy the gate (a kopia repository, which expires old snapshots) aborts
+// the whole offload before any run row opens or any candidate is walked, with
+// a message naming the target and the reason.
 // This is the fail-fast surface: without it every file would report
 // not-durable forever with no hint the policy itself is the problem.
 func TestOffloadIncapableTargetAbortsUpFront(t *testing.T) {
@@ -24,7 +24,7 @@ func TestOffloadIncapableTargetAbortsUpFront(t *testing.T) {
 	runsBefore := countRuns(t, s)
 
 	dests := map[string]*config.Destination{
-		"backup": {Name: "backup", Type: "sftp", Layout: config.LayoutMirror},
+		"backup": {Name: "backup", Type: "kopia"},
 	}
 	rep, err := Offload(context.Background(), s, root, Options{
 		Name: volName, Paths: []string{"."}, Require: []string{"backup"}, RequireDests: dests, Looks: asRecorded("backup"),
@@ -35,8 +35,8 @@ func TestOffloadIncapableTargetAbortsUpFront(t *testing.T) {
 	if !strings.Contains(err.Error(), `offload_requires target "backup" can never satisfy the durability gate`) {
 		t.Fatalf("err = %v, want it to name target backup and the gate", err)
 	}
-	if !strings.Contains(err.Error(), "mirror") {
-		t.Fatalf("err = %v, want it to name the mirror layout as the reason", err)
+	if !strings.Contains(err.Error(), "kopia") {
+		t.Fatalf("err = %v, want it to name kopia as the reason", err)
 	}
 	if len(rep.Results) != 0 || rep.RunID != 0 {
 		t.Fatalf("report = %+v, want empty (no candidates walked, no run opened)", rep)

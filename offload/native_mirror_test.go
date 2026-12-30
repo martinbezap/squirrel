@@ -83,22 +83,20 @@ func TestOffloadGatesOnNativeLocalMirror(t *testing.T) {
 	oneResult(t, rep, "b.txt", OutcomeOffloaded)
 }
 
-// TestOffloadRefusesNativeSFTPMirrorUpFront: a native sftp mirror reads
-// nothing back, so naming one aborts the offload before any file is
-// walked, and the reason says so.
-func TestOffloadRefusesNativeSFTPMirrorUpFront(t *testing.T) {
+// TestOffloadWalksAnSFTPMirror: an sftp mirror can prove its files, so naming
+// one refuses no offload up front, and a file it was never pushed stays.
+func TestOffloadWalksAnSFTPMirror(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "a.txt"), "alpha")
 	s := setupStore(t)
 	indexVolume(t, s, root)
 	dests := map[string]*config.Destination{"box": {Name: "box", Type: "sftp", Layout: config.LayoutMirror}}
-	for _, trust := range []func([]Unlooked){nil, func([]Unlooked) {}} {
-		_, err := Offload(context.Background(), s, root, Options{
-			Name: volName, Paths: []string{"."}, Require: []string{"box"}, RequireDests: dests, TrustLastSync: trust,
-		})
-		if err == nil || !strings.Contains(err.Error(), "reads nothing back") {
-			t.Fatalf("err = %v, want an up-front refusal naming the reason", err)
-		}
+	rep, err := Offload(context.Background(), s, root, Options{
+		Name: volName, Paths: []string{"."}, Require: []string{"box"}, RequireDests: dests, Looks: asRecorded("box"),
+	})
+	if err != nil {
+		t.Fatalf("Offload: %v", err)
 	}
+	oneFailure(t, oneResult(t, rep, "a.txt", OutcomeNotDurable), "box", FailureNotPushed)
 	mustExist(t, filepath.Join(root, "a.txt"))
 }

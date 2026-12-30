@@ -6,17 +6,16 @@ import (
 )
 
 // TestCanEverGateOffload pins the structural capability predicate the
-// offload fail-fast reads: the incapable shapes are an sftp mirror, which
-// reads nothing back, and a kopia repository, which expires old snapshots;
-// every other shape, a local mirror included, can eventually contribute a
-// content-verified component.
+// offload fail-fast reads: the incapable shape is a kopia repository, which
+// expires old snapshots; every other shape, a mirror included, can eventually
+// contribute a content-verified component.
 func TestCanEverGateOffload(t *testing.T) {
 	cases := []struct {
 		name        string
 		dest        Destination
 		wantCapable bool
 	}{
-		{"sftp mirror", Destination{Type: "sftp", Layout: LayoutMirror}, false},
+		{"sftp mirror", Destination{Type: "sftp", Layout: LayoutMirror}, true},
 		{"packed sftp", Destination{Type: "sftp", Layout: LayoutPacked}, true},
 		{"packed local", Destination{Type: "local", Layout: LayoutPacked}, true},
 		{"local mirror", Destination{Type: "local", Layout: LayoutMirror}, true},
